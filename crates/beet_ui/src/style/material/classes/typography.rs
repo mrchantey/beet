@@ -252,14 +252,14 @@ pub fn link_fallback_prose() -> Rule {
 		.with_token(common_props::ForegroundColor,colors::Primary).unwrap()
 }
 
-/// Highlighted `<mark>` text - the secondary container fill matching the drag
-/// selection (see the web `::selection` rule), so a highlight reads on-palette
+/// Highlighted `<mark>` text - the primary container, the solid counterpart of
+/// the web's translucent primary `::selection`, so a highlight reads on-palette
 /// on both targets rather than the browser's default yellow.
 pub fn mark_prose() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("mark"))
-		.with_token(common_props::BackgroundColor,colors::Secondary).unwrap()
-		.with_token(common_props::ForegroundColor,colors::OnSecondary).unwrap()
+		.with_token(common_props::BackgroundColor,colors::PrimaryContainer).unwrap()
+		.with_token(common_props::ForegroundColor,colors::OnPrimaryContainer).unwrap()
 }
 
 /// Inline `<code>` - filled chip readable against the page surface, with a

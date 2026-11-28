@@ -61,15 +61,13 @@ nav summary::-webkit-details-marker {
 	user-select: none;
 }
 
-/* Text selection (drag-select and `<mark>` highlights) reads in the theme's
-   secondary container, so highlighted prose stays on-palette across schemes. */
+/* Text selection reads as Material's: a translucent primary over the text,
+   which keeps its own colour, so a selected link or code span stays one. */
 ::selection {
-	background-color: var(--material-colors-secondary);
-	color: var(--material-colors-on-secondary);
+	background-color: color-mix(in srgb, var(--material-colors-primary) 20%, transparent);
 }
 ::-moz-selection {
-	background-color: var(--material-colors-secondary);
-	color: var(--material-colors-on-secondary);
+	background-color: color-mix(in srgb, var(--material-colors-primary) 20%, transparent);
 }
 
 /* Embedded media (eg the blog's YouTube embeds): a centred, responsive 16:9
@@ -111,8 +109,8 @@ blockquote > :last-child {
 /* The customizable select: `appearance: base-select` hands the open picker to
    the page, so it reads as a Material menu rather than the OS popup. A menu is
    a raised `SurfaceContainer` on the extra small shape, its rows the 3rem list
-   items with an `OnSurface` hover layer, the chosen one on `SecondaryContainer`,
-   which marks it in place of a checkmark. Pseudo elements the token system has
+   items with an `OnSurface` hover layer, the chosen one marked as the sidebar
+   marks its page, `Primary` text on a raised surface, in place of a checkmark. Pseudo elements the token system has
    no selector for; the terminal draws its own `.select-dropdown`, and a browser
    without base-select keeps the native popup the scheme's `color-scheme` themes. */
 .select,
@@ -153,6 +151,6 @@ blockquote > :last-child {
 	outline: none;
 }
 .select option:checked {
-	background-color: var(--material-colors-secondary-container);
-	color: var(--material-colors-on-secondary-container);
+	background-color: var(--material-colors-surface-container-highest);
+	color: var(--material-colors-primary);
 }
