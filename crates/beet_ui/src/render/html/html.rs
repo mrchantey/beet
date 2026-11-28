@@ -230,9 +230,17 @@ impl NodeVisitor for HtmlRenderer {
 		for attr in &view.attributes {
 			// the `class` attribute is merged with the `Classes` component and
 			// emitted once below, so skip the raw attribute here, as is a
-			// checkbox's `checked`, which its state decides
-			if attr.key() == "class" || (is_checkbox && attr.key() == "checked")
-			{
+			// checkbox's `checked` and an input's `value` once it holds one,
+			// which its state decides
+			let state_decides = match attr.key() {
+				"checked" => is_checkbox,
+				"value" => {
+					view.tag() == "input"
+						&& matches!(view.value, Some(value) if !matches!(value, Value::Bool(_)))
+				}
+				_ => false,
+			};
+			if attr.key() == "class" || state_decides {
 				continue;
 			}
 			// a null is a boolean attribute, present with no value

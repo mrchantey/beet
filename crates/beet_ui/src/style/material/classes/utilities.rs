@@ -216,9 +216,14 @@ pub fn hover_surface_light() -> Rule {
 
 // ── Accessibility ─────────────────────────────────────────────────────────────
 
-/// Disabled elements - faint foreground (`:disabled`).
+/// Disabled elements (`:disabled`) - the whole control at the Material 3
+/// disabled opacity, so a filled button keeps a legible label where a faint
+/// foreground alone sank into its fill. Outranks [`hover_dim`] while hovered,
+/// so a disabled control never reacts, and drops the pointer cursor.
 pub fn disabled_state() -> Rule {
+	let disabled = Selector::state(ElementState::Disabled);
 	Rule::new()
-		.with_selector(Selector::state(ElementState::Disabled))
-		.with_token(common_props::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_selector(disabled.clone().merge_any(hovered(disabled)))
+		.with_value(common_props::OpacityProp, 0.38_f32)
+		.with_value(common_props::CursorProp, Cursor::Auto)
 }

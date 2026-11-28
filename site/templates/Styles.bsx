@@ -9,13 +9,15 @@ the web and terminal targets.
 -->
 
 <!-- design_row_rule: the design-showcase rows that lay widget variants out side
-     by side, wrapping and spaced on both targets. -->
+     by side, wrapping and spaced on both targets, with the prose block gap
+     below so a heading after a row clears it. -->
 <Rule class="design-row"
       display=Flex
       flex-wrap=Wrap
       align-items=Center
       column-gap=Rem(1.0)
-      row-gap=Rem(1.0) />
+      row-gap=Rem(1.0)
+      margin={Spacing{top:Px(0.0), right:Px(0.0), bottom:Rem(1.0), left:Px(0.0)}} />
 
 <!-- color_scheme_rules: the colour-schemes showcase. A wrapping row of swatches,
      each a fixed-width block binding its fill/text to a colour-role token so the
@@ -113,6 +115,13 @@ the web and terminal targets.
       flex-basis=Rem(18.0)
       max-width=Rem(24.0) />
 <Rule class="logo-panel" media="max-width: 960px" max-width=Percent(100.0) />
+<!-- a row of buttons, spaced by the panel's gap rather than a margin -->
+<Rule class="logo-actions"
+      display=Flex
+      flex-wrap=Wrap
+      align-items=Center
+      column-gap=Rem(0.5)
+      row-gap=Rem(0.5) />
 <!-- a fieldset is min-content wide by default, which overflows a phone -->
 <Rule class="logo-group"
       min-width=Rem(0.0)

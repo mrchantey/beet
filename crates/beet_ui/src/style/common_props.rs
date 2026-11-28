@@ -41,6 +41,8 @@ pub(crate) fn token_map()->CssTokenMap{
 		.insert(TextAlignProp)
 		.insert(FontStyleProp)
 		.insert(DecorationLineProp)
+		.insert(AccentColorProp)
+		.insert(ColorSchemeProp)
 		.insert(WhiteSpaceProp)
 		.insert(WordBreakProp)
 		.insert(OverflowWrapProp)
@@ -111,6 +113,12 @@ pub(crate) fn token_map()->CssTokenMap{
 css_property!(ForegroundColor, Color, "color");
 css_property!(BackgroundColor, Color, TokenInheritance::NotInherited, "background-color");
 css_property!(DecorationColor, Color, "text-decoration-color");
+// The fill of a control the browser draws itself (a checkbox's tick box, a
+// range's track), inherited as CSS does. Web only: the terminal draws its own.
+css_property!(AccentColorProp, Color, "accent-color");
+// The scheme the browser draws its own surfaces in (a native popup, a number
+// spinner, a scrollbar), inherited as CSS does. Web only.
+css_property!(ColorSchemeProp, ColorScheme, "color-scheme");
 canonical_property!(TextAlignProp, TextAlign, "text-align");
 canonical_property!(FontStyleProp, FontStyle, "font-style");
 canonical_property!(BlinkStyleProp, BlinkStyle, "blink");

@@ -107,3 +107,52 @@ pre {
 blockquote > :last-child {
 	margin-bottom: 0;
 }
+
+/* The customizable select: `appearance: base-select` hands the open picker to
+   the page, so it reads as a Material menu rather than the OS popup. A menu is
+   a raised `SurfaceContainer` on the extra small shape, its rows the 3rem list
+   items with an `OnSurface` hover layer, the chosen one on `SecondaryContainer`,
+   which marks it in place of a checkmark. Pseudo elements the token system has
+   no selector for; the terminal draws its own `.select-dropdown`, and a browser
+   without base-select keeps the native popup the scheme's `color-scheme` themes. */
+.select,
+.select::picker(select) {
+	appearance: base-select;
+}
+.select::picker-icon {
+	color: var(--material-colors-on-surface-variant);
+	transition: rotate 150ms;
+}
+.select:open::picker-icon {
+	rotate: 180deg;
+}
+.select::picker(select) {
+	margin-block: 0.25rem;
+	padding-block: 0.5rem;
+	border: none;
+	border-radius: var(--material-geometry-shape-extra-small-tl);
+	box-shadow: var(--material-geometry-elevation2);
+	background-color: var(--material-colors-surface-container);
+	color: var(--material-colors-on-surface);
+}
+.select option {
+	min-height: 3rem;
+	padding-inline: 0.75rem;
+	gap: 0.75rem;
+	font-family: var(--material-typography-label-large-family);
+	font-size: var(--material-typography-font-size-label-large);
+	font-weight: var(--material-typography-label-large-weight);
+	letter-spacing: var(--material-typography-label-large-ls);
+}
+.select option::checkmark {
+	display: none;
+}
+.select option:hover,
+.select option:focus-visible {
+	background-color: color-mix(in srgb, var(--material-colors-on-surface) 8%, transparent);
+	outline: none;
+}
+.select option:checked {
+	background-color: var(--material-colors-secondary-container);
+	color: var(--material-colors-on-secondary-container);
+}

@@ -22,6 +22,7 @@ pub(super) fn bool_field(
 			name: Some(field.field_path.to_string()),
 			field: Some(field),
 			write: Some(write),
+			checked: false,
 		}),
 	)
 }

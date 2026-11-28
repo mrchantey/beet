@@ -218,6 +218,7 @@ async fn verifies_client() {
 			"/blog",
 			"/blog/bevys-five-and-beets-alive",
 			"/docs/design/logo",
+			"/docs/design/inputs",
 		] {
 			page.navigate(&format!("{base}{path}")).await.unwrap();
 			page.find("body").await;

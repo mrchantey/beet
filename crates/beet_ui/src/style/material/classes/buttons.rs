@@ -137,10 +137,23 @@ pub fn button_error() -> Rule {
 	button_contained(BTN_ERROR, colors::Error, colors::OnError, geometry::Elevation0)
 }
 
-/// Icon button - circular, container-less button sized for a single glyph.
+/// Icon button - a circle sized for a single glyph, its variant's colours
+/// kept, so a filled one is `OnPrimary` on `Primary`.
 pub fn button_icon() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(BTN_ICON))
-		.with_token(common_props::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 		.with_token(ShapeProps,geometry::ShapeFull).unwrap()
+		.with_value(common_props::Padding, Spacing::all(Length::Rem(0.4)))
+}
+
+/// A container-less icon button (text or outlined) draws its glyph in
+/// `OnSurfaceVariant`, Material's standard icon button, quieter than a text
+/// button's label.
+pub fn button_icon_standard() -> Rule {
+	let icon = |variant: ClassName| {
+		Selector::AllOf(vec![Selector::class(BTN_ICON), Selector::class(variant)])
+	};
+	Rule::new()
+		.with_selector(icon(BTN_TEXT).merge_any(icon(BTN_OUTLINED)))
+		.with_token(common_props::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 }

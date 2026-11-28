@@ -18,8 +18,9 @@ use beet_core::prelude::*;
 
 /// A boolean `<input type="checkbox">`, optionally bound to a document field.
 ///
-/// A bound checkbox writes `false` into an absent field rather than the
-/// [`FieldRef`] default of `null`, so an untouched box round trips as the
+/// `checked` is its resting state, as HTML's attribute is: an unbound box
+/// starts there, and a bound one writes it into an absent field rather than
+/// the [`FieldRef`] default of `null`, so an untouched box round trips as the
 /// boolean it is. Labels are the caller's: a checkbox carries none, so
 /// [`DynamicForm`](crate::prelude::DynamicForm) wraps every control in the same
 /// `<label>` row.
@@ -30,11 +31,12 @@ pub fn Checkbox(
 	name: Option<String>,
 	field: Option<FieldRef>,
 	write: Option<WritePolicy>,
+	#[prop] checked: bool,
 ) -> impl Bundle {
 	// the default policy seeds an absent field null; a checkbox's resting state
-	// is `false`. An author-provided policy is kept.
+	// is its `checked`. An author-provided policy is kept.
 	let field = field.map(|field| match &field.on_missing {
-		OnMissing::Default(Value::Null) => field.with_init(false),
+		OnMissing::Default(Value::Null) => field.with_init(checked),
 		_ => field,
 	});
 	rsx! {
@@ -42,6 +44,7 @@ pub fn Checkbox(
 			type="checkbox"
 			{Classes::new([classes::CHECKBOX])}
 			{CheckboxInput}
+			{Value::Bool(checked)}
 			{field}
 			{write}
 			{Attribute::bundle_option("name", name)}
@@ -102,6 +105,23 @@ mod test {
 				.insert(Document::new(value!({ "done": done })));
 			// settle the doc sync
 			world.update_local();
+			test_ext::render_world(&mut world, root)
+		};
+		render(true).xpect_contains("checked");
+		render(false).xnot().xpect_contains("checked");
+	}
+
+	/// An unbound box rests where `checked` puts it, as HTML's attribute does.
+	#[beet_core::test]
+	fn checked_seeds_unbound_box() {
+		let render = |checked: bool| {
+			let mut world = test_ext::form_world();
+			let root = world
+				.spawn_template(
+					rsx! { <div><Checkbox checked={checked}/></div> },
+				)
+				.unwrap()
+				.id();
 			test_ext::render_world(&mut world, root)
 		};
 		render(true).xpect_contains("checked");

@@ -1,6 +1,8 @@
 //! [`sync_color_scheme`], mirroring a [`ColorScheme`] onto its element's
-//! [`Classes`] so the cascade re-themes.
+//! [`Classes`] so the cascade re-themes, and the scheme as a CSS
+//! `color-scheme` value, the scheme a browser draws its own controls in.
 use crate::prelude::*;
+use crate::style::*;
 use beet_core::prelude::*;
 
 impl ColorScheme {
@@ -10,6 +12,18 @@ impl ColorScheme {
 			Self::Light => Self::DARK_CLASS,
 			Self::Dark => Self::LIGHT_CLASS,
 		}
+	}
+}
+
+/// The CSS `color-scheme` keyword, `light` or `dark`.
+impl AsCssValue for ColorScheme {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::Light => "light",
+			Self::Dark => "dark",
+		}
+		.xmap(CssValue::expression)
+		.xok()
 	}
 }
 

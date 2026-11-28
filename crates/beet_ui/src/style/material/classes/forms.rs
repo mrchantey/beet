@@ -153,6 +153,16 @@ pub fn checkbox_base() -> Rule {
 		.with_token(common_props::ForegroundColor,colors::OnSurface).unwrap()
 }
 
+/// The browser's checkbox at Material's 18px box rather than its own 13px.
+/// Screen only: the terminal's marker is its glyphs, which a width would clip.
+pub fn checkbox_size_screen() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::class(CHECKBOX))
+		.with_value(common_props::Width, Length::Rem(1.125))
+		.with_value(common_props::Height, Length::Rem(1.125))
+}
+
 /// Focused checkbox - primary-colored. The marker *is* the control on the
 /// terminal, so focus tints the glyph rather than a border.
 pub fn checkbox_focus() -> Rule {

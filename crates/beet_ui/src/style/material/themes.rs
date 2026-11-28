@@ -5,6 +5,7 @@ use material_colors::color::Argb;
 use crate::style::material::colors;
 use crate::style::material::tones;
 use crate::style::material::classes;
+use crate::style::common_props;
 
 /// Color conversion helpers for material-colors integration.
 #[extend::ext(name=MaterialColorExt)]
@@ -105,6 +106,16 @@ pub(crate) fn dark_scheme() -> Rule {
 		.with_token(colors::Scrim, tones::NeutralDark0).unwrap()
 		.with_token(colors::InverseSurface, tones::NeutralLight90).unwrap()
 		.with_token(colors::InverseOnSurface, tones::NeutralLight20).unwrap()
+}
+
+/// How the browser draws its own controls under `scheme`: in that scheme, so
+/// a native popup or spinner matches the page rather than the OS, and filled
+/// with the `Primary` role, the accent every Material control wears.
+pub(crate) fn native_controls(scheme: ColorScheme) -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(scheme.class()))
+		.with_value(common_props::ColorSchemeProp, scheme)
+		.with_token(common_props::AccentColorProp, colors::Primary).unwrap()
 }
 
 /// The fixed accent roles, the same tones in both schemes: a fill that keeps

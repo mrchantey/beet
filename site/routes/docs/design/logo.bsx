@@ -26,14 +26,14 @@ a `<Rule>` cannot express.
 		<div class="logo-panel">
 			<fieldset class="card-outlined logo-group">
 				<legend class="text-title-small">Favourites</legend>
-				<div class="design-row">
+				<div class="logo-actions">
 					<Button id="logo-save" variant=ButtonVariant::Tonal action>Save</Button>
 					<Button id="logo-save-as" variant=ButtonVariant::Tonal action>Save as…</Button>
 				</div>
 				<ul id="logo-favourites" class="logo-favourites"></ul>
 			</fieldset>
 			<form id="logo-controls"></form>
-			<div class="design-row">
+			<div class="logo-actions">
 				<Button id="logo-reset" variant=ButtonVariant::Outlined action>Reset</Button>
 				<IconButton id="logo-swap" variant=ButtonVariant::Outlined type="button" title="Swap primary and secondary: every part on one moves to the other" aria-label="Swap primary and secondary">
 					<Icon name=IconName::ArrowLeftRight/>

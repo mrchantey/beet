@@ -254,7 +254,9 @@ impl Plugin for FormPlugin {
 	}
 }
 
-/// Give each form control a default editable [`Value`] so typing lands on it.
+/// Give each form control a default editable [`Value`] so typing lands on it,
+/// its authored `value` attribute where it has one, as a browser's default
+/// value, so the terminal paints what the web shows.
 ///
 /// A control bound by `name` alone (not a [`FieldRef`]/[`Document`]) has no
 /// `Value` for [`write_focus_input`](crate::prelude::write_focus_input) to edit
@@ -271,15 +273,21 @@ impl Plugin for FormPlugin {
 /// widget's `{field}` spread lands as a deferred insert, so at the moment the
 /// element is added a bound control does not yet look like one.
 fn ensure_form_field_value(
-	elements: Populated<
-		(Entity, &Element),
-		(Without<Value>, Without<FieldRef>),
+	controls: Populated<
+		Entity,
+		(With<Element>, Without<Value>, Without<FieldRef>),
 	>,
+	elements: ElementQuery,
 	mut commands: Commands,
 ) {
-	for (entity, element) in elements.iter() {
-		if matches!(element.tag(), "input" | "textarea" | "select") {
-			commands.entity(entity).insert(Value::str(""));
+	for view in controls
+		.iter()
+		.filter_map(|entity| elements.get(entity).ok())
+	{
+		if matches!(view.tag(), "input" | "textarea" | "select") {
+			commands
+				.entity(view.entity)
+				.insert(Value::str(view.attribute_string("value")));
 		}
 	}
 }
@@ -478,6 +486,29 @@ mod test {
 			.xpect_contains("min=\"0\"")
 			.xnot()
 			.xpect_contains("max=");
+	}
+
+	/// An unbound control's authored `value` is its default, seeded as its
+	/// [`Value`] so the terminal paints it, and written once to the web.
+	#[beet_core::test]
+	fn authored_value_seeds_unbound_control() {
+		let mut world = test_ext::form_world();
+		let root = world
+			.spawn_template(
+				rsx! { <div><input type="number" value="3"/></div> },
+			)
+			.unwrap()
+			.id();
+		world.update_local();
+		world
+			.query_once::<(&Element, &Value)>()
+			.into_iter()
+			.find(|(element, _)| element.tag() == "input")
+			.map(|(_, value)| value.clone())
+			.unwrap()
+			.xpect_eq(Value::str("3"));
+		let html = test_ext::render_world(&mut world, root);
+		html.matches("value=\"3\"").count().xpect_eq(1);
 	}
 
 	/// A focused `TextField` widget bound to a document field is editable: typing

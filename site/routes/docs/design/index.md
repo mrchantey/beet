@@ -35,6 +35,7 @@ tokens, never raw CSS.
 - [Button](/docs/design/button)
 - [Error Text](/docs/design/error_text)
 - [Form](/docs/design/form)
+- [Inputs](/docs/design/inputs)
 - [Select](/docs/design/select)
 - [Table](/docs/design/table)
 - [Text Field](/docs/design/text_field)

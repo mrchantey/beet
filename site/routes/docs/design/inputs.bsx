@@ -1,0 +1,89 @@
+<!--
+Every input widget on one page, each in its variants and states, so a change
+to a control's rules is checked against all the others at once.
+-->
+<article {RouteMeta{visibility: RouteVisibility::Unlisted}}>
+	<h1>Inputs</h1>
+	<p>
+		Every input widget on one page, in each variant and state. The pages for <a href="/docs/design/button">buttons</a>, <a href="/docs/design/text_field">text fields</a>, <a href="/docs/design/select">selects</a> and <a href="/docs/design/form">forms</a> take each one alone.
+	</p>
+	<h2>Buttons</h2>
+	<div class="design-row">
+		<Button variant=ButtonVariant::Filled action>Filled</Button>
+		<Button variant=ButtonVariant::Tonal action>Tonal</Button>
+		<Button variant=ButtonVariant::Elevated action>Elevated</Button>
+		<Button variant=ButtonVariant::Outlined action>Outlined</Button>
+		<Button variant=ButtonVariant::Text action>Text</Button>
+	</div>
+	<div class="design-row">
+		<Button variant=ButtonVariant::Secondary action>Secondary</Button>
+		<Button variant=ButtonVariant::Tertiary action>Tertiary</Button>
+		<Button variant=ButtonVariant::Error action>Error</Button>
+		<Button variant=ButtonVariant::Filled action disabled>Disabled</Button>
+	</div>
+	<h2>Icon Buttons</h2>
+	<div class="design-row">
+		<IconButton variant=ButtonVariant::Filled type="button" aria-label="Download"><Icon name=IconName::Download/></IconButton>
+		<IconButton variant=ButtonVariant::Tonal type="button" aria-label="Swap"><Icon name=IconName::ArrowLeftRight/></IconButton>
+		<IconButton variant=ButtonVariant::Outlined type="button" aria-label="Close"><Icon name=IconName::X/></IconButton>
+		<IconButton variant=ButtonVariant::Text type="button" aria-label="Close"><Icon name=IconName::X/></IconButton>
+	</div>
+	<h2>Text Fields</h2>
+	<div class="design-row">
+		<label>Outlined<TextField variant=TextFieldVariant::Outlined placeholder="Ada Lovelace"/></label>
+		<label>Filled<TextField variant=TextFieldVariant::Filled placeholder="Ada Lovelace"/></label>
+		<label>Text<TextField variant=TextFieldVariant::Text placeholder="Ada Lovelace"/></label>
+	</div>
+	<div class="design-row">
+		<label>Password<TextField sensitive placeholder="hunter2"/></label>
+		<label>Disabled<TextField placeholder="Read only" disabled/></label>
+	</div>
+	<h2>Number Fields</h2>
+	<div class="design-row">
+		<label>Outlined<NumberField variant=TextFieldVariant::Outlined min=0.0 max=10.0 step=1.0 value="3"/></label>
+		<label>Filled<NumberField variant=TextFieldVariant::Filled step=0.1 value="0.5"/></label>
+		<label>Text<NumberField variant=TextFieldVariant::Text value="42"/></label>
+	</div>
+	<h2>Text Area</h2>
+	<div class="design-row">
+		<label>Notes<TextArea variant=TextFieldVariant::Outlined placeholder="A few lines" rows="3"/></label>
+	</div>
+	<h2>Selects</h2>
+	<div class="design-row">
+		<label>Outlined
+			<Select variant=SelectVariant::Outlined name="pizza-outlined">
+				<option value="hawaiian">Hawaiian</option>
+				<option value="pepperoni">Pepperoni</option>
+				<option value="margherita">Margherita</option>
+			</Select>
+		</label>
+		<label>Filled
+			<Select variant=SelectVariant::Filled name="pizza-filled">
+				<option value="hawaiian">Hawaiian</option>
+				<option value="pepperoni">Pepperoni</option>
+				<option value="margherita">Margherita</option>
+			</Select>
+		</label>
+		<label>Text
+			<Select variant=SelectVariant::Text name="pizza-text">
+				<option value="hawaiian">Hawaiian</option>
+				<option value="pepperoni">Pepperoni</option>
+				<option value="margherita">Margherita</option>
+			</Select>
+		</label>
+	</div>
+	<h2>Checkboxes</h2>
+	<div class="design-row">
+		<label>Unchecked<Checkbox name="unchecked"/></label>
+		<label>Checked<Checkbox name="checked" checked/></label>
+		<label>Disabled<Checkbox name="disabled" disabled/></label>
+	</div>
+	<h2>Native</h2>
+	<p>
+		The browser's own range and colour inputs, filled with the theme's primary colour.
+	</p>
+	<div class="design-row">
+		<label>Range<input type="range" min="0" max="100" value="40"/></label>
+		<label>Colour<input type="color" value="#006c4f"/></label>
+	</div>
+</article>

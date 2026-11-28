@@ -99,6 +99,7 @@ impl PropResolver {
 		[
 			("color", prop::<ForegroundColor>()),
 			("background-color", prop::<BackgroundColor>()),
+			("accent-color", prop::<AccentColorProp>()),
 			("display", prop::<DisplayProp>()),
 			("flex-direction", prop::<FlexDirectionProp>()),
 			("flex-wrap", prop::<FlexWrapProp>()),

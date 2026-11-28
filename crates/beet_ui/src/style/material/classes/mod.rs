@@ -52,6 +52,7 @@ pub fn all_rules() -> Vec<Rule> {
 		button_tertiary(),
 		button_error(),
 		button_icon(),
+		button_icon_standard(),
 		// the focus ring trails every variant so it wins their border color
 		button_focus(),
 		card_filled(),
@@ -132,6 +133,7 @@ pub fn all_rules() -> Vec<Rule> {
 		input_filled(),
 		input_text(),
 		checkbox_base(),
+		checkbox_size_screen(),
 		select_base(),
 		select_outlined(),
 		select_filled(),

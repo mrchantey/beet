@@ -212,7 +212,7 @@ pub(crate) fn default_token_map() -> CssTokenMap {
 /// The Material component rules: the theme's own copy of the user agent's
 /// [`non_visual_rule`] (so metadata/scripting tags resolve to
 /// `display: none`), the component [`classes::all_rules`], the light/dark
-/// scheme rules, and last its copy of the user agent's
+/// scheme rules and how each draws the browser's own controls, and last its copy of the user agent's
 /// [`hidden_attribute_rule`], an author rule ending the set so `hidden` wins
 /// over a component class's `display`.
 pub(crate) fn default_material_rules() -> Vec<Rule> {
@@ -221,6 +221,8 @@ pub(crate) fn default_material_rules() -> Vec<Rule> {
 		.chain([
 			themes::light_scheme(),
 			themes::dark_scheme(),
+			themes::native_controls(ColorScheme::Light),
+			themes::native_controls(ColorScheme::Dark),
 			hidden_attribute_rule(),
 		])
 		.collect()
