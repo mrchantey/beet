@@ -1,5 +1,5 @@
 //! Markup-friendly names for the [`common_props`](crate::style::common_props)
-//! property tokens and the Material colour-role tokens.
+//! property tokens and the Material design tokens.
 //!
 //! The typed Rust API names a declaration by its token type
 //! (`common_props::DisplayProp`) and its value by the Rust enum form
@@ -9,16 +9,21 @@
 //!
 //! - [`PropResolver::name_map`]: a kebab property name -> a [`PropResolver`] that parses a
 //!   [`DataLiteral`] into the same [`TokenValue`] the typed `with_value` produces;
-//! - [`color_role_map`]: a Material role name (`Primary`) -> its token, for the
-//!   `@token:Role` token-to-token binding form.
+//! - [`design_token_map`]: a Material design token name, a colour role
+//!   (`Primary`), a typography ref (`TypefaceMono`) or a shape (`ShapeMedium`),
+//!   -> its token, for the
+//!   `@token:Name` token-to-token binding form.
 use crate::prelude::*;
 use crate::style::common_props::*;
 // disambiguate the common_props tokens from bevy's same-named `FontSize` /
 // `BackgroundColor`, which `beet_core::prelude` re-exports under `bevy_default`;
 // an explicit import shadows both globs (the compiler's suggested fix).
+use crate::style::ShapeProps;
 use crate::style::common_props::BackgroundColor;
 use crate::style::common_props::FontSize;
 use crate::style::material::colors;
+use crate::style::material::geometry;
+use crate::style::material::typography;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::reflect::FromReflect;
@@ -100,6 +105,7 @@ impl PropResolver {
 			("flex-grow", prop::<FlexGrowProp>()),
 			("flex-shrink", prop::<FlexShrinkProp>()),
 			("flex-basis", prop::<FlexBasisProp>()),
+			("order", prop::<FlexOrderProp>()),
 			("align-items", prop::<AlignItemsProp>()),
 			("align-content", prop::<AlignContentProp>()),
 			("align-self", prop::<AlignSelfProp>()),
@@ -117,7 +123,7 @@ impl PropResolver {
 			("max-height", prop::<MaxHeight>()),
 			("padding", prop::<Padding>()),
 			("margin", prop::<MarginProp>()),
-			("border-radius", prop::<ShapeProp>()),
+			("border-radius", prop::<ShapeProps>()),
 			("box-shadow", prop::<ElevationProp>()),
 			("border-color", prop::<BorderColorProp>()),
 			("border-top-width", prop::<BorderTopWidth>()),
@@ -136,6 +142,7 @@ impl PropResolver {
 			("position-try-fallbacks", prop::<PositionTryProp>()),
 			("cursor", prop::<CursorProp>()),
 			("transform", prop::<TransformProp>()),
+			("font-family", prop::<FontFamilyProp>()),
 			("font-size", prop::<FontSize>()),
 			("font-weight", prop::<FontWeightProp>()),
 			("line-height", prop::<LineHeight>()),
@@ -167,11 +174,17 @@ impl PropResolver {
 		.collect()
 	}
 }
-/// Maps a Material colour-role name (`Primary`, `OnSurface`) to its token, the
-/// target of a `<Rule>` `@token:Role` binding. The names match the
-/// [`material::colors`](crate::style::material::colors) token idents.
-pub(crate) fn color_role_map() -> HashMap<SmolStr, Token> {
+/// Maps a Material design token name to its token, the target of a `<Rule>`
+/// `@token:Name` binding: a colour role (`Primary`, `OnSurface`), a typography
+/// ref (`TypefaceMono`, `FontSizeLabelMedium`, `WeightBold`) or a shape
+/// (`ShapeMedium`). The names match the token idents of
+/// [`material::colors`](crate::style::material::colors),
+/// [`material::typography`](crate::style::material::typography) and
+/// [`material::geometry`](crate::style::material::geometry).
+pub(crate) fn design_token_map() -> HashMap<SmolStr, Token> {
 	use colors::*;
+	use geometry::*;
+	use typography::*;
 	[
 		("Primary", Primary.into()),
 		("OnPrimary", OnPrimary.into()),
@@ -209,6 +222,29 @@ pub(crate) fn color_role_map() -> HashMap<SmolStr, Token> {
 		("OnBackground", OnBackground.into()),
 		("Shadow", Shadow.into()),
 		("Scrim", Scrim.into()),
+		("TypefaceBrand", TypefaceBrand.into()),
+		("TypefacePlain", TypefacePlain.into()),
+		("TypefaceMono", TypefaceMono.into()),
+		("WeightRegular", WeightRegular.into()),
+		("WeightMedium", WeightMedium.into()),
+		("WeightBold", WeightBold.into()),
+		("WeightHeavy", WeightHeavy.into()),
+		("FontSizeTitleLarge", FontSizeTitleLarge.into()),
+		("FontSizeTitleMedium", FontSizeTitleMedium.into()),
+		("FontSizeTitleSmall", FontSizeTitleSmall.into()),
+		("FontSizeBodyLarge", FontSizeBodyLarge.into()),
+		("FontSizeBodyMedium", FontSizeBodyMedium.into()),
+		("FontSizeBodySmall", FontSizeBodySmall.into()),
+		("FontSizeLabelLarge", FontSizeLabelLarge.into()),
+		("FontSizeLabelMedium", FontSizeLabelMedium.into()),
+		("FontSizeLabelSmall", FontSizeLabelSmall.into()),
+		("ShapeNone", ShapeNone.into()),
+		("ShapeExtraSmall", ShapeExtraSmall.into()),
+		("ShapeSmall", ShapeSmall.into()),
+		("ShapeMedium", ShapeMedium.into()),
+		("ShapeLarge", ShapeLarge.into()),
+		("ShapeExtraLarge", ShapeExtraLarge.into()),
+		("ShapeFull", ShapeFull.into()),
 	]
 	.into_iter()
 	.map(|(name, token)| (SmolStr::new_static(name), token))

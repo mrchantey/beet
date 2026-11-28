@@ -23,6 +23,12 @@ pub enum IconName {
 	Sun,
 	/// The dark scheme (Lucide `moon`).
 	Moon,
+	/// Close or delete (Lucide `x`).
+	X,
+	/// Swap two things (Lucide `arrow-left-right`).
+	ArrowLeftRight,
+	/// Save a file (Lucide `download`).
+	Download,
 }
 
 impl IconName {
@@ -46,6 +52,15 @@ impl IconName {
 				"m19.07 4.93-1.41 1.41",
 			],
 			Self::Moon => &["M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"],
+			Self::X => &["M18 6 6 18", "m6 6 12 12"],
+			Self::ArrowLeftRight => {
+				&["M8 3 4 7l4 4", "M4 7h16", "m16 21 4-4-4-4", "M20 17H4"]
+			}
+			Self::Download => &[
+				"M12 15V3",
+				"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4",
+				"m7 10 5 5 5-5",
+			],
 		}
 	}
 
@@ -56,6 +71,9 @@ impl IconName {
 			Self::Contrast => "◐",
 			Self::Sun => "☀",
 			Self::Moon => "☾",
+			Self::X => "✕",
+			Self::ArrowLeftRight => "⇄",
+			Self::Download => "⤓",
 		}
 	}
 }

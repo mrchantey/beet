@@ -198,9 +198,12 @@ impl AsCssValue for Elevation {
 	}
 }
 
+// A box's corner radii, one [`Shape`] for all four corners; not inherited, as
+// CSS's `border-radius` is not.
 css_property!(
 	ShapeProps,
 	Shape,
+	TokenInheritance::NotInherited,
 	"border-top-left-radius",
 	"border-top-right-radius",
 	"border-bottom-right-radius",

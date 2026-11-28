@@ -1,9 +1,9 @@
 //! The browser half of the deploy skill's client verification (check `b`),
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
-//! prove the counter page's first paint, in-page navigability, that the
-//! unlisted docs stay out of sight, asset store topology and the desktop and
-//! mobile layouts.
+//! prove the counter page's first paint, the logo designer's controls, in-page
+//! navigability, that the unlisted docs stay out of sight, asset store
+//! topology and the desktop and mobile layouts.
 //!
 //! Client-side interactivity is not asserted here: the deployed site does not
 //! yet boot the wasm runtime its pages could carry (`<Wasm/>`, see
@@ -15,10 +15,12 @@
 //! the `crypto.randomUUID` production-miss lesson), 4xx/5xx responses (a
 //! failed favicon raises no console error), and the request log.
 //!
-//! Parameterized by `BEET_BASE_URL` so the same test verifies every stage:
+//! Parameterized by `BEET_BASE_URL` so the same test verifies every stage. A
+//! local server runs in the prod stage, since a dev one lists the unlisted docs
+//! ([`RouteMeta::is_browsable`]):
 //!
 //! ```sh
-//! cargo run -p beet-cli -- --entry=site serve --server=http   # note the bound port
+//! cargo run -p beet-cli -- --entry=site --stage=prod serve --server=http   # note the bound port
 //! BEET_BASE_URL=http://localhost:8337 cargo test --test site_browser \
 //!   --features router,json,testing,webdriver -- --include-ignored
 //! ```
@@ -61,9 +63,12 @@ async fn verifies_client() {
 	page.find_text("More").await;
 	page.find_text("Less").await;
 
+	cross_log!("stage: counter done");
+	verify_logo_designer(&mut page, &base).await;
+
 	// in-page navigability: the site's own links reach the blog and a post
 	// (proves navigation, not just direct loads)
-	cross_log!("stage: counter done");
+	cross_log!("stage: logo designer done");
 	// `Page::click` re-queries on staleness: the client-side router
 	// re-renders the page, invalidating held node references
 	page.navigate(&base).await.unwrap();
@@ -208,7 +213,12 @@ async fn verifies_client() {
 	cross_log!("stage: desktop layout done");
 	for width in [375, 320] {
 		page.set_viewport(width, 812).await.unwrap();
-		for path in ["/", "/blog", "/blog/bevys-five-and-beets-alive"] {
+		for path in [
+			"/",
+			"/blog",
+			"/blog/bevys-five-and-beets-alive",
+			"/docs/design/logo",
+		] {
 			page.navigate(&format!("{base}{path}")).await.unwrap();
 			page.find("body").await;
 			page.xpect_no_horizontal_overflow().await;
@@ -241,6 +251,60 @@ async fn verifies_client() {
 		.xpect_empty();
 
 	page.kill().await.unwrap();
+}
+
+/// The logo designer builds its controls from the page's prototypes, lays
+/// each knob out as one row, and redraws when a knob or its value changes.
+async fn verify_logo_designer(page: &mut Page, base: &str) {
+	page.navigate(&format!("{base}/docs/design/logo"))
+		.await
+		.unwrap();
+	page.find("#logo-knob-gap").await;
+	page.evaluate_value(
+		r#"(async () => {
+			const faults = [];
+			// a redraw lands once the theme tones resolve
+			const settle = () => new Promise(resolve => setTimeout(resolve, 100));
+			const preview = () => document.querySelector('#logo-preview').innerHTML;
+			const range = document.querySelector('#logo-knob-gap');
+			const value = range.parentElement.querySelector('input[type=number]');
+			// a prototype's own marker never reaches a clone
+			if (document.querySelectorAll('#logo-controls [data-prototype]').length)
+				faults.push('a clone kept its data-prototype');
+			// label, range and value share one row
+			const row = [range.labels[0], range, value].map(el => el.getBoundingClientRect());
+			if (row.some(rect => rect.bottom < row[1].top || rect.top > row[1].bottom))
+				faults.push('the gap knob is not one row');
+			// dragging the range redraws and moves the value
+			const before = preview();
+			range.value = 0.3;
+			range.dispatchEvent(new Event('input'));
+			await settle();
+			if (preview() === before) faults.push('the range did not redraw');
+			if (value.value !== '0.3') faults.push(`the value reads ${value.value}`);
+			// typing the value moves the range
+			value.value = 0.1;
+			value.dispatchEvent(new Event('input'));
+			await settle();
+			if (range.value !== '0.1') faults.push(`the range reads ${range.value}`);
+			// an edit that is not an object is flagged, not loaded
+			const changed = document.querySelector('#logo-changed');
+			changed.value = '[';
+			changed.dispatchEvent(new Event('input'));
+			if (document.querySelector('#logo-changed-error').hidden)
+				faults.push('invalid json was not flagged');
+			changed.dispatchEvent(new Event('blur'));
+			return faults;
+		})()"#,
+	)
+	.await
+	.unwrap()
+	.as_list()
+	.unwrap()
+	.iter()
+	.filter_map(|fault| fault.as_str().ok().map(str::to_string))
+	.collect::<Vec<_>>()
+	.xpect_empty();
 }
 
 /// The desktop layout facts a page is judged by.

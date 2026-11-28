@@ -21,11 +21,12 @@
 //! is a declaration whose key is a kebab property name
 //! [`PropResolver::name_map`] and whose value is the BSX
 //! enum form (`Flex`, `Rem(1.0)`), parsed identically to the typed
-//! `Rule::with_value`. A `"@token:Role"` value is a token-to-token binding
-//! (`Rule::with_token`), the markup form of `color_scheme_rules`.
+//! `Rule::with_value`. A `"@token:Name"` value is a token-to-token binding
+//! (`Rule::with_token`) to a colour role, a typography ref or a shape
+//! ([`design_token_map`]), the markup form of `color_scheme_rules`.
 use crate::prelude::*;
 use crate::style::PropResolver;
-use crate::style::color_role_map;
+use crate::style::design_token_map;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
@@ -106,7 +107,7 @@ fn parse_rule(el: &BsxElement) -> Result<Rule> {
 /// Apply a sequence of `(kebab-prop-name, value)` declarations onto `rule`, the
 /// shared body of both [`parse_rule`] (the `<Rule>` tag) and the `bx:style`
 /// directive. Each prop name resolves through [`PropResolver::name_map`] and its value is
-/// either a `"@token:Role"` token-to-token binding ([`Rule::with_token`]) or a
+/// either a `"@token:Name"` token-to-token binding ([`Rule::with_token`]) or a
 /// literal parsed against the property's value type ([`Rule::insert`]), keeping
 /// the two markup surfaces in lockstep with the typed `Rule::with_value` API.
 ///
@@ -117,19 +118,20 @@ pub(crate) fn apply_declarations<'a>(
 	declarations: impl IntoIterator<Item = (&'a str, &'a AttrValue)>,
 ) -> Result<Rule> {
 	let prop_names = PropResolver::name_map();
-	let role_names = color_role_map();
+	let token_names = design_token_map();
 	for (key, value) in declarations {
 		let resolver = prop_names.get(key).ok_or_else(|| {
 			bevyhow!("`{context}`: `{key}` is not a known style property")
 		})?;
 		rule = match token_binding(value) {
-			// `"@token:Role"`: a token-to-token binding, not a literal value.
-			Some(role) => {
-				let token = role_names.get(role).cloned().ok_or_else(|| {
-					bevyhow!(
-						"`{context}`: `@token:{role}` is not a known colour role"
-					)
-				})?;
+			// `"@token:Name"`: a token-to-token binding, not a literal value.
+			Some(name) => {
+				let token =
+					token_names.get(name).cloned().ok_or_else(|| {
+						bevyhow!(
+							"`{context}`: `@token:{name}` is not a known design token"
+						)
+					})?;
 				rule.with_token(resolver.token.clone(), token)?
 			}
 			// otherwise a literal value parsed against the property's value type.
@@ -266,8 +268,8 @@ fn parse_max_width(value: &str) -> Option<MediaQuery> {
 		.map(MediaQuery::MaxWidth)
 }
 
-/// The `@token:Role` role name carried by an attribute value, if it is a quoted
-/// `"@token:Role"` token-binding form.
+/// The token name carried by an attribute value, if it is a quoted
+/// `"@token:Name"` token-binding form.
 fn token_binding(value: &AttrValue) -> Option<&str> {
 	let text = match value {
 		AttrValue::Str(text) => text.as_str(),
@@ -321,6 +323,7 @@ mod test {
 	use super::*;
 	use crate::style::common_props;
 	use crate::style::material::MaterialStylePlugin;
+	use crate::style::material::typography;
 
 	/// Build a `<Rule>` markup string and return the single rule it inserted into
 	/// the live [`RuleSet`] of a Material world.
@@ -472,5 +475,18 @@ mod test {
 			TokenValue::Token(_)
 		)
 		.xpect_true();
+	}
+
+	/// A typography ref binds like a colour role, so a rule may wear the
+	/// theme's monospace family.
+	#[beet_core::test]
+	fn typography_token_binding_resolves() {
+		let rule = rule_from(
+			r#"<Rule class="mono" font-family="@token:TypefaceMono"/>"#,
+		);
+		rule.get(&common_props::FontFamilyProp.into())
+			.unwrap()
+			.clone()
+			.xpect_eq(TokenValue::Token(typography::TypefaceMono.into()));
 	}
 }

@@ -144,7 +144,8 @@ impl Page {
 						.filter(el => el.getBoundingClientRect().right
 							> document.documentElement.clientWidth + 1)
 						.slice(0, 10)
-						.map(el => `${el.tagName}.${el.className}`)"#,
+						// the attribute, since an svg's `className` is an object
+						.map(el => `${el.tagName}.${el.getAttribute('class') ?? ''}`)"#,
 				)
 				.await?
 				.as_list()

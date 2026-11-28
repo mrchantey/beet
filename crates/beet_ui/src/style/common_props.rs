@@ -31,7 +31,6 @@ pub(crate) fn token_map()->CssTokenMap{
 		.insert(MaxWidth)
 		.insert(Padding)
 		.insert(GapProp)
-		.insert(ShapeProp)
 		.insert(ElevationProp)
 		.insert(OutlineWidth)
 		.insert(OutlineOffset)
@@ -49,6 +48,7 @@ pub(crate) fn token_map()->CssTokenMap{
 		.insert(FlexGrowProp)
 		.insert(FlexShrinkProp)
 		.insert(FlexBasisProp)
+		.insert(FlexOrderProp)
 		.insert(AlignItemsProp)
 		.insert(AlignSelfProp)
 		.insert(AlignContentProp)
@@ -133,7 +133,6 @@ css_property!(MinWidth, Length, TokenInheritance::NotInherited, "min-width");
 css_property!(MaxWidth, Length, TokenInheritance::NotInherited, "max-width");
 css_property!(Padding, Spacing, TokenInheritance::NotInherited, "padding");
 css_property!(GapProp, Length, TokenInheritance::NotInherited, "gap");
-css_property!(ShapeProp, Shape, TokenInheritance::NotInherited, "border-radius");
 canonical_property!(ElevationProp, Elevation, TokenInheritance::NotInherited, "box-shadow");
 css_property!(OutlineWidth, Length, TokenInheritance::NotInherited, "border-width");
 css_property!(OutlineOffset, Length, TokenInheritance::NotInherited, "outline-offset");

@@ -1,6 +1,9 @@
 // The logo designer on `docs/design/logo`: a control per `BeetLogo` parameter
 // and per theme key, a live preview, and favourites kept in the visitor's
 // colour preferences document as entities, each a `Name` and a `Logo`.
+//
+// Every element built here is a clone of one of the page's `data-prototype`
+// widgets, so the page decides every class and this script names none.
 (() => {
 	const { DEFAULTS: LOGO_DEFAULTS, PALETTES, PARTS, color, svg } = BeetLogo;
 	const NAME = "bevy_ecs::name::Name";
@@ -78,41 +81,53 @@
 	let rendering = 0;
 
 	const element = id => document.getElementById(`logo-${id}`);
-	const [controls, preview, gaps, changed, saveButton, favouriteList, note] = [
+	const [controls, preview, gaps, changed, changedError, saveButton, favouriteList, note] = [
 		"controls",
 		"preview",
 		"gaps",
 		"changed",
+		"changed-error",
 		"save",
 		"favourites",
 		"note",
 	].map(element);
+	const prototypes = element("prototypes");
+	/** a fresh copy of the page's prototype `name` */
+	function prototype(name) {
+		const copy = prototypes.querySelector(`[data-prototype="${name}"]`).cloneNode(true);
+		copy.removeAttribute("data-prototype");
+		return copy;
+	}
 	const knobs = [];
 
-	// build a fieldset per group, a row per knob
+	// build a fieldset per group, a row per knob: its label, its control and,
+	// for a range, the value to type
 	for (const [group, specs] of Object.entries(GROUPS)) {
-		const fieldset = document.createElement("fieldset");
-		fieldset.append(Object.assign(document.createElement("legend"), { textContent: group }));
+		const fieldset = prototype("group");
+		fieldset.querySelector("legend").textContent = group;
 		for (const [name, spec] of Object.entries(specs)) {
-			const input = document.createElement(spec.type === "select" ? "select" : "input");
-			if (spec.type === "select") {
-				input.append(...spec.options.map(option => new Option(option, option)));
-			} else {
-				input.type = spec.type;
-				Object.assign(input, { min: spec.min ?? "", max: spec.max ?? "", step: spec.step ?? "" });
-			}
+			const input = prototype(spec.type);
+			if (spec.type === "select") input.append(...spec.options.map(option => new Option(option, option)));
+			if (spec.type === "range") Object.assign(input, { min: spec.min, max: spec.max, step: spec.step });
 			input.id = `logo-knob-${name}`;
-			const knob = { name, spec, input, output: document.createElement("output"), param: spec.param ?? (() => name) };
+			const value = spec.type === "range" ? prototype("value") : null;
+			if (value) Object.assign(value, { min: spec.min, max: spec.max, step: spec.step, ariaLabel: `${name} value` });
+			const knob = { name, spec, input, value, param: spec.param ?? (() => name) };
 			input.oninput = () => {
 				params[knob.param()] = { range: Number(input.value), checkbox: input.checked }[input.type] ?? input.value;
 				render();
 			};
+			// a value mid edit, ie empty, waits for a number
+			if (value) value.oninput = () => {
+				if (value.value === "" || Number.isNaN(value.valueAsNumber)) return;
+				params[knob.param()] = value.valueAsNumber;
+				render();
+			};
 			knobs.push(knob);
-			fieldset.append(
-				Object.assign(document.createElement("label"), { htmlFor: input.id, textContent: name }),
-				input,
-				knob.output,
-			);
+			const row = prototype("knob");
+			Object.assign(row.querySelector("label"), { htmlFor: input.id, textContent: name });
+			row.append(...[input, value].filter(Boolean));
+			fieldset.append(row);
 		}
 		controls.append(fieldset);
 	}
@@ -125,38 +140,41 @@
 			const derived = await BeetTheme.tones(keys);
 			if (ticket !== rendering) return;
 			tones = derived;
-			note.textContent = "";
+			note.hidden = true;
 		} catch (err) {
 			if (ticket !== rendering) return;
 			note.textContent = `A changed key needs the colour library, which failed to load: ${err.message}`;
+			note.hidden = false;
 		}
 		draw();
 	}
 
 	function draw() {
-		for (const { spec, input, output, param } of knobs) {
+		// the control being typed in keeps its text, so the cursor stays put
+		const show = (control, value) => {
+			if (control && control !== document.activeElement) control.value = value;
+		};
+		for (const { spec, input, value: field, param } of knobs) {
 			const value = params[param()];
-			input.value = value;
+			show(input, value);
 			input.checked = value === true;
-			output.value = input.type === "range" ? value : "";
-			// a tone's swatch, titled with the colour it resolves to
+			show(field, value);
+			// a tone's value is a swatch, titled with the colour it resolves to
 			if (spec.swatch) {
-				output.style.background = output.title = color(params, tones, spec.swatch, params.mode);
-				output.style.borderRadius = "0.2rem";
-				output.style.color = value < 50 ? "#fff" : "#000";
+				field.style.background = field.title = color(params, tones, spec.swatch, params.mode);
+				field.style.color = value < 50 ? "#fff" : "#000";
 			}
 		}
 		// identical beets reach as far as they cut
 		const reach = knobs.find(knob => knob.name === "reach");
-		reach.input.disabled = params.identical;
-		if (params.identical) reach.input.value = reach.output.value = params.chamfer;
+		reach.input.disabled = reach.value.disabled = params.identical;
+		if (params.identical) reach.input.value = reach.value.value = params.chamfer;
 		// a frame that holds still, so a wider gap reads as smaller beets
 		preview.innerHTML = svg(params, tones, { tight: false });
 		gaps.replaceChildren(
 			...GAP_STEPS.map(gap => {
-				const button = document.createElement("button");
-				button.type = "button";
-				button.append(thumbnail({ ...params, gap }, false), `gap ${gap}`);
+				const button = prototype("gap");
+				button.append(thumbnail("gap-thumbnail", { ...params, gap }, false), `gap ${gap}`);
 				button.onclick = () => {
 					params.gap = gap;
 					render();
@@ -173,9 +191,9 @@
 		saveButton.textContent = current === null ? "Save" : `Save "${current}"${dirty ? " *" : ""}`;
 	}
 
-	/** the logo as an image rather than inline, so each svg's ids stay its own */
-	function thumbnail(values, tight = true) {
-		const image = new Image();
+	/** the logo as a `kind` image rather than inline, so each svg's ids stay its own */
+	function thumbnail(kind, values, tight = true) {
+		const image = prototype(kind);
 		image.src = `data:image/svg+xml,${encodeURIComponent(svg(values, tones, { tight }))}`;
 		return image;
 	}
@@ -204,12 +222,9 @@
 			...Object.entries(saved).map(([name, values]) => {
 				// worn in the page's scheme, as the preview is
 				values = { ...DEFAULTS, ...known(values), mode: params.mode };
-				const item = document.createElement("li");
-				item.classList.toggle("current", name === current);
-				const load = document.createElement("button");
-				load.type = "button";
-				load.className = "btn btn-text";
-				load.append(thumbnail(values), name);
+				const item = prototype("favourite");
+				const load = prototype(name === current ? "favourite-current" : "favourite-load");
+				load.append(thumbnail("favourite-thumbnail", values), name);
 				load.onclick = () => {
 					// knobs added since the save take their defaults, removed ones drop
 					Object.assign(params, values);
@@ -217,11 +232,8 @@
 					renderFavourites();
 					render();
 				};
-				const remove = document.createElement("button");
-				remove.type = "button";
-				remove.className = "btn btn-text";
-				remove.textContent = "×";
-				remove.title = `Delete "${name}"`;
+				const remove = prototype("favourite-delete");
+				remove.title = remove.ariaLabel = `Delete "${name}"`;
 				remove.onclick = () => {
 					if (!confirm(`Delete "${name}"?`)) return;
 					delete saved[name];
@@ -260,14 +272,14 @@
 			edited = JSON.parse(changed.value || "{}");
 		} catch { /* flagged below */ }
 		const valid = edited !== null && typeof edited === "object" && !Array.isArray(edited);
-		changed.classList.toggle("invalid", !valid);
+		changedError.hidden = valid;
 		if (!valid) return;
 		Object.assign(params, DEFAULTS, known(edited));
 		render();
 	};
 	// tidy the text once editing ends
 	changed.onblur = () => {
-		changed.classList.remove("invalid");
+		changedError.hidden = true;
 		draw();
 	};
 	element("swap").onclick = () => {
