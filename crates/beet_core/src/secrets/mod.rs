@@ -8,7 +8,8 @@
 //! - [`SecretStore`]: the erased-provider seam, keyed by [`SecretRef`] and
 //!   scoped by [`SecretScope`], resolved by ancestry (`AncestorQuery<&SecretStore>`,
 //!   the nearest declaration winning, as for a `BlobStore`). Providers:
-//!   [`EnvSecretStore`] (the launch's environment, read-only) here, AWS
+//!   [`EnvSecretStore`] (the launch's environment, read-only) and
+//!   [`MemorySecretStore`] (writable, gone with the process) here, AWS
 //!   parameter store and a secrets document as a stack's store in `beet_infra`
 //! - [`StoredSecret`]: one secret a process reads, a store and its key,
 //!   landed by a declaration and named by a consumer's relation
@@ -103,6 +104,7 @@
 //!   take `--vault=<path or uri>` for one age file by path.
 
 mod env_secret_store;
+mod memory_secret_store;
 #[cfg(feature = "vault")]
 mod open_secrets;
 #[cfg(feature = "vault")]
@@ -116,6 +118,7 @@ mod secrets_document;
 mod stored_secret;
 
 pub use env_secret_store::*;
+pub use memory_secret_store::*;
 #[cfg(feature = "vault")]
 pub use open_secrets::*;
 #[cfg(feature = "vault")]

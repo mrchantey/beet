@@ -251,6 +251,10 @@ base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11", default-features = false }
 # the keyed digest AWS Signature Version 4 derives its signing key with
 hmac = { version = "0.13", default-features = false }
+# P-256 for atproto: ES256 DPoP proofs and client assertions, the spaces
+# protocol's credential keys and key encapsulation. The generation matching
+# `sha2 0.11` and `hmac 0.13`; no tokio, compiles to wasm.
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha256"] }
 # SQLite for the `SqliteStore` backend: `bundled` compiles the engine in rather
 # than linking a system library, so it cross-compiles like the rest of the tree.
 # `ffi-sqlite-wasm-rs` is how it reaches the browser: rusqlite swaps

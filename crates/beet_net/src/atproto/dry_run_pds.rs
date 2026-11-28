@@ -38,6 +38,10 @@ pub struct DryRunPds {
 	writes: Arc<RwLock<HashMap<(RepoScope, Nsid, Rkey), Option<RecordEntry>>>>,
 	/// What this run uploaded, by scope and cid.
 	blobs: Arc<RwLock<HashMap<(RepoScope, Cid), Bytes>>>,
+	/// The spaces this run created or updated (`Some`) or deleted (`None`).
+	spaces: Arc<RwLock<HashMap<SpaceRef, Option<SpacePolicy>>>>,
+	/// The scopes this run cleared, read as empty beneath its later writes.
+	cleared: Arc<RwLock<HashSet<RepoScope>>>,
 }
 
 impl DryRunPds {
@@ -50,7 +54,58 @@ impl DryRunPds {
 			repo,
 			writes: default(),
 			blobs: default(),
+			spaces: default(),
+			cleared: default(),
 		}
+	}
+
+	fn is_cleared(&self) -> bool {
+		self.cleared
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+			.contains(self.repo.scope())
+	}
+
+	/// The policy of the scope's space as this run sees it: what it did to
+	/// the space, else the repo's.
+	async fn space(&self) -> Result<Option<SpacePolicy>> {
+		let Some(space) = self.repo.scope().space_ref() else {
+			bevybail!("{} is scoped to the public repo", self.describe());
+		};
+		let done = self
+			.spaces
+			.read()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+			.get(space)
+			.cloned();
+		match done {
+			Some(policy) => policy.xok(),
+			None => self.repo.get_space().await,
+		}
+	}
+
+	/// Record what this run did to the scope's space.
+	fn set_space(&self, policy: Option<SpacePolicy>) {
+		if let Some(space) = self.repo.scope().space_ref() {
+			self.spaces
+				.write()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.insert(space.clone(), policy);
+		}
+	}
+
+	/// Refuse a write the repo would: the authority's own space must exist.
+	async fn check_writable(&self) -> Result {
+		let RepoScope::Space { space, author } = self.repo.scope() else {
+			return OK;
+		};
+		if author == &space.authority && self.space().await?.is_none() {
+			bevybail!(
+				"SpaceNotFound: `{space}` does not exist, so its authority \
+				 cannot write there: create it first (`Pds::create_space`)"
+			);
+		}
+		OK
 	}
 
 	/// What this run did at `collection` and `rkey`: `None` when it did
@@ -83,15 +138,17 @@ impl DryRunPds {
 	) -> Result<Option<RecordEntry>> {
 		match self.written(&collection, &rkey) {
 			Some(entry) => entry.xok(),
+			None if self.is_cleared() => Ok(None),
 			None => self.repo.get_record(&collection, &rkey).await,
 		}
 	}
 
 	async fn list(&self, collection: Nsid) -> Result<Vec<RecordEntry>> {
-		let mut entries = self
-			.repo
-			.list_records(&collection)
-			.await?
+		let listed = match self.is_cleared() {
+			true => Vec::new(),
+			false => self.repo.list_records(&collection).await?,
+		};
+		let mut entries = listed
 			.into_iter()
 			.map(|entry| (entry.rkey().clone(), entry))
 			.collect::<HashMap<_, _>>();
@@ -137,6 +194,8 @@ impl PdsProvider for DryRunPds {
 			repo: self.repo.scoped(scope)?,
 			writes: self.writes.clone(),
 			blobs: self.blobs.clone(),
+			spaces: self.spaces.clone(),
+			cleared: self.cleared.clone(),
 		});
 		scoped.xok()
 	}
@@ -158,6 +217,7 @@ impl PdsProvider for DryRunPds {
 	) -> SendBoxedFuture<Result<StrongRef>> {
 		let this = self.clone();
 		Box::pin(async move {
+			this.check_writable().await?;
 			let rkey = record.rkey().clone();
 			let uri = this.repo.uri(&collection, &rkey);
 			// checked against what the run has written over the repo
@@ -184,8 +244,12 @@ impl PdsProvider for DryRunPds {
 		collection: Nsid,
 		rkey: Rkey,
 	) -> SendBoxedFuture<Result> {
-		self.write(collection, rkey, None);
-		Box::pin(async { Ok(()) })
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_writable().await?;
+			this.write(collection, rkey, None);
+			OK
+		})
 	}
 
 	fn list_records(
@@ -222,6 +286,152 @@ impl PdsProvider for DryRunPds {
 				Some(bytes) => Ok(Some(bytes)),
 				None => repo.get_blob(&cid).await,
 			}
+		})
+	}
+
+	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			let mut cids = this.repo.list_blobs().await?;
+			cids.extend(
+				this.blobs
+					.read()
+					.unwrap_or_else(
+						bevy::platform::sync::PoisonError::into_inner,
+					)
+					.keys()
+					.filter(|(scope, _)| scope == this.repo.scope())
+					.map(|(_, cid)| cid.clone()),
+			);
+			cids.sort();
+			cids.dedup();
+			cids.xok()
+		})
+	}
+
+	fn blob_pool(&self) -> Option<SmolStr> { self.repo.provider().blob_pool() }
+
+	fn apply_writes(
+		&self,
+		writes: Vec<RecordWrite>,
+	) -> SendBoxedFuture<Result<Vec<Option<StrongRef>>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_writable().await?;
+			for write in &writes {
+				let found = this
+					.get(write.collection().clone(), write.rkey().clone())
+					.await?
+					.map(|entry| entry.cid);
+				write.check(
+					&this.repo.uri(write.collection(), write.rkey()),
+					found.as_ref(),
+				)?;
+			}
+			let mut results = Vec::with_capacity(writes.len());
+			for write in writes {
+				results.push(match write {
+					RecordWrite::Create { collection, record }
+					| RecordWrite::Update { collection, record } => this
+						.put_record(collection, record, Precondition::Any)
+						.await?
+						.xsome(),
+					RecordWrite::Delete { collection, rkey } => {
+						this.write(collection, rkey, None);
+						None
+					}
+				});
+			}
+			results.xok()
+		})
+	}
+
+	fn clear_records(&self) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_writable().await?;
+			let scope = this.repo.scope().clone();
+			this.writes
+				.write()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.retain(|(written, _, _), _| written != &scope);
+			this.cleared
+				.write()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.insert(scope);
+			OK
+		})
+	}
+
+	fn get_space(&self) -> SendBoxedFuture<Result<Option<SpacePolicy>>> {
+		let this = self.clone();
+		Box::pin(async move { this.space().await })
+	}
+
+	fn create_space(
+		&self,
+		policy: SpacePolicy,
+	) -> SendBoxedFuture<Result<bool>> {
+		let this = self.clone();
+		Box::pin(async move {
+			if this.space().await?.is_some() {
+				return Ok(false);
+			}
+			this.set_space(Some(policy));
+			Ok(true)
+		})
+	}
+
+	fn update_space(&self, policy: SpacePolicy) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			if this.space().await?.is_none() {
+				bevybail!("SpaceNotFound: {} has no space", this.describe());
+			}
+			this.set_space(Some(policy));
+			OK
+		})
+	}
+
+	fn delete_space(&self) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move {
+			if this.space().await?.is_none() {
+				bevybail!("SpaceNotFound: {} has no space", this.describe());
+			}
+			this.set_space(None);
+			OK
+		})
+	}
+
+	fn list_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			let mut spaces = this
+				.repo
+				.list_spaces(&r#type)
+				.await?
+				.into_iter()
+				.collect::<HashSet<_>>();
+			for (space, policy) in this
+				.spaces
+				.read()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.iter()
+				.filter(|(space, _)| {
+					space.r#type == r#type && &space.authority == this.did()
+				}) {
+				match policy {
+					Some(_) => spaces.insert(space.clone()),
+					None => spaces.remove(space),
+				};
+			}
+			let mut spaces = spaces.into_iter().collect::<Vec<_>>();
+			spaces.sort();
+			spaces.xok()
 		})
 	}
 }

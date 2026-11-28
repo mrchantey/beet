@@ -177,6 +177,14 @@ set `DEMO_PASSPHRASE` in group `default` of `secrets` (secrets.toml) (1 recipien
 
 Thirty-two unambiguous alphanumerics from the platform's entropy source, sealed and never printed. This is how beet's own `TF_STATE_PASSPHRASE` was born.
 
+Some are minted by signing in. An atproto account's credential is an OAuth session, never an app password, which reaches no space: `beet atproto/login <handle>` signs the declared `<AtprotoAccount/>` in and prints its session, piped straight into `secrets/set` under the name its `secret` attribute gives:
+
+```sh
+beet atproto/login beetmania.beet.org | beet secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var
+```
+
+A session's refresh token is single use, so each refresh writes the rotated session back through the store it was read from. The launch's environment only reads, so a session loaded from this document lasts the process that refreshed it, which suits a person signing in before a run; an unattended deploy keeps its session in its stack's store, which writes.
+
 ## Use it, with no `.env`
 
 Both records carry `role = "env_var"`. Run a command in their environment:

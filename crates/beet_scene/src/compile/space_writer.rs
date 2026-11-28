@@ -64,13 +64,17 @@ pub(super) struct SpaceWriter {
 }
 
 impl SpaceWriter {
-	pub fn new(space: Pds) -> Self {
+	/// The writer into `space`, created first if it does not exist, since
+	/// the authority's own space must exist before its first write.
+	pub async fn open(space: Pds) -> Result<Self> {
+		space.create_space().await?;
 		Self {
 			space,
 			written: default(),
 			unchanged: default(),
 			uploaded: default(),
 		}
+		.xok()
 	}
 
 	/// The `T` at `rkey`, `None` when there is none.

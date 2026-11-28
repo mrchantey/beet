@@ -236,7 +236,7 @@ fn load(markup: &str) -> Result<World> {
 fn authors_from_markup() {
 	let mut world = load(
 		r#"<AtprotoAccount handle="beet.org" did="did:plc:vgxy56shhs3t3b2mu2avizjf"
-			display_name="Beet" secret="BEET_ORG_APP_PASSWORD"/>"#,
+			display_name="Beet" secret="BEET_ORG_OAUTH"/>"#,
 	)
 	.unwrap();
 	let (entity, account) = world
@@ -251,7 +251,7 @@ fn authors_from_markup() {
 	account
 		.secret()
 		.clone()
-		.xpect_eq(Some("BEET_ORG_APP_PASSWORD".into()));
+		.xpect_eq(Some("BEET_ORG_OAUTH".into()));
 	PdsQuery::resolve(&mut world, entity)
 		.unwrap()
 		.id()

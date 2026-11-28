@@ -5,17 +5,23 @@
 //! every consumer clones, the `<AtprotoAccount/>` declaration whose attach
 //! lands one on its entity, and [`PdsQuery`] to resolve it. A handle is scoped
 //! to one repo of its account ([`RepoScope`]), the public one or an author's
-//! within a space, a package's being `Pds::space`, and every caller (the
-//! converge, the compiler) works on a scope without knowing which. Three
-//! providers:
+//! within a space, a package's being [`Pds::package_space`], and every caller
+//! (the converge, the compiler) works on a scope without knowing which. A
+//! space has a lifecycle the public repo lacks ([`Pds::create_space`], which
+//! the authority's own space needs before its first write, its
+//! [`SpacePolicy`], [`Pds::packages`] the account's package list) and every
+//! repo takes a batch ([`RecordWrite`]). Three providers, one conformance
+//! suite (`space::suite`) run over each:
 //!
 //! - [`EmulatorPds`], a repo laid out in any [`BlobStore`] that performs a
 //!   PDS's duties on write, for tests and for a PDS that never leaves the
 //!   machine, its records stored in canonical DAG-CBOR by default. Compiled
 //!   under `dag_cbor` alone: the data model needs no network.
-//! - `XrpcPds`, a real PDS over xrpc through a `RequestAuth` credential
-//!   seam, with did and handle resolution, behind the `atproto` feature,
-//!   which adds `json` for the wire.
+//! - `XrpcPds`, a real PDS over xrpc, the public repo through
+//!   `com.atproto.repo.*` and the account's own repo in a space through
+//!   `com.atproto.space.*`, writing through atproto OAuth (`AtprotoOAuth`,
+//!   the `oauth` module here), with did and handle resolution, behind the
+//!   `atproto` feature, which adds `json` for the wire.
 //! - [`DryRunPds`], laid over either, keeping every write in memory: a dry
 //!   run is the real run against one ([`Pds::dry`]), so its later steps read
 //!   what its earlier ones would have written.
@@ -52,13 +58,17 @@
 //! `beetmania.beet.org`, the account the `beetmania` example publishes from
 //! (its README's "Test accounts" lists it beside the test user). A live test
 //! only ever writes records it deletes again, under its own collection or
-//! publication url, so the org's own publication is never touched. Its app
-//! password is sealed into the `agents` group of the checkout's
-//! `secrets.toml`, which the test runner loads into the process environment:
+//! publication url, so the org's own publication is never touched. Its
+//! atproto OAuth session is sealed into the `agents` group of the checkout's
+//! `secrets.toml`, which the test runner loads into the process environment,
+//! made by signing in from the example (whose entry declares the account):
 //!
 //! ```sh
-//! beet secrets/set BEETMANIA_BEET_ORG_APP_PASSWORD --group=agents --role=env_var --note="app password for beetmania.beet.org, the test org" --roll="manual:https://bsky.app/settings/app-passwords"
+//! just beetmania atproto/login beetmania.beet.org | beet secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var --note="atproto OAuth session for beetmania.beet.org, the test org" --roll="manual:beet atproto/login beetmania.beet.org"
 //! ```
+//!
+//! The environment only reads, so a session refreshed by one run is spent
+//! for the next: sign in again before a live run whose access token lapsed.
 //!
 //! A live write test reads it through `XrpcPds::test_org`, which answers
 //! `None` with a note naming the secret when it is absent, so a fresh
@@ -71,6 +81,7 @@ mod dry_run_pds;
 mod emulator_pds;
 mod pds;
 mod pds_query;
+mod space;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use bsky::*;
@@ -79,8 +90,7 @@ pub use dry_run_pds::*;
 pub use emulator_pds::*;
 pub use pds::*;
 pub use pds_query::*;
-#[cfg(feature = "atproto")]
-mod atproto_auth;
+pub use space::*;
 #[cfg(feature = "atproto")]
 mod identity;
 #[cfg(all(
@@ -90,11 +100,21 @@ mod identity;
 	not(target_arch = "wasm32")
 ))]
 mod live_test;
+#[cfg(all(
+	test,
+	feature = "atproto",
+	feature = "server",
+	feature = "ureq",
+	not(target_arch = "wasm32")
+))]
+mod mock_pds;
+#[cfg(feature = "atproto")]
+mod oauth;
 #[cfg(feature = "atproto")]
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
-pub use atproto_auth::*;
-#[cfg(feature = "atproto")]
 pub use identity::*;
+#[cfg(feature = "atproto")]
+pub use oauth::*;
 #[cfg(feature = "atproto")]
 pub use xrpc_pds::*;

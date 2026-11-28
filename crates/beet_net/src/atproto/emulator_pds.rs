@@ -10,15 +10,18 @@ use bytes::Bytes;
 /// Authoritative on the layout, which is plain enough to read in a file
 /// browser and to mirror with `BlobSync`. Each [`RepoScope`] is a
 /// self-contained root with its own records and blobs, the public repo at the
-/// top and each member's repo within a space beneath it, the account's own
-/// under `self`, so one root is one partition and a blob of a space never sits
-/// in the pool a public bucket serves:
+/// top and each member's repo within a space beneath it, the account itself
+/// written `self` wherever it is the authority or the author, so one root is
+/// one partition, one root hosts the account's repos in other accounts'
+/// spaces too, and a blob of a space never sits in the pool a public bucket
+/// serves:
 ///
 /// ```text
-/// records/<collection>/<rkey>.cbor   a record body in its storage format
-/// blobs/<cid>                        a blob's bytes
-/// space/<type>/<key>/<author>/       a member's repo in a space, laid out
-///                                    the same, `space` the uri's segment
+/// records/<collection>/<rkey>.cbor           a record body in its storage format
+/// blobs/<cid>                                a blob's bytes
+/// space/<authority>/<type>/<key>/policy.cbor a space the account created
+/// space/<authority>/<type>/<key>/<author>/   a member's repo in a space,
+///                                            laid out as the public one
 /// ```
 ///
 /// A record is stored in its [`storage_format`](Self::storage_format),
@@ -36,13 +39,18 @@ use bytes::Bytes;
 /// - the record cid is computed over canonical DAG-CBOR under CIDv1, exactly
 ///   as a PDS computes it ([`AtprotoValue::cid`]), so a record's strong ref
 ///   and any rkey derived from it are the same in a bucket and on the network;
-/// - a record's `$type` must be its collection, and every blob it references
-///   must have been uploaded;
+/// - a record's `$type` must be its collection, it encodes to at most
+///   [`Pds::MAX_RECORD_SIZE`], and every blob it references must have been
+///   uploaded;
+/// - the authority's own space exists before it writes there
+///   ([`Pds::create_space`]), and once deleted refuses every write;
 /// - a blob is retained exactly while a current record references it: a write
 ///   or delete that drops a record's last reference to a blob deletes the
 ///   blob, and [`sweep`](Self::sweep) collects uploads no record ever took up,
 ///   the PDS's periodic garbage collection;
-/// - a listing is per collection, in rkey order.
+/// - a listing is per collection, in rkey order;
+/// - a batch ([`Pds::apply_writes`]) checks every write before it applies
+///   any, so one refused write leaves the repo as it was.
 #[derive(Debug, Clone, Get, SetWith)]
 pub struct EmulatorPds {
 	#[get(skip)]
@@ -70,10 +78,12 @@ impl EmulatorPds {
 
 	const RECORDS: FwdPath = fwd_path!("records");
 	const BLOBS: FwdPath = fwd_path!("blobs");
-	/// The directory of every space, named as its at uri segment.
-	const SPACES: FwdPath = fwd_path!(RepoScope::SPACE_SEGMENT);
-	/// The author directory of the account's own repo in a space.
-	const SELF_AUTHOR: PathSegment = path_segment!("self");
+	/// The directory every space sits beneath, the protocol's `at:space/`.
+	const SPACES: FwdPath = fwd_path!("space");
+	/// The file stem a created space's policy is stored in, beside its repos.
+	const POLICY: &'static str = "policy";
+	/// The directory naming the account itself, as authority or author.
+	const SELF_DIR: PathSegment = path_segment!("self");
 
 	/// The public repo of `did` laid out in `store`, its records in DAG-CBOR.
 	pub fn new(did: Did, store: BlobStore) -> Self {
@@ -92,13 +102,7 @@ impl EmulatorPds {
 			RepoScope::Public => self.root.clone(),
 			RepoScope::Space { space, author } => {
 				self.root.with_subdir(
-					Self::SPACES
-						.join_segment(&PathSegment::of(&space.r#type))
-						.join_segment(&PathSegment::of(&space.key))
-						.join_segment(&match author == &self.did {
-							true => Self::SELF_AUTHOR,
-							false => PathSegment::of(author),
-						}),
+					self.space_dir(space).join_segment(&self.dir_of(author)),
 				)
 			}
 		};
@@ -107,6 +111,53 @@ impl EmulatorPds {
 			store,
 			..self.clone()
 		}
+	}
+
+	/// `did`'s directory name, [`SELF_DIR`](Self::SELF_DIR) for the account.
+	fn dir_of(&self, did: &Did) -> PathSegment {
+		match did == &self.did {
+			true => Self::SELF_DIR,
+			false => PathSegment::of(did),
+		}
+	}
+
+	/// The directory `space` sits in beneath the root.
+	fn space_dir(&self, space: &SpaceRef) -> FwdPath {
+		Self::SPACES
+			.join_segment(&self.dir_of(&space.authority))
+			.join_segment(&PathSegment::of(&space.r#type))
+			.join_segment(&PathSegment::of(&space.key))
+	}
+
+	/// Where `space`'s policy is stored once it is created.
+	fn policy_path(&self, space: &SpaceRef) -> Result<FwdPath> {
+		self.space_dir(space)
+			.try_join(format!("{}{}", Self::POLICY, self.suffix()))
+	}
+
+	/// The space this scope is within, else the error that `act` needs one.
+	fn scoped_space(&self, act: &str) -> Result<&SpaceRef> {
+		self.scope.space_ref().ok_or_else(|| {
+			bevyhow!("{} cannot {act} in the public repo", self.describe())
+		})
+	}
+
+	/// Refuse a write to the authority's own space before it is created or
+	/// after it is deleted, as the PDS refuses it: another member's repo is
+	/// created by its first write, on its own host.
+	async fn check_writable(&self) -> Result {
+		let RepoScope::Space { space, author } = &self.scope else {
+			return OK;
+		};
+		if author == &space.authority
+			&& !self.root.exists(&self.policy_path(space)?).await?
+		{
+			bevybail!(
+				"SpaceNotFound: `{space}` does not exist, so its authority \
+				 cannot write there: create it first (`Pds::create_space`)"
+			);
+		}
+		OK
 	}
 
 	/// A repo in a fresh in-memory store, answering for [`Self::TEST_DID`].
@@ -197,15 +248,8 @@ impl EmulatorPds {
 	) -> Result<StrongRef> {
 		let record = record.try_map(|body| body.into_record(&collection))?;
 		let uri = self.uri(&collection, record.rkey());
-		let referenced = Self::blob_cids(&record);
-		for blob in &referenced {
-			if !self.store.exists(&Self::blob_path(blob)).await? {
-				bevybail!(
-					"{uri} references blob {blob}, which was never uploaded \
-					 to this repo"
-				);
-			}
-		}
+		self.check_writable().await?;
+		let referenced = self.check_record(&uri, &record).await?;
 		let path = self.record_path(&collection, record.rkey())?;
 		let condition = self.precondition(&uri, &path, &precondition).await?;
 		let dropped = self.dropped_blobs(&path, &referenced).await?;
@@ -231,6 +275,33 @@ impl EmulatorPds {
 		}
 		self.release(dropped).await?;
 		StrongRef::new(uri, record.cid()).xok()
+	}
+
+	/// Refuse `record` at `uri` as a PDS does, answering the blobs it
+	/// references: over [`Pds::MAX_RECORD_SIZE`], or naming a blob never
+	/// uploaded here.
+	async fn check_record(
+		&self,
+		uri: &AtUri,
+		record: &AtprotoValue,
+	) -> Result<HashSet<Cid>> {
+		let size = MediaType::DagCbor.serialize(record)?.len();
+		if size > Pds::MAX_RECORD_SIZE {
+			bevybail!(
+				"{uri} encodes to {size} bytes, over the {} a repo stores",
+				Pds::MAX_RECORD_SIZE
+			);
+		}
+		let referenced = Self::blob_cids(record);
+		for blob in &referenced {
+			if !self.store.exists(&Self::blob_path(blob)).await? {
+				bevybail!(
+					"{uri} references blob {blob}, which was never uploaded \
+					 to this repo"
+				);
+			}
+		}
+		referenced.xok()
 	}
 
 	/// Check `precondition` against the record at `path`, answering the
@@ -275,6 +346,7 @@ impl EmulatorPds {
 	}
 
 	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
+		self.check_writable().await?;
 		let path = self.record_path(&collection, &rkey)?;
 		let dropped = self.dropped_blobs(&path, &HashSet::default()).await?;
 		if self.store.exists(&path).await? {
@@ -317,6 +389,146 @@ impl EmulatorPds {
 			self.store.insert(&path, bytes).await?;
 		}
 		blob.xok()
+	}
+
+	/// Check every write of the batch against the repo, then apply each.
+	async fn apply(
+		&self,
+		writes: Vec<RecordWrite>,
+	) -> Result<Vec<Option<StrongRef>>> {
+		self.check_writable().await?;
+		for write in &writes {
+			let uri = self.uri(write.collection(), write.rkey());
+			let found = self
+				.get(write.collection(), write.rkey())
+				.await?
+				.map(|entry| entry.cid);
+			write.check(&uri, found.as_ref())?;
+			if let RecordWrite::Create { record, .. }
+			| RecordWrite::Update { record, .. } = write
+			{
+				self.check_record(&uri, record).await?;
+			}
+		}
+		let mut results = Vec::with_capacity(writes.len());
+		for write in writes {
+			results.push(match write {
+				RecordWrite::Create { collection, record }
+				| RecordWrite::Update { collection, record } => self
+					.put(collection, record, Precondition::Any)
+					.await?
+					.xsome(),
+				RecordWrite::Delete { collection, rkey } => {
+					self.delete(collection, rkey).await?;
+					None
+				}
+			});
+		}
+		results.xok()
+	}
+
+	/// Delete every record of this scope and every blob they held.
+	async fn clear(&self) -> Result {
+		self.scoped_space("clear records")?;
+		self.check_writable().await?;
+		for path in self.store.list().await? {
+			if path.strip_prefix(&Self::RECORDS).is_some()
+				|| path.strip_prefix(&Self::BLOBS).is_some()
+			{
+				self.store.remove(&path).await?;
+			}
+		}
+		OK
+	}
+
+	async fn blobs(&self) -> Result<Vec<Cid>> {
+		let mut cids = self
+			.store
+			.list_dir(&Self::BLOBS)
+			.await?
+			.files
+			.into_iter()
+			.map(|file| Cid::parse(&file))
+			.collect::<Result<Vec<_>>>()?;
+		cids.sort();
+		cids.xok()
+	}
+
+	async fn space_policy(&self) -> Result<Option<SpacePolicy>> {
+		let space = self.scoped_space("read a space")?;
+		self.read_root(&self.policy_path(space)?)
+			.await?
+			.map(SpacePolicy::new)
+			.transpose()
+	}
+
+	async fn create(&self, policy: SpacePolicy) -> Result<bool> {
+		let space = self.scoped_space("create a space")?;
+		let path = self.policy_path(space)?;
+		if self.root.exists(&path).await? {
+			return Ok(false);
+		}
+		self.root
+			.insert(&path, self.storage_format.serialize(policy.value())?)
+			.await?;
+		Ok(true)
+	}
+
+	async fn set_policy(&self, policy: SpacePolicy) -> Result {
+		let space = self.scoped_space("update a space")?;
+		let path = self.policy_path(space)?;
+		if !self.root.exists(&path).await? {
+			bevybail!("SpaceNotFound: `{space}` does not exist");
+		}
+		self.root
+			.insert(&path, self.storage_format.serialize(policy.value())?)
+			.await
+	}
+
+	/// Remove the space's policy and every repo within it.
+	async fn remove_space(&self) -> Result {
+		let space = self.scoped_space("delete a space")?;
+		if !self.root.exists(&self.policy_path(space)?).await? {
+			bevybail!("SpaceNotFound: `{space}` does not exist");
+		}
+		let dir = self.root.with_subdir(self.space_dir(space));
+		for path in dir.list().await? {
+			dir.remove(&path).await?;
+		}
+		OK
+	}
+
+	/// Every space of `type` the account created, in uri order.
+	async fn spaces(&self, r#type: Nsid) -> Result<Vec<SpaceRef>> {
+		let keys = self
+			.root
+			.list_dir(
+				&Self::SPACES
+					.join_segment(&Self::SELF_DIR)
+					.join_segment(&PathSegment::of(&r#type)),
+			)
+			.await?
+			.dirs;
+		let mut spaces = Vec::with_capacity(keys.len());
+		for key in keys {
+			let space = SpaceRef::keyed(self.did.clone(), r#type.clone(), &key)?;
+			if self.root.exists(&self.policy_path(&space)?).await? {
+				spaces.push(space);
+			}
+		}
+		spaces.xok()
+	}
+
+	/// The body stored at `path` beneath the root rather than this scope.
+	async fn read_root(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {
+		if !self.root.exists(path).await? {
+			return Ok(None);
+		}
+		let bytes = self.root.get(path).await?;
+		self.storage_format
+			.deserialize::<AtprotoValue>(&bytes)?
+			.xmap(Some)
+			.xok()
 	}
 
 	/// The blobs the record at `path` references that `kept` does not.
@@ -444,6 +656,55 @@ impl PdsProvider for EmulatorPds {
 				false => Ok(None),
 			}
 		})
+	}
+
+	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {
+		let this = self.clone();
+		Box::pin(async move { this.blobs().await })
+	}
+
+	fn apply_writes(
+		&self,
+		writes: Vec<RecordWrite>,
+	) -> SendBoxedFuture<Result<Vec<Option<StrongRef>>>> {
+		let this = self.clone();
+		Box::pin(async move { this.apply(writes).await })
+	}
+
+	fn clear_records(&self) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move { this.clear().await })
+	}
+
+	fn get_space(&self) -> SendBoxedFuture<Result<Option<SpacePolicy>>> {
+		let this = self.clone();
+		Box::pin(async move { this.space_policy().await })
+	}
+
+	fn create_space(
+		&self,
+		policy: SpacePolicy,
+	) -> SendBoxedFuture<Result<bool>> {
+		let this = self.clone();
+		Box::pin(async move { this.create(policy).await })
+	}
+
+	fn update_space(&self, policy: SpacePolicy) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move { this.set_policy(policy).await })
+	}
+
+	fn delete_space(&self) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(async move { this.remove_space().await })
+	}
+
+	fn list_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
+		let this = self.clone();
+		Box::pin(async move { this.spaces(r#type).await })
 	}
 }
 
@@ -644,33 +905,36 @@ mod test {
 	}
 
 	/// Each scope is a root of its own: a space's records and blobs sit
-	/// beneath the public root, never in its pool, and its addresses carry
-	/// the space.
+	/// beneath the public root, never in its pool, the account written
+	/// `self` as authority and author, and its addresses carry the space.
 	#[beet_core::test]
 	async fn scopes_are_self_contained_roots() {
 		let emulator = EmulatorPds::temp();
 		let public = Pds::new(emulator.clone());
-		let space = public.space(SpaceRef::package("todos").unwrap()).unwrap();
+		let space = public.package_space("todos").unwrap();
+		space.create_space().await.unwrap().xpect_true();
 		let blob = space.upload_blob("private", MediaType::Png).await.unwrap();
 		let written = space
 			.put_record(&collection(), card("a", &blob))
 			.await
 			.unwrap();
 		written.uri.scope().xpect_eq(space.scope().clone());
-		written
-			.uri
-			.to_string()
-			.xpect_contains("/space/org.beet.space.package/todos/did:plc:");
+		written.uri.to_string().xpect_starts_with(&format!(
+			"at:space/{did}/org.beet.space.package/todos/{did}/",
+			did = public.did()
+		));
 		let mut paths = emulator.store().list().await.unwrap();
 		paths.sort();
 		paths.xpect_eq(vec![
+			fwd_path!("space/self/org.beet.space.package/todos/policy.cbor"),
 			FwdPath::new(format!(
-				"space/org.beet.space.package/todos/self/blobs/{}",
+				"space/self/org.beet.space.package/todos/self/blobs/{}",
 				blob.cid
-			)).unwrap(),
-			FwdPath::new(
-				"space/org.beet.space.package/todos/self/records/com.example.card/a.cbor",
-			).unwrap(),
+			))
+			.unwrap(),
+			fwd_path!(
+				"space/self/org.beet.space.package/todos/self/records/com.example.card/a.cbor"
+			),
 		]);
 		public
 			.get_record(&collection(), &rkey("a"))
@@ -691,19 +955,42 @@ mod test {
 			.unwrap();
 		emulator
 			.store()
-			.exists(&FwdPath::new(format!(
-				"space/org.beet.space.package/todos/self/blobs/{}",
-				blob.cid
-			)).unwrap())
+			.exists(
+				&FwdPath::new(format!(
+					"space/self/org.beet.space.package/todos/self/blobs/{}",
+					blob.cid
+				))
+				.unwrap(),
+			)
 			.await
 			.unwrap()
 			.xpect_true();
-		// another member's repo in the same space is its own root
+		// the account's repo in another authority's space is written by its
+		// first write, beneath that authority
 		let other = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
+		let theirs = public
+			.space(SpaceRef::package(other.clone(), "todos").unwrap())
+			.unwrap();
+		theirs
+			.put_record(&collection(), record("b", value!({})))
+			.await
+			.unwrap();
+		emulator
+			.store()
+			.exists(
+				&FwdPath::new(format!(
+					"space/{other}/org.beet.space.package/todos/self/records/com.example.card/b.cbor"
+				))
+				.unwrap(),
+			)
+			.await
+			.unwrap()
+			.xpect_true();
+		// and another member's repo in the account's space is its own root
 		public
 			.scoped(RepoScope::space(
-				SpaceRef::package("todos").unwrap(),
-				other.clone(),
+				SpaceRef::package(public.did().clone(), "todos").unwrap(),
+				other,
 			))
 			.unwrap()
 			.get_record(&collection(), &rkey("a"))

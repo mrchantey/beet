@@ -80,6 +80,8 @@ impl PackageReleaser {
 	) -> LifetimeSendBoxedFuture<'a, Result<ReleaseReport>> {
 		Box::pin(async move {
 			let space = self.pds.scoped(package_record.uri.scope().clone())?;
+			// the space a release is created in exists before its first write
+			space.create_space().await?;
 			let entry = Self::read_exact(
 				&space,
 				&PackageRecord::COLLECTION,
@@ -472,7 +474,7 @@ mod test {
 
 	fn space(source: &BlobStore, name: &str) -> Pds {
 		PackageCompiler::local_pds(source)
-			.space(SpaceRef::package(name).unwrap())
+			.package_space(name)
 			.unwrap()
 	}
 

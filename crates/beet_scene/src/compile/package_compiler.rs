@@ -124,9 +124,7 @@ impl PackageCompiler {
 	/// Whether the package record of `branch` no longer matches the branch
 	/// record beside it, or is missing, read from the package's space.
 	pub async fn is_stale(&self, branch: &Branch) -> Result<bool> {
-		let space = self
-			.pds
-			.space(SpaceRef::package(branch.package.as_str())?)?;
+		let space = self.pds.package_space(branch.package.as_str())?;
 		let rkey = branch.rkey();
 		let (Some(branch_record), Some(package)) = (
 			space.get_record(&BranchRecord::COLLECTION, &rkey).await?,
@@ -319,9 +317,8 @@ impl PackageCompiler {
 				.expect("the entry is a document");
 
 			// the writes, each only where its content moved
-			let space =
-				self.pds.space(SpaceRef::package(package.name.as_str())?)?;
-			let mut writer = SpaceWriter::new(space);
+			let space = self.pds.package_space(package.name.as_str())?;
+			let mut writer = SpaceWriter::open(space).await?;
 			let branch = Branch::new(package.name.clone(), self.branch.clone());
 			let existing_files = writer
 				.existing::<BranchRecord>(&branch.rkey())
@@ -703,7 +700,7 @@ pub(super) mod test {
 
 	fn space(source: &BlobStore, name: &str) -> Pds {
 		PackageCompiler::local_pds(source)
-			.space(SpaceRef::package(name).unwrap())
+			.package_space(name)
 			.unwrap()
 	}
 
@@ -739,7 +736,7 @@ pub(super) mod test {
 		let blob = scene.body().get::<BlobRef>().unwrap();
 		let bytes = source
 			.get(&FwdPath::new(format!(
-				".beet/pds/space/org.beet.space.package/todos/self/blobs/{}",
+				".beet/pds/space/self/org.beet.space.package/todos/self/blobs/{}",
 				blob.cid
 			)).unwrap())
 			.await
@@ -787,7 +784,7 @@ pub(super) mod test {
 			.package_record
 			.uri
 			.to_string()
-			.xpect_contains("/space/org.beet.space.package/todos/did:web:localhost/org.beet.package/todos:main");
+			.xpect_eq("at:space/did:web:localhost/org.beet.space.package/todos/did:web:localhost/org.beet.package/todos:main");
 		let before = snapshot(&source).await;
 		let second = compile(&source).await.unwrap();
 		second.wrote_nothing().xpect_true();
@@ -1006,7 +1003,7 @@ pub(super) mod test {
 		paths.is_empty().xpect_false();
 		for path in paths {
 			path.xpect_starts_with(
-				".beet/pds/space/org.beet.space.package/todos/self/",
+				".beet/pds/space/self/org.beet.space.package/todos/",
 			);
 		}
 	}

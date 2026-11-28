@@ -1,11 +1,12 @@
 use crate::prelude::*;
 
-/// A record's address, `at://<did>/<collection>/<rkey>` in an account's public
-/// repo, or `at://<did>/space/<type>/<key>/<author>/<collection>/<rkey>`
-/// within one member's repo of a space, the literal `space` segment telling
-/// the two apart ([`RepoScope`]).
+/// A record's address: `at://<did>/<collection>/<rkey>` in an account's
+/// public repo, or `at:space/<authority>/<type>/<key>/<author>/<collection>/<rkey>`
+/// within one member's repo of a space ([`RepoScope`], [`SpaceRef`]). One
+/// form per kind and only it parses: the alpha's `at://<did>/space/..` is
+/// refused, as the protocol refuses it.
 ///
-/// Always the record form and always a did authority: a handle may move to
+/// Always the record form and always did authorities: a handle may move to
 /// another account, so an address beet stores or compares names the identity
 /// that cannot.
 ///
@@ -26,6 +27,8 @@ use crate::prelude::*;
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct AtUri {
+	/// Whose repo holds the record: the public repo's account, or the member
+	/// who wrote it within a space.
 	did: Did,
 	scope: RepoScope,
 	collection: Nsid,
@@ -33,7 +36,7 @@ pub struct AtUri {
 }
 
 impl AtUri {
-	/// The scheme every at uri carries.
+	/// The scheme every public record address carries.
 	pub const SCHEME: &'static str = "at://";
 
 	/// The address of `rkey` in `collection` of `did`'s public repo.
@@ -41,15 +44,17 @@ impl AtUri {
 		Self::scoped(did, RepoScope::Public, collection, rkey)
 	}
 
-	/// The address of `rkey` in `collection` of `did`'s repo `scope`.
+	/// The address of `rkey` in `collection` of the repo `scope` names when
+	/// `account` holds it: `account`'s public repo, or the author's repo
+	/// within a space ([`RepoScope::repo`]).
 	pub fn scoped(
-		did: Did,
+		account: Did,
 		scope: RepoScope,
 		collection: Nsid,
 		rkey: Rkey,
 	) -> Self {
 		Self {
-			did,
+			did: scope.repo(&account).clone(),
 			scope,
 			collection,
 			rkey,
@@ -58,47 +63,57 @@ impl AtUri {
 
 	/// Strict parse of the record form, public or within a space.
 	pub fn parse(uri: &str) -> Result<Self> {
+		if let Some(rest) = uri.strip_prefix(SpaceRef::PREFIX) {
+			return match rest.split('/').collect::<Vec<_>>().as_slice() {
+				[authority, r#type, key, author, collection, rkey] => {
+					let author = Did::parse(author)?;
+					Self::scoped(
+						author.clone(),
+						RepoScope::space(
+							SpaceRef::keyed(
+								Did::parse(authority)?,
+								Nsid::parse(r#type)?,
+								key,
+							)?,
+							author,
+						),
+						Nsid::parse(collection)?,
+						Rkey::parse(rkey)?,
+					)
+					.xok()
+				}
+				_ => bevybail!(
+					"`{uri}` is not a record address in a space: expected \
+					 `at:space/<authority>/<type>/<key>/<author>/<collection>/<rkey>`"
+				),
+			};
+		}
 		let Some(rest) = uri.strip_prefix(Self::SCHEME) else {
-			bevybail!("`{uri}` is not an at uri: expected the `at://` scheme");
+			bevybail!(
+				"`{uri}` is not an at uri: expected the `at://` or `at:space/` scheme"
+			);
 		};
-		let parts = rest.split('/').collect::<Vec<_>>();
-		match parts.as_slice() {
+		match rest.split('/').collect::<Vec<_>>().as_slice() {
 			[did, collection, rkey] => Self::new(
 				Did::parse(did)?,
 				Nsid::parse(collection)?,
 				Rkey::parse(rkey)?,
 			)
 			.xok(),
-			[
-				did,
-				RepoScope::SPACE_SEGMENT,
-				r#type,
-				key,
-				author,
-				collection,
-				rkey,
-			] => Self::scoped(
-				Did::parse(did)?,
-				RepoScope::space(
-					SpaceRef::parse(Nsid::parse(r#type)?, key)?,
-					Did::parse(author)?,
-				),
-				Nsid::parse(collection)?,
-				Rkey::parse(rkey)?,
-			)
-			.xok(),
 			_ => bevybail!(
 				"`{uri}` is not a record address: expected \
-				 `at://<did>/<collection>/<rkey>` or \
-				 `at://<did>/space/<type>/<key>/<author>/<collection>/<rkey>`"
+				 `at://<did>/<collection>/<rkey>`, or \
+				 `at:space/<authority>/<type>/<key>/<author>/<collection>/<rkey>` \
+				 within a space"
 			),
 		}
 	}
 
-	/// The account holding the record.
+	/// Whose repo holds the record: the public repo's account, or the member
+	/// who wrote it within a space.
 	pub fn did(&self) -> &Did { &self.did }
 
-	/// The repo of the account holding the record.
+	/// The repo holding the record.
 	pub fn scope(&self) -> &RepoScope { &self.scope }
 
 	/// The record's collection.
@@ -110,13 +125,13 @@ impl AtUri {
 
 impl core::fmt::Display for AtUri {
 	fn fmt(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
-		write!(formatter, "{}{}/", Self::SCHEME, self.did)?;
-		if let RepoScope::Space { space, author } = &self.scope {
-			write!(
-				formatter,
-				"{}/{space}/{author}/",
-				RepoScope::SPACE_SEGMENT
-			)?;
+		match &self.scope {
+			RepoScope::Public => {
+				write!(formatter, "{}{}/", Self::SCHEME, self.did)?
+			}
+			RepoScope::Space { space, author } => {
+				write!(formatter, "{space}/{author}/")?
+			}
 		}
 		write!(formatter, "{}/{}", self.collection, self.rkey)
 	}
@@ -139,12 +154,13 @@ impl From<AtUri> for SmolStr {
 /// The atproto view of a [`Uri`]: a lexicon `uri` field names a record or a
 /// web page, and this reads which.
 impl Uri {
-	/// The record this uri addresses, when it is an `at://` record address.
+	/// The record this uri addresses, when it is an at uri record address,
+	/// public or within a space.
 	pub fn at_uri(&self) -> Option<AtUri> {
-		self.as_str()
-			.starts_with(AtUri::SCHEME)
-			.then(|| AtUri::parse(self.as_str()).ok())
-			.flatten()
+		(self.as_str().starts_with(AtUri::SCHEME)
+			|| self.as_str().starts_with(SpaceRef::PREFIX))
+		.then(|| AtUri::parse(self.as_str()).ok())
+		.flatten()
 	}
 }
 
@@ -163,17 +179,36 @@ mod test {
 
 	#[crate::test]
 	fn round_trips_the_space_form() {
-		let uri = "at://did:plc:vgxy56shhs3t3b2mu2avizjf/space/org.beet.space.package/todos/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.branch/todos:main";
+		let uri = "at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/todos/did:plc:hnv7bd4gtxrf7iigjo22qukp/org.beet.branch/todos:main";
 		let parsed = AtUri::parse(uri).unwrap();
+		parsed.scope().space_ref().unwrap().xpect_eq(
+			SpaceRef::package(
+				Did::parse("did:plc:vgxy56shhs3t3b2mu2avizjf").unwrap(),
+				"todos",
+			)
+			.unwrap(),
+		);
+		// the record's repo is its author's
 		parsed
-			.scope()
-			.space_ref()
-			.unwrap()
-			.xpect_eq(SpaceRef::package("todos").unwrap());
+			.did()
+			.as_str()
+			.xpect_eq("did:plc:hnv7bd4gtxrf7iigjo22qukp");
 		parsed.collection().as_str().xpect_eq("org.beet.branch");
 		parsed.to_string().xpect_eq(uri);
+		Uri::parse(uri).unwrap().at_uri().unwrap().xpect_eq(parsed);
 		AtUri::parse(
-			"at://did:plc:vgxy56shhs3t3b2mu2avizjf/space/org.beet.space.package/todos/org.beet.branch/todos:main",
+			"at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/todos/org.beet.branch/todos:main",
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("in a space");
+	}
+
+	/// The alpha's space form is refused, never read leniently.
+	#[crate::test]
+	fn refuses_the_alpha_space_form() {
+		AtUri::parse(
+			"at://did:plc:vgxy56shhs3t3b2mu2avizjf/space/org.beet.space.package/todos/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.branch/todos:main",
 		)
 		.unwrap_err()
 		.to_string()

@@ -222,7 +222,8 @@ impl Pds {
 
 	/// Write `record` at its rkey unless the record there already has its
 	/// cid, first uploading each blob it references, read from `from` and
-	/// verified: a byte for byte copy, so the copy's cid is the original's and
+	/// verified, unless the two repos share one blob pool
+	/// ([`shares_blobs_with`](Self::shares_blobs_with)): a byte for byte copy, so the copy's cid is the original's and
 	/// the two are known to agree by comparing cids. The write is conditional
 	/// on what was read, so a record moved meanwhile is a [`RecordConflict`]
 	/// rather than a lost write. What it did is pushed onto `report`.
@@ -241,7 +242,13 @@ impl Pds {
 			report.unchanged.push(existing.strong_ref());
 			return existing.strong_ref().xok();
 		}
-		for blob in record.blob_refs() {
+		// one pool, ie two repos of an account on one PDS: the copy's
+		// reference makes the uploaded blob its own, and no bytes cross
+		let blobs = match self.shares_blobs_with(from) {
+			true => Vec::new(),
+			false => record.blob_refs(),
+		};
+		for blob in blobs {
 			let bytes = from.get_blob(&blob.cid).await?.ok_or_else(|| {
 				bevyhow!(
 					"{} references blob {}, which {} does not hold",
@@ -394,7 +401,8 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn converges_within_a_space() {
 		let public = Pds::temp();
-		let space = public.space(SpaceRef::package("site").unwrap()).unwrap();
+		let space = public.package_space("site").unwrap();
+		space.create_space().await.unwrap();
 		converge_suite(&space).await;
 		public.list::<Doc>().await.unwrap().xpect_empty();
 	}
@@ -404,7 +412,8 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn copies_a_record_byte_for_byte() {
 		let public = Pds::temp();
-		let space = public.space(SpaceRef::package("site").unwrap()).unwrap();
+		let space = public.package_space("site").unwrap();
+		space.create_space().await.unwrap();
 		let blob = space.upload_blob("png", MediaType::Png).await.unwrap();
 		let collection = Doc::COLLECTION;
 		let rkey = Rkey::parse("aaa").unwrap();

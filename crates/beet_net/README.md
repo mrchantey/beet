@@ -117,4 +117,5 @@ App::new()
 | `rustls-tls` | Use rustls for TLS |
 | `native-tls` | Use native TLS implementation |
 | `secure` | TLS serving: the `Tls` component (self-signed dev cert or provided PEM files) |
-| `atproto` | An account's PDS over xrpc: `XrpcPds` writing through `AppPassword` (a `RequestAuth`), did and handle resolution, and the `app.bsky.*` lexicons beet writes (`FeedPost`, `RichText`). The `Pds` family itself (`EmulatorPds`, the converge, `<AtprotoAccount/>`) rides `json`; see `src/atproto/mod.rs` |
+| `atproto` | An account's PDS over xrpc: `XrpcPds` over the public repo and the account's own repo in a space, writing through atproto OAuth (`AtprotoOAuth`, a `RequestAuth`, its session made by `beet atproto/login`), did and handle resolution, and the `app.bsky.*` lexicons beet writes (`FeedPost`, `RichText`). An app password reaches no space and is not a credential beet holds: use `AtprotoOAuth` instead. The `Pds` family itself (`EmulatorPds`, the converge, `<AtprotoAccount/>`) rides `dag_cbor`; see `src/atproto/mod.rs` |
+| `dpop` | `Es256Key` and `DpopProof`: ES256 JSON Web Tokens and DPoP proofs over `p256` |

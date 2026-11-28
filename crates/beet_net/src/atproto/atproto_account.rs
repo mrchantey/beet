@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// ```html
 /// <AtprotoAccount bx:ref="beet_org" handle="beet.org"
 /// 	did="did:plc:vgxy56shhs3t3b2mu2avizjf" display_name="Beet"
-/// 	secret="BEET_ORG_APP_PASSWORD"/>
+/// 	secret="BEET_ORG_OAUTH"/>
 /// ```
 ///
 /// Plain data registered in every build, so a document declaring accounts
@@ -18,11 +18,22 @@ use beet_core::prelude::*;
 /// declaring an account costs nothing until something reads its repo.
 ///
 /// The did is the identity and the handle the name it is known by; a handle
-/// can move, so every address written names the did. `secret` names the env
-/// var holding an app password (a `secrets.toml` record with `role =
-/// "env_var"`); without one the repo reads and refuses every write. A did has
-/// no default, so neither has an account: a tag names at least its handle and
-/// did.
+/// can move, so every address written names the did. `secret` names the
+/// secret holding the account's atproto OAuth session (`AtprotoSession`),
+/// whose `kind` is the credential it holds: `oauth_public`, a person's login,
+/// or `oauth_confidential`, an unattended deploy's. It is read through the
+/// nearest ancestor [`SecretStore`], else the launch's environment (a
+/// `secrets.toml` record with `role = "env_var"`), and each rotated session
+/// is written back through the same store. Without one the public repo reads
+/// and every write, and every space read, refuses.
+///
+/// `client` makes the account's logins a confidential client's: the https
+/// origin of the site serving its metadata (`AtprotoClientMetadata`), whose
+/// private key `client_key` names, read the same way.
+///
+/// `beet atproto/login <handle>` (`AtprotoRoutes`) signs in and keeps the
+/// session. A did has no default, so neither has an account: a tag names at
+/// least its handle and did.
 #[derive(Debug, Clone, PartialEq, Eq, Get, SetWith, Component, Reflect)]
 #[reflect(Component)]
 pub struct AtprotoAccount {
@@ -33,10 +44,19 @@ pub struct AtprotoAccount {
 	/// The name a person reads, matched against a page's author.
 	#[reflect(default)]
 	display_name: SmolStr,
-	/// The env var holding the account's app password.
+	/// The secret holding the account's atproto OAuth session.
 	#[set_with(unwrap_option, into)]
 	#[reflect(default)]
 	secret: Option<SmolStr>,
+	/// The https origin of the site serving the account's confidential
+	/// client, `None` for a public client's logins.
+	#[set_with(unwrap_option, into)]
+	#[reflect(default)]
+	client: Option<SmolStr>,
+	/// The secret holding the confidential client's private key.
+	#[set_with(unwrap_option, into)]
+	#[reflect(default)]
+	client_key: Option<SmolStr>,
 	/// Repost every announcement this account contributed to.
 	#[reflect(default)]
 	auto_repost: bool,
@@ -55,6 +75,8 @@ impl AtprotoAccount {
 			did,
 			display_name: display_name.into(),
 			secret: None,
+			client: None,
+			client_key: None,
 			auto_repost: false,
 		}
 	}
@@ -64,9 +86,49 @@ impl AtprotoAccount {
 #[derive(SystemParam)]
 pub struct AtprotoAccountQuery<'w, 's> {
 	accounts: Query<'w, 's, (Entity, &'static AtprotoAccount)>,
+	stores: AncestorQuery<'w, 's, &'static SecretStore>,
 }
 
 impl AtprotoAccountQuery<'_, '_> {
+	/// The one account known by `handle` or `did`, an error listing the
+	/// declared handles otherwise.
+	pub fn by_handle(
+		&self,
+		account: &str,
+	) -> Result<(Entity, &AtprotoAccount)> {
+		self.accounts
+			.iter()
+			.find(|(_, declared)| {
+				declared.handle() == account
+					|| declared.did().as_str() == account
+			})
+			.ok_or_else(|| {
+				bevyhow!(
+					"no `<AtprotoAccount/>` is `{account}`, the declared \
+					 handles are: {}",
+					self.accounts
+						.iter()
+						.map(|(_, declared)| declared.handle().as_str())
+						.collect::<Vec<_>>()
+						.join(", ")
+				)
+			})
+	}
+
+	/// Every declared account.
+	pub fn iter(&self) -> impl Iterator<Item = (Entity, &AtprotoAccount)> {
+		self.accounts.iter()
+	}
+
+	/// The store `entity`'s secrets are read through: the nearest ancestor
+	/// [`SecretStore`], else the launch's environment.
+	pub fn store(&self, entity: Entity) -> SecretStore {
+		self.stores
+			.get(entity)
+			.cloned()
+			.unwrap_or_else(|_| SecretStore::new(EnvSecretStore))
+	}
+
 	/// The one account whose `display_name` is `name`, ie a page's author as
 	/// a document contributor. None or several is an error listing the
 	/// declared names, since a guess would credit the wrong person.
@@ -97,18 +159,27 @@ impl AtprotoAccountQuery<'_, '_> {
 	}
 }
 
-/// Observer: land the [`Pds`] an `<AtprotoAccount/>` declares on its entity.
+/// Observer: land the [`Pds`] an `<AtprotoAccount/>` declares on its entity,
+/// writing through its session where it names one.
 #[cfg(feature = "atproto")]
 pub(super) fn attach_account(
 	ev: On<Insert<AtprotoAccount>>,
-	accounts: Query<&AtprotoAccount>,
+	accounts: AtprotoAccountQuery,
 	mut commands: Commands,
 ) -> Result {
-	let account = accounts.get(ev.entity)?;
-	let auth = account
-		.secret()
-		.as_ref()
-		.map(|secret| AppPassword::new(account.did().clone(), secret.clone()));
+	let (_, account) = accounts
+		.accounts
+		.get(ev.entity)
+		.map_err(|_| bevyhow!("the account {} vanished", ev.entity))?;
+	let auth = account.secret().as_ref().map(|secret| {
+		AtprotoOAuth::new(
+			account.did().clone(),
+			StoredSecret::new(
+				accounts.store(ev.entity),
+				SecretRef::new(secret.clone()),
+			),
+		)
+	});
 	commands.entity(ev.entity).try_insert(Pds::new(
 		XrpcPds::new(account.did().clone()).with_auth(auth),
 	));

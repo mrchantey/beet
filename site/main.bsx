@@ -285,8 +285,9 @@ social card, the announcement's thumb. A description over a Bluesky post's 300
 graphemes refuses the run before anything is written, and `beet check site`
 flags it first.
 
-The verb writes with the accounts' app passwords (`BEET_ORG_APP_PASSWORD`,
-`PETE_BEET_ORG_APP_PASSWORD`, `env_var` records in this entry's `secrets.toml`), and renders
+The verb writes through the accounts' atproto OAuth sessions (`BEET_ORG_OAUTH`,
+`PETE_BEET_ORG_OAUTH`, `env_var` records in this entry's `secrets.toml`, each
+made by `beet atproto/login <handle>`), and renders
 each document off its post's page with the features every binary carrying
 `atproto` has, so the `site-social` recipe needs no extra one; the deployed
 binary serves the records and the comments (`atproto`).
@@ -303,6 +304,8 @@ binary serves the records and the comments (`atproto`).
 	     deployed binary keeps it as an inert tag, and no deploy publishes it. -->
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
+	<!-- `atproto/login <handle>` signs a declared account in -->
+	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoLogin/><AtprotoClientKey/></Route>
 	<!-- the ONE location app identity lives: the deploy names its resources from
 	     this, and so does the running binary. -->
 	<PackageConfig
@@ -336,15 +339,15 @@ binary serves the records and the comments (`atproto`).
 	     block, the publication). Plain data, outside every `bx:cfg`: the
 	     served site and the deploy verbs both read them, and a build without
 	     `atproto` keeps them as inert declarations. `secret` names the
-	     `secrets.toml` record holding each app password, read only by the
-	     `social/publish` verb; `pete.beet.org` reposts every announcement it
-	     authored. -->
+	     `secrets.toml` record holding each account's atproto OAuth session,
+	     read only by the `social/publish` verb and made by `atproto/login`;
+	     `pete.beet.org` reposts every announcement it authored. -->
 	<AtprotoAccount bx:ref="beet_org" handle="beet.org"
 		did="did:plc:vgxy56shhs3t3b2mu2avizjf" display_name="Beet"
-		secret="BEET_ORG_APP_PASSWORD"/>
+		secret="BEET_ORG_OAUTH"/>
 	<AtprotoAccount bx:ref="pete" handle="pete.beet.org"
 		did="did:plc:hnv7bd4gtxrf7iigjo22qukp" display_name="Pete Hayman"
-		secret="PETE_BEET_ORG_APP_PASSWORD" auto_repost=true/>
+		secret="PETE_BEET_ORG_OAUTH" auto_repost=true/>
 	<!-- the ssh terminal presents the host key `$ssh_host_key` declares: the
 	     launch's `secrets.toml` record locally, the stack's secret store on
 	     the box, failing the serve rather than presenting a stranger's key -->

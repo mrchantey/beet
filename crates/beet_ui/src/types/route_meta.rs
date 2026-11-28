@@ -291,7 +291,7 @@ mod test {
 			.compile(&source, &fwd_path!("site/main.bsx"))
 			.await
 			.unwrap();
-		let space = pds.space(SpaceRef::package("site").unwrap()).unwrap();
+		let space = pds.package_space("site").unwrap();
 		let package = space
 			.get::<PackageRecord>(report.package_record.uri.rkey())
 			.await

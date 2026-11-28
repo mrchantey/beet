@@ -221,6 +221,30 @@ mod test {
 		.xpect_eq("bafyreifvk5qurbc64bidnt2abjbfs3tbux5ol2qc674ga5fs3agkd474am");
 	}
 
+	/// Records the spaces reference implementation encoded, a `null`, a
+	/// `true`, an integer and an empty array among them: DRISL and beet's
+	/// canonical DAG-CBOR write the same bytes, so a space record and an
+	/// emulated one answer the same cid.
+	#[cfg(feature = "json")]
+	#[crate::test]
+	fn matches_the_spaces_reference_records() {
+		let fixture =
+			Value::parse_json(include_str!("fixtures/space_records.json"))
+				.unwrap();
+		let records = fixture["records"].as_list().unwrap();
+		records.is_empty().xpect_false();
+		for case in records {
+			let value = AtprotoValue::from_wire(case["json"].clone()).unwrap();
+			value
+				.to_dag_cbor()
+				.iter()
+				.map(|byte| format!("{byte:02x}"))
+				.collect::<String>()
+				.xpect_eq(case["cbor"].as_str().unwrap());
+			value.cid().as_str().xpect_eq(case["cid"].as_str().unwrap());
+		}
+	}
+
 	/// Bytes in their json form encode as bytes, padded or not, and a beet
 	/// byte string reaches the same encoding.
 	#[crate::test]

@@ -1,0 +1,241 @@
+//! The two atproto OAuth clients a beet account signs in through.
+use crate::prelude::*;
+use beet_core::prelude::*;
+
+/// Which client a session was issued to, the `kind` its secret carries:
+/// `oauth_public` or `oauth_confidential`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AtprotoClient {
+	/// A person at a terminal.
+	OauthPublic(OAuthPublic),
+	/// An unattended deploy.
+	OauthConfidential(OAuthConfidential),
+}
+
+impl AtprotoClient {
+	/// The client id every request names.
+	pub fn client_id(&self) -> String {
+		match self {
+			Self::OauthPublic(client) => client.client_id().to_string(),
+			Self::OauthConfidential(client) => client.client_id(),
+		}
+	}
+
+	/// The form parameters naming and, for a confidential client,
+	/// authenticating the client to `server` at `now`.
+	pub fn authentication(
+		&self,
+		server: &AuthorizationServer,
+		now: Timestamp,
+	) -> Result<Vec<(&'static str, String)>> {
+		let mut params = vec![("client_id", self.client_id())];
+		if let Self::OauthConfidential(client) = self {
+			params.push((
+				"client_assertion_type",
+				OAuthConfidential::ASSERTION_TYPE.to_string(),
+			));
+			params.push(("client_assertion", client.assertion(server, now)?));
+		}
+		params.xok()
+	}
+}
+
+/// A public client under the spec's development exception: a client id of
+/// `http://localhost` declaring its loopback redirect and its scope in the
+/// query, so no metadata need be hosted. The authorization server treats it
+/// as a native public client, its session and each refresh token lasting at
+/// most two weeks, so a person signs in again fortnightly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OAuthPublic {
+	client_id: SmolStr,
+}
+
+impl OAuthPublic {
+	/// The origin every localhost client id has, exactly, with no port.
+	pub const ORIGIN: &'static str = "http://localhost";
+	/// The loopback redirect the client id declares; the port the receiver
+	/// listens on is not matched.
+	pub const REDIRECT: &'static str = "http://127.0.0.1/oauth/callback";
+
+	/// The client asking for `scope`, redirected to the loopback receiver.
+	pub fn new(scope: &str) -> Self {
+		Self {
+			client_id: format!(
+				"{}?{}",
+				Self::ORIGIN,
+				serde_urlencoded::to_string([
+					("redirect_uri", Self::REDIRECT),
+					("scope", scope),
+				])
+				.unwrap_or_default()
+			)
+			.into(),
+		}
+	}
+
+	/// The client id, the virtual metadata document's address.
+	pub fn client_id(&self) -> &str { &self.client_id }
+}
+
+/// A confidential client: its metadata document served by a site at
+/// `https://<site>/oauth/client-metadata.json` (the client id), naming the
+/// public half of a client key whose private half signs a client assertion
+/// on every token request. The server binds the session to that key, so a
+/// session may last indefinitely, each refresh token up to 180 days, which
+/// is what an unattended deploy holds. Its one interactive consent
+/// redirects to `https://<site>/oauth/callback`, whose address the operator
+/// pastes back.
+///
+/// [`Debug`] names the client and its key id, never the key.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct OAuthConfidential {
+	site: SmolStr,
+	key_id: SmolStr,
+	key: SmolStr,
+}
+
+impl core::fmt::Debug for OAuthConfidential {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("OAuthConfidential")
+			.field("client_id", &self.client_id())
+			.field("key_id", &self.key_id)
+			.finish_non_exhaustive()
+	}
+}
+
+impl OAuthConfidential {
+	/// Where a site serves the metadata, its path.
+	pub const METADATA_PATH: &'static str = "/oauth/client-metadata.json";
+	/// Where the consent redirects, its path.
+	pub const CALLBACK_PATH: &'static str = "/oauth/callback";
+	/// The client authentication RFC 7523 names.
+	pub const ASSERTION_TYPE: &'static str =
+		"urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+	/// How long a client assertion is good for.
+	const ASSERTION_LIFETIME: Duration = Duration::from_secs(60);
+
+	/// The client `site` (an https origin, ie `https://beet.org`) serves,
+	/// signing with `key`, named in its key set by `key_id`.
+	pub fn new(
+		site: impl AsRef<str>,
+		key_id: impl Into<SmolStr>,
+		key: &Es256Key,
+	) -> Self {
+		Self {
+			site: site.as_ref().trim_end_matches('/').into(),
+			key_id: key_id.into(),
+			key: key.secret(),
+		}
+	}
+
+	/// The client id, the metadata document's url.
+	pub fn client_id(&self) -> String {
+		format!("{}{}", self.site, Self::METADATA_PATH)
+	}
+
+	/// The redirect the consent lands on.
+	pub fn redirect_uri(&self) -> String {
+		format!("{}{}", self.site, Self::CALLBACK_PATH)
+	}
+
+	/// The client key.
+	pub fn key(&self) -> Result<Es256Key> { Es256Key::from_secret(&self.key) }
+
+	/// The metadata document a site serves at
+	/// [`client_id`](Self::client_id), for a client named `name` asking for
+	/// `scope`.
+	pub fn metadata(&self, name: &str, scope: &str) -> Result<Value> {
+		let mut jwk = self.key()?.public_jwk();
+		jwk.insert("kid", self.key_id.as_str())?;
+		jwk.insert("alg", Es256Key::ALG)?;
+		jwk.insert("use", "sig")?;
+		value!({
+			"client_id": (self.client_id()),
+			"client_name": name,
+			"client_uri": (self.site.as_str()),
+			"application_type": "web",
+			"grant_types": ["authorization_code", "refresh_token"],
+			"response_types": ["code"],
+			"redirect_uris": [(self.redirect_uri())],
+			"scope": scope,
+			"token_endpoint_auth_method": "private_key_jwt",
+			"token_endpoint_auth_signing_alg": (Es256Key::ALG),
+			"dpop_bound_access_tokens": true,
+			"jwks": { "keys": [jwk] },
+		})
+		.xok()
+	}
+
+	/// The client assertion for `server` at `now`: a JWT signed by the
+	/// client key, issued by and about the client, addressed to the issuer.
+	pub fn assertion(
+		&self,
+		server: &AuthorizationServer,
+		now: Timestamp,
+	) -> Result<String> {
+		let client_id = self.client_id();
+		self.key()?.sign_jwt(
+			&value!({ "kid": (self.key_id.as_str()) }),
+			&value!({
+				"iss": (client_id.as_str()),
+				"sub": (client_id.as_str()),
+				"aud": (server.issuer.as_str()),
+				"jti": (Es256Key::encode(&SecureRandom::new()?.bytes::<16>())),
+				"iat": (now.secs()),
+				"exp": ((now + Self::ASSERTION_LIFETIME).secs()),
+			}),
+		)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// The localhost client id declares its redirect and scope, encoded.
+	#[beet_core::test]
+	fn declares_a_localhost_client() {
+		let client = OAuthPublic::new("atproto repo:*");
+		client
+			.client_id()
+			.xpect_starts_with(
+				"http://localhost?redirect_uri=http%3A%2F%2F127.0.0.1%2Foauth%2Fcallback",
+			)
+			.xpect_ends_with("&scope=atproto+repo%3A*");
+	}
+
+	/// The metadata names the public key the assertion verifies against.
+	#[beet_core::test]
+	fn asserts_with_the_published_key() {
+		let key = Es256Key::generate().unwrap();
+		let client =
+			OAuthConfidential::new("https://beet.example/", "k1", &key);
+		let metadata = client.metadata("Beet", "atproto").unwrap();
+		metadata["client_id"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("https://beet.example/oauth/client-metadata.json");
+		let jwk = metadata["jwks"]["keys"][0].clone();
+		jwk["kid"].as_str().unwrap().xpect_eq("k1");
+		let server = AuthorizationServer {
+			issuer: "https://pds.example".into(),
+			authorization_endpoint: default(),
+			token_endpoint: default(),
+			pushed_authorization_request_endpoint: default(),
+		};
+		let (header, claims) = Es256Key::verify_jwt(
+			&jwk,
+			&client.assertion(&server, Timestamp::from_secs(10)).unwrap(),
+		)
+		.unwrap();
+		header["kid"].as_str().unwrap().xpect_eq("k1");
+		claims["aud"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("https://pds.example");
+		format!("{client:?}")
+			.xnot()
+			.xpect_contains(key.secret().as_str());
+	}
+}

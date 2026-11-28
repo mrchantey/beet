@@ -173,7 +173,7 @@ impl IdentityCenterClient {
 		let redirect_uri = receiver.redirect_uri();
 		let url = self.authorize_url(&client, &redirect_uri, &pkce, &state);
 		(self.present)(SsoPrompt::Browser(url)).await?;
-		let code = receiver.wait(&state).await?;
+		let code = receiver.wait(&state).await?.code;
 		let answer = self
 			.create_token(
 				&client,

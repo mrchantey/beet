@@ -87,10 +87,12 @@ to the posts it names and rewrites the committed index the served site reads
     just beetmania social publish --only=<slug> --announce=<slug>             # publish and announce
     just beetmania social probe --stage=prod                                   # the handle, then the live site
 
-The publisher's app password is `BEETMANIA_BEET_ORG_APP_PASSWORD` and the
-contributor's `BEETLOVER_BEET_ORG_APP_PASSWORD`, both `env_var` records in the
-`agents` group of this entry's own `secrets.toml`, loaded by the top-level
-`<Secrets/>` below. The workspace's root `secrets.toml` keeps a copy of each for the live
+The publisher writes through the atproto OAuth session in
+`BEETMANIA_BEET_ORG_OAUTH` and the contributor through `BEETLOVER_BEET_ORG_OAUTH`,
+both `env_var` records in the `agents` group of this entry's own `secrets.toml`,
+loaded by the top-level `<Secrets/>` below. Each is made by signing in:
+
+    just beetmania atproto/login beetmania.beet.org | just beetmania secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var The workspace's root `secrets.toml` keeps a copy of each for the live
 atproto tests, which write to the same test org.
 
 ## The secrets
@@ -98,7 +100,7 @@ atproto tests, which write to the same test org.
 This entry owns its `secrets.toml`, beside this file: a secrets document
 holding a deploy credential belongs to exactly one entry, so the example's
 credentials are its own and reach none of the site's resources. It holds the
-two app passwords, `TF_STATE_PASSPHRASE` for both stacks' state, and the deploy
+two atproto OAuth sessions, `TF_STATE_PASSPHRASE` for both stacks' state, and the deploy
 credentials an elevated deploy seals (`beetmania-deploy` at AWS and at
 Cloudflare). The `secrets` verbs address it:
 
@@ -121,6 +123,8 @@ judge or delete.
 	     loads nothing -->
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
+	<!-- `atproto/login <handle>` signs a declared account in -->
+	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoLogin/><AtprotoClientKey/></Route>
 	<!-- the app identity: the deploy credentials are named for it
 	     (`beetmania-deploy`), the stacks below name their own apps -->
 	<PackageConfig
@@ -137,10 +141,10 @@ judge or delete.
 	     literally (see the README's "Test accounts") -->
 	<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org"
 		did="did:plc:7bxw2ljdoqcny4rio7oiqsru" display_name="Beetmania"
-		secret="BEETMANIA_BEET_ORG_APP_PASSWORD"/>
+		secret="BEETMANIA_BEET_ORG_OAUTH"/>
 	<AtprotoAccount bx:ref="beetlover" handle="beetlover.beet.org"
 		did="did:plc:xfhml5eyathkdgloyiresv4d" display_name="Beet Lover"
-		secret="BEETLOVER_BEET_ORG_APP_PASSWORD" auto_repost=true/>
+		secret="BEETLOVER_BEET_ORG_OAUTH" auto_repost=true/>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Theme color={Srgba(Srgba{red:0.61, green:0.12, blue:0.29, alpha:1.0})}/>

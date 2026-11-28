@@ -13,13 +13,6 @@ pub struct LoopbackRedirect {
 	answers: async_channel::Receiver<AuthorizationAnswer>,
 }
 
-/// What an authorization redirect carried.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct AuthorizationAnswer {
-	code: Option<SmolStr>,
-	state: Option<SmolStr>,
-	error: Option<SmolStr>,
-}
 
 impl LoopbackRedirect {
 	/// The path the redirect lands on.
@@ -40,13 +33,9 @@ impl LoopbackRedirect {
 					if request.url().path_string() != Self::PATH {
 						return Response::from_status(StatusCode::NOT_FOUND);
 					}
-					let param =
-						|name: &str| request.get_param(name).map(SmolStr::new);
-					let answer = AuthorizationAnswer {
-						code: param("code"),
-						state: param("state"),
-						error: param("error"),
-					};
+					let answer = AuthorizationAnswer::read(|name| {
+						request.get_param(name).map(SmolStr::new)
+					});
 					let page = match answer.error.is_some() {
 						true => {
 							"The sign in was refused. You can close this tab."
@@ -76,7 +65,7 @@ impl LoopbackRedirect {
 
 	/// The authorization code the redirect carried, its state checked
 	/// against `state`; the receiver closes either way.
-	pub async fn wait(self, state: &OAuthState) -> Result<SmolStr> {
+	pub async fn wait(self, state: &OAuthState) -> Result<AuthorizationCode> {
 		let answer = self.answers.recv().await;
 		// the code arrives as the page is written, so the server outlives
 		// this call by a moment rather than cutting the browser off
@@ -86,15 +75,9 @@ impl LoopbackRedirect {
 			server.despawn().await.ok();
 		})
 		.detach();
-		let answer =
-			answer.map_err(|_| bevyhow!("the redirect receiver closed"))?;
-		if let Some(error) = answer.error {
-			bevybail!("the sign in was refused: {error}");
-		}
-		state.check(answer.state.as_deref())?;
-		answer.code.ok_or_else(|| {
-			bevyhow!("the redirect carried no authorization code")
-		})
+		answer
+			.map_err(|_| bevyhow!("the redirect receiver closed"))?
+			.into_code(state)
 	}
 }
 
@@ -126,7 +109,7 @@ mod test {
 				.unwrap()
 		};
 		let (code, page) = futures::join!(receiver.wait(&state), browser);
-		code.unwrap().as_str().xpect_eq("abc");
+		code.unwrap().code.as_str().xpect_eq("abc");
 		page.xpect_contains("close this tab");
 	}
 }

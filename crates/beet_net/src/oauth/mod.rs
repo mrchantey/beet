@@ -9,23 +9,31 @@
 //!   notice ([`OperatorPrompt`]), opened in a browser where the platform can.
 //! - [`DeviceGrant`]: the device authorization poll (RFC 8628), respecting
 //!   `interval` and `slow_down`, for a machine with no browser to redirect.
+//! - [`AuthorizationCode`]: the code and issuer a redirect answered, from
+//!   the receiver or a redirect the operator pasted.
 //! - [`OAuthTokens`]: an access token, its refresh token and when each was
 //!   issued and lapses.
+//! - `Es256Key` and `DpopProof` (the `dpop` feature): a P-256 key signing
+//!   `ES256` JSON Web Tokens, and the per-request proof of possession (RFC
+//!   9449) a DPoP-bound token is presented with.
 //!
 //! A provider's own endpoints and wire shapes are its client's business (ie
-//! IAM Identity Center's, `IdentityCenterSession`). The atproto OAuth
-//! credentials designed on the [`RequestAuth`] docs attach here as well: PKCE,
-//! state, the loopback receiver and the token set are theirs as written, and
-//! they add a PAR request and DPoP proofs beside them, plus a client metadata
-//! document a static route serves.
+//! IAM Identity Center's, `IdentityCenterSession`, and atproto's,
+//! `AtprotoOAuth`).
+mod authorization_code;
 mod browser;
 mod device_grant;
+#[cfg(feature = "dpop")]
+mod es256;
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 mod loopback;
 mod pkce;
 mod tokens;
+pub use authorization_code::*;
 pub use browser::*;
 pub use device_grant::*;
+#[cfg(feature = "dpop")]
+pub use es256::*;
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub use loopback::*;
 pub use pkce::*;

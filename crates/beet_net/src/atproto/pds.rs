@@ -60,6 +60,11 @@ impl fmt::Debug for Pds {
 }
 
 impl Pds {
+	/// The most writes one [`apply_writes`](Self::apply_writes) takes.
+	pub const MAX_WRITES: usize = 200;
+	/// The largest record a repo stores, its DAG-CBOR encoding in bytes.
+	pub const MAX_RECORD_SIZE: usize = 1024 * 1024;
+
 	/// The erased handle over `provider`.
 	pub fn new(provider: impl PdsProvider) -> Self {
 		Self {
@@ -72,6 +77,9 @@ impl Pds {
 
 	/// The provider's id, ie `emulator`, `xrpc`.
 	pub fn id(&self) -> &'static str { self.provider.id() }
+
+	/// The provider beneath, for a provider layered over another.
+	pub(crate) fn provider(&self) -> &dyn PdsProvider { &*self.provider }
 
 	/// How a log names this repo: the provider and the did.
 	pub fn describe(&self) -> String { self.provider.describe() }
@@ -103,6 +111,12 @@ impl Pds {
 
 	/// The account's public repo.
 	pub fn public(&self) -> Result<Self> { self.scoped(RepoScope::Public) }
+
+	/// The account's own repo within the space of its package `name`, the
+	/// account the space's authority.
+	pub fn package_space(&self, name: &str) -> Result<Self> {
+		self.space(SpaceRef::package(self.did().clone(), name)?)
+	}
 
 	/// A [`DryRunPds`] over this repo, or this repo when it already is one.
 	pub fn dry(&self) -> Self {
@@ -211,6 +225,133 @@ impl Pds {
 		Ok(Some(bytes))
 	}
 
+	/// The cid of every blob this repo holds, in cid order.
+	pub async fn list_blobs(&self) -> Result<Vec<Cid>> {
+		self.provider.list_blobs().await
+	}
+
+	/// Whether this repo and `other` keep their blobs in one pool, so a blob
+	/// either holds is already the other's to reference: every repo of an
+	/// account on one PDS, never two emulated roots.
+	pub fn shares_blobs_with(&self, other: &Pds) -> bool {
+		match (self.provider.blob_pool(), other.provider.blob_pool()) {
+			(Some(this), Some(other)) => this == other,
+			_ => false,
+		}
+	}
+
+	/// Apply `writes` in one step, all or none, answering each write's
+	/// version (`None` for a delete). A create over a record, an update of
+	/// none, or more than [`MAX_WRITES`](Self::MAX_WRITES) refuses the
+	/// whole batch.
+	pub async fn apply_writes(
+		&self,
+		writes: Vec<RecordWrite>,
+	) -> Result<Vec<Option<StrongRef>>> {
+		if writes.len() > Self::MAX_WRITES {
+			bevybail!(
+				"{} takes at most {} writes in a batch, given {}",
+				self.describe(),
+				Self::MAX_WRITES,
+				writes.len()
+			);
+		}
+		let writes = writes
+			.into_iter()
+			.map(|write| match write {
+				RecordWrite::Create { collection, record } => {
+					RecordWrite::Create {
+						record: record
+							.try_map(|body| body.into_record(&collection))?,
+						collection,
+					}
+					.xok()
+				}
+				RecordWrite::Update { collection, record } => {
+					RecordWrite::Update {
+						record: record
+							.try_map(|body| body.into_record(&collection))?,
+						collection,
+					}
+					.xok()
+				}
+				delete => delete.xok(),
+			})
+			.collect::<Result<Vec<_>>>()?;
+		self.provider.apply_writes(writes).await
+	}
+
+	/// Delete every record of this repo at a new revision: a space repo is
+	/// never deleted, only emptied. The public repo refuses.
+	pub async fn clear_records(&self) -> Result {
+		self.space_of("clear its records")?;
+		self.provider.clear_records().await
+	}
+
+	/// The policy of the space this handle is scoped within, `None` when
+	/// the space does not exist. The public repo refuses.
+	pub async fn get_space(&self) -> Result<Option<SpacePolicy>> {
+		self.space_of("read its space")?;
+		self.provider.get_space().await
+	}
+
+	/// Create the space this handle is scoped within, under the
+	/// [personalspace](SpacePolicy::personal) policy, answering whether it
+	/// was created: one that exists is present, never refused, so every
+	/// writer calls this before its first write. The authority's own space
+	/// must exist before it writes there.
+	pub async fn create_space(&self) -> Result<bool> {
+		let space = self.space_of("create a space")?;
+		if space.authority != *self.did() {
+			bevybail!(
+				"{} cannot create `{space}`: only its authority creates a space",
+				self.describe()
+			);
+		}
+		self.provider.create_space(SpacePolicy::personal()).await
+	}
+
+	/// Replace the policy of the space this handle is scoped within,
+	/// migrating it when the policy's type changes.
+	pub async fn update_space(&self, policy: SpacePolicy) -> Result {
+		self.space_of("update its space")?;
+		self.provider.update_space(policy).await
+	}
+
+	/// Delete the space this handle is scoped within, every repo in it
+	/// with it; its writes are refused after.
+	pub async fn delete_space(&self) -> Result {
+		self.space_of("delete its space")?;
+		self.provider.delete_space().await
+	}
+
+	/// The spaces of `type` this account is the authority of, in uri order.
+	pub async fn list_spaces(&self, r#type: &Nsid) -> Result<Vec<SpaceRef>> {
+		self.provider.list_spaces(r#type.clone()).await
+	}
+
+	/// The names of the account's packages, each a space of
+	/// [`SpaceRef::PACKAGE`]: the account's package list.
+	pub async fn packages(&self) -> Result<Vec<Rkey>> {
+		self.list_spaces(&SpaceRef::PACKAGE)
+			.await?
+			.into_iter()
+			.map(|space| space.key)
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// The space this handle is scoped within, else an error saying it
+	/// cannot `act` on the public repo.
+	fn space_of(&self, act: &str) -> Result<&SpaceRef> {
+		self.scope().space_ref().ok_or_else(|| {
+			bevyhow!(
+				"{} cannot {act}: it is scoped to the public repo, not a space",
+				self.describe()
+			)
+		})
+	}
+
 	/// The `T` at `rkey`, `None` when there is none.
 	pub async fn get<T: AtprotoRecord>(
 		&self,
@@ -261,8 +402,10 @@ impl Pds {
 ///
 /// No `create_record`: the client mints every rkey, so a record never exists
 /// without one and nothing waits on the PDS to mint, and a create is the one
-/// write under [`Precondition::Absent`]. Reads need no credential; a write a
-/// provider cannot authorize is an error naming what is missing.
+/// write under [`Precondition::Absent`]. A public read needs no credential; a
+/// space read, and any write, a provider cannot authorize is an error naming
+/// what is missing. A write to the authority's own space before
+/// [`create_space`](Self::create_space) is refused, as the PDS refuses it.
 pub trait PdsProvider: 'static + Send + Sync {
 	/// A boxed clone, so a default method can own the provider across an
 	/// await.
@@ -324,6 +467,45 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// See [`Pds::get_blob`], which verifies what this answers.
 	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>>;
+
+	/// See [`Pds::list_blobs`].
+	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>>;
+
+	/// The pool this repo's blobs live in, `None` when no other repo shares
+	/// it, see [`Pds::shares_blobs_with`].
+	fn blob_pool(&self) -> Option<SmolStr> { None }
+
+	/// See [`Pds::apply_writes`]; each record already carries its `$type`
+	/// and the batch is within [`Pds::MAX_WRITES`].
+	fn apply_writes(
+		&self,
+		writes: Vec<RecordWrite>,
+	) -> SendBoxedFuture<Result<Vec<Option<StrongRef>>>>;
+
+	/// See [`Pds::clear_records`], called on a space scope alone.
+	fn clear_records(&self) -> SendBoxedFuture<Result>;
+
+	/// See [`Pds::get_space`], called on a space scope alone.
+	fn get_space(&self) -> SendBoxedFuture<Result<Option<SpacePolicy>>>;
+
+	/// See [`Pds::create_space`], called on a space scope of the account's
+	/// own authority alone.
+	fn create_space(
+		&self,
+		policy: SpacePolicy,
+	) -> SendBoxedFuture<Result<bool>>;
+
+	/// See [`Pds::update_space`], called on a space scope alone.
+	fn update_space(&self, policy: SpacePolicy) -> SendBoxedFuture<Result>;
+
+	/// See [`Pds::delete_space`], called on a space scope alone.
+	fn delete_space(&self) -> SendBoxedFuture<Result>;
+
+	/// See [`Pds::list_spaces`].
+	fn list_spaces(
+		&self,
+		r#type: Nsid,
+	) -> SendBoxedFuture<Result<Vec<SpaceRef>>>;
 }
 
 /// A write whose [`Precondition`] did not hold of the record at its rkey:

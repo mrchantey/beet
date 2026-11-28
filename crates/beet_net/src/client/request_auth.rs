@@ -12,33 +12,13 @@
 //!   source's current credential. Recovery refreshes a lapsed source, and on
 //!   a clock skew refusal corrects the process's clock offset from the
 //!   response `Date`.
-//! - `AppPassword` (the `atproto` feature): an atproto session, created on
-//!   first use and sent as a bearer token. Recovery refreshes it on
-//!   `ExpiredToken` and starts over on `InvalidToken`.
+//! - `AtprotoOAuth` (the `atproto` feature): an atproto OAuth session, its
+//!   DPoP-bound access token and a proof for this exact method and url.
+//!   Recovery retries with the `DPoP-Nonce` a refusal carries, and refreshes
+//!   a lapsed token, writing the rotated session back through its
+//!   `SecretStore`. Its two clients, `OAuthPublic` and `OAuthConfidential`,
+//!   are the `atproto` module's.
 //! - [`NoAuth`]: nothing attached, ie an anonymous read of a public bucket.
-//!
-//! ## atproto OAuth
-//!
-//! The protocol's other two credentials are designed against this seam and
-//! not yet built:
-//!
-//! - `OAuthPublic`: PAR, PKCE and DPoP (ES256) through the browser flow, with
-//!   a custom url scheme or a same-origin https redirect. The spec caps a
-//!   public client's sessions and refresh tokens at two weeks, so a human
-//!   re-consents fortnightly.
-//! - `OAuthConfidential`, the intended end state: the same flow with a client
-//!   key the account's stack holds in its secret store, sessions unlimited,
-//!   so an agent or a schedule can write where the session lives.
-//!
-//! Both reuse the `oauth` module's primitives: PKCE, state, the loopback
-//! redirect receiver, the authorization url handed to the operator as a
-//! notice, and the refreshing token set. They add their own pieces: a PAR
-//! request, a client metadata document served at
-//! `https://<site>/oauth/client-metadata.json` (a static route), a `p256`
-//! dependency for DPoP, and the stack's secret store holding the refresh
-//! token and the DPoP key. `authorize` then signs a DPoP proof for the exact
-//! method and url, and `recover` retries with the `DPoP-Nonce` the
-//! [`AuthFailure`]'s headers carry, so either is a drop-in behind this trait.
 //!
 //! ## Why a handle and not a declared provider
 //!
