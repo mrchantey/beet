@@ -46,13 +46,13 @@ impl OpenSecrets {
 
 	/// Set every `EnvVar` record into the process environment where it is
 	/// not already set (the environment wins, then `.env`, then the
-	/// document), answering how many landed.
+	/// document), answering the names that landed.
 	///
 	/// A record that lands expiring or expired is one warning naming how it
 	/// rolls ([`Secret::expiry_notice`]): only the load that puts a record
 	/// to use says so, so a launch loading its document twice warns once, and
 	/// a value the environment overrides for one command is not nagged about.
-	pub fn set_env_vars(&self) -> Result<usize> {
+	pub fn set_env_vars(&self) -> Result<Vec<SmolStr>> {
 		let landing = self
 			.secrets
 			.values()
@@ -67,13 +67,16 @@ impl OpenSecrets {
 				warn!("{notice}");
 			}
 		}
-		let count = landing.len();
+		let names = landing
+			.iter()
+			.map(|secret| secret.name.clone())
+			.collect::<Vec<_>>();
 		env_ext::set_missing(
 			landing
 				.into_iter()
 				.map(|secret| (secret.name.clone(), secret.value.clone())),
 		)?;
-		count.xok()
+		names.xok()
 	}
 
 	/// The record `name` from whichever loaded document holds it (a name
@@ -152,7 +155,7 @@ mod test {
 			secret("BEET_TEST_OPEN_SECRETS_SET", Some(SecretRole::EnvVar)),
 			secret("BEET_TEST_OPEN_SECRETS_NEW", Some(SecretRole::EnvVar)),
 		]);
-		open.set_env_vars().unwrap().xpect_eq(1);
+		open.set_env_vars().unwrap().len().xpect_eq(1);
 		env_ext::var("BEET_TEST_OPEN_SECRETS_SET")
 			.unwrap()
 			.xpect_eq("already");

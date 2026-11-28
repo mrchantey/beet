@@ -159,7 +159,8 @@ impl SecretsHandle {
 	/// [`open_discovered`](Self::open_discovered), then every `EnvVar`
 	/// record into the process environment (existing wins), one line
 	/// logged: what the launch and the `<Secrets>` load on ready both do with
-	/// a document they read.
+	/// a document they read. Each variable set rolls back into this
+	/// document ([`EnvSource`]).
 	pub fn load_env_vars_of(
 		&self,
 		document: &SecretsDocument,
@@ -167,7 +168,9 @@ impl SecretsHandle {
 		let Some(opened) = self.open_discovered(document)? else {
 			return None.xok();
 		};
-		let count = opened.set_env_vars()?;
+		let names = opened.set_env_vars()?;
+		let count = names.len();
+		EnvSecretStore::loaded_from(names, alloc::sync::Arc::new(self.clone()));
 		info!(
 			"document {}: opened {} of {} group(s), {} record(s), {} env var(s) \
 			set{}",
@@ -186,6 +189,19 @@ impl SecretsHandle {
 			}
 		);
 		Some(opened).xok()
+	}
+}
+
+impl EnvSource for SecretsHandle {
+	fn describe(&self) -> String { SecretsHandle::describe(self) }
+
+	fn roll(&self, name: SmolStr, value: SmolStr) -> SendBoxedFuture<Result> {
+		let handle = self.clone();
+		Box::pin(async move {
+			let mut document = handle.read().await?;
+			document.roll(&AgeIdentityFile::require()?, &name, &value)?;
+			handle.write(&document).await
+		})
 	}
 }
 
@@ -326,6 +342,62 @@ mod test {
 			.id();
 		AsyncRunner::settle_async_tasks(&mut fixture.world).await;
 		fixture.world.get::<OpenSecrets>(checked).xpect_some();
+	}
+
+	/// A record the load set rolls back into its document through the
+	/// launch's environment, keeping its group, role and note, and reads
+	/// back rolled; the environment itself is left as the launch set it.
+	#[beet_core::test]
+	async fn rolls_a_loaded_record_back() {
+		let mut fixture = VerbWorld::new();
+		let mut document = SecretsDocument::default();
+		document
+			.set(
+				&fixture.identities(),
+				"agents",
+				"BEET_TEST_SECRETS_ROLL",
+				"one",
+				SecretRecord {
+					role: Some(SecretRole::EnvVar),
+					note: Some("a session".into()),
+					..default()
+				},
+			)
+			.unwrap();
+		let handle = fixture.secrets("secrets.toml");
+		handle.write(&document).await.unwrap();
+		fixture
+			.world
+			.spawn((Secrets::default(), ChildOf(fixture.root)));
+		AsyncRunner::settle_async_tasks(&mut fixture.world).await;
+		let store = SecretStore::new(EnvSecretStore);
+		let secret = SecretRef::new("BEET_TEST_SECRETS_ROLL");
+		store.overwrite(&secret, "two", None, None).await.unwrap();
+		store
+			.get(&secret)
+			.await
+			.unwrap()
+			.xpect_eq(Some("two".into()));
+		env_ext::var("BEET_TEST_SECRETS_ROLL")
+			.unwrap()
+			.xpect_eq("one");
+		let rolled = handle
+			.read()
+			.await
+			.unwrap()
+			.open(&fixture.identities())
+			.unwrap()
+			.get("BEET_TEST_SECRETS_ROLL")
+			.cloned()
+			.unwrap();
+		rolled.value.as_str().xpect_eq("two");
+		rolled.group.as_str().xpect_eq("agents");
+		rolled.record.role.xpect_eq(Some(SecretRole::EnvVar));
+		rolled.record.note.xpect_eq(Some("a session".into()));
+		// SAFETY: test-only, a name no other test reads
+		unsafe {
+			env_ext::remove_var("BEET_TEST_SECRETS_ROLL").unwrap();
+		}
 	}
 
 	/// A missing document is not an error: nothing is inserted and the load

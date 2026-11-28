@@ -376,6 +376,37 @@ impl SecretsDocument {
 		self.seal_group(group, sealed)
 	}
 
+	/// Replace the value of the record `name` in place, as a credential
+	/// that rotates itself is written back: its group, role, note and roll
+	/// stay, while its expiry, address and metadata described the old value
+	/// and drop, `modified` now. Errors when the record does not exist or
+	/// `identities` cannot open its group.
+	pub fn roll(
+		&mut self,
+		identities: &AgeIdentityFile,
+		name: &str,
+		value: &str,
+	) -> Result<()> {
+		let group = self
+			.group_of(name)
+			.cloned()
+			.ok_or_else(|| bevyhow!("no record `{name}` in the document"))?;
+		let held = self
+			.open_group(&group, identities)?
+			.secrets
+			.remove(name)
+			.map(|sealed| sealed.record)
+			.ok_or_else(|| {
+				bevyhow!("record `{name}` is in the index but not sealed")
+			})?;
+		self.set(identities, &group, name, value, SecretRecord {
+			role: held.role,
+			note: held.note,
+			roll: held.roll,
+			..default()
+		})
+	}
+
 	/// Remove one record, re-sealing its group, answering the group it was
 	/// in and its index entry. Errors when the record does not exist or
 	/// `identities` cannot open its group.

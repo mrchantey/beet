@@ -305,7 +305,7 @@ binary serves the records and the comments (`atproto`).
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 	<!-- `atproto/login <handle>` signs a declared account in -->
-	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoLogin/><AtprotoClientKey/></Route>
+	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoRoutes/></Route>
 	<!-- the ONE location app identity lives: the deploy names its resources from
 	     this, and so does the running binary. -->
 	<PackageConfig

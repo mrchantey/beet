@@ -1040,10 +1040,9 @@ mod test {
 			key.thumbprint(),
 			&key,
 		);
-		let metadata = client.metadata("Beet", AtprotoOAuth::SCOPE).unwrap();
 		mock.register_client(
 			&client.client_id(),
-			metadata["jwks"]["keys"][0].clone(),
+			client.public_keys().unwrap()["keys"][0].clone(),
 		);
 		let session = AtprotoSignIn::confidential(did().as_str(), client)
 			.with_pds(mock.url.as_str())

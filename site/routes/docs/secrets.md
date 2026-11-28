@@ -183,7 +183,9 @@ Some are minted by signing in. An atproto account's credential is an OAuth sessi
 beet atproto/login beetmania.beet.org | beet secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var
 ```
 
-A session's refresh token is single use, so each refresh writes the rotated session back through the store it was read from. The launch's environment only reads, so a session loaded from this document lasts the process that refreshed it, which suits a person signing in before a run; an unattended deploy keeps its session in its stack's store, which writes.
+That pipe is for the first login only: once the record exists and the launch loads it, a later `atproto/login` writes the new session straight into it.
+
+A session's refresh token is single use, so each refresh writes the rotated session back through the store it was read from. A session the launch loaded from this document is rolled back into its record, re-sealed in its group with its role, note and roll kept, so the document always holds the live session and the next run picks it up; keep exactly one copy, since a second is spent by the first refresh of either. A session set by hand in the process environment has nowhere to roll back to and lasts the process that refreshed it.
 
 ## Use it, with no `.env`
 

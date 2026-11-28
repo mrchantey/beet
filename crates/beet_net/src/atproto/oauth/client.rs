@@ -87,6 +87,11 @@ impl OAuthPublic {
 /// redirects to `https://<site>/oauth/callback`, whose address the operator
 /// pastes back.
 ///
+/// The site needs only the public half: [`public_keys`](Self::public_keys)
+/// is committed to its package store at [`KEYS_PATH`](Self::KEYS_PATH) and
+/// [`metadata`](Self::metadata) built from it, so the private key never
+/// leaves the machines that sign in and refresh.
+///
 /// [`Debug`] names the client and its key id, never the key.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct OAuthConfidential {
@@ -109,6 +114,8 @@ impl OAuthConfidential {
 	pub const METADATA_PATH: &'static str = "/oauth/client-metadata.json";
 	/// Where the consent redirects, its path.
 	pub const CALLBACK_PATH: &'static str = "/oauth/callback";
+	/// Where the site's package store keeps the client's public key set.
+	pub const KEYS_PATH: FwdPath = fwd_path!("atproto/client-keys.json");
 	/// The client authentication RFC 7523 names.
 	pub const ASSERTION_TYPE: &'static str =
 		"urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -129,10 +136,11 @@ impl OAuthConfidential {
 		}
 	}
 
+	/// The site serving the client, its https origin.
+	pub fn site(&self) -> &str { &self.site }
+
 	/// The client id, the metadata document's url.
-	pub fn client_id(&self) -> String {
-		format!("{}{}", self.site, Self::METADATA_PATH)
-	}
+	pub fn client_id(&self) -> String { Self::client_id_of(&self.site) }
 
 	/// The redirect the consent lands on.
 	pub fn redirect_uri(&self) -> String {
@@ -142,29 +150,39 @@ impl OAuthConfidential {
 	/// The client key.
 	pub fn key(&self) -> Result<Es256Key> { Es256Key::from_secret(&self.key) }
 
-	/// The metadata document a site serves at
-	/// [`client_id`](Self::client_id), for a client named `name` asking for
-	/// `scope`.
-	pub fn metadata(&self, name: &str, scope: &str) -> Result<Value> {
+	/// The public key set the metadata names: the client key's public
+	/// half, named by its key id.
+	pub fn public_keys(&self) -> Result<Value> {
 		let mut jwk = self.key()?.public_jwk();
 		jwk.insert("kid", self.key_id.as_str())?;
 		jwk.insert("alg", Es256Key::ALG)?;
 		jwk.insert("use", "sig")?;
+		value!({ "keys": [jwk] }).xok()
+	}
+
+	/// The metadata document `site` serves at its client id, for a client
+	/// named `name` asking for `scope`, naming the public key set `keys`
+	/// ([`public_keys`](Self::public_keys)).
+	pub fn metadata(site: &str, name: &str, scope: &str, keys: Value) -> Value {
+		let site = site.trim_end_matches('/');
 		value!({
-			"client_id": (self.client_id()),
+			"client_id": (Self::client_id_of(site)),
 			"client_name": name,
-			"client_uri": (self.site.as_str()),
+			"client_uri": site,
 			"application_type": "web",
 			"grant_types": ["authorization_code", "refresh_token"],
 			"response_types": ["code"],
-			"redirect_uris": [(self.redirect_uri())],
+			"redirect_uris": [(format!("{site}{}", Self::CALLBACK_PATH))],
 			"scope": scope,
 			"token_endpoint_auth_method": "private_key_jwt",
 			"token_endpoint_auth_signing_alg": (Es256Key::ALG),
 			"dpop_bound_access_tokens": true,
-			"jwks": { "keys": [jwk] },
+			"jwks": keys,
 		})
-		.xok()
+	}
+
+	fn client_id_of(site: &str) -> String {
+		format!("{}{}", site.trim_end_matches('/'), Self::METADATA_PATH)
 	}
 
 	/// The client assertion for `server` at `now`: a JWT signed by the
@@ -211,7 +229,12 @@ mod test {
 		let key = Es256Key::generate().unwrap();
 		let client =
 			OAuthConfidential::new("https://beet.example/", "k1", &key);
-		let metadata = client.metadata("Beet", "atproto").unwrap();
+		let metadata = OAuthConfidential::metadata(
+			client.site(),
+			"Beet",
+			"atproto",
+			client.public_keys().unwrap(),
+		);
 		metadata["client_id"]
 			.as_str()
 			.unwrap()

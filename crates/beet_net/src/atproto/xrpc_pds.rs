@@ -101,10 +101,25 @@ impl XrpcPds {
 	pub const TEST_ORG_DID: &'static str = "did:plc:7bxw2ljdoqcny4rio7oiqsru";
 	/// The env var holding the test org's atproto OAuth session.
 	pub const TEST_ORG_SECRET: &'static str = "BEETMANIA_BEET_ORG_OAUTH";
+	/// The directory, from the workspace root, whose secrets document keeps
+	/// the test org's session: the example's own, so the example and the
+	/// live tests share one session and each rotation is rolled back there.
+	pub const TEST_ORG_DOCUMENT: &'static str = "examples/beetmania";
 
-	/// The test org's writable repo, or `None` after a warning naming the
-	/// missing secret, so a live write test skips on a checkout without it.
+	/// The test org's writable repo, its session loaded (under `vault`)
+	/// from [`TEST_ORG_DOCUMENT`](Self::TEST_ORG_DOCUMENT) unless the
+	/// environment holds it, or `None` after a warning naming the missing
+	/// secret, so a live write test skips on a checkout without it.
 	pub fn test_org() -> Option<Pds> {
+		#[cfg(feature = "vault")]
+		if env_ext::var(Self::TEST_ORG_SECRET).is_err()
+			&& let Some(root) = Secrets::nearest_dir()
+			&& let Err(err) = Secrets::load_env_var_from(
+				&root.join(Self::TEST_ORG_DOCUMENT),
+				Self::TEST_ORG_SECRET,
+			) {
+			warn!("the test org's session did not load: {err}");
+		}
 		if env_ext::var(Self::TEST_ORG_SECRET).is_err() {
 			warn!(
 				"skipping a live atproto write: {} not set, see the `atproto` \

@@ -90,10 +90,19 @@ to the posts it names and rewrites the committed index the served site reads
 The publisher writes through the atproto OAuth session in
 `BEETMANIA_BEET_ORG_OAUTH` and the contributor through `BEETLOVER_BEET_ORG_OAUTH`,
 both `env_var` records in the `agents` group of this entry's own `secrets.toml`,
-loaded by the top-level `<Secrets/>` below. Each is made by signing in:
+loaded by the top-level `<Secrets/>` below. Both are sessions of the
+confidential client this site serves (`<AtprotoClientRoutes/>`), whose key
+is `BEETMANIA_CLIENT_KEY` beside them and whose public half is the committed
+`atproto/client-keys.json`. Set up once, the site deployed between:
 
-    just beetmania atproto/login beetmania.beet.org | just beetmania secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var The workspace's root `secrets.toml` keeps a copy of each for the live
-atproto tests, which write to the same test org.
+    just beetmania atproto/client-key beetmania.beet.org | just beetmania secrets/set BEETMANIA_CLIENT_KEY --group=agents --role=env_var
+    just beetmania deploy --stage=prod
+    just beetmania atproto/login beetmania.beet.org   # paste the address the consent lands on
+    just beetmania atproto/login beetlover.beet.org
+
+Each refresh rolls the rotated session back into its record, so the
+document always holds the live one; the live atproto tests read the
+publisher's from here too, never a copy.
 
 ## The secrets
 
@@ -123,8 +132,9 @@ judge or delete.
 	     loads nothing -->
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
-	<!-- `atproto/login <handle>` signs a declared account in -->
-	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoLogin/><AtprotoClientKey/></Route>
+	<!-- `atproto/login <handle>` signs a declared account in,
+	     `atproto/client-key <handle>` mints the confidential client's key -->
+	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoRoutes/></Route>
 	<!-- the app identity: the deploy credentials are named for it
 	     (`beetmania-deploy`), the stacks below name their own apps -->
 	<PackageConfig
@@ -138,13 +148,17 @@ judge or delete.
 	<DocMetaRules tags={["recipes", "growing", "news"]}/>
 	<!-- the publisher, a test org, and the contributor, a test user who
 	     reposts and replies: each handle, did and display name written
-	     literally (see the README's "Test accounts") -->
+	     literally (see the README's "Test accounts"). Both sign in
+	     through the one confidential client this site serves, its key in
+	     `BEETMANIA_CLIENT_KEY` -->
 	<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org"
 		did="did:plc:7bxw2ljdoqcny4rio7oiqsru" display_name="Beetmania"
-		secret="BEETMANIA_BEET_ORG_OAUTH"/>
+		secret="BEETMANIA_BEET_ORG_OAUTH"
+		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
 	<AtprotoAccount bx:ref="beetlover" handle="beetlover.beet.org"
 		did="did:plc:xfhml5eyathkdgloyiresv4d" display_name="Beet Lover"
-		secret="BEETLOVER_BEET_ORG_OAUTH" auto_repost=true/>
+		secret="BEETLOVER_BEET_ORG_OAUTH" auto_repost=true
+		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Theme color={Srgba(Srgba{red:0.61, green:0.12, blue:0.29, alpha:1.0})}/>
@@ -157,6 +171,10 @@ judge or delete.
 			<StandardSitePub bx:ref="blog" {AccountRef($beetmania)} path="blog"
 				name="The Beetmania Almanac" description="News, harvests and the odd experiment from the Beetmania patch."/>
 			<SocialCards font="assets/fonts/FiraSans-Bold.ttf"/>
+			<!-- the confidential client both accounts sign in through: its
+			     metadata, naming the public key `atproto/client-key` wrote
+			     to `atproto/client-keys.json`, and the consent's landing page -->
+			<AtprotoClientRoutes/>
 			<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
 				<RoutesDir src="routes/blog"/>

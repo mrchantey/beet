@@ -13,7 +13,6 @@ mod mdx;
 mod rsx;
 mod sendit;
 mod string_primitive;
-#[cfg(feature = "rsx")]
 mod template;
 mod test_attr;
 mod to_tokens;
@@ -252,7 +251,6 @@ pub fn rsx(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
 ///     rsx! { <button>{label} <slot/></button> }
 /// }
 /// ```
-#[cfg(feature = "rsx")]
 #[proc_macro_attribute]
 pub fn template(
 	attr: proc_macro::TokenStream,

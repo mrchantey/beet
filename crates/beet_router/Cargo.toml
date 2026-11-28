@@ -110,9 +110,8 @@ http = ["std", "beet_net/server"]
 # port beside the HTTP server.
 client_io = ["http", "beet_net/tungstenite"]
 # Scenes loaded, served and swapped (`SceneServer`, `ResetScene`) through
-# `beet_scene`, no_std as it is. `beet_core/rsx`: the `SceneServer` meta-route
-# bundle is a `#[template]`, whose attribute macro is rsx-gated.
-scene = ["dep:beet_scene", "beet_scene/bsx", "beet_core/rsx", "beet_ui?/scene", "serde"]
+# `beet_scene`, no_std as it is.
+scene = ["dep:beet_scene", "beet_scene/bsx", "beet_ui?/scene", "serde"]
 # The scripting route registrations (the `Script`/`ExchangeScript`/
 # `ExchangeScriptElement` reflect types and the `<ScriptRoute>` template).
 # Backend-agnostic and self-sufficient: this compiles and registers on its own,
@@ -147,8 +146,7 @@ codegen = [
 
 [dependencies]
 # `rsx` is macro-only (it just enables `beet_core_macros/rsx`) and non-optional:
-# the no_std core authors `<Route>` as a `#[template]`, so the attribute has to be
-# in scope even in a build with no markup surface at all.
+# the router's own pages (error pages, diagnostics, navigation) are `rsx!`.
 beet_core = { workspace = true, default-features = false, features = ["bevy_async", "rsx"] }
 beet_action = { workspace = true, default-features = false }
 # `action`: every build dispatches a request down the route tree through

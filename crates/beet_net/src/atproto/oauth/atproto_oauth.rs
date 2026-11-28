@@ -13,11 +13,11 @@ use beet_core::prelude::*;
 ///   refreshed and the call retried. Refresh tokens are single use, so a
 ///   lock keeps two calls from redeeming one, and each rotated session is
 ///   written back through the [`SecretStore`] it was read from
-///   ([`SecretStore::overwrite`]). A store that only reads (the launch's
-///   environment) keeps the rotation in this process alone, warning once:
-///   its login is spent when the process ends, which suits a person's
-///   [`OAuthPublic`] login and never an unattended deploy, whose store
-///   writes (parameter store, a secrets document).
+///   ([`SecretStore::overwrite`]): the launch's environment rolls it into
+///   the record of the document it loaded the session from, a stack's
+///   store into its parameter. A store that refuses (a session set by
+///   hand in the process environment) keeps the rotation in this process
+///   alone, warning once: its login is spent when the process ends.
 /// - **Nonces.** The PDS's DPoP nonce is kept apart from the authorization
 ///   server's ([`DpopNonce`]); a `use_dpop_nonce` refusal carries a fresh
 ///   one and the call is retried with it.

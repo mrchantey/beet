@@ -24,12 +24,14 @@ use beet_core::prelude::*;
 /// or `oauth_confidential`, an unattended deploy's. It is read through the
 /// nearest ancestor [`SecretStore`], else the launch's environment (a
 /// `secrets.toml` record with `role = "env_var"`), and each rotated session
-/// is written back through the same store. Without one the public repo reads
-/// and every write, and every space read, refuses.
+/// is written back through the same store, the environment rolling it into
+/// the record it loaded. Without one the public repo reads and every write,
+/// and every space read, refuses.
 ///
 /// `client` makes the account's logins a confidential client's: the https
-/// origin of the site serving its metadata (`AtprotoClientMetadata`), whose
-/// private key `client_key` names, read the same way.
+/// origin of the site serving its metadata (`<AtprotoClientRoutes/>`), whose
+/// private key `client_key` names, read the same way. Accounts sharing a
+/// site share its client.
 ///
 /// `beet atproto/login <handle>` (`AtprotoRoutes`) signs in and keeps the
 /// session. A did has no default, so neither has an account: a tag names at

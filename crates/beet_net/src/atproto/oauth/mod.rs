@@ -17,8 +17,9 @@
 //!   [`SecretStore`], attaching a DPoP-bound access token to every call and
 //!   writing each rotated refresh token back through the store.
 //! - [`AtprotoSignIn`]: the sign in that makes a session, run by
-//!   `beet atproto/login` (`AtprotoLogin`, beside `AtprotoClientKey`,
-//!   `AtprotoClientMetadata` and `AtprotoCallback`, the routes module's).
+//!   `beet atproto/login` (`<AtprotoRoutes/>`, the verbs, beside
+//!   `<AtprotoClientRoutes/>`, the two routes a confidential client's site
+//!   serves).
 //!
 //! The primitives are the `oauth` module's: [`Pkce`], [`OAuthState`],
 //! [`LoopbackRedirect`], [`OAuthTokens`], [`Es256Key`] and [`DpopProof`].

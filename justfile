@@ -387,7 +387,7 @@ _test-pkgs-wasm pkgs *args:
 # up, skipped with a note naming its secret when it is absent:
 # the converge, then the whole standard.site publish sequence.
 test-atproto-live *args:
-	cargo test -p beet_net --lib --features atproto,ureq,rustls-tls {{ args }} -- --include-ignored --include '*live_test*'
+	cargo test -p beet_net --lib --features atproto,vault,ureq,rustls-tls {{ args }} -- --include-ignored --include '*live_test*'
 	cargo test -p beet_router --lib --features atproto,vault,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 
 test-wasm-sqlite *args:

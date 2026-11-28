@@ -97,9 +97,8 @@ postcard = ["serde", "beet_core/postcard"]
 # `.mmdb` in its store.
 geoip = ["std", "dep:maxminddb"]
 # age files over stores, the `<Secrets>` load and the `vault` and `secrets`
-# verbs, on `beet_core/vault`. `beet_core/rsx` is the `#[template]` attribute
-# `<VaultRoutes/>` and `<SecretsRoutes/>` are authored with.
-vault = ["std", "beet_core/vault", "beet_core/rsx"]
+# verbs, on `beet_core/vault`.
+vault = ["std", "beet_core/vault"]
 # QR rendering in the terminal (unicode half-blocks), so `vault backup
 # --qr` prints an identity's backup for paper. Pure rust, wasm-clean.
 qrcode = ["dep:qrcode"]

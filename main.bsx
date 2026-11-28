@@ -67,7 +67,7 @@ managed policy of the `beet` app and nothing else, kept in line with the
 declarations by an elevated deploy (`shared/deploy --elevated`; see
 `crates/beet_infra/README.md`, The AWS deploy credential). Every secret this
 entry and the workspace's tests read (the model-provider keys, this entry's AWS
-pair, the live test accounts' app passwords) is a record of the workspace's root
+pair) is a record of the workspace's root
 `secrets.toml`,
 age-sealed to the humans in its `default` group and loaded into the process
 environment by the launch before this entry builds (`<Secrets/>` below): there
