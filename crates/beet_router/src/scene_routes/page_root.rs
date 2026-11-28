@@ -92,6 +92,30 @@ impl PageRoot {
 			.entity_mut(handle)
 			.insert(DespawnAfterRender(to_despawn));
 	}
+
+	/// Carry onto `root`, a page built detached from `route`, what a widget in
+	/// it resolves by self or ancestor lookup and would otherwise find by
+	/// walking to the router: the route's [`BlobStore`] and its package, each
+	/// where the route has it.
+	pub(crate) fn carry(world: &mut World, route: Entity, root: Entity) {
+		let (store, package) =
+			world
+				.with_state::<(AncestorQuery<&BlobStore>, PackageFilesQuery), _>(
+					|(stores, packages)| {
+						(
+							stores.get(route).ok().cloned(),
+							packages.get(route).ok(),
+						)
+					},
+				);
+		let mut root = world.entity_mut(root);
+		if let Some(store) = store {
+			root.insert(store);
+		}
+		if let Some(package) = package {
+			root.insert(package);
+		}
+	}
 }
 
 impl IntoResponseWithRequestParts<Self> for PageRequest {

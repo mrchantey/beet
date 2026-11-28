@@ -7,7 +7,8 @@ use core::any::TypeId;
 /// Values a [`Request`](crate::prelude::Request) carries between the
 /// handlers it threads through in one process, one per type, ie the dry
 /// repos every step of a dry run writes to
-/// ([`DryRunRepos`](crate::prelude::DryRunRepos)).
+/// ([`DryRunRepos`](crate::prelude::DryRunRepos)), or the surface a
+/// navigator builds its page for (`beet_router`'s `LiveSurface`).
 ///
 /// - **State a handler made, never config.** A value a caller could set is a
 ///   param, declared by the extractor that takes it so `--help` documents
@@ -15,7 +16,9 @@ use core::any::TypeId;
 ///   [`Redirects`](crate::prelude::Redirects)) is a field of the request
 ///   itself. An extension's type is one the request knows nothing about.
 /// - **Never sent.** A transport reads only the parts and the body, so a
-///   request forwarded to another process arrives without its extensions.
+///   request forwarded to another process arrives without its extensions,
+///   and no client can claim one: what an extension says is the process's
+///   own word.
 /// - **Dropped by [`into_parts`](crate::prelude::Request::into_parts).** A
 ///   handler that takes the request apart and rebuilds it carries them over
 ///   itself.

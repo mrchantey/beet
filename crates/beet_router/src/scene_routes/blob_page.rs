@@ -35,7 +35,13 @@ pub async fn BlobPage(
 				 ancestor `BlobStore`, which is missing"
 			)
 		})?;
-	BlobPage::serve(&cx.caller, cx.input.parts().clone(), blob).await
+	BlobPage::serve(
+		&cx.caller,
+		cx.input.parts().clone(),
+		LiveSurface::of(&cx.input),
+		blob,
+	)
+	.await
 }
 
 impl BlobPage {
@@ -43,10 +49,12 @@ impl BlobPage {
 	pub fn new(path: impl Into<FwdPath>) -> Self { Self { path: path.into() } }
 
 	/// Parses `blob` into a fresh render root for the request `parts` to
-	/// `caller`, the route serving it.
+	/// `caller`, the route serving it, built for `surface`
+	/// ([`RequestContext::surface`]).
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		parts: RequestParts,
+		surface: Option<Entity>,
 		blob: Blob,
 	) -> Result<PageRequest> {
 		// the in-tree route anchor and the request being served, threaded into the
@@ -86,11 +94,6 @@ impl BlobPage {
 			&template,
 		)
 		.await?;
-		// carry the store onto the render root: the per-request tree is a detached root
-		// (below), so a render-time widget that reads a file (eg `<CodeSnippet src>`)
-		// resolves it by self-or-ancestor lookup rather than walking to the router.
-		let render_store = blob.store().clone();
-
 		// parse into a fresh entity per request, never the route node itself. The route
 		// node is persistent and shared: it serves http alongside many live TUI surfaces
 		// (one per SSH session), and the live path keeps each rendered tree alive. Parsing
@@ -101,21 +104,17 @@ impl BlobPage {
 		caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
-				let content = world.spawn((render_store, package)).id();
-				// the entity owning this request's route tree, resolved from the
-				// in-tree route exactly as the layout middleware resolves it
-				let router = world
-					.with_state::<AncestorQuery<&RouteTree>, _>(|trees| {
-						trees.get_entity(route)
-					})
-					.unwrap_or(route);
+				let content = world.spawn_empty().id();
+				PageRoot::carry(world, route, content);
+				let cx = RequestContext::of_route(world, parts, content, route)?
+					.with_surface(surface);
 				// the page is a request-scoped render like the layout around it, so
 				// its own build gets the same context: that is what lets a route-aware
 				// widget (`<RouteIndex/>`) live in the CONTENT rather than only in a
 				// layout, where it would have no request to read.
 				RequestContextStack::scoped(
 					world,
-					RequestContext::new(parts, content, route, router)?,
+					cx,
 					|world| -> Result<PageRequest> {
 						let mut entity = world.entity_mut(content);
 						template.build_document(&mut entity)?;

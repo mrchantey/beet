@@ -1,13 +1,16 @@
 //! Request-scoped facts threaded into a render, read by layout scene systems.
 //!
 //! A render needs three handles it cannot reach by traversal: the matched
-//! [`route::new`](RequestContext::route), the [`router`](RequestContext::router) that
+//! [`route`](RequestContext::route), the [`router`](RequestContext::router) that
 //! owns its [`RouteTree`](crate::prelude::RouteTree), and the
 //! [`content`](RequestContext::content) entity holding the rendered body. The
 //! layout is built *detached* (the content is transcluded into a `<slot>` by a
 //! `Portal`, never reparented), so a layout widget has no `ChildOf` path back to
 //! any of them. The layout middleware resolves them once and threads them here,
 //! letting each widget do a direct read instead of re-deriving facts by a walk.
+//! A route's own content build adds a fourth, the
+//! [`surface`](RequestContext::surface) the page is built for, which only the
+//! request's extensions carry.
 //!
 //! These facts live on a [`RequestContextStack`] resource, not an ancestor
 //! component, because scene systems run during the build *before* their
@@ -21,6 +24,7 @@
 //! Widgets query whatever components they need off
 //! [`content`](RequestContext::content), keeping this fixed type decoupled from
 //! the user-extensible metadata mapped from frontmatter.
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -78,7 +82,8 @@ impl RequestContextStack {
 
 /// Request-scoped facts available to layout scene systems during a render. Held
 /// on the [`RequestContextStack`]; see its docs for the re-entrancy model.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, SetWith)]
+#[set_with(skip)]
 pub struct RequestContext {
 	/// The parts of the request being rendered (method, url, headers, query).
 	parts: RequestParts,
@@ -96,12 +101,15 @@ pub struct RequestContext {
 	/// in-tree anchor the [`router`](Self::router) is resolved from at build time.
 	route: Entity,
 	/// The entity owning this request's [`RouteTree`](crate::prelude::RouteTree),
-	/// resolved once as the nearest tree-bearing ancestor of [`route::new`](Self::route).
+	/// resolved once as the nearest tree-bearing ancestor of [`route`](Self::route).
 	/// Tree-scoped widgets (eg [`RouteSidebar`](crate::prelude::RouteSidebar))
 	/// read the tree directly off this handle, never re-deriving it by an ancestor
 	/// walk, so the nav is scoped to *this* request's tree even when other
 	/// [`RouteTree`]s share the world.
 	router: Entity,
+	/// The surface the page is built for, see [`surface`](Self::surface).
+	#[set_with]
+	surface: Option<Entity>,
 }
 
 impl RequestContext {
@@ -126,8 +134,26 @@ impl RequestContext {
 			content,
 			route,
 			router,
+			surface: None,
 		}
 		.xok()
+	}
+
+	/// [`new`](Self::new), the [`router`](Self::router) resolved as the
+	/// nearest self or ancestor of `route` owning a
+	/// [`RouteTree`](crate::prelude::RouteTree), else `route` itself.
+	pub fn of_route(
+		world: &mut World,
+		parts: RequestParts,
+		content: Entity,
+		route: Entity,
+	) -> Result<Self> {
+		let router = world
+			.with_state::<AncestorQuery<&RouteTree>, _>(|trees| {
+				trees.get_entity(route)
+			})
+			.unwrap_or(route);
+		Self::new(parts, content, route, router)
 	}
 
 	/// The parts of the request being rendered.
@@ -145,6 +171,15 @@ impl RequestContext {
 	/// A tree-scoped widget reads the tree directly off this handle (an O(1)
 	/// component get, no ancestor walk).
 	pub fn router(&self) -> Entity { self.router }
+
+	/// The surface the page is built for, the request's
+	/// [`LiveSurface`](crate::prelude::LiveSurface): `Some` is a page a
+	/// surface will hold and repaint, `None` a page rendered once and
+	/// released.
+	///
+	/// Set by a route's own content build, so a layout, built by middleware
+	/// that receives the request's parts alone, reads `None`.
+	pub fn surface(&self) -> Option<Entity> { self.surface }
 
 	/// The current request path below the router's root, eg `docs/intro`.
 	pub fn current_path(&self) -> &FwdPath { &self.path }

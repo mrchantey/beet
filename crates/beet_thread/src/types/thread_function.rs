@@ -51,17 +51,11 @@ impl ThreadFunction {
 		let name = source.name().to_string();
 		let (root, spawner) = world
 			.with(move |world: &mut World| -> Result<(Entity, AsyncSpawner)> {
-				let router = world
-					.with_state::<AncestorQuery<&RouteTree>, _>(|trees| {
-						trees.get_entity(anchor)
-					})
-					.unwrap_or(anchor);
 				let root = world.spawn_empty().id();
-				RequestContextStack::scoped(
-					world,
-					RequestContext::new(parts, root, anchor, router)?,
-					|world| source.build(&mut world.entity_mut(root)),
-				)?;
+				let cx = RequestContext::of_route(world, parts, root, anchor)?;
+				RequestContextStack::scoped(world, cx, |world| {
+					source.build(&mut world.entity_mut(root))
+				})?;
 				// the build's route tree wakes run while the thread is still
 				// detached, so they reach its own url spaces and never the
 				// surrounding one's; attached after, it resolves its ancestors

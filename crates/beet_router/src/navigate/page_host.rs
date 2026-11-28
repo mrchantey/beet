@@ -166,7 +166,15 @@ pub(crate) async fn build_live_page(
 		None => {
 			let parts = request.parts().clone();
 			let page = NotFoundNotice::spawn_page(router, &parts).await?;
-			LivePage::prepare(page, router, parts).await?
+			let surface = LiveSurface::of(&request);
+			LivePage::prepare_with(
+				page,
+				router,
+				parts,
+				surface,
+				IslandScope::Inline,
+			)
+			.await?
 		}
 		Some(_) => {
 			let response = router.exchange(request).await;
@@ -330,6 +338,7 @@ fn page_slot_of(world: &World, host: Entity) -> Option<Entity> {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::scene_routes::prefab_fixtures::*;
 	use bevy::math::UVec2;
 
 	/// The live-TUI render stack minus the terminal host: charcell pipeline,
@@ -551,14 +560,13 @@ mod test {
 			.flush()
 	}
 
-	/// The `<a>` element entity within `host`'s currently bound page.
-	fn link_in(app: &mut App, host: Entity) -> Entity {
+	/// The first `tag` element within `host`'s currently bound page.
+	fn element_in(app: &mut App, host: Entity, tag: &str) -> Entity {
 		let page = app
 			.world()
 			.get::<RenderSurfaceOf>(host)
 			.expect("host has a bound page")
 			.page();
-		// the <a> is the page's descendant Element tagged "a".
 		let descendants = std::iter::successors(Some(vec![page]), |level| {
 			let next = level
 				.iter()
@@ -572,10 +580,10 @@ mod test {
 			.filter(|entity| {
 				app.world()
 					.get::<Element>(*entity)
-					.is_some_and(|element| element.tag() == "a")
+					.is_some_and(|element| element.tag() == tag)
 			})
 			.next()
-			.expect("page has an <a> element")
+			.unwrap_or_else(|| panic!("page has no <{tag}> element"))
 	}
 
 	/// Clicking an internal link navigates the clicked link's own surface, even when
@@ -605,7 +613,7 @@ mod test {
 		drive_until(&mut app, second, "to beta").await;
 
 		// click the first host's link (as the hit-test would on a real click).
-		let link = link_in(&mut app, first);
+		let link = element_in(&mut app, first, "a");
 		app.world_mut()
 			.entity_mut(link)
 			.trigger(PointerUp::new(link));
@@ -751,6 +759,111 @@ mod test {
 			.xpect_contains("Beta page")
 			.xnot()
 			.xpect_contains("Alpha page");
+	}
+
+	/// A router serving `markup`, the prefab page fixtures registered.
+	fn prefab_router(app: &mut App, markup: &str) -> Entity {
+		let world = app.world_mut();
+		register_fixtures(world);
+		let router = world.spawn(Router).flush();
+		spawn_markup(world, router, markup);
+		router
+	}
+
+	/// A navigator spawned on its own host, opening `path` on `router`.
+	fn spawn_surface(app: &mut App, router: Entity, path: &str) -> Entity {
+		app.world_mut()
+			.spawn((
+				PageHost::bundle(UVec2::new(40, 8)),
+				Navigator::in_world(router, path),
+			))
+			.id()
+	}
+
+	const NOTES: &str = r#"<Route path="notes" {PrefabPage}>
+		<template>
+			<input name="draft" type="text"/>
+			<p {Probe}>"each surface types into its own"</p>
+		</template>
+	</Route>"#;
+
+	/// A page a navigator builds knows its surface, the host it will bind to.
+	#[beet_core::test]
+	async fn a_navigated_build_knows_its_surface() {
+		let mut app = nav_app();
+		let router = prefab_router(&mut app, NOTES);
+		let host = spawn_surface(&mut app, router, "notes");
+		drive_until(&mut app, host, "each surface").await;
+		app.world()
+			.resource::<SeenSurfaces>()
+			.0
+			.clone()
+			.xpect_eq(vec![Some(host)]);
+	}
+
+	/// Two surfaces on one `PrefabPage` each hold their own `<input>`, its
+	/// value and its focus, where a `FixedPage` shares one.
+	#[beet_core::test]
+	async fn each_surface_holds_its_own_input() {
+		let mut app = nav_app();
+		let router = prefab_router(&mut app, NOTES);
+		let hosts = [(); 2].map(|_| spawn_surface(&mut app, router, "notes"));
+		for host in hosts {
+			drive_until(&mut app, host, "each surface").await;
+		}
+		let inputs = hosts.map(|host| element_in(&mut app, host, "input"));
+		(inputs[0] == inputs[1]).xpect_false();
+		for input in inputs {
+			app.world_mut().entity_mut(input).insert(Focus);
+		}
+		app.world_mut()
+			.entity_mut(inputs[0])
+			.insert(Value::str("typed"));
+		app.update();
+		for input in inputs {
+			app.world().entity(input).contains::<Focus>().xpect_true();
+		}
+		app.world()
+			.get::<Value>(inputs[1])
+			.is_some_and(|value| value == &Value::str("typed"))
+			.xpect_false();
+	}
+
+	/// A host despawning while its page builds leaves no page behind.
+	#[beet_core::test]
+	async fn a_host_gone_mid_build_leaves_no_page() {
+		let mut app = nav_app();
+		let router = prefab_router(
+			&mut app,
+			r#"<Route path="slow" {PrefabPage}>
+				<template><p {(Probe, Delayed)}>"waiting"</p></template>
+			</Route>"#,
+		);
+		let host = spawn_surface(&mut app, router, "slow");
+		// the clone has run and its parked task is in flight
+		drive_while(&mut app, 2000, |app| {
+			app.update();
+			app.world().resource::<SeenSurfaces>().0.is_empty()
+		})
+		.await;
+		app.world().resource::<SeenSurfaces>().0.len().xpect_eq(1);
+		app.world_mut().entity_mut(host).despawn();
+		let remaining = |app: &mut App| {
+			app.world_mut()
+				.query::<&PageRoot>()
+				.iter(app.world())
+				.count() + app
+				.world_mut()
+				.query::<&Delayed>()
+				.iter(app.world())
+				.count()
+		};
+		drive_while(&mut app, 2000, |app| {
+			app.update();
+			remaining(app) > 0
+		})
+		.await;
+		remaining(&mut app).xpect_eq(0);
 	}
 
 	/// The `MediaBytes` → living tree primitive: parsed markdown becomes a page

@@ -71,16 +71,19 @@ impl LivePage {
 		route: &AsyncEntity,
 		parts: RequestParts,
 	) -> Result<Self> {
-		Self::prepare_with(page, route, parts, IslandScope::Inline).await
+		Self::prepare_with(page, route, parts, None, IslandScope::Inline).await
 	}
 
-	/// [`prepare`](Self::prepare), resolving the page's islands as `islands`
-	/// asks: the island step runs after the layouts and before the cascade, an
-	/// island it makes the root winning over `--root`.
+	/// [`prepare`](Self::prepare) for a page built for `surface`, the
+	/// context the island step builds in carrying it
+	/// ([`RequestContext::surface`]), resolving the page's islands as
+	/// `islands` asks: the island step runs after the layouts and before the
+	/// cascade, an island it makes the root winning over `--root`.
 	pub(crate) async fn prepare_with(
 		page: Entity,
 		route: &AsyncEntity,
 		parts: RequestParts,
+		surface: Option<Entity>,
 		islands: IslandScope,
 	) -> Result<Self> {
 		let params = match RenderParams::of(&parts) {
@@ -122,13 +125,10 @@ impl LivePage {
 					// the route's metadata lives on its content, the end of any
 					// layout chain, which the resolved root generally is not
 					let content = LayoutContent::terminal(world_mut, rendered)?;
-					// the router a source fetch re-enters
-					let router = world_mut
-						.with_state::<AncestorQuery<&RouteTree>, _>(|trees| {
-							trees.get_entity(route_id)
-						})
-						.unwrap_or(route_id);
-					let cx = RequestContext::new(parts, content, route_id, router)?;
+					// its router is the one a source fetch re-enters
+					let cx =
+						RequestContext::of_route(world_mut, parts, content, route_id)?
+							.with_surface(surface);
 					(rendered, to_despawn, cx).xok()
 				},
 			)
@@ -243,8 +243,9 @@ impl LivePage {
 		request: Request,
 		islands: IslandScope,
 	) -> Result<Self> {
-		let (route, page, parts) = Self::build(router, node, request).await?;
-		Self::prepare_with(page, &route, parts, islands).await
+		let (route, page, parts, surface) =
+			Self::build(router, node, request).await?;
+		Self::prepare_with(page, &route, parts, surface, islands).await
 	}
 
 	/// The route `path` matches in the route tree `router` sits in, `None`
@@ -297,7 +298,9 @@ impl LivePage {
 	/// [`DEFAULT`](DocRenderers::DEFAULT). Negotiating before the build means
 	/// a type nothing renders builds nothing and answers `406 Not Acceptable`.
 	/// Html leaves each [`ServerIsland`] a placeholder, since the edge may
-	/// hold it; any other type resolves them inline.
+	/// hold it; any other type resolves them inline. A page owning
+	/// ephemerals [settles](Self::settle) first, as every page a route answers
+	/// does.
 	pub async fn respond(
 		page: Entity,
 		route: &AsyncEntity,
@@ -314,6 +317,7 @@ impl LivePage {
 			true => IslandScope::Placeholders,
 			false => IslandScope::Inline,
 		};
+		Self::settle(route.world(), page).await?;
 		// read before the render releases the page
 		let status = route
 			.world()
@@ -323,7 +327,7 @@ impl LivePage {
 					.map_or(StatusCode::OK, |status| status.0)
 			})
 			.await;
-		let bytes = Self::prepare_with(page, route, parts, islands)
+		let bytes = Self::prepare_with(page, route, parts, None, islands)
 			.await?
 			.release_after(async |live| live.render(&media_type).await)
 			.await?;
@@ -447,7 +451,7 @@ impl LivePage {
 	) -> Result<Entity> {
 		Self::build(router, node, request)
 			.await
-			.map(|(_, page, _)| page)
+			.map(|(_, page, _, _)| page)
 	}
 
 	/// Releases content [`build_content`](Self::build_content) built: its
@@ -462,22 +466,63 @@ impl LivePage {
 		Self::despawn(world, to_despawn);
 	}
 
-	/// Build the scene route `node` matched for `request`, answering the
-	/// route, the page it built and the request's parts with the matched path
-	/// params merged in.
+	/// Build the scene route `node` matched for `request` and
+	/// [settle](Self::settle) it, answering the route, the page it built, the
+	/// request's parts with the matched path params merged in and the
+	/// surface it was built for, the request's [`LiveSurface`].
 	async fn build(
 		router: &AsyncEntity,
 		node: ActionNode,
 		mut request: Request,
-	) -> Result<(AsyncEntity, Entity, RequestParts)> {
+	) -> Result<(AsyncEntity, Entity, RequestParts, Option<Entity>)> {
 		// surface matched dynamic segments (`:id`) to the handler
 		node.merge_path_params(&mut request);
 		let parts = request.parts().clone();
+		let surface = LiveSurface::of(&request);
 		let route = router.world().entity(node.entity);
 		// the route's own content through its canonical action, skipping the
 		// `ExchangeOverload` adapter that would render and release it
 		let page = route.call::<Request, PageRequest>(request).await?.0;
-		(route, page, parts).xok()
+		Self::settle(route.world(), page).await?;
+		(route, page, parts, surface).xok()
+	}
+
+	/// Await the async content of `page`, one a route answered, so it lands
+	/// before the first render: a hook that parked a task
+	/// ([`TemplatePending::park_task`]) delays the answer until its guard
+	/// resolves. Only a page owning ephemerals settles, a persistent tree
+	/// ([`FixedPage`]) having settled at its own build.
+	///
+	/// ## Errors
+	///
+	/// Errors with the page's [`TemplateError`] when any part of it failed to
+	/// build, the page discarded.
+	async fn settle(world: &AsyncWorld, page: Entity) -> Result {
+		let owns_ephemerals = world
+			.with(move |world: &mut World| {
+				world
+					.get::<DespawnAfterRender>(page)
+					.is_some_and(|despawn| !despawn.0.is_empty())
+			})
+			.await;
+		if !owns_ephemerals {
+			return Ok(());
+		}
+		TemplatePending::settle_root(&world.entity(page)).await;
+		let error = world
+			.with(move |world: &mut World| {
+				world
+					.get::<TemplateError>(page)
+					.map(|error| error.error.clone())
+			})
+			.await;
+		match error {
+			Some(error) => {
+				Self::discard(world, page).await;
+				Err(error.into())
+			}
+			None => Ok(()),
+		}
 	}
 
 	/// Run `func` over this page, then release it whatever `func` answered.

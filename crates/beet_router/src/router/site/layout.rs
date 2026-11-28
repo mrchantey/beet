@@ -180,29 +180,19 @@ fn wrap_content(
 	// (`DocMeta`) live there, not on an intermediate shell.
 	let page_content = LayoutContent::terminal(world, rendered)?;
 
-	// resolve the entity owning this request's route tree once, as the nearest
-	// tree-bearing ancestor of the in-tree route anchor (`route` is always in the
-	// served tree, where `rendered` content may be detached). Threading this
-	// handle lets tree-scoped widgets read the tree with an O(1) get instead of
-	// re-walking each render; falling back to `route` when no tree ancestor exists
-	// (eg a synthetic test root) leaves such a widget's lookup empty, not wrong.
-	let router = world
-		.with_state::<AncestorQuery<&RouteTree>, _>(|trees| {
-			trees.get_entity(route)
-		})
-		.unwrap_or(route);
-
 	// the request-scoped render context, read by the layout's scene systems: the
 	// request parts, the rendered content entity (off which widgets query
 	// per-route components, eg `DocMeta` parsed from frontmatter), the matched
-	// route entity, and its tree-owning `router`. Scoped to the synchronous layout
-	// build — a stack, so the content's own context (pushed around its build)
-	// and any nested render are restored on completion.
-	let layout = RequestContextStack::scoped(
-		world,
-		RequestContext::new(parts, page_content, route, router)?,
-		|world| build_layout(world, source, rendered),
-	)?;
+	// route entity (always in the served tree, where `rendered` content may be
+	// detached), and its tree-owning router, resolved once so a tree-scoped
+	// widget reads the tree with an O(1) get. Scoped to the synchronous layout
+	// build, a stack, so the content's own context (pushed around its build)
+	// and any nested render are restored on completion. Middleware receives
+	// the request's parts alone, so a layout's context has no surface.
+	let cx = RequestContext::of_route(world, parts, page_content, route)?;
+	let layout = RequestContextStack::scoped(world, cx, |world| {
+		build_layout(world, source, rendered)
+	})?;
 
 	// link the layout root to the transcluded content, distinct from the
 	// self-referential render root: a layout-head `@entity:PageRoot::` binding

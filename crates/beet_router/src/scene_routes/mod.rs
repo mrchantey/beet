@@ -14,9 +14,10 @@
 //! build a complete route from a path + handler:
 //! [`render_action::fixed_func_route`] (static, per request), and
 //! [`render_action::pure_route`] / [`render_action::async_route`] /
-//! [`render_action::system_route`] (per handler kind). [`FixedPage`] is the
-//! persistent exception: its route entity *is* the render root, so one live
-//! tree serves every request.
+//! [`render_action::system_route`] (per handler kind). [`PrefabPage`] clones
+//! a route's `<template>` per request. [`FixedPage`] is the persistent
+//! exception: its route entity *is* the render root, so one live tree serves
+//! every request.
 
 mod page_root;
 pub use page_root::*;
@@ -46,6 +47,11 @@ pub use data_page::*;
 // served request after request.
 mod fixed_page;
 pub use fixed_page::*;
+// a route's `<template>` cloned per request, a page each surface has its own of
+mod prefab_page;
+#[cfg(test)]
+pub(crate) use prefab_page::test_fixtures as prefab_fixtures;
+pub use prefab_page::*;
 pub mod render_action;
 // the `--root` render param and the cascade it resolves through
 mod render_root;

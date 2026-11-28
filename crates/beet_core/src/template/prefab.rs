@@ -146,6 +146,9 @@ impl Prefab {
 				}),
 			),
 		};
+		// the root's own mark routed the prefab into its holder's slot, which
+		// a held prefab never left, while its clone sits where it is cloned
+		world.entity_mut(root).remove::<SlotChild>();
 		// a use of a document builds as it is cloned, its slot children after
 		// it: what the row slots fills what the use built
 		if map
@@ -156,6 +159,25 @@ impl Prefab {
 			SlotTarget::resolve_all(world, root)?;
 		}
 		PrefabClone { root, keys }.xok()
+	}
+
+	/// [`clone_under`](Self::clone_under), the clone being the prefab's
+	/// content as cloning HTML's `template.content` is: a `<template>` root
+	/// loses its [`Element`], so it renders as its children alone.
+	pub fn clone_content_under(
+		world: &mut World,
+		prefab: Entity,
+		target: Entity,
+		use_site: impl Bundle,
+	) -> Result<PrefabClone> {
+		let clone = Self::clone_under(world, prefab, target, use_site)?;
+		if world
+			.get::<Element>(clone.root)
+			.is_some_and(|element| element.tag() == "template")
+		{
+			world.entity_mut(clone.root).remove::<Element>();
+		}
+		clone.xok()
 	}
 
 	/// Every component whose type is marked [`ReflectDerived`].
@@ -318,6 +340,24 @@ mod test {
 			.unwrap()
 			.len()
 			.xpect_eq(1);
+	}
+
+	/// A prefab that filled its holder's slot, a `<template>` authored as a
+	/// child of a template's tag, clones where it is cloned, never slotted
+	/// again.
+	#[crate::test]
+	fn a_slotted_prefab_clones_unslotted() {
+		let mut world = TemplatePlugin::world();
+		let prefab = world.spawn((Prefab, SlotChild::default())).id();
+		world.spawn((Name::new("a"), ChildOf(prefab)));
+		Prefab::hold(&mut world, prefab);
+		let target = world.spawn_empty().id();
+		let clone =
+			Prefab::clone_under(&mut world, prefab, target, ()).unwrap();
+		world
+			.entity(clone.root)
+			.contains::<SlotChild>()
+			.xpect_false();
 	}
 
 	/// A row a nested generator made under the prefab is not cloned.

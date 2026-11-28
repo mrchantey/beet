@@ -420,6 +420,9 @@ impl Navigator {
 	/// Dispatch `url` in-world to the local `router`, keeping the built tree
 	/// and following redirects as a browser does, the history recording where
 	/// they lead. Answers the url of the page bound.
+	///
+	/// Each request carries the navigator's host as its [`LiveSurface`], so
+	/// the page knows at its build that a surface will hold it.
 	async fn follow_in_world(
 		entity: &AsyncEntity,
 		router: Entity,
@@ -427,10 +430,18 @@ impl Navigator {
 		mut url: Url,
 		accepts: Vec<MediaType>,
 	) -> Result<Url> {
+		let navigator = entity.id();
+		let host = entity
+			.world()
+			.with(move |world: &mut World| PageHost::of(world, navigator))
+			.await;
 		for _ in 0..=REDIRECT_LIMIT {
-			let request = Request::get(&url)
+			let mut request = Request::get(&url)
 				.with_header::<header::UserAgent>(user_agent.clone())
 				.with_header::<header::Accept>(accepts.clone());
+			if let Some(host) = host {
+				LiveSurface::insert(&mut request, host);
+			}
 			let Some(location) =
 				Self::build_and_bind(entity, router, request).await?
 			else {

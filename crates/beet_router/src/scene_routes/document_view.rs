@@ -25,17 +25,17 @@ pub async fn DocumentView(
 	file: FwdPath,
 	cx: ActionContext<Request>,
 ) -> Result<PageRequest> {
-	DocumentView::page(&cx.caller, cx.input.parts().clone(), file).await
+	DocumentView::page(&cx.caller, &cx.input, file).await
 }
 
 impl DocumentView {
 	/// The document at `file` in the store above `caller` parsed into a
-	/// fresh render root for the request `parts`, its root declarations
+	/// fresh render root for `request`, its root declarations
 	/// seeded, as [`BlobPage`] parses its file: the one parse every view of a
 	/// store document goes through.
 	pub(crate) async fn page(
 		caller: &AsyncEntity,
-		parts: RequestParts,
+		request: &Request,
 		file: FwdPath,
 	) -> Result<PageRequest> {
 		let blob = caller
@@ -44,7 +44,13 @@ impl DocumentView {
 			})
 			.await??
 			.blob(file);
-		BlobPage::serve(caller, parts, blob).await
+		BlobPage::serve(
+			caller,
+			request.parts().clone(),
+			LiveSurface::of(request),
+			blob,
+		)
+		.await
 	}
 }
 

@@ -258,6 +258,9 @@ impl Plugin for RouterPlugin {
 			// the persistent page route (`<Route path="/" {FixedPage}>`): its
 			// declared children are one live tree served by every request.
 			.register_type::<FixedPage>()
+			// the per-request page route (`<Route path="notes" {PrefabPage}>`):
+			// its one `<template>` child cloned for every request.
+			.register_type::<PrefabPage>()
 			.install_types::<ServeBlobs>()
 			.register_type::<ServeBlobsHandler>()
 			// one store file served as a page (`<Route path="guide"

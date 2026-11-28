@@ -98,22 +98,12 @@ impl ReactiveChildren {
 			}
 			(None, Some(prefab)) => {
 				commands.queue(move |world: &mut World| {
-					match Prefab::clone_under(world, prefab, parent, row) {
-						// a row cloned from a `<template>` is its content, as
-						// cloning HTML's `template.content` is, never a
-						// `<template>` itself
-						Ok(clone) => {
-							if world.get::<Element>(clone.root).is_some_and(
-								|element| element.tag() == "template",
-							) {
-								world
-									.entity_mut(clone.root)
-									.remove::<Element>();
-							}
-						}
-						Err(err) => {
-							world.handle_command_error::<ReactiveChildren>(err);
-						}
+					// a row cloned from a `<template>` is its content, never a
+					// `<template>` itself
+					if let Err(err) =
+						Prefab::clone_content_under(world, prefab, parent, row)
+					{
+						world.handle_command_error::<ReactiveChildren>(err);
 					}
 				});
 			}

@@ -7,8 +7,8 @@ use beet_net::prelude::*;
 /// Marks a [`Route`] whose declared children *are* the page: one live tree,
 /// built once and served by every request, rather than rebuilt per request.
 ///
-/// Every other page route ([`render_action`], [`BlobPage`]) spawns a fresh tree
-/// per request and despawns it after render. A `FixedPage` instead makes the
+/// Every other page route ([`render_action`], [`BlobPage`], [`PrefabPage`])
+/// spawns a fresh tree per request and despawns it after render. A `FixedPage` instead makes the
 /// route entity its own [`PageRoot`] with no [`DespawnAfterRender`], so the tree
 /// its children form outlives the response:
 ///
@@ -26,25 +26,9 @@ use beet_net::prelude::*;
 ///
 /// # One surface only
 ///
-/// This is a *live surface* addressed by a route, not a page in the usual sense,
-/// and the distinction is a real limitation. The tree is per route (three
-/// `FixedPage` routes over three threads each own their own) but **shared by
-/// every surface viewing it**, widget state included: two terminals on one route
-/// share the same `<input>`, scroll offset and focus. A per-request route avoids
-/// this by construction — [`BlobPage`] reparses its document per request for
-/// exactly that reason.
-///
-/// It earns its keep for the single local terminal, where the surface repaints
-/// continuously rather than answering requests, so the tree *must* outlive any
-/// one response: the projection systems write into it between frames, and a
-/// `$ref` entity reference resolves once at entry build and cannot be re-resolved
-/// per request. Concurrent viewers are the case it does not serve.
-///
-/// The fix is per-surface instances over one shared model, which needs a way to
-/// name an entity across a build boundary (a lookup, not a build-scoped `$ref`) —
-/// the same primitive a separate page file would need, and squarely what the BSN
-/// asset format will redefine. Re-open it there, or sooner if a second concurrent
-/// surface is wanted.
+/// The tree is shared by every surface viewing the route, widget state
+/// included, so two terminals on it share one `<input>`, scroll offset and
+/// focus. A page each surface has its own of is a [`PrefabPage`].
 ///
 /// The route action hands back the route entity itself as the render root,
 /// whatever the request.

@@ -11,6 +11,9 @@ mod error_page;
 pub use error_page::*;
 mod navigate;
 pub use navigate::*;
+// the surface a request's page is built for, set only by the navigator
+mod live_surface;
+pub use live_surface::*;
 // std-only: drives navigation into the beet_ui render-media pipeline.
 #[cfg(feature = "std")]
 mod navigator_plugin;

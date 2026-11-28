@@ -71,9 +71,9 @@ ROUTE TREE  (persistent; RouteTree component lives on the root ancestor)
   router root ───────────────────────────────┐  [RouteTree]  ◄── cx.router()
    └─ … ─ route entity  ◄── cx.route()       │  (the matched action)
                 │                            │
-                │ for fixed/markdown routes, │
+                │ for a FixedPage,           │
                 │ content == route entity;   │
-                │ for pure/func routes,      │
+                │ for every other page,      │
                 │ content is a DETACHED root │
                 ▼                            │
             content entity  ◄── cx.content() │  (carries DocMeta, etc)
@@ -98,10 +98,22 @@ The matched `route` entity is reachable from **no** layout edge (`Portal` and `L
 - `route` — the matched route entity, the in-tree anchor.
 - `router` — the entity that owns this request's `RouteTree`; widgets read the tree off it directly (no ancestor walk).
 - `content` — the rendered content entity, off which per-route components (eg `DocMeta`) are queried.
+- `surface` — the surface a navigator builds the page for, `None` for a page rendered once and released (see Page routes). A layout's context has none, since middleware receives the request's parts alone.
 
 `PageRoot` names the entity the serializer walks (self-referential for a plain route, the layout itself for a wrapped one). `DespawnAfterRender` lists the ephemerals torn down after each render; nothing is cached between requests.
 
 `LivePage::prepare` runs the layouts, resolves each server island (below), resolves the `--root` render param (`main` or `content`, one cascade documented on `RenderRoot`, absent for the whole page) and, when the request names a `--media-ingest` policy, the media resolve step, into a `LivePage` a caller renders through any registered target (`beet_ui`'s `DocRenderers`). A request is `LivePage::respond`, one render whose media type `Accept` negotiates, so a direct caller in `LivePage::scoped` naming the same type gets exactly the body a client does, and both release the page whatever the outcome.
+
+### Page routes
+
+A page route answers a request with a page. Every one but `FixedPage` builds a fresh detached tree per request, released after an http render and held by a navigator's surface until it navigates away:
+
+- `render_action` constructors build a page from a rust handler.
+- `BlobPage` parses a store file, `DocumentView` any file a request names.
+- `PrefabPage` clones the route's one `<template>` child, so each surface viewing the route holds its own `<input>`, scroll offset and focus. A clone runs no `#[template]`, so per request work is a component's `on_add`, reading the request through `RequestContextStack`.
+- `FixedPage` makes the route's children one live tree, shared by every request and every surface.
+
+A page knows at its build whether it is live. The in-world navigator puts its host on each request it builds as a `LiveSurface`, a request extension no transport carries and no client can set, and the content build reads it as `RequestContext::surface`. A page owning ephemerals settles before its first render, so a hook that parked async work (`TemplatePending::park_task`) delays the answer until it lands, and a `TemplateError` anywhere in it fails the request.
 
 ### Layouts
 
