@@ -13,6 +13,8 @@ mod reflect_name;
 pub use reflect_name::*;
 mod on_missing;
 pub use on_missing::*;
+mod fault;
+pub use fault::*;
 mod write_policy;
 pub use write_policy::*;
 pub mod schema;

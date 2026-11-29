@@ -266,7 +266,7 @@ mod test {
 		));
 		world.flush();
 		RaisedErrors::take()
-			.join("\n")
+			.xfmt_debug()
 			.xpect_contains("Duplicate route");
 	}
 }

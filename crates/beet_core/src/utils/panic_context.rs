@@ -1,17 +1,28 @@
 use crate::prelude::*;
-// the async surface (`catch_async` and its future) is test-runner only
-#[cfg(any(feature = "testing", feature = "testing_embedded"))]
+#[cfg(any(
+	feature = "testing",
+	feature = "testing_embedded",
+	all(feature = "std", not(target_arch = "wasm32"))
+))]
 use core::future::Future;
 #[cfg(feature = "std")]
 use std::cell::Cell;
 #[cfg(all(
 	feature = "std",
-	any(feature = "testing", feature = "testing_embedded")
+	any(
+		feature = "testing",
+		feature = "testing_embedded",
+		not(target_arch = "wasm32")
+	)
 ))]
 use std::pin::Pin;
 #[cfg(all(
 	feature = "std",
-	any(feature = "testing", feature = "testing_embedded")
+	any(
+		feature = "testing",
+		feature = "testing_embedded",
+		not(target_arch = "wasm32")
+	)
 ))]
 use std::task;
 #[cfg(all(
@@ -29,8 +40,8 @@ thread_local! {
 	/// Whether [`PanicContext::init`] has been called yet.
 	/// Whether we are currently in a panic catch scope
 	static IN_SCOPE: Cell<bool> = Cell::new(false);
-	/// Captures the panic context
-	static CONTEXT: Cell<Option<PanicContext>> = Cell::new(None);
+	/// The panic the hook captured in the current catch scope.
+	static CONTEXT: Cell<Option<PanicBody>> = Cell::new(None);
 	/// Whether the most recent panic hook invocation on this thread buffered
 	/// the panic as escaped (fired outside any catch scope). Lets swallow
 	/// sites like [`PanicContext::record_swallowed`] avoid double-recording.
@@ -45,17 +56,23 @@ static INITIALIZED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 /// fired and the [`TestScope`] it fired in, so the runner fails the test that
 /// caused it. The buffer is never drained: concurrent suites each read the
 /// window they observed.
-#[cfg(all(feature = "std", any(feature = "testing", feature = "testing_embedded")))]
+#[cfg(all(
+	feature = "std",
+	any(feature = "testing", feature = "testing_embedded")
+))]
 static ESCAPED: std::sync::Mutex<Vec<Escape>> =
 	std::sync::Mutex::new(Vec::new());
 
 /// One entry of the escape buffer, kept only where the runner reads it.
-#[cfg(all(feature = "std", any(feature = "testing", feature = "testing_embedded")))]
+#[cfg(all(
+	feature = "std",
+	any(feature = "testing", feature = "testing_embedded")
+))]
 struct Escape {
 	/// When it fired.
 	at: Instant,
-	/// Its payload and location.
-	text: String,
+	/// What faulted.
+	fault: FaultBody,
 	/// The test whose code it fired in, `None` outside every test.
 	#[cfg(feature = "testing")]
 	scope: Option<TestScope>,
@@ -67,12 +84,7 @@ struct Escape {
 /// Cross-platform method for capturing panic info, including in
 /// non-unwind contexts like wasm. See [`Self::catch`]
 #[cfg(feature = "std")]
-pub(crate) struct PanicContext {
-	/// The payload downcast to a string if possible
-	payload: Option<String>,
-	/// The file and linecol of the location if available
-	location: Option<FileSpan>,
-}
+pub(crate) struct PanicContext;
 
 /// no_std (bare-metal) [`PanicContext`]: there is no unwinding under
 /// `panic = abort`, so it cannot catch. [`Self::catch`] runs the test directly;
@@ -109,7 +121,7 @@ impl PanicContext {
 
 	/// No escape buffer under `panic = abort`: the first panic ends the run.
 	#[cfg(any(feature = "testing", feature = "testing_embedded"))]
-	pub fn escaped_since(_start: Instant) -> Vec<String> { Vec::new() }
+	pub fn escaped_since(_start: Instant) -> Vec<FaultBody> { Vec::new() }
 }
 
 /// The catch path: the test runner's, and native `time_ext::timeout_sync`'s.
@@ -136,21 +148,25 @@ impl PanicContext {
 	))]
 	pub fn catch(func: impl FnOnce() -> Result<(), String>) -> PanicResult {
 		match Self::catch_poll(|| Poll::Ready(func())) {
-			Poll::Ready(result) => result,
+			Poll::Ready(result) => result.into(),
 			Poll::Pending => {
 				unreachable!("catch should not return pending")
 			}
 		}
 	}
-	/// Like [`Self::catch`] but supports [`Poll::Pending`] results
-	#[cfg(any(
-		feature = "testing",
-		feature = "testing_embedded",
-		not(target_arch = "wasm32")
-	))]
-	fn catch_poll(
-		func: impl FnOnce() -> Poll<Result<(), String>>,
-	) -> Poll<PanicResult> {
+
+	/// Awaits `fut`, catching a panic in any of its polls as the
+	/// [`PanicBody`] the hook captured, ie a task the runtime spawned.
+	pub fn catch_future<F: Future>(
+		fut: F,
+	) -> impl Future<Output = Result<F::Output, PanicBody>> {
+		PanicContextFuture { inner: fut }
+	}
+
+	/// Runs `func`, catching a panic as the [`PanicBody`] the hook captured.
+	fn catch_poll<T>(
+		func: impl FnOnce() -> Poll<T>,
+	) -> Poll<Result<T, PanicBody>> {
 		// 1. init scope
 		if INITIALIZED.get().is_none() {
 			Self::init();
@@ -181,24 +197,18 @@ impl PanicContext {
 
 		// 3. map the result
 		let result = match result {
-			Ok(Poll::Ready(Ok(()))) => Poll::Ready(PanicResult::Ok),
-			Ok(Poll::Ready(Err(err))) => Poll::Ready(PanicResult::Err(err)),
+			Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
 			Ok(Poll::Pending) => Poll::Pending,
-			Err(fallback_payload) => {
-				// prefer the hook-captured context for its location; a bypassed
-				// hook (eg a dependency overrode it) degrades to the unwind
-				// payload rather than panicking the runner into a second,
-				// uncatchable panic that reports as the test's timeout
-				let context =
-					CONTEXT.with(|cx| cx.take()).unwrap_or(PanicContext {
-						payload: fallback_payload,
-						location: None,
-					});
-				Poll::Ready(PanicResult::Panic {
-					payload: context.payload,
-					location: context.location,
-				})
-			}
+			// prefer the hook-captured context for its location; a bypassed
+			// hook (eg a dependency overrode it) degrades to the unwind payload
+			// rather than panicking the runner into a second, uncatchable
+			// panic that reports as the test's timeout
+			Err(fallback_payload) => Poll::Ready(Err(CONTEXT
+				.with(|cx| cx.take())
+				.unwrap_or(PanicBody {
+					payload: fallback_payload,
+					location: None,
+				}))),
 		};
 		// 5. restore previous globals
 		IN_SCOPE.with(|in_scope| in_scope.set(prev_scope));
@@ -216,19 +226,19 @@ impl PanicContext {
 		let default_hook = std::panic::take_hook();
 
 		std::panic::set_hook(Box::new(move |info| {
-			let payload = display_ext::try_downcast_str(info.payload());
-			let location = info.location().map(FileSpan::new_from_location);
+			let panic = PanicBody {
+				payload: display_ext::try_downcast_str(info.payload()),
+				location: info.location().map(FileSpan::new_from_location),
+			};
 			if IN_SCOPE.with(|in_scope| in_scope.get()) {
 				// in a catch scope, capture context
 				ESCAPE_RECORDED.with(|cell| cell.set(false));
-				CONTEXT.with(|cx| {
-					cx.set(Some(PanicContext { payload, location }));
-				});
+				CONTEXT.with(|cx| cx.set(Some(panic)));
 			} else {
 				// not in a catch scope: report via the default hook and buffer
 				// the escape so a timeout report can carry it
 				default_hook(info);
-				Self::buffer_escaped(payload, location);
+				Self::buffer_escaped(FaultBody::Panic(panic));
 				ESCAPE_RECORDED.with(|cell| cell.set(true));
 			}
 		}));
@@ -249,7 +259,8 @@ impl PanicContext {
 	where
 		Fut: Future<Output = Result<(), String>>,
 	{
-		PanicContextFuture::new(async move { fut.await })
+		let fut = Self::catch_future(fut);
+		async move { fut.await.into() }
 	}
 
 	/// The panic the hook captured inside the current catch scope, consumed so
@@ -260,32 +271,15 @@ impl PanicContext {
 	/// original.
 	#[cfg(target_arch = "wasm32")]
 	pub(crate) fn take_captured() -> Option<String> {
-		CONTEXT
-			.with(|cx| cx.take())
-			.map(|context| Self::describe(context.payload, context.location))
+		CONTEXT.with(|cx| cx.take()).map(|panic| panic.to_string())
 	}
 
-	/// `payload at location`, with a placeholder for a non-string payload.
-	#[cfg(any(
-		feature = "testing",
-		feature = "testing_embedded",
-		target_arch = "wasm32"
-	))]
-	fn describe(payload: Option<String>, location: Option<FileSpan>) -> String {
-		let payload =
-			payload.unwrap_or_else(|| "opaque panic payload".to_string());
-		match location {
-			Some(location) => format!("{payload} at {location}"),
-			None => payload,
-		}
-	}
-
-	/// Formats and appends an escaped panic to the suite-wide buffer.
+	/// Appends an escaped fault to the suite-wide buffer.
 	///
 	/// No-op until [`Self::init`] has installed the test hook, so a production
 	/// app with panicking tasks never grows the buffer, and outside a test
 	/// build, which has no runner to read it.
-	fn buffer_escaped(payload: Option<String>, location: Option<FileSpan>) {
+	fn buffer_escaped(fault: FaultBody) {
 		if INITIALIZED.get().is_none() {
 			return;
 		}
@@ -296,7 +290,7 @@ impl PanicContext {
 				// threaded target) on the lock it is still holding
 				let entry = Escape {
 					at: Instant::now(),
-					text: Self::describe(payload, location),
+					fault,
 					#[cfg(feature = "testing")]
 					scope: TestScope::current(),
 					#[cfg(feature = "testing")]
@@ -307,69 +301,73 @@ impl PanicContext {
 					.unwrap_or_else(std::sync::PoisonError::into_inner)
 					.push(entry);
 			} else {
-				let _ = (payload, location);
+				let _ = fault;
 			}
 		}
 	}
 
 	/// Records a panic a task runner caught after it escaped every test catch
-	/// scope (see `run_async_task_inner` / `tick_bridge_executor`).
+	/// scope, ie the wasm executor tick's.
 	///
 	/// Prefers the hook-captured context for its location, consuming it so the
 	/// stale context cannot be misread later; skips entirely when the hook
 	/// already buffered this panic as escaped. `fallback_payload` covers a
 	/// bypassed hook (a dependency overrode it), where only the unwind payload
 	/// survives.
+	#[cfg(any(target_arch = "wasm32", test))]
 	pub fn record_swallowed(fallback_payload: Option<String>) {
 		if ESCAPE_RECORDED.with(|cell| cell.replace(false)) {
 			return;
 		}
-		match CONTEXT.with(|cx| cx.take()) {
-			Some(context) => {
-				Self::buffer_escaped(context.payload, context.location)
-			}
-			None => Self::buffer_escaped(fallback_payload, None),
-		}
+		CONTEXT
+			.with(|cx| cx.take())
+			.unwrap_or(PanicBody {
+				payload: fallback_payload,
+				location: None,
+			})
+			.xmap(FaultBody::Panic)
+			.xmap(Self::buffer_escaped);
 	}
 
 	/// Every escape recorded at or after `start`, expected or not, ie a
 	/// timeout report's window.
 	#[cfg(any(feature = "testing", feature = "testing_embedded"))]
-	pub fn escaped_since(start: Instant) -> Vec<String> {
+	pub fn escaped_since(start: Instant) -> Vec<FaultBody> {
 		Self::escapes(|escape| escape.at >= start)
 	}
 
 	/// The unexpected escapes fired in `scope`, which fail its test.
 	#[cfg(feature = "testing")]
-	pub fn escaped_in(scope: TestScope) -> Vec<String> {
+	pub fn escaped_in(scope: TestScope) -> Vec<FaultBody> {
 		Self::escapes(|escape| !escape.expected && escape.scope == Some(scope))
 	}
 
 	/// The unexpected escapes fired outside every test at or after `start`,
 	/// which fail the suite.
 	#[cfg(feature = "testing")]
-	pub fn unattributed_since(start: Instant) -> Vec<String> {
+	pub fn unattributed_since(start: Instant) -> Vec<FaultBody> {
 		Self::escapes(|escape| {
 			!escape.expected && escape.scope.is_none() && escape.at >= start
 		})
 	}
 
-	/// The text of every buffered escape matching `filter`.
+	/// Every buffered fault whose escape matches `filter`.
 	#[cfg(any(feature = "testing", feature = "testing_embedded"))]
-	fn escapes(filter: impl Fn(&Escape) -> bool) -> Vec<String> {
+	fn escapes(filter: impl Fn(&Escape) -> bool) -> Vec<FaultBody> {
 		ESCAPED
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner)
 			.iter()
 			.filter(|escape| filter(escape))
-			.map(|escape| escape.text.clone())
+			.map(|escape| escape.fault.clone())
 			.collect()
 	}
 
-	/// Records an error raised through a world's default error handler that
-	/// did not panic, so the test whose code raised it fails.
+	/// Records a fault no catch scope or handler took, ie an error a world's
+	/// default handler only logs or a task's caught panic, so the test whose
+	/// code raised it fails.
 	#[cfg(feature = "testing")]
-	pub fn record_unhandled(text: String) { Self::buffer_escaped(Some(text), None); }
+	pub fn record_escaped(fault: FaultBody) { Self::buffer_escaped(fault); }
 }
 
 /// Result of running code that may panic.
@@ -392,18 +390,32 @@ pub enum PanicResult {
 			reason = "a bare-metal panic aborts, it is never caught"
 		)
 	)]
-	Panic {
-		/// The panic payload if it could be downcast to string.
-		payload: Option<String>,
-		/// The source location of the panic, if available.
-		location: Option<FileSpan>,
-	},
+	Panic(PanicBody),
+}
+
+#[cfg(any(
+	feature = "testing",
+	feature = "testing_embedded",
+	not(target_arch = "wasm32")
+))]
+impl From<Result<Result<(), String>, PanicBody>> for PanicResult {
+	fn from(result: Result<Result<(), String>, PanicBody>) -> Self {
+		match result {
+			Ok(Ok(())) => Self::Ok,
+			Ok(Err(err)) => Self::Err(err),
+			Err(panic) => Self::Panic(panic),
+		}
+	}
 }
 /// A future that wraps each poll in [`PanicContext::catch_poll`], to ensure
 /// panics are properly handled in a cross-plaform way.
 #[cfg(all(
 	feature = "std",
-	any(feature = "testing", feature = "testing_embedded")
+	any(
+		feature = "testing",
+		feature = "testing_embedded",
+		not(target_arch = "wasm32")
+	)
 ))]
 struct PanicContextFuture<F> {
 	inner: F,
@@ -411,18 +423,14 @@ struct PanicContextFuture<F> {
 
 #[cfg(all(
 	feature = "std",
-	any(feature = "testing", feature = "testing_embedded")
+	any(
+		feature = "testing",
+		feature = "testing_embedded",
+		not(target_arch = "wasm32")
+	)
 ))]
-impl<F> PanicContextFuture<F> {
-	pub fn new(inner: F) -> Self { Self { inner } }
-}
-
-#[cfg(all(
-	feature = "std",
-	any(feature = "testing", feature = "testing_embedded")
-))]
-impl<F: Future<Output = Result<(), String>>> Future for PanicContextFuture<F> {
-	type Output = PanicResult;
+impl<F: Future> Future for PanicContextFuture<F> {
+	type Output = Result<F::Output, PanicBody>;
 	fn poll(
 		self: Pin<&mut Self>,
 		cx: &mut task::Context,
@@ -445,10 +453,12 @@ mod tests {
 		PanicContext::catch(|| Ok(())).xpect_eq(PanicResult::Ok);
 		PanicContext::catch(|| Err("foobar".into()))
 			.xpect_eq(PanicResult::Err("foobar".into()));
-		PanicContext::catch(|| panic!("foobar")).xpect_eq(PanicResult::Panic {
-			payload: Some("foobar".into()),
-			location: Some(FileSpan::new_with_start(file!(), line!() - 2, 31)),
-		});
+		PanicContext::catch(|| panic!("foobar")).xpect_eq(PanicResult::Panic(
+			PanicBody::new(
+				"foobar",
+				Some(FileSpan::new_with_start(file!(), line!() - 3, 31)),
+			),
+		));
 	}
 
 	/// REGRESSION: a bypassed hook (a dependency overrode it) must degrade to
@@ -461,10 +471,7 @@ mod tests {
 		std::panic::set_hook(Box::new(|_| {}));
 		let result = PanicContext::catch(|| panic!("foobar"));
 		std::panic::set_hook(beet_hook);
-		result.xpect_eq(PanicResult::Panic {
-			payload: Some("foobar".into()),
-			location: None,
-		});
+		result.xpect_eq(PanicResult::Panic(PanicBody::new("foobar", None)));
 	}
 
 	/// A panic swallowed by a nested catch (eg a task runner's `catch_unwind`)
@@ -484,9 +491,11 @@ mod tests {
 		.xpect_eq(PanicResult::Ok);
 		PanicContext::escaped_since(start)
 			.iter()
-			.any(|text| {
-				text.contains("swallowed pizza")
-					&& text.contains(&format!("{}:{line}", file!()))
+			.any(|fault| {
+				fault.to_string().contains("swallowed pizza")
+					&& fault
+						.location()
+						.is_some_and(|location| location.start().line() == line)
 			})
 			.xpect_true();
 	}
@@ -506,7 +515,7 @@ mod tests {
 		.xpect_eq(Some("thread pizza".to_string()));
 		PanicContext::escaped_since(start)
 			.iter()
-			.filter(|text| text.contains("thread pizza"))
+			.filter(|fault| fault.to_string().contains("thread pizza"))
 			.count()
 			.xpect_eq(1);
 	}
@@ -517,18 +526,24 @@ mod tests {
 	fn attributes_escapes_to_their_scope() {
 		let start = Instant::now();
 		let scope = TestScope::new();
-		let escape = |text: &str| {
-			PanicContext::record_unhandled(text.to_string());
+		let fault = |message: &str| ErrorBody {
+			name: "test".into(),
+			message: message.into(),
+			location: None,
+		};
+		let escape = |message: &str| {
+			PanicContext::record_escaped(FaultBody::Error(fault(message)));
 		};
 		TestScope::expect_escapes(|| escape("excused"));
 		TestScope::enter(Some(scope), || {
 			escape("scoped");
 			TestScope::expect_escapes(|| escape("scoped but excused"));
 		});
-		PanicContext::escaped_in(scope).xpect_eq(vec!["scoped".to_string()]);
+		PanicContext::escaped_in(scope)
+			.xpect_eq(vec![FaultBody::Error(fault("scoped"))]);
 		PanicContext::unattributed_since(start)
 			.iter()
-			.any(|text| text.contains("excused"))
+			.any(|escape| escape.to_string().contains("excused"))
 			.xpect_false();
 	}
 
@@ -547,9 +562,9 @@ mod tests {
 			panic!("foobar")
 		})
 		.await
-		.xpect_eq(PanicResult::Panic {
-			payload: Some("foobar".into()),
-			location: Some(FileSpan::new_with_start(file!(), line!() - 5, 12)),
-		});
+		.xpect_eq(PanicResult::Panic(PanicBody::new(
+			"foobar",
+			Some(FileSpan::new_with_start(file!(), line!() - 5, 12)),
+		)));
 	}
 }

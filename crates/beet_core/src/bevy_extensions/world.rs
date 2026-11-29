@@ -120,13 +120,20 @@ pub impl World {
 	) {
 		let name = format!("{}\nat {:?}", TypeName::of::<F>(), location);
 		// under the test runner an error the default handler only logs fails
-		// the test that raised it; a panicking one the hook records, and a
-		// world with a handler of its own has handled it
+		// the test that raised it; a panicking one the hook records, a caught
+		// task's panic its catch did, and a world with a handler of its own
+		// has handled it
 		#[cfg(feature = "testing")]
 		if matches!(err.severity(), bevy::ecs::error::Severity::Error)
-			&& !self.contains_resource::<bevy::ecs::error::FallbackErrorHandler>()
+			&& !err.is::<PanicBody>()
+			&& !self
+				.contains_resource::<bevy::ecs::error::FallbackErrorHandler>()
 		{
-			PanicContext::record_unhandled(format!("{name}: {err}"));
+			PanicContext::record_escaped(FaultBody::new(
+				&err,
+				TypeName::of::<F>().to_string(),
+				Some(FileSpan::new_from_location(location)),
+			));
 		}
 		self.fallback_error_handler()(err.into(), ErrorContext::Command {
 			name: name.into(),

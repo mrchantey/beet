@@ -639,13 +639,20 @@ mod test {
 		};
 		drop(spawn_touching("killed"));
 		spawn_touching("detached").detach();
-		time_ext::sleep_millis(600).await;
+		// both sleep alike, so once the detached one lands the killed one
+		// would have too; a fixed wait loses that race on a loaded machine
+		poll_ext::poll(|| {
+			match fs_ext::exists(dir.path().join("detached"))? {
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			}
+			.xok()
+		})
+		.await
+		.unwrap();
 		fs_ext::exists(dir.path().join("killed"))
 			.unwrap()
 			.xpect_false();
-		fs_ext::exists(dir.path().join("detached"))
-			.unwrap()
-			.xpect_true();
 	}
 
 	/// A missing executable with no configured message still names itself.

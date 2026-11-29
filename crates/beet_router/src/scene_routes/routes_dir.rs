@@ -1263,7 +1263,7 @@ mod test {
 		tree.find(&["bad_markup"]).is_none().xpect_true();
 		// the scan raises one error naming both, beside spawning the good one
 		RaisedErrors::take()
-			.join("\n")
+			.xfmt_debug()
 			.xpect_contains("2 discovered route(s) failed to spawn");
 		// the dir records both, and `beet check` reports each as an error of
 		// its own rather than only through links to the missing pages

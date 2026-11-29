@@ -9,7 +9,7 @@ pub(crate) struct SuiteOutcome {
 	num_fail: usize,
 	/// Escapes outside every test during the suite's run, which fail the
 	/// suite since no test can own them.
-	unattributed: Vec<String>,
+	unattributed: Vec<FaultBody>,
 }
 
 impl SuiteOutcome {
@@ -22,7 +22,7 @@ impl SuiteOutcome {
 	/// number of tests that were run (not skipped)
 	pub fn num_ran(&self) -> usize { self.num_pass + self.num_fail }
 	/// Escapes outside every test during the suite's run.
-	pub fn unattributed(&self) -> &[String] { &self.unattributed }
+	pub fn unattributed(&self) -> &[FaultBody] { &self.unattributed }
 	/// Whether a test failed or anything escaped outside every test.
 	pub fn is_fail(&self) -> bool {
 		self.num_fail > 0 || !self.unattributed.is_empty()
@@ -88,9 +88,9 @@ pub(crate) fn insert_suite_outcome(
 			.iter()
 			.filter_map(|child| all_finished.get(child).ok())
 			.collect::<Vec<_>>();
-		commands.entity(entity).insert(
-			SuiteOutcome::new(&all_finished).with_unattributed(config),
-		);
+		commands
+			.entity(entity)
+			.insert(SuiteOutcome::new(&all_finished).with_unattributed(config));
 	}
 }
 
@@ -170,12 +170,11 @@ pub(crate) fn trigger_timeouts(
 			// a hang is the usual symptom of a panic that escaped every catch
 			// scope (a spawned task, a Drop, a JS callback); attach any escapes
 			// from this suite's window so the report carries the payload
-			let unattributed_panics =
-				PanicContext::escaped_since(config.started());
+			let escapes = PanicContext::escaped_since(config.started());
 			commands.entity(entity).insert(TestOutcome::Fail(
 				TestFail::Timeout {
 					elapsed,
-					unattributed_panics,
+					escapes,
 					stalls: stalls.since(running.started),
 				},
 			));
@@ -266,16 +265,13 @@ mod tests {
 
 		let outcome =
 			test_runner_ext::run(Some("--timeout-ms=200"), test).await;
-		let TestOutcome::Fail(TestFail::Timeout {
-			unattributed_panics,
-			..
-		}) = &outcome
+		let TestOutcome::Fail(TestFail::Timeout { escapes, .. }) = &outcome
 		else {
 			panic!("expected timeout, got {outcome:?}");
 		};
-		unattributed_panics
+		escapes
 			.iter()
-			.any(|text| text.contains("spawned task pizza"))
+			.any(|escape| escape.to_string().contains("spawned task pizza"))
 			.xpect_true();
 	}
 

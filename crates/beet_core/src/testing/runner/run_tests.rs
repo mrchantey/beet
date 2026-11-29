@@ -279,10 +279,10 @@ mod tests {
 		run_test(test_ext::new_auto(|| panic!("pizza")))
 			.await
 			.xpect_eq(
-				TestFail::Panic {
-					payload: Some("pizza".into()),
-					location: Some(FileSpan::new_with_start(file!(), line, 39)),
-				}
+				TestFail::Panic(PanicBody::new(
+					"pizza",
+					Some(FileSpan::new_with_start(file!(), line, 39)),
+				))
 				.into(),
 			);
 	}
@@ -419,10 +419,10 @@ mod tests {
 		}))
 		.await
 		.xpect_eq(
-			TestFail::Panic {
-				payload: Some("pizza".into()),
-				location: Some(FileSpan::new_with_start(file!(), line, 16)),
-			}
+			TestFail::Panic(PanicBody::new(
+				"pizza",
+				Some(FileSpan::new_with_start(file!(), line, 16)),
+			))
 			.into(),
 		);
 	}

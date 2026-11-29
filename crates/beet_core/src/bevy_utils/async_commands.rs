@@ -414,7 +414,7 @@ thread_local! {
 /// unwinding, so a task panic is a JS trap that would otherwise propagate into
 /// whichever caller ticked (misattributing to an unrelated test's catch scope,
 /// or killing the frame). Catching drops the panicking task and defers the rest
-/// of the queue to the next tick, mirroring the native `catch_unwind` in
+/// of the queue to the next tick, mirroring the native catch in
 /// `run_async_task_inner`, and buffers the escape for timeout reports. Hosts
 /// without a JS catch frame (a production browser app) run the loop directly
 /// and keep the trap.
@@ -728,8 +728,8 @@ impl EntityCommand for StopTasks {
 	}
 }
 
-/// Runs an async task, catching panics (under `std`) and routing any error
-/// through the world's error handler.
+/// Runs an async task, routing any error, or a caught panic, through the
+/// world's error handler.
 #[cfg_attr(feature = "nightly", track_caller)]
 async fn run_async_task<Func, Fut, Out>(world: AsyncWorld, func: Func)
 where
@@ -740,9 +740,11 @@ where
 	run_async_task_inner(world, None, func).await
 }
 
-/// Shared body of [`run_async_task`] and [`run_async_task_entity`]: run `func`,
-/// catch panics (under `std`), and route any error through the world's error
-/// handler.
+/// Shared body of [`run_async_task`] and [`run_async_task_entity`]: run `func`
+/// and route any error through the world's error handler, a panic caught as a
+/// [`PanicBody`] at `Error` severity, so it ends only its task. There is no
+/// unwinding to catch under `panic = abort`, ie a wasm build outside the test
+/// runner, so a panic there still traps.
 ///
 /// If `guard` is set and that entity has since been despawned, the error is the
 /// entity's lifecycle ending (a scene swap, a shutdown), not a fault, so it is
@@ -762,35 +764,43 @@ async fn run_async_task_inner<Func, Fut, Out>(
 	Out: 'static + IntoResult,
 {
 	let location = Location::caller();
-	#[cfg(feature = "std")]
-	let result = {
-		use futures_lite::future::FutureExt;
-		match std::panic::AssertUnwindSafe(func(world.clone()))
-			.catch_unwind()
-			.await
-		{
-			Ok(output) => output.into_result(),
-			Err(panic) => {
-				let msg = display_ext::try_downcast_str(&panic)
-					.unwrap_or_else(|| "unknown panic".to_string());
-				error!("Async task panicked: {}", msg);
-				// the unwind ends here, escaping every test catch scope; buffer
-				// it so a hanging test's timeout report can carry the payload
-				PanicContext::record_swallowed(Some(msg));
-				return;
-			}
+	cfg_if! {
+		if #[cfg(all(
+			feature = "std",
+			any(
+				feature = "testing",
+				feature = "testing_embedded",
+				not(target_arch = "wasm32")
+			)
+		))] {
+			// a panic ends only its task, raised like any error at `Error`
+			// severity, which a handler tells apart by its `PanicBody`
+			let result = match PanicContext::catch_future(func(world.clone())).await
+			{
+				Ok(output) => output.into_result(),
+				Err(panic) => {
+					// recorded here rather than where the raise lands, since a
+					// world nobody updates never applies it
+					#[cfg(feature = "testing")]
+					PanicContext::record_escaped(FaultBody::Panic(panic.clone()));
+					BevyError::error(panic).xerr()
+				}
+			};
+		} else {
+			// no unwinding to catch under `panic=abort`
+			let result = func(world.clone()).await.into_result();
 		}
-	};
-	// no unwinding to catch under `panic=abort`
-	#[cfg(not(feature = "std"))]
-	let result = func(world.clone()).await.into_result();
+	}
 
 	if let Err(err) = result {
 		// suppress the error if this is an entity-scoped task whose entity has
-		// gone away — its lifecycle ending, not a fault (see the fn docs).
+		// gone away — its lifecycle ending, not a fault (see the fn docs). A
+		// panic is a fault whatever became of the entity.
 		let despawned = match &guard {
-			Some(entity) => (!entity.is_alive().await).then(|| entity.id()),
-			None => None,
+			Some(entity) if !err.is::<PanicBody>() => {
+				(!entity.is_alive().await).then(|| entity.id())
+			}
+			_ => None,
 		};
 		match despawned {
 			Some(entity) => {
@@ -2269,6 +2279,35 @@ mod test {
 	/// A `queue_async_local` task whose entity is despawned *before* the queued
 	/// command applies is never spawned (it logs the drop at `debug` instead), so
 	/// its body never runs.
+	/// A panicking task ends only itself, its panic raised through the
+	/// world's handler as a [`PanicBody`] that names where it panicked.
+	// `expect_escapes` excuses a sync scope, so this drives the world blocking
+	#[cfg(not(target_arch = "wasm32"))]
+	#[crate::test]
+	fn task_panic_raises_its_panic_body() {
+		let mut world = AsyncPlugin::world();
+		RaisedErrors::record(&mut world);
+		let line = line!() + 2;
+		world.run_async_local(async |_| {
+			panic!("task pizza");
+			#[allow(unreachable_code)]
+			Ok::<(), BevyError>(())
+		});
+		TestScope::expect_escapes(|| {
+			async_ext::block_on(AsyncRunner::settle_async_tasks(&mut world))
+		});
+		let faults = RaisedErrors::take();
+		let [FaultBody::Panic(panic)] = faults.as_slice() else {
+			panic!("expected one panic, got {faults:?}");
+		};
+		panic.payload.as_deref().xpect_eq(Some("task pizza"));
+		panic
+			.location
+			.as_ref()
+			.map(|location| location.start().line())
+			.xpect_eq(Some(line));
+	}
+
 	#[crate::test]
 	async fn queued_entity_task_skipped_when_despawned_before_run() {
 		let mut app = test_app();

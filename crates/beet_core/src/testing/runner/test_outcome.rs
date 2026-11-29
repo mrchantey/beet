@@ -73,23 +73,17 @@ pub(crate) enum TestFail {
 		message: Option<String>,
 	},
 	/// The test panicked unexpectedly.
-	Panic {
-		/// The payload downcast from the `Box<dyn Any>` panic payload,
-		/// or 'opaque payload' if it couldn't be downcast.
-		payload: Option<String>,
-		/// The location where the panic occurred.
-		location: Option<FileSpan>,
-	},
+	Panic(PanicBody),
 	/// The test timed out.
 	Timeout {
 		/// How long the test ran before timing out.
 		elapsed: Duration,
-		/// Panics that fired outside any catch scope during this suite's run,
-		/// eg from a task the test spawned, a `Drop`, or a JS callback. A
-		/// timeout is the usual symptom of such an escape (the test hangs
-		/// awaiting work that died), but attribution under concurrent tests is
-		/// ambiguous, so they are reported unattributed rather than guessed.
-		unattributed_panics: Vec<String>,
+		/// Faults that escaped every catch scope during this suite's run, eg
+		/// from a task the test spawned, a `Drop`, or a JS callback. A timeout
+		/// is the usual symptom of such an escape (the test hangs awaiting work
+		/// that died), so every escape in the window is listed, whichever test
+		/// it was attributed to.
+		escapes: Vec<FaultBody>,
 		/// Every test that held the runner's thread while this one ran,
 		/// starving it, often the cause rather than this test.
 		stalls: Vec<RunnerStall>,
@@ -98,36 +92,36 @@ pub(crate) enum TestFail {
 	/// panic in a task it spawned, or an error its world's default handler
 	/// only logged.
 	#[cfg(all(feature = "std", feature = "testing"))]
-	Escaped {
-		/// Each escape's payload and location.
-		escapes: Vec<String>,
-	},
+	Escaped(Vec<FaultBody>),
 }
 
 impl TestFail {
 	/// Gets the file path of the failure location.
 	///
-	/// Returns the panic location if available, otherwise the test file path.
+	/// Returns the fault location if available, otherwise the test file path.
 	pub fn path(&self, test: &Test) -> SmolPath {
-		match self {
-			TestFail::Panic {
-				location: Some(location),
-				..
-			} => location.path().clone(),
-			_ => test.path(),
-		}
+		self.location()
+			.map(|location| location.path().clone())
+			.unwrap_or_else(|| test.path())
 	}
 
 	/// Gets the start location of the failure.
 	///
-	/// Returns the panic location if available, otherwise the test location.
+	/// Returns the fault location if available, otherwise the test location.
 	pub fn start(&self, test: &Test) -> LineCol {
+		self.location()
+			.map(FileSpan::start)
+			.unwrap_or_else(|| test.start())
+	}
+
+	/// Where the fault happened: the panic's location, or the first located
+	/// escape's.
+	fn location(&self) -> Option<&FileSpan> {
 		match self {
-			TestFail::Panic {
-				location: Some(location),
-				..
-			} => location.start(),
-			_ => test.start(),
+			TestFail::Panic(panic) => panic.location.as_ref(),
+			#[cfg(all(feature = "std", feature = "testing"))]
+			TestFail::Escaped(escapes) => escapes.iter().find_map(FaultBody::location),
+			_ => None,
 		}
 	}
 
@@ -155,7 +149,7 @@ impl TestOutcome {
 		match self {
 			TestOutcome::Pass => match PanicContext::escaped_in(scope) {
 				escapes if escapes.is_empty() => TestOutcome::Pass,
-				escapes => TestFail::Escaped { escapes }.into(),
+				escapes => TestFail::Escaped(escapes).into(),
 			},
 			other => other,
 		}
@@ -200,15 +194,15 @@ impl TestOutcome {
 				TestOutcome::Fail(TestFail::Err { message })
 			}
 			(
-				PanicResult::Panic { .. },
+				PanicResult::Panic(_),
 				ShouldPanic::Yes | ShouldPanic::YesWithMessage(_),
 			) => {
 				// panicked and should have
 				TestOutcome::Pass
 			}
-			(PanicResult::Panic { location, payload }, ShouldPanic::No) => {
+			(PanicResult::Panic(panic), ShouldPanic::No) => {
 				// panicked but shouldnt have
-				TestOutcome::Fail(TestFail::Panic { location, payload })
+				TestOutcome::Fail(TestFail::Panic(panic))
 			}
 		}
 	}

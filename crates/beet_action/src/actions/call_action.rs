@@ -324,7 +324,11 @@ mod test {
 				};
 				futures_lite::future::or(
 					async {
-						world.entity(entity).call::<(), Outcome>(()).await.xmap(Some)
+						world
+							.entity(entity)
+							.call::<(), Outcome>(())
+							.await
+							.xmap(Some)
 					},
 					async {
 						in_flight.await;

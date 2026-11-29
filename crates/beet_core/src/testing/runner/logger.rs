@@ -205,7 +205,10 @@ pub(super) fn log_suite_outcome(
 					.paint("Faults outside every test, which fail the suite:"),
 			);
 			out.extend(
-				outcome.unattributed().iter().map(|text| format!("- {text}")),
+				outcome
+					.unattributed()
+					.iter()
+					.map(|escape| format!("- {escape}")),
 			);
 			out.push(String::new());
 		}
@@ -355,8 +358,8 @@ fn fail_reason(outcome: &TestFail, color: bool) -> String {
 				bold.paint("Expected panic")
 			}
 		}
-		TestFail::Panic { payload, .. } => {
-			if let Some(payload) = payload {
+		TestFail::Panic(panic) => {
+			if let Some(payload) = &panic.payload {
 				format!("{}\n{}", bold.paint(""), payload)
 			} else {
 				bold.paint("Panic - opaque payload")
@@ -364,20 +367,18 @@ fn fail_reason(outcome: &TestFail, color: bool) -> String {
 		}
 		TestFail::Timeout {
 			elapsed,
-			unattributed_panics,
+			escapes,
 			stalls,
 		} => {
 			let time = time_ext::pretty_print_duration(*elapsed);
 			let time = TermStyle::blue().or_plain(color).paint(time);
 			let mut lines =
 				vec![format!("{} {}", bold.paint("Timed out after:"), time)];
-			if !unattributed_panics.is_empty() {
-				lines.push(
-					bold.paint("Unattributed panics fired during the window:"),
-				);
-				lines.extend(
-					unattributed_panics.iter().map(|text| format!("- {text}")),
-				);
+			if !escapes.is_empty() {
+				lines
+					.push(bold.paint("Faults that escaped during the window:"));
+				lines
+					.extend(escapes.iter().map(|escape| format!("- {escape}")));
 			}
 			if !stalls.is_empty() {
 				lines.push(bold.paint(
@@ -395,12 +396,12 @@ fn fail_reason(outcome: &TestFail, color: bool) -> String {
 			lines.join("\n")
 		}
 		#[cfg(all(feature = "std", feature = "testing"))]
-		TestFail::Escaped { escapes } => {
+		TestFail::Escaped(escapes) => {
 			let mut lines = vec![bold.paint(
 				"Passed, but faulted outside its catch scope (a spawned task, \
 				 an unhandled error):",
 			)];
-			lines.extend(escapes.iter().map(|text| format!("- {text}")));
+			lines.extend(escapes.iter().map(|escape| format!("- {escape}")));
 			lines.join("\n")
 		}
 	}
