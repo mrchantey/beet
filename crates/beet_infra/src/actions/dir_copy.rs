@@ -24,9 +24,11 @@ use beet_net::prelude::*;
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn DirCopy(
-	/// The workspace-relative source directory.
+	/// The source directory: an absolute path, or one relative to the
+	/// workspace root that may climb out of it, ie a sibling checkout's
+	/// `../beet/assets`.
 	#[field]
-	src: WsPath,
+	src: SmolPath,
 	/// The destination directory: inside the assembled copy under a
 	/// [`PackageAssemble`] ancestor, else workspace-relative.
 	#[field]
@@ -37,7 +39,7 @@ pub async fn DirCopy(
 	paths: SmolStr,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	let src_dir = src.into_abs();
+	let src_dir = AbsPath::from_workspace(&src);
 	// under an assemble the destination is in the assembled copy, so the borrow lands
 	// where the mirror reads rather than in the checkout
 	let dest_dir = cx
@@ -97,7 +99,7 @@ impl DirCopy {
 
 	/// A copy of every `paths` entry from `src` to `dest`.
 	pub fn new(
-		src: impl Into<WsPath>,
+		src: impl Into<SmolPath>,
 		dest: impl Into<WsPath>,
 		paths: impl Into<SmolStr>,
 	) -> Self {

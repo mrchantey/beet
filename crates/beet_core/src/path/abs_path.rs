@@ -171,9 +171,15 @@ mod std_ext {
 				})
 		}
 
-		/// A source file as the compiler names it, see [`FileSpan::path`]:
-		/// an absolute one as is, a relative one below the workspace root.
-		pub fn of_source_file(path: &SmolPath) -> Self {
+		/// A path as the workspace names it: an absolute one as is, a relative
+		/// one from the workspace root, free to climb out of it with `..`, ie a
+		/// source file as the compiler names it ([`FileSpan::path`]) or a
+		/// sibling checkout (`../beet`).
+		///
+		/// ## Panics
+		/// Panics if the cwd cannot be determined, see
+		/// [`workspace_root`](Self::workspace_root).
+		pub fn from_workspace(path: &SmolPath) -> Self {
 			match path.is_absolute() {
 				true => Self::new_unchecked(path.as_str()),
 				false => Self::workspace_root().join(path),
@@ -315,6 +321,17 @@ mod std_test {
 		AbsPath::new_workspace_rel(format!("/{file}"))
 			.unwrap()
 			.xpect_eq(abs_file!());
+	}
+
+	#[crate::test]
+	fn from_workspace() {
+		let root = AbsPath::workspace_root();
+		AbsPath::from_workspace(&SmolPath::new("../beet"))
+			.xpect_eq(root.parent().unwrap().join("beet"));
+		AbsPath::from_workspace(&SmolPath::new("/tmp/beet"))
+			.as_str()
+			.xpect_eq("/tmp/beet");
+		AbsPath::from_workspace(&SmolPath::new(file!())).xpect_eq(abs_file!());
 	}
 
 	#[crate::test]

@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// `<SsoRoutes/>`: the Identity Center verbs, authored under
-/// `<Route path="sso">` beside `admin`:
+/// `<Route path="sso">` beside `admin`, as beet's own entry does:
 ///
 /// ```sh
 /// beet sso login                 # through the browser, PKCE
@@ -20,6 +20,23 @@ use beet_net::prelude::*;
 /// --account=<name>` then reaches the account as `beet-read`, or as
 /// `beet-admin` inside the hour after the sign in, and the access portal at
 /// the start url opens each account's console.
+///
+/// ## Mounting
+///
+/// Nothing serves `sso` until an entry mounts it, so a message outside these
+/// verbs points at [`IdentityCenterSession::LOGIN`] rather than at a binary.
+/// A downstream package mounts it beside the Organization's one
+/// `IdentityCenter`, which the verbs find anywhere in the launch:
+///
+/// ```bsx
+/// <AwsAccount name="beetmash" {IdentityCenter{group:"beet-operators", region:"ap-southeast-2"}}/>
+/// <Route path="sso"><SsoRoutes/></Route>
+/// ```
+///
+/// The declaration is not only the verbs': the account converge then
+/// assigns the operator group in that member account ([`AwsAccount`]), and
+/// the package's [`AwsDeployCredential`] holds the grant to do so, due until an
+/// `--elevated` deploy converges it.
 ///
 /// ## Joining
 ///
@@ -119,23 +136,29 @@ pub async fn SsoStatus() -> Result<Response> {
 	let text = match IdentityCenterSession::read_in(&dir)? {
 		SsoState::Live(session) => {
 			let client = session.identity_center();
-			let session = client.fresh(session).await?;
-			session.write_in(&dir)?;
-			let accounts = client.accounts(&session).await?;
-			SsoStatus::describe(&session, &accounts)
+			match client.fresh_in(&dir, session).await? {
+				SsoRefresh::Live(session) => {
+					let accounts = client.accounts(&session).await?;
+					SsoStatus::describe(&session, &accounts)
+				}
+				SsoRefresh::Lapsed => SsoStatus::LAPSED.to_string(),
+			}
 		}
-		SsoState::Lapsed => {
-			"the Identity Center session has lapsed: `beet sso login` opens \
-			another"
-				.to_string()
+		SsoState::Lapsed => SsoStatus::LAPSED.to_string(),
+		SsoState::None => {
+			"not signed in: `sso login` opens a session".to_string()
 		}
-		SsoState::None => "not signed in: `beet sso login`".to_string(),
 	};
 	info!("{}", text.trim_end());
 	Response::ok().xok()
 }
 
 impl SsoStatus {
+	/// A session Identity Center no longer keeps, from inside the verbs that
+	/// open another.
+	const LAPSED: &'static str =
+		"the Identity Center session has lapsed: `sso login` opens another";
+
 	/// A session at a glance.
 	fn describe(
 		session: &IdentityCenterSession,
@@ -237,7 +260,7 @@ pub async fn SsoInvite(
 		"{email}: user {}, {} the `{}` group. Now send the sign in email from \
 		the console (IAM Identity Center > Users > {email} > Reset password > \
 		Send an email); they set a password and register an MFA device, then \
-		`beet sso login` at {}\n",
+		`sso login` at {}\n",
 		match created {
 			true => "created",
 			false => "exists",

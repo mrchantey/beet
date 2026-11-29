@@ -2,6 +2,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use std::path::Path;
 
 /// Run the aws cli as this machine's own identity: `beet-agent` normally, or
 /// the `beet-admin` role while a session minted by [`AdminSession`] is live.
@@ -15,8 +16,9 @@ use beet_core::prelude::*;
 ///
 /// With `--account=<name>` the call runs inside that member account of the
 /// Organization. A live Identity Center session ([`IdentityCenterSession`],
-/// `beet sso login`) reaches it first, as `beet-admin` inside the hour after
-/// its interactive sign in and `beet-read` after. Without one, the
+/// `sso login` where the entry mounts `SsoRoutes`) reaches it first, as
+/// `beet-admin` inside the hour after its interactive sign in and `beet-read`
+/// after; a lapsed one falls through, as no session does. Without one, the
 /// administrator session chains into it ([`MemberAccount::ADMIN_ROLE`]) when
 /// one is live, else `beet-agent` assumes its read role
 /// ([`MemberAccount::READ_ROLE`]), so the same split of read by default and
@@ -159,36 +161,47 @@ impl AwsExec {
 			(false, false) => bevybail!(
 				"`aws` exited with {}. If that was an `AccessDenied`, this ran \
 				as `{}`, which is read-only by design: `beet admin` mints an \
-				administrator session with one code from your phone, or `beet \
-				sso login` opens an hour of `beet-admin` in a member account, \
-				and this verb then uses it automatically",
+				administrator session with one code from your phone, or {} \
+				opens an hour of `beet-admin` in a member account, and this \
+				verb then uses it automatically",
 				status.code().unwrap_or(-1),
-				AgentIdentity::USER
+				AgentIdentity::USER,
+				IdentityCenterSession::LOGIN
 			),
 		}
 	}
 
 	/// The account `name` through a live Identity Center session: its role
 	/// credential and who that is, the refreshed session written back, `None`
-	/// when there is no session.
+	/// when there is no session or it has lapsed.
 	async fn through_sso(
 		name: &str,
 	) -> Result<Option<(AwsCredentials, String)>> {
-		let dir = IdentityCenterSession::dir()?;
-		let session = match IdentityCenterSession::read_in(&dir)? {
+		AwsExec::through_sso_in(
+			&IdentityCenterSession::dir()?,
+			name,
+			IdentityCenterSession::identity_center,
+		)
+		.await
+	}
+
+	/// [`through_sso`](Self::through_sso) with the session in `dir`, reached
+	/// through the client `center` makes for it, a test's fake.
+	pub(crate) async fn through_sso_in(
+		dir: &Path,
+		name: &str,
+		center: impl FnOnce(&IdentityCenterSession) -> IdentityCenterClient,
+	) -> Result<Option<(AwsCredentials, String)>> {
+		let session = match IdentityCenterSession::read_in(dir)? {
 			SsoState::Live(session) => session,
-			SsoState::Lapsed => {
-				warn!(
-					"the Identity Center session has lapsed, so this falls back \
-					to this machine's identity: `beet sso login` opens another"
-				);
-				return None.xok();
-			}
+			SsoState::Lapsed => return AwsExec::sso_lapsed(),
 			SsoState::None => return None.xok(),
 		};
-		let center = session.identity_center();
-		let session = center.fresh(session).await?;
-		session.write_in(&dir)?;
+		let center = center(&session);
+		let session = match center.fresh_in(dir, session).await? {
+			SsoRefresh::Live(session) => session,
+			SsoRefresh::Lapsed => return AwsExec::sso_lapsed(),
+		};
 		let account = center.account(&session, name).await?;
 		let role = session.role_at(Timestamp::now());
 		let credentials =
@@ -201,6 +214,17 @@ impl AwsExec {
 			),
 		))
 		.xok()
+	}
+
+	/// Say the Identity Center session lapsed and fall through to this
+	/// machine's identity, rather than refusing the command.
+	fn sso_lapsed() -> Result<Option<(AwsCredentials, String)>> {
+		warn!(
+			"the Identity Center session has lapsed, so this falls back to \
+			this machine's identity: {} opens another",
+			IdentityCenterSession::LOGIN
+		);
+		None.xok()
 	}
 
 	/// A remaining duration a human reads at a glance, ie `48m` or `2h11m`.

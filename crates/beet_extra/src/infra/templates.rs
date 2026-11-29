@@ -109,11 +109,12 @@ pub fn LambdaSiteBlock(
 	/// and so names which of its verbs IS the site.
 	#[prop]
 	exec_route: Option<String>,
-	/// The beet checkout to build the binary out of, workspace-relative. A site
-	/// package carrying no beet crates of its own names one; a site inside the beet
-	/// workspace leaves it unset.
+	/// The beet checkout to build the binary out of: an absolute path, or one
+	/// relative to the workspace root that may climb out of it, ie
+	/// `../beet`. A site package carrying no beet crates of its own names
+	/// one; a site inside the beet workspace leaves it unset.
 	#[prop]
-	workspace_dir: Option<WsPath>,
+	workspace_dir: Option<SmolPath>,
 	stacks: StackQuery,
 	entity: Entity,
 ) -> impl Bundle {
@@ -131,7 +132,8 @@ pub fn LambdaSiteBlock(
 		build = build.with_exec_route(exec_route);
 	}
 	if let Some(workspace_dir) = workspace_dir {
-		build = build.with_workspace_dir(workspace_dir.into_abs());
+		build =
+			build.with_workspace_dir(AbsPath::from_workspace(&workspace_dir));
 	}
 	(block, infra_ext::lambda_artifact(build))
 }
@@ -1238,6 +1240,34 @@ mod test {
 			.xpect_contains(format!(
 				"--package=s3://beet-site--dev--package/{deploy_id}/package"
 			));
+	}
+
+	/// A site package with no beet crates of its own builds out of a sibling
+	/// checkout, which sits outside its workspace by definition.
+	#[beet_core::test]
+	fn a_site_builds_out_of_a_sibling_checkout() {
+		let mut world = test_world();
+		world.insert_resource(PackageConfig {
+			app_name: "beet-site".into(),
+			..default()
+		});
+		let router = router(&mut world);
+		spawn_markup(
+			&mut world,
+			router,
+			r#"<Stack>
+				<LambdaSiteBlock features="lambda" workspace_dir="../beet"/>
+				<S3BucketBlock label="package" {PackageStoreBlock}/>
+			</Stack>"#,
+		);
+		let sibling = AbsPath::workspace_root().parent().unwrap().join("beet");
+		world
+			.query_filtered::<&BuildArtifact, With<LambdaBlock>>()
+			.single(&world)
+			.unwrap()
+			.artifact_path()
+			.starts_with(sibling.as_str())
+			.xpect_true();
 	}
 
 	/// ..and a stack shipping such a compute without declaring a package store is

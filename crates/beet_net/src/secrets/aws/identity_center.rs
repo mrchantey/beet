@@ -395,41 +395,44 @@ impl IdentityCenterClient {
 		client.xok()
 	}
 
-	/// The session refreshed when its access token is not fresh, a lapsed
-	/// refresh answering [`SsoState::Lapsed`]'s error.
-	pub async fn fresh(
+	/// The session in `dir` refreshed when its access token is not fresh, and
+	/// written back. A refresh Identity Center refuses, or one with no refresh
+	/// token, answers [`SsoRefresh::Lapsed`] and removes the file, as
+	/// [`IdentityCenterSession::read_in`] does.
+	pub async fn fresh_in(
 		&self,
+		dir: &Path,
 		session: IdentityCenterSession,
-	) -> Result<IdentityCenterSession> {
+	) -> Result<SsoRefresh> {
 		if session.tokens.is_fresh((self.clock)()) {
-			return session.xok();
+			return SsoRefresh::Live(session).xok();
 		}
 		let Some(refresh_token) = session.tokens.refresh_token() else {
-			bevybail!(
-				"the Identity Center session has lapsed: `beet sso login` opens another"
-			);
+			return IdentityCenterSession::lapse_in(dir);
 		};
-		let answer = self
-			.create_token(
-				&session.client,
-				value!({
-					"grantType": "refresh_token",
-					"refreshToken": refresh_token,
-				}),
-			)
-			.await
-			.map_err(|err| {
-				match AwsError::is(&err, &[
+		let grant = value!({
+			"grantType": "refresh_token",
+			"refreshToken": refresh_token,
+		});
+		let answer = match self.create_token(&session.client, grant).await {
+			Ok(answer) => answer,
+			Err(err)
+				if AwsError::is(&err, &[
 					"InvalidGrantException",
 					"ExpiredTokenException",
-				]) {
-					true => bevyhow!(
-						"the Identity Center session has lapsed: `beet sso login` opens another"
-					),
-					false => err,
-				}
-			})?;
-		self.session(session.client.clone(), &answer, Some(&session.tokens))
+				]) =>
+			{
+				return IdentityCenterSession::lapse_in(dir);
+			}
+			Err(err) => return Err(err),
+		};
+		let session = self.session(
+			session.client.clone(),
+			&answer,
+			Some(&session.tokens),
+		)?;
+		session.write_in(dir)?;
+		SsoRefresh::Live(session).xok()
 	}
 
 	/// A portal request as `session`.
@@ -643,6 +646,15 @@ pub enum SsoState {
 	None,
 }
 
+/// What [`IdentityCenterClient::fresh_in`] made of a live session.
+#[derive(Debug, Clone)]
+pub enum SsoRefresh {
+	/// The session, refreshed if it needed to be.
+	Live(IdentityCenterSession),
+	/// Identity Center would not refresh it, its file just removed.
+	Lapsed,
+}
+
 impl IdentityCenterSession {
 	/// The permission set every assigned account is reached by freely.
 	pub const READ_SET: &'static str = "beet-read";
@@ -650,6 +662,10 @@ impl IdentityCenterSession {
 	pub const ADMIN_SET: &'static str = "beet-admin";
 	/// How long after an interactive sign in the admin set may be minted.
 	pub const ADMIN_WINDOW: Duration = Duration::from_secs(3600);
+	/// Where a person opens a session, for a message to point at: the verb
+	/// is mounted only by an entry declaring `SsoRoutes`, never implied.
+	pub const LOGIN: &'static str =
+		"`sso login`, on an entry mounting `SsoRoutes`,";
 	/// The session file's name in the tmpfs directory.
 	const SESSION_FILE: &'static str = "sso-session";
 	/// The client registration's.
@@ -680,10 +696,10 @@ impl IdentityCenterSession {
 		if role == Self::ADMIN_SET && !self.admin_window_open(now) {
 			bevybail!(
 				"`{}` is minted only inside the hour after an interactive sign \
-				in, and this one was at {}: `beet sso login` opens another \
-				hour",
+				in, and this one was at {}: {} opens another hour",
 				Self::ADMIN_SET,
-				self.tokens.signed_in_at().format_iso8601_secs()
+				self.tokens.signed_in_at().format_iso8601_secs(),
+				Self::LOGIN
 			);
 		}
 		OK
@@ -730,6 +746,15 @@ impl IdentityCenterSession {
 				SsoState::Lapsed.xok()
 			}
 		}
+	}
+
+	/// Remove a session that has lapsed from `dir`.
+	fn lapse_in(dir: &Path) -> Result<SsoRefresh> {
+		let path = dir.join(Self::SESSION_FILE);
+		if fs_ext::exists(&path)? {
+			fs_ext::remove(&path)?;
+		}
+		SsoRefresh::Lapsed.xok()
 	}
 
 	/// Write the session into `dir`, owner only.
@@ -1005,7 +1030,11 @@ mod test {
 		// two hours on: the token is stale, so it refreshes, and the window
 		// is shut
 		CLOCK.store(2 * 3_600_000, core::sync::atomic::Ordering::SeqCst);
-		let session = center.fresh(session).await.unwrap();
+		let SsoRefresh::Live(session) =
+			center.fresh_in(dir, session).await.unwrap()
+		else {
+			panic!("the refresh token is live");
+		};
 		session.tokens().access_token().xpect_eq("access-2");
 		session
 			.role_at(clock())
@@ -1050,17 +1079,6 @@ mod test {
 	fn a_session_lapses() {
 		let temp = TempDir::new().unwrap();
 		let dir: &Path = temp.as_ref();
-		let session = |tokens: OAuthTokens| IdentityCenterSession {
-			region: "us-east-1".into(),
-			start_url: "https://d-123.awsapps.com/start".into(),
-			client: SsoClient {
-				client_id: "client".into(),
-				client_secret: "secret".into(),
-				expires_at: Timestamp::now() + Duration::from_secs(86400),
-				start_url: "https://d-123.awsapps.com/start".into(),
-			},
-			tokens,
-		};
 		matches!(IdentityCenterSession::read_in(dir).unwrap(), SsoState::None)
 			.xpect_true();
 		session(OAuthTokens::signed_in(
@@ -1095,5 +1113,48 @@ mod test {
 		fs_ext::exists(dir.join(IdentityCenterSession::SESSION_FILE))
 			.unwrap()
 			.xpect_false();
+	}
+	/// A session on the fake's instance holding `tokens`.
+	fn session(tokens: OAuthTokens) -> IdentityCenterSession {
+		IdentityCenterSession {
+			region: "us-east-1".into(),
+			start_url: "https://d-123.awsapps.com/start".into(),
+			client: SsoClient {
+				client_id: "client".into(),
+				client_secret: "secret".into(),
+				expires_at: Timestamp::now() + Duration::from_secs(86400),
+				start_url: "https://d-123.awsapps.com/start".into(),
+			},
+			tokens,
+		}
+	}
+
+	/// A stale session that cannot refresh, with no refresh token or one
+	/// Identity Center refuses, lapses: `aws --account` falls back to this
+	/// machine's identity rather than refusing, and the file is removed.
+	#[beet_core::test]
+	async fn an_unrefreshable_session_falls_through() {
+		let (url, shared) = fake().await;
+		let temp = TempDir::new().unwrap();
+		let dir: &Path = temp.as_ref();
+		for refresh_token in [None, Some("revoked".into())] {
+			session(OAuthTokens::signed_in(
+				"access",
+				refresh_token,
+				Duration::from_secs(1),
+				Timestamp::from_secs(0),
+			))
+			.write_in(dir)
+			.unwrap();
+			AwsExec::through_sso_in(dir, "beetmash", |_| {
+				identity_center(&url, shared.clone())
+			})
+			.await
+			.unwrap()
+			.xpect_none();
+			fs_ext::exists(dir.join(IdentityCenterSession::SESSION_FILE))
+				.unwrap()
+				.xpect_false();
+		}
 	}
 }
