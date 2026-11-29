@@ -61,9 +61,28 @@ pub struct DidDocument {
 	/// The names the account claims, ie `at://pete.beet.org`.
 	#[serde(default, rename = "alsoKnownAs")]
 	pub also_known_as: Vec<SmolStr>,
+	/// The keys the account names: its `#atproto` signing key, and the
+	/// `#atproto_kem` key a space's syncer encapsulates to.
+	#[serde(default, rename = "verificationMethod")]
+	pub verification_method: Vec<VerificationMethod>,
 	/// The services the account names, its PDS among them.
 	#[serde(default)]
 	pub service: Vec<DidService>,
+}
+
+/// One key a did document names, in atproto's multikey encoding.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerificationMethod {
+	/// The key's id, `<did>#atproto` or `<did>#atproto_kem`.
+	pub id: SmolStr,
+	/// The key type, `Multikey`.
+	#[serde(rename = "type")]
+	pub r#type: SmolStr,
+	/// The did controlling the key, the document's own.
+	pub controller: SmolStr,
+	/// The public key, a multibase multikey.
+	#[serde(rename = "publicKeyMultibase")]
+	pub public_key_multibase: SmolStr,
 }
 
 /// One service a did document names.
@@ -95,6 +114,29 @@ impl DidDocument {
 			.ok_or_else(|| {
 				bevyhow!("the did document of {} names no PDS", self.id)
 			})
+	}
+
+	/// The account's `#atproto_kem` key: the P-256 key a space's syncer
+	/// derives each request's MAC secret against, its private half held by
+	/// the repo host.
+	pub fn kem_key(&self) -> Result<DidKey> {
+		self.verification_method
+			.iter()
+			.find(|method| {
+				method.id.ends_with("#atproto_kem")
+					&& (method.controller.is_empty()
+						|| method.controller == self.id.as_str())
+			})
+			.ok_or_else(|| {
+				bevyhow!(
+					"the did document of {} names no `#atproto_kem` key, so \
+					 its repo in a space cannot answer a syncer",
+					self.id
+				)
+			})?
+			.public_key_multibase
+			.as_str()
+			.xmap(DidKey::from_multibase)
 	}
 
 	/// The handle this account claims, ie `pete.beet.org`.

@@ -223,7 +223,13 @@ hmac = { version = "0.13", default-features = false }
 # P-256 for atproto: ES256 DPoP proofs and client assertions, the spaces
 # protocol's credential keys and key encapsulation. The generation matching
 # `sha2 0.11` and `hmac 0.13`; no tokio, compiles to wasm.
-p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha256"] }
+p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh", "ecdsa", "sha256"] }
+# HKDF-SHA256, the key schedule of the spaces protocol's shared secret (HPKE's
+# secret export composed from `p256` and this, per proposal 0016's appendix).
+hkdf = { version = "0.13", default-features = false }
+# BLAKE3 in XOF mode, the expansion a space repo's LtHash set hash adds each
+# record through; pure Rust on wasm.
+blake3 = { version = "1.8", default-features = false }
 # raster decode, resize and encode: the terminal's `<img>` transmit
 # (`beet_ui/tui`), the cli's qr png (`beet-cli/qrcode`) and the icon set and
 # social card derivations (`beet_router/site_images`, which adds `ico`). No

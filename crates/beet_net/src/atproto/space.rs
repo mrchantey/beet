@@ -24,6 +24,25 @@ impl SpacePolicy {
 		)
 	}
 
+	/// The authority, its members and the apps it allows read and write,
+	/// the members listed on its host.
+	pub const MEMBER: Nsid = nsid!("com.atproto.memberspace.policy");
+
+	/// The memberspace policy, read by anyone when `public_read`, which
+	/// issues a credential to any requester.
+	pub fn member(public_read: bool) -> Self {
+		Self(
+			value!({ "$type": (Self::MEMBER.as_str()), "publicRead": public_read })
+				.try_into()
+				.unwrap_or_else(|_| unreachable!("a string map seals")),
+		)
+	}
+
+	/// Whether the policy lets anyone read, a memberspace's `publicRead`.
+	pub fn public_read(&self) -> bool {
+		self.0["publicRead"].as_bool().unwrap_or(false)
+	}
+
 	/// The policy `value` declares, refused when it names no `$type`.
 	pub fn new(value: AtprotoValue) -> Result<Self> {
 		let policy = Self(value);
@@ -263,6 +282,8 @@ pub(crate) mod suite {
 			.xpect_true();
 		public.get_blob(&blob.cid).await.unwrap().xpect_none();
 
+		commits(&space).await;
+
 		// emptied, then deleted, refusing every write after
 		space.clear_records().await.unwrap();
 		space
@@ -287,6 +308,54 @@ pub(crate) mod suite {
 			.xpect_empty();
 		public.clear_records().await.unwrap_err();
 		public.create_space().await.unwrap_err();
+	}
+
+	/// The commit digests every record, the log folds to it from empty and
+	/// from any revision, and the archive holds every record; a dry run
+	/// that wrote keeps no commit, and says so.
+	async fn commits(space: &Pds) {
+		if space.is_dry_run() {
+			space
+				.latest_commit()
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("keeps no commit");
+			return;
+		}
+		let commit = space.latest_commit().await.unwrap().unwrap();
+		commit.repo.clone().xpect_eq(space.did().clone());
+		let refs = space.list_refs().await.unwrap();
+		refs.len().xpect_eq(107);
+		let mut hash = LtHash::default();
+		for reference in &refs {
+			hash.add(&LtHash::element(
+				reference.uri.collection(),
+				reference.uri.rkey(),
+				&reference.cid,
+			));
+		}
+		hash.digest().xpect_eq(commit.data);
+		let log = space.list_repo_ops(None).await.unwrap();
+		log.commit.clone().xpect_eq(commit.clone());
+		let mut folded = LtHash::default();
+		for op in &log.ops {
+			op.apply_to(&mut folded);
+		}
+		folded.digest().xpect_eq(commit.data);
+		// a batch shares one revision, and the log after the one before the
+		// last holds the last write alone
+		let revs = log.ops.iter().map(|op| op.rev).collect::<Vec<_>>();
+		revs.windows(2).all(|pair| pair[0] <= pair[1]).xpect_true();
+		let before = revs.iter().rev().find(|rev| **rev < commit.rev).copied();
+		let last = space.list_repo_ops(before).await.unwrap();
+		last.ops.len().xpect_eq(1);
+		last.ops[0].rkey.as_str().xpect_eq("img");
+		last.ops[0].value.clone().xpect_some();
+		let (archived, records) = space.get_repo().await.unwrap().unwrap();
+		archived.xpect_eq(commit);
+		records.len().xpect_eq(refs.len());
+		RepoArchive::write(&archived, &records).unwrap();
 	}
 
 	#[beet_core::test]

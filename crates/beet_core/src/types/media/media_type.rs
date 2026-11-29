@@ -45,6 +45,10 @@ pub enum MediaType {
 	/// `application/vnd.ipld.dag-cbor`, the canonical CBOR an atproto repo
 	/// stores and hashes a record as.
 	DagCbor,
+	/// `application/vnd.dasl.star`, a STAR archive: DASL's streamable framing
+	/// of a metadata map then ordered key/value pairs, the archive a space
+	/// repo is served as. A format whose name fixes it, so no serde format.
+	Star,
 	/// `text/markdown`
 	Markdown,
 	/// `text/mdx`, markdown whose text holds BSX expressions.
@@ -175,6 +179,7 @@ impl MediaType {
 	const JSONL: &'static str = "application/jsonl";
 	const POSTCARD: &'static str = "application/vnd.postcard";
 	const DAG_CBOR: &'static str = "application/vnd.ipld.dag-cbor";
+	const STAR: &'static str = "application/vnd.dasl.star";
 	const TEXT: &'static str = "text/plain";
 	const HTML: &'static str = "text/html";
 	const XML: &'static str = "application/xml";
@@ -267,6 +272,7 @@ impl MediaType {
 			val if val.contains(Self::JSON) => MediaType::Json,
 			val if val.contains(Self::POSTCARD) => MediaType::Postcard,
 			val if val.contains(Self::DAG_CBOR) => MediaType::DagCbor,
+			val if val.contains(Self::STAR) => MediaType::Star,
 			val if val.contains(Self::HTML) => MediaType::Html,
 			val if val.contains(Self::BSX) => MediaType::Bsx,
 			val if val.contains(Self::MARKDOWN) => MediaType::Markdown,
@@ -369,6 +375,7 @@ impl MediaType {
 			"csv" => MediaType::Csv,
 			"toml" => MediaType::Toml,
 			"cbor" => MediaType::DagCbor,
+			"star" => MediaType::Star,
 			"sql" => MediaType::Sql,
 			"graphql" | "gql" => MediaType::GraphQl,
 			// images
@@ -476,6 +483,7 @@ impl MediaType {
 			MediaType::Wasm => Some("wasm"),
 			MediaType::Postcard => Some("postcard"),
 			MediaType::DagCbor => Some("cbor"),
+			MediaType::Star => Some("star"),
 			MediaType::Protobuf => Some("proto"),
 			MediaType::MessagePack => Some("msgpack"),
 			MediaType::Shell => Some("sh"),
@@ -521,6 +529,7 @@ impl MediaType {
 			MediaType::WebManifest => Self::WEB_MANIFEST,
 			MediaType::Postcard => Self::POSTCARD,
 			MediaType::DagCbor => Self::DAG_CBOR,
+			MediaType::Star => Self::STAR,
 			MediaType::Markdown => Self::MARKDOWN,
 			MediaType::Mdx => Self::MDX,
 			MediaType::Bsx => Self::BSX,
@@ -918,6 +927,7 @@ mod test {
 			MediaType::Csv,
 			MediaType::Toml,
 			MediaType::DagCbor,
+			MediaType::Star,
 			MediaType::Protobuf,
 			MediaType::MultipartMixed,
 			MediaType::AnsiTerm,

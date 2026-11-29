@@ -29,12 +29,14 @@ use bytes::Bytes;
 ///
 /// ## Spaces
 ///
-/// Reaching another member's repo within a space takes a space credential
-/// the space's authority issues, which this client does not hold, so
-/// [`scoped`](PdsProvider::scoped) refuses one. Blobs live in one pool per
-/// account whichever repo uploaded them ([`Pds::shares_blobs_with`]): a
-/// space record makes an upload permanent and a public record referencing
-/// the same cid makes it public, so a publish copies no bytes.
+/// The account's own repo in a space is reached through its session. Another
+/// member's repo is read through a space credential the space's authority
+/// issues ([`SpaceAccess`], one per space shared by every scope of this
+/// handle), every commit and record MAC verified ([`SpaceRepoReader`]), and
+/// never written: it is its author's. Blobs live in one pool per account
+/// whichever repo uploaded them ([`Pds::shares_blobs_with`]): a space record
+/// makes an upload permanent and a public record referencing the same cid
+/// makes it public, so a publish copies no bytes.
 #[derive(Clone)]
 pub struct XrpcPds {
 	did: Did,
@@ -42,6 +44,11 @@ pub struct XrpcPds {
 	endpoint: Arc<RwLock<Option<SmolStr>>>,
 	resolver: DidResolver,
 	auth: Option<Arc<dyn RequestAuth>>,
+	/// The reader of another member's repo, when the scope's author is not
+	/// this account.
+	foreign: Option<SpaceRepoReader>,
+	/// Each space's credential, shared by every scope of this handle.
+	spaces: Arc<RwLock<HashMap<SpaceRef, SpaceAccess>>>,
 }
 
 impl core::fmt::Debug for XrpcPds {
@@ -73,6 +80,8 @@ impl XrpcPds {
 			endpoint: default(),
 			resolver: default(),
 			auth: None,
+			foreign: None,
+			spaces: default(),
 		}
 	}
 
@@ -181,9 +190,48 @@ impl XrpcPds {
 	/// The space this handle is scoped within, `None` for the public repo.
 	fn space(&self) -> Option<&SpaceRef> { self.scope.space_ref() }
 
+	/// The credential this handle reads `space` through, made on first use
+	/// and shared by every scope of the handle: its session asks for each
+	/// delegation token.
+	pub fn space_access(&self, space: &SpaceRef) -> SpaceAccess {
+		let mut spaces = self
+			.spaces
+			.write()
+			.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner);
+		spaces
+			.entry(space.clone())
+			.or_insert_with(|| {
+				let reader = Self {
+					scope: RepoScope::Public,
+					foreign: None,
+					..self.clone()
+				};
+				let access =
+					SpaceAccess::new(space.clone(), self.resolver.clone());
+				match reader.auth.is_some() {
+					true => access.with_reader(reader),
+					false => access,
+				}
+			})
+			.clone()
+	}
+
+	/// Refuse to `act` on another member's repo, which is its author's.
+	fn own(&self, act: &str) -> Result {
+		match &self.foreign {
+			Some(foreign) => bevybail!(
+				"{} cannot {act}: {}'s repo in `{}` is its author's to write",
+				self.describe(),
+				foreign.author(),
+				foreign.access().space()
+			),
+			None => OK,
+		}
+	}
+
 	/// Call `method`, a 2xx answer or its [`XrpcError`]. An `authorized`
 	/// call that fails is retried while the credential recovers.
-	async fn call(
+	pub(crate) async fn call(
 		&self,
 		method: &str,
 		authorized: bool,
@@ -433,12 +481,19 @@ impl XrpcPds {
 					)
 					.await?
 					.into_iter()
-					.map(|record| RecordEntry {
-						uri: self.uri(&record.collection, &record.rkey),
-						cid: record.cid,
-						value: record.value,
+					.map(|record| {
+						RecordEntry {
+							uri: self.uri(&record.collection, &record.rkey),
+							cid: record.cid,
+							value: record.value.ok_or_else(|| {
+								bevyhow!(
+									"a space's listing answered a record without its value"
+								)
+							})?,
+						}
+						.xok()
 					})
-					.collect::<Vec<_>>();
+					.collect::<Result<Vec<_>>>()?;
 				records.sort_by(|left, right| left.rkey().cmp(right.rkey()));
 				records.xok()
 			}
@@ -667,15 +722,132 @@ impl XrpcPds {
 	}
 }
 
+/// The sync calls over the account's own repo in a space, through its
+/// session: an account reading its own repo asks for no MAC.
+impl XrpcPds {
+	/// The credential the space this handle is scoped within is read
+	/// through, for the host calls a session cannot make.
+	fn writers_access(&self) -> Result<SpaceAccess> {
+		match &self.foreign {
+			Some(foreign) => foreign.access().clone().xok(),
+			None => match self.space() {
+				Some(space) => self.space_access(space).xok(),
+				None => bevybail!(
+					"{} is scoped to the public repo",
+					self.describe()
+				),
+			},
+		}
+	}
+
+	/// `body`'s commit, refused unless it is this repo's.
+	fn own_commit(&self, body: &Value) -> Result<SpaceCommit> {
+		let Some(space) = self.space() else {
+			bevybail!("{} is scoped to the public repo", self.describe());
+		};
+		let commit = SpaceCommit::from_value(&body["commit"])?;
+		commit.check(&self.did, space)?;
+		commit.xok()
+	}
+
+	async fn commit(&self) -> Result<Option<SpaceCommit>> {
+		match self.query("com.atproto.space.getLatestCommit", &[]).await {
+			Ok(response) => {
+				self.own_commit(&response.json::<Value>().await?)?.xsome()
+			}
+			Err(err) if XrpcError::is(&err, "RepoNotFound") => None,
+			Err(err) => return Err(err),
+		}
+		.xok()
+	}
+
+	async fn ops(&self, since: Option<Tid>) -> Result<RepoOps> {
+		let since = since.map(|since| since.to_string());
+		let mut ops = Vec::new();
+		let mut cursor: Option<SmolStr> = None;
+		loop {
+			let mut params = vec![("limit", Self::PAGE)];
+			if let Some(since) = &since {
+				params.push(("since", since.as_str()));
+			}
+			if let Some(cursor) = &cursor {
+				params.push(("cursor", cursor.as_str()));
+			}
+			let page = self
+				.query("com.atproto.space.listRepoOps", &params)
+				.await?
+				.json::<Value>()
+				.await?;
+			let commit = self.own_commit(&page)?;
+			let listed = page["ops"]
+				.as_list()?
+				.iter()
+				.map(|op| op.clone().into_serde::<RepoOp>())
+				.collect::<Result<Vec<_>>>()?;
+			let done = listed.is_empty();
+			ops.extend(listed);
+			cursor = page["cursor"].as_str().ok().map(SmolStr::new);
+			if cursor.is_none() || done {
+				return RepoOps { ops, commit }.xok();
+			}
+		}
+	}
+
+	async fn refs(&self) -> Result<Vec<StrongRef>> {
+		let mut refs =
+			self.paged::<SpaceRecordsPage>("com.atproto.space.listRecords", &[
+				("excludeValues", "true"),
+			])
+			.await?
+			.into_iter()
+			.map(|record| {
+				StrongRef::new(
+					self.uri(&record.collection, &record.rkey),
+					record.cid,
+				)
+			})
+			.collect::<Vec<_>>();
+		refs.sort_by_key(|reference| {
+			RepoArchive::path(reference.uri.collection(), reference.uri.rkey())
+		});
+		refs.xok()
+	}
+
+	async fn archive(
+		&self,
+	) -> Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>> {
+		let Some(space) = self.space().cloned() else {
+			bevybail!("{} is scoped to the public repo", self.describe());
+		};
+		match self.query("com.atproto.space.getRepo", &[]).await {
+			Ok(response) => {
+				RepoArchive::read(&response.bytes().await?, &self.did, &space)?
+					.xsome()
+			}
+			Err(err) if XrpcError::is(&err, "RepoNotFound") => None,
+			Err(err) => return Err(err),
+		}
+		.xok()
+	}
+}
+
 impl PdsProvider for XrpcPds {
 	fn box_clone(&self) -> Box<dyn PdsProvider> { Box::new(self.clone()) }
 
 	fn id(&self) -> &'static str { Self::ID }
 
 	fn describe(&self) -> String {
-		match self.space() {
-			Some(space) => format!("{} {} in {space}", Self::ID, self.did),
-			None => format!("{} {}", Self::ID, self.did),
+		match (self.space(), &self.foreign) {
+			(Some(space), Some(foreign)) => format!(
+				"{} {} reading {}'s repo in {space}",
+				Self::ID,
+				self.did,
+				foreign.author()
+			),
+			(Some(space), None) => {
+				format!("{} {} in {space}", Self::ID, self.did)
+			}
+			(None, _) => format!("{} {}", Self::ID, self.did),
 		}
 	}
 
@@ -684,18 +856,15 @@ impl PdsProvider for XrpcPds {
 	fn scope(&self) -> &RepoScope { &self.scope }
 
 	fn scoped(&self, scope: RepoScope) -> Result<Box<dyn PdsProvider>> {
-		if let RepoScope::Space { space, author } = &scope
-			&& author != &self.did
-		{
-			bevybail!(
-				"{} cannot read {author}'s repo in `{space}`: another member's \
-				 repo takes a space credential its authority issues, which \
-				 this client does not hold",
-				self.describe()
-			);
-		}
+		let foreign = match &scope {
+			RepoScope::Space { space, author } if author != &self.did => Some(
+				SpaceRepoReader::new(self.space_access(space), author.clone()),
+			),
+			_ => None,
+		};
 		let scoped: Box<dyn PdsProvider> = Box::new(Self {
 			scope,
+			foreign,
 			..self.clone()
 		});
 		scoped.xok()
@@ -707,7 +876,12 @@ impl PdsProvider for XrpcPds {
 		rkey: Rkey,
 	) -> SendBoxedFuture<Result<Option<RecordEntry>>> {
 		let this = self.clone();
-		Box::pin(async move { this.get(collection, rkey).await })
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.get_record(&collection, &rkey).await,
+				None => this.get(collection, rkey).await,
+			}
+		})
 	}
 
 	fn put_record(
@@ -717,9 +891,10 @@ impl PdsProvider for XrpcPds {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result<StrongRef>> {
 		let this = self.clone();
-		Box::pin(
-			async move { this.put(collection, record, precondition).await },
-		)
+		Box::pin(async move {
+			this.own("write a record")?;
+			this.put(collection, record, precondition).await
+		})
 	}
 
 	fn delete_record(
@@ -728,7 +903,10 @@ impl PdsProvider for XrpcPds {
 		rkey: Rkey,
 	) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.delete(collection, rkey).await })
+		Box::pin(async move {
+			this.own("delete a record")?;
+			this.delete(collection, rkey).await
+		})
 	}
 
 	fn list_records(
@@ -736,7 +914,12 @@ impl PdsProvider for XrpcPds {
 		collection: Nsid,
 	) -> SendBoxedFuture<Result<Vec<RecordEntry>>> {
 		let this = self.clone();
-		Box::pin(async move { this.list(collection).await })
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.list_records(&collection).await,
+				None => this.list(collection).await,
+			}
+		})
 	}
 
 	fn upload_blob(
@@ -745,22 +928,40 @@ impl PdsProvider for XrpcPds {
 		mime_type: MediaType,
 	) -> SendBoxedFuture<Result<BlobRef>> {
 		let this = self.clone();
-		Box::pin(async move { this.upload(bytes, mime_type).await })
+		Box::pin(async move {
+			this.own("upload a blob")?;
+			this.upload(bytes, mime_type).await
+		})
 	}
 
 	fn get_blob(&self, cid: Cid) -> SendBoxedFuture<Result<Option<Bytes>>> {
 		let this = self.clone();
-		Box::pin(async move { this.blob(cid).await })
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.get_blob(&cid).await,
+				None => this.blob(cid).await,
+			}
+		})
 	}
 
 	fn list_blobs(&self) -> SendBoxedFuture<Result<Vec<Cid>>> {
 		let this = self.clone();
-		Box::pin(async move { this.blobs().await })
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.list_blobs().await,
+				None => this.blobs().await,
+			}
+		})
 	}
 
-	/// One pool per account on its PDS, whichever repo uploads.
+	/// One pool per account on its PDS, whichever repo uploads: the
+	/// author's, for another member's repo.
 	fn blob_pool(&self) -> Option<SmolStr> {
-		Some(format!("{} {}", Self::ID, self.did).into())
+		let owner = self
+			.foreign
+			.as_ref()
+			.map_or(&self.did, SpaceRepoReader::author);
+		Some(format!("{} {owner}", Self::ID).into())
 	}
 
 	fn apply_writes(
@@ -768,12 +969,18 @@ impl PdsProvider for XrpcPds {
 		writes: Vec<RecordWrite>,
 	) -> SendBoxedFuture<Result<Vec<Option<StrongRef>>>> {
 		let this = self.clone();
-		Box::pin(async move { this.apply(writes).await })
+		Box::pin(async move {
+			this.own("apply writes")?;
+			this.apply(writes).await
+		})
 	}
 
 	fn clear_records(&self) -> SendBoxedFuture<Result> {
 		let this = self.clone();
-		Box::pin(async move { this.clear().await })
+		Box::pin(async move {
+			this.own("clear its records")?;
+			this.clear().await
+		})
 	}
 
 	fn get_space(&self) -> SendBoxedFuture<Result<Option<SpacePolicy>>> {
@@ -816,6 +1023,66 @@ impl PdsProvider for XrpcPds {
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
 		let this = self.clone();
 		Box::pin(async move { this.spaces(r#type).await })
+	}
+
+	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.latest_commit().await,
+				None => this.commit().await,
+			}
+		})
+	}
+
+	fn list_repo_ops(
+		&self,
+		since: Option<Tid>,
+	) -> SendBoxedFuture<Result<RepoOps>> {
+		let this = self.clone();
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.list_repo_ops(since).await,
+				None => this.ops(since).await,
+			}
+		})
+	}
+
+	fn get_repo(
+		&self,
+	) -> SendBoxedFuture<Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.get_repo().await,
+				None => this.archive().await,
+			}
+		})
+	}
+
+	fn list_refs(&self) -> SendBoxedFuture<Result<Vec<StrongRef>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			match &this.foreign {
+				Some(foreign) => foreign.list_refs().await,
+				None => this.refs().await,
+			}
+		})
+	}
+
+	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>> {
+		let this = self.clone();
+		Box::pin(async move { this.writers_access()?.list_writers().await })
+	}
+
+	fn register_sync(
+		&self,
+		registration: SyncRegistration,
+	) -> SendBoxedFuture<Result> {
+		let this = self.clone();
+		Box::pin(
+			async move { this.writers_access()?.register(registration).await },
+		)
 	}
 }
 
@@ -912,7 +1179,8 @@ struct SpaceRecord {
 	collection: Nsid,
 	rkey: Rkey,
 	cid: Cid,
-	value: AtprotoValue,
+	#[serde(default)]
+	value: Option<AtprotoValue>,
 }
 
 #[derive(Deserialize)]

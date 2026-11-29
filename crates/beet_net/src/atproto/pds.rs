@@ -330,6 +330,64 @@ impl Pds {
 		self.provider.list_spaces(r#type.clone()).await
 	}
 
+	/// This space repo's latest commit, `None` for a repo never written
+	/// (an empty repo and an absent one are the same thing). The public
+	/// repo refuses: its commit is a signed tree, which beet does not build.
+	pub async fn latest_commit(&self) -> Result<Option<SpaceCommit>> {
+		self.space_of("answer a space commit")?;
+		self.provider.latest_commit().await
+	}
+
+	/// This space repo's operation log after `since` (all of it when
+	/// `None`), oldest first, with the commit it reached. A host may compact
+	/// its log, so a syncer trusts the copy the ops build only when its set
+	/// hash digests to the commit ([`SpaceSyncer`]). Refused for a repo
+	/// never written, and by the public repo.
+	pub async fn list_repo_ops(&self, since: Option<Tid>) -> Result<RepoOps> {
+		self.space_of("answer an operation log")?;
+		self.provider.list_repo_ops(since).await
+	}
+
+	/// This space repo whole, its commit and every record in path order,
+	/// verified: the records digest to the commit, and over the wire the
+	/// commit is the one its MAC covers. `None` for a repo never written;
+	/// the public repo refuses.
+	pub async fn get_repo(
+		&self,
+	) -> Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>> {
+		self.space_of("answer a space archive")?;
+		self.provider.get_repo().await
+	}
+
+	/// Every record of this space repo across its collections, its address
+	/// and cid alone, in path order: what a syncer compares a copy against
+	/// to heal it (`listRecords` with no collection and no values). The
+	/// public repo refuses.
+	pub async fn list_refs(&self) -> Result<Vec<StrongRef>> {
+		self.space_of("list a space repo's records")?;
+		self.provider.list_refs().await
+	}
+
+	/// The writer set of the space this handle is scoped within, as its
+	/// host tracks it: each repo's latest revision and digest, and the space
+	/// revision that recorded it. The public repo refuses.
+	pub async fn list_writers(&self) -> Result<Vec<WriterState>> {
+		self.space_of("list a space's writers")?;
+		self.provider.list_writers().await
+	}
+
+	/// Ask the space's host to notify `registration`'s endpoint of every
+	/// write in the space this handle is scoped within, for as long as this
+	/// handle keeps its credential. Only a host over the network notifies:
+	/// a local repo refuses.
+	pub async fn register_sync(
+		&self,
+		registration: SyncRegistration,
+	) -> Result {
+		self.space_of("register for a space's notifications")?;
+		self.provider.register_sync(registration).await
+	}
+
 	/// The names of the account's packages, each a space of
 	/// [`SpaceRef::PACKAGE`]: the account's package list.
 	pub async fn packages(&self) -> Result<Vec<Rkey>> {
@@ -506,6 +564,40 @@ pub trait PdsProvider: 'static + Send + Sync {
 		&self,
 		r#type: Nsid,
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>>;
+
+	/// See [`Pds::latest_commit`], called on a space scope alone.
+	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>>;
+
+	/// See [`Pds::list_repo_ops`], called on a space scope alone.
+	fn list_repo_ops(
+		&self,
+		since: Option<Tid>,
+	) -> SendBoxedFuture<Result<RepoOps>>;
+
+	/// See [`Pds::get_repo`], called on a space scope alone, its answer
+	/// already verified.
+	fn get_repo(
+		&self,
+	) -> SendBoxedFuture<Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>>>;
+
+	/// See [`Pds::list_refs`], called on a space scope alone.
+	fn list_refs(&self) -> SendBoxedFuture<Result<Vec<StrongRef>>>;
+
+	/// See [`Pds::list_writers`], called on a space scope alone.
+	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>>;
+
+	/// See [`Pds::register_sync`], called on a space scope alone; a
+	/// provider that notifies nobody refuses, the default.
+	fn register_sync(
+		&self,
+		registration: SyncRegistration,
+	) -> SendBoxedFuture<Result> {
+		let describe = self.describe();
+		let _ = registration;
+		Box::pin(async move {
+			bevybail!("{describe} notifies nobody of a space's writes")
+		})
+	}
 }
 
 /// A write whose [`Precondition`] did not hold of the record at its rkey:

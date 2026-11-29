@@ -10,8 +10,11 @@
 //! space has a lifecycle the public repo lacks ([`Pds::create_space`], which
 //! the authority's own space needs before its first write, its
 //! [`SpacePolicy`], [`Pds::packages`] the account's package list) and every
-//! repo takes a batch ([`RecordWrite`]). Three providers, one conformance
-//! suite (`space::suite`) run over each:
+//! repo takes a batch ([`RecordWrite`]). A space repo commits to a set hash
+//! ([`SpaceCommit`]) and logs its ops, and a repo of another member is read
+//! through a space credential, every commit and record MAC verified: the
+//! `sync` module's, whose [`SpaceSyncer`] keeps a verified copy of a space.
+//! Three providers, one conformance suite (`space::suite`) run over each:
 //!
 //! - [`EmulatorPds`], a repo laid out in any [`BlobStore`] that performs a
 //!   PDS's duties on write, for tests and for a PDS that never leaves the
@@ -20,8 +23,9 @@
 //! - `XrpcPds`, a real PDS over xrpc, the public repo through
 //!   `com.atproto.repo.*` and the account's own repo in a space through
 //!   `com.atproto.space.*`, writing through atproto OAuth (`AtprotoOAuth`,
-//!   the `oauth` module here), with did and handle resolution, behind the
-//!   `atproto` feature, which adds `json` for the wire.
+//!   the `oauth` module here), and another member's repo read through a
+//!   space credential (`SpaceAccess`), with did and handle resolution,
+//!   behind the `atproto` feature, which adds `json` for the wire.
 //! - [`DryRunPds`], laid over either, keeping every write in memory: a dry
 //!   run is the real run against one ([`Pds::dry`]), so its later steps read
 //!   what its earlier ones would have written.
@@ -84,6 +88,7 @@ mod emulator_pds;
 mod pds;
 mod pds_query;
 mod space;
+mod sync;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
 pub use bsky::*;
@@ -93,6 +98,7 @@ pub use emulator_pds::*;
 pub use pds::*;
 pub use pds_query::*;
 pub use space::*;
+pub use sync::*;
 #[cfg(feature = "atproto")]
 mod identity;
 #[cfg(all(

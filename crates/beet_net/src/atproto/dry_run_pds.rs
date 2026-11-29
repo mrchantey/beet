@@ -99,13 +99,44 @@ impl DryRunPds {
 		let RepoScope::Space { space, author } = self.repo.scope() else {
 			return OK;
 		};
-		if author == &space.authority && self.space().await?.is_none() {
+		if author == &space.authority
+			&& author == self.repo.did()
+			&& self.space().await?.is_none()
+		{
 			bevybail!(
 				"SpaceNotFound: `{space}` does not exist, so its authority \
 				 cannot write there: create it first (`Pds::create_space`)"
 			);
 		}
 		OK
+	}
+
+	/// Refuse to `act` on what this run has written to the scope: a dry
+	/// run keeps no commit, so the repo beneath answers only while the run
+	/// has left the scope as the repo has it.
+	fn check_unwritten(&self, act: &str) -> Result {
+		let scope = self.repo.scope();
+		let written = self.is_cleared()
+			|| self
+				.writes
+				.read()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.keys()
+				.any(|(written, ..)| written == scope)
+			|| self
+				.blobs
+				.read()
+				.unwrap_or_else(bevy::platform::sync::PoisonError::into_inner)
+				.keys()
+				.any(|(written, _)| written == scope);
+		match written {
+			true => bevybail!(
+				"{} cannot {act}: a dry run keeps no commit of what it would \
+				 write",
+				self.describe()
+			),
+			false => OK,
+		}
 	}
 
 	/// What this run did at `collection` and `rkey`: `None` when it did
@@ -432,6 +463,51 @@ impl PdsProvider for DryRunPds {
 			let mut spaces = spaces.into_iter().collect::<Vec<_>>();
 			spaces.sort();
 			spaces.xok()
+		})
+	}
+
+	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_unwritten("answer its commit")?;
+			this.repo.latest_commit().await
+		})
+	}
+
+	fn list_repo_ops(
+		&self,
+		since: Option<Tid>,
+	) -> SendBoxedFuture<Result<RepoOps>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_unwritten("answer its operation log")?;
+			this.repo.list_repo_ops(since).await
+		})
+	}
+
+	fn get_repo(
+		&self,
+	) -> SendBoxedFuture<Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_unwritten("answer its archive")?;
+			this.repo.get_repo().await
+		})
+	}
+
+	fn list_refs(&self) -> SendBoxedFuture<Result<Vec<StrongRef>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_unwritten("list its records")?;
+			this.repo.list_refs().await
+		})
+	}
+
+	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.check_unwritten("list its writers")?;
+			this.repo.list_writers().await
 		})
 	}
 }

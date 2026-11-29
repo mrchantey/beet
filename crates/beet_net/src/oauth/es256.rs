@@ -72,6 +72,33 @@ impl Es256Key {
 	/// The private scalar, base64url: as secret as a password.
 	pub fn secret(&self) -> SmolStr { Self::encode(&self.0.to_bytes()).into() }
 
+	/// The public key.
+	pub fn public_key(&self) -> p256::PublicKey {
+		p256::PublicKey::from(*self.0.verifying_key())
+	}
+
+	/// The key's ECDSA P-256 SHA-256 signature of `message`, the 64 byte
+	/// `r || s` a JWS and an HTTP message signature carry.
+	pub fn sign(&self, message: &[u8]) -> [u8; 64] {
+		let signature: Signature = self.0.sign(message);
+		signature.to_bytes().into()
+	}
+
+	/// Verify the 64 byte `r || s` `signature` of `message` against
+	/// `public`, either S accepted as RFC 9421's verifiers accept it.
+	pub fn verify(
+		public: &p256::PublicKey,
+		message: &[u8],
+		signature: &[u8],
+	) -> Result {
+		let signature = Signature::from_slice(signature)
+			.map_err(|_| bevyhow!("an ES256 signature is 64 bytes"))?;
+		let signature = signature.normalize_s();
+		VerifyingKey::from(public)
+			.verify(message, &signature)
+			.map_err(|_| bevyhow!("the ES256 signature does not verify"))
+	}
+
 	/// The public key as a JWK, `{kty, crv, x, y}`.
 	pub fn public_jwk(&self) -> Value {
 		let point = self.0.verifying_key().to_sec1_point(false);

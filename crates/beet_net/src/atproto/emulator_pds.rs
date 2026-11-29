@@ -21,7 +21,10 @@ use bytes::Bytes;
 /// blobs/<cid>                                a blob's bytes
 /// space/<authority>/<type>/<key>/policy.cbor a space the account created
 /// space/<authority>/<type>/<key>/<author>/   a member's repo in a space,
-///                                            laid out as the public one
+///                                            laid out as the public one,
+///                                            and beside its records:
+///   commit.cbor                              its revision and set hash
+///   log/<rev>.cbor                           the ops one revision wrote
 /// ```
 ///
 /// A record is stored in its [`storage_format`](Self::storage_format),
@@ -50,7 +53,12 @@ use bytes::Bytes;
 ///   the PDS's periodic garbage collection;
 /// - a listing is per collection, in rkey order;
 /// - a batch ([`Pds::apply_writes`]) checks every write before it applies
-///   any, so one refused write leaves the repo as it was.
+///   any, so one refused write leaves the repo as it was;
+/// - a repo in a space keeps its commit as a host does: each write moves
+///   its revision and folds into its [`LtHash`], a batch at one revision,
+///   and logs its ops, so [`Pds::latest_commit`], [`Pds::list_repo_ops`]
+///   and [`Pds::get_repo`] answer what a real host would, and a syncer
+///   verifies a copy of either the same way.
 #[derive(Debug, Clone, Get, SetWith)]
 pub struct EmulatorPds {
 	#[get(skip)]
@@ -84,6 +92,10 @@ impl EmulatorPds {
 	const POLICY: &'static str = "policy";
 	/// The directory naming the account itself, as authority or author.
 	const SELF_DIR: PathSegment = path_segment!("self");
+	/// The file stem a space repo's commit state is stored in.
+	const COMMIT: &'static str = "commit";
+	/// The directory a space repo's operation log is kept in.
+	const LOG: FwdPath = fwd_path!("log");
 
 	/// The public repo of `did` laid out in `store`, its records in DAG-CBOR.
 	pub fn new(did: Did, store: BlobStore) -> Self {
@@ -143,14 +155,16 @@ impl EmulatorPds {
 		})
 	}
 
-	/// Refuse a write to the authority's own space before it is created or
+	/// Refuse a write to the account's own space before it is created or
 	/// after it is deleted, as the PDS refuses it: another member's repo is
-	/// created by its first write, on its own host.
+	/// created by its first write, on its own host, and a copy of another
+	/// account's space (a syncer's) is created by its first write here.
 	async fn check_writable(&self) -> Result {
 		let RepoScope::Space { space, author } = &self.scope else {
 			return OK;
 		};
 		if author == &space.authority
+			&& author == &self.did
 			&& !self.root.exists(&self.policy_path(space)?).await?
 		{
 			bevybail!(
@@ -247,11 +261,26 @@ impl EmulatorPds {
 		record: Rkeyed<AtprotoValue>,
 		precondition: Precondition,
 	) -> Result<StrongRef> {
+		let (written, change) =
+			self.write(collection, record, precondition).await?;
+		self.commit(vec![change]).await?;
+		written.xok()
+	}
+
+	/// Write one record, answering its version and the change the commit
+	/// folds in.
+	async fn write(
+		&self,
+		collection: Nsid,
+		record: Rkeyed<AtprotoValue>,
+		precondition: Precondition,
+	) -> Result<(StrongRef, Change)> {
 		let record = record.try_map(|body| body.into_record(&collection))?;
 		let uri = self.uri(&collection, record.rkey());
 		self.check_writable().await?;
 		let referenced = self.check_record(&uri, &record).await?;
 		let path = self.record_path(&collection, record.rkey())?;
+		let prev = self.read(&path).await?.map(|value| value.cid());
 		let condition = self.precondition(&uri, &path, &precondition).await?;
 		let dropped = self.dropped_blobs(&path, &referenced).await?;
 		let bytes = self.storage_format.serialize(&*record)?;
@@ -275,7 +304,13 @@ impl EmulatorPds {
 			}
 		}
 		self.release(dropped).await?;
-		StrongRef::new(uri, record.cid()).xok()
+		let change = Change {
+			collection,
+			rkey: record.rkey().clone(),
+			prev,
+			cid: Some(record.cid()),
+		};
+		(StrongRef::new(uri, record.cid()), change).xok()
 	}
 
 	/// Refuse `record` at `uri` as a PDS does, answering the blobs it
@@ -347,14 +382,34 @@ impl EmulatorPds {
 	}
 
 	async fn delete(&self, collection: Nsid, rkey: Rkey) -> Result {
+		let change = self.remove(collection, rkey).await?;
+		self.commit(change.into_iter().collect()).await
+	}
+
+	/// Delete one record, answering the change the commit folds in, `None`
+	/// when there was none.
+	async fn remove(
+		&self,
+		collection: Nsid,
+		rkey: Rkey,
+	) -> Result<Option<Change>> {
 		self.check_writable().await?;
 		let path = self.record_path(&collection, &rkey)?;
+		let Some(prev) = self.read(&path).await?.map(|value| value.cid())
+		else {
+			return Ok(None);
+		};
 		let dropped = self.dropped_blobs(&path, &HashSet::default()).await?;
-		if self.store.exists(&path).await? {
-			self.store.remove(&path).await?;
-		}
+		self.store.remove(&path).await?;
 		self.release(dropped).await?;
-		Ok(())
+		Change {
+			collection,
+			rkey,
+			prev: Some(prev),
+			cid: None,
+		}
+		.xsome()
+		.xok()
 	}
 
 	async fn list(&self, collection: &Nsid) -> Result<Vec<RecordEntry>> {
@@ -412,26 +467,44 @@ impl EmulatorPds {
 			}
 		}
 		let mut results = Vec::with_capacity(writes.len());
+		let mut changes = Vec::with_capacity(writes.len());
 		for write in writes {
 			results.push(match write {
 				RecordWrite::Create { collection, record }
-				| RecordWrite::Update { collection, record } => self
-					.put(collection, record, Precondition::Any)
-					.await?
-					.xsome(),
+				| RecordWrite::Update { collection, record } => {
+					let (written, change) = self
+						.write(collection, record, Precondition::Any)
+						.await?;
+					changes.push(change);
+					Some(written)
+				}
 				RecordWrite::Delete { collection, rkey } => {
-					self.delete(collection, rkey).await?;
+					changes.extend(self.remove(collection, rkey).await?);
 					None
 				}
 			});
 		}
+		// one batch, one revision
+		self.commit(changes).await?;
 		results.xok()
 	}
 
-	/// Delete every record of this scope and every blob they held.
+	/// Delete every record of this scope and every blob they held, at one
+	/// new revision.
 	async fn clear(&self) -> Result {
 		self.scoped_space("clear records")?;
 		self.check_writable().await?;
+		let changes = self
+			.records()
+			.await?
+			.into_iter()
+			.map(|record| Change {
+				collection: record.collection,
+				rkey: record.rkey,
+				prev: Some(record.cid),
+				cid: None,
+			})
+			.collect();
 		for path in self.store.list().await? {
 			if path.strip_prefix(&Self::RECORDS).is_some()
 				|| path.strip_prefix(&Self::BLOBS).is_some()
@@ -439,7 +512,219 @@ impl EmulatorPds {
 				self.store.remove(&path).await?;
 			}
 		}
-		OK
+		self.commit(changes).await
+	}
+
+	/// Every record of this scope across its collections, in strict path
+	/// order, the order a repo archive keeps.
+	async fn records(&self) -> Result<Vec<ArchiveRecord>> {
+		let suffix = self.suffix();
+		let mut records = Vec::new();
+		for path in self.store.list().await? {
+			let Some(relative) = path.strip_prefix(&Self::RECORDS) else {
+				continue;
+			};
+			let relative = relative.to_string();
+			let Some((collection, file)) = relative.split_once('/') else {
+				continue;
+			};
+			let Some(rkey) = file.strip_suffix(suffix.as_str()) else {
+				continue;
+			};
+			if let Some(value) = self.read(&path).await? {
+				records.push(ArchiveRecord::new(
+					Nsid::parse(collection)?,
+					Rkey::parse(rkey)?,
+					value,
+				));
+			}
+		}
+		records.sort_by_key(ArchiveRecord::path);
+		records.xok()
+	}
+
+	fn commit_path(&self) -> Result<FwdPath> {
+		FwdPath::new(format!("{}{}", Self::COMMIT, self.suffix()))
+	}
+
+	fn log_path(&self, rev: Tid) -> Result<FwdPath> {
+		Self::LOG.try_join(format!("{rev}{}", self.suffix()))
+	}
+
+	/// This space repo's revision and set hash, `None` before its first
+	/// write.
+	async fn commit_state(&self) -> Result<Option<(Tid, LtHash)>> {
+		let Some(state) = self.read(&self.commit_path()?).await? else {
+			return Ok(None);
+		};
+		let state = state.decode();
+		(
+			Tid::parse(state["rev"].as_str()?)?,
+			LtHash::from_bytes(state["state"].as_bytes()?)?,
+		)
+			.xsome()
+			.xok()
+	}
+
+	/// Fold `changes` into this space repo's commit at one new revision and
+	/// log them; the public repo keeps no commit, and a batch that changed
+	/// nothing moves nothing.
+	async fn commit(&self, changes: Vec<Change>) -> Result {
+		if self.scope.space_ref().is_none() {
+			return OK;
+		}
+		let changes = changes
+			.into_iter()
+			.filter(|change| change.prev != change.cid)
+			.collect::<Vec<_>>();
+		if changes.is_empty() {
+			return OK;
+		}
+		let (rev, mut hash) = match self.commit_state().await? {
+			Some((rev, hash)) => (Tid::after(rev), hash),
+			None => (Tid::now(), LtHash::default()),
+		};
+		let ops = changes
+			.into_iter()
+			.map(|change| RepoOp {
+				rev,
+				collection: change.collection,
+				rkey: change.rkey,
+				cid: change.cid,
+				prev: change.prev,
+				value: None,
+			})
+			.collect::<Vec<_>>();
+		for op in &ops {
+			op.apply_to(&mut hash);
+		}
+		self.store
+			.insert(
+				&self.log_path(rev)?,
+				self.storage_format
+					.serialize(&AtprotoValue::from_serde(&ops)?)?,
+			)
+			.await?;
+		let state = AtprotoValue::try_from(value!({
+			"rev": (rev.to_string()),
+			"state": (Value::Bytes(hash.to_bytes())),
+		}))?;
+		self.store
+			.insert(
+				&self.commit_path()?,
+				self.storage_format.serialize(&state)?,
+			)
+			.await
+	}
+
+	/// This space repo's commit, `None` before its first write.
+	async fn latest(&self) -> Result<Option<SpaceCommit>> {
+		let RepoScope::Space { space, author } = &self.scope else {
+			bevybail!("{} keeps no commit of the public repo", self.describe());
+		};
+		self.commit_state()
+			.await?
+			.map(|(rev, hash)| {
+				SpaceCommit::new(author.clone(), space.clone(), rev, &hash)
+			})
+			.xok()
+	}
+
+	/// The ops logged after `since`, oldest first, each inlining the
+	/// record's current value where it is still the record's version.
+	async fn ops(&self, since: Option<Tid>) -> Result<RepoOps> {
+		let Some(commit) = self.latest().await? else {
+			bevybail!(
+				"RepoNotFound: {} has never been written",
+				self.describe()
+			);
+		};
+		let suffix = self.suffix();
+		let mut revs = self
+			.store
+			.list_dir(&Self::LOG)
+			.await?
+			.files
+			.into_iter()
+			.filter_map(|file| {
+				file.strip_suffix(suffix.as_str()).map(Tid::parse)
+			})
+			.collect::<Result<Vec<_>>>()?;
+		revs.retain(|rev| since.is_none_or(|since| *rev > since));
+		revs.sort();
+		let mut ops = Vec::new();
+		for rev in revs {
+			let Some(logged) = self.read(&self.log_path(rev)?).await? else {
+				continue;
+			};
+			for mut op in logged.into_serde::<Vec<RepoOp>>()? {
+				if let Some(cid) = &op.cid
+					&& let Some(current) =
+						self.get(&op.collection, &op.rkey).await?
+					&& &current.cid == cid
+				{
+					op.value = Some(current.value);
+				}
+				ops.push(op);
+			}
+		}
+		RepoOps { ops, commit }.xok()
+	}
+
+	/// This space repo whole, refused when its records do not digest to its
+	/// commit, as a reader of its archive would refuse it.
+	async fn archive(
+		&self,
+	) -> Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>> {
+		let Some(commit) = self.latest().await? else {
+			return Ok(None);
+		};
+		let records = self.records().await?;
+		let mut hash = LtHash::default();
+		for record in &records {
+			hash.add(&LtHash::element(
+				&record.collection,
+				&record.rkey,
+				&record.cid,
+			));
+		}
+		if hash.digest() != commit.data {
+			bevybail!(
+				"{}'s records do not digest to its commit at {}: the repo was \
+				 edited beneath its host",
+				self.describe(),
+				commit.rev
+			);
+		}
+		(commit, records).xsome().xok()
+	}
+
+	/// The writer set of this scope's space: every repo beneath it with its
+	/// commit.
+	async fn writers(&self) -> Result<Vec<WriterState>> {
+		let space = self.scoped_space("list writers")?.clone();
+		let dirs = self.root.list_dir(&self.space_dir(&space)).await?.dirs;
+		let mut writers = Vec::new();
+		for dir in dirs {
+			let author = match dir == Self::SELF_DIR.as_str() {
+				true => self.did.clone(),
+				false => Did::parse(&dir)?,
+			};
+			if let Some(commit) = self
+				.with_scope(RepoScope::space(space.clone(), author))
+				.latest()
+				.await?
+			{
+				writers.push(WriterState {
+					repo: commit.repo,
+					repo_rev: commit.rev,
+					data: commit.data,
+					space_rev: None,
+				});
+			}
+		}
+		writers.sort_by(|left, right| left.repo.cmp(&right.repo));
+		writers.xok()
 	}
 
 	async fn blobs(&self) -> Result<Vec<Cid>> {
@@ -486,10 +771,13 @@ impl EmulatorPds {
 			.await
 	}
 
-	/// Remove the space's policy and every repo within it.
+	/// Remove the space's policy and every repo within it; for another
+	/// account's space, the copies this root holds of it.
 	async fn remove_space(&self) -> Result {
 		let space = self.scoped_space("delete a space")?;
-		if !self.root.exists(&self.policy_path(space)?).await? {
+		if space.authority == self.did
+			&& !self.root.exists(&self.policy_path(space)?).await?
+		{
 			bevybail!("SpaceNotFound: `{space}` does not exist");
 		}
 		let dir = self.root.with_subdir(self.space_dir(space));
@@ -582,6 +870,14 @@ impl EmulatorPds {
 	fn blob_cids(value: &AtprotoValue) -> HashSet<Cid> {
 		value.blob_refs().into_iter().map(|blob| blob.cid).collect()
 	}
+}
+
+/// A change one write made at a path, what a commit folds in.
+struct Change {
+	collection: Nsid,
+	rkey: Rkey,
+	prev: Option<Cid>,
+	cid: Option<Cid>,
 }
 
 impl PdsProvider for EmulatorPds {
@@ -707,6 +1003,48 @@ impl PdsProvider for EmulatorPds {
 	) -> SendBoxedFuture<Result<Vec<SpaceRef>>> {
 		let this = self.clone();
 		Box::pin(async move { this.spaces(r#type).await })
+	}
+
+	fn latest_commit(&self) -> SendBoxedFuture<Result<Option<SpaceCommit>>> {
+		let this = self.clone();
+		Box::pin(async move { this.latest().await })
+	}
+
+	fn list_repo_ops(
+		&self,
+		since: Option<Tid>,
+	) -> SendBoxedFuture<Result<RepoOps>> {
+		let this = self.clone();
+		Box::pin(async move { this.ops(since).await })
+	}
+
+	fn get_repo(
+		&self,
+	) -> SendBoxedFuture<Result<Option<(SpaceCommit, Vec<ArchiveRecord>)>>> {
+		let this = self.clone();
+		Box::pin(async move { this.archive().await })
+	}
+
+	fn list_refs(&self) -> SendBoxedFuture<Result<Vec<StrongRef>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			this.records()
+				.await?
+				.into_iter()
+				.map(|record| {
+					StrongRef::new(
+						this.uri(&record.collection, &record.rkey),
+						record.cid,
+					)
+				})
+				.collect::<Vec<_>>()
+				.xok()
+		})
+	}
+
+	fn list_writers(&self) -> SendBoxedFuture<Result<Vec<WriterState>>> {
+		let this = self.clone();
+		Box::pin(async move { this.writers().await })
 	}
 }
 
@@ -928,6 +1266,7 @@ mod test {
 			"at:space/{did}/org.beet.space.package/todos/{did}/",
 			did = public.did()
 		));
+		let rev = space.latest_commit().await.unwrap().unwrap().rev;
 		let mut paths = emulator.store().list().await.unwrap();
 		paths.sort();
 		paths.xpect_eq(vec![
@@ -935,6 +1274,11 @@ mod test {
 			FwdPath::new(format!(
 				"space/self/org.beet.space.package/todos/self/blobs/{}",
 				blob.cid
+			))
+			.unwrap(),
+			fwd_path!("space/self/org.beet.space.package/todos/self/commit.cbor"),
+			FwdPath::new(format!(
+				"space/self/org.beet.space.package/todos/self/log/{rev}.cbor"
 			))
 			.unwrap(),
 			fwd_path!(

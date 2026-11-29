@@ -1,23 +1,36 @@
-//! A mock PDS and authorization server on a local port, built from the
-//! spaces report (`.agents/reports/spaces.md`) and the atproto OAuth spec,
-//! never from a live PDS: a call the mock and the report disagree on is a
-//! bug in the mock.
+//! A mock PDS, authorization server and space host on a local port, built
+//! from the spaces report (`.agents/reports/spaces.md`), its lexicons
+//! (`.agents/reports/spaces/lexicons/`) and the atproto OAuth spec, never
+//! from a live PDS: a call the mock and the report disagree on is a bug in
+//! the mock.
 //!
-//! The wire is the protocol's, the storage an [`EmulatorPds`] per scope, so
-//! the mock checks what a client sends and answers as a PDS answers:
+//! The wire is the protocol's, the storage an [`EmulatorPds`] root per
+//! account, so the mock checks what a client sends and answers as a PDS
+//! answers:
 //!
 //! - the authorization server: protected resource and server metadata, PAR,
 //!   the authorization redirect (answered as its url, for a test's browser
 //!   to follow), the token endpoint for codes and single use refresh tokens,
-//!   PKCE, DPoP proofs and nonces, a confidential client's assertion;
+//!   PKCE, DPoP proofs and nonces, a confidential client's assertion, the
+//!   account a login hints at;
+//! - a did directory (`/<did>`) answering each account's document, its
+//!   `#atproto` signing key and `#atproto_kem` key beside the mock's url;
 //! - the account calls of `com.atproto.repo.*`, `com.atproto.sync.getBlob`
 //!   and `listBlobs` and `com.atproto.space.*`, with their declared errors;
 //! - a space's lifecycle and its writes (no swap, `createRecord` refusing an
-//!   existing record), listing descending by uri with a cursor;
+//!   existing record), listing descending by uri with a cursor, its commit,
+//!   operation log and archive;
 //! - one blob pool per account, a blob served from the public repo only
 //!   once a public record references it;
 //! - a legacy session (an app password's bearer token) refused by every
-//!   space call, as the PDS refuses it.
+//!   space call, as the PDS refuses it;
+//! - the space host: delegation tokens, `authorizeSpaceSync` under the
+//!   personalspace and memberspace policies (`publicRead` issuing to anyone),
+//!   its notification registration confirmed first, credentials expired or
+//!   revoked by `jti`, `listWriters`, and every commit and record a
+//!   credential reads answered with its MAC;
+//! - write notifications, queued in an outbox a test delivers
+//!   ([`MockPds::deliver`]) or drops, as a host sends them asynchronously.
 use crate::prelude::*;
 use alloc::sync::Arc;
 use base64::Engine;
@@ -26,7 +39,8 @@ use bytes::Bytes;
 use sha2::Digest;
 use std::sync::Mutex;
 
-/// A running mock: its url and the controls a test turns.
+/// A running mock: its url, its first account and the controls a test
+/// turns.
 #[derive(Clone)]
 pub(crate) struct MockPds {
 	pub url: String,
@@ -37,24 +51,80 @@ pub(crate) struct MockPds {
 /// The bearer token a legacy app password session presents.
 pub(crate) const LEGACY_TOKEN: &str = "app-password-session";
 
-struct MockState {
-	did: Did,
-	url: String,
+/// One account the mock hosts.
+#[derive(Clone)]
+struct MockAccount {
 	repo: EmulatorPds,
 	/// Every upload, the account's one pool.
 	pool: HashMap<Cid, (Bytes, MediaType)>,
+	/// The `#atproto` key its tokens are signed with.
+	signing: Es256Key,
+	/// The `#atproto_kem` key's private half, held by its repo host.
+	kem: p256::SecretKey,
+}
+
+impl MockAccount {
+	fn new(did: Did) -> Self {
+		Self {
+			repo: EmulatorPds::new(did, BlobStore::temp()),
+			pool: default(),
+			signing: Es256Key::generate().unwrap(),
+			kem: SpaceKem::generate().unwrap(),
+		}
+	}
+}
+
+struct MockState {
+	url: String,
+	accounts: HashMap<Did, MockAccount>,
+	/// The account a legacy bearer session is.
+	primary: Did,
 	nonce: u32,
 	pushed: HashMap<SmolStr, Pushed>,
 	codes: HashMap<SmolStr, Pushed>,
-	/// Live access tokens, by token, the DPoP key each is bound to.
-	access: HashMap<SmolStr, SmolStr>,
-	/// Live refresh tokens, by token, the DPoP key each is bound to.
-	refresh: HashMap<SmolStr, SmolStr>,
+	/// Live access tokens, by token: the account and the DPoP key bound.
+	access: HashMap<SmolStr, (Did, SmolStr)>,
+	/// Live refresh tokens, by token: the account and the DPoP key bound.
+	refresh: HashMap<SmolStr, (Did, SmolStr)>,
 	issued: u32,
 	/// The confidential client's published key, by client id.
 	clients: HashMap<SmolStr, Value>,
+	host: HostState,
 	/// What the mock saw, for a test to read.
 	pub seen: Seen,
+}
+
+/// The space host's own state.
+#[derive(Default)]
+struct HostState {
+	/// Delegation tokens spent, by `jti`: each is single use.
+	spent: HashSet<SmolStr>,
+	/// Every credential issued, by `jti`.
+	credentials: HashMap<SmolStr, Issued>,
+	/// Credentials revoked early, by `jti`.
+	revoked: HashSet<SmolStr>,
+	/// A memberspace's members: whether each reads and writes.
+	members: HashMap<SpaceRef, HashMap<Did, (bool, bool)>>,
+	/// Each space's writer set, by repo.
+	writers: HashMap<SpaceRef, HashMap<Did, WriterState>>,
+	/// Each space's latest revision.
+	space_revs: HashMap<SpaceRef, Tid>,
+	registrations: HashMap<SpaceRef, Registered>,
+	/// Notifications to send: the endpoint and the body.
+	outbox: Vec<(String, Value)>,
+}
+
+struct Issued {
+	/// Lapsed by the test's clock, ie [`MockPds::expire_credentials`].
+	expired: bool,
+}
+
+struct Registered {
+	registration: SyncRegistration,
+	/// The credential it lives as long as.
+	credential: SmolStr,
+	/// Whether its one `#registrationExpired` was sent.
+	lapsed: bool,
 }
 
 /// What a test reads back.
@@ -63,6 +133,12 @@ pub(crate) struct Seen {
 	pub nonce_refusals: u32,
 	pub refreshes: u32,
 	pub assertions: u32,
+	/// Credentials issued.
+	pub credentials: u32,
+	/// Registrations confirmed with their syncer.
+	pub confirmations: u32,
+	/// Credentialed reads that asked for no MAC.
+	pub unmacd: u32,
 }
 
 #[derive(Clone)]
@@ -73,16 +149,19 @@ struct Pushed {
 	state: SmolStr,
 	scope: SmolStr,
 	jkt: SmolStr,
+	/// The account the login hinted at.
+	account: Did,
 }
 
 impl MockPds {
-	/// A mock for `did`, listening.
+	/// A mock hosting `did`, listening.
 	pub async fn spawn(did: Did) -> Self {
+		let mut accounts = HashMap::default();
+		accounts.insert(did.clone(), MockAccount::new(did.clone()));
 		let state = Arc::new(Mutex::new(MockState {
-			did: did.clone(),
 			url: String::new(),
-			repo: EmulatorPds::new(did.clone(), BlobStore::temp()),
-			pool: default(),
+			accounts,
+			primary: did.clone(),
 			nonce: 1,
 			pushed: default(),
 			codes: default(),
@@ -90,6 +169,7 @@ impl MockPds {
 			refresh: default(),
 			issued: 0,
 			clients: default(),
+			host: default(),
 			seen: default(),
 		}));
 		let handler_state = state.clone();
@@ -104,11 +184,70 @@ impl MockPds {
 		Self { url, did, state }
 	}
 
+	/// Host `did` too.
+	pub fn add_account(&self, did: &Did) {
+		self.state
+			.lock()
+			.unwrap()
+			.accounts
+			.insert(did.clone(), MockAccount::new(did.clone()));
+	}
+
+	/// The resolver answering the mock's accounts' documents.
+	pub fn resolver(&self) -> DidResolver {
+		DidResolver {
+			plc_directory: self.url.as_str().into(),
+		}
+	}
+
 	/// Rotate the DPoP nonce, as a server does every few minutes.
 	pub fn rotate_nonce(&self) { self.state.lock().unwrap().nonce += 1; }
 
 	/// Lapse every live access token.
 	pub fn expire_tokens(&self) { self.state.lock().unwrap().access.clear(); }
+
+	/// Lapse every space credential issued, and with them every
+	/// registration they kept.
+	pub fn expire_credentials(&self) {
+		for issued in self.state.lock().unwrap().host.credentials.values_mut() {
+			issued.expired = true;
+		}
+	}
+
+	/// Revoke every credential issued so far by its `jti`, as
+	/// `notifyCredentialsRevoked` does, ahead of its expiry.
+	pub fn revoke_all(&self) {
+		let mut state = self.state.lock().unwrap();
+		let issued = state.host.credentials.keys().cloned().collect::<Vec<_>>();
+		state.host.revoked.extend(issued);
+	}
+
+	/// Replace `did`'s KEM key, as a PLC update does: a syncer holding the
+	/// old one derives secrets the host no longer shares.
+	pub fn rotate_kem(&self, did: &Did) {
+		if let Some(account) = self.state.lock().unwrap().accounts.get_mut(did)
+		{
+			account.kem = SpaceKem::generate().unwrap();
+		}
+	}
+
+	/// List `member` in the memberspace `space`, reading and writing.
+	pub fn add_member(
+		&self,
+		space: &SpaceRef,
+		member: &Did,
+		read: bool,
+		write: bool,
+	) {
+		self.state
+			.lock()
+			.unwrap()
+			.host
+			.members
+			.entry(space.clone())
+			.or_default()
+			.insert(member.clone(), (read, write));
+	}
 
 	/// Publish a confidential client's key set at `client_id`.
 	pub fn register_client(&self, client_id: &str, jwk: Value) {
@@ -125,6 +264,30 @@ impl MockPds {
 	/// Whether `token` is a live refresh token.
 	pub fn refresh_is_live(&self, token: &str) -> bool {
 		self.state.lock().unwrap().refresh.contains_key(token)
+	}
+
+	/// Send every queued notification, answering how many went.
+	pub async fn deliver(&self) -> Result<usize> {
+		let outbox =
+			core::mem::take(&mut self.state.lock().unwrap().host.outbox);
+		for (endpoint, body) in &outbox {
+			Request::post(format!(
+				"{endpoint}/xrpc/{}",
+				SpaceSyncer::NOTIFY_SPACE_UPDATE
+			))
+			.with_json_body(body)?
+			.send()
+			.await?
+			.into_result()
+			.await?;
+		}
+		outbox.len().xok()
+	}
+
+	/// Drop every queued notification, as a lost request does, answering
+	/// how many.
+	pub fn drop_notices(&self) -> usize {
+		core::mem::take(&mut self.state.lock().unwrap().host.outbox).len()
 	}
 
 	/// A test's browser: open the authorization url, which answers the
@@ -144,10 +307,15 @@ impl MockPds {
 		Ok(Some(landed))
 	}
 
-	/// The session a public login through the mock signs in, its loopback
-	/// receiver in a world of its own.
+	/// The session a public login of the first account signs in.
 	pub async fn login(&self) -> AtprotoSession {
-		AtprotoSignIn::public(self.did.as_str())
+		self.login_as(&self.did).await
+	}
+
+	/// The session a public login of `did` through the mock signs in, its
+	/// loopback receiver in a world of its own.
+	pub async fn login_as(&self, did: &Did) -> AtprotoSession {
+		AtprotoSignIn::public(did.as_str())
 			.with_pds(self.url.as_str())
 			.with_presenter(|url| Box::pin(Self::approve(url)))
 			.login(&crate::oauth::threaded_world())
@@ -155,8 +323,30 @@ impl MockPds {
 			.unwrap()
 	}
 
-	/// An `XrpcPds` signed in to the mock through `session`, kept in a
-	/// memory store the test can read.
+	/// [`pds`](Self::pds)'s provider itself, for a caller that needs the
+	/// `XrpcPds`.
+	pub fn xrpc(&self, session: &AtprotoSession) -> XrpcPds {
+		let store = SecretStore::new(MemorySecretStore::default());
+		let secret = SecretRef::new("ATPROTO");
+		async_ext::block_on(store.overwrite(
+			&secret,
+			&session.to_secret().unwrap(),
+			None,
+			None,
+		))
+		.unwrap();
+		XrpcPds::new(session.did.clone())
+			.with_endpoint(&self.url)
+			.with_resolver(self.resolver())
+			.with_auth(Some(AtprotoOAuth::new(
+				session.did.clone(),
+				StoredSecret::new(store, secret),
+			)))
+	}
+
+	/// An `XrpcPds` of the account `session` signs in, through the mock,
+	/// its dids resolved by the mock, its session kept in a memory store
+	/// the test can read.
 	pub fn pds(&self, session: &AtprotoSession) -> (Pds, SecretStore) {
 		let store = SecretStore::new(MemorySecretStore::default());
 		let secret = SecretRef::new("ATPROTO");
@@ -168,13 +358,14 @@ impl MockPds {
 		))
 		.unwrap();
 		let auth = AtprotoOAuth::new(
-			self.did.clone(),
+			session.did.clone(),
 			StoredSecret::new(store.clone(), secret),
 		);
 		(
 			Pds::new(
-				XrpcPds::new(self.did.clone())
+				XrpcPds::new(session.did.clone())
 					.with_endpoint(&self.url)
+					.with_resolver(self.resolver())
 					.with_auth(Some(auth)),
 			),
 			store,
@@ -193,8 +384,24 @@ fn bad_request(error: &str, message: &str) -> Response {
 	refuse(StatusCode::BAD_REQUEST, error, message)
 }
 
+fn unauthorized(error: &str, message: &str) -> Response {
+	refuse(StatusCode::UNAUTHORIZED, error, message)
+}
+
 fn json(value: Value) -> Response {
 	Response::ok_text(value.to_json_string()).with_content_type(MediaType::Json)
+}
+
+/// `response` with each header of `headers`.
+fn with_headers(
+	response: Response,
+	headers: Vec<(&'static str, String)>,
+) -> Response {
+	headers
+		.into_iter()
+		.fold(response, |response, (name, value)| {
+			response.with_header(name, &value)
+		})
 }
 
 /// The name a refusal from the emulator carries, read from its message.
@@ -203,7 +410,7 @@ fn emulator_error(err: BevyError) -> Response {
 	if RecordConflict::of(&err).is_some() {
 		return bad_request("RecordAlreadyExists", &message);
 	}
-	for name in ["SpaceNotFound", "RecordNotFound"] {
+	for name in ["SpaceNotFound", "RecordNotFound", "RepoNotFound"] {
 		if message.contains(name) {
 			return bad_request(name, &message);
 		}
@@ -214,36 +421,79 @@ fn emulator_error(err: BevyError) -> Response {
 	bad_request("InvalidRequest", &message)
 }
 
+/// Who a resource call is from.
+enum Caller {
+	/// An account's own session.
+	Session(Did),
+	/// A space credential, its signature verified, for the space it names.
+	Credential,
+}
+
+/// The parsed parts of one request the dispatch reads.
+struct Call {
+	xrpc: String,
+	headers: HeaderMap,
+	query: HashMap<&'static str, SmolStr>,
+	body: Value,
+}
+
+impl Call {
+	/// `name` from the query, else the json body.
+	fn text(&self, name: &str) -> Result<SmolStr> {
+		self.query
+			.get(name)
+			.cloned()
+			.or_else(|| self.body[name].as_str().ok().map(SmolStr::new))
+			.ok_or_else(|| bevyhow!("`{name}` is required"))
+	}
+
+	fn space(&self) -> Result<Option<SpaceRef>> {
+		self.text("space")
+			.ok()
+			.map(|space| SpaceRef::parse(&space))
+			.transpose()
+	}
+}
+
 impl MockState {
 	fn nonce(&self) -> String { format!("nonce-{}", self.nonce) }
 
+	/// The query parameters any call reads.
+	const PARAMS: [&'static str; 18] = [
+		"space",
+		"repo",
+		"did",
+		"collection",
+		"rkey",
+		"cid",
+		"cursor",
+		"limit",
+		"reverse",
+		"spaceDid",
+		"spaceType",
+		"client_id",
+		"request_uri",
+		"since",
+		"excludeValues",
+		"credentialKey",
+		"token",
+		"challenge",
+	];
+
 	async fn answer(state: Arc<Mutex<Self>>, request: Request) -> Response {
 		let path = request.url().path_string();
-		let params = |name: &str| request.get_param(name).map(SmolStr::new);
 		let headers = request.headers.clone();
 		let method = request.method().into_http().as_str().to_string();
-		let full_url = {
-			let url = state.lock().unwrap().url.clone();
-			format!("{url}{path}")
-		};
-		let query = [
-			"space",
-			"repo",
-			"did",
-			"collection",
-			"rkey",
-			"cid",
-			"cursor",
-			"limit",
-			"reverse",
-			"spaceDid",
-			"spaceType",
-			"client_id",
-			"request_uri",
-		]
-		.into_iter()
-		.filter_map(|name| params(name).map(|value| (name, value)))
-		.collect::<HashMap<_, _>>();
+		let url = state.lock().unwrap().url.clone();
+		let full_url = format!("{url}{path}");
+		let query = Self::PARAMS
+			.into_iter()
+			.filter_map(|name| {
+				request
+					.get_param(name)
+					.map(|value| (name, SmolStr::new(value)))
+			})
+			.collect::<HashMap<_, _>>();
 		let body = request.body.into_bytes().await.unwrap_or_default();
 		let form = serde_urlencoded::from_bytes::<Vec<(String, String)>>(&body)
 			.unwrap_or_default()
@@ -252,7 +502,6 @@ impl MockState {
 		let body_json =
 			Value::parse_json(core::str::from_utf8(&body).unwrap_or("{}"))
 				.unwrap_or_default();
-		let url = state.lock().unwrap().url.clone();
 		match path.as_str() {
 			"/.well-known/oauth-protected-resource" => {
 				json(value!({ "authorization_servers": [(url.as_str())] }))
@@ -268,45 +517,77 @@ impl MockState {
 			"/oauth/par" => Self::par(&state, &headers, &full_url, &form),
 			"/oauth/authorize" => Self::authorize(&state, &query),
 			"/oauth/token" => Self::token(&state, &headers, &full_url, &form),
+			path if path.starts_with("/did:") => {
+				Self::did_document(&state, &path[1..])
+			}
 			"/xrpc/com.atproto.repo.uploadBlob" => {
-				if let Err(refused) = Self::authenticate(
+				let did = match Self::authenticate(
 					&state, &headers, &method, &full_url, false,
 				) {
-					return refused;
-				}
+					Ok(did) => did,
+					Err(refused) => return refused,
+				};
 				let mime = headers
 					.first_raw("content-type")
 					.map(MediaType::from_content_type)
 					.unwrap_or(MediaType::Bytes);
 				let bytes = Bytes::from(body.to_vec());
 				let blob = BlobRef::of(&bytes, mime.clone());
-				state
-					.lock()
-					.unwrap()
-					.pool
-					.insert(blob.cid.clone(), (bytes, mime));
+				if let Some(account) =
+					state.lock().unwrap().accounts.get_mut(&did)
+				{
+					account.pool.insert(blob.cid.clone(), (bytes, mime));
+				}
 				json(value!({ "blob": (Value::from_serde(&blob).unwrap()) }))
 			}
+			"/xrpc/com.atproto.space.authorizeSpaceSync" => {
+				Self::authorize_sync(&state, &body_json).await
+			}
 			path if path.starts_with("/xrpc/") => {
-				let xrpc = path.trim_start_matches("/xrpc/");
-				let space_call = xrpc.starts_with("com.atproto.space.");
-				let public_read = matches!(
-					xrpc,
-					"com.atproto.repo.getRecord"
-						| "com.atproto.repo.listRecords"
-						| "com.atproto.sync.getBlob"
-						| "com.atproto.sync.listBlobs"
-				);
-				if !public_read
-					&& let Err(refused) = Self::authenticate(
-						&state, &headers, &method, &full_url, space_call,
-					) {
-					return refused;
-				}
-				Self::xrpc(&state, xrpc, &query, body_json).await
+				let call = Call {
+					xrpc: path.trim_start_matches("/xrpc/").to_string(),
+					headers,
+					query,
+					body: body_json,
+				};
+				Self::resource(&state, &method, &full_url, call).await
 			}
 			_ => Response::from_status(StatusCode::NOT_FOUND),
 		}
+	}
+
+	/// An account's did document: its handle, its two keys and the mock as
+	/// its PDS.
+	fn did_document(state: &Arc<Mutex<Self>>, did: &str) -> Response {
+		let state = state.lock().unwrap();
+		let Some((did, account)) = Did::parse(did).ok().and_then(|did| {
+			state.accounts.get(&did).map(|account| (did, account))
+		}) else {
+			return Response::from_status(StatusCode::NOT_FOUND);
+		};
+		json(value!({
+			"id": (did.as_str()),
+			"alsoKnownAs": [],
+			"verificationMethod": [
+				{
+					"id": (format!("{did}#atproto")),
+					"type": "Multikey",
+					"controller": (did.as_str()),
+					"publicKeyMultibase": (DidKey::of(&account.signing).multibase()),
+				},
+				{
+					"id": (format!("{did}#atproto_kem")),
+					"type": "Multikey",
+					"controller": (did.as_str()),
+					"publicKeyMultibase": (DidKey::new(account.kem.public_key()).multibase()),
+				},
+			],
+			"service": [{
+				"id": "#atproto_pds",
+				"type": "AtprotoPersonalDataServer",
+				"serviceEndpoint": (state.url.as_str()),
+			}],
+		}))
 	}
 
 	/// Check a DPoP proof for `method` and `url`: its signature against its
@@ -373,35 +654,30 @@ impl MockState {
 		Ok(Es256Key::thumbprint_of(&jwk))
 	}
 
-	/// Authenticate a resource call: a DPoP-bound access token, or a legacy
-	/// bearer session, which reaches the public repo and never a space.
+	/// Authenticate a session call, answering its account: a DPoP-bound
+	/// access token, or a legacy bearer session, which reaches the public
+	/// repo and never a space.
 	fn authenticate(
 		state: &Arc<Mutex<Self>>,
 		headers: &HeaderMap,
 		method: &str,
 		url: &str,
 		space_call: bool,
-	) -> core::result::Result<(), Response> {
+	) -> core::result::Result<Did, Response> {
 		let authorization =
 			headers.first_raw("authorization").unwrap_or_default();
 		if let Some(token) = authorization.strip_prefix("Bearer ") {
 			return match (token == LEGACY_TOKEN, space_call) {
-				(true, false) => Ok(()),
-				(true, true) => Err(refuse(
-					StatusCode::UNAUTHORIZED,
+				(true, false) => Ok(state.lock().unwrap().primary.clone()),
+				(true, true) => Err(unauthorized(
 					"InvalidToken",
 					"Bad token scope: an app password session cannot reach a space",
 				)),
-				_ => Err(refuse(
-					StatusCode::UNAUTHORIZED,
-					"InvalidToken",
-					"unknown token",
-				)),
+				_ => Err(unauthorized("InvalidToken", "unknown token")),
 			};
 		}
 		let Some(token) = authorization.strip_prefix("DPoP ") else {
-			return Err(refuse(
-				StatusCode::UNAUTHORIZED,
+			return Err(unauthorized(
 				"AuthenticationRequired",
 				"no credential",
 			));
@@ -414,8 +690,7 @@ impl MockState {
 				{
 					true => {
 						let nonce = state.lock().unwrap().nonce();
-						refuse(
-							StatusCode::UNAUTHORIZED,
+						unauthorized(
 							DpopNonce::USE_NONCE,
 							"a fresh nonce is required",
 						)
@@ -429,18 +704,73 @@ impl MockState {
 				}
 			})?;
 		match state.lock().unwrap().access.get(token) {
-			Some(bound) if *bound == jkt => Ok(()),
-			Some(_) => Err(refuse(
-				StatusCode::UNAUTHORIZED,
-				"invalid_token",
-				"bound to another key",
-			)),
-			None => Err(refuse(
-				StatusCode::UNAUTHORIZED,
-				"invalid_token",
-				"the token has expired",
+			Some((did, bound)) if *bound == jkt => Ok(did.clone()),
+			Some(_) => {
+				Err(unauthorized("invalid_token", "bound to another key"))
+			}
+			None => Err(unauthorized("invalid_token", "the token has expired")
+				.with_header(
+					"www-authenticate",
+					"DPoP error=\"invalid_token\"",
+				)),
+		}
+	}
+
+	/// Check a space credential presented to `audience` for `space`: its
+	/// binding signature, its issuer the authority, its signature by the
+	/// authority's key, and that it has neither lapsed nor been revoked.
+	fn credential(
+		state: &Arc<Mutex<Self>>,
+		headers: &HeaderMap,
+		space: &SpaceRef,
+		audience: &Did,
+	) -> core::result::Result<(), Response> {
+		let invalid =
+			|message: &str| unauthorized("InvalidCredential", message);
+		let authorization =
+			headers.first_raw("authorization").unwrap_or_default();
+		let Some((_, jwt)) = authorization.split_once(' ') else {
+			return Err(invalid("no credential"));
+		};
+		let token = SpaceToken::parse(SpaceTokenKind::Credential, jwt.trim())
+			.map_err(|err| invalid(&err.to_string()))?;
+		let bound = token.bound().map_err(|err| invalid(&err.to_string()))?;
+		CredentialSignature::verify(headers, &bound)
+			.map_err(|err| invalid(&err.to_string()))?;
+		if headers.first_raw(CredentialSignature::AUDIENCE)
+			!= Some(audience.as_str())
+		{
+			return Err(invalid(
+				"the credential is presented to another audience",
+			));
+		}
+		let state = state.lock().unwrap();
+		if token.iss().ok().as_ref() != Some(&space.authority) {
+			return Err(invalid("the credential is not the space authority's"));
+		}
+		let Some(authority) = state.accounts.get(&space.authority) else {
+			return Err(invalid(
+				"the mock does not host the space's authority",
+			));
+		};
+		token
+			.verify(
+				&authority.signing.public_jwk(),
+				space,
+				None,
+				Timestamp::now(),
 			)
-			.with_header("www-authenticate", "DPoP error=\"invalid_token\"")),
+			.map_err(|err| invalid(&err.to_string()))?;
+		if state.host.revoked.contains(token.jti()) {
+			return Err(invalid("the credential was revoked"));
+		}
+		match state.host.credentials.get(token.jti()) {
+			Some(issued) if !issued.expired => Ok(()),
+			Some(_) => Err(unauthorized(
+				"ExpiredCredential",
+				"the credential has expired",
+			)),
+			None => Err(invalid("the credential was never issued here")),
 		}
 	}
 
@@ -505,6 +835,10 @@ impl MockState {
 			);
 		}
 		let mut state = state.lock().unwrap();
+		let account = match Did::parse(&field("login_hint")) {
+			Ok(did) if state.accounts.contains_key(&did) => did,
+			_ => state.primary.clone(),
+		};
 		state.issued += 1;
 		let request_uri = SmolStr::new(format!(
 			"urn:ietf:params:oauth:request_uri:{}",
@@ -517,6 +851,7 @@ impl MockState {
 			state: field("state"),
 			scope: field("scope"),
 			jkt,
+			account,
 		});
 		let nonce = state.nonce();
 		json(
@@ -571,7 +906,7 @@ impl MockState {
 		}
 		let field = |name: &str| form.get(name).cloned().unwrap_or_default();
 		let mut state = state.lock().unwrap();
-		let scope = match field("grant_type").as_str() {
+		let (account, scope) = match field("grant_type").as_str() {
 			"authorization_code" => {
 				let Some(pushed) = state.codes.remove(field("code").as_str())
 				else {
@@ -589,14 +924,14 @@ impl MockState {
 						"PKCE, the redirect or the DPoP key differs",
 					);
 				}
-				pushed.scope
+				(pushed.account, pushed.scope)
 			}
 			"refresh_token" => {
 				// single use: redeeming spends it
 				match state.refresh.remove(field("refresh_token").as_str()) {
-					Some(bound) if bound == jkt => {
+					Some((account, bound)) if bound == jkt => {
 						state.seen.refreshes += 1;
-						AtprotoOAuth::SCOPE.into()
+						(account, AtprotoOAuth::SCOPE.into())
 					}
 					_ => {
 						return bad_request(
@@ -611,8 +946,12 @@ impl MockState {
 		state.issued += 1;
 		let access = SmolStr::new(format!("access-{}", state.issued));
 		let refresh = SmolStr::new(format!("refresh-{}", state.issued));
-		state.access.insert(access.clone(), jkt.clone());
-		state.refresh.insert(refresh.clone(), jkt);
+		state
+			.access
+			.insert(access.clone(), (account.clone(), jkt.clone()));
+		state
+			.refresh
+			.insert(refresh.clone(), (account.clone(), jkt));
 		let nonce = state.nonce();
 		json(value!({
 			"access_token": (access.as_str()),
@@ -620,52 +959,160 @@ impl MockState {
 			"expires_in": 3600,
 			"refresh_token": (refresh.as_str()),
 			"scope": (scope.as_str()),
-			"sub": (state.did.as_str()),
+			"sub": (account.as_str()),
 		}))
 		.with_header(DpopNonce::HEADER, &nonce)
 	}
 
-	/// The repo a call names: the public one, or the caller's own in a space.
+	/// The account `did`'s root.
+	fn root(
+		state: &Arc<Mutex<Self>>,
+		did: &Did,
+	) -> core::result::Result<Pds, Response> {
+		state
+			.lock()
+			.unwrap()
+			.accounts
+			.get(did)
+			.map(|account| Pds::new(account.repo.clone()))
+			.ok_or_else(|| {
+				bad_request("RepoNotFound", "the mock hosts no such account")
+			})
+	}
+
+	/// A resource call: authenticated as a session or a credential, then
+	/// dispatched on the repo it names.
+	async fn resource(
+		state: &Arc<Mutex<Self>>,
+		method: &str,
+		url: &str,
+		call: Call,
+	) -> Response {
+		let space_call = call.xrpc.starts_with("com.atproto.space.")
+			|| call.xrpc.starts_with("com.atproto.memberspace.");
+		let public_read = matches!(
+			call.xrpc.as_str(),
+			"com.atproto.repo.getRecord"
+				| "com.atproto.repo.listRecords"
+				| "com.atproto.sync.getBlob"
+				| "com.atproto.sync.listBlobs"
+		);
+		let space = match call.space() {
+			Ok(space) => space,
+			Err(err) => return bad_request("InvalidRequest", &err.to_string()),
+		};
+		let presented = call
+			.headers
+			.first_raw("authorization")
+			.unwrap_or_default()
+			.to_ascii_lowercase()
+			.starts_with(&CredentialSignature::SCHEME.to_ascii_lowercase());
+		let caller = match (presented, &space) {
+			(true, Some(space)) => {
+				// a host call is presented to the authority, a repo call to
+				// the repo's owner
+				let audience = match call.xrpc.as_str() {
+					"com.atproto.space.listWriters" => space.authority.clone(),
+					_ => {
+						match call.text("repo").map(|repo| Did::parse(&repo)) {
+							Ok(Ok(repo)) => repo,
+							_ => {
+								return bad_request(
+									"InvalidRequest",
+									"`repo` is required",
+								);
+							}
+						}
+					}
+				};
+				if let Err(refused) =
+					Self::credential(state, &call.headers, space, &audience)
+				{
+					return refused;
+				}
+				Caller::Credential
+			}
+			(true, None) => {
+				return bad_request(
+					"InvalidRequest",
+					"a credential names its space",
+				);
+			}
+			(false, _) if public_read => {
+				Caller::Session(state.lock().unwrap().primary.clone())
+			}
+			(false, _) => match Self::authenticate(
+				state,
+				&call.headers,
+				method,
+				url,
+				space_call,
+			) {
+				Ok(did) => Caller::Session(did),
+				Err(refused) => return refused,
+			},
+		};
+		match Self::dispatch(state, &caller, space, &call).await {
+			Ok(response) => response,
+			Err(err) => emulator_error(err),
+		}
+	}
+
+	/// The repo a call names: the public one, the caller's own in a space,
+	/// or under a credential any member's.
 	fn scope(
 		state: &Arc<Mutex<Self>>,
-		query: &HashMap<&str, SmolStr>,
-		body: &Value,
-	) -> core::result::Result<Pds, Response> {
-		let read = |name: &str| {
-			query
-				.get(name)
-				.map(ToString::to_string)
-				.or_else(|| body[name].as_str().ok().map(ToString::to_string))
+		caller: &Caller,
+		space: Option<&SpaceRef>,
+		call: &Call,
+	) -> core::result::Result<(Did, Pds), Response> {
+		let repo = call.text("repo").ok().map(|repo| Did::parse(&repo));
+		let (did, space) = match (caller, space) {
+			(Caller::Session(did), None) => {
+				return Ok((did.clone(), Self::root(state, did)?));
+			}
+			(Caller::Session(did), Some(space)) => match repo {
+				Some(Ok(repo)) if &repo != did => {
+					return Err(refuse(
+						StatusCode::FORBIDDEN,
+						"Forbidden",
+						"repo must be the caller's own",
+					));
+				}
+				_ => (did.clone(), space),
+			},
+			(Caller::Credential, Some(space)) => match repo {
+				Some(Ok(repo)) => (repo, space),
+				_ => (space.authority.clone(), space),
+			},
+			(Caller::Credential, None) => {
+				return Err(bad_request(
+					"InvalidRequest",
+					"a credential names its space",
+				));
+			}
 		};
-		let state = state.lock().unwrap();
-		let pds = Pds::new(state.repo.clone());
-		let Some(space) = read("space") else {
-			return Ok(pds);
-		};
-		let space = SpaceRef::parse(&space)
-			.map_err(|err| bad_request("InvalidRequest", &err.to_string()))?;
-		let repo = read("repo").map(|repo| Did::parse(&repo));
-		match repo {
-			Some(Ok(repo)) if repo != state.did => Err(refuse(
-				StatusCode::FORBIDDEN,
-				"Forbidden",
-				"repo must be the caller's own",
-			)),
-			_ => pds
-				.space(space)
-				.map_err(|err| bad_request("InvalidRequest", &err.to_string())),
-		}
+		Self::root(state, &did)?
+			.space(space.clone())
+			.map(|pds| (did, pds))
+			.map_err(|err| bad_request("InvalidRequest", &err.to_string()))
 	}
 
 	/// Copy every pooled blob `record` references into the scope it is
 	/// written to, as a reference makes an upload the repo's.
 	async fn take_blobs(
 		state: &Arc<Mutex<Self>>,
+		did: &Did,
 		pds: &Pds,
 		record: &AtprotoValue,
 	) -> Result {
 		for blob in record.blob_refs() {
-			let pooled = state.lock().unwrap().pool.get(&blob.cid).cloned();
+			let pooled = state
+				.lock()
+				.unwrap()
+				.accounts
+				.get(did)
+				.and_then(|account| account.pool.get(&blob.cid).cloned());
 			if let Some((bytes, mime)) = pooled {
 				pds.upload_blob(bytes, mime).await?;
 			}
@@ -673,42 +1120,68 @@ impl MockState {
 		OK
 	}
 
-	async fn xrpc(
+	/// The MAC headers answering `call`'s `Accept-Signature` for `profile`
+	/// over `header`, keyed by `author`'s KEM key: required of a
+	/// credential, optional for an account reading its own repo.
+	fn mac(
 		state: &Arc<Mutex<Self>>,
-		xrpc: &str,
-		query: &HashMap<&str, SmolStr>,
-		body: Value,
-	) -> Response {
-		let pds = match Self::scope(state, query, &body) {
-			Ok(pds) => pds,
-			Err(refused) => return refused,
+		caller: &Caller,
+		call: &Call,
+		author: &Did,
+		profile: MacProfile,
+		header: impl FnOnce() -> Result<String>,
+	) -> Result<core::result::Result<Vec<(&'static str, String)>, Response>> {
+		let request = match call.headers.first_raw("accept-signature") {
+			Some(field) => SpaceMac::parse_request(field, profile)?,
+			None => None,
 		};
-		match Self::call(state, xrpc, &pds, query, body).await {
-			Ok(response) => response,
-			Err(err) => emulator_error(err),
-		}
+		let Some(request) = request else {
+			return match caller {
+				Caller::Credential => {
+					state.lock().unwrap().seen.unmacd += 1;
+					Ok(Err(bad_request(
+						InvalidSpaceMac::NAME,
+						"a credential's read asks for a MAC",
+					)))
+				}
+				Caller::Session(_) => Ok(Ok(Vec::new())),
+			};
+		};
+		let Some(kem) = state
+			.lock()
+			.unwrap()
+			.accounts
+			.get(author)
+			.map(|account| account.kem.clone())
+		else {
+			bevybail!("RepoNotFound: the mock hosts no {author}");
+		};
+		let secret = SpaceKem::decapsulate(&kem, &request.key_share);
+		Ok(Ok(SpaceMac::respond(
+			profile,
+			header()?,
+			&request,
+			&secret,
+		)?))
 	}
 
-	async fn call(
+	async fn dispatch(
 		state: &Arc<Mutex<Self>>,
-		xrpc: &str,
-		pds: &Pds,
-		query: &HashMap<&str, SmolStr>,
-		body: Value,
+		caller: &Caller,
+		space: Option<SpaceRef>,
+		call: &Call,
 	) -> Result<Response> {
-		let text = |name: &str| -> Result<SmolStr> {
-			query
-				.get(name)
-				.cloned()
-				.or_else(|| body[name].as_str().ok().map(SmolStr::new))
-				.ok_or_else(|| bevyhow!("`{name}` is required"))
+		let (did, pds) = match Self::scope(state, caller, space.as_ref(), call)
+		{
+			Ok(scope) => scope,
+			Err(refused) => return Ok(refused),
 		};
-		let collection = || Nsid::parse(&text("collection")?);
-		let rkey = || Rkey::parse(&text("rkey")?);
+		let collection = || Nsid::parse(&call.text("collection")?);
+		let rkey = || Rkey::parse(&call.text("rkey")?);
 		let record = || -> Result<Rkeyed<AtprotoValue>> {
 			Rkeyed::new(
 				rkey()?,
-				AtprotoValue::from_wire(body["record"].clone())?,
+				AtprotoValue::from_wire(call.body["record"].clone())?,
 			)
 			.xok()
 		};
@@ -717,17 +1190,56 @@ impl MockState {
 				value!({ "uri": (written.uri.to_string()), "cid": (written.cid.as_str()) }),
 			)
 		};
-		match xrpc {
-			"com.atproto.repo.getRecord" | "com.atproto.space.getRecord" => {
+		let credential = matches!(caller, Caller::Credential);
+		let writes = [
+			"com.atproto.space.putRecord",
+			"com.atproto.space.createRecord",
+			"com.atproto.space.deleteRecord",
+			"com.atproto.space.applyWrites",
+			"com.atproto.space.clearRecords",
+		];
+		if credential && writes.contains(&call.xrpc.as_str()) {
+			return Ok(unauthorized("InvalidToken", "a credential only reads"));
+		}
+		if let Some(space) = &space
+			&& writes.contains(&call.xrpc.as_str())
+			&& let Some(refused) =
+				Self::check_member_write(state, space, &did).await?
+		{
+			return Ok(refused);
+		}
+		let response = match call.xrpc.as_str() {
+			"com.atproto.repo.getRecord" => {
 				match pds.get_record(&collection()?, &rkey()?).await? {
 					Some(entry) => json(Value::from_serde(&entry)?),
 					None => bad_request("RecordNotFound", "no record"),
 				}
 			}
+			"com.atproto.space.getRecord" => {
+				match pds.get_record(&collection()?, &rkey()?).await? {
+					Some(entry) => {
+						match Self::mac(
+							state,
+							caller,
+							call,
+							&did,
+							MacProfile::Record,
+							|| SpaceMac::record_header(&entry.uri, &entry.cid),
+						)? {
+							Ok(headers) => with_headers(
+								json(Value::from_serde(&entry)?),
+								headers,
+							),
+							Err(refused) => refused,
+						}
+					}
+					None => bad_request("RecordNotFound", "no record"),
+				}
+			}
 			"com.atproto.repo.putRecord" => {
 				let record = record()?;
-				Self::take_blobs(state, pds, &record).await?;
-				let precondition = match body.get("swapRecord") {
+				Self::take_blobs(state, &did, &pds, &record).await?;
+				let precondition = match call.body.get("swapRecord") {
 					None => Precondition::Any,
 					Some(Value::Null) => Precondition::Absent,
 					Some(cid) => {
@@ -748,8 +1260,8 @@ impl MockState {
 			"com.atproto.space.putRecord"
 			| "com.atproto.space.createRecord" => {
 				let record = record()?;
-				Self::take_blobs(state, pds, &record).await?;
-				let precondition = match xrpc.ends_with("createRecord") {
+				Self::take_blobs(state, &did, &pds, &record).await?;
+				let precondition = match call.xrpc.ends_with("createRecord") {
 					true => Precondition::Absent,
 					false => Precondition::Any,
 				};
@@ -765,55 +1277,18 @@ impl MockState {
 			}
 			"com.atproto.repo.listRecords" => {
 				let mut records = pds.list_records(&collection()?).await?;
-				if query.get("reverse").map(SmolStr::as_str) != Some("true") {
+				if call.query.get("reverse").map(SmolStr::as_str)
+					!= Some("true")
+				{
 					records.reverse();
 				}
 				json(value!({ "records": (Value::from_serde(&records)?) }))
 			}
 			"com.atproto.space.listRecords" => {
-				// descending by uri, cursored by the last uri answered
-				let mut records = pds.list_records(&collection()?).await?;
-				records.reverse();
-				let limit = query
-					.get("limit")
-					.and_then(|limit| limit.parse::<usize>().ok())
-					.unwrap_or(50);
-				let start = match query.get("cursor") {
-					Some(cursor) => records
-						.iter()
-						.position(|entry| {
-							entry.uri.to_string() == cursor.as_str()
-						})
-						.map_or(records.len(), |index| index + 1),
-					None => 0,
-				};
-				let page = records
-					.into_iter()
-					.skip(start)
-					.take(limit)
-					.collect::<Vec<_>>();
-				let cursor = (page.len() == limit)
-					.then(|| page.last().map(|entry| entry.uri.to_string()))
-					.flatten();
-				let records = page
-					.into_iter()
-					.map(|entry| {
-						value!({
-							"collection": (entry.uri.collection().as_str()),
-							"rkey": (entry.rkey().as_str()),
-							"cid": (entry.cid.as_str()),
-							"value": (entry.value.into_wire()),
-						})
-					})
-					.collect::<Vec<_>>();
-				let mut answer = value!({ "records": (Value::List(records)) });
-				if let Some(cursor) = cursor {
-					answer.insert("cursor", cursor)?;
-				}
-				json(answer)
+				Self::list_space_records(&pds, call).await?
 			}
 			"com.atproto.sync.getBlob" | "com.atproto.space.getBlob" => {
-				match pds.get_blob(&Cid::parse(&text("cid")?)?).await? {
+				match pds.get_blob(&Cid::parse(&call.text("cid")?)?).await? {
 					Some(bytes) => Response::ok().with_body(bytes),
 					None => bad_request("BlobNotFound", "no blob"),
 				}
@@ -825,7 +1300,7 @@ impl MockState {
 			"com.atproto.repo.applyWrites"
 			| "com.atproto.space.applyWrites" => {
 				let mut writes = Vec::new();
-				for write in body["writes"].as_list()? {
+				for write in call.body["writes"].as_list()? {
 					let collection =
 						Nsid::parse(write["collection"].as_str()?)?;
 					let rkey = Rkey::parse(write["rkey"].as_str()?)?;
@@ -857,7 +1332,7 @@ impl MockState {
 					if let RecordWrite::Create { record, .. }
 					| RecordWrite::Update { record, .. } = write
 					{
-						Self::take_blobs(state, pds, record).await?;
+						Self::take_blobs(state, &did, &pds, record).await?;
 					}
 				}
 				let results = pds
@@ -878,17 +1353,16 @@ impl MockState {
 				json(value!({}))
 			}
 			"com.atproto.space.createSpace" => {
-				let did = state.lock().unwrap().did.clone();
 				let space = SpaceRef::keyed(
 					did.clone(),
-					Nsid::parse(&text("spaceType")?)?,
-					&text("skey")?,
+					Nsid::parse(&call.text("spaceType")?)?,
+					&call.text("skey")?,
 				)?;
 				let policy = SpacePolicy::new(AtprotoValue::from_wire(
-					body["policy"].clone(),
+					call.body["policy"].clone(),
 				)?)?;
-				let repo = state.lock().unwrap().repo.clone();
-				let created = Pds::new(repo)
+				let created = Self::root(state, &did)
+					.map_err(|_| bevyhow!("RepoNotFound"))?
 					.space(space.clone())?
 					.provider()
 					.create_space(policy)
@@ -902,14 +1376,14 @@ impl MockState {
 			}
 			"com.atproto.space.getSpace" => match pds.get_space().await? {
 				Some(policy) => json(value!({
-					"space": (text("space")?.as_str()),
+					"space": (call.text("space")?.as_str()),
 					"policy": (policy.value().clone().into_wire()),
 				})),
 				None => bad_request("SpaceNotFound", "no such space"),
 			},
 			"com.atproto.space.updateSpace" => {
 				pds.update_space(SpacePolicy::new(AtprotoValue::from_wire(
-					body["policy"].clone(),
+					call.body["policy"].clone(),
 				)?)?)
 				.await?;
 				json(value!({}))
@@ -919,7 +1393,7 @@ impl MockState {
 				json(value!({}))
 			}
 			"com.atproto.space.listSpaces" => {
-				let r#type = Nsid::parse(&text("spaceType")?)?;
+				let r#type = Nsid::parse(&call.text("spaceType")?)?;
 				let spaces = pds
 					.list_spaces(&r#type)
 					.await?
@@ -928,9 +1402,516 @@ impl MockState {
 					.collect::<Vec<_>>();
 				json(value!({ "spaces": (Value::List(spaces)) }))
 			}
-			_ => bad_request("MethodNotImplemented", xrpc),
+			"com.atproto.space.getDelegationToken" => {
+				let Some(space) = &space else {
+					bevybail!("a delegation token names its space");
+				};
+				let signing =
+					state.lock().unwrap().accounts[&did].signing.clone();
+				let token = SpaceToken::delegation(
+					&did,
+					space,
+					&format!("{}#atproto_pds", space.authority),
+					&signing,
+					Timestamp::now(),
+				)?;
+				json(value!({ "token": (token.jwt.as_str()) }))
+			}
+			"com.atproto.space.getLatestCommit" => {
+				match pds.latest_commit().await? {
+					Some(commit) => {
+						let body = json(
+							value!({ "commit": (commit.to_value().into_wire()) }),
+						);
+						match Self::mac(
+							state,
+							caller,
+							call,
+							&did,
+							MacProfile::Commit,
+							|| SpaceMac::commit_header(&commit),
+						)? {
+							Ok(headers) => with_headers(body, headers),
+							Err(refused) => refused,
+						}
+					}
+					None => bad_request(
+						"RepoNotFound",
+						"the repo has never been written",
+					),
+				}
+			}
+			"com.atproto.space.listRepoOps" => {
+				let since = call
+					.text("since")
+					.ok()
+					.map(|since| Tid::parse(&since))
+					.transpose()?;
+				let ops = pds.list_repo_ops(since).await?;
+				let body = json(value!({
+					"ops": (Value::from_serde(&ops.ops)?),
+					"commit": (ops.commit.to_value().into_wire()),
+				}));
+				match Self::mac(
+					state,
+					caller,
+					call,
+					&did,
+					MacProfile::Commit,
+					|| SpaceMac::commit_header(&ops.commit),
+				)? {
+					Ok(headers) => with_headers(body, headers),
+					Err(refused) => refused,
+				}
+			}
+			"com.atproto.space.getRepo" => match pds.get_repo().await? {
+				Some((commit, records)) => {
+					let body = Response::ok()
+						.with_body(RepoArchive::write(&commit, &records)?)
+						.with_content_type(MediaType::Star);
+					match Self::mac(
+						state,
+						caller,
+						call,
+						&did,
+						MacProfile::Commit,
+						|| SpaceMac::commit_header(&commit),
+					)? {
+						Ok(headers) => with_headers(body, headers),
+						Err(refused) => refused,
+					}
+				}
+				None => bad_request(
+					"RepoNotFound",
+					"the repo has never been written",
+				),
+			},
+			"com.atproto.space.listWriters" => {
+				let Some(space) = &space else {
+					bevybail!("a writer listing names its space");
+				};
+				let repos = state
+					.lock()
+					.unwrap()
+					.host
+					.writers
+					.get(space)
+					.map(|writers| {
+						let mut writers =
+							writers.values().cloned().collect::<Vec<_>>();
+						writers
+							.sort_by(|left, right| left.repo.cmp(&right.repo));
+						writers
+							.into_iter()
+							.map(|writer| {
+								let mut value = writer.to_value();
+								value
+									.insert("$type", SpaceNotice::REPO_WRITE)
+									.ok();
+								value
+							})
+							.collect::<Vec<_>>()
+					})
+					.unwrap_or_default();
+				json(value!({ "repos": (Value::List(repos)) }))
+			}
+			"com.atproto.memberspace.putMembers" => {
+				let Some(space) = &space else {
+					bevybail!("a member listing names its space");
+				};
+				if space.authority != did {
+					bad_request(
+						"NotAuthorized",
+						"only the authority lists members",
+					)
+				} else {
+					for member in call.body["members"].as_list()? {
+						let member_did = Did::parse(member["did"].as_str()?)?;
+						state
+							.lock()
+							.unwrap()
+							.host
+							.members
+							.entry(space.clone())
+							.or_default()
+							.insert(
+								member_did,
+								(
+									member["read"].as_bool()?,
+									member["write"].as_bool()?,
+								),
+							);
+					}
+					json(value!({}))
+				}
+			}
+			other => bad_request("MethodNotImplemented", other),
+		};
+		if response.status().is_ok()
+			&& let Some(space) = &space
+		{
+			match call.xrpc.as_str() {
+				"com.atproto.space.deleteSpace" => Self::deleted(state, space),
+				xrpc if writes.contains(&xrpc) => {
+					Self::announce(state, space, &pds, &did).await?
+				}
+				_ => {}
+			}
 		}
-		.xok()
+		response.xok()
+	}
+
+	/// A space's `listRecords`: descending by uri, cursored by the last
+	/// uri answered, every collection when none is named, values excluded
+	/// when asked.
+	async fn list_space_records(pds: &Pds, call: &Call) -> Result<Response> {
+		let mut records = match call.text("collection") {
+			Ok(collection) => pds
+				.list_records(&Nsid::parse(&collection)?)
+				.await?
+				.into_iter()
+				.map(|entry| (entry.strong_ref(), Some(entry.value)))
+				.collect::<Vec<_>>(),
+			Err(_) => pds
+				.list_refs()
+				.await?
+				.into_iter()
+				.map(|reference| (reference, None))
+				.collect(),
+		};
+		records.sort_by_key(|(reference, _)| reference.uri.to_string());
+		records.reverse();
+		let exclude = call.query.get("excludeValues").map(SmolStr::as_str)
+			== Some("true");
+		let limit = call
+			.query
+			.get("limit")
+			.and_then(|limit| limit.parse::<usize>().ok())
+			.unwrap_or(50);
+		let start = match call.query.get("cursor") {
+			Some(cursor) => records
+				.iter()
+				.position(|(reference, _)| {
+					reference.uri.to_string() == cursor.as_str()
+				})
+				.map_or(records.len(), |index| index + 1),
+			None => 0,
+		};
+		let page = records
+			.into_iter()
+			.skip(start)
+			.take(limit)
+			.collect::<Vec<_>>();
+		let cursor = (page.len() == limit)
+			.then(|| {
+				page.last().map(|(reference, _)| reference.uri.to_string())
+			})
+			.flatten();
+		let mut listed = Vec::with_capacity(page.len());
+		for (reference, value) in page {
+			let mut record = value!({
+				"collection": (reference.uri.collection().as_str()),
+				"rkey": (reference.uri.rkey().as_str()),
+				"cid": (reference.cid.as_str()),
+			});
+			if !exclude {
+				let value = match value {
+					Some(value) => value,
+					None => pds
+						.get_record(
+							reference.uri.collection(),
+							reference.uri.rkey(),
+						)
+						.await?
+						.map(|entry| entry.value)
+						.unwrap_or_default(),
+				};
+				record.insert("value", value.into_wire())?;
+			}
+			listed.push(record);
+		}
+		let mut answer = value!({ "records": (Value::List(listed)) });
+		if let Some(cursor) = cursor {
+			answer.insert("cursor", cursor)?;
+		}
+		json(answer).xok()
+	}
+
+	/// Refuse a write by `writer` into `space` its policy does not allow:
+	/// a personalspace takes its authority's writes alone, a memberspace a
+	/// member's who writes. A space hosted elsewhere is not checked.
+	async fn check_member_write(
+		state: &Arc<Mutex<Self>>,
+		space: &SpaceRef,
+		writer: &Did,
+	) -> Result<Option<Response>> {
+		if writer == &space.authority {
+			return Ok(None);
+		}
+		let Ok(authority) = Self::root(state, &space.authority) else {
+			return Ok(None);
+		};
+		let policy = authority.space(space.clone())?.get_space().await?;
+		let member = state
+			.lock()
+			.unwrap()
+			.host
+			.members
+			.get(space)
+			.and_then(|members| members.get(writer).copied());
+		let allowed = match policy {
+			Some(policy) if policy.r#type()? == SpacePolicy::MEMBER => {
+				member.is_some_and(|(_, write)| write)
+			}
+			_ => false,
+		};
+		match allowed {
+			true => Ok(None),
+			false => Ok(Some(refuse(
+				StatusCode::FORBIDDEN,
+				"NotAuthorized",
+				"the space's policy does not let this account write",
+			))),
+		}
+	}
+
+	/// Record `repo`'s new commit in `space`'s writer set at a new space
+	/// revision, queueing the notice for a live registration, or its one
+	/// `#registrationExpired` once its credential lapsed.
+	async fn announce(
+		state: &Arc<Mutex<Self>>,
+		space: &SpaceRef,
+		pds: &Pds,
+		repo: &Did,
+	) -> Result {
+		let Some(commit) = pds.latest_commit().await? else {
+			return OK;
+		};
+		let mut state = state.lock().unwrap();
+		let host = &mut state.host;
+		let prev = host.space_revs.get(space).copied();
+		let space_rev = match prev {
+			Some(prev) => Tid::after(prev),
+			None => Tid::now(),
+		};
+		host.space_revs.insert(space.clone(), space_rev);
+		let writer = WriterState {
+			repo: repo.clone(),
+			repo_rev: commit.rev,
+			data: commit.data,
+			space_rev: Some(space_rev),
+		};
+		host.writers
+			.entry(space.clone())
+			.or_default()
+			.insert(repo.clone(), writer.clone());
+		let Some(registered) = host.registrations.get(space) else {
+			return OK;
+		};
+		let lapsed = host
+			.credentials
+			.get(&registered.credential)
+			.is_none_or(|issued| issued.expired);
+		let notice = match (lapsed, registered.lapsed) {
+			(false, _) => SpaceNotice::RepoWrite {
+				writer,
+				prev_space_rev: prev,
+			},
+			(true, false) => SpaceNotice::RegistrationExpired { space_rev },
+			(true, true) => return OK,
+		};
+		let registration = registered.registration.clone();
+		if lapsed && let Some(registered) = host.registrations.get_mut(space) {
+			registered.lapsed = true;
+		}
+		host.outbox.push((
+			registration.endpoint.to_string(),
+			value!({
+				"space": (space.to_string()),
+				"token": (registration.token.as_str()),
+				"update": (notice.to_value()),
+			}),
+		));
+		OK
+	}
+
+	/// The space is gone: one `#spaceDeleted` to its registration, and its
+	/// host state with it.
+	fn deleted(state: &Arc<Mutex<Self>>, space: &SpaceRef) {
+		let mut state = state.lock().unwrap();
+		let host = &mut state.host;
+		host.writers.remove(space);
+		host.space_revs.remove(space);
+		host.members.remove(space);
+		if let Some(registered) = host.registrations.remove(space) {
+			host.outbox.push((
+				registered.registration.endpoint.to_string(),
+				value!({
+					"space": (space.to_string()),
+					"token": (registered.registration.token.as_str()),
+					"update": (SpaceNotice::SpaceDeleted.to_value()),
+				}),
+			));
+		}
+	}
+
+	/// `authorizeSpaceSync`: a credential bound to the key asked for, once
+	/// the delegation (if any) verifies, the policy admits its reader and a
+	/// registration (if any) is confirmed with its syncer.
+	async fn authorize_sync(
+		state: &Arc<Mutex<Self>>,
+		body: &Value,
+	) -> Response {
+		match Self::authorize_sync_inner(state, body).await {
+			Ok(response) => response,
+			Err(err) => bad_request("InvalidRequest", &err.to_string()),
+		}
+	}
+
+	async fn authorize_sync_inner(
+		state: &Arc<Mutex<Self>>,
+		body: &Value,
+	) -> Result<Response> {
+		let space = SpaceRef::parse(body["space"].as_str()?)?;
+		let bound = DidKey::parse(body["credentialKey"].as_str()?)?;
+		let Ok(authority) = Self::root(state, &space.authority) else {
+			return Ok(bad_request(
+				"SpaceNotFound",
+				"the mock hosts no such authority",
+			));
+		};
+		let Some(policy) = authority.space(space.clone())?.get_space().await?
+		else {
+			return Ok(bad_request("SpaceNotFound", "no such space"));
+		};
+		// the reader a delegation names, verified and spent
+		let reader = match body["delegationToken"].as_str() {
+			Ok(jwt) => {
+				let token = SpaceToken::parse(SpaceTokenKind::Delegation, jwt)?;
+				let iss = token.iss()?;
+				let mut state = state.lock().unwrap();
+				let Some(signing) = state
+					.accounts
+					.get(&iss)
+					.map(|account| account.signing.clone())
+				else {
+					return Ok(bad_request(
+						"InvalidDelegationToken",
+						"an unknown issuer",
+					));
+				};
+				if token
+					.verify(
+						&signing.public_jwk(),
+						&space,
+						Some(&format!("{}#atproto_pds", space.authority)),
+						Timestamp::now(),
+					)
+					.is_err() || !state.host.spent.insert(token.jti().into())
+				{
+					return Ok(bad_request(
+						"InvalidDelegationToken",
+						"the delegation does not verify",
+					));
+				}
+				Some(iss)
+			}
+			Err(_) => None,
+		};
+		let member = |did: &Did| {
+			state
+				.lock()
+				.unwrap()
+				.host
+				.members
+				.get(&space)
+				.and_then(|members| members.get(did).copied())
+				.is_some_and(|(read, _)| read)
+		};
+		let allowed = match policy.r#type()? {
+			r#type if r#type == SpacePolicy::PERSONAL => {
+				reader.as_ref() == Some(&space.authority)
+			}
+			r#type if r#type == SpacePolicy::MEMBER => {
+				policy.public_read()
+					|| reader.as_ref().is_some_and(|reader| {
+						reader == &space.authority || member(reader)
+					})
+			}
+			_ => false,
+		};
+		if !allowed {
+			return Ok(bad_request(
+				match reader {
+					Some(_) => "AccountNotAuthorized",
+					None => "NotAuthorized",
+				},
+				"the space's policy does not admit this reader",
+			));
+		}
+		// a registration is confirmed before it is kept
+		let registration = match &body["notify"] {
+			Value::Map(_) => {
+				let registration = SyncRegistration::new(
+					body["notify"]["endpoint"].as_str()?,
+					body["notify"]["token"].as_str()?,
+				);
+				let challenge = SyncRegistration::mint_token()?;
+				let echoed = Request::post(format!(
+					"{}/xrpc/{}",
+					registration.endpoint,
+					SpaceSyncer::CONFIRM_REGISTRATION
+				))
+				.with_json_body(&value!({
+					"space": (space.to_string()),
+					"token": (registration.token.as_str()),
+					"challenge": (challenge.as_str()),
+				}))?
+				.send()
+				.await?;
+				let echoed = match echoed.status().is_ok() {
+					true => echoed.json::<Value>().await?,
+					false => Value::Null,
+				};
+				if echoed["challenge"].as_str().ok() != Some(challenge.as_str())
+				{
+					return Ok(bad_request(
+						"RegistrationNotConfirmed",
+						"the endpoint did not echo the challenge",
+					));
+				}
+				state.lock().unwrap().seen.confirmations += 1;
+				Some(registration)
+			}
+			_ => None,
+		};
+		let mut state = state.lock().unwrap();
+		let signing = state.accounts[&space.authority].signing.clone();
+		let credential = SpaceToken::credential(
+			&space.authority,
+			&space,
+			&bound,
+			&signing,
+			Timestamp::now(),
+			SpaceTokenKind::Credential.lifetime(),
+		)?;
+		let host = &mut state.host;
+		host.credentials
+			.insert(credential.jti().into(), Issued { expired: false });
+		if let Some(registration) = registration {
+			host.registrations.insert(space.clone(), Registered {
+				registration,
+				credential: credential.jti().into(),
+				lapsed: false,
+			});
+		}
+		let space_rev = host.space_revs.get(&space).copied();
+		state.seen.credentials += 1;
+		let mut answer = value!({ "credential": (credential.jwt.as_str()) });
+		if let Some(space_rev) = space_rev {
+			answer.insert("spaceRev", space_rev.to_string())?;
+		}
+		json(answer).xok()
 	}
 }
 
@@ -1069,21 +2050,6 @@ mod test {
 		pds.put_record(&collection(), note("a")).await.unwrap();
 		// the push, the code and the refresh
 		mock.seen().assertions.xpect_eq(3);
-	}
-
-	/// Another member's repo takes a credential this client does not hold.
-	#[beet_core::test]
-	async fn refuses_another_members_repo() {
-		let mock = MockPds::spawn(did()).await;
-		let (pds, _) = mock.pds(&mock.login().await);
-		let other = Did::parse("did:plc:bbbbbbbbbbbbbbbbbbbbbbbb").unwrap();
-		pds.scoped(RepoScope::space(
-			SpaceRef::package(did(), "todos").unwrap(),
-			other,
-		))
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("space credential");
 	}
 
 	/// A publish over one PDS copies no bytes: the public copy's reference
