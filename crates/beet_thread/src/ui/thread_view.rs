@@ -66,8 +66,10 @@ impl ThreadView {
 /// window and revision of its records the view last drew.
 #[derive(Debug, Default, Component)]
 pub struct ThreadRows {
-	/// The window drawn, so a view bound to another draws it afresh.
-	window: Option<Entity>,
+	/// The window drawn and the thread it was on, so a view bound to another
+	/// window, or to a window that joined another thread than it opened,
+	/// draws it afresh.
+	window: Option<(Entity, ThreadId)>,
 	/// The revision of the window's records last drawn.
 	read: Revision,
 	/// The row entity of each loaded post.
@@ -349,12 +351,12 @@ pub(crate) fn sync_thread_rows(
 		let Ok((thread, records)) = windows.get(window) else {
 			continue;
 		};
-		if rows.window != Some(window) {
+		if rows.window != Some((window, thread.id())) {
 			for row in core::mem::take(&mut rows.rows).into_values() {
 				commands.entity(row).despawn();
 			}
 			rows.controls.clear();
-			rows.window = Some(window);
+			rows.window = Some((window, thread.id()));
 			rows.read = Revision::default();
 		}
 		if rows.read == records.revision() {

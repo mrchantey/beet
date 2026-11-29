@@ -8,7 +8,8 @@ use beet_router::prelude::*;
 /// A thread run as a function: built for one request from the document or
 /// template it names, run to its outcome, answered and despawned: a request in, an
 /// answer out, nobody typing. It is the narrow case of a thread; one a person
-/// sits in is held by a [`RunThread`].
+/// sits in is held, by a [`HoldThread`] when they navigate to it, by a
+/// [`RunThread`] when an entry fixes it.
 ///
 /// ```bsx
 /// <Route path="review/:document" {ThreadRoute{source:Document("templates/ReviewThread.bsx"), message:"review {document}"}}/>
@@ -24,9 +25,9 @@ use beet_router::prelude::*;
 ///    the build, then attaches it beneath the route, where it resolves the ancestor stores and the surrounding url
 ///    space as if authored there. It is built detached first, so the
 ///    surrounding [`RouteTree`] never rebuilds for it;
-/// 2. enters it ([`Thread::enter`]), the template's [`MountThreadStore`]
-///    path, filled from the request, naming the thread it continues, and
-///    the request's [`ThreadEntryParams`] overriding it; then posts
+/// 2. enters it ([`Thread::enter`]), the [`MountThreadStore`] path, filled
+///    from the request, naming the thread it continues, and the request's
+///    [`ThreadEntryParams`] overriding it; then posts
 ///    `message`, each `{param}` filled from the request, by `actor`, else
 ///    the first User actor the scene authors;
 /// 3. runs the template's behavior to its [`Outcome`], writing nothing for
@@ -36,6 +37,13 @@ use beet_router::prelude::*;
 ///    the thread, as it does when the request is dropped;
 /// 5. answers the last completed text of the thread's acting actors as the
 ///    body on a pass, and a `500` naming the failure on a fail.
+///
+/// The mount is the template's own, or the route's, read off the route and
+/// never by ancestry, which a template's thread mounting none is given, so
+/// one template runs as a function here and is held by a [`HoldThread`]:
+/// `<Route path="review/:document" {(ThreadRoute{..}, MountThreadStore{path:"threads/review/{document}"})}/>`.
+/// A template mounting its own under a route that mounts too is refused,
+/// naming both.
 ///
 /// A failed build, a refused entry or a behavior that errors fail the
 /// request the same way, the thread despawned all the same. A template
@@ -71,12 +79,18 @@ pub async fn ThreadRoute(
 		entry = entry.with_message(message, actor)?;
 	}
 	let source = source.load(&route).await?;
+	// the route's own mount, never an ancestor's
+	let mount = route
+		.get(|mount: &MountThreadStore| mount.clone())
+		.await
+		.ok();
 	let function = ThreadFunction::build(
 		&world,
 		route.id(),
 		Some(route.id()),
 		source,
 		cx.input.parts().clone(),
+		mount,
 	)
 	.await?;
 	let answer = ThreadRoute::answer(&function, entry).await;
@@ -178,6 +192,14 @@ mod test {
 </Thread>
 "#;
 
+	/// A thread mounting no store, so its route names it.
+	const MOUNTLESS_THREAD: &str = r#"
+<Thread {Sequence}>
+	<CreateActor name="Author" kind="User"/>
+	<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+</Thread>
+"#;
+
 	/// A thread a person types into.
 	const SITTING_THREAD: &str = r#"
 <Thread {Sequence}>
@@ -228,6 +250,7 @@ mod test {
 			("FailingThread", FAILING_THREAD),
 			("HoldingThread", HOLDING_THREAD),
 			("SittingThread", SITTING_THREAD),
+			("MountlessThread", MOUNTLESS_THREAD),
 		] {
 			store
 				.insert(&FwdPath::new(format!("{name}.bsx")).unwrap(), source)
@@ -244,6 +267,8 @@ mod test {
 	<Route path="hold" {ThreadRoute{source:Document("HoldingThread.bsx")}}/>
 	<Route path="lonely" {ThreadRoute{source:Document("FailingThread.bsx"), message:"anyone?"}}/>
 	<Route path="sit" {ThreadRoute{source:Document("SittingThread.bsx")}}/>
+	<Route path="routed/:document" {(ThreadRoute{source:Document("MountlessThread.bsx"), message:"route {document}"}, MountThreadStore{path:"routed/{document}"})}/>
+	<Route path="twice/:document" {(ThreadRoute{source:Document("ReviewThread.bsx")}, MountThreadStore{path:"twice/{document}"})}/>
 </Router>"#,
 		)
 		.unwrap();
@@ -503,7 +528,10 @@ mod test {
 					.into_iter()
 					.flat_map(|cause| {
 						["author", "editor", "agent"].map(|actor| {
-							(ActorId::parse(actor).unwrap(), Some(cause.clone()))
+							(
+								ActorId::parse(actor).unwrap(),
+								Some(cause.clone()),
+							)
 						})
 					})
 					.collect::<Vec<_>>(),
@@ -667,6 +695,25 @@ mod test {
 			app.update();
 		}
 		threads(&mut app).xpect_eq(0);
+	}
+
+	/// A route's own mount reaches a template's thread mounting none, and a
+	/// template mounting its own beside it is refused, naming both.
+	#[beet_core::test]
+	async fn the_route_mount_names_the_thread() {
+		let (mut app, router, store) = url_space().await;
+		review(&mut app, router, Request::get("routed/product"))
+			.await
+			.xpect_eq((StatusCode::OK, "you said: route product".to_string()));
+		texts(&only_thread(&store, "routed/product").await.1).xpect_eq(vec![
+			"route product".to_string(),
+			"you said: route product".to_string(),
+		]);
+		let (status, text) =
+			review(&mut app, router, Request::get("twice/product")).await;
+		status.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+		text.xpect_contains("mounts `threads/{document}`")
+			.xpect_contains("its route mounts `twice/{document}`");
 	}
 
 	/// A template a person types into is refused, naming the actor.

@@ -169,13 +169,24 @@
 //!   so its work follows the change and never the thread's length. A thread
 //!   has any number of windows, on any surfaces, each with its own view and
 //!   composer.
+//! - **Opening.** Reading a stored thread into a thread entity without
+//!   making it a window ([`Thread::open`]): the mount filled, the stored
+//!   thread the request selects found and the newest posts a view shows
+//!   loaded. It writes nothing, and an opened thread ([`OpenedThread`]) is
+//!   no window: it receives no post and no other window sees it.
+//! - **Joining.** Making a thread entity a window ([`Thread::join`]): it
+//!   claims the thread, writes the seed of one it creates, posts its actors'
+//!   joins, and from then on sends and receives every post. A thread entity
+//!   opened and never joined, all a render made once needs, reads the store
+//!   and changes nothing.
 //! - **Window sync.** Within one runtime, a post pushed to one window's
 //!   records, and any change to it, is applied to every other window of the
 //!   same stored thread that loaded it at once ([`ThreadChanges`]), a post in
 //!   progress included, so a reply streams in every window; a change to a
 //!   post older than a window's run is dropped by it. A window joining a
-//!   live one takes the posts the store may not hold yet and reads the rest
-//!   from the store. Only a completed post is written to the store, once, by
+//!   live one takes the posts the store may not hold yet, and every actor
+//!   it holds, so a window authoring none finds the thread's User actor,
+//!   and reads the rest from the store. Only a completed post is written to the store, once, by
 //!   the window that authored it; a window never writes a post it received.
 //! - **Behavior.** A scene holding an action on an actor, ie a `Sequence`
 //!   over an agent's streamer and a person's [`UserInput`](crate::prelude::UserInput).
@@ -188,34 +199,82 @@
 //!   window sync, so a person typing in a browser tab is answered, or
 //!   interrupts, exactly as one typing beside it.
 //!
-//! A window lives as long as the scene holding it.
-//! [`RunThread`](crate::prelude::RunThread) holds a
-//! canonical window for the runtime's life, entered with the start request,
-//! which is how a thread a person sits in is held.
+//! A window lives as long as the scene holding it. A thread never runs and
+//! never ends; its behavior is the only thing that runs, so the question is
+//! how long a runtime keeps one thread's behavior running, answered once
+//! per holder of its canonical window:
 //!
-//! - **Thread route.** A thread run as a function
-//!   ([`ThreadRoute`](crate::prelude::ThreadRoute)): built for one request, run to its outcome, answered and despawned, nobody typing.
-//!   It refuses a template holding a [`UserInput`](crate::prelude::UserInput), and a request for a thread
+//! - **[`RunThread`](crate::prelude::RunThread).** For the runtime's life,
+//!   entered with the start request: a thread fixed in an entry.
+//! - **Thread route.** For one request, to its outcome: a thread run as a
+//!   function ([`ThreadRoute`](crate::prelude::ThreadRoute)), built,
+//!   answered and despawned, nobody typing. It refuses a template holding
+//!   a [`UserInput`](crate::prelude::UserInput), and a request for a thread
 //!   whose canonical window is live answers `409`.
+//! - **Held thread.** While the thread is attended, plus a linger: a thread
+//!   chosen by navigating ([`HoldThread`](crate::prelude::HoldThread)),
+//!   declared on a route beside its mount. The first window joining it
+//!   builds the behavior beneath the route and starts it, and every window
+//!   after joins the same canonical window. Windows of one directory join
+//!   one at a time ([`ThreadJoins`](crate::prelude::ThreadJoins)), each
+//!   resolving again, so two first joins never both create a thread.
+//!
+//! A held thread's words:
+//!
+//! - **Attended.** A held thread while a window other than its canonical
+//!   one is joined onto it ([`Attends`](crate::prelude::Attends)), the one
+//!   fact its holder acts on.
+//! - **Linger.** How long a held thread's behavior runs on once it is
+//!   unattended ([`HoldUntil::Unattended`](crate::prelude::HoldUntil)), 30
+//!   seconds by default, so a reload, a navigation away and back or a
+//!   connection dropping for a second finds the behavior as it was.
+//! - **Stopping** a behavior drops its running call: a turn in flight
+//!   closes as interrupted, so what its agent had written is stored, its
+//!   tool calls are cancelled, the records flushed and the build despawned.
+//!   **Starting** it builds it again and runs it from its top, its agents
+//!   posting joins a model reads as notes, so an agent coming back after a
+//!   gap knows it. A behavior that finishes leaves its canonical window
+//!   standing, running nothing, until the thread is stopped.
+//! - **A tree may end itself.** The holder's rule is a default: a held
+//!   thread declaring `until:Finished` is never stopped from outside, and is
+//!   stopped once its behavior has finished and it is unattended. Its tree
+//!   places the facts as actions:
+//!   [`<Attended/>`](crate::prelude::Attended), a condition ending it
+//!   between turns, [`<UntilUnattended/>`](crate::prelude::UntilUnattended),
+//!   a wait a `Race` ends it mid turn with, and
+//!   [`<LastWord/>`](crate::prelude::LastWord), a condition on the last
+//!   word, ie an agent starting again only when it is owed an answer.
 //!
 //! # Entering
 //!
-//! [`Thread::enter`] is the one place that knows whether a thread is created or
-//! continued, so it owns everything that depends on the answer, in order:
+//! Entering a thread ([`Thread::enter`]) is resolving it, then joining it,
+//! a view opening it between the two. Joining is the one place that knows
+//! whether a thread is created or continued, so it owns everything that
+//! depends on the answer:
 //!
-//! 1. fill the mount's path from the request, refusing an escaping value;
-//! 2. find the stored thread (`--thread`, `--new`, the mount's `new`, else the
-//!    newest in the directory), refusing a second canonical window;
-//! 3. creating: record `spawned_by` and `branch_of`, and for a fresh thread
-//!    resolve each seed source (`<CreatePost src="..">`, a route's answer)
-//!    in author order and keep the scene's seed posts;
-//! 4. continuing, or branching, which continues its parent's history: drop
-//!    the scene's seed posts, reading no seed source and calling no seed
-//!    route;
-//! 5. load the newest stored posts the window opens on, take a live window's
-//!    unstored ones, post a join for each actor present that no other window
-//!    of the runtime holds ([`PresentActors`]), then post the request's
-//!    message if the entry carries one.
+//! - **Resolve** ([`Thread::resolve`], a [`ResolvedThread`]), reading only:
+//!   1. fill the mount's path from the request, refusing an escaping value;
+//!   2. find the stored thread (`--thread`, `--new`, the mount's `new`, else
+//!      the newest in the directory), none when joining creates it, a store
+//!      not created yet holding none.
+//! - **Open** ([`Thread::open`]), reading only: load the newest stored posts
+//!   a view shows, with no seed, the scene's actors waiting for the join.
+//! - **Join** ([`Thread::join`]):
+//!   3. claim the thread, refusing a second canonical window, and creating
+//!      it: record `spawned_by` and `branch_of`, and for a fresh thread
+//!      resolve each seed source (`<CreatePost src="..">`, a route's answer)
+//!      in author order and keep the scene's seed posts;
+//!   4. continuing, or branching, which continues its parent's history:
+//!      drop the scene's seed posts, reading no seed source and calling no
+//!      seed route;
+//!   5. load the stored posts the window opens on, merged into what it
+//!      opened, take a live window's unstored ones, post a join for each
+//!      actor present that no other window of the runtime holds
+//!      ([`PresentActors`]), then post the request's message if the entry
+//!      carries one.
+//!
+//! A caller naming the thread itself, ie the one a canonical window is
+//! already on, sets it on the resolved thread, so no param is rewritten.
 //!
 //! A seed source is resolved by the entry creating its thread and by nothing
 //! else, so building a template reads no file and calls no route. The window
@@ -262,7 +321,8 @@
 //!
 //! - **Last word.** The newest post that is neither a log nor a
 //!   `tool_output` closing an interrupted call, which nobody said
-//!   ([`ThreadRecords::last_word`]).
+//!   ([`ThreadRecords::last_word`]). A tree tests it with
+//!   [`<LastWord/>`](crate::prelude::LastWord).
 //! - **Turn.** An action. A thread's behavior decides when each actor's
 //!   action runs, and that is the whole of turn taking; a thread with no
 //!   behavior takes posts from whoever is present. A person's turn
@@ -415,6 +475,8 @@
 //!   posts, and an edit, only on entering, and a backend's own change feed is
 //!   unused;
 //! - an actor's leaving is not recorded: presence is a status nothing keeps;
+//! - a held thread's behavior starts again from its top, its agents joining
+//!   again, since a behavior's position, whose turn it is, is never stored;
 //! - nothing erases for good, a deletion being a tombstone, and what another
 //!   post repeats of a deleted one stays, an agent's own reply included,
 //!   until its author removes it;

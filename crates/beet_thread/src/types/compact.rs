@@ -594,6 +594,7 @@ impl CompactPlan {
 			parent,
 			source,
 			parts.clone(),
+			None,
 		)
 		.await?;
 		world
@@ -910,7 +911,10 @@ pub(crate) mod test {
 				("Scrub", SCRUB),
 			] {
 				store
-					.insert(&FwdPath::new(format!("{name}.bsx")).unwrap(), source)
+					.insert(
+						&FwdPath::new(format!("{name}.bsx")).unwrap(),
+						source,
+					)
 					.await
 					.unwrap();
 			}

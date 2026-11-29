@@ -50,6 +50,49 @@ pub async fn UserInput(cx: ActionContext) -> Result<Outcome> {
 	Ok(Pass(()))
 }
 
+/// `<LastWord actor="coach"/>`: a condition passing when the last word
+/// ([`ThreadRecords::last_word`]) is `actor`'s, failing otherwise, at once:
+/// the fact a person's [`UserInput`] waits on, under any holder.
+///
+/// A behavior starting again, its agent's turn guarded, waits for the
+/// person where the agent had spoken last:
+///
+/// ```bsx
+/// <Fallback>
+///     <LastWord actor="coach"/>
+///     ..the agent's turn..
+/// </Fallback>
+/// ```
+///
+/// ## Errors
+///
+/// Errors outside a window.
+#[action(no_default)]
+#[derive(Debug, Clone, Component, Reflect)]
+#[reflect(Component)]
+pub async fn LastWord(
+	/// The actor whose last word passes, by id.
+	#[field]
+	actor: ActorId,
+	cx: ActionContext,
+) -> Result<Outcome> {
+	cx.caller
+		.with_state::<ThreadRecordsQuery, _>(
+			move |entity, query| -> Result<Outcome> {
+				match query
+					.records(entity)?
+					.last_word()
+					.is_some_and(|post| post.author() == &actor)
+				{
+					true => Outcome::PASS,
+					false => Outcome::FAIL,
+				}
+				.xok()
+			},
+		)
+		.await?
+}
+
 /// A [`UserInput`] turn waiting, signalled and removed by [`pass_person_turns`]
 /// once the last word is its actor's.
 #[derive(Component)]
@@ -81,12 +124,25 @@ pub(crate) struct TurnGuard {
 impl TurnGuard {
 	/// Begin the turn of the behavior entity `caller`, answering its guard
 	/// and the future resolving once it is interrupted.
+	///
+	/// The guard is held before the turn lands, so a call dropped while it
+	/// lands still closes it: the guard's close is queued after the insert,
+	/// and no [`AgentTurn`] is ever left without one.
 	pub(crate) async fn begin(
 		caller: AsyncEntity,
 	) -> Result<(Self, impl Future<Output = ()>)> {
 		let (interrupt, interrupted) = OnceValue::oneshot();
 		let spawner = caller
-			.with_world(move |world, entity| -> Result<AsyncSpawner> {
+			.world()
+			.with(|world: &mut World| world.resource::<AsyncSpawner>().clone())
+			.await;
+		let guard = Self {
+			caller: caller.clone(),
+			spawner,
+			closed: false,
+		};
+		caller
+			.with_world(move |world, entity| -> Result {
 				let since = world.with_state::<ThreadRecordsQuery, _>(
 					|query| -> Result<Option<PostId>> {
 						query.records(entity)?.last_post().map(Post::id).xok()
@@ -96,15 +152,22 @@ impl TurnGuard {
 					since,
 					interrupt: Some(interrupt),
 				});
-				world.resource::<AsyncSpawner>().clone().xok()
+				Ok(())
 			})
 			.await??;
-		let guard = Self {
-			caller,
-			spawner,
-			closed: false,
-		};
 		(guard, interrupted.wait()).xok()
+	}
+
+	/// Whether any turn is still open at or under `entity`, ie one a dropped
+	/// call's guard has yet to close.
+	pub(crate) fn any_open(world: &mut World, entity: Entity) -> bool {
+		world.with_state::<(Query<&Children>, Query<(), With<AgentTurn>>), _>(
+			|(children, turns)| {
+				children
+					.iter_descendants_inclusive(entity)
+					.any(|entity| turns.contains(entity))
+			},
+		)
 	}
 
 	/// End the turn, closing what it left open when `interrupted`.
@@ -297,11 +360,7 @@ mod test {
 	fn person(seed: Option<&str>, typing: bool) -> impl Bundle {
 		let seed = seed.map(String::from);
 		(
-			Actor::new_with_id(
-				actor_id!("actor-1"),
-				"Person",
-				ActorKind::User,
-			),
+			Actor::new_with_id(actor_id!("actor-1"), "Person", ActorKind::User),
 			OnSpawn::new(move |entity| {
 				if typing {
 					entity.insert(UserInput);
@@ -485,11 +544,7 @@ mod test {
 		);
 		let records = records(app.world());
 		records
-			.model_posts(
-				&records.shown(..),
-				&actor_id!("agent-2"),
-				None,
-			)
+			.model_posts(&records.shown(..), &actor_id!("agent-2"), None)
 			.iter()
 			.filter_map(ModelPost::post)
 			.map(|view| describe(view.post))
@@ -820,5 +875,70 @@ mod test {
 			.to_vec();
 		texts(app.world(), canonical).xpect_eq(expected.clone());
 		texts(app.world(), view).xpect_eq(expected);
+	}
+
+	/// A held agent guarded by `<LastWord/>`: starting again it answers when
+	/// the person had the last word, and makes no model call when it had.
+	mod last_word {
+		use crate::prelude::*;
+		use crate::types::hold_thread::held_test::*;
+		use beet_core::prelude::*;
+
+		const GUARDED: &str = r#"
+<Thread {Sequence}>
+	<Fallback>
+		<LastWord actor="agent"/>
+		<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+	</Fallback>
+	<CreateActor name="Person" kind="User" {UserInput}><CreatePost text="hi"/></CreateActor>
+</Thread>
+"#;
+
+		/// The agent's answers in `window`.
+		fn answers(world: &World, window: Entity) -> Vec<String> {
+			window_texts(world, window)
+				.into_iter()
+				.filter(|text| text.starts_with("you said"))
+				.collect()
+		}
+
+		#[beet_core::test]
+		async fn guards_the_agent_starting_again() {
+			let (mut app, router, _) = url_space(
+				&[("Guarded.bsx", GUARDED)],
+				r#"<Route path="last/:topic" {(MountThreadStore{path:"last/{topic}"}, HoldThread{source:Document("Guarded.bsx"), until:Unattended("0s")})}/>"#,
+			)
+			.await;
+			let route = route(&mut app, "last/{topic}");
+			let visit_again = async |app: &mut App| {
+				let window = visit(app, router, route, request("last", "rust"))
+					.await
+					.unwrap();
+				pump_for(app, Duration::from_millis(50));
+				window
+			};
+			let leave = |app: &mut App, window: Entity| {
+				app.world_mut().entity_mut(window).despawn();
+				pump_until(app, "torn down", |world| held(world).is_empty());
+			};
+			// the person had the last word, its seed, so the agent answers
+			let window = visit_again(&mut app).await;
+			pump_until(&mut app, "answered", |world| {
+				answers(world, window).len() == 1
+			});
+			leave(&mut app, window);
+			// the agent had it, so starting again calls no model
+			let window = visit_again(&mut app).await;
+			answers(app.world(), window)
+				.xpect_eq(vec!["you said: hi".to_string()]);
+			post(app.world_mut(), window, actor_id!("person"), "again");
+			pump_until(&mut app, "finished", |world| outcome(world).is_some());
+			leave(&mut app, window);
+			// the person had it again, so the agent answers again
+			let window = visit_again(&mut app).await;
+			pump_until(&mut app, "answered again", |world| {
+				answers(world, window).len() == 2
+			});
+		}
 	}
 }

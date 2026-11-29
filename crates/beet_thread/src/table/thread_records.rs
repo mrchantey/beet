@@ -633,10 +633,11 @@ impl ThreadRecords {
 		self.lift_minter();
 	}
 
-	/// What a window joining this live one takes from it: the posts the
-	/// store may not hold yet, those after `loaded`, the newest post the
-	/// joining window read from the store, those in progress and those
-	/// `synced` has yet to write, the rest being read from the store. A
+	/// What a window joining this live one takes from it: every actor, so a
+	/// window authoring none of its own finds the thread's User actor, and
+	/// the posts the store may not hold yet, those after `loaded`, the newest
+	/// post the joining window read from the store, those in progress and
+	/// those `synced` has yet to write, the rest being read from the store. A
 	/// window with no store gives every post.
 	pub fn joining_changes(
 		&self,
@@ -661,7 +662,9 @@ impl ThreadRecords {
 			.collect::<Vec<_>>();
 		ids.sort();
 		ids.dedup();
-		self.changes_of(ids)
+		let mut changes = self.changes_of(ids);
+		changes.actors = self.actors.clone();
+		changes
 	}
 
 	// ── response metadata ───────────────────────────────────────────────
@@ -948,43 +951,85 @@ impl ThreadRecords {
 			{
 				continue;
 			}
-			reduction.reduce(&mut commands, entity, thread.id(), true)?;
+			let records =
+				reduction.reduce(&mut commands, entity, thread.id(), true)?;
+			commands.entity(entity).insert(records);
 		}
 		Ok(())
 	}
 
-	/// Reduce the thread at `entity` as its entry decides, consuming its
-	/// [`MountThreadStore`]: keeping its seed posts when the entry creates
+	/// Reduce the thread at `entity` as its join decides, consuming its
+	/// [`MountThreadStore`]: keeping its seed posts when the join creates
 	/// its thread, else despawning them and every [`SeedSource`] unread. A
-	/// thread already reduced, which mounts no store, is left as it is.
+	/// thread already reduced, which mounts no store, is left as it is. An
+	/// opened thread ([`OpenedThread`]) keeps its records, the scene's merged
+	/// under them ([`Self::merge_scene`]), unless `replace`, joining another
+	/// thread than it opened.
 	#[cfg(feature = "action")]
 	pub(crate) fn reduce_entered(
 		world: &mut World,
 		entity: Entity,
 		keep_seeds: bool,
+		replace: bool,
 	) -> Result {
 		world.entity_mut(entity).remove::<MountThreadStore>();
-		if world.get::<ThreadRecords>(entity).is_some() {
+		let opened = world.get::<OpenedThread>(entity).is_some();
+		if !opened && world.get::<ThreadRecords>(entity).is_some() {
 			return Ok(());
 		}
-		world.run_system_cached_with::<_, Result, _, _>(
-			Self::reduce_one,
-			(entity, keep_seeds),
-		)??;
+		let scene = world
+			.run_system_cached_with::<_, Result<ThreadRecords>, _, _>(
+				Self::reduce_one,
+				(entity, keep_seeds),
+			)??;
 		world.flush();
+		match world.get_mut::<ThreadRecords>(entity) {
+			Some(mut records) if opened && !replace => {
+				records.merge_scene(scene)
+			}
+			_ => {
+				world.entity_mut(entity).insert(scene);
+			}
+		}
 		Ok(())
 	}
 
-	/// Reduce the one thread at `entity`, keeping or dropping its seeds.
+	/// Reduce the one thread at `entity`, keeping or dropping its seeds,
+	/// answering its records.
 	#[cfg(feature = "action")]
 	fn reduce_one(
 		In((entity, keep_seeds)): In<(Entity, bool)>,
 		mut commands: Commands,
 		threads: Query<&Thread>,
 		reduction: Reduction,
-	) -> Result {
+	) -> Result<ThreadRecords> {
 		let thread = threads.get(entity)?.id();
 		reduction.reduce(&mut commands, entity, thread, keep_seeds)
+	}
+
+	/// Merge `scene`, the records a window's scene reduced to, into these, an
+	/// opened window's as it joins: the scene's actors first, in author
+	/// order, then those of the stored posts, and its seed posts as the
+	/// window's own.
+	#[cfg(feature = "action")]
+	fn merge_scene(&mut self, scene: ThreadRecords) {
+		let ThreadRecords {
+			actors,
+			posts,
+			seed,
+			..
+		} = scene;
+		let stored = core::mem::replace(&mut self.actors, actors);
+		for actor in &stored {
+			self.insert_actor_absent(actor);
+		}
+		for post in posts {
+			self.log.local(post.id());
+			self.upsert_quiet(post);
+		}
+		if seed.is_some() {
+			self.seed = seed;
+		}
 	}
 
 	/// Run [`ThreadRecords::reduce`] immediately and flush, for manual consumers that
@@ -1031,14 +1076,15 @@ pub struct Reduction<'w, 's> {
 
 impl Reduction<'_, '_> {
 	/// Reduce the thread at `entity`, its posts belonging to `thread`,
-	/// keeping or dropping its seed posts.
+	/// keeping or dropping its seed posts, answering the records for the
+	/// caller to land.
 	fn reduce(
 		&self,
 		commands: &mut Commands,
 		entity: Entity,
 		thread: ThreadId,
 		keep_seeds: bool,
-	) -> Result {
+	) -> Result<ThreadRecords> {
 		let mut records = ThreadRecords::new();
 
 		// descendant actor entities, in author order
@@ -1104,8 +1150,7 @@ impl Reduction<'_, '_> {
 		if keep_seeds {
 			records.set_seed(records.last_post().map(Post::id));
 		}
-		commands.entity(entity).insert(records);
-		Ok(())
+		records.xok()
 	}
 }
 
@@ -1247,11 +1292,7 @@ mod test {
 		let mut world = World::new();
 		world.spawn((Thread::default(), children![
 			Actor::new("Ann", ActorKind::User).unwrap(),
-			Actor::new_with_id(
-				actor_id!("ann"),
-				"Annie",
-				ActorKind::User,
-			),
+			Actor::new_with_id(actor_id!("ann"), "Annie", ActorKind::User,),
 		]));
 		world
 			.run_system_cached::<Result, _, _>(ThreadRecords::reduce)
@@ -1480,8 +1521,6 @@ mod test {
 			.author(Some(&ActorId::AGENT))
 			.unwrap()
 			.xpect_eq(ActorId::AGENT);
-		records
-			.author(Some(&actor_id!("nobody")))
-			.unwrap_err();
+		records.author(Some(&actor_id!("nobody"))).unwrap_err();
 	}
 }

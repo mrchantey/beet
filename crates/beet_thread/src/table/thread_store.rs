@@ -137,6 +137,16 @@ impl ThreadStore {
 		self.root.store_try_create().await
 	}
 
+	/// Whether the backing store exists, so a read writes nothing to find
+	/// out that it lists no thread.
+	pub async fn exists(&self) -> Result<bool> {
+		self.root.store_exists().await
+	}
+
+	/// Which table store this is, for keying what is shared by every handle
+	/// onto it.
+	pub fn describe(&self) -> String { self.root.describe() }
+
 	/// Every thread listed in this directory, by id, never one of a nested
 	/// directory.
 	pub async fn threads(&self) -> Result<Vec<Thread>> {
@@ -1113,7 +1123,9 @@ impl ThreadFlush {
 ///
 /// Only records not yet in [`SyncedRecords`] are written ([`ThreadFlush`]).
 /// Each flush is a task counted on its store, which [`ThreadStore::flush`]
-/// awaits. A window without a [`ThreadStore`] is ignored.
+/// awaits. A window without a [`ThreadStore`] is ignored, and so is an
+/// opened thread ([`OpenedThread`]): only [`Thread::join`] inserts the store,
+/// so opening never writes.
 pub(crate) fn sync_records_to_store(
 	async_commands: AsyncCommands,
 	mut changed: Query<
@@ -1202,7 +1214,8 @@ pub(crate) mod thread_store_test {
 		for dir in ["threads/a/nested", "threads/ab"] {
 			let other = Thread::new(dir);
 			create(
-				&ThreadStore::new(table.clone(), FwdPath::new(dir).unwrap()).unwrap(),
+				&ThreadStore::new(table.clone(), FwdPath::new(dir).unwrap())
+					.unwrap(),
 				&other,
 				&actor,
 				vec![post(&actor_id, other.id(), dir)],
@@ -1231,8 +1244,7 @@ pub(crate) mod thread_store_test {
 		.await;
 		let nested = Thread::new("Nested and newest");
 		create(
-			&ThreadStore::new(table.clone(), fwd_path!("threads/a/z"))
-				.unwrap(),
+			&ThreadStore::new(table.clone(), fwd_path!("threads/a/z")).unwrap(),
 			&nested,
 			&actor,
 			vec![],

@@ -22,6 +22,18 @@ pub(crate) use thread_function::*;
 mod thread_route;
 #[cfg(feature = "action")]
 pub use thread_route::*;
+#[cfg(feature = "action")]
+mod hold_thread;
+#[cfg(feature = "action")]
+pub use hold_thread::*;
+#[cfg(feature = "action")]
+mod thread_joins;
+#[cfg(feature = "action")]
+pub use thread_joins::*;
+#[cfg(feature = "action")]
+mod attended;
+#[cfg(feature = "action")]
+pub use attended::*;
 mod thread_plugin;
 pub use thread_plugin::*;
 #[cfg(feature = "action")]
@@ -30,6 +42,8 @@ mod turn;
 pub use turn::InterruptOnPost;
 #[cfg(feature = "action")]
 pub use turn::InterruptTurn;
+#[cfg(feature = "action")]
+pub use turn::LastWord;
 #[cfg(feature = "action")]
 pub(crate) use turn::TurnGuard;
 #[cfg(feature = "action")]

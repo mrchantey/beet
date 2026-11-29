@@ -33,6 +33,17 @@ impl Plugin for ThreadPlugin {
 			.register_type::<RunThread>()
 			// a route building a thread per request
 			.register_type::<ThreadRoute>()
+			// a route holding its thread's behavior while it is attended,
+			// joined one window at a time per directory, and the facts a
+			// held tree reads
+			.register_type::<HoldThread>()
+			.register_type::<HoldUntil>()
+			.init_resource::<ThreadJoins>()
+			.add_observer(attend_held_thread)
+			.add_observer(leave_held_thread)
+			.register_type::<Attended>()
+			.register_type::<UntilUnattended>()
+			.register_type::<LastWord>()
 			// markup persistence: declare a thread-record store from `.bsx`
 			.register_type::<MountThreadStore>()
 			.register_type::<ThreadEntryParams>()

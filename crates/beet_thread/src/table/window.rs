@@ -19,13 +19,15 @@ impl PresentActors {
 }
 
 /// The windows of the world, found by the id of the stored thread they are
-/// open onto, never by walking from one window to another.
+/// open onto, never by walking from one window to another. An opened thread
+/// ([`OpenedThread`]) is no window, so none is found here.
 #[derive(SystemParam)]
 pub struct ThreadWindows<'w, 's> {
 	windows: Query<
 		'w,
 		's,
 		(Entity, &'static Thread, Option<&'static PresentActors>),
+		Without<OpenedThread>,
 	>,
 	#[cfg(feature = "action")]
 	children: Query<'w, 's, &'static Children>,
@@ -172,14 +174,18 @@ impl ThreadWindows<'_, '_> {
 
 /// Window sync: each window's changed posts, in progress or completed, applied
 /// to every other window of the same stored thread, each received post marked
-/// written so only its author's window ever flushes it.
+/// written so only its author's window ever flushes it. An opened thread
+/// ([`OpenedThread`]) is no window, so it neither sends nor receives.
 pub(crate) fn sync_windows(
-	mut windows: Query<(
-		Entity,
-		&Thread,
-		&mut ThreadRecords,
-		Option<&mut SyncedRecords>,
-	)>,
+	mut windows: Query<
+		(
+			Entity,
+			&Thread,
+			&mut ThreadRecords,
+			Option<&mut SyncedRecords>,
+		),
+		Without<OpenedThread>,
+	>,
 ) {
 	let mut sent = Vec::new();
 	for (entity, thread, mut records, _) in windows.iter_mut() {
@@ -268,11 +274,7 @@ mod test {
 
 	/// The person of every window.
 	fn person() -> Actor {
-		Actor::new_with_id(
-			actor_id!("actor-1"),
-			"Person",
-			ActorKind::User,
-		)
+		Actor::new_with_id(actor_id!("actor-1"), "Person", ActorKind::User)
 	}
 
 	/// Store a thread under `threads` at `root`: a seed of two posts, then
@@ -553,6 +555,126 @@ mod test {
 			.xpect_false();
 	}
 
+	/// Resolve the window `entity` by its own mount and open it.
+	async fn open(app: &mut App, entity: Entity) -> Result {
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let mount = world
+					.with(move |world: &mut World| {
+						world.get::<MountThreadStore>(entity).cloned()
+					})
+					.await;
+				let entry =
+					ThreadEntry::parse(Request::get("chat").parts().clone())?;
+				let resolved =
+					Thread::resolve(&world, entity, mount.as_ref(), &entry)
+						.await?;
+				Thread::open(&world, entity, &resolved).await
+			})
+			.await
+	}
+
+	/// Join the opened window `entity` onto what it opened.
+	async fn join_opened(app: &mut App, entity: Entity) -> Result {
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				let resolved = world
+					.with(move |world: &mut World| {
+						world
+							.get::<OpenedThread>(entity)
+							.map(|opened| (**opened).clone())
+					})
+					.await
+					.unwrap();
+				Thread::join(&world, entity, resolved).await
+			})
+			.await
+	}
+
+	/// An opened thread receives no post from a live window and is found by
+	/// no window query; once it joins it receives the post in progress.
+	#[beet_core::test]
+	async fn an_opened_thread_is_no_window() {
+		let (mut app, root) = app();
+		let live = window(&mut app, root, false);
+		enter(&mut app, live).await.unwrap();
+		post(&mut app, live, "before");
+		pump(&mut app);
+		let opened = window(&mut app, root, false);
+		open(&mut app, opened).await.unwrap();
+		let id = app.world().get::<Thread>(live).unwrap().id();
+		app.world().get::<Thread>(opened).unwrap().id().xpect_eq(id);
+		texts(&app, opened).xpect_eq(vec!["before".to_string()]);
+		post(&mut app, live, "after");
+		pump(&mut app);
+		texts(&app, opened).xpect_eq(vec!["before".to_string()]);
+		app.world_mut()
+			.run_system_cached_with(
+				|In((id, live)): In<(ThreadId, Entity)>,
+				 windows: ThreadWindows| { windows.of(id, live).count() },
+				(id, live),
+			)
+			.unwrap()
+			.xpect_eq(0);
+
+		app.world_mut()
+			.get_mut::<ThreadRecords>(live)
+			.unwrap()
+			.upsert_post(AgentPost::new_text(
+				person().id().clone(),
+				id,
+				"typ",
+				PostStatus::InProgress,
+			));
+		join_opened(&mut app, opened).await.unwrap();
+		app.world().get::<OpenedThread>(opened).xpect_none();
+		texts(&app, opened)
+			.xpect_eq(["before", "after", "typ"].map(String::from).to_vec());
+		app.world()
+			.get::<ThreadRecords>(opened)
+			.unwrap()
+			.last_post()
+			.unwrap()
+			.in_progress()
+			.xpect_true();
+	}
+
+	/// A window with no actors of its own joining a live one finds the User
+	/// actor, though that actor posted nothing in the span it loaded, so its
+	/// composer can post.
+	#[beet_core::test]
+	async fn a_joining_window_finds_every_actor() {
+		let (mut app, root) = app();
+		let live = window(&mut app, root, true);
+		enter(&mut app, live).await.unwrap();
+		let id = app.world().get::<Thread>(live).unwrap().id();
+		for text in ["one", "two", "three"] {
+			app.world_mut()
+				.get_mut::<ThreadRecords>(live)
+				.unwrap()
+				.upsert_post(AgentPost::new_text(
+					actor_id!("actor-2"),
+					id,
+					text,
+					PostStatus::Completed,
+				));
+		}
+		pump(&mut app);
+		let mut mount = MountThreadStore::new(fwd_path!("threads"));
+		mount.load = 2;
+		let view = app
+			.world_mut()
+			.spawn((ChildOf(root), Thread::default(), mount))
+			.id();
+		enter(&mut app, view).await.unwrap();
+		app.world()
+			.get::<ThreadRecords>(view)
+			.unwrap()
+			.author(None)
+			.unwrap()
+			.xpect_eq(actor_id!("actor-1"));
+	}
+
 	/// The same person in two windows joins once, and an agent only the
 	/// second window holds joins there.
 	#[beet_core::test]
@@ -572,10 +694,7 @@ mod test {
 				.filter(|post| SessionOpened::opens(post))
 				.map(|post| post.author().clone())
 				.collect::<Vec<_>>()
-				.xpect_eq(vec![
-					actor_id!("actor-1"),
-					actor_id!("actor-2"),
-				]);
+				.xpect_eq(vec![actor_id!("actor-1"), actor_id!("actor-2")]);
 		}
 	}
 }

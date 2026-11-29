@@ -5,9 +5,11 @@ use beet_net::prelude::*;
 
 /// Markup verb holding a live thread: its window is entered when the entry
 /// starts, with the start request, and lives as long as the runtime, as the
-/// thread's canonical window. This is how a thread a person sits in is held; a
-/// thread run as a function, nobody typing, is a [`ThreadRoute`]. The words are
-/// the model's, defined once in the [`table`](crate::table) module docs.
+/// thread's canonical window. This is how a thread fixed in an entry is held;
+/// a thread a person sits in by navigating to its url is a [`HoldThread`],
+/// and a thread run as a function, nobody typing, a [`ThreadRoute`]. The
+/// words are the model's, defined once in the [`table`](crate::table) module
+/// docs.
 ///
 /// Spread it onto a thread's outer root, anywhere under the servers. The entry
 /// root declares [`SweepDescendants`], so its start sweeps down to the verb:

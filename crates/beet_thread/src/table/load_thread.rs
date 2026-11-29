@@ -77,6 +77,17 @@ impl MountThreadStore {
 		self
 	}
 
+	/// The name of each `{param}` the path fills, in order.
+	pub fn param_names(&self) -> Vec<SmolStr> {
+		let mut names = Vec::new();
+		// the fill only fails on an unclosed `{`, which names nothing more
+		let _ = ThreadEntry::fill_with(self.path.as_str(), |name| {
+			names.push(SmolStr::from(name));
+			String::new().xok()
+		});
+		names
+	}
+
 	/// The [`ThreadStore`] `entry` opens: the filled path in `table`.
 	///
 	/// ## Errors
@@ -195,7 +206,28 @@ impl ThreadEntry {
 	///
 	/// Errors on a param the request lacks and on an unclosed `{`.
 	pub fn fill(&self, text: &str) -> Result<String> {
-		Self::fill_with(text, &self.parts, |_, value| value.xok())
+		Self::fill_with(text, |name| self.param(text, name))
+	}
+
+	/// The request's value for the param `name`, which `text` names, the
+	/// values of a greedy path param, ie `build/*rubric`'s `acme/01-plan`,
+	/// joined as the path they were.
+	///
+	/// ## Errors
+	///
+	/// Errors when the request lacks the param.
+	fn param(&self, text: &str, name: &str) -> Result<String> {
+		self.parts
+			.get_params(name)
+			.filter(|values| !values.is_empty())
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{text}` names the param `{name}`, which the request `{}` lacks",
+					self.parts.path_string()
+				)
+			})?
+			.join("/")
+			.xok()
 	}
 
 	/// `path` filled as [`Self::fill`] fills text, refusing a value holding a
@@ -208,7 +240,8 @@ impl ThreadEntry {
 	///
 	/// Errors as [`Self::fill`], and on an escaping value.
 	pub fn fill_path(&self, path: &FwdPath) -> Result<FwdPath> {
-		Self::fill_with(path.as_str(), &self.parts, |name, value| {
+		Self::fill_with(path.as_str(), |name| {
+			let value = self.param(path.as_str(), name)?;
 			let refusal = if value.is_empty() {
 				"is empty"
 			} else if value.starts_with('/') {
@@ -225,12 +258,11 @@ impl ThreadEntry {
 		.xmap(FwdPath::new)
 	}
 
-	/// The fill shared by text and paths, `check` answering each param's
-	/// joined value as it lands, or refusing it.
+	/// The fill shared by text, paths and their param names, `value`
+	/// answering each `{param}` by its name, or refusing it.
 	fn fill_with(
 		text: &str,
-		parts: &RequestParts,
-		check: impl Fn(&str, String) -> Result<String>,
+		mut value: impl FnMut(&str) -> Result<String>,
 	) -> Result<String> {
 		let mut out = String::with_capacity(text.len());
 		let mut chars = text.chars().peekable();
@@ -253,21 +285,7 @@ impl ThreadEntry {
 							}
 						}
 					}
-					let name = name.trim();
-					// a greedy path param holds a value per segment, ie
-					// `build/*rubric`'s `acme/01-plan`, so they join as the
-					// path they were
-					let value = parts
-						.get_params(name)
-						.filter(|values| !values.is_empty())
-						.ok_or_else(|| {
-							bevyhow!(
-								"`{text}` names the param `{name}`, which the request `{}` lacks",
-								parts.path_string()
-							)
-						})?
-						.join("/");
-					out.push_str(&check(name, value)?);
+					out.push_str(&value(name.trim())?);
 				}
 				(other, _) => out.push(other),
 			}
@@ -276,6 +294,7 @@ impl ThreadEntry {
 	}
 
 	/// The stored thread this entry continues, `None` when it creates one.
+	/// Reads only: a store not created yet lists no thread.
 	///
 	/// ## Errors
 	///
@@ -288,23 +307,26 @@ impl ThreadEntry {
 		mount: &MountThreadStore,
 		store: &ThreadStore,
 	) -> Result<Option<Thread>> {
+		let exists = store.exists().await?;
 		match (&self.params.thread, &self.params.branch_of) {
 			(Some(_), Some(_)) => bevybail!(
 				"`--branch-of` creates a thread, so it cannot continue `--thread`"
 			),
-			(Some(id), None) => store
-				.thread(*id)
-				.await?
-				.ok_or_else(|| {
-					bevyhow!("the mount `{}` holds no thread {id}", mount.path)
-				})?
-				.xsome()
-				.xok(),
+			(Some(id), None) => match exists {
+				true => store.thread(*id).await?,
+				false => None,
+			}
+			.ok_or_else(|| {
+				bevyhow!("the mount `{}` holds no thread {id}", mount.path)
+			})?
+			.xsome()
+			.xok(),
 			(None, Some(point)) => {
-				Self::assert_branch_point(mount, store, point).await?;
+				Self::assert_branch_point(mount, store, exists, point).await?;
 				Ok(None)
 			}
 			(None, None) if self.params.new || mount.new => Ok(None),
+			(None, None) if !exists => Ok(None),
 			(None, None) => store.newest().await,
 		}
 	}
@@ -315,9 +337,14 @@ impl ThreadEntry {
 	async fn assert_branch_point(
 		mount: &MountThreadStore,
 		store: &ThreadStore,
+		exists: bool,
 		point: &PostRef,
 	) -> Result {
-		let parent = store.thread(point.thread()).await?.ok_or_else(|| {
+		let parent = match exists {
+			true => store.thread(point.thread()).await?,
+			false => None,
+		};
+		let parent = parent.ok_or_else(|| {
 			bevyhow!(
 				"`--branch-of={point}` names a thread the mount `{}` lacks",
 				mount.path
@@ -389,125 +416,257 @@ impl ThreadEntry {
 	}
 }
 
-impl Thread {
-	/// Enter the window at `entity` before its behavior runs, the one place
-	/// that knows whether its thread is created or continued:
-	///
-	/// 1. fill its [`MountThreadStore`] from the request, refusing an
-	///    escaping value;
-	/// 2. find the stored thread `entry` continues ([`ThreadEntryParams`],
-	///    [`MountThreadStore::new`], else the newest in the directory), and
-	///    refuse a second canonical window ([`ThreadWindows::assert_canonical`]);
-	/// 3. creating: record `spawned_by` and `branch_of`, and for a fresh
-	///    thread resolve each [`SeedSource`] in author order and reduce the
-	///    scene keeping its seed posts;
-	/// 4. continuing, or branching: reduce the scene dropping its seed posts,
-	///    reading no seed source;
-	/// 5. load the stored posts the window opens on ([`Reach`]: back through
-	///    each agent's newest compaction where every agent compacts, the
-	///    whole thread for a window holding an agent, else the newest
-	///    [`MountThreadStore::load`], with the seed for a canonical window),
-	///    take a live window's unstored posts, post a join for each actor the
-	///    scene authors that is not of kind System and no other window holds
-	///    ([`PresentActors`]), then the request's message if the entry carries
-	///    one, and write them. A thread created here records the last post of
-	///    its seed ([`Thread::seed`]). The window keeps `entry`.
-	///
-	/// A thread mounting no store persists nothing, so every entry creates
-	/// it. A branch enters with its parent's history up to the branch point,
-	/// so it opens with its parent's posts and reads no seed. Once per entity:
-	/// the mount is consumed by the first entry.
+/// Which stored thread an entry selects, and in which store
+/// ([`Thread::resolve`]): found by reading, so resolving writes nothing.
+///
+/// [`Thread::open`] loads what a view of it shows, and [`Thread::join`]
+/// claims it. A caller naming the thread itself, ie the one a canonical
+/// window is already on, sets it with [`Self::with_thread`], so no param is
+/// rewritten.
+#[derive(Clone, Get, SetWith)]
+#[set_with(skip)]
+pub struct ResolvedThread {
+	/// The mount, `None` for a thread mounting no store.
+	mount: Option<MountThreadStore>,
+	/// The store the mount's filled path names: its table store, directory
+	/// and blob store.
+	store: Option<ThreadStore>,
+	/// The request entering.
+	#[set_with]
+	entry: ThreadEntry,
+	/// The stored thread the entry selects, `None` when joining creates one.
+	#[set_with(unwrap_option)]
+	thread: Option<Thread>,
+}
+
+#[cfg(feature = "action")]
+impl ResolvedThread {
+	/// Find the stored thread again, as an earlier answer may be stale, ie
+	/// another window created the thread meanwhile.
 	///
 	/// ## Errors
 	///
-	/// Errors when the mount's path cannot be filled, when no table
-	/// store is declared at or above the mount, when the params name a thread or post the
-	/// store lacks, when another window holds the thread's behavior, when a
-	/// seed cannot be read, naming it, and when the request's message has no
-	/// author.
-	#[cfg(feature = "action")]
-	pub async fn enter(
-		world: AsyncWorld,
-		entity: Entity,
-		entry: ThreadEntry,
-	) -> Result {
-		// 1. fill the mount. It stays on the thread until the reduction
-		// consumes it, so no scheduled reduce runs ahead of this entry.
-		let mount_entry = entry.clone();
-		let mount = world
-			.with(move |world: &mut World| {
-				world.get::<MountThreadStore>(entity).cloned()
-			})
-			.await;
-		let mounted = match mount {
-			Some(mount) => {
-				let table = TableStore::nearest(
-					&world.entity(entity),
-					format!("the thread mounted at `{}`", mount.path),
-				)
-				.await?;
-				let blobs = world
-					.entity(entity)
-					.with_state::<AncestorQuery<&BlobStore>, _>(
-						|entity, blobs| blobs.get(entity).ok().cloned(),
-					)
-					.await?;
-				let mut thread_store = mount.build(&table, &mount_entry)?;
-				if let Some(blobs) = blobs {
-					thread_store = thread_store.with_blobs(blobs);
-				}
-				Some((mount, thread_store))
-			}
-			None => None,
-		};
+	/// Errors as [`Thread::resolve`].
+	pub async fn refresh(&mut self) -> Result {
+		if let (Some(mount), Some(store)) = (&self.mount, &self.store) {
+			self.thread = self.entry.find(mount, store).await?;
+		}
+		Ok(())
+	}
 
-		// 2. find the stored thread, and claim it as this window's
-		let stored = match &mounted {
-			Some((mount, store)) => {
-				store.try_create().await?;
-				entry.find(mount, store).await?
+	/// The key every window resolving the same directory of the same table
+	/// store shares, `None` for a thread mounting no store.
+	pub(crate) fn directory(&self) -> Option<(String, FwdPath)> {
+		self.store
+			.as_ref()
+			.map(|store| (store.describe(), store.dir().clone()))
+	}
+}
+
+/// A thread entity opened and not joined ([`Thread::open`]): its records
+/// are loaded from the store, and it is no window, so it receives no post,
+/// writes none and is seen by no other window until it joins.
+#[derive(Clone, Component, Deref)]
+pub struct OpenedThread(ResolvedThread);
+
+impl Thread {
+	/// Resolve which stored thread `entry` selects through `mount`, reading
+	/// only:
+	///
+	/// 1. fill the mount's path from the request, refusing an escaping
+	///    value;
+	/// 2. find the stored thread it selects ([`ThreadEntryParams`],
+	///    [`MountThreadStore::new`], else the newest in the directory), none
+	///    when joining creates one.
+	///
+	/// The stores are the nearest `anchor`'s: the thread entity itself, or
+	/// the route a detached page's thread is declared by. A store whose
+	/// tables do not exist yet resolves as no thread. A thread mounting no
+	/// store resolves as storeless, so joining creates it.
+	///
+	/// ## Errors
+	///
+	/// Errors when the mount's path cannot be filled, when no table store is
+	/// declared at or above `anchor`, and when the params name a thread or
+	/// post the store lacks, or a store a storeless thread has none of.
+	#[cfg(feature = "action")]
+	pub async fn resolve(
+		world: &AsyncWorld,
+		anchor: Entity,
+		mount: Option<&MountThreadStore>,
+		entry: &ThreadEntry,
+	) -> Result<ResolvedThread> {
+		let Some(mount) = mount else {
+			entry.assert_storeless()?;
+			return ResolvedThread {
+				mount: None,
+				store: None,
+				entry: entry.clone(),
+				thread: None,
 			}
-			None => {
-				entry.assert_storeless()?;
-				None
-			}
+			.xok();
 		};
+		let anchor = world.entity(anchor);
+		let table = TableStore::nearest(
+			&anchor,
+			format!("the thread mounted at `{}`", mount.path),
+		)
+		.await?;
+		let blobs = anchor
+			.with_state::<AncestorQuery<&BlobStore>, _>(|entity, blobs| {
+				blobs.get(entity).ok().cloned()
+			})
+			.await?;
+		let mut store = mount.build(&table, entry)?;
+		if let Some(blobs) = blobs {
+			store = store.with_blobs(blobs);
+		}
+		let thread = entry.find(mount, &store).await?;
+		ResolvedThread {
+			mount: Some(mount.clone()),
+			store: Some(store),
+			entry: entry.clone(),
+			thread,
+		}
+		.xok()
+	}
+
+	/// Open the thread entity `entity` onto `resolved`, reading only: load
+	/// its newest [`MountThreadStore::load`] posts with no seed, and insert
+	/// the stored [`Thread`], its [`ThreadRecords`] and an [`OpenedThread`].
+	/// A thread not created yet opens as empty records. Its scene is not
+	/// reduced, its actors waiting for the join.
+	///
+	/// ## Errors
+	///
+	/// Errors when `entity` is no thread, and when the store cannot be read.
+	#[cfg(feature = "action")]
+	pub async fn open(
+		world: &AsyncWorld,
+		entity: Entity,
+		resolved: &ResolvedThread,
+	) -> Result {
+		let records = match (&resolved.store, &resolved.thread) {
+			(Some(store), Some(thread)) => {
+				store
+					.open(thread, Reach::Newest {
+						count: store.load(),
+						seed: false,
+					})
+					.await?
+			}
+			_ => ThreadRecords::new(),
+		};
+		let resolved = resolved.clone();
+		world
+			.with(move |world: &mut World| -> Result {
+				let mut opened = world
+					.get_entity_mut(entity)
+					.ok()
+					.filter(|opened| opened.contains::<Thread>())
+					.ok_or_else(|| bevyhow!("opened {entity} is no thread"))?;
+				if let Some(thread) = resolved.thread.clone() {
+					opened.insert(thread);
+				}
+				opened.insert((records, OpenedThread(resolved)));
+				Ok(())
+			})
+			.await
+	}
+
+	/// Join the thread entity `entity` onto `resolved` before its behavior
+	/// runs, making it a window, the one place that knows whether its thread
+	/// is created or continued:
+	///
+	/// 1. claim the thread, creating the store's tables, and refuse a second
+	///    canonical window ([`ThreadWindows::assert_canonical`]);
+	/// 2. creating: record `spawned_by` and `branch_of`, and for a fresh
+	///    thread resolve each [`SeedSource`] in author order and reduce the
+	///    scene keeping its seed posts;
+	/// 3. continuing, or branching: reduce the scene dropping its seed posts,
+	///    reading no seed source;
+	/// 4. load the stored posts the window opens on ([`Reach`]: back through
+	///    each agent's newest compaction where every agent compacts, the
+	///    whole thread for a window holding an agent, else the newest
+	///    [`MountThreadStore::load`], with the seed for a canonical window),
+	///    take a live window's unstored posts and its actors, post a join for
+	///    each actor the scene authors that is not of kind System and no
+	///    other window holds ([`PresentActors`]), then the request's message
+	///    if the entry carries one, and write them. A thread created here
+	///    records the last post of its seed ([`Thread::seed`]). The window
+	///    keeps the entry.
+	///
+	/// An entity that was opened ([`Self::open`]) keeps its records, the
+	/// scene's merged in, unless it joins another thread than it opened,
+	/// which replaces them, and stops being an [`OpenedThread`].
+	///
+	/// A thread mounting no store persists nothing, so every join creates
+	/// it. A branch joins with its parent's history up to the branch point,
+	/// so it opens with its parent's posts and reads no seed. Once per
+	/// entity: the mount is consumed by the first join.
+	///
+	/// ## Errors
+	///
+	/// Errors when the store cannot be created or read, when another window
+	/// holds the thread's behavior, when a seed cannot be read, naming it,
+	/// and when the request's message has no author.
+	#[cfg(feature = "action")]
+	pub async fn join(
+		world: &AsyncWorld,
+		entity: Entity,
+		resolved: ResolvedThread,
+	) -> Result {
+		let ResolvedThread {
+			store,
+			entry,
+			thread: stored,
+			..
+		} = resolved;
+		// 1. claim the thread as this window's
+		if let Some(store) = &store {
+			store.try_create().await?;
+		}
 		// a branch opens with its parent's posts, so only a fresh thread seeds
 		let keep_seeds = stored.is_none() && entry.params.branch_of.is_none();
-		let stored_thread = stored.clone();
+		let creating = stored.is_none() && store.is_some();
 		let creator = entry.clone();
-		let record = world
-			.with(move |world: &mut World| -> Result<Thread> {
+		let (record, replace) = world
+			.with(move |world: &mut World| -> Result<(Thread, bool)> {
 				let fresh = world
 					.get::<Thread>(entity)
 					.cloned()
 					.ok_or_else(|| bevyhow!("entered {entity} is no thread"))?;
-				let record = stored.unwrap_or_else(|| creator.create(fresh));
+				let opened = world.get::<OpenedThread>(entity).is_some();
+				let record =
+					stored.unwrap_or_else(|| creator.create(fresh.clone()));
 				let id = record.id();
 				world.with_state::<ThreadWindows, _>(|windows| {
 					windows.assert_canonical(id, entity)
 				})?;
 				world.entity_mut(entity).insert(record.clone());
-				record.xok()
+				// opened onto another thread, its records give way
+				(record, opened && fresh.id() != id).xok()
 			})
 			.await?;
 
-		// 3. creating: resolve each seed source; 4. continuing reads none
+		// 2. creating: resolve each seed source; 3. continuing reads none
 		if keep_seeds {
-			SeedSource::resolve_all(&world, entity, &entry).await?;
+			SeedSource::resolve_all(world, entity, &entry).await?;
 		}
 		world
 			.with(move |world: &mut World| {
-				ThreadRecords::reduce_entered(world, entity, keep_seeds)
+				ThreadRecords::reduce_entered(
+					world, entity, keep_seeds, replace,
+				)
 			})
 			.await?;
 
 		let record_id = record.id();
-		// 5. load the stored posts the window opens on, take a live window's
+		// 4. load the stored posts the window opens on, take a live window's
 		// unstored ones, join each absent actor, then post the request's
 		// message
-		let loaded = match &mounted {
-			Some((_, store)) => {
+		let loaded = match &store {
+			Some(store) => {
 				let load = store.load();
 				let reach = world
 					.with(move |world: &mut World| -> Result<Reach> {
@@ -538,7 +697,6 @@ impl Thread {
 			}
 			None => ThreadRecords::new(),
 		};
-		let creating = stored_thread.is_none() && mounted.is_some();
 		let mut record = record;
 		let flush = world
 			.with(move |world: &mut World| -> Result<Option<ThreadFlush>> {
@@ -589,16 +747,19 @@ impl Thread {
 				// a thread created here is written whole, then listed
 				let flush = creating
 					.then(|| ThreadFlush::all(&record, &records, &mut synced));
-				world.entity_mut(entity).insert((
-					PresentActors::new(present),
-					synced,
-					record,
-					entry,
-				));
+				world
+					.entity_mut(entity)
+					.insert((
+						PresentActors::new(present),
+						synced,
+						record,
+						entry,
+					))
+					.remove::<OpenedThread>();
 				flush.xok()
 			})
 			.await?;
-		let Some((_, store)) = mounted else {
+		let Some(store) = store else {
 			return Ok(());
 		};
 		if let Some(mut flush) = flush {
@@ -620,6 +781,30 @@ impl Thread {
 		world.entity(entity).insert(store).await?;
 		// written at once, so the next entry finds the thread it continues
 		ThreadStore::flush(&world.entity(entity)).await
+	}
+
+	/// Enter the window at `entity` before its behavior runs: resolve the
+	/// thread its own [`MountThreadStore`] selects for `entry`
+	/// ([`Self::resolve`], the entity as anchor), then join it
+	/// ([`Self::join`]).
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::resolve`] and [`Self::join`].
+	#[cfg(feature = "action")]
+	pub async fn enter(
+		world: AsyncWorld,
+		entity: Entity,
+		entry: ThreadEntry,
+	) -> Result {
+		let mount = world
+			.with(move |world: &mut World| {
+				world.get::<MountThreadStore>(entity).cloned()
+			})
+			.await;
+		let resolved =
+			Self::resolve(&world, entity, mount.as_ref(), &entry).await?;
+		Self::join(&world, entity, resolved).await
 	}
 }
 
@@ -654,6 +839,23 @@ mod test {
 		seed: impl Bundle,
 		request: Request,
 	) -> Result<(App, Entity)> {
+		let (mut app, thread) = spawned(store, mount, seed);
+		let entry = ThreadEntry::parse(request.parts().clone())?;
+		app.world_mut()
+			.run_async_local_then(async move |world: AsyncWorld| -> Result {
+				Thread::enter(world.clone(), thread, entry).await?;
+				ThreadStore::flush(&world.entity(thread)).await
+			})
+			.await?;
+		(app, thread).xok()
+	}
+
+	/// The thread [`enter`] enters, spawned and not entered.
+	fn spawned(
+		store: &BlobStore,
+		mount: MountThreadStore,
+		seed: impl Bundle,
+	) -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
@@ -680,14 +882,100 @@ mod test {
 			))
 			.get::<Children>()
 			.unwrap()[0];
+		(app, thread)
+	}
+
+	/// Resolve the spawned `thread` of `app` by its mount and open it,
+	/// answering what it resolved.
+	async fn opened(
+		app: &mut App,
+		thread: Entity,
+		request: Request,
+	) -> Result<ResolvedThread> {
 		let entry = ThreadEntry::parse(request.parts().clone())?;
 		app.world_mut()
-			.run_async_local_then(async move |world: AsyncWorld| -> Result {
-				Thread::enter(world.clone(), thread, entry).await?;
-				ThreadStore::flush(&world.entity(thread)).await
+			.run_async_local_then(async move |world: AsyncWorld| {
+				let mount = world
+					.with(move |world: &mut World| {
+						world.get::<MountThreadStore>(thread).cloned()
+					})
+					.await;
+				let resolved =
+					Thread::resolve(&world, thread, mount.as_ref(), &entry)
+						.await?;
+				Thread::open(&world, thread, &resolved).await?;
+				resolved.xok()
 			})
-			.await?;
-		(app, thread).xok()
+			.await
+	}
+
+	fn pump(app: &mut App) {
+		for _ in 0..10 {
+			app.update();
+		}
+	}
+
+	/// Resolving and opening write nothing: a store with no tables stays
+	/// without them, and a stored thread gains no post and no join while the
+	/// opened entity holds its posts.
+	#[beet_core::test]
+	async fn resolving_and_opening_write_nothing() {
+		let store = BlobStore::temp();
+		let (mut app, thread) =
+			spawned(&store, mount("threads"), Post::spawn("be brief"));
+		opened(&mut app, thread, request(&[]))
+			.await
+			.unwrap()
+			.thread()
+			.xpect_none();
+		pump(&mut app);
+		app.world()
+			.get::<ThreadRecords>(thread)
+			.unwrap()
+			.is_empty()
+			.xpect_true();
+		// no table was written, not even the index
+		store.list().await.unwrap().xpect_empty();
+
+		let (stored, _) = enter(
+			&store,
+			mount("threads"),
+			Post::spawn("be brief"),
+			request(&[]),
+		)
+		.await
+		.unwrap();
+		let count = threads(&store, "threads")
+			.posts(stored.id())
+			.await
+			.unwrap()
+			.len();
+		let (mut app, thread) =
+			spawned(&store, mount("threads"), Post::spawn("unread"));
+		opened(&mut app, thread, request(&[]))
+			.await
+			.unwrap()
+			.thread()
+			.as_ref()
+			.map(Thread::id)
+			.xpect_eq(Some(stored.id()));
+		pump(&mut app);
+		threads(&store, "threads")
+			.posts(stored.id())
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(count);
+		let world = app.world();
+		world.get::<ThreadStore>(thread).xpect_none();
+		world.get::<OpenedThread>(thread).xpect_some();
+		world
+			.get::<Thread>(thread)
+			.unwrap()
+			.id()
+			.xpect_eq(stored.id());
+		texts(world.get::<ThreadRecords>(thread).unwrap())
+			.xpect_eq(vec!["be brief".to_string()]);
 	}
 
 	/// A mount at `path`.
