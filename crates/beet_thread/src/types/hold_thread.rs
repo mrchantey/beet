@@ -780,6 +780,8 @@ pub(crate) mod held_test {
 
 	/// Store a thread under `path` of `store` holding `texts`, each posted
 	/// by the User actor, answering it.
+	// only the page tests, which need `ui`, store a thread before a visit
+	#[cfg(feature = "ui")]
 	pub async fn store_thread(
 		store: &BlobStore,
 		path: &str,
@@ -805,6 +807,7 @@ pub(crate) mod held_test {
 	}
 
 	/// An http `GET` of `path` from `router`: its status and body.
+	#[cfg(feature = "ui")]
 	pub async fn get(
 		app: &mut App,
 		router: Entity,

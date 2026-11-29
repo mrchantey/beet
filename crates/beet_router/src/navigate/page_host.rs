@@ -25,7 +25,7 @@ use bevy::math::UVec2;
 /// [`DoubleBuffer`] the charcell pipeline paints into; the browser's
 /// [`DomHost`](crate::prelude::DomHost) is the slot alone, the document being
 /// its paint target. A [`Navigator`] co-located on the host calls
-/// [`bind_surface_page`] to point the slot at a built page; navigating rebinds
+/// `bind_surface_page` to point the slot at a built page; navigating rebinds
 /// the slot and repaints. Each surface is independent, so many can coexist
 /// (one per SSH session) and show different pages at once.
 #[derive(Debug, Default, Clone, Component)]
@@ -44,7 +44,7 @@ impl PageHost {
 	///
 	/// The scroll container is the page's scrollport (like the browser's scrollable
 	/// `<main>`): a page taller or wider than the viewport gets a scrollbar, a short
-	/// one does not. [`bind_surface_page`] points the inner slot at the bound page.
+	/// one does not. `bind_surface_page` points the inner slot at the bound page.
 	pub fn bundle(size: UVec2) -> impl Bundle {
 		(PageHost, DoubleBuffer::new(size), children![(
 			Element::new("div"),
@@ -53,6 +53,43 @@ impl PageHost {
 			// unresolved state, so `bind_surface_page` installs the reference.
 			children![PageSlot],
 		)])
+	}
+
+	/// A surface onto `router` opening at `url`, `size` cells large: a
+	/// [`Self::bundle`] host with an in-world [`Navigator`] co-located on it,
+	/// what `TuiServer` and `SshTuiServer` give each terminal, less the
+	/// terminal, which nothing needs while nothing reads input. Its pages are
+	/// built for it as live ([`LiveSurface`]), and despawning it is its client
+	/// leaving, its page reclaimed with it. [`Self::bound_page`] waits for its
+	/// first page.
+	pub fn open(
+		router: Entity,
+		url: impl Into<Url>,
+		size: UVec2,
+	) -> impl Bundle {
+		(Self::bundle(size), Navigator::in_world(router, url))
+	}
+
+	/// The page bound to `host`, waiting until its navigator binds one, ie
+	/// the first page of a surface [opened](Self::open). A page that failed
+	/// to load is answered too, the error page in its place carrying the
+	/// [`NavigationError`].
+	///
+	/// ## Errors
+	///
+	/// Errors when `host` despawns before a page is bound.
+	pub async fn bound_page(host: &AsyncEntity) -> Result<Entity> {
+		loop {
+			let bound = host
+				.with(|entity| {
+					entity.get::<RenderSurfaceOf>().map(RenderSurfaceOf::page)
+				})
+				.await?;
+			if let Some(page) = bound {
+				return page.xok();
+			}
+			async_ext::yield_now().await;
+		}
 	}
 }
 /// The viewport-filling `overflow: auto` scroll container style for the page slot.
@@ -75,7 +112,7 @@ fn page_viewport_style() -> impl Bundle {
 ///
 /// Pairs with [`CharcellPlugin`] + [`RealtimeParsePlugin`] (the repaint loop) and
 /// [`NavigatorPlugin`] (which navigates). The page-to-surface binding is direct (a
-/// [`Navigator`] calls [`bind_surface_page`] on its co-located host), so there is
+/// [`Navigator`] calls `bind_surface_page` on its co-located host), so there is
 /// no per-frame sync system; what this plugin owns is the other end of that
 /// binding, the page lifecycle: a page outlives each render but never its surface.
 ///
@@ -495,6 +532,52 @@ mod test {
 			.await
 			.xnot()
 			.xpect_contains("Alpha page");
+	}
+
+	/// An opened surface answers its first page once bound, and one despawned
+	/// before a page binds answers an error rather than waiting forever.
+	#[beet_core::test]
+	async fn an_opened_surface_waits_for_its_page() {
+		let mut app = nav_app();
+		let router = app
+			.world_mut()
+			.spawn((Router, children![render_action::fixed_func_route(
+				"alpha",
+				|| rsx! { <p>"Alpha page"</p> }
+			)]))
+			.flush();
+		let open = |app: &mut App| {
+			app.world_mut()
+				.spawn(PageHost::open(router, "alpha", UVec2::new(40, 8)))
+				.id()
+		};
+		let host = open(&mut app);
+		let page = app
+			.world_mut()
+			.entity_mut(host)
+			.run_async_local_then(async |host| {
+				PageHost::bound_page(&host).await
+			})
+			.await
+			.unwrap();
+		app.world()
+			.get::<RenderSurfaceOf>(host)
+			.unwrap()
+			.page()
+			.xpect_eq(page);
+		frame(&mut app, host).xpect_contains("Alpha page");
+
+		let gone = open(&mut app);
+		app.world_mut()
+			.run_async_local_then(async move |world| {
+				let host = world.entity(gone);
+				host.clone().despawn().await.unwrap();
+				PageHost::bound_page(&host).await
+			})
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("despawned");
 	}
 
 	/// A browser tab's navigator resolves its page's server islands as the

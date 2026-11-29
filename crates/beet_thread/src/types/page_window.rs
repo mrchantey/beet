@@ -449,7 +449,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_reload_keeps_the_turn() {
 		let (mut app, router, _) = pages().await;
-		let surface = open_page(&mut app, router, "stream/rust");
+		let surface = open_page(&mut app, router, "stream/rust").await;
 		let canonical = canonical(app.world_mut());
 		pump_until(&mut app, "streamed", |world| {
 			streams(world, canonical, "thinking")
@@ -472,7 +472,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_navigation_away_and_back() {
 		let (mut app, router, store) = pages().await;
-		let surface = open_page(&mut app, router, "linger/rust");
+		let surface = open_page(&mut app, router, "linger/rust").await;
 		let lingering = canonical(app.world_mut());
 		pump_until(&mut app, "streamed", |world| {
 			streams(world, lingering, "thinking")
@@ -507,7 +507,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_disconnect_leaves_the_thread() {
 		let (mut app, router, store) = pages().await;
-		let surface = open_page(&mut app, router, "stream/rust");
+		let surface = open_page(&mut app, router, "stream/rust").await;
 		let canonical = canonical(app.world_mut());
 		pump_until(&mut app, "streamed", |world| {
 			streams(world, canonical, "thinking")
@@ -579,7 +579,7 @@ mod test {
 		store_thread(&store, "document", &["from the document"]).await;
 		let (_, html) = get(&mut app, router, "document").await;
 		html.as_str().xpect_contains("from the document");
-		let surface = open_page(&mut app, router, "document");
+		let surface = open_page(&mut app, router, "document").await;
 		let window = window_of(app.world_mut(), surface);
 		app.world().get::<ThreadStore>(window).xpect_some();
 		window_texts(app.world(), window)
@@ -593,8 +593,8 @@ mod test {
 	#[beet_core::test]
 	async fn two_routes_on_one_directory_share_a_thread() {
 		let (mut app, router, store) = pages().await;
-		let ann = open_page(&mut app, router, "ann");
-		let bob = open_page(&mut app, router, "bob");
+		let ann = open_page(&mut app, router, "ann").await;
+		let bob = open_page(&mut app, router, "bob").await;
 		held(app.world_mut()).xpect_empty();
 		stored(&store, "people").await.len().xpect_eq(1);
 		let (ann, bob) = (
@@ -639,7 +639,7 @@ mod test {
 			</Route>"#,
 		)
 		.await;
-		let surface = open_page(&mut app, router, "ann");
+		let surface = open_page(&mut app, router, "ann").await;
 		let window = window_of(app.world_mut(), surface);
 		app.world()
 			.get::<ThreadRecords>(window)
@@ -690,8 +690,8 @@ mod test {
 			&routes,
 		)
 		.await;
-		let first = open_page(&mut app, router, "chat/rust");
-		let second = open_page(&mut app, router, "chat/rust");
+		let first = open_page(&mut app, router, "chat/rust").await;
+		let second = open_page(&mut app, router, "chat/rust").await;
 		let canonical = canonical(app.world_mut());
 		pump_until(&mut app, "greeted", |world| {
 			agent_texts(world, canonical).len() == 1
@@ -709,7 +709,7 @@ mod test {
 		pump_for(&mut app, Duration::from_millis(50));
 		agent_texts(app.world(), canonical).len().xpect_eq(2);
 
-		let go = open_page(&mut app, router, "chat/go");
+		let go = open_page(&mut app, router, "chat/go").await;
 		held(app.world_mut()).len().xpect_eq(2);
 		let thread = |app: &mut App, surface| {
 			let window = window_of(app.world_mut(), surface);
@@ -721,7 +721,7 @@ mod test {
 			app.world_mut().entity_mut(surface).despawn();
 		}
 		pump_until(&mut app, "torn down", |world| held(world).len() == 1);
-		let back = open_page(&mut app, router, "chat/rust");
+		let back = open_page(&mut app, router, "chat/rust").await;
 		let window = window_of(app.world_mut(), back);
 		pump_for(&mut app, Duration::from_millis(100));
 		agent_texts(app.world(), window).len().xpect_eq(2);

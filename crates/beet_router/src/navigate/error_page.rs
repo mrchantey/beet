@@ -27,6 +27,12 @@ pub fn ErrorPage(#[prop] message: String) -> impl Bundle {
 	}
 }
 
+/// Why a surface's page failed to load, on the [`ErrorPage`] root bound in
+/// its place, so a caller holding the surface reads the failure as well as a
+/// person sees it, ie a test whose navigation was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct NavigationError(pub String);
+
 /// Build the [`ErrorPage`] for `message` and bind it to the failing navigator's
 /// surface, so the live host paints it in place of the page that failed to load.
 ///
@@ -41,13 +47,14 @@ pub(crate) fn set_error_page(
 ) {
 	let message = message.into();
 	let page = world
-		.spawn_template(rsx! { <ErrorPage message=message/> })
+		.spawn_template(rsx! { <ErrorPage message=message.clone()/> })
 		.map(|entity| entity.id());
 	match page {
 		Ok(page) => {
-			world
-				.entity_mut(page)
-				.insert(DespawnAfterRender(vec![page]));
+			world.entity_mut(page).insert((
+				DespawnAfterRender(vec![page]),
+				NavigationError(message),
+			));
 			bind_surface_page(world, host, page);
 		}
 		// a failure building the error page itself is logged; there is no further
@@ -119,7 +126,7 @@ mod test {
 	}
 
 	/// A failed load paints the error page into the live host: the heading and the
-	/// error message both render.
+	/// error message both render, and the page keeps the message to be read.
 	#[beet_core::test]
 	fn error_page_paints_message() {
 		let mut app = live_app();
@@ -131,5 +138,10 @@ mod test {
 		frame(&mut app, host)
 			.xpect_contains("Page failed to load")
 			.xpect_contains("network down");
+		let page = app.world().get::<RenderSurfaceOf>(host).unwrap().page();
+		app.world()
+			.get::<NavigationError>(page)
+			.unwrap()
+			.xpect_eq(NavigationError("network down".into()));
 	}
 }

@@ -12,7 +12,6 @@ use beet_ui::prelude::DoubleBuffer;
 use beet_ui::prelude::Portal;
 use beet_ui::prelude::RealtimeParsePlugin;
 use beet_ui::prelude::RenderSurface;
-use beet_ui::prelude::RenderSurfaceOf;
 use beet_ui::prelude::Submit;
 use beet_ui::prelude::SurfaceQuery;
 use beet_ui::prelude::TerminalConfig;
@@ -88,10 +87,11 @@ pub(crate) fn thread_app() -> App {
 	app
 }
 
-/// Open a surface onto `router` at `url`: a channel terminal paired with the
-/// page-host buffer and an in-world navigator, exactly what `TuiServer`
-/// spawns for the local terminal and `SshTuiServer` per connection, so
-/// despawning it is a client disconnecting.
+/// Open a surface onto `router` at `url` ([`PageHost::open`]) with a channel
+/// terminal, exactly what `TuiServer` spawns for the local terminal and
+/// `SshTuiServer` per connection, so despawning it is a client
+/// disconnecting. The terminal is what the charcell stack paints a frame
+/// for; a page binds without one.
 pub(crate) fn open_surface(
 	app: &mut App,
 	router: Entity,
@@ -100,12 +100,7 @@ pub(crate) fn open_surface(
 ) -> Entity {
 	let (channel, terminal) = ChannelTerminal::new(TerminalConfig::default());
 	app.world_mut()
-		.spawn((
-			channel,
-			terminal,
-			PageHost::bundle(size),
-			Navigator::in_world(router, url),
-		))
+		.spawn((channel, terminal, PageHost::open(router, url, size)))
 		.id()
 }
 
@@ -164,16 +159,26 @@ pub(crate) async fn reload(app: &mut App, surface: Entity) {
 }
 
 /// Open a surface onto `router` at `url`, as [`open_surface`], driving the
-/// app until its first page is bound.
-pub(crate) fn open_page(app: &mut App, router: Entity, url: &str) -> Entity {
+/// app until its first page is bound ([`PageHost::bound_page`]), panicking
+/// with the [`NavigationError`] of a page that failed to load.
+pub(crate) async fn open_page(
+	app: &mut App,
+	router: Entity,
+	url: &str,
+) -> Entity {
 	let surface = open_surface(app, router, url, UVec2::new(48, 16));
-	for _ in 0..1000 {
-		if app.world().get::<RenderSurfaceOf>(surface).is_some() {
-			return surface;
-		}
-		app.update();
+	let page = app
+		.world_mut()
+		.entity_mut(surface)
+		.run_async_local_then(async |surface| {
+			PageHost::bound_page(&surface).await
+		})
+		.await
+		.unwrap();
+	if let Some(NavigationError(message)) = app.world().get(page) {
+		panic!("the page at `{url}` failed to load: {message}");
 	}
-	panic!("the surface on `{url}` never bound a page");
+	surface
 }
 
 /// The composer of the page `surface` shows, its first by tree order.
