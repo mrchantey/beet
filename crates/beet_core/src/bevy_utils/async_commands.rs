@@ -2276,9 +2276,6 @@ mod test {
 		reached.get().xpect_true();
 	}
 
-	/// A `queue_async_local` task whose entity is despawned *before* the queued
-	/// command applies is never spawned (it logs the drop at `debug` instead), so
-	/// its body never runs.
 	/// A panicking task ends only itself, its panic raised through the
 	/// world's handler as a [`PanicBody`] that names where it panicked.
 	// `expect_escapes` excuses a sync scope, so this drives the world blocking
@@ -2308,6 +2305,9 @@ mod test {
 			.xpect_eq(Some(line));
 	}
 
+	/// A `queue_async_local` task whose entity is despawned *before* the queued
+	/// command applies is never spawned (it logs the drop at `debug` instead), so
+	/// its body never runs.
 	#[crate::test]
 	async fn queued_entity_task_skipped_when_despawned_before_run() {
 		let mut app = test_app();

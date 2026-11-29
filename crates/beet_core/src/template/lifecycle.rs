@@ -603,8 +603,8 @@ pub(crate) fn sweep_dropped_pending(world: &mut World) {
 	TemplatePending::sweep_dropped(world);
 }
 
-// both settles pace themselves with `async_ext::yield_now`, which rides
-// `futures_lite`: std-only, like the `settle_owned` block below.
+// the settles pace themselves on `time_ext::sleep`, whose native source is
+// `async-io`: std-only, like the `settle_owned` block below.
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 impl TemplatePending {
 	/// Awaits quiescence of every [`TemplatePending`] set in the world, the
@@ -638,14 +638,7 @@ impl TemplatePending {
 				);
 				last_warn = Instant::now();
 			}
-			// Yield, then take an extra bridge round-trip before the next count.
-			// The dependency tasks bridge the world between async store reads; a
-			// single yield + count can lap them, re-reading the same counts while
-			// their just-woken bridge poll still waits for a sync-point window. The
-			// no-op round-trip drives one more sync point so a completed read makes
-			// progress before the re-count.
-			async_ext::yield_now().await;
-			world.with(|_| ()).await;
+			Self::pace(world).await;
 		}
 	}
 
@@ -672,10 +665,7 @@ impl TemplatePending {
 			if !pending {
 				return;
 			}
-			// same two-step yield as `settle`: a single yield can lap the
-			// dependency tasks' bridge polls, see its comment.
-			async_ext::yield_now().await;
-			root.world().with(|_| ()).await;
+			Self::pace(root.world()).await;
 		}
 	}
 
@@ -710,11 +700,22 @@ impl TemplatePending {
 			if started.elapsed() > deadline {
 				bevybail!("{}", Self::timeout_report(deadline, &outstanding));
 			}
-			// same two-step yield as `settle`: a single yield can lap the
-			// dependency tasks' bridge polls, see its comment.
-			async_ext::yield_now().await;
-			world.with(|_| ()).await;
+			Self::pace(world).await;
 		}
+	}
+
+	/// The wait between a settle's counts: park on a timer, then take a no-op
+	/// bridge round-trip.
+	///
+	/// A bare yield never parks while the world is published, since the woken
+	/// settle is polled again at once and its bridge is answered directly, so
+	/// it would spin its worker for the whole publish window and wedge the sync
+	/// point waiting on a dependency's poll. The round-trip drives one more
+	/// sync point, so a dependency whose bridge poll was just woken lands
+	/// before the re-count rather than being lapped by it.
+	async fn pace(world: &AsyncWorld) {
+		time_ext::sleep_millis(1).await;
+		world.with(|_| ()).await;
 	}
 }
 
