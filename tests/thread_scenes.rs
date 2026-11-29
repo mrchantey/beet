@@ -439,10 +439,7 @@ async fn long_chat_compacts_on_the_mock() {
 			.unwrap();
 	}
 	let records = app.world().get::<ThreadRecords>(window).unwrap();
-	let compaction = records
-		.compaction(&actor_id!("agent"))
-		.unwrap()
-		.clone();
+	let compaction = records.compaction(&actor_id!("agent")).unwrap().clone();
 	compaction
 		.log::<Compaction>()
 		.unwrap()

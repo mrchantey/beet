@@ -111,7 +111,9 @@ impl ArtifactLedger {
 
 	/// The key prefix holding everything one version owns: its document, its
 	/// ledger and each artifact binary it published.
-	pub fn version_prefix(uuid: &Uuid) -> FwdPath { PathSegment::of(uuid).into() }
+	pub fn version_prefix(uuid: &Uuid) -> FwdPath {
+		PathSegment::of(uuid).into()
+	}
 	/// The mirror root of one version's document, the uri a process boots
 	/// from: `<id>/package`.
 	pub fn version_package_dir(uuid: &Uuid) -> FwdPath {
@@ -738,8 +740,8 @@ mod tests {
 			.await
 			.unwrap();
 		client.publish_ledger().await.unwrap();
-		let document =
-			ArtifactLedger::version_package_dir(&version).join(&fwd_path!("main.bsx"));
+		let document = ArtifactLedger::version_package_dir(&version)
+			.join(&fwd_path!("main.bsx"));
 		store.insert(&document, "<div/>").await.unwrap();
 		client.list_versions().await.unwrap().len().xpect_eq(1);
 
@@ -750,7 +752,10 @@ mod tests {
 			.unwrap()
 			.xpect_eq(Vec::<Uuid>::new());
 		store
-			.exists(&ArtifactLedger::version_artifact_key(&version, "app.zip").unwrap())
+			.exists(
+				&ArtifactLedger::version_artifact_key(&version, "app.zip")
+					.unwrap(),
+			)
 			.await
 			.unwrap()
 			.xpect_false();

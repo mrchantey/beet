@@ -281,7 +281,10 @@ mod test {
 			(&local, "shared.txt", "edited"),
 			(&local, "local.txt", "local"),
 		] {
-			store.insert(&FwdPath::new(path).unwrap(), body).await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), body)
+				.await
+				.unwrap();
 		}
 		let fork =
 			BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));

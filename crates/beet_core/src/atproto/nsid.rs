@@ -17,15 +17,7 @@ use crate::prelude::*;
 /// Nsid::parse("beet.org").unwrap_err();
 /// ```
 #[derive(
-	Debug,
-	Clone,
-	PartialEq,
-	Eq,
-	PartialOrd,
-	Ord,
-	Hash,
-	Reflect,
-	StringPrimitive,
+	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
 )]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
@@ -90,8 +82,7 @@ impl Nsid {
 				"needs a reversed domain and a name, ie `com.example.thing`",
 			);
 		}
-		if hash < bytes.len() && !Self::is_name(bytes, hash + 1, bytes.len())
-		{
+		if hash < bytes.len() && !Self::is_name(bytes, hash + 1, bytes.len()) {
 			return Err("has an invalid fragment: 1 to 63 letters and digits \
 				starting with a letter");
 		}
@@ -133,7 +124,9 @@ impl Nsid {
 	/// Whether `bytes[start..end]` is a name: 1 to 63 letters and digits
 	/// starting with a letter.
 	const fn is_name(bytes: &[u8], start: usize, end: usize) -> bool {
-		if end <= start || end - start > 63 || !bytes[start].is_ascii_alphabetic()
+		if end <= start
+			|| end - start > 63
+			|| !bytes[start].is_ascii_alphabetic()
 		{
 			return false;
 		}

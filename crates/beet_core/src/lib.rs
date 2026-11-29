@@ -302,8 +302,8 @@ pub mod prelude {
 	pub use crate::dir;
 	pub use crate::fwd_path;
 	pub use crate::nsid;
-	pub use crate::rkey;
 	pub use crate::path_segment;
+	pub use crate::rkey;
 	#[cfg(feature = "rand")]
 	pub use rand::RngExt;
 }

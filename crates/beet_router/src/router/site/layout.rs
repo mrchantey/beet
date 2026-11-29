@@ -284,7 +284,8 @@ mod test {
 	/// A single route serving one page body under the `Layout.bsx` `source`.
 	async fn document_root(world: &mut World, source: &str) -> Entity {
 		let store = documents(&[("Layout.bsx", source)]).await;
-		let root = layout_root(world, Layout::document(fwd_path!("Layout.bsx")));
+		let root =
+			layout_root(world, Layout::document(fwd_path!("Layout.bsx")));
 		world.entity_mut(root).insert(store);
 		root
 	}
@@ -398,7 +399,10 @@ mod test {
 	async fn wraps_blob_page_markdown() {
 		let store = BlobStore::temp();
 		store
-			.insert(&fwd_path!("post.md"), "# Hello\n\nmarkdown body".to_owned())
+			.insert(
+				&fwd_path!("post.md"),
+				"# Hello\n\nmarkdown body".to_owned(),
+			)
 			.await
 			.unwrap();
 
@@ -453,7 +457,10 @@ mod test {
 
 	#[beet_core::test]
 	async fn missing_layout_errors() {
-		for layout in [Layout::template("Nope"), Layout::document(fwd_path!("Nope.bsx"))] {
+		for layout in [
+			Layout::template("Nope"),
+			Layout::document(fwd_path!("Nope.bsx")),
+		] {
 			let mut world = router_world();
 			let root = layout_root(&mut world, layout);
 			world.entity_mut(root).insert(BlobStore::temp());
@@ -567,14 +574,19 @@ mod test {
 		])
 		.await;
 		let root = world
-			.spawn((store, Router, Layout::document(fwd_path!("Outer.bsx")), children![(
-				PathPartial::new("nested"),
-				Layout::document(fwd_path!("Inner.bsx")),
-				children![render_action::fixed_func_route(
-					"page",
-					|| rsx! { <p>"page body"</p> }
-				)]
-			)]))
+			.spawn((
+				store,
+				Router,
+				Layout::document(fwd_path!("Outer.bsx")),
+				children![(
+					PathPartial::new("nested"),
+					Layout::document(fwd_path!("Inner.bsx")),
+					children![render_action::fixed_func_route(
+						"page",
+						|| rsx! { <p>"page body"</p> }
+					)]
+				)],
+			))
 			.flush();
 
 		let html = get(&mut world, root, "nested/page").await;
@@ -634,19 +646,24 @@ mod test {
 			render_action::fixed_func_route("page", || rsx! { <p>"body"</p> })
 		};
 		let root = world
-			.spawn((store, Router, Layout::document(fwd_path!("Outer.bsx")), children![
-				(
-					PathPartial::new("blog"),
-					Layout::document(fwd_path!("Blog.bsx")),
-					children![page()]
-				),
-				(
-					PathPartial::new("docs"),
-					Layout::document(fwd_path!("Docs.bsx")),
-					children![page()]
-				),
-				page(),
-			]))
+			.spawn((
+				store,
+				Router,
+				Layout::document(fwd_path!("Outer.bsx")),
+				children![
+					(
+						PathPartial::new("blog"),
+						Layout::document(fwd_path!("Blog.bsx")),
+						children![page()]
+					),
+					(
+						PathPartial::new("docs"),
+						Layout::document(fwd_path!("Docs.bsx")),
+						children![page()]
+					),
+					page(),
+				],
+			))
 			.flush();
 
 		let blog = get(&mut world, root, "blog/page").await;
@@ -703,10 +720,15 @@ mod test {
 		let mut world = router_world();
 		let store = meta_layout_store().await;
 		let root = world
-			.spawn((store, Router, Layout::document(fwd_path!("Layout.bsx")), children![
-				meta_route("alpha", "Alpha"),
-				meta_route("beta", "Beta"),
-			]))
+			.spawn((
+				store,
+				Router,
+				Layout::document(fwd_path!("Layout.bsx")),
+				children![
+					meta_route("alpha", "Alpha"),
+					meta_route("beta", "Beta"),
+				],
+			))
 			.flush();
 
 		// each route's meta surfaces in the layout head, transcluded by reference.
@@ -727,13 +749,16 @@ mod test {
 		let mut world = router_world();
 		let store = meta_layout_store().await;
 		let root = world
-			.spawn((store, Router, Layout::document(fwd_path!("Layout.bsx")), children![
-				(
+			.spawn((
+				store,
+				Router,
+				Layout::document(fwd_path!("Layout.bsx")),
+				children![(
 					PathPartial::new("blog"),
 					Layout::document(fwd_path!("ArticleLayout.bsx")),
 					children![meta_route("post", "Post")]
-				)
-			]))
+				)],
+			))
 			.flush();
 
 		get(&mut world, root, "blog/post")

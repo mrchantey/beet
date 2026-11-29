@@ -179,18 +179,14 @@ impl BlobProvider for R2WorkersStore {
 					req = req.cursor(cursor);
 				}
 				let objects = req.execute().await?;
-				for path in objects.objects().into_iter().filter_map(
-					|object| {
-						let key = object.key();
-						let rel = match &prefix {
-							Some(prefix) => {
-								key.strip_prefix(prefix.as_str())?
-							}
-							None => &key,
-						};
-						Some(FwdPath::new(rel))
-					},
-				) {
+				for path in objects.objects().into_iter().filter_map(|object| {
+					let key = object.key();
+					let rel = match &prefix {
+						Some(prefix) => key.strip_prefix(prefix.as_str())?,
+						None => &key,
+					};
+					Some(FwdPath::new(rel))
+				}) {
 					paths.push(path?);
 				}
 				match objects.truncated() {

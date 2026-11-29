@@ -215,7 +215,10 @@ mod test {
 		app.install_types::<MinimalTypesPlugin>();
 		let host = app
 			.world_mut()
-			.spawn((store, children![SceneBlob::new(fwd_path!("app.json"), fwd_path!("app.bsx"))]))
+			.spawn((store, children![SceneBlob::new(
+				fwd_path!("app.json"),
+				fwd_path!("app.bsx")
+			)]))
 			.flush();
 		let host = app.world().entity(host).get::<Children>().unwrap()[0];
 		app.update_async().await;

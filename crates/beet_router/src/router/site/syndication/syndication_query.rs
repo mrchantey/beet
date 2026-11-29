@@ -284,7 +284,10 @@ pub(crate) mod test_fixtures {
 			),
 			("ArticleLayout.bsx", "<ArticleHeader/><slot/>"),
 		] {
-			store.insert(&FwdPath::new(path).unwrap(), source).await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), source)
+				.await
+				.unwrap();
 		}
 		world
 			.spawn((

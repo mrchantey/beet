@@ -35,7 +35,8 @@
 use beet::prelude::*;
 use serde::Serialize;
 
-const WORLD_SERDE_FILE: FwdPath = fwd_path!("examples/router/router_serde.json");
+const WORLD_SERDE_FILE: FwdPath =
+	fwd_path!("examples/router/router_serde.json");
 
 fn main() -> AppExit {
 	App::new()

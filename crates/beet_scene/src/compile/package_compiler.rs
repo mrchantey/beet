@@ -735,10 +735,13 @@ pub(super) mod test {
 	async fn body(source: &BlobStore, scene: &SceneRecord) -> SceneBody {
 		let blob = scene.body().get::<BlobRef>().unwrap();
 		let bytes = source
-			.get(&FwdPath::new(format!(
-				".beet/pds/space/self/org.beet.space.package/todos/self/blobs/{}",
-				blob.cid
-			)).unwrap())
+			.get(
+				&FwdPath::new(format!(
+					".beet/pds/space/self/org.beet.space.package/todos/self/blobs/{}",
+					blob.cid
+				))
+				.unwrap(),
+			)
 			.await
 			.unwrap();
 		Cid::raw(&bytes).xpect_eq(blob.cid.clone());

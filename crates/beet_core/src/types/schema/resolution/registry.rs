@@ -469,7 +469,10 @@ mod test {
 		registry.insert_located(fwd_path!("schema/todo.json"), todo_item());
 		registry.get("TodoItem").unwrap().xpect_eq(todo_item());
 
-		registry.insert_located(fwd_path!("schema/count.json"), ValueSchema::of::<i64>());
+		registry.insert_located(
+			fwd_path!("schema/count.json"),
+			ValueSchema::of::<i64>(),
+		);
 		registry
 			.get("schema/count.json")
 			.unwrap()

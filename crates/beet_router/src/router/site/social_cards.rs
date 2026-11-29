@@ -1354,9 +1354,11 @@ mod test {
 
 	/// The card at `path` in `store`.
 	async fn card(store: &BlobStore, path: &str) -> image::RgbaImage {
-		image::load_from_memory(&store.get(&FwdPath::new(path).unwrap()).await.unwrap())
-			.unwrap()
-			.into_rgba8()
+		image::load_from_memory(
+			&store.get(&FwdPath::new(path).unwrap()).await.unwrap(),
+		)
+		.unwrap()
+		.into_rgba8()
 	}
 
 	/// Two pages, the root and a post.
@@ -1460,9 +1462,9 @@ mod test {
 			.await
 			.unwrap();
 		settle(&mut world).await;
-		ensure(&mut world, cards, &store).await.xpect_eq(
-			Freshness::Redeclared(fwd_path!("routes/blog/next.md")),
-		);
+		ensure(&mut world, cards, &store)
+			.await
+			.xpect_eq(Freshness::Redeclared(fwd_path!("routes/blog/next.md")));
 		outputs(&store)
 			.await
 			.contains(&"assets/og/blog/next.png".to_string())

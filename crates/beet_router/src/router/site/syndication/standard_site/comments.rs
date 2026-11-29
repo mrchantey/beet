@@ -331,7 +331,11 @@ mod test {
 			.unwrap();
 		let root = spawn_syndication_router_with(
 			&mut world,
-			(store, Layout::document(fwd_path!("CommentsLayout.bsx")), app_view),
+			(
+				store,
+				Layout::document(fwd_path!("CommentsLayout.bsx")),
+				app_view,
+			),
 			rsx! {
 				<StandardSitePub path="blog" name="The Full Moon Harvest"/>
 				<ServerIslands/>

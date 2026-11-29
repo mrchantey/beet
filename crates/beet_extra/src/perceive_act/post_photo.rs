@@ -138,7 +138,8 @@ mod test {
 		for index in 0..2u8 {
 			store
 				.insert(
-					&FwdPath::new(format!("assets/floor-photos/{index}.jpg")).unwrap(),
+					&FwdPath::new(format!("assets/floor-photos/{index}.jpg"))
+						.unwrap(),
 					vec![index],
 				)
 				.await

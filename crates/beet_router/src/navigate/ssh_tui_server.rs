@@ -1057,7 +1057,10 @@ mod test {
 					store,
 					Router,
 					Layout::document(fwd_path!("Layout.bsx")),
-					children![route::new("", BlobPage::new(fwd_path!("index.html")))]
+					children![route::new(
+						"",
+						BlobPage::new(fwd_path!("index.html"))
+					)]
 				)],
 			))
 			.flush();

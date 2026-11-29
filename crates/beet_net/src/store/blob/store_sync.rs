@@ -352,14 +352,11 @@ mod test {
 			.await
 			.with_dir(Some(fwd_path!("a")));
 		let dest = memory("sync-dir-dest", &[("keep.txt", "k")]).await;
-		StoreMirror::new(
-			src,
-			dest.clone().with_dir(Some(fwd_path!("in/to"))),
-		)
-		.with_delete(true)
-		.run()
-		.await
-		.unwrap();
+		StoreMirror::new(src, dest.clone().with_dir(Some(fwd_path!("in/to"))))
+			.with_delete(true)
+			.run()
+			.await
+			.unwrap();
 		listed(&dest)
 			.await
 			.xpect_eq(vec!["in/to/x.txt", "keep.txt"]);

@@ -343,7 +343,9 @@ mod test {
 		let mut app = store_app();
 		let root = app
 			.world_mut()
-			.spawn((BlobStore::temp(), children![BlobPath(fwd_path!("notes.md"))]))
+			.spawn((BlobStore::temp(), children![BlobPath(fwd_path!(
+				"notes.md"
+			))]))
 			.id();
 		app.update();
 		let child = child_of(app.world(), root);
@@ -401,10 +403,7 @@ mod test {
 	#[beet_core::test]
 	fn resolves_when_parented_later() {
 		let mut app = store_app();
-		let child = app
-			.world_mut()
-			.spawn(BlobPath(fwd_path!("notes.md")))
-			.id();
+		let child = app.world_mut().spawn(BlobPath(fwd_path!("notes.md"))).id();
 		app.update();
 		app.world().entity(child).get::<Blob>().xpect_none();
 		app.world_mut()

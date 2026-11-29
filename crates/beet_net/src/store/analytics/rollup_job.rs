@@ -51,7 +51,8 @@ impl AnalyticsRollupRun {
 
 	/// Where a day's archive lives in the archive bucket.
 	pub fn archive_path(date: Date) -> FwdPath {
-		fwd_path!("analytics/events").join_segment(&path_segment!("{}.db", date))
+		fwd_path!("analytics/events")
+			.join_segment(&path_segment!("{}.db", date))
 	}
 
 	/// Roll up, then archive, reporting the verified work.

@@ -58,9 +58,7 @@ impl Project {
 		// resolution, so it is rendered where the two meet rather than at
 		// `Deployment::create_config`, which knows only the declaration
 		let mut config = config;
-		config.set_backend(
-			backend.to_json(&deployment.backend_name(&stack)),
-		);
+		config.set_backend(backend.to_json(&deployment.backend_name(&stack)));
 		Self {
 			config,
 			backend,
@@ -276,7 +274,10 @@ impl Project {
 	/// # Errors
 	/// Errors when the app's name is no path within the workspace.
 	pub fn work_dir(&self) -> Result<AbsPath> {
-		self.deployment.work_directory(&self.stack)?.into_abs().xok()
+		self.deployment
+			.work_directory(&self.stack)?
+			.into_abs()
+			.xok()
 	}
 
 	/// Short alias for [`Self::work_dir`], the tofu driver's `-chdir`.
@@ -453,8 +454,12 @@ impl Project {
 		resources: &[String],
 	) -> Result<String> {
 		self.init().await?;
-		tofu::apply_replacing(&self.dir()?, &self.apply_vars().await?, resources)
-			.await
+		tofu::apply_replacing(
+			&self.dir()?,
+			&self.apply_vars().await?,
+			resources,
+		)
+		.await
 	}
 
 	/// Show the current state.
@@ -677,8 +682,7 @@ impl Project {
 		let (Ok(vars), Ok(dir)) = (self.required_vars(), self.dir()) else {
 			return false;
 		};
-		self.init().await.is_ok()
-			&& tofu::state_pull(&dir, &vars).await.is_ok()
+		self.init().await.is_ok() && tofu::state_pull(&dir, &vars).await.is_ok()
 	}
 
 	/// Pull the state through this project's [`StateCrossing`] and push it

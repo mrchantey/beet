@@ -89,11 +89,7 @@ mod test {
 			.call::<In, ()>(input)
 			.await
 			.unwrap();
-		store
-			.get(&fwd_path!("file.bin"))
-			.await
-			.unwrap()
-			.to_vec()
+		store.get(&fwd_path!("file.bin")).await.unwrap().to_vec()
 	}
 
 	#[beet_core::test]

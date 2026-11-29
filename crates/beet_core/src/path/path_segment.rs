@@ -214,7 +214,10 @@ mod test {
 
 	#[crate::test]
 	fn parses_one_segment() {
-		PathSegment::parse("icon.png").unwrap().as_str().xpect_eq("icon.png");
+		PathSegment::parse("icon.png")
+			.unwrap()
+			.as_str()
+			.xpect_eq("icon.png");
 		PathSegment::parse("...").unwrap();
 		for invalid in ["", ".", "..", "a/b", "a\\b"] {
 			PathSegment::parse(invalid).unwrap_err();
@@ -223,10 +226,13 @@ mod test {
 
 	#[crate::test]
 	fn checks_a_template() {
-		for valid in ["{}", "icon-{}.png", "{:016x}.bin", "{}{}", "{{}}x", "a"] {
+		for valid in ["{}", "icon-{}.png", "{:016x}.bin", "{}{}", "{{}}x", "a"]
+		{
 			PathSegment::is_template(valid).xpect_true();
 		}
-		for invalid in ["a/{}", "{name}", "{0}", "{:.0}", "{:/>4}", "", ".", "{"] {
+		for invalid in
+			["a/{}", "{name}", "{0}", "{:.0}", "{:/>4}", "", ".", "{"]
+		{
 			PathSegment::is_template(invalid).xpect_false();
 		}
 	}

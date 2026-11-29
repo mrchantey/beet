@@ -181,7 +181,8 @@ impl SqliteStore {
 	/// absent table. SQL's own concern, like [`execute`](Self::execute).
 	pub async fn ensure_table(&self, table: impl Into<TableSpec>) -> Result {
 		let table = table.into();
-		self.run(move |conn| SqlTable::new(&table)?.ensure(conn)).await
+		self.run(move |conn| SqlTable::new(&table)?.ensure(conn))
+			.await
 	}
 
 	/// Run a query, each row a [`Value::Map`] keyed by column name. The SQL

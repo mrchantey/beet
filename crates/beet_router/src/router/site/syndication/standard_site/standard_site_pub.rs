@@ -123,7 +123,8 @@ impl StandardSitePub {
 	pub const WRITTEN_BY: &str = "publish";
 	/// The well-known path a publication at the root of a site serves its
 	/// uri from, a publication at a path appending it.
-	const WELL_KNOWN: FwdPath = fwd_path!(".well-known/site.standard.publication");
+	const WELL_KNOWN: FwdPath =
+		fwd_path!(".well-known/site.standard.publication");
 
 	/// The `content` def a declaration names unless it says otherwise:
 	/// `org.beet.scene#body`, the post itself as a beet scene.

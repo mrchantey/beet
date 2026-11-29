@@ -127,9 +127,9 @@ pub mod prelude {
 	#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 	pub use crate::webdriver;
 	// Re-export core types used in beet_net's public API
+	pub use beet_core::prelude::FwdPath;
 	pub use beet_core::prelude::MediaBytes;
 	pub use beet_core::prelude::MediaType;
-	pub use beet_core::prelude::FwdPath;
 	pub use beet_core::prelude::SmolPath;
 
 	// Re-export common types from dependencies

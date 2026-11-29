@@ -197,12 +197,15 @@ mod test {
 		let mut world = World::new();
 		let route = world.spawn_empty().id();
 		let mut stack = RequestContextStack::default();
-		stack.push(RequestContext::new(
-			RequestParts::get("docs/intro"),
-			route,
-			route,
-			route,
-		).unwrap());
+		stack.push(
+			RequestContext::new(
+				RequestParts::get("docs/intro"),
+				route,
+				route,
+				route,
+			)
+			.unwrap(),
+		);
 		world.insert_resource(stack);
 		world
 			.run_system_cached(|stack: Res<RequestContextStack>| {
@@ -220,18 +223,24 @@ mod test {
 		let outer = world.spawn_empty().id();
 		let inner = world.spawn_empty().id();
 		let mut stack = RequestContextStack::default();
-		stack.push(RequestContext::new(
-			RequestParts::get("outer"),
-			outer,
-			outer,
-			outer,
-		).unwrap());
-		stack.push(RequestContext::new(
-			RequestParts::get("inner"),
-			inner,
-			inner,
-			inner,
-		).unwrap());
+		stack.push(
+			RequestContext::new(
+				RequestParts::get("outer"),
+				outer,
+				outer,
+				outer,
+			)
+			.unwrap(),
+		);
+		stack.push(
+			RequestContext::new(
+				RequestParts::get("inner"),
+				inner,
+				inner,
+				inner,
+			)
+			.unwrap(),
+		);
 		stack.current().route().xpect_eq(inner);
 		stack.pop();
 		stack.current().route().xpect_eq(outer);

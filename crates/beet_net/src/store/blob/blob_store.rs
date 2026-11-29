@@ -648,11 +648,8 @@ pub mod store_test {
 		// a subdir lists its own keys, never a sibling sharing its name's start
 		let sibling = fwd_path!("dir.txt");
 		store.insert(&sibling, body.clone()).await.unwrap();
-		let mut listed = store
-			.with_subdir(fwd_path!("dir"))
-			.list()
-			.await
-			.unwrap();
+		let mut listed =
+			store.with_subdir(fwd_path!("dir")).list().await.unwrap();
 		listed.sort();
 		listed.xpect_eq(vec![
 			fwd_path!("file.txt"),

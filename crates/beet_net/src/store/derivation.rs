@@ -760,9 +760,9 @@ mod test {
 			.id();
 		let text = text.to_string();
 		let inserted = store.clone();
-		async_ext::block_on(async move {
-			inserted.insert(&SOURCE, text).await
-		})
+		async_ext::block_on(
+			async move { inserted.insert(&SOURCE, text).await },
+		)
 		.unwrap();
 		(world, entity, store, runs)
 	}
@@ -823,11 +823,7 @@ mod test {
 			.unwrap()
 			.xpect_false();
 		runs.get().xpect_eq(2);
-		store
-			.get(&DERIVED)
-			.await
-			.unwrap()
-			.xpect_eq(written);
+		store.get(&DERIVED).await.unwrap().xpect_eq(written);
 		store.insert(&SOURCE, "second").await.unwrap();
 		rewrite(&mut world, entity, &store)
 			.await
@@ -853,11 +849,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(Freshness::Fresh);
 		runs.get().xpect_eq(1);
-		store
-			.get(&DERIVED)
-			.await
-			.unwrap()
-			.xpect_eq(written);
+		store.get(&DERIVED).await.unwrap().xpect_eq(written);
 	}
 
 	#[beet_core::test]
@@ -893,10 +885,7 @@ mod test {
 		})
 		.unwrap();
 		store
-			.insert(
-				&DERIVED,
-				MediaType::Json.serialize(&body).unwrap(),
-			)
+			.insert(&DERIVED, MediaType::Json.serialize(&body).unwrap())
 			.await
 			.unwrap();
 		ensure(&mut world, entity, &store)

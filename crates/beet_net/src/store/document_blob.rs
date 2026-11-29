@@ -336,9 +336,14 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
 		let store = todo_store().await;
-		let schema =
-			app.world_mut().spawn(DocumentBlob::new(fwd_path!("schema.json"))).id();
-		let data = app.world_mut().spawn(DocumentBlob::new(fwd_path!("todos.json"))).id();
+		let schema = app
+			.world_mut()
+			.spawn(DocumentBlob::new(fwd_path!("schema.json")))
+			.id();
+		let data = app
+			.world_mut()
+			.spawn(DocumentBlob::new(fwd_path!("todos.json")))
+			.id();
 		app.world_mut().spawn(store).add_children(&[schema, data]);
 		app.update_async().await;
 		(app, schema, data)
@@ -421,10 +426,7 @@ mod test {
 		app.update_async().await;
 
 		store
-			.get_document(
-				SchemaResolver::default(),
-				&fwd_path!("todos.json"),
-			)
+			.get_document(SchemaResolver::default(), &fwd_path!("todos.json"))
 			.await
 			.unwrap()
 			.value

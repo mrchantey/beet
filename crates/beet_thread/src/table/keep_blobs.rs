@@ -120,10 +120,7 @@ mod test {
 			true => request_test::enter(&mut app, window).await,
 			false => app.update(),
 		}
-		let robot = request_test::actor_entity(
-			&mut app,
-			&actor_id!("robot"),
-		);
+		let robot = request_test::actor_entity(&mut app, &actor_id!("robot"));
 
 		for turn in 0..TURNS {
 			let mut entity = app.world_mut().entity_mut(window);

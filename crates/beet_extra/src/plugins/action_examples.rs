@@ -216,7 +216,11 @@ struct RandomScore;
 /// is rejected by the BSX loader.
 #[derive(Debug, Clone, Component, Reflect, MapEntities)]
 #[reflect(Component, MapEntities, Default)]
-pub struct GoTo(#[reflect(@RequiredField)] #[entities] pub Entity);
+pub struct GoTo(
+	#[reflect(@RequiredField)]
+	#[entities]
+	pub Entity,
+);
 
 impl Default for GoTo {
 	fn default() -> Self { Self(Entity::PLACEHOLDER) }
@@ -361,9 +365,11 @@ mod test {
 	/// The scene's [`GoTo`] references bind, so each state jumps to the next.
 	#[beet_core::test]
 	async fn state_machine_scene_runs() {
-		run_scene(include_str!("../../../../examples/action/state_machine.bsx"))
-			.await
-			.xpect_eq(Outcome::PASS);
+		run_scene(include_str!(
+			"../../../../examples/action/state_machine.bsx"
+		))
+		.await
+		.xpect_eq(Outcome::PASS);
 	}
 
 	/// Malenia, mounted below the document root, is still the agent her

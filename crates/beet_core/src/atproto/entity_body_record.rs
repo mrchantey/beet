@@ -233,8 +233,7 @@ mod test {
 
 	#[crate::test]
 	fn writes_flat_and_sorted() {
-		let mut body =
-			EntityBodyRecord::new(nsid!("org.beet.entity"));
+		let mut body = EntityBodyRecord::new(nsid!("org.beet.entity"));
 		body.insert_value(
 			nsid!("com.example.plugin#zed"),
 			value!({ "scale": 0.5 }).try_into().unwrap(),

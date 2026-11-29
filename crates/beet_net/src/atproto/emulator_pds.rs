@@ -100,11 +100,9 @@ impl EmulatorPds {
 	pub fn with_scope(&self, scope: RepoScope) -> Self {
 		let store = match &scope {
 			RepoScope::Public => self.root.clone(),
-			RepoScope::Space { space, author } => {
-				self.root.with_subdir(
-					self.space_dir(space).join_segment(&self.dir_of(author)),
-				)
-			}
+			RepoScope::Space { space, author } => self.root.with_subdir(
+				self.space_dir(space).join_segment(&self.dir_of(author)),
+			),
 		};
 		Self {
 			scope,
@@ -131,8 +129,11 @@ impl EmulatorPds {
 
 	/// Where `space`'s policy is stored once it is created.
 	fn policy_path(&self, space: &SpaceRef) -> Result<FwdPath> {
-		self.space_dir(space)
-			.try_join(format!("{}{}", Self::POLICY, self.suffix()))
+		self.space_dir(space).try_join(format!(
+			"{}{}",
+			Self::POLICY,
+			self.suffix()
+		))
 	}
 
 	/// The space this scope is within, else the error that `act` needs one.
@@ -511,7 +512,8 @@ impl EmulatorPds {
 			.dirs;
 		let mut spaces = Vec::with_capacity(keys.len());
 		for key in keys {
-			let space = SpaceRef::keyed(self.did.clone(), r#type.clone(), &key)?;
+			let space =
+				SpaceRef::keyed(self.did.clone(), r#type.clone(), &key)?;
 			if self.root.exists(&self.policy_path(&space)?).await? {
 				spaces.push(space);
 			}
@@ -757,7 +759,8 @@ mod test {
 				FwdPath::new(format!(
 					"records/com.example.card/a.{}",
 					emulator.storage_format().extension().unwrap()
-				)).unwrap(),
+				))
+				.unwrap(),
 			]);
 			pds.get_record(&collection(), &rkey("a"))
 				.await
@@ -869,7 +872,9 @@ mod test {
 			let exists = async |blob: &BlobRef| {
 				emulator
 					.store()
-					.exists(&FwdPath::new(format!("blobs/{}", blob.cid)).unwrap())
+					.exists(
+						&FwdPath::new(format!("blobs/{}", blob.cid)).unwrap(),
+					)
 					.await
 					.unwrap()
 			};

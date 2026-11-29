@@ -215,15 +215,10 @@ mod test {
 				}),
 			])])
 			.flush();
-		world
-			.resource_mut::<RequestContextStack>()
-			.push(RequestContext::new(
-				RequestParts::get("blog"),
-				root,
-				root,
-				root,
-			)
-			.unwrap());
+		world.resource_mut::<RequestContextStack>().push(
+			RequestContext::new(RequestParts::get("blog"), root, root, root)
+				.unwrap(),
+		);
 		world
 	}
 
@@ -276,7 +271,10 @@ mod test {
 				"+++\ntitle = \"ECS Router\"\ndescription = \"the second one\"\ncreated = \"2025-08-09\"\nauthors = [\"Pete Hayman\"]\n\n[RouteMeta]\nslug = \"ecs-router\"\n+++\n\n# Two",
 			),
 		] {
-			store.insert(&FwdPath::new(path).unwrap(), content).await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), content)
+				.await
+				.unwrap();
 		}
 		let root = world
 			.spawn((store, Router, children![RoutesDir::default()]))

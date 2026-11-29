@@ -458,9 +458,8 @@ mod test {
 
 	/// Compile then release `source`'s todos package.
 	async fn release(source: &BlobStore) -> Result<ReleaseReport> {
-		let compiled = compiler(source)
-			.compile(source, &fwd_path!(ENTRY))
-			.await?;
+		let compiled =
+			compiler(source).compile(source, &fwd_path!(ENTRY)).await?;
 		releaser(source).release(&compiled.package_record).await
 	}
 

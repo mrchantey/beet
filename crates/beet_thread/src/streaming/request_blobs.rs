@@ -220,10 +220,7 @@ mod test {
 		app.world_mut().entity_mut(window).insert(store);
 		app.update();
 		ThreadRecords::reduce_now(app.world_mut());
-		let agent = request_test::actor_entity(
-			&mut app,
-			&actor_id!("looker"),
-		);
+		let agent = request_test::actor_entity(&mut app, &actor_id!("looker"));
 		(app, window, agent)
 	}
 

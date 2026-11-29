@@ -20,7 +20,11 @@ mod test {
 	#[beet_core::test]
 	fn reads_the_request_path() {
 		let parts = RequestParts::get("/api/users/123");
-		parts.url().fwd_path().unwrap().xpect_eq(fwd_path!("api/users/123"));
+		parts
+			.url()
+			.fwd_path()
+			.unwrap()
+			.xpect_eq(fwd_path!("api/users/123"));
 		RequestParts::get("/api/../../secret")
 			.url()
 			.fwd_path()

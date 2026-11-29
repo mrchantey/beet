@@ -115,10 +115,7 @@ mod test {
 			.spawn((PackageFiles::of_entry(&store, &entry), store.clone()))
 			.id();
 		let scoped = world
-			.spawn((
-				ChildOf(root),
-				store.with_subdir(fwd_path!("elsewhere")),
-			))
+			.spawn((ChildOf(root), store.with_subdir(fwd_path!("elsewhere"))))
 			.id();
 		let document = DocPath::parse("widgets/Card.bsx").unwrap();
 		world.with_state::<PackageFilesQuery, _>(|packages| {

@@ -295,7 +295,9 @@ mod test {
 		);
 		world.flush();
 		world.get::<FsStore>(entity).unwrap().path().xpect_eq(
-			ServiceAccess::local_store_dir("app--prod--docs").unwrap().into_abs(),
+			ServiceAccess::local_store_dir("app--prod--docs")
+				.unwrap()
+				.into_abs(),
 		);
 		world.get::<BlobStore>(entity).xpect_some();
 		world.get::<TableStore>(entity).xpect_none();
@@ -345,7 +347,9 @@ mod test {
 			.xpect_eq(format!("s3://bucket/{deploy_id}/package"));
 		erased
 			.runtime_uri(ServiceAccess::Local, Some(&deploy_id))
-			.xpect_eq(ServiceAccess::local_store_uri("app--prod--package").unwrap());
+			.xpect_eq(
+				ServiceAccess::local_store_uri("app--prod--package").unwrap(),
+			);
 	}
 
 	/// A declaration naming a memory store names ONE store: every remote read

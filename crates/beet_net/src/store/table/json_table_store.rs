@@ -787,7 +787,10 @@ mod test {
 				.put(table_test::NamedRow::new("a", 1))
 				.await
 				.unwrap();
-			blobs.insert(&FwdPath::new(path).unwrap(), text).await.unwrap();
+			blobs
+				.insert(&FwdPath::new(path).unwrap(), text)
+				.await
+				.unwrap();
 			tables
 				.store_remove()
 				.await
@@ -896,7 +899,9 @@ mod test {
 		let memory = world.spawn(InMemoryBlobStore::new()).flush();
 		world.entity(memory).contains::<BlobStore>().xpect_true();
 		world.entity(memory).contains::<TableStore>().xpect_false();
-		let fs = world.spawn(FsStore::new(WsPath::from(fwd_path!("target")))).flush();
+		let fs = world
+			.spawn(FsStore::new(WsPath::from(fwd_path!("target"))))
+			.flush();
 		world.entity(fs).contains::<BlobStore>().xpect_true();
 		world.entity(fs).contains::<TableStore>().xpect_false();
 		let http = world
@@ -938,7 +943,10 @@ mod test {
 		let database =
 			world.spawn(SqliteStore::memory("nested-lookup")).flush();
 		let directory = world
-			.spawn((FsStore::new(WsPath::from(fwd_path!("target"))), ChildOf(database)))
+			.spawn((
+				FsStore::new(WsPath::from(fwd_path!("target"))),
+				ChildOf(database),
+			))
 			.flush();
 		let leaf = world.spawn(ChildOf(directory)).flush();
 		let found = world

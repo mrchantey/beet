@@ -790,9 +790,11 @@ mod test {
 	async fn removed_file_rescans_the_dir() {
 		let mut world = reactive_world();
 		RaisedErrors::record(&mut world);
-		let (inner, handle) =
-			reactive_fixture(&[("index.md", "# Home"), ("about.md", "# About")])
-				.await;
+		let (inner, handle) = reactive_fixture(&[
+			("index.md", "# Home"),
+			("about.md", "# About"),
+		])
+		.await;
 		let root = spawn_routes(
 			&mut world,
 			inner,
@@ -1066,13 +1068,10 @@ mod test {
 		RoutesDir::route_path_for(&fwd_path!("blog/index.bsx"), None)
 			.unwrap()
 			.xpect_eq(fwd_path!("blog"));
-		RoutesDir::route_path_for(
-			&fwd_path!("blog/index.bsx"),
-			Some(&slugged),
-		)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("no page segment of its own");
+		RoutesDir::route_path_for(&fwd_path!("blog/index.bsx"), Some(&slugged))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no page segment of its own");
 	}
 
 	/// A filtered root dir and a scoped dir under a `<Route>` compose to the urls
@@ -1093,7 +1092,9 @@ mod test {
 			(Router, children![
 				RoutesDir::default()
 					.with_filter(GlobFilter::default().with_exclude("blog/**")),
-				(PathPartial::new("blog"), children![RoutesDir::new(fwd_path!("blog"))])
+				(PathPartial::new("blog"), children![RoutesDir::new(
+					fwd_path!("blog")
+				)])
 			]),
 		)
 		.await;
@@ -1174,7 +1175,9 @@ mod test {
 			.get::<Layout>()
 			.unwrap()
 			.clone()
-			.xpect_eq(Layout::document(fwd_path!("templates/ArticleLayout.bsx")));
+			.xpect_eq(Layout::document(fwd_path!(
+				"templates/ArticleLayout.bsx"
+			)));
 	}
 
 	/// A dir declaring its own [`FrontmatterType`] redirects the unsectioned

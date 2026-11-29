@@ -585,7 +585,8 @@ mod test {
 	/// scene round-trips a memory store onto its data.
 	#[beet_core::test]
 	async fn from_reflect_joins_the_backing() {
-		let store = InMemoryBlobStore::named("reflected").with_subdir(fwd_path!("docs"));
+		let store = InMemoryBlobStore::named("reflected")
+			.with_subdir(fwd_path!("docs"));
 		store
 			.insert(&fwd_path!("a.txt"), Bytes::from_static(b"hi"))
 			.await

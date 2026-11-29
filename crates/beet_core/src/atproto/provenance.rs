@@ -208,7 +208,10 @@ mod test {
 	fn created_reads_as_iso8601() {
 		let provenance = Provenance {
 			created: Timestamp::from_secs(0),
-			sources: vec![ProvenanceSource::file(fwd_path!("logo.png"), b"logo")],
+			sources: vec![ProvenanceSource::file(
+				fwd_path!("logo.png"),
+				b"logo",
+			)],
 			ttl: None,
 		};
 		let json = MediaType::Json.serialize(&provenance).unwrap();

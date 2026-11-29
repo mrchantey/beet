@@ -435,8 +435,8 @@ pub(super) mod test {
 		/// [`Site::new`] at `homepage`, its publication in `publisher`.
 		pub async fn with(homepage: &str, publisher: Pds) -> Self {
 			let store = BlobStore::temp();
-			let icon =
-				IconSet::new(fwd_path!("assets/logo/logo.png")).publication_icon();
+			let icon = IconSet::new(fwd_path!("assets/logo/logo.png"))
+				.publication_icon();
 			store.insert(&icon, png(512, 512)).await.unwrap();
 			store
 				.insert(&FwdPath::new(CARD).unwrap(), png(1200, 630))

@@ -50,9 +50,6 @@ mod line_col;
 mod once_value;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]
 mod panic_context;
-/// The test a thread runs code for, followed into the tasks it spawns.
-#[cfg(all(feature = "std", feature = "testing"))]
-mod test_scope;
 /// Poll a function until it finishes or a deadline expires.
 #[cfg(feature = "std")]
 pub mod poll_ext;
@@ -69,6 +66,9 @@ pub mod str_ext;
 /// Stream conversion utilities for byte-to-text streaming.
 #[cfg(feature = "std")]
 pub mod stream_ext;
+/// The test a thread runs code for, followed into the tasks it spawns.
+#[cfg(all(feature = "std", feature = "testing"))]
+mod test_scope;
 pub use into_option::*;
 #[cfg(feature = "std")]
 pub use stream_ext::TextStream;
@@ -114,10 +114,10 @@ pub use line_col::*;
 pub use once_value::*;
 #[cfg(any(feature = "std", feature = "testing_embedded"))]
 pub(crate) use panic_context::*;
-#[cfg(all(feature = "std", feature = "testing"))]
-pub use test_scope::*;
 #[cfg(feature = "rand")]
 pub use secure_random::*;
+#[cfg(all(feature = "std", feature = "testing"))]
+pub use test_scope::*;
 pub use timestamp::*;
 pub use tree::*;
 pub use type_filter::*;

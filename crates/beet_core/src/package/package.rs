@@ -238,9 +238,7 @@ pub struct Dependencies(pub BTreeMap<PackageName, Dependency>);
 /// What a [`Dependency`] resolved to: a release for a version requirement, a
 /// branch's package record for `#branch`, or for a path within one source
 /// directory that package's package record.
-#[derive(
-	Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct ResolvedDependency {
 	/// The account it lives in.

@@ -171,7 +171,10 @@ mod test {
 		for (path, bytes) in
 			[("photo.png", png(4, 3)), ("cover.png", png(2, 1))]
 		{
-			store.insert(&FwdPath::new(path).unwrap(), bytes).await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), bytes)
+				.await
+				.unwrap();
 		}
 		let mut world = syndication_world(Some("https://beet.org"));
 		let router = world

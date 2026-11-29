@@ -102,7 +102,9 @@ pub fn decompress(bytes: &[u8]) -> Result<Vec<u8>> {
 /// One line per element of `value`, a sequence, through the data model.
 pub(crate) fn serialize<T: serde::Serialize>(value: &T) -> Result<Vec<u8>> {
 	match Value::from_serde(value)? {
-		Value::List(items) => join(items.iter().map(Value::to_json_string)).xok(),
+		Value::List(items) => {
+			join(items.iter().map(Value::to_json_string)).xok()
+		}
 		other => bevybail!(
 			"JSONL writes a sequence, one value per line, not {}",
 			other.kind()
@@ -135,10 +137,16 @@ mod test {
 	}
 
 	fn rows() -> Vec<Row> {
-		vec![Row { id: 1, name: "a".into() }, Row {
-			id: 2,
-			name: "b".into(),
-		}]
+		vec![
+			Row {
+				id: 1,
+				name: "a".into(),
+			},
+			Row {
+				id: 2,
+				name: "b".into(),
+			},
+		]
 	}
 
 	#[crate::test]
@@ -152,7 +160,10 @@ mod test {
 			.unwrap()
 			.xpect_eq(rows());
 		MediaType::Jsonl
-			.serialize(&Row { id: 1, name: "a".into() })
+			.serialize(&Row {
+				id: 1,
+				name: "a".into(),
+			})
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("writes a sequence");
@@ -167,7 +178,10 @@ mod test {
 			packed[..4].to_vec().xpect_eq(vec![0x28, 0xb5, 0x2f, 0xfd]);
 			jsonl_ext::split(&jsonl_ext::decompress(&packed).unwrap())
 				.unwrap()
-				.xpect_eq(vec!["{\"a\":1}".to_string(), "{\"a\":2}".to_string()]);
+				.xpect_eq(vec![
+					"{\"a\":1}".to_string(),
+					"{\"a\":2}".to_string(),
+				]);
 		}
 	}
 }

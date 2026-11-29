@@ -58,10 +58,9 @@ pub fn assert_constructible(
 	use bevy_reflect::std_traits::ReflectDefault;
 	if registration.data::<ReflectDefault>().is_some()
 		|| registration.data::<ReflectFromWorld>().is_some()
-		|| registration
-			.data::<ReflectFromReflect>()
-			.is_some_and(|from_reflect| from_reflect.from_reflect(value).is_some())
-	{
+		|| registration.data::<ReflectFromReflect>().is_some_and(
+			|from_reflect| from_reflect.from_reflect(value).is_some(),
+		) {
 		return OK;
 	}
 	let absent = match (registration.type_info(), value.reflect_ref()) {

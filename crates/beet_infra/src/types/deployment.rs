@@ -80,7 +80,8 @@ impl Deployment {
 	pub fn work_directory(&self, stack: &ResolvedStack) -> Result<WsPath> {
 		match &self.work_directory {
 			Some(dir) => dir.clone().xok(),
-			None => WsPath::from(fwd_path!("target/infra")).try_join(stack.app_name()),
+			None => WsPath::from(fwd_path!("target/infra"))
+				.try_join(stack.app_name()),
 		}
 	}
 

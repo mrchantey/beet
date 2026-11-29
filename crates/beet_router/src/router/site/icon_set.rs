@@ -618,9 +618,11 @@ mod test {
 
 	/// The image at `path` in `store`.
 	async fn image(store: &BlobStore, path: &str) -> image::RgbaImage {
-		image::load_from_memory(&store.get(&FwdPath::new(path).unwrap()).await.unwrap())
-			.unwrap()
-			.into_rgba8()
+		image::load_from_memory(
+			&store.get(&FwdPath::new(path).unwrap()).await.unwrap(),
+		)
+		.unwrap()
+		.into_rgba8()
 	}
 
 	#[beet_core::test]
@@ -813,8 +815,14 @@ mod test {
 		};
 		let mut world = icon_world();
 		let store = BlobStore::temp();
-		store.insert(&FwdPath::new(SVG).unwrap(), svg("#fff")).await.unwrap();
-		store.insert(&FwdPath::new(DARK).unwrap(), svg("#000")).await.unwrap();
+		store
+			.insert(&FwdPath::new(SVG).unwrap(), svg("#fff"))
+			.await
+			.unwrap();
+		store
+			.insert(&FwdPath::new(DARK).unwrap(), svg("#000"))
+			.await
+			.unwrap();
 		let icon_set = IconSet::new(SVG).with_dark(DARK);
 		let entity = world.spawn(icon_set.clone()).flush();
 		ensure(&mut world, entity, &store).await;
@@ -831,7 +839,10 @@ mod test {
 			.clone()
 			.xpect_eq(Some("/branding/favicon-dark.svg".into()));
 		// a changed dark drawing regenerates the set
-		store.insert(&FwdPath::new(DARK).unwrap(), svg("#111")).await.unwrap();
+		store
+			.insert(&FwdPath::new(DARK).unwrap(), svg("#111"))
+			.await
+			.unwrap();
 		ensure(&mut world, entity, &store)
 			.await
 			.to_string()

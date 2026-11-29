@@ -275,10 +275,9 @@ mod test {
 		]);
 
 		run(sync(true)).await.unwrap();
-		listed(&target).await.xpect_eq(vec![
-			fwd_path!("a.txt"),
-			fwd_path!("nested/b.txt"),
-		]);
+		listed(&target)
+			.await
+			.xpect_eq(vec![fwd_path!("a.txt"), fwd_path!("nested/b.txt")]);
 	}
 
 	/// Every option reaches the sync: folders, the filter, size alone and the
@@ -295,7 +294,9 @@ mod test {
 			("in/blobs/b.png", "b"),
 			("out.txt", "o"),
 		] {
-			src.insert(&FwdPath::new(path).unwrap(), body).await.unwrap();
+			src.insert(&FwdPath::new(path).unwrap(), body)
+				.await
+				.unwrap();
 		}
 		dest.insert(&fwd_path!("to/a.txt"), "old").await.unwrap();
 		let sync = || StoreSync {
@@ -477,7 +478,10 @@ mod test {
 		.await
 		.unwrap()
 		.0
-		.xpect_eq(format!("fs:{}", WsPath::from(fwd_path!("store")).into_abs()));
+		.xpect_eq(format!(
+			"fs:{}",
+			WsPath::from(fwd_path!("store")).into_abs()
+		));
 		resolved(
 			r#"<DynamoTableBlock bx:ref="table" label="table"/>
 			<StoreSync src={$table} dest="memory://d"/>"#,

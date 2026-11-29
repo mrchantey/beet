@@ -69,7 +69,10 @@ async fn site_store() -> BlobStore {
 			r#"<Fragment {DocMeta{title: "The Spread"}} {RouteMeta{order: 2}}><p>spread body</p></Fragment>"#,
 		),
 	] {
-		store.insert(&FwdPath::new(path).unwrap(), content).await.unwrap();
+		store
+			.insert(&FwdPath::new(path).unwrap(), content)
+			.await
+			.unwrap();
 	}
 	store
 }
@@ -406,10 +409,7 @@ async fn an_instance_carries_boot() {
 		.await
 		.unwrap();
 	store
-		.insert(
-			&fwd_path!("main.bsx"),
-			"<Instance document=\"serve.bsx\"/>",
-		)
+		.insert(&fwd_path!("main.bsx"), "<Instance document=\"serve.bsx\"/>")
 		.await
 		.unwrap();
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();

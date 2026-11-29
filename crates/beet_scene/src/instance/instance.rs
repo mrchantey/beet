@@ -294,9 +294,12 @@ mod test {
 		markup: &str,
 	) -> Entity {
 		let body = BsxParser::body(world, markup).unwrap();
-		let template =
-			DynamicTemplate::reflect_at(world, &body, &FwdPath::new(path).unwrap())
-				.unwrap();
+		let template = DynamicTemplate::reflect_at(
+			world,
+			&body,
+			&FwdPath::new(path).unwrap(),
+		)
+		.unwrap();
 		let root = world.spawn(PackageFiles::new(store.clone())).id();
 		world.entity_mut(root).insert_template(template).unwrap();
 		settle(world).await;
@@ -485,10 +488,7 @@ mod test {
 		let (mut world, store) = package(&[("Card.bsx", "<i/>")]).await;
 		let markup = r#"<main><Instance document="./Card"/></main>"#;
 		spawn(&mut world, &store, "main.bsx", markup).await;
-		store
-			.insert(&fwd_path!("Card.bsx"), "<b/>")
-			.await
-			.unwrap();
+		store.insert(&fwd_path!("Card.bsx"), "<b/>").await.unwrap();
 		let root = spawn(&mut world, &store, "main.bsx", markup).await;
 		outline(&world, root).xpect_eq("<main><i></i></main>");
 		world.trigger(BlobEvent::new(

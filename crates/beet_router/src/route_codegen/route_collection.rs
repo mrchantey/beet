@@ -129,8 +129,9 @@ impl RouteCollection {
 			let Some(ext) = store_path.extension() else {
 				continue;
 			};
-			let route_path =
-				self.base_route.join(&RoutesDir::route_path_of(&store_path)?);
+			let route_path = self
+				.base_route
+				.join(&RoutesDir::route_path_of(&store_path)?);
 			match ext {
 				"rs" => {
 					let bytes = store.get(&store_path).await?;

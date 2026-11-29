@@ -295,14 +295,9 @@ impl SceneHost {
 	/// for: the server's first boot writes it off a task.
 	async fn published(&self) -> Value {
 		let store = &self.store;
-		poll_ext::poll_async(async || {
-			match store.exists(&FORK).await? {
-				true => store
-					.get(&FORK)
-					.await
-					.map(ControlFlow::Break),
-				false => Ok(ControlFlow::Continue(())),
-			}
+		poll_ext::poll_async(async || match store.exists(&FORK).await? {
+			true => store.get(&FORK).await.map(ControlFlow::Break),
+			false => Ok(ControlFlow::Continue(())),
 		})
 		.await
 		.map(|bytes| json_ext::from_slice(&bytes).unwrap())

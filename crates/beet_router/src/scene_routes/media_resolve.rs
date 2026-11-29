@@ -323,7 +323,10 @@ mod test {
 			("poster.png", png(2, 1)),
 			("clip.mp4", b"not really a video".to_vec()),
 		] {
-			store.insert(&FwdPath::new(path).unwrap(), bytes).await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), bytes)
+				.await
+				.unwrap();
 		}
 		let mut world = syndication_world(Some("https://beet.org"));
 		let router = world

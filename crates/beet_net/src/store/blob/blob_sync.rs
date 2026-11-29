@@ -274,7 +274,10 @@ mod test {
 	}
 
 	fn paths(paths: &[&str]) -> Vec<FwdPath> {
-		paths.iter().map(|path| FwdPath::new(path).unwrap()).collect()
+		paths
+			.iter()
+			.map(|path| FwdPath::new(path).unwrap())
+			.collect()
 	}
 
 	/// A filesystem destination not yet made is empty, so a dry run reports
@@ -350,9 +353,7 @@ mod test {
 		let report = sync.run().await.unwrap();
 		report.removed.xpect_eq(Vec::<FwdPath>::new());
 		report.kept.xpect_eq(paths(&["stale.txt"]));
-		report
-			.to_string()
-			.xpect_contains("kept 1 the source lacks");
+		report.to_string().xpect_contains("kept 1 the source lacks");
 		dest.exists(&fwd_path!("stale.txt"))
 			.await
 			.unwrap()

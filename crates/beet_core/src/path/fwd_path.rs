@@ -34,11 +34,12 @@ use std::path::Path;
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 // serde through the string so a deserialized path holds the invariants
+#[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(
-	feature = "serde",
-	serde(try_from = "SmolStr", into = "SmolStr")
+	feature = "tokens",
+	derive(ToTokens),
+	to_tokens(FwdPath::from_canonical)
 )]
-#[cfg_attr(feature = "tokens", derive(ToTokens), to_tokens(FwdPath::from_canonical))]
 pub struct FwdPath(SmolPath);
 
 impl FwdPath {
@@ -56,9 +57,7 @@ impl FwdPath {
 			);
 		}
 		if cleaned.segments().first() == Some(&"..") {
-			bevybail!(
-				"the path `{raw}` climbs out of its container with `..`"
-			);
+			bevybail!("the path `{raw}` climbs out of its container with `..`");
 		}
 		Self(cleaned).xok()
 	}
@@ -79,7 +78,8 @@ impl FwdPath {
 				if len == 0
 					|| (len == 1 && bytes[start] == b'.')
 					|| (len == 2
-						&& bytes[start] == b'.' && bytes[start + 1] == b'.')
+						&& bytes[start] == b'.'
+						&& bytes[start + 1] == b'.')
 				{
 					return false;
 				}
@@ -108,10 +108,9 @@ impl FwdPath {
 		match (self.is_empty(), path.is_empty()) {
 			(_, true) => self.clone(),
 			(true, false) => path.clone(),
-			(false, false) => Self(SmolPath::new_unchecked(format!(
-				"{}/{}",
-				self.0, path.0
-			))),
+			(false, false) => {
+				Self(SmolPath::new_unchecked(format!("{}/{}", self.0, path.0)))
+			}
 		}
 	}
 
@@ -276,7 +275,10 @@ mod test {
 
 	#[crate::test]
 	fn refuses_a_root() {
-		FwdPath::new("/a").unwrap_err().to_string().xpect_contains("rooted");
+		FwdPath::new("/a")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("rooted");
 		FwdPath::new("/").unwrap_err();
 		FwdPath::new("").unwrap().as_str().xpect_eq("");
 	}
@@ -307,7 +309,8 @@ mod test {
 		for valid in ["", "a", "a/b.txt", ".hidden/x", "a..b"] {
 			FwdPath::is_canonical(valid).xpect_true();
 		}
-		for invalid in ["/a", "a/", "a//b", "./a", "a/./b", "../a", "a/..", "a\\b"]
+		for invalid in
+			["/a", "a/", "a//b", "./a", "a/./b", "../a", "a/..", "a\\b"]
 		{
 			FwdPath::is_canonical(invalid).xpect_false();
 		}

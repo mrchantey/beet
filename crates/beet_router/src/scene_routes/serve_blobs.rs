@@ -391,7 +391,10 @@ mod test {
 	async fn lists_keys_as_json() {
 		let store = BlobStore::temp();
 		for path in ["main.bsx", "docs/a.md", "docs/b/c.md"] {
-			store.insert(&FwdPath::new(path).unwrap(), "x").await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), "x")
+				.await
+				.unwrap();
 		}
 		let mut world = router_world();
 		let root = world
@@ -438,7 +441,10 @@ mod test {
 			("docs/a.md", "# a"),
 			("docs/b/c.md", "# c"),
 		] {
-			store.insert(&FwdPath::new(path).unwrap(), body).await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), body)
+				.await
+				.unwrap();
 		}
 		let (mut server, on_spawn) =
 			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);

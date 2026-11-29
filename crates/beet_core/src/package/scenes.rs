@@ -220,9 +220,7 @@ pub struct Scenes(pub BTreeMap<FwdPath, SceneRef>);
 /// empty when it was not one. Provenance lives here, never on the scene
 /// record, which is pure content shared by any number of branches and
 /// releases.
-#[derive(
-	Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct SceneRef {
 	/// The scene record as it was, what a loader verifies a fetch against.

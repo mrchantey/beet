@@ -20,9 +20,7 @@ use crate::prelude::*;
 /// uri.rkey().as_str().xpect_eq("3mw72aaeuj22n");
 /// uri.scope().xpect_eq(RepoScope::Public);
 /// ```
-#[derive(
-	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]

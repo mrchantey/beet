@@ -38,11 +38,8 @@ mod test {
 	#[beet_core::test]
 	async fn lists_empty_subdir() {
 		let store = BlobStore::temp();
-		let result = store
-			.with_subdir(fwd_path!("empty"))
-			.list()
-			.await
-			.unwrap();
+		let result =
+			store.with_subdir(fwd_path!("empty")).list().await.unwrap();
 		result.xpect_eq(vec![]);
 	}
 
@@ -62,11 +59,8 @@ mod test {
 			.await
 			.unwrap();
 
-		let mut result = store
-			.with_subdir(fwd_path!("subdir"))
-			.list()
-			.await
-			.unwrap();
+		let mut result =
+			store.with_subdir(fwd_path!("subdir")).list().await.unwrap();
 		result.sort();
 		result.xpect_eq(vec![fwd_path!("a.txt"), fwd_path!("b.txt")]);
 	}

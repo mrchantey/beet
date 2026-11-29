@@ -95,8 +95,10 @@ impl ScriptDerivation {
 		self.resources
 			.iter()
 			.fold(
-				Derivation::new(self.dir.try_join(format!("{stem}.derived.json"))?)
-					.with_input(self.src.clone()),
+				Derivation::new(
+					self.dir.try_join(format!("{stem}.derived.json"))?,
+				)
+				.with_input(self.src.clone()),
 				|derivation, resource| {
 					derivation.with_resource(resource.clone())
 				},
@@ -161,10 +163,8 @@ mod test {
 			.flush();
 		let inserted = store.clone();
 		let script = script.to_string();
-		async_ext::block_on(async move {
-			inserted.insert(&SRC, script).await
-		})
-		.unwrap();
+		async_ext::block_on(async move { inserted.insert(&SRC, script).await })
+			.unwrap();
 		(world, entity, store)
 	}
 

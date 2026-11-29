@@ -34,11 +34,12 @@ use core::str::FromStr;
 	Component,
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(
-	feature = "serde",
-	serde(try_from = "SmolStr", into = "SmolStr")
+	feature = "tokens",
+	derive(ToTokens),
+	to_tokens(WsPath::from_fwd_path)
 )]
-#[cfg_attr(feature = "tokens", derive(ToTokens), to_tokens(WsPath::from_fwd_path))]
 pub struct WsPath(FwdPath);
 
 impl WsPath {
@@ -171,7 +172,10 @@ mod test {
 
 	#[crate::test]
 	fn cleans_and_refuses_what_leaves() {
-		WsPath::new("Cargo.toml").unwrap().as_str().xpect_eq("Cargo.toml");
+		WsPath::new("Cargo.toml")
+			.unwrap()
+			.as_str()
+			.xpect_eq("Cargo.toml");
 		WsPath::new("foo/../Cargo.toml")
 			.unwrap()
 			.as_str()
@@ -183,7 +187,10 @@ mod test {
 	#[crate::test]
 	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 	fn resolves_to_abs() {
-		WsPath::new(file!()).unwrap().into_abs().xpect_eq(abs_file!());
+		WsPath::new(file!())
+			.unwrap()
+			.into_abs()
+			.xpect_eq(abs_file!());
 		WsPath::new_cwd_rel("Cargo.toml")
 			.unwrap()
 			.as_str()

@@ -132,7 +132,8 @@ mod test {
 			Derivation::new(DERIVED),
 			Action::<BlobStore, EntityBody>::new_async(
 				async |cx: ActionContext<BlobStore>| {
-					let bytes = cx.input.get(&FwdPath::new(SOURCE).unwrap()).await?;
+					let bytes =
+						cx.input.get(&FwdPath::new(SOURCE).unwrap()).await?;
 					EntityBody::default().with_typed(&Provenance::new([
 						ProvenanceSource::file(SOURCE, &bytes),
 					]))
@@ -209,11 +210,9 @@ mod test {
 			.await
 			.unwrap();
 		world.spawn((ChildOf(root), derivation()));
-		world.spawn((
-			ChildOf(root),
-			DirPath(fwd_path!("assets")),
-			children![derivation()],
-		));
+		world.spawn((ChildOf(root), DirPath(fwd_path!("assets")), children![
+			derivation()
+		]));
 		world.spawn((
 			ChildOf(root),
 			elsewhere.clone(),

@@ -106,8 +106,9 @@ impl BlobPage {
 			.with(move |world: &mut World| -> Result<PageRequest> {
 				let content = world.spawn_empty().id();
 				PageRoot::carry(world, route, content);
-				let cx = RequestContext::of_route(world, parts, content, route)?
-					.with_surface(surface);
+				let cx =
+					RequestContext::of_route(world, parts, content, route)?
+						.with_surface(surface);
 				// the page is a request-scoped render like the layout around it, so
 				// its own build gets the same context: that is what lets a route-aware
 				// widget (`<RouteIndex/>`) live in the CONTENT rather than only in a

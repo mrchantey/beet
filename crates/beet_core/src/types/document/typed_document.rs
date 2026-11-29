@@ -399,7 +399,8 @@ mod test {
 			.unwrap()
 			.into_owned()
 			.xpect_eq(ValueSchema::Bool(default()));
-		data.schema.xpect_eq(ValueSchema::document(fwd_path!("schema.json")));
+		data.schema
+			.xpect_eq(ValueSchema::document(fwd_path!("schema.json")));
 	}
 
 	/// The todo app's own shape: the schema document holds the *row* schema and

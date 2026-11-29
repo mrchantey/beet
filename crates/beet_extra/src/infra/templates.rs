@@ -452,7 +452,8 @@ mod test {
 	#[beet_core::test]
 	fn the_worker_example_bakes_its_package_store() {
 		let source = fs_ext::read_to_string(
-			WsPath::from(fwd_path!("examples/infra/cloudflare_workers.bsx")).into_abs(),
+			WsPath::from(fwd_path!("examples/infra/cloudflare_workers.bsx"))
+				.into_abs(),
 		)
 		.unwrap();
 		let mut world = test_world();
@@ -672,9 +673,10 @@ mod test {
 	/// nothing but a boot-time log line to show for it.
 	#[beet_core::test]
 	fn site_stores_survive_the_lean_binary() {
-		let source =
-			fs_ext::read_to_string(WsPath::from(fwd_path!("site/main.bsx")).into_abs())
-				.unwrap();
+		let source = fs_ext::read_to_string(
+			WsPath::from(fwd_path!("site/main.bsx")).into_abs(),
+		)
+		.unwrap();
 		let nodes =
 			BsxNode::parse_document(&source, &BsxParseConfig::bsx()).unwrap();
 		// every declared `bx:ref`, and whether a `bx:cfg` ancestor guards it
@@ -862,8 +864,11 @@ mod test {
 			.xpect_eq(expected.as_str());
 		// ..which locally is backed by a workspace directory rather than the
 		// remote bucket
-		attached_local_dir(&mut world)
-			.xpect_eq(ServiceAccess::local_store_dir(&expected).unwrap().into_abs());
+		attached_local_dir(&mut world).xpect_eq(
+			ServiceAccess::local_store_dir(&expected)
+				.unwrap()
+				.into_abs(),
+		);
 	}
 
 	/// The analytics rollup stack the site entry declares end to end: the

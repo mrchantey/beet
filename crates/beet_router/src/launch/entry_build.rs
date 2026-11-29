@@ -1028,10 +1028,7 @@ mod test {
 		world
 			.run_async_local_then(move |world| async move {
 				for source in ["<Router/>", "<Router {", "<Router/>"] {
-					store
-						.insert(&fwd_path!("main.bsx"), source)
-						.await
-						.unwrap();
+					store.insert(&fwd_path!("main.bsx"), source).await.unwrap();
 					let built = rebuild_watched(
 						&world,
 						store.clone(),

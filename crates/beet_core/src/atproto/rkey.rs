@@ -10,15 +10,7 @@ use crate::prelude::*;
 /// Rkey::parse("a/b").unwrap_err();
 /// ```
 #[derive(
-	Debug,
-	Clone,
-	PartialEq,
-	Eq,
-	PartialOrd,
-	Ord,
-	Hash,
-	Reflect,
-	StringPrimitive,
+	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
 )]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
@@ -118,5 +110,4 @@ mod test {
 		Rkey::parse(&"a".repeat(513)).unwrap_err();
 		Rkey::parse("nsid:app.bsky.feed.post~1").unwrap();
 	}
-
 }

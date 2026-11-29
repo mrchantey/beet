@@ -375,7 +375,10 @@ mod test {
 			"2026/09/15/badclock.toml",
 			"2025/12/31/235959Z.toml",
 		] {
-			store.insert(&FwdPath::new(path).unwrap(), "x").await.unwrap();
+			store
+				.insert(&FwdPath::new(path).unwrap(), "x")
+				.await
+				.unwrap();
 		}
 		handle
 			.newest_dated()

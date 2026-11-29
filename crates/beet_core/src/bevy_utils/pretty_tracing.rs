@@ -564,9 +564,9 @@ mod test {
 		])
 		.unwrap()
 		.output()
-			.unwrap()
-			.status
-			.code()
-			.xpect_eq(Some(0));
+		.unwrap()
+		.status
+		.code()
+		.xpect_eq(Some(0));
 	}
 }

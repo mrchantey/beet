@@ -14,8 +14,8 @@
 mod abs_path;
 mod doc_path;
 mod fwd_path;
-mod path_segment;
 pub mod path_ext;
+mod path_segment;
 mod smol_path;
 mod uri;
 mod url;

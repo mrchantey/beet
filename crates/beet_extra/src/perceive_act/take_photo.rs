@@ -83,9 +83,10 @@ mod test {
 		let store = BlobStore::temp();
 		for index in 0..count {
 			store
-				.insert(&FwdPath::new(format!("{dir}/{index}.jpg")).unwrap(), vec![
-					index as u8,
-				])
+				.insert(
+					&FwdPath::new(format!("{dir}/{index}.jpg")).unwrap(),
+					vec![index as u8],
+				)
 				.await
 				.unwrap();
 		}
@@ -126,9 +127,10 @@ mod test {
 		let store = BlobStore::temp();
 		for index in 0..3usize {
 			store
-				.insert(&FwdPath::new(format!("photos/{index}.jpg")).unwrap(), vec![
-					index as u8,
-				])
+				.insert(
+					&FwdPath::new(format!("photos/{index}.jpg")).unwrap(),
+					vec![index as u8],
+				)
 				.await
 				.unwrap();
 		}

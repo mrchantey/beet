@@ -278,8 +278,7 @@ enum LeafletDef {
 
 const TEXT: Nsid = nsid!("pub.leaflet.blocks.text");
 const IMAGE: Nsid = nsid!("pub.leaflet.blocks.image");
-const UNORDERED_LIST: Nsid =
-	nsid!("pub.leaflet.blocks.unorderedList");
+const UNORDERED_LIST: Nsid = nsid!("pub.leaflet.blocks.unorderedList");
 const ORDERED_LIST: Nsid = nsid!("pub.leaflet.blocks.orderedList");
 const UNORDERED_LIST_ITEM: Nsid =
 	nsid!("pub.leaflet.blocks.unorderedList#listItem");

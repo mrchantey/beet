@@ -422,7 +422,9 @@ impl Url {
 	///
 	/// # Errors
 	/// Errors on a `..` segment, which would climb out of the origin.
-	pub fn fwd_path(&self) -> Result<FwdPath> { FwdPath::from_segments(&self.path) }
+	pub fn fwd_path(&self) -> Result<FwdPath> {
+		FwdPath::from_segments(&self.path)
+	}
 
 	/// A mutable reference to the path segments.
 	pub fn path_mut(&mut self) -> &mut Vec<SmolStr> { &mut self.path }

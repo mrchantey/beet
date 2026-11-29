@@ -356,7 +356,11 @@ mod test {
 		path: &str,
 		kind: BlobEventKind,
 	) {
-		world.trigger(BlobEvent::new(store.base(), FwdPath::new(path).unwrap(), kind));
+		world.trigger(BlobEvent::new(
+			store.base(),
+			FwdPath::new(path).unwrap(),
+			kind,
+		));
 	}
 
 	/// Run one frame (the reactions and the reload dispatch) and settle the
@@ -651,7 +655,10 @@ mod test {
 			.unwrap()
 			.entity;
 		let changed = |paths: &[&str]| {
-			paths.iter().map(|path| FwdPath::new(*path).unwrap()).collect()
+			paths
+				.iter()
+				.map(|path| FwdPath::new(*path).unwrap())
+				.collect()
 		};
 		changed_routes(&mut world, &changed(&["routes/index.md"]))
 			.xpect_eq(Some([home].into_iter().collect()));

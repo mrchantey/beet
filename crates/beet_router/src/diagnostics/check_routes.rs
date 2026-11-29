@@ -155,7 +155,9 @@ impl CheckReport {
 								routes.contains(&node.entity)
 							})
 					})
-					.map(|node| (node.entity, node.path.annotated_path().clone()))
+					.map(|node| {
+						(node.entity, node.path.annotated_path().clone())
+					})
 					.collect::<Vec<_>>();
 				let mut unserved = unregistered_tags(world, root, &config);
 				unserved.extend(failed_routes(world, root, &config));
@@ -785,7 +787,10 @@ mod test {
 				PackageFiles::new(store.clone()),
 				store,
 				Router,
-				children![route::new("post", BlobPage::new(fwd_path!("post.md")))],
+				children![route::new(
+					"post",
+					BlobPage::new(fwd_path!("post.md"))
+				)],
 			))
 			.flush();
 		let mut places = check(&mut world, router)
@@ -888,7 +893,10 @@ mod test {
 							let bytes =
 								cx.input.get(&fwd_path!("notes.md")).await?;
 							EntityBody::default().with_typed(&Provenance::new(
-								[ProvenanceSource::file(fwd_path!("notes.md"), &bytes)],
+								[ProvenanceSource::file(
+									fwd_path!("notes.md"),
+									&bytes,
+								)],
 							))
 						}
 					)
@@ -948,7 +956,10 @@ mod test {
 			.xmap(derived)
 			.is_empty()
 			.xpect_true();
-		store.insert(&fwd_path!("notes.md"), "second").await.unwrap();
+		store
+			.insert(&fwd_path!("notes.md"), "second")
+			.await
+			.unwrap();
 		check(&mut world, router)
 			.await
 			.xmap(derived)
@@ -967,7 +978,8 @@ mod test {
 		let router = derived_notes(
 			&mut world,
 			&store,
-			Derivation::new(fwd_path!("derived/notes.json")).with_written_by("publish"),
+			Derivation::new(fwd_path!("derived/notes.json"))
+				.with_written_by("publish"),
 		);
 		let report = check(&mut world, router).await;
 		report
