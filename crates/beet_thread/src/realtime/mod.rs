@@ -29,11 +29,17 @@
 //!
 //! # The connection
 //!
-//! - **Realtime streamer.** `RealtimeStreamer{voice:".."}` on an agent
-//!   actor, configuration beside its text streamer and never a second action,
-//!   since an entity has one action. The actor's one turn action takes the
-//!   turn on the connection while voice is on, and through its text streamer
-//!   while it is off.
+//! - **Realtime streamer.** `RealtimeStreamer{voice:"..", respond}` on an
+//!   agent actor, configuration beside its text streamer and never a second
+//!   action, since an entity has one action. The actor's one turn action takes
+//!   the turn on the connection while voice is on, and through its text
+//!   streamer while it is off.
+//! - **Who responds.** Whether beet or the provider starts the agent's
+//!   responses, the agent's own setting, never the thread's: under
+//!   `respond: Asked`, the default, a turn asks for one response and ends with
+//!   it, the provider creating and interrupting nothing; under
+//!   `respond: Provider` a turn holds its connection for the life of the call,
+//!   the provider's voice detection creating and cancelling responses.
 //! - **Connection.** One live realtime conversation with a provider
 //!   (`RealtimeConnection`): `connect(config)`, `send(event)`, `recv()`,
 //!   `set_muted(bool)` and the microphone and speaker levels. It belongs to
@@ -100,8 +106,8 @@
 //!
 //! # Spoken shapes
 //!
-//! - **Turn based voice.** The agent's turn asks for one response and ends
-//!   when the response does. The microphone is muted for the agent's turn and
+//! - **Turn based voice.** The agent's turn, under `respond: Asked`, asks for
+//!   one response and ends when the response does. The microphone is muted for the agent's turn and
 //!   the provider's voice detection creates no response of its own, so this
 //!   shape needs no echo cancellation and works on open speakers. The
 //!   person's turn is `UserInput` unchanged, passing once the last word is
@@ -115,10 +121,10 @@
 //!   dropped at once, the post in progress closes as interrupted and the
 //!   `Sequence` moves to the person. The provider's own interruption is off,
 //!   so every provider behaves alike.
-//! - **Full duplex voice.** The same actors under a `Parallel`, the agent's
-//!   turn holding its connection for the life of the call. Whether the agent
-//!   stops when spoken over is its own business, so here it is its
-//!   provider's: the provider's voice detection creates and cancels responses
+//! - **Full duplex voice.** The same actors under a `Parallel`, the agent
+//!   responding by `respond: Provider`, so its turn holds its connection for
+//!   the life of the call. Whether the agent stops when spoken over is its own
+//!   business, so here it is its provider's: the provider's voice detection creates and cancels responses
 //!   as it sees fit, and beet interrupts nothing. The pump records what the
 //!   provider did, a cancelled response closing its post as interrupted and
 //!   dropping queued audio. A call ends by a condition raced against the

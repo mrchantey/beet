@@ -128,19 +128,7 @@ bevy_reflect = { version = "0.20", default-features = false, features = ["smol_s
 bitflags = "2"
 thiserror = { version = "2", default-features = false }
 heck = "0.5"
-# grapheme counting for the `DocMeta` limits, which match the atproto lexicons'
-unicode-segmentation = "1"
 send_wrapper = { version = "0.6", features = ["futures"] }
-inventory = "0.3"
-# Link-section test registration for bare-metal targets, where `inventory`'s
-# life-before-main ctors never run (xtensa-lx-rt does not walk `.init_array`).
-# Used by `beet_core/testing_embedded`, whose registration path is cfg'd out on
-# wasm (link sections do not resolve there), leaving the feature inert.
-linkme = "0.3"
-# no_std interrupt-free critical sections; backs the embedded test runner's
-# single-cell async-test registration. The impl is supplied by the target
-# (eg esp-hal), beet_core only takes the `Mutex`/`with` API.
-critical-section = "1"
 itertools = { version = "0.14", default-features = false }
 # default-features off (drops `std`) so dependents can compile on no_std;
 # std consumers re-add `uuid/std`. `js`/`rng-getrandom` backends are opt-in per crate.
@@ -159,17 +147,7 @@ rand = { version = "0.10", default-features = false }
 # 0.4: reached through `rand` 0.10, ie beet's own `rand` feature, and `bevy_math`,
 # `bevy_shape` and `bevy_ecs` under `bevy/default`.
 getrandom = { version = "0.4", features = ["wasm_js"] }
-# 0.3: no beet crate asks for it directly, it is reached through ahash (which
-# `material-colors` and the ml stack pull) and tokenizers. beet_core declares it on
-# wasm purely to switch that backend on. uuid stays on its own `js` backend rather
-# than either of these.
-getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
-# 0.2: reached through `age`'s `rand 0.8`. This line selects its wasm backend by
-# feature (`js`), not by the `getrandom_backend` cfg the newer majors read, so
-# beet_core declares it on wasm under `vault` purely to switch that on.
-getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 variadics_please = "2"
-webbrowser = "1"
 
 #💡 logging
 log = "0.4"
@@ -193,28 +171,6 @@ async-lock = "3"
 async-process = "2"
 async-task = "4"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
-
-#💡 media
-# webrtc-rs on its sans-io core. Default features off to drop its default
-# tokio runtime; a consumer re-enables `runtime-smol`, built on the async-*
-# crates, so no tokio enters the tree.
-webrtc = { version = "0.20", default-features = false }
-# webrtc's sans-io core, for the codec, sample and sdp types its async api takes.
-rtc = "0.20"
-# Audio devices: ALSA on Linux (through PipeWire's ALSA layer on a PipeWire
-# desktop), CoreAudio, WASAPI. Default features are already none.
-cpal = "0.18"
-# The lock-free ring a device callback copies into: no allocation, lock or log.
-crossbeam-queue = "0.3"
-# Resampling between a device's rate and 48 kHz. Default features off drop the
-# fft resampler, which beet_av does not use.
-rubato = { version = "5", default-features = false }
-# Pure rust port of WebRTC's audio processing: echo cancellation (AEC3), noise
-# suppression and gain control (AGC2).
-sonora = "0.3"
-# Opus encode and decode. Builds libopus from source, so a build needs CMake
-# and a C compiler.
-opus = "0.4"
 
 # default-features off to drop russh's `aws-lc-rs` backend: beet_net selects the
 # pure-rust `ring` one instead (aws-lc-rs needs a C/cmake toolchain, which the
@@ -242,7 +198,6 @@ syn = { version = "2", features = [
 ] }
 quote = "1"
 proc-macro2 = { version = "1", features = ["span-locations"] }
-proc-macro2-diagnostics = "0.10"
 prettyplease = "0.2"
 
 #💡 attributes
@@ -254,22 +209,11 @@ extend = "1"
 libc = "0.2"
 bytes = { version = "1", default-features = false }
 smol_str = { version = "0.2", default-features = false }
-# no_std by default (alloc only); the minimum tofu release a config pins.
-semver = { version = "1", default-features = false }
 # insertion-ordered map, no_std (alloc); `Map` keys a scene's entities in child order.
 indexmap = { version = "2", default-features = false }
-# `Map`'s table hasher, seeded by beet rather than bevy's public fixed seed
-foldhash = { version = "0.2", default-features = false }
 # no_std by default; std consumers re-enable `serde/std` (eg via `beet_core/std`).
 serde = { version = "1", default-features = false, features = ["derive"] }
-# only the reference beet_core's own json is tested against, a dev-dependency
-serde_json = { version = "1", default-features = false, features = ["alloc"] }
-# QuickJS engine via high-level bindings to the bundled C engine. `rust-alloc`
-# routes allocation through Rust's global allocator instead of libc's malloc; the
-# std vs bare-metal mode is selected on beet_action's `quickjs` feature edge.
-rquickjs = { version = "0.14", default-features = false, features = ["rust-alloc"] }
 postcard = { version = "1", features = ["alloc"] }
-serde_plain = "1"
 # no_std by default (alloc only); std consumers re-enable `base64/std`.
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # no_std by default, since `beet_core` computes every content id with it.
@@ -280,46 +224,6 @@ hmac = { version = "0.13", default-features = false }
 # protocol's credential keys and key encapsulation. The generation matching
 # `sha2 0.11` and `hmac 0.13`; no tokio, compiles to wasm.
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdsa", "sha256"] }
-# SQLite for the `SqliteStore` backend: `bundled` compiles the engine in rather
-# than linking a system library, so it cross-compiles like the rest of the tree.
-# `ffi-sqlite-wasm-rs` is how it reaches the browser: rusqlite swaps
-# `libsqlite3-sys` (which will not link for wasm) for `sqlite-wasm-rs` on
-# `wasm32-unknown-unknown` through its own target table, so the feature is inert
-# everywhere else and `bundled` degrades to nothing there (its
-# `libsqlite3-sys?/bundled` is a weak optional). `sqlite-wasm-rs` sets
-# `links = "wsqlite3"`, so exactly one version may be in the graph: never depend
-# on it directly, let rusqlite pick it.
-rusqlite = { version = "0.40", default-features = false, features = ["bundled", "ffi-sqlite-wasm-rs"] }
-# the deflate an Office part is stored under (`beet_ui`'s `ooxml`): pure rust
-# (`miniz_oxide`) rather than a zlib link, so it builds on every target.
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-# zstd, under `beet_core`'s `jsonl` (`jsonl_ext`'s `.jsonl.zst`). The C library
-# natively (default-features off drops the legacy formats and the dictionary
-# builder) and `ruzstd`, the pure-rust port of the same format, on wasm: its
-# encoder only reaches the fastest level, so the C library carries the archive
-# grade levels where it can build. `zstdmt` lets the slow level spread a large
-# object over every core.
-zstd = { version = "0.14", default-features = false, features = ["zstdmt"] }
-ruzstd = { version = "0.9", default-features = false, features = ["std", "hash"] }
-# The zip an Office file is (`beet_ui`'s `ooxml` package, `OpcPackage`): only
-# deflate, through the pure rust `flate2` above, so it builds on every target;
-# the other codecs and encryption an Office file never uses stay off.
-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
-# brotli, the encoding a static host serves a wasm artifact under, so `build-wasm`
-# reports the size the wire carries. Pure rust; default-features off drops the
-# C FFI exports, `std` is the `Write`-based encoder.
-brotli = { version = "9", default-features = false, features = ["std"] }
-# SHA-1 for the websocket `Sec-WebSocket-Accept` handshake (RFC 6455). no_std by
-# default; the digest API works on alloc, so consumers need not re-enable `std`.
-sha1 = { version = "0.11", default-features = false }
-# Canonical DAG-CBOR, the encoding a record's cid is computed over
-# (`beet_net`'s `EmulatorPds`), with the `Ipld` model it serializes. Not hand
-# written: deterministic map order, minimal lengths and tag 42 links are rules a
-# hand rolled encoder gets subtly wrong, and a cid that differs from a real
-# PDS's is a snapshot rkey that differs between a bucket and a PDS. Both no_std.
-serde_ipld_dagcbor = { version = "0.6", default-features = false }
-# an image's pixel size read from its header, no decode
-imagesize = { version = "0.15", default-features = false }
 # raster decode, resize and encode: the terminal's `<img>` transmit
 # (`beet_ui/tui`), the cli's qr png (`beet-cli/qrcode`) and the icon set and
 # social card derivations (`beet_router/site_images`, which adds `ico`). No
@@ -332,7 +236,6 @@ resvg = { version = "0.48" }
 # glyph advances, for a social card's text wrap: the font reader `resvg`'s own
 # text layout shapes with, so the version follows the one `usvg` pins
 skrifa = { version = "0.44", default-features = false, features = ["std"] }
-ipld-core = { version = "0.4", default-features = false, features = ["serde"] }
 # MD5 for the store mirror's change detection: S3 answers an object's etag as
 # its MD5, so the local side digests the same way and a sync skips what matches.
 md-5 = { version = "0.11", default-features = false }
@@ -340,41 +243,13 @@ md-5 = { version = "0.11", default-features = false }
 digest = { version = "0.11", default-features = false }
 
 #💡 vault
-# age file encryption (`beet_core/vault`): pure rust, the same format the
-# `age` cli reads. default-features off drops the cli-shaped surface: `ssh`
-# (ssh keys as recipients, which hardware and agent-held keys cannot decrypt),
-# `plugin` (the external plugin protocol) and `cli-common` (prompts, pinentry);
-# `armor` is the text output every vault is written in. 0.11, not 0.12: 0.12
-# adds post-quantum recipients through `ml-kem 0.2`, and russh (0.62 through
-# 0.64) needs `ml-kem 0.3`, which needs `kem 0.3.0`. cargo allows one `kem 0.3`
-# per graph, and `ml-kem` 0.2.2+ pins `=0.3.0-pre.0`, so the lockfile resolves
-# only by falling back to `ml-kem 0.2.1`, whose looser `^0.3.0-pre.0` admits
-# `kem 0.3.0` and then fails to compile against it (E0437, no `Error` on
-# `kem::Decapsulate`). The cost of staying is `proc-macro-error2`'s
-# future-incompat notice, through 0.11's `i18n-embed-fl 0.9`. beet only ever
-# encrypts to x25519 recipients, whose format both versions write identically.
-age = { version = "0.11", default-features = false, features = ["armor"] }
-# `age` embeds its message catalogue through rust-embed, which in a debug build
-# reads the files off the crate source dir at runtime, a path a wasm test has
-# no filesystem for. `debug-embed` compiles them in unconditionally; beet_core
-# names the crate under `vault` purely to switch that on.
-rust-embed = { version = "8", features = ["debug-embed"] }
-# TOML values only (`beet_core/toml`, `MediaType::Toml`): `parse` and
-# `display` are the two directions, `serde` the bridge to `Value`; no
-# `preserve_order` (beet's `Value` map is ordered already) and no `toml_edit`
-# comment preservation.
-toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "preserve_order"] }
 # QR rendering, shared by the cli's png command (`image` on) and the vault
 # `backup --qr` terminal print (`beet_net/qrcode`, unicode only).
 qrcode = { version = "0.14", default-features = false }
 
 #💡 http
-http = "1"
-http-body-util = "0.1"
 
 #💡 tui
-vte = "0.15.0"
-crossterm = { version = "0.29" }
 
 #💡 web
 js-sys = "0.3"

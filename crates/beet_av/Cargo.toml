@@ -27,13 +27,22 @@ echo = ["dep:sonora"]
 opus = ["std", "dep:opus"]
 
 [dependencies]
-rubato = { workspace = true, optional = true }
-sonora = { workspace = true, optional = true }
+# Resampling between a device's rate and 48 kHz. Default features off drop the
+# fft resampler, which beet_av does not use.
+rubato = { version = "5", default-features = false, optional = true }
+# Pure rust port of WebRTC's audio processing: echo cancellation (AEC3), noise
+# suppression and gain control (AGC2).
+sonora = { version = "0.3", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cpal = { workspace = true, optional = true }
-crossbeam-queue = { workspace = true, optional = true }
-opus = { workspace = true, optional = true }
+# Audio devices: ALSA on Linux (through PipeWire's ALSA layer on a PipeWire
+# desktop), CoreAudio, WASAPI. Default features are already none.
+cpal = { version = "0.18", optional = true }
+# The lock-free ring a device callback copies into: no allocation, lock or log.
+crossbeam-queue = { version = "0.3", optional = true }
+# Opus encode and decode. Builds libopus from source, so a build needs CMake
+# and a C compiler.
+opus = { version = "0.4", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { workspace = true, optional = true, features = [

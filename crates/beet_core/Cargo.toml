@@ -239,10 +239,16 @@ rsx = ["beet_core_macros/rsx"]
 beet_core_macros.workspace = true
 beet_core_shared = { workspace = true, optional = true }
 beet_async = { workspace = true, optional = true, default-features = false }
-inventory = { workspace = true, optional = true }
-# Bare-metal test registration (the `testing_embedded` feature); see its docs.
-linkme = { workspace = true, optional = true }
-critical-section = { workspace = true, optional = true }
+inventory = { version = "0.3", optional = true }
+# Link-section test registration for bare-metal targets, where `inventory`'s
+# life-before-main ctors never run (xtensa-lx-rt does not walk `.init_array`).
+# Used by `beet_core/testing_embedded`, whose registration path is cfg'd out on
+# wasm (link sections do not resolve there), leaving the feature inert.
+linkme = { version = "0.3", optional = true }
+# no_std interrupt-free critical sections; backs the embedded test runner's
+# single-cell async-test registration. The impl is supplied by the target
+# (eg esp-hal), beet_core only takes the `Mutex`/`with` API.
+critical-section = { version = "1", optional = true }
 bytes.workspace = true
 bevy.workspace = true
 bevy_reflect.workspace = true
@@ -253,7 +259,8 @@ itertools = { workspace = true, features = ["use_alloc"] }
 send_wrapper = { workspace = true, optional = true }
 smol_str = { workspace = true }
 indexmap = { workspace = true }
-foldhash = { workspace = true }
+# `Map`'s table hasher, seeded by beet rather than bevy's public fixed seed
+foldhash = { version = "0.2", default-features = false }
 heck.workspace = true
 digest.workspace = true
 # the content id a blob and a record are addressed by (`atproto::Cid`)
@@ -265,19 +272,27 @@ bitflags = { workspace = true }
 #💡 path
 pathdiff = { version = "0.2", optional = true }
 either = { version = "1", default-features = false }
-semver.workspace = true
+# no_std by default (alloc only); the minimum tofu release a config pins.
+semver = { version = "1", default-features = false }
 
 #💡 serde
 # Workspace serde is no_std (default-features off); `std` builds re-enable
 # `serde/std` via the `std` feature. `alloc`/`rc` add the no_std collection impls.
 serde = { workspace = true, optional = true, features = ["alloc", "rc"] }
-serde_plain = {workspace = true, optional = true }
+serde_plain = { version = "1", optional = true }
 postcard = { workspace = true, optional = true }
-toml = { workspace = true, optional = true }
-# canonical DAG-CBOR, hand rolling being where map ordering and tag 42 go
-# subtly wrong (`dag_cbor`)
-serde_ipld_dagcbor = { workspace = true, optional = true }
-ipld-core = { workspace = true, optional = true }
+# TOML values only (`beet_core/toml`, `MediaType::Toml`): `parse` and
+# `display` are the two directions, `serde` the bridge to `Value`;
+# `preserve_order` so a table keeps its file order, and no `toml_edit` comment
+# preservation.
+toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "preserve_order"], optional = true }
+# Canonical DAG-CBOR (`dag_cbor`), the encoding a record's cid is computed over
+# (`beet_net`'s `EmulatorPds`), with the `Ipld` model it serializes. Not hand
+# written: deterministic map order, minimal lengths and tag 42 links are rules a
+# hand rolled encoder gets subtly wrong, and a cid that differs from a real
+# PDS's is a snapshot rkey that differs between a bucket and a PDS. Both no_std.
+serde_ipld_dagcbor = { version = "0.6", default-features = false, optional = true }
+ipld-core = { version = "0.4", default-features = false, features = ["serde"], optional = true }
 
 
 #💡 async
@@ -286,10 +301,25 @@ async-channel = { workspace = true, optional = true }
 async-lock = { workspace = true, optional = true }
 
 #💡 vault
-age = { workspace = true, optional = true }
-# age embeds its message catalogue through rust-embed; named here so its
-# `debug-embed` feature is on and a debug wasm build has the catalogue too.
-rust-embed = { workspace = true, optional = true }
+# age file encryption (`beet_core/vault`): pure rust, the same format the
+# `age` cli reads. default-features off drops the cli-shaped surface: `ssh`
+# (ssh keys as recipients, which hardware and agent-held keys cannot decrypt),
+# `plugin` (the external plugin protocol) and `cli-common` (prompts, pinentry);
+# `armor` is the text output every vault is written in. 0.11, not 0.12: 0.12
+# adds post-quantum recipients through `ml-kem 0.2`, and russh (0.62 through
+# 0.64) needs `ml-kem 0.3`, which needs `kem 0.3.0`. cargo allows one `kem 0.3`
+# per graph, and `ml-kem` 0.2.2+ pins `=0.3.0-pre.0`, so the lockfile resolves
+# only by falling back to `ml-kem 0.2.1`, whose looser `^0.3.0-pre.0` admits
+# `kem 0.3.0` and then fails to compile against it (E0437, no `Error` on
+# `kem::Decapsulate`). The cost of staying is `proc-macro-error2`'s
+# future-incompat notice, through 0.11's `i18n-embed-fl 0.9`. beet only ever
+# encrypts to x25519 recipients, whose format both versions write identically.
+age = { version = "0.11", default-features = false, features = ["armor"], optional = true }
+# `age` embeds its message catalogue through rust-embed, which in a debug build
+# reads the files off the crate source dir at runtime, a path a wasm test has
+# no filesystem for. `debug-embed` compiles them in unconditionally; beet_core
+# names the crate under `vault` purely to switch that on.
+rust-embed = { version = "8", features = ["debug-embed"], optional = true }
 
 # tokens dependencies
 syn = { workspace = true, optional = true }
@@ -322,7 +352,7 @@ async-executor = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ## async
-crossterm = { workspace = true, optional = true }
+crossterm = { version = "0.29", optional = true }
 # stdout/stderr fd redirection for `terminal_ext::redirect_std_to_file` (the
 # live TUI keeping logs off the alternate screen, with `crossterm`) and the
 # no-echo tty prompt `terminal_ext::read_secret_line` (`vault`).
@@ -344,23 +374,31 @@ ctrlc = { version = "3", optional = true }
 # the zstd C library, `jsonl`'s native backend. Hosted targets only: a bare
 # metal build (`target_os = "none"`) has no libc for it to compile against.
 [target.'cfg(all(not(target_arch = "wasm32"), not(target_os = "none")))'.dependencies]
-zstd = { workspace = true, optional = true }
+# zstd, under `beet_core`'s `jsonl` (`jsonl_ext`'s `.jsonl.zst`). The C library
+# natively (default-features off drops the legacy formats and the dictionary
+# builder) and `ruzstd`, the pure-rust port of the same format, on wasm: its
+# encoder only reaches the fastest level, so the C library carries the archive
+# grade levels where it can build. `zstdmt` lets the slow level spread a large
+# object over every core.
+zstd = { version = "0.14", default-features = false, features = ["zstdmt"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # the pure-rust zstd, `jsonl`'s backend where the C library cannot build.
-ruzstd = { workspace = true, optional = true }
+ruzstd = { version = "0.9", default-features = false, features = ["std", "hash"], optional = true }
 # force getrandom 0.3's `wasm_js` (WebCrypto) backend into the graph. The wasm
 # rustflags select that backend unconditionally (see `.cargo/config.toml`), so any
 # wasm build with getrandom anywhere in its graph — ahash pulls 0.3 even when
 # beet's own `rand` feature is off — must also enable the matching feature or
-# getrandom fails to compile. No beet crate wants 0.3 itself; it is declared here
-# rather than per-crate since every beet crate depends on beet_core. 0.4 is the
-# major beet's own `rand` feature rides, declared alongside it above.
-getrandom_03 = { workspace = true }
+# getrandom fails to compile. No beet crate wants 0.3 itself, it is reached
+# through ahash (which `material-colors` and the ml stack pull) and tokenizers;
+# it is declared here rather than per-crate since every beet crate depends on
+# beet_core. 0.4 is the major beet's own `rand` feature rides, declared
+# alongside it above, and uuid stays on its own `js` backend.
+getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 # age's `rand 0.8` reaches getrandom 0.2, whose wasm backend is its `js` feature
 # (the `getrandom_backend` cfg only reaches 0.3 and 0.4); named here under
 # `vault` so a wasm vault build links.
-getrandom_02 = { workspace = true, optional = true }
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"], optional = true }
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 js-sys.workspace = true
@@ -424,8 +462,9 @@ web-sys = {workspace = true, features = [
 
 [dev-dependencies]
 md-5 = { workspace = true }
-# the reference the json reader and writer are tested against, in its exact mode
-serde_json = { workspace = true, features = ["std", "float_roundtrip"] }
+# the reference the json reader and writer are tested against, in its exact
+# mode; never a dependency, since beet's json is its own
+serde_json = { version = "1", default-features = false, features = ["alloc", "std", "float_roundtrip"] }
 # A feature-activation shim, and nothing else: it is the only way to turn on the
 # features the unit tests and doctests need without forcing them on every
 # consumer. Nothing under `src/` may name `beet_core::` (write `crate::`, which

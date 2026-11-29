@@ -133,12 +133,14 @@ beet_action = { workspace = true, optional = true, features = ["std", "reflect"]
 bevy.workspace = true
 extend.workspace = true
 bytes.workspace = true
-# the zip an Office file is, read and written by `OpcPackage`
-zip = { workspace = true, optional = true }
-# deflate for `zip`, its pure rust backend
-flate2 = { workspace = true, optional = true }
+# the zip an Office file is, read and written by `OpcPackage`: only deflate,
+# through the pure rust `flate2` below, so it builds on every target; the other
+# codecs and encryption an Office file never uses stay off
+zip = { version = "9", default-features = false, features = ["deflate-flate2"], optional = true }
+# deflate for `zip`, the pure rust `miniz_oxide` rather than a zlib link
+flate2 = { version = "1", default-features = false, features = ["rust_backend"], optional = true }
 libc = { workspace = true, optional = true }
-vte = { workspace = true, optional = true }
+vte = { version = "0.15.0", optional = true }
 base64 = { workspace = true, optional = true }
 # terminal raster decoding: a non-PNG `<img>` (eg a `.jpg`) is decoded and
 # re-encoded to PNG for the kitty `f=100` transmit. PNG + common web formats only.
@@ -157,8 +159,9 @@ postcard = { workspace = true, optional = true }
 heck = { workspace = true, optional = true }
 bitflags = { workspace = true, optional = true }
 thiserror.workspace = true
-# the graphemes `DocMetaRules` counts a title and a description in
-unicode-segmentation.workspace = true
+# the graphemes `DocMetaRules` counts a title and a description in, as the
+# atproto lexicons' limits do
+unicode-segmentation = "1"
 variadics_please.workspace = true
 material-colors = {version = "0.4.2", optional = true }
 # unicode box-drawing text for mermaid diagrams, every family the crate lays

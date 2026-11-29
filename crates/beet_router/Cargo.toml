@@ -164,7 +164,8 @@ bitflags = "2"
 
 serde = {workspace = true, optional=true}
 # the raster formats the web serves, for a Leaflet image block's aspect ratio
-imagesize = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp", "heif", "bmp", "tiff", "ico"] }
+# an image's pixel size read from its header, no decode
+imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "heif", "bmp", "tiff", "ico"], optional = true }
 # an icon set's source decoded, each size resized and encoded
 image = { workspace = true, optional = true, features = ["png", "jpeg", "webp", "ico"] }
 # an svg icon source rasterised at each size rather than traced, and a social
@@ -186,7 +187,7 @@ heck = { workspace = true, optional = true }
 # has no system browser, so it is excluded there. Optional so the no_std embedded
 # router (`std` off) keeps `webbrowser`/`url`/std out of the firmware build.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-webbrowser = { workspace = true, optional = true }
+webbrowser = { version = "1", optional = true }
 
 [dev-dependencies]
 # `fs` + `rand`: the entry-resolution tests walk a real `TempDir` (which the
