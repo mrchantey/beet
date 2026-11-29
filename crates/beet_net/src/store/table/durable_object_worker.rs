@@ -4,6 +4,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use send_wrapper::SendWrapper;
+use wasm_bindgen::prelude::*;
 use worker::SqlStorageValue;
 
 impl DurableObjectStore {
@@ -54,21 +55,30 @@ impl DurableObjectStore {
 }
 
 /// One Durable Object's own SQLite storage as a partition: [`SqlTable`]'s
-/// schema and semantics run through the object's `SqlStorage`. Every statement runs synchronously in the
-/// object's event, which nothing interleaves, and a batch checks every
-/// precondition before it writes ([`SqlTable::apply`]), the object's storage
-/// refusing `BEGIN`.
+/// schema and semantics run through the object's `SqlStorage`. Batches use
+/// `storage.transactionSync`, rolling back every write if any statement fails.
 ///
 /// An object is one partition, the Worker having routed every partition to
 /// its own: [`partition`](TableProvider::partition) answers this one.
 #[derive(Clone)]
 pub struct DurableObjectSql {
 	sql: worker::SqlStorage,
+	storage: SendWrapper<TransactionStorage>,
 }
 
 impl DurableObjectSql {
-	/// The partition `sql` stores.
-	pub fn new(sql: worker::SqlStorage) -> Self { Self { sql } }
+	/// Creates the partition owned by `storage`.
+	pub fn new(storage: worker::Storage) -> Self {
+		Self {
+			sql: storage.sql(),
+			storage: SendWrapper::new(
+				storage
+					.as_raw()
+					.unchecked_ref::<TransactionStorage>()
+					.clone(),
+			),
+		}
+	}
 
 	/// Run `func` against this storage as a provider future.
 	fn run<T: 'static>(
@@ -127,14 +137,15 @@ impl SqlEngine for DurableObjectSql {
 			.collect()
 	}
 
-	/// The object's storage refuses `BEGIN`, and its event is never
-	/// interleaved: the batch runs as it is, every precondition already
-	/// checked ([`SqlTable::apply`]).
+	/// Runs every statement in a synchronous storage transaction.
 	fn transaction(
 		&self,
 		func: &mut dyn FnMut(&dyn SqlEngine) -> Result,
 	) -> Result {
-		func(self)
+		JsSyncCallback::call(
+			|| func(self),
+			|callback| self.storage.transaction_sync(callback),
+		)
 	}
 }
 
@@ -241,6 +252,19 @@ impl TableProvider for DurableObjectSql {
 	}
 }
 
+#[wasm_bindgen]
+extern "C" {
+	#[wasm_bindgen(extends = js_sys::Object)]
+	#[derive(Clone)]
+	type TransactionStorage;
+
+	#[wasm_bindgen(method, catch, js_name = transactionSync)]
+	fn transaction_sync(
+		this: &TransactionStorage,
+		callback: &js_sys::Function,
+	) -> core::result::Result<JsValue, JsValue>;
+}
+
 // private, so the class is the Worker's export alone: `wasm_bindgen` exports
 // it by symbol, and its macro's glue never reaches the crate's api
 mod class {
@@ -263,7 +287,7 @@ mod class {
 			&self,
 			req: worker::Request,
 		) -> worker::Result<worker::Response> {
-			let store = DurableObjectSql::new(self.state.storage().sql());
+			let store = DurableObjectSql::new(self.state.storage());
 			let response = match WorkerEnv::to_request(req).await {
 				Ok(request) => {
 					let path = request.request_parts().path().clone();

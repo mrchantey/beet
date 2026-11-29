@@ -1,5 +1,6 @@
-//! Rendering a tree as XML: the [`XmlRenderer`] target and its
-//! [`XmlWriter`], whose escaping an Office file's parts are written through.
+//! Rendering a tree as XML with [`XmlRenderer`] and [`XmlWriter`].
+//! Text and attributes use [`html_ext::escape_xml_text`] and
+//! [`html_ext::escape_xml_attribute`], shared with Office package writers.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -149,19 +150,7 @@ impl XmlWriter<'_, '_> {
 		out.push(' ');
 		out.push_str(name);
 		out.push_str("=\"");
-		for char in value.chars() {
-			match char {
-				'&' => out.push_str("&amp;"),
-				'<' => out.push_str("&lt;"),
-				'"' => out.push_str("&quot;"),
-				// whitespace other than a space as a reference, since a
-				// literal one reads back as a space
-				'\t' => out.push_str("&#x9;"),
-				'\n' => out.push_str("&#xA;"),
-				'\r' => out.push_str("&#xD;"),
-				char => out.push(char),
-			}
-		}
+		out.push_str(&html_ext::escape_xml_attribute(value));
 		out.push('"');
 	}
 }
@@ -179,7 +168,7 @@ mod test {
 	/// document written that way round-trips byte for byte: the declaration,
 	/// namespaces, whitespace kept where it is text, references, CDATA,
 	/// comments and processing instructions.
-	const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<t:root xmlns:t=\"urn:t\" xmlns:u=\"urn:u\" a=\"1 &amp; 2 &lt; 3 &quot;q&quot;\" b=\"x&#xA;y\"><t:p xml:space=\"preserve\">  two  spaces </t:p>\n\t<u:empty/><![CDATA[<raw> & ]]><!-- note --><?pi data?>&lt;tag&gt; &amp; text<Upper Mixed=\"1\"/></t:root>";
+	const XML: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<t:root xmlns:t=\"urn:t\" xmlns:u=\"urn:u\" a=\"1 &amp; 2 &lt; 3 &quot;q&quot;\" b=\"x&#x9;&#xA;&#xD;y\"><t:p xml:space=\"preserve\">  two  spaces </t:p>\n\t<u:empty/><![CDATA[<raw> & ]]><!-- note --><?pi data?>&lt;tag&gt; &amp; text<Upper Mixed=\"1\"/></t:root>";
 
 	fn parse(xml: &str) -> (World, Entity) {
 		let mut world = ParsePlugin.into_world();

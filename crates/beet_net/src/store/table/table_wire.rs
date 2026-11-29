@@ -868,6 +868,24 @@ mod test {
 			table_test::run(TableStore::new(client)).await;
 		}
 
+		/// A late SQL error rolls back the whole batch in an object.
+		#[cfg(feature = "sqlite")]
+		#[beet_core::test(timeout_ms = 120_000)]
+		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
+		async fn durable_objects_roll_back_sql_errors() {
+			let client = TableWireClient::connect(
+				TableWireTransport::http("http://127.0.0.1:8787/tables")
+					.unwrap(),
+			)
+			.await
+			.unwrap();
+			let store = TableStore::new(client)
+				.partition(format!("rollback-{}", Tid::now()))
+				.unwrap();
+			table_test::sql_errors_roll_back(&store).await;
+			store.store_remove().await.unwrap();
+		}
+
 		/// The suite's row cases over http through a Worker under `wrangler
 		/// dev`, the rows json files on its R2 binding, so every write is the
 		/// binding's conditional put: a document mounting

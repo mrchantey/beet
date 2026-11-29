@@ -319,8 +319,9 @@
 //! `OpcPackage` reads and writes the zip package itself, its content types,
 //! relationships and parts by path, over the `zip` crate with deflate
 //! through the workspace's pure rust `flate2`. A reader parses a part
-//! through the markup parser's XML dialect (`OpcPackage::xml`), and a writer
-//! builds one as an `XmlPart`, escaping as [`XmlRenderer`] does.
+//! through [`BsxParseConfig::xml`] (`OpcPackage::xml`), with lookups on
+//! [`BsxElement`]. A writer builds one as an `XmlPart`, using
+//! [`html_ext::escape_xml_text`] and [`html_ext::escape_xml_attribute`].
 //!
 //! # Document properties
 //!
@@ -344,7 +345,10 @@
 //! [`DocParser`]: beet_scene::prelude::DocParser
 //! [`DocRenderer`]: crate::prelude::DocRenderer
 //! [`DocMeta`]: crate::prelude::DocMeta
-//! [`XmlRenderer`]: crate::prelude::XmlRenderer
+//! [`BsxParseConfig::xml`]: beet_core::prelude::BsxParseConfig::xml
+//! [`BsxElement`]: beet_core::prelude::BsxElement
+//! [`html_ext::escape_xml_text`]: beet_core::prelude::html_ext::escape_xml_text
+//! [`html_ext::escape_xml_attribute`]: beet_core::prelude::html_ext::escape_xml_attribute
 //! [`Element`]: beet_core::prelude::Element
 //! [`Value`]: beet_core::prelude::Value
 mod a1_reference;

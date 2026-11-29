@@ -1,10 +1,10 @@
 //! [`XmlPart`], one XML part of an Office package as a writer builds it.
+//! Text and attributes use [`html_ext::escape_xml_text`] and
+//! [`html_ext::escape_xml_attribute`].
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// An XML part being written, element by element, its text and attribute
-/// values escaped as [`XmlWriter`] escapes them, led by the declaration
-/// Office writes.
+/// An XML part being written, element by element, led by Office's declaration.
 #[derive(Debug, Clone)]
 pub(crate) struct XmlPart {
 	out: String,

@@ -1,7 +1,8 @@
 //! HTML's own vocabulary, shared by what reads markup and what writes it: the
 //! element kinds, and the conversion both ways between character references
 //! and their characters, covering the most common typographic and structural
-//! entities from the W3C reference.
+//! entities from the W3C reference. XML writers share [`escape_xml_text`] and
+//! [`escape_xml_attribute`], which do not emit HTML-only named entities.
 
 use crate::prelude::*;
 
@@ -177,11 +178,10 @@ pub fn unescape_text(input: &str) -> String {
 	result
 }
 
-/// Replace special characters with their HTML entity equivalents.
+/// Replaces special characters with their HTML entity equivalents.
 ///
-/// Only escapes characters present in [`HTML_ENTITY_PAIRS`]. Single
-/// characters are matched greedily so multi-byte sequences like
-/// `\u{2013}` are handled correctly.
+/// Unlike [`escape_xml_text`], also escapes quotes and emits HTML-only named
+/// entities for typographic characters.
 pub fn escape_text(input: &str) -> String {
 	let mut result = String::with_capacity(input.len());
 
@@ -198,8 +198,9 @@ pub fn escape_text(input: &str) -> String {
 	result
 }
 
-/// `text` escaped for xml character data: `&`, `<` and `>` alone, so every
-/// other character, a typographic one included, is written as itself.
+/// Escapes `&`, `<` and `>` in XML character data.
+///
+/// Unlike [`escape_text`], leaves quotes and typographic characters untouched.
 pub fn escape_xml_text(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
 	for char in text.chars() {
@@ -213,12 +214,40 @@ pub fn escape_xml_text(text: &str) -> String {
 	out
 }
 
-/// Escape characters that are special inside HTML attribute values.
+/// Escapes a value for a double-quoted XML attribute.
 ///
-/// Attributes require escaping `&`, `"`, and `'` but do **not** need
-/// to escape `<` or `>` (those are only meaningful in text content).
-/// This function only escapes the structurally required characters,
-/// leaving typographic entities untouched.
+/// Escapes `&`, `<` and `"`, and writes tabs, newlines and carriage returns as
+/// character references so XML attribute normalization preserves them.
+/// Unlike [`escape_attribute`], leaves apostrophes untouched.
+///
+/// # Examples
+///
+/// ```
+/// use beet_core::prelude::*;
+///
+/// html_ext::escape_xml_attribute("a & b\nc")
+///     .xpect_eq("a &amp; b&#xA;c");
+/// ```
+pub fn escape_xml_attribute(value: &str) -> String {
+	let mut out = String::with_capacity(value.len());
+	for char in value.chars() {
+		match char {
+			'&' => out.push_str("&amp;"),
+			'<' => out.push_str("&lt;"),
+			'"' => out.push_str("&quot;"),
+			'\t' => out.push_str("&#x9;"),
+			'\n' => out.push_str("&#xA;"),
+			'\r' => out.push_str("&#xD;"),
+			char => out.push(char),
+		}
+	}
+	out
+}
+
+/// Escapes `&`, `"` and `'` in HTML attribute values.
+///
+/// Unlike [`escape_xml_attribute`], leaves angle brackets and whitespace
+/// untouched. Typographic characters are also written as themselves.
 pub fn escape_attribute(input: &str) -> String {
 	let mut result = String::with_capacity(input.len());
 	for ch in input.chars() {
@@ -393,7 +422,15 @@ mod test {
 
 	#[crate::test]
 	fn escapes_xml_text() {
-		escape_xml_text("<a & b> \u{2013}")
-			.xpect_eq("&lt;a &amp; b&gt; \u{2013}");
+		escape_xml_text("<a & b> \"'\t\n\r\u{2013}")
+			.xpect_eq("&lt;a &amp; b&gt; \"'\t\n\r\u{2013}");
+	}
+
+	#[crate::test]
+	fn escapes_xml_attribute() {
+		let value = "<a & b> \"'\t\n\r\u{2013}";
+		escape_xml_attribute(value)
+			.xpect_eq("&lt;a &amp; b> &quot;'&#x9;&#xA;&#xD;\u{2013}");
+		decode_references(&escape_xml_attribute(value)).xpect_eq(value);
 	}
 }

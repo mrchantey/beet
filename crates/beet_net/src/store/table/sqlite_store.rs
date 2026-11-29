@@ -615,6 +615,12 @@ mod test {
 		table_test::run(TableStore::new(store)).await;
 	}
 
+	#[beet_core::test]
+	async fn sql_errors_roll_back() {
+		let (_dir, store) = temp_store();
+		table_test::sql_errors_roll_back(&TableStore::new(store)).await;
+	}
+
 	/// An ensured table reads empty to SQL before its first write.
 	#[beet_core::test]
 	async fn ensured_table_reads_empty() {

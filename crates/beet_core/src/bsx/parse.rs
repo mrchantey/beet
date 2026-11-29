@@ -1,8 +1,9 @@
 //! The hand-written recursive-descent markup parser.
 //!
-//! One grammar in three dialects: BSX with its extra surface enabled, HTML with
-//! it disabled, and XML, which is HTML's markup read as written.
-//! [`BsxParseConfig`] gates the value grammar, `{..}` blocks, and `bx:`
+//! One grammar in three dialects, selected by [`BsxParseConfig::bsx`],
+//! [`BsxParseConfig::html`] or [`BsxParseConfig::xml`]. Their behavior is
+//! defined by [`MarkupDialect`]. [`BsxParseConfig`] gates the value grammar,
+//! `{..}` blocks and `bx:`
 //! directives, so the HTML-only and XML modes are real, tested configurations.
 //! The parser produces a [`BsxNode`] tree, each node with the range it was
 //! written at, which `beet_scene`'s `BsxParser` lowers into a scene.

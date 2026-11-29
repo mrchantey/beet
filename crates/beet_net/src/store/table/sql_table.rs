@@ -323,8 +323,7 @@ impl SqlTable {
 	/// Every write or none: each precondition is checked first, against the
 	/// rows as the earlier writes of the batch leave them, and only once all
 	/// hold are the writes made, in one transaction. A failed precondition
-	/// therefore writes nothing on any engine, a Durable Object's included,
-	/// whose storage refuses `BEGIN` and whose events never interleave.
+	/// or SQL statement leaves every row unchanged on every engine.
 	pub fn apply(sql: &dyn SqlEngine, writes: &[TableWrite]) -> Result {
 		let tables = writes
 			.iter()

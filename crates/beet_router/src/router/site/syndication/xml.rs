@@ -1,32 +1,9 @@
-//! Hand-rolled XML serialization for the syndication documents.
+//! XML element serialization for syndication documents.
 //!
-//! A sitemap and an RSS feed are each a handful of elements over text the site
-//! already holds, so they are written directly rather than through a
-//! serialization crate: the whole surface is one escape function and one
-//! element writer.
+//! Text uses [`html_ext::escape_xml_text`], shared with the other XML writers.
 
 use beet_core::prelude::*;
 
-/// `text` with the five XML predefined entities escaped, ie safe as element
-/// content or as an attribute value.
-///
-/// Both `"` and `'` are escaped even though element content needs neither, so
-/// one function serves both positions and no caller has to remember which it is
-/// in.
-pub(crate) fn escape(text: &str) -> String {
-	let mut out = String::with_capacity(text.len());
-	for char in text.chars() {
-		match char {
-			'&' => out.push_str("&amp;"),
-			'<' => out.push_str("&lt;"),
-			'>' => out.push_str("&gt;"),
-			'"' => out.push_str("&quot;"),
-			'\'' => out.push_str("&apos;"),
-			_ => out.push(char),
-		}
-	}
-	out
-}
 
 /// An `<{name}>{escaped value}</{name}>` element, indented by `indent` tabs and
 /// newline-terminated.
@@ -34,7 +11,7 @@ pub(crate) fn element(indent: usize, name: &str, value: &str) -> String {
 	format!(
 		"{}<{name}>{}</{name}>\n",
 		"\t".repeat(indent),
-		escape(value)
+		html_ext::escape_xml_text(value)
 	)
 }
 
@@ -58,10 +35,9 @@ mod test {
 	use super::*;
 
 	#[beet_core::test]
-	fn escapes_predefined_entities() {
-		escape("Tom & Jerry's <b>\"show\"</b>").xpect_eq(
-			"Tom &amp; Jerry&apos;s &lt;b&gt;&quot;show&quot;&lt;/b&gt;"
-				.to_string(),
+	fn writes_escaped_text() {
+		element(0, "title", "Tom & Jerry's <b>\"show\"</b> \u{2013}").xpect_eq(
+			"<title>Tom &amp; Jerry's &lt;b&gt;\"show\"&lt;/b&gt; \u{2013}</title>\n",
 		);
 	}
 

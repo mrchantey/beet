@@ -561,6 +561,18 @@ mod test {
 			.xpect_contains("no root element");
 	}
 
+	#[crate::test]
+	fn reads_escaped_xml_attribute_without_normalizing_references() {
+		let value = "<a & b> \"'\t\n\r\u{2013}";
+		BsxElement::parse_xml(&format!(
+			"<w:p w:val=\"{}\"/>",
+			html_ext::escape_xml_attribute(value)
+		))
+		.unwrap()
+		.attribute("w:val")
+		.xpect_eq(Some(value));
+	}
+
 	/// An attribute is found as written, by its local name, or by its local
 	/// name behind a prefix alone.
 	#[crate::test]

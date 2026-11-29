@@ -203,7 +203,7 @@ impl FeedItem {
 		// deduplicates on across refetches
 		out.push_str(&format!(
 			"\t\t\t<guid isPermaLink=\"true\">{}</guid>\n",
-			escape(&link)
+			html_ext::escape_xml_text(&link)
 		));
 		out.push_str(&element(3, "pubDate", &self.pub_date));
 		out.push_str(&element_opt(3, "description", self.description.as_ref()));

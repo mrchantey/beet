@@ -684,6 +684,69 @@ async fn atomic_apply(store: &TableStore) {
 	others.list().await.unwrap().xpect_empty();
 }
 
+/// A late SQLite index-creation error rolls back earlier writes, unlike a
+/// precondition failure caught before the batch starts writing.
+#[cfg(feature = "sqlite")]
+pub(crate) async fn sql_errors_roll_back(store: &TableStore) {
+	let rows = store.table::<NamedRow>();
+	rows.put(NamedRow::new("existing", 1)).await.unwrap();
+	let original = rows.get_with_cid("existing").await.unwrap().unwrap();
+	let change = rows
+		.put_write(NamedRow::new("existing", 2), Precondition::Any)
+		.unwrap();
+	let inserted =
+		StoredRow::new("new", Row::from_value(value!({"value": 3})).unwrap())
+			.unwrap();
+	let err = store
+		.apply(vec![change.clone(), TableWrite::Put {
+			table: TableSpec {
+				name: "rollback_failure".into(),
+				// Valid fields, but more columns than SQLite permits in an
+				// index. This fails in SQL after the first write has landed.
+				indexes: vec![TableIndex::new("too_wide", vec!["value"; 3000])],
+			},
+			row: inserted.clone(),
+			precondition: Precondition::Absent,
+		}])
+		.await
+		.unwrap_err();
+	err.to_string()
+		.to_lowercase()
+		.xpect_contains("too many columns");
+	rows.get_with_cid("existing")
+		.await
+		.unwrap()
+		.unwrap()
+		.xpect_eq(original);
+	store
+		.get("rollback_failure", "new")
+		.await
+		.unwrap()
+		.xpect_none();
+
+	// A failed transaction leaves the database usable for later batches.
+	store
+		.apply(vec![change, TableWrite::Put {
+			table: "rollback_failure".into(),
+			row: inserted.clone(),
+			precondition: Precondition::Absent,
+		}])
+		.await
+		.unwrap();
+	rows.get("existing")
+		.await
+		.unwrap()
+		.unwrap()
+		.value
+		.xpect_eq(2);
+	store
+		.get("rollback_failure", "new")
+		.await
+		.unwrap()
+		.unwrap()
+		.xpect_eq(inserted);
+}
+
 async fn indexes(store: &TableStore) {
 	let rows = store.table::<IndexedRow>();
 	if !store.supports(Capability::Indexes) {
