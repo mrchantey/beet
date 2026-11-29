@@ -12,7 +12,7 @@ use beet_net::prelude::*;
 /// its capabilities.
 ///
 /// A binary is otherwise unopinionated: it links a library of capabilities
-/// (registered reflect types) and ships zero behaviour, and the entry document
+/// (registered reflect types) and ships zero behavior, and the entry document
 /// decides what runs. This plugin is what finds and builds that document.
 ///
 /// The binary spawns its own [`CrateRegistration`] before `run`, marked

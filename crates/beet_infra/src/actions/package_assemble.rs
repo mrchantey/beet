@@ -82,7 +82,7 @@ pub async fn PackageAssemble(
 	info!("assembled {src} -> {dir}");
 
 	// then the borrowed paths, each resolving the assembled copy by ancestry
-	let children = BehaviourChildren::valid_for::<
+	let children = BehaviorChildren::valid_for::<
 		Request,
 		Outcome<Request, Response>,
 	>(&cx.world(), cx.id(), "package assemble")

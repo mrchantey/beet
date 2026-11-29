@@ -359,7 +359,7 @@ impl ThreadEntry {
 		}
 	}
 
-	/// Refuse params only a store can honour, for a thread mounting none.
+	/// Refuse params only a store can honor, for a thread mounting none.
 	#[cfg(feature = "action")]
 	fn assert_storeless(&self) -> Result {
 		if let Some(id) = self.params.thread {

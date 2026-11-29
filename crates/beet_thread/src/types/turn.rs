@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// Cuts short the running turn of the actor whose behavior entity it
 /// targets, beet's own interrupt and the same for every provider.
 ///
-/// A streamer's turn honours it: the model's stream is dropped, the post in
+/// A streamer's turn honors it: the model's stream is dropped, the post in
 /// progress closed as [`PostStatus::Interrupted`], the turn's tool calls in
 /// flight cancelled, each call without an output given one saying it was
 /// interrupted, and the turn passes. Aimed at an actor not taking a turn, or

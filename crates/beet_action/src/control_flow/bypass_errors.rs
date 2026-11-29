@@ -54,7 +54,7 @@ bitflags! {
 	///
 	/// Every variant is about a child that *was* a step and could not serve.
 	/// Whether something is a step at all is not this policy's question:
-	/// [`BehaviourChildren`] answers that before the policy is consulted, so
+	/// [`BehaviorChildren`] answers that before the policy is consulted, so
 	/// markup punctuation never appears here and there is no flag to forget.
 	#[repr(transparent)]
 	#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Hash, Reflect)]

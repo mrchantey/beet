@@ -43,7 +43,7 @@ use wasm_bindgen::JsCast;
 /// `submit`s the page's pre-boot script queued ([`PreBoot`]) are dispatched
 /// through the same table against the nodes the mount just bound.
 ///
-/// Composes the focus model, the hover state and the form behaviour the
+/// Composes the focus model, the hover state and the form behavior the
 /// terminal composes, so the same observers serve both.
 #[derive(Default)]
 pub struct DomInputPlugin;
@@ -412,7 +412,7 @@ mod test {
 		input.value().xpect_eq("5");
 	}
 
-	/// A colour field's picker writes the hex it picked, and shows the hex
+	/// A color field's picker writes the hex it picked, and shows the hex
 	/// the world holds.
 	#[beet_core::test(browser)]
 	fn a_color_field_round_trips_its_hex() {

@@ -48,7 +48,7 @@ impl<T> CreateTypeData<T> for ReflectDerived {
 /// tag that asked for them. The tag is saved and rebuilds its editor ui on the
 /// next boot; the editor ui itself would only duplicate on reload.
 ///
-/// Every saver honours it by construction: a subtree walk stops here, and an
+/// Every saver honors it by construction: a subtree walk stops here, and an
 /// entity carrying it, or under one that does, is never extracted.
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub struct Derived;

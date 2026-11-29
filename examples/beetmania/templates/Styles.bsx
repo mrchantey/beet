@@ -5,7 +5,7 @@ insertion is keyed by selector, so a rebuild just overwrites. Each `<Rule>` is
 the no-code analogue of a typed `Rule`: the selector comes from `class`/`tag`/
 `state`, every other attribute is a `display`/`column-gap`/... declaration in
 BSX enum form (`Flex`, `Rem(1.0)`), and a `@token:Role` value binds to a Material
-colour token.
+color token.
 -->
 <!-- design_row_rule: lay cards/widget variants out side by side, wrapping and
      spaced on both targets. -->

@@ -19,7 +19,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Registers the scene-command reflect types so a scene carrying them round-trips:
-/// the loader reconstructs each command's path/behaviour from its require hooks.
+/// the loader reconstructs each command's path/behavior from its require hooks.
 pub struct SceneCommandsPlugin;
 
 impl Plugin for SceneCommandsPlugin {

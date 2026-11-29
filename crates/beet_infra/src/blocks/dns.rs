@@ -210,7 +210,7 @@ impl DnsProvider {
 	/// the terraform resource address, for a `depends_on`.
 	///
 	/// Distinct from [`emit`](Self::emit), which publishes this provider's own
-	/// [`authority`](Self::authority) and honours its proxy setting.
+	/// [`authority`](Self::authority) and honors its proxy setting.
 	pub fn emit_cname(
 		&self,
 		stack: &ResolvedStack,

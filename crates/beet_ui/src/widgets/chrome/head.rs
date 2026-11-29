@@ -45,7 +45,7 @@ use beet_core::prelude::*;
 ///
 /// The social card renders only when the caller, the page or [`PackageConfig`]
 /// names one, so an app that has no card gets the small summary preview rather
-/// than a broken image, and the theme colour only in a world with [`ThemeTones`].
+/// than a broken image, and the theme color only in a world with [`ThemeTones`].
 #[template(system)]
 pub fn Head(
 	#[prop] fixed_scale: bool,

@@ -12,17 +12,17 @@ use serde::de::DeserializeSeed;
 /// Writes and reads the forms a document holds where a type's own serde
 /// says something else, at any depth of a reflected value.
 ///
-/// A bevy `Color` is the one today: its serde form is the colour space enum
+/// A bevy `Color` is the one today: its serde form is the color space enum
 /// it reflects as (`{"Srgba": {"red": 1.0, ..}}`), while a document, like
 /// markup, holds a hex string (`"#FF0000"`), so its schema is a string
-/// carrying [`StringConstraint::HexColor`] and a form edits it with a colour
+/// carrying [`StringConstraint::HexColor`] and a form edits it with a color
 /// picker. Written as its sRGB hex, eight bits a channel and the alpha only
-/// when translucent, so a colour of another space or more precision reads
+/// when translucent, so a color of another space or more precision reads
 /// back as the nearest sRGB one. Read from a hex string, or from the
 /// structural form, so a document written before either still loads.
 ///
 /// Pass it to a `TypedReflectSerializer` or `TypedReflectDeserializer`
-/// through `with_processor`. The read side buffers the colour's input as a
+/// through `with_processor`. The read side buffers the color's input as a
 /// [`Value`], so it serves self-describing formats, which every [`Value`]
 /// bridge is.
 #[derive(Debug, Default, Clone, Copy)]
@@ -129,7 +129,7 @@ mod test {
 		.unwrap()
 	}
 
-	/// A colour at any depth is its hex string, and reads back from one.
+	/// A color at any depth is its hex string, and reads back from one.
 	#[crate::test]
 	fn a_color_round_trips_as_hex() {
 		let registry = registry();

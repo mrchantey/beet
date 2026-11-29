@@ -1,6 +1,6 @@
 //! The scene server: a bootstrap HTTP API whose *real* routes arrive over the
 //! wire as a beet scene. The meta-routes here ([`LoadScene`], [`ClearScene`],
-//! [`Reset`], [`DumpScene`]) load, swap and inspect that scene; the behaviours
+//! [`Reset`], [`DumpScene`]) load, swap and inspect that scene; the behaviors
 //! it wires ([`SpawnAction`] and any domain leaves) live elsewhere. The route
 //! listing / help is handled by the router's default not-found middleware, so
 //! there is no bespoke home route.
@@ -65,7 +65,7 @@ impl SceneServer {
 	}
 }
 
-/// Wires an HTTP path to a behaviour tree. The tree is the route entity's single
+/// Wires an HTTP path to a behavior tree. The tree is the route entity's single
 /// child; calling the route spawns a detached task that runs it, then returns at
 /// once. A scene supplies the path and the tree under it.
 #[action(route)]
@@ -92,7 +92,7 @@ pub async fn SpawnAction(cx: ActionContext<RequestParts>) -> Response {
 				.await;
 			Response::ok_text("action started\n")
 		}
-		None => Response::ok_text("no behaviour to run\n"),
+		None => Response::ok_text("no behavior to run\n"),
 	}
 }
 
@@ -100,7 +100,7 @@ pub async fn SpawnAction(cx: ActionContext<RequestParts>) -> Response {
 /// `content-type`), replacing any previously loaded scene. The new roots are
 /// parented under the url space serving `/load`, ie its enclosing [`Router`],
 /// so that router serves them as routes. Its ancestors are the scene's too, so a
-/// loaded behaviour still resolves an agent by root ancestor.
+/// loaded behavior still resolves an agent by root ancestor.
 #[action]
 #[derive(Default, Clone, Component)]
 pub async fn LoadScene(cx: ActionContext<Request>) -> Response {

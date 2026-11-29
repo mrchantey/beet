@@ -25,7 +25,7 @@ where
 	Output: 'static + Send + Sync,
 {
 	let children =
-		BehaviourChildren::valid_for::<Input, Outcome<Output, Input>>(
+		BehaviorChildren::valid_for::<Input, Outcome<Output, Input>>(
 			&cx.world(),
 			cx.id(),
 			"fallback",

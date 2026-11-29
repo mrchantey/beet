@@ -1,11 +1,11 @@
 //! Raw ANSI/VT100 terminal escape sequences.
 //!
 //! Raw CSI and SGR sequences for controlling terminal display and input,
-//! plus [`foreground_term`]/[`background_term`], which write the 16-colour,
-//! 256-colour and 24-bit sequences for a [`TermColor`](super::term_style::TermColor)
+//! plus [`foreground_term`]/[`background_term`], which write the 16-color,
+//! 256-color and 24-bit sequences for a [`TermColor`](super::term_style::TermColor)
 //! used by [`TermStyle`](super::term_style::TermStyle).
 // The raw sequence constants below are no_std; the `Write`-based emitters are
-// std-only (they target stdout via `std::io::Write`). no_std colour output goes
+// std-only (they target stdout via `std::io::Write`). no_std color output goes
 // through `TermColor::foreground_sgr`/`background_sgr` instead.
 #[cfg(feature = "std")]
 use crate::prelude::*;
@@ -114,9 +114,9 @@ pub fn set_window_title<W: Write + ?Sized>(
 
 /// Reset all SGR attributes.
 pub const RESET: &str = "\x1b[0m";
-/// Reset foreground colour to default.
+/// Reset foreground color to default.
 pub const RESET_FG: &str = "\x1b[39m";
-/// Reset background colour to default.
+/// Reset background color to default.
 pub const RESET_BG: &str = "\x1b[49m";
 /// Bold text.
 pub const BOLD: &str = "\x1b[1m";
@@ -130,7 +130,7 @@ pub const UNDERLINE: &str = "\x1b[4m";
 pub const BLINK: &str = "\x1b[5m";
 /// Rapid-blink text.
 pub const RAPID_BLINK: &str = "\x1b[6m";
-/// Swap foreground and background colours.
+/// Swap foreground and background colors.
 pub const INVERT: &str = "\x1b[7m";
 /// Hidden/invisible text.
 pub const HIDDEN: &str = "\x1b[8m";
@@ -191,32 +191,32 @@ pub fn cursor_left(w: &mut impl Write, n: u32) -> io::Result<()> {
 	write!(w, "\x1b[{n}D")
 }
 
-// ── 24-bit colour ─────────────────────────────────────────────────────────────
+// ── 24-bit color ─────────────────────────────────────────────────────────────
 
-/// Write a 24-bit foreground colour from a bevy [`Color`].
+/// Write a 24-bit foreground color from a bevy [`Color`].
 #[cfg(feature = "std")]
 pub fn foreground(w: &mut impl Write, color: Color) -> io::Result<()> {
 	let c = color.to_srgba().to_u8_array();
 	write!(w, "\x1b[38;2;{};{};{}m", c[0], c[1], c[2])
 }
 
-/// Write a 24-bit background colour from a bevy [`Color`].
+/// Write a 24-bit background color from a bevy [`Color`].
 #[cfg(feature = "std")]
 pub fn background(w: &mut impl Write, color: Color) -> io::Result<()> {
 	let c = color.to_srgba().to_u8_array();
 	write!(w, "\x1b[48;2;{};{};{}m", c[0], c[1], c[2])
 }
 
-// ── Terminal palette colour ───────────────────────────────────────────────────
+// ── Terminal palette color ───────────────────────────────────────────────────
 
-/// Write a foreground [`TermColor`] using the 16-colour, 256-colour or 24-bit
+/// Write a foreground [`TermColor`] using the 16-color, 256-color or 24-bit
 /// sequence as appropriate.
 #[cfg(feature = "std")]
 pub fn foreground_term(w: &mut impl Write, color: TermColor) -> io::Result<()> {
 	write!(w, "{}", color.foreground_sgr())
 }
 
-/// Write a background [`TermColor`] using the 16-colour, 256-colour or 24-bit
+/// Write a background [`TermColor`] using the 16-color, 256-color or 24-bit
 /// sequence as appropriate.
 #[cfg(feature = "std")]
 pub fn background_term(w: &mut impl Write, color: TermColor) -> io::Result<()> {

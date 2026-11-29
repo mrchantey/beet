@@ -1519,7 +1519,7 @@ WantedBy=multi-user.target"#,
 	/// on `server`. `-m ec2` credentials come from the instance role; no
 	/// config file of secrets exists. `timestamp_format` matches Stalwart's
 	/// RFC3339 line prefix so events carry write time (which is why the
-	/// tracer is declared without colour: an escape sequence ahead of the
+	/// tracer is declared without color: an escape sequence ahead of the
 	/// timestamp is a line the agent dates at ingestion), and the same prefix
 	/// keeps a multi-line backtrace one event.
 	///

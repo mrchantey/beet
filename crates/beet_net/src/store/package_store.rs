@@ -21,7 +21,7 @@ use bevy::ecs::world::DeferredWorld;
 /// [`DocPath`] names are [`PackageFiles`], scoped to the entry's directory.
 ///
 /// Consumers usually resolve it by ancestry (the `AncestorQuery<&BlobStore>`
-/// idiom), which finds the nearest store and so honours any intervening scope;
+/// idiom), which finds the nearest store and so honors any intervening scope;
 /// [`PackageStore::get`] is the direct lookup for code that wants *the*
 /// package store wherever it sits.
 ///

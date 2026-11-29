@@ -53,7 +53,7 @@ impl Sequence {
 
 /// The steps of this call's caller that can serve it.
 ///
-/// One line each way to [`BehaviourChildren`], which owns both rules: markup
+/// One line each way to [`BehaviorChildren`], which owns both rules: markup
 /// punctuation is not a step at all, and a step the [`BypassErrors`] policy
 /// does not excuse is a failure.
 async fn valid_children<Input, Output>(
@@ -63,7 +63,7 @@ where
 	Input: 'static + Send + Sync,
 	Output: 'static + Send + Sync,
 {
-	BehaviourChildren::valid_for::<Input, Outcome<Input, Output>>(
+	BehaviorChildren::valid_for::<Input, Outcome<Input, Output>>(
 		&cx.world(),
 		cx.id(),
 		"sequence",

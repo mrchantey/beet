@@ -62,7 +62,7 @@ nav summary::-webkit-details-marker {
 }
 
 /* Text selection reads as Material's: a translucent primary over the text,
-   which keeps its own colour, so a selected link or code span stays one. */
+   which keeps its own color, so a selected link or code span stays one. */
 ::selection {
 	background-color: color-mix(in srgb, var(--material-colors-primary) 20%, transparent);
 }
@@ -70,7 +70,7 @@ nav summary::-webkit-details-marker {
 	background-color: color-mix(in srgb, var(--material-colors-primary) 20%, transparent);
 }
 
-/* Embedded media (eg the blog's YouTube embeds): a centred, responsive 16:9
+/* Embedded media (eg the blog's YouTube embeds): a centered, responsive 16:9
    block capped at a comfortable measure rather than the iframe's tiny default
    intrinsic size. */
 iframe {
@@ -150,7 +150,9 @@ blockquote > :last-child {
 	background-color: color-mix(in srgb, var(--material-colors-on-surface) 8%, transparent);
 	outline: none;
 }
-.select option:checked {
+/* the chosen row drops its mark while hovered or focused, so the row under the
+   pointer always reads as the hovered one */
+.select option:checked:not(:hover, :focus-visible) {
 	background-color: var(--material-colors-surface-container-highest);
 	color: var(--material-colors-primary);
 }
@@ -202,7 +204,7 @@ blockquote > :last-child {
 	outline-offset: 2px;
 }
 
-/* The colour field's picker: a rounded swatch of the colour itself, with no
+/* The color field's picker: a rounded swatch of the color itself, with no
    browser frame around it, sized by its `color_swatch_screen` rule. */
 .color-swatch {
 	padding: 0;

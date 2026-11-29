@@ -14,7 +14,7 @@ use beet_core::prelude::*;
 /// rendering re-runs the [`PostParseTree`] schedule to decorate and paint the
 /// flex buffer, so without those systems registered the buffer stays blank.
 /// All styling comes from the resolved [`VisualStyle`] components: prose
-/// defaults (`em` → italic, `h1` → bold colour) come from
+/// defaults (`em` → italic, `h1` → bold color) come from
 /// [`default_element_rules`](crate::style::default_element_rules) and
 /// tree-sitter syntax highlighting from `apply_syntax_highlighting`'s
 /// `class="hl-<capture>"` spans. The renderer holds no style table of its own —
@@ -222,7 +222,7 @@ mod test {
 	#[cfg(all(feature = "syntax_highlighting", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	fn render_code_block_syntax_styled() {
-		// the `fn` keyword resolves to a syntax-highlight foreground colour
+		// the `fn` keyword resolves to a syntax-highlight foreground color
 		// through the default theme, with no per-renderer configuration
 		render("```rust\nfn main() {}\n```").xpect_contains("\x1b[");
 	}

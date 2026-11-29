@@ -226,7 +226,7 @@ impl ReadDir {
 
 	/// The wasm directory walk: [`js_runtime::read_dir`] does the recursive file
 	/// walk (relative, forward-slash paths), from which the [`dirs`](Self::dirs) /
-	/// [`recursive`](Self::recursive) flags are honoured by deriving the ancestor
+	/// [`recursive`](Self::recursive) flags are honored by deriving the ancestor
 	/// directories. The deno runner backs this; a browser / Worker has no fs, so it
 	/// is empty.
 	#[cfg(target_arch = "wasm32")]

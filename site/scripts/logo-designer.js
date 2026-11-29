@@ -1,6 +1,6 @@
 // The logo designer on `docs/design/logo`: a control per `BeetLogo` parameter
-// and per theme key, a live preview, and favourites kept in the visitor's
-// colour preferences document as entities, each a `Name` and a `Logo`.
+// and per theme key, a live preview, and favorites kept in the visitor's
+// color preferences document as entities, each a `Name` and a `Logo`.
 //
 // Every element built here is a clone of one of the page's `data-prototype`
 // widgets, so the page decides every class and this script names none.
@@ -8,12 +8,12 @@
 	const { DEFAULTS: LOGO_DEFAULTS, PALETTES, PARTS, color, svg } = BeetLogo;
 	const NAME = "bevy_ecs::name::Name";
 	const LOGO = "beet_site::Logo";
-	// favourites the standalone designer kept, adopted once
-	const LEGACY_FAVOURITES = "beet-logo-favourites";
+	// favorites the standalone designer kept, adopted once
+	const LEGACY_FAVORITES = "beet-logo-favourites";
 
 	const range = (min, max, step) => ({ type: "range", min, max, step });
 	const select = options => ({ type: "select", options });
-	/** a part's tone in the current mode, its output a swatch of the colour */
+	/** a part's tone in the current mode, its output a swatch of the color */
 	const tone = part => ({
 		...range(0, 100, 1),
 		param: () => `${part}Tone${params.mode === "dark" ? "Dark" : "Light"}`,
@@ -38,7 +38,7 @@
 			stemTip: range(0, 1.4, 0.005),
 			stemFlat: range(0, 1, 0.01),
 		},
-		Colours: {
+		Colors: {
 			mode: select(["light", "dark"]),
 			leftPalette: select(PALETTES),
 			leftTone: tone("left"),
@@ -53,7 +53,7 @@
 			backgroundOpacity: range(0, 1, 0.01),
 			gradient: range(-50, 50, 1),
 		},
-		// the theme's key colours, changing one recomputes its palette
+		// the theme's key colors, changing one recomputes its palette
 		Theme: Object.fromEntries(BeetTheme.PALETTES.map(key => [key, { type: "color" }])),
 		Style: {
 			rotation: range(-180, 180, 1),
@@ -75,20 +75,20 @@
 	const params = { ...DEFAULTS, ...fromHash() };
 	// the tones the current keys seed, the server's until a key changes
 	let tones = BeetTheme.server().tones;
-	// the favourite last loaded or saved, `null` for none
+	// the favorite last loaded or saved, `null` for none
 	let current = null;
 	// renders in flight, so only the latest one draws
 	let rendering = 0;
 
 	const element = id => document.getElementById(`logo-${id}`);
-	const [controls, preview, gaps, changed, changedError, saveButton, favouriteList, note] = [
+	const [controls, preview, gaps, changed, changedError, saveButton, favoriteList, note] = [
 		"controls",
 		"preview",
 		"gaps",
 		"changed",
 		"changed-error",
 		"save",
-		"favourites",
+		"favorites",
 		"note",
 	].map(element);
 	const prototypes = element("prototypes");
@@ -100,18 +100,22 @@
 	}
 	const knobs = [];
 
-	// build a fieldset per group, a row per knob: its label, its control and,
-	// for a range, the value to type
+	// build a fieldset per group, a row per knob: its label and its control. A
+	// range is a slider field, its slider and the number to type, and a color
+	// a color field, whose picker is the input; the rest are the input itself.
 	for (const [group, specs] of Object.entries(GROUPS)) {
 		const fieldset = prototype("group");
 		fieldset.querySelector("legend").textContent = group;
 		for (const [name, spec] of Object.entries(specs)) {
-			const input = prototype(spec.type);
+			const control = prototype(spec.type);
+			const input = control.matches("input, select") ? control : control.querySelector(`input[type=${spec.type}]`);
 			if (spec.type === "select") input.append(...spec.options.map(option => new Option(option, option)));
-			if (spec.type === "range") Object.assign(input, { min: spec.min, max: spec.max, step: spec.step });
 			input.id = `logo-knob-${name}`;
-			const value = spec.type === "range" ? prototype("value") : null;
-			if (value) Object.assign(value, { min: spec.min, max: spec.max, step: spec.step, ariaLabel: `${name} value` });
+			const value = spec.type === "range" ? control.querySelector("input[type=number]") : null;
+			if (value) {
+				for (const bounded of [input, value]) Object.assign(bounded, { min: spec.min, max: spec.max, step: spec.step });
+				value.ariaLabel = `${name} value`;
+			}
 			const knob = { name, spec, input, value, param: spec.param ?? (() => name) };
 			input.oninput = () => {
 				params[knob.param()] = { range: Number(input.value), checkbox: input.checked }[input.type] ?? input.value;
@@ -126,7 +130,7 @@
 			knobs.push(knob);
 			const row = prototype("knob");
 			Object.assign(row.querySelector("label"), { htmlFor: input.id, textContent: name });
-			row.append(...[input, value].filter(Boolean));
+			row.append(control);
 			fieldset.append(row);
 		}
 		controls.append(fieldset);
@@ -143,7 +147,7 @@
 			note.hidden = true;
 		} catch (err) {
 			if (ticket !== rendering) return;
-			note.textContent = `A changed key needs the colour library, which failed to load: ${err.message}`;
+			note.textContent = `A changed key needs the color library, which failed to load: ${err.message}`;
 			note.hidden = false;
 		}
 		draw();
@@ -159,7 +163,7 @@
 			show(input, value);
 			input.checked = value === true;
 			show(field, value);
-			// a tone's value is a swatch, titled with the colour it resolves to
+			// a tone's value is a swatch, titled with the color it resolves to
 			if (spec.swatch) {
 				field.style.background = field.title = color(params, tones, spec.swatch, params.mode);
 				field.style.color = value < 50 ? "#fff" : "#000";
@@ -186,7 +190,7 @@
 		// leave the text alone while it is being edited, so the cursor stays put
 		if (document.activeElement !== changed) changed.value = JSON.stringify(diff, null, 1);
 		history.replaceState(null, "", `#${new URLSearchParams(diff)}`);
-		const dirty = current !== null && JSON.stringify(favourites()[current]) !== JSON.stringify(params);
+		const dirty = current !== null && JSON.stringify(favorites()[current]) !== JSON.stringify(params);
 		saveButton.disabled = current === null;
 		saveButton.textContent = current === null ? "Save" : `Save "${current}"${dirty ? " *" : ""}`;
 	}
@@ -198,8 +202,8 @@
 		return image;
 	}
 
-	/** favourites by name, in the order they were saved */
-	function favourites() {
+	/** favorites by name, in the order they were saved */
+	function favorites() {
 		return Object.fromEntries(
 			Object.values(beetPreferences.read().entities)
 				.filter(entity => LOGO in entity)
@@ -207,8 +211,8 @@
 		);
 	}
 
-	/** store `saved` as the favourites, leaving every other entity be */
-	function storeFavourites(saved) {
+	/** store `saved` as the favorites, leaving every other entity be */
+	function storeFavorites(saved) {
 		const body = beetPreferences.read();
 		const others = Object.values(body.entities).filter(entity => !(LOGO in entity));
 		const logos = Object.entries(saved).map(([name, values]) => ({ [NAME]: name, [LOGO]: values }));
@@ -216,29 +220,29 @@
 		beetPreferences.write(body);
 	}
 
-	function renderFavourites() {
-		const saved = favourites();
-		favouriteList.replaceChildren(
+	function renderFavorites() {
+		const saved = favorites();
+		favoriteList.replaceChildren(
 			...Object.entries(saved).map(([name, values]) => {
 				// worn in the page's scheme, as the preview is
 				values = { ...DEFAULTS, ...known(values), mode: params.mode };
-				const item = prototype("favourite");
-				const load = prototype(name === current ? "favourite-current" : "favourite-load");
-				load.append(thumbnail("favourite-thumbnail", values), name);
+				const item = prototype("favorite");
+				const load = prototype(name === current ? "favorite-current" : "favorite-load");
+				load.append(thumbnail("favorite-thumbnail", values), name);
 				load.onclick = () => {
 					// knobs added since the save take their defaults, removed ones drop
 					Object.assign(params, values);
 					current = name;
-					renderFavourites();
+					renderFavorites();
 					render();
 				};
-				const remove = prototype("favourite-delete");
+				const remove = prototype("favorite-delete");
 				remove.title = remove.ariaLabel = `Delete "${name}"`;
 				remove.onclick = () => {
 					if (!confirm(`Delete "${name}"?`)) return;
 					delete saved[name];
 					if (current === name) current = null;
-					storeFavourites(saved);
+					storeFavorites(saved);
 				};
 				item.append(load, remove);
 				return item;
@@ -248,7 +252,7 @@
 
 	function save(name) {
 		current = name;
-		storeFavourites({ ...favourites(), [name]: { ...params } });
+		storeFavorites({ ...favorites(), [name]: { ...params } });
 	}
 
 	/** only the entries of `values` that are still knobs */
@@ -293,14 +297,14 @@
 	element("reset").onclick = () => {
 		Object.assign(params, DEFAULTS);
 		current = null;
-		renderFavourites();
+		renderFavorites();
 		render();
 	};
 	saveButton.onclick = () => current !== null && save(current);
 	element("save-as").onclick = () => {
 		const name = prompt("Save as", current ?? "")?.trim();
 		if (!name) return;
-		if (name !== current && name in favourites() && !confirm(`Replace "${name}"?`)) return;
+		if (name !== current && name in favorites() && !confirm(`Replace "${name}"?`)) return;
 		save(name);
 	};
 	element("download").onclick = () => {
@@ -310,29 +314,29 @@
 		link.click();
 		URL.revokeObjectURL(link.href);
 	};
-	// a favourite saved here or in another tab
+	// a favorite saved here or in another tab
 	document.addEventListener("beet-preferences", () => {
-		renderFavourites();
+		renderFavorites();
 		draw();
 	});
 	// the logo wears the page's scheme as the page changes it
 	document.addEventListener("beet-color-scheme", ({ detail: { scheme } }) => {
 		DEFAULTS.mode = params.mode = scheme;
-		renderFavourites();
+		renderFavorites();
 		render();
 	});
 
-	// adopt the standalone designer's favourites, then forget them
+	// adopt the standalone designer's favorites, then forget them
 	try {
-		const legacy = JSON.parse(localStorage.getItem(LEGACY_FAVOURITES) ?? "null");
+		const legacy = JSON.parse(localStorage.getItem(LEGACY_FAVORITES) ?? "null");
 		if (legacy) {
 			const adopted = Object.fromEntries(
 				Object.entries(legacy).map(([name, values]) => [name, known(values)]),
 			);
-			storeFavourites({ ...adopted, ...favourites() });
-			localStorage.removeItem(LEGACY_FAVOURITES);
+			storeFavorites({ ...adopted, ...favorites() });
+			localStorage.removeItem(LEGACY_FAVORITES);
 		}
 	} catch { /* nothing to adopt */ }
-	renderFavourites();
+	renderFavorites();
 	render();
 })();

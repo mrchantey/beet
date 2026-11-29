@@ -324,13 +324,13 @@ impl AsCssValue for ScrollbarWidth {
 	}
 }
 
-/// CSS `scrollbar-color`: the thumb and track colours of a scrollbar.
+/// CSS `scrollbar-color`: the thumb and track colors of a scrollbar.
 #[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ScrollbarColor {
-	/// The draggable thumb colour.
+	/// The draggable thumb color.
 	pub thumb: Color,
-	/// The track (groove) colour.
+	/// The track (groove) color.
 	pub track: Color,
 }
 
@@ -347,15 +347,15 @@ impl AsCssValue for ScrollbarColor {
 	}
 }
 
-/// Resolved scrollbar styling for a scroll container: thumb/track colours and
+/// Resolved scrollbar styling for a scroll container: thumb/track colors and
 /// the width keyword. A renderer-agnostic value (the charcell scrollbar paint
 /// reads it, the native renderer would too); only the glyph choice is
 /// charcell-specific.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Component)]
 pub struct ScrollbarStyle {
-	/// `None` keeps the renderer's default thumb colour.
+	/// `None` keeps the renderer's default thumb color.
 	pub thumb: Option<Color>,
-	/// `None` keeps the renderer's default track colour.
+	/// `None` keeps the renderer's default track color.
 	pub track: Option<Color>,
 	pub width: ScrollbarWidth,
 }
@@ -391,7 +391,7 @@ pub enum Transform {
 	/// No transform applied.
 	#[default]
 	None,
-	/// Clockwise rotation in degrees about the box centre.
+	/// Clockwise rotation in degrees about the box center.
 	Rotate(f32),
 }
 

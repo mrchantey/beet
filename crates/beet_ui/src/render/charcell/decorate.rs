@@ -64,7 +64,7 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 /// `<li>` (bullet/number), `<hr>` (rule), `<img>` (alt text), `<select>`
 /// (its selected option's label) and the `<input>`s the terminal draws rather
 /// than types into ([`input_marker`]): a checkbox's `[x]`/`[ ]` box, a range's
-/// track and a colour's swatch.
+/// track and a color's swatch.
 /// The `<blockquote>` callout draws its own thick left border via the box model,
 /// so no per-paragraph quote bar is added.
 pub(crate) fn apply_markers(
@@ -397,14 +397,14 @@ fn select_marker(
 /// Cells a range `<input>`'s track spans, its thumb included.
 const SLIDER_TRACK_CELLS: usize = 16;
 
-/// The swatch a colour `<input>` paints, in the colour it holds
+/// The swatch a color `<input>` paints, in the color it holds
 /// ([`apply_color_swatches`]).
 const COLOR_SWATCH: &str = "██";
 
 /// The marker of an `<input>` the terminal has no native control for, so its
 /// state *is* the text: a checkbox's box from its
 /// [`checked`](ElementView::checked) state, a range's track with its thumb
-/// where its value sits ([`RangeInput::fraction`]), and a colour's swatch.
+/// where its value sits ([`RangeInput::fraction`]), and a color's swatch.
 /// `None` for every other input type, which paints its value as an editable
 /// textbox instead.
 fn input_marker(view: &ElementView) -> Option<SmolStr> {
@@ -431,9 +431,9 @@ fn input_marker(view: &ElementView) -> Option<SmolStr> {
 	(view.attribute_string("type") == "color").then(|| COLOR_SWATCH.into())
 }
 
-/// Paint each colour `<input>`'s swatch in the colour it holds, a hex
+/// Paint each color `<input>`'s swatch in the color it holds, a hex
 /// string, over whatever foreground the cascade gave it. A value that is no
-/// hex colour keeps the cascade's, so a half typed hex never blanks it.
+/// hex color keeps the cascade's, so a half typed hex never blanks it.
 pub(crate) fn apply_color_swatches(
 	elements: ElementQuery,
 	mut styles: Query<&mut VisualStyle>,

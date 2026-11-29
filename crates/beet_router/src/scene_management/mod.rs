@@ -1,7 +1,7 @@
 //! Loading, swapping and remotely pushing beet scenes.
 //!
 //! A *scene* is a reflection-serialized slice of an ECS world; scene management
-//! is the machinery to make it the live behaviour of a process:
+//! is the machinery to make it the live behavior of a process:
 //! - [`scene_root`]: the shared core — the [`BeetSceneRoot`] marker, the
 //!   [`ResetScene`] event and [`BeetSceneRoot::load`], which swaps the active
 //!   scene.

@@ -11,7 +11,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The Workers runtime compatibility date every project here pins. A date
-/// rather than "latest": a Worker's behaviour is fixed by the date it declares,
+/// rather than "latest": a Worker's behavior is fixed by the date it declares,
 /// so an unpinned one changes underneath a deploy nobody ran.
 pub const COMPATIBILITY_DATE: &str = "2025-06-01";
 

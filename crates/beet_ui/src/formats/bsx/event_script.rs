@@ -207,7 +207,7 @@ mod test {
 			.xpect_eq("pending");
 	}
 
-	/// A handler is behaviour, never content: the button renders its label
+	/// A handler is behavior, never content: the button renders its label
 	/// alone.
 	#[beet_core::test]
 	fn a_handler_renders_as_nothing() {

@@ -35,7 +35,7 @@ pub(crate) fn mean_pool(
 
 /// L2-normalise each row of `embeddings` to unit length.
 ///
-/// Matches the default behaviour of sentence-transformers.
+/// Matches the default behavior of sentence-transformers.
 pub(crate) fn normalize_l2(embeddings: Tensor<2>) -> Tensor<2> {
 	vector_normalize(embeddings, Norm::L2, 1, 1e-12)
 }

@@ -1,6 +1,7 @@
 //! The hand-authored controls a form is built from: [`Button`], [`Checkbox`],
-//! the text/number/select fields, the [`Slider`] and the [`ColorField`] and
-//! their [`Form`], the [`Error`] pair, and [`Table`].
+//! the text/number/select fields, the [`Slider`] alone or beside its typed
+//! number as a [`SliderField`], the [`ColorField`], their [`Form`], the
+//! [`Error`] pair, and [`Table`].
 //!
 //! These take authored props, not a schema, the generated counterparts living in
 //! [`schema_ui`](super::schema_ui), which dispatches to these same controls.
@@ -13,6 +14,7 @@ mod color_field;
 pub(in crate::widgets) mod error;
 mod form;
 mod slider;
+mod slider_field;
 mod table;
 pub(in crate::widgets) mod write_policy;
 
@@ -22,4 +24,5 @@ pub use color_field::*;
 pub use error::*;
 pub use form::*;
 pub use slider::*;
+pub use slider_field::*;
 pub use table::*;

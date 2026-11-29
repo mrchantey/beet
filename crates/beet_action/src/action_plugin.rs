@@ -57,7 +57,7 @@ impl Plugin for ActionPlugin {
 		.add_systems(Update, tick_run_timers)
 		.add_plugins(running_plugin::<(), Outcome>);
 		// the world bridge: the vocabulary a scene mints and the envelope it
-		// grants a script, then the behaviour-tree leaf every `RunScript` is
+		// grants a script, then the behavior-tree leaf every `RunScript` is
 		// where scripting is built in, `RunScript` itself being core data
 		#[cfg(feature = "scripting")]
 		app.register_type::<DynamicComponent>()

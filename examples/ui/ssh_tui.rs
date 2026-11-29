@@ -56,7 +56,7 @@ fn main() -> Result {
 #[derive(Component, Default)]
 struct Counter(i32);
 
-/// Renders a colour-cycling counter panel.
+/// Renders a color-cycling counter panel.
 fn render_frame(mut query: Populated<(&mut Terminal, &Counter)>) -> Result {
 	for (mut terminal, counter) in query.iter_mut() {
 		render(counter.0, terminal.writer_mut())?;
@@ -73,7 +73,7 @@ fn render(count: i32, mut writer: impl std::io::Write) -> Result {
 	// Move to origin and clear screen.
 	writer.write_all(escape::CURSOR_HOME.as_bytes())?;
 	writer.write_all(escape::ERASE_ALL.as_bytes())?;
-	// Write foreground colour and reset background.
+	// Write foreground color and reset background.
 	escape::foreground(&mut writer, color)?;
 	writer.write_all(escape::RESET_BG.as_bytes())?;
 	// Write the frame content.

@@ -87,7 +87,7 @@ pub use channel_http_server::*;
 mod call_on_ready;
 #[cfg(feature = "action")]
 pub use call_on_ready::*;
-// A `() -> Outcome` behaviour served through the request shapes.
+// A `() -> Outcome` behavior served through the request shapes.
 #[cfg(feature = "action")]
 mod outcome_overload;
 #[cfg(feature = "action")]

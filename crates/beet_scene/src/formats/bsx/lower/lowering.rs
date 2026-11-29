@@ -286,7 +286,7 @@ impl Lowering<'_> {
 			(node, None) => self.leaf(node, &key)?,
 		}
 		// a child that never renders, a `<script {OnEvent}>` a
-		// `bx:onclick` rewrote to, is behaviour of the tag itself and
+		// `bx:onclick` rewrote to, is behavior of the tag itself and
 		// stays on it, never slotted
 		if slotted.is_some() {
 			let components = self.entity(&key);

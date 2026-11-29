@@ -1,8 +1,8 @@
-//! Real terminal colours and styling.
+//! Real terminal colors and styling.
 //!
-//! [`TermStyle`] is the only way to apply genuine terminal colours: a
-//! [`TermColor`] resolves to the terminal's own 16-colour palette (or a
-//! 256-colour / 24-bit sequence) rather than an approximated bevy `Color`.
+//! [`TermStyle`] is the only way to apply genuine terminal colors: a
+//! [`TermColor`] resolves to the terminal's own 16-color palette (or a
+//! 256-color / 24-bit sequence) rather than an approximated bevy `Color`.
 //! Build a style, then [`paint`](TermStyle::paint) a value to wrap it in the
 //! matching escape sequences.
 //!
@@ -18,49 +18,49 @@ use alloc::string::String;
 use alloc::string::ToString;
 use core::fmt::Display;
 
-/// A terminal colour, resolved against the terminal's own palette.
+/// A terminal color, resolved against the terminal's own palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TermColor {
-	/// Palette colour 0.
+	/// Palette color 0.
 	Black,
-	/// Palette colour 1.
+	/// Palette color 1.
 	Red,
-	/// Palette colour 2.
+	/// Palette color 2.
 	Green,
-	/// Palette colour 3.
+	/// Palette color 3.
 	Yellow,
-	/// Palette colour 4.
+	/// Palette color 4.
 	Blue,
-	/// Palette colour 5.
+	/// Palette color 5.
 	Magenta,
-	/// Palette colour 6.
+	/// Palette color 6.
 	Cyan,
-	/// Palette colour 7.
+	/// Palette color 7.
 	White,
-	/// Bright palette colour 8.
+	/// Bright palette color 8.
 	BrightBlack,
-	/// Bright palette colour 9.
+	/// Bright palette color 9.
 	BrightRed,
-	/// Bright palette colour 10.
+	/// Bright palette color 10.
 	BrightGreen,
-	/// Bright palette colour 11.
+	/// Bright palette color 11.
 	BrightYellow,
-	/// Bright palette colour 12.
+	/// Bright palette color 12.
 	BrightBlue,
-	/// Bright palette colour 13.
+	/// Bright palette color 13.
 	BrightMagenta,
-	/// Bright palette colour 14.
+	/// Bright palette color 14.
 	BrightCyan,
-	/// Bright palette colour 15.
+	/// Bright palette color 15.
 	BrightWhite,
-	/// A 256-colour palette index.
+	/// A 256-color palette index.
 	Fixed(u8),
-	/// A 24-bit true colour.
+	/// A 24-bit true color.
 	Rgb(u8, u8, u8),
 }
 
 impl TermColor {
-	/// The `0..16` palette index for a named colour, or `None` for
+	/// The `0..16` palette index for a named color, or `None` for
 	/// [`Fixed`](TermColor::Fixed) and [`Rgb`](TermColor::Rgb).
 	pub fn palette_index(&self) -> Option<u8> {
 		use TermColor::*;
@@ -86,8 +86,8 @@ impl TermColor {
 		Some(index)
 	}
 
-	/// The SGR sequence that sets this colour as the foreground, using the
-	/// 16-colour, 256-colour or 24-bit form as appropriate. The no_std core
+	/// The SGR sequence that sets this color as the foreground, using the
+	/// 16-color, 256-color or 24-bit form as appropriate. The no_std core
 	/// shared by [`escape::foreground_term`](crate::terminal::escape) and
 	/// [`TermStyle::prefix`].
 	pub fn foreground_sgr(&self) -> String {
@@ -97,12 +97,12 @@ impl TermColor {
 			None => match self {
 				TermColor::Fixed(n) => format!("\x1b[38;5;{n}m"),
 				TermColor::Rgb(r, g, b) => format!("\x1b[38;2;{r};{g};{b}m"),
-				_ => unreachable!("named colours return a palette index"),
+				_ => unreachable!("named colors return a palette index"),
 			},
 		}
 	}
 
-	/// The SGR sequence that sets this colour as the background.
+	/// The SGR sequence that sets this color as the background.
 	/// See [`foreground_sgr`](TermColor::foreground_sgr).
 	pub fn background_sgr(&self) -> String {
 		match self.palette_index() {
@@ -111,22 +111,22 @@ impl TermColor {
 			None => match self {
 				TermColor::Fixed(n) => format!("\x1b[48;5;{n}m"),
 				TermColor::Rgb(r, g, b) => format!("\x1b[48;2;{r};{g};{b}m"),
-				_ => unreachable!("named colours return a palette index"),
+				_ => unreachable!("named colors return a palette index"),
 			},
 		}
 	}
 }
 
-/// A real-terminal text style: palette colours plus the common attributes.
+/// A real-terminal text style: palette colors plus the common attributes.
 ///
 /// A default [`TermStyle`] applies nothing, so [`paint`](TermStyle::paint)
-/// returns the value unchanged. This makes the no-colour case a plain default
+/// returns the value unchanged. This makes the no-color case a plain default
 /// rather than a global toggle.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct TermStyle {
-	/// Foreground colour.
+	/// Foreground color.
 	pub foreground: Option<TermColor>,
-	/// Background colour.
+	/// Background color.
 	pub background: Option<TermColor>,
 	/// Bold attribute.
 	pub bold: bool,
@@ -142,13 +142,13 @@ impl TermStyle {
 	/// An empty style that applies no attributes.
 	pub fn new() -> Self { Self::default() }
 
-	/// Set the foreground colour.
+	/// Set the foreground color.
 	pub fn fg(mut self, color: TermColor) -> Self {
 		self.foreground = Some(color);
 		self
 	}
 
-	/// Set the background colour.
+	/// Set the background color.
 	pub fn on(mut self, color: TermColor) -> Self {
 		self.background = Some(color);
 		self
@@ -201,8 +201,8 @@ impl TermStyle {
 
 	/// Returns this style, or the plain default style when `color` is `false`.
 	///
-	/// Used in place of a global colour toggle: callers pass their own
-	/// colour-enabled flag (eg `!config.no_color`).
+	/// Used in place of a global color toggle: callers pass their own
+	/// color-enabled flag (eg `!config.no_color`).
 	pub fn or_plain(self, color: bool) -> Self {
 		if color { self } else { Self::default() }
 	}

@@ -1,5 +1,5 @@
 //! `ColorSchemeScript` widget: an inline `<script>` applying the visitor's
-//! stored colour preferences before first paint, and [`ColorSchemeToggle`],
+//! stored color preferences before first paint, and [`ColorSchemeToggle`],
 //! the button cycling the stored scheme.
 //!
 //! Web target only: non-web targets carry the scheme class directly on an
@@ -10,12 +10,12 @@ use crate::prelude::*;
 use crate::style::material::classes;
 use beet_core::prelude::*;
 
-/// Emits the bundled colour preferences script as an inline `<script>`.
+/// Emits the bundled color preferences script as an inline `<script>`.
 ///
 /// The preferences are a [`SceneBody`] in `localStorage`, laid out as a
 /// `LocalStorageStore` named `preferences` lays out `scene.json`, beside a
 /// `tones.css` of palette overrides derived from it, so the browser applies
-/// them with no colour maths and a wasm runtime reads the same document as an
+/// them with no color maths and a wasm runtime reads the same document as an
 /// ordinary store file. The scheme is the stored [`Theme`]'s
 /// [`scheme`](Theme::scheme) (`{"beet_ui::Theme": {"scheme": "Dark"}}`),
 /// over the OS `prefers-color-scheme` and under a `?color-scheme=light|dark`
@@ -43,7 +43,7 @@ pub fn ColorSchemeScript() -> impl Bundle {
 	}
 }
 
-/// A header button cycling the stored colour scheme through auto, light and
+/// A header button cycling the stored color scheme through auto, light and
 /// dark, its [`Icon`] naming the current one: [`Contrast`](IconName::Contrast),
 /// [`Sun`](IconName::Sun) or [`Moon`](IconName::Moon). It holds all three, the
 /// auto one shown, and [`ColorSchemeScript`] binds the click and shows the one
@@ -63,8 +63,8 @@ pub fn ColorSchemeToggle() -> impl Bundle {
 		<button
 			type="button"
 			data-color-scheme-toggle="auto"
-			aria-label="Toggle colour scheme"
-			title="Colour scheme: auto"
+			aria-label="Toggle color scheme"
+			title="Color scheme: auto"
 			{Classes::new([classes::BTN, classes::BTN_TEXT, classes::TERMINAL_HIDDEN])}>
 			{icon("auto", IconName::Contrast)}
 			{icon("light", IconName::Sun)}
@@ -111,9 +111,9 @@ mod test {
 		let theme = world.resource::<Theme>();
 		theme.scheme.xpect_eq(ColorScheme::Light);
 		theme.primary.xpect_eq(Some(Color::srgb_u8(255, 0, 0)));
-		let favourite = world.entity(spawned[0]);
-		favourite.get::<Name>().unwrap().as_str().xpect_eq("chunky");
-		favourite
+		let favorite = world.entity(spawned[0]);
+		favorite.get::<Name>().unwrap().as_str().xpect_eq("chunky");
+		favorite
 			.get::<Unregistered>()
 			.unwrap()
 			.contains("beet_site::Logo")

@@ -413,7 +413,7 @@ pub(super) fn scrollbar_geometry(
 /// styled by the resolved [`ScrollbarStyle`].
 ///
 /// Reads the shared [`scrollbar_geometry`] so the painted bar matches exactly
-/// what the mouse hit-test acts on. Thumb/track colours come from
+/// what the mouse hit-test acts on. Thumb/track colors come from
 /// `scrollbar-color`, the glyph weight from `scrollbar-width` (`thin` lighter).
 pub(super) fn paint_scrollbar(
 	buffer: &mut impl AsBuffer,
@@ -466,7 +466,7 @@ pub(super) fn paint_scrollbar(
 }
 
 /// Paint a single scrollbar axis: for each of `track_len` cells call `cell` to
-/// get its position and `(glyph, colour)`, writing it through `clip`.
+/// get its position and `(glyph, color)`, writing it through `clip`.
 fn paint_bar(
 	buffer: &mut impl AsBuffer,
 	entity: Entity,
@@ -690,7 +690,7 @@ mod test {
 
 	// ── Styling (Task 07) ──
 
-	/// `scrollbar-color` paints the thumb in the resolved colour.
+	/// `scrollbar-color` paints the thumb in the resolved color.
 	#[beet_core::test]
 	fn scrollbar_color_styles_the_thumb() {
 		let thumb = Color::srgb(0.9, 0.2, 0.3);
@@ -701,7 +701,7 @@ mod test {
 			ScrollbarColor { thumb, track },
 		));
 		let buffer = scroll_buffer(UVec2::new(12, 8), rules, 10, IVec2::ZERO);
-		// the thumb cell (the solid block) carries the resolved thumb colour
+		// the thumb cell (the solid block) carries the resolved thumb color
 		let thumb_fg = buffer
 			.iter_cells()
 			.find(|(_, cell)| cell.symbol_str() == "█")

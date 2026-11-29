@@ -80,7 +80,7 @@ pub fn sidebar_caret() -> Rule {
 		.with_value(common_props::TransitionDurationProp, Duration::from_millis(150))
 }
 
-/// Web caret - a square toggle button as tall as its row, the glyph centred,
+/// Web caret - a square toggle button as tall as its row, the glyph centered,
 /// so its hover highlight is one tidy square whether or not it is rotated, its
 /// own beside the link's. Screen-gated: a terminal cell is the caret's box.
 pub fn sidebar_caret_web() -> Rule {
@@ -286,7 +286,7 @@ pub fn sidebar_link() -> Rule {
 		.with_token(common_props::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 		// a base background matching the rail (invisible at rest), so the hover
 		// highlight eases opaque->opaque like the active row, rather than snapping
-		// in from an unset colour the transition can't interpolate through.
+		// in from an unset color the transition can't interpolate through.
 		.with_token(common_props::BackgroundColor,colors::SurfaceContainerLow).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
 		.with_canonical(DecorationLine::DEFAULT)

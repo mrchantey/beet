@@ -53,7 +53,7 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		MenuButton,
 		Table,
 	)>()
-	.install_types::<(RepositoryLink, ColorSchemeToggle, Icon, Slider, ColorField)>();
+	.install_types::<(RepositoryLink, ColorSchemeToggle, Icon, Slider, SliderField, ColorField)>();
 	// a baked `<Stylesheet/>` follows rules registered after it baked; gated on
 	// a sheet existing, as a sheet only bakes where the style resources are
 	// (a world without them, ie a bare markdown parse, has no `StyleQuery`)

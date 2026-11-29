@@ -1014,7 +1014,7 @@ pub(super) mod test {
 	/// The skeleton holds only what takes part in compilation, so no other
 	/// component's hook runs: a `CallOnReady` never fires.
 	#[beet_core::test]
-	async fn runs_no_runtime_behaviour() {
+	async fn runs_no_runtime_behavior() {
 		let source = source(&[(
 			"todos/main.bsx",
 			r#"<div {CallOnReady}><Fires/></div>"#,
@@ -1215,12 +1215,12 @@ pub(super) mod test {
 		compile_err(&[
 			(
 				"todos/main.bsx",
-				r#"<Instance document="Card.bsx" props={{title:"a", colour:"red"}}/>"#,
+				r#"<Instance document="Card.bsx" props={{title:"a", color:"red"}}/>"#,
 			),
 			("todos/Card.bsx", CARD),
 		])
 		.await
-		.xpect_contains("takes no prop `colour`");
+		.xpect_contains("takes no prop `color`");
 	}
 
 	/// A document declaring no props has no interface to check, whatever a

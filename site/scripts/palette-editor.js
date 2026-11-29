@@ -1,15 +1,20 @@
-// The palette editor on `docs/design/color_schemes`: a colour input per theme
+// The palette editor on `docs/design/color_schemes`: a color field per theme
 // key, each change stored as the visitor's theme (`BeetTheme.store`), which
-// recolours every page in this browser.
+// recolors every page in this browser.
+//
+// Each key is a clone of the page's `data-prototype` label around a
+// `<ColorField/>`, so the page decides every class and this script names none.
 (() => {
 	const editor = document.getElementById("palette-editor");
 	const note = document.getElementById("palette-note");
+	const prototype = document.querySelector('#palette-prototypes [data-prototype="key"]');
 	const inputs = Object.fromEntries(
 		BeetTheme.PALETTES.map(palette => {
-			const input = Object.assign(document.createElement("input"), { type: "color", id: `palette-${palette}` });
-			const label = Object.assign(document.createElement("label"), { htmlFor: input.id, textContent: palette });
-			label.style.cssText = "display: flex; align-items: center; gap: 0.4rem";
-			label.prepend(input);
+			const label = prototype.cloneNode(true);
+			label.removeAttribute("data-prototype");
+			const input = label.querySelector("input[type=color]");
+			input.id = `palette-${palette}`;
+			label.append(palette);
 			editor.append(label);
 			return [palette, input];
 		}),
@@ -29,7 +34,7 @@
 				await BeetTheme.store(next);
 				note.textContent = "";
 			} catch (err) {
-				note.textContent = `A changed key needs the colour library, which failed to load: ${err.message}`;
+				note.textContent = `A changed key needs the color library, which failed to load: ${err.message}`;
 			}
 		}
 		storing = false;

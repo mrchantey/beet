@@ -3,7 +3,7 @@
 The `beet` command-line interface: a beet runtime, the binary that runs a package.
 
 Like a game engine, the binary is unopinionated. It links a library of
-capabilities (registered reflect types) but ships zero behaviour, so opening it
+capabilities (registered reflect types) but ships zero behavior, so opening it
 does nothing until you supply an entry. On startup it discovers `main.bsx` (or
 `main.json`) by walking the cwd's ancestors, with `--entry=<path>` as
 an override. It parses argv once into a request the loaded tree consumes, builds
@@ -50,7 +50,7 @@ An entry loads through its **package store**, the app's one canonical store (`--
 
 An entry that mounts paths outside its own directory declares `<PackageRoot src="../.."/>` (there is no `--root` flag): `src` names a position relative to the entry's location *in its package store*, not a filesystem directory, so an fs store re-roots at the resolved ancestor while a self-rooted store (a bucket, browser storage) takes a key-prefix view and fails loudly when the root escapes the store. Live reload watches the store's local root when it has one (a self-rooted store watches nothing), and command outputs (`dist/`, `site.pdf`) land beside the entry deliberately.
 
-`--watch` is the dev loop: the entry's local dirs are watched and a browser on any `SiteLayout` page reloads itself on a save. A markdown edit refreshes its own route in place and a layout (`Layout.bsx`) edit reaches the next request, while a file created or removed rescans its dir; an edit to `main.bsx` or a document it instantiates (`templates/Styles.bsx`, so its `<Rule>` colours) tears the scene down and rebuilds it, the browser reconnecting and reloading. The round trip is proven in a real browser by `tests/live_reload_browser.rs`.
+`--watch` is the dev loop: the entry's local dirs are watched and a browser on any `SiteLayout` page reloads itself on a save. A markdown edit refreshes its own route in place and a layout (`Layout.bsx`) edit reaches the next request, while a file created or removed rescans its dir; an edit to `main.bsx` or a document it instantiates (`templates/Styles.bsx`, so its `<Rule>` colors) tears the scene down and rebuilds it, the browser reconnecting and reloading. The round trip is proven in a real browser by `tests/live_reload_browser.rs`.
 
 A misspelt flag is refused rather than ignored: every `CliServer` is strict, so `beet --entry=site all/deploy --elevate` answers ``unknown param `--elevate`, did you mean `--elevated`?`` and exits `64` before anything runs, as does a misspelt command (`beet --entry=site serv` asks ``did you mean `serve`?``). A declared param missing or malformed exits `64` too, naming its type and doc line (`beet s3-sync` answers ``missing required param `--src` ``), as does a malformed launch knob (`beet --port=abc`). The launch only knobs (`--entry`, `--package`, `--stage`, ..) are the launch's own and never reach a command, so a command loading an entry of its own names its store `--entry-package`; the root `--help` lists them under **Launch**, a command's `--help` what it takes. The mechanism is `beet_router`'s README, Params.
 
@@ -58,7 +58,7 @@ An entry declares its build requirements with `<RequireCfg cfg="feature:thread &
 
 ## Downstream binaries
 
-The stock `beet` binary resolves the types beet itself registers, so a workspace that names only those runs through it. A workspace that EXTENDS beet (its own `#[action]`s, deploy blocks, reflect components) builds a binary of its own, because no beet build can know those types: an entry naming one warns, holds it in the entity's `Unregistered` and runs a tree with that behaviour simply missing.
+The stock `beet` binary resolves the types beet itself registers, so a workspace that names only those runs through it. A workspace that EXTENDS beet (its own `#[action]`s, deploy blocks, reflect components) builds a binary of its own, because no beet build can know those types: an entry naming one warns, holds it in the entity's `Unregistered` and runs a tree with that behavior simply missing.
 
 Such a binary is a thin `main`, and it depends on the `beet` facade alone. Compose `BeetPlugins`, the binary's capability plugin, and `LaunchPlugin`:
 

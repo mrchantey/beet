@@ -30,7 +30,7 @@ pub(super) fn web_theme(
 /// cascade for `figure` to `#rrggbb` (alpha dropped, as the cell paint drops
 /// it), so a `.dark-scheme` page rasterises in its dark tones. A role the
 /// cascade has no value for (no material tokens registered) keeps the crate's
-/// own colour, warned once per figure.
+/// own color, warned once per figure.
 #[cfg(any(feature = "tui", test))]
 pub(super) fn terminal_theme(
 	rules: &RuleSetQuery,
@@ -52,14 +52,14 @@ pub(super) fn terminal_theme(
 	);
 	if !missing.is_empty() {
 		warn!(
-			"diagram paint unresolved for the terminal, using the crate's colours: {}",
+			"diagram paint unresolved for the terminal, using the crate's colors: {}",
 			missing.join(", ")
 		);
 	}
 	theme
 }
 
-/// `paint` resolved for `figure`: a colour role as hex, the font as its css
+/// `paint` resolved for `figure`: a color role as hex, the font as its css
 /// family list, a ramp step through its `ColorRole` token pair.
 #[cfg(any(feature = "tui", test))]
 fn resolve_paint(
@@ -103,7 +103,7 @@ fn resolve_paint(
 	}
 }
 
-/// The crate's own colour for `paint`, the field its default theme fills the
+/// The crate's own color for `paint`, the field its default theme fills the
 /// role from.
 #[cfg(any(feature = "tui", test))]
 fn crate_paint(paint: DiagramPaint) -> String {
@@ -285,8 +285,8 @@ mod test {
 	use crate::style::material::MaterialStylePlugin;
 	use crate::style::material::classes;
 
-	/// Every colour and font field of the web theme is a paint `var()`: no
-	/// baked hex anywhere the crate reads a colour, so the scheme class alone
+	/// Every color and font field of the web theme is a paint `var()`: no
+	/// baked hex anywhere the crate reads a color, so the scheme class alone
 	/// re-themes a picture.
 	#[beet_core::test]
 	fn web_theme_is_all_variables() {
@@ -369,7 +369,7 @@ mod test {
 			.xpect_contains("var(");
 	}
 
-	/// Without material tokens the terminal theme keeps the crate's colours
+	/// Without material tokens the terminal theme keeps the crate's colors
 	/// rather than failing the raster.
 	#[beet_core::test]
 	fn terminal_theme_falls_back_to_the_crate() {

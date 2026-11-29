@@ -144,11 +144,12 @@ pub fn all_rules() -> Vec<Rule> {
 		select_text(),
 		// trails both control bases so the terminal padding trim wins over them
 		control_terminal(),
-		// trail `.input` so a colour's hex and a slider's number keep their
+		// trail `.input` so a color's hex and a slider's number keep their
 		// narrower widths
 		color_hex(),
 		slider_field(),
 		slider_field_number(),
+		slider_field_slider_screen(),
 		// the dropdown state rules trail their base so they win the cascade
 		select_dropdown(),
 		select_filter(),
@@ -308,7 +309,7 @@ mod tests {
 			// reduced-motion serializes wrapped in its own `@media` at-rule
 			.xpect_contains("@media (prefers-reduced-motion: reduce)")
 			.xpect_contains("transition-duration")
-			// the centred content column: a direct-child measure cap
+			// the centered content column: a direct-child measure cap
 			.xpect_contains("main > *")
 			.xpect_contains("70rem");
 	}
@@ -470,7 +471,7 @@ mod tests {
 
 	/// Terminal cascade: every heading level resolves its foreground to the
 	/// theme's `Primary` via the `Terminal`-gated [`terminal_headings`] rule,
-	/// colouring the plain user-agent heading default.
+	/// coloring the plain user-agent heading default.
 	#[beet_core::test]
 	fn terminal_headings_resolve_to_primary() {
 		let mut world =
@@ -488,7 +489,7 @@ mod tests {
 	}
 
 	/// A rule reads on a light page: `hr` resolves the outline variant's light
-	/// tone rather than a user agent colour made for a dark one.
+	/// tone rather than a user agent color made for a dark one.
 	#[beet_core::test]
 	fn light_scheme_hr_resolves_outline_variant() {
 		let mut world =
@@ -519,7 +520,7 @@ mod tests {
 	}
 
 	/// Regression: an `<img>` is a link only as the terminal fallback; its link
-	/// colour, underline, and hover affordance are all `Terminal`-gated, so the
+	/// color, underline, and hover affordance are all `Terminal`-gated, so the
 	/// serialized web stylesheet never mentions the tag — a web image is its
 	/// picture, not a hoverable link.
 	#[beet_core::test]

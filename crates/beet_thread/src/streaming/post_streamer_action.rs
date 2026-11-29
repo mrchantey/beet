@@ -28,7 +28,7 @@ where
 /// renders in the thread view as an `Error` node (TUI mode hides stderr), and the
 /// turn [`Pass`]es so a finite program still completes instead of hanging.
 ///
-/// The turn honours [`InterruptTurn`]: the stream is dropped with the tool
+/// The turn honors [`InterruptTurn`]: the stream is dropped with the tool
 /// calls in flight, the turn closed as interrupted and passed. A turn whose
 /// call is dropped, ie the loser of a `Race`, is closed the same way.
 pub async fn post_streamer_action_stateful<T>(

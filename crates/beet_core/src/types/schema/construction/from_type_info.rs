@@ -45,8 +45,8 @@ impl Builder {
 		if type_info.type_id() == TypeId::of::<Value>() {
 			return ValueSchema::Any;
 		}
-		// a colour is a hex string in a document, as markup authors one, never
-		// the colour space enum it reflects as (see `ColorSerde`)
+		// a color is a hex string in a document, as markup authors one, never
+		// the color space enum it reflects as (see `ColorSerde`)
 		#[cfg(feature = "bevy_color")]
 		if type_info.type_id() == TypeId::of::<bevy::color::Color>() {
 			return ValueSchema::String(StringSchema::hex_color());
@@ -597,8 +597,8 @@ mod test {
 		list.item.as_ref().xpect_eq(ValueSchema::reference("Node"));
 	}
 
-	/// A colour field, bare or optional, is a hex string, so a form gives
-	/// every colour of every type a colour picker.
+	/// A color field, bare or optional, is a hex string, so a form gives
+	/// every color of every type a color picker.
 	#[cfg(feature = "bevy_color")]
 	#[crate::test]
 	fn color_lowers_to_a_hex_string() {

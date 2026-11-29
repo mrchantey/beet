@@ -63,7 +63,7 @@ impl OpcRelationship {
 	pub const HYPERLINK: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
 	/// A picture.
 	pub const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
-	/// A theme, its colour and font schemes.
+	/// A theme, its color and font schemes.
 	pub const THEME: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme";
 	/// A part's named styles.
 	pub const STYLES: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";

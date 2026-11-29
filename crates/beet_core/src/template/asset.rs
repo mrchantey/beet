@@ -92,7 +92,7 @@ impl<A: Asset> Template for AssetLoadTemplate<A> {
 ///
 /// A raw `asset_server.load(..)` inside a template mints a handle but lets
 /// `Ready` fire immediately; `BuildAssets::load` parks a pending
-/// dependency on the build root instead, so behaviours never run before their
+/// dependency on the build root instead, so behaviors never run before their
 /// assets exist.
 #[derive(SystemParam)]
 pub struct BuildAssets<'w, 's> {

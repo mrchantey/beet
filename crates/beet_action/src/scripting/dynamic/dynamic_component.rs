@@ -18,7 +18,7 @@ use beet_core::prelude::*;
 ///
 /// The [`schema`](Self::schema) is what those words *mean*. Left at
 /// [`Any`](ValueSchema::Any) a runtime component accepts anything, which is the
-/// undeclared behaviour; name a schema and every write is validated against it
+/// undeclared behavior; name a schema and every write is validated against it
 /// before it reaches the component's storage, including a write from a
 /// sandboxed script, which sees a rejection as the same catchable error an
 /// config refusal is.

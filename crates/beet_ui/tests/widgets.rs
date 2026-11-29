@@ -238,7 +238,7 @@ fn head_marks_noindex() {
 
 /// The browser chrome takes a tint per scheme, each naming its scheme for the
 /// pin in `color_scheme.js`: the light scheme's primary tone, which for a key
-/// colour at tone 40 is that colour itself, and the dark scheme's primary
+/// color at tone 40 is that color itself, and the dark scheme's primary
 /// container. The tile, with no media query, takes the light.
 #[beet_core::test]
 fn head_tints_with_the_theme() {

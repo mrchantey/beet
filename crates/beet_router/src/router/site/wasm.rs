@@ -203,9 +203,9 @@ mod test {
 			.xpect_contains("<script type=\"module\"");
 	}
 
-	// `<Wasm src js>` honours an explicit `js` glue url over the derived default.
+	// `<Wasm src js>` honors an explicit `js` glue url over the derived default.
 	#[beet_core::test]
-	fn wasm_honours_explicit_js() {
+	fn wasm_honors_explicit_js() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn_template(rsx! { <Wasm src="/a/min.wasm" js="/b/glue.js"/> })

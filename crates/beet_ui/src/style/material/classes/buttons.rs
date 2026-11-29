@@ -137,7 +137,7 @@ pub fn button_error() -> Rule {
 	button_contained(BTN_ERROR, colors::Error, colors::OnError, geometry::Elevation0)
 }
 
-/// Icon button - a circle sized for a single glyph, its variant's colours
+/// Icon button - a circle sized for a single glyph, its variant's colors
 /// kept, so a filled one is `OnPrimary` on `Primary`.
 pub fn button_icon() -> Rule {
 	Rule::new()

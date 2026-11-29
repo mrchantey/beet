@@ -22,7 +22,7 @@
 //! [`PropResolver::name_map`] and whose value is the BSX
 //! enum form (`Flex`, `Rem(1.0)`), parsed identically to the typed
 //! `Rule::with_value`. A `"@token:Name"` value is a token-to-token binding
-//! (`Rule::with_token`) to a colour role, a typography ref or a shape
+//! (`Rule::with_token`) to a color role, a typography ref or a shape
 //! ([`design_token_map`]), the markup form of `color_scheme_rules`.
 use crate::prelude::*;
 use crate::style::PropResolver;
@@ -247,7 +247,7 @@ fn parse_scheme(el: &BsxElement) -> Result<Option<ColorScheme>> {
 	match ColorScheme::parse(&scheme) {
 		Some(scheme) => Ok(Some(scheme)),
 		None => bevybail!(
-			"`<Rule>` `scheme=\"{scheme}\"` is not a colour scheme (light/dark)"
+			"`<Rule>` `scheme=\"{scheme}\"` is not a color scheme (light/dark)"
 		),
 	}
 }
@@ -477,7 +477,7 @@ mod test {
 		.xpect_true();
 	}
 
-	/// A typography ref binds like a colour role, so a rule may wear the
+	/// A typography ref binds like a color role, so a rule may wear the
 	/// theme's monospace family.
 	#[beet_core::test]
 	fn typography_token_binding_resolves() {

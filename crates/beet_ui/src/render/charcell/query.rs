@@ -68,7 +68,7 @@ impl CharcellNodeData<'_> {
 
 	/// Whether this node is an `<input>` painted as the [`Marker`] the
 	/// decorator gives it alone (a checkbox's `[x]` box, a range's track, a
-	/// colour's swatch): a control that flows on its label's line as text,
+	/// color's swatch): a control that flows on its label's line as text,
 	/// where every other is an atomic box.
 	pub fn is_marker_input(&self) -> bool {
 		self.element.is_some_and(|element| element.tag() == "input")

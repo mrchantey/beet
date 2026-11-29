@@ -53,7 +53,7 @@ Guestbook
 Nobody has signed yet.
 ```
 
-Notice that we never told `beet` where to look. It walks up from the current directory until it finds a `main.bsx`, builds it, and lets the tree run itself. Notice too that the heading is drawn large and in colour: the page was rendered for a terminal, not converted for one.
+Notice that we never told `beet` where to look. It walks up from the current directory until it finds a `main.bsx`, builds it, and lets the tree run itself. Notice too that the heading is drawn large and in color: the page was rendered for a terminal, not converted for one.
 
 ## Give the book somewhere to write
 

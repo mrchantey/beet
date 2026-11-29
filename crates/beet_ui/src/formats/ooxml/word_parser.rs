@@ -18,13 +18,13 @@ pub struct WordParser {
 	options: OfficeReadOptions,
 }
 
-/// A highlight colour a Word run names, `w:highlight`'s value.
+/// A highlight color a Word run names, `w:highlight`'s value.
 pub(crate) struct WordHighlight;
 
 impl WordHighlight {
 	/// The highlight a `mark` with no look of its own writes as.
 	pub const DEFAULT: &str = "yellow";
-	/// Every highlight colour by its name, `ST_HighlightColor`.
+	/// Every highlight color by its name, `ST_HighlightColor`.
 	pub const COLORS: [(&str, &str); 16] = [
 		("black", "000000"),
 		("blue", "0000FF"),
@@ -44,7 +44,7 @@ impl WordHighlight {
 		("lightGray", "C0C0C0"),
 	];
 
-	/// The colour the highlight `name` draws.
+	/// The color the highlight `name` draws.
 	pub fn color(name: &str) -> Option<Color> {
 		Self::COLORS
 			.iter()
@@ -805,7 +805,7 @@ impl WordRead<'_> {
 		)
 	}
 
-	/// A Word colour: its theme slot, tinted or shaded, else its value, none
+	/// A Word color: its theme slot, tinted or shaded, else its value, none
 	/// for `auto`.
 	fn color(
 		value: Option<&str>,
@@ -1920,7 +1920,7 @@ pub(crate) mod test {
 			.xpect_contains("fallback");
 	}
 
-	/// Each direct look resolves through the cascade: a colour, a fill, a
+	/// Each direct look resolves through the cascade: a color, a fill, a
 	/// size against the document's default, a highlight other than yellow,
 	/// an explicit off, an alignment, a theme slot as its token.
 	#[beet_core::test]

@@ -368,7 +368,7 @@ binary serves the records and the comments (`atproto`).
 	     the box, failing the serve rather than presenting a stranger's key -->
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, SshHostKeyRef($ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, StoreRef($analytics), CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
-			<!-- the brand palette, one key colour per Material palette. The neutral
+			<!-- the brand palette, one key color per Material palette. The neutral
 			     is split per mode: light is the handout cream (print), dark is a
 			     near-neutral ink. See docs/design/beet-branding. -->
 			<Theme

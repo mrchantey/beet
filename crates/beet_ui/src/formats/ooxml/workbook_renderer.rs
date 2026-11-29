@@ -659,7 +659,7 @@ impl WorkbookRenderer {
 		xml.as_str().to_string()
 	}
 
-	/// A colour element `name`: a reference to the first theme slot holding
+	/// A color element `name`: a reference to the first theme slot holding
 	/// `color`, else its own value.
 	fn color_xml(
 		styles: &OfficeStyleSheet,
@@ -775,7 +775,7 @@ mod test {
 			.xpect_contains("<sheetProtection sheet=\"1\"/>");
 	}
 
-	/// A workbook's theme colours read as tokens, and written for each
+	/// A workbook's theme colors read as tokens, and written for each
 	/// scheme its theme part holds that scheme's tones, its cells naming
 	/// the slots.
 	#[beet_core::test]

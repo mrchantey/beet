@@ -15,7 +15,7 @@ pub const SLIDER: ClassName = ClassName::new_static("slider");
 pub const SLIDER_FIELD: ClassName = ClassName::new_static("slider-field");
 /// A [`ColorField`](crate::prelude::ColorField)'s row, its picker and hex.
 pub const COLOR_FIELD: ClassName = ClassName::new_static("color-field");
-/// The browser's colour picker, the terminal's swatch.
+/// The browser's color picker, the terminal's swatch.
 pub const COLOR_SWATCH: ClassName = ClassName::new_static("color-swatch");
 /// The terminal's hex text field beside the swatch.
 pub const COLOR_HEX: ClassName = ClassName::new_static("color-hex");
@@ -73,7 +73,7 @@ pub fn label_field() -> Rule {
 /// width.
 ///
 /// [`form_layout`]'s stretch is for *fields*, which read as full-width rows; a
-/// button is a target the user aims at, and stretched it reads as a coloured
+/// button is a target the user aims at, and stretched it reads as a colored
 /// band across the form rather than as a control. A descendant selector, since
 /// a generated form nests its structural buttons (a list's `add`, a row's
 /// `remove`) inside the collection they edit.
@@ -219,9 +219,26 @@ pub fn slider_field_number() -> Rule {
 			Selector::class(INPUT),
 		))
 		.with_value(common_props::Width, Length::Rem(7.))
+		.with_value(common_props::FlexShrinkProp, 0_f32)
 }
 
-/// A colour field's row: its picker, and on the terminal the swatch beside
+/// The slider of a slider field grows into the row's room from a narrow
+/// base, rather than the lone slider's fixed width, which would hold a phone's
+/// row wider than its screen. Screen only: the terminal's track is a fixed run
+/// of cells.
+pub fn slider_field_slider_screen() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::descendant(
+			Selector::class(SLIDER_FIELD),
+			Selector::class(SLIDER),
+		))
+		.with_value(common_props::Width, Length::Rem(6.))
+		.with_value(common_props::FlexGrowProp, 1_f32)
+		.with_value(common_props::MinWidth, Length::Px(0.))
+}
+
+/// A color field's row: its picker, and on the terminal the swatch beside
 /// its hex.
 pub fn color_field() -> Rule {
 	Rule::new()
@@ -231,7 +248,7 @@ pub fn color_field() -> Rule {
 		.with_value(common_props::ColumnGapProp, Length::Rem(0.5))
 }
 
-/// The browser's colour picker as a square swatch, its frame and corners
+/// The browser's color picker as a square swatch, its frame and corners
 /// in `browser_overrides.css`. Screen only: the terminal's swatch is its
 /// glyphs, which a size would clip.
 pub fn color_swatch_screen() -> Rule {
@@ -242,7 +259,7 @@ pub fn color_swatch_screen() -> Rule {
 		.with_value(common_props::Height, Length::Rem(2.5))
 }
 
-/// The hex beside a colour swatch, sized to a hex rather than to prose.
+/// The hex beside a color swatch, sized to a hex rather than to prose.
 pub fn color_hex() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(COLOR_HEX))

@@ -1070,8 +1070,8 @@ mod test {
 	}
 
 	/// A hex string coerces to a `Color` field, bare or wrapped in an `Option`, so
-	/// a markup `<Theme primary="#006c4f"/>` authors a colour directly. A value
-	/// that is not a colour errors rather than silently keeping the default.
+	/// a markup `<Theme primary="#006c4f"/>` authors a color directly. A value
+	/// that is not a color errors rather than silently keeping the default.
 	#[cfg(feature = "std")]
 	#[beet_core::test]
 	fn coerces_hex_to_color() {

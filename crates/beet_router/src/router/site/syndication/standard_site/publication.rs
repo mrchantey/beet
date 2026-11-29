@@ -24,7 +24,7 @@ pub struct StandardSitePublication {
 	/// side and under 1MB. Without one Bluesky's card shows no avatar.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub icon: Option<BlobRef>,
-	/// The colours a reader renders the publication's documents in.
+	/// The colors a reader renders the publication's documents in.
 	#[serde(
 		default,
 		rename = "basicTheme",
@@ -45,7 +45,7 @@ impl AtprotoRecord for StandardSitePublication {
 
 impl StandardSitePublication {
 	/// The publication `declaration` describes on the site `package` names,
-	/// in the colours of `theme`, identified by `icon` once it is uploaded.
+	/// in the colors of `theme`, identified by `icon` once it is uploaded.
 	///
 	/// The url is the declaration's [`url`](StandardSitePub::url).
 	///

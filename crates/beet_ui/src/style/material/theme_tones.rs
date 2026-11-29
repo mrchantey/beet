@@ -1,8 +1,8 @@
 //! [`ThemeTones`]: every tone of the palettes the active [`Theme`] seeds, the
 //! one place they are computed.
 //!
-//! The colour maths runs once per theme, as the theme lands, into the
-//! [`ThemeTones`] resource, and everything drawing in the brand colours reads
+//! The color maths runs once per theme, as the theme lands, into the
+//! [`ThemeTones`] resource, and everything drawing in the brand colors reads
 //! it rather than recomputing: the `:root` tone declarations the css bake and
 //! the charcell cascade resolve, a role resolved outside the cascade
 //! ([`ThemeTones::resolve`]: a browser tint, a social card, a syndicated
@@ -66,10 +66,10 @@ impl ThemePalette {
 }
 
 /// Every tone 0 to 100 of the seven tonal palettes the active [`Theme`] seeds,
-/// with each palette's key colour, kept current by [`MaterialStylePlugin`] as
+/// with each palette's key color, kept current by [`MaterialStylePlugin`] as
 /// the theme changes.
 ///
-/// Each key colour holds its own hue and chroma across its ramp, and an unset
+/// Each key color holds its own hue and chroma across its ramp, and an unset
 /// key falls back to the seed-derived [`CorePalette`], so a bare
 /// `<Theme color=../>` generates exactly the Material palette the seed always
 /// produced. The neutral key is split per mode: [`Theme::neutral_light`] seeds
@@ -87,7 +87,7 @@ impl ThemePalette {
 #[type_path = "beet_ui"]
 pub struct ThemeTones(Vec<(ThemePalette, ThemeRamp)>);
 
-/// One palette's key colour and its every tone.
+/// One palette's key color and its every tone.
 #[derive(Debug, Clone, PartialEq)]
 struct ThemeRamp {
 	key: Color,
@@ -103,7 +103,7 @@ impl ThemeTones {
 	/// The tones `theme` seeds.
 	pub fn new(theme: &Theme) -> Self {
 		let core = CorePalette::of(theme.color.to_argb());
-		// a key colour holds its own hue and chroma, rather than being pushed
+		// a key color holds its own hue and chroma, rather than being pushed
 		// through a Material variant, so a low-chroma key (the cream, a tinted
 		// ink) keeps the cast it was picked for.
 		let seeded = |palette: ThemePalette| -> (Option<Color>, &TonalPalette) {
@@ -134,12 +134,12 @@ impl ThemeTones {
 		)
 	}
 
-	/// The colour of `palette` at `tone`, 0 black to 100 white.
+	/// The color of `palette` at `tone`, 0 black to 100 white.
 	pub fn tone(&self, palette: ThemePalette, tone: u8) -> Color {
 		self.ramp(palette).tones[tone.min(100) as usize]
 	}
 
-	/// The key colour seeding `palette`: the theme's own where it sets one,
+	/// The key color seeding `palette`: the theme's own where it sets one,
 	/// else the one the seed derived.
 	pub fn key(&self, palette: ThemePalette) -> Color { self.ramp(palette).key }
 
@@ -151,15 +151,15 @@ impl ThemeTones {
 			.expect("tones hold every palette")
 	}
 
-	/// The colour `role` takes in `scheme`, ie [`colors::Background`] of the
+	/// The color `role` takes in `scheme`, ie [`colors::Background`] of the
 	/// light scheme: the scheme's tone for that role, read exactly as the
 	/// cascade reads it.
 	///
 	/// For a consumer outside the cascade, ie a syndicated record naming the
-	/// site's colours, which has no element to resolve against.
+	/// site's colors, which has no element to resolve against.
 	///
 	/// # Errors
-	/// Errors when `role` is not a colour role of the scheme.
+	/// Errors when `role` is not a color role of the scheme.
 	///
 	/// [`colors::Background`]: crate::style::material::colors::Background
 	pub fn resolve(&self, scheme: ColorScheme, role: impl Into<Token>) -> Result<Color> {
@@ -182,7 +182,7 @@ impl ThemeTones {
 			.into_iter()
 			.fold(Rule::new(), |rule, (palette, tone, token)| {
 				rule.with_value_untyped(token, self.tone(palette, tone))
-					.expect("a colour serializes")
+					.expect("a color serializes")
 			})
 			.into_iter()
 			.collect()

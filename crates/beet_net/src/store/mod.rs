@@ -32,7 +32,7 @@
 //! entry loads through, holding the entry document, its templates, routes and
 //! assets. A world carries exactly one (the marker errors on a second), and a
 //! consumer reaches it either by ancestry (`AncestorQuery<&BlobStore>`, which
-//! honours any intervening scope) or directly through [`PackageStore::get`]. Every
+//! honors any intervening scope) or directly through [`PackageStore::get`]. Every
 //! other store is a plain one: declared for a purpose and named by a
 //! [`StoreRef`], or scoped out of an ancestor by a [`DirPath`].
 //!

@@ -98,7 +98,7 @@ pub fn RouteIndex(
 
 /// An index entry's heading link. A heading is the loudest line of its entry,
 /// so the prose underline would only clutter it: the link reads by its primary
-/// colour at rest and the underline returns on hover.
+/// color at rest and the underline returns on hover.
 pub const INDEX_LINK: ClassName = ClassName::new_static("index-link");
 
 /// The index's own rules, contributed by [`RouterPlugin`](crate::prelude::RouterPlugin)

@@ -3,7 +3,7 @@
 //! commands and the wasm Worker entry.
 //!
 //! An entry load splits into resolution ([`resolve_entry_path`]: the store + the entry
-//! document name within it, honouring `--package` and the entry's own
+//! document name within it, honoring `--package` and the entry's own
 //! `<PackageRoot src>`), a world-free async read ([`read_sources`]: the entry
 //! document, through the [`BlobStore`]) and a synchronous world build
 //! ([`build_root`]: lower the entry and build it into a root carrying the store
@@ -841,7 +841,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A store with no parent universe honours the same declaration as a
+	/// A store with no parent universe honors the same declaration as a
 	/// key-prefix view of itself; the binary's self-rooted branch resolves
 	/// through this same [`resolve_in_package_store`], so the declaration is never
 	/// dropped by policy.

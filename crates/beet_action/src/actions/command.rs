@@ -1,8 +1,8 @@
-//! Run an arbitrary external process as a behaviour-tree leaf.
+//! Run an arbitrary external process as a behavior-tree leaf.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Runs an external process as a behaviour-tree step, streaming its stdout/stderr
+/// Runs an external process as a behavior-tree step, streaming its stdout/stderr
 /// live to the terminal and failing (propagating an error) on a non-zero exit.
 ///
 /// A BSX-authorable leaf: `exe` is required, `args`/`cwd`/`env` are optional, so

@@ -194,7 +194,7 @@ async fn reloads_on_layout_edit() {
 	page.kill().await.unwrap();
 }
 
-/// A `<Rule>` colour edit in `Styles.bsx` reaches the browser: the entry
+/// A `<Rule>` color edit in `Styles.bsx` reaches the browser: the entry
 /// instantiates `<Styles/>` once at build, so the edit is structural (a full
 /// teardown + rebuild), the server rebinds, the browser reconnects and reloads,
 /// and the swatch paints the new fill with no stale copy of the old rule

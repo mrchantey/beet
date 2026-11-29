@@ -78,7 +78,7 @@ pub mod secrets;
 pub mod template;
 #[cfg(feature = "vault")]
 pub mod vault;
-// `term_style` (colours) is no_std and feeds the test logger, so the embedded
+// `term_style` (colors) is no_std and feeds the test logger, so the embedded
 // test runner needs `terminal` too; the io/tty control parts stay std-gated
 // inside the module.
 #[cfg(any(feature = "std", feature = "testing_embedded"))]

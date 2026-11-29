@@ -1,8 +1,8 @@
-//! `ColorField`: the colour control, a hex string bound to a document field.
+//! `ColorField`: the color control, a hex string bound to a document field.
 //!
 //! Two controls over the one field. The browser shows its own
 //! `<input type="color">`, the picker; the terminal, which has no picker,
-//! paints that input as a swatch cell in the colour it holds (the
+//! paints that input as a swatch cell in the color it holds (the
 //! decorator's marker, see `decorate.rs`) beside a hex text field, the
 //! [`TERMINAL_ONLY`](classes::TERMINAL_ONLY) half, typed into as any text
 //! field is.
@@ -10,19 +10,19 @@
 //! The value is a hex string, which is what a
 //! [`StringConstraint::HexColor`] field holds and what a bevy `Color`
 //! serializes to in a document ([`DocumentSerde`]), so a
-//! [`DynamicForm`](crate::prelude::DynamicForm) gives every colour field a
-//! `ColorField`. A browser's picker reports `#rrggbb`, so a picked colour
+//! [`DynamicForm`](crate::prelude::DynamicForm) gives every color field a
+//! `ColorField`. A browser's picker reports `#rrggbb`, so a picked color
 //! drops the alpha a translucent value held.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// A hex colour control, optionally bound to a document field: the
+/// A hex color control, optionally bound to a document field: the
 /// browser's picker, and on the terminal a swatch beside a hex text field.
 ///
 /// `name` names the picker, the control a form submits, and `value` is an
-/// unbound field's resting colour, as an input's attribute is. `write` is
+/// unbound field's resting color, as an input's attribute is. `write` is
 /// when an edit lands in the bound field, [`Input`](WritePolicy::Input) when
-/// unset, so a picked colour redraws whatever reads the field as the picker
+/// unset, so a picked color redraws whatever reads the field as the picker
 /// moves.
 ///
 /// `<ColorField field={FieldRef::new("primary")}/>`
@@ -46,7 +46,7 @@ pub fn ColorField(
 			/>
 			<input
 				type="text"
-				aria-label="Hex colour"
+				aria-label="Hex color"
 				{Classes::new([
 					classes::INPUT,
 					classes::INPUT_OUTLINED,
@@ -71,7 +71,7 @@ mod test {
 		Document::new(value!({ "primary": "#006c4f" }))
 	}
 
-	/// The browser's picker serves the bound colour.
+	/// The browser's picker serves the bound color.
 	#[beet_core::test]
 	fn serves_a_picker_holding_the_value() {
 		let mut world = test_ext::form_world();
@@ -101,11 +101,11 @@ mod test {
 		.xpect_contains("#006c4f");
 	}
 
-	/// Typing into the terminal's hex field edits the bound colour, and a
+	/// Typing into the terminal's hex field edits the bound color, and a
 	/// key on the swatch types nothing.
 	#[cfg(feature = "tui")]
 	#[beet_core::test]
-	fn typing_the_hex_edits_the_colour() {
+	fn typing_the_hex_edits_the_color() {
 		let mut app = test_ext::form_app();
 		let root = app
 			.world_mut()

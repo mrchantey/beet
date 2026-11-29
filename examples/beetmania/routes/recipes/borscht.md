@@ -24,6 +24,6 @@ There are as many borschts as there are grandmothers. This one is plain, quick a
 1. Soften the onion and carrot in a little oil in a large pot.
 2. Add the beets, stir for a few minutes, then add the stock and potatoes and simmer for 15 minutes.
 3. Add the cabbage and simmer another 10 minutes, until everything is tender.
-4. Stir in the vinegar, which keeps the colour bright, and season to taste.
+4. Stir in the vinegar, which keeps the color bright, and season to taste.
 
 Serve with sour cream and dill. It tastes better the next day, so make the full pot.

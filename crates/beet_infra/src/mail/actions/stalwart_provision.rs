@@ -1106,7 +1106,7 @@ async fn read_comail_secret(
 /// whose store has been through [`retire_listeners`] has no plaintext
 /// management port to come back on, and a box whose store has not been claimed
 /// has no certificate to serve 443 with. Each round tries them in order, so a
-/// caller passing one origin gets exactly the old behaviour and a caller
+/// caller passing one origin gets exactly the old behavior and a caller
 /// passing two gets whichever is real, at the cost of one failed request.
 async fn wait_for_management(
 	origins: &[&str],

@@ -67,7 +67,7 @@ pub fn terminal_hidden() -> Rule {
 }
 
 /// An [`Icon`](crate::prelude::Icon) on the web: a flex box, so its svg
-/// centres in the control holding it rather than sitting on the text
+/// centers in the control holding it rather than sitting on the text
 /// baseline. Screen-gated: the terminal's glyph keeps inline flow.
 pub fn icon() -> Rule {
 	Rule::new()

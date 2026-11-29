@@ -49,7 +49,7 @@ struct InlineSpan {
 /// reading of CSS `inline-block`: it paints its own border and padding and its
 /// contents are its own business. A marker input is the exception, a
 /// checkbox's box being the text `[x]` read on its label's line, as a range's
-/// track and a colour's swatch are. Flowed as text it loses both — a `<select>`
+/// track and a color's swatch are. Flowed as text it loses both — a `<select>`
 /// that is the only child of a `<div>` would paint as a bare run of letters with
 /// no box, and [`collect_runs_inner`] would splice its open dropdown panel into
 /// the same run.
@@ -203,7 +203,7 @@ fn collect_inline_runs(
 	collect_runs_inner(node, query, None, &mut runs);
 	// descendant runs with no background of their own (eg syntax-highlighted
 	// spans) inherit the IFC owner's fill, so a `<pre>` background paints behind
-	// every run rather than leaving holes where coloured spans overwrite it.
+	// every run rather than leaving holes where colored spans overwrite it.
 	if let Some(background) = node.visual_style().background {
 		for run in &mut runs {
 			run.style.background.get_or_insert(background);
@@ -258,7 +258,7 @@ fn inline_text(runs: &[InlineRun]) -> String {
 /// each run bold — thin fullwidth glyphs read spindly, so the weight is baked
 /// into the wide render rather than left to the cascade (see the `font` module
 /// docs). An underline (eg a wide link) reads poorly under fullwidth glyphs, so
-/// the decoration is dropped at this scale; the link colour and hover remain.
+/// the decoration is dropped at this scale; the link color and hover remain.
 fn widen_runs(runs: &mut [InlineRun]) {
 	for run in runs.iter_mut() {
 		run.text = to_fullwidth(&run.text);

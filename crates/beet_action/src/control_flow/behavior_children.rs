@@ -1,4 +1,4 @@
-//! One rule for what counts as a child of a behaviour, shared by every
+//! One rule for what counts as a child of a behavior, shared by every
 //! control-flow node that walks children.
 use crate::prelude::*;
 use alloc::format;
@@ -9,7 +9,7 @@ use bevy::ecs::system::SystemParam;
 ///
 /// Two questions every node used to answer for itself, answered once here.
 ///
-/// The first is what is a child of the behaviour at all. A comment or a doctype
+/// The first is what is a child of the behavior at all. A comment or a doctype
 /// is a child of the *document*: punctuation an author wrote to annotate the
 /// tree, never a step. So it is filtered before the [`BypassErrors`] policy is
 /// consulted, rather than reaching around that policy — nothing is being
@@ -19,14 +19,14 @@ use bevy::ecs::system::SystemParam;
 /// question: a step with no action or with the wrong signature is skipped or
 /// reported according to what the parent declared.
 #[derive(SystemParam)]
-pub struct BehaviourChildren<'w, 's> {
+pub struct BehaviorChildren<'w, 's> {
 	children: Query<'w, 's, &'static Children>,
 	punctuation: Query<'w, 's, (), Punctuation>,
 	metas: Query<'w, 's, &'static ActionMeta>,
 	policies: Query<'w, 's, &'static BypassErrors>,
 }
 
-impl BehaviourChildren<'_, '_> {
+impl BehaviorChildren<'_, '_> {
 	/// Every child of `parent` that is a candidate step.
 	///
 	/// A parent of nothing but punctuation has no steps, so it takes the same
@@ -43,7 +43,7 @@ impl BehaviourChildren<'_, '_> {
 
 	/// The steps among `entities`, whichever relationship they arrived through.
 	///
-	/// The children of a behaviour are the usual list, but a `Group`'s members
+	/// The children of a behavior are the usual list, but a `Group`'s members
 	/// are another, and the same rule holds for both: punctuation is a child of
 	/// the document, never a step.
 	pub fn steps_of(
@@ -56,7 +56,7 @@ impl BehaviourChildren<'_, '_> {
 			.collect()
 	}
 
-	/// The steps of `parent` that can serve `Action<Input, Out>`, honouring the
+	/// The steps of `parent` that can serve `Action<Input, Out>`, honoring the
 	/// [`BypassErrors`] it declared.
 	///
 	/// `node` names the caller for the error, ie `"sequence"`.
@@ -215,7 +215,7 @@ impl BehaviourChildren<'_, '_> {
 	/// The steps of `parent`, as an action reaches them.
 	pub async fn steps_for(world: &AsyncWorld, parent: Entity) -> Vec<Entity> {
 		world
-			.run_system_cached_with(behaviour_children, parent)
+			.run_system_cached_with(behavior_children, parent)
 			.await
 			.unwrap_or_default()
 	}
@@ -226,7 +226,7 @@ impl BehaviourChildren<'_, '_> {
 		parent: Entity,
 	) -> Option<Entity> {
 		world
-			.run_system_cached_with(only_behaviour_child, parent)
+			.run_system_cached_with(only_behavior_child, parent)
 			.await
 			.ok()
 			.flatten()
@@ -248,7 +248,7 @@ impl BehaviourChildren<'_, '_> {
 /// system.
 fn valid_children_system<Input, Out>(
 	In((parent, node)): In<(Entity, &'static str)>,
-	children: BehaviourChildren,
+	children: BehaviorChildren,
 ) -> Result<Vec<Entity>>
 where
 	Input: 'static,
@@ -258,17 +258,17 @@ where
 }
 
 /// The steps of `parent`, as a cached system.
-fn behaviour_children(
+fn behavior_children(
 	In(parent): In<Entity>,
-	children: BehaviourChildren,
+	children: BehaviorChildren,
 ) -> Vec<Entity> {
 	children.steps(parent)
 }
 
 /// The single step of `parent`, as a cached system.
-fn only_behaviour_child(
+fn only_behavior_child(
 	In(parent): In<Entity>,
-	children: BehaviourChildren,
+	children: BehaviorChildren,
 ) -> Option<Entity> {
 	children.only(parent)
 }
@@ -280,7 +280,7 @@ fn only_behaviour_child(
 /// Errors when no child matches the signature, listing each child's signatures.
 pub fn first_matching_child<Input, Out>(
 	In(parent): In<Entity>,
-	children: BehaviourChildren,
+	children: BehaviorChildren,
 ) -> Result<Entity>
 where
 	Input: 'static,
@@ -294,7 +294,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// A comment is a child of the document, not of the behaviour, so it is
+	/// A comment is a child of the document, not of the behavior, so it is
 	/// never a step and no node has to be told to skip it.
 	#[beet_core::test]
 	fn punctuation_is_not_a_step() {
@@ -307,7 +307,7 @@ mod test {
 			])
 			.id();
 		world
-			.run_system_once_with(super::behaviour_children, parent)
+			.run_system_once_with(super::behavior_children, parent)
 			.unwrap()
 			.len()
 			.xpect_eq(1);

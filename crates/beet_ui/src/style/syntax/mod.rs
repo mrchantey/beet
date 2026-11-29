@@ -7,7 +7,7 @@
 //!
 //! ## Layout
 //! - `tokens` — `css_variable!` declarations and the `CssTokenMap`
-//! - `theme` — default light/dark colour schemes
+//! - `theme` — default light/dark color schemes
 
 pub mod theme;
 pub mod tokens;

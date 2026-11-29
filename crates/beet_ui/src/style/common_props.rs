@@ -167,7 +167,7 @@ css_property!(TransitionDurationProp, Duration, TokenInheritance::NotInherited, 
 // the charcell `VisualTransition` (see `style::animate`).
 css_property!(TransitionEaseProp, EaseFunction, TokenInheritance::NotInherited, "transition-timing-function");
 // Whole-element opacity, driving the interactive hover/active dim. A unitless
-// `f32` in `[0,1]`; the charcell target approximates it by blending colours
+// `f32` in `[0,1]`; the charcell target approximates it by blending colors
 // toward the element surface (see `VisualStyle::apply_opacity`). Inherited so a
 // hovered element's dim reaches the glyphs it wraps in child elements (eg the
 // menu button's `<span>` hamburger) — a char grid can't composite a subtree the
@@ -181,7 +181,7 @@ css_property!(AnimationDurationProp, Duration, TokenInheritance::NotInherited, "
 // for every diagram below; serialized as a custom property, inert in the
 // stylesheet and readable from JS.
 canonical_property!(DiagramRenderProp, DiagramRender, TokenInheritance::Inherited, "--diagram-render");
-// The colours and typeface a diagram is drawn with, one per `DiagramPaint`
+// The colors and typeface a diagram is drawn with, one per `DiagramPaint`
 // role: custom properties on the figure, which the stylesheet builder never
 // renames as it does a token variable, so an inline svg's
 // `fill="var(--diagram-node-fill)"` resolves against whatever the cascade

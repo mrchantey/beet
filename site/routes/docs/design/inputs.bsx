@@ -80,16 +80,19 @@ to a control's rules is checked against all the others at once.
 	</div>
 	<h2>Sliders</h2>
 	<p>
-		A range painting its own track in the theme, its thumb primary, beside the typed field a generated form pairs it with.
+		A range painting its own track in the theme, its thumb primary. A slider field pairs it with a typed number over the same value, as a generated form does for a number bounded at both ends.
 	</p>
 	<div class="design-row">
 		<label>Integer<Slider name="slider-integer" min=0.0 max=100.0 value="40"/></label>
 		<label>Fine<Slider name="slider-fine" min=0.0 max=0.5 step=0.005 value="0.15"/></label>
 		<label>Disabled<Slider name="slider-disabled" value="60" disabled/></label>
 	</div>
-	<h2>Colour Fields</h2>
+	<div class="design-row">
+		<label>With a number<SliderField name="slider-field" min=0.0 max=1.0 step=0.01 value=0.25/></label>
+	</div>
+	<h2>Color Fields</h2>
 	<p>
-		The browser's colour picker, and on the terminal a swatch of the colour beside its hex.
+		The browser's color picker, and on the terminal a swatch of the color beside its hex.
 	</p>
 	<div class="design-row">
 		<label>Primary<ColorField name="color-primary" value="#006c4f"/></label>

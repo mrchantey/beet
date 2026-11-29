@@ -43,8 +43,8 @@
 //! | an empty paragraph with only a bottom border | `hr` | |
 //! | `w:b`, `w:i`, `w:u`, `w:strike` or `w:dstrike` | `strong`, `em`, `u`, `s`; turned off, ie `w:b w:val="0"`, a `span` with a direct look of its weight, slant or decoration | a write reads the resolved weight, slant and decoration, so any element styled bold writes bold, and one resolving less than its paragraph turns it off |
 //! | `w:vertAlign` | `sup`, `sub` | |
-//! | `w:highlight` | `mark`, a colour other than yellow as a direct look of its background | a `mark` with no resolved background writes yellow |
-//! | `w:color` (not `auto`), `w:shd` fill, `w:sz` differing from its paragraph style's, else the document's default | `span` with a direct look of its colour, background and size | a run's look nests outermost first: `mark` or `span`, `strong`, `em`, `u`, `s`, `sub` or `sup`, `code` |
+//! | `w:highlight` | `mark`, a color other than yellow as a direct look of its background | a `mark` with no resolved background writes yellow |
+//! | `w:color` (not `auto`), `w:shd` fill, `w:sz` differing from its paragraph style's, else the document's default | `span` with a direct look of its color, background and size | a run's look nests outermost first: `mark` or `span`, `strong`, `em`, `u`, `s`, `sub` or `sup`, `code` |
 //! | a paragraph's `w:jc` (`center`, `right`) and `w:shd` fill | a direct look of its text alignment and background on the block | |
 //! | `w:pageBreakBefore` | a `PageBreak` before the block | |
 //! | `w:hyperlink r:id` | `a href` to its relationship's target | |
@@ -94,7 +94,7 @@
 //! | a formula `f` | `data-formula="=SUM(A1:A3)"` on the cell, its text the value last computed | a shared formula's dependents read with its references offset, an array formula on its first cell only |
 //! | a merged range | `colspan` and `rowspan` on its first cell, the cells it covers absent | |
 //! | a locked cell on a protected sheet | `contenteditable="false"` on the cell | a write protects a sheet holding any locked cell, and unlocks every other cell of it |
-//! | a cell's bold, italic, underline or strike, font colour, solid fill, horizontal alignment other than left, and font size, each where its cell format differs from the workbook's default format | a direct look on the cell | the default format is the root's look on a write, so a read never carries it as a direct look; a write reads the resolved style and writes each distinct look as one cell format |
+//! | a cell's bold, italic, underline or strike, font color, solid fill, horizontal alignment other than left, and font size, each where its cell format differs from the workbook's default format | a direct look on the cell | the default format is the root's look on a write, so a read never carries it as a direct look; a write reads the resolved style and writes each distinct look as one cell format |
 //! | a cell's hyperlink | an `a href` holding the cell's text | |
 //!
 //! A cell's address is its slot in the HTML table, never an attribute, as
@@ -170,7 +170,7 @@
 //! | any other text frame's paragraphs | `p`, a list only where a bullet is set on it or its list styles | |
 //! | a paragraph's `algn` (`ctr`, `r`) | a direct look of its text alignment | |
 //! | `a:r` with `b`, `i`, `u`, `strike`, `baseline` | `strong`, `em`, `u`, `s`, `sup` or `sub`; a toggle turned off is the master's to decide and reads as nothing | a write reads the resolved weight, slant and decoration, as a Word run writes |
-//! | a run's solid fill, `a:highlight`, and `sz` where it differs from the size most of its frame's text is set in | a `span` with a direct look of its colour, background and size | |
+//! | a run's solid fill, `a:highlight`, and `sz` where it differs from the size most of its frame's text is set in | a `span` with a direct look of its color, background and size | |
 //! | `a:hlinkClick` | `a href` | |
 //! | `a:br`, `a:fld` | `br`, the field's text as last computed | |
 //! | `a:tbl` | `table`, its first row a `thead` of `th`s when `firstRow` says so, `gridSpan` and `rowSpan` as `colspan` and `rowspan`, the cells `hMerge` and `vMerge` cover absent, a cell's solid fill a direct look of its background | |
@@ -206,14 +206,14 @@
 //! writes what the world's rules resolve, never a stylesheet of its own, and
 //! where nothing resolves the format's own default applies. HTML's user
 //! agent defaults are beet's default element rules (`strong` bold, `em`
-//! italic, `u` and `ins` underlined, `s` and `del` struck, no colours), so
-//! the plugin installing the formats installs `StylePlugin`; colours come
+//! italic, `u` and `ins` underlined, `s` and `del` struck, no colors), so
+//! the plugin installing the formats installs `StylePlugin`; colors come
 //! from a theme when the world has one, and from a file's direct looks.
 //!
 //! ## Reading
 //!
 //! - **Direct looks.** What a file formats directly and no element says, ie
-//!   a colour, a fill, a size or an alignment, a reader declares as an
+//!   a color, a fill, a size or an alignment, a reader declares as an
 //!   [`InlineRule`](crate::prelude::InlineRule) on the element, the typed
 //!   twin of what `bx:style` declares, keyed by its declarations so equal
 //!   looks share one class, which a document carries as data and registers
@@ -221,13 +221,13 @@
 //!   rule sits in the cascade's `Direct` origin, which outranks every author
 //!   rule as an HTML `style` attribute does, so the terminal, the web's
 //!   stylesheet and a writer all see the file's look.
-//! - **Theme colours.** A colour a file names by its theme's slot (Word's
+//! - **Theme colors.** A color a file names by its theme's slot (Word's
 //!   `w:themeColor`, a workbook's `theme` index, DrawingML's `a:schemeClr`)
 //!   reads as the token the slot maps to, so a document takes the world's
 //!   theme and scheme as a web page does. A slot modified by a tint, shade
-//!   or luminance reads as the colour it computes to, since no token names
+//!   or luminance reads as the color it computes to, since no token names
 //!   it. With no theme the token resolves nothing and the target's default
-//!   colour shows.
+//!   color shows.
 //!
 //! | Theme slot | Token |
 //! |---|---|
@@ -247,7 +247,7 @@
 //!   `Cascade` (the author origin at class specificity, so a more specific
 //!   theme rule wins) or `Drop` (not read, the theme alone styling the
 //!   document); `theme_colors` is `Tokens` (the default, by the table) or
-//!   `Verbatim` (every colour as it computes in the file's own theme).
+//!   `Verbatim` (every color as it computes in the file's own theme).
 //!
 //! ## Writing
 //!
@@ -262,7 +262,7 @@
 //!   resolves through the cascade's pure resolve with that scheme, medium
 //!   and viewport, never reading nor writing the components a live surface
 //!   keeps, since the same tree may be on screen as it writes.
-//! - **Where a look writes.** The root's resolved look (font size, colour,
+//! - **Where a look writes.** The root's resolved look (font size, color,
 //!   background) writes as the format's document defaults: Word's
 //!   `w:docDefaults` and page background, a deck master's background and
 //!   text styles, a workbook's default cell format. An element the format
@@ -280,18 +280,18 @@
 //!   prose rules so land where the format keeps a document's look, and a
 //!   written file read back resolves the same look through the same rules
 //!   without carrying it as direct looks.
-//! - **Theme colours.** A writer writes the format's theme colour scheme by
+//! - **Theme colors.** A writer writes the format's theme color scheme by
 //!   the slot table, each slot its token resolved for the writer's scheme,
-//!   and where the world's theme resolved those tokens, a colour it writes
+//!   and where the world's theme resolved those tokens, a color it writes
 //!   that equals a slot's writes as a reference to the slot, the first slot
 //!   in the table winning. With no theme the scheme is Office's default and
-//!   no colour names a slot, since its token would resolve nothing on a read.
+//!   no color names a slot, since its token would resolve nothing on a read.
 //! - **Units.** px and rem by CSS's own ratios: 96 px to the inch, 72 pt to
 //!   the inch, 16 px to the rem, so 1 px is 0.75 pt, 15 twips and 9525 EMU.
 //!   A percentage width is of the page's content box.
-//! - **What writes.** Run: weight, slant, decoration line, colour,
+//! - **What writes.** Run: weight, slant, decoration line, color,
 //!   background, font size, and the `sup`, `sub` and `code` elements (a
-//!   monospace font), a `mark`'s background as the nearest highlight colour.
+//!   monospace font), a `mark`'s background as the nearest highlight color.
 //!   Paragraph: text alignment, margins as spacing before, after and indent,
 //!   background as shading, `break-after: page` (and beet's `PageBreak`
 //!   markup, whatever it resolves). Cell: background, text alignment, and

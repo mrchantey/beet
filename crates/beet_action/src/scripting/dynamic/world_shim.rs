@@ -39,7 +39,7 @@ mod test {
 	use super::WORLD_SHIM;
 	use beet_core::prelude::*;
 
-	/// The shim names exactly the two hooks every host promises to honour, one
+	/// The shim names exactly the two hooks every host promises to honor, one
 	/// per direction.
 	#[beet_core::test]
 	fn the_shim_names_its_host_hooks() {

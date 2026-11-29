@@ -2,12 +2,12 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 
-/// A steering behaviour: turns the agent's [`SteerContext`] into the [`Impulse`]
+/// A steering behavior: turns the agent's [`SteerContext`] into the [`Impulse`]
 /// to apply this frame.
 ///
 /// Implementors are marker components ([`Seek`], [`Flee`], [`Pursue`],
 /// [`Evade`]) driven by the shared [`steer_behavior`] system, so adding a
-/// behaviour is one impl plus one registration in
+/// behavior is one impl plus one registration in
 /// [`steer_plugin`](crate::steer::steer_plugin).
 pub trait SteerBehavior: Component {
 	/// The impulse to apply to the agent this frame.
@@ -15,7 +15,7 @@ pub trait SteerBehavior: Component {
 }
 
 /// The per-frame steering inputs handed to a [`SteerBehavior`], resolved once by
-/// [`steer_behavior`] so every behaviour reads the same view of the agent and of
+/// [`steer_behavior`] so every behavior reads the same view of the agent and of
 /// its [`SteerTarget`].
 pub struct SteerContext {
 	/// The agent's world-space position.
@@ -25,7 +25,7 @@ pub struct SteerContext {
 	/// The resolved world-space position of the agent's [`SteerTarget`].
 	pub target_position: Vec3,
 	/// The target's velocity, zero unless it is an entity that has one. Only the
-	/// predictive behaviours ([`Pursue`], [`Evade`]) read it.
+	/// predictive behaviors ([`Pursue`], [`Evade`]) read it.
 	pub target_velocity: Velocity,
 	/// The agent's speed cap.
 	pub max_speed: MaxSpeed,
@@ -86,7 +86,7 @@ pub(crate) fn steer_behavior<T: SteerBehavior>(
 }
 
 /// An [`App`] with the steering systems and a [`Time`], the starting point of
-/// every behaviour test.
+/// every behavior test.
 #[cfg(test)]
 pub(crate) fn steer_test_app() -> App {
 	let mut app = App::new();
@@ -95,7 +95,7 @@ pub(crate) fn steer_test_app() -> App {
 }
 
 /// Spawn a steering agent at the origin, carrying `action` and already
-/// [`Running`], and return it. Shared by the behaviour tests.
+/// [`Running`], and return it. Shared by the behavior tests.
 #[cfg(test)]
 pub(crate) fn spawn_steer_agent(
 	world: &mut World,

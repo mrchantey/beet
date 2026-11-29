@@ -75,7 +75,7 @@ pub(crate) struct FieldConfig {
 	pub skip: bool,
 	/// Accept `impl Into<T>` in the setter. Auto-enabled for String / Cow types.
 	pub use_into: bool,
-	/// Suppress the auto-into behaviour for String / Cow fields.
+	/// Suppress the auto-into behavior for String / Cow fields.
 	pub not_into: bool,
 }
 

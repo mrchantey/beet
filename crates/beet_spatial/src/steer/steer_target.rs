@@ -40,7 +40,7 @@ impl SteerTarget {
 	}
 
 	/// The target's [`Velocity`], or zero for a fixed position or an entity that
-	/// has none. Read by the predictive behaviours ([`Pursue`], [`Evade`]).
+	/// has none. Read by the predictive behaviors ([`Pursue`], [`Evade`]).
 	pub fn get_velocity(&self, query: &Query<&Velocity>) -> Velocity {
 		match self {
 			Self::Position(_) => Velocity::default(),

@@ -70,7 +70,7 @@ use beet_net::prelude::*;
 pub struct R2BucketBlock {
 	label: SmolStr,
 	/// The location HINT, ie `weur`: where R2 places the bucket on a
-	/// best-effort basis, honoured only at creation. For a cold copy this is
+	/// best-effort basis, honored only at creation. For a cold copy this is
 	/// the point: a store meant to survive a regional event should not sit in
 	/// the region it is a copy of. Empty lets R2 choose, which is near the
 	/// caller, which is the wrong answer for a backup.
@@ -372,7 +372,7 @@ impl R2BucketBlock {
 	}
 
 	/// The location hints R2 accepts, checked at render because a typo here
-	/// creates the bucket somewhere else and the hint is honoured exactly once.
+	/// creates the bucket somewhere else and the hint is honored exactly once.
 	pub const LOCATIONS: &'static [&'static str] =
 		&["apac", "eeur", "enam", "weur", "wnam", "oc"];
 
@@ -701,7 +701,7 @@ mod tests {
 		]);
 	}
 
-	/// The hint is honoured exactly once, at creation, so a misspelt one is
+	/// The hint is honored exactly once, at creation, so a misspelt one is
 	/// a bucket in the wrong place forever: it fails at render instead; and
 	/// a stack declaring no account fails naming the spread.
 	#[beet_core::test]

@@ -377,7 +377,7 @@ fn string_schema(schema: &StringSchema) -> Map {
 				map.insert("format", "email");
 			}
 			// not a format the JSON Schema spec defines, but the one form
-			// generators read as a colour picker
+			// generators read as a color picker
 			StringConstraint::HexColor => {
 				map.insert("format", "color");
 			}

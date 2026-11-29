@@ -212,7 +212,7 @@ impl BoxModel {
 
 /// The explicit border-box width/height a child reserves, resolved against its
 /// `containing` block's content size (in cells), or `None` along an axis the
-/// child sizes to content. Used by the layout pass to honour a percent `width`
+/// child sizes to content. Used by the layout pass to honor a percent `width`
 /// (eg `width: 100%` filling a column, `width: 50%` taking half) that the measure
 /// pass left content-sized because the containing block was not yet known.
 ///
@@ -276,7 +276,7 @@ pub(super) fn draw_border(
 	}
 
 	// Borders sit on the node's own background (CSS border-box), so an app bar's
-	// bottom divider or a card's edge reads in that element's colour rather than
+	// bottom divider or a card's edge reads in that element's color rather than
 	// the page beneath. A node with no background of its own leaves this `None`,
 	// composing the border over whatever fill already sits beneath it.
 	let border_bg = node.visual_style().background;

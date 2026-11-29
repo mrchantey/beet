@@ -4,7 +4,7 @@ The site's named style rules, declared in markup with no Rust. Included once fro
 no-code port of the compiled site's `design_row_rule` + `color_scheme_rules`: each
 `<Rule>` selector comes from `class`/`tag`/`state`, every other attribute is a
 declaration in BSX enum form (`Flex`, `Rem(1.0)`), and a `@token:Name` value binds
-to a Material design token, a colour role or a typography ref, resolving on both
+to a Material design token, a color role or a typography ref, resolving on both
 the web and terminal targets.
 -->
 
@@ -19,8 +19,8 @@ the web and terminal targets.
       row-gap=Rem(1.0)
       margin={Spacing{top:Px(0.0), right:Px(0.0), bottom:Rem(1.0), left:Px(0.0)}} />
 
-<!-- color_scheme_rules: the colour-schemes showcase. A wrapping row of swatches,
-     each a fixed-width block binding its fill/text to a colour-role token so the
+<!-- color_scheme_rules: the color-schemes showcase. A wrapping row of swatches,
+     each a fixed-width block binding its fill/text to a color-role token so the
      cascade resolves it per scheme on both targets. -->
 <Rule class="color-group"
       display=Flex
@@ -122,6 +122,11 @@ the web and terminal targets.
       align-items=Center
       column-gap=Rem(0.5)
       row-gap=Rem(0.5) />
+<!-- a palette editor key: its color field, then the palette it seeds -->
+<Rule class="palette-key"
+      display=Flex
+      align-items=Center
+      column-gap=Rem(0.5) />
 <!-- a fieldset is min-content wide by default, which overflows a phone -->
 <Rule class="logo-group"
       min-width=Rem(0.0)
@@ -142,26 +147,21 @@ the web and terminal targets.
       flex-grow=1.0
       flex-basis=Rem(4.0)
       min-width=Rem(0.0) />
-<Rule class="logo-knob-value"
-      width=Rem(4.5)
-      flex-shrink=0.0
-      padding={Spacing{top:Rem(0.2), right:Rem(0.3), bottom:Rem(0.2), left:Rem(0.3)}}
-      font-size="@token:FontSizeLabelMedium" />
-<Rule class="logo-favourites"
+<Rule class="logo-favorites"
       display=Flex
       flex-direction=Vertical
       row-gap=Rem(0.3) />
-<Rule class="logo-favourite"
+<Rule class="logo-favorite"
       display=Flex
       align-items=Center
       column-gap=Rem(0.3) />
-<Rule class="logo-favourite-load"
+<Rule class="logo-favorite-load"
       display=Flex
       align-items=Center
       column-gap=Rem(0.5)
       flex-grow=1.0
       text-align=Left />
-<Rule class="logo-favourite-thumbnail" width=Rem(2.5) height=Rem(2.5) />
+<Rule class="logo-favorite-thumbnail" width=Rem(2.5) height=Rem(2.5) />
 <Rule class="logo-changed"
       width=Percent(100.0)
       font-family="@token:TypefaceMono"

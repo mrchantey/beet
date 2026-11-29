@@ -44,7 +44,7 @@ enum StyleName {
 enum BlockWrite {
 	Paragraph(ParagraphWrite),
 	Table(TableWrite),
-	/// An `hr`, its colour its element's.
+	/// An `hr`, its color its element's.
 	Rule(Entity),
 	PageBreak,
 	/// A page break when the element resolves `break-after: page`.
@@ -1468,8 +1468,8 @@ impl RunProperties {
 impl WordWrite<'_> {
 	fn styles(&self) -> &OfficeStyleSheet { &self.resolved.styles }
 
-	/// Writes a colour element `name`, its value and, where a slot holds the
-	/// colour, the slot.
+	/// Writes a color element `name`, its value and, where a slot holds the
+	/// color, the slot.
 	fn color(
 		styles: &OfficeStyleSheet,
 		xml: &mut XmlPart,
@@ -2856,7 +2856,7 @@ mod test {
 	}
 
 	/// A themed page written for each scheme writes that scheme's tones as
-	/// its default text colour and page background, its theme part's slots
+	/// its default text color and page background, its theme part's slots
 	/// that scheme's palette.
 	#[beet_core::test]
 	fn writes_each_schemes_tones() {
@@ -2911,7 +2911,7 @@ mod test {
 
 	/// A markdown page written as a Word file reads back holding its
 	/// structure, and that read round trips. Its `rust` fence is highlighted
-	/// under `syntax_highlighting`, so only its text is asserted, the colours
+	/// under `syntax_highlighting`, so only its text is asserted, the colors
 	/// it writes held to the round trip.
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
@@ -2954,7 +2954,7 @@ mod test {
 			.xpect_contains("<img src=\"data:image/png;base64,")
 			.xpect_contains("<hr />")
 			.xpect_contains("<div id=\"fn-1\" class=\"footnote-definition\"><p>The note.</p></div>");
-		// the highlighted fence's text, whatever spans its colours wrote as
+		// the highlighted fence's text, whatever spans its colors wrote as
 		let highlighted = first
 			.split_once("<p>Then:</p><pre>")
 			.and_then(|(_, rest)| rest.split_once("</pre>"))

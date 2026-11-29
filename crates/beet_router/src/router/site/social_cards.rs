@@ -23,7 +23,7 @@
 //!
 //! A page with no media spans its text across the card. A page with media
 //! narrows the text to the left column and fills one fixed slot on the right
-//! with it, centre-cropped to the slot's aspect and never letterboxed, which
+//! with it, center-cropped to the slot's aspect and never letterboxed, which
 //! also crops away the bars a 4:3 YouTube poster bakes around a 16:9 frame. A
 //! video's poster wears a play badge. The cost, accepted: a platform printing
 //! the title under the image shows it twice.
@@ -951,7 +951,7 @@ impl CardPalette {
 /// A page's image fitted to the media slot.
 #[cfg(feature = "site_images")]
 struct CardMedia {
-	/// The image centre-cropped and resized to the slot, as png.
+	/// The image center-cropped and resized to the slot, as png.
 	png: Vec<u8>,
 	/// Whether it is a video's poster, which wears the play badge.
 	video: bool,
@@ -959,7 +959,7 @@ struct CardMedia {
 
 #[cfg(feature = "site_images")]
 impl CardMedia {
-	/// `page`'s image in `bytes`, centre-cropped to the slot's aspect and
+	/// `page`'s image in `bytes`, center-cropped to the slot's aspect and
 	/// resized to fill it.
 	fn new(page: &CardPage, bytes: &[u8]) -> Result<Self> {
 		let image = image::load_from_memory(bytes)
@@ -973,7 +973,7 @@ impl CardMedia {
 		let (width, height) = image.dimensions();
 		let (slot_width, slot_height) =
 			(CardLayout::SLOT_WIDTH, CardLayout::SLOT_HEIGHT);
-		// the largest region of the slot's aspect the image holds, centred
+		// the largest region of the slot's aspect the image holds, centered
 		let (crop_width, crop_height) = match width as u64 * slot_height as u64
 			> height as u64 * slot_width as u64
 		{
@@ -1504,12 +1504,12 @@ mod test {
 		.await;
 		ensure(&mut world, cards, &store).await;
 		let drawn = card(&store, "assets/og/post.png").await;
-		let slot_centre = (
+		let slot_center = (
 			CardLayout::SLOT_X as u32 + CardLayout::SLOT_WIDTH / 2,
 			CardLayout::SLOT_Y as u32 + CardLayout::SLOT_HEIGHT / 2,
 		);
 		drawn
-			.get_pixel(slot_centre.0, slot_centre.1)
+			.get_pixel(slot_center.0, slot_center.1)
 			.0
 			.xpect_eq(RED);
 		// below the slot and right of the text column, the frame alone
@@ -1532,7 +1532,7 @@ mod test {
 			.xpect_eq("file `media/cover.png` changed");
 		card(&store, "assets/og/post.png")
 			.await
-			.get_pixel(slot_centre.0, slot_centre.1)
+			.get_pixel(slot_center.0, slot_center.1)
 			.0
 			.xpect_eq([0, 0, 255, 255]);
 	}

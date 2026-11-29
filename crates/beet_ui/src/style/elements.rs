@@ -3,7 +3,7 @@
 //!
 //! These are beet's user agent stylesheet, a browser's own defaults:
 //! emphasis is italic, links are underlined, headings are spaced blocks, and
-//! no colour assumes a scheme. They are plain [`Rule`]s keyed on tag
+//! no color assumes a scheme. They are plain [`Rule`]s keyed on tag
 //! selectors in the [`UserAgent`](RuleOrigin::UserAgent) origin, so all
 //! styling flows through the single [`RuleSet`] cascade and every author
 //! rule outranks them, on the web too, where they serialize in
@@ -24,7 +24,7 @@ use crate::style::WhiteSpace;
 use crate::style::common_props::*;
 use beet_core::prelude::*;
 
-/// CSS's `gray`, a browser's colour for a rule, readable on either scheme.
+/// CSS's `gray`, a browser's color for a rule, readable on either scheme.
 fn gray() -> Color { Color::srgb_u8(128, 128, 128) }
 
 /// One blank row below a block, separating it from the next (the `\n\n` between
@@ -77,8 +77,8 @@ fn user_agent_rules() -> Vec<Rule> {
 		// bold itself, so no user-agent weight is set here.
 		block_spaced(&["h1", "h2", "h3", "h4", "h5", "h6"]),
 		blockquote(),
-		// no colour on code, as in a browser: a theme or the syntax highlighter
-		// colours it for its scheme
+		// no color on code, as in a browser: a theme or the syntax highlighter
+		// colors it for its scheme
 		block_spaced(&["pre"]).with_canonical(WhiteSpace::Pre),
 		block_spaced(&["hr"]).with_value(ForegroundColor, gray()),
 		// ── Inline formatting ──
@@ -100,7 +100,7 @@ fn user_agent_rules() -> Vec<Rule> {
 		// an `<img>` that can't render in the terminal falls back to its alt
 		// placeholder as a link (the charcell decorator gives it a `Marker` +
 		// `Hyperlink`), so it styles, hovers, and clicks like an `<a>`. The link
-		// colour comes from the theme token (`link_fallback_prose`,
+		// color comes from the theme token (`link_fallback_prose`,
 		// `colors::Primary`); only the underline is a user-agent default here.
 		// Terminal-gated: on the web an `<img>` is its picture, never a link. A
 		// raster-backed `<img>` overlays this with its block box (the `graphics`
@@ -159,7 +159,7 @@ fn user_agent_rules() -> Vec<Rule> {
 /// skips it (`focusables_in_order`).
 ///
 /// The terminal twin of the web reset's `[hidden]` rule (`preflight.css`),
-/// which also honours `hidden="until-found"`, so the web keeps its own. As a
+/// which also honors `hidden="until-found"`, so the web keeps its own. As a
 /// user agent default any author `display` outranks it, as in a browser, so
 /// a theme repeats it as its own rule, ending its set so it wins the
 /// specificity tie with a later class declaring `display` (`.grid`).
@@ -227,7 +227,7 @@ fn strikethrough(tags: &[&str]) -> Rule {
 	inline(tags).with_canonical(DecorationLine::line_through())
 }
 
-// the user-agent hyperlink colour is a plain fallback for token-less renders; the
+// the user-agent hyperlink color is a plain fallback for token-less renders; the
 // Material theme overrides it with its `Primary` accent token, see `link_prose`
 // (and `link_fallback_prose` for the terminal's `<img>`/`<iframe>` link fallbacks).
 fn link() -> Rule {

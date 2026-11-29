@@ -26,7 +26,7 @@ where
 /// `Action<Input, Out>`, else an [`ActionOverload<Input, Out>`] adapting it.
 ///
 /// Resolution is self-only. [`ActionOf`]/[`Actions`] mean agent targeting, never
-/// action attachment, so calling an agent never dispatches into a behaviour
+/// action attachment, so calling an agent never dispatches into a behavior
 /// pointed at it.
 fn call_action_system<Input, Out>(
 	In((caller, input, out_handler)): In<(Entity, Input, OutHandler<Out>)>,

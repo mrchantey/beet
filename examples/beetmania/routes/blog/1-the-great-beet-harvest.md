@@ -10,7 +10,7 @@ image_url = "/assets/logo/icon-512.png"
 slug = "the-great-beet-harvest"
 +++
 
-The autumn harvest is in. Three rows, three varieties, and one wheelbarrow that will never be the same colour again.
+The autumn harvest is in. Three rows, three varieties, and one wheelbarrow that will never be the same color again.
 
 ## The patch this year
 

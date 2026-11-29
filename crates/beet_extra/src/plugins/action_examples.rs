@@ -1,6 +1,6 @@
 //! The genuine actions and components behind `examples/action/*.bsx`.
 //!
-//! Each `.bsx` drives a behaviour tree from markup through the one `beet`
+//! Each `.bsx` drives a behavior tree from markup through the one `beet`
 //! binary, with the tree shape (names, stats, control flow) authored in BSX and
 //! only the real new actions/components living here. The control-flow nodes
 //! (`Sequence`, `Repeat`, `Fallback`, `HighestScore`, ...) and the load verb
@@ -251,10 +251,10 @@ async fn StateAction(cx: ActionContext) -> Result<Outcome> {
 
 // ── scripting ────────────────────────────────────────────────
 
-/// `<NumberScript script="input + 1"/>` - a leaf whose behaviour is a
+/// `<NumberScript script="input + 1"/>` - a leaf whose behavior is a
 /// user-authored JavaScript transform of a number. On call it runs the script
 /// over a seed input, logs the result, then passes. The source is visible in the
-/// markup so the script *is* the behaviour, not Rust glue hiding it.
+/// markup so the script *is* the behavior, not Rust glue hiding it.
 ///
 /// A typed `Script::<i64, i64>` cannot be authored in BSX (no generic syntax),
 /// so this small front-end carries the source as a `script` attribute and lowers

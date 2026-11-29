@@ -5,7 +5,7 @@ use bevy::animation::RepeatAnimation;
 /// Plays an animation on a model as soon as its [`AnimationPlayer`] is ready, looping
 /// it by default, then removes itself.
 ///
-/// The declarative, behaviour-tree-free way to "just play this animation forever":
+/// The declarative, behavior-tree-free way to "just play this animation forever":
 /// where [`PlayAnimation`] is an action a `<Sequence>` runs, this is a plain
 /// component a scene spreads onto a model (eg `<Foxie {PlayAnimationOnLoad{clip:..}}/>`)
 /// to keep it idling with no `CallOnReady`/`Sequence` at all. Resolves the clip against

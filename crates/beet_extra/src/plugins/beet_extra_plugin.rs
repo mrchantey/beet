@@ -29,7 +29,7 @@ impl Plugin for BeetExtraPlugin {
 		app.add_plugins(crate::prelude::beet_extra_ml_plugin);
 		// the agent-thread runtime + chat UI + example tools, so a `<Thread>` `.bsx`
 		// runs through the one binary (headless-friendly, no render needed), plus the
-		// headless behaviour-tree example and the agent calculator toolset.
+		// headless behavior-tree example and the agent calculator toolset.
 		#[cfg(feature = "thread")]
 		app.add_plugins((
 			crate::prelude::ThreadExamplesPlugin,

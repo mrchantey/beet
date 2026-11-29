@@ -124,7 +124,7 @@ where
 	Input: 'static + Send + Sync,
 	Output: 'static + Send + Sync,
 {
-	let Some(child) = BehaviourChildren::only_for(world, parent).await else {
+	let Some(child) = BehaviorChildren::only_for(world, parent).await else {
 		return None.xok();
 	};
 	world

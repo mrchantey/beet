@@ -30,7 +30,7 @@ where
 	Output: 'static + Send + Sync,
 {
 	let children =
-		BehaviourChildren::valid_for::<Input, Outcome<Input, Output>>(
+		BehaviorChildren::valid_for::<Input, Outcome<Input, Output>>(
 			&cx.world(),
 			cx.id(),
 			"parallel",

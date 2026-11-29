@@ -1,7 +1,7 @@
 //! Keyboard focus scroll-into-view: when [`Focus`] lands on an element, its
 //! nearest scrollable ancestor scrolls the minimum needed to reveal it.
 //!
-//! The browser behaviour Tab traversal depends on. Without it a page taller than
+//! The browser behavior Tab traversal depends on. Without it a page taller than
 //! the terminal leaves the typist editing a control below the fold, which is the
 //! single thing that makes keyboard use of a long form feel broken.
 
@@ -99,7 +99,7 @@ pub(crate) fn scroll_focus_into_view<B: Component + AsBuffer>(
 /// window a container currently shows is its scrollport shifted by that offset.
 /// An element before the window aligns its near edge, one past it aligns its far
 /// edge, and one larger than the window aligns its near edge (the first branch
-/// wins). Never centred: a minimal scroll keeps the surrounding form put.
+/// wins). Never centered: a minimal scroll keeps the surrounding form put.
 fn axis_delta(
 	min: i32,
 	max: i32,
@@ -175,7 +175,7 @@ mod test {
 		}
 		host.frame_plain().xpect_contains("field19");
 		// the view moved the minimum needed, so the field sits at the bottom of
-		// the scrollport rather than centred or pinned to the top.
+		// the scrollport rather than centered or pinned to the top.
 		host.frame_plain().xnot().xpect_contains("field0");
 	}
 

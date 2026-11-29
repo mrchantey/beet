@@ -374,11 +374,11 @@ fn add_domain(table: &mut Table) {
 		},
 	);
 
-	// a hex string, so a markup `<Theme primary="#006c4f"/>` spells a colour the
+	// a hex string, so a markup `<Theme primary="#006c4f"/>` spells a color the
 	// way every design tool does rather than as a four-float struct literal. A
 	// malformed value errors rather than silently keeping the default.
 	#[cfg(feature = "bevy_color")]
-	table.add_hinted("a hex colour, eg \"#006c4f\"", |value: &Value| {
+	table.add_hinted("a hex color, eg \"#006c4f\"", |value: &Value| {
 		let Value::Str(string) = value else {
 			return Ok(None);
 		};

@@ -694,7 +694,7 @@ fn setup_text_align() -> impl Bundle {
 // --features tui`. They pin the measurement contract the layout engine must
 // uphold: a text node's width is its display-column count, wrapping breaks on
 // word boundaries within the content width, and block children stack their
-// rows. They also lock in the wide/fullwidth and box-drawing font behaviour
+// rows. They also lock in the wide/fullwidth and box-drawing font behavior
 // driven by `font-size` (see `VisualStyle::font_size`).
 
 #[cfg(test)]

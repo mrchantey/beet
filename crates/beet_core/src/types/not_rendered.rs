@@ -1,7 +1,7 @@
 //! [`NotRendered`]: an entity no render walks.
 use crate::prelude::*;
 
-/// An entity that is behaviour rather than content, so no render walks it or
+/// An entity that is behavior rather than content, so no render walks it or
 /// its subtree, ie a script beet runs ([`RunScript`] requires it).
 ///
 /// A render walk reads it as one `Without<NotRendered>` through a query that

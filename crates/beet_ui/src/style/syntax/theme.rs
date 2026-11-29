@@ -1,15 +1,15 @@
 #![cfg_attr(rustfmt, rustfmt_skip)]
-//! Default colour schemes for syntax highlighting tokens.
+//! Default color schemes for syntax highlighting tokens.
 //!
-//! [`default_scheme`] yields the token → colour declarations applied at the
+//! [`default_scheme`] yields the token → color declarations applied at the
 //! [`Selector::Root`] level (the dark palette, the no-scheme fallback).
 //! [`light_scheme`]/[`dark_scheme`] override those tokens under the
 //! `.light-scheme`/`.dark-scheme` body class, so highlighting tracks the active
-//! colour scheme like every other themed colour — without them the dark palette
+//! color scheme like every other themed color — without them the dark palette
 //! (bright, near-white punctuation) is unreadable on a light background.
 //!
 //! [`class_rules`] binds each `.hl-<name>` class to its [`ForegroundColor`]
-//! token, so an element matching `class="hl-<name>"` resolves a colour without
+//! token, so an element matching `class="hl-<name>"` resolves a color without
 //! bespoke per-renderer wiring.
 
 use crate::prelude::*;
@@ -17,8 +17,8 @@ use crate::style::common_props::ForegroundColor;
 use crate::style::syntax::tokens as t;
 use beet_core::prelude::*;
 
-/// A syntax colour scheme grouped into semantic roles. Each highlight token maps
-/// to one role (see [`declarations`]), so a scheme is a dozen colours rather than
+/// A syntax color scheme grouped into semantic roles. Each highlight token maps
+/// to one role (see [`declarations`]), so a scheme is a dozen colors rather than
 /// forty, and the light/dark variants stay structurally identical.
 struct SyntaxPalette {
 	/// Control-flow keywords and macro-like special punctuation.
@@ -255,7 +255,7 @@ mod test {
 		c.red + c.green + c.blue
 	}
 
-	/// Highlight tokens track the colour scheme: punctuation (the bulk of code,
+	/// Highlight tokens track the color scheme: punctuation (the bulk of code,
 	/// the light-mode bug's faint near-white) is dark on light and light on dark,
 	/// so brackets read on either background.
 	#[beet_core::test]

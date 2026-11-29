@@ -59,7 +59,7 @@ pub struct CliServer {
 	/// selection means anything, so the dispatch itself cannot be subject to it.
 	pub always: bool,
 	/// The `Accept` a request carries when `--accept` is unset, in the
-	/// spelling it takes, ie `accept="text/ansi-term"` keeps colour through a
+	/// spelling it takes, ie `accept="text/ansi-term"` keeps color through a
 	/// pipe. Empty for ANSI to a terminal and markdown when stdout is none.
 	pub accept: Vec<MediaType>,
 }

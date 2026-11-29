@@ -245,7 +245,7 @@ impl StalwartPlan {
 	///
 	/// The fallback is only ever reached by mail this stack's own domains did
 	/// not send (a DMARC report addressed from the box's primary, a DSN), so
-	/// the rule is deterministic rather than clever: honour a stack that has
+	/// the rule is deterministic rather than clever: honor a stack that has
 	/// declared direct delivery anywhere, and otherwise stay behind the relay
 	/// the stack mostly uses.
 	fn fallback(routing: &[(SmolStr, String)], any_direct: bool) -> String {
@@ -270,7 +270,7 @@ impl StalwartPlan {
 	/// so that its one wrong default is corrected.
 	///
 	/// The seeded tracer writes a daily-rotated `stalwart.<date>` under
-	/// `/var/log/stalwart/` with ANSI colour ON, which puts an escape sequence
+	/// `/var/log/stalwart/` with ANSI color ON, which puts an escape sequence
 	/// ahead of every timestamp and leaves the CloudWatch agent dating each
 	/// line at ingestion rather than at write. Everything else about it is
 	/// right and is restated here so a fresh store and a claimed one converge
@@ -1474,7 +1474,7 @@ mod tests {
 			.xpect_eq("disable");
 	}
 
-	/// The server logs to the file the agent tails, without colour.
+	/// The server logs to the file the agent tails, without color.
 	///
 	/// REGRESSION: nothing declared a tracer, so the seeded one ran with
 	/// `ansi: true`; the agent tailed a different file anyway (the unit's

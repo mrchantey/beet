@@ -1,11 +1,11 @@
-//! The behaviour-tree leaf: a script run for what it does to the world.
+//! The behavior-tree leaf: a script run for what it does to the world.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use core::marker::PhantomData;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// Reflectable marker making a script a behaviour-tree leaf, required by every
+/// Reflectable marker making a script a behavior-tree leaf, required by every
 /// [`RunScript`] where scripting is built in.
 ///
 /// Installs the typed [`ScriptAction`], a default [`ScriptConfig`], and the
@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 /// when a scene reloads.
 ///
 /// A leaf, so `<Repeat>` over it is a ticking dynamic system and `<Sequence>`
-/// places it in a larger behaviour:
+/// places it in a larger behavior:
 ///
 /// ```bsx
 /// <script bx:run>
@@ -56,7 +56,7 @@ where
 	_marker: PhantomData<fn() -> (Input, Output)>,
 }
 
-/// The `() -> Outcome` overload a behaviour tree calls a scripted leaf through.
+/// The `() -> Outcome` overload a behavior tree calls a scripted leaf through.
 ///
 /// Delegates to the entity's canonical [`ScriptAction`] directly rather than
 /// re-entering resolution, so it can never recurse. `Sequence` and friends call

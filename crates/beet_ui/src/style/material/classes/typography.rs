@@ -169,7 +169,7 @@ pub fn text_label_small() -> Rule {
 
 /// The wordmark - the brand name set as a poster mark, so display-scale type at
 /// the heaviest weight, tracked tight enough to read as one shape and filled
-/// with the primary colour on any surface.
+/// with the primary color on any surface.
 ///
 /// The poster scale, for a hero. The app bar wears the same treatment at title
 /// scale ([`app_bar_title`](super::app_bar_title)), built from the ref tokens
@@ -188,7 +188,7 @@ pub fn text_wordmark() -> Rule {
 }
 
 /// The eyebrow label sitting above a heading - small, bold, widely tracked and in
-/// the primary colour, so a section announces itself without a second heading
+/// the primary color, so a section announces itself without a second heading
 /// level. There is no `text-transform`, so the text is authored in upper case.
 pub fn text_eyebrow() -> Rule {
 	Rule::new()
@@ -309,7 +309,7 @@ pub fn pre_code_prose() -> Rule {
 		.with_value(common_props::Padding, Spacing::DEFAULT)
 }
 
-/// A thematic break `<hr>` in the outline variant, the theme's colour for a
+/// A thematic break `<hr>` in the outline variant, the theme's color for a
 /// divider, so a rule reads on either scheme.
 pub fn hr_prose() -> Rule {
 	Rule::new()
@@ -348,7 +348,7 @@ pub fn terminal_headings() -> Rule {
 /// Each level carries its step's weight as well as its size, because the
 /// vendored preflight resets `h1`-`h6` to `font-weight: inherit`: without this
 /// every prose heading would arrive at the body weight, which is the one thing
-/// the brand's heavy structural type cannot afford. The terminal honours the
+/// the brand's heavy structural type cannot afford. The terminal honors the
 /// `font-size` too, scaling headings to fullwidth (`> 1em`) or the box-drawing
 /// block font (`> 2em`), both rendered hardcoded-bold; see
 /// [`FontScale`](crate::render::FontScale).

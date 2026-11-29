@@ -38,6 +38,7 @@ Situational cheatsheets, read before touching the subsystem:
 
 ## Conventions
 
+- American spelling in code and prose: `color`, `favorite`, `behavior`.
 - Order trait bounds and function parameters lowest to highest specificity: `'static + Send + Sync + Debug + Default + Clone + Reflect + Component`, `fn foo(world: World, entity: Entity, value: Value)`.
 - prefer method chaining over if statements, but dont use `.for_each(..)`: `for child in children.iter().filter(..)` is correct.
 - Prefer `use crate::prelude::*` / `use other_crate::prelude::*` over individual imports.

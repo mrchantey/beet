@@ -614,7 +614,7 @@ fn column_item_width(
 /// content at its assigned width, and a column item's width is clamped to the
 /// container, which the fixed-width terminal bounds. An item measured at the
 /// unconstrained viewport width would otherwise overflow the narrower column
-/// and, under `align-items: center`, centre against a width larger than it
+/// and, under `align-items: center`, center against a width larger than it
 /// actually has (the homepage hero drifting past the sidebar).
 fn resolve_line_sizes(
 	flexbox: &FlexBox,

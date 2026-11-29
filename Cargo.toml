@@ -395,7 +395,7 @@ std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", 
 embedded = ["beet_core/embedded"]
 # The `#[template]`/`rsx!` proc-macros (compile-time only, no_std-safe).
 rsx = ["beet_core/rsx"]
-# Bevy colour types (`Color`, `Srgba`, …) plus beet's `ColorExt`.
+# Bevy color types (`Color`, `Srgba`, …) plus beet's `ColorExt`.
 bevy_color = ["beet_core/bevy_color"]
 
 # 💡 Top Level

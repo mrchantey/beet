@@ -1,5 +1,5 @@
 //! The picture forms: the crate's svg, themed by `var()` tokens so it follows
-//! the colour scheme live and parsed into the figure as an inline `<svg>` on
+//! the color scheme live and parsed into the figure as an inline `<svg>` on
 //! the web, or themed by resolved hex and rasterised onto an `<img>` beneath
 //! the figure for a graphics terminal; either way rendered once per source
 //! and theme through [`DiagramSvgCache`].
@@ -240,7 +240,7 @@ mod test {
 		html(app.world_mut(), root)
 	}
 
-	/// `Auto` on the web is the picture: an inline `<svg>` whose colours are
+	/// `Auto` on the web is the picture: an inline `<svg>` whose colors are
 	/// the token variables, its `viewBox` intact and its fixed size gone.
 	#[beet_core::test]
 	fn renders_svg_on_the_web() {
@@ -276,7 +276,7 @@ mod test {
 	/// The `Svg` mode is the picture too, and the `%%{init}%%` directive the
 	/// crate parses still renders.
 	#[beet_core::test]
-	fn honours_svg_mode_and_init_directive() {
+	fn honors_svg_mode_and_init_directive() {
 		render_md(
 			"```mermaid form=svg\n%%{init: {\"theme\": \"dark\"}}%%\nsequenceDiagram\nAlice->>Bob: hi\n```",
 		)
@@ -351,7 +351,7 @@ mod test {
 	}
 
 	/// The terminal-themed svg of a sequence diagram rasterises through the
-	/// kitty path to a valid PNG at 2x its natural size, its colours the
+	/// kitty path to a valid PNG at 2x its natural size, its colors the
 	/// resolved hex.
 	#[cfg(feature = "tui")]
 	#[beet_core::test]

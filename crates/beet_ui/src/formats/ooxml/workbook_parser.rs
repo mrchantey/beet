@@ -24,7 +24,7 @@ struct WorkbookRead {
 	strings: Vec<String>,
 	/// The cell formats, `cellXfs`, by index.
 	formats: Vec<CellFormat>,
-	/// The theme its colours name slots of.
+	/// The theme its colors name slots of.
 	theme: OfficeTheme,
 }
 
@@ -322,8 +322,8 @@ impl WorkbookParser {
 		}
 	}
 
-	/// A SpreadsheetML colour: its own value, a theme slot tinted, or an
-	/// entry of the legacy indexed palette; `auto` and the system colours
+	/// A SpreadsheetML color: its own value, a theme slot tinted, or an
+	/// entry of the legacy indexed palette; `auto` and the system colors
 	/// none.
 	fn color(color: &BsxElement) -> Option<OfficeColor> {
 		if let Some(rgb) = color.attribute("rgb") {
@@ -348,8 +348,8 @@ impl WorkbookParser {
 			.map(OfficeColor::Rgb)
 	}
 
-	/// The legacy 64 colour palette an `indexed` colour names; 64 and 65,
-	/// the system's text and window colours, name none.
+	/// The legacy 64 color palette an `indexed` color names; 64 and 65,
+	/// the system's text and window colors, name none.
 	const INDEXED_COLORS: [&str; 64] = [
 		"000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF",
 		"00FFFF", "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00",
@@ -1051,7 +1051,7 @@ pub(crate) mod test {
 
 	/// The round trip's workbook: a sheet of strings, numbers, `007` as a
 	/// string, a boolean, an error, a formula and a shared formula, a merge,
-	/// a hyperlink and bold, coloured, filled and aligned cells, then a
+	/// a hyperlink and bold, colored, filled and aligned cells, then a
 	/// hidden protected sheet of a locked label and an unlocked field.
 	pub(crate) fn budget() -> MediaBytes {
 		WorkbookFixture::default()
@@ -1147,7 +1147,7 @@ pub(crate) mod test {
 	}
 
 	/// The cell looks read as direct looks resolving through the cascade:
-	/// bold, a colour, a fill and an alignment.
+	/// bold, a color, a fill and an alignment.
 	#[beet_core::test]
 	fn reads_cell_looks() {
 		let (mut world, _) = parse(&budget()).unwrap();
@@ -1179,10 +1179,10 @@ pub(crate) mod test {
 		});
 	}
 
-	/// A tinted slot reads as the colour it computes to in the file's own
+	/// A tinted slot reads as the color it computes to in the file's own
 	/// theme, as does every slot read `Verbatim`.
 	#[beet_core::test]
-	fn computes_colours_against_the_files_theme() {
+	fn computes_colors_against_the_files_theme() {
 		let bytes = WorkbookFixture::default()
 			.with_font("<font><sz val=\"11\"/><color theme=\"4\" tint=\"0.5\"/></font>")
 			.with_font("<font><sz val=\"11\"/><color theme=\"4\"/></font>")

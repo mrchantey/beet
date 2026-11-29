@@ -520,7 +520,7 @@ mod test {
 	}
 
 	/// `--generate` mints a value of the shared alphabet and never prints
-	/// it; a length is honoured; two sources refuse.
+	/// it; a length is honored; two sources refuse.
 	#[beet_core::test]
 	async fn generates_a_value() {
 		let mut fixture = VerbWorld::new();

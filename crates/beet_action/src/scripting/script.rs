@@ -312,7 +312,7 @@ where
 	/// and a `return` an expression body has no room for. Both are cheap to spot
 	/// in the source, and spotting them only ever changes the *wording* of an
 	/// error the backend already raised. A textual heuristic that picked the
-	/// *behaviour* would be a guess at what the author meant; one that picks a
+	/// *behavior* would be a guess at what the author meant; one that picks a
 	/// hint is just a better message.
 	fn hint_body_shape(err: BevyError, content: &str) -> BevyError {
 		let text = err.to_string();
@@ -446,7 +446,7 @@ where
 	fn into_action(self) -> Action<Input, Output> {
 		// the default grant: a bare `Script` turned into an action has no
 		// sibling to read a config from. [`ScriptAction`] is the entity-aware
-		// path that honours one.
+		// path that honors one.
 		Action::new_async_local(move |cx: ActionContext<Input>| {
 			let world = cx.world().clone();
 			let script = self.clone();

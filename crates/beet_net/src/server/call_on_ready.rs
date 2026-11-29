@@ -313,7 +313,7 @@ mod test {
 	}
 
 	/// A server's own `accept` is the negotiation a request with no
-	/// `--accept` carries, ie colour kept through a pipe.
+	/// `--accept` carries, ie color kept through a pipe.
 	#[beet_core::test]
 	#[cfg(feature = "http")]
 	async fn carries_the_servers_accept() {

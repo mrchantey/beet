@@ -9,7 +9,7 @@
 //!
 //! - [`PropResolver::name_map`]: a kebab property name -> a [`PropResolver`] that parses a
 //!   [`DataLiteral`] into the same [`TokenValue`] the typed `with_value` produces;
-//! - [`design_token_map`]: a Material design token name, a colour role
+//! - [`design_token_map`]: a Material design token name, a color role
 //!   (`Primary`), a typography ref (`TypefaceMono`) or a shape (`ShapeMedium`),
 //!   -> its token, for the
 //!   `@token:Name` token-to-token binding form.
@@ -176,7 +176,7 @@ impl PropResolver {
 	}
 }
 /// Maps a Material design token name to its token, the target of a `<Rule>`
-/// `@token:Name` binding: a colour role (`Primary`, `OnSurface`), a typography
+/// `@token:Name` binding: a color role (`Primary`, `OnSurface`), a typography
 /// ref (`TypefaceMono`, `FontSizeLabelMedium`, `WeightBold`) or a shape
 /// (`ShapeMedium`). The names match the token idents of
 /// [`material::colors`](crate::style::material::colors),

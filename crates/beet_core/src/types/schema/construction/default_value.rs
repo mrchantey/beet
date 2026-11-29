@@ -30,7 +30,7 @@ impl ValueSchema {
 	/// - a `List` is empty, or `min_items` copies of the item's zero
 	/// - a `Map` is empty, and an `Optional` is null
 	/// - an `Enum` is its first variant, carrying that variant's payload zero
-	/// - a floor a schema declares is honoured (a numeric `Min`, `min_items`),
+	/// - a floor a schema declares is honored (a numeric `Min`, `min_items`),
 	///   so the zero validates against the schema that produced it
 	///
 	/// Three kinds have no zero and answer [`Value::Null`]: `Any`/`Null`,
@@ -203,10 +203,10 @@ mod test {
 		.xpect_eq(value!({ "done": true }));
 	}
 
-	/// A floor the schema declares is honoured, so the zero validates against
+	/// A floor the schema declares is honored, so the zero validates against
 	/// the schema that produced it rather than failing its own bounds.
 	#[crate::test]
-	async fn a_declared_floor_is_honoured() {
+	async fn a_declared_floor_is_honored() {
 		let schema = ValueSchema::List(ListSchema {
 			item: Box::new(ValueSchema::I64(I64Schema {
 				constraints: vec![I64Constraint::Min(I64Min {

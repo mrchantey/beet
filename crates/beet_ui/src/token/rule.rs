@@ -25,7 +25,7 @@ pub struct Rule {
 	/// Optional `@media` gate; `None` means the rule always applies.
 	#[set_with(unwrap_option)]
 	media: Option<MediaQuery>,
-	/// Optional colour scheme gate: the rule applies only to an element whose
+	/// Optional color scheme gate: the rule applies only to an element whose
 	/// nearest scheme class (`.light-scheme`/`.dark-scheme`, the page's own on
 	/// both targets) is this scheme, or, where the cascade's context states a
 	/// scheme, only in that scheme. Serialized as

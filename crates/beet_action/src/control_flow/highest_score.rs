@@ -32,7 +32,7 @@ where
 	Input: 'static + Send + Sync + Clone,
 	Output: 'static + Send + Sync,
 {
-	let children = BehaviourChildren::steps_for(&cx.world(), cx.id()).await;
+	let children = BehaviorChildren::steps_for(&cx.world(), cx.id()).await;
 	if children.is_empty() {
 		bevybail!("HighestScore {} has no children to score", cx.id());
 	}

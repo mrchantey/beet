@@ -9,7 +9,7 @@ use core::panic::Location;
 /// It is the sole producer of [`ActionMeta`]: inserting it inserts the meta,
 /// removing it removes the meta, and a second action with a different handler
 /// raises a clobber error rather than silently taking the slot. Additional
-/// signatures for the same behaviour belong on an [`ActionOverload`], which
+/// signatures for the same behavior belong on an [`ActionOverload`], which
 /// registers its pair in the meta and never touches the canonical fields.
 #[derive(Component)]
 #[component(on_insert = Action::<In, Out>::on_insert, on_remove = Action::<In, Out>::on_remove)]

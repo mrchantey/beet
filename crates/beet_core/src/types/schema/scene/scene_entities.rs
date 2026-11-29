@@ -536,7 +536,7 @@ mod test {
 	/// its subtree, the first of which is the zero an added `ChildOf` starts
 	/// as; an unmarked relation offers every entity.
 	#[crate::test]
-	fn candidates_honour_the_relation_meta() {
+	fn candidates_honor_the_relation_meta() {
 		let mut scene = scene();
 		SceneEntities::of_mut(&mut scene)
 			.unwrap()

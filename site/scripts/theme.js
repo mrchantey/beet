@@ -1,9 +1,9 @@
 // The site theme as a page's scripts edit it: the palettes the server derived
 // (`<ThemeData/>`), overridden by the visitor's stored keys
-// (`beetPreferences`, the colour preferences `ColorSchemeScript` applies).
+// (`beetPreferences`, the color preferences `ColorSchemeScript` applies).
 //
 // A key the visitor has not changed reads the server's tones, so only a page
-// editing a key loads the colour maths: the Material colour utilities, the
+// editing a key loads the color maths: the Material color utilities, the
 // library beet's own `Theme` mirrors, from `assets/vendor`. That file is a
 // site asset rather than source, fetched once from
 // https://esm.sh/@material/material-color-utilities@0.3.0/es2022/material-color-utilities.bundle.mjs
@@ -35,7 +35,7 @@ const BeetTheme = (() => {
 		return globalThis.beetPreferences?.read().resources[beetPreferences.THEME] ?? {};
 	}
 
-	/** Each palette's key colour, the visitor's where they stored one. */
+	/** Each palette's key color, the visitor's where they stored one. */
 	function keys() {
 		const theme = server();
 		const own = stored();
@@ -46,7 +46,7 @@ const BeetTheme = (() => {
 
 	/**
 	 * Every tone of each palette `keys` seeds, the server's where a key is
-	 * the server's own, so the colour maths loads only for a changed key.
+	 * the server's own, so the color maths loads only for a changed key.
 	 */
 	async function tones(keys) {
 		const theme = server();

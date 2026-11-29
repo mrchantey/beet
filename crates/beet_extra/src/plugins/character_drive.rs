@@ -78,7 +78,7 @@ pub(crate) fn drive_character(
 /// Crossfades the body's animation whenever its commanded [`DifferentialDrive`]
 /// changes: walk while moving *or* turning, idle only when fully stopped. Keyed on
 /// `Changed<DifferentialDrive>` — which only happens when a new `Drive` step runs — so
-/// the gait tracks the command, transitioning exactly at the behaviour-tree step
+/// the gait tracks the command, transitioning exactly at the behavior-tree step
 /// boundaries with no per-frame thrash. Resolves the clip against the agent's
 /// `AnimationGraphClips` and plays it on the `AnimationPlayer` the glb spawns as a
 /// descendant, the same resolution `PlayAnimation` uses.

@@ -2,7 +2,7 @@
 //! a document field.
 //!
 //! The browser draws its own range input, its track and thumb repainted in
-//! the theme's colours by `browser_overrides.css`, so it wears the theme
+//! the theme's colors by `browser_overrides.css`, so it wears the theme
 //! rather than the browser's accent. The terminal paints it as a track of
 //! cells with a thumb (the decorator's marker, as a checkbox's `[x]` is),
 //! which the arrow keys and Home/End step while it is focused and a press or
@@ -224,7 +224,7 @@ fn step_focused_slider(
 fn press_slider(
 	ev: On<PointerDown>,
 	sliders_marked: Query<(), With<SliderInput>>,
-	pointers: Query<&Pointer>,
+	pointers: Query<&crate::input::Pointer>,
 	mut sliders: SliderQuery,
 	mut commands: Commands,
 ) {

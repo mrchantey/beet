@@ -1,7 +1,7 @@
 //! Cross-platform visual styling for terminal and char-cell renderers.
 //!
 //! [`VisualStyle`] is the single styling type used by the char-cell renderer
-//! and the ANSI escape bridge. Colours are always [bevy `Color`](Color)s; a
+//! and the ANSI escape bridge. Colors are always [bevy `Color`](Color)s; a
 //! foreground alpha of `<= 0.5` applies the terminal `dim` attribute. This
 //! module also adds the beet_ui-specific [`AsCssValue`]/[`AsCssValues`]
 //! implementations for the style sub-types.
@@ -26,7 +26,7 @@ pub struct VisualStyle {
 	/// In ansi renderers an alpha channel of <50% will apply the `dim` attribute
 	#[set_with(unwrap_option, into)]
 	pub foreground: Option<Color>,
-	/// Background fill colour.
+	/// Background fill color.
 	#[set_with(unwrap_option, into)]
 	pub background: Option<Color>,
 	/// Color of underlines, overlines etc
@@ -73,13 +73,13 @@ impl VisualStyle {
 	/// An empty style that applies no attributes.
 	pub fn new() -> Self { Self::DEFAULT }
 
-	/// Set the foreground colour.
+	/// Set the foreground color.
 	pub fn fg(mut self, color: impl Into<Color>) -> Self {
 		self.foreground = Some(color.into());
 		self
 	}
 
-	/// Set the background colour.
+	/// Set the background color.
 	pub fn on(mut self, color: impl Into<Color>) -> Self {
 		self.background = Some(color.into());
 		self
@@ -108,7 +108,7 @@ impl VisualStyle {
 		self
 	}
 
-	/// Whether the foreground colour is set with an alpha of `0.5` or less.
+	/// Whether the foreground color is set with an alpha of `0.5` or less.
 	pub fn dim_foreground(&self) -> bool {
 		match self.foreground {
 			Some(color) => color.alpha() <= 0.5,
@@ -118,7 +118,7 @@ impl VisualStyle {
 
 	/// Interpolate toward `to` at `t` in `[0, 1]`.
 	///
-	/// Colours mix continuously; an unset colour is the terminal default,
+	/// Colors mix continuously; an unset color is the terminal default,
 	/// which has no value to mix through, so it snaps at the halfway point
 	/// like the discrete (weight/style/decoration/...) fields, mirroring how
 	/// CSS transitions non-interpolable properties.
@@ -148,9 +148,9 @@ impl VisualStyle {
 		}
 	}
 
-	/// Approximate whole-element CSS `opacity` for a colour-only target: the
+	/// Approximate whole-element CSS `opacity` for a color-only target: the
 	/// foreground (and decoration) blend toward the element's own background
-	/// when set — text fades into its surface — and every colour otherwise
+	/// when set — text fades into its surface — and every color otherwise
 	/// scales toward black, the terminal's default backdrop. True per-cell
 	/// alpha compositing is out of scope for a char grid.
 	pub fn apply_opacity(&mut self, opacity: f32) {
@@ -184,7 +184,7 @@ impl VisualStyle {
 	///
 	/// If `prev` is `None`, the full style is written unconditionally.
 	/// When text attributes or dim-state change, a `RESET` is emitted first and
-	/// all colours and attributes are re-applied from scratch to avoid partial
+	/// all colors and attributes are re-applied from scratch to avoid partial
 	/// state conflicts (eg `\x1b[22m` clears both bold and faint simultaneously).
 	pub fn write_style(
 		&self,

@@ -54,7 +54,7 @@ struct RunningSetFacet<In> {
 	func: RunningSetFn<In>,
 }
 
-/// A facet's whole behaviour in one call: it starts the work, holds it open
+/// A facet's whole behavior in one call: it starts the work, holds it open
 /// across the shutdown receiver, and tears it down once that receiver resolves.
 ///
 /// The returned future is local (never `Send`): a serve loop is thread-bound, ie

@@ -157,7 +157,7 @@ cloudflare = ["scene", "beet/cloudflare", "dep:worker", "aws"]
 # Build with: `cargo build --target wasm32-unknown-unknown -p beet-cli --bin beet \
 # --no-default-features --features web --profile wasm-release`.
 web = ["scene", "beet/web"]
-# The browser-wasm target plus the wasm-safe action/behaviour/utility-AI example
+# The browser-wasm target plus the wasm-safe action/behavior/utility-AI example
 # types (`ActionExamplesPlugin` via `extra`), so the browser binary runs the
 # richer `examples/action/*.bsx` programs (eg malenia.bsx), not just the
 # Sequence/Log core. Stays wasm-clean: `beet/extra` pulls no winit/wgpu/bevy_default.
@@ -179,7 +179,7 @@ web_min = ["web"]
 # so a page edits its own scene and its event scripts run in the tab. The editor
 # itself (`beet_ui`'s `template`/`style`/`scene` widgets, `beet_net`'s
 # `SceneBlob`) already rides `web`, since the base `beet` dep below carries those
-# features on every target; what `web_min` lacks is behaviour behind a `bx:onclick`.
+# features on every target; what `web_min` lacks is behavior behind a `bx:onclick`.
 # No engine: scripts run through the iframe backend, the sandbox the browser
 # already has, and the embedded engine stays `web_full`'s.
 # Excluded, each for its reason: `winit`/`ml` (a page is not a wgpu scene), `tui`

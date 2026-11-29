@@ -100,7 +100,7 @@ impl ApplyConstraints for StringSchema {
 						if !StringConstraint::is_hex_color(value) {
 							errors.push(ValidationError::new(
 								path.clone(),
-								"must be a hex colour, ie #006c4f",
+								"must be a hex color, ie #006c4f",
 							));
 						}
 					}

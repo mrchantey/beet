@@ -1,10 +1,10 @@
-//! Serving a `() -> Outcome` behaviour through the request shapes.
+//! Serving a `() -> Outcome` behavior through the request shapes.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 
-/// Serves a `() -> Outcome` behaviour through the request shapes, so a
-/// behaviour-tree leaf is a load root or a route step with no adapter of its
+/// Serves a `() -> Outcome` behavior through the request shapes, so a
+/// behavior-tree leaf is a load root or a route step with no adapter of its
 /// own: the `Request -> Response` a load or a route dispatches, and the
 /// `Request -> Outcome<Request, Response>` a sequence route threads.
 ///
@@ -80,7 +80,7 @@ async fn call_leaf(caller: &AsyncEntity) -> Result<Outcome> {
 		.await?;
 	match caller.call_detached(leaf, ()).await? {
 		Fail(()) if error_on_fail => {
-			bevybail!("behaviour {} failed", caller.id())
+			bevybail!("behavior {} failed", caller.id())
 		}
 		outcome => outcome.xok(),
 	}

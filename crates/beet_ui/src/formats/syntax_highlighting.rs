@@ -8,7 +8,7 @@
 //! Where several patterns capture the same range the last one wins, as in
 //! tree-sitter-highlight, so queries list general patterns before specific ones.
 //!
-//! Capture names are emitted verbatim, with no colour resolution: the
+//! Capture names are emitted verbatim, with no color resolution: the
 //! renderer is responsible for mapping `hl-<capture>` classes to styles.
 //!
 //! Registered as a [`Resource`] by [`StylePlugin`], and applied via the

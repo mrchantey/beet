@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 #[reflect(Component)]
 pub struct BeetSceneRoot;
 
-/// Triggered just before the active scene is despawned, so scene behaviours can
+/// Triggered just before the active scene is despawned, so scene behaviors can
 /// return to a resting state (eg stop a robot, turn off LEDs, close a connection)
 /// before their entities are removed. An extension point: the host triggers it,
 /// loaded scenes and hardware plugins add observers.
@@ -157,7 +157,7 @@ mod test {
 
 	/// A serialized router scene reloads via [`BeetSceneRoot::load`] with its routes
 	/// reconstructed and reparented under a server, proving the reflectable
-	/// markers rebuild their path/behaviour from their require hooks.
+	/// markers rebuild their path/behavior from their require hooks.
 	#[beet_core::test(timeout_ms = 10000)]
 	async fn load_round_trips() {
 		// build + serialize a one-route scene, as an exporter would.

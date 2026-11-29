@@ -18,7 +18,7 @@ use beet_net::prelude::RequestParts;
 pub struct OfficeReadOptions {
 	/// Where a direct look lands in the cascade.
 	direct_formatting: DirectFormatting,
-	/// How a colour a file names by its theme's slot reads.
+	/// How a color a file names by its theme's slot reads.
 	theme_colors: ThemeColors,
 }
 
@@ -36,24 +36,24 @@ pub enum DirectFormatting {
 	Drop,
 }
 
-/// How a reader reads a colour named by its theme's slot.
+/// How a reader reads a color named by its theme's slot.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeColors {
 	/// As the token the slot maps to (see [`ThemeSlot::token`]), so the
 	/// document takes the world's theme and scheme.
 	#[default]
 	Tokens,
-	/// As the colour it computes to in the file's own theme.
+	/// As the color it computes to in the file's own theme.
 	Verbatim,
 }
 
-/// A slot of an Office theme's colour scheme, in the order a writer's slot
-/// table lists them, the first winning when two slots hold one colour.
+/// A slot of an Office theme's color scheme, in the order a writer's slot
+/// table lists them, the first winning when two slots hold one color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThemeSlot {
-	/// `dk1`, the text colour, `tx1`.
+	/// `dk1`, the text color, `tx1`.
 	Dark1,
-	/// `lt1`, the background colour, `bg1`.
+	/// `lt1`, the background color, `bg1`.
 	Light1,
 	/// `dk2`, `tx2`.
 	Dark2,
@@ -77,26 +77,26 @@ pub enum ThemeSlot {
 	FollowedHyperlink,
 }
 
-/// A colour as a file names it: a value of its own or a slot of its theme,
+/// A color as a file names it: a value of its own or a slot of its theme,
 /// tinted toward white (positive) or shaded toward black (negative).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OfficeColor {
-	/// A colour of its own.
+	/// A color of its own.
 	Rgb(Color),
 	/// A theme slot, its luminance tinted by `tint` from -1 to 1.
 	Slot {
 		/// The slot.
 		slot: ThemeSlot,
-		/// The tint, 0 for the slot's own colour.
+		/// The tint, 0 for the slot's own color.
 		tint: f32,
 	},
 }
 
-/// A file's theme: the colour of each slot, Office's own default theme where
+/// A file's theme: the color of each slot, Office's own default theme where
 /// a file has none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OfficeTheme {
-	/// Each slot's colour, in [`ThemeSlot::ALL`] order.
+	/// Each slot's color, in [`ThemeSlot::ALL`] order.
 	colors: [Color; 12],
 }
 
@@ -104,7 +104,7 @@ pub struct OfficeTheme {
 /// the file says nothing, so the cascade decides.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DirectLook {
-	/// The text colour.
+	/// The text color.
 	pub color: Option<OfficeColor>,
 	/// The background fill.
 	pub background: Option<OfficeColor>,
@@ -139,7 +139,7 @@ pub struct OfficeLook {
 	pub underline: Option<bool>,
 	/// Struck through.
 	pub strike: Option<bool>,
-	/// The text colour.
+	/// The text color.
 	pub color: Option<Color>,
 	/// The background fill.
 	pub background: Option<Color>,
@@ -161,10 +161,10 @@ pub struct OfficeStyleSheet {
 	media: MediaContext,
 	/// The root's look, the format's document defaults.
 	defaults: OfficeLook,
-	/// Each slot's colour for the writer's scheme.
+	/// Each slot's color for the writer's scheme.
 	palette: OfficeTheme,
 	/// Whether a theme's tokens resolved the palette, without which it is
-	/// Office's default and no colour names a slot.
+	/// Office's default and no color names a slot.
 	themed: bool,
 }
 
@@ -217,7 +217,7 @@ impl ThemeSlot {
 		Self::FollowedHyperlink,
 	];
 
-	/// The slot a DrawingML scheme colour or a theme part's element names,
+	/// The slot a DrawingML scheme color or a theme part's element names,
 	/// `dk1` or its alias `tx1`, or a Word `w:themeColor` names, `dark1` or
 	/// its alias `text1`.
 	pub fn parse(name: &str) -> Option<Self> {
@@ -280,7 +280,7 @@ impl ThemeSlot {
 			.unwrap_or(0)
 	}
 
-	/// The element naming this slot in a theme part's colour scheme.
+	/// The element naming this slot in a theme part's color scheme.
 	pub fn name(self) -> &'static str {
 		match self {
 			Self::Dark1 => "dk1",
@@ -349,7 +349,7 @@ impl OfficeTheme {
 			let color = element.elements().find_map(|value| {
 				match value.local_name() {
 					"srgbClr" => value.attribute("val"),
-					// a system colour carries the value it last was
+					// a system color carries the value it last was
 					"sysClr" => value.attribute("lastClr"),
 					_ => None,
 				}
@@ -362,7 +362,7 @@ impl OfficeTheme {
 		theme
 	}
 
-	/// The colour of `slot`.
+	/// The color of `slot`.
 	pub fn color(&self, slot: ThemeSlot) -> Color { self.colors[slot.index()] }
 
 	/// This theme with `slot` holding `color`.
@@ -380,7 +380,7 @@ impl OfficeTheme {
 			.find(|slot| OfficeColor::hex(self.color(*slot)) == hex)
 	}
 
-	/// A theme part declaring this palette as its colour scheme, with a
+	/// A theme part declaring this palette as its color scheme, with a
 	/// font scheme and the format scheme every theme part must carry.
 	pub fn theme_part(&self) -> Vec<u8> {
 		let mut xml = super::xml_part::XmlPart::new();
@@ -428,7 +428,7 @@ impl OfficeTheme {
 }
 
 impl OfficeColor {
-	/// A colour from its six hex digits, ie `FF0000`, or eight with a
+	/// A color from its six hex digits, ie `FF0000`, or eight with a
 	/// leading alpha, ie a workbook's `FFFF0000`.
 	pub fn parse_hex(hex: &str) -> Option<Color> {
 		let hex = hex.trim().trim_start_matches('#');
@@ -452,7 +452,7 @@ impl OfficeColor {
 		)
 	}
 
-	/// The colour this computes to in `theme`.
+	/// The color this computes to in `theme`.
 	pub fn compute(&self, theme: &OfficeTheme) -> Color {
 		match *self {
 			Self::Rgb(color) => color,
@@ -460,9 +460,9 @@ impl OfficeColor {
 		}
 	}
 
-	/// What a reader declares for this colour: a slot's token under
-	/// [`ThemeColors::Tokens`] when it is the slot's own colour, else the
-	/// colour it computes to in `theme`.
+	/// What a reader declares for this color: a slot's token under
+	/// [`ThemeColors::Tokens`] when it is the slot's own color, else the
+	/// color it computes to in `theme`.
 	pub fn declaration(
 		&self,
 		options: &OfficeReadOptions,
@@ -648,7 +648,7 @@ impl OfficeLook {
 		}
 	}
 
-	/// What this look says differently from `base`, a colour only where
+	/// What this look says differently from `base`, a color only where
 	/// this resolves one.
 	pub fn diff(&self, base: &Self) -> Self {
 		fn differ<T: Clone + PartialEq>(
@@ -733,7 +733,7 @@ impl OfficeStyleSheet {
 	/// The media every look is resolved for.
 	pub fn media(&self) -> MediaContext { self.media }
 
-	/// The slot a colour a writer writes names: the first in the table
+	/// The slot a color a writer writes names: the first in the table
 	/// holding it, none where no theme resolved the palette.
 	pub fn theme_slot(&self, color: Color) -> Option<ThemeSlot> {
 		self.themed.then(|| self.palette.slot_of(color)).flatten()
@@ -907,7 +907,7 @@ mod test {
 	}
 
 	/// A direct red run under a themed root writes red, and the root's own
-	/// colour writes as the defaults, never on a run.
+	/// color writes as the defaults, never on a run.
 	#[beet_core::test]
 	fn direct_runs_write_what_differs() {
 		let (mut world, root) =
@@ -1049,7 +1049,7 @@ mod test {
 			.xpect_eq(Some(Color::srgb(1., 0., 0.)));
 	}
 
-	/// A theme part's colour scheme reads back as written, and a slot's
+	/// A theme part's color scheme reads back as written, and a slot's
 	/// tint lightens it.
 	#[beet_core::test]
 	fn reads_and_writes_a_theme_part() {

@@ -8,10 +8,10 @@ use crate::prelude::*;
 /// markup `<RunScript>` is a raw-text element like `<script>`, its body the
 /// source.
 ///
-/// Data alone: `beet_action`'s scripting makes it a behaviour-tree leaf,
+/// Data alone: `beet_action`'s scripting makes it a behavior-tree leaf,
 /// and with it the `world` bridge a script reaches the world through, so a
 /// binary without scripting still loads and saves a scene holding one. A
-/// script is behaviour and not content, so it is [`NotRendered`].
+/// script is behavior and not content, so it is [`NotRendered`].
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(NotRendered)]

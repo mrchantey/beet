@@ -39,7 +39,7 @@ where
 		.await
 }
 
-/// Spawn a scripted leaf on `world` and call it as a behaviour tree would, the
+/// Spawn a scripted leaf on `world` and call it as a behavior tree would, the
 /// shape every world-bridge test takes.
 pub(crate) async fn run_leaf(
 	world: &mut World,

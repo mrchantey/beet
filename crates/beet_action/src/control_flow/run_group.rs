@@ -155,7 +155,7 @@ pub struct GroupMembers<'w, 's> {
 	groups: Query<'w, 's, (), With<Group>>,
 	/// The step rules every control-flow node shares: what counts as a step at
 	/// all, and which of them the [`BypassErrors`] policy keeps.
-	steps: BehaviourChildren<'w, 's>,
+	steps: BehaviorChildren<'w, 's>,
 }
 
 impl GroupMembers<'_, '_> {

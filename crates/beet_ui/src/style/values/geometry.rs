@@ -16,7 +16,7 @@ pub struct BoxStyle {
 	pub padding: Spacing,
 	/// Explicit content width (CSS `width`); `None` sizes to content. The
 	/// charcell engine resolves it to whole cells so a fixed-width control (eg an
-	/// `<input>` or a colour swatch) keeps its size on the terminal, not just the
+	/// `<input>` or a color swatch) keeps its size on the terminal, not just the
 	/// web.
 	pub width: Option<Length>,
 	/// Minimum content width (CSS `min-width`); `None` for no floor. The charcell

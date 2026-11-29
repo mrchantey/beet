@@ -1528,7 +1528,7 @@ impl DeckWrite<'_> {
 		xml.into_bytes()
 	}
 
-	/// A text style level's default run: `look`'s size, weight and colour.
+	/// A text style level's default run: `look`'s size, weight and color.
 	fn default_run(&self, xml: &mut XmlPart, look: &OfficeLook, title: bool) {
 		let size = look.font_size_px.map(|px| {
 			((OfficeUnits::pt(px) * 100.).round() as u32).to_string()

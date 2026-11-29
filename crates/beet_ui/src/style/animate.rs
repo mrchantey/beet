@@ -136,7 +136,7 @@ mod test {
 	use bevy::math::UVec2;
 
 	/// A charcell world with a manually driven [`Time`], a 1s transition on
-	/// `.box`, and `.a`/`.b` colour rules. Returns the world and the element.
+	/// `.box`, and `.a`/`.b` color rules. Returns the world and the element.
 	fn transition_world() -> (World, Entity) {
 		let mut world = CharcellPlugin::world();
 		world.init_resource::<Time>();
@@ -186,7 +186,7 @@ mod test {
 			.unwrap()
 	}
 
-	/// Retargeting eases the displayed colour over the resolved duration: the
+	/// Retargeting eases the displayed color over the resolved duration: the
 	/// first appearance snaps, a class swap lerps midway at half time and
 	/// settles on the target at full time.
 	#[beet_core::test]
@@ -238,10 +238,10 @@ mod test {
 			.xpect_eq(0);
 	}
 
-	/// The painted cell shows the eased colour mid-transition, proving paint
+	/// The painted cell shows the eased color mid-transition, proving paint
 	/// reads the displayed value rather than the resolved target.
 	#[beet_core::test]
-	fn paint_shows_eased_colour() {
+	fn paint_shows_eased_color() {
 		let (mut world, element) = transition_world();
 		world.entity_mut(element).insert(Classes::new([
 			ClassName::string("box"),

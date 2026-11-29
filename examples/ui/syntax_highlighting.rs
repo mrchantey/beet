@@ -24,7 +24,7 @@ fn main() {
 
 	// 3. Render. The charcell-backed ANSI renderer paints the resolved
 	// `VisualStyle` of each span; the `hl-*` classes emitted during parsing
-	// resolve to foreground colours via the default syntax theme registered
+	// resolve to foreground colors via the default syntax theme registered
 	// by `StylePlugin`.
 	let output = AnsiTermRenderer::new()
 		.with_clear_on_render(false)

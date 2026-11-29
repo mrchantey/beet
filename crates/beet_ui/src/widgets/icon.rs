@@ -1,4 +1,4 @@
-//! Line icons: [`Icon`] draws an [`IconName`] inline in the text colour on the
+//! Line icons: [`Icon`] draws an [`IconName`] inline in the text color on the
 //! web, and as a glyph in the terminal.
 //!
 //! The drawings are [Lucide](https://lucide.dev)'s (ISC licence), one stroke
@@ -80,7 +80,7 @@ impl IconName {
 
 /// `<Icon name=IconName::Menu/>`: the named icon, an inline svg of one size
 /// wherever it sits, so a row of controls wears matching icons, stroked in the
-/// text colour and hidden from assistive technology, since the control holding
+/// text color and hidden from assistive technology, since the control holding
 /// it carries the label. The terminal shows the [glyph](IconName::glyph)
 /// instead.
 #[template]

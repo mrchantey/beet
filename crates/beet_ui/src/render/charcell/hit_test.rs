@@ -1191,7 +1191,7 @@ mod test {
 		(max_offset(&mut host, |offset| offset.x) < after_right).xpect_true();
 	}
 
-	/// A text control inside a labelled, centred content column is hit where its
+	/// A text control inside a labelled, centered content column is hit where its
 	/// value is *painted*, which is the shape every generated form takes: a
 	/// `<main>` centring its children, a `<label>` stacking its key above its
 	/// control, and a bordered `<input>` inside that.

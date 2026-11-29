@@ -6,7 +6,7 @@ use rsx_site::prelude::*;
 /// A world with the site's render substrate: the router observers and the
 /// Material style rule set, plus the package config the `Header`/`Footer` read.
 fn site_world() -> World {
-	// `Theme` defaults to the brand green, so the plugin needs no seed colour.
+	// `Theme` defaults to the brand green, so the plugin needs no seed color.
 	let mut app =
 		App::new().with_plugins((RouterPlugin, material::MaterialStylePlugin));
 	// the layout the router names, registered here as `server_plugin` does
@@ -200,7 +200,7 @@ async fn terminal_renders_charcell_layout() {
 
 	body.as_str()
 		.xpect_contains("─") // header/footer horizontal divider
-		// some styling was applied (bold/colour escapes), proving the prose +
+		// some styling was applied (bold/color escapes), proving the prose +
 		// material rules reach the charcell paint, not raw text
 		.xpect_contains("\u{1b}[");
 	// the body text survives the charcell paint (folded from fullwidth, as the

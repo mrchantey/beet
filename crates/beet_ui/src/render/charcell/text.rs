@@ -129,7 +129,7 @@ pub(super) fn paint_text(
 			text = to_fullwidth(&text);
 			visual.font_weight = FontWeight::Bold;
 			// an underline (eg a wide link) reads poorly under fullwidth glyphs, so
-			// drop the decoration at this scale; the link colour and hover remain.
+			// drop the decoration at this scale; the link color and hover remain.
 			visual.decoration_line = DecorationLine::DEFAULT;
 		}
 		FontScale::Normal => {}

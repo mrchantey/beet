@@ -48,7 +48,7 @@ mod test {
 			.xpect_eq(Vec3::new(0.01, 0., 0.));
 	}
 
-	// regression: a steering behaviour-tree nested under a (non-steering) scene root
+	// regression: a steering behavior-tree nested under a (non-steering) scene root
 	// must resolve its agent to the steering entity via an explicit `ActionOf`, not
 	// to the scene root (which lacks the steering components) - the seek_3d failure.
 	#[beet_core::test]
@@ -67,7 +67,7 @@ mod test {
 			.id();
 		let scene_root =
 			world.spawn(Transform::default()).add_child(agent).id();
-		// the behaviour-tree action, a descendant of the agent, acting on it.
+		// the behavior-tree action, a descendant of the agent, acting on it.
 		world.spawn((
 			ChildOf(agent),
 			ActionOf(agent),

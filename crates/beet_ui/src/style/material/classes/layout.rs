@@ -66,7 +66,7 @@ pub fn app_bar_terminal() -> Rule {
 		})
 }
 
-/// Web app bar - one fixed height, [`APP_BAR_HEIGHT_REM`], its items centred
+/// Web app bar - one fixed height, [`APP_BAR_HEIGHT_REM`], its items centered
 /// in it with no vertical padding, so no child sets the bar's height: a nav
 /// button taller than the title line, or the nav hiding at
 /// [`APP_BAR_NAV_BREAKPOINT_PX`], leaves the bar where it was. Wraps onto
@@ -149,7 +149,7 @@ pub fn app_bar_leading() -> Rule {
 /// the poster, so it takes the wordmark treatment
 /// ([`text_wordmark`](super::text_wordmark)) rather than its size: the brand
 /// typeface at the heaviest weight, tracked tight, filled with the primary
-/// colour and undecorated, over a title-large line box that leaves the bar's
+/// color and undecorated, over a title-large line box that leaves the bar's
 /// height untouched.
 ///
 /// Built from the ref tokens rather than a composite, since the composite that
@@ -193,7 +193,7 @@ pub fn footer() -> Rule {
 		})
 }
 
-/// Footer side cell - grows to push the copyright to the centre and the build
+/// Footer side cell - grows to push the copyright to the center and the build
 /// info to the right edge.
 pub fn footer_side() -> Rule {
 	Rule::new()
@@ -243,10 +243,10 @@ const MAIN_MEASURE_REM: f32 = 70.;
 /// The padding around the main content column, on every side.
 const MAIN_PADDING_REM: f32 = 1.;
 
-/// Main content column: a centred flex column that grows to fill the space
+/// Main content column: a centered flex column that grows to fill the space
 /// beside the sidebar. Paired with [`main_content_measure`], which caps each
 /// child at [`MAIN_MEASURE_REM`], so page content (the index included) reads as
-/// a centred column on both the web and the terminal.
+/// a centered column on both the web and the terminal.
 ///
 /// `min-width: 0` lets the column shrink below its intrinsic content width. As a
 /// flex item in [`container`], `<main>` would otherwise default to `min-width:
@@ -281,9 +281,9 @@ pub fn main_content_basis() -> Rule {
 }
 
 /// Cap each direct child of `<main>` at [`MAIN_MEASURE_REM`] so page content
-/// reads as a centred column (see [`main_content`]). A direct-child combinator
+/// reads as a centered column (see [`main_content`]). A direct-child combinator
 /// so only top-level blocks are capped, not nested inline content; the charcell
-/// cascade honours it too, so the cap applies on the terminal as well.
+/// cascade honors it too, so the cap applies on the terminal as well.
 pub fn main_content_measure() -> Rule {
 	Rule::new()
 		.with_selector(Selector::child(Selector::tag("main"), Selector::Any))

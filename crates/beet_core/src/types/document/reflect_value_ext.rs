@@ -310,7 +310,7 @@ pub fn patch_to_value(
 /// the value wins, so a human typing `"30s"` into a bound `Duration` field
 /// means that duration (serde refuses it); one that declines, or a type with no
 /// entry, continues into the deserializer, so a structural [`Value::Map`] never
-/// shadows serde. Both directions run [`DocumentSerde`], so a nested colour
+/// shadows serde. Both directions run [`DocumentSerde`], so a nested color
 /// reads from its hex string as [`reflect_to_value`] writes it.
 ///
 /// Serde reads the [`Value`] directly through a [`ValueDeserializer`], and a

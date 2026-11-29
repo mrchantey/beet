@@ -1,4 +1,4 @@
-// Responsive sidebar behaviour. The served nav has no `aria-hidden` attribute,
+// Responsive sidebar behavior. The served nav has no `aria-hidden` attribute,
 // so the `sidebar-hidden` CSS rule already hides the rail below `BREAKPOINT`
 // before this script runs (no flash). This script only keeps the attribute in
 // sync for assistive tech and wires the menu-button toggle: `aria-hidden` on

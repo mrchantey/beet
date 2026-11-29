@@ -249,7 +249,7 @@ impl<'a> SlideRead<'a> {
 		.xok()
 	}
 
-	/// The slide's article and the theme its colours name slots of.
+	/// The slide's article and the theme its colors name slots of.
 	fn read(&self) -> Result<(ReadElement, OfficeTheme)> {
 		let nodes = self.package.xml(&self.part)?.unwrap_or_default();
 		let slide = BsxNode::document_element(&nodes)
@@ -747,7 +747,7 @@ impl<'a> SlideRead<'a> {
 	}
 
 	/// The wrappers a run's properties make, outermost first: `a` for its
-	/// link, a `span` carrying its colour, size or highlight, `strong`,
+	/// link, a `span` carrying its color, size or highlight, `strong`,
 	/// `em`, `u`, `s`, `sub` or `sup`. A toggle turned off is the master's
 	/// to decide, so it reads as nothing.
 	fn run_wrappers(
@@ -819,7 +819,7 @@ impl<'a> SlideRead<'a> {
 		wrappers
 	}
 
-	/// A DrawingML colour, a fill's or a highlight's: its scheme slot,
+	/// A DrawingML color, a fill's or a highlight's: its scheme slot,
 	/// tinted by its luminance modifiers, else its value.
 	fn color(fill: &BsxElement) -> Option<OfficeColor> {
 		let color = fill.elements().next()?;

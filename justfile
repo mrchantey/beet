@@ -273,7 +273,7 @@ test-all-doc *args:
 # The `beet` facade's doctests, ie its README (`#![doc = include_str!]`). Like
 # beet-cli it is an aggregate crate, so `_core-features`' enumerate-everything
 # would co-enable mutually exclusive targets (`web`/`cloudflare`/`embedded`);
-# instead run the default surface, then the behaviour surface the README's
+# instead run the default surface, then the behavior surface the README's
 # example needs (it is `#[cfg(feature = "action")]`-gated, so the default pass
 # only compiles it away).
 test-facade-doc *args:

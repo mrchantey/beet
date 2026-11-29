@@ -39,7 +39,7 @@ fn tofu_process() -> ChildProcess {
 /// Every `init` runs in a work directory of its own (a deploy's, a test's), so
 /// without a shared cache each one re-downloads the full provider set: the AWS
 /// provider alone is most of a gigabyte, and the concurrent `validate` tests
-/// each pay it. Honours an explicitly-set `TF_PLUGIN_CACHE_DIR`, else picks the
+/// each pay it. Honors an explicitly-set `TF_PLUGIN_CACHE_DIR`, else picks the
 /// conventional one and creates it, since tofu will not create it itself and
 /// silently skips caching when it is missing.
 fn plugin_cache_dir() -> Option<AbsPath> {

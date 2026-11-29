@@ -6,9 +6,9 @@ use core::fmt;
 const SIGN_LEFT: &str = "Expected:\n";
 const SIGN_RIGHT: &str = "Received:\n";
 
-/// ANSI 256-colour 22 (`#005f00`).
+/// ANSI 256-color 22 (`#005f00`).
 const GREEN_BACKGROUND: TermColor = TermColor::Fixed(22);
-/// ANSI 256-colour 52 (`#5f0000`).
+/// ANSI 256-color 52 (`#5f0000`).
 const RED_BACKGROUND: TermColor = TermColor::Fixed(52);
 
 /// Group character styling for an inline diff, to prevent wrapping each single

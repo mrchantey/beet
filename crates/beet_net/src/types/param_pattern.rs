@@ -937,10 +937,10 @@ mod test {
 			.unwrap()
 			.xpect_eq("unknown param `--elevate`, did you mean `--elevated`?");
 		deploy()
-			.unknown(&params("--elevate --colour"))
+			.unknown(&params("--elevate --color"))
 			.unwrap()
 			.xpect_eq(
-				"unknown params:\n- `--colour`\n- `--elevate`, did you mean `--elevated`?",
+				"unknown params:\n- `--color`\n- `--elevate`, did you mean `--elevated`?",
 			);
 	}
 
@@ -1019,10 +1019,10 @@ mod test {
 			.unwrap()
 			.xpect_starts_with("invalid param `--port`: invalid number")
 			.xpect_contains("\n`--port` (u16): The port to listen on.");
-		refusal("--verbose --colour", Readable).xpect_none();
-		refusal("--verbose --colour", Strict)
+		refusal("--verbose --color", Readable).xpect_none();
+		refusal("--verbose --color", Strict)
 			.unwrap()
-			.xpect_eq("unknown param `--colour`");
+			.xpect_eq("unknown param `--color`");
 		refusal("--verbose", Strict).xpect_none();
 		refusal("--verbose", Complete)
 			.unwrap()

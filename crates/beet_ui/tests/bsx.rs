@@ -632,7 +632,7 @@ fn a_keyed_list_reuses_its_rows_authored_or_sugared() {
 
 // ---- scripts and what renders -------------------------------------------------
 
-/// A script beet runs is behaviour, neither rendered nor any part of its
+/// A script beet runs is behavior, neither rendered nor any part of its
 /// parent's text, where a bare `<script>` is page content for the browser.
 #[beet_core::test]
 fn a_run_script_is_not_rendered() {

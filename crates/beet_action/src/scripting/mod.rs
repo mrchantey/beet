@@ -14,7 +14,7 @@ pub use script_action::*;
 #[cfg(feature = "scripting")]
 pub use script_config::*;
 
-// The behaviour-tree front-end: the `OutcomeScript` marker every `RunScript`
+// The behavior-tree front-end: the `OutcomeScript` marker every `RunScript`
 // requires, which is all it takes to make a script a leaf.
 #[cfg(feature = "scripting")]
 mod outcome_script;

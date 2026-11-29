@@ -2,7 +2,7 @@
 //! items plus a `<FetchFox/>` NPC that walks to the item whose [`Sentence`] best
 //! matches the user's typed prompt. Mirrors the imperative `fetch_scene` /
 //! `fetch_npc` setups, so a scene `.bsx` names these instead of a Rust `Startup`
-//! system. The behaviour tree references a `Handle<Bert>` and generic actions
+//! system. The behavior tree references a `Handle<Bert>` and generic actions
 //! ([`SentenceSteerTarget`]) that are not markup values, so the fox is built in
 //! Rust rather than authored as `.bsx` children.
 use crate::beet::prelude::*;
@@ -10,7 +10,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// World-space offset of each item from the origin, shared by [`FetchItems`] and
-/// the camera so the four collectibles frame the fox at the centre.
+/// the camera so the four collectibles frame the fox at the center.
 const FETCH_ITEM_OFFSET: f32 = 2.;
 
 /// The four fetchable [`Collectable`] items (potion / coin / sword / cheese), the
@@ -81,12 +81,12 @@ pub fn FetchItems(
 }
 
 /// The fetch NPC, the data form of `fetch_npc`: the animated fox plus a
-/// user-driven behaviour tree that converts the typed prompt into a
+/// user-driven behavior tree that converts the typed prompt into a
 /// [`SteerTarget`], walks the fox there, then returns it to idle.
 ///
 /// The `<FetchFox/>` tag entity *is* the fox: the template returns the fox bundle,
 /// so the fox is hosted under the scene's build root (eg `<Scene3d>`) and receives
-/// `Ready` once its deferred assets load. The behaviour tree is spawned as
+/// `Ready` once its deferred assets load. The behavior tree is spawned as
 /// the fox's children via an [`OnSpawn`] hook (which yields the fox entity), each
 /// tree root wired with `ActionOf(fox)` so the actions resolve their agent to the
 /// fox (its [`AnimationGraphClips`], [`SteerBundle`] and [`SteerTarget`] live here).
@@ -99,7 +99,7 @@ pub fn FetchItems(
 /// node: that load verb exits the app once its action resolves, and playing a
 /// clip resolves at once.
 ///
-/// Behaviour tree (mirrors `fetch_npc`):
+/// Behavior tree (mirrors `fetch_npc`):
 ///   Fetch Behavior — on each user sentence:
 ///     Sequence
 ///       Apply Sentence Steer Target — closest [`Collectable`] -> [`SteerTarget`]
@@ -133,7 +133,7 @@ pub fn FetchFox(
 		// announce the chosen item to the terminal when the fetch action sets
 		// the fox's `SteerTarget` (scoped to the fox via `observe`).
 		OnSpawn::observe(announce_fetch),
-		// build the behaviour tree as the fox's children, wiring each tree root's
+		// build the behavior tree as the fox's children, wiring each tree root's
 		// agent to the fox so its actions resolve here (`AnimationGraphClips`,
 		// `SteerBundle`, `SteerTarget`).
 		OnSpawn::new(move |fox| {
@@ -143,7 +143,7 @@ pub fn FetchFox(
 	)
 }
 
-/// Spawn the fetch behaviour tree as children of `fox`, each root acting on the
+/// Spawn the fetch behavior tree as children of `fox`, each root acting on the
 /// fox via [`ActionOf`]. Split out of [`FetchFox`]'s [`OnSpawn`] hook so the tree
 /// structure reads top-down.
 fn spawn_fetch_tree(world: &mut World, fox: Entity, bert: Handle<Bert>) {

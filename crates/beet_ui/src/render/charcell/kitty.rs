@@ -504,7 +504,7 @@ const SVG_SCALE: u32 = 2;
 /// SVG. Rendered at [`SVG_SCALE`] and left for the terminal to downscale into
 /// the picture's css-sized box ([`KittyImage::scale`]), so text and thin
 /// strokes stay crisp; the target is clamped so a pathological `viewBox`
-/// cannot allocate an unbounded pixmap. The figure's own colours are honoured
+/// cannot allocate an unbounded pixmap. The figure's own colors are honored
 /// verbatim — a deck SVG authored in the site palette therefore rasterises
 /// on-theme (the palette lives in the SVG, the single surface a re-theme would
 /// touch).

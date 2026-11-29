@@ -5,7 +5,7 @@
 //!   declared at runtime;
 //! - [`inline_style`]: [`InlineStyle`], what `bx:style` rewrites to, the
 //!   no-code analogue of the `inline_class!` macro;
-//! - [`prop_name`]: the kebab-property and colour-role name maps bridging markup
+//! - [`prop_name`]: the kebab-property and color-role name maps bridging markup
 //!   strings to the typed [`common_props`](crate::style::common_props) tokens.
 mod inline_style;
 mod prop_name;

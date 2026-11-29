@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// surface keeps and a document writer from a pure resolve.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ComputedStyle {
-	/// Colours, text decoration, font and alignment.
+	/// Colors, text decoration, font and alignment.
 	pub visual: VisualStyle,
 	/// The box's display and flex or grid layout.
 	pub layout: LayoutStyle,
@@ -21,7 +21,7 @@ pub struct ComputedStyle {
 	pub box_style: BoxStyle,
 	/// Positioning; default for a non-element.
 	pub position: PositionStyle,
-	/// Scrollbar colours and width; default for a non-element.
+	/// Scrollbar colors and width; default for a non-element.
 	pub scrollbar: ScrollbarStyle,
 	/// Transition settings.
 	pub transition: TransitionStyle,
@@ -81,7 +81,7 @@ impl CascadeQuery<'_, '_> {
 			},
 			// every node, not just elements: a text leaf resolves through its
 			// nearest element's rules, so it carries the same transition and
-			// its inherited colours ease in step with the element
+			// its inherited colors ease in step with the element
 			transition: resolve_transition(rules, entity, memo)?,
 		}
 		.xok()
@@ -278,7 +278,7 @@ fn resolve_visual(
 	let visibility = query
 		.resolve(entity, VisibilityProp, memo)
 		.unwrap_or_default();
-	// `opacity` bakes into the resolved colours (the charcell approximation,
+	// `opacity` bakes into the resolved colors (the charcell approximation,
 	// see [`VisualStyle::apply_opacity`]), so a transition eases the dim.
 	let opacity = query.resolve(entity, OpacityProp, memo).unwrap_or(1.);
 

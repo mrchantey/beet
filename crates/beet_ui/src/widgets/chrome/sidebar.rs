@@ -878,7 +878,7 @@ mod test {
 	fn menu_button_glyph_dims_on_hover_in_terminal() {
 		let (rest_fg, _) = menu_glyph_cell(classes::DARK_SCHEME, false);
 		let (hover_fg, hover_bg) = menu_glyph_cell(classes::DARK_SCHEME, true);
-		// the glyph paints, and its colour fades on hover.
+		// the glyph paints, and its color fades on hover.
 		rest_fg.xpect_some();
 		(hover_fg != rest_fg).xpect_true();
 		// via the shared dim, not a menu-button-only background fill.

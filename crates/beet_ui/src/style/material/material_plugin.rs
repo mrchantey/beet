@@ -3,12 +3,12 @@ use crate::style::material::*;
 use crate::style::*;
 use beet_core::prelude::*;
 
-/// The active theme: the key colours seeding the Material palettes plus the
+/// The active theme: the key colors seeding the Material palettes plus the
 /// app-wide [`ColorScheme`] default for non-web targets.
 ///
 /// [`Theme::color`] is the seed every unset key derives from, so a bare
-/// `<Theme color=../>` generates a whole palette from one brand colour. A brand
-/// that has picked its own key colours overrides them individually, and the
+/// `<Theme color=../>` generates a whole palette from one brand color. A brand
+/// that has picked its own key colors overrides them individually, and the
 /// neutral key is split per mode so a light scheme can be cream while its dark
 /// twin is a near-black of its own (see [`ThemeTones`]). The scheme is
 /// the session default a non-html target (the terminal) falls back to when a
@@ -19,7 +19,7 @@ use beet_core::prelude::*;
 /// resolver patches the live resource exactly like `<PackageConfig/>` — or
 /// inserted in Rust. A change recomputes [`ThemeTones`], whose change rewrites
 /// the `:root` tone declarations, so the web CSS bake, the charcell cascade and
-/// every reader of the tones recolour from the same keys.
+/// every reader of the tones recolor from the same keys.
 ///
 /// Always present once [`MaterialStylePlugin`] is added (it `init_resource`s the
 /// default), so consumers read `Res<Theme>` directly.
@@ -28,26 +28,26 @@ use beet_core::prelude::*;
 // a short stable path, since a browser preferences document keys it by path
 #[type_path = "beet_ui"]
 pub struct Theme {
-	/// The seed colour every unset palette key derives from.
+	/// The seed color every unset palette key derives from.
 	pub color: Color,
-	/// The key colour of the primary palette, the brand's dominant accent.
+	/// The key color of the primary palette, the brand's dominant accent.
 	pub primary: Option<Color>,
-	/// The key colour of the secondary palette, the supporting accent.
+	/// The key color of the secondary palette, the supporting accent.
 	pub secondary: Option<Color>,
-	/// The key colour of the tertiary palette, the contrasting accent.
+	/// The key color of the tertiary palette, the contrasting accent.
 	pub tertiary: Option<Color>,
-	/// The key colour seeding light-scheme surfaces and dark-scheme inverse
+	/// The key color seeding light-scheme surfaces and dark-scheme inverse
 	/// surfaces.
 	pub neutral_light: Option<Color>,
-	/// The key colour seeding dark-scheme surfaces and light-scheme inverse
+	/// The key color seeding dark-scheme surfaces and light-scheme inverse
 	/// surfaces.
 	pub neutral_dark: Option<Color>,
-	/// The key colour of the neutral variant palette, the outlines and the
+	/// The key color of the neutral variant palette, the outlines and the
 	/// medium-emphasis surfaces.
 	pub neutral_variant: Option<Color>,
-	/// The key colour of the error palette.
+	/// The key color of the error palette.
 	pub error: Option<Color>,
-	/// The app-wide default colour scheme for non-web targets.
+	/// The app-wide default color scheme for non-web targets.
 	pub scheme: ColorScheme,
 }
 
@@ -72,15 +72,15 @@ impl Default for Theme {
 	}
 }
 
-/// The colours a browser tints its own chrome with, ie the mobile address bar,
+/// The colors a browser tints its own chrome with, ie the mobile address bar,
 /// one per scheme, as hex.
 ///
 /// Read by everything naming the brand to a browser rather than to the page's
 /// own css: `<Head>`'s `theme-color` metas and the icon set's web app
 /// manifest, so the two cannot disagree.
 pub struct ThemeTints {
-	/// The light scheme's primary tone, the brand's key colour itself where the
-	/// key sits at the palette's tone 40, as a brand colour usually does.
+	/// The light scheme's primary tone, the brand's key color itself where the
+	/// key sits at the palette's tone 40, as a brand color usually does.
 	pub light: SmolStr,
 	/// The dark scheme's primary container, the deep brand tone a dark page
 	/// wears without a bright bar above it, where its primary is a pastel.
@@ -121,8 +121,8 @@ impl Plugin for MaterialStylePlugin {
 		// Extend the existing rule set rather than replacing it, so the prose
 		// `default_element_rules` seeded by `StylePlugin` (em → italic, h1 →
 		// bold, code/a → inline, …) survive alongside the Material rules. The
-		// colour-DEPENDENT `:root` tones are written by `rebuild_theme_tones`
-		// (run below), keyed off the live `Theme`; only the colour-INDEPENDENT
+		// color-DEPENDENT `:root` tones are written by `rebuild_theme_tones`
+		// (run below), keyed off the live `Theme`; only the color-INDEPENDENT
 		// half (scheme/opacity/typography/geometry/motion) merges in here.
 		let mut rules = app.world_mut().get_resource_or_init::<RuleSet>();
 		rules
@@ -138,9 +138,9 @@ impl Plugin for MaterialStylePlugin {
 		// derives at once (`derive_on_insert`), so a derived file naming the
 		// tones reads them current, and a mutation in place at the next of two
 		// schedules, one source of truth (`ThemeTones`):
-		// - `PostParseTree` before the cascade reads the rule set — recolours the
+		// - `PostParseTree` before the cascade reads the rule set — recolors the
 		//   charcell render (every terminal render runs this schedule on demand).
-		// - `PreUpdate` — recolours a pure-web build, whose HTML/CSS bake does not
+		// - `PreUpdate` — recolors a pure-web build, whose HTML/CSS bake does not
 		//   run `PostParseTree`, before the first request reads the rule set.
 		let tones = || {
 			(
@@ -187,7 +187,7 @@ fn derive_on_insert(_ev: On<Insert<Theme>>, mut commands: Commands) {
 
 /// Rewrite the `:root` palette tones from the live [`ThemeTones`].
 ///
-/// The tones are the only colour-dependent piece of the `:root` default; this
+/// The tones are the only color-dependent piece of the `:root` default; this
 /// writes their ~95 tone declarations into the default rule, keyed by token so
 /// it overwrites in place (idempotent — the scheme/opacity/typography keys are
 /// untouched). Runs whenever [`ThemeTones`] changes.
@@ -228,10 +228,10 @@ pub(crate) fn default_material_rules() -> Vec<Rule> {
 		.collect()
 }
 
-/// The colour-**independent** half of the `:root` default: the light scheme
+/// The color-**independent** half of the `:root` default: the light scheme
 /// token bindings, opacities, typography, geometry, and motion. These never
-/// change with the seed colour, so [`MaterialStylePlugin`] bakes them once and
-/// lets [`rebuild_theme_tones`] own the colour-dependent tones.
+/// change with the seed color, so [`MaterialStylePlugin`] bakes them once and
+/// lets [`rebuild_theme_tones`] own the color-dependent tones.
 pub(crate) fn scheme_independent_declarations() -> Rule {
 	Rule::new()
 		.with_extend(themes::light_scheme())
@@ -271,7 +271,7 @@ mod tests {
 			.xpect_eq(palettes::basic::GREEN.into());
 	}
 
-	/// The colour a [`Theme`] derives for one palette tone, the expected value
+	/// The color a [`Theme`] derives for one palette tone, the expected value
 	/// every assertion below compares a resolved role against.
 	fn tone(theme: &Theme, key: impl Into<Token>) -> Color {
 		Rule::new()
@@ -280,11 +280,11 @@ mod tests {
 			.unwrap()
 	}
 
-	/// A theme seeded by colour alone, the do-nothing shape every host gets.
+	/// A theme seeded by color alone, the do-nothing shape every host gets.
 	fn seeded(color: Color) -> Theme { Theme { color, ..default() } }
 
 	/// A role resolves to its scheme's tone of this theme's palette, the same
-	/// colour the cascade resolves it to.
+	/// color the cascade resolves it to.
 	#[beet_core::test]
 	fn resolves_a_role_per_scheme() {
 		let theme = seeded(Color::srgb(0.5, 0.0, 1.0));

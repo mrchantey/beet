@@ -852,7 +852,7 @@ mod tests {
 
 	/// The content measure applies in the terminal too: on a wide viewport a
 	/// `main > *` child stops at the 70-cell measure and `align-items: center`
-	/// insets it equally. End-to-end regression for the charcell cascade honouring
+	/// insets it equally. End-to-end regression for the charcell cascade honoring
 	/// the child combinator (previously web-only, so the terminal ignored it), and
 	/// for a markdown table's wrapper outranking the measure with a width of its
 	/// own, stretching the table past the prose column.
@@ -907,7 +907,7 @@ mod tests {
 		let (main, section) = (rects["main"], rects["section"]);
 		// capped at the 70-cell measure, not main's ~100-cell width
 		section.width().xpect_eq(70);
-		// centred: inset from the left, with equal gaps either side (±1 for an
+		// centered: inset from the left, with equal gaps either side (±1 for an
 		// odd remainder).
 		let (left, right) =
 			(section.min.x - main.min.x, main.max.x - section.max.x);

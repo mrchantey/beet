@@ -580,7 +580,7 @@ mod tests {
 	}
 
 	/// Absent entirely is direct delivery, which is the default a fresh stack
-	/// gets and the one behaviour change of this refactor.
+	/// gets and the one behavior change of this refactor.
 	#[beet_core::test]
 	fn no_relay_is_direct_delivery() {
 		let mut world = World::new();

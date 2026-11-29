@@ -41,7 +41,7 @@ impl AsCssValue for DiagramRender {
 /// A paint role of a diagram: one of the `--diagram-*` custom properties the
 /// cascade declares for a figure (`common_props`, the material defaults in
 /// `formats/mermaid`). The svg theme writes each role as its `var()`, so the
-/// picture follows the colour scheme live; a terminal resolves the same
+/// picture follows the color scheme live; a terminal resolves the same
 /// properties to hex. Custom properties rather than the token variables because
 /// the stylesheet builder renames those (`FormatVariables`) and an inline svg
 /// attribute is outside its reach.

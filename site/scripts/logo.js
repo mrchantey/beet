@@ -4,14 +4,14 @@
 // of a triangular grid: horizontal (`y`), rising (`n`, ie `/`) and falling
 // (`p`, ie `\`). Every beet edge lies on one of these lines, so neighbouring
 // beets share their geometry by construction, and at `gap = 0` they tessellate
-// perfectly into one large triangle, whose centre is the centre of the image.
+// perfectly into one large triangle, whose center is the center of the image.
 // Each beet is a triangle with one sharp corner and its other two cut to the
 // same depth, so it mirrors about the axis through that corner for any
 // parameters. A stem grows from the right beet's outer edge.
 //
-// Colours are Material tones of the theme's palettes: every coloured part
+// Colors are Material tones of the theme's palettes: every colored part
 // picks a palette and a tone per mode, read from the tones the site's
-// `<Theme>` derives, so the logo holds no colour of its own.
+// `<Theme>` derives, so the logo holds no color of its own.
 //
 // Lengths are in grid units, the distance between neighbouring horizontal lines.
 //
@@ -52,7 +52,7 @@ const BeetLogo = (() => {
 		// how much of the tip is cut flat, 0 pointed, 1 square across the
 		// shoulders
 		stemFlat: 0,
-		// turns the whole logo about its centre, in degrees clockwise
+		// turns the whole logo about its center, in degrees clockwise
 		rotation: 0,
 		// outline width, 0 for solid fills
 		stroke: 0,
@@ -64,7 +64,7 @@ const BeetLogo = (() => {
 		// `auto`, wearing the light ones and the dark ones where the viewer
 		// prefers a dark scheme
 		mode: "light",
-		// each coloured part's palette and its tone in each mode: the beets three
+		// each colored part's palette and its tone in each mode: the beets three
 		// tones of primary, light to dark from right to left to bottom, the stem
 		// secondary and the background the site's `Background` role
 		leftPalette: "primary",
@@ -91,16 +91,16 @@ const BeetLogo = (() => {
 	};
 
 	/**
-	 * The palettes a part can take its colour from. `neutral` is split per mode
+	 * The palettes a part can take its color from. `neutral` is split per mode
 	 * as the site's is, the light scheme's cream and the dark scheme's ink.
 	 */
 	const PALETTES = ["primary", "secondary", "tertiary", "neutral", "neutral_variant", "error"];
 
-	/** The coloured parts, each with a palette and a tone per mode in [`DEFAULTS`]. */
+	/** The colored parts, each with a palette and a tone per mode in [`DEFAULTS`]. */
 	const PARTS = ["left", "right", "bottom", "stem", "background"];
 
 	/**
-	 * The hex colour `part` wears in `mode`, shifted `shift` tones, from `tones`,
+	 * The hex color `part` wears in `mode`, shifted `shift` tones, from `tones`,
 	 * every tone of each palette (`tones.primary[40]`) as a `<Theme>` derives
 	 * them.
 	 */
@@ -187,11 +187,11 @@ const BeetLogo = (() => {
 		n: [Math.sqrt(3) / 2, 1 / 2],
 	};
 
-	/** Polygons for every beet and the stem, turned `rotation` about the centre. */
+	/** Polygons for every beet and the stem, turned `rotation` about the center. */
 	function geometry(params = {}) {
 		const p = { ...DEFAULTS, ...params };
 		const named = lines(p);
-		const pivot = centre(p);
+		const pivot = center(p);
 		const turn = shape => ({
 			...shape,
 			points: shape.points.map(point => add(pivot, rotate(sub(point, pivot), p.rotation))),
@@ -212,11 +212,11 @@ const BeetLogo = (() => {
 	}
 
 	/**
-	 * The centre of the large triangle the beets tessellate into at `gap = 0`,
+	 * The center of the large triangle the beets tessellate into at `gap = 0`,
 	 * bounded by the top, left falling and right rising lines: the point a third
 	 * of its height from each side.
 	 */
-	function centre(params = {}) {
+	function center(params = {}) {
 		const named = lines({ ...DEFAULTS, ...params });
 		const [top, left, right] = [named.top[1], named.fallLeft[1], named.riseRight[1]];
 		const third = (right - left - top) / 3;
@@ -224,8 +224,8 @@ const BeetLogo = (() => {
 	}
 
 	/**
-	 * The logo as an svg document, coloured from `tones` (see [`color`]). In
-	 * `auto` mode every paint is its light colour, restyled to its dark one by an
+	 * The logo as an svg document, colored from `tones` (see [`color`]). In
+	 * `auto` mode every paint is its light color, restyled to its dark one by an
 	 * embedded `prefers-color-scheme` rule, so one file follows the viewer, ie a
 	 * favicon.
 	 */
@@ -234,9 +234,9 @@ const BeetLogo = (() => {
 		const { beets, stem } = geometry(p);
 		// a loose frame holds still while the gap changes, a tight one crops to the art
 		const framed = tight ? [...beets, stem] : [...geometry({ ...p, gap: 0 }).beets, stem];
-		const [minX, minY, size] = frame(centre(p), framed.flatMap(shape => shape.points), p.padding + p.stroke);
+		const [minX, minY, size] = frame(center(p), framed.flatMap(shape => shape.points), p.padding + p.stroke);
 
-		// each paint a slot with its colour per mode, its attribute the light one
+		// each paint a slot with its color per mode, its attribute the light one
 		// where the mode is auto
 		const auto = p.mode === "auto";
 		const darkRules = [];
@@ -373,12 +373,12 @@ ${rects}
 	}
 
 	/**
-	 * `[x, y, size]` of the smallest square centred on `centre` holding every
+	 * `[x, y, size]` of the smallest square centered on `center` holding every
 	 * point, padded.
 	 */
-	function frame(centre, points, pad) {
-		const half = Math.max(...points.flatMap(point => sub(point, centre).map(Math.abs))) + pad;
-		return [centre[0] - half, centre[1] - half, half * 2];
+	function frame(center, points, pad) {
+		const half = Math.max(...points.flatMap(point => sub(point, center).map(Math.abs))) + pad;
+		return [center[0] - half, center[1] - half, half * 2];
 	}
 
 	// ---- geometry helpers ----
@@ -419,5 +419,5 @@ ${rects}
 	const round = value => Math.round(value * 1000) / 1000;
 	const fmt = point => `${round(point[0])},${round(point[1])}`;
 
-	return { DEFAULTS, PALETTES, PARTS, color, geometry, centre, svg, files };
+	return { DEFAULTS, PALETTES, PARTS, color, geometry, center, svg, files };
 })();

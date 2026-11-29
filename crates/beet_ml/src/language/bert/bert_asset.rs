@@ -70,7 +70,7 @@ impl Bert {
 
 		let mut tokenizer = Tokenizer::from_bytes(tokenizer_bytes)
 			.map_err(|e| bevyhow!("tokenizer parse: {e}"))?;
-		// align padding behaviour with batch tokenisation
+		// align padding behavior with batch tokenisation
 		use tokenizers::PaddingParams;
 		use tokenizers::PaddingStrategy;
 		if let Some(pp) = tokenizer.get_padding_mut() {

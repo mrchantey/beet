@@ -62,7 +62,7 @@
 //! | --- | --- |
 //! | `table` | a `blocks.code` with no language, holding the pipe table. Monospace keeps the columns aligned and a reader can see it is a table, where prose cannot say it at all |
 //! | a mermaid fence | a `blocks.code` with `language: "mermaid"`, which is what the source said |
-//! | `iframe` (the YouTube embed every video post carries) | a `blocks.website` with the watch url, ie a link card every reader can render, rather than `blocks.iframe`, which only Leaflet's own reader honours. The canonical page keeps the real embed |
+//! | `iframe` (the YouTube embed every video post carries) | a `blocks.website` with the watch url, ie a link card every reader can render, rather than `blocks.iframe`, which only Leaflet's own reader honors. The canonical page keeps the real embed |
 //! | a client island or any other unregistered element | dropped, with its text content emitted as a `blocks.text` when it has any |
 //!
 //! Nothing beet authors maps to `blocks.math`, `blocks.poll`, `blocks.button`,

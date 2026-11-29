@@ -3,7 +3,7 @@
 //! `<IconSet src="assets/logo/logo.png"/>` at an entry's top level is the
 //! whole declaration. Each output is a derived file whose provenance is the
 //! source images' digests and the two resources it reads, the theme's
-//! [`ThemeTones`] (the padding and the manifest's colours) and the
+//! [`ThemeTones`] (the padding and the manifest's colors) and the
 //! [`PackageConfig`] (the manifest's name), so a changed source or a rebrand
 //! regenerates the set and an unchanged one costs a hash each.
 //!
@@ -20,7 +20,7 @@
 //! | `icon-180.png` | `apple-touch-icon`, the iOS home screen, padded like the maskable icon since iOS fills transparency black and rounds the corners itself |
 //! | `icon-192.png`, `icon-512.png` | the web app manifest, the Android home screen and the splash |
 //! | `icon-512-maskable.png` | the `maskable` purpose, below |
-//! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `PackageConfig` declares and, since a manifest names one colour, the light tint `<Head>` reads off the `ThemeTones` resource for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
+//! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `PackageConfig` declares and, since a manifest names one color, the light tint `<Head>` reads off the `ThemeTones` resource for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
 //!
 //! # The links
 //!
@@ -37,7 +37,7 @@
 //! `prefers-color-scheme` rule, but a browser rasterises its favicon once and
 //! holds it, so `<IconSet dark="assets/logo/logo-dark.svg"/>` names the drawing
 //! for a dark system too: written beside the set as `favicon-dark.svg` and
-//! linked as the svg link's `data-dark-href`, which the colour scheme script
+//! linked as the svg link's `data-dark-href`, which the color scheme script
 //! (`ColorSchemeScript`) swaps in while the system is dark, a new url the
 //! browser fetches and draws afresh.
 //!
@@ -45,8 +45,8 @@
 //!
 //! A maskable icon is cropped to whatever shape the platform wants, a circle or
 //! a squircle, so anything outside the inscribed circle can be cut. The safe
-//! zone is a circle of 80% of the width, centred, which means the source art is
-//! scaled to 80% and padded to 512 on a background colour. The padding colour is
+//! zone is a circle of 80% of the width, centered, which means the source art is
+//! scaled to 80% and padded to 512 on a background color. The padding color is
 //! the theme's `Background` tone, so the icon reads as part of the brand rather
 //! than floating on transparency that a platform renders black.
 //!
@@ -440,7 +440,7 @@ impl IconSource {
 		Self::Raster(image).xok()
 	}
 
-	/// The source fit centred in a `size` square, transparent around a source
+	/// The source fit centered in a `size` square, transparent around a source
 	/// that is not square.
 	pub(crate) fn render(&self, size: u32) -> Result<image::RgbaImage> {
 		match self {

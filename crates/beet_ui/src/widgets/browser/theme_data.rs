@@ -7,14 +7,14 @@ use beet_core::prelude::*;
 
 /// Emits the active [`ThemeTones`] as `<script type="application/json"
 /// id="beet-theme">`, for a page whose scripts draw in or edit the brand
-/// colours: a logo designer, a palette editor.
+/// colors: a logo designer, a palette editor.
 ///
 /// The object holds three maps, each keyed by [`ThemePalette::name`]:
-/// - `keys`: each palette's key colour, the theme's own where it sets one.
+/// - `keys`: each palette's key color, the theme's own where it sets one.
 /// - `tones`: every tone 0 to 100 as hex, [`ThemeTones`].
 /// - `variables`: the css variable each tone the cascade declares is named by
 ///   in the page's [`Stylesheet`], keyed by tone, so a script overriding a tone
-///   on `<html>` recolours every role reading it, whatever the sheet's
+///   on `<html>` recolors every role reading it, whatever the sheet's
 ///   [`FormatVariables`](crate::style::FormatVariables) chose.
 ///
 /// Only a page asking for it carries it: the tones are a few kilobytes.

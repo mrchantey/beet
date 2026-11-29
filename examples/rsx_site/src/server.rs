@@ -3,7 +3,7 @@ use beet::prelude::*;
 
 /// The beet brand green, `rgb(0, 255, 191)`, seeding the Material palette.
 /// Private: every accent derives from it through the style system, so the theme
-/// stays the single source of colour. The typed twin of a markup `<Theme>`.
+/// stays the single source of color. The typed twin of a markup `<Theme>`.
 const THEME_COLOR: Color = Color::srgb(0., 1., 0.75);
 
 /// The site's render substrate, shared by the web and terminal entry points.
@@ -12,7 +12,7 @@ const THEME_COLOR: Color = Color::srgb(0., 1., 0.75);
 /// the Material style rule set that both the web [`Stylesheet`] and the charcell
 /// renderer read, then registers the site-local [`design_row_rule`].
 pub fn server_plugin(app: &mut App) {
-	// seed the `Theme` resource with the brand colour before the plugin reads it;
+	// seed the `Theme` resource with the brand color before the plugin reads it;
 	// `rebuild_theme_tones` derives every palette tone from it, the Rust analogue
 	// of a markup `<Theme color=.../>` declaration.
 	app.insert_resource(material::Theme {

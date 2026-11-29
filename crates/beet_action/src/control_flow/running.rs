@@ -176,7 +176,7 @@ impl<In: 'static + Send + Sync> StartRunning<In> {
 /// When called, the [`ContinueRun::start_running`] handler stores the [`OutHandler`] on a
 /// [`Running`] component (so the call stays pending until an [`EndRun`] is
 /// queued) and fires an [`StartRunning`] carrying the input to any observers. A
-/// behaviour-tree action parks with no observer; an entity whose long-running
+/// behavior-tree action parks with no observer; an entity whose long-running
 /// work is a set of facets uses [`RunningSet`] instead, which parks the same way
 /// and additionally drives them.
 ///

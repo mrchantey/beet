@@ -1,12 +1,12 @@
-//! `site.standard.theme.basic` and `site.standard.theme.color`, the colours a
+//! `site.standard.theme.basic` and `site.standard.theme.color`, the colors a
 //! publication asks a foreign reader to render it in.
 use beet_core::prelude::*;
 use beet_ui::prelude::*;
 
-/// `site.standard.theme.basic`: four colours a reader renders a publication's
-/// documents in, named by what each one colours.
+/// `site.standard.theme.basic`: four colors a reader renders a publication's
+/// documents in, named by what each one colors.
 ///
-/// Written with its `$type`, as Leaflet writes it, and each colour as the
+/// Written with its `$type`, as Leaflet writes it, and each color as the
 /// member of a union.
 #[derive(
 	Debug, Default, Clone, Copy, PartialEq, Eq, Reflect, Serialize, Deserialize,
@@ -26,7 +26,7 @@ pub struct ThemeBasic {
 }
 
 impl ThemeBasic {
-	/// `theme`'s light scheme, the four roles that colour exactly what the
+	/// `theme`'s light scheme, the four roles that color exactly what the
 	/// lexicon names: [`Background`] the content background, [`OnBackground`]
 	/// its text, [`Primary`] links and buttons, [`OnPrimary`] the text on them.
 	///
@@ -55,7 +55,7 @@ impl ThemeBasic {
 	}
 }
 
-/// `site.standard.theme.color#rgb`: an opaque colour, each channel 0 to 255.
+/// `site.standard.theme.color#rgb`: an opaque color, each channel 0 to 255.
 #[derive(
 	Debug, Default, Clone, Copy, PartialEq, Eq, Reflect, Serialize, Deserialize,
 )]
@@ -70,7 +70,7 @@ pub struct ThemeColorRgb {
 	pub b: u8,
 }
 
-/// The colour's sRGB channels, its alpha dropped: the lexicon's `rgb` is
+/// The color's sRGB channels, its alpha dropped: the lexicon's `rgb` is
 /// opaque.
 impl From<Color> for ThemeColorRgb {
 	fn from(color: Color) -> Self {
@@ -102,7 +102,7 @@ mod test {
 		(basic.background.g > 200 && basic.foreground.g < 60).xpect_true();
 	}
 
-	/// The wire form Leaflet writes, every colour a union member.
+	/// The wire form Leaflet writes, every color a union member.
 	#[beet_core::test]
 	fn round_trips_the_wire_form() {
 		let json = r#"{"$type":"site.standard.theme.basic","background":{"$type":"site.standard.theme.color#rgb","r":255,"g":255,"b":255},"foreground":{"$type":"site.standard.theme.color#rgb","r":0,"g":0,"b":0},"accent":{"$type":"site.standard.theme.color#rgb","r":116,"g":145,"b":0},"accentForeground":{"$type":"site.standard.theme.color#rgb","r":255,"g":255,"b":255}}"#;

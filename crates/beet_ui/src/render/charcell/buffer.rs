@@ -390,7 +390,7 @@ pub(crate) fn render_cells_ansi(
 		}
 		// reset at the end of each row so an active background (eg an app bar
 		// fill reaching the edge) can't bleed across the newline via the
-		// terminal's back-colour-erase.
+		// terminal's back-color-erase.
 		if prev_style.is_some() {
 			out.extend_from_slice(escape::RESET.as_bytes());
 			prev_style = None;
@@ -469,7 +469,7 @@ impl Cell {
 	///
 	/// A glyph other than a blank space is always significant, as is any cell
 	/// carrying a background fill (so a full-width app bar or code surface keeps
-	/// its colour to the edge). Truly blank padding (`Cell::BLANK` or an
+	/// its color to the edge). Truly blank padding (`Cell::BLANK` or an
 	/// unstyled space) is trimmed from the end of each row.
 	pub fn is_significant(&self) -> bool {
 		self.symbol.as_deref().is_some_and(|symbol| symbol != " ")
@@ -604,7 +604,7 @@ mod tests {
 	#[beet_core::test]
 	fn divider_carries_node_background() {
 		// a bottom-border-only node (eg an app bar / footer) renders its divider
-		// in its own surface colour, so the edge reads as part of the bar rather
+		// in its own surface color, so the edge reads as part of the bar rather
 		// than the page beneath it.
 		let bg = Color::srgb(0.5, 0., 0.5);
 		let buffer = Buffer::new(UVec2::new(10, 4)).populate((

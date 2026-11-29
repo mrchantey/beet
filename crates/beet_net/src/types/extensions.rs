@@ -12,7 +12,7 @@ use core::any::TypeId;
 ///
 /// - **State a handler made, never config.** A value a caller could set is a
 ///   param, declared by the extractor that takes it so `--help` documents
-///   it, and an instruction every transport honours (ie
+///   it, and an instruction every transport honors (ie
 ///   [`Redirects`](crate::prelude::Redirects)) is a field of the request
 ///   itself. An extension's type is one the request knows nothing about.
 /// - **Never sent.** A transport reads only the parts and the body, so a

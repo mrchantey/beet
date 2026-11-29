@@ -110,7 +110,7 @@ impl PluginGroup for BeetPlugins {
 				builder = builder.add(tui_server_plugin);
 			}
 		}
-		// the multi-tenant SSH-TUI server's per-connection behaviour.
+		// the multi-tenant SSH-TUI server's per-connection behavior.
 		cfg_if! {
 			if #[cfg(all(not(target_arch = "wasm32"), feature = "ssh_tui"))] {
 				builder = builder.add(SshTuiPlugin);

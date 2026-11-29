@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 /// The render example capabilities (the `bevy_default` set): the action + spatial
 /// systems, the 2d/3d helper systems, the terminal UI, and the window conveniences
 /// (esc to close, F11 fullscreen). The runner and window are [`BeetPlugins`](beet)'
-/// job; this only adds behaviour, so it composes under either runner.
+/// job; this only adds behavior, so it composes under either runner.
 pub(crate) fn beet_extra_bevy_default_plugin(app: &mut App) {
 	// `ActionPlugin` may already be present (the router stack adds it via
 	// `install_types` on the CLI render path), so add it idempotently rather than

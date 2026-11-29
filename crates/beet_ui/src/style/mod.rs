@@ -20,11 +20,11 @@
 //! as is a tree under no surface. A live surface's tree is resolved into its
 //! components by the `resolve_styles` system; a writer resolves a tree for a
 //! file through the pure [`CascadeQuery`], stating its medium, viewport and
-//! colour scheme in a [`MediaContext`](crate::prelude::MediaContext) and
+//! color scheme in a [`MediaContext`](crate::prelude::MediaContext) and
 //! writing nothing, so the same tree may be on screen as it writes. The web
 //! needs neither: the browser cascades the serialized stylesheet itself.
 //!
-//! A rule may also be gated on a colour scheme ([`Rule::scheme`](crate::prelude::Rule),
+//! A rule may also be gated on a color scheme ([`Rule::scheme`](crate::prelude::Rule),
 //! `<Rule scheme="dark">`): it applies where the element's nearest
 //! `.light-scheme`/`.dark-scheme` class names that scheme, the page's own on
 //! both targets, so whatever looks different per scheme (an image, a border)

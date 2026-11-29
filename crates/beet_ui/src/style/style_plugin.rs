@@ -55,7 +55,7 @@ impl Plugin for StylePlugin {
 				);
 			// the `:root` defaults, so the stylesheet states `--diagram-render:
 			// auto` for a script to read, the cascade always resolves a mode, and
-			// every paint role has its material colour for the svg's `var()`s
+			// every paint role has its material color for the svg's `var()`s
 			let mut rules = app.world_mut().get_resource_or_init::<RuleSet>();
 			rules.default_rule_mut().push_declarations(
 				diagram_paint_defaults().with_canonical(DiagramRender::Auto),
@@ -79,7 +79,7 @@ impl Plugin for StylePlugin {
 					.before(ResolveStylesSet),
 			);
 			// register the default theme so `.hl-<capture>` classes emitted by
-			// `apply_syntax_highlighting` resolve to a foreground colour with no
+			// `apply_syntax_highlighting` resolve to a foreground color with no
 			// further setup: each class rule redirects `color` to a syntax
 			// token whose value lives in the root rule's declarations.
 			let mut rules = app.world_mut().get_resource_or_init::<RuleSet>();
@@ -95,7 +95,7 @@ impl Plugin for StylePlugin {
 				syntax::dark_scheme(),
 			]);
 			// register the syntax tokens' CSS resolvers so the web `Stylesheet`
-			// can serialize the `.hl-<capture>` colour variables (otherwise it
+			// can serialize the `.hl-<capture>` color variables (otherwise it
 			// errors with "no CSS resolver registered" once a code block emits them).
 			app.world_mut()
 				.get_resource_or_init::<CssTokenMap>()

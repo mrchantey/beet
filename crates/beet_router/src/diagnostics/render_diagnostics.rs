@@ -405,7 +405,7 @@ impl DiagnosticsQuery<'_, '_> {
 		// framework-emitted syntax-highlight classes: the `hl-<capture>` token spans
 		// and the code-fence language hint on a `<code>` element (eg `rust`, `sh`).
 		// The highlighter emits them; they may legitimately have no style rule
-		// (a token falls back to the default text colour), and would otherwise warn
+		// (a token falls back to the default text color), and would otherwise warn
 		// on every code block of every page.
 		let class_severity = config.severity(DiagnosticKind::UnknownClass);
 		if class_severity != DiagnosticSeverity::Off {

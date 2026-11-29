@@ -119,7 +119,7 @@ pub(crate) fn native_controls(scheme: ColorScheme) -> Rule {
 }
 
 /// The fixed accent roles, the same tones in both schemes: a fill that keeps
-/// its colour when the scheme flips (a chip, a diagram's ramp), `Dim` its
+/// its color when the scheme flips (a chip, a diagram's ramp), `Dim` its
 /// stronger sibling, `OnFixed` the text on either and `OnFixedVariant` its
 /// lower-emphasis variant.
 fn fixed_roles() -> Rule {

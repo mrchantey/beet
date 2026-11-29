@@ -1,5 +1,5 @@
 //! Files a script derives from resources of the world, ie a logo drawn in the
-//! brand colours.
+//! brand colors.
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;

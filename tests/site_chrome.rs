@@ -7,7 +7,7 @@
 //!   the title line grew the bar, so it jumped as the nav hid at a breakpoint.
 //! - the drawer: the opened rail joined the container's flex row instead of
 //!   overlaying it, so `<main>` was squeezed to a ~100px sliver beside the
-//!   16rem rail, and the card's unshrinkable button row (centred by the main
+//!   16rem rail, and the card's unshrinkable button row (centered by the main
 //!   column) spilled under the rail and past the viewport edge.
 //!
 //! Run: chromedriver + chromium on PATH, then
@@ -49,7 +49,7 @@ fn page_routes() -> impl Iterator<Item = impl Bundle> {
 }
 
 /// The home body, mirroring `site/routes/index.md`: a filled card whose
-/// centred button row cannot shrink below ~220px — the widest unbreakable
+/// centered button row cannot shrink below ~220px — the widest unbreakable
 /// content on the home page, and the piece that spilled.
 fn home() -> impl Bundle {
 	rsx! {
@@ -64,7 +64,7 @@ fn home() -> impl Bundle {
 	}
 }
 
-/// The card's centred action row (a `bx:style` flex row in the markdown
+/// The card's centered action row (a `bx:style` flex row in the markdown
 /// source): two buttons plus a gap, setting the card's min-content width.
 fn button_row() -> impl Bundle {
 	inline_class![

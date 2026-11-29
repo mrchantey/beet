@@ -196,13 +196,13 @@ impl StaticExport {
 }
 
 /// The body of a redirect stub: a zero-delay refresh, the canonical target, and
-/// a link for a reader whose browser honours neither.
+/// a link for a reader whose browser honors neither.
 ///
 /// The stylesheet is one line and it earns it: this page paints for a single
 /// frame between two real ones, which is exactly when a default white document
 /// is a flash in the eyes of anyone reading in the dark. `color-scheme` opts
-/// into the user's preference and the `Canvas`/`CanvasText` system colours
-/// follow it, so the stub inherits the reader's theme without naming a colour
+/// into the user's preference and the `Canvas`/`CanvasText` system colors
+/// follow it, so the stub inherits the reader's theme without naming a color
 /// or knowing anything about the site's.
 fn redirect_stub(target: &Url, canonical: Option<&Url>) -> String {
 	let canonical = canonical
@@ -408,7 +408,7 @@ mod test {
 			)
 			.xpect_contains(r#"<a href="/blog/full-stack-bevy">"#)
 			// the stub paints for one frame between two real pages, so it
-			// follows the reader's colour scheme rather than flashing white
+			// follows the reader's color scheme rather than flashing white
 			.xpect_contains("color-scheme:light dark");
 	}
 

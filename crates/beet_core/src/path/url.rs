@@ -176,7 +176,7 @@ impl Url {
 	/// input, or an ASCII control character (a newline, a tab, a stray byte).
 	///
 	/// The authoring seam. A space is NOT rejected, since its repair is
-	/// unambiguous: `image_url = "/assets/my card.png"` is honoured rather than
+	/// unambiguous: `image_url = "/assets/my card.png"` is honored rather than
 	/// scolded.
 	///
 	/// # Errors

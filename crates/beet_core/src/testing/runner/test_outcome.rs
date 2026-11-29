@@ -19,7 +19,7 @@ pub(crate) enum TestOutcome {
 	Fail(TestFail),
 }
 impl TestOutcome {
-	/// Returns the outcome prefix for the test, coloured when `color` is set:
+	/// Returns the outcome prefix for the test, colored when `color` is set:
 	/// - pass: " PASS "
 	/// - skip: " SKIP "
 	/// - fail: " FAIL "

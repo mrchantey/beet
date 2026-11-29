@@ -1,4 +1,4 @@
-// Applies the visitor's colour preferences before first paint, and keeps
+// Applies the visitor's color preferences before first paint, and keeps
 // every tab applying them as they change.
 //
 // The preferences are a scene body in localStorage, laid out as the
@@ -9,7 +9,7 @@
 //   pins the scheme, `Light` or `Dark`; absent, the page follows the OS.
 // - `tones.css`: palette tones a palette editor derived from the theme keys it
 //   stored, as css variable overrides, injected as written so applying them
-//   needs no colour maths.
+//   needs no color maths.
 //
 // A `?color-scheme=light|dark` query param pins the scheme for the page,
 // mirroring the CLI `--color-scheme` flag on the terminal target, over any
@@ -153,7 +153,7 @@
 		const stored = storedScheme() ?? "auto";
 		for (const toggle of document.querySelectorAll("[data-color-scheme-toggle]")) {
 			toggle.dataset.colorSchemeToggle = stored;
-			toggle.title = `Colour scheme: ${stored}`;
+			toggle.title = `Color scheme: ${stored}`;
 			for (const icon of toggle.querySelectorAll("[data-color-scheme-icon]")) {
 				icon.hidden = icon.dataset.colorSchemeIcon !== stored;
 			}
@@ -164,7 +164,7 @@
 	let applied = null;
 
 	// restyle with transitions off for a frame, so a scheme change lands at
-	// once everywhere rather than fading wherever a rule eases its colours
+	// once everywhere rather than fading wherever a rule eases its colors
 	function snap(restyle) {
 		const style = document.createElement("style");
 		style.textContent = "*,*::before,*::after{transition:none!important}";

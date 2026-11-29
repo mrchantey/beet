@@ -27,7 +27,7 @@ pub(super) fn bool_field(
 	)
 }
 
-/// The string arm: a [`ColorField`] for a hex colour, a [`TextArea`] for
+/// The string arm: a [`ColorField`] for a hex color, a [`TextArea`] for
 /// multiline prose, else a [`TextField`], masked when the schema marks the
 /// value sensitive.
 pub(super) fn string_field(
@@ -64,13 +64,9 @@ pub(super) fn string_field(
 }
 
 /// The numeric arms: a [`NumberField`] carrying whichever `Min`/`Max`/`Step`
-/// bounds the schema declares, the last of each kind winning, led by a
-/// [`Slider`] over the same field when both ends are bounded.
-///
-/// `write` is the policy a field above declared, if any. The number field
-/// otherwise writes on [`Blur`](WritePolicy::Blur), a number mid-edit not
-/// yet being the number, and the slider on
-/// [`Input`](WritePolicy::Input), so a drag redraws what reads the field.
+/// bounds the schema declares, the last of each kind winning, or a
+/// [`SliderField`] when both ends are bounded. `write` is the policy a field
+/// above declared, if any, else each control's own default.
 ///
 /// A macro because the three numeric schemas share the shape but not the
 /// constraint type.
@@ -114,8 +110,10 @@ struct NumberBounds {
 	step: Option<f64>,
 }
 
-/// The [`NumberField`] the three numeric arms share, carrying their extracted
-/// bounds, beside a [`Slider`] when both ends are bounded.
+/// The control the three numeric arms share, carrying their extracted
+/// bounds: a [`SliderField`] when both ends are bounded, else a
+/// [`NumberField`], which writes on [`Blur`](WritePolicy::Blur) unless a
+/// field above declared otherwise.
 fn number_field(
 	NumberBounds { min, max, step }: NumberBounds,
 	field: FieldRef,
@@ -123,31 +121,25 @@ fn number_field(
 	write: Option<WritePolicy>,
 ) -> Snippet {
 	let name = Some(field.field_path.to_string());
-	let number = widget(NumberField {
-		name: name.clone(),
-		field: Some(field.clone()),
-		write: Some(write.unwrap_or(WritePolicy::Blur)),
-		min,
-		max,
-		step,
-		..default()
-	});
 	let control = match (min, max) {
-		(Some(_), Some(_)) => {
-			let slider = widget(Slider {
-				name: None,
-				field: Some(field),
-				write: Some(write.unwrap_or(WritePolicy::Input)),
-				min,
-				max,
-				step,
-			});
-			rsx! {
-				<div {Classes::new([classes::SLIDER_FIELD])}>{slider}{number}</div>
-			}
-			.any_snippet()
-		}
-		_ => number,
+		(Some(_), Some(_)) => widget(SliderField {
+			name,
+			field: Some(field),
+			value: None,
+			write,
+			min,
+			max,
+			step,
+		}),
+		_ => widget(NumberField {
+			name,
+			field: Some(field),
+			write: Some(write.unwrap_or(WritePolicy::Blur)),
+			min,
+			max,
+			step,
+			..default()
+		}),
 	};
 	labeled(label, control)
 }
@@ -211,39 +203,7 @@ mod test {
 		bounded(vec![min]).xnot().xpect_contains("type=\"range\"");
 	}
 
-	/// The slider and its typed field edit the one leaf: a drag lands at
-	/// once, while the typed field still writes on blur.
-	#[beet_core::test]
-	fn the_slider_and_its_field_share_the_leaf() {
-		let schema = ValueSchema::I64(I64Schema {
-			constraints: vec![
-				I64Constraint::Min(I64Min {
-					value: 0,
-					behavior: default(),
-				}),
-				I64Constraint::Max(I64Max {
-					value: 10,
-					behavior: default(),
-				}),
-			],
-		});
-		let (mut world, root) =
-			test_ext::build_form(schema, "count", value!({ "count": 3 }));
-		let slider = test_ext::element_in(&mut world, "input");
-		*world.entity_mut(slider).get_mut::<Value>().unwrap() = Value::Int(7);
-		test_ext::settle_world(&mut world);
-		test_ext::document_of(&mut world, root)
-			.xpect_eq(value!({ "count": 7 }));
-		let number = test_ext::elements_in(&mut world, "input")[1];
-		world
-			.entity(number)
-			.get::<Value>()
-			.unwrap()
-			.clone()
-			.xpect_eq(Value::Int(7));
-	}
-
-	/// A hex colour string is a colour field.
+	/// A hex color string is a color field.
 	#[beet_core::test]
 	fn hex_colors_dispatch_to_a_color_field() {
 		test_ext::form_html(ValueSchema::String(StringSchema::hex_color()))

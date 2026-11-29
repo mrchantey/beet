@@ -114,7 +114,7 @@ pub fn UiTerminal(
 /// The animated fox agent: loads `misc/fox.glb` and its idle (`Animation0`) + walk
 /// (`Animation1`) `AnimationGraph` through the deferred [`BuildAssets`] path, so
 /// `Ready` waits for every clip and the glb scene before the tree runs.
-/// Hosts the behaviour tree as children via `<slot/>` and carries the
+/// Hosts the behavior tree as children via `<slot/>` and carries the
 /// [`AnimationGraphClips`] those children resolve clips against
 /// (`<PlayAnimation clip="misc/fox.glb#Animation1"/>`). A `.bsx` authors
 /// `<Foxie scale=0.1>`; the scene supplies the steer target as a spread
@@ -129,7 +129,7 @@ pub fn Foxie(
 		"misc/fox.glb#Animation0".to_string(),
 		"misc/fox.glb#Animation1".to_string(),
 	];
-	// the `<span>` hosts the behaviour-tree `<slot/>` children; a Rust `#[template]`
+	// the `<span>` hosts the behavior-tree `<slot/>` children; a Rust `#[template]`
 	// has no neutral host element (`<Fragment>` is `.bsx`-only), and the inert
 	// `Element` is harmless on a render entity.
 	rsx! {
@@ -246,7 +246,7 @@ pub fn SeekAgent2d(
 		WrapAround,
 		ForceBundle::default(),
 		SteerBundle::default().scaled_dist(scaled_dist),
-		// the seek runs on a behaviour child wired back to this agent via `ActionOf`,
+		// the seek runs on a behavior child wired back to this agent via `ActionOf`,
 		// so it resolves its steering components here. A self-contained `Seek` on this
 		// (child-of-scene) entity would instead resolve its agent to the scene root,
 		// which has no steering (see `AgentQuery`); mirrors `FetchFox`'s wiring.
@@ -267,7 +267,7 @@ pub fn SeekAgent2d(
 /// Spawns a flock of `count` boids, the data form of the imperative `flock` spawn
 /// loop, so `<Flock count=300/>` fills a 2d scene with group-steering agents. Markup
 /// has no loop, so the per-boid bundle (sprite + force/steer bundles + the group
-/// behaviours `Separate`/`Align`/`Cohere`/`Wander` + the `CallOnSpawn` kickoff) is
+/// behaviors `Separate`/`Align`/`Cohere`/`Wander` + the `CallOnSpawn` kickoff) is
 /// built here in Rust. The boids spawn at world positions, so they are top-level (not
 /// children of the inert template host).
 #[template(system)]

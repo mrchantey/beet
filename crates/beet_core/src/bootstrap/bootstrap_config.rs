@@ -164,7 +164,7 @@ impl BootstrapConfig {
 	/// The stage an unqualified launch runs in. A deploy names its own stage on
 	/// either transport, so only a local run relies on this.
 	pub const DEFAULT_STAGE: &'static str = "dev";
-	/// The stage that turns on production behaviour, ie dropping draft routes
+	/// The stage that turns on production behavior, ie dropping draft routes
 	/// from a static export.
 	pub const PROD_STAGE: &'static str = "prod";
 	/// The `type` of the `<script>` a served page carries its browser launch
@@ -386,7 +386,7 @@ impl BootstrapConfig {
 	}
 
 	/// Whether this process runs in the [production stage](Self::PROD_STAGE), the
-	/// one stage that changes behaviour rather than just naming resources (a
+	/// one stage that changes behavior rather than just naming resources (a
 	/// static export drops draft routes there).
 	pub fn is_prod(&self) -> bool { self.stage == Self::PROD_STAGE }
 
