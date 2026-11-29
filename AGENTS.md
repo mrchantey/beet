@@ -18,14 +18,14 @@ Situational cheatsheets, read before touching the subsystem:
 - Actions: one-per-entity, overloads, providers, `#[field]`, facets: `crates/beet_action/README.md`
 - Servers and the lifecycle verbs: `crates/beet_net/README.md`
 - Cloud resources: stacks, grants, buckets, jobs, a box's ssh authority: `crates/beet_infra/README.md` + `.agents/skills/infra-deploy`
-- Deploy credentials, `<stack>/deploy`, a package's `all/deploy` and `--elevated` (no mint verb; an agent relays a refusal to the operator as it is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; a package's own AWS account (`<AwsAccount/>`, `beet aws --account`) and a person's way in (`<IdentityCenter/>`, `beet sso login`): "The AWS account"
+- Deploy credentials, `<stack>/deploy`, a package's `all/deploy` and `--elevated` (no mint verb; relay a refusal to the operator as is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; a package's own AWS account (`<AwsAccount/>`, `beet aws --account`) and a person's way in (`<IdentityCenter/>`, `beet sso login`): "The AWS account"
 - AWS calls (`AwsClient`, signed, every target, no SDK or cli): `crates/beet_net/src/client/aws/mod.rs`; asking the operator: `OperatorPrompt`
 - The beet CLI, entries, wasm binaries, making any binary a beet runtime: `crates/beet-cli/README.md` + `crates/beet_router/src/launch/mod.rs`
 - Styling: `crates/beet_ui/src/style/mod.rs`
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
 - Rendering (web + charcell): the `beet-rendering` skill
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
-- Tables (`TableStore`, the naive `JsonTableStore`, rows, preconditions, partitions, record tables, the capability matrix, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
+- Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, capabilities, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
 - Derived files (`Derivation`, `<Derive/>`, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`
 - Atproto (records and their primitives, an account's `Pds` scoped to its public repo or a space, a space's syncer, the converge, `<AtprotoAccount/>` and its OAuth login, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; the standard.site records: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
@@ -34,8 +34,8 @@ Situational cheatsheets, read before touching the subsystem:
 
 ## Workflow
 
-- when provided a plan or list of work to do, just do it! dont ask which one to start with
-- when you think you're done, reread the instructions and double check you did not miss one.
+- given a plan or list of work, just do it, dont ask which to start with
+- when you think you're done, reread the instructions for any you missed.
 
 ## Conventions
 
@@ -67,11 +67,11 @@ Situational cheatsheets, read before touching the subsystem:
 ## Testing
 
 - We use the custom `beet_core::testing` runner and matchers in all crates; all tests use `#[beet_core::test]` (inside `beet_core` itself, `#[crate::test]`, see its Cargo.toml).
-- This workspace is massive: never run entire workspace tests, always specify the crate (`cargo test -p beet_core`), and use `tail` to avoid context bloat (always with `just test-all`).
+- Never test the whole workspace: specify the crate (`cargo test -p beet_core`) and `tail` the output (always with `just test-all`).
 - wasm tests: beet cannot run doctests, so always specify `--lib` or `--test` for wasm
-- for complex output use snapshot testing, `.xpect_snapshot()`, updating with the `--snap` flag
+- for complex output use `.xpect_snapshot()`, updating with `--snap`
 - unit tests belong at the bottom of the file; the need for integration tests is rare
-- Quality over quantity, only test what needs testing (not accessors or builders). No `test` prefix: `adds_numbers`, not `test_adds_numbers`.
+- Only test what needs testing (not accessors or builders). No `test` prefix: `adds_numbers`, not `test_adds_numbers`.
 - Matchers chain: `some().long().chain().xpect_contains("foo").xnot().xpect_contains("bar")`. They never replace `.unwrap()`/`.unwrap_err()` when you just want the value.
 - scene tests: `ScenePlugin::world()` (any plugin set's `world()`, ie `<(ScenePlugin, DocumentPlugin)>::world()`), insert required resources, then `world.spawn_template(rsx!{ <div/> }).unwrap()`
 - by default only test files are logged; use `--log-cases` to see individual cases
