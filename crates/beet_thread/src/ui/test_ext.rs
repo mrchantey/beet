@@ -1,17 +1,25 @@
 //! Harness for the ui tests: the live-TUI render stack minus the terminal,
-//! a page bound to a host surface as `page_host`'s own tests bind one.
+//! a page bound to a host surface as `page_host`'s own tests bind one, and
+//! the served stack with surfaces navigating a router, as `TuiServer` and
+//! `SshTuiServer` open them.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_router::prelude::*;
+use beet_ui::prelude::ChannelTerminal;
 use beet_ui::prelude::CharcellPlugin;
+use beet_ui::prelude::CharcellTuiPlugin;
 use beet_ui::prelude::DoubleBuffer;
 use beet_ui::prelude::Portal;
 use beet_ui::prelude::RealtimeParsePlugin;
 use beet_ui::prelude::RenderSurface;
+use beet_ui::prelude::RenderSurfaceOf;
+use beet_ui::prelude::Submit;
+use beet_ui::prelude::SurfaceQuery;
+use beet_ui::prelude::TerminalConfig;
 use bevy::math::UVec2;
 
 /// An app with the live-TUI render stack, the thread plugins and their ui.
-pub(super) fn render_app() -> App {
+pub(crate) fn render_app() -> App {
 	let mut app = App::new();
 	app.add_plugins((
 		MinimalPlugins,
@@ -27,7 +35,7 @@ pub(super) fn render_app() -> App {
 
 /// Spawn `page` as the page of a fresh host `size` cells large, answering
 /// the host whose buffer is painted and the page root.
-pub(super) fn mount_page(
+pub(crate) fn mount_page(
 	app: &mut App,
 	size: UVec2,
 	page: Snippet,
@@ -53,13 +61,138 @@ pub(super) fn mount_page(
 
 /// A few frames, enough for the rows, the document chain and the
 /// paint to settle.
-pub(super) fn settle(app: &mut App) { (0..4).for_each(|_| app.update()); }
+pub(crate) fn settle(app: &mut App) { (0..4).for_each(|_| app.update()); }
 
 /// The host's painted frame as plain text.
-pub(super) fn frame(app: &App, host: Entity) -> String {
+pub(crate) fn frame(app: &App, host: Entity) -> String {
 	app.world()
 		.get::<DoubleBuffer>(host)
 		.unwrap()
 		.current_buffer()
 		.render_plain()
+}
+
+/// The live-TUI stack a thread scene is served through, the in-process twin of
+/// `beet --entry=examples/thread/chat.bsx`: the charcell render + input
+/// pipeline, live navigation, and the thread plugins.
+pub(crate) fn thread_app() -> App {
+	let mut app = App::new();
+	app.add_plugins((
+		MinimalPlugins,
+		RouterPlugin,
+		NavigatorPlugin,
+		PageHostPlugin,
+		CharcellTuiPlugin,
+	))
+	.install_types::<(ThreadPlugin, ThreadUiPlugin)>();
+	app
+}
+
+/// Open a surface onto `router` at `url`: a channel terminal paired with the
+/// page-host buffer and an in-world navigator, exactly what `TuiServer`
+/// spawns for the local terminal and `SshTuiServer` per connection, so
+/// despawning it is a client disconnecting.
+pub(crate) fn open_surface(
+	app: &mut App,
+	router: Entity,
+	url: &str,
+	size: UVec2,
+) -> Entity {
+	let (channel, terminal) = ChannelTerminal::new(TerminalConfig::default());
+	app.world_mut()
+		.spawn((
+			channel,
+			terminal,
+			PageHost::bundle(size),
+			Navigator::in_world(router, url),
+		))
+		.id()
+}
+
+/// The on-screen frame of `surface` as plain text (the front buffer, as the
+/// live host paints to the back buffer then swaps), after one update.
+pub(crate) fn surface_frame(app: &mut App, surface: Entity) -> String {
+	app.update();
+	app.world()
+		.get::<DoubleBuffer>(surface)
+		.map(|buffer| buffer.front_buffer().render_plain())
+		.unwrap_or_default()
+}
+
+/// Drive the app until `surface`'s frame contains `needle`, returning it.
+pub(crate) fn drive_until(
+	app: &mut App,
+	surface: Entity,
+	needle: &str,
+) -> String {
+	for _ in 0..200 {
+		let frame = surface_frame(app, surface);
+		if frame.contains(needle) {
+			return frame;
+		}
+	}
+	panic!(
+		"thread surface frame never contained '{needle}':\n{}",
+		surface_frame(app, surface)
+	);
+}
+
+/// Navigate `surface` to `url`, driving the app until the navigation lands,
+/// so the next frame renders the new page.
+///
+/// [`Navigator::navigate_to`] is async, and [`drive_until`] cannot be the wait:
+/// a re-navigation usually carries the same text, so its needle is already on
+/// screen and the drive returns before the navigation has landed. Awaiting
+/// the navigation itself is deterministic on any task pool, and waits on no
+/// other task, ie a held thread's behavior, which never ends.
+pub(crate) async fn navigate(app: &mut App, surface: Entity, url: &str) {
+	let url = beet_core::prelude::Url::coerce(url);
+	app.world_mut()
+		.entity_mut(surface)
+		.run_async_local_then(move |entity| Navigator::navigate_to(entity, url))
+		.await
+		.unwrap();
+}
+
+/// Reload the page `surface` shows, driving the app until it lands.
+pub(crate) async fn reload(app: &mut App, surface: Entity) {
+	app.world_mut()
+		.entity_mut(surface)
+		.run_async_local_then(Navigator::reload)
+		.await
+		.unwrap();
+}
+
+/// Open a surface onto `router` at `url`, as [`open_surface`], driving the
+/// app until its first page is bound.
+pub(crate) fn open_page(app: &mut App, router: Entity, url: &str) -> Entity {
+	let surface = open_surface(app, router, url, UVec2::new(48, 16));
+	for _ in 0..1000 {
+		if app.world().get::<RenderSurfaceOf>(surface).is_some() {
+			return surface;
+		}
+		app.update();
+	}
+	panic!("the surface on `{url}` never bound a page");
+}
+
+/// The composer of the page `surface` shows, its first by tree order.
+pub(crate) fn composer_of(app: &mut App, surface: Entity) -> Entity {
+	app.world_mut()
+		.with_state::<(Query<Entity, With<CreatePostForm>>, SurfaceQuery), _>(
+			|(forms, surfaces)| {
+				forms
+					.iter()
+					.find(|form| surfaces.surface_of(*form) == Some(surface))
+			},
+		)
+		.unwrap()
+}
+
+/// Submit `text` on the composer `form`.
+pub(crate) fn submit_on(app: &mut App, form: Entity, text: &str) {
+	let values = Value::Map(
+		[("message".into(), Value::new(text))].into_iter().collect(),
+	);
+	app.world_mut().trigger(Submit { form, values });
 }

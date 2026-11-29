@@ -179,6 +179,13 @@
 //!   joins, and from then on sends and receives every post. A thread entity
 //!   opened and never joined, all a render made once needs, reads the store
 //!   and changes nothing.
+//! - **A window in a page.** A thread entity built with a page for one
+//!   request ([`PageWindow`](crate::prelude::PageWindow)): opened as its page
+//!   builds, so the page's first render holds its posts, and joined only
+//!   when a surface will hold the page, so an http `GET` reads the store and
+//!   changes nothing. Each surface on a url builds its own page, so each is
+//!   a window of its own, and the page leaving, navigated from or its client
+//!   gone, is its window leaving.
 //! - **Window sync.** Within one runtime, a post pushed to one window's
 //!   records, and any change to it, is applied to every other window of the
 //!   same stored thread that loaded it at once ([`ThreadChanges`]), a post in
@@ -213,9 +220,9 @@
 //!   whose canonical window is live answers `409`.
 //! - **Held thread.** While the thread is attended, plus a linger: a thread
 //!   chosen by navigating ([`HoldThread`](crate::prelude::HoldThread)),
-//!   declared on a route beside its mount. The first window joining it
-//!   builds the behavior beneath the route and starts it, and every window
-//!   after joins the same canonical window. Windows of one directory join
+//!   declared on a route beside its mount. The first window joining it,
+//!   ie a page's, builds the behavior beneath the route and starts it, and
+//!   every window after joins the same canonical window. Windows of one directory join
 //!   one at a time ([`ThreadJoins`](crate::prelude::ThreadJoins)), each
 //!   resolving again, so two first joins never both create a thread.
 //!

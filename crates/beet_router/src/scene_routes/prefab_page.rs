@@ -83,34 +83,31 @@ impl PrefabPage {
 
 	/// The one [`Prefab`] child of `route`.
 	fn prefab(world: &mut World, route: Entity) -> Result<Entity> {
-		world.with_state::<(
+		let found = world.with_state::<(
 			Query<&Children>,
 			Query<(), (With<Prefab>, Allow<Held>)>,
-			Query<&PathPattern>,
-		), _>(|(children, prefabs, patterns)| {
-			let mut found = children
+		), _>(|(children, prefabs)| {
+			children
 				.get(route)
 				.into_iter()
 				.flat_map(|children| children.iter())
-				.filter(|child| prefabs.contains(*child));
-			let name = || match patterns.get(route) {
-				Ok(pattern) => format!("`<Route path=\"{pattern}\">`"),
-				Err(_) => format!("route {route}"),
-			};
-			match (found.next(), found.next()) {
-				(Some(prefab), None) => prefab.xok(),
-				(None, _) => bevybail!(
-					"{} is a `PrefabPage` with no `<template>` child: its page \
-					 is the one template it holds",
-					name()
-				),
-				(Some(_), Some(_)) => bevybail!(
-					"{} is a `PrefabPage` with several `<template>` children: \
-					 its page is the one template it holds",
-					name()
-				),
-			}
-		})
+				.filter(|child| prefabs.contains(*child))
+				.collect::<Vec<_>>()
+		});
+		let name = || PathPattern::describe_route(world, route);
+		match found.as_slice() {
+			[prefab] => (*prefab).xok(),
+			[] => bevybail!(
+				"{} is a `PrefabPage` with no `<template>` child: its page \
+				 is the one template it holds",
+				name()
+			),
+			_ => bevybail!(
+				"{} is a `PrefabPage` with several `<template>` children: \
+				 its page is the one template it holds",
+				name()
+			),
+		}
 	}
 }
 

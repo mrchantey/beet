@@ -44,6 +44,11 @@ use std::collections::BTreeMap;
 /// <ThreadView {OfThread($thread)}/>
 /// ```
 ///
+/// A page each surface has its own of, and so its own view, scroll and
+/// composer, is a [`PrefabPage`](beet_router::prelude::PrefabPage) whose
+/// window is a [`PageWindow`]: its rows are drawn as the window's records
+/// land, so a page rendered once, ie an http `GET`, holds them.
+///
 /// Log posts render as dividers, a join naming its actor. The view reads
 /// what is shown ([`ThreadRecords::shown`]): an edited post shows its new
 /// body and that it was edited, a deleted one that it was, with no body, and
@@ -325,31 +330,77 @@ fn body_text() -> impl Bundle {
 // Rows: ThreadRecords -> one Document a post
 // ═══════════════════════════════════════════════════════════════════════
 
-/// Draw what changed in each view's window since the view last looked: a
-/// changed post's row has its [`Document`] written from the post as shown,
-/// a new post gets a row in [`PostId`] order, and nothing else is touched;
-/// an `edited` or `deleted` log gets none, the post it names showing the
-/// change. A row the view's composer may change carries its controls while
-/// it may. A view bound to another window draws it afresh.
+/// Draw what changed in each view's window since the view last looked
+/// ([`ThreadRowsDraw::draw`]).
 pub(crate) fn sync_thread_rows(
-	mut commands: Commands,
-	windows: Query<(&Thread, &ThreadRecords)>,
-	composers: ViewComposer,
-	mut views: Query<
+	mut draw: ThreadRowsDraw,
+	views: Query<Entity, With<ThreadView>>,
+) {
+	for view in views.iter() {
+		draw.draw(view);
+	}
+}
+
+impl ThreadView {
+	/// Draw the rows of every view of the window `window` now, as its
+	/// records land from an open or a join, so a page rendered before the
+	/// next frame, ie an http `GET`'s, holds them.
+	pub(crate) fn draw_views_of(world: &mut World, window: Entity) {
+		world.with_state::<(ThreadRowsDraw, Query<&ThreadItems>), _>(
+			|(mut draw, items)| {
+				for item in
+					items.get(window).into_iter().flat_map(|items| items.iter())
+				{
+					draw.draw(item);
+				}
+			},
+		);
+	}
+}
+
+/// The one drawing of a [`ThreadView`]'s rows, run each frame and as a
+/// window's records land.
+#[derive(SystemParam)]
+pub(crate) struct ThreadRowsDraw<'w, 's> {
+	commands: Commands<'w, 's>,
+	windows: Query<'w, 's, (&'static Thread, &'static ThreadRecords)>,
+	composers: ViewComposer<'w, 's>,
+	views: Query<
+		'w,
+		's,
 		(
-			Entity,
-			&OfThread,
-			&mut ThreadRows,
-			Option<&mut ThreadScroll>,
+			&'static OfThread,
+			&'static mut ThreadRows,
+			Option<&'static mut ThreadScroll>,
 		),
 		With<ThreadView>,
 	>,
-	mut documents: Query<&mut Document, With<ThreadRow>>,
-) {
-	for (view, of_thread, mut rows, mut thread_scroll) in views.iter_mut() {
+	documents: Query<'w, 's, &'static mut Document, With<ThreadRow>>,
+}
+
+impl ThreadRowsDraw<'_, '_> {
+	/// Draw what changed in the window of `view`, if it is a view, since it
+	/// last looked: a changed post's row has its [`Document`] written from
+	/// the post as shown, a new post gets a row in [`PostId`] order, and
+	/// nothing else is touched; an `edited` or `deleted` log gets none, the
+	/// post it names showing the change. A row the view's composer may
+	/// change carries its controls while it may. A view bound to another
+	/// window draws it afresh.
+	fn draw(&mut self, view: Entity) {
+		let Self {
+			commands,
+			windows,
+			composers,
+			views,
+			documents,
+		} = self;
+		let Ok((of_thread, mut rows, mut thread_scroll)) = views.get_mut(view)
+		else {
+			return;
+		};
 		let window = of_thread.thread();
 		let Ok((thread, records)) = windows.get(window) else {
-			continue;
+			return;
 		};
 		if rows.window != Some((window, thread.id())) {
 			for row in core::mem::take(&mut rows.rows).into_values() {
@@ -360,7 +411,7 @@ pub(crate) fn sync_thread_rows(
 			rows.read = Revision::default();
 		}
 		if rows.read == records.revision() {
-			continue;
+			return;
 		}
 		let since = core::mem::replace(&mut rows.read, records.revision());
 		// the actor whose posts carry controls, its composer's

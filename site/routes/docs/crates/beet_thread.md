@@ -11,6 +11,8 @@ visibility = "unlisted"
 
 Because a turn is an action, a thread's behavior is ordinary [beet_action](/docs/crates/beet_action) control flow: a `Sequence` takes turns one at a time, a `Parallel` lets actors speak at once. An agent's tools are the routes of its own `Router`, so giving it a capability means mounting another route, and a multi-agent system is more actors in the tree rather than a different architecture.
 
+A thread is held by what runs its behavior: a `RunThread` for the runtime's life, a `ThreadRoute` for one request, run as a function, or a `HoldThread` for the url a person navigates to, running while anyone sits in it and stopping a linger after the last of them leaves. A page's `PageWindow` is a window onto the thread its request selects, so two people on one url each have their own view and composer, and an http `GET` of it reads the store and changes nothing.
+
 Every word of the model, from seed and session to window, turn, editing, compaction and lineage, is defined once in the crate's `table` module docs.
 
 ```rust

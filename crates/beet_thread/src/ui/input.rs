@@ -4,6 +4,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_router::prelude::*;
 use beet_ui::prelude::*;
 // styling for the composer: an `inline_class!` per element keeps each rule
 // colocated with the widget (a callsite-keyed class per literal).
@@ -38,6 +39,10 @@ use bevy::input::keyboard::KeyboardInput;
 /// `<CreatePostForm {OfThread($thread)}/>`, or
 /// `<CreatePostForm actor="ann" {OfThread($thread)}/>` to post as `ann`.
 ///
+/// A page each surface has its own of, and so its own composer, is a
+/// [`PrefabPage`]; a page rendered once,
+/// ie an http `GET`, draws no composer and no row's controls.
+///
 /// Surface scoping is the host's job: the charcell host carries
 /// `RenderSurface(self)`, so this widget's whole subtree (its `<input>`, included)
 /// resolves to it through [`SurfaceQuery`] with no per-widget wiring.
@@ -66,13 +71,33 @@ impl CreatePostForm {
 /// `{FocusOnAdd}` gives the input initial focus and `{ClearOnSubmit}` empties
 /// it each post. The input surface is resolved from the host (which carries
 /// `RenderSurface(self)`), so this hook inserts no surface of its own.
+///
+/// One built for a request no surface holds is a page rendered once, which
+/// nobody types into, so it draws nothing and is no composer. One in the
+/// `<template>` a [`Prefab`] holds draws nothing either, each clone of it
+/// drawing its own.
 fn create_post_form_on_add(mut world: DeferredWorld, cx: HookContext) {
-	world.commands().entity(cx.entity).insert(rsx! {
-		<form {(ClearOnSubmit, form_style())}>
-			<input name="message" type="text" {(FocusOnAdd, input_style())}/>
-			<button {button_style()}>"Send"</button>
-			<button type="button" {(button_style(), OnSpawn::observe(stop_on_click))}>"Stop"</button>
-		</form>
+	let form = cx.entity;
+	let one_shot = world
+		.get_resource::<RequestContextStack>()
+		.and_then(RequestContextStack::try_current)
+		.is_some_and(|request| request.surface().is_none());
+	world.commands().queue(move |world: &mut World| {
+		if world.get_entity(form).is_err() || Prefab::holds(world, form) {
+			return;
+		}
+		let mut entity = world.entity_mut(form);
+		if one_shot {
+			entity.remove::<(CreatePostForm, OfThread)>();
+			return;
+		}
+		entity.insert(rsx! {
+			<form {(ClearOnSubmit, form_style())}>
+				<input name="message" type="text" {(FocusOnAdd, input_style())}/>
+				<button {button_style()}>"Send"</button>
+				<button type="button" {(button_style(), OnSpawn::observe(stop_on_click))}>"Stop"</button>
+			</form>
+		});
 	});
 }
 

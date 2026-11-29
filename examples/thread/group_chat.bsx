@@ -1,44 +1,47 @@
 <!--
-A group chat: a thread with no agent and no behavior, open in two windows at once.
+A group chat: a thread with no agent and no behavior, open in every page showing it.
 Run it through the one binary, serving the local terminal and ssh:
 
     beet --entry=examples/thread/group_chat.bsx --server=tui,ssh
     ssh -t -p 8339 localhost /guest   # from another terminal
 
-Each `<Thread>` is a window onto the one thread stored under `group_chat`, with its
-own view and composer, Ann's at `/` and Bob's at `/guest`. A post in either shows in
-both at once (window sync) and is stored once, as rows of the json file under
-`target/group_chat` that `{JsonTableStore}` keeps, so a re-run continues the chat. Press
-Tab to reach a composer that has no focus, since two pages each ask for it.
+Each route is a `{PrefabPage}`, so every surface on it builds its own page, and each
+page's `<Thread {PageWindow}>` is a window onto the one thread stored under
+`group_chat`, the mount both routes declare. Ann sits at `/` and Bob at `/guest`, each
+page's thread declaring its own actor. Two ssh clients on `/guest` each have their own
+view and composer, both posting as Bob. A post in any window shows in every other at
+once (window sync) and is stored once, as rows of the json file under
+`target/group_chat` that `{JsonTableStore}` keeps, so a re-run continues the chat.
 
-Adding `http` to the servers serves the same pages to a browser, to read: each load
-renders the window as it stands, and a served page's composer posts nothing.
+Adding `http` to the servers serves the same pages to a browser, to read: an http `GET`
+opens the thread, renders the stored posts and changes nothing, so it draws no composer.
 
-One `{RunThread}` holds both windows and enters them in order, so the second finds
-the thread the first created. There is nothing to run: people post whenever they
-like. Each actor's id is its name in kebab-case, `ann` and `bob`, which is how each
-composer names its author and each run's actors find the stored thread's.
+There is nothing to run: people post whenever they like, so neither route holds a
+behavior. Each actor's id is its name in kebab-case, `ann` and `bob`, which is how
+each composer names its author and each window finds the stored thread's actors.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("AppShell"))}>
-		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($home)}/>
-			<CreatePostForm actor="ann" {OfThread($home)}/>
-		</Route>
-		<Route path="guest" {FixedPage}>
-			<ThreadView {OfThread($guest)}/>
-			<CreatePostForm actor="bob" {OfThread($guest)}/>
-		</Route>
 		<FsStore path="target/group_chat" {JsonTableStore}>
-			<Fragment {RunThread}>
-				<Thread bx:ref="home" {MountThreadStore{path:"group_chat"}}>
-					<CreateActor name="Ann" kind="User"/>
-				</Thread>
-				<Thread bx:ref="guest" {MountThreadStore{path:"group_chat"}}>
-					<CreateActor name="Bob" kind="User"/>
-				</Thread>
-			</Fragment>
+			<Route path="/" {(PrefabPage, MountThreadStore{path:"group_chat"})}>
+				<template>
+					<Thread bx:ref="home" {PageWindow}>
+						<CreateActor name="Ann" kind="User"/>
+					</Thread>
+					<ThreadView {OfThread($home)}/>
+					<CreatePostForm actor="ann" {OfThread($home)}/>
+				</template>
+			</Route>
+			<Route path="guest" {(PrefabPage, MountThreadStore{path:"group_chat"})}>
+				<template>
+					<Thread bx:ref="guest" {PageWindow}>
+						<CreateActor name="Bob" kind="User"/>
+					</Thread>
+					<ThreadView {OfThread($guest)}/>
+					<CreatePostForm actor="bob" {OfThread($guest)}/>
+				</template>
+			</Route>
 		</FsStore>
 	</Router>
 </CallOnReady>

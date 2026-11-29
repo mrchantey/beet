@@ -4,7 +4,7 @@ Conversations between actors, kept as records.
 
 A [`Thread`] is a conversation: [`Post`]s by [`Actor`]s, people, agents or the system on equal footing, kept as rows in a table store. People post to each other with no agent around, and an agent is one more actor whose turn is an action, so the same machinery is a group chat, a person working with an agent or a fleet of agents working together. Every word of the model, from thread and seed to the store's partitions, a post's kinds, window, session, turn, the three shapes, editing, compaction and lineage, is defined once in the [`table`] module docs.
 
-A thread entity is a window onto one stored thread, named by its store path, `<Thread {(Sequence, MountThreadStore{path:"threads/chat"})}>`, its rows in the table store declared above it, ie `<FsStore path="target/chat" {JsonTableStore}>`. A [`RunThread`] holds one for a runtime's life, and a [`ThreadRoute`] runs one as a function, a request in and an answer out. An agent's tools are the routes of its own [`Router`], each named by its route path, and a [`RouteTool`] makes a tool of a route in the surrounding url space. An agent holding a conversation longer than its model's context carries a [`Compact`], another thread summarising for it, as `examples/thread/long_chat.bsx` does.
+A thread entity is a window onto one stored thread, named by its store path, `<Thread {(Sequence, MountThreadStore{path:"threads/chat"})}>`, its rows in the table store declared above it, ie `<FsStore path="target/chat" {JsonTableStore}>`. A [`RunThread`] holds one for a runtime's life, a [`ThreadRoute`] runs one as a function, a request in and an answer out, and a [`HoldThread`] holds one for the url a person navigates to, its behavior running while anyone sits in it, as `examples/thread/held_chat.bsx` does. A page's [`PageWindow`] is a window onto the thread its request selects, so every surface on the url has its own view and composer, and an http `GET` of it reads the store and changes nothing. An agent's tools are the routes of its own [`Router`], each named by its route path, and a [`RouteTool`] makes a tool of a route in the surrounding url space. An agent holding a conversation longer than its model's context carries a [`Compact`], another thread summarising for it, as `examples/thread/long_chat.bsx` does.
 
 Providers: OpenAI, Gemini, Bedrock, Ollama, plus a mock provider for tests. Replies can be streamed or collected.
 
@@ -28,6 +28,8 @@ replies[0].to_string().xpect_eq("you said: hi");
 [`Actor`]: crate::prelude::Actor
 [`RunThread`]: crate::prelude::RunThread
 [`ThreadRoute`]: crate::prelude::ThreadRoute
+[`HoldThread`]: crate::prelude::HoldThread
+[`PageWindow`]: crate::prelude::PageWindow
 [`Router`]: beet_router::prelude::Router
 [`RouteTool`]: crate::prelude::RouteTool
 [`Compact`]: crate::prelude::Compact

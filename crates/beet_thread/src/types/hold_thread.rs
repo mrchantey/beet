@@ -15,7 +15,13 @@ use std::sync::Arc;
 /// [`table`](crate::table) module docs.
 ///
 /// ```bsx
-/// <Route path="coach/:claim" {(MountThreadStore{path:"coach/{claim}"}, HoldThread{source:Document("templates/CoachSitting.bsx")})}/>
+/// <Route path="coach/:claim" {(PrefabPage, MountThreadStore{path:"coach/{claim}"}, HoldThread{source:Document("templates/CoachSitting.bsx")})}>
+///     <template>
+///         <Thread bx:ref="sitting" {PageWindow}/>
+///         <ThreadView {OfThread($sitting)}/>
+///         <CreatePostForm {OfThread($sitting)}/>
+///     </template>
+/// </Route>
 /// <!-- templates/CoachSitting.bsx, its one thread mounting none -->
 /// <Thread {Sequence}> ..actors.. </Thread>
 /// ```
@@ -37,6 +43,10 @@ use std::sync::Arc;
 /// [`UntilUnattended`], and the thread is torn down once it has finished and
 /// is unattended. A behavior that finishes leaves its window standing,
 /// running nothing, its outcome recorded ([`HeldThread::outcome`]).
+///
+/// The window joining is usually a page's: a [`PageWindow`] in the route's
+/// [`PrefabPage`], whose docs are the reference for a window in a page, so a
+/// person navigating to the url sits in the thread beside anyone else there.
 ///
 /// Declared on an entity with no [`MountThreadStore`], it is refused naming
 /// the entity.
@@ -501,6 +511,17 @@ pub(crate) mod held_test {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
+		url_space_in(app, templates, routes).await
+	}
+
+	/// [`url_space`] in `app`, whose plugins are the caller's, ie the served
+	/// stack a surface navigates.
+	pub async fn url_space_in(
+		mut app: App,
+		templates: &[(&str, &str)],
+		routes: &str,
+	) -> (App, Entity, BlobStore) {
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
 		let store = BlobStore::temp();
 		for (name, source) in templates {
 			store
@@ -748,16 +769,62 @@ pub(crate) mod held_test {
 			.count()
 	}
 
+	/// The thread store under `path` of `store`.
+	pub fn thread_store(store: &BlobStore, path: &str) -> ThreadStore {
+		ThreadStore::new(
+			JsonTableStore::over(store.clone()).unwrap(),
+			FwdPath::new(path).unwrap(),
+		)
+		.unwrap()
+	}
+
+	/// Store a thread under `path` of `store` holding `texts`, each posted
+	/// by the User actor, answering it.
+	pub async fn store_thread(
+		store: &BlobStore,
+		path: &str,
+		texts: &[&str],
+	) -> Thread {
+		let thread = Thread::new("Stored");
+		let posts = texts
+			.iter()
+			.map(|text| {
+				AgentPost::new_text(
+					ActorId::USER,
+					thread.id(),
+					*text,
+					PostStatus::Completed,
+				)
+			})
+			.collect();
+		thread_store(store, path)
+			.store_thread(&thread, vec![Actor::user()], posts)
+			.await
+			.unwrap();
+		thread
+	}
+
+	/// An http `GET` of `path` from `router`: its status and body.
+	pub async fn get(
+		app: &mut App,
+		router: Entity,
+		path: &str,
+	) -> (StatusCode, String) {
+		let response = app
+			.world_mut()
+			.entity_mut(router)
+			.exchange(Request::get(path))
+			.await;
+		let status = response.status();
+		(status, response.text().await.unwrap())
+	}
+
 	/// Every thread stored under `path` of `store`, with its posts.
 	pub async fn stored(
 		store: &BlobStore,
 		path: &str,
 	) -> Vec<(Thread, Vec<Post>)> {
-		let threads = ThreadStore::new(
-			JsonTableStore::over(store.clone()).unwrap(),
-			FwdPath::new(path).unwrap(),
-		)
-		.unwrap();
+		let threads = thread_store(store, path);
 		let mut stored = Vec::new();
 		for thread in threads.threads().await.unwrap() {
 			let posts = threads.posts(thread.id()).await.unwrap();

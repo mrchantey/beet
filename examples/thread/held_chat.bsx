@@ -1,0 +1,44 @@
+<!--
+A held thread: a chat per topic, entered by its url. Run it through the one binary:
+
+    beet --entry=examples/thread/held_chat.bsx chat/rust
+    beet --entry=examples/thread/held_chat.bsx --server=tui,ssh chat/rust
+    ssh -t -p 8339 localhost /chat/go   # from another terminal
+
+`chat.bsx` runs its thread with `{RunThread}`, fixed in the entry and running as long
+as the runtime does. Here the route holds it instead: `{HoldThread}` names the behavior,
+`templates/HeldChat.bsx`, and `MountThreadStore{path:"held_chat/{topic}"}` the thread,
+so each topic is a thread of its own, stored as rows of the json file under
+`target/held_chat` that `{JsonTableStore}` keeps. The behavior starts when a person
+navigates to the topic and runs while anyone is there.
+
+The route is a `{PrefabPage}`, so each surface on a topic builds its own page, and its
+`<Thread {PageWindow}>` is a window onto the topic's thread. Two clients on `chat/rust`
+each have their own view and composer, see each other's posts, and are answered once,
+by the one behavior both windows hold.
+
+When the last of them leaves, the agent carries on for a linger (thirty seconds by
+default, `HoldThread{.., until:Unattended("5s")}` to change it), so a reload or a dropped
+connection finds it mid answer. Then it stops, a turn in flight stored as interrupted,
+and the thread is still there: coming back starts the behavior again on the same thread.
+Its agent's turn is guarded by `<LastWord/>`, so where the agent had spoken last it
+waits for the person rather than speaking twice.
+
+Adding `http` to the servers serves the same pages to a browser, to read: an http `GET`
+of `/chat/rust` opens the thread, renders the stored posts and changes nothing, so it
+starts no behavior and draws no composer.
+-->
+<CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
+	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
+	<Router {Layout(Template("AppShell"))}>
+		<FsStore path="target/held_chat" {JsonTableStore}>
+			<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("templates/HeldChat.bsx")})}>
+				<template>
+					<Thread bx:ref="chat" {PageWindow}/>
+					<ThreadView {OfThread($chat)}/>
+					<CreatePostForm {OfThread($chat)}/>
+				</template>
+			</Route>
+		</FsStore>
+	</Router>
+</CallOnReady>

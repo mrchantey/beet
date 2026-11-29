@@ -194,6 +194,20 @@ impl Prefab {
 			.collect()
 	}
 
+	/// Whether `entity` is of a prefab's subtree, built as the template it
+	/// holds rather than cloned from it: it or an ancestor is a [`Prefab`],
+	/// whether or not the subtree is [`Held`] yet.
+	pub fn holds(world: &mut World, entity: Entity) -> bool {
+		world.with_state::<(
+			Query<&ChildOf, Allow<Held>>,
+			Query<(), (With<Self>, Allow<Held>)>,
+		), _>(|(parents, prefabs)| {
+			parents
+				.iter_ancestors_inclusive(entity)
+				.any(|ancestor| prefabs.contains(ancestor))
+		})
+	}
+
 	/// Hold every entity under the prefab [`Held`] beside its root, once its
 	/// subtree is built, so no system binds or renders the template.
 	pub fn hold(world: &mut World, prefab: Entity) {
@@ -275,6 +289,23 @@ mod test {
 		(clones[0].root == clones[1].root).xpect_false();
 		// the prefab itself is untouched and still held
 		world.entity(prefab).contains::<Held>().xpect_true();
+	}
+
+	/// A prefab's subtree is of it before and after it is held, and a clone
+	/// is not.
+	#[crate::test]
+	fn holds_its_subtree_and_no_clone() {
+		let mut world = TemplatePlugin::world();
+		let prefab = prefab(&mut world);
+		let child = world.get::<Children>(prefab).unwrap()[0];
+		Prefab::holds(&mut world, child).xpect_true();
+		Prefab::hold(&mut world, prefab);
+		Prefab::holds(&mut world, child).xpect_true();
+		let target = world.spawn_empty().id();
+		let clone =
+			Prefab::clone_under(&mut world, prefab, target, ()).unwrap();
+		let cloned = world.get::<Children>(clone.root).unwrap()[0];
+		Prefab::holds(&mut world, cloned).xpect_false();
 	}
 
 	/// An authored `Disabled` is content: a held query skips it as it skips

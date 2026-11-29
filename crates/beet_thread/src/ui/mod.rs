@@ -7,7 +7,10 @@
 //! so an appended post spawns one row and a growing in-progress body writes
 //! that row's document alone, however long the thread. The view + composer are host-agnostic
 //! ([`ThreadView`] / [`CreatePostForm`]); hosting is the server's job, and a thread
-//! scene wraps its routes in `beet_router`'s chrome-free `AppShell`.
+//! scene wraps its routes in `beet_router`'s chrome-free `AppShell`. A page each
+//! surface has its own of, with its own view and composer, is a
+//! [`PrefabPage`], its window a
+//! [`PageWindow`](crate::prelude::PageWindow).
 //! `beet_ui` never depends on `beet_thread`; this layer is additive, behind the
 //! `ui` feature.
 
@@ -16,7 +19,7 @@
 mod chat_surface;
 mod input;
 #[cfg(test)]
-mod test_ext;
+pub(crate) mod test_ext;
 pub use input::*;
 mod of_thread;
 pub use of_thread::*;

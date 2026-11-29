@@ -233,6 +233,15 @@ impl PathPattern {
 	/// Returns true if all segments are static
 	pub fn is_static(&self) -> bool { self.is_static }
 
+	/// The route at `route` as an error names it, as authored,
+	/// `` `<Route path="notes">` ``, else by entity.
+	pub fn describe_route(world: &World, route: Entity) -> String {
+		match world.get::<Self>(route) {
+			Some(pattern) => format!("`<Route path=\"{pattern}\">`"),
+			None => format!("route {route}"),
+		}
+	}
+
 	/// The segments as a [`FwdPath`], dynamic ones annotated, ie
 	/// `foo/:bar/*bazz`: a pattern holds no `.` or `..` segment.
 	pub fn annotated_path(&self) -> &FwdPath { &self.annotated }

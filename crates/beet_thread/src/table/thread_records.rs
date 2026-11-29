@@ -930,7 +930,10 @@ impl ThreadRecords {
 	///
 	/// A thread mounting a store ([`MountThreadStore`]) or holding a
 	/// [`SeedSource`] waits for its entry, the one place that knows whether
-	/// its seed is kept ([`Thread::enter`]).
+	/// its seed is kept ([`Thread::enter`]). So does a window in a page
+	/// ([`PageWindow`]), whose mount is its route's rather than none, in the
+	/// frames between its page's build and its open, after which it holds
+	/// records.
 	///
 	/// Idempotent: gated on `Without<ThreadRecords>`, so it runs once per thread.
 	pub fn reduce(
@@ -941,13 +944,15 @@ impl ThreadRecords {
 		>,
 		reduction: Reduction,
 		#[cfg(feature = "action")] sources: Query<(), With<SeedSource>>,
+		#[cfg(feature = "action")] pages: Query<(), With<PageWindow>>,
 	) -> Result {
 		for (entity, thread) in threads.iter() {
 			#[cfg(feature = "action")]
-			if reduction
-				.children
-				.iter_descendants(entity)
-				.any(|child| sources.contains(child))
+			if pages.contains(entity)
+				|| reduction
+					.children
+					.iter_descendants(entity)
+					.any(|child| sources.contains(child))
 			{
 				continue;
 			}

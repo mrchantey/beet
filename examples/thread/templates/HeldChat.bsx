@@ -1,0 +1,23 @@
+<!--
+The behavior `held_chat.bsx`'s route holds for each topic: built when a person first
+navigates to the topic, run while anyone is there. Its one `<Thread>` mounts no store,
+since the route names the thread.
+
+The agent's turn is guarded by `<LastWord actor="agent"/>`: a behavior starts again from
+its top, so on coming back to a topic where the agent spoke last, the guard passes and
+the person's turn comes first.
+-->
+<Thread {Sequence}>
+	<CreateActor name="System" kind="System">
+		<CreatePost text="You are a friendly expert. Discuss the topic the person names, briefly."/>
+	</CreateActor>
+	<Repeat>
+		<Sequence>
+			<Fallback>
+				<LastWord actor="agent"/>
+				<CreateActor name="Agent" kind="Agent" {ModelStreamer{provider:OpenAi}}/>
+			</Fallback>
+			<CreateActor name="User" kind="User" {UserInput}/>
+		</Sequence>
+	</Repeat>
+</Thread>

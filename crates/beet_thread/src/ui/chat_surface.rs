@@ -19,24 +19,17 @@ mod test {
 	// explicit: bevy_ui ships its own `ScrollPosition`, which reaches this module
 	// through `beet_core::prelude` whenever a co-compiled crate enables that
 	// feature. The charcell view means beet_ui's.
+	use crate::types::hold_thread::held_test;
+	use crate::types::page_window::page_test;
+	use crate::ui::test_ext::composer_of;
+	use crate::ui::test_ext::drive_until;
+	use crate::ui::test_ext::navigate;
+	use crate::ui::test_ext::open_surface;
+	use crate::ui::test_ext::submit_on;
+	use crate::ui::test_ext::surface_frame;
+	use crate::ui::test_ext::thread_app;
 	use beet_ui::prelude::ScrollPosition;
 	use bevy::math::UVec2;
-
-	/// The live-TUI stack a thread scene is served through, the in-process twin of
-	/// `beet --entry=examples/thread/chat.bsx`: the charcell render + input
-	/// pipeline, live navigation, and the thread plugins.
-	fn thread_app() -> App {
-		let mut app = App::new();
-		app.add_plugins((
-			MinimalPlugins,
-			RouterPlugin,
-			NavigatorPlugin,
-			PageHostPlugin,
-			CharcellTuiPlugin,
-		))
-		.install_types::<(ThreadPlugin, ThreadUiPlugin)>();
-		app
-	}
 
 	/// A router serving `page` as its one persistent route, wrapped in the
 	/// [`AppShell`], the shape every thread example declares. `page` is the
@@ -52,22 +45,6 @@ mod test {
 			.flush()
 	}
 
-	/// Open a surface onto `router`: a channel terminal paired with the page-host
-	/// buffer and an in-world navigator opening on `/`, exactly what `TuiServer`
-	/// spawns for the local terminal and `SshTuiServer` per connection.
-	fn open_surface(app: &mut App, router: Entity, size: UVec2) -> Entity {
-		let (channel, terminal) =
-			ChannelTerminal::new(TerminalConfig::default());
-		app.world_mut()
-			.spawn((
-				channel,
-				terminal,
-				PageHost::bundle(size),
-				Navigator::in_world(router, ""),
-			))
-			.id()
-	}
-
 	/// An app + surface serving `page`, settled so the composer's store-backed
 	/// template registration has landed. Returns `(app, surface)`.
 	async fn serve(size: UVec2, page: impl Bundle) -> (App, Entity) {
@@ -76,49 +53,8 @@ mod test {
 		// content is attached, so a form in the page resolves deterministically.
 		AsyncRunner::settle_async_tasks(app.world_mut()).await;
 		let router = spawn_router(&mut app, page);
-		let surface = open_surface(&mut app, router, size);
+		let surface = open_surface(&mut app, router, "", size);
 		(app, surface)
-	}
-
-	/// The on-screen frame as plain text (the front buffer, as the live host
-	/// paints to the back buffer then swaps).
-	fn frame(app: &mut App, surface: Entity) -> String {
-		app.update();
-		app.world()
-			.get::<DoubleBuffer>(surface)
-			.map(|buffer| buffer.front_buffer().render_plain())
-			.unwrap_or_default()
-	}
-
-	/// Drive the app until `surface`'s frame contains `needle`, returning it.
-	fn drive_until(app: &mut App, surface: Entity, needle: &str) -> String {
-		for _ in 0..200 {
-			let frame = frame(app, surface);
-			if frame.contains(needle) {
-				return frame;
-			}
-		}
-		panic!(
-			"thread surface frame never contained '{needle}':\n{}",
-			frame(app, surface)
-		);
-	}
-
-	/// Navigate `surface` to `url` and settle the spawned task, so the next frame
-	/// renders the new page.
-	///
-	/// [`Navigator::navigate_to`] is async, and [`drive_until`] cannot be the wait:
-	/// a re-navigation usually carries the same text, so its needle is already on
-	/// screen and the drive returns before the navigation has landed. On the
-	/// single-threaded task pool it happened to land inside the first frame; under
-	/// `beet_core/bevy_multithreaded` the task is dispatched to a worker and lands
-	/// several frames later, so the settle is what makes this deterministic.
-	async fn navigate(app: &mut App, surface: Entity, url: &str) {
-		let url = beet_core::prelude::Url::coerce(url);
-		app.world_mut()
-			.entity_mut(surface)
-			.run_async_local(move |entity| Navigator::navigate_to(entity, url));
-		AsyncRunner::settle_async_tasks(app.world_mut()).await;
 	}
 
 	/// The first rendered element with `tag`, eg the composer's `<form>` or
@@ -169,7 +105,7 @@ mod test {
 			ThreadView::new(thread),
 			CreatePostForm::new(thread),
 		]);
-		let surface = open_surface(&mut app, router, size);
+		let surface = open_surface(&mut app, router, "", size);
 		(app, surface, thread)
 	}
 
@@ -302,7 +238,7 @@ mod test {
 		ThreadRecords::reduce_now(app.world_mut());
 		push_error_post(&mut app, thread);
 		drive_until(&mut app, surface, "401 Unauthorized");
-		frame(&mut app, surface).xpect_snapshot();
+		surface_frame(&mut app, surface).xpect_snapshot();
 	}
 
 	/// A transcript taller than its viewport scrolls *inside its own region*
@@ -383,7 +319,9 @@ mod test {
 		let pos = app.world().get::<ScrollPosition>(scroll).unwrap();
 		(pos.offset.y < pos.max.y).xpect_true();
 		// still showing the top, not pinned to the latest
-		frame(&mut app, surface).as_str().xpect_contains("line 01");
+		surface_frame(&mut app, surface)
+			.as_str()
+			.xpect_contains("line 01");
 	}
 
 	/// The widget builds its `<form>` from its rust template on add, and the
@@ -436,10 +374,7 @@ mod test {
 	/// Submit `text` on the composer's `<form>`.
 	fn submit(app: &mut App, text: &str) {
 		let form = element_by_tag(app, "form").unwrap();
-		let values = Value::Map(
-			[("message".into(), Value::new(text))].into_iter().collect(),
-		);
-		app.world_mut().trigger(Submit { form, values });
+		submit_on(app, form, text);
 	}
 
 	/// The thread's posts that are not logs, as `text` or `text (status)`
@@ -685,7 +620,7 @@ mod test {
 		held(&app).xpect_eq(41);
 		// the reader still sees the row they scrolled to, not the older ones
 		// landing above it
-		let shown = frame(&mut app, surface);
+		let shown = surface_frame(&mut app, surface);
 		shown.as_str().xpect_contains("line 000180");
 		shown.as_str().xnot().xpect_contains("line 000179");
 		// posts arriving below leave the reader in place
@@ -695,7 +630,7 @@ mod test {
 		for _ in 0..15 {
 			app.update();
 		}
-		frame(&mut app, surface)
+		surface_frame(&mut app, surface)
 			.as_str()
 			.xpect_contains("line 000180");
 	}
@@ -886,5 +821,43 @@ mod test {
 				.unwrap();
 		})
 		.await;
+	}
+
+	/// A navigator's first paint of a page holding a window already holds
+	/// the thread's stored posts: the rows land with the page.
+	#[beet_core::test]
+	async fn the_first_paint_holds_the_stored_posts() {
+		let (mut app, router, store) = page_test::pages().await;
+		held_test::store_thread(&store, "people", &["from before"]).await;
+		let surface = open_surface(&mut app, router, "ann", UVec2::new(48, 16));
+		drive_until(&mut app, surface, "Send").xpect_contains("from before");
+	}
+
+	/// Two surfaces on one url each draw their own composer and see each
+	/// other's posts, and the agent answers each post once.
+	#[beet_core::test]
+	async fn two_surfaces_sit_in_one_thread() {
+		let (mut app, router, _) = page_test::pages().await;
+		let size = UVec2::new(48, 16);
+		let ann = open_surface(&mut app, router, "echo/rust", size);
+		let bob = open_surface(&mut app, router, "echo/rust", size);
+		drive_until(&mut app, ann, "Send");
+		drive_until(&mut app, bob, "Send");
+		let (ann_form, bob_form) =
+			(composer_of(&mut app, ann), composer_of(&mut app, bob));
+		(ann_form != bob_form).xpect_true();
+		submit_on(&mut app, ann_form, "hi");
+		drive_until(&mut app, bob, "you said: hi");
+		submit_on(&mut app, bob_form, "there");
+		drive_until(&mut app, ann, "you said: there");
+		let canonical = held_test::canonical(app.world_mut());
+		held_test::window_texts(app.world(), canonical)
+			.into_iter()
+			.filter(|text| text.starts_with("you said"))
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"you said: hi".to_string(),
+				"you said: there".to_string(),
+			]);
 	}
 }

@@ -290,41 +290,62 @@ async fn persistent_chat_scene_reduces() {
 	kinds.contains(&ActorKind::System).xpect_true();
 }
 
-/// Enter every mounted thread one after the other, as one `RunThread` would,
-/// over one store at each, so the second window finds the thread the first
-/// created.
+/// The page routes a scene declares, each its path, mount and hold: a page
+/// per request whose `<template>` holds a [`PageWindow`].
+fn page_routes(
+	app: &mut App,
+) -> Vec<(String, MountThreadStore, Option<HoldThread>)> {
+	let mut routes = app
+		.world_mut()
+		.query_filtered_once::<(
+			&PathPattern,
+			&MountThreadStore,
+			Option<&HoldThread>,
+		), With<PrefabPage>>()
+		.into_iter()
+		.map(|(pattern, mount, hold)| {
+			(pattern.to_string(), mount.clone(), hold.cloned())
+		})
+		.collect::<Vec<_>>();
+	routes.sort_by(|left, right| left.0.cmp(&right.0));
+	routes
+}
+
+/// The entities of the `<template>`s a scene's routes hold, of type `T`.
+fn held<T: Component>(app: &mut App) -> Vec<Entity> {
+	app.world_mut()
+		.query_filtered_once::<Entity, (With<T>, Allow<Held>)>()
+		.to_vec()
+}
+
+/// Two page routes on one directory, each page's window declaring its own
+/// person and its composer posting as them, with no behavior anywhere.
 #[beet::test]
-async fn group_chat_scene_opens_two_windows() {
+async fn group_chat_scene_serves_two_pages() {
 	let mut app =
 		reduce(include_str!("../examples/thread/group_chat.bsx")).await;
-	declare_temp_tables(&mut app);
-	let holder = app
-		.world_mut()
-		.query_filtered_once::<Entity, With<RunThread>>()[0];
-	app.world_mut()
-		.entity_mut(holder)
-		.call::<Request, Outcome>(Request::default())
-		.await
-		.unwrap()
-		.xpect_eq(Outcome::PASS);
 	assert_crate_check_passed(&mut app);
-	agent_count(&mut app).xpect_eq(0);
-	let windows = app.world_mut().query_once::<(Entity, &Thread)>();
-	windows.len().xpect_eq(2);
-	windows[0].1.id().xpect_eq(windows[1].1.id());
-	let windows = windows
+	page_routes(&mut app)
 		.into_iter()
-		.map(|(entity, _)| entity)
-		.collect::<HashSet<_>>();
-	// a view and a composer each, the composer posting as its own person
+		.map(|(path, mount, hold)| {
+			(path, mount.path.to_string(), hold.is_some())
+		})
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			("".to_string(), "group_chat".to_string(), false),
+			("guest".to_string(), "group_chat".to_string(), false),
+		]);
+	held::<PageWindow>(&mut app).len().xpect_eq(2);
+	// people alone: no actor takes a turn, and nothing runs the thread
 	app.world_mut()
-		.query_filtered_once::<&OfThread, With<ThreadView>>()
-		.into_iter()
-		.map(OfThread::thread)
-		.collect::<HashSet<_>>()
-		.xpect_eq(windows);
+		.query_filtered_once::<Entity, (With<Actor>, With<ActionMeta>, Allow<Held>)>(
+		)
+		.len()
+		.xpect_eq(0);
+	held::<Actor>(&mut app).len().xpect_eq(2);
+	held::<RunThread>(&mut app).xpect_empty();
 	app.world_mut()
-		.query_once::<&CreatePostForm>()
+		.query_filtered_once::<&CreatePostForm, Allow<Held>>()
 		.into_iter()
 		.filter_map(|form| form.actor.as_ref().map(ActorId::to_string))
 		.collect::<HashSet<_>>()
@@ -334,6 +355,35 @@ async fn group_chat_scene_opens_two_windows() {
 				.into_iter()
 				.collect::<HashSet<_>>(),
 		);
+}
+
+/// One page route per topic holding its behavior, whose template's agent is
+/// guarded by `<LastWord/>`.
+#[beet::test]
+async fn held_chat_scene_holds_its_behavior() {
+	let mut app =
+		reduce(include_str!("../examples/thread/held_chat.bsx")).await;
+	assert_crate_check_passed(&mut app);
+	let routes = page_routes(&mut app);
+	routes.len().xpect_eq(1);
+	let (path, mount, hold) = &routes[0];
+	path.as_str().xpect_eq("chat/:topic");
+	mount.path.as_str().xpect_eq("held_chat/{topic}");
+	match &hold.as_ref().unwrap().source {
+		TemplateSource::Document(document) => {
+			document.as_str().xpect_eq("templates/HeldChat.bsx")
+		}
+		TemplateSource::Template(name) => panic!("a template, `{name}`"),
+	};
+	held::<PageWindow>(&mut app).len().xpect_eq(1);
+	let mut app =
+		reduce(include_str!("../examples/thread/templates/HeldChat.bsx")).await;
+	agent_count(&mut app).xpect_eq(1);
+	app.world_mut().query_once::<&LastWord>().len().xpect_eq(1);
+	app.world_mut()
+		.query_filtered_once::<Entity, With<Thread>>()
+		.len()
+		.xpect_eq(1);
 }
 
 #[beet::test]

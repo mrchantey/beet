@@ -38,6 +38,8 @@ impl Plugin for ThreadPlugin {
 			// held tree reads
 			.register_type::<HoldThread>()
 			.register_type::<HoldUntil>()
+			// a thread a page opens, joined when a surface holds the page
+			.register_type::<PageWindow>()
 			.init_resource::<ThreadJoins>()
 			.add_observer(attend_held_thread)
 			.add_observer(leave_held_thread)

@@ -23,9 +23,13 @@ mod thread_route;
 #[cfg(feature = "action")]
 pub use thread_route::*;
 #[cfg(feature = "action")]
-mod hold_thread;
+pub(crate) mod hold_thread;
 #[cfg(feature = "action")]
 pub use hold_thread::*;
+#[cfg(feature = "action")]
+pub(crate) mod page_window;
+#[cfg(feature = "action")]
+pub use page_window::*;
 #[cfg(feature = "action")]
 mod thread_joins;
 #[cfg(feature = "action")]
