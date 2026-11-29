@@ -392,10 +392,12 @@ impl CompiledDocument {
 			let Some(reflected) = component.reflect(entity) else {
 				continue;
 			};
-			let value = Value::from_serde(&TypedReflectSerializer::new(
-				reflected.as_partial_reflect(),
-				registry,
-			))?;
+			let value =
+				Value::from_serde(&TypedReflectSerializer::with_processor(
+					reflected.as_partial_reflect(),
+					registry,
+					&DocumentSerde,
+				))?;
 			record.insert_value(def.nsid().clone(), value.try_into()?);
 		}
 		record.xok()

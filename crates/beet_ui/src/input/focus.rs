@@ -61,6 +61,13 @@ impl Focus {
 	}
 }
 
+/// Marks a focusable whose [`Value`] is never typed text: the keyboard edits
+/// it some other way, ie a [`Slider`](crate::prelude::Slider)'s arrow keys
+/// step it, so a typed character never lands in it as text.
+#[derive(Debug, Default, Clone, Copy, Reflect, Component)]
+#[reflect(Component, Default)]
+pub struct NoTextEntry;
+
 /// Marker that focuses its element the moment it is added.
 ///
 /// The declarative form of "this element should start focused": its `on_add`
@@ -162,6 +169,7 @@ impl Plugin for FocusPlugin {
 		app.register_type::<Focus>()
 			.register_type::<FocusOnAdd>()
 			.register_type::<Focusable>()
+			.register_type::<NoTextEntry>()
 			.register_type::<ClearOnSubmit>()
 			.add_observer(infer_focusable)
 			.add_observer(focus_on_click)

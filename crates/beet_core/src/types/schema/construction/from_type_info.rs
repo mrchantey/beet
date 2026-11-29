@@ -45,6 +45,12 @@ impl Builder {
 		if type_info.type_id() == TypeId::of::<Value>() {
 			return ValueSchema::Any;
 		}
+		// a colour is a hex string in a document, as markup authors one, never
+		// the colour space enum it reflects as (see `ColorSerde`)
+		#[cfg(feature = "bevy_color")]
+		if type_info.type_id() == TypeId::of::<bevy::color::Color>() {
+			return ValueSchema::String(StringSchema::hex_color());
+		}
 		// only named types (struct/tuple-struct/enum) can cycle
 		let named = matches!(
 			type_info,
@@ -589,5 +595,27 @@ mod test {
 			panic!("expected list schema");
 		};
 		list.item.as_ref().xpect_eq(ValueSchema::reference("Node"));
+	}
+
+	/// A colour field, bare or optional, is a hex string, so a form gives
+	/// every colour of every type a colour picker.
+	#[cfg(feature = "bevy_color")]
+	#[crate::test]
+	fn color_lowers_to_a_hex_string() {
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		struct Swatch {
+			color: bevy::color::Color,
+			accent: Option<bevy::color::Color>,
+		}
+		let ValueSchema::Struct(schema) = ValueSchema::of::<Swatch>() else {
+			panic!("expected struct schema");
+		};
+		let hex = ValueSchema::String(StringSchema::hex_color());
+		schema.fields[0].schema.clone().xpect_eq(hex.clone());
+		schema.fields[1]
+			.schema
+			.clone()
+			.xpect_eq(ValueSchema::Optional(Box::new(hex)));
 	}
 }

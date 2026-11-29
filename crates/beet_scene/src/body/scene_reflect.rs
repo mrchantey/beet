@@ -364,18 +364,21 @@ impl EntityKeys {
 				.and_then(|key| self.entity(key))
 				.map(Entity::to_bits)
 		};
-		TypedReflectDeserializer::new(registration, registry)
-			.deserialize(
-				ValueDeserializer::new(value.clone())
-					.with_references(&reference),
-			)
-			.map_err(|err| {
-				bevyhow!("`{}`: {err}", registration.type_info().type_path())
-			})
-			.or_else(|err| {
-				self.read_authored(registration, registry, value)
-					.map_err(|_| err)
-			})
+		TypedReflectDeserializer::with_processor(
+			registration,
+			registry,
+			&mut DocumentSerde,
+		)
+		.deserialize(
+			ValueDeserializer::new(value.clone()).with_references(&reference),
+		)
+		.map_err(|err| {
+			bevyhow!("`{}`: {err}", registration.type_info().type_path())
+		})
+		.or_else(|err| {
+			self.read_authored(registration, registry, value)
+				.map_err(|_| err)
+		})
 	}
 
 	/// Read `value` as a literal markup authored.

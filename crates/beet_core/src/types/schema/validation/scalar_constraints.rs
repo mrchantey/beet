@@ -96,6 +96,14 @@ impl ApplyConstraints for StringSchema {
 							));
 						}
 					}
+					StringConstraint::HexColor => {
+						if !StringConstraint::is_hex_color(value) {
+							errors.push(ValidationError::new(
+								path.clone(),
+								"must be a hex colour, ie #006c4f",
+							));
+						}
+					}
 				}
 			}
 			errors
@@ -335,5 +343,20 @@ mod test {
 		let mut value = value!("hi");
 		let errors = schema.validate(&mut value).await;
 		errors.len().xpect_eq(1);
+	}
+
+	#[crate::test]
+	async fn validate_hex_color() {
+		let schema = ValueSchema::String(StringSchema::hex_color());
+		for valid in ["#006c4f", "#FFF", "#0f0a", "#006c4f80"] {
+			schema.validate(&mut Value::str(valid)).await.xpect_empty();
+		}
+		for invalid in ["006c4f", "#006c4", "#ggg", "beetroot"] {
+			schema
+				.validate(&mut Value::str(invalid))
+				.await
+				.len()
+				.xpect_eq(1);
+		}
 	}
 }

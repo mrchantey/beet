@@ -76,6 +76,10 @@ fn hover_state_on_out(
 pub struct Pointer {
 	/// The entity the pointer was over last frame, if any.
 	pub hover: Option<Entity>,
+	/// Where the pointer last was on its surface, in the surface's own units
+	/// (a terminal's cells), for a control a press or a drag sets by position
+	/// (a slider's track).
+	pub position: Option<Vec2>,
 }
 
 /// Triggered when a pointer button is pressed over an entity.

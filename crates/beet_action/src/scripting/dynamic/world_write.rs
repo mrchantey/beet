@@ -81,14 +81,18 @@ impl WorldWrite {
 					// straight off the `Value`, no JSON hop: `ValueDeserializer`
 					// is a real serde data format, so the reflect boundary reads
 					// the same currency the rest of the bridge speaks.
-					TypedReflectDeserializer::new(registration, &registry)
-						.deserialize(ValueDeserializer::new(value.clone()))
-						.map_err(|err| {
-							bevyhow!(
-								"failed to read `{}` from {value}: {err}",
-								ident.name
-							)
-						})?
+					TypedReflectDeserializer::with_processor(
+						registration,
+						&registry,
+						&mut DocumentSerde,
+					)
+					.deserialize(ValueDeserializer::new(value.clone()))
+					.map_err(|err| {
+						bevyhow!(
+							"failed to read `{}` from {value}: {err}",
+							ident.name
+						)
+					})?
 				};
 				let registry = registry.read();
 				let reflect_component = registry

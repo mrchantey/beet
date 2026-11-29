@@ -385,6 +385,55 @@ mod test {
 		field(app.world(), host, "count").xpect_eq(Value::Int(53));
 	}
 
+	/// A slider keeps its kind as a number field does: a drag reports text,
+	/// which lands as the integer the field holds, and the world's value
+	/// moves the browser's thumb.
+	#[beet_core::test(browser)]
+	fn a_slider_round_trips_its_number() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<Slider field={FieldRef::new("gap")} max=10.0/>
+		});
+		set_document(&mut app, host, value!({ "gap": 3 }));
+		app.update();
+		paint(&mut app, host);
+		let slider = element(app.world_mut(), "input");
+		let input = html_element(app.world(), slider)
+			.dyn_into::<web_sys::HtmlInputElement>()
+			.unwrap();
+		input.value().xpect_eq("3");
+		input.set_value("7");
+		fire(&input, &bubbling("input"));
+		app.update();
+		field(app.world(), host, "gap").xpect_eq(Value::Int(7));
+		set_document(&mut app, host, value!({ "gap": 5 }));
+		app.update();
+		app.update();
+		input.value().xpect_eq("5");
+	}
+
+	/// A colour field's picker writes the hex it picked, and shows the hex
+	/// the world holds.
+	#[beet_core::test(browser)]
+	fn a_color_field_round_trips_its_hex() {
+		let mut app = dom_app();
+		let host = build(&mut app, rsx! {
+			<ColorField field={FieldRef::new("primary")}/>
+		});
+		set_document(&mut app, host, value!({ "primary": "#006c4f" }));
+		app.update();
+		paint(&mut app, host);
+		let picker = element(app.world_mut(), "input");
+		let input = html_element(app.world(), picker)
+			.dyn_into::<web_sys::HtmlInputElement>()
+			.unwrap();
+		input.value().xpect_eq("#006c4f");
+		input.set_value("#ff0000");
+		fire(&input, &bubbling("input"));
+		app.update();
+		field(app.world(), host, "primary").xpect_eq(Value::str("#ff0000"));
+	}
+
 	/// A checkbox click toggles once: the activation flips the world, and
 	/// the `change` that follows reports the state the world already holds.
 	#[beet_core::test(browser)]

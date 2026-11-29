@@ -165,13 +165,13 @@ pub(super) fn schema_field<'a>(
 	match schema {
 		ValueSchema::Bool(_) => scalar_field::bool_field(field, label, policy),
 		ValueSchema::I64(schema) => {
-			scalar_field::i64_field(schema, field, label, policy)
+			scalar_field::i64_field(schema, field, label, write)
 		}
 		ValueSchema::U64(schema) => {
-			scalar_field::u64_field(schema, field, label, policy)
+			scalar_field::u64_field(schema, field, label, write)
 		}
 		ValueSchema::F64(schema) => {
-			scalar_field::f64_field(schema, field, label, policy)
+			scalar_field::f64_field(schema, field, label, write)
 		}
 		ValueSchema::String(schema) => {
 			scalar_field::string_field(schema, field, label, policy)

@@ -124,6 +124,7 @@ pub fn all_rules() -> Vec<Rule> {
 		// form controls — state/compound rules first so they win the cascade
 		input_focus(),
 		checkbox_focus(),
+		slider_focus(),
 		select_focus(),
 		form_layout(),
 		form_button(),
@@ -134,12 +135,20 @@ pub fn all_rules() -> Vec<Rule> {
 		input_text(),
 		checkbox_base(),
 		checkbox_size_screen(),
+		slider_base(),
+		color_field(),
+		color_swatch_screen(),
 		select_base(),
 		select_outlined(),
 		select_filled(),
 		select_text(),
 		// trails both control bases so the terminal padding trim wins over them
 		control_terminal(),
+		// trail `.input` so a colour's hex and a slider's number keep their
+		// narrower widths
+		color_hex(),
+		slider_field(),
+		slider_field_number(),
 		// the dropdown state rules trail their base so they win the cascade
 		select_dropdown(),
 		select_filter(),

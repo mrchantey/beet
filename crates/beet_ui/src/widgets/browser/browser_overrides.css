@@ -154,3 +154,71 @@ blockquote > :last-child {
 	background-color: var(--material-colors-surface-container-highest);
 	color: var(--material-colors-primary);
 }
+
+/* The slider: the browser's range input with its own track and thumb painted
+   in the theme rather than the browser's accent, a primary thumb on a
+   `SurfaceContainerHighest` track. Pseudo elements the token system has no
+   selector for; the terminal paints a track marker of its own. */
+.slider {
+	appearance: none;
+	width: 15rem;
+	height: 1.25rem;
+	background: transparent;
+	cursor: pointer;
+}
+.slider::-webkit-slider-runnable-track {
+	height: 0.25rem;
+	border-radius: 0.125rem;
+	background-color: var(--material-colors-surface-container-highest);
+}
+.slider::-moz-range-track {
+	height: 0.25rem;
+	border-radius: 0.125rem;
+	background-color: var(--material-colors-surface-container-highest);
+}
+.slider::-moz-range-progress {
+	height: 0.25rem;
+	border-radius: 0.125rem;
+	background-color: var(--material-colors-primary);
+}
+.slider::-webkit-slider-thumb {
+	appearance: none;
+	width: 1.25rem;
+	height: 1.25rem;
+	margin-top: -0.5rem;
+	border: none;
+	border-radius: 50%;
+	background-color: var(--material-colors-primary);
+}
+.slider::-moz-range-thumb {
+	width: 1.25rem;
+	height: 1.25rem;
+	border: none;
+	border-radius: 50%;
+	background-color: var(--material-colors-primary);
+}
+.slider:focus-visible {
+	outline: 2px solid var(--material-colors-primary);
+	outline-offset: 2px;
+}
+
+/* The colour field's picker: a rounded swatch of the colour itself, with no
+   browser frame around it, sized by its `color_swatch_screen` rule. */
+.color-swatch {
+	padding: 0;
+	border: var(--material-geometry-outline-width-thin) solid var(--material-colors-outline);
+	border-radius: var(--material-geometry-shape-extra-small-tl);
+	background: transparent;
+	cursor: pointer;
+}
+.color-swatch::-webkit-color-swatch-wrapper {
+	padding: 0;
+}
+.color-swatch::-webkit-color-swatch {
+	border: none;
+	border-radius: var(--material-geometry-shape-extra-small-tl);
+}
+.color-swatch::-moz-color-swatch {
+	border: none;
+	border-radius: var(--material-geometry-shape-extra-small-tl);
+}

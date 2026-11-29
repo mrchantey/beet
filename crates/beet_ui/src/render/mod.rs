@@ -79,7 +79,7 @@
 //! [`RenderTreeQuery`]: crate::prelude::RenderTreeQuery
 //! [`RequestParts::default()`]: beet_net::prelude::RequestParts
 #[cfg(feature = "style")]
-mod charcell;
+pub(crate) mod charcell;
 #[cfg(feature = "style")]
 pub use charcell::*;
 // the html renderer and its utilities; the shared

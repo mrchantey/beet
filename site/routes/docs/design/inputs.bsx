@@ -78,12 +78,21 @@ to a control's rules is checked against all the others at once.
 		<label>Checked<Checkbox name="checked" checked/></label>
 		<label>Disabled<Checkbox name="disabled" disabled/></label>
 	</div>
-	<h2>Native</h2>
+	<h2>Sliders</h2>
 	<p>
-		The browser's own range and colour inputs, filled with the theme's primary colour.
+		A range painting its own track in the theme, its thumb primary, beside the typed field a generated form pairs it with.
 	</p>
 	<div class="design-row">
-		<label>Range<input type="range" min="0" max="100" value="40"/></label>
-		<label>Colour<input type="color" value="#006c4f"/></label>
+		<label>Integer<Slider name="slider-integer" min=0.0 max=100.0 value="40"/></label>
+		<label>Fine<Slider name="slider-fine" min=0.0 max=0.5 step=0.005 value="0.15"/></label>
+		<label>Disabled<Slider name="slider-disabled" value="60" disabled/></label>
+	</div>
+	<h2>Colour Fields</h2>
+	<p>
+		The browser's colour picker, and on the terminal a swatch of the colour beside its hex.
+	</p>
+	<div class="design-row">
+		<label>Primary<ColorField name="color-primary" value="#006c4f"/></label>
+		<label>Secondary<ColorField name="color-secondary" value="#f028a8"/></label>
 	</div>
 </article>

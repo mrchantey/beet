@@ -192,14 +192,17 @@ fn focusables_in_order(
 /// scoped per surface so each session types into its own focused field.
 ///
 /// Only acts on `ButtonState::Pressed` (repeats flow through so held keys
-/// repeat). With no focused entity, no `Value`, or no editing keys this turn,
+/// repeat), and never on a [`NoTextEntry`] focusable, whose keys are its own. With no focused entity, no `Value`, or no editing keys this turn,
 /// it is a no-op and never marks `Changed`. A key's edits reach the focused
 /// element whose surface matches the key's `window`. `pub` so consumers can
 /// order against it (eg form submit runs after, so a one-frame input batch's
 /// chars land before its Enter gathers them).
 pub(crate) fn write_focus_input(
 	mut keys: MessageReader<KeyboardInput>,
-	mut focused: Query<(Entity, &mut Value, Option<&Element>), With<Focus>>,
+	mut focused: Query<
+		(Entity, &mut Value, Option<&Element>),
+		(With<Focus>, Without<NoTextEntry>),
+	>,
 	surfaces: SurfaceQuery,
 ) {
 	// collect editing keys grouped by their source surface (window).

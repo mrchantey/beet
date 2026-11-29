@@ -10,6 +10,15 @@ pub const INPUT_OUTLINED: ClassName = ClassName::new_static("input-outlined");
 pub const INPUT_FILLED: ClassName = ClassName::new_static("input-filled");
 pub const INPUT_TEXT: ClassName = ClassName::new_static("input-text");
 pub const CHECKBOX: ClassName = ClassName::new_static("checkbox");
+pub const SLIDER: ClassName = ClassName::new_static("slider");
+/// A generated form's ranged number: a [`SLIDER`] beside its typed field.
+pub const SLIDER_FIELD: ClassName = ClassName::new_static("slider-field");
+/// A [`ColorField`](crate::prelude::ColorField)'s row, its picker and hex.
+pub const COLOR_FIELD: ClassName = ClassName::new_static("color-field");
+/// The browser's colour picker, the terminal's swatch.
+pub const COLOR_SWATCH: ClassName = ClassName::new_static("color-swatch");
+/// The terminal's hex text field beside the swatch.
+pub const COLOR_HEX: ClassName = ClassName::new_static("color-hex");
 pub const SELECT: ClassName = ClassName::new_static("select");
 pub const SELECT_OUTLINED: ClassName = ClassName::new_static("select-outlined");
 pub const SELECT_FILLED: ClassName = ClassName::new_static("select-filled");
@@ -172,6 +181,72 @@ pub fn checkbox_focus() -> Rule {
 			Selector::state(ElementState::Focused),
 		]))
 		.with_token(common_props::ForegroundColor,colors::Primary).unwrap()
+}
+
+/// Slider control. The browser's track and thumb are painted in the theme
+/// by `browser_overrides.css`, which pseudo elements no rule selects can
+/// reach; the terminal paints a track marker, which this tints.
+pub fn slider_base() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(SLIDER))
+		.with_token(common_props::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+}
+
+/// Focused slider - the track marker in primary, the terminal's focus ring.
+pub fn slider_focus() -> Rule {
+	Rule::new()
+		.with_selector(Selector::AllOf(vec![
+			Selector::class(SLIDER),
+			Selector::state(ElementState::Focused),
+		]))
+		.with_token(common_props::ForegroundColor,colors::Primary).unwrap()
+}
+
+/// A generated ranged number's row: the slider, then its typed field.
+pub fn slider_field() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(SLIDER_FIELD))
+		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_value(common_props::AlignItemsProp, AlignItems::Center)
+		.with_value(common_props::ColumnGapProp, Length::Rem(1.))
+}
+
+/// The typed field beside a slider, sized to a number rather than to prose.
+pub fn slider_field_number() -> Rule {
+	Rule::new()
+		.with_selector(Selector::descendant(
+			Selector::class(SLIDER_FIELD),
+			Selector::class(INPUT),
+		))
+		.with_value(common_props::Width, Length::Rem(7.))
+}
+
+/// A colour field's row: its picker, and on the terminal the swatch beside
+/// its hex.
+pub fn color_field() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(COLOR_FIELD))
+		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_value(common_props::AlignItemsProp, AlignItems::Center)
+		.with_value(common_props::ColumnGapProp, Length::Rem(0.5))
+}
+
+/// The browser's colour picker as a square swatch, its frame and corners
+/// in `browser_overrides.css`. Screen only: the terminal's swatch is its
+/// glyphs, which a size would clip.
+pub fn color_swatch_screen() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Screen)
+		.with_selector(Selector::class(COLOR_SWATCH))
+		.with_value(common_props::Width, Length::Rem(2.5))
+		.with_value(common_props::Height, Length::Rem(2.5))
+}
+
+/// The hex beside a colour swatch, sized to a hex rather than to prose.
+pub fn color_hex() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(COLOR_HEX))
+		.with_value(common_props::Width, Length::Rem(9.))
 }
 
 /// Shared baseline for `.select` elements, matching the `.input` width so a

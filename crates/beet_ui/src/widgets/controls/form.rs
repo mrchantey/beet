@@ -238,7 +238,8 @@ impl Plugin for FormPlugin {
 			// `SchemaEditor`'s commit evolves data through a js seam), so the
 			// plugin that fires the event declares the bridge that carries it.
 			.install_types::<AsyncPlugin>();
-		// Enter-to-submit needs the keyboard/focus stack, gated with the renderer.
+		// Enter-to-submit and the slider's keys and drag need the keyboard/focus
+		// stack, gated with the renderer.
 		// `InputPlugin` is a hard dependency of it, not an ambient assumption: the
 		// `MessageReader` fails validation every frame without the message type,
 		// so the plugin that reads it declares it.
@@ -247,10 +248,11 @@ impl Plugin for FormPlugin {
 		// line at once) has its typed chars committed to the field `Value` before
 		// the Enter in that same batch gathers and submits them.
 		#[cfg(feature = "tui")]
-		app.install_types::<bevy::input::InputPlugin>().add_systems(
-			Update,
-			submit_form_on_enter.after(crate::prelude::write_focus_input),
-		);
+		app.install_types::<(bevy::input::InputPlugin, super::SliderPlugin)>()
+			.add_systems(
+				Update,
+				submit_form_on_enter.after(crate::prelude::write_focus_input),
+			);
 	}
 }
 

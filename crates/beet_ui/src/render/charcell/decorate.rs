@@ -8,6 +8,7 @@ use crate::style::BoxStyle;
 use crate::style::Display;
 use crate::style::LayoutStyle;
 use crate::style::ListStyle;
+use crate::style::VisualStyle;
 use crate::style::common_props::ListStyleProp;
 use beet_core::prelude::*;
 
@@ -61,7 +62,9 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 
 /// Attach a [`Marker`] to elements that carry generated content:
 /// `<li>` (bullet/number), `<hr>` (rule), `<img>` (alt text), `<select>`
-/// (its selected option's label) and a checkbox `<input>` (its `[x]`/`[ ]` box).
+/// (its selected option's label) and the `<input>`s the terminal draws rather
+/// than types into ([`input_marker`]): a checkbox's `[x]`/`[ ]` box, a range's
+/// track and a colour's swatch.
 /// The `<blockquote>` callout draws its own thick left border via the box model,
 /// so no per-paragraph quote bar is added.
 pub(crate) fn apply_markers(
@@ -89,7 +92,7 @@ pub(crate) fn apply_markers(
 			"img" => Some(img_marker(&view)),
 			"iframe" => Some(iframe_marker(&view)),
 			"select" => Some(select_marker(&view, &elements, &values)),
-			"input" => checkbox_marker(&view),
+			"input" => input_marker(&view),
 			_ => None,
 		};
 		if let Some(marker) = marker {
@@ -391,15 +394,67 @@ fn select_marker(
 	format!("{label} ▾").into()
 }
 
-/// A checkbox `<input>`'s box, painted from its state
-/// ([`ElementView::checked`]): the terminal has no native control to draw, so
-/// the state *is* the text. `None` for every other input type, which paints
-/// its value as an editable textbox instead.
-fn checkbox_marker(view: &ElementView) -> Option<SmolStr> {
-	view.checkbox().map(|checked| match checked {
-		true => "[x]".into(),
-		false => "[ ]".into(),
-	})
+/// Cells a range `<input>`'s track spans, its thumb included.
+const SLIDER_TRACK_CELLS: usize = 16;
+
+/// The swatch a colour `<input>` paints, in the colour it holds
+/// ([`apply_color_swatches`]).
+const COLOR_SWATCH: &str = "██";
+
+/// The marker of an `<input>` the terminal has no native control for, so its
+/// state *is* the text: a checkbox's box from its
+/// [`checked`](ElementView::checked) state, a range's track with its thumb
+/// where its value sits ([`RangeInput::fraction`]), and a colour's swatch.
+/// `None` for every other input type, which paints its value as an editable
+/// textbox instead.
+fn input_marker(view: &ElementView) -> Option<SmolStr> {
+	if let Some(checked) = view.checkbox() {
+		return Some(match checked {
+			true => "[x]".into(),
+			false => "[ ]".into(),
+		});
+	}
+	if let Some(range) = RangeInput::of(view) {
+		let thumb = (range.fraction(view.value)
+			* (SLIDER_TRACK_CELLS - 1) as f64)
+			.round() as usize;
+		return (0..SLIDER_TRACK_CELLS)
+			.map(|cell| match cell.cmp(&thumb) {
+				core::cmp::Ordering::Less => '━',
+				core::cmp::Ordering::Equal => '●',
+				core::cmp::Ordering::Greater => '─',
+			})
+			.collect::<String>()
+			.xmap(SmolStr::from)
+			.xsome();
+	}
+	(view.attribute_string("type") == "color").then(|| COLOR_SWATCH.into())
+}
+
+/// Paint each colour `<input>`'s swatch in the colour it holds, a hex
+/// string, over whatever foreground the cascade gave it. A value that is no
+/// hex colour keeps the cascade's, so a half typed hex never blanks it.
+pub(crate) fn apply_color_swatches(
+	elements: ElementQuery,
+	mut styles: Query<&mut VisualStyle>,
+) {
+	for view in elements.iter().filter(|view| {
+		view.tag() == "input" && view.attribute_string("type") == "color"
+	}) {
+		let Some(color) = view
+			.value
+			.and_then(|value| value.as_str().ok())
+			.and_then(|hex| Srgba::hex(hex).ok())
+			.map(Color::Srgba)
+		else {
+			continue;
+		};
+		if let Ok(mut style) = styles.get_mut(view.entity)
+			&& style.foreground != Some(color)
+		{
+			style.foreground = Some(color);
+		}
+	}
 }
 
 /// The `[image]:`-prefixed placeholder text for an image, using the alt text and

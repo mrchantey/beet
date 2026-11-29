@@ -116,6 +116,33 @@ impl HitTest<'_, '_> {
 	}
 }
 
+impl HitTest<'_, '_> {
+	/// The columns `entity` painted on `row` of `surface`'s buffer, its first
+	/// and last inclusive, read off the cells themselves, so a control flowed
+	/// inline on its label's line is found where it painted rather than where
+	/// its box sits. A position along it is what a press or a drag on a
+	/// slider's track sets.
+	pub(crate) fn painted_span(
+		&self,
+		surface: Entity,
+		entity: Entity,
+		row: i32,
+	) -> Option<(i32, i32)> {
+		let (_, buffer) = self.roots.get(surface).ok()?;
+		let buffer = buffer.front_buffer();
+		let row = u32::try_from(row).ok()?;
+		let columns = (0..buffer.size().x)
+			.filter(|column| {
+				buffer
+					.get(UVec2::new(*column, row))
+					.is_some_and(|cell| cell.entity == Some(entity))
+			})
+			.map(|column| column as i32)
+			.collect::<Vec<_>>();
+		Some((*columns.first()?, *columns.last()?))
+	}
+}
+
 /// Whether `entity`'s scroll-transformed, clipped rect contains `cell`.
 fn hit(
 	entity: Entity,
@@ -202,6 +229,7 @@ pub(crate) fn pointer_input(
 		let Ok(mut hover) = pointers.get_mut(surface) else {
 			continue;
 		};
+		hover.position = Some(moved.position);
 		let target = hit_test.entity_at_surface(surface, cell);
 		match (hover.hover, target) {
 			(Some(old), Some(new)) if old != new => {
@@ -270,7 +298,8 @@ pub(crate) fn pointer_input(
 ///
 /// A focused text control keeps the horizontal arrows (see [`is_text_control`]):
 /// they are caret keys while typing, so scrolling the page sideways under the
-/// typist is not an option. Up/Down keep scrolling either way, so a long form
+/// typist is not an option. A focused slider keeps every arrow and Home/End
+/// ([`is_slider`]), which step it. Up/Down keep scrolling either way, so a long form
 /// stays readable without leaving the field.
 ///
 /// A `ScrollPosition` change repaints via change detection.
@@ -325,15 +354,25 @@ pub(crate) fn scroll_input(
 		let alt = pressed
 			.iter()
 			.any(|key| matches!(key, KeyCode::AltLeft | KeyCode::AltRight));
-		// this surface is being typed into: its horizontal arrows are the field's.
+		// this surface is being typed into: its horizontal arrows are the field's,
+		// and a slider's every arrow and Home/End step it
 		let typing = focused
 			.iter()
 			.filter(|entity| surfaces.matches(*entity, *surface))
 			.any(|entity| is_text_control(entity, &elements));
+		let sliding = focused
+			.iter()
+			.filter(|entity| surfaces.matches(*entity, *surface))
+			.any(|entity| is_slider(entity, &elements));
 		let delta = deltas.entry(*surface).or_default();
 		for key in pressed {
 			match key {
 				KeyCode::ArrowLeft | KeyCode::ArrowRight if alt || typing => {}
+				KeyCode::ArrowUp
+				| KeyCode::ArrowDown
+				| KeyCode::Home
+				| KeyCode::End
+					if sliding => {}
 				KeyCode::ArrowDown => delta.y += KEY_SCROLL_LINES,
 				KeyCode::ArrowUp => delta.y -= KEY_SCROLL_LINES,
 				KeyCode::ArrowRight => delta.x += KEY_SCROLL_LINES,
@@ -422,8 +461,16 @@ fn is_text_control(entity: Entity, elements: &ElementQuery) -> bool {
 	})
 }
 
+/// Whether `entity` is a slider, an `<input type="range">`, whose arrow and
+/// Home/End keys step its value rather than scroll the page.
+fn is_slider(entity: Entity, elements: &ElementQuery) -> bool {
+	elements
+		.get(entity)
+		.is_ok_and(|view| RangeInput::of(&view).is_some())
+}
+
 /// Convert a bevy cursor [`Vec2`] (cell-space, 1:1) to a signed cell.
-pub(super) fn vec2_to_cell(position: Vec2) -> IVec2 {
+pub(crate) fn vec2_to_cell(position: Vec2) -> IVec2 {
 	IVec2::new(position.x.floor() as i32, position.y.floor() as i32)
 }
 

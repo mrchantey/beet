@@ -139,6 +139,7 @@ impl Plugin for CharcellPlugin {
 				(
 					apply_hyperlinks,
 					apply_markers,
+					apply_color_swatches,
 					apply_table_vertical_borders,
 					apply_disclosure,
 				)

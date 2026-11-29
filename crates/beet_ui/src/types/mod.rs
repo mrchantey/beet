@@ -18,6 +18,8 @@ mod document_text;
 pub use document_text::*;
 mod inline_blob;
 pub use inline_blob::*;
+mod range_input;
+pub use range_input::*;
 mod table_grid;
 pub use state::*;
 pub use table_grid::*;

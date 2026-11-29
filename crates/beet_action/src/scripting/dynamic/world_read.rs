@@ -76,9 +76,10 @@ impl WorldRead {
 				// straight into a `Value`, the currency the whole bridge speaks:
 				// `ValueSerializer` is a real serde data format, so a registered
 				// component needs no JSON hop to reach the wire.
-				TypedReflectSerializer::new(
+				TypedReflectSerializer::with_processor(
 					value.as_partial_reflect(),
 					&registry,
+					&DocumentSerde,
 				)
 				.serialize(ValueSerializer)
 				.map_err(|err| {

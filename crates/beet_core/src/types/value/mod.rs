@@ -9,6 +9,8 @@ mod serde;
 #[cfg(feature = "serde")]
 pub use serde::DeError;
 #[cfg(feature = "serde")]
+pub use serde::DocumentSerde;
+#[cfg(feature = "serde")]
 pub use serde::SerError;
 #[cfg(feature = "serde")]
 pub use serde::ValueDeserializer;

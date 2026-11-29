@@ -247,6 +247,20 @@ pub enum StringConstraint {
 	},
 	/// String must look like an email address.
 	Email,
+	/// String must be a hex colour, `#` and 3, 4, 6 or 8 hex digits, ie
+	/// `#006c4f`. A generated form renders it as a colour picker, and the
+	/// schema of a bevy `Color` is a string carrying it.
+	HexColor,
+}
+
+impl StringConstraint {
+	/// Whether `text` is a hex colour, as [`Self::HexColor`] requires.
+	pub fn is_hex_color(text: &str) -> bool {
+		text.strip_prefix('#').is_some_and(|digits| {
+			matches!(digits.len(), 3 | 4 | 6 | 8)
+				&& digits.chars().all(|char| char.is_ascii_hexdigit())
+		})
+	}
 }
 
 /// Schema for a string value.
@@ -280,6 +294,14 @@ impl StringSchema {
 	pub fn with(mut self, constraint: StringConstraint) -> Self {
 		self.constraints.push(constraint);
 		self
+	}
+	/// A string holding a hex colour, the schema of a bevy `Color`.
+	pub fn hex_color() -> Self {
+		Self::default().with(StringConstraint::HexColor)
+	}
+	/// Whether this string must be a hex colour.
+	pub fn is_hex_color(&self) -> bool {
+		self.constraints.contains(&StringConstraint::HexColor)
 	}
 }
 

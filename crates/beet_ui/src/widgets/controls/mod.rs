@@ -1,21 +1,25 @@
 //! The hand-authored controls a form is built from: [`Button`], [`Checkbox`],
-//! the text/number/select fields and their [`Form`], the [`Error`] pair, and
-//! [`Table`].
+//! the text/number/select fields, the [`Slider`] and the [`ColorField`] and
+//! their [`Form`], the [`Error`] pair, and [`Table`].
 //!
-//! These take authored props, not a schema — the generated counterparts live in
+//! These take authored props, not a schema, the generated counterparts living in
 //! [`schema_ui`](super::schema_ui), which dispatches to these same controls.
 //! When a bound control's edit reaches its document is its
 //! [`WritePolicy`](beet_core::prelude::WritePolicy), enforced by
 //! [`write_policy`].
 pub(in crate::widgets) mod button;
 mod checkbox;
+mod color_field;
 pub(in crate::widgets) mod error;
 mod form;
+mod slider;
 mod table;
 pub(in crate::widgets) mod write_policy;
 
 pub use button::*;
 pub use checkbox::*;
+pub use color_field::*;
 pub use error::*;
 pub use form::*;
+pub use slider::*;
 pub use table::*;

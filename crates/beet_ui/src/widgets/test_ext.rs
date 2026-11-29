@@ -200,15 +200,33 @@ pub fn type_text(app: &mut App, window: Entity, text: &str) {
 /// Press Enter on `window`, the activation and submit key, then settle.
 #[cfg(feature = "tui")]
 pub fn press_enter(app: &mut App, window: Entity) {
+	press_key(app, window, bevy::input::keyboard::Key::Enter);
+}
+
+/// Press the named `key` on `window`, ie an arrow or Enter, then settle.
+#[cfg(feature = "tui")]
+pub fn press_key(
+	app: &mut App,
+	window: Entity,
+	key: bevy::input::keyboard::Key,
+) {
 	use bevy::input::keyboard::Key;
 	use bevy::input::keyboard::KeyCode;
 
-	app.world_mut().write_message(key_message(
-		window,
-		KeyCode::Enter,
-		Key::Enter,
-		None,
-	));
+	// the key code a terminal's bridge pairs with the logical key, for the
+	// systems that read codes (the page scroll)
+	let key_code = match key {
+		Key::Enter => KeyCode::Enter,
+		Key::ArrowLeft => KeyCode::ArrowLeft,
+		Key::ArrowRight => KeyCode::ArrowRight,
+		Key::ArrowUp => KeyCode::ArrowUp,
+		Key::ArrowDown => KeyCode::ArrowDown,
+		Key::Home => KeyCode::Home,
+		Key::End => KeyCode::End,
+		_ => KeyCode::KeyA,
+	};
+	app.world_mut()
+		.write_message(key_message(window, key_code, key, None));
 	settle(app);
 }
 
