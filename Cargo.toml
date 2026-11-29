@@ -58,6 +58,7 @@ members = [
 
 	## 💡 Core
 	"crates/beet_async",
+	"crates/beet_av",
 	"crates/beet_core",
 	"crates/beet_core/macros",
 	"crates/beet_core/shared",
@@ -91,6 +92,7 @@ beet_core_shared = { path = "crates/beet_core/shared", version = "0.0.9-dev.16" 
 beet_core = { path = "crates/beet_core", version = "0.0.9-dev.16", default-features = false }
 # vendored bevy_async bridge; no_std by default, std consumers add `features = ["std"]`.
 beet_async = { path = "crates/beet_async", version = "0.0.9-dev.16", default-features = false }
+beet_av = { path = "crates/beet_av", version = "0.0.9-dev.16", default-features = false }
 beet_infra = { path = "crates/beet_infra", version = "0.0.9-dev.16" }
 # no_std by default (the `types/` wire types); std-only consumers add
 # `features = ["std", "serde", "fs", "http"]`.
@@ -191,6 +193,29 @@ async-lock = "3"
 async-process = "2"
 async-task = "4"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+
+#💡 media
+# webrtc-rs on its sans-io core. Default features off to drop its default
+# tokio runtime; a consumer re-enables `runtime-smol`, built on the async-*
+# crates, so no tokio enters the tree.
+webrtc = { version = "0.20", default-features = false }
+# webrtc's sans-io core, for the codec, sample and sdp types its async api takes.
+rtc = "0.20"
+# Audio devices: ALSA on Linux (through PipeWire's ALSA layer on a PipeWire
+# desktop), CoreAudio, WASAPI. Default features are already none.
+cpal = "0.18"
+# The lock-free ring a device callback copies into: no allocation, lock or log.
+crossbeam-queue = "0.3"
+# Resampling between a device's rate and 48 kHz. Default features off drop the
+# fft resampler, which beet_av does not use.
+rubato = { version = "5", default-features = false }
+# Pure rust port of WebRTC's audio processing: echo cancellation (AEC3), noise
+# suppression and gain control (AGC2).
+sonora = "0.3"
+# Opus encode and decode. Builds libopus from source, so a build needs CMake
+# and a C compiler.
+opus = "0.4"
+
 # default-features off to drop russh's `aws-lc-rs` backend: beet_net selects the
 # pure-rust `ring` one instead (aws-lc-rs needs a C/cmake toolchain, which the
 # zigbuild cross-compile has no cross system library for), keeping only the
@@ -389,7 +414,7 @@ default = ["std", "ui"]
 
 # Standard library support (enabled by default). no_std consumers depend on beet
 # with `default-features = false`.
-std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", "beet_spatial?/std"]
+std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", "beet_spatial?/std", "beet_av?/std"]
 # Minimal no_std build for bare-metal targets (e.g. esp32 firmware): the libm /
 # critical-section shims, no ui/net/action/etc. Capabilities are opt-in.
 embedded = ["beet_core/embedded"]
@@ -677,6 +702,9 @@ cuda = ["ml", "beet_ml/cuda"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
+# Audio and video devices and the processing between a device and a wire
+# (beet_av); its backends and codecs ride beet_av's own features.
+av = ["dep:beet_av"]
 # 
 # animation = ["beet_spatial?/animation"]
 # assets = ["beet_spatial?/assets"]
@@ -703,6 +731,7 @@ beet_action = { workspace = true, optional = true }
 # beet_flow = { workspace = true, optional = true }
 beet_ml = { workspace = true, optional = true }
 beet_spatial = { workspace = true, optional = true }
+beet_av = { workspace = true, optional = true }
 
 beet_extra = { workspace = true, optional = true }
 

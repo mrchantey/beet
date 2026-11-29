@@ -27,6 +27,8 @@ pub use beet_core::test_main;
 pub use beet_core::test_runner;
 #[cfg(any(feature = "testing", feature = "testing_embedded"))]
 pub use beet_core::testing;
+#[cfg(feature = "av")]
+pub use beet_av as av;
 // the `extra` crate, gated on the `examples` feature (the feature keeps its name).
 #[cfg(feature = "examples")]
 pub use beet_extra as extra;

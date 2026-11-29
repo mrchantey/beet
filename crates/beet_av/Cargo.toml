@@ -1,0 +1,44 @@
+[package]
+name = "beet_av"
+version = { workspace = true }
+edition = { workspace = true }
+description = "Target agnostic audio and video devices, and the processing between a device and a wire"
+documentation = { workspace = true }
+homepage = { workspace = true }
+repository = { workspace = true }
+license = { workspace = true }
+keywords = { workspace = true }
+categories = { workspace = true }
+readme = "README.md"
+
+[features]
+default = ["std"]
+std = []
+# The native backend: devices through cpal, each callback copying into a
+# preallocated lock-free ring. On Linux it needs the ALSA headers.
+cpal = ["std", "dep:cpal", "dep:crossbeam-queue"]
+# The browser backend: devices through the browser's media devices, wasm only.
+media_devices = ["std", "dep:web-sys"]
+# Resampling between a device's rate and 48 kHz.
+resample = ["dep:rubato"]
+# Echo cancellation, noise suppression and gain control.
+echo = ["dep:sonora"]
+# Opus encode and decode; builds libopus, so it needs CMake and a C compiler.
+opus = ["std", "dep:opus"]
+
+[dependencies]
+rubato = { workspace = true, optional = true }
+sonora = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cpal = { workspace = true, optional = true }
+crossbeam-queue = { workspace = true, optional = true }
+opus = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, optional = true, features = [
+	"MediaDevices",
+	"MediaStream",
+	"MediaStreamConstraints",
+	"MediaStreamTrack",
+] }
