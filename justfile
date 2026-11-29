@@ -79,6 +79,10 @@ beet *args:
 # features it needs.
 beet-deploy *args:
   cargo run -p beet-cli --features infra,extra,atproto -- --entry=site all/deploy "$@"
+# Any verb the site entry declares, ie `just beet-site atproto/login beet.org`
+# or `just beet-site secrets/ls`.
+beet-site *args:
+  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site "$@"
 # Every recipe over the site entry carries `atproto`: a build without it drops the
 # social stack's declarations, so an elevated run would converge the deploy
 # credential without that stack's grant.

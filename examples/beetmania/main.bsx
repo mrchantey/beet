@@ -174,7 +174,7 @@ judge or delete.
 			<!-- the confidential client both accounts sign in through: its
 			     metadata, naming the public key `atproto/client-key` wrote
 			     to `atproto/client-keys.json`, and the consent's landing page -->
-			<AtprotoClientRoutes/>
+			<Fragment bx:cfg="feature:atproto"><AtprotoClientRoutes/></Fragment>
 			<RoutesDir src="routes" filter={GlobFilter{exclude:["blog/**"]}}/>
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
 				<RoutesDir src="routes/blog"/>
