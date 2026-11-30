@@ -156,15 +156,16 @@ impl Compact {
 	fn step(&self) -> u64 { self.step.unwrap_or(self.at).max(1) }
 
 	/// Refresh or compact the context of the agent at `caller` before its
-	/// next model call, as its [`Compact`] asks, if it carries one.
+	/// next model call, as its [`Compact`] asks, if it carries one,
+	/// answering whether it wrote a compaction.
 	///
 	/// ## Errors
 	///
 	/// Errors when a compaction thread fails or answers nothing, so the
 	/// turn ends on the error and never reads a stale summary.
-	pub async fn prepare(caller: &AsyncEntity) -> Result {
+	pub async fn prepare(caller: &AsyncEntity) -> Result<bool> {
 		let Ok(compact) = caller.get_cloned::<Compact>().await else {
-			return Ok(());
+			return Ok(false);
 		};
 		compact.assert_template()?;
 		let planned = compact.clone();
@@ -182,7 +183,7 @@ impl Compact {
 			})
 			.await??
 		else {
-			return Ok(());
+			return Ok(false);
 		};
 		let plan = plan.read_missing(&caller.world().entity(window)).await?;
 		plan.run(caller, window, &compact).await
@@ -434,17 +435,18 @@ impl CompactPlan {
 	}
 
 	/// Run each compaction of the plan in order, each written as it lands.
+	/// Run the plan, answering whether it wrote a compaction.
 	async fn run(
 		mut self,
 		caller: &AsyncEntity,
 		window: Entity,
 		compact: &Compact,
-	) -> Result {
+	) -> Result<bool> {
 		let chunks = core::mem::take(&mut self.chunks);
 		if chunks.is_empty() {
 			// a refresh, standing over what the stale one covered
 			let Some((id, body)) = self.previous.clone() else {
-				return Ok(());
+				return Ok(false);
 			};
 			let subject = caller
 				.with_state::<ThreadQuery, _>(move |entity, query| {
@@ -456,19 +458,20 @@ impl CompactPlan {
 				})
 				.await?;
 			let Some(subject) = subject else {
-				return Ok(());
+				return Ok(false);
 			};
 			let message = self.message(&[]);
 			let answer = Self::call(caller, window, compact, message).await?;
-			return self
-				.write(caller, answer, subject, Compaction {
-					text: String::new(),
-					from: body.from,
-					previous: Some(id),
-					seed: body.seed,
-				})
-				.await;
+			self.write_answer(caller, answer, subject, Compaction {
+				text: String::new(),
+				from: body.from,
+				previous: Some(id),
+				seed: body.seed,
+			})
+			.await?;
+			return Ok(true);
 		}
+		let wrote = !chunks.is_empty();
 		for chunk in chunks {
 			let (Some(from), Some(subject)) = (
 				chunk.first().map(|post| post.id()),
@@ -497,7 +500,7 @@ impl CompactPlan {
 			self.backfilled = None;
 			self.previous = Some(id);
 		}
-		Ok(())
+		Ok(wrote)
 	}
 
 	/// The message a compaction thread is entered with, each part only when
@@ -628,20 +631,8 @@ impl CompactPlan {
 	}
 
 	/// Write `answer` as a compaction by the agent at `caller`, `body` its
-	/// fields but the text, which is the answer's.
-	async fn write(
-		&self,
-		caller: &AsyncEntity,
-		answer: CompactAnswer,
-		subject: PostId,
-		body: Compaction,
-	) -> Result {
-		self.write_answer(caller, answer, subject, body)
-			.await
-			.map(|_| ())
-	}
-
-	/// As [`Self::write`], answering the compaction written and its body.
+	/// fields but the text, which is the answer's, answering the compaction
+	/// written and its body.
 	async fn write_answer(
 		&self,
 		caller: &AsyncEntity,

@@ -22,48 +22,17 @@ pub(crate) async fn call_functions(
 	agent: AsyncEntity,
 	function_calls: impl IntoIterator<Item = OwnedFunctionCall>,
 ) -> Result {
-	let router = agent
-		.with_state::<ThreadQuery, _>(|entity, query| query.tool_router(entity))
-		.await??;
+	let router = ToolAnswer::router(&agent).await?;
 	for call in function_calls.into_iter() {
-		let answer = match router {
-			Some(router) => {
-				call_function(&agent.world().entity(router), &call).await
-			}
-			None => ToolAnswer::Text(format!(
-				"Function call refused '{}': this agent has no tools",
-				call.name()
-			)),
-		};
-
+		let answer = ToolAnswer::call(&agent, router, &call).await;
 		agent
 			.with_state::<ThreadRecordsQuery, Result>(
 				move |entity, mut records_mut| {
-					let actor_id = records_mut.actor_id(entity)?;
-					let thread_id = records_mut.thread_id(entity)?;
-					let post = match answer {
-						ToolAnswer::Text(output) => {
-							AgentPost::new_function_call_output(
-								actor_id,
-								thread_id,
-								call.post(),
-								call.call_id().to_string(),
-								output,
-								PostStatus::Completed,
-							)
-						}
-						ToolAnswer::Files { text, files } => {
-							AgentPost::new_function_call_output_files(
-								actor_id,
-								thread_id,
-								call.post(),
-								call.call_id().to_string(),
-								text,
-								files,
-								PostStatus::Completed,
-							)
-						}
-					};
+					let post = answer.into_post(
+						records_mut.actor_id(entity)?,
+						records_mut.thread_id(entity)?,
+						&call,
+					);
 					records_mut.push_post(entity, post)
 				},
 			)
@@ -74,8 +43,9 @@ pub(crate) async fn call_functions(
 }
 
 /// What a tool answered: text, or files beside any text, each a model reads
-/// as a file.
-enum ToolAnswer {
+/// as a file. Every protocol's calls are answered by it, a spoken agent's
+/// included ([`realtime`](crate::realtime), "Tools").
+pub(crate) enum ToolAnswer {
 	Text(String),
 	Files {
 		text: String,
@@ -84,6 +54,68 @@ enum ToolAnswer {
 }
 
 impl ToolAnswer {
+	/// The router whose routes are the tools of the agent at `agent`, if it
+	/// holds one.
+	///
+	/// ## Errors
+	///
+	/// Errors when the agent holds more than one.
+	pub(crate) async fn router(agent: &AsyncEntity) -> Result<Option<Entity>> {
+		agent
+			.with_state::<ThreadQuery, _>(|entity, query| {
+				query.tool_router(entity)
+			})
+			.await?
+	}
+
+	/// The answer of `call` by the agent's tool `router`, refused when the
+	/// agent has none.
+	pub(crate) async fn call(
+		agent: &AsyncEntity,
+		router: Option<Entity>,
+		call: &OwnedFunctionCall,
+	) -> Self {
+		match router {
+			Some(router) => {
+				call_function(&agent.world().entity(router), call).await
+			}
+			None => Self::Text(format!(
+				"Function call refused '{}': this agent has no tools",
+				call.name()
+			)),
+		}
+	}
+
+	/// The completed output post of `call` by `actor`, answering it.
+	pub(crate) fn into_post(
+		self,
+		actor: ActorId,
+		thread: ThreadId,
+		call: &OwnedFunctionCall,
+	) -> Post {
+		match self {
+			Self::Text(output) => AgentPost::new_function_call_output(
+				actor,
+				thread,
+				call.post(),
+				call.call_id().to_string(),
+				output,
+				PostStatus::Completed,
+			),
+			Self::Files { text, files } => {
+				AgentPost::new_function_call_output_files(
+					actor,
+					thread,
+					call.post(),
+					call.call_id().to_string(),
+					text,
+					files,
+					PostStatus::Completed,
+				)
+			}
+		}
+	}
+
 	/// A `multipart/mixed` answer: each part without a filename that is
 	/// text joins the answer's text, a line each, and every other part is a
 	/// file, its stem its filename's, else the call's.
@@ -111,9 +143,8 @@ impl ToolAnswer {
 	}
 }
 
-/// The answer of one call exchanged with the agent's `router`: a JSON body
-/// as it is, a body of bytes, ie an image, as a file, any other as a JSON
-/// string, or the error it answered with.
+/// The answer of one call exchanged with the agent's `router`, its
+/// arguments the JSON body.
 async fn call_function(
 	router: &AsyncEntity,
 	call: &OwnedFunctionCall,
@@ -121,72 +152,86 @@ async fn call_function(
 	let request =
 		Request::get(FunctionToolDefinition::decode_name(call.name()))
 			.with_body(call.arguments())
-			.with_header::<header::ContentType>(MediaType::Json)
-			.with_header::<header::Accept>(MediaType::Json);
+			.with_header::<header::ContentType>(MediaType::Json);
+	ToolAnswer::exchange(router, request, call).await
+}
 
-	let res = match router.call::<Request, Response>(request).await {
-		Ok(res) => match res.into_result().await {
-			Ok(res) => res,
+impl ToolAnswer {
+	/// The answer `router` gives `request`, made for `call`: a JSON body as
+	/// it is, a body of bytes, ie an image, as a file, any other as a JSON
+	/// string, or the error it answered with.
+	pub(crate) async fn exchange(
+		router: &AsyncEntity,
+		request: Request,
+		call: &OwnedFunctionCall,
+	) -> Self {
+		let request = request.with_header::<header::Accept>(MediaType::Json);
+		let res = match router.call::<Request, Response>(request).await {
+			Ok(res) => match res.into_result().await {
+				Ok(res) => res,
+				Err(err) => {
+					return ToolAnswer::Text(format!(
+						"Function call returned error '{}': {err}",
+						call.name()
+					));
+				}
+			},
 			Err(err) => {
 				return ToolAnswer::Text(format!(
-					"Function call returned error '{}': {err}",
+					"Function call failed '{}': {err}",
 					call.name()
 				));
 			}
-		},
-		Err(err) => {
-			return ToolAnswer::Text(format!(
-				"Function call failed '{}': {err}",
-				call.name()
-			));
-		}
-	};
-	let res = match Multipart::from_response(res).await {
-		Ok(Ok(multipart)) => return ToolAnswer::multipart(multipart, call),
-		Ok(Err(res)) => res,
-		Err(err) => {
-			return ToolAnswer::Text(format!(
-				"Failed to read the multipart answer of '{}': {err}",
-				call.name()
-			));
-		}
-	};
-	let media_type = res
-		.parts
-		.headers
-		.get::<header::ContentType>()
-		.and_then(|media_type| media_type.ok());
-	match media_type {
-		Some(media_type) if media_type == MediaType::Json => {
-			ToolAnswer::Text(res.body.into_string().await.unwrap_or_else(
-				|err| format!("Failed to read response body as string: {err}"),
-			))
-		}
-		// bytes, ie an image or a pdf
-		Some(media_type) if !media_type.is_text() => {
-			match res.body.into_bytes().await {
-				Ok(bytes) => ToolAnswer::Files {
-					text: String::new(),
-					files: vec![(
-						MediaBytes::new(media_type, bytes),
-						call.file_stem(),
-					)],
-				},
-				Err(err) => ToolAnswer::Text(format!(
-					"Failed to read response body: {err}"
-				)),
+		};
+		let res = match Multipart::from_response(res).await {
+			Ok(Ok(multipart)) => return ToolAnswer::multipart(multipart, call),
+			Ok(Err(res)) => res,
+			Err(err) => {
+				return ToolAnswer::Text(format!(
+					"Failed to read the multipart answer of '{}': {err}",
+					call.name()
+				));
 			}
-		}
-		_ => {
-			let body = res.body.into_string().await.unwrap_or_else(|err| {
-				format!("Failed to read response body as string: {err}")
-			});
-			// wrap a text body as a JSON string value
-			ToolAnswer::Text(
-				MediaBytes::serialize(MediaType::Json, &body)
-					.and_then(|bytes| bytes.as_utf8().map(str::to_string))
-					.unwrap_or(body),
-			)
+		};
+		let media_type = res
+			.parts
+			.headers
+			.get::<header::ContentType>()
+			.and_then(|media_type| media_type.ok());
+		match media_type {
+			Some(media_type) if media_type == MediaType::Json => {
+				ToolAnswer::Text(res.body.into_string().await.unwrap_or_else(
+					|err| {
+						format!("Failed to read response body as string: {err}")
+					},
+				))
+			}
+			// bytes, ie an image or a pdf
+			Some(media_type) if !media_type.is_text() => {
+				match res.body.into_bytes().await {
+					Ok(bytes) => ToolAnswer::Files {
+						text: String::new(),
+						files: vec![(
+							MediaBytes::new(media_type, bytes),
+							call.file_stem(),
+						)],
+					},
+					Err(err) => ToolAnswer::Text(format!(
+						"Failed to read response body: {err}"
+					)),
+				}
+			}
+			_ => {
+				let body = res.body.into_string().await.unwrap_or_else(|err| {
+					format!("Failed to read response body as string: {err}")
+				});
+				// wrap a text body as a JSON string value
+				ToolAnswer::Text(
+					MediaBytes::serialize(MediaType::Json, &body)
+						.and_then(|bytes| bytes.as_utf8().map(str::to_string))
+						.unwrap_or(body),
+				)
+			}
 		}
 	}
 }

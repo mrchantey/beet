@@ -729,9 +729,10 @@ pub(crate) fn follow_thread_scroll(
 /// layout pass and the clamp that gives the containers their extent.
 const FOLLOW_FRAMES: u8 = 4;
 
-/// The text a row shows: a log post as a divider line, a join and a voice
-/// flip naming their actor, a compaction how far it covers, never its text,
-/// and any other kind by its name, and any other post as its body.
+/// The text a row shows: a log post as a divider line, a join, a voice
+/// flip and a reconnect naming their actor, a compaction how far it covers,
+/// never its text, and any other kind by its name, and any other post as its
+/// body.
 fn row_text(view: &AuthoredPost) -> String {
 	if view.post.is_deleted() {
 		return "(deleted)".to_string();
@@ -745,6 +746,12 @@ fn row_text(view: &AuthoredPost) -> String {
 		}
 		PostKind::VoiceClosed => {
 			return format!("── {} turned voice off ──", view.actor.name());
+		}
+		PostKind::VoiceReconnecting => {
+			return format!(
+				"── {} is catching up, reconnecting ──",
+				view.actor.name()
+			);
 		}
 		_ => {}
 	}
@@ -820,6 +827,16 @@ mod test {
 			.unwrap()
 			.with_subject(hello),
 		);
+		records.upsert_post(
+			Post::new_log(ActorId::USER, thread, &VoiceOpened {}).unwrap(),
+		);
+		records.upsert_post(
+			Post::new_log(ActorId::AGENT, thread, &VoiceReconnecting {})
+				.unwrap(),
+		);
+		records.upsert_post(
+			Post::new_log(ActorId::USER, thread, &VoiceClosed {}).unwrap(),
+		);
 		let rows = |field: &str| {
 			records
 				.authored_posts()
@@ -833,11 +850,11 @@ mod test {
 				})
 				.collect::<Vec<_>>()
 		};
-		rows("kind").xpect_eq(vec![
-			"user".to_string(),
-			"log".to_string(),
-			"log".to_string(),
-		]);
+		rows("kind").xpect_eq(
+			["user", "log", "log", "log", "log", "log"]
+				.map(String::from)
+				.to_vec(),
+		);
 		rows("text").xpect_eq(vec![
 			"hello".to_string(),
 			"── User joined ──".to_string(),
@@ -845,6 +862,9 @@ mod test {
 				"── Agent summarised the conversation up to {} ──",
 				hello.created().format_iso8601_mins()
 			),
+			"── User turned voice on ──".to_string(),
+			"── Agent is catching up, reconnecting ──".to_string(),
+			"── User turned voice off ──".to_string(),
 		]);
 	}
 

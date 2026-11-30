@@ -359,6 +359,7 @@ impl<'a> FunctionCallView<'a> {
 }
 
 /// A call to execute, named by its post so its output can name it back.
+#[derive(Debug, Clone)]
 pub struct OwnedFunctionCall {
 	post: PostId,
 	name: String,

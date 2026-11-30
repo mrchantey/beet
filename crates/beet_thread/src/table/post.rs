@@ -134,6 +134,9 @@ pub enum PostKind {
 	VoiceOpened,
 	/// A log: a person turned voice off ([`VoiceClosed`]).
 	VoiceClosed,
+	/// A log: an agent's voice connection reopening on a compacted context
+	/// ([`VoiceReconnecting`]).
+	VoiceReconnecting,
 	/// A log of another crate, ie `beet_eval/decision`.
 	Other(SmolStr),
 }
@@ -157,6 +160,7 @@ impl PostKind {
 			Self::Compaction => "compaction",
 			Self::VoiceOpened => "voice_opened",
 			Self::VoiceClosed => "voice_closed",
+			Self::VoiceReconnecting => "voice_reconnecting",
 			Self::Other(name) => name,
 		}
 	}
@@ -180,6 +184,7 @@ impl PostKind {
 			"compaction" => Self::Compaction,
 			"voice_opened" => Self::VoiceOpened,
 			"voice_closed" => Self::VoiceClosed,
+			"voice_reconnecting" => Self::VoiceReconnecting,
 			other => Self::Other(other.into()),
 		}
 	}
@@ -195,6 +200,7 @@ impl PostKind {
 				| Self::Compaction
 				| Self::VoiceOpened
 				| Self::VoiceClosed
+				| Self::VoiceReconnecting
 				| Self::Other(_)
 		)
 	}

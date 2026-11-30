@@ -24,20 +24,26 @@ use std::sync::Mutex;
 /// ## Behavior
 ///
 /// It plays its steps in order across every connection it opens, so a
-/// connection reopened mid thread carries on where the last left off:
+/// connection reopened mid thread carries on where the last left off, and
+/// behaves as the session it was opened with configures the provider's
+/// voice detection (`create_response`, `interrupt_response`):
 ///
 /// - [`MockVoice::Said`] plays once the microphone is open: speech starting
-///   and stopping, then its transcript, a delta and its completion.
-/// - [`MockVoice::Reply`] and [`MockVoice::Hold`] answer the next
-///   `response.create` the connection receives, the provider creating no
-///   response of its own; a `Hold` streams in progress until its
-///   [`gate`](Self::gate) is released, and a `response.cancel` ends it as
-///   cancelled.
+///   and stopping, then its transcript, a delta and its completion. Over a
+///   held reply it plays at once, and where the provider interrupts, it
+///   cancels the reply as it starts.
+/// - [`MockVoice::Reply`], [`MockVoice::Hold`] and [`MockVoice::Call`]
+///   answer the next response: one a `response.create` asks for, or one the
+///   provider creates itself after a `Said` where it responds. A `Hold`
+///   streams in progress until its [`gate`](Self::gate) is released, and a
+///   `response.cancel` ends a response in progress as cancelled.
 /// - Once its steps are spent, each `response.create` is answered with the
-///   last thing said prefixed with "you said:".
+///   last thing said prefixed with "you said:", and the provider creates
+///   nothing itself.
 ///
-/// Every connection, every client event it received and every change of the
-/// microphone's mute is recorded, in order ([`Self::records`]).
+/// Every connection, every client event it received, every change of the
+/// microphone's mute and every silencing of the speaker is recorded, in
+/// order ([`Self::records`]).
 #[derive(Debug, Clone, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = MockRealtime::on_insert)]
@@ -57,11 +63,21 @@ pub struct MockRealtime {
 pub enum MockVoice {
 	/// The person says this, once the microphone is open.
 	Said(String),
-	/// The next response asked for says this.
+	/// The next response says this.
 	Reply(String),
-	/// The next response asked for says this, its transcript in progress
-	/// until the gate is released, ie a reply still being spoken.
+	/// The next response says this, its transcript in progress until the
+	/// gate is released, ie a reply still being spoken.
 	Hold(String),
+	/// The next response calls the agent's tool at the route `tool`, then
+	/// says `say`, if anything.
+	Call {
+		/// The tool's route path in the agent's url space, ie `read-blob`.
+		tool: String,
+		/// The call's arguments, a JSON object.
+		arguments: Value,
+		/// What the response says after calling it, empty for nothing.
+		say: String,
+	},
 }
 
 /// One thing a [`MockRealtime`] connection saw, in order.
@@ -73,6 +89,8 @@ pub enum MockRecord {
 	Sent(RealtimeClientEvent),
 	/// The microphone was muted, or opened.
 	Muted(bool),
+	/// The speaker was silenced, its queued audio dropped.
+	Silenced,
 	/// A connection closed, its client hanging up.
 	Closed,
 }
@@ -165,6 +183,15 @@ impl RealtimeTransportProvider for MockTransport {
 	) -> LocalBoxedFuture<'static, Result<RealtimeConnection>> {
 		let mock = self.0.clone();
 		Box::pin(async move {
+			let detection = config.session.turn_detection.clone();
+			let detects =
+				|read: fn(&RealtimeSessionTurnDetection) -> Option<bool>| {
+					detection.as_deref().and_then(read).unwrap_or(false)
+				};
+			let (responds, interrupts) = (
+				detects(|detection| detection.create_response),
+				detects(|detection| detection.interrupt_response),
+			);
 			mock.state
 				.0
 				.lock()
@@ -175,9 +202,15 @@ impl RealtimeTransportProvider for MockTransport {
 				script: mock.script,
 				gate: mock.gate,
 				state: mock.state,
-				queue: [MockQueued::Event(RealtimeServerEvent::SessionCreated)]
-					.into(),
+				queue: [MockQueued::event(
+					None,
+					RealtimeServerEvent::SessionCreated,
+				)]
+				.into(),
 				asked: 0,
+				owed: 0,
+				responds,
+				interrupts,
 				muted: false,
 				responding: None,
 			})
@@ -193,18 +226,40 @@ struct MockLink {
 	state: MockState,
 	/// What the connection sends next, in order.
 	queue: VecDeque<MockQueued>,
-	/// Each response asked for and not yet begun.
+	/// Each response a `response.create` asked for and not yet begun.
 	asked: usize,
+	/// Each response the provider owes itself, a `Said` heard where it
+	/// responds, not yet begun.
+	owed: usize,
+	/// Whether the provider creates a response once the person stops.
+	responds: bool,
+	/// Whether the provider cancels a response the person speaks over.
+	interrupts: bool,
 	muted: bool,
-	/// The response in progress, which a cancel ends.
-	responding: Option<SmolStr>,
+	/// The response in progress and when it began, which a cancel ends.
+	responding: Option<(SmolStr, Instant)>,
 }
 
-/// One item of what a [`MockLink`] sends next.
-enum MockQueued {
+/// One item of what a [`MockLink`] sends next, and the response it belongs
+/// to, dropped with it on a cancel.
+struct MockQueued {
+	response: Option<SmolStr>,
+	step: MockStep,
+}
+
+enum MockStep {
 	Event(RealtimeServerEvent),
 	/// Wait for the gate before what follows.
 	Gate,
+}
+
+impl MockQueued {
+	fn event(response: Option<SmolStr>, event: RealtimeServerEvent) -> Self {
+		Self {
+			response,
+			step: MockStep::Event(event),
+		}
+	}
 }
 
 impl MockLink {
@@ -215,107 +270,189 @@ impl MockLink {
 	/// Queue the next step the connection may play, answering whether one
 	/// was queued.
 	fn plan(&mut self) -> bool {
-		let mut shared = self.state.0.lock().unwrap();
-		let step = self.script.get(shared.cursor).cloned();
+		let step = {
+			let shared = self.state.0.lock().unwrap();
+			self.script.get(shared.cursor).cloned()
+		};
+		let pending = self.asked + self.owed > 0;
 		match step {
 			Some(MockVoice::Said(text)) if !self.muted => {
-				shared.cursor += 1;
-				shared.last_said = text.clone();
-				let item = shared.mint("item");
-				self.queue.extend(
-					[
-						RealtimeServerEvent::SpeechStarted {
-							item_id: item.clone(),
-						},
-						RealtimeServerEvent::SpeechStopped {
-							item_id: item.clone(),
-						},
-						RealtimeServerEvent::InputTranscriptDelta {
-							item_id: item.clone(),
-							delta: text.clone(),
-						},
-						RealtimeServerEvent::InputTranscriptDone {
-							item_id: item,
-							transcript: text,
-						},
-					]
-					.map(MockQueued::Event),
+				let speech = self.hear(text);
+				self.queue.extend(speech);
+				true
+			}
+			Some(MockVoice::Said(_)) => false,
+			Some(step) if pending => {
+				self.state.0.lock().unwrap().cursor += 1;
+				self.respond(step);
+				true
+			}
+			Some(_) => false,
+			None => {
+				// a spent script owes nothing, and echoes what is asked
+				self.owed = 0;
+				if self.asked == 0 {
+					return false;
+				}
+				let text = format!(
+					"you said: {}",
+					self.state.0.lock().unwrap().last_said
 				);
+				self.respond(MockVoice::Reply(text));
 				true
 			}
-			Some(MockVoice::Reply(text)) if self.asked > 0 => {
-				shared.cursor += 1;
-				drop(shared);
-				self.reply(text, false);
-				true
+		}
+	}
+
+	/// Take the `Said` of `text`, answering its events: speech starting and
+	/// stopping, then its transcript. Where the provider responds, a
+	/// response is owed; where it interrupts, the response in progress is
+	/// cancelled as speech starts.
+	fn hear(&mut self, text: String) -> Vec<MockQueued> {
+		let item = {
+			let mut shared = self.state.0.lock().unwrap();
+			shared.cursor += 1;
+			shared.last_said = text.clone();
+			shared.mint("item")
+		};
+		let mut speech = vec![MockQueued::event(
+			None,
+			RealtimeServerEvent::SpeechStarted {
+				item_id: item.clone(),
+			},
+		)];
+		if self.interrupts
+			&& let Some(cancelled) = self.cancel()
+		{
+			speech.push(cancelled);
+		}
+		speech.extend(
+			[
+				RealtimeServerEvent::SpeechStopped {
+					item_id: item.clone(),
+				},
+				RealtimeServerEvent::InputTranscriptDelta {
+					item_id: item.clone(),
+					delta: text.clone(),
+				},
+				RealtimeServerEvent::InputTranscriptDone {
+					item_id: item,
+					transcript: text,
+				},
+			]
+			.map(|event| MockQueued::event(None, event)),
+		);
+		if self.responds {
+			self.owed += 1;
+		}
+		speech
+	}
+
+	/// Queue the response `step` answers with, the provider's own before
+	/// one asked for.
+	fn respond(&mut self, step: MockVoice) {
+		match self.owed > 0 {
+			true => self.owed -= 1,
+			false => self.asked -= 1,
+		}
+		let (response, item, call) = {
+			let mut shared = self.state.0.lock().unwrap();
+			(
+				shared.mint("resp"),
+				shared.mint("item"),
+				shared.mint("call"),
+			)
+		};
+		let (text, held, called) = match step {
+			MockVoice::Reply(text) => (text, false, None),
+			MockVoice::Hold(text) => (text, true, None),
+			MockVoice::Call {
+				tool,
+				arguments,
+				say,
+			} => (say, false, Some((tool, arguments))),
+			MockVoice::Said(_) => unreachable!("a `Said` is heard, never said"),
+		};
+		self.responding = Some((response.clone(), Instant::now()));
+		let mut steps =
+			vec![MockStep::Event(RealtimeServerEvent::ResponseCreated {
+				response: RealtimeResponseRef::new(
+					response.clone(),
+					"in_progress",
+				),
+			})];
+		if let Some((tool, arguments)) = called {
+			steps.push(MockStep::Event(
+				RealtimeServerEvent::ResponseItemDone {
+					response_id: response.clone(),
+					item: RealtimeItem::FunctionCall {
+						call_id: call,
+						name: FunctionToolDefinition::encode_name(&tool).into(),
+						arguments: arguments.to_json_string(),
+					},
+				},
+			));
+		}
+		if !text.is_empty() {
+			steps.push(MockStep::Event(
+				RealtimeServerEvent::OutputTranscriptDelta {
+					response_id: response.clone(),
+					item_id: item.clone(),
+					delta: text.clone(),
+				},
+			));
+			if held {
+				steps.push(MockStep::Gate);
 			}
-			Some(MockVoice::Hold(text)) if self.asked > 0 => {
-				shared.cursor += 1;
-				drop(shared);
-				self.reply(text, true);
-				true
-			}
-			None if self.asked > 0 => {
-				let text = format!("you said: {}", shared.last_said);
-				drop(shared);
-				self.reply(text, false);
+			steps.push(MockStep::Event(
+				RealtimeServerEvent::OutputTranscriptDone {
+					response_id: response.clone(),
+					item_id: item,
+					transcript: text,
+				},
+			));
+		}
+		steps.push(MockStep::Event(RealtimeServerEvent::ResponseDone {
+			response: RealtimeResponseRef::new(response.clone(), "completed"),
+		}));
+		self.queue.extend(steps.into_iter().map(|step| MockQueued {
+			response: Some(response.clone()),
+			step,
+		}));
+	}
+
+	/// Play a `Said` over the held reply, if it is next and the microphone
+	/// is open, answering whether it did.
+	fn speak_over(&mut self) -> bool {
+		let next = {
+			let shared = self.state.0.lock().unwrap();
+			self.script.get(shared.cursor).cloned()
+		};
+		match next {
+			Some(MockVoice::Said(text)) if !self.muted => {
+				let speech = self.hear(text);
+				for queued in speech.into_iter().rev() {
+					self.queue.push_front(queued);
+				}
 				true
 			}
 			_ => false,
 		}
 	}
 
-	/// Queue a response saying `text`, held for the gate when `held`.
-	fn reply(&mut self, text: String, held: bool) {
-		self.asked -= 1;
-		let (response, item) = {
-			let mut shared = self.state.0.lock().unwrap();
-			(shared.mint("resp"), shared.mint("item"))
-		};
-		self.responding = Some(response.clone());
-		self.queue.extend([
-			MockQueued::Event(RealtimeServerEvent::ResponseCreated {
-				response: RealtimeResponseRef::new(
-					response.clone(),
-					"in_progress",
-				),
-			}),
-			MockQueued::Event(RealtimeServerEvent::OutputTranscriptDelta {
-				response_id: response.clone(),
-				item_id: item.clone(),
-				delta: text.clone(),
-			}),
-		]);
-		if held {
-			self.queue.push_back(MockQueued::Gate);
-		}
-		self.queue.extend(
-			[
-				RealtimeServerEvent::OutputTranscriptDone {
-					response_id: response.clone(),
-					item_id: item,
-					transcript: text,
-				},
-				RealtimeServerEvent::ResponseDone {
-					response: RealtimeResponseRef::new(response, "completed"),
-				},
-			]
-			.map(MockQueued::Event),
-		);
-	}
-
 	/// End the response in progress as cancelled, dropping what it had yet
-	/// to say.
-	fn cancel(&mut self) {
-		let Some(response) = self.responding.take() else {
-			return;
-		};
-		self.queue.clear();
-		self.queue.push_back(MockQueued::Event(
+	/// to say, answering its end.
+	fn cancel(&mut self) -> Option<MockQueued> {
+		let (response, _) = self.responding.take()?;
+		self.queue
+			.retain(|queued| queued.response.as_ref() != Some(&response));
+		MockQueued::event(
+			Some(response.clone()),
 			RealtimeServerEvent::ResponseDone {
 				response: RealtimeResponseRef::new(response, "cancelled"),
 			},
-		));
+		)
+		.xsome()
 	}
 }
 
@@ -324,7 +461,11 @@ impl RealtimeLink for MockLink {
 		self.record(MockRecord::Sent(event.clone()));
 		match event {
 			RealtimeClientEvent::ResponseCreate => self.asked += 1,
-			RealtimeClientEvent::ResponseCancel => self.cancel(),
+			RealtimeClientEvent::ResponseCancel => {
+				if let Some(cancelled) = self.cancel() {
+					self.queue.push_back(cancelled);
+				}
+			}
 			_ => {}
 		}
 		Ok(())
@@ -335,24 +476,33 @@ impl RealtimeLink for MockLink {
 	) -> LocalBoxedFuture<'_, Option<Result<RealtimeServerEvent>>> {
 		Box::pin(async move {
 			loop {
-				let front = self
+				let gated = self
 					.queue
 					.front()
-					.map(|front| matches!(front, MockQueued::Gate));
-				match front {
+					.map(|front| matches!(front.step, MockStep::Gate));
+				match gated {
 					Some(true) => {
+						if self.speak_over() {
+							continue;
+						}
 						// a dropped wait takes no release, so a cancel racing
 						// it loses nothing
 						self.gate.wait().await;
 						self.queue.pop_front();
 					}
 					Some(false) => {
-						let Some(MockQueued::Event(event)) =
-							self.queue.pop_front()
+						let Some(MockQueued {
+							step: MockStep::Event(event),
+							..
+						}) = self.queue.pop_front()
 						else {
 							unreachable!()
 						};
-						if let RealtimeServerEvent::ResponseDone { .. } = event
+						if let RealtimeServerEvent::ResponseDone { response } =
+							&event && self
+							.responding
+							.as_ref()
+							.is_some_and(|(id, _)| *id == response.id)
 						{
 							self.responding = None;
 						}
@@ -371,6 +521,15 @@ impl RealtimeLink for MockLink {
 	fn set_muted(&mut self, muted: bool) {
 		self.muted = muted;
 		self.record(MockRecord::Muted(muted));
+	}
+
+	/// What was heard is the time since the response in progress began.
+	fn silence(&mut self) -> Duration {
+		self.record(MockRecord::Silenced);
+		self.responding
+			.as_ref()
+			.map(|(_, began)| began.elapsed())
+			.unwrap_or_default()
 	}
 
 	fn levels(&self) -> AudioLevels { AudioLevels::default() }

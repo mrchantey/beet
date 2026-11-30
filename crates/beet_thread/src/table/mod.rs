@@ -110,6 +110,7 @@
 //! | `deleted` | none; `subject` the post | a note as an edit's | no row: the post shows that it was deleted, with no body |
 //! | `compaction` | `text`, `from`, `previous`, `seed`; `subject` the last post it covers | its author's newest, unless stale, as a note opening its context (Contexts and compaction); no other | a divider saying how far it covers |
 //! | `voice_opened`, `voice_closed` | none | nothing | `── Ann turned voice on ──`, `── Ann turned voice off ──` ([`realtime`](crate::realtime), "Voice on and off") |
+//! | `voice_reconnecting` | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction") |
 //! | any other log | that kind's fields | nothing | a divider naming its kind |
 //!
 //! A post's **role** is relative to the agent reading it, the same on every

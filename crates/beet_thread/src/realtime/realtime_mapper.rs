@@ -157,7 +157,7 @@ impl RealtimePriming {
 	}
 
 	/// A tool's answer as text: its text, then each file's line.
-	fn output_text(output: &Post) -> String {
+	pub(crate) fn output_text(output: &Post) -> String {
 		output
 			.field("text")
 			.filter(|text| !text.is_empty())

@@ -44,10 +44,14 @@
 //!   the provider's voice detection creating and cancelling responses.
 //! - **Connection.** One live realtime conversation with a provider
 //!   ([`RealtimeConnection`]): `connect(config)`, `send(event)`, `recv()`,
-//!   `set_muted(bool)` and the microphone and speaker levels, its events
-//!   [`RealtimeClientEvent`] and [`RealtimeServerEvent`]. It belongs to an
-//!   agent, so it lives on the agent's behavior entity for as long as voice
-//!   is on, across turns, whoever's turn it is, and hangs up when dropped.
+//!   `set_muted(bool)`, `silence()` and the microphone and speaker levels,
+//!   its events [`RealtimeClientEvent`] and [`RealtimeServerEvent`]. It
+//!   belongs to an agent, so it lives on the agent's behavior entity and
+//!   hangs up when dropped: under `respond: Asked` for as long as voice is
+//!   on, across turns, whoever's turn it is, opened as voice turns on; under
+//!   `respond: Provider` for the turn holding it, which opens it, since a
+//!   provider responding on its own must never speak outside the agent's
+//!   turn.
 //!   The same type serves every target: the browser's own peer on wasm, a
 //!   native peer with a microphone, or a transport installed at runtime
 //!   ([`RealtimeConnection::set_transport`]), as the http transport is. A
@@ -125,8 +129,9 @@
 //!   agent speaks. For that agent, speech starting is the post it is about to
 //!   be, as the provider's voice detection or a local one reports it, and is
 //!   `InterruptTurn`, beet's own: the provider is told to cancel and never
-//!   left to decide, its item is truncated to what was heard, queued audio is
-//!   dropped at once, the post in progress closes as interrupted and the
+//!   left to decide, queued audio is dropped at once and the item truncated
+//!   to what was heard (the connection's `silence`), the post in progress
+//!   closes as interrupted, the turn's tool calls are cancelled, and the
 //!   `Sequence` moves to the person. The provider's own interruption is off,
 //!   so every provider behaves alike.
 //! - **Full duplex voice.** The same actors under a `Parallel`, the agent
@@ -134,23 +139,58 @@
 //!   the life of the call. Whether the agent stops when spoken over is its own
 //!   business, so here it is its provider's: the provider's voice detection
 //!   creates and cancels responses as it sees fit, and beet interrupts
-//!   nothing. The pump records what the
-//!   provider did, a cancelled response closing its post as interrupted and
-//!   dropping queued audio. A call ends by a condition raced against the
-//!   actors (`Race`).
+//!   nothing and asks for nothing. The pump records what the provider did, a
+//!   cancelled response closing its post as interrupted and dropping queued
+//!   audio. A call ends by a condition raced against the actors (`Race`), its
+//!   loss dropping the agent's turn, which hangs up; voice turning off ends
+//!   the turn as it closes the call.
+//!
+//! ```bsx
+//! <Thread {(Race, MountThreadStore{path:"calls"})}>
+//! 	<Parallel>
+//! 		<CreateActor name="Ann" kind="User" {UserInput}/>
+//! 		<CreateActor name="Coach" kind="Agent" {(ModelStreamer{provider:OpenAi}, RealtimeStreamer{respond:Provider})}/>
+//! 	</Parallel>
+//! 	..the call's end, a condition passing once it is over..
+//! </Thread>
+//! ```
+//!
+//! # Compaction
+//!
+//! A compacting agent's spoken turn compacts before it asks for its
+//! response, as a typed turn does before each model call (the thread model's
+//! Contexts and compaction). A compaction written while its connection is
+//! open leaves the provider's conversation holding what the summary
+//! replaces, so the connection closes and its turn opens another, primed
+//! from the compacted context, and the person is told by a
+//! `voice_reconnecting` log authored by the agent, in the closed list of
+//! kinds: a model reads nothing of it and a view shows it as a divider,
+//! `── Coach is catching up, reconnecting ──`. A held call compacts as its
+//! turn begins, never mid call.
 //!
 //! # Tools
 //!
 //! A spoken agent's tools are its routes, as a typed agent's are (the thread
-//! model's Tools), dispatched by the code `call_functions` uses, shared and
-//! never copied, each call run concurrently so speech continues while a tool
-//! works. Two tools are voice's own:
+//! model's Tools), declared in the provider's session as the connection
+//! opens and dispatched by the code `call_functions` uses, shared and never
+//! copied. Each call runs in a task of its own, so speech continues while a
+//! tool works; the call and its output are posts the connection wrote, the
+//! output sent as the call's item, and once a response has ended with every
+//! call it made answered, one more response is asked for to say what they
+//! answered. A turn under `respond: Asked` ends with the last of them. Two
+//! tools are voice's own, and a route sharing a name with one is refused:
 //!
-//! - **Delegate.** Hands long work to a text agent in a thread spawned by the
-//!   delegating post (`--spawned-by`, and `--branch-of` when the delegate
-//!   needs the conversation so far), its progress forwarded to the model as
-//!   it lands and its end answered as the call's output.
-//! - **Silence.** Lets the model say nothing, ie after a progress update.
+//! - **Delegate** (`delegate`, `{prompt}`). Hands long work to a text agent:
+//!   a request of the route its streamer names
+//!   (`RealtimeStreamer{delegate:"work"}`), ie a `ThreadRoute` posting
+//!   `{prompt}`, with the delegating post as `--spawned-by`, and as
+//!   `--branch-of` too where the delegate needs the conversation so far
+//!   (`branch`). While it runs, each completed text of an agent in a window
+//!   its post spawned is forwarded to the model as it lands,
+//!   `<progress author=Researcher>..</progress>`, and its answer is the
+//!   call's output.
+//! - **Silence** (`silence`). Lets the model say nothing, ie after a progress
+//!   update: answered at once, it asks for no response after it.
 //!
 //! # The seam
 //!

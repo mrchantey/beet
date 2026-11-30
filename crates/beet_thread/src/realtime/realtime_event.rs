@@ -29,6 +29,10 @@ pub enum RealtimeClientEvent {
 	/// Cancel the response in progress.
 	#[serde(rename = "response.cancel")]
 	ResponseCancel,
+	/// Drop the audio the provider has queued for the speaker, a WebRTC
+	/// connection's, sent after a cancel.
+	#[serde(rename = "output_audio_buffer.clear")]
+	OutputAudioClear,
 	/// Cut an item's audio to what was heard, so the conversation holds only
 	/// that.
 	#[serde(rename = "conversation.item.truncate")]
@@ -72,6 +76,9 @@ pub enum RealtimeItem {
 		/// The answer as text.
 		output: String,
 	},
+	/// Any item the pump reads nothing of.
+	#[serde(other)]
+	Other,
 }
 
 impl RealtimeItem {
@@ -129,6 +136,9 @@ pub enum RealtimeContent {
 		/// The text.
 		text: String,
 	},
+	/// Any other part, ie audio, whose transcript arrives as its own events.
+	#[serde(other)]
+	Other,
 }
 
 impl RealtimeContent {
@@ -136,6 +146,7 @@ impl RealtimeContent {
 	pub fn text(&self) -> &str {
 		match self {
 			Self::InputText { text } | Self::OutputText { text } => text,
+			Self::Other => "",
 		}
 	}
 }
@@ -204,12 +215,24 @@ pub enum RealtimeServerEvent {
 		/// The transcript.
 		transcript: String,
 	},
-	/// An item is complete, ie a function call the model made.
-	#[serde(rename = "conversation.item.done")]
-	ItemDone {
+	/// An item of a response is complete, ie a function call the model
+	/// made.
+	#[serde(rename = "response.output_item.done")]
+	ResponseItemDone {
+		/// The response it is part of.
+		response_id: SmolStr,
 		/// The item.
 		item: RealtimeItem,
 	},
+	/// The speaker began playing a response's audio, a WebRTC connection's.
+	#[serde(rename = "output_audio_buffer.started")]
+	OutputAudioStarted,
+	/// The speaker stopped playing, done or cleared, a WebRTC connection's.
+	#[serde(
+		rename = "output_audio_buffer.stopped",
+		alias = "output_audio_buffer.cleared"
+	)]
+	OutputAudioStopped,
 	/// A response ended, completed, cancelled or failed.
 	#[serde(rename = "response.done")]
 	ResponseDone {
@@ -307,5 +330,35 @@ mod test {
 			.to_json()
 			.unwrap()
 			.xpect_eq(r#"{"type":"response.create"}"#);
+		// a function call is read off its response's item, and an audio
+		// message's part is read as nothing
+		RealtimeServerEvent::parse_json(
+			r#"{"type":"response.output_item.done","response_id":"r1","output_index":0,"item":{"id":"i2","type":"function_call","status":"completed","call_id":"c1","name":"read-blob","arguments":"{}"}}"#,
+		)
+		.unwrap()
+		.xpect_eq(RealtimeServerEvent::ResponseItemDone {
+			response_id: "r1".into(),
+			item: RealtimeItem::FunctionCall {
+				call_id: "c1".into(),
+				name: "read-blob".into(),
+				arguments: "{}".into(),
+			},
+		});
+		RealtimeServerEvent::parse_json(
+			r#"{"type":"response.output_item.done","response_id":"r1","item":{"type":"message","role":"assistant","content":[{"type":"output_audio","transcript":"hi"}]}}"#,
+		)
+		.unwrap()
+		.xpect_eq(RealtimeServerEvent::ResponseItemDone {
+			response_id: "r1".into(),
+			item: RealtimeItem::Message {
+				role: RealtimeRole::Assistant,
+				content: vec![RealtimeContent::Other],
+			},
+		});
+		RealtimeServerEvent::parse_json(
+			r#"{"type":"output_audio_buffer.cleared","response_id":"r1"}"#,
+		)
+		.unwrap()
+		.xpect_eq(RealtimeServerEvent::OutputAudioStopped);
 	}
 }

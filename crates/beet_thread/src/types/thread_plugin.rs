@@ -79,7 +79,12 @@ impl Plugin for ThreadPlugin {
 			.add_observer(set_muted)
 			.add_systems(
 				PostUpdate,
-				(interrupt_on_post, pass_person_turns, forward_posts)
+				(
+					interrupt_on_post,
+					pass_person_turns,
+					forward_posts,
+					forward_progress,
+				)
 					.after(sync_windows),
 			)
 			.add_observer(insert_tool_definition);

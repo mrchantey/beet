@@ -29,6 +29,16 @@ impl LogKind for VoiceClosed {
 	const KIND: &'static str = "voice_closed";
 }
 
+/// The log of an agent's voice connection closing and reopening on its
+/// compacted context, authored by the agent, so the person hears the pause
+/// explained: read as [`VoiceOpened`] is.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceReconnecting {}
+
+impl LogKind for VoiceReconnecting {
+	const KIND: &'static str = "voice_reconnecting";
+}
+
 /// A kind of log post, its fields the post's body.
 pub trait LogKind: Serialize + serde::de::DeserializeOwned {
 	/// The kind's name, a [`PostKind`]. A kind outside beet_thread prefixes

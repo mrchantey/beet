@@ -43,6 +43,9 @@ struct WebRtcLink {
 	_on_track: HtmlEventHandler<RtcTrackEvent>,
 	/// server events, a stream of `message` events on the data channel
 	messages: HtmlEventListener<MessageEvent>,
+	/// when the speaker began playing the response it plays, as the
+	/// provider reports it
+	playing: Option<Instant>,
 }
 
 impl RealtimeLink for WebRtcLink {
@@ -55,12 +58,34 @@ impl RealtimeLink for WebRtcLink {
 	) -> LocalBoxedFuture<'_, Option<Result<RealtimeServerEvent>>> {
 		Box::pin(async move {
 			let ev = self.messages.next_event().await?;
-			Some(Self::parse_event(ev))
+			let event = Self::parse_event(ev);
+			match &event {
+				Ok(RealtimeServerEvent::OutputAudioStarted) => {
+					self.playing = Some(Instant::now());
+				}
+				Ok(RealtimeServerEvent::OutputAudioStopped) => {
+					self.playing = None;
+				}
+				_ => {}
+			}
+			Some(event)
 		})
 	}
 
 	fn set_muted(&mut self, muted: bool) {
 		self.microphone.set_enabled(!muted);
+	}
+
+	/// The provider holds what the browser's speaker has yet to play, so it
+	/// is told to drop it, and what was heard is the time since it began.
+	fn silence(&mut self) -> Duration {
+		if let Err(err) = self.send(&RealtimeClientEvent::OutputAudioClear) {
+			warn!("the speaker failed to silence: {err}");
+		}
+		self.playing
+			.take()
+			.map(|playing| playing.elapsed())
+			.unwrap_or_default()
 	}
 
 	/// The browser's levels are not measured, so both read zero.
@@ -177,6 +202,7 @@ pub(super) async fn connect_webrtc(
 		_audio: audio,
 		_on_track: on_track,
 		messages,
+		playing: None,
 	});
 	// align the live session with the requested settings (instructions, voice,
 	// ..): the session was created server-side, but an updated request or a

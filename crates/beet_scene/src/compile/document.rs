@@ -82,7 +82,9 @@ impl Namespace {
 					.ok()
 					.and_then(|key| self.dependencies.get_key_value(&key))
 					.and_then(|(key, files)| {
-						FwdPath::new(rest).ok().map(|within| (Some(key), files, within))
+						FwdPath::new(rest)
+							.ok()
+							.map(|within| (Some(key), files, within))
 					})
 			}) {
 				Some(found) => found,

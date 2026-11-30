@@ -3,18 +3,22 @@
 use crate::prelude::*;
 use crate::realtime::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use futures::future;
 use futures::future::Either;
 use std::collections::VecDeque;
 
 /// An agent's realtime connection while voice is on in its thread, on the
-/// agent's behavior entity across turns, whoever's turn it is.
+/// agent's behavior entity: across turns under [`Respond::Asked`], for the
+/// turn holding it under [`Respond::Provider`].
 ///
 /// Its pump, the task it owns, opens the connection and moves events both
 /// ways for as long as it is open: the transcripts in as posts, every post
-/// it did not write out as an item ([`forward_posts`]). Removed, as voice
-/// turns off or the behavior despawns, it drops the pump and the connection
-/// hangs up.
+/// it did not write out as an item ([`forward_posts`]), each tool call
+/// answered concurrently through the agent's routes, and a delegate's
+/// progress out as it lands ([`forward_progress`]). Removed, as voice turns
+/// off, a held call's turn ends or the behavior despawns, it drops the pump
+/// and the connection hangs up.
 #[derive(Component)]
 pub(crate) struct RealtimeCall {
 	/// What the pump sends the connection, in order.
@@ -29,8 +33,18 @@ pub(crate) struct RealtimeCall {
 	items: HashMap<SmolStr, PostId>,
 	/// Each response asked for and not yet begun, in order.
 	asks: VecDeque<Ask>,
-	/// Each response begun, by its id.
-	responding: HashMap<SmolStr, Ask>,
+	/// Each response begun and not yet settled, by its id.
+	responses: HashMap<SmolStr, Responding>,
+	/// Each response beet cancelled, whose transcripts are dropped as they
+	/// land, until it ends.
+	cancelled: HashSet<SmolStr>,
+	/// Each tool call running, by its call id.
+	tools: HashMap<SmolStr, ToolCall>,
+	/// Each delegate running, by its delegating post, and the posts of its
+	/// thread already forwarded.
+	delegates: HashMap<PostRef, HashSet<PostId>>,
+	/// The turn holding the call, under [`Respond::Provider`].
+	holder: Option<OnceValue<ResponseEnd>>,
 	/// The id the next ask takes.
 	next_ask: u64,
 	/// The ask whose response the microphone is muted for.
@@ -41,8 +55,8 @@ pub(crate) struct RealtimeCall {
 	muted: bool,
 	/// Why the connection failed or closed, once it has.
 	failed: Option<String>,
-	/// The provider and model its posts' metadata names.
-	model: (SmolStr, SmolStr),
+	/// The streamer whose connection it is.
+	streamer: RealtimeStreamer,
 	_pump: AsyncTask,
 }
 
@@ -50,6 +64,9 @@ pub(crate) struct RealtimeCall {
 enum CallCommand {
 	Send(RealtimeClientEvent),
 	Mute(bool),
+	/// Silence the speaker, truncating the item it was playing, if any, to
+	/// what was heard.
+	Silence(Option<SmolStr>),
 }
 
 /// One response an agent's turn asked for.
@@ -59,7 +76,31 @@ struct Ask {
 	waiter: Option<OnceValue<ResponseEnd>>,
 }
 
-/// How a response a turn asked for ended.
+/// One response begun, settled once it has ended and each of its tool calls
+/// is answered.
+#[derive(Default)]
+struct Responding {
+	/// The ask it answers, `None` for a response the provider created.
+	ask: Option<Ask>,
+	/// The item whose audio it speaks.
+	item: Option<SmolStr>,
+	/// Its tool calls yet to answer.
+	calls: usize,
+	/// Whether a call of it asks for a response once answered, which every
+	/// call but the silence tool's does.
+	follow: bool,
+	/// How it ended, `true` when cancelled, `None` while it runs.
+	ended: Option<bool>,
+}
+
+/// A tool call running, its task cancelled when dropped.
+struct ToolCall {
+	/// The response that made it.
+	response: SmolStr,
+	task: AsyncTask,
+}
+
+/// How a response a turn asked for ended, or a held call.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ResponseEnd {
 	/// It said what it had to say.
@@ -72,16 +113,33 @@ pub(crate) enum ResponseEnd {
 	Failed(String),
 }
 
+/// What an event asks of the world once the call has applied it.
+enum Effect {
+	/// Cut the agent's turn short: speech started over its response.
+	Interrupt,
+	/// Answer a tool call the model made in `response`.
+	Dispatch {
+		response: SmolStr,
+		call: OwnedFunctionCall,
+	},
+}
+
 impl RealtimeCall {
 	/// Open a connection for every agent beneath `window` that speaks
-	/// ([`RealtimeStreamer`]) and has none.
+	/// ([`RealtimeStreamer`]) under [`Respond::Asked`] and has none; an agent
+	/// the provider responds for opens its own as its turn holds it.
 	///
 	/// ## Errors
 	///
 	/// Errors as [`Self::open`] does.
 	pub(crate) fn open_all(world: &mut World, window: Entity) -> Result {
 		for agent in Self::speakers(world, window) {
-			Self::open(world, agent)?;
+			let asked = world
+				.get::<RealtimeStreamer>(agent)
+				.is_some_and(|streamer| streamer.respond == Respond::Asked);
+			if asked {
+				Self::open(world, agent)?;
+			}
 		}
 		Ok(())
 	}
@@ -119,12 +177,14 @@ impl RealtimeCall {
 	}
 
 	/// Open the agent at `agent`'s connection if it has none: primed from
-	/// its context ([`RealtimePriming`]), through the transport declared at
-	/// or above it, else the target's own ([`RealtimeConnection::connect`]).
+	/// its context ([`RealtimePriming`]), declaring its tools and voice's
+	/// own, through the transport declared at or above it, else the
+	/// target's own ([`RealtimeConnection::connect`]).
 	///
 	/// ## Errors
 	///
-	/// Errors when the agent is in no window, or its streamer is refused.
+	/// Errors when the agent is in no window, or its tools or session are
+	/// refused.
 	pub(crate) fn open(world: &mut World, agent: Entity) -> Result {
 		if world.entity(agent).contains::<Self>() {
 			return Ok(());
@@ -135,7 +195,11 @@ impl RealtimeCall {
 			.ok_or_else(|| {
 				bevyhow!("the agent {agent} has no `RealtimeStreamer`")
 			})?;
-		streamer.refuse()?;
+		let tools = world.with_state::<ThreadQuery, _>(|query| {
+			query.tools(agent).map(|tools| {
+				tools.into_iter().map(|(_, tool)| tool).collect::<Vec<_>>()
+			})
+		})?;
 		let (priming, seen, person_muted, transport) =
 			world.with_state::<(
 				ThreadRecordsQuery,
@@ -154,7 +218,7 @@ impl RealtimeCall {
 					.xok()
 			})?;
 		let config = RealtimeConfig {
-			session: streamer.session(priming.instructions)?,
+			session: streamer.session(priming.instructions, &tools)?,
 			key: None,
 		};
 		let (outgoing, commands) = async_channel::unbounded();
@@ -165,13 +229,17 @@ impl RealtimeCall {
 			own: default(),
 			items: default(),
 			asks: default(),
-			responding: default(),
+			responses: default(),
+			cancelled: default(),
+			tools: default(),
+			delegates: default(),
+			holder: None,
 			next_ask: 0,
 			turn_muted: None,
 			person_muted,
 			muted: false,
 			failed: None,
-			model: (streamer.provider_slug(), streamer.model_slug()),
+			streamer,
 			_pump: world.entity_mut(agent).run_task_local(move |agent| {
 				Self::pump(agent, transport, config, commands)
 			}),
@@ -184,11 +252,38 @@ impl RealtimeCall {
 		Ok(())
 	}
 
+	/// Close the agent at `agent`'s connection, its context compacted, so
+	/// its next turn opens one primed from the summary, and tell the person
+	/// why the pause, by a [`VoiceReconnecting`] log authored by the agent.
+	/// An agent with no connection has nothing to reconnect.
+	///
+	/// ## Errors
+	///
+	/// Errors when the agent is in no window.
+	pub(crate) fn reconnect(world: &mut World, agent: Entity) -> Result {
+		if world.entity_mut(agent).take::<Self>().is_none() {
+			return Ok(());
+		}
+		world.with_state::<ThreadRecordsQuery, _>(|mut query| -> Result {
+			let post = Post::new_log(
+				query.actor_id(agent)?,
+				query.thread_id(agent)?,
+				&VoiceReconnecting {},
+			)?;
+			query.push_post(agent, post)
+		})
+	}
+
 	/// Queue `event` for the connection, in order behind what was queued
 	/// before.
 	fn send(&self, event: RealtimeClientEvent) {
+		self.command(CallCommand::Send(event));
+	}
+
+	/// Queue `command` for the pump.
+	fn command(&self, command: CallCommand) {
 		// a closed queue is a pump that has ended, which recorded why
-		let _ = self.outgoing.try_send(CallCommand::Send(event));
+		let _ = self.outgoing.try_send(command);
 	}
 
 	/// Send the microphone's mute if it changed: muted while the person
@@ -197,27 +292,38 @@ impl RealtimeCall {
 		let muted = self.person_muted || self.turn_muted.is_some();
 		if muted != self.muted {
 			self.muted = muted;
-			let _ = self.outgoing.try_send(CallCommand::Mute(muted));
+			self.command(CallCommand::Mute(muted));
 		}
+	}
+
+	/// The call of the agent at `agent`, opened if it has none, refusing
+	/// one whose connection failed.
+	///
+	/// ## Errors
+	///
+	/// Errors when the call fails to open, or its connection failed.
+	fn opened(world: &mut World, agent: Entity) -> Result<Mut<'_, Self>> {
+		Self::open(world, agent)?;
+		let call = world.get_mut::<Self>(agent).unwrap();
+		if let Some(failed) = &call.failed {
+			bevybail!("{failed}");
+		}
+		call.xok()
 	}
 
 	/// Ask for one response for the agent at `agent`'s turn, the microphone
 	/// muted for it when `mute`, answering the ask's id and the end of its
-	/// response.
+	/// response, tool calls and the responses following them included.
 	///
 	/// ## Errors
 	///
-	/// Errors when the agent has no call, or its connection failed.
+	/// Errors when the call fails to open, or its connection failed.
 	pub(crate) fn ask(
 		world: &mut World,
 		agent: Entity,
 		mute: bool,
 	) -> Result<(u64, OnceValueRx<ResponseEnd>)> {
-		Self::open(world, agent)?;
-		let mut call = world.get_mut::<Self>(agent).unwrap();
-		if let Some(failed) = &call.failed {
-			bevybail!("{failed}");
-		}
+		let mut call = Self::opened(world, agent)?;
 		let id = call.next_ask;
 		call.next_ask += 1;
 		let (waiter, end) = OnceValue::oneshot();
@@ -233,9 +339,26 @@ impl RealtimeCall {
 		(id, end).xok()
 	}
 
+	/// Hold the agent at `agent`'s call for its turn, the provider
+	/// responding as it sees fit, answering how the call ended.
+	///
+	/// ## Errors
+	///
+	/// Errors when the call fails to open, or its connection failed.
+	pub(crate) fn hold(
+		world: &mut World,
+		agent: Entity,
+	) -> Result<OnceValueRx<ResponseEnd>> {
+		let mut call = Self::opened(world, agent)?;
+		let (holder, end) = OnceValue::oneshot();
+		call.holder = Some(holder);
+		end.xok()
+	}
+
 	/// Let go of the ask `id` of the agent at `agent`, its turn having
 	/// ended, opening the microphone it muted. When `cancel`, its turn was
-	/// cut short, so a response still to come or in progress is cancelled.
+	/// cut short, so a response still to come or in progress is cancelled
+	/// and its tool calls with it.
 	pub(crate) fn release(
 		world: &mut World,
 		agent: Entity,
@@ -254,19 +377,90 @@ impl RealtimeCall {
 		}
 	}
 
-	/// Cancel the response of the ask `id`: in progress, at once; still to
+	/// Hang up the call the agent at `agent`'s turn held.
+	pub(crate) fn hang_up(world: &mut World, agent: Entity) {
+		world.entity_mut(agent).remove::<Self>();
+	}
+
+	/// Cancel the response of the ask `id`: in progress, at once, the
+	/// speaker silenced and its item truncated to what was heard; still to
 	/// begin, as it does.
 	fn cancel(&mut self, id: u64) {
 		if let Some(ask) = self.asks.iter_mut().find(|ask| ask.id == id) {
 			ask.waiter = None;
 			return;
 		}
-		if let Some((_, ask)) =
-			self.responding.iter_mut().find(|(_, ask)| ask.id == id)
-		{
+		let Some((response, responding)) =
+			self.responses.iter_mut().find(|(_, responding)| {
+				responding.ask.as_ref().is_some_and(|ask| ask.id == id)
+			})
+		else {
+			return;
+		};
+		let response = response.clone();
+		if let Some(ask) = &mut responding.ask {
 			ask.waiter = None;
-			self.send(RealtimeClientEvent::ResponseCancel);
 		}
+		responding.calls = 0;
+		let item = responding.item.clone();
+		let running = responding.ended.is_none();
+		self.tools.retain(|_, call| call.response != response);
+		if running {
+			self.send(RealtimeClientEvent::ResponseCancel);
+			self.command(CallCommand::Silence(item.clone()));
+			if let Some(item) = item {
+				self.items.remove(&item);
+			}
+			self.cancelled.insert(response);
+		} else {
+			self.settle(&response);
+		}
+	}
+
+	/// Settle the response `id` once it has ended and every tool call it
+	/// made is answered: a response asked for once calls are answered,
+	/// unless the turn asking is gone, else its ask ended as it did.
+	fn settle(&mut self, id: &SmolStr) {
+		let Some(responding) = self.responses.get(id) else {
+			return;
+		};
+		let (Some(cancelled), 0) = (responding.ended, responding.calls) else {
+			return;
+		};
+		let Responding { ask, follow, .. } = self.responses.remove(id).unwrap();
+		let wanted = ask.as_ref().is_none_or(|ask| ask.waiter.is_some());
+		match (ask, follow && !cancelled && wanted) {
+			(ask, true) => {
+				self.send(RealtimeClientEvent::ResponseCreate);
+				if let Some(ask) = ask {
+					self.asks.push_front(ask);
+				}
+			}
+			(Some(ask), false) => self.end_ask(ask, match cancelled {
+				true => ResponseEnd::Cancelled,
+				false => ResponseEnd::Completed,
+			}),
+			(None, false) => {}
+		}
+	}
+
+	/// End `ask` with `end`, opening the microphone it muted.
+	fn end_ask(&mut self, ask: Ask, end: ResponseEnd) {
+		if self.turn_muted == Some(ask.id) {
+			self.turn_muted = None;
+			self.sync_mute();
+		}
+		if let Some(waiter) = ask.waiter {
+			waiter.signal(end);
+		}
+	}
+
+	/// Whether a turn is waiting on a response of this call.
+	fn asking(&self) -> bool {
+		self.asks
+			.iter()
+			.chain(self.responses.values().filter_map(|r| r.ask.as_ref()))
+			.any(|ask| ask.waiter.is_some())
 	}
 
 	/// Open the connection, then move events both ways until it closes or
@@ -307,6 +501,18 @@ impl RealtimeCall {
 				Either::Left(Ok(CallCommand::Mute(muted))) => {
 					connection.set_muted(muted);
 				}
+				Either::Left(Ok(CallCommand::Silence(item))) => {
+					let heard = connection.silence();
+					if let Some(item_id) = item {
+						connection.send(
+							&RealtimeClientEvent::ItemTruncate {
+								item_id,
+								content_index: 0,
+								audio_end_ms: heard.as_millis() as u32,
+							},
+						)?;
+					}
+				}
 				// the call is gone, so hang up
 				Either::Left(Err(_)) => return Ok(()),
 				Either::Right(Some(Ok(event))) => {
@@ -336,24 +542,17 @@ impl RealtimeCall {
 		agent
 			.with_world(move |world, entity| -> Result {
 				error!("{message}");
-				let (actor, thread) = world
-					.with_state::<ThreadRecordsQuery, _>(
-						|query| -> Result<_> {
-							(query.actor_id(entity)?, query.thread_id(entity)?)
-								.xok()
-						},
-					)?;
-				world.with_state::<ThreadRecordsQuery, _>(|mut query| {
-					query.push_post(
-						entity,
-						AgentPost::new_error(
-							actor,
-							thread,
+				world.with_state::<ThreadRecordsQuery, _>(
+					|mut query| -> Result {
+						let post = AgentPost::new_error(
+							query.actor_id(entity)?,
+							query.thread_id(entity)?,
 							message.clone(),
 							PostStatus::Completed,
-						),
-					)
-				})?;
+						);
+						query.push_post(entity, post)
+					},
+				)?;
 				if let Some(mut call) = world.get_mut::<Self>(entity) {
 					call.end_all(ResponseEnd::Failed(message.clone()));
 					call.failed = Some(message);
@@ -363,149 +562,387 @@ impl RealtimeCall {
 			.await?
 	}
 
-	/// End every ask with `end`.
+	/// End every ask, and the turn holding the call, with `end`.
 	fn end_all(&mut self, end: ResponseEnd) {
 		let asks = self
 			.asks
 			.drain(..)
-			.chain(self.responding.drain().map(|(_, ask)| ask))
+			.chain(self.responses.drain().filter_map(|(_, r)| r.ask))
+			.filter_map(|ask| ask.waiter)
+			.chain(self.holder.take())
 			.collect::<Vec<_>>();
-		for waiter in asks.into_iter().filter_map(|ask| ask.waiter) {
+		for waiter in asks {
 			waiter.signal(end.clone());
 		}
 	}
 
-	/// Apply one server event to the records of the agent at `agent`.
+	/// Apply one server event to the call and records of the agent at
+	/// `agent`, then do what it asks of the world.
 	fn receive(
 		world: &mut World,
 		agent: Entity,
 		event: RealtimeServerEvent,
 	) -> Result {
-		world
-			.with_state::<(Query<&mut Self>, ThreadRecordsQuery, Query<&VoiceState>), _>(
-				|(mut calls, mut query, states)| -> Result {
-					let Ok(mut call) = calls.get_mut(agent) else {
-						return Ok(());
-					};
-					let actor = query.actor_id(agent)?;
-					let thread = query.thread_id(agent)?;
-					let window = query.thread_entity(agent)?;
-					let person = states
-						.get(window)
-						.ok()
-						.and_then(|state| state.person().clone());
-					let mut records = query.records_mut(agent)?;
-					use RealtimeServerEvent::*;
-					match event {
-						InputTranscriptDelta { item_id, delta } => {
-							let person = records.author(person.as_ref())?;
-							call.transcribe(
-								&mut records,
-								item_id,
-								(person, thread),
-								Transcript::Delta(delta),
-								None,
-							);
-						}
-						InputTranscriptDone {
-							item_id,
-							transcript,
-						} => {
-							let person = records.author(person.as_ref())?;
-							call.transcribe(
-								&mut records,
-								item_id,
-								(person, thread),
-								Transcript::Done(transcript),
-								None,
-							);
-						}
-						ResponseCreated { response } => {
-							match call.asks.pop_front() {
-								Some(Ask { waiter: None, id }) => {
-									// its turn was cut short before it began
-									call.send(
-										RealtimeClientEvent::ResponseCancel,
-									);
-									call.responding.insert(response.id, Ask {
-										id,
-										waiter: None,
-									});
-								}
-								Some(ask) => {
-									call.responding.insert(response.id, ask);
-								}
-								None => {}
-							}
-						}
-						OutputTranscriptDelta {
-							response_id,
-							item_id,
-							delta,
-						} => {
-							call.transcribe(
-								&mut records,
-								item_id,
-								(actor, thread),
-								Transcript::Delta(delta),
-								Some(response_id),
-							);
-						}
-						OutputTranscriptDone {
-							response_id,
-							item_id,
-							transcript,
-						} => {
-							call.transcribe(
-								&mut records,
-								item_id,
-								(actor, thread),
-								Transcript::Done(transcript),
-								Some(response_id),
-							);
-						}
-						ResponseDone { response } => {
-							let cancelled = response.is_cancelled();
-							if cancelled {
-								call.close_interrupted(&mut records, &actor);
-							}
-							if let Some(ask) =
-								call.responding.remove(&response.id)
-							{
-								if call.turn_muted == Some(ask.id) {
-									call.turn_muted = None;
-									call.sync_mute();
-								}
-								if let Some(waiter) = ask.waiter {
-									waiter.signal(match cancelled {
-										true => ResponseEnd::Cancelled,
-										false => ResponseEnd::Completed,
-									});
-								}
-							}
-						}
-						Error { error } => {
-							warn!(
-								"the realtime provider refused: {}",
-								error.message
-							);
-							records.upsert_post(AgentPost::new_error(
-								actor,
-								thread,
-								error.message,
-								PostStatus::Completed,
-							));
-						}
-						SessionCreated
-						| SessionUpdated
-						| SpeechStarted { .. }
-						| SpeechStopped { .. }
-						| ItemDone { .. }
-						| Other => {}
+		let yields = world.entity(agent).contains::<InterruptOnPost>()
+			&& world.entity(agent).contains::<AgentTurn>();
+		let effects = world.with_state::<(
+			Query<&mut Self>,
+			ThreadRecordsQuery,
+			Query<&VoiceState>,
+		), _>(
+			|(mut calls, mut query, states)| -> Result<_> {
+				let Ok(mut call) = calls.get_mut(agent) else {
+					return Ok(Vec::new());
+				};
+				let actor = query.actor_id(agent)?;
+				let thread = query.thread_id(agent)?;
+				let window = query.thread_entity(agent)?;
+				let person = states
+					.get(window)
+					.ok()
+					.and_then(|state| state.person().clone());
+				let mut records = query.records_mut(agent)?;
+				call.apply(&mut records, (actor, thread), person, yields, event)
+			},
+		)?;
+		for effect in effects {
+			match effect {
+				Effect::Interrupt => {
+					world.trigger(InterruptTurn::new(agent));
+				}
+				Effect::Dispatch { response, call } => {
+					Self::dispatch(world, agent, response, call);
+				}
+			}
+		}
+		Ok(())
+	}
+
+	/// Apply one server event to `records`, as the agent `actor` whose
+	/// call this is, answering what it asks of the world. `yields` when
+	/// the agent yields to speech in the turn it is taking.
+	fn apply(
+		&mut self,
+		records: &mut ThreadRecords,
+		(actor, thread): (ActorId, ThreadId),
+		person: Option<ActorId>,
+		yields: bool,
+		event: RealtimeServerEvent,
+	) -> Result<Vec<Effect>> {
+		use RealtimeServerEvent::*;
+		let mut effects = Vec::new();
+		match event {
+			// speech starting is the post it is about to be, so it cuts
+			// short a turn that yields to one, beet's own interrupt
+			SpeechStarted { .. } if yields && self.asking() => {
+				effects.push(Effect::Interrupt);
+			}
+			InputTranscriptDelta { item_id, delta } => {
+				let person = records.author(person.as_ref())?;
+				self.transcribe(
+					records,
+					item_id,
+					(person, thread),
+					Transcript::Delta(delta),
+					None,
+				);
+			}
+			InputTranscriptDone {
+				item_id,
+				transcript,
+			} => {
+				let person = records.author(person.as_ref())?;
+				self.transcribe(
+					records,
+					item_id,
+					(person, thread),
+					Transcript::Done(transcript),
+					None,
+				);
+			}
+			ResponseCreated { response } => {
+				let ask = self.asks.pop_front();
+				// its turn was cut short before it began
+				if ask.as_ref().is_some_and(|ask| ask.waiter.is_none()) {
+					self.send(RealtimeClientEvent::ResponseCancel);
+					self.cancelled.insert(response.id.clone());
+				}
+				self.responses
+					.insert(response.id, Responding { ask, ..default() });
+			}
+			OutputTranscriptDelta {
+				response_id,
+				item_id,
+				delta,
+			} if !self.cancelled.contains(&response_id) => {
+				self.speaks(&response_id, &item_id);
+				self.transcribe(
+					records,
+					item_id,
+					(actor, thread),
+					Transcript::Delta(delta),
+					Some(response_id),
+				);
+			}
+			OutputTranscriptDone {
+				response_id,
+				item_id,
+				transcript,
+			} if !self.cancelled.contains(&response_id) => {
+				self.speaks(&response_id, &item_id);
+				self.transcribe(
+					records,
+					item_id,
+					(actor, thread),
+					Transcript::Done(transcript),
+					Some(response_id),
+				);
+			}
+			ResponseItemDone {
+				response_id,
+				item:
+					RealtimeItem::FunctionCall {
+						call_id,
+						name,
+						arguments,
+					},
+			} if !self.cancelled.contains(&response_id) => {
+				let post = AgentPost::new_function_call(
+					actor,
+					thread,
+					name.as_str(),
+					call_id.as_str(),
+					arguments,
+					PostStatus::Completed,
+				);
+				self.write(records, post.clone(), Some(response_id.clone()));
+				let responding =
+					self.responses.entry(response_id.clone()).or_default();
+				responding.calls += 1;
+				responding.follow |= name != RealtimeStreamer::SILENCE;
+				if let Some(AgentPost::FunctionCall(call)) =
+					AgentPost::new(&post)
+				{
+					effects.push(Effect::Dispatch {
+						response: response_id,
+						call: call.into_owned(),
+					});
+				}
+			}
+			ResponseDone { response } => {
+				let cancelled = response.is_cancelled();
+				// the provider cancelled it, so what it had queued is dropped
+				let ours = self.cancelled.remove(&response.id);
+				if cancelled {
+					self.close_interrupted(records, &actor);
+					if !ours {
+						self.command(CallCommand::Silence(None));
 					}
-					Ok(())
-				},
-			)
+				}
+				self.responses.entry(response.id.clone()).or_default().ended =
+					Some(cancelled);
+				self.settle(&response.id);
+			}
+			Error { error } => {
+				warn!("the realtime provider refused: {}", error.message);
+				records.upsert_post(AgentPost::new_error(
+					actor,
+					thread,
+					error.message,
+					PostStatus::Completed,
+				));
+			}
+			_ => {}
+		}
+		effects.xok()
+	}
+
+	/// Note that `response` speaks the item `item`, the one a cancel
+	/// truncates.
+	fn speaks(&mut self, response: &SmolStr, item: &SmolStr) {
+		if let Some(responding) = self.responses.get_mut(response) {
+			responding.item = Some(item.clone());
+		}
+	}
+
+	/// Write `post` as the call's own, with the metadata of `response` if
+	/// it is a response's.
+	fn write(
+		&mut self,
+		records: &mut ThreadRecords,
+		post: Post,
+		response: Option<SmolStr>,
+	) {
+		let id = post.id();
+		if let Some(response) = response
+			&& records.meta(id).is_none()
+		{
+			records.set_meta(ResponseMeta {
+				post_id: id,
+				provider_slug: self.streamer.provider_slug(),
+				model_slug: self.streamer.model_slug(),
+				response_id: response,
+				response_stored: false,
+				usage: None,
+				read: records.read_through(),
+			});
+		}
+		self.own.insert(id);
+		records.upsert_post(post);
+	}
+
+	/// Answer the tool call `call` the model made in `response`, in a task
+	/// of its own so speech continues while it runs: the silence tool at
+	/// once, the delegate tool by the route it names, any other by the
+	/// agent's routes.
+	fn dispatch(
+		world: &mut World,
+		agent: Entity,
+		response: SmolStr,
+		call: OwnedFunctionCall,
+	) {
+		let Some(streamer) =
+			world.get::<Self>(agent).map(|call| call.streamer.clone())
+		else {
+			return;
+		};
+		let now = |answer: ToolAnswer, world: &mut World| {
+			if let Err(err) = Self::answered(
+				world,
+				agent,
+				response.clone(),
+				call.clone(),
+				answer,
+			) {
+				world.handle_command_error::<Self>(err);
+			}
+		};
+		if call.name() == RealtimeStreamer::SILENCE {
+			now(ToolAnswer::Text("Silent: nothing was said.".into()), world);
+			return;
+		}
+		let delegate = match call.name() == RealtimeStreamer::DELEGATE {
+			true => {
+				match Self::delegate_request(world, agent, &streamer, &call) {
+					Ok(request) => Some(request),
+					Err(err) => {
+						now(
+							ToolAnswer::Text(format!(
+								"Function call refused '{}': {err}",
+								call.name()
+							)),
+							world,
+						);
+						return;
+					}
+				}
+			}
+			false => None,
+		};
+		let call_id = SmolStr::new(call.call_id());
+		let answering = response.clone();
+		let task = world.entity_mut(agent).run_task_local(
+			move |entity: AsyncEntity| async move {
+				let router = ToolAnswer::router(&entity).await?;
+				let answer = match (delegate, router) {
+					(Some(request), Some(router)) => {
+						let router = entity.world().entity(router);
+						ToolAnswer::exchange(&router, request, &call).await
+					}
+					(_, router) => {
+						ToolAnswer::call(&entity, router, &call).await
+					}
+				};
+				entity
+					.with_world(move |world, agent| {
+						Self::answered(world, agent, answering, call, answer)
+					})
+					.await?
+			},
+		);
+		if let Some(mut call) = world.get_mut::<Self>(agent) {
+			call.tools.insert(call_id, ToolCall { response, task });
+		}
+	}
+
+	/// The request the delegate tool's `call` makes of the route its
+	/// streamer names: the person's words as `prompt`, the delegating post
+	/// as `--spawned-by`, and as `--branch-of` too where the delegate
+	/// continues the conversation, its progress watched from now.
+	///
+	/// ## Errors
+	///
+	/// Errors when the streamer names no delegate route, or the call holds
+	/// no `prompt`.
+	fn delegate_request(
+		world: &mut World,
+		agent: Entity,
+		streamer: &RealtimeStreamer,
+		call: &OwnedFunctionCall,
+	) -> Result<Request> {
+		if streamer.delegate.is_empty() {
+			bevybail!("this agent names no delegate route");
+		}
+		let args = json_ext::from_str::<DelegateArgs>(call.arguments())?;
+		let thread = world.with_state::<ThreadRecordsQuery, _>(|query| {
+			query.thread_id(agent)
+		})?;
+		let delegating = PostRef::new(thread, call.post());
+		let mut request = Request::get(streamer.delegate.as_str())
+			.with_param("prompt", &args.prompt)
+			.with_param("spawned-by", &delegating.to_string());
+		if streamer.branch {
+			request = request.with_param("branch-of", &delegating.to_string());
+		}
+		if let Some(mut call) = world.get_mut::<Self>(agent) {
+			call.delegates.insert(delegating, default());
+		}
+		request.xok()
+	}
+
+	/// Write the output `answer` of `call`, made in `response`, as the
+	/// call's own, send it to the connection and settle the response.
+	///
+	/// ## Errors
+	///
+	/// Errors when the agent is in no window.
+	fn answered(
+		world: &mut World,
+		agent: Entity,
+		response: SmolStr,
+		call: OwnedFunctionCall,
+		answer: ToolAnswer,
+	) -> Result {
+		world.with_state::<(Query<&mut Self>, ThreadRecordsQuery), _>(
+			|(mut calls, mut query)| -> Result {
+				let Ok(mut this) = calls.get_mut(agent) else {
+					return Ok(());
+				};
+				let call_id = SmolStr::new(call.call_id());
+				// the task answering is this call's own, so let it finish
+				if let Some(ToolCall { task, .. }) = this.tools.remove(&call_id)
+				{
+					task.detach();
+				}
+				let post = answer.into_post(
+					query.actor_id(agent)?,
+					query.thread_id(agent)?,
+					&call,
+				);
+				let output = RealtimePriming::output_text(&post);
+				this.write(&mut *query.records_mut(agent)?, post, None);
+				this.delegates
+					.retain(|delegating, _| delegating.post() != call.post());
+				this.send(RealtimeClientEvent::ItemCreate {
+					item: RealtimeItem::FunctionCallOutput { call_id, output },
+				});
+				if let Some(responding) = this.responses.get_mut(&response) {
+					responding.calls = responding.calls.saturating_sub(1);
+				}
+				this.settle(&response);
+				Ok(())
+			},
+		)
 	}
 
 	/// Write a transcript's change as the post of `item`, by `author`,
@@ -546,26 +983,11 @@ impl RealtimeCall {
 				AgentPost::new_text(author, thread, text, PostStatus::Completed)
 			}
 		};
-		let id = post.id();
 		match post.status() {
-			PostStatus::InProgress => self.items.insert(item, id),
+			PostStatus::InProgress => self.items.insert(item, post.id()),
 			_ => self.items.remove(&item),
 		};
-		if let Some(response) = response
-			&& records.meta(id).is_none()
-		{
-			records.set_meta(ResponseMeta {
-				post_id: id,
-				provider_slug: self.model.0.clone(),
-				model_slug: self.model.1.clone(),
-				response_id: response,
-				response_stored: false,
-				usage: None,
-				read: records.read_through(),
-			});
-		}
-		self.own.insert(id);
-		records.upsert_post(post);
+		self.write(records, post, response);
 	}
 
 	/// Close each of `agent`'s transcripts in progress as interrupted, a
@@ -590,6 +1012,13 @@ impl RealtimeCall {
 	}
 }
 
+/// The arguments of the delegate tool.
+#[derive(Deserialize)]
+struct DelegateArgs {
+	/// The person's own words, verbatim.
+	prompt: String,
+}
+
 /// A change to a streaming transcript.
 enum Transcript {
 	Delta(String),
@@ -603,7 +1032,7 @@ impl Drop for RealtimeCall {
 
 /// Forward to each connection every post it did not write that landed since
 /// it last looked, as an item ([`RealtimePriming::forwarded`]), ie a typed
-/// note or a delegate's progress.
+/// note or a delegate's answer.
 pub(crate) fn forward_posts(
 	mut calls: Populated<(Entity, &ActorRef, &mut RealtimeCall)>,
 	query: ThreadRecordsQuery,
@@ -622,5 +1051,314 @@ pub(crate) fn forward_posts(
 		for item in items {
 			call.send(RealtimeClientEvent::ItemCreate { item });
 		}
+	}
+}
+
+/// Forward to each connection a running delegate's progress as it lands:
+/// each completed text of an agent in a window its delegating post spawned
+/// (the window's [`ThreadEntry`] naming it `spawned_by`), once.
+pub(crate) fn forward_progress(
+	mut calls: Populated<&mut RealtimeCall>,
+	windows: Query<(&ThreadEntry, &ThreadRecords)>,
+) {
+	for mut call in calls.iter_mut().filter(|call| !call.delegates.is_empty()) {
+		let mut items = Vec::new();
+		for (entry, records) in windows.iter() {
+			let Some(forwarded) = entry
+				.params()
+				.spawned_by
+				.as_ref()
+				.and_then(|delegating| call.delegates.get_mut(delegating))
+			else {
+				continue;
+			};
+			for view in records.content_posts().filter(|view| {
+				view.actor.kind() == ActorKind::Agent
+					&& view.post.kind() == &PostKind::Text
+					&& view.post.status() == PostStatus::Completed
+			}) {
+				if forwarded.insert(view.post.id()) {
+					items.push(RealtimeItem::message(
+						RealtimeRole::User,
+						format!(
+							"<progress author={}>{}</progress>",
+							view.actor.name(),
+							view.post
+						),
+					));
+				}
+			}
+		}
+		for item in items {
+			call.send(RealtimeClientEvent::ItemCreate { item });
+		}
+	}
+}
+
+#[cfg(all(test, feature = "agent"))]
+mod test {
+	use crate::prelude::*;
+	use crate::realtime::realtime_streamer::voice_test::*;
+	use crate::realtime::*;
+	use crate::types::hold_thread::held_test::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A tool answering once its writer's gate is released, ie slow work.
+	const SLOW: &str = r#"
+<Thread {(Sequence, MountThreadStore{path:"slow"})}>
+	<CreateActor name="Asker" kind="User"/>
+	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Hold("checked")]}}/>
+</Thread>
+"#;
+
+	/// A delegate: a researcher reporting progress, then a writer answering
+	/// once its gate is released.
+	const WORKER: &str = r#"
+<Thread {(Sequence, MountThreadStore{path:"work"})}>
+	<CreateActor name="Asker" kind="User"/>
+	<CreateActor name="Researcher" kind="Agent" {MockPostStreamer{script:[Text("found it")]}}/>
+	<CreateActor name="Writer" kind="Agent" {MockPostStreamer{script:[Hold("all done")]}}/>
+</Thread>
+"#;
+
+	/// A call of `tool` with `arguments`, saying `say` after it.
+	fn call(tool: &str, arguments: Value, say: &str) -> MockVoice {
+		MockVoice::Call {
+			tool: tool.into(),
+			arguments,
+			say: say.into(),
+		}
+	}
+
+	/// Release every held writer of a tool's thread.
+	fn release_writers(world: &mut World) {
+		for streamer in world.query::<&MockPostStreamer>().iter(world) {
+			streamer.gate().release();
+		}
+	}
+
+	/// The names of the tools the mock's first connection declared.
+	fn declared(world: &mut World) -> Vec<String> {
+		mock(world)
+			.records()
+			.into_iter()
+			.find_map(|record| match record {
+				MockRecord::Connected(session) => session.tools,
+				_ => None,
+			})
+			.unwrap()
+			.into_iter()
+			.filter_map(|tool| tool.name)
+			.collect()
+	}
+
+	/// The outputs the connections were sent, in order.
+	fn outputs(world: &mut World) -> Vec<String> {
+		heard(world)
+			.into_iter()
+			.filter_map(|heard| {
+				heard.strip_prefix("output: ").map(String::from)
+			})
+			.collect()
+	}
+
+	/// A spoken agent's tools are its routes, declared with voice's own: a
+	/// call is answered through its router, one it lacks refused as its
+	/// not-found, and each answer asks for the response that says it.
+	#[beet_core::test]
+	async fn a_call_is_answered_through_the_agents_routes() {
+		let store = BlobStore::temp();
+		store
+			.insert(&fwd_path!("note.txt"), "a note".to_string())
+			.await
+			.unwrap();
+		let (mut app, root) = spoken(
+			&store,
+			&chat_with(
+				1,
+				AGENT,
+				"<Router><StoreToolset read_only=true/></Router>",
+			),
+			MockRealtime::with_script([
+				MockVoice::Said("read it".into()),
+				call("read-blob", value!({"path": "note.txt"}), ""),
+				call("write-text", value!({"path": "b.txt", "text": "b"}), ""),
+				MockVoice::Reply("it says a note".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "finished", |_| done.get());
+		declared(app.world_mut()).xpect_eq(
+			["list-blobs", "read-blob", "silence"]
+				.map(String::from)
+				.to_vec(),
+		);
+		let outputs = outputs(app.world_mut());
+		outputs.len().xpect_eq(2);
+		outputs[0].as_str().xpect_contains("a note");
+		outputs[1]
+			.as_str()
+			.xpect_contains("write-text")
+			.xpect_contains("404");
+		heard(app.world_mut())
+			.iter()
+			.filter(|heard| *heard == "create")
+			.count()
+			.xpect_eq(3);
+		said(app.world_mut())
+			.last()
+			.unwrap()
+			.xpect_eq("agent: it says a note");
+		// the call and its output are the connection's own, never sent back
+		let window = window(app.world_mut());
+		let records = app.world().get::<ThreadRecords>(window).unwrap();
+		records
+			.posts()
+			.iter()
+			.filter(|post| post.kind() == &PostKind::ToolOutput)
+			.count()
+			.xpect_eq(2);
+		// a forwarded call would be an item with no text
+		heard(app.world_mut())
+			.contains(&"item: ".to_string())
+			.xpect_false();
+	}
+
+	/// Speech continues while a tool runs: what the response says after
+	/// calling it lands before the tool answers, and the answer is said
+	/// once it does.
+	#[beet_core::test]
+	async fn speech_continues_while_a_tool_runs() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken_with(
+			&store,
+			&[("Slow.bsx", SLOW)],
+			&chat_with(
+				1,
+				AGENT,
+				r#"<Router><Route path="slow" {ThreadRoute{source:Document("Slow.bsx")}}/></Router>"#,
+			),
+			MockRealtime::with_script([
+				MockVoice::Said("check it".into()),
+				call("slow", value!({}), "one moment"),
+				MockVoice::Reply("it checks out".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "spoke while the tool runs", |world| {
+			said(world).contains(&"agent: one moment".to_string())
+				&& world
+					.query::<&ThreadRecords>()
+					.iter(world)
+					.any(|records| records.in_progress().next().is_some())
+		});
+		outputs(app.world_mut()).xpect_empty();
+		release_writers(app.world_mut());
+		pump_until(&mut app, "finished", |_| done.get());
+		outputs(app.world_mut())[0]
+			.as_str()
+			.xpect_contains("checked");
+		said(app.world_mut())
+			.last()
+			.unwrap()
+			.xpect_eq("agent: it checks out");
+	}
+
+	/// The delegate tool hands the person's words to a text agent in a
+	/// thread spawned by the delegating post: its progress reaches the
+	/// connection as it lands, and its answer is the call's output.
+	#[beet_core::test]
+	async fn a_delegate_reports_its_progress() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken_with(
+			&store,
+			&[("Worker.bsx", WORKER)],
+			&chat_with(
+				1,
+				r#"(MockPostStreamer, RealtimeStreamer{delegate:"work"})"#,
+				r#"<Router><Route path="work" {ThreadRoute{source:Document("Worker.bsx"), message:"{prompt}"}}/></Router>"#,
+			),
+			MockRealtime::with_script([
+				MockVoice::Said("write the report".into()),
+				call(
+					"delegate",
+					value!({"prompt": "write the report"}),
+					"on it",
+				),
+				MockVoice::Reply("the report is done".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "progressed", |world| {
+			heard(world).contains(
+				&"item: <progress author=Researcher>found it</progress>"
+					.to_string(),
+			)
+		});
+		said(app.world_mut())
+			.contains(&"agent: on it".to_string())
+			.xpect_true();
+		outputs(app.world_mut()).xpect_empty();
+		declared(app.world_mut())
+			.contains(&"delegate".to_string())
+			.xpect_true();
+		release_writers(app.world_mut());
+		pump_until(&mut app, "finished", |_| done.get());
+		outputs(app.world_mut())[0]
+			.as_str()
+			.xpect_contains("all done");
+		said(app.world_mut())
+			.last()
+			.unwrap()
+			.xpect_eq("agent: the report is done");
+		// the delegate's thread records the delegating post
+		let window = window(app.world_mut());
+		let records = app.world().get::<ThreadRecords>(window).unwrap();
+		let thread = app.world().get::<Thread>(window).unwrap().id();
+		let delegating = records
+			.posts()
+			.iter()
+			.find(|post| post.kind() == &PostKind::ToolCall)
+			.unwrap()
+			.id();
+		let work = stored(&store, "work").await;
+		work.len().xpect_eq(1);
+		work[0]
+			.0
+			.spawned_by()
+			.xpect_eq(Some(&PostRef::new(thread, delegating)));
+		texts(&work[0].1)
+			.contains(&"write the report".to_string())
+			.xpect_true();
+	}
+
+	/// The silence tool lets the model say nothing: answered at once, it
+	/// asks for no response after it, so the turn ends with the one asked.
+	#[beet_core::test]
+	async fn silence_asks_for_nothing_after_it() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken(
+			&store,
+			&chat(1),
+			MockRealtime::with_script([
+				MockVoice::Said("thanks".into()),
+				call("silence", value!({}), ""),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "finished", |_| done.get());
+		outputs(app.world_mut())[0]
+			.as_str()
+			.xpect_contains("Silent");
+		heard(app.world_mut())
+			.iter()
+			.filter(|heard| *heard == "create")
+			.count()
+			.xpect_eq(1);
 	}
 }

@@ -6,7 +6,8 @@ use bevy::platform::sync::OnceLock;
 use std::sync::Arc;
 
 /// One live realtime conversation with a provider: events both ways, the
-/// microphone's mute and the levels of the microphone and the speaker. The
+/// microphone's mute, the speaker's silencing and the levels of the
+/// microphone and the speaker. The
 /// words are the [`realtime`](crate::realtime) module's.
 ///
 /// [`connect`](Self::connect) opens one by the transport its target
@@ -50,6 +51,10 @@ pub trait RealtimeLink: 'static {
 	/// Mute or open the microphone. A muted microphone still sends silence,
 	/// so the conversation stays alive.
 	fn set_muted(&mut self, muted: bool);
+	/// Drop what the speaker has queued at once, answering how much of the
+	/// response it was playing had been heard, so its item is truncated to
+	/// that.
+	fn silence(&mut self) -> Duration;
 	/// The current levels.
 	fn levels(&self) -> AudioLevels;
 }
@@ -127,6 +132,10 @@ impl RealtimeConnection {
 
 	/// Mute or open the microphone.
 	pub fn set_muted(&mut self, muted: bool) { self.link.set_muted(muted); }
+
+	/// Drop what the speaker has queued at once, answering how much of the
+	/// response it was playing had been heard.
+	pub fn silence(&mut self) -> Duration { self.link.silence() }
 
 	/// The microphone's and the speaker's levels.
 	pub fn levels(&self) -> AudioLevels { self.link.levels() }
