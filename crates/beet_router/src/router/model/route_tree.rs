@@ -17,8 +17,8 @@ pub struct RouteHidden;
 /// Marks a route that renders a user-facing page, the routes that populate the
 /// navigation [`RouteSidebar`](crate::prelude::RouteSidebar).
 ///
-/// Auto-attached by codegen route emission (`emit_routes`) to `.rs` page routes
-/// and by a [`RoutesDir`](crate::prelude::RoutesDir) to each page it serves.
+/// Attached by a [`RoutesDir`](crate::prelude::RoutesDir) to each page it
+/// serves, and by hand to a page route declared in Rust.
 /// Infrastructure routes (`Status`, `AnalyticsBeacon`, `ClientIoRoute`) never
 /// carry it and stay out of the nav.
 ///

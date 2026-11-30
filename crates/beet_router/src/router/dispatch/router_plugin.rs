@@ -217,12 +217,9 @@ impl Plugin for RouterPlugin {
 			// middleware recording page views
 			#[cfg(feature = "json")]
 			app.register_type::<AnalyticsBeacon>();
-			// `<RoutesDir src=".."/>`: hoisted at compile into the package
-			// record's `RouteTable`, its rows spawned as it lands and swapped
-			// as its package is linked again
+			// `<RoutesDir src=".."/>`: its pages read off the package record's
+			// metadata as it lands, and again as its package is linked again
 			app.register_type::<RoutesDir>()
-				.register_type::<RoutesDirs>()
-				.register_type::<RouteTable>()
 				.register_type::<ScenePage>()
 				.add_observer(RoutesDir::spawn_on_insert)
 				.add_observer(RoutesDir::respawn_on_relink);

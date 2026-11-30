@@ -130,23 +130,6 @@ compile = ["scene", "beet_scene/compile"]
 scripting = ["beet_action/scripting", "beet_ui?/scripting", "serde", "json"]
 # The embedded QuickJS backend for the scripting registrations above.
 quickjs = ["scripting", "beet_action/quickjs", "beet_ui?/quickjs"]
-# Build-time code generation: route tree, server/client actions, typed links.
-# The collection scan reads a content file's root declarations through the doc
-# parsers exactly as `RoutesDir` discovery does, so blob routes are emitted
-# with the declarations they hoist: `scene` reads markup roots and markdown
-# frontmatter alike, no markdown content parser required.
-codegen = [
-	"std",
-	"serde",
-	"scene",
-	"beet_core/tokens",
-	"beet_net/tokens",
-	"dep:syn",
-	"dep:quote",
-	"dep:proc-macro2",
-	"dep:prettyplease",
-	"dep:heck"
-]
 
 [dependencies]
 # `rsx` is macro-only (it just enables `beet_core_macros/rsx`) and non-optional:
@@ -177,13 +160,6 @@ image = { workspace = true, optional = true, features = ["png", "jpeg", "webp", 
 resvg = { workspace = true, optional = true }
 # a social card's text measured by its glyph advances
 skrifa = { workspace = true, optional = true }
-
-#💡 codegen
-syn = { workspace = true, optional = true }
-quote = { workspace = true, optional = true }
-proc-macro2 = { workspace = true, optional = true }
-prettyplease = { workspace = true, optional = true }
-heck = { workspace = true, optional = true }
 
 # the system-browser link opener (`open_external_link`). Optional, enabled by the
 # `std` feature (the std render surface compiles `open_link`), and in the non-wasm

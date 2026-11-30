@@ -970,7 +970,7 @@ mod declaration_test {
 	}
 
 	/// A root spread reads without spawning, whether the document lowered
-	/// against the types or against none, as a codegen scan does.
+	/// against the types or against none.
 	#[beet_core::test]
 	fn reads_root_spreads() {
 		let world = world();

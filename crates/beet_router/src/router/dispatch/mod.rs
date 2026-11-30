@@ -22,7 +22,6 @@ mod exchange_script;
 mod route_matrix;
 mod router;
 mod router_plugin;
-mod server_action_client;
 
 pub use exchange_group::*;
 pub use exchange_overload::*;
@@ -34,4 +33,3 @@ pub use field_route::*;
 pub use route_matrix::*;
 pub use router::*;
 pub use router_plugin::*;
-pub use server_action_client::*;

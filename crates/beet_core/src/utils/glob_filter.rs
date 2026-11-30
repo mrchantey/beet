@@ -510,7 +510,6 @@ mod test {
 		// excludes only
 		let filter = GlobFilter::default()
 			.with_exclude("*.git*")
-			// temp until we get fine grained codegen control
 			.with_exclude("*codegen*")
 			.with_exclude("*target*");
 

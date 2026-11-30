@@ -33,7 +33,7 @@ pub struct ParsePlugin;
 
 impl ParsePlugin {
 	/// The base formats, declaring [`DocMeta`], for a caller with no app, ie a
-	/// codegen scan.
+	/// test reading frontmatter.
 	#[cfg(feature = "scene")]
 	pub fn parsers() -> DocParsers {
 		ScenePlugin::parsers().with_metadata_type(ReflectName::of::<DocMeta>())

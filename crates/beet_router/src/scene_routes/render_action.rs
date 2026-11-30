@@ -1,7 +1,7 @@
 //! Route constructors — turn a path + handler into a complete route.
 //!
 //! **Page handlers return `impl Bundle`** (the authoring default; an `rsx!`
-//! tree is one), served by the route family the codegen emits:
+//! tree is one), how a Rust plugin serves its own built-in pages:
 //!
 //! - [`fixed_func_route`] — a static page from `fn() -> impl Bundle`.
 //! - [`func_route`] — a content fn `fn(Props) -> impl Bundle` built via `Default`.
@@ -138,8 +138,8 @@ where
 	})
 }
 
-/// A static page from a no-argument handler `fn() -> impl Bundle`, the
-/// page-codegen default for a `.rs` page. The handler runs fresh each request
+/// A static page from a no-argument handler `fn() -> impl Bundle`. The
+/// handler runs fresh each request
 /// (nothing is cached at serve time); static export is governed separately by
 /// [`ExportStrategy`].
 pub fn fixed_func_route<Func, B>(

@@ -20,7 +20,6 @@ use core::fmt;
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Default, Component)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
 pub enum ExportStrategy {
 	/// An endpoint that may produce different responses for the same path and
 	/// method, so it is skipped by static export.
@@ -62,7 +61,6 @@ pub enum ExportStrategy {
 )]
 #[reflect(Component)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
 pub enum HttpMethod {
 	/// GET request for retrieving resources.
 	#[default]
@@ -225,7 +223,6 @@ impl core::str::FromStr for HttpMethod {
 	Debug, Clone, PartialEq, Eq, Hash, Component, Reflect, Deref, DerefMut,
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
 pub struct MethodFilter {
 	methods: Vec<HttpMethod>,
 }

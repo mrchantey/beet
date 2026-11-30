@@ -68,14 +68,12 @@ impl FsWatcher {
 	pub fn new(path: AbsPath) -> Self { Self { path, ..default() } }
 
 	/// Returns a default configuration suitable for watching Cargo projects:
-	/// the build, vcs and generated dirs are excluded by segment (see
+	/// the build, vcs and compiled package dirs are excluded by segment (see
 	/// [`GlobFilter::with_exclude_dir`]).
 	pub fn default_cargo() -> Self {
 		Self {
 			filter: GlobFilter::default()
 				.with_exclude_dir(".git")
-				// temp until we get fine grained codegen control
-				.with_exclude_dir("codegen")
 				.with_exclude_dir(".beet")
 				.with_exclude("*rustc-ice-*")
 				.with_exclude_dir("target"),

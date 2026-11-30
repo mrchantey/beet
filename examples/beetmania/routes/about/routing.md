@@ -16,7 +16,7 @@ order = 1
 | `routes/recipes/borscht.md` | `/recipes/borscht` |
 | `routes/counter.bsx` | `/counter` |
 
-Markdown, HTML and BSX files all compile to scenes the same way, so a page can be prose, markup, or a mix. The pages are listed when the package compiles, each row carrying its page's frontmatter, which is how the sidebar knows every page's title and order without visiting it:
+Markdown, HTML and BSX files all compile to scenes the same way, so a page can be prose, markup, or a mix. The compiler copies every page's frontmatter onto the package record, which is how the sidebar knows every page's title and order without visiting it:
 
 ```toml
 +++

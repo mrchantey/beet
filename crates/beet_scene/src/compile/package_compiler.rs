@@ -340,7 +340,6 @@ impl PackageCompiler {
 					&mut world,
 					&registry,
 					&document_paths,
-					&entry_path,
 					meta,
 				)?;
 				CompiledDocument::record_of(
@@ -378,10 +377,12 @@ impl PackageCompiler {
 				}
 			}
 			let mut scene_refs = Scenes::default();
+			let types = self.parsers.types().clone();
 			for document in &documents {
 				let record = writer.write_scene(document).await?;
 				scene_refs.0.insert(document.path.clone(), SceneRef {
 					record,
+					meta: document.metadata(&types.read()),
 					heads: default(),
 				});
 			}

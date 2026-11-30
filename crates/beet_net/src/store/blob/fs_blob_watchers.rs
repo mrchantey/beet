@@ -173,7 +173,7 @@ mod native {
 		}
 
 		/// Spawn an internal [`FsWatcher`] on `dir` (the cargo-project filter
-		/// excludes target/.git/.beet/codegen/rustc-ice churn), forwarding its
+		/// excludes target/.git/.beet/rustc-ice churn), forwarding its
 		/// [`DirEvent`]s to the bus through [`forward_dir_events`].
 		fn spawn_watcher(commands: &mut Commands, dir: &AbsPath) -> Entity {
 			// the dir may not exist yet (eg an `assets/` an entry declares but has

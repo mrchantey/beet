@@ -23,8 +23,6 @@ mod extra;
 #[cfg(feature = "std")]
 pub mod launch;
 mod navigate;
-#[cfg(all(feature = "codegen", feature = "std"))]
-mod route_codegen;
 mod router;
 // every scene-management module loads or saves a scene.
 #[cfg(feature = "scene")]
@@ -48,8 +46,6 @@ pub mod prelude {
 	#[cfg(feature = "std")]
 	pub use crate::launch::*;
 	pub use crate::navigate::*;
-	#[cfg(all(feature = "codegen", feature = "std"))]
-	pub use crate::route_codegen::*;
 	pub use crate::router::*;
 	#[cfg(feature = "scene")]
 	pub use crate::scene_management::*;

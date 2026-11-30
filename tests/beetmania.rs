@@ -5,8 +5,7 @@
 //! Where `crates/beet_router/tests/beetmania.rs` asserts the no-code mechanics from
 //! inline `const` BSX, this proves the *committed example files* render: the home
 //! and a markdown route inside the layout, and the no-code counter's bindings
-//! painting. Mirrors `examples/rsx_site/tests/render.rs`'s
-//! web + terminal assertions, but the site is markup on disk, not Rust.
+//! painting, over the web and the terminal.
 beet::test_main!();
 
 use beet::prelude::*;

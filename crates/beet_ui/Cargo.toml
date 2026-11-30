@@ -60,7 +60,6 @@ action = ["dep:beet_action", "net"]
 # does not touch the filesystem store or the http transport directly; native
 # consumers pull those through `beet_router/std`).
 net = ["std", "beet_net/std", "beet_net/serde", "beet_net/action"]
-tokens = ["beet_core/tokens"]
 rsx = ["beet_core/rsx"]
 # The function-component widget layer: `#[template]` widgets and the `rsx!`
 # lowering-target node runtime. std-only, so it is opt-in; beet_core's no_std

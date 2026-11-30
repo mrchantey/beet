@@ -522,7 +522,10 @@ async fn long_chat_compacts_on_the_mock() {
 		.xnot()
 		.xpect_contains("TURN-0 ")
 		.xpect_contains("TURN-11 ");
-	// only the conversation is left: each compaction thread despawned
+	// only the conversation is left: each compaction thread despawned, a
+	// later turn's compaction settled first, since it runs on past the turn
+	// that started it
+	AsyncRunner::settle_async_tasks(app.world_mut()).await;
 	app.world_mut()
 		.query_filtered_once::<Entity, With<Thread>>()
 		.len()

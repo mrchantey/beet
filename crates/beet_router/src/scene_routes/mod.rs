@@ -15,8 +15,8 @@
 //! [`render_action::fixed_func_route`] (static, per request), and
 //! [`render_action::pure_route`] / [`render_action::async_route`] /
 //! [`render_action::system_route`] (per handler kind). [`ScenePage`] activates
-//! a package document's scene per request, one per row of a [`RoutesDir`]'s
-//! [`RouteTable`]. [`PrefabPage`] clones a route's `<template>` per request. [`FixedPage`] is the persistent
+//! a package document's scene per request, one per page a [`RoutesDir`]
+//! serves. [`PrefabPage`] clones a route's `<template>` per request. [`FixedPage`] is the persistent
 //! exception: its route entity *is* the render root, so one live tree serves
 //! every request.
 
@@ -62,10 +62,9 @@ pub(crate) use media_resolve::test_fixtures::*;
 pub use media_resolve::*;
 mod route_query;
 pub use route_query::*;
-// `RoutesDir`, its pages listed at compile into the package record's
-// `RouteTable` and spawned from it
-mod route_table;
-pub use route_table::*;
+// `RoutesDir`, a directory's pages read off the package record's metadata
+mod routes_dir;
+pub use routes_dir::*;
 // the `ServeBlobs` static-file route: it owns its mount prefix and serves from the
 // nearest `BlobStore`. cross-platform: the wasm Worker serves a site's assets too.
 mod serve_blobs;

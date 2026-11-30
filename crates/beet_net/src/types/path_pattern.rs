@@ -15,7 +15,6 @@ use thiserror::Error;
 	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
 pub enum PathPatternModifier {
 	/// Default - static segment, exact string match
 	#[default]
@@ -52,7 +51,6 @@ impl PathPatternModifier {
 /// This is used to determine whether a handler should be invoked for a given request,
 /// and whether its children should be processed.
 #[derive(Debug, Clone, PartialEq, Deref, DerefMut, Component, Reflect)]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
 #[reflect(Component)]
 pub struct PathPartial {
 	/// Segements that must match in order for the route to be valid,
@@ -107,8 +105,6 @@ impl PathPartial {
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, Component,
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
-#[cfg_attr(feature = "tokens", to_tokens(PathPatternSegments::_from_raw))]
 #[reflect(Component)]
 #[require(RouteInFlight)]
 pub struct PathPattern {
@@ -217,19 +213,6 @@ impl PathPattern {
 			.unwrap_or_else(|| parents.root_ancestor(entity))
 	}
 
-	/// Called by to_tokens, this should never be used directly
-	pub fn _from_raw(
-		segments: Vec<PathPatternSegment>,
-		is_static: bool,
-		annotated: FwdPath,
-	) -> Self {
-		Self {
-			segments,
-			is_static,
-			annotated,
-		}
-	}
-
 	/// Returns true if all segments are static
 	pub fn is_static(&self) -> bool { self.is_static }
 
@@ -292,7 +275,6 @@ impl core::fmt::Display for PathPattern {
 /// - `*foo?` - Shorthand for `:foo*` (zero or more, greedy)
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "tokens", derive(ToTokens))]
 pub struct PathPatternSegment {
 	/// The segment name (without prefixes/suffixes like `:`, `*`, `?`, `+`)
 	name: String,

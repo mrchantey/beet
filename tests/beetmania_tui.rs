@@ -2,11 +2,10 @@
 //! entry loaded from disk through a [`BlobStore`] over an [`FsStore`], booted into
 //! an in-process [`ChannelTerminal`] and navigated, asserting the rendered frame.
 //!
-//! The no-code twin of `examples/rsx_site/tests/tui.rs`: same `PageHost::bundle` +
-//! `Navigator` + channel-terminal harness, but the router is the example's markup
-//! loaded from disk (the binary's `--server=tui` path) rather than a Rust
-//! `rsx_site_router()`. Headless and deterministic, the behavioral gate the binary
-//! cannot be in a sandbox.
+//! A `PageHost::bundle` + `Navigator` + channel-terminal harness over the
+//! example's markup loaded from disk (the binary's `--server=tui` path).
+//! Headless and deterministic, the behavioral gate the binary cannot be in a
+//! sandbox.
 beet::test_main!();
 
 use beet::prelude::*;
@@ -188,7 +187,7 @@ async fn navigate_to_counter_page() {
 
 /// The no-code `routes/counter.bsx` is interactive in the terminal: clicking
 /// "Ate one" writes the `@doc:count` field, which document-sync fans to the display
-/// binding, repainting the count. The markup twin of `rsx_site`'s Rust counter.
+/// binding, repainting the count.
 #[beet::test]
 async fn counter_clicks_update_count() {
 	let mut host = SiteHost::new(UVec2::new(120, 64), "/counter").await;

@@ -34,6 +34,23 @@ impl CompiledDocument {
 			.expect("a compiled document's record holds its blob")
 	}
 
+	/// The document's metadata, every frontmatter component of its record
+	/// keyed by NSID, which its [`SceneRef`] carries so a lister of the
+	/// package's documents fetches no scene.
+	pub fn metadata(&self, registry: &TypeRegistry) -> Map {
+		let mut meta = Map::default();
+		for (nsid, value) in self.record.components().filter(|(nsid, _)| {
+			ReflectLexiconDef::registration(registry, nsid).is_some_and(
+				|registration| {
+					registration.data::<ReflectFrontmatter>().is_some()
+				},
+			)
+		}) {
+			meta.insert(nsid.as_str(), Value::from(value.clone()));
+		}
+		meta
+	}
+
 	/// Where the entity at `key` was written, its document's path where it
 	/// has none.
 	pub fn position(&self, key: &EntityKey) -> String {

@@ -32,6 +32,6 @@ fn setup(mut commands: Commands) {
 }
 ```
 
-Routing is where one set of routes serving many interfaces becomes concrete, and it does more than dispatch. It can generate routes from a file tree (`codegen` feature), render route output into [beet_ui](/docs/crates/beet_ui) scene trees, export a static site, and run on `no_std` targets through an embedded route core. The website you are reading is one such router rendered to HTML.
+Routing is where one set of routes serving many interfaces becomes concrete, and it does more than dispatch. It can serve a package's pages as routes (`<RoutesDir>`), render route output into [beet_ui](/docs/crates/beet_ui) scene trees, export a static site, and run on `no_std` targets through an embedded route core. The website you are reading is one such router rendered to HTML.
 
-A route answers a page per request, a package document's scene (`ScenePage`, one per page a `<RoutesDir/>` lists when the package compiles) or the route's own `<template>` (`PrefabPage`, one per surface viewing it), or one live tree every request shares (`FixedPage`). A page built for a navigator's surface is live, held and repainted, and one built for an http request is rendered once and released. The crate's README, "Page routes", is the reference.
+A route answers a page per request, a package document's scene (`ScenePage`, one per page a `<RoutesDir/>` serves, read off the package record) or the route's own `<template>` (`PrefabPage`, one per surface viewing it), or one live tree every request shares (`FixedPage`). A page built for a navigator's surface is live, held and repainted, and one built for an http request is rendered once and released. The crate's README, "Page routes", is the reference.

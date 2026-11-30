@@ -1,45 +1,40 @@
-//! The route table: a `<RoutesDir>`'s pages listed at compile, so a runtime
-//! spawns its routes from the package record with no page read.
+//! `<RoutesDir>`: a directory of the package served as one route per page,
+//! read off the package record with no page fetched.
 //!
-//! [`RoutesDir`] is the authored declaration. At compile it hoists onto its
-//! document's scene record ([`RoutesDirs`], scene meta), and once the whole
-//! branch is compiled the router's package meta lists every document under
-//! the declared directory, applies the url rules (the extension dropped, a
-//! trailing `index` collapsed, a `slug` renaming the last segment, a numbered
-//! prefix setting the order and staying in the url) and writes the rows, each
-//! page's metadata read off its scene record, into the package record's
-//! [`RouteTable`]. At runtime the declaration's observer spawns one
-//! [`ScenePage`] route per row carrying that metadata, so the route tree, the
-//! sidebar, the index, the sitemap and the feed know every page without
-//! fetching one, and a page's body is activated per request from its cached
-//! prefab.
+//! The compiler copies every document's frontmatter components onto its entry
+//! in the package record's [`Scenes`] ([`SceneRef::meta`]), whether or not
+//! anything routes it, so anything listing a package's documents reads them
+//! with its title, dates and order in one read. A [`RoutesDir`] is one such
+//! lister: as it lands it takes the documents under `src` passing its filter,
+//! applies the url rules (the extension dropped, a trailing `index` collapsed,
+//! a `slug` renaming the last segment, a numbered prefix setting the order and
+//! staying in the url) and spawns one [`ScenePage`] route per page carrying
+//! its metadata, so the route tree, the sidebar, the index, the sitemap and
+//! the feed know every page without fetching one, and a page's body is
+//! activated per request from its cached prefab.
 //!
-//! The table rides the package record, so each branch has its own, and a
-//! relinked package (a content reload's recompile) swaps every dir's rows,
-//! retiring the old routes before the new ones show, so a request in flight
-//! keeps its route.
+//! A relinked package (a content reload's recompile) spawns every dir's
+//! routes again, retiring the old before the new ones show, so a request in
+//! flight keeps its route.
 //!
 //! ```mermaid
 //! flowchart TD
-//!     dir[RoutesDir in a document] --> scene[RoutesDirs on its scene record]
-//!     scene --> table[RouteTable rows on the package record]
-//!     table --> spawn[one ScenePage route per row, its metadata hoisted]
+//!     compile[compile] --> scenes[each document's metadata on its SceneRef]
+//!     scenes --> dir[RoutesDir lands: documents under src, url rules]
+//!     dir --> spawn[one ScenePage route per page, its metadata inserted]
 //!     spawn --> request[a request activates the page's prefab]
 //! ```
 use crate::prelude::*;
-use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::*;
 use bevy::ecs::reflect::ReflectComponent;
-use bevy::reflect::TypeRegistry;
 use bevy::reflect::serde::TypedReflectDeserializer;
-use bevy::reflect::serde::TypedReflectSerializer;
 use serde::de::DeserializeSeed;
 
-/// Serves one route per page under `src`, a directory of the package, listed
-/// when the package compiles (see the module docs).
+/// Serves one route per page under `src`, a directory of the package, read
+/// off the package record (see the module docs).
 ///
 /// Route paths mirror the file tree: `docs/intro.md` serves at `docs/intro`,
 /// and an `index.*` file collapses to its directory (`docs/index.md` serves at
@@ -61,10 +56,8 @@ use serde::de::DeserializeSeed;
 ///     <RoutesDir src="routes/blog"/>
 /// </Route>
 /// ```
-#[derive(
-	Debug, Default, Clone, PartialEq, Component, Reflect, Serialize, Deserialize,
-)]
-#[reflect(Component, Default, SceneMeta)]
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
 pub struct RoutesDir {
 	/// The pages' directory, a path in the package.
 	pub src: FwdPath,
@@ -75,66 +68,6 @@ pub struct RoutesDir {
 	/// (`filter="docs/**"`); the struct literal names either list
 	/// (`filter={GlobFilter{exclude:["blog/**"]}}`).
 	pub filter: GlobFilter,
-}
-
-/// Every [`RoutesDir`] a document declares, scene meta of its record, which
-/// the router's package meta reads to write the [`RouteTable`].
-#[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
-)]
-#[reflect(Component, Default, LexiconDef, PackageMeta, Serialize, Deserialize)]
-pub struct RoutesDirs(pub Vec<RoutesDir>);
-
-/// The router's package meta, `org.beet.router#routeTable`: the pages of every
-/// [`RoutesDir`] a package declares, one entry per distinct declaration.
-///
-/// Keyed by the declaration's value, since its rows are a function of that
-/// value and the branch's files alone: two dirs declaring the same `src` and
-/// `filter` serve the same rows, and a dir finds its own the moment it lands.
-#[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
-)]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct RouteTable(pub Vec<RouteTableEntry>);
-
-/// One [`RoutesDir`] declaration and the pages it serves.
-#[derive(Debug, Default, Clone, PartialEq, Reflect, Serialize, Deserialize)]
-#[reflect(Default)]
-pub struct RouteTableEntry {
-	/// The declaration.
-	pub dir: RoutesDir,
-	/// Its pages, in lexical path order.
-	pub rows: Vec<RouteRow>,
-}
-
-/// One page of a [`RoutesDir`].
-#[derive(Debug, Default, Clone, PartialEq, Reflect, Serialize, Deserialize)]
-#[reflect(Default)]
-pub struct RouteRow {
-	/// The page's document, a path in the package.
-	pub document: FwdPath,
-	/// The url it serves at, relative to its dir.
-	pub path: FwdPath,
-	/// The metadata the page declares, each frontmatter component of its scene
-	/// record keyed by its NSID, its [`RouteMeta`] always among them with the
-	/// filename's order applied.
-	pub meta: Map,
 }
 
 /// The page file extensions a [`RoutesDir`] serves, an Office file's among
@@ -162,8 +95,8 @@ impl RoutesDir {
 		self
 	}
 
-	/// Observer: spawn the routes of a landed dir from the [`RouteTable`] of
-	/// the package linked above it, swapping out any it spawned before.
+	/// Observer: spawn the routes of a landed dir from the package linked
+	/// above it, swapping out any it spawned before.
 	pub(crate) fn spawn_on_insert(
 		ev: On<Insert<RoutesDir>>,
 		mut commands: Commands,
@@ -174,8 +107,8 @@ impl RoutesDir {
 	}
 
 	/// Observer: a package linked again, ie recompiled by a content reload,
-	/// swaps the rows of every dir beneath it. A first link has no dir beneath
-	/// it yet, so this is the relink alone.
+	/// respawns every dir beneath it. A first link has no dir beneath it yet,
+	/// so this is the relink alone.
 	pub(crate) fn respawn_on_relink(
 		ev: On<Insert<LinkedPackage>>,
 		children: Query<&Children>,
@@ -190,7 +123,9 @@ impl RoutesDir {
 		}
 	}
 
-	/// Spawn `dir`'s rows as routes and swap out the set before them.
+	/// Spawn a route per page of `dir` and swap out the set before them. A
+	/// page whose url cannot apply (a slug on an index) gets no route and is
+	/// raised by name, its siblings serving.
 	fn spawn_routes(world: &mut World, dir: Entity) -> Result {
 		let Ok(entity) = world.get_entity(dir) else {
 			return Ok(());
@@ -203,27 +138,108 @@ impl RoutesDir {
 		let linked = world
 			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(dir))
 			.map_err(|err| bevyhow!("{label}: {err}"))?;
-		let rows = linked
-			.package()
-			.body()
-			.try_get::<RouteTable>()?
-			.unwrap_or_default()
-			.0
-			.into_iter()
-			.find(|entry| entry.dir == declaration)
-			.map(|entry| entry.rows)
-			.ok_or_else(|| {
-				bevyhow!(
-					"{label}: the package record lists no routes for it, so \
-					 it was compiled by a binary without the router"
-				)
-			})?;
-		let spawned = rows
-			.into_iter()
-			.map(|row| row.spawn(world, dir))
-			.collect::<Result<Vec<_>>>()?;
+		let package = linked.package();
+		let mut spawned = Vec::new();
+		let mut failed = Vec::new();
+		for (document, within, scene) in
+			declaration.pages(package.scenes(), package.entry())
+		{
+			match Self::spawn_page(world, dir, document, &within, &scene.meta) {
+				Ok(route) => spawned.push(route),
+				Err(err) => failed.push(format!("`{document}`: {err}")),
+			}
+		}
 		Self::swap_routes(world, dir, &spawned);
-		Ok(())
+		match failed.is_empty() {
+			true => Ok(()),
+			// reported, never fatal: the healthy siblings are already serving
+			false => Err(bevyhow!(
+				"{label}: {} page(s) could not be served:\n{}",
+				failed.len(),
+				failed.join("\n")
+			)
+			.with_severity(Severity::Error)),
+		}
+	}
+
+	/// Every page this dir serves of a package's documents, `scenes` by path,
+	/// in lexical path order, each with its path relative to
+	/// [`src`](Self::src): a page file under it passing the
+	/// [`filter`](Self::filter). The package's `entry` is its runtime's root,
+	/// never a page, so a dir over the package's own directory leaves it out.
+	fn pages<'a>(
+		&'a self,
+		scenes: &'a Scenes,
+		entry: &'a FwdPath,
+	) -> impl Iterator<Item = (&'a FwdPath, FwdPath, &'a SceneRef)> {
+		scenes
+			.0
+			.iter()
+			.filter(move |(document, _)| *document != entry)
+			.filter_map(move |(document, scene)| {
+				let within = match self.src.is_empty() {
+					true => document.clone(),
+					false => document.strip_prefix(&self.src)?,
+				};
+				(Self::is_page(&within) && self.filter.passes(&within))
+					.then_some((document, within, scene))
+			})
+	}
+
+	/// Spawn the page `document`, at `within` this dir, as a hidden
+	/// [`ScenePage`] route child of `dir`, its metadata inserted, for
+	/// [`swap_routes`](Self::swap_routes) to unhide. Its [`RouteMeta`] is
+	/// always among them, the default where it declares none, with the
+	/// filename's order applied.
+	fn spawn_page(
+		world: &mut World,
+		dir: Entity,
+		document: &FwdPath,
+		within: &FwdPath,
+		meta: &Map,
+	) -> Result<Entity> {
+		let route_meta = match meta.get(RouteMeta::NSID.as_str()) {
+			Ok(value) => value.clone().into_serde::<RouteMeta>()?,
+			Err(_) => RouteMeta::default(),
+		}
+		.with_file_defaults(within);
+		let path = Self::route_path_for(within, &route_meta)?;
+		let types = world.resource::<AppTypeRegistry>().clone();
+		let registry = types.read();
+		let mut route = world.spawn((
+			ChildOf(dir),
+			route::new(path.as_str(), ScenePage::new(document.clone())),
+			HttpMethod::Get,
+			ExportStrategy::Static,
+			// a page is user facing, so it carries `PageRoute` and appears in
+			// the nav
+			PageRoute,
+			RouteHidden,
+		));
+		for (nsid, value) in meta.iter() {
+			let nsid = Nsid::parse(nsid.as_str())?;
+			// a component this binary does not register is left off, as an
+			// unregistered tag still serves its page
+			let Some(registration) =
+				ReflectLexiconDef::registration(&registry, &nsid)
+			else {
+				continue;
+			};
+			let component = registration
+				.data::<ReflectComponent>()
+				.ok_or_else(|| bevyhow!("`{nsid}` is no component"))?;
+			let reflected =
+				TypedReflectDeserializer::new(registration, &registry)
+					.deserialize(ValueDeserializer::new(value.clone()))
+					.map_err(|err| bevyhow!("`{nsid}` does not read: {err}"))?;
+			component.insert(
+				&mut route,
+				reflected.as_partial_reflect(),
+				&registry,
+			);
+		}
+		route.insert(route_meta);
+		route.id().xok()
 	}
 
 	/// Swap `dir`'s routes for the ones just `spawned`: every route a previous
@@ -256,40 +272,6 @@ impl RoutesDir {
 		}
 	}
 
-	/// The rows of this dir over a package's documents, `scenes` by path, in
-	/// lexical path order: the url rules applied to each page under
-	/// [`src`](Self::src) passing the [`filter`](Self::filter), its
-	/// frontmatter components read off its scene record. The package's
-	/// `entry` is its runtime's root, never a page, so a dir over the
-	/// package's own directory leaves it out.
-	///
-	/// ## Errors
-	/// Errors naming the document whose `slug` cannot apply, or whose
-	/// metadata does not read.
-	pub(crate) fn rows(
-		&self,
-		scenes: &BTreeMap<FwdPath, EntityBodyRecord>,
-		entry: &FwdPath,
-		registry: &TypeRegistry,
-	) -> Result<Vec<RouteRow>> {
-		scenes
-			.iter()
-			.filter(|(document, _)| *document != entry)
-			.filter_map(|(document, record)| {
-				let within = match self.src.is_empty() {
-					true => document.clone(),
-					false => document.strip_prefix(&self.src)?,
-				};
-				(Self::is_page(&within) && self.filter.passes(&within))
-					.then_some((document, within, record))
-			})
-			.map(|(document, within, record)| {
-				RouteRow::new(document, &within, record, registry)
-					.map_err(|err| bevyhow!("`{document}`: {err}"))
-			})
-			.collect()
-	}
-
 	/// Whether `path`'s extension marks it as a page.
 	fn is_page(path: &FwdPath) -> bool {
 		path.extension()
@@ -298,9 +280,8 @@ impl RoutesDir {
 
 	/// The url a page serves at before its slug: the extension dropped and a
 	/// trailing `index` collapsed to its directory, ie `docs/index.md` serves
-	/// at `docs`. Shared with the codegen collection scan, so a url never
-	/// depends on which listed the file.
-	pub(crate) fn route_path_of(within: &FwdPath) -> Result<FwdPath> {
+	/// at `docs`.
+	fn route_path_of(within: &FwdPath) -> Result<FwdPath> {
 		let mut segments = within.segments();
 		if let (Some(stem), Some(last)) =
 			(within.file_stem(), segments.last_mut())
@@ -333,124 +314,6 @@ impl RoutesDir {
 			);
 		}
 		meta.apply_slug(&route_path)
-	}
-}
-
-impl SceneMeta for RoutesDir {
-	fn apply(cx: &mut SceneMetaContext) -> Result {
-		let dir = cx.get::<Self>()?.clone();
-		let mut dirs = cx.meta_mut::<RoutesDirs>();
-		if !dirs.0.contains(&dir) {
-			dirs.0.push(dir);
-		}
-		Ok(())
-	}
-}
-
-impl PackageMeta for RoutesDirs {
-	fn apply(cx: &mut PackageMetaContext) -> Result {
-		let dirs = cx.scene().get::<Self>()?;
-		let types = cx.world.resource::<AppTypeRegistry>().clone();
-		let registry = types.read();
-		for dir in dirs.0 {
-			let listed =
-				cx.world.get::<RouteTable>(cx.meta).is_some_and(|table| {
-					table.0.iter().any(|entry| entry.dir == dir)
-				});
-			if listed {
-				continue;
-			}
-			let rows = dir.rows(cx.scenes, cx.entry, &registry)?;
-			cx.meta_mut::<RouteTable>()
-				.0
-				.push(RouteTableEntry { dir, rows });
-		}
-		Ok(())
-	}
-}
-
-impl RouteRow {
-	/// The row of the page `document`, at `within` its dir, read off its scene
-	/// `record`.
-	fn new(
-		document: &FwdPath,
-		within: &FwdPath,
-		record: &EntityBodyRecord,
-		registry: &TypeRegistry,
-	) -> Result<Self> {
-		let route = record
-			.try_get::<RouteMeta>()?
-			.unwrap_or_default()
-			.with_file_defaults(within);
-		let path = RoutesDir::route_path_for(within, &route)?;
-		let mut meta = Map::default();
-		for (nsid, value) in record.components().filter(|(nsid, _)| {
-			ReflectLexiconDef::registration(registry, nsid).is_some_and(
-				|registration| {
-					registration.data::<ReflectFrontmatter>().is_some()
-				},
-			)
-		}) {
-			meta.insert(nsid.as_str(), Value::from(value.clone()));
-		}
-		meta.insert(
-			RouteMeta::NSID.as_str(),
-			Value::from_serde(TypedReflectSerializer::new(&route, registry))?,
-		);
-		Self {
-			document: document.clone(),
-			path,
-			meta,
-		}
-		.xok()
-	}
-
-	/// Spawn this row as a hidden [`ScenePage`] route child of `dir`, its
-	/// metadata inserted, for [`RoutesDir::swap_routes`] to unhide.
-	fn spawn(self, world: &mut World, dir: Entity) -> Result<Entity> {
-		let types = world.resource::<AppTypeRegistry>().clone();
-		let registry = types.read();
-		let mut route = world.spawn((
-			ChildOf(dir),
-			route::new(
-				self.path.as_str(),
-				ScenePage::new(self.document.clone()),
-			),
-			HttpMethod::Get,
-			ExportStrategy::Static,
-			// a page is user facing, so it carries `PageRoute` and appears in
-			// the nav
-			PageRoute,
-			RouteHidden,
-		));
-		for (nsid, value) in self.meta.iter() {
-			let nsid = Nsid::parse(nsid.as_str())?;
-			// a component this binary does not register is left off, as an
-			// unregistered tag still serves its page
-			let Some(registration) =
-				ReflectLexiconDef::registration(&registry, &nsid)
-			else {
-				continue;
-			};
-			let component = registration
-				.data::<ReflectComponent>()
-				.ok_or_else(|| bevyhow!("`{nsid}` is no component"))?;
-			let reflected =
-				TypedReflectDeserializer::new(registration, &registry)
-					.deserialize(ValueDeserializer::new(value.clone()))
-					.map_err(|err| {
-						bevyhow!(
-							"`{}`: `{nsid}` does not read: {err}",
-							self.document
-						)
-					})?;
-			component.insert(
-				&mut route,
-				reflected.as_partial_reflect(),
-				&registry,
-			);
-		}
-		route.id().xok()
 	}
 }
 
@@ -579,31 +442,28 @@ mod test {
 			.xpect_eq(Some(10));
 	}
 
-	/// An index page has no segment of its own for a slug to rename, so the
-	/// package does not compile, naming it.
+	/// An index page has no segment of its own for a slug to rename, so it
+	/// gets no route and is raised by name, its siblings serving.
 	#[beet_core::test]
 	async fn a_slug_on_an_index_is_refused() {
 		let mut world = world();
-		let store = test_package::store(&[
+		RaisedErrors::record(&mut world);
+		let root = site(&mut world, r#"<RoutesDir src="routes"/>"#, &[
 			(
 				"routes/blog/index.md",
 				"+++\n[RouteMeta]\nslug = \"journal\"\n+++\n\n# Blog",
 			),
-			("main.bsx", r#"<Router><RoutesDir src="routes"/></Router>"#),
+			("routes/blog/post.md", "# Post"),
 		])
 		.await;
-		world
-			.run_async_local_then(async move |world| {
-				LinkedPackage::compile_documents(&world, &store).await
-			})
-			.await
-			.unwrap_err()
-			.to_string()
+		paths(&world, root).xpect_eq(vec!["blog/post".to_string()]);
+		RaisedErrors::take()
+			.xfmt_debug()
 			.xpect_contains("routes/blog/index.md")
 			.xpect_contains("no page segment of its own");
 	}
 
-	/// The rows are in lexical path order whatever order the files were
+	/// The pages are in lexical path order whatever order the files were
 	/// written in.
 	#[beet_core::test]
 	async fn rows_in_path_order() {
@@ -647,7 +507,7 @@ mod test {
 	}
 
 	/// Each route carries the metadata its page declares, markdown
-	/// frontmatter and a BSX root spread alike, read off the scene records,
+	/// frontmatter and a BSX root spread alike, read off the package record,
 	/// and a page declaring no `RouteMeta` carries the default, so every
 	/// title is known with no page body fetched.
 	#[beet_core::test]
@@ -751,26 +611,42 @@ mod test {
 			.xpect_eq(Some("Post"));
 	}
 
-	/// A package declaring no `RoutesDir` carries no table.
+	/// Every document of a package carries its metadata on the package
+	/// record, routed or not, so a lister with no router (a file explorer)
+	/// reads each title with no scene fetched.
 	#[beet_core::test]
-	async fn no_dir_no_table() {
+	async fn every_document_carries_its_metadata() {
 		let mut world = world();
-		let root = site(&mut world, "", &[("routes/post.md", "# Post")]).await;
-		world
-			.get::<LinkedPackage>(root)
-			.unwrap()
-			.package()
-			.body()
-			.try_get::<RouteTable>()
-			.unwrap()
-			.xpect_none();
+		let root = site(&mut world, "", &[
+			("routes/post.md", "+++\ntitle = \"A Post\"\n+++\n\n# Post"),
+			(
+				"notes/plan.bsx",
+				r#"<Fragment {DocMeta{title: "The Plan"}}><p>plan</p></Fragment>"#,
+			),
+			("notes/untitled.md", "# Untitled"),
+		])
+		.await;
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let title = |path: &str| {
+			linked.package().scenes().0[&FwdPath::new(path).unwrap()]
+				.meta
+				.get(DocMeta::NSID.as_str())
+				.ok()
+				.map(|value| value.clone().into_serde::<DocMeta>().unwrap())
+				.and_then(|meta| meta.title)
+		};
+		title("routes/post.md").xpect_eq(Some("A Post".to_string()));
+		title("notes/plan.bsx").xpect_eq(Some("The Plan".to_string()));
+		title("notes/untitled.md").xpect_none();
+		// only the entry's scene was fetched
+		world.resource::<PrefabCache>().len().xpect_eq(1);
 	}
 
-	/// A page added swaps the rows as the package is linked again: the new page
+	/// A page added swaps the routes as the package is linked again: the new page
 	/// serves, and a route a request still holds outlives its retirement, hidden
 	/// from dispatch, until that request answers.
 	#[beet_core::test]
-	async fn a_relink_swaps_the_rows() {
+	async fn a_relink_swaps_the_routes() {
 		let mut world =
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		let store = test_package::store(&[

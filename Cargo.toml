@@ -77,7 +77,6 @@ members = [
 	"crates/beet_spatial",
 
 	## 💡 Beet
-	"examples/rsx_site",
 	"crates/beet-cli",
 ]
 
@@ -543,8 +542,6 @@ style = ["ui", "beet_ui?/style"]
 keyboard = ["ui", "beet_ui?/keyboard"]
 tui = ["ui", "beet_ui?/tui"]
 markdown = ["beet_router?/markdown", "beet_scene?/markdown", "beet_ui?/markdown"]
-# Build-time route code generation (route tree, server/client actions, typed links).
-codegen = ["router", "beet_router?/codegen"]
 syntax_highlighting = ["ui", "style", "beet_ui?/syntax_highlighting"]
 # ```mermaid fences render as box-drawing text on every sink.
 mermaid = ["ui", "style", "beet_ui?/mermaid", "beet_router?/mermaid"]

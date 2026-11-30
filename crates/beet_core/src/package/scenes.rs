@@ -216,15 +216,22 @@ impl SceneMeta for Prop {
 pub struct Scenes(pub BTreeMap<FwdPath, SceneRef>);
 
 /// A document of a package record or a release: its content-keyed scene
-/// record, and the heads of the Automerge document it was compiled from,
-/// empty when it was not one. Provenance lives here, never on the scene
-/// record, which is pure content shared by any number of branches and
-/// releases.
+/// record, its metadata, and the heads of the Automerge document it was
+/// compiled from, empty when it was not one. Provenance lives here, never on
+/// the scene record, which is pure content shared by any number of branches
+/// and releases.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct SceneRef {
 	/// The scene record as it was, what a loader verifies a fetch against.
 	pub record: StrongRef,
+	/// The document's metadata, each frontmatter component of its scene record
+	/// (its title, dates, order) keyed by NSID, copied here so anything listing
+	/// a package's documents, a router's pages or a file explorer, reads them
+	/// all with the package record and fetches no scene. Empty for a document
+	/// declaring none.
+	#[serde(default, skip_serializing_if = "Map::is_empty")]
+	pub meta: Map,
 	/// The Automerge heads it was compiled at.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub heads: Vec<ChangeHash>,

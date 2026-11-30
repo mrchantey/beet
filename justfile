@@ -209,13 +209,6 @@ fmt *args:
   # tree into a huge bogus diff.
   rustup toolchain list | grep -q '^{{ fmt-toolchain }}' \
     || rustup toolchain install {{ fmt-toolchain }} --profile minimal --component rustfmt
-  # rustfmt resolves `mod` before `cfg`, so the generated (gitignored) modules
-  # `examples/rsx_site` declares must exist; stub any a fresh clone lacks.
-  mkdir -p examples/rsx_site/src/codegen
-  sed -n 's/.*#\[path = "\(codegen\/[^"]*\)".*/\1/p' examples/rsx_site/src/lib.rs |
-    while read -r rel; do
-      [ -f "examples/rsx_site/src/$rel" ] || touch "examples/rsx_site/src/$rel"
-    done
   cargo +{{ fmt-toolchain }} fmt --all {{ args }}
 
 #💡 Test
@@ -246,7 +239,6 @@ test-all *args:
 	# iteration, so without it a failing package in the middle is silently passed over.
 	for pkg in {{ _extra-pkgs }}; do just _test-pkgs "$pkg" {{ args }} || exit 1; done
 	for pkg in {{ _extra-pkgs-wasm }}; do just _test-pkgs-wasm "$pkg" {{ args }} || exit 1; done
-	just test-rsx {{ args }}
 	# beet-cli is not in `_core-pkgs`: it is the binary crate, so `_core-features`'
 	# enumerate-everything approach would co-enable mutually exclusive target
 	# features (`web`/`cloudflare` alongside the native stack). `--all-features` is
@@ -279,14 +271,6 @@ test-all-doc *args:
 test-facade-doc *args:
 	cargo test -p beet --doc {{ args }} -- {{ test-threads }}
 	cargo test -p beet --doc --features action {{ args }} -- {{ test-threads }}
-
-# rsx_site (the typed-authoring example) is excluded from the `test-core` /
-# `test-all` package lists (its `src/codegen` route modules are generated, not
-# committed). Regenerate them, then run its render + tui tests (`--features tui`
-# enables the tui-gated `tui.rs` while keeping the default `web` target).
-test-rsx *args:
-	cargo run -p rsx_site --no-default-features --features codegen
-	cargo test -p rsx_site --features tui {{ args }}
 
 # client for the ssh_server example
 # the constant debug host key means fingerprints are stable between restarts
@@ -586,7 +570,6 @@ clear-ice:
 
 clear-artifacts:
 	just clear-ice
-	rm -rf examples/rsx_site/src/codegen
 	rm -rf target
 
 # massive purge

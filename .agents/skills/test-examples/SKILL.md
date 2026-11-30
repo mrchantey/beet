@@ -42,24 +42,19 @@ cargo run --example malenia         --features=action,rand  # BT + utility AI
 cargo run --example scripting --features=quickjs             # JS Script<I,O>
 ```
 
-### 3. Router (`--features=router,markdown` / plus extras)
+### 3. Router (`--features=router` / plus extras)
 
-CLI router server, persisted router, and the codegen pipeline.
+CLI router server and persisted router. A package's pages served through the package system are `examples/beetmania`'s (`just beetmania serve --server=http`).
 
 ```sh
-cargo run --example router           --features=router,markdown
-cargo run --example router           --features=router,markdown -- about
+cargo run --example router           --features=router
+cargo run --example router           --features=router -- about
 cargo run --example cli              --features=router,quickjs -- greet --name=world
 # the persisted scene caches the route scripts, so regenerate it after any change
 # to script authoring or to a registered type
 cargo run --example router_serde     --features=router,quickjs,scene -- --new
 cargo run --example router_serde     --features=router,quickjs,scene
 cargo run --example router_serde     --features=router,quickjs,scene -- greet --name=world
-# rsx_site is a crate, not a root example: generate its routes, then serve. It
-# scans typed pages, markdown content and a server action from three collections.
-cargo run -p rsx_site --no-default-features --features codegen   # regenerate src/codegen/
-cargo run -p rsx_site                                            # http server (default)
-cargo run -p rsx_site --features cli -- guide --accept=text/html # render one route to stdout
 ```
 
 ### 4. Todo (`--features=router,json`)

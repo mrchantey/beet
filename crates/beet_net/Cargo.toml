@@ -143,7 +143,6 @@ hyper = [
 # request and a schedule's `ScheduledInvoke` alike.
 lambda = ["std", "json", "http"]
 fs = ["std", "beet_core/fs","dep:async-process"]
-tokens = ["beet_core/tokens"]
 # The Cloudflare R2 store backend (`R2WorkersStore`), reading the site through the
 # Worker's R2 binding instead of the S3 API. wasm32-only: the `worker` crate is
 # referenced under the wasm target table, so `dep:worker` activates only there.

@@ -9,7 +9,7 @@
 //!   template or tag-resolver — surfaced as the [`TemplateError`] the build rides,
 //!   or as a literal uppercase [`Element`] that slipped through;
 //! - a **broken internal href** (`href="/.."`) with no matching route, the
-//!   load-bearing replacement for codegen'd typed-route checking;
+//!   one check a link gets;
 //! - an **unknown class** with no matching selector in the [`RuleSet`].
 //!
 //! Beside them [`CheckReport::check_routes`] checks each page's [`DocMeta`]
