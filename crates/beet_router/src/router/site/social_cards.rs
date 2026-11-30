@@ -1121,7 +1121,7 @@ impl Card {
 		type Layout = CardLayout;
 		let has_media = self.media.is_some();
 		let (width, height) = (Layout::WIDTH, Layout::HEIGHT);
-		let family = escape(&font.family);
+		let family = html_ext::escape_xml_attribute(&font.family);
 		let mut svg = format!(
 			r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}">"#
 		);
@@ -1179,7 +1179,7 @@ impl Card {
 					style.size,
 					style.weight,
 					style.tracking,
-					escape(line),
+					html_ext::escape_xml_text(line),
 				);
 			}
 			style.end(above, gap, lines.len())
@@ -1227,14 +1227,14 @@ impl Card {
 			svg,
 			r#"<text x="{x}" y="{site_baseline}" font-family="{family}" font-size="30" font-weight="700" fill="{}">{}</text>"#,
 			palette.on_surface,
-			escape(&self.site),
+			html_ext::escape_xml_text(&self.site),
 		);
 		if let Some(host) = &self.host {
 			let _ = write!(
 				svg,
 				r#"<text x="{x}" y="{host_baseline}" font-family="{family}" font-size="24" font-weight="400" fill="{}">{}</text>"#,
 				palette.on_surface_variant,
-				escape(host),
+				html_ext::escape_xml_text(host),
 			);
 		}
 		svg.push_str("</svg>");
@@ -1607,6 +1607,26 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("page `post`'s image `/media/missing.png`");
+	}
+
+	#[beet_core::test]
+	fn escapes_card_svg_text_and_attributes() {
+		let mut font = CardFont::new(FONT.to_vec()).unwrap();
+		font.family = "A \"B\" & C".into();
+		let palette = CardPalette::new(&ThemeTones::default()).unwrap();
+		let card = Card {
+			title: vec!["An <example> & \"a quote\"".into()],
+			credit: Vec::new(),
+			description: Vec::new(),
+			site: "Site & Co".into(),
+			host: Some("host<test>".into()),
+			media: None,
+		};
+		card.svg(&font, &palette, false)
+			.xpect_contains("font-family=\"A &quot;B&quot; &amp; C\"")
+			.xpect_contains(">An &lt;example&gt; &amp; \"a quote\"</text>")
+			.xpect_contains(">Site &amp; Co</text>")
+			.xpect_contains(">host&lt;test&gt;</text>");
 	}
 
 	/// The credit line sits between the title and the description beside the

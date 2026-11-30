@@ -2,7 +2,7 @@
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
 //! prove the counter page's first paint, the logo designer's controls, in-page
-//! navigability, that the unlisted docs stay out of sight, asset store
+//! navigability, stage-specific visibility of the unlisted docs, asset store
 //! topology and the desktop and mobile layouts.
 //!
 //! Client-side interactivity is not asserted here: the deployed site does not
@@ -15,13 +15,12 @@
 //! the `crypto.randomUUID` production-miss lesson), 4xx/5xx responses (a
 //! failed favicon raises no console error), and the request log.
 //!
-//! Parameterized by `BEET_BASE_URL` so the same test verifies every stage. A
-//! local server runs in the prod stage, since a dev one lists the unlisted docs
-//! ([`RouteMeta::is_browsable`]):
+//! `BEET_BASE_URL` selects the server. Set `BEET_STAGE` to the server's stage
+//! so the test checks the right navigation visibility.
 //!
 //! ```sh
-//! cargo run -p beet-cli -- --entry=site --stage=prod serve --server=http   # note the bound port
-//! BEET_BASE_URL=http://localhost:8337 cargo test --test site_browser \
+//! cargo run -p beet-cli -- --entry=site --stage=prod --service-access=local serve --server=http
+//! BEET_STAGE=prod BEET_BASE_URL=http://localhost:8337 cargo test --test site_browser \
 //!   --features router,json,testing,webdriver -- --include-ignored
 //! ```
 beet::test_main!();
@@ -80,20 +79,19 @@ async fn verifies_client() {
 	page.xpect_url(&format!("{base}/blog/bevys-five-and-beets-alive"))
 		.await;
 
-	// the docs are unlisted: they serve (the counter above) but nobody
-	// browsing finds them, so the landing page shows no link in, `/docs` asks
-	// crawlers not to index it, and the sitemap leaves every docs page out
+	// Unlisted docs are browsable in preview only, and never indexed.
 	cross_log!("stage: in-page nav done");
 	page.navigate(&base).await.unwrap();
-	page.evaluate_value(
-		r#"[...document.querySelectorAll("a[href^='/docs']")]
-			.filter(link => link.getClientRects().length > 0).length"#,
-	)
-	.await
-	.unwrap()
-	.as_u64()
-	.unwrap()
-	.xpect_eq(0);
+	let visible_docs = page
+		.evaluate_value(
+			r#"[...document.querySelectorAll("a[href^='/docs']")]
+				.filter(link => link.getClientRects().length > 0).length"#,
+		)
+		.await
+		.unwrap()
+		.as_u64()
+		.unwrap();
+	(visible_docs == 0).xpect_eq(BootstrapConfig::get().is_prod());
 	page.evaluate_value(
 		r#"fetch('/sitemap.xml').then(res => res.text()).then(text => text.includes('/docs'))"#,
 	)
