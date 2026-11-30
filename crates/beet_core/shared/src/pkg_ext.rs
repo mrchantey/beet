@@ -64,6 +64,7 @@ pub fn is_internal() -> bool {
 		"beet_spatial",
 		"beet_action",
 		"beet_infra",
+		"beet_av",
 	];
 	INTERNAL_PKGS.contains(&crate_name().as_str())
 }

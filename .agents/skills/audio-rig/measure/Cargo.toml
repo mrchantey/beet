@@ -1,0 +1,13 @@
+# The audio rig's measuring tool: reads a probe recording and reports each
+# side's level, frequency and onset, and how late the speaker follows the
+# microphone. Standalone, never a member of the beet workspace.
+[package]
+name = "rig-measure"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+beet_av = { path = "../../../../crates/beet_av" }

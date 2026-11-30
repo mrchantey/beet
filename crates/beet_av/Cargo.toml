@@ -11,14 +11,29 @@ keywords = { workspace = true }
 categories = { workspace = true }
 readme = "README.md"
 
+[lib]
+harness = false
+
+[[test]]
+name = "downstream_backend"
+path = "tests/downstream_backend.rs"
+harness = false
+
 [features]
 default = ["std"]
-std = []
-# The native backend: devices through cpal, each callback copying into a
-# preallocated lock-free ring. On Linux it needs the ALSA headers.
-cpal = ["std", "dep:cpal", "dep:crossbeam-queue"]
+std = ["beet_core/std"]
+# The native backend: devices through cpal, each callback copying into the
+# preallocated lock-free ring. On Linux it reaches PipeWire natively, so it
+# needs the PipeWire and ALSA headers and libclang.
+cpal = ["std", "dep:cpal", "cpal/pipewire"]
 # The browser backend: devices through the browser's media devices, wasm only.
-media_devices = ["std", "dep:web-sys"]
+media_devices = [
+	"std",
+	"dep:web-sys",
+	"dep:wasm-bindgen",
+	"dep:wasm-bindgen-futures",
+	"dep:js-sys",
+]
 # Resampling between a device's rate and 48 kHz.
 resample = ["dep:rubato"]
 # Echo cancellation, noise suppression and gain control.
@@ -27,6 +42,14 @@ echo = ["dep:sonora"]
 opus = ["std", "dep:opus"]
 
 [dependencies]
+beet_core = { workspace = true }
+bevy = { workspace = true }
+# The lock-free ring a device callback copies into: no allocation, lock or log.
+# The seam's own, since every backend's callback needs one, a downstream one
+# included.
+crossbeam-queue = { version = "0.3", default-features = false, features = [
+	"alloc",
+] }
 # Resampling between a device's rate and 48 kHz. Default features off drop the
 # fft resampler, which beet_av does not use.
 rubato = { version = "5", default-features = false, optional = true }
@@ -35,19 +58,51 @@ rubato = { version = "5", default-features = false, optional = true }
 sonora = { version = "0.3", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Audio devices: ALSA on Linux (through PipeWire's ALSA layer on a PipeWire
-# desktop), CoreAudio, WASAPI. Default features are already none.
+# Audio devices: PipeWire on Linux, falling back to ALSA where no PipeWire
+# daemon runs, CoreAudio, WASAPI. Default features are already none.
 cpal = { version = "0.18", optional = true }
-# The lock-free ring a device callback copies into: no allocation, lock or log.
-crossbeam-queue = { version = "0.3", optional = true }
 # Opus encode and decode. Builds libopus from source, so a build needs CMake
 # and a C compiler.
 opus = { version = "0.4", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = [
+	"AudioContext",
+	"AudioContextOptions",
+	"AudioBuffer",
+	"AudioBufferSourceNode",
+	"AudioDestinationNode",
+	"AudioNode",
+	"AudioParam",
+	"AudioScheduledSourceNode",
+	"AudioWorklet",
+	"AudioWorkletNode",
+	"AudioWorkletNodeOptions",
+	"BaseAudioContext",
+	"Blob",
+	"BlobPropertyBag",
+	"ChannelCountMode",
+	"EventTarget",
+	"MediaDeviceInfo",
+	"MediaDeviceKind",
 	"MediaDevices",
 	"MediaStream",
+	"MediaStreamAudioDestinationNode",
+	"MediaStreamAudioSourceNode",
 	"MediaStreamConstraints",
 	"MediaStreamTrack",
+	"MediaStreamTrackState",
+	"MediaTrackConstraints",
+	"MessageEvent",
+	"MessagePort",
+	"OscillatorNode",
+	"Url",
+	"Worklet",
+	"WorkletOptions",
 ] }
+
+[dev-dependencies]
+beet_core = { workspace = true, features = ["testing"] }

@@ -86,8 +86,8 @@ const MAX_PHOTO_EDGE: f64 = 1024.0;
 /// Jpeg encoder quality for captured photos.
 const JPEG_QUALITY: f64 = 0.8;
 
-/// Open the default camera, returning its [`MediaStream`]. Mirrors the audio
-/// getUserMedia shape in `beet_thread`'s webrtc connect, but requesting video.
+/// Open the default camera, returning its [`MediaStream`]. Mirrors how
+/// `beet_av`'s browser backend opens a microphone, but requesting video.
 /// `document_ext::media_devices` fails with remedies on an insecure origin (eg
 /// a phone opening the head page over plain LAN http), where `getUserMedia`
 /// would otherwise throw a cryptic `TypeError`.

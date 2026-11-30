@@ -2,20 +2,19 @@
 //! model audio down, and the `oai-events` data channel carrying both
 //! directions of realtime events as JSON text.
 //!
-//! Speaks beet's [`Result`]: each web-sys call converts its [`JsValue`] error
-//! via [`map_jserr`], so a bevy error (eg `document_ext::media_devices`) flows
+//! Speaks beet's [`Result`]: each web-sys call converts its [`JsValue`](wasm_bindgen::JsValue) error
+//! via [`map_jserr`], so a bevy error (eg the microphone failing to open) flows
 //! through with a plain `?` rather than being round-tripped back into a
 //! `JsValue`.
 use crate::realtime::realtime_session_create_request::Model;
 use crate::realtime::*;
+use beet_av::prelude::AudioInput;
+use beet_av::prelude::DeviceInfo;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use wasm_bindgen::JsCast;
-use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlAudioElement;
-use web_sys::MediaDevices;
-use web_sys::MediaStreamConstraints;
 use web_sys::MediaStreamTrack;
 use web_sys::MessageEvent;
 use web_sys::RtcDataChannel;
@@ -27,15 +26,18 @@ use web_sys::RtcTrackEvent;
 /// [`RealtimeConnection`] on wasm.
 ///
 /// Owns every browser-side resource: the peer connection, the data channel,
-/// the microphone's track, the detached `<audio>` sink and the `track`
-/// handler wiring remote audio into it. Dropping it closes the peer
+/// the microphone, opened through `beet_av`'s browser backend, the detached
+/// `<audio>` sink and the `track` handler wiring remote audio into it. Dropping it closes the peer
 /// connection and unsubscribes the handler, so nothing leaks and no callback
 /// outlives its rust state.
 struct WebRtcLink {
 	pc: RtcPeerConnection,
 	dc: RtcDataChannel,
-	/// the microphone, disabled while muted, so it sends silence
-	microphone: MediaStreamTrack,
+	/// the microphone, its tracks stopped when dropped
+	_microphone: AudioInput,
+	/// the microphone's track the peer sends, disabled while muted, so it
+	/// sends silence
+	track: MediaStreamTrack,
 	/// remote model audio plays through this detached element
 	_audio: HtmlAudioElement,
 	/// applied inside the browser's dispatch, so remote audio attaches even
@@ -72,9 +74,7 @@ impl RealtimeLink for WebRtcLink {
 		})
 	}
 
-	fn set_muted(&mut self, muted: bool) {
-		self.microphone.set_enabled(!muted);
-	}
+	fn set_muted(&mut self, muted: bool) { self.track.set_enabled(!muted); }
 
 	/// The provider holds what the browser's speaker has yet to play, so it
 	/// is told to drop it, and what was heard is the time since it began.
@@ -104,9 +104,8 @@ impl WebRtcLink {
 impl Drop for WebRtcLink {
 	fn drop(&mut self) {
 		// closed first, so the handler unsubscribing can never miss a live
-		// event
+		// event; the microphone's tracks stop as it drops
 		self.pc.close();
-		self.microphone.stop();
 	}
 }
 
@@ -130,22 +129,15 @@ pub(super) async fn connect_webrtc(
 		})
 	};
 
-	// microphone input; `document_ext::media_devices` fails with remedies on an
-	// insecure origin instead of a cryptic getUserMedia TypeError
-	let media_devices: MediaDevices = document_ext::media_devices()?;
-	let constraints = MediaStreamConstraints::new();
-	constraints.set_audio(&JsValue::TRUE);
-	let stream_promise = media_devices
-		.get_user_media_with_constraints(&constraints)
-		.map_jserr()?;
-	let stream = JsFuture::from(stream_promise)
-		.await
-		.map_jserr()?
-		.dyn_into::<web_sys::MediaStream>()
-		.map_jserr()?;
-	let microphone: MediaStreamTrack =
-		stream.get_tracks().get(0).unchecked_into();
-	pc.add_track_0(&microphone, &stream);
+	// the default microphone through `beet_av`'s browser backend; the peer
+	// takes its track and never its samples
+	let microphone = AudioInput::open(DeviceInfo::DEFAULT).await?;
+	let Some(stream) = microphone.media_stream() else {
+		bevybail!("the browser's microphone has no media stream");
+	};
+	let track: MediaStreamTrack =
+		stream.get_audio_tracks().get(0).unchecked_into();
+	pc.add_track_0(&track, &stream);
 
 	// the event channel; listeners registered before negotiation so no event
 	// can slip past unobserved.
@@ -198,7 +190,8 @@ pub(super) async fn connect_webrtc(
 	let mut connection = RealtimeConnection::new(WebRtcLink {
 		pc,
 		dc,
-		microphone,
+		_microphone: microphone,
+		track,
 		_audio: audio,
 		_on_track: on_track,
 		messages,

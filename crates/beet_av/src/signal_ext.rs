@@ -1,0 +1,108 @@
+//! Synthetic signals and the measurements that tell audio came back as
+//! itself: tones and noise to send, and their frequency, level and
+//! correlation to read off what returned. Mono throughout.
+use crate::prelude::*;
+
+/// A sine tone of `frequency` Hz at half scale.
+pub fn tone(frequency: f32, rate: u32, duration: Duration) -> Vec<f32> {
+	let len = AudioFormat::new(rate, 1).frames_in(duration);
+	(0..len)
+		.map(|i| {
+			0.5 * ops::sin(
+				core::f32::consts::TAU * frequency * i as f32 / rate as f32,
+			)
+		})
+		.collect()
+}
+
+/// Deterministic white noise at half scale, the same for the same `seed`.
+pub fn noise(seed: u32, len: usize) -> Vec<f32> {
+	let mut state = seed.max(1);
+	(0..len)
+		.map(|_| {
+			// xorshift32
+			state ^= state << 13;
+			state ^= state >> 17;
+			state ^= state << 5;
+			state as f32 / u32::MAX as f32 - 0.5
+		})
+		.collect()
+}
+
+/// The dominant frequency of a tone, by its rising zero crossings.
+pub fn frequency(samples: &[f32], rate: u32) -> f32 {
+	let crossings: Vec<usize> = samples
+		.windows(2)
+		.enumerate()
+		.filter(|(_, pair)| pair[0] < 0. && pair[1] >= 0.)
+		.map(|(i, _)| i)
+		.collect();
+	match (crossings.first(), crossings.last()) {
+		(Some(first), Some(last)) if last > first => {
+			(crossings.len() - 1) as f32 * rate as f32 / (last - first) as f32
+		}
+		_ => 0.,
+	}
+}
+
+/// The root mean square level.
+pub fn rms(samples: &[f32]) -> f32 {
+	if samples.is_empty() {
+		return 0.;
+	}
+	ops::sqrt(
+		samples.iter().map(|sample| sample * sample).sum::<f32>()
+			/ samples.len() as f32,
+	)
+}
+
+/// `level` relative to `reference`, in decibels.
+pub fn decibels(level: f32, reference: f32) -> f32 {
+	20. * ops::log10(
+		level.max(f32::MIN_POSITIVE) / reference.max(f32::MIN_POSITIVE),
+	)
+}
+
+/// How `delayed` follows `original`: the lag in samples, up to `max_lag`,
+/// at which they correlate best, and that normalized correlation, `1` for
+/// a perfect copy at any gain.
+pub fn correlate(
+	original: &[f32],
+	delayed: &[f32],
+	max_lag: usize,
+) -> (usize, f32) {
+	(0..=max_lag.min(delayed.len()))
+		.map(|lag| {
+			let pairs = original.iter().zip(&delayed[lag..]);
+			let (mut dot, mut a, mut b) = (0., 0., 0.);
+			for (x, y) in pairs {
+				dot += x * y;
+				a += x * x;
+				b += y * y;
+			}
+			(lag, dot / ops::sqrt(a * b).max(f32::MIN_POSITIVE))
+		})
+		.fold(
+			(0, f32::MIN),
+			|best, next| if next.1 > best.1 { next } else { best },
+		)
+}
+
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	#[beet_core::test]
+	fn measures_its_own_signals() {
+		let tone = signal_ext::tone(440., 48_000, Duration::from_secs(1));
+		signal_ext::frequency(&tone, 48_000).xpect_close_within(440., 1.);
+		signal_ext::rms(&tone).xpect_close_within(0.354, 0.01);
+		let noise = signal_ext::noise(7, 4800);
+		let mut delayed = vec![0.; 100];
+		delayed.extend(noise.iter().map(|sample| sample * 0.5));
+		let (lag, correlation) = signal_ext::correlate(&noise, &delayed, 200);
+		lag.xpect_eq(100);
+		correlation.xpect_close_within(1., 0.001);
+	}
+}

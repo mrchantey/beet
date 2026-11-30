@@ -157,6 +157,7 @@ Documented so future passes don't waste time on them:
 - **Interactive TUI/stdin:** `ui/term_input`, `ui/tui`, `ui/state` — real examples that block on stdin.
 - **Browser required:** `ui/crud`, `ui/syntax_highlighting`, `ui/media_renderer` (interactive output).
 - **Needs sshd:** `ssh_server`, `ssh_client`, `ssh_tui`.
+- **Needs audio devices:** `examples/av/loopback.bsx` opens the audio rig's virtual devices by name, so it runs only under `.agents/skills/audio-rig`, whose procedure measures what it plays back.
 
 A pure compile check is still useful for the skipped set. The first three cover `beet_extra` and the feature gates, which no test crate compiles:
 
@@ -165,6 +166,7 @@ cargo check -p beet --features=examples,ml       # beet_extra ML scenes (fetch e
 cargo check -p beet --features=examples,spatial  # beet_extra spatial scenes (flock etc.)
 cargo check -p beet --features=thread            # thread scene templates
 cargo check -p beet-cli --features infra         # examples/infra/*.bsx deploy templates
+cargo check -p beet-cli --features av            # examples/av/*.bsx, the audio examples
 ```
 
 ## Instructions

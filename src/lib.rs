@@ -58,6 +58,8 @@ pub use beet_spatial as spatial;
 pub mod prelude {
 	#[cfg(feature = "action")]
 	pub use crate::action::prelude::*;
+	#[cfg(feature = "av")]
+	pub use crate::av::prelude::*;
 	// `Command`: beet_action's external-process action vs bevy's `Command` trait
 	// (glob'd via `core`). Prefer the action so the BSX `<Command>` tag resolves.
 	// The action is native-only (it shells out a child process), gated in

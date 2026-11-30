@@ -587,8 +587,9 @@ cuda = ["ml", "beet_ml/cuda"]
 
 spatial = ["action", "dep:beet_spatial"]
 # Audio and video devices and the processing between a device and a wire
-# (beet_av); its backends and codecs ride beet_av's own features.
-av = ["dep:beet_av"]
+# (beet_av); its backends and codecs ride beet_av's own features, and with
+# `extra` the audio examples (`examples/av/*.bsx`) ride `beet_extra/av`.
+av = ["dep:beet_av", "beet_extra?/av"]
 # 
 # animation = ["beet_spatial?/animation"]
 # assets = ["beet_spatial?/assets"]

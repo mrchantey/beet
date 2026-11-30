@@ -27,6 +27,16 @@ const BROWSER_JS: &str = include_str!("browser.js");
 /// module that never reports at all.
 const SUITE_DEADLINE: Duration = Duration::from_secs(600);
 
+/// Every suite's media flags: no test has a person to click, so an audio
+/// context runs without a gesture, and `getUserMedia` answers chrome's
+/// synthetic microphone and camera with no prompt, so a suite never opens a
+/// real device.
+const MEDIA_ARGS: &[&str] = &[
+	"--autoplay-policy=no-user-gesture-required",
+	"--use-fake-device-for-media-stream",
+	"--use-fake-ui-for-media-stream",
+];
+
 /// Serve `runner_dir`, drive a headless browser at it, stream the console and
 /// propagate the module's exit code.
 pub(crate) async fn run(
@@ -105,7 +115,13 @@ pub(crate) async fn run(
 	// a WebGPU-granting chrome.
 	let session_opts = NewSessionOptions::default()
 		.with_disable_gpu(chrome_args.is_empty())
-		.with_extra_args(chrome_args);
+		.with_extra_args(
+			MEDIA_ARGS
+				.iter()
+				.map(|arg| arg.to_string())
+				.chain(chrome_args)
+				.collect(),
+		);
 	let mut browser =
 		Browser::new_with_opts(Client::unique()?, session_opts).await?;
 	let console = browser.console().await?;

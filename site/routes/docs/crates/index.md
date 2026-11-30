@@ -28,6 +28,7 @@ The foundations every other crate shares.
 | [beet_ui](/docs/crates/beet_ui) | 🐉 | Interface agnostic ui trees |
 | [beet_router](/docs/crates/beet_router) | 🐉 | Transport-agnostic routing |
 | [beet_infra](/docs/crates/beet_infra) | 🐉 | Infrastructure as code, built on OpenTofu |
+| [beet_av](/docs/crates/beet_av) | 🐉 | Target agnostic audio and video devices, and the processing between a device and a wire |
 | [beet_async](/docs/crates/beet_async) | 🐉 | Vendored async-world bridge for wasm and exclusive world access |
 
 ## Agents and behavior
@@ -50,4 +51,4 @@ Behaviors built on `beet_action`: behavior trees, utility AI and agentic systems
 
 ## How they stack up
 
-`beet_core` sits at the bottom and `beet_async` gives futures exclusive access to the Bevy world. On top of those, `beet_action` turns entities into callable functions, the primitive that `beet_net`, `beet_router`, `beet_thread`, `beet_spatial` and `beet_ml` all build on. `beet_scene` turns a document into a scene over them, `beet_ui` describes interfaces, and `beet_infra` describes the cloud they deploy to. Pick one crate or compose them all.
+`beet_core` sits at the bottom and `beet_async` gives futures exclusive access to the Bevy world. On top of those, `beet_action` turns entities into callable functions, the primitive that `beet_net`, `beet_router`, `beet_thread`, `beet_spatial` and `beet_ml` all build on. `beet_scene` turns a document into a scene over them, `beet_ui` describes interfaces, `beet_infra` describes the cloud they deploy to, and `beet_av` gives any of them a microphone, a speaker and the processing between those and a wire. Pick one crate or compose them all.

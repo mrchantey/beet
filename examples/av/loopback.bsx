@@ -1,0 +1,17 @@
+<!--
+# Loopback - a Microphone Through the Voice Pipeline
+
+`<AudioLoopback>` plays a microphone on a speaker through everything a spoken
+call goes through but a network: resampled to 48 kHz, echo cancelled, noise
+suppressed and gain evened, Opus encoded in 20 ms packets, put back in order,
+decoded and played. It logs each second's peak levels, and `{CallOnReady}` runs
+it once on load, then exits.
+
+Both devices are named, PipeWire node names on Linux, so nothing opens a
+microphone by default. These are the audio rig's virtual devices
+(`.agents/skills/audio-rig`); name `default` for the machine's own.
+
+    cargo run -p beet-cli --features av -- --entry=examples/av/loopback.bsx
+-->
+<RequireCfg cfg="feature:av && feature:extra"/>
+<AudioLoopback{input:"beet-rig-mic", output:"beet-rig-speaker", seconds:6.} {CallOnReady}/>
