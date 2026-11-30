@@ -22,6 +22,7 @@
 //!   [`Files`], [`Scenes`] and [`LoadSets`]
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
+//! - [`PackageIgnore`], what an entry's package listing leaves out
 //! - [`Home`], an account's home package by name
 //! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`] and
 //!   [`PackageAddress`], versions being beet's one [`Version`] and
@@ -31,6 +32,7 @@ mod home;
 mod names;
 #[allow(clippy::module_inception)]
 mod package;
+mod package_ignore;
 mod records;
 mod scene_meta;
 mod scenes;
@@ -38,6 +40,7 @@ pub use branch::*;
 pub use home::*;
 pub use names::*;
 pub use package::*;
+pub use package_ignore::*;
 pub use records::*;
 pub use scene_meta::*;
 pub use scenes::*;

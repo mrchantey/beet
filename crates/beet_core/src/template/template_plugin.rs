@@ -75,6 +75,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<SourceBranch>()
 			.register_type::<EntryDocument>()
 			.register_type::<EntrySecrets>()
+			.register_type::<PackageIgnore>()
 			.register_type::<Home>()
 			.register_type::<Files>()
 			.register_type::<Imports>()

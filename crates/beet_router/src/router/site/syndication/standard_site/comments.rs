@@ -27,9 +27,10 @@ use beet_ui::style::common_props::WhiteSpaceProp;
 /// </ServerIsland>
 /// ```
 ///
-/// The read is async content, shaped like [`VisitCount`]: a failed read, or a
-/// build without the `atproto` feature, rides [`TemplateError`], so the
-/// island route fails and the placeholder keeps its fallback.
+/// The read is async content, shaped like [`VisitCount`]: a failed read rides
+/// [`TemplateError`], so the island route fails and the placeholder keeps its
+/// fallback. A build without the `atproto` feature logs that as an error and
+/// answers the reply link alone.
 #[template(system)]
 pub fn StandardSiteComments(
 	stack: Res<RequestContextStack>,
@@ -77,16 +78,22 @@ impl StandardSiteReplyLink {
 	}
 }
 
-/// A build without the AppView client cannot read the thread.
+/// A build without the AppView client cannot read the thread: it says so as
+/// an error and answers the reply link alone, so the page still offers the
+/// conversation.
 #[cfg(not(feature = "atproto"))]
 impl StandardSiteComments {
 	fn fetch(_route: Entity, announcement: StrongRef) -> Result<OnSpawn> {
-		bevybail!(
+		error!(
 			"`<StandardSiteComments/>` reads the replies to {} from the \
 			 Bluesky AppView, which this build lacks: enable the `atproto` \
 			 feature",
 			announcement.uri
-		)
+		);
+		OnSpawn::new(move |entity| {
+			entity.with_child(StandardSiteReplyLink::link(&announcement.uri));
+		})
+		.xok()
 	}
 }
 
@@ -487,11 +494,11 @@ mod test {
 		.xpect_contains("reading the thread of");
 	}
 
-	/// A build without the AppView client fails the island naming the
-	/// feature.
+	/// A build without the AppView client answers the reply link alone,
+	/// logging the feature it lacks as an error.
 	#[cfg(not(feature = "atproto"))]
 	#[beet_core::test]
-	async fn needs_atproto() {
+	async fn answers_the_reply_link_without_atproto() {
 		let (mut world, root) = site(()).await;
 		get(
 			&mut world,
@@ -500,10 +507,8 @@ mod test {
 			MediaType::Html,
 		)
 		.await
-		.into_result()
+		.unwrap_str()
 		.await
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("`atproto`");
+		.xpect_contains("Reply on Bluesky");
 	}
 }

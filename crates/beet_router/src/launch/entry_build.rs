@@ -352,7 +352,7 @@ pub async fn link_entry(
 			LinkedPackage::open(
 				pds.package_space(name.as_str())?,
 				&name,
-				&PackageAt::Branch(report.branch),
+				&PackageVariant::Branch(report.branch),
 				cache,
 			)
 			.await?
@@ -368,7 +368,7 @@ pub async fn link_entry(
 			LinkedPackage::open(
 				store.pds().clone(),
 				store.name(),
-				store.at(),
+				store.variant(),
 				cache,
 			)
 			.await
@@ -398,7 +398,7 @@ pub async fn open_compiled(
 	let mut found = Vec::new();
 	for space in spaces {
 		let name = PackageName::parse(space.key.as_str())?;
-		let branch = PackageAt::Branch(BranchName::MAIN);
+		let branch = PackageVariant::Branch(BranchName::MAIN);
 		let Some(record) = pds
 			.package_space(name.as_str())?
 			.get_record(&PackageRecord::COLLECTION, &branch.rkey(&name))
@@ -419,7 +419,7 @@ pub async fn open_compiled(
 	LinkedPackage::open(
 		pds.package_space(name.as_str())?,
 		name,
-		&PackageAt::Branch(BranchName::MAIN),
+		&PackageVariant::Branch(BranchName::MAIN),
 		cache,
 	)
 	.await?
@@ -471,12 +471,12 @@ pub async fn load_entry(
 	let root = world
 		.with(move |world: &mut World| world.spawn((extra, package_store)).id())
 		.await;
-	load_onto(world, resolved, cache, root).await?;
+	load_into(world, resolved, cache, root).await?;
 	root.xok()
 }
 
-/// [`load_entry`] onto `root`, already spawned.
-async fn load_onto(
+/// [`load_entry`] into `root`, already spawned.
+async fn load_into(
 	world: &AsyncWorld,
 	resolved: &ResolvedEntry,
 	cache: BlobCache,
@@ -688,7 +688,7 @@ pub async fn reload_watched(
 				.id()
 		})
 		.await;
-	load_onto(world, &resolved, cache, root).await?;
+	load_into(world, &resolved, cache, root).await?;
 	// a document activates asynchronously, so the tree names every one it
 	// uses only once it has settled.
 	TemplatePending::settle(world).await;
@@ -1089,7 +1089,7 @@ mod test {
 			.unwrap()
 			.get_record(
 				&PackageRecord::COLLECTION,
-				&PackageAt::Branch(BranchName::MAIN)
+				&PackageVariant::Branch(BranchName::MAIN)
 					.rkey(&PackageName::parse("todos").unwrap()),
 			)
 			.await

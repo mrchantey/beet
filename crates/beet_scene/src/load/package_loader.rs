@@ -31,7 +31,7 @@ use bytes::Bytes;
 /// 	.await?;
 /// let name = PackageName::parse("todos")?;
 /// let package = PackageLoader::new(pds.package_space("todos")?)
-/// 	.read(&name, &PackageAt::Branch(BranchName::MAIN))
+/// 	.read(&name, &PackageVariant::Branch(BranchName::MAIN))
 /// 	.await?;
 /// package.entry().as_str().xpect_eq("main.json");
 /// # Ok::<_, BevyError>(())
@@ -73,13 +73,13 @@ impl PackageLoader {
 			PdsStore::new(
 				self.pds.clone(),
 				package.package().name.clone(),
-				package.at().clone(),
+				package.variant().clone(),
 			)
 			.with_cache(self.cache.clone()),
 		)
 	}
 
-	/// Read the package `name` at `at`: the package record of a branch, or a
+	/// Read the package `name` at its `variant`: the package record of a branch, or a
 	/// release, `latest` checked against the version it names.
 	///
 	/// ## Errors
@@ -89,20 +89,20 @@ impl PackageLoader {
 	pub async fn read(
 		&self,
 		name: &PackageName,
-		at: &PackageAt,
+		variant: &PackageVariant,
 	) -> Result<LoadedPackage> {
-		let (record, body) = match at {
-			PackageAt::Branch(_) => {
-				self.read_record(&PackageRecord::COLLECTION, name, at)
+		let (record, body) = match variant {
+			PackageVariant::Branch(_) => {
+				self.read_record(&PackageRecord::COLLECTION, name, variant)
 					.await?
 			}
-			PackageAt::Version(_) => {
-				self.read_record(&ReleaseRecord::COLLECTION, name, at)
+			PackageVariant::Version(_) => {
+				self.read_record(&ReleaseRecord::COLLECTION, name, variant)
 					.await?
 			}
-			PackageAt::Latest => self.read_latest(name).await?,
+			PackageVariant::Latest => self.read_latest(name).await?,
 		};
-		LoadedPackage::new(record, at.clone(), body)
+		LoadedPackage::new(record, variant.clone(), body)
 	}
 
 	/// [`read`](Self::read) a record that must be the version `pin` names,
@@ -114,10 +114,10 @@ impl PackageLoader {
 	pub async fn read_pinned(
 		&self,
 		name: &PackageName,
-		at: &PackageAt,
+		variant: &PackageVariant,
 		pin: &Cid,
 	) -> Result<LoadedPackage> {
-		let package = self.read(name, at).await?;
+		let package = self.read(name, variant).await?;
 		if &package.record.cid != pin {
 			bevybail!(
 				"`{}` is pinned at {pin} but reads {}: it was rewritten since \
@@ -129,20 +129,20 @@ impl PackageLoader {
 		package.xok()
 	}
 
-	/// The record of `name` at `at` in `collection`, verified.
+	/// The record of `name` at its `variant` in `collection`, verified.
 	async fn read_record(
 		&self,
 		collection: &Nsid,
 		name: &PackageName,
-		at: &PackageAt,
+		variant: &PackageVariant,
 	) -> Result<(StrongRef, EntityBodyRecord)> {
-		let rkey = at.rkey(name);
+		let rkey = variant.rkey(name);
 		let entry =
 			self.pds
 				.get_record(collection, &rkey)
 				.await?
 				.ok_or_else(|| {
-					let hint = match at.is_release() {
+					let hint = match variant.is_release() {
 						true => "release it (`beet release`)",
 						false => "compile it (`beet compile`)",
 					};
@@ -171,14 +171,14 @@ impl PackageLoader {
 	) -> Result<(StrongRef, EntityBodyRecord)> {
 		let collection = ReleaseRecord::COLLECTION;
 		let (latest, body) = self
-			.read_record(&collection, name, &PackageAt::Latest)
+			.read_record(&collection, name, &PackageVariant::Latest)
 			.await?;
 		let version = body.get::<Package>()?.version;
 		let (named, _) = self
 			.read_record(
 				&collection,
 				name,
-				&PackageAt::Version(version.clone()),
+				&PackageVariant::Version(version.clone()),
 			)
 			.await?;
 		if named.cid != latest.cid {
@@ -215,8 +215,8 @@ impl PackageLoader {
 pub struct LoadedPackage {
 	/// The record read, the version a deploy or a rollback names.
 	record: StrongRef,
-	/// Which of the package's records it is.
-	at: PackageAt,
+	/// The package's variant it is, a branch or a release.
+	variant: PackageVariant,
 	package: Package,
 	entry: FwdPath,
 	scenes: Scenes,
@@ -229,7 +229,7 @@ pub struct LoadedPackage {
 impl LoadedPackage {
 	fn new(
 		record: StrongRef,
-		at: PackageAt,
+		variant: PackageVariant,
 		body: EntityBodyRecord,
 	) -> Result<Self> {
 		let package = body.get::<Package>().map_err(|err| {
@@ -249,7 +249,7 @@ impl LoadedPackage {
 			load_sets: body.try_get::<LoadSets>()?.unwrap_or_default(),
 			files: body.try_get::<Files>()?.unwrap_or_default(),
 			record,
-			at,
+			variant,
 			package,
 			entry,
 			body,
@@ -260,8 +260,8 @@ impl LoadedPackage {
 	/// The record read.
 	pub fn record(&self) -> &StrongRef { &self.record }
 
-	/// Which of the package's records it is.
-	pub fn at(&self) -> &PackageAt { &self.at }
+	/// The package's variant it is, a branch or a release.
+	pub fn variant(&self) -> &PackageVariant { &self.variant }
 
 	/// The package's identity.
 	pub fn package(&self) -> &Package { &self.package }

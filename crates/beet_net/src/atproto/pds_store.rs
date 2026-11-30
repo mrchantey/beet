@@ -46,7 +46,7 @@ use bytes::Bytes;
 /// 	.with(&Provenance::default())?
 /// 	.with(&Package::new(name.clone(), Version::parse("1.0.0")?))?
 /// 	.with(&SourceBranch(StrongRef::new(
-/// 		pds.uri(&BranchRecord::COLLECTION, &PackageAt::Branch(BranchName::MAIN).rkey(&name)),
+/// 		pds.uri(&BranchRecord::COLLECTION, &PackageVariant::Branch(BranchName::MAIN).rkey(&name)),
 /// 		Cid::new(Cid::DAG_CBOR, b"branch"),
 /// 	)))?
 /// 	.with(&files)?;
@@ -54,7 +54,7 @@ use bytes::Bytes;
 /// let store = BlobStore::new(PdsStore::new(
 /// 	pds,
 /// 	name,
-/// 	PackageAt::Version(Version::parse("1.0.0")?),
+/// 	PackageVariant::Version(Version::parse("1.0.0")?),
 /// ));
 /// store.get(&fwd_path!("hello.txt")).await?.to_vec().xpect_eq(b"hi".to_vec());
 /// # Ok::<_, BevyError>(())
@@ -69,7 +69,7 @@ use bytes::Bytes;
 pub struct PdsStore {
 	pds: Pds,
 	name: PackageName,
-	at: PackageAt,
+	variant: PackageVariant,
 	/// The directory this view is scoped to within the package.
 	subdir: FwdPath,
 	/// The record's files once read, shared by every view of one store.
@@ -83,7 +83,7 @@ impl core::fmt::Debug for PdsStore {
 		f.debug_struct("PdsStore")
 			.field("pds", &self.pds)
 			.field("package", &self.name)
-			.field("at", &self.at)
+			.field("variant", &self.variant)
 			.finish()
 	}
 }
@@ -92,12 +92,12 @@ impl PdsStore {
 	/// The provider id.
 	pub const ID: &'static str = "pds";
 
-	/// The package `name` at `at` in the repo `pds` is scoped to.
-	pub fn new(pds: Pds, name: PackageName, at: PackageAt) -> Self {
+	/// The package `name` at its `variant` in the repo `pds` is scoped to.
+	pub fn new(pds: Pds, name: PackageName, variant: PackageVariant) -> Self {
 		Self {
 			pds,
 			name,
-			at,
+			variant,
 			subdir: default(),
 			files: default(),
 			cache: None,
@@ -119,7 +119,7 @@ impl PdsStore {
 	/// build with no network half (`atproto`).
 	#[cfg(feature = "std")]
 	pub fn from_uri(uri: &PackageUri) -> Result<Self> {
-		let (name, at) = uri.package_at()?;
+		let (name, variant) = uri.package_variant()?;
 		let pds = match &uri.pds {
 			Some(store) => Pds::new(EmulatorPds::new(
 				uri.did.clone(),
@@ -133,7 +133,7 @@ impl PdsStore {
 				 the `atproto` feature), or name an emulated one with `?pds=`"
 			),
 		};
-		Self::new(pds.scoped(uri.scope(&name)?)?, name, at).xok()
+		Self::new(pds.scoped(uri.scope(&name)?)?, name, variant).xok()
 	}
 
 	/// The repo this reads.
@@ -142,13 +142,13 @@ impl PdsStore {
 	/// The package.
 	pub fn name(&self) -> &PackageName { &self.name }
 
-	/// Which of its records.
-	pub fn at(&self) -> &PackageAt { &self.at }
+	/// Its variant, a branch or a release.
+	pub fn variant(&self) -> &PackageVariant { &self.variant }
 
 	/// The collection the record holding the files is in: a branch's working
 	/// files, or a release.
 	fn collection(&self) -> Nsid {
-		match self.at.is_release() {
+		match self.variant.is_release() {
 			true => ReleaseRecord::COLLECTION,
 			false => BranchRecord::COLLECTION,
 		}
@@ -156,7 +156,8 @@ impl PdsStore {
 
 	/// The record holding the files.
 	pub fn record_uri(&self) -> AtUri {
-		self.pds.uri(&self.collection(), &self.at.rkey(&self.name))
+		self.pds
+			.uri(&self.collection(), &self.variant.rkey(&self.name))
 	}
 
 	/// Read the record again, so a change since it was first read is seen.
@@ -176,7 +177,7 @@ impl PdsStore {
 	}
 
 	async fn read_files(&self) -> Result<Files> {
-		let rkey = self.at.rkey(&self.name);
+		let rkey = self.variant.rkey(&self.name);
 		let entry = self
 			.pds
 			.get_record(&self.collection(), &rkey)
@@ -220,14 +221,14 @@ impl PdsStore {
 	/// Rewrite the branch record's files through `edit`, refusing a release
 	/// and conflicting with a writer that moved it since it was read.
 	async fn edit_files(&self, edit: impl FnOnce(&mut Files)) -> Result {
-		if self.at.is_release() {
+		if self.variant.is_release() {
 			bevybail!(
 				"`{}` is a release, which is never written: write the \
 				 package's branch",
 				self.record_uri()
 			);
 		}
-		let rkey = self.at.rkey(&self.name);
+		let rkey = self.variant.rkey(&self.name);
 		let entry =
 			self.pds.get::<BranchRecord>(&rkey).await?.ok_or_else(|| {
 				bevyhow!("{} holds no branch `{rkey}`", self.pds.describe())
@@ -258,7 +259,7 @@ impl StoreBackend for PdsStore {
 		let this = self.clone();
 		Box::pin(async move {
 			this.pds
-				.get_record(&this.collection(), &this.at.rkey(&this.name))
+				.get_record(&this.collection(), &this.variant.rkey(&this.name))
 				.await?
 				.is_some()
 				.xok()
@@ -637,7 +638,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	const BRANCH: PackageAt = PackageAt::Branch(BranchName::MAIN);
+	const BRANCH: PackageVariant = PackageVariant::Branch(BranchName::MAIN);
 
 	fn name() -> PackageName { PackageName::parse("todos").unwrap() }
 

@@ -62,7 +62,10 @@ impl PackageName {
 	}
 }
 
-/// A branch's name, the rules of a [`PackageName`]. `main` is the default.
+/// A branch's name, the rules of a [`PackageName`], so it never starts with a
+/// digit (a version always does), and never `latest`, the release that
+/// name means: a branch and a release share the rkey form `<name>:<..>`, so
+/// the two must never collide. `main` is the default.
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
 )]
@@ -75,8 +78,14 @@ impl BranchName {
 	/// The branch a compile writes when the launch names none.
 	pub const MAIN: Self = Self(SmolStr::new_inline("main"));
 
-	/// Parse a name under a [`PackageName`]'s rules.
+	/// Parse a name under a [`PackageName`]'s rules, refusing
+	/// [`PackageVariant::LATEST`].
 	pub fn parse(text: &str) -> Result<Self> {
+		if text == PackageVariant::LATEST {
+			bevybail!(
+				"`{text}` is no branch name: `{text}` is the newest release"
+			);
+		}
 		PackageName::parse(text)
 			.map(|name| Self(name.0))
 			.map_err(|_| {
@@ -108,32 +117,53 @@ impl RuntimeName {
 	}
 }
 
-/// Which record of a package a runtime reads: a branch's package record, for
-/// development, or a release, one version or the `latest`.
+/// A package's variant: one of its branches, or one of its releases, a
+/// version or `latest`, which is what a runtime, a store or an address reads
+/// of a package beside its name.
+///
+/// Written after the name, a branch with `#` and a release with `@`, and
+/// stored at one rkey form, `<name>:<variant>`, for both:
+///
+/// ```text
+/// todos#main      the branch `main`: its branch record and the package
+///                 record compiled from it, both at `todos:main`
+/// todos@1.2.3     the release frozen at `1.2.3`, at `todos:1.2.3`
+/// todos@latest    the newest release with no prerelease, at `todos:latest`
+/// ```
+///
+/// The two never collide in the rkey because a version always starts with a
+/// digit, a branch never does ([`BranchName`]), and no branch is named
+/// `latest`.
 ///
 /// ```
 /// # use beet_core::prelude::*;
 /// let name = PackageName::parse("todos").unwrap();
-/// PackageAt::Latest.rkey(&name).as_str().xpect_eq("todos:latest");
-/// PackageAt::parse("todos#dev").unwrap().1.xpect_eq(PackageAt::Branch(
+/// PackageVariant::Latest.rkey(&name).as_str().xpect_eq("todos:latest");
+/// PackageVariant::parse("todos#dev").unwrap().1.xpect_eq(PackageVariant::Branch(
 /// 	BranchName::parse("dev").unwrap(),
 /// ));
+/// PackageVariant::parse("todos@latest").unwrap().1.xpect_eq(PackageVariant::Latest);
+/// PackageVariant::parse("todos#latest").unwrap_err();
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum PackageAt {
-	/// The package record compiled from this branch, `<name>:<branch>`.
+pub enum PackageVariant {
+	/// A branch, `#<branch>`: its branch record, the working files, and the
+	/// package record compiled from it, both at `<name>:<branch>`.
 	Branch(BranchName),
-	/// The release frozen at this version, `<name>:<version>`.
+	/// A release, `@<version>`: a package record frozen at this version, at
+	/// `<name>:<version>`.
 	Version(Version),
-	/// The newest release with no prerelease, `<name>:latest`.
+	/// The newest release with no prerelease, `@latest`, a copy of that
+	/// version at `<name>:latest`.
 	Latest,
 }
 
-impl PackageAt {
-	/// The rkey of `latest`.
+impl PackageVariant {
+	/// How `latest` is written, after `@` and in its rkey.
 	pub const LATEST: &'static str = "latest";
 
-	/// The rkey this record of the package `name` lives at.
+	/// The rkey this variant of the package `name` lives at,
+	/// `<name>:<variant>`.
 	pub fn rkey(&self, name: &PackageName) -> Rkey {
 		match self {
 			Self::Branch(branch) => format!("{name}:{branch}"),
@@ -144,11 +174,11 @@ impl PackageAt {
 		.expect("a package name, a branch and a version are rkey safe")
 	}
 
-	/// Whether this names a release rather than a branch.
+	/// Whether this is a release rather than a branch.
 	pub fn is_release(&self) -> bool { !matches!(self, Self::Branch(_)) }
 
-	/// Read `<name>`, `<name>@<version>` or `<name>#<branch>`, `default`
-	/// where neither is written.
+	/// Read `<name>`, `<name>#<branch>`, `<name>@<version>` or
+	/// `<name>@latest`, `default` where no variant is written.
 	pub fn parse_or(text: &str, default: Self) -> Result<(PackageName, Self)> {
 		if let Some((name, branch)) = text.split_once('#') {
 			return (
@@ -158,11 +188,11 @@ impl PackageAt {
 				.xok();
 		}
 		if let Some((name, version)) = text.split_once('@') {
-			return (
-				PackageName::parse(name)?,
-				Self::Version(Version::parse(version)?),
-			)
-				.xok();
+			let variant = match version {
+				Self::LATEST => Self::Latest,
+				version => Self::Version(Version::parse(version)?),
+			};
+			return (PackageName::parse(name)?, variant).xok();
 		}
 		(PackageName::parse(text)?, default).xok()
 	}
@@ -173,7 +203,7 @@ impl PackageAt {
 	}
 }
 
-impl core::fmt::Display for PackageAt {
+impl core::fmt::Display for PackageVariant {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			Self::Branch(branch) => write!(f, "#{branch}"),
@@ -184,26 +214,26 @@ impl core::fmt::Display for PackageAt {
 }
 
 impl PackageUri {
-	/// The package this names and which of its records: a space defaults to
-	/// its `main` branch, the public repo to its `latest` release, which holds
+	/// The package this names and its variant: a space defaults to its `main`
+	/// branch, the public repo to its `latest` release, since it holds
 	/// releases alone.
 	///
 	/// ## Errors
 	/// Errors on a malformed name, version or branch, and on a branch of the
 	/// public repo.
-	pub fn package_at(&self) -> Result<(PackageName, PackageAt)> {
+	pub fn package_variant(&self) -> Result<(PackageName, PackageVariant)> {
 		let default = match self.space {
-			Some(_) => PackageAt::Branch(BranchName::MAIN),
-			None => PackageAt::Latest,
+			Some(_) => PackageVariant::Branch(BranchName::MAIN),
+			None => PackageVariant::Latest,
 		};
-		let (name, at) = PackageAt::parse_or(&self.package, default)?;
-		if self.space.is_none() && !at.is_release() {
+		let (name, variant) = PackageVariant::parse_or(&self.package, default)?;
+		if self.space.is_none() && !variant.is_release() {
 			bevybail!(
 				"`{self}` names a branch of the public repo, which holds \
 				 releases alone: read a branch from the package's space"
 			);
 		}
-		(name, at).xok()
+		(name, variant).xok()
 	}
 
 	/// The repo this names, `name`'s space or the public repo.

@@ -3,11 +3,12 @@ use crate::prelude::*;
 use core::fmt;
 
 /// A package on an account's PDS, the [`StoreUri::Atproto`] arm: the repo it
-/// is read from, the package and which of its records, and the PDS answering.
+/// is read from, the package and its variant (`PackageVariant`: a branch
+/// written `#`, a release `@`), and the PDS answering.
 ///
 /// ```text
 /// at://<did>/<name>                           the public repo, its `latest` release
-/// at://<did>/<name>@<version>                 one release
+/// at://<did>/<name>@<version>                 one release, `@latest` the newest
 /// at:space/<did>/<type>/<name>                the package's space, its `main` branch
 /// at:space/<did>/<type>/<name>#<branch>       another branch
 /// at:space/<did>/<type>/<name>@<version>      a release frozen in the space
@@ -40,7 +41,7 @@ pub struct PackageUri {
 	/// The type of the package's space it is read from, `None` for the
 	/// account's public repo.
 	pub space: Option<Nsid>,
-	/// The package and the record read, `<name>[@<version>|#<branch>]`.
+	/// The package and its variant, `<name>[#<branch>|@<version>|@latest]`.
 	pub package: SmolStr,
 	/// The store an emulated PDS is laid out in, `None` for the did's own PDS.
 	pub pds: Option<Box<StoreUri>>,

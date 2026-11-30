@@ -1,13 +1,14 @@
-//! [`GitIgnore`]: the paths a package root's `.gitignore` and `.beetignore`
-//! leave out of its listing.
+//! [`GitIgnore`]: the patterns a package's listing leaves out, in
+//! `.gitignore`'s grammar.
 use beet_core::prelude::*;
 
-/// The patterns of a package root's `.gitignore` and `.beetignore`: a path
-/// git ignores is a download, a build output or the machine's own, and one
-/// beet ignores is kept but no part of this package (another package's
-/// directory, a crate's tests), so the compiler lists none of them.
+/// Patterns in `.gitignore`'s grammar, the workspace's file or an entry's
+/// [`PackageIgnore::paths`], matched against a package's paths beneath
+/// [`with_prefix`](Self::with_prefix): a path git ignores is a download, a
+/// build output or the machine's own, and one an entry names is kept but no
+/// part of its package, so the compiler lists none of them.
 ///
-/// The grammar is git's, for one file at the root: blank lines and `#`
+/// The grammar is git's, for one file: blank lines and `#`
 /// comments skipped, `!` re-including, a trailing `/` matching a directory
 /// alone, a pattern with a `/` before its end anchored to the root and any
 /// other matching a name at any depth, `*` and `?` within a segment and `**`
@@ -16,6 +17,8 @@ use beet_core::prelude::*;
 #[derive(Debug, Default, Clone)]
 pub(super) struct GitIgnore {
 	patterns: Vec<Pattern>,
+	/// What a package path is joined beneath before it is matched.
+	prefix: FwdPath,
 }
 
 #[derive(Debug, Clone)]
@@ -31,15 +34,10 @@ struct Pattern {
 }
 
 impl GitIgnore {
-	/// The files the patterns are read from, at a package's root, in order:
-	/// git's own, then beet's, which says what a package leaves out that git
-	/// keeps, ie the directories of other packages a root holds.
-	pub const FILES: [&'static str; 2] = [".gitignore", ".beetignore"];
-
-	/// Every pattern of `other` after this one's, so `other` decides a path
-	/// both match.
-	pub fn chain(mut self, other: Self) -> Self {
-		self.patterns.extend(other.patterns);
+	/// These patterns matched against a package's paths beneath `prefix`,
+	/// the package's place relative to the file's directory.
+	pub fn with_prefix(mut self, prefix: FwdPath) -> Self {
+		self.prefix = prefix;
 		self
 	}
 
@@ -67,22 +65,35 @@ impl GitIgnore {
 				}
 			})
 			.collect();
-		Self { patterns }
+		Self {
+			patterns,
+			prefix: default(),
+		}
 	}
 
-	/// Whether `path`, relative to the root, is ignored, `is_dir` saying
-	/// whether it names a directory.
-	pub fn ignores(&self, path: &str, is_dir: bool) -> bool {
-		let name = path.rsplit('/').next().unwrap_or(path);
+	/// Whether `path`, a package path, is ignored, `is_dir` saying whether it
+	/// names a directory: `None` where no pattern matches it.
+	pub fn decide(&self, path: &str, is_dir: bool) -> Option<bool> {
+		let path = match self.prefix.is_empty() {
+			true => path.to_string(),
+			false => format!("{}/{path}", self.prefix),
+		};
+		let name = path.rsplit('/').next().unwrap_or(&path);
 		self.patterns
 			.iter()
 			.filter(|pattern| is_dir || !pattern.dir_only)
 			.filter(|pattern| match pattern.anchored {
-				true => glob_match(&pattern.glob, path),
+				true => glob_match(&pattern.glob, &path),
 				false => glob_match(&pattern.glob, name),
 			})
 			.last()
-			.is_some_and(|pattern| !pattern.negated)
+			.map(|pattern| !pattern.negated)
+	}
+
+	/// Whether `path` is ignored, as [`decide`](Self::decide) answers.
+	#[cfg(test)]
+	fn ignores(&self, path: &str, is_dir: bool) -> bool {
+		self.decide(path, is_dir).unwrap_or(false)
 	}
 }
 
@@ -147,5 +158,9 @@ mod test {
 		ignore.ignores("logs/run.log", false).xpect_true();
 		ignore.ignores("site/dist", true).xpect_true();
 		ignore.ignores("site/routes/index.md", false).xpect_false();
+		// a package beneath the file matches as the file sees it
+		let beneath = ignore.with_prefix(fwd_path!("examples/beetmania"));
+		beneath.ignores("assets/fonts", true).xpect_true();
+		beneath.ignores("assets/logo", true).xpect_false();
 	}
 }

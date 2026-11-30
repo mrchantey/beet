@@ -85,19 +85,20 @@ impl Activation {
 		root.xok()
 	}
 
-	/// Build `prefab` onto `entity` itself, the root of its tree: how an
-	/// entry activates, a use of no other document, so it takes no props and
-	/// no slots and its root's components land where its loader put it.
+	/// Activate the entry `prefab` on `root`, the entity its launch spawned
+	/// for it: the entry's own root components land on `root` itself rather
+	/// than on a child, so the root a launch hands back is the entry's, and,
+	/// a use of no other document, it takes no props and no slots.
 	///
 	/// ## Errors
 	/// Errors when the document does not build.
-	pub fn activate_onto(
+	pub fn activate_entry(
 		world: &mut World,
-		entity: Entity,
+		root: Entity,
 		prefab: &InstancePrefab,
 	) -> Result {
 		let instance = Instance::new(prefab.path());
-		Self::build(world, entity, entity, instance, prefab, None)
+		Self::build(world, root, root, instance, prefab, None)
 	}
 
 	/// Record the activation on `site` and build `prefab` onto `root`, the
@@ -159,29 +160,33 @@ impl Activation {
 	}
 }
 
-/// A document activated as a build of its own: under the entity built into
-/// its use site (`world.spawn_template(InstanceTemplate::new(prefab))`, a
-/// layout around a page), or onto it, as an entry is
-/// ([`onto`](Self::onto)).
+/// A document activated as a build of its own: a use whose clone is the
+/// child of the entity built into (`world.spawn_template(InstanceTemplate::new(prefab))`,
+/// a layout around a page), or an entry, whose root components land on that
+/// entity itself ([`entry`](Self::entry)).
 #[derive(Clone)]
 pub struct InstanceTemplate {
 	prefab: Arc<InstancePrefab>,
-	onto: bool,
+	/// Whether it is an entry, activated on the entity built into.
+	entry: bool,
 }
 
 impl InstanceTemplate {
-	/// Activate `prefab` under the entity built into.
+	/// A use of `prefab`, its clone the child of the entity built into.
 	pub fn new(prefab: Arc<InstancePrefab>) -> Self {
 		Self {
 			prefab,
-			onto: false,
+			entry: false,
 		}
 	}
 
-	/// Activate `prefab` onto the entity built into, ie an entry onto the
-	/// root its loader spawned.
-	pub fn onto(prefab: Arc<InstancePrefab>) -> Self {
-		Self { prefab, onto: true }
+	/// The entry `prefab`, activated on the root its launch spawned
+	/// ([`Activation::activate_entry`]).
+	pub fn entry(prefab: Arc<InstancePrefab>) -> Self {
+		Self {
+			prefab,
+			entry: true,
+		}
 	}
 }
 
@@ -190,8 +195,8 @@ impl Template for InstanceTemplate {
 
 	fn build_template(&self, cx: &mut TemplateContext) -> Result<()> {
 		let site = cx.entity.id();
-		cx.entity.world_scope(|world| match self.onto {
-			true => Activation::activate_onto(world, site, &self.prefab),
+		cx.entity.world_scope(|world| match self.entry {
+			true => Activation::activate_entry(world, site, &self.prefab),
 			false => Activation::activate(world, site, &self.prefab, None)
 				.map(|_| ()),
 		})
@@ -435,7 +440,7 @@ mod test {
 			.unwrap()
 			.clone()
 			.xpect_eq(EntityKey::ROOT);
-		// the entry is an activation of its own, onto its root
+		// the entry is an activation of its own, on its root
 		world
 			.get::<Activation>(root)
 			.unwrap()

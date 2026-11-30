@@ -27,10 +27,11 @@ use bytes::Bytes;
 /// time.
 ///
 /// A package's files are what its directory holds and nothing else: no
-/// hidden path, nothing the root's `.gitignore` or `.beetignore` ignores, and
-/// no directory holding a manifest of its own, another entry or a
-/// `Cargo.toml`, each another package, so a source directory holding several
-/// (the workspace root beside `site/` and `examples/`) lists only its own.
+/// hidden path, nothing its entry's [`PackageIgnore`] leaves out (the
+/// workspace's `.gitignore` by default, and any paths it names), and no
+/// directory holding a manifest of its own, another entry or a `Cargo.toml`,
+/// each another package, so a source directory holding several (the
+/// workspace root beside `site/` and `examples/`) lists only its own.
 ///
 /// A path dependency within the same source directory compiles first into its
 /// own space, and its documents are named through its prefix.
@@ -203,17 +204,21 @@ impl PackageCompiler {
 			};
 			let entry_path =
 				entry.strip_prefix(&dir).unwrap_or_else(|| entry.clone());
-			let source = PackageSource::read(&store, &self.parsers).await?;
-			let entry_bytes = source.media(&entry_path).ok_or_else(|| {
-				bevyhow!("the entry `{entry}` is no document of its package")
-			})?;
-
-			// the entry's declarations, read before anything resolves
+			// the entry's declarations, read before anything else, so they
+			// say what the package holds and what it depends on
+			let entry_bytes = store.get_media(&entry_path).await?;
 			let declarations = CompiledDocument::declarations(
 				&self.parsers,
 				&entry_path,
 				&entry_bytes,
 			)?;
+			let ignore =
+				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
+			let source =
+				PackageSource::read(&store, &self.parsers, &ignore).await?;
+			if source.media(&entry_path).is_none() {
+				bevybail!("the entry `{entry}` is no document of its package");
+			}
 			let package = match declarations.try_get::<Package>()? {
 				Some(package) => package,
 				None => Package::implicit(
@@ -510,27 +515,30 @@ impl PackageSource {
 	/// - never a hidden path (a dot file or directory, `.git`, `.beet`'s
 	///   compiled form, an `.env`, an editor's settings), the machine's;
 	/// - never a top level [`EXCLUDED`](PackageCompiler::EXCLUDED) directory,
-	///   nor a path the package root's `.gitignore` or `.beetignore` ignores
-	///   ([`GitIgnore`]), a download, a build output, the machine's own or
-	///   another package's;
+	///   nor a path the entry's [`PackageIgnore`] leaves out: its
+	///   `gitignore`, the workspace's `.gitignore` by default, then its own
+	///   `paths`, which win;
 	/// - never a directory holding a manifest of its own, an entry (a second
 	///   entry is a package, design item 71, compiled on its own or as a
 	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
-	async fn read(store: &BlobStore, parsers: &DocParsers) -> Result<Self> {
+	async fn read(
+		store: &BlobStore,
+		parsers: &DocParsers,
+		ignore: &PackageIgnore,
+	) -> Result<Self> {
 		let mut source = Self {
 			files: default(),
 			bytes: default(),
 			documents: default(),
 		};
-		let mut ignore = GitIgnore::default();
-		for file in GitIgnore::FILES {
-			let path = FwdPath::new(file)?;
-			if store.exists(&path).await? {
-				let text = String::from_utf8_lossy(&store.get(&path).await?)
-					.into_owned();
-				ignore = ignore.chain(GitIgnore::parse(&text));
-			}
-		}
+		let gitignore = Self::gitignore(store, ignore)?;
+		let paths = GitIgnore::parse(&ignore.paths.join("\n"));
+		let ignores = |path: &FwdPath, is_dir: bool| {
+			paths
+				.decide(path.as_str(), is_dir)
+				.or_else(|| gitignore.decide(path.as_str(), is_dir))
+				.unwrap_or(false)
+		};
 		let mut dirs = vec![FwdPath::default()];
 		while let Some(dir) = dirs.pop() {
 			let listed = store.list_dir(&dir).await?;
@@ -551,7 +559,7 @@ impl PackageSource {
 				.map(|file| dir.try_join(file.as_str()))
 				.collect::<Result<Vec<_>>>()?
 				.into_iter()
-				.filter(|path| !ignore.ignores(path.as_str(), false))
+				.filter(|path| !ignores(path, false))
 				.collect::<Vec<_>>();
 			for dir_name in listed.dirs.iter().filter(|name| {
 				!name.starts_with('.')
@@ -559,7 +567,7 @@ impl PackageSource {
 						&& PackageCompiler::EXCLUDED.contains(&name.as_str()))
 			}) {
 				let child = dir.try_join(dir_name.as_str())?;
-				if !ignore.ignores(child.as_str(), true) {
+				if !ignores(&child, true) {
 					dirs.push(child);
 				}
 			}
@@ -577,6 +585,40 @@ impl PackageSource {
 			}
 		}
 		source.xok()
+	}
+
+	/// The ignore file `ignore` names, read where `store` has a directory in
+	/// the workspace beneath the file's, its patterns matched as the file
+	/// sees the package's paths; none where the source has no such directory
+	/// (memory, a bucket, an http mount) or the file is missing.
+	fn gitignore(
+		store: &BlobStore,
+		ignore: &PackageIgnore,
+	) -> Result<GitIgnore> {
+		cfg_if! {
+			if #[cfg(feature = "std")] {
+				let Some(base) = store.base_dir() else {
+					return GitIgnore::default().xok();
+				};
+				let package = base.join(store.subdir().as_str());
+				let file =
+					AbsPath::workspace_root().join(ignore.gitignore.to_string());
+				let (Some(dir), true) = (file.parent(), fs_ext::exists(&file)?)
+				else {
+					return GitIgnore::default().xok();
+				};
+				let Some(prefix) = package.strip_prefix(&dir) else {
+					return GitIgnore::default().xok();
+				};
+				String::from_utf8_lossy(&fs_ext::read(&file)?)
+					.xmap(|text| GitIgnore::parse(&text))
+					.with_prefix(prefix)
+					.xok()
+			} else {
+				let _ = (store, ignore);
+				GitIgnore::default().xok()
+			}
+		}
 	}
 
 	/// The manifest marking a directory as a crate of its own.
@@ -1151,12 +1193,15 @@ pub(super) mod test {
 	}
 
 	/// A deeper entry is a package of its own, declared or not, as is a
-	/// crate; a hidden path is the machine's, and what the root's
-	/// `.gitignore` or `.beetignore` ignores no part of it: none is listed.
+	/// crate; a hidden path is the machine's, and what the entry's
+	/// `<PackageIgnore>` names no part of it: none is listed.
 	#[beet_core::test]
 	async fn lists_only_what_the_package_holds() {
 		let source = source(&[
-			("todos/main.bsx", "<p>hi</p>"),
+			(
+				"todos/main.bsx",
+				r#"<PackageIgnore paths={["fixtures/", "*.log", "!kept.log"]}/><p>hi</p>"#,
+			),
 			(
 				"todos/inner/main.bsx",
 				r#"<Package name="inner" version="0.1.0"/>"#,
@@ -1167,10 +1212,9 @@ pub(super) mod test {
 			("todos/crate/README.md", "# a crate"),
 			("todos/.env", "SECRET=1"),
 			("todos/.agents/notes.md", "# notes"),
-			("todos/.gitignore", "dist\n"),
-			("todos/dist/built.md", "# built"),
-			("todos/.beetignore", "fixtures/\n"),
 			("todos/fixtures/broken.bsx", "<p"),
+			("todos/run.log", "ran"),
+			("todos/kept.log", "kept"),
 		])
 		.await;
 		let report = compile(&source).await.unwrap();
@@ -1180,9 +1224,65 @@ pub(super) mod test {
 			.get::<Files>()
 			.unwrap()
 			.0
-			.len()
-			.xpect_eq(1);
+			.into_keys()
+			.map(|path| path.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["kept.log".to_string(), "main.bsx".to_string()]);
 		report.dependencies.xpect_empty();
+	}
+
+	/// The workspace's ignore file reaches a package beneath its directory,
+	/// its patterns matched as the file sees the package's paths, and an
+	/// entry names another.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn reads_the_workspace_ignore_file() {
+		let dir = TempDir::new_ws().unwrap();
+		let package = dir.join("site");
+		for (path, text) in [
+			(
+				".gitignore",
+				"site/dist\nsite/drafts/*\n!site/drafts/kept.md\n",
+			),
+			("site/routes/index.md", "# home"),
+			("site/dist/built.html", "<p/>"),
+			("site/drafts/draft.md", "# draft"),
+			("site/drafts/kept.md", "# kept"),
+		] {
+			fs_ext::write(dir.join(path), text).unwrap();
+		}
+		let ignore_file =
+			dir.join(".gitignore").into_ws_path().unwrap().to_string();
+		fs_ext::write(
+			package.join("main.bsx"),
+			format!(r#"<PackageIgnore gitignore="{ignore_file}"/><p/>"#),
+		)
+		.unwrap();
+		let store = BlobStore::new(FsStore::new(package));
+		compiler(&store)
+			.compile(&store, &fwd_path!("main.bsx"))
+			.await
+			.unwrap();
+		let pds = PackageCompiler::local_pds(&store);
+		pds.package_space("site")
+			.unwrap()
+			.get::<PackageRecord>(&Rkey::parse("site:main").unwrap())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.body()
+			.get::<Files>()
+			.unwrap()
+			.0
+			.into_keys()
+			.map(|path| path.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"drafts/kept.md".to_string(),
+				"main.bsx".to_string(),
+				"routes/index.md".to_string(),
+			]);
 	}
 
 	#[beet_core::test]

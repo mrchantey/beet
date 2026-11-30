@@ -53,7 +53,7 @@ impl LinkedPackage {
 		self
 	}
 
-	/// Read the package `name` at `at` from the repo `pds` is scoped to,
+	/// Read the package `name` at its `variant` from the repo `pds` is scoped to,
 	/// through `cache`, and link it.
 	///
 	/// ## Errors
@@ -61,11 +61,11 @@ impl LinkedPackage {
 	pub async fn open(
 		pds: Pds,
 		name: &PackageName,
-		at: &PackageAt,
+		variant: &PackageVariant,
 		cache: BlobCache,
 	) -> Result<Self> {
 		let loader = PackageLoader::new(pds).with_cache(cache);
-		let package = loader.read(name, at).await?;
+		let package = loader.read(name, variant).await?;
 		Self::new(loader, package).xok()
 	}
 
@@ -94,7 +94,7 @@ impl LinkedPackage {
 		Self::open(
 			pds.package_space(name.as_str())?,
 			&name,
-			&PackageAt::Branch(report.branch),
+			&PackageVariant::Branch(report.branch),
 			cache,
 		)
 		.await?
@@ -142,7 +142,7 @@ impl LinkedPackage {
 				world
 					.entity_mut(root)
 					.insert(linked)
-					.insert_template(InstanceTemplate::onto(prefab))?;
+					.insert_template(InstanceTemplate::entry(prefab))?;
 				world.flush();
 				Ok(())
 			})
@@ -400,7 +400,7 @@ mod test {
 
 	fn name() -> PackageName { PackageName::parse("todos").unwrap() }
 
-	const MAIN: PackageAt = PackageAt::Branch(BranchName::MAIN);
+	const MAIN: PackageVariant = PackageVariant::Branch(BranchName::MAIN);
 
 	/// `documents` compiled from a source directory, and the records alone
 	/// copied out of its `.beet/pds/` into a store of their own, so a load
@@ -434,11 +434,11 @@ mod test {
 	/// The package's space in `pds`.
 	fn space(pds: &Pds) -> Pds { pds.package_space("todos").unwrap() }
 
-	/// Load `path`'s set of the package at `at` in `pds` in a fresh world,
+	/// Load the entry set of the package at `variant` in `pds` in a fresh world,
 	/// through `cache`, and build the entry onto a root.
 	async fn boot(
 		pds: Pds,
-		at: PackageAt,
+		variant: PackageVariant,
 		cache: BlobCache,
 	) -> Result<(World, Entity, LoadReport)> {
 		let mut world = world();
@@ -446,7 +446,7 @@ mod test {
 		let report = world
 			.run_async_local_then(async move |world| -> Result<LoadReport> {
 				let linked =
-					LinkedPackage::open(pds, &name(), &at, cache).await?;
+					LinkedPackage::open(pds, &name(), &variant, cache).await?;
 				let entry = linked.package().entry().clone();
 				let report = linked.load(&world, &entry).await?;
 				linked.build_entry(&world, root).await?;
@@ -511,21 +511,21 @@ mod test {
 		let releaser = PackageReleaser::new(pds.clone());
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, false).await.unwrap();
-		for (pds, at, collection) in [
+		for (pds, variant, collection) in [
 			(space(&pds), MAIN, PackageRecord::COLLECTION),
 			(
 				pds.public().unwrap(),
-				PackageAt::Latest,
+				PackageVariant::Latest,
 				ReleaseRecord::COLLECTION,
 			),
 			(
 				pds.public().unwrap(),
-				PackageAt::Version(Version::parse("1.0.0").unwrap()),
+				PackageVariant::Version(Version::parse("1.0.0").unwrap()),
 				ReleaseRecord::COLLECTION,
 			),
 		] {
 			let (world, root, _) =
-				boot(pds, at, BlobCache::new(BlobStore::temp()))
+				boot(pds, variant, BlobCache::new(BlobStore::temp()))
 					.await
 					.unwrap();
 			text(&world, root).xpect_contains("card");
@@ -639,7 +639,7 @@ mod test {
 		releaser.publish(&release.record, false).await.unwrap();
 		// the version rewritten in the public repo, `latest` left alone
 		let public = pds.public().unwrap();
-		let version = PackageAt::Version(Version::parse("1.0.0").unwrap());
+		let version = PackageVariant::Version(Version::parse("1.0.0").unwrap());
 		let record = public
 			.get_record(&ReleaseRecord::COLLECTION, &version.rkey(&name()))
 			.await
@@ -663,7 +663,7 @@ mod test {
 			.unwrap();
 		boot(
 			public.clone(),
-			PackageAt::Latest,
+			PackageVariant::Latest,
 			BlobCache::new(BlobStore::temp()),
 		)
 		.await

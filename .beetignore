@@ -1,9 +1,0 @@
-# The workspace root is the beet cli's package, `main.bsx` and the workspace's
-# `secrets.toml` beside it, compiled whenever a `beet` command runs here: every
-# other directory of the workspace is a package of its own (an example run by
-# its entry, `beet --entry=examples/thread/function.bsx`) or no package at all
-# (the suites' fixtures), so this package lists none of them. `.gitignore` is
-# read first, and a crate (a directory with a `Cargo.toml`) or another entry's
-# directory is never listed anyway.
-examples/
-tests/

@@ -70,7 +70,7 @@ entry and the workspace's tests read (the model-provider keys, this entry's AWS
 pair) is a record of the workspace's root
 `secrets.toml`,
 age-sealed to the humans in its `default` group and loaded into the process
-environment by the launch before this entry builds (`<Secrets/>` below): there
+environment by the launch before this entry activates (`<Secrets/>` below): there
 is no `.env`. A secrets document holding a deploy credential belongs to exactly
 one entry, so `site/` and `examples/beetmania` keep their own, each beside its
 `main.bsx`. The provider addresses (a region, a Cloudflare account or zone)
@@ -90,6 +90,12 @@ stays, an inert tag in a lean build.
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
 	<PackageConfig title="Beet" app_name="beet" description="An Atmospheric OS for homegrown tech" version="0.0.9"/>
+	<!-- this entry's package is the workspace root, compiled whenever a `beet`
+	     command runs here: beside the workspace's `.gitignore`, which it reads by
+	     default, it holds none of the examples (each a package run by an entry
+	     inside it) nor the suites' fixtures. Every crate and every directory with
+	     an entry of its own is another package and never listed anyway. -->
+	<PackageIgnore paths={["examples/", "tests/"]}/>
 	<RunWasm/>
 	<BuildWasm/>
 	<Check/>
@@ -102,8 +108,8 @@ stays, an inert tag in a lean build.
 	<CaptureScreenshot/>
 	<SyncStores/>
 	<!-- the workspace's credentials, loaded into the process environment by
-	     the launch before this entry builds; unconditional so the prescan
-	     sees it (a lean build keeps it as an inert tag) -->
+	     the launch before this entry activates; unconditional so its package
+	     record carries it (a lean build keeps it as an inert tag) -->
 	<Secrets/>
 	<Route path="vault" bx:cfg="feature:vault"><VaultRoutes/></Route>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
