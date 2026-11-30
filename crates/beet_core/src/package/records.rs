@@ -1,7 +1,7 @@
 //! The record family: [`BranchRecord`], [`PackageRecord`], [`ReleaseRecord`],
 //! [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`], each an
 //! [`EntityBodyRecord`] whose identity components derive its rkey.
-use beet_core::prelude::*;
+use crate::prelude::*;
 
 /// Declare a record type over an [`EntityBodyRecord`]: serialized as the body
 /// alone, read back through [`EntityCollection::accept`].
@@ -73,7 +73,14 @@ entity_record! {
 	BranchRecord,
 	collection: "org.beet.branch",
 	required: [Provenance, Branch],
-	optional: [Files, Package, Exports, Dependencies, ExportRuntimes],
+	optional: [
+		Files,
+		EntryDocument,
+		Package,
+		Exports,
+		Dependencies,
+		ExportRuntimes,
+	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
 
@@ -89,12 +96,14 @@ entity_record! {
 	required: [Provenance, Branch, SourceBranch],
 	optional: [
 		Package,
+		EntryDocument,
 		Scenes,
 		Files,
 		Exports,
 		Dependencies,
 		ExportRuntimes,
 		RequireCfg,
+		EntrySecrets,
 		LoadSets,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
@@ -109,18 +118,21 @@ entity_record! {
 	/// never put, so a version cannot be rewritten; the newest with no
 	/// prerelease is also copied whole to `<package>:latest`, the one mutable
 	/// rkey. Its cid commits to the whole version: [`Scenes`] names each scene
-	/// by strong ref and [`Files`] every blob. [`PackageReleaser`] writes it.
+	/// by strong ref and [`Files`] every blob. `beet_scene`'s releaser writes
+	/// it.
 	ReleaseRecord,
 	collection: "org.beet.release",
 	required: [Provenance, Package, SourceBranch],
 	optional: [
 		Branch,
+		EntryDocument,
 		Scenes,
 		Files,
 		Exports,
 		Dependencies,
 		ExportRuntimes,
 		RequireCfg,
+		EntrySecrets,
 		LoadSets,
 	],
 	rkey: |body| {
@@ -146,6 +158,7 @@ entity_record! {
 		Imports,
 		Props,
 		RequireCfg,
+		EntrySecrets,
 		Package,
 		Exports,
 		Dependencies,
@@ -198,7 +211,7 @@ mod test {
 		)
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn derives_its_rkey() {
 		let body = EntityBodyRecord::new(BranchRecord::COLLECTION)
 			.with(&Provenance::default())
@@ -212,7 +225,7 @@ mod test {
 			.xpect_eq("todos:dev");
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn refuses_a_missing_identity_or_another_collection() {
 		let body = EntityBodyRecord::new(PackageRecord::COLLECTION)
 			.with(&Provenance::default())
@@ -230,7 +243,7 @@ mod test {
 	}
 
 	/// A record round trips through the data model, a plugin's component kept.
-	#[beet_core::test]
+	#[crate::test]
 	fn round_trips_through_the_data_model() {
 		let mut body = EntityBodyRecord::new(SceneRecord::COLLECTION)
 			.with(&Provenance::default())

@@ -552,7 +552,7 @@ mod test {
 	/// use is a structural pending dependency, so `Ready` is deferred until it
 	/// has built. The regression this pins is a slide back to insert-time
 	/// resolution, which would see no `site` route at all.
-	#[cfg(feature = "scene")]
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn targets_from_an_instance_resolve() {
 		let mut world = router_world();
@@ -571,8 +571,9 @@ mod test {
 			r#"<Router><Instance document="site.bsx"/><Route path="all" {RouteMatrix{prefixes:["site"], routes:["deploy"]}}/></Router>"#,
 		)
 		.unwrap();
-		let root = world.spawn_template(body).unwrap().id();
-		world.entity_mut(root).insert(store);
+		let linked = test_package::link(&mut world, &store).await;
+		let root = world.spawn((store, linked)).id();
+		world.entity_mut(root).insert_template(body).unwrap();
 		AsyncRunner::settle_async_tasks(&mut world).await;
 
 		// the document built, so the matrix resolved through it rather than

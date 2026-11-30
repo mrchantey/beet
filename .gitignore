@@ -15,8 +15,9 @@ examples/beetmania/assets/logo/*
 .claude
 .playwright-cli
 .beet/infra
-# a source directory's compiled form, `beet compile`'s packages and their spaces
-.beet/pds
+# a source directory's compiled form, every launch's and `beet compile`'s
+# packages and their spaces, wherever the source directory sits
+**/.beet/pds
 out.txt
 examples/beetmania/dist
 site/dist

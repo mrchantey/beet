@@ -221,6 +221,11 @@ pub(crate) fn reload_site(
 		// the last render of each shared node (else the diagnostics' ephemeral
 		// cleanup races the repaint and blanks the live TUI).
 		let world = entity.world();
+		// a changed document is a new scene: compile the package again and
+		// relink it, so the next request binds what the source now holds
+		if let Err(err) = entry_build::relink_entry(world, entity.id()).await {
+			error!("live reload compile failed: {err}");
+		}
 		TemplatePending::settle(world).await;
 		let routes = world
 			.with(move |world: &mut World| {
@@ -334,12 +339,25 @@ mod test {
 	}
 
 	/// Spawn a watched site: a router serving `routes/` from `store` (an `FsStore`,
-	/// `InMemoryBlobStore`, ...), marked [`LiveReload`] so `start_live_reload` gives it a
-	/// [`ClientIo`] child. Returns the root entity, which carries the store.
-	fn spawn_site(world: &mut World, store: impl Bundle) -> Entity {
+	/// `InMemoryBlobStore`, ...) beside `extra`, marked [`LiveReload`] so
+	/// `start_live_reload` gives it a [`ClientIo`] child, its package compiled
+	/// and linked as a launch links it before anything watches it. Returns the
+	/// root entity, which carries the store.
+	async fn spawn_site<T: Component + Clone + BlobProvider>(
+		world: &mut World,
+		store: T,
+		extra: impl Bundle,
+	) -> Entity {
+		let blobs = BlobStore::new(store.clone());
+		let linked = test_package::link(world, &blobs).await;
+		let loaded =
+			LoadedEntry(ResolvedEntry::source(blobs, fwd_path!("main.bsx")));
 		world
 			.spawn((
 				store,
+				extra,
+				linked,
+				loaded,
 				Router::with_defaults(),
 				LiveReload::new(),
 				children![RoutesDir::new(fwd_path!("routes"))],
@@ -378,7 +396,8 @@ mod test {
 		let mut world = reload_world();
 		let site_dir = site_fixture();
 		let store = BlobStore::new(FsStore::new(site_dir.clone()));
-		let root = spawn_site(&mut world, FsStore::new(site_dir.clone()));
+		let root =
+			spawn_site(&mut world, FsStore::new(site_dir.clone()), ()).await;
 		// the RoutesDir scan is async, so settle it before reading the tree
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		let routes_dir =
@@ -452,8 +471,10 @@ mod test {
 		let mut world = reload_world();
 		let root = spawn_site(
 			&mut world,
-			(InMemoryBlobStore::new(), JsonTableStore::default()),
-		);
+			InMemoryBlobStore::new(),
+			JsonTableStore::default(),
+		)
+		.await;
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		let tables = world.get::<TableStore>(root).unwrap().clone();
 		let blobs = world.get::<BlobStore>(root).unwrap().clone();
@@ -509,7 +530,8 @@ mod test {
 	async fn request_in_flight_survives_the_swap() {
 		let mut world = reload_world();
 		let site_dir = site_fixture();
-		let root = spawn_site(&mut world, FsStore::new(site_dir.clone()));
+		let root =
+			spawn_site(&mut world, FsStore::new(site_dir.clone()), ()).await;
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		let home_of = |world: &World| {
 			RouteTree::of(world, root)
@@ -608,7 +630,7 @@ mod test {
 			.insert(&fwd_path!("routes/index.md"), "# Home")
 			.await
 			.unwrap();
-		let root = spawn_site(&mut world, store);
+		let root = spawn_site(&mut world, store, ()).await;
 		// subscribe the in-memory watcher + settle the initial RoutesDir scan
 		world.update_local();
 		AsyncRunner::settle_async_tasks(&mut world).await;
@@ -645,7 +667,8 @@ mod test {
 	async fn changed_routes_narrow_to_the_edited_pages() {
 		let mut world = reload_world();
 		let site_dir = site_fixture();
-		let root = spawn_site(&mut world, FsStore::new(site_dir.clone()));
+		let root =
+			spawn_site(&mut world, FsStore::new(site_dir.clone()), ()).await;
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		let home = world
 			.entity(root)
@@ -676,7 +699,8 @@ mod test {
 	async fn broadcasts_reload_to_clients() {
 		let mut world = reload_world();
 		let site_dir = site_fixture();
-		let root = spawn_site(&mut world, FsStore::new(site_dir.clone()));
+		let root =
+			spawn_site(&mut world, FsStore::new(site_dir.clone()), ()).await;
 		AsyncRunner::settle_async_tasks(&mut world).await;
 		// the `ClientIo` channel `start_live_reload` spawned as the root's child
 		let channel =

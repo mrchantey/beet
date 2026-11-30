@@ -1,5 +1,5 @@
 //! The identity of a branch and what a branch holds: [`Branch`],
-//! [`SourceBranch`] and [`Files`].
+//! [`SourceBranch`], [`EntryDocument`] and [`Files`].
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
@@ -59,6 +59,26 @@ impl SourceBranch {
 	/// Whether the branch record at `current` is not the one compiled.
 	pub fn is_stale(&self, current: &Cid) -> bool { &self.0.cid != current }
 }
+
+/// `org.beet.core#entryDocument`, on a branch record, a package record and a
+/// release: the document a runtime activates, its path in [`Files`], ie
+/// `main.bsx`. Named because a runtime given a scope and a package name has
+/// nothing else to find it by, and because one directory may hold several
+/// entries (`main-v1.bsx`, `main-v2.bsx`), the one compiled being the one
+/// named.
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, LexiconDef, Serialize, Deserialize)]
+pub struct EntryDocument(pub FwdPath);
 
 /// `org.beet.core#files`, on a branch record, a package record and a release:
 /// every file of the package by its path, extension kept, so `Card.bsx` and

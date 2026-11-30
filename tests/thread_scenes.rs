@@ -35,8 +35,8 @@ struct ChoiceInput {
 /// Parse + spawn + reduce a scene, returning the reduced app.
 async fn reduce(source: &str) -> App { reduce_in(source, None).await }
 
-/// As [`reduce`], the scene spawned beneath the package `package`, which its
-/// documents resolve in, if given.
+/// As [`reduce`], the scene spawned beneath the package `package`, compiled
+/// and linked so its documents bind, if given.
 async fn reduce_in(source: &str, package: Option<BlobStore>) -> App {
 	ensure_auth_env();
 	let mut app = App::new();
@@ -54,9 +54,19 @@ async fn reduce_in(source: &str, package: Option<BlobStore>) -> App {
 	AsyncRunner::settle_async_tasks(app.world_mut()).await;
 	let scene = BsxParser::spawn(app.world_mut(), source).unwrap();
 	if let Some(package) = package {
+		// compiled and linked, so a document it names binds to its scene
+		let linked = {
+			let package = package.clone();
+			app.world_mut()
+				.run_async_local_then(async move |world| {
+					LinkedPackage::compile_documents(&world, &package).await
+				})
+				.await
+				.unwrap()
+		};
 		let root = app
 			.world_mut()
-			.spawn((PackageFiles::new(package.clone()), package))
+			.spawn((PackageFiles::new(package.clone()), package, linked))
 			.id();
 		app.world_mut().entity_mut(scene).insert(ChildOf(root));
 	}

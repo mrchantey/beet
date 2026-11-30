@@ -10,7 +10,7 @@
 //! place. A *structural* edit
 //! (the entry's `<Theme>`, the `Styles.bsx` the entry instantiates once) tears
 //! the entry scene down and rebuilds it through the exact `beet --watch` driver
-//! path ([`entry_build::build_watched`]): the server rebinds and the browser
+//! path ([`entry_build::load_watched`]): the server rebinds and the browser
 //! reconnects and reloads.
 //!
 //! Run: chromedriver + chromium on PATH, then
@@ -99,19 +99,15 @@ impl SiteFixture {
 				RouterPlugin,
 				material::MaterialStylePlugin::default(),
 			));
-			let prescans = app
-				.world_mut()
-				.get_resource_or_init::<PrescanRegistry>()
-				.clone();
 			app.world_mut().run_async_local(async move |world| {
-				let ResolvedEntry {
-					package_store,
-					entry_name,
-					..
-				} = entry_build::resolve_entry_path(&prescans, None, None, &dir)
-					.await?;
-				entry_build::build_watched(&world, package_store, entry_name)
-					.await
+				let resolved =
+					entry_build::resolve_entry_path(None, None, &dir).await?;
+				entry_build::load_watched(
+					&world,
+					resolved,
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await
 			});
 		})
 		.await

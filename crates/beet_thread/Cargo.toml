@@ -77,7 +77,8 @@ web-sys = { workspace = true, features = [
 [dev-dependencies]
 # scripted devices, for the speech providers' tests
 beet_av = { workspace = true, features = ["ring"] }
-beet_scene = { workspace = true, features = ["std", "bsx"] }
+# a test's documents compiled and linked as a package
+beet_scene = { workspace = true, features = ["std", "bsx", "compile"] }
 beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

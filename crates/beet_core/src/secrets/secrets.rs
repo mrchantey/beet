@@ -13,14 +13,14 @@ use std::path::PathBuf;
 /// `--document`. A `path` may climb above the store with `..`
 /// (`<Secrets path="../secrets.toml"/>` from an entry in a subdirectory of
 /// the source directory, whose document is the source directory's), which a filesystem store
-/// re-roots for and a bucket refuses, exactly as `<PackageRoot>` does.
+/// re-roots for and a bucket refuses (`BlobStore::rebase_at`).
 ///
-/// Loaded twice, by design. The launch reads every top-level unconditional
-/// declaration in the package store out of the entry's prescan, before the
-/// entry builds, and sets its `EnvVar` records into the process environment
-/// (existing wins), so a declaration constructed in the build walk finds
-/// them set; the declaration therefore sits at the entry's top level with no
-/// `bx:cfg`, and a lean build keeps it as an inert tag. Then, when the entity
+/// Loaded twice, by design. Compiling the entry hoists every declaration
+/// with no `bx:cfg` of its own and naming no other store into its package
+/// record ([`EntrySecrets`]), and the launch sets their `EnvVar` records into
+/// the process environment (existing wins) before the entry activates, so a
+/// declaration constructed in the build walk finds them set; a lean build
+/// keeps the declaration as an inert tag. Then, when the entity
 /// is ready, the document is read again, every group the discovered identity
 /// opens is verified and the opened document is inserted as [`OpenSecrets`]
 /// on the same entity, for a verb reading a non-env record by name. A
@@ -38,6 +38,8 @@ use std::path::PathBuf;
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", reflect(SceneMeta))]
 pub struct Secrets {
 	/// How a verb names this document, `secrets` by default.
 	pub label: SmolStr,
@@ -93,6 +95,46 @@ impl Secrets {
 	pub fn within_store(&self) -> Option<&str> {
 		Some(self.path.as_str().trim_start_matches("./"))
 			.filter(|path| !path.is_empty() && !path.starts_with(".."))
+	}
+}
+
+/// `org.beet.core#entrySecrets`, scene meta of an entry and package meta of
+/// the package record compiled from it: every [`Secrets`] the entry declares
+/// with no `bx:cfg` of its own and naming no other store, in document order,
+/// which a launch loads into the process environment before the entry
+/// activates.
+#[cfg(feature = "serde")]
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct EntrySecrets(pub Vec<Secrets>);
+
+/// A declaration hoists unless its own `bx:cfg` or a store it names (a
+/// `StoreRef` spread, an export target the verbs read) makes it the build's
+/// to answer.
+#[cfg(feature = "serde")]
+impl SceneMeta for Secrets {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		let body = cx.body.entities.get(cx.key);
+		let elsewhere = body.is_some_and(|body| {
+			body.contains_typed::<Cfg>()
+				|| body.0.keys().any(|key| key.ends_with("::StoreRef"))
+		});
+		if !elsewhere {
+			let secrets = cx.get::<Self>()?.clone();
+			cx.meta_mut::<EntrySecrets>().0.push(secrets);
+		}
+		Ok(())
 	}
 }
 

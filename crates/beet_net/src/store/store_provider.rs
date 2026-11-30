@@ -46,6 +46,10 @@ pub enum BlobStoreProvider {
 	/// `sqlite:<path>`.
 	#[cfg(feature = "sqlite")]
 	Sqlite(SqliteBlobStore),
+	/// `at://<did>/<name>` / `at:space/<did>/<type>/<name>`, a package on a
+	/// PDS.
+	#[cfg(feature = "dag_cbor")]
+	Pds(PdsStore),
 }
 
 /// Apply `$body` to every variant's store, the one match `insert` and
@@ -67,6 +71,8 @@ macro_rules! each_store {
 			BlobStoreProvider::Http($store) => $body,
 			#[cfg(feature = "sqlite")]
 			BlobStoreProvider::Sqlite($store) => $body,
+			#[cfg(feature = "dag_cbor")]
+			BlobStoreProvider::Pds($store) => $body,
 		}
 	};
 }
@@ -148,6 +154,13 @@ impl BlobStoreProvider {
 				"store `{uri}` is a SQLite database (enable the `sqlite` \
 				 feature)"
 			),
+			#[cfg(feature = "dag_cbor")]
+			StoreUri::Atproto(package) => Self::Pds(PdsStore::from_uri(package)?),
+			#[cfg(not(feature = "dag_cbor"))]
+			StoreUri::Atproto(_) => bevybail!(
+				"store `{uri}` is a package on a PDS (enable the `dag_cbor` \
+				 feature)"
+			),
 		}
 		.xok()
 	}
@@ -205,6 +218,8 @@ pub enum TableStoreProvider {
 	Sqlite(SqliteStore),
 	/// A blob uri, its rows json files.
 	Json(JsonTableProvider),
+	/// A package uri, its rows the records of the repo it names.
+	Pds(PdsStore),
 }
 
 #[cfg(feature = "json")]
@@ -226,6 +241,9 @@ impl TableStoreProvider {
 			),
 			#[cfg(feature = "sqlite")]
 			StoreUri::Sqlite { .. } => Self::Sqlite(SqliteStore::from_uri(uri)?),
+			StoreUri::Atproto(package) => {
+				Self::Pds(PdsStore::from_uri(package)?)
+			}
 			uri => BlobStoreProvider::from_uri(uri)?
 				.into_blob_store()
 				.xmap(JsonTableProvider::new)?
@@ -248,6 +266,7 @@ impl TableStoreProvider {
 				entity.insert(store);
 			}
 			Self::Json(store) => TableStore::new(store).land(entity),
+			Self::Pds(store) => TableStore::new(store).land(entity),
 		}
 	}
 
@@ -259,6 +278,7 @@ impl TableStoreProvider {
 			#[cfg(feature = "sqlite")]
 			Self::Sqlite(store) => TableStore::new(store),
 			Self::Json(store) => TableStore::new(store),
+			Self::Pds(store) => TableStore::new(store),
 		}
 	}
 }

@@ -5,6 +5,24 @@ use async_openai::types::chat::CreateChatCompletionRequest;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
+/// The documents of `store` compiled and linked as one package, for the
+/// root of a tree a test builds by hand.
+pub(crate) async fn link(
+	app: &mut App,
+	store: &BlobStore,
+) -> beet_scene::prelude::LinkedPackage {
+	let store = store.clone();
+	app.world_mut()
+		.run_async_local_then(async move |world| {
+			beet_scene::prelude::LinkedPackage::compile_documents(
+				&world, &store,
+			)
+			.await
+		})
+		.await
+		.unwrap()
+}
+
 /// A model at no address, for building requests.
 pub(crate) fn model() -> ModelDef {
 	ModelDef {

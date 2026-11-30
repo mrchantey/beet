@@ -213,7 +213,7 @@ impl BrowserHost {
 }
 
 /// Serve the entry at `entry` within `store` as `beet --entry` would: the
-/// entry resolved in its store, built through the plain one-shot path, its
+/// package compiled and its entry loaded through the plain one-shot path, its
 /// declared `<HttpServer>` booting on an OS port. The launch, read once the
 /// first server spawns: only the http server boots (a cli render would exit
 /// the app), on an OS port rather than the default so a suite never fights a
@@ -244,31 +244,16 @@ async fn serve_entry(
 			crate_registration!({ features: ["tui", "web"] })
 				.with_skip_prefix(),
 		);
-		let prescans = app
-			.world_mut()
-			.get_resource_or_init::<PrescanRegistry>()
-			.clone();
 		app.world_mut().run_async_local(async move |world| {
-			let ResolvedEntry {
-				package_store,
-				entry_name,
-				prescan,
-				..
-			} = entry_build::resolve_in_package_store(store, &prescans, entry)
-				.await?;
-			let sources =
-				entry_build::read_sources(&package_store, entry_name, prescan)
-					.await?;
-			let root = world
-				.with(move |world: &mut World| {
-					entry_build::build_root(
-						world,
-						package_store,
-						sources,
-						(PackageStore, DisableCallOnReady),
-					)
-				})
-				.await?;
+			let resolved =
+				ResolvedEntry::source(store, FwdPath::new(entry.as_str())?);
+			let root = entry_build::load_entry(
+				&world,
+				&resolved,
+				BlobCache::new(BlobStore::temp()),
+				(PackageStore, DisableCallOnReady),
+			)
+			.await?;
 			CallOnReady::call(world.entity(root), request).await
 		});
 	})

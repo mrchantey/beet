@@ -7,10 +7,11 @@
 use beet::prelude::*;
 
 /// Build the on-disk `examples/beetmania` site into a router root on `world`,
-/// returning it. The store-backed load the `beet` binary runs, in miniature:
-/// pre-scan the entry, build its body onto a root carrying the store (so
-/// `<RoutesDir>` and the documents the site instantiates resolve it by ancestry),
-/// then settle so every route and document is there before the first request.
+/// returning it. The launch the `beet` binary runs: the package compiled into
+/// its `.beet/pds/`, its record linked and the entry activated onto a root
+/// carrying the store (so `<RoutesDir>` and the documents the site uses
+/// resolve by ancestry), then settled so every route and document is there
+/// before the first request.
 ///
 /// The load declares no run, so the entry's declared servers stay
 /// dormant: callers render or navigate the site rather than boot it.
@@ -22,13 +23,17 @@ pub async fn build_site(world: &mut World) -> Entity {
 	let store = BlobStore::new(FsStore::new(
 		AbsPath::new_workspace_rel("examples/beetmania").unwrap(),
 	));
-	let entry = store.get_media(&fwd_path!("main.bsx")).await.unwrap();
-	let template = DocParsers::of(world).body(&entry).unwrap();
-	let root = world.spawn_empty().id();
-	world
-		.entity_mut(root)
-		.insert(store)
-		.insert_template(template)
+	let root = world
+		.run_async_local_then(async move |world| {
+			entry_build::load_entry(
+				&world,
+				&ResolvedEntry::source(store, fwd_path!("main.bsx")),
+				BlobCache::new(BlobStore::temp()),
+				(),
+			)
+			.await
+		})
+		.await
 		.unwrap();
 	AsyncRunner::settle_async_tasks(world).await;
 	root

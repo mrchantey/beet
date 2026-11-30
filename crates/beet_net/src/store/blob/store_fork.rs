@@ -365,8 +365,8 @@ mod test {
 			.xpect_eq(vec![fwd_path!("a.md")]);
 	}
 
-	/// Both halves rebase together through an entry's `<PackageRoot>`, so a key
-	/// keeps naming the same file on each side.
+	/// Both halves rebase together, so a key keeps naming the same file on
+	/// each side.
 	/// An event keyed to either half or to the fork's own base (what its
 	/// watcher keys to) is a change to a scoped fork and to its blob, so a
 	/// fork-backed package store reloads and its documents re-read; a sibling
@@ -409,7 +409,7 @@ mod test {
 			.unwrap();
 		let fork = BlobStore::new(StoreFork::new(local, upstream));
 		let (rebased, entry_name) =
-			fork.rebase_package("site/app/main.bsx", "..").unwrap();
+			fork.rebase_at("site/app/main.bsx", "..").unwrap();
 		entry_name.xpect_eq("app/main.bsx");
 		rebased
 			.exists(&fwd_path!("app/main.bsx"))

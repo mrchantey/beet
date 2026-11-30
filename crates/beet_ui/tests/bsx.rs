@@ -42,8 +42,8 @@ fn spawn_bsx_under(
 	entity.id()
 }
 
-/// The [`world`] app activating instances, with a store of `documents` on an
-/// entity its instances resolve from.
+/// The [`world`] app activating instances, with the package `documents`
+/// compile to linked on an entity its instances bind through.
 async fn package(documents: &[(&str, &str)]) -> (World, Entity) {
 	let mut app = world_ext::ui_app();
 	app.install_types::<AsyncPlugin>()
@@ -56,8 +56,20 @@ async fn package(documents: &[(&str, &str)]) -> (World, Entity) {
 			.await
 			.unwrap();
 	}
-	let package = world.spawn(PackageFiles::new(store)).id();
+	let linked = link(&mut world, &store).await;
+	let package = world.spawn((PackageFiles::new(store), linked)).id();
 	(world, package)
+}
+
+/// The documents of `store` compiled and linked as one package.
+async fn link(world: &mut World, store: &BlobStore) -> LinkedPackage {
+	let store = store.clone();
+	world
+		.run_async_local_then(async move |world| {
+			LinkedPackage::compile_documents(&world, &store).await
+		})
+		.await
+		.unwrap()
 }
 
 /// Spawn `source` under `package` and settle the instances in it.
@@ -924,6 +936,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 		)
 		.await
 		.unwrap();
+	let linked = link(app.world_mut(), &store).await;
 	// the host buffer the charcell pipeline paints into, plus a channel terminal
 	// so the run is headless and deterministic.
 	let (channel, terminal) = ChannelTerminal::new(TerminalConfig::default());
@@ -934,6 +947,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 			terminal,
 			DoubleBuffer::new(UVec2::new(48, 12)),
 			PackageFiles::new(store),
+			linked,
 		))
 		.id();
 	app.update();

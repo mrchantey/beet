@@ -11,7 +11,7 @@
 //! reused) through the shared core end to end: the same [`build_app`]
 //! ([`BeetPlugins`] + [`WorkersPlugin`]), the same
 //! [`entry_build::resolve_entry`] resolution and the same
-//! [`entry_build::build_entry_owned`] build+settle every world-owning driver
+//! [`entry_build::load_entry_owned`] load and settle every world-owning driver
 //! uses. The glue that remains here is genuinely platform-specific: the env
 //! seed, the worker request/response conversion, and the per-isolate world
 //! cache with version invalidation.
@@ -147,9 +147,9 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 }
 
 /// Build the per-isolate entry world from R2: take the native binary's
-/// [`build_app`] ([`BeetPlugins`] + [`WorkersPlugin`]), resolve the entry
-/// against the prescan set its plugins registered, run the shared
-/// [`build_entry_owned`] build+settle, then resolve the host entity.
+/// [`build_app`] ([`BeetPlugins`] + [`WorkersPlugin`]), resolve the entry, run
+/// the shared [`load_entry_owned`](entry_build::load_entry_owned) compile,
+/// load and settle, then resolve the host entity.
 ///
 /// The build is disarmed (`DisableCallOnReady`): the Worker itself routes each
 /// request through the host's `Router` action via `exchange`, so the servers the
@@ -170,15 +170,10 @@ async fn build_worker_world(
 	let mut app = build_app();
 	app.init();
 	let mut world = core::mem::take(app.world_mut());
-	let prescans = world.get_resource_or_init::<PrescanRegistry>().clone();
-	let resolved = entry_build::resolve_entry(
-		&prescans,
-		Some(package_uri),
-		store_fork,
-		entry,
-	)
-	.await?;
-	let root = entry_build::build_entry_owned(&mut world, resolved).await?;
+	let resolved =
+		entry_build::resolve_entry(Some(package_uri), store_fork, entry)
+			.await?;
+	let root = entry_build::load_entry_owned(&mut world, resolved).await?;
 
 	// the host carries the `Router` action exchanges dispatch to: the url
 	// space that serves pages, beneath any command routes the entry declares

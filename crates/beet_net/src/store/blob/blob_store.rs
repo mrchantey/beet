@@ -105,21 +105,19 @@ impl BlobStore {
 		BlobStore::from_arc(Arc::from(self.provider.base()))
 	}
 
-	/// Rebase this store and `entry_name` through the entry's declared
-	/// `<PackageRoot src>`: `src` names a position relative to the entry
-	/// document's own location *in this store*, so the new root is
-	/// `normalize(parent(entry_name)/src)` and the entry name becomes the
-	/// entry path relative to it.
+	/// Rebase this store and `entry_name` at `src`, a position relative to
+	/// `entry_name`'s own location *in this store*, so the new root is
+	/// `normalize(parent(entry_name)/src)` and the name becomes the path
+	/// relative to it: how a `<Secrets path="../secrets.toml"/>` beside an
+	/// entry reaches the source directory's document.
 	///
 	/// Kind behavior rides [`BlobProvider::rebase`]: a filesystem store
 	/// re-roots at the absolute resolved directory (fs has a parent universe,
 	/// walking above the store is the point), every other store takes a
 	/// key-prefix view of itself for a root at or under its own and errors
-	/// loudly when the root escapes the store. That error is the feature: the
-	/// declaration is a checkable invariant about store layout, and an entry
-	/// whose declared universe is missing was mis-published (its directory was
-	/// synced instead of its declared root).
-	pub fn rebase_package(
+	/// loudly when the root escapes the store, since a bucket holds nothing
+	/// above itself.
+	pub fn rebase_at(
 		&self,
 		entry_name: &str,
 		src: &str,
@@ -417,14 +415,13 @@ mod test {
 		store
 	}
 
-	/// A nested entry declaring a root at an ancestor key takes a key-prefix
-	/// view of the same store, and the view serves both the entry and content
-	/// beside it.
+	/// A root at an ancestor key takes a key-prefix view of the same store,
+	/// which serves both the path and content beside it.
 	#[beet_core::test]
 	async fn rebases_to_a_prefix_view() {
 		let store = nested_store().await;
 		let (rebased, entry_name) =
-			store.rebase_package("a/b/main.bsx", "..").unwrap();
+			store.rebase_at("a/b/main.bsx", "..").unwrap();
 		entry_name.xpect_eq("b/main.bsx");
 		rebased
 			.get_media(&fwd_path!("b/main.bsx"))
@@ -443,36 +440,35 @@ mod test {
 	}
 
 	/// A root resolving exactly to the store's own root is the store itself,
-	/// the entry name unchanged: a nested entry declaring `../..` in a bucket
-	/// published from its universe just works.
+	/// the path unchanged.
 	#[beet_core::test]
 	async fn root_level_rebase_is_identity() {
 		let store = nested_store().await;
 		let (rebased, entry_name) =
-			store.rebase_package("a/b/main.bsx", "../..").unwrap();
+			store.rebase_at("a/b/main.bsx", "../..").unwrap();
 		entry_name.xpect_eq("a/b/main.bsx");
 		rebased.same_scope(&store).xpect_true();
 	}
 
-	/// A root escaping a store with no parent universe fails loudly naming the
-	/// mis-publish, rather than asking the store for keys it cannot hold.
+	/// A root escaping a store with no parent universe fails loudly, rather
+	/// than asking the store for keys it cannot hold.
 	#[beet_core::test]
-	async fn escaping_root_names_the_mis_publish() {
+	async fn an_escaping_root_is_refused() {
 		BlobStore::temp()
-			.rebase_package("main.bsx", "../..")
+			.rebase_at("main.bsx", "../..")
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("mis-published");
+			.xpect_contains("no parent universe");
 	}
 
-	/// A declared root the entry does not sit under is an authoring error.
+	/// A root the path does not sit under is an error.
 	#[beet_core::test]
 	async fn entry_outside_root_errors() {
 		BlobStore::temp()
-			.rebase_package("a/main.bsx", "sub")
+			.rebase_at("a/main.bsx", "sub")
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not under its declared store root");
+			.xpect_contains("is not under the root");
 	}
 
 	#[beet_core::test]

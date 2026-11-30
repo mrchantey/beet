@@ -272,9 +272,11 @@ mod test {
 </Router>"#,
 		)
 		.unwrap();
+		let linked = request_test::link(&mut app, &store).await;
 		let router = app.world_mut().spawn_template(body).unwrap().id();
 		app.world_mut().entity_mut(router).insert((
 			store.clone(),
+			linked,
 			JsonTableStore::over(store.clone()).unwrap(),
 		));
 		(app, router, store)

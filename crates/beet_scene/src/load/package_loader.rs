@@ -1,0 +1,361 @@
+//! [`PackageLoader`]: one package's record read from a scoped [`Pds`] and
+//! verified, and its scenes fetched by cid through a [`BlobCache`].
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bytes::Bytes;
+
+/// Reads a package from the repo its [`Pds`] is scoped to, given its name and
+/// nothing else: a branch's package record in the package's space when
+/// developing, a release from the public repo when published, one code path
+/// for both, since a local `.beet/pds/` and a published bucket are each an
+/// [`EmulatorPds`] scope and a hosted account an [`XrpcPds`] one.
+///
+/// Every fetch is verified before anything uses it. A record is hashed
+/// against the cid its repo answered with, and a release read as `latest`
+/// against the version it names, so a rewritten version is refused rather
+/// than loaded; a scene body or a blob is hashed against the cid its package
+/// record names, in [`BlobCache::get`]. A mismatch is an error naming both
+/// cids, never a warning.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # use beet_scene::prelude::*;
+/// # async_ext::block_on(async {
+/// let source = BlobStore::temp();
+/// source.insert(&fwd_path!("todos/main.json"), r#"{"title":"todos"}"#).await?;
+/// let world = ScenePlugin.into_world();
+/// let pds = PackageCompiler::local_pds(&source);
+/// PackageCompiler::new(DocParsers::of(&world), pds.clone())
+/// 	.compile(&source, &fwd_path!("todos/main.json"))
+/// 	.await?;
+/// let name = PackageName::parse("todos")?;
+/// let package = PackageLoader::new(pds.package_space("todos")?)
+/// 	.read(&name, &PackageAt::Branch(BranchName::MAIN))
+/// 	.await?;
+/// package.entry().as_str().xpect_eq("main.json");
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
+/// ```
+#[derive(Debug, Clone)]
+pub struct PackageLoader {
+	pds: Pds,
+	cache: BlobCache,
+}
+
+impl PackageLoader {
+	/// A loader reading the repo `pds` is scoped to, caching in memory.
+	pub fn new(pds: Pds) -> Self {
+		Self {
+			pds,
+			cache: BlobCache::new(BlobStore::temp()),
+		}
+	}
+
+	/// Keep every fetched scene and blob in `cache`, so a later boot of any
+	/// package naming one fetches nothing.
+	pub fn with_cache(mut self, cache: BlobCache) -> Self {
+		self.cache = cache;
+		self
+	}
+
+	/// The repo this reads.
+	pub fn pds(&self) -> &Pds { &self.pds }
+
+	/// Where fetched blobs are kept.
+	pub fn cache(&self) -> &BlobCache { &self.cache }
+
+	/// The package store this loader's package reads its plain files through:
+	/// a [`PdsStore`] of the same scope and record, through the same cache.
+	pub fn package_store(&self, package: &LoadedPackage) -> BlobStore {
+		BlobStore::new(
+			PdsStore::new(
+				self.pds.clone(),
+				package.package().name.clone(),
+				package.at().clone(),
+			)
+			.with_cache(self.cache.clone()),
+		)
+	}
+
+	/// Read the package `name` at `at`: the package record of a branch, or a
+	/// release, `latest` checked against the version it names.
+	///
+	/// ## Errors
+	/// Errors when the repo holds no such record, when a record does not hash
+	/// to the cid its repo answered with, when `latest` and its version
+	/// disagree, and when the record is no package record.
+	pub async fn read(
+		&self,
+		name: &PackageName,
+		at: &PackageAt,
+	) -> Result<LoadedPackage> {
+		let (record, body) = match at {
+			PackageAt::Branch(_) => {
+				self.read_record(&PackageRecord::COLLECTION, name, at)
+					.await?
+			}
+			PackageAt::Version(_) => {
+				self.read_record(&ReleaseRecord::COLLECTION, name, at)
+					.await?
+			}
+			PackageAt::Latest => self.read_latest(name).await?,
+		};
+		LoadedPackage::new(record, at.clone(), body)
+	}
+
+	/// [`read`](Self::read) a record that must be the version `pin` names,
+	/// as a deploy names a release by its cid.
+	///
+	/// ## Errors
+	/// Errors as [`read`](Self::read) does, and when the record read is
+	/// another version than `pin`, naming both.
+	pub async fn read_pinned(
+		&self,
+		name: &PackageName,
+		at: &PackageAt,
+		pin: &Cid,
+	) -> Result<LoadedPackage> {
+		let package = self.read(name, at).await?;
+		if &package.record.cid != pin {
+			bevybail!(
+				"`{}` is pinned at {pin} but reads {}: it was rewritten since \
+				 it was pinned",
+				package.record.uri,
+				package.record.cid
+			);
+		}
+		package.xok()
+	}
+
+	/// The record of `name` at `at` in `collection`, verified.
+	async fn read_record(
+		&self,
+		collection: &Nsid,
+		name: &PackageName,
+		at: &PackageAt,
+	) -> Result<(StrongRef, EntityBodyRecord)> {
+		let rkey = at.rkey(name);
+		let entry =
+			self.pds
+				.get_record(collection, &rkey)
+				.await?
+				.ok_or_else(|| {
+					let hint = match at.is_release() {
+						true => "release it (`beet release`)",
+						false => "compile it (`beet compile`)",
+					};
+					bevyhow!(
+						"{} holds no `{collection}` at `{rkey}`: {hint}",
+						self.pds.describe()
+					)
+				})?;
+		let found = entry.value.cid();
+		if found != entry.cid {
+			bevybail!(
+				"`{}` was answered as {} but hashes to {found}",
+				entry.uri,
+				entry.cid
+			);
+		}
+		let reference = entry.strong_ref();
+		let body = EntityBodyRecord::try_from(Value::from(entry.value))?;
+		(reference, body).xok()
+	}
+
+	/// `latest`, which must be byte for byte the version it names.
+	async fn read_latest(
+		&self,
+		name: &PackageName,
+	) -> Result<(StrongRef, EntityBodyRecord)> {
+		let collection = ReleaseRecord::COLLECTION;
+		let (latest, body) = self
+			.read_record(&collection, name, &PackageAt::Latest)
+			.await?;
+		let version = body.get::<Package>()?.version;
+		let (named, _) = self
+			.read_record(
+				&collection,
+				name,
+				&PackageAt::Version(version.clone()),
+			)
+			.await?;
+		if named.cid != latest.cid {
+			bevybail!(
+				"`{}` names version {version} as {}, but `{}` is {}: a \
+				 release was rewritten",
+				latest.uri,
+				latest.cid,
+				named.uri,
+				named.cid
+			);
+		}
+		(named, body).xok()
+	}
+
+	/// The blob `cid`, `path` the file it is of for an error, from the cache
+	/// or else fetched and kept.
+	pub(crate) async fn blob(
+		&self,
+		cid: &Cid,
+		path: &str,
+	) -> Result<(Bytes, bool)> {
+		self.cache
+			.get(&self.pds, cid)
+			.await
+			.map(|blob| (blob.bytes, blob.fetched))
+			.map_err(|err| bevyhow!("`{path}`: {err}"))
+	}
+}
+
+/// A package record or a release as a runtime reads it, verified: its
+/// documents' scenes, their load sets, its files and the entry it runs.
+#[derive(Debug, Clone)]
+pub struct LoadedPackage {
+	/// The record read, the version a deploy or a rollback names.
+	record: StrongRef,
+	/// Which of the package's records it is.
+	at: PackageAt,
+	package: Package,
+	entry: FwdPath,
+	scenes: Scenes,
+	load_sets: LoadSets,
+	files: Files,
+	/// The body whole, the package meta every plugin hoisted beside these.
+	body: EntityBodyRecord,
+}
+
+impl LoadedPackage {
+	fn new(
+		record: StrongRef,
+		at: PackageAt,
+		body: EntityBodyRecord,
+	) -> Result<Self> {
+		let package = body.get::<Package>().map_err(|err| {
+			bevyhow!("`{}` is no package record: {err}", record.uri)
+		})?;
+		let entry = body
+			.try_get::<EntryDocument>()?
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{}` names no entry document: compile it again",
+					record.uri
+				)
+			})?
+			.0;
+		Self {
+			scenes: body.try_get::<Scenes>()?.unwrap_or_default(),
+			load_sets: body.try_get::<LoadSets>()?.unwrap_or_default(),
+			files: body.try_get::<Files>()?.unwrap_or_default(),
+			record,
+			at,
+			package,
+			entry,
+			body,
+		}
+		.xok()
+	}
+
+	/// The record read.
+	pub fn record(&self) -> &StrongRef { &self.record }
+
+	/// Which of the package's records it is.
+	pub fn at(&self) -> &PackageAt { &self.at }
+
+	/// The package's identity.
+	pub fn package(&self) -> &Package { &self.package }
+
+	/// The document a runtime activates.
+	pub fn entry(&self) -> &FwdPath { &self.entry }
+
+	/// Every document's scene.
+	pub fn scenes(&self) -> &Scenes { &self.scenes }
+
+	/// Every file.
+	pub fn files(&self) -> &Files { &self.files }
+
+	/// The record's body, the package meta a plugin reads.
+	pub fn body(&self) -> &EntityBodyRecord { &self.body }
+
+	/// The document `document` names and its scene's body cid, its extension
+	/// completed where it was left off.
+	///
+	/// ## Errors
+	/// Errors when it names no document of the package, or names two by
+	/// leaving off an extension they differ by.
+	pub fn scene(&self, document: &DocPath) -> Result<(FwdPath, Cid)> {
+		let path = document.fwd_path()?;
+		let found = match self.scenes.0.contains_key(&path) {
+			true => vec![path.clone()],
+			false => {
+				let prefix = format!("{path}.");
+				self.scenes
+					.0
+					.keys()
+					.filter(|candidate| {
+						candidate
+							.as_str()
+							.strip_prefix(prefix.as_str())
+							.is_some_and(|extension| !extension.contains('/'))
+					})
+					.cloned()
+					.collect()
+			}
+		};
+		match found.as_slice() {
+			[path] => {
+				let scene = &self.scenes.0[path];
+				(path.clone(), Cid::parse(scene.record.uri.rkey().as_str())?)
+					.xok()
+			}
+			[] => {
+				bevybail!("no document at `{path}` in `{}`", self.package.name)
+			}
+			many => bevybail!(
+				"`{path}` names {}: write the extension",
+				many.iter()
+					.map(|path| format!("`{path}`"))
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+		}
+	}
+
+	/// Whether `path` is a document of the package, compiled into a scene:
+	/// a file no parser of the compiling binary reads is a plain file.
+	pub fn is_document(&self, path: &FwdPath) -> bool {
+		self.scenes.0.contains_key(path)
+	}
+
+	/// The set one round trip fetches when `path` is a load root.
+	///
+	/// ## Errors
+	/// Errors when the package record holds none for it.
+	pub fn load_set(&self, path: &FwdPath) -> Result<&LoadSet> {
+		self.load_sets.0.get(path).ok_or_else(|| {
+			bevyhow!(
+				"`{}` holds no load set for `{path}`: compile it again",
+				self.record.uri
+			)
+		})
+	}
+
+	/// The path whose scene or file is the blob `cid`, for an error to name.
+	pub fn path_of(&self, cid: &Cid) -> String {
+		self.scenes
+			.0
+			.iter()
+			.find(|(_, scene)| scene.record.uri.rkey().as_str() == cid.as_str())
+			.map(|(path, _)| path)
+			.or_else(|| {
+				self.files
+					.0
+					.iter()
+					.find(|(_, blob)| &blob.cid == cid)
+					.map(|(path, _)| path)
+			})
+			.map(|path| path.to_string())
+			.unwrap_or_else(|| cid.to_string())
+	}
+}

@@ -26,6 +26,12 @@ use bytes::Bytes;
 /// the time it was first written. Compiling twice writes nothing the second
 /// time.
 ///
+/// A package's files are what its directory holds and nothing else: no
+/// hidden path, nothing the root's `.gitignore` or `.beetignore` ignores, and
+/// no directory holding a manifest of its own, another entry or a
+/// `Cargo.toml`, each another package, so a source directory holding several
+/// (the workspace root beside `site/` and `examples/`) lists only its own.
+///
 /// A path dependency within the same source directory compiles first into its
 /// own space, and its documents are named through its prefix.
 ///
@@ -60,12 +66,15 @@ impl PackageCompiler {
 	pub const LOCAL_DID: &'static str = "did:web:localhost";
 	/// Where a source directory keeps its compiled form.
 	pub const PDS_DIR: FwdPath = fwd_path!(".beet/pds");
+	/// How many times [`compile_current`](Self::compile_current) compiles
+	/// before a conflict with another compile is the error.
+	pub const MAX_ATTEMPTS: usize = 3;
 	/// The stem an entry document is named by, ie `main.bsx`, which is how a
 	/// dependency's and a sub package's entry are found.
 	pub const ENTRY_STEM: &'static str = "main";
-	/// What a package's file listing never holds: the compiled form, git's
-	/// own and a cargo build.
-	const EXCLUDED: &'static [&'static str] = &[".beet", ".git", "target"];
+	/// The top level directories a package's file listing never holds beside
+	/// its hidden paths: a cargo build.
+	const EXCLUDED: &'static [&'static str] = &["target"];
 
 	/// A compiler reading documents through `parsers`, whose types are the
 	/// compiling binary's, and writing into `pds`, each package
@@ -104,6 +113,32 @@ impl PackageCompiler {
 		self.compile_package(source.clone(), entry.clone(), Vec::new())
 			.await
 			.map(|package| package.report)
+	}
+
+	/// [`compile`](Self::compile), again where a compile of the same branch
+	/// wrote between this one's read and its write, up to
+	/// [`MAX_ATTEMPTS`](Self::MAX_ATTEMPTS) times: two runtimes launched on
+	/// one source directory compile it at once, and a compile of the sources
+	/// another just compiled writes nothing the second time. A conflict past
+	/// the last attempt is the error.
+	pub async fn compile_current(
+		&self,
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> Result<CompileReport> {
+		let mut attempt = 1;
+		loop {
+			match self.compile(source, entry).await {
+				Err(err)
+					if attempt < Self::MAX_ATTEMPTS
+						&& RecordConflict::of(&err).is_some() =>
+				{
+					debug!("compile of `{entry}` raced another, again: {err}");
+					attempt += 1;
+				}
+				result => return result,
+			}
+		}
 	}
 
 	/// The entry `path` of `source` names: the document itself, or the one entry
@@ -168,7 +203,7 @@ impl PackageCompiler {
 			};
 			let entry_path =
 				entry.strip_prefix(&dir).unwrap_or_else(|| entry.clone());
-			let mut source = PackageSource::read(&store, &self.parsers).await?;
+			let source = PackageSource::read(&store, &self.parsers).await?;
 			let entry_bytes = source.media(&entry_path).ok_or_else(|| {
 				bevyhow!("the entry `{entry}` is no document of its package")
 			})?;
@@ -193,7 +228,6 @@ impl PackageCompiler {
 						.as_str(),
 				),
 			};
-			source.drop_sub_packages(&self.parsers, &entry_path)?;
 
 			// path dependencies, each into its own space
 			let mut namespace = Namespace {
@@ -345,9 +379,11 @@ impl PackageCompiler {
 					heads: default(),
 				});
 			}
+			let entry_document = EntryDocument(entry_path.clone());
 			let mut branch_body =
 				EntityBodyRecord::new(BranchRecord::COLLECTION)
 					.with(&branch)?
+					.with(&entry_document)?
 					.with(&source.files)?;
 			Self::copy::<Package>(
 				&declarations,
@@ -367,6 +403,7 @@ impl PackageCompiler {
 				.with(&branch)?
 				.with(&SourceBranch(branch_ref.clone()))?
 				.with(&package)?
+				.with(&entry_document)?
 				.with(&scene_refs)?
 				.with(&source.files)?
 				.with(&load_sets)?;
@@ -380,6 +417,7 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<RequireCfg>(&entry_record, &mut package_body, None)?;
+			Self::copy::<EntrySecrets>(&entry_record, &mut package_body, None)?;
 			let package_ref =
 				writer.write::<PackageRecord>(package_body).await?;
 
@@ -466,36 +504,83 @@ struct PackageSource {
 }
 
 impl PackageSource {
-	/// Every file of the package `store` is rooted at, but what
-	/// [`PackageCompiler`] excludes.
+	/// Every file of the package `store` is rooted at, walked a directory at
+	/// a time so nothing it does not hold is read:
+	///
+	/// - never a hidden path (a dot file or directory, `.git`, `.beet`'s
+	///   compiled form, an `.env`, an editor's settings), the machine's;
+	/// - never a top level [`EXCLUDED`](PackageCompiler::EXCLUDED) directory,
+	///   nor a path the package root's `.gitignore` or `.beetignore` ignores
+	///   ([`GitIgnore`]), a download, a build output, the machine's own or
+	///   another package's;
+	/// - never a directory holding a manifest of its own, an entry (a second
+	///   entry is a package, design item 71, compiled on its own or as a
+	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
 	async fn read(store: &BlobStore, parsers: &DocParsers) -> Result<Self> {
 		let mut source = Self {
 			files: default(),
 			bytes: default(),
 			documents: default(),
 		};
-		for path in store.list().await? {
-			if path
-				.as_str()
-				.split('/')
-				.next()
-				.is_some_and(|first| PackageCompiler::EXCLUDED.contains(&first))
-			{
+		let mut ignore = GitIgnore::default();
+		for file in GitIgnore::FILES {
+			let path = FwdPath::new(file)?;
+			if store.exists(&path).await? {
+				let text = String::from_utf8_lossy(&store.get(&path).await?)
+					.into_owned();
+				ignore = ignore.chain(GitIgnore::parse(&text));
+			}
+		}
+		let mut dirs = vec![FwdPath::default()];
+		while let Some(dir) = dirs.pop() {
+			let listed = store.list_dir(&dir).await?;
+			// a directory below the root holding a manifest is another package
+			if !dir.is_empty()
+				&& listed.files.iter().any(|file| {
+					file == Self::CARGO_MANIFEST
+						|| dir
+							.try_join(file.as_str())
+							.is_ok_and(|path| Self::is_entry(&path, parsers))
+				}) {
 				continue;
 			}
-			let media_type = path.media_type().unwrap_or(MediaType::Bytes);
-			let bytes = store.get(&path).await?;
-			if parsers.reads(&media_type) {
-				source.documents.insert(path.clone(), media_type.clone());
-			}
-			source
+			let files = listed
 				.files
-				.0
-				.insert(path.clone(), BlobRef::of(&bytes, media_type));
-			source.bytes.insert(path, bytes);
+				.iter()
+				.filter(|file| !file.starts_with('.'))
+				.map(|file| dir.try_join(file.as_str()))
+				.collect::<Result<Vec<_>>>()?
+				.into_iter()
+				.filter(|path| !ignore.ignores(path.as_str(), false))
+				.collect::<Vec<_>>();
+			for dir_name in listed.dirs.iter().filter(|name| {
+				!name.starts_with('.')
+					&& !(dir.is_empty()
+						&& PackageCompiler::EXCLUDED.contains(&name.as_str()))
+			}) {
+				let child = dir.try_join(dir_name.as_str())?;
+				if !ignore.ignores(child.as_str(), true) {
+					dirs.push(child);
+				}
+			}
+			for path in files {
+				let media_type = path.media_type().unwrap_or(MediaType::Bytes);
+				let bytes = store.get(&path).await?;
+				if parsers.reads(&media_type) {
+					source.documents.insert(path.clone(), media_type.clone());
+				}
+				source
+					.files
+					.0
+					.insert(path.clone(), BlobRef::of(&bytes, media_type));
+				source.bytes.insert(path, bytes);
+			}
 		}
 		source.xok()
 	}
+
+	/// The manifest marking a directory as a crate of its own.
+	const CARGO_MANIFEST: &'static str = "Cargo.toml";
 
 	/// Whether `path` names an entry: a document whose stem is
 	/// [`PackageCompiler::ENTRY_STEM`].
@@ -525,36 +610,6 @@ impl PackageSource {
 			.keys()
 			.filter_map(|path| Some((path.clone(), self.media(path)?)))
 			.collect()
-	}
-
-	/// Leave out every sub package: a directory below the root whose entry
-	/// declares a [`Package`] of its own.
-	fn drop_sub_packages(
-		&mut self,
-		parsers: &DocParsers,
-		entry: &FwdPath,
-	) -> Result {
-		let roots = self
-			.documents
-			.keys()
-			.filter(|path| *path != entry && Self::is_entry(path, parsers))
-			.cloned()
-			.collect::<Vec<_>>();
-		for root in roots {
-			let Some(bytes) = self.media(&root) else {
-				continue;
-			};
-			if CompiledDocument::declarations(parsers, &root, &bytes)?
-				.contains(&Package::NSID)
-			{
-				let dir = root.parent().unwrap_or_default();
-				let within = |path: &FwdPath| path.strip_prefix(&dir).is_some();
-				self.files.0.retain(|path, _| !within(path));
-				self.bytes.retain(|path, _| !within(path));
-				self.documents.retain(|path, _| !within(path));
-			}
-		}
-		Ok(())
 	}
 }
 
@@ -1095,8 +1150,11 @@ pub(super) mod test {
 		report.package.version.xpect_eq(Version::IMPLICIT);
 	}
 
+	/// A deeper entry is a package of its own, declared or not, as is a
+	/// crate; a hidden path is the machine's, and what the root's
+	/// `.gitignore` or `.beetignore` ignores no part of it: none is listed.
 	#[beet_core::test]
-	async fn leaves_out_a_sub_package() {
+	async fn lists_only_what_the_package_holds() {
 		let source = source(&[
 			("todos/main.bsx", "<p>hi</p>"),
 			(
@@ -1104,6 +1162,15 @@ pub(super) mod test {
 				r#"<Package name="inner" version="0.1.0"/>"#,
 			),
 			("todos/inner/page.bsx", "<p>inner</p>"),
+			("todos/plain/main.bsx", "<p>plain</p>"),
+			("todos/crate/Cargo.toml", "[package]"),
+			("todos/crate/README.md", "# a crate"),
+			("todos/.env", "SECRET=1"),
+			("todos/.agents/notes.md", "# notes"),
+			("todos/.gitignore", "dist\n"),
+			("todos/dist/built.md", "# built"),
+			("todos/.beetignore", "fixtures/\n"),
+			("todos/fixtures/broken.bsx", "<p"),
 		])
 		.await;
 		let report = compile(&source).await.unwrap();

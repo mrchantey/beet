@@ -48,7 +48,8 @@ impl TuiHost {
 	}
 
 	/// Boot the entry at `entry` within `store` at a `size`-cell viewport:
-	/// build it onto a root carrying the store (so a `<DocumentBlob>` or
+	/// load it as the launch does, its package compiled and its entry
+	/// activated onto a root carrying the store (so a `<DocumentBlob>` or
 	/// `<SceneBlob>` resolves it by ancestry), settle the async reads, then
 	/// pair a channel terminal with a page host and an in-world navigator,
 	/// exactly as the binary's `--server=tui` boot does.
@@ -62,11 +63,13 @@ impl TuiHost {
 			material::MaterialStylePlugin,
 		))
 		.insert_resource(pkg_config!());
+		// the primary registration the binary spawns, so an entry's
+		// `<RequireCfg>` checks against what this suite compiled
+		app.world_mut().spawn(
+			crate_registration!({ features: ["tui", "web"] })
+				.with_skip_prefix(),
+		);
 
-		let entry = store
-			.get_media(&FwdPath::new(entry).unwrap())
-			.await
-			.unwrap();
 		// the entry is built to be *driven*, not to boot: its `<CallOnReady>`
 		// would start the real stdio `TuiServer` inside the test process, giving
 		// the one `FixedPage` tree a second surface. That is not merely noisy —
@@ -74,13 +77,20 @@ impl TuiHost {
 		// renders, and `SurfaceQuery` resolves the input's surface through the
 		// *first* portal holder, so scoped input (typing) would be routed to the
 		// stdio terminal rather than to this suite's channel one.
-		let root = app.world_mut().spawn(DisableCallOnReady).id();
-		// a sibling declaration is consumed, as the binary's entry build does
-		let template = DocParsers::of(app.world()).body(&entry).unwrap();
-		app.world_mut()
-			.entity_mut(root)
-			.insert(store.clone())
-			.insert_template(template)
+		let resolved =
+			ResolvedEntry::source(store.clone(), FwdPath::new(entry).unwrap());
+		let root = app
+			.world_mut()
+			.run_async_local_then(async move |world| {
+				entry_build::load_entry(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					DisableCallOnReady,
+				)
+				.await
+			})
+			.await
 			.unwrap();
 		// the store reads that answer the documents are tasks, so the tree
 		// exists frames before they do; settling here is the boot, not a fixup.

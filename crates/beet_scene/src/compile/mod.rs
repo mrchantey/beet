@@ -2,7 +2,8 @@
 //! record, in the package's space, then frozen as a release and published.
 //!
 //! Three records for one package, each an entity body keyed by its identity
-//! ([`EntityCollection`]), beside the scenes they share:
+//! ([`EntityCollection`]), beside the scenes they share, the record family
+//! itself `beet_core`'s:
 //!
 //! - a **branch record** ([`BranchRecord`], `<package>:<branch>`) is the
 //!   working files, rewritten by every edit;
@@ -39,17 +40,20 @@
 //!     records --> release[release: the package record frozen in the space]
 //!     release --> publish[publish: the release copied to the public repo]
 //! ```
+// the record family is `beet_core`'s, named by the docs above
+#[cfg(doc)]
+use beet_core::prelude::*;
 mod document;
+mod git_ignore;
 mod package_compiler;
 mod package_meta;
 mod package_releaser;
-mod records;
 mod references;
 mod space_writer;
 use document::*;
+use git_ignore::*;
 pub use package_compiler::*;
 use package_meta::*;
 pub use package_releaser::*;
-pub use records::*;
 use references::*;
 pub use space_writer::*;

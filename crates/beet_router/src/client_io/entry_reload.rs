@@ -147,8 +147,9 @@ mod test {
 	use beet_net::prelude::*;
 
 	/// Tear down the previous entry scene and spawn a fresh `BeetSceneRoot`
-	/// [`LiveReload`](super::LiveReload) site over `store`, as the cli's
-	/// `rebuild_watched_entry` does. Returns the new root.
+	/// [`LiveReload`](super::LiveReload) site over `store`, as the launch's
+	/// [`reload_watched`](crate::prelude::entry_build::reload_watched) does.
+	/// Returns the new root.
 	fn spawn_entry_root(
 		world: &mut World,
 		store: &InMemoryBlobStore,

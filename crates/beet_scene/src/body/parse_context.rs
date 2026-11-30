@@ -184,7 +184,6 @@ mod test {
 
 	/// Postcard names nothing of itself, so a body is told from a value by
 	/// the `$type` it is always written with.
-	#[cfg(feature = "postcard")]
 	#[beet_core::test]
 	fn postcard_reads_both_ways() {
 		let parsers = DocParsers::of(&world());

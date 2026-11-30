@@ -22,4 +22,6 @@ let total = vec![1, 2, 3]
 assert_eq!(total, 6);
 ```
 
+It names the data everything else passes around. A package's vocabulary lives here (its `Package` declaration, the `Files` of a branch, the `Scenes` and `LoadSets` of a package record) beside the record family itself: a branch record holds a package's files, a package record is that branch compiled into scenes, and a release is a package record frozen under its version. The atproto primitives those records are made of (`Cid`, `Did`, `AtUri`, `EntityBodyRecord`) and the scene body a document compiles to are beet_core's too, so any crate can declare a type a document uses without linking a parser.
+
 Finally, beet_core owns testing. The `#[beet_core::test]` attribute and its chainable matchers (`xpect_eq`, `xpect_true`, and friends) run the same way on native and wasm, so a single test suite covers every target. The matchers are a readability choice, not a replacement for `unwrap`, which tests still use to fetch values.

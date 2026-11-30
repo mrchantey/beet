@@ -20,7 +20,6 @@ std = ["beet_core/std", "beet_net/std"]
 # The `SceneBlob` fork, json by default. The structured formats themselves ride
 # `beet_core`'s features (`MediaType::structured`).
 json = ["beet_core/json", "beet_net/json"]
-postcard = ["beet_core/postcard"]
 toml = ["beet_core/toml"]
 # BSX, HTML and XML documents lowered to scene bodies, their directives and
 # the literal grammar, over `beet_core`'s syntax tree. Without it a build reads
@@ -32,20 +31,22 @@ bsx = ["beet_core/bsx"]
 markdown = ["bsx", "dep:pulldown-cmark"]
 # The compiler: a branch of a package compiled into scene records and a
 # package record in the package's space, a scene body's blob being its
-# postcard and every record DAG-CBOR in an `EmulatorPds`.
-compile = ["postcard", "beet_net/dag_cbor", "dep:bytes"]
+# postcard and every record DAG-CBOR in an `EmulatorPds`. The loader needs no
+# feature: every build reads a package record and its scene bodies.
+compile = []
 
 [lib]
 harness = false
 
 [dependencies]
-beet_core = { workspace = true, features = ["serde", "bevy_async"] }
-beet_net.workspace = true
+# a scene body's blob is postcard, every record DAG-CBOR on a `Pds`
+beet_core = { workspace = true, features = ["serde", "bevy_async", "postcard"] }
+beet_net = { workspace = true, features = ["dag_cbor"] }
 bevy.workspace = true
 indexmap.workspace = true
 serde.workspace = true
 pulldown-cmark = { version = "0.13", optional = true, features = ["html"] }
-bytes = { workspace = true, optional = true }
+bytes.workspace = true
 
 # the types of the crates below, through the toolchain
 [[test]]
@@ -58,4 +59,4 @@ beet_action = { workspace = true, features = ["std", "reflect", "scripting"] }
 beet_core = { workspace = true, features = ["testing", "rsx", "json"] }
 beet_net = { workspace = true, features = ["atproto"] }
 # the formats the suite reads
-beet_scene = { path = ".", features = ["json", "toml", "postcard", "bsx", "markdown", "compile"] }
+beet_scene = { path = ".", features = ["json", "toml", "bsx", "markdown", "compile"] }

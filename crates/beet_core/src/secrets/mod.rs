@@ -60,9 +60,10 @@
 //!   in every group, an agent only in `agents`; a writer must be a member of
 //!   the group it writes. A list edit takes effect on the next `set` of that
 //!   group or on `secrets/rekey`; until then `check` reports the drift.
-//! - **`EnvVar` is the only role.** The launch reads every top-level
-//!   unconditional `<Secrets>` out of the entry prescan and sets its `EnvVar`
-//!   records before the entry builds (process environment wins, then `.env`,
+//! - **`EnvVar` is the only role.** The launch reads every unconditional
+//!   `<Secrets>` the entry declares off its package record ([`EntrySecrets`])
+//!   and sets its `EnvVar` records before the entry activates (process
+//!   environment wins, then `.env`,
 //!   then the document), so nothing reads a `.env` and no `main` knows. The
 //!   test runner loads the nearest `secrets.<format>` above the cwd
 //!   ([`Secrets::load_env_vars_nearest`]). A record with no role is kept and

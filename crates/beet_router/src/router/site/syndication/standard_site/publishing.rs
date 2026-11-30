@@ -450,9 +450,14 @@ pub(super) mod test {
 				)
 				.await
 				.unwrap();
+			let linked = test_package::link(&mut world, &store).await;
 			let root = spawn_syndication_router_with(
 				&mut world,
-				(store.clone(), Layout::document(fwd_path!("HeadLayout.bsx"))),
+				(
+					store.clone(),
+					linked,
+					Layout::document(fwd_path!("HeadLayout.bsx")),
+				),
 				rsx! {
 					<StandardSitePub path="blog" name="The Full Moon Harvest"/>
 					<IconSet src="assets/logo/logo.png"/>

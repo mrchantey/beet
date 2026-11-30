@@ -8,11 +8,17 @@ visibility = "unlisted"
 
 # Scenes
 
-A scene is beet's unit of everything. It describes structure and behavior as data, it is the record a package is made of, and it is the layer of malleability most people touch first, since changing a scene changes the software while it runs. This page is about what a scene is and why beet works from nothing else. [A guestbook from a scene](/docs/tutorials/guestbook-scenes) builds one.
+A scene is beet's unit of everything. It describes structure and behavior as data, every document of a package compiles into one, and a runtime runs from scenes and nothing else, so changing a scene changes the software. This page is about what a scene is, where it comes from and how a runtime loads one. [A guestbook from a scene](/docs/tutorials/guestbook-scenes) builds one.
+
+## Files, documents and scenes
+
+A package is a directory, its root the directory holding its entry document (`main.bsx`), and everything in it is a file. A file a parser reads is a document: BSX, HTML, markdown, the structured formats and plain text all are. Compiling a package turns each document into a scene, and any other file, an image or a font, stays a blob the scenes reference by path.
+
+A scene is pure content. It is keyed by the content id of its body, so two packages, two branches or two versions whose document did not change share one scene, and nothing about where it came from is folded into it.
 
 ## The shape
 
-A scene is a set of entities, each holding components keyed by identifier, plus resources, which are singletons belonging to the scene as a whole. Relations like `ChildOf` are ordinary components referencing another entity, so hierarchy and every other structure ride the same mechanism.
+A scene body is a set of entities, each holding components keyed by identifier, plus resources, which are singletons belonging to the scene as a whole. Relations like `ChildOf` are ordinary components referencing another entity, so hierarchy and every other structure ride the same mechanism.
 
 ```json
 {
@@ -35,7 +41,7 @@ Every value is the serialized form of strongly typed data, which keeps a scene b
 
 ## Representations
 
-The encoding is not the scene. JSON is the record, the form a package stores and beet edits at the component grain. BSX markup and markdown are ways of writing one for a person, imported into the record rather than kept beside it, because text is easy to lose structure in. The guestbook's `main.bsx` is a scene written in BSX:
+The encoding is not the scene. A compiled scene's body is stored as postcard bytes, and a structured document may author the same body directly in JSON, as above. BSX markup and markdown are ways of writing one for a person. The guestbook's `main.bsx` is a document, and compiled it is a scene:
 
 ```jsx
 <CallOnReady {CliServer}>
@@ -48,13 +54,29 @@ The encoding is not the scene. JSON is the record, the form a package stores and
 </CallOnReady>
 ```
 
-Each tag is an entity, each attribute or `{spread}` a component and each nested tag a child. Written as JSON it is the same scene, and a runtime treats the two identically.
+Each tag is an entity, each attribute or `{spread}` a component and each nested tag a child. Written as JSON it compiles to the same scene, and a runtime cannot tell the two apart.
+
+## Branches, package records and releases
+
+A package is an atproto space of its account, its private working home, and three records describe it there. A branch record is the working files, every path naming its blob, rewritten by every edit. A package record is that branch compiled: every document's scene by path, what each document needs loaded with it, and the meta the package's plugins hoisted. A release is a package record frozen under its version and never rewritten, and the newest without a prerelease is also `latest`.
+
+Releasing keeps a version in the space, so it may stay private. Publishing copies a release byte for byte, with every scene and blob it names, to the account's public repo, where anyone can read it. Every reference is a content id, so a release's own id commits to the whole version, and a runtime can check that what it fetched is what was released.
+
+## Loading
+
+A runtime is handed a package, a scoped repo and a name, and nothing else. It reads the package record of a branch from the space when developing, or a release from the public repo when published, the same code for both, and hashes every record and blob it fetches against the content id that named it before it uses anything, refusing a mismatch outright.
+
+Each document has a load set, the scenes and blobs it reaches through its uses, so loading the entry is one round trip, through a local cache that never invalidates since a content id names its content. A set's requirements, the features a runtime must have, are checked before any of it is fetched. A use marked lazy, a route's page among them, is outside its parent's set and fetches its own as it activates.
+
+Every `<Instance>` binds to its scene by path, and each use is a clone of the scene held once, its entities, state and input its own, built under the use site so its bindings read outward from there. A branch a binary cannot run, behind a `bx:cfg` it does not meet, is left as a tombstone as the scene links, so one scene serves every target.
+
+`beet --entry=..` compiles the package into its `.beet/pds/` first and loads its package record, so a source directory and a hosted package load the same way, and a runtime with no compiler loads one someone else compiled, `--package=at://<did>/<name>`.
 
 ## Scenes all the way down
 
-Every document in a package compiles into a scene, and a file beet has no format for is loaded as its blob. The entry document is one, and so is a route, a page, a behavior tree, a thread of agents, a deploy stack and a [script](/docs/scripts). A reusable document is instantiated by cloning its scene, so a layout or a widget is a scene the same way a page is.
+The entry document compiles to a scene, and so does a route, a page, a behavior tree, a thread of agents, a deploy stack and a [script](/docs/scripts). A reusable document is instantiated by cloning its scene, so a layout or a widget is a scene the same way a page is.
 
-Because behavior lives in scenes rather than compiled control flow, a scene stays open while it runs. Editing one, in a text editor, in the scene editor on any surface or through an agent, is an ordinary edit to a record, and the running software follows it component by component with no rebuild and no redeploy. The words a scene may use come from the runtime, and when the vocabulary runs out the next layers are [scripts](/docs/scripts) and [plugins](/docs/plugins).
+Because behavior lives in scenes rather than compiled control flow, a scene stays open while it runs. Editing a document, in a text editor, in the scene editor on any surface or through an agent, compiles it into a new scene, and the running software follows. The words a scene may use come from the runtime, and when the vocabulary runs out the next layers are [scripts](/docs/scripts) and [plugins](/docs/plugins).
 
 ## A draft standard
 

@@ -153,13 +153,12 @@ pub trait BlobProvider: StoreBackend {
 	/// A view of this store rooted at `root` (a cleaned path relative to the
 	/// store, which may climb above it with a leading `..`), plus `entry_name`
 	/// re-expressed relative to that root. The seam behind
-	/// [`BlobStore::rebase_package`].
+	/// [`BlobStore::rebase_at`].
 	///
 	/// The default is the key-prefix view every provider supports
 	/// ([`with_subdir`](Self::with_subdir)), erroring loudly when `root` walks
-	/// above the store (`..`): a store with no parent universe cannot widen, so
-	/// an entry declaring a root above it names a mis-published store — its own
-	/// directory was synced instead of its declared universe. A provider whose
+	/// above the store (`..`): a store with no parent universe cannot widen,
+	/// so a path climbing above it names nothing it holds. A provider whose
 	/// backing *does* have a parent universe (an [`FsStore`]'s filesystem)
 	/// overrides this to re-root above.
 	fn rebase(
@@ -169,19 +168,15 @@ pub trait BlobProvider: StoreBackend {
 	) -> Result<(Box<dyn BlobProvider>, FwdPath)> {
 		if root.first_segment() == Some("..") {
 			bevybail!(
-				"entry `{entry_name}` declares a `<PackageRoot>` above the store \
-				itself (`{root}`), and a `{}` store has no parent universe. \
-				This usually means a mis-published store: the entry's directory \
-				was synced instead of its declared root.",
+				"`{entry_name}` names a root above the store itself \
+				(`{root}`), and a `{}` store has no parent universe, so it \
+				holds nothing there",
 				self.id()
 			);
 		}
 		let root = FwdPath::new(root)?;
 		let entry_name = entry_name.strip_prefix(&root).ok_or_else(|| {
-			bevyhow!(
-				"entry `{entry_name}` is not under its declared store root \
-				`{root}`"
-			)
+			bevyhow!("`{entry_name}` is not under the root `{root}`")
 		})?;
 		let provider = match root.is_empty() {
 			true => self.box_clone(),

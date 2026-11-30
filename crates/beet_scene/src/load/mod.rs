@@ -1,0 +1,28 @@
+//! Loading a package and linking what it uses: a runtime runs from records
+//! alone.
+//!
+//! A runtime is given a scoped [`Pds`](beet_net::prelude::Pds) and a package
+//! name and nothing else. [`PackageLoader`] reads the package record of a
+//! branch from the package's space, or a release from the public repo, the
+//! same code for both, and verifies it; [`LinkedPackage`] lands it on the
+//! tree's root, and every [`Instance`] beneath binds to its scene by path
+//! through the record's [`Scenes`]. A load set is fetched in one round trip,
+//! its requirement checked before any body is, through a [`BlobCache`] that
+//! never invalidates, since a cid names its content.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     pds[a scoped Pds and a package name] --> read[the package record or release, verified]
+//!     read --> require[the entry's load set: its requirement checked]
+//!     require --> fetch[every scene and blob not held, fetched in parallel through the cache]
+//!     fetch --> hold[each scene held as a prefab, by path and cid]
+//!     hold --> activate[the entry activated onto its root]
+//!     activate --> link[each Instance bound by path, a lazy one loading its own set]
+//!     link --> ready[Ready]
+//! ```
+//!
+//! [`BlobCache`]: beet_net::prelude::BlobCache
+mod linked_package;
+mod package_loader;
+pub use linked_package::*;
+pub use package_loader::*;

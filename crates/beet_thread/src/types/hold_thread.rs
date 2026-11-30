@@ -529,12 +529,14 @@ pub(crate) mod held_test {
 				.await
 				.unwrap();
 		}
+		let linked = request_test::link(&mut app, &store).await;
 		let body =
 			BsxParser::body(app.world(), &format!("<Router>{routes}</Router>"))
 				.unwrap();
 		let router = app.world_mut().spawn_template(body).unwrap().id();
 		app.world_mut().entity_mut(router).insert((
 			store.clone(),
+			linked,
 			JsonTableStore::over(store.clone()).unwrap(),
 		));
 		(app, router, store)

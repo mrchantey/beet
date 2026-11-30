@@ -112,6 +112,10 @@ client_io = ["http", "beet_net/tungstenite"]
 # Scenes loaded, served and swapped (`SceneServer`, `ResetScene`) through
 # `beet_scene`, no_std as it is.
 scene = ["dep:beet_scene", "beet_scene/bsx", "beet_ui?/scene", "serde"]
+# The compiler in the launch: a source directory's package compiled into its
+# `.beet/pds/` and loaded from its package record. Without it a runtime loads
+# a package someone compiled (`--package=at://..`).
+compile = ["scene", "beet_scene/compile"]
 # The scripting route registrations (the `Script`/`ExchangeScript`/
 # `ExchangeScriptElement` reflect types and the `<ScriptRoute>` template).
 # Backend-agnostic and self-sufficient: this compiles and registers on its own,

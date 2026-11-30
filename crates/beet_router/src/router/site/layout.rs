@@ -236,6 +236,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
 	use beet_ui::prelude::DocMeta;
 	// the `MetaLayout` test template's site-title link, gated like its only user.
 	// Named rather than glob-imported: `beet_net` has a `Header` trait too.
@@ -269,8 +270,12 @@ mod test {
 		core::mem::take(app.world_mut())
 	}
 
-	/// A store of `documents`, each a layout by its path.
-	async fn documents(documents: &[(&str, &str)]) -> BlobStore {
+	/// A store of `documents`, each a layout by its path, and the package
+	/// they compile to, for a tree's root.
+	async fn documents(
+		world: &mut World,
+		documents: &[(&str, &str)],
+	) -> (BlobStore, LinkedPackage) {
 		let store = BlobStore::temp();
 		for (path, source) in documents {
 			store
@@ -278,12 +283,13 @@ mod test {
 				.await
 				.unwrap();
 		}
-		store
+		let linked = test_package::link(world, &store).await;
+		(store, linked)
 	}
 
 	/// A single route serving one page body under the `Layout.bsx` `source`.
 	async fn document_root(world: &mut World, source: &str) -> Entity {
-		let store = documents(&[("Layout.bsx", source)]).await;
+		let store = documents(world, &[("Layout.bsx", source)]).await;
 		let root =
 			layout_root(world, Layout::document(fwd_path!("Layout.bsx")));
 		world.entity_mut(root).insert(store);
@@ -565,7 +571,7 @@ mod test {
 	#[beet_core::test]
 	async fn nested_layouts_wrap_outer_then_inner() {
 		let mut world = router_world();
-		let store = documents(&[
+		let store = documents(&mut world, &[
 			(
 				"Outer.bsx",
 				"<html><body><main data-outer><slot/></main></body></html>",
@@ -636,7 +642,7 @@ mod test {
 	#[beet_core::test]
 	async fn sibling_subtrees_get_their_own_layouts() {
 		let mut world = router_world();
-		let store = documents(&[
+		let store = documents(&mut world, &[
 			("Outer.bsx", "<main data-outer><slot/></main>"),
 			("Blog.bsx", "<article data-blog><slot/></article>"),
 			("Docs.bsx", "<section data-docs><slot/></section>"),
@@ -689,8 +695,10 @@ mod test {
 	/// the in-markup replacement for the Rust `RouteHead` title lookup: the
 	/// layout builds detached and the binding follows the `LayoutContent` link
 	/// (installed by `wrap_content`) across the transclusion boundary.
-	async fn meta_layout_store() -> BlobStore {
-		documents(&[
+	async fn meta_layout_store(
+		world: &mut World,
+	) -> (BlobStore, LinkedPackage) {
+		documents(world, &[
 			(
 				"Layout.bsx",
 				"<html><head><title>{@entity:PageRoot::DocMeta.title}</title></head><body><main><slot/></main></body></html>",
@@ -718,7 +726,7 @@ mod test {
 	#[beet_core::test]
 	async fn layout_title_binds_transcluded_route_meta() {
 		let mut world = router_world();
-		let store = meta_layout_store().await;
+		let store = meta_layout_store(&mut world).await;
 		let root = world
 			.spawn((
 				store,
@@ -747,7 +755,7 @@ mod test {
 	#[beet_core::test]
 	async fn layout_title_binds_through_a_nested_layout() {
 		let mut world = router_world();
-		let store = meta_layout_store().await;
+		let store = meta_layout_store(&mut world).await;
 		let root = world
 			.spawn((
 				store,
@@ -887,7 +895,7 @@ mod test {
 	async fn nested_layout_seeds_the_route_title() {
 		let mut world = router_world();
 		world.init_resource::<PackageConfig>();
-		let store = meta_layout_store().await;
+		let store = meta_layout_store(&mut world).await;
 		let root = world
 			.spawn((store, Router, Layout::of::<MetaLayout>(), children![(
 				PathPartial::new("blog"),

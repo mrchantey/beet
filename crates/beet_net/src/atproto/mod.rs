@@ -81,22 +81,26 @@
 //! absent, so a fresh checkout passes without it.
 mod atproto_account;
 mod atproto_plugin;
+mod blob_cache;
 mod bsky;
 mod converge;
 mod dry_run_pds;
 mod emulator_pds;
 mod pds;
 mod pds_query;
+mod pds_store;
 mod space;
 mod sync;
 pub use atproto_account::*;
 pub use atproto_plugin::*;
+pub use blob_cache::*;
 pub use bsky::*;
 pub use converge::*;
 pub use dry_run_pds::*;
 pub use emulator_pds::*;
 pub use pds::*;
 pub use pds_query::*;
+pub use pds_store::*;
 pub use space::*;
 pub use sync::*;
 #[cfg(feature = "atproto")]

@@ -14,8 +14,9 @@ use beet_core::prelude::*;
 /// <Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 /// ```
 ///
-/// The declaration itself carries no `bx:cfg`: the launch reads it out of the
-/// entry prescan before the build, and a lean build keeps it as an inert tag.
+/// The declaration itself carries no `bx:cfg`: the compiler hoists it onto
+/// the package record, which the launch loads before the entry activates, and
+/// a lean build keeps it as an inert tag.
 #[template]
 pub fn SecretsRoutes() -> impl Bundle {
 	Children::spawn((

@@ -289,9 +289,11 @@ pub(crate) mod test_fixtures {
 				.await
 				.unwrap();
 		}
+		let linked = test_package::link(world, &store).await;
 		world
 			.spawn((
 				store,
+				linked,
 				Router,
 				Layout::document(fwd_path!("FixtureLayout.bsx")),
 				children![

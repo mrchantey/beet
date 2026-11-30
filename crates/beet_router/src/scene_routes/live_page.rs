@@ -826,6 +826,7 @@ mod test {
 			)
 			.await
 			.unwrap();
+		let linked = test_package::link(&mut world, &store).await;
 		let meta = post("Rungs", "2025-07-11");
 		let route = |path: &str, body: fn() -> Snippet| {
 			let meta = meta.clone();
@@ -834,7 +835,7 @@ mod test {
 			})
 		};
 		let router = world
-			.spawn((store, Router, children![
+			.spawn((store, linked, Router, children![
 				(
 					PathPartial::new("bare"),
 					Layout::document(fwd_path!("BareLayout.bsx")),

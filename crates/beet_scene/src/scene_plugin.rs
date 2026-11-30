@@ -20,8 +20,8 @@ use beet_core::prelude::*;
 /// text/markdown, text/mdx                 a scene body (`markdown`)
 /// ```
 ///
-/// An [`Instance`] builds nothing until [`SceneStorePlugin`] reads the document
-/// it names.
+/// An [`Instance`] builds nothing until [`SceneStorePlugin`] binds it to the
+/// scene it names.
 #[derive(Default)]
 pub struct ScenePlugin;
 
@@ -89,8 +89,8 @@ impl Plugin for ScenePlugin {
 	}
 }
 
-/// Reads the documents a scene names out of their stores: each [`Instance`]
-/// activated and each [`SceneBlob`] booted and written back.
+/// Activates the scenes a tree uses: each [`Instance`] bound through the
+/// [`LinkedPackage`] above it, and each [`SceneBlob`] booted and written back.
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -99,8 +99,7 @@ impl Plugin for SceneStorePlugin {
 		app.install_types::<ScenePlugin>()
 			.install_types::<AsyncPlugin>()
 			.init_resource::<PrefabCache>()
-			.add_observer(crate::instance::activate_on_insert)
-			.add_observer(crate::instance::forget_changed_prefabs);
+			.add_observer(crate::instance::activate_on_insert);
 		#[cfg(feature = "json")]
 		app.register_type::<SceneBlob>()
 			.add_systems(PreUpdate, crate::scene_blob::read_scene_blobs)

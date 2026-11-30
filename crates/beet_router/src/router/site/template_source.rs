@@ -39,25 +39,30 @@ impl TemplateSource {
 		Self::Document(document.into().into())
 	}
 
-	/// Load what this names for `entity`, a document resolved in `entity`'s
-	/// package.
+	/// Load what this names for `entity`, a document bound to its scene
+	/// through the package linked above `entity`.
 	///
 	/// ## Errors
-	/// Errors when the document does not load.
+	/// Errors when no package is linked, or the document's set does not load.
 	pub async fn load(self, entity: &AsyncEntity) -> Result<LoadedTemplate> {
 		match self {
 			Self::Document(document) => {
-				let package = entity
-					.with_state::<PackageFilesQuery, _>(|entity, packages| {
-						packages.get(entity)
-					})
+				let (linked, package) = entity
+					.with_state::<(LinkedPackageQuery, PackageFilesQuery), _>(
+						|entity, (linked, packages)| {
+							linked.get(entity).map(|linked| {
+								(linked, packages.get(entity).ok())
+							})
+						},
+					)
 					.await??;
-				let prefab = PrefabCache::load(
-					&entity.world(),
-					&package.resolve(&document)?,
-				)
-				.await?;
-				LoadedTemplate::Document(package, prefab).xok()
+				let prefab = linked.prefab(&entity.world(), &document).await?;
+				LoadedTemplate::Document {
+					linked,
+					package,
+					prefab,
+				}
+				.xok()
 			}
 			Self::Template(template) => {
 				LoadedTemplate::Template(template).xok()
@@ -70,8 +75,15 @@ impl TemplateSource {
 /// holder likes.
 #[derive(Clone)]
 pub enum LoadedTemplate {
-	/// A document and the package it is of.
-	Document(PackageFiles, Arc<InstancePrefab>),
+	/// A document's scene and the package it is of.
+	Document {
+		/// The package its uses bind to.
+		linked: LinkedPackage,
+		/// The files its other references name, where it has them.
+		package: Option<PackageFiles>,
+		/// The scene.
+		prefab: Arc<InstancePrefab>,
+	},
 	/// A rust template by its type path.
 	Template(ReflectName),
 }
@@ -80,7 +92,7 @@ impl LoadedTemplate {
 	/// The name it was declared by.
 	pub fn name(&self) -> &str {
 		match self {
-			Self::Document(_, prefab) => prefab.path().as_str(),
+			Self::Document { prefab, .. } => prefab.path().as_str(),
 			Self::Template(name) => name,
 		}
 	}
@@ -89,10 +101,16 @@ impl LoadedTemplate {
 	/// the template's own root is always its child.
 	pub fn build(&self, entity: &mut EntityWorldMut) -> Result {
 		match self {
-			Self::Document(package, prefab) => {
-				entity
-					.insert(package.clone())
-					.insert_template(InstanceTemplate::new(prefab.clone()))?
+			Self::Document {
+				linked,
+				package,
+				prefab,
+			} => {
+				entity.insert(linked.clone());
+				if let Some(package) = package {
+					entity.insert(package.clone());
+				}
+				entity.insert_template(InstanceTemplate::new(prefab.clone()))?
 			}
 			Self::Template(name) => {
 				let body = BsxParser::invoking(entity.world(), name)?;

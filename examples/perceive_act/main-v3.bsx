@@ -28,12 +28,10 @@ Needs `OPENAI_API_KEY`. `sockets` links the websocket transport, `thread` the ag
 LLM, `secure` the TLS serving; the page + assets ride the default native router.
 -->
 <Fragment>
-	<!-- the head routes, wasm binary and eye sprites live workspace-relative -->
-	<PackageRoot src="../.."/>
 	<RequireCfg cfg="feature:thread && feature:sockets && feature:secure && feature:extra"/>
 	<!-- the always-socket agent: a socket server whose head capabilities forward to the
 	     browser head over the socket, bound by the `whoami` handshake. -->
-	<Instance document="agent.bsx"/>
+	<Instance document="./agent.bsx"/>
 	<!-- the head server: serves the head page + the wasm binary + the examples/assets the
 	     browser fetches. Its own root, so its route tree is isolated from the agent.
 	     `Tls` serves it https (loopback http stays served), the secure context a LAN
@@ -42,15 +40,15 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	<Router>
 		<PackageConfig title="Perceive-act head" description="The robot's browser head"/>
 		<DefaultAppRoutes/>
-		<RoutesDir src="examples/perceive_act/head/routes"/>
+		<RoutesDir src="head/routes"/>
 		<!-- the wasm build outputs at /wasm (the binary the pages boot,
 		     /wasm/beet-full.wasm), the workspace assets tree at /assets (the scene
 		     face images the head renders, /assets/extra/perceive-act/explorer/images/joy.png).
 		     The examples tree at /examples is the package store the head page names, read
-		     over http. -->
-		<AssetsDir src="target/wasm" prefix="wasm"/>
-		<AssetsDir src="assets" prefix="assets"/>
-		<AssetsDir src="examples" prefix="examples"/>
+		     over http. Each sits outside this package, a store of the workspace's own. -->
+		<ServeBlobs prefix="wasm" {FsStore{path: "target/wasm"}}/>
+		<ServeBlobs prefix="assets" {FsStore{path: "assets"}}/>
+		<ServeBlobs prefix="examples" {FsStore{path: "examples"}}/>
 	</Router>
 	</HttpServer>
 </Fragment>

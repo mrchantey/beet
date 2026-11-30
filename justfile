@@ -505,7 +505,7 @@ test-beetmania-browser *args:
 
 _test-beetmania-browser *args:
 	just beetmania assets
-	cargo test --test beetmania_browser --features "router style markdown fs http_server scene testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test beetmania_browser --features "router style markdown fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The scene editor example in a real browser, the terminal suite's twin: build
 # `beet-ui.wasm`, serve the example as the binary does and drive the editor in
@@ -521,7 +521,7 @@ test-scene-editor-browser *args:
 	just _test-scene-editor-browser {{ args }}
 
 _test-scene-editor-browser *args:
-	cargo test --test scene_editor_browser --features "router style json fs http_server tui scene testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test scene_editor_browser --features "router style json fs http_server tui scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the host-realm
 # fallbacks need their own invocations: `test-core`/`test-core-wasm` enumerate
@@ -570,9 +570,9 @@ build-wasm-full:
 # Build and serve the browser-wasm example at http://127.0.0.1:8337. Open the page
 # to run a headless beet entry (examples/wasm/hello.bsx) in the browser, read out
 # of the served package store through the page's `<Wasm package entry>` launch; its console
-# output renders on the page via <RenderConsole>. The entry roots at the
-# workspace (<PackageRoot>) so the served examples are reachable and --watch
-# live-reloads on edit. Its /render and /scripting pages boot the render and full
+# output renders on the page via <RenderConsole>. The served build outputs and
+# examples are stores of the workspace's own beside the package, and --watch
+# live-reloads on an edit to it. Its /render and /scripting pages boot the render and full
 # binaries, so build those first (`just build-wasm-render build-wasm-full`) to
 # serve them too.
 serve-wasm *args: build-wasm-min

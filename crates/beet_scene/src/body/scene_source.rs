@@ -277,7 +277,6 @@ mod test {
 	}
 
 	/// A body is what its document says, wherever it says it.
-	#[cfg(feature = "postcard")]
 	#[beet_core::test]
 	fn whitespace_changes_no_body() {
 		let read = |markup: &str| {

@@ -78,22 +78,38 @@ async fn site_store() -> BlobStore {
 }
 
 /// The example's `main.rs` setup in miniature: plugins + the compile-time
-/// package config (the title/description come from `MAIN_BSX`), then build the
-/// entry into a root carrying the package store so the markup-declared `<RoutesDir>`
-/// and every document the site instantiates resolve it by ancestry.
+/// package config (the title/description come from `MAIN_BSX`), then the
+/// launch's own load: the package compiled, its record linked and the entry
+/// activated onto a root carrying the package store, so the markup-declared
+/// `<RoutesDir>` and every document the site uses resolve it by ancestry.
 async fn spawn_site(world: &mut World) -> Entity {
 	world.insert_resource(pkg_config!());
-	// the same store-backed load the binary and Worker run: read the entry through
-	// the package store and build into a root carrying that store.
 	let store = site_store().await;
-	let entry = store.get_media(&fwd_path!("main.bsx")).await.unwrap();
-	let template = BsxParser::body(world, entry.as_utf8().unwrap()).unwrap();
-	let root = world.spawn(store).id();
-	world.entity_mut(root).insert_template(template).unwrap();
+	let root = load(world, store, ()).await;
 	// the `<RoutesDir>` scan is async, so settle it before reading the route tree
 	// or serving requests (else routes 404)
 	AsyncRunner::settle_async_tasks(world).await;
 	root
+}
+
+/// Load the `main.bsx` entry of `store` as a launch does, `extra` on its root.
+async fn load(
+	world: &mut World,
+	store: BlobStore,
+	extra: impl 'static + Send + Bundle,
+) -> Entity {
+	world
+		.run_async_local_then(async move |world| {
+			entry_build::load_entry(
+				&world,
+				&ResolvedEntry::source(store, fwd_path!("main.bsx")),
+				BlobCache::new(BlobStore::temp()),
+				extra,
+			)
+			.await
+		})
+		.await
+		.unwrap()
 }
 
 /// Request `path`, negotiating HTML, and return the rendered body.
@@ -413,13 +429,10 @@ async fn an_instance_carries_boot() {
 		.await
 		.unwrap();
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
-	let entry = store.get_media(&fwd_path!("main.bsx")).await.unwrap();
-	let template = BsxParser::body(&world, entry.as_utf8().unwrap()).unwrap();
-	// the binary spawns the root with no load verb of its own (`build_root`'s
-	// empty `extra`), then builds the entry onto it; the server rides the markup.
-	// Disarmed so the assertion is arrival, not a boot with the test argv.
-	let root = world.spawn((store, DisableCallOnReady)).id();
-	world.entity_mut(root).insert_template(template).unwrap();
+	// the launch spawns the root with no load verb of its own, then activates
+	// the entry onto it; the server rides the markup. Disarmed so the
+	// assertion is arrival, not a boot with the test argv.
+	let root = load(&mut world, store, DisableCallOnReady).await;
 	// the document loads as an async pending dependency, so settle first
 	AsyncRunner::settle_async_tasks(&mut world).await;
 	// the CliServer is the document's root, carrying the load verb, with the

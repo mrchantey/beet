@@ -62,6 +62,15 @@ pub fn config_dir() -> Result<PathBuf> {
 	}
 }
 
+/// The user's cache directory: `XDG_CACHE_HOME` when set, else `~/.cache`
+/// under [`home_dir`]. What lives here is derived and may be deleted.
+pub fn cache_dir() -> Result<PathBuf> {
+	match env_ext::var("XDG_CACHE_HOME") {
+		Ok(dir) if !dir.is_empty() => PathBuf::from(dir.as_str()).xok(),
+		_ => home_dir().map(|home| home.join(".cache")),
+	}
+}
+
 /// Copy a directory recursively, creating it if it doesnt exist
 /// This also provides consistent behavior with the `cp` command:
 /// -
@@ -120,6 +129,10 @@ pub fn exists(path: impl AsRef<Path>) -> FsResult<bool> {
 		} else {
 			match fs::exists(path) {
 				Ok(val) => Ok(val),
+				// a path beneath a file names nothing
+				Err(err) if err.kind() == std::io::ErrorKind::NotADirectory => {
+					Ok(false)
+				}
 				Err(err) => Err(FsError::io(path, err)),
 			}
 		}
@@ -198,7 +211,16 @@ pub async fn exists_async(path: impl AsRef<Path>) -> FsResult<bool> {
 		let path = path.as_ref();
 		match async_fs::metadata(path).await {
 			Ok(_) => Ok(true),
-			Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+			// absent, or beneath a file, which names nothing
+			Err(err)
+				if matches!(
+					err.kind(),
+					std::io::ErrorKind::NotFound
+						| std::io::ErrorKind::NotADirectory
+				) =>
+			{
+				Ok(false)
+			}
 			Err(err) => Err(FsError::io(path, err)),
 		}
 	}
@@ -802,6 +824,21 @@ pub fn test_dir() -> PathBuf {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+
+	/// A path beneath a file names nothing, rather than failing the check.
+	#[crate::test]
+	async fn a_path_beneath_a_file_does_not_exist() {
+		let dir = TempDir::new_ws().unwrap();
+		let file = dir.join("blob");
+		fs_ext::write(&file, "bytes").unwrap();
+		fs_ext::exists(file.join("index.html"))
+			.unwrap()
+			.xpect_false();
+		fs_ext::exists_async(file.join("index.html"))
+			.await
+			.unwrap()
+			.xpect_false();
+	}
 
 	#[crate::test]
 	fn workspace_root() {

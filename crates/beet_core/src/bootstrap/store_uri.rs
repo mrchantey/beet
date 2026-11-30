@@ -54,6 +54,11 @@ use core::str::FromStr;
 ///    which is asked for. Relative paths resolve against the context dir and `~`
 ///    expands exactly as for `fs:`. The file is a whole store: there is no key
 ///    prefix within it.
+/// 9. `at://<did>/<name>[@<version>]` / `at:space/<did>/<type>/<name>[#<branch>]`:
+///    a package on a PDS ([`PackageUri`]), its public repo's release or its
+///    space's branch, read through `PdsStore` and booted by the loader, with
+///    `?pds=<store uri>` naming an emulated PDS laid out in another store. A
+///    package is a whole store: there is no key prefix within it.
 ///
 /// ## Example
 ///
@@ -139,6 +144,8 @@ pub enum StoreUri {
 		/// The database file, absolute or relative to the context dir.
 		path: SmolPath,
 	},
+	/// A package on a PDS, a whole store with no key prefix.
+	Atproto(PackageUri),
 }
 
 impl Default for StoreUri {
@@ -159,6 +166,10 @@ impl StoreUri {
 	/// Parse a store uri, erroring with the supported list on an unknown kind.
 	pub fn parse(value: &str) -> Result<Self> {
 		let value = value.trim();
+		// before the scoped kinds, since `at://` reads as one
+		if PackageUri::is_package_uri(value) {
+			return PackageUri::parse(value)?.xmap(Self::Atproto).xok();
+		}
 		if let Some((scheme, rest)) = value.split_once("://") {
 			return Self::parse_scoped(scheme, rest);
 		}
@@ -206,7 +217,7 @@ impl StoreUri {
 				indexed-db://<db>[/<path_prefix>] (wasm), \
 				r2://<binding>[/<path_prefix>] (cloudflare worker), \
 				http://<host>[/<path_prefix>], https://.., http:<path_prefix>, \
-				sqlite:<path>"
+				sqlite:<path>, at://<did>/<name>, at:space/<did>/<type>/<name>"
 			),
 		}
 		.xok()
@@ -340,6 +351,7 @@ impl StoreUri {
 			| Self::R2 { name, .. } => Some(name.as_str()),
 			Self::Http { origin, .. } => origin.as_deref(),
 			Self::Sqlite { path } => Some(path.as_str()),
+			Self::Atproto(package) => Some(package.package.as_str()),
 		}
 	}
 
@@ -356,8 +368,10 @@ impl StoreUri {
 			| Self::IndexedDb { path_prefix, .. }
 			| Self::R2 { path_prefix, .. }
 			| Self::Http { path_prefix, .. } => path_prefix.as_deref(),
-			// a table or a database file is a whole store
-			Self::Dynamo { .. } | Self::Sqlite { .. } => None,
+			// a table, a database file or a package is a whole store
+			Self::Dynamo { .. } | Self::Sqlite { .. } | Self::Atproto(_) => {
+				None
+			}
 		}
 	}
 
@@ -372,7 +386,10 @@ impl StoreUri {
 			| Self::IndexedDb { path_prefix, .. }
 			| Self::R2 { path_prefix, .. }
 			| Self::Http { path_prefix, .. } => path_prefix.as_ref(),
-			Self::Fs { .. } | Self::Dynamo { .. } | Self::Sqlite { .. } => None,
+			Self::Fs { .. }
+			| Self::Dynamo { .. }
+			| Self::Sqlite { .. }
+			| Self::Atproto(_) => None,
 		}
 	}
 
@@ -385,7 +402,13 @@ impl StoreUri {
 	/// Whether this store is read through the network rather than owned by the
 	/// process: a process on such a package store forks its edits into a store fork
 	/// (`--store-fork`) rather than writing back.
-	pub fn is_remote(&self) -> bool { matches!(self, Self::Http { .. }) }
+	pub fn is_remote(&self) -> bool {
+		match self {
+			Self::Http { .. } => true,
+			Self::Atproto(package) => package.pds.is_none(),
+			_ => false,
+		}
+	}
 
 	/// The local-storage key under which a browser holding a fork of this
 	/// store says so: one bit the fork writes on its first write and a served
@@ -398,8 +421,8 @@ impl StoreUri {
 	/// This store rooted at `subdir` below its current root, the uri form of
 	/// `BlobStore::with_subdir`: every kind nests `subdir` under its path
 	/// prefix, which as a [`FwdPath`] cannot climb above it. A whole-store kind
-	/// (`dynamo:`, `sqlite:`) has no prefix to nest under and is returned as
-	/// is.
+	/// (`dynamo:`, `sqlite:`, a package) has no prefix to nest under and is
+	/// returned as is.
 	pub fn with_subdir(&self, subdir: impl Into<FwdPath>) -> Self {
 		let subdir = subdir.into();
 		let nest = |path_prefix: &Option<FwdPath>| -> Option<FwdPath> {
@@ -451,7 +474,9 @@ impl StoreUri {
 				origin: origin.clone(),
 				path_prefix: nest(path_prefix),
 			},
-			Self::Dynamo { .. } | Self::Sqlite { .. } => self.clone(),
+			Self::Dynamo { .. } | Self::Sqlite { .. } | Self::Atproto(_) => {
+				self.clone()
+			}
 		}
 	}
 
@@ -477,6 +502,7 @@ impl StoreUri {
 			Self::Sqlite { path } => Self::Sqlite {
 				path: under_dir(path),
 			},
+			Self::Atproto(package) => Self::Atproto(package.rooted_at(dir)),
 			other => other.clone(),
 		}
 	}
@@ -596,6 +622,7 @@ impl fmt::Display for StoreUri {
 				None => write!(f, "http"),
 			},
 			Self::Sqlite { path } => write!(f, "sqlite:{path}"),
+			Self::Atproto(package) => write!(f, "{package}"),
 		}
 	}
 }

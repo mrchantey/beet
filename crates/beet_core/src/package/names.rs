@@ -108,6 +108,121 @@ impl RuntimeName {
 	}
 }
 
+/// Which record of a package a runtime reads: a branch's package record, for
+/// development, or a release, one version or the `latest`.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let name = PackageName::parse("todos").unwrap();
+/// PackageAt::Latest.rkey(&name).as_str().xpect_eq("todos:latest");
+/// PackageAt::parse("todos#dev").unwrap().1.xpect_eq(PackageAt::Branch(
+/// 	BranchName::parse("dev").unwrap(),
+/// ));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PackageAt {
+	/// The package record compiled from this branch, `<name>:<branch>`.
+	Branch(BranchName),
+	/// The release frozen at this version, `<name>:<version>`.
+	Version(Version),
+	/// The newest release with no prerelease, `<name>:latest`.
+	Latest,
+}
+
+impl PackageAt {
+	/// The rkey of `latest`.
+	pub const LATEST: &'static str = "latest";
+
+	/// The rkey this record of the package `name` lives at.
+	pub fn rkey(&self, name: &PackageName) -> Rkey {
+		match self {
+			Self::Branch(branch) => format!("{name}:{branch}"),
+			Self::Version(version) => format!("{name}:{version}"),
+			Self::Latest => format!("{name}:{}", Self::LATEST),
+		}
+		.xmap(|rkey| Rkey::parse(&rkey))
+		.expect("a package name, a branch and a version are rkey safe")
+	}
+
+	/// Whether this names a release rather than a branch.
+	pub fn is_release(&self) -> bool { !matches!(self, Self::Branch(_)) }
+
+	/// Read `<name>`, `<name>@<version>` or `<name>#<branch>`, `default`
+	/// where neither is written.
+	pub fn parse_or(text: &str, default: Self) -> Result<(PackageName, Self)> {
+		if let Some((name, branch)) = text.split_once('#') {
+			return (
+				PackageName::parse(name)?,
+				Self::Branch(BranchName::parse(branch)?),
+			)
+				.xok();
+		}
+		if let Some((name, version)) = text.split_once('@') {
+			return (
+				PackageName::parse(name)?,
+				Self::Version(Version::parse(version)?),
+			)
+				.xok();
+		}
+		(PackageName::parse(text)?, default).xok()
+	}
+
+	/// [`parse_or`](Self::parse_or) defaulting to [`Latest`](Self::Latest).
+	pub fn parse(text: &str) -> Result<(PackageName, Self)> {
+		Self::parse_or(text, Self::Latest)
+	}
+}
+
+impl core::fmt::Display for PackageAt {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Branch(branch) => write!(f, "#{branch}"),
+			Self::Version(version) => write!(f, "@{version}"),
+			Self::Latest => write!(f, "@{}", Self::LATEST),
+		}
+	}
+}
+
+impl PackageUri {
+	/// The package this names and which of its records: a space defaults to
+	/// its `main` branch, the public repo to its `latest` release, which holds
+	/// releases alone.
+	///
+	/// ## Errors
+	/// Errors on a malformed name, version or branch, and on a branch of the
+	/// public repo.
+	pub fn package_at(&self) -> Result<(PackageName, PackageAt)> {
+		let default = match self.space {
+			Some(_) => PackageAt::Branch(BranchName::MAIN),
+			None => PackageAt::Latest,
+		};
+		let (name, at) = PackageAt::parse_or(&self.package, default)?;
+		if self.space.is_none() && !at.is_release() {
+			bevybail!(
+				"`{self}` names a branch of the public repo, which holds \
+				 releases alone: read a branch from the package's space"
+			);
+		}
+		(name, at).xok()
+	}
+
+	/// The repo this names, `name`'s space or the public repo.
+	pub fn scope(&self, name: &PackageName) -> Result<RepoScope> {
+		match &self.space {
+			Some(r#type) => RepoScope::space(
+				SpaceRef::keyed(
+					self.did.clone(),
+					r#type.clone(),
+					name.as_str(),
+				)?,
+				self.did.clone(),
+			),
+			None => RepoScope::Public,
+		}
+		.xok()
+	}
+}
+
 /// An Automerge change hash; a set of them is a point in a document's
 /// history.
 #[derive(

@@ -1,6 +1,5 @@
 //! [`PackageReleaser`]: a package record frozen as a release in the package's
 //! space, and a release published to the account's public repo.
-use super::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 

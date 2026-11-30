@@ -436,7 +436,7 @@ bsx = ["scene", "beet_scene?/bsx"]
 # The compiler: a package's branch compiled into scene records and a package
 # record in its space (`beet compile`). Builds for every target, so a browser
 # runtime may recompile an edited document.
-compile = ["scene", "dag_cbor", "beet_scene?/compile"]
+compile = ["scene", "dag_cbor", "beet_scene?/compile", "beet_router?/compile"]
 # beet_net is a hard dependency of beet_router. The facade pins beet_router to
 # `default-features = false`, so the std router must re-enable the std + http
 # surface it relied on (previously supplied by default features + net).
@@ -839,7 +839,7 @@ required-features = ["thread", "extra", "av", "sockets", "router", "fs", "testin
 name = "thread_scenes"
 path = "tests/thread_scenes.rs"
 harness = false
-required-features = ["thread", "router", "fs", "tui_server", "ssh_tui", "testing"]
+required-features = ["thread", "router", "fs", "tui_server", "ssh_tui", "testing", "compile"]
 
 # The no-code `examples/beetmania` example, loaded on-disk and rendered/navigated
 # through `beet`'s public API. The example is pure `.bsx`/`.md` (not a crate); its
@@ -848,13 +848,13 @@ required-features = ["thread", "router", "fs", "tui_server", "ssh_tui", "testing
 name = "beetmania"
 path = "tests/beetmania.rs"
 harness = false
-required-features = ["router", "style", "markdown", "fs", "http_server", "testing"]
+required-features = ["router", "style", "markdown", "fs", "http_server", "testing", "compile"]
 
 [[test]]
 name = "beetmania_tui"
 path = "tests/beetmania_tui.rs"
 harness = false
-required-features = ["router", "style", "markdown", "fs", "tui_server", "quickjs", "testing"]
+required-features = ["router", "style", "markdown", "fs", "tui_server", "quickjs", "testing", "compile"]
 
 # the browser half: the served page boots the wasm binary on the same entry,
 # every route adopts untouched and the counter counts in the tab. Needs the built
@@ -863,7 +863,7 @@ required-features = ["router", "style", "markdown", "fs", "tui_server", "quickjs
 name = "beetmania_browser"
 path = "tests/beetmania_browser.rs"
 harness = false
-required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver"]
+required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
 
 # the scene editor's browser half: the served page boots the wasm binary on intent,
 # adopts the served page invisibly, replays what was clicked while it loaded and
@@ -874,7 +874,7 @@ required-features = ["router", "style", "markdown", "fs", "http_server", "scene"
 name = "scene_editor_browser"
 path = "tests/scene_editor_browser.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "scene", "testing", "webdriver"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "scene", "testing", "webdriver", "compile"]
 
 # the embodiment gate: the on-disk `examples/ui/dynamic_view.bsx` todo app, its
 # schema and data documents, and item 3's schema-edit loop through the terminal.
@@ -882,7 +882,7 @@ required-features = ["router", "style", "json", "fs", "http_server", "tui", "sce
 name = "dynamic_view_tui"
 path = "tests/dynamic_view_tui.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "tui_server", "testing"]
+required-features = ["router", "style", "json", "fs", "tui_server", "testing", "compile"]
 
 # the scene editor's embodiment gate: the on-disk `examples/ui/scene_editor.bsx`
 # page forked into a scene document, and the scene-edit loop through the terminal.
@@ -890,7 +890,7 @@ required-features = ["router", "style", "json", "fs", "tui_server", "testing"]
 name = "scene_editor_tui"
 path = "tests/scene_editor_tui.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "tui_server", "scene", "testing"]
+required-features = ["router", "style", "json", "fs", "tui_server", "scene", "testing", "compile"]
 
 # The cross-transport analytics flow: an http request + web beacon persist to the
 # store (with prior data retained), the web half of the deploy skill's check `e`.
@@ -898,7 +898,7 @@ required-features = ["router", "style", "json", "fs", "tui_server", "scene", "te
 name = "beet_site_analytics"
 path = "tests/beet_site_analytics.rs"
 harness = false
-required-features = ["router", "json", "fs", "testing"]
+required-features = ["router", "json", "fs", "testing", "compile"]
 
 # the deploy skill's check `b`: drive the live site (`BEET_BASE_URL`) through the
 # in-house webdriver, failing on any console error or 4xx/5xx response, and
@@ -924,7 +924,7 @@ required-features = ["router", "style", "http_server", "testing", "webdriver"]
 name = "live_reload_browser"
 path = "tests/live_reload_browser.rs"
 harness = false
-required-features = ["router", "markdown", "fs", "rand", "client_io", "scene", "testing", "webdriver"]
+required-features = ["router", "markdown", "fs", "rand", "client_io", "scene", "testing", "webdriver", "compile"]
 
 [[bench]]
 name = "bevy_coldstart"

@@ -290,12 +290,15 @@ mod test {
 			)
 			.await
 			.unwrap();
+		let linked = test_package::link(&mut world, &store).await;
 		let root = spawn_syndication_router(&mut world, rsx! {
 			<SocialCards font="fonts/inter.ttf"/>
 		});
-		world
-			.entity_mut(root)
-			.insert((store, Layout::document(fwd_path!("HeadLayout.bsx"))));
+		world.entity_mut(root).insert((
+			store,
+			linked,
+			Layout::document(fwd_path!("HeadLayout.bsx")),
+		));
 		let mut head = async |path: &str| {
 			world
 				.entity_mut(root)

@@ -19,10 +19,8 @@ Needs `OPENAI_API_KEY` (the agent) and, for spoken audio, a Kokoro server on por
 without one each line is logged and skipped.
 -->
 <Fragment>
-	<!-- the fixtures live workspace-relative, so this entry roots there -->
-	<PackageRoot src="../.."/>
 	<RequireCfg cfg="feature:thread && feature:sockets && feature:extra && feature:av"/>
-	<Instance document="agent.bsx"/>
+	<Instance document="./agent.bsx"/>
 	<!-- in-process clients, each its own socket root -->
 	<MockHead url="ws://127.0.0.1:8338"/>
 	<MockBody url="ws://127.0.0.1:8338"/>

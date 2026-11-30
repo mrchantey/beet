@@ -314,9 +314,10 @@ mod test {
 			)
 			.await
 			.unwrap();
+		let linked = test_package::link(&mut world, &store).await;
 		let root = spawn_syndication_router_with(
 			&mut world,
-			(store, Layout::document(fwd_path!("HeadLayout.bsx"))),
+			(store, linked, Layout::document(fwd_path!("HeadLayout.bsx"))),
 			rsx! { <StandardSitePub path="blog" name="The Full Moon Harvest"/> },
 		);
 		TemplatePending::settle_owned(&mut world).await;

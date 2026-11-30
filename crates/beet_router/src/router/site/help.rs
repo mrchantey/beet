@@ -55,11 +55,10 @@ pub async fn HelpHandler(
 			HelpListing::new(subtree, root, &ancestors).xok()
 		})
 		.await??;
-	// the launch knobs and the declarations that act before the build belong
-	// to the entry, not to a route, so only the root help lists them
+	// the launch knobs belong to the entry, not to a route, so only the root
+	// help lists them
 	if is_root {
 		listing.launch = launch_params();
-		listing.prescans = prescan_entries(&caller).await?;
 	}
 
 	let root = spawn_route_list(&caller, &parts, listing).await?;
@@ -78,26 +77,6 @@ fn launch_params() -> Vec<RouteParam> {
 			..RouteParam::from(meta)
 		})
 		.collect()
-}
-
-/// The registered [`Prescan`] set as help rows, empty in a world with none.
-async fn prescan_entries(caller: &AsyncEntity) -> Result<Vec<PrescanEntry>> {
-	caller
-		.world()
-		.with(|world: &mut World| {
-			world
-				.get_resource::<PrescanRegistry>()
-				.map(PrescanRegistry::describe)
-				.unwrap_or_default()
-				.into_iter()
-				.map(|(tag, description)| PrescanEntry {
-					tag: format!("<{tag}>"),
-					description: description.to_string(),
-				})
-				.collect::<Vec<_>>()
-		})
-		.await
-		.xok()
 }
 
 /// Fallback handler for an unmatched path: renders the small [`NotFoundPage`],
@@ -164,8 +143,6 @@ struct HelpListing {
 	inherited: Vec<ParamsGroup>,
 	/// The launch only knobs, on the root help alone.
 	launch: Vec<RouteParam>,
-	/// The declarations that act before the build, on the root help alone.
-	prescans: Vec<PrescanEntry>,
 }
 
 impl HelpListing {
@@ -332,16 +309,6 @@ impl ParamsGroup {
 	}
 }
 
-/// One registered [`Prescan`] type as the root help lists it: the tag and
-/// what it does before the build.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Reflect)]
-pub(crate) struct PrescanEntry {
-	/// The tag as authored, ie `<Secrets>`.
-	pub tag: String,
-	/// See [`Prescan::describe`].
-	pub description: String,
-}
-
 /// One row of a route's params table: a CLI flag / query param with its concrete
 /// type and whether it must be supplied.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Reflect)]
@@ -372,8 +339,7 @@ impl From<&ParamMeta> for RouteParam {
 
 /// The help view: a material list of [`RouteEntry`] rows under an "Available
 /// routes" heading, the [`ParamsGroup`]s every route inherits under "Inherited
-/// params", and on the root help the launch only knobs under "Launch" and the
-/// [`PrescanEntry`] rows under "Before the build".
+/// params", and on the root help the launch only knobs under "Launch".
 ///
 /// One template for both the CLI `--help` and the web `?help`, and the ONE place
 /// the url space is enumerated: an unmatched path gets [`NotFoundPage`], which
@@ -388,19 +354,16 @@ pub fn RouteList(
 	entries: Vec<RouteEntry>,
 	inherited: Vec<ParamsGroup>,
 	launch: Vec<RouteParam>,
-	prescans: Vec<PrescanEntry>,
 ) -> impl Bundle {
 	let items: Vec<_> = entries.into_iter().map(route_entry_item).collect();
 	let inherited = (!inherited.is_empty()).then(|| inherited_list(inherited));
 	let launch = (!launch.is_empty()).then(|| launch_list(launch));
-	let prescans = (!prescans.is_empty()).then(|| prescan_list(prescans));
 	rsx! {
 		<>
 			<h2 {Classes::new([classes::TEXT_HEADLINE_SMALL])}>"Available routes"</h2>
 			<ul>{items}</ul>
 			{inherited}
 			{launch}
-			{prescans}
 		</>
 	}
 }
@@ -435,25 +398,6 @@ fn launch_list(params: Vec<RouteParam>) -> impl Bundle {
 			<h2 {Classes::new([classes::TEXT_HEADLINE_SMALL])}>"Launch"</h2>
 			<p>"Read by the launch before the entry builds, each from its flag or its BEET_ variable, ie --store-fork or BEET_STORE_FORK."</p>
 			{params_table(params)}
-		</>
-	}
-}
-
-/// The declarations that act before the entry builds, one row each: a
-/// registered type beside the entry's root element or within it, with string
-/// attributes and no `bx:cfg`.
-fn prescan_list(prescans: Vec<PrescanEntry>) -> impl Bundle {
-	let items: Vec<_> = prescans
-		.into_iter()
-		.map(|entry| {
-			rsx! { <li><strong>{entry.tag}</strong>{format!(": {}", entry.description)}</li> }
-		})
-		.collect();
-	rsx! {
-		<>
-			<h2 {Classes::new([classes::TEXT_HEADLINE_SMALL])}>"Before the build"</h2>
-			<p>"Declared beside the entry's root element or within it, with string attributes and no bx:cfg, each acts before the entry builds."</p>
-			<ul>{items}</ul>
 		</>
 	}
 }
@@ -599,7 +543,6 @@ async fn spawn_route_list(
 		entries,
 		inherited,
 		launch,
-		prescans,
 	} = listing;
 	caller
 		.world()
@@ -607,7 +550,7 @@ async fn spawn_route_list(
 			spawn_page(
 				world,
 				&parts,
-				rsx! { <RouteList entries=entries inherited=inherited launch=launch prescans=prescans/> },
+				rsx! { <RouteList entries=entries inherited=inherited launch=launch/> },
 			)
 		})
 		.await
@@ -895,30 +838,6 @@ mod test {
 			// the help route itself is excluded
 			.xnot()
 			.xpect_contains("/help");
-	}
-
-	/// The root help lists the declarations that act before the build, the
-	/// set the router registered; a command's help does not.
-	#[beet_core::test]
-	async fn root_help_lists_the_prescan_set() {
-		let mut world = router_world();
-		let root = world
-			.spawn((Router::with_defaults(), children![
-				render_action::fixed_func_route(
-					"about",
-					|| rsx! { <p>"about"</p> }
-				),
-			]))
-			.flush();
-		help_body(&mut world, root, "--help")
-			.await
-			.xpect_contains("Before the build")
-			.xpect_contains("&lt;PackageRoot&gt;")
-			.xpect_contains("&lt;RequireCfg&gt;");
-		help_body(&mut world, root, "about --help")
-			.await
-			.xnot()
-			.xpect_contains("Before the build");
 	}
 
 	/// REGRESSION (39.1): the `main.bsx` markup shape — a bare [`Router`] with an

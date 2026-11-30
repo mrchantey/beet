@@ -311,7 +311,7 @@ binary serves the records and the comments (`atproto`).
 <Router {(HelpHandler, AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"})}>
 	<!-- this entry's own secrets document, `secrets.toml` beside this file,
 	     loaded into the process environment by the launch before this entry
-	     builds. Top level and unconditional so the prescan sees it; the
+	     activates. Unconditional so its package record carries it; the
 	     deployed binary keeps it as an inert tag, and no deploy publishes it. -->
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>

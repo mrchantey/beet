@@ -329,10 +329,12 @@ mod test {
 			)
 			.await
 			.unwrap();
+		let linked = test_package::link(&mut world, &store).await;
 		let root = spawn_syndication_router_with(
 			&mut world,
 			(
 				store,
+				linked,
 				Layout::document(fwd_path!("CommentsLayout.bsx")),
 				app_view,
 			),

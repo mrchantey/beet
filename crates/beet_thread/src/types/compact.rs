@@ -909,10 +909,12 @@ pub(crate) mod test {
 					.await
 					.unwrap();
 			}
+			let linked = request_test::link(&mut app, &store).await;
 			let root = app
 				.world_mut()
 				.spawn((
 					store.clone(),
+					linked,
 					JsonTableStore::over(store.clone()).unwrap(),
 				))
 				.id();

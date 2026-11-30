@@ -2,26 +2,35 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
 /// One use of a document, on the use site it was built under.
 ///
-/// Activating builds the document as the use site's child, its references and
-/// state its own, and consumes the [`Instance`], a builder a save writes
-/// nothing of. The use site stays the props document the clone's `@prop:`
-/// bindings read, a prop the use did not pass taking the default its document
-/// declares. The children authored under the instance are its slot children,
-/// moved into the clone's `<slot>`s once everything it holds has arrived.
+/// Activating builds the document's scene as the use site's child, cloned
+/// from its [`InstancePrefab`], its references and state its own, and
+/// consumes the [`Instance`], a builder a save writes nothing of. The use site
+/// stays the props document the clone's `@prop:` bindings read, a prop the use
+/// did not pass taking the default its document declares. The children
+/// authored under the instance are its slot children, moved into the clone's
+/// `<slot>`s once everything it holds has arrived.
 ///
-/// A use whose document is loaded activates where it is built, so templates in
-/// it expand under whatever is building (a request's render); any other loads
-/// it first and holds its root's [`Ready`] until it has.
+/// A use binds to its scene by path through the [`LinkedPackage`] above it.
+/// One whose scene is held activates where it is built, so templates in it
+/// expand under whatever is building (a request's render); any other, a lazy
+/// use ([`LoadRoot`]) among them, loads its scene's set first and holds its
+/// root's [`Ready`] until it has.
+///
+/// Recorded so a reload and the scene editor find what a use built: the
+/// document's path, the scene it shows by cid, and its key map, which answers
+/// a key's entity ([`TemplateEntityMap::world`]) and an entity's key
+/// ([`TemplateEntityMap::get_file_key`]).
 #[derive(Debug, Component)]
 pub struct Activation {
 	/// The document's path in its package.
 	pub path: FwdPath,
+	/// The cid of the scene body it shows.
+	pub cid: Cid,
 	/// What the use site asked for.
 	pub instance: Instance,
 	/// The root of what was built.
@@ -52,7 +61,6 @@ impl Activation {
 		author: Option<Entity>,
 	) -> Result<Entity> {
 		Self::refuse_cycle(world, prefab, author)?;
-		let template = prefab.reflect(world)?;
 		let instance = world
 			.entity_mut(site)
 			.take::<Instance>()
@@ -72,13 +80,44 @@ impl Activation {
 			}
 		}
 		world.entity_mut(site).insert((document, PropsDocument));
-		// the clone's own uses are authored here
 		let root = world.spawn(ChildOf(site)).id();
+		Self::build(world, site, root, instance, prefab, author)?;
+		root.xok()
+	}
+
+	/// Build `prefab` onto `entity` itself, the root of its tree: how an
+	/// entry activates, a use of no other document, so it takes no props and
+	/// no slots and its root's components land where its loader put it.
+	///
+	/// ## Errors
+	/// Errors when the document does not build.
+	pub fn activate_onto(
+		world: &mut World,
+		entity: Entity,
+		prefab: &InstancePrefab,
+	) -> Result {
+		let instance = Instance::new(prefab.path());
+		Self::build(world, entity, entity, instance, prefab, None)
+	}
+
+	/// Record the activation on `site` and build `prefab` onto `root`, the
+	/// clone's own uses authored at `site`.
+	fn build(
+		world: &mut World,
+		site: Entity,
+		root: Entity,
+		instance: Instance,
+		prefab: &InstancePrefab,
+		author: Option<Entity>,
+	) -> Result {
+		// pruned to this binary as it links
+		let template = prefab.reflect(world)?;
 		let outer = world.remove_resource::<Activating>();
 		world.insert_resource(Activating(site));
 		// recorded before it builds, so a use within answers its author
 		world.entity_mut(site).insert(Activation {
 			path: prefab.path().clone(),
+			cid: prefab.cid().clone(),
 			instance,
 			root,
 			keys: default(),
@@ -96,7 +135,7 @@ impl Activation {
 		if let Some(mut activation) = world.get_mut::<Activation>(site) {
 			activation.keys = keys;
 		}
-		root.xok()
+		Ok(())
 	}
 
 	/// Refuse a document authored within a use of itself, which would never
@@ -120,15 +159,30 @@ impl Activation {
 	}
 }
 
-/// A document activated as a build of its own, the entity built into its use
-/// site: `world.spawn_template(InstanceTemplate::new(prefab))`, a layout
-/// around a page.
+/// A document activated as a build of its own: under the entity built into
+/// its use site (`world.spawn_template(InstanceTemplate::new(prefab))`, a
+/// layout around a page), or onto it, as an entry is
+/// ([`onto`](Self::onto)).
 #[derive(Clone)]
-pub struct InstanceTemplate(Arc<InstancePrefab>);
+pub struct InstanceTemplate {
+	prefab: Arc<InstancePrefab>,
+	onto: bool,
+}
 
 impl InstanceTemplate {
-	/// Activate `prefab`.
-	pub fn new(prefab: Arc<InstancePrefab>) -> Self { Self(prefab) }
+	/// Activate `prefab` under the entity built into.
+	pub fn new(prefab: Arc<InstancePrefab>) -> Self {
+		Self {
+			prefab,
+			onto: false,
+		}
+	}
+
+	/// Activate `prefab` onto the entity built into, ie an entry onto the
+	/// root its loader spawned.
+	pub fn onto(prefab: Arc<InstancePrefab>) -> Self {
+		Self { prefab, onto: true }
+	}
 }
 
 impl Template for InstanceTemplate {
@@ -136,8 +190,10 @@ impl Template for InstanceTemplate {
 
 	fn build_template(&self, cx: &mut TemplateContext) -> Result<()> {
 		let site = cx.entity.id();
-		cx.entity.world_scope(|world| {
-			Activation::activate(world, site, &self.0, None).map(|_| ())
+		cx.entity.world_scope(|world| match self.onto {
+			true => Activation::activate_onto(world, site, &self.prefab),
+			false => Activation::activate(world, site, &self.prefab, None)
+				.map(|_| ()),
 		})
 	}
 
@@ -147,8 +203,8 @@ impl Template for InstanceTemplate {
 subtree_template!(InstanceTemplate);
 
 /// Activate an [`Instance`] as it lands, unless a prefab holds it. One whose
-/// document is loaded activates at once, under whatever is building; any other
-/// parks content on the build root and activates when it has loaded.
+/// scene is held activates at once, under whatever is building; any other
+/// parks content on the build root and activates when its set has loaded.
 pub(crate) fn activate_on_insert(
 	ev: On<Insert<Instance>>,
 	authors: Option<Res<Activating>>,
@@ -168,31 +224,38 @@ pub(crate) fn activate_on_insert(
 			return Ok(());
 		}
 		let document = instance.document;
-		// resolved here where the tree is whole, else in the task, where it
-		// will be
-		let loaded = world
-			.with_state::<PackageFilesQuery, _>(|packages| {
-				packages.resolve(site, &document).ok()
-			})
-			.and_then(|blob| world.resource::<PrefabCache>().get(&blob));
-		if let Some(prefab) = loaded {
-			// a build reports its own failure; the document's is the tree's
-			if let Err(err) = Activation::activate(world, site, &prefab, author)
-			{
-				fail(world, site, err);
+		let label = format!("<Instance document=\"{document}\">");
+		let linked = match world
+			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(site))
+		{
+			Ok(linked) => linked,
+			Err(err) => {
+				fail(world, site, bevyhow!("{label}: {err}"));
+				return Ok(());
 			}
-			return Ok(());
+		};
+		match linked.held(world, &document) {
+			// a build reports its own failure; the document's is the tree's
+			Ok(Some(prefab)) => {
+				if let Err(err) =
+					Activation::activate(world, site, &prefab, author)
+				{
+					fail(world, site, err);
+				}
+			}
+			Ok(None) => {
+				let guard = TemplatePending::park_content(world, site, label);
+				world.entity_mut(site).run_async_local(
+					async move |entity: AsyncEntity| {
+						activate_when_loaded(
+							entity, linked, document, author, guard,
+						)
+						.await
+					},
+				);
+			}
+			Err(err) => fail(world, site, bevyhow!("{label}: {err}")),
 		}
-		let guard = TemplatePending::park_content(
-			world,
-			site,
-			format!("<Instance document=\"{document}\">"),
-		);
-		world.entity_mut(site).run_async_local(
-			async move |entity: AsyncEntity| {
-				activate_when_loaded(entity, document, author, guard).await
-			},
-		);
 		Ok(())
 	});
 }
@@ -210,29 +273,22 @@ fn is_held(world: &World, entity: Entity) -> bool {
 	false
 }
 
-/// Load the document a use names and activate it, then resolve `guard`.
+/// Load the set of the scene a use names and activate it, then resolve
+/// `guard`.
 async fn activate_when_loaded(
 	entity: AsyncEntity,
+	linked: LinkedPackage,
 	document: DocPath,
 	author: Option<Entity>,
 	guard: PendingGuard,
 ) {
 	let site = entity.id();
 	let root = guard.root();
-	let loaded = async {
-		let resolved = document.clone();
-		let blob = entity
-			.with_state::<PackageFilesQuery, Result<Blob>>(
-				move |entity, packages| packages.resolve(entity, &resolved),
-			)
-			.await??;
-		PrefabCache::load(entity.world(), &blob).await
-	}
-	.await;
+	let loaded = linked.prefab(&entity.world(), &document).await;
 	entity
 		.world()
 		.with(move |world: &mut World| {
-			// torn down while its document was read
+			// torn down while its scene was fetched
 			if world.get_entity(site).is_err() {
 				return guard.resolve(world);
 			}
@@ -272,38 +328,44 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// A world activating instances, and a store of `documents`.
-	async fn package(documents: &[(&str, &str)]) -> (World, BlobStore) {
-		let world =
-			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
-		let store = BlobStore::temp();
-		for (path, source) in documents {
-			store
-				.insert(&FwdPath::new(path).unwrap(), source.to_string())
+	/// A world activating instances.
+	fn world() -> World {
+		(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world()
+	}
+
+	/// Compile `documents`, `main.bsx` among them, and build the entry onto a
+	/// fresh root, settled.
+	async fn try_spawn(
+		world: &mut World,
+		documents: &[(&str, &str)],
+	) -> Result<Entity> {
+		let source = BlobStore::temp();
+		for (path, text) in documents {
+			source
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
 				.await
 				.unwrap();
 		}
-		(world, store)
+		let root = world.spawn_empty().id();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile(
+					&world,
+					&source,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await?;
+		settle(world).await;
+		root.xok()
 	}
 
-	/// Spawn `markup`, the document at `path`, over `store` and settle it.
-	async fn spawn(
-		world: &mut World,
-		store: &BlobStore,
-		path: &str,
-		markup: &str,
-	) -> Entity {
-		let body = BsxParser::body(world, markup).unwrap();
-		let template = DynamicTemplate::reflect_at(
-			world,
-			&body,
-			&FwdPath::new(path).unwrap(),
-		)
-		.unwrap();
-		let root = world.spawn(PackageFiles::new(store.clone())).id();
-		world.entity_mut(root).insert_template(template).unwrap();
-		settle(world).await;
-		root
+	async fn spawn(world: &mut World, documents: &[(&str, &str)]) -> Entity {
+		try_spawn(world, documents).await.unwrap()
 	}
 
 	async fn settle(world: &mut World) {
@@ -336,48 +398,67 @@ mod test {
 
 	#[beet_core::test]
 	async fn props_and_slots() {
-		let (mut world, store) = package(&[("widgets/Card.bsx", CARD)]).await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main>
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			("widgets/Card.bsx", CARD),
+			(
+				"main.bsx",
+				r#"<main>
 				<Instance document="widgets/Card.bsx" props={{title:"One"}}><p>body</p><b slot="foot">foot</b></Instance>
 				<Instance document="widgets/Card" props={{title:"Two"}}/>
 			</main>"#,
-		)
+			),
+		])
 		.await;
 		outline(&world, root).xpect_eq(
 			"<main><section><h2>One</h2><p>body</p><footer><b>foot</b></footer></section>\
 			 <section><h2>Two</h2><footer>none</footer></section></main>",
 		);
-		// the builder is consumed, and what it built recorded
+		// the builder is consumed, and what it built recorded with the scene
+		// it shows, its keys answering both ways
 		let site = world.get::<Children>(root).unwrap()[0];
 		world.entity(site).contains::<Instance>().xpect_false();
 		let activation = world.get::<Activation>(site).unwrap();
 		activation.path.as_str().xpect_eq("widgets/Card.bsx");
+		let linked = world.get::<LinkedPackage>(root).unwrap();
+		linked
+			.package()
+			.scene(&DocPath::parse("widgets/Card.bsx").unwrap())
+			.unwrap()
+			.1
+			.xpect_eq(activation.cid.clone());
+		let built = activation.keys.world(&EntityKey::ROOT).unwrap();
+		built.xpect_eq(activation.root);
 		activation
 			.keys
-			.world(&EntityKey::ROOT)
+			.get_file_key(built)
 			.unwrap()
-			.xpect_eq(activation.root);
+			.clone()
+			.xpect_eq(EntityKey::ROOT);
+		// the entry is an activation of its own, onto its root
+		world
+			.get::<Activation>(root)
+			.unwrap()
+			.path
+			.as_str()
+			.xpect_eq("main.bsx");
 	}
 
 	/// A bound prop follows its source, and one the use does not pass reads the
 	/// default its document declares.
 	#[beet_core::test]
 	async fn bound_and_defaulted_props() {
-		let (mut world, store) = package(&[(
-			"Card.bsx",
-			r#"<Prop name="kind" kind="string" default="plain"/><h2>{@prop:title}</h2><i>{@prop:kind}</i>"#,
-		)])
-		.await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main {Document({name: "Ada"})}><Instance document="./Card.bsx" props={{title:@doc:name}}/></main>"#,
-		)
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			(
+				"Card.bsx",
+				r#"<Prop name="title"/><Prop name="kind" kind="string" default="plain"/><h2>{@prop:title}</h2><i>{@prop:kind}</i>"#,
+			),
+			(
+				"main.bsx",
+				r#"<main {Document({name: "Ada"})}><Instance document="./Card.bsx" props={{title:@doc:name}}/></main>"#,
+			),
+		])
 		.await;
 		settle(&mut world).await;
 		outline(&world, root).xpect_eq("<main><h2>Ada</h2><i>plain</i></main>");
@@ -399,20 +480,18 @@ mod test {
 	/// wrote it, in content slotted into another as anywhere else.
 	#[beet_core::test]
 	async fn nested_instances() {
-		let (mut world, store) = package(&[
+		let mut world = world();
+		let root = spawn(&mut world, &[
 			("widgets/Card.bsx", CARD),
 			(
 				"widgets/Pair.bsx",
 				r#"<div><Instance document="./Card" props={{title:@prop:left}}><em>{@prop:title}</em><Instance document="./Card" props={{title:@prop:title}}><i>{@prop:left}</i></Instance></Instance><slot/></div>"#,
 			),
+			(
+				"main.bsx",
+				r#"<main><Instance document="widgets/Pair" props={{left:"L", title:"T"}}><p>tail</p></Instance></main>"#,
+			),
 		])
-		.await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"routes/page.bsx",
-			r#"<main><Instance document="../widgets/Pair" props={{left:"L", title:"T"}}><p>tail</p></Instance></main>"#,
-		)
 		.await;
 		settle(&mut world).await;
 		outline(&world, root).xpect_eq(
@@ -420,85 +499,75 @@ mod test {
 		);
 	}
 
-	/// A document used in its own slot is no cycle; one used in itself is, and
-	/// fails its root naming the way round.
+	/// A document used in its own slot is no cycle; one used in itself is,
+	/// refused by the compile naming the way round, so it never links.
 	#[beet_core::test]
 	async fn a_cycle_is_refused() {
-		let (mut world, store) = package(&[
+		let mut world = world();
+		let root = spawn(&mut world, &[
 			("Card.bsx", CARD),
-			("A.bsx", r#"<a><Instance document="./B"/></a>"#),
-			("B.bsx", r#"<b><Instance document="./A"/></b>"#),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Card"><Instance document="./Card"/></Instance></main>"#,
+			),
 		])
 		.await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main><Instance document="./Card"><Instance document="./Card"/></Instance></main>"#,
-		)
-		.await;
 		world.get::<TemplateError>(root).xpect_none();
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main><Instance document="./A"/></main>"#,
-		)
-		.await;
-		world
-			.get::<TemplateError>(root)
-			.unwrap()
-			.error
-			.to_string()
-			.xpect_contains(
-				"`A.bsx` instantiates `B.bsx` instantiates `A.bsx`",
-			);
+		try_spawn(&mut world, &[
+			("A.bsx", r#"<a><Instance document="./B"/></a>"#),
+			("B.bsx", r#"<b><Instance document="./A"/></b>"#),
+			("main.bsx", r#"<main><Instance document="./A"/></main>"#),
+		])
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`A.bsx`")
+		.xpect_contains("`B.bsx`");
 	}
 
 	/// A document that is missing, or that its name does not tell from
-	/// another, fails its root.
+	/// another, never compiles.
 	#[beet_core::test]
 	async fn names_one_document() {
-		let (mut world, store) =
-			package(&[("Card.bsx", "<a/>"), ("Card.md", "# a")]).await;
 		for (document, message) in [
-			("./Missing", "no document at `Missing`"),
-			("./Card", "`Card.bsx`, `Card.md`"),
+			("./Missing", "Missing"),
+			("./Card", "naming `Card.bsx` and `Card.md`"),
 		] {
-			let root = spawn(
-				&mut world,
-				&store,
-				"main.bsx",
-				&format!(r#"<main><Instance document="{document}"/></main>"#),
-			)
-			.await;
-			world
-				.get::<TemplateError>(root)
-				.unwrap()
-				.error
-				.to_string()
-				.xpect_contains(message);
+			try_spawn(&mut world(), &[
+				("Card.bsx", "<a/>"),
+				("Card.md", "# a"),
+				(
+					"main.bsx",
+					&format!(
+						r#"<main><Instance document="{document}"/></main>"#
+					),
+				),
+			])
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(message);
 		}
 	}
 
-	/// A document is read once and held, each use its own; a change to it in
-	/// its store has the next use read it again.
+	/// A scene is held once by its content, each use its own; a changed
+	/// document is another scene, and its next use shows it.
 	#[beet_core::test]
-	async fn loads_once() {
-		let (mut world, store) = package(&[("Card.bsx", "<i/>")]).await;
-		let markup = r#"<main><Instance document="./Card"/></main>"#;
-		spawn(&mut world, &store, "main.bsx", markup).await;
-		store.insert(&fwd_path!("Card.bsx"), "<b/>").await.unwrap();
-		let root = spawn(&mut world, &store, "main.bsx", markup).await;
-		outline(&world, root).xpect_eq("<main><i></i></main>");
-		world.trigger(BlobEvent::new(
-			store.clone(),
-			fwd_path!("Card.bsx"),
-			BlobEventKind::Changed,
-		));
-		world.flush();
-		let root = spawn(&mut world, &store, "main.bsx", markup).await;
-		outline(&world, root).xpect_eq("<main><b></b></main>");
+	async fn holds_each_scene_once() {
+		let mut world = world();
+		let markup = r#"<main><Instance document="./Card"/><Instance document="./Card"/></main>"#;
+		spawn(&mut world, &[("Card.bsx", "<i/>"), ("main.bsx", markup)]).await;
+		let held = world.resource::<PrefabCache>().len();
+		let root =
+			spawn(&mut world, &[("Card.bsx", "<i/>"), ("main.bsx", markup)])
+				.await;
+		world.resource::<PrefabCache>().len().xpect_eq(held);
+		outline(&world, root).xpect_eq("<main><i></i><i></i></main>");
+		let root =
+			spawn(&mut world, &[("Card.bsx", "<b/>"), ("main.bsx", markup)])
+				.await;
+		outline(&world, root).xpect_eq("<main><b></b><b></b></main>");
+		world.resource::<PrefabCache>().len().xpect_eq(held + 1);
 	}
 
 	/// A component whose default is minted, as a thread's id is.
@@ -521,55 +590,71 @@ mod test {
 	/// A default is minted per use, never once for the document.
 	#[beet_core::test]
 	async fn each_use_has_its_own_defaults() {
-		let (mut world, store) =
-			package(&[("Item.bsx", "<li {Minted}/>")]).await;
+		let mut world = world();
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
 			.register::<Minted>();
-		spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<ul><Instance document="./Item"/><Instance document="./Item"/></ul>"#,
-		)
+		spawn(&mut world, &[
+			("Item.bsx", "<li {Minted}/>"),
+			(
+				"main.bsx",
+				r#"<ul><Instance document="./Item"/><Instance document="./Item"/></ul>"#,
+			),
+		])
 		.await;
 		let ids = world.query_once::<&Minted>();
 		ids.len().xpect_eq(2);
 		ids[0].id.xpect_not_eq(ids[1].id);
 	}
 
-	/// An instance under an unmet `bx:cfg` is never built, so its document is
-	/// never read: the case that makes exclusion a mechanism of its own.
+	/// A use under a `bx:cfg` this binary does not meet is tombstoned as its
+	/// scene links, and never activated; the same package in a binary that
+	/// meets it activates it.
 	#[beet_core::test]
-	async fn an_excluded_instance_reads_nothing() {
-		let (mut world, store) = package(&[]).await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main><div bx:cfg="feature:infra"><Instance document="./gated"/></div></main>"#,
-		)
-		.await;
+	async fn a_cfg_branch_links_per_binary() {
+		let documents = [
+			("gated.bsx", "<i/>"),
+			(
+				"main.bsx",
+				r#"<main><div bx:cfg="feature:infra"><Instance document="./gated"/></div></main>"#,
+			),
+		];
+		let mut world = world();
+		let root = spawn(&mut world, &documents).await;
 		world.get::<TemplateError>(root).xpect_none();
 		let tombstone = world.get::<Children>(root).unwrap()[0];
 		world
 			.entity(tombstone)
 			.contains::<CfgExcluded>()
 			.xpect_true();
+		world.query_once::<&Activation>().len().xpect_eq(1);
+
+		let mut world = self::world();
+		world.spawn(
+			CrateRegistration::new(
+				"beet-cli",
+				Version::parse("0.0.1").unwrap(),
+			)
+			.with_feature("infra")
+			.with_skip_prefix(),
+		);
+		let root = spawn(&mut world, &documents).await;
+		outline(&world, root).xpect_eq("<main><div><i></i></div></main>");
 	}
 
 	/// An instance in a list's item is the item's to clone, and activates in
 	/// each row.
 	#[beet_core::test]
 	async fn activates_per_row() {
-		let (mut world, store) = package(&[("Item.bsx", "<li/>")]).await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<ul {Document({items: [1, 2]})} bx:for="items"><Instance document="./Item"/></ul>"#,
-		)
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			("Item.bsx", "<li/>"),
+			(
+				"main.bsx",
+				r#"<ul {Document({items: [1, 2]})} bx:for="items"><Instance document="./Item"/></ul>"#,
+			),
+		])
 		.await;
 		settle(&mut world).await;
 		settle(&mut world).await;
@@ -579,38 +664,29 @@ mod test {
 	/// A row's slot children fill the document its instance uses.
 	#[beet_core::test]
 	async fn a_row_fills_slots() {
-		for loaded in [false, true] {
-			let (mut world, store) = package(&[("Card.bsx", CARD)]).await;
-			if loaded {
-				spawn(
-					&mut world,
-					&store,
-					"main.bsx",
-					r#"<main><Instance document="./Card"/></main>"#,
-				)
-				.await;
-			}
-			let root = spawn(
-				&mut world,
-				&store,
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			("Card.bsx", CARD),
+			(
 				"main.bsx",
 				r#"<ul {Document({items: [1, 2]})} bx:for="items"><Instance document="./Card" props={{title:"card"}}><b>row</b></Instance></ul>"#,
-			)
-			.await;
-			settle(&mut world).await;
-			settle(&mut world).await;
-			outline(&world, root)
-				.matches("<h2>card</h2><b>row</b><footer>")
-				.count()
-				.xpect_eq(2);
-		}
+			),
+		])
+		.await;
+		settle(&mut world).await;
+		settle(&mut world).await;
+		outline(&world, root)
+			.matches("<h2>card</h2><b>row</b><footer>")
+			.count()
+			.xpect_eq(2);
 	}
 
 	/// A row's scope is its list's document alone: a binding in the row to the
 	/// props reads the prop, and one to the list's document its item.
 	#[beet_core::test]
 	async fn a_row_scope_leaves_props_alone() {
-		let (mut world, store) = package(&[
+		let mut world = world();
+		let root = spawn(&mut world, &[
 			("Card.bsx", CARD),
 			(
 				"List.bsx",
@@ -620,14 +696,11 @@ mod test {
 				"Props.bsx",
 				r#"<ol {Document({name:"doc"})} {(ReactiveChildren, @prop:items)}><template><li>{@prop:name}{@doc:name}</li></template></ol>"#,
 			),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./List" props={{name:"prop"}}/><Instance document="./Props" props={{items:[{name:"c"}]}}/></main>"#,
+			),
 		])
-		.await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main><Instance document="./List" props={{name:"prop"}}/><Instance document="./Props" props={{items:[{name:"c"}]}}/></main>"#,
-		)
 		.await;
 		settle(&mut world).await;
 		settle(&mut world).await;
@@ -645,13 +718,14 @@ mod test {
 	/// slots into another document included, and never that document's props.
 	#[beet_core::test]
 	async fn an_unused_document_reads_its_defaults() {
-		let (mut world, store) = package(&[("Card.bsx", CARD)]).await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main><Prop name="who" default="Ada"/><h1>{@prop:who}</h1><Instance document="./Card" props={{title:@prop:who}}><em>{@prop:who}</em><i>{@prop:title}</i></Instance></main>"#,
-		)
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			("Card.bsx", CARD),
+			(
+				"main.bsx",
+				r#"<main><Prop name="who" default="Ada"/><h1>{@prop:who}</h1><Instance document="./Card" props={{title:@prop:who}}><em>{@prop:who}</em><i>{@prop:title}</i></Instance></main>"#,
+			),
+		])
 		.await;
 		settle(&mut world).await;
 		outline(&world, root).xpect_contains(
@@ -663,20 +737,18 @@ mod test {
 	/// its bindings still reading the use they were built at.
 	#[beet_core::test]
 	async fn a_snapshot_holds_what_it_built() {
-		let documents = [
+		let mut world = world();
+		let root = spawn(&mut world, &[
 			("Card.bsx", CARD),
 			(
 				"Pair.bsx",
 				r#"<Instance document="./Card" props={{title:"card"}}><em>{@prop:name}</em></Instance>"#,
 			),
-		];
-		let (mut world, store) = package(&documents).await;
-		let root = spawn(
-			&mut world,
-			&store,
-			"main.bsx",
-			r#"<main><Instance document="./Pair" props={{name:"Ada"}}/></main>"#,
-		)
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Pair" props={{name:"Ada"}}/></main>"#,
+			),
+		])
 		.await;
 		settle(&mut world).await;
 		let expected = "<main><section><h2>card</h2><em>Ada</em><footer>none</footer></section></main>";
@@ -694,7 +766,7 @@ mod test {
 			.xnot()
 			.xpect_contains("instance::Instance");
 
-		let (mut world, _) = package(&[]).await;
+		let mut world = self::world();
 		let body = DocParsers::of(&world).body(&saved).unwrap();
 		let template = DynamicTemplate::reflect(&world, &body).unwrap();
 		let root = world.spawn_template(template).unwrap().id();
@@ -712,5 +784,25 @@ mod test {
 		}
 		world.update_local();
 		outline(&world, root).xpect_contains("<em>Grace</em>");
+	}
+
+	/// A use with nothing linked above it fails its root naming why.
+	#[beet_core::test]
+	async fn an_unlinked_use_fails() {
+		let mut world = world();
+		let body = BsxParser::body(
+			&world,
+			r#"<main><Instance document="./Card"/></main>"#,
+		)
+		.unwrap();
+		let template = DynamicTemplate::reflect(&world, &body).unwrap();
+		let root = world.spawn_template(template).unwrap().id();
+		settle(&mut world).await;
+		world
+			.get::<TemplateError>(root)
+			.unwrap()
+			.error
+			.to_string()
+			.xpect_contains("no package linked");
 	}
 }

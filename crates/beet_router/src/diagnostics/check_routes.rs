@@ -782,10 +782,12 @@ mod test {
 				.unwrap();
 		}
 		let mut world = check_world();
+		let linked = test_package::link(&mut world, &store).await;
 		let router = world
 			.spawn((
 				PackageFiles::new(store.clone()),
 				store,
+				linked,
 				Router,
 				children![route::new(
 					"post",

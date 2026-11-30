@@ -19,18 +19,18 @@ runtime, so its entry sticks to the core vocabulary), `/render` boots
 `just build-wasm-render` first), and `/scripting` boots `beet-full.wasm`
 (`web_full`, the kitchen sink, so `just build-wasm-full` first). Any
 `examples/action/*.bsx` runs off the full binary: point a page's `<Wasm package
-entry>` at eg `package="/examples/action" entry="malenia.bsx"`. The entry roots at
-the workspace (`<PackageRoot>`), so `<AssetsDir>` serves the examples the browser
-reads as its package store and `--watch` live-reloads the browser on any edit under them.
+entry>` at eg `package="/examples/action" entry="malenia.bsx"`. This directory is
+the package, so the build outputs and the examples tree a browser reads as its
+package store are plain stores of the workspace's own, each a `<ServeBlobs>` over
+an `<FsStore>` beside the routes, and `--watch` live-reloads on any edit here.
 
-`<RoutesDir>` serves examples/wasm/routes (the pages); `<AssetsDir>` mounts the
+`<RoutesDir>` serves `routes/` (the pages); the two `<ServeBlobs>` mount the
 wasm build outputs (`target/wasm`) at /wasm and the examples tree at /examples.
 The server owns the boot (`CallOnReady` calls it with the process request the
 moment the entry loads) and the router is its dispatch child.
 -->
 <HttpServer {CallOnReady}>
 <Router>
-	<PackageRoot src="../.."/>
 	<PackageConfig title="Beet Wasm" description="A headless beet program running in the browser"/>
 	<Theme color={Srgba(Srgba{red:0.0, green:0.8, blue:0.6, alpha:1.0})}/>
 	<!-- the whole document tracks the scheme: surface bg + on-surface text, bound to
@@ -38,11 +38,12 @@ moment the entry loads) and the router is its dispatch child.
 	     the console panel. -->
 	<Rule tag="html" background-color="@token:Surface" color="@token:OnSurface"/>
 	<DefaultAppRoutes/>
-	<RoutesDir src="examples/wasm/routes"/>
+	<RoutesDir src="routes"/>
 	<!-- the wasm build outputs at /wasm (the wasm/js binaries the pages boot), and
 	     the examples tree at /examples, the package store a page's
-	     `<Wasm package="/examples/..">` names, read over http. -->
-	<AssetsDir src="target/wasm" prefix="wasm"/>
-	<AssetsDir src="examples" prefix="examples"/>
+	     `<Wasm package="/examples/..">` names, read over http. Both sit outside
+	     this package, so each is a store of the workspace's own. -->
+	<ServeBlobs prefix="wasm" {FsStore{path: "target/wasm"}}/>
+	<ServeBlobs prefix="examples" {FsStore{path: "examples"}}/>
 </Router>
 </HttpServer>

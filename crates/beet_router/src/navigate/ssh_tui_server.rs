@@ -1048,6 +1048,7 @@ mod test {
 			)
 			.await
 			.unwrap();
+		let linked = test_package::link(app.world_mut(), &store).await;
 		let server = app
 			.world_mut()
 			.spawn((
@@ -1055,6 +1056,7 @@ mod test {
 				OpeningRoute(Url::coerce("")),
 				children![(
 					store,
+					linked,
 					Router,
 					Layout::document(fwd_path!("Layout.bsx")),
 					children![route::new(
@@ -1377,6 +1379,7 @@ mod test {
 			)
 			.await
 			.unwrap();
+		let linked = test_package::link(app.world_mut(), &store).await;
 		let server = app
 			.world_mut()
 			.spawn((
@@ -1384,6 +1387,7 @@ mod test {
 				OpeningRoute(Url::coerce("counter")),
 				children![(
 					store,
+					linked,
 					Router,
 					Layout::document(fwd_path!("Layout.bsx")),
 					children![route::new(

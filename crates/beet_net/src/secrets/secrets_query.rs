@@ -232,7 +232,7 @@ impl SecretsHandle {
 
 	/// The handle a declaration means in `store`: the path within it, or
 	/// one climbing above it with a leading `..`, re-rooted through
-	/// [`BlobStore::rebase_package`] (a filesystem store re-roots, a bucket
+	/// [`BlobStore::rebase_at`] (a filesystem store re-roots, a bucket
 	/// refuses).
 	pub fn in_store(store: BlobStore, secrets: &Secrets) -> Result<Self> {
 		let path = &secrets.path;
@@ -242,9 +242,9 @@ impl SecretsHandle {
 				let dir = path.parent().unwrap_or_default();
 				let file = path.file_name().unwrap_or_default();
 				let (store, _) =
-					store.rebase_package(file, dir.as_str()).map_err(
-						|err| bevyhow!("document `{}`: {err}", secrets.label),
-					)?;
+					store.rebase_at(file, dir.as_str()).map_err(|err| {
+						bevyhow!("document `{}`: {err}", secrets.label)
+					})?;
 				(store, file.to_string())
 			}
 			false => (store, path.to_string()),

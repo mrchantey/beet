@@ -72,6 +72,22 @@ impl DynamicTemplate {
 		template.xok()
 	}
 
+	/// [`reflect`](Self::reflect) `body`, the compiled form of the document
+	/// `source` was read from, the template answering for where `source` says
+	/// its entities were written ([`SceneSource`]): a compile keeps every
+	/// entity's key, so a scene loaded from its record still names
+	/// `path:line:col`.
+	pub fn reflect_sourced(
+		world: &World,
+		body: &SceneBody,
+		source: Arc<DocumentSource>,
+	) -> Result<Self> {
+		let mut template =
+			Self::reflect_placed(world, body, source.path(), Some(&source))?;
+		template.source = Some(source);
+		template.xok()
+	}
+
 	/// [`reflect`](Self::reflect) `body`, as the document at `path` where it
 	/// has one.
 	pub fn reflect_document(
@@ -690,7 +706,7 @@ mod test {
 	}
 
 	/// Every structured format round trips through the saver and the loader.
-	#[cfg(all(feature = "postcard", feature = "toml"))]
+	#[cfg(feature = "toml")]
 	#[beet_core::test]
 	fn round_trips_every_format() {
 		for media_type in
@@ -723,7 +739,6 @@ mod test {
 	/// a snapshot, output only: what the template built and never the
 	/// invocation, so loading the snapshot builds nothing a second time and
 	/// re-saves it byte identical through json and postcard.
-	#[cfg(feature = "postcard")]
 	#[beet_core::test]
 	fn a_snapshot_holds_what_a_template_built() {
 		let badge = "beet_scene::body::scene_reflect::test::Badge";

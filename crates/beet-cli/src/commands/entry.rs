@@ -25,16 +25,15 @@ pub(crate) struct EntryParams {
 impl EntryParams {
 	/// Load the entry at `entry_path` onto the caller's world through its
 	/// [`BlobStore`], returning its root entity. Resolution is the binary's own
-	/// [`entry_build::resolve_entry_path`] (`--entry-package` picks the backend,
-	/// the entry's `<PackageRoot src>` rebases the root), so the same resolution
-	/// serves `beet --entry=..` and these commands.
+	/// [`entry_build::resolve_entry_path`] (`--entry-package` picks the backend),
+	/// and the load is the binary's own [`entry_build::load_entry`], which
+	/// compiles the package and activates its entry from its records, so the
+	/// same path serves `beet --entry=..` and these commands. An
+	/// `--entry-package=at://..` loads a package someone compiled.
 	///
 	/// The commands render the entry rather than serve it, so the build
 	/// disarms the root ([`DisableCallOnReady`]) and the entry's `CallOnReady`
-	/// verb stays dormant. The reads go through the store
-	/// ([`entry_build::read_sources`]/[`entry_build::build_root`]), the same
-	/// agnostic core the native binary and the wasm Worker use, so the command
-	/// is store-driven rather than filesystem-bound.
+	/// verb stays dormant.
 	///
 	/// The wait on the entry's discovery tasks is bounded by
 	/// [`ONE_SHOT_SETTLE_DEADLINE`]: a one-shot command produces a result and
@@ -45,36 +44,31 @@ impl EntryParams {
 		caller: &AsyncEntity,
 		entry_path: &str,
 	) -> Result<Entity> {
-		let prescans = caller
-			.with_world(|world, _| {
-				world.get_resource_or_init::<PrescanRegistry>().clone()
-			})
-			.await?;
-		let ResolvedEntry {
-			package_store,
-			entry_name,
-			prescan,
-			..
-		} = entry_build::resolve_entry_path(
-			&prescans,
-			self.entry_package.as_ref(),
-			None,
-			entry_path,
+		let resolved = match &self.entry_package {
+			Some(StoreUri::Atproto(_)) => {
+				entry_build::resolve_entry(
+					self.entry_package.as_ref(),
+					None,
+					None,
+				)
+				.await?
+			}
+			package => {
+				entry_build::resolve_entry_path(
+					package.as_ref(),
+					None,
+					entry_path,
+				)
+				.await?
+			}
+		};
+		let root = entry_build::load_entry(
+			&caller.world(),
+			&resolved,
+			BlobCache::local(),
+			DisableCallOnReady,
 		)
 		.await?;
-		let sources =
-			entry_build::read_sources(&package_store, entry_name, prescan)
-				.await?;
-		let root = caller
-			.with_world(move |world, _| {
-				entry_build::build_root(
-					world,
-					package_store,
-					sources,
-					DisableCallOnReady,
-				)
-			})
-			.await??;
 		// the entry's `<RoutesDir/>` discovery runs as an async task; wait for it
 		// so every discovered route exists before the caller renders/exports the
 		// entry.
@@ -96,9 +90,9 @@ impl EntryParams {
 /// speed.
 const ONE_SHOT_SETTLE_DEADLINE: Duration = Duration::from_secs(60);
 
-/// The entry's own directory (an entry file's parent, or the dir itself), the
-/// default home for command outputs like `dist/` and `site.pdf`. Deliberately
-/// not the `<PackageRoot>`-widened root, so outputs land beside the entry.
+/// The entry's own directory (an entry file's parent, or the dir itself): the
+/// package's root, and the default home for command outputs like `dist/` and
+/// `site.pdf`, so they land beside the entry.
 pub(crate) fn entry_dir(entry_path: &str) -> Result<AbsPath> {
 	let path = AbsPath::new(entry_path)?;
 	if path.extension().is_some() {
@@ -197,93 +191,66 @@ mod test {
 		AbsPath::new_workspace_rel("examples/beetmania").unwrap()
 	}
 
-	/// The prescan set the render world registers.
-	fn prescans(world: &World) -> PrescanRegistry {
-		world.resource::<PrescanRegistry>().clone()
-	}
-
 	/// The shared [`entry_build::resolve_entry_path`] serves the commands' positional: a dir resolves
 	/// to its highest-priority [`entry_build::ENTRY_NAMES`] entry through the store, an entry
 	/// file names itself, and a dir with no entry document errors with guidance.
 	#[beet::test]
 	async fn resolves_dir_and_entry_file() {
-		let prescans = prescans(&render_world());
 		// a dir resolves to its highest-priority `entry_build::ENTRY_NAMES` entry (`main.bsx` here)
-		let dir = entry_build::resolve_entry_path(
-			&prescans,
-			None,
-			None,
-			entry_path().as_str(),
-		)
-		.await
-		.unwrap();
-		dir.entry_name.xpect_eq("main.bsx");
+		let dir =
+			entry_build::resolve_entry_path(None, None, entry_path().as_str())
+				.await
+				.unwrap();
+		dir.entry().unwrap().as_str().xpect_eq("main.bsx");
 		// passing the entry file itself roots the store at its parent
 		let file = entry_build::resolve_entry_path(
-			&prescans,
 			None,
 			None,
 			entry_path().join("main.bsx").as_str(),
 		)
 		.await
 		.unwrap();
-		file.entry_name.xpect_eq("main.bsx");
+		file.entry().unwrap().as_str().xpect_eq("main.bsx");
 		file.watch_dir.xpect_eq(Some(entry_path()));
 		// a non-`main.bsx` entry name is still discovered (the search spans entry_build::ENTRY_NAMES)
 		let tmp = TempDir::new().unwrap();
 		fs_ext::write(tmp.path().join("main.json"), "{}").unwrap();
-		entry_build::resolve_entry_path(
-			&prescans,
-			None,
-			None,
-			tmp.path().as_str(),
-		)
-		.await
-		.unwrap()
-		.entry_name
-		.xpect_eq("main.json");
+		entry_build::resolve_entry_path(None, None, tmp.path().as_str())
+			.await
+			.unwrap()
+			.entry()
+			.unwrap()
+			.as_str()
+			.xpect_eq("main.json");
 		// a dir with no entry document errors with guidance
 		let empty = TempDir::new().unwrap();
-		entry_build::resolve_entry_path(
-			&prescans,
-			None,
-			None,
-			empty.path().as_str(),
-		)
-		.await
-		.err()
-		.unwrap()
-		.to_string()
-		.xpect_contains("no entry document");
+		entry_build::resolve_entry_path(None, None, empty.path().as_str())
+			.await
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("no entry document");
 	}
 
 	/// The example entry built through its resolved store, its `<RoutesDir>`
 	/// scans settled, answering the root and the site's router.
 	async fn build_example(world: &mut World) -> (Entity, Entity) {
-		let ResolvedEntry {
-			package_store,
-			entry_name,
-			prescan,
-			..
-		} = entry_build::resolve_entry_path(
-			&prescans(world),
-			None,
-			None,
-			entry_path().as_str(),
-		)
-		.await
-		.unwrap();
-		let sources =
-			entry_build::read_sources(&package_store, entry_name, prescan)
+		let resolved =
+			entry_build::resolve_entry_path(None, None, entry_path().as_str())
 				.await
 				.unwrap();
-		let root = entry_build::build_root(
-			world,
-			package_store,
-			sources,
-			DisableCallOnReady,
-		)
-		.unwrap();
+		let root = world
+			.run_async_local_then(async move |world| {
+				entry_build::load_entry(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					DisableCallOnReady,
+				)
+				.await
+			})
+			.await
+			.unwrap();
 		// the `<RoutesDir>` scan settles, so the site's router serves pages
 		AsyncRunner::settle_async_tasks(world).await;
 		let router = world

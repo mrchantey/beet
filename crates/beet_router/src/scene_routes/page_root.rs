@@ -8,6 +8,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 
 /// On the rendered content entity: its [`PageRoot`] handle (often itself).
 ///
@@ -95,25 +96,30 @@ impl PageRoot {
 
 	/// Carry onto `root`, a page built detached from `route`, what a widget in
 	/// it resolves by self or ancestor lookup and would otherwise find by
-	/// walking to the router: the route's [`BlobStore`] and its package, each
-	/// where the route has it.
+	/// walking to the router: the route's [`BlobStore`], its package's files
+	/// and the package its uses bind to, each where the route has it.
 	pub(crate) fn carry(world: &mut World, route: Entity, root: Entity) {
-		let (store, package) =
-			world
-				.with_state::<(AncestorQuery<&BlobStore>, PackageFilesQuery), _>(
-					|(stores, packages)| {
-						(
-							stores.get(route).ok().cloned(),
-							packages.get(route).ok(),
-						)
-					},
-				);
+		let (store, package, linked) =
+			world.with_state::<(
+				AncestorQuery<&BlobStore>,
+				PackageFilesQuery,
+				LinkedPackageQuery,
+			), _>(|(stores, packages, linked)| {
+				(
+					stores.get(route).ok().cloned(),
+					packages.get(route).ok(),
+					linked.get(route).ok(),
+				)
+			});
 		let mut root = world.entity_mut(root);
 		if let Some(store) = store {
 			root.insert(store);
 		}
 		if let Some(package) = package {
 			root.insert(package);
+		}
+		if let Some(linked) = linked {
+			root.insert(linked);
 		}
 	}
 }

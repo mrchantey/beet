@@ -61,16 +61,21 @@ impl BlobPage {
 		// render context the content builds under (below)
 		let route = caller.id();
 		let bytes = blob.get_media().await?;
-		// the package the page's references resolve in, a detached tree carrying
-		// its own, and the component its unsectioned metadata declares
-		let (package, frontmatter_type) = caller
-			.with_state::<(PackageFilesQuery, FrontmatterTypeQuery), _>(
-				|entity, (packages, types)| {
-					packages
-						.get(entity)
-						.map(|package| (package, types.get(entity)))
-				},
-			)
+		// the package the page's references resolve in and its uses bind to,
+		// a detached tree carrying its own, and the component its unsectioned
+		// metadata declares
+		let (package, linked, frontmatter_type) = caller
+			.with_state::<(
+				PackageFilesQuery,
+				LinkedPackageQuery,
+				FrontmatterTypeQuery,
+			), _>(|entity, (packages, linked, types)| {
+				Ok::<_, BevyError>((
+					packages.get(entity)?,
+					linked.get(entity).ok(),
+					types.get(entity),
+				))
+			})
 			.await??;
 		let path = package.path_of(&blob);
 		let template = caller
@@ -85,15 +90,15 @@ impl BlobPage {
 				}
 			})
 			.await?;
-		// the documents it instantiates are loaded before it builds, so they
-		// build with it, under the request's context
-		PrefabCache::load_instances(
-			&caller.world(),
-			&package,
-			&path,
-			&template,
-		)
-		.await?;
+		// the page's load set is held before it builds, so its uses build
+		// with it, under the request's context; a tree no package record was
+		// linked to, or a page the compile read as a plain file, has nothing
+		// to load, and a use in it fails naming why
+		if let Some(linked) =
+			linked.filter(|linked| linked.package().is_document(&path))
+		{
+			linked.load(&caller.world(), &path).await?;
+		}
 		// parse into a fresh entity per request, never the route node itself. The route
 		// node is persistent and shared: it serves http alongside many live TUI surfaces
 		// (one per SSH session), and the live path keeps each rendered tree alive. Parsing

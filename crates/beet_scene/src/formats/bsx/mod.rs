@@ -223,10 +223,11 @@
 //! `{ExchangeSequence}` reads them:
 //! `<Route path="deploy" {ExchangeSequence}><MyBlock/><MyAction/></Route>`.
 //!
-//! The declarations an entry's launch pre-scans (`<PackageRoot>`, `<RequireCfg>`,
-//! `<Secrets>`, and whatever prescan type `app.install_types::<T>()` adds), with
-//! string attributes and no `bx:cfg`, each act before the build. A root
-//! admitting no such child has them beside it:
+//! Two declarations act before an entry activates, each hoisted by the
+//! compiler as scene meta: a `<RequireCfg>` joins its load set's requirement,
+//! refused before any of the set is fetched, and a `<Secrets>` with no
+//! `bx:cfg` its package record's secrets, loaded into the environment first.
+//! A root admitting no such child has them beside it:
 //!
 //! ```text
 //! <RequireCfg cfg="feature:extra"/>

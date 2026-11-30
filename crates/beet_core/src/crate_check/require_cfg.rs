@@ -9,10 +9,13 @@ use crate::prelude::*;
 /// <RequireCfg cfg="feature:infra && feature:extra"/>
 /// ```
 ///
-/// The condition is a plain string attribute, matching `bx:cfg`, so the entry
-/// pre-scan can read it from raw markup before any registry exists. That
-/// matters: a requirement has to be able to fire for an entry whose tree cannot
-/// build at all, which is exactly the case it is there to report.
+/// The condition is a plain string attribute, matching `bx:cfg`. Compiling
+/// hoists every requirement into the scene's meta and the union of a load
+/// set's members into [`LoadSet::requires`], so a runtime refuses the set
+/// before fetching any of it ([`assert_all`](Self::assert_all)). That matters:
+/// a requirement has to be able to fire for a document whose tree cannot
+/// build at all in this binary, which is exactly the case it is there to
+/// report.
 ///
 /// The third consumer of the one condition grammar, and the only one that
 /// refuses rather than adapts. The other two are `bx:cfg`, which excludes a
@@ -79,10 +82,11 @@ impl RequireCfg {
 	}
 
 	/// Assert every one of `requirements` holds for this build, before anything
-	/// builds: the entry launch runs it over the pre-scanned declarations so an
-	/// unmet requirement refuses the load outright, rather than reporting while
-	/// the rest of the tree builds and its `CallOnReady` actions run in a binary
-	/// that cannot support them. Errors naming every unmet requirement at once.
+	/// builds: the loader runs it over a load set's requirement before fetching
+	/// a body, so an unmet requirement refuses the load outright, rather than
+	/// reporting while the rest of the tree builds and its `CallOnReady`
+	/// actions run in a binary that cannot support them. Errors naming every
+	/// unmet requirement at once.
 	pub fn assert_all<'a>(
 		world: &mut World,
 		requirements: impl IntoIterator<Item = &'a RequireCfg>,
@@ -97,31 +101,6 @@ impl RequireCfg {
 			return Ok(());
 		}
 		bevybail!("{}", reports.join("\n"))
-	}
-
-	/// Observer: validate an inserted [`RequireCfg`] against this build,
-	/// logging every unmet atom and exiting non-zero.
-	///
-	/// Failures across several declarations inserted in the same frame all
-	/// report before the exit processes in `Last`, so one run names everything.
-	pub fn check_on_insert(
-		ev: On<Insert<RequireCfg>>,
-		mut commands: Commands,
-	) -> Result {
-		let entity = ev.entity;
-		commands.queue(move |world: &mut World| -> Result {
-			let Some(require) =
-				world.entity(entity).get::<RequireCfg>().cloned()
-			else {
-				return Ok(());
-			};
-			if let Some(report) = require.report(world)? {
-				error!("{report}");
-				world.write_message(AppExit::error());
-			}
-			Ok(())
-		});
-		Ok(())
 	}
 
 	/// What this binary is missing to satisfy the requirement, or `None` when it
@@ -180,8 +159,8 @@ impl SceneMeta for RequireCfg {
 	}
 }
 
-/// Registers the cfg-requirement components and the insert-time assertion, so
-/// an entry's `<RequireCfg/>` verifies this build satisfies it, and a
+/// Registers the cfg-requirement components, so an entry's `<RequireCfg/>`
+/// hoists into the load set the loader checks this build against, and a
 /// `bx:cfg` tombstone is spawnable. Always on via `BeetPlugins`.
 #[derive(Default)]
 pub struct CrateCheckPlugin;
@@ -190,8 +169,7 @@ impl Plugin for CrateCheckPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<CrateRegistration>()
 			.register_type::<RequireCfg>()
-			.register_type::<CfgExcluded>()
-			.add_observer(RequireCfg::check_on_insert);
+			.register_type::<CfgExcluded>();
 	}
 }
 
@@ -204,9 +182,6 @@ mod test {
 	fn world() -> World {
 		let mut world = World::new();
 		world.init_resource::<BsxConditions>();
-		// the assertion itself, plus the channel it exits through
-		world.init_resource::<Messages<AppExit>>();
-		world.add_observer(RequireCfg::check_on_insert);
 		world.spawn(
 			CrateRegistration::new(
 				"beet-cli",
@@ -269,19 +244,6 @@ mod test {
 		holds("version:beet_esp@9.0.0").xpect_false();
 	}
 
-	/// A satisfied requirement is silent and does not exit.
-	#[crate::test]
-	fn passes_when_satisfied() {
-		let mut world = world();
-		world.spawn(RequireCfg::new("feature:sockets && version:0.0.9"));
-		world.flush();
-		world
-			.resource::<Messages<AppExit>>()
-			.iter_current_update_messages()
-			.count()
-			.xpect_eq(0);
-	}
-
 	/// The pre-build assertion refuses with every unmet requirement named, and
 	/// passes a satisfied set.
 	#[crate::test]
@@ -302,21 +264,5 @@ mod test {
 		.xpect_contains("version:9.0.0")
 		.xnot()
 		.xpect_contains("feature:sockets\"");
-	}
-
-	/// An unsatisfied one writes an error exit, and `explain` means the log
-	/// named both misses rather than only the first.
-	#[crate::test]
-	fn exits_when_unsatisfied() {
-		let mut world = world();
-		world.spawn(RequireCfg::new(
-			"feature:sockets && feature:winit && version:9.0.0",
-		));
-		world.flush();
-		world
-			.resource::<Messages<AppExit>>()
-			.iter_current_update_messages()
-			.any(|exit| exit.is_error())
-			.xpect_true();
 	}
 }

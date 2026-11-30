@@ -224,18 +224,11 @@ impl Plugin for RouterPlugin {
 					(refresh_changed_routes, rescan_changed_dirs::<RoutesDir>)
 						.in_set(BlobReactions),
 				);
-			// the declarations that act before the entry builds (see `Prescan`),
-			// in preload order: the entry-declared store root (`<PackageRoot
-			// src="../.."/>`) first, so nothing runs against a store it has not
-			// rebased, then the crate check and the secrets load.
-			app.install_types::<(PackageRoot, RequireCfg)>();
-			// the declaration resolves in every build, so an entry loaded by
-			// a binary that never reads secrets (a cloud box's) builds it
-			// inert rather than warning it unregistered; `vault` adds the
-			// prescan load
-			app.register_type::<Secrets>();
-			#[cfg(feature = "vault")]
-			app.install_types::<Secrets>();
+			// a requirement hoists into the load set the loader checks, and
+			// secrets into the package record the launch loads before the
+			// entry activates; each resolves in every build, so a binary that
+			// never reads secrets (a cloud box's) builds the tag inert
+			app.register_type::<RequireCfg>().register_type::<Secrets>();
 			// the no-code static-asset mount: `ServeBlobs` owns its mount prefix and
 			// inserts its own greedy capture + handler, serving from the nearest
 			// self-or-ancestor store, eg `<AssetsDir src="assets"/>`.

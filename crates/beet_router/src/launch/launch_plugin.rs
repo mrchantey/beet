@@ -1,6 +1,6 @@
-//! The `Startup` entry loader: resolve a package store and an entry document name,
-//! build the entry into a root that carries the store, and let the loaded tree
-//! run itself.
+//! The `Startup` entry loader: resolve the package, compile or read its
+//! record, activate its entry onto a root carrying the package store, and let
+//! the loaded tree run itself.
 //!
 //! Added by [`LaunchPlugin`], which is the whole of what makes a binary a beet
 //! runtime beyond its chosen capability plugins.
@@ -16,10 +16,10 @@ use beet_net::prelude::*;
 /// decides what runs. This plugin is what finds and builds that document.
 ///
 /// The binary spawns its own [`CrateRegistration`] before `run`, marked
-/// [`with_skip_prefix`](CrateRegistration::with_skip_prefix): a `<RequireCfg/>`
-/// naming an unprefixed feature resolves against it, and only the binary knows
-/// which cargo features it was compiled with. A binary that spawns none fails
-/// any unprefixed check with a message saying so.
+/// [`with_skip_prefix`](CrateRegistration::with_skip_prefix): a load set's
+/// requirement naming an unprefixed feature resolves against it, and only the
+/// binary knows which cargo features it was compiled with. A binary that
+/// spawns none fails any unprefixed check with a message saying so.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LaunchPlugin;
 
@@ -52,16 +52,16 @@ impl ArgvPassthrough {
 	}
 }
 
-/// `Startup`: resolve the package store + name and build the entry, all on the async
-/// runtime so discovery (a store walk), template registration, and every store read
-/// (the entry document, `<RoutesDir>`, a document it instantiates) go through the
-/// one [`BlobStore`] without ever blocking the runtime (which is single-threaded on
-/// wasm). The app loop drives the task; its build fires `Ready` on the root,
-/// where the `CallOnReady` verb fans the process request out to the entry's servers.
-/// The app then stays alive until something writes `AppExit`, so nothing is held by
-/// hand here. A failed resolve/build logs and exits with an error rather than
-/// panicking. Target-agnostic: every runtime builds the same way, differing only
-/// in how [`entry_build::resolve_entry`] finds the store.
+/// `Startup`: resolve the package store and load the entry, all on the async
+/// runtime so the compile, the record reads and every fetch go through the
+/// one store and PDS without ever blocking the runtime (which is
+/// single-threaded on wasm). The app loop drives the task; its build fires
+/// `Ready` on the root, where the `CallOnReady` verb fans the process request
+/// out to the entry's servers. The app then stays alive until something
+/// writes `AppExit`, so nothing is held by hand here. A failed resolve or load
+/// logs and exits with an error rather than panicking. Target-agnostic: every
+/// runtime loads the same way, differing only in how
+/// [`entry_build::resolve_entry`] finds the package.
 ///
 /// The binary's own [`CrateRegistration`] is NOT spawned here: it names the
 /// binary's cargo features, which only the binary knows, so it spawns its own
@@ -84,11 +84,11 @@ fn load_entry(world: &mut World) {
 			return;
 		}
 	};
-	if let Some(check) = features_self_check(&config, forwards_argv) {
-		world.spawn(check);
+	if let Err(err) = features_self_check(world, &config, forwards_argv) {
+		error!("{err}");
+		world.write_message(AppExit::error());
+		return;
 	}
-	// the declarations that act before the build, which the plugins registered.
-	let prescans = world.get_resource_or_init::<PrescanRegistry>().clone();
 	world.run_async_local(async move |world: AsyncWorld| {
 		// the wasm runner forwards the *module's* flags on this same argv, so a
 		// `beet run-wasm <module> --entry=<wasm-entry> --package=fs ...` invocation
@@ -104,80 +104,54 @@ fn load_entry(world: &mut World) {
 				config.entry.as_deref(),
 			),
 		};
-		// resolve on the runtime, since discovery now awaits the store. A
-		// browser resolves exactly as every other runtime: its served page's
+		// a browser resolves exactly as every other runtime: its served page's
 		// bootstrap named an http package store, which forks into IndexedDB.
-		let resolved = match entry_build::resolve_entry(
-			&prescans,
-			package_uri,
-			store_fork,
-			entry,
-		)
-		.await
-		{
-			Ok(resolved) => resolved,
-			Err(err) => {
-				error!("{err}");
-				world.write_message(AppExit::error()).await;
-				return;
-			}
-		};
-		if let Err(err) = build_entry(&world, &config, resolved).await {
+		let resolved =
+			match entry_build::resolve_entry(package_uri, store_fork, entry)
+				.await
+			{
+				Ok(resolved) => resolved,
+				Err(err) => {
+					error!("{err}");
+					world.write_message(AppExit::error()).await;
+					return;
+				}
+			};
+		if let Err(err) = launch(&world, &config, resolved).await {
 			error!("{err}");
 			world.write_message(AppExit::error()).await;
 		}
 	});
 }
 
-/// Build the resolved entry on the async runtime: read the entry document through
-/// the store (awaited, not blocked), then build it into a root carrying the store
-/// so `<RoutesDir>` and a document it instantiates resolve it by ancestry. The entry runs itself: its own `CallOnReady` acts on its
-/// `Ready` and boots the servers. Target-agnostic; the `--watch` live-reload path
-/// is native-only.
-async fn build_entry(
+/// Load the resolved entry on the async runtime, every fetch kept in the
+/// runtime's [`BlobCache::local`]. The entry runs itself: its own
+/// `CallOnReady` acts on its `Ready` and boots the servers. Target-agnostic;
+/// the `--watch` live-reload path is native-only.
+async fn launch(
 	world: &AsyncWorld,
 	config: &BootstrapConfig,
 	resolved: ResolvedEntry,
 ) -> Result {
-	let ResolvedEntry {
-		package_store,
-		entry_name,
-		prescan,
-		#[cfg(not(target_arch = "wasm32"))]
-		watch_dir,
-	} = resolved;
-	// native `--watch` (local dev): install the live-reload driver and build through
-	// the shared rebuild path, so the initial build and a structural rebuild are
-	// identical and the entry root is a `BeetSceneRoot` the reload can tear down.
-	// Opt-in, so a running presentation never reloads underfoot; a deployed (remote)
-	// entry has no local dir to watch, the wasm runner has no fs watcher, and a
-	// binary without `client_io` has no reload channel to serve.
+	let cache = BlobCache::local();
+	// native `--watch` (local dev): install the live-reload driver and load
+	// through the shared reload path, so the first load and a structural
+	// reload are identical and the entry root is a `BeetSceneRoot` the reload
+	// can tear down. Opt-in, so a running presentation never reloads
+	// underfoot; a deployed (remote) entry has no local dir to watch, the wasm
+	// runner has no fs watcher, and a binary without `client_io` has no reload
+	// channel to serve.
 	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-	if watch_dir.is_some() && config.watch {
-		return entry_build::build_watched(world, package_store, entry_name)
-			.await;
+	if resolved.watch_dir.is_some() && config.watch {
+		return entry_build::load_watched(world, resolved, cache).await;
 	}
-	// otherwise the plain one-shot build. The binary stays unopinionated: it
+	// otherwise the plain one-shot load. The binary stays unopinionated: it
 	// simply loads, and the entry's own markup decides how it runs by carrying
 	// a `CallOnReady` or not.
 	#[cfg(any(target_arch = "wasm32", not(feature = "client_io")))]
 	let _ = config;
-	#[cfg(all(not(feature = "client_io"), not(target_arch = "wasm32")))]
-	let _ = watch_dir;
-	let sources =
-		entry_build::read_sources(&package_store, entry_name.clone(), prescan)
-			.await?;
-	world
-		.with(move |world: &mut World| -> Result {
-			entry_build::build_root(
-				world,
-				package_store,
-				sources,
-				PackageStore,
-			)?;
-			Ok(())
-		})
-		.await
+	entry_build::load_entry(world, &resolved, cache, PackageStore).await?;
+	Ok(())
 }
 
 /// The `--required-features` knob as a [`RequireCfg`]: verify this binary was
@@ -188,18 +162,20 @@ async fn build_entry(
 /// The knob is a list, so it lowers to a conjunction of `feature:` atoms, which
 /// is the same condition an entry would have written by hand.
 fn features_self_check(
+	world: &mut World,
 	config: &BootstrapConfig,
 	forwards_argv: bool,
-) -> Option<RequireCfg> {
+) -> Result {
 	if forwards_argv || config.required_features.is_empty() {
-		return None;
+		return Ok(());
 	}
-	Some(RequireCfg::new(
+	let required = RequireCfg::new(
 		config
 			.required_features
 			.iter()
 			.map(|feature| format!("feature:{feature}"))
 			.collect::<Vec<_>>()
 			.join(" && "),
-	))
+	);
+	RequireCfg::assert_all(world, [&required])
 }

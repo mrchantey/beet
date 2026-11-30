@@ -8,8 +8,7 @@
 //!   can capture whatever the call site holds. Any `FnOnce(&mut App)` is one,
 //!   which a constructor returns as `impl Installer`.
 //! - [`TypeInstaller`], installed by type: `app.install_types::<Route>()`. A
-//!   template registers its type, type data and schema, a prescan registers
-//!   itself to act before the build.
+//!   template registers its type, type data and schema.
 //!
 //! A bevy [`Plugin`], a collection of things to happen, is both, installed
 //! only when absent so a plugin pulling in what it needs composes with one
