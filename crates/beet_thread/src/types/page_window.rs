@@ -1,6 +1,7 @@
 //! [`PageWindow`], a thread a page opens for its request, joined when a
 //! surface holds the page.
 use crate::prelude::*;
+use crate::realtime::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -33,7 +34,10 @@ use bevy::ecs::world::DeferredWorld;
 ///    joining ([`ThreadJoins::join`]), through the route's [`HoldThread`]
 ///    when the mount was the route's: a held thread's behavior starts with
 ///    its first window and stops a linger after its last leaves, which is
-///    this page despawning, ie navigated away from or its client gone.
+///    this page despawning, ie navigated away from or its client gone;
+/// 4. when the request asks, by a `voice` param ([`VoiceParams`]), turning
+///    voice on in the thread, its canonical window's state flipped through
+///    the page's thread ([`VoiceState::set`]).
 ///
 /// Each page has its own window, so the page each surface has its own of is
 /// a [`PrefabPage`], every surface on a url sitting in its thread beside the
@@ -239,7 +243,13 @@ impl PageWindow {
 			Thread::resolve(world, route, Some(&mount), &entry).await?;
 		Thread::open(world, window, &resolved).await?;
 		if live {
+			let parts = entry.parts().clone();
 			ThreadJoins::join(world, window, resolved, hold).await?;
+			world
+				.with(move |world: &mut World| {
+					VoiceState::enter(world, window, &parts)
+				})
+				.await?;
 		}
 		Ok(())
 	}
@@ -285,6 +295,17 @@ pub(crate) mod page_test {
 </Thread>
 "#;
 
+	/// A spoken chat, the person first, its agent carrying a voice.
+	const SPOKEN: &str = r#"
+<Thread {Sequence}>
+	<CreateActor name="System" kind="System"><CreatePost text="be brief"/></CreateActor>
+	<Repeat><Sequence>
+		<CreateActor name="Person" kind="User" {UserInput}/>
+		<CreateActor name="Agent" kind="Agent" {(MockPostStreamer, RealtimeStreamer)}/>
+	</Sequence></Repeat>
+</Thread>
+"#;
+
 	/// A document page holding a window of its own person.
 	const WINDOW: &str = r#"
 <Fragment>
@@ -298,6 +319,7 @@ pub(crate) mod page_test {
 		("Stream.bsx", STREAM),
 		("Seeded.bsx", SEEDED),
 		("Window.bsx", WINDOW),
+		("Spoken.bsx", SPOKEN),
 	];
 
 	/// A `PrefabPage` route at `path` mounting `mount`, `spread` beside it,
@@ -363,6 +385,7 @@ pub(crate) mod page_test {
 			held("stream", "Stream.bsx", "0s"),
 			held("linger", "Stream.bsx", "300ms"),
 			held("seeded", "Seeded.bsx", "0s"),
+			held("spoken", "Spoken.bsx", "0s"),
 			person("ann", "Ann"),
 			person("bob", "Bob"),
 			page(
@@ -443,6 +466,56 @@ mod test {
 		page_windows(app.world_mut()).xpect_empty();
 	}
 
+	/// A page's `voice` param turns voice on in its held thread, flipping
+	/// the canonical window's state rather than its own, and the page's
+	/// window turns it off again through its thread.
+	#[beet_core::test]
+	async fn a_page_turns_voice_on_in_its_held_thread() {
+		let (mut app, router, _) = pages().await;
+		app.world_mut()
+			.entity_mut(router)
+			.insert(MockRealtime::with_script([
+				MockVoice::Said("hello".into()),
+				MockVoice::Reply("hi".into()),
+			]));
+		let surface =
+			open_page(&mut app, router, "spoken/rust?voice=true").await;
+		let canonical = canonical(app.world_mut());
+		let page = window_of(app.world_mut(), surface);
+		pump_until(&mut app, "answered", |world| {
+			window_texts(world, page).contains(&"hi".to_string())
+		});
+		window_texts(app.world(), canonical)
+			.xpect_eq(["be brief", "hello", "hi"].map(String::from).to_vec());
+		VoiceState::is_on(app.world(), canonical).xpect_true();
+		app.world().get::<VoiceState>(page).xpect_none();
+		app.world_mut().trigger(SetVoice {
+			entity: page,
+			on: false,
+			actor: None,
+		});
+		pump_until(&mut app, "turned off", |world| {
+			!VoiceState::is_on(world, canonical)
+		});
+		app.world()
+			.get::<ThreadRecords>(page)
+			.unwrap()
+			.posts()
+			.iter()
+			.filter(|post| {
+				matches!(
+					post.kind(),
+					PostKind::VoiceOpened | PostKind::VoiceClosed
+				)
+			})
+			.map(|post| post.kind().to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"voice_opened".to_string(),
+				"voice_closed".to_string(),
+			]);
+	}
+
 	/// A reload, and a navigation to the same url, while the agent streams
 	/// keep its turn running with a linger of zero: the incoming page's
 	/// window joins before the outgoing one leaves.
@@ -483,7 +556,10 @@ mod test {
 		held(app.world_mut()).xpect_eq(root);
 		streams(app.world(), lingering, "thinking").xpect_true();
 		navigate(&mut app, surface, "/elsewhere").await;
-		pump_until(&mut app, "torn down", |world| held(world).is_empty());
+		pump_until_yielding(&mut app, "torn down", |world| {
+			held(world).is_empty()
+		})
+		.await;
 
 		navigate(&mut app, surface, "/stream/rust").await;
 		let canonical = canonical(app.world_mut());
@@ -492,7 +568,10 @@ mod test {
 		});
 		let root = held(app.world_mut());
 		navigate(&mut app, surface, "/elsewhere").await;
-		pump_until(&mut app, "torn down", |world| held(world).is_empty());
+		pump_until_yielding(&mut app, "torn down", |world| {
+			held(world).is_empty()
+		})
+		.await;
 		texts(&stored(&store, "stream/rust").await[0].1).xpect_eq(vec![
 			"be brief".to_string(),
 			"thinking (Interrupted)".to_string(),
@@ -513,7 +592,10 @@ mod test {
 			streams(world, canonical, "thinking")
 		});
 		app.world_mut().entity_mut(surface).despawn();
-		pump_until(&mut app, "torn down", |world| held(world).is_empty());
+		pump_until_yielding(&mut app, "torn down", |world| {
+			held(world).is_empty()
+		})
+		.await;
 		page_windows(app.world_mut()).xpect_empty();
 		texts(&stored(&store, "stream/rust").await[0].1).xpect_eq(vec![
 			"be brief".to_string(),
@@ -536,9 +618,10 @@ mod test {
 		pump_until(&mut app, "seeding", |_| calls.get() > 0);
 		app.world_mut().entity_mut(surface).despawn();
 		gate.release();
-		pump_until(&mut app, "torn down", |world| {
+		pump_until_yielding(&mut app, "torn down", |world| {
 			held(world).is_empty() && page_windows(world).is_empty()
-		});
+		})
+		.await;
 		app.world_mut()
 			.query_filtered::<(), With<Thread>>()
 			.iter(app.world())

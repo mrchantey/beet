@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use crate::realtime::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -51,7 +52,9 @@ use beet_net::prelude::*;
 ///
 /// A thread under it declaring a [`MountThreadStore`] continues the newest
 /// thread in the mount's path, filled from the start request, so a restart
-/// resumes; declaring none, it starts a thread every run.
+/// resumes; declaring none, it starts a thread every run. A start request
+/// with `--voice` ([`VoiceParams`]) turns voice on in each thread holding
+/// behavior, so its agents carrying a [`RealtimeStreamer`] speak.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(CallOnStart)]
@@ -75,6 +78,7 @@ impl RunThread {
 				// the params ride the start request, never a global env read
 				let entry = ThreadEntry::parse(cx.input.parts().clone())?;
 				let threads = Self::enter_all(&entity, &entry).await?;
+				Self::voice_all(entity.world(), &threads, &entry).await?;
 				// the canonical action, resolved by its own signature: an endless
 				// `Repeat` never returns, a finite loop completes while the servers
 				// stay parked.
@@ -135,6 +139,29 @@ impl RunThread {
 			Thread::enter(world.clone(), *thread, entry.clone()).await?;
 		}
 		threads.xok()
+	}
+
+	/// Turn voice on in each of `threads` holding behavior when the start
+	/// request asks, `--voice` ([`VoiceParams`]).
+	async fn voice_all(
+		world: &AsyncWorld,
+		threads: &[Entity],
+		entry: &ThreadEntry,
+	) -> Result {
+		let threads = threads.to_vec();
+		let parts = entry.parts().clone();
+		world
+			.with(move |world: &mut World| -> Result {
+				for thread in threads {
+					if world.with_state::<ThreadWindows, _>(|windows| {
+						windows.holds_behavior(thread)
+					}) {
+						VoiceState::enter(world, thread, &parts)?;
+					}
+				}
+				Ok(())
+			})
+			.await
 	}
 
 	/// Wait for the records of each of `threads` to reach its store

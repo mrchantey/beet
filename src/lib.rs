@@ -13,6 +13,8 @@ mod beet_plugins;
 // pub use beet_build as build;
 #[cfg(feature = "action")]
 pub use beet_action as action;
+#[cfg(feature = "av")]
+pub use beet_av as av;
 pub use beet_core as core;
 pub use beet_core::cross_log;
 pub use beet_core::cross_log_error;
@@ -27,8 +29,6 @@ pub use beet_core::test_main;
 pub use beet_core::test_runner;
 #[cfg(any(feature = "testing", feature = "testing_embedded"))]
 pub use beet_core::testing;
-#[cfg(feature = "av")]
-pub use beet_av as av;
 // the `extra` crate, gated on the `examples` feature (the feature keeps its name).
 #[cfg(feature = "examples")]
 pub use beet_extra as extra;

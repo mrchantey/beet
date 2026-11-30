@@ -587,7 +587,9 @@ mod test {
 	/// Scrolled to its top, a view reads its window's older posts, keeping
 	/// the reader's place, and a view scrolled up stays put while posts
 	/// arrive.
-	#[beet_core::test]
+	// serving two hundred stored posts outlasts the 5s default in a debug
+	// wasm build
+	#[beet_core::test(timeout_ms = 30000)]
 	async fn scrolling_up_reads_older_posts() {
 		let (mut app, surface, window, _) = serve_stored(200, 20).await;
 		drive_until(&mut app, surface, "line 000199");

@@ -70,6 +70,60 @@ struct HtmlEventListenerInner<T> {
 	pub closure: Closure<dyn FnMut(T)>,
 }
 
+impl<T> HtmlEventListenerInner<T>
+where
+	T: 'static + FromWasmAbi,
+{
+	/// Subscribe `func` to `name` events on `target`.
+	fn subscribe(
+		name: &'static str,
+		target: EventTarget,
+		func: impl 'static + FnMut(T),
+	) -> Self {
+		let closure = Closure::wrap(Box::new(func) as Box<dyn FnMut(T)>);
+		target
+			.add_event_listener_with_callback(
+				name,
+				closure.as_ref().unchecked_ref(),
+			)
+			.unwrap();
+		Self {
+			name,
+			target,
+			closure,
+		}
+	}
+}
+
+/// A DOM event handler run inside the browser's dispatch, ie wiring a peer's
+/// remote track into an `<audio>` element while no rust future is polling.
+/// Unsubscribes on drop, so it never outlives the state it captured; where a
+/// rust task consumes the events, [`HtmlEventListener`] queues them instead.
+pub struct HtmlEventHandler<T: 'static = web_sys::Event> {
+	/// Held for its drop, which unsubscribes.
+	_subscription: HtmlEventListenerInner<T>,
+}
+
+impl<T> HtmlEventHandler<T>
+where
+	T: 'static + FromWasmAbi,
+{
+	/// Run `func` on each `name` event of `target`.
+	pub fn new(
+		name: &'static str,
+		target: impl Into<EventTarget>,
+		func: impl 'static + FnMut(T),
+	) -> Self {
+		Self {
+			_subscription: HtmlEventListenerInner::subscribe(
+				name,
+				target.into(),
+				func,
+			),
+		}
+	}
+}
+
 impl<T> Drop for HtmlEventListenerInner<T> {
 	fn drop(&mut self) {
 		let closure: &Function = self.closure.as_ref().unchecked_ref();
@@ -140,25 +194,17 @@ where
 		target: impl Into<EventTarget>,
 		mut filter: impl 'static + FnMut(&T) -> bool,
 	) -> Self {
-		let target = target.into();
 		let sender = self.sender.clone();
-		let closure = Closure::wrap(Box::new(move |value: T| {
-			// Ignore send errors if receiver was dropped.
-			if filter(&value) {
-				let _ = sender.try_send(value);
-			}
-		}) as Box<dyn FnMut(T)>);
-		target
-			.add_event_listener_with_callback(
-				name,
-				closure.as_ref().unchecked_ref(),
-			)
-			.unwrap();
-		self.listeners.push(HtmlEventListenerInner {
+		self.listeners.push(HtmlEventListenerInner::subscribe(
 			name,
-			target,
-			closure,
-		});
+			target.into(),
+			move |value: T| {
+				// Ignore send errors if receiver was dropped.
+				if filter(&value) {
+					let _ = sender.try_send(value);
+				}
+			},
+		));
 		self
 	}
 
@@ -224,6 +270,24 @@ mod tests {
 
 		let ev = clicks.next_event().await.unwrap();
 		ev.type_().xpect_eq("click");
+	}
+
+	/// A handler runs inside the dispatch and stops once dropped.
+	#[crate::test(browser)]
+	fn a_handler_runs_until_dropped() {
+		let button: HtmlButtonElement = doc::create_button();
+		doc::append_child(&button);
+		let clicks = Store::<usize>::default();
+		let handler = super::HtmlEventHandler::<MouseEvent>::new(
+			"click",
+			button.clone(),
+			move |_| clicks.set(clicks.get() + 1),
+		);
+		button.click();
+		clicks.get().xpect_eq(1);
+		drop(handler);
+		button.click();
+		clicks.get().xpect_eq(1);
 	}
 
 	/// Several subscriptions feed one queue in firing order, a filter drops

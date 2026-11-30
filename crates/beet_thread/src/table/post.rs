@@ -130,6 +130,10 @@ pub enum PostKind {
 	Deleted,
 	/// A log: a summary of everything up to its subject.
 	Compaction,
+	/// A log: a person turned voice on ([`VoiceOpened`]).
+	VoiceOpened,
+	/// A log: a person turned voice off ([`VoiceClosed`]).
+	VoiceClosed,
 	/// A log of another crate, ie `beet_eval/decision`.
 	Other(SmolStr),
 }
@@ -151,6 +155,8 @@ impl PostKind {
 			Self::Edited => "edited",
 			Self::Deleted => "deleted",
 			Self::Compaction => "compaction",
+			Self::VoiceOpened => "voice_opened",
+			Self::VoiceClosed => "voice_closed",
 			Self::Other(name) => name,
 		}
 	}
@@ -172,6 +178,8 @@ impl PostKind {
 			"edited" => Self::Edited,
 			"deleted" => Self::Deleted,
 			"compaction" => Self::Compaction,
+			"voice_opened" => Self::VoiceOpened,
+			"voice_closed" => Self::VoiceClosed,
 			other => Self::Other(other.into()),
 		}
 	}
@@ -185,6 +193,8 @@ impl PostKind {
 				| Self::Edited
 				| Self::Deleted
 				| Self::Compaction
+				| Self::VoiceOpened
+				| Self::VoiceClosed
 				| Self::Other(_)
 		)
 	}

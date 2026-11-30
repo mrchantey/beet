@@ -729,15 +729,24 @@ pub(crate) fn follow_thread_scroll(
 /// layout pass and the clamp that gives the containers their extent.
 const FOLLOW_FRAMES: u8 = 4;
 
-/// The text a row shows: a log post as a divider line, a join naming its
-/// actor, a compaction how far it covers, never its text, and any other kind
-/// by its name, and any other post as its body.
+/// The text a row shows: a log post as a divider line, a join and a voice
+/// flip naming their actor, a compaction how far it covers, never its text,
+/// and any other kind by its name, and any other post as its body.
 fn row_text(view: &AuthoredPost) -> String {
 	if view.post.is_deleted() {
 		return "(deleted)".to_string();
 	}
 	if SessionOpened::opens(view.post) {
 		return format!("── {} joined ──", view.actor.name());
+	}
+	match view.post.kind() {
+		PostKind::VoiceOpened => {
+			return format!("── {} turned voice on ──", view.actor.name());
+		}
+		PostKind::VoiceClosed => {
+			return format!("── {} turned voice off ──", view.actor.name());
+		}
+		_ => {}
 	}
 	if view.post.kind() == &PostKind::Compaction {
 		let through = view

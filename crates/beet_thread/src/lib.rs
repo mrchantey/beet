@@ -23,6 +23,26 @@ pub mod prelude {
 	#[cfg(feature = "agent")]
 	pub use crate::providers::*;
 	pub use crate::realtime;
+	pub use crate::realtime::AudioLevels;
+	#[cfg(feature = "agent")]
+	pub use crate::realtime::MockRealtime;
+	#[cfg(feature = "agent")]
+	pub use crate::realtime::MockRecord;
+	#[cfg(feature = "agent")]
+	pub use crate::realtime::MockVoice;
+	pub use crate::realtime::RealtimeConnection;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::RealtimeStreamer;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::Respond;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::SetMuted;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::SetVoice;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::VoiceParams;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::VoiceState;
 	pub use crate::streaming::*;
 	pub use crate::table::*;
 	pub use crate::tool::*;

@@ -10,6 +10,25 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
+/// The log of a person turning voice on, authored by them: a model reads
+/// nothing of it and a view shows it as a divider. Voice is the
+/// [`realtime`](crate::realtime) module's.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceOpened {}
+
+impl LogKind for VoiceOpened {
+	const KIND: &'static str = "voice_opened";
+}
+
+/// The log of a person turning voice off, authored by them, read as
+/// [`VoiceOpened`] is.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceClosed {}
+
+impl LogKind for VoiceClosed {
+	const KIND: &'static str = "voice_closed";
+}
+
 /// A kind of log post, its fields the post's body.
 pub trait LogKind: Serialize + serde::de::DeserializeOwned {
 	/// The kind's name, a [`PostKind`]. A kind outside beet_thread prefixes

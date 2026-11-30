@@ -7,6 +7,8 @@ use beet_net::prelude::*;
 use beet_router::prelude::*;
 
 #[cfg(feature = "action")]
+use crate::realtime::*;
+#[cfg(feature = "action")]
 use beet_action::prelude::*;
 
 #[derive(Default)]
@@ -68,9 +70,17 @@ impl Plugin for ThreadPlugin {
 			.install_types::<(CompactInstructions, ReadPosts)>()
 			.register_type::<ReadPostsCall>()
 			.add_observer(interrupt_turn)
+			// voice: an agent's voice, its thread's voice flipped from any
+			// window, and the scripted provider
+			.register_type::<RealtimeStreamer>()
+			.register_type::<Respond>()
+			.register_type::<VoiceParams>()
+			.add_observer(set_voice)
+			.add_observer(set_muted)
 			.add_systems(
 				PostUpdate,
-				(interrupt_on_post, pass_person_turns).after(sync_windows),
+				(interrupt_on_post, pass_person_turns, forward_posts)
+					.after(sync_windows),
 			)
 			.add_observer(insert_tool_definition);
 
@@ -84,6 +94,10 @@ impl Plugin for ThreadPlugin {
 			// the scripted mock, so a scene runs its agents with no network
 			.register_type::<MockPostStreamer>()
 			.register_type::<MockTurn>()
+			// the scripted realtime provider, so a spoken thread runs with
+			// no audio and no network
+			.register_type::<crate::realtime::MockRealtime>()
+			.register_type::<crate::realtime::MockVoice>()
 			.install_types::<ModelStreamer>();
 
 		app

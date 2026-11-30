@@ -675,6 +675,25 @@ pub(crate) mod held_test {
 		panic!("never {what}");
 	}
 
+	/// [`pump_until`], yielding to the host between updates, so a timer
+	/// waiting on the host's event loop fires, ie a linger's `setTimeout` on
+	/// wasm, which a synchronous loop never lets run.
+	pub async fn pump_until_yielding(
+		app: &mut App,
+		what: &str,
+		holds: impl Fn(&mut World) -> bool,
+	) {
+		let start = Instant::now();
+		while start.elapsed() < Duration::from_secs(10) {
+			if holds(app.world_mut()) {
+				return;
+			}
+			app.update();
+			time_ext::sleep(Duration::ZERO).await;
+		}
+		panic!("never {what}");
+	}
+
 	/// Update `app` for `duration`.
 	pub fn pump_for(app: &mut App, duration: Duration) {
 		let start = Instant::now();
@@ -1217,7 +1236,10 @@ mod test {
 		streams(app.world(), second, "thinking").xpect_true();
 
 		app.world_mut().entity_mut(second).despawn();
-		pump_until(&mut app, "torn down", |world| held(world).is_empty());
+		pump_until_yielding(&mut app, "torn down", |world| {
+			held(world).is_empty()
+		})
+		.await;
 		texts(&stored(&store, "linger/rust").await[0].1).xpect_eq(vec![
 			"be brief".to_string(),
 			"thinking (Interrupted)".to_string(),

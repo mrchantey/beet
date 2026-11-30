@@ -28,4 +28,8 @@ pub enum VoiceIdsShared {
 	#[serde(rename = "verse")]
 	#[default]
 	Verse,
+	#[serde(rename = "marin")]
+	Marin,
+	#[serde(rename = "cedar")]
+	Cedar,
 }

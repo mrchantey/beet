@@ -1,6 +1,6 @@
-//! The WebRTC transport for a realtime session: microphone audio up, model
-//! audio down, and the `oai-events` data channel carrying both directions of
-//! realtime events as JSON text.
+//! The browser's transport for a realtime connection: microphone audio up,
+//! model audio down, and the `oai-events` data channel carrying both
+//! directions of realtime events as JSON text.
 //!
 //! Speaks beet's [`Result`]: each web-sys call converts its [`JsValue`] error
 //! via [`map_jserr`], so a bevy error (eg `document_ext::media_devices`) flows
@@ -16,63 +16,72 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlAudioElement;
 use web_sys::MediaDevices;
 use web_sys::MediaStreamConstraints;
+use web_sys::MediaStreamTrack;
 use web_sys::MessageEvent;
 use web_sys::RtcDataChannel;
 use web_sys::RtcPeerConnection;
 use web_sys::RtcSessionDescriptionInit;
 use web_sys::RtcTrackEvent;
 
-/// A live realtime session over WebRTC.
+/// A browser's live realtime session over WebRTC, the [`RealtimeLink`] of a
+/// [`RealtimeConnection`] on wasm.
 ///
 /// Owns every browser-side resource: the peer connection, the data channel,
-/// the detached `<audio>` sink and the `track` handler wiring remote audio
-/// into it. Dropping the connection closes the peer connection and clears the
-/// handler, so nothing leaks and no callback outlives its rust state (the
-/// `web_utils` lifetime rule; never `Closure::forget`).
-pub struct RealtimeConnection {
+/// the microphone's track, the detached `<audio>` sink and the `track`
+/// handler wiring remote audio into it. Dropping it closes the peer
+/// connection and unsubscribes the handler, so nothing leaks and no callback
+/// outlives its rust state.
+struct WebRtcLink {
 	pc: RtcPeerConnection,
 	dc: RtcDataChannel,
-	/// remote model audio plays through this detached element; it works
-	/// unattached, or mount it via [`Self::audio`].
-	audio: HtmlAudioElement,
-	/// the `track` property handler: applied synchronously by the browser, so
-	/// remote audio attaches even while no rust future is polling. Held here
-	/// for exactly the connection's lifetime.
-	_on_track: Closure<dyn FnMut(RtcTrackEvent)>,
-	/// server events, a stream of `message` events on the data channel.
+	/// the microphone, disabled while muted, so it sends silence
+	microphone: MediaStreamTrack,
+	/// remote model audio plays through this detached element
+	_audio: HtmlAudioElement,
+	/// applied inside the browser's dispatch, so remote audio attaches even
+	/// while no rust future is polling
+	_on_track: HtmlEventHandler<RtcTrackEvent>,
+	/// server events, a stream of `message` events on the data channel
 	messages: HtmlEventListener<MessageEvent>,
 }
 
-impl RealtimeConnection {
-	/// The `<audio>` element remote model audio plays through, for callers that
-	/// want to mount or control it.
-	pub fn audio(&self) -> &HtmlAudioElement { &self.audio }
-
-	/// Send a client event onto the data channel as JSON text.
-	pub fn send(&self, event: &Value) -> Result {
-		self.dc.send_with_str(&event.to_json_string()).map_jserr()
+impl RealtimeLink for WebRtcLink {
+	fn send(&mut self, event: &RealtimeClientEvent) -> Result {
+		self.dc.send_with_str(&event.to_json()?).map_jserr()
 	}
 
-	/// The next server event, parsed from the data channel's JSON text into a
-	/// [`Value`]. `None` once the channel closes.
-	pub async fn recv(&mut self) -> Option<Result<Value>> {
-		let ev = self.messages.next_event().await?;
-		Some(Self::parse_event(ev))
+	fn recv(
+		&mut self,
+	) -> LocalBoxedFuture<'_, Option<Result<RealtimeServerEvent>>> {
+		Box::pin(async move {
+			let ev = self.messages.next_event().await?;
+			Some(Self::parse_event(ev))
+		})
 	}
 
-	fn parse_event(ev: MessageEvent) -> Result<Value> {
+	fn set_muted(&mut self, muted: bool) {
+		self.microphone.set_enabled(!muted);
+	}
+
+	/// The browser's levels are not measured, so both read zero.
+	fn levels(&self) -> AudioLevels { AudioLevels::default() }
+}
+
+impl WebRtcLink {
+	fn parse_event(ev: MessageEvent) -> Result<RealtimeServerEvent> {
 		let Some(text) = ev.data().as_string() else {
 			bevybail!("expected a text data channel message");
 		};
-		Value::parse_json(&text)
+		RealtimeServerEvent::parse_json(&text)
 	}
 }
 
-impl Drop for RealtimeConnection {
+impl Drop for WebRtcLink {
 	fn drop(&mut self) {
-		// closed first, so the cleared handler can never miss a live event
+		// closed first, so the handler unsubscribing can never miss a live
+		// event
 		self.pc.close();
-		self.pc.set_ontrack(None);
+		self.microphone.stop();
 	}
 }
 
@@ -85,18 +94,16 @@ pub(super) async fn connect_webrtc(
 ) -> Result<RealtimeConnection> {
 	let pc = RtcPeerConnection::new().map_jserr()?;
 
-	// remote model audio plays through a detached element; the `track` property
-	// handler applies synchronously in the browser, so it wires up even though
-	// no rust future is polling. Owned by the returned connection.
+	// remote model audio plays through a detached element, wired inside the
+	// browser's dispatch so it attaches though no rust future is polling
 	let audio = HtmlAudioElement::new().map_jserr()?;
 	audio.set_autoplay(true);
 	let on_track = {
 		let audio = audio.clone();
-		Closure::from_func(move |ev: RtcTrackEvent| {
+		HtmlEventHandler::new("track", pc.clone(), move |ev: RtcTrackEvent| {
 			audio.set_src_object(Some(ev.streams().get(0).unchecked_ref()));
 		})
 	};
-	pc.set_ontrack(Some(on_track.as_ref().unchecked_ref()));
 
 	// microphone input; `document_ext::media_devices` fails with remedies on an
 	// insecure origin instead of a cryptic getUserMedia TypeError
@@ -111,7 +118,9 @@ pub(super) async fn connect_webrtc(
 		.map_jserr()?
 		.dyn_into::<web_sys::MediaStream>()
 		.map_jserr()?;
-	pc.add_track_0(stream.get_tracks().get(0).unchecked_ref(), &stream);
+	let microphone: MediaStreamTrack =
+		stream.get_tracks().get(0).unchecked_into();
+	pc.add_track_0(&microphone, &stream);
 
 	// the event channel; listeners registered before negotiation so no event
 	// can slip past unobserved.
@@ -161,27 +170,21 @@ pub(super) async fn connect_webrtc(
 		.ok_or_else(|| bevyhow!("data channel closed before opening"))?;
 	debug!("data channel open");
 
-	let connection = RealtimeConnection {
+	let mut connection = RealtimeConnection::new(WebRtcLink {
 		pc,
 		dc,
-		audio,
+		microphone,
+		_audio: audio,
 		_on_track: on_track,
 		messages,
-	};
+	});
 	// align the live session with the requested settings (instructions, voice,
 	// ..): the session was created server-side, but an updated request or a
 	// reconnect re-applies them here.
-	connection.send(&session_update(&request)?)?;
+	connection.send(&RealtimeClientEvent::SessionUpdate {
+		session: Value::from_serde(&request)?,
+	})?;
 	Ok(connection)
-}
-
-/// The `session.update` client event applying `request`'s session settings.
-fn session_update(request: &RealtimeSessionCreateRequest) -> Result<Value> {
-	value!({
-		"type": "session.update",
-		"session": (Value::from_serde(request)?),
-	})
-	.xok()
 }
 
 /// The wire name a [`Model`] serializes to, ie `gpt-4o-realtime-preview`.

@@ -29,41 +29,47 @@
 //!
 //! # The connection
 //!
-//! - **Realtime streamer.** `RealtimeStreamer{voice:"..", respond}` on an
+//! - **Realtime streamer.** [`RealtimeStreamer`]`{voice:"..", respond}` on an
 //!   agent actor, configuration beside its text streamer and never a second
 //!   action, since an entity has one action. The actor's one turn action takes
 //!   the turn on the connection while voice is on, and through its text
-//!   streamer while it is off.
+//!   streamer while it is off, the choice made in
+//!   [`post_streamer_action_stateful`](crate::prelude::post_streamer_action_stateful),
+//!   which every text streamer's action runs.
 //! - **Who responds.** Whether beet or the provider starts the agent's
 //!   responses, the agent's own setting, never the thread's: under
-//!   `respond: Asked`, the default, a turn asks for one response and ends with
+//!   [`Respond::Asked`], the default, a turn asks for one response and ends with
 //!   it, the provider creating and interrupting nothing; under
-//!   `respond: Provider` a turn holds its connection for the life of the call,
+//!   [`Respond::Provider`] a turn holds its connection for the life of the call,
 //!   the provider's voice detection creating and cancelling responses.
 //! - **Connection.** One live realtime conversation with a provider
-//!   (`RealtimeConnection`): `connect(config)`, `send(event)`, `recv()`,
-//!   `set_muted(bool)` and the microphone and speaker levels. It belongs to
-//!   an agent, so it lives on the agent's behavior entity for as long as voice
+//!   ([`RealtimeConnection`]): `connect(config)`, `send(event)`, `recv()`,
+//!   `set_muted(bool)` and the microphone and speaker levels, its events
+//!   [`RealtimeClientEvent`] and [`RealtimeServerEvent`]. It belongs to an
+//!   agent, so it lives on the agent's behavior entity for as long as voice
 //!   is on, across turns, whoever's turn it is, and hangs up when dropped.
 //!   The same type serves every target: the browser's own peer on wasm, a
-//!   native peer with a microphone, or a transport installed at runtime.
+//!   native peer with a microphone, or a transport installed at runtime
+//!   ([`RealtimeConnection::set_transport`]), as the http transport is. A
+//!   scene may declare its own above the agent ([`RealtimeTransport`]), which
+//!   its connections take instead.
 //! - **The provider's session.** The session settings a connection opens
 //!   with and updates (`RealtimeSession`, `RealtimeSessionCreateRequest`):
 //!   instructions, voice, transcription, voice detection and tools. It is the
 //!   provider's word, and never a thread model session, which is an actor's
 //!   join.
-//! - **Mock.** `MockRealtime{script}`, a connection per instance playing
-//!   scripted server events and recording every client event it receives, so
-//!   a spoken thread is tested as `MockPostStreamer` tests a typed one, with
-//!   no audio and no network.
+//! - **Mock.** `MockRealtime{script}`, a declared transport per instance
+//!   playing scripted server events and recording every client event it
+//!   receives, so a spoken thread is tested as `MockPostStreamer` tests a
+//!   typed one, with no audio and no network.
 //!
 //! # The records are the bus
 //!
 //! - **Pump.** The task owned by the agent's behavior entity moving events
 //!   both ways for as long as its connection is open. The model's transcript
 //!   is appended as posts by the agent; a person's as posts by the thread's
-//!   person, by the rule a composer's post follows (the named actor, else
-//!   the thread's first User actor). Each streaming transcript is a post in
+//!   person, by the rule a composer's post follows: the named actor, the
+//!   person who turned voice on, else the thread's first User actor. Each streaming transcript is a post in
 //!   progress, closed when its transcript completes, so a spoken thread
 //!   persists exactly as a typed one. Every post the pump did not write, a
 //!   typed note or a delegate's progress, is forwarded to the model as a
@@ -74,30 +80,31 @@
 //!   on it as on any post.
 //! - **Priming.** An opening connection is primed from its agent's context
 //!   (`ThreadRecords::model_posts`), never the whole records, by the realtime
-//!   mapper beside the open responses and completions mappers: the seed as
-//!   the provider session's instructions, the agent's newest compaction as
-//!   the note it is read as, the posts after it as conversation items, and
-//!   each run of notes as the one message `ThreadRecords::note` makes. A
-//!   connection reopened mid thread is primed the same way, so it holds what
-//!   was said while it was closed.
+//!   mapper beside the open responses and completions mappers
+//!   ([`RealtimePriming`]): the seed's system and developer posts as the
+//!   provider session's instructions, the agent's newest compaction as the
+//!   note it is read as, every other post of its context as a conversation
+//!   item, and each run of notes as the one message `ThreadRecords::note`
+//!   makes. A connection reopened mid thread is primed the same way, so it
+//!   holds what was said while it was closed.
 //!
 //! # Voice on and off
 //!
 //! - **Voice state.** Whether voice is on, and whether the microphone is
-//!   muted: live state on the thread's canonical window, never part of a
-//!   record. A connection belongs to its agent, so it lives in the canonical
+//!   muted ([`VoiceState`]): live state on the thread's canonical window,
+//!   never part of a record. A connection belongs to its agent, so it lives in the canonical
 //!   window whichever window's surface holds the microphone, and any window,
 //!   a page's included, reads and flips the state through its thread rather
-//!   than its own window, since window sync carries records and no live
-//!   state.
+//!   than its own window ([`VoiceState::set`], [`SetVoice`]), since window
+//!   sync carries records and no live state.
 //! - **Flip.** Each change of voice state is a log post authored by the
 //!   person who made it, `voice_opened` or `voice_closed`, in the thread
 //!   model's closed list of kinds: a model reads nothing of it and a view
 //!   shows it as a divider. Turning voice off closes the connection; turning
 //!   it on opens and primes a new one.
 //! - **Who turns it on.** A thread fixed in an entry (`RunThread`) takes
-//!   `--voice` from its start request. A held thread (`HoldThread`) starts
-//!   from an entry made for it, which keeps none of its first reader's
+//!   `--voice` from its start request ([`VoiceParams`]). A held thread
+//!   (`HoldThread`) starts from an entry made for it, which keeps none of its first reader's
 //!   request, so voice there is turned on by a page's `voice` request param
 //!   or by the surface's toggle, each flipping the canonical window's state.
 //!   A thread run as a function (`ThreadRoute`) takes no `--voice`, since
@@ -107,8 +114,9 @@
 //! # Spoken shapes
 //!
 //! - **Turn based voice.** The agent's turn, under `respond: Asked`, asks for
-//!   one response and ends when the response does. The microphone is muted for the agent's turn and
-//!   the provider's voice detection creates no response of its own, so this
+//!   one response and ends when the response does. The microphone is muted
+//!   for the agent's turn and the provider's voice detection creates no
+//!   response of its own, so this
 //!   shape needs no echo cancellation and works on open speakers. The
 //!   person's turn is `UserInput` unchanged, passing once the last word is
 //!   theirs.
@@ -124,8 +132,9 @@
 //! - **Full duplex voice.** The same actors under a `Parallel`, the agent
 //!   responding by `respond: Provider`, so its turn holds its connection for
 //!   the life of the call. Whether the agent stops when spoken over is its own
-//!   business, so here it is its provider's: the provider's voice detection creates and cancels responses
-//!   as it sees fit, and beet interrupts nothing. The pump records what the
+//!   business, so here it is its provider's: the provider's voice detection
+//!   creates and cancels responses as it sees fit, and beet interrupts
+//!   nothing. The pump records what the
 //!   provider did, a cancelled response closing its post as interrupted and
 //!   dropping queued audio. A call ends by a condition raced against the
 //!   actors (`Race`).
@@ -161,11 +170,31 @@
 //!   same call (its sideband), and is not built.
 #[cfg(target_arch = "wasm32")]
 mod connect_webrtc;
+#[cfg(target_arch = "wasm32")]
+use connect_webrtc::connect_webrtc;
+#[cfg(feature = "agent")]
+mod mock_realtime;
+#[cfg(feature = "agent")]
+pub use mock_realtime::*;
 mod realtime_api;
-#[cfg(target_arch = "wasm32")]
-pub use connect_webrtc::RealtimeConnection;
-#[cfg(target_arch = "wasm32")]
-pub(self) use connect_webrtc::connect_webrtc;
 pub use realtime_api::*;
+#[cfg(feature = "action")]
+mod realtime_call;
+#[cfg(feature = "action")]
+pub(crate) use realtime_call::*;
+mod realtime_connection;
+pub use realtime_connection::*;
+mod realtime_event;
+pub use realtime_event::*;
+mod realtime_mapper;
+pub use realtime_mapper::*;
+#[cfg(feature = "action")]
+mod realtime_streamer;
+#[cfg(feature = "action")]
+pub use realtime_streamer::*;
+#[cfg(feature = "action")]
+mod voice_state;
+#[cfg(feature = "action")]
+pub use voice_state::*;
 mod types;
 pub use types::*;

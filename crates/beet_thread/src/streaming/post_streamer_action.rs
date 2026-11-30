@@ -31,6 +31,10 @@ where
 /// The turn honors [`InterruptTurn`]: the stream is dropped with the tool
 /// calls in flight, the turn closed as interrupted and passed. A turn whose
 /// call is dropped, ie the loser of a `Race`, is closed the same way.
+///
+/// An agent carrying a [`RealtimeStreamer`] takes its turn on its
+/// connection while voice is on in its thread, and through `T` while it is
+/// off ([`realtime`](crate::realtime), "The connection").
 pub async fn post_streamer_action_stateful<T>(
 	cx: ActionContext<T>,
 ) -> Result<Outcome>
@@ -38,13 +42,19 @@ where
 	T: Clone + Component + PostStreamer,
 {
 	let caller = cx.caller.clone();
+	let voiced = RealtimeStreamer::voiced(&caller).await?;
 	let (turn, interrupted) = TurnGuard::begin(caller.clone()).await?;
-	let streamed = pin!(stream_into_records(cx));
+	let streamed = pin!(async move {
+		match voiced {
+			Some(streamer) => streamer.take_turn(cx.caller).await,
+			None => stream_into_records(cx).await.map(|()| false),
+		}
+	});
 	let interrupted = pin!(interrupted);
 	// the losing future drops with the match, the stream and its tool calls
 	// with it
 	let interrupted = match future::select(streamed, interrupted).await {
-		Either::Left((Ok(()), _)) => false,
+		Either::Left((Ok(interrupted), _)) => interrupted,
 		Either::Left((Err(err), _)) => {
 			push_error_post(&caller, err).await?;
 			false
