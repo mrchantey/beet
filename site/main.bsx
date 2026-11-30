@@ -376,7 +376,7 @@ binary serves the records and the comments (`atproto`).
 				primary="#006c4f"
 				secondary="#f028a8"
 				tertiary="#ea8a0c"
-				neutral_light="#f4eede"
+				neutral_light="#f7edcf"
 				neutral_dark="#1b1c1c"
 				neutral_variant="#6a7772"
 				error="#de3730"/>

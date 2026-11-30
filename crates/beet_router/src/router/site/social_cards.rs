@@ -139,6 +139,10 @@ impl SocialCards {
 			.with_input(self.font.clone())
 			.with_resource_type::<ThemeTones>()
 			.with_resource_type::<PackageConfig>()
+			.with_value(ProvenanceValue::new(
+				"CardLayout::SLOT_Y",
+				&CardLayout::SLOT_Y.to_le_bytes(),
+			))
 	}
 
 	/// The store path of the card for the page at route `path`: the route's
@@ -821,15 +825,21 @@ impl TextStyle {
 }
 
 /// The card's fixed geometry: the constants every card shares.
-#[cfg(feature = "site_images")]
 struct CardLayout;
+
+impl CardLayout {
+	/// The card's height.
+	const HEIGHT: f32 = 630.;
+	/// The media slot's height.
+	const SLOT_HEIGHT: u32 = 297;
+	/// The top edge of the vertically centered media slot.
+	const SLOT_Y: f32 = (Self::HEIGHT - Self::SLOT_HEIGHT as f32) / 2.;
+}
 
 #[cfg(feature = "site_images")]
 impl CardLayout {
 	/// The card's width, the size every platform's large preview asks for.
 	const WIDTH: f32 = 1200.;
-	/// The card's height.
-	const HEIGHT: f32 = 630.;
 	/// The margin around everything.
 	const MARGIN: f32 = 72.;
 	/// The `Primary` band along the foot.
@@ -838,13 +848,10 @@ impl CardLayout {
 	const LOGO: f32 = 72.;
 	/// The media slot's left edge.
 	const SLOT_X: f32 = 600.;
-	/// The media slot's top edge.
-	const SLOT_Y: f32 = Self::MARGIN;
+
 	/// The media slot's width, 16:9 with its height so a video's frame fills
 	/// it whole.
 	const SLOT_WIDTH: u32 = 528;
-	/// The media slot's height.
-	const SLOT_HEIGHT: u32 = 297;
 	/// The media slot's corner radius.
 	const SLOT_RADIUS: f32 = 20.;
 	/// The gap between the text column and the media slot.
@@ -1512,13 +1519,24 @@ mod test {
 			.get_pixel(slot_center.0, slot_center.1)
 			.0
 			.xpect_eq(RED);
-		// below the slot and right of the text column, the frame alone
+		let card_center = CardLayout::HEIGHT as u32 / 2;
+		let half_slot = CardLayout::SLOT_HEIGHT / 2;
 		let background = ThemeTones::default()
 			.resolve(ColorScheme::Light, material::colors::Background)
 			.unwrap()
 			.to_srgba()
 			.to_u8_array();
-		drawn.get_pixel(1150, 450).0.xpect_eq(background);
+		for offset in [card_center - half_slot - 2, card_center + half_slot + 2]
+		{
+			drawn
+				.get_pixel(slot_center.0, offset)
+				.0
+				.xpect_eq(background);
+		}
+		drawn
+			.get_pixel(slot_center.0, card_center + half_slot - 2)
+			.0
+			.xpect_eq(RED);
 		store
 			.insert(
 				&fwd_path!("media/cover.png"),
