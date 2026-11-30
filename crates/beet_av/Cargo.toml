@@ -28,11 +28,11 @@ required-features = ["cpal", "resample", "echo", "opus"]
 
 [features]
 default = ["std", "ring"]
-std = ["beet_core/std"]
+std = ["beet_core/std", "concurrent-queue?/std"]
 # The lock-free rings a device callback copies through, the handles over them
 # and the scripted devices: what a backend reaches for, a downstream one
 # included. Off for a build wanting only the seam's types.
-ring = ["dep:crossbeam-queue"]
+ring = ["dep:concurrent-queue"]
 # The native backend: devices through cpal, each callback copying into the
 # preallocated lock-free ring. On Linux it reaches PipeWire natively, so it
 # needs the PipeWire and ALSA headers and libclang.
@@ -59,9 +59,10 @@ action = ["std", "dep:beet_action"]
 beet_core = { workspace = true }
 beet_action = { workspace = true, features = ["std", "reflect"], optional = true }
 # The lock-free ring a device callback copies into: no allocation, lock or log.
-crossbeam-queue = { version = "0.3", default-features = false, features = [
-	"alloc",
-], optional = true }
+# The smol family's bounded queue, already beneath async-channel and
+# async-executor, no_std, with a `portable-atomic` polyfill for targets lacking
+# atomics.
+concurrent-queue = { version = "2", default-features = false, optional = true }
 # Resampling between a device's rate and 48 kHz. Default features off drop the
 # fft resampler, which beet_av does not use.
 rubato = { version = "5", default-features = false, optional = true }

@@ -1238,8 +1238,8 @@ version = "0.0.9"
 dependencies = [
  "beet_action",
  "beet_core",
+ "concurrent-queue",
  "cpal 0.18.2",
- "crossbeam-queue",
  "js-sys",
  "opus",
  "rubato",

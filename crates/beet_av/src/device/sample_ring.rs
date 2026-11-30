@@ -4,10 +4,10 @@
 //! ring is made, so any backend's callback can use them, a downstream one
 //! included.
 use crate::prelude::*;
+use concurrent_queue::ConcurrentQueue;
 use core::sync::atomic::AtomicBool;
 use core::sync::atomic::AtomicU32;
 use core::sync::atomic::Ordering;
-use crossbeam_queue::ArrayQueue;
 
 /// What a microphone's callback captured, waiting to be read: the device
 /// pushes ([`Self::push`]) and the reader pops ([`Self::pop`]). A push
@@ -15,7 +15,7 @@ use crossbeam_queue::ArrayQueue;
 /// the newest audio rather than stalling the device.
 pub struct CaptureRing {
 	format: AudioFormat,
-	queue: ArrayQueue<Slot>,
+	queue: ConcurrentQueue<Slot>,
 	meter: PeakMeter,
 	/// a push found the ring full since the last read
 	overrun: AtomicBool,
@@ -33,8 +33,8 @@ pub struct CaptureRing {
 /// dropped at once.
 pub struct PlaybackRing {
 	format: AudioFormat,
-	queue: ArrayQueue<Slot>,
-	rendered: ArrayQueue<Slot>,
+	queue: ConcurrentQueue<Slot>,
+	rendered: ConcurrentQueue<Slot>,
 	meter: PeakMeter,
 	epoch: AtomicU32,
 	/// samples queued and not yet played
@@ -87,7 +87,7 @@ impl CaptureRing {
 	pub fn new(format: AudioFormat) -> Self {
 		Self {
 			format,
-			queue: ArrayQueue::new(SLOTS),
+			queue: ConcurrentQueue::bounded(SLOTS),
 			meter: default(),
 			overrun: default(),
 			closed: default(),
@@ -136,7 +136,10 @@ impl CaptureRing {
 
 	/// The oldest captured frame, if any.
 	pub fn pop(&self) -> Option<AudioFrame> {
-		self.queue.pop().map(|slot| slot.into_frame(self.format))
+		self.queue
+			.pop()
+			.ok()
+			.map(|slot| slot.into_frame(self.format))
 	}
 
 	/// Whether a push found the ring full since this was last asked.
@@ -169,8 +172,8 @@ impl PlaybackRing {
 	pub fn new(format: AudioFormat) -> Self {
 		Self {
 			format,
-			queue: ArrayQueue::new(SLOTS),
-			rendered: ArrayQueue::new(SLOTS),
+			queue: ConcurrentQueue::bounded(SLOTS),
+			rendered: ConcurrentQueue::bounded(SLOTS),
 			meter: default(),
 			epoch: default(),
 			queued: default(),
@@ -218,7 +221,7 @@ impl PlaybackRing {
 	/// answering how long had played since the last clear.
 	pub fn clear(&self) -> Duration {
 		self.epoch.fetch_add(1, Ordering::AcqRel);
-		while let Some(slot) = self.queue.pop() {
+		while let Ok(slot) = self.queue.pop() {
 			self.queued.fetch_sub(slot.len as u32, Ordering::AcqRel);
 		}
 		self.format
@@ -253,14 +256,18 @@ impl PlaybackRing {
 			slot.samples[..chunk.len()].copy_from_slice(chunk);
 			slot.len = chunk.len();
 			offset += chunk.len();
-			// a full reference means nobody reads it, so the oldest goes
-			self.rendered.force_push(slot);
+			// a full reference means nobody reads it, so the oldest goes;
+			// the queue is never closed, so this cannot fail
+			let _ = self.rendered.force_push(slot);
 		}
 	}
 
 	/// What the device played, oldest first, silence included.
 	pub fn pop_rendered(&self) -> Option<AudioFrame> {
-		self.rendered.pop().map(|slot| slot.into_frame(self.format))
+		self.rendered
+			.pop()
+			.ok()
+			.map(|slot| slot.into_frame(self.format))
 	}
 
 	/// The peak level since it was last taken.
@@ -289,7 +296,7 @@ impl PlaybackRing {
 			cursor.slot = None;
 		}
 		while cursor.slot.is_none() {
-			let Some(slot) = self.queue.pop() else {
+			let Ok(slot) = self.queue.pop() else {
 				return 0.;
 			};
 			if slot.epoch == epoch && slot.len > 0 {

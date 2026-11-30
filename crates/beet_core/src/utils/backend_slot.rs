@@ -15,7 +15,7 @@ use bevy::platform::sync::OnceLock;
 /// ```
 /// # use beet_core::prelude::*;
 /// static GREETER: BackendSlot<fn() -> &'static str> =
-/// 	BackendSlot::new("a greeter");
+/// 	BackendSlot::new("greeter");
 ///
 /// GREETER.install(|| "hi").unwrap();
 /// assert!(GREETER.install(|| "hello").is_err());
@@ -26,16 +26,16 @@ use bevy::platform::sync::OnceLock;
 /// ```
 pub struct BackendSlot<T: 'static> {
 	slot: OnceLock<T>,
-	/// what the backend is, for errors, ie `an http transport`
-	what: &'static str,
+	/// what the backend is, for errors, ie `http transport`
+	label: &'static str,
 }
 
 impl<T: 'static + Send + Sync> BackendSlot<T> {
-	/// An empty slot for backends described as `what`.
-	pub const fn new(what: &'static str) -> Self {
+	/// An empty slot for backends labelled `label`, ie `http transport`.
+	pub const fn new(label: &'static str) -> Self {
 		Self {
 			slot: OnceLock::new(),
-			what,
+			label,
 		}
 	}
 
@@ -50,7 +50,7 @@ impl<T: 'static + Send + Sync> BackendSlot<T> {
 			bevyhow!(
 				"{} is already installed: install at startup, before its \
 				 first use installs the default",
-				self.what
+				self.label
 			)
 		})
 	}
@@ -72,12 +72,12 @@ impl<T: 'static + Send + Sync> BackendSlot<T> {
 			return Ok(backend);
 		}
 		let backend = default().map_err(|err| {
-			bevyhow!("no {} is installed, and {err}", self.what)
+			bevyhow!("no {} is installed, and {err}", self.label)
 		})?;
 		// a racing first use may have installed one already, which wins
 		let _ = self.slot.set(backend);
 		self.slot
 			.get()
-			.ok_or_else(|| bevyhow!("{} vanished as it installed", self.what))
+			.ok_or_else(|| bevyhow!("{} vanished as it installed", self.label))
 	}
 }
