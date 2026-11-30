@@ -18,7 +18,7 @@
 // A classic script, no `import` or `export`, defining the one global
 // `BeetLogo`: the logo designer page loads it with `<script src>`, and the
 // entry's `<ScriptDerivation>` runs it, handed the `ThemeTones` resource, to
-// write the files `files` answers into `assets/logo`. The hand drawn original is `assets/logo/logo-hand-drawn.jpg`.
+// write the files `files` answers into `assets/logo`.
 const BeetLogo = (() => {
 	/** Every knob the logo has. */
 	const DEFAULTS = {
@@ -213,14 +213,18 @@ const BeetLogo = (() => {
 
 	/**
 	 * The center of the large triangle the beets tessellate into at `gap = 0`,
-	 * bounded by the top, left falling and right rising lines: the point a third
-	 * of its height from each side.
+	 * bounded by the top, left falling and right rising lines. The centroid
+	 * ignores the stem, gaps and cut corners.
 	 */
 	function center(params = {}) {
 		const named = lines({ ...DEFAULTS, ...params });
 		const [top, left, right] = [named.top[1], named.fallLeft[1], named.riseRight[1]];
-		const third = (right - left - top) / 3;
-		return solve(AXES.p, left + third, AXES.n, right - third);
+		const vertices = [
+			solve(AXES.y, top, AXES.p, left),
+			solve(AXES.y, top, AXES.n, right),
+			solve(AXES.p, left, AXES.n, right),
+		];
+		return mul(vertices.reduce(add), 1 / vertices.length);
 	}
 
 	/**
@@ -234,7 +238,8 @@ const BeetLogo = (() => {
 		const { beets, stem } = geometry(p);
 		// a loose frame holds still while the gap changes, a tight one crops to the art
 		const framed = tight ? [...beets, stem] : [...geometry({ ...p, gap: 0 }).beets, stem];
-		const [minX, minY, size] = frame(center(p), framed.flatMap(shape => shape.points), p.padding + p.stroke);
+		const pivot = center(p);
+		const [minX, minY, size] = frame(pivot, framed.flatMap(shape => shape.points), p.padding + p.stroke);
 
 		// each paint a slot with its color per mode, its attribute the light one
 		// where the mode is auto
@@ -274,7 +279,7 @@ const BeetLogo = (() => {
 			})
 			.join("\n");
 		const square = [["x", minX], ["y", minY], ["width", size], ["height", size]]
-			.map(([key, value]) => `${key}="${round(value)}"`)
+			.map(([key, value]) => `${key}="${value}"`)
 			.join(" ");
 		const background = p.backgroundOpacity > 0
 			? `
@@ -286,7 +291,7 @@ const BeetLogo = (() => {
 	<style>@media (prefers-color-scheme: dark){${darkRules.join("")}}</style>`
 			: "";
 
-		return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[minX, minY, size, size].map(round).join(" ")}">${style}
+		return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[minX, minY, size, size].join(" ")}">${style}
 	<defs>${gradients}${stripeMask(p, minX, minY, size, size)}
 	</defs>${background}
 	<g id="beets"${clipped}>
@@ -298,7 +303,7 @@ ${beetPaths}
 	}
 
 	/**
-	 * The files the site serves, each transparent and cropped to the art:
+	 * The files the site serves, each transparent and centered on the triangle:
 	 * `logo.svg` following the viewer's scheme (the favicon), and
 	 * `logo-light.svg` and `logo-dark.svg` for a page to show by its own scheme,
 	 * and the favicon for a dark system. The entry `<ScriptDerivation>` calls,
@@ -378,7 +383,9 @@ ${rects}
 	 */
 	function frame(center, points, pad) {
 		const half = Math.max(...points.flatMap(point => sub(point, center).map(Math.abs))) + pad;
-		return [center[0] - half, center[1] - half, half * 2];
+		// Snap the extent outward, not the origin, so the serialized box keeps the pivot.
+		const extent = Math.ceil(half * 1000) / 1000;
+		return [center[0] - extent, center[1] - extent, extent * 2];
 	}
 
 	// ---- geometry helpers ----
