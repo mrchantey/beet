@@ -5,11 +5,12 @@
 //! The block is the markdown surface for a document's root component
 //! declarations exactly as a root spread is the BSX surface, so both resolve
 //! through one reflect path rather than a hand-written key mapping. Its
-//! unsectioned keys declare the document's [`FrontmatterType`], and each table (`[Section]` in TOML, a key holding a map in
-//! YAML) the component it names.
+//! unsectioned keys declare the registry's [metadata type](DocParsers::metadata_type),
+//! and each table (`[Section]` in TOML, a key holding a map in YAML) the
+//! component it names.
 //!
 //! What is frontmatter's own is small: the fences, the unsectioned keys
-//! declaring the document's [`FrontmatterType`], a section naming the
+//! declaring the registry's metadata type, a section naming the
 //! component its keys declare, and default fields left out when writing. A
 //! component is written into a block when its type data says it is
 //! frontmatter, `#[reflect(Frontmatter)]` ([`ReflectFrontmatter`]), and a
@@ -37,74 +38,26 @@ pub struct Frontmatter {
 	/// The format the block was written in, one [`Frontmatter::fence`] knows.
 	pub media_type: MediaType,
 	/// The parsed pairs grouped by the component their section names, in source
-	/// order. Unsectioned pairs carry `None` and target the document's
-	/// [`FrontmatterType`].
+	/// order. Unsectioned pairs carry `None` and target the registry's
+	/// [metadata type](DocParsers::metadata_type).
 	sections: Vec<FrontmatterSection>,
 	/// Where the block's content starts in its document, what an error in it
 	/// counts from.
 	offset: usize,
 }
 
-/// The component a document's unsectioned frontmatter keys declare, resolved by
-/// self-or-ancestor from whichever entity discovered the document.
-///
-/// With none above it a document declares the registry's own
-/// ([`DocParsers::metadata_type`], `beet_ui`'s `DocMeta`). A site
-/// declaring its own names it on the dir that discovers those documents,
-/// `<RoutesDir src="routes" {FrontmatterType{component:"MyMeta"}}/>`, and a
-/// section names a component explicitly, winning over this default.
-///
-/// A component is frontmatter when its type data says so,
-/// `#[reflect(Component, Default, Frontmatter)]` beside its `Serialize`
-/// derive, which [`ReflectFrontmatter`] reads: the markdown renderer asked
-/// for frontmatter writes every such component a root carries, this one's
-/// keys unsectioned and every other as its own `[Component]` table, and the
-/// parser reads each back through the section naming it. A downstream
-/// component declares itself the same way and registers its type.
-#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component)]
-pub struct FrontmatterType {
-	/// The component's type path, resolved against the type registry exactly
-	/// as a BSX tag is, so a document may write it short.
-	pub component: ReflectName,
-}
-
-impl FrontmatterType {
-	/// Declare `T` as the component unsectioned frontmatter declares.
-	pub fn of<T: bevy::reflect::TypePath>() -> Self {
-		Self {
-			component: ReflectName::of::<T>(),
-		}
-	}
-}
-
-/// The component the documents an entity discovers or is declare in their
-/// unsectioned metadata.
-#[derive(SystemParam)]
-pub struct FrontmatterTypeQuery<'w, 's> {
-	types: AncestorQuery<'w, 's, &'static FrontmatterType>,
-	parsers: Option<Res<'w, DocParsers>>,
-}
-
-impl FrontmatterTypeQuery<'_, '_> {
-	/// The component: that of the nearest [`FrontmatterType`] at or above
-	/// `entity`, else the registry's own.
-	pub fn get(&self, entity: Entity) -> ReflectName {
-		match self.types.get(entity) {
-			Ok(declared) => declared.component.clone(),
-			Err(_) => self
-				.parsers
-				.as_ref()
-				.map(|parsers| parsers.metadata_type().clone())
-				.unwrap_or_else(|| ReflectName::new(DocParsers::METADATA_TYPE)),
-		}
-	}
-}
-
-/// Type data marking a component as frontmatter, see [`FrontmatterType`]:
-/// derived by `#[reflect(Frontmatter)]` on a `Component + Default + Serialize`
-/// type, it reads the fields a written block declares, those the component's
+/// Type data marking a component as frontmatter: derived by
+/// `#[reflect(Frontmatter)]` on a `Component + Default + Serialize` type, it
+/// reads the fields a written block declares, those the component's
 /// default does not hold, in field order.
+///
+/// The markdown renderer asked for frontmatter writes every such component a
+/// root carries, the registry's [metadata type](DocParsers::metadata_type)
+/// unsectioned and every other as its own `[Component]` table, and the parser
+/// reads each back through the section naming it. A downstream component
+/// declares itself the same way and registers its type; a site naming its own
+/// unsectioned component sets it on the registry
+/// ([`DocParsers::set_metadata_type`]).
 #[derive(Clone)]
 pub struct ReflectFrontmatter {
 	/// The fields of the component on an entity its default does not hold,
@@ -126,7 +79,7 @@ impl<T: Component + Default + serde::Serialize> CreateTypeData<T>
 #[derive(Debug)]
 struct FrontmatterSection {
 	/// The component this group's keys declare, `None` for the unsectioned
-	/// group targeting the document's [`FrontmatterType`].
+	/// group targeting the registry's metadata type.
 	component: Option<SmolStr>,
 	pairs: Vec<(String, Value)>,
 }
@@ -284,8 +237,7 @@ impl Frontmatter {
 
 	/// This block as its document's root components: each section names its
 	/// own by short type path, and every unsectioned key declares the
-	/// registry's [metadata type](DocParsers::metadata_type), the document's
-	/// [`FrontmatterType`].
+	/// registry's [metadata type](DocParsers::metadata_type).
 	///
 	/// The one lowering a root spread takes, so a frontmatter key coerces to
 	/// its field type as a markup literal does, `created = "2025-07-11"` a
@@ -316,7 +268,7 @@ impl Frontmatter {
 	/// The block declaring every frontmatter component `entity` carries, in
 	/// `media_type` between its fences, the inverse of
 	/// [`extract`](Self::extract) and [`components`](Self::components):
-	/// `default_component`, the document's [`FrontmatterType`], unsectioned,
+	/// `default_component`, the registry's metadata type, unsectioned,
 	/// every other as its own section in name order, each with only the
 	/// fields its default does not hold, in field order. `None` when no field
 	/// is written, as in a world registering no frontmatter type; a format no

@@ -40,7 +40,7 @@ const CLUSTER: &str = "beet-site--dev--main-fargate-cluster";
 const SERVICE: &str = "main-fargate--service";
 // the app hostname is DNS-only, so the load test bypasses the edge cache
 const SSH_ADDR: &str = "app.dev.beet.org:22";
-const HTTP_HEALTH: &str = "http://app.dev.beet.org/health";
+const HTTP_HEALTH: &str = "http://app.dev.beet.org/status";
 /// Driven sessions: ~1 per CPU point above idle, so ~40 crosses the 50% target.
 const SESSIONS: usize = 40;
 

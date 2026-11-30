@@ -41,7 +41,7 @@ use bevy::ecs::world::DeferredWorld;
 ///
 /// Each page has its own window, so the page each surface has its own of is
 /// a [`PrefabPage`], every surface on a url sitting in its thread beside the
-/// others, each with its own view and composer. A [`BlobPage`] document
+/// others, each with its own view and composer. A [`ScenePage`] document
 /// holding one works the same way. A route mounting a store and holding no
 /// behavior is a navigated group chat, each page's window declaring its own
 /// actor, ie `<Thread {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>`.
@@ -396,7 +396,7 @@ pub(crate) mod page_test {
 			),
 			page("unmounted", "", "", r#"<Thread bx:ref="window" {PageWindow}/>"#),
 			r#"<Route path="elsewhere" {PrefabPage}><template><p>"elsewhere"</p></template></Route>"#.into(),
-			r#"<Route path="document" {(BlobPage{path:"Window.bsx"}, MountThreadStore{path:"document"})}/>"#.into(),
+			r#"<Route path="document" {(ScenePage{document:"Window.bsx"}, MountThreadStore{path:"document"})}/>"#.into(),
 		]
 		.join("\n");
 		url_space_in(thread_app(), TEMPLATES, &routes).await
@@ -654,7 +654,7 @@ mod test {
 			.xpect_contains("built outside a request");
 	}
 
-	/// A window in a [`BlobPage`] document opens and joins as one in a
+	/// A window in a [`ScenePage`] document opens and joins as one in a
 	/// prefab does.
 	#[beet_core::test]
 	async fn a_document_page_opens_and_joins() {

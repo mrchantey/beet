@@ -102,24 +102,43 @@ impl SpaceWriter {
 
 	/// The scene record of `document`, written with its body's blob where no
 	/// record holds that content yet; one that does keeps the time it was
-	/// first compiled.
+	/// first compiled. A scene is keyed by its content, so one another compile
+	/// wrote between this one's read and its write is this scene, and
+	/// unchanged rather than a conflict.
 	pub async fn write_scene(
 		&mut self,
 		document: &CompiledDocument,
 	) -> Result<StrongRef> {
 		let blob = document.blob_ref();
 		let rkey = Rkey::parse(blob.cid.as_str())?;
-		if let Some(existing) = self
-			.space
-			.get_record(&SceneRecord::COLLECTION, &rkey)
-			.await?
-		{
-			self.unchanged.push(existing.strong_ref());
-			return existing.strong_ref().xok();
+		if let Some(existing) = self.existing_scene(&rkey).await? {
+			return existing.xok();
 		}
 		self.upload(Bytes::from(document.blob.clone()), blob.mime_type)
 			.await?;
-		self.write::<SceneRecord>(document.record.clone()).await
+		match self.write::<SceneRecord>(document.record.clone()).await {
+			Err(err) if RecordConflict::of(&err).is_some() => {
+				self.existing_scene(&rkey).await?.ok_or(err)
+			}
+			written => written,
+		}
+	}
+
+	/// The scene record at `rkey`, tallied unchanged, `None` when there is
+	/// none.
+	async fn existing_scene(
+		&mut self,
+		rkey: &Rkey,
+	) -> Result<Option<StrongRef>> {
+		let Some(existing) = self
+			.space
+			.get_record(&SceneRecord::COLLECTION, rkey)
+			.await?
+		else {
+			return Ok(None);
+		};
+		self.unchanged.push(existing.strong_ref());
+		existing.strong_ref().xsome().xok()
 	}
 
 	/// Write `body` as a `T` at the rkey it derives, its [`Provenance`] the

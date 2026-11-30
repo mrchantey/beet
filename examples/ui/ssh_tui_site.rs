@@ -8,7 +8,7 @@
 //! cargo run --example ssh_tui_site --features ssh_tui,http_server,markdown
 //! # html over http:
 //! curl localhost:8337
-//! curl localhost:8337/health
+//! curl localhost:8337/status -H 'accept: application/json'
 //! # a live TUI over ssh (open many at once, each independent):
 //! ssh -p 8339 guest@localhost -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
 //! ```
@@ -56,6 +56,8 @@ fn main() -> Result {
 		children![(Router::with_defaults(), children![
 			render_action::func_route("", |_: ()| home()),
 			render_action::func_route("about", |_: ()| about()),
+			// the load balancer's health check
+			Status,
 		])],
 	));
 

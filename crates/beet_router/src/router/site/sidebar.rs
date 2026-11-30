@@ -3,7 +3,7 @@
 //!
 //! [`SidebarState`] walks the route tree, applies per-route [`SidebarInfo`]
 //! overrides (label/order/expanded, sourced from markdown frontmatter via
-//! [`DocMeta`](crate::prelude::DocMeta)), computes active-link +
+//! [`DocMeta`](beet_ui::prelude::DocMeta)), computes active-link +
 //! auto-expansion against a `current_path`, sorts siblings in natural order, and
 //! returns the `Vec<SidebarNode>` the widget renders. The widget itself emits
 //! the `<nav>`/`<details>`/`<a>` DOM, so this module no longer hand-rolls bundles.
@@ -168,8 +168,8 @@ fn route_title(seed: &str) -> Result<impl Bundle> {
 /// Registered by name (see [`RouterPlugin`](crate::prelude::RouterPlugin)), so
 /// a BSX layout places it with `<RouteSidebar/>`. Builds inside a layout render
 /// (it reads [`RequestContext`]); only [`PageRoute`] routes a reader may browse
-/// to appear ([`DocMeta::is_browsable`], so infra routes like the `app-info`
-/// scene and unlisted pages are absent), and `exclude` adds site-specific
+/// to appear ([`RouteMeta::is_browsable`], so infra routes like `/status` and
+/// unlisted pages are absent), and `exclude` adds site-specific
 /// globs.
 #[template(system)]
 pub fn RouteSidebar(
@@ -209,7 +209,7 @@ pub fn RouteSidebar(
 }
 
 /// Per-route override for a sidebar entry, derived from the page's
-/// [`DocMeta`](crate::prelude::DocMeta).
+/// [`DocMeta`](beet_ui::prelude::DocMeta).
 ///
 /// Unset fields fall back to derived defaults: the label to the route's last
 /// path segment, expansion to "open when the current path is a descendant".
@@ -258,7 +258,7 @@ pub struct SidebarState {
 	/// Per-path override configuration.
 	pub infos: HashMap<FwdPath, SidebarInfo>,
 	/// Glob filter for paths whose subtree is omitted from the nav (eg infra
-	/// routes like `app-info`/`analytics`). Allows every path by default.
+	/// routes like `status`/`analytics`). Allows every path by default.
 	pub filter: GlobFilter,
 	/// Whether to prepend the synthetic "Home" entry. `true` by default; set
 	/// `false` when the header already links home.
@@ -294,7 +294,7 @@ impl SidebarState {
 	}
 
 	/// Omit routes matching the glob `pattern` (and their subtrees) from the
-	/// collected nav, eg `app-info`. Allows every path by default.
+	/// collected nav, eg `status`. Allows every path by default.
 	pub fn with_exclude(mut self, pattern: &str) -> Self {
 		self.filter = self.filter.with_exclude(pattern);
 		self
@@ -346,8 +346,8 @@ impl SidebarState {
 			.iter()
 			.filter_map(|child| self.collect_node(child))
 			.collect();
-		// only page routes belong in the nav; infra/data routes (eg the
-		// `app-info` scene, `/health`) carry no [`PageRoute`] marker, and a
+		// only page routes belong in the nav; infra/data routes (eg
+		// `/status`) carry no [`PageRoute`] marker, and a
 		// hidden page is reachable by its link alone.
 		let has_page_route = tree.node().is_some_and(|node| node.is_page_route)
 			&& !info.is_some_and(|info| info.hidden);

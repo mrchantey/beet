@@ -32,7 +32,7 @@ fn sgr(button: u32, col: u32, row: u32, pressed: bool) -> Vec<u8> {
 impl SiteHost {
 	/// Boot the on-disk `examples/beetmania` site at `home` with a `size`-cell
 	/// viewport: build the markup entry into a router root (the same store-backed
-	/// load `build_site_root` runs), settle the async `<RoutesDir>` scan, then pair
+	/// load `build_site_root` runs), settle what the entry loads, then pair
 	/// a channel terminal with a page host and an in-world navigator on one surface,
 	/// exactly as the binary's `--server=tui` boot composes them.
 	async fn new(size: UVec2, home: &str) -> Self {

@@ -1,16 +1,13 @@
 //! Route collection scanning.
 //!
-//! A [`RouteCollection`] points at a source directory of route files and is
-//! scanned via a [`BlobStore`] into a list of [`RouteFile`]. The same scan is
-//! used at codegen time (to emit bundles + typed links) and could be reused at
-//! runtime (to spawn `route::new(path, BlobPage::new(path))` for content files).
+//! A [`RouteCollection`] points at a source directory of Rust route files and
+//! is scanned via a [`BlobStore`] into a list of [`RouteFile`], each emitted
+//! as route bundles and typed links. A package's pages are served by a
+//! [`RoutesDir`]'s route table instead, compiled with the package.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_scene::prelude::*;
-use beet_ui::prelude::*;
-use bevy::reflect::TypeRegistry;
 use proc_macro2::Span;
 use std::str::FromStr;
 use syn::Ident;
@@ -113,73 +110,24 @@ impl RouteCollection {
 		let store = self.store();
 		let mut paths = store.list().await?;
 		paths.sort();
-		// codegen has no world, so the parsers its declaration scan reads
-		// through and the one type it reads out of those declarations (a `slug`
-		// renaming the emitted route) are built here; the rest resolve against
-		// the app registry when the emitted route spawns.
-		let parsers = ParsePlugin::parsers();
-		let mut registry = TypeRegistry::default();
-		registry.register::<RouteMeta>();
-
 		let mut files = Vec::new();
-		for store_path in paths {
-			if !self.filter.passes(&store_path) {
+		for store_path in paths.into_iter().filter(|path| {
+			self.filter.passes(path) && path.extension() == Some("rs")
+		}) {
+			let bytes = store.get(&store_path).await?;
+			let methods =
+				parse_route_methods(&String::from_utf8(bytes.to_vec())?)?;
+			if methods.is_empty() {
 				continue;
 			}
-			let Some(ext) = store_path.extension() else {
-				continue;
-			};
-			let route_path = self
-				.base_route
-				.join(&RoutesDir::route_path_of(&store_path)?);
-			match ext {
-				"rs" => {
-					let bytes = store.get(&store_path).await?;
-					let src = String::from_utf8(bytes.to_vec())?;
-					let methods = parse_route_methods(&src)?;
-					if methods.is_empty() {
-						continue;
-					}
-					files.push(RouteFile {
-						route_path,
-						kind: RouteFileKind::Rust {
-							mod_ident: mod_ident_from_file(&store_path),
-							mod_path: self.mod_path(&store_path)?,
-							methods,
-						},
-					});
-				}
-				_ if RoutesDir::is_content(&store_path) => {
-					// a content file's root declarations are read at scan time so
-					// the emitted route hoists them eagerly (sidebar labels,
-					// drafts), through the same parsers `RoutesDir` discovery reads
-					let mut declarations = parsers.root_components(
-						&store.get_media(&store_path).await?,
-						Some(&store_path),
-					)?;
-					RouteMeta::declare_file_defaults(
-						&mut declarations,
-						&store_path,
-					);
-					// the frontmatter has the last word on the url, exactly as it
-					// does in `RoutesDir` discovery
-					let route_path = match BodyComponents::get::<RouteMeta>(
-						&declarations,
-						&registry,
-					)? {
-						Some(meta) => meta.apply_slug(&route_path)?,
-						None => route_path,
-					};
-					files.push(RouteFile {
-						route_path,
-						kind: RouteFileKind::Blob {
-							store_path: store_path.clone(),
-							declarations,
-						},
-					});
-				}
-				_ => {}
-			}
+			files.push(RouteFile {
+				route_path: self
+					.base_route
+					.join(&RoutesDir::route_path_of(&store_path)?),
+				mod_ident: mod_ident_from_file(&store_path),
+				mod_path: self.mod_path(&store_path)?,
+				methods,
+			});
 		}
 		Ok(files)
 	}
@@ -195,45 +143,18 @@ impl RouteCollection {
 	}
 }
 
-/// A single route file discovered during a [`RouteCollection::scan`].
+/// A Rust handler file discovered during a [`RouteCollection::scan`],
+/// exposing one or more HTTP-method functions.
 #[derive(Debug, Clone)]
 pub struct RouteFile {
 	/// The full route path (including the collection base route).
 	pub route_path: FwdPath,
-	/// The kind of route file.
-	pub kind: RouteFileKind,
-}
-
-/// The kind of a [`RouteFile`].
-#[derive(Debug, Clone)]
-pub enum RouteFileKind {
-	/// A Rust handler file exposing one or more HTTP-method functions.
-	Rust {
-		/// Module identifier for the generated `mod` declaration.
-		mod_ident: Ident,
-		/// The `#[path = ..]` value for the generated `mod` declaration.
-		mod_path: String,
-		/// The HTTP handlers in this file.
-		methods: Vec<RouteMethod>,
-	},
-	/// A content file (markdown/html) served via [`BlobPage`].
-	Blob {
-		/// Path of the content file relative to the store root.
-		store_path: FwdPath,
-		/// The components the file declares at its root, emitted as literals and
-		/// hoisted when the route spawns.
-		declarations: EntityBody,
-	},
-}
-
-impl RouteFile {
-	/// The methods in this file if it is a Rust handler file.
-	pub fn methods(&self) -> &[RouteMethod] {
-		match &self.kind {
-			RouteFileKind::Rust { methods, .. } => methods,
-			RouteFileKind::Blob { .. } => &[],
-		}
-	}
+	/// Module identifier for the generated `mod` declaration.
+	pub mod_ident: Ident,
+	/// The `#[path = ..]` value for the generated `mod` declaration.
+	pub mod_path: String,
+	/// The HTTP handlers in this file.
+	pub methods: Vec<RouteMethod>,
 }
 
 /// An HTTP handler function extracted from a Rust route file.

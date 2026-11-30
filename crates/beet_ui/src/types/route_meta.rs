@@ -18,10 +18,10 @@ use beet_scene::prelude::ReflectFrontmatter;
 /// The metadata of a document served at a path: its url segment, its order
 /// and label in the nav, and its [`RouteVisibility`].
 ///
-/// Two of its fields are applied by whichever scan discovered the file (see
+/// Two of its fields are applied by the route table listing the page (see
 /// [`apply_slug`](Self::apply_slug) and
-/// [`declare_file_defaults`](Self::declare_file_defaults)): a `slug` renames
-/// the route's last segment, and a numbered filename orders it.
+/// [`with_file_defaults`](Self::with_file_defaults)): a `slug` renames the
+/// route's last segment, and a numbered filename orders it.
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, LexiconDef,
 )]
@@ -108,7 +108,7 @@ impl RouteMeta {
 	/// The url `route_path` serves at: its final segment replaced by this
 	/// page's [`slug`](Self::slug), if it declares one.
 	///
-	/// Applied by the discovering scan, where the frontmatter is in hand, so the
+	/// Applied by the route table, where the page's meta is in hand, so the
 	/// filename-to-path derivation itself stays a pure function of the filename.
 	///
 	/// # Errors
@@ -131,40 +131,23 @@ impl RouteMeta {
 		FwdPath::from_segments(&segments)
 	}
 
-	/// Declare onto `declarations` the defaults a content file's NAME implies: a
-	/// leading `<number>-` on the filename sets [`order`](Self::order), unless the
-	/// document's `[RouteMeta]` declares one. The filename is itself a route
-	/// declaration, so a numbered file is ordered whatever else it declares,
-	/// frontmatter or none.
-	///
-	/// A patch of the declarations as data rather than of a built value, so the
-	/// discovery scan and the codegen emit share it: an emitted route carries no
-	/// filename to derive the order from at spawn.
+	/// This meta with the defaults a page's NAME implies: a leading
+	/// `<number>-` on the filename sets [`order`](Self::order), unless the page
+	/// declares one. The filename is itself a route declaration, so a numbered
+	/// page is ordered whatever else it declares.
 	///
 	/// So a numbered directory keeps its reading order in the nav and in a
 	/// generated page index even once a [`slug`](Self::slug) has taken the number
 	/// out of the url, and `10-` sorts after `2-` where a string compare of the
 	/// url would not.
-	#[cfg(feature = "scene")]
-	pub fn declare_file_defaults(
-		declarations: &mut EntityBody,
-		file: &FwdPath,
-	) {
-		let Some(order) = file
-			.file_stem()
-			.and_then(|stem| stem.split_once('-'))
-			.and_then(|(prefix, _)| prefix.parse::<u64>().ok())
-		else {
-			return;
-		};
-		let name = TypeName::of::<Self>().short();
-		if !declarations
-			.keys()
-			.any(|key| TypeName::new(key.as_str()).short() == name)
-		{
-			declarations.insert(Self::type_path(), Value::map());
+	pub fn with_file_defaults(mut self, file: &FwdPath) -> Self {
+		if self.order.is_none() {
+			self.order = file
+				.file_stem()
+				.and_then(|stem| stem.split_once('-'))
+				.and_then(|(prefix, _)| prefix.parse::<u32>().ok());
 		}
-		declarations.declare_default(&name, "order", Value::Uint(order));
+		self
 	}
 }
 
@@ -235,36 +218,19 @@ mod test {
 
 	#[beet_core::test]
 	fn file_defaults_order_by_number() {
-		let mut registry = TypeRegistry::default();
-		registry.register::<RouteMeta>();
-		let order = |file: &str, frontmatter: &str| {
-			let mut declarations =
-				Frontmatter::parse(frontmatter, MediaType::Toml)
-					.unwrap()
-					.components(&ParsePlugin::parsers())
-					.unwrap();
-			RouteMeta::declare_file_defaults(
-				&mut declarations,
-				&FwdPath::new(file).unwrap(),
-			);
-			declarations
-				.xmap(|body| BodyComponents::get::<RouteMeta>(&body, &registry))
-				.unwrap()?
-				.order
+		let order = |file: &str, declared: Option<u32>| {
+			RouteMeta {
+				order: declared,
+				..default()
+			}
+			.with_file_defaults(&FwdPath::new(file).unwrap())
+			.order
 		};
-		order("blog/10-later.md", "title = \"Later\"")
-			.unwrap()
-			.xpect_eq(10);
-		// an explicit frontmatter order wins over the filename
-		order("blog/10-later.md", "[RouteMeta]\norder = 3")
-			.unwrap()
-			.xpect_eq(3);
+		order("blog/10-later.md", None).unwrap().xpect_eq(10);
+		// an explicit order wins over the filename
+		order("blog/10-later.md", Some(3)).unwrap().xpect_eq(3);
 		// an unnumbered filename stays unordered
-		order("docs/intro.md", "title = \"Intro\"")
-			.is_none()
-			.xpect_true();
-		// the filename orders a document declaring nothing else
-		order("blog/10-later.md", "").unwrap().xpect_eq(10);
+		order("docs/intro.md", None).xpect_none();
 	}
 
 	/// A page's metas, authored as markup writes them, hoist onto its scene

@@ -567,7 +567,7 @@ async fn load_secrets(linked: &LinkedPackage, package_store: &BlobStore) {
 }
 
 /// Load a resolved entry into an owned world and settle it to readiness, so
-/// `<RoutesDir>` scans and used documents land before the caller serves. The
+/// the documents its uses load land before the caller serves. The
 /// world-owning driver path (the wasm Worker, a one-shot build); an in-app
 /// caller settles via [`TemplatePending::settle`] instead. Returns the entry
 /// root.
@@ -713,10 +713,9 @@ pub async fn reload_watched(
 /// read off its [`Activation`]s. One inside an excluded `bx:cfg` branch was
 /// never activated, so is never among them.
 ///
-/// The walk stops at a [`RoutesDir`]: a route's document builds per request
-/// into a detached tree, so what it uses is a content source however the
-/// routes are authored, and an edit to it must never promote to a full
-/// reload.
+/// The walk stops at a [`RoutesDir`]: a page's document activates per request
+/// into a detached tree, recorded nowhere, so what it uses is a content source
+/// and an edit to it must never promote to a full reload.
 #[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
 fn entry_source_paths(
 	world: &mut World,
@@ -747,10 +746,64 @@ fn entry_source_paths(
 	used.into_iter().chain([entry.clone()]).collect()
 }
 
-/// Linking a hand-built tree in a test.
+/// Linking a hand-built tree in a test, and loading a package as a launch
+/// does.
 #[cfg(all(test, feature = "compile"))]
 pub(crate) mod test_package {
 	use super::*;
+
+	/// A store holding `files`.
+	pub async fn store(files: &[(&str, &str)]) -> BlobStore {
+		let store = BlobStore::temp();
+		for (path, text) in files {
+			store
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		store
+	}
+
+	/// A store holding `files` and the package they compile to, for the root
+	/// of a tree a test builds by hand.
+	pub async fn link_files(
+		world: &mut World,
+		files: &[(&str, &str)],
+	) -> (BlobStore, LinkedPackage) {
+		let store = store(files).await;
+		let linked = link(world, &store).await;
+		(store, linked)
+	}
+
+	/// The `main.bsx` entry of `store` compiled, loaded disarmed and settled,
+	/// as a launch loads it, answering its root.
+	pub async fn load(world: &mut World, store: &BlobStore) -> Entity {
+		let resolved =
+			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx"));
+		let root = world
+			.run_async_local_then(async move |world| {
+				load_entry(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					DisableCallOnReady,
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(world).await;
+		root
+	}
+
+	/// [`load`] a store of `files`.
+	pub async fn load_files(
+		world: &mut World,
+		files: &[(&str, &str)],
+	) -> Entity {
+		let store = store(files).await;
+		load(world, &store).await
+	}
 
 	/// The documents of `store` compiled and linked as one package, through
 	/// [`LinkedPackage::compile_documents`]: insert the answer beside the store
@@ -788,47 +841,34 @@ mod test {
 			.await
 	}
 
-	/// A store of `files`.
-	async fn store_of(files: &[(&str, &str)]) -> BlobStore {
-		let store = BlobStore::temp();
-		for (path, text) in files {
-			store
-				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
-				.await
-				.unwrap();
-		}
-		store
-	}
-
 	/// Compile and load `source` as the `main.bsx` entry of an in-memory store,
 	/// through the same resolve and load a launch runs.
 	async fn build_source(world: &mut World, source: &str) -> Result<Entity> {
-		let store = store_of(&[("main.bsx", source)]).await;
+		let store = test_package::store(&[("main.bsx", source)]).await;
 		load(world, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
 	}
 
 	/// The shared core loads an entry from any store: an in-memory store here, so
 	/// it runs storage-agnostic (on wasm too), no filesystem involved. The entry's
-	/// `<DefaultAppRoutes/>` lands on the built router root.
+	/// `<Status/>` lands on the built router root.
 	#[beet_core::test]
 	async fn builds_an_entry_from_an_in_memory_store() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root =
-			build_source(&mut world, "<Router><DefaultAppRoutes/></Router>")
-				.await
-				.unwrap();
+		let root = build_source(&mut world, "<Router><Status/></Router>")
+			.await
+			.unwrap();
 		// its store is bytes alone: an entry keeping rows declares a table store
 		world.entity(root).contains::<BlobStore>().xpect_true();
 		world.entity(root).contains::<TableStore>().xpect_false();
 		// linked to the package record it compiled to
 		world.entity(root).contains::<LinkedPackage>().xpect_true();
-		// the entry built into a router root carrying the default app routes
+		// the entry built into a router root carrying the route it declares
 		world.entity(root).contains::<Router>().xpect_true();
 		world
 			.entity(root)
 			.get::<RouteTree>()
 			.unwrap()
-			.find(&["app-info"])
+			.find(&["status"])
 			.xpect_some();
 	}
 
@@ -851,8 +891,8 @@ mod test {
 	#[beet_core::test]
 	async fn unmet_requirement_refuses_the_build() {
 		for source in [
-			r#"<Router><RequireCfg cfg="feature:nosuch"/><DefaultAppRoutes/></Router>"#,
-			r#"<RequireCfg cfg="feature:nosuch"/><Router><DefaultAppRoutes/></Router>"#,
+			r#"<Router><RequireCfg cfg="feature:nosuch"/><Status/></Router>"#,
+			r#"<RequireCfg cfg="feature:nosuch"/><Router><Status/></Router>"#,
 		] {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			build_source(&mut world, source)
@@ -884,7 +924,7 @@ mod test {
 		let root = build_source(
 			&mut world,
 			r#"<RequireCfg cfg="feature:extra"/>
-			<Router><DefaultAppRoutes/></Router>
+			<Router><Status/></Router>
 			<Sequence/>
 			<RequireCfg cfg="version:0.0.1" bx:cfg="version:0.0.1"/>"#,
 		)
@@ -895,7 +935,7 @@ mod test {
 		// the site is found under the root however many it has
 		RouteTree::of(&world, root)
 			.unwrap()
-			.find(&["app-info"])
+			.find(&["status"])
 			.xpect_some();
 	}
 
@@ -955,7 +995,8 @@ mod test {
 				.unwrap();
 		}
 		let package_store =
-			store_of(&[("main.bsx", "<Router><Secrets/></Router>")]).await;
+			test_package::store(&[("main.bsx", "<Router><Secrets/></Router>")])
+				.await;
 		SecretsHandle::new(package_store.clone(), "secrets.toml")
 			.unwrap()
 			.write(&document)
@@ -1181,7 +1222,8 @@ mod test {
 	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn reload_fires_ready_every_time() {
-		let package_store = store_of(&[("main.bsx", "<Router/>")]).await;
+		let package_store =
+			test_package::store(&[("main.bsx", "<Router/>")]).await;
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let readies = Store::new(0);
 		let recorder = readies.clone();
@@ -1279,7 +1321,7 @@ mod test {
 			("app/templates/Layout.bsx", "<html><slot/></html>"),
 			("app/routes/index.md", "# Home"),
 		];
-		let package_store = store_of(&files).await;
+		let package_store = test_package::store(&files).await;
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(EntryReloader::new(default(), |_| {
 			Box::pin(async { Ok(()) })
@@ -1321,7 +1363,7 @@ mod test {
 	#[beet_core::test]
 	async fn an_entry_uses_documents() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let store = store_of(&[
+		let store = test_package::store(&[
 			(
 				"main.bsx",
 				r#"<Router><Instance document="./routes"/></Router>"#,

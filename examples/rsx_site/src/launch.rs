@@ -1,6 +1,6 @@
 //! Build-time route codegen.
 //!
-//! Scans the site's `src/pages`, `content` and `actions` collections and writes
+//! Scans the site's `src/pages` and `actions` collections and writes
 //! the generated route modules into `src/codegen/`. Run before a `web`/`terminal`
 //! build so the generated modules exist:
 //!
@@ -12,18 +12,14 @@ use beet::prelude::*;
 /// Scans every collection and writes the generated route modules to disk.
 pub fn run_codegen() -> Result { async_ext::block_on(route_codegen().export()) }
 
-/// The codegen pass: the typed `pages` collection, the markdown `content`
-/// collection, the `actions` server-action collection, plus the typed route tree
-/// and the client-action callers.
+/// The codegen pass: the typed `pages` collection and the `actions`
+/// server-action collection, plus the typed route tree and the client-action
+/// callers.
 fn route_codegen() -> RouteCodegen {
 	RouteCodegen::new()
 		.add_collection(RouteCollection::new(
 			site_rel("src/pages"),
 			codegen("pages.rs"),
-		))
-		.add_collection(RouteCollection::new(
-			site_rel("content"),
-			codegen("content.rs"),
 		))
 		.add_collection(
 			RouteCollection::new(site_rel("actions"), codegen("actions.rs"))

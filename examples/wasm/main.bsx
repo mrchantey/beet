@@ -37,7 +37,7 @@ moment the entry loads) and the router is its dispatch child.
 	     the material role tokens so ?color-scheme=dark recolors the page, not just
 	     the console panel. -->
 	<Rule tag="html" background-color="@token:Surface" color="@token:OnSurface"/>
-	<DefaultAppRoutes/>
+	<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 	<RoutesDir src="routes"/>
 	<!-- the wasm build outputs at /wasm (the wasm/js binaries the pages boot), and
 	     the examples tree at /examples, the package store a page's

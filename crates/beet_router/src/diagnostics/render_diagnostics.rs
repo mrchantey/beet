@@ -58,9 +58,6 @@ pub enum DiagnosticKind {
 	/// A derived file the document declares whose sources changed or whose ttl
 	/// ran out: it still serves, but no longer says what its sources do.
 	StaleDerivedFile,
-	/// A content file a [`RoutesDir`] discovered but could not serve, ie its
-	/// frontmatter names a field its component lacks.
-	FailedRoute,
 	/// A derived file only its verb writes
 	/// ([`Derivation::written_by`](beet_net::prelude::Derivation::written_by))
 	/// absent from its store: the verb has not run yet, and the site serves
@@ -98,8 +95,6 @@ pub struct RenderDiagnostics {
 	pub missing_derived_file: DiagnosticSeverity,
 	/// A declared derived file that is stale. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub stale_derived_file: DiagnosticSeverity,
-	/// A discovered file that could not be served. Default [`Error`](DiagnosticSeverity::Error).
-	pub failed_route: DiagnosticSeverity,
 	/// A derived file only its verb writes that is absent. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub unwritten_derived_file: DiagnosticSeverity,
 	/// A page's metadata breaking the rules. Default [`Error`](DiagnosticSeverity::Error).
@@ -114,7 +109,6 @@ impl Default for RenderDiagnostics {
 			unknown_class: DiagnosticSeverity::Warn,
 			missing_derived_file: DiagnosticSeverity::Error,
 			stale_derived_file: DiagnosticSeverity::Warn,
-			failed_route: DiagnosticSeverity::Error,
 			unwritten_derived_file: DiagnosticSeverity::Warn,
 			doc_meta: DiagnosticSeverity::Error,
 		}
@@ -130,7 +124,6 @@ impl RenderDiagnostics {
 			DiagnosticKind::UnknownClass => self.unknown_class,
 			DiagnosticKind::MissingDerivedFile => self.missing_derived_file,
 			DiagnosticKind::StaleDerivedFile => self.stale_derived_file,
-			DiagnosticKind::FailedRoute => self.failed_route,
 			DiagnosticKind::UnwrittenDerivedFile => self.unwritten_derived_file,
 			DiagnosticKind::DocMeta => self.doc_meta,
 		}

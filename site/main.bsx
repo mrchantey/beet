@@ -62,8 +62,12 @@ parks and starts the three long-running servers (`HttpServer`, the local live
 logging, analytics, `--help`, terminal link navigation, the layout, and the cache
 policy (`CacheHeadersMiddleware` + `CacheHeaders` mark html pages edge-cacheable,
 which the Cloudflare proxy honors and the deploy/sync purge refreshes).
-`<DefaultAppRoutes/>` adds the default app routes (`/app-info`, `/health`, …),
-`<RoutesDir/>` discovers the `routes/` pages, and `<AssetsDir
+Every route the site serves is one it names: `<Status/>` answers the runtime's
+state at `/status` (a page, or json for the health check),
+`<AnalyticsBeacon/>` takes the page views the analytics script posts, and
+`<ClientIoRoute/>` is the channel `--watch` reloads a browser over, in a binary
+that has one. `<RoutesDir/>` serves the `routes/` pages, listed when the
+package compiles, and `<AssetsDir
 src="assets" cache="1h"/>` mounts the assets the site and blog reference,
 browser-cacheable for an hour, beside `scripts`, the site's own tracked
 scripts.
@@ -79,8 +83,8 @@ each page's head names as its `og:image`.
 
 Layouts nest, so the blog is a subtree with its own chrome: the root
 `<RoutesDir/>` excludes `blog/**` and a second, scoped one under `<Route
-path="blog">` discovers those posts instead, wrapping them in `ArticleLayout`
-INSIDE the site `Layout`. Urls are unchanged, since a discovered route composes
+path="blog">` serves those posts instead, wrapping them in `ArticleLayout`
+INSIDE the site `Layout`. Urls are unchanged, since a listed route composes
 its ancestors' paths either way.
 
 `site/assets` is a real directory whose source of record is the site's own shared
@@ -376,7 +380,9 @@ binary serves the records and the comments (`atproto`).
 				neutral_variant="#6a7772"
 				error="#de3730"/>
 			<Instance document="templates/Styles.bsx"/>
-			<DefaultAppRoutes/>
+			<Status/>
+			<AnalyticsBeacon/>
+			<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 			<!-- the machine-readable faces of the site, each an ordinary static
 			     route scoped to where it sits: these are at the router root, so
 			     they cover the whole url space. -->
@@ -552,10 +558,10 @@ binary serves the records and the comments (`atproto`).
 					<Derive/>
 				</PackageAssemble>
 				<PackageSync/>
-				<!-- content is read from the store per request, so the sync above is
-				     already live; the restart is for what the box resolves ONCE at
-				     boot: `<RoutesDir/>` discovery (a page added, removed, or renamed
-				     by its slug) and this entry document itself. Before the purge,
+				<!-- the box compiles the package ONCE at boot, its pages and the
+				     routes `<RoutesDir/>` lists from them (a page added, removed,
+				     or renamed by its slug) and this entry document itself, so the
+				     restart is what makes the sync above live. Before the purge,
 				     since purging while the old process serves re-caches it. -->
 				<LightsailRestart/>
 				<CloudflarePurgeCache/>

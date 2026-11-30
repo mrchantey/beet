@@ -59,7 +59,7 @@ impl ActionNode {
 pub(crate) fn emit_client_actions(files: &[RouteFile]) -> Result<Vec<Item>> {
 	let mut root = ActionNode::default();
 	for file in files {
-		for method in file.methods() {
+		for method in &file.methods {
 			root.insert(&file.route_path, method.clone());
 		}
 	}

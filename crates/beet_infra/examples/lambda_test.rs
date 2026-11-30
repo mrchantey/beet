@@ -26,7 +26,7 @@ fn handle_request(req: ActionContext<Request>) -> Response {
 	let req = req.take();
 	match req.path_string().as_str() {
 		"/version" => Response::ok().with_body(TEST_VERSION),
-		"/health" => Response::ok().with_body("ok"),
+		"/status" => Response::ok().with_body("ok"),
 		_ => Response::ok().with_body(format!("lambda-test:{TEST_VERSION}")),
 	}
 }

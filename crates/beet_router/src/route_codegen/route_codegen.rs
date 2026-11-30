@@ -129,10 +129,6 @@ mod test {
 				site_dir("pages"),
 				codegen("pages.rs"),
 			))
-			.add_collection(RouteCollection::new(
-				site_dir("content"),
-				codegen("content.rs"),
-			))
 			.add_collection(
 				RouteCollection::new(
 					site_dir("actions"),
@@ -147,8 +143,8 @@ mod test {
 	#[beet_core::test]
 	async fn builds_all_outputs() {
 		let outputs = test_codegen().build().await.unwrap();
-		// pages, content, actions, route_tree, client_actions
-		outputs.len().xpect_eq(5);
+		// pages, actions, route_tree, client_actions
+		outputs.len().xpect_eq(4);
 		outputs
 			.iter()
 			.map(|codegen| codegen.build_output().unwrap().to_token_stream())

@@ -1210,15 +1210,29 @@ mod test {
 	))]
 	async fn blog_post(slug: &'static str) -> String {
 		let mut world = syndication_world(Some("https://beet.org"));
-		let blog = fs_ext::workspace_root().join("site/routes/blog");
+		// the posts copied into a package of their own, never compiled where
+		// the site keeps them
+		let blog = BlobStore::new(FsStore::new(
+			AbsPath::new(fs_ext::workspace_root().join("site/routes/blog"))
+				.unwrap(),
+		));
+		let store = BlobStore::temp();
+		for path in blog.list().await.unwrap() {
+			store
+				.insert(&path, blog.get(&path).await.unwrap())
+				.await
+				.unwrap();
+		}
+		store
+			.insert(&fwd_path!("main.bsx"), "<RoutesDir/>")
+			.await
+			.unwrap();
+		let linked = test_package::link(&mut world, &store).await;
 		let router = world
-			.spawn((
-				BlobStore::new(FsStore::new(AbsPath::new(blog).unwrap())),
-				Router::default(),
-				children![RoutesDir::default()],
-			))
+			.spawn((store, linked, Router::default(), children![
+				RoutesDir::default()
+			]))
 			.flush();
-		AsyncRunner::settle_async_tasks(&mut world).await;
 		let content = world
 			.run_async_then(async move |world| {
 				LivePage::scoped(

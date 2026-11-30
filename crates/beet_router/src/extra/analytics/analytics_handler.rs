@@ -1,31 +1,31 @@
 //! The `POST /analytics` web client beacon route.
 use super::router_analytics_ext;
-use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// A `POST /analytics` route accepting the web client beacon.
+/// The `POST /analytics` route accepting the web client beacon, opted into
+/// where it is declared, beside the
+/// [`AnalyticsMiddleware`](crate::prelude::AnalyticsMiddleware) it feeds.
 ///
 /// The client (the `<Analytics/>` script) posts page views (on load, a
 /// heartbeat that slows with the page's age, and `pagehide`) plus click / scroll
 /// / error events. Every post of a page view carries its `page_view_id`, and
 /// compaction keeps the newest, so the final duration lands even when the server
 /// never sees the (cached) page load itself.
-pub(crate) fn analytics_handler() -> impl Bundle {
-	(
-		route::exchange("analytics", AnalyticsHandler),
-		HttpMethod::Post,
-	)
-}
-
-/// Parses the beacon into an [`AnalyticsEvent`], stamping the session (cookie),
-/// the [`ClientOrigin`]'s country, and the raw ip only when the
-/// router's [`AnalyticsConfig`] opts in, then triggers it for the analytics
+///
+/// Each beacon is parsed into an [`AnalyticsEvent`], stamped with the session
+/// (cookie), the [`ClientOrigin`]'s country, and the raw ip only when the
+/// router's [`AnalyticsConfig`] opts in, then triggered for the analytics
 /// observer to persist.
-#[action]
+///
+/// ```bsx
+/// <AnalyticsBeacon/>
+/// ```
+#[action(route = "analytics")]
 #[derive(Default, Clone, Component, Reflect)]
-#[reflect(Component)]
-async fn AnalyticsHandler(cx: ActionContext<Request>) -> Result<Response> {
+#[reflect(Component, Default)]
+#[require(HttpMethod = HttpMethod::Post)]
+pub async fn AnalyticsBeacon(cx: ActionContext<Request>) -> Result<Response> {
 	let caller_id = cx.id();
 	let world = cx.world();
 	let request = cx.take();
@@ -105,11 +105,11 @@ mod test {
 			ev.event().path.as_str().xpect_eq("/docs");
 			recorder.lock().unwrap().push(ev.event().clone());
 		});
-		// `Router::with_defaults` already wires `analytics_handler()` under json + std.
 		let root = world
 			.spawn((
-				Router::with_defaults(),
+				Router,
 				GeoIp::from_table([(NZ_IP.parse().unwrap(), "NZ")]),
+				children![AnalyticsBeacon],
 			))
 			.flush();
 		world
@@ -169,7 +169,7 @@ mod test {
 	#[beet_core::test]
 	async fn malformed_body_is_a_bad_request() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = world.spawn(Router::with_defaults()).flush();
+		let root = world.spawn((Router, children![AnalyticsBeacon])).flush();
 		for body in ["", "not-json", "[1,2,3]"] {
 			world
 				.entity_mut(root)

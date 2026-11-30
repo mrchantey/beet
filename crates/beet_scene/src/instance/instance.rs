@@ -101,6 +101,22 @@ impl Activation {
 		Self::build(world, root, root, instance, prefab, None)
 	}
 
+	/// Build `prefab` onto `root` as a transient use, a page answering one
+	/// request on a render only surface: its root components land on `root`,
+	/// the request's detached root, and nothing is recorded, since the clone is
+	/// despawned with `root` after its render and a reload never finds it, so a
+	/// reload mid request finishes on the scene it began with.
+	///
+	/// ## Errors
+	/// Errors when the document does not build.
+	pub fn activate_transient(
+		world: &mut World,
+		root: Entity,
+		prefab: &InstancePrefab,
+	) -> Result {
+		Self::build_scoped(world, root, root, prefab).map(|_| ())
+	}
+
 	/// Record the activation on `site` and build `prefab` onto `root`, the
 	/// clone's own uses authored at `site`.
 	fn build(
@@ -111,10 +127,6 @@ impl Activation {
 		prefab: &InstancePrefab,
 		author: Option<Entity>,
 	) -> Result {
-		// pruned to this binary as it links
-		let template = prefab.reflect(world)?;
-		let outer = world.remove_resource::<Activating>();
-		world.insert_resource(Activating(site));
 		// recorded before it builds, so a use within answers its author
 		world.entity_mut(site).insert(Activation {
 			path: prefab.path().clone(),
@@ -124,6 +136,25 @@ impl Activation {
 			keys: default(),
 			author,
 		});
+		let keys = Self::build_scoped(world, site, root, prefab)?;
+		if let Some(mut activation) = world.get_mut::<Activation>(site) {
+			activation.keys = keys;
+		}
+		Ok(())
+	}
+
+	/// Build `prefab` onto `root` with `site` the author of every use within,
+	/// answering its key map.
+	fn build_scoped(
+		world: &mut World,
+		site: Entity,
+		root: Entity,
+		prefab: &InstancePrefab,
+	) -> Result<TemplateEntityMap> {
+		// pruned to this binary as it links
+		let template = prefab.reflect(world)?;
+		let outer = world.remove_resource::<Activating>();
+		world.insert_resource(Activating(site));
 		let keys = template.build_keyed(&mut world.entity_mut(root));
 		match outer {
 			Some(outer) => world.insert_resource(outer),
@@ -131,12 +162,7 @@ impl Activation {
 				world.remove_resource::<Activating>();
 			}
 		}
-		let keys =
-			keys.map_err(|err| bevyhow!("in `{}`: {err}", prefab.path()))?;
-		if let Some(mut activation) = world.get_mut::<Activation>(site) {
-			activation.keys = keys;
-		}
-		Ok(())
+		keys.map_err(|err| bevyhow!("in `{}`: {err}", prefab.path()))
 	}
 
 	/// Refuse a document authored within a use of itself, which would never
@@ -162,13 +188,24 @@ impl Activation {
 
 /// A document activated as a build of its own: a use whose clone is the
 /// child of the entity built into (`world.spawn_template(InstanceTemplate::new(prefab))`,
-/// a layout around a page), or an entry, whose root components land on that
-/// entity itself ([`entry`](Self::entry)).
+/// a layout around a page), an entry, whose root components land on that
+/// entity itself ([`entry`](Self::entry)), or a page answering one request
+/// ([`transient`](Self::transient)).
 #[derive(Clone)]
 pub struct InstanceTemplate {
 	prefab: Arc<InstancePrefab>,
-	/// Whether it is an entry, activated on the entity built into.
-	entry: bool,
+	kind: InstanceKind,
+}
+
+/// How an [`InstanceTemplate`] activates its prefab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstanceKind {
+	/// [`Activation::activate`]
+	Use,
+	/// [`Activation::activate_entry`]
+	Entry,
+	/// [`Activation::activate_transient`]
+	Transient,
 }
 
 impl InstanceTemplate {
@@ -176,7 +213,7 @@ impl InstanceTemplate {
 	pub fn new(prefab: Arc<InstancePrefab>) -> Self {
 		Self {
 			prefab,
-			entry: false,
+			kind: InstanceKind::Use,
 		}
 	}
 
@@ -185,7 +222,17 @@ impl InstanceTemplate {
 	pub fn entry(prefab: Arc<InstancePrefab>) -> Self {
 		Self {
 			prefab,
-			entry: true,
+			kind: InstanceKind::Entry,
+		}
+	}
+
+	/// The page `prefab` answering one request, activated on the request's
+	/// detached root and recorded nowhere
+	/// ([`Activation::activate_transient`]).
+	pub fn transient(prefab: Arc<InstancePrefab>) -> Self {
+		Self {
+			prefab,
+			kind: InstanceKind::Transient,
 		}
 	}
 }
@@ -195,10 +242,17 @@ impl Template for InstanceTemplate {
 
 	fn build_template(&self, cx: &mut TemplateContext) -> Result<()> {
 		let site = cx.entity.id();
-		cx.entity.world_scope(|world| match self.entry {
-			true => Activation::activate_entry(world, site, &self.prefab),
-			false => Activation::activate(world, site, &self.prefab, None)
-				.map(|_| ()),
+		cx.entity.world_scope(|world| match self.kind {
+			InstanceKind::Use => {
+				Activation::activate(world, site, &self.prefab, None)
+					.map(|_| ())
+			}
+			InstanceKind::Entry => {
+				Activation::activate_entry(world, site, &self.prefab)
+			}
+			InstanceKind::Transient => {
+				Activation::activate_transient(world, site, &self.prefab)
+			}
 		})
 	}
 

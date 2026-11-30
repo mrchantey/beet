@@ -317,11 +317,12 @@ impl CardText {
 }
 
 /// What a [`SocialCards`] set reads off the world: its pages, each with the
-/// file it was discovered from, and the logo.
+/// document it activates, and the logo.
 #[derive(SystemParam)]
 struct SocialCardsQuery<'w, 's> {
 	syndication: SyndicationQuery<'w, 's>,
-	blobs: Query<'w, 's, &'static Blob>,
+	scene_pages: Query<'w, 's, &'static ScenePage>,
+	packages: PackageFilesQuery<'w, 's>,
 	stores: AncestorQuery<'w, 's, &'static BlobStore>,
 	icon_sets: Query<'w, 's, &'static IconSet>,
 }
@@ -409,8 +410,9 @@ impl SocialCardsQuery<'_, '_> {
 	}
 
 	/// `page`'s source file relative to `store`, the one the cards are
-	/// derived in: its [`Blob`]'s path joined onto the subdirectory its store
-	/// is scoped to beneath `store`.
+	/// derived in: its [`ScenePage`] document's file in its package, joined
+	/// onto the subdirectory the package is scoped to beneath `store`. `None`
+	/// for a page declared in code.
 	///
 	/// # Errors
 	/// Errors when the source lives in a store `store` does not hold, since
@@ -420,9 +422,12 @@ impl SocialCardsQuery<'_, '_> {
 		store: &BlobStore,
 		page: &SyndicationPage,
 	) -> Result<Option<FwdPath>> {
-		let Ok(blob) = self.blobs.get(page.route) else {
+		let Ok(scene_page) = self.scene_pages.get(page.route) else {
 			return Ok(None);
 		};
+		let blob = self
+			.packages
+			.resolve(page.route, &DocPath::from(scene_page.document.clone()))?;
 		let subdir = (blob.store().root_key() == store.root_key())
 			.then(|| blob.store().subdir().strip_prefix(&store.subdir()))
 			.flatten()
@@ -1273,8 +1278,8 @@ mod test {
 		)
 	}
 
-	/// A world whose `PackageConfig` names the site, the reactions running
-	/// so an edited file refreshes its route.
+	/// A world whose `PackageConfig` names the site, running a frame at a
+	/// time.
 	fn world() -> World {
 		let mut world = (
 			MinimalPlugins,
@@ -1292,24 +1297,34 @@ mod test {
 		world
 	}
 
-	/// A router over the store's `routes` beside a set of cards, the store
-	/// holding the font and `files`.
+	/// A router over the package's `routes` beside a set of cards, the
+	/// package holding the font and `files`, its entry declaring the dir and
+	/// its record linked as a launch links it.
 	async fn setup(files: &[(&str, Vec<u8>)]) -> (World, Entity, BlobStore) {
 		let inner = InMemoryBlobStore::new();
 		let store = BlobStore::new(inner.clone());
-		store
-			.insert(&FwdPath::new(FONT_PATH).unwrap(), FONT.to_vec())
-			.await
-			.unwrap();
-		for (path, bytes) in files {
-			store
-				.insert(&FwdPath::new(*path).unwrap(), bytes.clone())
-				.await
-				.unwrap();
+		for (path, bytes) in
+			[
+				(
+					fwd_path!("main.bsx"),
+					br#"<RoutesDir src="routes"/>"#.to_vec(),
+				),
+				(FONT_PATH, FONT.to_vec()),
+			]
+			.into_iter()
+			.chain(files.iter().map(|(path, bytes)| {
+				(FwdPath::new(*path).unwrap(), bytes.clone())
+			})) {
+			store.insert(&path, bytes).await.unwrap();
 		}
 		let mut world = world();
+		let linked = test_package::link(&mut world, &store).await;
+		let loaded = LoadedEntry(ResolvedEntry::source(
+			store.clone(),
+			fwd_path!("main.bsx"),
+		));
 		world
-			.spawn((inner, Router, children![
+			.spawn((inner, linked, loaded, Router, children![
 				RoutesDir::new(fwd_path!("routes")),
 				SocialCards::new(FONT_PATH),
 			]))
@@ -1322,9 +1337,20 @@ mod test {
 		(world, cards, store)
 	}
 
-	/// Run a frame and settle the tasks it spawned, as a boot does before it
+	/// Compile the package again and link it, as a content reload does, run
+	/// a frame and settle the tasks it spawned, as a boot does before it
 	/// serves.
 	async fn settle(world: &mut World) {
+		let root = world
+			.query_filtered::<Entity, With<LoadedEntry>>()
+			.single(world)
+			.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				entry_build::relink_entry(&world, root).await
+			})
+			.await
+			.unwrap();
 		world.update_local();
 		AsyncRunner::settle_async_tasks(world).await;
 	}

@@ -39,7 +39,7 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	<HttpServer{host:[0,0,0,0]} {(Tls, CallOnReady)}>
 	<Router>
 		<PackageConfig title="Perceive-act head" description="The robot's browser head"/>
-		<DefaultAppRoutes/>
+		<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 		<RoutesDir src="head/routes"/>
 		<!-- the wasm build outputs at /wasm (the binary the pages boot,
 		     /wasm/beet-full.wasm), the workspace assets tree at /assets (the scene

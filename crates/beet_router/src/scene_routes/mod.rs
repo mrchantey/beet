@@ -14,8 +14,9 @@
 //! build a complete route from a path + handler:
 //! [`render_action::fixed_func_route`] (static, per request), and
 //! [`render_action::pure_route`] / [`render_action::async_route`] /
-//! [`render_action::system_route`] (per handler kind). [`PrefabPage`] clones
-//! a route's `<template>` per request. [`FixedPage`] is the persistent
+//! [`render_action::system_route`] (per handler kind). [`ScenePage`] activates
+//! a package document's scene per request, one per row of a [`RoutesDir`]'s
+//! [`RouteTable`]. [`PrefabPage`] clones a route's `<template>` per request. [`FixedPage`] is the persistent
 //! exception: its route entity *is* the render root, so one live tree serves
 //! every request.
 
@@ -27,16 +28,13 @@ pub use live_page::*;
 // each server island on a page resolved as its preparation's caller asks
 mod island_step;
 pub(crate) use island_step::*;
-// a store file served as a page, parsed per request
-mod blob_page;
-pub use blob_page::*;
-// any document in the store a request names, parsed like a `BlobPage` and
-// rendered as the request accepts
+// a package document served as a page, its scene activated per request
+mod scene_page;
+pub use scene_page::*;
+// any document in the store a request names, parsed per request and rendered
+// as the request accepts
 mod document_view;
 pub use document_view::*;
-// any document's addressed cells, the map an edit fills a form by
-#[cfg(feature = "serde")]
-#[cfg(feature = "serde")]
 // an answer that is both a scene and its data, rendered or serialized as the
 // request accepts
 #[cfg(feature = "serde")]
@@ -64,10 +62,10 @@ pub(crate) use media_resolve::test_fixtures::*;
 pub use media_resolve::*;
 mod route_query;
 pub use route_query::*;
-// `RoutesDir` + its discovery is compiled on every std target: one observer
-// scans the store off the async runtime, so native and wasm share the path.
-mod routes_dir;
-pub use routes_dir::*;
+// `RoutesDir`, its pages listed at compile into the package record's
+// `RouteTable` and spawned from it
+mod route_table;
+pub use route_table::*;
 // the `ServeBlobs` static-file route: it owns its mount prefix and serves from the
 // nearest `BlobStore`. cross-platform: the wasm Worker serves a site's assets too.
 mod serve_blobs;
@@ -77,44 +75,3 @@ pub use serve_blobs::*;
 mod serve_tables;
 #[cfg(feature = "json")]
 pub use serve_tables::*;
-
-use beet_core::prelude::*;
-use beet_net::prelude::*;
-
-/// The systems reacting to a changed [`Blob`] or [`BlobStore`] under a
-/// [`RoutesDir`]: a route re-read, a dir rescan. A reload dispatcher orders after this set, so the pending guards
-/// the reactions park are seen before it decides the subtree has settled.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SystemSet)]
-pub struct BlobReactions;
-
-/// Rescan each `D` dir whose scoped store changed, ie a file was created or
-/// removed under it: re-inserting the dir re-fires its scan, a swap for a
-/// [`RoutesDir`]. The store's own arrival
-/// is skipped, the dir's insert having fired the first scan.
-pub(crate) fn rescan_changed_dirs<D: Component + Clone>(
-	dirs: Query<(Entity, &D, Ref<BlobStore>), Changed<BlobStore>>,
-	mut commands: Commands,
-) {
-	for (entity, dir, _) in
-		dirs.iter().filter(|(_, _, store)| !store.is_added())
-	{
-		commands.entity(entity).insert(dir.clone());
-	}
-}
-
-/// The scoped [`BlobStore`] a dir's derived [`DirPath`] produced on `entity`,
-/// the store its async scan reads through; an error naming the tag when no
-/// ancestor store backs it (the dir must be a child of its store's entity).
-pub(crate) fn scoped_store(
-	stores: &Query<&BlobStore>,
-	entity: Entity,
-	tag: &str,
-	src: &FwdPath,
-) -> Result<BlobStore> {
-	stores.get(entity).cloned().ok().ok_or_else(|| {
-		bevyhow!(
-			"`<{tag} src=\"{src}\">` has no store: it scopes the nearest \
-			ancestor `BlobStore`, which is missing"
-		)
-	})
-}

@@ -6,10 +6,10 @@ description, authors and date all come from its own `+++` block, so adding a pos
 is adding a file.
 
 The `{DocMeta{..}}` spread is a ROOT DECLARATION, what frontmatter is in a
-markdown page: document metadata as a component, read off this file by the
-`<RoutesDir/>` scan without building it (so the nav knows this page before anyone
-visits it) and hoisted onto the rendered page as well (so the document title
-binds to it).
+markdown page: document metadata as a component, hoisted onto this page's scene
+record when the package compiles and listed in the route table `<RoutesDir/>`
+spawns from (so the nav knows this page before anyone visits it), and on the
+rendered page as well (so the document title binds to it).
 
 The heading is hand-authored because this page is undated: `<ArticleHeader/>` in
 the shared `ArticleLayout` gates on `created`, so it renders for every post and

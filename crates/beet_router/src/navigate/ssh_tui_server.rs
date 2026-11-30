@@ -1025,13 +1025,13 @@ mod test {
 			.xpect_eq(vec![("/alpha", Some("NZ")), ("/beta", Some("NZ"))]);
 	}
 
-	/// Regression: the real beet-site path — a [`Layout`]-wrapped [`BlobPage`]
-	/// route (`RoutesDir` `.bsx` page + `Layout(Document("Layout.bsx"))`) — must render
-	/// once per SSH session. The route's content lives on the shared route entity,
-	/// transcluded into each session's layout; a second session must not double it.
+	/// Regression: the real beet-site path, a [`Layout`]-wrapped [`ScenePage`]
+	/// route (a `RoutesDir` page + `Layout(Document("Layout.bsx"))`), must render
+	/// once per SSH session: each session activates its own page, transcluded
+	/// into its own layout, so a second session must not double it.
 	#[cfg(feature = "scene")]
 	#[beet_core::test]
-	async fn bsx_layout_blob_page_renders_once_per_session() {
+	async fn bsx_layout_scene_page_renders_once_per_session() {
 		let mut app = ssh_tui_app();
 		let store = BlobStore::temp();
 		store
@@ -1061,7 +1061,7 @@ mod test {
 					Layout::document(fwd_path!("Layout.bsx")),
 					children![route::new(
 						"",
-						BlobPage::new(fwd_path!("index.html"))
+						ScenePage::new(fwd_path!("index.html"))
 					)]
 				)],
 			))
@@ -1392,7 +1392,7 @@ mod test {
 					Layout::document(fwd_path!("Layout.bsx")),
 					children![route::new(
 						"counter",
-						BlobPage::new(fwd_path!("counter.bsx"))
+						ScenePage::new(fwd_path!("counter.bsx"))
 					)]
 				)],
 			))

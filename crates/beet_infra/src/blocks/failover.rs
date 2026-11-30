@@ -45,7 +45,7 @@ impl CloudflareFailoverBlock {
 			hostname: hostname.into(),
 			primary_origin: primary_origin.into(),
 			fallback_origin: fallback_origin.into(),
-			health_check_path: "/health".into(),
+			health_check_path: "/status".into(),
 		}
 	}
 

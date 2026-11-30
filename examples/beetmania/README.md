@@ -36,7 +36,7 @@ beetmania/
   derived/       the blog's standard.site index, written by `social/publish`
 ```
 
-There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory (which `<RoutesDir/>` and every document it names resolve against), and loads `main.bsx` as the app root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab. Static export is a separate dev command, `beet export-static <site-dir>`.
+There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the app root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab. Static export is a separate dev command, `beet export-static <site-dir>`.
 
 ## The served site
 
@@ -60,7 +60,7 @@ The site is the router under the `serve` command:
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html edge-cacheable, purged by every deploy and `sync`), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.
 - `Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body transcludes into the default `<slot/>` of that document, instantiated around it per request. Declared on a child route instead, it nests inside its ancestors', which is how the blog wears `templates/ArticleLayout.bsx`.
-- `<RoutesDir src="routes"/>` scans its directory at spawn time and creates one route per content file (`.md`/`.bsx`/`.html`), served through the shared media-parse pipeline. `index.*` collapses to its directory, and markdown frontmatter is read at scan time so navigation knows every page's title and order.
+- `<RoutesDir src="routes"/>` serves one route per page under its directory (`.md`/`.bsx`/`.html`), listed when the package compiles into the package record's route table, each page activated per request from its compiled scene. `index.*` collapses to its directory, and each page's frontmatter rides its row so navigation knows every page's title and order without fetching one.
 
 `templates/Layout.bsx` composes registered widgets (`<RouteHead>`, `<Header>`, `<RouteSidebar/>`, `<Stylesheet/>`) with plain markup. A page instantiates another document by its path, eg `<Instance document="templates/widgets/Card" props={{title:"Today"}}>`, its children filling that document's `<slot/>` (see `routes/counter.bsx`).
 

@@ -15,8 +15,8 @@ fn setup(mut commands: Commands) {
 			..default()
 		}),
 		CallOnReady::on_spawn(),
-		// the dispatch host is a child: route lookup plus the built-in app
-		// routes, wrapping the user routes declared as its own children
+		// the dispatch host is a child: route lookup plus the help and
+		// navigation middleware, wrapping the routes declared as its children
 		children![(Router::with_defaults(), children![
 			route::exchange("", Action::<(), &str>::new_pure(|_| "hello world")),
 			route::exchange("about", Action::<(), &str>::new_pure(|_| "about")),
@@ -109,7 +109,7 @@ The matched `route` entity is reachable from **no** layout edge (`Portal` and `L
 A page route answers a request with a page. Every one but `FixedPage` builds a fresh detached tree per request, released after an http render and held by a navigator's surface until it navigates away:
 
 - `render_action` constructors build a page from a rust handler.
-- `BlobPage` parses a store file, `DocumentView` any file a request names.
+- `ScenePage` activates a package document's scene from its cached prefab, a transient use recorded nowhere, and `DocumentView` parses any file a request names.
 - `PrefabPage` clones the route's one `<template>` child, so each surface viewing the route holds its own `<input>`, scroll offset and focus. A clone runs no `#[template]`, so per request work is a component's `on_add`, reading the request through `RequestContextStack`.
 - `FixedPage` makes the route's children one live tree, shared by every request and every surface.
 
@@ -134,7 +134,7 @@ Each wrap adds one layout root to the chain, so `LayoutContent` on an outer layo
 
 ### Page metadata
 
-A document's metadata is **whatever components it declares at its root**. A markdown page writes frontmatter, a BSX page writes bare spreads on its root element, and both lower to the same root components (`EntityBody::declarations`):
+A document's metadata is the frontmatter components it declares at its root. A markdown page writes frontmatter, a BSX page writes bare spreads on its root element, and both lower to the same root components:
 
 ```md
 +++
@@ -143,17 +143,24 @@ created = "2025-07-11"
 
 [RouteMeta]
 slug = "full-stack-bevy"
-
-[Layout]
-Document = "templates/ArticleLayout.bsx"
 +++
 ```
 
-The scan reads the ROOT only, resolving each declaration against the type registry with the same coercions a spread gets (`created` becomes a `Date`), and hoists every resolved component onto the route entity. Nothing is built, no hook runs and no child is spawned, which is what lets discovery know a page's title, order and slug before anyone visits it. Unsectioned keys declare the document's `FrontmatterType` (`DocMeta` by default, overridable per dir); a `[Section]` header names its component by short type path.
+A component is page metadata when it reflects `Frontmatter` (`#[reflect(Frontmatter)]`) and hoists onto its scene record as scene meta, as `DocMeta` and `RouteMeta` do. Unsectioned keys declare the registry's metadata type (`DocMeta`, `DocParsers::metadata_type`); a `[Section]` header names its component by short type path, and one this binary does not register is left off.
 
-`DocMeta` and `RouteMeta` are consumers of that set like any other. `DocMeta` is the document's own: `<ArticleHeader/>` renders its `title`/`authors`/`created`/`video_url` as the article chrome. `RouteMeta` is the route's: the router reads `slug` for the url, `order`/`sidebar_label`/`expanded` for the nav, and `visibility` for the nav, static export and dispatch.
+### The route table
+
+`<RoutesDir src="routes"/>` serves one page per document under a directory of the package. It is resolved when the package compiles, never at runtime: the declaration hoists onto its document's scene record (`RoutesDirs`), and once the branch is compiled the router's package meta lists every page under `src` passing its `filter`, applies the url rules and writes the rows into the package record's `RouteTable` (`org.beet.router#routeTable`), each row the page's document, its url and its metadata read off its scene record. The url rules: the extension dropped, a trailing `index` collapsed to its directory, a `slug` renaming the last segment (an index declaring one fails the compile, having no segment of its own), and a leading `<number>-` setting the `RouteMeta` order while staying in the url.
+
+As a dir lands it spawns one `ScenePage` route per row of the package linked above it, its metadata inserted, so the route tree, the sidebar, `<RouteIndex/>`, the sitemap and the feeds know every page without fetching one, and a page's body is fetched with its load set on its first request. A content reload compiles the package again and links it, which swaps every dir's rows: the new routes spawn hidden, the old ones retire, and a request in flight keeps its route until it answers.
+
+`DocMeta` and `RouteMeta` are the metadata beet ships. `DocMeta` is the document's own: `<ArticleHeader/>` renders its `title`/`authors`/`created`/`video_url` as the article chrome. `RouteMeta` is the route's: the router reads `slug` for the url, `order`/`sidebar_label`/`expanded` for the nav, and `visibility` for the nav, static export and dispatch.
 
 `visibility` is the one knob every listing reads: `Public` serves and is listed everywhere, `Unlisted` serves to whoever holds the link and appears in no index, sidebar or `<RouteIndex/>` (and is marked `noindex` for crawlers), and `Draft` never reaches production at all (previewed in the nav everywhere else, `RouteMeta::is_browsable`): dropped from a prod static export and answered `404` by a prod dispatch, exactly as an unknown url is.
+
+### Runtime routes
+
+No route is implicit, the runtime's own included: a router serves what its entry names. `<Status/>` answers the runtime's state at `/status` as the request accepts, a page for a person and json for a probe (the health check every deploy block points at); `<AnalyticsBeacon/>` takes the analytics script's posts at `/analytics`; `<ClientIoRoute/>` is the `/__client_io` channel a live-reloading page joins under `--watch`, declared under `bx:cfg="feature:client_io"` where a binary may lack it. `Router::with_defaults()` is the router with its request logger, help and navigation middleware, and no routes.
 
 ### Server islands
 

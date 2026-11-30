@@ -22,9 +22,10 @@ serve route and the server host in one. Its `Router` child is the site, a url
 space of its own rooted at `/`, so no http request can reach a sibling command:
 the publish verbs below are commands of this entry, never routes of the site.
 The router's middleware attaches as component spreads (request logging, the
-cache policy, `--help`, terminal link navigation, the layout), `<RoutesDir/>`
-discovers the pages in
-`routes/`, and the blog is a subtree wearing `templates/ArticleLayout.bsx` inside
+cache policy, `--help`, terminal link navigation, the layout), every route it
+serves is one it names (`<Status/>` at `/status`, `<ClientIoRoute/>` for
+`--watch`), `<RoutesDir/>` serves the pages in `routes/`, listed when the
+package compiles, and the blog is a subtree wearing `templates/ArticleLayout.bsx` inside
 the site `Layout`.
 
 `<ServeBlobs prefix="package"/>` publishes this directory read-only at `/package`, the
@@ -163,7 +164,8 @@ judge or delete.
 		<Router {(RequestLogger, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Theme color={Srgba(Srgba{red:0.61, green:0.12, blue:0.29, alpha:1.0})}/>
 			<Instance document="templates/Styles.bsx"/>
-			<DefaultAppRoutes/>
+			<Status/>
+			<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 			<Sitemap/>
 			<ServerIslands/>
 			<!-- the blog as a standard.site publication; its served half reads

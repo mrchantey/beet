@@ -15,7 +15,7 @@ pub(crate) use navigator_analytics::*;
 mod analytics_handler;
 pub mod router_analytics_ext;
 #[cfg(feature = "json")]
-pub(crate) use analytics_handler::*;
+pub use analytics_handler::*;
 // the count reads the json segments and aggregates back through the store.
 #[cfg(feature = "json")]
 mod visit_count;

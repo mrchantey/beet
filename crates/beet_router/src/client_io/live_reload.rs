@@ -19,11 +19,11 @@ pub(crate) const RELOAD_MESSAGE: &str = "reload";
 
 /// Dev-mode live reload for a no-code site, placed on the site root (which carries
 /// the site [`BlobStore`]). Any change to that store surfaces as a [`BlobEvent`]
-/// (emitted by the store's watcher). The change itself is applied by the blob
-/// reactions the event's propagation fires (an edited page's route re-reads
-/// itself, a created or removed file rescans its dir, see [`BlobReactions`], and
-/// an instantiated document is forgotten, so its next use reads it again); this component adds the dev loop around them: once
-/// they settle, broadcast `RELOAD_MESSAGE` over the world's [`ClientIo`]
+/// (emitted by the store's watcher). A content change compiles the package
+/// again and links it ([`relink_entry`](crate::prelude::entry_build::relink_entry)),
+/// which swaps every [`RoutesDir`]'s rows and binds the next request to the
+/// scenes the source now holds; this component adds the dev loop around it:
+/// once it settles, broadcast `RELOAD_MESSAGE` over the world's [`ClientIo`]
 /// channel (spawned as a child if none exists), run the render diagnostics and
 /// repaint the in-world navigators. The
 /// [`LiveReloadScript`](super::LiveReloadScript) widget turns the broadcast into
@@ -61,10 +61,9 @@ impl LiveReload {
 /// [`EntryReloader`]), which upgrades the reload to a full teardown+rebuild.
 ///
 /// This is the only bespoke reload state: "a reload is in flight" is not a
-/// second marker but the pending/settle primitive itself. The reactions a
-/// change fires park [`TemplatePending`] dependencies under the root (a route
-/// re-read, a dir rescan each hold a [`PendingGuard`]), and
-/// [`process_live_reloads`] defers dispatch while any set under the root is
+/// second marker but the pending/settle primitive itself. A reload parks
+/// [`TemplatePending`] dependencies under the root (a use loading its scene
+/// holds a [`PendingGuard`]), and [`process_live_reloads`] defers dispatch while any set under the root is
 /// non-empty, so a change landing mid-reload only re-latches here and drives
 /// exactly one follow-up once the tree settles.
 #[derive(Debug, Default, Component)]
@@ -77,8 +76,8 @@ pub(crate) struct NeedsReload {
 	pub changed: HashSet<FwdPath>,
 }
 
-/// The async tail of the latest reload on a [`LiveReload`] root: settle the
-/// rescan, broadcast, run the render diagnostics, repaint the in-world
+/// The async tail of the latest reload on a [`LiveReload`] root: relink,
+/// settle, broadcast, run the render diagnostics, repaint the in-world
 /// navigators. Inserted per reload, so the next reload's insert drops the
 /// previous tail and cancels it at its next await: a burst of saves never
 /// reports the routes a later reload swapped out as errors, and a route check
@@ -188,9 +187,9 @@ fn subtree_pending(world: &mut World, root: Entity) -> bool {
 		})
 }
 
-/// The dev loop after a content change: the blob reactions have already
-/// re-read what changed (see [`LiveReload`]), so this settles them and then
-/// broadcasts [`RELOAD_MESSAGE`] to connected clients. `root` is the
+/// The dev loop after a content change: compile the package again and link
+/// it (see [`LiveReload`]), settle, then broadcast [`RELOAD_MESSAGE`] to
+/// connected clients. `root` is the
 /// [`LiveReload`] entity carrying the store, `changed` the store paths that
 /// drove the reload (empty for an unconditional one).
 ///
@@ -212,17 +211,17 @@ pub(crate) fn reload_site(
 	let navigators = in_world_navigators(world);
 	let mut entity = world.entity_mut(root);
 	let tail = entity.run_task(move |entity| async move {
-		// the dev loop: settle the reactions' async re-reads and rescans (a web
-		// client reloads on the broadcast and immediately re-requests its routes,
-		// which must be the rescanned set rather than the one about to be swapped
-		// out), then broadcast, surface render diagnostics (an unknown tag, dead
+		// the dev loop: relink and settle (a web client reloads on the
+		// broadcast and immediately re-requests its routes, which must be the
+		// swapped in set rather than the one swapped out), then broadcast, surface render diagnostics (an unknown tag, dead
 		// link or unknown class an edit introduced logs loudly), then repaint each
 		// in-world navigator *after* the diagnostics so its freshly-built page is
 		// the last render of each shared node (else the diagnostics' ephemeral
 		// cleanup races the repaint and blanks the live TUI).
 		let world = entity.world();
 		// a changed document is a new scene: compile the package again and
-		// relink it, so the next request binds what the source now holds
+		// relink it, so the next request binds what the source now holds and
+		// every `RoutesDir` swaps to the new record's rows
 		if let Err(err) = entry_build::relink_entry(world, entity.id()).await {
 			error!("live reload compile failed: {err}");
 		}
@@ -244,7 +243,7 @@ pub(crate) fn reload_site(
 	entity.insert(ReloadTail(tail));
 }
 
-/// The [`BlobPage`] routes serving exactly the `changed` store paths, ie the
+/// The [`ScenePage`] routes serving exactly the `changed` store paths, ie the
 /// pages a content reload needs to re-check; `None` (check everything) when any
 /// change backs no page directly, eg a layout every page wears, or when
 /// nothing specific changed.
@@ -255,16 +254,19 @@ fn changed_routes(
 	if changed.is_empty() {
 		return None;
 	}
-	// each live route's root-relative store path, off its blob (a retired route
-	// still answering a request backs no page now)
-	let by_path = world.with_state::<Query<
-		(Entity, &Blob),
-		(With<BlobPage>, Without<Retired>),
-	>, _>(|routes| {
+	// each live page's root-relative store path, through its package's files
+	// (a retired route still answering a request backs no page now)
+	let by_path = world.with_state::<(
+		Query<(Entity, &ScenePage), Without<Retired>>,
+		PackageFilesQuery,
+	), _>(|(routes, packages)| {
 		routes
 			.iter()
-			.map(|(entity, blob)| {
-				(blob.store().subdir().join(blob.path()), entity)
+			.filter_map(|(entity, page)| {
+				let blob = packages
+					.resolve(entity, &DocPath::from(page.document.clone()))
+					.ok()?;
+				(blob.store().subdir().join(blob.path()), entity).xsome()
 			})
 			.collect::<HashMap<_, _>>()
 	});
@@ -341,14 +343,18 @@ mod test {
 	/// Spawn a watched site: a router serving `routes/` from `store` (an `FsStore`,
 	/// `InMemoryBlobStore`, ...) beside `extra`, marked [`LiveReload`] so
 	/// `start_live_reload` gives it a [`ClientIo`] child, its package compiled
-	/// and linked as a launch links it before anything watches it. Returns the
-	/// root entity, which carries the store.
+	/// and linked as a launch links it before anything watches it, its entry
+	/// declaring the dir. Returns the root entity, which carries the store.
 	async fn spawn_site<T: Component + Clone + BlobProvider>(
 		world: &mut World,
 		store: T,
 		extra: impl Bundle,
 	) -> Entity {
 		let blobs = BlobStore::new(store.clone());
+		blobs
+			.insert(&fwd_path!("main.bsx"), r#"<RoutesDir src="routes"/>"#)
+			.await
+			.unwrap();
 		let linked = test_package::link(world, &blobs).await;
 		let loaded =
 			LoadedEntry(ResolvedEntry::source(blobs, fwd_path!("main.bsx")));
@@ -360,7 +366,7 @@ mod test {
 				loaded,
 				Router::with_defaults(),
 				LiveReload::new(),
-				children![RoutesDir::new(fwd_path!("routes"))],
+				children![RoutesDir::new(fwd_path!("routes")), ClientIoRoute],
 			))
 			.flush()
 	}
@@ -746,13 +752,41 @@ mod test {
 	}
 
 	/// A deck fixture: zero-padded card files under `slides/` (deliberately
-	/// out-of-order on disk) backing a [`CardDeck`] router. Returns the site dir.
+	/// out-of-order on disk) backing a [`CardDeck`] router, its entry declaring
+	/// the dir. Returns the site dir.
 	fn deck_fixture() -> TempDir {
 		let root = TempDir::new_ws().unwrap();
+		fs_ext::write(root.join("main.bsx"), r#"<RoutesDir src="slides"/>"#)
+			.unwrap();
 		fs_ext::write(root.join("slides/02-beta.md"), "# Beta").unwrap();
 		fs_ext::write(root.join("slides/01-alpha.md"), "# Alpha first")
 			.unwrap();
 		root
+	}
+
+	/// A [`CardDeck`] router over the deck at `site_dir` beside `extra`, its
+	/// package compiled and linked as a launch links it, so a reload compiles
+	/// it again.
+	async fn deck_router(
+		world: &mut World,
+		site_dir: &TempDir,
+		extra: impl Bundle,
+	) -> Entity {
+		let blobs = BlobStore::new(FsStore::new(site_dir.path().clone()));
+		let linked = test_package::link(world, &blobs).await;
+		let loaded =
+			LoadedEntry(ResolvedEntry::source(blobs, fwd_path!("main.bsx")));
+		world
+			.spawn((
+				FsStore::new(site_dir.path().clone()),
+				linked,
+				loaded,
+				Router,
+				CardDeck,
+				extra,
+				children![RoutesDir::new(fwd_path!("slides"))],
+			))
+			.flush()
 	}
 
 	/// The card path segments of a router's [`RouteTree`], in child order.
@@ -777,23 +811,14 @@ mod test {
 		let mut world = reload_world();
 		let site_dir = deck_fixture();
 		// a deck router marked for live reload: the CardDeck marker (declared in the
-		// deck's markup spread); the package store on the root backs the `RoutesDir` scan
-		// by ancestry.
-		let router = world
-			.spawn((
-				FsStore::new(site_dir.clone()),
-				Router,
-				CardDeck,
-				LiveReload::new(),
-				children![RoutesDir::new(fwd_path!("slides"))],
-			))
-			.flush();
-		// the RoutesDir scan is async, so settle it before reading the tree
-		AsyncRunner::settle_async_tasks(&mut world).await;
+		// deck's markup spread)
+		let router =
+			deck_router(&mut world, &site_dir, LiveReload::new()).await;
 		card_order(&mut world, router)
 			.xpect_eq(vec!["01-alpha".to_string(), "02-beta".to_string()]);
 
-		// a new card: its creation rescans the deck's dir.
+		// a new card: its creation compiles the package again, swapping the
+		// deck's rows.
 		fs_ext::write(site_dir.join("slides/03-gamma.md"), "# Gamma").unwrap();
 		let store = BlobStore::new(FsStore::new(site_dir.clone()));
 		touch(
@@ -889,7 +914,7 @@ mod test {
 	}
 
 	/// Editing a card repaints the live terminal: after the watched change
-	/// respawns the routes, the in-world navigator re-fetches its current card and
+	/// relinks the package, the in-world navigator re-fetches its current card and
 	/// the page host paints the edited content, with the `CardDeck` marker intact.
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
@@ -898,22 +923,8 @@ mod test {
 
 		let mut app = tui_app();
 		let site_dir = deck_fixture();
-		// the package store on the router root backs the `RoutesDir` scan by ancestry.
-		let router = app
-			.world_mut()
-			.spawn((
-				FsStore::new(site_dir.clone()),
-				Router,
-				CardDeck,
-				LiveReload::new(),
-				children![RoutesDir::new(fwd_path!("slides"))],
-			))
-			.flush();
-		// settle the async RoutesDir scan so the route tree exists before the
-		// navigator resolves its initial page; otherwise the navigator's one-shot
-		// initial load hits the not-yet-built tree, paints the error page, and never
-		// retries (the TUI boot settles the same way before composing the host).
-		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		let router =
+			deck_router(app.world_mut(), &site_dir, LiveReload::new()).await;
 		// the host with its in-world navigator co-located, opened on the first card,
 		// as the TUI boot composes them.
 		let host = app
@@ -963,17 +974,7 @@ mod test {
 
 		let mut app = tui_app();
 		let site_dir = deck_fixture();
-		// the package store on the root backs the `RoutesDir` scan by ancestry.
-		let router = app
-			.world_mut()
-			.spawn((
-				FsStore::new(site_dir.clone()),
-				Router,
-				CardDeck,
-				children![RoutesDir::new(fwd_path!("slides"))],
-			))
-			.flush();
-		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		let router = deck_router(app.world_mut(), &site_dir, ()).await;
 		let host = app
 			.world_mut()
 			.spawn((

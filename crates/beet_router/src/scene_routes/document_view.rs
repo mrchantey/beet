@@ -3,11 +3,14 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
+use std::sync::Arc;
 
 /// `view <path>`: any document in the nearest ancestor [`BlobStore`], a file
-/// beet can parse, parsed as its media type and rendered as the request
-/// accepts, exactly as a [`BlobPage`] serves its one file, so a markdown
-/// page, a Word file or a slide deck answers as markdown, text or HTML.
+/// beet can parse, parsed as its media type per request and rendered as the
+/// request accepts, so a markdown page, a Word file or a slide deck answers as
+/// markdown, text or HTML. A viewer of whatever the store holds, where a
+/// package's own pages are compiled and served by [`ScenePage`].
 ///
 /// ```bsx
 /// <DocumentView/>
@@ -30,27 +33,71 @@ pub async fn DocumentView(
 
 impl DocumentView {
 	/// The document at `file` in the store above `caller` parsed into a
-	/// fresh render root for `request`, its root declarations
-	/// seeded, as [`BlobPage`] parses its file: the one parse every view of a
-	/// store document goes through.
+	/// fresh render root for `request`, its root declarations seeded: the one
+	/// parse every view of a store document goes through. A document of the
+	/// package linked above loads its set first, so its uses build with it.
 	pub(crate) async fn page(
 		caller: &AsyncEntity,
 		request: &Request,
 		file: FwdPath,
 	) -> Result<PageRequest> {
-		let blob = caller
-			.with_state::<AncestorQuery<&BlobStore>, _>(|entity, stores| {
-				stores.get(entity).cloned()
+		let route = caller.id();
+		let parts = request.parts().clone();
+		let surface = LiveSurface::of(request);
+		let (blob, package, linked) = caller
+			.with_state::<(
+				AncestorQuery<&BlobStore>,
+				PackageFilesQuery,
+				LinkedPackageQuery,
+			), _>(|entity, (stores, packages, linked)| {
+				Ok::<_, BevyError>((
+					stores.get(entity)?.blob(file),
+					packages.get(entity).ok(),
+					linked.get(entity).ok(),
+				))
 			})
-			.await??
-			.blob(file);
-		BlobPage::serve(
-			caller,
-			request.parts().clone(),
-			LiveSurface::of(request),
-			blob,
-		)
-		.await
+			.await??;
+		let bytes = blob.get_media().await?;
+		let path = package
+			.map(|package| package.path_of(&blob))
+			.unwrap_or_else(|| blob.path().clone());
+		let template = caller
+			.world()
+			.with({
+				let path = path.clone();
+				move |world: &mut World| -> Result<DynamicTemplate> {
+					let source =
+						DocParsers::of(world).read(&bytes, Some(&path))?;
+					DynamicTemplate::read(world, Arc::new(source))
+				}
+			})
+			.await?;
+		if let Some(linked) =
+			linked.filter(|linked| linked.package().is_document(&path))
+		{
+			linked.load(&caller.world(), &path).await?;
+		}
+		// parsed into a fresh entity per request, as a `ScenePage` activates
+		caller
+			.world()
+			.with(move |world: &mut World| -> Result<PageRequest> {
+				let content = world.spawn_empty().id();
+				PageRoot::carry(world, route, content);
+				let cx =
+					RequestContext::of_route(world, parts, content, route)?
+						.with_surface(surface);
+				RequestContextStack::scoped(
+					world,
+					cx,
+					|world| -> Result<PageRequest> {
+						let mut entity = world.entity_mut(content);
+						template.build_document(&mut entity)?;
+						PageRoot::insert(&mut entity, vec![content]);
+						Ok(PageRequest(content))
+					},
+				)
+			})
+			.await
 	}
 }
 

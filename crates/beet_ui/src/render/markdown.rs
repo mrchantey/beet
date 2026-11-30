@@ -1110,14 +1110,13 @@ impl DocRenderer for MarkdownRenderer {
 		// declares it
 		#[cfg(feature = "scene")]
 		if let Some(media_type) = params.frontmatter {
-			let entity = cx.entity;
-			let component =
-				cx.world.with_state::<FrontmatterTypeQuery, _>(|types| {
-					types.get(entity)
-				});
-			if let Some(block) =
-				Frontmatter::write(cx.world, entity, &component, &media_type)?
-			{
+			let component = DocParsers::of(cx.world).metadata_type().clone();
+			if let Some(block) = Frontmatter::write(
+				cx.world,
+				cx.entity,
+				&component,
+				&media_type,
+			)? {
 				self.push_str(&block);
 				self.state.needs_block_separator = true;
 			}

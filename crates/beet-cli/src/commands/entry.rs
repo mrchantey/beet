@@ -35,7 +35,7 @@ impl EntryParams {
 	/// disarms the root ([`DisableCallOnReady`]) and the entry's `CallOnReady`
 	/// verb stays dormant.
 	///
-	/// The wait on the entry's discovery tasks is bounded by
+	/// The wait on the entry's load sets is bounded by
 	/// [`ONE_SHOT_SETTLE_DEADLINE`]: a one-shot command produces a result and
 	/// exits, so a dependency that never resolves must fail it rather than
 	/// hang it.
@@ -69,9 +69,9 @@ impl EntryParams {
 			DisableCallOnReady,
 		)
 		.await?;
-		// the entry's `<RoutesDir/>` discovery runs as an async task; wait for it
-		// so every discovered route exists before the caller renders/exports the
-		// entry.
+		// a document the entry uses loads its set as the tree builds; wait for
+		// every one so the whole tree exists before the caller renders or
+		// exports the entry.
 		TemplatePending::settle_before(
 			caller.world(),
 			ONE_SHOT_SETTLE_DEADLINE,
@@ -84,8 +84,8 @@ impl EntryParams {
 /// How long a one-shot command (`check`, `export-static`, `export-pdf`) waits on
 /// the entry's dependencies before failing.
 ///
-/// Generous, since it covers a whole `<RoutesDir>` scan over a large site on a
-/// cold cache; it exists to turn a genuinely stuck
+/// Generous, since it covers every load set an entry fetches on a cold cache;
+/// it exists to turn a genuinely stuck
 /// dependency into a named error rather than a hung command, not to police build
 /// speed.
 const ONE_SHOT_SETTLE_DEADLINE: Duration = Duration::from_secs(60);
@@ -232,8 +232,8 @@ mod test {
 			.xpect_contains("no entry document");
 	}
 
-	/// The example entry built through its resolved store, its `<RoutesDir>`
-	/// scans settled, answering the root and the site's router.
+	/// The example entry built through its resolved store and settled,
+	/// answering the root and the site's router.
 	async fn build_example(world: &mut World) -> (Entity, Entity) {
 		let resolved =
 			entry_build::resolve_entry_path(None, None, entry_path().as_str())
@@ -251,7 +251,7 @@ mod test {
 			})
 			.await
 			.unwrap();
-		// the `<RoutesDir>` scan settles, so the site's router serves pages
+		// every use the entry makes settles, so the site's router serves pages
 		AsyncRunner::settle_async_tasks(world).await;
 		let router = world
 			.run_system_cached_with::<_, Result<Entity>, _, _>(
@@ -266,8 +266,7 @@ mod test {
 	/// The entry declares its own servers and app routes: loading its entry document
 	/// through the resolved store yields a command dispatcher root whose `serve`
 	/// route carries a markup-declared `<HttpServer>` over the site's router,
-	/// plus the default app routes it requested with `<DefaultAppRoutes/>`
-	/// (eg `/app-info`).
+	/// plus the routes it names, `<Status/>` among them.
 	#[beet::test]
 	async fn entry_declares_server_and_app_routes() {
 		let mut world = render_world();
@@ -277,11 +276,10 @@ mod test {
 		world.entity(root).contains::<CliServer>().xpect_true();
 		let serve = world.entity(router).get::<ChildOf>().unwrap().parent();
 		world.entity(serve).contains::<HttpServer>().xpect_true();
-		// and `<DefaultAppRoutes/>` wired the app-info route into the site's
-		// own url space
+		// and `<Status/>` serves in the site's own url space
 		RouteTree::of(&world, root)
 			.unwrap()
-			.find(&["app-info"])
+			.find(&["status"])
 			.xpect_some();
 	}
 

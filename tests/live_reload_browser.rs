@@ -25,8 +25,8 @@ use beet::prelude::*;
 
 /// The entry document, the site's `main.bsx` in miniature: the server owns the
 /// boot, the router wraps every route in the `templates/Layout.bsx` document
-/// and serves the default app routes (among them the `/__client_io` channel the
-/// live-reload client joins), and the entry instantiates `templates/Styles.bsx` once at
+/// and serves the `/__client_io` channel the live-reload client joins, and the
+/// entry instantiates `templates/Styles.bsx` once at
 /// build.
 fn main_bsx(port: u16, primary: &str) -> String {
 	format!(
@@ -35,7 +35,7 @@ fn main_bsx(port: u16, primary: &str) -> String {
 	<PackageConfig title="Live"/>
 	<Theme color="{primary}" primary="{primary}"/>
 	<Instance document="templates/Styles.bsx"/>
-	<DefaultAppRoutes/>
+	<ClientIoRoute/>
 	<RoutesDir src="routes"/>
 </Router>
 </CallOnReady>"#

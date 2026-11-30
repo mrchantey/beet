@@ -50,9 +50,8 @@ use beet_scene::prelude::ReflectFrontmatter;
 ///
 /// Flat by design: every field is a frontmatter key by the same name, so a
 /// document's authored surface maps onto the component 1:1 through reflection
-/// with no hand-written mapping. It is the default
-/// `FrontmatterType`, so its
-/// keys are written unsectioned; a route's own keys sit in a `[RouteMeta]`
+/// with no hand-written mapping. It is the registry's metadata type
+/// (`DocParsers::metadata_type`), so its keys are written unsectioned; a route's own keys sit in a `[RouteMeta]`
 /// table (see [`RouteMeta`](crate::prelude::RouteMeta)).
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, LexiconDef,

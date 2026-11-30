@@ -109,8 +109,8 @@ impl Plugin for RouterPlugin {
 			app
 				// every beet_net registration: the store types + the store-path
 				// resolution observers (`DirPath` / `BlobPath` -> scoped
-				// `BlobStore` / `Blob`), which `RoutesDir` and `ServeBlobs`
-				// resolve by ancestry, and the vault declarations.
+				// `BlobStore` / `Blob`), which `ServeBlobs` resolves by
+				// ancestry, and the vault declarations.
 				.install_types::<(
 					NetPlugin,
 					// the server model: routers and servers go together, so a server
@@ -167,7 +167,7 @@ impl Plugin for RouterPlugin {
 				// like `PackageConfig`, eg `<RenderDiagnostics unknown_class="Off"/>`
 				.register_type::<RenderDiagnostics>()
 				// the no-code site surface: markup-resolved router components
-				// (`<RoutesDir/>`, a `Layout` spread) and the by-name
+				// (a `Layout` spread) and the by-name
 				// route-aware head/sidebar widgets.
 				.register_type::<Layout>()
 				.register_type::<ServerIsland>()
@@ -201,9 +201,6 @@ impl Plugin for RouterPlugin {
 					// the island route, declared once at a router's root, and the
 					// live region of a page it answers
 					ServerIslands,
-					// the default app routes as a markup template, so a no-code BSX
-					// site requests them with `<DefaultAppRoutes/>`.
-					DefaultAppRoutes,
 					// the standard blob-store agent toolset, for agent scenes (eg a
 					// thread's `<StoreToolset/>`); the store itself is mounted with a
 					// plain `{FsStore{path:..}}`.
@@ -213,17 +210,22 @@ impl Plugin for RouterPlugin {
 			// feature
 			#[cfg(feature = "json")]
 			app.install_types::<SearchIndex>();
-			// the markup-resolved `<RoutesDir src=".."/>`, registered on every std
-			// target so a no-code site loads. Its discovery observer scans the store
-			// asynchronously (off the runtime, see `RoutesDir::spawn_on_insert`), so it
-			// runs on wasm too rather than needing a separate blocking/async split.
+			// the runtime's own state at `/status`, html for a person and json
+			// for a probe, opted into like any other route
+			app.register_type::<Status>();
+			// the analytics beacon at `/analytics`, opted into beside the
+			// middleware recording page views
+			#[cfg(feature = "json")]
+			app.register_type::<AnalyticsBeacon>();
+			// `<RoutesDir src=".."/>`: hoisted at compile into the package
+			// record's `RouteTable`, its rows spawned as it lands and swapped
+			// as its package is linked again
 			app.register_type::<RoutesDir>()
+				.register_type::<RoutesDirs>()
+				.register_type::<RouteTable>()
+				.register_type::<ScenePage>()
 				.add_observer(RoutesDir::spawn_on_insert)
-				.add_systems(
-					Update,
-					(refresh_changed_routes, rescan_changed_dirs::<RoutesDir>)
-						.in_set(BlobReactions),
-				);
+				.add_observer(RoutesDir::respawn_on_relink);
 			// a requirement hoists into the load set the loader checks, and
 			// secrets into the package record the launch loads before the
 			// entry activates; each resolves in every build, so a binary that
@@ -256,9 +258,6 @@ impl Plugin for RouterPlugin {
 			.register_type::<PrefabPage>()
 			.install_types::<ServeBlobs>()
 			.register_type::<ServeBlobsHandler>()
-			// one store file served as a page (`<Route path="guide"
-			// {BlobPage{path:"guide.md"}}/>`)
-			.register_type::<BlobPage>()
 			// any document in the store a request names, rendered as it
 			// accepts (`<DocumentView/>`, `view docs/plan.docx`)
 			.register_type::<DocumentView>()
@@ -272,22 +271,20 @@ impl Plugin for RouterPlugin {
 			)>();
 			// the server-to-client websocket channel and the dev-mode live
 			// reload watcher, plus its by-name `<LiveReloadScript/>` widget. The
-			// channel rides the main HTTP port: `Router::with_defaults` wires the
-			// `/__client_io` upgrade route and `adopt_client_io_socket` adopts the
-			// landed `Socket`.
+			// channel rides the main HTTP port where a router declares it,
+			// `<ClientIoRoute/>`, and `adopt_client_io_socket` adopts the landed
+			// `Socket`.
 			#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
 			app.add_observer(adopt_client_io_socket)
 				.add_observer(broadcast_to_clients)
 				.add_observer(start_live_reload)
 				.add_observer(reload_site_on_change)
-				// after the reactions, so the guards a change parked defer the
-				// dispatch until its re-reads and rescans settle
 				.add_systems(
 					Update,
 					process_live_reloads
-						.run_if(any_with_component::<NeedsReload>)
-						.after(BlobReactions),
+						.run_if(any_with_component::<NeedsReload>),
 				)
+				.register_type::<ClientIoRoute>()
 				.install_types::<LiveReloadScript>();
 			// the site widgets' own rules (the app shell's scroll region, the
 			// index heading link), extending the shared rule set the way the
@@ -685,28 +682,23 @@ mod test {
 		world.entity(root).get::<TemplateError>().xpect_none();
 	}
 
-	/// The store-file routes are authored in markup, as an entry declares them,
-	/// so each must be registered: an unregistered tag builds inert and its
-	/// route answers `404`.
+	/// The page routes are authored in markup, as an entry declares them, so
+	/// each must be registered: an unregistered tag builds inert and its route
+	/// answers `404`.
 	#[beet_core::test]
-	async fn registers_the_store_file_routes() {
-		let store = BlobStore::temp();
-		store
-			.insert(&fwd_path!("guide.md"), "# Guide\n".to_owned())
-			.await
-			.unwrap();
+	async fn registers_the_page_routes() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let mut root = world.spawn((store, Router));
-		ParseContext::new(
-			&mut root,
-			&MediaBytes::new_bsx(
-				r#"<Route path="guide" {BlobPage{path:"guide.md"}}/>
-					<DocumentView/>"#,
+		let root = test_package::load_files(&mut world, &[
+			("guide.md", "# Guide\n"),
+			(
+				"main.bsx",
+				r#"<Router>
+					<Route path="guide" {ScenePage{document:"guide.md"}}/>
+					<DocumentView/>
+				</Router>"#,
 			),
-		)
-		.parse()
-		.unwrap();
-		let root = root.flush();
+		])
+		.await;
 		for (path, expected) in
 			[("guide", "# Guide"), ("view/guide.md", "# Guide")]
 		{

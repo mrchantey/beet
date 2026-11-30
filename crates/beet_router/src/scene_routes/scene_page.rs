@@ -1,0 +1,100 @@
+//! A package document served as a page: [`ScenePage`] activates the
+//! document's scene per request from its cached prefab, its root carrying the
+//! components the document declares there, so a widget reading the render
+//! root finds the page's metadata.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use beet_scene::prelude::*;
+
+/// Serves the document at `document` of the package linked above the route,
+/// its scene activated onto a fresh root per request as a transient use
+/// ([`InstanceTemplate::transient`]): fetched once with its load set, held as
+/// a prefab and never parsed again, and despawned with the root after its
+/// render. What a [`RoutesDir`] spawns per row.
+///
+/// ```bsx
+/// <Route path="guide" {ScenePage{document:"guide.md"}}/>
+/// ```
+#[action(route)]
+#[derive(Component, Reflect)]
+#[reflect(Component, Default)]
+pub async fn ScenePage(
+	/// The document, a path in the package.
+	#[field]
+	document: FwdPath,
+	cx: ActionContext<Request>,
+) -> Result<PageRequest> {
+	ScenePage::serve(
+		&cx.caller,
+		cx.input.parts().clone(),
+		LiveSurface::of(&cx.input),
+		document,
+	)
+	.await
+}
+
+impl ScenePage {
+	/// Serve the package document at `document`.
+	pub fn new(document: impl Into<FwdPath>) -> Self {
+		Self {
+			document: document.into(),
+		}
+	}
+
+	/// Activate `document` onto a fresh render root for the request `parts` to
+	/// `caller`, the route serving it, built for `surface`
+	/// ([`RequestContext::surface`]).
+	pub(crate) async fn serve(
+		caller: &AsyncEntity,
+		parts: RequestParts,
+		surface: Option<Entity>,
+		document: FwdPath,
+	) -> Result<PageRequest> {
+		let route = caller.id();
+		let linked = caller
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked.get(entity)
+			})
+			.await??;
+		// the page's load set is held before it builds, so its uses build with
+		// it, under the request's context
+		let prefab = linked
+			.prefab(&caller.world(), &DocPath::from(document))
+			.await?;
+		// activated onto a fresh entity per request, never the route node
+		// itself. The route node is persistent and shared: it serves http
+		// alongside many live TUI surfaces (one per SSH session), and the live
+		// path keeps each rendered tree alive, so building into the node would
+		// make every surface transclude the one shared content.
+		caller
+			.world()
+			.with(move |world: &mut World| -> Result<PageRequest> {
+				let content = world.spawn_empty().id();
+				PageRoot::carry(world, route, content);
+				let cx =
+					RequestContext::of_route(world, parts, content, route)?
+						.with_surface(surface);
+				// the page is a request scoped render like the layout around
+				// it, so its own build gets the same context: that is what lets
+				// a route aware widget (`<RouteIndex/>`) live in the CONTENT
+				// rather than only in a layout, where it would have no request
+				// to read.
+				let built = RequestContextStack::scoped(world, cx, |world| {
+					world
+						.entity_mut(content)
+						.insert_template(InstanceTemplate::transient(prefab))
+						.map(|_| ())
+				});
+				if let Err(err) = built {
+					world.entity_mut(content).despawn();
+					return Err(err);
+				}
+				// the tree is extended once, whatever its format, ie styled
+				let _ = world.try_run_schedule(PostParseTree);
+				PageRoot::insert(&mut world.entity_mut(content), vec![content]);
+				Ok(PageRequest(content))
+			})
+			.await
+	}
+}

@@ -441,11 +441,13 @@ mod test {
 		.to_vec()
 	}
 
-	/// A store of a markdown route of one card showing the deck's own
-	/// picture, a markdown route of two card articles, a deck and the picture.
+	/// A package of a markdown route of one card showing the deck's own
+	/// picture, a markdown route of two card articles, a deck and the picture,
+	/// its entry declaring the dir that serves them.
 	async fn store() -> BlobStore {
 		let store = BlobStore::temp();
 		for (path, body) in [
+			("main.bsx", "<RoutesDir/>".as_bytes().to_vec()),
 			(
 				"01-intro.md",
 				"# Intro\n\nWelcome.\n\n![A picture](/media/pic.png)\n\n---\n\nIntro notes.\n"
@@ -471,6 +473,7 @@ mod test {
 	/// cards when `deck`.
 	async fn router(world: &mut World, deck: bool) -> Entity {
 		let store = store().await;
+		let linked = test_package::link(world, &store).await;
 		let serve = || {
 			ServeBlobs {
 				prefix: "media".into(),
@@ -479,11 +482,11 @@ mod test {
 			.into_snippet_bundle()
 		};
 		let root = match deck {
-			true => world.spawn((store, Router, CardDeck, children![
+			true => world.spawn((store, linked, Router, CardDeck, children![
 				RoutesDir::default(),
 				serve()
 			])),
-			false => world.spawn((store, Router, children![
+			false => world.spawn((store, linked, Router, children![
 				RoutesDir::default(),
 				serve()
 			])),

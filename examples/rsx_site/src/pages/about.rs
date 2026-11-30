@@ -17,7 +17,7 @@ pub async fn get(cx: ActionContext<Request>) -> impl Bundle {
 				<code>"Request"</code>". The Rust counterpart of a no-code dynamic route."
 			</p>
 			<p>"You reached it at "<code>{path}</code>"."</p>
-			<Link href=routes::guide() variant=ButtonVariant::Text>"Read the guide"</Link>
+			<Link href=routes::counter() variant=ButtonVariant::Text>"Try the counter"</Link>
 		</article>
 	}
 }

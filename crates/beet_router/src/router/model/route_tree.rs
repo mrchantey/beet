@@ -18,10 +18,9 @@ pub struct RouteHidden;
 /// navigation [`RouteSidebar`](crate::prelude::RouteSidebar).
 ///
 /// Auto-attached by codegen route emission (`emit_routes`) to `.rs` page routes
-/// and markdown/blob content routes. Infrastructure routes injected by
-/// [`Router::with_defaults`](crate::prelude::default_router) (`app_info`, `analytics`,
-/// the `app-info` scene, `client_io`) are not codegen-emitted, so they
-/// never carry it and stay out of the nav.
+/// and by a [`RoutesDir`](crate::prelude::RoutesDir) to each page it serves.
+/// Infrastructure routes (`Status`, `AnalyticsBeacon`, `ClientIoRoute`) never
+/// carry it and stay out of the nav.
 ///
 /// Requires a [`RouteMeta`](beet_ui::prelude::RouteMeta), so a page whose
 /// file declares none is a public page with every default rather than one

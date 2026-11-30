@@ -37,23 +37,15 @@ pub fn server_plugin(app: &mut App) {
 	app.install_types::<BeetLayout>();
 }
 
-/// The store backing the markdown `content` routes, read at request time by each
-/// route's [`BlobPage`].
-fn content_store() -> FsStore {
-	FsStore::new(WsPath::from(fwd_path!("examples/rsx_site/content")))
-}
-
-/// The site router: the typed `pages`, the markdown `content`, and the `add`
-/// server `actions` collections, all wrapped in the global [`BeetLayout`] via the
-/// [`Layout`] render middleware, so every route's body is placed into the
-/// layout's `<main>`. The batteries-included [`Router::with_defaults`] adds
-/// `/app-info` and the other default app routes.
+/// The site router: the typed `pages` and the `add` server `actions`
+/// collections, all wrapped in the global [`BeetLayout`] via the [`Layout`]
+/// render middleware, so every route's body is placed into the layout's
+/// `<main>`. [`Router::with_defaults`] adds the help and navigation
+/// middleware.
 pub fn rsx_site_router() -> impl Bundle {
 	(
-		content_store(),
 		Router::with_defaults(),
 		pages_routes(),
-		content_routes(),
 		actions_routes(),
 		Layout::of::<BeetLayout>(),
 	)

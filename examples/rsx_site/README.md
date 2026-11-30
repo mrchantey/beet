@@ -4,8 +4,8 @@ A deliberately small **typed** beet site, demonstrating the Rust authoring path
 that the no-code `examples/beetmania` (and the canonical top-level `site/`) does
 not exercise. It is the compiled counterpart to the no-code `site/`.
 
-Routes exercising the interesting typed mechanisms, scanned from three
-collections (`src/pages`, `content`, `actions`) by the codegen pass:
+Routes exercising the interesting typed mechanisms, scanned from two
+collections (`src/pages`, `actions`) by the codegen pass:
 - **`/`** — an `rsx!` hero page using `inline_class!` for one-off layout.
 - **`/counter`** — native (typed) reactivity: a `Document` atom driven by
   `PointerUp` observers through a `FieldQuery`, the Rust twin of the no-code
@@ -14,8 +14,6 @@ collections (`src/pages`, `content`, `actions`) by the codegen pass:
   (`design_row_rule`).
 - **`/about`** — a dynamic page: `async fn get(ActionContext<Request>)`, built
   per request (the `async_route` codegen branch).
-- **`/guide`** — markdown `content`: a `BlobPage` reading `content/guide.md` and
-  its frontmatter at request time (the no-codegen content path).
 - **`POST /add`** — a server `action` (`Json<AddArgs>` -> `i32`) plus a generated,
   typed client caller in `codegen/client_actions.rs`.
 

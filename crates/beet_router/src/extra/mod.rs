@@ -1,8 +1,9 @@
 //! App-level router features built on the core routing primitives.
 //!
 //! Unlike the generic middleware and dispatch in [`router`](crate::router),
-//! these are opinionated, ready-made building blocks: package-info and
-//! analytics routes, and a batteries-included [`Router::with_defaults`].
+//! these are opinionated, ready-made building blocks: the runtime's status and
+//! the analytics routes, each opted into where it is declared, and
+//! [`Router::with_defaults`]'s standard middleware.
 
 // the shared static-host serve rules (`serve_blob`) for a [`BlobStore`], used by
 // the std `ServeBlobs`.
@@ -24,22 +25,11 @@ mod analytics;
 #[cfg(feature = "std")]
 pub use analytics::*;
 
-// std-only: the app-info scene route renders through beet_ui, and the
-// batteries-included `Router::with_defaults` wires it as one of its children when std.
+// std-only: the `/status` route, a page for a person and json for a probe,
+// rendered through beet_ui.
 #[cfg(feature = "std")]
-mod app_info;
+mod status;
 #[cfg(feature = "std")]
-pub(crate) use app_info::*;
-
-// std-only: the `/health` route (uptime + active sessions derived from world
-// state), the load-balancer health check and autoscaling signal.
-#[cfg(feature = "std")]
-mod health;
-#[cfg(feature = "std")]
-pub(crate) use health::*;
-// The single router builder, available on std and no_std. The feature-specific
-// app routes (`app-info`, `analytics`) are gated inside the module, and are all
-// it exports beside the `Router::with_defaults` impl.
+pub use status::*;
+// the router's standard middleware, available on std and no_std
 mod default_router;
-#[cfg(feature = "std")]
-pub use default_router::*;

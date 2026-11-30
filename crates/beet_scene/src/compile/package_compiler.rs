@@ -340,6 +340,7 @@ impl PackageCompiler {
 					&mut world,
 					&registry,
 					&document_paths,
+					&entry_path,
 					meta,
 				)?;
 				CompiledDocument::record_of(
@@ -890,6 +891,36 @@ pub(super) mod test {
 		second.wrote_nothing().xpect_true();
 		second.package_record.xpect_eq(first.package_record);
 		snapshot(&source).await.xpect_eq(before);
+	}
+
+	/// Runtimes launched together on a source never compiled all compile it
+	/// at once: a scene another wrote first is the same content, and each
+	/// compile lands. Found by the root `beetmania` suite's parallel tests
+	/// over a cold `.beet/pds/`.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn concurrent_cold_compiles_all_land() {
+		// a directory, whose reads and writes yield as a launch's do
+		let dir = TempDir::new().unwrap();
+		let source = BlobStore::new(FsStore::new(dir.path().clone()));
+		let fixture = todos().await;
+		for path in fixture.list().await.unwrap() {
+			source
+				.insert(&path, fixture.get(&path).await.unwrap())
+				.await
+				.unwrap();
+		}
+		let compiler = compiler(&source);
+		let entry = fwd_path!("todos/main.bsx");
+		(0..8)
+			.map(|_| compiler.compile_current(&source, &entry))
+			.xmap(async_ext::join_all)
+			.await
+			.into_iter()
+			.collect::<Result<Vec<_>>>()
+			.unwrap()
+			.len()
+			.xpect_eq(8);
 	}
 
 	#[beet_core::test]

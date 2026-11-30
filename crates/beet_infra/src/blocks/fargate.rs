@@ -130,7 +130,7 @@ impl Default for FargateBlock {
 			min_count: 1,
 			max_count: 4,
 			cpu_target_percent: 50.0,
-			health_check_path: "/health".into(),
+			health_check_path: "/status".into(),
 			container_image: ContainerImage::default(),
 			env_vars: Vec::new(),
 			bootstrap: default(),
@@ -432,7 +432,7 @@ impl FargateBlock {
 			},
 		);
 
-		// HTTP target group (TCP at layer 4, HTTP `/health` check). 80 and 443
+		// HTTP target group (TCP at layer 4, HTTP `/status` check). 80 and 443
 		// both forward here. `preserve_client_ip` is off by default for ip
 		// targets, which would make every peer addr the NLB's private ip; the
 		// real client ip is needed for the analytics geoip country.

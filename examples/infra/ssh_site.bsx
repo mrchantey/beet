@@ -5,7 +5,7 @@ Deploys the `ssh_tui_site` example binary (html over http + a multi-tenant live
 terminal over ssh) to AWS Fargate, with cpu autoscaling and an ssh-capable NLB
 (see `FargateBlock`). The container runs the `ssh_tui_site` binary, which reads
 `BEET_HOST`/`BEET_PORT`/`BEET_SSH_PORT` (injected by the ssh-enabled block) and
-serves both protocols; `/health` is the http health check.
+serves both protocols; `/status` is the http health check.
 
 Unlike the other site deploy entries this bakes a *specific example binary* into the
 image (`<ExampleBinaryBuild/>`) rather than the generic `beet` binary; the ssh

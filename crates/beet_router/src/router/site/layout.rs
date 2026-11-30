@@ -270,26 +270,29 @@ mod test {
 		core::mem::take(app.world_mut())
 	}
 
-	/// A store of `documents`, each a layout by its path, and the package
-	/// they compile to, for a tree's root.
-	async fn documents(
-		world: &mut World,
-		documents: &[(&str, &str)],
-	) -> (BlobStore, LinkedPackage) {
-		let store = BlobStore::temp();
-		for (path, source) in documents {
-			store
-				.insert(&FwdPath::new(path).unwrap(), source.to_string())
-				.await
-				.unwrap();
-		}
-		let linked = test_package::link(world, &store).await;
-		(store, linked)
+	/// A router in the [`PageShell`] layout serving `post.md`, holding
+	/// `content`, at `post`.
+	async fn post_root(world: &mut World, content: &str) -> Entity {
+		let (store, linked) =
+			test_package::link_files(world, &[("post.md", content)]).await;
+		world
+			.spawn((
+				store,
+				linked,
+				Router,
+				Layout::of::<PageShell>(),
+				children![route::new(
+					"post",
+					ScenePage::new(fwd_path!("post.md"))
+				)],
+			))
+			.flush()
 	}
 
 	/// A single route serving one page body under the `Layout.bsx` `source`.
 	async fn document_root(world: &mut World, source: &str) -> Entity {
-		let store = documents(world, &[("Layout.bsx", source)]).await;
+		let store =
+			test_package::link_files(world, &[("Layout.bsx", source)]).await;
 		let root =
 			layout_root(world, Layout::document(fwd_path!("Layout.bsx")));
 		world.entity_mut(root).insert(store);
@@ -402,25 +405,12 @@ mod test {
 	}
 
 	#[beet_core::test]
-	async fn wraps_blob_page_markdown() {
-		let store = BlobStore::temp();
-		store
-			.insert(
-				&fwd_path!("post.md"),
-				"# Hello\n\nmarkdown body".to_owned(),
-			)
-			.await
-			.unwrap();
-
+	async fn wraps_a_scene_page() {
 		let mut world = router_world();
-		let root = world
-			.spawn((store, Router, Layout::of::<PageShell>(), children![
-				route::new("post", BlobPage::new(fwd_path!("post.md")))
-			]))
-			.flush();
+		let root = post_root(&mut world, "# Hello\n\nmarkdown body").await;
 
-		// the markdown content (parsed per request) lands inside the layout's
-		// `main`, transcluded by reference
+		// the markdown content (activated per request) lands inside the
+		// layout's `main`, transcluded by reference
 		get(&mut world, root, "post")
 			.await
 			.as_str()
@@ -435,21 +425,12 @@ mod test {
 	/// post-parse pipeline re-scanned ever more resident entities).
 	#[beet_core::test]
 	async fn repeated_requests_stay_bounded() {
-		let store = BlobStore::temp();
-		store
-			.insert(
-				&fwd_path!("post.md"),
-				"# Title\n\n```rust\nfn main() {}\n```\n\nbody".to_owned(),
-			)
-			.await
-			.unwrap();
-
 		let mut world = router_world();
-		let root = world
-			.spawn((store, Router, Layout::of::<PageShell>(), children![
-				route::new("post", BlobPage::new(fwd_path!("post.md")))
-			]))
-			.flush();
+		let root = post_root(
+			&mut world,
+			"# Title\n\n```rust\nfn main() {}\n```\n\nbody",
+		)
+		.await;
 
 		// warm up so the route's tree is parsed and any one-off resources settle,
 		// then sample the entity count and confirm it holds flat across requests.
@@ -571,7 +552,7 @@ mod test {
 	#[beet_core::test]
 	async fn nested_layouts_wrap_outer_then_inner() {
 		let mut world = router_world();
-		let store = documents(&mut world, &[
+		let store = test_package::link_files(&mut world, &[
 			(
 				"Outer.bsx",
 				"<html><body><main data-outer><slot/></main></body></html>",
@@ -642,7 +623,7 @@ mod test {
 	#[beet_core::test]
 	async fn sibling_subtrees_get_their_own_layouts() {
 		let mut world = router_world();
-		let store = documents(&mut world, &[
+		let store = test_package::link_files(&mut world, &[
 			("Outer.bsx", "<main data-outer><slot/></main>"),
 			("Blog.bsx", "<article data-blog><slot/></article>"),
 			("Docs.bsx", "<section data-docs><slot/></section>"),
@@ -698,7 +679,7 @@ mod test {
 	async fn meta_layout_store(
 		world: &mut World,
 	) -> (BlobStore, LinkedPackage) {
-		documents(world, &[
+		test_package::link_files(world, &[
 			(
 				"Layout.bsx",
 				"<html><head><title>{@entity:PageRoot::DocMeta.title}</title></head><body><main><slot/></main></body></html>",

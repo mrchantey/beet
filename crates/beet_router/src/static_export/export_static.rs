@@ -229,9 +229,6 @@ mod test {
 	#[beet_core::test]
 	async fn exports_static_scenes() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		// `Router::with_defaults` also wires the std-only `/app-info` scene route, which
-		// reads a `PackageConfig` at render; insert one so it exports cleanly.
-		world.insert_resource(pkg_config!());
 		let router = world
 			.spawn((Router::with_defaults(), children![
 				(
@@ -260,9 +257,8 @@ mod test {
 			.await
 			.unwrap();
 
-		// the two user scene routes plus the `app-info` scene, wired by
-		// `Router::with_defaults`.
-		written.len().xpect_eq(3);
+		// the two scene routes and nothing the router did not declare
+		written.len().xpect_eq(2);
 		out.get(&fwd_path!("index.html"))
 			.await
 			.unwrap()
@@ -273,11 +269,6 @@ mod test {
 			.unwrap()
 			.xmap(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
 			.xpect_contains("About");
-		out.get(&fwd_path!("app-info/index.html"))
-			.await
-			.unwrap()
-			.xmap(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
-			.xpect_contains("App Info");
 	}
 
 	/// A syndication route is an ordinary static route, so it needs nothing of
@@ -425,13 +416,8 @@ mod test {
 			.unwrap()
 	}
 
-	/// A router world for the draft-gate cases, with the `PackageConfig` the
-	/// default `/app-info` route reads at render (see [`exports_static_scenes`]).
-	fn draft_world() -> World {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world.insert_resource(pkg_config!());
-		world
-	}
+	/// A router world for the draft-gate cases.
+	fn draft_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }
 
 	/// Whether a route under `prefix` is in the exported set.
 	fn exported(paths: &[FwdPath], prefix: &str) -> bool {
@@ -439,7 +425,7 @@ mod test {
 	}
 
 	/// A `published` page plus a `secret` one eagerly marked
-	/// `RouteMeta { visibility: Draft }` (the codegen `BlobPage` shape).
+	/// `RouteMeta { visibility: Draft }`.
 	fn spawn_draft_router(world: &mut World) -> Entity {
 		world
 			.spawn((Router::with_defaults(), children![
@@ -487,57 +473,40 @@ mod test {
 		exported(&paths, "secret").xpect_false();
 	}
 
-	/// Write a `published`/`secret` (frontmatter `visibility = "draft"`) content
-	/// dir in a fresh [`TempDir`], returning it.
-	// `RoutesDir` scans the filesystem store, so this is native-only.
-	#[cfg(all(feature = "markdown", not(target_arch = "wasm32")))]
-	fn draft_content_dir() -> TempDir {
-		let root = TempDir::new_ws().unwrap();
-		fs_ext::write(root.join("published.md"), "# Published").unwrap();
-		fs_ext::write(
-			root.join("secret.md"),
-			"+++\n[RouteMeta]\nvisibility = \"draft\"\n+++\n\n# Secret",
-		)
-		.unwrap();
-		root
+	/// A `RoutesDir` router over a `published` page and a `secret` one whose
+	/// frontmatter declares `visibility = "draft"`.
+	#[cfg(all(feature = "markdown", feature = "compile"))]
+	async fn spawn_routes_dir(world: &mut World) -> Entity {
+		test_package::load_files(world, &[
+			("main.bsx", "<Router><RoutesDir/></Router>"),
+			("published.md", "# Published"),
+			(
+				"secret.md",
+				"+++\n[RouteMeta]\nvisibility = \"draft\"\n+++\n\n# Secret",
+			),
+		])
+		.await
 	}
 
-	/// Spawn a `RoutesDir` router over `root`, settling the async runtime so the
-	/// discovery scan (an async task) completes before the export walks the routes.
-	#[cfg(all(feature = "markdown", not(target_arch = "wasm32")))]
-	async fn spawn_routes_dir(world: &mut World, root: AbsPath) -> Entity {
-		// compose the package store on the router root so `RoutesDir` resolves it by
-		// ancestry, then settle the discovery scan before the export walks the routes.
-		let router = world
-			.spawn((FsStore::new(root), Router::with_defaults(), children![
-				RoutesDir::default()
-			]))
-			.flush();
-		AsyncRunner::settle_async_tasks(world).await;
-		router
-	}
-
-	/// The `RoutesDir` shape in dev: a scan-time `visibility = "draft"` route is
-	/// still exported for preview.
-	#[cfg(all(feature = "markdown", not(target_arch = "wasm32")))]
+	/// The `RoutesDir` shape in dev: a page listed with `visibility = "draft"`
+	/// is still exported for preview.
+	#[cfg(all(feature = "markdown", feature = "compile"))]
 	#[beet_core::test]
 	async fn dev_keeps_draft_routes_dir() {
 		let mut world = draft_world();
-		let dir = draft_content_dir();
-		let router = spawn_routes_dir(&mut world, dir.path().clone()).await;
+		let router = spawn_routes_dir(&mut world).await;
 		let written = export(&mut world, router).await;
 		exported(&written, "published").xpect_true();
 		exported(&written, "secret").xpect_true();
 	}
 
-	/// The `RoutesDir` shape in prod: scan-time frontmatter
-	/// `visibility = "draft"` excludes the discovered route from the export.
-	#[cfg(all(feature = "markdown", not(target_arch = "wasm32")))]
+	/// The `RoutesDir` shape in prod: a page listed with
+	/// `visibility = "draft"` is left out of the export.
+	#[cfg(all(feature = "markdown", feature = "compile"))]
 	#[beet_core::test]
 	async fn prod_drops_draft_routes_dir() {
 		let mut world = draft_world();
-		let dir = draft_content_dir();
-		let router = spawn_routes_dir(&mut world, dir.path().clone()).await;
+		let router = spawn_routes_dir(&mut world).await;
 		let paths = StaticExport::paths(&world, router, true).unwrap();
 		exported(&paths, "published").xpect_true();
 		exported(&paths, "secret").xpect_false();

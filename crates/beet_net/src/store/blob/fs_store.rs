@@ -243,10 +243,14 @@ impl BlobProvider for FsStore {
 
 	fn base_dir(&self) -> Option<AbsPath> { Some(self.path.clone()) }
 
+	/// The file replaced whole, as an object store's put lands, so a reader
+	/// of a file another process is writing sees the old content or the
+	/// new, never a torn write.
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let path = self.resolve_path(path);
 		Box::pin(async move {
-			fs_ext::write_async(path, body).await?;
+			async_ext::unblock(move || fs_ext::write_replacing(path, &body))
+				.await?;
 			().xok()
 		})
 	}
@@ -514,6 +518,38 @@ mod test {
 	async fn works() {
 		let dir = TempDir::new_ws().unwrap();
 		store_test::run(FsStore::new(dir.path().clone())).await;
+	}
+
+	/// A reader racing writes of one file reads one write's bytes whole every
+	/// time, never a torn file, and the listing never shows the file on its
+	/// way into place. Found by parallel launches compiling one package, a
+	/// reader decoding a record another was half way through writing.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn an_insert_is_never_read_torn() {
+		let dir = TempDir::new_ws().unwrap();
+		let store = BlobStore::new(FsStore::new(dir.path().clone()));
+		let path = fwd_path!("record.bin");
+		let bodies =
+			(0..4u8).map(|byte| vec![byte; 1 << 20]).collect::<Vec<_>>();
+		store.insert(&path, bodies[0].clone()).await.unwrap();
+		let writer = {
+			let (store, path, bodies) =
+				(store.clone(), path.clone(), bodies.clone());
+			async move {
+				for body in bodies.iter().cycle().take(32) {
+					store.insert(&path, body.clone()).await.unwrap();
+				}
+			}
+		};
+		let reader = async {
+			for _ in 0..32 {
+				let read = store.get(&path).await.unwrap();
+				bodies.iter().any(|body| read[..] == body[..]).xpect_true();
+				store.list().await.unwrap().xpect_eq(vec![path.clone()]);
+			}
+		};
+		futures_lite::future::zip(writer, reader).await;
 	}
 
 	/// A subdir never written to lists empty, as a missing prefix in an object

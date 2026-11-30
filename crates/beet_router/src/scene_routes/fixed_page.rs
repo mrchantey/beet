@@ -7,7 +7,7 @@ use beet_net::prelude::*;
 /// Marks a [`Route`] whose declared children *are* the page: one live tree,
 /// built once and served by every request, rather than rebuilt per request.
 ///
-/// Every other page route ([`render_action`], [`BlobPage`], [`PrefabPage`])
+/// Every other page route ([`render_action`], [`ScenePage`], [`PrefabPage`])
 /// spawns a fresh tree per request and despawns it after render. A `FixedPage` instead makes the
 /// route entity its own [`PageRoot`] with no [`DespawnAfterRender`], so the tree
 /// its children form outlives the response:

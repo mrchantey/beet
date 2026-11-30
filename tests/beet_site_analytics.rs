@@ -26,7 +26,8 @@ async fn seeded_store() -> (AnalyticsStore, Uuid) {
 	(store, prior_id)
 }
 
-/// A router with analytics enabled over `store`, plus one content route.
+/// A router with analytics enabled over `store`, its beacon route and one
+/// content route.
 /// Co-locating the store with the `AnalyticsConfig` makes the config's bootstrap
 /// a no-op, so the test controls (and can read back) the exact store.
 async fn analytics_world(store: AnalyticsStore) -> (World, Entity) {
@@ -38,9 +39,12 @@ async fn analytics_world(store: AnalyticsStore) -> (World, Entity) {
 			AnalyticsConfig::default(),
 			AnalyticsMiddleware::default(),
 			store,
-			children![render_action::fixed_func_route("about", || rsx! {
-				<p>"About"</p>
-			})],
+			children![
+				render_action::fixed_func_route("about", || rsx! {
+					<p>"About"</p>
+				}),
+				AnalyticsBeacon
+			],
 		))
 		.flush();
 	(world, root)

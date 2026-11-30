@@ -766,7 +766,7 @@ required-features = ["_mini_browser","action"]
 [[example]]
 name = "router"
 path = "examples/router/router.rs"
-required-features = ["router", "markdown"]
+required-features = ["router"]
 
 [[example]]
 name = "cli"

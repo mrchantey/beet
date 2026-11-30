@@ -29,9 +29,6 @@ mod actions_codegen;
 #[path = "codegen/client_actions.rs"]
 pub mod client_actions;
 #[cfg(all(feature = "render", not(feature = "codegen")))]
-#[path = "codegen/content.rs"]
-mod content_codegen;
-#[cfg(all(feature = "render", not(feature = "codegen")))]
 #[path = "codegen/pages.rs"]
 mod pages_codegen;
 #[cfg(all(feature = "render", not(feature = "codegen")))]
@@ -45,8 +42,6 @@ pub mod prelude {
 	// `client_actions::add` does not collide with the server `add` handler.
 	#[cfg(all(feature = "render", not(feature = "codegen")))]
 	pub use crate::client_actions;
-	#[cfg(all(feature = "render", not(feature = "codegen")))]
-	pub use crate::content_codegen::*;
 	#[cfg(all(feature = "render", not(feature = "codegen")))]
 	pub use crate::layout::*;
 	#[cfg(all(feature = "render", not(feature = "codegen")))]

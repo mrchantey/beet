@@ -53,12 +53,10 @@ fn setup(mut commands: Commands) { commands.spawn(router_scene()); }
 /// serves one command, an http listener or an interactive prompt.
 pub fn router_scene() -> impl Bundle {
 	(
-		// the store the blob scenes read their content from
-		FsStore::new(WsPath::from(fwd_path!("examples/assets"))),
 		servers(),
 		CallOnReady::on_spawn(),
-		// the batteries-included router: route lookup + the default app routes,
-		// wrapping the user routes (children with a PathPartial and action)
+		// the router with its help and navigation middleware, wrapping the user
+		// routes (children with a PathPartial and action)
 		children![(Router::with_defaults(), children![routes()])],
 	)
 }
@@ -87,12 +85,38 @@ fn routes() -> impl Bundle {
 		// `RouterLayout` document, transcluded in place at its `<slot/>`
 		Layout::of::<RouterLayout>(),
 		children![
-			route::new("", BlobPage::new(fwd_path!("content/home.md"))),
-			route::new("about", BlobPage::new(fwd_path!("content/about.md"))),
+			render_action::fixed_func_route("", home),
+			render_action::fixed_func_route("about", about),
 			counter(),
 			sequence()
 		],
 	)
+}
+
+fn home() -> impl Bundle {
+	rsx! {
+		<article>
+			<h1>"Home"</h1>
+			<p>"Welcome to a website all about beets and how good they are."</p>
+			<ul>
+				<li><a href="/about">"More about beets"</a></li>
+				<li><a href="/counter">"Count some cookies"</a></li>
+			</ul>
+		</article>
+	}
+}
+
+fn about() -> impl Bundle {
+	rsx! {
+		<article>
+			<h1>"About"</h1>
+			<p>"Everything we know about beets is on the other page."</p>
+			<ul>
+				<li><a href="/">"Ok ill go there then"</a></li>
+				<li><a href="/about/bad-beets">"Get lost!"</a></li>
+			</ul>
+		</article>
+	}
 }
 
 #[derive(Reflect)]

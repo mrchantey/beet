@@ -8,8 +8,8 @@
 //! through the template substrate, so the built tree, incl any [`TemplateError`]
 //! the build rode, is there to scan. Cleanup then mirrors [`LivePage::respond`]:
 //! only the route's [`DespawnAfterRender`] ephemerals are despawned, never the
-//! `content` entity, which for a `BlobPage`/`RoutesDir` route is the persistent
-//! [`RouteTree`] node that every later request reuses.
+//! `content` entity, which for a [`FixedPage`] is the persistent [`RouteTree`]
+//! node that every later request reuses.
 
 use super::render_diagnostics::DiagnosticsQuery;
 use crate::prelude::*;
@@ -159,8 +159,7 @@ impl CheckReport {
 						(node.entity, node.path.annotated_path().clone())
 					})
 					.collect::<Vec<_>>();
-				let mut unserved = unregistered_tags(world, root, &config);
-				unserved.extend(failed_routes(world, root, &config));
+				let unserved = unregistered_tags(world, root, &config);
 				Ok((route_entities, Arc::new(route_tree), config, unserved))
 			})
 			.await?;
@@ -211,37 +210,6 @@ fn unregistered_tags(
 	world.with_state::<DiagnosticsQuery, _>(|query| {
 		query.unregistered(root, severity)
 	})
-}
-
-/// Every file a [`RoutesDir`] in `root`'s subtree failed to serve
-/// ([`FailedRoutes`]), as a [`FailedRoute`](DiagnosticKind::FailedRoute)
-/// diagnostic: the page is simply absent, so without this it surfaces only as
-/// the broken links pointing at it.
-fn failed_routes(
-	world: &mut World,
-	root: Entity,
-	config: &RenderDiagnostics,
-) -> Vec<Diagnostic> {
-	let severity = config.severity(DiagnosticKind::FailedRoute);
-	if severity == DiagnosticSeverity::Off {
-		return Vec::new();
-	}
-	world.with_state::<(Query<&FailedRoutes>, Query<&Children>), _>(
-		|(failed, children)| {
-			children
-				.iter_descendants_inclusive(root)
-				.filter_map(|entity| failed.get(entity).ok())
-				.flat_map(|failed| failed.iter())
-				.map(|(path, reason)| {
-					Diagnostic::new(
-						DiagnosticKind::FailedRoute,
-						severity,
-						format!("`{path}` could not be served: {reason}"),
-					)
-				})
-				.collect()
-		},
-	)
 }
 
 /// A [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile),
@@ -465,10 +433,9 @@ fn doc_meta_diagnostics(
 
 /// Clean up exactly what a real render would: the route's
 /// [`DespawnAfterRender`] ephemerals (a per-request route's whole tree, a scene
-/// route's parsed children), never `content` itself. For a
-/// `BlobPage`/`RoutesDir` route `content` is the *persistent* route-tree node,
-/// so despawning it leaves every [`RouteTree`] entry dangling and 500s the next
-/// serve/export.
+/// route's activated page), never `content` itself. For a [`FixedPage`]
+/// `content` is the *persistent* route-tree node, so despawning it leaves
+/// every [`RouteTree`] entry dangling and 500s the next serve/export.
 fn despawn_ephemerals(world: &mut World, content: Entity) {
 	let ephemerals = world
 		.get_entity(content)
@@ -719,26 +686,17 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A persistent scene route (a `BlobPage`, as `RoutesDir` spawns) survives a
-	/// `check_routes` pass and still renders afterwards. The route's `PageRequest`
-	/// content entity *is* its persistent `RouteTree` node, so the scan must despawn
-	/// only its parsed children, never the node itself. Regression for a boot-time
-	/// check pass that despawned every route node, 500-ing every later serve request
-	/// and `export-static` with "entity despawned, generation N".
+	/// A scene route (a `ScenePage`, as `RoutesDir` spawns) survives a
+	/// `check_routes` pass and still renders afterwards: the scan despawns only
+	/// the page it built for the request, never the persistent route node.
+	/// Regression for a boot-time check pass that despawned every route node,
+	/// 500-ing every later serve request and `export-static` with "entity
+	/// despawned, generation N".
 	#[beet_core::test]
 	async fn scene_route_survives_check_and_renders() {
-		let store = BlobStore::temp();
-		store
-			.insert(&fwd_path!("post.md"), "# Title\n\nbody".to_owned())
-			.await
-			.unwrap();
 		let mut world = check_world();
-		let router = world
-			.spawn((store, Router, children![route::new(
-				"post",
-				BlobPage::new(fwd_path!("post.md"))
-			)]))
-			.flush();
+		let router =
+			post_router(&mut world, &[("post.md", "# Title\n\nbody")]).await;
 		// the boot-time diagnostics pass, the despawn hazard.
 		check(&mut world, router).await.has_errors().xpect_false();
 		// the route node entity is still alive in the tree (not despawned).
@@ -765,8 +723,8 @@ mod test {
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	async fn a_diagnostic_names_its_place() {
-		let store = BlobStore::temp();
-		for (path, source) in [
+		let mut world = check_world();
+		let router = post_router(&mut world, &[
 			(
 				"post.md",
 				"+++\ntitle = \"Post\"\n+++\n\n# Title\n\n[gone](/gone)\n\n<div class=\"nope\"><Typo/></div>\n\n<Instance document=\"Card\"/>",
@@ -775,26 +733,8 @@ mod test {
 				"Card.bsx",
 				"<section>\n\t<a href=\"/lost\">x</a>\n</section>",
 			),
-		] {
-			store
-				.insert(&FwdPath::new(path).unwrap(), source.to_string())
-				.await
-				.unwrap();
-		}
-		let mut world = check_world();
-		let linked = test_package::link(&mut world, &store).await;
-		let router = world
-			.spawn((
-				PackageFiles::new(store.clone()),
-				store,
-				linked,
-				Router,
-				children![route::new(
-					"post",
-					BlobPage::new(fwd_path!("post.md"))
-				)],
-			))
-			.flush();
+		])
+		.await;
 		let mut places = check(&mut world, router)
 			.await
 			.diagnostics
@@ -816,28 +756,23 @@ mod test {
 		]);
 	}
 
-	/// A page that does not parse says where.
+	/// A page that does not parse fails its package's compile, saying where.
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	async fn a_malformed_page_names_its_place() {
-		let store = BlobStore::temp();
-		store
-			.insert(
-				&fwd_path!("post.md"),
-				"# Title\n\n<p>\n<b bx:nope=\"x\"></b>\n</p>".to_owned(),
-			)
-			.await
-			.unwrap();
+		let store = test_package::store(&[(
+			"post.md",
+			"# Title\n\n<p>\n<b bx:nope=\"x\"></b>\n</p>",
+		)])
+		.await;
 		let mut world = check_world();
-		let router = world
-			.spawn((store, Router, children![route::new(
-				"post",
-				BlobPage::new(fwd_path!("post.md"))
-			)]))
-			.flush();
-		check(&mut world, router).await.diagnostics[0]
-			.message
-			.xref()
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile_documents(&world, &store).await
+			})
+			.await
+			.unwrap_err()
+			.to_string()
 			.xpect_contains("post.md:4:1: `bx:nope`");
 	}
 
@@ -845,26 +780,16 @@ mod test {
 	/// diagnostic per violation, and the vocabulary is the site's to declare.
 	#[beet_core::test]
 	async fn doc_meta_violations_fail() {
-		let store = BlobStore::temp();
-		store
-			.insert(
-				&fwd_path!("post.md"),
-				"+++\ntags = [\"ecs\", \"Web\"]\n+++\n# Title\n\nbody"
-					.to_owned(),
-			)
-			.await
-			.unwrap();
 		let mut world = check_world();
 		world.insert_resource(DocMetaRules {
 			tags: vec!["ecs".into()],
 			..default()
 		});
-		let router = world
-			.spawn((store, Router, children![route::new(
-				"post",
-				BlobPage::new(fwd_path!("post.md"))
-			)]))
-			.flush();
+		let router = post_router(&mut world, &[(
+			"post.md",
+			"+++\ntags = [\"ecs\", \"Web\"]\n+++\n# Title\n\nbody",
+		)])
+		.await;
 		let report = check(&mut world, router).await;
 		report.has_errors().xpect_true();
 		report
@@ -876,6 +801,25 @@ mod test {
 			.xpect_eq(vec![
 				"page metadata: tag `Web` is not lowercase kebab, ie `local-first`",
 			]);
+	}
+
+	/// A router serving `post.md` of a store holding `files` at `post`, its
+	/// package linked.
+	async fn post_router(world: &mut World, files: &[(&str, &str)]) -> Entity {
+		let store = test_package::store(files).await;
+		let linked = test_package::link(world, &store).await;
+		world
+			.spawn((
+				PackageFiles::new(store.clone()),
+				store,
+				linked,
+				Router,
+				children![route::new(
+					"post",
+					ScenePage::new(fwd_path!("post.md"))
+				)],
+			))
+			.flush()
 	}
 
 	/// A router over `store` declaring `derivation` of `derived/notes.json`

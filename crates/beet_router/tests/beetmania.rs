@@ -80,14 +80,14 @@ async fn site_store() -> BlobStore {
 /// The example's `main.rs` setup in miniature: plugins + the compile-time
 /// package config (the title/description come from `MAIN_BSX`), then the
 /// launch's own load: the package compiled, its record linked and the entry
-/// activated onto a root carrying the package store, so the markup-declared
-/// `<RoutesDir>` and every document the site uses resolve it by ancestry.
+/// activated onto a root carrying the package store and the linked package,
+/// which the markup-declared `<RoutesDir>` spawns its rows from.
 async fn spawn_site(world: &mut World) -> Entity {
 	world.insert_resource(pkg_config!());
 	let store = site_store().await;
 	let root = load(world, store, ()).await;
-	// the `<RoutesDir>` scan is async, so settle it before reading the route tree
-	// or serving requests (else routes 404)
+	// a use the entry makes loads its set asynchronously, so settle before
+	// reading the route tree or serving requests
 	AsyncRunner::settle_async_tasks(world).await;
 	root
 }
@@ -306,10 +306,10 @@ async fn page_renders_in_layout() {
 		.xpect_contains("aria-current=\"page\"");
 }
 
-/// A BSX page declares its metadata as `DocMeta` and `RouteMeta` spreads on its root,
-/// which the `<RoutesDir/>` scan reads without building the page (so the nav
-/// labels it) and the render carries onto the page root (so `RouteHead` titles
-/// it) — the same two places markdown frontmatter reaches.
+/// A BSX page declares its metadata as `DocMeta` and `RouteMeta` spreads on its
+/// root, which its route table row carries without building the page (so the
+/// nav labels it) and its activation carries onto the page root (so
+/// `RouteHead` titles it), the same two places markdown frontmatter reaches.
 #[beet_core::test]
 async fn bsx_page_declares_meta_as_a_spread() {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -356,12 +356,10 @@ async fn counter_page_renders_its_bindings() {
 /// matched route — so it renders the served tree, never an arbitrary world
 /// `RouteTree`.
 ///
-/// Both route content shapes are covered: a `BlobPage` page (`docs/intro`,
-/// whose rendered content is the in-tree route entity) and a per-request page
-/// whose rendered content is *detached* from the tree (`page`, the
-/// `fixed_func_route` shape the home page uses). The detached case is why the
-/// `router` handle is resolved from the matched route entity, not the rendered
-/// content (which may sit outside the tree).
+/// Both page shapes are covered, a `ScenePage` (`docs/intro`) and a
+/// `fixed_func_route` (`page`), each rendering content *detached* from the
+/// tree, which is why the `router` handle is resolved from the matched route
+/// entity, not the rendered content.
 #[beet_core::test]
 async fn sidebar_excludes_foreign_host_command_tree() {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -386,7 +384,7 @@ async fn sidebar_excludes_foreign_host_command_tree() {
 	));
 	world.flush();
 
-	// the in-tree `BlobPage` page: its content is the route entity itself.
+	// a page the route table lists, activated per request
 	let docs = get(&mut world, root, "docs/intro").await;
 	docs.as_str().xpect_contains(">The Intro<");
 	// the detached per-request page: its content is spawned outside the tree, so

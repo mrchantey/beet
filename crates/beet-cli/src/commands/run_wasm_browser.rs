@@ -68,8 +68,8 @@ pub(crate) async fn run(
 					},
 					store,
 					children![(
-						// bare: the default routes (app-info, help) sit at
-						// the root level and conflict with the greedy mount
+						// bare: no middleware, so nothing but the greedy
+						// mount answers
 						Router::default(),
 						children![
 							ServeBlobs {

@@ -189,6 +189,7 @@ impl SceneSet {
 		world: &mut World,
 		registry: &TypeRegistry,
 		documents: &[FwdPath],
+		entry: &FwdPath,
 		meta: Entity,
 	) -> Result {
 		for document in documents {
@@ -209,6 +210,7 @@ impl SceneSet {
 					.apply(&mut PackageMetaContext {
 						world,
 						files: &self.files,
+						entry,
 						scenes: &self.records,
 						document,
 						meta,

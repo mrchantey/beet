@@ -74,25 +74,14 @@ pub(crate) fn emit_collection(
 	let mut children = Vec::<TokenStream>::new();
 
 	for file in files {
-		match &file.kind {
-			RouteFileKind::Rust {
-				mod_ident,
-				mod_path,
-				methods,
-			} => {
-				codegen.add_item(item_mod(mod_ident, mod_path, collection));
-				for method in methods {
-					children.push(emit_rust_route(
-						collection, file, mod_ident, method,
-					)?);
-				}
-			}
-			RouteFileKind::Blob {
-				store_path,
-				declarations,
-			} => {
-				children.push(emit_blob_route(file, store_path, declarations));
-			}
+		codegen.add_item(item_mod(&file.mod_ident, &file.mod_path, collection));
+		for method in &file.methods {
+			children.push(emit_rust_route(
+				collection,
+				file,
+				&file.mod_ident,
+				method,
+			)?);
 		}
 	}
 
@@ -212,33 +201,5 @@ fn server_cfg(collection: &RouteCollection) -> Option<syn::Attribute> {
 			Some(syn::parse_quote!(#[cfg(feature = #feature)]))
 		}
 		_ => None,
-	}
-}
-
-/// Emits the route bundle for a markdown/html content file, including the
-/// components its root declared as scan-time literals.
-///
-/// The literals are emitted rather than a resolved struct, so the emitted route
-/// hoists them through the same registry resolution `RoutesDir` discovery runs:
-/// codegen knows no metadata type beyond the `slug` that named its url.
-fn emit_blob_route(
-	file: &RouteFile,
-	store_path: &FwdPath,
-	declarations: &EntityBody,
-) -> TokenStream {
-	let path = file.route_path.to_string();
-	let store_path = store_path.to_string();
-	let declarations = (!declarations.is_empty()).then(|| {
-		let declarations = declarations.self_token_stream();
-		quote! { BodyComponents::hoist(#declarations), }
-	});
-	quote! {
-		(
-			route::new(#path, BlobPage::new(fwd_path!(#store_path))),
-			HttpMethod::Get,
-			ExportStrategy::Static,
-			PageRoute,
-			#declarations
-		)
 	}
 }

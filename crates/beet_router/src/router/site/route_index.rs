@@ -23,7 +23,7 @@ use beet_ui::prelude::*;
 /// everywhere but production, exactly as static export drops it there.
 ///
 /// Entries are ordered like the nav: the [`RouteMeta`] `order`, which a numbered
-/// filename fills in ([`RouteMeta::declare_file_defaults`]), then natural order
+/// filename fills in ([`RouteMeta::with_file_defaults`]), then natural order
 /// by path — and numbered `#1..#N` by their place in that ascending order.
 /// `reverse` flips the *display* only, so a blog reads newest first while post
 /// `#1` stays post `#1`.
@@ -256,8 +256,8 @@ mod test {
 	#[beet_core::test]
 	async fn lists_discovered_posts() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let store = BlobStore::temp();
-		for (path, content) in [
+		let root = test_package::load_files(&mut world, &[
+			("main.bsx", "<Router><RoutesDir/></Router>"),
 			(
 				"blog/index.bsx",
 				r#"<Fragment {DocMeta{title: "Blog"}}><h1>Blog</h1><RouteIndex reverse="true"/></Fragment>"#,
@@ -270,16 +270,8 @@ mod test {
 				"blog/2-ecs-router.md",
 				"+++\ntitle = \"ECS Router\"\ndescription = \"the second one\"\ncreated = \"2025-08-09\"\nauthors = [\"Pete Hayman\"]\n\n[RouteMeta]\nslug = \"ecs-router\"\n+++\n\n# Two",
 			),
-		] {
-			store
-				.insert(&FwdPath::new(path).unwrap(), content)
-				.await
-				.unwrap();
-		}
-		let root = world
-			.spawn((store, Router, children![RoutesDir::default()]))
-			.flush();
-		AsyncRunner::settle_async_tasks(&mut world).await;
+		])
+		.await;
 
 		world
 			.entity_mut(root)

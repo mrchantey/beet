@@ -164,8 +164,8 @@ impl<T: PackageMeta> CreateTypeData<T> for ReflectPackageMeta {
 }
 
 /// The compile world's view for one [`PackageMeta::apply`]: the branch's files,
-/// the record of every scene in reach by its path, the document whose scene
-/// carries the component, and the package's meta entity.
+/// its entry, the record of every scene in reach by its path, the document
+/// whose scene carries the component, and the package's meta entity.
 #[derive(Deref, DerefMut)]
 pub struct PackageMetaContext<'a> {
 	/// The compile world, holding the package's meta entity.
@@ -173,6 +173,8 @@ pub struct PackageMetaContext<'a> {
 	pub world: &'a mut World,
 	/// Every file of the branch.
 	pub files: &'a Files,
+	/// The package's entry document.
+	pub entry: &'a FwdPath,
 	/// Every scene record in reach, by its document's path.
 	pub scenes: &'a BTreeMap<FwdPath, EntityBodyRecord>,
 	/// The document whose scene carries the component.

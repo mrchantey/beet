@@ -1,7 +1,6 @@
 //! The server-to-client websocket channel, see the [module docs](super).
 
 use crate::prelude::*;
-use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_net::sockets::*;
@@ -20,28 +19,25 @@ pub(crate) const CLIENT_IO_PATH: &str = "__client_io";
 /// [`LiveReload`](super::LiveReload) watcher's `reload`.
 ///
 /// The channel rides the main HTTP port: browsers upgrade at [`CLIENT_IO_PATH`]
-/// (the [`client_io_route`] `Router::with_defaults` wires in), the backend lands the
+/// (the [`ClientIoRoute`] a router declares), the backend lands the
 /// upgraded connection as a [`Socket`] and fires [`OnWebSocketUpgrade`], and
 /// [`adopt_client_io_socket`] re-parents it under this channel.
 #[derive(Debug, Default, Clone, Component)]
 pub struct ClientIo;
 
-/// The `/__client_io` route: a [`WebSocketUpgrade`] handler `Router::with_defaults`
-/// wires in under the `client_io` feature, so every HTTP router exposes the
-/// upgrade endpoint on its own port.
-pub(crate) fn client_io_route() -> impl Bundle {
-	(
-		route::exchange(
-			"__client_io",
-			exchange_ext::handler(client_io_upgrade),
-		),
-		// the upgrade handshake must never be cached
-		CacheHeaders::no_store(),
-	)
-}
-
-/// Handler: upgrade an incoming `/__client_io` request to a WebSocket.
-fn client_io_upgrade(cx: ActionContext<Request>) -> Response {
+/// The `/__client_io` route: a [`WebSocketUpgrade`] handler joining the
+/// [`ClientIo`] channel, which a router declares where it serves a page that
+/// listens, ie one live reloading under `--watch`.
+///
+/// ```bsx
+/// <ClientIoRoute/>
+/// ```
+#[action(route = "__client_io")]
+#[derive(Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+// the upgrade handshake must never be cached
+#[require(CacheHeaders = CacheHeaders::no_store())]
+pub fn ClientIoRoute(cx: ActionContext<Request>) -> Response {
 	WebSocketUpgrade::from_request(&cx).into()
 }
 
@@ -50,7 +46,7 @@ fn client_io_upgrade(cx: ActionContext<Request>) -> Response {
 #[derive(Debug, Clone, EntityTargetEvent)]
 pub struct ClientIoBroadcast(pub Message);
 
-/// Observer: adopt a [`Socket`] the backend upgraded (via [`client_io_route`])
+/// Observer: adopt a [`Socket`] the backend upgraded (via [`ClientIoRoute`])
 /// into the [`ClientIo`] channel, re-parenting it so [`broadcast_to_clients`]
 /// reaches it, and despawning it on [`SocketClosed`] so a dropped client leaves
 /// no dead socket in the channel's registry. Despawns the orphan socket when no
@@ -194,7 +190,7 @@ mod test {
 	}
 
 	/// End to end over the main HTTP port: a browser-like client upgrades at
-	/// `/__client_io` (wired by `Router::with_defaults`), is adopted into the channel,
+	/// `/__client_io` (the router's [`ClientIoRoute`]), is adopted into the channel,
 	/// and receives a [`ClientIoBroadcast`]. This is the side-port replacement.
 	#[beet_core::test]
 	async fn broadcasts_over_the_upgraded_main_port() {
@@ -209,10 +205,12 @@ mod test {
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin));
 			// the channel clients are adopted into, plus the listener with the
-			// router (which wires `/__client_io`) as its dispatch child
+			// router (which declares `/__client_io`) as its dispatch child
 			app.world_mut().spawn(ClientIo);
 			app.world_mut()
-				.spawn((on_spawn, children![Router::with_defaults()]));
+				.spawn((on_spawn, children![(Router, children![
+					ClientIoRoute
+				])]));
 			// once a client is adopted, broadcast `reload` to the channel each
 			// frame (the client breaks after the first message)
 			app.add_systems(

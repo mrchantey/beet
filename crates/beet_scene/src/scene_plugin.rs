@@ -74,8 +74,6 @@ impl Plugin for ScenePlugin {
 			.register_type::<ReactiveChildren>()
 			.register_type::<Cfg>()
 			.register_type::<CfgExcluded>()
-			// the component a document's unsectioned frontmatter declares
-			.register_type::<FrontmatterType>()
 			// the fork relation a scene records on its first entity
 			.register_type::<SceneFork>()
 			.add_systems(

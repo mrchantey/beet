@@ -161,9 +161,9 @@ impl CardDeck {
 	/// so the stack steps across nested folders.
 	///
 	/// Only user-facing [`PageRoute`](crate::prelude::PageRoute)s are cards:
-	/// the infrastructure routes a deck serves alongside them (`/health`, the
-	/// `app-info` scene, the `client_io` websocket, a mounted blob store of
-	/// assets) never land in the stack.
+	/// the infrastructure routes a deck serves alongside them (`/status`, the
+	/// `client_io` websocket, a mounted blob store of assets) never land in the
+	/// stack.
 	pub fn routes(tree: &RouteTree) -> Vec<&ActionNode> {
 		let nodes = tree.iter_dfs();
 		let is_home = |tree: &&RouteTree| tree.path.iter().count() == 0;

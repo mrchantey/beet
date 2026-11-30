@@ -9,8 +9,8 @@ use beet::prelude::*;
 /// Build the on-disk `examples/beetmania` site into a router root on `world`,
 /// returning it. The launch the `beet` binary runs: the package compiled into
 /// its `.beet/pds/`, its record linked and the entry activated onto a root
-/// carrying the store (so `<RoutesDir>` and the documents the site uses
-/// resolve by ancestry), then settled so every route and document is there
+/// carrying the store and the linked package (which `<RoutesDir>` spawns its
+/// rows from), then settled so every route and document is there
 /// before the first request.
 ///
 /// The load declares no run, so the entry's declared servers stay
