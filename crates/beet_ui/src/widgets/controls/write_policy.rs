@@ -15,6 +15,7 @@
 //! ([`EntityPicker`], [`VariantSelect`]), release through their own write
 //! rather than the field write-back, so a held pick lands as the reference or
 //! variant it names.
+use super::color_field::ColorInput;
 use crate::prelude::*;
 use crate::widgets::schema_ui::entity_picker::EntityPicker;
 use crate::widgets::schema_ui::variant_select::VariantSelect;
@@ -48,6 +49,7 @@ pub(super) fn release_write_on_blur(
 			Option<&SyncedValue>,
 			Option<&EntityPicker>,
 			Option<&VariantSelect>,
+			Option<&ColorInput>,
 		),
 		With<WriteHeld>,
 	>,
@@ -55,14 +57,16 @@ pub(super) fn release_write_on_blur(
 	mut commands: Commands,
 ) -> Result {
 	let entity = ev.entity;
-	let Ok((value, field, synced, picker, variant)) = held.get(entity) else {
+	let Ok((value, field, synced, picker, variant, color)) = held.get(entity)
+	else {
 		return OK;
 	};
 	commands.entity(entity).try_remove::<WriteHeld>();
-	match (picker, variant, field) {
-		(Some(picker), _, _) => picker.write(entity, value, &mut docs),
-		(_, Some(variant), _) => variant.write(entity, value, &mut docs),
-		(_, _, Some(field)) => docs.write_back(entity, field, value, synced),
+	match (picker, variant, color, field) {
+		(Some(picker), _, _, _) => picker.write(entity, value, &mut docs),
+		(_, Some(variant), _, _) => variant.write(entity, value, &mut docs),
+		(_, _, Some(color), _) => color.write(entity, value, &mut docs),
+		(_, _, _, Some(field)) => docs.write_back(entity, field, value, synced),
 		_ => OK,
 	}
 }

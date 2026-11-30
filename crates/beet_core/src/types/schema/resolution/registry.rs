@@ -55,10 +55,8 @@ impl SchemaRegistry {
 	/// each component against whatever this registry holds under its key.
 	/// [`Name`] and [`Value`] derive `Any` from reflection, which nothing can
 	/// edit, so the by-name entry that wins over reflection makes each text and
-	/// an inspector edits both in a text field. A bevy `Color` reflects as a
-	/// color space enum but is a hex string in a document, so its entry is
-	/// a string carrying [`StringConstraint::HexColor`], edited with a color
-	/// picker.
+	/// an inspector edits both in a text field. A bevy `Color` is described
+	/// by name, [`ValueSchema::COLOR`], so its entry is here too.
 	pub fn new() -> Self {
 		let mut registry = Self {
 			schemas: HashMap::default(),
@@ -72,10 +70,7 @@ impl SchemaRegistry {
 			.insert(Name::type_path(), ValueSchema::String(default()))
 			.insert(Value::type_path(), ValueSchema::String(default()));
 		#[cfg(feature = "bevy_color")]
-		registry.insert(
-			bevy::color::Color::type_path(),
-			ValueSchema::String(StringSchema::hex_color()),
-		);
+		registry.insert(ValueSchema::COLOR, ValueSchema::color());
 		registry
 	}
 

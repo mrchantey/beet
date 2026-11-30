@@ -82,9 +82,7 @@ impl Namespace {
 					.ok()
 					.and_then(|key| self.dependencies.get_key_value(&key))
 					.and_then(|(key, files)| {
-						FwdPath::new(rest)
-							.ok()
-							.map(|within| (Some(key), files, within))
+						FwdPath::new(rest).ok().map(|within| (Some(key), files, within))
 					})
 			}) {
 				Some(found) => found,
@@ -392,12 +390,10 @@ impl CompiledDocument {
 			let Some(reflected) = component.reflect(entity) else {
 				continue;
 			};
-			let value =
-				Value::from_serde(&TypedReflectSerializer::with_processor(
-					reflected.as_partial_reflect(),
-					registry,
-					&DocumentSerde,
-				))?;
+			let value = Value::from_serde(&TypedReflectSerializer::new(
+				reflected.as_partial_reflect(),
+				registry,
+			))?;
 			record.insert_value(def.nsid().clone(), value.try_into()?);
 		}
 		record.xok()

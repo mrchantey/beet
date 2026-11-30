@@ -27,9 +27,8 @@ pub(super) fn bool_field(
 	)
 }
 
-/// The string arm: a [`ColorField`] for a hex color, a [`TextArea`] for
-/// multiline prose, else a [`TextField`], masked when the schema marks the
-/// value sensitive.
+/// The string arm: a [`TextArea`] for multiline prose, else a [`TextField`],
+/// masked when the schema marks the value sensitive.
 pub(super) fn string_field(
 	schema: &StringSchema,
 	field: FieldRef,
@@ -37,14 +36,7 @@ pub(super) fn string_field(
 	write: WritePolicy,
 ) -> Snippet {
 	let name = Some(field.field_path.to_string());
-	let widget = if schema.is_hex_color() {
-		widget(ColorField {
-			name,
-			field: Some(field),
-			write: Some(write),
-			..default()
-		})
-	} else if schema.multiline {
+	let widget = if schema.multiline {
 		widget(TextArea {
 			name,
 			field: Some(field),
@@ -61,6 +53,25 @@ pub(super) fn string_field(
 		})
 	};
 	labeled(label, widget)
+}
+
+/// The color arm, a field described by [`ValueSchema::COLOR`]: a
+/// [`ColorField`] over the `Color` it holds, writing on its own default
+/// unless a field above declared otherwise.
+pub(super) fn color_field(
+	field: FieldRef,
+	label: Option<String>,
+	write: Option<WritePolicy>,
+) -> Snippet {
+	labeled(
+		label,
+		widget(ColorField {
+			name: Some(field.field_path.to_string()),
+			field: Some(field),
+			write,
+			..default()
+		}),
+	)
 }
 
 /// The numeric arms: a [`NumberField`] carrying whichever `Min`/`Max`/`Step`
@@ -203,10 +214,10 @@ mod test {
 		bounded(vec![min]).xnot().xpect_contains("type=\"range\"");
 	}
 
-	/// A hex color string is a color field.
+	/// A color, described by name, is a color field.
 	#[beet_core::test]
-	fn hex_colors_dispatch_to_a_color_field() {
-		test_ext::form_html(ValueSchema::String(StringSchema::hex_color()))
+	fn colors_dispatch_to_a_color_field() {
+		test_ext::form_html(ValueSchema::reference(ValueSchema::COLOR))
 			.xpect_contains("type=\"color\"");
 	}
 

@@ -43,6 +43,7 @@ pub fn render_charcell(
 	let mut world = (
 		TemplatePlugin,
 		DocumentPlugin,
+		FormPlugin,
 		CharcellPlugin,
 		crate::style::material::MaterialStylePlugin::default(),
 	)

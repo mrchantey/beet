@@ -9,7 +9,7 @@
 	const NAME = "bevy_ecs::name::Name";
 	const LOGO = "beet_site::Logo";
 	// favorites the standalone designer kept, adopted once
-	const LEGACY_FAVORITES = "beet-logo-favourites";
+	const LEGACY_FAVORITES = "beet-logo-favorites";
 
 	const range = (min, max, step) => ({ type: "range", min, max, step });
 	const select = options => ({ type: "select", options });

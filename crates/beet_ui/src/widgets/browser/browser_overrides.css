@@ -150,11 +150,13 @@ blockquote > :last-child {
 	background-color: color-mix(in srgb, var(--material-colors-on-surface) 8%, transparent);
 	outline: none;
 }
-/* the chosen row drops its mark while hovered or focused, so the row under the
-   pointer always reads as the hovered one */
+.select option:checked {
+	color: var(--material-colors-primary);
+}
+/* the chosen row's raised surface gives way to the hover layer, so the row
+   under the pointer always reads as the hovered one */
 .select option:checked:not(:hover, :focus-visible) {
 	background-color: var(--material-colors-surface-container-highest);
-	color: var(--material-colors-primary);
 }
 
 /* The slider: the browser's range input with its own track and thumb painted

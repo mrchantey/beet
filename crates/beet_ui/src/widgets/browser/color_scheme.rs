@@ -80,8 +80,8 @@ mod test {
 	use beet_scene::prelude::TemplateLoader;
 
 	/// The document the script and the site's editors write is an ordinary
-	/// scene: its theme loads onto the resource, its keys hex strings as
-	/// `<Theme>` attributes are, and an entity of a type this world never
+	/// scene: its theme loads onto the resource, each key the `Color` the
+	/// palette editor stores (whole channels written as json integers), and an entity of a type this world never
 	/// registered is held rather than refused.
 	#[beet_core::test]
 	fn preferences_load_as_a_scene() {
@@ -96,7 +96,10 @@ mod test {
 				br##"{
 				"$type": "org.beet.scene#body",
 				"resources": {
-					"beet_ui::Theme": { "scheme": "Light", "primary": "#ff0000" }
+					"beet_ui::Theme": {
+						"scheme": "Light",
+						"primary": { "Srgba": { "red": 1, "green": 0, "blue": 0, "alpha": 1 } }
+					}
 				},
 				"entities": {
 					"0": {

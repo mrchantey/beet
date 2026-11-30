@@ -412,15 +412,21 @@ mod test {
 		input.value().xpect_eq("5");
 	}
 
-	/// A color field's picker writes the hex it picked, and shows the hex
-	/// the world holds.
+	/// A color field's picker shows the `Color` the world holds as its hex,
+	/// and a pick lands as a `Color`.
 	#[beet_core::test(browser)]
-	fn a_color_field_round_trips_its_hex() {
+	fn a_color_field_round_trips_its_color() {
+		let color = |color: Color| Value::from_serde(color).unwrap();
 		let mut app = dom_app();
 		let host = build(&mut app, rsx! {
 			<ColorField field={FieldRef::new("primary")}/>
 		});
-		set_document(&mut app, host, value!({ "primary": "#006c4f" }));
+		set_document(
+			&mut app,
+			host,
+			value!({ "primary": color(Color::srgb_u8(0, 108, 79)) }),
+		);
+		app.update();
 		app.update();
 		paint(&mut app, host);
 		let picker = element(app.world_mut(), "input");
@@ -431,7 +437,8 @@ mod test {
 		input.set_value("#ff0000");
 		fire(&input, &bubbling("input"));
 		app.update();
-		field(app.world(), host, "primary").xpect_eq(Value::str("#ff0000"));
+		field(app.world(), host, "primary")
+			.xpect_eq(color(Color::srgb_u8(255, 0, 0)));
 	}
 
 	/// A checkbox click toggles once: the activation flips the world, and

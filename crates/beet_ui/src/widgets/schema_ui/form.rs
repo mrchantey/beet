@@ -180,6 +180,12 @@ pub(super) fn schema_field<'a>(
 		ValueSchema::Optional(inner) => {
 			schema_field(resolver, inner, field, label, write, depth)
 		}
+		// a color is known by the name it is described by
+		ValueSchema::Ref(SchemaRef::Name(name))
+			if name.as_str() == ValueSchema::COLOR =>
+		{
+			scalar_field::color_field(field, label, write)
+		}
 		// the registry's schema is borrowed, never copied out: a reference hop
 		// dispatches on the schema in place
 		ValueSchema::Ref(SchemaRef::Name(name)) => {

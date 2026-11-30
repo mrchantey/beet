@@ -10,7 +10,7 @@
 //! [`write_policy`].
 pub(in crate::widgets) mod button;
 mod checkbox;
-mod color_field;
+pub(in crate::widgets) mod color_field;
 pub(in crate::widgets) mod error;
 mod form;
 mod slider;

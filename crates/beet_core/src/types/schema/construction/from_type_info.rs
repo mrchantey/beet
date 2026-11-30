@@ -20,12 +20,25 @@ use bevy::reflect::tuple_struct::TupleStructInfo;
 use core::any::TypeId;
 
 impl ValueSchema {
+	/// The registry name of a bevy `Color`'s schema, [`color`](Self::color).
+	pub const COLOR: &'static str = "org.beet.core#color";
+
 	/// Build a schema for `T` via its bevy reflect type info.
 	pub fn of<T: Typed>() -> Self { Self::from_type_info(T::type_info()) }
 
 	/// Build a schema from a bevy reflect [`TypeInfo`].
 	pub fn from_type_info(type_info: &TypeInfo) -> Self {
 		Builder::default().build(type_info)
+	}
+
+	/// The schema of a bevy `Color`, the enum of color spaces it reflects
+	/// and is stored as (`{"Srgba": {"red": 1.0, ..}}`). Registered under
+	/// [`COLOR`](Self::COLOR) by every [`SchemaRegistry`], and a `Color`
+	/// field anywhere lowers to a reference to that name, so a form knows the
+	/// field is a color by the name it is described by.
+	#[cfg(feature = "bevy_color")]
+	pub fn color() -> Self {
+		Builder::default().build_type(bevy::color::Color::type_info())
 	}
 }
 
@@ -45,12 +58,17 @@ impl Builder {
 		if type_info.type_id() == TypeId::of::<Value>() {
 			return ValueSchema::Any;
 		}
-		// a color is a hex string in a document, as markup authors one, never
-		// the color space enum it reflects as (see `ColorSerde`)
+		// a color is described by name, so a form tells it from any other
+		// enum and gives it a color control
 		#[cfg(feature = "bevy_color")]
 		if type_info.type_id() == TypeId::of::<bevy::color::Color>() {
-			return ValueSchema::String(StringSchema::hex_color());
+			return ValueSchema::reference(ValueSchema::COLOR);
 		}
+		self.build_type(type_info)
+	}
+
+	/// [`build`](Self::build) without the types described by name.
+	fn build_type(&mut self, type_info: &TypeInfo) -> ValueSchema {
 		// only named types (struct/tuple-struct/enum) can cycle
 		let named = matches!(
 			type_info,
@@ -597,11 +615,11 @@ mod test {
 		list.item.as_ref().xpect_eq(ValueSchema::reference("Node"));
 	}
 
-	/// A color field, bare or optional, is a hex string, so a form gives
-	/// every color of every type a color picker.
+	/// A color field, bare or optional, names the color schema, which is the
+	/// color space enum it is stored as.
 	#[cfg(feature = "bevy_color")]
 	#[crate::test]
-	fn color_lowers_to_a_hex_string() {
+	fn a_color_names_its_schema() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
 		struct Swatch {
@@ -611,11 +629,15 @@ mod test {
 		let ValueSchema::Struct(schema) = ValueSchema::of::<Swatch>() else {
 			panic!("expected struct schema");
 		};
-		let hex = ValueSchema::String(StringSchema::hex_color());
-		schema.fields[0].schema.clone().xpect_eq(hex.clone());
+		let color = ValueSchema::reference(ValueSchema::COLOR);
+		schema.fields[0].schema.clone().xpect_eq(color.clone());
 		schema.fields[1]
 			.schema
 			.clone()
-			.xpect_eq(ValueSchema::Optional(Box::new(hex)));
+			.xpect_eq(ValueSchema::Optional(Box::new(color)));
+		let ValueSchema::Enum(color) = ValueSchema::color() else {
+			panic!("expected enum schema");
+		};
+		color.variants[0].name.as_str().xpect_eq("Srgba");
 	}
 }

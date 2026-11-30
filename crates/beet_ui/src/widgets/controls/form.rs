@@ -223,14 +223,17 @@ impl Plugin for FormPlugin {
 				ensure_form_field_value,
 			)
 			// the payload-enum control's select edits which variant its field
-			// carries, and the entity picker's which entity its field
-			// references: writes no ordinary binding makes for them
+			// carries, the entity picker's which entity its field references,
+			// and a color field's inputs the color as a hex: writes no ordinary
+			// binding makes for them
 			.add_systems(
 				Update,
 				(
 					crate::widgets::schema_ui::variant_select::write_selected_variant,
 					crate::widgets::schema_ui::entity_picker::write_picked_entity,
 					crate::widgets::schema_ui::entity_picker::follow_picked_entity,
+					super::color_field::write_color_input,
+					super::color_field::follow_color_input,
 				)
 					.chain(),
 			)

@@ -35,12 +35,30 @@ const BeetTheme = (() => {
 		return globalThis.beetPreferences?.read().resources[beetPreferences.THEME] ?? {};
 	}
 
-	/** Each palette's key color, the visitor's where they stored one. */
+	/**
+	 * A picked `#rrggbb` as the `Color` beet stores, the color space enum
+	 * (`{"Srgba": {"red": .., ..}}`), never the hex: a hex is only how a
+	 * picker shows a color.
+	 */
+	function toColor(hex) {
+		const channel = at => parseInt(hex.slice(at, at + 2), 16) / 255;
+		return { Srgba: { red: channel(1), green: channel(3), blue: channel(5), alpha: 1 } };
+	}
+
+	/** A stored sRGB `Color` as the `#rrggbb` a picker shows, `null` for another space. */
+	function toHex(color) {
+		const srgba = color?.Srgba;
+		if (!srgba) return null;
+		const channel = value => Math.round(value * 255).toString(16).padStart(2, "0");
+		return `#${channel(srgba.red)}${channel(srgba.green)}${channel(srgba.blue)}`;
+	}
+
+	/** Each palette's key color as a hex, the visitor's where they stored one. */
 	function keys() {
 		const theme = server();
 		const own = stored();
 		return Object.fromEntries(
-			PALETTES.map(palette => [palette, (own[palette] ?? theme.keys[palette]).toLowerCase()]),
+			PALETTES.map(palette => [palette, toHex(own[palette]) ?? theme.keys[palette].toLowerCase()]),
 		);
 	}
 
@@ -77,8 +95,8 @@ const BeetTheme = (() => {
 	}
 
 	/**
-	 * Store `keys` as the visitor's theme, keeping only those that differ from
-	 * the server's, and the tones they derive.
+	 * Store `keys`, each a hex, as the visitor's theme, keeping only those that
+	 * differ from the server's, each a `Color`, and the tones they derive.
 	 */
 	async function store(keys) {
 		const theme = server();
@@ -86,7 +104,7 @@ const BeetTheme = (() => {
 		const resource = { ...body.resources[beetPreferences.THEME] };
 		for (const palette of PALETTES) {
 			if (keys[palette] === theme.keys[palette].toLowerCase()) delete resource[palette];
-			else resource[palette] = keys[palette];
+			else resource[palette] = toColor(keys[palette]);
 		}
 		const own = PALETTES.some(palette => palette in resource);
 		if (Object.keys(resource).length) body.resources[beetPreferences.THEME] = resource;

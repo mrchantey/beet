@@ -463,7 +463,7 @@ impl<'w> TemplateBuilder<'w> {
 		registration: &TypeRegistration,
 		registry: &TypeRegistry,
 	) -> Result<Value> {
-		TypedReflectSerializer::with_processor(value, registry, &DocumentSerde)
+		TypedReflectSerializer::new(value, registry)
 			.serialize(ValueSerializer)
 			.map_err(|err| {
 				bevyhow!("`{}`: {err}", registration.type_info().type_path())

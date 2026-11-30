@@ -151,11 +151,7 @@ pub fn reflect_to_value(
 	registry: &bevy::reflect::TypeRegistry,
 ) -> Option<Value> {
 	let serializer =
-		bevy::reflect::serde::TypedReflectSerializer::with_processor(
-			value,
-			registry,
-			&DocumentSerde,
-		);
+		bevy::reflect::serde::TypedReflectSerializer::new(value, registry);
 	Value::from_serde(serializer).ok()
 }
 
@@ -180,13 +176,9 @@ pub fn patch_to_value(
 	use bevy::reflect::enums::VariantType;
 
 	let concrete = |value: &dyn bevy::reflect::PartialReflect| {
-		Value::from_serde(
-			bevy::reflect::serde::TypedReflectSerializer::with_processor(
-				value,
-				registry,
-				&DocumentSerde,
-			),
-		)
+		Value::from_serde(bevy::reflect::serde::TypedReflectSerializer::new(
+			value, registry,
+		))
 	};
 	if !patch.is_dynamic() {
 		return concrete(patch);
@@ -310,8 +302,7 @@ pub fn patch_to_value(
 /// the value wins, so a human typing `"30s"` into a bound `Duration` field
 /// means that duration (serde refuses it); one that declines, or a type with no
 /// entry, continues into the deserializer, so a structural [`Value::Map`] never
-/// shadows serde. Both directions run [`DocumentSerde`], so a nested color
-/// reads from its hex string as [`reflect_to_value`] writes it.
+/// shadows serde. The read direction ([`reflect_to_value`]) stays serde.
 ///
 /// Serde reads the [`Value`] directly through a [`ValueDeserializer`], and a
 /// value it cannot read is `Ok(None)` rather than an error, as a binding syncs
@@ -332,14 +323,10 @@ pub fn value_to_reflect(
 	let Some(registration) = registry.get(type_id) else {
 		return Ok(None);
 	};
-	bevy::reflect::serde::TypedReflectDeserializer::with_processor(
-		registration,
-		registry,
-		&mut DocumentSerde,
-	)
-	.deserialize(ValueDeserializer::new(value.clone()))
-	.ok()
-	.xok()
+	bevy::reflect::serde::TypedReflectDeserializer::new(registration, registry)
+		.deserialize(ValueDeserializer::new(value.clone()))
+		.ok()
+		.xok()
 }
 
 #[cfg(test)]

@@ -197,7 +197,6 @@ fn string_constraint() -> ValueSchema {
 		variant("MinLength", bound("MinLength", unsigned())),
 		variant("MaxLength", bound("MaxLength", unsigned())),
 		unit_variant("Email"),
-		unit_variant("HexColor"),
 	])
 }
 
