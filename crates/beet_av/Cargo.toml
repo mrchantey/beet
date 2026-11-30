@@ -19,13 +19,24 @@ name = "downstream_backend"
 path = "tests/downstream_backend.rs"
 harness = false
 
+# heard on the audio rig's virtual devices, ignored by default: `just test-av-rig`
+[[test]]
+name = "rig"
+path = "tests/rig.rs"
+harness = false
+required-features = ["cpal", "resample", "echo", "opus"]
+
 [features]
-default = ["std"]
+default = ["std", "ring"]
 std = ["beet_core/std"]
+# The lock-free rings a device callback copies through, the handles over them
+# and the scripted devices: what a backend reaches for, a downstream one
+# included. Off for a build wanting only the seam's types.
+ring = ["dep:crossbeam-queue"]
 # The native backend: devices through cpal, each callback copying into the
 # preallocated lock-free ring. On Linux it reaches PipeWire natively, so it
 # needs the PipeWire and ALSA headers and libclang.
-cpal = ["std", "dep:cpal", "cpal/pipewire"]
+cpal = ["std", "ring", "dep:cpal", "cpal/pipewire"]
 # The browser backend: devices through the browser's media devices, wasm only.
 media_devices = [
 	"std",
@@ -40,16 +51,17 @@ resample = ["dep:rubato"]
 echo = ["dep:sonora"]
 # Opus encode and decode; builds libopus, so it needs CMake and a C compiler.
 opus = ["std", "dep:opus"]
+# This crate's actions and the `AvPlugin` registering them, ie
+# `<AudioLoopback>` where the native pipeline is built.
+action = ["std", "dep:beet_action"]
 
 [dependencies]
 beet_core = { workspace = true }
-bevy = { workspace = true }
+beet_action = { workspace = true, features = ["std", "reflect"], optional = true }
 # The lock-free ring a device callback copies into: no allocation, lock or log.
-# The seam's own, since every backend's callback needs one, a downstream one
-# included.
 crossbeam-queue = { version = "0.3", default-features = false, features = [
 	"alloc",
-] }
+], optional = true }
 # Resampling between a device's rate and 48 kHz. Default features off drop the
 # fft resampler, which beet_av does not use.
 rubato = { version = "5", default-features = false, optional = true }
@@ -105,4 +117,4 @@ web-sys = { workspace = true, optional = true, features = [
 ] }
 
 [dev-dependencies]
-beet_core = { workspace = true, features = ["testing"] }
+beet_core = { workspace = true, features = ["testing", "fs"] }

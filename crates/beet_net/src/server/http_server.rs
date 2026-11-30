@@ -3,16 +3,15 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
-use bevy::platform::sync::OnceLock;
 use core::net::SocketAddr;
 
 /// Boxed server-start function: the no_std-friendly server hook, mirroring
 /// [`HttpSendFn`] on the client side.
 ///
-/// [`ServerPlugin`] installs one of the built-in backends (mini / hyper / lambda)
-/// via [`HttpServer::set_backend`] based on compile-time features; a downstream adapter
-/// (an embassy / esp WiFi crate, …) installs its own without living in
-/// [`beet_net`]. [`HttpServer`]'s start entry invokes the installed function.
+/// A downstream adapter (an embassy / esp WiFi crate, …) installs its own with
+/// [`HttpServer::set_backend`] without living in [`beet_net`]; where none is
+/// installed, the first start installs the one this build's features select
+/// ([`HttpServer::try_install_default_backend`]).
 ///
 /// It is handed an [`AsyncEntity`] for the spawned server and a shutdown
 /// [`OnceValueRx`] that resolves when the entity's [`Running<Response>`] is removed,
@@ -35,14 +34,15 @@ pub type HttpServerFn =
 ///
 /// A closure rather than [`HttpServerFn`]'s fn pointer, so a caller can capture
 /// per-instance state: several servers in one process (or one test case) each
-/// serve their own way without racing over the global [`OnceLock`].
+/// serve their own way without racing over the process-global install.
 pub type HttpServerBackend = Arc<
 	dyn Fn(AsyncEntity, OnceValueRx<()>) -> LocalBoxedFuture<'static, Result>
 		+ Send
 		+ Sync,
 >;
 
-static HTTP_SERVER: OnceLock<HttpServerFn> = OnceLock::new();
+static HTTP_SERVER: BackendSlot<HttpServerFn> =
+	BackendSlot::new("HTTP server backend");
 
 /// The address an [`HttpServer`] backend bound, inserted on the server entity
 /// the instant its listener opens and gone with the entity. The bound address
@@ -81,20 +81,20 @@ impl Listening {
 /// A long-running server, adding one facet to its entity's
 /// [`RunningSet`](beet_action::prelude::RunningSet) with its dispatch host as a
 /// child. Calling that entity starts this facet when `--server` selects
-/// `"http"`, running the backend [`ServerPlugin`] installed via
-/// [`HttpServer::set_backend`] and reading `--port` / `--host` from the start
-/// request. It never resolves the parked call, so the entity's
+/// `"http"`, running its own backend, else the process's
+/// ([`HttpServer::try_install_default_backend`]), and reading `--port` /
+/// `--host` from the start request. It never resolves the parked call, so the entity's
 /// [`Running<Response>`] keep-alive claim persists the process; when that
 /// `Running` is removed (a reload or shutdown) the facet's shutdown signal fires
 /// and the listener closes. A markup-spawned `<HttpServer port=0><Router>..
 /// </Router></HttpServer>` boots exactly the same way.
 ///
-/// The concrete backend depends on compile-time features:
-/// - Default (`server`): lightweight mini HTTP server using `async-io` TCP
+/// The backend is the entity's own ([`HttpServer::backend`]), else the one
+/// installed via [`HttpServer::set_backend`] (eg no_std embedded), else the one
+/// this build's features select:
+/// - `lambda`: AWS Lambda runtime, inside a Lambda task
 /// - `hyper`: full-featured Hyper HTTP server
-/// - `lambda`: AWS Lambda runtime
-/// - none of the above (eg no_std embedded): a backend installed at runtime via
-///   [`HttpServer::set_backend`], or per-entity via [`HttpServer::backend`]
+/// - `server`: lightweight mini HTTP server using `async-io` TCP
 ///
 /// # Example
 ///
@@ -158,18 +158,60 @@ impl Default for HttpServer {
 }
 
 impl HttpServer {
-	/// Install the backend [`HttpServer`] invokes on start. [`ServerPlugin`] calls
-	/// this for the compile-time-selected feature backend; a no_std adapter with no
-	/// compiled-in backend installs its own. Returns an error if one is already set.
-	pub fn set_backend(server: HttpServerFn) -> Result<()> {
-		HTTP_SERVER
-			.set(server)
-			.map_err(|_| bevyhow!("HTTP server already installed"))
+	/// Install the backend every [`HttpServer`] without one of its own
+	/// invokes on start, whatever server features are enabled, ie a no_std
+	/// adapter's.
+	///
+	/// ## Errors
+	///
+	/// Errors when one is already installed, or a first start installed the
+	/// default.
+	pub fn set_backend(server: HttpServerFn) -> Result {
+		HTTP_SERVER.install(server)
 	}
 
-	/// The process-global installed backend, if any.
-	pub fn installed_backend() -> Option<HttpServerFn> {
-		HTTP_SERVER.get().copied()
+	/// The installed backend, else the one this build selects, installed
+	/// now: `lambda` inside a Lambda task, else `hyper`, else the mini
+	/// server (`server`).
+	///
+	/// ## Errors
+	///
+	/// Errors when none is installed and no server feature is enabled.
+	pub fn try_install_default_backend() -> Result<HttpServerFn> {
+		HTTP_SERVER
+			.get_or_install(|| {
+				// the lambda backend serves only inside an actual Lambda task
+				// (its runtime sets AWS_LAMBDA_FUNCTION_NAME); anywhere else a
+				// lambda-featured binary (eg an --all-features install) falls
+				// through to the standard backends below
+				#[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
+				if env_ext::var("AWS_LAMBDA_FUNCTION_NAME").is_ok() {
+					let serve: HttpServerFn = |entity, shutdown| {
+						Box::pin(HttpServer::start_lambda(entity, shutdown))
+					};
+					return serve.xok();
+				}
+				cfg_if! {
+					if #[cfg(all(feature = "hyper", not(target_arch = "wasm32")))] {
+						let serve: HttpServerFn = |entity, shutdown| {
+							Box::pin(HttpServer::start_hyper(entity, shutdown))
+						};
+						serve.xok()
+					} else if #[cfg(all(feature = "server", not(target_arch = "wasm32")))] {
+						let serve: HttpServerFn = |entity, shutdown| {
+							Box::pin(HttpServer::start_mini(entity, shutdown))
+						};
+						serve.xok()
+					} else {
+						bevybail!(
+							"this build enables no server feature (server, \
+							 hyper, lambda): enable one, or install one with \
+							 `HttpServer::set_backend`"
+						)
+					}
+				}
+			})
+			.copied()
 	}
 
 	/// Creates a new server configured to listen on the specified port.
@@ -286,17 +328,12 @@ async fn serve_http(
 		})
 		.await?;
 	// the entity's own backend outranks the process-global install, so a second
-	// server (or a test) serves its own way without racing that `OnceLock`.
+	// server (or a test) serves its own way without racing that install.
 	match backend {
 		Some(backend) => backend(entity, shutdown).await,
-		None => match HttpServer::installed_backend() {
-			Some(backend) => backend(entity, shutdown).await,
-			None => bevybail!(
-				"No HTTP server backend installed. Enable a server feature \
-				 (server/hyper/lambda) or install one via \
-				 HttpServer::set_backend(...)."
-			),
-		},
+		None => {
+			HttpServer::try_install_default_backend()?(entity, shutdown).await
+		}
 	}
 }
 

@@ -75,11 +75,7 @@ impl AudioFrame {
 	pub fn end(&self) -> Instant { self.at + self.duration() }
 
 	/// The largest absolute sample.
-	pub fn peak(&self) -> f32 {
-		self.samples
-			.iter()
-			.fold(0., |peak, sample| sample.abs().max(peak))
-	}
+	pub fn peak(&self) -> f32 { signal_ext::peak(&self.samples) }
 
 	/// This frame with its channels averaged into one.
 	pub fn into_mono(self) -> Self {

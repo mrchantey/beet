@@ -587,9 +587,15 @@ cuda = ["ml", "beet_ml/cuda"]
 
 spatial = ["action", "dep:beet_spatial"]
 # Audio and video devices and the processing between a device and a wire
-# (beet_av); its backends and codecs ride beet_av's own features, and with
-# `extra` the audio examples (`examples/av/*.bsx`) ride `beet_extra/av`.
-av = ["dep:beet_av", "beet_extra?/av"]
+# (beet_av), with its actions, registered by `BeetPlugins`.
+av = ["dep:beet_av", "action", "beet_av/action"]
+# The native audio backend, cpal (PipeWire on Linux).
+av_cpal = ["av", "beet_av/cpal"]
+# The browser's audio backend, its media devices.
+av_media_devices = ["av", "beet_av/media_devices"]
+# The voice pipeline: resampling, echo cancellation and Opus, the last native
+# only, so `<AudioLoopback>` resolves natively.
+av_pipeline = ["av", "beet_av/resample", "beet_av/echo", "beet_av/opus"]
 # 
 # animation = ["beet_spatial?/animation"]
 # assets = ["beet_spatial?/assets"]

@@ -6,8 +6,9 @@ use beet_core::prelude::*;
 /// Plugin for running Bevy HTTP servers.
 ///
 /// Sets up the async runtime needed for action-based exchange handling,
-/// registers reflection for the server component and event types, and installs
-/// the compile-time-selected [`HttpServer`] backend via [`HttpServer::set_backend`].
+/// and registers reflection for the server component and event types. The
+/// [`HttpServer`] backend is chosen at first start
+/// ([`HttpServer::try_install_default_backend`]).
 #[derive(Default)]
 pub struct ServerPlugin;
 
@@ -54,39 +55,6 @@ impl Plugin for ServerPlugin {
 		// the process exits when `CallOnReady` writes `AppExit` for the one-shot
 		// it resolves; a long-running server never resolves its boot call, so its
 		// parked `Running<Response>` holds the run open with no refcount.
-
-		// install the HTTP backend `HttpServer` invokes on start. The cascade
-		// mirrors the old per-component dispatch, now in one place: a downstream
-		// `HttpServer::set_backend` (an embassy / esp adapter) replaces it on no_std,
-		// where no feature backend is compiled in. Skipped in `beet_net`'s own
-		// tests, which install a stub hook per case. `HttpServer::set_backend` errors if
-		// one is already installed, so ignore a re-install across plugin adds.
-		#[cfg(not(test))]
-		{
-			// the lambda backend serves only inside an actual Lambda task (its
-			// runtime sets AWS_LAMBDA_FUNCTION_NAME); anywhere else a
-			// lambda-featured binary (eg an --all-features install) falls
-			// through to the standard backends below. Installed *first*, so in a
-			// Lambda task the first-write-wins `HttpServer::set_backend` (an `OnceLock`)
-			// keeps lambda: the hyper/mini install below then no-ops (its `.ok()`
-			// swallows the already-installed error), so hyper never clobbers it.
-			#[cfg(all(feature = "lambda", not(target_arch = "wasm32")))]
-			if env_ext::var("AWS_LAMBDA_FUNCTION_NAME").is_ok() {
-				HttpServer::set_backend(|entity, shutdown| {
-					Box::pin(HttpServer::start_lambda(entity, shutdown))
-				})
-				.ok();
-			}
-			cfg_if! {
-				if #[cfg(all(feature = "hyper", not(target_arch = "wasm32")))] {
-					HttpServer::set_backend(|entity, shutdown| Box::pin(HttpServer::start_hyper(entity, shutdown))).ok();
-				} else if #[cfg(all(feature = "server", not(target_arch = "wasm32")))] {
-					HttpServer::set_backend(|entity, shutdown| Box::pin(HttpServer::start_mini(entity, shutdown))).ok();
-				} else {
-					// no feature backend: a downstream `HttpServer::set_backend` supplies one.
-				}
-			}
-		}
 
 		// per-request logging: log each exchange's method/path/status/duration on
 		// completion. std-only, since [`ExchangeStats`] (the request counter the

@@ -43,10 +43,10 @@ pdf = ["dep:lopdf"]
 # forward the matching `beet_extra` sub-feature, so co-enabling this lights the
 # relevant example set up.
 extra = ["beet/extra"]
-# Audio devices and the voice pipeline (beet_av), with the audio examples, so
-# one `beet` binary runs `examples/av/loopback.bsx` on native devices. Needs
-# what `beet_av`'s `cpal` and `opus` features need to build.
-av = ["beet/av", "extra"]
+# Audio devices and the voice pipeline (beet_av) with its actions, so one
+# `beet` binary runs `examples/av/loopback.bsx` on native devices. Needs what
+# `beet_av`'s `cpal` and `opus` features need to build.
+av = ["beet/av_cpal", "beet/av_pipeline"]
 # The agent-thread runtime + its charcell chat UI, so a `main.bsx` declaring a
 # `<Thread>` chat (eg `examples/thread/chat.bsx`) loads and runs through the one
 # `beet` binary. Pulls `beet/ui` so `ThreadUiPlugin` (the `ThreadView` document

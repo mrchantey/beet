@@ -196,7 +196,8 @@ impl SocketServer {
 	/// [`SocketServer`] address and accept WebSocket connections until `shutdown`
 	/// resolves.
 	///
-	/// Installed by [`SocketServerPlugin`] via [`SocketServer::set_backend`]. Mirrors
+	/// Installed at first start where nothing else is
+	/// ([`SocketServer::try_install_default_backend`]). Mirrors
 	/// [`HttpServer::start_mini`](HttpServer::start_mini): it owns its
 	/// teardown by racing the accept loop against the shutdown signal.
 	///

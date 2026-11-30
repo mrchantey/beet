@@ -2,7 +2,6 @@ use beet_core::prelude::Url;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
-use bevy::platform::sync::OnceLock;
 use bytes::Bytes;
 use core::pin::Pin;
 use futures_core::Stream;
@@ -191,30 +190,12 @@ impl Socket {
 	}
 
 	/// Connects to a WebSocket server at the given [`Url`], eg
-	/// `ws://127.0.0.1:8338` (strings convert via `Url::coerce`).
+	/// `ws://127.0.0.1:8338` (strings convert via `Url::coerce`), through the
+	/// socket transport ([`Socket::try_install_default_client`]).
 	///
 	/// Returns a connected [`Socket`] that can be used to send and receive messages.
-	#[allow(unused_variables)]
 	pub async fn connect(url: impl Into<Url>) -> Result<Socket> {
-		let url = url.into();
-		cfg_if! {
-			if #[cfg(target_arch = "wasm32")] {
-				super::impl_web_sys::connect_wasm(&url).await
-			} else if #[cfg(feature = "tungstenite")] {
-				super::impl_tungstenite::connect_tungstenite(&url).await
-			} else {
-				// no backend compiled in: defer to a transport installed at
-				// runtime via `Socket::set_client` (eg the esp WiFi adapter),
-				// mirroring `send_http`'s bare-metal fallthrough.
-				match SOCKET_CLIENT.get() {
-					Some(connect) => connect(url).await,
-					None => bevybail!(
-						"No WebSocket transport configured. Enable the tungstenite \
-						 feature, target wasm32, or install one via Socket::set_client(...)."
-					),
-				}
-			}
-		}
+		Self::try_install_default_client()?(url.into()).await
 	}
 	/// Returns an [`OnSpawn`] callback that connects to the URL and inserts the socket.
 	pub fn insert_on_connect(url: impl Into<Url>) -> OnSpawn {
@@ -265,26 +246,65 @@ impl Socket {
 	}
 }
 
-/// A runtime-installed WebSocket connect transport, mirroring `HttpSendFn`.
-///
-/// The no_std-friendly client hook: when no backend is compiled in (`tungstenite`
-/// or wasm/web-sys), [`Socket::connect`] falls through to a function installed
-/// here, letting a bare-metal adapter (an esp WiFi crate, …) plug in its own
-/// transport without living in `beet_net`. Owns the [`Url`] so the returned
-/// future carries it; `url.host()`/`url.port_or_default()` split the authority.
+/// A WebSocket connect transport, mirroring `HttpSendFn`: whichever was
+/// installed with [`Socket::set_client`], else, on first use, the one this
+/// build's features select ([`Socket::try_install_default_client`]), so a
+/// bare-metal adapter (an esp WiFi crate, …) plugs in its own transport
+/// without living in `beet_net`. Owns the [`Url`] so the returned future
+/// carries it; `url.host()`/`url.port_or_default()` split the authority.
 pub type SocketConnectFn =
 	fn(url: Url) -> MaybeSendBoxedFuture<'static, Result<Socket>>;
 
-static SOCKET_CLIENT: OnceLock<SocketConnectFn> = OnceLock::new();
+static SOCKET_CLIENT: BackendSlot<SocketConnectFn> =
+	BackendSlot::new("WebSocket transport");
 
 impl Socket {
-	/// Install the WebSocket transport [`Socket::connect`] uses when no client
-	/// backend is compiled in, mirroring [`Request::set_http_client`]. Errors if
-	/// one is already installed.
-	pub fn set_client(client: SocketConnectFn) -> Result<()> {
+	/// Install the WebSocket transport [`Socket::connect`] uses, whatever
+	/// client features are enabled, mirroring [`Request::set_http_client`].
+	///
+	/// ## Errors
+	///
+	/// Errors when one is already installed, or a first connect installed the
+	/// default.
+	pub fn set_client(client: SocketConnectFn) -> Result {
+		SOCKET_CLIENT.install(client)
+	}
+
+	/// The installed WebSocket transport, else the one this build selects,
+	/// installed now: the browser's on wasm, else `tungstenite`.
+	///
+	/// ## Errors
+	///
+	/// Errors when none is installed and no client backend is compiled in.
+	pub fn try_install_default_client() -> Result<SocketConnectFn> {
 		SOCKET_CLIENT
-			.set(client)
-			.map_err(|_| bevyhow!("Socket client already installed"))
+			.get_or_install(|| {
+				cfg_if! {
+					if #[cfg(target_arch = "wasm32")] {
+						let connect: SocketConnectFn = |url| {
+							Box::pin(async move {
+								super::impl_web_sys::connect_wasm(&url).await
+							})
+						};
+						connect.xok()
+					} else if #[cfg(feature = "tungstenite")] {
+						let connect: SocketConnectFn = |url| {
+							Box::pin(async move {
+								super::impl_tungstenite::connect_tungstenite(&url)
+									.await
+							})
+						};
+						connect.xok()
+					} else {
+						bevybail!(
+							"this build has no client backend (the tungstenite \
+							 feature, or wasm): enable one, or install one with \
+							 `Socket::set_client`"
+						)
+					}
+				}
+			})
+			.copied()
 	}
 }
 

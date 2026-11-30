@@ -56,6 +56,37 @@ pub fn rms(samples: &[f32]) -> f32 {
 	)
 }
 
+/// The first sample past a tenth of the peak, where a signal begins, or
+/// `None` for silence.
+pub fn onset(samples: &[f32]) -> Option<usize> {
+	let threshold = peak(samples) * 0.1;
+	(threshold > 0.0001)
+		.then(|| samples.iter().position(|sample| sample.abs() > threshold))
+		.flatten()
+}
+
+/// From the onset to the last sample past the same threshold: what to
+/// measure of a signal, leaving out the silence around it, where a codec's
+/// whisper would read as a frequency of its own.
+pub fn active(samples: &[f32]) -> &[f32] {
+	let threshold = peak(samples) * 0.1;
+	let Some(start) = onset(samples) else {
+		return &[];
+	};
+	let end = samples
+		.iter()
+		.rposition(|sample| sample.abs() > threshold)
+		.map_or(start, |end| end + 1);
+	&samples[start..end.max(start)]
+}
+
+/// The largest absolute sample.
+pub fn peak(samples: &[f32]) -> f32 {
+	samples
+		.iter()
+		.fold(0., |peak, sample| sample.abs().max(peak))
+}
+
 /// `level` relative to `reference`, in decibels.
 pub fn decibels(level: f32, reference: f32) -> f32 {
 	20. * ops::log10(
@@ -104,5 +135,10 @@ mod test {
 		let (lag, correlation) = signal_ext::correlate(&noise, &delayed, 200);
 		lag.xpect_eq(100);
 		correlation.xpect_close_within(1., 0.001);
+		signal_ext::onset(&delayed).xpect_some();
+		signal_ext::active(&[0., 0., 1., 0.5, 0.])
+			.to_vec()
+			.xpect_eq(vec![1., 0.5]);
+		signal_ext::active(&[0.; 4]).len().xpect_eq(0);
 	}
 }

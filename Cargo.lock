@@ -1236,8 +1236,8 @@ dependencies = [
 name = "beet_av"
 version = "0.0.9"
 dependencies = [
+ "beet_action",
  "beet_core",
- "bevy",
  "cpal 0.18.2",
  "crossbeam-queue",
  "js-sys",
@@ -1352,7 +1352,6 @@ version = "0.0.9"
 dependencies = [
  "base64 0.22.1",
  "beet_action",
- "beet_av",
  "beet_core",
  "beet_infra",
  "beet_ml",

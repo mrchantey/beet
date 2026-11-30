@@ -106,7 +106,7 @@ impl Loopback {
 }
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ring"))]
 mod test {
 	use crate::prelude::*;
 

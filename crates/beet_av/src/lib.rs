@@ -5,6 +5,8 @@ extern crate alloc;
 
 beet_core::test_main!();
 
+#[cfg(feature = "action")]
+mod action;
 mod backend;
 mod device;
 mod process;
@@ -12,6 +14,8 @@ pub mod signal_ext;
 
 /// The beet_av prelude.
 pub mod prelude {
+	#[cfg(feature = "action")]
+	pub use crate::action::*;
 	#[cfg(any(feature = "cpal", feature = "media_devices"))]
 	pub use crate::backend::*;
 	pub use crate::device::*;

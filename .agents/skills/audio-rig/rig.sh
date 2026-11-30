@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The audio rig: virtual devices in PipeWire an agent speaks into and listens
-# to. See SKILL.md beside this script for the procedure.
+# to. See SKILL.md beside this script for the procedure; the measuring is
+# beet_av's rig test (`just test-av-rig`).
 #
 #   rig.sh with [--feedback DELAY_S GAIN] -- CMD...   up, run CMD, down whatever happens;
 #                                                     GAIN is linear, 0.25 is -12 dB
@@ -11,7 +12,6 @@
 #   rig.sh play FILE.wav                              play into the virtual microphone
 #   rig.sh record OUT.wav SECONDS                     record the probe: left mic, right speaker
 #   rig.sh split PROBE.wav                            PROBE.mic.wav and PROBE.speaker.wav
-#   rig.sh measure PROBE.wav                          levels, frequency, onset and delay
 #   rig.sh transcribe FILE.wav                        FILE.md, by faster-whisper, keeping the GPU
 #
 # Every device is the rig's own and named explicitly. The session's default
@@ -23,8 +23,6 @@ SPEAKER=beet-rig-speaker
 PROBE=beet-rig-probe
 FEEDBACK=beet-rig-feedback
 STATE="${XDG_RUNTIME_DIR:-/tmp}/beet-rig"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/../../.." && pwd)"
 
 die() { echo "rig: $*" >&2; exit 1; }
 
@@ -153,11 +151,6 @@ split() {
 	ffmpeg -loglevel error -y -i "$probe" -af 'pan=mono|c0=c1' "$base.speaker.wav"
 }
 
-measure() {
-	(cd "$HERE/measure" && CARGO_TARGET_DIR="$ROOT/target" cargo build --release --quiet)
-	"$ROOT/target/release/rig-measure" "${1:?probe.wav}"
-}
-
 transcribe() {
 	# --keep-gpu leaves the operator's dictation and speech daemons running
 	~/me/arch-config/scripts/transcribe-file.sh --keep-gpu "${1:?file.wav}"
@@ -166,6 +159,6 @@ transcribe() {
 command=${1:-}
 shift || true
 case "$command" in
-	with | up | down | say | tone | play | record | split | measure | transcribe) "$command" "$@" ;;
-	*) sed -n '2,15p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+	with | up | down | say | tone | play | record | split | transcribe) "$command" "$@" ;;
+	*) sed -n '2,16p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

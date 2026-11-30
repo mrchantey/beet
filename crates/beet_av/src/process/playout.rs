@@ -5,6 +5,11 @@ use crate::prelude::*;
 /// [`ReorderBuffer`], decoded, a lost one concealed, resampled to the
 /// device's rate and queued on its [`AudioOutput`].
 ///
+/// Whenever the speaker has nothing queued, ie at the start of a response,
+/// audio is held until a little has gathered, [`Self::PREBUFFER`], or the
+/// first of it has waited that long, so the device's first callback cannot
+/// drain one packet and play silence before the next arrives.
+///
 /// [`Self::silence`] drops everything queued at once, the decoder's history
 /// with it, and answers how much of the response playing was heard, so a
 /// conversation's item can be truncated to what the person actually heard.
@@ -15,6 +20,10 @@ pub struct Playout {
 	resampler: Resampler,
 	/// what the output had played when the current response began
 	mark: Duration,
+	/// decoded audio held while the speaker has nothing queued, in its format
+	held: Vec<f32>,
+	/// when the first held sample was decoded
+	held_since: Option<Instant>,
 }
 
 impl Playout {
@@ -30,9 +39,14 @@ impl Playout {
 			reorder: default(),
 			decoder: OpusDecoder::new()?,
 			mark: Duration::ZERO,
+			held: default(),
+			held_since: None,
 		}
 		.xok()
 	}
+
+	/// How much is held before playing into an empty queue.
+	pub const PREBUFFER: Duration = Duration::from_millis(40);
 
 	/// The speaker.
 	pub fn output(&self) -> &AudioOutput { &self.output }
@@ -51,8 +65,9 @@ impl Playout {
 	}
 
 	/// Play whatever is ready, a packet waited on past its deadline
-	/// concealed. Called on a short interval, so a gap at the end of a
-	/// burst still plays out.
+	/// concealed, holding it while the queue is empty
+	/// ([`Self::PREBUFFER`]). Called on a short interval, so a gap or a
+	/// short last burst still plays out.
 	///
 	/// ## Errors
 	///
@@ -70,10 +85,35 @@ impl Playout {
 				Instant::now(),
 			)
 			.into_channels(format.channels);
-			let accepted = self.output.write(&frame)?;
-			if accepted < frame.samples.len() {
-				warn!("`{}` is full, dropping audio", self.output.name());
+			if self.held.is_empty() {
+				self.held_since = Some(Instant::now());
 			}
+			self.held.extend(frame.samples);
+		}
+		self.play_held()
+	}
+
+	/// Write what is held once the queue is playing, or enough has gathered,
+	/// or it has waited long enough.
+	fn play_held(&mut self) -> Result {
+		let format = self.output.format();
+		let ready = self.output.queued() > Duration::ZERO
+			|| format.duration_of(self.held.len()) >= Self::PREBUFFER
+			|| self
+				.held_since
+				.is_some_and(|since| since.elapsed() >= Self::PREBUFFER);
+		if self.held.is_empty() || !ready {
+			return Ok(());
+		}
+		let frame = AudioFrame::new(
+			format,
+			core::mem::take(&mut self.held),
+			Instant::now(),
+		);
+		self.held_since = None;
+		let accepted = self.output.write(&frame)?;
+		if accepted < frame.samples.len() {
+			warn!("`{}` is full, dropping audio", self.output.name());
 		}
 		Ok(())
 	}
@@ -95,6 +135,8 @@ impl Playout {
 	pub fn silence(&mut self) -> Result<Duration> {
 		let heard = self.output.clear().saturating_sub(self.mark);
 		self.mark = Duration::ZERO;
+		self.held.clear();
+		self.held_since = None;
 		self.reorder.clear();
 		self.decoder.reset()?;
 		self.resampler.reset();
@@ -103,7 +145,7 @@ impl Playout {
 }
 
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ring"))]
 mod test {
 	use crate::prelude::*;
 
@@ -145,6 +187,25 @@ mod test {
 				.unwrap();
 		}
 		speaker.render(expected.len()).samples.xpect_eq(expected);
+	}
+
+	#[beet_core::test]
+	fn holds_a_little_before_playing_into_an_empty_queue() {
+		let tone = signal_ext::tone(300., 48_000, Duration::from_millis(100));
+		let packets = packets(&tone);
+		let (output, _speaker) = AudioOutput::scripted(AudioFormat::VOICE);
+		let mut playout = Playout::new(output).unwrap();
+		playout.push(0, packets[0].data.clone()).unwrap();
+		// one packet alone would leave the device's first callback short
+		playout.output().queued().xpect_eq(Duration::ZERO);
+		playout.push(1, packets[1].data.clone()).unwrap();
+		playout.output().queued().xpect_eq(Playout::PREBUFFER);
+		// once playing, a packet goes straight through
+		playout.push(2, packets[2].data.clone()).unwrap();
+		playout
+			.output()
+			.queued()
+			.xpect_eq(Playout::PREBUFFER + OpusPacket::DURATION);
 	}
 
 	#[beet_core::test]

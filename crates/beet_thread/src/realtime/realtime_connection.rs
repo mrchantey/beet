@@ -2,7 +2,6 @@
 //! conversation uses, whatever carries it.
 use crate::realtime::*;
 use beet_core::prelude::*;
-use bevy::platform::sync::OnceLock;
 use std::sync::Arc;
 
 /// One live realtime conversation with a provider: events both ways, the
@@ -10,9 +9,9 @@ use std::sync::Arc;
 /// microphone and the speaker. The
 /// words are the [`realtime`](crate::realtime) module's.
 ///
-/// [`connect`](Self::connect) opens one by the transport its target
-/// selects: the browser's own peer on wasm, else the transport installed at
-/// startup ([`set_transport`](Self::set_transport)). A scene declaring a
+/// [`connect`](Self::connect) opens one by the transport installed at startup
+/// ([`set_transport`](Self::set_transport)), else the one the target selects,
+/// the browser's own peer on wasm ([`try_install_default_transport`](Self::try_install_default_transport)). A scene declaring a
 /// [`RealtimeTransport`], ie a [`MockRealtime`], connects through that
 /// instead. Dropping the connection hangs up.
 pub struct RealtimeConnection {
@@ -59,11 +58,13 @@ pub trait RealtimeLink: 'static {
 	fn levels(&self) -> AudioLevels;
 }
 
-/// A runtime installed transport ([`RealtimeConnection::set_transport`]).
+/// The process's realtime transport: installed
+/// ([`RealtimeConnection::set_transport`]), else the target's default.
 pub type RealtimeConnectFn =
 	fn(RealtimeConfig) -> LocalBoxedFuture<'static, Result<RealtimeConnection>>;
 
-static TRANSPORT: OnceLock<RealtimeConnectFn> = OnceLock::new();
+static TRANSPORT: BackendSlot<RealtimeConnectFn> =
+	BackendSlot::new("realtime transport");
 
 impl RealtimeConnection {
 	/// A connection carried by `link`.
@@ -73,46 +74,62 @@ impl RealtimeConnection {
 		}
 	}
 
-	/// Open a connection by the transport the target selects: the browser's
-	/// peer on wasm, else the one installed by [`Self::set_transport`].
+	/// Open a connection through the process's transport
+	/// ([`Self::try_install_default_transport`]).
 	///
 	/// ## Errors
 	///
-	/// Errors when the transport fails to connect, or none is installed.
+	/// Errors when the transport fails to connect, or there is none.
 	pub async fn connect(config: RealtimeConfig) -> Result<Self> {
-		cfg_if! {
-			if #[cfg(target_arch = "wasm32")] {
-				let Some(key) = config.key.clone() else {
-					bevybail!(
-						"a browser's realtime connection needs an ephemeral \
-						 key, minted by `RealtimeApi::create_session`"
-					);
-				};
-				connect_webrtc(key, config.session).await
-			} else {
-				match TRANSPORT.get() {
-					Some(connect) => connect(config).await,
-					None => bevybail!(
-						"no realtime transport: install one with \
-						 `RealtimeConnection::set_transport`, or declare one \
-						 on the scene, ie a `MockRealtime`"
-					),
-				}
-			}
-		}
+		Self::try_install_default_transport()?(config).await
 	}
 
-	/// Install the transport [`Self::connect`] uses where the target selects
-	/// none, as [`Request::set_http_client`](beet_net::prelude::Request::set_http_client)
+	/// Install the transport [`Self::connect`] uses, whatever the target
+	/// selects, as [`Request::set_http_client`](beet_net::prelude::Request::set_http_client)
 	/// installs the http one. Call once at startup.
 	///
 	/// ## Errors
 	///
-	/// Errors when a transport is already installed.
+	/// Errors when one is already installed, or a first connect installed
+	/// the default.
 	pub fn set_transport(connect: RealtimeConnectFn) -> Result {
+		TRANSPORT.install(connect)
+	}
+
+	/// The installed transport, else the target's, installed now: the
+	/// browser's peer on wasm.
+	///
+	/// ## Errors
+	///
+	/// Errors when none is installed and the target has none.
+	pub fn try_install_default_transport() -> Result<RealtimeConnectFn> {
 		TRANSPORT
-			.set(connect)
-			.map_err(|_| bevyhow!("a realtime transport is already installed"))
+			.get_or_install(|| {
+				cfg_if! {
+					if #[cfg(target_arch = "wasm32")] {
+						let connect: RealtimeConnectFn = |config| {
+							Box::pin(async move {
+								let Some(key) = config.key.clone() else {
+									bevybail!(
+										"a browser's realtime connection needs an \
+										 ephemeral key, minted by \
+										 `RealtimeApi::create_session`"
+									);
+								};
+								connect_webrtc(key, config.session).await
+							})
+						};
+						connect.xok()
+					} else {
+						bevybail!(
+							"this target has no realtime transport of its own: \
+							 install one with `RealtimeConnection::set_transport`, \
+							 or declare one on the scene, ie a `MockRealtime`"
+						)
+					}
+				}
+			})
+			.copied()
 	}
 
 	/// Send a client event.

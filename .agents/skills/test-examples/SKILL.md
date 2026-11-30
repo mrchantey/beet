@@ -166,7 +166,7 @@ cargo check -p beet --features=examples,ml       # beet_extra ML scenes (fetch e
 cargo check -p beet --features=examples,spatial  # beet_extra spatial scenes (flock etc.)
 cargo check -p beet --features=thread            # thread scene templates
 cargo check -p beet-cli --features infra         # examples/infra/*.bsx deploy templates
-cargo check -p beet-cli --features av            # examples/av/*.bsx, the audio examples
+cargo check -p beet-cli --features av            # examples/av/*.bsx, beet_av's actions
 ```
 
 ## Instructions

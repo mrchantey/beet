@@ -36,10 +36,3 @@ pub use self::character_drive::*;
 mod agent_examples;
 #[cfg(feature = "thread")]
 pub use self::agent_examples::*;
-
-// the audio examples (`examples/av/*.bsx`): a microphone looped back through the
-// voice pipeline. Native devices, so native-only.
-#[cfg(all(feature = "av", not(target_arch = "wasm32")))]
-mod av_examples;
-#[cfg(all(feature = "av", not(target_arch = "wasm32")))]
-pub use self::av_examples::*;

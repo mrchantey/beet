@@ -13,28 +13,65 @@
 //! - Other → returns an error
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::platform::sync::OnceLock;
 
 /// Boxed async HTTP send function: an owned [`Request`] in, a boxed future out.
 ///
-/// This is the no_std-friendly transport hook. When no transport feature
-/// (`reqwest`/`ureq`/web-sys) is compiled in, [`Request::send`] falls through
-/// to a function installed via [`Request::set_http_client`] — letting a downstream
-/// adapter (embassy, an esp WiFi crate, …) plug in its own transport without
-/// living in `beet_net`.
+/// The transport [`Request::send`] sends through: whichever was installed with
+/// [`Request::set_http_client`], else, on first use, the one this build's
+/// features select ([`Request::try_install_default_http_client`]). A
+/// downstream adapter (embassy, an esp WiFi crate, …) plugs in its own
+/// transport without living in `beet_net`, and wins whatever features are on.
 pub type HttpSendFn =
 	fn(Request) -> MaybeSendBoxedFuture<'static, Result<Response>>;
 
-static HTTP_CLIENT: OnceLock<HttpSendFn> = OnceLock::new();
+static HTTP_CLIENT: BackendSlot<HttpSendFn> =
+	BackendSlot::new("http transport");
 
 impl Request {
-	/// Install the default HTTP transport, used by [`Request::send`] when no
-	/// transport feature is enabled. Call once at startup from the adapter crate;
-	/// returns an error if a transport has already been installed.
-	pub fn set_http_client(client: HttpSendFn) -> Result<()> {
+	/// Install the HTTP transport [`Request::send`] uses, whatever transport
+	/// features are enabled. Call once at startup from the adapter crate.
+	///
+	/// ## Errors
+	///
+	/// Errors when one is already installed, or a first send installed the
+	/// default.
+	pub fn set_http_client(client: HttpSendFn) -> Result {
+		HTTP_CLIENT.install(client)
+	}
+
+	/// The installed HTTP transport, else the one this build's features
+	/// select, installed now: the browser's fetch on wasm, else `ureq`, else
+	/// `reqwest`.
+	///
+	/// ## Errors
+	///
+	/// Errors when none is installed and no transport feature is enabled.
+	pub fn try_install_default_http_client() -> Result<HttpSendFn> {
 		HTTP_CLIENT
-			.set(client)
-			.map_err(|_| bevyhow!("HTTP client already installed"))
+			.get_or_install(|| {
+				cfg_if! {
+					if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+						let send: HttpSendFn =
+							|request| Box::pin(super::impl_web_sys::send_wasm(request));
+						send.xok()
+					} else if #[cfg(feature = "ureq")] {
+						let send: HttpSendFn =
+							|request| Box::pin(super::impl_ureq::send_ureq(request));
+						send.xok()
+					} else if #[cfg(feature = "reqwest")] {
+						let send: HttpSendFn =
+							|request| Box::pin(super::impl_reqwest::send_reqwest(request));
+						send.xok()
+					} else {
+						bevybail!(
+							"this build enables no transport feature (ureq, \
+							 reqwest): enable one, or install one with \
+							 `Request::set_http_client`"
+						)
+					}
+				}
+			})
+			.copied()
 	}
 }
 
@@ -52,40 +89,28 @@ pub(super) fn check_https_features(_req: &Request) -> Result {
 	Ok(())
 }
 
-/// Send a request via the appropriate HTTP backend.
+/// Send a request through the HTTP transport
+/// ([`Request::try_install_default_http_client`]).
 ///
 /// This is the HTTP-specific send path used by scheme routing. On every `std`
 /// build its future is `Send`, so [`Request::send`] is too and a provider whose
-/// contract hands back a `Send` future (a store, a PDS) awaits it directly: the
-/// browser's fetch and a runtime-installed transport are not `Send`, so each is
-/// wrapped as [`Body`] wraps its stream, a [`SendWrapper`] that is sound because
-/// the future is only ever polled on the one thread that made it.
+/// contract hands back a `Send` future (a store, a PDS) awaits it directly: a
+/// transport's future is `Send` only where [`MaybeSendBoxedFuture`] is, and
+/// the browser's fetch never is, so elsewhere it is wrapped as [`Body`] wraps
+/// its stream, a [`SendWrapper`] that is sound because the future is only ever
+/// polled on the one thread that made it.
 ///
 /// [`SendWrapper`]: send_wrapper::SendWrapper
 #[allow(unused)]
 async fn send_http(request: Request) -> Result<Response> {
+	let send = Request::try_install_default_http_client()?;
 	cfg_if! {
-		if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
-			send_wrapper::SendWrapper::new(super::impl_web_sys::send_wasm(request))
-				.await
-		} else if #[cfg(feature = "ureq")] {
-			super::impl_ureq::send_ureq(request).await
-		} else if #[cfg(feature = "reqwest")] {
-			super::impl_reqwest::send_reqwest(request).await
+		if #[cfg(all(feature = "bevy_multithreaded", not(target_arch = "wasm32")))] {
+			send(request).await
+		} else if #[cfg(feature = "std")] {
+			send_wrapper::SendWrapper::new(send(request)).await
 		} else {
-			// No transport feature compiled in: defer to a transport
-			// installed at runtime via `Request::set_http_client` (eg an
-			// embedded adapter), the no_std bare-metal path.
-			match HTTP_CLIENT.get() {
-				#[cfg(feature = "std")]
-				Some(send) => send_wrapper::SendWrapper::new(send(request)).await,
-				#[cfg(not(feature = "std"))]
-				Some(send) => send(request).await,
-				None => bevybail!(
-					"No HTTP transport configured. Enable a transport feature \
-					 (reqwest/ureq) or install one via Request::set_http_client(...)."
-				),
-			}
+			send(request).await
 		}
 	}
 }

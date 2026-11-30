@@ -1,16 +1,16 @@
 //! [`AvBackend`], the one backend a process opens its devices through.
 use crate::prelude::*;
-use bevy::platform::sync::OnceLock;
 
-/// The backend a process opens its devices through, chosen as
-/// `Request::send` chooses its http transport: the one this build's
-/// features select (`cpal` natively, `media_devices` on wasm), else the one
-/// an adapter crate installed at startup with [`Self::install`], ie an esp
-/// I2S microphone. Nothing in this crate names a downstream backend.
+/// The backend a process opens its devices through, held as the http
+/// transport is: the one installed at startup with [`Self::install`], ie an
+/// adapter crate's esp I2S microphone, else, on first use, the one this
+/// build's features select ([`Self::try_install_default`]). An installed
+/// backend wins whatever features a build's graph enables, and nothing in
+/// this crate names a downstream one.
 ///
-/// The installed backend is a process global, as the http transport is: a
-/// test scripting its devices needs no backend at all ([`AudioInput::scripted`]),
-/// and one installing a backend runs in its own process.
+/// It is a process global, as the http transport is: a test scripting its
+/// devices needs no backend at all, and one installing a backend runs in its
+/// own process.
 pub struct AvBackend(Box<dyn AvBackendProvider>);
 
 /// What an [`AvBackend`] is: the devices one platform offers, listed and
@@ -60,7 +60,7 @@ pub enum DeviceKind {
 	AudioOutput,
 }
 
-static INSTALLED: OnceLock<AvBackend> = OnceLock::new();
+static BACKEND: BackendSlot<AvBackend> = BackendSlot::new("av backend");
 
 impl DeviceInfo {
 	/// The name every backend opens its default device of a kind by.
@@ -68,44 +68,39 @@ impl DeviceInfo {
 }
 
 impl AvBackend {
-	/// Install the backend used where no backend feature is enabled. Call
-	/// once at startup from the adapter crate.
+	/// Install the backend devices open through, whatever backend features
+	/// are enabled. Call once at startup from the adapter crate.
 	///
 	/// ## Errors
 	///
-	/// Errors when a backend is already installed.
+	/// Errors when one is already installed, or a first open installed the
+	/// default.
 	pub fn install(provider: impl AvBackendProvider) -> Result {
-		INSTALLED
-			.set(Self(Box::new(provider)))
-			.map_err(|_| bevyhow!("an av backend is already installed"))
+		BACKEND.install(Self(Box::new(provider)))
 	}
 
-	/// The backend devices open through: this build's feature backend, else
-	/// the installed one.
+	/// The installed backend, else the one this build's features select,
+	/// installed now: cpal natively, the browser's media devices on wasm.
 	///
 	/// ## Errors
 	///
-	/// Errors when no backend feature is enabled and none is installed.
-	pub fn get() -> Result<&'static Self> {
-		cfg_if! {
-			if #[cfg(all(feature = "cpal", not(target_arch = "wasm32")))] {
-				static CPAL: OnceLock<AvBackend> = OnceLock::new();
-				CPAL.get_or_init(|| Self(Box::new(CpalBackend))).xok()
-			} else if #[cfg(all(feature = "media_devices", target_arch = "wasm32"))] {
-				static MEDIA_DEVICES: OnceLock<AvBackend> = OnceLock::new();
-				MEDIA_DEVICES
-					.get_or_init(|| Self(Box::new(MediaDevicesBackend)))
-					.xok()
-			} else {
-				INSTALLED.get().ok_or_else(|| {
-					bevyhow!(
-						"no av backend: enable `beet_av/cpal` natively or \
-						 `beet_av/media_devices` on wasm, or install one with \
-						 `AvBackend::install`"
+	/// Errors when none is installed and no backend feature is enabled.
+	pub fn try_install_default() -> Result<&'static Self> {
+		BACKEND.get_or_install(|| {
+			cfg_if! {
+				if #[cfg(all(feature = "cpal", not(target_arch = "wasm32")))] {
+					Self(Box::new(CpalBackend)).xok()
+				} else if #[cfg(all(feature = "media_devices", target_arch = "wasm32"))] {
+					Self(Box::new(MediaDevicesBackend)).xok()
+				} else {
+					bevybail!(
+						"this build enables no backend feature (`cpal` \
+						 natively, `media_devices` on wasm): enable one, or \
+						 install one with `AvBackend::install`"
 					)
-				})
+				}
 			}
-		}
+		})
 	}
 
 	/// What the backend is.

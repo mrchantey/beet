@@ -461,6 +461,14 @@ check-wasm-boot *args:
 	just build-wasm-min build-wasm-ui
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*wasm_boot_check*'
 
+# beet_av heard on the audio rig (`.agents/skills/audio-rig`): loads its virtual
+# PipeWire devices, loops a tone and a sentence through the voice pipeline and
+# checks the rig's feedback, keeping recordings and transcripts in
+# `.agents/tmp/rig/`. Needs PipeWire, espeak-ng and the operator's
+# `transcribe-file.sh`; never touches the session's own devices.
+test-av-rig *args:
+	cargo test -p beet_av --test rig --features cpal,resample,echo,opus {{ args }} -- --include-ignored
+
 # The native browser-driving smoketests: the beet_net webdriver suite against
 # local fixtures, and the example pages booting the wasm binary in the tab (which
 # build it first). Same PATH deps.

@@ -1,11 +1,11 @@
 ---
 name: audio-rig
-description: Hear audio on this machine without touching its real devices. Loads a virtual microphone, a virtual speaker and a probe into PipeWire, optionally feeds the speaker back into the microphone late and quieter, plays synthesized speech or tones into the microphone, records both sides on one clock, measures them and transcribes them. Use to prove anything in beet_av or a spoken thread by ear, ie a loopback, a call, echo cancellation.
+description: Hear audio on this machine without touching its real devices. Loads a virtual microphone, a virtual speaker and a probe into PipeWire, optionally feeds the speaker back into the microphone late and quieter, synthesizes speech, records both sides on one clock and transcribes them, with beet_av's rig test measuring and asserting on what was heard. Use to prove anything in beet_av or a spoken thread by ear, ie a loopback, a call, echo cancellation.
 ---
 
 # The audio rig
 
-An agent on this machine can hear. The rig gives it a virtual microphone and a virtual speaker in PipeWire: it speaks into a call or a pipeline with synthesized speech, records what comes back, transcribes it and measures it. Everything lives in `rig.sh` beside this file, and its measuring tool in `measure/`.
+An agent on this machine can hear. The rig gives it a virtual microphone and a virtual speaker in PipeWire: it speaks into a call or a pipeline with synthesized speech, records what comes back, transcribes it and measures it. The devices live in `rig.sh` beside this file; the measuring is `beet_av`'s rig test.
 
 ## Rules
 
@@ -31,22 +31,20 @@ With `--feedback DELAY_S GAIN` a `pw-loopback` plays the speaker into the microp
 
 ## Procedure
 
-1. Make what to say: `rig.sh say "a sentence" .agents/tmp/<work>/sentence.wav`, or `rig.sh tone 440 2 .agents/tmp/<work>/tone.wav`. Both are 48 kHz mono.
-2. Write a small script that starts the code under test against the rig's devices, starts `rig.sh record <probe.wav> <seconds>` in the background, plays with `rig.sh play <file.wav>`, and waits for both. `RIG_MIC` and `RIG_SPEAKER` hold the device names inside `with`.
-3. Run it: `rig.sh with [--feedback 0.05 0.25] -- <script>`.
-4. Read it: `rig.sh measure <probe.wav>` prints each side's peak, level, frequency and onset, and the delay from microphone to speaker by onset and by correlation. `rig.sh split <probe.wav>` writes `<probe>.mic.wav` and `<probe>.speaker.wav`, and `rig.sh transcribe` writes a `.md` transcript beside each.
-5. Keep the recordings, transcripts and numbers under `.agents/tmp/` and quote them in the report.
+A claim heard on the rig is a test, so it holds the next time too. `crates/beet_av/tests/rig.rs` is the reference, run by `just test-av-rig` and ignored by default:
 
-The loopback entry, a microphone played on a speaker through the whole voice pipeline, is the reference script's subject:
+1. `Rig::up` runs `rig.sh down` then `rig.sh up [--feedback ..]`, and its drop runs `down`, pass or fail.
+2. The code under test opens the rig's devices by name through `beet_av` and plays into the microphone itself (`AudioOutput::open("beet-rig-mic")`), so nothing but the devices comes from the shell. `Rig::say` synthesizes speech with `rig.sh say` and reads the wav back.
+3. `Probe::during` records `beet-rig-probe`, the microphone on the left and the speaker on the right, while the scenario runs.
+4. It asserts on what was heard through `signal_ext`: frequency and level over the `active` region, delay by `onset` for a tone and by `correlate` for speech, and for speech the speaker side's transcript (`Rig::transcribe`, `rig.sh transcribe`).
+5. Each scenario logs its numbers and keeps both sides as wavs, transcripts beside them, under `.agents/tmp/rig/`; quote them in the report.
 
-```sh
-cargo build -p beet-cli --features av
-.agents/skills/audio-rig/rig.sh with -- <script running ./target/debug/beet --entry=examples/av/loopback.bsx>
-```
+A later phase hearing something new adds a scenario there. For a look by hand, `rig.sh with -- <script>` runs anything against the devices, `record` and `split` capture the probe, and `play` feeds the microphone.
 
 ## Reading the numbers
 
 - A tone's correlation repeats every period, so its delay is the onset's. Speech correlates at one lag only, so its delay is the correlation's; its onset moves with the gain control.
 - The delay's sign follows the probe's channels: positive when the speaker follows the microphone. A feedback check, which plays on the speaker and hears it on the microphone, reads negative.
 - Noise suppression treats a steady tone as noise and fades it within a second or two, so a tone goes through with noise suppression and gain control off (`EchoConfig::ECHO_ONLY`, the loopback's `process:false`). Speech goes through with them on, and the gain control brings it near full scale.
+- A dropout of a few milliseconds reads as a tone a hertz or more low over two seconds, so a tone's frequency is held to half a hertz.
 - A transcript matching what was said, word for word, is the test that speech came back as itself.

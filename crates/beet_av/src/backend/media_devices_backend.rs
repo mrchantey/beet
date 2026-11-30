@@ -503,7 +503,7 @@ mod test {
 
 	#[beet_core::test(browser)]
 	async fn plays_and_clears_on_the_speaker() {
-		let mut output = AvBackend::get()
+		let mut output = AvBackend::try_install_default()
 			.unwrap()
 			.open_audio_output(DeviceInfo::DEFAULT)
 			.await

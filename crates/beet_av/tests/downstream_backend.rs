@@ -1,13 +1,10 @@
 //! A backend installed from outside `beet_av`, as an adapter crate installs
 //! its board's microphone, and devices opened through it by name. Its own
-//! process, since the installed backend is a process global.
-//!
-//! A build with a backend feature selects that backend over any installed
-//! one, as `Request::send` prefers its transport features, so the proof
-//! runs where none is enabled, ie `cargo test -p beet_av`.
+//! process, since the installed backend is a process global, and run with
+//! every feature too, since an installed backend wins over any feature's.
 beet_core::test_main!();
 
-#[cfg(not(any(feature = "cpal", feature = "media_devices")))]
+#[cfg(feature = "ring")]
 mod board {
 	use beet_av::prelude::*;
 	use beet_core::prelude::*;
@@ -75,11 +72,11 @@ mod board {
 
 	#[beet_core::test]
 	async fn opens_devices_through_an_installed_backend() {
-		AvBackend::get().xpect_err();
 		AvBackend::install(BoardBackend).unwrap();
 		AvBackend::install(BoardBackend).xpect_err();
 
-		let backend = AvBackend::get().unwrap();
+		// installed, so no feature's default is
+		let backend = AvBackend::try_install_default().unwrap();
 		backend.describe().xpect_eq("a board's I2S devices");
 		backend.devices(DeviceKind::AudioInput).await.unwrap()[0]
 			.name

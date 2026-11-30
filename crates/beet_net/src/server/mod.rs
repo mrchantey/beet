@@ -23,10 +23,11 @@
 //! - **Mini HTTP**: Lightweight async-io TCP server (default for `server` feature)
 //! - **Hyper**: Full-featured HTTP server (requires `hyper` feature)
 //! - **Lambda**: the Runtime API loop, [`LambdaRuntime`] (requires `lambda`)
-//! - **Installed**: a backend supplied at runtime via [`HttpServer::set_backend`], used
-//!   on `no_std` targets with no compiled-in backend.
+//! - **Installed**: a backend supplied at runtime via [`HttpServer::set_backend`],
+//!   which wins over any feature's, ie on a `no_std` target.
 //!
-//! The server backend is selected at compile time based on feature flags.
+//! Where none is installed, the first start installs the one the build's
+//! features select ([`HttpServer::try_install_default_backend`]).
 //! All implementations route requests through the action-based exchange
 //! pattern, allowing the same handler code to work in every environment.
 

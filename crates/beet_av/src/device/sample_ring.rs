@@ -52,11 +52,6 @@ pub struct RenderCursor {
 	offset: usize,
 }
 
-/// The largest absolute sample seen since it was last taken, shared between
-/// a callback recording and a meter reading it.
-#[derive(Default)]
-pub struct PeakMeter(AtomicU32);
-
 /// Samples per slot.
 const SLOT: usize = 512;
 /// Slots in each ring, at least 2.5 s of 48 kHz stereo even when every
@@ -318,23 +313,6 @@ impl PlaybackRing {
 		}
 	}
 }
-
-impl PeakMeter {
-	/// Record a sample: lock free, so a device callback may.
-	pub fn record(&self, sample: f32) {
-		// a positive finite f32's bits order as the value does
-		let level = sample.abs();
-		if level.is_finite() {
-			self.0.fetch_max(level.min(1.).to_bits(), Ordering::Relaxed);
-		}
-	}
-
-	/// The peak since it was last taken, from `0` to `1`.
-	pub fn take(&self) -> f32 {
-		f32::from_bits(self.0.swap(0, Ordering::AcqRel))
-	}
-}
-
 
 #[cfg(test)]
 mod test {

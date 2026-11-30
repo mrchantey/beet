@@ -1,8 +1,6 @@
-//! The audio examples (`examples/av/*.bsx`): a microphone played back on a
-//! speaker through the whole voice pipeline.
-use crate::beet::prelude::*;
-use beet_av::prelude::*;
-use beet_core::prelude::*;
+//! [`AudioLoopback`], a microphone played on a speaker as an action.
+use crate::prelude::*;
+use beet_action::prelude::*;
 
 /// Plays the microphone `input` on the speaker `output` through everything
 /// voice goes through but a network ([`Loopback`]): resampled, processed,
@@ -53,12 +51,4 @@ pub async fn AudioLoopback(
 		info!("peak microphone {microphone:.3} speaker {speaker:.3}");
 	}
 	Outcome::PASS.xok()
-}
-
-/// Registers the audio examples, so a `main.bsx` declaring
-/// `<AudioLoopback{..}/>` resolves.
-pub struct AvExamplesPlugin;
-
-impl Plugin for AvExamplesPlugin {
-	fn build(&self, app: &mut App) { app.register_type::<AudioLoopback>(); }
 }

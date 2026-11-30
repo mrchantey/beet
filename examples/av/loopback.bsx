@@ -13,5 +13,5 @@ microphone by default. These are the audio rig's virtual devices
 
     cargo run -p beet-cli --features av -- --entry=examples/av/loopback.bsx
 -->
-<RequireCfg cfg="feature:av && feature:extra"/>
+<RequireCfg cfg="feature:av"/>
 <AudioLoopback{input:"beet-rig-mic", output:"beet-rig-speaker", seconds:6.} {CallOnReady}/>

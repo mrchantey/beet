@@ -16,6 +16,7 @@
 mod as_any;
 /// Async utilities and future helpers.
 pub mod async_ext;
+mod backend_slot;
 mod backoff;
 mod cfg_if;
 mod cli_args;
@@ -95,6 +96,7 @@ pub use units::*;
 mod tree;
 mod xtend;
 pub use as_any::*;
+pub use backend_slot::*;
 
 pub use async_ext::LifetimeSendBoxedFuture;
 pub use async_ext::LocalBoxedFuture;

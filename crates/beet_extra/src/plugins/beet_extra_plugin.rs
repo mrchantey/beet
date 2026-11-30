@@ -47,9 +47,5 @@ impl Plugin for BeetExtraPlugin {
 		// (headless).
 		#[cfg(all(feature = "infra", not(target_arch = "wasm32")))]
 		app.add_plugins(crate::prelude::InfraExamplesPlugin);
-		// the audio examples, so an `examples/av/*.bsx` entry loops a microphone
-		// back through the voice pipeline on native devices.
-		#[cfg(all(feature = "av", not(target_arch = "wasm32")))]
-		app.add_plugins(crate::prelude::AvExamplesPlugin);
 	}
 }

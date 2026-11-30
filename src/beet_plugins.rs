@@ -136,6 +136,11 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_thread::prelude::ThreadUiPlugin);
 		}
+		// the audio and video actions, ie `<AudioLoopback>`
+		#[cfg(feature = "av")]
+		{
+			builder = builder.add(beet_av::prelude::AvPlugin);
+		}
 		// the infra deploy block/action type registrations, so a deploy entry
 		// resolves every compiled deploy type by tag independent of the example
 		// templates (`extra`).

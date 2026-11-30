@@ -5,15 +5,14 @@ use crate::sockets::PersistentSocket;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::Arc;
-use bevy::platform::sync::OnceLock;
 
 /// Boxed socket-server-start function: the no_std-friendly server hook, mirroring
 /// [`HttpServerFn`].
 ///
-/// [`SocketServerPlugin`] installs the built-in tungstenite backend via
-/// [`SocketServer::set_backend`] when the feature is enabled; a downstream adapter (an
-/// embassy / esp WiFi crate, …) installs its own without living in [`beet_net`].
-/// [`SocketServer`]'s facet invokes the installed function.
+/// A downstream adapter (an embassy / esp WiFi crate, …) installs its own with
+/// [`SocketServer::set_backend`] without living in [`beet_net`]; where none is
+/// installed, the first start installs the built-in tungstenite backend when
+/// the feature is enabled ([`SocketServer::try_install_default_backend`]).
 ///
 /// The seam matches [`HttpServerFn`] exactly so the same start/stop machinery
 /// drives both: it is handed an [`AsyncEntity`] for the spawned server and a
@@ -33,19 +32,21 @@ pub type SocketServerFn =
 ///
 /// A closure rather than [`SocketServerFn`]'s fn pointer, so a caller can capture
 /// per-instance state: several servers in one process (or one test case) each
-/// accept their own way without racing over the global [`OnceLock`].
+/// accept their own way without racing over the process-global install.
 pub type SocketServerBackend = Arc<
 	dyn Fn(AsyncEntity, OnceValueRx<()>) -> LocalBoxedFuture<'static, Result>
 		+ Send
 		+ Sync,
 >;
 
-static SOCKET_SERVER: OnceLock<SocketServerFn> = OnceLock::new();
+static SOCKET_SERVER: BackendSlot<SocketServerFn> =
+	BackendSlot::new("WebSocket server backend");
 
 /// Plugin for running bevy WebSocket servers.
 ///
-/// Registers reflection for [`SocketServer`] and installs the compile-time
-/// tungstenite backend via [`SocketServer::set_backend`], mirroring [`ServerPlugin`].
+/// Registers reflection for [`SocketServer`]; its backend is chosen at first
+/// start ([`SocketServer::try_install_default_backend`]), mirroring
+/// [`HttpServer`].
 #[derive(Default)]
 pub struct SocketServerPlugin;
 
@@ -55,23 +56,6 @@ impl Plugin for SocketServerPlugin {
 			.register_type::<SocketServer>()
 			.register_type::<PersistentSocket>()
 			.register_type::<Tls>();
-
-		// install the tungstenite backend; mirrors `ServerPlugin`. Skipped in
-		// beet_net's own tests, which install a stub per case. `SocketServer::set_backend`
-		// errors if one is already installed, so ignore a re-install.
-		#[cfg(not(test))]
-		{
-			cfg_if! {
-				if #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))] {
-					SocketServer::set_backend(|entity, shutdown| {
-						Box::pin(SocketServer::start_tungstenite(entity, shutdown))
-					})
-					.ok();
-				} else {
-					// no feature backend: a downstream `SocketServer::set_backend` supplies one.
-				}
-			}
-		}
 	}
 }
 
@@ -80,18 +64,17 @@ impl Plugin for SocketServerPlugin {
 ///
 /// It adds one facet to its entity's
 /// [`RunningSet`](beet_action::prelude::RunningSet): a call whose
-/// `--server` selects `"socket"` boots it through the backend installed via
-/// [`SocketServer::set_backend`]. It never resolves the parked call, so the
+/// `--server` selects `"socket"` boots it through its own backend, else the
+/// process's ([`SocketServer::try_install_default_backend`]). It never resolves the parked call, so the
 /// entity's [`Running<Response>`] keep-alive parks the process; when that
 /// `Running` is removed (a reload or shutdown) the facet's shutdown signal fires
 /// and the backend stops accepting and drops its listener. Each accepted
 /// connection is adopted as a child [`Socket`], dispatching via the entity's
 /// [`MessageRecv`] / [`MessageSend`] events.
 ///
-/// The concrete backend depends on compile-time features:
-/// - `tungstenite` (native): an `async-io` TCP WebSocket listener
-/// - none of the above (eg no_std embedded): a backend installed at runtime via
-///   [`SocketServer::set_backend`], or per-entity via [`SocketServer::backend`]
+/// The backend is the entity's own ([`SocketServer::backend`]), else the one
+/// installed via [`SocketServer::set_backend`] (eg no_std embedded), else
+/// `tungstenite` natively, an `async-io` TCP WebSocket listener.
 #[derive(Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::component_hook(SocketServer::add_facet))]
@@ -135,18 +118,43 @@ impl Default for SocketServer {
 }
 
 impl SocketServer {
-	/// Install the backend [`SocketServer`] invokes on start. [`SocketServerPlugin`]
-	/// calls this for the compile-time tungstenite backend; a no_std adapter with no
-	/// compiled-in backend installs its own. Returns an error if one is already set.
-	pub fn set_backend(server: SocketServerFn) -> Result<()> {
-		SOCKET_SERVER
-			.set(server)
-			.map_err(|_| bevyhow!("Socket server already installed"))
+	/// Install the backend every [`SocketServer`] without one of its own
+	/// invokes on start, whatever features are enabled, ie a no_std
+	/// adapter's.
+	///
+	/// ## Errors
+	///
+	/// Errors when one is already installed, or a first start installed the
+	/// default.
+	pub fn set_backend(server: SocketServerFn) -> Result {
+		SOCKET_SERVER.install(server)
 	}
 
-	/// The process-global installed backend, if any.
-	pub fn installed_backend() -> Option<SocketServerFn> {
-		SOCKET_SERVER.get().copied()
+	/// The installed backend, else the one this build selects, installed
+	/// now: `tungstenite` natively.
+	///
+	/// ## Errors
+	///
+	/// Errors when none is installed and no server backend is compiled in.
+	pub fn try_install_default_backend() -> Result<SocketServerFn> {
+		SOCKET_SERVER
+			.get_or_install(|| {
+				cfg_if! {
+					if #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))] {
+						let serve: SocketServerFn = |entity, shutdown| {
+							Box::pin(SocketServer::start_tungstenite(entity, shutdown))
+						};
+						serve.xok()
+					} else {
+						bevybail!(
+							"this build has no server backend (the tungstenite \
+							 feature, natively): enable it, or install one with \
+							 `SocketServer::set_backend`"
+						)
+					}
+				}
+			})
+			.copied()
 	}
 
 	/// This server's [`RunningSet`](beet_action::prelude::RunningSet) facet,
@@ -272,16 +280,12 @@ async fn accept_sockets(
 		return Ok(());
 	}
 	// the entity's own backend outranks the process-global install, so a second
-	// server (or a test) accepts its own way without racing that `OnceLock`.
+	// server (or a test) accepts its own way without racing that install.
 	match backend {
 		Some(backend) => backend(entity, shutdown).await,
-		None => match SocketServer::installed_backend() {
-			Some(backend) => backend(entity, shutdown).await,
-			None => bevybail!(
-				"No socket server backend installed. Enable the tungstenite \
-				 feature or install one via SocketServer::set_backend(...)."
-			),
-		},
+		None => {
+			SocketServer::try_install_default_backend()?(entity, shutdown).await
+		}
 	}
 }
 
