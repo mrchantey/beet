@@ -160,6 +160,19 @@ impl FunctionToolDefinition {
 	}
 	pub fn description(&self) -> &str { &self.description }
 	pub fn params_schema(&self) -> &JsonSchema { &self.params_schema }
+
+	/// The parameter schema as a provider reads it, and whether the call is
+	/// strict: normalized for strict mode where the schema fits it
+	/// ([`JsonSchema::fits_strict_mode`]), else as it is and not strict,
+	/// since strict mode cannot spell an open value, ie a row of any shape.
+	pub fn provider_params(&self) -> (JsonSchema, bool) {
+		let mut params = self.params_schema.clone();
+		let strict = params.fits_strict_mode();
+		if strict {
+			params.sanitize_for_strict_mode();
+		}
+		(params, strict)
+	}
 	/// Mutable access to the parameter schema, eg to inject a runtime `enum`
 	/// constraint on a field (see [`StringEnumOptions`](crate::prelude::StringEnumOptions)).
 	pub fn params_schema_mut(&mut self) -> &mut JsonSchema {

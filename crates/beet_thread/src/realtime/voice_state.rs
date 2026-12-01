@@ -186,8 +186,8 @@ pub enum VoiceActivity {
 	Speaking,
 	/// A connection is opening.
 	Connecting,
-	/// An agent's context was compacted, and its connection opens again on
-	/// the summary.
+	/// An agent's connection opens again: on the summary, its context
+	/// compacted, or primed as before, the last connection dropped.
 	Reconnecting,
 	/// A connection failed, and why.
 	Failed(String),

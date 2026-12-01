@@ -39,6 +39,10 @@ webrtc = [
 	"beet_av/echo",
 	"beet_av/opus",
 ]
+# The audio rig's spoken calls (`SpokenCall`, `CallReport`): the person's side
+# of a spoken thread heard on this workspace's virtual devices, for any crate's
+# rig test against the live provider. Native only.
+rig = ["webrtc", "beet_av/rig"]
 
 [dependencies]
 beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "ureq", "json"] }
@@ -73,6 +77,7 @@ web-sys = { workspace = true, features = [
 	'Navigator',
 	'MediaStream',
 	'RtcPeerConnection',
+	'RtcPeerConnectionState',
 	'RtcDataChannel',
 	'RtcDataChannelInit',
 	'RtcSessionDescriptionInit',

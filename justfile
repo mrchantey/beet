@@ -504,7 +504,7 @@ test-cli-rig *args:
 # recording, transcript and measurement kept in `.agents/tmp/rig/voice/`. Small
 # paid calls.
 test-voice-rig *args:
-	cargo test -p beet-cli --test voice_rig --features voice {{ args }} -- --include-ignored
+	cargo test -p beet-cli --test voice_rig --features voice_rig {{ args }} -- --include-ignored
 
 # The native browser-driving smoketests: the beet_net webdriver suite against
 # local fixtures, and the example pages booting the wasm binary in the tab (which

@@ -197,6 +197,20 @@
 //! `── Coach is catching up, reconnecting ──`. A held call compacts as its
 //! turn begins, never mid call.
 //!
+//! # Reconnects
+//!
+//! A connection that drops mid conversation, its network gone or its provider
+//! hanging up, is opened again at once and primed from the agent's context as
+//! an opening one is, the person told by the same `voice_reconnecting` log a
+//! compaction posts. What was in flight ends where the connection did: a
+//! transcript in progress, either side's, closes as interrupted, a tool call
+//! running is answered as interrupted, and a response a turn still waits on is
+//! asked for again on the new connection, so the turn carries on. A connection
+//! that cannot open again, or drops again soon after opening, is tried again
+//! after a growing pause a few times before the call fails as an error post by
+//! the agent. A native peer notices a remote gone quiet within seconds
+//! (`RtcPeerConfig::unheard`), a browser's as its peer fails.
+//!
 //! # Tools
 //!
 //! A spoken agent's tools are its routes, as a typed agent's are (the thread
@@ -267,8 +281,12 @@ mod realtime_session;
 pub use realtime_session::*;
 #[cfg(feature = "action")]
 mod realtime_streamer;
+#[cfg(feature = "rig")]
+mod spoken_call;
 #[cfg(feature = "action")]
 pub use realtime_streamer::*;
+#[cfg(feature = "rig")]
+pub use spoken_call::*;
 #[cfg(feature = "action")]
 mod voice_state;
 #[cfg(feature = "action")]

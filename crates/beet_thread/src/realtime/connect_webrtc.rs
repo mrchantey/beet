@@ -9,6 +9,7 @@
 use crate::realtime::*;
 use beet_av::prelude::AudioInput;
 use beet_av::prelude::DeviceInfo;
+use beet_core::exports::futures_lite::future;
 use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -17,6 +18,7 @@ use web_sys::MediaStreamTrack;
 use web_sys::MessageEvent;
 use web_sys::RtcDataChannel;
 use web_sys::RtcPeerConnection;
+use web_sys::RtcPeerConnectionState;
 use web_sys::RtcSessionDescriptionInit;
 use web_sys::RtcTrackEvent;
 
@@ -43,6 +45,18 @@ struct WebRtcLink {
 	_on_track: HtmlEventHandler<RtcTrackEvent>,
 	/// server events, a stream of `message` events on the data channel
 	messages: HtmlEventListener<MessageEvent>,
+	/// the data channel closing, which ends the conversation
+	closed: HtmlEventListener<web_sys::Event>,
+	/// each change of the peer's connection state, its failure ending the
+	/// conversation as a dropped network does
+	changed: HtmlEventListener<web_sys::Event>,
+}
+
+/// What a [`WebRtcLink`] heard next.
+enum Heard {
+	Message(Option<MessageEvent>),
+	Closed,
+	Changed,
 }
 
 impl RealtimeLink for WebRtcLink {
@@ -54,8 +68,45 @@ impl RealtimeLink for WebRtcLink {
 		&mut self,
 	) -> LocalBoxedFuture<'_, Option<Result<RealtimeServerEvent>>> {
 		Box::pin(async move {
-			let ev = self.messages.next_event().await?;
-			Some(Self::parse_event(ev))
+			let Self {
+				pc,
+				messages,
+				closed,
+				changed,
+				..
+			} = self;
+			loop {
+				let heard = future::or(
+					future::or(
+						async { Heard::Message(messages.next_event().await) },
+						async {
+							closed.next_event().await;
+							Heard::Closed
+						},
+					),
+					async {
+						changed.next_event().await;
+						Heard::Changed
+					},
+				)
+				.await;
+				match heard {
+					Heard::Message(Some(ev)) => {
+						return Some(Self::parse_event(ev));
+					}
+					Heard::Message(None) | Heard::Closed => return None,
+					Heard::Changed
+						if matches!(
+							pc.connection_state(),
+							RtcPeerConnectionState::Failed
+								| RtcPeerConnectionState::Closed
+						) =>
+					{
+						return None;
+					}
+					Heard::Changed => {}
+				}
+			}
 		})
 	}
 
@@ -133,6 +184,14 @@ pub(super) async fn connect_webrtc(
 		"message",
 		dc.clone(),
 	);
+	let closed = HtmlEventListener::<web_sys::Event>::new_with_target(
+		"close",
+		dc.clone(),
+	);
+	let changed = HtmlEventListener::<web_sys::Event>::new_with_target(
+		"connectionstatechange",
+		pc.clone(),
+	);
 
 	// sdp offer to answer, through beet's `Request`, never a raw fetch
 	debug!("creating sdp offer");
@@ -168,6 +227,8 @@ pub(super) async fn connect_webrtc(
 		_audio: audio,
 		_on_track: on_track,
 		messages,
+		closed,
+		changed,
 	});
 	connection.send(&RealtimeClientEvent::SessionUpdate {
 		session: Value::from_serde(&config.session)?,

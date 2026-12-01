@@ -26,7 +26,7 @@ async fn spoken_on_the_rig() {
 /// it, by its transcript and by what the speaker played.
 async fn turn_based_answers() {
 	let _rig = AudioRig::up(&[]);
-	let mut call = SpokenCall::new(Shape::TurnBased).await;
+	let mut call = Call::new(Shape::TurnBased).await;
 	let heard = Probe::during(Duration::from_secs(30), async {
 		call.start().await;
 		call.say("turn_question", "What is the capital of France?")
@@ -77,7 +77,7 @@ async fn full_duplex_yields(rig: Rig) {
 async fn interrupts(shape: Shape, rig: Rig) {
 	let name = format!("{}_{}", shape.name(), rig.name());
 	let _rig = AudioRig::up(rig.args());
-	let mut call = SpokenCall::new(shape).await;
+	let mut call = Call::new(shape).await;
 	let mut interjected = None;
 	let heard = Probe::during(Duration::from_secs(60), async {
 		call.start().await;
@@ -136,7 +136,7 @@ async fn interrupts(shape: Shape, rig: Rig) {
 	let reply = report.posts.iter().find(|post| post.is_agent()).unwrap();
 	reply.interrupted().xpect_true();
 	(reply.words() >= SaidPost::TOLD).xpect_true();
-	report.only_the_person_said(&call.said);
+	report.only_the_person_said(call.person.said());
 }
 
 /// A reply cut short with nobody speaking, as the stop control cuts it,
@@ -144,7 +144,7 @@ async fn interrupts(shape: Shape, rig: Rig) {
 /// speaker would play on for seconds were it only cancelled.
 async fn a_cut_silences_at_once() {
 	let _rig = AudioRig::up(&[]);
-	let mut call = SpokenCall::new(Shape::SemiDuplex).await;
+	let mut call = Call::new(Shape::SemiDuplex).await;
 	let mut cut = None;
 	let heard = Probe::during(Duration::from_secs(30), async {
 		call.start().await;
@@ -283,47 +283,15 @@ impl Shape {
 	}
 }
 
-/// One spoken thread in this process, its agent on the rig's devices, and a
-/// mouth speaking into the rig's microphone as the person.
-struct SpokenCall {
+/// One spoken thread of a [`Shape`] in this process, its agent on the rig's
+/// devices, and the person's side of it.
+struct Call {
 	app: App,
 	root: Entity,
-	mouth: AudioOutput,
-	said: Vec<String>,
+	person: SpokenCall,
 }
 
-/// A post of the call, as the records hold it.
-#[derive(Debug, Clone)]
-struct SaidPost {
-	author: String,
-	text: String,
-	status: PostStatus,
-}
-
-impl SaidPost {
-	/// The fewest words five seconds of a reply holds.
-	const TOLD: usize = 8;
-
-	fn is_agent(&self) -> bool { self.author == "coach" }
-	fn is_person(&self) -> bool { self.author == "ann" }
-	fn words(&self) -> usize { self.text.split_whitespace().count() }
-	fn completed(&self) -> bool { self.status == PostStatus::Completed }
-	fn interrupted(&self) -> bool { self.status == PostStatus::Interrupted }
-}
-
-/// What a scenario heard, kept under the rig's output.
-struct CallReport {
-	name: String,
-	posts: Vec<SaidPost>,
-	/// What the speaker played, transcribed.
-	transcript: String,
-	measurements: Vec<String>,
-}
-
-impl SpokenCall {
-	/// How long a reply plays before the person speaks over it.
-	const PLAYED: Duration = Duration::from_secs(5);
-
+impl Call {
 	/// The app holding `shape`'s thread over a store of its own.
 	async fn new(shape: Shape) -> Self {
 		let mut app = App::new();
@@ -345,12 +313,10 @@ impl SpokenCall {
 			.query_filtered::<Entity, With<RunThread>>()
 			.single(app.world())
 			.unwrap();
-		fs_ext::create_dir_all(AudioRig::out_dir().join("voice")).unwrap();
 		Self {
 			app,
 			root,
-			mouth: AudioOutput::open(AudioRig::MIC).await.unwrap(),
-			said: Vec::new(),
+			person: SpokenCall::new().await,
 		}
 	}
 
@@ -372,199 +338,28 @@ impl SpokenCall {
 		self.pump_for(Duration::from_secs(4)).await;
 	}
 
-	/// Speak `text` into the microphone as the person, keeping it as
-	/// `name.wav`, and wait for it to play out.
 	async fn say(&mut self, name: &str, text: &str) {
-		self.said.push(text.into());
-		let samples = AudioRig::say(&format!("voice/{name}"), text);
-		let format = self.mouth.format();
-		let frame = AudioFrame::new(format.mono(), samples, Instant::now())
-			.into_channels(format.channels);
-		let accepted = self.mouth.write(&frame).unwrap();
-		assert_eq!(accepted, frame.samples.len(), "the mouth's ring is full");
-		let length = format.duration_of(frame.samples.len());
-		self.pump_for(length).await;
+		self.person.say(&mut self.app, name, text).await;
 	}
 
-	/// Update the app for `duration`, yielding so the probe records.
 	async fn pump_for(&mut self, duration: Duration) {
-		let start = Instant::now();
-		while start.elapsed() < duration {
-			self.app.update();
-			time_ext::sleep(Duration::from_millis(2)).await;
-		}
+		SpokenCall::pump_for(&mut self.app, duration).await;
 	}
 
-	/// Update the app until the call's posts hold `what`, failing past
-	/// `limit`.
 	async fn pump_until(
 		&mut self,
 		what: &str,
 		limit: Duration,
 		holds: impl Fn(&[SaidPost]) -> bool,
 	) {
-		let start = Instant::now();
-		while start.elapsed() < limit {
-			if holds(&self.posts()) {
-				return;
-			}
-			self.app.update();
-			time_ext::sleep(Duration::from_millis(2)).await;
-		}
-		panic!("never {what}: {:#?}", self.posts());
+		SpokenCall::pump_until(&mut self.app, what, limit, holds).await;
 	}
 
-	/// The call's posts that are not logs.
 	fn posts(&mut self) -> Vec<SaidPost> {
-		let world = self.app.world_mut();
-		let mut threads =
-			world.query_filtered::<&ThreadRecords, With<Thread>>();
-		threads
-			.iter(world)
-			.flat_map(|records| {
-				records
-					.content_posts()
-					.map(|view| SaidPost {
-						author: view.post.author().to_string(),
-						text: view.post.to_string(),
-						status: view.post.status(),
-					})
-					.collect::<Vec<_>>()
-			})
-			.collect()
+		SpokenCall::posts(self.app.world_mut())
 	}
 
-	/// What the call posted and the speaker played, its recordings kept.
 	fn report(&mut self, name: &str, heard: &Probe) -> CallReport {
-		let speaker = heard.save(&format!("voice/{name}"));
-		CallReport {
-			name: name.into(),
-			posts: self.posts(),
-			transcript: AudioRig::transcribe(&speaker),
-			measurements: self
-				.said
-				.iter()
-				.map(|text| format!("said: {text}"))
-				.collect(),
-		}
-	}
-}
-
-impl CallReport {
-	/// The speaker's level below which it is silent.
-	const QUIET: f32 = 0.005;
-	/// How long a silence ends a reply.
-	const CUT: Duration = Duration::from_millis(1500);
-
-	/// How long after `at`, when the person began speaking over the reply,
-	/// the speaker fell silent and stayed so for [`Self::CUT`], longer than
-	/// any pause between a reply's sentences.
-	fn silenced_after(&self, heard: &Probe, at: Instant) -> Option<Duration> {
-		let format = AudioFormat::new(heard.rate, 1);
-		let from =
-			format.frames_in(at.saturating_duration_since(heard.started));
-		let window = format.frames_in(Duration::from_millis(20));
-		let quiet = |start: usize| {
-			heard.speaker[start..(start + window).min(heard.speaker.len())]
-				.xmap(signal_ext::rms)
-				< Self::QUIET
-		};
-		let hold = Self::CUT.as_millis() as usize / 20;
-		(from..heard.speaker.len().saturating_sub(window * hold))
-			.step_by(window)
-			.find(|start| (0..hold).all(|index| quiet(start + index * window)))
-			.map(|start| format.frames_duration(start - from))
-	}
-
-	/// How long after the person stopped speaking the speaker began.
-	fn answered_after(&self, heard: &Probe) -> Duration {
-		let threshold = |samples: &[f32]| signal_ext::peak(samples) * 0.1;
-		let mic = threshold(&heard.mic);
-		let ended = heard
-			.mic
-			.iter()
-			.rposition(|sample| sample.abs() > mic)
-			.unwrap();
-		let speaker = threshold(&heard.speaker);
-		let began = heard.speaker[ended..]
-			.iter()
-			.position(|sample| sample.abs() > speaker)
-			.unwrap();
-		AudioFormat::new(heard.rate, 1).frames_duration(began)
-	}
-
-	/// How long the speaker stayed silent from `at`.
-	fn quiet_for(&self, heard: &Probe, at: Instant) -> Duration {
-		let format = AudioFormat::new(heard.rate, 1);
-		let from =
-			format.frames_in(at.saturating_duration_since(heard.started));
-		let window = format.frames_in(Duration::from_millis(20));
-		heard.speaker[from.min(heard.speaker.len())..]
-			.chunks(window)
-			.take_while(|chunk| signal_ext::rms(chunk) < Self::QUIET)
-			.count()
-			.xmap(|windows| format.frames_duration(windows * window))
-	}
-
-	/// The person's posts hold what the person said and nothing else, by
-	/// their words: an echo of the agent heard as speech would add words of
-	/// its own. Voice detection may split one utterance into two posts, so
-	/// the posts are read together.
-	fn only_the_person_said(&self, said: &[String]) {
-		let words = |text: &str| {
-			text.split_whitespace()
-				.map(|word| {
-					word.trim_matches(|c: char| !c.is_alphanumeric())
-						.to_lowercase()
-				})
-				.filter(|word| !word.is_empty())
-				.collect::<Vec<_>>()
-		};
-		let said = words(&said.join(" "));
-		let heard = self
-			.posts
-			.iter()
-			.filter(|post| post.is_person())
-			.flat_map(|post| words(&post.text))
-			.collect::<Vec<_>>();
-		info!("{}: said {said:?}, heard {heard:?}", self.name);
-		let foreign = heard
-			.iter()
-			.filter(|word| !said.contains(word))
-			.collect::<Vec<_>>();
-		// a word or two a transcription mishears, never a sentence
-		foreign.len().xpect_less_or_equal_to(2);
-		(heard.len() <= said.len() + 2).xpect_true();
-	}
-
-	fn measure(&mut self, measurement: String) {
-		info!("{}: {measurement}", self.name);
-		self.measurements.push(measurement);
-	}
-
-	/// Keep the posts, the transcript and the measurements as
-	/// `voice/<name>.report.md`.
-	fn save(&self) {
-		let mut out = format!("# {}\n\n## Measured\n\n", self.name);
-		for measurement in &self.measurements {
-			out.push_str(&format!("- {measurement}\n"));
-		}
-		out.push_str("\n## Posts\n\n");
-		for post in &self.posts {
-			out.push_str(&format!(
-				"- {} ({:?}): {}\n",
-				post.author, post.status, post.text
-			));
-		}
-		out.push_str(&format!(
-			"\n## The speaker, transcribed\n\n{}\n",
-			self.transcript
-		));
-		info!("{out}");
-		fs_ext::write(
-			AudioRig::out_dir().join(format!("voice/{}.report.md", self.name)),
-			out,
-		)
-		.unwrap();
+		self.person.report(self.app.world_mut(), name, heard)
 	}
 }

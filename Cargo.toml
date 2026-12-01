@@ -609,6 +609,10 @@ av_pipeline = ["av", "beet_av/resample", "beet_av/echo", "beet_av/opus"]
 # this machine's microphone and speaker, the default transport of every
 # `RealtimeStreamer`. Native only.
 voice = ["thread", "av_cpal", "av_pipeline", "beet_thread/webrtc"]
+# The audio rig as code (`AudioRig`, `Probe`) and its spoken calls
+# (`SpokenCall`), for a rig test of a spoken thread against the live provider,
+# its devices this workspace's. Native only.
+voice_rig = ["voice", "beet_av/rig", "beet_thread/rig"]
 
 [dependencies]
 bevy = { workspace = true }

@@ -29,9 +29,9 @@ impl LogKind for VoiceClosed {
 	const KIND: &'static str = "voice_closed";
 }
 
-/// The log of an agent's voice connection closing and reopening on its
-/// compacted context, authored by the agent, so the person hears the pause
-/// explained: read as [`VoiceOpened`] is.
+/// The log of an agent's voice connection closing and opening again, on its
+/// compacted context or after the connection dropped, authored by the agent,
+/// so the person hears the pause explained: read as [`VoiceOpened`] is.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceReconnecting {}
 

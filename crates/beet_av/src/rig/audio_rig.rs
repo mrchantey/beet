@@ -2,13 +2,15 @@
 //! them.
 use crate::prelude::*;
 use beet_core::exports::futures_lite::future;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
 /// The audio rig's devices (`.agents/skills/audio-rig`), loaded for as long
 /// as this lives: a virtual microphone, a virtual speaker, a probe hearing
-/// both on one clock and, asked for, a virtual camera. Its script is this
-/// workspace's, so a rig test runs here alone.
+/// both on one clock and, asked for, a virtual camera. Its script and its
+/// recordings are the workspace holding this crate's, whichever crate's test
+/// loads it, so a downstream crate depending on beet by path runs one too.
 pub struct AudioRig;
 
 /// What the probe heard: the microphone and the speaker on one clock.
@@ -43,13 +45,23 @@ impl AudioRig {
 		Self
 	}
 
+	/// The workspace holding this crate, its `.agents/` the rig's and its
+	/// `secrets.toml` the credentials a rig test calls a provider with.
+	pub fn workspace() -> PathBuf {
+		Path::new(env!("CARGO_MANIFEST_DIR"))
+			.ancestors()
+			.nth(2)
+			.unwrap()
+			.to_path_buf()
+	}
+
 	fn script() -> PathBuf {
-		fs_ext::workspace_root().join(".agents/skills/audio-rig/rig.sh")
+		Self::workspace().join(".agents/skills/audio-rig/rig.sh")
 	}
 
 	/// Where recordings, stills and transcripts land.
 	pub fn out_dir() -> PathBuf {
-		let dir = fs_ext::workspace_root().join(".agents/tmp/rig");
+		let dir = Self::workspace().join(".agents/tmp/rig");
 		fs_ext::create_dir_all(&dir).unwrap();
 		dir
 	}

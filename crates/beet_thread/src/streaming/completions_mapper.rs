@@ -519,15 +519,14 @@ pub fn tool_to_completions_tool(
 ) -> Result<ChatCompletionTools> {
 	match tool {
 		ToolDefinition::Function(func) => {
-			let mut params = func.params_schema().clone();
-			params.sanitize_for_strict_mode();
+			let (params, strict) = func.provider_params();
 			ChatCompletionTools::Function(ChatCompletionTool {
 				function: FunctionObject {
 					name: FunctionToolDefinition::encode_name(func.path()),
 					description: Some(func.description().to_string()),
 					// async-openai's own json value, inferred from the field
 					parameters: Some(params.into_inner().into_serde()?),
-					strict: Some(true),
+					strict: Some(strict),
 				},
 			})
 		}

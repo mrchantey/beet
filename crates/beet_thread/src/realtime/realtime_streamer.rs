@@ -1045,6 +1045,62 @@ mod test {
 			.xpect_eq(0);
 	}
 
+	/// A connection dropping mid reply is opened again at once, primed with
+	/// the thread so far: the reply cut short closes as interrupted, the
+	/// person is told the agent is reconnecting, and the turn waiting on the
+	/// reply is answered on the new connection.
+	#[beet_core::test]
+	async fn a_dropped_connection_reconnects() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken(
+			&store,
+			&chat(1),
+			MockRealtime::with_script([
+				MockVoice::Said("hello".into()),
+				MockVoice::Hold("a long answer".into()),
+				MockVoice::Disconnect,
+				MockVoice::Reply("as I was saying".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "finished", |_| done.get());
+		said(app.world_mut()).xpect_eq(
+			[
+				"system: be brief",
+				"person: hello",
+				"agent: a long answer (Interrupted)",
+				"agent: as I was saying",
+			]
+			.map(String::from)
+			.to_vec(),
+		);
+		let window = window(app.world_mut());
+		app.world()
+			.get::<ThreadRecords>(window)
+			.unwrap()
+			.posts()
+			.iter()
+			.filter(|post| post.kind() == &PostKind::VoiceReconnecting)
+			.count()
+			.xpect_eq(1);
+		let heard = heard(app.world_mut());
+		let reopened =
+			heard.iter().position(|heard| heard == "closed").unwrap();
+		let again = &heard[reopened + 1..];
+		again[0].as_str().xpect_starts_with("connected");
+		again
+			.iter()
+			.any(|heard| {
+				heard.starts_with("item: <post") && heard.contains("hello")
+			})
+			.xpect_true();
+		again
+			.contains(&"item: a long answer".to_string())
+			.xpect_true();
+		again.contains(&"create".to_string()).xpect_true();
+	}
+
 	/// A compacting spoken agent past its `at` compacts before it answers,
 	/// tells the person it is reconnecting, and reconnects primed from the
 	/// summary, no summarised post in any item of the new connection.

@@ -11,6 +11,35 @@ impl JsonSchema {
 		sanitize_value_for_strict_mode(self);
 		self
 	}
+
+	/// Whether strict mode can spell this schema: every object it allows
+	/// closed, its properties named. An open value, any JSON value or a map
+	/// keyed by its entries, cannot be, so a provider takes it unsanitized
+	/// and not strict.
+	pub fn fits_strict_mode(&self) -> bool { fits_strict_mode(self) }
+}
+
+fn fits_strict_mode(value: &Value) -> bool {
+	match value {
+		Value::Map(map) => {
+			let open = match map.get("type").ok() {
+				Some(Value::List(types)) => {
+					types.contains(&Value::str("object"))
+				}
+				Some(Value::Str(kind)) if kind == "object" => {
+					map.get("properties").is_err()
+						|| matches!(
+							map.get("additionalProperties").ok(),
+							Some(Value::Map(_))
+						)
+				}
+				_ => false,
+			};
+			!open && map.values().all(fits_strict_mode)
+		}
+		Value::List(list) => list.iter().all(fits_strict_mode),
+		_ => true,
+	}
 }
 
 fn sanitize_value_for_strict_mode(value: &mut Value) {
@@ -118,6 +147,33 @@ mod test {
 			}
 			_ => {}
 		}
+	}
+
+	/// A closed schema fits strict mode; any JSON value or a map keyed by
+	/// its entries, anywhere in it, does not.
+	#[crate::test]
+	fn an_open_value_does_not_fit_strict_mode() {
+		#[derive(Reflect)]
+		struct Closed {
+			name: String,
+			maybe: Option<u32>,
+		}
+		#[derive(Reflect)]
+		struct Mapped {
+			entries: HashMap<String, u32>,
+		}
+		JsonSchema::new::<Closed>()
+			.unwrap()
+			.fits_strict_mode()
+			.xpect_true();
+		JsonSchema::new::<Mapped>()
+			.unwrap()
+			.fits_strict_mode()
+			.xpect_false();
+		JsonSchema::try_from_schema(&ValueSchema::Any)
+			.unwrap()
+			.fits_strict_mode()
+			.xpect_false();
 	}
 
 	#[crate::test]

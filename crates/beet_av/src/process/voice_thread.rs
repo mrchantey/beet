@@ -63,8 +63,12 @@ impl VoiceReceiver {
 }
 
 enum VoiceCommand {
-	Received { seq: u16, data: Vec<u8> },
-	Mute(bool),
+	Received {
+		seq: u16,
+		data: Vec<u8>,
+	},
+	/// Mute or open, from the instant asked.
+	Mute(bool, Instant),
 	BeginResponse,
 	Silence,
 }
@@ -169,9 +173,11 @@ impl VoiceThread {
 		VoiceReceiver(self.commands.clone())
 	}
 
-	/// Mute or open the microphone: muted, it still answers encoded silence.
+	/// Mute or open the microphone from now on, cut off by when audio was
+	/// captured ([`CaptureWorker::set_muted`]): muted, it still answers
+	/// encoded silence.
 	pub fn set_muted(&self, muted: bool) {
-		self.command(VoiceCommand::Mute(muted));
+		self.command(VoiceCommand::Mute(muted, Instant::now()));
 	}
 
 	/// A response begins playing: received packets play again after a
@@ -282,7 +288,7 @@ impl VoiceService {
 			VoiceCommand::Received { seq, data } => {
 				self.playout.push(seq, data)?
 			}
-			VoiceCommand::Mute(muted) => self.worker.set_muted(muted),
+			VoiceCommand::Mute(muted, at) => self.worker.set_muted(muted, at),
 			VoiceCommand::BeginResponse => self.silenced = false,
 			VoiceCommand::Silence => {
 				self.silenced = true;

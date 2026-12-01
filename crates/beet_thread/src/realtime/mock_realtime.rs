@@ -37,6 +37,8 @@ use std::sync::Mutex;
 ///   provider creates itself after a `Said` where it responds. A `Hold`
 ///   streams in progress until its [`gate`](Self::gate) is released, and a
 ///   `response.cancel` ends a response in progress as cancelled.
+/// - [`MockVoice::Disconnect`] drops the connection once it is next, over a
+///   held reply too, as a network or the provider would.
 /// - Once its steps are spent, each `response.create` is answered with the
 ///   last thing said prefixed with "you said:", and the provider creates
 ///   nothing itself.
@@ -79,6 +81,8 @@ pub enum MockVoice {
 		/// What the response says after calling it, empty for nothing.
 		say: String,
 	},
+	/// The connection drops, mid reply or between them.
+	Disconnect,
 }
 
 /// One thing a [`MockRealtime`] connection saw, in order.
@@ -273,6 +277,8 @@ enum MockStep {
 	Event(RealtimeServerEvent),
 	/// Wait for the gate before what follows.
 	Gate,
+	/// The connection drops.
+	Disconnect,
 }
 
 impl MockQueued {
@@ -298,6 +304,10 @@ impl MockLink {
 		};
 		let pending = self.asked + self.owed > 0;
 		match step {
+			Some(MockVoice::Disconnect) => {
+				self.disconnect();
+				true
+			}
 			Some(MockVoice::Said(text)) if !self.muted => {
 				let speech = self.hear(text);
 				self.queue.extend(speech);
@@ -406,7 +416,9 @@ impl MockLink {
 				arguments,
 				say,
 			} => (say, false, Some((tool, arguments))),
-			MockVoice::Said(_) => unreachable!("a `Said` is heard, never said"),
+			MockVoice::Said(_) | MockVoice::Disconnect => {
+				unreachable!("a `Said` is heard and a `Disconnect` dropped")
+			}
 		};
 		self.responding = Some(MockResponding {
 			id: response.clone(),
@@ -479,6 +491,10 @@ impl MockLink {
 			self.script.get(shared.cursor).cloned()
 		};
 		match next {
+			Some(MockVoice::Disconnect) => {
+				self.disconnect();
+				true
+			}
 			Some(MockVoice::Said(text)) if !self.muted => {
 				let speech = self.hear(text);
 				for queued in speech.into_iter().rev() {
@@ -488,6 +504,16 @@ impl MockLink {
 			}
 			_ => false,
 		}
+	}
+
+	/// Take the `Disconnect` next, the connection ending before anything
+	/// else it had queued.
+	fn disconnect(&mut self) {
+		self.state.0.lock().unwrap().cursor += 1;
+		self.queue.push_front(MockQueued {
+			response: None,
+			step: MockStep::Disconnect,
+		});
 	}
 
 	/// End the response in progress as cancelled, dropping what it had yet
@@ -536,6 +562,11 @@ impl RealtimeLink for MockLink {
 	) -> LocalBoxedFuture<'_, Option<Result<RealtimeServerEvent>>> {
 		Box::pin(async move {
 			loop {
+				if self.queue.front().is_some_and(|front| {
+					matches!(front.step, MockStep::Disconnect)
+				}) {
+					return None;
+				}
 				let gated = self
 					.queue
 					.front()

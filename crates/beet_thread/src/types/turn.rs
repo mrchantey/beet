@@ -237,7 +237,7 @@ impl ThreadRecords {
 	/// closed as [`PostStatus::Interrupted`], and each of its function calls
 	/// after `since` without an output given one saying it was interrupted,
 	/// itself interrupted, so a provider still reads every call answered.
-	fn close_interrupted(
+	pub(crate) fn close_interrupted(
 		&mut self,
 		actor: &ActorId,
 		thread: ThreadId,

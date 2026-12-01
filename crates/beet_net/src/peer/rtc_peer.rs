@@ -20,7 +20,9 @@ use webrtc::peer_connection::PeerConnectionBuilder;
 use webrtc::peer_connection::PeerConnectionEventHandler;
 use webrtc::peer_connection::RTCIceCandidateInit;
 use webrtc::peer_connection::RTCIceGatheringState;
+use webrtc::peer_connection::RTCPeerConnectionState;
 use webrtc::peer_connection::RTCSessionDescription;
+use webrtc::peer_connection::SettingEngine;
 use webrtc::runtime::JoinHandle;
 use webrtc::runtime::Runtime;
 use webrtc::runtime::SmolRuntime;
@@ -61,6 +63,11 @@ pub struct RtcPeerConfig {
 	pub tcp_addrs: Vec<String>,
 	/// How long gathering, and connecting once answered, may each take.
 	pub wait: Duration,
+	/// How long the remote may go unheard before the connection is
+	/// disconnected, and as long again before it fails, ending what the
+	/// peer receives ([`RtcPeer::recv`]): its network gone, or the remote
+	/// gone without a word.
+	pub unheard: Duration,
 }
 
 impl Default for RtcPeerConfig {
@@ -70,6 +77,7 @@ impl Default for RtcPeerConfig {
 			udp_addrs: vec!["0.0.0.0:0".into(), "[::]:0".into()],
 			tcp_addrs: vec!["0.0.0.0:0".into(), "[::]:0".into()],
 			wait: Duration::from_secs(15),
+			unheard: Duration::from_secs(4),
 		}
 	}
 }
@@ -138,6 +146,7 @@ impl RtcPeer {
 		let tasks = Arc::new(Mutex::new(Vec::new()));
 		let (gathered_tx, gathered) = async_channel::bounded(1);
 		let (audio_in_tx, audio_in) = async_channel::unbounded();
+		let (messages_tx, messages) = async_channel::unbounded();
 		let connection: Arc<dyn PeerConnection> = Arc::new(
 			PeerConnectionBuilder::new()
 				.with_handler(Arc::new(PeerEvents {
@@ -145,8 +154,10 @@ impl RtcPeer {
 					tasks: tasks.clone(),
 					gathered: gathered_tx,
 					audio: audio_in_tx,
+					messages: messages_tx.clone(),
 				}))
 				.with_media_engine(Self::media_engine()?)
+				.with_setting_engine(Self::setting_engine(&config))
 				.with_runtime(runtime.clone())
 				.with_udp_addrs(config.udp_addrs.clone())
 				.with_tcp_addrs(config.tcp_addrs.clone())
@@ -196,7 +207,6 @@ impl RtcPeer {
 			.create_data_channel(&config.channel, None)
 			.await?;
 		let (opened_tx, opened) = async_channel::bounded(1);
-		let (messages_tx, messages) = async_channel::unbounded();
 		let read_channel = {
 			let channel = channel.clone();
 			async move {
@@ -361,8 +371,9 @@ impl RtcPeer {
 			.map_err(|_| bevyhow!("the peer's channel is closed"))
 	}
 
-	/// The next text the data channel received, `None` once it closes. Safe
-	/// to race: dropped before it resolves, it loses nothing.
+	/// The next text the data channel received, `None` once it or the
+	/// connection closes, or the connection fails. Safe to race: dropped
+	/// before it resolves, it loses nothing.
 	pub async fn recv(&self) -> Option<String> {
 		self.messages.recv().await.ok()
 	}
@@ -373,6 +384,19 @@ impl RtcPeer {
 	/// The audio the remote peer sends, each payload as it arrives.
 	pub fn audio(&self) -> async_channel::Receiver<RtpAudio> {
 		self.audio_in.clone()
+	}
+
+	/// The ICE timing of a peer of `config`: a remote unheard for
+	/// [`RtcPeerConfig::unheard`] is disconnected, and fails as long again
+	/// after, keepalives sent at the default interval.
+	fn setting_engine(config: &RtcPeerConfig) -> SettingEngine {
+		let mut engine = SettingEngine::default();
+		engine.set_ice_timeouts(
+			Some(config.unheard),
+			Some(config.unheard),
+			None,
+		);
+		engine
 	}
 
 	fn opus() -> RTCRtpCodec {
@@ -415,13 +439,16 @@ impl Drop for RtcPeer {
 	}
 }
 
-/// An [`RtcPeer`]'s connection events: gathering's end, and each remote
-/// track's audio.
+/// An [`RtcPeer`]'s connection events: gathering's end, each remote
+/// track's audio, and the connection failing or closing.
 struct PeerEvents {
 	runtime: Arc<dyn Runtime>,
 	tasks: Arc<Mutex<Vec<Box<dyn JoinHandle>>>>,
 	gathered: async_channel::Sender<()>,
 	audio: async_channel::Sender<RtpAudio>,
+	/// Closed as the connection fails or closes, so [`RtcPeer::recv`] ends
+	/// though the data channel never reported its own close.
+	messages: async_channel::Sender<String>,
 }
 
 #[async_trait::async_trait]
@@ -429,6 +456,17 @@ impl PeerConnectionEventHandler for PeerEvents {
 	async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
 		if state == RTCIceGatheringState::Complete {
 			self.gathered.try_send(()).ok();
+		}
+	}
+
+	/// A connection failed, ie its network gone, or closed ends what the
+	/// peer receives.
+	async fn on_connection_state_change(&self, state: RTCPeerConnectionState) {
+		if matches!(
+			state,
+			RTCPeerConnectionState::Failed | RTCPeerConnectionState::Closed
+		) {
+			self.messages.close();
 		}
 	}
 
@@ -608,5 +646,20 @@ mod test {
 			.windows(2)
 			.all(|pair| pair[1].seq == pair[0].seq.wrapping_add(1))
 			.xpect_true();
+	}
+
+	/// The remote hanging up ends what the peer receives, so a call holding
+	/// it sees the drop.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_hang_up_ends_what_it_receives() {
+		let peer = RtcPeer::new(RtcPeerConfig::new("events").loopback())
+			.await
+			.unwrap();
+		let (answer, remote) = answer(peer.offer().await.unwrap()).await;
+		peer.accept(answer).await.unwrap();
+		peer.send("hello").unwrap();
+		peer.recv().await.unwrap().xpect_eq("echo:hello");
+		remote.close().await.unwrap();
+		peer.recv().await.xpect_none();
 	}
 }

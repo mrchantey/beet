@@ -477,15 +477,13 @@ fn stream_to_partial_posts(event: StreamingEvent) -> Result<Vec<PostPartial>> {
 pub fn tool_to_function_param(tool: &ToolDefinition) -> FunctionToolParam {
 	match tool {
 		ToolDefinition::Function(func) => {
-			let mut params = func.params_schema().clone();
-			params.sanitize_for_strict_mode();
-			let json_params = params.into_inner();
+			let (params, strict) = func.provider_params();
 			FunctionToolParam {
 				tool_type: "function".to_string(),
 				name: FunctionToolDefinition::encode_name(func.path()),
 				description: func.description().to_string().xsome(),
-				parameters: json_params.xsome(),
-				strict: Some(true),
+				parameters: params.into_inner().xsome(),
+				strict: Some(strict),
 			}
 		}
 		ToolDefinition::Provider(provider) => FunctionToolParam {
