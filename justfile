@@ -610,7 +610,7 @@ patch:
 	cargo set-version --bump patch
 
 publish *args:
-	cargo publish --workspace --exclude rsx_site {{ args }}
+	cargo publish --workspace {{ args }}
 
 # Cargo search but returns one line
 search *args:
