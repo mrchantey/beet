@@ -4,8 +4,7 @@
 // of a triangular grid: horizontal (`y`), rising (`n`, ie `/`) and falling
 // (`p`, ie `\`). Every beet edge lies on one of these lines, so neighbouring
 // beets share their geometry by construction, and at `gap = 0` they tessellate
-// perfectly into one large triangle. Its three outer edges define the
-// triangle whose centroid anchors the image.
+// perfectly into one large triangle. Its centroid centers the image on both axes.
 // Each beet is a triangle with one sharp corner and its other two cut to the
 // same depth, so it mirrors about the axis through that corner for any
 // parameters. A stem grows from the right beet's outer edge.
@@ -55,6 +54,8 @@ const BeetLogo = (() => {
 		stemFlat: 0,
 		// turns the whole logo about its center, in degrees clockwise
 		rotation: 0,
+		// magnification relative to the fitted artwork
+		zoom: 0.85,
 		// outline width, 0 for solid fills
 		stroke: 0,
 		// horizontal stripes across the whole logo, 0 for none
@@ -227,7 +228,11 @@ const BeetLogo = (() => {
 		const { beets, stem, center } = geometry(p);
 		// The loose preview leaves room for the zero-gap outline around the same pivot.
 		const framed = tight ? [...beets, stem] : [...beets, stem, ...geometry({ ...p, gap: 0 }).beets];
-		const [minX, minY, size] = frame(center, framed.flatMap(shape => shape.points), p.padding + p.stroke);
+		// Fit at the green midpoint to keep the zoom scale independent of the crop center.
+		const fit = [center[0], greenMidpoint(beets, p.round)];
+		const baseSize = fittedSize(fit, framed.flatMap(shape => shape.points), p.padding + p.stroke);
+		const size = baseSize / p.zoom;
+		const [minX, minY] = sub(center, [size / 2, size / 2]);
 
 		// each paint a slot with its color per mode, its attribute the light one
 		// where the mode is auto
@@ -280,7 +285,7 @@ const BeetLogo = (() => {
 			: "";
 
 		return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[minX, minY, size, size].join(" ")}">${style}
-	<defs>${gradients}${stripeMask(p, minX, minY, size, size)}
+	<defs>${gradients}${stripeMask(p, fit[0] - baseSize / 2, fit[1] - baseSize / 2, baseSize, baseSize)}
 	</defs>${background}
 	<g id="beets"${clipped}>
 ${beetPaths}
@@ -351,29 +356,40 @@ ${rects}
 		</clipPath>`;
 	}
 
-	/** A closed path, each corner rounded by up to `radius` where it is nonzero. */
-	function pathData(points, radius) {
-		const corner = (point, i) => {
-			const prev = points[(i + points.length - 1) % points.length];
-			const next = points[(i + 1) % points.length];
+	/** A corner, with the entry and exit points of its optional quadratic curve. */
+	function corners(points, radius) {
+		return points.map((point, index) => {
+			const prev = points[(index + points.length - 1) % points.length];
+			const next = points[(index + 1) % points.length];
 			// never round past half an edge
 			const cut = Math.min(radius, dist(point, prev) / 2, dist(point, next) / 2);
-			return cut > 0
-				? `${fmt(toward(point, prev, cut))} Q${fmt(point)} ${fmt(toward(point, next, cut))}`
-				: fmt(point);
-		};
-		return `M${points.map(corner).join(" L")} Z`;
+			return cut > 0 ? [point, toward(point, prev, cut), toward(point, next, cut)] : [point];
+		});
 	}
 
-	/**
-	 * `[x, y, size]` of the smallest square centered on `center` holding every
-	 * point, padded.
-	 */
-	function frame(center, points, pad) {
+	/** A closed path, each corner rounded by up to `radius` where it is nonzero. */
+	function pathData(points, radius) {
+		const segment = ([point, start, end]) => start ? `${fmt(start)} Q${fmt(point)} ${fmt(end)}` : fmt(point);
+		return `M${corners(points, radius).map(segment).join(" L")} Z`;
+	}
+
+	/** The midpoint of the drawn beet paths' vertical extent, excluding the stem. */
+	function greenMidpoint(beets, radius) {
+		const heights = beets.flatMap(({ points }) => corners(points, radius).flatMap(([point, start, end]) => {
+			const peak = round(point[1]);
+			if (!start) return [peak];
+			const from = round(start[1]), to = round(end[1]);
+			// A quadratic may peak inside the curve rather than at an endpoint.
+			const t = (from - peak) / (from - 2 * peak + to);
+			return t > 0 && t < 1 ? [from, to, (1 - t) ** 2 * from + 2 * (1 - t) * t * peak + t ** 2 * to] : [from, to];
+		}));
+		return (Math.min(...heights) + Math.max(...heights)) / 2;
+	}
+
+	/** Side length of the smallest padded square around `center` holding every point. */
+	function fittedSize(center, points, pad) {
 		const half = Math.max(...points.flatMap(point => sub(point, center).map(Math.abs))) + pad;
-		// Snap the extent outward, not the origin, so the serialized box keeps the pivot.
-		const extent = Math.ceil(half * 1000) / 1000;
-		return [center[0] - extent, center[1] - extent, extent * 2];
+		return Math.ceil(half * 1000) / 500;
 	}
 
 	// ---- geometry helpers ----

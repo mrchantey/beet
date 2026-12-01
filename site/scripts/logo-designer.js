@@ -21,6 +21,11 @@
 	});
 	// knobs by group, each bound to the param of its name unless it says otherwise
 	const GROUPS = {
+		Framing: {
+			rotation: range(-180, 180, 1),
+
+			zoom: { ...range(0.5, 1.5, 0.01), label: "Zoom" },
+		},
 		Beets: {
 			gap: range(0, 0.5, 0.005),
 			chamfer: range(0, 0.6, 0.005),
@@ -56,19 +61,17 @@
 		// the theme's key colors, changing one recomputes its palette
 		Theme: Object.fromEntries(BeetTheme.PALETTES.map(key => [key, { type: "color" }])),
 		Style: {
-			rotation: range(-180, 180, 1),
 			stroke: range(0, 0.1, 0.002),
 			stripes: range(0, 30, 1),
 			stripeFill: range(0.05, 0.95, 0.01),
 			padding: range(0, 0.6, 0.01),
 		},
 	};
-	// gap values for the comparison strip
-	const GAP_STEPS = [0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4];
 
 	// the logo's defaults, worn in the page's scheme and the visitor's theme
 	const DEFAULTS = {
 		...LOGO_DEFAULTS,
+
 		mode: document.documentElement.classList.contains("dark-scheme") ? "dark" : "light",
 		...BeetTheme.keys(),
 	};
@@ -81,10 +84,11 @@
 	let rendering = 0;
 
 	const element = id => document.getElementById(`logo-${id}`);
-	const [controls, preview, gaps, changed, changedError, saveButton, favoriteList, note] = [
+	const [framing, controls, preview, variants, changed, changedError, saveButton, favoriteList, note] = [
+		"framing",
 		"controls",
 		"preview",
-		"gaps",
+		"variants",
 		"changed",
 		"changed-error",
 		"save",
@@ -114,7 +118,7 @@
 			const value = spec.type === "range" ? control.querySelector("input[type=number]") : null;
 			if (value) {
 				for (const bounded of [input, value]) Object.assign(bounded, { min: spec.min, max: spec.max, step: spec.step });
-				value.ariaLabel = `${name} value`;
+				value.ariaLabel = `${spec.label ?? name} value`;
 			}
 			const knob = { name, spec, input, value, param: spec.param ?? (() => name) };
 			input.oninput = () => {
@@ -123,18 +127,30 @@
 			};
 			// a value mid edit, ie empty, waits for a number
 			if (value) value.oninput = () => {
-				if (value.value === "" || Number.isNaN(value.valueAsNumber)) return;
+				if (!inRange(value.valueAsNumber, spec)) return;
 				params[knob.param()] = value.valueAsNumber;
 				render();
 			};
 			knobs.push(knob);
 			const row = prototype("knob");
-			Object.assign(row.querySelector("label"), { htmlFor: input.id, textContent: name });
+			Object.assign(row.querySelector("label"), { htmlFor: input.id, textContent: spec.label ?? name });
 			row.append(control);
 			fieldset.append(row);
 		}
-		controls.append(fieldset);
+		(group === "Framing" ? framing : controls).append(fieldset);
 	}
+
+	const variantsByMode = ["light", "dark"].map(mode => {
+		const row = prototype("variant-row");
+		row.firstElementChild.textContent = mode === "light" ? "Light" : "Dark";
+		const cells = [...row.querySelectorAll("[data-variant]")].map(art => ({
+			art,
+			image: art.querySelector("img"),
+			transparent: art.dataset.variant === "transparent",
+		}));
+		variants.append(row);
+		return { mode, cells };
+	});
 
 	/** recompute the tones for the current keys, then draw */
 	async function render() {
@@ -175,17 +191,14 @@
 		if (params.identical) reach.input.value = reach.value.value = params.chamfer;
 		// keep room for the zero-gap outline so a wider gap reads as smaller beets
 		preview.innerHTML = svg(params, tones, { tight: false });
-		gaps.replaceChildren(
-			...GAP_STEPS.map(gap => {
-				const button = prototype("gap");
-				button.append(thumbnail("gap-thumbnail", { ...params, gap }, false), `gap ${gap}`);
-				button.onclick = () => {
-					params.gap = gap;
-					render();
-				};
-				return button;
-			}),
-		);
+		for (const { mode, cells } of variantsByMode) {
+			const art = imageSource({ ...params, mode, backgroundOpacity: 0 });
+			const background = color(params, tones, "background", mode);
+			for (const cell of cells) {
+				cell.image.src = art;
+				if (!cell.transparent) cell.art.style.backgroundColor = background;
+			}
+		}
 		const diff = Object.fromEntries(Object.entries(params).filter(([key, value]) => value !== DEFAULTS[key]));
 		// leave the text alone while it is being edited, so the cursor stays put
 		if (document.activeElement !== changed) changed.value = JSON.stringify(diff, null, 1);
@@ -195,11 +208,10 @@
 		saveButton.textContent = current === null ? "Save" : `Save "${current}"${dirty ? " *" : ""}`;
 	}
 
-	/** the logo as a `kind` image rather than inline, so each svg's ids stay its own */
-	function thumbnail(kind, values, tight = true) {
-		const image = prototype(kind);
-		image.src = `data:image/svg+xml,${encodeURIComponent(svg(values, tones, { tight }))}`;
-		return image;
+
+	/** The logo as an image, so each SVG's IDs stay local to it. */
+	function imageSource(values) {
+		return `data:image/svg+xml,${encodeURIComponent(svg(values, tones))}`;
 	}
 
 	/** favorites by name, in the order they were saved */
@@ -228,7 +240,9 @@
 				values = { ...DEFAULTS, ...known(values), mode: params.mode };
 				const item = prototype("favorite");
 				const load = prototype(name === current ? "favorite-current" : "favorite-load");
-				load.append(thumbnail("favorite-thumbnail", values), name);
+				const image = prototype("favorite-thumbnail");
+				image.src = imageSource(values);
+				load.append(image, name);
 				load.onclick = () => {
 					// knobs added since the save take their defaults, removed ones drop
 					Object.assign(params, values);
@@ -255,18 +269,25 @@
 		storeFavorites({ ...favorites(), [name]: { ...params } });
 	}
 
+	function inRange(value, { min, max }) {
+		return Number.isFinite(value) && value >= min && value <= max;
+	}
+
 	/** only the entries of `values` that are still knobs */
 	function known(values) {
-		return Object.fromEntries(Object.entries(values).filter(([key]) => key in DEFAULTS));
+		return Object.fromEntries(Object.entries(values).filter(([key, value]) => {
+			if (key === "zoom") return inRange(value, GROUPS.Framing.zoom);
+			return key in DEFAULTS;
+		}));
 	}
 
 	/** params changed from the defaults, as carried in the url hash */
 	function fromHash() {
-		return Object.fromEntries(
+		return known(Object.fromEntries(
 			[...new URLSearchParams(location.hash.slice(1))]
 				.filter(([key]) => key in DEFAULTS)
 				.map(([key, value]) => [key, { number: Number(value), boolean: value === "true" }[typeof DEFAULTS[key]] ?? value]),
-		);
+		));
 	}
 
 	// an edit that parses to an object loads, anything else is flagged and ignored
