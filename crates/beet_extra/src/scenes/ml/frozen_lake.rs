@@ -73,7 +73,7 @@ pub fn FrozenLake(
 /// then [`TranslateGrid`]) is built as Rust children since [`CallOnSpawn`] and
 /// [`ReadQPolicy`] are generic, not markup spreads.
 ///
-/// Run `frozen_lake_train` first to generate `assets/ml/frozen_lake_qtable.json`.
+/// Reads the committed table at `assets/ml/frozen_lake_qtable.json`.
 #[template(system)]
 pub fn FrozenLakeRunAgent(
 	mut rng: ResMut<FastRandom>,

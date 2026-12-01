@@ -1,38 +1,35 @@
 //! The perceive-act agent's model streamer, switchable to a mock for socket testing.
 //!
 //! [`RobotStreamer`] replaces the inline `<ModelStreamer provider="OpenAi"/>` on the
-//! `Robot` actor so the one shared `agent.bsx` runs either the real model or a mock with
-//! no scene fork. With the [`MOCK_MODEL_ENV`] env var set, the model is stubbed with a
-//! canned loop of `respond-multi-modal` calls ([`robot_mock_payloads`]) instead of
-//! calling OpenAI, so the socket plumbing (browser head + device body) can be hardened
-//! without paying to interpret an image every cycle. The mock still drives the full
-//! `set-emotion`/`speak-text`/`drive` fan-out over the sockets, just with hardcoded
-//! values.
+//! `Robot` actor so the one shared `agent.bsx` runs either the real model or a mock.
+//! With `mock:true` the model is stubbed with a canned loop of `respond-multi-modal`
+//! calls ([`robot_mock_payloads`]) instead of calling OpenAI, so the socket plumbing
+//! (browser head + device body) can be hardened without paying to interpret an image
+//! every cycle. The mock still drives the full `show-image`/`speak-text`/`drive`
+//! fan-out over the sockets, just with hardcoded values.
 use super::*;
 use crate::beet::prelude::*;
 use beet_core::prelude::*;
 
-/// When this env var is set, [`RobotStreamer`] stubs the model with [`MockPostStreamer`]
-/// (a canned `respond-multi-modal` loop) instead of calling OpenAI, so socket testing
-/// makes no network calls.
-const MOCK_MODEL_ENV: &str = "BEET_MOCK_MODEL";
-
-/// The `Robot` actor's model streamer: the real OpenAI streamer, or a mock cycling
-/// canned `respond-multi-modal` calls when [`MOCK_MODEL_ENV`] is set.
+/// The `Robot` actor's model streamer: the real OpenAI streamer, or with `mock`
+/// a [`MockPostStreamer`] cycling canned `respond-multi-modal` calls.
 ///
 /// The real path mirrors `<ModelStreamer provider="OpenAi"/>` (gpt-5.4-mini, the given
 /// reasoning `effort`); the mock path exercises the same fan-out with lively hardcoded
-/// values and no network call. One switch point keeps `agent.bsx` shared across v1/v2/v3.
+/// values and no network call, ie `{RobotStreamer{mock:true}}`.
 #[template]
 pub fn RobotStreamer(
 	/// Reasoning effort for the real model (eg `ReasoningEffort::None` for the
 	/// fastest reply); ignored by the mock.
 	#[prop(default)]
 	effort: Option<o11s::ReasoningEffort>,
+	/// Stub the model with a canned loop, making no network call.
+	#[prop(default)]
+	mock: bool,
 ) -> impl Bundle {
 	OnSpawn::new(move |entity: &mut EntityWorldMut| -> Result {
-		if env_ext::var(MOCK_MODEL_ENV).is_ok() {
-			info!("perceive-act: mocking the model ({MOCK_MODEL_ENV} set)");
+		if mock {
+			info!("perceive-act: mocking the model");
 			entity.insert(MockPostStreamer::cycling(robot_mock_payloads()?));
 		} else {
 			entity.insert_template(ModelStreamer {

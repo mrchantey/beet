@@ -285,7 +285,7 @@ postcard = { workspace = true, optional = true }
 # `display` are the two directions, `serde` the bridge to `Value`;
 # `preserve_order` so a table keeps its file order, and no `toml_edit` comment
 # preservation.
-toml = { version = "1", default-features = false, features = ["parse", "display", "serde", "preserve_order"], optional = true }
+toml = { workspace = true, features = ["parse", "display", "serde", "preserve_order"], optional = true }
 # Canonical DAG-CBOR (`dag_cbor`), the encoding a record's cid is computed over
 # (`beet_net`'s `EmulatorPds`), with the `Ipld` model it serializes. Not hand
 # written: deterministic map order, minimal lengths and tag 42 links are rules a

@@ -69,10 +69,10 @@ use beet::prelude::*;
 fn main() -> AppExit {
 	let mut app = App::new();
 	app.add_plugins((BeetPlugins, MyCratePlugin, LaunchPlugin));
-	// only the binary knows its own cargo features; an unprefixed `<RequireCfg/>`
-	// resolves against this
+	// this binary's enabled cargo features, read from its manifest; an
+	// unprefixed `<RequireCfg/>` resolves against them
 	app.world_mut()
-		.spawn(crate_registration!({ features: ["my-feature"] }).with_skip_prefix());
+		.spawn(crate_registration!().with_skip_prefix());
 	app.run()
 }
 ```

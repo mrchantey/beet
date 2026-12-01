@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 use beet_ui::prelude::RenderTreeQuery;
 use beet_ui::prelude::ScrollPosition;
 // styling for the transcript: an `inline_class!` per role keeps the rule colocated
-// with the widget (a callsite-keyed class, so each role's literal is its own rule).
+// with the widget.
 use beet_ui::prelude::Declaration;
 use beet_ui::prelude::inline_class;
 use beet_ui::prelude::material::colors;
@@ -224,8 +224,7 @@ fn divider_style() -> OnSpawn {
 
 /// The block wrapping one message: a role-tinted left accent bar with the body
 /// padded off it (inter-message spacing is the scroll container's `row-gap`).
-/// Each arm is a distinct `inline_class!` callsite so the roles resolve to
-/// distinct (callsite-keyed) rules rather than colliding on one.
+/// Each arm declares its own accent, so the roles resolve to distinct rules.
 fn message_block(kind: &str) -> OnSpawn {
 	match kind {
 		"user" => inline_class![
@@ -264,9 +263,8 @@ fn message_block(kind: &str) -> OnSpawn {
 	}
 }
 
-/// Left padding holding a message's text off its accent bar. A plain value reused
-/// by every [`message_block`] arm (not an `inline_class!` call, so no callsite
-/// collision).
+/// Left padding holding a message's text off its accent bar, shared by every
+/// [`message_block`] arm.
 fn block_padding() -> style::Spacing {
 	style::Spacing {
 		left: style::Length::Rem(1.),

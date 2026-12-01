@@ -204,7 +204,7 @@ mod test {
 			.xpect_false();
 		resolve_render(&mut world, figure).xpect_eq(DiagramRender::Text);
 		crate::widgets::test_ext::render_world(&mut world, root)
-			.xpect_contains("<figure class=\"diagram inline-style-")
+			.xpect_contains("<figure class=\"diagram inline-")
 			.xpect_contains("<pre class=\"diagram-text\">")
 			.xpect_contains("│ Parse │")
 			.xnot()

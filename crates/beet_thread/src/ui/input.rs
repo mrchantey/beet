@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 use beet_router::prelude::*;
 use beet_ui::prelude::*;
 // styling for the composer: an `inline_class!` per element keeps each rule
-// colocated with the widget (a callsite-keyed class per literal).
+// colocated with the widget.
 use beet_ui::prelude::material::colors;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;

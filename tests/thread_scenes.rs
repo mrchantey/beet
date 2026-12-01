@@ -524,10 +524,14 @@ async fn long_chat_compacts_on_the_mock() {
 		.xpect_contains("TURN-11 ");
 	// only the conversation is left: each compaction thread despawned, a
 	// later turn's compaction settled first, since it runs on past the turn
-	// that started it
-	AsyncRunner::settle_async_tasks(app.world_mut()).await;
-	app.world_mut()
-		.query_filtered_once::<Entity, With<Thread>>()
-		.len()
-		.xpect_eq(1);
+	// that started it. Waited on rather than settled: the conversation's
+	// behavior parks on the person, so its tasks never go idle.
+	app_ext::update_until(&mut app, |world| {
+		world
+			.query_filtered::<(), With<Thread>>()
+			.iter(world)
+			.count() == 1
+	})
+	.await
+	.xpect_true();
 }

@@ -215,6 +215,7 @@ smol_str = { version = "0.2", default-features = false }
 indexmap = { version = "2", default-features = false }
 # no_std by default; std consumers re-enable `serde/std` (eg via `beet_core/std`).
 serde = { version = "1", default-features = false, features = ["derive"] }
+toml = { version = "1", default-features = false }
 postcard = { version = "1", features = ["alloc"] }
 # no_std by default (alloc only); std consumers re-enable `base64/std`.
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }

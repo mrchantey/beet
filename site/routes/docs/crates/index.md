@@ -45,9 +45,9 @@ Behaviors built on `beet_action`: behavior trees, utility AI and agentic systems
 
 | Crate | Status | What it does |
 |---|---|---|
-| [beet-cli](/docs/crates/beet-cli) | 🐉 | The beet runtime and its build, serve and run-wasm commands |
+| [beet-cli](/docs/crates/beet-cli) | 🐉 | The beet runtime and its build, check and run-wasm commands |
 
-`beet_extra` (extra components and systems for high-level examples and workflows) rounds out the workspace. It is built with beet but is not meant to be depended on directly.
+`beet_extra` rounds out the workspace: the example plugins linked by the `extra` feature, which the entries under `examples/` name.
 
 ## How they stack up
 

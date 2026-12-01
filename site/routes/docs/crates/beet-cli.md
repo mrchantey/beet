@@ -11,12 +11,19 @@ visibility = "unlisted"
 
 | Command | Description |
 |---|---|
-| `serve` | Serve a no-code site over http/tui/ssh |
 | `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets |
 | `build-wasm` | Build a package for the browser (eg the `beet-min`/`beet-sw`/`beet-full` browser binaries) |
+| `check` | Lint an entry's routes, exiting non-zero on an error |
+| `compile` | Compile an entry into its package records under `.beet/pds` |
+| `release`, `publish` | Freeze a package's branch as a release, then make it public |
 | `export-static` | Write a site's static `dist/` |
 | `export-pdf` | Render a route to PDF |
-| `qrcode` | Generate a QR code (`qrcode` feature) |
+| `screenshot` | Capture a url as a png |
+| `store-sync` | Copy one store into another |
+| `analytics summary` | Summarize a site's analytics |
+| `vault`, `secrets` | The age identity and the secrets document |
+
+Serving a site is not a command: a site entry is its own CLI and names its own verb, ie `beet --entry=site serve --server=http`.
 
 ```sh
 cargo binstall beet-cli    # or cargo install beet-cli --all-features

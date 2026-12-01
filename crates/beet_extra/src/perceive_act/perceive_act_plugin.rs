@@ -47,6 +47,50 @@ impl Plugin for PerceiveActPlugin {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use beet_net::prelude::*;
+	use beet_net::sockets::SocketServer;
+	use beet_net::sockets::SocketServerPlugin;
+	use beet_scene::prelude::*;
+
+	/// The shared agent boots its socket server once ready: its model mocked,
+	/// its port the OS's, so nothing dials out and nothing collides.
+	#[beet_core::test]
+	async fn agent_boots_its_socket_server() {
+		let mut app = App::new();
+		// the socket server plugin is the binary's, added beside these by the
+		// facade's `BeetPlugins`
+		app.add_plugins((
+			MinimalPlugins,
+			ScenePlugin,
+			SocketServerPlugin,
+			PerceiveActPlugin,
+		));
+		let source =
+			include_str!("../../../../examples/perceive_act/agent.bsx")
+				.replace(
+					"RobotStreamer{effort:ReasoningEffort::None}",
+					"RobotStreamer{effort:ReasoningEffort::None, mock:true}",
+				)
+				.replace(
+					"<SocketServer {(",
+					"<SocketServer {(SocketServer{port:None}, ",
+				);
+		let root = BsxParser::spawn(app.world_mut(), &source).unwrap();
+		app_ext::update_until(&mut app, move |world| {
+			world
+				.query_filtered::<(), (With<SocketServer>, With<Running<Response>>)>(
+				)
+				.iter(world)
+				.count() == 1
+		})
+		.await
+		.xpect_true();
+		app.world_mut()
+			.query_once::<&MockPostStreamer>()
+			.len()
+			.xpect_eq(1);
+		app.world_mut().entity_mut(root).despawn();
+	}
 
 	/// Each tool's `route` + reflected input + doc description must resolve to a
 	/// `ToolDefinition` the agent can offer the model. Network-free: it never streams.

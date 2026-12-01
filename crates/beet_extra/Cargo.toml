@@ -85,6 +85,8 @@ bevy = { workspace = true }
 [dev-dependencies]
 beet_scene = { workspace = true, features = ["std", "bsx"] }
 beet_core = { workspace = true, features = ["testing"] }
+# the native socket backend, so the perceive-act agent boots in its smoketest
+beet_net = { workspace = true, features = ["tungstenite"] }
 # the forms a rolled ssh host key takes, for `the_host_key_never_renders`
 base64.workspace = true
 

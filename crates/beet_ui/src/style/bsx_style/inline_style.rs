@@ -12,9 +12,7 @@
 //! It lowers to the same runtime as `inline_class!` ([`register_inline_rule`]):
 //! a one-off [`Rule`] keyed on the minted class is inserted into the [`RuleSet`]
 //! and the class is added to the element's [`Classes`]. The class is a
-//! [`ClassName::Inline`] derived from the declarations' content rather than a
-//! `panic::Location`, so the selector name differs from the Rust one but the
-//! resolved style is identical.
+//! [`ClassName::Inline`] hashed from the declarations' source.
 use crate::prelude::*;
 use crate::style::apply_declarations;
 use beet_core::prelude::*;
@@ -84,11 +82,6 @@ impl InlineStyle {
 /// (a `<Mermaid form>`) to register through [`register_inline_rule`] exactly as
 /// the component would, so identical declarations share one class and one
 /// rule.
-///
-/// The class is keyed on the declaration content, never a source span: a
-/// markdown fragment's span is relative to its own HTML block, so two
-/// declarations on different file lines could collide on one span-derived
-/// class and clobber each other's rule.
 pub(crate) fn inline_style_rule(source: &str) -> Result<(ClassName, Rule)> {
 	let class = ClassName::from_inline_source(source);
 	let rule = parse_inline_style(class.clone(), source)?;
@@ -160,7 +153,7 @@ mod test {
 		// the element gained a source-derived inline class.
 		let classes = world.entity(element).get::<Classes>().unwrap();
 		let class = classes.iter().next().unwrap();
-		matches!(class, ClassName::Inline { .. }).xpect_true();
+		matches!(class, ClassName::Inline(_)).xpect_true();
 		let selector = Selector::Class(class.as_selector());
 
 		// a matching one-off rule landed in the RuleSet with the parsed
@@ -210,7 +203,7 @@ mod test {
 		let div = world.entity(root).get::<Children>().unwrap()[0];
 		let classes = world.entity(div).get::<Classes>().unwrap();
 		let class = classes.iter().next().unwrap();
-		matches!(class, ClassName::Inline { .. }).xpect_true();
+		matches!(class, ClassName::Inline(_)).xpect_true();
 		// and its declarations landed in the live RuleSet.
 		let selector = Selector::Class(class.as_selector());
 		world

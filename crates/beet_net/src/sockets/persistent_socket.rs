@@ -54,8 +54,15 @@ impl PersistentSocket {
 
 /// The connection loop: dial until connected, park until closed, repeat. Ends
 /// when the entity (or its [`PersistentSocket`]) goes away.
+///
+/// Waiting out a backoff and parking on an open connection count idle, so a
+/// settle never waits on a server that is not up.
 async fn connection_loop(entity: AsyncEntity) -> Result {
 	let config = entity.get_cloned::<PersistentSocket>().await?;
+	let spawner = entity
+		.world()
+		.with(|world: &mut World| world.resource::<AsyncSpawner>().clone())
+		.await;
 	// the reader task signals every connection end into this channel
 	let (closed_send, closed_recv) = writer_channel::Sender::<()>::unbounded();
 	entity.insert(SocketClosedNotify(closed_send)).await?;
@@ -79,7 +86,7 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 						"socket connect to {} failed ({err}), retrying in {delay:?}",
 						config.url
 					);
-					time_ext::sleep(delay).await;
+					spawner.idle(time_ext::sleep(delay)).await;
 					// end cleanly if the entity (its scene) was despawned while we
 					// backed off, so a swapped-out client dialling an unreachable
 					// server does not retry forever. The connected path is covered
@@ -94,8 +101,8 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 		entity.insert(socket).await?;
 		// park until the connection dies, then go round again. The brief sleep
 		// damps a hot loop against a server that accepts then instantly drops.
-		closed_recv
-			.recv()
+		spawner
+			.idle(closed_recv.recv())
 			.await
 			.ok_or_else(|| bevyhow!("socket closed channel dropped"))?;
 		warn!("socket closed: {}, reconnecting", config.url);
@@ -121,6 +128,24 @@ mod test {
 		) -> SendBoxedFuture<Result<()>> {
 			Box::pin(async { Ok(()) })
 		}
+	}
+
+	/// A socket dialling a server that is not up waits its backoff idle, so
+	/// the world settles rather than running to the frame cap.
+	#[beet_core::test]
+	async fn settles_while_the_server_is_down() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin));
+		// port 1 refuses at once, so the loop goes straight to its backoff
+		app.world_mut()
+			.spawn(PersistentSocket::new("ws://127.0.0.1:1"));
+		let start = Instant::now();
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		app.world()
+			.resource::<AsyncSpawner>()
+			.in_flight()
+			.xpect_eq(0);
+		(start.elapsed() < Duration::from_secs(1)).xpect_true();
 	}
 
 	/// The persistent socket dials, survives its connection dying (the

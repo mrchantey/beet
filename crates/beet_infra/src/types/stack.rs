@@ -497,9 +497,12 @@ mod tests {
 	#[beet_core::test]
 	fn composes_the_live_names() {
 		let prod = resolved(Stack::default().with_stage("prod"));
-		prod.resource_name("analytics")
-			.xpect_eq("beet-site--prod--analytics");
-		prod.resource_name("app").xpect_eq("beet-site--prod--app");
+		prod.resource_name("events")
+			.xpect_eq("beet-site--prod--events");
+		prod.resource_name("package")
+			.xpect_eq("beet-site--prod--package");
+		prod.resource_name("archive")
+			.xpect_eq("beet-site--prod--archive");
 		resolved(Stack::default().with_stage("dev"))
 			.resource_name("package")
 			.xpect_eq("beet-site--dev--package");
@@ -633,13 +636,10 @@ mod tests {
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
+				parent.spawn(S3BucketBlock::new("package"));
 				parent.spawn(
-					S3BucketBlock::new("app")
+					S3BucketBlock::new("archive")
 						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
-				);
-				parent.spawn(
-					S3BucketBlock::new("analytics")
 						.with_runtime_write(true)
 						.with_object_versioning(true),
 				);
@@ -649,8 +649,8 @@ mod tests {
 		config
 			.to_json_string()
 			.as_str()
-			.xpect_contains("\"bucket\":\"beet-site--prod--app\"")
-			.xpect_contains("\"bucket\":\"beet-site--prod--analytics\"")
+			.xpect_contains("\"bucket\":\"beet-site--prod--package\"")
+			.xpect_contains("\"bucket\":\"beet-site--prod--archive\"")
 			.xpect_contains("\"region\":\"us-west-2\"");
 		// both converge in the layer applied before anything that reads them
 		config.layer_targets("storage").unwrap().len().xpect_eq(2);

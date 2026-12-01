@@ -14,9 +14,9 @@ use bevy::reflect::Typed;
 pub enum ClassName {
 	/// An arbitrary string for a class name.
 	String(SmolStr),
-	/// A class derived from a source location, ensuring uniqueness and
-	/// stability across spawns of the same callsite.
-	Inline { file: SmolStr, line: u32, col: u32 },
+	/// A one-off rule's class, a hash of what the rule declares, so equal
+	/// declarations share one class and the name is stable across builds.
+	Inline(u64),
 }
 
 impl ClassName {
@@ -30,35 +30,13 @@ impl ClassName {
 		Self::String(name.into())
 	}
 
-	/// Create an inline class from the caller's source location.
-	#[track_caller]
-	pub fn new_inline() -> Self {
-		let location = core::panic::Location::caller();
-		Self::Inline {
-			file: location.file().into(),
-			line: location.line(),
-			col: location.column(),
-		}
-	}
-
-	/// Create an inline class keyed on a `bx:style` directive's declaration
-	/// `source`, the content-addressed twin of [`Self::new_inline`].
-	///
-	/// A BSX source span is fragment-relative (markdown feeds each HTML block to
-	/// the parser as its own string starting at offset 0), so two `bx:style`
-	/// directives on different file lines can share a span and collide into one
-	/// class, clobbering each other's rule. Keying on the declaration content
-	/// instead is collision-free and correctly dedups identical declarations: a
-	/// one-off rule is a pure function of its `prop=value` pairs.
+	/// An inline class keyed on a one-off rule's declaration `source`, so a
+	/// server and a wasm built from different sources mint the same name: a
+	/// one-off rule is a pure function of what it declares.
 	pub fn from_inline_source(source: &str) -> Self {
-		let hash = source.bytes().fold(0u64, |acc, byte| {
+		Self::Inline(source.bytes().fold(0u64, |acc, byte| {
 			acc.wrapping_mul(31).wrapping_add(byte as u64)
-		});
-		Self::Inline {
-			file: SmolStr::new_static("style"),
-			line: (hash >> 32) as u32,
-			col: hash as u32,
-		}
+		}))
 	}
 
 	/// The string used when matching against [`Selector::Class`],
@@ -66,16 +44,7 @@ impl ClassName {
 	pub fn as_selector(&self) -> SmolStr {
 		match self {
 			Self::String(s) => s.clone(),
-			// sanitize the callsite into a valid CSS identifier: the raw
-			// `file:line:col` carries `/`, `.`, `:` which a browser would parse as
-			// pseudo-class/combinator tokens, so the web rule would never match.
-			Self::Inline { file, line, col } => {
-				let file: String = file
-					.chars()
-					.map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
-					.collect();
-				format!("inline-{file}-{line}-{col}").into()
-			}
+			Self::Inline(hash) => format!("inline-{hash:016x}").into(),
 		}
 	}
 }
@@ -172,22 +141,21 @@ impl Declaration {
 	}
 }
 impl ClassName {
-	/// Register a rule inline at the callsite, returning an [`OnSpawn`] effect that
-	/// adds a unique inline class to the entity and registers the rule (only once)
-	/// in the global [`RuleSet`].
+	/// Register a one-off rule declaring `declarations`, returning an
+	/// [`OnSpawn`] effect that adds its class to the entity and registers the
+	/// rule (only once) in the global [`RuleSet`]. The class is keyed on the
+	/// declarations as an [`InlineRule`]'s is, so equal declarations share one.
 	///
 	/// [`OnSpawn`] is a [`BundleEffect`], so it works as a block attribute in both
 	/// the bundle `rsx!` and the scene `rsx!` lowerings (scenes lift it via
-	/// [`IntoScene`](crate::prelude::IntoScene)). This pattern is somewhat analagous
+	/// [`IntoScene`](crate::prelude::IntoScene)). This pattern is somewhat analogous
 	/// to Component Scoped Styles as seen in frameworks like Astro.
-	#[track_caller]
 	pub fn inline_class(
 		declarations: impl IntoIterator<Item = (TokenKey, TokenValue)>,
 	) -> OnSpawn {
-		let class = ClassName::new_inline();
-		let rule = Rule::new()
-			.with_selector(Selector::Class(class.as_selector()))
-			.with_extend(declarations);
+		let inline = InlineRule::new(RuleOrigin::Author, declarations);
+		let class = inline.class();
+		let rule = inline.rule();
 		OnSpawn::new(move |entity| {
 			register_inline_rule(entity, class, rule.clone())
 		})
@@ -196,10 +164,9 @@ impl ClassName {
 /// Register a one-off `rule` keyed on `class` into the global [`RuleSet`] (only
 /// once) and add `class` to the element's [`Classes`].
 ///
-/// The shared runtime of the `inline_class!` macro and the `bx:style` markup
-/// directive: the macro mints `class` from `panic::Location`, `bx:style` mints it
-/// from the BSX source span, but both register the rule and attach the class
-/// identically. The caller seeds `rule` with `Selector::Class(class.as_selector())`.
+/// The shared runtime of the `inline_class!` macro, [`InlineRule`] and the
+/// `bx:style` markup directive, each minting `class` from its declarations.
+/// The caller seeds `rule` with `Selector::Class(class.as_selector())`.
 pub(crate) fn register_inline_rule(
 	entity: &mut EntityWorldMut,
 	class: ClassName,

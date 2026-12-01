@@ -143,56 +143,45 @@ impl CrateRegistration {
 }
 
 /// Builds a [`CrateRegistration`] for the calling crate from compile-time
-/// cargo env vars, recording which of the listed features are enabled.
-///
-/// The feature list names every feature the crate *could* have (cargo offers
-/// no way to enumerate them); each is recorded only if enabled in this build.
+/// cargo env vars, recording every feature of its manifest enabled in this
+/// build ([`enabled_features!`](crate::prelude::enabled_features)).
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let mut world = World::new();
-/// world.spawn(crate_registration!({ features: ["std", "some-feature"] }));
+/// let registration = crate_registration!();
+/// registration.has_feature("std").xpect_true();
 /// ```
 #[macro_export]
 macro_rules! crate_registration {
 	() => {
-		$crate::prelude::CrateRegistration::new(
-			env!("CARGO_PKG_NAME"),
-			$crate::prelude::Version::parse(env!("CARGO_PKG_VERSION"))
-				.expect("cargo versions are semver"),
+		$crate::enabled_features!().iter().fold(
+			$crate::prelude::CrateRegistration::new(
+				env!("CARGO_PKG_NAME"),
+				$crate::prelude::Version::parse(env!("CARGO_PKG_VERSION"))
+					.expect("cargo versions are semver"),
+			),
+			|registration, feature| registration.with_feature(*feature),
 		)
 	};
-	({ features: [$($feature:literal),* $(,)?] $(,)? }) => {{
-		#[allow(unused_mut)]
-		let mut registration = $crate::crate_registration!();
-		$(
-			if cfg!(feature = $feature) {
-				registration = registration.with_feature($feature);
-			}
-		)*
-		registration
-	}};
 }
 
-// a knowingly-unknown feature below: the lint it trips is the desirable typo
-// guard for real callers, silenced only here
 #[cfg(test)]
-#[allow(unexpected_cfgs)]
 mod test {
 	use crate::prelude::*;
 
 	#[crate::test]
 	fn records_enabled_features_only() {
-		// `std` is enabled for beet_core tests, `not-a-feature` never is
-		let registration =
-			crate_registration!({ features: ["std", "not-a-feature"] });
+		let registration = crate_registration!();
 		registration.crate_name().xpect_eq("beet_core");
 		registration
 			.version()
 			.to_string()
 			.xpect_eq(env!("CARGO_PKG_VERSION"));
+		// enabled for beet_core's tests
 		registration.has_feature("std").xpect_true();
-		registration.has_feature("not-a-feature").xpect_false();
+		// a beet_core feature its tests never enable
+		registration.has_feature("embedded").xpect_false();
+		registration.has_feature("default").xpect_false();
 	}
 
 	/// A program in the workspace's `target` is named by its build, any other

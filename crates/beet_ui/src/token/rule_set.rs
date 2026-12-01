@@ -164,15 +164,6 @@ impl RuleSet {
 	) -> Result<Self> {
 		self.with(key, TypedValue::new(value)?)
 	}
-	#[cfg(feature = "serde")]
-	#[track_caller]
-	pub fn with_inline_value<T>(self, value: T) -> Result<Self>
-	where
-		T: Typed + Serialize,
-	{
-		let key = Token::new_inline(ValueSchema::type_ref::<T>());
-		self.with(key, TypedValue::new(value)?)
-	}
 
 	/// Extend with multiple rules, inserting each in order.
 	pub fn extend_rules(

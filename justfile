@@ -245,6 +245,7 @@ test-all *args:
 	# safe here because its wasm-only deps are already target-gated.
 	cargo test -p beet-cli --all-features {{ args }} -- {{ test-threads }}
 	just test-facade-doc {{ args }}
+	just test-acceptance {{ args }}
 
 # `--all-features` is never safe workspace-wide: it enables `cuda`, whose
 # `cudarc` build script cannot build on every host. Both recipes below therefore
@@ -397,12 +398,15 @@ test-core-wasm *args:
 # fails on bare metal. Two checks, neither needing the esp toolchain:
 # - resolving the target graph names a beet crate's `std` turned on (proc macros
 #   run on the host, so their std is excluded);
-# - compiling the set for `thumbv7em-none-eabihf`, a bare-metal target with a
-#   prebuilt `core`, catches std-only code inside a crate (ie `f64::fract`) and
-#   fails on any warning. `quickjs`/`scripting` are left out of it: they compile
-#   QuickJS's C sources, which need the target's C toolchain, and `beet_esp`'s
-#   own `check-all` builds them. getrandom's `custom` backend is selected as the
-#   firmware selects it, its entropy symbol only needed at link.
+# - compiling for `thumbv7em-none-eabihf`, a bare-metal target with a prebuilt
+#   `core`, catches std-only code inside a crate (ie `f64::fract`) and fails on
+#   any warning. It compiles the set, and the minimal package (a router serving
+#   json over sockets), so a name gated only on a feature the set happens to
+#   carry still fails. `quickjs`/`scripting` are left out: they compile QuickJS's
+#   C sources, which need the target's C toolchain, and `beet_esp`'s own
+#   `check-all` builds them. getrandom's `custom` backend is selected as the
+#   firmware selects it, its entropy symbol only needed at link;
+# - `beet_router` alone with no features, on the host, for names gated on none.
 check-embedded:
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -412,12 +416,20 @@ check-embedded:
 		echo "the embedded feature set enables a beet crate's std, trace it with: $tree -i <crate>"
 		exit 1
 	fi
-	rust_features=embedded,bevy_color,scene,json,net,action,mdns,rand,router_embedded,sockets,testing_embedded
-	log=$(RUSTFLAGS='--cfg getrandom_backend="custom"' cargo check -p beet --no-default-features --features $rust_features --target thumbv7em-none-eabihf 2>&1) || { echo "$log"; exit 1; }
-	if grep -E '^(warning|error)' <<<"$log" | grep -v 'future version of Rust'; then
-		echo "$log"
-		exit 1
-	fi
+	# fails on an error or any warning but the future-incompat note
+	check() {
+		log=$("$@" 2>&1) || { echo "$log"; exit 1; }
+		if grep -E '^(warning|error)' <<<"$log" | grep -v 'future version of Rust'; then
+			echo "$log"
+			exit 1
+		fi
+	}
+	export RUSTFLAGS='--cfg getrandom_backend="custom"'
+	bare_metal="--no-default-features --target thumbv7em-none-eabihf"
+	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,net,action,mdns,rand,router_embedded,sockets,testing_embedded
+	check cargo check -p beet $bare_metal --features embedded,router_embedded,sockets,json
+	unset RUSTFLAGS
+	check cargo check -p beet_router --no-default-features
 	echo "PASS check-embedded"
 
 # Run a crate's wasm suite inside a headless browser instead of deno: only the
@@ -434,6 +446,20 @@ test-wasm-browser crate *args:
 check-wasm-render *args:
 	just build-wasm-render
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*browser_render_boot*'
+
+# The root crate's acceptance suites, each with exactly its `required-features`:
+# every `[[test]]` but the `webdriver` ones, which are `test-browser`'s. Read from
+# the manifest, so a suite joins by being declared.
+test-acceptance *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	suites=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[]
+		| select(.name == "beet") | .targets[]
+		| select(.kind == ["test"] and (.["required-features"] | index("webdriver") | not))
+		| "\(.name) \(.["required-features"] | join(","))"')
+	while read -r name features; do
+		cargo test --test "$name" --features "$features" {{ args }} || exit 1
+	done <<<"$suites"
 
 # Headless-chrome verification of the browser bootstrap: builds the runtimes,
 # serves them at pages naming an entry through `<Wasm package entry>` and reads

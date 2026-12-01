@@ -93,7 +93,10 @@ async fn bind_connection(connection: AsyncEntity, server: Entity) -> Result {
 	// `take-photo` falls back to its local handler if a photo is somehow needed first.
 	let targets = connection
 		.world()
-		.with(move |world| capability_route_entities(world, server, &role))
+		.with({
+			let role = role.clone();
+			move |world| capability_route_entities(world, server, &role)
+		})
 		.await;
 	// a bound head/body dropping should return the scene to rest (eg halt the
 	// robot's hardware, close its connection), so a known-role connection resets on
@@ -102,6 +105,10 @@ async fn bind_connection(connection: AsyncEntity, server: Entity) -> Result {
 	if !targets.is_empty() {
 		connection.insert(ResetOnDisconnect).await?;
 	}
+	info!(
+		"perceive-act: bound a `{role}` connection to {:?}",
+		capability_routes(&role)
+	);
 	let connection_id = connection.id();
 	for target in targets {
 		connection

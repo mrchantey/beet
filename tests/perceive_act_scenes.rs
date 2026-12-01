@@ -1,6 +1,7 @@
 //! Each perceive-act entry loads with its model mocked: the shared agent, the heads it
 //! names and the voice and camera each declares, guarding the shipped entries
-//! against drift. Nothing boots, so no socket dials and no device opens.
+//! against drift. Nothing boots, so no server listens and no device opens: the
+//! in-process heads dial a server that is not up and wait out their backoff.
 beet::test_main!();
 
 use beet::prelude::*;
@@ -26,7 +27,7 @@ async fn load(entry: &str) -> App {
 			&fwd_path!("agent.bsx"),
 			unbooted(AGENT).replace(
 				"RobotStreamer{effort:ReasoningEffort::None}",
-				"MockPostStreamer",
+				"RobotStreamer{effort:ReasoningEffort::None, mock:true}",
 			),
 		)
 		.await

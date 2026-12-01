@@ -4,6 +4,7 @@ extern crate alloc;
 mod action;
 mod as_any;
 mod bundle_effect;
+mod enabled_features;
 mod entity_target_event;
 mod getset;
 mod lexicon_def;
@@ -170,6 +171,21 @@ pub fn beet_test(
 	test_attr::impl_test_attr(attr, input)
 		.unwrap_or_else(syn::Error::into_compile_error)
 		.into()
+}
+
+/// The calling crate's enabled cargo features, as a `&[&str]` of every
+/// `[features]` key in its manifest but `default`.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let features: &[&str] = enabled_features!();
+/// features.contains(&"std").xpect_true();
+/// ```
+#[proc_macro]
+pub fn enabled_features(
+	input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+	enabled_features::impl_enabled_features(input.into()).into()
 }
 
 /// MDX-style markdown macro with `{}` interpolation.

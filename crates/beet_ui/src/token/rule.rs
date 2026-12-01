@@ -314,15 +314,6 @@ impl Rule {
 		self.with(key, TypedValue::new(value)?)
 	}
 
-	#[cfg(feature = "serde")]
-	#[track_caller]
-	pub fn with_inline_value<T>(self, value: T) -> Result<Self>
-	where
-		T: Typed + Serialize,
-	{
-		let key = Token::new_inline(ValueSchema::type_ref::<T>());
-		self.with(key, TypedValue::new(value)?)
-	}
 
 	/// Extend declarations from an iterator of `(TokenKey, TokenValue)` pairs.
 	pub fn with_extend(

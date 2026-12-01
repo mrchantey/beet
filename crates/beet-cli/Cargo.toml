@@ -16,7 +16,6 @@ name = "beet"
 path = "src/main.rs"
 
 [features]
-## All features added/removed here must be reflected in `crates/beet-cli/src/registration.rs crate_registration!`
 default = ["qrcode", "net", "scene", "tui", "ssh", "thread", "pdf", "vault"]
 # Documents instantiated in one another, the entry's `<Instance document=".."/>`.
 # Every runtime carries it, so an entry can say so (`feature:scene`).

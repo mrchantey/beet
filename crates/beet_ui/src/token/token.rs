@@ -48,11 +48,6 @@ impl Token {
 	pub fn is_inherited(&self) -> bool {
 		self.inherited == TokenInheritance::Inherited
 	}
-
-	#[track_caller]
-	pub fn new_inline(schema: ValueSchema) -> Self {
-		Self::new(TokenKey::new_inline(), schema)
-	}
 }
 
 impl core::fmt::Display for Token {

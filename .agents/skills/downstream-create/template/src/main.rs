@@ -18,6 +18,6 @@ fn main() -> AppExit {
 	// this binary's compiled surface, spawned before the entry loads so its
 	// `<RequireCfg/>` verifies against it
 	app.world_mut()
-		.spawn(crate_registration!({ features: ["cli"] }).with_skip_prefix());
+		.spawn(crate_registration!().with_skip_prefix());
 	app.run()
 }

@@ -255,7 +255,7 @@ mod test {
 			&FLOWCHART.replace("mermaid", "mermaid form=text"),
 		);
 		html(&mut app, root)
-			.xpect_contains("<figure class=\"diagram inline-style-")
+			.xpect_contains("<figure class=\"diagram inline-")
 			.xpect_contains("<pre class=\"diagram-text\">")
 			.xpect_contains("Paint")
 			.xpect_snapshot();
