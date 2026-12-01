@@ -591,7 +591,9 @@ spatial = ["action", "dep:beet_spatial"]
 av = ["dep:beet_av", "action", "beet_av/action"]
 # The native audio backend, cpal (PipeWire on Linux).
 av_cpal = ["av", "beet_av/cpal"]
-# The browser's audio backend, its media devices.
+# The native cameras, nokhwa, with jpeg stills encoded and scaled.
+av_camera = ["av", "beet_av/camera", "beet_av/jpeg"]
+# The browser's audio and video backend, its media devices, and its speech.
 av_media_devices = ["av", "beet_av/media_devices"]
 # The voice pipeline: resampling, echo cancellation and Opus, the last native
 # only, so `<AudioLoopback>` resolves natively.
@@ -818,6 +820,14 @@ path = "examples/action/malenia.rs"
 required-features = ["action", "rand"]
 
 # 💡 Benches
+
+# The perceive-act entries load with the model mocked, each head declaring its
+# voice and camera.
+[[test]]
+name = "perceive_act_scenes"
+path = "tests/perceive_act_scenes.rs"
+harness = false
+required-features = ["thread", "extra", "av", "sockets", "router", "fs", "testing"]
 
 [[test]]
 name = "thread_scenes"

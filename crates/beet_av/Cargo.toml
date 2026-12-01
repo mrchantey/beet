@@ -24,7 +24,7 @@ harness = false
 name = "rig"
 path = "tests/rig.rs"
 harness = false
-required-features = ["cpal", "resample", "echo", "opus"]
+required-features = ["rig", "resample", "echo", "opus"]
 
 [features]
 default = ["std", "ring"]
@@ -37,6 +37,12 @@ ring = ["dep:concurrent-queue"]
 # preallocated lock-free ring. On Linux it reaches PipeWire natively, so it
 # needs the PipeWire and ALSA headers and libclang.
 cpal = ["std", "ring", "dep:cpal", "cpal/pipewire"]
+# The native cameras: nokhwa over V4L2 on Linux, AVFoundation on macOS and
+# Media Foundation on Windows, captured on a thread each.
+camera = ["std", "dep:nokhwa"]
+# Encoding a frame as a jpeg still, and decoding one, through `image`: a
+# camera already encoding jpeg needs it only to scale its stills.
+jpeg = ["std", "dep:image"]
 # The browser backend: devices through the browser's media devices, wasm only.
 media_devices = [
 	"std",
@@ -51,7 +57,10 @@ resample = ["dep:rubato"]
 echo = ["dep:sonora"]
 # Opus encode and decode; builds libopus, so it needs CMake and a C compiler.
 opus = ["std", "dep:opus"]
-# This crate's actions and the `AvPlugin` registering them, ie
+# The audio rig as code (`AudioRig`, `Probe`): this workspace's virtual
+# devices loaded around a rig test, for any crate's. Native: cpal and nokhwa.
+rig = ["cpal", "camera", "jpeg"]
+# This crate's actions, registered by `AvPlugin`, ie
 # `<AudioLoopback>` where the native pipeline is built.
 action = ["std", "dep:beet_action"]
 
@@ -69,6 +78,8 @@ rubato = { version = "5", default-features = false, optional = true }
 # Pure rust port of WebRTC's audio processing: echo cancellation (AEC3), noise
 # suppression and gain control (AGC2).
 sonora = { version = "0.3", optional = true }
+# Jpeg stills: encoding a raw frame, decoding and scaling an encoded one.
+image = { workspace = true, optional = true, features = ["jpeg"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Audio devices: PipeWire on Linux, falling back to ALSA where no PipeWire
@@ -77,6 +88,9 @@ cpal = { version = "0.18", optional = true }
 # Opus encode and decode. Builds libopus from source, so a build needs CMake
 # and a C compiler.
 opus = { version = "0.4", optional = true }
+# Cameras: V4L2, AVFoundation, Media Foundation. Default features off drop its
+# mjpeg decoder, which builds mozjpeg's C: a jpeg frame is kept as it came.
+nokhwa = { version = "0.10", optional = true, default-features = false, features = ["input-native"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }
@@ -97,6 +111,16 @@ web-sys = { workspace = true, optional = true, features = [
 	"BaseAudioContext",
 	"Blob",
 	"BlobPropertyBag",
+	"CanvasRenderingContext2d",
+	"Document",
+	"Element",
+	"HtmlCanvasElement",
+	"HtmlMediaElement",
+	"HtmlVideoElement",
+	"ImageData",
+	"ImageEncodeOptions",
+	"OffscreenCanvas",
+	"OffscreenCanvasRenderingContext2d",
 	"ChannelCountMode",
 	"EventTarget",
 	"MediaDeviceInfo",
@@ -111,7 +135,19 @@ web-sys = { workspace = true, optional = true, features = [
 	"MediaTrackConstraints",
 	"MessageEvent",
 	"MessagePort",
+	"Navigator",
 	"OscillatorNode",
+	"SpeechRecognition",
+	"SpeechRecognitionAlternative",
+	"SpeechRecognitionEvent",
+	"SpeechRecognitionResult",
+	"SpeechRecognitionResultList",
+	"SpeechSynthesis",
+	"SpeechSynthesisErrorCode",
+	"SpeechSynthesisErrorEvent",
+	"SpeechSynthesisUtterance",
+	"SpeechSynthesisVoice",
+	"Window",
 	"Url",
 	"Worklet",
 	"WorkletOptions",

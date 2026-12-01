@@ -26,16 +26,11 @@ pub use mock_clients::*;
 mod wgpu_body;
 #[cfg(feature = "bevy_default")]
 pub use wgpu_body::*;
-mod take_photo;
-pub use take_photo::*;
 mod post_photo;
 pub use post_photo::*;
 mod respond_multi_modal;
 pub use respond_multi_modal::*;
 mod robot_streamer;
 pub use robot_streamer::*;
-mod speak_text;
-pub use speak_text::*;
 mod log_drive_for_duration;
 pub use log_drive_for_duration::*;
-pub mod speech_ext;

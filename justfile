@@ -467,7 +467,22 @@ check-wasm-boot *args:
 # `.agents/tmp/rig/`. Needs PipeWire, espeak-ng and the operator's
 # `transcribe-file.sh`; never touches the session's own devices.
 test-av-rig *args:
-	cargo test -p beet_av --test rig --features cpal,resample,echo,opus {{ args }} -- --include-ignored
+	cargo test -p beet_av --test rig --features rig,resample,echo,opus {{ args }} -- --include-ignored
+
+# The browser's own speech in headless Chromium, on the audio rig: Chrome's
+# recognition records the default source, not the fake device, so it is
+# pointed at the rig's microphone (`PULSE_SOURCE`) while a sentence plays into
+# it, and anything spoken plays on the rig's speaker (`PULSE_SINK`), never the
+# operator's own devices.
+test-av-speech-browser *args:
+	cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample --no-run
+	.agents/skills/audio-rig/rig.sh say "The quick brown fox jumps over the lazy dog." target/av-speech.wav
+	.agents/skills/audio-rig/rig.sh with -- sh -c '(sleep 2; for i in $(seq 10); do .agents/skills/audio-rig/rig.sh play target/av-speech.wav; sleep 0.5; done) & player=$!; PULSE_SINK=beet-rig-speaker PULSE_SOURCE=beet-rig-mic.monitor BEET_WASM_HOST=browser cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample {{ args }} -- web_speech --include-ignored --chrome-args=--enable-speech-dispatcher; status=$?; kill $player 2> /dev/null; exit $status'
+
+# Speech and the perceive-act demo heard and seen on the audio rig: Kokoro on
+# port 9000, a small paid OpenAI call, and the rig's virtual camera.
+test-cli-rig *args:
+	cargo test -p beet-cli --test rig --features thread,sockets,extra,av {{ args }} -- --include-ignored
 
 # The native browser-driving smoketests: the beet_net webdriver suite against
 # local fixtures, and the example pages booting the wasm binary in the tab (which

@@ -87,6 +87,30 @@ impl Resampler {
 		Ok(output)
 	}
 
+	/// Resample all of `samples` as one clip: flushed through the filter and
+	/// aligned past its delay, so the output is the input's length at the new
+	/// rate, sample for sample in time. Drops whatever was held before.
+	///
+	/// ## Errors
+	///
+	/// Errors when resampling fails.
+	pub fn process_whole(&mut self, samples: &[f32]) -> Result<Vec<f32>> {
+		self.reset();
+		let Some(inner) = &self.inner else {
+			return samples.to_vec().xok();
+		};
+		let skip = inner.output_delay();
+		let expected = (samples.len() as u64 * self.to as u64)
+			.div_ceil(self.from as u64) as usize;
+		let flush = vec![0.; inner.input_frames_max()];
+		let mut output = self.process(samples)?;
+		while output.len() < skip + expected {
+			output.extend(self.process(&flush)?);
+		}
+		self.reset();
+		output[skip..skip + expected].to_vec().xok()
+	}
+
 	/// Resample `frame` to mono at [`Self::to_rate`], answering whatever is
 	/// ready, timed by when its first sample was captured.
 	///
@@ -146,6 +170,20 @@ mod test {
 		(out.len() as f32).xpect_greater_than(47_000.);
 		signal_ext::frequency(&out[4800..], 48_000)
 			.xpect_close_within(440., 2.);
+	}
+
+	#[beet_core::test]
+	fn resamples_a_whole_clip_in_time() {
+		// a burst a tenth of a second in, so its timing shows
+		let mut clip = vec![0.; 2400];
+		clip.extend(signal_ext::tone(440., 24_000, Duration::from_millis(200)));
+		let out = Resampler::new(24_000, 48_000)
+			.unwrap()
+			.process_whole(&clip)
+			.unwrap();
+		out.len().xpect_eq(clip.len() * 2);
+		(signal_ext::onset(&out).unwrap() as f32)
+			.xpect_close_within(4800., 48.);
 	}
 
 	#[beet_core::test]

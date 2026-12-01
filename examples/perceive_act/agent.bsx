@@ -26,11 +26,15 @@ post, so the request, and what the window holds in memory, stay small.
 `{Repeat}` loops the thread until the process is killed (Ctrl+C); the boot call parks
 rather than writing `AppExit`. Needs `OPENAI_API_KEY`.
 
+The agent's own `speak-text`, for when no head is bound, speaks through the voice
+declared on the server: a local Kokoro server through the OpenAI audio api provider
+(`OpenAiSpeechSynth`), on the default speaker.
+
 `Tls` serves the socket over wss (`secure` feature), so a browser head on a LAN https
 page (v3) can connect back; plaintext `ws://` clients (the in-process v1/v2 heads, the
 esp body) are unaffected, and managed deployments (lambda/Fargate) serve plaintext.
 -->
-<SocketServer {(Tls, CapabilityServer, SweepDescendants, CallOnReady)}>
+<SocketServer {(Tls, CapabilityServer, SweepDescendants, CallOnReady, OpenAiSpeechSynth{url:"http://127.0.0.1:9000/v1/audio/speech", model:"kokoro", voice:"am_michael", key:None})}>
 <Router {SceneRotation{initial:"explorer", every_cycles:10000, order:SceneOrder::Sequential}}>
 	<!-- capability routes, forwarded per role by the whoami binding; not offered to
 	     the model (outside the actor), the `respond-multi-modal` fan-out and the

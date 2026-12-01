@@ -360,7 +360,7 @@ pub(crate) mod voice_test {
 
 	/// A [`HangUpOnBye`] waiting.
 	#[derive(Component)]
-	struct Listening(Option<OnceValue<()>>);
+	pub(crate) struct Listening(Option<OnceValue<()>>);
 
 	async fn hang_up_on_bye(cx: ActionContext) -> Result<Outcome> {
 		let (signal, heard) = OnceValue::oneshot();

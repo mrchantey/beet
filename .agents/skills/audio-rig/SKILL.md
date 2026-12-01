@@ -1,18 +1,19 @@
 ---
 name: audio-rig
-description: Hear audio on this machine without touching its real devices. Loads a virtual microphone, a virtual speaker and a probe into PipeWire, optionally feeds the speaker back into the microphone late and quieter, synthesizes speech, records both sides on one clock and transcribes them, with beet_av's rig test measuring and asserting on what was heard. Use to prove anything in beet_av or a spoken thread by ear, ie a loopback, a call, echo cancellation.
+description: Hear and see on this machine without touching its real devices. Loads a virtual microphone, a virtual speaker, a probe and optionally a virtual camera, feeds the speaker back into the microphone late and quieter if asked, synthesizes speech, records both sides on one clock and transcribes them, with the rig tests measuring and asserting on what was heard and seen. Use to prove anything in beet_av, speech, perceive-act or a spoken thread by ear or by eye, ie a loopback, a call, echo cancellation, a camera's still.
 ---
 
 # The audio rig
 
-An agent on this machine can hear. The rig gives it a virtual microphone and a virtual speaker in PipeWire: it speaks into a call or a pipeline with synthesized speech, records what comes back, transcribes it and measures it. The devices live in `rig.sh` beside this file; the measuring is `beet_av`'s rig test.
+An agent on this machine can hear and see. The rig gives it a virtual microphone and a virtual speaker in PipeWire, and a virtual camera in V4L2: it speaks into a call or a pipeline with synthesized speech, records what comes back, transcribes it and measures it, and shows a camera a known picture. The devices live in `rig.sh` beside this file; the measuring is the rig tests, on `beet_av`'s `AudioRig` and `Probe` (its `rig` feature).
 
 ## Rules
 
 This is the operator's working machine.
 
 - The rig never changes the session's default sink or source. `up` checks they are unchanged after loading, and `down` warns if they changed while it was up.
-- Every device is the rig's own and named explicitly: nothing plays on the operator's speakers and nothing opens their microphone or camera (the Logitech BRIO, `/dev/video0`). Code under test is pointed at the rig's devices by name, never at `default`.
+- Every device is the rig's own and named explicitly: nothing plays on the operator's speakers and nothing opens their microphone or camera (the Logitech BRIO, `/dev/video0` to `/dev/video3`). Code under test is pointed at the rig's devices by name, never at `default`.
+- A browser's speech is pointed at the rig by environment: `PULSE_SINK=beet-rig-speaker` for what it plays and `PULSE_SOURCE=beet-rig-mic.monitor` for what its speech recognition records, since Chrome's recognition records the system's default source, never the fake device a test's `getUserMedia` answers. Only ever set them inside `rig.sh with`, since a name that does not exist falls back to the operator's own device.
 - The rig removes everything it loaded when it exits, pass or fail: always run work inside `rig.sh with -- ...`, whose trap runs `down`. After a crash, `rig.sh down` alone removes any module whose arguments name `beet-rig`.
 - Synthesize with `rig.sh say` (espeak-ng) or Kokoro's server directly, never the operator's `tts`, which ducks every other stream on the machine.
 - Transcribe with `rig.sh transcribe`, which passes `--keep-gpu` so the operator's dictation and speech daemons keep running.
@@ -29,17 +30,40 @@ The microphone is a sink rather than an `Audio/Source/Virtual` node because cpal
 
 With `--feedback DELAY_S GAIN` a `pw-loopback` plays the speaker into the microphone `DELAY_S` seconds late at a linear `GAIN`, as an open speaker in a room would be heard. PipeWire's own graph adds about 10 ms to the delay. Never run feedback under a loopback that plays the microphone on the speaker: the two make a howl.
 
+## The camera
+
+With `--camera` the rig adds `beet-rig-camera`, a v4l2loopback device of its own, through the module's control device, and ffmpeg shows it `rig.sh pattern`, one still frame of ffmpeg's `testsrc` at 640x480, so a test compares what a camera saw against the picture it was shown. `down` kills the producer and deletes the device. `beet_av` opens it by its card label, `VideoInput::open("beet-rig-camera")`.
+
+Loading the module needs root once, which the operator runs; after that the rig adds and removes its camera with no root:
+
+```sh
+sudo pacman -S --needed v4l2loopback-dkms v4l2loopback-utils
+# load at boot with no devices, the control device open to the seat's user
+echo v4l2loopback | sudo tee /etc/modules-load.d/v4l2loopback.conf
+echo 'options v4l2loopback devices=0' | sudo tee /etc/modprobe.d/v4l2loopback.conf
+echo 'KERNEL=="v4l2loopback", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-v4l2loopback.rules
+sudo udevadm control --reload && sudo modprobe v4l2loopback
+```
+
+Chromium on Linux speaks through speech-dispatcher, so the browser's synthesis needs it installed: `sudo pacman -S --needed speech-dispatcher`.
+
 ## Procedure
 
-A claim heard on the rig is a test, so it holds the next time too. `crates/beet_av/tests/rig.rs` is the reference, run by `just test-av-rig` and ignored by default:
+A claim heard on the rig is a test, so it holds the next time too. Each is ignored by default:
 
-1. `Rig::up` runs `rig.sh down` then `rig.sh up [--feedback ..]`, and its drop runs `down`, pass or fail.
-2. The code under test opens the rig's devices by name through `beet_av` and plays into the microphone itself (`AudioOutput::open("beet-rig-mic")`), so nothing but the devices comes from the shell. `Rig::say` synthesizes speech with `rig.sh say` and reads the wav back.
+| suite | recipe | what it proves |
+| --- | --- | --- |
+| `crates/beet_av/tests/rig.rs` | `just test-av-rig` | the loopback, the feedback, the native camera's still of the virtual camera |
+| `crates/beet-cli/tests/rig.rs` | `just test-cli-rig` | Kokoro's speech on the speaker, OpenAI's recognition of the microphone (a small paid call), perceive-act v1 speaking and taking stills, run as the real `beet` binary |
+| `beet_av`'s `web_speech` browser tests | `just test-av-speech-browser` | the browser's recognition of the microphone and its synthesis on the speaker, in headless Chromium |
+
+1. `AudioRig::up` runs `rig.sh down` then `rig.sh up [--feedback ..] [--camera]`, and its drop runs `down`, pass or fail.
+2. The code under test opens the rig's devices by name through `beet_av` and plays into the microphone itself (`AudioOutput::open(AudioRig::MIC)`), so nothing but the devices comes from the shell. `AudioRig::say` synthesizes speech with `rig.sh say` and reads the wav back.
 3. `Probe::during` records `beet-rig-probe`, the microphone on the left and the speaker on the right, while the scenario runs.
-4. It asserts on what was heard through `signal_ext`: frequency and level over the `active` region, delay by `onset` for a tone and by `correlate` for speech, and for speech the speaker side's transcript (`Rig::transcribe`, `rig.sh transcribe`).
-5. Each scenario logs its numbers and keeps both sides as wavs, transcripts beside them, under `.agents/tmp/rig/`; quote them in the report.
+4. It asserts on what was heard through `signal_ext`: frequency and level over the `active` region, delay by `onset` for a tone and by `correlate` for speech, and for speech the speaker side's transcript (`AudioRig::transcribe`, `rig.sh transcribe`); on what was seen, cell by cell against `AudioRig::pattern`.
+5. Each scenario logs its numbers and keeps what it heard and saw, wavs, stills and transcripts, under `.agents/tmp/rig/`; quote them in the report.
 
-A later phase hearing something new adds a scenario there. For a look by hand, `rig.sh with -- <script>` runs anything against the devices, `record` and `split` capture the probe, and `play` feeds the microphone.
+A later phase hearing something new adds a scenario to the suite closest to it. For a look by hand, `rig.sh with -- <script>` runs anything against the devices, `record` and `split` capture the probe, and `play` feeds the microphone.
 
 ## Reading the numbers
 
@@ -47,4 +71,5 @@ A later phase hearing something new adds a scenario there. For a look by hand, `
 - The delay's sign follows the probe's channels: positive when the speaker follows the microphone. A feedback check, which plays on the speaker and hears it on the microphone, reads negative.
 - Noise suppression treats a steady tone as noise and fades it within a second or two, so a tone goes through with noise suppression and gain control off (`EchoConfig::ECHO_ONLY`, the loopback's `process:false`). Speech goes through with them on, and the gain control brings it near full scale.
 - A dropout of a few milliseconds reads as a tone a hertz or more low over two seconds, so a tone's frequency is held to half a hertz.
+- A camera's still goes through two jpeg encodes and the device's yuyv, so each cell of an 8 by 6 grid is held to 24 of 255 per channel.
 - A transcript matching what was said, word for word, is the test that speech came back as itself.

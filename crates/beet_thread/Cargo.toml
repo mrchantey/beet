@@ -30,6 +30,9 @@ ui = ["dep:beet_ui", "action"]
 [dependencies]
 beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "ureq", "json"] }
 beet_core = { workspace = true, features = ["std", "serde","bevy_reflect_documentation"] }
+# the speech seam the audio api providers implement, resampling a 24 kHz clip
+# to the speaker it plays on
+beet_av = { workspace = true, features = ["std", "resample"] }
 beet_router = { workspace = true, features = ["json"] }
 beet_action = { workspace = true, optional = true, features = ["std", "reflect", "json"] }
 beet_ui = { workspace = true, optional = true, features = ["tui", "template", "json"] }
@@ -72,6 +75,8 @@ web-sys = { workspace = true, features = [
 
 
 [dev-dependencies]
+# scripted devices, for the speech providers' tests
+beet_av = { workspace = true, features = ["ring"] }
 beet_scene = { workspace = true, features = ["std", "bsx"] }
 beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
 

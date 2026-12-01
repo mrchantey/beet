@@ -1,6 +1,7 @@
 //! [`MediaDevicesBackend`], the browser's devices through its media devices.
 //!
-//! A microphone is a `getUserMedia` stream, read as PCM by an audio worklet
+//! A camera is a `getUserMedia` stream too, read through a video element
+//! (`media_devices_camera.rs`). A microphone is a `getUserMedia` stream, read as PCM by an audio worklet
 //! only once something asks for samples, so a browser peer taking its track
 //! ([`AudioInput::media_stream`]) never runs one. A speaker is an audio
 //! context, each write scheduled as a buffer after the last. The browser
@@ -111,8 +112,21 @@ impl AvBackendProvider for MediaDevicesBackend {
 	) -> LocalBoxedFuture<'static, Result<AudioInput>> {
 		let name = SmolStr::new(name);
 		Box::pin(async move {
-			let stream = Self::user_media(&name).await?;
+			let stream =
+				Self::user_media(DeviceKind::AudioInput, &name).await?;
 			AudioInput::new(name, BrowserInput::new(stream)).xok()
+		})
+	}
+
+	fn open_video_input(
+		&self,
+		name: &str,
+	) -> LocalBoxedFuture<'static, Result<VideoInput>> {
+		let name = SmolStr::new(name);
+		Box::pin(async move {
+			let stream =
+				Self::user_media(DeviceKind::VideoInput, &name).await?;
+			VideoInput::new(name, BrowserCamera::new(stream)?).xok()
 		})
 	}
 
@@ -149,6 +163,7 @@ impl MediaDevicesBackend {
 		let want = match kind {
 			DeviceKind::AudioInput => web_sys::MediaDeviceKind::Audioinput,
 			DeviceKind::AudioOutput => web_sys::MediaDeviceKind::Audiooutput,
+			DeviceKind::VideoInput => web_sys::MediaDeviceKind::Videoinput,
 		};
 		js_sys::Array::from(&devices)
 			.iter()
@@ -164,18 +179,29 @@ impl MediaDevicesBackend {
 			.xok()
 	}
 
-	/// The microphone named `name` as a media stream, by its device id.
-	async fn user_media(name: &str) -> Result<MediaStream> {
-		let constraints = web_sys::MediaStreamConstraints::new();
-		if name == DeviceInfo::DEFAULT {
-			constraints.set_audio(&JsValue::TRUE);
+	/// The microphone or camera named `name` as a media stream, by its
+	/// device id.
+	pub(super) async fn user_media(
+		kind: DeviceKind,
+		name: &str,
+	) -> Result<MediaStream> {
+		let track: JsValue = if name == DeviceInfo::DEFAULT {
+			JsValue::TRUE
 		} else {
 			let exact = js_sys::Object::new();
 			js_sys::Reflect::set(&exact, &"exact".into(), &name.into())
 				.map_jserr()?;
-			let audio = web_sys::MediaTrackConstraints::new();
-			audio.set_device_id(&exact);
-			constraints.set_audio(&audio);
+			let track = web_sys::MediaTrackConstraints::new();
+			track.set_device_id(&exact);
+			track.into()
+		};
+		let constraints = web_sys::MediaStreamConstraints::new();
+		match kind {
+			DeviceKind::AudioInput => constraints.set_audio(&track),
+			DeviceKind::VideoInput => constraints.set_video(&track),
+			DeviceKind::AudioOutput => {
+				bevybail!("a speaker is no media stream")
+			}
 		}
 		JsFuture::from(
 			document_ext::media_devices()?

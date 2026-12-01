@@ -1,10 +1,27 @@
-//! The backends this crate selects by feature: cpal natively and the
-//! browser's media devices on wasm.
+//! The backends this crate selects by feature: [`NativeBackend`] natively,
+//! cpal's audio and nokhwa's cameras, and the browser's media devices on
+//! wasm.
 #[cfg(all(feature = "cpal", not(target_arch = "wasm32")))]
-mod cpal_backend;
+mod cpal_audio;
 #[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
 mod media_devices_backend;
-#[cfg(all(feature = "cpal", not(target_arch = "wasm32")))]
-pub use cpal_backend::*;
+#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
+mod media_devices_camera;
+#[cfg(all(
+	any(feature = "cpal", feature = "camera"),
+	not(target_arch = "wasm32")
+))]
+mod native_backend;
+#[cfg(all(feature = "camera", not(target_arch = "wasm32")))]
+mod native_camera;
 #[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
 pub use media_devices_backend::*;
+#[cfg(all(feature = "media_devices", target_arch = "wasm32"))]
+pub use media_devices_camera::*;
+#[cfg(all(
+	any(feature = "cpal", feature = "camera"),
+	not(target_arch = "wasm32")
+))]
+pub use native_backend::*;
+#[cfg(all(feature = "camera", not(target_arch = "wasm32")))]
+pub use native_camera::*;

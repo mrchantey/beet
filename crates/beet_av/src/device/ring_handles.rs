@@ -156,6 +156,17 @@ impl ScriptedOutput {
 
 	/// Everything rendered so far, interleaved.
 	pub fn heard(&self) -> &[f32] { &self.heard }
+
+	/// Render as a device callback would, a few milliseconds at a time,
+	/// until `samples` interleaved samples have been heard: the device side
+	/// of a test awaiting what plays.
+	pub async fn render_until_heard(&mut self, samples: usize) {
+		let frames = self.ring.format().frames_in(Duration::from_millis(5));
+		while self.heard.len() < samples {
+			self.render(frames.max(1));
+			time_ext::sleep(Duration::from_millis(1)).await;
+		}
+	}
 }
 
 impl RingSink {

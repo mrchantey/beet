@@ -7,18 +7,21 @@ Run it; the agent socket server default-boots, so no --server flag is needed:
 
 The agent's capability routes forward over the socket to whichever client serves them:
 `take-photo`/`speak-text`/`show-image` to the head, `drive` to the body. The
-head captures the floor-photo fixtures, speaks via `tts` and logs the chosen image; the body
-records the drive command. The loop runs until Ctrl+C.
+head takes the floor-photo fixtures as a scripted `beet_av` camera, speaks through a local
+Kokoro server on the default speaker and logs the chosen image; the body records the drive
+command. The loop runs until Ctrl+C. Name a real camera or speaker on the head to use
+them, ie `<MockHead url=".." camera="0" speaker="beet-rig-speaker"/>`.
 
 Only the body client differs from v2 (which swaps the mock body for a wgpu fox), so the
 agent block is factored into `agent.bsx` and shared verbatim.
 
-Needs `OPENAI_API_KEY` (the agent) and the kokoro `tts` on PATH for spoken audio.
+Needs `OPENAI_API_KEY` (the agent) and, for spoken audio, a Kokoro server on port 9000;
+without one each line is logged and skipped.
 -->
 <Fragment>
 	<!-- the fixtures live workspace-relative, so this entry roots there -->
 	<PackageRoot src="../.."/>
-	<RequireCfg cfg="feature:thread && feature:sockets && feature:extra"/>
+	<RequireCfg cfg="feature:thread && feature:sockets && feature:extra && feature:av"/>
 	<Instance document="agent.bsx"/>
 	<!-- in-process clients, each its own socket root -->
 	<MockHead url="ws://127.0.0.1:8338"/>

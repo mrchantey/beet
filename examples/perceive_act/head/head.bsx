@@ -1,8 +1,9 @@
 <!--
 The entry the wasm head binary runs in the browser: spawn the `<WebHead>` socket
 client, which connects back to the perceive-act agent's socket server as the `head`
-client and serves the head capabilities from this tab: `take-photo` (the real webcam),
-`speak-text` (the Web Speech API) and `show-image` (the `<img id="face">` on the page).
+client and serves the head capabilities from this tab: `take-photo` (the browser's
+default camera), `speak-text` (the browser's own speech, `WebSpeechSynth`) and
+`show-image` (the `<img id="face">` on the page).
 
 With no `url` the head connects to the host serving this page (`ws://<page-host>:8338`),
 so the same program works from the serving machine and from a phone on the LAN. Set

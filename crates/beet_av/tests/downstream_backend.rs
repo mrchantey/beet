@@ -11,7 +11,8 @@ mod board {
 	use std::sync::Arc;
 
 	/// A board's devices: a microphone whose driver pushes a tone into the
-	/// seam's ring as its DMA callback would, and a speaker it renders.
+	/// seam's ring as its DMA callback would, a speaker it renders, and a
+	/// camera answering the frame its sensor last read out.
 	struct BoardBackend;
 
 	impl AvBackendProvider for BoardBackend {
@@ -24,6 +25,7 @@ mod board {
 			let name = match kind {
 				DeviceKind::AudioInput => "board-mic",
 				DeviceKind::AudioOutput => "board-speaker",
+				DeviceKind::VideoInput => "board-camera",
 			};
 			Box::pin(async move {
 				vec![DeviceInfo {
@@ -68,6 +70,19 @@ mod board {
 				AudioOutput::new(name, RingSink::new(ring, None)).xok()
 			})
 		}
+
+		fn open_video_input(
+			&self,
+			name: &str,
+		) -> LocalBoxedFuture<'static, Result<VideoInput>> {
+			let name = SmolStr::new(name);
+			Box::pin(async move {
+				// the sensor's readout: a green field
+				VideoInput::scripted(name, vec![VideoFrame::solid(8, 6, [
+					0, 255, 0,
+				])])
+			})
+		}
 	}
 
 	#[beet_core::test]
@@ -96,5 +111,14 @@ mod board {
 			.format()
 			.xpect_eq(AudioFormat::new(16_000, 1));
 		AudioInput::open("elsewhere").await.xpect_err();
+
+		let frame = VideoInput::open("board-camera")
+			.await
+			.unwrap()
+			.latest()
+			.await
+			.unwrap();
+		(frame.format.width, frame.format.height).xpect_eq((8, 6));
+		frame.mean_color().unwrap().xpect_eq([0., 255., 0.]);
 	}
 }

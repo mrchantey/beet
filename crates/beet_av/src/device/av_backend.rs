@@ -36,6 +36,17 @@ pub trait AvBackendProvider: 'static + Send + Sync {
 		&self,
 		name: &str,
 	) -> LocalBoxedFuture<'static, Result<AudioOutput>>;
+	/// Open the camera named `name`, [`DeviceInfo::DEFAULT`] for the
+	/// backend's default. A backend with no cameras, ie a board's I2S audio,
+	/// keeps this default, refusing.
+	fn open_video_input(
+		&self,
+		name: &str,
+	) -> LocalBoxedFuture<'static, Result<VideoInput>> {
+		let refusal =
+			bevyhow!("{} opens no cameras, not `{name}`", self.describe());
+		Box::pin(async move { Err(refusal) })
+	}
 }
 
 /// One device a backend offers.
@@ -58,6 +69,8 @@ pub enum DeviceKind {
 	AudioInput,
 	/// A speaker, opened as an [`AudioOutput`].
 	AudioOutput,
+	/// A camera, opened as a [`VideoInput`].
+	VideoInput,
 }
 
 static BACKEND: BackendSlot<AvBackend> = BackendSlot::new("av backend");
@@ -80,7 +93,8 @@ impl AvBackend {
 	}
 
 	/// The installed backend, else the one this build's features select,
-	/// installed now: cpal natively, the browser's media devices on wasm.
+	/// installed now: `NativeBackend` natively, cpal's audio and nokhwa's
+	/// cameras, the browser's media devices on wasm.
 	///
 	/// ## Errors
 	///
@@ -88,15 +102,15 @@ impl AvBackend {
 	pub fn try_install_default() -> Result<&'static Self> {
 		BACKEND.get_or_install(|| {
 			cfg_if! {
-				if #[cfg(all(feature = "cpal", not(target_arch = "wasm32")))] {
-					Self(Box::new(CpalBackend)).xok()
+				if #[cfg(all(any(feature = "cpal", feature = "camera"), not(target_arch = "wasm32")))] {
+					Self(Box::new(NativeBackend)).xok()
 				} else if #[cfg(all(feature = "media_devices", target_arch = "wasm32"))] {
 					Self(Box::new(MediaDevicesBackend)).xok()
 				} else {
 					bevybail!(
-						"this build enables no backend feature (`cpal` \
-						 natively, `media_devices` on wasm): enable one, or \
-						 install one with `AvBackend::install`"
+						"this build enables no backend feature (`cpal` or \
+						 `camera` natively, `media_devices` on wasm): enable \
+						 one, or install one with `AvBackend::install`"
 					)
 				}
 			}
@@ -131,6 +145,15 @@ impl AvBackend {
 	/// Errors when the backend has no such speaker, or it fails to open.
 	pub async fn open_audio_output(&self, name: &str) -> Result<AudioOutput> {
 		self.0.open_audio_output(name).await
+	}
+
+	/// Open the camera named `name`.
+	///
+	/// ## Errors
+	///
+	/// Errors when the backend has no such camera, or it fails to open.
+	pub async fn open_video_input(&self, name: &str) -> Result<VideoInput> {
+		self.0.open_video_input(name).await
 	}
 }
 

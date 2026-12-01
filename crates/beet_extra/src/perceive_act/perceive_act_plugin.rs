@@ -18,12 +18,9 @@ impl Plugin for PerceiveActPlugin {
 				PerceiveActCorePlugin,
 			)>()
 			.add_plugins(CapabilityBindingPlugin)
-			.init_resource::<PhotoStream>()
 			.init_resource::<FastRandom>()
-			.register_type::<TakePhoto>()
 			.register_type::<PostPhoto>()
 			.register_type::<RespondMultiModal>()
-			.register_type::<SpeakText>()
 			.register_type::<LogDriveForDuration>()
 			.register_type::<DriveForDuration>()
 			// scene rotation: config + state components, and the image-options sync.
@@ -60,7 +57,7 @@ mod test {
 			.install_types::<ThreadPlugin>();
 		app.world_mut().spawn(children![
 			RespondMultiModal::default(),
-			SpeakText,
+			SpeakText::default(),
 			LogDriveForDuration,
 			ShowImage
 		]);

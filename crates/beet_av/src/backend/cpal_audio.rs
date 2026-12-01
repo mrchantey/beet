@@ -1,4 +1,4 @@
-//! [`CpalBackend`], the native devices through cpal.
+//! [`NativeBackend`]'s microphones and speakers, through cpal.
 //!
 //! On Linux cpal reaches PipeWire natively, its `pipewire` host, so a device
 //! is named by its PipeWire node name, ie a virtual sink loaded under its own
@@ -16,45 +16,11 @@ use cpal::traits::DeviceTrait;
 use cpal::traits::HostTrait;
 use cpal::traits::StreamTrait;
 
-/// The native backend: devices through cpal, PipeWire on Linux, CoreAudio
-/// and WASAPI elsewhere. Each callback only copies into a preallocated
-/// ring ([`CaptureRing`], [`PlaybackRing`]): no allocation, lock or log.
-pub struct CpalBackend;
-
 /// The callback length asked of a device, where it lets one be asked.
 const CALLBACK: Duration = Duration::from_millis(10);
 /// The most samples an output callback converts at once, so it needs no
 /// buffer of its own past a fixed one.
 const SCRATCH: usize = 4096;
-
-impl AvBackendProvider for CpalBackend {
-	fn describe(&self) -> String {
-		format!("cpal ({})", cpal::default_host().id())
-	}
-
-	fn devices(
-		&self,
-		kind: DeviceKind,
-	) -> LocalBoxedFuture<'static, Result<Vec<DeviceInfo>>> {
-		Box::pin(async move { Self::list(kind) })
-	}
-
-	fn open_audio_input(
-		&self,
-		name: &str,
-	) -> LocalBoxedFuture<'static, Result<AudioInput>> {
-		let name = SmolStr::new(name);
-		Box::pin(async move { Self::open_input(&name) })
-	}
-
-	fn open_audio_output(
-		&self,
-		name: &str,
-	) -> LocalBoxedFuture<'static, Result<AudioOutput>> {
-		let name = SmolStr::new(name);
-		Box::pin(async move { Self::open_output(&name) })
-	}
-}
 
 /// Build a stream of whichever sample type the device speaks.
 macro_rules! by_format {
@@ -75,8 +41,8 @@ macro_rules! by_format {
 	};
 }
 
-impl CpalBackend {
-	fn list(kind: DeviceKind) -> Result<Vec<DeviceInfo>> {
+impl NativeBackend {
+	pub(super) fn list_audio(kind: DeviceKind) -> Result<Vec<DeviceInfo>> {
 		let host = cpal::default_host();
 		let default = Self::default_device(&host, kind)
 			.and_then(|device| device.id().ok());
@@ -106,6 +72,7 @@ impl CpalBackend {
 		match kind {
 			DeviceKind::AudioInput => host.input_devices()?.collect::<Vec<_>>(),
 			DeviceKind::AudioOutput => host.output_devices()?.collect(),
+			DeviceKind::VideoInput => Vec::new(),
 		}
 		.xok()
 	}
@@ -117,6 +84,7 @@ impl CpalBackend {
 		match kind {
 			DeviceKind::AudioInput => host.default_input_device(),
 			DeviceKind::AudioOutput => host.default_output_device(),
+			DeviceKind::VideoInput => None,
 		}
 	}
 
@@ -161,7 +129,7 @@ impl CpalBackend {
 		config
 	}
 
-	fn open_input(name: &str) -> Result<AudioInput> {
+	pub(super) fn open_input(name: &str) -> Result<AudioInput> {
 		let device = Self::device(DeviceKind::AudioInput, name)?;
 		let supported = device.default_input_config()?;
 		let config = Self::stream_config(&supported);
@@ -181,7 +149,7 @@ impl CpalBackend {
 			.xok()
 	}
 
-	fn open_output(name: &str) -> Result<AudioOutput> {
+	pub(super) fn open_output(name: &str) -> Result<AudioOutput> {
 		let device = Self::device(DeviceKind::AudioOutput, name)?;
 		let supported = device.default_output_config()?;
 		let config = Self::stream_config(&supported);

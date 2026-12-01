@@ -136,7 +136,8 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_thread::prelude::ThreadUiPlugin);
 		}
-		// the audio and video actions, ie `<AudioLoopback>`
+		// the audio, video and speech declarations and actions, ie
+		// `<MockSpeechSynth>`, `<AudioLoopback>`
 		#[cfg(feature = "av")]
 		{
 			builder = builder.add(beet_av::prelude::AvPlugin);

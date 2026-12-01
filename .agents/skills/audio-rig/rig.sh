@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # The audio rig: virtual devices in PipeWire an agent speaks into and listens
-# to. See SKILL.md beside this script for the procedure; the measuring is
-# beet_av's rig test (`just test-av-rig`).
+# to, and a virtual camera it shows a known picture. See SKILL.md beside this
+# script for the procedure; the measuring is the rig tests (`just test-av-rig`).
 #
-#   rig.sh with [--feedback DELAY_S GAIN] -- CMD...   up, run CMD, down whatever happens;
-#                                                     GAIN is linear, 0.25 is -12 dB
-#   rig.sh up [--feedback DELAY_S GAIN]               load the devices
+#   rig.sh with [UP_ARGS] -- CMD...                   up, run CMD, down whatever happens
+#   rig.sh up [--feedback DELAY_S GAIN] [--camera]    load the devices; GAIN is linear,
+#                                                     0.25 is -12 dB; --camera adds the
+#                                                     virtual camera showing `pattern`
 #   rig.sh down                                       remove everything the rig loaded
 #   rig.sh say TEXT OUT.wav                           synthesize speech, 48 kHz mono
 #   rig.sh tone FREQ SECONDS OUT.wav                  synthesize a tone, 48 kHz mono
@@ -13,6 +14,7 @@
 #   rig.sh record OUT.wav SECONDS                     record the probe: left mic, right speaker
 #   rig.sh split PROBE.wav                            PROBE.mic.wav and PROBE.speaker.wav
 #   rig.sh transcribe FILE.wav                        FILE.md, by faster-whisper, keeping the GPU
+#   rig.sh pattern OUT.{png,jpg}                      the picture the virtual camera shows
 #
 # Every device is the rig's own and named explicitly. The session's default
 # sink and source are never changed, and `down` checks they were not.
@@ -22,6 +24,7 @@ MIC=beet-rig-mic
 SPEAKER=beet-rig-speaker
 PROBE=beet-rig-probe
 FEEDBACK=beet-rig-feedback
+CAMERA=beet-rig-camera
 STATE="${XDG_RUNTIME_DIR:-/tmp}/beet-rig"
 
 die() { echo "rig: $*" >&2; exit 1; }
@@ -47,11 +50,18 @@ load_sink() {
 }
 
 up() {
-	local delay="" gain=""
-	if [ "${1:-}" = "--feedback" ]; then
-		delay=${2:?feedback delay in seconds}
-		gain=${3:?feedback gain, 0 to 1}
-	fi
+	local delay="" gain="" camera=""
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--feedback)
+				delay=${2:?feedback delay in seconds}
+				gain=${3:?feedback gain, 0 to 1}
+				shift 3
+				;;
+			--camera) camera=1; shift ;;
+			*) die "unknown argument $1" ;;
+		esac
+	done
 	[ -e "$STATE/modules" ] && die "already up; run \`rig.sh down\` first"
 	mkdir -p "$STATE"
 	defaults > "$STATE/defaults"
@@ -90,7 +100,31 @@ up() {
 		down
 		die "loading the rig changed the default sink or source"
 	}
-	echo "rig up: microphone $MIC, speaker $SPEAKER, probe $PROBE${delay:+, feedback ${delay}s at $gain}" >&2
+	[ -n "$camera" ] && camera_up
+	echo "rig up: microphone $MIC, speaker $SPEAKER, probe $PROBE${delay:+, feedback ${delay}s at $gain}${camera:+, camera $CAMERA}" >&2
+}
+
+# a v4l2loopback device of the rig's own, added through the module's control
+# device (no root once the module is loaded, see SKILL.md), shown `pattern`
+camera_up() {
+	[ -w /dev/v4l2loopback ] || {
+		down
+		die "no writable /dev/v4l2loopback: load the module once as SKILL.md's \"The camera\" says"
+	}
+	local device
+	device=$(v4l2loopback-ctl add -n "$CAMERA" -x 1) || { down; die "v4l2loopback-ctl add failed"; }
+	echo "$device" > "$STATE/camera"
+	pattern "$STATE/pattern.png"
+	ffmpeg -loglevel error -re -loop 1 -framerate 30 -i "$STATE/pattern.png" \
+		-f v4l2 -pix_fmt yuyv422 "$device" > /dev/null 2>&1 &
+	echo $! >> "$STATE/pids"
+	# capture appears once a producer writes, exclusive_caps hiding it before
+	for _ in $(seq 50); do
+		v4l2-ctl -d "$device" --list-formats 2> /dev/null | grep -q YUYV && return
+		sleep 0.1
+	done
+	down
+	die "the virtual camera never showed a frame"
 }
 
 down() {
@@ -105,6 +139,11 @@ down() {
 		pactl unload-module "$module" 2> /dev/null || true
 	done
 	pkill -f "pw-loopback -n $FEEDBACK" 2> /dev/null || true
+	if [ -f "$STATE/camera" ]; then
+		# the producer is killed above; give the device a moment to let go
+		sleep 0.2
+		v4l2loopback-ctl delete "$(cat "$STATE/camera")" 2> /dev/null || true
+	fi
 	if [ -f "$STATE/defaults" ] && [ "$(defaults)" != "$(cat "$STATE/defaults")" ]; then
 		echo "rig: WARNING the default sink or source changed while the rig was up: was $(cat "$STATE/defaults"), now $(defaults)" >&2
 	fi
@@ -151,6 +190,11 @@ split() {
 	ffmpeg -loglevel error -y -i "$probe" -af 'pan=mono|c0=c1' "$base.speaker.wav"
 }
 
+pattern() {
+	ffmpeg -loglevel error -y -f lavfi -i testsrc=size=640x480:rate=1 \
+		-frames:v 1 "${1:?out.png}"
+}
+
 transcribe() {
 	# --keep-gpu leaves the operator's dictation and speech daemons running
 	~/me/arch-config/scripts/transcribe-file.sh --keep-gpu "${1:?file.wav}"
@@ -159,6 +203,6 @@ transcribe() {
 command=${1:-}
 shift || true
 case "$command" in
-	with | up | down | say | tone | play | record | split | transcribe) "$command" "$@" ;;
-	*) sed -n '2,16p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
+	with | up | down | say | tone | play | record | split | transcribe | pattern) "$command" "$@" ;;
+	*) sed -n '2,19p' "${BASH_SOURCE[0]}" >&2; exit 2 ;;
 esac

@@ -1,11 +1,15 @@
-//! A `multipart/mixed` body (RFC 2046), see [`Multipart`].
+//! A `multipart/mixed` body (RFC 2046), or a `multipart/form-data` one
+//! (RFC 7578), see [`Multipart`].
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
 
 /// Several bodies in one, each part its own `Content-Type` and, for a file,
 /// a `Content-Disposition` filename: an answer of several files, ie a tool
-/// reading three posts' images, is one `multipart/mixed` body.
+/// reading three posts' images, is one `multipart/mixed` body
+/// ([`Self::encode`]). A form posting a file, ie a clip to a transcription
+/// api, is one `multipart/form-data` body ([`Self::encode_form`]), each part
+/// named by its field ([`MultipartPart::with_name`]).
 ///
 /// ```
 /// # use beet_net::prelude::*;
@@ -28,6 +32,8 @@ pub struct MultipartPart {
 	media: MediaBytes,
 	/// The part's `Content-Disposition` filename, for a file.
 	filename: Option<SmolStr>,
+	/// The form field the part fills, for a `multipart/form-data` body.
+	name: Option<SmolStr>,
 }
 
 impl MultipartPart {
@@ -36,8 +42,23 @@ impl MultipartPart {
 		Self {
 			media: media.into(),
 			filename: None,
+			name: None,
 		}
 	}
+
+	/// A form field `name` holding `text`.
+	pub fn field(name: impl Into<SmolStr>, text: impl AsRef<str>) -> Self {
+		Self::new(MediaBytes::new_text(text)).with_name(name)
+	}
+
+	/// This part as the form field `name`.
+	pub fn with_name(mut self, name: impl Into<SmolStr>) -> Self {
+		self.name = Some(name.into());
+		self
+	}
+
+	/// The form field the part fills.
+	pub fn name(&self) -> Option<&str> { self.name.as_deref() }
 
 	/// This part as a file named `filename`.
 	pub fn with_filename(mut self, filename: impl Into<SmolStr>) -> Self {
@@ -85,6 +106,36 @@ impl Multipart {
 	/// `multipart/mixed; boundary=beet-part-0`. The boundary is the first of
 	/// `beet-part-<n>` no part holds.
 	pub fn encode(&self) -> (String, Vec<u8>) {
+		self.encode_as(MediaType::MultipartMixed, |part| {
+			part.filename
+				.as_ref()
+				.map(|filename| format!("attachment; filename=\"{filename}\""))
+		})
+	}
+
+	/// The body as a form, `multipart/form-data`, and the `Content-Type`
+	/// naming its boundary: each part's field its name, a file's its
+	/// filename too.
+	pub fn encode_form(&self) -> (String, Vec<u8>) {
+		self.encode_as(MediaType::FormData, |part| {
+			let mut disposition = format!(
+				"form-data; name=\"{}\"",
+				part.name.as_deref().unwrap_or_default()
+			);
+			if let Some(filename) = &part.filename {
+				disposition.push_str(&format!("; filename=\"{filename}\""));
+			}
+			Some(disposition)
+		})
+	}
+
+	/// The body as `media_type`, each part's `Content-Disposition` what
+	/// `disposition` makes of it.
+	fn encode_as(
+		&self,
+		media_type: MediaType,
+		disposition: impl Fn(&MultipartPart) -> Option<String>,
+	) -> (String, Vec<u8>) {
 		let boundary = (0..)
 			.map(|index| format!("beet-part-{index}"))
 			.find(|boundary| {
@@ -105,12 +156,10 @@ impl Multipart {
 				)
 				.as_bytes(),
 			);
-			if let Some(filename) = &part.filename {
+			if let Some(disposition) = disposition(part) {
 				body.extend_from_slice(
-					format!(
-						"Content-Disposition: attachment; filename=\"{filename}\"\r\n"
-					)
-					.as_bytes(),
+					format!("Content-Disposition: {disposition}\r\n")
+						.as_bytes(),
 				);
 			}
 			body.extend_from_slice(b"\r\n");
@@ -118,10 +167,7 @@ impl Multipart {
 			body.extend_from_slice(b"\r\n");
 		}
 		body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-		(
-			format!("{}; boundary={boundary}", MediaType::MultipartMixed),
-			body,
-		)
+		(format!("{media_type}; boundary={boundary}"), body)
 	}
 
 	/// Read `body` by the boundary its `content_type` names.
@@ -157,6 +203,7 @@ impl Multipart {
 			let bytes = bytes.strip_suffix(b"\r\n").unwrap_or(bytes);
 			let mut media_type = MediaType::Text;
 			let mut filename = None;
+			let mut field = None;
 			for line in headers.lines() {
 				let Some((name, value)) = line.split_once(':') else {
 					continue;
@@ -166,13 +213,19 @@ impl Multipart {
 						media_type = MediaType::from_content_type(value.trim());
 					}
 					"content-disposition" => {
-						filename = value
-							.split(';')
-							.filter_map(|param| {
-								param.trim().strip_prefix("filename=")
-							})
-							.next()
-							.map(|name| SmolStr::from(name.trim_matches('"')));
+						let param = |key: &str| {
+							value
+								.split(';')
+								.filter_map(|param| {
+									param.trim().strip_prefix(key)
+								})
+								.next()
+								.map(|found| {
+									SmolStr::from(found.trim_matches('"'))
+								})
+						};
+						filename = param("filename=");
+						field = param("name=");
 					}
 					_ => {}
 				}
@@ -183,6 +236,7 @@ impl Multipart {
 					Bytes::copy_from_slice(bytes),
 				),
 				filename,
+				name: field,
 			});
 		}
 		Self { parts }.xok()
@@ -290,6 +344,30 @@ mod test {
 			.unwrap_err()
 			.status()
 			.xpect_eq(StatusCode::OK);
+	}
+
+	#[beet_core::test]
+	fn encodes_a_form() {
+		let form = Multipart::default()
+			.with_part(MultipartPart::field("model", "whisper-1"))
+			.with_part(
+				MultipartPart::new(MediaBytes::new(MediaType::Wav, vec![1, 2]))
+					.with_name("file")
+					.with_filename("clip.wav"),
+			);
+		let (content_type, body) = form.encode_form();
+		content_type
+			.as_str()
+			.xpect_starts_with("multipart/form-data; boundary=");
+		String::from_utf8_lossy(&body)
+			.to_string()
+			.xpect_contains("Content-Disposition: form-data; name=\"model\"")
+			.xpect_contains(
+				"Content-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"",
+			);
+		Multipart::parse(&content_type, &body)
+			.unwrap()
+			.xpect_eq(form);
 	}
 
 	#[beet_core::test]

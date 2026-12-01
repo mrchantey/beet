@@ -21,11 +21,11 @@ cycle 3: acted in 0.10s (show-image 0.07s | speak-text 0.10s | drive 0.07s)
 - The beet cli with the listed features, ie `cargo install --path crates/beet-cli --all-features` (each entry declares its requirements with `<RequireCfg>` and the command's `--features` verifies them, so a leaner install fails fast with the missing list).
 - `OPENAI_API_KEY` in `.env` (loaded automatically), used by the agent.
 - Assets: `just beet-shared pull`, for the floor-photo fixtures, the fox model, and the perceive-act scene face images. (The website borrows the robot faces into `site/assets` through the `<DirCopy/>` manifest in `site/main.bsx`; this tree is where they are owned.)
-- Optional: the kokoro `tts` command on `PATH` for spoken audio. Without it, speech is logged and skipped.
+- Optional: a Kokoro server on port 9000 speaking OpenAI's audio api (`/v1/audio/speech`), for spoken audio. The heads speak through `beet_av`'s speech seam, natively by the OpenAI audio provider at Kokoro's url, so without one each line is logged and skipped.
 
 ## v1: mock head and body
 
-One process, both clients mocked: the head reads the floor photos and logs the chosen image, the body records the drive command.
+One process, both clients in process: the head takes the floor photos as a scripted `beet_av` camera, speaks each line through Kokoro on the default speaker and logs the chosen image, the body records the drive command. The head names a real camera or speaker by its `camera` and `speaker` props, ie `<MockHead url="ws://127.0.0.1:8338" camera="0"/>` for this machine's first camera (`beet_av` lists them by index and name).
 
 ```sh
 beet --entry=examples/perceive_act/main-v1.bsx
@@ -41,7 +41,7 @@ beet --entry=examples/perceive_act/main-v2.bsx
 
 ## v3: browser head
 
-No in-process clients. A second HTTP server serves a wasm browser head that connects back over the socket, serving the real webcam, Web Speech, and a rendered face. The head capabilities ride the `web_head` feature, which today ships only in the kitchen-sink browser binary (`target/wasm/beet-full.wasm`), so build that first, then run both servers:
+No in-process clients. A second HTTP server serves a wasm browser head that connects back over the socket, serving the webcam and the browser's own speech, both through `beet_av`'s browser backend, and a rendered face. The head capabilities ride the `web_head` feature, which today ships only in the kitchen-sink browser binary (`target/wasm/beet-full.wasm`), so build that first, then run both servers:
 
 ```sh
 just build-wasm-full

@@ -545,6 +545,18 @@ pub fn touch(path: impl AsRef<Path>) -> bevy::prelude::Result {
 		.xok()
 }
 
+/// Create or truncate the file at `path`, its directories first, answering
+/// the open file for writing, ie a child process's log. Native only, since a
+/// browser holds no file handle.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn create_file(path: impl AsRef<Path>) -> FsResult<fs::File> {
+	let path = path.as_ref();
+	if let Some(parent) = path.parent() {
+		fs_ext::create_dir_all(parent)?;
+	}
+	fs::File::create(path).map_err(|err| FsError::io(path, err))
+}
+
 /// Write a file, ensuring the path exists
 pub fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) -> FsResult {
 	let path = path.as_ref();

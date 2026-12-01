@@ -9,14 +9,16 @@ v1. Run it; the socket server default-boots and <WgpuBody> opens the render wind
 `<WgpuBody>` opens a window with the fox over a ground plane and serves `drive` by feeding
 the agent-chosen `DifferentialDrive` into the fox through the agnostic `SetDrive` leaf,
 holding it for the chosen duration then stopping, the same command that will drive the v3
-robot. The head still captures the floor-photo fixtures, speaks via `tts` and logs the chosen image.
+robot. The head still takes the floor-photo fixtures, speaks through a local Kokoro server
+and logs the chosen image.
 
-Needs `OPENAI_API_KEY` (the agent) and the kokoro `tts` on PATH for spoken audio.
+Needs `OPENAI_API_KEY` (the agent) and, for spoken audio, a Kokoro server on port 9000;
+without one each line is logged and skipped.
 -->
 <Fragment>
 	<!-- the fixtures live workspace-relative, so this entry roots there -->
 	<PackageRoot src="../.."/>
-	<RequireCfg cfg="feature:thread && feature:sockets && feature:winit && feature:extra"/>
+	<RequireCfg cfg="feature:thread && feature:sockets && feature:winit && feature:extra && feature:av"/>
 	<Instance document="agent.bsx"/>
 	<!-- in-process clients, each its own socket root -->
 	<MockHead url="ws://127.0.0.1:8338"/>

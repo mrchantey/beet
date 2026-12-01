@@ -32,12 +32,12 @@ serde = ["dep:serde"]
 # `beet` crate's `json` feature shape for whichever sub-crates are deps here.
 json = ["serde", "beet_core/json", "beet_action/json", "beet_net?/json", "beet_router?/json"]
 # The wasm browser head for the perceive-act demo (v3): the `<WebHead>` socket client
-# served to a browser tab, capturing the webcam, speaking via the Web Speech API and
-# rendering an `<img>` face. Wasm-safe: it needs only the socket/router/action surface
+# served to a browser tab, taking photos from the webcam and speaking through the
+# browser, both by `beet_av`'s browser backend, and rendering an `<img>` face. Wasm-safe: it needs only the socket/router/action surface
 # `json` + beet_net + beet_router pull, plus the wasm web-sys deps, NOT the native LLM
 # `beet_thread` the `thread` set drags in. Built into the wasm binary via
 # `beet-cli`'s `web_head` feature.
-perceive_act_web = ["json", "dep:beet_net", "beet_net?/sockets", "dep:beet_router"]
+perceive_act_web = ["json", "dep:beet_net", "beet_net?/sockets", "dep:beet_router", "dep:beet_av", "beet_av/media_devices"]
 # The agent-thread example tool wiring (`ThreadExamplesPlugin`): the thread runtime
 # + its charcell chat UI + the example inline tools, so the `beet` binary can run
 # `examples/thread/*.bsx`. Headless-friendly (no render), so it is independent of
@@ -47,7 +47,7 @@ perceive_act_web = ["json", "dep:beet_net", "beet_net?/sockets", "dep:beet_route
 # `scene` (on top of the `sockets` that `beet_thread` drags in) gives the
 # perceive-act agent the scene-management surface it now uses: `ResetOnDisconnect` on a
 # bound capability socket, so a dropped head/body cleanly resets the scene.
-thread = ["json", "dep:beet_thread", "dep:beet_net", "dep:beet_router", "dep:beet_scene", "beet_router/scene"]
+thread = ["json", "dep:beet_thread", "dep:beet_net", "dep:beet_router", "dep:beet_scene", "beet_router/scene", "dep:beet_av"]
 # The cloudflare/aws deploy example wiring (`InfraExamplesPlugin`): the deploy
 # block/config types + the standalone deploy-action templates, so the `beet`
 # binary runs `examples/infra/*.bsx`. Headless (no render), so independent of
@@ -70,6 +70,9 @@ beet_thread = { workspace = true, features = ["ui"], optional = true }
 beet_net = { workspace = true, features = ["std", "serde", "json"], optional = true }
 beet_router = { workspace = true, features = ["json"], optional = true }
 beet_infra = { workspace = true, optional = true }
+# the perceive-act heads' camera and voice: the device seam, jpeg stills scaled to
+# fit, and a synthesized line resampled to the speaker it plays on
+beet_av = { workspace = true, optional = true, features = ["std", "jpeg", "resample"] }
 # the scenes the perceive-act agent pushes to its body
 beet_scene = { workspace = true, optional = true, features = ["std", "bsx"] }
 
@@ -89,8 +92,8 @@ base64.workspace = true
 harness = false
 
 
-# the wasm browser head (`perceive_act_web`) drives the webcam, Web Speech and the
-# `<img>` face through web-sys. The bindings ride beet_core transitively; these tables
+# the wasm browser head (`perceive_act_web`) renders the `<img>` face and previews the
+# webcam (`beet_av` opens it) through web-sys. The bindings ride beet_core transitively; these tables
 # just add the extra feature gates the head APIs need (mirroring beet_thread's webrtc
 # table). Harmless on a wasm build that leaves `perceive_act_web` off (the module is
 # feature-gated, so nothing references them).
@@ -106,17 +109,9 @@ web-sys = { workspace = true, features = [
 	"Location",
 	"Navigator",
 	"HtmlImageElement",
-	"HtmlCanvasElement",
 	"HtmlVideoElement",
 	"HtmlMediaElement",
-	"CanvasRenderingContext2d",
-	"MediaDevices",
 	"MediaStream",
-	"MediaStreamTrack",
-	"MediaStreamConstraints",
-	"SpeechSynthesis",
-	"SpeechSynthesisUtterance",
-	"Url",
 ] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

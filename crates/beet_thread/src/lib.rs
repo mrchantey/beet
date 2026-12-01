@@ -9,6 +9,8 @@ mod partial;
 #[cfg(feature = "agent")]
 mod providers;
 pub mod realtime;
+#[cfg(feature = "agent")]
+mod speech;
 mod streaming;
 pub mod table;
 mod tool;
@@ -43,6 +45,8 @@ pub mod prelude {
 	pub use crate::realtime::VoiceParams;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::VoiceState;
+	#[cfg(feature = "agent")]
+	pub use crate::speech::*;
 	pub use crate::streaming::*;
 	pub use crate::table::*;
 	pub use crate::tool::*;

@@ -4,8 +4,8 @@ live webcam the agent sees, the head's `info!`/`warn!` log, and the face it show
 one page. Use it to watch a run; `/` is the same head with just the face, fullscreen, for
 a display.
 
-The `<video id="webcam">` is declared here (shared markup contract with `/`) and shown at
-size, so `take-photo`'s captured frames are visible as the live feed. `<RenderConsole>`
+The `<video id="webcam">` is the camera's preview: `take-photo` shows the camera it opens
+here, so the feed the agent sees is visible live. `<RenderConsole>`
 mirrors the head's logs; `<Wasm package entry>` boots the same `web_head` binary and head
 entry as `/`.
 -->

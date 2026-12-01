@@ -3,13 +3,15 @@
 //! Mirrors the in-process `<MockHead>` (the `thread`-gated `perceive_act` module),
 //! but in a browser tab: its own top-level root (route-tree isolation) connecting
 //! back to the agent's socket server as the `head` client, serving `take-photo`
-//! (webcam), `speak-text` (Web Speech) and `show-image` (a rendered `<img>` face).
-//! No `BlobStore`: the webcam replaces disk capture.
+//! (the browser's default camera), `speak-text` (the browser's own speech, declared on
+//! the root as its voice) and `show-image` (a rendered `<img>` face). No `BlobStore`:
+//! the webcam replaces the fixtures.
 //!
-//! The `WhoAmI`/`ClientRole` client primitives and the JSON wire types
-//! ([`DisplayedImage`], [`ShowImageInput`], [`SpeakTextInput`]) come from
+//! The capabilities, the `WhoAmI`/`ClientRole` client primitives and the JSON wire
+//! types ([`DisplayedImage`], [`ShowImageInput`], [`SpeakTextInput`]) come from
 //! `perceive_act_core`, shared verbatim with the native agent - no local mirror.
 use super::*;
+use beet_av::prelude::*;
 use beet_core::prelude::*;
 use beet_net::sockets::*;
 use beet_router::prelude::*;
@@ -37,7 +39,16 @@ pub fn WebHead(
 		ExchangeSocket::json(),
 		Router,
 		ClientRole(SmolStr::new("head")),
-		children![WhoAmI, WebTakePhoto, WebSpeakText, ShowImage],
+		// the voice every `speak-text` below speaks in
+		WebSpeechSynth::default(),
+		children![
+			WhoAmI,
+			TakePhoto {
+				camera: Some(DeviceInfo::DEFAULT.into()),
+			},
+			SpeakText::default(),
+			ShowImage
+		],
 	));
 }
 

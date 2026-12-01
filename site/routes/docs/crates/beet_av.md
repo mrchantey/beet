@@ -22,4 +22,13 @@ Loopback::new(input, output, EchoConfig::default())?
   .await?;
 ```
 
+A camera is a `VideoInput` opened the same way, and since its consumer usually wants one picture rather than every frame, it answers a jpeg still on demand:
+
+```rust,ignore
+let mut camera = VideoInput::open("default").await?;
+let photo = camera.still(StillOptions::default().with_max_edge(1024)).await?;
+```
+
+Speech is a device too, to a caller: a `SpeechSynth` speaks a line and a `SpeechRecognizer` transcribes one, each over whichever provider a scene declares above whoever speaks or listens, a scripted mock in a test, the browser's own speech in a tab, or a model provider's audio api through [beet_thread](/docs/crates/beet_thread). Not every provider can do everything, so each says what it supports and refuses the rest.
+
 Between a device and a wire sit the stages a spoken conversation needs, each behind its feature: resampling to 48 kHz, echo cancellation with noise suppression and gain control, 20 ms Opus packets, and a playout that puts packets back in order, conceals a lost one and drops everything queued at once when the person speaks over it. Nothing here reaches a network: a peer and its tracks are [beet_net](/docs/crates/beet_net)'s, and a provider's conversation over the two is [beet_thread](/docs/crates/beet_thread)'s.

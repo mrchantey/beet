@@ -3,8 +3,8 @@ Perceive-act loop, v3. The same shared always-socket agent (`agent.bsx`) as v1/v
 with NO in-process clients: instead a second server, an `HttpServer`, serves a wasm
 browser head. A browser tab loading the head page boots the wasm `beet` binary, which
 connects back to the agent's socket server as the `head` client and serves `take-photo`
-(the real webcam), `speak-text` (the Web Speech API) and `show-image` (a rendered `<img>`
-face). A device body (eg the esp Alvik) can connect for `drive`; none runs here.
+(the real webcam) and `speak-text` (the browser's own speech), both through `beet_av`'s
+browser backend, and `show-image` (a rendered `<img>` face). A device body (eg the esp Alvik) can connect for `drive`; none runs here.
 
 Two servers in one process, each a child of its own root, both bound to
 all interfaces so a phone on the LAN can load the head page and connect back: the agent's

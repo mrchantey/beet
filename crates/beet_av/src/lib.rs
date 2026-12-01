@@ -5,21 +5,45 @@ extern crate alloc;
 
 beet_core::test_main!();
 
-#[cfg(feature = "action")]
+#[cfg(all(
+	feature = "action",
+	feature = "resample",
+	feature = "echo",
+	feature = "opus",
+	not(target_arch = "wasm32")
+))]
 mod action;
+mod av_plugin;
 mod backend;
 mod device;
 mod process;
+#[cfg(all(feature = "rig", not(target_arch = "wasm32")))]
+mod rig;
 pub mod signal_ext;
+mod speech;
 
 /// The beet_av prelude.
 pub mod prelude {
-	#[cfg(feature = "action")]
+	#[cfg(all(
+		feature = "action",
+		feature = "resample",
+		feature = "echo",
+		feature = "opus",
+		not(target_arch = "wasm32")
+	))]
 	pub use crate::action::*;
-	#[cfg(any(feature = "cpal", feature = "media_devices"))]
+	pub use crate::av_plugin::*;
+	#[cfg(any(
+		feature = "cpal",
+		feature = "camera",
+		feature = "media_devices"
+	))]
 	pub use crate::backend::*;
 	pub use crate::device::*;
 	pub use crate::process::*;
+	#[cfg(all(feature = "rig", not(target_arch = "wasm32")))]
+	pub use crate::rig::*;
 	pub use crate::signal_ext;
+	pub use crate::speech::*;
 	pub(crate) use beet_core::prelude::*;
 }

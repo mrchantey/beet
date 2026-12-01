@@ -132,21 +132,10 @@ mod test {
 	#[beet_core::test]
 	async fn posts_a_photo_each_turn() {
 		let mut app = App::new();
-		app.add_plugins((MinimalPlugins, ThreadPlugin::default()))
-			.init_resource::<PhotoStream>();
-		let store = BlobStore::temp();
-		for index in 0..2u8 {
-			store
-				.insert(
-					&FwdPath::new(format!("assets/floor-photos/{index}.jpg"))
-						.unwrap(),
-					vec![index],
-				)
-				.await
-				.unwrap();
-		}
+		app.add_plugins((MinimalPlugins, ThreadPlugin::default()));
+		let store = TakePhoto::fixture_store(2).await;
 		let root = app.world_mut().spawn((Router, store)).id();
-		app.world_mut().spawn((TakePhoto, ChildOf(root)));
+		app.world_mut().spawn((TakePhoto::default(), ChildOf(root)));
 		let thread = app
 			.world_mut()
 			.spawn((Thread::default(), ChildOf(root)))
