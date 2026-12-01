@@ -184,6 +184,18 @@
 //! </Thread>
 //! ```
 //!
+//! # A reply cut short
+//!
+//! A spoken reply's transcript arrives seconds ahead of its audio, so its
+//! post holds the whole reply long before the speaker has played it. Cut
+//! short, by speech over it, the stop control, voice turning off or a
+//! dropped connection, the post closes as interrupted and keeps what the
+//! provider sent, never trimmed to a guess at what was heard. A model reads
+//! it whole with a note that it was interrupted (the model page,
+//! [`crate::table`], "Note"), as it reads a typed reply cut short, and judges
+//! what may need saying again. The connection open at the cut holds the
+//! provider's own item, truncated to the audio sent.
+//!
 //! # Compaction
 //!
 //! A compacting agent's spoken turn compacts before it asks for its

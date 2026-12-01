@@ -308,7 +308,8 @@ impl ThreadRecords {
 	/// compaction's subject, else the whole of `shown`. Of those, its own
 	/// posts and anyone else's that is not a log, another actor's call and
 	/// its output as one item, and each run of joins, edits and deletions
-	/// between them as one note ([`Self::note`]). An edited post reads as it
+	/// between them as one note ([`Self::note`]), and an interrupted text
+	/// followed by its note ([`Self::interruption_note`]). An edited post reads as it
 	/// now stands; a deleted post, reasoning whoever wrote it and any other
 	/// log stay out, so none splits a run.
 	pub fn model_posts<'a>(
@@ -389,6 +390,7 @@ impl ThreadRecords {
 			};
 			self.push_note(&mut items, &mut noted);
 			items.push(item);
+			items.extend(Self::interruption_note(&view).map(ModelPost::Note));
 		}
 		self.push_note(&mut items, &mut noted);
 		items
@@ -501,6 +503,25 @@ impl ThreadRecords {
 		}
 		ordered.append(&mut held);
 		ordered
+	}
+
+	/// The note an interrupted text is read with, after it: the text stands
+	/// whole as it was written, ie a spoken reply's full transcript, and the
+	/// note says only that it was cut short, so a reader judges what of it
+	/// may need saying again. `None` for any other post.
+	///
+	/// ```text
+	/// <system>Coach was interrupted partway through that post.</system>
+	/// ```
+	pub fn interruption_note(view: &AuthoredPost) -> Option<String> {
+		(view.post.status() == PostStatus::Interrupted
+			&& view.post.kind() == &PostKind::Text)
+			.then(|| {
+				format!(
+					"<system>{} was interrupted partway through that post.</system>",
+					view.actor.name()
+				)
+			})
 	}
 
 	/// Push the note of the run `noted` onto `items`, if any, leaving none.
@@ -1504,6 +1525,49 @@ mod test {
 			.filter(|item| matches!(item, ModelPost::Post(_)))
 			.count()
 			.xpect_eq(2);
+	}
+
+	/// An interrupted text reads whole, followed by a note saying it was
+	/// cut short, whoever wrote it; a completed one has no note.
+	#[beet_core::test]
+	fn an_interrupted_text_reads_whole_with_its_note() {
+		let thread = ThreadId::now();
+		let mut records = ThreadRecords::new();
+		let person = Actor::new("Ann", ActorKind::User).unwrap();
+		let agent = Actor::new("Coach", ActorKind::Agent).unwrap();
+		records.insert_actor(person.clone());
+		records.insert_actor(agent.clone());
+		for (author, text, status) in [
+			(&person, "what should I charge?", PostStatus::Completed),
+			(&agent, "Charge per weekend, then", PostStatus::Interrupted),
+			(&person, "wait, per day", PostStatus::Interrupted),
+		] {
+			records.upsert_post(AgentPost::new_text(
+				author.id().clone(),
+				thread,
+				text,
+				status,
+			));
+		}
+		records
+			.model_posts(&records.shown(..), agent.id(), None)
+			.into_iter()
+			.map(|item| match item {
+				ModelPost::Note(note) => note,
+				item => item.post().unwrap().post.to_string(),
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(
+				[
+					"what should I charge?",
+					"Charge per weekend, then",
+					"<system>Coach was interrupted partway through that post.</system>",
+					"wait, per day",
+					"<system>Ann was interrupted partway through that post.</system>",
+				]
+				.map(String::from)
+				.to_vec(),
+			);
 	}
 
 	/// A post's author is the named actor, else the first User actor the

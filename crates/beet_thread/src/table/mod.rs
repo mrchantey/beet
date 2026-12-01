@@ -96,7 +96,7 @@
 //!
 //! | kind | body | a model reads | a view shows |
 //! | --- | --- | --- | --- |
-//! | `text` | `text` | its text, in its author's role | its text |
+//! | `text` | `text` | its text, in its author's role; interrupted, its whole text then a note saying so | its text |
 //! | `url` | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text | its url |
 //! | `media` | `blob`, `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it | its media type and size |
 //! | `refusal` | `text` | its text, in its author's role | its text |
@@ -320,7 +320,11 @@
 //!   role whoever joined, the reading agent's own join included
 //!   ([`ModelPost::Note`]): it is something that happened, never something
 //!   the agent said. An edit, a deletion and a compaction are read as notes
-//!   too (Posts); no other log reaches a model.
+//!   too (Posts); no other log reaches a model. An interrupted text is read
+//!   whole, as it was written, followed by its own note
+//!   ([`ThreadRecords::interruption_note`]),
+//!   `<system>Coach was interrupted partway through that post.</system>`,
+//!   saying nothing of how much of it landed, which the reader judges.
 //!
 //! # Posting and turns
 //!
