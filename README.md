@@ -31,7 +31,7 @@ The beet project closely resembles the bevy project with modules divided into cr
 - 🐣 near stable: incomplete docs
 - 🐉 highly experimental: here be dragons
 
-The `beet` crate re-exports the crates below behind feature flags. Each can also be used standalone.
+The `beet` crate is the Rust facade. Enable its feature flags to compose capabilities, or depend on the individual libraries below.
 
 ### Core
 
@@ -39,13 +39,15 @@ Cross-platform primitives shared by every other crate.
 
 | Crate                                          | Status | Description                                          |
 | ---------------------------------------------- | ------ | ---------------------------------------------------- |
-| [`beet_core`](crates/beet_core)                | 🦢      | Cross-platform types, extension traits and testing |
-| [`beet_net`](crates/beet_net)                  | 🐣      | Transport agnostic networking      |
-| [`beet_action`](crates/beet_action)            | 🐣      | Entities as functions                 |
-| [`beet_ui`](crates/beet_ui)                    | 🐉      | Interface agnostic XML-like UI trees   |
-| [`beet_router`](crates/beet_router)            | 🐉      | Transport agnostic routing     |
-| [`beet_infra`](crates/beet_infra)              | 🐉      | Infrastructure as code, built on OpenTofu            |
-| [`beet_async`](crates/beet_async)              | 🐉      | Vendored bevy_async bridge for wasm and exclusive world access |
+| [`beet_core`](https://docs.rs/beet_core)                | 🦢      | Cross-platform types, extension traits and testing |
+| [`beet_net`](https://docs.rs/beet_net)                  | 🐣      | Transport agnostic networking      |
+| [`beet_action`](https://docs.rs/beet_action)            | 🐣      | Entities as functions                 |
+| [`beet_scene`](https://docs.rs/beet_scene)      | 🐉      | Document parsing, scene loading, and compilation |
+| [`beet_ui`](https://docs.rs/beet_ui)                    | 🐉      | Entity trees for HTML, the browser DOM, and terminals |
+| [`beet_av`](https://docs.rs/beet_av)            | 🐉      | Audio devices, processing, and codecs |
+| [`beet_router`](https://docs.rs/beet_router)            | 🐉      | Transport agnostic routing     |
+| [`beet_infra`](https://docs.rs/beet_infra)              | 🐉      | Infrastructure as code, built on OpenTofu            |
+| [`beet_async`](https://docs.rs/beet_async)              | 🐉      | Vendored bevy_async bridge for wasm and exclusive world access |
 
 ### Agents & Behavior
 
@@ -68,16 +70,16 @@ let outcome = AsyncPlugin::world()
 
 | Crate                                            | Status | Description                                          |
 | ------------------------------------------------ | ------ | ---------------------------------------------------- |
-| [`beet_thread`](crates/beet_thread)              | 🐉      | Multi-actor chat for humans and agents |
-| [`beet_spatial`](crates/beet_spatial)            | 🐉      | Spatial actions: movement, steering and robotics     |
-| [`beet_ml`](crates/beet_ml)                      | 🐉      | Machine learning actions: embeddings and RL          |
+| [`beet_thread`](https://docs.rs/beet_thread)              | 🐉      | Multi-actor chat for humans and agents |
+| [`beet_spatial`](https://docs.rs/beet_spatial)            | 🐉      | Spatial actions: movement, steering and robotics     |
+| [`beet_ml`](https://docs.rs/beet_ml)                      | 🐉      | Machine learning actions: embeddings and RL          |
 
-### Apps & Tooling
+### Runtime & Tooling
 
 | Crate                                            | Status | Description                                          |
 | ------------------------------------------------ | ------ | ---------------------------------------------------- |
-| [`beet-cli`](crates/beet-cli)                    | 🐉      | The primary entrypoint for a vanilla beet app      |
-| [`beet_extra`](crates/beet_extra)                | 🐉      | Extra components and systems for high-level examples |
+| [`beet-cli`](https://docs.rs/beet-cli)                    | 🐉      | The `beet` command-line runtime |
+| [`beet_extra`](https://docs.rs/beet_extra)                | 🐉      | Extra components and systems for high-level examples |
 
 ## Bevy Versions
 
@@ -93,15 +95,15 @@ let outcome = AsyncPlugin::world()
 
 ## Installation
 
-Install the `beet` cli with [cargo binstall](https://github.com/cargo-bins/cargo-binstall) (or plain `cargo install`), with `--all-features` for the full spectrum of examples:
+Install the `beet` runtime from crates.io with its default capabilities:
 
 ```sh
-cargo binstall beet-cli --all-features
-# or from a checkout, building every capability in
-cargo install --path crates/beet-cli --all-features
+cargo install --locked beet-cli
 ```
 
-Every example documents itself with a `beet` command, eg:
+Use `--features` to add capabilities when installing from source. The [CLI documentation](https://docs.rs/beet-cli) describes how the runtime discovers and loads an entry.
+
+From a Beet checkout, run an example by selecting its entry:
 
 ```sh
 beet --entry=examples/hello

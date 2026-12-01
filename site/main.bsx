@@ -323,7 +323,7 @@ binary serves the records and the comments (`atproto`).
 		title="Beet"
 		app_name="beet-site"
 		description="An Atmospheric OS for homegrown tech"
-		version="0.0.9-dev.16"
+		version="0.0.9"
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>
 	<!-- the logo, drawn in the theme's tones by `scripts/logo.js` (the

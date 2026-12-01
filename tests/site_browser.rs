@@ -71,6 +71,7 @@ async fn verifies_client() {
 	// `Page::click` re-queries on staleness: the client-side router
 	// re-renders the page, invalidating held node references
 	page.navigate(&base).await.unwrap();
+	verify_presentation_videos(&mut page).await;
 	page.click("a[href='/blog']").await.unwrap();
 	page.xpect_url(&format!("{base}/blog")).await;
 	page.click("a[href='/blog/bevys-five-and-beets-alive']")
@@ -221,6 +222,9 @@ async fn verifies_client() {
 			page.navigate(&format!("{base}{path}")).await.unwrap();
 			page.find("body").await;
 			page.xpect_no_horizontal_overflow().await;
+			if path == "/" {
+				verify_presentation_videos(&mut page).await;
+			}
 			// open the drawer: still no overflow with the rail overlaid
 			page.find("#menu-button").await.click().await.unwrap();
 			page.find("#sidebar")
@@ -250,6 +254,36 @@ async fn verifies_client() {
 		.xpect_empty();
 
 	page.kill().await.unwrap();
+}
+
+async fn verify_presentation_videos(page: &mut Browser) {
+	page.evaluate_value(
+		r#"(() => {
+			const frames = [...document.querySelectorAll('main blockquote iframe[src]')];
+			const cap = 30 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+			if (!frames.length) return ['no presentation videos'];
+			return frames.flatMap(frame => {
+				const parent = frame.parentElement;
+				const style = getComputedStyle(parent);
+				const left = parent.getBoundingClientRect().left + parent.clientLeft + parseFloat(style.paddingLeft);
+				const width = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+				const box = frame.getBoundingClientRect();
+				const faults = [];
+				if (Math.abs(box.width - Math.min(width, cap)) > 1)
+					faults.push(`${frame.src}: ${box.width}px wide in a ${width}px column`);
+				if (Math.abs(box.left + box.width / 2 - (left + width / 2)) > 1)
+					faults.push(`${frame.src}: not centered`);
+				if (Math.abs(box.height - box.width * 9 / 16) > 1)
+					faults.push(`${frame.src}: ${box.width}×${box.height} is not 16:9`);
+				return faults;
+			});
+		})()"#,
+	)
+	.await
+	.unwrap()
+	.as_list()
+	.unwrap()
+	.xpect_empty();
 }
 
 /// The logo designer builds its controls from the page's prototypes, lays

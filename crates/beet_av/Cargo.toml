@@ -2,8 +2,8 @@
 name = "beet_av"
 version = { workspace = true }
 edition = { workspace = true }
-description = "Target agnostic audio and video devices, and the processing between a device and a wire"
-documentation = { workspace = true }
+description = "Target-agnostic audio devices, processing, and codecs"
+documentation = "https://docs.rs/beet_av"
 homepage = { workspace = true }
 repository = { workspace = true }
 license = { workspace = true }

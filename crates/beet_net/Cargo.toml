@@ -2,8 +2,8 @@
 name = "beet_net"
 version.workspace = true
 edition.workspace = true
-description = "Transport agnostic networking for bevy applications."
-documentation.workspace = true
+description = "Transport-agnostic networking and storage for Bevy"
+documentation = "https://docs.rs/beet_net"
 homepage.workspace = true
 repository.workspace = true
 license.workspace = true

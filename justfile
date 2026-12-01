@@ -582,7 +582,7 @@ patch:
 	cargo set-version --bump patch
 
 publish *args:
-	cargo publish --workspace --allow-dirty --no-verify {{ args }}
+	cargo publish --workspace --exclude rsx_site {{ args }}
 
 # Cargo search but returns one line
 search *args:

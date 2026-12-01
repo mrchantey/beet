@@ -3,9 +3,9 @@ name = "beet_core"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/beet_core"
 license.workspace = true
-readme.workspace = true
+readme = "README.md"
 description = "Core utilities and types for other beet crates"
 repository.workspace = true
 

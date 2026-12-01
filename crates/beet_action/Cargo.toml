@@ -2,8 +2,8 @@
 name = "beet_action"
 version.workspace = true
 edition.workspace = true
-description = "Entities as async functions."
-documentation.workspace = true
+description = "Composable async actions backed by Bevy entities"
+documentation = "https://docs.rs/beet_action"
 homepage.workspace = true
 repository.workspace = true
 license.workspace = true

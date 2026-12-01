@@ -2,8 +2,9 @@
 name = "beet_scene"
 version.workspace = true
 edition.workspace = true
-description = "Turns documents into scenes, and instantiates scenes within one another."
-documentation.workspace = true
+readme = "README.md"
+description = "Document parsing, loading, and compilation for beet scenes"
+documentation = "https://docs.rs/beet_scene"
 homepage.workspace = true
 repository.workspace = true
 license.workspace = true

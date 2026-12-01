@@ -1,8 +1,6 @@
 #![doc = include_str!("../README.md")]
 //!
-//! See `agent/plans/bevy_async.md` for the exclusive-bridge patch
-//! ([`AsyncWorld::exclusive`]).
-//!
+
 //! Invariants of this crate:
 //!
 //! - Normal rust safety invariants for &mut World (aliasing)

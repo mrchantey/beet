@@ -89,7 +89,7 @@ stays, an inert tag in a lean build.
 -->
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
-	<PackageConfig title="Beet" app_name="beet" description="An Atmospheric OS for homegrown tech" version="0.0.9-dev.16"/>
+	<PackageConfig title="Beet" app_name="beet" description="An Atmospheric OS for homegrown tech" version="0.0.9"/>
 	<RunWasm/>
 	<BuildWasm/>
 	<Check/>

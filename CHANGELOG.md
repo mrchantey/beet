@@ -1,6 +1,14 @@
 # Changelog
 
 
+## 0.0.9
+
+- Moves to Bevy 0.20. `beet_action` provides async actions as entities, including control flow for behaviors and workflows.
+- Adds `beet_scene` for loading BSX and other documents as scenes, and compiling package branches to scene and package records.
+- Makes `beet-cli` a runtime for data-driven entries. An entry declares its own commands, routes, and servers instead of relying on commands built into the binary.
+- Adds `beet_ui` for rendering entity trees to HTML, the browser DOM, and character-cell terminals.
+- Adds ATProto package records and storage, OpenTofu infrastructure declarations, and stored threads for people and agents.
+
 ## 0.0.8
 
 ### `beet_flow`

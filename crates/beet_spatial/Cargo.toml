@@ -3,7 +3,7 @@ name = "beet_spatial"
 version = { workspace = true }
 edition = { workspace = true }
 description = "Spatial actions built upon beet_action"
-documentation = { workspace = true }
+documentation = "https://docs.rs/beet_spatial"
 homepage = { workspace = true }
 repository = { workspace = true }
 license = { workspace = true }

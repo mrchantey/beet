@@ -1,15 +1,8 @@
 # beet_ui
 
-Agnostic structured data representations in Bevy ECS.
+Builds user interfaces as Bevy entity trees. The same tree can render to HTML, the browser DOM, or a character-cell terminal.
 
-
-beet_ui borrows the concepts of `Nodes`, `Elements` and `Attributes` from xml, however beet prioritizes runtime behavior over static formats.
-
-Unlike xml beet leans into the composable nature of ECS.
-- A node may contain both an [`Element`] and a [`Value`].
-- The [`Value`] type is used for both an xml text node and an attribute value.
-- A [`Value`] node may have children
-- Empty nodes are considered fragments
+A node composes ordinary ECS components. An [`Element`] names a tag, [`Value`] represents text or an attribute value, and the `Attributes` relation connects an element to its attributes. A node may hold both an element and a value, a value may have children, and an empty node is a fragment.
 
 ```rust
 # use beet_ui::prelude::*;
@@ -21,27 +14,18 @@ let my_node = World::new().spawn((
 	related!(Attributes[
 		(Attribute::new("style"), Value::new("color: pink"))
 	]),
-	// descendents may be an Element or Value node
+	// children can carry Element or Value components
 	children![
 		Value::new("Hello world!")
 	]
 ));
 ```
 
-## Integrations
+## Rendering
 
-Various formats are provided out of the box, and come in one of two flavors:
+Renderers walk the entity tree. The HTML renderer writes markup, the terminal renderer paints character cells, and the browser renderer paints the DOM and patches it as the world changes.
 
-### Parsers
-
-Parsers accept a stream of bytes and diff them against an entity.
-
-
-### Renderers
-
-Renderers walk a tree of nodes and perform some action like appending a html buffer or initializing a persistent ui. The same tree can target HTML, the charcell terminal renderer, or (on wasm) the browser's DOM, painted once and patched in place as the world changes.
-
-### Input
+## Input
 
 Each interactive renderer delivers its input as the same renderer-agnostic events (`PointerDown`/`PointerUp`, `Focus`, a control's `Value`, `Submit`), so a widget never knows which surface it is on: the terminal bridges its bytes through bevy's input messages and a hit test, the browser delegates the document's events to the painted entities (`DomInputPlugin`).
 

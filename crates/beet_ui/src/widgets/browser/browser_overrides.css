@@ -77,12 +77,17 @@ iframe {
 	display: block;
 	width: 100%;
 	max-width: 30rem;
-	margin-inline: auto;
 	/* clears the following block, replacing the per-post `<br/>` spacers */
 	margin-bottom: 2rem;
 	aspect-ratio: 16 / 9;
 	height: auto;
 	border: 0;
+}
+
+/* The generated prose margin shorthand follows this sheet. Keep its block
+   spacing without letting it override the embed's horizontal centering. */
+iframe[src] {
+	margin-inline: auto;
 }
 
 /* Images never overflow their column: cap at the content width and keep aspect

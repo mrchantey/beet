@@ -745,32 +745,36 @@ mod test {
 		)
 	}
 
-	/// `held_chat.bsx`'s url space with its agent mocked and a linger of
-	/// zero: two surfaces on `chat/rust` are answered once, one on `chat/go`
-	/// sits in a thread of its own, and coming back to `chat/rust` after
-	/// teardown makes no model call until the person posts.
+	/// Two surfaces on `chat/rust` share a held thread, `chat/go` gets its own,
+	/// and revisiting `chat/rust` after teardown waits for the person to post.
 	#[beet_core::test]
-	async fn the_held_chat_example() {
-		let entry = include_str!("../../../../examples/thread/held_chat.bsx");
-		let start = entry.find("<FsStore").unwrap();
-		let end = entry.find("</Router>").unwrap();
-		let routes = entry[start..end]
-			.replace(
-				r#"<FsStore path="target/held_chat" {JsonTableStore}>"#,
-				"<Fragment>",
-			)
-			.replace("</FsStore>", "</Fragment>")
-			.replace(
-				r#"HoldThread{source:Document("templates/HeldChat.bsx")}"#,
-				r#"HoldThread{source:Document("templates/HeldChat.bsx"), until:Unattended("0s")}"#,
-			);
-		let template =
-			include_str!("../../../../examples/thread/templates/HeldChat.bsx")
-				.replace("ModelStreamer{provider:OpenAi}", "MockPostStreamer");
+	async fn holds_one_chat_per_topic() {
 		let (mut app, router, store) = url_space_in(
 			thread_app(),
-			&[("templates/HeldChat.bsx", &template)],
-			&routes,
+			&[(
+				"HeldChat.bsx",
+				r#"<Thread {Sequence}>
+					<CreateActor name="System" kind="System">
+						<CreatePost text="You are a friendly expert. Discuss the topic the person names, briefly."/>
+					</CreateActor>
+					<Repeat>
+						<Sequence>
+							<Fallback>
+								<LastWord actor="agent"/>
+								<CreateActor name="Agent" kind="Agent" {MockPostStreamer}/>
+							</Fallback>
+							<CreateActor name="User" kind="User" {UserInput}/>
+						</Sequence>
+					</Repeat>
+				</Thread>"#,
+			)],
+			r#"<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("HeldChat.bsx"), until:Unattended("0s")})}>
+				<template>
+					<Thread bx:ref="chat" {PageWindow}/>
+					<ThreadView {OfThread($chat)}/>
+					<CreatePostForm {OfThread($chat)}/>
+				</template>
+			</Route>"#,
 		)
 		.await;
 		let first = open_page(&mut app, router, "chat/rust").await;

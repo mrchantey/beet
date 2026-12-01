@@ -3,10 +3,10 @@ name = "beet_infra"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/beet_infra"
 license.workspace = true
-readme.workspace = true
-description = "Terraform configuration represented as high level Bevy scenes"
+readme = "README.md"
+description = "Infrastructure as code with Bevy scenes and OpenTofu"
 repository.workspace = true
 
 

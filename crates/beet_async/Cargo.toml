@@ -3,10 +3,10 @@ name = "beet_async"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-documentation.workspace = true
+documentation = "https://docs.rs/beet_async"
 license.workspace = true
-readme.workspace = true
-description = "Vendored bevy_async bridge"
+readme = "README.md"
+description = "Async access to a Bevy world on native and WebAssembly"
 repository.workspace = true
 
 [features]

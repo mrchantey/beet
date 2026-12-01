@@ -1,10 +1,10 @@
 # beet_av
 
-Audio and video devices as a target agnostic seam, and the processing that sits between a device and a wire: echo cancellation, resampling and codecs.
+Target-agnostic audio devices and the processing between a device and a transport, including echo cancellation, resampling, and codecs.
 
 ## What it holds
 
-- **The device seam.** Code that wants a microphone asks for an `AudioInput` by device name and never names a backend. `AudioInput` and `AudioOutput` are handles over a stream of frames, each frame plain PCM carrying its rate and channels, so a test builds one over a scripted stream with no backend installed at all. The seam is shaped so a camera could follow it: nothing in it is audio only where video would need otherwise.
+- **The device seam.** Code that wants a microphone asks for an `AudioInput` by device name and never names a backend. `AudioInput` and `AudioOutput` are handles over a stream of frames, each frame plain PCM carrying its rate and channels, so a test builds one over a scripted stream with no backend installed at all.
 - **The processing.** Resampling to and from 48 kHz (`resample`), echo cancellation, noise suppression and gain control against the audio that actually played (`echo`), and 20 ms Opus frames (`opus`).
 - **No device by default.** A runtime with no device declared has none, and nothing opens a microphone on its own.
 

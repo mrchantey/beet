@@ -365,9 +365,7 @@ mod test {
 	/// The scene's [`GoTo`] references bind, so each state jumps to the next.
 	#[beet_core::test]
 	async fn state_machine_scene_runs() {
-		run_scene(include_str!(
-			"../../../../examples/action/state_machine.bsx"
-		))
+		run_scene(include_str!("../../tests/fixtures/state_machine.bsx"))
 		.await
 		.xpect_eq(Outcome::PASS);
 	}
@@ -376,7 +374,7 @@ mod test {
 	/// attacks resolve, so the fight runs until someone falls.
 	#[beet_core::test]
 	async fn malenia_scene_runs() {
-		run_scene(include_str!("../../../../examples/action/malenia.bsx"))
+		run_scene(include_str!("../../tests/fixtures/malenia.bsx"))
 			.await
 			.xpect_eq(Outcome::FAIL);
 	}

@@ -2,8 +2,8 @@
 name = "beet_ui"
 version.workspace = true
 edition.workspace = true
-description = "Interface agnostic ui trees"
-documentation.workspace = true
+description = "Bevy UI trees for HTML, browser DOM, and terminal rendering"
+documentation = "https://docs.rs/beet_ui"
 homepage.workspace = true
 repository.workspace = true
 license.workspace = true
