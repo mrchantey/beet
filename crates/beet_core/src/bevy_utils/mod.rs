@@ -43,6 +43,8 @@ pub mod app_ext;
 mod async_commands;
 #[cfg(feature = "bevy_async")]
 mod async_task;
+#[cfg(feature = "bevy_async")]
+mod in_flight;
 // the app runner needs a sleep/yield + task pool, so it is std-only
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 mod async_runner;
@@ -93,6 +95,8 @@ pub use despawn_after::*;
 pub use entity_target_event::*;
 pub use error_report::*;
 pub use group::*;
+#[cfg(feature = "bevy_async")]
+pub(crate) use in_flight::*;
 pub use install::*;
 pub use on_spawn::*;
 #[cfg(feature = "std")]

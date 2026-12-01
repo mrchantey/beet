@@ -20,7 +20,8 @@ impl CliApp {
 		// this binary's cargo features, spawned before the entry loads so its
 		// `<RequireCfg/>` and any `--required-features` verify against them. The
 		// primary registration, ie the one an unprefixed requirement resolves to.
-		app.world_mut().spawn(crate::registration::cli());
+		app.world_mut()
+			.spawn(crate_registration!().with_skip_prefix());
 		// the windowed render path's window lifecycle + screenshot harness. The
 		// facade's `BeetPlugins` links winit windowless (a capability, not a
 		// window); the binary owns the lifecycle (continuous updates,

@@ -127,12 +127,12 @@ struct FsWatcherTask {
 fn start_fs_watcher(mut world: DeferredWorld, cx: HookContext) {
 	let entity = cx.entity;
 	let watcher = world.entity(entity).get::<FsWatcher>().unwrap().clone();
-	let Some(spawner) = world.get_resource::<AsyncSpawner>().cloned() else {
+	if !world.contains_resource::<AsyncSpawner>() {
 		world.commands().queue(|_: &mut World| -> Result {
 			bevybail!("an FsWatcher needs the AsyncPlugin")
 		});
 		return;
-	};
+	}
 	let (kill_tx, kill_rx) = async_channel::bounded::<()>(1);
 	// try: on a spawn-then-despawn in the same flush the insert is dropped,
 	// closing the channel and ending the task before it starts watching.
@@ -156,7 +156,7 @@ fn start_fs_watcher(mut world: DeferredWorld, cx: HookContext) {
 		};
 		let watch = async {
 			// parked on the os, idle: only handling an event is work
-			while let Ok(ev) = spawner.idle(rx.recv()).await {
+			while let Ok(ev) = AsyncSpawner::idle(rx.recv()).await {
 				let ev = match ev {
 					Ok(ev) => ev,
 					Err(errs) => {

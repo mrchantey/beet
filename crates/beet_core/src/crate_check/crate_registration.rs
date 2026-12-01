@@ -177,10 +177,11 @@ mod test {
 			.version()
 			.to_string()
 			.xpect_eq(env!("CARGO_PKG_VERSION"));
-		// enabled for beet_core's tests
+		// whatever set the suite runs under, recorded exactly as compiled
 		registration.has_feature("std").xpect_true();
-		// a beet_core feature its tests never enable
-		registration.has_feature("embedded").xpect_false();
+		registration
+			.has_feature("embedded")
+			.xpect_eq(cfg!(feature = "embedded"));
 		registration.has_feature("default").xpect_false();
 	}
 

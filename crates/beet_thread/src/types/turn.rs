@@ -46,7 +46,8 @@ pub struct InterruptOnPost;
 pub async fn UserInput(cx: ActionContext) -> Result<Outcome> {
 	let (signal, posted) = OnceValue::oneshot();
 	cx.caller.insert(PersonTurn(Some(signal))).await?;
-	posted.wait().await;
+	// waiting on a person is not work
+	AsyncSpawner::idle(posted.wait()).await;
 	Ok(Pass(()))
 }
 

@@ -524,13 +524,20 @@ async fn long_chat_compacts_on_the_mock() {
 		.xpect_contains("TURN-11 ");
 	// only the conversation is left: each compaction thread despawned, a
 	// later turn's compaction settled first, since it runs on past the turn
-	// that started it. Waited on rather than settled: the conversation's
-	// behavior parks on the person, so its tasks never go idle.
+	// that started it
 	app_ext::update_until(&mut app, |world| {
 		world
 			.query_filtered::<(), With<Thread>>()
 			.iter(world)
 			.count() == 1
+	})
+	.await
+	.xpect_true();
+	// and the conversation parked on the person counts idle, waiting on a
+	// person being no work, nor a caller waiting on that wait: the served
+	// `TuiServer`, a listener, is all that is left in flight
+	app_ext::update_until(&mut app, |world| {
+		world.resource::<AsyncSpawner>().in_flight() == 1
 	})
 	.await
 	.xpect_true();

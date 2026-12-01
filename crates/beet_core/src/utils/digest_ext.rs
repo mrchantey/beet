@@ -1,5 +1,5 @@
-//! Digests as lowercase hex, over bytes or a file, generic over the
-//! [`Digest`] the caller picks (`sha2::Sha256`, `md5::Md5`): one spelling
+//! Digests as lowercase hex or a `u64`, over bytes or a file, generic over
+//! the [`Digest`] the caller picks (`sha2::Sha256`, `md5::Md5`): one spelling
 //! of the hex loop and one chunked file read, rather than each site's own.
 use crate::prelude::*;
 pub use digest::Digest;
@@ -7,6 +7,17 @@ pub use digest::Digest;
 /// The digest of `bytes` as lowercase hex.
 pub fn hex<D: Digest>(bytes: &[u8]) -> String {
 	to_hex(D::digest(bytes).as_slice())
+}
+
+/// The leading eight bytes of the digest of `bytes`, big endian: a short id
+/// the same on every target. Prefer it to [`FixedHasher`] for a value two
+/// builds must agree on, whose output differs between a native and a wasm32
+/// build.
+pub fn prefix_u64<D: Digest>(bytes: &[u8]) -> u64 {
+	let digest = D::digest(bytes);
+	let mut prefix = [0u8; 8];
+	prefix.copy_from_slice(&digest.as_slice()[..8]);
+	u64::from_be_bytes(prefix)
 }
 
 /// The digest of the file at `path` as lowercase hex, read in chunks so a
@@ -38,12 +49,20 @@ pub fn to_hex(bytes: &[u8]) -> String {
 	bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-#[cfg(all(test, feature = "fs", not(target_arch = "wasm32")))]
+#[cfg(test)]
 mod test {
 	use crate::prelude::*;
 
+	/// Pinned, so a wasm and a native run of this suite prove they agree.
+	#[crate::test]
+	fn prefix_is_target_independent() {
+		digest_ext::prefix_u64::<sha2::Sha256>(b"")
+			.xpect_eq(0xe3b0c44298fc1c14);
+	}
+
 	/// The hex of bytes and of a file holding the same bytes agree, through
 	/// md5 as any store's stat spells it.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 	#[crate::test]
 	fn file_and_bytes_agree() {
 		let dir = TempDir::new_ws().unwrap();

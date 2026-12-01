@@ -27,15 +27,10 @@ mod worker_entry;
 #[cfg(all(target_arch = "wasm32", feature = "web_sw"))]
 mod sw_entry;
 
-// this binary's compiled cargo features, which only it knows; the shared entry
-// loader is `LaunchPlugin`.
-pub mod registration;
-
 pub mod prelude {
 	pub use crate::cli_app::*;
 	#[cfg(not(target_arch = "wasm32"))]
 	pub use crate::commands::*;
-	pub use crate::registration;
 	#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
 	pub use crate::render::*;
 	#[cfg(all(target_arch = "wasm32", feature = "web_sw"))]

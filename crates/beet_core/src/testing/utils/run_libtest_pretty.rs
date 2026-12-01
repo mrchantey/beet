@@ -6,18 +6,18 @@
 use crate::prelude::*;
 use crate::testing::utils::*;
 
-/// Run libtest with pretty filenames for unit tests, exiting with libtest's
+/// Run libtest with pretty filenames for unit tests. libtest exits with its
 /// failure code when a test fails.
 pub fn test_runner(tests: &[&test::TestDescAndFn]) {
 	let args = env_ext::args()
 		.into_iter()
 		.map(|arg| arg.to_string())
 		.collect::<Vec<_>>();
-	let renamed = apply_filenames(tests);
-	// renamed tests are no longer sorted, which the entry point keeps
-	let code = test::test_main(&args, &renamed.iter().collect::<Vec<_>>());
+	let tests = apply_filenames(tests);
+	// renamed tests are no longer sorted, and `test_main` keeps them unsorted
+	let code = test::test_main(&args, &tests.iter().collect::<Vec<_>>());
 	if code != std::process::ExitCode::SUCCESS {
-		std::process::exit(101);
+		std::process::exit(test::ERROR_EXIT_CODE.into());
 	}
 }
 

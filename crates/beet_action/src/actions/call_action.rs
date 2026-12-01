@@ -112,9 +112,12 @@ struct CallRx<Out> {
 }
 
 impl<Out> CallRx<Out> {
+	/// Awaits the output with the caller counted idle: the callee's own task
+	/// carries the work, so a chain of calls parked on an idle leaf, ie a
+	/// person's turn, lets the world settle.
 	async fn wait(self) -> Result<Out> {
 		let Self { recv, guard } = self;
-		let output = recv.wait().await;
+		let output = AsyncSpawner::idle(recv.wait()).await;
 		// released once the output has landed, when there is nothing left to stop
 		drop(guard);
 		output
@@ -372,6 +375,45 @@ mod test {
 		drop_call(&mut world, outer, inner).await;
 		landed.get().xpect_false();
 		world.get::<ActionCalls>(inner).unwrap().len().xpect_eq(0);
+	}
+
+	/// A caller awaiting a call counts idle, the callee's task carrying the
+	/// work: a chain parked on an idle leaf reads idle, one on a working leaf
+	/// counts the leaf alone.
+	#[beet_core::test]
+	async fn a_caller_counts_idle_while_its_call_runs() {
+		for (leaf_idle, in_flight) in [(true, 0), (false, 1)] {
+			let mut world = AsyncPlugin::world();
+			let leaf = world
+				.spawn(Action::<(), Outcome>::new_async(
+					move |_cx: ActionContext| async move {
+						let parked = futures_lite::future::pending::<()>();
+						if leaf_idle {
+							AsyncSpawner::idle(parked).await;
+						} else {
+							parked.await;
+						}
+						Outcome::PASS
+					},
+				))
+				.id();
+			let caller = world
+				.spawn(Action::<(), Outcome>::new_async(
+					move |cx: ActionContext| async move {
+						cx.world().entity(leaf).call::<(), Outcome>(()).await
+					},
+				))
+				.id();
+			world
+				.commands()
+				.entity(caller)
+				.call((), OutHandler::<Outcome>::default());
+			AsyncRunner::settle_async_tasks(&mut world).await;
+			world
+				.resource::<AsyncSpawner>()
+				.in_flight()
+				.xpect_eq(in_flight);
+		}
 	}
 
 	/// A call made with a handler has no caller to leave, so it lands.

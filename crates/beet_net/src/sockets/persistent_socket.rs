@@ -59,10 +59,6 @@ impl PersistentSocket {
 /// settle never waits on a server that is not up.
 async fn connection_loop(entity: AsyncEntity) -> Result {
 	let config = entity.get_cloned::<PersistentSocket>().await?;
-	let spawner = entity
-		.world()
-		.with(|world: &mut World| world.resource::<AsyncSpawner>().clone())
-		.await;
 	// the reader task signals every connection end into this channel
 	let (closed_send, closed_recv) = writer_channel::Sender::<()>::unbounded();
 	entity.insert(SocketClosedNotify(closed_send)).await?;
@@ -86,7 +82,7 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 						"socket connect to {} failed ({err}), retrying in {delay:?}",
 						config.url
 					);
-					spawner.idle(time_ext::sleep(delay)).await;
+					AsyncSpawner::idle(time_ext::sleep(delay)).await;
 					// end cleanly if the entity (its scene) was despawned while we
 					// backed off, so a swapped-out client dialling an unreachable
 					// server does not retry forever. The connected path is covered
@@ -101,8 +97,7 @@ async fn connection_loop(entity: AsyncEntity) -> Result {
 		entity.insert(socket).await?;
 		// park until the connection dies, then go round again. The brief sleep
 		// damps a hot loop against a server that accepts then instantly drops.
-		spawner
-			.idle(closed_recv.recv())
+		AsyncSpawner::idle(closed_recv.recv())
 			.await
 			.ok_or_else(|| bevyhow!("socket closed channel dropped"))?;
 		warn!("socket closed: {}, reconnecting", config.url);

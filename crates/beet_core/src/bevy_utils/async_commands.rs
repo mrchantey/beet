@@ -44,6 +44,7 @@
 //! }
 //! ```
 
+use super::Counted;
 use crate::prelude::*;
 pub use beet_async::AsyncWorld;
 use beet_async::BridgeError;
@@ -186,7 +187,7 @@ type SpawnLocalFut = Pin<Box<dyn 'static + Future<Output = ()>>>;
 pub struct AsyncSpawner(Arc<AsyncSpawnerInner>);
 
 struct AsyncSpawnerInner {
-	/// Shared with every task's [`InFlight`], which so holds the count alone
+	/// Shared with every task's [`TaskCount`], which so holds the count alone
 	/// rather than the spawner.
 	in_flight: Arc<AtomicUsize>,
 	backend: SpawnBackend,
@@ -605,55 +606,13 @@ impl AsyncSpawner {
 		task
 	}
 
-	/// Await `fut` with the calling task counted idle rather than in flight,
-	/// for a listener parked on an outside event (a file watcher, an accept
-	/// loop) whose wait is not work: a settle then returns while it waits, and
-	/// it counts again from the moment `fut` resolves.
-	///
-	/// Only for a task spawned on this spawner, which holds the count it
-	/// releases.
-	pub async fn idle<Out>(&self, fut: impl Future<Output = Out>) -> Out {
-		/// Restores the released count on drop, so a task dropped mid-wait
-		/// still holds the one its own [`InFlight`] releases.
-		struct Idle<'a>(&'a AtomicUsize);
-		impl Drop for Idle<'_> {
-			fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
-		}
-		self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
-		let _idle = Idle(&self.0.in_flight);
-		fut.await
-	}
-
-	/// Wraps `fut` so the in-flight counter is held for as long as it lives.
-	///
-	/// The decrement rides an RAII guard, not the end of the future: a task that
-	/// panics or is dropped mid-flight must still release its count, or the
-	/// world never reads as idle again and every
-	/// [`AsyncRunner::settle_async_tasks`] after it burns the whole frame cap.
+	/// Wraps `fut` so it counts in flight for as long as it lives.
 	fn count<Fut: Future<Output = ()>>(
 		&self,
 		fut: Fut,
 	) -> impl Future<Output = ()> + use<Fut> {
-		let guard = InFlight::acquire(&self.0.in_flight);
-		async move {
-			fut.await;
-			drop(guard);
-		}
+		Counted::new(fut, &self.0.in_flight)
 	}
-}
-
-/// One count on [`AsyncSpawner::in_flight`], released on drop.
-struct InFlight(Arc<AtomicUsize>);
-
-impl InFlight {
-	fn acquire(count: &Arc<AtomicUsize>) -> Self {
-		count.fetch_add(1, Ordering::SeqCst);
-		Self(count.clone())
-	}
-}
-
-impl Drop for InFlight {
-	fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); }
 }
 
 /// The tasks spawned through an entity, cancelled with it.
@@ -2332,24 +2291,6 @@ mod test {
 			AsyncRunner::tick(app.world()).await;
 		}
 		ran.get().xpect_false();
-	}
-
-	/// A task parked through [`AsyncSpawner::idle`] reads idle while it waits
-	/// and releases exactly its own count once it ends.
-	#[crate::test]
-	async fn idle_releases_the_count_while_parked() {
-		let mut app = test_app();
-		let spawner = app.world().resource::<AsyncSpawner>().clone();
-		let (open, gate) = OnceValue::<()>::oneshot();
-		let parked = spawner.clone();
-		spawner
-			.spawn_local(async move { parked.idle(gate.wait()).await })
-			.detach();
-		AsyncRunner::tick(app.world()).await;
-		spawner.in_flight().xpect_eq(0);
-		open.signal(());
-		AsyncRunner::flush_async_tasks(app.world_mut()).await;
-		spawner.in_flight().xpect_eq(0);
 	}
 
 	/// Dropping a world drops the tasks still pending on its executor, even one

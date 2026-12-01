@@ -32,11 +32,10 @@ impl ClassName {
 
 	/// An inline class keyed on a one-off rule's declaration `source`, so a
 	/// server and a wasm built from different sources mint the same name: a
-	/// one-off rule is a pure function of what it declares.
+	/// one-off rule is a pure function of what it declares. Hashed through a
+	/// digest, never [`FixedHasher`], which differs between the two targets.
 	pub fn from_inline_source(source: &str) -> Self {
-		Self::Inline(source.bytes().fold(0u64, |acc, byte| {
-			acc.wrapping_mul(31).wrapping_add(byte as u64)
-		}))
+		Self::Inline(digest_ext::prefix_u64::<sha2::Sha256>(source.as_bytes()))
 	}
 
 	/// The string used when matching against [`Selector::Class`],

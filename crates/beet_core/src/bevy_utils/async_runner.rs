@@ -153,10 +153,11 @@ impl AsyncRunner {
 	/// `in_flight` hits zero, so it can exit inside such a synchronous-only
 	/// window before the follow-up task spawns. This waits for stable idle.
 	///
-	/// A listener parked on an outside event counts idle while it waits
-	/// ([`AsyncSpawner::idle`], ie a file watcher). Any other task that never
-	/// completes (eg an http/socket listener) keeps it from settling, so it
-	/// returns at the safety cap instead of hanging indefinitely.
+	/// A task parked on an outside event counts idle while it waits
+	/// ([`AsyncSpawner::idle`]: a file watcher, a person's turn, a caller
+	/// awaiting a call). Any other task that never completes (eg an http or
+	/// socket server) keeps it from settling, so it returns at the safety cap
+	/// instead of hanging indefinitely.
 	pub async fn settle_async_tasks(world: &mut World) {
 		// idle frames needed to bridge an event → `Changed` → spawn latency
 		const STABLE_IDLE_FRAMES: usize = 8;

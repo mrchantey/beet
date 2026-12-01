@@ -126,9 +126,9 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	WorkerEnv::to_worker_response(response).await
 }
 
-/// The [`BlobVersion`] of `path`, the rebuild marker. `None` when the head
-/// lookup fails or the object is absent, in which case every request
-/// rebuilds (a safe, if slower, fallback).
+/// The [`BlobVersion`] of `path`, the rebuild marker. `None` when `path` is
+/// not a valid store path, the head lookup fails or the object is absent, in
+/// which case every request rebuilds (a safe, if slower, fallback).
 async fn head_version(
 	store: &R2WorkersStore,
 	path: &str,
