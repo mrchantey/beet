@@ -223,16 +223,17 @@ const BeetLogo = (() => {
 	 * embedded `prefers-color-scheme` rule, so one file follows the viewer, ie a
 	 * favicon.
 	 */
-	function svg(params = {}, tones, { tight = true } = {}) {
+	function svg(params = {}, tones, { tight = true, squareFit = false } = {}) {
 		const p = { ...DEFAULTS, ...params };
 		const { beets, stem, center } = geometry(p);
 		// The loose preview leaves room for the zero-gap outline around the same pivot.
 		const framed = tight ? [...beets, stem] : [...beets, stem, ...geometry({ ...p, gap: 0 }).beets];
-		// Fit at the green midpoint to keep the zoom scale independent of the crop center.
-		const fit = [center[0], greenMidpoint(beets, p.round)];
-		const baseSize = fittedSize(fit, framed.flatMap(shape => shape.points), p.padding + p.stroke);
+		const points = framed.flatMap(shape => shape.points);
+		// Fit at the green midpoint to keep the standard logo's zoom independent of its crop center.
+		const fit = squareFit ? boundsMidpoint(points) : [center[0], greenMidpoint(beets, p.round)];
+		const baseSize = fittedSize(fit, points, p.padding + p.stroke);
 		const size = baseSize / p.zoom;
-		const [minX, minY] = sub(center, [size / 2, size / 2]);
+		const [minX, minY] = sub(squareFit ? fit : center, [size / 2, size / 2]);
 
 		// each paint a slot with its color per mode, its attribute the light one
 		// where the mode is auto
@@ -296,18 +297,18 @@ ${beetPaths}
 	}
 
 	/**
-	 * The files the site serves, each transparent and centered on the triangle:
-	 * `logo.svg` following the viewer's scheme (the favicon), and
-	 * `logo-light.svg` and `logo-dark.svg` for a page to show by its own scheme,
-	 * and the favicon for a dark system. The entry `<ScriptDerivation>` calls,
-	 * handed the theme's tones as the `ThemeTones` resource it declares.
+	 * Transparent logo artwork and the unpadded tab sources.
+	 * The entry's `<ScriptDerivation>` supplies the `ThemeTones` resource.
 	 */
 	function files({ ThemeTones: tones }, params = {}) {
 		const published = { ...params, backgroundOpacity: 0 };
+		const tab = { ...published, zoom: 1, padding: 0 };
 		return {
 			"logo.svg": svg({ ...published, mode: "auto" }, tones),
 			"logo-light.svg": svg({ ...published, mode: "light" }, tones),
 			"logo-dark.svg": svg({ ...published, mode: "dark" }, tones),
+			"tab-light.svg": svg({ ...tab, mode: "auto" }, tones, { squareFit: true }),
+			"tab-dark.svg": svg({ ...tab, mode: "dark" }, tones, { squareFit: true }),
 		};
 	}
 
@@ -384,6 +385,14 @@ ${rects}
 			return t > 0 && t < 1 ? [from, to, (1 - t) ** 2 * from + 2 * (1 - t) * t * peak + t ** 2 * to] : [from, to];
 		}));
 		return (Math.min(...heights) + Math.max(...heights)) / 2;
+	}
+
+	/** Midpoint of the artwork's horizontal and vertical bounds. */
+	function boundsMidpoint(points) {
+		return [0, 1].map(axis => {
+			const coordinates = points.map(point => point[axis]);
+			return (Math.min(...coordinates) + Math.max(...coordinates)) / 2;
+		});
 	}
 
 	/** Side length of the smallest padded square around `center` holding every point. */

@@ -53,7 +53,7 @@ title = "Beet"
 <!--- The scene format is built for standardization, so other software can read what you made.-->
 <!--- Use a git repo as the source of truth if that is how you like to work.-->
 
-A great way to learn more at this stage is by checking out a past presentation.
+Beet is a person-centered operating system with [ATProto](https://atproto.com) as its file system and [Bevy](https://bevy.org) as its kernel. A great way to learn more at this stage is by checking out a past presentation.
 
 > ### Tool Engines
 > 

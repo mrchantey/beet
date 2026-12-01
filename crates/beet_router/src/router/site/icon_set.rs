@@ -14,8 +14,8 @@
 //! | file | what asks for it |
 //! | --- | --- |
 //! | `favicon.ico` | holding 16, 32 and 48, the tab's raster for a browser without svg favicons, and for one asking for `/favicon.ico` by convention |
-//! | `favicon.svg` | emitted only when the source is itself svg, so it scales rather than being traced |
-//! | `favicon-dark.svg` | emitted only for a `dark` svg, below |
+//! | `favicon.svg` | the `favicon` override or the main SVG source |
+//! | `favicon-dark.svg` | the `favicon_dark` override or the `dark` SVG source |
 //! | `icon-180-background.png` | `apple-touch-icon`, opaque so iOS does not fill transparency with black |
 //! | `icon-192.png`, `icon-512.png` | the web app manifest, the Android home screen and the splash |
 //! | `icon-512-maskable.png` | the `maskable` purpose, below |
@@ -30,6 +30,12 @@
 //! than the svg, so a browser drawing svg favicons takes the svg: a raster
 //! listed at the tab's own sizes (a 16 and a 32 png) wins it instead, and the
 //! favicon stops following anything the svg does.
+//!
+//! # Tab artwork
+//!
+//! `favicon` and `favicon_dark` accept separate SVG drawings for the browser
+//! tab. The light override also supplies the ICO frames. Neither changes the
+//! PNG exports, web app manifest, or publication icon.
 //!
 //! # Dark
 //!
@@ -97,16 +103,22 @@ pub async fn IconSet(
 	/// The source image, a raster at least 512 square or an svg.
 	#[field]
 	src: FwdPath,
-	/// The favicon for a dark system, an svg, see the module docs.
+	/// The SVG source for dark regular icons.
 	#[field]
 	dark: Option<FwdPath>,
+	/// Overrides the tab artwork and ICO with this SVG.
+	#[field]
+	favicon: Option<FwdPath>,
+	/// Overrides the tab artwork for a dark system with this SVG.
+	#[field]
+	favicon_dark: Option<FwdPath>,
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
-	let icon_set = IconSet { src, dark };
-	let bytes = cx.input.get(&icon_set.src).await?;
-	let dark = match &icon_set.dark {
-		Some(dark) => Some(cx.input.get(dark).await?.to_vec()),
-		None => None,
+	let icon_set = IconSet {
+		src,
+		dark,
+		favicon,
+		favicon_dark,
 	};
 	let (tones, package) = cx
 		.world()
@@ -125,9 +137,9 @@ pub async fn IconSet(
 		.await;
 	cfg_if! {
 		if #[cfg(feature = "site_images")] {
-			icon_set.derive(&cx.input, &bytes, dark, &tones, &package).await
+			icon_set.derive(&cx.input, &tones, &package).await
 		} else {
-			let _ = (bytes, dark, tones, package);
+			let _ = (tones, package);
 			bevybail!(
 				"deriving the icon set from `{}` needs the `site_images` feature",
 				icon_set.src
@@ -182,11 +194,11 @@ impl IconSet {
 	pub fn new(src: impl Into<FwdPath>) -> Self {
 		Self {
 			src: src.into(),
-			dark: None,
+			..default()
 		}
 	}
 
-	/// This set with `dark` as the favicon for a dark system.
+	/// Sets the SVG source for dark regular icons and the default dark favicon.
 	pub fn with_dark(self, dark: impl Into<FwdPath>) -> Self {
 		Self {
 			dark: Some(dark.into()),
@@ -208,16 +220,33 @@ impl IconSet {
 					.flat_map(u32::to_le_bytes)
 					.collect::<Vec<_>>(),
 			));
-		self.dark.iter().fold(derivation, |derivation, dark| {
-			derivation.with_input(dark.clone())
-		})
+		self.additional_sources()
+			.fold(derivation, |derivation, path| {
+				derivation.with_input(path.clone())
+			})
+	}
+
+	fn additional_sources(&self) -> impl Iterator<Item = &FwdPath> {
+		[&self.dark, &self.favicon, &self.favicon_dark]
+			.into_iter()
+			.flatten()
+	}
+
+	fn favicon_source(&self) -> Option<&FwdPath> {
+		self.favicon
+			.as_ref()
+			.or_else(|| self.is_svg().then_some(&self.src))
+	}
+
+	fn dark_favicon_source(&self) -> Option<&FwdPath> {
+		self.favicon_dark.as_ref().or(self.dark.as_ref())
 	}
 
 	/// The store path of the 512, unpadded, which a standard.site publication
 	/// carries as its icon.
 	pub fn publication_icon(&self) -> FwdPath { self.png(Self::LARGEST) }
 
-	/// Whether the source is svg, which adds `favicon.svg` to the set.
+	/// Whether the main artwork is SVG.
 	pub fn is_svg(&self) -> bool { Self::is_svg_path(&self.src) }
 
 	/// Whether `path` names an svg.
@@ -243,10 +272,10 @@ impl IconSet {
 			format!("{0}x{0}", Self::ICO_LINKED),
 			self.path(&Self::FAVICON_ICO),
 		)];
-		if self.is_svg() {
+		if self.favicon_source().is_some() {
 			links.push(IconLink {
 				dark_href: self
-					.dark
+					.dark_favicon_source()
 					.is_some()
 					.then(|| Self::href(&self.path(&Self::FAVICON_DARK_SVG))),
 				..link(
@@ -305,61 +334,73 @@ impl IconSet {
 	/// The maskable safe zone, as a fraction of the width.
 	const SAFE_ZONE: f32 = 0.8;
 
-	/// Write every file of the set into `store` from the source `bytes`,
-	/// answering the document: the source's provenance and the files written.
+	/// Writes the set and returns its input provenance and outputs.
 	async fn derive(
 		&self,
 		store: &BlobStore,
-		bytes: &[u8],
-		dark: Option<Vec<u8>>,
 		tones: &ThemeTones,
 		package: &PackageConfig,
 	) -> Result<EntityBody> {
+		let mut inputs: HashMap<_, _> = HashMap::default();
+		inputs.insert(&self.src, store.get(&self.src).await?.to_vec());
+		for path in self.additional_sources() {
+			if !Self::is_svg_path(path) {
+				bevybail!("icon artwork override `{path}` must be SVG");
+			}
+			inputs.insert(path, store.get(path).await?.to_vec());
+		}
+		if self.dark.is_some() && !self.is_svg() {
+			bevybail!(
+				"icon set `{}`: a `dark` source requires an SVG main source",
+				self.src
+			);
+		}
+		if self.favicon_dark.is_some() && self.favicon_source().is_none() {
+			bevybail!(
+				"icon set `{}`: a `favicon_dark` override requires a light SVG favicon",
+				self.src
+			);
+		}
 		let background = |scheme| {
 			tones
 				.resolve(scheme, material::colors::Background)
 				.map(|color| color.to_srgba())
 		};
 		let light = background(ColorScheme::Light)?;
-		let dark_source = dark
+		let dark_source = self
+			.dark
 			.as_ref()
-			.map(|bytes| -> Result<_> {
-				if !self.is_svg()
-					|| !self.dark.as_ref().is_some_and(Self::is_svg_path)
-				{
-					bevybail!(
-						"icon set `{}`: a `dark` favicon requires two SVG sources",
-						self.src
-					);
-				}
+			.map(|path| -> Result<_> {
 				Ok((
-					bytes.clone(),
+					inputs[path].clone(),
 					background(ColorScheme::Dark)?.to_u8_array(),
 				))
 			})
 			.transpose()?;
+		let favicon = self.favicon.as_ref().map(|path| inputs[path].clone());
 		let tints = ThemeTints::new(tones)?;
-		let (icon_set, source) = (self.clone(), bytes.to_vec());
+		let (icon_set, source) = (self.clone(), inputs[&self.src].clone());
 		let rasters = async_ext::unblock(move || {
-			icon_set.rasters(&source, light.to_u8_array(), dark_source)
+			icon_set.rasters(&source, light.to_u8_array(), dark_source, favicon)
 		})
 		.await?;
 		let mut outputs = DerivationOutputs::default();
 		for (path, raster) in rasters {
 			outputs.write(store, path, raster).await?;
 		}
-		if self.is_svg() {
-			outputs
-				.write(store, self.path(&Self::FAVICON_SVG), bytes.to_vec())
-				.await?;
+		for (name, path) in [
+			(&Self::FAVICON_SVG, self.favicon_source()),
+			(&Self::FAVICON_DARK_SVG, self.dark_favicon_source()),
+		] {
+			if let Some(path) = path {
+				outputs
+					.write(store, self.path(name), inputs[path].clone())
+					.await?;
+			}
 		}
-		let mut sources = vec![ProvenanceSource::file(self.src.clone(), bytes)];
-		if let (Some(path), Some(dark)) = (&self.dark, dark) {
-			sources.push(ProvenanceSource::file(path.clone(), &dark));
-			outputs
-				.write(store, self.path(&Self::FAVICON_DARK_SVG), dark)
-				.await?;
-		}
+		let sources = core::iter::once(&self.src)
+			.chain(self.additional_sources())
+			.map(|path| ProvenanceSource::file(path.clone(), &inputs[path]));
 		outputs
 			.write(
 				store,
@@ -378,6 +419,7 @@ impl IconSet {
 		bytes: &[u8],
 		background: [u8; 4],
 		dark: Option<(Vec<u8>, [u8; 4])>,
+		favicon: Option<Vec<u8>>,
 	) -> Result<Vec<(FwdPath, Vec<u8>)>> {
 		let source = IconSource::decode(self, bytes)?;
 		let mut rasters = self.png_variants(&source, "", background)?;
@@ -389,7 +431,12 @@ impl IconSet {
 			self.path(&Self::MASKABLE),
 			source.padded(Self::LARGEST, background)?,
 		));
-		rasters.push((self.path(&Self::FAVICON_ICO), source.ico()?));
+		let favicon =
+			favicon.as_deref().map(IconSource::decode_svg).transpose()?;
+		rasters.push((
+			self.path(&Self::FAVICON_ICO),
+			favicon.as_ref().unwrap_or(&source).ico()?,
+		));
 
 		rasters.xok()
 	}
@@ -477,9 +524,7 @@ impl IconSource {
 	/// the set.
 	pub(crate) fn decode(icon_set: &IconSet, bytes: &[u8]) -> Result<Self> {
 		if icon_set.is_svg() {
-			let options = resvg::usvg::Options::default();
-			return Self::Svg(resvg::usvg::Tree::from_data(bytes, &options)?)
-				.xok();
+			return Self::decode_svg(bytes);
 		}
 		let image = image::load_from_memory(bytes)?.into_rgba8();
 		let (width, height) = image.dimensions();
@@ -497,6 +542,11 @@ impl IconSource {
 			);
 		}
 		Self::Raster(image).xok()
+	}
+
+	fn decode_svg(bytes: &[u8]) -> Result<Self> {
+		let options = resvg::usvg::Options::default();
+		Self::Svg(resvg::usvg::Tree::from_data(bytes, &options)?).xok()
 	}
 
 	/// The source fit centered in a `size` square, transparent around a source
@@ -855,6 +905,57 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_true();
+	}
+
+	#[beet_core::test]
+	async fn uses_separate_tab_artwork() {
+		const LIGHT: FwdPath = fwd_path!("branding/logo.svg");
+		const TAB: FwdPath = fwd_path!("branding/tab-light.svg");
+		const TAB_DARK: FwdPath = fwd_path!("branding/tab-dark.svg");
+		let svg = |fill: &str| {
+			format!(
+				r#"<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><rect width="16" height="16" fill="{fill}"/></svg>"#
+			)
+		};
+		let mut world = icon_world();
+		let store = BlobStore::temp();
+		for (path, fill) in [(LIGHT, "red"), (TAB, "blue"), (TAB_DARK, "green")]
+		{
+			store.insert(&path, svg(fill)).await.unwrap();
+		}
+		let entity = world
+			.spawn(IconSet {
+				favicon: Some(TAB),
+				favicon_dark: Some(TAB_DARK),
+				..IconSet::new(LIGHT)
+			})
+			.flush();
+		ensure(&mut world, entity, &store).await;
+		for (path, fill) in [
+			(fwd_path!("branding/favicon.svg"), "blue"),
+			(fwd_path!("branding/favicon-dark.svg"), "green"),
+		] {
+			store
+				.get(&path)
+				.await
+				.unwrap()
+				.xpect_eq(svg(fill).into_bytes());
+		}
+		image(&store, "branding/favicon.ico")
+			.await
+			.get_pixel(8, 8)
+			.0
+			.xpect_eq([0, 0, 255, 255]);
+		image(&store, "branding/icon-512.png")
+			.await
+			.get_pixel(256, 256)
+			.0
+			.xpect_eq([255, 0, 0, 255]);
+		store.insert(&TAB, svg("yellow")).await.unwrap();
+		ensure(&mut world, entity, &store)
+			.await
+			.to_string()
+			.xpect_eq(format!("file `{TAB}` changed"));
 	}
 
 	/// A `dark` svg is written beside the set and linked as the svg link's
