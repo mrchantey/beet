@@ -832,7 +832,7 @@ required-features = ["action", "rand"]
 name = "perceive_act_scenes"
 path = "tests/perceive_act_scenes.rs"
 harness = false
-required-features = ["thread", "extra", "av", "sockets", "router", "fs", "testing"]
+required-features = ["thread", "extra", "av", "sockets", "router", "fs", "testing", "compile"]
 
 [[test]]
 name = "thread_scenes"

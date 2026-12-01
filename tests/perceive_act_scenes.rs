@@ -12,8 +12,7 @@ const AGENT: &str = include_str!("../examples/perceive_act/agent.bsx");
 /// `source` with nothing booting on load: no server called once ready.
 fn unbooted(source: &str) -> String { source.replace(", CallOnReady", "") }
 
-/// Parse + spawn `entry` beneath a package holding the agent it instances, its
-/// model mocked, returning the app once the build settles.
+/// Build `entry` from a compiled package holding the mocked agent.
 async fn load(entry: &str) -> App {
 	let mut app = App::new();
 	app.add_plugins(MinimalPlugins)
@@ -32,15 +31,24 @@ async fn load(entry: &str) -> App {
 		)
 		.await
 		.unwrap();
-	let scene = BsxParser::spawn(app.world_mut(), &unbooted(entry)).unwrap();
+	package
+		.insert(&fwd_path!("main.bsx"), unbooted(entry))
+		.await
+		.unwrap();
 	let root = app
 		.world_mut()
-		.spawn((PackageFiles::new(package.clone()), package))
+		.spawn((PackageFiles::new(package.clone()), package.clone()))
 		.id();
-	app.world_mut().entity_mut(scene).insert(ChildOf(root));
-	app.world_mut().flush();
-	AsyncRunner::settle_async_tasks(app.world_mut()).await;
-	app.world_mut().flush();
+	app.world_mut()
+		.run_async_local_then(async move |world| {
+			LinkedPackage::compile_documents(&world, &package)
+				.await?
+				.build_entry(&world, root)
+				.await
+		})
+		.await
+		.unwrap();
+	TemplatePending::settle_owned(app.world_mut()).await;
 	app
 }
 
