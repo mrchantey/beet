@@ -24,7 +24,7 @@ Beet is a person-centered operating system with [ATProto](https://atproto.com) a
 
 ## Crates
 
-The beet project closely resembles the bevy project with modules divided into crates which can be selected via feature flags.
+The beet project structure closely resembles Bevy with modules divided into crates which can be selected via feature flags.
 
 **readiness meter**
 - 🦢 ready to go: documented and tested
