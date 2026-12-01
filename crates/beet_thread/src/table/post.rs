@@ -334,6 +334,12 @@ impl Post {
 	}
 
 	pub fn id(&self) -> PostId { self.id }
+	/// This post under `id`, ie one minted when what it records began, so
+	/// it sorts there: a spoken utterance's, as its speech started.
+	pub fn with_id(mut self, id: PostId) -> Self {
+		self.id = id;
+		self
+	}
 	pub fn author(&self) -> &ActorId { &self.author }
 	pub fn thread(&self) -> ThreadId { self.thread }
 	pub fn kind(&self) -> &PostKind { &self.kind }

@@ -62,6 +62,21 @@ impl StoredSecret {
 		}
 	}
 
+	/// The record `label` in the nearest [`SecretStore`] at or above
+	/// `entity`, else the launch's environment ([`EnvSecretStore`]), its
+	/// absence a fault naming the secrets document: the key a provider
+	/// declared on a scene reads as it calls, ie `OPENAI_API_KEY`.
+	pub fn nearest(world: &mut World, entity: Entity, label: &str) -> Self {
+		let store = world
+			.with_state::<AncestorQuery<&SecretStore>, _>(|stores| {
+				stores.get(entity).ok().cloned()
+			})
+			.unwrap_or_else(|| SecretStore::new(EnvSecretStore));
+		Self::new(store, SecretRef::new(label)).required(alloc::format!(
+			"set the `{label}` record, ie in `secrets.toml`"
+		))
+	}
+
 	/// The same secret with absence a fault, the error naming `supplied_by`,
 	/// the step that supplies the value.
 	pub fn required(mut self, supplied_by: impl Into<String>) -> Self {

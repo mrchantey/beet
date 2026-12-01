@@ -10,8 +10,8 @@ use beet_core::prelude::*;
 pub struct OpenAiProvider;
 
 impl OpenAiProvider {
-	/// The record the API key is read from.
-	pub const AUTH_ENV: &str = "OPENAI_API_KEY";
+	/// The record the API key is read from, the realtime api's too.
+	pub const AUTH_ENV: &str = crate::realtime::RealtimeApi::AUTH_ENV;
 
 	/// Provider slug for OpenAI.
 	pub const PROVIDER_SLUG: &str = "openai";

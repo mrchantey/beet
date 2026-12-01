@@ -605,6 +605,10 @@ av_media_devices = ["av", "beet_av/media_devices"]
 # The voice pipeline: resampling, echo cancellation and Opus, the last native
 # only, so `<AudioLoopback>` resolves natively.
 av_pipeline = ["av", "beet_av/resample", "beet_av/echo", "beet_av/opus"]
+# A spoken thread's native realtime connection: beet_thread's WebRTC peer on
+# this machine's microphone and speaker, the default transport of every
+# `RealtimeStreamer`. Native only.
+voice = ["thread", "av_cpal", "av_pipeline", "beet_thread/webrtc"]
 
 [dependencies]
 bevy = { workspace = true }

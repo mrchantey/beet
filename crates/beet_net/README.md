@@ -10,6 +10,7 @@ The `Request` / `Response` pattern is generalized and not tied to any transport,
 - **Cross-platform clients**: HTTP clients for sending requests (ureq, reqwest and WASM backends)
 - **Object storage**: Store-based storage abstraction (filesystem, S3, etc.)
 - **Sockets**: WebSocket client and server
+- **WebRTC peer** (`webrtc`, native): `RtcPeer`, one Opus send track and one data channel it opens itself, as a realtime client offers them
 - **Action-based exchanges**: Request/response handling via `Action<Request, Response>` from `beet_action`
 
 ## Servers and lifecycle verbs
@@ -120,6 +121,7 @@ App::new()
 | `russh_client` / `russh_server` | SSH client and server |
 | `webdriver` | WebDriver browser automation client: BiDi sessions, auto-waiting finds, trusted input (a secret typed without a trace), console/network collectors, cookies, persistent profiles, screenshots and PDF export |
 | `mdns` / `udp` | mDNS service discovery and UDP sockets |
+| `webrtc` | `RtcPeer`, a WebRTC peer on webrtc-rs's smol runtime with no tokio, native only: one Opus send track and one data channel, its offer taken after ICE gathering completes and each candidate its answer bundles added explicitly, since webrtc-rs dials a TCP candidate only when added so. No devices: `beet_thread`'s realtime connection joins it to `beet_av` |
 | `rustls-tls` | Use rustls for TLS |
 | `native-tls` | Use native TLS implementation |
 | `secure` | TLS serving: the `Tls` component (self-signed dev cert or provided PEM files) |

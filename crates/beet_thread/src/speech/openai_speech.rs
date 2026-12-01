@@ -126,7 +126,10 @@ impl OpenAiSpeechSynth {
 		};
 		let entity = cx.entity;
 		world.commands().queue(move |world: &mut World| {
-			let key = resolve_key(world, entity, declared.key.as_deref());
+			let key = declared
+				.key
+				.as_deref()
+				.map(|label| StoredSecret::nearest(world, entity, label));
 			world
 				.entity_mut(entity)
 				.insert(SpeechSynth::new(OpenAiSynth { declared, key }));
@@ -143,30 +146,15 @@ impl OpenAiSpeechRecognizer {
 		};
 		let entity = cx.entity;
 		world.commands().queue(move |world: &mut World| {
-			let key = resolve_key(world, entity, declared.key.as_deref());
+			let key = declared
+				.key
+				.as_deref()
+				.map(|label| StoredSecret::nearest(world, entity, label));
 			world.entity_mut(entity).insert(SpeechRecognizer::new(
 				OpenAiRecognizer { declared, key },
 			));
 		});
 	}
-}
-
-/// The record `label` in the nearest [`SecretStore`] at or above `entity`,
-/// else the launch's environment.
-fn resolve_key(
-	world: &mut World,
-	entity: Entity,
-	label: Option<&str>,
-) -> Option<StoredSecret> {
-	let label = label?;
-	let store = world
-		.with_state::<AncestorQuery<&SecretStore>, _>(|stores| {
-			stores.get(entity).ok().cloned()
-		})
-		.unwrap_or_else(|| SecretStore::new(EnvSecretStore));
-	StoredSecret::new(store, SecretRef::new(label))
-		.required(format!("set the `{label}` record, ie in `secrets.toml`"))
-		.xsome()
 }
 
 /// `request` with the bearer `key` holds, if any.

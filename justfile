@@ -498,6 +498,14 @@ test-av-speech-browser *args:
 test-cli-rig *args:
 	cargo test -p beet-cli --test rig --features thread,sockets,extra,av {{ args }} -- --include-ignored
 
+# Spoken threads on the audio rig against the live OpenAI Realtime API: turn
+# based, semi duplex and full duplex calls in this process on the rig's devices,
+# the last two again with the speaker fed back into the microphone, each
+# recording, transcript and measurement kept in `.agents/tmp/rig/voice/`. Small
+# paid calls.
+test-voice-rig *args:
+	cargo test -p beet-cli --test voice_rig --features voice {{ args }} -- --include-ignored
+
 # The native browser-driving smoketests: the beet_net webdriver suite against
 # local fixtures, and the example pages booting the wasm binary in the tab (which
 # build it first). Same PATH deps.

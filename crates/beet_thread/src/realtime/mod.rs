@@ -5,8 +5,9 @@
 //! turns, interrupts, sessions, notes and the three shapes are the thread
 //! model's words, defined once in the [`table`](crate::table) module docs;
 //! every word below is audio on those, and holds for every provider. The
-//! provider here is OpenAI's Realtime API ([guide], [reference]); its
-//! generated event and session types are this module's `types`.
+//! provider here is OpenAI's Realtime API ([guide], [reference]), its events
+//! [`RealtimeClientEvent`] and [`RealtimeServerEvent`] and its session
+//! [`RealtimeSession`].
 //!
 //! [guide]: https://platform.openai.com/docs/guides/realtime
 //! [reference]: https://platform.openai.com/docs/api-reference/realtime
@@ -53,15 +54,20 @@
 //!   provider responding on its own must never speak outside the agent's
 //!   turn.
 //!   The same type serves every target: the browser's own peer on wasm, a
-//!   native peer with a microphone, or a transport installed at runtime
+//!   native peer with a microphone and a speaker ([`NativeRealtime`], the
+//!   `webrtc` feature), or a transport installed at runtime
 //!   ([`RealtimeConnection::set_transport`]), as the http transport is. A
 //!   scene may declare its own above the agent ([`RealtimeTransport`]), which
 //!   its connections take instead.
 //! - **The provider's session.** The session settings a connection opens
-//!   with and updates (`RealtimeSession`, `RealtimeSessionCreateRequest`):
-//!   instructions, voice, transcription, voice detection and tools. It is the
-//!   provider's word, and never a thread model session, which is an actor's
-//!   join.
+//!   with and updates ([`RealtimeSession`]): instructions, voice,
+//!   transcription, voice detection and tools. It is the provider's word, and
+//!   never a thread model session, which is an actor's join.
+//! - **Key.** The bearer a connection calls its provider with, read through
+//!   the agent's nearest `SecretStore` as the connection opens, never at the
+//!   call site: an api key natively, an ephemeral one in a browser, minted
+//!   where the api key is kept ([`RealtimeApi::client_secret`]), since a
+//!   browser must never hold the api key itself.
 //! - **Mock.** `MockRealtime{script}`, a declared transport per instance
 //!   playing scripted server events and recording every client event it
 //!   receives, so a spoken thread is tested as `MockPostStreamer` tests a
@@ -129,8 +135,9 @@
 //!   agent speaks. For that agent, speech starting is the post it is about to
 //!   be, as the provider's voice detection or a local one reports it, and is
 //!   `InterruptTurn`, beet's own: the provider is told to cancel and never
-//!   left to decide, queued audio is dropped at once and the item truncated
-//!   to what was heard (the connection's `silence`), the post in progress
+//!   left to decide, queued audio is dropped at once, the provider's and
+//!   the speaker's, which truncates the item to what was sent (the
+//!   connection's `silence`), the post in progress
 //!   closes as interrupted, the turn's tool calls are cancelled, and the
 //!   `Sequence` moves to the person. The provider's own interruption is off,
 //!   so every provider behaves alike.
@@ -203,7 +210,9 @@
 //!
 //! - **Built.** Both halves on one machine: a browser tab, whose peer carries
 //!   the microphone and the `oai-events` data channel together, and a native
-//!   runtime with a microphone, its events on the same channel.
+//!   runtime with a microphone and a speaker ([`NativeRealtime`]), its events
+//!   on the same channel and its devices named by the agent's streamer
+//!   (`RealtimeStreamer{microphone, speaker}`).
 //! - **Limit.** A remote surface, a browser tab or an ssh terminal whose
 //!   person is elsewhere while the thread, its tools and the provider's key
 //!   stay in the runtime, needs the provider's server side connection to the
@@ -216,6 +225,10 @@ use connect_webrtc::connect_webrtc;
 mod mock_realtime;
 #[cfg(feature = "agent")]
 pub use mock_realtime::*;
+#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
+mod native_realtime;
+#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
+pub use native_realtime::*;
 mod realtime_api;
 pub use realtime_api::*;
 #[cfg(feature = "action")]
@@ -228,6 +241,8 @@ mod realtime_event;
 pub use realtime_event::*;
 mod realtime_mapper;
 pub use realtime_mapper::*;
+mod realtime_session;
+pub use realtime_session::*;
 #[cfg(feature = "action")]
 mod realtime_streamer;
 #[cfg(feature = "action")]
@@ -236,5 +251,3 @@ pub use realtime_streamer::*;
 mod voice_state;
 #[cfg(feature = "action")]
 pub use voice_state::*;
-mod types;
-pub use types::*;

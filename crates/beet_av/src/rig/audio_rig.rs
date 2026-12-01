@@ -15,6 +15,8 @@ pub struct AudioRig;
 pub struct Probe {
 	/// The rate of both sides.
 	pub rate: u32,
+	/// When the first sample was captured, so an instant maps to a sample.
+	pub started: Instant,
 	/// What the virtual microphone heard.
 	pub mic: Vec<f32>,
 	/// What the virtual speaker played.
@@ -129,15 +131,19 @@ impl Probe {
 		assert_eq!(format.channels, 2, "the probe is stereo");
 		let record = async {
 			let mut samples = Vec::new();
+			let mut started = None;
 			let start = Instant::now();
 			while start.elapsed() < duration {
-				samples.extend(probe.next().await.unwrap().unwrap().samples);
+				let frame = probe.next().await.unwrap().unwrap();
+				started.get_or_insert(frame.at);
+				samples.extend(frame.samples);
 			}
-			samples
+			(samples, started.unwrap_or(start))
 		};
-		let (samples, _) = future::zip(record, play).await;
+		let ((samples, started), _) = future::zip(record, play).await;
 		Self {
 			rate: format.rate,
+			started,
 			mic: samples.iter().step_by(2).copied().collect(),
 			speaker: samples.iter().skip(1).step_by(2).copied().collect(),
 		}

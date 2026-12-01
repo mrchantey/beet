@@ -29,21 +29,13 @@ pub enum RealtimeClientEvent {
 	/// Cancel the response in progress.
 	#[serde(rename = "response.cancel")]
 	ResponseCancel,
-	/// Drop the audio the provider has queued for the speaker, a WebRTC
-	/// connection's, sent after a cancel.
+	/// Drop the audio the provider holds for the speaker, a WebRTC
+	/// connection's, sent with a cancel: the provider sends a response's
+	/// audio as it plays, so the rest would arrive after a cancel alone.
+	/// Clearing it also truncates the item it was speaking to what it sent,
+	/// so the conversation holds only what was heard.
 	#[serde(rename = "output_audio_buffer.clear")]
 	OutputAudioClear,
-	/// Cut an item's audio to what was heard, so the conversation holds only
-	/// that.
-	#[serde(rename = "conversation.item.truncate")]
-	ItemTruncate {
-		/// The assistant item cut.
-		item_id: SmolStr,
-		/// The content part cut, its audio.
-		content_index: u32,
-		/// How much of its audio was heard.
-		audio_end_ms: u32,
-	},
 }
 
 /// An item of a realtime conversation.

@@ -21,18 +21,31 @@ action = ["dep:beet_action"]
 # The model-provider layer: the async-openai-backed completions protocol and the
 # per-provider streamer constructors. Rides `action`, since a streamer is an
 # action and the completions mapper drives one.
-agent = ["action", "dep:async-openai"]
+agent = ["action", "dep:async-openai", "dep:beet_av"]
 # Reactive chat UI on top of beet_ui: the `ThreadView` charcell widget and the
 # `ThreadRecords` -> `Document` projection. Pulls beet_ui's template + charcell
 # (`tui`) stack plus the reactive document chain.
 ui = ["dep:beet_ui", "action"]
+# A native realtime connection (`NativeRealtime`): `beet_net`'s WebRTC peer
+# joined to `beet_av`'s microphone and speaker through its capture and playout,
+# installed as the default transport. Native only; it needs what `beet_av`'s
+# `cpal` and `opus` need to build.
+webrtc = [
+	"action",
+	"dep:beet_av",
+	"beet_net/webrtc",
+	"beet_av/cpal",
+	"beet_av/resample",
+	"beet_av/echo",
+	"beet_av/opus",
+]
 
 [dependencies]
 beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "ureq", "json"] }
 beet_core = { workspace = true, features = ["std", "serde","bevy_reflect_documentation"] }
 # the speech seam the audio api providers implement, resampling a 24 kHz clip
 # to the speaker it plays on
-beet_av = { workspace = true, features = ["std", "resample"] }
+beet_av = { workspace = true, optional = true, features = ["std", "resample"] }
 beet_router = { workspace = true, features = ["json"] }
 beet_action = { workspace = true, optional = true, features = ["std", "reflect", "json"] }
 beet_ui = { workspace = true, optional = true, features = ["tui", "template", "json"] }
@@ -45,7 +58,6 @@ thiserror.workspace = true
 async-lock.workspace = true
 async-channel.workspace = true
 base64.workspace = true
-serde_with = "3.12"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # the browser's microphone for a realtime connection's peer

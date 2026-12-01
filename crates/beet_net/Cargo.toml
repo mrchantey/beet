@@ -235,7 +235,15 @@ russh_client = [
 # A WebRTC peer, its tracks carrying encoded frames and its data channels,
 # native only. webrtc-rs on its smol runtime, the async-* crates underneath,
 # so no tokio; its DTLS uses `ring`, as the rest of this crate's tls does.
-webrtc = ["std", "dep:webrtc", "dep:rtc", "webrtc?/runtime-smol"]
+webrtc = [
+	"std",
+	"dep:webrtc",
+	"dep:rtc",
+	"webrtc?/runtime-smol",
+	"dep:async-trait",
+	"dep:async-channel",
+	"beet_core/rand",
+]
 
 [dependencies]
 #💡 geoip (offline country lookup, pure rust, no tokio). Reads a `.mmdb` shipped
@@ -308,6 +316,8 @@ async-process = { workspace = true, optional = true }
 webrtc = { version = "0.20", default-features = false, optional = true }
 # webrtc's sans-io core, for the codec, sample and sdp types its async api takes.
 rtc = { version = "0.20", optional = true }
+# webrtc's event handler trait is written with it.
+async-trait = { version = "0.1", optional = true }
 # http (native). Held at 0.12: 0.13's `rustls` feature forces the aws-lc-rs
 # provider, which needs a C/cmake toolchain the zigbuild cross-compile lacks and
 # which the rest of this crate's rustls stack deliberately avoids (see `rustls-tls`).

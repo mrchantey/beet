@@ -31,6 +31,10 @@ pub(crate) struct RealtimeCall {
 	own: HashSet<PostId>,
 	/// The post each streaming transcript is, by the provider's item id.
 	items: HashMap<SmolStr, PostId>,
+	/// The id of each person's utterance, by its item, minted as its
+	/// speech started: its post is begun with its transcript, which may
+	/// land after a response to it has begun, yet sorts where it was said.
+	began: HashMap<SmolStr, PostId>,
 	/// Each response asked for and not yet begun, in order.
 	asks: VecDeque<Ask>,
 	/// Each response begun and not yet settled, by its id.
@@ -64,9 +68,8 @@ pub(crate) struct RealtimeCall {
 enum CallCommand {
 	Send(RealtimeClientEvent),
 	Mute(bool),
-	/// Silence the speaker, truncating the item it was playing, if any, to
-	/// what was heard.
-	Silence(Option<SmolStr>),
+	/// Silence the speaker ([`RealtimeConnection::silence`]).
+	Silence,
 }
 
 /// One response an agent's turn asked for.
@@ -217,10 +220,9 @@ impl RealtimeCall {
 				)
 					.xok()
 			})?;
-		let config = RealtimeConfig {
-			session: streamer.session(priming.instructions, &tools)?,
-			key: None,
-		};
+		let key = StoredSecret::nearest(world, agent, RealtimeApi::AUTH_ENV);
+		let config =
+			streamer.config(priming.instructions, &tools, Some(key))?;
 		let (outgoing, commands) = async_channel::unbounded();
 		let mut call = Self {
 			outgoing,
@@ -228,6 +230,7 @@ impl RealtimeCall {
 			through: priming.through,
 			own: default(),
 			items: default(),
+			began: default(),
 			asks: default(),
 			responses: default(),
 			cancelled: default(),
@@ -383,8 +386,8 @@ impl RealtimeCall {
 	}
 
 	/// Cancel the response of the ask `id`: in progress, at once, the
-	/// speaker silenced and its item truncated to what was heard; still to
-	/// begin, as it does.
+	/// speaker silenced, which truncates its item to what was sent; still
+	/// to begin, as it does.
 	fn cancel(&mut self, id: u64) {
 		if let Some(ask) = self.asks.iter_mut().find(|ask| ask.id == id) {
 			ask.waiter = None;
@@ -407,7 +410,7 @@ impl RealtimeCall {
 		self.tools.retain(|_, call| call.response != response);
 		if running {
 			self.send(RealtimeClientEvent::ResponseCancel);
-			self.command(CallCommand::Silence(item.clone()));
+			self.command(CallCommand::Silence);
 			if let Some(item) = item {
 				self.items.remove(&item);
 			}
@@ -501,17 +504,8 @@ impl RealtimeCall {
 				Either::Left(Ok(CallCommand::Mute(muted))) => {
 					connection.set_muted(muted);
 				}
-				Either::Left(Ok(CallCommand::Silence(item))) => {
-					let heard = connection.silence();
-					if let Some(item_id) = item {
-						connection.send(
-							&RealtimeClientEvent::ItemTruncate {
-								item_id,
-								content_index: 0,
-								audio_end_ms: heard.as_millis() as u32,
-							},
-						)?;
-					}
+				Either::Left(Ok(CallCommand::Silence)) => {
+					connection.silence();
 				}
 				// the call is gone, so hang up
 				Either::Left(Err(_)) => return Ok(()),
@@ -632,10 +626,13 @@ impl RealtimeCall {
 		use RealtimeServerEvent::*;
 		let mut effects = Vec::new();
 		match event {
-			// speech starting is the post it is about to be, so it cuts
-			// short a turn that yields to one, beet's own interrupt
-			SpeechStarted { .. } if yields && self.asking() => {
-				effects.push(Effect::Interrupt);
+			SpeechStarted { item_id } => {
+				self.began.insert(item_id, PostId::now());
+				// speech starting is the post it is about to be, so it cuts
+				// short a turn that yields to one, beet's own interrupt
+				if yields && self.asking() {
+					effects.push(Effect::Interrupt);
+				}
 			}
 			InputTranscriptDelta { item_id, delta } => {
 				let person = records.author(person.as_ref())?;
@@ -731,13 +728,16 @@ impl RealtimeCall {
 			}
 			ResponseDone { response } => {
 				let cancelled = response.is_cancelled();
+				// its transcripts close with it, since the provider ends a
+				// transcript before it reports the response cancelled
+				self.close_spoken(records, &actor, match cancelled {
+					true => PostStatus::Interrupted,
+					false => PostStatus::Completed,
+				});
 				// the provider cancelled it, so what it had queued is dropped
 				let ours = self.cancelled.remove(&response.id);
-				if cancelled {
-					self.close_interrupted(records, &actor);
-					if !ours {
-						self.command(CallCommand::Silence(None));
-					}
+				if cancelled && !ours {
+					self.command(CallCommand::Silence);
 				}
 				self.responses.entry(response.id.clone()).or_default().ended =
 					Some(cancelled);
@@ -946,8 +946,11 @@ impl RealtimeCall {
 	}
 
 	/// Write a transcript's change as the post of `item`, by `author`,
-	/// begun with its first text and completed with the whole of it, a
-	/// response's post carrying its metadata.
+	/// begun with its first text, an empty one writing nothing. A person's
+	/// takes the id minted as its speech started and completes with the
+	/// whole of it; a response's, carrying its metadata, stays in progress
+	/// until its response ends ([`Self::close_spoken`]), which may yet be
+	/// cancelled.
 	fn transcribe(
 		&mut self,
 		records: &mut ThreadRecords,
@@ -961,6 +964,19 @@ impl RealtimeCall {
 			.get(&item)
 			.and_then(|id| records.post(*id))
 			.cloned();
+		// nothing heard is no post, ie noise transcribed as nothing, so it
+		// never passes a person's turn
+		let empty = match &transcript {
+			Transcript::Delta(text) | Transcript::Done(text) => {
+				text.trim().is_empty()
+			}
+		};
+		if existing.is_none() && empty {
+			if matches!(transcript, Transcript::Done(_)) {
+				self.began.remove(&item);
+			}
+			return;
+		}
 		let post = match (existing, transcript) {
 			(Some(mut post), Transcript::Delta(delta)) => {
 				let text =
@@ -970,7 +986,9 @@ impl RealtimeCall {
 			}
 			(Some(mut post), Transcript::Done(text)) => {
 				post.set_text(text);
-				post.set_status(PostStatus::Completed);
+				if response.is_none() {
+					post.set_status(PostStatus::Completed);
+				}
 				post
 			}
 			(None, Transcript::Delta(delta)) => AgentPost::new_text(
@@ -980,8 +998,16 @@ impl RealtimeCall {
 				PostStatus::InProgress,
 			),
 			(None, Transcript::Done(text)) => {
-				AgentPost::new_text(author, thread, text, PostStatus::Completed)
+				AgentPost::new_text(author, thread, text, match response {
+					None => PostStatus::Completed,
+					Some(_) => PostStatus::InProgress,
+				})
 			}
+		};
+		// a person's utterance sorts as its speech started
+		let post = match self.began.remove(&item) {
+			Some(id) if response.is_none() => post.with_id(id),
+			_ => post,
 		};
 		match post.status() {
 			PostStatus::InProgress => self.items.insert(item, post.id()),
@@ -990,12 +1016,13 @@ impl RealtimeCall {
 		self.write(records, post, response);
 	}
 
-	/// Close each of `agent`'s transcripts in progress as interrupted, a
-	/// cancelled response's.
-	fn close_interrupted(
+	/// Close each of `agent`'s transcripts in progress as `status`, as its
+	/// response ends: completed, or interrupted where it was cancelled.
+	fn close_spoken(
 		&mut self,
 		records: &mut ThreadRecords,
 		agent: &ActorId,
+		status: PostStatus,
 	) {
 		let open = self
 			.items
@@ -1006,7 +1033,7 @@ impl RealtimeCall {
 			.collect::<Vec<_>>();
 		for (item, mut post) in open {
 			self.items.remove(&item);
-			post.set_status(PostStatus::Interrupted);
+			post.set_status(status);
 			records.upsert_post(post);
 		}
 	}
@@ -1144,12 +1171,12 @@ mod test {
 			.records()
 			.into_iter()
 			.find_map(|record| match record {
-				MockRecord::Connected(session) => session.tools,
+				MockRecord::Connected(session) => Some(session.tools),
 				_ => None,
 			})
 			.unwrap()
 			.into_iter()
-			.filter_map(|tool| tool.name)
+			.map(|tool| tool.name.to_string())
 			.collect()
 	}
 

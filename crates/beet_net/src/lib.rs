@@ -67,6 +67,10 @@ mod tls;
 /// WebDriver BiDi client for automated browser testing.
 #[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub mod webdriver;
+// A WebRTC peer, native only: webrtc-rs builds no wasm, where the browser's
+// own peer serves.
+#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
+mod peer;
 
 /// Prelude module re-exporting commonly used items.
 pub mod prelude {
@@ -108,6 +112,8 @@ pub mod prelude {
 	pub use crate::net_plugin::*;
 	#[cfg(feature = "oauth")]
 	pub use crate::oauth::*;
+	#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
+	pub use crate::peer::*;
 	#[cfg(feature = "vault")]
 	pub use crate::secrets::*;
 	pub use crate::server::*;

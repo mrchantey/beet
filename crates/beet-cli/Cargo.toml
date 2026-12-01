@@ -60,6 +60,9 @@ av = ["beet/av_cpal", "beet/av_pipeline", "beet/av_camera"]
 # chain) and the charcell host are present. Example tools (eg the `tool_call`
 # demo's inline tool) ride the separate `extra` feature.
 thread = ["beet/thread", "beet/ui"]
+# A spoken thread on this machine's microphone and speaker: a `RealtimeStreamer`
+# agent calls its provider over a native WebRTC peer. Needs what `av` needs.
+voice = ["thread", "av", "beet/voice"]
 # The cloudflare/aws deploy blocks + route actions, so one `beet` binary runs an
 # infra deploy entry (eg `examples/infra/cloudflare_workers.bsx deploy`).
 # Opt-in (like `winit`), so a plain `beet` never links the deploy
@@ -343,6 +346,14 @@ name = "rig"
 path = "tests/rig.rs"
 harness = false
 required-features = ["thread", "sockets", "extra", "av"]
+
+# spoken threads heard on the audio rig against the live provider, ignored by
+# default: `just test-voice-rig`
+[[test]]
+name = "voice_rig"
+path = "tests/voice_rig.rs"
+harness = false
+required-features = ["voice"]
 
 # the `beet` test runner replaces libtest's harness. `cdylib` builds the wasm
 # Worker (the Cloudflare target), `rlib` keeps the native `beet` bin linking the lib.
