@@ -42,7 +42,11 @@ pub mod prelude {
 	#[cfg(feature = "action")]
 	pub use crate::realtime::SetVoice;
 	#[cfg(feature = "action")]
+	pub use crate::realtime::VoiceActivity;
+	#[cfg(feature = "action")]
 	pub use crate::realtime::VoiceParams;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::VoiceQuery;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::VoiceState;
 	#[cfg(feature = "agent")]

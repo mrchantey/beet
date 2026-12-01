@@ -11,8 +11,12 @@ use beet_core::prelude::*;
 /// A streamer's turn honors it: the model's stream is dropped, the post in
 /// progress closed as [`PostStatus::Interrupted`], the turn's tool calls in
 /// flight cancelled, each call without an output given one saying it was
-/// interrupted, and the turn passes. Aimed at an actor not taking a turn, or
-/// whose turn ignores it, ie a person's [`UserInput`], it does nothing.
+/// interrupted, and the turn passes. Aimed at an agent holding a call
+/// ([`Respond::Provider`]), whose turn is the call, it cuts short what the
+/// agent is saying and leaves the call open, and at a spoken agent taking no
+/// turn it silences what it last said. Aimed at any other actor not taking
+/// a turn, or whose turn ignores it, ie a person's [`UserInput`], it does
+/// nothing.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct InterruptTurn {
 	/// The actor's behavior entity.

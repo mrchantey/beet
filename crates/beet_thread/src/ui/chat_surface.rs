@@ -14,7 +14,6 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	use beet_router::prelude::*;
 	use beet_ui::prelude::*;
 	// explicit: bevy_ui ships its own `ScrollPosition`, which reaches this module
 	// through `beet_core::prelude` whenever a co-compiled crate enables that
@@ -23,27 +22,17 @@ mod test {
 	use crate::types::page_window::page_test;
 	use crate::ui::test_ext::composer_of;
 	use crate::ui::test_ext::drive_until;
+	use crate::ui::test_ext::element_by_tag;
 	use crate::ui::test_ext::navigate;
 	use crate::ui::test_ext::open_surface;
+	use crate::ui::test_ext::run_thread;
+	use crate::ui::test_ext::serve_thread;
+	use crate::ui::test_ext::spawn_router;
 	use crate::ui::test_ext::submit_on;
 	use crate::ui::test_ext::surface_frame;
 	use crate::ui::test_ext::thread_app;
 	use beet_ui::prelude::ScrollPosition;
 	use bevy::math::UVec2;
-
-	/// A router serving `page` as its one persistent route, wrapped in the
-	/// [`AppShell`], the shape every thread example declares. `page` is the
-	/// route's `children!` bundle, so its members are the page's own top-level
-	/// nodes (a view and a composer, as siblings), never nested under a wrapper.
-	/// Returns the router entity, which surfaces browse.
-	fn spawn_router(app: &mut App, page: impl Bundle) -> Entity {
-		app.world_mut()
-			.spawn((Router, Layout::of::<AppShell>(), children![(
-				route::new("", FixedPage),
-				page
-			)]))
-			.flush()
-	}
 
 	/// An app + surface serving `page`, settled so the composer's store-backed
 	/// template registration has landed. Returns `(app, surface)`.
@@ -55,17 +44,6 @@ mod test {
 		let router = spawn_router(&mut app, page);
 		let surface = open_surface(&mut app, router, "", size);
 		(app, surface)
-	}
-
-	/// The first rendered element with `tag`, eg the composer's `<form>` or
-	/// `<input>`.
-	fn element_by_tag(app: &mut App, tag: &str) -> Option<Entity> {
-		app.world_mut().with_state::<ElementQuery, _>(|elements| {
-			elements
-				.iter()
-				.find(|view| view.tag() == tag)
-				.map(|view| view.entity)
-		})
 	}
 
 	/// The composer's first `<button>` of `type`, ie its `Stop` as `button`,
@@ -90,32 +68,6 @@ mod test {
 						.unwrap()
 				},
 			)
-	}
-
-	/// Call the thread's turn, as a load verb would on `Ready`.
-	fn run_thread(app: &mut App, thread: Entity) {
-		app.world_mut()
-			.commands()
-			.entity(thread)
-			.call::<(), Outcome>((), OutHandler::default());
-	}
-
-
-	/// Spawn a thread and serve its view + composer, the shape every interactive
-	/// example declares. Returns `(app, surface, thread)`.
-	async fn serve_thread(
-		size: UVec2,
-		thread: impl Bundle,
-	) -> (App, Entity, Entity) {
-		let mut app = thread_app();
-		AsyncRunner::settle_async_tasks(app.world_mut()).await;
-		let thread = app.world_mut().spawn(thread).flush();
-		let router = spawn_router(&mut app, children![
-			ThreadView::new(thread),
-			CreatePostForm::new(thread),
-		]);
-		let surface = open_surface(&mut app, router, "", size);
-		(app, surface, thread)
 	}
 
 	/// End to end through the served shape: calling the thread runs the agent's

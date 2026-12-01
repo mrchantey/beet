@@ -12,7 +12,18 @@ where
 {
 	let caller = cx.caller.clone();
 	let voiced = RealtimeStreamer::voiced(&caller).await?;
+	// a held call is the turn, so an interrupt cuts what it says and leaves
+	// it open ([`InterruptTurn`])
+	let holds = voiced
+		.as_ref()
+		.is_some_and(|streamer| streamer.respond == Respond::Provider);
 	let (turn, interrupted) = TurnGuard::begin(caller.clone()).await?;
+	let interrupted = async move {
+		match holds {
+			true => future::pending().await,
+			false => interrupted.await,
+		}
+	};
 	let streamed = pin!(async move {
 		match voiced {
 			Some(streamer) => streamer.take_turn(cx.caller).await,

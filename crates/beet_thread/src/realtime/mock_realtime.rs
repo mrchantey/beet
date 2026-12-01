@@ -43,7 +43,8 @@ use std::sync::Mutex;
 ///
 /// Every connection, every client event it received, every change of the
 /// microphone's mute and every silencing of the speaker is recorded, in
-/// order ([`Self::records`]).
+/// order ([`Self::records`]). Its levels are whatever the test last set
+/// ([`Self::set_levels`]).
 #[derive(Debug, Clone, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = MockRealtime::on_insert)]
@@ -120,6 +121,8 @@ struct MockShared {
 	/// connections.
 	minted: u64,
 	records: Vec<MockRecord>,
+	/// What its connections answer for their levels.
+	levels: AudioLevels,
 }
 
 impl MockShared {
@@ -147,6 +150,12 @@ impl MockRealtime {
 	/// Everything its connections saw, in order.
 	pub fn records(&self) -> Vec<MockRecord> {
 		self.state.0.lock().unwrap().records.clone()
+	}
+
+	/// Set what its connections answer for their levels, ie a microphone
+	/// hearing speech.
+	pub fn set_levels(&self, levels: AudioLevels) {
+		self.state.0.lock().unwrap().levels = levels;
 	}
 
 	/// Each client event its connections received, in order.
@@ -591,7 +600,7 @@ impl RealtimeLink for MockLink {
 
 	fn silence(&mut self) { self.record(MockRecord::Silenced); }
 
-	fn levels(&self) -> AudioLevels { AudioLevels::default() }
+	fn levels(&self) -> AudioLevels { self.state.0.lock().unwrap().levels }
 }
 
 impl Drop for MockLink {

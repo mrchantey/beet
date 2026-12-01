@@ -324,9 +324,15 @@ pub(crate) mod page_test {
 
 	/// A `PrefabPage` route at `path` mounting `mount`, `spread` beside it,
 	/// its page `window`, its `bx:ref="window"`, with a view and a composer
-	/// onto it. A ref names one entity of its document, so each page's is
-	/// renamed for its path.
-	fn page(path: &str, mount: &str, spread: &str, window: &str) -> String {
+	/// onto it, and a voice bar between them where `voice`. A ref names one
+	/// entity of its document, so each page's is renamed for its path.
+	fn page(
+		path: &str,
+		mount: &str,
+		spread: &str,
+		window: &str,
+		voice: bool,
+	) -> String {
 		let mount = match mount {
 			"" => String::new(),
 			mount => format!(", MountThreadStore{{path:\"{mount}\"}}"),
@@ -335,11 +341,16 @@ pub(crate) mod page_test {
 			.chars()
 			.filter(char::is_ascii_alphanumeric)
 			.collect::<String>();
+		let voice = match voice {
+			true => "<VoiceControls {OfThread($window)}/>",
+			false => "",
+		};
 		format!(
 			r#"<Route path="{path}" {{(PrefabPage{mount}{spread})}}>
 	<template>
 		{window}
 		<ThreadView {{OfThread($window)}}/>
+		{voice}
 		<CreatePostForm {{OfThread($window)}}/>
 	</template>
 </Route>"#
@@ -349,8 +360,8 @@ pub(crate) mod page_test {
 	}
 
 	/// A page route holding `template` until it has been unattended for
-	/// `linger`, ie `0s`.
-	fn held(path: &str, template: &str, linger: &str) -> String {
+	/// `linger`, ie `0s`, with a voice bar where `voice`.
+	fn held(path: &str, template: &str, linger: &str, voice: bool) -> String {
 		page(
 			&format!("{path}/:topic"),
 			&format!("{path}/{{topic}}"),
@@ -358,6 +369,7 @@ pub(crate) mod page_test {
 				", HoldThread{{source:Document(\"{template}\"), until:Unattended(\"{linger}\")}}"
 			),
 			r#"<Thread bx:ref="window" {PageWindow}/>"#,
+			voice,
 		)
 	}
 
@@ -370,6 +382,7 @@ pub(crate) mod page_test {
 			&format!(
 				r#"<Thread bx:ref="window" {{PageWindow}}><CreateActor name="{name}" kind="User"/></Thread>"#
 			),
+			false,
 		)
 		.replace(
 			"<CreatePostForm {",
@@ -381,11 +394,11 @@ pub(crate) mod page_test {
 	/// its router and the store holding the templates and threads.
 	pub async fn pages() -> (App, Entity, BlobStore) {
 		let routes = [
-			held("echo", "Echo.bsx", "0s"),
-			held("stream", "Stream.bsx", "0s"),
-			held("linger", "Stream.bsx", "300ms"),
-			held("seeded", "Seeded.bsx", "0s"),
-			held("spoken", "Spoken.bsx", "0s"),
+			held("echo", "Echo.bsx", "0s", false),
+			held("stream", "Stream.bsx", "0s", false),
+			held("linger", "Stream.bsx", "300ms", false),
+			held("seeded", "Seeded.bsx", "0s", false),
+			held("spoken", "Spoken.bsx", "0s", true),
 			person("ann", "Ann"),
 			person("bob", "Bob"),
 			page(
@@ -393,8 +406,15 @@ pub(crate) mod page_test {
 				"behaving",
 				"",
 				r#"<Thread bx:ref="window" {PageWindow}><CreateActor name="P" kind="User" {UserInput}/></Thread>"#,
+				false,
 			),
-			page("unmounted", "", "", r#"<Thread bx:ref="window" {PageWindow}/>"#),
+			page(
+				"unmounted",
+				"",
+				"",
+				r#"<Thread bx:ref="window" {PageWindow}/>"#,
+				false,
+			),
 			r#"<Route path="elsewhere" {PrefabPage}><template><p>"elsewhere"</p></template></Route>"#.into(),
 			r#"<Route path="document" {(ScenePage{document:"Window.bsx"}, MountThreadStore{path:"document"})}/>"#.into(),
 		]

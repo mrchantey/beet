@@ -3,12 +3,14 @@
 //! the served stack with surfaces navigating a router, as `TuiServer` and
 //! `SshTuiServer` open them.
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_router::prelude::*;
 use beet_ui::prelude::ChannelTerminal;
 use beet_ui::prelude::CharcellPlugin;
 use beet_ui::prelude::CharcellTuiPlugin;
 use beet_ui::prelude::DoubleBuffer;
+use beet_ui::prelude::ElementQuery;
 use beet_ui::prelude::Portal;
 use beet_ui::prelude::RealtimeParsePlugin;
 use beet_ui::prelude::RenderSurface;
@@ -200,4 +202,65 @@ pub(crate) fn submit_on(app: &mut App, form: Entity, text: &str) {
 		[("message".into(), Value::new(text))].into_iter().collect(),
 	);
 	app.world_mut().trigger(Submit { form, values });
+}
+
+/// A router serving `page` as its one persistent route, wrapped in the
+/// [`AppShell`], the shape every thread example declares. `page` is the
+/// route's `children!` bundle, so its members are the page's own top-level
+/// nodes (a view and a composer, as siblings), never nested under a wrapper.
+/// Returns the router entity, which surfaces browse.
+pub(crate) fn spawn_router(app: &mut App, page: impl Bundle) -> Entity {
+	app.world_mut()
+		.spawn((Router, Layout::of::<AppShell>(), children![(
+			route::new("", FixedPage),
+			page
+		)]))
+		.flush()
+}
+
+/// Spawn `thread` and serve the page `page` makes of it, settled first so
+/// the composer's store-backed template registration has landed. Returns
+/// `(app, surface, thread)`.
+pub(crate) async fn serve_thread_page<B: Bundle>(
+	mut app: App,
+	size: UVec2,
+	thread: impl Bundle,
+	page: impl FnOnce(Entity) -> B,
+) -> (App, Entity, Entity) {
+	AsyncRunner::settle_async_tasks(app.world_mut()).await;
+	let thread = app.world_mut().spawn(thread).flush();
+	let router = spawn_router(&mut app, page(thread));
+	let surface = open_surface(&mut app, router, "", size);
+	(app, surface, thread)
+}
+
+/// Spawn a thread and serve its view + composer, the shape every interactive
+/// example declares. Returns `(app, surface, thread)`.
+pub(crate) async fn serve_thread(
+	size: UVec2,
+	thread: impl Bundle,
+) -> (App, Entity, Entity) {
+	serve_thread_page(thread_app(), size, thread, |thread| {
+		children![ThreadView::new(thread), CreatePostForm::new(thread)]
+	})
+	.await
+}
+
+/// Call `thread`'s turn, as a load verb would on `Ready`.
+pub(crate) fn run_thread(app: &mut App, thread: Entity) {
+	app.world_mut()
+		.commands()
+		.entity(thread)
+		.call::<(), Outcome>((), OutHandler::default());
+}
+
+/// The first rendered element with `tag`, eg the composer's `<form>` or
+/// `<input>`.
+pub(crate) fn element_by_tag(app: &mut App, tag: &str) -> Option<Entity> {
+	app.world_mut().with_state::<ElementQuery, _>(|elements| {
+		elements
+			.iter()
+			.find(|view| view.tag() == tag)
+			.map(|view| view.entity)
+	})
 }

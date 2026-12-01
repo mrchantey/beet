@@ -54,7 +54,7 @@
 //!   provider responding on its own must never speak outside the agent's
 //!   turn.
 //!   The same type serves every target: the browser's own peer on wasm, a
-//!   native peer with a microphone and a speaker ([`NativeRealtime`], the
+//!   native peer with a microphone and a speaker (`NativeRealtime`, the
 //!   `webrtc` feature), or a transport installed at runtime
 //!   ([`RealtimeConnection::set_transport`]), as the http transport is. A
 //!   scene may declare its own above the agent ([`RealtimeTransport`]), which
@@ -119,7 +119,18 @@
 //!   or by the surface's toggle, each flipping the canonical window's state.
 //!   A thread run as a function (`ThreadRoute`) takes no `--voice`, since
 //!   nobody is there to speak. Stopping a held thread's behavior despawns the
-//!   connection with it, and its next start begins with voice off.
+//!   connection with it, and its next start begins with voice off. A held
+//!   call's turn begins spoken or not at all, so a full duplex thread has
+//!   voice on before its behavior starts.
+//! - **Surface.** The voice bar beside a composer (`VoiceControls`, the `ui`
+//!   feature): the voice and mute toggles, the microphone's and the
+//!   speaker's meters, and what the voice is doing ([`VoiceActivity`]), ie
+//!   `listening`, `speaking`, or `catching up, reconnecting` while a
+//!   compacted agent's connection opens again, each read and flipped
+//!   through the canonical window from whichever window the bar is bound to
+//!   ([`VoiceQuery`]). The meters are the connection's levels, which its
+//!   pump reads as the bar asks. Transcripts are posts, so live captions are
+//!   the thread view's rows, one in progress growing as it is said.
 //!
 //! # Spoken shapes
 //!
@@ -151,6 +162,17 @@
 //!   audio. A call ends by a condition raced against the actors (`Race`), its
 //!   loss dropping the agent's turn, which hangs up; voice turning off ends
 //!   the turn as it closes the call.
+//! - **The stop control.** Silences the agent in every shape, an
+//!   `InterruptTurn` on every actor of the thread, as typed: a turn asked
+//!   for is cut short as speech over it is, its response cancelled and the
+//!   speaker silenced; a held call's turn is the call, so its agent has
+//!   what it is saying cut short, its post closed as interrupted, and the
+//!   call stays open, its tool calls answering with no response after them;
+//!   and an agent taking no turn has its speaker silenced, since over WebRTC
+//!   what it last said plays on after its response has ended. Typing follows
+//!   the shape as speech does: a post interrupts an agent carrying
+//!   `InterruptOnPost`, and otherwise reaches the connection at once and is
+//!   read by the agent's next response.
 //!
 //! ```bsx
 //! <Thread {(Race, MountThreadStore{path:"calls"})}>
@@ -210,7 +232,7 @@
 //!
 //! - **Built.** Both halves on one machine: a browser tab, whose peer carries
 //!   the microphone and the `oai-events` data channel together, and a native
-//!   runtime with a microphone and a speaker ([`NativeRealtime`]), its events
+//!   runtime with a microphone and a speaker (`NativeRealtime`), its events
 //!   on the same channel and its devices named by the agent's streamer
 //!   (`RealtimeStreamer{microphone, speaker}`).
 //! - **Limit.** A remote surface, a browser tab or an ssh terminal whose
