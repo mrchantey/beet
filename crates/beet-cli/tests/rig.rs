@@ -36,6 +36,9 @@ async fn kokoro_comes_back_as_itself() {
 	let _rig = AudioRig::up(&[]);
 	let synth =
 		declared::<SpeechSynth>(OpenAiSpeechSynth::kokoro("am_michael"));
+	// a cold Kokoro loads its model on the first line, which would land after
+	// the probe stops listening
+	synth.synthesize("warming up").await.unwrap();
 	let heard = Probe::during(Duration::from_secs(8), async {
 		synth
 			.speak_on(SENTENCE, Some(AudioRig::SPEAKER))
@@ -105,10 +108,24 @@ async fn perceive_act_speaks_and_sees() {
 	let log =
 		fs_ext::read_to_string(AudioRig::out_dir().join("perceive_act.log"))
 			.unwrap();
-	// each cycle posts a still of the virtual camera
-	let photos = log.matches("photo captured").count();
-	info!("perceive-act: {photos} photos captured");
-	photos.xpect_greater_or_equal_to(2);
+	// once the head binds, each cycle posts a still of the virtual camera, a
+	// size no fixture has; before it, the agent's own handler plays them
+	let fixtures = ReadDir::all(
+		fs_ext::workspace_root().join(beet_extra::prelude::TakePhoto::FIXTURES),
+	)
+	.unwrap()
+	.into_iter()
+	.map(|path| format!("({}KB", fs_ext::read(path).unwrap().len() / 1024))
+	.collect::<Vec<_>>();
+	let stills = log
+		.lines()
+		.filter(|line| line.contains("photo captured"))
+		.filter(|line| {
+			!fixtures.iter().any(|size| line.contains(size.as_str()))
+		})
+		.count();
+	info!("perceive-act: {stills} stills of the virtual camera posted");
+	stills.xpect_greater_or_equal_to(2);
 	let transcript = AudioRig::transcribe(&speaker).to_lowercase();
 	info!("perceive-act: heard {transcript:?}");
 	transcript.xpect_contains("crumbs");
@@ -119,6 +136,17 @@ async fn perceive_act_speaks_and_sees() {
 struct PerceiveActRig;
 
 impl PerceiveActRig {
+	/// `source` with `from` replaced by `to`, refusing a `from` it lacks, so a
+	/// change to the shipped agent never silently lets it speak on the
+	/// operator's own speaker.
+	fn rewrite(source: &str, from: &str, to: &str) -> String {
+		assert!(
+			source.contains(from),
+			"the perceive-act agent no longer holds `{from}`: update the rig's rewrite"
+		);
+		source.replace(from, to)
+	}
+
 	/// The line the mocked model says each cycle.
 	const LINE: &str = "I smell crumbs under the table.";
 
@@ -133,11 +161,23 @@ impl PerceiveActRig {
 		);
 		// one call a cycle, more than the run lasts
 		let script = vec![call; 20].join(", ");
+		// the agent's own fallback speaks before the head binds, so it too is
+		// pointed at the rig's speaker, never the default
 		let agent = include_str!("../../../examples/perceive_act/agent.bsx")
-			.replace(
-				"RobotStreamer{effort:ReasoningEffort::None}",
-				&format!("MockPostStreamer{{script:[{script}]}}"),
-			);
+			.xmap(|agent| {
+				Self::rewrite(
+					agent,
+					"RobotStreamer{effort:ReasoningEffort::None}",
+					&format!("MockPostStreamer{{script:[{script}]}}"),
+				)
+			})
+			.xmap(|agent| {
+				Self::rewrite(
+					&agent,
+					"<SpeakText/>",
+					&format!(r#"<SpeakText speaker="{}"/>"#, AudioRig::SPEAKER),
+				)
+			});
 		fs_ext::write(dir.join("agent.bsx"), agent).unwrap();
 		let entry = dir.join("main-rig.bsx");
 		fs_ext::write(

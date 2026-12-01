@@ -472,12 +472,13 @@ test-av-rig *args:
 # The browser's own speech in headless Chromium, on the audio rig: Chrome's
 # recognition records the default source, not the fake device, so it is
 # pointed at the rig's microphone (`PULSE_SOURCE`) while a sentence plays into
-# it, and anything spoken plays on the rig's speaker (`PULSE_SINK`), never the
-# operator's own devices.
+# it on a loop, and Chrome speaks through the rig's own speech-dispatcher
+# (`--speech`, `SPEECHD_ADDRESS`) on the rig's speaker, never the operator's
+# own devices.
 test-av-speech-browser *args:
 	cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample --no-run
 	.agents/skills/audio-rig/rig.sh say "The quick brown fox jumps over the lazy dog." target/av-speech.wav
-	.agents/skills/audio-rig/rig.sh with -- sh -c '(sleep 2; for i in $(seq 10); do .agents/skills/audio-rig/rig.sh play target/av-speech.wav; sleep 0.5; done) & player=$!; PULSE_SINK=beet-rig-speaker PULSE_SOURCE=beet-rig-mic.monitor BEET_WASM_HOST=browser cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample {{ args }} -- web_speech --include-ignored --chrome-args=--enable-speech-dispatcher; status=$?; kill $player 2> /dev/null; exit $status'
+	.agents/skills/audio-rig/rig.sh with --speech -- sh -c '(while true; do .agents/skills/audio-rig/rig.sh play target/av-speech.wav; sleep 0.5; done) & player=$!; PULSE_SINK=beet-rig-speaker PULSE_SOURCE=beet-rig-mic.monitor BEET_WASM_HOST=browser cargo test -p beet_av --lib --target wasm32-unknown-unknown --features media_devices,jpeg,resample {{ args }} -- web_speech --include-ignored --chrome-args=--enable-speech-dispatcher; status=$?; kill $player 2> /dev/null; exit $status'
 
 # Speech and the perceive-act demo heard and seen on the audio rig: Kokoro on
 # port 9000, a small paid OpenAI call, and the rig's virtual camera.

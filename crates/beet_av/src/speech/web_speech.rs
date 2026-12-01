@@ -90,6 +90,12 @@ fn host() -> String {
 		.unwrap_or_else(|| "this host".into())
 }
 
+impl WebSpeechSynth {
+	/// How often a line is checked for having finished, where its `end`
+	/// never came.
+	const SPEAKING_POLL: Duration = Duration::from_millis(100);
+}
+
 impl SpeechSynthProvider for WebSpeechSynth {
 	fn box_clone(&self) -> Box<dyn SpeechSynthProvider> {
 		Box::new(self.clone())
@@ -134,23 +140,49 @@ impl SpeechSynthProvider for WebSpeechSynth {
 					})?;
 				utterance.set_voice(Some(&voice));
 			}
-			let mut done =
+			let mut events =
 				HtmlEventListener::<web_sys::Event>::new_with_target(
-					"end",
+					"start",
 					utterance.clone(),
 				)
+				.listen("end", utterance.clone())
 				.listen("error", utterance.clone());
 			synthesis.speak(&utterance);
-			let event = done
-				.next_event()
-				.await
-				.ok_or_else(|| bevyhow!("the utterance ended unheard"))?;
-			if event.type_() == "error" {
-				let code = event
-					.dyn_ref::<web_sys::SpeechSynthesisErrorEvent>()
-					.map(|event| format!("{:?}", event.error()))
-					.unwrap_or_default();
-				bevybail!("the browser could not speak {text:?}: {code}");
+			// chrome over speech-dispatcher drops an `end` now and then, so
+			// an utterance that started has also ended once nothing is
+			// speaking or waiting to
+			let mut started = false;
+			loop {
+				let event = async_ext::timeout(
+					Self::SPEAKING_POLL,
+					events.next_event(),
+				)
+				.await;
+				match event {
+					Ok(Some(event)) => match event.type_().as_str() {
+						"start" => started = true,
+						"end" => break,
+						_ => {
+							let code = event
+								.dyn_ref::<web_sys::SpeechSynthesisErrorEvent>()
+								.map(|event| format!("{:?}", event.error()))
+								.unwrap_or_default();
+							bevybail!(
+								"the browser could not speak {text:?}: {code}"
+							);
+						}
+					},
+					Ok(None) => bevybail!("the utterance ended unheard"),
+					Err(_) => {
+						started |= synthesis.speaking();
+						if started
+							&& !synthesis.speaking()
+							&& !synthesis.pending()
+						{
+							break;
+						}
+					}
+				}
 			}
 			Ok(())
 		})
@@ -382,17 +414,19 @@ mod test {
 		let mut heard = SpeechRecognizer::new(WebSpeechRecognizer::default())
 			.listen(None)
 			.unwrap();
-		loop {
-			match heard.next().await.unwrap().unwrap() {
-				TranscriptEvent::Final(transcript) => {
-					transcript
-						.text
-						.to_lowercase()
-						.xpect_contains("quick brown fox");
+		// the sentence plays on a loop, so listening may join it part way:
+		// a whole one is among the first few utterances
+		let mut finals = Vec::new();
+		while finals.len() < 4 {
+			if let TranscriptEvent::Final(transcript) =
+				heard.next().await.unwrap().unwrap()
+			{
+				finals.push(transcript.text.to_lowercase());
+				if finals.last().unwrap().contains("quick brown fox jumps") {
 					return;
 				}
-				TranscriptEvent::Delta(_) => {}
 			}
 		}
+		panic!("never heard the whole sentence, only {finals:?}");
 	}
 }

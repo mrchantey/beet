@@ -1196,6 +1196,7 @@ dependencies = [
  "beet",
  "beet_av",
  "beet_core",
+ "beet_extra",
  "console_error_panic_hook",
  "image",
  "lopdf",

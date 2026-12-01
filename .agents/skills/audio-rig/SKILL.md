@@ -13,7 +13,9 @@ This is the operator's working machine.
 
 - The rig never changes the session's default sink or source. `up` checks they are unchanged after loading, and `down` warns if they changed while it was up.
 - Every device is the rig's own and named explicitly: nothing plays on the operator's speakers and nothing opens their microphone or camera (the Logitech BRIO, `/dev/video0` to `/dev/video3`). Code under test is pointed at the rig's devices by name, never at `default`.
-- A browser's speech is pointed at the rig by environment: `PULSE_SINK=beet-rig-speaker` for what it plays and `PULSE_SOURCE=beet-rig-mic.monitor` for what its speech recognition records, since Chrome's recognition records the system's default source, never the fake device a test's `getUserMedia` answers. Only ever set them inside `rig.sh with`, since a name that does not exist falls back to the operator's own device.
+- A browser's speech is pointed at the rig by environment: `PULSE_SINK=beet-rig-speaker` for what it plays and `PULSE_SOURCE=beet-rig-mic.monitor` for what its speech recognition records, since Chrome's recognition records the system's default source, never the fake device a test's `getUserMedia` answers. Its synthesis goes through the rig's own speech-dispatcher (`--speech`). Only ever set them inside `rig.sh with`, since a name that does not exist falls back to the operator's own device.
+- A stream on a rig device falls back to the operator's when the device goes, so nothing may outlive `down`: the rig's own players and recorders are pinned (`node.dont-fallback`, they error instead), and `down` stops every player and recorder aimed at a rig device and the rig's speech-dispatcher before it removes the devices. Code under test names a rig device for every stream it opens, its fallbacks included, ie perceive-act's agent speaks before its head binds, so the rig's copy of it names the rig's speaker. Never `pkill -f` a pattern from a command line that itself holds the pattern: it kills its own shell.
+- A new scenario is watched once for leaks: snapshot `pw-link -l -I` while it runs and through `down`, and confirm nothing links into an `alsa_output` port.
 - The rig removes everything it loaded when it exits, pass or fail: always run work inside `rig.sh with -- ...`, whose trap runs `down`. After a crash, `rig.sh down` alone removes any module whose arguments name `beet-rig`.
 - Synthesize with `rig.sh say` (espeak-ng) or Kokoro's server directly, never the operator's `tts`, which ducks every other stream on the machine.
 - Transcribe with `rig.sh transcribe`, which passes `--keep-gpu` so the operator's dictation and speech daemons keep running.
@@ -34,18 +36,11 @@ With `--feedback DELAY_S GAIN` a `pw-loopback` plays the speaker into the microp
 
 With `--camera` the rig adds `beet-rig-camera`, a v4l2loopback device of its own, through the module's control device, and ffmpeg shows it `rig.sh pattern`, one still frame of ffmpeg's `testsrc` at 640x480, so a test compares what a camera saw against the picture it was shown. `down` kills the producer and deletes the device. `beet_av` opens it by its card label, `VideoInput::open("beet-rig-camera")`.
 
-Loading the module needs root once, which the operator runs; after that the rig adds and removes its camera with no root:
+The module loads at boot with no devices and its control device open to the seat's user, so the rig adds and removes its camera with no root. On the operator's machines that setup, with speech-dispatcher and everything `beet_av` needs to build, is `just install-av-dev` in `~/me/arch-config` (its script's header says what and why); elsewhere it is `v4l2loopback-dkms`, `v4l2loopback-utils`, the running kernel's headers, a `modules-load.d` entry, `options v4l2loopback devices=0`, and the udev rule `KERNEL=="v4l2loopback", TAG+="uaccess"`.
 
-```sh
-sudo pacman -S --needed v4l2loopback-dkms v4l2loopback-utils
-# load at boot with no devices, the control device open to the seat's user
-echo v4l2loopback | sudo tee /etc/modules-load.d/v4l2loopback.conf
-echo 'options v4l2loopback devices=0' | sudo tee /etc/modprobe.d/v4l2loopback.conf
-echo 'KERNEL=="v4l2loopback", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-v4l2loopback.rules
-sudo udevadm control --reload && sudo modprobe v4l2loopback
-```
+## Speech
 
-Chromium on Linux speaks through speech-dispatcher, so the browser's synthesis needs it installed: `sudo pacman -S --needed speech-dispatcher`.
+With `--speech` the rig runs a speech-dispatcher of its own on a private socket, espeak-ng alone, speaking through PipeWire on `beet-rig-speaker` (`PIPEWIRE_NODE`), and `with` points clients at it by `SPEECHD_ADDRESS`. Chromium on Linux speaks through speech-dispatcher, so this is how a browser's synthesis is heard. The stock config is never used: it loads a `dummy` module that plays its message through `aplay`, which no sink setting reaches, and its pulse output (0.12.1) now and then never reports a message's end, which Chrome waits on.
 
 ## Procedure
 

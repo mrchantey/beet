@@ -312,8 +312,9 @@ wasm-bindgen-futures = { workspace = true }
 [dev-dependencies]
 beet = { workspace = true, features = ["testing"] }
 beet_core = { workspace = true }
-# the audio rig as code, for the rig test
+# the audio rig as code, and the perceive-act fixtures, for the rig test
 beet_av = { workspace = true, features = ["rig"] }
+beet_extra = { workspace = true }
 
 # heard and seen on the audio rig, ignored by default: `just test-cli-rig`
 [[test]]

@@ -4,9 +4,12 @@
 # script for the procedure; the measuring is the rig tests (`just test-av-rig`).
 #
 #   rig.sh with [UP_ARGS] -- CMD...                   up, run CMD, down whatever happens
-#   rig.sh up [--feedback DELAY_S GAIN] [--camera]    load the devices; GAIN is linear,
+#   rig.sh up [--feedback DELAY_S GAIN] [--camera] [--speech]
+#                                                     load the devices; GAIN is linear,
 #                                                     0.25 is -12 dB; --camera adds the
-#                                                     virtual camera showing `pattern`
+#                                                     virtual camera showing `pattern`;
+#                                                     --speech a speech-dispatcher of the
+#                                                     rig's own, speaking on its speaker
 #   rig.sh down                                       remove everything the rig loaded
 #   rig.sh say TEXT OUT.wav                           synthesize speech, 48 kHz mono
 #   rig.sh tone FREQ SECONDS OUT.wav                  synthesize a tone, 48 kHz mono
@@ -26,6 +29,9 @@ PROBE=beet-rig-probe
 FEEDBACK=beet-rig-feedback
 CAMERA=beet-rig-camera
 STATE="${XDG_RUNTIME_DIR:-/tmp}/beet-rig"
+# a stream of the rig's own never falls back to the operator's devices when
+# its rig device goes, it errors instead
+PINNED='{ node.dont-fallback = true node.dont-reconnect = true }'
 
 die() { echo "rig: $*" >&2; exit 1; }
 
@@ -50,7 +56,7 @@ load_sink() {
 }
 
 up() {
-	local delay="" gain="" camera=""
+	local delay="" gain="" camera="" speech=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 			--feedback)
@@ -59,6 +65,7 @@ up() {
 				shift 3
 				;;
 			--camera) camera=1; shift ;;
+			--speech) speech=1; shift ;;
 			*) die "unknown argument $1" ;;
 		esac
 	done
@@ -101,7 +108,33 @@ up() {
 		die "loading the rig changed the default sink or source"
 	}
 	[ -n "$camera" ] && camera_up
-	echo "rig up: microphone $MIC, speaker $SPEAKER, probe $PROBE${delay:+, feedback ${delay}s at $gain}${camera:+, camera $CAMERA}" >&2
+	[ -n "$speech" ] && speech_up
+	echo "rig up: microphone $MIC, speaker $SPEAKER, probe $PROBE${delay:+, feedback ${delay}s at $gain}${camera:+, camera $CAMERA}${speech:+, speech-dispatcher}" >&2
+}
+
+# a speech-dispatcher of the rig's own on a private socket, espeak-ng alone
+# speaking through PipeWire on the rig's speaker: the stock config also loads a
+# `dummy` module that plays through aplay, which no sink setting reaches, and
+# its pulse output (0.12.1) now and then never reports a message's end
+speech_up() {
+	local conf="$STATE/speechd"
+	mkdir -p "$conf/modules" "$conf/log"
+	cp /etc/speech-dispatcher/modules/espeak-ng.conf "$conf/modules/"
+	cat > "$conf/speechd.conf" <<-CONF
+		AudioOutputMethod "pipewire"
+		LogDir "$conf/log"
+		DefaultModule espeak-ng
+		AddModule "espeak-ng" "sd_espeak-ng" "espeak-ng.conf"
+	CONF
+	PIPEWIRE_NODE=$SPEAKER speech-dispatcher -C "$conf" -c unix_socket \
+		-S "$STATE/speechd.sock" -P "$STATE/speechd.pid" -t 600 \
+		> /dev/null 2>&1 &
+	for _ in $(seq 50); do
+		[ -S "$STATE/speechd.sock" ] && return
+		sleep 0.1
+	done
+	down
+	die "the rig's speech-dispatcher never opened its socket"
 }
 
 # a v4l2loopback device of the rig's own, added through the module's control
@@ -128,6 +161,12 @@ camera_up() {
 }
 
 down() {
+	# everything playing or recording on a rig device goes before the devices
+	# do, or it falls back to the operator's: every player and recorder aimed
+	# at one, ie one a killed caller orphaned, and the rig's speech-dispatcher
+	# with every module it ran, each named by its config or socket
+	pkill -f -- "--target beet-rig-" 2> /dev/null || true
+	pkill -f "$STATE/speechd" 2> /dev/null || true
 	if [ -f "$STATE/pids" ]; then
 		while read -r pid; do kill "$pid" 2> /dev/null || true; done < "$STATE/pids"
 	fi
@@ -161,6 +200,8 @@ with() {
 	shift
 	up "${args[@]}"
 	trap down EXIT INT TERM
+	# a speech client, ie a browser, reaches the rig's speech-dispatcher alone
+	[ -S "$STATE/speechd.sock" ] && export SPEECHD_ADDRESS="unix_socket:$STATE/speechd.sock"
 	RIG_MIC=$MIC RIG_SPEAKER=$SPEAKER "$@"
 }
 
@@ -177,10 +218,11 @@ tone() {
 		-ar 48000 -ac 1 "${3:?out.wav}"
 }
 
-play() { pw-play --target "$MIC" "${1:?file.wav}"; }
+play() { pw-play --target "$MIC" -P "$PINNED" "${1:?file.wav}"; }
 
 record() {
-	timeout "${2:?seconds}" pw-record --target "$PROBE" -P stream.capture.sink=true \
+	timeout "${2:?seconds}" pw-record --target "$PROBE" \
+		-P '{ stream.capture.sink = true node.dont-fallback = true node.dont-reconnect = true }' \
 		--rate 48000 --channels 2 --format f32 "${1:?out.wav}" || true
 }
 
