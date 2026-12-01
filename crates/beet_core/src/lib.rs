@@ -236,8 +236,9 @@ pub mod prelude {
 	// `bevy::prelude`.
 	pub use bevy::app::ScheduleRunnerPlugin;
 	// the blessed maps: hash for lookup (bevy's hashbrown family over the
-	// fast non-crypto `FixedHasher`), B-tree when iteration order must be
-	// deterministic, ie anything serialized, snapshotted or diffed
+	// fast non-crypto `FixedHasher`, in-process only, a hash that leaves the
+	// process being `digest_ext::stable_u64`), B-tree when iteration order
+	// must be deterministic, ie anything serialized, snapshotted or diffed
 	pub use alloc::collections::BTreeMap;
 	pub use alloc::collections::BTreeSet;
 	pub use bevy::platform::collections::HashMap;

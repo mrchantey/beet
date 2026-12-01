@@ -1,6 +1,18 @@
-//! Digests as lowercase hex or a `u64`, over bytes or a file, generic over
-//! the [`Digest`] the caller picks (`sha2::Sha256`, `md5::Md5`): one spelling
-//! of the hex loop and one chunked file read, rather than each site's own.
+//! Digests, the one way to a hash that leaves the process: a file or cache
+//! name, a class, a css variable, a cloud resource name, anything stored,
+//! sent, or compared between builds.
+//!
+//! Such a hash is a specified digest over a canonical byte encoding of the
+//! value, ie its string or its serialized bytes. Never [`FixedHasher`] or
+//! std's `DefaultHasher` over the value's [`Hash`](core::hash::Hash): `Hash`
+//! is no serialization (it writes lengths as `usize`, four bytes on wasm32
+//! and eight natively), std leaves its hasher's algorithm free to change
+//! between releases, and foldhash, behind [`FixedHasher`], multiplies
+//! differently on wasm32. Those are for tables inside one process.
+//!
+//! - [`stable_u64`]: a short id, the default.
+//! - [`hex`]: the hex of a digest a protocol names, ie md5 for an etag,
+//!   SHA-256 for a signature, or a long id ([`hex`]`::<Sha256>`).
 use crate::prelude::*;
 pub use digest::Digest;
 
@@ -9,12 +21,11 @@ pub fn hex<D: Digest>(bytes: &[u8]) -> String {
 	to_hex(D::digest(bytes).as_slice())
 }
 
-/// The leading eight bytes of the digest of `bytes`, big endian: a short id
-/// the same on every target. Prefer it to [`FixedHasher`] for a value two
-/// builds must agree on, whose output differs between a native and a wasm32
-/// build.
-pub fn prefix_u64<D: Digest>(bytes: &[u8]) -> u64 {
-	let digest = D::digest(bytes);
+/// A stable short id of `bytes`: the leading eight bytes of their SHA-256,
+/// big endian, the same on every target, toolchain and run. Format it padded,
+/// `format!("{:016x}", ..)`, so its hex keeps its leading zeros.
+pub fn stable_u64(bytes: &[u8]) -> u64 {
+	let digest = sha2::Sha256::digest(bytes);
 	let mut prefix = [0u8; 8];
 	prefix.copy_from_slice(&digest.as_slice()[..8]);
 	u64::from_be_bytes(prefix)
@@ -53,11 +64,11 @@ pub fn to_hex(bytes: &[u8]) -> String {
 mod test {
 	use crate::prelude::*;
 
-	/// Pinned, so a wasm and a native run of this suite prove they agree.
+	/// Pinned, SHA-256's own test vector, so a wasm and a native run of this
+	/// suite prove they agree.
 	#[crate::test]
-	fn prefix_is_target_independent() {
-		digest_ext::prefix_u64::<sha2::Sha256>(b"")
-			.xpect_eq(0xe3b0c44298fc1c14);
+	fn stable_u64_is_target_independent() {
+		digest_ext::stable_u64(b"").xpect_eq(0xe3b0c44298fc1c14);
 	}
 
 	/// The hex of bytes and of a file holding the same bytes agree, through

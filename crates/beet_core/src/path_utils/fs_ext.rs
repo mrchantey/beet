@@ -526,27 +526,6 @@ pub fn read_stream_string(
 	crate::utils::stream_ext::bytes_to_text(byte_stream).xok()
 }
 
-/// Computes a hash of a file's contents.
-pub fn hash_file(path: impl AsRef<Path>) -> FsResult<u64> {
-	let bytes = fs_ext::read(path)?;
-	let hash = fs_ext::hash_bytes(&bytes);
-	Ok(hash)
-}
-
-/// Computes a hash of a byte slice.
-pub fn hash_bytes(bytes: &[u8]) -> u64 {
-	let mut hasher = std::hash::DefaultHasher::new();
-	use std::hash::Hash;
-	use std::hash::Hasher;
-	bytes.hash(&mut hasher);
-	hasher.finish()
-}
-/// Computes a hash of a string.
-pub fn hash_string(str: &str) -> u64 {
-	let bytes = str.as_bytes();
-	fs_ext::hash_bytes(bytes)
-}
-
 #[extend::ext]
 impl ExitStatus {
 	fn xresult(&self) -> bevy::prelude::Result<()> {
@@ -889,20 +868,6 @@ mod test {
 		fs_ext::read(fs_ext::test_dir().join("foo.rs")).xpect_err();
 	}
 
-	#[crate::test]
-	fn hash() {
-		let hash1 =
-			fs_ext::hash_file(fs_ext::test_dir().join("mod.rs")).unwrap();
-		let hash2 =
-			fs_ext::hash_file(fs_ext::test_dir().join("included_file.rs"))
-				.unwrap();
-		hash1.xpect_not_eq(hash2);
-
-		let str =
-			fs_ext::read_to_string(fs_ext::test_dir().join("mod.rs")).unwrap();
-		let hash3 = fs_ext::hash_string(&str);
-		hash3.xpect_eq(hash1);
-	}
 
 	#[crate::test]
 	async fn read_stream_matches_read() {

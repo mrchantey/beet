@@ -351,16 +351,13 @@ impl FormatVariables {
 				.collect::<Vec<_>>()
 				.join("-")
 				.xmap(CssVariable),
-			Self::Hash { min_len } => {
-				use std::hash::Hash;
-				use std::hash::Hasher;
-				let mut hasher = FixedHasher::default().build_hasher();
-				name.hash(&mut hasher);
-				let hash = hasher.finish();
-				format!("{:x}", hash)[..(*min_len).min(16)]
-					.to_string()
-					.xmap(CssVariable)
-			}
+			// stable, so a server and a wasm built for release name it alike
+			Self::Hash { min_len } => format!(
+				"{:016x}",
+				digest_ext::stable_u64(name.0.as_bytes())
+			)[..(*min_len).min(16)]
+				.to_string()
+				.xmap(CssVariable),
 		}
 	}
 }
@@ -420,6 +417,25 @@ mod tests {
 	use super::*;
 	use crate::style::common_props;
 	use crate::style::material::*;
+
+	/// A hashed variable is the stable digest's hex, padded, so a release
+	/// server and a release wasm name it alike and a short id keeps its width.
+	#[beet_core::test]
+	fn hashed_variables_are_stable() {
+		let variable = CssVariable("--io-crates-beet-ui-primary".into());
+		let full = format!(
+			"{:016x}",
+			digest_ext::stable_u64(variable.0.as_bytes())
+		);
+		FormatVariables::Hash { min_len: 16 }
+			.format(&variable)
+			.0
+			.xpect_eq(full.clone());
+		FormatVariables::Hash { min_len: 4 }
+			.format(&variable)
+			.0
+			.xpect_eq(full[..4].to_string());
+	}
 
 	fn test_builder() -> CssBuilder {
 		CssBuilder {

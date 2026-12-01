@@ -164,10 +164,6 @@ impl FargateBlock {
 	/// Includes the stack prefix in the length calculation and falls back to a
 	/// hash when over 32 characters.
 	fn short_name(&self, stack: &ResolvedStack, suffix: &str) -> SmolStr {
-		use std::collections::hash_map::DefaultHasher;
-		use std::hash::Hash;
-		use std::hash::Hasher;
-
 		let full = format!(
 			"{}--{}--{}--{}",
 			stack.app_name(),
@@ -178,9 +174,8 @@ impl FargateBlock {
 		if full.len() <= 32 {
 			full.into()
 		} else {
-			let mut hasher = DefaultHasher::new();
-			full.hash(&mut hasher);
-			let hash = format!("{:x}", hasher.finish());
+			// a deployed name, so a digest every toolchain agrees on
+			let hash = digest_ext::hex::<sha2::Sha256>(full.as_bytes());
 			if suffix.len() + 9 <= 32 {
 				format!("{}-{}", &hash[..8], suffix).into()
 			} else {
@@ -984,6 +979,26 @@ fn ecs_assume_role_policy() -> SmolStr {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A name past AWS's 32 characters shortens to a digest prefix every
+	/// toolchain agrees on, a suffix too long to keep included.
+	#[beet_core::test]
+	fn shortens_long_names_stably() {
+		let stack = Stack::new("a-long-application-name")
+			.with_stage("prod")
+			.resolve(&PackageConfig::default());
+		let block = FargateBlock::default();
+		let digest = digest_ext::hex::<sha2::Sha256>(
+			b"a-long-application-name--prod--main-fargate--lb",
+		);
+		block
+			.short_name(&stack, "lb")
+			.xpect_eq(format!("{}-lb", &digest[..8]));
+		block
+			.short_name(&stack, &"x".repeat(30))
+			.len()
+			.xpect_eq(31);
+	}
 
 	/// Build a config from the given block, returning the config, stack, and the
 	/// work dir guard that keeps the local stack alive.

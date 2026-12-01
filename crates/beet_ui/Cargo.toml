@@ -118,8 +118,6 @@ mermaid = ["style", "scene", "dep:mermaid-text"]
 mermaid_svg = ["mermaid", "dep:mermaid-rs-renderer"]
 
 [dependencies]
-# an inline class's portable hash (`ClassName::from_inline_source`)
-sha2.workspace = true
 # `serde` is unconditional: beet_core's `document` module (the `Document`/
 # `FieldRef`/`DocumentSync` binding layer beet_ui's own `document` module extends)
 # is serde-gated there, and beet_ui's core is document-driven. `toml` reads and

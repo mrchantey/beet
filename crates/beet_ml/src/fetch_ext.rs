@@ -44,5 +44,5 @@ fn cache_store() -> Result<BlobStore> {
 
 /// Hash the URL to keep cache keys short and filesystem-safe.
 fn cache_key(url: &str) -> FwdPath {
-	path_segment!("{:016x}.bin", fs_ext::hash_string(url)).into()
+	path_segment!("{:016x}.bin", digest_ext::stable_u64(url.as_bytes())).into()
 }
