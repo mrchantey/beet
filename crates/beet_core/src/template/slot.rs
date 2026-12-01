@@ -86,6 +86,18 @@ impl SlotChild {
 	}
 }
 
+/// Content a slot took: the composition scope it was authored in and the slot
+/// it named, which its [`SlotChild`] said before the splice consumed it. A
+/// scope rebuilding what it holds, a use reloaded on its changed document,
+/// gives each back to the new slots. Runtime bookkeeping, never saved.
+#[derive(Debug, Clone, PartialEq, Component)]
+pub struct Slotted {
+	/// The scope the content was authored in.
+	pub scope: Entity,
+	/// The slot it named.
+	pub slot: SlotChild,
+}
+
 impl SlotTarget {
 	/// Resolves every [`SlotChild`] under `root` into its matching [`SlotTarget`].
 	///
@@ -120,12 +132,13 @@ impl SlotTarget {
 /// Splices each wiring's content into its target.
 fn apply_wirings(world: &mut World, wirings: Vec<SlotWiring>) {
 	for SlotWiring {
+		scope,
 		target,
 		content,
 		is_relay,
 	} in wirings
 	{
-		splice_into_target(world, target, content, is_relay);
+		splice_into_target(world, scope, target, content, is_relay);
 	}
 }
 
@@ -160,6 +173,8 @@ fn report_unmatched(plan: SlotPlan) -> Result {
 
 /// One slot wiring: a target and the ordered content routed into it.
 struct SlotWiring {
+	/// The composition scope the content was authored in.
+	scope: Entity,
 	target: Entity,
 	content: Vec<Entity>,
 	/// Whether `target` is a forwarding relay (a [`SlotTarget`] that is also a
@@ -291,6 +306,7 @@ fn plan_scope(
 			// transparently.
 			let is_relay = slot_children.contains(target);
 			plan.wirings.push(SlotWiring {
+				scope,
 				target,
 				content: matched,
 				is_relay,
@@ -379,8 +395,8 @@ fn collect_targets(
 
 /// Splices `content` into `target`'s position, transparently by default.
 ///
-/// The fallback children are dropped and each content entity loses its
-/// [`SlotChild`] marker. For a structural target (`is_relay` false) the content
+/// The fallback children are dropped and each content entity trades its
+/// [`SlotChild`] marker for a [`Slotted`] naming `scope`. For a structural target (`is_relay` false) the content
 /// takes the target's exact slot among its parent's children and the target
 /// entity is despawned, so a `<slot>` leaves no wrapper. A relay target
 /// (`is_relay` true, a [`SlotTarget`] that is also a [`SlotChild`]) instead keeps
@@ -389,6 +405,7 @@ fn collect_targets(
 /// deeper scope on a later pass.
 fn splice_into_target(
 	world: &mut World,
+	scope: Entity,
 	target: Entity,
 	content: Vec<Entity>,
 	is_relay: bool,
@@ -403,9 +420,13 @@ fn splice_into_target(
 	for child in fallback {
 		world.entity_mut(child).despawn();
 	}
-	// strip each content entity's routing marker, it is being consumed here.
+	// strip each content entity's routing marker, it is being consumed here,
+	// recording where it came from
 	for child in content.iter().copied() {
-		world.entity_mut(child).remove::<SlotChild>();
+		let mut child = world.entity_mut(child);
+		if let Some(slot) = child.take::<SlotChild>() {
+			child.insert(Slotted { scope, slot });
+		}
 	}
 
 	// a relay keeps its identity so it forwards onward, adopting the content as

@@ -216,6 +216,10 @@ impl PdsProvider for DryRunPds {
 
 	fn did(&self) -> &Did { self.repo.did() }
 
+	fn did_change(&self, event: &BlobEvent) -> bool {
+		self.repo.did_change(event)
+	}
+
 	fn is_dry_run(&self) -> bool { true }
 
 	fn scope(&self) -> &RepoScope { self.repo.scope() }

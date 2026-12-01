@@ -49,8 +49,8 @@ impl TuiHost {
 
 	/// Boot the entry at `entry` within `store` at a `size`-cell viewport:
 	/// load it as the launch does, its package compiled and its entry
-	/// activated onto a root carrying the store (so a `<DocumentBlob>` or
-	/// `<SceneBlob>` resolves it by ancestry), settle the async reads, then
+	/// activated onto a root carrying the store (so a `<DocumentBlob>`
+	/// resolves it by ancestry), settle the async reads, then
 	/// pair a channel terminal with a page host and an in-world navigator,
 	/// exactly as the binary's `--server=tui` boot does.
 	pub async fn boot(store: BlobStore, entry: &str, size: UVec2) -> Self {
@@ -86,7 +86,7 @@ impl TuiHost {
 					&world,
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
-					DisableCallOnReady,
+					Inert,
 				)
 				.await
 			})
@@ -139,7 +139,19 @@ impl TuiHost {
 	pub fn cells(&self) -> Vec<Vec<char>> {
 		self.frame()
 			.lines()
-			.map(|line| line.chars().collect())
+			.map(|line| {
+				// a scaled heading's full width glyph covers two cells, so a
+				// blank stands for its second, keeping every later glyph at
+				// the column the terminal paints it in
+				line.chars()
+					.flat_map(|glyph| {
+						let wide =
+							FontScale::from_fullwidth(&glyph.to_string())
+								!= glyph.to_string();
+						core::iter::once(glyph).chain(wide.then_some('\0'))
+					})
+					.collect()
+			})
 			.collect()
 	}
 

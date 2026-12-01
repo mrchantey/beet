@@ -201,14 +201,33 @@ impl BrowserHost {
 	pub async fn kill(mut self) {
 		self.drain();
 		self.faults.xpect_empty();
+		self.failed_responses().xpect_empty();
+		self.page.kill().await.unwrap();
+	}
+
+	/// The published document at `path`, as the server's store holds it,
+	/// read schema-free so a row schema the data names defers to a wildcard.
+	pub async fn stored(&self, path: &str) -> TypedDocument {
+		let registry = SchemaRegistry::default();
+		self.store
+			.get_document(
+				SchemaResolver::default().with_schemas(&registry),
+				&FwdPath::new(path).unwrap(),
+			)
+			.await
+			.unwrap()
+	}
+
+	/// Take every response the page had fail since the last take, as
+	/// `{status} {url}`, so a case expecting one claims it before
+	/// [`Self::kill`] refuses the rest.
+	pub fn failed_responses(&mut self) -> Vec<String> {
 		self.responses
 			.drain()
 			.into_iter()
 			.filter(|response| response.is_error())
 			.map(|response| format!("{} {}", response.status, response.url))
-			.collect::<Vec<_>>()
-			.xpect_empty();
-		self.page.kill().await.unwrap();
+			.collect()
 	}
 }
 
@@ -219,7 +238,7 @@ impl BrowserHost {
 /// the app), on an OS port rather than the default so a suite never fights a
 /// running dev server.
 ///
-/// The load's own call is disarmed, since the process argv is the test
+/// The load's own call is held [`Inert`], since the process argv is the test
 /// runner's, and the harness dispatches `<command> --server=http` itself.
 async fn serve_entry(
 	store: BlobStore,
@@ -251,7 +270,7 @@ async fn serve_entry(
 				&world,
 				&resolved,
 				BlobCache::new(BlobStore::temp()),
-				(PackageStore, DisableCallOnReady),
+				(PackageStore, Inert),
 			)
 			.await?;
 			CallOnReady::call(world.entity(root), request).await

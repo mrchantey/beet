@@ -8,12 +8,22 @@ use crate::style::Display;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
 
-/// The `<details>` a `ToggleSceneEditor` opens the editor from.
-pub(crate) const SCENE_EDITOR_TOGGLE: ClassName = ClassName::new_static("scene-editor-toggle");
-/// The editor's frame: the tree beside the inspector.
+/// The editor's frame: the picker, the tree, the preview and the inspector.
 pub(crate) const SCENE_EDITOR: ClassName = ClassName::new_static("scene-editor");
+/// The picker's column.
+pub(crate) const SCENE_EDITOR_PICKER: ClassName = ClassName::new_static("scene-editor-picker");
 /// The tree's column.
 pub(crate) const SCENE_EDITOR_TREE: ClassName = ClassName::new_static("scene-editor-tree");
+/// The preview's column.
+pub(crate) const SCENE_EDITOR_PREVIEW: ClassName = ClassName::new_static("scene-editor-preview");
+/// The preview pane, the portal's holder.
+pub(crate) const SCENE_PREVIEW: ClassName = ClassName::new_static("scene-preview");
+/// The document picker.
+pub(crate) const DOCUMENT_PICKER: ClassName = ClassName::new_static("document-picker");
+/// One document of the picker, openable.
+pub(crate) const DOCUMENT_PICKER_ROW: ClassName = ClassName::new_static("document-picker-row");
+/// The picker's new document control.
+pub(crate) const DOCUMENT_PICKER_NEW: ClassName = ClassName::new_static("document-picker-new");
 /// The inspector's column.
 pub(crate) const SCENE_EDITOR_INSPECTOR: ClassName = ClassName::new_static("scene-editor-inspector");
 /// The tree itself, the rows' holder.
@@ -42,9 +52,13 @@ pub(super) fn scene_editor_rules() -> Vec<Rule> {
 	vec![
 		scene_editor(),
 		scene_editor_stacked(),
+		scene_editor_picker(),
+		scene_editor_picker_terminal(),
 		scene_editor_tree(),
 		scene_editor_tree_terminal(),
+		scene_editor_preview(),
 		scene_editor_inspector(),
+		document_picker_row(),
 		scene_tree_row(),
 		scene_tree_row_active(),
 		scene_tree_row_selected(),
@@ -94,13 +108,49 @@ fn scene_editor_tree() -> Rule {
 }
 
 /// The terminal's tree rail, in cells: wide enough for three guide columns
-/// and a label before wrapping.
+/// and a label keyed by its place before wrapping.
 fn scene_editor_tree_terminal() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Terminal)
 		.with_selector(Selector::class(SCENE_EDITOR_TREE))
-		.with_value(common_props::Width, Length::Rem(34.))
-		.with_value(common_props::MinWidth, Length::Rem(24.))
+		.with_value(common_props::Width, Length::Rem(42.))
+		.with_value(common_props::MinWidth, Length::Rem(28.))
+}
+
+/// The terminal's picker rail, in cells: wide enough for a document's path.
+fn scene_editor_picker_terminal() -> Rule {
+	Rule::new()
+		.with_media(MediaQuery::Terminal)
+		.with_selector(Selector::class(SCENE_EDITOR_PICKER))
+		.with_value(common_props::Width, Length::Rem(28.))
+		.with_value(common_props::MinWidth, Length::Rem(20.))
+}
+
+/// The picker's column: a narrow rail of the package's documents.
+fn scene_editor_picker() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(SCENE_EDITOR_PICKER))
+		.with_value(common_props::Width, Length::Rem(16.))
+		.with_value(common_props::MinWidth, Length::Rem(12.))
+}
+
+/// The preview's column: as wide as the inspector, the running tree shown
+/// where it stands.
+fn scene_editor_preview() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(SCENE_EDITOR_PREVIEW))
+		.with_value(common_props::FlexGrowProp, 1_f32)
+		.with_value(common_props::MinWidth, Length::Px(0.))
+		.with_token(common_props::BackgroundColor, colors::SurfaceContainerLowest).unwrap()
+}
+
+/// A picker row, a tree row's look.
+fn document_picker_row() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(DOCUMENT_PICKER_ROW))
+		.with_value(common_props::DisplayProp, Display::Block)
+		.with_value(common_props::CursorProp, Cursor::Pointer)
+		.with_token(common_props::ForegroundColor, colors::OnSurfaceVariant).unwrap()
 }
 
 /// The inspector's column takes the rest of the frame.

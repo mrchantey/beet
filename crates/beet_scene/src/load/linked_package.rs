@@ -15,6 +15,10 @@ use bevy::ecs::system::SystemParam;
 /// [`InstancePrefab`] keyed by its path and cid in [`PrefabCache`], so a cid
 /// never invalidates. [`load`](Self::load) fetches one load set in one round
 /// trip, refusing it first when this binary does not meet its requirement.
+///
+/// On an entry's root it watches its package: a change to the record it was
+/// read from relinks it and reloads every use of what changed (see
+/// [`PackageWatchPlugin`]).
 #[derive(Debug, Clone, Component)]
 pub struct LinkedPackage {
 	loader: PackageLoader,
@@ -22,6 +26,88 @@ pub struct LinkedPackage {
 	/// The package's source files where they are at hand, a source launch's
 	/// directory, which a held scene reads its positions from.
 	sources: Option<PackageFiles>,
+}
+
+/// On an entry's root: the package it runs is compiled here, from `source`'s
+/// entry at `entry`, and compiled again when a source changes, through the
+/// same compiler, which holds each document it lowered (see
+/// [`PackageWatchPlugin`]). Landed before the first compile, so a launch
+/// whose sources do not compile yet links and builds once they do.
+#[cfg(feature = "compile")]
+#[derive(Clone, Component)]
+pub struct SourceCompile {
+	/// The compiler, shared so each compile reuses what the last lowered.
+	pub compiler: PackageCompiler,
+	/// The source directory.
+	pub source: BlobStore,
+	/// The entry in `source`.
+	pub entry: FwdPath,
+	/// The cache the package's blobs are fetched through.
+	pub cache: BlobCache,
+}
+
+#[cfg(feature = "compile")]
+impl SourceCompile {
+	/// Compile the entry at `entry` in `source` through `compiler`, fetching
+	/// through `cache`.
+	pub fn new(
+		compiler: PackageCompiler,
+		source: BlobStore,
+		entry: FwdPath,
+		cache: BlobCache,
+	) -> Self {
+		Self {
+			compiler,
+			source,
+			entry,
+			cache,
+		}
+	}
+
+	/// Compile, then link the package record of the branch compiled, its
+	/// sources at hand.
+	///
+	/// ## Errors
+	/// Errors when the package does not compile or its record does not read.
+	pub async fn link(&self) -> Result<LinkedPackage> {
+		let report = self
+			.compiler
+			.compile_current(&self.source, &self.entry)
+			.await?;
+		let name = report.package.name.clone();
+		LinkedPackage::open(
+			self.compiler.pds().package_space(name.as_str())?,
+			&name,
+			&PackageVariant::Branch(report.branch),
+			self.cache.clone(),
+		)
+		.await?
+		.with_sources(PackageFiles::of_entry(&self.source, &self.entry))
+		.xok()
+	}
+
+	/// Whether `event` changed one of the sources: a path of the source
+	/// directory that is not hidden, its `.beet/` compiled form among them.
+	pub fn source_changed(&self, event: &BlobEvent) -> bool {
+		self.source.did_change(event)
+			&& event
+				.root_relative_path()
+				.as_str()
+				.strip_prefix(self.source.subdir().as_str())
+				.is_some_and(|path| {
+					!path.split('/').any(|segment| segment.starts_with('.'))
+				})
+	}
+}
+
+#[cfg(feature = "compile")]
+impl core::fmt::Debug for SourceCompile {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("SourceCompile")
+			.field("source", &self.source.describe())
+			.field("entry", &self.entry)
+			.finish()
+	}
 }
 
 /// What one [`LinkedPackage::load`] did, by blob cid.
@@ -43,6 +129,27 @@ impl LinkedPackage {
 			package: Arc::new(package),
 			sources: None,
 		}
+	}
+
+	/// The record read again, linked as this one is, `None` when it has not
+	/// moved since it was read.
+	///
+	/// ## Errors
+	/// Errors as [`PackageLoader::read`] does.
+	pub async fn reread(&self) -> Result<Option<Self>> {
+		let package = self
+			.loader
+			.read(&self.package.package().name, self.package.variant())
+			.await?;
+		if package.record().cid == self.package.record().cid {
+			return Ok(None);
+		}
+		Self {
+			package: Arc::new(package),
+			..self.clone()
+		}
+		.xsome()
+		.xok()
 	}
 
 	/// With the package's source files at hand, so each scene it holds names
@@ -87,19 +194,11 @@ impl LinkedPackage {
 			.with(|world: &mut World| DocParsers::of(world).clone())
 			.await;
 		let pds = PackageCompiler::local_pds(source);
-		let compiler = PackageCompiler::new(parsers, pds.clone());
+		let compiler = PackageCompiler::new(parsers, pds);
 		let entry = compiler.entry_of(source, entry).await?;
-		let report = compiler.compile_current(source, &entry).await?;
-		let name = report.package.name.clone();
-		Self::open(
-			pds.package_space(name.as_str())?,
-			&name,
-			&PackageVariant::Branch(report.branch),
-			cache,
-		)
-		.await?
-		.with_sources(PackageFiles::of_entry(source, &entry))
-		.xok()
+		SourceCompile::new(compiler, source.clone(), entry, cache)
+			.link()
+			.await
 	}
 
 	/// Compile the documents of `store` as one package and link it, for a tree

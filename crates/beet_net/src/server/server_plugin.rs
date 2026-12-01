@@ -21,9 +21,8 @@ impl Plugin for ServerPlugin {
 			.register_type::<Listening>()
 			.register_type::<Tls>()
 			// the markup load verb, so an `<HttpServer>` entry, a `{CallOnReady}`
-			// script or behavior scene resolves it, and its disarm marker.
+			// script or behavior scene resolves it.
 			.register_type::<CallOnReady>()
-			.register_type::<DisableCallOnReady>()
 			.register_type::<OutcomeOverload>()
 			// the markup start verb: it observes its own entity's
 			// `StartRunning<Request>`, delivered when a run root declares the

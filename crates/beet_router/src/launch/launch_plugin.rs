@@ -126,31 +126,35 @@ fn load_entry(world: &mut World) {
 
 /// Load the resolved entry on the async runtime, every fetch kept in the
 /// runtime's [`BlobCache::local`]. The entry runs itself: its own
-/// `CallOnReady` acts on its `Ready` and boots the servers. Target-agnostic;
-/// the `--watch` live-reload path is native-only.
+/// `CallOnReady` acts on its `Ready` and boots the servers. Target-agnostic.
+///
+/// `--watch` is the dev loop, opt-in so a running presentation never reloads
+/// underfoot: the entry's directory is watched ([`WatchDir`]), so an edit is
+/// the package store's change and the package follows it, compiling again
+/// and reloading every use of what changed; a browser runtime instead
+/// watches its store through the channel of the server that served its page
+/// ([`ClientIoWatch`]), where that server watches too.
 async fn launch(
 	world: &AsyncWorld,
 	config: &BootstrapConfig,
 	resolved: ResolvedEntry,
 ) -> Result {
-	let cache = BlobCache::local();
-	// native `--watch` (local dev): install the live-reload driver and load
-	// through the shared reload path, so the first load and a structural
-	// reload are identical and the entry root is a `BeetSceneRoot` the reload
-	// can tear down. Opt-in, so a running presentation never reloads
-	// underfoot; a deployed (remote) entry has no local dir to watch, the wasm
-	// runner has no fs watcher, and a binary without `client_io` has no reload
-	// channel to serve.
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-	if resolved.watch_dir.is_some() && config.watch {
-		return entry_build::load_watched(world, resolved, cache).await;
+	#[cfg(all(target_arch = "wasm32", feature = "client_io"))]
+	if config.watch {
+		let watch = ClientIoWatch::page(resolved.package_store.clone())?;
+		world
+			.with(move |world: &mut World| {
+				world.spawn(watch);
+			})
+			.await;
 	}
-	// otherwise the plain one-shot load. The binary stays unopinionated: it
-	// simply loads, and the entry's own markup decides how it runs by carrying
-	// a `CallOnReady` or not.
-	#[cfg(any(target_arch = "wasm32", not(feature = "client_io")))]
-	let _ = config;
-	entry_build::load_entry(world, &resolved, cache, PackageStore).await?;
+	entry_build::load_launch(
+		world,
+		&resolved,
+		BlobCache::local(),
+		config.watch,
+	)
+	.await?;
 	Ok(())
 }
 

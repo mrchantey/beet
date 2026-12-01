@@ -1,177 +1,120 @@
-//! [`SceneDocument`]: a loaded scene as an editable [`Document`] the world
-//! follows.
+//! [`SceneDocument`]: a compiled scene as an editable [`Document`] every live
+//! use of it follows.
 //!
-//! **Edit the document, never the world.** A scene document is the
+//! **Edit the scene, never the world.** A scene document is the
 //! [`SceneBody`] shape (`{ resources, entities }`, each entity exactly its
-//! component map) held as a [`Value`] on the entity whose children the scene
-//! built into. An inspector reads and writes
-//! that document; [`sync_scene_documents`] diffs each change against what the
-//! world reflects and applies it per component, in place: a changed value
-//! reflect-applies into the live component, an added key inserts one, a removed
-//! key removes one, a `ChildOf` edit reparents and a removed entity despawns its
-//! subtree. The running world never writes back: it is a dump of the scene at
-//! runtime, and a dump is never a source.
+//! component map) held as a [`Value`]: the scene of one document as it stands
+//! before anything ran, builders and all, opened from its prefab on whatever
+//! entity edits it, never on a use. An inspector reads and writes that
+//! document; [`sync_scene_documents`] plans each change against the scene as
+//! it stood, never against the world, and applies it to every live use of the
+//! document in this world by key, through each [`Activation`]'s key map: a
+//! changed value reflect-applies into the live component, an added key inserts
+//! one, a removed key removes one, a `ChildOf` edit reparents and a removed
+//! entity despawns its subtree, so no use loses its state. A change that passes
+//! through a builder is rebuilt instead: an [`Instance`]'s entry rebuilds that
+//! use within each, and a template invocation reloads the document's uses
+//! ([`Activation::reload`]).
+//!
+//! An applied edit is the document's scene at a new content id: held as a
+//! prefab, recorded on every use it was applied to, and written as the scene
+//! at its path into the store the runtime writes to
+//! ([`LinkedPackage::write_scene`]), so every other runtime reading the
+//! package reloads it while the uses here, already showing it, sit out the
+//! reload their own write signals.
 //!
 //! Order rides the document. A `Value` map keeps insertion order, so the
 //! document's `entities` are in file order, which is child order; the sync
-//! enforces it onto each parent's `Children`, and the fork writes what the
-//! world reflects back as the [`SceneBody`] it is
-//! ([`SceneDocument::to_bytes`]), so a reboot from the store reproduces the
-//! edited world.
+//! enforces it onto each parent's `Children`.
 //!
 //! A write that would leave the scene invalid (a cyclic `ChildOf`, a dangling
 //! reference, an unregistered component, a value its component rejects) is
-//! refused whole: the document is reverted to what the world reflects and the
-//! error names the offence, so the world is never half-applied. An
-//! unregistered component a load held ([`Unregistered`]) is not a write: it
-//! stays in the document untouched until an edit removes it.
+//! refused whole: the document is reverted to the scene as it stood and the
+//! error names the offence, so no use is ever half-applied. An unregistered
+//! component a load held ([`Unregistered`]) is not a write: it stays in the
+//! document untouched until an edit removes it.
 
-use super::Placement;
 use super::apply_value;
 use super::scene_reflect::EntityKeys;
 use super::write_resource;
 use crate::prelude::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::ecs::entity::EntityMapper;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy_reflect::PartialReflect;
 use bevy_reflect::TypeRegistry;
 
-/// The scene this entity's children were loaded from, as an editable
-/// [`Document`] the world follows.
-///
-/// Landed by [`load`](Self::load) (boot from a scene) or [`fork`](Self::fork)
-/// (turn what is built into a scene) beside the [`Document`], its
-/// [`DocumentSchema`] ([`ValueSchema::SCENE`]) and the [`TemplateEntityMap`]
-/// linking file keys to the live entities. Every edit to the document reaches
-/// the world in its [`DocumentSync`] pass.
+/// The scene of the document at [`path`](Self::path) as an editable
+/// [`Document`] every live use of it follows, landed by
+/// [`open`](Self::open) beside the [`Document`] and its [`DocumentSchema`]
+/// ([`ValueSchema::SCENE`]) on the entity editing it. Every edit to the
+/// document reaches each use in its [`DocumentSync`] pass.
 #[derive(Component)]
 pub struct SceneDocument {
-	/// What the world currently reflects: the base the next edit is diffed
-	/// against, and what the document reverts to when an edit is refused.
+	/// The document whose scene this is.
+	path: FwdPath,
+	/// The content id of the scene `synced` is.
+	cid: Cid,
+	/// The scene as it stands: the base the next edit is planned against, and
+	/// what the document reverts to when an edit is refused.
 	synced: Value,
-}
-
-/// Records the authored original a scene was forked from, on the scene's first
-/// entity, so the fork knows its origin wherever the store travels.
-///
-/// The fork relation, Automerge-shaped: today the whole scene is the fork and
-/// the .bsx stays the untouched original; a merge policy (a patch overlay over
-/// an updating original) grows here without changing the format around it.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Component, Reflect)]
-#[reflect(Component)]
-pub struct SceneFork {
-	/// The store path of the authored original.
-	pub from: FwdPath,
-}
-
-impl SceneFork {
-	/// A scene forked from the authored original at `from`.
-	pub fn new(from: impl Into<FwdPath>) -> Self { Self { from: from.into() } }
+	/// Whether an applied edit has yet to be written.
+	unwritten: bool,
+	/// Whether a write is in flight.
+	writing: bool,
 }
 
 impl SceneDocument {
 	/// The registered `ChildOf`, the relation the sync keeps in document order.
 	const CHILD_OF: &'static str = "bevy_ecs::hierarchy::ChildOf";
 	/// The registered `AttributeOf`, the other relation that owns an entity: an
-	/// attribute belongs to its element, so it is never a root under the host.
+	/// attribute belongs to its element, so it is never a root.
 	const ATTRIBUTE_OF: &'static str =
 		"beet_core::types::snippet::attribute::AttributeOf";
+	/// The registered `Instance`, a builder an edit rebuilds a use through.
+	const INSTANCE: &'static str = "beet_core::template::instance::Instance";
 
-	/// Build `body` as `host`'s children and land its document on `host`.
+	/// Open the scene `prefab` holds on `host`, the entity editing it, as it
+	/// stands before anything ran.
 	///
-	/// The document and the world come from the one body, so they start in
-	/// agreement: the document is the body as a [`Value`], the world its
-	/// build, the [`TemplateEntityMap`] the keys that build handed out.
-	/// Returns every spawned entity.
-	pub fn load(
+	/// ## Errors
+	/// Errors when the scene does not read as a value.
+	pub fn open(
 		world: &mut World,
 		host: Entity,
-		body: &SceneBody,
-	) -> Result<Vec<Entity>> {
-		let value = body.to_value()?;
-		let (spawned, entity_map) = TemplateLoader::build(
-			world,
-			Placement::Under(host),
-			DynamicTemplate::reflect(world, body)?,
-		)?;
-		Self::land(world, host, value, entity_map);
-		Ok(spawned)
-	}
-
-	/// [`load`](Self::load) from serialized bytes, ie the stored fork.
-	pub fn load_bytes(
-		world: &mut World,
-		host: Entity,
-		bytes: &MediaBytes,
-	) -> Result<Vec<Entity>> {
-		if matches!(bytes.media_type(), MediaType::Bsx | MediaType::Html) {
-			bevybail!(
-				"a scene is a serde document, not markup: build the `{}` \
-				original first and fork it",
-				bytes.media_type()
-			);
-		}
-		let body = DocParsers::of(world).body(bytes)?;
-		Self::load(world, host, &body)
-	}
-
-	/// Fork: serialize `host`'s children as one scene, land its document on
-	/// `host` and return the bytes for the store.
-	///
-	/// The first boot of an authored original: whatever built the children (a
-	/// `.bsx` entry, a spawned bundle) stays live, and the scene it dumps to is
-	/// the boot source from now on. The document is read back from the bytes
-	/// rather than taken from the extractor, so a first boot and a boot from the
-	/// stored fork hold the identical value (a float's text form, for one, is
-	/// what the file says, not what the extractor held).
-	pub fn fork(
-		world: &mut World,
-		host: Entity,
-		media_type: MediaType,
-	) -> Result<MediaBytes> {
-		let roots = world
-			.entity(host)
-			.get::<Children>()
-			.map(|children| children.iter().collect::<Vec<_>>())
-			.unwrap_or_default();
-		let (bytes, entity_map) = TemplateSaver::new().save_roots_mapped(
-			world,
-			media_type,
-			&roots,
-			default(),
-		)?;
-		let value = bytes.deserialize::<SceneBody>()?.to_value()?;
-		Self::land(world, host, value, entity_map);
-		Ok(bytes)
-	}
-
-	/// The scene the world reflects, as the format writes it: entities in
-	/// document order, component and resource maps sorted by type path, so an
-	/// unedited document re-saves byte-identical to the fork it was read from.
-	///
-	/// Never an edit the sync has yet to apply, so what is written is always a
-	/// scene the world accepted: a refused edit never reaches the store.
-	pub fn to_bytes(&self, media_type: MediaType) -> Result<MediaBytes> {
-		SceneBody::from_value(self.synced.clone())?.to_bytes(media_type)
-	}
-
-	/// The document components a scene lands on its host.
-	fn land(
-		world: &mut World,
-		host: Entity,
-		value: Value,
-		entity_map: TemplateEntityMap,
-	) {
+		prefab: &InstancePrefab,
+	) -> Result {
+		let value = prefab.body().to_value()?;
 		world.entity_mut(host).insert((
 			Document::new(value.clone()),
 			DocumentSchema(ValueSchema::reference(ValueSchema::SCENE)),
-			Self { synced: value },
-			entity_map,
+			Self {
+				path: prefab.path().clone(),
+				cid: prefab.cid().clone(),
+				synced: value,
+				unwritten: false,
+				writing: false,
+			},
 		));
+		Ok(())
 	}
 
-	/// Whether `next` differs from what the world reflects.
+	/// The document whose scene this is.
+	pub fn path(&self) -> &FwdPath { &self.path }
+
+	/// The content id of the scene as it stands.
+	pub fn cid(&self) -> &Cid { &self.cid }
+
+	/// The scene as it stands, every applied edit in it.
+	///
+	/// ## Errors
+	/// Errors when the value is no scene body.
+	pub fn body(&self) -> Result<SceneBody> {
+		SceneBody::from_value(self.synced.clone())
+	}
+
+	/// Whether `next` differs from the scene as it stands.
 	///
 	/// Map equality ignores order, and for a scene order is meaning (the
 	/// entities' order is child order), so a pure reorder counts as a change.
@@ -184,8 +127,9 @@ impl SceneDocument {
 		self.synced != *next || keys(&self.synced) != keys(next)
 	}
 
-	/// Bring the world to `next`: plan every change against what it reflects,
-	/// refusing the whole edit if any part is invalid, then commit.
+	/// Bring every live use of the scene to `next`: plan every change against
+	/// the scene as it stood, refusing the whole edit if any part is invalid,
+	/// then apply it to each use, hold the new scene and mark it unwritten.
 	fn apply(world: &mut World, host: Entity, next: Value) -> Result {
 		let scene = world
 			.get::<Self>(host)
@@ -193,28 +137,85 @@ impl SceneDocument {
 		if !scene.changed(&next) {
 			return OK;
 		}
-		let synced = scene.synced.clone();
+		let (path, synced) = (scene.path.clone(), scene.synced.clone());
 		let app_registry = world.resource::<AppTypeRegistry>().clone();
-		let registry = app_registry.read();
-		match ScenePlan::new(&registry, &synced, &next) {
-			Ok(plan) => {
-				plan.commit(world, host, &registry, &next);
-				world.get_mut::<Self>(host).unwrap().synced = next;
-				OK
-			}
+		let planned = {
+			let registry = app_registry.read();
+			ScenePlan::new(&registry, &synced, &next).and_then(|plan| {
+				let body = SceneBody::from_value(next.clone())?;
+				let mut prefab = InstancePrefab::new(
+					world,
+					path.clone(),
+					BlobRef::of(
+						&MediaType::Postcard.serialize(&body)?,
+						MediaType::Postcard,
+					)
+					.cid,
+					Arc::new(body),
+				)?;
+				// an entity the edit kept keeps the place it was written
+				if let Some(source) = world
+					.resource::<PrefabCache>()
+					.get(&path, &scene.cid)
+					.and_then(|original| original.source().cloned())
+				{
+					prefab = prefab.with_source(source);
+				}
+				(plan, prefab).xok()
+			})
+		};
+		let (plan, prefab) = match planned {
+			Ok(planned) => planned,
 			Err(err) => {
-				// refuse the write: the document goes back to what the world
-				// reflects, so the two never disagree
+				// refuse the write: the document goes back to the scene as it
+				// stood, so the two never disagree
 				world.get_mut::<Document>(host).unwrap().0 = synced;
-				bevybail!("scene edit refused, document reverted: {err}")
+				bevybail!("scene edit refused, document reverted: {err}");
+			}
+		};
+		let prefab = world.resource_mut::<PrefabCache>().insert(prefab);
+		let uses = world
+			.query::<(Entity, &Activation)>()
+			.iter(world)
+			.filter(|(_, activation)| activation.path == path)
+			.map(|(site, _)| site)
+			.collect::<Vec<_>>();
+		let registry = app_registry.read();
+		let mut resources_written = false;
+		for site in uses {
+			match plan.rebuilds_uses {
+				true => {
+					Activation::reload(world, site, prefab.clone())?;
+				}
+				false => {
+					plan.commit(
+						world,
+						site,
+						&registry,
+						&next,
+						!resources_written,
+					);
+					resources_written = true;
+					plan.rebuild_instances(world, site)?;
+					if let Some(mut activation) =
+						world.get_mut::<Activation>(site)
+					{
+						activation.cid = prefab.cid().clone();
+					}
+				}
 			}
 		}
+		let mut scene = world.get_mut::<Self>(host).unwrap();
+		scene.synced = next;
+		scene.cid = prefab.cid().clone();
+		scene.unwritten = true;
+		OK
 	}
 }
 
-/// The system driving every changed scene document into its world, in the
-/// [`DocumentSync`] chain after the field write-back, so an inspector's edit
-/// lands in the world in the same pass it lands in the document.
+/// The system driving every changed scene document onto its live uses, in
+/// the [`DocumentSync`] chain after the field write-back, so an inspector's
+/// edit lands in the world in the same pass it lands in the document.
 pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 	let changed = world
 		.query_filtered::<(Entity, &Document, &SceneDocument), Changed<Document>>(
@@ -230,9 +231,57 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 	OK
 }
 
-/// Every change one edit asks of the world, validated and deserialized before
-/// anything is touched, so a refused edit leaves the world exactly as it was.
+/// System: write each scene document holding an applied edit as its scene,
+/// into the package linked above it ([`LinkedPackage::write_scene`]), one
+/// write in flight per document, so a burst of keystrokes is a write or two
+/// and never one per key.
+pub(crate) fn write_scene_documents(world: &mut World) {
+	let due = world
+		.query::<(Entity, &SceneDocument)>()
+		.iter(world)
+		.filter(|(_, scene)| scene.unwritten && !scene.writing)
+		.map(|(host, _)| host)
+		.collect::<Vec<_>>();
+	for host in due {
+		let linked = world
+			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(host));
+		let mut scene = world.get_mut::<SceneDocument>(host).unwrap();
+		scene.unwritten = false;
+		let body = scene.body();
+		let path = scene.path.clone();
+		let linked = match (linked, body) {
+			(Ok(linked), Ok(body)) => (linked, body),
+			(Err(err), _) | (_, Err(err)) => {
+				world.handle_command_error::<SceneDocument>(err);
+				continue;
+			}
+		};
+		scene.writing = true;
+		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			let written = linked.0.write_scene(&path, &linked.1).await;
+			world
+				.with(move |world: &mut World| {
+					if let Some(mut scene) =
+						world.get_mut::<SceneDocument>(host)
+					{
+						scene.writing = false;
+					}
+				})
+				.await;
+			written.map(|_| ())
+		});
+	}
+}
+
+/// Every change one edit asks of a use, validated and deserialized before
+/// anything is touched, so a refused edit leaves every use exactly as it was.
 struct ScenePlan {
+	/// Whether the edit passes through a template invocation, which nothing
+	/// patches through, so every use reloads instead.
+	rebuilds_uses: bool,
+	/// The use sites whose [`Instance`] changed, each rebuilt with its new
+	/// entry rather than patched.
+	instances: Vec<(EntityKey, Instance)>,
 	/// The entities the planned values reference, by position.
 	keys: EntityKeys,
 	/// Entities the document dropped, whose subtrees despawn.
@@ -280,6 +329,16 @@ impl ScenePlan {
 		let keys = EntityKeys::new(new.keys()?);
 		let mut references = Vec::new();
 		let mut entities = Vec::new();
+		let mut instances = Vec::new();
+		let mut rebuilds_uses = false;
+		// a builder has no component to patch: it ran when the use was built
+		let builds = |type_path: &str| {
+			DynamicTemplate::registration(registry, type_path).is_some_and(
+				|registration| {
+					registration.data::<ReflectComponent>().is_none()
+				},
+			)
+		};
 		for key in new.keys()? {
 			let components = new.components(&key).ok_or_else(|| {
 				bevyhow!("entity #{key} is not a component map")
@@ -297,9 +356,23 @@ impl ScenePlan {
 				{
 					continue;
 				}
+				rebuilds_uses |= builds(type_path);
 				let mut component =
 					deserialize_typed(registry, &keys, type_path, value)
 						.map_err(|err| bevyhow!("entity #{key}: {err}"))?;
+				// a use already built is rebuilt with its new entry
+				if type_path.as_str() == SceneDocument::INSTANCE
+					&& previous.is_some_and(|map| map.contains(type_path))
+				{
+					let instance = Instance::from_reflect(component.as_ref())
+						.ok_or_else(|| {
+						bevyhow!(
+							"entity #{key}: an `Instance` that does not read"
+						)
+					})?;
+					instances.push((key.clone(), instance));
+					continue;
+				}
 				collect_references(
 					registry,
 					&keys,
@@ -316,6 +389,8 @@ impl ScenePlan {
 					.filter(|type_path| !components.contains(type_path))
 					.cloned(),
 			);
+			rebuilds_uses |=
+				plan.remove.iter().any(|type_path| builds(type_path));
 			entities.push(plan);
 		}
 		// a reference must name an entity the document holds: the world would
@@ -332,6 +407,8 @@ impl ScenePlan {
 		let (resources, removed_resources) =
 			Self::resource_diff(registry, &keys, synced, next)?;
 		Self {
+			rebuilds_uses,
+			instances,
 			keys,
 			removed,
 			entities,
@@ -372,23 +449,26 @@ impl ScenePlan {
 		Ok((write, remove))
 	}
 
-	/// Apply the plan, bringing the world to `next`. Infallible by
-	/// construction: every lookup it needs was made while planning.
+	/// Apply the plan to the use at `site`, through its activation's key map,
+	/// writing the resources where `write_resources` asks, once per edit
+	/// whatever the uses. Infallible by construction: every lookup it needs
+	/// was made while planning.
 	fn commit(
-		self,
+		&self,
 		world: &mut World,
-		host: Entity,
+		site: Entity,
 		registry: &TypeRegistry,
 		next: &Value,
+		write_resources: bool,
 	) {
+		let Some(activation) = world.get::<Activation>(site) else {
+			return;
+		};
+		let (root, mut entity_map) = (activation.root, activation.keys.clone());
 		// removed entities despawn with their subtrees, which the plan proved
 		// the document no longer references
 		for key in &self.removed {
-			let entity = world
-				.get_mut::<TemplateEntityMap>(host)
-				.unwrap()
-				.remove(key);
-			if let Some(entity) = entity
+			if let Some(entity) = entity_map.remove(key)
 				&& let Ok(entity) = world.get_entity_mut(entity)
 			{
 				entity.despawn();
@@ -397,20 +477,14 @@ impl ScenePlan {
 		// every entity the document holds is live before any reference to it is
 		// applied, so a forward reference resolves to the real entity
 		for plan in &self.entities {
-			let mapped = world
-				.get::<TemplateEntityMap>(host)
-				.unwrap()
+			let mapped = entity_map
 				.world(&plan.key)
 				.filter(|entity| world.entities().contains(*entity));
 			if mapped.is_none() {
 				let entity = world.spawn_empty().id();
-				world
-					.get_mut::<TemplateEntityMap>(host)
-					.unwrap()
-					.insert(&plan.key, entity);
+				entity_map.insert(&plan.key, entity);
 			}
 		}
-		let entity_map = world.get::<TemplateEntityMap>(host).unwrap().clone();
 		let mut mapper = KeyMapper {
 			keys: &self.keys,
 			entity_map: &entity_map,
@@ -439,20 +513,24 @@ impl ScenePlan {
 					),
 				}
 			}
-			// a root sits under the host, which is not a scene entity
+			// an entity owned by nothing sits under the use's root, which the
+			// scene's own root is
 			if !plan.has_parent
+				&& entity != root
 				&& world.get::<ChildOf>(entity).map(ChildOf::parent)
-					!= Some(host)
+					!= Some(root)
 			{
-				world.entity_mut(entity).insert(ChildOf(host));
+				world.entity_mut(entity).insert(ChildOf(root));
 			}
 		}
-		for resource in &self.resources {
-			write_resource(world, resource.as_ref(), &mut mapper, registry)
-				.expect("planned against this registry");
-		}
-		for type_path in &self.removed_resources {
-			remove_resource(world, registry, type_path);
+		if write_resources {
+			for resource in &self.resources {
+				write_resource(world, resource.as_ref(), &mut mapper, registry)
+					.expect("planned against this registry");
+			}
+			for type_path in &self.removed_resources {
+				remove_resource(world, registry, type_path);
+			}
 		}
 		// the document's entity order is child order: each parent's `Children`
 		// follow it, so a reparent lands where the document says and a reboot
@@ -471,6 +549,52 @@ impl ScenePlan {
 		for (parent, ordered) in children_of {
 			order_children(world, entity_map.world(&parent).unwrap(), &ordered);
 		}
+		if let Some(mut activation) = world.get_mut::<Activation>(site) {
+			activation.keys = entity_map;
+		}
+	}
+
+	/// Rebuild each use within the use at `site` whose [`Instance`] the edit
+	/// changed, with its new entry: its props and the document it names, where
+	/// that document's scene is held, else the use at `site` reloads whole,
+	/// the use within loading its scene as it builds.
+	fn rebuild_instances(&self, world: &mut World, site: Entity) -> Result {
+		for (key, instance) in &self.instances {
+			let Some(nested) = world
+				.get::<Activation>(site)
+				.and_then(|activation| activation.keys.world(key))
+			else {
+				continue;
+			};
+			let held = world
+				.with_state::<LinkedPackageQuery, _>(|packages| {
+					packages.get(nested)
+				})
+				.and_then(|linked| linked.held(world, &instance.document))?;
+			match (held, world.get_mut::<Activation>(nested)) {
+				(Some(prefab), Some(mut activation)) => {
+					activation.instance = instance.clone();
+					world.entity_mut(nested).insert(Document::new(Value::Map(
+						instance.props.clone(),
+					)));
+					Activation::reload(world, nested, prefab)?;
+				}
+				_ => {
+					let Some(activation) = world.get::<Activation>(site) else {
+						continue;
+					};
+					let prefab = world
+						.resource::<PrefabCache>()
+						.get(&activation.path, &activation.cid)
+						.ok_or_else(|| {
+							bevyhow!("`{}` is not held", activation.path)
+						})?;
+					Activation::reload(world, site, prefab)?;
+					return Ok(());
+				}
+			}
+		}
+		Ok(())
 	}
 }
 
@@ -612,78 +736,129 @@ fn remove_resource(
 	}
 }
 
-#[cfg(all(test, feature = "json"))]
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
 mod test {
+	use crate::instance::instance::test::outline;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use beet_net::prelude::*;
 
-	/// A component with runtime state the document never sees, so an untouched
-	/// sibling proves the apply is in place.
+	/// A component with runtime state beside it, so an untouched entity proves
+	/// the apply is in place.
 	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-	#[reflect(Component)]
+	#[reflect(Component, Default)]
 	struct Health(u32);
 
-	/// Runtime-only state: unregistered, so it is neither dumped nor applied.
+	/// Runtime-only state: unregistered, so never in a scene.
 	#[derive(Component)]
 	struct Ticks(u32);
 
 	#[derive(Debug, Default, Clone, PartialEq, Resource, Reflect)]
-	#[reflect(Resource)]
+	#[reflect(Resource, Default)]
 	struct Score(u32);
+
+	/// A template invocation a scene holds, its output named by `label`.
+	#[template]
+	fn Badge(label: String) -> impl Bundle { Name::new(label) }
 
 	const HEALTH: &str = "beet_scene::body::scene_document::test::Health";
 	const SCORE: &str = "beet_scene::body::scene_document::test::Score";
-	const NAME: &str = "bevy_ecs::name::Name";
 	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 
-	fn new_world() -> World {
-		let world =
-			<(ScenePlugin, DocumentPlugin, MinimalTypesPlugin)>::world();
-		world
-			.resource::<AppTypeRegistry>()
-			.write()
-			.register::<Health>();
-		world
-			.resource::<AppTypeRegistry>()
-			.write()
-			.register::<Score>();
-		world
-	}
+	/// `section` holding `a` (Health 1) and `b` (Health 2).
+	const CARD: &str = "<section><a {Health(1)}/><b {Health(2)}/></section>";
+	/// The keys of [`CARD`]'s entities, their places in the markup.
+	const SECTION: &str = "0";
+	const A: &str = "0/a.0";
+	const B: &str = "0/b.0";
+	/// An entity an edit adds.
+	const C: &str = "0/c.0";
 
-	/// A host whose child tree is the authored original, forked into a scene
-	/// document: `root { a(Health 1), b(Health 2) }` as keys `0, 1, 2`.
-	fn forked() -> (World, Entity, MediaBytes) {
-		let mut world = new_world();
-		let host = world
-			.spawn(children![(Name::new("root"), children![
-				(Name::new("a"), Health(1), Ticks(7)),
-				(Name::new("b"), Health(2)),
-			])])
-			.flush();
-		let bytes =
-			SceneDocument::fork(&mut world, host, MediaType::Json).unwrap();
-		(world, host, bytes)
-	}
+	fn key(text: &str) -> EntityKey { EntityKey::parse(text).unwrap() }
 
-	/// The live entity at `key`.
-	fn entity(world: &World, host: Entity, key: u32) -> Entity {
+	/// A world of `documents`, `main.bsx` built onto a root, with the test
+	/// types registered.
+	async fn load(documents: &[(&str, &str)]) -> (World, BlobStore, Entity) {
+		let mut app = App::new();
+		app.add_plugins((AsyncPlugin, DocumentPlugin, SceneStorePlugin))
+			.register_type::<Health>()
+			.register_type::<Score>()
+			.register_type::<Name>()
+			.install_types::<Badge>();
+		let mut world = core::mem::take(app.world_mut());
+		let store = BlobStore::temp();
+		for (path, text) in documents {
+			store
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let root = world.spawn_empty().id();
+		let source = store.clone();
 		world
-			.get::<TemplateEntityMap>(host)
-			.unwrap()
-			.world(key)
-			.unwrap()
-	}
-
-	fn names(world: &World, parent: Entity) -> Vec<String> {
-		world
-			.get::<Children>(parent)
-			.map(|children| {
-				children
-					.iter()
-					.map(|child| world.get::<Name>(child).unwrap().to_string())
-					.collect()
+			.run_async_local_then(async move |world| {
+				LinkedPackage::compile(
+					&world,
+					&source,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
 			})
-			.unwrap_or_default()
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		(world, store, root)
+	}
+
+	/// Two uses of [`CARD`].
+	async fn two_cards() -> (World, BlobStore, Entity) {
+		load(&[
+			("Card.bsx", CARD),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Card"/><Instance document="./Card"/></main>"#,
+			),
+		])
+		.await
+	}
+
+	/// Open the scene of `path` on a host under `root`, as the editor does.
+	fn open(world: &mut World, root: Entity, path: &str) -> Entity {
+		let activation = world
+			.query_once::<&Activation>()
+			.into_iter()
+			.find(|activation| activation.path.as_str() == path)
+			.unwrap();
+		let prefab = world
+			.resource::<PrefabCache>()
+			.get(&activation.path, &activation.cid)
+			.unwrap();
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(world, host, &prefab).unwrap();
+		host
+	}
+
+	/// The use sites of `path`, in tree order.
+	fn uses(world: &mut World, path: &str) -> Vec<Entity> {
+		world
+			.query::<(Entity, &Activation)>()
+			.iter(world)
+			.filter(|(_, activation)| activation.path.as_str() == path)
+			.map(|(site, _)| site)
+			.collect()
+	}
+
+	/// The live entity at `key` in the use at `site`.
+	fn entity(world: &World, site: Entity, at: &str) -> Entity {
+		world
+			.get::<Activation>(site)
+			.unwrap()
+			.keys
+			.world(&key(at))
+			.unwrap()
 	}
 
 	/// Edit the scene document as an inspector would, through `DocumentQuery`,
@@ -692,7 +867,7 @@ mod test {
 		world: &mut World,
 		host: Entity,
 		func: impl FnOnce(&mut Value) + Send + Sync + 'static,
-	) {
+	) -> Result {
 		world
 			.run_system_once_with(
 				|In((host, func)): In<(
@@ -700,7 +875,6 @@ mod test {
 					Box<dyn FnOnce(&mut Value) + Send + Sync>,
 				)>,
 				 mut query: DocumentQuery| {
-					// the whole document, on the host itself
 					let field = FieldRef::new(FieldPath::default())
 						.with_document(DocumentPath::This);
 					query
@@ -710,497 +884,351 @@ mod test {
 				(host, Box::new(func) as Box<_>),
 			)
 			.unwrap();
-		world.run_schedule(DocumentSync);
+		world
+			.run_system_once(crate::body::sync_scene_documents)
+			.unwrap()
 	}
 
-	/// The document's entities, to edit as an inspector would.
 	fn entities(scene: &mut Value) -> SceneEntitiesMut<'_> {
 		SceneEntities::of_mut(scene).unwrap()
 	}
 
-	/// The components of a named child of the root: `name` and `ChildOf`.
-	fn child(name: &str, parent: u32) -> Map {
-		Map::new([
-			(NAME, Value::str(name)),
-			(CHILD_OF, EntityKey::from(parent).reference()),
-		])
-	}
-
-	/// Point entity `key`'s `ChildOf` at `parent`, the write a reparent lands.
-	fn reparent(scene: &mut Value, key: u32, parent: u32) {
-		entities(scene)
-			.insert_component(
-				key,
-				CHILD_OF,
-				EntityKey::from(parent).reference(),
-			)
-			.unwrap();
-	}
-
+	/// A value edit lands on every live use in place: the same entities, their
+	/// runtime state kept, each use recording the edited scene.
 	#[beet_core::test]
-	fn a_fork_lands_the_document_beside_the_world() {
-		let (world, host, _) = forked();
-		let scene =
-			SceneEntities::of(&world.get::<Document>(host).unwrap().0).unwrap();
-		scene.keys().unwrap().xpect_eq(vec![0, 1, 2]);
-		scene.related(CHILD_OF, 0).unwrap().xpect_eq(vec![1, 2]);
-		world
-			.get::<DocumentSchema>(host)
-			.unwrap()
-			.0
-			.clone()
-			.xpect_eq(ValueSchema::reference(ValueSchema::SCENE));
-		// the live tree is untouched by the fork, and keyed
-		world
-			.get::<Name>(entity(&world, host, 1))
-			.unwrap()
-			.as_str()
-			.xpect_eq("a");
-		world
-			.get::<ChildOf>(entity(&world, host, 0))
-			.unwrap()
-			.parent()
-			.xpect_eq(host);
-	}
-
-	/// A value change reflect-applies into the live component: the entity, its
-	/// other components and its sibling's runtime state all survive.
-	#[beet_core::test]
-	fn a_value_change_applies_in_place() {
-		let (mut world, host, _) = forked();
-		let (a, b) = (entity(&world, host, 1), entity(&world, host, 2));
+	async fn an_edit_changes_every_live_use_in_place() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let sites = uses(&mut world, "Card.bsx");
+		sites.len().xpect_eq(2);
+		let before = sites
+			.iter()
+			.map(|site| (entity(&world, *site, A), entity(&world, *site, B)))
+			.collect::<Vec<_>>();
+		for (a, _) in &before {
+			world.entity_mut(*a).insert(Ticks(7));
+		}
+		let original = world.get::<SceneDocument>(host).unwrap().cid().clone();
 		edit(&mut world, host, |scene| {
-			entities(scene).insert_component(2, HEALTH, 9u64).unwrap();
-		});
-		world.get::<Health>(b).unwrap().xpect_eq(Health(9));
-		world.get::<Health>(a).unwrap().xpect_eq(Health(1));
-		world.get::<Ticks>(a).unwrap().0.xpect_eq(7);
-		// the same entities, not respawned ones
-		entity(&world, host, 1).xpect_eq(a);
-		entity(&world, host, 2).xpect_eq(b);
-	}
-
-	#[beet_core::test]
-	fn a_component_is_added_and_removed() {
-		let (mut world, host, _) = forked();
-		let root = entity(&world, host, 0);
-		edit(&mut world, host, |scene| {
-			entities(scene).insert_component(0, HEALTH, 3u64).unwrap();
-		});
-		world.get::<Health>(root).unwrap().xpect_eq(Health(3));
-		edit(&mut world, host, |scene| {
-			entities(scene).remove_component(0, HEALTH);
-		});
-		world.get::<Health>(root).xpect_none();
-		world.get::<Name>(root).unwrap().as_str().xpect_eq("root");
-	}
-
-	/// A `ChildOf` edit reparents in place, landing at the position the
-	/// document's entity order gives it among its new siblings.
-	#[beet_core::test]
-	fn a_reparent_follows_document_order() {
-		let (mut world, host, _) = forked();
-		let (root, a, b) = (
-			entity(&world, host, 0),
-			entity(&world, host, 1),
-			entity(&world, host, 2),
-		);
-		// `b` under `a`
-		edit(&mut world, host, |scene| reparent(scene, 2, 1));
-		names(&world, root).xpect_eq(vec!["a".to_string()]);
-		names(&world, a).xpect_eq(vec!["b".to_string()]);
-		world.get::<ChildOf>(b).unwrap().parent().xpect_eq(a);
-		// back under the root: `b` precedes `a` in the world only if the
-		// document says so, and the document says `a` first
-		edit(&mut world, host, |scene| reparent(scene, 2, 0));
-		names(&world, root).xpect_eq(vec!["a".to_string(), "b".into()]);
-		// dropping the `ChildOf` makes it a root under the host
-		edit(&mut world, host, |scene| {
-			entities(scene).remove_component(2, CHILD_OF);
-		});
-		world.get::<ChildOf>(b).unwrap().parent().xpect_eq(host);
-		names(&world, root).xpect_eq(vec!["a".to_string()]);
-	}
-
-	/// Moving an entity within the document reorders its parent's children,
-	/// around any child the document does not describe: a generated entity
-	/// (editor ui, a form's rows) keeps its slot and its parent.
-	#[beet_core::test]
-	fn a_reorder_follows_the_document() {
-		let (mut world, host, _) = forked();
-		let root = entity(&world, host, 0);
-		let editor_ui =
-			world.spawn((Name::new("editor_ui"), ChildOf(root))).id();
-		world.entity_mut(root).insert_children(1, &[editor_ui]);
-		names(&world, root).xpect_eq(vec![
-			"a".to_string(),
-			"editor_ui".into(),
-			"b".into(),
-		]);
-		edit(&mut world, host, |scene| {
-			entities(scene).move_entity(2, 1).unwrap();
-		});
-		names(&world, root).xpect_eq(vec![
-			"b".to_string(),
-			"editor_ui".into(),
-			"a".into(),
-		]);
-	}
-
-	#[beet_core::test]
-	fn a_removed_entity_despawns_its_subtree() {
-		let (mut world, host, _) = forked();
-		let (root, a, b) = (
-			entity(&world, host, 0),
-			entity(&world, host, 1),
-			entity(&world, host, 2),
-		);
-		edit(&mut world, host, |scene| reparent(scene, 2, 1));
-		// removing `a` takes `b` with it, so the document drops both
-		edit(&mut world, host, |scene| {
-			entities(scene).remove_entity(1);
-			entities(scene).remove_entity(2);
-		});
-		world.get_entity(a).is_err().xpect_true();
-		world.get_entity(b).is_err().xpect_true();
-		names(&world, root).xpect_eq(Vec::<String>::new());
-		world
-			.get::<TemplateEntityMap>(host)
-			.unwrap()
-			.world(1)
-			.xpect_none();
-	}
-
-	/// A new entity spawns with its components, under the parent it names,
-	/// and its fresh key is retained.
-	#[beet_core::test]
-	fn an_added_entity_spawns() {
-		let (mut world, host, _) = forked();
-		let a = entity(&world, host, 1);
-		edit(&mut world, host, |scene| {
-			entities(scene).insert_entity(3, child("c", 1));
-		});
-		let c = entity(&world, host, 3);
-		world.get::<Name>(c).unwrap().as_str().xpect_eq("c");
-		world.get::<ChildOf>(c).unwrap().parent().xpect_eq(a);
-		// a root without a parent lands under the host
-		edit(&mut world, host, |scene| {
-			entities(scene).insert_entity(4, Map::new([(NAME, "d")]));
-		});
-		let d = entity(&world, host, 4);
-		world.get::<ChildOf>(d).unwrap().parent().xpect_eq(host);
-	}
-
-	#[beet_core::test]
-	fn a_resource_is_written_and_removed() {
-		let (mut world, host, _) = forked();
-		edit(&mut world, host, |scene| {
-			scene
-				.get_mut(SceneEntities::RESOURCES)
-				.unwrap()
-				.insert(SCORE, Value::Uint(5))
-				.unwrap();
-		});
-		world.resource::<Score>().xpect_eq(Score(5));
-		edit(&mut world, host, |scene| {
-			scene
-				.get_mut(SceneEntities::RESOURCES)
-				.unwrap()
-				.as_map_mut()
-				.unwrap()
-				.remove(SCORE);
-		});
-		world.get_resource::<Score>().xpect_none();
-	}
-
-	/// A write the scene cannot hold is refused whole: the error names it, the
-	/// document reverts to what the world reflects, the world is untouched.
-	#[beet_core::test]
-	fn an_invalid_edit_is_refused_and_reverted() {
-		let (mut world, host, _) = forked();
-		let before = world.get::<Document>(host).unwrap().0.clone();
-		let refuse = |world: &mut World, func: fn(&mut Value)| -> String {
-			let mut scene = world.get::<Document>(host).unwrap().0.clone();
-			func(&mut scene);
-			world.get_mut::<Document>(host).unwrap().0 = scene;
-			let err: Result =
-				world.run_system_once(sync_scene_documents).unwrap();
-			let err = err.unwrap_err().to_string();
-			world
-				.get::<Document>(host)
-				.unwrap()
-				.0
-				.clone()
-				.xpect_eq(before.clone());
-			err
-		};
-		// the root under its own child cycles
-		refuse(&mut world, |scene| reparent(scene, 0, 2))
-			.xpect_contains("would cycle")
-			.xpect_contains("#0")
-			.xpect_contains("#2");
-		// a parent the scene does not hold dangles
-		refuse(&mut world, |scene| reparent(scene, 2, 9))
-			.xpect_contains("#2 references #9");
-		// a component this binary has not registered, and a value its type
-		// rejects, both fail before anything is applied
-		refuse(&mut world, |scene| {
 			entities(scene)
-				.insert_component(2, "made::Up", 1u64)
+				.insert_component(key(B), HEALTH, 9u64)
 				.unwrap();
 		})
-		.xpect_contains("made::Up")
-		.xpect_contains("not a registered type");
-		refuse(&mut world, |scene| {
-			entities(scene).insert_component(1, HEALTH, "full").unwrap();
-		})
-		.xpect_contains("#1")
-		.xpect_contains(HEALTH);
-		world
-			.get::<Health>(entity(&world, host, 1))
-			.unwrap()
-			.xpect_eq(Health(1));
-		world
-			.get::<ChildOf>(entity(&world, host, 2))
-			.unwrap()
-			.parent()
-			.xpect_eq(entity(&world, host, 0));
-	}
-
-	/// A component this binary never registered is held by the load, not
-	/// written by an edit: it stays in the document and the store through
-	/// edits to everything around it, and removing it from the document
-	/// releases it.
-	#[beet_core::test]
-	fn a_held_component_survives_edits_until_removed() {
-		const SPARKLE: &str = "some_plugin::Sparkle";
-		let mut world = new_world();
-		let host = world.spawn_empty().id();
-		let body = MediaBytes::new_json(format!(
-			r#"{{"entities":{{"0":{{"{NAME}":"root","{SPARKLE}":{{"amount":3}}}}}}}}"#
-		))
-		.deserialize::<SceneBody>()
 		.unwrap();
-		SceneDocument::load(&mut world, host, &body).unwrap();
-		let root = entity(&world, host, 0);
-		world
-			.get::<Unregistered>(root)
-			.unwrap()
-			.contains_key(SPARKLE)
-			.xpect_true();
-
-		edit(&mut world, host, |scene| {
-			entities(scene).insert_component(0, HEALTH, 4u64).unwrap();
-		});
-		world.get::<Health>(root).unwrap().xpect_eq(Health(4));
-		world
-			.get::<SceneDocument>(host)
-			.unwrap()
-			.to_bytes(MediaType::Json)
-			.unwrap()
-			.to_string()
-			.xpect_contains(r#""some_plugin::Sparkle":{"amount":3}"#);
-
-		edit(&mut world, host, |scene| {
-			entities(scene).remove_component(0, SPARKLE);
-		});
-		world.get::<Unregistered>(root).xpect_none();
-		world.get::<Health>(root).unwrap().xpect_eq(Health(4));
+		let edited = world.get::<SceneDocument>(host).unwrap().cid().clone();
+		edited.xpect_not_eq(original);
+		for (site, (a, b)) in sites.iter().zip(before) {
+			world.get::<Health>(b).unwrap().xpect_eq(Health(9));
+			world.get::<Health>(a).unwrap().xpect_eq(Health(1));
+			world.get::<Ticks>(a).unwrap().0.xpect_eq(7);
+			entity(&world, *site, B).xpect_eq(b);
+			world
+				.get::<Activation>(*site)
+				.unwrap()
+				.cid
+				.xpect_eq(edited.clone());
+		}
 	}
 
-	/// A reboot from the fork reproduces the edited world: same names, same
-	/// order, same values, keys intact.
+	/// An added component inserts, a removed one removes, an added entity
+	/// spawns under each use's root, a removed one despawns, and a reparent
+	/// follows the document's order.
 	#[beet_core::test]
-	fn a_reboot_reproduces_the_edited_world() {
-		let (mut world, host, _) = forked();
+	async fn the_document_shapes_every_use() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
 		edit(&mut world, host, |scene| {
-			entities(scene).insert_component(2, HEALTH, 9u64).unwrap();
-			reparent(scene, 2, 1);
-			entities(scene).insert_entity(3, child("c", 0));
-		});
-		let bytes = world
-			.get::<SceneDocument>(host)
-			.unwrap()
-			.to_bytes(MediaType::Json)
-			.unwrap();
+			let mut entities = entities(scene);
+			entities.remove_component(key(A), HEALTH).unwrap();
+			entities
+				.insert_component(key(A), "bevy_ecs::name::Name", "first")
+				.unwrap();
+			entities.remove_entity(key(B));
+			entities.insert_entity(
+				key(C),
+				Map::new([(CHILD_OF, key(SECTION).reference())]),
+			);
+		})
+		.unwrap();
+		for site in uses(&mut world, "Card.bsx") {
+			let (section, a) =
+				(entity(&world, site, SECTION), entity(&world, site, A));
+			world.get::<Health>(a).xpect_none();
+			world.get::<Name>(a).unwrap().as_str().xpect_eq("first");
+			world
+				.get::<Activation>(site)
+				.unwrap()
+				.keys
+				.world(&key(B))
+				.xpect_none();
+			world.get::<Children>(section).unwrap().len().xpect_eq(2);
+		}
+	}
 
-		let mut rebooted = new_world();
-		let host = rebooted.spawn_empty().id();
-		SceneDocument::load_bytes(&mut rebooted, host, &bytes).unwrap();
-		let root = entity(&rebooted, host, 0);
-		names(&rebooted, root).xpect_eq(vec!["a".to_string(), "c".into()]);
-		names(&rebooted, entity(&rebooted, host, 1))
-			.xpect_eq(vec!["b".to_string()]);
-		rebooted
-			.get::<Health>(entity(&rebooted, host, 2))
-			.unwrap()
-			.xpect_eq(Health(9));
-		// and the rebooted document is the one that was written
-		rebooted
+	/// A write that would leave the scene invalid is refused whole and the
+	/// document reverted, no use touched.
+	#[beet_core::test]
+	async fn an_invalid_edit_is_refused_and_reverted() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		let before = world.get::<Document>(host).unwrap().0.clone();
+		edit(&mut world, host, |scene| {
+			let mut entities = entities(scene);
+			entities.insert_component(key(B), HEALTH, 9u64).unwrap();
+			entities
+				.insert_component(key(A), CHILD_OF, key("0/z.0").reference())
+				.unwrap();
+		})
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("refused");
+		world
 			.get::<Document>(host)
 			.unwrap()
 			.0
 			.clone()
-			.xpect_eq(world.get::<Document>(host).unwrap().0.clone());
-	}
-}
-
-/// Conformance for the fork's identity guarantees, in the style of
-/// `entity_map.rs`: what the saver emits, the document re-emits byte for byte.
-#[cfg(all(test, feature = "json"))]
-mod conformance {
-	use crate::prelude::*;
-	use beet_core::prelude::*;
-
-	fn new_world() -> World {
-		<(ScenePlugin, DocumentPlugin, MinimalTypesPlugin)>::world()
+			.xpect_eq(before);
+		for site in uses(&mut world, "Card.bsx") {
+			world
+				.get::<Health>(entity(&world, site, B))
+				.unwrap()
+				.xpect_eq(Health(2));
+		}
 	}
 
-	/// A host whose children are a named tree.
-	fn spawn_host(world: &mut World) -> Entity {
-		world
-			.spawn(children![(Name::new("parent"), children![
-				Name::new("a"),
-				Name::new("b"),
-			])])
-			.flush()
-	}
-
-	fn to_bytes(world: &World, host: Entity) -> String {
-		world
-			.get::<SceneDocument>(host)
-			.unwrap()
-			.to_bytes(MediaType::Json)
-			.unwrap()
-			.as_utf8()
-			.unwrap()
-			.to_string()
-	}
-
-	/// Fork, then write the document: byte-identical to the fork. Boot from
-	/// those bytes, write again: still identical. The document is the file.
+	/// A resource the scene holds is written once whatever the uses.
 	#[beet_core::test]
-	fn byte_equality_through_the_document() {
-		let mut world = new_world();
-		let host = spawn_host(&mut world);
-		let fork = SceneDocument::fork(&mut world, host, MediaType::Json)
-			.unwrap()
-			.as_utf8()
-			.unwrap()
-			.to_string();
-		to_bytes(&world, host).xpect_eq(fork.clone());
-
-		let mut rebooted = new_world();
-		let host = rebooted.spawn_empty().id();
-		SceneDocument::load_bytes(
-			&mut rebooted,
-			host,
-			&MediaBytes::new_json(fork.clone()),
-		)
+	async fn a_resource_is_written_once() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		edit(&mut world, host, |scene| {
+			scene.as_map_mut().unwrap().insert(
+				SceneEntities::RESOURCES,
+				Value::Map(Map::new([(SCORE, Value::from(3u64))])),
+			);
+		})
 		.unwrap();
-		to_bytes(&rebooted, host).xpect_eq(fork);
+		world.resource::<Score>().clone().xpect_eq(Score(3));
 	}
 
-	/// A page forks whole: its elements, their attribute entities (owned
-	/// through `AttributeOf`, not `ChildOf`) and their text all dump, and a boot
-	/// from the fork rebuilds them with the attribute still on its element
-	/// rather than as a root under the host.
+	/// An edit applied by plan leaves the world as a reload of the edited
+	/// scene does, the state a reload drops aside.
 	#[beet_core::test]
-	fn a_page_forks_whole() {
-		let mut world = new_world();
-		let host = world.spawn_empty().id();
-		TemplateLoader::new(&mut world)
-			.with_entity(host)
-			.load(&MediaBytes::new_bsx(
-				"<div class=\"card\"><span>hi</span></div>",
-			))
+	async fn an_edit_by_plan_matches_a_reload() {
+		let (mut world, _, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		edit(&mut world, host, |scene| {
+			let mut entities = entities(scene);
+			entities.insert_component(key(B), HEALTH, 9u64).unwrap();
+			entities.insert_entity(
+				key(C),
+				Map::new([(CHILD_OF, key(SECTION).reference())]),
+			);
+		})
+		.unwrap();
+		let planned = WorldRecord::of(&world);
+		let cid = world.get::<SceneDocument>(host).unwrap().cid().clone();
+		let prefab = world
+			.resource::<PrefabCache>()
+			.get(&fwd_path!("Card.bsx"), &cid)
 			.unwrap();
-		let fork =
-			SceneDocument::fork(&mut world, host, MediaType::Json).unwrap();
-		// the element, its attribute and the text under it
-		fork.deserialize::<Value>()
-			.unwrap()
-			.get(SceneEntities::ENTITIES)
-			.unwrap()
-			.as_map()
-			.unwrap()
-			.len()
-			.xpect_eq(4);
-
-		let mut rebooted = new_world();
-		let host = rebooted.spawn_empty().id();
-		SceneDocument::load_bytes(&mut rebooted, host, &fork).unwrap();
-		let div = rebooted.entity(host).get::<Children>().unwrap()[0];
-		rebooted.get::<Element>(div).unwrap().tag().xpect_eq("div");
-		let attribute = rebooted.entity(div).get::<Attributes>().unwrap()[0];
-		rebooted
-			.get::<Attribute>(attribute)
-			.unwrap()
-			.to_string()
-			.xpect_eq("class");
-		rebooted.get::<ChildOf>(attribute).xpect_none();
-		// the host's only child is the element: an attribute is owned, not a root
-		rebooted
-			.entity(host)
-			.get::<Children>()
-			.unwrap()
-			.len()
-			.xpect_eq(1);
+		for site in uses(&mut world, "Card.bsx") {
+			Activation::reload(&mut world, site, prefab.clone()).unwrap();
+		}
+		world.flush();
+		WorldRecord::of(&world).xpect_eq(planned);
 	}
 
-	/// Derived editor ui under a scene entity (the widgets an editor tag
-	/// spawns) never enters the fork: the tag is content and rebuilds it.
+	/// An edit to a template invocation reloads the document's uses, since
+	/// nothing patches through a builder.
 	#[beet_core::test]
-	fn derived_editor_ui_is_not_forked() {
-		let mut world = new_world();
-		let host = world
-			.spawn(children![(Name::new("tag"), children![(
-				Derived,
-				Name::new("editor_ui"),
-				children![Name::new("deep")]
-			)])])
-			.flush();
-		let json = SceneDocument::fork(&mut world, host, MediaType::Json)
+	async fn a_builder_edit_reloads_the_uses() {
+		let (mut world, _, root) = load(&[
+			("Card.bsx", r#"<section><Badge label="one"/></section>"#),
+			("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+		])
+		.await;
+		let host = open(&mut world, root, "Card.bsx");
+		let site = uses(&mut world, "Card.bsx")[0];
+		let built = world.get::<Activation>(site).unwrap().root;
+		let badge = SceneEntities::of(&world.get::<Document>(host).unwrap().0)
 			.unwrap()
-			.as_utf8()
+			.keys()
 			.unwrap()
-			.to_string();
-		json.clone().xpect_contains("\"tag\"");
-		json.clone().xnot().xpect_contains("editor_ui");
-		json.xnot().xpect_contains("deep");
+			.into_iter()
+			.find(|key| {
+				SceneEntities::of(&world.get::<Document>(host).unwrap().0)
+					.unwrap()
+					.components(key)
+					.is_some_and(|components| {
+						components.0.keys().any(|name| name.ends_with("Badge"))
+					})
+			})
+			.unwrap();
+		let badge_path =
+			SceneEntities::of(&world.get::<Document>(host).unwrap().0)
+				.unwrap()
+				.components(&badge)
+				.unwrap()
+				.0
+				.keys()
+				.find(|name| name.ends_with("Badge"))
+				.unwrap()
+				.clone();
+		edit(&mut world, host, move |scene| {
+			entities(scene)
+				.insert_component(
+					badge,
+					badge_path.as_str(),
+					value!({ "label": "two" }),
+				)
+				.unwrap();
+		})
+		.unwrap();
+		world
+			.get::<Activation>(site)
+			.unwrap()
+			.root
+			.xpect_not_eq(built);
+		world
+			.query_once::<&Name>()
+			.into_iter()
+			.any(|name| name.as_str() == "two")
+			.xpect_true();
 	}
 
-	/// The fork carries no host: the host's own components never enter the
-	/// scene, and the roots carry no `ChildOf` to it.
+	/// A use within the open scene is one node: editing its props rebuilds
+	/// that use within each use of the scene, the rest of the scene in place.
 	#[beet_core::test]
-	fn the_host_is_not_in_the_scene() {
-		let mut world = new_world();
-		let host = spawn_host(&mut world);
-		world.entity_mut(host).insert(Name::new("host"));
-		let scene = SceneDocument::fork(&mut world, host, MediaType::Json)
+	async fn an_instance_edit_rebuilds_that_use() {
+		let (mut world, _, root) = load(&[
+			("Card.bsx", "<h2>{@prop:title}</h2>"),
+			(
+				"Pair.bsx",
+				r#"<section><Instance document="./Card" props={{title:"one"}}/></section>"#,
+			),
+			("main.bsx", r#"<main><Instance document="./Pair"/></main>"#),
+		])
+		.await;
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.update_local();
+		outline(&world, root)
+			.xpect_eq("<main><section><h2>one</h2></section></main>");
+		let host = open(&mut world, root, "Pair.bsx");
+		let pair = uses(&mut world, "Pair.bsx")[0];
+		let section = entity(&world, pair, SECTION);
+		let card = uses(&mut world, "Card.bsx")[0];
+		let card_root = world.get::<Activation>(card).unwrap().root;
+		edit(&mut world, host, |scene| {
+			let entities = SceneEntities::of(scene).unwrap();
+			let key = entities
+				.keys()
+				.unwrap()
+				.into_iter()
+				.find(|key| {
+					entities.components(key).is_some_and(|components| {
+						components.contains(SceneDocument::INSTANCE)
+					})
+				})
+				.unwrap();
+			SceneEntities::of_mut(scene)
+				.unwrap()
+				.component_mut(key, SceneDocument::INSTANCE)
+				.unwrap()
+				.as_map_mut()
+				.unwrap()
+				.insert("props", value!({ "title": "two" }));
+		})
+		.unwrap();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.update_local();
+		outline(&world, root)
+			.xpect_eq("<main><section><h2>two</h2></section></main>");
+		entity(&world, pair, SECTION).xpect_eq(section);
+		world
+			.get::<Activation>(card)
 			.unwrap()
-			.deserialize::<Value>()
+			.root
+			.xpect_not_eq(card_root);
+	}
+
+	/// An applied edit is written as the scene at its path where the package
+	/// is read from: the uses here, already showing it, sit out the reload
+	/// it signals, and a second runtime reading the package reloads.
+	#[beet_core::test]
+	async fn an_edit_is_written_for_every_runtime() {
+		let (mut world, store, root) = two_cards().await;
+		let host = open(&mut world, root, "Card.bsx");
+		edit(&mut world, host, |scene| {
+			entities(scene)
+				.insert_component(key(B), HEALTH, 9u64)
+				.unwrap();
+		})
+		.unwrap();
+		let edited = world.get::<SceneDocument>(host).unwrap().cid().clone();
+		for _ in 0..8 {
+			world.update_local();
+			AsyncRunner::settle_async_tasks(&mut world).await;
+		}
+		// the package record names the edit
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let relinked = world
+			.run_async_local_then(async move |_| linked.reread().await)
+			.await
+			.unwrap()
+			.expect("the record was rewritten");
+		relinked
+			.package()
+			.scene(&DocPath::from(fwd_path!("Card.bsx")))
+			.unwrap()
+			.1
+			.xpect_eq(edited.clone());
+		// this runtime's uses sit the reload out
+		let built = uses(&mut world, "Card.bsx")
+			.iter()
+			.map(|site| world.get::<Activation>(*site).unwrap().root)
+			.collect::<Vec<_>>();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, false).await
+			})
+			.await
 			.unwrap();
-		scene
-			.get(SceneEntities::ENTITIES)
-			.unwrap()
-			.as_map()
-			.unwrap()
-			.len()
-			.xpect_eq(3);
-		let root = SceneEntities::entity_value(&scene, 0).unwrap();
-		root.get("bevy_ecs::hierarchy::ChildOf").xpect_none();
-		root.get("bevy_ecs::name::Name")
-			.unwrap()
-			.as_str()
-			.unwrap()
-			.xpect_eq("parent");
-		// the live root is still the host's child
-		let root = world
-			.get::<TemplateEntityMap>(host)
-			.unwrap()
-			.world(0)
+		uses(&mut world, "Card.bsx")
+			.iter()
+			.map(|site| world.get::<Activation>(*site).unwrap().root)
+			.collect::<Vec<_>>()
+			.xpect_eq(built);
+		// a second runtime over the same store reloads into the edit
+		let mut other =
+			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
+		other
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Health>();
+		let other_root = other.spawn_empty().id();
+		let pds = PackageCompiler::local_pds(&store);
+		let name = relinked.package().package().name.clone();
+		other
+			.run_async_local_then(async move |world| {
+				LinkedPackage::open(
+					pds.package_space(name.as_str())?,
+					&name,
+					&PackageVariant::Branch(BranchName::MAIN),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?
+				.build_entry(&world, other_root)
+				.await
+			})
+			.await
 			.unwrap();
-		world.get::<ChildOf>(root).unwrap().parent().xpect_eq(host);
+		AsyncRunner::settle_async_tasks(&mut other).await;
+		other
+			.query_once::<&Health>()
+			.into_iter()
+			.filter(|health| **health == Health(9))
+			.count()
+			.xpect_eq(2);
 	}
 }

@@ -104,11 +104,12 @@ ssh = ["tui", "beet_net/russh_server"]
 # only adds the client half of the transport the `ssh` feature serves.
 ssh_stress = ["ssh", "beet_net/russh_client"]
 http = ["std", "beet_net/server"]
-# The server-to-client websocket channel (`ClientIo`) and the dev-mode
-# `LiveReload` watcher built on it. Native-only: no HTTP backend supports
-# websocket upgrades, so the channel runs a tungstenite listener on its own
-# port beside the HTTP server.
-client_io = ["http", "beet_net/tungstenite"]
+# The `ClientIo` channel between a server and its clients, `$type` tagged
+# messages both ways: a runtime's connection to a server's channel and a store
+# watched through it on every target, and with `http` (native) the route a
+# client joins over and the page script joining a page with no runtime.
+# `beet_net/tungstenite` is the native transport and the upgrade, inert on wasm.
+client_io = ["std", "json", "beet_net/tungstenite"]
 # Scenes loaded, served and swapped (`SceneServer`, `ResetScene`) through
 # `beet_scene`, no_std as it is.
 scene = ["dep:beet_scene", "beet_scene/bsx", "beet_ui?/scene", "serde"]

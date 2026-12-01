@@ -247,18 +247,26 @@ pub(super) fn schema_field<'a>(
 
 /// The read-only leaf for a schema with no control: a bound text node, so the
 /// value still shows but nothing can type into it (a text node carries no
-/// element, so the focus path cannot reach it). The gap is announced where it is
-/// built and marked where it landed.
+/// element, so the focus path cannot reach it). A gap is announced where it is
+/// built and marked where it landed; `Any` is no gap, since it names no shape
+/// a control could follow (a field schema's own zero, every appended field
+/// before it is typed).
 fn uneditable(
 	schema: &ValueSchema,
 	field: FieldRef,
 	label: Option<String>,
 ) -> Snippet {
 	let kind = schema.variant_name();
-	warn!(
-		"DynamicForm: no control edits a `{kind}` field at `{}`, rendering it read-only",
-		field.field_path
-	);
+	match schema {
+		ValueSchema::Any => debug!(
+			"DynamicForm: an `Any` field at `{}` renders read-only",
+			field.field_path
+		),
+		_ => warn!(
+			"DynamicForm: no control edits a `{kind}` field at `{}`, rendering it read-only",
+			field.field_path
+		),
+	}
 	labeled(label, (field, UneditableField(SmolStr::new_static(kind))))
 }
 

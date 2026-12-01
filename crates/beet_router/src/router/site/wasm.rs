@@ -21,6 +21,7 @@
 //! A plain synchronous template, so it renders inside a route's content (where
 //! only registered templates resolve, not the build-time BSX tag seam).
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
 /// Emits the loader that boots a wasm `beet` binary in the browser, and the
@@ -59,11 +60,16 @@ use beet_ui::prelude::*;
 /// loader so it is in place before anything can be clicked. Belongs in the
 /// head, before the body parses.
 ///
+/// A world sending its store changes ([`StoreChangesServed`]) has the page's
+/// runtime watch its store too, through that channel
+/// ([`ClientIoWatch`](crate::prelude::ClientIoWatch)), so an edit on the
+/// server reloads what changed in the tab with no page reload.
+///
 /// ```bsx
 /// <Wasm src="/wasm/beet-ui.wasm" package="/package" entry="scene_editor.bsx" server="dom" boot="intent"/>
 /// <Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" route="serve"/>
 /// ```
-#[template]
+#[template(system)]
 pub fn Wasm(
 	/// The wasm runtime url, eg `/wasm/beet-min.wasm`.
 	#[prop]
@@ -73,10 +79,13 @@ pub fn Wasm(
 	js: String,
 	/// The package store the browser process loads its entry through, as a url:
 	/// the mount a `<ServeBlobs>` publishes (`/package`), or another origin's.
+	#[prop]
 	package: Option<Url>,
 	/// The entry document within `package`, eg `main.bsx`.
+	#[prop]
 	entry: Option<SmolStr>,
 	/// The `--server` selection the entry boots with, eg `dom`.
+	#[prop]
 	server: Option<SmolStr>,
 	/// The entry's command serving the page, eg `serve`, for an entry whose
 	/// root is a `CliServer` dispatcher.
@@ -85,6 +94,7 @@ pub fn Wasm(
 	/// When the wasm loads: at once, or on intent.
 	#[prop(default)]
 	boot: BootPolicy,
+	store_changes: StoreChangesServed,
 ) -> Result<impl Bundle> {
 	let js = if js.is_empty() {
 		src.strip_suffix(".wasm")
@@ -99,6 +109,7 @@ pub fn Wasm(
 		package,
 		entry,
 		server: server.as_deref().map(ServerFilter::new),
+		watch: store_changes.served(),
 		..default()
 	};
 	// the bootstrap only when the page names a launch: a module booting on its
@@ -136,11 +147,43 @@ pub fn Wasm(
 	.xok()
 }
 
+/// Whether this world sends its store changes to the pages it serves: a
+/// [`ClientIoRoute`](crate::prelude::ClientIoRoute) to join and a watched
+/// directory ([`WatchDir`], a `--watch` launch) to change. A binary without
+/// the route has no channel, so nothing is served.
+#[derive(SystemParam)]
+pub struct StoreChangesServed<'w, 's> {
+	watched: Query<'w, 's, (), With<WatchDir>>,
+	#[cfg(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	routes: Query<'w, 's, (), With<crate::prelude::ClientIoRoute>>,
+}
+
+impl StoreChangesServed<'_, '_> {
+	/// Whether a page's channel would hear a store change.
+	pub fn served(&self) -> bool {
+		cfg_if! {
+			if #[cfg(all(
+				feature = "client_io",
+				feature = "http",
+				not(target_arch = "wasm32")
+			))] {
+				!self.routes.is_empty() && !self.watched.is_empty()
+			} else {
+				let _ = &self.watched;
+				false
+			}
+		}
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;
 	use crate::prelude::*;
-	use beet_net::prelude::*;
 
 	fn render(world: &mut World, root: Entity) -> String {
 		HtmlRenderer::new()
@@ -261,5 +304,33 @@ mod test {
 		render(&mut world, root).xpect_contains(
 			">serve --entry=main.bsx --package=http:package --server=dom</script>",
 		);
+	}
+
+	/// A watched world boots its page's runtime watching only where the
+	/// channel exists: without a `ClientIoRoute` the runtime would retry a
+	/// socket nothing serves.
+	#[cfg(feature = "client_io")]
+	#[beet_core::test]
+	fn watches_only_over_a_served_channel() {
+		let boots_watching = |route: bool| {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let dir = TempDir::new_ws().unwrap();
+			world.spawn(beet_net::prelude::WatchDir {
+				dir: dir.path().clone(),
+				base: beet_net::prelude::BlobStore::temp(),
+			});
+			if route {
+				world.spawn(ClientIoRoute);
+			}
+			let root = world
+				.spawn_template(rsx! {
+					<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx"/>
+				})
+				.unwrap()
+				.id();
+			render(&mut world, root).contains("--watch")
+		};
+		boots_watching(false).xpect_false();
+		boots_watching(true).xpect_true();
 	}
 }

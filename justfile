@@ -477,6 +477,8 @@ test-browser *args:
 	just build-wasm-ui
 	just _test-beetmania-browser {{ args }}
 	just _test-scene-editor-browser {{ args }}
+	just _test-dynamic-view-browser {{ args }}
+	just _test-live-reload-browser {{ args }}
 
 # The beetmania example in a real browser: build `beet-ui.wasm` (what its page
 # boots), borrow and derive the example's assets (its pages link them, and a
@@ -506,6 +508,25 @@ test-scene-editor-browser *args:
 
 _test-scene-editor-browser *args:
 	cargo test --test scene_editor_browser --features "router style json fs http_server tui scene compile testing webdriver" {{ args }} -- --include-ignored
+
+# Live reload in a real browser: a watched site edited on disk, its pages
+# reloading themselves, and a runtime booted in the tab (`beet-ui.wasm`)
+# following the edit in place.
+test-live-reload-browser *args:
+	just build-wasm-ui
+	just _test-live-reload-browser {{ args }}
+
+_test-live-reload-browser *args:
+	cargo test --test live_reload_browser --features "router markdown fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+
+# The todo app in a real browser, the terminal suite's six cases in browser
+# form: build `beet-ui.wasm`, then drive the served page.
+test-dynamic-view-browser *args:
+	just build-wasm-ui
+	just _test-dynamic-view-browser {{ args }}
+
+_test-dynamic-view-browser *args:
+	cargo test --test dynamic_view_browser --features "router style json fs http_server tui scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the host-realm
 # fallbacks need their own invocations: `test-core`/`test-core-wasm` enumerate

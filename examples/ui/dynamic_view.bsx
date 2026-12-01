@@ -1,7 +1,13 @@
 <!--
 A todo app with nothing todo-specific in it. Run it through the one binary:
 
-    beet --entry=examples/ui/dynamic_view.bsx
+    beet --entry=examples/ui/dynamic_view.bsx                # the terminal, and the site
+    beet --entry=examples/ui/dynamic_view.bsx --server=http  # the site alone
+
+The same entry serves itself and boots in the tab: `<ServeBlobs>` publishes
+this directory at `/package`, and the served page's `<Wasm/>`
+(`templates/TodoShell.bsx`) boots the entry's `DomServer` through it, adopting
+the served page node for node (`just test-dynamic-view-browser`).
 
 Nothing here knows what a todo is. `dynamic_view/schema.json` is a schema
 document holding the row schema (`TodoItem`), `dynamic_view/todos.json` is the
@@ -37,12 +43,20 @@ no schema at all: a document is the authority on the shape of its own value, so
 they read it from the document they bind, whenever it arrives.
 
 The two JSON files are the *living* state, not the authored original: editing in
-the app rewrites them, so `git diff examples/ui/dynamic_view` is the record of
-what the session changed and `git checkout` is the reset.
+the terminal rewrites them, so `git diff examples/ui/dynamic_view` is the record
+of what the session changed and `git checkout` is the reset. A browser writes its
+edits into its own store instead, where they shadow the published files across
+reloads.
 -->
-<CallOnReady {(TuiServer, SweepDescendants)}>
-	<RequireCfg cfg="feature:tui"/>
-	<Router {Layout(Template("AppShell"))}>
+<CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
+	<!-- one entry, three launches, as `scene_editor.bsx` says: each names the
+	     server it has, and a binary that could paint on none is refused. -->
+	<RequireCfg cfg="feature:tui || feature:web"/>
+	<Router {Layout(Document("templates/TodoShell.bsx"))}>
+		<!-- the store the browser reads this entry through, and the wasm binary
+		     its page boots (`wasm/` links to the build output, `just build-wasm-ui`). -->
+		<ServeBlobs prefix="package"/>
+		<AssetsDir src="wasm" prefix="wasm"/>
 		<Route path="/" {FixedPage}>
 			<DocumentBlob bx:ref="schema" path="dynamic_view/schema.json"/>
 			<DocumentBlob path="dynamic_view/todos.json">
@@ -60,10 +74,11 @@ what the session changed and `git checkout` is the reset.
 						<h2>Schema</h2>
 						<ToggleSchemaEditor {DocRef($schema)}/>
 					</section>
-					<!-- every key here works on any beet terminal surface; the page
-					     says so because nothing else can. -->
+					<!-- what the keys do on each surface, one line per surface forked
+					     by the `terminal-only`/`terminal-hidden` utilities. -->
 					<footer class="text-body-small" bx:style="color=@token:OnSurfaceVariant">
-						Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits
+						<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
+						<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
 					</footer>
 				</main>
 			</DocumentBlob>

@@ -27,6 +27,8 @@ const ENTRY: &str = "dynamic_view.bsx";
 const TODOS: &str = "dynamic_view/todos.json";
 /// The schema document, as the entry names it.
 const SCHEMA: &str = "dynamic_view/schema.json";
+/// The document shell the entry wraps its page in.
+const SHELL: &str = "templates/TodoShell.bsx";
 
 /// The booted todo app: the shared [`TuiHost`] over the todo entry and its two
 /// JSON documents, plus the reads and outside edits its cases make.
@@ -45,7 +47,7 @@ impl TodoHost {
 	/// Boot the app at a `size`-cell viewport over the entry and its two
 	/// documents, copied off disk.
 	async fn new(size: UVec2) -> Self {
-		let store = TuiHost::seeded_store(&[ENTRY, TODOS, SCHEMA]).await;
+		let store = TuiHost::seeded_store(&[ENTRY, TODOS, SCHEMA, SHELL]).await;
 		Self(TuiHost::boot(store, ENTRY, size).await)
 	}
 

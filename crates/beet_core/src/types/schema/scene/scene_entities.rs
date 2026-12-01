@@ -225,8 +225,8 @@ impl<'a> SceneEntities<'a> {
 	/// What the entity at `key` is called: its [`Name`] when it has one, else
 	/// its file key and what it most is, ie `#3 div` for an element, `#4 @class`
 	/// for an attribute, `#5 "hi"` for a text node, else the first component it
-	/// holds that is not an owner relation, so a `<ToggleSceneEditor/>` reads
-	/// as one.
+	/// holds that is not an owner relation, so a tag like `<Badge/>` reads as
+	/// one.
 	pub fn label(&self, key: impl Into<EntityKey>) -> String {
 		let key = key.into();
 		let Some(components) = self.components(&key) else {

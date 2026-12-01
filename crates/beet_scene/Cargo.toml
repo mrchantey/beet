@@ -17,7 +17,7 @@ default = ["std"]
 # no_std without: the parsers, the loader and the saver, and activation over
 # `beet_net`'s no_std store core.
 std = ["beet_core/std", "beet_net/std"]
-# The `SceneBlob` fork, json by default. The structured formats themselves ride
+# The json format and json stores. The structured formats themselves ride
 # `beet_core`'s features (`MediaType::structured`).
 json = ["beet_core/json", "beet_net/json"]
 toml = ["beet_core/toml"]

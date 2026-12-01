@@ -10,7 +10,7 @@
 //! Building carries no run semantics: whether anything in the built tree acts
 //! on its [`Ready`] is the tree's own declaration (an on-ready component such
 //! as `beet_net`'s `CallOnReady`), suppressed per subtree by a loader building
-//! documents to render or inspect (`DisableCallOnReady`).
+//! documents to render or inspect ([`Inert`]).
 //!
 //! Errors never escape as a panic: a failed build, slot resolution, or load
 //! rides [`TemplateError`] on the root and the [`Ready`] sweep still fires
@@ -249,7 +249,7 @@ pub(crate) fn anchor_pre_slot_children(
 	root: Entity,
 	pre_slot_children: &[Entity],
 ) {
-	let content_root = content_root(world, root);
+	let content_root = content_root(world, root, pre_slot_children);
 	for &child in pre_slot_children {
 		// skip a child the build consumed (despawned) or already re-homed under the
 		// content root; otherwise (detached, or stranded above the content) re-home it.
@@ -278,13 +278,16 @@ pub(crate) fn anchor_pre_slot_children(
 /// the layout's: a chrome-only layout (`<ArticleHeader/><slot/>`) puts its
 /// `<slot>` beside an element rather than inside one, and descending would anchor
 /// the body inside that element — a SIBLING of the slot it belongs in.
-fn content_root(world: &World, root: Entity) -> Entity {
+///
+/// The content anchored, `content`, is never its own content root: a use site
+/// rebuilt in place holds its authored slot content beside what it built.
+fn content_root(world: &World, root: Entity, content: &[Entity]) -> Entity {
 	if world.entity(root).contains::<Element>()
 		|| declares_slot_target(world, root)
 	{
 		return root;
 	}
-	descend_to_content_element(world, root).unwrap_or(root)
+	descend_to_content_element(world, root, content).unwrap_or(root)
 }
 
 /// Whether `entity`'s own tag-less span declares a [`SlotTarget`], ie one is
@@ -307,22 +310,28 @@ fn declares_slot_target(world: &World, entity: Entity) -> bool {
 /// The first [`Element`] reachable below `entity` through tag-less wrapper nodes,
 /// searching each level breadth-first (an element sibling wins over descending)
 /// so the topmost content element (eg `<html>`) is found, never one of its
-/// descendants. Non-element leaves (a comment/doctype sibling) are skipped.
-fn descend_to_content_element(world: &World, entity: Entity) -> Option<Entity> {
+/// descendants. Non-element leaves (a comment/doctype sibling) and the
+/// `content` being anchored are skipped.
+fn descend_to_content_element(
+	world: &World,
+	entity: Entity,
+	content: &[Entity],
+) -> Option<Entity> {
 	let children: Vec<Entity> = world
 		.entity(entity)
 		.get::<Children>()
 		.into_iter()
 		.flat_map(Children::iter)
+		.filter(|child| !content.contains(child))
 		.collect();
 	children
 		.iter()
 		.copied()
 		.find(|child| world.entity(*child).contains::<Element>())
 		.or_else(|| {
-			children
-				.iter()
-				.find_map(|&child| descend_to_content_element(world, child))
+			children.iter().find_map(|&child| {
+				descend_to_content_element(world, child, content)
+			})
 		})
 }
 
@@ -733,14 +742,14 @@ mod test {
 		let mut world = World::new();
 		// an element root is its own content root.
 		let element = world.spawn(Element::new("html")).id();
-		content_root(&world, element).xpect_eq(element);
+		content_root(&world, element, &[]).xpect_eq(element);
 
 		// a single-wrapper multi-root document (`<!-- c --><html>`): the element is a
 		// direct child of the tag-less root.
 		let root = world.spawn_empty().id();
 		world.spawn((Comment::new(" c "), ChildOf(root)));
 		let html = world.spawn((Element::new("html"), ChildOf(root))).id();
-		content_root(&world, root).xpect_eq(html);
+		content_root(&world, root, &[]).xpect_eq(html);
 
 		// a doubly-nested multi-root document (`<!-- c --><Layout>` whose `<Layout>`
 		// is itself `<!DOCTYPE html><html>`): the element sits two wrappers below the
@@ -751,11 +760,11 @@ mod test {
 		world.spawn((Doctype::new("html"), ChildOf(inner)));
 		let deep_html =
 			world.spawn((Element::new("html"), ChildOf(inner))).id();
-		content_root(&world, outer).xpect_eq(deep_html);
+		content_root(&world, outer, &[]).xpect_eq(deep_html);
 
 		// a wrapper with no element anywhere below falls back to the root itself.
 		let empty = world.spawn_empty().id();
 		world.spawn((Comment::new(" c "), ChildOf(empty)));
-		content_root(&world, empty).xpect_eq(empty);
+		content_root(&world, empty, &[]).xpect_eq(empty);
 	}
 }

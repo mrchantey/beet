@@ -32,7 +32,7 @@ fn event_script_body(script: &str) -> String {
 
 /// Runs the `click` handlers of the entity a [`PointerDown`] reaches, once
 /// per entity it propagates through, so a click on a button's label runs the
-/// button's handler.
+/// button's handler, none in an [`Inert`] subtree.
 ///
 /// Each handler is an [`OnEvent`] child, its source read through
 /// [`ElementTextQuery::script_source`] when it fires, so a handler loaded from
@@ -43,6 +43,7 @@ fn event_script_body(script: &str) -> String {
 /// it is [`ScriptConfig::default`], world-capable and unrestricted.
 pub(super) fn run_click_scripts(
 	ev: On<PointerDown>,
+	inert: InertQuery,
 	children: Query<&Children>,
 	events: Query<&OnEvent>,
 	text: ElementTextQuery,
@@ -50,6 +51,9 @@ pub(super) fn run_click_scripts(
 	mut commands: Commands,
 ) {
 	let host = ev.target;
+	if inert.is_inert(host) {
+		return;
+	}
 	let config = configs.get(host).cloned().unwrap_or_default();
 	for handler in children.get(host).into_iter().flatten().filter(|child| {
 		events
@@ -126,6 +130,23 @@ mod test {
 		count(&world, doc, "count").xpect_eq(1);
 		click(&mut world, button).await;
 		count(&world, doc, "count").xpect_eq(2);
+	}
+
+	/// An input event on an [`Inert`] subtree runs no handler: the preview a
+	/// scene editor takes input on as selection behaves nothing.
+	#[beet_core::test]
+	async fn an_inert_click_runs_nothing() {
+		let mut world = world_ext::ui_world();
+		let doc = world
+			.spawn((Inert, Document::new(value!({ "count": 0 }))))
+			.id();
+		let button = click_target(
+			&mut world,
+			doc,
+			r#"<button bx:onclick="target.with_field('count', count => count + 1)">+</button>"#,
+		);
+		click(&mut world, button).await;
+		count(&world, doc, "count").xpect_eq(0);
 	}
 
 	/// `with_field` keeps the argument when the closure returns nothing, so a

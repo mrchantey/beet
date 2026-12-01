@@ -1,11 +1,12 @@
 //! The in-memory store the acceptance suites boot an on-disk example from,
 //! shared by the terminal and browser hosts.
 //!
-//! An example that forks (`<SceneBlob>`, `<DocumentBlob>`) writes beside its
-//! sources, so a suite over its on-disk directory would read the fork a real
-//! session left behind and rewrite it. Copying the entry and the documents it
-//! names off disk into memory keeps every case a first boot over the authored
-//! files alone, with the fork and the wasm runtime landing in memory.
+//! An example that writes (a `<DocumentBlob>`'s state, a scene editor's
+//! edit into the compiled form) writes beside its sources, so a suite over
+//! its on-disk directory would read what a real session left behind and
+//! rewrite it. Copying the entry and the documents it names off disk into
+//! memory keeps every case a first boot over the authored files alone, every
+//! write and the wasm runtime landing in memory.
 //!
 //! Files in a `tests/` subdirectory are not compiled as their own test
 //! target, so each host `#[path]`-includes this module.

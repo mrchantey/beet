@@ -524,6 +524,10 @@ mod test {
 	/// time, never a torn file, and the listing never shows the file on its
 	/// way into place. Found by parallel launches compiling one package, a
 	/// reader decoding a record another was half way through writing.
+	///
+	/// A listing racing a rename may miss the renamed entry or see it twice
+	/// (whether `readdir` returns an entry added or removed mid-walk is
+	/// unspecified), so it is held to naming nothing but the file.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn an_insert_is_never_read_torn() {
@@ -546,7 +550,13 @@ mod test {
 			for _ in 0..32 {
 				let read = store.get(&path).await.unwrap();
 				bodies.iter().any(|body| read[..] == body[..]).xpect_true();
-				store.list().await.unwrap().xpect_eq(vec![path.clone()]);
+				store
+					.list()
+					.await
+					.unwrap()
+					.iter()
+					.all(|listed| *listed == path)
+					.xpect_true();
 			}
 		};
 		futures_lite::future::zip(writer, reader).await;

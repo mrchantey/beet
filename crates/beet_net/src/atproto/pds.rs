@@ -84,6 +84,13 @@ impl Pds {
 	/// How a log names this repo: the provider and the did.
 	pub fn describe(&self) -> String { self.provider.describe() }
 
+	/// Whether `event` changed this scope's repo, true only of a repo laid
+	/// out in a store ([`EmulatorPds`]): how a runtime watching a package
+	/// record hears it rewritten, as a [`BlobStore`] hears its files.
+	pub fn did_change(&self, event: &BlobEvent) -> bool {
+		self.provider.did_change(event)
+	}
+
 	/// The account whose repo this is.
 	pub fn did(&self) -> &Did { self.provider.did() }
 
@@ -480,6 +487,12 @@ pub trait PdsProvider: 'static + Send + Sync {
 
 	/// Whether a write here reaches no repo, see [`DryRunPds`].
 	fn is_dry_run(&self) -> bool { false }
+
+	/// See [`Pds::did_change`]; a repo in no store hears nothing.
+	fn did_change(&self, event: &BlobEvent) -> bool {
+		let _ = event;
+		false
+	}
 
 	/// See [`Pds::scope`].
 	fn scope(&self) -> &RepoScope;

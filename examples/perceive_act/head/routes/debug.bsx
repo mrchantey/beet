@@ -13,7 +13,7 @@ entry as `/`.
 	<Fragment slot="head">
 		<Stylesheet/>
 		<ColorSchemeScript/>
-		<LiveReloadScript/>
+		<ClientIoScript/>
 	</Fragment>
 	<h1>Perceive-act web head (debug)</h1>
 	<p>

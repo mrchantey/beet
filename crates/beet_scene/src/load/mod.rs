@@ -24,5 +24,8 @@
 //! [`BlobCache`]: beet_net::prelude::BlobCache
 mod linked_package;
 mod package_loader;
+mod package_watch;
+mod write_scene;
 pub use linked_package::*;
 pub use package_loader::*;
+pub use package_watch::*;

@@ -120,7 +120,7 @@ impl DocRenderers {
 
 	/// Settle every tree before a one-shot render: sync the `@` bindings built
 	/// with it and bake any rule registered after its `<Stylesheet/>`.
-	pub(crate) fn settle(world: &mut World) {
+	pub fn settle(world: &mut World) {
 		DocumentSync::settle(world);
 		#[cfg(feature = "template")]
 		crate::widgets::settle_stylesheets(world);

@@ -1257,6 +1257,7 @@ impl Card {
 #[cfg(all(test, feature = "site_images"))]
 mod test {
 	use super::*;
+	use beet_scene::prelude::*;
 
 	/// A Latin subset of Inter Bold, the font every test card is set in.
 	const FONT: &[u8] = include_bytes!("fixtures/inter-bold-latin.ttf");
@@ -1318,13 +1319,9 @@ mod test {
 			store.insert(&path, bytes).await.unwrap();
 		}
 		let mut world = world();
-		let linked = test_package::link(&mut world, &store).await;
-		let loaded = LoadedEntry(ResolvedEntry::source(
-			store.clone(),
-			fwd_path!("main.bsx"),
-		));
+		let (compile, linked) = test_package::compile(&mut world, &store).await;
 		world
-			.spawn((inner, linked, loaded, Router, children![
+			.spawn((inner, linked, compile, Router, children![
 				RoutesDir::new(fwd_path!("routes")),
 				SocialCards::new(FONT_PATH),
 			]))
@@ -1342,12 +1339,12 @@ mod test {
 	/// serves.
 	async fn settle(world: &mut World) {
 		let root = world
-			.query_filtered::<Entity, With<LoadedEntry>>()
+			.query_filtered::<Entity, With<SourceCompile>>()
 			.single(world)
 			.unwrap();
 		world
 			.run_async_local_then(async move |world| {
-				entry_build::relink_entry(&world, root).await
+				LinkedPackage::reload(&world, root, true).await
 			})
 			.await
 			.unwrap();

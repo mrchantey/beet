@@ -32,7 +32,7 @@ impl EntryParams {
 	/// `--entry-package=at://..` loads a package someone compiled.
 	///
 	/// The commands render the entry rather than serve it, so the build
-	/// disarms the root ([`DisableCallOnReady`]) and the entry's `CallOnReady`
+	/// holds the root [`Inert`] and the entry's `CallOnReady`
 	/// verb stays dormant.
 	///
 	/// The wait on the entry's load sets is bounded by
@@ -66,7 +66,7 @@ impl EntryParams {
 			&caller.world(),
 			&resolved,
 			BlobCache::local(),
-			DisableCallOnReady,
+			Inert,
 		)
 		.await?;
 		// a document the entry uses loads its set as the tree builds; wait for
@@ -140,7 +140,7 @@ pub(crate) async fn wait_for_port() -> Result<u16> {
 /// idempotent `install_types`). [`RouterPlugin`] registers the markup-declarable
 /// server *types* (`TuiServer`, `SshTuiServer`) by feature, so an entry's server
 /// spread resolves without the ssh runtime systems (which need an input backend);
-/// the disarmed build keeps the declared servers dormant anyway.
+/// the inert build keeps the declared servers dormant anyway.
 #[cfg(test)]
 pub(crate) fn render_world() -> World {
 	(
@@ -211,7 +211,7 @@ mod test {
 		.await
 		.unwrap();
 		file.entry().unwrap().as_str().xpect_eq("main.bsx");
-		file.watch_dir.xpect_eq(Some(entry_path()));
+		file.package_store.watch_dir().xpect_eq(Some(entry_path()));
 		// a non-`main.bsx` entry name is still discovered (the search spans entry_build::ENTRY_NAMES)
 		let tmp = TempDir::new().unwrap();
 		fs_ext::write(tmp.path().join("main.json"), "{}").unwrap();
@@ -245,7 +245,7 @@ mod test {
 					&world,
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
-					DisableCallOnReady,
+					Inert,
 				)
 				.await
 			})

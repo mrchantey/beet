@@ -25,8 +25,7 @@
 //!     activate --> ready[Ready]
 //! ```
 
-// the router's own types are the native `--watch` reload's
-#[cfg(any(test, all(feature = "client_io", not(target_arch = "wasm32"))))]
+#[cfg(test)]
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -39,23 +38,14 @@ use beet_scene::prelude::*;
 pub const ENTRY_NAMES: &[&str] = &["main.bsx", "main.json"];
 
 /// A resolved entry: the package store its runtime reads plain files through,
-/// where its package comes from, and the local dir to watch for dev live
-/// reload (`None` for a store with no local root, and always `None` on wasm,
-/// where there is no fs-watcher backend).
+/// and where its package comes from.
 #[derive(Debug, Clone)]
 pub struct ResolvedEntry {
 	/// The package store: the source directory, or the package's records.
 	pub package_store: BlobStore,
 	/// Where the package comes from.
 	pub source: EntrySource,
-	#[cfg(not(target_arch = "wasm32"))]
-	pub watch_dir: Option<AbsPath>,
 }
-
-/// On an entry's root: what it was loaded from, so a content reload compiles
-/// the same package again and relinks it ([`relink_entry`]).
-#[derive(Debug, Clone, Component)]
-pub struct LoadedEntry(pub ResolvedEntry);
 
 /// Where a launch's package comes from.
 #[derive(Debug, Clone)]
@@ -71,8 +61,6 @@ impl ResolvedEntry {
 	/// A source directory's entry at `entry` in `package_store`.
 	pub fn source(package_store: BlobStore, entry: FwdPath) -> Self {
 		Self {
-			#[cfg(not(target_arch = "wasm32"))]
-			watch_dir: package_store.watch_dir(),
 			package_store,
 			source: EntrySource::Source(entry),
 		}
@@ -83,8 +71,6 @@ impl ResolvedEntry {
 		Self {
 			package_store: BlobStore::new(store.clone()),
 			source: EntrySource::Records(store),
-			#[cfg(not(target_arch = "wasm32"))]
-			watch_dir: None,
 		}
 	}
 
@@ -314,64 +300,125 @@ pub fn resolve_package_store(
 	compose_package_store(&store, store_fork.as_ref())
 }
 
-/// Link the package a resolved entry names, every fetch through `cache`:
+/// How the package a resolved entry names is linked, every fetch through
+/// `cache`:
 ///
 /// - a source store the process owns (a directory, memory) compiles into the
-///   PDS it keeps its compiled form in ([`compile_pds`]), its `main` package
-///   record read back, so an edit is always the next load's;
+///   PDS it keeps its compiled form in ([`compile_pds`]), through a
+///   [`SourceCompile`] that compiles it again as a source changes;
 /// - a source store it only reads (a bucket, an http mount, a browser's fork
 ///   of one) holds the compiled form its publisher wrote beside the sources,
 ///   read without fetching a source ([`open_compiled`]), and compiles only
-///   where it holds none;
+///   where it holds none ([`compile_pds`]); a fork, whose writes land in its
+///   local half, compiles again there as a source changes, so a document a
+///   browser's editor creates joins its package;
 /// - a compiled package's record is read from its PDS.
-///
-/// ## Errors
-/// Errors when the package does not compile, or its record does not read.
-pub async fn link_entry(
-	world: &AsyncWorld,
-	resolved: &ResolvedEntry,
-	cache: BlobCache,
-) -> Result<LinkedPackage> {
-	match &resolved.source {
-		#[cfg(feature = "compile")]
-		EntrySource::Source(entry) => {
-			let store = &resolved.package_store;
-			if !matches!(store.id(), "fs" | "memory")
-				&& let Some(linked) =
-					open_compiled(store, entry, cache.clone()).await?
-			{
-				return linked.xok();
+#[derive(Debug)]
+pub struct EntryLink {
+	/// The compile following the package's sources, where this runtime
+	/// compiles it, landed on the root before the first link so a launch
+	/// whose sources do not compile yet builds once they do.
+	#[cfg(feature = "compile")]
+	pub compile: Option<SourceCompile>,
+	/// The package read from a compiled form, `None` where it compiles first.
+	linked: Option<LinkedPackage>,
+}
+
+impl EntryLink {
+	/// Decide how `resolved` links, reading a compiled form a read-only
+	/// source store holds.
+	///
+	/// ## Errors
+	/// Errors when a compiled form does not read or verify, or a source
+	/// entry reaches a runtime with no compiler.
+	pub async fn of(
+		world: &AsyncWorld,
+		resolved: &ResolvedEntry,
+		cache: BlobCache,
+	) -> Result<Self> {
+		match &resolved.source {
+			#[cfg(feature = "compile")]
+			EntrySource::Source(entry) => {
+				let store = &resolved.package_store;
+				let linked = match matches!(store.id(), "fs" | "memory") {
+					true => None,
+					false => open_compiled(store, entry, cache.clone()).await?,
+				};
+				// a store the process writes, its own or a fork's local half,
+				// compiles there as its sources change
+				let compiles = linked.is_none()
+					|| matches!(store.id(), "fs" | "memory" | "fork");
+				let compile = match compiles {
+					true => {
+						let parsers = world
+							.with(|world: &mut World| {
+								DocParsers::of(world).clone()
+							})
+							.await;
+						SourceCompile::new(
+							PackageCompiler::new(parsers, compile_pds(store)),
+							store.clone(),
+							entry.clone(),
+							cache,
+						)
+						.xsome()
+					}
+					false => None,
+				};
+				debug!(
+					"`{entry}` links {} {}",
+					match linked.is_some() {
+						true => "from its compiled form",
+						false => "by compiling",
+					},
+					match compile.is_some() {
+						true => "and compiles as its sources change",
+						false => "alone",
+					}
+				);
+				Self { compile, linked }.xok()
 			}
-			let parsers = world
-				.with(|world: &mut World| DocParsers::of(world).clone())
-				.await;
-			let pds = compile_pds(store);
-			let compiler = PackageCompiler::new(parsers, pds.clone());
-			let report = compiler.compile_current(store, entry).await?;
-			let name = report.package.name.clone();
-			LinkedPackage::open(
-				pds.package_space(name.as_str())?,
-				&name,
-				&PackageVariant::Branch(report.branch),
-				cache,
-			)
-			.await?
-			.with_sources(PackageFiles::of_entry(store, entry))
-			.xok()
+			#[cfg(not(feature = "compile"))]
+			EntrySource::Source(entry) => {
+				let _ = (world, cache);
+				bevybail!(
+					"`{entry}` is a source document and this runtime has no compiler: \
+					 load a package someone compiled, `--package=at://<did>/<name>`"
+				)
+			}
+			EntrySource::Records(store) => {
+				let _ = world;
+				let linked = LinkedPackage::open(
+					store.pds().clone(),
+					store.name(),
+					store.variant(),
+					cache,
+				)
+				.await?;
+				Self {
+					#[cfg(feature = "compile")]
+					compile: None,
+					linked: Some(linked),
+				}
+				.xok()
+			}
 		}
-		#[cfg(not(feature = "compile"))]
-		EntrySource::Source(entry) => bevybail!(
-			"`{entry}` is a source document and this runtime has no compiler: \
-			 load a package someone compiled, `--package=at://<did>/<name>`"
-		),
-		EntrySource::Records(store) => {
-			LinkedPackage::open(
-				store.pds().clone(),
-				store.name(),
-				store.variant(),
-				cache,
-			)
-			.await
+	}
+
+	/// The linked package, compiling first where it was not read compiled.
+	///
+	/// ## Errors
+	/// Errors when the package does not compile, or its record does not read.
+	pub async fn link(self) -> Result<LinkedPackage> {
+		match self.linked {
+			Some(linked) => linked.xok(),
+			#[cfg(feature = "compile")]
+			None => match self.compile {
+				Some(compile) => compile.link().await,
+				None => bevybail!("no compiled form and no compile to link"),
+			},
+			#[cfg(not(feature = "compile"))]
+			None => bevybail!("no compiled form to link"),
 		}
 	}
 }
@@ -391,8 +438,12 @@ pub async fn open_compiled(
 	cache: BlobCache,
 ) -> Result<Option<LinkedPackage>> {
 	let pds = PackageCompiler::local_pds(store);
-	let Ok(spaces) = pds.list_spaces(&SpaceRef::PACKAGE).await else {
-		return Ok(None);
+	let spaces = match pds.list_spaces(&SpaceRef::PACKAGE).await {
+		Ok(spaces) => spaces,
+		Err(err) => {
+			debug!("`{}` holds no compiled form: {err}", store.describe());
+			return Ok(None);
+		}
 	};
 	let entry_name = entry.file_name().unwrap_or_default();
 	let mut found = Vec::new();
@@ -442,21 +493,24 @@ pub fn compile_pds(store: &BlobStore) -> Pds {
 	}
 }
 
-/// Load a resolved entry: link its package ([`link_entry`]), load the
-/// secrets its entry declares into the process environment, then build the
-/// entry onto a fresh root carrying `extra`, the package store, its files
+/// Load a resolved entry: link its package ([`EntryLink`]), load the secrets
+/// its entry declares into the process environment, then build the entry
+/// onto a fresh root carrying `extra`, the package store, its files
 /// ([`PackageFiles`]) and the linked package, answering the root.
 ///
 /// The entry runs itself: its own `CallOnReady` verbs act on their `Ready`, so
 /// a render-only command (`check`, `export-static`, the Worker) passes
-/// [`DisableCallOnReady`] in `extra` to build the tree disarmed. A driver
+/// [`Inert`] in `extra` to build the tree to render, not run. A driver
 /// passes [`PackageStore`] in `extra` to claim the store as the process's
-/// canonical one. The root carries no table store: an entry keeping rows, ie a
-/// thread's records, declares one.
+/// canonical one, and a `--watch` launch a [`WatchDir`]. The root carries no
+/// table store: an entry keeping rows, ie a thread's records, declares one.
 ///
-/// A build that fails leaves the root behind, carrying `extra` and the store
-/// but no tree: the `--watch` driver's root stays a live-reload site the fix
-/// latches onto, and the next build's teardown clears it like any other.
+/// The root follows its package: a change to its sources compiles it again
+/// where it compiles here ([`SourceCompile`], landed before the first
+/// compile), and a change to its record reloads every use of what changed
+/// (`beet_scene`'s `PackageWatchPlugin`), the entry among them. A build that
+/// fails leaves the root behind carrying `extra` and the store, so a fix
+/// builds it.
 ///
 /// ## Errors
 /// Errors when the package does not link, its entry's set is refused or does
@@ -468,71 +522,54 @@ pub async fn load_entry(
 	extra: impl Bundle,
 ) -> Result<Entity> {
 	let package_store = resolved.package_store.clone();
+	let link = EntryLink::of(world, resolved, cache).await?;
+	#[cfg(feature = "compile")]
+	let extra = (extra, OnSpawn::insert_option(link.compile.clone()));
 	let root = world
 		.with(move |world: &mut World| world.spawn((extra, package_store)).id())
 		.await;
-	load_into(world, resolved, cache, root).await?;
-	root.xok()
-}
-
-/// [`load_entry`] into `root`, already spawned.
-async fn load_into(
-	world: &AsyncWorld,
-	resolved: &ResolvedEntry,
-	cache: BlobCache,
-	root: Entity,
-) -> Result {
-	let linked = link_entry(world, resolved, cache).await?;
+	let linked = link.link().await?;
 	let entry = linked.package().entry().clone();
-	let package_store = resolved.package_store.clone();
-	load_secrets(&linked, &package_store).await;
-	let files = PackageFiles::of_entry(&package_store, &entry);
-	let loaded = LoadedEntry(resolved.clone());
+	load_secrets(&linked, &resolved.package_store).await;
+	let files = PackageFiles::of_entry(&resolved.package_store, &entry);
 	world
 		.with(move |world: &mut World| {
-			world.entity_mut(root).insert((files, loaded));
+			world.entity_mut(root).insert(files);
 		})
 		.await;
 	linked
 		.build_entry(world, root)
 		.await
-		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))
+		.map_err(|err| bevyhow!("failed to load entry `{entry}`: {err}"))?;
+	root.xok()
 }
 
-/// Compile the package the entry at `root` was loaded from again and swap
-/// its [`LinkedPackage`], through the same cache, so the next request and
-/// every use activated from now on bind the scenes the source now holds.
-/// What is built stays built; a structural change reloads the whole entry.
-/// A root loaded from records, or from no [`LoadedEntry`], is left alone.
+/// What a launch loads, the whole of what `beet` runs after resolving its
+/// entry, so a test boots the exact launch path: the entry onto a root
+/// claiming the package store ([`PackageStore`]), and where `watch` asks
+/// (`--watch`) the entry's directory watched ([`WatchDir`]), so an edit
+/// there, or to its compiled form, is the store's [`BlobEvent`] and the
+/// package follows it. A package with no source directory to watch, a
+/// record's or a bucket's, watches nothing.
 ///
 /// ## Errors
-/// Errors when the package no longer compiles, leaving the previous link.
-pub async fn relink_entry(world: &AsyncWorld, root: Entity) -> Result {
-	let found = world
-		.with(move |world: &mut World| {
-			let entity = world.get_entity(root).ok()?;
-			(
-				entity.get::<LoadedEntry>()?.0.clone(),
-				entity.get::<LinkedPackage>()?.loader().cache().clone(),
-			)
-				.xsome()
-		})
-		.await;
-	let Some((resolved, cache)) = found else {
-		return Ok(());
-	};
-	if !matches!(resolved.source, EntrySource::Source(_)) {
-		return Ok(());
-	}
-	let linked = link_entry(world, &resolved, cache).await?;
-	world
-		.with(move |world: &mut World| {
-			if let Ok(mut entity) = world.get_entity_mut(root) {
-				entity.insert(linked);
-			}
-		})
-		.await;
-	Ok(())
+/// Errors as [`load_entry`] does.
+pub async fn load_launch(
+	world: &AsyncWorld,
+	resolved: &ResolvedEntry,
+	cache: BlobCache,
+	watch: bool,
+) -> Result<Entity> {
+	let watch = watch.then(|| resolved.entry()).flatten().and_then(|entry| {
+		WatchDir::for_entry(&resolved.package_store, entry.as_str())
+	});
+	load_entry(
+		world,
+		resolved,
+		cache,
+		(PackageStore, OnSpawn::insert_option(watch)),
+	)
+	.await
 }
 
 /// Load every [`EntrySecrets`] the entry declared into the process
@@ -572,7 +609,7 @@ async fn load_secrets(linked: &LinkedPackage, package_store: &BlobStore) {
 /// caller settles via [`TemplatePending::settle`] instead. Returns the entry
 /// root.
 ///
-/// The build is disarmed ([`DisableCallOnReady`]): this driver serves each
+/// The build is held [`Inert`]: this driver serves each
 /// request itself, so the entry's declared servers must not start.
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 pub async fn load_entry_owned(
@@ -585,165 +622,13 @@ pub async fn load_entry_owned(
 				&world,
 				&resolved,
 				BlobCache::local(),
-				(DisableCallOnReady, PackageStore),
+				(Inert, PackageStore),
 			)
 			.await
 		})
 		.await?;
 	TemplatePending::settle_owned(world).await;
 	Ok(root)
-}
-
-/// The `--watch` entry load (native-only): install the live-reload driver
-/// ([`EntryReloader`]), then do the first load through the same
-/// [`reload_watched`] path a structural change re-runs (which also recomputes
-/// the structural source set per load).
-///
-/// So editing the entry document or a document it uses recompiles the
-/// package and tears the old scene down, loading it again with no leaked
-/// entities (servers rebind, sockets reconnect), while a markdown or layout
-/// edit keeps the light content re-fire. The whole of what `beet --watch` runs
-/// after resolving its entry, so a test boots the exact driver path.
-#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-pub async fn load_watched(
-	world: &AsyncWorld,
-	resolved: ResolvedEntry,
-	cache: BlobCache,
-) -> Result {
-	// the driver's reload callback, re-cloning the entry per load (it is an
-	// `Fn`, re-run on every structural change). The structural source set
-	// starts empty; the first load below populates it.
-	let reload = {
-		let (resolved, cache) = (resolved.clone(), cache.clone());
-		move |world: AsyncWorld| -> LocalBoxedFuture<'static, Result> {
-			let (resolved, cache) = (resolved.clone(), cache.clone());
-			Box::pin(
-				async move { reload_watched(&world, resolved, cache).await },
-			)
-		}
-	};
-	world
-		.with(move |world: &mut World| {
-			world.insert_resource(EntryReloader::new(default(), reload));
-		})
-		.await;
-	// the first load: a no-op teardown, then the fresh `BeetSceneRoot`.
-	reload_watched(world, resolved, cache).await
-}
-
-/// Load the `--watch` entry into a fresh [`BeetSceneRoot`], the shared path the
-/// first load and every structural reload run: tear down the previous entry
-/// scene via [`BeetSceneRoot::despawn_all`] (servers close, sockets drop; a
-/// no-op the first time), compile and link the package again, and build a
-/// fresh root marked [`BeetSceneRoot`] + [`LiveReload`] with its own entry
-/// [`WatchDir`]. The fresh root's server children re-boot (rebinding their
-/// ports), so a browser's dropped `/__client_io` socket reconnects and reloads
-/// into the new tree.
-///
-/// Once the tree settles, the structural source set is read off it
-/// (`entry_source_paths`) and handed to the [`EntryReloader`], so a document this
-/// very edit uses is structural on the next one without a restart. A load
-/// that fails leaves the previous set in place, the entry in it, so the fix
-/// reloads.
-///
-/// Gated on `client_io`: live reload is the browser channel plus the fs watcher,
-/// so a binary that links neither simply has no `--watch`.
-#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-pub async fn reload_watched(
-	world: &AsyncWorld,
-	resolved: ResolvedEntry,
-	cache: BlobCache,
-) -> Result {
-	let entry = resolved
-		.entry()
-		.cloned()
-		.ok_or_else(|| bevyhow!("a compiled package has no source to watch"))?;
-	// the entry is known before the load, so a first load that fails is
-	// reloaded by its fix
-	let known = entry.clone();
-	let package_store = resolved.package_store.clone();
-	let root = world
-		.with(move |world: &mut World| -> Entity {
-			if let Some(mut reloader) =
-				world.get_resource_mut::<EntryReloader>()
-			{
-				reloader.add_source(known);
-			}
-			// the entry's own dir, watched for edits to the entry doc and what
-			// it uses; on the root from the start, so a failed load's fix is
-			// still seen.
-			let entry_watch =
-				WatchDir::for_entry(&package_store, entry.as_str());
-			// tear down the previous entry scene so servers close and sockets
-			// drop before the fresh tree binds (a no-op the first time).
-			BeetSceneRoot::despawn_all(world);
-			world
-				.spawn((
-					BeetSceneRoot,
-					LiveReload::new(),
-					PackageStore,
-					OnSpawn::insert_option(entry_watch),
-					package_store,
-				))
-				.id()
-		})
-		.await;
-	load_into(world, &resolved, cache, root).await?;
-	// a document activates asynchronously, so the tree names every one it
-	// uses only once it has settled.
-	TemplatePending::settle(world).await;
-	let entry = resolved.entry().cloned().unwrap_or_default();
-	world
-		.with(move |world: &mut World| {
-			let structural = entry_source_paths(world, root, &entry);
-			if let Some(mut reloader) =
-				world.get_resource_mut::<EntryReloader>()
-			{
-				reloader.set_sources(structural);
-			}
-		})
-		.await;
-	Ok(())
-}
-
-/// The structural entry sources whose change triggers a full reload (versus
-/// the light content re-fire a markdown or layout edit gets), each
-/// store-root-relative (matching the [`BlobEvent`] paths the watcher emits):
-/// the entry document and every document the built tree under `root` used,
-/// read off its [`Activation`]s. One inside an excluded `bx:cfg` branch was
-/// never activated, so is never among them.
-///
-/// The walk stops at a [`RoutesDir`]: a page's document activates per request
-/// into a detached tree, recorded nowhere, so what it uses is a content source
-/// and an edit to it must never promote to a full reload.
-#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-fn entry_source_paths(
-	world: &mut World,
-	root: Entity,
-	entry: &FwdPath,
-) -> HashSet<FwdPath> {
-	let package = entry.parent().unwrap_or_default();
-	let used = world.with_state::<(
-		Query<&Activation>,
-		Query<&Children>,
-		Query<(), With<RoutesDir>>,
-	), _>(|(activations, children, routes_dirs)| {
-		let mut stack = vec![root];
-		let mut paths = Vec::new();
-		while let Some(entity) = stack.pop() {
-			paths.extend(
-				activations
-					.get(entity)
-					.map(|activation| package.join(&activation.path)),
-			);
-			if routes_dirs.contains(entity) {
-				continue;
-			}
-			stack.extend(children.get(entity).into_iter().flatten());
-		}
-		paths
-	});
-	used.into_iter().chain([entry.clone()]).collect()
 }
 
 /// Linking a hand-built tree in a test, and loading a package as a launch
@@ -775,7 +660,7 @@ pub(crate) mod test_package {
 		(store, linked)
 	}
 
-	/// The `main.bsx` entry of `store` compiled, loaded disarmed and settled,
+	/// The `main.bsx` entry of `store` compiled, loaded inert and settled,
 	/// as a launch loads it, answering its root.
 	pub async fn load(world: &mut World, store: &BlobStore) -> Entity {
 		let resolved =
@@ -786,7 +671,7 @@ pub(crate) mod test_package {
 					&world,
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
-					DisableCallOnReady,
+					Inert,
 				)
 				.await
 			})
@@ -803,6 +688,28 @@ pub(crate) mod test_package {
 	) -> Entity {
 		let store = store(files).await;
 		load(world, &store).await
+	}
+
+	/// The documents of `store` compiled and linked as one package, with the
+	/// compile that follows them: insert both beside the store on the root of
+	/// a tree a test builds by hand, which then reloads as a launch's does
+	/// ([`LinkedPackage::reload`]).
+	#[cfg(feature = "site_images")]
+	pub async fn compile(
+		world: &mut World,
+		store: &BlobStore,
+	) -> (SourceCompile, LinkedPackage) {
+		let linked = link(world, store).await;
+		let compile = SourceCompile::new(
+			PackageCompiler::new(
+				DocParsers::of(world).clone(),
+				PackageCompiler::local_pds(store),
+			),
+			store.clone(),
+			fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		);
+		(compile, linked)
 	}
 
 	/// The documents of `store` compiled and linked as one package, through
@@ -823,7 +730,7 @@ pub(crate) mod test_package {
 mod test {
 	use super::*;
 
-	/// Load `resolved` into `world` disarmed, through a cache of its own.
+	/// Load `resolved` into `world` inert, through a cache of its own.
 	async fn load(
 		world: &mut World,
 		resolved: ResolvedEntry,
@@ -1050,7 +957,7 @@ mod test {
 				.await
 				.unwrap();
 		resolved.entry().unwrap().as_str().xpect_eq("main.bsx");
-		resolved.watch_dir.xpect_eq(Some(entry_dir));
+		resolved.package_store.watch_dir().xpect_eq(Some(entry_dir));
 	}
 
 	/// A store fork composes over the resolved package store: a launch on a
@@ -1214,148 +1121,6 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_empty();
-	}
-
-	/// Every `--watch` reload fires a fresh [`Ready`] on its fresh entry root,
-	/// so a reloaded tree boots exactly as the first one did: nothing is
-	/// retained between loads.
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-	#[beet_core::test]
-	async fn reload_fires_ready_every_time() {
-		let package_store =
-			test_package::store(&[("main.bsx", "<Router/>")]).await;
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let readies = Store::new(0);
-		let recorder = readies.clone();
-		// the entry root is the one marked `BeetSceneRoot`.
-		world.add_observer(
-			move |ev: On<Ready>, entries: Query<(), With<BeetSceneRoot>>| {
-				if entries.contains(ev.entity) {
-					recorder.set(recorder.get() + 1);
-				}
-			},
-		);
-		let resolved =
-			ResolvedEntry::source(package_store, fwd_path!("main.bsx"));
-		world
-			.run_async_local_then(move |world| async move {
-				for _ in 0..2 {
-					reload_watched(
-						&world,
-						resolved.clone(),
-						BlobCache::new(BlobStore::temp()),
-					)
-					.await
-					.unwrap();
-				}
-			})
-			.await;
-		readies.get().xpect_eq(2);
-	}
-
-	/// A reload that fails (a typo in the entry) still leaves exactly one
-	/// [`LiveReload`] site carrying the store, so the fix latches a reload on
-	/// it and the next one tears it down: the dev loop survives a broken
-	/// save rather than needing a restart.
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-	#[beet_core::test]
-	async fn failed_reload_keeps_the_site_reloadable() {
-		let package_store = BlobStore::temp();
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		// per reload: whether it loaded, and the live sites it left behind
-		let outcomes = Store::new(Vec::new());
-		let recorder = outcomes.clone();
-		let store = package_store.clone();
-		world
-			.run_async_local_then(move |world| async move {
-				for source in ["<Router/>", "<Router {", "<Router/>"] {
-					store.insert(&fwd_path!("main.bsx"), source).await.unwrap();
-					let built = reload_watched(
-						&world,
-						ResolvedEntry::source(
-							store.clone(),
-							fwd_path!("main.bsx"),
-						),
-						BlobCache::new(BlobStore::temp()),
-					)
-					.await
-					.is_ok();
-					let sites = world
-						.with(|world| {
-							world.with_state::<Query<
-								(),
-								(
-									With<LiveReload>,
-									With<BlobStore>,
-									With<BeetSceneRoot>,
-								),
-							>, _>(|query| query.iter().count())
-						})
-						.await;
-					recorder.push((built, sites));
-				}
-			})
-			.await;
-		outcomes
-			.get()
-			.xpect_eq(vec![(true, 1), (false, 1), (true, 1)]);
-	}
-
-	/// The structural set is read off the built tree: the entry and every
-	/// document it used, transitively. A `Layout.bsx` only a per-request
-	/// route uses is never in the tree, so it stays a content source, as does the
-	/// route it wraps.
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-	#[beet_core::test]
-	async fn structural_sources_include_entry_documents() {
-		let files = [
-			(
-				"app/main.bsx",
-				r#"<Router {Layout(Document("templates/Layout.bsx"))}><Instance document="templates/Styles.bsx"/><RoutesDir src="app/routes"/></Router>"#,
-			),
-			(
-				"app/templates/Styles.bsx",
-				r#"<Instance document="./widgets/Swatch"/>"#,
-			),
-			("app/templates/widgets/Swatch.bsx", "<i class=\"a\"/>"),
-			("app/templates/Layout.bsx", "<html><slot/></html>"),
-			("app/routes/index.md", "# Home"),
-		];
-		let package_store = test_package::store(&files).await;
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world.insert_resource(EntryReloader::new(default(), |_| {
-			Box::pin(async { Ok(()) })
-		}));
-		world
-			.run_async_local_then(move |world| async move {
-				reload_watched(
-					&world,
-					ResolvedEntry::source(
-						package_store,
-						fwd_path!("app/main.bsx"),
-					),
-					BlobCache::new(BlobStore::temp()),
-				)
-				.await
-				.unwrap();
-			})
-			.await;
-		let reloader = world.resource::<EntryReloader>();
-		files
-			.iter()
-			.map(|(path, _)| FwdPath::new(*path).unwrap())
-			.filter(|path| reloader.is_structural(path))
-			.collect::<HashSet<_>>()
-			.xpect_eq(
-				[
-					"app/main.bsx",
-					"app/templates/Styles.bsx",
-					"app/templates/widgets/Swatch.bsx",
-				]
-				.into_iter()
-				.map(|path| FwdPath::new(path).unwrap())
-				.collect::<HashSet<_>>(),
-			);
 	}
 
 	/// An entry using a document: the document resolves from the entry's

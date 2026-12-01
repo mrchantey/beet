@@ -128,6 +128,7 @@ impl Plugin for PageHostPlugin {
 		#[cfg(target_arch = "wasm32")]
 		app.install_types::<(DomRenderPlugin, DomInputPlugin)>()
 			.add_systems(PostUpdate, mount_dom_hosts.after(DomRenderSet))
+			.add_systems(Update, (listen_tab_history, follow_tab_history))
 			.add_observer(swap_painted_islands);
 	}
 }

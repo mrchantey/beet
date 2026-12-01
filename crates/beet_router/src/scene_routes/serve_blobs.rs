@@ -425,8 +425,8 @@ mod test {
 
 	/// The mount read back through an [`HttpStore`] over a real listener: a
 	/// key reads, a listing lists (the root and a subdir), and a missing key is
-	/// absent rather than an error, the miss `SceneBlob` decides a first boot
-	/// on. The url space is strict, as a served site's is, so the listing's
+	/// absent rather than an error, the miss a store fork reads through to
+	/// its upstream on. The url space is strict, as a served site's is, so the listing's
 	/// flag must be one the route declares.
 	#[cfg(all(
 		feature = "json",

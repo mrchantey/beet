@@ -232,45 +232,60 @@ mod test {
 
 	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 
+	/// The name a control bound to `type_path` of the entity at `key` renders
+	/// under.
+	fn control(key: &EntityKey, type_path: &str) -> String {
+		let mut path = SceneEntities::entity_path(key);
+		path.push(FieldSegment::ObjectKey(type_path.into()));
+		path.to_string()
+	}
+
 	/// Selecting an entity generates a form over its components, one card per
 	/// component typed by the schema its key names.
 	#[beet_core::test]
-	fn selection_generates_the_component_form() {
-		let (mut world, host) = test_ext::editor();
-		test_ext::render_world(&mut world, host)
+	async fn selection_generates_the_component_form() {
+		let (mut world, host) = test_ext::editor().await;
+		test_ext::render_html(&mut world)
 			.xpect_contains("Select an entity in the tree");
-		test_ext::select(&mut world, 1);
-		let html = test_ext::render_world(&mut world, host);
+		let heading = test_ext::key(&world, host, " h1");
+		test_ext::select(&mut world, &heading);
+		let html = test_ext::render_html(&mut world);
 		html.clone()
-			.xpect_contains(">#1 h1</span>")
+			.xpect_contains(">#0/h1.0 h1</span>")
 			// the element's tag is a text control, its parent an entity picker
-			.xpect_contains(
-				"name=\"entities.1.beet_core::types::element::element::Element\"",
-			)
-			.xpect_contains(
-				"<select name=\"entities.1.bevy_ecs::hierarchy::ChildOf\"",
-			)
+			.xpect_contains(&format!(
+				"name=\"{}\"",
+				control(
+					&heading,
+					"beet_core::types::element::element::Element"
+				)
+			))
+			.xpect_contains(&format!(
+				"<select name=\"{}\"",
+				control(&heading, CHILD_OF)
+			))
 			.xpect_contains("Add component");
 		html.xpect_contains("<label>Element<input");
 	}
 
-	/// Typing into a component's control edits the document, and the world
-	/// follows in place: item 3's live edit.
+	/// Typing into a component's control edits the document, and the live
+	/// use follows in place.
 	#[beet_core::test]
-	fn an_edit_reaches_the_document_and_the_world() {
-		let (mut world, host) = test_ext::editor();
-		test_ext::select(&mut world, 2);
-		let control = schema_test_ext::bound(
+	async fn an_edit_reaches_the_document_and_the_world() {
+		let (mut world, host) = test_ext::editor().await;
+		let garden = test_ext::key(&world, host, "\"Garden\"");
+		test_ext::select(&mut world, &garden);
+		let bound = schema_test_ext::bound(
 			&mut world,
-			"entities.2.beet_core::types::value::value::Value",
+			&control(&garden, "beet_core::types::value::value::Value"),
 		);
 		world
-			.entity_mut(control)
+			.entity_mut(bound)
 			.get_mut::<Value>()
 			.unwrap()
 			.set_if_neq(Value::str("Orchard"));
 		test_ext::settle_world(&mut world);
-		let text = test_ext::live(&world, host, 2);
+		let text = test_ext::live(&mut world, &garden);
 		world
 			.get::<Value>(text)
 			.unwrap()
@@ -281,29 +296,32 @@ mod test {
 		test_ext::render_charcell(&mut world).xpect_contains("\"Orchard\"");
 	}
 
-	/// Adding a component through the picker inserts its zero, which the world
-	/// applies, and removing it through its card drops it again.
+	/// Adding a component through the picker inserts its zero, which the live
+	/// use applies, and removing it through its card drops it again.
 	#[beet_core::test]
-	fn a_component_is_added_and_removed() {
-		let (mut world, host) = test_ext::editor();
-		test_ext::select(&mut world, 3);
-		let paragraph = test_ext::live(&world, host, 3);
+	async fn a_component_is_added_and_removed() {
+		let (mut world, host) = test_ext::editor().await;
+		let paragraph_key = test_ext::key(&world, host, " p");
+		test_ext::select(&mut world, &paragraph_key);
+		let paragraph = test_ext::live(&mut world, &paragraph_key);
 		let picker = test_ext::component_picker(&mut world);
 		world
 			.entity_mut(picker)
 			.get_mut::<Value>()
 			.unwrap()
 			.set_if_neq(Value::str(Name::type_path()));
-		let add = schema_test_ext::collection_add(&mut world, "entities.3");
+		let add = schema_test_ext::collection_add(
+			&mut world,
+			&SceneEntities::entity_path(&paragraph_key).to_string(),
+		);
 		test_ext::click_world(&mut world, add);
 		world.get::<Name>(paragraph).unwrap().as_str().xpect_eq("");
-		test_ext::render_world(&mut world, host)
-			.xpect_contains("<label>Name<input");
+		test_ext::render_html(&mut world).xpect_contains("<label>Name<input");
 
 		let remove = test_ext::remove_button(&mut world, Name::type_path());
 		test_ext::click_world(&mut world, remove);
 		world.get::<Name>(paragraph).xpect_none();
-		test_ext::render_world(&mut world, host)
+		test_ext::render_html(&mut world)
 			.xnot()
 			.xpect_contains("<label>Name<input");
 	}
@@ -311,19 +329,23 @@ mod test {
 	/// Choosing another parent in the `ChildOf` picker reparents the live
 	/// entity, and the tree redraws it under its new parent.
 	#[beet_core::test]
-	fn a_reparent_moves_the_entity() {
-		let (mut world, host) = test_ext::editor();
-		test_ext::select(&mut world, 3);
+	async fn a_reparent_moves_the_entity() {
+		let (mut world, host) = test_ext::editor().await;
+		let (heading_key, paragraph_key) = (
+			test_ext::key(&world, host, " h1"),
+			test_ext::key(&world, host, " p"),
+		);
+		test_ext::select(&mut world, &paragraph_key);
 		let (heading, paragraph) = (
-			test_ext::live(&world, host, 1),
-			test_ext::live(&world, host, 3),
+			test_ext::live(&mut world, &heading_key),
+			test_ext::live(&mut world, &paragraph_key),
 		);
 		let picker = schema_test_ext::element_in(&mut world, "select");
 		world
 			.entity_mut(picker)
 			.get_mut::<Value>()
 			.unwrap()
-			.set_if_neq(Value::str("1"));
+			.set_if_neq(Value::str(heading_key.to_string()));
 		test_ext::settle_world(&mut world);
 		world
 			.get::<ChildOf>(paragraph)
@@ -332,49 +354,54 @@ mod test {
 			.xpect_eq(heading);
 		SceneEntities::of(&test_ext::document_of(&mut world, host))
 			.unwrap()
-			.target(3, CHILD_OF)
+			.target(&paragraph_key, CHILD_OF)
 			.unwrap()
-			.xpect_eq(1);
+			.xpect_eq(heading_key);
+		// the heading, now the last child, draws its two children beneath it
 		test_ext::render_charcell(&mut world)
-			.xpect_contains("│ ├ #2 \"Garden\"")
-			.xpect_contains("│ └ #3 p");
+			.xpect_contains("└ #0/h1.0 h1")
+			.xpect_contains("  ├ #0/h1.0/#text.0 \"Garden\"")
+			.xpect_contains("  └ #0/p.0 p");
 	}
 
 	/// The header's structural edits: a child is added under the selection
 	/// and selected, and a removal takes the subtree and selects the parent.
 	#[beet_core::test]
-	fn a_child_is_added_and_a_subtree_removed() {
-		let (mut world, host) = test_ext::editor();
-		test_ext::select(&mut world, 3);
+	async fn a_child_is_added_and_a_subtree_removed() {
+		let (mut world, host) = test_ext::editor().await;
+		let paragraph_key = test_ext::key(&world, host, " p");
+		test_ext::select(&mut world, &paragraph_key);
 		let add =
 			test_ext::header_button(&mut world, InspectorAction::AddChild);
 		test_ext::click_world(&mut world, add);
-		world
+		let child_key = world
 			.get::<SceneSelection>(host)
 			.unwrap()
-			.xpect_eq(SceneSelection(Some(6.into())));
-		let paragraph = test_ext::live(&world, host, 3);
-		let child = test_ext::live(&world, host, 6);
+			.0
+			.clone()
+			.unwrap();
+		child_key.xpect_not_eq(paragraph_key.clone());
+		let paragraph = test_ext::live(&mut world, &paragraph_key);
+		let child = test_ext::live(&mut world, &child_key);
 		world
 			.get::<ChildOf>(child)
 			.unwrap()
 			.parent()
 			.xpect_eq(paragraph);
 
-		test_ext::select(&mut world, 3);
+		test_ext::select(&mut world, &paragraph_key);
 		let remove =
 			test_ext::header_button(&mut world, InspectorAction::Remove);
 		test_ext::click_world(&mut world, remove);
 		world
 			.get::<SceneSelection>(host)
 			.unwrap()
-			.xpect_eq(SceneSelection(Some(0.into())));
+			.xpect_eq(SceneSelection(Some(EntityKey::ROOT)));
 		world.get_entity(paragraph).is_err().xpect_true();
 		world.get_entity(child).is_err().xpect_true();
 		let scene = test_ext::document_of(&mut world, host);
 		let entities = SceneEntities::of(&scene).unwrap();
-		entities.contains(3).xpect_false();
-		entities.contains(4).xpect_false();
-		entities.contains(6).xpect_false();
+		entities.contains(&paragraph_key).xpect_false();
+		entities.contains(&child_key).xpect_false();
 	}
 }

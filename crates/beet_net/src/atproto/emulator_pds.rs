@@ -278,11 +278,13 @@ impl EmulatorPds {
 		let record = record.try_map(|body| body.into_record(&collection))?;
 		let uri = self.uri(&collection, record.rkey());
 		self.check_writable().await?;
-		let referenced = self.check_record(&uri, &record).await?;
 		let path = self.record_path(&collection, record.rkey())?;
-		let prev = self.read(&path).await?.map(|value| value.cid());
+		let previous = self.read(&path).await?;
+		let prev = previous.as_ref().map(|value| value.cid());
+		let referenced =
+			self.check_record(&uri, &record, previous.as_ref()).await?;
 		let condition = self.precondition(&uri, &path, &precondition).await?;
-		let dropped = self.dropped_blobs(&path, &referenced).await?;
+		let dropped = self.dropped_blobs(previous.as_ref(), &referenced);
 		let bytes = self.storage_format.serialize(&*record)?;
 		match condition {
 			BlobCondition::Any => self.store.insert(&path, bytes).await?,
@@ -315,11 +317,15 @@ impl EmulatorPds {
 
 	/// Refuse `record` at `uri` as a PDS does, answering the blobs it
 	/// references: over [`Pds::MAX_RECORD_SIZE`], or naming a blob never
-	/// uploaded here.
+	/// uploaded here. A blob the `previous` version references is here, a
+	/// referenced blob never being released, so only those it newly
+	/// references are looked for: a record rewritten over a package's files
+	/// costs nothing per file.
 	async fn check_record(
 		&self,
 		uri: &AtUri,
 		record: &AtprotoValue,
+		previous: Option<&AtprotoValue>,
 	) -> Result<HashSet<Cid>> {
 		let size = MediaType::DagCbor.serialize(record)?.len();
 		if size > Pds::MAX_RECORD_SIZE {
@@ -329,7 +335,8 @@ impl EmulatorPds {
 			);
 		}
 		let referenced = Self::blob_cids(record);
-		for blob in &referenced {
+		let known = previous.map(Self::blob_cids).unwrap_or_default();
+		for blob in referenced.difference(&known) {
 			if !self.store.exists(&Self::blob_path(blob)).await? {
 				bevybail!(
 					"{uri} references blob {blob}, which was never uploaded \
@@ -395,11 +402,11 @@ impl EmulatorPds {
 	) -> Result<Option<Change>> {
 		self.check_writable().await?;
 		let path = self.record_path(&collection, &rkey)?;
-		let Some(prev) = self.read(&path).await?.map(|value| value.cid())
-		else {
+		let Some(previous) = self.read(&path).await? else {
 			return Ok(None);
 		};
-		let dropped = self.dropped_blobs(&path, &HashSet::default()).await?;
+		let prev = previous.cid();
+		let dropped = self.dropped_blobs(Some(&previous), &HashSet::default());
 		self.store.remove(&path).await?;
 		self.release(dropped).await?;
 		Change {
@@ -455,15 +462,18 @@ impl EmulatorPds {
 		self.check_writable().await?;
 		for write in &writes {
 			let uri = self.uri(write.collection(), write.rkey());
-			let found = self
-				.get(write.collection(), write.rkey())
-				.await?
-				.map(|entry| entry.cid);
+			let previous = self.get(write.collection(), write.rkey()).await?;
+			let found = previous.as_ref().map(|entry| entry.cid.clone());
 			write.check(&uri, found.as_ref())?;
 			if let RecordWrite::Create { record, .. }
 			| RecordWrite::Update { record, .. } = write
 			{
-				self.check_record(&uri, record).await?;
+				self.check_record(
+					&uri,
+					record,
+					previous.as_ref().map(|entry| &entry.value),
+				)
+				.await?;
 			}
 		}
 		let mut results = Vec::with_capacity(writes.len());
@@ -821,20 +831,19 @@ impl EmulatorPds {
 			.xok()
 	}
 
-	/// The blobs the record at `path` references that `kept` does not.
-	async fn dropped_blobs(
+	/// The blobs the `previous` version of a record references that `kept`
+	/// does not.
+	fn dropped_blobs(
 		&self,
-		path: &FwdPath,
+		previous: Option<&AtprotoValue>,
 		kept: &HashSet<Cid>,
-	) -> Result<HashSet<Cid>> {
-		self.read(path)
-			.await?
-			.map(|old| Self::blob_cids(&old))
+	) -> HashSet<Cid> {
+		previous
+			.map(Self::blob_cids)
 			.unwrap_or_default()
 			.into_iter()
 			.filter(|cid| !kept.contains(cid))
-			.collect::<HashSet<_>>()
-			.xok()
+			.collect()
 	}
 
 	/// Delete each of `candidates` no current record references. Scans every
@@ -890,6 +899,10 @@ impl PdsProvider for EmulatorPds {
 	}
 
 	fn did(&self) -> &Did { &self.did }
+
+	fn did_change(&self, event: &BlobEvent) -> bool {
+		self.store.did_change(event)
+	}
 
 	fn scope(&self) -> &RepoScope { &self.scope }
 
@@ -1244,6 +1257,39 @@ mod test {
 				.xpect_eq(vec![orphan.cid.clone()]);
 			exists(&orphan).await.xpect_false();
 			exists(&second).await.xpect_true();
+		}
+	}
+
+	/// A rewrite looks only for the blobs it newly references: one its
+	/// previous version holds is never looked up again, so a package record
+	/// rewritten over all its files costs nothing per file (a browser's
+	/// store asking each one over IndexedDB and then http hung a write).
+	#[beet_core::test]
+	async fn a_rewrite_looks_only_for_new_blobs() {
+		for emulator in emulators() {
+			let pds = Pds::new(emulator.clone());
+			let blob = pds.upload_blob("one", MediaType::Png).await.unwrap();
+			pds.put_record(&collection(), card("a", &blob))
+				.await
+				.unwrap();
+			// gone underneath the repo, so a lookup would refuse
+			emulator
+				.store()
+				.remove(&FwdPath::new(format!("blobs/{}", blob.cid)).unwrap())
+				.await
+				.unwrap();
+			let image = Value::from_serde(&blob).unwrap();
+			pds.put_record(
+				&collection(),
+				record("a", value!({ "image": (image), "edited": true })),
+			)
+			.await
+			.unwrap();
+			pds.put_record(&collection(), card("b", &blob))
+				.await
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("never uploaded");
 		}
 	}
 

@@ -66,8 +66,8 @@
 //! - [`TypeFilter`] - the rules for which types are extracted.
 //! - [`TemplateEntityMap`] - The file-key to world-entity map a loaded document
 //!   retains, so a re-save writes every entity back under the key it loaded from.
-//! - [`SceneDocument`] - A loaded scene as an editable [`Document`] the world
-//!   follows per component, forked from an authored original on first boot.
+//! - [`SceneDocument`] - A compiled scene as an editable [`Document`] every
+//!   live use of it follows per component, written back as the scene.
 
 #[cfg(doc)]
 use beet_core::prelude::*;
@@ -89,13 +89,12 @@ pub use body_components::*;
 pub(self) use cfg_prune::*;
 pub use dynamic_template::*;
 pub use loader::LoadTemplateSerde;
-pub(self) use loader::Placement;
 pub use loader::TemplateLoader;
 pub use parse_context::*;
 pub use saver::*;
 pub use scene_document::SceneDocument;
-pub use scene_document::SceneFork;
 pub(crate) use scene_document::sync_scene_documents;
+pub(crate) use scene_document::write_scene_documents;
 #[cfg(any(feature = "bsx", feature = "compile"))]
 pub(crate) use scene_reflect::EntityKeys;
 pub(crate) use scene_reflect::KeySentinels;

@@ -39,19 +39,25 @@ use beet_core::prelude::*;
 /// - `() -> Outcome`, a plain behavior
 ///
 /// The outcome is the behavior's own; nothing above a start consumes it, so
-/// only an error propagates, through the world's error handler.
+/// only an error propagates, through the world's error handler. An [`Inert`]
+/// subtree starts nothing.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::observe(on_start_call))]
 pub struct CallOnStart;
 
 /// On the start sweep reaching this entity, call its action with the start
-/// request, so a parked behavior never holds the sweep up.
+/// request, so a parked behavior never holds the sweep up, unless the subtree
+/// is [`Inert`].
 fn on_start_call(
 	ev: On<StartRunning<Request>>,
+	inert: InertQuery,
 	metas: Query<&ActionMeta>,
 	mut commands: Commands,
 ) -> Result {
+	if inert.is_inert(ev.entity) {
+		return Ok(());
+	}
 	let parts = ev.with(|request| request.parts().clone())?;
 	let mut entity = commands.entity(ev.entity);
 	match metas
@@ -65,4 +71,43 @@ fn on_start_call(
 		false => entity.call::<(), Outcome>((), OutHandler::default()),
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// Sweep a start over a root holding one [`CallOnStart`] behavior, `extra`
+	/// on the root, answering whether the behavior ran.
+	fn ran_under(extra: impl Bundle) -> bool {
+		let ran = Store::new(false);
+		let recorded = ran.clone();
+		let mut world =
+			(MinimalPlugins, AsyncPlugin, ActionPlugin).into_world();
+		world
+			.spawn((
+				extra,
+				SweepDescendants::<StartRunning<Request>>::default(),
+				children![(
+					CallOnStart,
+					Action::<(), Outcome>::new_pure(
+						move |_: ActionContext| -> Result<Outcome> {
+							recorded.set(true);
+							Outcome::PASS.xok()
+						}
+					),
+				)],
+			))
+			.trigger(|entity| StartRunning::new(entity, Request::default()));
+		world.flush();
+		world.update_local();
+		ran.get()
+	}
+
+	/// A start reaches its verb, and none in an [`Inert`] subtree.
+	#[beet_core::test]
+	fn an_inert_subtree_starts_nothing() {
+		ran_under(()).xpect_true();
+		ran_under(Inert).xpect_false();
+	}
 }

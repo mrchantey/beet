@@ -60,6 +60,35 @@ use web_sys::Window;
 /// Return the browser `Window` global.
 pub fn window() -> Window { web_sys::window().unwrap() }
 
+/// The origin the page was served from, ie `http://127.0.0.1:8337`.
+pub fn origin() -> Result<String> {
+	window()
+		.location()
+		.origin()
+		.map_err(|err| bevyhow!("the page has no origin: {err:?}"))
+}
+
+/// The tab's address within its origin, its path and query, ie
+/// `/docs?tab=home`.
+pub fn location_path() -> String {
+	let location = window().location();
+	format!(
+		"{}{}",
+		location.pathname().unwrap_or_default(),
+		location.search().unwrap_or_default()
+	)
+}
+
+/// Set the attribute `name` on the page's root element, `<html>`, to
+/// `value`.
+pub fn set_root_attribute(name: &str, value: &str) -> Result {
+	document()
+		.document_element()
+		.ok_or_else(|| bevyhow!("the page has no root element"))?
+		.set_attribute(name, value)
+		.map_err(|err| bevyhow!("`{name}` was refused: {err:?}"))
+}
+
 /// Return the current document.
 pub fn document() -> Document { window().document().unwrap() }
 

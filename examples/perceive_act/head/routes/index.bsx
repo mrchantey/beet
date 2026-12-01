@@ -10,7 +10,7 @@ spawns `<WebHead>`) as its launch.
 -->
 <HtmlDocument>
 	<Fragment slot="head">
-		<LiveReloadScript/>
+		<ClientIoScript/>
 		<style>
 			html, body { margin: 0; height: 100vh; background: #000; overflow: hidden; }
 			#face { width: 100vw; height: 100vh; object-fit: contain; display: block; }

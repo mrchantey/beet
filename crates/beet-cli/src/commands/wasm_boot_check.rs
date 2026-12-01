@@ -10,8 +10,8 @@
 //!   `--server=dom` boots its `DomServer`, lands its navigator on `/`, the
 //!   page's own url, paints the scene into the body once it settles (a
 //!   loader page holds no served scene to adopt, so this one paint replaces
-//!   it), and takes input: a click on a tree row selects it and the inspector
-//!   appears. The served entry's own page adopts instead, which
+//!   it), and takes input: its edit button opens the editor, and a click on
+//!   a tree row selects it and the inspector appears. The served entry's own page adopts instead, which
 //!   `tests/scene_editor_browser.rs` proves.
 //!
 //! Ignored by default since they need the wasm runtimes and a browser on PATH:
@@ -97,10 +97,13 @@ async fn browser_dom_boot() {
 		.await
 		.unwrap()
 		.to_string();
-	// the input path: open the editor (the disclosure is the browser's), then
-	// a trusted click on a tree row reaches its entity, selects it, and the
-	// inspector generates for it
-	browser.click("summary").await.unwrap();
+	// the input path: the page's edit button (the first marked with the boot
+	// intent) opens the editor on its route, then a trusted click on a tree
+	// row reaches its entity, selects it, and the inspector generates for it
+	browser
+		.click(&format!("nav [{}]", PreBoot::INTENT))
+		.await
+		.unwrap();
 	browser.click(".scene-tree-row").await.unwrap();
 	browser.find(".scene-inspector-title").await;
 	browser

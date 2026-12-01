@@ -121,7 +121,7 @@ impl<'a> TemplateLoader<'a> {
 	/// [`spawn_template`](WorldTemplateExt::spawn_template), returning every
 	/// spawned entity and the file keys they built from, for the caller to
 	/// retain wherever its document lives.
-	pub(super) fn build(
+	fn build(
 		world: &mut World,
 		placement: Placement,
 		template: DynamicTemplate,
@@ -184,7 +184,7 @@ impl<'a> TemplateLoader<'a> {
 
 /// Where a load's roots land.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Placement {
+enum Placement {
 	/// Spawned with no parent.
 	Root,
 	/// As children of this entity, after any it already has.

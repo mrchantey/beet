@@ -46,6 +46,8 @@ impl Plugin for TemplatePlugin {
 			// a script, and the event a `bx:on<event>` handler answers
 			.register_type::<RunScript>()
 			.register_type::<OnEvent>()
+			// a subtree that renders but does not behave
+			.register_type::<Inert>()
 			.register_type::<Comment>()
 			.register_type::<Doctype>()
 			.register_type::<CData>()

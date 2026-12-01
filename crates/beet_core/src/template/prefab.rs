@@ -47,6 +47,13 @@ impl TypeInstaller for Held {
 	}
 }
 
+/// On a clone [`Prefab::clone_under`] made: the held entity it was cloned
+/// from, which is how what a row shows finds the `<template>` entity of the
+/// scene that holds it, ie for an editor opening it. Runtime bookkeeping,
+/// never saved and never cloned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
+pub struct PrefabSource(pub Entity);
+
 /// What [`Prefab::clone_under`] spawned.
 #[derive(Debug, Clone)]
 pub struct PrefabClone {
@@ -106,7 +113,8 @@ impl Prefab {
 			// the hierarchy and the attributes rebuild from each clone's own
 			// `ChildOf` or `AttributeOf`, in tree order
 			builder
-				.deny::<(Children, Attributes, TemplateEntityMap)>()
+				.deny::<(Children, Attributes, TemplateEntityMap, PrefabSource)>(
+				)
 				.deny_by_ids(derived.iter().copied());
 			if !nested {
 				builder.deny::<(Self, Held)>();
@@ -130,6 +138,11 @@ impl Prefab {
 				held.clone_entity_mapped(world, *source, &mut map);
 			} else {
 				content.clone_entity_mapped(world, *source, &mut map);
+			}
+		}
+		for source in &sources {
+			if let Ok(mut clone) = world.get_entity_mut(map[source]) {
+				clone.insert(PrefabSource(*source));
 			}
 		}
 		let keys = match world.get::<TemplateEntityMap>(prefab) {

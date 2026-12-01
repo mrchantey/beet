@@ -65,6 +65,10 @@ pub enum DiagnosticKind {
 	UnwrittenDerivedFile,
 	/// A page's [`DocMeta`] breaking the [`DocMetaRules`].
 	DocMeta,
+	/// A document leaving the world changed each time it is loaded and
+	/// despawned, a builder reaching outside its subtree
+	/// ([`ReloadCheck`](beet_scene::prelude::ReloadCheck)).
+	ReloadLeak,
 }
 
 /// Configures the [`DiagnosticSeverity`] of each check `beet check` runs,
@@ -81,7 +85,8 @@ pub enum DiagnosticKind {
 /// warning when missing, since the verb not having run yet is no fault. A
 /// discovered file that could not be served is an error, since the site serves
 /// without it too, and metadata breaking the [`DocMetaRules`] is an error,
-/// since it would fail to syndicate.
+/// since it would fail to syndicate. A document reaching outside its subtree
+/// is an error, since every reload of it leaks.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -99,6 +104,8 @@ pub struct RenderDiagnostics {
 	pub unwritten_derived_file: DiagnosticSeverity,
 	/// A page's metadata breaking the rules. Default [`Error`](DiagnosticSeverity::Error).
 	pub doc_meta: DiagnosticSeverity,
+	/// A document reaching outside its subtree. Default [`Error`](DiagnosticSeverity::Error).
+	pub reload_leak: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -111,6 +118,7 @@ impl Default for RenderDiagnostics {
 			stale_derived_file: DiagnosticSeverity::Warn,
 			unwritten_derived_file: DiagnosticSeverity::Warn,
 			doc_meta: DiagnosticSeverity::Error,
+			reload_leak: DiagnosticSeverity::Error,
 		}
 	}
 }
@@ -126,6 +134,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::StaleDerivedFile => self.stale_derived_file,
 			DiagnosticKind::UnwrittenDerivedFile => self.unwritten_derived_file,
 			DiagnosticKind::DocMeta => self.doc_meta,
+			DiagnosticKind::ReloadLeak => self.reload_leak,
 		}
 	}
 }

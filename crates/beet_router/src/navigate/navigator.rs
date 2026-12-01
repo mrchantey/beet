@@ -326,14 +326,32 @@ impl Navigator {
 		Ok(())
 	}
 
+	/// Every in-world navigator, a terminal's or a browser tab's, browsing the
+	/// app's own routes with no socket between.
+	pub fn all_in_world(world: &mut World) -> Vec<Entity> {
+		world.with_state::<Query<(Entity, &Navigator)>, _>(|query| {
+			query
+				.iter()
+				.filter(|(_, nav)| {
+					matches!(
+						nav.transport(),
+						NavigatorTransport::InWorld { .. }
+					)
+				})
+				.map(|(entity, _)| entity)
+				.collect()
+		})
+	}
+
 	/// Re-fetch and re-render the current page without touching history, ie the
 	/// browser's refresh.
 	///
-	/// Dev-mode live reload drives this on the in-world TUI navigator after a
-	/// watched edit swaps the routes: re-running the current URL through
-	/// [`build_live_page`] rebuilds the page from the fresh route tree and the
-	/// page host repaints, so the terminal updates live (the web client reloads via
-	/// its own [`ClientIo`](crate::prelude::ClientIo) broadcast instead).
+	/// A package reloading drives this on every in-world navigator: re-running
+	/// the current URL through [`build_live_page`] rebuilds the page from the
+	/// package as it now stands and the page host repaints, so a terminal or a
+	/// tab's runtime updates live (a page with no runtime reloads itself on the
+	/// store change its [`ClientIoScript`](crate::prelude::ClientIoScript)
+	/// hears instead).
 	pub async fn reload(entity: AsyncEntity) -> Result {
 		let (transport, user_agent, url, accepts) = entity
 			.get_mut(|mut nav: Mut<Navigator>| {

@@ -1,37 +1,35 @@
 <!--
-A page that edits itself. Run it through the one binary:
+A page and the scene editor beside it. Run it through the one binary:
 
     beet --entry=examples/ui/scene_editor.bsx                # the terminal, and the site
     beet --entry=examples/ui/scene_editor.bsx --server=http  # the site alone
 
 The same entry serves itself and boots in the tab: `<ServeBlobs>` publishes
-this directory at `/package`, the served page's `<Wasm/>` (`templates/EditorShell.bsx`)
-resolves the entry through it and boots its `DomServer`, adopting the served
-page node for node so the boot is invisible (`just test-scene-editor-browser`,
-`just check-wasm-boot`).
+this directory at `/package`, the served page's `<Wasm/>`
+(`templates/EditorShell.bsx`) resolves the entry through it and boots its
+`DomServer`, adopting the served page node for node so the boot is invisible
+(`just test-scene-editor-browser`, `just check-wasm-boot`).
 
-The page is a scene: `<SceneBlob>` boots `scene_editor/scene.bsx` on the first
-run, forks what it built into `scene_editor/scene.json` and boots from that
-fork on every later run, so the fork is the living page and the `.bsx` stays
-the authored original. Nothing here says what the page contains; it is a shell
-around the scene document.
+The page is a use of `scene_editor/scene.bsx`. The editor is no part of it:
+it sits on a route of its own, `/edit`, and opens on a scene from the edit
+button under the page, from the point and edit gesture (the second button,
+then whatever you point at), or from its own list of the package's
+documents, this entry among them. The tree on the left lists every entity
+the scene holds, by name else by key and kind; select one and the inspector
+is a form over its components. Every control edits the scene, never the
+world: each live use of it follows per component, in place, and the page
+behind the editor's preview is held inert while it is open, pointing at it
+selecting.
 
-The scene carries its own editor: `<ToggleSceneEditor/>` is one entity among
-the page's, kept in the scene document like any other, so removing your editor
-is an ordinary edit. Open it and the tree on the left lists every entity the
-document holds, by name else by key and kind (`#2 h1`, `#3 "Garden"`); select
-one and the inspector on the right is a form over its components, each typed by
-the schema registered under its key. Every control edits the document, never
-the world: the world follows per component, in place, so typing into a text
-node's `Value` repaints the heading mid-keystroke while the focus stays put.
+A document the editor creates under `scene_editor/pages/` is a page of the
+`<RoutesDir>` there: the package compiles again, the route serves, and the
+shell's sidebar lists it beside `about`.
 
-So the demonstration is item 3's loop: select the heading's text, retype it,
-add a `Name` through the component picker, reparent the paragraph under the
-heading through its `ChildOf` picker, remove a component through its card, then
-quit and run again: every edit came back from the fork.
-
-`git diff examples/ui/scene_editor` is the record of a session and
-`git checkout` is the reset; deleting `scene.json` re-forks the original.
+An edit is written as the scene at its path where the package is read from:
+the terminal writes this directory's compiled form (`.beet/pds/`), which the
+next compile of the sources replaces, and the browser its own local store,
+which shadows the published page until discarded, so a reload comes back
+with every edit.
 -->
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<!-- one entry, three launches: the site and the terminal run from the
@@ -45,7 +43,11 @@ quit and run again: every edit came back from the fork.
 		<ServeBlobs prefix="package"/>
 		<AssetsDir src="wasm" prefix="wasm"/>
 		<Route path="/" {FixedPage}>
-			<SceneBlob path="scene_editor/scene.json" from="scene_editor/scene.bsx"/>
+			<Instance document="scene_editor/scene.bsx"/>
+			<nav>
+				<EditButton document="scene_editor/scene.bsx">Edit this page</EditButton>
+				<EditButton>Point and edit</EditButton>
+			</nav>
 			<!-- what the keys do on each surface, one line per surface forked by
 			     the `terminal-only`/`terminal-hidden` utilities: the terminal's
 			     bindings are the page's own and the browser's are the browser's,
@@ -55,5 +57,10 @@ quit and run again: every edit came back from the fork.
 				<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
 			</footer>
 		</Route>
+		<Route path="edit" {FixedPage}>
+			<SceneEditor/>
+		</Route>
+		<!-- a page per document, the one the editor creates among them -->
+		<RoutesDir src="scene_editor/pages"/>
 	</Router>
 </CallOnReady>

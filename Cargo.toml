@@ -320,7 +320,9 @@ bevy_color = ["beet_core/bevy_color"]
 # (eg `beet_extra/thread`), and `BeetPlugins` wires the example plugin in.
 extra = ["dep:beet_extra"]
 http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
-# The server-to-client websocket channel and the dev-mode live reload watcher.
+# The `ClientIo` channel served over the main port: `--watch` sends each
+# package store change to every client, a page reloading and a runtime
+# reloading what changed. The browser's half rides `web`.
 client_io = ["http_server", "tungstenite", "beet_router?/client_io"]
 # `beet_ui/net` lets the live TUI fetch remote `<img>` rasters (kitty
 # graphics); the host app supplies the HTTP transport (eg `ureq` + a TLS).
@@ -463,7 +465,7 @@ cloudflare = ["router_render", "json", "markdown", "serde_plain", "beet_net/clou
 # bucket. Built as:
 #   cargo build --target wasm32-unknown-unknown -p beet-cli --bin beet \
 #     --no-default-features --features web --profile wasm-release
-web = ["router_render", "json", "markdown", "serde_plain", "style", "template"]
+web = ["router_render", "json", "markdown", "serde_plain", "style", "template", "beet_router?/client_io"]
 rustls-tls = [
 "net", "beet_net/rustls-tls",
 ]
@@ -873,6 +875,14 @@ path = "tests/scene_editor_browser.rs"
 harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "scene", "testing", "webdriver", "compile"]
 
+# the todo app in a real browser, the six terminal cases of `dynamic_view_tui`
+# in browser form, each edit persisting through a full reload
+[[test]]
+name = "dynamic_view_browser"
+path = "tests/dynamic_view_browser.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "scene", "testing", "webdriver", "compile"]
+
 # the embodiment gate: the on-disk `examples/ui/dynamic_view.bsx` todo app, its
 # schema and data documents, and item 3's schema-edit loop through the terminal.
 [[test]]
@@ -882,7 +892,7 @@ harness = false
 required-features = ["router", "style", "json", "fs", "tui_server", "testing", "compile"]
 
 # the scene editor's embodiment gate: the on-disk `examples/ui/scene_editor.bsx`
-# page forked into a scene document, and the scene-edit loop through the terminal.
+# entry, the editor opened from its page and the edit loop through the terminal.
 [[test]]
 name = "scene_editor_tui"
 path = "tests/scene_editor_tui.rs"

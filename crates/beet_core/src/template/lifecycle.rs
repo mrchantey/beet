@@ -56,7 +56,7 @@ pub struct SpawnTemplate {
 /// awaited build) reads that off the tree rather than the event. Whether the
 /// built tree *runs* is not the event's concern either: an on-ready behavior
 /// (`beet_net`'s `CallOnReady`) fires by default and is opted out per subtree
-/// by its own disarm marker (`DisableCallOnReady`), never by the loader
+/// by [`Inert`], never by the loader
 /// threading a flag through the build.
 // BSN alignment: bevy's BSN ships its own `On<Ready>`, so migrating is adopting
 // their trigger rather than renaming anything here.
@@ -246,6 +246,22 @@ impl TemplatePending {
 
 	/// The number of outstanding dependencies.
 	pub fn len(&self) -> usize { self.ids.len() }
+
+	/// Whether any set at or below `root` is outstanding, ie a build or a
+	/// reload under it has not settled.
+	pub fn subtree_pending(world: &mut World, root: Entity) -> bool {
+		let Ok(mut entity) = world.get_entity_mut(root) else {
+			return false;
+		};
+		entity
+			.iter_descendants_inclusive()
+			.into_iter()
+			.any(|entity| {
+				world
+					.get::<TemplatePending>(entity)
+					.is_some_and(|pending| !pending.is_empty())
+			})
+	}
 
 	/// Returns `true` if no [`PendingKind::Structural`] dependency is
 	/// outstanding, ie the tree's content has settled and deferred slot

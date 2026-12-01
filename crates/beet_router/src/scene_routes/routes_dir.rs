@@ -664,7 +664,7 @@ mod test {
 			.unwrap();
 		world
 			.run_async_local_then(async move |world| {
-				entry_build::relink_entry(&world, root).await
+				LinkedPackage::reload(&world, root, true).await
 			})
 			.await
 			.unwrap();

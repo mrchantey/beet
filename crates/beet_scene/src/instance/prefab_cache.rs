@@ -86,6 +86,14 @@ impl InstancePrefab {
 
 	/// The props the document declares.
 	pub fn props(&self) -> &[Prop] { &self.props }
+
+	/// The scene as compiled, builders and all.
+	pub fn body(&self) -> &SceneBody { &self.body }
+
+	/// The document as it was read, where its sources are at hand.
+	pub fn source(&self) -> Option<&Arc<DocumentSource>> {
+		self.source.as_ref()
+	}
 }
 
 /// Every scene held so far, by its document's path and its body's cid, so a

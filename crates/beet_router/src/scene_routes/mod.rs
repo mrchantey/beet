@@ -31,6 +31,9 @@ pub(crate) use island_step::*;
 // a package document served as a page, its scene activated per request
 mod scene_page;
 pub use scene_page::*;
+// what a page activated per request does when its package reloads
+mod page_reload;
+pub(crate) use page_reload::*;
 // any document in the store a request names, parsed per request and rendered
 // as the request accepts
 mod document_view;

@@ -2,11 +2,13 @@
 The scene editor's document shell: the chrome-free <AppShell> with the page's
 browser launch in its head. <Wasm/> boots this same entry in the tab
 (`scene_editor.bsx` read through the `/package` store the entry publishes) under
-`--server=dom`, on intent: the wasm loads the first time someone opens the
-editor's disclosure, which carries the `data-beet-boot` mark, so a visitor who
-only reads the page loads nothing. A returning editor, whose local fork the
+`--server=dom`, on intent: the wasm loads the first time someone reaches for
+an edit button, which carries the `data-beet-boot` mark, so a visitor who
+only reads the page loads nothing. A returning editor, whose local edits the
 served page cannot show, boots at once behind a hidden body until it paints.
 -->
 <AppShell>
 	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="scene_editor.bsx" server="dom" boot="intent" slot="head"/>
+	<RouteSidebar/>
+	<slot/>
 </AppShell>

@@ -1,5 +1,5 @@
-//! Harness for the scene editor tests: a page authored with the editor tag,
-//! forked into a scene document, its editor ui bound and settled.
+//! Harness for the scene editor tests: a page compiled into its package, the
+//! entry using it beside an editor opened on it, every widget settled.
 //!
 //! Layered on the widget harnesses ([`test_ext`](crate::widgets::test_ext),
 //! [`schema_ui::test_ext`](crate::widgets::schema_ui::test_ext)), which it
@@ -13,15 +13,19 @@ use crate::widgets::schema_ui::collection_edit::CollectionButton;
 use crate::widgets::schema_ui::collection_edit::CollectionEdit;
 use crate::widgets::schema_ui::collection_edit::NewEntryKey;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use beet_scene::prelude::*;
 
-/// The page every test edits: an element tree with an attribute, a text node
-/// and the editor tag, keyed `0..=5` in fork order.
-const PAGE: &str =
-	"<main><h1>Garden</h1><p class=\"note\"></p><ToggleSceneEditor/></main>";
+/// The page every test edits: an element tree with an attribute and a text
+/// node.
+pub(super) const PAGE: &str =
+	"<main><h1>Garden</h1><p class=\"note\"></p></main>";
+/// The page's document.
+pub(super) const PAGE_PATH: FwdPath = fwd_path!("page.bsx");
 
-/// A world with the widget set, the charcell renderer and the material rules,
-/// so a test renders the editor as the terminal paints it.
+/// A world with the widget set, the charcell renderer, the material rules
+/// and the package machinery, so a test renders the editor as the terminal
+/// paints it over a compiled package.
 fn editor_world() -> World {
 	(
 		TemplatePlugin,
@@ -30,69 +34,156 @@ fn editor_world() -> World {
 		BsxDefaultsPlugin,
 		FormPlugin,
 		CharcellPlugin,
+		SceneStorePlugin,
 		crate::style::material::MaterialStylePlugin::default(),
 	)
 		.into_world()
 }
 
-/// [`PAGE`] built under a host and forked into its scene document, with the
-/// editor opened, bound and every widget settled: `(world, host)`.
-pub(super) fn editor() -> (World, Entity) {
-	let mut world = editor_world();
-	let host = world.spawn_empty().id();
-	TemplateLoader::new(&mut world)
-		.with_entity(host)
-		.load(&MediaBytes::new_bsx(PAGE))
+/// [`PAGE`] compiled with an entry using it beside a [`SceneEditor`], the
+/// editor opened on the page and every widget settled: `(world, host)`, the
+/// host the open scene document's.
+pub(super) async fn editor() -> (World, Entity) {
+	editor_over(r#"<div><Instance document="./page"/><SceneEditor/></div>"#)
+		.await
+}
+
+/// [`editor`] with `main` the entry.
+pub(super) async fn editor_over(main: &str) -> (World, Entity) {
+	editor_in(editor_world(), main).await
+}
+
+/// The entry `main` beside [`PAGE`] compiled and built in `world`, which
+/// holds the plugins its surface paints with and [`SceneStorePlugin`]'s, the
+/// editor opened on the page: `(world, host)`.
+pub(crate) async fn editor_in(mut world: World, main: &str) -> (World, Entity) {
+	let store = BlobStore::temp();
+	for (path, text) in [(PAGE_PATH.as_str(), PAGE), ("main.bsx", main)] {
+		store
+			.insert(&FwdPath::new(path).unwrap(), text.to_string())
+			.await
+			.unwrap();
+	}
+	let root = world.spawn(store.clone()).id();
+	world
+		.run_async_local_then(async move |world| {
+			LinkedPackage::compile(
+				&world,
+				&store,
+				&fwd_path!("main.bsx"),
+				BlobCache::new(BlobStore::temp()),
+			)
+			.await?
+			.build_entry(&world, root)
+			.await
+		})
+		.await
 		.unwrap();
-	SceneDocument::fork(&mut world, host, MediaType::Json).unwrap();
-	// the disclosure ships closed; every test wants the editor showing
-	let details = element_in(&mut world, "details");
-	world.spawn((AttributeOf::new(details), Attribute::new("open")));
-	settle_world(&mut world);
-	settle_world(&mut world);
+	settle(&mut world).await;
+	let editor = editor_root(&mut world);
+	world
+		.entity_mut(editor)
+		.insert(SceneTarget::document(PAGE_PATH));
+	settle(&mut world).await;
+	let host = world.get::<DocRef>(editor).unwrap().document();
 	(world, host)
 }
 
-/// Render `world`'s whole tree to plain charcell text, 100 columns wide.
+/// Open the editor on `document`, then settle.
+pub(super) async fn open(world: &mut World, document: &str) {
+	let editor = editor_root(world);
+	world
+		.entity_mut(editor)
+		.insert(SceneTarget::document(FwdPath::new(document).unwrap()));
+	settle(world).await;
+}
+
+/// Run frames and tasks until the editor settles.
+pub(super) async fn settle(world: &mut World) {
+	for _ in 0..3 {
+		AsyncRunner::settle_async_tasks(world).await;
+		settle_world(world);
+	}
+}
+
+/// The key of the page's entity `tag`, or its text node where `tag` is
+/// quoted.
+pub(super) fn key(world: &World, host: Entity, label: &str) -> EntityKey {
+	let scene = &world.get::<Document>(host).unwrap().0;
+	let entities = SceneEntities::of(scene).unwrap();
+	entities
+		.keys()
+		.unwrap()
+		.into_iter()
+		.find(|key| entities.label(key).ends_with(label))
+		.unwrap_or_else(|| panic!("no entity labelled {label:?}"))
+}
+
+/// The editor's root, the one within no previewed use.
+pub(crate) fn editor_root(world: &mut World) -> Entity {
+	world
+		.run_system_once(
+			|editors: Query<Entity, With<SceneEditorRoot>>,
+			 previewed: AncestorQuery<(), With<Previewed>>| {
+				editors
+					.iter()
+					.find(|editor| previewed.get(*editor).is_err())
+					.expect("no editor")
+			},
+		)
+		.unwrap()
+}
+
+/// Render `world`'s editor to html.
+pub(super) fn render_html(world: &mut World) -> String {
+	let editor = editor_root(world);
+	render_world(world, editor)
+}
+
+/// Render `world`'s editor to plain charcell text, 100 columns wide.
 pub(super) fn render_charcell(world: &mut World) -> String {
-	let root = world
-		.query_filtered::<Entity, (Without<ChildOf>, With<Children>)>()
-		.iter(world)
-		.next()
-		.expect("no root");
-	world.entity_mut(root).insert(FlexBuffer::new(100));
+	let editor = editor_root(world);
+	world.entity_mut(editor).insert(FlexBuffer::new(100));
 	world.run_schedule(beet_core::prelude::PostParseTree);
 	world
-		.entity_mut(root)
+		.entity_mut(editor)
 		.take::<FlexBuffer>()
 		.unwrap()
 		.render_plain()
 }
 
 /// The tree row standing for the entity at `key`.
-pub(super) fn row(world: &mut World, key: u32) -> Entity {
+pub(super) fn row(world: &mut World, key: &EntityKey) -> Entity {
 	world
 		.query::<(Entity, &SceneTreeRow)>()
 		.iter(world)
-		.find(|(_, row)| row.key == key)
+		.find(|(_, row)| &row.key == key)
 		.map(|(entity, _)| entity)
 		.unwrap_or_else(|| panic!("no tree row for entity #{key}"))
 }
 
 /// Select the entity at `key` by activating its row, then settle.
-pub(super) fn select(world: &mut World, key: u32) {
+pub(super) fn select(world: &mut World, key: &EntityKey) {
 	let row = row(world, key);
 	click_world(world, row);
 	settle_world(world);
 }
 
-/// The live entity the scene's `key` built into.
-pub(super) fn live(world: &World, host: Entity, key: u32) -> Entity {
+/// The live entity the use of the page the entry authored built at `key`,
+/// never one a fresh preview built.
+pub(super) fn live(world: &mut World, key: &EntityKey) -> Entity {
+	let entry = world
+		.query_filtered::<Entity, (With<LinkedPackage>, With<Activation>)>()
+		.single(world)
+		.unwrap();
 	world
-		.get::<TemplateEntityMap>(host)
-		.unwrap()
-		.world(key)
-		.unwrap_or_else(|| panic!("entity #{key} is not live"))
+		.query::<&Activation>()
+		.iter(world)
+		.find(|activation| {
+			activation.path == PAGE_PATH && activation.author == Some(entry)
+		})
+		.and_then(|activation| activation.keys.world(key))
+		.unwrap_or_else(|| panic!("entity #{key} of the page is not live"))
 }
 
 /// The inspector's component picker, the keyed map's add-entry select.

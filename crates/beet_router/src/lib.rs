@@ -8,9 +8,8 @@ beet_core::test_main!();
 // router plus its `CardStackPlugin`. Self-contained; the navigate/router core
 // stays card-agnostic.
 mod card_stack;
-// the server-to-client websocket channel and dev-mode live reload, native-only
-// (a tungstenite listener and an fs watcher).
-#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
+// the channel between a server and its clients, and a store watched through it
+#[cfg(feature = "client_io")]
 mod client_io;
 // the no-code "type-checker": a post-build validation pass over the render tree.
 // std-only, it needs the `beet_ui` `RuleSet`/`ElementQuery`.
@@ -35,7 +34,7 @@ mod static_export;
 /// Exports the most commonly used items.
 pub mod prelude {
 	pub use crate::card_stack::*;
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
+	#[cfg(feature = "client_io")]
 	pub use crate::client_io::*;
 	#[cfg(feature = "std")]
 	pub use crate::diagnostics::*;

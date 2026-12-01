@@ -160,7 +160,7 @@ A content reload compiles the package again and links it, which spawns every dir
 
 ### Runtime routes
 
-No route is implicit, the runtime's own included: a router serves what its entry names. `<Status/>` answers the runtime's state at `/status` as the request accepts, a page for a person and json for a probe (the health check every deploy block points at); `<AnalyticsBeacon/>` takes the analytics script's posts at `/analytics`; `<ClientIoRoute/>` is the `/__client_io` channel a live-reloading page joins under `--watch`, declared under `bx:cfg="feature:client_io"` where a binary may lack it. `Router::with_defaults()` is the router with its request logger, help and navigation middleware, and no routes.
+No route is implicit, the runtime's own included: a router serves what its entry names. `<Status/>` answers the runtime's state at `/status` as the request accepts, a page for a person and json for a probe (the health check every deploy block points at); `<AnalyticsBeacon/>` takes the analytics script's posts at `/analytics`; `<ClientIoRoute/>` is the `/__client_io` channel a page or a runtime joins to hear the server's store change under `--watch`, declared under `bx:cfg="feature:client_io"` where a binary may lack it; `SiteLayout` renders the page's half (`ClientIoScript`) wherever the route and a watched store both exist, so no page places a reload script of its own. `Router::with_defaults()` is the router with its request logger, help and navigation middleware, and no routes.
 
 ### Server islands
 

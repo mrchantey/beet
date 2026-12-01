@@ -222,7 +222,11 @@ impl Plugin for RouterPlugin {
 			app.register_type::<RoutesDir>()
 				.register_type::<ScenePage>()
 				.add_observer(RoutesDir::spawn_on_insert)
-				.add_observer(RoutesDir::respawn_on_relink);
+				.add_observer(RoutesDir::respawn_on_relink)
+				// a reloaded package's pages checked and repainted
+				.add_observer(follow_package_reload)
+				// an opened scene editor shown on its own route
+				.add_observer(show_scene_editor);
 			// a requirement hoists into the load set the loader checks, and
 			// secrets into the package record the launch loads before the
 			// entry activates; each resolves in every build, so a binary that
@@ -266,23 +270,9 @@ impl Plugin for RouterPlugin {
 				// a served page boots a wasm `beet` binary with.
 				Wasm,
 			)>();
-			// the server-to-client websocket channel and the dev-mode live
-			// reload watcher, plus its by-name `<LiveReloadScript/>` widget. The
-			// channel rides the main HTTP port where a router declares it,
-			// `<ClientIoRoute/>`, and `adopt_client_io_socket` adopts the landed
-			// `Socket`.
-			#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-			app.add_observer(adopt_client_io_socket)
-				.add_observer(broadcast_to_clients)
-				.add_observer(start_live_reload)
-				.add_observer(reload_site_on_change)
-				.add_systems(
-					Update,
-					process_live_reloads
-						.run_if(any_with_component::<NeedsReload>),
-				)
-				.register_type::<ClientIoRoute>()
-				.install_types::<LiveReloadScript>();
+			// the channel between a server and its clients
+			#[cfg(feature = "client_io")]
+			app.install_types::<ClientIoPlugin>();
 			// the site widgets' own rules (the app shell's scroll region, the
 			// index heading link), extending the shared rule set the way the
 			// card-stack rules do, so they compose with the material set and

@@ -1,0 +1,682 @@
+//! A running package following its store: one signal, one recompile, one
+//! reload for every use.
+//!
+//! The signal is the store changing ([`BlobEvent`]), whoever changed it: a
+//! file watcher, an editor in this process, an agent, a sync from upstream,
+//! or another process over a channel that turns its message into the same
+//! event. Two stages react to it and nothing else:
+//!
+//! 1. **The compiler watches files.** Where a root's package is compiled here
+//!    ([`SourceCompile`]), a change to one of its sources compiles the package
+//!    again through the same compiler, which lowers the changed document
+//!    alone; a root whose first compile failed links and builds its entry
+//!    once one succeeds.
+//! 2. **The linker watches the package record.** A change to the record the
+//!    package was read from reads it again, relinks it, so every
+//!    [`RoutesDir`](https://docs.rs/beet_router) and lister reads the new
+//!    metadata, and reloads every live use of a document whose scene changed,
+//!    or which references a changed plain file (a stylesheet, a data file),
+//!    outermost first, so a use nested in another goes with it
+//!    ([`Activation::reload`]). A document referenced any other way than by an
+//!    [`Instance`] (a layout) is read through its prefab by whatever uses it,
+//!    each use binding the scene its package now names.
+//!
+//! A runtime without the compiler runs the second stage alone, which is how a
+//! deployed runtime following a record someone else compiles stays current.
+//! A burst of changes folds into one reload, and a change landing mid reload
+//! drives exactly one more once it has finished.
+//!
+//! ```mermaid
+//! flowchart TD
+//!     change[a BlobEvent] --> source{a source of a package compiled here?}
+//!     change --> record{the record a package was read from?}
+//!     source -->|yes| compile[compile again, the changed document alone]
+//!     compile --> reread
+//!     record -->|yes| reread[read the record again]
+//!     reread --> moved{moved?}
+//!     moved -->|yes| relink[relink, then reload each use of what changed]
+//!     relink --> reloaded[PackageReloaded on the root]
+//! ```
+use crate::prelude::*;
+use alloc::collections::BTreeSet;
+use alloc::sync::Arc;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// Follows each linked package's store, see the [module docs](self).
+/// Installed by [`SceneStorePlugin`].
+#[derive(Default)]
+pub struct PackageWatchPlugin;
+
+impl PackageWatchPlugin {
+	/// Whether every package in `world` has caught up with its store: no
+	/// change latched and no reload running. What a server waits on before
+	/// telling a client its store changed, so the client's next request is
+	/// answered from what the change made.
+	pub fn is_settled(world: &mut World) -> bool {
+		world
+			.get_resource::<PackageReloading>()
+			.is_none_or(|reloading| reloading.0 == 0)
+			&& world
+				.query_filtered::<(), With<PackageChanged>>()
+				.iter(world)
+				.next()
+				.is_none()
+	}
+}
+
+impl Plugin for PackageWatchPlugin {
+	fn build(&self, app: &mut App) {
+		app.init_resource::<PackageReloading>()
+			.add_observer(latch_package_changes)
+			.add_systems(
+				Update,
+				reload_changed_packages
+					.run_if(any_with_component::<PackageChanged>),
+			);
+	}
+}
+
+/// Triggered on an entry's root once its package has been relinked and
+/// every use of what changed reloaded, naming every changed path, a
+/// document's or a plain file's: what a surface showing a page activated per
+/// request (a terminal, a browser tab's runtime) re-requests on.
+///
+/// The root is the entry's after the reload, a fresh one when the entry
+/// itself reloaded.
+#[derive(Debug, Clone, EntityTargetEvent)]
+pub struct PackageReloaded {
+	/// Every path whose scene or blob changed, added or removed.
+	pub changed: Vec<FwdPath>,
+}
+
+/// Latched on a root whose package may have changed, a burst of changes
+/// folding into one reload.
+#[derive(Debug, Default, Component)]
+struct PackageChanged {
+	/// Whether a source changed, so the package compiles before it relinks.
+	compile: bool,
+}
+
+/// How many package reloads are running, none starting while one is.
+#[derive(Debug, Default, Resource)]
+struct PackageReloading(usize);
+
+/// Observer: latch [`PackageChanged`] on every entry root whose package the
+/// change concerns, a source of a package compiled here or the record one
+/// was read from.
+fn latch_package_changes(
+	ev: On<BlobEvent>,
+	mut roots: Query<(
+		Entity,
+		Option<&LinkedPackage>,
+		Option<&Activation>,
+		Option<&mut PackageChanged>,
+	)>,
+	#[cfg(feature = "compile")] compiles: Query<&SourceCompile>,
+	mut commands: Commands,
+) {
+	for (entity, linked, activation, latched) in roots.iter_mut() {
+		#[cfg(feature = "compile")]
+		let compile = compiles
+			.get(entity)
+			.is_ok_and(|compile| compile.source_changed(ev.event()));
+		#[cfg(not(feature = "compile"))]
+		let compile = false;
+		// a page's root carries its package too, and never reloads
+		let record = activation.is_some()
+			&& linked.is_some_and(|linked| {
+				linked.loader().pds().did_change(ev.event())
+			});
+		if !compile && !record {
+			continue;
+		}
+		match latched {
+			Some(mut latched) => latched.compile |= compile,
+			None => {
+				commands.entity(entity).insert(PackageChanged { compile });
+			}
+		}
+	}
+}
+
+/// System: start the reload of every latched root whose tree has settled,
+/// none while another reload runs.
+fn reload_changed_packages(world: &mut World) {
+	if world.resource::<PackageReloading>().0 > 0 {
+		return;
+	}
+	let latched =
+		world.with_state::<Query<Entity, With<PackageChanged>>, _>(|query| {
+			query.iter().collect::<Vec<_>>()
+		});
+	for root in latched {
+		if TemplatePending::subtree_pending(world, root) {
+			continue;
+		}
+		let Some(changed) = world.entity_mut(root).take::<PackageChanged>()
+		else {
+			continue;
+		};
+		world.resource_mut::<PackageReloading>().0 += 1;
+		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			let reloaded = reload_package(&world, root, changed.compile).await;
+			world
+				.with(|world: &mut World| {
+					world.resource_mut::<PackageReloading>().0 -= 1;
+				})
+				.await;
+			reloaded
+		});
+	}
+}
+
+impl LinkedPackage {
+	/// What a change to its store does, called directly: compile the package
+	/// of `root` again where `compile` asks and it is compiled here
+	/// ([`SourceCompile`]), read its record again, and where it moved relink
+	/// it and reload every live use of what changed, triggering
+	/// [`PackageReloaded`]. A root whose first compile failed links and builds
+	/// its entry instead.
+	///
+	/// ## Errors
+	/// Errors when the package does not compile, its record does not read, or
+	/// a reloaded use does not build.
+	pub async fn reload(
+		world: &AsyncWorld,
+		root: Entity,
+		compile: bool,
+	) -> Result {
+		reload_package(world, root, compile).await
+	}
+}
+
+/// See [`LinkedPackage::reload`].
+async fn reload_package(
+	world: &AsyncWorld,
+	root: Entity,
+	compile: bool,
+) -> Result {
+	#[cfg(feature = "compile")]
+	if compile {
+		let source = world
+			.with(move |world: &mut World| {
+				world.get::<SourceCompile>(root).cloned()
+			})
+			.await;
+		if let Some(source) = source {
+			let linked = world
+				.with(move |world: &mut World| {
+					world.get::<LinkedPackage>(root).cloned()
+				})
+				.await;
+			match linked {
+				Some(_) => {
+					source
+						.compiler
+						.compile_current(&source.source, &source.entry)
+						.await?;
+				}
+				// the first compile failed: this one links and builds
+				None => {
+					return source.link().await?.build_entry(world, root).await;
+				}
+			}
+		}
+	}
+	#[cfg(not(feature = "compile"))]
+	let _ = compile;
+	let Some(linked) = world
+		.with(move |world: &mut World| {
+			world.get::<LinkedPackage>(root).cloned()
+		})
+		.await
+	else {
+		return Ok(());
+	};
+	let Some(relinked) = linked.reread().await? else {
+		return Ok(());
+	};
+	let changed = changed_paths(linked.package(), relinked.package());
+
+	// every live use of a changed document, or of one referencing a changed
+	// plain file
+	let live = world
+		.with(move |world: &mut World| live_activations(world, root))
+		.await;
+	let mut imports = HashMap::<FwdPath, bool>::default();
+	let mut targets = Vec::new();
+	for (site, path, cid) in live {
+		let Ok((_, new_cid)) =
+			relinked.package().scene(&DocPath::from(path.clone()))
+		else {
+			continue;
+		};
+		let reload = match new_cid != cid {
+			true => true,
+			false => match imports.get(&path) {
+				Some(references) => *references,
+				None => {
+					let references = relinked
+						.loader()
+						.imports(relinked.package(), &path)
+						.await?
+						.0
+						.iter()
+						.any(|(import, _)| {
+							changed.contains(import)
+								&& !relinked.package().is_document(import)
+						});
+					imports.insert(path.clone(), references);
+					references
+				}
+			},
+		};
+		if reload {
+			targets.push((site, path));
+		}
+	}
+	let mut prefabs = HashMap::<FwdPath, Arc<InstancePrefab>>::default();
+	for (_, path) in &targets {
+		if !prefabs.contains_key(path) {
+			let prefab =
+				relinked.prefab(world, &DocPath::from(path.clone())).await?;
+			prefabs.insert(path.clone(), prefab);
+		}
+	}
+
+	world
+		.with(move |world: &mut World| -> Result {
+			world.entity_mut(root).insert(relinked);
+			let sites = targets.iter().map(|(site, _)| *site).collect();
+			let mut root = root;
+			for (site, path) in targets {
+				if !outermost(world, site, &sites) {
+					continue;
+				}
+				let reloaded =
+					Activation::reload(world, site, prefabs[&path].clone())?;
+				if site == root {
+					root = reloaded;
+				}
+			}
+			world.flush();
+			world.entity_mut(root).trigger_target(PackageReloaded {
+				changed: changed.into_iter().collect(),
+			});
+			Ok(())
+		})
+		.await
+}
+
+/// Every path whose scene or blob differs between `old` and `new`, added and
+/// removed ones among them.
+fn changed_paths(
+	old: &LoadedPackage,
+	new: &LoadedPackage,
+) -> BTreeSet<FwdPath> {
+	let scene_cid = |package: &LoadedPackage, path: &FwdPath| {
+		package
+			.scenes()
+			.0
+			.get(path)
+			.map(|scene| scene.record.cid.clone())
+	};
+	let blob_cid = |package: &LoadedPackage, path: &FwdPath| {
+		package.files().0.get(path).map(|blob| blob.cid.clone())
+	};
+	let scenes = old.scenes().0.keys().chain(new.scenes().0.keys());
+	let files = old.files().0.keys().chain(new.files().0.keys());
+	scenes
+		.filter(|path| scene_cid(old, path) != scene_cid(new, path))
+		.chain(files.filter(|path| blob_cid(old, path) != blob_cid(new, path)))
+		.cloned()
+		.collect()
+}
+
+/// Every activation at or below `root`: its use site, document and the scene
+/// it shows.
+fn live_activations(
+	world: &mut World,
+	root: Entity,
+) -> Vec<(Entity, FwdPath, Cid)> {
+	let Ok(mut entity) = world.get_entity_mut(root) else {
+		return default();
+	};
+	let entities = entity.iter_descendants_inclusive();
+	entities
+		.into_iter()
+		.filter_map(|entity| {
+			let activation = world.get::<Activation>(entity)?;
+			(entity, activation.path.clone(), activation.cid.clone()).xsome()
+		})
+		.collect()
+}
+
+/// Whether no proper ancestor of `site` is among `sites`, so its reload is
+/// not already part of another's.
+fn outermost(world: &World, site: Entity, sites: &HashSet<Entity>) -> bool {
+	let mut next = world.get::<ChildOf>(site).map(ChildOf::parent);
+	while let Some(entity) = next {
+		if sites.contains(&entity) {
+			return false;
+		}
+		next = world.get::<ChildOf>(entity).map(ChildOf::parent);
+	}
+	world.get_entity(site).is_ok()
+}
+
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
+mod test {
+	use super::PackageChanged;
+	use super::PackageReloading;
+	use crate::instance::instance::test::outline;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// Marks a launch's root, as a launch's own components do.
+	#[derive(Debug, Default, Clone, Component)]
+	struct Launched;
+
+	/// References a file by anything but an instance, as a stylesheet does.
+	#[derive(Debug, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	struct Uses {
+		document: DocPath,
+	}
+
+	/// `documents` compiled and their entry, `main.bsx`, built onto a root
+	/// carrying `launch`, in a world whose source store emits each write as
+	/// a [`BlobEvent`] from then on.
+	async fn load(
+		documents: &[(&str, &str)],
+		launch: impl Bundle,
+	) -> (World, BlobStore, Entity) {
+		let mut world =
+			(AsyncPlugin, DocumentPlugin, StorePlugin, SceneStorePlugin)
+				.into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Uses>();
+		let memory = InMemoryBlobStore::new();
+		let source = BlobStore::new(memory.clone());
+		for (path, text) in documents {
+			source
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let compile = SourceCompile::new(
+			PackageCompiler::new(
+				DocParsers::of(&world).clone(),
+				PackageCompiler::local_pds(&source),
+			),
+			source.clone(),
+			fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		);
+		let root = world.spawn((launch, compile.clone())).id();
+		world
+			.run_async_local_then(async move |world| {
+				compile.link().await?.build_entry(&world, root).await
+			})
+			.await
+			.unwrap();
+		world.spawn(memory);
+		settle(&mut world).await;
+		(world, source, root)
+	}
+
+	/// Run frames and tasks until no change is latched or reloading.
+	async fn settle(world: &mut World) {
+		for _ in 0..40 {
+			world.update_local();
+			AsyncRunner::settle_async_tasks(world).await;
+			let idle = world.resource::<PackageReloading>().0 == 0
+				&& world.query_once::<&PackageChanged>().is_empty();
+			if idle {
+				world.update_local();
+				return;
+			}
+		}
+		panic!("the package never settled");
+	}
+
+	/// Write `text` at `path` in `source`, then settle.
+	async fn edit(
+		world: &mut World,
+		source: &BlobStore,
+		path: &str,
+		text: &str,
+	) {
+		source
+			.insert(&FwdPath::new(path).unwrap(), text.to_string())
+			.await
+			.unwrap();
+		settle(world).await;
+	}
+
+	/// The entry root, the one root carrying [`Launched`].
+	fn root(world: &mut World) -> Entity {
+		world
+			.query_filtered::<Entity, With<Launched>>()
+			.single(world)
+			.unwrap()
+	}
+
+	/// The root of what the use of `path` under `root` built.
+	fn built(world: &mut World, path: &str) -> Vec<Entity> {
+		world
+			.query_once::<&Activation>()
+			.into_iter()
+			.filter(|activation| activation.path.as_str() == path)
+			.map(|activation| activation.root)
+			.collect()
+	}
+
+	/// An edit to a document reloads every use of it, and no other.
+	#[beet_core::test]
+	async fn an_edit_reloads_every_use_of_it() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<i/>"),
+				("Other.bsx", "<b/>"),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Card"/><Instance document="./Card"/><Instance document="./Other"/></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		let other = built(&mut world, "Other.bsx");
+		edit(&mut world, &source, "Card.bsx", "<em/>").await;
+		outline(&world, root)
+			.xpect_eq("<main><em></em><em></em><b></b></main>");
+		built(&mut world, "Other.bsx").xpect_eq(other);
+		self::root(&mut world).xpect_eq(root);
+	}
+
+	/// The content authored under a use moves into the new scene's slots,
+	/// the same entities.
+	#[beet_core::test]
+	async fn slot_children_move_with_the_reload() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<section><slot/></section>"),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Card"><p>body</p></Instance></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		let body = world
+			.query_once::<(Entity, &Element)>()
+			.into_iter()
+			.find(|(_, element)| element.tag() == "p")
+			.unwrap()
+			.0;
+		edit(
+			&mut world,
+			&source,
+			"Card.bsx",
+			"<article><slot/></article>",
+		)
+		.await;
+		outline(&world, root)
+			.xpect_eq("<main><article><p>body</p></article></main>");
+		world
+			.get::<ChildOf>(body)
+			.map(ChildOf::parent)
+			.and_then(|parent| world.get::<Element>(parent))
+			.map(|element| element.tag().to_string())
+			.xpect_eq(Some("article".to_string()));
+	}
+
+	/// The value of a state document marked [`PersistOnReload`] survives
+	/// its use's reload, an unmarked one starting over.
+	#[beet_core::test]
+	async fn a_marked_state_document_survives() {
+		let card = |extra: &str| {
+			format!(
+				r#"<section><div {{(PersistOnReload, Document({{count: 0}}))}}/><p {{Document({{count: 0}})}}/>{extra}</section>"#
+			)
+		};
+		let (mut world, source, _) = load(
+			&[
+				("Card.bsx", &card("")),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let count = |world: &mut World, tag: &str| {
+			world
+				.query_once::<(&Element, &Document)>()
+				.into_iter()
+				.find(|(element, _)| element.tag() == tag)
+				.map(|(_, document)| {
+					document
+						.get_field::<i64>(&FieldPath::parse("count"))
+						.unwrap()
+				})
+				.unwrap()
+		};
+		for mut document in world
+			.query_filtered::<&mut Document, With<Element>>()
+			.iter_mut(&mut world)
+		{
+			document.0 = value!({ "count": 5 });
+		}
+		edit(&mut world, &source, "Card.bsx", &card("<footer/>")).await;
+		count(&mut world, "div").xpect_eq(5);
+		count(&mut world, "p").xpect_eq(0);
+	}
+
+	/// A document referencing a changed plain file reloads with it, and one
+	/// referencing a changed document by anything but an instance does not,
+	/// whatever uses that document binding its new scene.
+	#[beet_core::test]
+	async fn an_importer_reloads_with_its_import() {
+		let (mut world, source, _) = load(
+			&[
+				("style.css", "a {}"),
+				(
+					"Page.bsx",
+					r#"<section><Instance document="./Card"/><Uses document="style.css"/></section>"#,
+				),
+				("Layout.bsx", "<html><slot/></html>"),
+				("Card.bsx", "<i/>"),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Page"/><Uses document="Layout.bsx"/></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		let page = built(&mut world, "Page.bsx");
+		edit(&mut world, &source, "style.css", "a { color: red }").await;
+		let edited = built(&mut world, "Page.bsx");
+		edited.xpect_not_eq(page);
+		let main = built(&mut world, "main.bsx");
+		edit(&mut world, &source, "Card.bsx", "<b/>").await;
+		built(&mut world, "Page.bsx").xpect_eq(edited);
+		built(&mut world, "main.bsx").xpect_eq(main);
+	}
+
+	/// The entry reloads onto a fresh root standing up with the launch's
+	/// components, the old one despawned, one a world holds one of (the
+	/// package store) among them.
+	#[beet_core::test]
+	async fn the_entry_reloads_onto_a_fresh_root() {
+		let (mut world, source, root) = load(
+			&[("main.bsx", "<main>one</main>")],
+			(Launched, PackageStore, BlobStore::temp()),
+		)
+		.await;
+		edit(&mut world, &source, "main.bsx", "<main>two</main>").await;
+		world.get_entity(root).is_err().xpect_true();
+		let fresh = self::root(&mut world);
+		outline(&world, fresh).xpect_eq("<main>two</main>");
+		world.get::<LinkedPackage>(fresh).is_some().xpect_true();
+		world.get::<PackageStore>(fresh).is_some().xpect_true();
+		world
+			.get::<Activation>(fresh)
+			.unwrap()
+			.path
+			.as_str()
+			.xpect_eq("main.bsx");
+	}
+
+	/// A launch whose sources did not compile builds its entry once a fix
+	/// lands, the compile it holds watching them all along.
+	#[beet_core::test]
+	async fn a_broken_entry_builds_once_fixed() {
+		let mut world =
+			(AsyncPlugin, DocumentPlugin, StorePlugin, SceneStorePlugin)
+				.into_world();
+		let memory = InMemoryBlobStore::new();
+		let source = BlobStore::new(memory.clone());
+		source
+			.insert(&fwd_path!("main.bsx"), "<main {")
+			.await
+			.unwrap();
+		let compile = SourceCompile::new(
+			PackageCompiler::new(
+				DocParsers::of(&world).clone(),
+				PackageCompiler::local_pds(&source),
+			),
+			source.clone(),
+			fwd_path!("main.bsx"),
+			BlobCache::new(BlobStore::temp()),
+		);
+		world.spawn((Launched, compile.clone()));
+		compile.link().await.xpect_err();
+		world.spawn(memory);
+		edit(&mut world, &source, "main.bsx", "<main>fixed</main>").await;
+		let root = root(&mut world);
+		outline(&world, root).xpect_eq("<main>fixed</main>");
+	}
+
+	/// A change that leaves every scene as it was reloads nothing.
+	#[beet_core::test]
+	async fn an_unchanged_compile_reloads_nothing() {
+		let (mut world, source, _) = load(
+			&[
+				("Card.bsx", "<i/>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let card = built(&mut world, "Card.bsx");
+		edit(&mut world, &source, "Card.bsx", "<i/>").await;
+		edit(&mut world, &source, "notes.txt", "hi").await;
+		built(&mut world, "Card.bsx").xpect_eq(card);
+	}
+}

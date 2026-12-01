@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bevy::ecs::component::ComponentId;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
@@ -24,7 +25,8 @@ use bevy::ecs::template::TemplateContext;
 /// Recorded so a reload and the scene editor find what a use built: the
 /// document's path, the scene it shows by cid, and its key map, which answers
 /// a key's entity ([`TemplateEntityMap::world`]) and an entity's key
-/// ([`TemplateEntityMap::get_file_key`]).
+/// ([`TemplateEntityMap::get_file_key`]), with what a reload needs to stand
+/// the use up again ([`Activation::reload`]).
 #[derive(Debug, Component)]
 pub struct Activation {
 	/// The document's path in its package.
@@ -40,6 +42,12 @@ pub struct Activation {
 	/// The use site of the document this one was authored in, `None` for a
 	/// use the document at the root of its tree authored.
 	pub author: Option<Entity>,
+	/// The props the use passed none of, filled from the document's defaults,
+	/// so a reload reads the new document's.
+	pub(crate) defaulted: Vec<SmolStr>,
+	/// An entry's launch: the components its root carried before the entry
+	/// built onto it, which a reload stands a fresh root up with.
+	pub(crate) launch: Vec<ComponentId>,
 }
 
 /// The use site whose document is being built, so a use within it knows where
@@ -60,28 +68,45 @@ impl Activation {
 		prefab: &InstancePrefab,
 		author: Option<Entity>,
 	) -> Result<Entity> {
-		Self::refuse_cycle(world, prefab, author)?;
 		let instance = world
 			.entity_mut(site)
 			.take::<Instance>()
 			.unwrap_or_else(|| Instance::new(prefab.path()));
+		Self::activate_with(world, site, prefab, author, instance)
+	}
+
+	/// [`activate`](Self::activate) with the [`Instance`] already taken, as a
+	/// reload holds it.
+	pub(crate) fn activate_with(
+		world: &mut World,
+		site: Entity,
+		prefab: &InstancePrefab,
+		author: Option<Entity>,
+		instance: Instance,
+	) -> Result<Entity> {
+		Self::refuse_cycle(world, prefab, author)?;
 		// a prop the use does not pass reads the document's default
 		let mut document = world
 			.entity_mut(site)
 			.take::<Document>()
 			.unwrap_or_else(|| Document::new(Value::map()));
+		let mut defaulted = Vec::new();
 		if let Ok(props) = document.0.as_map_mut() {
 			for prop in prefab.props() {
 				if let (false, Some(default)) =
 					(props.contains(&prop.name), &prop.default)
 				{
 					props.insert(prop.name.clone(), default.clone());
+					defaulted.push(prop.name.clone());
 				}
 			}
 		}
 		world.entity_mut(site).insert((document, PropsDocument));
 		let root = world.spawn(ChildOf(site)).id();
-		Self::build(world, site, root, instance, prefab, author)?;
+		Self::build(world, site, root, instance, prefab, author, Recorded {
+			defaulted,
+			launch: default(),
+		})?;
 		root.xok()
 	}
 
@@ -98,7 +123,11 @@ impl Activation {
 		prefab: &InstancePrefab,
 	) -> Result {
 		let instance = Instance::new(prefab.path());
-		Self::build(world, root, root, instance, prefab, None)
+		let launch = world.entity(root).archetype().components().to_vec();
+		Self::build(world, root, root, instance, prefab, None, Recorded {
+			launch,
+			..default()
+		})
 	}
 
 	/// Build `prefab` onto `root` as a transient use, a page answering one
@@ -126,6 +155,7 @@ impl Activation {
 		instance: Instance,
 		prefab: &InstancePrefab,
 		author: Option<Entity>,
+		recorded: Recorded,
 	) -> Result {
 		// recorded before it builds, so a use within answers its author
 		world.entity_mut(site).insert(Activation {
@@ -135,6 +165,8 @@ impl Activation {
 			root,
 			keys: default(),
 			author,
+			defaulted: recorded.defaulted,
+			launch: recorded.launch,
 		});
 		let keys = Self::build_scoped(world, site, root, prefab)?;
 		if let Some(mut activation) = world.get_mut::<Activation>(site) {
@@ -184,6 +216,13 @@ impl Activation {
 		}
 		Ok(())
 	}
+}
+
+/// What an [`Activation`] records for its reload beside what it built.
+#[derive(Default)]
+struct Recorded {
+	defaulted: Vec<SmolStr>,
+	launch: Vec<ComponentId>,
 }
 
 /// A document activated as a build of its own: a use whose clone is the
@@ -382,7 +421,7 @@ fn fail(world: &mut World, entity: Entity, err: BevyError) {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -433,7 +472,7 @@ mod test {
 	}
 
 	/// The tree under `entity` as tags and text, a wrapper transparent.
-	fn outline(world: &World, entity: Entity) -> String {
+	pub(crate) fn outline(world: &World, entity: Entity) -> String {
 		let children = || {
 			world
 				.get::<Children>(entity)

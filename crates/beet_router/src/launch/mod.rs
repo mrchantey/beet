@@ -7,8 +7,8 @@
 //! is the `Startup` system that drives it for a running app. A binary composes
 //! this with its chosen capability plugins.
 pub mod entry_build;
+pub use entry_build::EntryLink;
 pub use entry_build::EntrySource;
-pub use entry_build::LoadedEntry;
 pub use entry_build::ResolvedEntry;
 #[cfg(all(test, feature = "compile"))]
 pub(crate) use entry_build::test_package;

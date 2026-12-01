@@ -223,56 +223,55 @@ mod test {
 	use super::*;
 	use crate::widgets::scene_editor::test_ext;
 
-	/// Every entity has a row, nested under what owns it, guides drawing the
-	/// tree and labels naming what each is.
+	/// Every entity of the open scene has a row, nested under what owns it,
+	/// guides drawing the tree and labels naming what each is.
 	#[beet_core::test]
-	fn rows_follow_the_hierarchy() {
-		let (mut world, _) = test_ext::editor();
+	async fn rows_follow_the_hierarchy() {
+		let (mut world, _) = test_ext::editor().await;
 		test_ext::render_charcell(&mut world)
 			.xpect_contains("#0 main")
-			.xpect_contains("├ #1 h1")
-			.xpect_contains("│ └ #2 \"Garden\"")
-			.xpect_contains("├ #3 p")
-			.xpect_contains("│ └ #4 @class")
-			.xpect_contains("└ #5 ToggleSceneEditor");
+			.xpect_contains("├ #0/h1.0 h1")
+			.xpect_contains("│ └ #0/h1.0/#text.0 \"Garden\"")
+			.xpect_contains("└ #0/p.0 p")
+			.xpect_contains("└ #0/p.0/@class @class");
 	}
 
 	/// Activating a row selects its entity on the scene's host, and the row
 	/// alone wears the selected state.
 	#[beet_core::test]
-	fn activating_a_row_selects_its_entity() {
-		let (mut world, host) = test_ext::editor();
-		let row = test_ext::row(&mut world, 3);
+	async fn activating_a_row_selects_its_entity() {
+		let (mut world, host) = test_ext::editor().await;
+		let (heading, paragraph) = (
+			test_ext::key(&world, host, " h1"),
+			test_ext::key(&world, host, " p"),
+		);
+		let row = test_ext::row(&mut world, &paragraph);
 		test_ext::click_world(&mut world, row);
 		world
 			.get::<SceneSelection>(host)
 			.unwrap()
-			.xpect_eq(SceneSelection(Some(3.into())));
-		let html = test_ext::render_world(&mut world, host);
+			.xpect_eq(SceneSelection(Some(paragraph)));
+		let html = test_ext::render_html(&mut world);
 		html.matches("aria-selected=\"true\"").count().xpect_eq(1);
-		test_ext::row(&mut world, 1).xpect_not_eq(row);
-
-		let row = test_ext::row(&mut world, 1);
+		let row = test_ext::row(&mut world, &heading);
 		test_ext::click_world(&mut world, row);
 		world
 			.get::<SceneSelection>(host)
 			.unwrap()
-			.xpect_eq(SceneSelection(Some(1.into())));
+			.xpect_eq(SceneSelection(Some(heading)));
 	}
 
 	/// A child of the last sibling indents under it: its guides open with
 	/// no-break spaces where an ancestor's rail is closed, and the terminal
 	/// keeps them rather than collapsing them away.
 	#[beet_core::test]
-	fn a_child_of_the_last_sibling_indents() {
-		let (mut world, host) = test_ext::editor();
+	async fn a_child_of_the_last_sibling_indents() {
+		let (mut world, host) = test_ext::editor().await;
+		let paragraph = test_ext::key(&world, host, " p");
 		test_ext::edit(&mut world, host, |scene| {
 			SceneEntities::of_mut(scene).unwrap().insert_entity(
-				6,
-				Map::new([(
-					ChildOf::type_path(),
-					EntityKey::from(5).reference(),
-				)]),
+				EntityKey::parse("0/p.0/em.0").unwrap(),
+				Map::new([(ChildOf::type_path(), paragraph.reference())]),
 			);
 		});
 		let frame = test_ext::render_charcell(&mut world);
@@ -284,46 +283,53 @@ mod test {
 				.and_then(|line| line.chars().position(|ch| ch == '└'))
 				.unwrap_or_else(|| panic!("no row {label:?} in:\n{frame}"))
 		};
-		corner("#6").xpect_eq(corner("#5 ToggleSceneEditor") + 2);
+		corner("#0/p.0/em.0").xpect_eq(corner("#0/p.0 p") + 2);
 	}
 
 	/// A selected entity removed from outside the editor clears the selection,
 	/// so the inspector shows nothing rather than a form over a missing entity.
 	#[beet_core::test]
-	fn a_removed_selection_clears() {
-		let (mut world, host) = test_ext::editor();
-		test_ext::select(&mut world, 4);
-		test_ext::edit(&mut world, host, |scene| {
-			SceneEntities::of_mut(scene).unwrap().remove_entity(4);
+	async fn a_removed_selection_clears() {
+		let (mut world, host) = test_ext::editor().await;
+		let class = test_ext::key(&world, host, "@class");
+		test_ext::select(&mut world, &class);
+		test_ext::edit(&mut world, host, move |scene| {
+			SceneEntities::of_mut(scene).unwrap().remove_entity(class);
 		});
 		world
 			.get::<SceneSelection>(host)
 			.unwrap()
 			.xpect_eq(SceneSelection(None));
-		test_ext::render_world(&mut world, host)
+		test_ext::render_html(&mut world)
 			.xpect_contains("Select an entity in the tree");
 	}
 
 	/// An edit elsewhere rebuilds only the row it changed: renaming the
 	/// heading keeps every other row's entity, and the renamed row's state.
 	#[beet_core::test]
-	fn an_edit_rebuilds_only_its_row() {
-		let (mut world, host) = test_ext::editor();
-		let row = test_ext::row(&mut world, 1);
-		test_ext::click_world(&mut world, row);
-		let (heading, paragraph) =
-			(test_ext::row(&mut world, 1), test_ext::row(&mut world, 3));
-		test_ext::edit(&mut world, host, |scene| {
+	async fn an_edit_rebuilds_only_its_row() {
+		let (mut world, host) = test_ext::editor().await;
+		let (heading, paragraph) = (
+			test_ext::key(&world, host, " h1"),
+			test_ext::key(&world, host, " p"),
+		);
+		test_ext::select(&mut world, &heading);
+		let (heading_row, paragraph_row) = (
+			test_ext::row(&mut world, &heading),
+			test_ext::row(&mut world, &paragraph),
+		);
+		let renamed = heading.clone();
+		test_ext::edit(&mut world, host, move |scene| {
 			SceneEntities::of_mut(scene)
 				.unwrap()
-				.insert_component(1, Name::type_path(), "Heading")
+				.insert_component(renamed, Name::type_path(), "Heading")
 				.unwrap();
 		});
-		test_ext::row(&mut world, 3).xpect_eq(paragraph);
-		test_ext::row(&mut world, 1).xpect_not_eq(heading);
+		test_ext::row(&mut world, &paragraph).xpect_eq(paragraph_row);
+		test_ext::row(&mut world, &heading).xpect_not_eq(heading_row);
 		test_ext::render_charcell(&mut world).xpect_contains("├ Heading");
 		// the rebuilt row is still the selected one
-		test_ext::render_world(&mut world, host)
+		test_ext::render_html(&mut world)
 			.matches("aria-selected=\"true\"")
 			.count()
 			.xpect_eq(1);

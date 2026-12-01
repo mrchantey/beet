@@ -132,7 +132,7 @@ impl Plugin for DocumentPlugin {
 			),
 		);
 		// with `bevy_async` the per-frame run waits for the async sync point so an
-		// async field write (eg refresh_blob_store_list) lands the same pass.
+		// async field write lands the same pass.
 		#[cfg(feature = "bevy_async")]
 		app.add_systems(
 			PreUpdate,

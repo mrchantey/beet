@@ -3,8 +3,10 @@
 use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::platform::sync::Mutex;
 use bytes::Bytes;
 
 /// Compiles one branch of a package into the package's space: every document
@@ -25,6 +27,12 @@ use bytes::Bytes;
 /// package records are written only when their content moved, each keeping
 /// the time it was first written. Compiling twice writes nothing the second
 /// time.
+///
+/// Nothing is lowered that did not change either: a compiler and its clones
+/// hold each document they compiled by its source's content, so compiling
+/// again after an edit lowers the edited document alone, every other scene
+/// reused. A file added or removed changes what a reference may name, so the
+/// next compile of that package lowers everything once more.
 ///
 /// A package's files are what its directory holds and nothing else: no
 /// hidden path, nothing its entry's [`PackageIgnore`] leaves out (the
@@ -59,6 +67,42 @@ pub struct PackageCompiler {
 	parsers: DocParsers,
 	pds: Pds,
 	branch: BranchName,
+	/// Every document compiled so far, shared by clones.
+	compiled: Arc<Mutex<CompiledDocuments>>,
+}
+
+/// The documents a [`PackageCompiler`] compiled, per package by its entry,
+/// each by its path and the cid of its source.
+#[derive(Default)]
+struct CompiledDocuments(HashMap<FwdPath, PackageDocuments>);
+
+/// One package's compiled documents, valid while its files keep the same
+/// paths, since a reference resolves against those alone.
+#[derive(Default)]
+struct PackageDocuments {
+	/// The package's file paths and its dependencies', each on a line.
+	namespace: String,
+	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
+}
+
+impl PackageDocuments {
+	/// The key of `namespace`: every path a reference may name.
+	fn namespace_key(namespace: &Namespace) -> String {
+		let mut key = String::new();
+		for path in namespace.files.0.keys() {
+			key.push_str(path.as_str());
+			key.push('\n');
+		}
+		for (name, files) in &namespace.dependencies {
+			for path in files.0.keys() {
+				key.push_str(name.as_str());
+				key.push('/');
+				key.push_str(path.as_str());
+				key.push('\n');
+			}
+		}
+		key
+	}
 }
 
 impl PackageCompiler {
@@ -85,8 +129,12 @@ impl PackageCompiler {
 			parsers,
 			pds,
 			branch: BranchName::MAIN,
+			compiled: default(),
 		}
 	}
+
+	/// The PDS it compiles into.
+	pub fn pds(&self) -> &Pds { &self.pds }
 
 	/// Compile `branch` rather than `main`.
 	pub fn with_branch(mut self, branch: BranchName) -> Self {
@@ -306,18 +354,8 @@ impl PackageCompiler {
 			}
 
 			// every document into a scene, then what needs them all
-			let documents = source
-				.documents()
-				.into_iter()
-				.map(|(path, bytes)| {
-					CompiledDocument::compile(
-						&self.parsers,
-						&namespace,
-						&path,
-						&bytes,
-					)
-				})
-				.collect::<Result<Vec<_>>>()?;
+			let documents =
+				self.compile_documents(&entry, &namespace, &source)?;
 			let document_paths = documents
 				.iter()
 				.map(|document| document.path.clone())
@@ -431,8 +469,10 @@ impl PackageCompiler {
 			CompiledPackage {
 				files: source.files,
 				scenes: documents
-					.into_iter()
-					.map(|document| (document.path, document.record))
+					.iter()
+					.map(|document| {
+						(document.path.clone(), document.record.clone())
+					})
 					.collect(),
 				report: writer.report(
 					package,
@@ -444,6 +484,44 @@ impl PackageCompiler {
 			}
 			.xok()
 		})
+	}
+
+	/// Compile every document of `source`, the package entered at `entry`,
+	/// reusing each this compiler compiled before from the same source
+	/// against the same paths, and keeping only those compiled this time.
+	fn compile_documents(
+		&self,
+		entry: &FwdPath,
+		namespace: &Namespace,
+		source: &PackageSource,
+	) -> Result<Vec<Arc<CompiledDocument>>> {
+		let key = PackageDocuments::namespace_key(namespace);
+		let mut compiled = self.compiled.lock().unwrap();
+		let held = compiled.0.entry(entry.clone()).or_default();
+		if held.namespace != key {
+			*held = PackageDocuments {
+				namespace: key,
+				documents: default(),
+			};
+		}
+		let mut documents = Vec::new();
+		let mut kept = HashMap::default();
+		for (path, bytes) in source.documents() {
+			let id = (path.clone(), source.files.0[&path].cid.clone());
+			let document = match held.documents.get(&id).cloned() {
+				Some(document) => document,
+				None => Arc::new(CompiledDocument::compile(
+					&self.parsers,
+					namespace,
+					&path,
+					&bytes,
+				)?),
+			};
+			kept.insert(id, document.clone());
+			documents.push(document);
+		}
+		held.documents = kept;
+		documents.xok()
 	}
 
 	/// Copy `T` from `from` into `into` where it holds one, else `fallback`.
@@ -1036,6 +1114,58 @@ pub(super) mod test {
 			})
 			.collect::<Vec<_>>();
 		documents.xpect_eq(vec!["widgets/Card.bsx", "pages/About.bsx"]);
+	}
+
+	/// How many times a [`Counted`] has been hoisted, ie its document lowered.
+	static LOWERED: core::sync::atomic::AtomicUsize =
+		core::sync::atomic::AtomicUsize::new(0);
+
+	/// Counts each lowering of the document declaring it.
+	#[derive(Default, Component, Reflect)]
+	#[reflect(Component, Default, SceneMeta)]
+	struct Counted;
+
+	impl SceneMeta for Counted {
+		fn apply(_cx: &mut SceneMetaContext) -> Result {
+			LOWERED.fetch_add(1, Ordering::SeqCst);
+			Ok(())
+		}
+	}
+
+	/// A compiler compiling again lowers the edited document alone, and every
+	/// document once more after a file is added, since a reference may then
+	/// name it.
+	#[beet_core::test]
+	async fn relowers_the_edited_document_alone() {
+		let source = source(&[
+			("main.bsx", "<main/>"),
+			("a.bsx", "<a {Counted}/>"),
+			("b.bsx", "<b {Counted}/>"),
+		])
+		.await;
+		let world = world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Counted>();
+		let compiler = PackageCompiler::new(
+			DocParsers::of(&world),
+			PackageCompiler::local_pds(&source),
+		);
+		let lowered = || LOWERED.load(Ordering::SeqCst);
+		let entry = fwd_path!("main.bsx");
+		let start = lowered();
+		compiler.compile(&source, &entry).await.unwrap();
+		(lowered() - start).xpect_eq(2);
+		source
+			.insert(&fwd_path!("a.bsx"), "<a {Counted}>edited</a>")
+			.await
+			.unwrap();
+		compiler.compile(&source, &entry).await.unwrap();
+		(lowered() - start).xpect_eq(3);
+		source.insert(&fwd_path!("c.txt"), "new").await.unwrap();
+		compiler.compile(&source, &entry).await.unwrap();
+		(lowered() - start).xpect_eq(5);
 	}
 
 	#[beet_core::test]

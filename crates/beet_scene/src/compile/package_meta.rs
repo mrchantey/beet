@@ -36,7 +36,10 @@ impl SceneSet {
 	/// prop declared and of its kind, and each prop with no default passed. A
 	/// target declaring no props has no interface to check, as a template
 	/// with no schema is left unverified; one prop declared makes it strict.
-	pub fn check_props(&self, documents: &[CompiledDocument]) -> Result {
+	pub fn check_props(
+		&self,
+		documents: &[alloc::sync::Arc<CompiledDocument>],
+	) -> Result {
 		for document in documents {
 			for use_site in &document.uses {
 				let Some(props) = self.meta::<Props>(&use_site.document)?

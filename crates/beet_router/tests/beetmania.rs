@@ -227,9 +227,9 @@ async fn http_server_declarable_in_markup() {
 async fn serving_a_dispatcher_starts_each_server_once() {
 	use beet_action::prelude::*;
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
-	// disarm the load through ancestry, as `serve` does: only the explicit
+	// hold the load inert through ancestry, as `serve` does: only the explicit
 	// `CallOnReady::call` below may start servers, never the build's own `Ready`.
-	let holder = world.spawn(DisableCallOnReady).id();
+	let holder = world.spawn(Inert).id();
 	let root = spawn_bsx_under(
 		&mut world,
 		holder,
@@ -409,7 +409,7 @@ async fn sidebar_excludes_foreign_host_command_tree() {
 /// built under the entry root, so the load verb rides the document and the load
 /// path finds it. The binary injects no verb of its own.
 ///
-/// The root is built disarmed ([`DisableCallOnReady`]): the assertion is that the
+/// The root is built [`Inert`]: the assertion is that the
 /// machinery *arrived*, and a real boot here would dispatch the test runner's own
 /// argv as its request.
 #[beet_core::test]
@@ -428,9 +428,9 @@ async fn an_instance_carries_boot() {
 		.unwrap();
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	// the launch spawns the root with no load verb of its own, then activates
-	// the entry onto it; the server rides the markup. Disarmed so the
+	// the entry onto it; the server rides the markup. Inert so the
 	// assertion is arrival, not a boot with the test argv.
-	let root = load(&mut world, store, DisableCallOnReady).await;
+	let root = load(&mut world, store, Inert).await;
 	// the document loads as an async pending dependency, so settle first
 	AsyncRunner::settle_async_tasks(&mut world).await;
 	// the CliServer is the document's root, carrying the load verb, with the

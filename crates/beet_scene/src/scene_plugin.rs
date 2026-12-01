@@ -74,8 +74,8 @@ impl Plugin for ScenePlugin {
 			.register_type::<ReactiveChildren>()
 			.register_type::<Cfg>()
 			.register_type::<CfgExcluded>()
-			// the fork relation a scene records on its first entity
-			.register_type::<SceneFork>()
+			// a state document a reload carries across
+			.register_type::<PersistOnReload>()
 			.add_systems(
 				DocumentSync,
 				crate::body::sync_scene_documents
@@ -88,7 +88,9 @@ impl Plugin for ScenePlugin {
 }
 
 /// Activates the scenes a tree uses: each [`Instance`] bound through the
-/// [`LinkedPackage`] above it, and each [`SceneBlob`] booted and written back.
+/// [`LinkedPackage`] above it, and every use reloaded as its package changes
+/// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
+/// its package is read from.
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -96,11 +98,9 @@ impl Plugin for SceneStorePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<ScenePlugin>()
 			.install_types::<AsyncPlugin>()
+			.install_types::<PackageWatchPlugin>()
 			.init_resource::<PrefabCache>()
-			.add_observer(crate::instance::activate_on_insert);
-		#[cfg(feature = "json")]
-		app.register_type::<SceneBlob>()
-			.add_systems(PreUpdate, crate::scene_blob::read_scene_blobs)
-			.add_systems(PostUpdate, crate::scene_blob::write_scene_blobs);
+			.add_observer(crate::instance::activate_on_insert)
+			.add_systems(PostUpdate, crate::body::write_scene_documents);
 	}
 }

@@ -105,6 +105,31 @@ impl PackageLoader {
 		LoadedPackage::new(record, variant.clone(), body)
 	}
 
+	/// The documents the document at `path` of `package` references
+	/// ([`Imports`]), read off its scene record; none where its record names
+	/// none.
+	///
+	/// ## Errors
+	/// Errors when `path` is no document of `package`, or its scene record
+	/// does not read.
+	pub async fn imports(
+		&self,
+		package: &LoadedPackage,
+		path: &FwdPath,
+	) -> Result<Imports> {
+		let scene = package.scenes().0.get(path).ok_or_else(|| {
+			bevyhow!("`{path}` is no document of its package")
+		})?;
+		self.pds
+			.get::<SceneRecord>(scene.record.uri.rkey())
+			.await?
+			.map(|record| record.value.body().try_get::<Imports>())
+			.transpose()?
+			.flatten()
+			.unwrap_or_default()
+			.xok()
+	}
+
 	/// [`read`](Self::read) a record that must be the version `pin` names,
 	/// as a deploy names a release by its cid.
 	///

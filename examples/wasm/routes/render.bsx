@@ -21,7 +21,7 @@ which entry it names.
 	<Fragment slot="head">
 		<Stylesheet/>
 		<ColorSchemeScript/>
-		<LiveReloadScript/>
+		<ClientIoScript/>
 	</Fragment>
 	<h1>Rendering in the browser</h1>
 	<p>

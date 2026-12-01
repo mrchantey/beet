@@ -65,7 +65,7 @@ mod icon;
 #[cfg(all(feature = "net", feature = "mermaid"))]
 mod mermaid;
 #[cfg(feature = "scene")]
-mod scene_editor;
+pub(crate) mod scene_editor;
 mod schema_ui;
 /// Shared harness for the widget tests.
 #[cfg(test)]

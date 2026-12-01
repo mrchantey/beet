@@ -10,7 +10,7 @@
 //! The verb fires on every load, so a document says exactly what happens when
 //! it is loaded, wherever it is loaded. A loader building a document to render
 //! or inspect rather than run (`check`, `export-static`, the wasm Worker)
-//! disarms the subtree by inserting [`DisableCallOnReady`] on its root. A
+//! holds the subtree [`Inert`] by inserting it on its root. A
 //! synthesized request (serve forwarding a route, `export-pdf`) never rides the
 //! sweep; it goes through the explicit [`CallOnReady::call`].
 use crate::prelude::*;
@@ -35,24 +35,12 @@ use beet_core::prelude::*;
 ///
 /// It fires on every load: a scene carrying the verb runs wherever it is
 /// loaded, so the file alone says what loading it does. A render-only build
-/// (`check`, `export-static`) opts its subtree out with [`DisableCallOnReady`];
-/// a failed build exits with an error and never runs.
+/// (`check`, `export-static`) holds its subtree [`Inert`]; a failed build
+/// exits with an error and never runs.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::observe(on_ready_call))]
 pub struct CallOnReady;
-
-/// Opts an entity and its subtree out of [`CallOnReady`]: the tree is built to
-/// render or inspect (`check`, `export-static`, the wasm Worker), not to run.
-///
-/// A component, not a resource, so a single world can build some documents
-/// dormant while running others, and anything loaded *under* a disarmed root
-/// later (a rendered route page) inherits the disarm through ancestry. An
-/// explicit boot ([`CallOnReady::call`]) ignores it: an explicit call is
-/// deliberate.
-#[derive(Debug, Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub struct DisableCallOnReady;
 
 impl CallOnReady {
 	/// Call this entity's action with the process request on spawn, as the load
@@ -220,21 +208,18 @@ impl CallOnReady {
 }
 
 /// On the entity's [`Ready`], queue [`CallOnReady::call`] with the process
-/// request, unless the subtree is disarmed or the build failed.
+/// request, unless the subtree is [`Inert`] or the build failed.
 fn on_ready_call(
 	ev: On<Ready>,
+	inert: InertQuery,
 	ancestors: Query<&ChildOf>,
-	disabled: Query<(), With<DisableCallOnReady>>,
 	errors: Query<(), With<TemplateError>>,
 	mut exit: MessageWriter<AppExit>,
 	mut commands: Commands,
 ) {
-	// a disarmed subtree runs nothing, and owes nothing on failure either:
+	// an inert subtree runs nothing, and owes nothing on failure either:
 	// whoever built it holds the result.
-	if ancestors
-		.iter_ancestors_inclusive(ev.entity)
-		.any(|entity| disabled.contains(entity))
-	{
+	if inert.is_inert(ev.entity) {
 		return;
 	}
 	// a failed build never runs: exit with an error code. The error sits on the
@@ -401,17 +386,17 @@ mod test {
 			.xpect_contains("will *not* be returned");
 	}
 
-	/// A disarmed build loads the tree and stops: [`DisableCallOnReady`] on the
-	/// root is what every render-only command inserts.
+	/// An inert build loads the tree and stops: [`Inert`] on the root is what
+	/// every render-only command inserts.
 	#[beet_core::test]
 	#[cfg(feature = "http")]
-	async fn a_disarmed_build_never_runs() {
+	async fn an_inert_build_never_runs() {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, ServerPlugin, TemplatePlugin));
 		let entity = app
 			.world_mut()
 			.spawn_template(Snippet::from_bundle((
-				DisableCallOnReady,
+				Inert,
 				CliServer::default(),
 				CallOnReady,
 				children![exchange_ext::handler(|_| {
@@ -596,15 +581,15 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A load under a disarmed root inherits the disarm through ancestry: a
-	/// render command disarms its entry root once, and everything loaded under
-	/// it later (a route page) stays dormant with no further bookkeeping.
+	/// A load under an inert root is inert through ancestry: a render command
+	/// marks its entry root once, and everything loaded under it later (a
+	/// route page) stays dormant with no further bookkeeping.
 	#[beet_core::test]
-	async fn a_nested_load_under_a_disarmed_root_stays_dormant() {
+	async fn a_nested_load_under_an_inert_root_stays_dormant() {
 		let nested_ran = Store::new(false);
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, TemplatePlugin, ActionPlugin));
-		let root = app.world_mut().spawn(DisableCallOnReady).id();
+		let root = app.world_mut().spawn(Inert).id();
 		app.world_mut()
 			.spawn(ChildOf(root))
 			.insert_template(Snippet::from_bundle((

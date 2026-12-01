@@ -181,10 +181,12 @@ web_head = ["web", "beet/perceive_act_web"]
 web_min = ["web"]
 # `beet-ui.wasm`, the editor middle: the browser binary plus the scripting seam
 # (`beet/scripting`: the engine-agnostic `Script` and the `bx:on<event>` runner),
-# so a page edits its own scene and its event scripts run in the tab. The editor
-# itself (`beet_ui`'s `template`/`style`/`scene` widgets, `beet_net`'s
-# `SceneBlob`) already rides `web`, since the base `beet` dep below carries those
-# features on every target; what `web_min` lacks is behavior behind a `bx:onclick`.
+# so the scene editor runs in the tab and a page's event scripts run there. The
+# editor itself (`beet_ui`'s `template`/`style`/`scene` widgets) already rides
+# `web`, since the base `beet` dep below carries those features on every target;
+# what `web_min` lacks is behavior behind a `bx:onclick`, and the compiler
+# (`beet/compile`), so a document the editor creates in the tab compiles into the
+# browser's local store and serves as a route.
 # No engine: scripts run through the iframe backend, the sandbox the browser
 # already has, and the embedded engine stays `web_full`'s.
 # Excluded, each for its reason: `winit`/`ml` (a page is not a wgpu scene), `tui`
@@ -193,7 +195,7 @@ web_min = ["web"]
 # entry), `web_examples`/`web_head` (example vocabularies a page names on its
 # own artifact), `vault` (a page holds no identity, so it opens no vault).
 # Build with: `just build-wasm-ui`.
-web_ui = ["web", "beet/scripting"]
+web_ui = ["web", "beet/scripting", "beet/compile"]
 # `beet-render.wasm`, the render middle: the browser binary plus the windowed
 # render stack (`winit` pulls `beet/examples`: bevy_default + spatial + extra), so
 # a wgpu scene `.bsx` boots in a tab without hauling the full binary's thread/tui/

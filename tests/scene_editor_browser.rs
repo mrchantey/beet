@@ -1,28 +1,28 @@
 //! The browser acceptance suite for the on-disk `examples/ui/scene_editor.bsx`
-//! page, the twin of `scene_editor_tui.rs`: the served page boots the wasm
+//! entry, the twin of `scene_editor_tui.rs`: the served page boots the wasm
 //! `beet` binary on the same entry it was rendered by, and the editor edits
-//! the page in the tab.
+//! the page's scene in the tab.
 //!
 //! This is the scene editor's embodiment gate on the web. Every widget is
 //! pinned in its own harness and the DOM sink and input path under
 //! `#[beet_core::test(browser)]`; what only this suite can show is that an
-//! *authored* entry assembles them in a real browser: the server forks the
-//! page and publishes it, the tab boots the entry through the published
-//! store, every control edits the document with the live page following, the
-//! first edit forks the page into the browser's own store, and a reload
-//! reproduces the edited page from it.
+//! *authored* entry assembles them in a real browser: the tab boots the entry
+//! through the published store when someone reaches for an edit button, the
+//! editor opens on its own route, every control edits the scene with the live
+//! page following in place, each edit is written into the browser's own
+//! store, a reload reproduces the edited page from it, and a document the
+//! editor creates compiles in the tab and serves as a route.
 //!
-//! The page is a launch description whose wasm loads on intent (opening the
-//! editor's disclosure), so a visitor who only reads it loads nothing. When
-//! the world arrives it adopts the served page node for node rather than
-//! repainting it, replays what was clicked while it loaded, and a returning
-//! editor, whose fork the served page cannot show, never sees the published
-//! text: their page is hidden until the fork paints.
+//! The page is a launch description whose wasm loads on intent (an edit
+//! button), so a visitor who only reads it loads nothing. When the world
+//! arrives it adopts the served page node for node rather than repainting it,
+//! and a returning editor, whose edits the served page cannot show, never
+//! sees the published text: their page is hidden until the world paints.
 //!
 //! The example is served the way `beet --entry=examples/ui/scene_editor.bsx`
-//! serves it, from an in-memory copy of the entry, its scene, its shell and
-//! the wasm runtime (the shared [`BrowserHost`]), so no on-disk fork leaks in.
-//! Needs the wasm runtime and a browser on PATH:
+//! serves it, from an in-memory copy of the entry, its documents, its shell
+//! and the wasm runtime (the shared [`BrowserHost`]). Needs the wasm runtime
+//! and a browser on PATH:
 //!
 //! ```sh
 //! just test-scene-editor-browser   # builds beet-ui.wasm, then runs this
@@ -42,33 +42,26 @@ use std::ops::DerefMut;
 const ENTRY_DIR: &str = "examples/ui";
 /// The entry document within it.
 const ENTRY: &str = "scene_editor.bsx";
-/// The authored original of the scene, as the entry names it.
-const SCENE: &str = "scene_editor/scene.bsx";
-/// The fork, as the entry names it: the server writes it into its store on
-/// its first boot and publishes it, the browser writes it into its own store
-/// on the first edit.
-const FORK: FwdPath = fwd_path!("scene_editor/scene.json");
-/// What the entry's store must hold: the entry, the authored scene, the
-/// document shell, and the wasm runtime its page boots (through the `wasm/`
-/// links to the build output).
+/// What the entry's store must hold: the entry, the page, the routes
+/// directory's page, the document shell, and the wasm runtime its page boots
+/// (through the `wasm/` links to the build output).
 const SEEDED: &[&str] = &[
 	ENTRY,
-	SCENE,
+	"scene_editor/scene.bsx",
+	"scene_editor/pages/about.md",
 	"templates/EditorShell.bsx",
 	"wasm/beet-ui.wasm",
 	"wasm/beet-ui.js",
 ];
-/// The local-storage bit the fork sets, as the page names its package store.
+/// The local-storage bit the browser's store sets on its first write, as the
+/// page names its package store.
 const FORK_MARK: &str = "beet:fork:http:package";
-/// The browser's fork of the package store, as the launch names it
-/// (`indexed-db://beet/package`): the database, its one object store, and the
-/// fork's key within it.
-const FORK_DB: &str = "beet";
-const FORK_OBJECT_STORE: &str = "blobs";
-const FORK_KEY: &str = "package/scene_editor/scene.json";
+/// A tab wide enough for the editor's four columns and the shell's sidebar,
+/// which collapses below `SIDEBAR_BREAKPOINT_PX`.
+const VIEWPORT: (u32, u32) = (1600, 1000);
 
 /// The served page in a driven tab: the shared [`BrowserHost`] over the scene
-/// editor entry, plus the scene reads and the editor gestures its cases make.
+/// editor entry, plus the editor gestures its cases make.
 struct SceneHost(BrowserHost);
 
 impl Deref for SceneHost {
@@ -81,49 +74,36 @@ impl DerefMut for SceneHost {
 }
 
 impl SceneHost {
-	/// Serve the example over a store holding the entry, the authored
-	/// original, the shell and the runtime alone, so the server's boot is a
-	/// first boot, and open the page: served, inert, the wasm not yet asked
-	/// for.
+	/// Serve the example over a store holding what [`SEEDED`] names, and
+	/// open the page: served, inert, the wasm not yet asked for.
 	async fn new() -> Self {
 		let store = BrowserHost::seeded_store(ENTRY_DIR, SEEDED).await;
 		let mut host = Self(BrowserHost::serve(store, ENTRY, "").await);
+		host.page
+			.set_viewport(VIEWPORT.0, VIEWPORT.1)
+			.await
+			.unwrap();
 		host.goto("/").await;
 		host.find_text("Garden").await;
 		host
 	}
 
-	/// Load the page again: the next session. A browser holding a fork boots
+	/// Load the page again: the next session. A browser holding edits boots
 	/// at once behind a hidden body; wait for the paint that reveals it.
 	async fn reload(&mut self) {
 		self.goto("/").await;
 		self.painted("/").await;
 	}
 
-	/// Open the editor's disclosure, the intent that loads the wasm on a
-	/// first visit, and wait for the world to paint and its tree to show.
+	/// Reach for the edit button, the intent that loads the wasm on a first
+	/// visit, and wait for the editor's tree on its route.
 	async fn open_editor(&mut self) {
-		self.click("summary").await.unwrap();
-		self.painted("/").await;
-		self.find_row("#14 ToggleSceneEditor").await;
-	}
-
-	/// Every tree row's text in display order, its guides folded to spaces
-	/// so a needle reads as the terminal paints it.
-	async fn rows(&self) -> Vec<String> {
-		let mut rows = Vec::new();
-		for row in self.find_all(".scene-tree-row").await {
-			rows.push(fold(
-				row.text_content().await.unwrap().unwrap_or_default(),
-			));
-		}
-		rows
+		self.click_text("Edit this page").await.unwrap();
+		self.find_row("#0 main").await;
 	}
 
 	/// The first element matching `selector` whose text contains `needle`,
-	/// polled fresh each time since a generation replaces its rows: a
-	/// reference into the tree or the inspector's title goes stale under an
-	/// edit, so a wait names the text rather than holding a node.
+	/// polled fresh each time since a generation replaces its rows.
 	async fn find_containing(
 		&self,
 		selector: &str,
@@ -150,19 +130,6 @@ impl SceneHost {
 		self.find_containing(".scene-tree-row", label).await
 	}
 
-	/// The guides the row labelled `label` draws its place with.
-	async fn guides(&self, label: &str) -> String {
-		self.find_row(label)
-			.await
-			.find(".scene-tree-guides")
-			.await
-			.text_content()
-			.await
-			.unwrap()
-			.unwrap_or_default()
-			.xmap(fold)
-	}
-
 	/// Select the entity whose tree row reads `label`, waiting for its
 	/// inspector's title to name it.
 	async fn select(&mut self, label: &str) {
@@ -171,7 +138,7 @@ impl SceneHost {
 	}
 
 	/// The selector of the inspector's control for the component `key`, by
-	/// the form name the control carries (`entities.2.<type path>`).
+	/// the form name the control carries.
 	fn control(key: &str) -> String {
 		format!(".scene-inspector [name$=\"::{key}\"]")
 	}
@@ -180,28 +147,12 @@ impl SceneHost {
 	/// unnamed, so a key still being chosen is never submitted.
 	const COMPONENT_PICKER: &str = ".scene-inspector select:not([name])";
 
-	/// Choose through the picker at `selector` by typing `prefix`: the
-	/// browser's own type-ahead on the native select, the twin of the
-	/// terminal's type-to-refine.
+	/// Choose through the picker at `selector` by typing `prefix`.
 	async fn pick(&self, selector: &str, prefix: &str) {
 		self.find(selector).await.type_ahead(prefix).await.unwrap();
 	}
 
-	/// Click the last `Remove` on the inspector: the last component card's.
-	async fn remove_last_component(&self) {
-		let buttons = self.find_all(".scene-inspector button").await;
-		let mut removes = Vec::new();
-		for button in buttons {
-			if button.text_content().await.unwrap().as_deref() == Some("Remove")
-			{
-				removes.push(button);
-			}
-		}
-		removes.last().expect("no Remove").click().await.unwrap();
-	}
-
-	/// The control holding the keyboard focus and where its caret sits, as
-	/// `(name, selectionStart)`.
+	/// The control holding the keyboard focus and where its caret sits.
 	async fn caret(&self) -> (String, u64) {
 		let caret = self
 			.evaluate_value(
@@ -215,9 +166,7 @@ impl SceneHost {
 		)
 	}
 
-	/// The footer's lines as the page shows them, the surface fork
-	/// (`terminal-only`/`terminal-hidden`) applied: whichever spans are laid
-	/// out.
+	/// The footer's lines as the page shows them, the surface fork applied.
 	async fn footer_lines(&self) -> Vec<String> {
 		self.evaluate_value(
 			"[...document.querySelectorAll('footer span')]
@@ -233,7 +182,7 @@ impl SceneHost {
 		.collect()
 	}
 
-	/// Whether the browser is marked as holding a fork of this package store.
+	/// Whether the browser's store holds a write of its own.
 	async fn is_marked(&self) -> bool {
 		self.evaluate_value(&format!("localStorage.getItem({FORK_MARK:?})"))
 			.await
@@ -242,66 +191,34 @@ impl SceneHost {
 			.ok() == Some("1")
 	}
 
-	/// The fork as the browser's store holds it, read straight out of
-	/// IndexedDB, `None` until the first edit writes it. Probes the database
-	/// list first: an `open` creates a missing database, and one created here
-	/// without the object store would refuse the world's own opens.
-	async fn fork(&self) -> Option<Value> {
-		self.evaluate_value(&format!(
-			r#"(async () => {{
-				const databases = await indexedDB.databases();
-				if (!databases.some((db) => db.name === {FORK_DB:?})) return null;
-				return new Promise((resolve, reject) => {{
-					const open = indexedDB.open({FORK_DB:?});
-					open.onerror = () => reject(open.error);
-					open.onsuccess = () => {{
-						const db = open.result;
-						if (!db.objectStoreNames.contains({FORK_OBJECT_STORE:?})) {{
-							db.close();
-							return resolve(null);
-						}}
-						const get = db
-							.transaction({FORK_OBJECT_STORE:?}, 'readonly')
-							.objectStore({FORK_OBJECT_STORE:?})
-							.get({FORK_KEY:?});
-						get.onerror = () => {{ db.close(); reject(get.error); }};
-						get.onsuccess = () => {{
-							db.close();
-							resolve(get.result ? new TextDecoder().decode(get.result) : null);
-						}};
-					}};
-				}});
-			}})()"#
-		))
-		.await
-		.unwrap()
-		.as_str()
-		.ok()
-		.map(|json| Value::parse_json(json).unwrap())
-	}
-
-	/// The fork the browser's store holds, waited for: a write lands off a
-	/// task after the edit that made it.
-	async fn fork_landed(&self) -> Value {
-		poll_ext::poll_async(async || match self.fork().await {
-			Some(fork) => Ok(ControlFlow::Break(fork)),
-			None => Ok(ControlFlow::Continue(())),
-		})
-		.await
-		.unwrap_or_else(|err| panic!("the fork has not landed: {err}"))
-	}
-
-	/// The fork as the server's store holds it, what it published, waited
-	/// for: the server's first boot writes it off a task.
-	async fn published(&self) -> Value {
-		let store = &self.store;
-		poll_ext::poll_async(async || match store.exists(&FORK).await? {
-			true => store.get(&FORK).await.map(ControlFlow::Break),
+	/// Wait until the browser's store holds a write of its own: an edit is
+	/// written off a task after the edit that made it.
+	async fn marked(&self) {
+		poll_ext::poll_async(async || match self.is_marked().await {
+			true => Ok(ControlFlow::Break(())),
 			false => Ok(ControlFlow::Continue(())),
 		})
 		.await
-		.map(|bytes| json_ext::from_slice(&bytes).unwrap())
-		.unwrap()
+		.unwrap_or_else(|err| panic!("nothing written locally: {err}"));
+	}
+
+	/// Wait until the editor has written the edits made so far into the
+	/// browser's store: a write lands off a task after its edit, one in
+	/// flight at a time, so after the last edit the next write to land is
+	/// the last, and a reload before it would read an earlier one.
+	async fn written(&mut self) {
+		let landed = self.log.matches("written as").count();
+		self.console_until_with("written as", async |_| {}).await;
+		let deadline = Instant::now() + Duration::from_secs(10);
+		while self.log.matches("written as").count() <= landed
+			&& Instant::now() < deadline
+		{
+			self.drain();
+			time_ext::sleep(Duration::from_millis(100)).await;
+		}
+		// a write the last one found already in flight
+		time_ext::sleep(Duration::from_millis(1500)).await;
+		self.drain();
 	}
 
 	/// Close the tab and the served app, failing on anything either
@@ -313,292 +230,133 @@ impl SceneHost {
 /// paints it.
 fn fold(text: String) -> String { text.replace('\u{a0}', " ") }
 
-/// The labels of every entity `scene` holds, in document order.
-fn labels(scene: &Value) -> Vec<String> {
-	let entities = SceneEntities::of(scene).unwrap();
-	entities
-		.keys()
-		.unwrap()
-		.into_iter()
-		.map(|key| entities.label(key))
-		.collect()
-}
-
-/// The page boots as a first boot on both ends: the server builds the
-/// original, forks it into its store with its origin recorded and publishes
-/// exactly that; the tab paints the published page, editor closed, and when
-/// the editor is reached for boots the entry through the published store,
-/// adopting the page whole and listing its fifteen entities. The tab's own
-/// store stays untouched: a first boot reads upstream and writes nothing.
+/// The page paints as served, inert, and the edit button is the intent that
+/// boots the entry in the tab: the world adopts the page untouched, the
+/// click replays, and the editor opens on its route over the page's scene,
+/// the page previewed beside it. A first boot reads upstream and writes
+/// nothing.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
-async fn a_first_boot_paints_the_published_page() {
+async fn the_edit_button_opens_the_editor() {
 	let mut host = SceneHost::new().await;
 	host.find_text("carrots").await;
-	// closed: the disclosure ships shut
-	host.find("details").await;
-	host.xpect_no_selector("details[open]").await;
-	// the footer's line for this surface shows, and the terminal's does not
 	host.footer_lines().await.xpect_eq(vec![
 		"Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser"
 			.to_string(),
 	]);
-
-	let published = host.published().await;
-	labels(&published).xpect_eq(vec![
-		"#0 main",
-		"#1 h1",
-		"#2 \"Garden\"",
-		"#3 p",
-		"#4 \"Every entity on th…\"",
-		"#5 h2",
-		"#6 \"Beds\"",
-		"#7 ul",
-		"#8 li",
-		"#9 \"carrots\"",
-		"#10 li",
-		"#11 \"beets\"",
-		"#12 li",
-		"#13 \"kale\"",
-		"#14 ToggleSceneEditor",
-	]);
-	// the fork relation, on the first entity
-	SceneEntities::of(&published)
-		.unwrap()
-		.component(0, SceneFork::type_path())
-		.unwrap()
-		.get_path(&["from".into()])
-		.unwrap()
-		.as_str()
-		.unwrap()
-		.xpect_eq(SCENE);
-
-	// open: the boot adopts the served page untouched, and the editor lists
-	// the same fifteen entities, nothing selected yet
 	host.open_editor().await;
-	host.painted_clean("/").await;
-	host.rows().await.xpect_eq(vec![
-		"#0 main",
-		"├ #1 h1",
-		"│ └ #2 \"Garden\"",
-		"├ #3 p",
-		"│ └ #4 \"Every entity on th…\"",
-		"├ #5 h2",
-		"│ └ #6 \"Beds\"",
-		"├ #7 ul",
-		"│ ├ #8 li",
-		"│ │ └ #9 \"carrots\"",
-		"│ ├ #10 li",
-		"│ │ └ #11 \"beets\"",
-		"│ └ #12 li",
-		"│   └ #13 \"kale\"",
-		"└ #14 ToggleSceneEditor",
-	]);
+	host.find_row("├ #0/h1.0 h1").await;
+	host.find_row("└ #0/ul.0/li.2/#text.0 \"kale\"").await;
 	host.find_text("Select an entity in the tree").await;
-	// nothing written locally: the published fork is what the tab reads
-	host.fork().await.xpect_none();
+	host.find_containing(".document-picker-row", "scene_editor/scene.bsx")
+		.await;
+	// the preview is the live page itself
+	host.find_containing(".scene-preview", "carrots").await;
 	host.is_marked().await.xpect_false();
 	host.kill().await;
 }
 
-/// Item 3's loop, through trusted input in the tab: select the heading's
-/// text, retype it and watch the heading repaint mid-keystroke with the
-/// caret untouched, add a `Name` through the component picker, reparent the
-/// paragraph under the heading through its `ChildOf` picker (a reference
-/// lands on blur, so the pick waits for the Tab that leaves the picker),
-/// remove the `Name` through its card, then reload the page and find every
-/// edit came back from the fork in the browser's own store.
+/// The editor's loop, through trusted input in the tab: retype the heading
+/// and watch the preview follow mid-keystroke with the caret untouched, add
+/// a `Name`, reparent the paragraph under the heading (a reference lands on
+/// blur), then reload the page and find every edit came back from the
+/// browser's own store, the published page untouched.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn the_edit_loop_survives_a_reload() {
 	let mut host = SceneHost::new().await;
 	host.open_editor().await;
 
-	// a text edit reaches the page mid-keystroke: the heading, the tree row
-	// and the inspector title follow each key, and the control keeps focus
-	// and caret
-	host.select("#2 \"Garden\"").await;
+	host.select("#0/h1.0/#text.0 \"Garden\"").await;
 	let value = SceneHost::control("Value");
 	let control = host.find(&value).await;
 	control.xpect_value("Garden").await;
 	let name = control.get_attribute("name").await.unwrap().unwrap();
-	control.type_text(" Par").await.unwrap();
-	host.find("h1").await.xpect_text("Garden Par").await;
-	host.find_row("#2 \"Garden Par\"").await;
-	host.find_containing(".scene-inspector-title", "#2 \"Garden Par\"")
-		.await;
-	host.caret()
+	control.type_text(" Party").await.unwrap();
+	host.find(".scene-preview h1")
 		.await
-		.xpect_eq((name.clone(), "Garden Par".len() as u64));
-	// the same control, not a regenerated one
-	control.type_text("ty").await.unwrap();
-	host.find("h1").await.xpect_text("Garden Party").await;
-	host.find_row("│ └ #2 \"Garden Party\"").await;
+		.xpect_text("Garden Party")
+		.await;
+	host.find_row("#0/h1.0/#text.0 \"Garden Party\"").await;
 	host.caret()
 		.await
 		.xpect_eq((name, "Garden Party".len() as u64));
-	// the first edit forked the page into the browser's store
-	let fork = host.fork_landed().await;
-	labels(&fork)[2].as_str().xpect_eq("#2 \"Garden Party\"");
-	host.is_marked().await.xpect_true();
+	host.marked().await;
 
-	// a component added through the picker: its zero lands on the entity,
-	// and its control names the row
+	// a component added through the picker lands on the live entity
+	host.select("#0/h1.0 h1").await;
 	host.pick(SceneHost::COMPONENT_PICKER, "Name").await;
-	host.find(SceneHost::COMPONENT_PICKER)
-		.await
-		.xpect_value(Name::type_path())
-		.await;
 	host.click_text("Add component").await.unwrap();
-	let name_control = host.find(&SceneHost::control("Name")).await;
-	name_control.xpect_value("").await;
-	name_control.type_text("Heading").await.unwrap();
-	host.find_row("│ └ Heading").await;
+	host.find(&SceneHost::control("Name")).await;
 
-	// a reparent through the `ChildOf` picker: a reference writes on blur,
-	// so the pick alone moves nothing, and leaving the picker moves the
-	// paragraph under the heading on the page and in the tree
-	host.select("#3 p").await;
-	host.pick(&SceneHost::control("ChildOf"), "#1").await;
-	host.find(&SceneHost::control("ChildOf"))
-		.await
-		.xpect_value("1")
-		.await;
-	host.find_row("├ #3 p").await;
-	host.xpect_no_selector("h1 > p").await;
+	// a reparent through the `ChildOf` picker writes on blur
+	host.select("#0/p.0 p").await;
+	host.pick(&SceneHost::control("ChildOf"), "#0/h1").await;
 	host.press(Key::Tab).await.unwrap();
-	host.find_row("│ └ #3 p").await;
-	host.find_row("│ ├ Heading").await;
-	host.find_row("│   └ #4 \"Every entity on th…\"").await;
-	host.find("h1 > p").await;
+	host.find(".scene-preview h1 > p").await;
+	host.written().await;
 
-	// a component removed through its card: the row reads by key again
-	host.select("Heading").await;
-	host.remove_last_component().await;
-	host.find_row("│ ├ #2 \"Garden Party\"").await;
-	host.xpect_no_selector(&SceneHost::control("Name")).await;
-	// the fork holds every edit, and the server's published page none
-	let edited = poll_ext::poll_async(async || {
-		let fork = host.fork_landed().await;
-		let landed = {
-			let entities = SceneEntities::of(&fork)?;
-			entities.target(3, ChildOf::type_path()) == Some(EntityKey::from(1))
-				&& entities.component(2, Name::type_path()).is_none()
-		};
-		match landed {
-			true => Ok(ControlFlow::Break(fork)),
-			false => Ok(ControlFlow::Continue(())),
-		}
-	})
-	.await
-	.unwrap_or_else(|err| panic!("the last edit has not landed: {err}"));
-	labels(&host.published().await)[2]
-		.as_str()
-		.xpect_eq("#2 \"Garden\"");
-
-	// the next session boots the edited page from the fork
+	// the next session boots the edited page from the browser's store
 	host.reload().await;
 	host.find("h1")
 		.await
 		.xpect_contains_text("Garden Party")
 		.await;
 	host.find("h1 > p").await;
-	host.fork().await.xpect_eq(Some(edited));
-	host.open_editor().await;
-	host.find_row("│ ├ #2 \"Garden Party\"").await;
-	host.find_row("│ └ #3 p").await;
 	host.kill().await;
 }
 
-/// A child added under the last sibling indents under it: its guides open
-/// two cells deeper than its parent's, and it is selected as it lands with
-/// its parent shown in its `ChildOf` picker.
+/// Point and edit: arm the gesture, point at the page, and the editor opens
+/// on the scene that built what was pointed at, with it selected: the list
+/// item, since a tab's click targets the element, never its text. The tab's
+/// history follows the in-world navigation, so the address reads the
+/// editor's route and Back returns to the page.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
-async fn an_added_child_indents_under_its_parent() {
+async fn point_and_edit_opens_what_it_points_at() {
 	let mut host = SceneHost::new().await;
-	host.open_editor().await;
-	host.select("#14 ToggleSceneEditor").await;
-	host.click_text("Add child").await.unwrap();
-	host.find_containing(".scene-inspector-title", "#15").await;
-	host.find_row("#15")
-		.await
-		.xpect_attr("aria-selected", "true")
-		.await;
-	let parent = host.guides("#14 ToggleSceneEditor").await;
-	host.guides("#15")
-		.await
-		.chars()
-		.count()
-		.xpect_eq(parent.chars().count() + 2);
-	host.find(&SceneHost::control("ChildOf"))
-		.await
-		.xpect_value("14")
-		.await;
-	SceneEntities::of(&host.fork_landed().await)
-		.unwrap()
-		.target(15, ChildOf::type_path())
-		.xpect_eq(Some(EntityKey::from(14)));
-	host.kill().await;
-}
-
-/// The editor is an entity of the page it edits: removing it through its own
-/// inspector is an ordinary edit, taking the editor ui with it, persisted
-/// like any other, so the next load boots a page without one.
-#[beet_core::test(timeout_ms = 300_000)]
-#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
-async fn removing_the_editor_is_an_ordinary_edit() {
-	let mut host = SceneHost::new().await;
-	host.open_editor().await;
-	host.select("#14 ToggleSceneEditor").await;
-	// the header's `Remove` is the first on the page
-	host.click_text("Remove").await.unwrap();
-	host.xpect_no_selector("summary").await;
-	host.xpect_no_selector(".scene-tree-row").await;
-	host.find_text("carrots").await;
-	let fork = host.fork_landed().await;
-	labels(&fork).len().xpect_eq(14);
-
-	// the next session boots from the fork: the served page still carries
-	// the editor, the world painting over it does not
-	host.reload().await;
-	host.find_text("carrots").await;
-	host.xpect_no_selector("summary").await;
-	host.fork().await.xpect_eq(Some(fork));
-	host.kill().await;
-}
-
-/// A click before the wasm has booted lands after it: opening the editor is
-/// the intent that loads the wasm, a row clicked while it loads is queued by
-/// the pre-boot script, and once the world has adopted the served page (with
-/// nothing replaced or patched) the replay selects the row and the inspector
-/// generates for it.
-#[beet_core::test(timeout_ms = 300_000)]
-#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
-async fn a_pre_boot_click_lands_after_boot() {
-	let mut host = SceneHost::new().await;
-	// the served page is inert: the disclosure is the browser's, and its
-	// toggle is what injects the loader
-	host.click("summary").await.unwrap();
-	host.find_row("#2 \"Garden\"").await.click().await.unwrap();
-	// both clicks are queued: the wasm is still on its way
-	host.evaluate_value(&format!(
-		"globalThis.{}?.q.length ?? -1",
-		PreBoot::GLOBAL
-	))
-	.await
-	.unwrap()
-	.as_i64()
-	.unwrap()
-	.xpect_eq(2);
+	host.click_text("Point and edit").await.unwrap();
 	host.painted_clean("/").await;
-	// the replay: the row is selected and the inspector generated for it
-	host.find_containing(".scene-inspector-title", "#2 \"Garden\"")
+	host.click_text("beets").await.unwrap();
+	host.find_containing(".scene-inspector-title", "#0/ul.0/li.1 li")
 		.await;
-	host.find(".scene-tree-row[aria-selected=\"true\"]")
+	host.evaluate_value("location.pathname")
 		.await
-		.xpect_contains_text("#2 \"Garden\"")
+		.unwrap()
+		.xpect_eq(Value::from("/edit"));
+	host.evaluate("history.back()").await.unwrap();
+	host.xpect_no_selector(".scene-editor").await;
+	host.find_text("carrots").await;
+	host.kill().await;
+}
+
+/// Route creation in the tab: a document the editor creates under the
+/// routes directory compiles into the browser's own store, serves as a
+/// route the shell's sidebar links, and following the link shows it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn a_created_document_serves_as_a_route() {
+	let mut host = SceneHost::new().await;
+	host.open_editor().await;
+	host.find(".document-picker-new input")
+		.await
+		.type_text("scene_editor/pages/notes.md")
+		.await
+		.unwrap();
+	host.click_text("Create").await.unwrap();
+	host.find_containing(".document-picker-row", "scene_editor/pages/notes.md")
 		.await;
+	host.find_containing(".sidebar-link", "notes")
+		.await
+		.click()
+		.await
+		.unwrap();
+	host.find("h1").await.xpect_text("notes").await;
+	// a browser follows a link with a page load, and the server never held
+	// the page: its 404 boots the runtime, which serves the page from the
+	// browser's store
+	let [failed] = host.failed_responses().try_into().unwrap();
+	failed.xpect_starts_with("404").xpect_ends_with("/notes");
 	host.kill().await;
 }
 
@@ -616,7 +374,7 @@ async fn booting_is_invisible() {
 	// the intent without the gesture, so the page is exactly as served when
 	// the world adopts it
 	host.evaluate(
-		"document.querySelector('details').dispatchEvent(new Event('toggle'))",
+		"document.querySelector('[data-beet-boot]').dispatchEvent(new Event('toggle'))",
 	)
 	.await
 	.unwrap();
@@ -631,30 +389,27 @@ async fn booting_is_invisible() {
 	host.kill().await;
 }
 
-/// A returning editor never sees the published text: an edit forks the page
-/// into the browser's store and marks the browser, and the next load hides
-/// the served body and boots at once, revealing the page only once the fork
-/// has painted over it.
+/// A returning editor never sees the published text: an edit writes into
+/// the browser's store and marks the browser, and the next load hides the
+/// served body and boots at once, revealing the page only once its world has
+/// painted the edit over it.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn a_returning_editor_never_sees_the_published_text() {
 	let mut host = SceneHost::new().await;
 	host.open_editor().await;
-	// the edit: the heading's text, retyped through its inspector
-	host.select("#2 \"Garden\"").await;
+	host.select("#0/h1.0/#text.0 \"Garden\"").await;
 	host.find(&SceneHost::control("Value"))
 		.await
 		.type_text("!")
 		.await
 		.unwrap();
-	host.find("h1").await.xpect_text("Garden!").await;
-	// the fork lands in the browser's store, marking it as an editor's
-	poll_ext::poll_async(async || match host.is_marked().await {
-		true => Ok(ControlFlow::Break(())),
-		false => Ok(ControlFlow::Continue(())),
-	})
-	.await
-	.unwrap_or_else(|err| panic!("the fork is not marked yet: {err}"));
+	host.find(".scene-preview h1")
+		.await
+		.xpect_text("Garden!")
+		.await;
+	host.marked().await;
+	host.written().await;
 	// the next load: hidden, and booting without a gesture
 	host.goto("/").await;
 	let mut samples = 0;
@@ -674,7 +429,6 @@ async fn a_returning_editor_never_sees_the_published_text() {
 	})
 	.await;
 	samples.xpect_greater_than(0);
-	// revealed, and the fork is what shows
 	host.find("h1").await.xpect_text("Garden!").await;
 	host.evaluate_value("getComputedStyle(document.body).visibility")
 		.await

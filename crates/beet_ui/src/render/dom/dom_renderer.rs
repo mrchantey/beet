@@ -812,7 +812,6 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	#[cfg(feature = "scene")]
-	use beet_scene::prelude::*;
 	use std::sync::Arc;
 	use std::sync::Mutex;
 	use wasm_bindgen::JsCast;
@@ -1057,48 +1056,47 @@ mod test {
 			.xpect_eq(ssr_html(app.world_mut(), host));
 	}
 
-	/// The scene editor page forked and opened, the tree the browser suite
-	/// edits.
+	/// The scene editor opened on a page beside it, the tree the browser
+	/// suite edits, answering the editor's root.
 	#[cfg(feature = "scene")]
-	fn scene_editor_page(app: &mut App) -> Entity {
-		app.install_types::<MinimalTypesPlugin>();
-		let host = app.world_mut().spawn_empty().id();
-		TemplateLoader::new(app.world_mut())
-			.with_entity(host)
-			.load(&MediaBytes::new_bsx(
-				"<main><h1>Garden</h1><p class=\"note\"></p><ToggleSceneEditor/></main>",
-			))
-			.unwrap();
-		SceneDocument::fork(app.world_mut(), host, MediaType::Json).unwrap();
-		let details = element(app.world_mut(), "details");
-		app.world_mut()
-			.spawn((AttributeOf::new(details), Attribute::new("open")));
+	async fn scene_editor_page(app: &mut App) -> Entity {
+		app.add_plugins((
+			MinimalTypesPlugin,
+			beet_scene::prelude::SceneStorePlugin,
+		));
+		let world = core::mem::take(app.world_mut());
+		let (world, _) = crate::widgets::scene_editor::test_ext::editor_in(
+			world,
+			r#"<div><Instance document="./page"/><SceneEditor/></div>"#,
+		)
+		.await;
+		*app.world_mut() = world;
 		for _ in 0..8 {
 			app.update();
 		}
-		host
+		crate::widgets::scene_editor::test_ext::editor_root(app.world_mut())
 	}
 
-	/// The probe over the scene editor page itself, editor open: the page
-	/// the browser suite edits paints byte-equal to its SSR.
+	/// The probe over the scene editor, open on a page: it paints byte-equal
+	/// to its SSR.
 	#[cfg(feature = "scene")]
 	#[beet_core::test(browser)]
-	fn the_scene_editor_page_paints_byte_equal() {
+	async fn the_scene_editor_paints_byte_equal() {
 		let mut app = dom_app();
-		let host = scene_editor_page(&mut app);
+		let host = scene_editor_page(&mut app).await;
 		let target = paint(&mut app, host);
 		target
 			.inner_html()
 			.xpect_eq(ssr_html(app.world_mut(), host));
 	}
 
-	/// The conformance probe over the scene editor page: served and parsed
-	/// by the browser, it adopts untouched.
+	/// The conformance probe over the scene editor: served and parsed by the
+	/// browser, it adopts untouched.
 	#[cfg(feature = "scene")]
 	#[beet_core::test(browser)]
-	fn the_scene_editor_page_adopts_untouched() {
+	async fn the_scene_editor_adopts_untouched() {
 		let mut app = dom_app();
-		let host = scene_editor_page(&mut app);
+		let host = scene_editor_page(&mut app).await;
 		let target = serve(&mut app, host);
 		adopt(&mut app, host, &target).is_clean().xpect_true();
 	}

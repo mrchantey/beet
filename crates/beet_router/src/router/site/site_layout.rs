@@ -29,10 +29,10 @@ use beet_ui::prelude::Reset;
 /// to [`ColorScheme::Dark`], and the web adds no class (the browser's
 /// `color_scheme.js` follows the OS).
 ///
-/// The dev live-reload client ([`LiveReloadScript`]) is injected into the head
-/// centrally, so every site served through this shell reloads on a watched change
-/// without opting in; it self-gates on the [`ClientIo`] channel, rendering nothing
-/// unless `--watch` is active.
+/// The page's channel script ([`ClientIoScript`]) is injected into the head
+/// centrally, so every page served through this shell reloads on a watched
+/// change without opting in; it renders nothing unless a launch watches its
+/// store (`--watch`) and the entry declares the channel's route.
 ///
 /// Slots, each defaulting to the standard chrome:
 /// - `head`: EXTRA head content appended to the always-emitted chrome inside
@@ -80,21 +80,28 @@ pub fn SiteLayout(
 			<ColorSchemeScript/>
 		}
 	});
-	// The dev live-reload client, injected centrally so every site served through
-	// `SiteLayout` reloads on a watched change without each layout remembering to
-	// add it. `LiveReloadScript` self-gates on the [`ClientIo`] channel (renders
-	// nothing in production / static export), so it is inert unless `--watch` is
-	// active; it compiles to nothing where `client_io` is featured out.
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
-	let live_reload = rsx! { <LiveReloadScript/> };
-	#[cfg(not(all(feature = "client_io", not(target_arch = "wasm32"))))]
-	let live_reload = ();
+	// the page's channel script, injected centrally so every page served
+	// through `SiteLayout` reloads on a watched change; it renders nothing
+	// unless a launch watches its store, and compiles to nothing without the
+	// channel's server half
+	#[cfg(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	let client_io = rsx! { <ClientIoScript/> };
+	#[cfg(not(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	)))]
+	let client_io = ();
 	rsx! {
 		<!DOCTYPE html>
 		<html lang="en">
 			<RouteHead>
 				{html_head}
-				{live_reload}
+				{client_io}
 				<slot name="head"/>
 			</RouteHead>
 			<body {body_classes}>
@@ -258,19 +265,25 @@ mod test {
 			.to_string()
 	}
 
-	/// The dev live-reload client is injected into the head centrally: with a
-	/// [`ClientIo`] channel active (ie `--watch`), `<SiteLayout>` emits the reload
-	/// script, so every site served through the shell reloads without opting in.
-	/// Without a channel it renders nothing, so the other tests' channel-free worlds
-	/// stay unaffected.
-	#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
+	/// The page's channel script is injected into the head centrally: with
+	/// the channel's route declared and a directory watched (`--watch`),
+	/// `<SiteLayout>` emits it, so every site served through the shell
+	/// reloads without opting in. Otherwise it renders nothing.
+	#[cfg(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
 	#[beet_core::test]
-	fn injects_live_reload_client_when_watching() {
+	fn injects_the_channel_script_when_watching() {
 		let mut world = layout_world(request("", MediaType::Html));
-		// simulate `--watch`: the `ClientIo` channel `LiveReload` spawns.
-		world.spawn(ClientIo);
+		let dir = TempDir::new_ws().unwrap();
+		world.spawn(ClientIoRoute);
+		world.spawn(WatchDir {
+			dir: dir.path().clone(),
+			base: BlobStore::temp(),
+		});
 		render_world(&mut world).xpect_contains("CLIENT_IO_PATH");
-		// and without a channel the shell stays inert.
 		render(request("", MediaType::Html))
 			.xnot()
 			.xpect_contains("CLIENT_IO_PATH");

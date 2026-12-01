@@ -2,21 +2,21 @@
 //! watched on-disk site shaped like `site/` (a `main.bsx` entry with a `<Theme>`,
 //! a `templates/` dir holding the `SiteLayout` document and the `<Rule>` styles,
 //! a `routes/` dir of markdown), the browser opens it, the test edits the files,
-//! and the page's [`LiveReloadScript`] reloads into the edited content with no
-//! navigation from the test.
+//! and the page's [`ClientIoScript`] reloads into the edited content with no
+//! navigation from the test, hearing the store change over `/__client_io`.
 //!
-//! Two reload paths are covered. A *content* edit (a markdown route, the
-//! per-request `Layout.bsx`) refreshes just that file's route or template in
-//! place. A *structural* edit
-//! (the entry's `<Theme>`, the `Styles.bsx` the entry instantiates once) tears
-//! the entry scene down and rebuilds it through the exact `beet --watch` driver
-//! path ([`entry_build::load_watched`]): the server rebinds and the browser
-//! reconnects and reloads.
+//! Every edit takes the one path a `beet --watch` launch runs
+//! ([`entry_build::load_launch`]): the package compiles again and every use
+//! of what changed reloads. A page and the per-request `Layout.bsx` are the
+//! next request's, `Styles.bsx` reloads its use under the entry, and an edit
+//! to the entry's `<Theme>` reloads the entry itself, its server closing and
+//! rebinding. A page whose runtime has booted in the tab is never reloaded:
+//! the runtime hears the change on its own channel, compiles the package
+//! again in the tab and repaints in place.
 //!
 //! Run: chromedriver + chromium on PATH, then
 //! ```sh
-//! cargo test --test live_reload_browser \
-//!   --features router,markdown,fs,rand,client_io,scene,testing,webdriver -- --include-ignored
+//! just test-live-reload-browser   # builds beet-ui.wasm, then runs this
 //! ```
 beet::test_main!();
 
@@ -25,9 +25,8 @@ use beet::prelude::*;
 
 /// The entry document, the site's `main.bsx` in miniature: the server owns the
 /// boot, the router wraps every route in the `templates/Layout.bsx` document
-/// and serves the `/__client_io` channel the live-reload client joins, and the
-/// entry instantiates `templates/Styles.bsx` once at
-/// build.
+/// and serves the `/__client_io` channel the page joins, and the entry
+/// instantiates `templates/Styles.bsx`.
 fn main_bsx(port: u16, primary: &str) -> String {
 	format!(
 		r#"<CallOnReady {{HttpServer{{port:{port}, canonical:false}}}}>
@@ -43,7 +42,7 @@ fn main_bsx(port: u16, primary: &str) -> String {
 }
 
 /// The document layout wrapping every route: the shipped chrome (which injects
-/// the live-reload client) around the page body, with a marked footer.
+/// the channel script) around the page body, with a marked footer.
 fn layout_bsx(footer: &str) -> String {
 	format!(r#"<SiteLayout><p slot="footer">{footer}</p></SiteLayout>"#)
 }
@@ -58,13 +57,38 @@ fn index_md(body: &str) -> String {
 	format!("# Home\n\n<div class=\"probe\">swatch</div>\n\n{body}")
 }
 
-/// A site fixture in a fresh system temp dir. Not under `target/`:
-/// [`LiveReload`]'s default filter excludes that churn, so a fixture there
-/// never reloads.
+/// The entry booting itself in the tab: it publishes its package at
+/// `/package` and the wasm runtime at `/wasm`, and the shell's `<Wasm/>`
+/// boots the same entry under `--server=dom` at once.
+fn runtime_bsx(port: u16) -> String {
+	format!(
+		r#"<CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
+<Router {{Layout(Document("templates/Shell.bsx"))}}>
+	<ServeBlobs prefix="package"/>
+	<AssetsDir src="wasm" prefix="wasm"/>
+	<ClientIoRoute/>
+	<RoutesDir src="routes"/>
+</Router>
+</CallOnReady>"#
+	)
+}
+
+/// The runtime fixture's document shell.
+const SHELL_BSX: &str = r#"<AppShell>
+	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<slot/>
+</AppShell>"#;
+
+/// The wasm runtime the runtime fixture's page boots, built by
+/// `just build-wasm-ui`.
+const RUNTIME_FILES: &[&str] = &["beet-ui.wasm", "beet-ui.js"];
+
+/// A site fixture in a fresh system temp dir, outside the workspace, whose
+/// `.gitignore` would leave a fixture under `target/` out of its package.
 ///
-/// The entry declares a fixed port rather than `port=0`: a structural edit
-/// rebuilds the scene and its server rebinds, and the browser's origin must
-/// survive that to reconnect.
+/// The entry declares a fixed port rather than `port=0`: an edit to the
+/// entry reloads it and its server rebinds, and the browser's origin must
+/// survive that.
 struct SiteFixture {
 	dir: TempDir,
 	port: u16,
@@ -83,15 +107,35 @@ impl SiteFixture {
 		fixture
 	}
 
+	/// A site whose page boots its own entry in the tab, the runtime copied
+	/// in from the build output.
+	fn runtime() -> Self {
+		let fixture = Self {
+			dir: TempDir::new().unwrap(),
+			port: HttpServer::free_port().unwrap(),
+		};
+		fixture.write("main.bsx", runtime_bsx(fixture.port));
+		fixture.write("templates/Shell.bsx", SHELL_BSX.to_string());
+		fixture.write("routes/index.md", index_md("first paint"));
+		let built = fs_ext::workspace_root().join("target/wasm");
+		for file in RUNTIME_FILES {
+			fs_ext::copy(built.join(file), fixture.dir.join("wasm").join(file))
+				.unwrap_or_else(|err| {
+					panic!("no `{file}`, run `just build-wasm-ui`: {err}")
+				});
+		}
+		fixture
+	}
+
 	/// Write (or overwrite) a site file, the edit under test.
 	fn write(&self, rel: &str, content: String) {
 		fs_ext::write(self.dir.join(rel), content).unwrap();
 	}
 
 	/// Serve the fixture exactly as `beet --entry=<dir> --watch` does: the
-	/// entry resolves through its own fs package store and builds through the
-	/// `--watch` driver path, so its declared `<HttpServer>` boots on
-	/// [`Self::port`] and a structural edit rebuilds the whole scene.
+	/// entry resolves through its own fs package store and loads through the
+	/// launch path watching its directory, so its declared `<HttpServer>`
+	/// boots on [`Self::port`] and an edit to the entry rebinds it.
 	async fn serve(&self) -> PageHarness {
 		let dir = self.dir.to_string();
 		let mut page = PageHarness::serve_app(move |app| {
@@ -102,12 +146,14 @@ impl SiteFixture {
 			app.world_mut().run_async_local(async move |world| {
 				let resolved =
 					entry_build::resolve_entry_path(None, None, &dir).await?;
-				entry_build::load_watched(
+				entry_build::load_launch(
 					&world,
-					resolved,
+					&resolved,
 					BlobCache::new(BlobStore::temp()),
+					true,
 				)
 				.await
+				.map(|_| ())
 			});
 		})
 		.await
@@ -153,9 +199,9 @@ async fn until_changed(
 	.unwrap()
 }
 
-/// A markdown route edit takes the content path: the fs watcher's `BlobEvent`
-/// respawns the routes, the reload broadcast reaches the browser over
-/// `/__client_io`, and the page reloads itself into the edited body.
+/// A markdown route edit: the fs watcher's `BlobEvent` compiles the package
+/// again, the store change reaches the browser over `/__client_io`, and the
+/// page reloads itself into the edited body.
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest"]
 async fn reloads_on_route_edit() {
@@ -174,9 +220,8 @@ async fn reloads_on_route_edit() {
 	page.kill().await.unwrap();
 }
 
-/// A per-request template edit (the `Layout.bsx` document) takes the content
-/// path too: the template re-registers and the reloaded page renders through
-/// the edited layout.
+/// A per-request layout edit (the `Layout.bsx` document): the reloaded page
+/// renders through the edited layout.
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest"]
 async fn reloads_on_layout_edit() {
@@ -190,11 +235,9 @@ async fn reloads_on_layout_edit() {
 	page.kill().await.unwrap();
 }
 
-/// A `<Rule>` color edit in `Styles.bsx` reaches the browser: the entry
-/// instantiates `<Styles/>` once at build, so the edit is structural (a full
-/// teardown + rebuild), the server rebinds, the browser reconnects and reloads,
-/// and the swatch paints the new fill with no stale copy of the old rule
-/// winning the cascade.
+/// A `<Rule>` color edit in `Styles.bsx` reaches the browser: the entry's use
+/// of it reloads, and the swatch paints the new fill with no stale copy of the
+/// old rule winning the cascade.
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest"]
 async fn reloads_on_style_rule_edit() {
@@ -215,9 +258,9 @@ async fn reloads_on_style_rule_edit() {
 	page.kill().await.unwrap();
 }
 
-/// A `<Theme>` edit in the entry document is structural: the rebuilt scene
-/// re-derives the palette tones and the reloaded page's root tone variables
-/// agree with the freshly served stylesheet.
+/// A `<Theme>` edit in the entry document reloads the entry itself: the
+/// rebuilt scene re-derives the palette tones and the reloaded page's root
+/// tone variables agree with the freshly served stylesheet.
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest"]
 async fn reloads_on_theme_edit() {
@@ -246,6 +289,51 @@ async fn reloads_on_theme_edit() {
 		.await
 		.unwrap()
 		.xpect_contains(&format!("--material-tones-primary40: {after};"));
+
+	page.kill().await.unwrap();
+}
+
+/// A runtime booted in the tab follows an edit in place: the store change
+/// reaches its own channel, the package compiles again in the tab and the
+/// page repaints with no page load, so what the tab held survives it.
+#[beet_core::test(timeout_ms = 120_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui`"]
+async fn a_runtime_follows_an_edit_in_place() {
+	let site = SiteFixture::runtime();
+	let page = site.serve().await;
+	page.find_text("first paint").await;
+	// the runtime marks the page it follows once its channel is open
+	poll_ext::poll_async_with(
+		async || {
+			Ok(
+				match page
+					.evaluate_value(&format!(
+						"document.documentElement.hasAttribute('{}')",
+						ClientIoWatch::RUNTIME_ATTRIBUTE
+					))
+					.await?
+					.as_bool()?
+				{
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				},
+			)
+		},
+		Duration::from_secs(60),
+		poll_ext::DEFAULT_INTERVAL,
+	)
+	.await
+	.unwrap();
+	page.evaluate("window.kept = true").await.unwrap();
+
+	site.write("routes/index.md", index_md("second paint"));
+	page.find_text("second paint").await;
+	page.evaluate_value("window.kept === true")
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+		.xpect_true();
 
 	page.kill().await.unwrap();
 }

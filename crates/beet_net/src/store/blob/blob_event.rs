@@ -23,6 +23,8 @@ pub struct BlobEvent {
 
 /// The kind of change a [`BlobEvent`] describes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum BlobEventKind {
 	/// The object was created.
 	Created,
@@ -43,6 +45,47 @@ impl BlobEvent {
 	/// store's [`subdir`](BlobProvider::subdir).
 	pub fn root_relative_path(&self) -> FwdPath {
 		self.store.subdir().join(&self.path)
+	}
+}
+
+/// A [`BlobEvent`] as data, without the live store it was emitted by: how a
+/// change crosses a process, ie a server telling a browser over its
+/// `ClientIo` channel that its package store changed, which the receiver
+/// turns back into a [`BlobEvent`] on the store it reads the same files
+/// through ([`into_event`](Self::into_event)). An event on the channel it
+/// arrived through.
+#[cfg(feature = "serde")]
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	LexiconDef,
+	EntityTargetEvent,
+)]
+pub struct StoreChange {
+	/// The changed object's path within its store.
+	pub path: FwdPath,
+	/// What happened to it.
+	pub kind: BlobEventKind,
+}
+
+#[cfg(feature = "serde")]
+impl StoreChange {
+	/// `event` as data, its path within the store it was emitted by.
+	pub fn of(event: &BlobEvent) -> Self {
+		Self {
+			path: event.path.clone(),
+			kind: event.kind,
+		}
+	}
+
+	/// The change as a [`BlobEvent`] on `store`, the receiver's view of the
+	/// same files.
+	pub fn into_event(self, store: BlobStore) -> BlobEvent {
+		BlobEvent::new(store, self.path, self.kind)
 	}
 }
 

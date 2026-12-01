@@ -166,10 +166,7 @@ pub(super) fn unlink_field_from_document(
 /// The symmetric counterpart of [`sync_local_to_document`].
 ///
 /// Runs in `PreUpdate` to ensure values are synchronized before user systems run.
-///
-/// Public so external systems (eg beet_ui's `refresh_blob_store_list`) can order
-/// against the document read path.
-pub fn sync_document_to_local(
+pub(crate) fn sync_document_to_local(
 	mut commands: Commands,
 	query: Populated<(&Document, &Fields), Changed<Document>>,
 	mut text_fields: Query<(

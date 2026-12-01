@@ -1,19 +1,45 @@
-//! A general purpose server-to-client websocket channel ([`ClientIo`]) and the
-//! dev-mode live reload built on it ([`LiveReload`], [`LiveReloadScript`]).
+//! `ClientIo`: a general purpose channel between a server and its clients,
+//! its messages `$type` tagged values in both directions.
 //!
-//! The channel rides the main HTTP port via the same-port websocket upgrade
-//! seam: [`ClientIoRoute`] (declared on a router) serves a
-//! [`WebSocketUpgrade`](beet_net::prelude::WebSocketUpgrade) at
-//! [`CLIENT_IO_PATH`], the backend lands the upgraded connection as a
-//! [`Socket`](beet_net::prelude::Socket) entity, and [`adopt_client_io_socket`]
-//! re-parents it under the channel. Connected browsers are thus child `Socket`
-//! entities; [`ClientIoBroadcast`] fans a message out to all of them.
-
+//! A message is an [`OpenUnion`](beet_core::prelude::OpenUnion), the open
+//! union the lexicon registries read, sent as its json in a websocket text
+//! frame ([`ClientIoBroadcast`]). Where it arrives it is parsed through
+//! [`LexiconParsers`](beet_ui::prelude::LexiconParsers) onto a fresh entity
+//! under the socket, so dispatch needs nothing new: a scene body message
+//! loads that scene, and an event is one generic parser registered per type
+//! ([`ClientIoEvent`]) triggering it on the channel.
+//!
+//! - A server's channel is [`ClientIo`], each connected client a child
+//!   socket, joined over the main port at [`ClientIoRoute`] (native).
+//! - A runtime joins a server's channel through a [`ClientIoConnection`]
+//!   ([`ClientIo::connect`]), on every target.
+//!
+//! Reload is no mechanism of its own: it is what a client does when the
+//! store changes. The server sends every change to its package store as a
+//! [`StoreChange`](beet_net::prelude::StoreChange); a runtime watching its
+//! store through the channel ([`ClientIoWatch`]) hears it as a
+//! [`BlobEvent`](beet_net::prelude::BlobEvent) and reloads the documents that
+//! changed, and a page with no runtime reloads itself ([`ClientIoScript`]).
+//!
+//! ```mermaid
+//! flowchart TD
+//!     change[the package store changes] --> server[the server sends a StoreChange to every client]
+//!     server --> runtime{the client}
+//!     runtime -->|a runtime, ClientIoWatch| event[a BlobEvent on its own store]
+//!     event --> reload[its package reloads what changed]
+//!     runtime -->|a page, ClientIoScript| page[the page reloads]
+//! ```
 mod client_io;
 pub use client_io::*;
-mod entry_reload;
-pub use entry_reload::*;
-mod live_reload;
-pub use live_reload::*;
-mod live_reload_script;
-pub use live_reload_script::*;
+mod client_io_event;
+pub use client_io_event::*;
+mod store_watch;
+pub use store_watch::*;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod client_io_route;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub use client_io_route::*;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+mod client_io_script;
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+pub use client_io_script::*;

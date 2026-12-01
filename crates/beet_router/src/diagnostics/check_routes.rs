@@ -61,15 +61,12 @@ impl CheckReport {
 }
 
 /// Run [`CheckReport::check_routes_in`] over every router in the world and
-/// log each [`Diagnostic`] loudly, the dev-serve surfacing path: after a build
-/// (or a `--watch` reload) every render problem prints to the console at its
+/// log each [`Diagnostic`] loudly, the dev-serve surfacing path: after a
+/// package reloads every render problem prints to the console at its
 /// severity. `routes` narrows the pass as [`CheckReport::check_routes_in`] does.
 ///
 /// A best-effort console pass: a router that fails to scan is logged and skipped
 /// rather than aborting, so a transient build error never kills the dev loop.
-///
-/// Rides `client_io`'s native-only gate: the live reload loop is its only caller.
-#[cfg(all(feature = "client_io", not(target_arch = "wasm32")))]
 pub(crate) async fn log_all_render_diagnostics(
 	world: &AsyncWorld,
 	routes: Option<HashSet<Entity>>,
@@ -120,6 +117,9 @@ impl CheckReport {
 		report
 			.diagnostics
 			.extend(derived_file_diagnostics(world, root).await?);
+		report
+			.diagnostics
+			.extend(reload_leak_diagnostics(world, root).await?);
 		Ok(report)
 	}
 
@@ -289,6 +289,88 @@ async fn derived_file_diagnostics(
 			severity => {
 				diagnostics.push(Diagnostic::new(kind, severity, message))
 			}
+		}
+	}
+	diagnostics.xok()
+}
+
+/// A [`ReloadLeak`](DiagnosticKind::ReloadLeak) for every document of the
+/// tree at `root` that leaves the world changed each time it is loaded and
+/// despawned ([`ReloadCheck`]), each loaded as the runtime loads it: a live
+/// use reloaded in place, and a page rendered through its route. The entry is
+/// the root of its tree, which a reload stands up afresh rather than in place,
+/// so it is not checked; a use or a page that does not build is the route
+/// checks' to report.
+async fn reload_leak_diagnostics(
+	world: &AsyncWorld,
+	root: Entity,
+) -> Result<Vec<Diagnostic>> {
+	let severity = world
+		.with(|world: &mut World| {
+			world
+				.get_resource::<RenderDiagnostics>()
+				.cloned()
+				.unwrap_or_default()
+				.severity(DiagnosticKind::ReloadLeak)
+		})
+		.await;
+	if severity == DiagnosticSeverity::Off {
+		return Ok(Vec::new());
+	}
+	let (uses, pages) = world
+		.with(move |world: &mut World| {
+			let uses = ReloadCheck::live_uses(world, root);
+			let pages = world
+				.with_state::<Query<(Entity, &ScenePage), Without<Retired>>, _>(
+					|routes| {
+						routes
+							.iter()
+							.map(|(entity, page)| {
+								(entity, page.document.clone())
+							})
+							.collect::<Vec<_>>()
+					},
+				);
+			(uses, pages)
+		})
+		.await;
+	let leak = |path: &FwdPath, accumulated: Vec<String>| {
+		(!accumulated.is_empty()).then(|| {
+			Diagnostic::new(
+				DiagnosticKind::ReloadLeak,
+				severity,
+				format!(
+					"`{path}` leaves the world changed each time it is loaded \
+					 and despawned, a builder reaching outside its subtree: {}",
+					accumulated.join("; ")
+				),
+			)
+		})
+	};
+	let mut diagnostics = Vec::new();
+	for (site, path) in uses {
+		match ReloadCheck::reload_use(world, site).await {
+			Ok(accumulated) => diagnostics.extend(leak(&path, accumulated)),
+			Err(err) => debug!("`{path}` is not reload checked: {err}"),
+		}
+	}
+	for (route, path) in pages {
+		let checked = ReloadCheck::run(world, || async move {
+			let PageRequest(content) = world
+				.entity(route)
+				.call::<Request, PageRequest>(Request::get("/"))
+				.await?;
+			world
+				.with(move |world: &mut World| {
+					despawn_ephemerals(world, content)
+				})
+				.await;
+			Ok(())
+		})
+		.await;
+		match checked {
+			Ok(accumulated) => diagnostics.extend(leak(&path, accumulated)),
+			Err(err) => debug!("`{path}` is not reload checked: {err}"),
 		}
 	}
 	diagnostics.xok()

@@ -38,6 +38,8 @@ mod run_script;
 pub use run_script::*;
 mod not_rendered;
 pub use not_rendered::*;
+mod inert;
+pub use inert::*;
 mod entity_key;
 pub use entity_key::*;
 #[cfg(feature = "serde")]

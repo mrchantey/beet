@@ -826,6 +826,7 @@ mod test {
 	use crate::prelude::*;
 
 	/// A path beneath a file names nothing, rather than failing the check.
+	#[cfg(feature = "uuid")]
 	#[crate::test]
 	async fn a_path_beneath_a_file_does_not_exist() {
 		let dir = TempDir::new_ws().unwrap();

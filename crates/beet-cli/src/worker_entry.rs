@@ -16,9 +16,8 @@
 //! seed, the worker request/response conversion, and the per-isolate world
 //! cache with version invalidation.
 //!
-//! The entry builds into a root carrying the package store, disarmed via
-//! `DisableCallOnReady` (so its declared servers stay down; the Worker itself
-//! serves each request). The universal seam is the same
+//! The entry builds into a root carrying the package store, held `Inert` (so
+//! its declared servers stay down; the Worker itself serves each request). The universal seam is the same
 //! `entity.exchange(request) -> Response` the native servers use.
 
 use crate::prelude::*;
@@ -151,11 +150,11 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 /// the shared [`load_entry_owned`](entry_build::load_entry_owned) compile,
 /// load and settle, then resolve the host entity.
 ///
-/// The build is disarmed (`DisableCallOnReady`): the Worker itself routes each
+/// The build is held `Inert`: the Worker itself routes each
 /// request through the host's `Router` action via `exchange`, so the servers the
 /// entry declares (`HttpServer`, `TuiServer`, ...) must stay dormant. Armed, the
 /// entry's `CallOnReady` verb would boot them on its `Ready`, and `HttpServer`'s
-/// start would hit the (wasm-absent) backend and panic. Same disarmed build
+/// start would hit the (wasm-absent) backend and panic. Same inert build
 /// `export-static`/`check` use.
 async fn build_worker_world(
 	package_uri: &StoreUri,

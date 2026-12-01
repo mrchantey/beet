@@ -7,9 +7,7 @@ use bytes::Bytes;
 
 /// A local store forked off an upstream one: reads are local-first, falling
 /// through to the upstream for a key the local does not hold; writes land
-/// local; a listing is the union. The store-grain twin of
-/// [`SceneFork`](beet_core::prelude::SceneFork), which forks one document
-/// within a store.
+/// local; a listing is the union.
 ///
 /// The composition behind `--store-fork`: a browser forks the site's http package store
 /// into IndexedDB, a terminal pulling a remote site forks it into an `fs` dir,

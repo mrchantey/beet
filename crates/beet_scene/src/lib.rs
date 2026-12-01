@@ -11,8 +11,6 @@ pub mod formats;
 mod instance;
 mod literal;
 mod load;
-#[cfg(feature = "json")]
-mod scene_blob;
 mod scene_plugin;
 
 /// Exports the most commonly used items.
@@ -24,7 +22,5 @@ pub mod prelude {
 	pub use crate::instance::*;
 	pub use crate::literal::*;
 	pub use crate::load::*;
-	#[cfg(feature = "json")]
-	pub use crate::scene_blob::*;
 	pub use crate::scene_plugin::*;
 }
