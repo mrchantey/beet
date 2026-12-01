@@ -333,7 +333,7 @@ mod test {
 		world.spawn(IconSet::new(fwd_path!("assets/logo/logo.png")));
 		render_world(&mut world)
 			.xpect_contains("href=\"/assets/logo/favicon.ico\"")
-			.xpect_contains("href=\"/assets/logo/icon-180.png\"")
+			.xpect_contains("href=\"/assets/logo/icon-180-background.png\"")
 			.xpect_contains("href=\"/assets/logo/site.webmanifest\"");
 	}
 

@@ -9,17 +9,18 @@
 //!
 //! # The set
 //!
-//! The modern minimum, and no more: a size nothing requests is a file to keep
-//! current for no reader.
+//! Browser and PWA icons, plus full-size artwork exports for SVG sources.
 //!
 //! | file | what asks for it |
 //! | --- | --- |
 //! | `favicon.ico` | holding 16, 32 and 48, the tab's raster for a browser without svg favicons, and for one asking for `/favicon.ico` by convention |
 //! | `favicon.svg` | emitted only when the source is itself svg, so it scales rather than being traced |
 //! | `favicon-dark.svg` | emitted only for a `dark` svg, below |
-//! | `icon-180.png` | `apple-touch-icon`, the iOS home screen, padded like the maskable icon since iOS fills transparency black and rounds the corners itself |
+//! | `icon-180-background.png` | `apple-touch-icon`, opaque so iOS does not fill transparency with black |
 //! | `icon-192.png`, `icon-512.png` | the web app manifest, the Android home screen and the splash |
 //! | `icon-512-maskable.png` | the `maskable` purpose, below |
+//! | `icon-{size}.png`, `icon-{size}-background.png` | transparent and light-background variants at 180, 192 and 512, plus 1024 for SVG sources |
+//! | `icon-{size}-dark.png`, `icon-{size}-dark-background.png` | matching dark variants at each size when a dark SVG is declared |
 //! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `PackageConfig` declares and, since a manifest names one color, the light tint `<Head>` reads off the `ThemeTones` resource for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
 //!
 //! # The links
@@ -163,10 +164,19 @@ impl IconSet {
 	const ICO_LINKED: u32 = 32;
 	/// The web app manifest.
 	const MANIFEST: FwdPath = fwd_path!("site.webmanifest");
-	/// The largest size the set derives, and so the smallest source it accepts.
+	/// The largest browser icon and smallest accepted raster source.
 	const LARGEST: u32 = 512;
-	/// The padded `apple-touch-icon` size, `icon-<size>.png`.
+	/// The full-size exports available from a scalable source.
+	const SVG_EXPORT_SIZE: u32 = 1024;
+	/// The `apple-touch-icon` size.
 	const APPLE_TOUCH: u32 = 180;
+	const PNG_SIZES: [u32; 3] = [Self::APPLE_TOUCH, 192, Self::LARGEST];
+
+	fn png_sizes(&self) -> impl Iterator<Item = u32> {
+		Self::PNG_SIZES
+			.into_iter()
+			.chain(self.is_svg().then_some(Self::SVG_EXPORT_SIZE))
+	}
 
 	/// The set derived from `src`.
 	pub fn new(src: impl Into<FwdPath>) -> Self {
@@ -187,13 +197,20 @@ impl IconSet {
 	/// The [`Derivation`] this set declares: its document beside the source,
 	/// reading the sources and the module docs' resources.
 	pub fn derivation(&self) -> Derivation {
-		self.dark.iter().fold(
-			Derivation::new(self.path(&Self::DOCUMENT))
-				.with_input(self.src.clone())
-				.with_resource_type::<ThemeTones>()
-				.with_resource_type::<PackageConfig>(),
-			|derivation, dark| derivation.with_input(dark.clone()),
-		)
+		let derivation = Derivation::new(self.path(&Self::DOCUMENT))
+			.with_input(self.src.clone())
+			.with_resource_type::<ThemeTones>()
+			.with_resource_type::<PackageConfig>()
+			.with_value(ProvenanceValue::new(
+				"IconSet::PNG_SIZES",
+				&self
+					.png_sizes()
+					.flat_map(u32::to_le_bytes)
+					.collect::<Vec<_>>(),
+			));
+		self.dark.iter().fold(derivation, |derivation, dark| {
+			derivation.with_input(dark.clone())
+		})
 	}
 
 	/// The store path of the 512, unpadded, which a standard.site publication
@@ -244,7 +261,10 @@ impl IconSet {
 			"apple-touch-icon",
 			"image/png",
 			format!("{0}x{0}", Self::APPLE_TOUCH),
-			self.png(Self::APPLE_TOUCH),
+			self.path(
+				&path_segment!("icon-{}-background.png", Self::APPLE_TOUCH)
+					.into(),
+			),
 		));
 		links
 	}
@@ -278,8 +298,6 @@ impl IconSet {
 
 #[cfg(feature = "site_images")]
 impl IconSet {
-	/// The unpadded png sizes, each `icon-<size>.png`.
-	const PNG_SIZES: [u32; 2] = [192, 512];
 	/// The sizes `favicon.ico` holds.
 	const ICO_SIZES: [u32; 3] = [16, 32, 48];
 	/// The padded 512 for the `maskable` purpose.
@@ -297,13 +315,33 @@ impl IconSet {
 		tones: &ThemeTones,
 		package: &PackageConfig,
 	) -> Result<EntityBody> {
-		let background = tones
-			.resolve(ColorScheme::Light, material::colors::Background)?
-			.to_srgba();
+		let background = |scheme| {
+			tones
+				.resolve(scheme, material::colors::Background)
+				.map(|color| color.to_srgba())
+		};
+		let light = background(ColorScheme::Light)?;
+		let dark_source = dark
+			.as_ref()
+			.map(|bytes| -> Result<_> {
+				if !self.is_svg()
+					|| !self.dark.as_ref().is_some_and(Self::is_svg_path)
+				{
+					bevybail!(
+						"icon set `{}`: a `dark` favicon requires two SVG sources",
+						self.src
+					);
+				}
+				Ok((
+					bytes.clone(),
+					background(ColorScheme::Dark)?.to_u8_array(),
+				))
+			})
+			.transpose()?;
 		let tints = ThemeTints::new(tones)?;
 		let (icon_set, source) = (self.clone(), bytes.to_vec());
 		let rasters = async_ext::unblock(move || {
-			icon_set.rasters(&source, background.to_u8_array())
+			icon_set.rasters(&source, light.to_u8_array(), dark_source)
 		})
 		.await?;
 		let mut outputs = DerivationOutputs::default();
@@ -317,12 +355,6 @@ impl IconSet {
 		}
 		let mut sources = vec![ProvenanceSource::file(self.src.clone(), bytes)];
 		if let (Some(path), Some(dark)) = (&self.dark, dark) {
-			if !self.is_svg() || !Self::is_svg_path(path) {
-				bevybail!(
-					"icon set `{}`: a `dark` favicon is an svg beside an svg source, not `{path}`",
-					self.src
-				);
-			}
 			sources.push(ProvenanceSource::file(path.clone(), &dark));
 			outputs
 				.write(store, self.path(&Self::FAVICON_DARK_SVG), dark)
@@ -332,7 +364,7 @@ impl IconSet {
 			.write(
 				store,
 				self.path(&Self::MANIFEST),
-				self.manifest(package, &tints, &background.to_hex())?,
+				self.manifest(package, &tints, &light.to_hex())?,
 			)
 			.await?;
 		EntityBody::default()
@@ -340,29 +372,56 @@ impl IconSet {
 			.with_typed(&outputs)
 	}
 
-	/// Every raster of the set drawn from the source `bytes`: each png, the
-	/// apple touch and maskable icons padded on `background`, then the ico. CPU bound, so
-	/// [`Self::derive`] runs it off the world's thread.
+	/// Draws PNG variants, the padded maskable icon and the ICO off the world's thread.
 	fn rasters(
 		&self,
 		bytes: &[u8],
 		background: [u8; 4],
+		dark: Option<(Vec<u8>, [u8; 4])>,
 	) -> Result<Vec<(FwdPath, Vec<u8>)>> {
 		let source = IconSource::decode(self, bytes)?;
-		let mut rasters = Self::PNG_SIZES
-			.iter()
-			.map(|size| (self.png(*size), source.png(*size)?).xok())
-			.collect::<Result<Vec<_>>>()?;
-		rasters.push((
-			self.png(Self::APPLE_TOUCH),
-			source.padded(Self::APPLE_TOUCH, background)?,
-		));
+		let mut rasters = self.png_variants(&source, "", background)?;
+		if let Some((dark, background)) = dark {
+			let source = IconSource::decode(self, &dark)?;
+			rasters.extend(self.png_variants(&source, "-dark", background)?);
+		}
 		rasters.push((
 			self.path(&Self::MASKABLE),
 			source.padded(Self::LARGEST, background)?,
 		));
 		rasters.push((self.path(&Self::FAVICON_ICO), source.ico()?));
+
 		rasters.xok()
+	}
+
+	/// Render once so the transparent and opaque exports have identical framing.
+	fn png_variants(
+		&self,
+		source: &IconSource,
+		suffix: &str,
+		background: [u8; 4],
+	) -> Result<Vec<(FwdPath, Vec<u8>)>> {
+		let mut variants = Vec::new();
+		for size in self.png_sizes() {
+			let art = source.render(size)?;
+			let mut canvas = image::RgbaImage::from_pixel(
+				size,
+				size,
+				image::Rgba(background),
+			);
+			image::imageops::overlay(&mut canvas, &art, 0, 0);
+			variants.push((
+				self.path(&FwdPath::new(format!("icon-{size}{suffix}.png"))?),
+				IconSource::encode_png(&art)?,
+			));
+			variants.push((
+				self.path(&FwdPath::new(format!(
+					"icon-{size}{suffix}-background.png"
+				))?),
+				IconSource::encode_png(&canvas)?,
+			));
+		}
+		Ok(variants)
 	}
 
 	/// The web app manifest, its icons relative to it since it sits beside
@@ -500,10 +559,6 @@ impl IconSource {
 		}
 	}
 
-	/// The source at `size`, as png.
-	fn png(&self, size: u32) -> Result<Vec<u8>> {
-		Self::encode_png(&self.render(size)?)
-	}
 
 	/// A `size` square with the source scaled into the safe zone, padded on
 	/// `background`, as png: an icon a platform crops to its own shape.
@@ -639,9 +694,12 @@ mod test {
 			.map(|output| output.path.to_string())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				"branding/icon-192.png",
-				"branding/icon-512.png",
 				"branding/icon-180.png",
+				"branding/icon-180-background.png",
+				"branding/icon-192.png",
+				"branding/icon-192-background.png",
+				"branding/icon-512.png",
+				"branding/icon-512-background.png",
 				"branding/icon-512-maskable.png",
 				"branding/favicon.ico",
 				"branding/site.webmanifest",
@@ -705,8 +763,7 @@ mod test {
 			.xpect_eq((192, 192));
 	}
 
-	/// The maskable and apple touch icons pad the art onto the theme's
-	/// background, the ordinary one does not.
+	/// The maskable icon pads the art onto the theme background.
 	#[beet_core::test]
 	async fn pads_the_cropped_icons() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
@@ -716,13 +773,11 @@ mod test {
 			.unwrap()
 			.to_srgba()
 			.to_u8_array();
-		for padded in ["icon-512-maskable.png", "icon-180.png"] {
-			image(&store, &format!("branding/{padded}"))
-				.await
-				.get_pixel(0, 0)
-				.0
-				.xpect_eq(background);
-		}
+		image(&store, "branding/icon-512-maskable.png")
+			.await
+			.get_pixel(0, 0)
+			.0
+			.xpect_eq(background);
 		image(&store, "branding/icon-512.png")
 			.await
 			.get_pixel(0, 0)
@@ -810,7 +865,7 @@ mod test {
 		const DARK: FwdPath = fwd_path!("branding/logo-dark.svg");
 		let svg = |fill: &str| {
 			format!(
-				r#"<svg width="512" height="512" xmlns="http://www.w3.org/2000/svg"><rect width="512" height="512" fill="{fill}"/></svg>"#
+				r#"<svg viewBox="-16 -20 32 32" xmlns="http://www.w3.org/2000/svg"><rect x="-10" y="-8" width="16" height="12" fill="{fill}"/></svg>"#
 			)
 		};
 		let mut world = icon_world();
@@ -831,6 +886,35 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(svg("#000").into_bytes());
+		for (suffix, scheme, fill) in [
+			("", ColorScheme::Light, [255; 4]),
+			("-dark", ColorScheme::Dark, [0, 0, 0, 255]),
+		] {
+			let background = ThemeTones::default()
+				.resolve(scheme, material::colors::Background)
+				.unwrap()
+				.to_srgba()
+				.to_u8_array();
+			for size in [180, 192, 512, 1024] {
+				let path = format!("branding/icon-{size}{suffix}");
+				let transparent = image(&store, &format!("{path}.png")).await;
+				let opaque =
+					image(&store, &format!("{path}-background.png")).await;
+				transparent.dimensions().xpect_eq((size, size));
+				opaque.dimensions().xpect_eq((size, size));
+				for (col, row, pixel) in
+					opaque.enumerate_pixels().filter(|(col, row, _)| {
+						*col == 0
+							|| *row == 0 || *col == size - 1
+							|| *row == size - 1
+					}) {
+					transparent.get_pixel(col, row).0.xpect_eq([0; 4]);
+					pixel.0.xpect_eq(background);
+				}
+				transparent.get_pixel(size / 4, size / 2).0.xpect_eq(fill);
+				opaque.get_pixel(size / 4, size / 2).0.xpect_eq(fill);
+			}
+		}
 		let links = icon_set.links();
 		(links[0].mime, links[0].sizes.as_str())
 			.xpect_eq(("image/x-icon", "32x32"));

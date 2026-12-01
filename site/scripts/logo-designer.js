@@ -173,7 +173,7 @@
 		const reach = knobs.find(knob => knob.name === "reach");
 		reach.input.disabled = reach.value.disabled = params.identical;
 		if (params.identical) reach.input.value = reach.value.value = params.chamfer;
-		// a frame that holds still, so a wider gap reads as smaller beets
+		// keep room for the zero-gap outline so a wider gap reads as smaller beets
 		preview.innerHTML = svg(params, tones, { tight: false });
 		gaps.replaceChildren(
 			...GAP_STEPS.map(gap => {

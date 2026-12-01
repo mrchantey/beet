@@ -4,7 +4,8 @@
 // of a triangular grid: horizontal (`y`), rising (`n`, ie `/`) and falling
 // (`p`, ie `\`). Every beet edge lies on one of these lines, so neighbouring
 // beets share their geometry by construction, and at `gap = 0` they tessellate
-// perfectly into one large triangle, whose center is the center of the image.
+// perfectly into one large triangle. Its three outer edges define the
+// triangle whose centroid anchors the image.
 // Each beet is a triangle with one sharp corner and its other two cut to the
 // same depth, so it mirrors about the axis through that corner for any
 // parameters. A stem grows from the right beet's outer edge.
@@ -191,11 +192,6 @@ const BeetLogo = (() => {
 	function geometry(params = {}) {
 		const p = { ...DEFAULTS, ...params };
 		const named = lines(p);
-		const pivot = center(p);
-		const turn = shape => ({
-			...shape,
-			points: shape.points.map(point => add(pivot, rotate(sub(point, pivot), p.rotation))),
-		});
 		const beets = BEETS.map(beet => ({
 			id: beet.id,
 			points: beet.bounds.reduce(
@@ -208,23 +204,16 @@ const BeetLogo = (() => {
 				[[-9, -9], [9, -9], [9, 9], [-9, 9]],
 			),
 		}));
-		return { beets: beets.map(turn), stem: turn(stem(p, named)) };
-	}
-
-	/**
-	 * The center of the large triangle the beets tessellate into at `gap = 0`,
-	 * bounded by the top, left falling and right rising lines. The centroid
-	 * ignores the stem, gaps and cut corners.
-	 */
-	function center(params = {}) {
-		const named = lines({ ...DEFAULTS, ...params });
-		const [top, left, right] = [named.top[1], named.fallLeft[1], named.riseRight[1]];
-		const vertices = [
+		const top = named.top[1], left = named.fallLeft[1], right = named.riseRight[1];
+		const triangle = [
 			solve(AXES.y, top, AXES.p, left),
 			solve(AXES.y, top, AXES.n, right),
 			solve(AXES.p, left, AXES.n, right),
 		];
-		return mul(vertices.reduce(add), 1 / vertices.length);
+		const center = mul(triangle.reduce(add), 1 / 3);
+		const turn = point => add(center, rotate(sub(point, center), p.rotation));
+		const turnShape = shape => ({ ...shape, points: shape.points.map(turn) });
+		return { beets: beets.map(turnShape), stem: turnShape(stem(p, named)), triangle: triangle.map(turn), center };
 	}
 
 	/**
@@ -235,11 +224,10 @@ const BeetLogo = (() => {
 	 */
 	function svg(params = {}, tones, { tight = true } = {}) {
 		const p = { ...DEFAULTS, ...params };
-		const { beets, stem } = geometry(p);
-		// a loose frame holds still while the gap changes, a tight one crops to the art
-		const framed = tight ? [...beets, stem] : [...geometry({ ...p, gap: 0 }).beets, stem];
-		const pivot = center(p);
-		const [minX, minY, size] = frame(pivot, framed.flatMap(shape => shape.points), p.padding + p.stroke);
+		const { beets, stem, center } = geometry(p);
+		// The loose preview leaves room for the zero-gap outline around the same pivot.
+		const framed = tight ? [...beets, stem] : [...beets, stem, ...geometry({ ...p, gap: 0 }).beets];
+		const [minX, minY, size] = frame(center, framed.flatMap(shape => shape.points), p.padding + p.stroke);
 
 		// each paint a slot with its color per mode, its attribute the light one
 		// where the mode is auto
@@ -390,6 +378,7 @@ ${rects}
 
 	// ---- geometry helpers ----
 
+
 	/** Keeps the part of a convex polygon where `side * (normal . point - at) >= 0`. */
 	function clip(polygon, normal, at, side) {
 		const inside = point => side * (dot(normal, point) - at) >= 0;
@@ -426,5 +415,5 @@ ${rects}
 	const round = value => Math.round(value * 1000) / 1000;
 	const fmt = point => `${round(point[0])},${round(point[1])}`;
 
-	return { DEFAULTS, PALETTES, PARTS, color, geometry, center, svg, files };
+	return { DEFAULTS, PALETTES, PARTS, color, geometry, svg, files };
 })();
