@@ -18,8 +18,6 @@
 //! ```
 beet::test_main!();
 
-mod browser_host;
-use browser_host::*;
 #[path = "beetmania/mod.rs"]
 mod beetmania;
 use beetmania::build_site;
@@ -31,8 +29,7 @@ const ENTRY_DIR: &str = "examples/beetmania";
 
 /// Serve the on-disk example the way the binary does, on an OS-assigned port.
 async fn serve_site() -> BrowserHost {
-	BrowserHost::serve(BrowserHost::disk_store(ENTRY_DIR), "main.bsx", "serve")
-		.await
+	BrowserHost::serve(ExampleStore::disk(ENTRY_DIR), "main.bsx", "serve").await
 }
 
 /// Every page the example's router serves, by url path: read off its route
@@ -62,7 +59,7 @@ async fn routes() -> Vec<String> {
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn the_counter_counts_in_the_browser() {
 	let mut host = serve_site().await;
-	host.goto("/counter").await;
+	host.load("/counter").await;
 	// the first paint is the served page
 	host.find_text("Beets eaten today: 0").await;
 	// the boot: the entry resolves through `/package`, its `DomServer` lands the
@@ -70,13 +67,13 @@ async fn the_counter_counts_in_the_browser() {
 	host.painted_clean("/counter").await;
 	// the loop: a trusted click reaches the world, the script runs, the count
 	// repaints in place
-	host.click_text("Ate one").await.unwrap();
+	host.click_text("Ate one").await;
 	host.find_text("Beets eaten today: 1").await;
-	host.click_text("Ate one").await.unwrap();
+	host.click_text("Ate one").await;
 	host.find_text("Beets eaten today: 2").await;
-	host.click_text("Put one back").await.unwrap();
+	host.click_text("Put one back").await;
 	host.find_text("Beets eaten today: 1").await;
-	host.kill().await;
+	host.close().await;
 }
 
 /// A pinned scheme reaches the browser chrome: whatever the OS prefers, the
@@ -86,7 +83,7 @@ async fn the_counter_counts_in_the_browser() {
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn a_pinned_scheme_tints_the_browser() {
 	let mut host = serve_site().await;
-	host.goto("/counter?color-scheme=dark").await;
+	host.load("/counter?color-scheme=dark").await;
 	let tinted = async |host: &BrowserHost| {
 		host.find(r#"meta[name="theme-color"][data-scheme="dark"]"#)
 			.await
@@ -101,7 +98,7 @@ async fn a_pinned_scheme_tints_the_browser() {
 	// the world opens at the page's own url, its query included
 	host.painted("/counter?color-scheme=dark").await;
 	tinted(&host).await;
-	host.kill().await;
+	host.close().await;
 }
 
 /// The conformance probe over the whole site: every route's served page is
@@ -115,7 +112,7 @@ async fn every_route_adopts_untouched() {
 	let routes = routes().await;
 	routes.len().xpect_greater_than(3);
 	for route in &routes {
-		host.goto(route).await;
+		host.load(route).await;
 		host.painted_clean(route).await;
 	}
 	// the served menu button's own script survives the boot: a click still
@@ -128,5 +125,5 @@ async fn every_route_adopts_untouched() {
 		_ => "true",
 	};
 	rail.xpect_attr("aria-hidden", flipped).await;
-	host.kill().await;
+	host.close().await;
 }

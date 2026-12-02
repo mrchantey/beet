@@ -53,8 +53,8 @@ use beet_ui::prelude::*;
 ///
 /// `boot` is the page's [`BootPolicy`]: `immediate` (the default) puts the
 /// loader in the page, `intent` holds it until the first click or toggle of
-/// an element marked `data-beet-boot` ([`PreBoot::INTENT`], which the scene
-/// editor's disclosure carries), so a static page costs nothing until someone
+/// an element marked `data-beet-boot` ([`PreBoot::INTENT`], which an
+/// `EditButton` carries), so a static page costs nothing until someone
 /// reaches for edit mode; a returning editor, whose fork the served page does
 /// not show, boots at once either way. The pre-boot script precedes the
 /// loader so it is in place before anything can be clicked. Belongs in the

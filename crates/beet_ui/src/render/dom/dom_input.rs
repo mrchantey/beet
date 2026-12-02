@@ -23,7 +23,12 @@ use wasm_bindgen::JsCast;
 ///   target's entity, the press and release the terminal's hit test fires. The
 ///   composed event rather than the pointer pair, so a native control the
 ///   keyboard activates (Enter on a `<button>`, Space on a checkbox) and a
-///   programmatic `click()` reach the world exactly as a mouse does.
+///   programmatic `click()` reach the world exactly as a mouse does. A plain
+///   click on an internal link (same origin, a path with no file extension,
+///   no `target`, no `download`, no modifier key) has its page load prevented
+///   as it is dispatched and activates under [`InWorldLink`], so the world's
+///   navigator follows it with no page load; every other link keeps the
+///   browser's behavior.
 /// - `pointerover`/`pointerout` are [`PointerOver`]/[`PointerOut`].
 /// - `input`/`change` on a control write its live value into the entity's
 ///   [`Value`], the direct write typing makes on the terminal, no change
@@ -70,7 +75,10 @@ impl DomListeners {
 	/// Listen on `target` for everything the world maps.
 	fn listen(target: web_sys::Element) -> Self {
 		HtmlEventListener::queue()
-			.listen("click", target.clone())
+			.listen_filtered("click", target.clone(), |ev| {
+				follow_in_world(ev);
+				true
+			})
 			.listen("pointerover", target.clone())
 			.listen("pointerout", target.clone())
 			.listen("input", target.clone())
@@ -93,6 +101,72 @@ impl DomListeners {
 
 	/// The next queued event, if any.
 	fn try_next(&mut self) -> Option<web_sys::Event> { self.0.try_next_event() }
+}
+
+/// The property a `click` the listener took from the browser carries, read
+/// back as it is dispatched to the world.
+const IN_WORLD_LINK: &str = "beetInWorldLink";
+
+/// Within the browser's dispatch: a plain click on an internal link, judged
+/// from the anchor alone, has its page load prevented and is marked to be
+/// followed in world. A click a page script already prevented is left alone.
+fn follow_in_world(ev: &web_sys::Event) {
+	if ev.default_prevented() || !is_internal_link(ev) {
+		return;
+	}
+	ev.prevent_default();
+	js_sys::Reflect::set(ev, &IN_WORLD_LINK.into(), &true.into()).ok();
+}
+
+/// Whether `ev` is an unmodified primary click on an anchor the world painted
+/// to another page of this origin: no `target` but `_self`, no `download`, a
+/// path with no file extension, and not a fragment of the page already
+/// shown. An anchor no entity owns (one a page script added) is the
+/// browser's.
+fn is_internal_link(ev: &web_sys::Event) -> bool {
+	let Some(mouse) = ev.dyn_ref::<web_sys::MouseEvent>() else {
+		return false;
+	};
+	if mouse.button() != 0
+		|| mouse.ctrl_key()
+		|| mouse.meta_key()
+		|| mouse.shift_key()
+		|| mouse.alt_key()
+	{
+		return false;
+	}
+	let Some(anchor) = ev
+		.target()
+		.and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+		.and_then(|element| element.closest("a[href]").ok().flatten())
+		.and_then(|element| {
+			element.dyn_into::<web_sys::HtmlAnchorElement>().ok()
+		})
+	else {
+		return false;
+	};
+	let path = anchor.pathname();
+	let file = path
+		.rsplit('/')
+		.next()
+		.is_some_and(|segment| segment.contains('.'));
+	let same_page = !anchor.hash().is_empty()
+		&& path
+			== document_ext::window()
+				.location()
+				.pathname()
+				.unwrap_or_default()
+		&& anchor.search()
+			== document_ext::window()
+				.location()
+				.search()
+				.unwrap_or_default();
+	DomNode::painted_by(&anchor).is_some()
+		&& matches!(anchor.target().as_str(), "" | "_self")
+		&& !anchor.has_attribute("download")
+		&& document_ext::origin().is_ok_and(|origin| anchor.origin() == origin)
+		&& !file
+		&& !same_page
 }
 
 /// Tags whose activation the browser owns: Enter or Space on one clicks,
@@ -204,6 +278,16 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 		return;
 	};
 	match ev.type_().as_str() {
+		"click"
+			if js_sys::Reflect::get(ev, &IN_WORLD_LINK.into())
+				.is_ok_and(|mark| mark.is_truthy()) =>
+		{
+			world.entity_mut(root).insert(InWorldLink);
+			activate(world, root, target);
+			if let Ok(mut root) = world.get_entity_mut(root) {
+				root.remove::<InWorldLink>();
+			}
+		}
 		"click" | "keydown" => activate(world, root, target),
 		"pointerover" => {
 			world.entity_mut(target).trigger(PointerOver::new(root));

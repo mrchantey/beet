@@ -415,7 +415,8 @@ pub(crate) mod voice_test {
 			.register_type::<HangUpOnBye>()
 			.add_systems(PostUpdate, hear_bye);
 		let (mut app, router, _) = url_space_in(app, &[], chat).await;
-		let linked = crate::streaming::request_test::link(&mut app, store).await;
+		let linked =
+			crate::streaming::request_test::link(&mut app, store).await;
 		app.world_mut().entity_mut(router).insert((
 			store.clone(),
 			linked,

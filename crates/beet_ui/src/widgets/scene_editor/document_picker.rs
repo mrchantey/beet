@@ -14,20 +14,20 @@ use beet_scene::prelude::*;
 /// edits itself. Every scene opens the same whatever format it was compiled
 /// from.
 ///
-/// Below the rows, a new document: a path typed into the field and written
-/// into the package store as an authored document, a page under a routes
-/// directory serving at once, since the package compiles again and links,
-/// and nothing compiled is ever edited for it.
+/// Below the rows, a new document: a path typed into its labelled field and
+/// written into the package store as an authored document, a page under a
+/// routes directory serving at once, since the package compiles again and
+/// links, and nothing compiled is ever edited for it.
 #[template]
 pub fn DocumentPicker() -> impl Bundle {
 	rsx! {
 		<div {Classes::new([DOCUMENT_PICKER])}>
 			<div {DocumentPickerRows::default()}/>
 			<div {(Document::new(value!({ "path": "" })), Classes::new([DOCUMENT_PICKER_NEW]))}>
-				<TextField
+				<label>"New document"<TextField
 					field={FieldRef::new("path")}
 					placeholder={"routes/new-page.md".to_string()}
-				/>
+				/></label>
 				<Button action=true variant={ButtonVariant::Tonal} {NewDocument}>"Create"</Button>
 			</div>
 		</div>
@@ -89,20 +89,16 @@ pub(super) fn rebuild_document_pickers(
 	}
 }
 
-/// Observer: an activated row opens its document's scene in its editor.
+/// Observer: an activated row asks for its document's scene in the editor.
 fn open_on_activate(
 	ev: On<PointerUp>,
 	rows: Query<&DocumentPickerRow>,
-	editors: AncestorQuery<Entity, With<SceneEditorRoot>>,
 	mut commands: Commands,
 ) {
-	let target = ev.event_target();
-	let (Ok(row), Ok(editor)) = (rows.get(target), editors.get(target)) else {
+	let Ok(row) = rows.get(ev.event_target()) else {
 		return;
 	};
-	commands
-		.entity(editor)
-		.insert(SceneTarget::document(row.0.clone()));
+	commands.trigger(OpenSceneEditor(SceneTarget::document(row.0.clone())));
 }
 
 /// Observer: the create button writes an authored document at the path its

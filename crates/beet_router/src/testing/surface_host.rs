@@ -1,0 +1,127 @@
+//! [`SurfaceHost`]: the vocabulary a case written once drives every surface
+//! with.
+use beet_core::prelude::*;
+use bevy::input::keyboard::Key;
+
+/// A surface an acceptance case drives: the vocabulary a case written once
+/// needs on every surface. Generic rather than erased, so a case is an
+/// `async fn` over `impl SurfaceHost` instantiated once per surface, and the
+/// host's own methods stay reachable where a case inspects what only its
+/// surface can.
+///
+/// Text is matched as a person reads it: a terminal's scaled headings folded
+/// back to the text they were authored as, a browser's rendered text, and
+/// no-break spaces as spaces on both.
+#[allow(async_fn_in_trait)]
+pub trait SurfaceHost {
+	/// What tells one focused element from another: the entity on a surface
+	/// whose world the suite holds, the element's form name or text in a
+	/// browser.
+	type Focus: core::fmt::Debug + PartialEq;
+	/// Which surface this is, for the few expectations a case states per
+	/// surface.
+	const KIND: SurfaceKind;
+
+	/// Navigate to `path` on the app, waiting for its page.
+	async fn goto(&mut self, path: &str);
+	/// Load the current page again as the next session would: a browser's
+	/// page load, a terminal's process booted again over the same store, so
+	/// what survives is what was written.
+	async fn reload(&mut self);
+	/// Step back through the history.
+	async fn back(&mut self);
+	/// The current address within the app, its path and query.
+	async fn location(&mut self) -> String;
+	/// Click the first element showing `text`.
+	async fn click_text(&mut self, text: &str);
+	/// Activate the element showing `text` as a page script does, with no
+	/// pointer and the focus left where it is: an edit nobody's focused
+	/// control made.
+	async fn activate(&mut self, text: &str);
+	/// Follow the link reading `text`.
+	async fn click_link(&mut self, text: &str);
+	/// Click into the first form control holding `value`, or showing it as
+	/// its placeholder while empty, its caret at the end.
+	async fn click_control(&mut self, value: &str);
+	/// Click into the control the `nth` (0-based) label `label` names.
+	async fn click_control_of(&mut self, label: &str, nth: usize);
+	/// Choose `option` in the last select showing `current`.
+	async fn choose(&mut self, current: &str, option: &str);
+	/// Choose `option` in the select the first label `label` names, typing
+	/// to refine it as a keyboard user does.
+	async fn choose_of(&mut self, label: &str, option: &str);
+	/// Type `text` into the focused element.
+	async fn type_text(&mut self, text: &str);
+	/// Press `key` on the focused element.
+	async fn press(&mut self, key: Key);
+	/// Wait until the page shows `text`.
+	async fn wait_for(&mut self, text: &str) {
+		self.wait_for_count(text, 1).await
+	}
+	/// Wait until the page shows `text` at least `count` times.
+	async fn wait_for_count(&mut self, text: &str, count: usize);
+	/// Wait until the page no longer shows `text`.
+	async fn wait_for_absence(&mut self, text: &str);
+	/// Whether the page shows `text` now.
+	async fn shows(&mut self, text: &str) -> bool {
+		self.count_text(text).await > 0
+	}
+	/// How many times the page shows `text` now.
+	async fn count_text(&mut self, text: &str) -> usize;
+	/// How many `tag` elements the page holds.
+	async fn count_tag(&mut self, tag: &str) -> usize;
+	/// Wait until the page holds `count` elements of `tag`.
+	async fn wait_for_tags(&mut self, tag: &str, count: usize);
+	/// The element holding the keyboard focus.
+	async fn focused(&mut self) -> Self::Focus;
+	/// The document at `path` as the published store holds it: the store a
+	/// terminal runs over, which its edits write, or the one a browser's
+	/// page is served from, which its edits never reach.
+	async fn stored(&self, path: &str) -> TypedDocument;
+	/// Close the surface and the app behind it, failing on anything it
+	/// reported going wrong.
+	async fn close(self);
+}
+
+/// Which surface a [`SurfaceHost`] drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceKind {
+	/// A terminal over the store it was booted from: an edit writes the
+	/// published store, and a click lands on the text under it.
+	Terminal,
+	/// A browser tab: an edit writes the tab's own fork in front of the
+	/// published store, and a click lands on an element.
+	Browser,
+}
+
+/// Each case of a suite once per surface: a `terminal` module whose cases
+/// run in every test run, and a `browser` module whose cases are smoketests
+/// needing the wasm runtime and a browser. Each surface is booted by the
+/// suite's own `async fn` named after it, and each case is an `async fn`
+/// over `impl` [`SurfaceHost`] beside them.
+///
+/// ```ignore
+/// async fn terminal() -> TuiHost { .. }
+/// async fn browser() -> BrowserHost { .. }
+/// async fn boots(mut host: impl SurfaceHost) { .. }
+/// on_every_surface!(boots);
+/// ```
+#[macro_export]
+macro_rules! on_every_surface {
+	($($case:ident),* $(,)?) => {
+		mod terminal {
+			$(
+				#[beet_core::test(timeout_ms = 120_000)]
+				async fn $case() { super::$case(super::terminal().await).await }
+			)*
+		}
+		mod browser {
+			$(
+				#[beet_core::test(timeout_ms = 300_000)]
+				#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+				async fn $case() { super::$case(super::browser().await).await }
+			)*
+		}
+	};
+}
+pub use crate::on_every_surface;

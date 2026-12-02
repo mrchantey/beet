@@ -105,17 +105,27 @@ pub(crate) fn entry_dir(entry_path: &str) -> Result<AbsPath> {
 
 /// The `*entry` path argument, joined back into a path. Errors with usage if empty.
 pub(crate) fn entry_arg(parts: &RequestParts) -> Result<String> {
-	let entry = parts
-		.get_params("entry")
+	path_arg(parts, "entry", "entry-dir")
+}
+
+/// The `*name` path argument, joined back into a path. Errors with usage,
+/// naming it `usage`, if empty.
+pub(crate) fn path_arg(
+	parts: &RequestParts,
+	name: &str,
+	usage: &str,
+) -> Result<String> {
+	let path = parts
+		.get_params(name)
 		.map(|segments| segments.join("/"))
 		.unwrap_or_default();
-	if entry.is_empty() {
-		return Err(HttpError::bad_request(
-			"usage: beet <command> <entry-dir>",
-		)
+	if path.is_empty() {
+		return Err(HttpError::bad_request(format!(
+			"usage: beet <command> <{usage}>"
+		))
 		.into());
 	}
-	entry.xok()
+	path.xok()
 }
 
 /// Wait for the process [`CanonicalPort`] to register, ie the freshly booted

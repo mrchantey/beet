@@ -186,7 +186,9 @@ impl<'w, 's> DocumentQuery<'w, 's> {
 			let mut doc = Document::default();
 			let value = doc.insert(&field_path, init_value)?;
 			let out = func(value);
-			self.commands.entity(doc_entity).insert(doc);
+			// a tree released before the queue applies (a per-request layout
+			// once rendered) takes the document with it
+			self.commands.entity(doc_entity).try_insert(doc);
 			Ok(out)
 		} else {
 			Err(DocumentError::ObjectKeyNotFound {
@@ -385,6 +387,32 @@ impl<'w, 's> DocumentQuery<'w, 's> {
 #[cfg(all(test, feature = "json"))]
 mod test {
 	use super::*;
+
+	/// A field written where no document exists yet creates one, and an
+	/// entity released before that lands (a per-request layout once
+	/// rendered) takes it with it rather than failing the queue.
+	#[crate::test]
+	fn a_released_entity_takes_its_new_document() {
+		let mut world = World::new();
+		let entity = world.spawn_empty().id();
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>,
+				 mut commands: Commands,
+				 mut docs: DocumentQuery| {
+					commands.entity(entity).despawn();
+					docs.with_field(
+						entity,
+						&FieldRef::new("open").with_init(false),
+						|_| {},
+					)
+					.unwrap();
+				},
+				entity,
+			)
+			.unwrap();
+		world.get_entity(entity).is_err().xpect_true();
+	}
 
 	#[crate::test]
 	fn document_query_get_and_get_mut() {

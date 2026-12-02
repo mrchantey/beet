@@ -376,7 +376,7 @@ atproto = ["net", "json", "dag_cbor", "beet_net?/atproto", "beet_router?/atproto
 # QR rendering in the terminal, so `vault backup --qr` prints an identity's
 # backup for paper (`beet_net/qrcode`); the cli's png command adds `image`.
 qrcode = ["beet_net?/qrcode"]
-testing = ["beet_core/testing", "beet_net?/testing", "beet_ui?/testing"]
+testing = ["beet_core/testing", "beet_net?/testing", "beet_ui?/testing", "beet_router?/testing"]
 # no_std test runner for bare-metal consumers (eg the esp32 firmware): the beet
 # harness registering via `linkme` instead of `inventory`. See `beet_core`.
 testing_embedded = ["beet_core/testing_embedded"]
@@ -484,7 +484,7 @@ deploy = ["infra", "beet_infra?/deploy"]
 # every router.
 ooxml = ["ui", "beet_ui?/ooxml", "beet_router?/ooxml"]
 tungstenite = ["net", "beet_net?/tungstenite"]
-webdriver = ["net", "beet_net?/webdriver"]
+webdriver = ["net", "beet_net?/webdriver", "beet_router?/webdriver"]
 ureq = ["net", "beet_net?/ureq"]
 reqwest = ["net", "beet_net?/reqwest"]
 hyper = ["net", "beet_net?/hyper"]
@@ -867,40 +867,27 @@ path = "tests/beetmania_browser.rs"
 harness = false
 required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
 
-# the scene editor's browser half: the served page boots the wasm binary on intent,
-# adopts the served page invisibly, replays what was clicked while it loaded and
-# hides the published page from a returning editor. `tui` because the entry
-# refuses a binary that could paint on no surface. Built and run by
-# `just test-scene-editor-browser`.
+# the scene editor's embodiment gate on both surfaces: the on-disk
+# `examples/ui/scene_editor.bsx` entry, the editor opened by its url and the
+# edit loop, each shared case run in a terminal and in a real tab, beside the
+# cases only one surface can express (the tab's boot on intent, its invisible
+# adoption, its in-world links). The browser half is a smoketest built and
+# run by `just test-scene-editor-browser`.
 [[test]]
-name = "scene_editor_browser"
-path = "tests/scene_editor_browser.rs"
+name = "scene_editor"
+path = "tests/scene_editor.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "scene", "testing", "webdriver", "compile"]
 
-# the todo app in a real browser, the six terminal cases of `dynamic_view_tui`
-# in browser form, each edit persisting through a full reload
+# the embodiment gate on both surfaces: the on-disk `examples/ui/dynamic_view.bsx`
+# todo app, its schema and data documents and the schema-edit loop, each case
+# run in a terminal and in a real tab. The browser half is a smoketest built and
+# run by `just test-dynamic-view-browser`.
 [[test]]
-name = "dynamic_view_browser"
-path = "tests/dynamic_view_browser.rs"
+name = "dynamic_view"
+path = "tests/dynamic_view.rs"
 harness = false
-required-features = ["router", "style", "json", "fs", "http_server", "tui", "scene", "testing", "webdriver", "compile"]
-
-# the embodiment gate: the on-disk `examples/ui/dynamic_view.bsx` todo app, its
-# schema and data documents, and item 3's schema-edit loop through the terminal.
-[[test]]
-name = "dynamic_view_tui"
-path = "tests/dynamic_view_tui.rs"
-harness = false
-required-features = ["router", "style", "json", "fs", "tui_server", "testing", "compile"]
-
-# the scene editor's embodiment gate: the on-disk `examples/ui/scene_editor.bsx`
-# entry, the editor opened from its page and the edit loop through the terminal.
-[[test]]
-name = "scene_editor_tui"
-path = "tests/scene_editor_tui.rs"
-harness = false
-required-features = ["router", "style", "json", "fs", "tui_server", "scene", "testing", "compile"]
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "scene", "testing", "webdriver", "compile"]
 
 # The cross-transport analytics flow: an http request + web beacon persist to the
 # store (with prior data retained), the web half of the deploy skill's check `e`.

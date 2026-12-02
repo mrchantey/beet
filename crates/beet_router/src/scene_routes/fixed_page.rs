@@ -42,16 +42,26 @@ pub async fn FixedPage(cx: ActionContext<Request>) -> Result<PageRequest> {
 
 impl FixedPage {
 	/// Make the route its own render root with nothing to clean up after render,
-	/// the one difference from a per-request page.
+	/// the one difference from a per-request page, marked [`PersistentPage`].
 	///
 	/// Runs on add rather than per request so the tree is a [`RouteQuery`]
 	/// boundary from the moment it is spawned, and so a render never mutates the
 	/// route to serve it.
-	fn insert_page_root(entity: &mut EntityCommands) {
+	pub(crate) fn insert_page_root(entity: &mut EntityCommands) {
 		let id = entity.id();
-		entity.insert((PageRootOf(id), DespawnAfterRender::default()));
+		entity.insert((
+			PageRootOf(id),
+			DespawnAfterRender::default(),
+			PersistentPage,
+		));
 	}
 }
+
+/// Marks a route whose page is one live tree every request is served from
+/// ([`FixedPage`]): what a check scans as it stands rather than requesting,
+/// since its action may move what every surface viewing it shares.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct PersistentPage;
 
 #[cfg(test)]
 mod test {

@@ -19,7 +19,7 @@
 //! - the scene meta the compiler writes, [`Imports`] and [`Props`] (and
 //!   [`RequireCfg`]'s union), and the use site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`EntryDocument`],
-//!   [`Files`], [`Scenes`] and [`LoadSets`]
+//!   [`Files`], [`Scenes`], [`LoadSets`] and [`Edits`]
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out

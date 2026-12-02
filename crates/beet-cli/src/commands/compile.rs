@@ -85,14 +85,14 @@ pub async fn Publish(
 	format!("{compiled}\n{released}{published}").xok()
 }
 
-/// What the three verbs share: the package store's own PDS, and the compile
-/// of the entry the request names.
-struct CompileRun;
+/// What the verbs over a package's compiled form share: the package store's
+/// own PDS, and the compile of the entry the request names.
+pub(crate) struct CompileRun;
 
 impl CompileRun {
 	/// The PDS under the package store's `.beet/pds/`, a [`DryRunPds`] over
 	/// it for a dry run.
-	async fn pds(
+	pub(crate) async fn pds(
 		cx: &ActionContext<RequestParts>,
 		dry_run: bool,
 	) -> Result<Pds> {
@@ -112,18 +112,29 @@ impl CompileRun {
 		branch: Option<BranchName>,
 	) -> Result<CompileReport> {
 		let entry = FwdPath::new(crate::commands::entry_arg(&cx.input)?)?;
+		let (source, compiler) = Self::compiler(cx, pds, branch).await?;
+		let entry = compiler.entry_of(&source, &entry).await?;
+		compiler.compile(&source, &entry).await
+	}
+
+	/// The package store, and a compiler of its `branch` into `pds`.
+	pub(crate) async fn compiler(
+		cx: &ActionContext<RequestParts>,
+		pds: &Pds,
+		branch: Option<BranchName>,
+	) -> Result<(BlobStore, PackageCompiler)> {
 		let (source, parsers) = cx
 			.world()
 			.with(|world: &mut World| -> Result<_> {
 				(PackageStore::get(world)?, DocParsers::of(world)).xok()
 			})
 			.await?;
-		let mut compiler = PackageCompiler::new(parsers, pds.clone());
-		if let Some(branch) = branch {
-			compiler = compiler.with_branch(branch);
-		}
-		let entry = compiler.entry_of(&source, &entry).await?;
-		compiler.compile(&source, &entry).await
+		let compiler = PackageCompiler::new(parsers, pds.clone());
+		let compiler = match branch {
+			Some(branch) => compiler.with_branch(branch),
+			None => compiler,
+		};
+		(source, compiler).xok()
 	}
 }
 

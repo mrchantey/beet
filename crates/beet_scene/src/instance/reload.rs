@@ -30,6 +30,12 @@ impl Activation {
 	/// take the authored content again and its [`Ready`] fires again, the
 	/// state marked [`PersistOnReload`] carried across by key.
 	///
+	/// A reload replaces the use's subtree and nothing else: anything the
+	/// scene did outside it, a resource written, an entity spawned elsewhere,
+	/// a task still running, stays until the process restarts, the clean
+	/// slate. A builder staying inside its subtree is a contract for authors
+	/// that nothing checks.
+	///
 	/// The entry reloads as any other, its root's components the launch's:
 	/// a fresh root is stood up with those and the old one despawned, so its
 	/// servers close and rebind. Answers where the use now stands, the fresh

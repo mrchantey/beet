@@ -83,7 +83,8 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Imports>()
 			.register_type::<Props>()
 			.register_type::<Scenes>()
-			.register_type::<LoadSets>();
+			.register_type::<LoadSets>()
+			.register_type::<Edits>();
 	}
 }
 

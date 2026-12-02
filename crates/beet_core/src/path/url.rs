@@ -539,6 +539,16 @@ impl Url {
 		Self::build_query_string(&self.params)
 	}
 
+	/// The address within an origin, the path and any query, ie
+	/// `/edit?document=page.bsx`, what a tab's address bar shows past its
+	/// origin.
+	pub fn path_and_query(&self) -> String {
+		match self.query_string() {
+			query if query.is_empty() => self.path_string(),
+			query => format!("{}?{query}", self.path_string()),
+		}
+	}
+
 	/// The first path segment, if any.
 	pub fn first_segment(&self) -> Option<&str> {
 		self.path.first().map(|seg| seg.as_str())

@@ -107,8 +107,9 @@ impl CheckReport {
 	/// loads held in an [`Unregistered`] in every binary, so this, run by a
 	/// binary that registers everything, is where the typo it might be surfaces
 	/// as an error. It closes on the derived files the document declares, each
-	/// missing or stale one a diagnostic, which a narrowed pass skips since no
-	/// page edit changes them.
+	/// missing or stale one a diagnostic, and on the edits its package keeps in
+	/// front of a source that changed under them, which a narrowed pass skips
+	/// since no page edit changes them.
 	pub async fn check_routes(
 		world: &AsyncWorld,
 		root: Entity,
@@ -117,9 +118,13 @@ impl CheckReport {
 		report
 			.diagnostics
 			.extend(derived_file_diagnostics(world, root).await?);
-		report
-			.diagnostics
-			.extend(reload_leak_diagnostics(world, root).await?);
+		report.diagnostics.extend(
+			world
+				.with(move |world: &mut World| {
+					moved_edit_diagnostics(world, root)
+				})
+				.await?,
+		);
 		Ok(report)
 	}
 
@@ -294,83 +299,32 @@ async fn derived_file_diagnostics(
 	diagnostics.xok()
 }
 
-/// A [`ReloadLeak`](DiagnosticKind::ReloadLeak) for every document of the
-/// tree at `root` that leaves the world changed each time it is loaded and
-/// despawned ([`ReloadCheck`]), each loaded as the runtime loads it: a live
-/// use reloaded in place, and a page rendered through its route. The entry is
-/// the root of its tree, which a reload stands up afresh rather than in place,
-/// so it is not checked; a use or a page that does not build is the route
-/// checks' to report.
-async fn reload_leak_diagnostics(
-	world: &AsyncWorld,
+/// A [`MovedEdit`](DiagnosticKind::MovedEdit) for every edit the package
+/// linked at `root` keeps in front of a source that changed under it.
+fn moved_edit_diagnostics(
+	world: &mut World,
 	root: Entity,
 ) -> Result<Vec<Diagnostic>> {
 	let severity = world
-		.with(|world: &mut World| {
-			world
-				.get_resource::<RenderDiagnostics>()
-				.cloned()
-				.unwrap_or_default()
-				.severity(DiagnosticKind::ReloadLeak)
-		})
-		.await;
+		.get_resource::<RenderDiagnostics>()
+		.cloned()
+		.unwrap_or_default()
+		.severity(DiagnosticKind::MovedEdit);
+	let Some(linked) = world.get::<LinkedPackage>(root) else {
+		return Ok(Vec::new());
+	};
 	if severity == DiagnosticSeverity::Off {
 		return Ok(Vec::new());
 	}
-	let (uses, pages) = world
-		.with(move |world: &mut World| {
-			let uses = ReloadCheck::live_uses(world, root);
-			let pages = world
-				.with_state::<Query<(Entity, &ScenePage), Without<Retired>>, _>(
-					|routes| {
-						routes
-							.iter()
-							.map(|(entity, page)| {
-								(entity, page.document.clone())
-							})
-							.collect::<Vec<_>>()
-					},
-				);
-			(uses, pages)
-		})
-		.await;
-	let leak = |path: &FwdPath, accumulated: Vec<String>| {
-		(!accumulated.is_empty()).then(|| {
-			Diagnostic::new(
-				DiagnosticKind::ReloadLeak,
-				severity,
-				format!(
-					"`{path}` leaves the world changed each time it is loaded \
-					 and despawned, a builder reaching outside its subtree: {}",
-					accumulated.join("; ")
-				),
-			)
-		})
-	};
 	let mut diagnostics = Vec::new();
-	for (site, path) in uses {
-		match ReloadCheck::reload_use(world, site).await {
-			Ok(accumulated) => diagnostics.extend(leak(&path, accumulated)),
-			Err(err) => debug!("`{path}` is not reload checked: {err}"),
-		}
-	}
-	for (route, path) in pages {
-		let checked = ReloadCheck::run(world, || async move {
-			let PageRequest(content) = world
-				.entity(route)
-				.call::<Request, PageRequest>(Request::get("/"))
-				.await?;
-			world
-				.with(move |world: &mut World| {
-					despawn_ephemerals(world, content)
-				})
-				.await;
-			Ok(())
-		})
-		.await;
-		match checked {
-			Ok(accumulated) => diagnostics.extend(leak(&path, accumulated)),
-			Err(err) => debug!("`{path}` is not reload checked: {err}"),
+	for (path, edit) in linked.edits()?.0 {
+		if edit.source_moved()? {
+			let edited = &linked.package().scenes().0[&path];
+			diagnostics.push(Diagnostic::new(
+				DiagnosticKind::MovedEdit,
+				severity,
+				edit.moved(&path, edited)?,
+			));
 		}
 	}
 	diagnostics.xok()
@@ -423,7 +377,9 @@ async fn check_route(
 /// tree, with any build [`TemplateError`], is present to walk; the scan and the
 /// ephemeral cleanup share one world access. A build failure that surfaces as
 /// an `Err` (rather than riding `TemplateError`) folds in as an unknown-tag
-/// error so it is never silently dropped.
+/// error so it is never silently dropped. A [`PersistentPage`] is scanned as it
+/// stands and never requested: its tree is already built, and its action may
+/// move what every surface viewing it shares (the scene editor's target).
 async fn build_and_scan(
 	world: &AsyncWorld,
 	entity: Entity,
@@ -431,12 +387,26 @@ async fn build_and_scan(
 	route_tree: Arc<RouteTree>,
 	config: RenderDiagnostics,
 ) -> Vec<Diagnostic> {
-	let request = Request::get(path.with_leading_slash());
-	match world
-		.entity(entity)
-		.call::<Request, PageRequest>(request)
-		.await
-	{
+	let persistent = world
+		.with(move |world: &mut World| {
+			// a route a reload took since the pass began is no page to scan
+			world
+				.get_entity(entity)
+				.is_ok_and(|route| route.contains::<PersistentPage>())
+		})
+		.await;
+	let built = match persistent {
+		true => PageRequest(entity).xok(),
+		false => {
+			world
+				.entity(entity)
+				.call::<Request, PageRequest>(Request::get(
+					path.with_leading_slash(),
+				))
+				.await
+		}
+	};
+	match built {
 		Ok(PageRequest(content)) => {
 			world
 				.with(move |world: &mut World| {
@@ -887,6 +857,66 @@ mod test {
 
 	/// A router serving `post.md` of a store holding `files` at `post`, its
 	/// package linked.
+	/// An edit kept in front of a document whose source then changed is
+	/// reported, a warning naming the document and both scenes, until it is
+	/// discarded.
+	#[beet_core::test]
+	async fn reports_an_edit_whose_source_moved() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			("Card.bsx", "<i>one</i>"),
+			(
+				"main.bsx",
+				r#"<Router><Route path="card" {FixedPage}><Instance document="./Card"/></Route></Router>"#,
+			),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let body = DocParsers::of(&world)
+			.body(&MediaBytes::new_bsx("<i>two</i>"))
+			.unwrap();
+		let card = fwd_path!("Card.bsx");
+		world
+			.run_async_local_then(async move |_| {
+				linked.write_scene(&fwd_path!("Card.bsx"), &body).await
+			})
+			.await
+			.unwrap();
+		let moved = |report: &CheckReport| {
+			report
+				.diagnostics
+				.iter()
+				.filter(|diagnostic| {
+					diagnostic.kind == DiagnosticKind::MovedEdit
+				})
+				.map(|diagnostic| {
+					(diagnostic.severity, diagnostic.message.clone())
+				})
+				.collect::<Vec<_>>()
+		};
+		moved(&check(&mut world, root).await).xpect_empty();
+
+		store
+			.insert(&card, "<i>three</i>".to_string())
+			.await
+			.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+		let report = check(&mut world, root).await;
+		let moved = moved(&report);
+		moved.len().xpect_eq(1);
+		moved[0].0.xpect_eq(DiagnosticSeverity::Warn);
+		moved[0]
+			.1
+			.as_str()
+			.xpect_contains("`Card.bsx` changed under the edit");
+	}
+
 	async fn post_router(world: &mut World, files: &[(&str, &str)]) -> Entity {
 		let store = test_package::store(files).await;
 		let linked = test_package::link(world, &store).await;

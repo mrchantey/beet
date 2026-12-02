@@ -43,7 +43,7 @@ fn event_script_body(script: &str) -> String {
 /// it is [`ScriptConfig::default`], world-capable and unrestricted.
 pub(super) fn run_click_scripts(
 	ev: On<PointerDown>,
-	inert: InertQuery,
+	inert: AncestorQuery<(), With<Inert>>,
 	children: Query<&Children>,
 	events: Query<&OnEvent>,
 	text: ElementTextQuery,
@@ -51,7 +51,7 @@ pub(super) fn run_click_scripts(
 	mut commands: Commands,
 ) {
 	let host = ev.target;
-	if inert.is_inert(host) {
+	if inert.contains(host) {
 		return;
 	}
 	let config = configs.get(host).cloned().unwrap_or_default();

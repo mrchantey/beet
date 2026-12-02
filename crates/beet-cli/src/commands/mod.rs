@@ -3,6 +3,7 @@
 mod analytics;
 mod check;
 mod compile;
+mod edits;
 mod entry;
 mod export_pdf;
 mod export_static;
@@ -27,6 +28,7 @@ mod wasm_render_check;
 pub use analytics::*;
 pub use check::*;
 pub use compile::*;
+pub use edits::*;
 pub(crate) use entry::*;
 pub use export_pdf::*;
 pub use export_static::*;
@@ -50,6 +52,8 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<Compile>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
+			.register_type::<EditsList>()
+			.register_type::<EditsDiscard>()
 			.register_type::<ExportStatic>()
 			.register_type::<RunWasm>()
 			.register_type::<BuildWasm>()

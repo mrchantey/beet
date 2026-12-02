@@ -370,7 +370,7 @@ where
 #[cfg(feature = "std")]
 pub fn spawn<F>(fut: F) -> bevy::tasks::Task<F::Output>
 where
-	F: Future + 'static + MaybeSend + MaybeSync,
+	F: Future + 'static + MaybeSend,
 	F::Output: 'static + MaybeSend + MaybeSync,
 {
 	cfg_if! {

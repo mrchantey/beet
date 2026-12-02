@@ -106,6 +106,15 @@ impl SceneDocument {
 	/// The content id of the scene as it stands.
 	pub fn cid(&self) -> &Cid { &self.cid }
 
+	/// Whether every applied edit has been written, none waiting and none in
+	/// flight, so the package's scene is this one.
+	pub fn is_written(&self) -> bool { !self.unwritten && !self.writing }
+
+	/// Hold a write in flight that never lands: how a test stands in the
+	/// window between an editor's writes.
+	#[cfg(test)]
+	pub(crate) fn hold_write(&mut self) { self.writing = true; }
+
 	/// The scene as it stands, every applied edit in it.
 	///
 	/// ## Errors
@@ -234,7 +243,9 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 /// System: write each scene document holding an applied edit as its scene,
 /// into the package linked above it ([`LinkedPackage::write_scene`]), one
 /// write in flight per document, so a burst of keystrokes is a write or two
-/// and never one per key.
+/// and never one per key. Each write is followed as a store change is
+/// ([`PackageWatchPlugin::changed_above`]), so the package relinks and lists
+/// the edit, the uses already showing it sitting the reload out.
 pub(crate) fn write_scene_documents(world: &mut World) {
 	let due = world
 		.query::<(Entity, &SceneDocument)>()
@@ -265,6 +276,10 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 						world.get_mut::<SceneDocument>(host)
 					{
 						scene.writing = false;
+					}
+					// relinked, so the package lists the edit
+					if world.get_entity(host).is_ok() {
+						PackageWatchPlugin::changed_above(world, host);
 					}
 				})
 				.await;
@@ -889,6 +904,28 @@ mod test {
 			.unwrap()
 	}
 
+	/// Entity count per archetype, each named by its sorted component names,
+	/// so two worlds holding the same shapes compare equal.
+	fn archetypes(world: &World) -> Vec<(Vec<String>, u32)> {
+		let mut archetypes = world
+			.archetypes()
+			.iter()
+			.filter(|archetype| !archetype.is_empty())
+			.map(|archetype| {
+				let mut names = archetype
+					.components()
+					.iter()
+					.filter_map(|id| world.components().get_info(*id))
+					.map(|info| info.name().to_string())
+					.collect::<Vec<_>>();
+				names.sort();
+				(names, archetype.len())
+			})
+			.collect::<Vec<_>>();
+		archetypes.sort();
+		archetypes
+	}
+
 	fn entities(scene: &mut Value) -> SceneEntitiesMut<'_> {
 		SceneEntities::of_mut(scene).unwrap()
 	}
@@ -1026,7 +1063,7 @@ mod test {
 			);
 		})
 		.unwrap();
-		let planned = WorldRecord::of(&world);
+		let planned = archetypes(&world);
 		let cid = world.get::<SceneDocument>(host).unwrap().cid().clone();
 		let prefab = world
 			.resource::<PrefabCache>()
@@ -1036,7 +1073,7 @@ mod test {
 			Activation::reload(&mut world, site, prefab.clone()).unwrap();
 		}
 		world.flush();
-		WorldRecord::of(&world).xpect_eq(planned);
+		archetypes(&world).xpect_eq(planned);
 	}
 
 	/// An edit to a template invocation reloads the document's uses, since
@@ -1170,13 +1207,9 @@ mod test {
 			world.update_local();
 			AsyncRunner::settle_async_tasks(&mut world).await;
 		}
-		// the package record names the edit
-		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let relinked = world
-			.run_async_local_then(async move |_| linked.reread().await)
-			.await
-			.unwrap()
-			.expect("the record was rewritten");
+		// the package record names the edit, and this runtime followed its
+		// own write to it
+		let relinked = world.get::<LinkedPackage>(root).unwrap().clone();
 		relinked
 			.package()
 			.scene(&DocPath::from(fwd_path!("Card.bsx")))

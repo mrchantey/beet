@@ -51,11 +51,11 @@ pub struct CallOnStart;
 /// is [`Inert`].
 fn on_start_call(
 	ev: On<StartRunning<Request>>,
-	inert: InertQuery,
+	inert: AncestorQuery<(), With<Inert>>,
 	metas: Query<&ActionMeta>,
 	mut commands: Commands,
 ) -> Result {
-	if inert.is_inert(ev.entity) {
+	if inert.contains(ev.entity) {
 		return Ok(());
 	}
 	let parts = ev.with(|request| request.parts().clone())?;

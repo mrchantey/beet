@@ -14,6 +14,14 @@ use crate::prelude::ElementState;
 use crate::prelude::ElementStateMap;
 use beet_core::prelude::*;
 
+/// On a pointer while it activates a link its surface follows in world
+/// rather than leaving to its host: a booted browser tab's click on an
+/// internal link, whose page load the DOM listener prevented as the browser
+/// dispatched it. A surface whose host owns its links (a browser's) follows
+/// only a link activated under this mark; a terminal follows every one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
+pub struct InWorldLink;
+
 /// Keeps each element's [`ElementStateMap`] carrying
 /// [`Hovered`](ElementState::Hovered) while a pointer is over it, so `:hover`
 /// rules apply. [`PointerOver`]/[`PointerOut`] auto-propagate, so an element

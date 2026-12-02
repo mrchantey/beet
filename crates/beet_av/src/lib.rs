@@ -40,6 +40,10 @@ pub mod prelude {
 	))]
 	pub use crate::backend::*;
 	pub use crate::device::*;
+	// beet's own seam traits, named over bevy's same-named audio types, which
+	// the core prelude carries under a windowed build
+	pub use crate::device::AudioSink;
+	pub use crate::device::AudioSource;
 	pub use crate::process::*;
 	#[cfg(all(feature = "rig", not(target_arch = "wasm32")))]
 	pub use crate::rig::*;

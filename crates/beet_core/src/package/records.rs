@@ -105,6 +105,7 @@ entity_record! {
 		RequireCfg,
 		EntrySecrets,
 		LoadSets,
+		Edits,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
@@ -134,6 +135,7 @@ entity_record! {
 		RequireCfg,
 		EntrySecrets,
 		LoadSets,
+		Edits,
 	],
 	rkey: |body| {
 		let package = body.get::<Package>()?;
@@ -147,8 +149,10 @@ entity_record! {
 	/// releases whose document did not change point at the same record, so
 	/// nothing is duplicated and no path or version is folded into a key.
 	///
-	/// Pure content: where it came from is the package record's [`SceneRef`].
-	/// Beside the body's [`BlobRef`] sits the scene meta, what every
+	/// Its [`Provenance`] says when its content was first written and, for an
+	/// edit, names the scene it was edited from. Where the document stands in
+	/// a branch is the package record's [`SceneRef`]. Beside the body's
+	/// [`BlobRef`] sits the scene meta, what every
 	/// [`SceneMeta`] hoisted from this document alone, a plugin's under its
 	/// own lexicon and inert in a runtime without the plugin.
 	SceneRecord,

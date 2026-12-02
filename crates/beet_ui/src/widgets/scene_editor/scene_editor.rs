@@ -10,13 +10,16 @@ use beet_scene::prelude::*;
 /// beside the open scene's tree ([`SceneTree`]), the preview, and the
 /// inspector of the selected entity ([`EntityInspector`]).
 ///
-/// It is opened on a target, a scene with an entity selected in it
-/// ([`SceneTarget`] on its root, [`OpenSceneEditor`]), from three places: an
-/// [`EditButton`] an author puts anywhere, a point and edit gesture on
-/// anything rendered (an `EditButton` naming no document arms it), and the
-/// picker, which lists the editor's own documents too. The open scene is a
-/// [`SceneDocument`] as it stands before anything ran, every edit applied to
-/// each live use of it.
+/// It opens on a target, a scene with an entity selected in it, which is its
+/// route's url: the route (`beet_router`'s `SceneEditorPage`)
+/// reads the target from its request params and lands it as a
+/// [`SceneTarget`] on the editor's root, none showing the picker alone.
+/// Three places ask for it ([`OpenSceneEditor`]), each navigating to that
+/// url: an [`EditButton`] an author puts anywhere, a point and edit gesture
+/// on anything rendered (an `EditButton` naming no document arms it), and
+/// the picker, which lists the editor's own documents too. The open scene is
+/// a [`SceneDocument`] as it stands before anything ran, every edit applied
+/// to each live use of it.
 ///
 /// The preview is the running tree itself ([`ScenePreview`]), shown in the
 /// pane where it stands through a [`Portal`], so what it resolves by ancestry
@@ -25,7 +28,7 @@ use beet_scene::prelude::*;
 /// under the running tree's root.
 ///
 /// ```bsx
-/// <Route path="edit" {FixedPage}><SceneEditor/></Route>
+/// <Route path="edit" {SceneEditorPage}><SceneEditor/></Route>
 /// ```
 #[template]
 pub fn SceneEditor() -> impl Bundle {
@@ -35,6 +38,7 @@ pub fn SceneEditor() -> impl Bundle {
 				<DocumentPicker/>
 			</div>
 			<div {Classes::new([SCENE_EDITOR_TREE])}>
+				<SceneEditStatus/>
 				<SceneTree/>
 			</div>
 			<div {Classes::new([SCENE_EDITOR_PREVIEW])}>
@@ -47,9 +51,11 @@ pub fn SceneEditor() -> impl Bundle {
 	}
 }
 
-/// Marks a [`SceneEditor`]'s root: where its [`SceneTarget`] lands and the
-/// [`DocRef`] its widgets address the open scene through.
+/// Marks a [`SceneEditor`]'s root: where its route lands the
+/// [`SceneTarget`] it opens, and the [`DocRef`] its widgets address the open
+/// scene through. Removing the target closes the scene.
 #[derive(Debug, Default, Clone, Copy, Component)]
+#[component(on_add = hook_ext::observe(close_on_remove))]
 pub struct SceneEditorRoot;
 
 /// The entity a scene editor has selected, by file key, on the open scene's
@@ -62,11 +68,25 @@ pub struct SceneEditorRoot;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component)]
 pub struct SceneSelection(pub Option<EntityKey>);
 
-/// Opens every [`SceneEditor`] on `0`, ie from an [`EditButton`]: its target
-/// lands on each editor's root, and a router showing the editor on a route of
-/// its own navigates there.
+/// Asks for the [`SceneEditor`] opened on `0`, raised by an [`EditButton`],
+/// the point and edit gesture and the [`DocumentPicker`]: the router serving
+/// the editor navigates to its route's url for the target, which is what
+/// opens it.
 #[derive(Debug, Clone, Event)]
 pub struct OpenSceneEditor(pub SceneTarget);
+
+/// The scene editor's systems: each editor opened on its target, and the
+/// widgets it generates from what is open (the inspector, the picker, the
+/// edit status, the preview's portal). Run in each document sync pass, as
+/// the generations they are, and once more by a caller that opened an
+/// editor and answers with it at once, so the page shows what it opened.
+#[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SceneEditorSync;
+
+impl SceneEditorSync {
+	/// Run the editor's systems now, where an app registers them.
+	pub fn run(world: &mut World) { world.try_run_schedule(Self).ok(); }
+}
 
 /// Marks a use a [`SceneEditor`] previews: content being edited, so an
 /// editor within it is never opened.
@@ -75,7 +95,7 @@ pub struct Previewed;
 
 /// On a [`SceneEditor`]'s root: the open scene's host, and the use it
 /// previews, held [`Inert`] while it does.
-#[derive(Debug, Component)]
+#[derive(Debug, Clone, Copy, Component)]
 pub struct ScenePreviewOf {
 	/// The entity holding the open [`SceneDocument`].
 	pub host: Entity,
@@ -88,47 +108,93 @@ pub struct ScenePreviewOf {
 	pub held: bool,
 }
 
-/// Observer: open every editor on the target, but one inside a use an
-/// editor previews, which is content being edited and never an editor.
-pub(super) fn open_scene_editors(
-	ev: On<OpenSceneEditor>,
-	editors: Query<Entity, With<SceneEditorRoot>>,
-	previewed: AncestorQuery<(), With<Previewed>>,
+/// Observer: an editor whose target is removed closes its scene, its
+/// widgets bound to an empty document so each says it has none, leaving the
+/// picker alone. The preview is read here, while a despawning editor still
+/// holds it, so the use it held inert behaves again whatever became of the
+/// editor.
+fn close_on_remove(
+	ev: On<Remove<SceneTarget>>,
+	previews: Query<&ScenePreviewOf>,
 	mut commands: Commands,
 ) {
-	for editor in editors
-		.iter()
-		.filter(|editor| previewed.get(*editor).is_err())
-	{
-		commands.entity(editor).insert(ev.event().0.clone());
-	}
+	let editor = ev.event_target();
+	let preview = previews.get(editor).ok().copied();
+	commands.queue(move |world: &mut World| {
+		if let Some(preview) = preview {
+			preview.close(world);
+		}
+		if world.get_entity(editor).is_ok() {
+			let empty = world
+				.spawn((ChildOf(editor), Derived, Document::new(Value::Null)))
+				.id();
+			world
+				.entity_mut(editor)
+				.remove::<ScenePreviewOf>()
+				.insert(DocRef(empty));
+		}
+	});
 }
 
-/// System: open each editor whose target moved on its new scene: the scene
-/// document on a host of its own, the selection the target names, and the
-/// preview of a live use, or of a fresh one under the running tree's root
-/// where none is live. A scene whose set has not loaded loads first and
-/// opens once it has.
+/// System: open each editor whose target moved on its new scene
+/// ([`SceneEditorRoot::open`]), but one inside a use an editor previews,
+/// which is content being edited and never an editor.
 pub(super) fn open_scene_targets(world: &mut World) -> Result {
-	let targets = world
-		.query_filtered::<(Entity, &SceneTarget), (With<SceneEditorRoot>, Changed<SceneTarget>)>()
+	let editors = world
+		.query_filtered::<Entity, (With<SceneEditorRoot>, Changed<SceneTarget>)>(
+		)
 		.iter(world)
-		.map(|(editor, target)| (editor, target.clone()))
 		.collect::<Vec<_>>();
-	// an editor inside a previewed use is content being edited
-	let targets = world.with_state::<AncestorQuery<(), With<Previewed>>, _>(
+	let editors = world.with_state::<AncestorQuery<(), With<Previewed>>, _>(
 		|previewed| {
-			targets
+			editors
 				.into_iter()
-				.filter(|(editor, _)| previewed.get(*editor).is_err())
+				.filter(|editor| !previewed.contains(*editor))
 				.collect::<Vec<_>>()
 		},
 	);
-	for (editor, target) in targets {
+	for editor in editors {
+		SceneEditorRoot::open(world, editor)?;
+	}
+	Ok(())
+}
+
+impl SceneEditorRoot {
+	/// Open `editor` on its [`SceneTarget`]: the scene document on a host of
+	/// its own, the selection the target names, and the preview of a live
+	/// use, or of a fresh one under the running tree's root where none is
+	/// live. A target naming the scene already open moves the selection
+	/// alone. A scene whose set has not loaded loads first and opens once it
+	/// has, so a caller wanting it open at once loads the set before
+	/// ([`LinkedPackage::prefab`]).
+	///
+	/// ## Errors
+	/// Errors when no package is linked above the editor, or the scene does
+	/// not open.
+	pub fn open(world: &mut World, editor: Entity) -> Result {
+		let Some(target) = world.get::<SceneTarget>(editor).cloned() else {
+			return Ok(());
+		};
 		let linked = world.with_state::<LinkedPackageQuery, _>(|packages| {
 			packages.get(editor)
 		})?;
 		let document = DocPath::from(target.document.clone());
+		let shown = linked.package().scene(&document).ok().map(|(_, cid)| cid);
+		let open = world
+			.get::<ScenePreviewOf>(editor)
+			.map(|preview| preview.host)
+			.filter(|host| {
+				world.get::<SceneDocument>(*host).is_some_and(|scene| {
+					scene.path() == &target.document
+						&& Some(scene.cid()) == shown.as_ref()
+				})
+			});
+		if let Some(host) = open {
+			world
+				.entity_mut(host)
+				.insert(SceneSelection(target.entity.clone()));
+			return Ok(());
+		}
 		let Some(prefab) = linked.held(world, &document)? else {
 			// open once its set has loaded
 			world.run_async_local(async move |world: AsyncWorld| -> Result {
@@ -144,9 +210,27 @@ pub(super) fn open_scene_targets(world: &mut World) -> Result {
 					.await;
 				Ok(())
 			});
-			continue;
+			return Ok(());
 		};
-		close_preview(world, editor);
+		if let Some(preview) = world.entity_mut(editor).take::<ScenePreviewOf>()
+		{
+			preview.close(world);
+		}
+		// the empty document a closed editor's widgets were bound to, where
+		// the closed preview's host was not that
+		if let Some(empty) = world
+			.get::<DocRef>(editor)
+			.map(DocRef::document)
+			.and_then(|host| world.get_entity_mut(host).ok())
+			.filter(|host| !host.contains::<SceneDocument>())
+		{
+			empty.despawn();
+		}
+		debug!(
+			"the scene editor opens `{}` at {}",
+			prefab.path(),
+			prefab.cid()
+		);
 		let host = world.spawn((ChildOf(editor), Derived)).id();
 		SceneDocument::open(world, host, &prefab)?;
 		world
@@ -185,8 +269,8 @@ pub(super) fn open_scene_targets(world: &mut World) -> Result {
 			fresh,
 			held,
 		});
+		Ok(())
 	}
-	Ok(())
 }
 
 /// A live use of `path` apart from the editor: neither one built within it
@@ -214,26 +298,21 @@ fn live_use(
 	)
 }
 
-/// Close the editor's preview and its scene document: the use it held inert
-/// behaves again, and a use it built for the preview is despawned.
-fn close_preview(world: &mut World, editor: Entity) {
-	let Some(preview) = world.entity_mut(editor).take::<ScenePreviewOf>()
-	else {
-		return;
-	};
-	if let Ok(host) = world.get_entity_mut(preview.host) {
-		host.despawn();
-	}
-	match preview.fresh {
-		true => {
-			if let Ok(site) = world.get_entity_mut(preview.site) {
-				site.despawn();
-			}
+impl ScenePreviewOf {
+	/// Close the preview and its scene document: the use it held inert
+	/// behaves again, and a use built for the preview is despawned.
+	fn close(self, world: &mut World) {
+		if let Ok(host) = world.get_entity_mut(self.host) {
+			host.despawn();
 		}
-		false => {
-			if let Ok(mut site) = world.get_entity_mut(preview.site) {
+		let Ok(mut site) = world.get_entity_mut(self.site) else {
+			return;
+		};
+		match self.fresh {
+			true => site.despawn(),
+			false => {
 				site.remove::<Previewed>();
-				if preview.held {
+				if self.held {
 					site.remove::<Inert>();
 				}
 			}
@@ -247,7 +326,7 @@ fn close_preview(world: &mut World, editor: Entity) {
 pub(super) fn select_in_preview(
 	ev: On<PointerUp>,
 	world: &World,
-	editors: Query<(Entity, &ScenePreviewOf, &SceneTarget)>,
+	editors: Query<(&ScenePreviewOf, &SceneTarget)>,
 	parents: Query<&ChildOf>,
 	mut commands: Commands,
 ) {
@@ -256,7 +335,7 @@ pub(super) fn select_in_preview(
 	if ev.event_target() != pointed {
 		return;
 	}
-	for (editor, preview, current) in editors.iter() {
+	for (preview, current) in editors.iter() {
 		let previewed = parents
 			.iter_ancestors_inclusive(pointed)
 			.any(|ancestor| ancestor == preview.site);
@@ -270,9 +349,43 @@ pub(super) fn select_in_preview(
 					.insert(SceneSelection(target.entity));
 			}
 			Ok(target) => {
-				commands.entity(editor).insert(target);
+				commands.trigger(OpenSceneEditor(target));
 			}
 			Err(err) => debug!("{err}"),
+		}
+	}
+}
+
+/// Observer: a package reloading under an editor whose open scene it moved,
+/// a discarded edit or another runtime's, reopens the scene as the package
+/// now shows it, unless an edit of the editor's own is yet to be written.
+pub(super) fn follow_package_reload(
+	_ev: On<PackageReloaded>,
+	editors: Query<(Entity, &ScenePreviewOf), With<SceneTarget>>,
+	scenes: Query<&SceneDocument>,
+	linked: LinkedPackageQuery,
+	mut commands: Commands,
+) {
+	for (editor, preview) in editors.iter() {
+		let Ok(scene) = scenes.get(preview.host) else {
+			continue;
+		};
+		let moved = linked.get(editor).is_ok_and(|linked| {
+			linked
+				.package()
+				.scene(&DocPath::from(scene.path().clone()))
+				.is_ok_and(|(_, cid)| &cid != scene.cid())
+		});
+		if moved && scene.is_written() {
+			debug!(
+				"`{}` moved under the scene editor, which opens it again",
+				scene.path()
+			);
+			commands.queue(move |world: &mut World| {
+				if let Some(mut target) = world.get_mut::<SceneTarget>(editor) {
+					target.set_changed();
+				}
+			});
 		}
 	}
 }
@@ -376,13 +489,7 @@ mod test {
 	/// The use of the page the editor previews.
 	fn preview(world: &mut World) -> ScenePreviewOf {
 		let editor = test_ext::editor_root(world);
-		let preview = world.get::<ScenePreviewOf>(editor).unwrap();
-		ScenePreviewOf {
-			host: preview.host,
-			site: preview.site,
-			fresh: preview.fresh,
-			held: preview.held,
-		}
+		*world.get::<ScenePreviewOf>(editor).unwrap()
 	}
 
 	/// The editor previews the live use where it stands, held inert while
@@ -419,6 +526,69 @@ mod test {
 		world.get_entity(preview.site).is_err().xpect_true();
 	}
 
+	/// A target removed, a url naming no document, closes the scene: the
+	/// use behaves again and the picker stands alone.
+	#[beet_core::test]
+	async fn no_target_leaves_the_picker_alone() {
+		let (mut world, host) = test_ext::editor().await;
+		let preview = preview(&mut world);
+		let editor = test_ext::editor_root(&mut world);
+		world.entity_mut(editor).remove::<SceneTarget>();
+		test_ext::settle(&mut world).await;
+		world.get_entity(host).is_err().xpect_true();
+		let empty = world.get::<DocRef>(editor).unwrap().document();
+		world
+			.get::<Document>(empty)
+			.unwrap()
+			.0
+			.xpect_eq(Value::Null);
+		world.get::<ScenePreviewOf>(editor).xpect_none();
+		test_ext::render_charcell(&mut world)
+			.xpect_contains("No scene document to edit")
+			.xnot()
+			.xpect_contains("h1");
+		world.entity(preview.site).contains::<Inert>().xpect_false();
+		world
+			.query_once::<&DocumentPickerRow>()
+			.is_empty()
+			.xpect_false();
+	}
+
+	/// An editor despawned with its scene open, as an entry reload takes
+	/// it, closes without reaching for itself once gone.
+	#[beet_core::test]
+	async fn a_despawned_editor_closes_quietly() {
+		let (mut world, _) = test_ext::editor().await;
+		let preview = preview(&mut world);
+		let editor = test_ext::editor_root(&mut world);
+		world.entity_mut(editor).despawn();
+		test_ext::settle(&mut world).await;
+		world.entity(preview.site).contains::<Inert>().xpect_false();
+	}
+
+	/// A target naming the scene already open moves the selection alone,
+	/// keeping the scene and its preview.
+	#[beet_core::test]
+	async fn a_target_on_the_open_scene_selects() {
+		let (mut world, host) = test_ext::editor().await;
+		let heading = test_ext::key(&world, host, " h1");
+		let editor = test_ext::editor_root(&mut world);
+		world.entity_mut(editor).insert(SceneTarget {
+			document: test_ext::PAGE_PATH,
+			entity: Some(heading.clone()),
+		});
+		test_ext::settle(&mut world).await;
+		world
+			.get::<DocRef>(editor)
+			.unwrap()
+			.document()
+			.xpect_eq(host);
+		world
+			.get::<SceneSelection>(host)
+			.unwrap()
+			.xpect_eq(SceneSelection(Some(heading)));
+	}
+
 	/// Pointing at the preview selects what was pointed at.
 	#[beet_core::test]
 	async fn input_on_the_preview_selects() {
@@ -450,7 +620,7 @@ mod test {
 					      previewed: AncestorQuery<(), With<Previewed>>| {
 						actions
 							.iter()
-							.filter(|(entity, _)| previewed.get(*entity).is_err())
+							.filter(|(entity, _)| !previewed.contains(*entity))
 							.find(|(_, action)| {
 								action.0.as_ref().map(|path| path.to_string()).as_deref()
 									== document

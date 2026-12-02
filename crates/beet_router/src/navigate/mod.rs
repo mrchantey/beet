@@ -24,11 +24,11 @@ pub use navigator_plugin::*;
 mod page_host;
 #[cfg(feature = "std")]
 pub use page_host::*;
-// std-only: the scene editor shown on its own route when opened
+// std-only: the scene editor's route, its target the url's
 #[cfg(feature = "std")]
-mod open_scene_editor;
+mod scene_editor_page;
 #[cfg(feature = "std")]
-pub(crate) use open_scene_editor::*;
+pub use scene_editor_page::*;
 // std-only: link classification + OnOpenLink (needs beet_ui ElementQuery/LinkView).
 #[cfg(feature = "std")]
 mod open_link;

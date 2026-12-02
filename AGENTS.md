@@ -66,15 +66,15 @@ Situational cheatsheets, read before touching the subsystem:
 
 ## Testing
 
-- We use the custom `beet_core::testing` runner and matchers in all crates; all tests use `#[beet_core::test]` (inside `beet_core` itself, `#[crate::test]`, see its Cargo.toml).
-- Never test the whole workspace: specify the crate (`cargo test -p beet_core`) and `tail` the output (always with `just test-all`).
-- wasm tests: beet cannot run doctests, so always specify `--lib` or `--test` for wasm
+- All tests use the `beet_core::testing` runner and matchers, `#[beet_core::test]` (`#[crate::test]` inside `beet_core`).
+- Never test the whole workspace: name the crate (`cargo test -p beet_core`), and `tail` `just test-all`'s output.
+- wasm: beet cannot run doctests, so specify `--lib` or `--test`
 - for complex output use `.xpect_snapshot()`, updating with `--snap`
-- unit tests belong at the bottom of the file; the need for integration tests is rare
+- unit tests belong at the bottom of the file; the need for integration tests is rare, but for an example's acceptance suite: one case over `impl SurfaceHost` run on both surfaces (`beet_router`'s README)
 - Only test what needs testing (not accessors or builders). No `test` prefix: `adds_numbers`, not `test_adds_numbers`.
 - Matchers chain: `some().long().chain().xpect_contains("foo").xnot().xpect_contains("bar")`. They never replace `.unwrap()`/`.unwrap_err()` when you just want the value.
 - scene tests: `ScenePlugin::world()` (any plugin set's `world()`, ie `<(ScenePlugin, DocumentPlugin)>::world()`), insert required resources, then `world.spawn_template(rsx!{ <div/> }).unwrap()`
-- by default only test files are logged; use `--log-cases` to see individual cases
+- only test files are logged, `--log-cases` logs each case
 - site docs: `cargo run -p beet-cli -- check site` lints every route after a change under `site/`.
 
 ## Debugging

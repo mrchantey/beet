@@ -211,7 +211,7 @@ impl CallOnReady {
 /// request, unless the subtree is [`Inert`] or the build failed.
 fn on_ready_call(
 	ev: On<Ready>,
-	inert: InertQuery,
+	inert: AncestorQuery<(), With<Inert>>,
 	ancestors: Query<&ChildOf>,
 	errors: Query<(), With<TemplateError>>,
 	mut exit: MessageWriter<AppExit>,
@@ -219,7 +219,7 @@ fn on_ready_call(
 ) {
 	// an inert subtree runs nothing, and owes nothing on failure either:
 	// whoever built it holds the result.
-	if inert.is_inert(ev.entity) {
+	if inert.contains(ev.entity) {
 		return;
 	}
 	// a failed build never runs: exit with an error code. The error sits on the

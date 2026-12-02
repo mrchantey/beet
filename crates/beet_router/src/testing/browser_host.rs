@@ -1,0 +1,582 @@
+//! [`BrowserHost`]: an entry served as the binary serves it, driven in a real
+//! tab with trusted input.
+use super::*;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::webdriver::*;
+use beet_net::prelude::*;
+use beet_ui::prelude::*;
+use bevy::input::keyboard::Key;
+use core::ops::ControlFlow;
+use core::ops::Deref;
+use core::ops::DerefMut;
+
+/// A served example in a driven tab: the entry built and served as the
+/// binary serves it, its declared `<HttpServer>` on an OS port, the tab's
+/// console and responses collected. Derefs to the [`PageHarness`], so the
+/// whole webdriver surface (auto-waiting finds, trusted input, async
+/// matchers) is reachable for a case inspecting what only a browser can.
+///
+/// Its page loads boot the same entry in the tab, so a case also reads the
+/// runtime's console: what the DOM host adopted, replaced and patched when
+/// it painted ([`painted`](Self::painted)).
+pub struct BrowserHost {
+	/// The driven tab.
+	pub page: PageHarness,
+	console: Collector<ConsoleEntry>,
+	responses: Collector<ResponseEvent>,
+	/// Everything the console has said since the last page load, streamed as
+	/// it arrives for the person watching.
+	pub log: String,
+	/// Every error or warning the console has reported since the tab opened,
+	/// whatever the load, which [`close`](SurfaceHost::close) refuses on.
+	faults: Vec<String>,
+	/// The store the entry was built from, so a case reads back what the
+	/// server persisted.
+	pub store: BlobStore,
+}
+
+impl Deref for BrowserHost {
+	type Target = PageHarness;
+	fn deref(&self) -> &Self::Target { &self.page }
+}
+
+impl DerefMut for BrowserHost {
+	fn deref_mut(&mut self) -> &mut Self::Target { &mut self.page }
+}
+
+impl BrowserHost {
+	/// The wasm runtime the served pages boot (the build output the
+	/// examples' `wasm/beet-ui.wasm` links name).
+	pub const RUNTIME: &'static str = "target/wasm/beet-ui.wasm";
+	/// The recipe building [`RUNTIME`](Self::RUNTIME).
+	pub const BUILD_RECIPE: &'static str = "just build-wasm-ui";
+	/// How long a case waits for the tab to paint: the runtime fetched,
+	/// instantiated and booted through the served package store, generous
+	/// for a loaded host.
+	const PAINT_DEADLINE: Duration = Duration::from_secs(120);
+	/// How long a wait for text polls before it fails.
+	const TEXT_DEADLINE: Duration = Duration::from_secs(30);
+	/// The attribute a gesture marks the element it found with, so the
+	/// trusted click aims at exactly that one.
+	const TARGET: &'static str = "data-surface-target";
+
+	/// Serve the entry at `entry` within `store` and open a tab on nothing
+	/// yet, its collectors attached, so the first page load is watched from
+	/// its first byte. `command` is the route serving the pages of an entry
+	/// that is its own CLI (`serve`), empty for an entry whose root is its
+	/// server. Fails unless the wasm runtime the page boots is built, naming
+	/// the recipe.
+	pub async fn serve(store: BlobStore, entry: &str, command: &str) -> Self {
+		let runtime = AbsPath::new_workspace_rel(Self::RUNTIME).unwrap();
+		if !fs_ext::exists(&runtime).unwrap_or_default() {
+			panic!(
+				"missing wasm runtime `{runtime}`, run `{}`",
+				Self::BUILD_RECIPE
+			);
+		}
+		let page = Self::serve_entry(store.clone(), entry, command).await;
+		let console = page.console().await.unwrap();
+		let responses = page.responses().await.unwrap();
+		Self {
+			page,
+			console,
+			responses,
+			log: String::new(),
+			faults: Vec::new(),
+			store,
+		}
+	}
+
+	/// Serve the entry at `entry` within `store` as `beet --entry` would:
+	/// the package compiled and its entry loaded through the plain one-shot
+	/// path, its declared `<HttpServer>` booting on an OS port rather than
+	/// the default, so a suite never fights a running dev server. The load's
+	/// own call is held [`Inert`], since the process argv is the test
+	/// runner's, and the harness dispatches `<command> --server=http
+	/// --port=0` itself: request params rather than the process environment,
+	/// which every case in the process shares.
+	async fn serve_entry(
+		store: BlobStore,
+		entry: &str,
+		command: &str,
+	) -> PageHarness {
+		let entry = entry.to_string();
+		let request = Request::from_cli_str(
+			format!("{command} --server=http --port=0").trim(),
+		);
+		PageHarness::serve_app(move |app| {
+			app.add_plugins((
+				RouterPlugin,
+				material::MaterialStylePlugin::default(),
+			));
+			// the primary registration the binary spawns: it serves the
+			// page and boots the web runtime the page names
+			app.world_mut().spawn(
+				crate_registration!()
+					.with_feature("tui")
+					.with_feature("web")
+					.with_skip_prefix(),
+			);
+			app.world_mut().run_async_local(async move |world| {
+				let resolved =
+					ResolvedEntry::source(store, FwdPath::new(entry.as_str())?);
+				let root = entry_build::load_entry(
+					&world,
+					&resolved,
+					BlobCache::new(BlobStore::temp()),
+					(PackageStore, Inert),
+				)
+				.await?;
+				CallOnReady::call(world.entity(root), request).await
+			});
+		})
+		.await
+		.unwrap()
+	}
+
+	/// Load `path` in the tab, the log starting over so
+	/// [`painted`](Self::painted) reads this load's line and not a previous
+	/// one's.
+	pub async fn load(&mut self, path: &str) {
+		self.drain();
+		self.log.clear();
+		self.page.goto(path).await.unwrap();
+	}
+
+	/// Drain the console into the log, streaming each entry for the person
+	/// watching and keeping every error and warning aside, at the console's
+	/// level or the beet log line's.
+	pub fn drain(&mut self) {
+		for entry in self.console.drain() {
+			cross_log!("{}", entry.text);
+			if entry.is_error()
+				|| entry.is_warning()
+				|| entry.text.contains("ERROR")
+				|| entry.text.contains(" WARN ")
+			{
+				self.faults.push(entry.text.clone());
+			}
+			self.log.push_str(&entry.text);
+			self.log.push('\n');
+		}
+	}
+
+	/// Drain the console until `needle` appears in the log, failing on a
+	/// panic or the deadline; `each` runs between drains, for a case
+	/// sampling the page while it boots.
+	pub async fn console_until_with(
+		&mut self,
+		needle: &str,
+		mut each: impl AsyncFnMut(&PageHarness),
+	) {
+		let deadline = Instant::now() + Self::PAINT_DEADLINE;
+		while !self.log.contains(needle) {
+			self.drain();
+			if self.log.contains("panicked") {
+				panic!("the browser process panicked. console:\n{}", self.log);
+			}
+			if Instant::now() > deadline {
+				panic!(
+					"the console never said `{needle}`. console:\n{}",
+					self.log
+				);
+			}
+			each(&self.page).await;
+			time_ext::sleep(Duration::from_millis(100)).await;
+		}
+	}
+
+	/// Drain the console until `needle` appears in the log.
+	pub async fn console_until(&mut self, needle: &str) {
+		self.console_until_with(needle, async |_| {}).await
+	}
+
+	/// Wait for the DOM host to paint `path`, returning the line it logged
+	/// with what it adopted (see `DomHost`); `each` samples the page while it
+	/// boots.
+	pub async fn painted_with(
+		&mut self,
+		path: &str,
+		each: impl AsyncFnMut(&PageHarness),
+	) -> String {
+		let needle = format!("dom host painted {path} (");
+		self.console_until_with(&needle, each).await;
+		self.log
+			.lines()
+			.find(|line| line.contains(&needle))
+			.unwrap()
+			.to_string()
+	}
+
+	/// Wait for the DOM host to paint `path`, returning the line it logged.
+	pub async fn painted(&mut self, path: &str) -> String {
+		self.painted_with(path, async |_| {}).await
+	}
+
+	/// Wait for the DOM host to paint `path` by adopting the served page
+	/// whole: nothing replaced, nothing patched, the conformance measure of
+	/// an invisible boot.
+	pub async fn painted_clean(&mut self, path: &str) {
+		self.painted(path)
+			.await
+			.as_str()
+			.xpect_contains("0 replaced, 0 patched");
+	}
+
+	/// Take every response the page had fail since the last take, as
+	/// `{status} {url}`, so a case expecting one claims it before
+	/// [`close`](SurfaceHost::close) refuses the rest.
+	pub fn failed_responses(&mut self) -> Vec<String> {
+		self.responses
+			.drain()
+			.into_iter()
+			.filter(|response| response.is_error())
+			.map(|response| format!("{} {}", response.status, response.url))
+			.collect()
+	}
+
+	/// Take every request the page made since the last take, by url, so a
+	/// case can say a page was served with no request reaching the origin.
+	pub fn requested(&mut self) -> Vec<String> {
+		self.responses
+			.drain()
+			.into_iter()
+			.map(|response| response.url.to_string())
+			.collect()
+	}
+
+	/// The tab's rendered text, no-break spaces as spaces.
+	async fn text(&self) -> String {
+		self.evaluate_value("document.body ? document.body.innerText : ''")
+			.await
+			.unwrap()
+			.as_str()
+			.unwrap_or_default()
+			.replace('\u{a0}', " ")
+	}
+
+	/// Poll `done` over the tab's text until it passes, else fail naming
+	/// `waiting` and the text.
+	async fn text_until(
+		&mut self,
+		waiting: &str,
+		mut done: impl FnMut(&str) -> bool,
+	) {
+		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		loop {
+			self.drain();
+			let text = self.text().await;
+			if done(&text) {
+				return;
+			}
+			if Instant::now() > deadline {
+				panic!("{waiting}, the page reads:\n{text}");
+			}
+			time_ext::sleep(Duration::from_millis(100)).await;
+		}
+	}
+
+	/// Act on the element `find` (a script expression answering an element
+	/// or nothing) answers, marked so a trusted gesture aims at exactly it,
+	/// finding it afresh until `act` lands: a repaint may replace it between
+	/// the find and the gesture.
+	async fn on_marked(
+		&self,
+		find: &str,
+		mut act: impl AsyncFnMut(WebElement) -> Result,
+	) {
+		let target = Self::TARGET;
+		let mark = format!(
+			"(() => {{ document.querySelectorAll('[{target}]').forEach((el) => el.removeAttribute('{target}')); \
+			const el = ({find}); if (!el) return false; el.setAttribute('{target}', ''); return true; }})()"
+		);
+		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		let mut last = None;
+		while Instant::now() < deadline {
+			let marked = self
+				.evaluate_value(&mark)
+				.await
+				.ok()
+				.and_then(|found| found.as_bool().ok())
+				.unwrap_or_default();
+			if marked {
+				match self.page.try_find(&format!("[{target}]")).await {
+					Ok(element) => match act(element).await {
+						Ok(()) => return,
+						Err(err) => last = Some(err),
+					},
+					Err(err) => last = Some(err),
+				}
+			}
+			time_ext::sleep(Duration::from_millis(100)).await;
+		}
+		match last {
+			Some(err) => panic!("acting on `{find}` failed: {err}"),
+			None => panic!("nothing answered `{find}`"),
+		}
+	}
+
+	/// Choose `option` in the select `find` answers through the browser's
+	/// type-ahead, until the select `chosen` answers once it lands reads it:
+	/// a form regenerating its controls may replace the one typed into
+	/// before its choice lands, or because it did.
+	async fn choose_in(&self, find: &str, chosen: &str, option: &str) {
+		let target = Self::TARGET;
+		self.on_marked(find, async |element| {
+			element.type_ahead(option).await?;
+			time_ext::sleep(Duration::from_millis(300)).await;
+			let chosen = self
+				.evaluate_value(&format!(
+					"(() => {{ const marked = document.querySelector('[{target}]'); \
+					const select = marked && marked.isConnected ? marked : ({chosen}); \
+					return !!select && !!select.selectedOptions[0]?.textContent.startsWith({option:?}); }})()"
+				))
+				.await?
+				.as_bool()
+				.unwrap_or_default();
+			if !chosen {
+				// past the type-ahead's window, so the next try starts afresh
+				time_ext::sleep(Duration::from_millis(1100)).await;
+				bevybail!("the select did not keep {option:?}");
+			}
+			Ok(())
+		})
+		.await;
+	}
+
+	/// Click the element `find` answers with a trusted pointer.
+	async fn click_marked(&self, find: &str) {
+		self.on_marked(find, async |element| element.click().await)
+			.await;
+	}
+
+	/// Wait until the tab's console has been quiet a while, so the writes
+	/// its world had in flight (an editor's, written off a task one at a
+	/// time) have landed before a session ends.
+	async fn quiesce(&mut self) {
+		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		let mut heard = self.log.len();
+		let mut quiet_since = Instant::now();
+		while Instant::now() < deadline
+			&& quiet_since.elapsed() < Duration::from_millis(1500)
+		{
+			time_ext::sleep(Duration::from_millis(100)).await;
+			self.drain();
+			if self.log.len() != heard {
+				heard = self.log.len();
+				quiet_since = Instant::now();
+			}
+		}
+	}
+
+	/// Wait until a page that boots a runtime has painted, its loader in the
+	/// page or injected at once for a returning editor; a page booting on
+	/// intent, or not at all, is ready as it loads.
+	async fn settled(&mut self) {
+		let booting = self
+			.evaluate_value("!!document.querySelector('script[type=module]')")
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap_or_default();
+		if booting {
+			self.console_until("dom host painted ").await;
+		}
+	}
+}
+
+impl SurfaceHost for BrowserHost {
+	type Focus = String;
+	const KIND: SurfaceKind = SurfaceKind::Browser;
+
+	async fn goto(&mut self, path: &str) {
+		self.load(path).await;
+		self.settled().await;
+	}
+
+	async fn reload(&mut self) {
+		self.quiesce().await;
+		self.drain();
+		self.log.clear();
+		// a mark the old page carries and the reloaded one does not
+		self.evaluate("globalThis.beetReloading = true; location.reload()")
+			.await
+			.ok();
+		poll_ext::poll_async_with(
+			async || {
+				let loaded = self
+					.evaluate_value(
+						"!globalThis.beetReloading && document.readyState === 'complete'",
+					)
+					.await
+					.ok()
+					.and_then(|loaded| loaded.as_bool().ok())
+					.unwrap_or_default();
+				Ok(match loaded {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Self::PAINT_DEADLINE,
+			Duration::from_millis(100),
+		)
+		.await
+		.unwrap_or_else(|err| panic!("the page never reloaded: {err}"));
+		self.settled().await;
+	}
+
+	async fn back(&mut self) {
+		let before = self.location().await;
+		self.evaluate("history.back()").await.unwrap();
+		poll_ext::poll_async(async || {
+			Ok(match self.location().await == before {
+				true => ControlFlow::Continue(()),
+				false => ControlFlow::Break(()),
+			})
+		})
+		.await
+		.unwrap_or_else(|err| panic!("Back never left `{before}`: {err}"));
+	}
+
+	async fn location(&mut self) -> String {
+		self.evaluate_value("location.pathname + location.search")
+			.await
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.to_string()
+	}
+
+	async fn click_text(&mut self, text: &str) {
+		// the innermost element whose rendered text holds `text`, as a
+		// terminal clicks the cell its text starts at
+		self.click_marked(&format!(
+			"(() => {{ const shows = (el) => (el.innerText || '').replaceAll('\\u00a0', ' ').includes({text:?}); \
+			return [...document.body.querySelectorAll('*')].find((el) => shows(el) && ![...el.children].some(shows)); }})()"
+		))
+		.await;
+	}
+
+	async fn activate(&mut self, text: &str) {
+		self.evaluate(&format!(
+			"[...document.querySelectorAll('button, a, summary, [tabindex]')].find((el) => el.textContent.includes({text:?})).click()"
+		))
+		.await
+		.unwrap();
+	}
+
+	async fn click_link(&mut self, text: &str) {
+		self.click_marked(&format!(
+			"[...document.querySelectorAll('a')].find((link) => link.textContent.trim() === {text:?})"
+		))
+		.await;
+	}
+
+	async fn click_control(&mut self, value: &str) {
+		self.click_marked(&format!(
+			"[...document.querySelectorAll('input, textarea')].find((el) => el.value === {value:?} || (!el.value && el.placeholder === {value:?}))"
+		))
+		.await;
+		self.page.press(Key::End).await.unwrap();
+	}
+
+	async fn click_control_of(&mut self, label: &str, nth: usize) {
+		self.click_marked(&format!(
+			"[...document.querySelectorAll('label')].filter((label) => label.firstChild && label.firstChild.textContent.trim() === {label:?})[{nth}]?.querySelector('input, select, textarea')"
+		))
+		.await;
+	}
+
+	async fn choose(&mut self, current: &str, option: &str) {
+		let showing = |text: &str| {
+			format!(
+				"[...document.querySelectorAll('select')].filter((select) => select.selectedOptions[0]?.textContent.startsWith({text:?})).at(-1)"
+			)
+		};
+		self.choose_in(&showing(current), &showing(option), option)
+			.await;
+	}
+
+	async fn choose_of(&mut self, label: &str, option: &str) {
+		let labelled = format!(
+			"[...document.querySelectorAll('label')].find((label) => label.firstChild && label.firstChild.textContent.trim() === {label:?})?.querySelector('select')"
+		);
+		self.choose_in(&labelled, &labelled, option).await;
+	}
+
+	async fn type_text(&mut self, text: &str) {
+		for glyph in text.chars() {
+			self.page
+				.press(Key::Character(glyph.to_string().into()))
+				.await
+				.unwrap();
+		}
+	}
+
+	async fn press(&mut self, key: Key) { self.page.press(key).await.unwrap(); }
+
+	async fn wait_for_count(&mut self, text: &str, count: usize) {
+		self.text_until(
+			&format!("the page never showed {text:?} {count} times"),
+			|page| page.matches(text).count() >= count,
+		)
+		.await;
+	}
+
+	async fn wait_for_absence(&mut self, text: &str) {
+		self.text_until(&format!("the page kept showing {text:?}"), |page| {
+			!page.contains(text)
+		})
+		.await;
+	}
+
+	async fn count_text(&mut self, text: &str) -> usize {
+		self.text().await.matches(text).count()
+	}
+
+	async fn count_tag(&mut self, tag: &str) -> usize {
+		self.evaluate_value(&format!(
+			"document.querySelectorAll({tag:?}).length"
+		))
+		.await
+		.unwrap()
+		.as_u64()
+		.unwrap() as usize
+	}
+
+	async fn wait_for_tags(&mut self, tag: &str, count: usize) {
+		let deadline = Instant::now() + Self::TEXT_DEADLINE;
+		while self.count_tag(tag).await != count {
+			if Instant::now() > deadline {
+				panic!(
+					"the page never held {count} `{tag}`, but {}",
+					self.count_tag(tag).await
+				);
+			}
+			time_ext::sleep(Duration::from_millis(100)).await;
+		}
+	}
+
+	async fn focused(&mut self) -> String {
+		self.evaluate_value(
+			"document.activeElement.name || document.activeElement.textContent",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+	}
+
+	async fn stored(&self, path: &str) -> TypedDocument {
+		ExampleStore::document(&self.store, path).await
+	}
+
+	async fn close(mut self) {
+		self.drain();
+		self.faults.xpect_empty();
+		self.failed_responses().xpect_empty();
+		self.page.kill().await.unwrap();
+	}
+}

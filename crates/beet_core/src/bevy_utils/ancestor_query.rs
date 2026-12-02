@@ -66,6 +66,14 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 		bevybail!("No ancestor found matching query for entity {:?}", entity);
 	}
 
+	/// Whether `entity` or an ancestor matches the query, ie
+	/// `AncestorQuery<(), With<Inert>>` asking if a subtree is inert.
+	pub fn contains(&self, entity: Entity) -> bool {
+		self.ancestors
+			.iter_ancestors_inclusive(entity)
+			.any(|ancestor| self.query.contains(ancestor))
+	}
+
 	/// Get the [`Entity`] of the first ancestor (inclusive) matching the query,
 	/// the entity counterpart of [`get`](Self::get) for when the matched entity
 	/// itself is wanted rather than its query data (eg threading the matched
@@ -73,7 +81,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 	pub fn get_entity(&self, entity: Entity) -> Result<Entity> {
 		self.ancestors
 			.iter_ancestors_inclusive(entity)
-			.find(|ancestor| self.query.get(*ancestor).is_ok())
+			.find(|ancestor| self.query.contains(*ancestor))
 			.ok_or_else(|| {
 				bevyhow!("No ancestor found matching query for entity {entity}")
 			})
@@ -91,11 +99,11 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 		let matching_entity = self
 			.ancestors
 			.iter_ancestors_inclusive(entity)
-			.find(|&e| self.query.get(e).is_ok());
+			.find(|&ancestor| self.query.contains(ancestor));
 
-		if let Some(e) = matching_entity {
+		if let Some(matched) = matching_entity {
 			// Now get mutable access to the found entity
-			return self.query.get_mut(e).map_err(|e| e.into());
+			return self.query.get_mut(matched)?.xok();
 		}
 		bevybail!("No ancestor found matching query for entity {:?}", entity);
 	}
@@ -127,11 +135,11 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 		let matching_entity = self
 			.ancestors
 			.iter_ancestors(entity)
-			.find(|&e| self.query.get(e).is_ok());
+			.find(|&ancestor| self.query.contains(ancestor));
 
-		if let Some(e) = matching_entity {
+		if let Some(matched) = matching_entity {
 			// Now get mutable access to the found entity
-			return self.query.get_mut(e).map_err(|e| e.into());
+			return self.query.get_mut(matched)?.xok();
 		}
 		bevybail!("No ancestor found matching query for entity {:?}", entity);
 	}

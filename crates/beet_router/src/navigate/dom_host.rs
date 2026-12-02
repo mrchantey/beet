@@ -79,9 +79,8 @@ fn follow_landing(
 	info!("dom host landed {url}");
 	#[cfg(target_arch = "wasm32")]
 	{
-		let path = TabHistory::path(url);
-		if path != TabHistory::path(&Url::coerce(document_ext::location_path()))
-		{
+		let path = url.path_and_query();
+		if path != Url::coerce(document_ext::location_path()).path_and_query() {
 			history_ext::push(&path);
 		}
 	}
@@ -93,17 +92,6 @@ fn follow_landing(
 pub(crate) struct TabHistory(
 	beet_core::exports::SendWrapper<HtmlEventListener>,
 );
-
-#[cfg(target_arch = "wasm32")]
-impl TabHistory {
-	/// The address a tab shows for `url`, its path and query.
-	fn path(url: &Url) -> String {
-		match url.query_string() {
-			query if query.is_empty() => url.path_string(),
-			query => format!("{}?{query}", url.path_string()),
-		}
-	}
-}
 
 /// System: each [`DomHost`] listens for the tab's history moves.
 #[cfg(target_arch = "wasm32")]

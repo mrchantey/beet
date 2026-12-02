@@ -24,6 +24,8 @@ pub(crate) const DOCUMENT_PICKER: ClassName = ClassName::new_static("document-pi
 pub(crate) const DOCUMENT_PICKER_ROW: ClassName = ClassName::new_static("document-picker-row");
 /// The picker's new document control.
 pub(crate) const DOCUMENT_PICKER_NEW: ClassName = ClassName::new_static("document-picker-new");
+/// The open scene's edit status, above the tree.
+pub(crate) const SCENE_EDIT_STATUS: ClassName = ClassName::new_static("scene-edit-status");
 /// The inspector's column.
 pub(crate) const SCENE_EDITOR_INSPECTOR: ClassName = ClassName::new_static("scene-editor-inspector");
 /// The tree itself, the rows' holder.
@@ -58,7 +60,10 @@ pub(super) fn scene_editor_rules() -> Vec<Rule> {
 		scene_editor_tree_terminal(),
 		scene_editor_preview(),
 		scene_editor_inspector(),
+		document_picker(),
+		document_picker_new(),
 		document_picker_row(),
+		scene_editor_panes(),
 		scene_tree_row(),
 		scene_tree_row_active(),
 		scene_tree_row_selected(),
@@ -66,6 +71,7 @@ pub(super) fn scene_editor_rules() -> Vec<Rule> {
 		scene_inspector_header(),
 		scene_inspector_actions(),
 		scene_inspector_title(),
+		scene_edit_status(),
 	]
 }
 
@@ -142,6 +148,36 @@ fn scene_editor_preview() -> Rule {
 		.with_value(common_props::FlexGrowProp, 1_f32)
 		.with_value(common_props::MinWidth, Length::Px(0.))
 		.with_token(common_props::BackgroundColor, colors::SurfaceContainerLowest).unwrap()
+}
+
+/// The picker: its rows, then a line apart, the new document control.
+fn document_picker() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(DOCUMENT_PICKER))
+		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_value(common_props::FlexDirectionProp, Direction::Vertical)
+		.with_value(common_props::RowGapProp, Length::Rem(1.))
+}
+
+/// The new document control: its labelled field above its button.
+fn document_picker_new() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(DOCUMENT_PICKER_NEW))
+		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_value(common_props::FlexDirectionProp, Direction::Vertical)
+		.with_value(common_props::AlignItemsProp, AlignItems::Start)
+}
+
+/// The tree, the preview and the inspector: each a block holding what it
+/// generates, so its rows stack in document order.
+fn scene_editor_panes() -> Rule {
+	Rule::new()
+		.with_selector(Selector::AnyOf(vec![
+			Selector::class(SCENE_TREE),
+			Selector::class(SCENE_PREVIEW),
+			Selector::class(SCENE_INSPECTOR),
+		]))
+		.with_value(common_props::DisplayProp, Display::Block)
 }
 
 /// A picker row, a tree row's look.
@@ -246,4 +282,14 @@ fn scene_inspector_title() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_INSPECTOR_TITLE))
 		.with_token(TypographyProps, typography::TitleMedium).unwrap()
+}
+
+/// The edit status: its note above its button, the tree's column being
+/// narrow, and a gap before the tree.
+fn scene_edit_status() -> Rule {
+	Rule::new()
+		.with_selector(Selector::class(SCENE_EDIT_STATUS))
+		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_value(common_props::FlexDirectionProp, Direction::Vertical)
+		.with_value(common_props::AlignItemsProp, AlignItems::Start)
 }

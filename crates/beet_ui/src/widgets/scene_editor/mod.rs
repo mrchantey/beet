@@ -14,15 +14,16 @@
 //! preview follows each key; a reference or a number on blur, so a pick
 //! refined key by key restructures the scene once.
 //!
-//! The editor is no part of what it edits, never a toggle mounted over the
-//! page: it serves on a route of its own (`<SceneEditor/>` on a page) and is
-//! opened on a target ([`SceneTarget`](beet_scene::prelude::SceneTarget)) by
-//! an [`EditButton`], the point and edit gesture or its [`DocumentPicker`], and
-//! previews the running tree held [`Inert`](beet_core::prelude::Inert),
-//! input on it selecting. Selection is a [`SceneSelection`] on the open
+//! The editor is no part of what it edits: it serves on a route of its own,
+//! whose url names its target, a scene and an entity in it
+//! ([`SceneTarget`](beet_scene::prelude::SceneTarget)). An [`EditButton`],
+//! the point and edit gesture and its [`DocumentPicker`] open it by
+//! navigating there ([`OpenSceneEditor`]), and it previews the running tree
+//! held [`Inert`](beet_core::prelude::Inert), input on it selecting. Selection is a [`SceneSelection`] on the open
 //! scene's host, per document rather than global.
 mod document_picker;
 mod edit_button;
+mod edit_status;
 mod entity_inspector;
 mod scene_editor;
 mod scene_tree;
@@ -33,6 +34,7 @@ pub(crate) mod test_ext;
 
 pub use document_picker::*;
 pub use edit_button::*;
+pub use edit_status::*;
 pub use entity_inspector::*;
 pub use scene_editor::*;
 pub use scene_tree::*;
@@ -51,23 +53,38 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 		DocumentPicker,
 		ScenePreview,
 		EditButton,
+		SceneEditStatus,
 	)>()
-	.add_observer(open_scene_editors)
 	.add_observer(select_in_preview)
 	.add_observer(point_and_edit)
+	.add_observer(follow_package_reload)
+	// generations of the open scene, run in the document sync's rebuild phase
+	// so a control's edit and the widgets reading it agree within a pass, and
+	// in a schedule of their own a route runs once it opened an editor
+	// ([`SceneEditorSync`])
 	.add_systems(
-		Update,
-		(
-			open_scene_targets,
-			clear_stale_selections,
-			rebuild_inspectors,
-			sync_tree_selection,
-			rebuild_document_pickers,
-			portal_previews,
-		)
-			.chain(),
-	);
+		DocumentSync,
+		editor_systems().in_set(DocumentSyncSet::Rebuild),
+	)
+	.add_systems(SceneEditorSync, editor_systems());
 	app.world_mut()
 		.get_resource_or_init::<crate::prelude::RuleSet>()
 		.extend_rules(scene_editor_rules());
+}
+
+/// The editor's systems in order: each editor opened on its target, then the
+/// widgets generated from what is open.
+fn editor_systems()
+-> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+	(
+		open_scene_targets,
+		clear_stale_selections,
+		rebuild_inspectors,
+		sync_tree_selection,
+		rebuild_document_pickers,
+		rebuild_edit_statuses,
+		portal_previews,
+	)
+		.chain()
+		.into_configs()
 }

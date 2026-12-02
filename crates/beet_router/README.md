@@ -27,6 +27,10 @@ fn setup(mut commands: Commands) {
 
 Beyond dispatch it provides rendering route content into [`beet_ui`] scene trees, a package's pages served by `<RoutesDir>`, static site export, and an `embedded` route core for `no_std` targets.
 
+The scene editor serves on a route of its own, `<Route path="edit" {SceneEditorPage}><SceneEditor/></Route>`, its target the url's `document` and `entity` params, so opening it is navigating there and a reload, Back or a shared link reopens it.
+
+The `testing` feature is the acceptance harness: a case written once as an `async fn` over `impl SurfaceHost` runs in an in-process terminal (`TuiHost`) and, with `webdriver`, in a real tab (`BrowserHost`), `on_every_surface!` instantiating it per surface (the `testing` module docs).
+
 ## Params
 
 A request param is an input to whatever runs. An extractor declares a param by taking it. A route's params are the union over everything that runs for it, collected into one `ParamsPattern` that `--help`, the strict refusal and the `400` explanation all read, so none of them can disagree with what the route reads.
@@ -160,7 +164,7 @@ A content reload compiles the package again and links it, which spawns every dir
 
 ### Runtime routes
 
-No route is implicit, the runtime's own included: a router serves what its entry names. `<Status/>` answers the runtime's state at `/status` as the request accepts, a page for a person and json for a probe (the health check every deploy block points at); `<AnalyticsBeacon/>` takes the analytics script's posts at `/analytics`; `<ClientIoRoute/>` is the `/__client_io` channel a page or a runtime joins to hear the server's store change under `--watch`, declared under `bx:cfg="feature:client_io"` where a binary may lack it; `SiteLayout` renders the page's half (`ClientIoScript`) wherever the route and a watched store both exist, so no page places a reload script of its own. `Router::with_defaults()` is the router with its request logger, help and navigation middleware, and no routes.
+No route is implicit, the runtime's own included: a router serves what its entry names. `<Status/>` answers the runtime's state at `/status` as the request accepts, a page for a person and json for a probe (the health check every deploy block points at); `<AnalyticsBeacon/>` takes the analytics script's posts at `/analytics`; `<ClientIoRoute/>` is the `/__client_io` channel a page or a runtime joins to hear the server's store change under `--watch`, declared under `bx:cfg="feature:client_io"` where a binary may lack it; `SiteLayout` renders the page's half (`ClientIoScript`) wherever the route and a watched store both exist. `Router::with_defaults()` is the router with its request logger, help and navigation middleware, and no routes.
 
 ### Server islands
 

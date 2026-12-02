@@ -1,0 +1,36 @@
+//! The acceptance harness: a case written once drives every surface.
+//!
+//! Every piece an example is made of is unit-tested in its own crate; what
+//! only a suite over the *authored* entry can show is that the pieces
+//! assemble. Such a case is an `async fn` over `impl` [`SurfaceHost`], the
+//! vocabulary every surface shares (go to a path, reload, click a control by
+//! its text, type, press a key, wait for text and for its absence, read a
+//! document from the published store), instantiated once per surface:
+//! [`TuiHost`] boots the entry into an in-process terminal and drives it
+//! with terminal bytes, [`BrowserHost`] serves it as the binary does and
+//! drives a real tab with trusted input. Each host's own methods stay
+//! reachable for a case that inspects what only its surface can, the world
+//! in a terminal, adoption and the network in a browser.
+//!
+//! An example is booted from an in-memory copy of its files
+//! ([`ExampleStore`]), so every case is a first boot over the authored files
+//! alone and every write lands in memory.
+//!
+//! ```ignore
+//! async fn shows_the_rows(mut host: impl SurfaceHost) {
+//! 	host.wait_for("buy milk").await;
+//! 	host.close().await;
+//! }
+//! ```
+#[cfg(feature = "webdriver")]
+mod browser_host;
+mod example_store;
+mod surface_host;
+#[cfg(feature = "tui")]
+mod tui_host;
+#[cfg(feature = "webdriver")]
+pub use browser_host::*;
+pub use example_store::*;
+pub use surface_host::*;
+#[cfg(feature = "tui")]
+pub use tui_host::*;

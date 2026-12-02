@@ -1,6 +1,7 @@
 //! What a compiled scene carries and what its package record says of it:
-//! [`Imports`] and [`Props`], the scene meta; [`Scenes`] and [`LoadSets`], the
-//! package meta; and the use site's [`LoadRoot`] and [`Preload`].
+//! [`Imports`] and [`Props`], the scene meta; [`Scenes`], [`LoadSets`] and
+//! [`Edits`], the package meta; and the use site's [`LoadRoot`] and
+//! [`Preload`].
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
@@ -217,9 +218,9 @@ pub struct Scenes(pub BTreeMap<FwdPath, SceneRef>);
 
 /// A document of a package record or a release: its content-keyed scene
 /// record, its metadata, and the heads of the Automerge document it was
-/// compiled from, empty when it was not one. Provenance lives here, never on
-/// the scene record, which is pure content shared by any number of branches
-/// and releases.
+/// compiled from, empty when it was not one. Where the document stands in a
+/// branch is said here, never on the scene record, which is content shared
+/// by any number of branches and releases.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct SceneRef {
@@ -235,6 +236,17 @@ pub struct SceneRef {
 	/// The Automerge heads it was compiled at.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub heads: Vec<ChangeHash>,
+}
+
+impl SceneRef {
+	/// The cid of the scene's body, the scene record's rkey and what a load
+	/// set names it by.
+	///
+	/// ## Errors
+	/// Errors when the record's rkey is no cid.
+	pub fn body_cid(&self) -> Result<Cid> {
+		Cid::parse(self.record.uri.rkey().as_str())
+	}
 }
 
 /// `org.beet.core#loadSets`, on a package record: per document, everything
@@ -271,4 +283,64 @@ pub struct LoadSet {
 	/// registration before any body is fetched.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub requires: Option<SmolStr>,
+}
+
+/// `org.beet.core#edits`, on a package record: each document whose scene is
+/// an edit the user kept in front of its source, by path. An edit is the
+/// user's version, so a compile keeps it in [`Scenes`] and [`LoadSets`]
+/// whatever changed in the source, and records here what the source compiles
+/// to now, which discarding the edit restores.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct Edits(pub BTreeMap<FwdPath, Edit>);
+
+/// One kept edit of [`Edits`].
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct Edit {
+	/// The compiled scene the edit was first made from.
+	pub edited_from: StrongRef,
+	/// The scene the document's source compiles to now.
+	pub compiled: SceneRef,
+}
+
+impl Edit {
+	/// Whether the source changed under the edit since it was made, so the
+	/// edit no longer shadows the scene it was made from.
+	///
+	/// ## Errors
+	/// Errors when either record's rkey is no cid.
+	pub fn source_moved(&self) -> Result<bool> {
+		(Cid::parse(self.edited_from.uri.rkey().as_str())?
+			!= self.compiled.body_cid()?)
+		.xok()
+	}
+
+	/// What is said of an edit whose source moved under it, `edited` the
+	/// edit's own scene: the document, the edit and what its source compiles
+	/// to now.
+	///
+	/// ## Errors
+	/// Errors when a record's rkey is no cid.
+	pub fn moved(&self, path: &FwdPath, edited: &SceneRef) -> Result<String> {
+		format!(
+			"`{path}` changed under the edit kept in front of it: the edit is \
+			 {}, its source now compiles to {}; discard the edit to take the \
+			 source (`beet edits/discard`)",
+			edited.body_cid()?,
+			self.compiled.body_cid()?,
+		)
+		.xok()
+	}
 }

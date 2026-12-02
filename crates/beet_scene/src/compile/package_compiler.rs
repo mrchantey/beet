@@ -28,6 +28,13 @@ use bytes::Bytes;
 /// the time it was first written. Compiling twice writes nothing the second
 /// time.
 ///
+/// An edit is kept: a document whose scene an editor wrote
+/// ([`LinkedPackage::write_scene`]) is listed in the package record's
+/// [`Edits`], and every compile keeps that scene in front of what the source
+/// compiles to, recording the latter beside it, and warns once the source
+/// has changed under it, until the edit is discarded
+/// ([`LinkedPackage::discard_edit`]).
+///
 /// Nothing is lowered that did not change either: a compiler and its clones
 /// hold each document they compiled by its source's content, so compiling
 /// again after an edit lowers the edited document alone, every other scene
@@ -205,6 +212,32 @@ impl PackageCompiler {
 		}
 	}
 
+	/// The entry of the package holding `document` in `source`: the entry of
+	/// the nearest directory at or above the document's holding one.
+	///
+	/// ## Errors
+	/// Errors when no directory above holds an entry, or the nearest holds
+	/// several.
+	pub async fn entry_above(
+		&self,
+		source: &BlobStore,
+		document: &FwdPath,
+	) -> Result<FwdPath> {
+		let mut dir = document.parent();
+		while let Some(current) = dir {
+			if !Self::entries_in(source, &current, &self.parsers)
+				.await?
+				.is_empty()
+			{
+				return Self::find_entry(source, &current, &self.parsers).await;
+			}
+			dir = current.parent();
+		}
+		bevybail!(
+			"no package holds `{document}`: no directory above it holds an entry"
+		)
+	}
+
 	/// Whether the package record of `branch` no longer matches the branch
 	/// record beside it, or is missing, read from the package's space.
 	pub async fn is_stale(&self, branch: &Branch) -> Result<bool> {
@@ -367,7 +400,7 @@ impl PackageCompiler {
 			}
 			scenes.check_props(&documents)?;
 			scenes.check_cycles()?;
-			let load_sets = scenes.load_sets(&document_paths)?;
+			let mut load_sets = scenes.load_sets(&document_paths)?;
 			let package_meta = {
 				let types = self.parsers.types().clone();
 				let registry = types.read();
@@ -424,6 +457,14 @@ impl PackageCompiler {
 					heads: default(),
 				});
 			}
+			// an edit the user kept stays in front of what its source compiled to
+			let previous =
+				writer.existing::<PackageRecord>(&branch.rkey()).await?;
+			let edits = Self::keep_edits(
+				previous.as_ref(),
+				&mut scene_refs,
+				&mut load_sets,
+			)?;
 			let entry_document = EntryDocument(entry_path.clone());
 			let mut branch_body =
 				EntityBodyRecord::new(BranchRecord::COLLECTION)
@@ -455,6 +496,9 @@ impl PackageCompiler {
 			if !dependencies.0.is_empty() {
 				package_body.insert(&dependencies)?;
 			}
+			if !edits.0.is_empty() {
+				package_body.insert(&edits)?;
+			}
 			Self::copy::<Exports>(&declarations, &mut package_body, None)?;
 			Self::copy::<ExportRuntimes>(
 				&declarations,
@@ -465,6 +509,11 @@ impl PackageCompiler {
 			Self::copy::<EntrySecrets>(&entry_record, &mut package_body, None)?;
 			let package_ref =
 				writer.write::<PackageRecord>(package_body).await?;
+			for (path, edit) in &edits.0 {
+				if edit.source_moved()? {
+					warn!("{}", edit.moved(path, &scene_refs.0[path])?);
+				}
+			}
 
 			CompiledPackage {
 				files: source.files,
@@ -484,6 +533,51 @@ impl PackageCompiler {
 			}
 			.xok()
 		})
+	}
+
+	/// Keep each edit the `previous` package record lists in front of this
+	/// compile: its scene stays in `scenes` and in every load set, and the
+	/// scene its document compiled to now is recorded as the edit's
+	/// `compiled`, which a discard restores. An edit whose document is gone
+	/// goes with it.
+	fn keep_edits(
+		previous: Option<&PackageRecord>,
+		scenes: &mut Scenes,
+		load_sets: &mut LoadSets,
+	) -> Result<Edits> {
+		let Some(previous) = previous else {
+			return Edits::default().xok();
+		};
+		let (Some(edits), Some(shown)) = (
+			previous.body().try_get::<Edits>()?,
+			previous.body().try_get::<Scenes>()?,
+		) else {
+			return Edits::default().xok();
+		};
+		let mut kept = Edits::default();
+		for (path, edit) in edits.0 {
+			let (Some(compiled), Some(edited)) =
+				(scenes.0.get(&path).cloned(), shown.0.get(&path).cloned())
+			else {
+				warn!("the edit to `{path}` is dropped: it is no document now");
+				continue;
+			};
+			let (compiled_cid, edited_cid) =
+				(compiled.body_cid()?, edited.body_cid()?);
+			for set in load_sets.0.values_mut() {
+				for cid in
+					set.scenes.iter_mut().filter(|cid| **cid == compiled_cid)
+				{
+					*cid = edited_cid.clone();
+				}
+			}
+			scenes.0.insert(path.clone(), edited);
+			kept.0.insert(path, Edit {
+				edited_from: edit.edited_from,
+				compiled,
+			});
+		}
+		kept.xok()
 	}
 
 	/// Compile every document of `source`, the package entered at `entry`,
@@ -543,16 +637,7 @@ impl PackageCompiler {
 		dir: &FwdPath,
 		parsers: &DocParsers,
 	) -> Result<FwdPath> {
-		let listed = source.list_dir(dir).await?;
-		let entries = listed
-			.files
-			.iter()
-			.map(|file| dir.try_join(file.as_str()))
-			.collect::<Result<Vec<_>>>()?
-			.into_iter()
-			.filter(|path| PackageSource::is_entry(path, parsers))
-			.collect::<Vec<_>>();
-		match entries.as_slice() {
+		match Self::entries_in(source, dir, parsers).await?.as_slice() {
 			[entry] => entry.clone().xok(),
 			[] => bevybail!(
 				"`{dir}` holds no entry: a package's entry is its `{}` \
@@ -569,6 +654,25 @@ impl PackageCompiler {
 					.join(" and ")
 			),
 		}
+	}
+
+	/// Every entry document directly in `dir`.
+	async fn entries_in(
+		source: &BlobStore,
+		dir: &FwdPath,
+		parsers: &DocParsers,
+	) -> Result<Vec<FwdPath>> {
+		source
+			.list_dir(dir)
+			.await?
+			.files
+			.iter()
+			.map(|file| dir.try_join(file.as_str()))
+			.collect::<Result<Vec<_>>>()?
+			.into_iter()
+			.filter(|path| PackageSource::is_entry(path, parsers))
+			.collect::<Vec<_>>()
+			.xok()
 	}
 }
 

@@ -366,8 +366,8 @@ mod test {
 	#[beet_core::test]
 	async fn state_machine_scene_runs() {
 		run_scene(include_str!("../../tests/fixtures/state_machine.bsx"))
-		.await
-		.xpect_eq(Outcome::PASS);
+			.await
+			.xpect_eq(Outcome::PASS);
 	}
 
 	/// Malenia, mounted below the document root, is still the agent her

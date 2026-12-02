@@ -22,6 +22,8 @@ answers `did you mean --release?` rather than building a debug module.
     beet run-wasm <module.wasm>            # run a wasm test module
     beet check examples/beetmania           # lint a no-code site
     beet compile examples/beetmania         # compile it into ./.beet/pds
+    beet edits/list examples/ui            # the edits an editor kept in front of its sources
+    beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and one discarded
     beet export-static examples/beetmania   # write its dist/
     just build-wasm-min                    # the smallest browser runtime (target/wasm/beet-min.wasm)
     just build-wasm-full                   # ..and the kitchen sink (target/wasm/beet-full.wasm)
@@ -102,6 +104,8 @@ stays, an inert tag in a lean build.
 	<Compile/>
 	<Release/>
 	<Publish/>
+	<EditsList/>
+	<EditsDiscard/>
 	<AnalyticsReport/>
 	<ExportStatic/>
 	<ExportPdf/>

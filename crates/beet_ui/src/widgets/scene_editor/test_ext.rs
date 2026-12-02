@@ -40,6 +40,20 @@ fn editor_world() -> World {
 		.into_world()
 }
 
+/// Stands in for the editor's route, which a router serves: the target an
+/// [`OpenSceneEditor`] asks for lands on the editor, as navigating to the
+/// route's url lands it.
+fn open_as_its_route(
+	ev: On<OpenSceneEditor>,
+	editors: Query<Entity, With<SceneEditorRoot>>,
+	previewed: AncestorQuery<(), With<Previewed>>,
+	mut commands: Commands,
+) {
+	for editor in editors.iter().filter(|editor| !previewed.contains(*editor)) {
+		commands.entity(editor).insert(ev.event().0.clone());
+	}
+}
+
 /// [`PAGE`] compiled with an entry using it beside a [`SceneEditor`], the
 /// editor opened on the page and every widget settled: `(world, host)`, the
 /// host the open scene document's.
@@ -57,6 +71,7 @@ pub(super) async fn editor_over(main: &str) -> (World, Entity) {
 /// holds the plugins its surface paints with and [`SceneStorePlugin`]'s, the
 /// editor opened on the page: `(world, host)`.
 pub(crate) async fn editor_in(mut world: World, main: &str) -> (World, Entity) {
+	world.add_observer(open_as_its_route);
 	let store = BlobStore::temp();
 	for (path, text) in [(PAGE_PATH.as_str(), PAGE), ("main.bsx", main)] {
 		store
@@ -127,7 +142,7 @@ pub(crate) fn editor_root(world: &mut World) -> Entity {
 			 previewed: AncestorQuery<(), With<Previewed>>| {
 				editors
 					.iter()
-					.find(|editor| previewed.get(*editor).is_err())
+					.find(|editor| !previewed.contains(*editor))
 					.expect("no editor")
 			},
 		)

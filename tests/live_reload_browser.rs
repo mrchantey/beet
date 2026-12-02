@@ -327,7 +327,19 @@ async fn a_runtime_follows_an_edit_in_place() {
 	page.evaluate("window.kept = true").await.unwrap();
 
 	site.write("routes/index.md", index_md("second paint"));
-	page.find_text("second paint").await;
+	// the package compiles again in the tab first, seconds on a loaded host
+	poll_ext::poll_async_with(
+		async || {
+			Ok(match page.try_find_text("second paint").await {
+				Ok(_) => ControlFlow::Break(()),
+				Err(_) => ControlFlow::Continue(()),
+			})
+		},
+		Duration::from_secs(30),
+		poll_ext::DEFAULT_INTERVAL,
+	)
+	.await
+	.unwrap();
 	page.evaluate_value("window.kept === true")
 		.await
 		.unwrap()

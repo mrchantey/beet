@@ -9,7 +9,8 @@
 //!   working files, rewritten by every edit;
 //! - a **package record** ([`PackageRecord`], the same rkey) is that branch
 //!   compiled, its scenes and the package meta, stale once the branch moves
-//!   past the [`SourceBranch`] it names;
+//!   past the [`SourceBranch`] it names, each scene an editor wrote kept in
+//!   front of its source ([`Edits`]);
 //! - a **release** ([`ReleaseRecord`], `<package>:<version>`) is a package
 //!   record frozen under its version, its body copied whole, created and never
 //!   rewritten, the newest with no prerelease also copied to `latest`;

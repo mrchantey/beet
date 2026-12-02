@@ -238,10 +238,14 @@ impl BlobProvider for StoreFork {
 	}
 
 	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
-		let write = self.local.remove(path);
 		let fork = self.clone();
+		let path = path.clone();
 		Box::pin(async move {
-			write.await?;
+			// a key only the upstream holds has no local copy to remove
+			if !fork.local.exists(&path).await? {
+				return OK;
+			}
+			fork.local.remove(&path).await?;
 			fork.mark_written();
 			OK
 		})
@@ -336,6 +340,14 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_eq(Bytes::from_static(b"published"));
+		// a key only the upstream holds has no local copy, so a removal
+		// changes nothing, as a repo releasing a blob it never copied does
+		fork.remove(&fwd_path!("upstream.txt")).await.unwrap();
+		upstream
+			.exists(&fwd_path!("upstream.txt"))
+			.await
+			.unwrap()
+			.xpect_true();
 	}
 
 	/// A listing is the union, each key once, and a subdir scopes both halves.

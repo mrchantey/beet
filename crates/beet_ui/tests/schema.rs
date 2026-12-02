@@ -117,7 +117,7 @@ fn rust_template_forwards_attributes() {
 
 #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
 #[reflect(Component, Default)]
-struct Slider {
+struct Dial {
 	value: i64,
 }
 
@@ -127,10 +127,10 @@ fn component_field_binds_document() {
 	world
 		.resource_mut::<AppTypeRegistry>()
 		.write()
-		.register::<Slider>();
+		.register::<Dial>();
 	let doc = world.spawn(Document::new(value!({ "level": 9i64 }))).id();
-	// `<Slider value=@doc:level>` binds document `level` to `Slider.value`, both ways.
-	let bytes = MediaBytes::new_bsx("<Slider value=@doc:level/>");
+	// `<Dial value=@doc:level>` binds document `level` to `Dial.value`, both ways.
+	let bytes = MediaBytes::new_bsx("<Dial value=@doc:level/>");
 	let root = {
 		let mut entity = world.spawn(ChildOf(doc));
 		ParseContext::new(&mut entity, &bytes).parse().unwrap();
@@ -143,7 +143,7 @@ fn component_field_binds_document() {
 	let slider = root;
 	world
 		.entity(slider)
-		.get::<Slider>()
+		.get::<Dial>()
 		.unwrap()
 		.value
 		.xpect_eq(9);

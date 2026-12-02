@@ -1031,7 +1031,7 @@ async fn step_until(app: &mut App, host: Entity, needle: &str) -> String {
 
 #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
 #[reflect(Component, Default)]
-struct Slider {
+struct Dial {
 	value: i64,
 }
 
@@ -1206,16 +1206,16 @@ fn resource_tag_binding_attr_error() {
 #[beet_core::test]
 fn binding_comp_attribute_targets_element() {
 	let mut world = world();
-	register::<Slider>(&mut world);
+	register::<Dial>(&mut world);
 	let root = spawn_bsx(
 		&mut world,
-		"<input value=@comp:Slider.value {Slider{value:2}}/>",
+		"<input value=@comp:Dial.value {Dial{value:2}}/>",
 	);
 	world.update_local();
 	render_html(&mut world, root).xpect_contains("value=\"2\"");
 
 	// reactive: a component edit reaches the rendered attribute
-	world.entity_mut(root).get_mut::<Slider>().unwrap().value = 7;
+	world.entity_mut(root).get_mut::<Dial>().unwrap().value = 7;
 	world.update_local();
 	render_html(&mut world, root).xpect_contains("value=\"7\"");
 }
@@ -1223,11 +1223,11 @@ fn binding_comp_attribute_targets_element() {
 #[beet_core::test]
 fn binding_entity_selector_text() {
 	let mut world = world();
-	register::<Slider>(&mut world);
+	register::<Dial>(&mut world);
 	// the text binds the `bx:ref`-named entity's component via `@entity:name::`
 	let root = spawn_bsx(
 		&mut world,
-		"<div><input bx:ref=\"slider\" {Slider{value:4}}/><span>{@entity:slider::Slider.value}</span></div>",
+		"<div><input bx:ref=\"slider\" {Dial{value:4}}/><span>{@entity:slider::Dial.value}</span></div>",
 	);
 	world.update_local();
 	let children = world
@@ -1241,7 +1241,7 @@ fn binding_entity_selector_text() {
 	read_i64(&world, text).xpect_eq(4);
 
 	// reactive: the named component's edit reaches the text
-	world.entity_mut(input).get_mut::<Slider>().unwrap().value = 6;
+	world.entity_mut(input).get_mut::<Dial>().unwrap().value = 6;
 	world.update_local();
 	read_i64(&world, text).xpect_eq(6);
 }
@@ -1249,22 +1249,15 @@ fn binding_entity_selector_text() {
 #[beet_core::test]
 fn binding_comp_spread_tuple() {
 	let mut world = world();
-	register::<Slider>(&mut world);
+	register::<Dial>(&mut world);
 	// the tuple pairs the component insert with its binding, same entity
-	let root = spawn_bsx(
-		&mut world,
-		"<entity {(Slider{value:3}, @comp:Slider.value)}/>",
-	);
+	let root =
+		spawn_bsx(&mut world, "<entity {(Dial{value:3}, @comp:Dial.value)}/>");
 	world.update_local();
-	world
-		.entity(root)
-		.get::<Slider>()
-		.unwrap()
-		.value
-		.xpect_eq(3);
+	world.entity(root).get::<Dial>().unwrap().value.xpect_eq(3);
 	read_i64(&world, root).xpect_eq(3);
 
-	world.entity_mut(root).get_mut::<Slider>().unwrap().value = 8;
+	world.entity_mut(root).get_mut::<Dial>().unwrap().value = 8;
 	world.update_local();
 	read_i64(&world, root).xpect_eq(8);
 }
@@ -1276,18 +1269,18 @@ fn binding_comp_spread_tuple() {
 fn binding_comp_document_root() {
 	for name in ["BuildRoot", "SnippetRoot"] {
 		let mut world = world();
-		register::<Slider>(&mut world);
+		register::<Dial>(&mut world);
 		let root = spawn_bsx(
 			&mut world,
 			&format!(
-				"<section {{Slider{{value:4}}}}><span>{{@entity:{name}::Slider.value}}</span></section>"
+				"<section {{Dial{{value:4}}}}><span>{{@entity:{name}::Dial.value}}</span></section>"
 			),
 		);
 		world.update_local();
 		let span = world.entity(root).get::<Children>().unwrap()[0];
 		let text = world.entity(span).get::<Children>().unwrap()[0];
 		read_i64(&world, text).xpect_eq(4);
-		world.entity_mut(root).get_mut::<Slider>().unwrap().value = 6;
+		world.entity_mut(root).get_mut::<Dial>().unwrap().value = 6;
 		world.update_local();
 		read_i64(&world, text).xpect_eq(6);
 	}
@@ -1302,11 +1295,11 @@ struct Router;
 #[beet_core::test]
 fn binding_comp_router_lazy() {
 	let mut world = world();
-	register::<Slider>(&mut world);
+	register::<Dial>(&mut world);
 	// build detached: no `Router` ancestor yet, the binding stays silent
 	let input =
-		spawn_bsx(&mut world, "<input value=@entity:Router::Slider.value/>");
-	let router = world.spawn((Router, Slider { value: 5 })).id();
+		spawn_bsx(&mut world, "<input value=@entity:Router::Dial.value/>");
+	let router = world.spawn((Router, Dial { value: 5 })).id();
 	world.update_local();
 	world.with_state::<AttributeQuery, _>(|query| {
 		query
@@ -1331,7 +1324,7 @@ fn binding_comp_router_lazy() {
 	});
 
 	// reactive: a component edit on the router reaches the attribute
-	world.entity_mut(router).get_mut::<Slider>().unwrap().value = 7;
+	world.entity_mut(router).get_mut::<Dial>().unwrap().value = 7;
 	world.update_local();
 	world.with_state::<AttributeQuery, _>(|query| {
 		query
@@ -1346,21 +1339,21 @@ fn binding_comp_router_lazy() {
 #[beet_core::test]
 fn component_tag_binding_doc() {
 	let mut world = world();
-	register::<Slider>(&mut world);
+	register::<Dial>(&mut world);
 	let doc = world.spawn(Document::new(value!({ "level": 7i64 }))).id();
 	let slider =
-		spawn_bsx_under(&mut world, Some(doc), "<Slider value=@doc:level/>");
+		spawn_bsx_under(&mut world, Some(doc), "<Dial value=@doc:level/>");
 	world.update_local();
 	world.update_local();
 	world
 		.entity(slider)
-		.get::<Slider>()
+		.get::<Dial>()
 		.unwrap()
 		.value
 		.xpect_eq(7);
 
 	// write-back: a component edit reaches the document
-	world.entity_mut(slider).get_mut::<Slider>().unwrap().value = 42;
+	world.entity_mut(slider).get_mut::<Dial>().unwrap().value = 42;
 	world.update_local();
 	world.update_local();
 	world
@@ -1375,13 +1368,13 @@ fn component_tag_binding_doc() {
 #[beet_core::test]
 fn component_tag_binding_res() {
 	let mut world = theme_world();
-	register::<Slider>(&mut world);
-	let slider = spawn_bsx(&mut world, "<Slider value=@res:Theme.contrast/>");
+	register::<Dial>(&mut world);
+	let slider = spawn_bsx(&mut world, "<Dial value=@res:Theme.contrast/>");
 	world.update_local();
 	world.update_local();
 	world
 		.entity(slider)
-		.get::<Slider>()
+		.get::<Dial>()
 		.unwrap()
 		.value
 		.xpect_eq(5);
@@ -1393,7 +1386,7 @@ fn component_tag_binding_res() {
 	world.update_local();
 	world
 		.entity(slider)
-		.get::<Slider>()
+		.get::<Dial>()
 		.unwrap()
 		.value
 		.xpect_eq(9);

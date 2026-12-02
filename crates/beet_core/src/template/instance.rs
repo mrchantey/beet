@@ -25,8 +25,10 @@ use crate::prelude::*;
 // a document is serde's, so a build without it holds the reference as data
 #[cfg_attr(feature = "serde", component(on_insert = hook_ext::component_hook(|instance: &Instance| {
 	let props = instance.props.clone();
+	// a use despawned before the queue applies (a per-request layout
+	// released after its render) takes nothing with it
 	move |entity: &mut EntityCommands| {
-		entity.insert((Document::new(Value::Map(props)), PropsDocument));
+		entity.try_insert((Document::new(Value::Map(props)), PropsDocument));
 	}
 })))]
 pub struct Instance {

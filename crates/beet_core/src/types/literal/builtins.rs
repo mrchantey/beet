@@ -7,6 +7,7 @@ use crate::prelude::*;
 use bevy::reflect::PartialReflect;
 use bevy::reflect::TypePath;
 use core::any::TypeId;
+use core::str::FromStr;
 use core::time::Duration;
 
 /// The entries beet owns, built once for [`LiteralParser`]'s table.
@@ -19,6 +20,7 @@ pub(super) fn builtins() -> HashMap<TypeId, LiteralParser> {
 	add_strings(&mut table);
 	add_domain(&mut table);
 	add_atproto(&mut table);
+	add_package_names(&mut table);
 	table.0
 }
 
@@ -50,6 +52,19 @@ impl Table {
 			LiteralParser::new(parse).with_hint(hint),
 		);
 		self
+	}
+
+	/// `T` parses from the string it is written as, through its [`FromStr`],
+	/// and is written as `hint` says: a validated string primitive, which
+	/// refuses a malformed string at load rather than storing it.
+	fn add_parsed<T>(&mut self, hint: &'static str) -> &mut Self
+	where
+		T: 'static + Send + Sync + PartialReflect + FromStr<Err = BevyError>,
+	{
+		self.add_hinted(hint, |value: &Value| match value {
+			Value::Str(string) => T::from_str(string).map(Some),
+			_ => Ok(None),
+		})
 	}
 
 	/// `T` parses from a path, one string or the segments a greedy route
@@ -168,34 +183,37 @@ fn add_strings(table: &mut Table) {
 /// rather than storing one no PDS answers for.
 fn add_atproto(table: &mut Table) {
 	table
-		.add_hinted("a did, eg \"did:plc:..\"", |value: &Value| match value {
-			Value::Str(string) => Did::parse(string).map(Some),
-			_ => Ok(None),
-		})
-		.add_hinted("an nsid, eg \"app.bsky.feed.post\"", |value: &Value| {
-			match value {
-				Value::Str(string) => Nsid::parse(string).map(Some),
-				_ => Ok(None),
-			}
-		})
-		.add_hinted("a record key", |value: &Value| match value {
-			Value::Str(string) => Rkey::parse(string).map(Some),
-			_ => Ok(None),
-		})
+		.add_parsed::<Did>("a did, eg \"did:plc:..\"")
+		.add_parsed::<Nsid>("an nsid, eg \"app.bsky.feed.post\"")
+		.add_parsed::<Rkey>("a record key")
 		.add_hinted("a 13 character tid", |value: &Value| match value {
 			Value::Str(string) => Tid::parse(string).map(Some),
 			_ => Ok(None),
 		})
-		.add_hinted("a cid, eg \"bafkrei..\"", |value: &Value| match value {
-			Value::Str(string) => Cid::parse(string).map(Some),
-			_ => Ok(None),
-		})
+		.add_parsed::<Cid>("a cid, eg \"bafkrei..\"")
 		.add_hinted(
 			"an at uri, eg \"at://did:plc:../<collection>/<rkey>\"",
 			|value: &Value| match value {
 				Value::Str(string) => AtUri::parse(string).map(Some),
 				_ => Ok(None),
 			},
+		);
+}
+
+/// The names a package and its documents are addressed by, each authored as
+/// the string it is written as, so `beet compile site --branch=dev` and the
+/// scene editor's `?document=..&entity=..` read them as request params.
+fn add_package_names(table: &mut Table) {
+	table
+		.add_parsed::<DocPath>("a document path, eg \"./Card.bsx\"")
+		.add_parsed::<EntityKey>("an entity key, eg \"0/ul.0/li.1\"");
+	#[cfg(feature = "serde")]
+	table
+		.add_parsed::<PackageName>("a package name, eg \"todos\"")
+		.add_parsed::<BranchName>("a branch name, eg \"main\"")
+		.add_parsed::<RuntimeName>("a runtime name, eg \"web\"")
+		.add_parsed::<PackageAddress>(
+			"a package address, eg \"@beet.org/site\"",
 		);
 }
 
@@ -504,6 +522,26 @@ mod test {
 		LiteralParser::parse_type(TypeId::of::<T>(), &value)
 			.unwrap_err()
 			.to_string()
+	}
+
+	/// A package's names and a document's entity key read as the strings
+	/// they are written as, a malformed one refused.
+	#[crate::test]
+	fn parses_package_names() {
+		parse::<EntityKey>(Value::str("0/ul.0/li.1"))
+			.unwrap()
+			.unwrap()
+			.as_str()
+			.xpect_eq("0/ul.0/li.1");
+		#[cfg(feature = "serde")]
+		{
+			parse::<BranchName>(Value::str("dev"))
+				.unwrap()
+				.unwrap()
+				.as_str()
+				.xpect_eq("dev");
+			parse::<BranchName>(Value::str("Not A Branch")).xpect_err();
+		}
 	}
 
 	/// Every seeded entry parses its authored form.

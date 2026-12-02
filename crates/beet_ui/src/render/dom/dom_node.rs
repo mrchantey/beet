@@ -83,18 +83,23 @@ impl DomNode {
 	/// The entity `node` paints, else the nearest ancestor's: how an event's
 	/// target finds its entity.
 	pub fn entity_of(node: &web_sys::Node) -> Option<Entity> {
-		let key = JsValue::from_str(Self::ENTITY_PROPERTY);
 		let mut current = Some(node.clone());
 		while let Some(node) = current {
-			if let Ok(bits) = js_sys::Reflect::get(&node, &key)
-				&& let Ok(bits) = u64::try_from(bits)
-				&& let Some(entity) = Entity::try_from_bits(bits)
-			{
+			if let Some(entity) = Self::painted_by(&node) {
 				return Some(entity);
 			}
 			current = node.parent_node();
 		}
 		None
+	}
+
+	/// The entity `node` itself paints, none for a node no entity painted (one
+	/// a page script added).
+	pub fn painted_by(node: &web_sys::Node) -> Option<Entity> {
+		js_sys::Reflect::get(node, &JsValue::from_str(Self::ENTITY_PROPERTY))
+			.ok()
+			.and_then(|bits| u64::try_from(bits).ok())
+			.and_then(Entity::try_from_bits)
 	}
 
 	/// Hook: a despawned entity takes its node or its attribute with it; a

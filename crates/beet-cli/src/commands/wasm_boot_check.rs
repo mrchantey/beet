@@ -11,8 +11,8 @@
 //!   page's own url, paints the scene into the body once it settles (a
 //!   loader page holds no served scene to adopt, so this one paint replaces
 //!   it), and takes input: its edit button opens the editor, and a click on
-//!   a tree row selects it and the inspector appears. The served entry's own page adopts instead, which
-//!   `tests/scene_editor_browser.rs` proves.
+//!   a tree row selects it and the inspector appears. The served entry's own
+//!   page adopts instead, which `tests/scene_editor.rs` proves in a tab.
 //!
 //! Ignored by default since they need the wasm runtimes and a browser on PATH:
 //!

@@ -493,21 +493,28 @@ _test-beetmania-browser *args:
 	just beetmania assets
 	cargo test --test beetmania_browser --features "router style markdown fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
-# The scene editor example in a real browser, the terminal suite's twin: build
-# `beet-ui.wasm`, serve the example as the binary does and drive the editor in
-# the tab through trusted input: the published page painted and booted with the
-# browser's store untouched, the edit loop (retype, add, reparent, remove)
-# surviving a reload from the fork in IndexedDB, an added child indenting under
-# its parent, the editor removed as an ordinary edit; and the boot invisible:
-# the served page adopted untouched, a pre-boot click landing after it, a
-# returning editor never shown the published text. Needs chromedriver + a
-# chromium on PATH.
+# The acceptance suites' feature set: both surfaces, a terminal and a tab.
+_surface-features := "router style json fs http_server tui tui_server scene compile testing webdriver"
+
+# The scene editor example's suite, its shared cases and the terminal's own,
+# in an in-process terminal.
+test-scene-editor *args:
+	cargo test --test scene_editor --features "{{ _surface-features }}" {{ args }}
+
+# The scene editor example on both surfaces: build `beet-ui.wasm`, then every
+# shared case in a terminal and in a real tab driven through trusted input
+# (opened by its url, the edit loop surviving a reload, an edit discarded, a
+# created document followed in world), beside each surface's own: the
+# terminal's live entities, and the tab's boot on intent, its invisible
+# adoption, a returning editor never shown the published text, and its links
+# followed in world while every other link keeps the browser's behavior.
+# Needs chromedriver + a chromium on PATH.
 test-scene-editor-browser *args:
 	just build-wasm-ui
 	just _test-scene-editor-browser {{ args }}
 
 _test-scene-editor-browser *args:
-	cargo test --test scene_editor_browser --features "router style json fs http_server tui scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test scene_editor --features "{{ _surface-features }}" {{ args }} -- --include-ignored
 
 # Live reload in a real browser: a watched site edited on disk, its pages
 # reloading themselves, and a runtime booted in the tab (`beet-ui.wasm`)
@@ -519,14 +526,18 @@ test-live-reload-browser *args:
 _test-live-reload-browser *args:
 	cargo test --test live_reload_browser --features "router markdown fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
-# The todo app in a real browser, the terminal suite's six cases in browser
-# form: build `beet-ui.wasm`, then drive the served page.
+# The todo app's six cases in an in-process terminal.
+test-dynamic-view *args:
+	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
+
+# The todo app's six cases on both surfaces: build `beet-ui.wasm`, then each in
+# a terminal and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
 	just build-wasm-ui
 	just _test-dynamic-view-browser {{ args }}
 
 _test-dynamic-view-browser *args:
-	cargo test --test dynamic_view_browser --features "router style json fs http_server tui scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the host-realm
 # fallbacks need their own invocations: `test-core`/`test-core-wasm` enumerate

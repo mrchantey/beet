@@ -225,8 +225,9 @@ impl Plugin for RouterPlugin {
 				.add_observer(RoutesDir::respawn_on_relink)
 				// a reloaded package's pages checked and repainted
 				.add_observer(follow_package_reload)
-				// an opened scene editor shown on its own route
-				.add_observer(show_scene_editor);
+				// the scene editor's route, opened by navigating to its url
+				.register_type::<SceneEditorPage>()
+				.add_observer(navigate_to_scene_editor);
 			// a requirement hoists into the load set the loader checks, and
 			// secrets into the package record the launch loads before the
 			// entry activates; each resolves in every build, so a binary that

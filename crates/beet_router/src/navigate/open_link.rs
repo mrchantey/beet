@@ -83,8 +83,10 @@ impl Plugin for OpenLinkPlugin {
 /// The navigator is resolved from the clicked link's own surface (the
 /// [`RenderSurface`] ancestor, on which the [`Navigator`] is co-located), so a
 /// click acts only on that session when many surfaces coexist. A browser
-/// surface ([`DomHost`]) owns its links: the anchor's default action is the
-/// navigation, a full page load, so the world dispatches no second one.
+/// surface ([`DomHost`]) owns its links but for an internal one its DOM
+/// listener took from the browser, activated under [`InWorldLink`]: that one
+/// navigates in world with no page load, and every other link is the
+/// browser's.
 fn on_link_click(
 	ev: On<PointerUp>,
 	mut commands: Commands,
@@ -92,6 +94,7 @@ fn on_link_click(
 	surfaces: SurfaceQuery,
 	navigators: Query<Option<&OnOpenLink>, With<Navigator>>,
 	dom_hosts: Query<(), With<DomHost>>,
+	in_world: Query<(), With<InWorldLink>>,
 	// an `<img>`/`<iframe>` collapsed to its alt/title link carries a `Hyperlink`
 	// (its src/alt-src), so the fallback follows its link exactly like an anchor.
 	hyperlinks: Query<&Hyperlink>,
@@ -131,7 +134,7 @@ fn on_link_click(
 	let Some(navigator) = surfaces.surface_of(link_entity) else {
 		return Ok(());
 	};
-	if dom_hosts.contains(navigator) {
+	if dom_hosts.contains(navigator) && !in_world.contains(ev.event().pointer) {
 		return Ok(());
 	}
 	let Ok(on_open) = navigators.get(navigator) else {

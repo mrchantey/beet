@@ -1,0 +1,624 @@
+//! The acceptance suite for the on-disk `examples/ui/scene_editor.bsx` entry:
+//! the page, and the editor on a route of its own whose url names what it
+//! opens. Every case both surfaces can express is written once and run in an
+//! in-process terminal and in a real tab; beside them sit the cases only one
+//! can, the world's own entities in a terminal, and in a browser the boot on
+//! intent, its invisible adoption, a returning editor and the tab's in-world
+//! links.
+//!
+//! This is the scene editor's embodiment gate. Every widget is pinned in its
+//! own harness; what only this suite can show is that an *authored* entry
+//! assembles them: the editor opened from the page's edit button, the point
+//! and edit gesture and its url, every control editing the page's scene with
+//! the live page following in place, the edit written as the scene at its
+//! path and kept until discarded, and a document the editor creates serving
+//! as a route.
+//!
+//! The store is an in-memory copy of the example ([`ExampleStore`]): a
+//! terminal writes its edits into the copy's compiled form, a browser into
+//! its own store in front of it.
+//!
+//! ```sh
+//! cargo test --test scene_editor --features "router style json fs http_server tui tui_server scene testing webdriver compile"
+//! just test-scene-editor-browser   # the browser half too, building beet-ui.wasm first
+//! ```
+beet::test_main!();
+
+use beet::prelude::*;
+use bevy::input::keyboard::Key;
+
+/// The example's directory, the entry's source directory.
+const ENTRY_DIR: &str = "examples/ui";
+/// The entry document within it.
+const ENTRY: &str = "scene_editor.bsx";
+/// The page's document, as the entry names it.
+const SCENE: &str = "scene_editor/scene.bsx";
+/// What a store must hold: the entry, the page, the routes directory's page
+/// and the document shell.
+const SEEDED: &[&str] = &[
+	ENTRY,
+	SCENE,
+	"scene_editor/pages/about.md",
+	"templates/EditorShell.bsx",
+];
+/// The runtime a browser's page boots, through the `wasm/` links to the
+/// build output.
+const RUNTIME: &[&str] = &["wasm/beet-ui.wasm", "wasm/beet-ui.js"];
+/// The local-storage bit the browser's store sets on its first write, as the
+/// page names its package store.
+const FORK_MARK: &str = "beet:fork:http:package";
+
+/// The page booted into a terminal wide enough for the editor's four
+/// columns and tall enough that no case scrolls.
+async fn terminal() -> TuiHost {
+	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
+	let mut host = TuiHost::boot(store, ENTRY, UVec2::new(220, 60)).await;
+	host.wait_for("carrots").await;
+	host
+}
+
+/// The page served and opened in a tab wide enough for the editor's columns
+/// and the shell's sidebar: inert, its wasm loading only once someone
+/// reaches for an edit button.
+async fn browser() -> BrowserHost {
+	let paths = [SEEDED, RUNTIME].concat();
+	let store = ExampleStore::seeded(ENTRY_DIR, &paths).await;
+	let mut host = BrowserHost::serve(store, ENTRY, "").await;
+	host.set_viewport(1600, 1000).await.unwrap();
+	host.goto("/").await;
+	host.wait_for("Garden").await;
+	host
+}
+
+/// The editor's url opening `document` with `entity` selected, as its route
+/// spells it.
+fn editor_url(entity: Option<&str>) -> String {
+	let url = Url::from("/edit").with_param("document", SCENE);
+	match entity {
+		Some(entity) => url.with_param("entity", entity),
+		None => url,
+	}
+	.path_and_query()
+}
+
+/// Open the editor through the page's edit button and wait for its tree.
+async fn open_editor(host: &mut impl SurfaceHost) {
+	host.click_text("Edit this page").await;
+	host.wait_for("#0 main").await;
+}
+
+/// Select the entity whose tree row reads `label`, waiting for the
+/// inspector's title to name it too and its form beneath.
+async fn select(host: &mut impl SurfaceHost, label: &str) {
+	host.click_text(label).await;
+	host.wait_for_count(label, 2).await;
+	host.wait_for("Add component").await;
+}
+
+// ── Every surface ───────────────────────────────────────────────────────────
+
+/// The page boots as its own: the editor is no part of it and nowhere on the
+/// screen, and its edit button opens the editor on the page's scene, its
+/// tree, its picker and the preview beside the inspector, at the editor's
+/// url for the scene.
+async fn the_edit_button_opens_the_editor<H: SurfaceHost>(mut host: H) {
+	host.wait_for("Garden").await;
+	host.wait_for("carrots").await;
+	// the footer's line for this surface, and not the other's
+	let (ours, theirs) = match H::KIND {
+		SurfaceKind::Terminal => ("Ctrl+C quits", "edits stay in this browser"),
+		SurfaceKind::Browser => ("edits stay in this browser", "Ctrl+C quits"),
+	};
+	host.shows(ours).await.xpect_true();
+	host.shows(theirs).await.xpect_false();
+	host.shows("#0 main").await.xpect_false();
+	open_editor(&mut host).await;
+	host.wait_for("├ #0/h1.0 h1").await;
+	host.wait_for("└ #0/ul.0/li.2/#text.0 \"kale\"").await;
+	host.wait_for(SCENE).await;
+	host.wait_for("scene_editor.bsx").await;
+	host.wait_for("Select an entity in the tree").await;
+	host.location().await.xpect_eq(editor_url(None));
+	host.close().await;
+}
+
+/// The editor opens what its url names, the scene and the entity selected in
+/// it, so a reload reopens the same target and Back leaves it; a url naming
+/// no document shows the picker alone.
+async fn the_editor_opens_by_its_url(mut host: impl SurfaceHost) {
+	let url = editor_url(Some("0/h1.0"));
+	host.goto(&url).await;
+	// the selected entity's row and the inspector's title
+	host.wait_for_count("#0/h1.0 h1", 2).await;
+	host.reload().await;
+	host.wait_for_count("#0/h1.0 h1", 2).await;
+	host.location().await.xpect_eq(url);
+	host.back().await;
+	host.location().await.xpect_eq("/");
+	host.wait_for_absence("#0 main").await;
+	host.wait_for("carrots").await;
+
+	host.goto("/edit").await;
+	host.wait_for(SCENE).await;
+	host.shows("#0 main").await.xpect_false();
+	host.close().await;
+}
+
+/// Point and edit: arm the gesture, point at the page, and the editor opens
+/// on the scene that built what was pointed at with it selected, at its url:
+/// a terminal's click lands on the item's text, a tab's on its element. Back
+/// returns to the page.
+async fn point_and_edit_opens_what_it_points_at<H: SurfaceHost>(mut host: H) {
+	host.click_text("Point and edit").await;
+	host.click_text("beets").await;
+	let (pointed, label) = match H::KIND {
+		SurfaceKind::Terminal => {
+			("0/ul.0/li.1/#text.0", "#0/ul.0/li.1/#text.0 \"beets\"")
+		}
+		SurfaceKind::Browser => ("0/ul.0/li.1", "#0/ul.0/li.1 li"),
+	};
+	host.wait_for_count(label, 2).await;
+	host.location().await.xpect_eq(editor_url(Some(pointed)));
+	host.back().await;
+	host.location().await.xpect_eq("/");
+	host.wait_for_absence("#0 main").await;
+	host.wait_for("carrots").await;
+	host.close().await;
+}
+
+/// The editor's loop: retype the heading's text with the preview following
+/// mid-keystroke and the control keeping its focus, add a `Name` through the
+/// component picker, reparent the paragraph under the heading through its
+/// `ChildOf` picker (a reference lands on blur), then load it all again as
+/// the next session and find every edit came back.
+async fn the_edit_loop_survives_a_reload(mut host: impl SurfaceHost) {
+	open_editor(&mut host).await;
+
+	select(&mut host, "#0/h1.0/#text.0 \"Garden\"").await;
+	host.click_control("Garden").await;
+	let control = host.focused().await;
+	host.type_text(" Party").await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden Party\"").await;
+	host.focused().await.xpect_eq(control);
+
+	// a component added through the picker lands on the heading, a card
+	// more, each removable
+	select(&mut host, "#0/h1.0 h1").await;
+	let removable = host.count_text("Remove").await;
+	host.choose_of("Component", "Name").await;
+	host.click_text("Add component").await;
+	host.wait_for_count("Remove", removable + 1).await;
+
+	// a reparent through the `ChildOf` picker writes on blur, so the
+	// paragraph's row moves under the heading's
+	select(&mut host, "#0/p.0 p").await;
+	host.choose_of("ChildOf", "#0/h1").await;
+	host.press(Key::Tab).await;
+	host.wait_for("│ └ #0/p.0 p").await;
+
+	// the next session reads every edit back, the editor reopened by its url
+	host.reload().await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden Party\"").await;
+	host.wait_for("│ └ #0/p.0 p").await;
+	host.close().await;
+}
+
+/// An edit discarded through the editor restores what the page's source
+/// compiles to: the scene reopens as compiled and the live page follows, and
+/// the next session reads the compiled page.
+async fn a_discarded_edit_restores_the_source(mut host: impl SurfaceHost) {
+	open_editor(&mut host).await;
+	select(&mut host, "#0/h1.0/#text.0 \"Garden\"").await;
+	host.click_control("Garden").await;
+	host.type_text("!").await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden!\"").await;
+	host.click_text("Discard edit").await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden\"").await;
+	host.wait_for_absence("Garden!").await;
+	host.wait_for_absence("Discard edit").await;
+	host.reload().await;
+	host.wait_for("#0/h1.0/#text.0 \"Garden\"").await;
+	host.shows("Garden!").await.xpect_false();
+	host.close().await;
+}
+
+/// Route creation: a document the editor creates under the routes directory
+/// compiles where the surface writes, serves as a route the shell's sidebar
+/// links, and following the link shows it in world, with no page load.
+async fn a_created_document_serves_as_a_route(mut host: impl SurfaceHost) {
+	open_editor(&mut host).await;
+	host.click_control_of("New document", 0).await;
+	host.type_text("scene_editor/pages/notes.md").await;
+	host.click_text("Create").await;
+	// the picker lists it once the package has compiled again
+	host.wait_for("scene_editor/pages/notes.md").await;
+	host.click_link("notes").await;
+	host.wait_for_absence("#0 main").await;
+	host.location().await.xpect_eq("/notes");
+	host.close().await;
+}
+
+on_every_surface!(
+	the_edit_button_opens_the_editor,
+	the_editor_opens_by_its_url,
+	point_and_edit_opens_what_it_points_at,
+	the_edit_loop_survives_a_reload,
+	a_discarded_edit_restores_the_source,
+	a_created_document_serves_as_a_route,
+);
+
+// ── The terminal alone ──────────────────────────────────────────────────────
+
+/// The live entity the page's use built at `key`.
+fn live(host: &mut TuiHost, key: &str) -> Entity {
+	let key = EntityKey::parse(key).unwrap();
+	host.app
+		.world_mut()
+		.query::<&Activation>()
+		.iter(host.app.world())
+		.find(|activation| activation.path.as_str() == SCENE)
+		.and_then(|activation| activation.keys.world(&key))
+		.unwrap_or_else(|| panic!("entity #{key} is not live"))
+}
+
+/// The open scene's document.
+fn document(host: &mut TuiHost) -> Value {
+	let scene = host
+		.app
+		.world_mut()
+		.query_filtered::<Entity, With<SceneDocument>>()
+		.single(host.app.world())
+		.expect("no scene open");
+	host.app.world().get::<Document>(scene).unwrap().0.clone()
+}
+
+/// Every edit lands on the page's own entities in place, never a rebuilt
+/// copy: the heading's text entity retyped, a `Name` on the heading, the
+/// paragraph's `ChildOf` the heading, and the edit written as the scene at
+/// its path, the package record naming it once the writes in flight have
+/// landed.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn an_edit_lands_on_the_live_entities() {
+	let mut host = terminal().await;
+	let text = live(&mut host, "0/h1.0/#text.0");
+	open_editor(&mut host).await;
+	select(&mut host, "#0/h1.0/#text.0 \"Garden\"").await;
+	host.click_control("Garden").await;
+	host.type_text(" Party").await;
+	host.wait_for("Garden Party").await;
+	live(&mut host, "0/h1.0/#text.0").xpect_eq(text);
+	host.app
+		.world()
+		.get::<Value>(text)
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("Garden Party");
+
+	select(&mut host, "#0/h1.0 h1").await;
+	host.choose_of("Component", "Name").await;
+	host.click_text("Add component").await;
+	host.settle(8);
+	let heading = live(&mut host, "0/h1.0");
+	host.app.world().get::<Name>(heading).is_some().xpect_true();
+
+	select(&mut host, "#0/p.0 p").await;
+	host.choose_of("ChildOf", "#0/h1").await;
+	host.press(Key::Tab).await;
+	let paragraph = live(&mut host, "0/p.0");
+	host.app
+		.world()
+		.get::<ChildOf>(paragraph)
+		.unwrap()
+		.parent()
+		.xpect_eq(heading);
+	SceneEntities::of(&document(&mut host))
+		.unwrap()
+		.target(&EntityKey::parse("0/p.0").unwrap(), ChildOf::type_path())
+		.xpect_eq(Some(EntityKey::parse("0/h1.0").unwrap()));
+
+	host.settle_tasks().await;
+	let edited = host
+		.app
+		.world_mut()
+		.query::<&SceneDocument>()
+		.single(host.app.world())
+		.unwrap()
+		.cid()
+		.clone();
+	let root = host
+		.app
+		.world_mut()
+		.query_filtered::<Entity, (With<LinkedPackage>, With<SourceCompile>)>()
+		.single(host.app.world())
+		.unwrap();
+	let linked = host.app.world().get::<LinkedPackage>(root).unwrap().clone();
+	let written = linked.reread().await.unwrap().unwrap_or(linked);
+	written
+		.package()
+		.scene(&DocPath::from(FwdPath::new(SCENE).unwrap()))
+		.unwrap()
+		.1
+		.xpect_eq(edited);
+	written
+		.edits()
+		.unwrap()
+		.0
+		.contains_key(&FwdPath::new(SCENE).unwrap())
+		.xpect_true();
+}
+
+/// A child added through the inspector is selected as it lands, a row of
+/// the tree, and live on the page under its parent.
+#[beet_core::test(timeout_ms = 120_000)]
+async fn an_added_child_indents_under_its_parent() {
+	let mut host = terminal().await;
+	open_editor(&mut host).await;
+	select(&mut host, "#0/ul.0 ul").await;
+	host.click_text("Add child").await;
+	host.settle(8);
+	let key = host
+		.app
+		.world_mut()
+		.query::<&SceneSelection>()
+		.single(host.app.world())
+		.unwrap()
+		.0
+		.clone()
+		.unwrap();
+	// the row and the inspector's title
+	host.wait_for_count(&format!("#{key}"), 2).await;
+	let (list, child) =
+		(live(&mut host, "0/ul.0"), live(&mut host, key.as_str()));
+	host.app
+		.world()
+		.get::<ChildOf>(child)
+		.unwrap()
+		.parent()
+		.xpect_eq(list);
+}
+
+// ── The browser alone ───────────────────────────────────────────────────────
+
+/// Whether the browser's store holds a write of its own.
+async fn is_marked(host: &BrowserHost) -> bool {
+	host.evaluate_value(&format!("localStorage.getItem({FORK_MARK:?})"))
+		.await
+		.unwrap()
+		.as_str()
+		.ok() == Some("1")
+}
+
+/// Wait until the editor has written the edits made so far into the
+/// browser's store: a write lands off a task after its edit, one in flight
+/// at a time, so after the last edit the next write to land is the last,
+/// and a reload before it would read an earlier one.
+async fn written(host: &mut BrowserHost) {
+	let landed = host.log.matches("written as").count();
+	host.console_until("written as").await;
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while host.log.matches("written as").count() <= landed
+		&& Instant::now() < deadline
+	{
+		host.drain();
+		time_ext::sleep(Duration::from_millis(100)).await;
+	}
+	// a write the last one found already in flight
+	time_ext::sleep(Duration::from_millis(1500)).await;
+	host.drain();
+}
+
+/// The edit button is the intent that boots the entry in the tab: the world
+/// adopts the page untouched, the click replays, and the editor previews
+/// the live page itself. A first boot reads upstream and writes nothing.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn the_edit_button_boots_on_intent() {
+	let mut host = browser().await;
+	open_editor(&mut host).await;
+	host.painted_clean("/").await;
+	host.find(".scene-preview")
+		.await
+		.xpect_contains_text("carrots")
+		.await;
+	is_marked(&host).await.xpect_false();
+	host.close().await;
+}
+
+/// Booting is invisible: the served page and the page the world paints are
+/// the same document, pixel for pixel and node for node.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn booting_is_invisible() {
+	let mut host = browser().await;
+	let before = host.screenshot().await.unwrap();
+	let html_before = host
+		.evaluate_value("document.body.innerHTML")
+		.await
+		.unwrap();
+	// the intent without the gesture, so the page is exactly as served when
+	// the world adopts it
+	host.evaluate(&format!(
+		"document.querySelector('[{}]').dispatchEvent(new Event('toggle'))",
+		PreBoot::INTENT
+	))
+	.await
+	.unwrap();
+	host.painted_clean("/").await;
+	let after = host.screenshot().await.unwrap();
+	let html_after = host
+		.evaluate_value("document.body.innerHTML")
+		.await
+		.unwrap();
+	html_after.xpect_eq(html_before);
+	(after == before).xpect_true();
+	host.close().await;
+}
+
+/// A returning editor never sees the published text: an edit writes into
+/// the browser's store and marks the browser, and the next load hides the
+/// served body and boots at once, revealing the page only once its world has
+/// painted the edit over it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn a_returning_editor_never_sees_the_published_text() {
+	let mut host = browser().await;
+	open_editor(&mut host).await;
+	select(&mut host, "#0/h1.0/#text.0 \"Garden\"").await;
+	host.click_control("Garden").await;
+	host.type_text("!").await;
+	host.find(".scene-preview h1")
+		.await
+		.xpect_text("Garden!")
+		.await;
+	poll_ext::poll_async(async || match is_marked(&host).await {
+		true => Ok(ControlFlow::Break(())),
+		false => Ok(ControlFlow::Continue(())),
+	})
+	.await
+	.unwrap_or_else(|err| panic!("nothing written locally: {err}"));
+	written(&mut host).await;
+	// the next load: hidden, and booting without a gesture
+	host.load("/").await;
+	let mut samples = 0;
+	host.painted_with("/", async |page| {
+		let sample = page
+			.evaluate_value(
+				"[getComputedStyle(document.body).visibility, document.querySelector('h1').textContent]",
+			)
+			.await
+			.unwrap();
+		let (visibility, heading) = (
+			sample[0].as_str().unwrap().to_string(),
+			sample[1].as_str().unwrap().to_string(),
+		);
+		samples += 1;
+		(visibility == "hidden" || heading == "Garden!").xpect_true();
+	})
+	.await;
+	samples.xpect_greater_than(0);
+	host.find("h1").await.xpect_text("Garden!").await;
+	host.evaluate_value("getComputedStyle(document.body).visibility")
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("visible");
+	host.xpect_no_selector(&format!("#{}", PreBoot::STYLE_ID))
+		.await;
+	host.close().await;
+}
+
+/// A booted tab follows an internal link in world: no page load, so a mark
+/// the page's window carries survives and no request for the page reaches
+/// the origin, and Back returns in world too.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn an_internal_link_is_followed_in_world() {
+	let mut host = browser().await;
+	open_editor(&mut host).await;
+	host.painted_clean("/").await;
+	host.evaluate("globalThis.beetUnloaded = false")
+		.await
+		.unwrap();
+	host.requested();
+	host.click_link("About").await;
+	host.wait_for_absence("#0 main").await;
+	host.location().await.xpect_eq("/about");
+	host.evaluate_value("globalThis.beetUnloaded")
+		.await
+		.unwrap()
+		.xpect_eq(Value::Bool(false));
+	host.requested()
+		.into_iter()
+		.filter(|url| url.ends_with("/about"))
+		.collect::<Vec<_>>()
+		.xpect_empty();
+	host.back().await;
+	host.wait_for("#0 main").await;
+	host.location().await.xpect_eq(editor_url(None));
+	host.evaluate_value("globalThis.beetUnloaded")
+		.await
+		.unwrap()
+		.xpect_eq(Value::Bool(false));
+	host.close().await;
+}
+
+/// Every other link keeps the browser's behavior: a click with a modifier
+/// key, and a link elsewhere, to a file, opening another browsing context or
+/// downloading, each keeps its default action, which only an internal link's
+/// plain click is denied. A probe on the window, after the page's own
+/// listeners, records whether the default was prevented and then prevents it
+/// itself, so no case leaves the page.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
+async fn other_links_keep_the_browser_behavior() {
+	let mut host = browser().await;
+	open_editor(&mut host).await;
+	host.painted_clean("/").await;
+	host.evaluate(
+		"globalThis.beetPrevented = []; addEventListener('click', (ev) => { beetPrevented.push(ev.defaultPrevented); ev.preventDefault(); })",
+	)
+	.await
+	.unwrap();
+	// each probe clicks the sidebar's `About` link, a link the world
+	// painted, as `attributes` make it, with `modifier` held
+	let probe = async |host: &BrowserHost, attributes: &str, modifier: &str| {
+		host.evaluate(&format!(
+			"(() => {{ const link = [...document.querySelectorAll('a')].find((link) => link.textContent.trim() === 'About'); \
+			const saved = link.getAttribute('href'); {attributes}; \
+			link.dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, button: 0, {modifier} }})); \
+			link.setAttribute('href', saved); link.removeAttribute('target'); link.removeAttribute('download'); }})()"
+		))
+		.await
+		.unwrap();
+		host.evaluate_value("beetPrevented.pop()")
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap()
+	};
+	probe(&host, "", "").await.xpect_true();
+	probe(&host, "", "ctrlKey: true").await.xpect_false();
+	probe(&host, "", "metaKey: true").await.xpect_false();
+	probe(&host, "", "shiftKey: true").await.xpect_false();
+	probe(
+		&host,
+		"link.setAttribute('href', 'https://example.com/elsewhere')",
+		"",
+	)
+	.await
+	.xpect_false();
+	probe(
+		&host,
+		"link.setAttribute('href', '/package/scene_editor/scene.bsx')",
+		"",
+	)
+	.await
+	.xpect_false();
+	probe(&host, "link.setAttribute('target', '_blank')", "")
+		.await
+		.xpect_false();
+	probe(&host, "link.setAttribute('download', '')", "")
+		.await
+		.xpect_false();
+	// an anchor a page script added has no entity behind it, so it is the
+	// browser's too
+	host.evaluate(
+		"(() => { const link = document.createElement('a'); link.setAttribute('href', '/about'); document.body.append(link); \
+		link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })); link.remove(); })()",
+	)
+	.await
+	.unwrap();
+	host.evaluate_value("beetPrevented.pop()")
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+		.xpect_false();
+	// the internal link the world prevented was followed in world, landing
+	// a frame or more after its click
+	host.wait_for_absence("#0 main").await;
+	host.location().await.xpect_eq("/about");
+	host.close().await;
+}

@@ -65,6 +65,25 @@ impl PackageWatchPlugin {
 	}
 }
 
+impl PackageWatchPlugin {
+	/// Latch a change on the root of the package linked above `entity`, as a
+	/// change to its store does: how a writer is followed where its store
+	/// has no watch of its own (a browser's, a test's), its write relinked
+	/// and every use not already showing it reloaded. A store that does
+	/// watch folds the two signals into one reload.
+	pub fn changed_above(world: &mut World, entity: Entity) {
+		let root = world.with_state::<AncestorQuery<
+			Entity,
+			(With<LinkedPackage>, With<Activation>),
+		>, _>(|roots| roots.get(entity).ok());
+		if let Some(root) = root
+			&& !world.entity(root).contains::<PackageChanged>()
+		{
+			world.entity_mut(root).insert(PackageChanged::default());
+		}
+	}
+}
+
 impl Plugin for PackageWatchPlugin {
 	fn build(&self, app: &mut App) {
 		app.init_resource::<PackageReloading>()
@@ -141,9 +160,13 @@ fn latch_package_changes(
 }
 
 /// System: start the reload of every latched root whose tree has settled,
-/// none while another reload runs.
+/// none while another reload runs or an editor's write is in flight.
 fn reload_changed_packages(world: &mut World) {
-	if world.resource::<PackageReloading>().0 > 0 {
+	// none while another runs, nor while an editor's write is in flight: the
+	// reload reads what the write is writing, and follows it once it lands
+	if world.resource::<PackageReloading>().0 > 0
+		|| !unwritten_documents(world).is_empty()
+	{
 		return;
 	}
 	let latched =
@@ -240,13 +263,20 @@ async fn reload_package(
 	let changed = changed_paths(linked.package(), relinked.package());
 
 	// every live use of a changed document, or of one referencing a changed
-	// plain file
-	let live = world
-		.with(move |world: &mut World| live_activations(world, root))
+	// plain file, but one whose document an editor is still writing: that
+	// editor's next write brings the record to what the use shows, so a
+	// record read between two of its writes is already behind it
+	let (live, editing) = world
+		.with(move |world: &mut World| {
+			(live_activations(world, root), unwritten_documents(world))
+		})
 		.await;
 	let mut imports = HashMap::<FwdPath, bool>::default();
 	let mut targets = Vec::new();
 	for (site, path, cid) in live {
+		if editing.contains(&path) {
+			continue;
+		}
 		let Ok((_, new_cid)) =
 			relinked.package().scene(&DocPath::from(path.clone()))
 		else {
@@ -353,6 +383,16 @@ fn live_activations(
 		.collect()
 }
 
+/// The documents a [`SceneDocument`] holds an edit of yet to be written.
+fn unwritten_documents(world: &mut World) -> HashSet<FwdPath> {
+	world
+		.query::<&SceneDocument>()
+		.iter(world)
+		.filter(|scene| !scene.is_written())
+		.map(|scene| scene.path().clone())
+		.collect()
+}
+
 /// Whether no proper ancestor of `site` is among `sites`, so its reload is
 /// not already part of another's.
 fn outermost(world: &World, site: Entity, sites: &HashSet<Entity>) -> bool {
@@ -393,13 +433,6 @@ mod test {
 		documents: &[(&str, &str)],
 		launch: impl Bundle,
 	) -> (World, BlobStore, Entity) {
-		let mut world =
-			(AsyncPlugin, DocumentPlugin, StorePlugin, SceneStorePlugin)
-				.into_world();
-		world
-			.resource::<AppTypeRegistry>()
-			.write()
-			.register::<Uses>();
 		let memory = InMemoryBlobStore::new();
 		let source = BlobStore::new(memory.clone());
 		for (path, text) in documents {
@@ -408,6 +441,25 @@ mod test {
 				.await
 				.unwrap();
 		}
+		let (world, root) = launch_over(memory, launch).await;
+		(world, source, root)
+	}
+
+	/// The entry `main.bsx` of the source store `memory` compiled and built
+	/// onto a root carrying `launch` in a fresh world, as a process launches
+	/// over a source directory, the store emitting each write from then on.
+	async fn launch_over(
+		memory: InMemoryBlobStore,
+		launch: impl Bundle,
+	) -> (World, Entity) {
+		let mut world =
+			(AsyncPlugin, DocumentPlugin, StorePlugin, SceneStorePlugin)
+				.into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Uses>();
+		let source = BlobStore::new(memory.clone());
 		let compile = SourceCompile::new(
 			PackageCompiler::new(
 				DocParsers::of(&world).clone(),
@@ -426,7 +478,7 @@ mod test {
 			.unwrap();
 		world.spawn(memory);
 		settle(&mut world).await;
-		(world, source, root)
+		(world, root)
 	}
 
 	/// Run frames and tasks until no change is latched or reloading.
@@ -474,6 +526,177 @@ mod test {
 			.filter(|activation| activation.path.as_str() == path)
 			.map(|activation| activation.root)
 			.collect()
+	}
+
+	/// Write `text` as the scene of `path`, an edit as the scene editor
+	/// writes one, then settle.
+	async fn edit_scene(
+		world: &mut World,
+		root: Entity,
+		path: &str,
+		text: &str,
+	) {
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let body = DocParsers::of(world)
+			.body(&MediaBytes::new_bsx(text))
+			.unwrap();
+		let path = FwdPath::new(path).unwrap();
+		world
+			.run_async_local_then(async move |_| {
+				linked.write_scene(&path, &body).await
+			})
+			.await
+			.unwrap();
+		settle(world).await;
+	}
+
+	/// An edit is the user's version, kept in front of its source by every
+	/// compile: of another document, and of its own source, which then says
+	/// that the source moved under it naming both scenes.
+	#[beet_core::test]
+	async fn an_edit_is_kept_across_compiles() {
+		let (mut world, source, root) = load(
+			&[
+				("Card.bsx", "<i>one</i>"),
+				("Other.bsx", "<b/>"),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Card"/><Instance document="./Other"/></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
+		outline(&world, root).xpect_eq("<main><i>two</i><b></b></main>");
+		edit(&mut world, &source, "Other.bsx", "<u/>").await;
+		outline(&world, root).xpect_eq("<main><i>two</i><u></u></main>");
+		let card = fwd_path!("Card.bsx");
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		linked.edits().unwrap().0[&card]
+			.source_moved()
+			.unwrap()
+			.xpect_false();
+
+		edit(&mut world, &source, "Card.bsx", "<i>three</i>").await;
+		outline(&world, root).xpect_eq("<main><i>two</i><u></u></main>");
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let edits = linked.edits().unwrap();
+		let edit = &edits.0[&card];
+		edit.source_moved().unwrap().xpect_true();
+		let edited = &linked.package().scenes().0[&card];
+		edit.moved(&card, edited)
+			.unwrap()
+			.xpect_contains(edited.body_cid().unwrap().as_str())
+			.xpect_contains(edit.compiled.body_cid().unwrap().as_str());
+	}
+
+	/// A launch from source keeps the edit the last process wrote, and a
+	/// discard restores what the source compiles to, its uses reloading.
+	#[beet_core::test]
+	async fn an_edit_survives_a_restart_until_discarded() {
+		let memory = InMemoryBlobStore::new();
+		let source = BlobStore::new(memory.clone());
+		for (path, text) in [
+			("Card.bsx", "<i>one</i>"),
+			("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+		] {
+			source
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let (mut world, root) = launch_over(memory.clone(), Launched).await;
+		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
+		drop(world);
+		source
+			.insert(&fwd_path!("Card.bsx"), "<i>three</i>".to_string())
+			.await
+			.unwrap();
+
+		let (mut world, root) = launch_over(memory, Launched).await;
+		outline(&world, root).xpect_eq("<main><i>two</i></main>");
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let restored = world
+			.run_async_local_then(async move |_| {
+				linked.discard_edit(&fwd_path!("Card.bsx")).await
+			})
+			.await
+			.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, false).await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		outline(&world, root).xpect_eq("<main><i>three</i></main>");
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		linked.edits().unwrap().0.is_empty().xpect_true();
+		linked
+			.package()
+			.scene(&DocPath::from(fwd_path!("Card.bsx")))
+			.unwrap()
+			.1
+			.xpect_eq(restored);
+	}
+
+	/// A use whose document an editor is still writing sits a reload out,
+	/// since the editor's next write brings the record to what the use
+	/// shows: a record read between two of its writes is already behind it,
+	/// and reloading to it would revert the page under the cursor.
+	#[beet_core::test]
+	async fn a_use_an_editor_is_writing_sits_out_a_reload() {
+		let (mut world, _, root) = load(
+			&[
+				("Card.bsx", "<i>one</i>"),
+				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
+			],
+			Launched,
+		)
+		.await;
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let card = DocPath::from(fwd_path!("Card.bsx"));
+		let prefab = linked.held(&mut world, &card).unwrap().unwrap();
+		// another runtime moves the record, unheard as yet
+		let body = DocParsers::of(&world)
+			.body(&MediaBytes::new_bsx("<i>three</i>"))
+			.unwrap();
+		let other = linked.clone();
+		world
+			.run_async_local_then(async move |_| {
+				other.write_scene(&fwd_path!("Card.bsx"), &body).await
+			})
+			.await
+			.unwrap();
+		// an edit applied to the use, its write in flight
+		let host = world.spawn(ChildOf(root)).id();
+		SceneDocument::open(&mut world, host, &prefab).unwrap();
+		let scene = &mut world.get_mut::<Document>(host).unwrap().0;
+		let text = SceneEntities::of(scene)
+			.unwrap()
+			.keys()
+			.unwrap()
+			.into_iter()
+			.find(|key| key.as_str().contains("#text"))
+			.unwrap();
+		SceneEntities::of_mut(scene)
+			.unwrap()
+			.insert_component(text, Value::type_path(), "two")
+			.unwrap();
+		DocumentSync::settle(&mut world);
+		world.get_mut::<SceneDocument>(host).unwrap().hold_write();
+		outline(&world, root).xpect_eq("<main><i>two</i></main>");
+
+		// the reload reads the record behind the edit
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, false).await
+			})
+			.await
+			.unwrap();
+		settle(&mut world).await;
+		outline(&world, root).xpect_eq("<main><i>two</i></main>");
 	}
 
 	/// An edit to a document reloads every use of it, and no other.
