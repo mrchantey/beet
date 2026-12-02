@@ -4,6 +4,10 @@ extern crate alloc;
 
 beet_core::test_main!();
 
+// the reusable stack-of-cards machinery (the HyperCard model): a `CardDeck`
+// router plus its `CardStackPlugin`. Self-contained; the navigate/router core
+// stays card-agnostic.
+mod card_stack;
 // the channel between a server and its clients, and a store watched through it
 #[cfg(feature = "client_io")]
 mod client_io;
@@ -32,6 +36,7 @@ pub mod testing;
 
 /// Exports the most commonly used items.
 pub mod prelude {
+	pub use crate::card_stack::*;
 	#[cfg(feature = "client_io")]
 	pub use crate::client_io::*;
 	#[cfg(feature = "std")]

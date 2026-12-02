@@ -120,8 +120,8 @@ pub const APP_SHELL: ClassName = ClassName::new_static("app-shell");
 /// content, since the shell's body cannot grow past the viewport.
 ///
 /// Contributed by [`RouterPlugin`](crate::prelude::RouterPlugin) through
-/// [`RuleSet::extend_rules`], so it composes with the material set and
-/// overrides `main` on a tie.
+/// [`RuleSet::extend_rules`], the way the card-stack rules are, so it composes
+/// with the material set and overrides `main` on a tie.
 pub(crate) fn app_shell_rules() -> Vec<Rule> {
 	vec![
 		Rule::new()

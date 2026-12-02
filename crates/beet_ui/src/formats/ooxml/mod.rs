@@ -139,12 +139,16 @@
 //!
 //! # Slide deck
 //!
-//! A slide is an `article data-card` holding its front, then an `hr`, then
-//! its speaker notes. HTML has no word for an article that is a card rather
-//! than a piece of a card's content, so `data-card` marks it, and an
-//! `article` without it is content. A document of card articles renders whole
-//! as one page. Markdown authors several cards in one file the same way, each
-//! an `<article data-card>` block holding its markdown, its notes after its
+//! A deck reads as the card stack reads a card (`crates/beet_router` card
+//! stack): a slide is an `article data-card` holding its front, then an
+//! `hr`, then its speaker notes. HTML has no word for an article that is a
+//! card rather than a piece of a card's content, so `data-card` marks it,
+//! and an `article` without it is content. A document of card articles
+//! renders whole as one page, and a card deck steps through a route's card
+//! articles before moving to its next route, a route holding none being one
+//! card, so a deck mixes routes of one card with routes of several. Markdown
+//! authors several cards in one file the same way, each an
+//! `<article data-card>` block holding its markdown, its notes after its
 //! `---`.
 //!
 //! Placeholders are matched by type: `ctrTitle` and `title` a title,

@@ -108,7 +108,7 @@ pub(crate) fn resolve_styles(
 	resized: Query<Entity, Changed<MediaViewport>>,
 	// an attribute selector (`[hidden]`) reads an element's attributes, so an
 	// attribute added after the element first resolved re-resolves it, ie a
-	// disclosure hiding its panel
+	// card deck hiding the cards a render does not show
 	attributes: Query<
 		&AttributeOf,
 		Or<(Changed<AttributeOf>, Changed<Attribute>)>,
