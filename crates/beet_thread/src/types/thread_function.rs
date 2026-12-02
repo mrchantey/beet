@@ -315,8 +315,13 @@ impl ThreadFunction {
 	/// The last completed text an acting actor of `thread` posted, as shown:
 	/// an actor with behavior beneath it ([`ActorRef`]) other than a person,
 	/// so an agent's reply or a loop's decision answers, never a person's
-	/// post, and never what was deleted or edited away.
-	pub fn last_text(world: &mut World, thread: Entity) -> Option<String> {
+	/// post, and never what was deleted or edited away. Refused where an
+	/// error post came after it, ie a model call that failed, since the
+	/// thread then ended on no answer of its own.
+	pub fn last_text(
+		world: &mut World,
+		thread: Entity,
+	) -> Result<Option<String>> {
 		let acting = world
 			.with_state::<(Query<&Children>, Query<&ActorRef>), _>(
 				|(children, actor_refs)| {
@@ -327,8 +332,10 @@ impl ThreadFunction {
 						.collect::<Vec<_>>()
 				},
 			);
-		let records = world.get::<ThreadRecords>(thread)?;
-		records
+		let Some(records) = world.get::<ThreadRecords>(thread) else {
+			return Ok(None);
+		};
+		let last_word = records
 			.shown(..)
 			.iter()
 			.rev()
@@ -340,9 +347,15 @@ impl ThreadFunction {
 					&& !post.in_progress()
 			})
 			.find_map(|post| match post.as_agent_post()? {
-				AgentPost::Text(text) => Some(text.to_string()),
+				AgentPost::Text(text) => Some(Ok(text.to_string())),
+				AgentPost::Error(error) => Some(Err(bevyhow!(
+					"`{}` ended on an error: {}",
+					post.author(),
+					error.to_string()
+				))),
 				_ => None,
-			})
+			});
+		last_word.transpose()
 	}
 }
 

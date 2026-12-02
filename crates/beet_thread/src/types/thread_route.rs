@@ -36,7 +36,9 @@ use beet_router::prelude::*;
 ///    ([`ThreadStore::flush`]), however the behavior ended, then despawns
 ///    the thread, as it does when the request is dropped;
 /// 5. answers the last completed text of the thread's acting actors as the
-///    body on a pass, and a `500` naming the failure on a fail.
+///    body on a pass, and a `500` naming the failure on a fail, or where
+///    their last word is an error post, ie a model call that failed, which
+///    passes its turn so a chat never hangs but leaves a function no answer.
 ///
 /// The mount is the template's own, or the route's, read off the route and
 /// never by ancestry, which a template's thread mounting none is given, so
@@ -102,7 +104,7 @@ pub async fn ThreadRoute(
 impl ThreadRoute {
 	/// Run `function` with `entry` and answer: the last text of the
 	/// thread's acting actors on a pass, a `500` naming the failure on a
-	/// fail.
+	/// fail or where their last word is an error.
 	async fn answer(
 		function: &ThreadFunction,
 		entry: ThreadEntry,
@@ -115,19 +117,22 @@ impl ThreadRoute {
 				ThreadFunction::last_text(world, thread)
 			})
 			.await;
+		let failed = |why: String| {
+			Response::from_status_body(
+				StatusCode::INTERNAL_SERVER_ERROR,
+				format!("the thread `{template}` failed{why}"),
+				MediaType::Text,
+			)
+		};
 		match (outcome, last_text) {
-			(Outcome::Pass(_), Some(text)) => {
+			(Outcome::Pass(_), Ok(Some(text))) => {
 				Response::ok_body(text, MediaType::Text)
 			}
-			(Outcome::Pass(_), None) => Response::ok(),
-			(Outcome::Fail(_), text) => Response::from_status_body(
-				StatusCode::INTERNAL_SERVER_ERROR,
-				format!(
-					"the thread `{template}` failed{}",
-					text.map(|text| format!(", its last word: {text}"))
-						.unwrap_or_default()
-				),
-				MediaType::Text,
+			(Outcome::Pass(_), Ok(None)) => Response::ok(),
+			(_, Err(err)) => failed(format!(": {err}")),
+			(Outcome::Fail(_), Ok(text)) => failed(
+				text.map(|text| format!(", its last word: {text}"))
+					.unwrap_or_default(),
 			),
 		}
 		.xok()
@@ -182,6 +187,15 @@ mod test {
 	const FAILING_THREAD: &str = r#"
 <Thread {(Sequence, MountThreadStore{path:"failures"})}>
 	<CreateActor name="Agent" kind="Agent" {Bail}/>
+</Thread>
+"#;
+
+	/// A thread whose agent's model call fails after one reply, as a refused
+	/// key does.
+	const ERRING_THREAD: &str = r#"
+<Thread {(Sequence, MountThreadStore{path:"erring"})}>
+	<CreateActor name="Drafter" kind="Agent" {MockPostStreamer{script:[Text("an earlier reply")]}}/>
+	<CreateActor name="Checker" kind="Agent" {MockPostStreamer{script:[Fail("401 Unauthorized")]}}/>
 </Thread>
 "#;
 
@@ -248,6 +262,7 @@ mod test {
 			("ReviewThread", REVIEW_THREAD),
 			("DelegateThread", DELEGATE_THREAD),
 			("FailingThread", FAILING_THREAD),
+			("ErringThread", ERRING_THREAD),
 			("HoldingThread", HOLDING_THREAD),
 			("SittingThread", SITTING_THREAD),
 			("MountlessThread", MOUNTLESS_THREAD),
@@ -264,6 +279,7 @@ mod test {
 	<Route path="edit/:document" {ThreadRoute{source:Document("ReviewThread.bsx"), message:"edit {document}", actor:"editor"}}/>
 	<Route path="delegate" {ThreadRoute{source:Document("DelegateThread.bsx")}}/>
 	<Route path="fail" {ThreadRoute{source:Document("FailingThread.bsx")}}/>
+	<Route path="err" {ThreadRoute{source:Document("ErringThread.bsx")}}/>
 	<Route path="hold" {ThreadRoute{source:Document("HoldingThread.bsx")}}/>
 	<Route path="lonely" {ThreadRoute{source:Document("FailingThread.bsx"), message:"anyone?"}}/>
 	<Route path="sit" {ThreadRoute{source:Document("SittingThread.bsx")}}/>
@@ -357,6 +373,7 @@ mod test {
 			.await
 			.unwrap();
 		ThreadFunction::last_text(app.world_mut(), thread)
+			.unwrap()
 			.xpect_eq(Some("the answer".to_string()));
 	}
 
@@ -606,6 +623,20 @@ mod test {
 			.map(|post| (post.author().clone(), SessionOpened::opens(post)))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![(ActorId::AGENT, true)]);
+	}
+
+	/// A thread whose agent's last word is an error, its model call failed,
+	/// answers `500` naming it rather than an earlier reply, though its
+	/// behavior passed.
+	#[beet_core::test]
+	async fn ending_on_an_error_fails() {
+		let (mut app, router, _) = url_space().await;
+		let (status, body) =
+			review(&mut app, router, Request::get("err")).await;
+		status.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+		body.xpect_contains("ended on an error: 401 Unauthorized")
+			.xnot()
+			.xpect_contains("an earlier reply");
 	}
 
 	/// A request for a thread whose canonical window is live, a request

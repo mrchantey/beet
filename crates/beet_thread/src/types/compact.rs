@@ -684,7 +684,7 @@ impl CompactAnswer {
 	/// The answer of the compaction thread `thread`.
 	fn of(world: &mut World, thread: Entity) -> Result<Self> {
 		let text =
-			ThreadFunction::last_text(world, thread).ok_or_else(|| {
+			ThreadFunction::last_text(world, thread)?.ok_or_else(|| {
 				bevyhow!("the compaction thread answered nothing")
 			})?;
 		let records = world.get::<ThreadRecords>(thread).ok_or_else(|| {
