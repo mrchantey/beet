@@ -239,7 +239,7 @@ mod test {
 		}
 		let compiler = PackageCompiler::new(
 			DocParsers::of(&world).clone(),
-			PackageCompiler::local_pds(&upstream),
+			PackageLoader::local_pds(&upstream),
 		);
 		let report = compiler
 			.compile(&upstream, &fwd_path!("main.bsx"))
@@ -251,7 +251,7 @@ mod test {
 			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
 		let open = async |store: BlobStore| {
 			LinkedPackage::open(
-				PackageCompiler::local_pds(&store)
+				PackageLoader::local_pds(&store)
 					.package_space(name.as_str())
 					.unwrap(),
 				&name,
@@ -311,7 +311,7 @@ mod test {
 		let card = fwd_path!("Card.bsx");
 		let server = PackageCompiler::new(
 			parsers.clone(),
-			PackageCompiler::local_pds(&upstream),
+			PackageLoader::local_pds(&upstream),
 		);
 		let name = server.compile(&upstream, &main).await.unwrap().package.name;
 		let local = BlobStore::temp();
@@ -319,7 +319,7 @@ mod test {
 			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
 		let open = async |store: BlobStore| {
 			LinkedPackage::open(
-				PackageCompiler::local_pds(&store)
+				PackageLoader::local_pds(&store)
 					.package_space(name.as_str())
 					.unwrap(),
 				&name,
@@ -345,7 +345,7 @@ mod test {
 			.unwrap()
 			.1;
 		published.xpect_not_eq(edited.clone());
-		PackageCompiler::new(parsers, PackageCompiler::local_pds(&fork()))
+		PackageCompiler::new(parsers, PackageLoader::local_pds(&fork()))
 			.compile(&fork(), &main)
 			.await
 			.unwrap();

@@ -8,7 +8,10 @@ The same entry serves itself and boots in the tab: `<ServeBlobs>` publishes
 this directory at `/package`, the served page's `<Wasm/>`
 (`templates/EditorShell.bsx`) resolves the entry through it and boots its
 `DomServer`, adopting the served page node for node so the boot is invisible
-(`just test-scene-editor-browser`, `just check-wasm-boot`).
+(`just test-scene-editor-browser`, `just check-wasm-boot`). Its service worker,
+the same entry with no DOM, answers a page load from the browser's own store,
+so a page created in the tab loads as a page and a returning editor is served
+their edits.
 
 The page is a use of `scene_editor/scene.bsx`. The editor is no part of it:
 it sits on a route of its own, `/edit`, and opens on a scene from the edit
@@ -48,6 +51,13 @@ reload, Back and a shared link reopen it.
 		     its page boots (`wasm/` links to the build output, `just build-wasm-ui`). -->
 		<ServeBlobs prefix="package"/>
 		<AssetsDir src="wasm" prefix="wasm"/>
+		<!-- the origin's service worker, the entry again with no DOM, answering
+		     a page load from this browser's store, so a page only the browser
+		     holds, or a returning editor's, is served as it is shown
+		     (`just build-wasm-sw`) -->
+		<ServiceWorkerRoute src="wasm/beet-sw.wasm" package="/package" entry="scene_editor.bsx"/>
+		<!-- the runtime's state, a route only the server answers -->
+		<Status/>
 		<Route path="/" {FixedPage}>
 			<Instance document="scene_editor/scene.bsx"/>
 			<nav>

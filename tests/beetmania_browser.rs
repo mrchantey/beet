@@ -14,7 +14,7 @@
 //! Needs the wasm runtime and a browser on PATH:
 //!
 //! ```sh
-//! just test-beetmania-browser   # builds beet-ui.wasm, then runs this
+//! just test-beetmania-browser   # builds beet-ui.wasm and beet-sw.wasm, then runs this
 //! ```
 beet::test_main!();
 

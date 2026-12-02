@@ -440,9 +440,10 @@ check-wasm-render *args:
 # from the console that the entry resolved through the http package store and ran,
 # headless (beet-min.wasm on the `serve-wasm` hello entry) and under
 # `--server=dom` (beet-ui.wasm on the scene editor entry, its DOM host painting
-# `/`). Needs the test-browser PATH deps.
+# `/`), and the service worker (beet-sw.wasm answering a navigation from the
+# example's compiled form). Needs the test-browser PATH deps.
 check-wasm-boot *args:
-	just build-wasm-min build-wasm-ui
+	just build-wasm-min build-wasm-ui build-wasm-sw
 	cargo test -p beet-cli --lib {{ args }} -- --include-ignored --include '*wasm_boot_check*'
 
 # beet_av heard on the audio rig (`.agents/skills/audio-rig`): loads its virtual
@@ -474,7 +475,7 @@ test-cli-rig *args:
 # build it first). Same PATH deps.
 test-browser *args:
 	cargo test -p beet_net --features webdriver,testing --lib {{ args }} -- --include-ignored --include '*webdriver*'
-	just build-wasm-ui
+	just build-wasm-ui build-wasm-sw
 	just _test-beetmania-browser {{ args }}
 	just _test-scene-editor-browser {{ args }}
 	just _test-dynamic-view-browser {{ args }}
@@ -486,7 +487,7 @@ test-browser *args:
 # route's served page is adopted untouched and the counter counts in the tab.
 # Needs chromedriver + a chromium on PATH, and `./assets` hydrated.
 test-beetmania-browser *args:
-	just build-wasm-ui
+	just build-wasm-ui build-wasm-sw
 	just _test-beetmania-browser {{ args }}
 
 _test-beetmania-browser *args:
@@ -501,16 +502,19 @@ _surface-features := "router style json fs http_server tui tui_server scene comp
 test-scene-editor *args:
 	cargo test --test scene_editor --features "{{ _surface-features }}" {{ args }}
 
-# The scene editor example on both surfaces: build `beet-ui.wasm`, then every
+# The scene editor example on both surfaces: build `beet-ui.wasm` and
+# `beet-sw.wasm`, then every
 # shared case in a terminal and in a real tab driven through trusted input
 # (opened by its url, the edit loop surviving a reload, an edit discarded, a
 # created document followed in world), beside each surface's own: the
 # terminal's live entities, and the tab's boot on intent, its invisible
-# adoption, a returning editor never shown the published text, and its links
-# followed in world while every other link keeps the browser's behavior.
+# adoption, its links followed in world while every other link keeps the
+# browser's behavior, and the page loads its service worker answers from the
+# browser's own store (a returning editor's, a page only the tab holds, a new
+# build's, an offline one).
 # Needs chromedriver + a chromium on PATH.
 test-scene-editor-browser *args:
-	just build-wasm-ui
+	just build-wasm-ui build-wasm-sw
 	just _test-scene-editor-browser {{ args }}
 
 _test-scene-editor-browser *args:
@@ -520,7 +524,7 @@ _test-scene-editor-browser *args:
 # reloading themselves, and a runtime booted in the tab (`beet-ui.wasm`)
 # following the edit in place.
 test-live-reload-browser *args:
-	just build-wasm-ui
+	just build-wasm-ui build-wasm-sw
 	just _test-live-reload-browser {{ args }}
 
 _test-live-reload-browser *args:
@@ -533,7 +537,7 @@ test-dynamic-view *args:
 # The todo app's six cases on both surfaces: build `beet-ui.wasm`, then each in
 # a terminal and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
-	just build-wasm-ui
+	just build-wasm-ui build-wasm-sw
 	just _test-dynamic-view-browser {{ args }}
 
 _test-dynamic-view-browser *args:
@@ -566,6 +570,13 @@ build-wasm-min:
 # `web_ui` comment in crates/beet-cli/Cargo.toml.
 build-wasm-ui:
 	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_ui --out=target/wasm/beet-ui.wasm
+
+# The service worker (target/wasm/beet-sw.wasm): the browser binary answering its
+# origin's navigations from the fork its tabs write, linking and rendering and
+# never compiling, so it carries no compiler. A page's `<ServiceWorkerRoute>`
+# serves it.
+build-wasm-sw:
+	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_sw --out=target/wasm/beet-sw.wasm
 
 # The render middle (target/wasm/beet-render.wasm): the browser binary plus the
 # windowed render stack (wgpu via WebGPU, the spatial + example scenes), so a

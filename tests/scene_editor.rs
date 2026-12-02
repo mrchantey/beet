@@ -3,8 +3,9 @@
 //! opens. Every case both surfaces can express is written once and run in an
 //! in-process terminal and in a real tab; beside them sit the cases only one
 //! can, the world's own entities in a terminal, and in a browser the boot on
-//! intent, its invisible adoption, a returning editor and the tab's in-world
-//! links.
+//! intent, its invisible adoption, the tab's in-world links, and the page
+//! loads its service worker answers from the browser's own store: a returning
+//! editor's, a page only the tab holds, a new build's and an offline one.
 //!
 //! This is the scene editor's embodiment gate. Every widget is pinned in its
 //! own harness; what only this suite can show is that an *authored* entry
@@ -20,7 +21,7 @@
 //!
 //! ```sh
 //! cargo test --test scene_editor --features "router style json fs http_server tui tui_server scene testing webdriver compile"
-//! just test-scene-editor-browser   # the browser half too, building beet-ui.wasm first
+//! just test-scene-editor-browser   # the browser half too, building beet-ui.wasm and beet-sw.wasm first
 //! ```
 beet::test_main!();
 
@@ -41,11 +42,16 @@ const SEEDED: &[&str] = &[
 	"scene_editor/pages/about.md",
 	"templates/EditorShell.bsx",
 ];
-/// The runtime a browser's page boots, through the `wasm/` links to the
-/// build output.
-const RUNTIME: &[&str] = &["wasm/beet-ui.wasm", "wasm/beet-ui.js"];
-/// The local-storage bit the browser's store sets on its first write, as the
-/// page names its package store.
+/// The runtimes a browser's page boots, the tab's and its service worker's,
+/// through the `wasm/` links to the build output.
+const RUNTIME: &[&str] = &[
+	"wasm/beet-ui.wasm",
+	"wasm/beet-ui.js",
+	"wasm/beet-sw.wasm",
+	"wasm/beet-sw.js",
+];
+/// The key the browser's store keeps its edited state under, as the page
+/// names its package store.
 const FORK_MARK: &str = "beet:fork:http:package";
 
 /// The page booted into a terminal wide enough for the editor's four
@@ -380,13 +386,34 @@ async fn an_added_child_indents_under_its_parent() {
 
 // ── The browser alone ───────────────────────────────────────────────────────
 
-/// Whether the browser's store holds a write of its own.
+/// Whether the browser's store holds a write of its own: its edited state,
+/// where the service worker reads it.
 async fn is_marked(host: &BrowserHost) -> bool {
-	host.evaluate_value(&format!("localStorage.getItem({FORK_MARK:?})"))
-		.await
-		.unwrap()
-		.as_str()
-		.ok() == Some("1")
+	host.evaluate_value(&format!(
+		"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
+		open.onupgradeneeded = () => open.transaction.abort(); open.onerror = () => done(false); \
+		open.onsuccess = () => {{ const db = open.result; try {{ \
+		const get = db.transaction({store:?}).objectStore({store:?}).get({FORK_MARK:?}); \
+		get.onsuccess = () => {{ db.close(); done(get.result != null); }}; \
+		get.onerror = () => {{ db.close(); done(false); }}; \
+		}} catch {{ db.close(); done(false); }} }}; }})",
+		db = StoreFork::MARK_DB,
+		store = StoreFork::MARK_STORE,
+	))
+	.await
+	.unwrap()
+	.as_bool()
+	.unwrap_or_default()
+}
+
+/// Wait until the browser's store holds a write of its own.
+async fn marked(host: &BrowserHost) {
+	poll_ext::poll_async(async || match is_marked(host).await {
+		true => Ok(ControlFlow::Break(())),
+		false => Ok(ControlFlow::Continue(())),
+	})
+	.await
+	.unwrap_or_else(|err| panic!("nothing written locally: {err}"));
 }
 
 /// Wait until the editor has written the edits made so far into the
@@ -455,57 +482,240 @@ async fn booting_is_invisible() {
 	host.close().await;
 }
 
-/// A returning editor never sees the published text: an edit writes into
-/// the browser's store and marks the browser, and the next load hides the
-/// served body and boots at once, revealing the page only once its world has
-/// painted the edit over it.
-#[beet_core::test(timeout_ms = 300_000)]
-#[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
-async fn a_returning_editor_never_sees_the_published_text() {
+/// The page served with the origin's service worker controlling the tab,
+/// so every later navigation is the worker's.
+async fn browser_with_worker() -> BrowserHost {
 	let mut host = browser().await;
-	open_editor(&mut host).await;
-	select(&mut host, "#0/h1.0/#text.0 \"Garden\"").await;
+	host.worker_ready().await;
+	host
+}
+
+/// Edit the page's heading to `Garden!` through the editor, booting the tab
+/// on the edit button, and wait until the edit is written into the
+/// browser's store.
+async fn edit_the_heading(host: &mut BrowserHost) {
+	open_editor(host).await;
+	select(host, "#0/h1.0/#text.0 \"Garden\"").await;
 	host.click_control("Garden").await;
 	host.type_text("!").await;
 	host.find(".scene-preview h1")
 		.await
 		.xpect_text("Garden!")
 		.await;
-	poll_ext::poll_async(async || match is_marked(&host).await {
-		true => Ok(ControlFlow::Break(())),
-		false => Ok(ControlFlow::Continue(())),
+	marked(host).await;
+	written(host).await;
+}
+
+/// Boot the tab's runtime without a gesture, as the edit button's intent
+/// does, and wait for it to adopt `path`'s served page untouched.
+async fn boot_clean(host: &mut BrowserHost, path: &str) {
+	host.evaluate(&format!(
+		"document.querySelector('[{}]').dispatchEvent(new Event('toggle'))",
+		PreBoot::INTENT
+	))
+	.await
+	.unwrap();
+	host.painted_clean(path).await;
+}
+
+/// The status the tab's page load was answered with.
+async fn load_status(host: &BrowserHost) -> u64 {
+	host.evaluate_value(
+		"performance.getEntriesByType('navigation')[0].responseStatus",
+	)
+	.await
+	.unwrap()
+	.as_u64()
+	.unwrap()
+}
+
+/// Whether the origin answered a request for `path` since the last take.
+fn reached_origin(host: &mut BrowserHost, path: &str) -> bool {
+	host.origin_requests().iter().any(|request| request == path)
+}
+
+/// A returning editor is served their edit: the worker, whose world was
+/// built behind an earlier page load, follows the tab's write, so the next
+/// load of the page shows it before any runtime boots, no request for it
+/// reaching the origin, and the tab's runtime adopts that page untouched.
+/// What the worker does not serve as a page still reaches the network: the
+/// package mount, a route only the server has.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_returning_editor_is_served_their_edit() {
+	let mut host = browser_with_worker().await;
+	// a first visit's load, the worker's world warming behind it
+	host.goto("/").await;
+	edit_the_heading(&mut host).await;
+	host.origin_requests();
+	host.load("/").await;
+	host.find("h1").await.xpect_text("Garden!").await;
+	host.xpect_no_selector("script[type=module]").await;
+	reached_origin(&mut host, "/").xpect_false();
+	boot_clean(&mut host, "/").await;
+	host.find("h1").await.xpect_text("Garden!").await;
+
+	host.origin_requests();
+	host.evaluate_value(
+		"fetch('/package/scene_editor/scene.bsx').then((res) => res.status)",
+	)
+	.await
+	.unwrap()
+	.xpect_eq(value!(200));
+	reached_origin(&mut host, "/package/scene_editor/scene.bsx").xpect_true();
+	host.load("/status").await;
+	reached_origin(&mut host, "/status").xpect_true();
+	host.close().await;
+}
+
+/// A page only the tab holds is a page: a document the editor creates is
+/// served by the worker with a `200` on a typed url and a reload of it, no
+/// request for it reaching the origin, which has never heard of it.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_created_page_is_served_by_the_worker() {
+	let mut host = browser_with_worker().await;
+	open_editor(&mut host).await;
+	host.click_control_of("New document", 0).await;
+	host.type_text("scene_editor/pages/notes.md").await;
+	host.click_text("Create").await;
+	host.wait_for("scene_editor/pages/notes.md").await;
+	marked(&host).await;
+	host.quiesce().await;
+	host.origin_requests();
+	host.load("/notes").await;
+	load_status(&host).await.xpect_eq(200);
+	host.shows("Not Found").await.xpect_false();
+	host.reload().await;
+	load_status(&host).await.xpect_eq(200);
+	host.shows("Not Found").await.xpect_false();
+	reached_origin(&mut host, "/notes").xpect_false();
+	host.close().await;
+}
+
+/// A first visitor waits on no cold worker: with no write of their own, the
+/// worker answers their navigation through the browser's preload, which
+/// reaches the origin.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_first_visitor_is_answered_by_the_preload() {
+	let mut host = browser_with_worker().await;
+	host.evaluate_value(
+		"navigator.serviceWorker.ready.then((registration) => registration.navigationPreload.getState()).then((state) => state.enabled)",
+	)
+	.await
+	.unwrap()
+	.xpect_eq(value!(true));
+	host.origin_requests();
+	host.load("/").await;
+	host.wait_for("Garden").await;
+	reached_origin(&mut host, "/").xpect_true();
+	is_marked(&host).await.xpect_false();
+	host.close().await;
+}
+
+/// A new build installs a new worker, which claims the tab once active and,
+/// booting cold on the next navigation, answers it from the browser's
+/// store: the script names its build by digest, so a build that changes the
+/// worker's bytes changes the script the browser checks.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_new_build_replaces_the_worker() {
+	let mut host = browser_with_worker().await;
+	edit_the_heading(&mut host).await;
+	// the same build with an empty custom section appended: valid wasm, new
+	// bytes
+	let wasm = fwd_path!("wasm/beet-sw.wasm");
+	let mut bytes = host.store.get(&wasm).await.unwrap().to_vec();
+	bytes.extend_from_slice(&[0, 5, 4, b'n', b'e', b'x', b't']);
+	host.store.insert(&wasm, bytes).await.unwrap();
+	host.evaluate(
+		"globalThis.beetWorkerChanged = false; navigator.serviceWorker.addEventListener('controllerchange', () => { globalThis.beetWorkerChanged = true; }); navigator.serviceWorker.ready.then((registration) => registration.update())",
+	)
+	.await
+	.unwrap();
+	poll_ext::poll_async(async || {
+		Ok(
+			match host
+				.evaluate_value("globalThis.beetWorkerChanged")
+				.await?
+				.as_bool()
+				.unwrap_or_default()
+			{
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			},
+		)
 	})
 	.await
-	.unwrap_or_else(|err| panic!("nothing written locally: {err}"));
-	written(&mut host).await;
-	// the next load: hidden, and booting without a gesture
+	.unwrap_or_else(|err| panic!("no new worker claimed the tab: {err}"));
+	host.origin_requests();
 	host.load("/").await;
-	let mut samples = 0;
-	host.painted_with("/", async |page| {
-		let sample = page
-			.evaluate_value(
-				"[getComputedStyle(document.body).visibility, document.querySelector('h1').textContent]",
-			)
-			.await
-			.unwrap();
-		let (visibility, heading) = (
-			sample[0].as_str().unwrap().to_string(),
-			sample[1].as_str().unwrap().to_string(),
-		);
-		samples += 1;
-		(visibility == "hidden" || heading == "Garden!").xpect_true();
-	})
-	.await;
-	samples.xpect_greater_than(0);
 	host.find("h1").await.xpect_text("Garden!").await;
-	host.evaluate_value("getComputedStyle(document.body).visibility")
-		.await
-		.unwrap()
-		.as_str()
-		.unwrap()
-		.xpect_eq("visible");
-	host.xpect_no_selector(&format!("#{}", PreBoot::STYLE_ID))
-		.await;
+	reached_origin(&mut host, "/").xpect_false();
+	host.close().await;
+}
+
+/// A stopped worker boots on the next navigation and answers it: a browser
+/// stops a worker idle for thirty seconds, its world gone with it, so the
+/// navigation waits while it builds again from the browser's store, the
+/// edit there, and never reaches the origin.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_stopped_worker_boots_on_the_next_navigation() {
+	let mut host = browser_with_worker().await;
+	edit_the_heading(&mut host).await;
+	host.load("/").await;
+	host.find("h1").await.xpect_text("Garden!").await;
+	// past the browser's idle timeout, so the worker is stopped
+	time_ext::sleep(Duration::from_secs(45)).await;
+	host.origin_requests();
+	host.load("/").await;
+	host.find("h1").await.xpect_text("Garden!").await;
+	reached_origin(&mut host, "/").xpect_false();
+	host.close().await;
+}
+
+/// A page visited serves with the network off, through the worker as
+/// online, from what the browser's store and blob cache hold; a page whose
+/// scene was never fetched fails naming what it could not read, served as
+/// the error page rather than hanging.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_visited_page_serves_offline() {
+	let mut host = browser_with_worker().await;
+	host.origin_requests();
+	host.goto("/").await;
+	// the worker renders the page behind the network's answer, reading the
+	// package through the origin
+	poll_ext::poll_async(async || {
+		Ok(
+			match host
+				.origin_requests()
+				.iter()
+				.any(|request| request.starts_with("/package/.beet/"))
+			{
+				true => ControlFlow::Break(()),
+				false => ControlFlow::Continue(()),
+			},
+		)
+	})
+	.await
+	.unwrap_or_else(|err| panic!("the worker never warmed: {err}"));
+	host.quiesce().await;
+	host.stop_server();
+	host.load("/").await;
+	host.wait_for("carrots").await;
+	host.find("h1").await.xpect_text("Garden").await;
+	// never visited, so its scene was never fetched: the read fails as any
+	// does, the worker's log naming the blob, and the page is the error page
+	host.load("/about").await;
+	load_status(&host).await.xpect_greater_than(499);
+	host.shows("About").await.xpect_false();
+	host.claim_faults("holds no blob")
+		.join("\n")
+		.xpect_contains("scene_editor/pages/about.md");
+	host.failed_responses();
 	host.close().await;
 }
 

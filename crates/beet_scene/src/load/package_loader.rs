@@ -25,7 +25,7 @@ use bytes::Bytes;
 /// let source = BlobStore::temp();
 /// source.insert(&fwd_path!("todos/main.json"), r#"{"title":"todos"}"#).await?;
 /// let world = ScenePlugin.into_world();
-/// let pds = PackageCompiler::local_pds(&source);
+/// let pds = PackageLoader::local_pds(&source);
 /// PackageCompiler::new(DocParsers::of(&world), pds.clone())
 /// 	.compile(&source, &fwd_path!("todos/main.json"))
 /// 	.await?;
@@ -45,6 +45,23 @@ pub struct PackageLoader {
 }
 
 impl PackageLoader {
+	/// The did a source directory's PDS answers for before any account syncs
+	/// it, its own repo in each space laid out under `self` all the same.
+	pub const LOCAL_DID: &'static str = "did:web:localhost";
+	/// Where a source directory keeps its compiled form.
+	pub const PDS_DIR: FwdPath = fwd_path!(".beet/pds");
+
+	/// The PDS of the source directory `source`: an [`EmulatorPds`] under its
+	/// [`PDS_DIR`](Self::PDS_DIR), the public repo at the top and each
+	/// package's space beneath. A runtime with no compiler reads a compiled
+	/// form its publisher wrote there.
+	pub fn local_pds(source: &BlobStore) -> Pds {
+		Pds::new(EmulatorPds::new(
+			Did::parse(Self::LOCAL_DID).expect("a valid did"),
+			source.with_subdir(Self::PDS_DIR),
+		))
+	}
+
 	/// A loader reading the repo `pds` is scoped to, caching in memory.
 	pub fn new(pds: Pds) -> Self {
 		Self {

@@ -59,7 +59,7 @@ use bytes::Bytes;
 /// let source = BlobStore::temp();
 /// source.insert(&fwd_path!("todos/main.json"), r#"{"title":"todos"}"#).await?;
 /// let world = ScenePlugin.into_world();
-/// let pds = PackageCompiler::local_pds(&source);
+/// let pds = PackageLoader::local_pds(&source);
 /// let report = PackageCompiler::new(DocParsers::of(&world), pds)
 /// 	.compile(&source, &fwd_path!("todos/main.json"))
 /// 	.await?;
@@ -113,11 +113,6 @@ impl PackageDocuments {
 }
 
 impl PackageCompiler {
-	/// The did a source directory's PDS answers for before any account syncs
-	/// it, its own repo in each space laid out under `self` all the same.
-	pub const LOCAL_DID: &'static str = "did:web:localhost";
-	/// Where a source directory keeps its compiled form.
-	pub const PDS_DIR: FwdPath = fwd_path!(".beet/pds");
 	/// How many times [`compile_current`](Self::compile_current) compiles
 	/// before a conflict with another compile is the error.
 	pub const MAX_ATTEMPTS: usize = 3;
@@ -147,16 +142,6 @@ impl PackageCompiler {
 	pub fn with_branch(mut self, branch: BranchName) -> Self {
 		self.branch = branch;
 		self
-	}
-
-	/// The PDS of the source directory `source`: an [`EmulatorPds`] under its
-	/// [`PDS_DIR`](Self::PDS_DIR), the public repo at the top and each
-	/// package's space beneath.
-	pub fn local_pds(source: &BlobStore) -> Pds {
-		Pds::new(EmulatorPds::new(
-			Did::parse(Self::LOCAL_DID).expect("a valid did"),
-			source.with_subdir(Self::PDS_DIR),
-		))
 	}
 
 	/// Compile the package whose entry is `entry` in the source directory
@@ -954,7 +939,7 @@ pub(super) mod test {
 	pub(in crate::compile) fn compiler(source: &BlobStore) -> PackageCompiler {
 		PackageCompiler::new(
 			DocParsers::of(&world()),
-			PackageCompiler::local_pds(source),
+			PackageLoader::local_pds(source),
 		)
 	}
 
@@ -980,7 +965,7 @@ pub(super) mod test {
 	}
 
 	fn space(source: &BlobStore, name: &str) -> Pds {
-		PackageCompiler::local_pds(source)
+		PackageLoader::local_pds(source)
 			.package_space(name)
 			.unwrap()
 	}
@@ -1254,7 +1239,7 @@ pub(super) mod test {
 			.register::<Counted>();
 		let compiler = PackageCompiler::new(
 			DocParsers::of(&world),
-			PackageCompiler::local_pds(&source),
+			PackageLoader::local_pds(&source),
 		);
 		let lowered = || LOWERED.load(Ordering::SeqCst);
 		let entry = fwd_path!("main.bsx");
@@ -1529,7 +1514,7 @@ pub(super) mod test {
 			.compile(&store, &fwd_path!("main.bsx"))
 			.await
 			.unwrap();
-		let pds = PackageCompiler::local_pds(&store);
+		let pds = PackageLoader::local_pds(&store);
 		pds.package_space("site")
 			.unwrap()
 			.get::<PackageRecord>(&Rkey::parse("site:main").unwrap())

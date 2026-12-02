@@ -7,18 +7,11 @@
 //! deploy bakes `BEET_PACKAGE=r2://<binding>` in there
 //! (`PackageStoreQuery::bootstrap` on the `CloudflareWorkerBlock`), so the package
 //! store is a declaration on the deploy side and a uri on this side, with no
-//! binding name in between. The per-isolate [`WorkerWorld`] is built (or
-//! reused) through the shared core end to end: the same [`build_app`]
-//! ([`BeetPlugins`] + [`WorkersPlugin`]), the same
-//! [`entry_build::resolve_entry`] resolution and the same
-//! [`entry_build::load_entry_owned`] load and settle every world-owning driver
-//! uses. The glue that remains here is genuinely platform-specific: the env
-//! seed, the worker request/response conversion, and the per-isolate world
-//! cache with version invalidation.
-//!
-//! The entry builds into a root carrying the package store, held `Inert` (so
-//! its declared servers stay down; the Worker itself serves each request). The universal seam is the same
-//! `entity.exchange(request) -> Response` the native servers use.
+//! binding name in between. The per-isolate world is a [`FetchWorld`], the
+//! one a browser's service worker builds too, over this binary's [`CliApp`]:
+//! what remains here is genuinely platform-specific, the env seed, the worker
+//! request/response conversion, and rebuilding when the bucket's entry
+//! version moves.
 
 use crate::prelude::*;
 use beet::prelude::*;
@@ -107,96 +100,40 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	)
 	.await?;
 
-	// take the per-isolate world out so the exchange can borrow it mutably across
-	// the await.
-	let mut worker_world = WorkerWorld::take();
-
-	// rebuild if absent or the bucket's entry version changed (a re-synced entry
-	// reflects on the next request).
-	let current_version = head_version(&store, &entry_name).await;
-	let stale = worker_world
-		.as_ref()
-		.map(|loaded| loaded.version != current_version)
-		.unwrap_or(true);
-	if stale {
-		worker_world = Some(
-			build_worker_world(
-				package_uri,
+	// one request at a time has the world, so a burst builds it once
+	let _turn = FetchWorld::lock().await;
+	// rebuild if absent or the bucket's entry version changed (a re-synced
+	// entry reflects on the next request)
+	let version = head_version(&store, &entry_name).await;
+	let mut fetch_world = match FetchWorld::take()
+		.filter(|built| built.version() == version.as_ref())
+	{
+		Some(built) => built,
+		None => {
+			let resolved = entry_build::resolve_entry(
+				Some(package_uri),
 				config.store_fork.as_ref(),
 				config.entry.as_deref(),
-				current_version,
 			)
-			.await?,
-		);
-	}
-	let mut worker_world = worker_world.expect("world built above");
-
-	// route the request through the host entity's `Router` action; `exchange`
-	// drives the app to completion (ticking the async executor) on the local thread.
-	let response = worker_world
-		.world
-		.entity_mut(worker_world.host)
-		.exchange(request)
-		.await;
-	let worker_response = WorkerEnv::to_worker_response(response).await;
-
-	// put the world back for the next request.
-	worker_world.put();
-	worker_response
-}
-
-/// Build the per-isolate entry world from R2: take the native binary's
-/// [`build_app`] ([`BeetPlugins`] + [`WorkersPlugin`]), resolve the entry, run
-/// the shared [`load_entry_owned`](entry_build::load_entry_owned) compile,
-/// load and settle, then resolve the host entity.
-///
-/// The build is held `Inert`: the Worker itself routes each
-/// request through the host's `Router` action via `exchange`, so the servers the
-/// entry declares (`HttpServer`, `TuiServer`, ...) must stay dormant. Armed, the
-/// entry's `CallOnReady` verb would boot them on its `Ready`, and `HttpServer`'s
-/// start would hit the (wasm-absent) backend and panic. Same inert build
-/// `export-static`/`check` use.
-async fn build_worker_world(
-	package_uri: &StoreUri,
-	store_fork: Option<&StoreUri>,
-	entry: Option<&str>,
-	version: Option<String>,
-) -> Result<WorkerWorld> {
-	// the same app the native binary builds, plus `WorkersPlugin`'s no-op runner
-	// and per-isolate cell. `init` runs plugin `finish`/`cleanup` so deferred setup
-	// lands before the build; the built world is then driven directly (the runner
-	// never runs, since the Worker drives per-fetch).
-	let mut app = build_app();
-	app.init();
-	let mut world = core::mem::take(app.world_mut());
-	let resolved =
-		entry_build::resolve_entry(Some(package_uri), store_fork, entry)
 			.await?;
-	let root = entry_build::load_entry_owned(&mut world, resolved).await?;
-
-	// the host carries the `Router` action exchanges dispatch to: the url
-	// space that serves pages, beneath any command routes the entry declares
-	// (a `CliServer` root's `serve`), never merely the first router built.
-	let host = world.run_system_cached_with::<_, Result<Entity>, _, _>(
-		find_router,
-		root,
-	)??;
-
-	WorkerWorld {
-		world,
-		host,
-		version,
-	}
-	.xok()
+			FetchWorld::build(CliApp::new(FetchRuntimePlugin), resolved)
+				.await?
+				.with_version(version)
+		}
+	};
+	let response = fetch_world.exchange(request).await;
+	fetch_world.put();
+	WorkerEnv::to_worker_response(response).await
 }
 
 /// The R2 object version of `path`, used as the rebuild marker. Returns `None`
 /// when the head lookup fails or the object is absent, in which case every
 /// request rebuilds (a safe, if slower, fallback).
-async fn head_version(store: &R2WorkersStore, path: &str) -> Option<String> {
+async fn head_version(store: &R2WorkersStore, path: &str) -> Option<SmolStr> {
 	store
-		.head_version(&FwdPath::from(path))
+		.head_version(&FwdPath::new(path).ok()?)
 		.await
 		.ok()
 		.flatten()
+		.map(SmolStr::from)
 }

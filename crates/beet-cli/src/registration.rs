@@ -40,6 +40,7 @@ pub fn cli() -> CrateRegistration {
 			"web_head",
 			"web_min",
 			"web_render",
+			"web_sw",
 			"web_ui",
 			"winit",
 		]

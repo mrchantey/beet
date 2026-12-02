@@ -1240,7 +1240,7 @@ mod test {
 			.write()
 			.register::<Health>();
 		let other_root = other.spawn_empty().id();
-		let pds = PackageCompiler::local_pds(&store);
+		let pds = PackageLoader::local_pds(&store);
 		let name = relinked.package().package().name.clone();
 		other
 			.run_async_local_then(async move |world| {

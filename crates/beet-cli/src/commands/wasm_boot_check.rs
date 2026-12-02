@@ -12,7 +12,11 @@
 //!   loader page holds no served scene to adopt, so this one paint replaces
 //!   it), and takes input: its edit button opens the editor, and a click on
 //!   a tree row selects it and the inspector appears. The served entry's own
-//!   page adopts instead, which `tests/scene_editor.rs` proves in a tab.
+//!   page adopts instead, which `tests/scene_editor.rs` proves in a tab;
+//! - the worker boot: `beet-sw.wasm`, registered by the page's
+//!   `<ServiceWorkerScript/>`, takes the tab, and once the browser's fork is
+//!   marked edited answers a navigation itself, rendering the scene editor
+//!   example's page from the package's compiled form with no compiler.
 //!
 //! Ignored by default since they need the wasm runtimes and a browser on PATH:
 //!
@@ -117,4 +121,65 @@ async fn browser_dom_boot() {
 		.xnot()
 		.xpect_contains("ERROR");
 	heading.xpect_contains("Garden:bigint");
+}
+
+#[beet::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-sw` + chromedriver"]
+async fn browser_worker_boot() {
+	require_runtime("beet-sw.wasm", "just build-wasm-sw");
+	// the compiled form a worker reads, as the example's publisher writes it
+	let example = BlobStore::new(FsStore::new(
+		AbsPath::new_workspace_rel("examples/ui").unwrap(),
+	));
+	let world = RouterPlugin.into_world();
+	PackageCompiler::new(
+		DocParsers::of(&world).clone(),
+		PackageLoader::local_pds(&example),
+	)
+	.compile(&example, &fwd_path!("scene_editor.bsx"))
+	.await
+	.unwrap();
+	let page = wasm_page(rsx! { <ServiceWorkerScript/> }).unwrap();
+	let port = serve_wasm_page(page).await.unwrap();
+	let mut browser =
+		Browser::new_with_opts(Client::unique().unwrap(), default())
+			.await
+			.unwrap();
+	let console = browser.console().await.unwrap();
+	browser
+		.navigate(&format!("http://127.0.0.1:{port}/"))
+		.await
+		.unwrap();
+	browser
+		.evaluate_value(
+			"navigator.serviceWorker.ready.then(() => new Promise((done) => { \
+			const check = () => navigator.serviceWorker.controller ? done(true) : setTimeout(check, 100); check(); }))",
+		)
+		.await
+		.unwrap();
+	// the fork marked edited, as a tab's first write marks it, and announced
+	let mark = StoreUri::http(&Url::coerce("/examples/ui"))
+		.unwrap()
+		.fork_mark();
+	browser
+		.evaluate_value(&format!(
+			"new Promise((done) => {{ const open = indexedDB.open({db:?}); \
+			open.onupgradeneeded = () => open.result.createObjectStore({store:?}); \
+			open.onsuccess = () => {{ const db = open.result; const tx = db.transaction({store:?}, 'readwrite'); \
+			tx.objectStore({store:?}).put(new Uint8Array([49]), {mark:?}); \
+			tx.oncomplete = () => {{ db.close(); new BroadcastChannel({mark:?}).postMessage('written'); done(true); }}; }}; }})",
+			db = StoreFork::MARK_DB,
+			store = StoreFork::MARK_STORE,
+		))
+		.await
+		.unwrap();
+	browser
+		.navigate(&format!("http://127.0.0.1:{port}/about"))
+		.await
+		.unwrap();
+	browser.find("h1").await.xpect_text("About").await;
+	let mut log = String::new();
+	drain(&console, &mut log);
+	browser.kill().await.unwrap();
+	log.as_str().xnot().xpect_contains("ERROR");
 }

@@ -130,12 +130,15 @@ pub enum JsEnvironment {
 	/// A Cloudflare Worker (`navigator.userAgent`). No process / fs, and no way
 	/// to spawn an attenuated child isolate short of Worker Loaders.
 	Cloudflare,
+	/// A browser tab: a `window` carrying a `document`. No process / fs.
+	Browser,
+	/// A browser's service worker: a `ServiceWorkerGlobalScope`, no `window`
+	/// and no `document`, answering its origin's fetches. No process / fs.
+	ServiceWorker,
 	/// A JavaScript host carrying none of the markers above, the catch-all.
 	/// Nothing may be assumed about it, so capability-dependent code errors here
 	/// rather than guessing.
 	Unknown,
-	/// A browser tab: a `window` carrying a `document`. No process / fs.
-	Browser,
 }
 
 impl JsEnvironment {
@@ -145,19 +148,24 @@ impl JsEnvironment {
 	/// Ordering is load-bearing: the beet Deno runner polyfills a `window`, so a
 	/// `window` alone does not mean browser; `Deno` is therefore checked first and
 	/// `Browser` additionally requires a `document` (which Deno does not provide).
-	/// `Cloudflare` sits last before the catch-all, since its marker is the
-	/// weakest (a user-agent string) and every stronger marker should win.
+	/// A service worker is known by its global scope's own type, which no
+	/// other host carries. `Cloudflare` sits last before the catch-all, since
+	/// its marker is the weakest (a user-agent string) and every stronger
+	/// marker should win.
 	fn detect(
 		has_deno: bool,
 		has_node: bool,
 		has_window: bool,
 		has_document: bool,
+		has_service_worker: bool,
 		has_cloudflare: bool,
 	) -> Self {
 		if has_deno {
 			JsEnvironment::Deno
 		} else if has_window && has_document {
 			JsEnvironment::Browser
+		} else if has_service_worker {
+			JsEnvironment::ServiceWorker
 		} else if has_node {
 			JsEnvironment::Node
 		} else if has_cloudflare {
@@ -210,6 +218,18 @@ fn navigator_value(key: &str) -> Option<JsValue> {
 			js_sys::Reflect::get(&navigator, &JsValue::from_str(key)).ok()
 		})
 		.filter(|value| !value.is_undefined() && !value.is_null())
+}
+
+/// Whether the global scope is a `ServiceWorkerGlobalScope`, by its
+/// constructor's name, so the probe needs no binding a tab lacks.
+fn has_service_worker_marker() -> bool {
+	js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("constructor"))
+		.ok()
+		.and_then(|constructor| {
+			js_sys::Reflect::get(&constructor, &JsValue::from_str("name")).ok()
+		})
+		.and_then(|name| name.as_string())
+		.is_some_and(|name| name == "ServiceWorkerGlobalScope")
 }
 
 /// Whether `navigator.userAgent` is Cloudflare's, ie the host is a Worker. The
@@ -276,6 +296,7 @@ pub fn environment() -> JsEnvironment {
 		has_node_marker(),
 		web_sys::window().is_some(),
 		has_document,
+		has_service_worker_marker(),
 		has_cloudflare_marker(),
 	)
 }
@@ -367,8 +388,9 @@ pub fn remove(path: &str) -> FsResult {
 
 /// The wasm equivalent of process argv (excluding the program name): the deno
 /// runner's `Deno.args` when present, else the browser location as CLI args
-/// followed by the page's bootstrap script ([`bootstrap_args`]), else empty (a
-/// Worker has neither). The location is its path + query as positionals and
+/// followed by the page's bootstrap script ([`bootstrap_args`]), else a
+/// service worker's launch as its script set it ([`BootstrapConfig::GLOBAL`]),
+/// else empty (a Worker has none). The location is its path + query as positionals and
 /// flags ([`search_params_ext::location_args`]), unless the script names the
 /// command the page is served by, which the location then opens at as one
 /// `--path` ([`search_params_ext::location_path_args`]), as a terminal does with
@@ -390,6 +412,16 @@ pub fn args() -> Vec<SmolStr> {
 		};
 		args.extend(bootstrap);
 		return args;
+	}
+	if environment() == JsEnvironment::ServiceWorker {
+		return js_sys::Reflect::get(
+			&js_sys::global(),
+			&JsValue::from_str(BootstrapConfig::GLOBAL),
+		)
+		.ok()
+		.and_then(|text| text.as_string())
+		.map(|text| BootstrapConfig::script_argv(&text))
+		.unwrap_or_default();
 	}
 	Vec::new()
 }
@@ -566,28 +598,31 @@ mod test {
 	// Unknown is the marker-less catch-all.
 	#[crate::test]
 	fn detect_matrix() {
-		// (deno, node, window, document, cloudflare) -> env
-		JsEnvironment::detect(true, false, false, false, false)
+		// (deno, node, window, document, service worker, cloudflare) -> env
+		JsEnvironment::detect(true, false, false, false, false, false)
 			.xpect_eq(JsEnvironment::Deno);
 		// deno polyfills window: still Deno, never Browser.
-		JsEnvironment::detect(true, false, true, false, false)
+		JsEnvironment::detect(true, false, true, false, false, false)
 			.xpect_eq(JsEnvironment::Deno);
-		JsEnvironment::detect(false, false, true, true, false)
+		JsEnvironment::detect(false, false, true, true, false, false)
 			.xpect_eq(JsEnvironment::Browser);
 		// window without a document is not a browser.
-		JsEnvironment::detect(false, false, true, false, false)
+		JsEnvironment::detect(false, false, true, false, false, false)
 			.xpect_eq(JsEnvironment::Unknown);
-		JsEnvironment::detect(false, true, false, false, false)
+		JsEnvironment::detect(false, false, false, false, true, false)
+			.xpect_eq(JsEnvironment::ServiceWorker);
+		JsEnvironment::detect(false, true, false, false, false, false)
 			.xpect_eq(JsEnvironment::Node);
-		JsEnvironment::detect(false, false, false, false, true)
+		JsEnvironment::detect(false, false, false, false, false, true)
 			.xpect_eq(JsEnvironment::Cloudflare);
 		// a stronger marker always beats the user-agent string.
-		JsEnvironment::detect(true, false, false, false, true)
+		JsEnvironment::detect(true, false, false, false, false, true)
 			.xpect_eq(JsEnvironment::Deno);
-		JsEnvironment::detect(false, false, false, false, false)
+		JsEnvironment::detect(false, false, false, false, false, false)
 			.xpect_eq(JsEnvironment::Unknown);
 		JsEnvironment::has_fs(&JsEnvironment::Deno).xpect_true();
 		JsEnvironment::has_fs(&JsEnvironment::Browser).xpect_false();
+		JsEnvironment::has_fs(&JsEnvironment::ServiceWorker).xpect_false();
 		JsEnvironment::has_fs(&JsEnvironment::Cloudflare).xpect_false();
 	}
 

@@ -11,9 +11,12 @@ use beet::prelude::*;
 const WASM_DIR: FwdPath = fwd_path!("target/wasm");
 
 /// A whole document around `body`, rendered through the router's templates so
-/// the loader contract under test is the one a served page uses.
+/// the loader contract under test is the one a served page uses. The page's
+/// world holds the service worker route [`serve_wasm_page`] serves, so a
+/// `<ServiceWorkerScript/>` in `body` registers it.
 pub(crate) fn wasm_page(body: impl Bundle) -> Result<String> {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
+	world.spawn(worker_route());
 	let root = world.spawn_template(Snippet::from_bundle(body))?.id();
 	let body = HtmlRenderer::new()
 		.render(&mut RenderContext::new(
@@ -36,6 +39,16 @@ pub(crate) fn wasm_page(body: impl Bundle) -> Result<String> {
 /// the served entry's own page would; the server is not the process's
 /// canonical one, so several checks serve at once in one test binary without
 /// reading each other's port.
+/// The service worker the served origin runs: the scene editor example, read
+/// through its `/examples/ui` mount, built at `target/wasm/beet-sw.wasm`.
+pub(crate) fn worker_route() -> ServiceWorkerRoute {
+	ServiceWorkerRoute {
+		src: format!("{WASM_DIR}/beet-sw.wasm").into(),
+		package: Some(Url::coerce("/examples/ui")),
+		entry: Some("scene_editor.bsx".into()),
+	}
+}
+
 pub(crate) async fn serve_wasm_page(page: String) -> Result<u16> {
 	let workspace = FsStore::new(AbsPath::new_workspace_rel("")?);
 	let (mut server, on_spawn) =
@@ -70,6 +83,7 @@ pub(crate) async fn serve_wasm_page(page: String) -> Result<u16> {
 						cache: default(),
 					}
 					.into_snippet_bundle(),
+					worker_route(),
 				],
 			)]));
 		app.run();

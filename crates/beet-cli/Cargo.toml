@@ -152,7 +152,7 @@ lambda = ["scene", "beet/lambda", "aws"]
 # uses it too), so it is not a `dep:` activation here. `aws` signs AWS calls
 # through fetch, so a Worker reaches S3, DynamoDB and the rest as its secret
 # bindings' credential.
-cloudflare = ["scene", "beet/cloudflare", "dep:worker", "aws"]
+cloudflare = ["scene", "beet/cloudflare", "beet/compile", "dep:worker", "aws"]
 # The browser-wasm target (wasm32-only): builds the standalone `beet` binary for
 # the browser, which boots the launch its page's `<Wasm package entry server>`
 # describes (an http package store forked into IndexedDB, resolved through the one
@@ -166,19 +166,25 @@ web = ["scene", "beet/web"]
 # types (`ActionExamplesPlugin` via `extra`), so the browser binary runs the
 # richer `examples/action/*.bsx` programs (eg malenia.bsx), not just the
 # Sequence/Log core. Stays wasm-clean: `beet/extra` pulls no winit/wgpu/bevy_default.
-web_examples = ["web", "extra"]
+web_examples = ["web", "beet/compile", "extra"]
 # The browser-wasm target plus the perceive-act wasm head (`<WebHead>` + its webcam /
 # speech / face handlers, via `beet/perceive_act_web`), so the browser binary serves as
 # the perceive-act head client (v3). Wasm-safe: no `thread` (the native LLM agent runs in
 # the separate native binary serving this head over a socket). Build with:
 # `beet build-wasm --cargo-package=beet-cli --bin=beet --features=web_head --out=<path>.wasm`.
-web_head = ["web", "beet/perceive_act_web"]
+web_head = ["web", "beet/compile", "beet/perceive_act_web"]
 # `beet-min.wasm`, the floor: the smallest binary that is still a beet runtime in
-# the browser, ie the `web` base and nothing else. It boots the entry its page
-# names and runs it, so a page whose entry sticks to the core vocabulary
+# the browser, ie the `web` base and the compiler, so it boots a source entry
+# its page names and runs it. A page whose entry sticks to the core vocabulary
 # (`<Sequence>`, `<Log>`, `CallOnReady`) mounts this. Anything an entry names beyond
 # that needs a larger set. Build with: `just build-wasm-min`.
-web_min = ["web"]
+web_min = ["web", "beet/compile"]
+# `beet-sw.wasm`, the service worker: the `web` base answering its origin's
+# navigations from the fork its tabs write (`<ServiceWorkerRoute>`), linking
+# and rendering a package someone compiled and never compiling or writing, so
+# it carries no compiler. Exports `respond`, which its script calls. Build with:
+# `just build-wasm-sw`.
+web_sw = ["web"]
 # `beet-ui.wasm`, the editor middle: the browser binary plus the scripting seam
 # (`beet/scripting`: the engine-agnostic `Script` and the `bx:on<event>` runner),
 # so the scene editor runs in the tab and a page's event scripts run there. The
@@ -203,7 +209,7 @@ web_ui = ["web", "beet/scripting", "beet/compile"]
 # wasm runner; `beet/webgpu` compiles the one backend that can grant a windowless
 # adapter (the entry probes `navigator.gpu`, booting GPU-less on refusal). Build
 # with: `just build-wasm-render`.
-web_render = ["web", "winit", "beet/webgpu"]
+web_render = ["web", "beet/compile", "winit", "beet/webgpu"]
 # `beet-full.wasm`, the ceiling: every feature a browser binary can actually boot
 # with, so any `.bsx` whose types are wasm-safe runs from it — the example surface,
 # the render stack and the burn ml backend, the perceive-act head, the agent thread
@@ -249,8 +255,6 @@ beet = { workspace = true, features = [
 	# standard.site records and the `<AtprotoAccount/>` declarations
 	"dag_cbor",
 	"scene",
-	# `beet compile`, on every target
-	"compile",
 	"markdown",
 	"style",
 	"template",
@@ -266,6 +270,8 @@ beet = { workspace = true, features = [
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 beet = { workspace = true, features = [
 	"router",
+	# `beet compile`, and a source launch compiling as it loads
+	"compile",
 	"fs",
 	"infra",
 	# the site designates its tables on a `<DynamoTableBlock/>`, so the box,
@@ -308,6 +314,8 @@ image = { workspace = true, optional = true, features = ["png"] }
 beet = { workspace = true, features = ["router"] }
 worker = { workspace = true, optional = true }
 console_error_panic_hook = { workspace = true }
+# the service worker's fetch, handed to `respond`
+web-sys = { workspace = true, features = ["Request", "Response"] }
 # the binary's exported async `start` entry the host (deno.ts / the browser
 # `<Wasm>` loader) awaits for the exit code; `-futures` bridges the async fn
 # into the returned JS promise.

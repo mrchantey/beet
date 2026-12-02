@@ -21,10 +21,21 @@ use bytes::Bytes;
 /// Erased on construction rather than a reflected component: its two halves
 /// are already erased stores, composed by whichever driver resolved them.
 ///
-/// A fork may carry a mark ([`with_mark`](Self::with_mark)): a local-storage
-/// key a browser sets on the fork's first write, the one synchronous bit a
-/// served page's pre-boot script reads to know a returning editor from a
-/// first visitor. Every other runtime carries it inert.
+/// A fork may carry a mark ([`with_mark`](Self::with_mark)), its edited
+/// state: in a browser, a key in IndexedDB ([`MARK_DB`](Self::MARK_DB)) set
+/// by the fork's first write and read by the origin's service worker, which
+/// tells a returning editor from a first visitor before any runtime has
+/// booted ([`is_edited`](Self::is_edited)). Every write is also announced on
+/// a `BroadcastChannel` named by the mark, so the worker follows the tab
+/// that wrote. Merely reading or caching an upstream value never sets it.
+/// Every other runtime carries the mark inert.
+///
+/// A fork may also keep what it read from its upstream
+/// ([`with_cache`](Self::with_cache)): every upstream read lands in the cache,
+/// and an upstream that cannot be reached at all (a transport failure, never
+/// an answer such as a `404`) is read from it instead, so a page a browser
+/// has visited serves with the network off. The cache is never read while
+/// the upstream answers, so it can never shadow a newer upstream.
 ///
 /// A change routes to the fork from three keys: its own base (what its
 /// [`WatchDir`] keys the watcher's events to), the local half's and the
@@ -38,38 +49,48 @@ pub struct StoreFork {
 	local: BlobStore,
 	/// The store reads fall through to, never written.
 	upstream: BlobStore,
-	/// The key a browser marks the fork's first write under, see
+	/// What the upstream last answered, read when it cannot be reached.
+	cache: Option<BlobStore>,
+	/// The key a browser keeps the fork's edited state under, see
 	/// [`StoreUri::fork_mark`].
 	mark: Option<SmolStr>,
 }
 
 impl StoreFork {
+	/// The IndexedDB database a browser keeps every fork's edited state in,
+	/// one key per mark in its `blobs` object store
+	/// ([`IndexedDbStore::OBJECT_STORE`]).
+	pub const MARK_DB: &'static str = "beet-fork";
+	/// The object store [`MARK_DB`](Self::MARK_DB) keeps the marks in.
+	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	pub const MARK_STORE: &'static str = IndexedDbStore::OBJECT_STORE;
+	/// The object store [`MARK_DB`](Self::MARK_DB) keeps the marks in, the
+	/// one every browser store database holds.
+	#[cfg(not(all(target_arch = "wasm32", feature = "std")))]
+	pub const MARK_STORE: &'static str = "blobs";
+
 	/// `local` forked off `upstream`.
 	pub fn new(local: BlobStore, upstream: BlobStore) -> Self {
 		Self {
 			local,
 			upstream,
+			cache: None,
 			mark: None,
 		}
 	}
 
-	/// Mark the fork's first write under `mark` in a browser's local storage,
-	/// the bit a served page reads before its world exists
-	/// ([`StoreUri::fork_mark`]).
+	/// Keep the fork's edited state under `mark` ([`StoreUri::fork_mark`]),
+	/// in a browser.
 	pub fn with_mark(mut self, mark: impl Into<SmolStr>) -> Self {
 		self.mark = Some(mark.into());
 		self
 	}
 
-	/// A write landed local: in a browser, say so under the mark.
-	fn mark_written(&self) {
-		#[cfg(all(target_arch = "wasm32", feature = "std"))]
-		if let Some(mark) = &self.mark
-			&& let Some(storage) = web_sys::window()
-				.and_then(|window| window.local_storage().ok().flatten())
-		{
-			storage.set_item(mark, "1").ok();
-		}
+	/// Keep every upstream read in `cache`, read when the upstream cannot be
+	/// reached.
+	pub fn with_cache(mut self, cache: BlobStore) -> Self {
+		self.cache = Some(cache);
+		self
 	}
 
 	/// The local half, where writes land.
@@ -77,6 +98,91 @@ impl StoreFork {
 
 	/// The upstream half, read through.
 	pub fn upstream(&self) -> &BlobStore { &self.upstream }
+
+	/// Whether this fork has been written: in a browser, whether its mark is
+	/// set. A fork carrying no mark, or outside a browser, reads `false`.
+	///
+	/// ## Errors
+	/// Errors when the browser's database cannot be read.
+	pub async fn is_edited(&self) -> Result<bool> {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				match self.mark.clone() {
+					Some(mark) => send_wrapper::SendWrapper::new(async move {
+						IndexedDbStore::read(Self::MARK_DB, &mark).await
+					})
+					.await?
+					.is_some()
+					.xok(),
+					None => Ok(false),
+				}
+			} else {
+				Ok(false)
+			}
+		}
+	}
+
+	/// A write landed local: in a browser, set the mark and tell every other
+	/// runtime of this origin reading the fork, a service worker among them.
+	async fn mark_written(&self) {
+		#[cfg(all(target_arch = "wasm32", feature = "std"))]
+		if let Some(mark) = self.mark.clone() {
+			// the browser's handles are not `Send`, and the runtime that
+			// awaits them is single threaded
+			send_wrapper::SendWrapper::new(async move {
+				if let Err(err) =
+					IndexedDbStore::write(Self::MARK_DB, &mark, Some(b"1"))
+						.await
+				{
+					warn!(
+						"fork `{mark}` could not keep its edited state: {err}"
+					);
+				}
+				if let Ok(channel) = web_sys::BroadcastChannel::new(&mark) {
+					channel
+						.post_message(&wasm_bindgen::JsValue::from_str(
+							"written",
+						))
+						.ok();
+					channel.close();
+				}
+			})
+			.await;
+		}
+	}
+
+	/// This fork with each store `scope` makes of its halves.
+	fn scoped(&self, scope: impl Fn(&BlobStore) -> BlobStore) -> Self {
+		Self {
+			local: scope(&self.local),
+			upstream: scope(&self.upstream),
+			cache: self.cache.as_ref().map(&scope),
+			mark: self.mark.clone(),
+		}
+	}
+
+	/// `read` of the upstream, landing in the cache when it answers and read
+	/// from the cache when the upstream cannot be reached at all.
+	async fn read_upstream<T: 'static + Send>(
+		&self,
+		read: impl Fn(&BlobStore) -> SendBoxedFuture<Result<T>>,
+		keep: impl AsyncFnOnce(&BlobStore, &T) -> Result,
+	) -> Result<T> {
+		let Some(cache) = &self.cache else {
+			return read(&self.upstream).await;
+		};
+		match read(&self.upstream).await {
+			Ok(value) => {
+				if let Err(err) = keep(cache, &value).await {
+					debug!("fork cache `{}`: {err}", cache.describe());
+				}
+				Ok(value)
+			}
+			// the upstream answered: its answer stands
+			Err(err) if err.downcast_ref::<HttpError>().is_some() => Err(err),
+			Err(err) => read(cache).await.map_err(|_| err),
+		}
+	}
 }
 
 impl StoreBackend for StoreFork {
@@ -105,20 +211,12 @@ impl BlobProvider for StoreFork {
 
 	/// Both halves scope together, so keys keep corresponding.
 	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
-		Box::new(Self {
-			local: self.local.with_subdir(path.clone()),
-			upstream: self.upstream.with_subdir(path),
-			mark: self.mark.clone(),
-		})
+		Box::new(self.scoped(|store| store.with_subdir(path.clone())))
 	}
 
 	/// The pair of bases: what a watcher keys this store's events to.
 	fn base(&self) -> Box<dyn BlobProvider> {
-		Box::new(Self {
-			local: self.local.base(),
-			upstream: self.upstream.base(),
-			mark: self.mark.clone(),
-		})
+		Box::new(self.scoped(BlobStore::base))
 	}
 
 	/// Both halves rebase through their own rules, and must agree on where the
@@ -141,10 +239,18 @@ impl BlobProvider for StoreFork {
 				self.upstream.root_key()
 			);
 		}
+		// the cache keeps the upstream's keys, so it rebases as the upstream did
+		let cache = self
+			.cache
+			.as_ref()
+			.map(|cache| cache.rebase(entry_name, root))
+			.transpose()?
+			.map(|(cache, _)| BlobStore::from_arc(cache.into()));
 		(
 			Box::new(Self {
 				local: BlobStore::from_arc(local.into()),
 				upstream: BlobStore::from_arc(upstream.into()),
+				cache,
 				mark: self.mark.clone(),
 			}) as Box<dyn BlobProvider>,
 			upstream_entry,
@@ -194,18 +300,21 @@ impl BlobProvider for StoreFork {
 		let fork = self.clone();
 		Box::pin(async move {
 			write.await?;
-			fork.mark_written();
+			fork.mark_written().await;
 			OK
 		})
 	}
 
-	/// The union, each key once, in order.
+	/// The union, each key once, in order: an unreachable upstream lists
+	/// what its cache holds.
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
-		let local = self.local.list();
-		let upstream = self.upstream.list();
+		let fork = self.clone();
 		Box::pin(async move {
-			let mut keys = local.await?;
-			for key in upstream.await? {
+			let mut keys = fork.local.list().await?;
+			let upstream = fork
+				.read_upstream(|store| store.list(), async |_, _| OK)
+				.await?;
+			for key in upstream {
 				if !keys.contains(&key) {
 					keys.push(key);
 				}
@@ -216,24 +325,31 @@ impl BlobProvider for StoreFork {
 	}
 
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
-		let (local, upstream) = (self.local.clone(), self.upstream.clone());
+		let fork = self.clone();
 		let path = path.clone();
 		Box::pin(async move {
-			match local.exists(&path).await? {
-				true => local.get(&path).await,
-				false => upstream.get(&path).await,
+			if fork.local.exists(&path).await? {
+				return fork.local.get(&path).await;
 			}
+			fork.read_upstream(
+				|store| store.get(&path),
+				async |cache, bytes: &Bytes| {
+					cache.insert(&path, bytes.clone()).await
+				},
+			)
+			.await
 		})
 	}
 
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
-		let (local, upstream) = (self.local.clone(), self.upstream.clone());
+		let fork = self.clone();
 		let path = path.clone();
 		Box::pin(async move {
-			match local.exists(&path).await? {
-				true => Ok(true),
-				false => upstream.exists(&path).await,
+			if fork.local.exists(&path).await? {
+				return Ok(true);
 			}
+			fork.read_upstream(|store| store.exists(&path), async |_, _| OK)
+				.await
 		})
 	}
 
@@ -246,7 +362,7 @@ impl BlobProvider for StoreFork {
 				return OK;
 			}
 			fork.local.remove(&path).await?;
-			fork.mark_written();
+			fork.mark_written().await;
 			OK
 		})
 	}
@@ -407,6 +523,128 @@ mod test {
 			.xpect_false();
 		blob.matches_event(&event(&unrelated, "docs/a.md"))
 			.xpect_false();
+	}
+
+	/// An upstream that fails every read, unreachable (a transport failure)
+	/// or answering each with a `404`.
+	#[derive(Clone)]
+	struct FailingUpstream {
+		answers: bool,
+	}
+
+	impl FailingUpstream {
+		fn fail<T>(&self) -> SendBoxedFuture<Result<T>>
+		where
+			T: 'static + Send,
+		{
+			let err: BevyError = match self.answers {
+				true => HttpError::from_status(StatusCode::NOT_FOUND).into(),
+				false => bevyhow!("connection refused"),
+			};
+			Box::pin(async move { Err(err) })
+		}
+	}
+
+	impl StoreBackend for FailingUpstream {
+		fn id(&self) -> &'static str { "failing" }
+		fn describe(&self) -> String { "failing".into() }
+		fn region(&self) -> Option<String> { None }
+		fn store_exists(&self) -> SendBoxedFuture<Result<bool>> { self.fail() }
+		fn store_create(&self) -> SendBoxedFuture<Result> { self.fail() }
+		fn store_remove(&self) -> SendBoxedFuture<Result> { self.fail() }
+	}
+
+	impl BlobProvider for FailingUpstream {
+		fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
+		fn with_subdir(&self, _path: FwdPath) -> Box<dyn BlobProvider> {
+			self.box_clone()
+		}
+		fn base(&self) -> Box<dyn BlobProvider> { self.box_clone() }
+		fn root_key(&self) -> SmolStr { "failing".into() }
+		fn insert(
+			&self,
+			_path: &FwdPath,
+			_body: Bytes,
+		) -> SendBoxedFuture<Result> {
+			self.fail()
+		}
+		fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> { self.fail() }
+		fn get(&self, _path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
+			self.fail()
+		}
+		fn exists(&self, _path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
+			self.fail()
+		}
+		fn remove(&self, _path: &FwdPath) -> SendBoxedFuture<Result> {
+			self.fail()
+		}
+		fn public_url(
+			&self,
+			_path: &FwdPath,
+		) -> SendBoxedFuture<Result<Option<String>>> {
+			self.fail()
+		}
+	}
+
+	/// What a fork read from its upstream serves once the upstream cannot be
+	/// reached, a listing included, while an upstream that answers is never
+	/// shadowed by it, and a key never read fails with the upstream's error.
+	#[beet_core::test]
+	async fn an_unreachable_upstream_reads_the_cache() {
+		let (_, local, upstream) = fork().await;
+		let cache = BlobStore::temp();
+		let online =
+			StoreFork::new(local.clone(), upstream).with_cache(cache.clone());
+		online
+			.get(&fwd_path!("upstream.txt"))
+			.await
+			.unwrap()
+			.xpect_eq(Bytes::from_static(b"upstream"));
+		// a local hit is no upstream read
+		online.get(&fwd_path!("local.txt")).await.unwrap();
+		cache
+			.list()
+			.await
+			.unwrap()
+			.xpect_eq(vec![fwd_path!("upstream.txt")]);
+
+		let offline = BlobStore::new(
+			StoreFork::new(
+				local.clone(),
+				BlobStore::new(FailingUpstream { answers: false }),
+			)
+			.with_cache(cache.clone()),
+		);
+		offline
+			.get(&fwd_path!("upstream.txt"))
+			.await
+			.unwrap()
+			.xpect_eq(Bytes::from_static(b"upstream"));
+		offline
+			.exists(&fwd_path!("upstream.txt"))
+			.await
+			.unwrap()
+			.xpect_true();
+		offline.list().await.unwrap().xpect_eq(vec![
+			fwd_path!("local.txt"),
+			fwd_path!("shared.txt"),
+			fwd_path!("upstream.txt"),
+		]);
+		offline
+			.get(&fwd_path!("unread.txt"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("connection refused");
+
+		let answering = BlobStore::new(
+			StoreFork::new(
+				local,
+				BlobStore::new(FailingUpstream { answers: true }),
+			)
+			.with_cache(cache),
+		);
+		answering.get(&fwd_path!("upstream.txt")).await.xpect_err();
 	}
 
 	#[beet_core::test]

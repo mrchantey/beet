@@ -463,7 +463,7 @@ mod test {
 		let compile = SourceCompile::new(
 			PackageCompiler::new(
 				DocParsers::of(&world).clone(),
-				PackageCompiler::local_pds(&source),
+				PackageLoader::local_pds(&source),
 			),
 			source.clone(),
 			fwd_path!("main.bsx"),
@@ -872,7 +872,7 @@ mod test {
 		let compile = SourceCompile::new(
 			PackageCompiler::new(
 				DocParsers::of(&world).clone(),
-				PackageCompiler::local_pds(&source),
+				PackageLoader::local_pds(&source),
 			),
 			source.clone(),
 			fwd_path!("main.bsx"),

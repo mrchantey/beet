@@ -57,6 +57,11 @@ reloads.
 		     its page boots (`wasm/` links to the build output, `just build-wasm-ui`). -->
 		<ServeBlobs prefix="package"/>
 		<AssetsDir src="wasm" prefix="wasm"/>
+		<!-- the origin's service worker, the entry again with no DOM, answering
+		     a page load from this browser's store, so a page only the browser
+		     holds, or a returning editor's, is served as it is shown
+		     (`just build-wasm-sw`) -->
+		<ServiceWorkerRoute src="wasm/beet-sw.wasm" package="/package" entry="dynamic_view.bsx"/>
 		<Route path="/" {FixedPage}>
 			<DocumentBlob bx:ref="schema" path="dynamic_view/schema.json"/>
 			<DocumentBlob path="dynamic_view/todos.json">

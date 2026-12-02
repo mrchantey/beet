@@ -177,7 +177,7 @@ impl LinkedPackage {
 	}
 
 	/// Compile the package whose entry is `entry` in the source directory
-	/// `source` into its own `.beet/pds/` ([`PackageCompiler::local_pds`]),
+	/// `source` into its own `.beet/pds/` ([`PackageLoader::local_pds`]),
 	/// then link the package record of `main`: what a runtime with the
 	/// compiler does at launch, and what a test of a package does.
 	///
@@ -193,7 +193,7 @@ impl LinkedPackage {
 		let parsers = world
 			.with(|world: &mut World| DocParsers::of(world).clone())
 			.await;
-		let pds = PackageCompiler::local_pds(source);
+		let pds = PackageLoader::local_pds(source);
 		let compiler = PackageCompiler::new(parsers, pds);
 		let entry = compiler.entry_of(source, entry).await?;
 		SourceCompile::new(compiler, source.clone(), entry, cache)
@@ -512,13 +512,13 @@ mod test {
 				.await
 				.unwrap();
 		}
-		let pds = PackageCompiler::local_pds(&source);
+		let pds = PackageLoader::local_pds(&source);
 		PackageCompiler::new(DocParsers::of(&world()), pds.clone())
 			.compile(&source, &fwd_path!("main.bsx"))
 			.await
 			.unwrap();
 		let records = BlobStore::temp();
-		let compiled = source.with_subdir(PackageCompiler::PDS_DIR);
+		let compiled = source.with_subdir(PackageLoader::PDS_DIR);
 		for path in compiled.list().await.unwrap() {
 			records
 				.insert(&path, compiled.get(&path).await.unwrap())

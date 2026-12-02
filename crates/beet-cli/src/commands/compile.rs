@@ -97,7 +97,7 @@ impl CompileRun {
 		dry_run: bool,
 	) -> Result<Pds> {
 		let source = cx.world().with(PackageStore::get).await?;
-		let pds = PackageCompiler::local_pds(&source);
+		let pds = PackageLoader::local_pds(&source);
 		match dry_run {
 			true => pds.dry(),
 			false => pds,

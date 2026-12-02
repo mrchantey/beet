@@ -410,13 +410,28 @@ impl StoreUri {
 		}
 	}
 
-	/// The local-storage key under which a browser holding a fork of this
-	/// store says so: one bit the fork writes on its first write and a served
-	/// page's pre-boot script reads before the world exists, hiding the
-	/// published page from a returning editor until their fork paints. Both
-	/// sides spell the store as the launch does (`--package`), so they agree by
-	/// construction.
+	/// The key under which a browser holding a fork of this store keeps its
+	/// edited state: set by the fork's first write, read by the origin's
+	/// service worker before any runtime has booted, so a returning editor's
+	/// page is rendered from their fork and a first visitor's comes from the
+	/// network. Also the name of the channel the fork announces each write
+	/// on. Every side spells the store as the launch does (`--package`), so
+	/// they agree by construction.
 	pub fn fork_mark(&self) -> String { format!("beet:fork:{self}") }
+
+	/// Where a fork whose local half is this store keeps what it reads from
+	/// its upstream, read when the upstream cannot be reached: a browser
+	/// database's sibling, `<name>-upstream` under the same prefix. Every
+	/// other kind keeps no cache.
+	pub fn fork_cache(&self) -> Option<Self> {
+		match self {
+			Self::IndexedDb { name, path_prefix } => Some(Self::IndexedDb {
+				name: format!("{name}-upstream").into(),
+				path_prefix: path_prefix.clone(),
+			}),
+			_ => None,
+		}
+	}
 
 	/// This store rooted at `subdir` below its current root, the uri form of
 	/// `BlobStore::with_subdir`: every kind nests `subdir` under its path

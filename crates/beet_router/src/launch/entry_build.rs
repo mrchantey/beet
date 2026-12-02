@@ -154,15 +154,20 @@ pub async fn resolve_entry(
 /// The store fork a launch naming none gets: a browser reading a remote package
 /// store forks into IndexedDB (`indexed-db://beet/<package prefix>`, one database
 /// per origin with the package store's own prefix telling its forks apart), so a visitor's
-/// first edit lands locally and every later boot reads it. Every other launch
-/// reads its package store directly: a native process names its fork dir with
-/// `--store-fork=fs:<dir>` when it wants one.
+/// first edit lands locally and every later boot reads it. A tab and its
+/// origin's service worker resolve the same fork, the tab writing it and the
+/// worker reading it. Every other launch reads its package store directly: a
+/// native process names its fork dir with `--store-fork=fs:<dir>` when it
+/// wants one.
 pub fn default_store_fork(package_uri: &StoreUri) -> Option<StoreUri> {
 	#[cfg(target_arch = "wasm32")]
 	if package_uri.is_remote()
 		&& !matches!(package_uri, StoreUri::Atproto(_))
-		&& js_runtime::environment() == js_runtime::JsEnvironment::Browser
-	{
+		&& matches!(
+			js_runtime::environment(),
+			js_runtime::JsEnvironment::Browser
+				| js_runtime::JsEnvironment::ServiceWorker
+		) {
 		return Some(StoreUri::IndexedDb {
 			name: "beet".into(),
 			path_prefix: package_uri.key_prefix().cloned(),
@@ -378,13 +383,24 @@ impl EntryLink {
 				);
 				Self { compile, linked }.xok()
 			}
+			// no compiler: the compiled form its publisher wrote beside the
+			// sources is the only way in, a service worker's
 			#[cfg(not(feature = "compile"))]
 			EntrySource::Source(entry) => {
-				let _ = (world, cache);
-				bevybail!(
-					"`{entry}` is a source document and this runtime has no compiler: \
-					 load a package someone compiled, `--package=at://<did>/<name>`"
-				)
+				let _ = world;
+				match open_compiled(&resolved.package_store, entry, cache)
+					.await?
+				{
+					Some(linked) => Self {
+						linked: Some(linked),
+					}
+					.xok(),
+					None => bevybail!(
+						"`{entry}` is a source document with no compiled form \
+						 beside it, and this runtime has no compiler: load a \
+						 package someone compiled, `--package=at://<did>/<name>`"
+					),
+				}
 			}
 			EntrySource::Records(store) => {
 				let _ = world;
@@ -431,13 +447,12 @@ impl EntryLink {
 /// ## Errors
 /// Errors when the compiled form holds the package but its record does not
 /// read or verify.
-#[cfg(feature = "compile")]
 pub async fn open_compiled(
 	store: &BlobStore,
 	entry: &FwdPath,
 	cache: BlobCache,
 ) -> Result<Option<LinkedPackage>> {
-	let pds = PackageCompiler::local_pds(store);
+	let pds = PackageLoader::local_pds(store);
 	let spaces = match pds.list_spaces(&SpaceRef::PACKAGE).await {
 		Ok(spaces) => spaces,
 		Err(err) => {
@@ -485,9 +500,9 @@ pub async fn open_compiled(
 #[cfg(feature = "compile")]
 pub fn compile_pds(store: &BlobStore) -> Pds {
 	match store.id() {
-		"fs" | "memory" | "fork" => PackageCompiler::local_pds(store),
+		"fs" | "memory" | "fork" => PackageLoader::local_pds(store),
 		_ => Pds::new(EmulatorPds::new(
-			Did::parse(PackageCompiler::LOCAL_DID).expect("a valid did"),
+			Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
 			BlobStore::temp(),
 		)),
 	}
@@ -611,7 +626,6 @@ async fn load_secrets(linked: &LinkedPackage, package_store: &BlobStore) {
 ///
 /// The build is held [`Inert`]: this driver serves each
 /// request itself, so the entry's declared servers must not start.
-#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 pub async fn load_entry_owned(
 	world: &mut World,
 	resolved: ResolvedEntry,
@@ -681,6 +695,18 @@ pub(crate) mod test_package {
 		root
 	}
 
+	/// The `main.bsx` entry of `store` compiled again into its compiled
+	/// form, as a publisher compiles a store a runtime only reads.
+	pub async fn recompile(world: &mut World, store: &BlobStore) {
+		PackageCompiler::new(
+			DocParsers::of(world).clone(),
+			PackageLoader::local_pds(store),
+		)
+		.compile(store, &fwd_path!("main.bsx"))
+		.await
+		.unwrap();
+	}
+
 	/// [`load`] a store of `files`.
 	pub async fn load_files(
 		world: &mut World,
@@ -703,7 +729,7 @@ pub(crate) mod test_package {
 		let compile = SourceCompile::new(
 			PackageCompiler::new(
 				DocParsers::of(world).clone(),
-				PackageCompiler::local_pds(store),
+				PackageLoader::local_pds(store),
 			),
 			store.clone(),
 			fwd_path!("main.bsx"),
@@ -1031,7 +1057,7 @@ mod test {
 		)
 		.await
 		.unwrap();
-		let pds = PackageCompiler::local_pds(&store);
+		let pds = PackageLoader::local_pds(&store);
 		let package = pds
 			.package_space("todos")
 			.unwrap()

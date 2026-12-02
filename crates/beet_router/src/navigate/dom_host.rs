@@ -16,8 +16,7 @@ use beet_ui::prelude::*;
 /// The first paint waits for the page to settle ([`Self::ready`]): the
 /// served page stays visible and inert until the world matches it, then the
 /// world adopts the body's children where they agree and replaces them where
-/// they do not ([`DomRenderer::mount`]), reveals what a returning editor's
-/// page hid ([`PreBoot::reveal`]) and the incremental pass keeps them
+/// they do not ([`DomRenderer::mount`]), and the incremental pass keeps them
 /// following it. Painted means bound: the host carries the [`DomNode`] of the
 /// body it painted into, so a change under it reconciles against the body.
 /// The paint's log line carries its [`Adoption`], the conformance measure a
@@ -148,7 +147,6 @@ pub(crate) fn mount_dom_hosts(world: &mut World) {
 		}
 		let adoption =
 			DomRenderer::mount(world, host, document_ext::body().into());
-		PreBoot::reveal();
 		let url = world
 			.get::<Navigator>(host)
 			.map(|navigator| navigator.current_url().to_string())

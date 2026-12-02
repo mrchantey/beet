@@ -56,8 +56,9 @@ pub struct PageHarness {
 	url: String,
 	/// Flags the served app to write `AppExit` on its next frame.
 	exit: Store<bool>,
-	/// The served app's thread, joined on [`Self::kill`].
-	thread: std::thread::JoinHandle<AppExit>,
+	/// The served app's thread, joined on [`Self::stop_server`] or
+	/// [`Self::kill`].
+	thread: Option<std::thread::JoinHandle<AppExit>>,
 }
 
 impl PageHarness {
@@ -157,7 +158,7 @@ impl PageHarness {
 			browser,
 			url,
 			exit,
-			thread,
+			thread: Some(thread),
 		}
 		.xok()
 	}
@@ -207,28 +208,36 @@ impl PageHarness {
 		format!("{}/{}", self.url, path.trim_start_matches('/'))
 	}
 
-	/// Close the browser (driver process included), stop the served app and
-	/// join its thread. A dropped harness instead leaks the app thread until
-	/// process exit (the browser still dies with its `kill_on_drop` child).
-	pub async fn kill(self) -> Result<()> {
-		let Self {
-			browser,
-			exit,
-			thread,
-			..
-		} = self;
-		browser.kill().await?;
-		exit.set(true);
+	/// Stop the served app and join its thread, the browser left open: the
+	/// origin goes away as it does for a visitor who loses the network, so a
+	/// case can see what the page does offline.
+	///
+	/// ## Errors
+	/// Errors when the served app panicked or exited with an error.
+	pub fn stop_server(&mut self) -> Result {
+		let Some(thread) = self.thread.take() else {
+			return Ok(());
+		};
+		self.exit.set(true);
 		let app_exit = thread
 			.join()
 			.map_err(|_| bevyhow!("the served app thread panicked"))?;
-		exit.remove();
+		self.exit.remove();
 		match app_exit {
 			AppExit::Success => Ok(()),
 			AppExit::Error(code) => {
 				bevybail!("the served app exited with code {code}")
 			}
 		}
+	}
+
+	/// Close the browser (driver process included), stop the served app and
+	/// join its thread. A dropped harness instead leaks the app thread until
+	/// process exit (the browser still dies with its `kill_on_drop` child).
+	pub async fn kill(mut self) -> Result<()> {
+		let served = self.stop_server();
+		self.browser.kill().await?;
+		served
 	}
 }
 

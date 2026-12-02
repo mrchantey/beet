@@ -24,9 +24,12 @@ pub struct IndexedDbStore {
 	subdir: Option<FwdPath>,
 }
 
-const STORE_NAME: &str = "blobs";
+const STORE_NAME: &str = IndexedDbStore::OBJECT_STORE;
 
 impl IndexedDbStore {
+	/// The one object store each database holds, its keys the stored paths.
+	pub const OBJECT_STORE: &'static str = "blobs";
+
 	/// Creates a new IndexedDB-backed store provider.
 	pub fn new(db_name: impl Into<SmolStr>) -> Self {
 		Self {
@@ -62,13 +65,15 @@ impl core::ops::Deref for Db {
 	fn deref(&self) -> &Self::Target { &self.0 }
 }
 
-/// The `indexedDB` factory for this window.
+/// The `indexedDB` factory of this global scope, a tab's window or a
+/// worker's, so a service worker reads the databases its tabs write.
 fn factory() -> Result<web_sys::IdbFactory> {
-	web_sys::window()
-		.ok_or_else(|| bevyhow!("idb: no window"))?
-		.indexed_db()
-		.map_jserr()?
-		.ok_or_else(|| bevyhow!("idb: not supported"))
+	js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("indexedDB"))
+		.ok()
+		.filter(|factory| !factory.is_undefined() && !factory.is_null())
+		.ok_or_else(|| bevyhow!("idb: not supported"))?
+		.dyn_into::<web_sys::IdbFactory>()
+		.map_err(|_| bevyhow!("idb: `indexedDB` is not a factory"))
 }
 
 /// Await an idb request through its `success`/`error` events. The handler
@@ -169,7 +174,10 @@ static CONDITIONAL_LOCK: async_lock::Mutex<()> = async_lock::Mutex::new(());
 
 impl IndexedDbStore {
 	/// The object at `key` in `db_name`, `None` where there is none.
-	async fn read(db_name: &str, key: &str) -> Result<Option<Bytes>> {
+	pub(crate) async fn read(
+		db_name: &str,
+		key: &str,
+	) -> Result<Option<Bytes>> {
 		let db = open_db(db_name).await?;
 		let tx = db
 			.transaction_with_str_and_mode(
@@ -188,7 +196,11 @@ impl IndexedDbStore {
 	}
 
 	/// Write `body` at `key` in `db_name`, or delete it for `None`.
-	async fn write(db_name: &str, key: &str, body: Option<&[u8]>) -> Result {
+	pub(crate) async fn write(
+		db_name: &str,
+		key: &str,
+		body: Option<&[u8]>,
+	) -> Result {
 		let db = open_db(db_name).await?;
 		let tx = db
 			.transaction_with_str_and_mode(

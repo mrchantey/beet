@@ -168,22 +168,29 @@ impl BlobStoreProvider {
 	/// The store `uri` names forked into `store_fork` ([`StoreFork`]), or the
 	/// store alone. The composition behind `--package` + `--store-fork`, erased
 	/// since the pair has no single component. The fork is marked for the
-	/// package store it forks ([`StoreUri::fork_mark`]), so a browser's first edit
-	/// says so to the next served page.
+	/// package store it forks ([`StoreUri::fork_mark`]), so a browser's first
+	/// edit says so to its service worker, and keeps its upstream reads where
+	/// its local half names a cache ([`StoreUri::fork_cache`]).
 	pub fn compose(
 		uri: &StoreUri,
 		store_fork: Option<&StoreUri>,
 	) -> Result<BlobStore> {
 		let upstream = Self::from_uri(uri)?.into_blob_store();
-		match store_fork {
-			Some(store_fork) => Self::from_uri(store_fork)?
-				.into_blob_store()
-				.xmap(|local| {
-					StoreFork::new(local, upstream).with_mark(uri.fork_mark())
-				})
-				.xmap(BlobStore::new),
-			None => upstream,
+		let Some(store_fork) = store_fork else {
+			return upstream.xok();
+		};
+		let local = Self::from_uri(store_fork)?.into_blob_store();
+		let cache = store_fork
+			.fork_cache()
+			.map(|cache| Self::from_uri(&cache))
+			.transpose()?
+			.map(Self::into_blob_store);
+		let fork = StoreFork::new(local, upstream).with_mark(uri.fork_mark());
+		match cache {
+			Some(cache) => fork.with_cache(cache),
+			None => fork,
 		}
+		.xmap(BlobStore::new)
 		.xok()
 	}
 

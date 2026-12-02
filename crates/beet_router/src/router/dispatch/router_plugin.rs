@@ -270,7 +270,11 @@ impl Plugin for RouterPlugin {
 				// the browser-wasm page template: the module loader plus the launch
 				// a served page boots a wasm `beet` binary with.
 				Wasm,
-			)>();
+				// a page's registration of the origin's service worker
+				ServiceWorkerScript,
+			)>()
+			// the origin's service worker script, at its root
+			.register_type::<ServiceWorkerRoute>();
 			// the channel between a server and its clients
 			#[cfg(feature = "client_io")]
 			app.install_types::<ClientIoPlugin>();

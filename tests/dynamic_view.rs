@@ -16,7 +16,7 @@
 //!
 //! ```sh
 //! cargo test --test dynamic_view --features "router style json fs http_server tui tui_server scene testing webdriver compile"
-//! just test-dynamic-view-browser   # the browser half too, building beet-ui.wasm first
+//! just test-dynamic-view-browser   # the browser half too, building beet-ui.wasm and beet-sw.wasm first
 //! ```
 beet::test_main!();
 
@@ -34,9 +34,14 @@ const SCHEMA: &str = "dynamic_view/schema.json";
 /// What a store must hold: the entry, its two documents and the document
 /// shell; the browser's also the wasm runtime its page boots.
 const SEEDED: &[&str] = &[ENTRY, TODOS, SCHEMA, "templates/TodoShell.bsx"];
-/// The runtime a browser's page boots, through the `wasm/` links to the
-/// build output.
-const RUNTIME: &[&str] = &["wasm/beet-ui.wasm", "wasm/beet-ui.js"];
+/// The runtimes a browser's page boots, the tab's and its service worker's,
+/// through the `wasm/` links to the build output.
+const RUNTIME: &[&str] = &[
+	"wasm/beet-ui.wasm",
+	"wasm/beet-ui.js",
+	"wasm/beet-sw.wasm",
+	"wasm/beet-sw.js",
+];
 
 /// The app booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {

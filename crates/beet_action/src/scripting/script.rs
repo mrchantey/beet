@@ -405,7 +405,10 @@ where
 				js_runtime::JsEnvironment::Cloudflare => {
 					crate::scripting::run_cloudflare(request, sink, bridge).await
 				}
-				host @ (js_runtime::JsEnvironment::Node | js_runtime::JsEnvironment::Unknown) => {
+				// a service worker has no document to hold an iframe
+				host @ (js_runtime::JsEnvironment::Node
+				| js_runtime::JsEnvironment::ServiceWorker
+				| js_runtime::JsEnvironment::Unknown) => {
 					let _ = (request, sink, bridge);
 					bevybail!(
 						"`Script` has no backend on this host ({host:?}). It offers no \

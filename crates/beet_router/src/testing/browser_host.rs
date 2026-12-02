@@ -19,7 +19,10 @@ use core::ops::DerefMut;
 ///
 /// Its page loads boot the same entry in the tab, so a case also reads the
 /// runtime's console: what the DOM host adopted, replaced and patched when
-/// it painted ([`painted`](Self::painted)).
+/// it painted ([`painted`](Self::painted)). An entry serving a service worker
+/// registers it from its pages, so a case also reads what reached the origin
+/// at all ([`origin_requests`](Self::origin_requests)), and takes the origin
+/// away to see the page offline ([`stop_server`](Self::stop_server)).
 pub struct BrowserHost {
 	/// The driven tab.
 	pub page: PageHarness,
@@ -34,6 +37,8 @@ pub struct BrowserHost {
 	/// The store the entry was built from, so a case reads back what the
 	/// server persisted.
 	pub store: BlobStore,
+	/// The path of every request the origin answered, in order.
+	origin: Store<Vec<String>>,
 }
 
 impl Deref for BrowserHost {
@@ -46,11 +51,12 @@ impl DerefMut for BrowserHost {
 }
 
 impl BrowserHost {
-	/// The wasm runtime the served pages boot (the build output the
-	/// examples' `wasm/beet-ui.wasm` links name).
-	pub const RUNTIME: &'static str = "target/wasm/beet-ui.wasm";
-	/// The recipe building [`RUNTIME`](Self::RUNTIME).
-	pub const BUILD_RECIPE: &'static str = "just build-wasm-ui";
+	/// The wasm runtimes the served pages boot, the tab's and the service
+	/// worker's (the build outputs the examples' `wasm/` links name).
+	pub const RUNTIMES: [&'static str; 2] =
+		["target/wasm/beet-ui.wasm", "target/wasm/beet-sw.wasm"];
+	/// The recipe building the [`RUNTIMES`](Self::RUNTIMES).
+	pub const BUILD_RECIPE: &'static str = "just build-wasm-ui build-wasm-sw";
 	/// How long a case waits for the tab to paint: the runtime fetched,
 	/// instantiated and booted through the served package store, generous
 	/// for a loaded host.
@@ -65,17 +71,21 @@ impl BrowserHost {
 	/// yet, its collectors attached, so the first page load is watched from
 	/// its first byte. `command` is the route serving the pages of an entry
 	/// that is its own CLI (`serve`), empty for an entry whose root is its
-	/// server. Fails unless the wasm runtime the page boots is built, naming
+	/// server. Fails unless the wasm runtimes the page boots are built, naming
 	/// the recipe.
 	pub async fn serve(store: BlobStore, entry: &str, command: &str) -> Self {
-		let runtime = AbsPath::new_workspace_rel(Self::RUNTIME).unwrap();
-		if !fs_ext::exists(&runtime).unwrap_or_default() {
-			panic!(
-				"missing wasm runtime `{runtime}`, run `{}`",
-				Self::BUILD_RECIPE
-			);
+		for runtime in Self::RUNTIMES {
+			let runtime = AbsPath::new_workspace_rel(runtime).unwrap();
+			if !fs_ext::exists(&runtime).unwrap_or_default() {
+				panic!(
+					"missing wasm runtime `{runtime}`, run `{}`",
+					Self::BUILD_RECIPE
+				);
+			}
 		}
-		let page = Self::serve_entry(store.clone(), entry, command).await;
+		let origin = Store::new_vec();
+		let page =
+			Self::serve_entry(store.clone(), entry, command, origin).await;
 		let console = page.console().await.unwrap();
 		let responses = page.responses().await.unwrap();
 		Self {
@@ -85,6 +95,7 @@ impl BrowserHost {
 			log: String::new(),
 			faults: Vec::new(),
 			store,
+			origin,
 		}
 	}
 
@@ -100,6 +111,7 @@ impl BrowserHost {
 		store: BlobStore,
 		entry: &str,
 		command: &str,
+		origin: Store<Vec<String>>,
 	) -> PageHarness {
 		let entry = entry.to_string();
 		let request = Request::from_cli_str(
@@ -109,7 +121,10 @@ impl BrowserHost {
 			app.add_plugins((
 				RouterPlugin,
 				material::MaterialStylePlugin::default(),
-			));
+			))
+			.add_observer(move |ev: On<EndExchange>| {
+				origin.push(ev.path.clone());
+			});
 			// the primary registration the binary spawns: it serves the
 			// page and boots the web runtime the page names
 			app.world_mut().spawn(
@@ -224,6 +239,21 @@ impl BrowserHost {
 			.xpect_contains("0 replaced, 0 patched");
 	}
 
+	/// Take every console fault saying `needle` since the tab opened, failing
+	/// unless there is one, so a case expecting an error claims it before
+	/// [`close`](SurfaceHost::close) refuses the rest.
+	pub fn claim_faults(&mut self, needle: &str) -> Vec<String> {
+		self.drain();
+		let (claimed, rest) = core::mem::take(&mut self.faults)
+			.into_iter()
+			.partition::<Vec<_>, _>(|fault| fault.contains(needle));
+		self.faults = rest;
+		if claimed.is_empty() {
+			panic!("the console never reported `{needle}`:\n{}", self.log);
+		}
+		claimed
+	}
+
 	/// Take every response the page had fail since the last take, as
 	/// `{status} {url}`, so a case expecting one claims it before
 	/// [`close`](SurfaceHost::close) refuses the rest.
@@ -234,6 +264,42 @@ impl BrowserHost {
 			.filter(|response| response.is_error())
 			.map(|response| format!("{} {}", response.status, response.url))
 			.collect()
+	}
+
+	/// Take the path of every request the origin answered since the last
+	/// take, whoever asked, the tab, its service worker or a preload: what a
+	/// case says reached the origin, and what never did.
+	pub fn origin_requests(&mut self) -> Vec<String> {
+		let requests = self.origin.get();
+		self.origin.clear();
+		requests
+	}
+
+	/// Take the origin away, the tab left open, as a visitor losing the
+	/// network: every later request fails at the network.
+	pub fn stop_server(&mut self) { self.page.stop_server().unwrap(); }
+
+	/// Wait until the origin's service worker controls the tab, so the next
+	/// navigation is the worker's.
+	pub async fn worker_ready(&mut self) {
+		poll_ext::poll_async_with(
+			async || {
+				let controlled = self
+					.evaluate_value("!!navigator.serviceWorker?.controller")
+					.await
+					.ok()
+					.and_then(|controlled| controlled.as_bool().ok())
+					.unwrap_or_default();
+				Ok(match controlled {
+					true => ControlFlow::Break(()),
+					false => ControlFlow::Continue(()),
+				})
+			},
+			Self::PAINT_DEADLINE,
+			Duration::from_millis(100),
+		)
+		.await
+		.unwrap_or_else(|err| panic!("no service worker took the tab: {err}"));
 	}
 
 	/// Take every request the page made since the last take, by url, so a
@@ -354,7 +420,7 @@ impl BrowserHost {
 	/// Wait until the tab's console has been quiet a while, so the writes
 	/// its world had in flight (an editor's, written off a task one at a
 	/// time) have landed before a session ends.
-	async fn quiesce(&mut self) {
+	pub async fn quiesce(&mut self) {
 		let deadline = Instant::now() + Self::TEXT_DEADLINE;
 		let mut heard = self.log.len();
 		let mut quiet_since = Instant::now();

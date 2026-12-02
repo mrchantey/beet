@@ -4,11 +4,13 @@ browser launch in its head. <Wasm/> boots this same entry in the tab
 (`scene_editor.bsx` read through the `/package` store the entry publishes) under
 `--server=dom`, on intent: the wasm loads the first time someone reaches for
 an edit button, which carries the `data-beet-boot` mark, so a visitor who
-only reads the page loads nothing. A returning editor, whose local edits the
-served page cannot show, boots at once behind a hidden body until it paints.
+only reads the page loads nothing. <ServiceWorkerScript/> registers the
+entry's service worker, so a returning editor is served the page their own
+store shows, their edits already in it.
 -->
 <AppShell>
 	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="scene_editor.bsx" server="dom" boot="intent" slot="head"/>
+	<ServiceWorkerScript slot="head"/>
 	<RouteSidebar/>
 	<slot/>
 </AppShell>

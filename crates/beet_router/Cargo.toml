@@ -28,6 +28,8 @@ webdriver = ["testing", "http", "beet_net/webdriver", "beet_net/ureq"]
 # patterns, navigation, standalone middleware, server-action client) builds with this off.
 std = [
 	"beet_core/std",
+	# a fetch host's requests answered one at a time (`FetchWorld::lock`)
+	"dep:async-lock",
 	"beet_action/std",
 	"beet_action/reflect",
 	"beet_net/std",
@@ -157,6 +159,7 @@ variadics_please.workspace = true
 bitflags = "2"
 
 serde = {workspace = true, optional=true}
+async-lock = { workspace = true, optional = true }
 # the raster formats the web serves, for a Leaflet image block's aspect ratio
 # an image's pixel size read from its header, no decode
 imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "heif", "bmp", "tiff", "ico"], optional = true }

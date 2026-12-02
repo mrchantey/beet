@@ -187,3 +187,78 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 
 	Ok(Response::from_parts(parts, Bytes::new()).with_body(body))
 }
+
+impl Request {
+	/// A browser's request as a beet [`Request`], its body read up front:
+	/// what a service worker hands its world for a fetch it answers.
+	///
+	/// ## Errors
+	/// Errors when the method, a header or the body cannot be read.
+	pub async fn from_web_sys(request: &web_sys::Request) -> Result<Self> {
+		let method = request.method().parse::<HttpMethod>()?;
+		let mut parts = RequestParts::new(method, Url::coerce(&request.url()));
+		for (key, value) in header_pairs(&request.headers())? {
+			parts.headers.set_raw(key, value);
+		}
+		let buffer = wasm_bindgen_futures::JsFuture::from(
+			request.array_buffer().map_jserr()?,
+		)
+		.await
+		.map_jserr()?;
+		let body = js_sys::Uint8Array::new(&buffer).to_vec();
+		let body = match body.is_empty() {
+			true => Body::default(),
+			false => Body::Bytes(body.into()),
+		};
+		Request::from_parts(parts, body).xok()
+	}
+}
+
+impl Response {
+	/// This response as a browser's, its body collected: what a service
+	/// worker answers a fetch with.
+	///
+	/// ## Errors
+	/// Errors when the body cannot be collected or a header is refused.
+	pub async fn into_web_sys(self) -> Result<web_sys::Response> {
+		let (parts, body) = self.into_parts();
+		let bytes = body.into_bytes().await?;
+		let init = web_sys::ResponseInit::new();
+		init.set_status(parts.status().as_u16());
+		let headers = web_sys::Headers::new().map_jserr()?;
+		for (key, values) in parts.headers.iter_all() {
+			for value in values {
+				headers.append(key, value).map_jserr()?;
+			}
+		}
+		init.set_headers(&headers);
+		// a null body status (`204`, `304`) refuses any body, even an empty one
+		let mut body = bytes.to_vec();
+		match body.is_empty() {
+			true => web_sys::Response::new_with_opt_str_and_init(None, &init),
+			false => web_sys::Response::new_with_opt_u8_array_and_init(
+				Some(&mut body),
+				&init,
+			),
+		}
+		.map_jserr()
+	}
+}
+
+/// Every `(name, value)` pair of a browser's headers, names lowercased.
+fn header_pairs(headers: &web_sys::Headers) -> Result<Vec<(String, String)>> {
+	js_sys::try_iter(headers)
+		.map_jserr()?
+		.ok_or_else(|| bevyhow!("headers are not iterable"))?
+		.filter_map(|entry| entry.ok())
+		.map(|entry| js_sys::Array::from(&entry))
+		.filter(|pair| pair.length() == 2)
+		.map(|pair| {
+			(
+				pair.get(0).as_string().unwrap_or_default().to_lowercase(),
+				pair.get(1).as_string().unwrap_or_default(),
+			)
+		})
+		.collect::<Vec<_>>()
+		.xok()
+}

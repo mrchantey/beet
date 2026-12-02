@@ -31,7 +31,7 @@ use beet_net::prelude::*;
 /// source
 /// 	.insert(&fwd_path!("todos/main.bsx"), r#"<Package name="todos" version="1.0.0"/>"#)
 /// 	.await?;
-/// let pds = PackageCompiler::local_pds(&source);
+/// let pds = PackageLoader::local_pds(&source);
 /// let compiled = PackageCompiler::new(DocParsers::of(&ScenePlugin.into_world()), pds.clone())
 /// 	.compile(&source, &fwd_path!("todos/main.bsx"))
 /// 	.await?;
@@ -463,15 +463,15 @@ mod test {
 	}
 
 	fn releaser(source: &BlobStore) -> PackageReleaser {
-		PackageReleaser::new(PackageCompiler::local_pds(source))
+		PackageReleaser::new(PackageLoader::local_pds(source))
 	}
 
 	fn public(source: &BlobStore) -> Pds {
-		PackageCompiler::local_pds(source).public().unwrap()
+		PackageLoader::local_pds(source).public().unwrap()
 	}
 
 	fn space(source: &BlobStore, name: &str) -> Pds {
-		PackageCompiler::local_pds(source)
+		PackageLoader::local_pds(source)
 			.package_space(name)
 			.unwrap()
 	}
@@ -715,11 +715,10 @@ mod test {
 		let source = todos("1.0.0").await;
 		let released = release(&source).await.unwrap();
 		let before = snapshot(&source).await;
-		let dry =
-			PackageReleaser::new(PackageCompiler::local_pds(&source).dry())
-				.publish(&released.record, true)
-				.await
-				.unwrap();
+		let dry = PackageReleaser::new(PackageLoader::local_pds(&source).dry())
+			.publish(&released.record, true)
+			.await
+			.unwrap();
 		dry.to_string().xpect_contains("would create");
 		dry.writes.created.len().xpect_eq(5);
 		snapshot(&source).await.xpect_eq(before);

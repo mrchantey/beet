@@ -170,6 +170,10 @@ impl BootstrapConfig {
 	/// The `type` of the `<script>` a served page carries its browser launch
 	/// in, see [`to_script`](Self::to_script).
 	pub const SCRIPT_TYPE: &'static str = "application/vnd.beet.bootstrap";
+	/// The global a service worker's script carries its launch in, the same
+	/// text a page's bootstrap script holds ([`to_script`](Self::to_script)):
+	/// a worker has no document to carry a script element.
+	pub const GLOBAL: &'static str = "beetBootstrap";
 	/// The knobs that stay in the process request when the rest are
 	/// [stripped](Self::strip), as flags: a server reads them at request rank,
 	/// overlaying them above its markup-declared fields, so `serve

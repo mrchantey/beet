@@ -14,9 +14,12 @@
 //!
 //! Before either, a classic inline script ([`PreBoot`]) does what must
 //! happen before the first paint: it queues the clicks and submits the world
-//! will replay once it has adopted the page, hides the body for a returning
-//! editor, and, on a page booting on intent, injects the loader when someone
-//! reaches for edit mode.
+//! will replay once it has adopted the page and, on a page booting on intent,
+//! injects the loader when someone reaches for edit mode. A returning
+//! editor's page is already theirs when it is served, answered from their
+//! fork by the origin's service worker ([`ServiceWorkerRoute`]).
+//!
+//! [`ServiceWorkerRoute`]: crate::prelude::ServiceWorkerRoute
 //!
 //! A plain synchronous template, so it renders inside a route's content (where
 //! only registered templates resolve, not the build-time BSX tag seam).
@@ -55,10 +58,9 @@ use beet_ui::prelude::*;
 /// loader in the page, `intent` holds it until the first click or toggle of
 /// an element marked `data-beet-boot` ([`PreBoot::INTENT`], which an
 /// `EditButton` carries), so a static page costs nothing until someone
-/// reaches for edit mode; a returning editor, whose fork the served page does
-/// not show, boots at once either way. The pre-boot script precedes the
-/// loader so it is in place before anything can be clicked. Belongs in the
-/// head, before the body parses.
+/// reaches for edit mode. The pre-boot script precedes the loader so it is
+/// in place before anything can be clicked. Belongs in the head, before the
+/// body parses.
 ///
 /// A world sending its store changes ([`StoreChangesServed`]) has the page's
 /// runtime watch its store too, through that channel
@@ -104,7 +106,6 @@ pub fn Wasm(
 		js
 	};
 	let package = package.as_ref().map(StoreUri::http).transpose()?;
-	let fork_mark = package.as_ref().map(StoreUri::fork_mark);
 	let launch = BootstrapConfig {
 		package,
 		entry,
@@ -128,12 +129,8 @@ pub fn Wasm(
 	// on intent the pre-boot script holds the loader and injects it; at once
 	// the loader is in the page
 	let (pre_boot, loader) = match boot {
-		BootPolicy::Immediate => {
-			(PreBoot::script(fork_mark.as_deref(), None), Some(body))
-		}
-		BootPolicy::Intent => {
-			(PreBoot::script(fork_mark.as_deref(), Some(&body)), None)
-		}
+		BootPolicy::Immediate => (PreBoot::script(None), Some(body)),
+		BootPolicy::Intent => (PreBoot::script(Some(&body)), None),
 	};
 	rsx! {
 		<script>{pre_boot}</script>
@@ -200,8 +197,8 @@ mod test {
 	// `.wasm` name, calling the glue's default export (`init`) with an explicit
 	// `module_or_path`, then optionally awaiting `start`. The import is dynamic and
 	// the `start` call optional, so a module without that export still mounts. A
-	// page naming no launch carries no bootstrap script, and no package store no
-	// pre-paint bit; the pre-boot queue precedes the loader either way.
+	// page naming no launch carries no bootstrap script; the pre-boot queue
+	// precedes the loader either way.
 	#[beet_core::test]
 	fn wasm_emits_module_loader() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -226,8 +223,8 @@ mod test {
 	}
 
 	// `<Wasm package boot="intent">` renders no loader: the pre-boot script holds
-	// it, injecting it on a marked click or toggle, or at once for a browser
-	// marked as holding a fork of the package store.
+	// it, injecting it on a marked click or toggle, and reads nothing of the
+	// browser's store.
 	#[beet_core::test]
 	fn wasm_boots_on_intent() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -238,12 +235,13 @@ mod test {
 			.unwrap()
 			.id();
 		render(&mut world, root)
-			.xpect_contains("localStorage.getItem(\"beet:fork:http:package\")")
 			.xpect_contains("[data-beet-boot]")
 			.xpect_contains("m.textContent=\"const mod = await import(")
 			.xpect_contains("--server=dom")
 			.xnot()
-			.xpect_contains("<script type=\"module\"");
+			.xpect_contains("<script type=\"module\"")
+			.xnot()
+			.xpect_contains("localStorage");
 	}
 
 	// `<Wasm src js>` honors an explicit `js` glue url over the derived default.

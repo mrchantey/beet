@@ -2,8 +2,11 @@
 The todo app's document shell: the chrome-free <AppShell> with the page's
 browser launch in its head. <Wasm/> boots this same entry in the tab
 (`dynamic_view.bsx` read through the `/package` store the entry publishes)
-under `--server=dom` at once, since every control on the page is the app.
+under `--server=dom` at once, since every control on the page is the app,
+and <ServiceWorkerScript/> registers the entry's service worker, which serves
+a returning visitor the page their own store shows.
 -->
 <AppShell>
 	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="dynamic_view.bsx" server="dom" slot="head"/>
+	<ServiceWorkerScript slot="head"/>
 </AppShell>

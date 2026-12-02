@@ -15,55 +15,39 @@ use beet_core::prelude::*;
 ///   bound nodes once the world has adopted the page
 ///   ([`take_queue`](Self::take_queue)); a typed value needs no replay,
 ///   adoption reads it;
-/// - it hides the body for a returning editor: a browser holding a fork of
-///   the page's package store says so under one local-storage bit
-///   ([`StoreUri::fork_mark`], written by the fork on its first write), for
-///   whom the served page, the published one, is wrong; the first paint
-///   reveals it ([`reveal`](Self::reveal));
 /// - it decides when the wasm loads ([`BootPolicy`]): at once, or on the
-///   first click or toggle of an element marked [`INTENT`](Self::INTENT), a
-///   returning editor booting at once either way.
+///   first click or toggle of an element marked [`INTENT`](Self::INTENT).
 ///
-/// All store logic stays in the world: the script reads one bit and queues
-/// events, nothing more.
+/// A returning editor needs nothing here: the origin's service worker serves
+/// the page from their fork, so the page they are served is already theirs.
+/// All store logic stays in the world: the script queues events, nothing
+/// more.
 pub struct PreBoot;
 
 impl PreBoot {
 	/// The global the queue lives under until the world takes it.
 	pub const GLOBAL: &'static str = "beetPreBoot";
-	/// The id of the style hiding the body for a returning editor.
-	pub const STYLE_ID: &'static str = "beet-pre-boot";
 	/// The attribute marking an element whose click or toggle is the intent
 	/// to boot: reaching for edit mode loads the wasm.
 	pub const INTENT: &'static str = "data-beet-boot";
 
-	/// The inline script: the capture queue always; the pre-paint bit when
-	/// the page names a package store (`fork_mark`, see [`StoreUri::fork_mark`]); and,
-	/// booting on intent, the module `loader` body to inject on the first
-	/// marked click or toggle, at once for a returning editor.
-	pub fn script(fork_mark: Option<&str>, loader: Option<&str>) -> String {
+	/// The inline script: the capture queue always and, booting on intent,
+	/// the module `loader` body to inject on the first marked click or
+	/// toggle.
+	pub fn script(loader: Option<&str>) -> String {
 		let global = Self::GLOBAL;
 		let mut script = format!(
 			"const q=[],c=e=>q.push(e),s=e=>{{e.preventDefault();q.push(e)}};\
 			addEventListener(\"click\",c,true);addEventListener(\"submit\",s,true);\
-			globalThis.{global}={{q,off(){{removeEventListener(\"click\",c,true);removeEventListener(\"submit\",s,true)}}}};\
-			let f=false;"
+			globalThis.{global}={{q,off(){{removeEventListener(\"click\",c,true);removeEventListener(\"submit\",s,true)}}}};"
 		);
-		if let Some(mark) = fork_mark {
-			let style_id = Self::STYLE_ID;
-			script.push_str(&format!(
-				"try{{f=!!localStorage.getItem({mark:?})}}catch{{}}\
-				if(f){{const st=document.createElement(\"style\");st.id={style_id:?};\
-				st.textContent=\"body{{visibility:hidden}}\";document.head.appendChild(st)}}"
-			));
-		}
 		if let Some(loader) = loader {
 			let intent = Self::INTENT;
 			script.push_str(&format!(
 				"const b=()=>{{removeEventListener(\"click\",i,true);removeEventListener(\"toggle\",i,true);\
 				const m=document.createElement(\"script\");m.type=\"module\";m.textContent={loader:?};document.head.appendChild(m)}},\
 				i=e=>{{e.target?.closest?.(\"[{intent}]\")&&b()}};\
-				if(f)b();else{{addEventListener(\"click\",i,true);addEventListener(\"toggle\",i,true)}}"
+				addEventListener(\"click\",i,true);addEventListener(\"toggle\",i,true)"
 			));
 		}
 		format!("(()=>{{{script}}})()")
@@ -102,17 +86,6 @@ impl PreBoot {
 			.filter_map(|ev| ev.dyn_into::<web_sys::Event>().ok())
 			.collect()
 	}
-
-	/// Show the body a returning editor's page hid: the first paint is the
-	/// fork, so there is nothing published left to hide.
-	#[cfg(target_arch = "wasm32")]
-	pub fn reveal() {
-		if let Some(style) =
-			document_ext::document().get_element_by_id(Self::STYLE_ID)
-		{
-			style.remove();
-		}
-	}
 }
 
 /// When a served page loads its wasm: the page's boot policy, two of the
@@ -125,7 +98,7 @@ pub enum BootPolicy {
 	Immediate,
 	/// The loader is injected on the first click or toggle of an element
 	/// marked [`PreBoot::INTENT`]: a page that is static until someone
-	/// reaches for edit mode. A returning editor boots at once.
+	/// reaches for edit mode.
 	Intent,
 }
 
@@ -133,28 +106,21 @@ pub enum BootPolicy {
 mod test {
 	use super::*;
 
-	/// The script carries the queue always, the bit only with a package store, and
-	/// the loader only on intent.
+	/// The script carries the queue always, and the loader only on intent.
 	#[beet_core::test]
 	fn the_script_carries_what_the_page_names() {
-		PreBoot::script(None, None)
+		PreBoot::script(None)
 			.as_str()
 			.xpect_contains("globalThis.beetPreBoot=")
 			.xpect_contains("addEventListener(\"submit\",s,true)")
 			.xnot()
-			.xpect_contains("localStorage")
-			.xnot()
 			.xpect_contains("toggle");
-		PreBoot::script(Some("beet:fork:http:package"), None)
-			.as_str()
-			.xpect_contains("localStorage.getItem(\"beet:fork:http:package\")")
-			.xpect_contains("st.id=\"beet-pre-boot\"")
-			.xnot()
-			.xpect_contains("toggle");
-		PreBoot::script(Some("beet:fork:http:package"), Some("await 1;"))
+		PreBoot::script(Some("await 1;"))
 			.as_str()
 			.xpect_contains("m.textContent=\"await 1;\"")
 			.xpect_contains("[data-beet-boot]")
-			.xpect_contains("if(f)b();else{addEventListener(\"click\",i,true)");
+			.xpect_contains("addEventListener(\"toggle\",i,true)")
+			.xnot()
+			.xpect_contains("localStorage");
 	}
 }

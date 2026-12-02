@@ -14,26 +14,30 @@ mod commands;
 #[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
 mod render;
 
-// the Cloudflare Worker runner seam: the `WorkersPlugin` (no-op runner + per-isolate
-// world cell) + the shared `build_app`, used by the Worker entry.
-#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
-mod workers;
+// the one app body every launch of the binary runs
+mod cli_app;
 
 // the Cloudflare Worker entry: a wasm `#[event(fetch)]` that loads the entry from
 // R2 and serves it through the render router. See [`worker_entry`].
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod worker_entry;
 
+// the service worker entry: a browser's navigations answered from the fork
+// its tabs write. See [`sw_entry`].
+#[cfg(all(target_arch = "wasm32", feature = "web_sw"))]
+mod sw_entry;
+
 // this binary's compiled cargo features, which only it knows; the shared entry
 // loader is `LaunchPlugin`.
 pub mod registration;
 
 pub mod prelude {
+	pub use crate::cli_app::*;
 	#[cfg(not(target_arch = "wasm32"))]
 	pub use crate::commands::*;
 	pub use crate::registration;
 	#[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
 	pub use crate::render::*;
-	#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
-	pub(crate) use crate::workers::*;
+	#[cfg(all(target_arch = "wasm32", feature = "web_sw"))]
+	pub use crate::sw_entry::*;
 }

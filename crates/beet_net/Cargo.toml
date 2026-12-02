@@ -373,10 +373,13 @@ web-sys = { workspace = true, features = [
 	'RequestMode',
 	'RequestRedirect',
 	'Response',
+	'ResponseInit',
 	'ReadableStream',
 	'ReadableStreamDefaultController',
 	'ReadableStreamDefaultReader',
 	'BinaryType',
+	# a fork announcing its writes to the origin's service worker
+	"BroadcastChannel",
 	# localstorage
 	"Storage",
 	"StorageEvent",

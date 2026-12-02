@@ -252,7 +252,7 @@ mod test {
 			registry.register::<RouteMeta>();
 			registry.register::<DocMeta>();
 		}
-		let pds = PackageCompiler::local_pds(&source);
+		let pds = PackageLoader::local_pds(&source);
 		let report = PackageCompiler::new(DocParsers::of(&world), pds.clone())
 			.compile(&source, &fwd_path!("site/main.bsx"))
 			.await
