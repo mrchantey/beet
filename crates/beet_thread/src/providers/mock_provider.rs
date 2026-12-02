@@ -58,7 +58,7 @@ fn next_id(prefix: &str) -> String {
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::entity_hook(|entity| {
 	entity.insert(Action::<(), Outcome>::new_async(
-		post_streamer_action::<MockPostStreamer>,
+		MockPostStreamer::action,
 	));
 }))]
 pub struct MockPostStreamer {

@@ -11,9 +11,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [features]
-default = ["wgpu", "spatial"]
-bevy_default = ["bevy/default", "beet_core/bevy_default"]
-spatial = ["dep:beet_spatial"]
+default = ["wgpu"]
+bevy_default = ["bevy/default", "beet_core/bevy_default", "beet_spatial/bevy_default"]
 
 # burn backends — exactly one should be active for the host target.
 wgpu = ["burn/wgpu"]
@@ -26,7 +25,8 @@ cuda = ["burn/cuda"]
 beet_action = { workspace = true, features = ["std", "reflect"] }
 beet_core = { workspace = true, features = ["std", "rand", "fs", "json"] }
 beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "ureq", "rustls-tls"] }
-beet_spatial = { workspace = true, optional = true, features = ["std"] }
+# the tick sets the ml systems run in, and the steering a sentence targets
+beet_spatial = { workspace = true, features = ["std"] }
 
 bevy = { workspace = true, features = ["bevy_asset"] }
 
@@ -61,12 +61,3 @@ pretty_env_logger.workspace = true
 
 [lib]
 harness = false
-
-[[example]]
-name = "hello_rl_basic"
-path = "examples/hello_rl_basic.rs"
-required-features = ["bevy_default"]
-
-[[example]]
-name = "hello_ml_basic"
-path = "examples/hello_ml_basic.rs"

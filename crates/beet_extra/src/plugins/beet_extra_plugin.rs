@@ -20,8 +20,7 @@ impl Plugin for BeetExtraPlugin {
 		// the headless action examples (`examples/action/*.bsx`): example actions,
 		// components and templates. Only beet_action/beet_core, so always added.
 		app.add_plugins(crate::prelude::ActionExamplesPlugin);
-		// the spatial/steering/animation scenes + their 2d/3d systems (and the render
-		// `CharacterDrive` body for the agnostic `<Drive>` action).
+		// the spatial/steering/animation demo scenes and their 2d/3d systems.
 		#[cfg(feature = "bevy_default")]
 		app.add_plugins(crate::prelude::beet_extra_bevy_default_plugin);
 		// the ml example plugins (bert + frozen-lake), which need the render scenes.

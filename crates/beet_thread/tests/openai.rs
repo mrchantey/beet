@@ -5,20 +5,18 @@ use beet_thread::prelude::*;
 #[path = "utils/post_streamer.rs"]
 mod post_streamer;
 
-fn streamer() -> O11sStreamer { OpenAiProvider::gpt_5_4_mini().unwrap() }
+fn streamer() -> O11sStreamer { OpenAiProvider::gpt_5_4_mini() }
 
 fn streamer_non_streaming() -> O11sStreamer {
-	OpenAiProvider::gpt_5_4_mini().unwrap().without_streaming()
+	OpenAiProvider::gpt_5_4_mini().without_streaming()
 }
 
 fn completions_streamer() -> CompletionsStreamer {
-	OpenAiProvider::gpt_5_4_mini_completions().unwrap()
+	OpenAiProvider::gpt_5_4_mini_completions()
 }
 
 fn completions_streamer_non_streaming() -> CompletionsStreamer {
-	OpenAiProvider::gpt_5_4_mini_completions()
-		.unwrap()
-		.without_streaming()
+	OpenAiProvider::gpt_5_4_mini_completions().without_streaming()
 }
 
 // === PostStreamer (O11s) tests ===

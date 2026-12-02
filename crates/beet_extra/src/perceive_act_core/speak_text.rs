@@ -25,13 +25,17 @@ pub async fn SpeakText(
 ) -> Result<()> {
 	let line = cx.input.text;
 	info!("speak: \"{line}\"");
-	let spoken = async {
-		cx.caller
-			.with_state::<SpeechQuery, _>(|entity, query| query.synth(entity))
-			.await??
-			.speak_on(line.as_str(), speaker.as_deref())
-			.await
-	};
+	// the synthesizer's futures are local, so they run in a local task
+	let spoken =
+		super::on_local_task(&cx.caller, async move |caller: AsyncEntity| {
+			caller
+				.with_state::<SpeechQuery, _>(|entity, query| {
+					query.synth(entity)
+				})
+				.await??
+				.speak_on(line.as_str(), speaker.as_deref())
+				.await
+		});
 	if let Err(err) = spoken.await {
 		warn!("could not speak: {err}");
 	}
@@ -43,6 +47,7 @@ pub async fn SpeakText(
 mod test {
 	use super::*;
 	use beet_action::prelude::*;
+	use beet_av::prelude::AudioSink;
 	use core::any::Any;
 
 	/// A backend whose one speaker plays whatever it is given at once, so a line is

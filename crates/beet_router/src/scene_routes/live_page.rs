@@ -361,17 +361,6 @@ impl LivePage {
 	/// The entity a render starts from, the cascade's answer to `--root`.
 	pub fn root(&self) -> Entity { self.root }
 
-	/// The world the page lives in.
-	pub(crate) fn world(&self) -> &AsyncWorld { &self.world }
-
-	/// The route's own content, the end of the page's layout chain.
-	pub(crate) async fn content(&self) -> Result<Entity> {
-		let page = self.page;
-		self.world
-			.with(move |world: &mut World| LayoutContent::terminal(world, page))
-			.await
-	}
-
 	/// Every [`InlineBlob`] the media resolve step fetched onto this page,
 	/// the cover image's included.
 	pub async fn inline_blobs(&self) -> Vec<InlineBlob> {
@@ -439,32 +428,6 @@ impl LivePage {
 			page: self.page,
 			shown: self.root,
 		}
-	}
-
-	/// The content the scene route `node` builds for `request`, matched in
-	/// the tree `router` sits in, no middleware applied: ie a card deck
-	/// counting or gathering its routes' cards. The caller releases it with
-	/// [`despawn_content`](Self::despawn_content).
-	pub(crate) async fn build_content(
-		router: &AsyncEntity,
-		node: ActionNode,
-		request: Request,
-	) -> Result<Entity> {
-		Self::build(router, node, request)
-			.await
-			.map(|(_, page, _, _)| page)
-	}
-
-	/// Releases content [`build_content`](Self::build_content) built: its
-	/// ephemerals, itself among them.
-	pub(crate) fn despawn_content(world: &mut World, page: Entity) {
-		let to_despawn = world
-			.get_entity(page)
-			.ok()
-			.and_then(|entity| entity.get::<DespawnAfterRender>())
-			.map(|despawn| despawn.0.clone())
-			.unwrap_or_else(|| vec![page]);
-		Self::despawn(world, to_despawn);
 	}
 
 	/// Build the scene route `node` matched for `request` and

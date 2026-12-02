@@ -38,7 +38,7 @@ Behaviors built on `beet_action`: behavior trees, utility AI and agentic systems
 | Crate | Status | What it does |
 |---|---|---|
 | [beet_thread](/docs/crates/beet_thread) | 🐉 | Multi-actor orchestration for chat, humans and agents |
-| [beet_spatial](/docs/crates/beet_spatial) | 🐉 | Spatial actions: movement, steering and robotics |
+| [beet_spatial](/docs/crates/beet_spatial) | 🐉 | Spatial actions: movement, steering, animation and inverse kinematics |
 | [beet_ml](/docs/crates/beet_ml) | 🐉 | Machine learning actions: embeddings and reinforcement learning |
 
 ## Runtimes and tooling

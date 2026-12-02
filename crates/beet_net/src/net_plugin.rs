@@ -13,6 +13,10 @@ pub struct NetPlugin;
 impl Plugin for NetPlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<StorePlugin>();
+		// the external-process leaf, its relative `cwd` resolved against a
+		// local store; native std only, since it spawns a child process
+		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+		app.register_type::<crate::prelude::Command>();
 		// account declarations load in every build; their PDS needs `atproto`
 		#[cfg(feature = "dag_cbor")]
 		app.install_types::<AtprotoPlugin>();

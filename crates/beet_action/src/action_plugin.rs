@@ -18,8 +18,7 @@ impl Plugin for ActionPlugin {
 		)>()
 		// control-flow types
 		.register_type::<ChildError>()
-		.register_type::<CallOnSpawn<(), Outcome>>()
-		.add_systems(Update, call_on_spawn::<(), Outcome>)
+		.register_type::<RunOnReady>()
 		.register_type::<BypassErrors>()
 		.register_type::<RunningError>()
 		.register_type::<BypassRunningErrors>()
@@ -65,11 +64,5 @@ impl Plugin for ActionPlugin {
 			.register_type::<OutcomeScript<Value, Value>>()
 			.register_type::<RunScript>()
 			.register_required_components::<RunScript, OutcomeScript>();
-		// the external-process leaf needs the native `ChildProcess` to spawn, so it
-		// (and its action marker) only exist on a native std build. `Command` is
-		// crate-qualified to disambiguate it from bevy's `Command` trait, both in
-		// scope here via glob.
-		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-		app.register_type::<crate::prelude::Command>();
 	}
 }

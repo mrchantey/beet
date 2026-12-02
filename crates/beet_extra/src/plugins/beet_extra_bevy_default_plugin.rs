@@ -12,51 +12,22 @@ pub(crate) fn beet_extra_bevy_default_plugin(app: &mut App) {
 	// panic on the double-add when this group composes with a router-bearing app.
 	app.install_types::<ActionPlugin>()
 		.add_plugins((
-			// drains deferred asset loads (clips, Bert) so a scene's `Ready`
-			// (and its `CallOnReady` gate) fires once every asset has settled.
-			AssetTemplatePlugin,
+			// the render templates and the asset deferral their loads ride
 			BeetSpatialPlugins,
 			plugin_2d,
 			plugin_3d,
 			UiTerminalPlugin,
 		))
-		.add_systems(
-			Update,
-			(close_on_esc, toggle_fullscreen, ensure_spatial_roots),
-		)
+		.add_systems(Update, (close_on_esc, toggle_fullscreen))
 		.init_resource::<FastRandom>()
-		// `CallOnReady` (the load verb the scenes start their trees with)
-		// lives in `beet_net` with the rest of the load-verb family, registered by
-		// `ServerPlugin`. A windowed scene need not carry the router stack, so
-		// register it here too (idempotent) to keep the render set self-sufficient.
-		.register_type::<CallOnReady>()
-		.register_type::<OutcomeOverload>()
 		.register_type::<Collectable>();
-}
-
-/// A scene `.bsx` builds under the entry's package-store root entity, which carries no
-/// `Transform`: even though `<Scene3d>` now hosts its transform without a wrapper
-/// element, that root above it is still transformless, so the chain to
-/// the scene root has a transformless link. Bevy's propagation skips any subtree
-/// broken by such a link, so the scene keeps identity `GlobalTransform`s (a camera
-/// stuck at the origin renders nothing). Give every transformless entity that has
-/// children the spatial components so the whole chain propagates; inert for
-/// non-spatial markup. Kept until a later verification phase confirms scenes render.
-fn ensure_spatial_roots(
-	mut commands: Commands,
-	parents: Query<Entity, (With<Children>, Without<Transform>)>,
-) {
-	for entity in parents.iter() {
-		commands
-			.entity(entity)
-			.insert((Transform::default(), Visibility::default()));
-	}
 }
 
 #[cfg(feature = "ml")]
 pub(crate) fn beet_extra_ml_plugin(app: &mut App) {
 	use crate::scenes::ml::*;
 	app.add_plugins((BeetMlPlugins, FrozenLakePlugin))
+		.add_systems(Update, save_trained_table)
 		// the markup ml scene templates, so `<NearestSentenceAgent/>` /
 		// `<SentenceOption/>` / `<ChatSentenceAgent/>` / `<FrozenLake/>` etc resolve
 		// in a `.bsx`.
@@ -88,15 +59,9 @@ fn plugin_2d(app: &mut App) {
 		.register_type::<WrapAroundBounds>()
 		.register_type::<WrapAround>()
 		.register_type::<FollowCursor2d>()
-		// the markup 2d scene templates, so `<Scene2d/>`/`<Sprite2d/>`/`<SpaceScene/>`/
-		// `<SeekAgent2d/>`/`<Flock/>` resolve in a `.bsx`.
-		.install_types::<(
-			Scene2d,
-			Sprite2d,
-			SpaceScene,
-			SeekAgent2d,
-			Flock,
-		)>()
+		// the 2d demo templates, so `<SpaceScene/>`/`<SeekAgent2d/>`/`<Flock/>`
+		// resolve in a `.bsx`.
+		.install_types::<(SpaceScene, SeekAgent2d, Flock)>()
 		/*_*/;
 }
 
@@ -111,22 +76,9 @@ fn plugin_3d(app: &mut App) {
 		.register_type::<FollowCursor3d>()
 		.register_type::<KeyboardController>()
 		.register_type::<CameraDistance>()
-		// the markup scene templates, so `<AppWindow/>`/`<UiTerminal/>`/`<Scene3d/>`/
-		// `<Lighting3d/>`/`<Ground3d/>` resolve in a `.bsx`.
-		.install_types::<(
-			AppWindow,
-			UiTerminal,
-			Scene3d,
-			WorldScene,
-			Foxie,
-			Lighting3d,
-			Ground3d,
-			Camera3dLookAt,
-			IkTarget,
-		)>()
-		// the render body for the agnostic `<Drive>` action: `{CharacterDrive}`
-		// integrates the agent's commanded velocity into a `Transform` and animates it.
-		.add_plugins(crate::prelude::character_drive_plugin)
+		// the 3d demo templates, so `<UiTerminal/>`/`<Foxie/>`/`<IkTarget/>`
+		// resolve in a `.bsx`.
+		.install_types::<(UiTerminal, Foxie, IkTarget)>()
 		/*-*/;
 }
 /// Toggles fullscreen mode when F11 is pressed.

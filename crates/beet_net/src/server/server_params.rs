@@ -24,6 +24,11 @@ pub struct ServerParams {
 	/// The route a freshly-opened tui/ssh surface navigates to, overriding the
 	/// request path.
 	pub path: Option<String>,
+	/// Force a declared `Tls` on or off, overriding the managed-platform
+	/// detection.
+	pub tls: Option<bool>,
+	/// Where a declared `Tls` caches its generated dev certificate.
+	pub tls_dir: Option<String>,
 }
 
 /// The boot selection every server reads off its start request, declared beside
@@ -110,6 +115,7 @@ mod test {
 				port: Some(9090),
 				ssh_port: Some(2222),
 				path: Some("docs/form".into()),
+				..default()
 			});
 	}
 }

@@ -18,8 +18,8 @@
 //! Certificates come from the cached self-signed [`DevCert`] by default, or
 //! from provided PEM paths for real certificates. Managed-platform detection
 //! keeps the component inert where a platform layer terminates TLS instead
-//! (an ALB in front of Fargate, a lambda gateway); `BEET_TLS=on`/`off`
-//! overrides it.
+//! (an ALB in front of Fargate, a lambda gateway); the server's `--tls`
+//! request param overrides it.
 
 mod tls;
 pub use tls::*;

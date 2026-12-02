@@ -352,12 +352,12 @@ impl FormatVariables {
 				.join("-")
 				.xmap(CssVariable),
 			// stable, so a server and a wasm built for release name it alike
-			Self::Hash { min_len } => format!(
-				"{:016x}",
-				digest_ext::stable_u64(name.0.as_bytes())
-			)[..(*min_len).min(16)]
-				.to_string()
-				.xmap(CssVariable),
+			Self::Hash { min_len } => {
+				format!("{:016x}", digest_ext::stable_u64(name.0.as_bytes()))
+					[..(*min_len).min(16)]
+					.to_string()
+					.xmap(CssVariable)
+			}
 		}
 	}
 }
@@ -423,10 +423,8 @@ mod tests {
 	#[beet_core::test]
 	fn hashed_variables_are_stable() {
 		let variable = CssVariable("--io-crates-beet-ui-primary".into());
-		let full = format!(
-			"{:016x}",
-			digest_ext::stable_u64(variable.0.as_bytes())
-		);
+		let full =
+			format!("{:016x}", digest_ext::stable_u64(variable.0.as_bytes()));
 		FormatVariables::Hash { min_len: 16 }
 			.format(&variable)
 			.0

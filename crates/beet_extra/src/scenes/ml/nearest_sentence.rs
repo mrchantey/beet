@@ -1,30 +1,38 @@
 //! The data form of the `hello_ml` sentence-similarity demo: a markup agent that,
 //! once its [`Bert`] model loads, logs the child [`Sentence`] closest to its prompt.
 use crate::beet::prelude::*;
+use crate::components::OnLogMessage;
 use beet_core::prelude::*;
 
-/// A sentence-matching agent: a prompt [`Sentence`] plus a [`BertHandle`] over a
-/// [`Bert`] model, eg `<NearestSentenceAgent prompt="please kill the baddies"
-/// src="ml/default.bert.json"><SentenceOption text="heal"/><SentenceOption text="attack"/>
-/// </NearestSentenceAgent>`. The candidate sentences are children (via `<slot/>`);
-/// `Handle<Bert>` is minted through the deferred [`BuildAssets`] path because a handle
-/// is not a markup value, so `Ready` waits for the model. [`CallOnReady`] then
-/// fires [`choose_nearest`] once, which logs the winning [`Sentence`] and exits.
+/// A sentence-matching agent: a prompt [`Sentence`] plus a [`BertHandle`] over the
+/// [`Bert`] model in the package store's `model` directory, eg
+/// `<NearestSentenceAgent prompt="please kill the baddies"><SentenceOption text="heal"/>
+/// <SentenceOption text="attack"/></NearestSentenceAgent>`. The candidate sentences
+/// are children (via `<slot/>`); the model loads through [`StoreAsset`], so `Ready`
+/// waits for it, and [`RunOnReady`] then fires [`choose_nearest`] once, which logs the
+/// winning [`Sentence`] and exits.
 #[template(system)]
 pub fn NearestSentenceAgent(
 	#[prop] prompt: String,
-	#[prop] src: String,
-	mut assets: BuildAssets,
+	/// The model's directory in the package store, seeded once by `Bert::seed`.
+	#[prop(default = String::from(DEFAULT_MODEL))]
+	model: String,
+	berts: Res<Assets<Bert>>,
 ) -> impl Bundle {
+	let bert = berts.reserve_handle();
 	rsx! {
 		<span {(
 			Sentence::new(prompt),
-			BertHandle(assets.load::<Bert>(src)),
-			CallOnReady,
+			BertHandle(bert.clone()),
+			StoreAsset::on_spawn(bert, Bert::loader(model)),
+			RunOnReady,
 			Action::<(), Outcome>::new_system(choose_nearest),
 		)}><slot/></span>
 	}
 }
+
+/// The model directory the ml examples read, relative to their package store.
+pub(crate) const DEFAULT_MODEL: &str = "minilm";
 
 /// A candidate sentence child for a [`NearestSentenceAgent`], eg
 /// `<SentenceOption text="attack"/>`: a [`Sentence`] authored as a named prop.
@@ -38,30 +46,25 @@ pub fn SentenceOption(#[prop] text: String) -> impl Bundle {
 /// time the user submits a sentence in the terminal. A [`TriggerWithUserSentence`]
 /// overwrites the agent's prompt [`Sentence`] with the typed text and calls
 /// [`chat_nearest_sentence`], which logs the closest child [`Sentence`] back to the
-/// terminal. Candidate sentences are children (via `<slot/>`); `Handle<Bert>` is
-/// minted through the deferred [`BuildAssets`] path because a handle is not a markup
-/// value.
+/// terminal. Candidate sentences are children (via `<slot/>`); the model loads from
+/// the package store's `model` directory through [`StoreAsset`].
 #[template(system)]
 pub fn ChatSentenceAgent(
-	#[prop] src: String,
-	mut assets: BuildAssets,
+	/// The model's directory in the package store, seeded once by `Bert::seed`.
+	#[prop(default = String::from(DEFAULT_MODEL))]
+	model: String,
+	berts: Res<Assets<Bert>>,
 ) -> impl Bundle {
+	let bert = berts.reserve_handle();
 	rsx! {
 		<span {(
 			TriggerWithUserSentence,
-			BertHandle(assets.load::<Bert>(src)),
+			BertHandle(bert.clone()),
+			StoreAsset::on_spawn(bert, Bert::loader(model)),
 			Action::<(), Outcome>::new_system(chat_nearest_sentence),
 		)}><slot/></span>
 	}
 }
-
-/// The [`Bert`] handle for the agents in this module, wrapped so the asset survives
-/// on the agent (the [`Action`] reads it on each run). [`NearestSentence`] cannot
-/// carry it: it requires an `Action<(), Entity>`, and one entity holds at most one
-/// action, so it would displace the `Action<(), Outcome>` these agents run.
-#[derive(Debug, Component, Reflect)]
-#[reflect(Component)]
-pub struct BertHandle(pub Handle<Bert>);
 
 /// Action: on each user sentence, match the agent's prompt [`Sentence`] against its
 /// descendant candidate [`Sentence`]s and log the winner to the terminal. The
@@ -86,15 +89,11 @@ fn chat_nearest_sentence(
 	let text = closest_descendant_sentence(
 		agent, &prompt.0, &mut bert, &children, &sentences,
 	)?;
-	log.write(
-		OnLogMessage::new(format!("Agent: {text}"))
-			.with_color(OnLogMessage::GAME_COLOR.into())
-			.and_log(),
-	);
+	log.write(OnLogMessage::new(format!("Agent: {text}")).and_log());
 	Ok(Outcome::PASS)
 }
 
-/// Action: once the agent's [`Bert`] finishes loading (via [`CallOnReady`], so the
+/// Action: once the agent's [`Bert`] finishes loading (via [`RunOnReady`], so the
 /// deferred-load path guarantees the model is ready), match the prompt against the
 /// child [`Sentence`]s, log the winner, and exit. The runtime form of `hello_ml`'s
 /// chooser, replacing the per-frame `choose_nearest_on_load` poll: a one-shot run on
@@ -109,10 +108,10 @@ fn choose_nearest(
 ) -> Result<Outcome> {
 	let agent = cx.caller.id();
 	let (prompt, bert_handle) = query.get(agent)?;
-	// the deferred load guarantees the asset is ready by the time `CallOnReady` fires.
+	// the store load parks `Ready`, so the asset is in by the time `RunOnReady` fires.
 	let mut bert = berts
 		.get_mut(&bert_handle.0)
-		.ok_or_else(|| bevyhow!("Bert asset not loaded on CallOnReady"))?;
+		.ok_or_else(|| bevyhow!("Bert asset not loaded on RunOnReady"))?;
 	let text = closest_descendant_sentence(
 		agent, &prompt.0, &mut bert, &children, &sentences,
 	)?;

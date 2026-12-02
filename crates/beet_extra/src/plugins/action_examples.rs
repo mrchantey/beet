@@ -3,8 +3,9 @@
 //! Each `.bsx` drives a behavior tree from markup through the one `beet`
 //! binary, with the tree shape (names, stats, control flow) authored in BSX and
 //! only the real new actions/components living here. The control-flow nodes
-//! (`Sequence`, `Repeat`, `Fallback`, `HighestScore`, ...) and the load verb
-//! (`CallOnReady`) come from `beet_action`/`beet_net`.
+//! (`Sequence`, `Repeat`, `Fallback`, `HighestScore`, ...) and the load verbs
+//! (`RunOnReady`, and `CallOnReady` whose exit answers the process) come from
+//! `beet_action` and `beet_net`.
 //!
 //! ```bsx
 //! <Sequence {CallOnReady}>
@@ -228,7 +229,7 @@ impl Default for GoTo {
 
 /// A traced state-machine node: logs entry, jumps to its [`GoTo`] target or
 /// returns [`Outcome::PASS`] when terminal, then logs the result. The markup
-/// counterpart of `trace_action.wrap(RunNext..)`.
+/// counterpart of a logging wrapper around `RunNext`.
 #[action]
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]

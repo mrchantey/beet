@@ -9,7 +9,7 @@
 use beet::prelude::*;
 
 /// The `.bsx` source, embedded so the example runs from any directory.
-const CARD_BSX: &str = include_str!("../assets/bsx/card.bsx");
+const CARD_BSX: &str = include_str!("bsx/card.bsx");
 
 fn main() {
 	// 1. Build the UI from the `.bsx` file: parse the source into a fresh

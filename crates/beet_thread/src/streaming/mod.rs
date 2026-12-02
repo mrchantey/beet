@@ -26,5 +26,3 @@ pub use completions_streamer::*;
 #[cfg(feature = "action")]
 pub use o11s_streamer::*;
 pub use post_streamer::*;
-#[cfg(feature = "action")]
-pub use post_streamer_action::*;

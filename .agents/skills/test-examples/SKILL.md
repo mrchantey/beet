@@ -21,28 +21,9 @@ Long-running examples must always be wrapped in `timeout` (default 60s — drop 
 
 The set below was chosen so that each feature gate combination is exercised by at least one example, and each crate has at least one self-terminating verifier. Most examples just need an `OK` exit status; a few have specific output to grep for (noted inline).
 
-### 1. Action (`--features=action`)
+The action and scripting examples are `.bsx` scenes under `examples/action/`, run through the `beet` binary in section 6.
 
-Covers the action runtime end-to-end: pure handlers, async handlers, control-flow nodes, state machines, score-based selectors, and timers.
-
-```sh
-cargo run --example hello_world     --features=action       # prints "Hello, world!"
-cargo run --example simple_action   --features=action       # caller-entity lookup
-cargo run --example behavior_tree   --features=action       # sequence + log
-cargo run --example state_machine   --features=action       # RunNext jumps
-cargo run --example repeat_while    --features=action       # loop + condition
-cargo run --example utility_ai      --features=action       # HighestScore
-cargo run --example long_running    --features=action       # 1.3s timer chain
-cargo run --example malenia         --features=action,rand  # BT + utility AI
-```
-
-### 2. Scripting (`--features=quickjs`)
-
-```sh
-cargo run --example scripting --features=quickjs             # JS Script<I,O>
-```
-
-### 3. Router (`--features=router` / plus extras)
+### 1. Router (`--features=router` / plus extras)
 
 CLI router server and persisted router. A package's pages served through the package system are `examples/beetmania`'s (`just beetmania serve --server=http`).
 
@@ -57,7 +38,7 @@ cargo run --example router_serde     --features=router,quickjs,scene
 cargo run --example router_serde     --features=router,quickjs,scene -- greet --name=world
 ```
 
-### 4. Todo (`--features=router,json`)
+### 2. Todo (`--features=router,json`)
 
 Round-trip the todo document: list → create → list → delete → list, ending on `[]` so `examples/todo/todos.json` is left as found. Keep the `--body` single-quoted wherever the command is scripted: a word-split body routes to `/create/test",..` instead. A missing route (`-- nope`) answers the markdown not-found page and exits 1, like every beet CLI.
 
@@ -69,7 +50,7 @@ cargo run --example todo --features=router,json -- delete --body=0
 cargo run --example todo --features=router,json -- list
 ```
 
-### 5. Net (`--features=net,ureq,native-tls` / `--features=http_server`)
+### 3. Net (`--features=net,ureq,native-tls` / `--features=http_server`)
 
 `http_client` hits `example.com` and asserts on the response body — skip if offline.
 
@@ -87,9 +68,9 @@ curl -s http://localhost:8337?name=billy
 # kill the background pid
 ```
 
-Same pattern for `templating` (`--features=http_server`) and `style` (`--features=http_server,style`).
+Same pattern for `style` (`--features=http_server,style`).
 
-### 6. Per-crate examples
+### 4. Per-crate examples
 
 These belong to a specific crate so they need `-p`.
 
@@ -100,15 +81,13 @@ cargo run -p beet_ui   --example render_simple             # oneshot terminal re
 cargo run -p beet_ui   --example inline_formatting         # block + inline runs
 cargo run -p beet_ui   --example reactive                  # prints "success"
 cargo run -p beet_ui   --example build_css   --features=style       # writes target/examples/style/*
-cargo run -p beet_ml   --example hello_ml_basic                     # downloads bert (~90MB, slow first run)
-cargo run -p beet_ml   --example hello_rl_basic --features=bevy_default
 ```
 
-### 7. Workspace ML (`--features=examples,ml`)
+### 5. Workspace ML (`--features=winit,extra,ml`)
 
-The `examples,ml` feature only gates windowed scene code (now scene modules in `beet_extra`, not runnable `--example` targets), so there is no self-terminating CLI smoke here. The runtime ML smoke lives in the crate (`hello_ml_basic`, section 6); this feature's compilation is covered by the skip-set check below (and is the only coverage, since `beet_extra` is excluded from the test crates).
+The `winit,extra,ml` features only gate windowed scene code (scene modules in `beet_extra`, not runnable `--example` targets), so there is no self-terminating CLI smoke here. The runtime ML smoke is `examples/ml/hello_ml.bsx` (section 6); this feature's compilation is covered by the skip-set check below (and is the only coverage, since `beet_extra` is excluded from the test crates).
 
-### 8. BSX scenes (`beet --entry=<file>.bsx`)
+### 6. BSX scenes (`beet --entry=<file>.bsx`)
 
 The no-code `.bsx` scenes run through the installed beet CLI (when editing rust, `cargo run -p beet-cli --features=.. -- <args>` instead, so the scenes run against the working tree). Each entry documents its own `beet --entry=..` command in its header, and an entry that declares its hard requirements with `<RequireCfg>` fails fast on a leaner binary, naming what is missing. The self-terminating ones render and exit:
 
@@ -147,7 +126,7 @@ Every other scene in `examples/action/` exits 0 (`wgpu-action.bsx` requires `fea
 
 Documented so future passes don't waste time on them:
 
-- **Spatial / ML scenes:** `flock`, `seek`, `fetch`, `frozen_lake_run` etc. are no longer `--example` targets — they live as scene modules in `beet_extra`, reached only by building the `examples,spatial` / `examples,ml` features.
+- **Spatial / ML scenes:** `flock`, `seek`, `fetch`, `frozen_lake_run` etc. are no longer `--example` targets — they live as scene modules in `beet_extra`, reached only by building the `winit,extra,spatial` / `winit,extra,ml` features.
 - **Thread scenes:** `chat`, `multi_agent`, `oneshot`, `persistent_chat`, `long_chat`, `tool_call`, `self_evolving`, `coding_agent` are `.bsx` markup scenes under `examples/thread/`, not `--example` targets. Several also need an LLM key (`OPENAI_API_KEY` / `BEDROCK_*`).
 - **Interactive TUI/stdin:** `ui/term_input`, `ui/tui`, `ui/state` — real examples that block on stdin.
 - **Browser required:** `ui/crud`, `ui/syntax_highlighting`, `ui/media_renderer` (interactive output).
@@ -157,8 +136,8 @@ Documented so future passes don't waste time on them:
 A pure compile check is still useful for the skipped set. The first three cover `beet_extra` and the feature gates, which no test crate compiles:
 
 ```sh
-cargo check -p beet --features=examples,ml       # beet_extra ML scenes (fetch etc.)
-cargo check -p beet --features=examples,spatial  # beet_extra spatial scenes (flock etc.)
+cargo check -p beet --features=winit,extra,ml       # beet_extra ML scenes (fetch etc.)
+cargo check -p beet --features=winit,extra,spatial  # beet_extra spatial scenes (flock etc.)
 cargo check -p beet --features=thread            # thread scene templates
 cargo check -p beet-cli --features infra         # examples/infra/*.bsx deploy templates
 cargo check -p beet-cli --features av            # examples/av/*.bsx, beet_av's actions
@@ -170,9 +149,9 @@ cargo check -p beet-cli --features av            # examples/av/*.bsx, beet_av's 
    ```sh
    : > .agents/tmp/scratch.txt
    ```
-2. Walk through sections 1–8 and the skip-set compile checks in order, appending each invocation's output:
+2. Walk through sections 1–6 and the skip-set compile checks in order, appending each invocation's output:
    ```sh
-   timeout 60 cargo run --example hello_world --features=action 2>&1 | tee -a .agents/tmp/scratch.txt
+   timeout 60 cargo run --example router --features=router 2>&1 | tee -a .agents/tmp/scratch.txt
    ```
 3. On a failing example, isolate it with `--features=…` matching the workspace declaration, fix using a subagent if the fault is non-trivial, then rerun just that example before moving on.
 4. For server examples, launch with `run_in_background`, probe with `curl`, kill the background pid before continuing.

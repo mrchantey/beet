@@ -10,7 +10,7 @@
 use beet::prelude::*;
 
 /// The `.bsx` source, embedded so the example runs from any directory.
-const GREETING_BSX: &str = include_str!("../assets/bsx/greeting.bsx");
+const GREETING_BSX: &str = include_str!("bsx/greeting.bsx");
 
 fn main() {
 	let mut world = world_ext::ui_world();

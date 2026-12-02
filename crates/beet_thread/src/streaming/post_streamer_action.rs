@@ -5,39 +5,8 @@ use core::pin::pin;
 use futures::future;
 use futures::future::Either;
 
-/// The action of a [`PostStreamer`] component, ie [`O11sStreamer`], reading it
-/// off the caller: [`post_streamer_action_stateful`].
-pub async fn post_streamer_action<T>(cx: ActionContext) -> Result<Outcome>
-where
-	T: Clone + Component + PostStreamer,
-{
-	let streamer = cx.caller.get_cloned::<T>().await?;
-	post_streamer_action_stateful(ActionContext {
-		caller: cx.caller,
-		input: streamer,
-	})
-	.await
-}
-
-/// Stream a model response into the thread's [`ThreadRecords`] as the turn of
-/// the agent at `cx.caller`, surfacing a failure as an error post rather than
-/// a swallowed error.
-///
-/// On any streaming failure (missing/invalid key, network error, or a mid-stream
-/// error event) the message is appended to the records as a `error` post, so it
-/// renders in the thread view as an `Error` node (TUI mode hides stderr), and the
-/// turn [`Pass`]es so a finite program still completes instead of hanging.
-///
-/// The turn honors [`InterruptTurn`]: the stream is dropped with the tool
-/// calls in flight, the turn closed as interrupted and passed. A turn whose
-/// call is dropped, ie the loser of a `Race`, is closed the same way.
-///
-/// An agent carrying a [`RealtimeStreamer`] takes its turn on its
-/// connection while voice is on in its thread, and through `T` while it is
-/// off ([`realtime`](crate::realtime), "The connection").
-pub async fn post_streamer_action_stateful<T>(
-	cx: ActionContext<T>,
-) -> Result<Outcome>
+/// [`PostStreamer::take_turn`]'s body.
+pub(super) async fn take_turn<T>(cx: ActionContext<T>) -> Result<Outcome>
 where
 	T: Clone + Component + PostStreamer,
 {
@@ -89,7 +58,7 @@ async fn push_error_post(caller: &AsyncEntity, err: BevyError) -> Result {
 /// which its view draws, window sync applies to other windows and its store
 /// persists, rather than spawning per-post entities.
 /// Completed function-call posts are collected and dispatched after the stream
-/// finishes. Errors propagate to [`post_streamer_action_stateful`], which renders
+/// finishes. Errors propagate to [`PostStreamer::take_turn`], which renders
 /// them as an error post.
 async fn stream_into_records<T>(cx: ActionContext<T>) -> Result
 where

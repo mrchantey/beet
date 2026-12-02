@@ -9,7 +9,6 @@ mod entity_target_event;
 mod getset;
 mod lexicon_def;
 mod main_attr;
-mod mdx;
 #[cfg(feature = "rsx")]
 mod rsx;
 mod sendit;
@@ -186,22 +185,6 @@ pub fn enabled_features(
 	input: proc_macro::TokenStream,
 ) -> proc_macro::TokenStream {
 	enabled_features::impl_enabled_features(input.into()).into()
-}
-
-/// MDX-style markdown macro with `{}` interpolation.
-///
-/// Parses markdown text interspersed with `{}` bundle expressions.
-/// The crate path is resolved automatically via `internal_or_beet`.
-///
-/// # Input Format
-///
-/// ```text
-/// mdx!(# Heading text {bundle_expr} more text)
-/// mdx!("string with {interpolation}")
-/// ```
-#[proc_macro]
-pub fn mdx(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-	mdx::impl_mdx(input)
 }
 
 /// JSX-like macro lowering HTML-like markup to an `impl Template<Output = ()>`

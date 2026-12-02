@@ -4,13 +4,13 @@
 //! based on their URL scheme:
 //!
 //! - `http` | `https` → HTTP client (ureq, reqwest, or web-sys)
-//! - `file` → local filesystem via [`FileClient`]
 //! - `data` → inline data URI, decoded to a 200 response
 //! - No scheme with authority → HTTP client
 //! - No scheme without authority → the canonical loopback server on native
 //!   (the browser document origin on wasm), so a site-rooted `/assets/…`
 //!   fetches over HTTP exactly as a browser resolves it
-//! - Other → returns an error
+//! - `file` and other → returns an error, a local read goes through a
+//!   `BlobStore`
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -140,19 +140,6 @@ fn loopback_to_port(mut request: Request, port: u16) -> Request {
 	request
 }
 
-/// Send a request via the local filesystem [`FileClient`].
-#[cfg(feature = "fs")]
-async fn send_file(request: Request) -> Result<Response> {
-	let url = request.url();
-	let path = match url.scheme() {
-		// file:// URLs produce absolute paths via path_string()
-		Scheme::File => url.path_string(),
-		// No scheme — join segments without leading `/` to keep relative
-		_ => url.path().join("/"),
-	};
-	FileClient::new().send(path).await
-}
-
 /// Extension trait for sending HTTP requests.
 ///
 /// This trait provides a unified `send()` method that works across platforms,
@@ -165,11 +152,10 @@ impl Request {
 	/// | Scheme | Backend |
 	/// |--------|---------|
 	/// | `http` / `https` | HTTP client (ureq, reqwest, or web-sys) |
-	/// | `file` | Local filesystem via [`FileClient`] |
 	/// | `data` | Inline data URI decoded to a 200 response |
 	/// | None + authority present | HTTP client |
 	/// | None + no authority | Loopback to the canonical server (native) / document origin (wasm) |
-	/// | Other | Returns an error |
+	/// | `file`, other | Returns an error, a local read goes through a `BlobStore` |
 	///
 	/// # Errors
 	///
@@ -179,17 +165,6 @@ impl Request {
 	pub async fn send(self) -> Result<Response> {
 		match self.scheme() {
 			Scheme::Http | Scheme::Https => send_http(self).await,
-			Scheme::File => {
-				cfg_if! {
-					if #[cfg(feature = "fs")] {
-						send_file(self).await
-					} else {
-						bevybail!(
-							"The 'fs' feature is required for file:// requests"
-						);
-					}
-				}
-			}
 			Scheme::None => {
 				if self.url().authority().is_some() {
 					// Authority present without a scheme, assume HTTP
@@ -200,7 +175,6 @@ impl Request {
 					// there is no document, so loopback-rewrite to the running
 					// canonical server (erroring cleanly if none is up); on wasm
 					// web-sys resolves it against the origin, so leave it untouched.
-					// Use `file://` for an explicit local-file read.
 					cfg_if! {
 						if #[cfg(target_arch = "wasm32")] {
 							send_http(self).await
@@ -222,6 +196,12 @@ impl Request {
 				);
 			}
 			Scheme::Data => send_data(self).await,
+			Scheme::File => {
+				bevybail!(
+					"file:// is not sent, read it through a BlobStore: {}",
+					self.url()
+				);
+			}
 			Scheme::MailTo
 			| Scheme::Tel
 			| Scheme::JavaScript
@@ -533,26 +513,6 @@ mod test_response {
 		matches!(res.body, Body::Stream(_)).xpect_true();
 
 		res.text().await.unwrap().len().xpect_greater_than(10);
-	}
-}
-
-#[cfg(feature = "fs")]
-#[cfg(test)]
-mod test_file_scheme {
-	use crate::prelude::*;
-	use beet_core::prelude::*;
-
-	#[beet_core::test]
-	async fn send_with_file_scheme() {
-		let cwd = fs_ext::current_dir().unwrap();
-		let cargo_toml = cwd.join("Cargo.toml");
-		if !cargo_toml.exists() {
-			return;
-		}
-		let url = format!("file://{}", cargo_toml.display());
-		let response = Request::get(url).send().await.unwrap();
-		response.status().xpect_eq(StatusCode::OK);
-		response.text().await.unwrap().xpect_contains("[package]");
 	}
 }
 

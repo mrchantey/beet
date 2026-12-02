@@ -5,15 +5,15 @@ pub use self::trigger_with_user_sentence::*;
 
 use beet_core::prelude::*;
 
-/// Registers [`Sentence`] and the [`Bert`] asset (+ `.bert.json` loader) for
-/// embedding-driven actions like [`NearestSentence`] and (with the
-/// `spatial` feature) [`SentenceSteerTarget`]. Also wires the
+/// Registers [`Sentence`] and the [`Bert`] asset for
+/// embedding-driven actions like [`NearestSentence`] and
+/// [`SentenceSteerTarget`]. Also wires the
 /// [`trigger_with_user_sentence`] observer so [`TriggerWithUserSentence`]
 /// entities respond to [`UserMessage`].
 pub fn language_plugin(app: &mut App) {
 	app.register_type::<Sentence>()
+		.register_type::<UserMessage>()
 		.init_asset::<Bert>()
-		.init_asset_loader::<BertLoader>()
 		.add_observer(trigger_with_user_sentence);
 	app.world_mut().register_component::<Sentence>();
 }

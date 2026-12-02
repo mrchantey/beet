@@ -39,25 +39,23 @@ impl OpenAiProvider {
 
 	/// Returns an [`O11sStreamer`] configured for GPT-5.4 Mini
 	/// via the OpenResponses endpoint.
-	pub fn gpt_5_4_mini() -> Result<O11sStreamer> {
+	pub fn gpt_5_4_mini() -> O11sStreamer {
 		O11sStreamer::new(ModelDef {
 			provider_slug: Self::PROVIDER_SLUG.into(),
 			model_slug: Self::GPT_5_4_MINI.into(),
 			url: Self::RESPONSES_URL.into(),
-			auth: EnvVar::new(Self::AUTH_ENV)?.xsome(),
+			auth: Some(SecretRef::new(Self::AUTH_ENV)),
 		})
-		.xok()
 	}
 
 	/// Returns a [`CompletionsStreamer`] configured for GPT-5.4 Mini
 	/// via the Chat Completions endpoint.
-	pub fn gpt_5_4_mini_completions() -> Result<CompletionsStreamer> {
+	pub fn gpt_5_4_mini_completions() -> CompletionsStreamer {
 		CompletionsStreamer::new(ModelDef {
 			provider_slug: Self::PROVIDER_SLUG.into(),
 			model_slug: Self::GPT_5_4_MINI.into(),
 			url: Self::COMPLETIONS_URL.into(),
-			auth: EnvVar::new(Self::AUTH_ENV)?.xsome(),
+			auth: Some(SecretRef::new(Self::AUTH_ENV)),
 		})
-		.xok()
 	}
 }

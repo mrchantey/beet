@@ -51,8 +51,8 @@
 //! [`Browser`]: beet_core::prelude::JsEnvironment::Browser
 
 use crate::prelude::*;
-use beet_core::prelude::*;
 use alloc::rc::Rc;
+use beet_core::prelude::*;
 use core::cell::RefCell;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
@@ -89,8 +89,7 @@ parent.postMessage("beet:ready", "*");
 const READY: &str = "beet:ready";
 
 /// This transport's `emit`: one protocol line per `postMessage`.
-const EMIT: &str =
-	r#"const emit = (event) => parent.postMessage(JSON.stringify(event), "*");"#;
+const EMIT: &str = r#"const emit = (event) => parent.postMessage(JSON.stringify(event), "*");"#;
 
 /// This transport's receive half: a second frame listener, handing each
 /// [`WorldReply`] line to the shim.
@@ -233,14 +232,17 @@ impl FrameGuard {
 
 	/// Attach a hidden, opaque-origin frame running the [`BOOTSTRAP`].
 	fn attach() -> Result<Self> {
-		let document = web_sys::window()
-			.and_then(|window| window.document())
-			.ok_or_else(|| bevyhow!("iframe: no document in this realm"))?;
+		let document =
+			web_sys::window()
+				.and_then(|window| window.document())
+				.ok_or_else(|| bevyhow!("iframe: no document in this realm"))?;
 		let frame = document
 			.create_element("iframe")
 			.map_err(|err| bevyhow!("iframe: create: {err:?}"))?
 			.dyn_into::<web_sys::HtmlIFrameElement>()
-			.map_err(|_| bevyhow!("iframe: created element is not an iframe"))?;
+			.map_err(|_| {
+				bevyhow!("iframe: created element is not an iframe")
+			})?;
 		// `allow-scripts` without `allow-same-origin` is the whole sandbox: the
 		// frame may run code, and its origin is opaque, so the parent document,
 		// storage and cookies are all unreachable from inside.
@@ -311,7 +313,9 @@ mod test {
 		);
 		AsyncPlugin::world()
 			.run_async_local_then(move |world| async move {
-				script.run_captured((), world, &ScriptConfig::default()).await
+				script
+					.run_captured((), world, &ScriptConfig::default())
+					.await
 			})
 			.await
 			.unwrap()
@@ -322,13 +326,10 @@ mod test {
 	/// inside a script is never markup to the document that runs it.
 	#[beet_core::test(browser)]
 	async fn markup_in_a_script_survives_the_crossing() {
-		run_script::<(), String>(
-			r#""a </script> b <!-- c " + (1 < 2)"#,
-			(),
-		)
-		.await
-		.unwrap()
-		.xpect_eq("a </script> b <!-- c true".to_string());
+		run_script::<(), String>(r#""a </script> b <!-- c " + (1 < 2)"#, ())
+			.await
+			.unwrap()
+			.xpect_eq("a </script> b <!-- c true".to_string());
 	}
 
 	/// The headline capability, over the frame's message channel: a read after a
@@ -387,7 +388,12 @@ mod test {
 		)
 		.await
 		.unwrap();
-		world.entity(entity).get::<Name>().unwrap().as_str().xpect_eq("ada");
+		world
+			.entity(entity)
+			.get::<Name>()
+			.unwrap()
+			.as_str()
+			.xpect_eq("ada");
 		read_value(&mut world, entity, "game.Refused")
 			.to_string()
 			.xpect_contains("may not write");

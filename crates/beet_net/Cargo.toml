@@ -107,9 +107,6 @@ vault = ["std", "beet_core/vault"]
 # QR rendering in the terminal (unicode half-blocks), so `vault backup
 # --qr` prints an identity's backup for paper. Pure rust, wasm-clean.
 qrcode = ["dep:qrcode"]
-# for conditional compilation in hooks; pulls reactive store effects that use
-# the std-only spawn_local runtime driver
-client = ["std"]
 server = [
 "std",
 "dep:async-io",
@@ -224,8 +221,7 @@ russh_server = [
 	"dep:tokio",
 	# `SecureRandom`, the rng a generated host key takes
 	"beet_core/rand",
-	# base64-decode a host key (a declared `SshHostKey`, else the launch's
-	# `BEET_SSH_HOST_KEY`) into a stable fingerprint
+	# base64-decode a declared `SshHostKey` into a stable fingerprint
 	"dep:base64",
 	"server",
 ]

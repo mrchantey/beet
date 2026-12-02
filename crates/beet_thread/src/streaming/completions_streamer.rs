@@ -34,7 +34,7 @@ pub struct CompletionsStreamer {
 
 impl DefaultAction<(), Outcome> for CompletionsStreamer {
 	fn default_action() -> Action<(), Outcome> {
-		Action::new_async(post_streamer_action::<CompletionsStreamer>)
+		Action::new_async(CompletionsStreamer::action)
 	}
 }
 
@@ -43,7 +43,7 @@ impl IntoAction<Self> for CompletionsStreamer {
 	type Out = Outcome;
 	fn into_action(self) -> Action<(), Outcome> {
 		Action::new_async(async move |cx: ActionContext| {
-			post_streamer_action_stateful(cx.map_input(self)).await
+			Self::take_turn(cx.map_input(self)).await
 		})
 	}
 }
@@ -223,13 +223,14 @@ impl PostStreamer for CompletionsStreamer {
 		caller: AsyncEntity,
 	) -> BoxedFuture<'_, Result<PostStream>> {
 		Box::pin(async move {
+			let bearer = self.model.bearer(&caller).await?;
 			let (req_body, agent, thread, read) =
 				self.build_request(caller).await?;
 
 			let mut request = Request::post(self.model.url.as_str())
 				.with_json_body(&req_body)?;
-			if let Some(auth) = &self.model.auth {
-				request = request.with_auth_bearer(auth.value());
+			if let Some(token) = bearer {
+				request = request.with_auth_bearer(&token);
 			}
 			let response = request.send().await?.into_result().await?;
 

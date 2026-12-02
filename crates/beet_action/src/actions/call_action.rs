@@ -408,7 +408,12 @@ mod test {
 				.commands()
 				.entity(caller)
 				.call((), OutHandler::<Outcome>::default());
-			AsyncRunner::settle_async_tasks(&mut world).await;
+			// a working leaf never settles, which would burn the settle cap,
+			// slow on wasm: step a few frames for the chain to park instead
+			for _ in 0..16 {
+				world.update_local();
+				AsyncRunner::tick(&world).await;
+			}
 			world
 				.resource::<AsyncSpawner>()
 				.in_flight()

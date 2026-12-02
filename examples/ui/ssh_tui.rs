@@ -2,7 +2,7 @@
 //!
 //! Demonstrates an interactive terminal UI served to SSH clients: a
 //! [`ChannelTerminal`] per connection buffers its output, and
-//! [`terminal_input_bridge`] parses its input bytes into bevy [`KeyboardInput`],
+//! [`CharcellTuiPlugin`] parses its input bytes into bevy [`KeyboardInput`],
 //! which the app reads like any other input source.
 //!
 //! - Press `+` or `=` to increment the counter
@@ -31,19 +31,11 @@ fn main() -> Result {
 		.add_plugins((
 			MinimalPlugins,
 			LogPlugin::default(),
-			// registers the input message types `terminal_input_bridge` writes;
-			// headless, which is exactly what a terminal needs.
-			bevy::input::InputPlugin,
 			SshServerPlugin::default(),
-			CharcellPlugin,
+			// each connection's terminal bytes become bevy input
+			CharcellTuiPlugin,
 		))
 		.spawn(SshServer::default())
-		// each connection's terminal bytes become bevy input, before InputPlugin
-		// folds this frame's messages into `ButtonInput`.
-		.add_systems(
-			PreUpdate,
-			terminal_input_bridge.before(bevy::input::InputSystems),
-		)
 		// a keypress lands before the frame it paints, so input is never a frame late
 		.add_systems(Update, (on_input, render_frame).chain())
 		.add_systems(PostUpdate, ssh_write.after(CharcellRenderSet))
@@ -109,7 +101,7 @@ struct FrameKeys {
 /// Applies each connection's key presses to its own counter, closing the session
 /// on `q` or ctrl+c.
 ///
-/// [`terminal_input_bridge`] tags every [`KeyboardInput`] with the surface entity
+/// [`CharcellTuiPlugin`] tags every [`KeyboardInput`] with the surface entity
 /// that produced it as its `window`, so grouping by window keeps one client's
 /// keystrokes off another's counter.
 fn on_input(

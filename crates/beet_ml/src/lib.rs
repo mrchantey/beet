@@ -4,7 +4,6 @@
 
 beet_core::test_main!();
 
-pub mod fetch_ext;
 #[cfg(feature = "bevy_default")]
 pub mod frozen_lake;
 pub mod language;
@@ -13,19 +12,14 @@ pub mod plugins;
 pub mod rl;
 #[cfg(feature = "bevy_default")]
 pub mod rl_realtime;
+mod store_asset;
 #[cfg(test)]
 pub mod test_utils;
 
 /// Re-exports of the most commonly used types and functions in `beet_ml`.
-///
-/// The schedule sets ([`PreTickSet`], [`TickSet`], [`PostTickSet`]) are
-/// intentionally **not** re-exported here — beet_spatial defines its own
-/// identically-named sets and re-exporting from both via wildcard imports
-/// creates an ambiguous-glob hard error. Refer to them by path:
-/// `beet_ml::TickSet`.
+/// Its systems run in `beet_spatial`'s tick sets.
 pub mod prelude {
 	pub use super::BeetMlPlugins;
-	pub use crate::fetch_ext;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::frozen_lake::*;
 	pub use crate::language::*;
@@ -34,27 +28,13 @@ pub mod prelude {
 	pub use crate::rl::*;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::rl_realtime::*;
+	pub use crate::store_asset::*;
 	#[cfg(test)]
 	pub use crate::test_utils::*;
 }
 
 use beet_core::prelude::*;
 use bevy::app::PluginGroupBuilder;
-
-/// Runs before [`TickSet`], for systems that prepare state for the tick
-/// (ie spawning sessions or scoring inputs).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct PreTickSet;
-
-/// Per-frame ml systems run in this set: environment stepping, policy
-/// reads, sentence-similarity scoring.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct TickSet;
-
-/// Bookkeeping runs in this set, after [`TickSet`] (ie episode-end
-/// handling, despawn-on-end).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
-pub struct PostTickSet;
 
 /// Plugins used for most beet ml apps.
 #[derive(Default, Clone)]
@@ -79,8 +59,10 @@ impl PluginGroup for BeetMlPlugins {
 	}
 }
 
-/// Orders [`PreTickSet`] → [`TickSet`] → [`PostTickSet`] in [`Update`].
+/// Orders `beet_spatial`'s tick sets in [`Update`], as `BeetSpatialPlugins`
+/// does, so the ml systems run in order without it.
 fn ml_set_plugin(app: &mut App) {
+	use beet_spatial::prelude::*;
 	app.configure_sets(Update, TickSet.after(PreTickSet))
 		.configure_sets(Update, PostTickSet.after(TickSet));
 }

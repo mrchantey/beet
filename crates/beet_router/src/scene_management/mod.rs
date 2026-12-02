@@ -12,7 +12,7 @@
 //!
 //! The core and server need `scene`; the host push commands are std-only
 //! (an http client). The binary forces none of this on; a device or push host
-//! opts in by adding [`SceneManagementPlugin`] and/or spawning a scene server.
+//! opts in by adding [`SceneManagementPlugin`] and spawning a scene server.
 
 // Shared core + HTTP scene server: no_std-friendly, gated on `scene`
 // since both load/save scenes through world serde.
@@ -43,28 +43,28 @@ mod scene_commands;
 ))]
 pub use scene_commands::*;
 
-#[cfg(all(
-	feature = "std",
-	feature = "scene",
-	not(target_arch = "wasm32")
-))]
+#[cfg(feature = "scene")]
 use beet_core::prelude::*;
 
-/// Registers the scene-management capabilities as reflect types so a scene (or a
-/// `main.bsx`) can name them: the [`BeetSceneRoot`] marker and the host push
-/// commands ([`SceneCommandsPlugin`]). The receiving counterpart, the
-/// [`scene_server`] HTTP API, is wired by whoever spawns the server.
+/// Registers the scene-management types a scene (or a `main.bsx`) can name:
+/// the [`BeetSceneRoot`] marker, the [`SceneServer`] meta-routes and the
+/// [`SpawnAction`] a pushed scene wires, [`ResetOnDisconnect`] with
+/// `sockets`, and on a native std host the push commands
+/// ([`SceneCommandsPlugin`]).
 ///
-/// Inert by default — the binary forces nothing; a device or push host adds this.
-#[cfg(all(feature = "std", feature = "scene", not(target_arch = "wasm32")))]
+/// Inert by default: the binary forces nothing, a device or push host adds this.
+#[cfg(feature = "scene")]
 pub struct SceneManagementPlugin;
 
-#[cfg(all(feature = "std", feature = "scene", not(target_arch = "wasm32")))]
+#[cfg(feature = "scene")]
 impl Plugin for SceneManagementPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<BeetSceneRoot>()
-			.add_plugins(SceneCommandsPlugin);
+			.register_type::<SpawnAction>()
+			.install_types::<SceneServer>();
 		#[cfg(feature = "sockets")]
 		app.register_type::<ResetOnDisconnect>();
+		#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+		app.add_plugins(SceneCommandsPlugin);
 	}
 }

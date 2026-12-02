@@ -1,4 +1,6 @@
 use crate::prelude::*;
+#[cfg(feature = "action")]
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use futures::Stream;
 
@@ -6,13 +8,49 @@ use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
 
+/// The model a streamer posts to: its provider, its slug, its endpoint and
+/// the key its requests authenticate with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Reflect)]
 #[reflect(Serialize, Deserialize)]
 pub struct ModelDef {
+	/// The provider's slug, ie `openai`.
 	pub provider_slug: SmolStr,
+	/// The model's slug, ie `gpt-5.4-mini`.
 	pub model_slug: SmolStr,
+	/// The endpoint requests post to.
 	pub url: SmolStr,
-	pub auth: Option<EnvVar>,
+	/// The key a request authenticates with, a name resolved when the request
+	/// is made ([`ModelDef::bearer`]), so a scene naming a model loads with no
+	/// key; `None` sends no auth.
+	pub auth: Option<SecretRef>,
+}
+
+impl ModelDef {
+	/// The bearer token for a request the agent at `caller` makes: [`auth`]
+	/// read through the caller's nearest [`SecretStore`], else the launch's
+	/// environment ([`EnvSecretStore`]). A missing key is an error, which the
+	/// turn renders as its error post.
+	///
+	/// [`auth`]: Self::auth
+	pub async fn bearer(&self, caller: &AsyncEntity) -> Result<Option<String>> {
+		let Some(secret) = &self.auth else {
+			return Ok(None);
+		};
+		let store = caller
+			.get_in_ancestors_cloned::<SecretStore>()
+			.await
+			.unwrap_or_else(|_| SecretStore::new(EnvSecretStore));
+		match store.get(secret).await? {
+			Some(token) => Ok(Some(token)),
+			None => bevybail!(
+				"no `{}` in {}: set it in the package's secrets document or the \
+				 environment to call {}",
+				secret.label(),
+				store.describe(),
+				self.model_slug
+			),
+		}
+	}
 }
 
 pub trait PostStreamer {
@@ -23,6 +61,50 @@ pub trait PostStreamer {
 		&self,
 		caller: AsyncEntity,
 	) -> BoxedFuture<'_, Result<PostStream>>;
+
+	/// The action of a streamer component, ie [`O11sStreamer`], reading it off
+	/// the caller: [`take_turn`](Self::take_turn).
+	#[cfg(feature = "action")]
+	fn action(cx: ActionContext) -> impl Future<Output = Result<Outcome>> + Send
+	where
+		Self: Sized + Clone + Component,
+	{
+		async move {
+			let streamer = cx.caller.get_cloned::<Self>().await?;
+			Self::take_turn(ActionContext {
+				caller: cx.caller,
+				input: streamer,
+			})
+			.await
+		}
+	}
+
+	/// Stream a model response into the thread's [`ThreadRecords`] as the
+	/// turn of the agent at `cx.caller`, surfacing a failure as an error post
+	/// rather than a swallowed error.
+	///
+	/// On any streaming failure (missing/invalid key, network error, or a
+	/// mid-stream error event) the message is appended to the records as an
+	/// `error` post, so it renders in the thread view as an `Error` node (TUI
+	/// mode hides stderr), and the turn [`Pass`]es so a finite program still
+	/// completes instead of hanging.
+	///
+	/// The turn honors [`InterruptTurn`]: the stream is dropped with the tool
+	/// calls in flight, the turn closed as interrupted and passed. A turn whose
+	/// call is dropped, ie the loser of a `Race`, is closed the same way.
+	///
+	/// An agent carrying a [`RealtimeStreamer`] takes its turn on its
+	/// connection while voice is on in its thread, and through `Self` while it
+	/// is off ([`realtime`](crate::realtime), "The connection").
+	#[cfg(feature = "action")]
+	fn take_turn(
+		cx: ActionContext<Self>,
+	) -> impl Future<Output = Result<Outcome>> + Send
+	where
+		Self: Sized + Clone + Component,
+	{
+		super::post_streamer_action::take_turn(cx)
+	}
 }
 
 pub type ResPartialStream =
@@ -168,5 +250,57 @@ impl Stream for PostStream {
 			Poll::Ready(None) => Poll::Ready(None),
 			Poll::Pending => Poll::Pending,
 		}
+	}
+}
+
+#[cfg(test)]
+#[cfg(feature = "action")]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	fn model(auth: &str) -> ModelDef {
+		ModelDef {
+			provider_slug: "test".into(),
+			model_slug: "test-model".into(),
+			url: "http://127.0.0.1".into(),
+			auth: Some(SecretRef::new(auth)),
+		}
+	}
+
+	/// A key resolves through the caller's nearest store when the request is
+	/// made, and a missing one names itself and the store, the error post a
+	/// turn renders.
+	#[beet_core::test]
+	async fn bearer_reads_the_nearest_store() {
+		let store = SecretStore::new(MemorySecretStore::default());
+		store
+			.create(
+				&SecretRef::new("TEST_MODEL_KEY"),
+				"token",
+				None,
+				SecretRoll::Remint,
+			)
+			.await
+			.unwrap();
+		let mut world = AsyncPlugin::world();
+		let root = world.spawn(store).id();
+		let agent = world.spawn(ChildOf(root)).id();
+		world
+			.run_async_local_then(move |world| async move {
+				let agent = world.entity(agent);
+				model("TEST_MODEL_KEY")
+					.bearer(&agent)
+					.await
+					.unwrap()
+					.xpect_eq(Some("token".to_string()));
+				model("TEST_MODEL_MISSING")
+					.bearer(&agent)
+					.await
+					.unwrap_err()
+					.to_string()
+					.xpect_contains("no `TEST_MODEL_MISSING`");
+			})
+			.await;
 	}
 }

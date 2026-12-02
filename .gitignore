@@ -1,11 +1,10 @@
 # the bucket-synced asset trees, each hydrated from its own shared bucket:
 # `./assets` from `beet--shared--assets` (`just beet-shared pull`) and
 # `./site/assets` from `beet-site--shared--assets` (`just site-shared pull`).
-# The pattern is unanchored, so it covers both.
-assets
+/assets
+/site/assets
 # the beetmania example's assets: its logo is its own, everything else borrowed
 # from `./assets` or derived (`just beetmania assets`)
-!examples/beetmania/assets
 examples/beetmania/assets/*
 !examples/beetmania/assets/logo
 examples/beetmania/assets/logo/*
@@ -23,14 +22,14 @@ examples/*/runtime/
 **/.beet/pds
 out.txt
 examples/beetmania/dist
+# the ml examples' model, seeded once from HuggingFace (`Bert::seed`)
+examples/ml/minilm
 site/dist
 examples/thread/thread/
 examples/thread/thread_*/
 examples/router/router_serde.json
 examples/todo/todos.json
 examples/ui/scene_editor/scene.json
-
-!examples/assets
 Cargo.toml.full
 Cargo.toml.basic
 target

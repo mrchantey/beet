@@ -179,9 +179,10 @@ impl SocketServer {
 						default_boot,
 					)
 				},
-				move |entity, _request, shutdown| {
+				move |entity, request, shutdown| {
 					let backend = backend.clone();
-					Box::pin(accept_sockets(entity, backend, shutdown))
+					let params = ServerParams::from_request(request);
+					Box::pin(accept_sockets(entity, backend, params, shutdown))
 				},
 			);
 		}
@@ -268,17 +269,20 @@ impl SocketServer {
 	}
 }
 
-/// Invoke this server's backend on a started host, handing it the `shutdown`
-/// receiver so it stops accepting and releases its listener when the host's
+/// Overlay the start request's TLS knobs onto the declared config, then invoke
+/// this server's backend on a started host, handing it the `shutdown` receiver
+/// so it stops accepting and releases its listener when the host's
 /// [`Running<Response>`] is removed. Skips a host already despawned.
 async fn accept_sockets(
 	entity: AsyncEntity,
 	backend: Option<SocketServerBackend>,
+	params: Result<ServerParams>,
 	shutdown: OnceValueRx<()>,
 ) -> Result {
 	if !entity.is_alive().await {
 		return Ok(());
 	}
+	Tls::overlay(&entity, &params?).await?;
 	// the entity's own backend outranks the process-global install, so a second
 	// server (or a test) accepts its own way without racing that install.
 	match backend {

@@ -1,8 +1,8 @@
-use crate::PostTickSet;
-use crate::PreTickSet;
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+use beet_spatial::prelude::PostTickSet;
+use beet_spatial::prelude::PreTickSet;
 use std::marker::PhantomData;
 
 /// Emitted at the start of each episode within a session.

@@ -1,4 +1,6 @@
 use crate::beet::prelude::*;
+use crate::components::DebugActionPlugin;
+use crate::components::OnLogMessage;
 use beet_core::prelude::*;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::Key;
@@ -12,19 +14,20 @@ pub struct UiTerminalPlugin;
 
 impl Plugin for UiTerminalPlugin {
 	fn build(&self, app: &mut App) {
-		app
-			.add_message::<OnLogMessage>()
-			.add_systems(Update, (parse_text_input,log_on_message))
+		app.install_types::<DebugActionPlugin>()
+			.add_systems(Update, log_on_message)
 			.add_systems(
 				PostUpdate,
-				(init_output,resize_output,remove_excessive_lines)
+				(init_output, resize_output, remove_excessive_lines)
 					.before(UiSystems::Layout),
 			)
 			.register_type::<OutputContainer>()
 			.register_type::<InputContainer>()
-			.register_type::<OutputContainer>()
-			.register_type::<OutputItem>()
-			/*-*/;
+			.register_type::<OutputItem>();
+		// the prompt row's line is a `UserMessage`, which `beet_ml`'s sentence
+		// actions answer
+		#[cfg(feature = "ml")]
+		app.add_systems(Update, parse_text_input);
 	}
 }
 
@@ -57,12 +60,7 @@ fn log_on_message(
 			// style.color.set_alpha(0.);
 			parent.spawn(
 				// AccessibilityNode(NodeBuilder::new(Role::ListItem)),
-				(
-					OutputItem,
-					Text::new(&*msg.msg),
-					TextColor(msg.color.clone()),
-					font(),
-				),
+				(OutputItem, Text::new(&*msg.msg), font()),
 			);
 		});
 	}
@@ -154,6 +152,7 @@ pub(crate) fn spawn_ui_terminal(mut commands: Commands, user_input: bool) {
 		});
 }
 
+#[cfg(feature = "ml")]
 fn parse_text_input(
 	mut commands: Commands,
 	mut evr_char: When<MessageReader<KeyboardInput>>,

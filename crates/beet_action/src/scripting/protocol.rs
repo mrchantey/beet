@@ -2,9 +2,9 @@
 //!
 //! One request in, a stream of events out, and — for a world-bridged run — a
 //! stream of replies back in. The embedded engine needs none of this (it calls
-//! the engine directly), but every other backend is reached across a boundary —
-//! a child process's stdio, a Worker's `postMessage`, an iframe's
-//! `postMessage` — and they all carry the same types. Keeping the protocol
+//! the engine directly), but a host-realm backend is reached across a boundary,
+//! an iframe's `postMessage` (or, under the deno test harness, a Worker's), and
+//! they all carry the same types. Keeping the protocol
 //! transport-shaped is what makes those backends swappable: a persistent runner
 //! or a pooled isolate is a change of transport, not a change of contract.
 //!
@@ -132,8 +132,8 @@ impl JsonLine for ScriptEvent {}
 /// - `request` — the [`ScriptRequest`], always as a `JSON.parse` of a string
 ///   literal, never spliced in as source. No fragment of a script or its input
 ///   is ever interpreted as code on its way in.
-/// - `emit(event)` — how one [`ScriptEvent`] leaves this realm: a stdout write
-///   for the deno child, a `postMessage` for the worker and the iframe.
+/// - `emit(event)` — how one [`ScriptEvent`] leaves this realm, a
+///   `postMessage` for the iframe and the worker.
 /// - the receive half — how a [`WorldReply`] line arrives from the host and
 ///   reaches `__world_reply`. Spliced only for a world-bridged run, and never
 ///   awaited: it starts a listener or a background loop and returns.
@@ -165,7 +165,7 @@ const describe = (err) => {
 };
 try {
 	// the console the host granted, or none at all: an ambient one left in place
-	// would write to this realm's own stdout, which is the protocol stream.
+	// would bypass the protocol stream.
 	if (request.console) {
 		globalThis.console = {
 			log: write("stdout"), info: write("stdout"), debug: write("stdout"),
@@ -224,9 +224,9 @@ pub(crate) enum Received {
 /// the way.
 ///
 /// An unparseable line is [`Continue`](Received::Continue) rather than a
-/// failure. The transport is never exclusively ours — a script can write to
-/// stdout or `postMessage` itself — so unrecognized traffic is noise, not a
-/// protocol violation.
+/// failure. The transport is never exclusively ours, a script can
+/// `postMessage` itself, so unrecognized traffic is noise, not a protocol
+/// violation.
 pub(crate) fn apply_event<Sink>(line: &str, sink: &mut Sink) -> Received
 where
 	Sink: FnMut(ConsoleStream, &str),

@@ -34,7 +34,7 @@
 //!   action, since an entity has one action. The actor's one turn action takes
 //!   the turn on the connection while voice is on, and through its text
 //!   streamer while it is off, the choice made in
-//!   [`post_streamer_action_stateful`](crate::prelude::post_streamer_action_stateful),
+//!   [`PostStreamer::take_turn`](crate::prelude::PostStreamer::take_turn),
 //!   which every text streamer's action runs.
 //! - **Who responds.** Whether beet or the provider starts the agent's
 //!   responses, the agent's own setting, never the thread's: under

@@ -1,7 +1,7 @@
 <!--
 # Frozen Lake Train - Q-Learning
 
-An `RlSession` trains a Q-table over the 4x4 frozen-lake grid, in memory: the table it learns is not written anywhere.
+An `RlSession` trains a Q-table over the 4x4 frozen-lake grid and writes it to `frozen_lake_qtable.json` in this package once the session ends, the table `frozen_lake_run.bsx` reads.
 
     beet --entry=examples/ml/frozen_lake_train.bsx
 -->

@@ -89,7 +89,7 @@ pub use hit_test::*;
 #[cfg(feature = "tui")]
 pub use input::*;
 #[cfg(feature = "tui")]
-pub use input_bridge::*;
+pub(crate) use input_bridge::*;
 pub use layout::LayoutRect;
 pub use measure::IntrinsicSize;
 // paint/prepare expose the crate-internal `CharcellTree`, so they stay crate-visible

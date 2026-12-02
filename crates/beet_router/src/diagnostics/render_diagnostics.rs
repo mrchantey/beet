@@ -486,16 +486,9 @@ fn rule_set_has_class(rule_set: &RuleSet, name: &str) -> bool {
 }
 
 /// Every class name a selector in the [`RuleSet`] references (incl the `:root`
-/// default), the class vocabulary a `class="..."` autocomplete would offer.
-///
-/// The single source of truth shared by the unknown-class check
-/// ([`rule_set_has_class`]) and the [`DiagnosticsManifest`](super::DiagnosticsManifest)
-/// class catalog: both walk the same selectors, so the manifest can never list a
-/// class the check rejects (or vice versa). Names repeat across rules; the caller
-/// de-duplicates.
-pub(crate) fn rule_set_classes(
-	rule_set: &RuleSet,
-) -> impl Iterator<Item = &str> {
+/// default), read by the unknown-class check ([`rule_set_has_class`]). Names
+/// repeat across rules.
+fn rule_set_classes(rule_set: &RuleSet) -> impl Iterator<Item = &str> {
 	rule_set
 		.iter()
 		.flat_map(|rule| selector_classes(rule.selector()))

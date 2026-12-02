@@ -10,5 +10,7 @@ mod randomize_position;
 pub use self::randomize_position::*;
 mod wrap_around;
 pub use self::wrap_around::*;
+mod debug_action;
+pub use self::debug_action::*;
 mod ui_terminal;
 pub use self::ui_terminal::*;

@@ -1,9 +1,9 @@
-//! The wasm fallback under a Deno host: one permissionless Worker per
-//! evaluation.
+//! The wasm test harness's fallback under a Deno host: one permissionless
+//! Worker per evaluation.
 //!
-//! Compiled when the `quickjs` feature is off and the host is [`Deno`], so a
-//! wasm build without the embedded engine still has a real isolate. Its reason
-//! to exist is dev speed: changing a script needs no embedded-runtime recompile.
+//! Compiled only for tests, when the `quickjs` feature is off: the harness runs
+//! under [`Deno`], which has no DOM to host the browser's iframe backend, so
+//! this protocol twin stands in for it and exercises the same host-realm path.
 //!
 //! ## Isolation
 //!
@@ -79,29 +79,33 @@ where
 	// error, deadline) drops it, and dropping terminates.
 	let mut guard = WorkerGuard::spawn(&source)?;
 	let error_sender = sender.clone();
-	let on_message = Closure::<dyn FnMut(MessageEvent)>::new(
-		move |event: MessageEvent| {
+	let on_message =
+		Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
 			if let Some(line) = event.data().as_string() {
 				// unbounded, so this never blocks the JS callback; a closed
 				// receiver means the eval already finished.
 				sender.try_send(line).ok();
 			}
-		},
-	);
+		});
 	// a worker that fails before the runner's own try/catch is reached (a module
 	// that will not load at all) would otherwise emit nothing, and the eval would
 	// sit until the deadline for what is really an immediate failure.
 	let on_error = Closure::<dyn FnMut(JsValue)>::new(move |event: JsValue| {
-		let message = js_sys::Reflect::get(&event, &JsValue::from_str("message"))
-			.ok()
-			.and_then(|message| message.as_string())
-			.unwrap_or_else(|| format!("{event:?}"));
+		let message =
+			js_sys::Reflect::get(&event, &JsValue::from_str("message"))
+				.ok()
+				.and_then(|message| message.as_string())
+				.unwrap_or_else(|| format!("{event:?}"));
 		if let Ok(line) = (ScriptEvent::Error { message }).to_line() {
 			error_sender.try_send(line).ok();
 		}
 	});
-	guard.worker.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
-	guard.worker.set_onerror(Some(on_error.as_ref().unchecked_ref()));
+	guard
+		.worker
+		.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
+	guard
+		.worker
+		.set_onerror(Some(on_error.as_ref().unchecked_ref()));
 	guard.on_message = Some(on_message);
 	guard.on_error = Some(on_error);
 
@@ -123,7 +127,8 @@ where
 						})?;
 				}
 				protocol::Received::Done(result) => {
-					return result.map_err(|err| bevyhow!("deno worker: {err}"));
+					return result
+						.map_err(|err| bevyhow!("deno worker: {err}"));
 				}
 			}
 		}
@@ -155,9 +160,11 @@ impl WorkerGuard {
 		let parts = js_sys::Array::of1(&JsValue::from_str(source));
 		let properties = web_sys::BlobPropertyBag::new();
 		properties.set_type("text/javascript");
-		let blob =
-			web_sys::Blob::new_with_str_sequence_and_options(&parts, &properties)
-				.map_err(|err| bevyhow!("deno worker: blob: {err:?}"))?;
+		let blob = web_sys::Blob::new_with_str_sequence_and_options(
+			&parts,
+			&properties,
+		)
+		.map_err(|err| bevyhow!("deno worker: blob: {err:?}"))?;
 		let url = web_sys::Url::create_object_url_with_blob(&blob)
 			.map_err(|err| bevyhow!("deno worker: blob url: {err:?}"))?;
 
@@ -227,10 +234,13 @@ mod test {
 
 	#[beet_core::test]
 	async fn round_trips_a_struct() {
-		run_script::<Player, Player>("{ input.score += 10; return input }", Player {
-			name: "ada".to_string(),
-			score: 5,
-		})
+		run_script::<Player, Player>(
+			"{ input.score += 10; return input }",
+			Player {
+				name: "ada".to_string(),
+				score: 5,
+			},
+		)
 		.await
 		.unwrap()
 		.xpect_eq(Player {
@@ -257,7 +267,9 @@ mod test {
 		);
 		AsyncPlugin::world()
 			.run_async_local_then(move |world| async move {
-				script.run_captured((), world, &ScriptConfig::default()).await
+				script
+					.run_captured((), world, &ScriptConfig::default())
+					.await
 			})
 			.await
 			.unwrap()
@@ -320,7 +332,12 @@ mod test {
 		)
 		.await
 		.unwrap();
-		world.entity(entity).get::<Name>().unwrap().as_str().xpect_eq("ada");
+		world
+			.entity(entity)
+			.get::<Name>()
+			.unwrap()
+			.as_str()
+			.xpect_eq("ada");
 		read_value(&mut world, entity, "game.Refused")
 			.to_string()
 			.xpect_contains("may not write");

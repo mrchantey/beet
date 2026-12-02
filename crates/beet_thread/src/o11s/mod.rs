@@ -60,13 +60,17 @@
 //! use beet_net::prelude::*;
 //!
 //! # async fn example() -> Result<()> {
-//! env_ext::load_dotenv()?;
+//! // the key a streamer reads per request, here from the launch's environment
+//! let key = SecretStore::new(EnvSecretStore)
+//!     .get(&SecretRef::new(OpenAiProvider::AUTH_ENV))
+//!     .await?
+//!     .ok_or_else(|| bevyhow!("no OPENAI_API_KEY"))?;
 //!
 //! let body = o11s::RequestBody::new("gpt-4o-mini")
 //!     .with_simple_input("Say hello in exactly 3 words.");
 //!
 //! let response = Request::post(o11s::RequestBody::OPENAI_URL)
-//!     .with_auth_bearer(&env_ext::var("OPENAI_API_KEY")?)
+//!     .with_auth_bearer(&key)
 //!     .with_json_body(&body)?
 //!     .send()
 //!     .await?

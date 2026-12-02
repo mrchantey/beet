@@ -105,7 +105,6 @@ beet_scene = { path = "crates/beet_scene", version = "0.0.9", default-features =
 beet_router = { path = "crates/beet_router", version = "0.0.9" }
 beet_action = { path = "crates/beet_action", version = "0.0.9", default-features = false }
 
-# beet_flow = { path = "crates/beet_flow", version = "0.0.9" }
 beet_spatial = { path = "crates/beet_spatial", version = "0.0.9", default-features = false }
 beet_ml = { path = "crates/beet_ml", version = "0.0.9" }
 beet_extra = { path = "crates/beet_extra", version = "0.0.9" }
@@ -291,7 +290,7 @@ keywords.workspace = true
 categories.workspace = true
 
 include = [
-	"/CHANGELOG.md", "/README.md", "/LICENSE-*.txt", "/src", "/examples", "/scenes",
+	"/CHANGELOG.md", "/README.md", "/LICENSE-*.txt", "/src", "/examples",
 	# Examples are source only. Cargo follows symlinks and explicit includes bypass .gitignore.
 	"!/examples/*/**/runtime/", "!*.wasm",
 	"!/examples/**/secrets.toml", "!/examples/rsx_site/",
@@ -302,7 +301,6 @@ include = [
 ]
 
 [features]
-# default = ["stack"]
 default = ["std", "ui"]
 
 # Standard library support (enabled by default). no_std consumers depend on beet
@@ -359,7 +357,7 @@ geoip = ["beet_net?/geoip"]
 # The `SqliteStore` backend (`sqlite:<path>`), every target (`sqlite-wasm-rs`
 # on wasm).
 sqlite = ["net", "beet_net?/sqlite"]
-postcard = ["serde", "beet_core/postcard", "beet_net?/postcard"]
+postcard = ["serde", "beet_core/postcard", "beet_net?/postcard", "beet_ui?/postcard"]
 # Plaintext (de)serialization for `MediaType::Text`.
 serde_plain = ["serde", "beet_core/serde_plain"]
 # The vault layer and the secrets document on it: age identities, recipients
@@ -398,6 +396,8 @@ bevy_default = [
 # `BeetPlugins` select the winit event-loop runner instead of the headless 30Hz
 # schedule loop, opening a default window. (Override the `WindowPlugin` to boot
 # windowless and open the window from data.) Off by default, so the CLI stays headless.
+# With `extra` it also turns on the windowed example scenes, so
+# `--features winit,extra` adds `BeetExtraPlugin` with no per-example runner wiring.
 winit = ["bevy_default", "beet_core/bevy_window"]
 # The browser's surfaceless render backend (`wgpu/webgpu`), so the wasm render
 # runner can request an adapter off `navigator.gpu`: WebGL2 only yields adapters
@@ -406,8 +406,9 @@ winit = ["bevy_default", "beet_core/bevy_window"]
 # guards every `webgpu` cfg behind `target_arch = "wasm32"`).
 webgpu = ["bevy/webgpu"]
 bevy_reflect_documentation = ["beet_core/bevy_reflect_documentation", "beet_action?/reflect", "beet_net?/bevy_reflect_documentation"]
-bevy_keyboard = ["beet_core/bevy_keyboard"]
-bevy_mouse = ["beet_core/bevy_mouse"]
+# Off by default: a oneshot runtime cold starts far slower multithreaded, an app
+# of no plugins in 611µs against 52µs single threaded, minimal plugins 1.28ms
+# against 122µs, default plugins 2.86ms against 307µs.
 bevy_multithreaded = ["beet_core/bevy_multithreaded", "beet_net?/bevy_multithreaded"]
 
 # 💡 Net
@@ -492,8 +493,6 @@ webdriver = ["net", "beet_net?/webdriver", "beet_router?/webdriver"]
 ureq = ["net", "beet_net?/ureq"]
 reqwest = ["net", "beet_net?/reqwest"]
 hyper = ["net", "beet_net?/hyper"]
-_pretty_curl = ["net", "ui", "ureq", "rustls-tls"]
-_mini_browser = ["_pretty_curl", "tui", "router", "beet_router?/tui"]
 # russh brings its own crypto (ring / aws-lc-rs), so the ssh transport only needs
 # a TLS backend for the colocated http client; use rustls so the server binary
 # cross-compiles with zigbuild (OpenSSL/native-tls has no cross system library).
@@ -588,13 +587,8 @@ bindings_cloudflare_common = ["infra","beet_infra?/bindings_cloudflare_common"]
 cloudflare_dns = ["infra","beet_infra?/cloudflare_dns"]
 
 
-# the example binaries are all windowed, so `examples` turns on `winit`: `BeetPlugins`
-# (with `extra`) then boots a real window and adds `BeetExtraPlugin`, no per-example
-# runner wiring.
-examples = ["bevy_default", "winit", "spatial", "extra", "beet_extra?/bevy_default"]
 ml = ["spatial", "dep:beet_ml", "beet_extra?/ml"]
 cuda = ["ml", "beet_ml/cuda"]
-# flow = ["dep:beet_flow"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
@@ -610,12 +604,6 @@ av_media_devices = ["av", "beet_av/media_devices"]
 # The voice pipeline: resampling, echo cancellation and Opus, the last native
 # only, so `<AudioLoopback>` resolves natively.
 av_pipeline = ["av", "beet_av/resample", "beet_av/echo", "beet_av/opus"]
-# 
-# animation = ["beet_spatial?/animation"]
-# assets = ["beet_spatial?/assets"]
-# ui = ["beet_spatial?/ui"]
-# reflect = ["beet_flow/reflect"]
-# dynamic_linking = ["bevy/dynamic_linking"]
 
 [dependencies]
 bevy = { workspace = true }
@@ -632,8 +620,6 @@ beet_ui = { workspace = true, optional = true }
 beet_router = { path = "crates/beet_router", version = "0.0.9", optional = true, default-features = false }
 beet_action = { workspace = true, optional = true }
 
-#💡 flow
-# beet_flow = { workspace = true, optional = true }
 beet_ml = { workspace = true, optional = true }
 beet_spatial = { workspace = true, optional = true }
 beet_av = { workspace = true, optional = true }
@@ -672,11 +658,6 @@ path = "examples/net/http_server.rs"
 required-features = ["http_server"]
 
 [[example]]
-name = "socket_client"
-path = "examples/net/socket_client.rs"
-required-features = ["tungstenite", "json"]
-
-[[example]]
 name = "socket_server"
 path = "examples/net/socket_server.rs"
 required-features = ["tungstenite", "action"]
@@ -685,11 +666,6 @@ required-features = ["tungstenite", "action"]
 name = "socket_echo_server"
 path = "examples/net/socket_echo_server.rs"
 required-features = ["tungstenite", "action"]
-
-[[example]]
-name = "templating"
-path = "examples/net/templating.rs"
-required-features = ["http_server"]
 
 [[example]]
 name = "webdriver"
@@ -717,13 +693,6 @@ path = "examples/ui/ssh_tui_site.rs"
 required-features = ["ssh_tui", "http_server", "markdown"]
 
 [[example]]
-name = "ssh_stress"
-path = "examples/ui/ssh_stress.rs"
-required-features = ["ssh_client"]
-
-# 💡 Examples - Node
-
-[[example]]
 name = "media_renderer"
 path = "examples/ui/media_renderer.rs"
 required-features = ["ui", "scene"]
@@ -735,7 +704,7 @@ required-features = ["http_server", "style"]
 [[example]]
 name = "pretty_curl"
 path = "examples/ui/pretty_curl.rs"
-required-features = ["_pretty_curl"]
+required-features = ["net", "ui", "ureq", "rustls-tls"]
 
 [[example]]
 name = "bsx_rsx_match"
@@ -767,7 +736,7 @@ required-features = ["syntax_highlighting", "markdown"]
 [[example]]
 name = "mini_browser"
 path = "examples/router/mini_browser.rs"
-required-features = ["_mini_browser","action"]
+required-features = ["net", "ui", "ureq", "rustls-tls", "tui", "router", "action"]
 
 [[example]]
 name = "router"
@@ -786,55 +755,6 @@ required-features = ["router", "quickjs", "scene"]
 
 # 💡 Examples - action
 
-[[example]]
-name = "hello_world"
-path = "examples/action/hello_world.rs"
-required-features = ["action"]
-
-[[example]]
-name = "scripting"
-path = "examples/action/scripting.rs"
-required-features = ["quickjs"]
-
-[[example]]
-name = "behavior_tree"
-path = "examples/action/behavior_tree.rs"
-required-features = ["action"]
-
-[[example]]
-name = "simple_action"
-path = "examples/action/simple_action.rs"
-required-features = ["action"]
-
-[[example]]
-name = "long_running"
-path = "examples/action/long_running.rs"
-required-features = ["action"]
-
-[[example]]
-name = "repeat_while"
-path = "examples/action/repeat_while.rs"
-required-features = ["action"]
-
-[[example]]
-name = "state_machine"
-path = "examples/action/state_machine.rs"
-required-features = ["action"]
-
-[[example]]
-name = "utility_ai"
-path = "examples/action/utility_ai.rs"
-required-features = ["action"]
-
-[[example]]
-name = "malenia"
-path = "examples/action/malenia.rs"
-required-features = ["action", "rand"]
-
-# 💡 Benches
-
-# The perceive-act entries load with the model mocked, each head declaring its
-# voice and camera.
 [[test]]
 name = "perceive_act_scenes"
 path = "tests/perceive_act_scenes.rs"
@@ -937,38 +857,3 @@ path = "tests/live_reload_browser.rs"
 harness = false
 required-features = ["router", "markdown", "json", "fs", "rand", "client_io", "scene", "testing", "webdriver", "compile"]
 
-[[bench]]
-name = "bevy_coldstart"
-path = "tests/benches/bevy_coldstart.rs"
-harness = false
-
-[[bench]]
-name = "assert"
-path = "tests/benches/assert.rs"
-harness = false
-
-[[bench]]
-name = "control_flow_patterns"
-path = "tests/benches/control_flow_patterns.rs"
-harness = false
-
-[[bench]]
-name = "entity_spawn"
-path = "tests/benches/entity_spawn.rs"
-harness = false
-
-[[bench]]
-name = "server_bench"
-path = "tests/benches/beet_net/server_bench.rs"
-harness = false
-required-features = ["http_server", "ureq"]
-
-[[bench]]
-name = "bench_observer_global"
-path = "tests/benches/bench_observer_global.rs"
-harness = false
-
-[[bench]]
-name = "bench_observer_local"
-path = "tests/benches/bench_observer_local.rs"
-harness = false

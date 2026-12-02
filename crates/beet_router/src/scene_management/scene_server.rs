@@ -6,7 +6,7 @@
 //! there is no bespoke home route.
 //!
 //! Hardware-agnostic and no_std-friendly, so the same server runs on a host or
-//! on bare-metal firmware. Add [`SceneServerPlugin`] to register the reflectable
+//! on bare-metal firmware. Add [`SceneManagementPlugin`] to register the reflectable
 //! types a scene can carry; spawn the meta-routes under a [`Router`] (itself the
 //! dispatch child of whichever server exposes it) to expose them, with
 //! `<SceneServer/>` in markup or [`SceneServer::routes`] in code.
@@ -20,20 +20,6 @@ use beet_scene::prelude::*;
 extern crate alloc;
 use alloc::format;
 use alloc::string::String;
-
-/// Registers the reflectable types every scene server understands ([`SpawnAction`]
-/// and the [`BeetSceneRoot`] marker) plus the [`SceneServer`] meta-route template,
-/// so reflection can (de)serialize a loaded scene and markup can spawn the server.
-/// Domain crates add their own route/action/scene types on top.
-pub struct SceneServerPlugin;
-
-impl Plugin for SceneServerPlugin {
-	fn build(&self, app: &mut App) {
-		app.register_type::<SpawnAction>()
-			.register_type::<BeetSceneRoot>()
-			.install_types::<SceneServer>();
-	}
-}
 
 /// The scene-server meta-routes as a markup-spawnable bundle: place
 /// `<SceneServer/>` under a `<Router>` inside an `<HttpServer>` to expose

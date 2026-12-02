@@ -23,16 +23,14 @@ use std::sync::Arc;
 pub struct DevCert;
 
 impl DevCert {
-	/// The cache directory: `--tls-dir` / `BEET_TLS_DIR`, falling back to
-	/// `~/.config/beet/cache/tls`. Per user rather than per project: the cert
-	/// is bound to the machine's addresses, so one browser exception covers
-	/// every beet project, and the key never sits inside a served directory.
+	/// The default cache directory, `~/.config/beet/cache/tls`, unless a
+	/// [`Tls`]'s `dev_cert_dir` names another. Per user rather than per
+	/// project: the cert is bound to the machine's addresses, so one browser
+	/// exception covers every beet project, and the key never sits inside a
+	/// served directory.
 	pub fn dir() -> Result<PathBuf> {
-		match BootstrapConfig::get().tls_dir.as_ref() {
-			Some(dir) => PathBuf::from(dir.as_str()).xok(),
-			None => fs_ext::config_dir()
-				.map(|dir| dir.join("beet").join("cache").join("tls")),
-		}
+		fs_ext::config_dir()
+			.map(|dir| dir.join("beet").join("cache").join("tls"))
 	}
 
 	/// The cached PEM certificate. Also the file to import on a device that
@@ -67,15 +65,9 @@ impl DevCert {
 		socket.local_addr().ok()?.ip().xmap(Some)
 	}
 
-	/// Load the cached cert/key pair, generating and caching a fresh one when
-	/// missing, unparsable, or the subject-alt-names changed.
-	pub fn load_or_generate()
-	-> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
-		Self::load_or_generate_in(Self::dir()?)
-	}
-
-	/// [`Self::load_or_generate`] against an explicit cache directory (tests).
-	pub(crate) fn load_or_generate_in(
+	/// Load the cert/key pair cached in `dir`, generating and caching a fresh
+	/// one when missing, unparsable, or the subject-alt-names changed.
+	pub fn load_or_generate(
 		dir: impl AsRef<Path>,
 	) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)> {
 		let dir = dir.as_ref();
@@ -169,17 +161,17 @@ mod tests {
 		let dir = TempDir::new_ws().unwrap();
 
 		// first call generates
-		let (certs, _key) = DevCert::load_or_generate_in(&dir).unwrap();
+		let (certs, _key) = DevCert::load_or_generate(&dir).unwrap();
 		certs.len().xpect_greater_than(0usize);
 
 		// second call reuses the cached pair byte-for-byte
 		let cert_pem = fs_ext::read(dir.join("cert.pem")).unwrap();
-		let (again, _key) = DevCert::load_or_generate_in(&dir).unwrap();
+		let (again, _key) = DevCert::load_or_generate(&dir).unwrap();
 		again.xpect_eq(certs);
 
 		// a SAN change regenerates
 		fs_ext::write(dir.join("sans.txt"), "stale.example").unwrap();
-		DevCert::load_or_generate_in(&dir).unwrap();
+		DevCert::load_or_generate(&dir).unwrap();
 		fs_ext::read(dir.join("cert.pem"))
 			.unwrap()
 			.xpect_not_eq(cert_pem);
@@ -189,14 +181,14 @@ mod tests {
 	fn key_survives_san_change() {
 		let dir = TempDir::new_ws().unwrap();
 
-		DevCert::load_or_generate_in(&dir).unwrap();
+		DevCert::load_or_generate(&dir).unwrap();
 		let key = fs_ext::read_to_string(dir.join("key.pem")).unwrap();
 		let cert = fs_ext::read_to_string(dir.join("cert.pem")).unwrap();
 
 		// a SAN change re-issues the cert but keeps the key, so a client pinning
 		// the public key still trusts the server (no reflash needed).
 		fs_ext::write(dir.join("sans.txt"), "stale.example").unwrap();
-		DevCert::load_or_generate_in(&dir).unwrap();
+		DevCert::load_or_generate(&dir).unwrap();
 
 		fs_ext::read_to_string(dir.join("key.pem"))
 			.unwrap()

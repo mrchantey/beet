@@ -1,8 +1,8 @@
 use serde::Deserialize;
 use serde::Serialize;
 
-/// User-facing config: identifies which HuggingFace model to download
-/// and how the resulting embeddings should be post-processed.
+/// How a loaded model's embeddings are post-processed, and which HuggingFace
+/// model [`Bert::seed`](crate::prelude::Bert::seed) downloads.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BertConfig {
 	/// Repo identification and download URLs.
@@ -30,8 +30,9 @@ impl BertConfig {
 	}
 }
 
-/// Identifies a remote bert model and the urls used to download its
-/// config, weights, and tokenizer.
+/// Identifies a HuggingFace bert model and the urls a one-shot
+/// [`Bert::seed`](crate::prelude::Bert::seed) downloads its config, weights
+/// and tokenizer from.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BertSourceConfig {
 	/// Base URL containing `config.json`, `model.safetensors`, etc.
@@ -55,20 +56,5 @@ impl Default for BertSourceConfig {
 			model_id: "sentence-transformers/all-MiniLM-L6-v2".into(),
 			revision: "refs/pr/21".into(),
 		}
-	}
-}
-
-impl BertSourceConfig {
-	/// URL of `model.safetensors`.
-	pub fn model_url(&self) -> String {
-		self.base_url.clone() + "model.safetensors"
-	}
-
-	/// URL of `config.json`.
-	pub fn config_url(&self) -> String { self.base_url.clone() + "config.json" }
-
-	/// URL of `tokenizer.json`.
-	pub fn tokenizer_url(&self) -> String {
-		self.base_url.clone() + "tokenizer.json"
 	}
 }

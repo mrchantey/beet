@@ -114,7 +114,12 @@ pub use reject_unknown_params::*;
 mod repl_server;
 #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub use repl_server::*;
-#[cfg(all(feature = "server", feature = "json", not(target_arch = "wasm32")))]
+#[cfg(all(
+	any(test, feature = "testing"),
+	feature = "server",
+	feature = "json",
+	not(target_arch = "wasm32")
+))]
 mod echo_http_server;
 #[cfg(all(feature = "hyper", not(target_arch = "wasm32")))]
 mod hyper_server;
@@ -132,6 +137,7 @@ mod server_plugin;
 #[cfg(all(feature = "server", not(target_arch = "wasm32")))]
 pub mod stream_sniff;
 #[cfg(all(
+	any(test, feature = "testing"),
 	feature = "server",
 	feature = "json",
 	not(target_arch = "wasm32")

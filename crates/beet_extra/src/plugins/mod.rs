@@ -22,15 +22,6 @@ mod thread_examples;
 #[cfg(feature = "thread")]
 pub use self::thread_examples::*;
 
-// the render body for the agnostic `<SetDrive>` action (`beet_action::SetDrive`): a
-// `CharacterDrive` that integrates the agent's commanded velocity into a `Transform`
-// and animates it. Render-only, so gated on `bevy_default` and wired by
-// `beet_extra_bevy_default_plugin`.
-#[cfg(feature = "bevy_default")]
-mod character_drive;
-#[cfg(feature = "bevy_default")]
-pub use self::character_drive::*;
-
 // the agent calculator toolset.
 #[cfg(feature = "thread")]
 mod agent_examples;

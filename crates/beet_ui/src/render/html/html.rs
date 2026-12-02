@@ -9,11 +9,6 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HtmlRenderer {
 	buffer: String,
-	/// HTML fragments to hoist into `<head>` (emitted before `</head>`),
-	/// contributed by any render feature via [`hoist_into_head`](Self::hoist_into_head).
-	/// Drained once at the head close, or post-walk for a fragment with no
-	/// `<head>` (the emptied vec gives once-only semantics).
-	head_hoist: Vec<String>,
 	/// If `Some`, creates newlines after open/close tags
 	/// and indents children with the provided indentation.
 	indent: Option<Indent>,
@@ -69,7 +64,6 @@ impl HtmlRenderer {
 	pub fn new() -> Self {
 		Self {
 			buffer: String::new(),
-			head_hoist: Vec::new(),
 			indent: None,
 			void_elements: html_ext::element_names(html_ext::VOID_ELEMENTS),
 			current_depth: 0,
@@ -121,13 +115,6 @@ impl HtmlRenderer {
 		self
 	}
 
-	/// Contribute an HTML fragment to hoist into `<head>` (emitted before
-	/// `</head>`, or post-walk for a fragment with no `<head>`). Any feature can
-	/// push here.
-	pub fn hoist_into_head(&mut self, fragment: impl Into<String>) {
-		self.head_hoist.push(fragment.into());
-	}
-
 	/// Consume the renderer and return the accumulated HTML string.
 	pub fn into_string(self) -> String { self.buffer }
 
@@ -176,17 +163,6 @@ impl HtmlRenderer {
 		if self.is_pretty() {
 			self.buffer.push('\n');
 		}
-	}
-
-	/// Drain the hoisted head fragments, concatenated in push order, or `None`
-	/// when empty. Draining empties the collection, so the post-walk fallback
-	/// fires only when the in-walk `<head>` close did not (once-only without a
-	/// flag).
-	fn take_head_hoist(&mut self) -> Option<String> {
-		if self.head_hoist.is_empty() {
-			return None;
-		}
-		Some(core::mem::take(&mut self.head_hoist).concat())
 	}
 }
 
@@ -320,17 +296,6 @@ impl NodeVisitor for HtmlRenderer {
 			self.select_value = None;
 		}
 
-		// inject any hoisted head fragments inside `<head>`, before its close tag.
-		// `<head>` is the single injection point; a fragment with no head falls
-		// back to a post-walk append in `render`. Any feature can contribute.
-		if element.tag() == "head" {
-			if let Some(hoisted) = self.take_head_hoist() {
-				self.write_indent();
-				self.buffer.push_str(&hoisted);
-				self.write_newline();
-			}
-		}
-
 		if self.is_pretty() {
 			self.current_depth = self.current_depth.saturating_sub(1);
 			self.write_indent();
@@ -367,11 +332,6 @@ impl DocRenderer for HtmlRenderer {
 	) -> Result<MediaBytes, RenderError> {
 		cx.check_accepts(&[MediaType::Html])?;
 		cx.walk(self);
-		// fallback: a fragment with no `<head>` never triggered the in-walk drain,
-		// so emit any remaining hoisted fragments now (a no-op when the walk did).
-		if let Some(hoisted) = self.take_head_hoist() {
-			self.buffer.push_str(&hoisted);
-		}
 		MediaBytes::new_string(
 			MediaType::Html,
 			core::mem::take(&mut self.buffer),
@@ -505,35 +465,6 @@ mod test {
 		roundtrip("<img src=\"foo.png\" />")
 			.xpect_contains("<img")
 			.xpect_contains("/>");
-	}
-
-	#[cfg(feature = "scene")]
-	#[beet_core::test]
-	fn caller_hoists_into_head() {
-		// a contributor pushes a <meta> that must land inside <head>, before
-		// </head>.
-		let mut renderer = HtmlRenderer::new();
-		renderer.hoist_into_head("<meta name=\"x\" content=\"y\">");
-		roundtrip_with(
-			"<html><head><title>t</title></head><body></body></html>",
-			renderer,
-		)
-		.split("</head>")
-		.next()
-		.unwrap()
-		.to_string()
-		.xpect_contains("<meta name=\"x\" content=\"y\">");
-	}
-
-	#[cfg(feature = "scene")]
-	#[beet_core::test]
-	fn head_hoist_falls_back_with_no_head() {
-		// a fragment with no <head> never hits the in-walk drain, so the hoisted
-		// element is appended post-walk via the same collection.
-		let mut renderer = HtmlRenderer::new();
-		renderer.hoist_into_head("<meta name=\"x\">");
-		roundtrip_with("<div>hi</div>", renderer)
-			.xpect_contains("<meta name=\"x\">");
 	}
 
 	#[beet_core::test]

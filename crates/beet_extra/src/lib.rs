@@ -54,33 +54,17 @@ pub mod prelude {
 	// so a `.bsx` names them and `beet_extra_bevy_default_plugin` registers them by
 	// short type path.
 	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::AppWindow;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::Camera3dLookAt;
-	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::Flock;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::Foxie;
 	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::Ground3d;
-	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::IkTarget;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::Lighting3d;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::Scene2d;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::Scene3d;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::SeekAgent2d;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::SpaceScene;
 	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::Sprite2d;
-	#[cfg(feature = "bevy_default")]
 	pub use crate::scenes::UiTerminal;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::scenes::WorldScene;
 }
 
 // because of cyclic deps we cant use beet directly
@@ -96,14 +80,6 @@ pub(crate) mod beet {
 		// spatial prelude.
 		#[cfg(feature = "bevy_default")]
 		pub use beet_spatial::prelude::*;
-		// the render scenes' `CallOnReady` load verb and its `OutcomeOverload` adapter
-		// live in `beet_net` with the rest of the family; pull just those in (not the
-		// whole net prelude) so the render set resolves them without depending on the
-		// `thread` example wiring.
-		#[cfg(feature = "bevy_default")]
-		pub use beet_net::prelude::CallOnReady;
-		#[cfg(feature = "bevy_default")]
-		pub use beet_net::prelude::OutcomeOverload;
 		#[cfg(feature = "thread")]
 		pub use beet_thread::prelude::*;
 	}

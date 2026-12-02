@@ -317,6 +317,9 @@ async fn serve_http(
 	}
 	let params = params?;
 	let host = params.host_octets()?;
+	// TLS rides `std`, which a bare-metal server has none of
+	#[cfg(feature = "std")]
+	Tls::overlay(&entity, &params).await?;
 	entity
 		.get_mut::<HttpServer, _>(move |mut server| {
 			if let Some(port) = params.port {

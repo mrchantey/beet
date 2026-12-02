@@ -8,19 +8,14 @@ beet_core::test_main!();
 
 #[cfg(feature = "bevy_default")]
 pub mod animation;
-#[cfg(feature = "bevy_default")]
-pub mod asset_actions;
-mod extensions;
 pub mod inverse_kinematics;
 pub mod movement;
-pub mod procedural_animation;
+#[cfg(feature = "robotics")]
 pub mod robotics;
 #[cfg(feature = "bevy_default")]
 pub mod scene;
 pub mod steer;
 pub mod steer_actions;
-#[cfg(feature = "bevy_default")]
-pub mod ui;
 
 /// Re-exports of the most commonly used types and functions in `beet_spatial`.
 pub mod prelude {
@@ -30,19 +25,14 @@ pub mod prelude {
 	pub use super::TickSet;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::animation::*;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::asset_actions::*;
-	pub use crate::extensions::*;
 	pub use crate::inverse_kinematics::*;
 	pub use crate::movement::*;
-	pub use crate::procedural_animation::*;
+	#[cfg(feature = "robotics")]
 	pub use crate::robotics::*;
 	#[cfg(feature = "bevy_default")]
 	pub use crate::scene::*;
 	pub use crate::steer::*;
 	pub use crate::steer_actions::*;
-	#[cfg(feature = "bevy_default")]
-	pub use crate::ui::*;
 }
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -73,7 +63,6 @@ impl PluginGroup for BeetSpatialPlugins {
 		let mut builder = PluginGroupBuilder::start::<Self>()
 			.add(spatial_set_plugin)
 			.add(movement_plugin)
-			.add(procedural_animation_plugin)
 			.add(steer_plugin)
 			.add(ik_plugin)
 		/*-*/;
@@ -81,7 +70,7 @@ impl PluginGroup for BeetSpatialPlugins {
 		#[cfg(feature = "bevy_default")]
 		(builder = builder
 			.add(crate::prelude::AnimationFlowPlugin)
-			.add(crate::prelude::SceneReadyPlugin));
+			.add(crate::scene::scene_plugin));
 		builder
 	}
 }

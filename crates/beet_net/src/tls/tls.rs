@@ -31,10 +31,12 @@ use beet_core::prelude::*;
 /// Managed platforms (Fargate behind an ALB, lambda behind a gateway)
 /// terminate TLS in front of the app; their environments are detected
 /// ([`Self::platform_tls_layer`]) and the component goes inert, so the same
-/// entry serves plain http there with zero config. `BEET_TLS=on`/`off`
-/// overrides the detection either way, eg `off` behind a self-managed
-/// reverse proxy.
-#[derive(Default, Clone, Debug, Component, Reflect)]
+/// entry serves plain http there with zero config. [`enabled`](Self::enabled)
+/// overrides the detection either way, eg off behind a self-managed reverse
+/// proxy: declared on the component, or the server's `--tls` request param
+/// ([`ServerParams`](crate::prelude::ServerParams)), whose launch default is
+/// `BEET_TLS`.
+#[derive(Clone, Debug, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct Tls {
 	/// PEM certificate chain path, eg a Let's Encrypt `fullchain.pem`. Both
@@ -43,26 +45,69 @@ pub struct Tls {
 	pub cert: Option<SmolStr>,
 	/// PEM private key path, eg a Let's Encrypt `privkey.pem`.
 	pub key: Option<SmolStr>,
+	/// Force TLS on or off, else on unless a managed platform terminates it
+	/// in front ([`Self::platform_tls_layer`]).
+	pub enabled: Option<bool>,
+	/// Where the generated dev certificate is cached, else the user's config
+	/// directory (`DevCert`).
+	pub dev_cert_dir: Option<SmolStr>,
+}
+
+impl Default for Tls {
+	/// The launch's `--tls` and `--tls-dir`, the server's request params
+	/// overlaying them per start ([`Self::overlay`]).
+	fn default() -> Self {
+		let launch = BootstrapConfig::get();
+		Self {
+			cert: None,
+			key: None,
+			enabled: launch.tls,
+			dev_cert_dir: launch.tls_dir.clone(),
+		}
+	}
 }
 
 impl Tls {
-	/// Whether this config serves TLS here: forced by the process
-	/// [`BootstrapConfig`]'s `--tls` / `BEET_TLS`, otherwise on unless a managed
-	/// platform terminating TLS in front of the app is detected
+	/// Whether this config serves TLS here: forced by
+	/// [`enabled`](Self::enabled), otherwise on unless a managed platform
+	/// terminating TLS in front of the app is detected
 	/// ([`Self::platform_tls_layer`]). Deliberately not keyed on the build
 	/// profile: the installed cli is a release build serving local machines,
 	/// while deployment is an environment.
 	pub fn active(&self) -> bool {
-		BootstrapConfig::get()
-			.tls
-			.unwrap_or_else(|| !Self::platform_tls_layer())
+		self.enabled.unwrap_or_else(|| !Self::platform_tls_layer())
+	}
+
+	/// Overlay a start request's `--tls` and `--tls-dir` onto `entity`'s
+	/// [`Tls`], as a server overlays `--port` onto its declared port. An entity
+	/// with no `Tls` serves plaintext whatever the request says.
+	pub async fn overlay(
+		entity: &AsyncEntity,
+		params: &crate::prelude::ServerParams,
+	) -> Result {
+		let (enabled, dir) = (params.tls, params.tls_dir.clone());
+		if enabled.is_none() && dir.is_none() {
+			return Ok(());
+		}
+		entity
+			.with(move |mut entity| {
+				if let Some(mut tls) = entity.get_mut::<Tls>() {
+					if enabled.is_some() {
+						tls.enabled = enabled;
+					}
+					if let Some(dir) = dir {
+						tls.dev_cert_dir = Some(dir.into());
+					}
+				}
+			})
+			.await
 	}
 
 	/// Whether a managed platform that terminates TLS in front of the app is
 	/// detected: lambda (`AWS_LAMBDA_FUNCTION_NAME`) or ECS/Fargate (the
 	/// `ECS_CONTAINER_METADATA_URI*` / `AWS_EXECUTION_ENV` markers). A setup
-	/// fronting its own TLS some other way (a reverse proxy on a VPS) sets
-	/// `BEET_TLS=off` instead.
+	/// fronting its own TLS some other way (a reverse proxy on a VPS) serves
+	/// with `--tls=false` instead.
 	pub fn platform_tls_layer() -> bool {
 		[
 			"AWS_LAMBDA_FUNCTION_NAME",

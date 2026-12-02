@@ -118,9 +118,11 @@ pub struct BootstrapConfig {
 	pub deploy_id: Option<SmolStr>,
 	/// This deployment's timestamp.
 	pub deploy_timestamp: Option<SmolStr>,
-	/// Force TLS on or off, overriding the managed-platform detection.
+	/// Force TLS on or off, overriding the managed-platform detection; the
+	/// default of a declared `Tls`, which the server's `--tls` overlays.
 	pub tls: Option<bool>,
-	/// Where the cached dev certificate lives.
+	/// Where the cached dev certificate lives; the default of a declared
+	/// `Tls`, which the server's `--tls-dir` overlays.
 	pub tls_dir: Option<SmolStr>,
 	/// Run terminal surfaces buffered, never touching the real tty.
 	pub headless: bool,
@@ -178,8 +180,9 @@ impl BootstrapConfig {
 	/// [stripped](Self::strip), as flags: a server reads them at request rank,
 	/// overlaying them above its markup-declared fields, so `serve
 	/// --server=http --port=8080` reaches the server the `serve` route boots.
-	pub const REQUEST_RANK: [&'static str; 5] =
-		["server", "path", "host", "port", "ssh-port"];
+	pub const REQUEST_RANK: [&'static str; 7] = [
+		"server", "path", "host", "port", "ssh-port", "tls", "tls-dir",
+	];
 
 	/// Parse this process's argv, with the `BEET_*` environment as the fallback for
 	/// every field argv did not set. Strict: a malformed value errors.

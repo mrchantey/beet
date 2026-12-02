@@ -97,9 +97,7 @@ pub(crate) async fn ServeBlobsHandler(
 	if hidden(path.as_str()) {
 		return Err(HttpError::new(StatusCode::NOT_FOUND, "").into());
 	}
-	serve_blob(&store, &path)
-		.await
-		.map_err(|err| unhydrated_hint(&cx.input, err))
+	serve_blob(&store, &path).await
 }
 
 /// The keys under `path` as a JSON array, relative to it: the mount's root
@@ -133,40 +131,6 @@ async fn list_blobs(
 	bevybail!(
 		"listing `{path}` answers json, which this build leaves out (the `json` feature)"
 	)
-}
-
-/// The request path segment whose misses earn the unhydrated-store hint.
-const HINT_DIR: &str = "assets";
-
-/// Appends a pull hint to a miss under a top-level `assets/` request path.
-///
-/// A store-agnostic nudge rather than package-specific knowledge: `assets`
-/// directories are commonly synced from a blob bucket instead of committed, so a
-/// miss there is usually an unhydrated checkout rather than a wrong url. Any
-/// other status or path passes through untouched.
-fn unhydrated_hint(request: &RequestParts, err: BevyError) -> BevyError {
-	let miss = err
-		.downcast_ref::<HttpError>()
-		.filter(|err| err.status_code == StatusCode::NOT_FOUND)
-		.filter(|_| {
-			request.path().first().map(SmolStr::as_str) == Some(HINT_DIR)
-		})
-		.cloned();
-	let note = format!(
-		"note: '{HINT_DIR}' directories are commonly synced from a blob store; this checkout may need a pull"
-	);
-	match miss {
-		Some(miss) => HttpError::new(
-			miss.status_code,
-			[miss.message.as_str(), note.as_str()]
-				.into_iter()
-				.filter(|part| !part.is_empty())
-				.collect::<Vec<_>>()
-				.join("\n"),
-		)
-		.into(),
-		None => err,
-	}
 }
 
 /// Mounts a named directory as static-file routes: serves the files under `src`
@@ -352,36 +316,6 @@ mod test {
 			.await
 			.status()
 			.xpect_eq(StatusCode::OK);
-	}
-
-	/// A miss under `assets/` carries the unhydrated-checkout hint, and a miss
-	/// anywhere else does not.
-	#[beet_core::test]
-	async fn miss_hints_at_an_unhydrated_assets_dir() {
-		let mut world = router_world();
-		let root = world
-			.spawn((Router::with_defaults(), BlobStore::temp(), children![
-				serve_route("assets"),
-				serve_route("other")
-			]))
-			.flush();
-		world
-			.entity_mut(root)
-			.exchange(Request::get("assets/missing.png"))
-			.await
-			.text()
-			.await
-			.unwrap()
-			.xpect_contains("may need a pull");
-		world
-			.entity_mut(root)
-			.exchange(Request::get("other/missing.png"))
-			.await
-			.text()
-			.await
-			.unwrap()
-			.xnot()
-			.xpect_contains("may need a pull");
 	}
 
 	/// `?list` answers the keys under the requested path as json, relative to

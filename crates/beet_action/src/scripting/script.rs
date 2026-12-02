@@ -254,7 +254,7 @@ where
 					})
 					.await;
 				recv.wait().await
-			} else if #[cfg(feature = "std")] {
+			} else if #[cfg(all(feature = "std", target_arch = "wasm32"))] {
 				host_backend(
 					ScriptRequest {
 						source,
@@ -371,18 +371,15 @@ where
 	}
 }
 
-/// Run a request on whichever host-realm backend this target and host provide.
+/// Run a request on the host-realm backend this browser provides.
 ///
 /// The `quickjs` feature is off here, so isolation has to come from the
-/// surrounding runtime instead of an engine beet ships. Native shells out to the
-/// deno cli; on wasm the host is only known at runtime, so this is the one point
-/// in the whole design where selection is dynamic rather than a `cfg`.
+/// surrounding runtime instead of an engine beet ships. The wasm host is only
+/// known at runtime, so this is the one point in the whole design where
+/// selection is dynamic rather than a `cfg`.
 ///
-/// A host that cannot isolate is an error, never a silent fallback. Node is
-/// permanently in that category: it has no way to attenuate filesystem or
-/// environment authority per worker, so a "sandbox" there would be a sandbox in
-/// name only.
-#[cfg(all(feature = "std", not(feature = "quickjs")))]
+/// A host that cannot isolate is an error, never a silent fallback.
+#[cfg(all(feature = "std", not(feature = "quickjs"), target_arch = "wasm32"))]
 async fn host_backend<Sink>(
 	request: ScriptRequest,
 	sink: Sink,
@@ -391,47 +388,35 @@ async fn host_backend<Sink>(
 where
 	Sink: FnMut(ConsoleStream, &str),
 {
-	cfg_if! {
-		if #[cfg(not(target_arch = "wasm32"))] {
-			crate::scripting::run_deno_cli(request, sink, bridge).await
-		} else {
-			match js_runtime::environment() {
-				js_runtime::JsEnvironment::Deno => {
-					crate::scripting::run_deno_worker(request, sink, bridge).await
-				}
-				js_runtime::JsEnvironment::Browser => {
-					crate::scripting::run_iframe(request, sink, bridge).await
-				}
-				js_runtime::JsEnvironment::Cloudflare => {
-					crate::scripting::run_cloudflare(request, sink, bridge).await
-				}
-				// a service worker has no document to hold an iframe
-				host @ (js_runtime::JsEnvironment::Node
-				| js_runtime::JsEnvironment::ServiceWorker
-				| js_runtime::JsEnvironment::Unknown) => {
-					let _ = (request, sink, bridge);
-					bevybail!(
-						"`Script` has no backend on this host ({host:?}). It offers no \
-	way to run a script with less authority than the program itself holds — Node in \
-	particular cannot attenuate filesystem or environment access per worker — and a \
-	backend that cannot isolate is an error rather than a silent downgrade. Enable \
-	the `quickjs` feature for the embedded engine, which needs nothing from the host."
-					)
-				}
-			}
+	match js_runtime::environment() {
+		js_runtime::JsEnvironment::Browser => {
+			crate::scripting::run_iframe(request, sink, bridge).await
+		}
+		#[cfg(test)]
+		js_runtime::JsEnvironment::Deno => {
+			crate::scripting::run_deno_worker(request, sink, bridge).await
+		}
+		_ => {
+			let _ = (request, sink, bridge);
+			no_backend()
 		}
 	}
 }
 
-/// The error a build with neither an engine nor a host backend raises.
+/// The error a build with no engine raises on a host it cannot isolate on.
 ///
-/// Reached only without `std`, ie a bare-metal target: there is no host realm to
-/// borrow isolation from, so the embedded engine is the only option.
-#[cfg(all(not(feature = "quickjs"), not(feature = "std")))]
+/// Every host but a browser lands here without `quickjs`: a bare-metal target
+/// has no host realm to borrow isolation from, a Cloudflare Worker cannot spawn
+/// an attenuated child isolate, and Node cannot attenuate filesystem or
+/// environment access per worker, so a backend there would be a sandbox in name
+/// only.
+#[cfg(not(feature = "quickjs"))]
 fn no_backend<T>() -> Result<T> {
 	bevybail!(
-		"`Script` has no backend in this build. Enable the `quickjs` feature for \
-the embedded engine; the host-realm fallbacks all require `std`."
+		"`Script` has no backend on this host. Enable the `quickjs` feature: the \
+embedded engine compiles into every target, a Cloudflare Worker included, with \
+no ambient authority and enforced limits. Without it only a browser runs \
+scripts, in a sandboxed iframe."
 	)
 }
 

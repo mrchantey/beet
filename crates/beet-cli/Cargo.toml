@@ -16,11 +16,13 @@ name = "beet"
 path = "src/main.rs"
 
 [features]
-default = ["qrcode", "net", "scene", "tui", "ssh", "thread", "pdf", "vault"]
+default = ["net", "scene", "tui", "ssh", "thread", "pdf", "vault"]
 # Documents instantiated in one another, the entry's `<Instance document=".."/>`.
 # Every runtime carries it, so an entry can say so (`feature:scene`).
 scene = ["beet/scene"]
-qrcode = ["dep:qrcode", "dep:image", "beet/qrcode"]
+# The `qrcode` command, writing a QR code png. Off by default, kept for a share
+# link or a package address printed for a phone to scan.
+qrcode = ["dep:qrcode", "dep:image"]
 # Offline geoip country lookup for analytics, so a served/deployed site derives a
 # visitor country (needs a `country.mmdb` in `assets/databases/`). Opt-in, so a
 # plain dev build never links `maxminddb`. Deployed via `<BeetBinaryBuild
@@ -78,7 +80,7 @@ atproto = ["beet/atproto"]
 standard_site_extra = ["beet/standard_site_extra"]
 # The windowed render stack, so one `beet` binary runs a wgpu scene `.bsx` (which
 # spawns its own `Window`) and a headless server `.bsx` from the same build. Pulls
-# `beet/examples` (winit + bevy_default + spatial + `extra`), so `BeetPlugins` adds
+# `beet/winit` and `beet/spatial` with `extra`, so `BeetPlugins` adds
 # `BeetExtraPlugin` and `beet/bevy_default` forwards `beet_extra/bevy_default` (the
 # example component types + scene templates). The binary owns the window lifecycle +
 # screenshot harness here (`render_window_plugin`, in `src/render.rs`), so this
@@ -86,12 +88,9 @@ standard_site_extra = ["beet/standard_site_extra"]
 # The ml stack (burn + the shared wgpu device) is split into the `ml` feature, so a
 # windowed spatial scene builds without it.
 # Run a spatial scene with: `cargo run -p beet-cli --features winit -- --entry=<scene.bsx>`.
-# `beet/examples` links `beet_extra`, so this enables `extra` too, which is how the
-# registration reports it to a `<RequireCfg cfg="feature:extra"/>`.
-winit = [
-	"extra",
-	"beet/examples",
-]
+# `extra` links `beet_extra`, which is how the registration reports it to a
+# `<RequireCfg cfg="feature:extra"/>`.
+winit = ["extra", "beet/winit", "beet/spatial"]
 # The burn ML backend + the ml example types/scenes, sharing bevy's wgpu device via
 # `SharedBurnWgpuPlugin` rather than a second wgpu instance. Requires `winit` (the
 # windowed stack the ml scenes draw into); `beet/ml` forwards `beet_extra/ml`, whose
@@ -118,14 +117,14 @@ secure = ["beet/secure"]
 # (`--no-default-features`) name it through `web_full` only. A feature of its
 # own rather than a dep-table entry so the registration reports it and
 # `bx:cfg="feature:vault"` resolves. `aws` signs the `aws` and `admin` verbs'
-# calls as this machine's identity.
-vault = ["beet/vault", "aws"]
-# Word files, workbooks and slide decks as media: a route serves one, `view`
-# reads one, and a card deck's home card writes the whole stack as a `.pptx`.
+# calls as this machine's identity, `beet/qrcode` prints `vault backup --qr`.
+vault = ["beet/vault", "beet/qrcode", "aws"]
+# Word files, workbooks and slide decks as media: a route serves one and
+# `view` reads one.
 ooxml = ["beet/ooxml"]
-# The live terminal target for `beet present`: the navigable charcell host and
-# the markup-declarable `TuiServer` (`beet/tui_server` pulls `beet_router/tui`,
-# which registers it). On by default so a bare `beet present` boots the deck.
+# The live terminal target: the navigable charcell host and the
+# markup-declarable `TuiServer` (`beet/tui_server` pulls `beet_router/tui`,
+# which registers it).
 tui = ["beet/tui_server"]
 # The multi-tenant SSH-TUI server (`SshTuiServer`), so `beet --entry=<site> serve
 # --server=http,ssh` serves http and an ssh terminal from one process. Registers
@@ -202,7 +201,7 @@ web_sw = ["web"]
 # Build with: `just build-wasm-ui`.
 web_ui = ["web", "beet/scripting", "beet/compile"]
 # `beet-render.wasm`, the render middle: the browser binary plus the windowed
-# render stack (`winit` pulls `beet/examples`: bevy_default + spatial + extra), so
+# render stack (`winit` pulls bevy_default, spatial and extra), so
 # a wgpu scene `.bsx` boots in a tab without hauling the full binary's thread/tui/
 # infra/scripting weight. `BeetPlugins` swaps winit's event loop for the awaited
 # wasm runner; `beet/webgpu` compiles the one backend that can grant a windowless
@@ -285,7 +284,7 @@ beet = { workspace = true, features = [
 	"http_server",
 	# `--watch`: dev-mode live reload over the client_io channel
 	"client_io",
-	# fenced code blocks in served/presented decks render highlighted
+	# fenced code blocks in served pages render highlighted
 	"syntax_highlighting",
 	# ```mermaid fences render as diagrams, inline svg on the web
 	"mermaid_svg",

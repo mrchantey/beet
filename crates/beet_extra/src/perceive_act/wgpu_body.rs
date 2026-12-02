@@ -101,7 +101,7 @@ mod test {
 	async fn drives_the_fox_off_a_command() {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, ActionPlugin))
-			.add_plugins(character_drive_plugin);
+			.add_plugins(CharacterDrivePlugin);
 		// a bare render body: `CharacterDrive` requires `DifferentialDrive`, the command
 		// `SetDrive` writes and `drive_character` integrates each frame.
 		let fox = app

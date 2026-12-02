@@ -70,9 +70,9 @@ impl DomHost {
 fn follow_landing(
 	ev: On<Insert<RenderSurfaceOf>>,
 	navigators: Query<&Navigator>,
-) {
+) -> Result {
 	let Ok(navigator) = navigators.get(ev.entity) else {
-		return;
+		return Ok(());
 	};
 	let url = navigator.current_url();
 	info!("dom host landed {url}");
@@ -80,9 +80,10 @@ fn follow_landing(
 	{
 		let path = url.path_and_query();
 		if path != Url::coerce(document_ext::location_path()).path_and_query() {
-			history_ext::push(&path);
+			TabHistory::push(&path)?;
 		}
 	}
+	Ok(())
 }
 
 /// The tab's back and forward buttons, delivered to its [`DomHost`].
@@ -91,6 +92,23 @@ fn follow_landing(
 pub(crate) struct TabHistory(
 	beet_core::exports::SendWrapper<HtmlEventListener>,
 );
+
+#[cfg(target_arch = "wasm32")]
+impl TabHistory {
+	/// Push `path` onto the tab's history without loading it.
+	fn push(path: &str) -> Result {
+		beet_core::exports::web_sys::window()
+			.ok_or_else(|| bevyhow!("no window"))?
+			.history()
+			.map_jserr()?
+			.push_state_with_url(
+				&beet_core::exports::wasm_bindgen::JsValue::UNDEFINED,
+				"",
+				Some(path),
+			)
+			.map_jserr()
+	}
+}
 
 /// System: each [`DomHost`] listens for the tab's history moves.
 #[cfg(target_arch = "wasm32")]

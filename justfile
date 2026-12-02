@@ -278,11 +278,13 @@ test-facade-doc *args:
 ssh-client:
 	ssh -p 8339 127.0.0.1
 
-snap:
-	cargo test -p beet_core 				--lib --all-features -- --snap
-	cargo test -p beet_core_macros 	--lib --all-features -- --snap
-	cargo test -p beet_net					--lib --features=server,ureq,tungstenite,native-tls -- --snap
-	cargo test -p beet_router 			--lib --all-features -- --snap
+# Regenerate every snapshot, over the crate set and features `test-core` runs.
+snap *args:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	feats=$(just _core-features "{{ _core-pkgs }}")
+	crates=$(printf -- "-p %s " {{ _core-pkgs }})
+	cargo test $crates $feats --lib {{ args }} -- {{ test-threads }} --snap
 
 # The libtest path (`custom_test_frameworks`) and the `nightly` feature are
 # nightly-only. On nightly we use `--all-features`; on stable we enable every
@@ -581,14 +583,13 @@ test-dynamic-view-browser *args:
 _test-dynamic-view-browser *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }} -- --include-ignored
 
-# The `Script` backends are mutually exclusive at compile time, so the host-realm
-# fallbacks need their own invocations: `test-core`/`test-core-wasm` enumerate
+# The `Script` backends are mutually exclusive at compile time, so the browser
+# fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate
 # every feature, which always selects the embedded `quickjs` engine and compiles
-# the fallbacks out. Native exercises the sandboxed deno child, wasm the
-# permissionless deno Worker. Both need deno on PATH, the same dependency the
-# wasm test runner already imposes.
+# the fallback out. The deno test harness has no DOM, so this drives the
+# iframe's protocol twin, a permissionless deno Worker; the iframe itself runs
+# under `test-browser`, the beetmania counter's `bx:click` script.
 test-scripting-fallback *args:
-	cargo test -p beet_action --lib {{ args }} -- {{ test-threads }}
 	cargo test -p beet_action --lib --target wasm32-unknown-unknown {{ args }} -- {{ test-threads }}
 
 
@@ -654,14 +655,6 @@ clear-ice:
 clear-artifacts:
 	just clear-ice
 	rm -rf target
-
-# massive purge
-clear-all:
-	just clear-artifacts
-	just clear-rust-analyzer
-	cargo clean
-	sccache --stop-server && rm -rf $SCCACHE_DIR
-	rm -rf $CARGO_TARGET_DIR
 
 tree:
 	cargo tree --depth=2 -e=no-dev

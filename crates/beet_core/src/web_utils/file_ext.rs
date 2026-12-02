@@ -1,7 +1,7 @@
 //! File upload and download utilities for browser environments.
 //!
-//! This module provides async helpers for triggering native file pickers
-//! and programmatic file downloads using Blob URLs.
+//! Async helpers for triggering native file pickers and programmatic file
+//! downloads using Blob URLs, awaiting a designer's export and import.
 
 use crate::web_utils::HtmlEventListener;
 use crate::web_utils::document_ext;
@@ -77,7 +77,8 @@ pub async fn upload_file(accept: Option<&str>) -> Result<File, JsValue> {
 	el.set_type("file");
 	el.set_accept(accept.unwrap_or("*"));
 
-	doc.body().unwrap().append_child(&el)?;
+	let body = doc.body().ok_or("no body")?;
+	body.append_child(&el)?;
 	el.click();
 
 	// Wait for the "change" event before detaching the input.
@@ -87,7 +88,7 @@ pub async fn upload_file(accept: Option<&str>) -> Result<File, JsValue> {
 	);
 	changes.next_event().await;
 
-	doc.body().unwrap().remove_child(&el)?;
+	body.remove_child(&el)?;
 
 	let file = el.files().ok_or("no files")?.get(0).ok_or("no file")?;
 	Ok(file)
@@ -101,7 +102,8 @@ pub async fn upload_file(accept: Option<&str>) -> Result<File, JsValue> {
 pub async fn upload_text(accept: Option<&str>) -> Result<String, JsValue> {
 	let file = upload_file(accept).await?;
 	let text = JsFuture::from(file.text()).await?;
-	Ok(text.as_string().unwrap())
+	text.as_string()
+		.ok_or_else(|| "file text is not a string".into())
 }
 
 /// Opens a file picker and returns the selected file's binary content.

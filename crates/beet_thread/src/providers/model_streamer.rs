@@ -39,14 +39,16 @@ pub enum ModelSize {
 /// A `#[template]`, so it equips an actor from markup
 /// (`<ModelStreamer provider="OpenAi" size="Large"/>`) or rust
 /// (`world.spawn_template(ModelStreamer { provider: Provider::OpenAi, ..default() })`).
-/// It resolves the model and auth at build time and inserts the matching
+/// It resolves the model at build time and inserts the matching
 /// streamer ([`O11sStreamer`] or [`CompletionsStreamer`]) onto its entity;
 /// construct the streamers directly for fine control. Providers without an
 /// OpenResponses endpoint (Gemini) fall back to completions. `instructions`
 /// (the per-agent system prompt) is forwarded to the streamer when non-empty,
 /// so two agents on one model differ by markup alone. `effort` pins the
 /// reasoning effort (eg `effort="None"` for the fastest response on a
-/// reasoning model); the default leaves it to the provider.
+/// reasoning model); the default leaves it to the provider. `auth` names the
+/// key a request reads from the secret store when it is made, overriding the
+/// provider's (`OPENAI_API_KEY`), so a scene naming a model loads with no key.
 #[template]
 pub fn ModelStreamer(
 	#[prop(default)] provider: Provider,
@@ -54,6 +56,7 @@ pub fn ModelStreamer(
 	#[prop(default)] size: ModelSize,
 	#[prop(default)] effort: Option<ReasoningEffort>,
 	#[prop(default)] instructions: String,
+	#[prop(default)] auth: Option<String>,
 ) -> impl Bundle {
 	OnSpawn::new(move |entity| -> Result {
 		let api = effective_api(provider, api);
@@ -61,10 +64,10 @@ pub fn ModelStreamer(
 			provider_slug: provider_slug(provider).into(),
 			model_slug: model_slug(provider, size).into(),
 			url: model_url(provider, api).into(),
-			auth: match auth_env(provider) {
-				Some(key) => Some(EnvVar::new(key)?),
-				None => None,
-			},
+			auth: auth
+				.map(SmolStr::from)
+				.or_else(|| auth_env(provider).map(SmolStr::from))
+				.map(SecretRef::new),
 		};
 		// empty instructions (the default) leave the streamer's system prompt unset
 		match api {
@@ -234,20 +237,15 @@ mod test {
 			.model_slug()
 			.xpect_eq(OllamaProvider::FUNCTION_GEMMA_270M_IT);
 
-		// Gemini falls back to completions even when OpenResponses is requested.
-		// Requires GEMINI_API_KEY, so only assert when it is present.
-		if env_ext::var(GeminiProvider::AUTH_ENV).is_ok() {
-			let (app, gemini) = equip(
-				Provider::Gemini,
-				ModelApi::OpenResponses,
-				ModelSize::Large,
-			);
-			app.world()
-				.get::<CompletionsStreamer>(gemini)
-				.unwrap()
-				.model_slug()
-				.xpect_eq(GeminiProvider::GEMINI_2_5_PRO);
-			app.world().get::<O11sStreamer>(gemini).xpect_none();
-		}
+		// Gemini falls back to completions even when OpenResponses is requested,
+		// and equips with no key: a request reads it when it is made
+		let (app, gemini) =
+			equip(Provider::Gemini, ModelApi::OpenResponses, ModelSize::Large);
+		app.world()
+			.get::<CompletionsStreamer>(gemini)
+			.unwrap()
+			.model_slug()
+			.xpect_eq(GeminiProvider::GEMINI_2_5_PRO);
+		app.world().get::<O11sStreamer>(gemini).xpect_none();
 	}
 }

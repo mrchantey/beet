@@ -21,7 +21,7 @@ pub use capability_socket::*;
 mod mock_clients;
 pub use mock_clients::*;
 // the wgpu render body (v2) swaps the logging mock body for a driven 3d fox; it needs
-// the render stack (`CharacterDrive`, `<Foxie>`), so it rides the `bevy_default` set.
+// the render stack (`beet_spatial`'s `CharacterDrive`, `<Foxie>`), so it rides the `bevy_default` set.
 #[cfg(feature = "bevy_default")]
 mod wgpu_body;
 #[cfg(feature = "bevy_default")]

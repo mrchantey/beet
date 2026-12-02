@@ -137,7 +137,7 @@ custom_test_frameworks = [
 	"nightly",
 ]
 crossterm = ["dep:crossterm", "dep:libc"]
-bevy_default = ["serde", "bevy_multithreaded", "bevy_asset"]
+bevy_default = ["serde", "bevy_multithreaded", "bevy_asset", "bevy_world_serialization"]
 bevy_keyboard = ["bevy/keyboard"]
 bevy_mouse = ["bevy/mouse"]
 # the window-types layer (CursorMoved etc); does not pull winit, so a terminal
@@ -153,6 +153,9 @@ bevy_color = ["bevy/bevy_color"]
 # loading. The no_std core stays asset-free; removing this leaves a fully
 # functional asset-free substrate where `Ready` fires immediately.
 bevy_asset = ["bevy/bevy_asset"]
+# A world asset a template builds (`WorldAssetRoot`, ie a glb scene) defers
+# `Ready` until it has spawned its entities.
+bevy_world_serialization = ["bevy_asset", "bevy/bevy_world_serialization"]
 # BSX markup as a syntax tree (`BsxNode`): the one parser for BSX, HTML and
 # XML, its dialect chosen by `BsxParseConfig`. no_std and serde free; what a
 # tree becomes in a scene is `beet_scene`'s.

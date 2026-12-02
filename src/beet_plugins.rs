@@ -80,8 +80,8 @@ impl PluginGroup for BeetPlugins {
 			builder = builder.add(beet_scene::prelude::SceneStorePlugin);
 		}
 
-		// the route tree / document / server / navigation observers (the former
-		// `ClientAppPlugin`) plus the scene-server meta-routes and card-stack host.
+		// the route tree / document / server / navigation observers plus scene
+		// management.
 		cfg_if! {
 			if #[cfg(any(feature = "router", feature = "router_render"))] {
 				builder = builder.add(router_plugin);
@@ -91,17 +91,6 @@ impl PluginGroup for BeetPlugins {
 		cfg_if! {
 			if #[cfg(feature = "style")] {
 				builder = builder.add(material::MaterialStylePlugin::default());
-			}
-		}
-		// the host scene-push commands drive a remote device over the std http
-		// client (native-only) and (de)serialize scenes through world serde.
-		cfg_if! {
-			if #[cfg(all(
-				not(target_arch = "wasm32"),
-				feature = "router",
-				feature = "scene"
-			))] {
-				builder = builder.add(SceneManagementPlugin);
 			}
 		}
 		// the live terminal target the `TuiServer` boots into.
@@ -375,10 +364,10 @@ fn router_plugin(app: &mut App) {
 		NavigatorPlugin,
 		PageHostPlugin,
 	)>();
-	// the scene-server meta-routes load/save scenes through world serde, so they
-	// are only available (and only useful) with `scene`.
+	// the scene-server meta-routes and the host push commands load and save
+	// scenes through world serde, so they are only available with `scene`.
 	#[cfg(feature = "scene")]
-	app.add_plugins(SceneServerPlugin);
+	app.add_plugins(SceneManagementPlugin);
 }
 
 /// The navigable charcell host the `TuiServer` boots into, plus live-page repaint.

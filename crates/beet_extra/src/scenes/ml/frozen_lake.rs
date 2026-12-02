@@ -4,6 +4,12 @@
 //! `.bsx` names these instead of a Rust `Startup` system.
 use crate::beet::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::BlobProvider;
+use beet_net::prelude::BlobStore;
+
+/// Where the trained Q-table lives in the package store: the train scene writes
+/// it, the run scene reads it.
+const QTABLE_PATH: &str = "frozen_lake_qtable.json";
 
 /// World-space width of the 4x4 grid, shared by every frozen-lake template so the
 /// grid, agent and session all map cells to the same world positions.
@@ -66,17 +72,18 @@ pub fn FrozenLake(
 	}
 }
 
-/// The greedy inference agent, the data form of `frozen_lake_run`'s `setup`: loads
-/// the pre-trained Q-table and steers the character across the grid. The qtable
-/// handle is minted from the [`AssetServer`] here because a handle is not a markup
-/// value; the action tree (a [`Repeat`] driving a [`Sequence`] of [`ReadQPolicy`]
-/// then [`TranslateGrid`]) is built as Rust children since [`CallOnSpawn`] and
-/// [`ReadQPolicy`] are generic, not markup spreads.
-///
-/// Reads the committed table at `assets/ml/frozen_lake_qtable.json`.
+/// The greedy inference agent, the data form of `frozen_lake_run`'s `setup`: reads
+/// the Q-table [`FrozenLakeTrainSession`] wrote into the package store and steers the
+/// character across the grid. The table's handle is reserved here and filled through
+/// [`StoreAsset`], which parks `Ready` until it lands, because a handle is not a
+/// markup value; the action tree (a [`Repeat`] driving a [`Sequence`] of
+/// [`ReadQPolicy`] then [`TranslateGrid`]) is built as Rust children since
+/// [`ReadQPolicy`] is generic, not a markup spread, and the agent's run is called
+/// once it spawns.
 #[template(system)]
 pub fn FrozenLakeRunAgent(
 	mut rng: ResMut<FastRandom>,
+	tables: Res<Assets<FrozenLakeQTable>>,
 	mut assets: BuildAssets,
 	mut commands: Commands,
 ) -> impl Bundle {
@@ -88,7 +95,8 @@ pub fn FrozenLakeRunAgent(
 	let agent_pos = grid_to_world.world_pos(*agent_grid_pos);
 	let object_scale = Vec3::splat(grid_to_world.cell_width * 0.5);
 
-	let qtable = assets.load::<FrozenLakeQTable>("ml/frozen_lake_qtable.json");
+	let qtable = tables.reserve_handle();
+	let qtable_load = qtable.clone();
 
 	// Spawned top-level (not as a child of the scene host) so the action tree
 	// resolves its agent to this entity — its root ancestor — rather than the
@@ -100,38 +108,46 @@ pub fn FrozenLakeRunAgent(
 	//     Sequence "Run Frozen Lake Agent"
 	//       ReadQPolicy   — greedy action lookup from the trained Q-table
 	//       TranslateGrid — animate the move
-	commands.spawn((
-		Name::new("Inference Agent"),
-		WorldAssetRoot(
-			assets.load::<WorldAsset>(frozen_lake_assets::CHARACTER),
-		),
-		Transform::from_translation(agent_pos).with_scale(object_scale),
-		grid_to_world,
-		agent_grid_pos,
-		GridDirection::sample(&mut rng.0),
-		Repeat::new(),
-		CallOnSpawn::<(), Outcome>::default(),
-		children![(
-			Name::new("Run Frozen Lake Agent"),
-			Sequence::<(), ()>::default(),
-			children![
-				(
-					Name::new("Get next action"),
-					ReadQPolicy::<FrozenLakeQTable>::new(qtable),
-				),
-				(
-					Name::new("Perform action"),
-					TranslateGrid::new(Duration::from_secs(1)),
-				)
-			]
-		)],
-	));
+	commands
+		.spawn((
+			Name::new("Inference Agent"),
+			WorldAssetRoot(
+				assets.load::<WorldAsset>(frozen_lake_assets::CHARACTER),
+			),
+			Transform::from_translation(agent_pos).with_scale(object_scale),
+			grid_to_world,
+			agent_grid_pos,
+			GridDirection::sample(&mut rng.0),
+			Repeat::new(),
+			children![(
+				Name::new("Run Frozen Lake Agent"),
+				Sequence::<(), ()>::default(),
+				children![
+					(
+						Name::new("Get next action"),
+						ReadQPolicy::<FrozenLakeQTable>::new(qtable),
+					),
+					(
+						Name::new("Perform action"),
+						TranslateGrid::new(Duration::from_secs(1)),
+					)
+				]
+			)],
+		))
+		.call::<(), Outcome>((), OutHandler::default());
+	// the template's own entity resolves the package store the table is read from
+	StoreAsset::on_spawn(qtable_load, async move |store: BlobStore| {
+		let bytes = store.get(&FwdPath::new(QTABLE_PATH)?).await?;
+		MediaType::Json.deserialize::<FrozenLakeQTable>(&bytes)
+	})
 }
 
 /// The training session, the data form of `frozen_lake_train`'s `setup`: spawns an
-/// [`RlSession`] plus an empty [`FrozenLakeQTable`] for it to fill. The per-episode
-/// agent is spawned by `spawn_frozen_lake_episode` once the session emits its first
-/// `StartEpisode`, so this only seeds the session.
+/// [`RlSession`] plus an empty [`FrozenLakeQTable`] for it to fill, written into the
+/// package store when the session ends ([`save_trained_table`]), where
+/// [`FrozenLakeRunAgent`] reads it. The per-episode agent is spawned by
+/// `spawn_frozen_lake_episode` once the session emits its first `StartEpisode`, so
+/// this only seeds the session.
 #[template(system)]
 pub fn FrozenLakeTrainSession() -> impl Bundle {
 	let map = FrozenLakeMap::default_four_by_four();
@@ -144,4 +160,31 @@ pub fn FrozenLakeTrainSession() -> impl Bundle {
 		map,
 	};
 	(RlSession::new(params), FrozenLakeQTable::default())
+}
+
+/// System: a finished [`FrozenLakeTrainSession`] writes its table into the package
+/// store it resolves, the state the run scene reads.
+pub(crate) fn save_trained_table(
+	mut ended: MessageReader<EndSession<FrozenLakeEpParams>>,
+	tables: Query<&FrozenLakeQTable>,
+	mut commands: Commands,
+) -> Result {
+	for ev in ended.read() {
+		let bytes = MediaType::Json.serialize_with_options(
+			tables.get(ev.session)?,
+			SerializeOptions { pretty: true },
+		)?;
+		commands.entity(ev.session).queue_async(
+			async move |session: AsyncEntity| -> Result {
+				session
+					.get_in_ancestors_cloned::<BlobStore>()
+					.await?
+					.insert(&FwdPath::new(QTABLE_PATH)?, bytes)
+					.await?;
+				info!("wrote the trained table to {QTABLE_PATH}");
+				Ok(())
+			},
+		);
+	}
+	Ok(())
 }

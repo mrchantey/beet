@@ -69,8 +69,9 @@ pub fn FetchItems(
 			Sentence::new(sentence),
 			Collectable,
 			Transform::from_xyz(x, 0., z),
-			// the item carries a transform already, so `ensure_spatial_roots` skips it;
-			// give it `Visibility` explicitly so its glb model child inherits one.
+			// the item carries a transform already, so its ancestors' propagation
+			// rule stops at it; give it `Visibility` explicitly so its glb model
+			// child inherits one.
 			Visibility::default(),
 			children![(
 				Transform::from_xyz(0., model_y, 0.).with_scale(scale),
@@ -91,13 +92,13 @@ pub fn FetchItems(
 /// tree root wired with `ActionOf(fox)` so the actions resolve their agent to the
 /// fox (its [`AnimationGraphClips`], [`SteerBundle`] and [`SteerTarget`] live here).
 /// The graph is built through the deferred [`BuildAssets`] path so `Ready`
-/// waits for both fox clips and the glb scene; the `Handle<Bert>` is minted the
-/// same way because a handle is not a markup value and [`SentenceSteerTarget`] is a
-/// generic action, not a markup spread, so the whole tree is built in Rust.
+/// waits for both fox clips and the glb scene; the `Handle<Bert>` is reserved here
+/// and filled from the package store through [`StoreAsset`], because a handle is not
+/// a markup value and [`SentenceSteerTarget`] is a generic action, not a markup
+/// spread, so the whole tree is built in Rust.
 ///
-/// The fox idles from load with [`PlayAnimationOnLoad`], never a [`CallOnReady`]
-/// node: that load verb exits the app once its action resolves, and playing a
-/// clip resolves at once.
+/// The fox idles from load through an idle child run by [`RunOnReady`], the load
+/// verb that writes no exit, so it idles until the window closes.
 ///
 /// Behavior tree (mirrors `fetch_npc`):
 ///   Fetch Behavior — on each user sentence:
@@ -108,9 +109,10 @@ pub fn FetchItems(
 #[template(system)]
 pub fn FetchFox(
 	mut graphs: ResMut<Assets<AnimationGraph>>,
+	berts: Res<Assets<Bert>>,
 	mut assets: BuildAssets,
 ) -> impl Bundle {
-	let bert = assets.load::<Bert>("ml/default.bert.json");
+	let bert = berts.reserve_handle();
 	// the idle (Animation0) + walk (Animation1) graph; the actions resolve their
 	// clip paths against the `AnimationGraphClips` it puts on the fox.
 	let clips = vec![
@@ -122,7 +124,10 @@ pub fn FetchFox(
 		Transform::from_scale(Vec3::splat(0.01)),
 		WorldAssetRoot(assets.load::<WorldAsset>("misc/fox.glb#Scene0")),
 		AnimationGraphClips::build(&clips, &mut graphs, &mut assets),
-		PlayAnimationOnLoad::new("misc/fox.glb#Animation0"),
+		StoreAsset::on_spawn(
+			bert.clone(),
+			Bert::loader(super::nearest_sentence::DEFAULT_MODEL),
+		),
 		RotateToVelocity3d::default(),
 		ForceBundle::default(),
 		SteerBundle {
@@ -147,6 +152,14 @@ pub fn FetchFox(
 /// fox via [`ActionOf`]. Split out of [`FetchFox`]'s [`OnSpawn`] hook so the tree
 /// structure reads top-down.
 fn spawn_fetch_tree(world: &mut World, fox: Entity, bert: Handle<Bert>) {
+	// idle from load, until the first sentence fetches
+	world.spawn((
+		Name::new("Idle"),
+		ChildOf(fox),
+		ActionOf(fox),
+		RunOnReady,
+		PlayAnimation::new("misc/fox.glb#Animation0").repeat_forever(),
+	));
 	// the `TriggerWithUserSentence` node holds the user's typed prompt, so spawn it
 	// first to get its id, then point the steer-target search at its `Sentence`.
 	let fetch_behavior = world
@@ -206,7 +219,6 @@ fn announce_fetch(
 				"Foxie: woof woof! fetching {}",
 				sentence.0
 			))
-			.with_color(OnLogMessage::GAME_COLOR.into())
 			.and_log(),
 		);
 	}
@@ -219,12 +231,13 @@ mod test {
 	use beet_core::prelude::*;
 	use bevy::world_serialization::WorldSerializationPlugin;
 
-	/// A [`CallOnReady`] exits the app once its action resolves, so a fox that
-	/// idles until the window closes must arm none.
+	/// The fox idles through [`RunOnReady`], the one load verb that writes no
+	/// exit, so it idles until the window closes.
 	#[beet_core::test]
-	fn fox_arms_no_load_verb() {
+	fn fox_idles_with_no_exit() {
 		let mut world = (
 			MinimalPlugins,
+			AsyncPlugin,
 			AssetPlugin::default(),
 			AnimationPlugin,
 			WorldSerializationPlugin,
@@ -234,14 +247,8 @@ mod test {
 			.into_world();
 		world.spawn_template(rsx! { <FetchFox/> }).unwrap();
 		world.flush();
-
 		world
-			.query_filtered::<(), With<CallOnReady>>()
-			.iter(&world)
-			.count()
-			.xpect_eq(0);
-		world
-			.query_filtered::<(), With<PlayAnimationOnLoad>>()
+			.query_filtered::<(), With<RunOnReady>>()
 			.iter(&world)
 			.count()
 			.xpect_eq(1);

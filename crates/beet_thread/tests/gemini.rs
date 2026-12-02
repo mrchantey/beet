@@ -6,13 +6,11 @@ use beet_thread::prelude::*;
 mod post_streamer;
 
 fn completions_streamer() -> CompletionsStreamer {
-	GeminiProvider::gemini_2_5_flash().unwrap()
+	GeminiProvider::gemini_2_5_flash()
 }
 
 fn completions_streamer_non_streaming() -> CompletionsStreamer {
-	GeminiProvider::gemini_2_5_flash()
-		.unwrap()
-		.without_streaming()
+	GeminiProvider::gemini_2_5_flash().without_streaming()
 }
 
 // === PostStreamer (Completions) tests ===

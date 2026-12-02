@@ -305,7 +305,7 @@ impl SyntaxHighlighting {
 /// Idempotent: once a code element's text child has been replaced with
 /// span elements, [`ElementView::inner_text`] no longer matches, so the
 /// system skips it on subsequent runs.
-pub fn apply_syntax_highlighting(
+pub(crate) fn apply_syntax_highlighting(
 	mut commands: Commands,
 	highlighter: Res<SyntaxHighlighting>,
 	elements: ElementQuery,

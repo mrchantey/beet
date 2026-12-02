@@ -1,7 +1,7 @@
 <!--
 # Frozen Lake Run - Q-Table Inference
 
-A greedy agent walks the 4x4 frozen-lake grid using the committed Q-table at `assets/ml/frozen_lake_qtable.json`.
+A greedy agent walks the 4x4 frozen-lake grid using the Q-table `frozen_lake_train.bsx` wrote to `frozen_lake_qtable.json` in this package; run that first.
 
     beet --entry=examples/ml/frozen_lake_run.bsx
 -->

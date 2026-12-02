@@ -6,8 +6,8 @@
 //! animation. The Alvik robot interprets the identical command by mapping it to its
 //! wheels, so the *same* `<SetDrive>` square patrol drives the on-screen fox and the
 //! real robot.
-use crate::beet::prelude::*;
-use beet_core::prelude::When;
+use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 // `AnimationPlayer`/`AnimationTransitions` ride in on the bevy prelude glob above;
 // `RepeatAnimation` does not, so it is named explicitly (as `PlayAnimation` does).
@@ -118,12 +118,4 @@ pub(crate) fn drive_character_animation(
 			}
 		}
 	}
-}
-
-/// Registers the render `CharacterDrive` body and its per-frame movement + animation
-/// systems, so a scene `.bsx` can spread `{CharacterDrive}` onto a model to make it
-/// follow the agent's `<SetDrive>` velocity.
-pub(crate) fn character_drive_plugin(app: &mut App) {
-	app.register_type::<CharacterDrive>()
-		.add_systems(Update, (drive_character, drive_character_animation));
 }

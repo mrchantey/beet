@@ -159,6 +159,8 @@ pub struct AssetTemplatePlugin;
 impl Plugin for AssetTemplatePlugin {
 	fn build(&self, app: &mut App) {
 		app.add_systems(Update, drain_loaded_assets);
+		#[cfg(feature = "bevy_world_serialization")]
+		app.add_plugins(SceneReadyPlugin);
 	}
 }
 
@@ -324,5 +326,152 @@ mod test {
 			.entity(root)
 			.contains::<PendingAssets>()
 			.xpect_true();
+	}
+}
+
+/// Defers a template's [`Ready`] until a [`WorldAssetRoot`] it builds has
+/// spawned its entities.
+///
+/// A `WorldAssetRoot` (eg a glb world scene) spawns its children
+/// asynchronously, so there is a window where the root exists but its
+/// players, colliders etc do not. This plugin parks a pending dependency on
+/// the build root when the `WorldAssetRoot` is built, and resolves it on the
+/// scene's [`WorldInstanceReady`], triggering [`WorldSceneSpawned`] first so a
+/// plugin readies the spawned entities before any load verb runs. Mirrors the
+/// asset deferral ([`AssetLoadTemplate`]/[`drain_loaded_assets`]), gating on a
+/// real signal rather than a per-frame heuristic. Added by
+/// [`AssetTemplatePlugin`].
+///
+/// [`WorldAssetRoot`]: bevy::world_serialization::WorldAssetRoot
+/// [`WorldInstanceReady`]: bevy::world_serialization::WorldInstanceReady
+#[cfg(feature = "bevy_world_serialization")]
+#[derive(Default)]
+pub struct SceneReadyPlugin;
+
+#[cfg(feature = "bevy_world_serialization")]
+impl Plugin for SceneReadyPlugin {
+	fn build(&self, app: &mut App) {
+		app.add_observer(register_pending_scene)
+			.add_observer(resolve_pending_scene);
+	}
+}
+
+/// A built `WorldAssetRoot` spawned its entities, triggered on it before its
+/// template's [`Ready`] can resolve, so an observer readies the spawned
+/// entities first, ie `beet_spatial` setting up their animation players.
+#[cfg(feature = "bevy_world_serialization")]
+#[derive(Debug, Clone, EntityEvent)]
+pub struct WorldSceneSpawned {
+	/// The `WorldAssetRoot` whose entities spawned.
+	pub entity: Entity,
+}
+
+/// On a `WorldAssetRoot` added during a template build, park a
+/// [`PendingDependency`] on the entity (its guard on the build root), so
+/// `Ready` waits for the scene to spawn; a despawned scene resolves it
+/// implicitly. A `WorldAssetRoot` added outside a build gates nothing.
+#[cfg(feature = "bevy_world_serialization")]
+fn register_pending_scene(
+	add: On<Add<bevy::world_serialization::WorldAssetRoot>>,
+	build_root: Option<Res<TemplateBuildRoot>>,
+	mut commands: Commands,
+) {
+	let Some(build_root) = build_root else {
+		return;
+	};
+	let entity = add.entity;
+	let root = **build_root;
+	// register before this build's `TemplatePending::drain_dependencies`: the
+	// queue drains at the next world sync, ahead of the root's synchronous drain.
+	commands.queue(move |world: &mut World| {
+		let guard = TemplatePending::park_on(
+			world,
+			root,
+			PendingKind::Passive,
+			format!("scene spawn on {entity}"),
+		);
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			// scene entity gone before the command ran: the dropped guard
+			// resolves through the sweep.
+			return;
+		};
+		entity_mut.insert(PendingDependency::new(guard));
+	});
+}
+
+/// On a scene's `WorldInstanceReady`, trigger [`WorldSceneSpawned`] (whose
+/// observers' commands apply with the trigger) then remove the entity's
+/// [`PendingDependency`], which resolves it, firing [`Ready`] once nothing
+/// else is pending on the root.
+#[cfg(feature = "bevy_world_serialization")]
+fn resolve_pending_scene(
+	ready: On<bevy::world_serialization::WorldInstanceReady>,
+	pending: Query<(), With<PendingDependency>>,
+	mut commands: Commands,
+) {
+	let entity = ready.entity;
+	if !pending.contains(entity) {
+		return;
+	}
+	commands.queue(move |world: &mut World| {
+		world.trigger(WorldSceneSpawned { entity });
+		world.entity_mut(entity).remove::<PendingDependency>();
+	});
+}
+
+#[cfg(test)]
+#[cfg(feature = "bevy_world_serialization")]
+mod scene_ready_test {
+	use crate::prelude::*;
+	use bevy::asset::AssetPlugin;
+	use bevy::asset::Assets;
+	use bevy::world_serialization::WorldAsset;
+	use bevy::world_serialization::WorldAssetRoot;
+	use bevy::world_serialization::WorldSerializationPlugin;
+
+	/// A template building a `WorldAssetRoot` fires `Ready` only once the
+	/// scene spawned, after `WorldSceneSpawned`.
+	#[crate::test]
+	async fn defers_ready_until_scene_spawned() {
+		let mut app = App::new();
+		app.add_plugins((
+			MinimalPlugins,
+			AssetPlugin::default(),
+			WorldSerializationPlugin,
+			TemplatePlugin,
+			AssetTemplatePlugin,
+		));
+
+		let order = Store::<Vec<&'static str>>::default();
+		let spawned = order.clone();
+		app.world_mut()
+			.add_observer(move |_: On<WorldSceneSpawned>| {
+				spawned.push("spawned")
+			});
+		let ready = order.clone();
+		app.world_mut()
+			.add_observer(move |_: On<Ready>| ready.push("ready"));
+
+		// a minimal world scene asset, added directly so it is available at once
+		let mut asset_world = World::new();
+		asset_world.spawn_empty();
+		let handle = app
+			.world_mut()
+			.resource_mut::<Assets<WorldAsset>>()
+			.add(WorldAsset::new(asset_world));
+
+		app.world_mut()
+			.spawn_template(Snippet::from_bundle(WorldAssetRoot(handle)))
+			.unwrap();
+		// deferred: the scene has not spawned yet
+		order.get().xpect_empty();
+
+		// `Ready` sweeps the subtree, the scene's spawned entities included
+		app_ext::update_until(&mut app, |_world| {
+			order.get().contains(&"ready")
+		})
+		.await
+		.xpect_true();
+		order.get().first().copied().xpect_eq(Some("spawned"));
 	}
 }

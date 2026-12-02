@@ -30,13 +30,12 @@ impl GeminiProvider {
 
 	/// Returns a [`CompletionsStreamer`] configured for Gemini 2.5 Flash
 	/// via the OpenAI-compatible completions endpoint.
-	pub fn gemini_2_5_flash() -> Result<CompletionsStreamer> {
+	pub fn gemini_2_5_flash() -> CompletionsStreamer {
 		CompletionsStreamer::new(ModelDef {
 			provider_slug: Self::PROVIDER_SLUG.into(),
 			model_slug: Self::GEMINI_2_5_FLASH.into(),
 			url: Self::COMPLETIONS_URL.into(),
-			auth: EnvVar::new(Self::AUTH_ENV)?.xsome(),
+			auth: Some(SecretRef::new(Self::AUTH_ENV)),
 		})
-		.xok()
 	}
 }

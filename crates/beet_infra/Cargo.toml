@@ -11,10 +11,10 @@ repository.workspace = true
 
 
 [features]
-# The two blocks that carry a runtime meaning as well as a deploy one (an app
+# The two blocks that carry a runtime meaning as well as a deploy one (a package
 # bucket the binary reads, an analytics table it writes) are declared in the
-# *application's* markup, so they must resolve in an ordinary build rather than
-# only in a deploy build. `--no-default-features` still strips them.
+# package's markup, so they must resolve in an ordinary build rather than only
+# in a deploy build. `--no-default-features` still strips them.
 default = ["bindings_aws_common", "bindings_aws_dynamo"]
 bindings_generator = ["tokens","prettyplease","beet_core/tokens"]
 tokens = ["proc-macro2", "quote", "syn"]
@@ -200,11 +200,6 @@ harness = false
 [[test]]
 name = "fargate"
 path = "tests/fargate.rs"
-harness = false
-
-[[test]]
-name = "site_load_test"
-path = "tests/site_load_test.rs"
 harness = false
 
 [[test]]

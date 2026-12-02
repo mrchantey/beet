@@ -33,3 +33,29 @@ pub(crate) fn init_animators(
 		commands.entity(entity).insert(AnimationTransitions::new());
 	}
 }
+
+/// Observer: a template's world scene spawned ([`WorldSceneSpawned`]), so copy
+/// the model root's [`AnimationGraphHandle`] onto, and add an
+/// [`AnimationTransitions`] to, every bare [`AnimationPlayer`] it spawned,
+/// before the template's `Ready` resolves. [`init_animators`] eagerly, so a
+/// `CallOnReady`-started tree never out-races it.
+pub(crate) fn init_scene_animators(
+	ev: On<WorldSceneSpawned>,
+	children: Query<&Children>,
+	graphs: Query<&AnimationGraphHandle>,
+	players: Query<(), (With<AnimationPlayer>, Without<AnimationTransitions>)>,
+	mut commands: Commands,
+) {
+	let graph = graphs.get(ev.entity).ok();
+	for player in children
+		.iter_descendants_inclusive(ev.entity)
+		.filter(|entity| players.contains(*entity))
+	{
+		let mut entity = commands.entity(player);
+		// bevy's animation systems skip a player lacking its graph handle.
+		if let Some(graph) = graph {
+			entity.insert(graph.clone());
+		}
+		entity.insert(AnimationTransitions::new());
+	}
+}

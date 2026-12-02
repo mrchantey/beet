@@ -34,8 +34,6 @@
 mod aws;
 #[cfg(feature = "http")]
 mod event_source;
-#[cfg(feature = "fs")]
-mod impl_file;
 // `send_http` prefers ureq when both are enabled, so gating here keeps the
 // unreachable transport out of the build rather than compiling it dead.
 #[cfg(all(
@@ -65,8 +63,6 @@ mod send;
 pub use aws::*;
 #[cfg(feature = "http")]
 pub use event_source::*;
-#[cfg(feature = "fs")]
-pub use impl_file::*;
 #[cfg(feature = "std")]
 pub use request_auth::*;
 pub use send::*;

@@ -63,7 +63,6 @@ cloudflare = ["std", "beet_net/cloudflare"]
 # The S3-backed store: lets a deployed binary serve its routes from a
 # bucket-backed `BlobStore`.
 aws = ["std", "beet_net/aws"]
-interface = ["serde"]
 # The entry's `<Secrets>` declarations loaded into the process environment
 # before the entry builds (the prescan's half of `beet_net/vault`), so every
 # declaration constructed in the build walk finds its credentials set.
@@ -92,7 +91,6 @@ atproto = ["dag_cbor", "json", "scene", "beet_net/atproto"]
 # Only the binary that runs `<Derive/>` needs it; the served site reads the
 # declarations for its head links without it.
 site_images = ["std", "json", "dep:image", "dep:resvg", "dep:skrifa"]
-postcard = ["serde", "beet_core/postcard", "beet_net/postcard"]
 serde = ["dep:serde", "beet_core/serde", "beet_action/serde", "beet_net/serde", "beet_ui?/serde"]
 markdown = ["std", "beet_ui/markdown"]
 # Word files, workbooks and slide decks as media (`beet_ui/ooxml`), every
@@ -194,16 +192,6 @@ base64.workspace = true
 # real listener, which needs a client transport beside the mini server.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet_net = { workspace = true, features = ["ureq", "server"] }
-
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-
-
-
-
-# [[test]]
-# name = "interface"
-# path = "tests/interface.rs"
-# required-features = ["interface"]
 
 [[test]]
 name = "beetmania"

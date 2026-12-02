@@ -35,9 +35,9 @@ where
 	let action = cx.caller.id();
 	let target_entity = target_entity.get(action, &agent_query);
 	let target_sentence = sentences.get(target_entity)?;
-	// Asset is downloaded asynchronously by [`BertLoader`]; if the user
-	// triggers this action before the load finishes, soft-fail so the
-	// sequence stops without panicking the app.
+	// the model is read from its store asynchronously; if the user triggers
+	// this action before the load finishes, soft-fail so the sequence stops
+	// without panicking the app.
 	let Some(mut bert) = berts.get_mut(&bert.clone()) else {
 		log::warn!("Bert asset not yet loaded, ignoring action call");
 		return Ok(Outcome::FAIL);

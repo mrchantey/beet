@@ -1,22 +1,10 @@
 //! Each thread example's `.bsx` author scene parses + reduces into the expected
-//! `ThreadRecords` + behavior, guarding the shipped scenes against drift. The
-//! agent scenes use OpenAi, whose streamer resolves an auth env at build, so a
-//! dummy key is set; no network is touched (reduction only).
+//! `ThreadRecords` + behavior, guarding the shipped scenes against drift. A
+//! streamer reads its key when a request is made, so the agent scenes build with
+//! none; no network is touched (reduction only).
 beet::test_main!();
 
 use beet::prelude::*;
-use std::sync::Once;
-
-/// Set a dummy auth env once so `{ModelStreamer{provider:OpenAi}}` builds during
-/// reduction without a real key (no request is ever made). Nothing here boots, so
-/// the scenes' servers stay inert: a `TuiServer` only takes the terminal on its
-/// start walk, which reduction never fires.
-fn ensure_auth_env() {
-	static INIT: Once = Once::new();
-	INIT.call_once(|| unsafe {
-		env_ext::set_var("OPENAI_API_KEY", "test-dummy-key").unwrap();
-	});
-}
 
 /// A stand-in for `tool_call`'s inline tool, so `<AgentChoiceAction/>` resolves
 /// when reducing its scene here (the example defines an identically-shaped one).
@@ -38,7 +26,6 @@ async fn reduce(source: &str) -> App { reduce_in(source, None).await }
 /// As [`reduce`], the scene spawned beneath the package `package`, compiled
 /// and linked so its documents bind, if given.
 async fn reduce_in(source: &str, package: Option<BlobStore>) -> App {
-	ensure_auth_env();
 	let mut app = App::new();
 	app.add_plugins(MinimalPlugins)
 		.install_types::<(

@@ -13,7 +13,6 @@ It covers the usual layers of motion:
 
 - **Movement**: translate, hover, rotate-to-velocity and force integration.
 - **Steering**: seek, wander, arrive, align, separate and cohere.
-- **Inverse kinematics** and **procedural animation**.
-- **Robotics** helpers.
+- **Animation** and **inverse kinematics**.
 
 Add `BeetSpatialPlugins` to register the actions and their tick schedule, then spawn the ones you need as components on a moving entity.

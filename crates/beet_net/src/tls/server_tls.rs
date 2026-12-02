@@ -24,7 +24,12 @@ impl ServerTls {
 				&fs_ext::read(cert.as_str())?,
 				&fs_ext::read(key.as_str())?,
 			)?,
-			(None, None) => DevCert::load_or_generate()?,
+			(None, None) => DevCert::load_or_generate(
+				tls.dev_cert_dir
+					.as_ref()
+					.map(|dir| std::path::PathBuf::from(dir.as_str()))
+					.map_or_else(DevCert::dir, Ok)?,
+			)?,
 			_ => bevybail!(
 				"Tls needs both `cert` and `key` paths, or neither (the \
 				generated dev certificate)"

@@ -2,6 +2,15 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 
+/// A line of user text input, ie a chat prompt, triggered globally.
+#[derive(Debug, Default, Clone, Deref, DerefMut, Event, Reflect)]
+pub struct UserMessage(pub String);
+
+impl UserMessage {
+	/// A user message.
+	pub fn new(message: impl Into<String>) -> Self { Self(message.into()) }
+}
+
 /// When a [`UserMessage`] is triggered, copy its text onto this entity's
 /// [`Sentence`] and call the entity's [`Action`].
 ///

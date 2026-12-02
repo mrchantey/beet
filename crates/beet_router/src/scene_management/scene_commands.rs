@@ -1,6 +1,6 @@
 //! The host scene-push commands: load, clear, reset, dump and run a scene on a
-//! *remote* scene-server device over HTTP. Each targets a device by URL — a
-//! `--url` request param, else the `BEET_REMOTE_URL` env var:
+//! *remote* scene-server device over HTTP. Each targets a device by its `--url`
+//! request param:
 //!
 //! ```sh
 //! beet load scenes/led-script.json --url=http://device   # POST a scene file
@@ -35,23 +35,17 @@ impl Plugin for SceneCommandsPlugin {
 /// The params every scene-push command shares, surfaced in `--help`.
 #[derive(Reflect)]
 struct SceneTargetParams {
-	/// The device to drive, eg `--url=http://device`. Falls back to the
-	/// `BEET_REMOTE_URL` environment variable.
+	/// The device to drive, eg `--url=http://device`.
 	url: Option<SmolStr>,
 }
 
 impl SceneTargetParams {
-	/// The device URL a command targets: its `--url` param, else the
-	/// `BEET_REMOTE_URL` environment variable (usually from a local `.env`, so
-	/// a workshop device need not be re-typed per command). Errors when
-	/// neither is set, since these commands only drive a remote device.
+	/// The device URL a command targets, its `--url` param. Errors when unset,
+	/// since these commands only drive a remote device.
 	fn device_url(&self) -> Result<SmolStr> {
 		self.url
 			.clone()
-			.or_else(|| env_ext::var("BEET_REMOTE_URL").ok())
-			.ok_or_else(|| {
-				bevyhow!("a device `--url` (or `BEET_REMOTE_URL`) is required")
-			})
+			.ok_or_else(|| bevyhow!("a device `--url` is required"))
 	}
 }
 

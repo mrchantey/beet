@@ -1,6 +1,7 @@
 use crate::language::bert::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use burn::tensor::Device;
 use burn::tensor::Tensor;
 use burn_store::ModuleSnapshot;
@@ -10,9 +11,11 @@ use tokenizers::Tokenizer;
 
 /// A loaded bert encoder + tokenizer bundled as a bevy [`Asset`].
 ///
-/// Built via [`Bert::from_bytes`] when raw model bytes are already on
-/// hand (eg downloaded by [`fetch_ext::fetch_bytes`]) or via
-/// [`Bert::new`] which adds the fetch step.
+/// Read from a store by [`Bert::load`], the directory holding
+/// [`Bert::CONFIG`], [`Bert::WEIGHTS`] and [`Bert::TOKENIZER`], or built by
+/// [`Bert::from_bytes`] from bytes already on hand. A scene loads one into a
+/// reserved handle through [`StoreAsset`] with [`Bert::loader`]; a store is
+/// seeded once from HuggingFace by [`Bert::seed`].
 ///
 /// The burn backend is configurable via cargo features, see
 /// [`default_device`].
@@ -29,26 +32,71 @@ pub struct Bert {
 }
 
 impl Bert {
-	/// Download the model + tokenizer from the urls in `config` and
-	/// return a fully-constructed [`Bert`] on the [`default_device`].
-	///
-	/// The network/storage work is done by [`fetch_ext::fetch_bytes`];
-	/// see its docs for the currently supported targets.
-	pub async fn new(config: BertConfig) -> Result<Self> {
-		let device = default_device().await?;
-		let model_config_bytes =
-			fetch_ext::fetch_bytes(&config.model.config_url()).await?;
-		let weights_bytes =
-			fetch_ext::fetch_bytes(&config.model.model_url()).await?;
-		let tokenizer_bytes =
-			fetch_ext::fetch_bytes(&config.model.tokenizer_url()).await?;
+	/// The HuggingFace model config, in a model's directory.
+	pub const CONFIG: &str = "config.json";
+	/// The safetensors weights, in a model's directory.
+	pub const WEIGHTS: &str = "model.safetensors";
+	/// The tokenizer, in a model's directory.
+	pub const TOKENIZER: &str = "tokenizer.json";
+
+	/// Read the model at the root of `store` onto the [`default_device`].
+	pub async fn load(store: &BlobStore, config: BertConfig) -> Result<Self> {
+		let read = async |file: &str| -> Result<Vec<u8>> {
+			let path = FwdPath::new(file)?;
+			match store.exists(&path).await? {
+				true => store.get(&path).await?.to_vec().xok(),
+				false => bevybail!(
+					"no `{file}` in {}: seed the model into it once with `Bert::seed`",
+					store.describe()
+				),
+			}
+		};
+		let model_config_bytes = read(Self::CONFIG).await?;
+		let weights_bytes = read(Self::WEIGHTS).await?;
+		let tokenizer_bytes = read(Self::TOKENIZER).await?;
 		Self::from_bytes(
 			config,
-			device,
+			default_device().await?,
 			&model_config_bytes,
 			weights_bytes,
 			&tokenizer_bytes,
 		)
+	}
+
+	/// A [`StoreAsset`] load of the model in `dir` of the store, under the
+	/// default [`BertConfig`]. Local, since [`StoreAsset`] loads in a local task.
+	pub fn loader(
+		dir: impl Into<SmolStr>,
+	) -> impl 'static
+	+ Send
+	+ Sync
+	+ FnOnce(BlobStore) -> LocalBoxedFuture<'static, Result<Self>> {
+		let dir = dir.into();
+		move |store: BlobStore| {
+			Box::pin(async move {
+				let store = store.with_subdir(FwdPath::new(dir.as_str())?);
+				Self::load(&store, BertConfig::default()).await
+			})
+		}
+	}
+
+	/// Download the model `source` names from HuggingFace into the root of
+	/// `store`, the one-shot seed a package's model directory starts from;
+	/// [`Bert::load`] reads it from there ever after.
+	pub async fn seed(store: &BlobStore, source: &BertSourceConfig) -> Result {
+		for file in [Self::CONFIG, Self::WEIGHTS, Self::TOKENIZER] {
+			let url = format!("{}{file}", source.base_url);
+			info!("seeding {file} from {url}");
+			let bytes = Request::get(url)
+				.send()
+				.await?
+				.into_result()
+				.await?
+				.bytes_vec()
+				.await?;
+			store.insert(&FwdPath::new(file)?, bytes).await?;
+		}
+		Ok(())
 	}
 
 	/// Construct a [`Bert`] on `device` from pre-loaded bytes.
@@ -209,25 +257,41 @@ impl SentenceEmbeddings {
 	}
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use beet_net::prelude::*;
 
-	/// End-to-end sentence-similarity check. Downloads the all-MiniLM-L6-v2
-	/// model on first run (cached under the system temp dir afterwards),
-	/// runs the bert forward pass, and verifies cosine similarity ranks
-	/// the obvious match first.
+	/// A store missing the model names the file and how to seed it.
+	#[beet_core::test]
+	async fn an_unseeded_store_says_how_to_seed() {
+		Bert::load(&BlobStore::temp(), BertConfig::default())
+			.await
+			.err()
+			.unwrap()
+			.to_string()
+			.xpect_contains("no `config.json`")
+			.xpect_contains("Bert::seed");
+	}
+
+	/// End-to-end sentence-similarity check: seeds a store with the
+	/// all-MiniLM-L6-v2 model, loads it back, runs the bert forward pass, and
+	/// verifies cosine similarity ranks the obvious match first.
 	///
-	/// Network-bound (~90MB download on first run) — `#[ignore]` so test
-	/// runs stay fast. Run explicitly via:
+	/// Network-bound (~90MB download) so `#[ignore]` keeps test runs fast. Run
+	/// explicitly via:
 	/// `cargo test -p beet_ml --features bevy_default works -- --ignored`.
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "downloads ~90MB of model weights; run with --ignored"]
 	async fn works() {
 		pretty_env_logger::try_init().ok();
-		let mut bert = Bert::new(BertConfig::default()).await.unwrap();
+		let store = BlobStore::temp();
+		Bert::seed(&store, &BertSourceConfig::default())
+			.await
+			.unwrap();
+		let mut bert = Bert::load(&store, BertConfig::default()).await.unwrap();
 		let embeddings = bert
 			.get_embeddings([
 				"The cat sits outside",

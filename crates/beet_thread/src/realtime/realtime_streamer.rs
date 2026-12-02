@@ -7,7 +7,7 @@ use beet_core::prelude::*;
 /// An agent's voice, configuration beside its text streamer and never a
 /// second action, since an entity has one action. While voice is on in its
 /// thread ([`VoiceState`]) the agent's one turn action
-/// ([`post_streamer_action_stateful`]) takes the turn on its connection
+/// ([`PostStreamer::take_turn`]) takes the turn on its connection
 /// ([`RealtimeConnection`]); while it is off, through its text streamer. The
 /// words are the [`realtime`](crate::realtime) module's.
 ///

@@ -200,22 +200,18 @@ async fn run_russh_server_inner(
 
 /// Selects the Ed25519 host key, in precedence order:
 /// 1. the `declared` key ([`SshServer::host_key`], else its entity's
-///    [`SshHostKeyRef`]), how a deployed box presents its stack's key.
-/// 2. `BEET_SSH_HOST_KEY`, letting every local process present one
-///    fingerprint, in any form [`parse_host_key`] reads.
-/// 3. debug builds: the stable [`SshHostKey::DEBUG`].
-/// 4. release builds: a fresh random key.
+///    [`SshHostKeyRef`], a secret in the store the declaration names: a
+///    deployed box's stack store, a local launch's environment), in any form
+///    [`parse_host_key`] reads.
+/// 2. debug builds: the stable [`SshHostKey::DEBUG`].
+/// 3. release builds: a fresh random key.
 ///
-/// A key given at 1 or 2 that does not parse is an error: falling through
-/// would serve a new fingerprint every start.
+/// A declared key that does not parse is an error: falling through would
+/// serve a new fingerprint every start.
 fn host_key(declared: Option<&SshHostKey>) -> Result<PrivateKey> {
 	if let Some(key) = declared {
 		return parse_host_key(key.encoded())
 			.map_err(|err| bevyhow!("malformed declared ssh host key: {err}"));
-	}
-	if let Ok(value) = env_ext::var("BEET_SSH_HOST_KEY") {
-		return parse_host_key(&value)
-			.map_err(|err| bevyhow!("malformed BEET_SSH_HOST_KEY: {err}"));
 	}
 	#[cfg(debug_assertions)]
 	return parse_host_key(SshHostKey::DEBUG);
@@ -605,23 +601,15 @@ impl russh::server::Handler for BeetSshHandler {
 mod tests {
 	use super::*;
 
-	/// `BEET_SSH_HOST_KEY` yields a deterministic key across calls, equal to the
-	/// baked-in debug key it was generated from.
+	/// An undeclared key is the debug key in a debug build, one fingerprint
+	/// across calls and restarts.
 	#[beet_core::test]
-	fn stable_host_key_from_env() {
-		let encoded = SshHostKey::DEBUG.to_string();
-		// safety: single-threaded test, restored before returning.
-		unsafe { env_ext::set_var("BEET_SSH_HOST_KEY", &encoded) }.unwrap();
-
+	fn undeclared_is_the_debug_key() {
 		let fingerprint =
 			|key: PrivateKey| key.public_key().fingerprint(Default::default());
 		let expected = fingerprint(parse_host_key(SshHostKey::DEBUG).unwrap());
-
 		fingerprint(host_key(None).unwrap()).xpect_eq(expected);
 		fingerprint(host_key(None).unwrap()).xpect_eq(expected);
-
-		// safety: see above.
-		unsafe { env_ext::remove_var("BEET_SSH_HOST_KEY") }.unwrap();
 	}
 
 	/// REGRESSION: a key rolled as `base64 -w0 <the ssh-keygen file>` was read
@@ -772,8 +760,7 @@ mod tests {
 			.xpect_contains("fixed")
 			.xpect_contains("no secret at fixed#ssh-host-key")
 			.xpect_contains("deploy the stack");
-		// the process default, as `host_key(None)` answers: the debug key,
-		// or `BEET_SSH_HOST_KEY` where the environment sets one
+		// the process default, as `host_key(None)` answers: the debug key
 		declared_fingerprint(None, false).await.unwrap().xpect_eq(
 			host_key(None)
 				.unwrap()

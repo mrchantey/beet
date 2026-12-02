@@ -31,7 +31,7 @@ site (eg `examples/beetmania`) declares its own servers and commands in markup, 
 | `export-static` | Render a no-code site to its `dist/` |
 | `export-pdf` | Render a route to PDF |
 | `store-sync` | Sync one store into another, any two store uris |
-| `qrcode` | Generate a QR code (`qrcode` feature) |
+| `qrcode` | Write a QR code png (`qrcode` feature, off by default) |
 | `vault/*` | The age identity (`keygen`, `backup`, `restore-identity`) and any age file by path (`encrypt`, `decrypt`, `rekey`); `vault` feature |
 | `secrets/*` | The entry's secrets document (`ls`, `get`, `set`, `rm`, `rekey`, `check`, `exec`); `vault` feature, see [Secrets](https://beet.org/docs/secrets) |
 

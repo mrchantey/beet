@@ -994,10 +994,7 @@ mod tests {
 		block
 			.short_name(&stack, "lb")
 			.xpect_eq(format!("{}-lb", &digest[..8]));
-		block
-			.short_name(&stack, &"x".repeat(30))
-			.len()
-			.xpect_eq(31);
+		block.short_name(&stack, &"x".repeat(30)).len().xpect_eq(31);
 	}
 
 	/// Build a config from the given block, returning the config, stack, and the

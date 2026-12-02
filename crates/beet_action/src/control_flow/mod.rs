@@ -1,11 +1,11 @@
 mod behavior_children;
 pub use behavior_children::*;
 mod bypass_errors;
-mod call_on_spawn;
 mod fallback;
+mod run_on_ready;
 pub use bypass_errors::*;
-pub use call_on_spawn::*;
 pub use fallback::*;
+pub use run_on_ready::*;
 mod highest_score;
 pub use highest_score::*;
 mod parallel;

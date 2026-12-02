@@ -36,10 +36,10 @@ pub use self::spawn_frozen_lake::*;
 mod translate_grid;
 pub use self::translate_grid::*;
 
-use crate::PostTickSet;
-use crate::TickSet;
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_spatial::prelude::PostTickSet;
+use beet_spatial::prelude::TickSet;
 
 /// Registers frozen-lake assets, session machinery and the per-tick
 /// systems that translate the agent across the grid and award rewards.
@@ -58,7 +58,6 @@ impl Plugin for FrozenLakePlugin {
 				),
 			)
 			.init_asset::<QTable<GridPos, GridDirection>>()
-			.init_asset_loader::<QTableLoader<GridPos, GridDirection>>()
 			.register_type::<GridPos>()
 			.register_type::<GridDirection>()
 			.register_type::<GridToWorld>()

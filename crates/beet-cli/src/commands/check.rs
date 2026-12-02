@@ -8,23 +8,15 @@ use beet::prelude::*;
 ///
 /// This is the no-code "type-checker": it recovers the guarantees a markup entry
 /// loses without a compiler — an unknown `<Tag/>`, a broken internal `href`, an
-/// unknown class — and gates CI on them. With `--manifest` it additionally exports
-/// the *proactive* companion of those checks: a machine-readable
-/// [`DiagnosticsManifest`] of what a future editor would validate and autocomplete.
+/// unknown class — and gates CI on them.
 ///
 /// ```sh
-/// beet check examples/beetmania                          # exit 0 if clean, non-zero on an error
-/// beet check examples/beetmania --manifest out.json      # also dump the manifest to a file
-/// beet check examples/beetmania --manifest=-             # ..or to stdout (then the summary)
+/// beet check examples/beetmania   # exit 0 if clean, non-zero on an error
 /// ```
 #[action(route = "check/*entry")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Check(
-	/// Also write a JSON diagnostics manifest (the tags/classes/routes/style-props
-	/// a future editor would autocomplete against) to this path, or `-` for stdout.
-	#[param]
-	manifest: Option<SmolPath>,
 	entry_params: Params<EntryParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
@@ -42,12 +34,6 @@ pub async fn Check(
 		report.warn_count(),
 	);
 
-	// `--manifest <path|->`: export the editor-facing manifest of the loaded site
-	// (built from the same world/RouteTree/RuleSet the checks read).
-	if let Some(out) = manifest {
-		write_manifest(&cx.world(), root, &out).await?;
-	}
-
 	// an error-level diagnostic fails the command (non-zero exit); a clean run (or
 	// warnings only) succeeds.
 	if report.has_errors() {
@@ -55,29 +41,6 @@ pub async fn Check(
 	} else {
 		Response::ok_text(summary).xok()
 	}
-}
-
-/// Build the entry's [`DiagnosticsManifest`] and write it as pretty JSON to `out`
-/// (a file path, or `-` for stdout). Runs in the loaded world so the registries,
-/// `RuleSet` and `RouteTree` are all live.
-async fn write_manifest(
-	world: &AsyncWorld,
-	root: Entity,
-	out: &SmolPath,
-) -> Result {
-	let manifest = world
-		.with(move |world: &mut World| DiagnosticsManifest::build(world, root))
-		.await?;
-	let json = json_ext::to_string_pretty(&manifest)?;
-	// `-` streams the manifest to stdout (the program's actual output, never a log
-	// prefix); any other value is a file path written via the cross-platform fs.
-	if out.as_str() == "-" {
-		cross_log!("{json}");
-	} else {
-		fs_ext::write(out, &json)?;
-		info!("wrote diagnostics manifest to {out}");
-	}
-	Ok(())
 }
 
 #[cfg(test)]

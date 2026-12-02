@@ -9,6 +9,6 @@ These are re-exported through `beet_core` (and in turn `beet`), so depend on tho
 - `#[derive(StringPrimitive)]` - the conversions a validated string newtype over `SmolStr` shares, through its own `parse`
 - `#[derive(ToTokens)]` - tokenize a value back into its constructing source
 - `#[main]` / `#[test]` - async entry point and the beet test attribute
-- `rsx!` / `mdx!` - HTML-like UI authoring (`rsx` feature)
+- `rsx!` - HTML-like UI authoring (`rsx` feature)
 - `#[template]` - a constructor registered as a template, in every build
 - `#[derive(AsAny)]`, `#[derive(BundleEffect)]` and other small helpers

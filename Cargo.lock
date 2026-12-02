@@ -1524,11 +1524,7 @@ dependencies = [
  "beet_action",
  "beet_core",
  "bevy",
- "extend",
  "log",
- "strum 0.28.0",
- "strum_macros 0.28.0",
- "web-sys",
 ]
 
 [[package]]
@@ -1581,7 +1577,6 @@ dependencies = [
  "material-colors",
  "mermaid-rs-renderer",
  "mermaid-text",
- "postcard",
  "resvg",
  "serde",
  "streaming-iterator",

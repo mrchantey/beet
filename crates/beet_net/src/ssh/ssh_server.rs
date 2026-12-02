@@ -291,11 +291,11 @@ impl SshServer {
 /// (wrapped or not), or base64 of the binary encoding inside it. [`Debug`]
 /// redacts.
 ///
-/// A server with no declared key reads the process default: the launch's
-/// `BEET_SSH_HOST_KEY`, else in a debug build a fixed key so a restart keeps
-/// its fingerprint, else a random one. A deployed server declares its key
-/// instead ([`SshHostKeyRef`]), and a declared key that does not parse fails
-/// the server rather than serving under a stranger's fingerprint.
+/// A server with no declared key presents, in a debug build, a fixed key so a
+/// restart keeps its fingerprint, else a random one. A stable key is declared
+/// ([`SshHostKeyRef`]), a secret in the store the declaration names, and a
+/// declared key that does not parse fails the server rather than serving under
+/// a stranger's fingerprint.
 #[derive(Clone)]
 pub struct SshHostKey(String);
 

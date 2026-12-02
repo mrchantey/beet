@@ -1,12 +1,15 @@
 //! Run an arbitrary external process as a behavior-tree leaf.
 use crate::prelude::*;
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 
 /// Runs an external process as a behavior-tree step, streaming its stdout/stderr
 /// live to the terminal and failing (propagating an error) on a non-zero exit.
 ///
 /// A BSX-authorable leaf: `exe` is required, `args`/`cwd`/`env` are optional, so
-/// a bare `<Command exe=".."/>` is enough to make the entity runnable.
+/// a bare `<Command exe=".."/>` is enough to make the entity runnable. A relative
+/// `cwd` resolves against the entity's nearest [`BlobStore`], which must be a
+/// local one, so a document's commands run where its package is.
 ///
 /// Output streams live because the child inherits the parent's stdio (see
 /// [`ChildProcess::spawn`]), which suits multi-minute builds where you want to
@@ -19,7 +22,7 @@ use beet_core::prelude::*;
 ///
 /// ## Errors
 /// - Errors if `exe` is empty.
-/// - Errors if the working directory cannot be resolved to an absolute path.
+/// - Errors if a relative `cwd` has no local ancestor store to resolve against.
 /// - Errors if the process fails to spawn or exits non-zero.
 #[action]
 #[derive(Debug, Component, Reflect)]
@@ -33,14 +36,15 @@ pub async fn Command(
 	#[field]
 	args: Vec<SmolStr>,
 	/// Working directory for the child. Empty inherits the current directory; a
-	/// relative path resolves against the current directory, an absolute path is
-	/// used as-is.
+	/// relative path resolves against the nearest ancestor [`BlobStore`], an
+	/// absolute path is used as-is.
 	#[field]
 	cwd: SmolStr,
 	/// Environment variables to set, each `"KEY=VALUE"`, authored as
 	/// `env={["KEY=val"]}`. These are added to (not replacing) the inherited env.
 	#[field]
 	env: Vec<SmolStr>,
+	cx: ActionContext,
 ) -> Result<Outcome> {
 	if exe.is_empty() {
 		bevybail!("`Command` requires a non-empty `exe`");
@@ -59,15 +63,8 @@ pub async fn Command(
 		));
 	}
 
-	// resolve a non-empty cwd to an absolute path (relative paths resolve against
-	// the current directory).
 	if !cwd.is_empty() {
-		let abs = if std::path::Path::new(cwd.as_str()).is_absolute() {
-			AbsPath::new(cwd.as_str())?
-		} else {
-			AbsPath::new(std::env::current_dir()?.join(cwd.as_str()))?
-		};
-		proc = proc.with_cwd(abs);
+		proc = proc.with_cwd(Command::resolve_cwd(&cx.caller, &cwd).await?);
 	}
 
 	// spawn (inherits parent stdio, so output streams live) and wait.
@@ -81,6 +78,31 @@ pub async fn Command(
 }
 
 impl Command {
+	/// `cwd` as an absolute path: as-is when absolute, else against the
+	/// caller's nearest [`BlobStore`], which must be local.
+	async fn resolve_cwd(caller: &AsyncEntity, cwd: &str) -> Result<AbsPath> {
+		let cwd = SmolPath::new(cwd);
+		if cwd.is_absolute() {
+			return AbsPath::new_unchecked(cwd.as_str()).xok();
+		}
+		let store = caller
+			.get_in_ancestors_cloned::<BlobStore>()
+			.await
+			.map_err(|_| {
+				bevyhow!(
+					"relative cwd `{cwd}` needs an ancestor store to resolve against"
+				)
+			})?;
+		store
+			.local_path(&FwdPath::new(cwd.as_str())?)
+			.ok_or_else(|| {
+				bevyhow!(
+					"relative cwd `{cwd}` needs a local store, not {}",
+					store.describe()
+				)
+			})
+	}
+
 	/// Create a command for the given executable, with no args/cwd/env.
 	pub fn new(exe: impl Into<SmolStr>) -> Self {
 		Self {
@@ -95,6 +117,12 @@ impl Command {
 		args: impl IntoIterator<Item = impl Into<SmolStr>>,
 	) -> Self {
 		self.args = args.into_iter().map(Into::into).collect();
+		self
+	}
+
+	/// Set the working directory, relative to the nearest ancestor store.
+	pub fn with_cwd(mut self, cwd: impl Into<SmolStr>) -> Self {
+		self.cwd = cwd.into();
 		self
 	}
 
@@ -138,6 +166,39 @@ mod tests {
 			.call::<(), Outcome>(())
 			.await
 			.xpect_err();
+	}
+
+	#[beet_core::test]
+	async fn relative_cwd_resolves_against_the_store() {
+		let dir = TempDir::new().unwrap();
+		fs_ext::create_dir_all(dir.path().join("sub")).unwrap();
+		let mut world = AsyncPlugin::world();
+		let store = world
+			.spawn(BlobStore::new(FsStore::new(dir.path().clone())))
+			.id();
+		// `test -d ../sub` holds only from inside the store's `sub`
+		world
+			.spawn((
+				ChildOf(store),
+				Command::new("sh")
+					.with_args(["-c", "test -d ../sub"])
+					.with_cwd("sub"),
+			))
+			.call::<(), Outcome>(())
+			.await
+			.unwrap()
+			.xpect_eq(Outcome::PASS);
+	}
+
+	#[beet_core::test]
+	async fn relative_cwd_needs_a_store() {
+		AsyncPlugin::world()
+			.spawn(Command::new("true").with_cwd("sub"))
+			.call::<(), Outcome>(())
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("ancestor store");
 	}
 
 	#[beet_core::test]

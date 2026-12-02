@@ -92,6 +92,15 @@ mod test {
 			)
 	}
 
+	/// Call the thread's turn, as a load verb would on `Ready`.
+	fn run_thread(app: &mut App, thread: Entity) {
+		app.world_mut()
+			.commands()
+			.entity(thread)
+			.call::<(), Outcome>((), OutHandler::default());
+	}
+
+
 	/// Spawn a thread and serve its view + composer, the shape every interactive
 	/// example declares. Returns `(app, surface, thread)`.
 	async fn serve_thread(
@@ -122,9 +131,7 @@ mod test {
 			]),
 		)
 		.await;
-		app.world_mut()
-			.entity_mut(thread)
-			.insert(CallOnSpawn::<(), Outcome>::new(()));
+		run_thread(&mut app, thread);
 
 		// both rows render: author label + body, with the agent's streamed echo
 		// flowing through the per-row FieldRef binding
@@ -400,9 +407,7 @@ mod test {
 	async fn user_input_advances_on_submit() {
 		let (mut app, surface, thread) =
 			serve_thread(UVec2::new(40, 12), user_then_agent()).await;
-		app.world_mut()
-			.entity_mut(thread)
-			.insert(CallOnSpawn::<(), Outcome>::new(()));
+		run_thread(&mut app, thread);
 		drive_until(&mut app, surface, "Send");
 		submit(&mut app, "hello");
 		drive_until(&mut app, surface, "you said: hello")
@@ -419,9 +424,7 @@ mod test {
 	async fn keyboard_submit_drives_reply() {
 		let (mut app, surface, thread) =
 			serve_thread(UVec2::new(40, 12), user_then_agent()).await;
-		app.world_mut()
-			.entity_mut(thread)
-			.insert(CallOnSpawn::<(), Outcome>::new(()));
+		run_thread(&mut app, thread);
 		drive_until(&mut app, surface, "Send");
 		app.world_mut()
 			.get_mut::<ChannelTerminal>(surface)
@@ -783,9 +786,7 @@ mod test {
 	async fn stops_the_thinking_chat(stop: impl FnOnce(&mut App, Entity)) {
 		let (mut app, surface, thread) =
 			serve_thread(UVec2::new(48, 16), thinking_chat()).await;
-		app.world_mut()
-			.entity_mut(thread)
-			.insert(CallOnSpawn::<(), Outcome>::new(()));
+		run_thread(&mut app, thread);
 		drive_until(&mut app, surface, "thinking");
 		stop(&mut app, surface);
 		for _ in 0..30 {

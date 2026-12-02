@@ -5,7 +5,7 @@
 //! never the filesystem directly (so it reads identically from disk in dev, S3
 //! in a deployed task, or an in-memory store), then renders it as a `<pre><code class="language-X">` block, highlighting it
 //! inline. The inline highlight matters: the read lands a few ticks after parse,
-//! so the post-parse [`apply_syntax_highlighting`] pass has already run and would
+//! so the post-parse `apply_syntax_highlighting` pass has already run and would
 //! miss this subtree; building the spans here means the same `<span class="hl-..">`
 //! tree the post-parse pass emits, so the block renders identically on the web and
 //! the charcell terminal with no extra wiring.
@@ -98,7 +98,7 @@ fn infer_language(src: &str) -> String {
 }
 
 /// Build `<pre><code class="language-X">…spans…</code></pre>` under `target`,
-/// highlighting `source` inline (the same span tree [`apply_syntax_highlighting`]
+/// highlighting `source` inline (the same span tree `apply_syntax_highlighting`
 /// emits), so the post-parse pass need not see this async-built subtree.
 fn build_code_block(
 	world: &mut World,

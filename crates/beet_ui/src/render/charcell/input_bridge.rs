@@ -33,7 +33,7 @@ const WHEEL_LINES: f32 = 3.;
 /// mouse buttons [`MouseButtonInput`], motion [`CursorMoved`], wheel
 /// [`MouseWheel`], and a resize reallocates the host [`DoubleBuffer`]. The host
 /// entity is the `window` surface for every event.
-pub fn terminal_input_bridge(
+pub(crate) fn terminal_input_bridge(
 	mut keyboard: MessageWriter<KeyboardInput>,
 	mut mouse_button: MessageWriter<MouseButtonInput>,
 	mut cursor: MessageWriter<CursorMoved>,

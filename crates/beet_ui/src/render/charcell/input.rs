@@ -56,7 +56,7 @@ impl InputParser {
 
 /// Parsed terminal input, the [`InputParser`]'s intermediate representation.
 ///
-/// Consumed internally by [`terminal_input_bridge`](super::terminal_input_bridge),
+/// Consumed internally by `terminal_input_bridge`,
 /// which translates it into bevy's own input messages. Not an ECS event: the
 /// whole app reads bevy input, not this.
 #[derive(Debug, Clone)]

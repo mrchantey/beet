@@ -9,8 +9,6 @@ extern crate alloc;
 mod beet_plugins;
 
 
-// #[cfg(feature = "build")]
-// pub use beet_build as build;
 #[cfg(feature = "action")]
 pub use beet_action as action;
 #[cfg(feature = "av")]
@@ -29,11 +27,12 @@ pub use beet_core::test_main;
 pub use beet_core::test_runner;
 #[cfg(any(feature = "testing", feature = "testing_embedded"))]
 pub use beet_core::testing;
-// the `extra` crate, gated on the `examples` feature (the feature keeps its name).
-#[cfg(feature = "examples")]
+#[cfg(feature = "extra")]
 pub use beet_extra as extra;
 #[cfg(feature = "infra")]
 pub use beet_infra as infra;
+#[cfg(feature = "ml")]
+pub use beet_ml as ml;
 #[cfg(feature = "net")]
 pub use beet_net as net;
 #[cfg(any(
@@ -44,30 +43,26 @@ pub use beet_net as net;
 pub use beet_router as router;
 #[cfg(feature = "scene")]
 pub use beet_scene as scene;
+#[cfg(feature = "spatial")]
+pub use beet_spatial as spatial;
 #[cfg(feature = "thread")]
 pub use beet_thread as thread;
 #[cfg(feature = "ui")]
 pub use beet_ui as ui;
-// #[cfg(feature = "flow")]
-// pub use beet_flow as flow;
-#[cfg(feature = "ml")]
-pub use beet_ml as ml;
-#[cfg(feature = "spatial")]
-pub use beet_spatial as spatial;
 #[rustfmt::skip]
 pub mod prelude {
 	#[cfg(feature = "action")]
 	pub use crate::action::prelude::*;
 	#[cfg(feature = "av")]
 	pub use crate::av::prelude::*;
-	// `Command`: beet_action's external-process action vs bevy's `Command` trait
+	// `Command`: beet_net's external-process action vs bevy's `Command` trait
 	// (glob'd via `core`). Prefer the action so the BSX `<Command>` tag resolves.
 	// The action is native-only (it shells out a child process), gated in
-	// `beet_action` as `all(feature = "std", not(target_arch = "wasm32"))`; mirror
+	// `beet_net` as `all(feature = "std", not(target_arch = "wasm32"))`; mirror
 	// that gate here so the wasm build (eg `--features web`) doesn't try to re-export
-	// a `Command` the action layer never defines on wasm.
-	#[cfg(all(feature = "action", feature = "std", not(target_arch = "wasm32")))]
-	pub use crate::action::prelude::Command;
+	// a `Command` the net layer never defines on wasm.
+	#[cfg(all(feature = "net", feature = "std", not(target_arch = "wasm32")))]
+	pub use crate::net::prelude::Command;
 	#[cfg(feature = "std")]
 	pub use crate::beet_plugins::*;
 	pub use crate::core::prelude::*;
@@ -97,24 +92,14 @@ pub mod prelude {
 	))]
 	pub use crate::router::prelude::*;
 	pub use beet_core::value;
-	// #[cfg(feature = "build")]
-	// pub use crate::build::prelude::*;
 	#[cfg(feature = "scene")]
 	pub use crate::scene::prelude::*;
 	#[cfg(feature = "thread")]
 	pub use crate::thread::prelude::*;
-	// #[cfg(feature = "design")]
-	// pub use crate::design::prelude::*;
-	#[cfg(feature = "examples")]
+	#[cfg(feature = "extra")]
 	pub use crate::extra::prelude::*;
-	// #[cfg(feature = "flow")]
-	// pub use crate::flow::prelude::*;
 	#[cfg(feature = "ml")]
 	pub use crate::ml::prelude::*;
-	// #[cfg(feature = "parse")]
-	// pub use crate::parse::prelude::*;
-	// #[cfg(feature = "rsx")]
-	// pub use crate::rsx::prelude::*;
 	#[cfg(feature = "spatial")]
 	pub use crate::spatial::prelude::*;
 	cfg_if! {

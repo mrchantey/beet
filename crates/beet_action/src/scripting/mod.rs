@@ -31,16 +31,22 @@ mod dynamic;
 #[cfg(feature = "scripting")]
 pub use dynamic::*;
 
-// The wire format, compiled with the host-realm backends that speak it and no
+// The wire format, compiled with the host-realm backend that speaks it and no
 // wider: the embedded engine calls the engine directly and needs none of it.
 // It is also not part of beet's surface: a consumer names `Script`, never a
-// `ScriptRequest` — so the re-export is crate-internal.
-#[cfg(all(feature = "scripting", feature = "std", not(feature = "quickjs")))]
+// `ScriptRequest`, so the re-export is crate-internal.
+#[cfg(all(
+	feature = "scripting",
+	feature = "std",
+	not(feature = "quickjs"),
+	target_arch = "wasm32"
+))]
 pub(crate) mod protocol;
 #[cfg(all(
 	feature = "scripting",
 	feature = "std",
-	not(feature = "quickjs")
+	not(feature = "quickjs"),
+	target_arch = "wasm32"
 ))]
 pub(crate) use protocol::*;
 
@@ -51,30 +57,39 @@ mod quickjs_backend;
 #[cfg(feature = "quickjs")]
 pub(crate) use quickjs_backend::run_quickjs;
 
-// The host-realm fallbacks, compiled only when the embedded engine is absent.
-// Each borrows its isolation from the surrounding runtime, so which ones exist
-// is a property of the target: a sandboxed child process on native, a child
-// isolate on wasm (picked between at runtime, since the wasm host is not known
-// until the module boots). `std` throughout: a bare-metal target has no host
-// realm to borrow from, which leaves the embedded engine as its only option.
-beet_core::cfg_if! {
-	if #[cfg(all(
-		feature = "scripting",
-		feature = "std",
-		not(feature = "quickjs"),
-	))] {
-		beet_core::cfg_if! {
-			if #[cfg(target_arch = "wasm32")] {
-				mod cloudflare_backend;
-				mod iframe_backend;
-				mod deno_worker_backend;
-				pub(crate) use cloudflare_backend::run_cloudflare;
-				pub(crate) use iframe_backend::run_iframe;
-				pub(crate) use deno_worker_backend::run_deno_worker;
-			} else {
-				mod deno_cli_backend;
-				pub(crate) use deno_cli_backend::run_deno_cli;
-			}
-		}
-	}
-}
+// The browser fallback, compiled only when the embedded engine is absent: a
+// sandboxed iframe borrows its isolation from the tab, so a browser binary runs
+// scripts with no engine compiled in.
+#[cfg(all(
+	feature = "scripting",
+	feature = "std",
+	not(feature = "quickjs"),
+	target_arch = "wasm32"
+))]
+mod iframe_backend;
+#[cfg(all(
+	feature = "scripting",
+	feature = "std",
+	not(feature = "quickjs"),
+	target_arch = "wasm32"
+))]
+pub(crate) use iframe_backend::run_iframe;
+// The wasm test harness runs under deno, which has no DOM to host the iframe, so
+// the iframe's protocol twin, a permissionless deno Worker, stands in for it
+// there and nowhere else.
+#[cfg(all(
+	test,
+	feature = "scripting",
+	feature = "std",
+	not(feature = "quickjs"),
+	target_arch = "wasm32"
+))]
+mod deno_worker_backend;
+#[cfg(all(
+	test,
+	feature = "scripting",
+	feature = "std",
+	not(feature = "quickjs"),
+	target_arch = "wasm32"
+))]
+pub(crate) use deno_worker_backend::run_deno_worker;

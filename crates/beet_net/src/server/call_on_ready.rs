@@ -5,7 +5,9 @@
 //! The canonical load signature is `Request -> Response`: argv/env is the
 //! request ([`Request::from_cli_args`]), stdout and the exit code are the
 //! response, and a failure is reported once, on stderr. Two fallbacks let a
-//! behavior scene load with no adapter, see [`CallOnReady::call`].
+//! behavior scene load with no adapter, see [`CallOnReady::call`]. It is the
+//! request-shaped adapter over `beet_action`'s [`RunOnReady`]: the same
+//! [`LoadGate`] and behavior call, plus argv in and an exit out.
 //!
 //! The verb fires on every load, so a document says exactly what happens when
 //! it is loaded, wherever it is loaded. A loader building a document to render
@@ -182,7 +184,7 @@ impl CallOnReady {
 	}
 
 	/// The load call itself, resolving whichever of the three shapes the entity
-	/// serves.
+	/// serves: the request shape, else [`RunOnReady::call`]'s behavior shapes.
 	async fn response(
 		entity: &AsyncEntity,
 		request: Request,
@@ -193,43 +195,29 @@ impl CallOnReady {
 			.unwrap_or(false)
 		{
 			entity.call::<Request, Response>(request).await
-		} else if entity
-			.get(|meta: &ActionMeta| meta.matches::<(), Outcome>())
-			.await
-			.unwrap_or(false)
-		{
-			entity.call::<(), Outcome>(()).await?;
-			Response::ok().xok()
 		} else {
-			entity.call::<(), ()>(()).await?;
+			RunOnReady::call(entity).await?;
 			Response::ok().xok()
 		}
 	}
 }
 
 /// On the entity's [`Ready`], queue [`CallOnReady::call`] with the process
-/// request, unless the subtree is [`Inert`] or the build failed.
+/// request if its [`LoadGate`] opens. A failed build exits with an error code,
+/// the process's answer; an [`Inert`] subtree owes nothing.
 fn on_ready_call(
 	ev: On<Ready>,
-	inert: AncestorQuery<(), With<Inert>>,
-	ancestors: Query<&ChildOf>,
-	errors: Query<(), With<TemplateError>>,
+	gate: LoadGateQuery,
 	mut exit: MessageWriter<AppExit>,
 	mut commands: Commands,
 ) {
-	// an inert subtree runs nothing, and owes nothing on failure either:
-	// whoever built it holds the result.
-	if inert.contains(ev.entity) {
-		return;
-	}
-	// a failed build never runs: exit with an error code. The error sits on the
-	// loaded root, an ancestor (or self) of every swept entity.
-	if ancestors
-		.iter_ancestors_inclusive(ev.entity)
-		.any(|entity| errors.contains(entity))
-	{
-		exit.write(AppExit::error());
-		return;
+	match gate.gate(ev.entity) {
+		LoadGate::Run => {}
+		LoadGate::Inert => return,
+		LoadGate::Failed => {
+			exit.write(AppExit::error());
+			return;
+		}
 	}
 	let request = CallOnReady::cli_request();
 	commands
