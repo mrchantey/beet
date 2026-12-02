@@ -196,10 +196,10 @@ impl AnalyticsStore {
 pub(super) fn spawn_store_on_config(
 	ev: On<Add<AnalyticsConfig>>,
 	stores: Query<&AnalyticsStore>,
-	inert: InertQuery,
+	inert: AncestorQuery<(), With<Inert>>,
 	commands: AsyncCommands,
 ) {
-	if stores.contains(ev.entity) || inert.is_inert(ev.entity) {
+	if stores.contains(ev.entity) || inert.contains(ev.entity) {
 		return;
 	}
 	let entity = ev.entity;
@@ -211,32 +211,19 @@ pub(super) fn spawn_store_on_config(
 	});
 }
 
-/// Observer: write every emitted event once to each distinct store the
-/// configs landed, however many configs share one.
+/// Observer: write every emitted event once to the package tables, however
+/// many configs landed them: every running config resolves the driver
+/// package's one [`PackageTableStore`], so any landed handle is that store.
 pub(super) fn handle_analytics_event(
 	ev: On<AnalyticsEvent>,
 	stores: Query<&AnalyticsStore, With<AnalyticsConfig>>,
 	commands: AsyncCommands,
 ) {
-	let stores = stores.iter().fold(
-		Vec::<AnalyticsStore>::new(),
-		|mut distinct, store| {
-			if !distinct.iter().any(|seen| seen.store().same(store.store())) {
-				distinct.push(store.clone());
-			}
-			distinct
-		},
-	);
-	if stores.is_empty() {
+	let Some(store) = stores.iter().next().cloned() else {
 		return;
-	}
+	};
 	let event = ev.event().clone();
-	commands.run(async move |_| {
-		for store in stores {
-			store.record(event.clone()).await?;
-		}
-		Ok(())
-	});
+	commands.run(async move |_| store.record(event).await);
 }
 
 #[cfg(test)]

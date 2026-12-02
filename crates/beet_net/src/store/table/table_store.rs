@@ -124,7 +124,8 @@ impl TableStore {
 
 	/// Whether `other` is a handle on this very store, one declaration's
 	/// clone rather than another store over the same backend.
-	pub fn same(&self, other: &Self) -> bool {
+	#[cfg(test)]
+	pub(crate) fn same(&self, other: &Self) -> bool {
 		Arc::ptr_eq(&self.provider, &other.provider)
 	}
 
