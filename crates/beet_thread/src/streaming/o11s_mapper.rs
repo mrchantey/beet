@@ -154,19 +154,28 @@ fn carried_parts(blobs: &RequestBlobs, post: &Post) -> Vec<ContentPart> {
 		.collect()
 }
 
-/// The content part carrying `bytes` of `file`, base64 encoded: an image as
-/// an image, any other as a file.
+/// The content part carrying `bytes` of `file`: an image as an image and
+/// any other typed file as a file, base64 encoded in a data url, a text file
+/// as its text, and bytes of no known type as the file's line, since no
+/// model reads them and a provider refuses the whole request over one.
 fn file_part(file: &PostFile, bytes: &[u8]) -> ContentPart {
-	let data = base64::Engine::encode(&base64::prelude::BASE64_STANDARD, bytes);
+	let encode =
+		|| base64::Engine::encode(&base64::prelude::BASE64_STANDARD, bytes);
 	match file.media_type() {
-		media_type if media_type.is_image() => ContentPart::InputImage(
-			o11s::InputImage::from_base64(media_type.as_str(), &data),
+		MediaType::Bytes => ContentPart::input_text(file.line()),
+		media_type if media_type.is_text() => ContentPart::input_text(
+			std::str::from_utf8(bytes)
+				.map(str::to_string)
+				.unwrap_or_else(|_| file.line()),
 		),
-		_ => ContentPart::InputFile(o11s::InputFile {
-			filename: Some(file.filename()),
-			file_data: Some(data),
-			file_url: None,
-		}),
+		media_type if media_type.is_image() => ContentPart::InputImage(
+			o11s::InputImage::from_base64(media_type.as_str(), &encode()),
+		),
+		media_type => ContentPart::InputFile(o11s::InputFile::from_base64(
+			file.filename(),
+			media_type.as_str(),
+			&encode(),
+		)),
 	}
 }
 

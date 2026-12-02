@@ -616,6 +616,28 @@ impl MediaType {
 		types.iter().any(|t| t.is_wildcard())
 	}
 
+	/// `self`, or for [`MediaType::Bytes`], ie a path with no known
+	/// extension, [`MediaType::Text`] when `bytes` are utf-8 holding no NUL,
+	/// so an extensionless note or row reads as the text it is.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// MediaType::Bytes.or_sniffed(b"{\"id\":1}").xpect_eq(MediaType::Text);
+	/// MediaType::Bytes.or_sniffed(&[0, 159]).xpect_eq(MediaType::Bytes);
+	/// MediaType::Png.or_sniffed(b"text").xpect_eq(MediaType::Png);
+	/// ```
+	pub fn or_sniffed(self, bytes: &[u8]) -> Self {
+		match self {
+			MediaType::Bytes
+				if !bytes.contains(&0)
+					&& core::str::from_utf8(bytes).is_ok() =>
+			{
+				MediaType::Text
+			}
+			other => other,
+		}
+	}
+
 	/// Whether this is a text-based format that can be displayed as a string.
 	pub fn is_text(&self) -> bool {
 		matches!(

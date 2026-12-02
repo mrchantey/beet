@@ -136,11 +136,10 @@ impl Blob {
 		self.store.get(&self.path).await
 	}
 
-	/// Retrieve the blob's content as [`MediaBytes`], inferring the
-	/// [`MediaType`] from the path extension.
+	/// Retrieve the blob's content as [`MediaBytes`], as
+	/// [`BlobStore::get_media`] infers its [`MediaType`].
 	pub async fn get_media(&self) -> Result<MediaBytes> {
-		let media_type = self.path.media_type().unwrap_or(MediaType::Bytes);
-		MediaBytes::new(media_type, self.get().await?).xok()
+		self.store.get_media(&self.path).await
 	}
 
 	/// Check whether the blob exists in the store.
@@ -242,6 +241,21 @@ mod test {
 			let media = blob.get_media().await.unwrap();
 			media.media_type().xpect_eq(MediaType::Json);
 			media.as_utf8().unwrap().xpect_contains("key");
+		});
+	}
+
+	/// An extensionless row reads as text, never as bytes a reader is
+	/// handed as a file.
+	#[beet_core::test]
+	fn get_media_sniffs_extensionless_text() {
+		async_ext::block_on(async {
+			let blob = BlobStore::temp().blob(fwd_path!("claims/buyers-pay"));
+			blob.insert(r#"{"id":"buyers-pay"}"#).await.unwrap();
+			blob.get_media()
+				.await
+				.unwrap()
+				.media_type()
+				.xpect_eq(MediaType::Text);
 		});
 	}
 

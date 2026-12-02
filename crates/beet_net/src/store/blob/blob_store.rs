@@ -145,10 +145,15 @@ impl BlobStore {
 		self.root_key() == other.root_key() && self.subdir() == other.subdir()
 	}
 
-	/// Get an object and infer the [`MediaType`] from its path extension.
+	/// Get an object, its [`MediaType`] inferred from its path extension, or
+	/// with none known from its bytes ([`MediaType::or_sniffed`]).
 	pub async fn get_media(&self, path: &FwdPath) -> Result<MediaBytes> {
-		let media_type = path.media_type().unwrap_or(MediaType::Bytes);
-		MediaBytes::new(media_type, self.get(path).await?).xok()
+		let bytes = self.get(path).await?;
+		let media_type = path
+			.media_type()
+			.unwrap_or(MediaType::Bytes)
+			.or_sniffed(&bytes);
+		MediaBytes::new(media_type, bytes).xok()
 	}
 
 	/// Create a [`Blob`] handle for a single object in this store.
