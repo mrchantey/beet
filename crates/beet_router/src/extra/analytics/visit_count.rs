@@ -1,18 +1,17 @@
-//! The visit count a page shows, read live from the analytics store.
-use crate::prelude::*;
+//! The visit count a page shows, read live from its package's analytics
+//! tables.
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The site's visit count, ie `1234 visits`, read from the store the serving
-/// router records analytics to.
+/// The site's visit count, ie `1234 visits`, read from its package's
+/// analytics tables ([`PackageTableStore`]).
 ///
 /// Counts visits (distinct sessions) and says so, never visitors: a session
-/// is never linked across visits ([`AnalyticsSummary::visits`]). The store is
-/// the one the nearest [`AnalyticsConfig`] above the page's route records to,
-/// and the count is `beet analytics`' own, read from the site-wide aggregate
-/// of each day and the raw events after them ([`AnalyticsStore::visits`]), a read per day kept, so
-/// place it in a [`ServerIsland`] behind a short edge cache, never in a page
-/// cached whole.
+/// is never linked across visits ([`AnalyticsSummary::visits`]). The count is
+/// `beet analytics`' own, read from the site-wide aggregate of each day and
+/// the raw events after them ([`AnalyticsStore::visits`]), a read per day
+/// kept, so place it in a [`ServerIsland`](crate::prelude::ServerIsland) behind a short edge cache, never
+/// in a page cached whole.
 ///
 /// ```html
 /// <ServerIsland name="visits" {CacheHeaders{edge_max_age: "60s"}}>
@@ -22,47 +21,34 @@ use beet_net::prelude::*;
 ///
 /// The read is async content: it parks a [`TemplatePending`] dependency on
 /// its build root, which the island step awaits before the island renders. A
-/// failed read rides [`TemplateError`] like any build failure, so the island
-/// route answers an error and the placeholder keeps its fallback.
-#[template(system)]
-pub fn VisitCount(
-	stack: Res<RequestContextStack>,
-	configs: AncestorQuery<(), With<AnalyticsConfig>>,
-) -> Result<impl Bundle> {
-	let route = stack.current().route();
-	let Ok(config) = configs.get_entity(route) else {
-		bevybail!(
-			"`<VisitCount/>` reads the analytics store its page's router \
-			 records to, but no `AnalyticsConfig` sits above route {route}: \
-			 declare one on the router, ie \
-			 `<Router {{(AnalyticsConfig, StoreRef($analytics))}}>`"
-		);
-	};
+/// failed read, a package declaring no tables among them, rides
+/// [`TemplateError`] like any build failure, so the island route answers an
+/// error and the placeholder keeps its fallback.
+#[template]
+pub fn VisitCount() -> impl Bundle {
 	OnSpawn::new(move |entity| {
 		TemplatePending::park_task(
 			entity,
 			PendingKind::Structural,
 			"<VisitCount/>",
-			move |entity, guard| VisitCount::read(entity, config, guard),
+			VisitCount::read,
 		)
 	})
-	.xok()
 }
 
 impl VisitCount {
-	/// Read the summary through `config`'s writer, then spawn the count under
-	/// `entity` and resolve the dependency.
-	async fn read(entity: AsyncEntity, config: Entity, guard: PendingGuard) {
-		let world = entity.world();
+	/// Read the visits from the package tables of `entity`, then spawn the
+	/// count under it and resolve the dependency.
+	async fn read(entity: AsyncEntity, guard: PendingGuard) {
 		let visits = async {
-			StoreRef::resolve::<AnalyticsStore>(&world, config)
-				.await?
+			AnalyticsStore::new(PackageTableStore::resolve(&entity).await?)
 				.visits()
 				.await
 		}
 		.await;
 		let parent = entity.id();
-		world
+		entity
+			.world()
 			.with(move |world: &mut World| {
 				// a failure rides `TemplateError` like any build failure
 				match (visits, world.get_entity_mut(parent)) {
@@ -93,6 +79,7 @@ impl VisitCount {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::prelude::*;
 
 	/// A page event in session `session`, `days_ago` days back.
 	fn view(session: Uuid, days_ago: u64) -> AnalyticsEvent {
@@ -108,29 +95,25 @@ mod test {
 		)
 	}
 
-	/// A router recording analytics to `store`, its home page holding the
-	/// count in an island, and the island route.
+	/// A router in a package designating `store` its tables, its home page
+	/// holding the count in an island, and the island route.
 	fn site(store: TableStore) -> (World, Entity) {
 		let mut world = App::new()
 			.with_plugins((AsyncPlugin, RouterPlugin))
 			.world_mut()
 			.xmap(core::mem::take);
-		let store = world.spawn(store).id();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		world.spawn((ChildOf(root), store, PackageTableStore));
 		let router = world
-			.spawn((
-				Router,
-				AnalyticsConfig::default(),
-				StoreRef(store),
-				children![
-					render_action::fixed_func_route("", || rsx! {
-						<ServerIsland
-							name="visits"
-							content={|| rsx! { <p><VisitCount/>" and counting"</p> }}
-						/>
-					}),
-					rsx! { <ServerIslands/> },
-				],
-			))
+			.spawn((ChildOf(root), Router, children![
+				render_action::fixed_func_route("", || rsx! {
+					<ServerIsland
+						name="visits"
+						content={|| rsx! { <p><VisitCount/>" and counting"</p> }}
+					/>
+				}),
+				rsx! { <ServerIslands/> },
+			]))
 			.flush();
 		(world, router)
 	}
@@ -167,13 +150,17 @@ mod test {
 			.xpect_contains("<p><span>5 visits</span> and counting</p>");
 	}
 
-	/// A page whose router records no analytics fails its island, naming the
-	/// declaration it needs.
+	/// A page of a package designating no tables fails its island, naming
+	/// the declaration it needs.
 	#[beet_core::test]
-	async fn needs_an_analytics_config() {
+	async fn needs_package_tables() {
 		let (mut world, router) =
 			site(TableStore::new(InMemoryTableStore::new()));
-		world.entity_mut(router).remove::<AnalyticsConfig>();
+		let designation = world
+			.query_filtered::<Entity, With<PackageTableStore>>()
+			.single(&world)
+			.unwrap();
+		world.entity_mut(designation).remove::<PackageTableStore>();
 		world
 			.entity_mut(router)
 			.exchange(
@@ -185,7 +172,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("no `AnalyticsConfig`");
+			.xpect_contains("declares none");
 	}
 
 	#[beet_core::test]

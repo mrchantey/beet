@@ -32,8 +32,16 @@ mod durable_object_worker;
 mod table_index;
 mod table_provider;
 mod table_store;
+// the one retry policy of a read-modify-write, and the typed key-value view
+// built on it, both sleeping between attempts
+#[cfg(feature = "std")]
+mod conflict_retry;
+#[cfg(feature = "std")]
+mod package_kv_store;
 #[cfg(test)]
 pub mod table_test;
+#[cfg(feature = "std")]
+pub use conflict_retry::*;
 pub use durable_object_store::*;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 pub use durable_object_worker::*;
@@ -41,6 +49,8 @@ pub use durable_object_worker::*;
 pub use dynamo_store::*;
 pub use in_memory_table_store::*;
 pub use json_table_store::*;
+#[cfg(feature = "std")]
+pub use package_kv_store::*;
 #[cfg(feature = "sqlite")]
 pub use partition_host::*;
 pub(crate) use partition_rows::*;

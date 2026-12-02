@@ -191,48 +191,42 @@ impl AnalyticsStore {
 	}
 }
 
-/// Observer: resolve the [`TableStore`] named beside an [`AnalyticsConfig`]
-/// and attach its [`AnalyticsStore`] to that config entity.
+/// Observer: attach the [`AnalyticsStore`] over the package tables of an
+/// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`].
 pub(super) fn spawn_store_on_config(
 	ev: On<Add<AnalyticsConfig>>,
 	stores: Query<&AnalyticsStore>,
+	inert: InertQuery,
 	commands: AsyncCommands,
 ) {
-	if stores.contains(ev.entity) {
+	if stores.contains(ev.entity) || inert.is_inert(ev.entity) {
 		return;
 	}
 	let entity = ev.entity;
 	commands.run(async move |world| {
 		let config_entity = world.entity(entity);
-		if config_entity.get::<AnalyticsStore, _>(|_| ()).await.is_ok() {
-			return Ok(());
-		}
-		let Ok(target) = config_entity
-			.get::<StoreRef, _>(|store_ref| store_ref.store())
-			.await
-		else {
-			bevybail!(
-				"an `AnalyticsConfig` records to the store it names: add a `StoreRef` beside it pointing at a store declaration, ie `<DynamoTableBlock bx:ref=\"analytics\" label=\"analytics\"/>` and `{{(AnalyticsConfig, StoreRef($analytics))}}`"
-			);
-		};
-		let store = TableStore::declared(
-			&world,
-			target,
-			"an `AnalyticsConfig`",
-		)
-		.await?;
+		let store = PackageTableStore::resolve(&config_entity).await?;
 		config_entity.insert(AnalyticsStore::new(store)).await?;
 		Ok(())
 	});
 }
 
-/// Observer: write every emitted event to each configured store.
+/// Observer: write every emitted event once to each distinct store the
+/// configs landed, however many configs share one.
 pub(super) fn handle_analytics_event(
 	ev: On<AnalyticsEvent>,
 	stores: Query<&AnalyticsStore, With<AnalyticsConfig>>,
 	commands: AsyncCommands,
 ) {
-	let stores = stores.iter().cloned().collect::<Vec<_>>();
+	let stores = stores.iter().fold(
+		Vec::<AnalyticsStore>::new(),
+		|mut distinct, store| {
+			if !distinct.iter().any(|seen| seen.store().same(store.store())) {
+				distinct.push(store.clone());
+			}
+			distinct
+		},
+	);
 	if stores.is_empty() {
 		return;
 	}
@@ -262,13 +256,18 @@ mod test {
 		})
 	}
 
+	/// A driver package designating `store` its tables, and a config in it,
+	/// answering the config and the designation.
 	fn config_with_store(
 		world: &mut World,
 		store: impl Bundle,
 	) -> (Entity, Entity) {
-		let store = world.spawn(store).flush();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let store = world
+			.spawn((ChildOf(root), store, PackageTableStore))
+			.flush();
 		let config = world
-			.spawn((AnalyticsConfig::default(), StoreRef(store)))
+			.spawn((ChildOf(root), AnalyticsConfig::default()))
 			.flush();
 		(config, store)
 	}
@@ -343,7 +342,8 @@ mod test {
 
 	#[beet_core::test]
 	async fn config_entity_carries_the_store() {
-		let mut world = (AsyncPlugin, analytics_plugin).into_world();
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
 		let (config, _) = config_with_store(
 			&mut world,
 			TableStore::new(InMemoryTableStore::new()),
@@ -357,7 +357,8 @@ mod test {
 
 	#[beet_core::test]
 	async fn records_to_the_declared_store() {
-		let mut world = (AsyncPlugin, analytics_plugin).into_world();
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
 		let (_, store_entity) = config_with_store(
 			&mut world,
 			TableStore::new(InMemoryTableStore::new()),
@@ -385,7 +386,8 @@ mod test {
 
 	fn collecting_world() -> World {
 		RAISED.lock().unwrap().clear();
-		let mut world = (AsyncPlugin, analytics_plugin).into_world();
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
 		world.insert_resource(bevy::ecs::error::FallbackErrorHandler(
 			collect_error,
 		));
@@ -394,12 +396,59 @@ mod test {
 
 	fn raised() -> Vec<String> { RAISED.lock().unwrap().clone() }
 
+	/// Several configs of one package write each event once.
+	#[beet_core::test]
+	async fn shared_tables_record_once() {
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
+		let (config, store_entity) = config_with_store(
+			&mut world,
+			TableStore::new(InMemoryTableStore::new()),
+		);
+		let root = world.entity(config).get::<ChildOf>().unwrap().parent();
+		world
+			.spawn((ChildOf(root), AnalyticsConfig::default()))
+			.flush();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.trigger(request("/once"));
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		let store = world
+			.entity(store_entity)
+			.get::<TableStore>()
+			.unwrap()
+			.clone();
+		AnalyticsStore::new(store)
+			.events()
+			.list()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(1);
+	}
+
+	/// A config built to render, not run, records nothing and needs no
+	/// tables: under the test runner a refusal raised here would fail it.
+	#[beet_core::test]
+	async fn inert_configs_resolve_nothing() {
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
+		let root = world.spawn(Inert).id();
+		let config = world
+			.spawn((ChildOf(root), AnalyticsConfig::default()))
+			.flush();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world
+			.entity(config)
+			.contains::<AnalyticsStore>()
+			.xpect_false();
+	}
+
 	#[beet_core::test]
 	async fn analytics_failures_are_loud() {
 		let mut world = collecting_world();
 		world.spawn(AnalyticsConfig::default()).flush();
 		AsyncRunner::settle_async_tasks(&mut world).await;
-		raised().join("\n").xpect_contains("StoreRef");
+		raised().join("\n").xpect_contains("belongs to no package");
 
 		let mut world = collecting_world();
 		let attempts = Arc::new(AtomicUsize::new(0));

@@ -918,6 +918,55 @@ mod test {
 			.xpect_eq("s3:b");
 	}
 
+	/// A key-value swap and a receipt create encode as one transaction, each
+	/// under its own condition: the counter on its cid, the receipt on its
+	/// absence.
+	#[cfg(feature = "std")]
+	#[beet_core::test]
+	fn kv_writes_encode_as_one_transaction() {
+		let store = DynamoStore::new("t", "us-west-2");
+		let key = Nsid::parse("org.beet.home#visitCount").unwrap();
+		let cid = Cid::raw(b"current");
+		let counter = store
+			.transact_item(
+				&PackageKvStore::put_write(
+					&key,
+					&2u64,
+					Precondition::Matches(cid.clone()),
+				)
+				.unwrap(),
+			)
+			.unwrap();
+		let put = &counter["Put"];
+		put["Item"]["sk"]["S"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("package_kv#org.beet.home#visitCount");
+		put["ConditionExpression"]
+			.as_str()
+			.unwrap()
+			.xpect_starts_with("cid = :cid");
+		put["ExpressionAttributeValues"][":cid"]["S"]
+			.as_str()
+			.unwrap()
+			.xpect_eq(cid.as_str());
+		let receipt = store
+			.transact_item(&TableWrite::Put {
+				table: "visit_receipt".into(),
+				row: StoredRow::new(
+					"2026-12-02/token",
+					Row::from_value(value!({ "count": 2 })).unwrap(),
+				)
+				.unwrap(),
+				precondition: Precondition::Absent,
+			})
+			.unwrap();
+		receipt["Put"]["ConditionExpression"]
+			.as_str()
+			.unwrap()
+			.xpect_starts_with("attribute_not_exists(pk)");
+	}
+
 	#[beet_core::test]
 	fn reads_a_cancelled_transaction() {
 		DynamoStore::failed_condition(

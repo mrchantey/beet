@@ -122,6 +122,12 @@ impl TableStore {
 	/// The provider, for a caller serving it on (the wire server).
 	pub fn provider(&self) -> &dyn TableProvider { self.provider.as_ref() }
 
+	/// Whether `other` is a handle on this very store, one declaration's
+	/// clone rather than another store over the same backend.
+	pub fn same(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.provider, &other.provider)
+	}
+
 	/// A typed view over one table of this store.
 	pub fn table<T: TableStoreRow>(&self) -> Table<T> {
 		Table {

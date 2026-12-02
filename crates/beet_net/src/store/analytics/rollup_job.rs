@@ -262,19 +262,18 @@ impl core::fmt::Display for AnalyticsRollupReport {
 
 /// Rolls up each complete day of analytics and archives the cold ones.
 ///
-/// The route names its two stores as fields of the job itself, one per role,
-/// so a missing one is an error by field name: the table store the events
-/// and aggregates live in, and the bucket cold days are archived to. A run is
-/// idempotent, see [`AnalyticsRollupRun`].
+/// The tables are its package's ([`PackageTableStore`]), the ones every
+/// `AnalyticsConfig` of the package records to, and the bucket cold days are
+/// archived to is named by its one field, so a missing one is an error by
+/// field name. A run is idempotent, see [`AnalyticsRollupRun`].
+///
+/// ```html
+/// <Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+/// ```
 #[action]
 #[derive(Default, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities)]
 pub async fn AnalyticsRollupJob(
-	/// The table store holding the `analytics_event` and `analytics_rollup`
-	/// tables, the one the site's `AnalyticsConfig` records to.
-	#[field(required)]
-	#[entities]
-	analytics: Entity,
 	/// The bucket each cold day is archived to as a SQLite file.
 	#[field(required)]
 	#[entities]
@@ -289,14 +288,7 @@ pub async fn AnalyticsRollupJob(
 ) -> Result<Response> {
 	let world = cx.caller.world().clone();
 	let report = AnalyticsRollupRun::new(
-		AnalyticsStore::new(
-			TableStore::declared(
-				&world,
-				analytics,
-				"`AnalyticsRollupJob{analytics}`",
-			)
-			.await?,
-		),
+		AnalyticsStore::new(PackageTableStore::resolve(&cx.caller).await?),
 		Some(StoreRef::resolve::<BlobStore>(&world, archive).await?),
 	)
 	.with_full(full)
@@ -437,10 +429,10 @@ mod test {
 	/// The job runs in a Worker under `wrangler dev`, its events in Durable
 	/// Objects and its archive built in the Worker's own SQLite (`sqlite-wasm-rs`
 	/// in workerd's memory) and written to R2: a document mounting
-	/// `<DurableObjectStore bx:ref="tables" binding="TABLES"><ServeTables
+	/// `<DurableObjectStore binding="TABLES" {PackageTableStore}><ServeTables
 	/// prefix="tables"/></DurableObjectStore>`, `<R2WorkersStore
 	/// bx:ref="archive" binding="ARCHIVE"/>` and `<Route path="rollup"
-	/// {AnalyticsRollupJob{analytics: $tables, archive: $archive}}/>`.
+	/// {AnalyticsRollupJob{archive: $archive}}/>`.
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
@@ -524,22 +516,30 @@ mod test {
 		store.visits().await.unwrap().xpect_eq(3);
 	}
 
-	/// The job resolves its two stores by field and reports.
+	/// The job resolves its package's tables and its archive field, and
+	/// reports.
 	#[cfg(feature = "sqlite")]
 	#[beet_core::test]
-	async fn job_runs_from_its_fields() {
-		let mut world = (AsyncPlugin, analytics_plugin).into_world();
-		let analytics = world.spawn(InMemoryTableStore::new()).flush();
+	async fn job_runs_on_its_package_tables() {
+		let mut world =
+			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let analytics = world
+			.spawn((
+				ChildOf(root),
+				InMemoryTableStore::new(),
+				PackageTableStore,
+			))
+			.flush();
 		let archive = world.spawn(InMemoryBlobStore::new()).flush();
 		let store = AnalyticsStore::new(
 			world.entity(analytics).get::<TableStore>().unwrap().clone(),
 		);
 		store.record(page_view(1, "/a", 1)).await.unwrap();
 		let job = world
-			.spawn(AnalyticsRollupJob {
-				analytics: Some(analytics),
+			.spawn((ChildOf(root), AnalyticsRollupJob {
 				archive: Some(archive),
-			})
+			}))
 			.flush();
 		world
 			.entity_mut(job)

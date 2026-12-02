@@ -36,6 +36,11 @@
 //! other store is a plain one: declared for a purpose and named by a
 //! [`StoreRef`], or scoped out of an ancestor by a [`DirPath`].
 //!
+//! The rows a package writes as it runs live apart from it, in the table
+//! store its declaration designates `PackageTableStore`, which a consumer
+//! resolves relative to itself (`PackageTableStoreQuery`), only ever within
+//! the runtime's own package.
+//!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
 //! insert hooks derive the type-erased currency of what they hold: a
@@ -74,6 +79,13 @@ mod package_files;
 mod package_store;
 pub use package_files::*;
 pub use package_store::*;
+
+// the tables a package keeps its runtime rows in, resolved relative to the
+// entity that asks.
+#[cfg(feature = "json")]
+mod package_table_store;
+#[cfg(feature = "json")]
+pub use package_table_store::*;
 
 // the analytics types + emission need only serde (which `std` pulls); the store
 // persistence inside needs `json` (the TableStore surface) and gates itself.
@@ -146,7 +158,7 @@ impl Plugin for StorePlugin {
 			.add_observer(propagate_blob_changes);
 
 		// the consumer -> declared-store relationship, so markup binds a
-		// consumer to a declaration (`{StoreRef($analytics)}`), the fs store,
+		// consumer to a declaration (`{StoreRef($index)}`), the fs store,
 		// and the reactive substrate's global event bus and its drain.
 		#[cfg(feature = "std")]
 		app.register_type::<FsStore>()
@@ -212,6 +224,8 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
+			// the package's own tables, designated on their declaration
+			.register_type::<PackageTableStore>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
 			.add_observer(on_insert_json_tables)

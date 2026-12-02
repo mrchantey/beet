@@ -9,18 +9,20 @@ use beet_core::prelude::*;
 /// exists, each event a row the moment it happens; the fields tune the
 /// [`AnalyticsEventKind::Request`] stream the router middleware records.
 ///
-/// The store it records to is named by a
-/// [`StoreRef`](crate::prelude::StoreRef) on the same entity, pointing
-/// at the entity that *declares* the store, ie
+/// It records to its package's tables, the [`PackageTableStore`] the
+/// runtime's own package designates, resolved from the config's entity, ie
 ///
 /// ```html
-/// <DynamoTableBlock bx:ref="analytics" label="analytics"/>
-/// <Router {(AnalyticsConfig, StoreRef($analytics))}>..</Router>
+/// <DynamoTableBlock label="events" {PackageTableStore}/>
+/// <Router {AnalyticsConfig}>..</Router>
 /// ```
 ///
-/// The reference is required: a config with nowhere to record is the failure
-/// this design exists to make unrepresentable, so it is a loud error rather
-/// than a silent fallback.
+/// A package declaring no tables is a loud error rather than a silent drop,
+/// since a config with nowhere to record is the failure this design exists
+/// to make unrepresentable. A config in a tree built to render rather than
+/// run ([`Inert`]) records nothing and resolves nothing.
+///
+/// [`PackageTableStore`]: crate::prelude::PackageTableStore
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct AnalyticsConfig {

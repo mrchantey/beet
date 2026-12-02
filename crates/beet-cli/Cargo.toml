@@ -268,6 +268,9 @@ beet = { workspace = true, features = [
 	"router",
 	"fs",
 	"infra",
+	# the site designates its tables on a `<DynamoTableBlock/>`, so the box,
+	# the rollup lambda and the report all register it, never by default
+	"bindings_aws_dynamo",
 	# Cloudflare DNS for the AWS blocks, so the root `main.bsx` beet-site deploy
 	# entry resolves `<FargateBeetSiteBlock>`'s `DnsProvider::cloudflare`
 	# records.

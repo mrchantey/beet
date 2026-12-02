@@ -33,11 +33,11 @@ binding, and the archive built in the Worker:
     cargo test -p beet_net --features sqlite,server,ureq --lib archives_in_a_worker -- --ignored
 -->
 <Router>
-	<DurableObjectStore bx:ref="tables" binding="TABLES">
+	<DurableObjectStore binding="TABLES" {PackageTableStore}>
 		<ServeTables prefix="tables"/>
 	</DurableObjectStore>
 	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {JsonTableStore{path:"tables"}}>
 		<ServeTables prefix="r2"/>
 	</R2WorkersStore>
-	<Route path="rollup" {AnalyticsRollupJob{analytics: $tables, archive: $archive}}/>
+	<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
 </Router>

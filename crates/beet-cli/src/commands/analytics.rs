@@ -3,13 +3,13 @@ use beet::prelude::*;
 /// Summarize collected analytics: what kinds of clients connected, the pages they
 /// viewed, and for how long.
 ///
-/// Reads exactly the store the entry's [`AnalyticsConfig`] writes to: a
-/// document loads whole in every binary, so the serving router's config and
-/// its `StoreRef` are in the world when this route dispatches, and the
-/// declaration under the `<Stack>` has already resolved the stage and service
-/// access of the launch. The one declaration answers writer and reader, and
+/// Reads its package's tables ([`PackageTableStore`]), the ones every
+/// [`AnalyticsConfig`] of the package writes to: a document loads whole in
+/// every binary, so the designated declaration under the `<Stack>` has
+/// already resolved the stage and service access of the launch when this
+/// route dispatches. The one declaration answers writer and reader, and
 /// `--service-access=remote` turns the same report onto the cloud store. A
-/// store uri names one directly, for a tool with no config in reach.
+/// store uri names one directly, for a report with no package in reach.
 ///
 /// Two tables form one report: the daily [`AnalyticsRollup`] rows carry the
 /// history, and the raw `analytics_event` rows the days after the last of
@@ -27,9 +27,8 @@ use beet::prelude::*;
 pub async fn AnalyticsReport(
 	/// The analytics table store, ie `sqlite:target/stores/analytics.db` or
 	/// `dynamo://my-app--prod--analytics` (a blob uri is the json tables in
-	/// it), for a report over a store no entry
-	/// declares. Absent, the report reads the store the entry's
-	/// `AnalyticsConfig` writes to, local or remote by `--service-access`.
+	/// it), for a report over a store no entry declares. Absent, the report
+	/// reads its package's tables, local or remote by `--service-access`.
 	#[param]
 	store: Option<StoreUri>,
 	/// Report only the raw events, skipping the aggregates the long history
@@ -38,10 +37,9 @@ pub async fn AnalyticsReport(
 	raw_only: bool,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let world = cx.caller.world().clone();
 	// a store never written to (no analytics collected yet) summarizes as
 	// empty rather than an error, so the command works on a fresh site
-	AnalyticsReport::resolve(&world, store.as_ref())
+	AnalyticsReport::resolve(&cx.caller, store.as_ref())
 		.await?
 		.summary(raw_only)
 		.await?
@@ -51,55 +49,26 @@ pub async fn AnalyticsReport(
 }
 
 impl AnalyticsReport {
-	/// The analytics tables `store` names, else the one the entry's config
-	/// writes to.
+	/// The analytics tables `store` names, else the package tables of
+	/// `caller`.
 	async fn resolve(
-		world: &AsyncWorld,
+		caller: &AsyncEntity,
 		store: Option<&StoreUri>,
 	) -> Result<AnalyticsStore> {
 		match store {
-			Some(uri) => AnalyticsStore::new(TableStore::from_uri(uri)?).xok(),
+			Some(uri) => TableStore::from_uri(uri)?,
 			None => {
-				let config = one_config(world).await?;
-				StoreRef::resolve::<AnalyticsStore>(world, config).await
+				PackageTableStore::resolve(caller).await.map_err(|err| {
+					bevyhow!(
+						"no analytics store: pass `--store <uri>` for one no entry \
+					 declares, or run with an entry whose package designates \
+					 its tables. {err}"
+					)
+				})?
 			}
 		}
-	}
-}
-
-/// The one [`AnalyticsConfig`] in the world, whose writer the report reads.
-/// Several are ambiguous, so the error lists each with the store it has
-/// landed, for `--store` to pick from.
-async fn one_config(world: &AsyncWorld) -> Result<Entity> {
-	let configs = world
-		.with_state::<Query<(Entity, Option<&AnalyticsStore>), With<AnalyticsConfig>>, _>(
-			|query| {
-				query
-					.iter()
-					.map(|(entity, store)| match store {
-						Some(store) => (entity, format!("{entity} ({})", store.describe())),
-						None => (entity, entity.to_string()),
-					})
-					.collect::<Vec<_>>()
-			},
-		)
-		.await;
-	match configs.as_slice() {
-		[(config, _)] => Ok(*config),
-		[] => bevybail!(
-			"no analytics store: pass `--store <uri>` (`fs:<dir>`, \
-			 `s3://<bucket>`), or load an entry that records analytics, ie \
-			 `<Router {{(AnalyticsConfig, StoreRef($analytics))}}>`"
-		),
-		configs => bevybail!(
-			"several `AnalyticsConfig` entities, pass `--store <uri>` to pick \
-			 one: {}",
-			configs
-				.iter()
-				.map(|(_, described)| described.as_str())
-				.collect::<Vec<_>>()
-				.join(", ")
-		),
+		.xmap(AnalyticsStore::new)
+		.xok()
 	}
 }
 
@@ -128,39 +97,35 @@ mod test {
 		response.unwrap_str().await
 	}
 
-	/// A world recording analytics to a fresh temp store, as a served entry
-	/// spawns it: the config and its `StoreRef` on one entity, the declaration
-	/// on another, the report nowhere near either.
-	fn recording_world(temp: &TempDir) -> World {
+	/// A package designating a fresh temp store its tables, the report
+	/// inside it, as a served entry spawns it.
+	async fn package_exchange(temp: &TempDir, args: &str) -> Response {
 		let mut world = crate::commands::render_world();
-		let declared = world
-			.spawn((
-				FsStore::new(AbsPath::new(temp.path()).unwrap()),
-				JsonTableStore::default(),
-			))
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		world.spawn((
+			ChildOf(root),
+			FsStore::new(AbsPath::new(temp.path()).unwrap()),
+			JsonTableStore::default(),
+			PackageTableStore,
+		));
+		let host = world
+			.spawn((ChildOf(root), Router, children![AnalyticsReport]))
 			.id();
-		world.spawn((AnalyticsConfig::default(), StoreRef(declared)));
 		world
-	}
-
-	/// Summarizing an empty store reports zero events rather than erroring, so
-	/// the command works before any analytics have been collected.
-	#[beet::test]
-	async fn summarizes_empty_store() {
-		let temp = TempDir::new().unwrap();
-		let dir = AbsPath::new(temp.path()).unwrap();
-		report(&format!("analytics summary --store fs:{dir}"))
+			.entity_mut(host)
+			.call::<Request, Response>(
+				Request::from_cli_args(CliArgs::parse(args))
+					.with_header::<header::Accept>(vec![MediaType::Text]),
+			)
 			.await
-			.as_str()
-			.xpect_contains("0 events");
+			.unwrap()
 	}
 
-	/// With an `AnalyticsConfig` anywhere in the world, the report reads the
-	/// writer that config landed, with nothing named on the command line.
+	/// With no `--store`, the report reads its package's tables.
 	#[beet::test]
-	async fn reads_the_configs_store() {
+	async fn reads_the_package_tables() {
 		let temp = TempDir::new().unwrap();
-		exchange(&mut recording_world(&temp), "analytics summary")
+		package_exchange(&temp, "analytics summary")
 			.await
 			.unwrap_str()
 			.await
@@ -168,34 +133,17 @@ mod test {
 			.xpect_contains("0 events");
 	}
 
-	/// Two configs are ambiguous: the error lists them and names `--store`.
+	/// No package and no `--store` is guidance, not a panic.
 	#[beet::test]
-	async fn several_configs_need_a_store() {
-		let temp = TempDir::new().unwrap();
-		let mut world = recording_world(&temp);
-		let other = world.spawn(InMemoryTableStore::new()).id();
-		world.spawn((AnalyticsConfig::default(), StoreRef(other)));
-		exchange(&mut world, "analytics summary")
-			.await
-			.into_result()
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("several `AnalyticsConfig`")
-			.xpect_contains("--store");
-	}
-
-	/// No config and no `--store` is guidance, not a panic.
-	#[beet::test]
-	async fn no_config_needs_a_store() {
+	async fn no_package_needs_a_store() {
 		exchange(&mut crate::commands::render_world(), "analytics summary")
 			.await
 			.into_result()
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("no analytics store")
-			.xpect_contains("AnalyticsConfig");
+			.xpect_contains("--store")
+			.xpect_contains("belongs to no package");
 	}
 
 	/// One report over the two tables of one store: the aggregates answer

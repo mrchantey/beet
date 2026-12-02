@@ -30,7 +30,7 @@ command route.
 
 ## One declaration, two meanings
 
-`<DynamoTableBlock bx:ref="analytics" label="events"/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the content router names with `StoreRef($analytics)` (a `bx:ref` is document-global, and the declaration builds in every binary, so the serving side reaches it from a different branch of the tree). Both sides compose `<app>--<stage>--events` through the one resolved `Stack`, whose app name comes from this entry's `<PackageConfig/>`, so they cannot disagree.
+`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<app>--<stage>--events` through the one resolved `Stack`, whose app name comes from this entry's `<PackageConfig/>`, so they cannot disagree.
 
 A resource belongs to the stack it is authored under and to no other. There is no
 adoption: a declaration outside every `<Stack>` still resolves its runtime name,
@@ -113,10 +113,10 @@ excludes the deploy machinery before the build walk, so none of its tags resolve
 and none of it is linked or touched. What is left in its place is a tombstone
 per route it hosted, so those report the condition that excluded them rather
 than vanishing. The `<Stack>` and the store declarations stay OUTSIDE that
-fragment on purpose: the running site reaches them by `bx:ref`, and a `bx:cfg`
-on the stack itself once excluded the analytics store with them, so the served
-binary bound `StoreRef($analytics)` to nothing and dropped every event without
-an error anywhere. That is what lets the application declare its own
+fragment on purpose: the running site reaches them, and a `bx:cfg` on the
+stack itself once excluded the analytics store with them, so the served binary
+bound its analytics to nothing and dropped every event without an error
+anywhere. That is what lets the application declare its own
 infrastructure without shipping the deploy machinery.
 
 `<Stack>` is the identity every resource beneath it composes its name from, and it
@@ -366,7 +366,7 @@ binary serves the records and the comments (`atproto`).
 	     launch's `secrets.toml` record locally, the stack's secret store on
 	     the box, failing the serve rather than presenting a stranger's key -->
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, SshHostKeyRef($ssh_host_key))}>
-		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, StoreRef($analytics), CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
+		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<!-- the brand palette, one key color per Material palette. The neutral
 			     is split per mode: light is the handout cream (print), dark is a
 			     near-neutral ink. See docs/design/beet-branding. -->
@@ -452,13 +452,13 @@ binary serves the records and the comments (`atproto`).
 	     unreachable from the served site even though both live in this file. -->
 	<Route path="jobs" {HttpServer}>
 		<Router>
-			<Route path="rollup" {AnalyticsRollupJob{analytics: $analytics, archive: $archive}}/>
+			<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
 		</Router>
 	</Route>
-	<!-- the report reads the store the serving router's `AnalyticsConfig`
-	     writes to, so `beet --entry=site analytics summary` reads exactly what
-	     the served site wrote, locally or (`--service-access=remote`) deployed,
-	     with no binding of its own. -->
+	<!-- the report reads this package's tables, the ones the serving
+	     router's `AnalyticsConfig` writes to, so `beet --entry=site analytics
+	     summary` reads exactly what the served site wrote, locally or
+	     (`--service-access=remote`) deployed, with no binding of its own. -->
 	<AnalyticsReport/>
 	<!-- the deploy credentials this entry deploys with, one per provider,
 	     `beet-site-deploy` at each, sealed in this entry's own document:
@@ -488,7 +488,7 @@ binary serves the records and the comments (`atproto`).
 			     each event a row written as it happens, in Dynamo's single-table
 			     layout. Granted to the box that records and the job that rolls up
 			     and archives, the two computes of this stack. -->
-			<DynamoTableBlock bx:ref="analytics" label="events"/>
+			<DynamoTableBlock label="events" {PackageTableStore}/>
 			<!-- the REPO STORE, marked so the deploy publishes the site into it and
 			     the ledger names it; deploy-versioned by taking the default. The box
 			     does not bake the prefix into its `user_data` (that would rebuild it

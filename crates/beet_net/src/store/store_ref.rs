@@ -17,8 +17,8 @@ use beet_core::prelude::*;
 /// consumer marker so the relationship machinery remaps its `$name` reference:
 ///
 /// ```html
-/// <DynamoTableBlock bx:ref="analytics" label="analytics"/>
-/// <Router {(AnalyticsConfig, StoreRef($analytics))}>..</Router>
+/// <SqliteStore bx:ref="index" path="data.db"/>
+/// <Route path="senders" {(SqlSelect{sql:".."}, StoreRef($index))}/>
 /// ```
 ///
 /// `allow_self_referential` so a consumer co-located with its store on one
@@ -40,11 +40,10 @@ impl StoreRef {
 	/// The store entity this consumer is bound to.
 	pub fn store(&self) -> Entity { self.0 }
 
-	/// Read a store component an entity materializes asynchronously: the erased
-	/// [`BlobStore`](crate::prelude::BlobStore) a declaration lands, or the
-	/// writer a consumer derives from one, ie the `AnalyticsStore` beside an
-	/// `AnalyticsConfig`. A table store is resolved by `TableStore::declared`,
-	/// whose error says how to declare one.
+	/// Read a store component an entity materializes asynchronously, ie the
+	/// erased [`BlobStore`](crate::prelude::BlobStore) a declaration lands. A
+	/// table store is resolved by `TableStore::declared`, whose error says how
+	/// to declare one, and a package's own tables by `PackageTableStore`.
 	///
 	/// A declaration's runtime half lands through the command queue (the
 	/// ancestry a stack scope resolves against arrives with the rest of the

@@ -664,14 +664,15 @@ mod test {
 		}
 	}
 
-	/// The declarations the served site reaches by `bx:ref` (its stores, its
-	/// ssh host key) are declared OUTSIDE every `bx:cfg`-excluded branch of the
-	/// entry, so the lean binary still binds them.
+	/// The declarations the served site reaches (its package tables, its
+	/// archive, its ssh host key) are declared OUTSIDE every
+	/// `bx:cfg`-excluded branch of the entry, so the lean binary still binds
+	/// them.
 	///
 	/// REGRESSION: `site/main.bsx` carried its `bx:cfg` on the `<Stack>` itself,
 	/// excluding the analytics store along with the deploy verbs. The served
-	/// binary bound `StoreRef($analytics)` to a placeholder nothing built, the
-	/// store never attached, and every analytics event on prod was dropped with
+	/// binary bound its analytics to a placeholder nothing built, the store
+	/// never attached, and every analytics event on prod was dropped with
 	/// nothing but a boot-time log line to show for it.
 	#[beet_core::test]
 	fn site_stores_survive_the_lean_binary() {
@@ -681,7 +682,8 @@ mod test {
 		.unwrap();
 		let nodes =
 			BsxNode::parse_document(&source, &BsxParseConfig::bsx()).unwrap();
-		// every declared `bx:ref`, and whether a `bx:cfg` ancestor guards it
+		// every declared `bx:ref` and table block, and whether a `bx:cfg`
+		// ancestor guards it
 		fn declared_refs(
 			nodes: &[BsxNode],
 			under_cfg: bool,
@@ -703,13 +705,16 @@ mod test {
 				if let Some(name) = attr("bx:ref") {
 					out.push((name, under_cfg));
 				}
+				if el.tag == "DynamoTableBlock" {
+					out.push((el.tag.clone(), under_cfg));
+				}
 				declared_refs(&el.children, under_cfg, out);
 			}
 		}
 		let mut refs = Vec::new();
 		declared_refs(&nodes, false, &mut refs);
 		// the host key too: the serving binary's ssh terminal reads it
-		for name in ["analytics", "archive", "ssh_host_key"] {
+		for name in ["DynamoTableBlock", "archive", "ssh_host_key"] {
 			refs.iter()
 				.find(|(declared, _)| declared == name)
 				.unwrap()
@@ -894,11 +899,11 @@ mod test {
 			r#"<Fragment>
 				<Route path="jobs" {HttpServer}>
 					<Router>
-						<Route path="rollup" {AnalyticsRollupJob{analytics: $analytics, archive: $archive}}/>
+						<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
 					</Router>
 				</Route>
 				<Stack>
-					<DynamoTableBlock bx:ref="analytics" label="events"/>
+					<DynamoTableBlock label="events" {PackageTableStore}/>
 					<S3BucketBlock bx:ref="archive" label="archive" deploy_versioned=false runtime_write=true object_versioning=true/>
 					<!-- the package store the job boots from, deploy-versioned like
 					     every served store: the job dispatches a route of the same
@@ -936,14 +941,17 @@ mod test {
 			.http()
 			.xpect_false();
 
-		// the job names its two stores as its own fields, and each resolves to
-		// the declaration whose name the deploy provisions
-		let (job, events, archive) = world
+		// the job names its archive as its own field, and its tables are the
+		// package's designated ones, each the declaration whose name the
+		// deploy provisions
+		let (job, archive) = world
 			.query::<(Entity, &AnalyticsRollupJob)>()
 			.single(&world)
-			.map(|(job, refs)| {
-				(job, refs.analytics.unwrap(), refs.archive.unwrap())
-			})
+			.map(|(job, refs)| (job, refs.archive.unwrap()))
+			.unwrap();
+		let events = world
+			.query_filtered::<Entity, With<PackageTableStore>>()
+			.single(&world)
 			.unwrap();
 		world
 			.entity(job)

@@ -45,6 +45,22 @@ use bevy::ecs::world::DeferredWorld;
 pub struct PackageStore;
 
 impl PackageStore {
+	/// The runtime's own package rooted at an entity: `store` as its package
+	/// store, its [`PackageFiles`] and the marker, what a launch's entry load
+	/// lands, for a runtime composed without one and its tests.
+	///
+	/// # Example
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_net::prelude::*;
+	/// let mut world = StorePlugin.into_world();
+	/// let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+	/// world.entity(root).get::<PackageFiles>().unwrap().root().xpect_eq(Some(root));
+	/// ```
+	pub fn root(store: BlobStore) -> impl Bundle {
+		(store.clone(), PackageFiles::new(store), PackageStore)
+	}
+
 	/// The runtime's package store, erroring when no entity carries one.
 	///
 	/// # Example

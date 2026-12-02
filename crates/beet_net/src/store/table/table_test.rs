@@ -152,6 +152,8 @@ pub async fn run_rows(store: &TableStore) {
 	atomic_apply(&store).await;
 	indexes(&store).await;
 	expiry(&store).await;
+	#[cfg(feature = "std")]
+	kv(&store).await;
 }
 
 /// Runs the cases a record-only backend (a PDS) answers: record tables,
@@ -682,6 +684,212 @@ async fn atomic_apply(store: &TableStore) {
 		.unwrap();
 	rows.list().await.unwrap().xpect_empty();
 	others.list().await.unwrap().xpect_empty();
+}
+
+/// Two structs of one shape, told apart by their type tag alone.
+#[cfg(feature = "std")]
+mod shapes {
+	use serde::Deserialize;
+	use serde::Serialize;
+	/// A point.
+	#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+	pub struct Point {
+		pub x: i64,
+		pub y: i64,
+	}
+	/// A second module's `Point`, its full path the only difference.
+	pub mod other {
+		use serde::Deserialize;
+		use serde::Serialize;
+		/// A point of the same shape.
+		#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+		pub struct Point {
+			pub x: i64,
+			pub y: i64,
+		}
+	}
+}
+
+/// The typed key-value view over this backend: round trips, strict type
+/// tags, preconditions, increments and a key-value write composed with a row
+/// in one batch. Leaves the store as empty as it found it.
+#[cfg(feature = "std")]
+async fn kv(store: &TableStore) {
+	use shapes::Point;
+	let kv = PackageKvStore::new(store.clone());
+	let key = |text: &str| Nsid::parse(text).unwrap();
+	let point = key("org.beet.test#point");
+	let count = key("org.beet.test#count");
+
+	// values of every shape read back as written
+	let samples = key("org.beet.test#samples");
+	kv.put(&samples, &vec![0.1, 1e300, f64::MIN_POSITIVE])
+		.await
+		.unwrap();
+	kv.get::<Vec<f64>>(&samples)
+		.await
+		.unwrap()
+		.xpect_eq(Some(vec![0.1, 1e300, f64::MIN_POSITIVE]));
+	kv.put(&samples, &()).await.unwrap();
+	kv.get::<()>(&samples).await.unwrap().xpect_eq(Some(()));
+	kv.put(&samples, &Some("text".to_string())).await.unwrap();
+	kv.get::<Option<String>>(&samples)
+		.await
+		.unwrap()
+		.xpect_eq(Some(Some("text".into())));
+	let bytes =
+		value!({ "raw": (Value::Bytes(vec![0, 159, 255])), "max": (u64::MAX) });
+	kv.put(&samples, &bytes).await.unwrap();
+	kv.get::<Value>(&samples)
+		.await
+		.unwrap()
+		.xpect_eq(Some(bytes));
+
+	// a type tag is the full path, generics included, never the shape
+	kv.put(&point, &Point { x: 1, y: 2 }).await.unwrap();
+	kv.get::<Point>(&point)
+		.await
+		.unwrap()
+		.xpect_eq(Some(Point { x: 1, y: 2 }));
+	kv.get::<shapes::other::Point>(&point)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("org.beet.test#point")
+		.xpect_contains("shapes::Point")
+		.xpect_contains("other::Point");
+	kv.get::<Value>(&point).await.unwrap_err();
+	kv.put(&samples, &vec![1u8, 2]).await.unwrap();
+	kv.get::<Vec<u16>>(&samples).await.unwrap_err();
+	kv.get::<Vec<u8>>(&samples)
+		.await
+		.unwrap()
+		.xpect_eq(Some(vec![1, 2]));
+
+	// raw inspection names the tag, and decoding as another type is explicit
+	let entry = kv.get_entry(&point).await.unwrap().unwrap();
+	entry.r#type().clone().xpect_eq(KvEntry::type_of::<Point>());
+	entry
+		.clone()
+		.into_value()
+		.into_serde::<shapes::other::Point>()
+		.unwrap()
+		.xpect_eq(shapes::other::Point { x: 1, y: 2 });
+	kv.get_with_cid::<Point>(&point)
+		.await
+		.unwrap()
+		.unwrap()
+		.1
+		.xpect_eq(entry.cid().clone());
+
+	// an unconditional put may change the type, a conditional one swaps
+	let cid = kv.put(&point, &7u64).await.unwrap();
+	kv.get::<u64>(&point).await.unwrap().xpect_eq(Some(7));
+	kv.put_if(&point, &8u64, Precondition::Absent)
+		.await
+		.xpect_conflict();
+	kv.put_if(&point, &8u64, Precondition::Matches(Cid::raw(b"x")))
+		.await
+		.xpect_conflict();
+	let cid = kv
+		.put_if(&point, &8u64, Precondition::Matches(cid))
+		.await
+		.unwrap();
+	kv.remove_if(&point, Precondition::Matches(Cid::raw(b"x")))
+		.await
+		.xpect_conflict();
+	kv.remove_if(&point, Precondition::Matches(cid))
+		.await
+		.unwrap();
+	kv.get::<u64>(&point).await.unwrap().xpect_none();
+
+	// a missing counter starts at zero, a mismatched one is never reset
+	kv.increment(&count, 1).await.unwrap().xpect_eq(1);
+	kv.increment(&count, 2).await.unwrap().xpect_eq(3);
+	kv.put(&point, &"seven".to_string()).await.unwrap();
+	kv.increment(&point, 1).await.unwrap_err();
+	kv.get::<String>(&point)
+		.await
+		.unwrap()
+		.xpect_eq(Some("seven".into()));
+
+	// concurrent increments through clones of the handle lose nothing
+	let results = (0..8)
+		.map(|_| {
+			let kv = kv.clone();
+			let count = count.clone();
+			async move { kv.increment(&count, 1).await }
+		})
+		.xmap(async_ext::try_join_all)
+		.await
+		.unwrap();
+	let mut results = results;
+	results.sort();
+	results.xpect_eq((4..=11).collect::<Vec<u64>>());
+
+	// a malformed row is an error naming its key, never a value
+	let malformed = key("org.beet.test#malformed");
+	store
+		.put(
+			PackageKvStore::spec(),
+			StoredRow::new(
+				malformed.as_str(),
+				Row::from_value(value!({ "value": 1 })).unwrap(),
+			)
+			.unwrap(),
+			Precondition::Any,
+		)
+		.await
+		.unwrap();
+	kv.get::<u64>(&malformed)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("org.beet.test#malformed")
+		.xpect_contains("malformed");
+
+	// a key-value write composes with a row of the partition, both or neither
+	if store.supports(Capability::AtomicApply) {
+		let rows = store.table::<NamedRow>();
+		let created = key("org.beet.test#created");
+		let batch = |row_precondition: Precondition| {
+			vec![
+				PackageKvStore::put_write(
+					&created,
+					&1u64,
+					Precondition::Absent,
+				)
+				.unwrap(),
+				rows.put_write(NamedRow::new("receipt", 1), row_precondition)
+					.unwrap(),
+			]
+		};
+		store
+			.apply(batch(Precondition::Matches(Cid::raw(b"x"))))
+			.await
+			.xpect_conflict();
+		kv.get::<u64>(&created).await.unwrap().xpect_none();
+		store.apply(batch(Precondition::Absent)).await.unwrap();
+		kv.get::<u64>(&created).await.unwrap().xpect_eq(Some(1));
+		rows.get("receipt").await.unwrap().xpect_some();
+		store
+			.apply(vec![
+				PackageKvStore::remove_write(&created, Precondition::Any),
+				rows.remove_write("receipt", Precondition::Any),
+			])
+			.await
+			.unwrap();
+	}
+
+	for key in [&point, &count, &samples, &malformed] {
+		kv.remove(key).await.unwrap();
+	}
+	store
+		.scan(PackageKvStore::spec(), Scan::default())
+		.await
+		.unwrap()
+		.rows
+		.xpect_empty();
 }
 
 /// A late SQLite index-creation error rolls back earlier writes, unlike a

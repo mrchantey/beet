@@ -3,7 +3,8 @@
 //!
 //! One [`AnalyticsEvent`] type (built on beet's [`Value`]) spans every
 //! transport, each event a row of the `analytics_event` table in the
-//! declared [`TableStore`] the moment it happens ([`AnalyticsStore`]). The
+//! package's own tables ([`PackageTableStore`]) the moment it happens
+//! ([`AnalyticsStore`]). The
 //! nightly [`AnalyticsRollupJob`] reduces each complete day to
 //! `analytics_rollup` rows and archives cold days to a bucket as SQLite files
 //! ([`TableArchive`]). Its [`AnalyticsEventKind`]
@@ -45,8 +46,9 @@ pub use store::*;
 /// and the geoip country database.
 ///
 /// Inert until an [`AnalyticsConfig`] is spawned (the on-switch): its insertion
-/// resolves the [`AnalyticsStore`] onto that same entity, so a plain beet app
-/// with this plugin still does nothing. Once a config is present, terminal page views and web
+/// resolves the [`AnalyticsStore`] over its package's tables
+/// ([`PackageTableStore`]) onto that same entity, so a plain beet app with
+/// this plugin still does nothing. Once a config is present, terminal page views and web
 /// beacons persist automatically; the per-request
 /// [`AnalyticsEventKind::Request`] log additionally honors the config (recording
 /// on by default, raw ip off by default).
@@ -58,9 +60,9 @@ pub use store::*;
 pub fn analytics_plugin(app: &mut App) {
 	app.register_type::<AnalyticsConfig>()
 		.register_type::<GeoIpDb>()
-		// the nightly job, which names its two stores as its own fields, so
-		// `<Route path="rollup" {AnalyticsRollupJob{analytics: $analytics,
-		// archive: $archive}}/>` authors from markup
+		// the nightly job over its package's tables, naming its archive as
+		// its own field, so `<Route path="rollup"
+		// {AnalyticsRollupJob{archive: $archive}}/>` authors from markup
 		.register_type::<AnalyticsRollupJob>()
 		.add_observer(GeoIpDb::load_on_add)
 		.add_observer(store::spawn_store_on_config)

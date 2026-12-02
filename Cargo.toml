@@ -573,6 +573,9 @@ rds_postgres_block = ["vpc_block", "beet_infra?/rds_postgres_block"]
 # member/mailbox/alias inputs it is authored from, on the vpc.
 mail = ["vpc_block", "cloudflare_dns", "beet_infra?/mail"]
 bindings_aws_common = ["infra","beet_infra?/bindings_aws_common"]
+# The `<DynamoTableBlock/>` declaration, which a package designating its tables
+# on one needs registered in every binary that reads them.
+bindings_aws_dynamo = ["infra","beet_infra?/bindings_aws_dynamo"]
 bindings_aws_all = ["infra","beet_infra?/bindings_aws_all"]
 bindings_cloudflare_common = ["infra","beet_infra?/bindings_cloudflare_common"]
 # Opt-in Cloudflare DNS + load-balancer failover for the AWS blocks (eg a Fargate

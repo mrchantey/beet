@@ -22,8 +22,8 @@ use beet_net::prelude::*;
 /// and a [`JsonTableStore`] over the host's local stand-in locally, rows alone
 /// either way: one declaration and nothing to keep in agreement.
 ///
-/// Authored directly from markup, ie
-/// `<DynamoTableBlock bx:ref="analytics" label="analytics"/>`.
+/// Authored directly from markup, ie `<DynamoTableBlock label="events"
+/// {PackageTableStore}/>` for the tables a package keeps its runtime rows in.
 #[derive(
 	Debug, Clone, Get, SetWith, Serialize, Deserialize, Component, Reflect,
 )]

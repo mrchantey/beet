@@ -289,25 +289,31 @@ mod stalled_store_test {
 			// a parked write lands after the test is over and its read-back
 			// fails by design, which is a report, not a panic on the pool
 			app.set_error_handler(bevy::ecs::error::warn);
-			let store = app
-				.world_mut()
-				.spawn(
-					JsonTableStore::over(BlobStore::new(StalledStore {
-						started: store_started,
-					}))
-					.unwrap(),
-				)
-				.id();
-			// the server owns the boot, the analytics router is its dispatch child
-			app.world_mut().spawn((server, on_spawn, children![(
-				Router,
-				AnalyticsConfig::default(),
-				StoreRef(store),
-				AnalyticsMiddleware::default(),
-				children![render_action::fixed_func_route("about", || rsx! {
-					<p>"About"</p>
-				})],
-			)]));
+			// the server owns the boot, the analytics router is its dispatch
+			// child, both in the package whose tables never land a write
+			app.world_mut().spawn((
+				PackageStore::root(BlobStore::temp()),
+				children![
+					(
+						JsonTableStore::over(BlobStore::new(StalledStore {
+							started: store_started,
+						}))
+						.unwrap(),
+						PackageTableStore,
+					),
+					(server, on_spawn, children![(
+						Router,
+						AnalyticsConfig::default(),
+						AnalyticsMiddleware::default(),
+						children![render_action::fixed_func_route(
+							"about",
+							|| rsx! {
+								<p>"About"</p>
+							}
+						)],
+					)]),
+				],
+			));
 			app.run();
 		});
 
@@ -367,17 +373,20 @@ mod test {
 		world.add_observer(move |ev: On<AnalyticsEvent>| {
 			captured.lock().unwrap().push(ev.event().clone());
 		});
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 		// without `json` there are no tables and nothing records
 		#[cfg(feature = "json")]
-		let store = world.spawn(InMemoryTableStore::new()).flush();
-		#[cfg(not(feature = "json"))]
-		let store = world.spawn_empty().flush();
+		world.spawn((
+			ChildOf(root),
+			InMemoryTableStore::new(),
+			PackageTableStore,
+		));
 		world
 			.spawn((
+				ChildOf(root),
 				Router,
 				AnalyticsConfig::default(),
 				GeoIp::from_table([(NZ_IP.parse().unwrap(), "NZ")]),
-				StoreRef(store),
 				AnalyticsMiddleware::default(),
 				children![render_action::fixed_func_route("about", || rsx! {
 					<p>"About"</p>

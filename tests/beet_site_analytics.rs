@@ -4,7 +4,8 @@
 //! the same store without dropping prior data.
 //!
 //! This exercises the full path the unit tests only touch in pieces: emitter ->
-//! the `On<AnalyticsEvent>` observer -> the `AnalyticsStore`. The deploy skill's
+//! the `On<AnalyticsEvent>` observer -> the `AnalyticsStore` over the package's
+//! designated tables (`PackageTableStore`). The deploy skill's
 //! check `e` verifies the same flow against the live remote store.
 beet::test_main!();
 
@@ -26,19 +27,20 @@ async fn seeded_store() -> (AnalyticsStore, Uuid) {
 	(store, prior_id)
 }
 
-/// A router with analytics enabled over `store`, its beacon route and one
-/// content route.
-/// Co-locating the store with the `AnalyticsConfig` makes the config's bootstrap
-/// a no-op, so the test controls (and can read back) the exact store.
+/// A router with analytics enabled, its beacon route and one content route,
+/// in a package designating `store`'s tables as its own, so the config
+/// resolves exactly the store the test reads back.
 async fn analytics_world(store: AnalyticsStore) -> (World, Entity) {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	world.insert_resource(pkg_config!());
+	let package = world.spawn(PackageStore::root(BlobStore::temp())).id();
+	world.spawn((ChildOf(package), store.store().clone(), PackageTableStore));
 	let root = world
 		.spawn((
+			ChildOf(package),
 			Router::with_defaults(),
 			AnalyticsConfig::default(),
 			AnalyticsMiddleware::default(),
-			store,
 			children![
 				render_action::fixed_func_route("about", || rsx! {
 					<p>"About"</p>
@@ -47,6 +49,15 @@ async fn analytics_world(store: AnalyticsStore) -> (World, Entity) {
 			],
 		))
 		.flush();
+	// the config lands its store over the package tables
+	AsyncRunner::settle_async_tasks(&mut world).await;
+	world
+		.entity(root)
+		.get::<AnalyticsStore>()
+		.unwrap()
+		.store()
+		.same(store.store())
+		.xpect_true();
 	(world, root)
 }
 
