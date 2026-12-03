@@ -64,7 +64,9 @@ policy (`CacheHeadersMiddleware` + `CacheHeaders` mark html pages edge-cacheable
 which the Cloudflare proxy honors and the deploy/sync purge refreshes).
 Every route the site serves is one it names: `<Status/>` answers the runtime's
 state at `/status` (a page, or json for the health check),
-`<AnalyticsBeacon/>` takes the page views the analytics script posts, and
+`<AnalyticsBeacon/>` takes the page views the analytics script posts,
+`<RecordVisit/>` the page loads the layout's recorder posts, counted in the
+package tables apart from analytics, and
 `<ClientIoRoute/>` is the channel `--watch` reloads a browser over, in a binary
 that has one. `<RoutesDir/>` serves the `routes/` pages, listed when the
 package compiles, and `<AssetsDir
@@ -392,6 +394,9 @@ binary serves the records and the comments (`atproto`).
 			<!-- the address every page's server islands are fetched from,
 			     `/_server-islands/<page>/<name>`, listed by none of the above -->
 			<ServerIslands/>
+			<!-- `POST /_visit`, each page load the layout's `<VisitRecorder/>`
+			     announces, answering the home page's `visits` island -->
+			<RecordVisit/>
 			<!-- the blog as a standard.site publication on `beet.org`'s public repo,
 			     one document per dated post. The served half reads the index
 			     `social/publish` commits at `derived/standard-site.json`: the

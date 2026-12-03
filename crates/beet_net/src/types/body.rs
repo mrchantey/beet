@@ -16,6 +16,7 @@
 //! let body = Body::stream(stream);
 //! ```
 
+use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::tasks::futures_lite::StreamExt;
 use bytes::Bytes;
@@ -176,6 +177,28 @@ impl Body {
 				Ok(buffer.freeze())
 			}
 		}
+	}
+
+	/// [`into_bytes`](Self::into_bytes), refusing a body longer than `max`
+	/// bytes as it arrives, so a public route never buffers more than it
+	/// reads.
+	///
+	/// ## Errors
+	///
+	/// Errors with a `413` [`HttpError`] past `max` bytes.
+	pub async fn into_bytes_within(mut self, max: usize) -> Result<Bytes> {
+		let mut buffer = bytes::BytesMut::new();
+		while let Some(chunk) = self.next().await? {
+			if buffer.len() + chunk.len() > max {
+				return Err(HttpError::new(
+					StatusCode::CONTENT_TOO_LARGE,
+					format!("the body is longer than {max} bytes"),
+				)
+				.into());
+			}
+			buffer.extend_from_slice(&chunk);
+		}
+		buffer.freeze().xok()
 	}
 
 	/// Consumes the body and returns the content as a UTF-8 string.

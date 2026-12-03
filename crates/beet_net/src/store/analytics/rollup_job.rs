@@ -319,8 +319,15 @@ mod test {
 	}
 
 	async fn recorded(events: &[AnalyticsEvent]) -> AnalyticsStore {
-		let store =
-			AnalyticsStore::new(TableStore::new(InMemoryTableStore::new()));
+		recorded_in(TableStore::new(InMemoryTableStore::new()), events).await
+	}
+
+	/// `events` recorded in `tables`.
+	async fn recorded_in(
+		tables: TableStore,
+		events: &[AnalyticsEvent],
+	) -> AnalyticsStore {
+		let store = AnalyticsStore::new(tables);
 		for event in events {
 			store.record(event.clone()).await.unwrap();
 		}
@@ -382,13 +389,20 @@ mod test {
 	}
 
 	/// A day past the window is archived into its own file and leaves the
-	/// table, its aggregate kept; the summary still counts it.
+	/// table, its aggregate kept; the summary still counts it, and the rest
+	/// of the package tables, a key-value entry among them, are untouched.
 	#[cfg(feature = "sqlite")]
 	#[beet_core::test]
 	async fn archives_cold_days() {
-		let store =
-			recorded(&[page_view(40, "/cold", 1), page_view(1, "/warm", 2)])
-				.await;
+		let tables = TableStore::new(InMemoryTableStore::new());
+		let kv = PackageKvStore::new(tables.clone());
+		let visits = Nsid::parse("org.beet.home#visitCount").unwrap();
+		kv.put(&visits, &7u64).await.unwrap();
+		let store = recorded_in(tables, &[
+			page_view(40, "/cold", 1),
+			page_view(1, "/warm", 2),
+		])
+		.await;
 		let archive = BlobStore::temp();
 		let report =
 			AnalyticsRollupRun::new(store.clone(), Some(archive.clone()))
@@ -424,6 +438,7 @@ mod test {
 			.unwrap()
 			.retired
 			.xpect_eq(0);
+		kv.get::<u64>(&visits).await.unwrap().xpect_eq(Some(7));
 	}
 
 	/// The job runs in a Worker under `wrangler dev`, its events in Durable

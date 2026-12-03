@@ -28,7 +28,7 @@ pub async fn ScenePage(
 	ScenePage::serve(
 		&cx.caller,
 		cx.input.parts().clone(),
-		LiveSurface::of(&cx.input),
+		cx.input.extensions.clone(),
 		document,
 	)
 	.await
@@ -43,12 +43,12 @@ impl ScenePage {
 	}
 
 	/// Activate `document` onto a fresh render root for the request `parts` to
-	/// `caller`, the route serving it, built for `surface`
-	/// ([`RequestContext::surface`]).
+	/// `caller`, the route serving it, carrying the request's `extensions`
+	/// ([`RequestContext::extensions`]).
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
 		parts: RequestParts,
-		surface: Option<Entity>,
+		extensions: Extensions,
 		document: FwdPath,
 	) -> Result<PageRequest> {
 		let route = caller.id();
@@ -74,7 +74,7 @@ impl ScenePage {
 				PageRoot::carry(world, route, content);
 				let cx =
 					RequestContext::of_route(world, parts, content, route)?
-						.with_surface(surface);
+						.with_extensions(extensions);
 				// the page is a request scoped render like the layout around
 				// it, so its own build gets the same context: that is what lets
 				// a route aware widget (`<RouteIndex/>`) live in the CONTENT

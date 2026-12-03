@@ -82,8 +82,9 @@ pub struct NewSessionOptions {
 	/// A profile directory to run the browser on, so cookies, storage and
 	/// logins outlive the session: chrome's `--user-data-dir`, firefox's
 	/// `-profile`. Created owner-only if missing, since a profile holds
-	/// session cookies. `None`, the default, is the driver's own temporary
-	/// profile, gone with the session.
+	/// session cookies. `None`, the default, is a temporary profile the
+	/// session owns and removes once its last handle drops, never the
+	/// driver's own, which a driver killed before it quits leaves behind.
 	#[set_with(unwrap_option)]
 	user_data_dir: Option<AbsPath>,
 }
@@ -154,9 +155,15 @@ impl Client {
 			"webSocketUrl": true
 		});
 
-		if let Some(dir) = &opts.user_data_dir {
-			fs_ext::create_dir_private(dir)?;
-		}
+		// a profile of the session's own unless the caller keeps one
+		let owned_profile = match &opts.user_data_dir {
+			Some(dir) => {
+				fs_ext::create_dir_private(dir)?;
+				None
+			}
+			None => Some(TempDir::new()?),
+		};
+		let profile = opts.user_data_dir.as_ref().or(owned_profile.as_deref());
 		match self.provider {
 			Provider::Chromedriver => {
 				let mut args = vec![
@@ -177,7 +184,7 @@ impl Client {
 				if opts.disable_gpu {
 					args.push("--disable-gpu".to_string());
 				}
-				if let Some(dir) = &opts.user_data_dir {
+				if let Some(dir) = profile {
 					args.push(format!("--user-data-dir={dir}"));
 				}
 				args.extend(opts.extra_args.iter().cloned());
@@ -192,7 +199,7 @@ impl Client {
 					// geckodriver expects "-headless"
 					args.push("-headless".to_string());
 				}
-				if let Some(dir) = &opts.user_data_dir {
+				if let Some(dir) = profile {
 					args.push("-profile".to_string());
 					args.push(dir.to_string());
 				}
@@ -226,7 +233,8 @@ impl Client {
 			res["value"]["capabilities"]["webSocketUrl"].as_str()?;
 
 		let driver_url = self.base_url();
-		Session::connect(&driver_url, session_id, socket_url).await
+		Session::connect(&driver_url, session_id, socket_url, owned_profile)
+			.await
 	}
 }
 

@@ -519,7 +519,7 @@ impl PdsProvider for DryRunPds {
 /// The dry repo of each account one run writes to, carried in its request's
 /// [`Extensions`] so every step a sequence threads the request through
 /// writes to, and reads from, the same dry repos.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct DryRunRepos(HashMap<Did, Pds>);
 
 impl DryRunRepos {

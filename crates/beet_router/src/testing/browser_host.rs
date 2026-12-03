@@ -312,14 +312,25 @@ impl BrowserHost {
 			.collect()
 	}
 
-	/// The tab's rendered text, no-break spaces as spaces.
+	/// The tab's rendered text, no-break spaces as spaces, empty while a
+	/// page between documents has none to read ([`BiDiError::is_transient`]).
 	async fn text(&self) -> String {
-		self.evaluate_value("document.body ? document.body.innerText : ''")
+		match self
+			.evaluate_value("document.body ? document.body.innerText : ''")
 			.await
-			.unwrap()
-			.as_str()
-			.unwrap_or_default()
-			.replace('\u{a0}', " ")
+		{
+			Ok(text) => {
+				text.as_str().unwrap_or_default().replace('\u{a0}', " ")
+			}
+			Err(err)
+				if err
+					.downcast_ref::<BiDiError>()
+					.is_some_and(BiDiError::is_transient) =>
+			{
+				String::new()
+			}
+			Err(err) => panic!("the tab's text did not read: {err}"),
+		}
 	}
 
 	/// Poll `done` over the tab's text until it passes, else fail naming

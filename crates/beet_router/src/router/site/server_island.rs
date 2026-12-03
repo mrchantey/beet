@@ -205,50 +205,77 @@ async fn respond_island(
 		return Err(HttpError::not_found().into());
 	};
 	let (name, page) = (name.clone(), page.to_vec());
-	ServerIsland::assert_name(&name)?;
-	// the page's own request: its path, never the island route's capture
+	// the page's own request, never the island route's capture
 	request.params_mut().remove(ISLAND_PATH_PARAM);
-	request.url_mut().set_path(page.clone());
-	let not_found = || {
-		HttpError::new(
-			StatusCode::NOT_FOUND,
-			format!("no page at `/{}` to hold an island", page.join("/")),
-		)
-	};
-	let node = LivePage::find_route(&route, page.clone())
-		.await?
-		.filter(ActionNode::is_scene)
-		.ok_or_else(not_found)?;
-	if hides_draft(route.world(), node.entity, BootstrapConfig::get().is_prod())
-		.await
-	{
-		return Err(not_found().into());
-	}
-	let media_type =
-		LivePage::negotiate(route.world(), request.parts()).await?;
-	let scope = IslandScope::Only(name.clone());
-	let (bytes, policy) =
-		LivePage::prepare_route_with(&route, node, request, scope)
+	ServerIsland::respond(&route, page, name, request).await
+}
+
+impl ServerIsland {
+	/// Build the page at `page` as its own route does for `request`, matched
+	/// in the route tree `router` sits in, and answer its island `name`
+	/// alone: led by its fragment styles, named in [`Self::HEADER`] and
+	/// carrying the island's own [`CacheHeaders`], `no-store` when it has
+	/// none. The island route's one renderer, shared by an action answering
+	/// with an island it changed (`RecordVisit`), whose `request` carries
+	/// what it committed in its extensions.
+	///
+	/// ## Errors
+	///
+	/// Errors with a `404` when no page is at `page`, the page is a draft
+	/// hidden here, or it holds no island `name`.
+	pub(crate) async fn respond(
+		router: &AsyncEntity,
+		page: Vec<SmolStr>,
+		name: SmolStr,
+		mut request: Request,
+	) -> Result<Response> {
+		Self::assert_name(&name)?;
+		request.url_mut().set_path(page.clone());
+		let not_found = || {
+			HttpError::new(
+				StatusCode::NOT_FOUND,
+				format!("no page at `/{}` to hold an island", page.join("/")),
+			)
+		};
+		let node = LivePage::find_route(router, page.clone())
 			.await?
-			.release_after(async |live| {
-				let bytes = live.render(&media_type).await?;
-				let policy = live.root_component::<CacheHeaders>().await;
-				(bytes, policy).xok()
-			})
-			.await?;
-	let cache_control = policy
-		.unwrap_or_else(CacheHeaders::no_store)
-		.value(Some(media_type));
-	let mut response = Response::ok().with_media(bytes);
-	response
-		.parts
-		.headers
-		.set_raw(ServerIsland::HEADER, name.to_string());
-	response
-		.parts
-		.headers
-		.set::<header::CacheControl>(cache_control);
-	response.xok()
+			.filter(ActionNode::is_scene)
+			.ok_or_else(not_found)?;
+		if hides_draft(
+			router.world(),
+			node.entity,
+			BootstrapConfig::get().is_prod(),
+		)
+		.await
+		{
+			return Err(not_found().into());
+		}
+		let media_type =
+			LivePage::negotiate(router.world(), request.parts()).await?;
+		let scope = IslandScope::Only(name.clone());
+		let (bytes, policy) =
+			LivePage::prepare_route_with(router, node, request, scope)
+				.await?
+				.release_after(async |live| {
+					let bytes = live.render(&media_type).await?;
+					let policy = live.root_component::<CacheHeaders>().await;
+					(bytes, policy).xok()
+				})
+				.await?;
+		let cache_control = policy
+			.unwrap_or_else(CacheHeaders::no_store)
+			.value(Some(media_type));
+		let mut response = Response::ok().with_media(bytes);
+		response
+			.parts
+			.headers
+			.set_raw(Self::HEADER, name.to_string());
+		response
+			.parts
+			.headers
+			.set::<header::CacheControl>(cache_control);
+		response.xok()
+	}
 }
 
 #[cfg(test)]

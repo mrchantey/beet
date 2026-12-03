@@ -220,6 +220,10 @@ impl Plugin for StorePlugin {
 		app.register_type::<SqliteStore>()
 			.register_type::<SqliteBlobStore>();
 
+		// tables in process memory, so a scratch runtime or a test's entry
+		// declares `<InMemoryTableStore/>`
+		app.register_type::<InMemoryTableStore>();
+
 		// partitions as Durable Objects (natively a partition host), so a
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]

@@ -184,8 +184,8 @@ webbrowser = { version = "1", optional = true }
 # `rand` feature mints the name of), since a store walk is exactly what they are
 # asserting.
 beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
-# the standard.site tests read a record's wire form, json, in every build
-# carrying the records, `json` or not
+# `FaultyTableStore`: a page's tables failing on cue
+beet_net = { workspace = true, features = ["testing"] }
 # the vendored fixi's digest, checked against its pinned integrity
 sha2.workspace = true
 base64.workspace = true

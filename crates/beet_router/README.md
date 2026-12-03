@@ -171,9 +171,9 @@ No route is implicit, the runtime's own included: a router serves what its entry
 A server island is a named region of a page whose content renders live, so a page the edge holds for a week still shows a count or a thread from the last minute. The island contains its content, held unbuilt, and a `slot="fallback"` child shown until it arrives:
 
 ```bsx
-<ServerIsland name="visits" {CacheHeaders{edge_max_age: "60s"}}>
-	<VisitCount/>
-	<span slot="fallback">counting visits</span>
+<ServerIsland name="comments" {CacheHeaders{edge_max_age: "60s"}}>
+	<StandardSiteComments/>
+	<StandardSiteReplyLink slot="fallback"/>
 </ServerIsland>
 ```
 
@@ -205,7 +205,25 @@ An island's browser options are attributes, each an `fx-*` attribute of one mana
 
 A page load is one DOM event, `beet:page-load` (`IslandControl::PAGE_LOAD`): the island script dispatches it once as a served document loads, and a booted tab once per in-world navigation it commits, never for its adoption of the served page, a repaint, a move through history or a reload, each relayed to every control it triggers with a token of its own.
 
-Async island content parks on its build root with `TemplatePending::park_task`, never `Loading`, and its failure rides `TemplateError`: `<VisitCount/>` (the analytics store's visits, read as `beet analytics` reads them) is the worked example, `<StandardSiteComments/>` (an article's comments, the replies to its announcement read from the Bluesky AppView with the `atproto` feature) the second, its fallback the `<StandardSiteReplyLink/>` reading the same index synchronously.
+Async island content parks on its build root with `TemplatePending::park_task`, never `Loading`, and its failure rides `TemplateError`: `<VisitCount/>` is the worked example, `<StandardSiteComments/>` (an article's comments, the replies to its announcement read from the Bluesky AppView with the `atproto` feature) the second, its fallback the `<StandardSiteReplyLink/>` reading the same index synchronously.
+
+### The visit count
+
+A site's visit count is its recorded page loads, a refresh among them: a public hit counter anyone advances by loading a page again, neither a count of people nor analytics' sessions, which it never reads. The count is the `u64` entry `org.beet.home#visitCount` of the package's `PackageKvStore` (`VisitCounter`), so it lives in the package tables beside analytics and outlives every deploy. Three tags wire it:
+
+```bsx
+<!-- the router root, beside <ServerIslands/> -->
+<RecordVisit/>
+<!-- the layout, once, so every page records -->
+<VisitRecorder/>
+<!-- a page showing the count -->
+<ServerIsland name="visits" ignore>
+	<p><VisitCount/> and counting</p>
+	<p slot="fallback">Every visit counts.</p>
+</ServerIsland>
+```
+
+`<VisitRecorder/>` is a hidden managed control posting to `<RecordVisit/>`, `POST /_visit`, on each page load, with a token its page made for that load alone. The route records the load in its package under a receipt keyed by the token, kept for the current and previous UTC day, so a retried request for one load answers its first count and a new load counts again, then answers the page's `visits` island rendered with exactly the count it committed (`CommittedVisits`, carried in the request's extensions), or `204` on a page without one. Every answer is `no-store` while the page around it stays cacheable, and the island's `ignore` means no read of its own races the write. A request another site's page sent is refused (`SameOrigin`). A live terminal records each page it opens or navigates to by the same request in world, and nothing else records: rendering a page, its island or a preview never writes. Elsewhere `<VisitCount/>` reads the count live, zero before the first load, its failure an error never shown as zero.
 
 ## Syndication
 

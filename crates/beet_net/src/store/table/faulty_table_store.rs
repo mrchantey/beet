@@ -1,0 +1,247 @@
+//! [`FaultyTableStore`]: tables failing the operations a test names.
+use crate::prelude::*;
+use alloc::sync::Arc;
+use beet_core::prelude::*;
+use core::sync::atomic::AtomicU8;
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::Ordering;
+
+/// Tables failing the operations they are told to and serving the rest from
+/// the provider they wrap, counting every call: for a test proving a caller
+/// reports a failing backend, survives one, or never replays a write.
+///
+/// Its faults are shared by every clone, so a test can break a store a
+/// runtime already holds and mend it again.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # async fn run() -> Result<()> {
+/// let faulty = FaultyTableStore::new(InMemoryTableStore::new())
+/// 	.with_fault(TableOp::Put, TableFault::Unavailable);
+/// let kv = PackageKvStore::new(TableStore::new(faulty.clone()));
+/// let key = Nsid::parse("org.beet.home#visitCount")?;
+/// kv.increment(&key, 1).await.unwrap_err();
+/// faulty.calls(TableOp::Put).xpect_eq(1);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct FaultyTableStore {
+	/// The provider every operation without a fault reaches.
+	inner: TableStore,
+	/// Each operation's fault, `0` for none, else a [`TableFault`] plus one.
+	faults: Arc<[AtomicU8; TableOp::COUNT]>,
+	/// How many times each operation was called, failed or not.
+	calls: Arc<[AtomicUsize; TableOp::COUNT]>,
+}
+
+/// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableOp {
+	/// [`TableProvider::get_row`].
+	Get,
+	/// [`TableProvider::put_row`].
+	Put,
+	/// [`TableProvider::remove_row`].
+	Remove,
+	/// [`TableProvider::scan_rows`].
+	Scan,
+	/// [`TableProvider::apply`].
+	Apply,
+	/// [`TableProvider::expire_rows`].
+	Expire,
+}
+
+/// How a [`FaultyTableStore`] fails an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableFault {
+	/// The backend cannot be reached, which proves nothing about a write.
+	Unavailable,
+	/// A [`TableError::Conflict`], which proves a write did not land.
+	Conflict,
+}
+
+impl TableOp {
+	const COUNT: usize = 6;
+}
+
+impl TableFault {
+	fn from_code(code: u8) -> Option<Self> {
+		match code {
+			1 => Some(Self::Unavailable),
+			2 => Some(Self::Conflict),
+			_ => None,
+		}
+	}
+
+	fn code(fault: Option<Self>) -> u8 {
+		match fault {
+			None => 0,
+			Some(Self::Unavailable) => 1,
+			Some(Self::Conflict) => 2,
+		}
+	}
+}
+
+impl FaultyTableStore {
+	/// The tables of `inner`, failing nothing yet.
+	pub fn new(inner: impl TableProvider) -> Self {
+		Self {
+			inner: TableStore::new(inner),
+			faults: default(),
+			calls: default(),
+		}
+	}
+
+	/// Fail `op` with `fault` from now on.
+	pub fn with_fault(self, op: TableOp, fault: TableFault) -> Self {
+		self.set_fault(op, Some(fault));
+		self
+	}
+
+	/// Fail `op` with `fault` from now on, `None` to serve it again, in
+	/// every clone.
+	pub fn set_fault(&self, op: TableOp, fault: Option<TableFault>) {
+		self.faults[op as usize]
+			.store(TableFault::code(fault), Ordering::SeqCst);
+	}
+
+	/// How many times `op` was called, failed or not.
+	pub fn calls(&self, op: TableOp) -> usize {
+		self.calls[op as usize].load(Ordering::SeqCst)
+	}
+
+	/// Count a call of `op`, answering its failure, if it has one, as a
+	/// conflict at `key` of `table` or the backend unreachable.
+	fn call(&self, op: TableOp, table: &str, key: &str) -> Option<BevyError> {
+		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+		let code = self.faults[op as usize].load(Ordering::SeqCst);
+		Some(match TableFault::from_code(code)? {
+			TableFault::Unavailable => {
+				bevyhow!("faulty tables: {op:?} unavailable")
+			}
+			TableFault::Conflict => TableError::Conflict {
+				table: table.into(),
+				key: key.into(),
+				expected: Precondition::Any,
+				found: Some(Cid::raw(b"elsewhere")),
+			}
+			.into(),
+		})
+	}
+}
+
+impl StoreBackend for FaultyTableStore {
+	fn id(&self) -> &'static str { "faulty" }
+	fn describe(&self) -> String {
+		format!("faulty tables over {}", self.inner.describe())
+	}
+	fn region(&self) -> Option<String> { None }
+	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
+		self.inner.provider().store_exists()
+	}
+	fn store_create(&self) -> SendBoxedFuture<Result> {
+		self.inner.provider().store_create()
+	}
+	fn store_remove(&self) -> SendBoxedFuture<Result> {
+		self.inner.provider().store_remove()
+	}
+}
+
+/// Answer `err` as the future an operation returns.
+fn fail<T: 'static + Send>(err: BevyError) -> SendBoxedFuture<Result<T>> {
+	Box::pin(async move { Err(err) })
+}
+
+impl TableProvider for FaultyTableStore {
+	fn box_clone_table(&self) -> Box<dyn TableProvider> {
+		Box::new(self.clone())
+	}
+	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
+		Box::new(Self {
+			inner: TableStore::from_box(self.inner.provider().partition(id)),
+			faults: self.faults.clone(),
+			calls: self.calls.clone(),
+		})
+	}
+	fn supports(&self, capability: Capability) -> bool {
+		self.inner.supports(capability)
+	}
+	fn get_row(
+		&self,
+		table: &TableSpec,
+		key: &TableKey,
+	) -> SendBoxedFuture<Result<Option<StoredRow>>> {
+		match self.call(TableOp::Get, &table.name, key) {
+			Some(err) => fail(err),
+			None => self.inner.provider().get_row(table, key),
+		}
+	}
+	fn put_row(
+		&self,
+		table: &TableSpec,
+		row: StoredRow,
+		precondition: Precondition,
+	) -> SendBoxedFuture<Result> {
+		match self.call(TableOp::Put, &table.name, row.key()) {
+			Some(err) => fail(err),
+			None => self.inner.provider().put_row(table, row, precondition),
+		}
+	}
+	fn remove_row(
+		&self,
+		table: &TableSpec,
+		key: &TableKey,
+		precondition: Precondition,
+	) -> SendBoxedFuture<Result> {
+		match self.call(TableOp::Remove, &table.name, key) {
+			Some(err) => fail(err),
+			None => self.inner.provider().remove_row(table, key, precondition),
+		}
+	}
+	fn scan_rows(
+		&self,
+		table: &TableSpec,
+		scan: Scan,
+	) -> SendBoxedFuture<Result<ScanPage>> {
+		match self.call(TableOp::Scan, &table.name, "") {
+			Some(err) => fail(err),
+			None => self.inner.provider().scan_rows(table, scan),
+		}
+	}
+	fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
+		let (table, key) = writes
+			.first()
+			.map(|write| (write.table().name.clone(), write.key().to_string()))
+			.unwrap_or_default();
+		match self.call(TableOp::Apply, &table, &key) {
+			Some(err) => fail(err),
+			None => self.inner.provider().apply(writes),
+		}
+	}
+	fn expire_rows(
+		&self,
+		table: &TableSpec,
+		keys: Vec<TableKey>,
+	) -> SendBoxedFuture<Result> {
+		match self.call(TableOp::Expire, &table.name, "") {
+			Some(err) => fail(err),
+			None => self.inner.provider().expire_rows(table, keys),
+		}
+	}
+	fn holds_blob(&self, event: &BlobEvent) -> bool {
+		self.inner.holds_blob(event)
+	}
+	fn scan_index(
+		&self,
+		table: &TableSpec,
+		index: &TableIndex,
+		scan: IndexScan,
+	) -> SendBoxedFuture<Result<ScanPage>> {
+		match self.call(TableOp::Scan, &table.name, "") {
+			Some(err) => fail(err),
+			None => self.inner.provider().scan_index(table, index, scan),
+		}
+	}
+}

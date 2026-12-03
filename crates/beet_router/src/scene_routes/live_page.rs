@@ -71,19 +71,20 @@ impl LivePage {
 		route: &AsyncEntity,
 		parts: RequestParts,
 	) -> Result<Self> {
-		Self::prepare_with(page, route, parts, None, IslandScope::Inline).await
+		Self::prepare_with(page, route, parts, default(), IslandScope::Inline)
+			.await
 	}
 
-	/// [`prepare`](Self::prepare) for a page built for `surface`, the
-	/// context the island step builds in carrying it
-	/// ([`RequestContext::surface`]), resolving the page's islands as
+	/// [`prepare`](Self::prepare) for a request carrying `extensions`, the
+	/// context the island step builds in carrying them
+	/// ([`RequestContext::extensions`], the surface among them), resolving the page's islands as
 	/// `islands` asks: the island step runs after the layouts and before the
 	/// cascade, an island it makes the root winning over `--root`.
 	pub(crate) async fn prepare_with(
 		page: Entity,
 		route: &AsyncEntity,
 		parts: RequestParts,
-		surface: Option<Entity>,
+		extensions: Extensions,
 		islands: IslandScope,
 	) -> Result<Self> {
 		let params = match RenderParams::of(&parts) {
@@ -128,7 +129,7 @@ impl LivePage {
 					// its router is the one a source fetch re-enters
 					let cx =
 						RequestContext::of_route(world_mut, parts, content, route_id)?
-							.with_surface(surface);
+							.with_extensions(extensions);
 					(rendered, to_despawn, cx).xok()
 				},
 			)
@@ -243,9 +244,9 @@ impl LivePage {
 		request: Request,
 		islands: IslandScope,
 	) -> Result<Self> {
-		let (route, page, parts, surface) =
+		let (route, page, parts, extensions) =
 			Self::build(router, node, request).await?;
-		Self::prepare_with(page, &route, parts, surface, islands).await
+		Self::prepare_with(page, &route, parts, extensions, islands).await
 	}
 
 	/// The route `path` matches in the route tree `router` sits in, `None`
@@ -327,7 +328,7 @@ impl LivePage {
 					.map_or(StatusCode::OK, |status| status.0)
 			})
 			.await;
-		let bytes = Self::prepare_with(page, route, parts, None, islands)
+		let bytes = Self::prepare_with(page, route, parts, default(), islands)
 			.await?
 			.release_after(async |live| live.render(&media_type).await)
 			.await?;
@@ -468,23 +469,23 @@ impl LivePage {
 
 	/// Build the scene route `node` matched for `request` and
 	/// [settle](Self::settle) it, answering the route, the page it built, the
-	/// request's parts with the matched path params merged in and the
-	/// surface it was built for, the request's [`LiveSurface`].
+	/// request's parts with the matched path params merged in and its
+	/// extensions, the [`LiveSurface`] among them.
 	async fn build(
 		router: &AsyncEntity,
 		node: ActionNode,
 		mut request: Request,
-	) -> Result<(AsyncEntity, Entity, RequestParts, Option<Entity>)> {
+	) -> Result<(AsyncEntity, Entity, RequestParts, Extensions)> {
 		// surface matched dynamic segments (`:id`) to the handler
 		node.merge_path_params(&mut request);
 		let parts = request.parts().clone();
-		let surface = LiveSurface::of(&request);
+		let extensions = request.extensions.clone();
 		let route = router.world().entity(node.entity);
 		// the route's own content through its canonical action, skipping the
 		// `ExchangeOverload` adapter that would render and release it
 		let page = route.call::<Request, PageRequest>(request).await?.0;
 		Self::settle(route.world(), page).await?;
-		(route, page, parts, surface).xok()
+		(route, page, parts, extensions).xok()
 	}
 
 	/// Await the async content of `page`, one a route answered, so it lands

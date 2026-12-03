@@ -31,6 +31,10 @@ struct SessionInner {
 	/// each inbound method-bearing frame. A subscriber whose receiver has been
 	/// dropped is pruned on the next event.
 	subscribers: Mutex<Vec<(String, async_channel::Sender<Value>)>>,
+
+	/// The browser profile the session made for itself, removed with the
+	/// last clone, `None` for one its caller keeps.
+	_profile: Option<TempDir>,
 }
 
 /// A BiDi command the driver refused, parsed from the response's `error`
@@ -254,11 +258,14 @@ impl Session {
 		Ok(())
 	}
 
-	/// Connect to the BiDi websocket and spawn its socket pump.
+	/// Connect to the BiDi websocket and spawn its socket pump, holding
+	/// `profile`, the browser profile the session made for itself, until its
+	/// last clone drops.
 	pub async fn connect(
 		driver_url: &str,
 		session_id: &str,
 		socket_url: &str,
+		profile: Option<TempDir>,
 	) -> Result<Self> {
 		let (cmd_tx, cmd_rx) = async_channel::unbounded::<String>();
 
@@ -270,6 +277,7 @@ impl Session {
 			pending: Mutex::new(HashMap::new()),
 			cmd_tx,
 			subscribers: Mutex::new(Vec::new()),
+			_profile: profile,
 		});
 
 		let ready = Self::spawn_pump(inner.clone(), cmd_rx);

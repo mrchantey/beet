@@ -367,10 +367,13 @@ impl Plugin for RouterPlugin {
 			app.install((LeafletRenderer, LeafletParser::all()));
 			#[cfg(feature = "json")]
 			app.add_plugins(analytics_plugin);
-			// the visit count a server island reads back from the analytics
-			// store
+			// a site's page-load count: the route recording a load, each live
+			// terminal recording its own, the control a layout mounts and the
+			// count a page shows
 			#[cfg(feature = "json")]
-			app.install_types::<VisitCount>();
+			app.register_type::<RecordVisit>()
+				.add_observer(record_terminal_load)
+				.install_types::<(VisitRecorder, VisitCount)>();
 		}
 	}
 }

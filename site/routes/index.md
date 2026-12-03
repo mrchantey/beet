@@ -9,8 +9,9 @@ title = "Beet"
 	<p class="text-title-large">
 		<b>An Atmospheric OS for homegrown tech</b>
 	</p>
-	<ServerIsland name="visits" {CacheHeaders{edge_max_age: "60s"}}>
+	<ServerIsland name="visits" ignore>
 		<p class="text-label-medium"><VisitCount/> and counting</p>
+		<p slot="fallback" class="text-label-medium">Every visit counts.</p>
 	</ServerIsland>
 	<div bx:style="max-width=Rem(34.0)">
 		<div class="card-filled">

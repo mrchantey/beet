@@ -8,9 +8,11 @@
 //! `Portal`, never reparented), so a layout widget has no `ChildOf` path back to
 //! any of them. The layout middleware resolves them once and threads them here,
 //! letting each widget do a direct read instead of re-deriving facts by a walk.
-//! A route's own content build adds a fourth, the
-//! [`surface`](RequestContext::surface) the page is built for, which only the
-//! request's extensions carry.
+//! A route's own content build adds the request's
+//! [`extensions`](RequestContext::extensions), what the process said of the
+//! request that no client can claim: the
+//! [`surface`](RequestContext::surface) the page is built for, or a value the
+//! handler rendering it committed.
 //!
 //! These facts live on a [`RequestContextStack`] resource, not an ancestor
 //! component, because scene systems run during the build *before* their
@@ -107,9 +109,9 @@ pub struct RequestContext {
 	/// walk, so the nav is scoped to *this* request's tree even when other
 	/// [`RouteTree`]s share the world.
 	router: Entity,
-	/// The surface the page is built for, see [`surface`](Self::surface).
+	/// The request's extensions, see [`extensions`](Self::extensions).
 	#[set_with]
-	surface: Option<Entity>,
+	extensions: Extensions,
 }
 
 impl RequestContext {
@@ -134,7 +136,7 @@ impl RequestContext {
 			content,
 			route,
 			router,
-			surface: None,
+			extensions: default(),
 		}
 		.xok()
 	}
@@ -177,9 +179,19 @@ impl RequestContext {
 	/// surface will hold and repaint, `None` a page rendered once and
 	/// released.
 	///
+	/// Read off the [`extensions`](Self::extensions), so a layout reads
+	/// `None`.
+	pub fn surface(&self) -> Option<Entity> {
+		LiveSurface::of(&self.extensions)
+	}
+
+	/// The request's extensions, what the process said of it, never a
+	/// client: the [`surface`](Self::surface) the page is built for, or a
+	/// value the handler rendering it committed.
+	///
 	/// Set by a route's own content build, so a layout, built by middleware
-	/// that receives the request's parts alone, reads `None`.
-	pub fn surface(&self) -> Option<Entity> { self.surface }
+	/// that receives the request's parts alone, reads none.
+	pub fn extensions(&self) -> &Extensions { &self.extensions }
 
 	/// The current request path below the router's root, eg `docs/intro`.
 	pub fn current_path(&self) -> &FwdPath { &self.path }

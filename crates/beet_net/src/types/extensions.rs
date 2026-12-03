@@ -1,5 +1,5 @@
 //! Typed values a request carries from one handler to the next.
-use alloc::boxed::Box;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use core::any::Any;
 use core::any::TypeId;
@@ -22,8 +22,12 @@ use core::any::TypeId;
 /// - **Dropped by [`into_parts`](crate::prelude::Request::into_parts).** A
 ///   handler that takes the request apart and rebuilds it carries them over
 ///   itself.
-#[derive(Default)]
-pub struct Extensions(HashMap<TypeId, Box<dyn Any + Send + Sync>>);
+/// - **Cheap to clone.** Each value is shared, so a render's context keeps a
+///   copy of its request's (`beet_router`'s `RequestContext`); a clone
+///   written through [`get_or_default`](Self::get_or_default) copies the one
+///   value it writes, leaving the other clone as it was.
+#[derive(Default, Clone)]
+pub struct Extensions(HashMap<TypeId, Arc<dyn Any + Send + Sync>>);
 
 impl core::fmt::Debug for Extensions {
 	fn fmt(&self, formatter: &mut core::fmt::Formatter) -> core::fmt::Result {
@@ -42,22 +46,45 @@ impl Extensions {
 			.and_then(|value| value.downcast_ref())
 	}
 
-	/// The `T` carried, a default one inserted first when there is none.
-	pub fn get_or_default<T: 'static + Send + Sync + Default>(
+	/// The `T` carried, a default one inserted first when there is none, and
+	/// copied first when another clone shares it.
+	pub fn get_or_default<T: 'static + Send + Sync + Default + Clone>(
 		&mut self,
 	) -> &mut T {
-		self.0
+		let value = self
+			.0
 			.entry(TypeId::of::<T>())
-			.or_insert_with(|| Box::new(T::default()))
-			.downcast_mut()
-			.expect("an extension is keyed by its own type id")
+			.or_insert_with(|| Arc::new(T::default()));
+		if Arc::get_mut(value).is_none() {
+			let copy = value
+				.downcast_ref::<T>()
+				.expect("an extension is keyed by its own type id")
+				.clone();
+			*value = Arc::new(copy);
+		}
+		Arc::get_mut(value)
+			.and_then(|value| value.downcast_mut())
+			.expect("an extension just copied is held once")
 	}
 
-	/// Carry `value`, answering the `T` it replaces.
-	pub fn insert<T: 'static + Send + Sync>(&mut self, value: T) -> Option<T> {
-		self.0
-			.insert(TypeId::of::<T>(), Box::new(value))
-			.and_then(|old| old.downcast().ok())
-			.map(|old| *old)
+	/// Carry `value`, replacing any `T` carried.
+	pub fn insert<T: 'static + Send + Sync>(&mut self, value: T) {
+		self.0.insert(TypeId::of::<T>(), Arc::new(value));
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A clone written through keeps the original as it was.
+	#[beet_core::test]
+	fn copies_on_write() {
+		let mut original = Extensions::default();
+		original.insert(1u32);
+		let mut clone = original.clone();
+		*clone.get_or_default::<u32>() += 1;
+		original.get::<u32>().xpect_eq(Some(&1));
+		clone.get::<u32>().xpect_eq(Some(&2));
 	}
 }

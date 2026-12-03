@@ -9,7 +9,8 @@ use beet_net::prelude::*;
 /// so no transport can carry one and no client can claim a page is live. The
 /// in-world navigator inserts it on every request it builds, and nothing else
 /// does. A build reads it through
-/// [`RequestContext::surface`](crate::prelude::RequestContext::surface).
+/// [`RequestContext::surface`](crate::prelude::RequestContext::surface),
+/// the context carrying its request's extensions.
 ///
 /// [`PageHost`]: crate::prelude::PageHost
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,9 +23,9 @@ impl LiveSurface {
 		request.extensions.insert(Self(host));
 	}
 
-	/// The surface `request` is built for, `None` for a page rendered once and
-	/// released.
-	pub fn of(request: &Request) -> Option<Entity> {
-		request.extensions.get::<Self>().map(|surface| surface.0)
+	/// The surface a request carrying `extensions` is built for, `None` for a
+	/// page rendered once and released.
+	pub fn of(extensions: &Extensions) -> Option<Entity> {
+		extensions.get::<Self>().map(|surface| surface.0)
 	}
 }

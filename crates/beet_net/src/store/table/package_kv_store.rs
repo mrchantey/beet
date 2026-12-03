@@ -350,9 +350,6 @@ impl<T> KvCommit<T> {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use alloc::sync::Arc;
-	use core::sync::atomic::AtomicUsize;
-	use core::sync::atomic::Ordering;
 
 	fn visits() -> Nsid { Nsid::parse("org.beet.home#visitCount").unwrap() }
 
@@ -477,7 +474,7 @@ mod test {
 	/// exactly that many writes.
 	#[beet_core::test]
 	async fn conflicts_exhaust_their_attempts() {
-		let (kv, puts) = Refusing::store(Refusal::Conflict);
+		let (kv, faulty) = refusing(TableFault::Conflict);
 		kv.with_retry(ConflictRetry::new(
 			Backoff::default()
 				.with_max_attempts(3)
@@ -490,20 +487,20 @@ mod test {
 		.to_string()
 		.xpect_contains("still conflicting after 3 attempts")
 		.xpect_contains("conflict at `package_kv/org.beet.home#visitCount`");
-		puts.load(Ordering::SeqCst).xpect_eq(3);
+		faulty.calls(TableOp::Put).xpect_eq(3);
 	}
 
 	/// A failure that is not a conflict proves nothing about the write, so it
 	/// is answered at once, never replayed.
 	#[beet_core::test]
 	async fn failures_are_never_retried() {
-		let (kv, puts) = Refusing::store(Refusal::Unavailable);
+		let (kv, faulty) = refusing(TableFault::Unavailable);
 		kv.increment(&visits(), 1)
 			.await
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("unavailable");
-		puts.load(Ordering::SeqCst).xpect_eq(1);
+		faulty.calls(TableOp::Put).xpect_eq(1);
 	}
 
 	/// Typed writes through a reference tag the type referred to.
@@ -513,98 +510,11 @@ mod test {
 		KvEntry::type_of::<&mut Vec<u8>>().xpect_eq(TypeName::of::<Vec<u8>>());
 	}
 
-	/// How [`Refusing`] refuses every write.
-	#[derive(Clone, Copy)]
-	enum Refusal {
-		Conflict,
-		Unavailable,
-	}
-
-	/// Memory tables refusing every write, counting them.
-	#[derive(Clone)]
-	struct Refusing {
-		inner: InMemoryTableStore,
-		refusal: Refusal,
-		puts: Arc<AtomicUsize>,
-	}
-
-	impl Refusing {
-		fn store(refusal: Refusal) -> (PackageKvStore, Arc<AtomicUsize>) {
-			let puts = Arc::new(AtomicUsize::new(0));
-			let store = TableStore::new(Self {
-				inner: InMemoryTableStore::new(),
-				refusal,
-				puts: puts.clone(),
-			});
-			(PackageKvStore::new(store), puts)
-		}
-	}
-
-	impl StoreBackend for Refusing {
-		fn id(&self) -> &'static str { "refusing" }
-		fn describe(&self) -> String { "refusing tables".into() }
-		fn region(&self) -> Option<String> { None }
-		fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
-			self.inner.store_exists()
-		}
-		fn store_create(&self) -> SendBoxedFuture<Result> {
-			self.inner.store_create()
-		}
-		fn store_remove(&self) -> SendBoxedFuture<Result> {
-			self.inner.store_remove()
-		}
-	}
-
-	impl TableProvider for Refusing {
-		fn box_clone_table(&self) -> Box<dyn TableProvider> {
-			Box::new(self.clone())
-		}
-		fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-			self.inner.partition(id)
-		}
-		fn supports(&self, capability: Capability) -> bool {
-			self.inner.supports(capability)
-		}
-		fn get_row(
-			&self,
-			table: &TableSpec,
-			key: &TableKey,
-		) -> SendBoxedFuture<Result<Option<StoredRow>>> {
-			self.inner.get_row(table, key)
-		}
-		fn put_row(
-			&self,
-			table: &TableSpec,
-			row: StoredRow,
-			precondition: Precondition,
-		) -> SendBoxedFuture<Result> {
-			self.puts.fetch_add(1, Ordering::SeqCst);
-			let err: BevyError = match self.refusal {
-				Refusal::Conflict => TableError::Conflict {
-					table: table.name.clone(),
-					key: row.key().clone(),
-					expected: precondition,
-					found: Some(Cid::raw(b"elsewhere")),
-				}
-				.into(),
-				Refusal::Unavailable => bevyhow!("tables unavailable"),
-			};
-			Box::pin(async move { Err(err) })
-		}
-		fn remove_row(
-			&self,
-			table: &TableSpec,
-			key: &TableKey,
-			precondition: Precondition,
-		) -> SendBoxedFuture<Result> {
-			self.inner.remove_row(table, key, precondition)
-		}
-		fn scan_rows(
-			&self,
-			table: &TableSpec,
-			scan: Scan,
-		) -> SendBoxedFuture<Result<ScanPage>> {
-			self.inner.scan_rows(table, scan)
-		}
+	/// Key-value entries over memory tables failing every write with
+	/// `fault`, and the tables, counting the writes.
+	fn refusing(fault: TableFault) -> (PackageKvStore, FaultyTableStore) {
+		let faulty = FaultyTableStore::new(InMemoryTableStore::new())
+			.with_fault(TableOp::Put, fault);
+		(PackageKvStore::new(TableStore::new(faulty.clone())), faulty)
 	}
 }

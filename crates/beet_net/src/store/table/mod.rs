@@ -29,6 +29,9 @@ mod durable_object_store;
 // the Worker side: the object client, and the object over its own storage
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod durable_object_worker;
+// tables failing the operations a test names
+#[cfg(any(test, feature = "testing"))]
+mod faulty_table_store;
 mod table_index;
 mod table_provider;
 mod table_store;
@@ -47,6 +50,8 @@ pub use durable_object_store::*;
 pub use durable_object_worker::*;
 #[cfg(feature = "aws")]
 pub use dynamo_store::*;
+#[cfg(any(test, feature = "testing"))]
+pub use faulty_table_store::*;
 pub use in_memory_table_store::*;
 pub use json_table_store::*;
 #[cfg(feature = "std")]

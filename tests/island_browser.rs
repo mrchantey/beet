@@ -3,12 +3,16 @@
 //! placeholder, the world adopting what it swapped in and painting fresh
 //! placeholders fixi then binds, a page load is announced once per document
 //! load or committed navigation and never for an adoption or a move through
-//! history, and the worker answers no island request.
+//! history, and the worker answers no island request. The site's visit
+//! counter rides the same path: each page load records once, the home page
+//! showing the count its own load committed.
 //!
 //! The entry is written here, an in-memory store beside the wasm runtimes
-//! the `examples/ui/wasm` links name: two pages each holding a live island
-//! and one fetched per page load (the control that records), under a shell
-//! booting the tab at once and registering the worker.
+//! the `examples/ui/wasm` links name: memory tables designated the package's
+//! own, two pages each holding a live island and one fetched per page load
+//! (the control that records), the home page holding the visit count, under
+//! a shell booting the tab at once, registering the worker and recording
+//! each page load.
 //!
 //! ```sh
 //! just test-island-browser   # builds beet-ui.wasm and beet-sw.wasm, then runs this
@@ -20,16 +24,19 @@ use beet::prelude::*;
 /// The entry: the site, its package store, the runtimes, the worker and the
 /// island route, and two pages linking each other.
 const ENTRY: &str = r#"<CallOnReady {(HttpServer, DomServer)}>
+	<InMemoryTableStore {PackageTableStore}/>
 	<Router {Layout(Document("Shell.bsx"))}>
 		<ServeBlobs prefix="package"/>
 		<AssetsDir src="wasm" prefix="wasm"/>
 		<ServiceWorkerRoute src="wasm/beet-sw.wasm" package="/package" entry="main.bsx"/>
 		<ServerIslands/>
+		<RecordVisit/>
 		<Route path="/" {FixedPage}>
 			<h1>Home</h1>
 			<ServerIsland name="greet"><span>greet live</span><em slot="fallback">greet later</em></ServerIsland>
 			<ServerIsland name="loads" trigger="beet:page-load"><span>loaded</span><em slot="fallback">not loaded</em></ServerIsland>
 			<ServerIsland name="ping" method=IslandMethod::Post trigger="ping" action="/_server-islands/nowhere"><em slot="fallback">no ping</em></ServerIsland>
+			<ServerIsland name="visits" ignore><p><VisitCount/> and counting</p><p slot="fallback">Every visit counts.</p></ServerIsland>
 			<a href="/other">Other page</a>
 		</Route>
 		<Route path="other" {FixedPage}>
@@ -41,11 +48,13 @@ const ENTRY: &str = r#"<CallOnReady {(HttpServer, DomServer)}>
 	</Router>
 </CallOnReady>"#;
 
-/// The document shell: the tab boots at once, and registers the worker.
+/// The document shell: the tab boots at once, registers the worker and
+/// records each page load.
 const SHELL: &str = r#"<AppShell>
 	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 	<slot/>
+	<VisitRecorder/>
 </AppShell>"#;
 
 /// The runtimes the page boots, through the `wasm/` links to the build
@@ -122,7 +131,8 @@ async fn a_booted_tab_loads_islands_through_fixi() {
 		.unwrap();
 	// in world: the page painted fresh, its islands bound by fixi
 	host.click_link("Other page").await;
-	host.wait_for("Other").await;
+	// the link back is on the other page alone
+	host.wait_for("Home page").await;
 	host.wait_for("greet live").await;
 	host.wait_for("loaded").await;
 	host.location().await.xpect_eq("/other");
@@ -144,7 +154,7 @@ async fn a_booted_tab_loads_islands_through_fixi() {
 	}
 	// back through history: painted again, no page load
 	host.back().await;
-	host.wait_for("Home").await;
+	host.wait_for("Other page").await;
 	host.wait_for("greet live").await;
 	host.quiesce().await;
 	reached(&mut host, "/_server-islands/loads").xpect_eq(0);
@@ -152,6 +162,58 @@ async fn a_booted_tab_loads_islands_through_fixi() {
 		.await
 		.unwrap()
 		.xpect_eq(Value::Bool(false));
+	host.close().await;
+}
+
+/// Each page load records once and the home page shows the count its own
+/// load committed: a refresh shows a strictly greater one, a link the
+/// booted tab follows records once without reloading, and Back, a
+/// query-only `replaceState` and the tab adopting the served page record
+/// nothing.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn each_page_load_counts_once() {
+	let mut host = serve().await;
+	host.origin_requests();
+	host.load("/").await;
+	host.wait_for("1 visit").await;
+	host.painted_clean("/").await;
+	host.quiesce().await;
+	reached(&mut host, "/_visit").xpect_eq(1);
+	// a refresh is a new document, and a new load
+	host.evaluate("location.reload()").await.unwrap();
+	host.wait_for("2 visits").await;
+	host.painted_clean("/").await;
+	host.quiesce().await;
+	reached(&mut host, "/_visit").xpect_eq(1);
+	// a query-only url change is no navigation
+	host.evaluate("history.replaceState(null, '', '/?tab=1')")
+		.await
+		.unwrap();
+	host.quiesce().await;
+	reached(&mut host, "/_visit").xpect_eq(0);
+	host.evaluate("globalThis.beetUnloaded = false")
+		.await
+		.unwrap();
+	// in world: one load, recorded without a fragment
+	host.click_link("Other page").await;
+	// the link back is on the other page alone
+	host.wait_for("Home page").await;
+	until_reached(&mut host, "/_visit", 1).await;
+	host.quiesce().await;
+	reached(&mut host, "/_visit").xpect_eq(0);
+	// back through history: a page already counted, its island unfilled
+	host.back().await;
+	host.wait_for("Every visit counts.").await;
+	host.quiesce().await;
+	reached(&mut host, "/_visit").xpect_eq(0);
+	host.evaluate_value("globalThis.beetUnloaded")
+		.await
+		.unwrap()
+		.xpect_eq(Value::Bool(false));
+	// a fresh load shows every load so far, its own included
+	host.load("/").await;
+	host.wait_for("4 visits").await;
 	host.close().await;
 }
 
@@ -209,8 +271,10 @@ async fn the_worker_answers_no_island() {
 	host.quiesce().await;
 	host.shows("greet live").await.xpect_false();
 	host.claim_faults("/_server-islands/greet failed");
-	// the page's load fails to reach the origin too, and nothing queues it
+	// the page's load and its record fail to reach the origin too, and
+	// nothing queues either
 	host.claim_faults("/_server-islands/loads failed");
+	host.claim_faults("/_visit failed");
 	// as does the tab's runtime, the network gone
 	host.claim_faults("Failed to fetch dynamically imported module");
 	host.failed_responses();

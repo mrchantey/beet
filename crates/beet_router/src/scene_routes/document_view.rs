@@ -43,7 +43,7 @@ impl DocumentView {
 	) -> Result<PageRequest> {
 		let route = caller.id();
 		let parts = request.parts().clone();
-		let surface = LiveSurface::of(request);
+		let extensions = request.extensions.clone();
 		let (blob, package, linked) = caller
 			.with_state::<(
 				AncestorQuery<&BlobStore>,
@@ -85,7 +85,7 @@ impl DocumentView {
 				PageRoot::carry(world, route, content);
 				let cx =
 					RequestContext::of_route(world, parts, content, route)?
-						.with_surface(surface);
+						.with_extensions(extensions);
 				RequestContextStack::scoped(
 					world,
 					cx,

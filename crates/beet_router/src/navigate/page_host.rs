@@ -211,12 +211,11 @@ pub(crate) async fn build_live_page(
 		None => {
 			let parts = request.parts().clone();
 			let page = NotFoundNotice::spawn_page(router, &parts).await?;
-			let surface = LiveSurface::of(&request);
 			LivePage::prepare_with(
 				page,
 				router,
 				parts,
-				surface,
+				request.extensions.clone(),
 				IslandScope::Inline,
 			)
 			.await?

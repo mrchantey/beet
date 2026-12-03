@@ -40,18 +40,18 @@ pub async fn PrefabPage(cx: ActionContext<Request>) -> Result<PageRequest> {
 	PrefabPage::serve(
 		&cx.caller,
 		cx.input.parts().clone(),
-		LiveSurface::of(&cx.input),
+		cx.input.extensions.clone(),
 	)
 	.await
 }
 
 impl PrefabPage {
 	/// Clone the template of `caller`, the route, into a fresh detached page
-	/// root for the request `parts`, built for `surface`.
+	/// root for the request `parts`, carrying its `extensions`.
 	async fn serve(
 		caller: &AsyncEntity,
 		parts: RequestParts,
-		surface: Option<Entity>,
+		extensions: Extensions,
 	) -> Result<PageRequest> {
 		let route = caller.id();
 		caller
@@ -61,7 +61,7 @@ impl PrefabPage {
 				let root = world.spawn_empty().id();
 				PageRoot::carry(world, route, root);
 				let cx = RequestContext::of_route(world, parts, root, route)?
-					.with_surface(surface);
+					.with_extensions(extensions);
 				// the clone's hooks and the commands they queue run inside
 				// both scopes, so each sees the request and parks on the page
 				let cloned = RequestContextStack::scoped(world, cx, |world| {
@@ -388,7 +388,7 @@ mod test {
 			.with_param("surface", "0v1");
 		let (parts, body) = claim.into_parts();
 		let request = Request::from_parts(parts, body);
-		LiveSurface::of(&request).xpect_none();
+		LiveSurface::of(&request.extensions).xpect_none();
 		world
 			.entity_mut(router)
 			.exchange(request)
