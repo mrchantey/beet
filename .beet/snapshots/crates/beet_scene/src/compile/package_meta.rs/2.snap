@@ -7,10 +7,10 @@
       "fields": [
         {
           "key": "framing",
-          "required": true,
+          "required": false,
           "label": "Framing",
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Struct": {
@@ -20,12 +20,10 @@
               "fields": [
                 {
                   "key": "rotation",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Turns the whole logo about its center, in degrees clockwise",
-                  "on_missing": {
-                    "Default": 0
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "I64": {
@@ -54,7 +52,7 @@
                 },
                 {
                   "key": "zoom",
-                  "required": true,
+                  "required": false,
                   "label": "Zoom",
                   "description": "Magnification relative to the fitted artwork",
                   "on_missing": {
@@ -92,10 +90,10 @@
         },
         {
           "key": "beets",
-          "required": true,
+          "required": false,
           "label": "Beets",
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Struct": {
@@ -105,7 +103,7 @@
               "fields": [
                 {
                   "key": "gap",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "The channel between neighboring beets, 0 tessellates perfectly",
                   "on_missing": {
@@ -139,7 +137,7 @@
                 },
                 {
                   "key": "chamfer",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "The depth of the left and right beets' cuts, the right beet reaching this far past the grid",
                   "on_missing": {
@@ -173,7 +171,7 @@
                 },
                 {
                   "key": "identical",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Ties reach to chamfer, so the three beets are identical",
                   "on_missing": {
@@ -186,7 +184,7 @@
                 },
                 {
                   "key": "reach",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts",
                   "on_missing": {
@@ -220,7 +218,7 @@
                 },
                 {
                   "key": "round",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Corner rounding radius",
                   "on_missing": {
@@ -258,10 +256,10 @@
         },
         {
           "key": "stem",
-          "required": true,
+          "required": false,
           "label": "Stem",
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Struct": {
@@ -271,7 +269,7 @@
               "fields": [
                 {
                   "key": "at",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Where the stem grows from, 0 to 1 down the right beet's outer edge",
                   "on_missing": {
@@ -305,12 +303,10 @@
                 },
                 {
                   "key": "depth",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "How far inside the beet's edge the stem's two sides converge",
-                  "on_missing": {
-                    "Default": 0.0
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "F64": {
@@ -339,7 +335,7 @@
                 },
                 {
                   "key": "angle",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Rotation from square to the edge in degrees, positive turning upward",
                   "on_missing": {
@@ -373,7 +369,7 @@
                 },
                 {
                   "key": "spread",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Angle between the stem's two sides, in degrees",
                   "on_missing": {
@@ -401,7 +397,7 @@
                 },
                 {
                   "key": "inner",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Distance from the convergence point to the stem's base",
                   "on_missing": {
@@ -435,7 +431,7 @@
                 },
                 {
                   "key": "outer",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Distance from the convergence point to the stem's shoulders",
                   "on_missing": {
@@ -469,7 +465,7 @@
                 },
                 {
                   "key": "tip",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Distance from the convergence point to the stem's tip",
                   "on_missing": {
@@ -503,12 +499,10 @@
                 },
                 {
                   "key": "flat",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "How much of the tip is cut flat, 0 pointed, 1 square across the shoulders",
-                  "on_missing": {
-                    "Default": 0.0
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "F64": {
@@ -541,10 +535,10 @@
         },
         {
           "key": "colors",
-          "required": true,
+          "required": false,
           "label": "Colors",
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Struct": {
@@ -554,12 +548,10 @@
               "fields": [
                 {
                   "key": "mode",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Which of each part's two tones it wears, auto following the viewer's preferred scheme",
-                  "on_missing": {
-                    "Default": "light"
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "Enum": {
@@ -584,7 +576,7 @@
                 },
                 {
                   "key": "left",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -603,7 +595,7 @@
                 },
                 {
                   "key": "right",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -622,7 +614,7 @@
                 },
                 {
                   "key": "bottom",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -641,7 +633,7 @@
                 },
                 {
                   "key": "stem",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -660,7 +652,7 @@
                 },
                 {
                   "key": "background",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -679,7 +671,7 @@
                 },
                 {
                   "key": "background_opacity",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Background opacity, 0 for transparent",
                   "on_missing": {
@@ -713,12 +705,10 @@
                 },
                 {
                   "key": "gradient",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Tones each beet shifts by from its top to its bottom, 0 for flat",
-                  "on_missing": {
-                    "Default": 0
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "I64": {
@@ -753,103 +743,117 @@
           "key": "theme",
           "required": false,
           "label": "Theme",
-          "description": "The theme's key colors, each seeding its palette, the page's theme where absent",
-          "on_missing": null,
+          "description": "The theme's key colors, each seeding its palette, the page's theme where null",
+          "on_missing": "Zero",
           "write": null,
           "schema": {
-            "Struct": {
-              "name": null,
-              "description": null,
-              "allow_additional": false,
-              "fields": [
-                {
-                  "key": "primary",
-                  "required": false,
-                  "label": null,
-                  "description": null,
-                  "on_missing": null,
-                  "write": null,
-                  "schema": {
-                    "Ref": {
-                      "Name": "org.beet.core#color"
+            "Optional": {
+              "Struct": {
+                "name": null,
+                "description": null,
+                "allow_additional": false,
+                "fields": [
+                  {
+                    "key": "primary",
+                    "required": false,
+                    "label": null,
+                    "description": null,
+                    "on_missing": "Zero",
+                    "write": null,
+                    "schema": {
+                      "Optional": {
+                        "Ref": {
+                          "Name": "org.beet.core#color"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "key": "secondary",
+                    "required": false,
+                    "label": null,
+                    "description": null,
+                    "on_missing": "Zero",
+                    "write": null,
+                    "schema": {
+                      "Optional": {
+                        "Ref": {
+                          "Name": "org.beet.core#color"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "key": "tertiary",
+                    "required": false,
+                    "label": null,
+                    "description": null,
+                    "on_missing": "Zero",
+                    "write": null,
+                    "schema": {
+                      "Optional": {
+                        "Ref": {
+                          "Name": "org.beet.core#color"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "key": "neutral",
+                    "required": false,
+                    "label": null,
+                    "description": null,
+                    "on_missing": "Zero",
+                    "write": null,
+                    "schema": {
+                      "Optional": {
+                        "Ref": {
+                          "Name": "org.beet.core#color"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "key": "neutral_variant",
+                    "required": false,
+                    "label": null,
+                    "description": null,
+                    "on_missing": "Zero",
+                    "write": null,
+                    "schema": {
+                      "Optional": {
+                        "Ref": {
+                          "Name": "org.beet.core#color"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "key": "error",
+                    "required": false,
+                    "label": null,
+                    "description": null,
+                    "on_missing": "Zero",
+                    "write": null,
+                    "schema": {
+                      "Optional": {
+                        "Ref": {
+                          "Name": "org.beet.core#color"
+                        }
+                      }
                     }
                   }
-                },
-                {
-                  "key": "secondary",
-                  "required": false,
-                  "label": null,
-                  "description": null,
-                  "on_missing": null,
-                  "write": null,
-                  "schema": {
-                    "Ref": {
-                      "Name": "org.beet.core#color"
-                    }
-                  }
-                },
-                {
-                  "key": "tertiary",
-                  "required": false,
-                  "label": null,
-                  "description": null,
-                  "on_missing": null,
-                  "write": null,
-                  "schema": {
-                    "Ref": {
-                      "Name": "org.beet.core#color"
-                    }
-                  }
-                },
-                {
-                  "key": "neutral",
-                  "required": false,
-                  "label": null,
-                  "description": null,
-                  "on_missing": null,
-                  "write": null,
-                  "schema": {
-                    "Ref": {
-                      "Name": "org.beet.core#color"
-                    }
-                  }
-                },
-                {
-                  "key": "neutral_variant",
-                  "required": false,
-                  "label": null,
-                  "description": null,
-                  "on_missing": null,
-                  "write": null,
-                  "schema": {
-                    "Ref": {
-                      "Name": "org.beet.core#color"
-                    }
-                  }
-                },
-                {
-                  "key": "error",
-                  "required": false,
-                  "label": null,
-                  "description": null,
-                  "on_missing": null,
-                  "write": null,
-                  "schema": {
-                    "Ref": {
-                      "Name": "org.beet.core#color"
-                    }
-                  }
-                }
-              ]
+                ]
+              }
             }
           }
         },
         {
           "key": "style",
-          "required": true,
+          "required": false,
           "label": "Style",
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Struct": {
@@ -859,12 +863,10 @@
               "fields": [
                 {
                   "key": "stroke",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Outline width, 0 for solid fills",
-                  "on_missing": {
-                    "Default": 0.0
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "F64": {
@@ -893,12 +895,10 @@
                 },
                 {
                   "key": "stripes",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Horizontal stripes across the whole logo, 0 for none",
-                  "on_missing": {
-                    "Default": 0
-                  },
+                  "on_missing": "Zero",
                   "write": null,
                   "schema": {
                     "U64": {
@@ -921,7 +921,7 @@
                 },
                 {
                   "key": "stripe_fill",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "The filled fraction of each stripe",
                   "on_missing": {
@@ -955,7 +955,7 @@
                 },
                 {
                   "key": "padding",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": "Space around the logo",
                   "on_missing": {

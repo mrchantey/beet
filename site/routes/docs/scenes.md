@@ -74,12 +74,12 @@ Every `<Instance>` binds to its scene by path, and each use is a clone of the sc
 
 ## Fields and props
 
-A document declares what it takes as fields, each an entity of its own that renders nothing, and the compiler folds them into the document's schema, the same schema every other value in beet validates against. A use passes one value, its props, which the schema completes from its defaults and checks, at compile and again as the use builds, so a typo or a missing field is refused where it was written.
+A document declares its schema as fields, each an entity of its own that renders nothing, its tag its kind, and the compiler folds them into the document's schema, the same schema every other value in beet validates against. Every field holds a value, the default its author wrote or else its kind's zero, so a use passes one value, its props, holding only what it changes, which the schema completes and checks at compile and again as the use builds. A typo, a wrong kind or a `required` field left out is refused where it was written.
 
 ```html
 <!-- widgets/Card.bsx -->
-<Field name="title" schema="string" description="The card's heading"/>
-<Field name="count" schema="u32" min={1} max={12} default={3}/>
+<StringField name="title" required description="The card's heading"/>
+<U32Field name="count" min={1} max={12} default={3}/>
 <section><h2>{@prop:title}</h2><slot/></section>
 
 <!-- a page -->

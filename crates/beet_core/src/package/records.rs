@@ -160,7 +160,7 @@ entity_record! {
 	required: [Provenance, BlobRef],
 	optional: [
 		Imports,
-		Props,
+		DocumentSchema,
 		RequireCfg,
 		EntrySecrets,
 		Package,

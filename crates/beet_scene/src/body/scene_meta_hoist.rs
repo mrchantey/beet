@@ -15,7 +15,7 @@ use core::any::TypeId;
 ///
 /// A scene's meta is a function of its own body, so the same hoist serves the
 /// compiler and a runtime writing an edit, which holds no parser: an edited
-/// scene's [`Props`], [`Imports`], [`RequireCfg`] and frontmatter are its own,
+/// scene's [`DocumentSchema`], [`Imports`], [`RequireCfg`] and frontmatter are its own,
 /// never the meta of the scene it was edited from.
 pub struct SceneMetaHoist<'a> {
 	types: &'a AppTypeRegistry,
@@ -45,16 +45,17 @@ impl<'a> SceneMetaHoist<'a> {
 		record.xok()
 	}
 
-	/// The [`Props`] `body` hoists, `None` for a document declaring no field.
+	/// The [`DocumentSchema`] `body` hoists, `None` for a document declaring
+	/// no field.
 	///
 	/// ## Errors
 	/// Errors as [`record`](Self::record) does.
-	pub fn props(
+	pub fn schema(
 		&self,
 		body: &SceneBody,
 		path: &FwdPath,
-	) -> Result<Option<Props>> {
-		self.meta(body, path)?.try_get::<Props>()
+	) -> Result<Option<DocumentSchema>> {
+		self.meta(body, path)?.try_get::<DocumentSchema>()
 	}
 
 	/// The scene meta alone, no reference resolved: what an entry declares,

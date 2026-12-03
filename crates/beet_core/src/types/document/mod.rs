@@ -1,5 +1,6 @@
 mod doc_ref;
 mod document;
+mod document_completion;
 mod document_plugin;
 mod document_query;
 mod document_schema;
@@ -18,6 +19,7 @@ mod source_binding;
 mod typed_document;
 pub use doc_ref::*;
 pub use document::*;
+pub use document_completion::*;
 pub use document_plugin::*;
 pub use document_query::*;
 pub use document_schema::*;

@@ -1,6 +1,7 @@
 //! Schema construction from external descriptions.
 
 mod default_value;
+mod fill_defaults;
 mod from_type_info;
 mod from_value;
 mod meta_schema;

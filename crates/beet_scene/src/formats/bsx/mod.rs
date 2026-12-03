@@ -78,7 +78,7 @@
 //!   each sync pass) and may not be shadowed
 //! - `@prop:` the props of the document it is written in, what the [`Instance`]
 //!   using that document passed (a bound prop chains reactively), in content
-//!   slotted into another document as anywhere else, at a path its [`Field`]s
+//!   slotted into another document as anywhere else, at a path its fields
 //!   declare; a bare `@prop` reads them whole, and a bare `@doc` the whole
 //!   nearest document
 //!
@@ -172,8 +172,8 @@
 //!
 //! ```text
 //! <!-- widgets/Card.bsx -->
-//! <Field name="title" schema="string" default="Untitled" description="The heading"/>
-//! <Field name="count" schema="u32" min={1} max={12} default={3}/>
+//! <StringField name="title" default="Untitled" description="The heading"/>
+//! <U32Field name="count" min={1} max={12} default={3}/>
 //! <section><h2>{@prop:title}</h2><slot/></section>
 //!
 //! <!-- a page -->
@@ -182,14 +182,15 @@
 //!
 //! The document is read once and held as data, and each use builds it under the
 //! use site with entities of its own, the use's children filling its
-//! `<slot>`s. A document's input is its [`Field`]s, each an entity that
-//! renders nothing, hoisted into one schema ([`Props`]): named top-level fields
-//! a struct in declaration order, or one unnamed field the root of any kind.
-//! Exactly one of `schema` (a primitive or width word, `list`, `map` or a
-//! registered name), `document` (another document's schema, its fields in a
-//! file of their own), `options` (an enum of names) or child fields and
-//! [`Variant`]s says a field's kind, and a field sits under the root, a field
-//! or a variant, never in markup. A name is snake case.
+//! `<slot>`s. A document's schema is its field components, each an entity that
+//! renders nothing and whose tag is its kind ([`StringField`], [`U32Field`],
+//! [`GroupField`], [`ListField`], [`EnumField`], [`DocumentField`],
+//! [`SchemaField`], ..), hoisted into one [`DocumentSchema`]: named top-level
+//! fields a struct in declaration order, or one unnamed field the root of any
+//! kind. A field sits under the root, a group, a collection or a
+//! [`FieldVariant`], never in markup, and a name is snake case. Every field
+//! holds a value, its `default` or else its kind's zero, so a use passes what
+//! it means to change, and `required` alone makes a use pass the field.
 //!
 //! `props` is one value of any shape, an object, a scalar, a list or one whole
 //! binding (`props={@doc:tags}`), completed from the defaults (an omitted root

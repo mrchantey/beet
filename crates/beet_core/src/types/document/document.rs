@@ -315,8 +315,8 @@ pub enum DocumentPath {
 	/// A document building under a use settles its own to that use
 	/// ([`Entity`](Self::Entity)), so content it passes to another document's
 	/// slot still reads the props of the document that wrote it. One built under
-	/// no use settles to its own props completed from no value, its
-	/// [`Field`]s' defaults.
+	/// no use settles to its own props completed from no value, its fields'
+	/// defaults ([`DocumentSchema::complete_unused`]).
 	Props,
 	/// A specific document by entity id.
 	///

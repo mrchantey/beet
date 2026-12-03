@@ -88,7 +88,7 @@ impl SceneDocument {
 		let value = prefab.body().to_value()?;
 		world.entity_mut(host).insert((
 			Document::new(value.clone()),
-			DocumentSchema(ValueSchema::reference(ValueSchema::SCENE)),
+			DocumentSchema::new(ValueSchema::reference(ValueSchema::SCENE)),
 			Self {
 				path: prefab.path().clone(),
 				cid: prefab.cid().clone(),
@@ -1144,7 +1144,7 @@ mod test {
 		let (mut world, _, root) = load(&[
 			(
 				"Card.bsx",
-				r#"<Field name="title" schema="string"/><h2>{@prop:title}</h2>"#,
+				r#"<StringField name="title"/><h2>{@prop:title}</h2>"#,
 			),
 			(
 				"Pair.bsx",

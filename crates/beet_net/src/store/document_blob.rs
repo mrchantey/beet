@@ -260,7 +260,7 @@ async fn write_document_blob(
 				.ok_or_else(|| {
 					bevyhow!("`{subject}` declares no schema to write")
 				})?
-				.0
+				.schema
 				.clone();
 			TypedDocument::new(schema, value).xok()
 		})
@@ -392,7 +392,7 @@ mod test {
 		app.world()
 			.get::<DocumentSchema>(data)
 			.unwrap()
-			.0
+			.schema
 			.clone()
 			.xpect_eq(rows_schema());
 		app.world()

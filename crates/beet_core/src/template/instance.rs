@@ -12,7 +12,7 @@ use crate::prelude::*;
 /// reference as the data it is.
 ///
 /// The props are one value of any shape, checked against the target's
-/// [`Props`] and completed from its [`Field`] defaults: an object passing
+/// [`DocumentSchema`] and completed from its fields' defaults: an object passing
 /// named fields, a scalar, a list, or one whole binding.
 ///
 /// ```html

@@ -603,7 +603,7 @@ mod test {
 			&[
 				(
 					"Card.bsx",
-					r#"<Field name="title" schema="string" default="one"/><i>{@prop:title}</i>"#,
+					r#"<StringField name="title" default="one"/><i>{@prop:title}</i>"#,
 				),
 				(
 					"main.bsx",
@@ -618,7 +618,7 @@ mod test {
 			&mut world,
 			root,
 			"Card.bsx",
-			r#"<Field name="title" schema="string" default="two"/><i>{@prop:title}</i>"#,
+			r#"<StringField name="title" default="two"/><i>{@prop:title}</i>"#,
 		)
 		.await;
 		outline(&world, root).xpect_eq("<main><i>two</i><i>mine</i></main>");
@@ -633,7 +633,7 @@ mod test {
 				.resource::<PrefabCache>()
 				.get(&card, &cid)
 				.unwrap()
-				.props()
+				.schema()
 				.cloned()
 		};
 		let ValueSchema::Struct(schema) = props(&world).unwrap().schema else {
@@ -652,7 +652,7 @@ mod test {
 			&mut world,
 			root,
 			"Card.bsx",
-			r#"<Field name="title" schema="u8" default={2}/><i>{@prop:title}</i>"#,
+			r#"<U8Field name="title" default={2}/><i>{@prop:title}</i>"#,
 		)
 		.await;
 		outline(&world, root).xpect_eq(

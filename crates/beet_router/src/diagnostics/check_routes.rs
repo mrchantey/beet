@@ -937,7 +937,7 @@ mod test {
 	async fn reports_a_use_an_edit_leaves_failing() {
 		let mut world = check_world();
 		let store = test_package::store(&[
-			("Card.bsx", r#"<Field name="title" schema="string"/><i>{@prop:title}</i>"#),
+			("Card.bsx", r#"<StringField name="title"/><i>{@prop:title}</i>"#),
 			(
 				"main.bsx",
 				r#"<Router><Route path="card" {FixedPage}><Instance document="./Card" props={{title:"one"}}/></Route></Router>"#,
@@ -948,7 +948,7 @@ mod test {
 		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
 		let body = DocParsers::of(&world)
 			.body(&MediaBytes::new_bsx(
-				r#"<Field name="title" schema="bool"/><i>{@prop:title}</i>"#,
+				r#"<BoolField name="title"/><i>{@prop:title}</i>"#,
 			))
 			.unwrap();
 		let types = DocParsers::of(&world).types().clone();

@@ -200,7 +200,7 @@ async fn commit(
 		.with(move |world: &mut World| {
 			let Some(data_schema) = world
 				.get::<DocumentSchema>(data_doc)
-				.map(|schema| schema.0.clone())
+				.map(|schema| schema.schema.clone())
 			else {
 				bevybail!(
 					"the document a schema editor is mounted in declares no \
@@ -235,12 +235,12 @@ async fn commit(
 			// moved it, ie when it inlined exactly what the schema document held
 			if world
 				.get::<DocumentSchema>(data_doc)
-				.map(|schema| &schema.0)
+				.map(|schema| &schema.schema)
 				!= Some(&data.schema)
 			{
 				world
 					.entity_mut(data_doc)
-					.insert(DocumentSchema(data.schema.clone()));
+					.insert(DocumentSchema::new(data.schema.clone()));
 			}
 			// the publication `commit_schema` evolved the data against, now made
 			// real, so a `Reference` to this schema resolves to what was committed
@@ -389,7 +389,7 @@ mod test {
 			.id();
 		world.entity_mut(data_doc).insert((
 			Document::new(value!({ "items": [{ "label": "buy milk" }] })),
-			DocumentSchema::inline(ValueSchema::Struct(StructSchema {
+			DocumentSchema::new(ValueSchema::Struct(StructSchema {
 				name: None,
 				description: None,
 				allow_additional: false,

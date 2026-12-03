@@ -68,7 +68,7 @@
 //!   retains, so a re-save writes every entity back under the key it loaded from.
 //! - [`SceneDocument`] - A compiled scene as an editable [`Document`] every
 //!   live use of it follows per component, written back as the scene.
-//! - [`SceneMetaHoist`] - The scene meta of a body, its record's [`Props`],
+//! - [`SceneMetaHoist`] - The scene meta of a body, its record's [`DocumentSchema`],
 //!   [`Imports`] and the rest, which the compiler and an edit both derive.
 
 #[cfg(doc)]

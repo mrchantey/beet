@@ -133,7 +133,9 @@ impl SchemaCommit {
 					field.key
 				);
 			};
-			let value = policy.resolve(&field.key, None).await?;
+			let value = policy
+				.resolve(resolver, &field.key, &field.schema, None)
+				.await?;
 			map.insert(
 				field.key.clone(),
 				Self::checked(resolver, field, value).await?,
@@ -160,7 +162,9 @@ impl SchemaCommit {
 				field.key
 			);
 		};
-		let value = policy.resolve(&field.key, Some(current)).await?;
+		let value = policy
+			.resolve(resolver, &field.key, &field.schema, Some(current))
+			.await?;
 		*current = Self::checked(resolver, field, value).await?;
 		OK
 	}

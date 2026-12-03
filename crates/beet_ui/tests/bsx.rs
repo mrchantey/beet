@@ -694,11 +694,11 @@ async fn props_bind_every_source() {
 	let (mut world, package) = package(&[
 		(
 			"Card.bsx",
-			r#"<Field name="title" schema="any"/><section>{@prop:title}</section>"#,
+			r#"<AnyField name="title"/><section>{@prop:title}</section>"#,
 		),
 		(
 			"Outer.bsx",
-			r#"<Field name="title" schema="any"/><div><Instance document="./Card" props={{title:@prop:title}}/></div>"#,
+			r#"<AnyField name="title"/><div><Instance document="./Card" props={{title:@prop:title}}/></div>"#,
 		),
 	])
 	.await;
@@ -757,7 +757,7 @@ async fn props_bind_every_source() {
 async fn a_document_binding_skips_the_props() {
 	let (mut world, package) = package(&[(
 		"Card.bsx",
-		r#"<Field name="name" schema="string"/><section>{@doc:name}</section>"#,
+		r#"<StringField name="name"/><section>{@doc:name}</section>"#,
 	)])
 	.await;
 	world
@@ -938,7 +938,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 	store
 		.insert(
 			&fwd_path!("widgets/Card.bsx"),
-			r#"<Field name="title" schema="string"/><section><h2>{@prop:title}</h2><slot/></section>"#,
+			r#"<StringField name="title"/><section><h2>{@prop:title}</h2><slot/></section>"#,
 		)
 		.await
 		.unwrap();

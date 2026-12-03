@@ -175,6 +175,7 @@ fn on_missing() -> ValueSchema {
 		// a default is a value of the field's own schema, which the sibling
 		// `schema` key describes: the dependent arm, and the case it exists for
 		variant("Default", ValueSchema::at_field("schema")),
+		unit_variant("Zero"),
 		variant(
 			"Computed",
 			r#struct("Computed", vec![field("script", string())]),

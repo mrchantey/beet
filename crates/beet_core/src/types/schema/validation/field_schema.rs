@@ -266,7 +266,7 @@ mod test {
 			])
 			.unwrap()
 			.into_owned()
-			.xpect_eq(ValueSchema::U64(default()));
+			.xpect_eq(ValueSchema::of::<u32>());
 		schema
 			.get_field_schema_in(resolver, &[FieldSegment::key("UserProfile")])
 			.unwrap()

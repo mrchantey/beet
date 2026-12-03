@@ -43,7 +43,9 @@ impl Lowering<'_> {
 						&mut values.resolver(&mut keys),
 					)
 				})
-				.map_err(|error| attr.span.locate(error))?;
+				.map_err(|error| {
+					attr.span.locate(bevyhow!("`{}`: {error}", attr.key))
+				})?;
 			patch.insert_boxed(&attr.key, reflected);
 		}
 		// only a struct target is represented by this patch: a bare tag of any

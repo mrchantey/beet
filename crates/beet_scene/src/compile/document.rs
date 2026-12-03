@@ -170,7 +170,7 @@ impl CompiledDocument {
 		}
 		let reads = Self::reads(&registry, &body)?;
 		let field_documents =
-			SceneMetaHoist::components::<Field>(&registry, &body)?
+			SceneMetaHoist::components::<DocumentField>(&registry, &body)?
 				.into_iter()
 				.filter_map(|(key, field)| {
 					let document = field.document?.fwd_path().ok()?;
@@ -341,7 +341,7 @@ impl CompiledDocument {
 			let reflected = keys.deserialize(registration, registry, value)?;
 			let field = reflected
 				.try_as_reflect()
-				.and_then(|reflected| reflected.downcast_ref::<Field>())
+				.and_then(|reflected| reflected.downcast_ref::<DocumentField>())
 				.map(|field| {
 					field.name.clone().unwrap_or_else(|| "root".into())
 				});

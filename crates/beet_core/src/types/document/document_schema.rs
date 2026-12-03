@@ -1,35 +1,66 @@
 use crate::prelude::*;
 use bevy::reflect::Typed;
 
-/// An optional schema describing the shape of a [`Document`](super::Document).
+/// `org.beet.core#documentSchema`: the shape of a [`Document`](super::Document),
+/// on the entity holding it and, for a document declaring fields, on its
+/// scene meta, hoisted at compile from its field components
+/// ([`U8Field`], [`GroupField`], ..).
 ///
 /// Paired with a `Document` on the same entity, it lets field writes be
 /// type-checked. A field's schema is derived by walking the document schema
 /// with the field's [`FieldPath`]. When absent, writes are untyped.
 ///
-/// Wraps a [`ValueSchema`] so a document can either inline its [`ValueSchema`]
-/// or reference a registered Rust type by path.
-#[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct DocumentSchema(pub ValueSchema);
+/// The value a use of the document passes, its props, completes against it
+/// ([`complete_in`](Self::complete_in)): an omitted root takes
+/// [`default`](Self::default), every absent field its own default, then the
+/// whole validates.
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect, LexiconDef)]
+#[reflect(Component, Default, LexiconDef)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	reflect(Serialize, Deserialize)
+)]
+pub struct DocumentSchema {
+	/// The root schema.
+	pub schema: ValueSchema,
+	/// The value an omitted root takes, an unnamed root field's `default`,
+	/// the root's zero where absent.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
+	pub default: Option<Value>,
+	/// What the root is for, an unnamed root field's `description`.
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
+	pub description: Option<SmolStr>,
+}
 
 impl DocumentSchema {
+	/// A document of `schema`, with no root default.
+	pub fn new(schema: ValueSchema) -> Self {
+		Self {
+			schema,
+			default: None,
+			description: None,
+		}
+	}
+
 	/// Build a schema describing the whole document from a Rust type.
 	///
 	/// The schema is inlined immediately via [`ValueSchema::of`], so no type
 	/// registry is needed to type-check field writes.
-	pub fn of<T: Typed>() -> Self { Self(ValueSchema::of::<T>()) }
-
-	/// Build a schema from an inline [`ValueSchema`].
-	pub fn inline(schema: ValueSchema) -> Self { Self(schema) }
+	pub fn of<T: Typed>() -> Self { Self::new(ValueSchema::of::<T>()) }
 
 	/// Build a schema referencing a registered Rust type by its path.
 	///
 	/// Type-checks against this variant are skipped unless the schema is first
 	/// resolved against a registry, since the path alone is not enough.
 	pub fn type_path<T: TypePath>() -> Self {
-		Self(ValueSchema::type_ref::<T>())
+		Self::new(ValueSchema::type_ref::<T>())
 	}
 
 	/// Validate `value` against this schema, naming `subject` on failure.
@@ -49,7 +80,7 @@ impl DocumentSchema {
 		subject: &str,
 		value: &mut Value,
 	) -> Result {
-		self.0
+		self.schema
 			.resolve(resolver)?
 			.assert_valid_in(resolver, subject, value)
 			.await
@@ -65,7 +96,7 @@ impl DocumentSchema {
 		resolver: SchemaResolver<'_>,
 		path: &[FieldSegment],
 	) -> Result {
-		let Ok(schema) = self.0.resolve(resolver) else {
+		let Ok(schema) = self.schema.resolve(resolver) else {
 			return Ok(());
 		};
 		schema
@@ -82,7 +113,7 @@ impl DocumentSchema {
 		resolver: SchemaResolver<'_>,
 		path: &[FieldSegment],
 	) -> Result {
-		let Ok(schema) = self.0.resolve(resolver) else {
+		let Ok(schema) = self.schema.resolve(resolver) else {
 			return Ok(());
 		};
 		match &*schema.get_field_schema_in(resolver, path)? {
@@ -171,7 +202,7 @@ mod test {
 		let mut registry = SchemaRegistry::default();
 		registry.insert("TodoItem", ValueSchema::of::<CountDoc>());
 		let resolver = SchemaResolver::default().with_schemas(&registry);
-		let schema = DocumentSchema::inline(ValueSchema::reference("TodoItem"));
+		let schema = DocumentSchema::new(ValueSchema::reference("TodoItem"));
 		schema
 			.assert_field_type::<i64>(resolver, &[FieldSegment::key("count")])
 			.unwrap();
@@ -185,7 +216,7 @@ mod test {
 
 	#[crate::test]
 	fn any_schema_passes() {
-		let schema = DocumentSchema::inline(ValueSchema::Any);
+		let schema = DocumentSchema::new(ValueSchema::Any);
 		let resolver = SchemaResolver::default();
 		schema
 			.assert_field_type::<String>(resolver, &[FieldSegment::key(

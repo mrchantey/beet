@@ -358,12 +358,39 @@ impl EntityKeys {
 				})?;
 			patch.insert_boxed(
 				name.as_str(),
-				self.read_whole(registration, registry, value)
-					.map_err(|err| bevyhow!("field `{name}`: {err}"))?,
+				self.read_whole(registration, registry, value).map_err(
+					|err| Self::field_error(name, registration, value, err),
+				)?,
 			);
 		}
 		patch.set_represented_type(Some(registration.type_info()));
 		Ok(Box::new(patch))
+	}
+
+	/// A field `name` its type could not read `value` as: for a scalar, what
+	/// its schema expects against what it found ([`ValueSchema::mismatch`]),
+	/// as an authored attribute's refusal reads, else the reader's own error.
+	fn field_error(
+		name: &str,
+		registration: &TypeRegistration,
+		value: &Value,
+		err: BevyError,
+	) -> BevyError {
+		let schema = ValueSchema::from_type_info(registration.type_info());
+		let scalar = match &schema {
+			ValueSchema::Optional(inner) => inner.as_ref(),
+			schema => schema,
+		};
+		match scalar {
+			ValueSchema::Bool(_)
+			| ValueSchema::I64(_)
+			| ValueSchema::U64(_)
+			| ValueSchema::F64(_)
+			| ValueSchema::String(_) => {
+				bevyhow!("`{name}`: expected {}", schema.mismatch(value))
+			}
+			_ => bevyhow!("field `{name}`: {err}"),
+		}
 	}
 
 	/// Read `value` as a whole value of the registered type, in its serde form

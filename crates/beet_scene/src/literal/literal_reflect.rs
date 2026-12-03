@@ -42,12 +42,18 @@ impl LiteralReflect {
 		resolver: EntityResolver,
 	) -> Result<Box<dyn PartialReflect>> {
 		// an `Option<T>` target wraps a plain value into `Some`: `title="x"` on an
-		// `Option<String>` field resolves to `Some("x")`. An explicit `Some`/`None`
-		// literal falls through to the ordinary enum path.
+		// `Option<String>` field resolves to `Some("x")`, and a `null` is
+		// `None`. An explicit `Some`/`None` literal falls through to the
+		// ordinary enum path.
 		if let Some(some_info) =
 			field_info.and_then(reflect_ext::option_some_inner)
 			&& !is_option_literal(literal)
 		{
+			if matches!(literal, DataLiteral::Scalar(Value::Null)) {
+				let mut option = DynamicEnum::new("None", DynamicVariant::Unit);
+				option.set_represented_type(field_info);
+				return Ok(Box::new(option));
+			}
 			let inner = LiteralReflect::resolve(
 				literal,
 				Some(some_info),
@@ -1108,6 +1114,14 @@ mod test {
 			.xpect_eq(Some("beet".to_string()));
 		resolve::<Option<u32>>(DataLiteral::Scalar(Value::Uint(7)))
 			.xpect_eq(Some(7));
+	}
+
+	/// A `null` authors an absent option, ie `default={null}` on an
+	/// `Option<String>` field.
+	#[beet_core::test]
+	fn a_null_is_none() {
+		resolve::<Option<String>>(DataLiteral::Scalar(Value::Null))
+			.xpect_eq(None);
 	}
 
 	#[beet_core::test]

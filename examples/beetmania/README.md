@@ -70,7 +70,7 @@ All interpolation is reactive and source-prefixed with `@` (the canonical gramma
 
 - `@doc:` document state: the beet counter binds `{@doc:count=0}` and the buttons mutate it from a one-line event script, `bx:onclick="target.with_field('count', count => count + 1)"`.
 - `@res:` resource fields: the footer pulls `@res:PackageConfig.description` straight from the resource (the default document head emits `og:site_name` from `PackageConfig.title` automatically, so the layout no longer hand-writes it).
-- `@prop:` document props: `Card.bsx` declares a `title` field (`<Field name="title" schema="string"/>`) and binds its heading to `{@prop:title}`, filled by the use's `props={{title:"Today"}}` and checked against the field at compile.
+- `@prop:` document props: `Card.bsx` declares a `title` field (`<StringField name="title" required/>`) and binds its heading to `{@prop:title}`, filled by the use's `props={{title:"Today"}}` and checked against the field at compile.
 
 HTML responses render with the bindings settled, while live targets (the terminal today) keep syncing them continuously.
 

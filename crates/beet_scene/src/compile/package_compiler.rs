@@ -18,7 +18,7 @@ use bytes::Bytes;
 /// absolute with its extension, and its scene meta is hoisted in a compile
 /// world to which no plugin was added ([`SceneMeta`]), so a scene is a
 /// function of its document alone. Then package meta sees them all: every
-/// use's props are checked against its target's [`Props`], an instance cycle
+/// use's props are checked against its target's [`DocumentSchema`], an instance cycle
 /// is refused, one [`LoadSet`] is computed per document, and every
 /// [`PackageMeta`] runs.
 ///
@@ -1074,8 +1074,8 @@ pub(super) mod test {
 	<Instance document="./widgets/Card" props={{title:"One"}}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>
 </main>"#;
-	const CARD: &str = r#"<Field name="title" schema="string"/>
-<Field name="count" schema="u32" default={3}/>
+	const CARD: &str = r#"<StringField name="title"/>
+<U32Field name="count" default={3}/>
 <RequireCfg cfg="feature:web"/>
 <section><h2>{@prop:title}</h2></section>"#;
 
@@ -1252,7 +1252,7 @@ pub(super) mod test {
 			.xpect_eq(ImportKind::Lazy);
 		let card = scene(&source, &report, "widgets/Card.bsx").await;
 		let ValueSchema::Struct(props) =
-			card.body().get::<Props>().unwrap().schema
+			card.body().get::<DocumentSchema>().unwrap().schema
 		else {
 			panic!("named fields fold into a struct");
 		};

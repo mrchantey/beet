@@ -11,7 +11,7 @@ use bevy_reflect::TypeRegistry;
 /// package's own, and each dependency's under its prefix, with the files
 /// beside them. What needs more than one scene's meta is read off it: the
 /// load sets, the instance cycles, the by-location index of every
-/// document's [`Props`] and the checks of a schema naming itself.
+/// document's [`DocumentSchema`] and the checks of a schema naming itself.
 pub(crate) struct SceneSet {
 	/// The record of every scene, as its document's path names it.
 	pub records: BTreeMap<FwdPath, EntityBodyRecord>,
@@ -20,7 +20,7 @@ pub(crate) struct SceneSet {
 }
 
 impl SceneSet {
-	/// Check one use against its target's [`Props`], the refusal in the
+	/// Check one use against its target's [`DocumentSchema`], the refusal in the
 	/// author's words: a target declaring no field takes nothing, and any
 	/// other completes the props, a part a binding fills present. A target
 	/// out of reach is not checked.
@@ -36,7 +36,7 @@ impl SceneSet {
 		let Some(record) = self.records.get(target) else {
 			return Ok(Ok(()));
 		};
-		match record.try_get::<Props>()? {
+		match record.try_get::<DocumentSchema>()? {
 			None => match &use_site.props {
 				Some(props) if !props.is_null() => Err(format!(
 					"{target} declares no field, so it takes no props"
@@ -144,12 +144,12 @@ impl SceneSet {
 	}
 
 	/// The by-location index of every scene in reach: each document's
-	/// [`Props`] by its path, one declaring no field recorded as such, so a
+	/// [`DocumentSchema`] by its path, one declaring no field recorded as such, so a
 	/// reference resolving to neither is missing.
 	pub fn schemas(&self) -> Result<SchemaRegistry> {
 		let mut schemas = SchemaRegistry::default();
 		for (path, record) in &self.records {
-			match record.try_get::<Props>()? {
+			match record.try_get::<DocumentSchema>()? {
 				Some(props) => {
 					schemas.insert_located_in("", path.clone(), props.schema)
 				}
@@ -189,11 +189,11 @@ impl SceneSet {
 		)
 	}
 
-	/// The required fields through which `schema`, the root of the document
-	/// at `path`, reaches itself again, `None` where every way back passes a
-	/// list, a map, an optional or nullable field or an enum, which a finite
-	/// value ends.
-	pub fn required_cycle(
+	/// The fields through which `schema`, the root of the document at `path`,
+	/// reaches itself again, `None` where every way back passes a list, a
+	/// map, a nullable field or an enum, which a finite value ends. Every
+	/// field holds a value, so a way back through fields alone never ends.
+	pub fn field_cycle(
 		resolver: SchemaResolver<'_>,
 		schema: &ValueSchema,
 		path: &FwdPath,
@@ -207,9 +207,7 @@ impl SceneSet {
 		) -> bool {
 			match schema {
 				ValueSchema::Struct(schema) => {
-					for field in
-						schema.fields.iter().filter(|field| field.required)
-					{
+					for field in &schema.fields {
 						fields.push(field.key.clone());
 						if walk(resolver, &field.schema, path, fields, visited)
 						{
@@ -249,7 +247,7 @@ impl SceneSet {
 	/// its body reads at `read`, the refusal naming it where it does not.
 	pub fn undeclared(
 		resolver: SchemaResolver<'_>,
-		props: Option<&Props>,
+		props: Option<&DocumentSchema>,
 		read: &FieldPath,
 		path: &FwdPath,
 	) -> Option<String> {

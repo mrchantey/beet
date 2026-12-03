@@ -79,7 +79,7 @@ impl TypedDocument {
 
 	/// The components a state document lands on an entity as.
 	pub fn bundle(self) -> impl Bundle {
-		(Document::new(self.value), DocumentSchema(self.schema))
+		(Document::new(self.value), DocumentSchema::new(self.schema))
 	}
 
 	/// Read a state document from `bytes` in the format their media type names,
@@ -120,7 +120,7 @@ impl TypedDocument {
 		resolver: SchemaResolver<'_>,
 		subject: &str,
 	) -> Result {
-		DocumentSchema(self.schema.clone())
+		DocumentSchema::new(self.schema.clone())
 			.assert_valid(resolver, subject, &mut self.value)
 			.await
 	}

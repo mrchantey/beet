@@ -1,5 +1,5 @@
 //! What a compiled scene carries and what its package record says of it:
-//! [`Imports`], the scene meta beside [`Props`]; [`Scenes`], [`LoadSets`] and
+//! [`Imports`], the scene meta beside [`DocumentSchema`]; [`Scenes`], [`LoadSets`] and
 //! [`Edits`], the package meta; and the use site's [`LoadRoot`] and
 //! [`Preload`].
 use crate::prelude::*;

@@ -103,13 +103,15 @@ impl Table {
 	}
 }
 
-/// One entry per numeric primitive: a `Value` number casts to it, a numeric
-/// string parses into it (the quoted twin of the bare-number form, so a markup
-/// `port="0"` authors a numeric field), and a non-numeric string errors rather
-/// than falling through to a `String` whose `from_reflect` miss would keep the
-/// target's default.
+/// One entry per numeric primitive: a `Value` number converts to it, a
+/// numeric string parses into it (the quoted twin of the bare-number form, so
+/// a markup `port="0"` authors a numeric field), and a non-numeric string
+/// errors rather than falling through to a `String` whose `from_reflect` miss
+/// would keep the target's default. An integer takes only what it holds,
+/// never a wrapped or truncated cast: `-1` into a `u32` or `0.5` into an
+/// `i64` errors.
 macro_rules! add_numbers {
-	($table:expr, $($ty:ty),* $(,)?) => {$(
+	($table:expr, $convert:ident, $($ty:ty),* $(,)?) => {$(
 		$table.add(|value: &Value| match value {
 			Value::Str(string) => string
 				.as_str()
@@ -120,17 +122,47 @@ macro_rules! add_numbers {
 					"invalid number {string:?}: expected a numeric string for a `{}` field",
 					<$ty as TypePath>::type_path()
 				)),
-			Value::Uint(uint) => Ok(Some(*uint as $ty)),
-			Value::Int(int) => Ok(Some(*int as $ty)),
-			Value::Float(float) => Ok(Some(*float as $ty)),
+			Value::Uint(_) | Value::Int(_) | Value::Float(_) => $convert!(value, $ty)
+				.map(Some)
+				.ok_or_else(|| bevyhow!(
+					"expected {}",
+					ValueSchema::of::<$ty>().mismatch(value)
+				)),
 			_ => Ok(None),
 		});
 	)*};
 }
 
+/// A number into a float, any number it holds near enough.
+macro_rules! to_float {
+	($value:expr, $ty:ty) => {
+		match $value {
+			Value::Uint(uint) => Some(*uint as $ty),
+			Value::Int(int) => Some(*int as $ty),
+			Value::Float(float) => Some(*float as $ty),
+			_ => None,
+		}
+	};
+}
+
+/// A number into an integer, `None` for one outside it or with a fraction.
+macro_rules! to_integer {
+	($value:expr, $ty:ty) => {
+		match $value {
+			Value::Uint(uint) => <$ty>::try_from(*uint).ok(),
+			Value::Int(int) => <$ty>::try_from(*int).ok(),
+			Value::Float(float) if float.fract() == 0. => {
+				<$ty>::try_from(*float as i128).ok()
+			}
+			_ => None,
+		}
+	};
+}
+
 fn add_numbers(table: &mut Table) {
+	add_numbers!(table, to_float, f32, f64);
 	add_numbers!(
-		table, f32, f64, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64,
+		table, to_integer, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64,
 		u128, usize
 	);
 }
@@ -643,6 +675,11 @@ mod test {
 	#[crate::test]
 	fn malformed_input_errors() {
 		message::<u16>(Value::str("nope")).xpect_contains("invalid number");
+		// an integer takes only what it holds, never a wrapped cast
+		message::<u32>(Value::Int(-1)).xpect_contains("a `u32`, not -1");
+		message::<u8>(Value::Uint(300)).xpect_contains("a `u8`, not 300");
+		message::<i64>(Value::Float(0.5)).xpect_contains("an `i64`, not 0.5");
+		parse::<i64>(Value::Float(2.)).unwrap().xpect_eq(Some(2));
 		message::<bool>(Value::str("yes")).xpect_contains("invalid bool");
 		// the unit is required, and a bare number carries none
 		message::<Duration>(Value::str("50"))

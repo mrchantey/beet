@@ -455,11 +455,11 @@ impl LinkedPackage {
 						}
 						let mut schemas =
 							world.get_resource_or_init::<SchemaRegistry>();
-						match prefab.props() {
-							Some(props) => schemas.insert_located_in(
+						match prefab.schema() {
+							Some(schema) => schemas.insert_located_in(
 								package.clone(),
 								path.clone(),
-								props.schema.clone(),
+								schema.schema.clone(),
 							),
 							None => schemas.insert_no_field_in(
 								package.clone(),
@@ -506,7 +506,7 @@ pub(crate) fn load_located_scenes(
 		let Ok(linked) = linked.get(entity) else {
 			continue;
 		};
-		for document in schema.0.documents() {
+		for document in schema.schema.documents() {
 			let Ok(path) = document.fwd_path() else {
 				continue;
 			};

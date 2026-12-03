@@ -18,8 +18,8 @@
 #[cfg(feature = "bevy_asset")]
 mod asset;
 mod entity_map;
-// the parts of a document's input
-mod field;
+// the parts of a document's schema
+mod fields;
 // templates held unbuilt, built on demand by their holder
 mod held;
 mod instance;
@@ -35,7 +35,7 @@ mod template_plugin;
 #[cfg(feature = "bevy_asset")]
 pub use asset::*;
 pub use entity_map::*;
-pub use field::*;
+pub use fields::*;
 pub use held::*;
 pub use instance::*;
 pub use lifecycle::*;

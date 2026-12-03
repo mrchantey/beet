@@ -382,12 +382,40 @@ fn type_path_schema(type_path: &str) -> ValueSchema {
 		"String" | "str" | "char" | "Cow<str>" | "PathBuf" | "OsString"
 		| "SmolStr" | "SmolPath" | "FwdPath" | "AbsPath" | "WsPath"
 		| "Duration" | "Date" => ValueSchema::String(StringSchema::default()),
-		"u8" | "u16" | "u32" | "u64" | "u128" | "usize" => {
-			ValueSchema::U64(U64Schema::default())
-		}
-		"i8" | "i16" | "i32" | "i64" | "i128" | "isize" => {
-			ValueSchema::I64(I64Schema::default())
-		}
+		// a narrow width bounds its kind, so a value outside it is refused
+		// rather than truncated
+		"u8" => ValueSchema::U64(U64Schema::bounded(
+			None,
+			Some(u8::MAX as u64),
+			None,
+		)),
+		"u16" => ValueSchema::U64(U64Schema::bounded(
+			None,
+			Some(u16::MAX as u64),
+			None,
+		)),
+		"u32" => ValueSchema::U64(U64Schema::bounded(
+			None,
+			Some(u32::MAX as u64),
+			None,
+		)),
+		"u64" | "u128" | "usize" => ValueSchema::U64(U64Schema::default()),
+		"i8" => ValueSchema::I64(I64Schema::bounded(
+			Some(i8::MIN as i64),
+			Some(i8::MAX as i64),
+			None,
+		)),
+		"i16" => ValueSchema::I64(I64Schema::bounded(
+			Some(i16::MIN as i64),
+			Some(i16::MAX as i64),
+			None,
+		)),
+		"i32" => ValueSchema::I64(I64Schema::bounded(
+			Some(i32::MIN as i64),
+			Some(i32::MAX as i64),
+			None,
+		)),
+		"i64" | "i128" | "isize" => ValueSchema::I64(I64Schema::default()),
 		"f32" | "f64" => ValueSchema::F64(F64Schema::default()),
 		"bool" => ValueSchema::Bool(BoolSchema::default()),
 		// a node reference, not a number: its own kind so it remaps through the
@@ -468,7 +496,11 @@ mod test {
 			.xpect_eq(ValueSchema::String(default()));
 		type_path_schema("core::time::Duration")
 			.xpect_eq(ValueSchema::String(default()));
-		type_path_schema("u32").xpect_eq(ValueSchema::U64(default()));
+		type_path_schema("u32").xpect_eq(ValueSchema::U64(U64Schema::bounded(
+			None,
+			Some(u32::MAX as u64),
+			None,
+		)));
 		type_path_schema("i64").xpect_eq(ValueSchema::I64(default()));
 		type_path_schema("f64").xpect_eq(ValueSchema::F64(default()));
 		type_path_schema("bool").xpect_eq(ValueSchema::Bool(default()));
@@ -489,7 +521,7 @@ mod test {
 		);
 		type_path_schema("std::collections::HashSet<u32>").xpect_eq(
 			ValueSchema::List(ListSchema {
-				item: Box::new(ValueSchema::U64(default())),
+				item: Box::new(ValueSchema::of::<u32>()),
 				min_items: None,
 				max_items: None,
 				unique: true,

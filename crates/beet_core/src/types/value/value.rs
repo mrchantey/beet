@@ -147,18 +147,18 @@ impl Value {
 		}
 	}
 
-	/// This value's kind in an author's words, an integer whatever its sign:
-	/// what a diagnostic says a value is.
-	pub fn kind_word(&self) -> &'static str {
+	/// This value's kind in an author's words with its article, an integer
+	/// whatever its sign: what a diagnostic says a value is, ie `an integer`.
+	pub fn describe(&self) -> &'static str {
 		match self {
 			Self::Null => "null",
-			Self::Bool(_) => "bool",
-			Self::Int(_) | Self::Uint(_) => "integer",
-			Self::Float(_) => "float",
+			Self::Bool(_) => "a bool",
+			Self::Int(_) | Self::Uint(_) => "an integer",
+			Self::Float(_) => "a float",
 			Self::Bytes(_) => "bytes",
-			Self::Str(_) => "string",
-			Self::Map(_) => "map",
-			Self::List(_) => "list",
+			Self::Str(_) => "a string",
+			Self::Map(_) => "a map",
+			Self::List(_) => "a list",
 		}
 	}
 

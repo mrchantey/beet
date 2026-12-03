@@ -7,10 +7,10 @@
       "fields": [
         {
           "key": "stem",
-          "required": true,
+          "required": false,
           "label": "Stem",
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Struct": {
@@ -20,7 +20,7 @@
               "fields": [
                 {
                   "key": "zeta",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -54,7 +54,7 @@
                 },
                 {
                   "key": "alpha",
-                  "required": true,
+                  "required": false,
                   "label": null,
                   "description": null,
                   "on_missing": {
@@ -74,7 +74,7 @@
           "required": false,
           "label": null,
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "List": {
@@ -93,10 +93,10 @@
         },
         {
           "key": "scores",
-          "required": true,
+          "required": false,
           "label": null,
           "description": null,
-          "on_missing": null,
+          "on_missing": "Zero",
           "write": null,
           "schema": {
             "Map": {
@@ -112,11 +112,13 @@
         },
         {
           "key": "shape",
-          "required": true,
+          "required": false,
           "label": null,
           "description": null,
           "on_missing": {
-            "Default": "none"
+            "Default": {
+              "circle": {}
+            }
           },
           "write": null,
           "schema": {
@@ -138,7 +140,7 @@
                       "fields": [
                         {
                           "key": "radius",
-                          "required": true,
+                          "required": false,
                           "label": null,
                           "description": null,
                           "on_missing": {

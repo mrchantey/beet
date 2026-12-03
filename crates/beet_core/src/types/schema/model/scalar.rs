@@ -126,6 +126,52 @@ bound_new!(
 number_schema!(I64Schema, I64Constraint, I64Min, I64Max, I64Step, i64);
 number_schema!(U64Schema, U64Constraint, U64Min, U64Max, U64Step, u64);
 
+/// A `bounded` constructor per numeric schema, each bound erroring.
+macro_rules! bounded {
+	($($schema:ident { $constraint:ident, $min:ident, $max:ident, $step:ident, $t:ty }),*) => {$(
+		impl $schema {
+			/// The schema of a number within `min` and `max` on the `step`
+			/// counted from zero, each bound present where given.
+			pub fn bounded(min: Option<$t>, max: Option<$t>, step: Option<$t>) -> Self {
+				Self {
+					constraints: [
+						min.map(|value| $constraint::Min($min::new(value))),
+						max.map(|value| $constraint::Max($max::new(value))),
+						step.map(|value| $constraint::Step($step::new(value))),
+					]
+					.into_iter()
+					.flatten()
+					.collect(),
+				}
+			}
+		}
+	)*};
+}
+
+bounded!(
+	I64Schema {
+		I64Constraint,
+		I64Min,
+		I64Max,
+		I64Step,
+		i64
+	},
+	U64Schema {
+		U64Constraint,
+		U64Min,
+		U64Max,
+		U64Step,
+		u64
+	},
+	F64Schema {
+		F64Constraint,
+		F64Min,
+		F64Max,
+		F64Step,
+		f64
+	}
+);
+
 /// Constraint applied to an [`F64Schema`].
 #[derive(Debug, Clone, PartialEq, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

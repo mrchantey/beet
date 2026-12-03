@@ -326,7 +326,7 @@ mod test {
 		let root = world
 			.spawn((
 				Document::new(value!([{ "label": "buy milk" }])),
-				DocumentSchema(ValueSchema::List(ListSchema {
+				DocumentSchema::new(ValueSchema::List(ListSchema {
 					item: Box::new(ValueSchema::reference("TodoItem")),
 					min_items: None,
 					max_items: None,

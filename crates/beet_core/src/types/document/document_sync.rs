@@ -285,7 +285,7 @@ pub(super) fn sync_schema(
 		let Ok(schema) = schemas
 			.get(field_of.document)
 			.map_err(|_| ())
-			.and_then(|schema| schema.0.resolve(resolver).map_err(|_| ()))
+			.and_then(|schema| schema.schema.resolve(resolver).map_err(|_| ()))
 		else {
 			continue;
 		};

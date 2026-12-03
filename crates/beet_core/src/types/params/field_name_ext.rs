@@ -1,6 +1,6 @@
 //! What a field name is, the grammar request paths rely on.
 //!
-//! A field name, authored with `<Field name="..">` or a Rust field a params
+//! A field name, authored as a field component's `name` or a Rust field a params
 //! type reflects, is snake case: a lowercase ascii letter, then lowercase
 //! ascii letters and digits, words joined by single underscores.
 //!

@@ -67,7 +67,7 @@ pub(crate) fn read_located_schemas(
 	documents: Populated<(Entity, &DocumentSchema, Option<&Loading>)>,
 ) {
 	for (entity, schema, loading) in documents.iter() {
-		let ValueSchema::Ref(SchemaRef::Document(path)) = &schema.0 else {
+		let ValueSchema::Ref(SchemaRef::Document(path)) = &schema.schema else {
 			continue;
 		};
 		let document = path.clone();
@@ -252,7 +252,7 @@ mod test {
 			let mut app = App::new();
 			app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
 			let store = todo_store().await;
-			app.world_mut().spawn((store, children![DocumentSchema(
+			app.world_mut().spawn((store, children![DocumentSchema::new(
 				ValueSchema::document(FwdPath::new(authored).unwrap())
 			)]));
 			app.update_async().await;

@@ -1,6 +1,6 @@
 //! The package meta a compile checks of its documents: every field naming
 //! another document's schema resolving, every `@prop` read declared and every
-//! use's props completing against its target's [`Props`].
+//! use's props completing against its target's [`DocumentSchema`].
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -9,9 +9,9 @@ use bevy_reflect::TypeRegistry;
 impl SceneSet {
 	/// Check every document's interface and every use of one: each field
 	/// naming another document's schema resolves to one declaring fields, no
-	/// schema names itself through roots or through required fields alone,
+	/// schema names itself through roots or through fields alone,
 	/// each `@prop` read is declared, and each use's props complete against
-	/// its target's [`Props`], a part a binding fills present.
+	/// its target's [`DocumentSchema`], a part a binding fills present.
 	///
 	/// ## Errors
 	/// Errors at the source position of the first refusal.
@@ -48,25 +48,23 @@ impl SceneSet {
 					_ => {}
 				}
 			}
-			if let Some(props) = document.record.try_get::<Props>()? {
-				if let Some(fields) = Self::required_cycle(
-					resolver,
-					&props.schema,
-					&document.path,
-				) {
+			if let Some(props) = document.record.try_get::<DocumentSchema>()? {
+				if let Some(fields) =
+					Self::field_cycle(resolver, &props.schema, &document.path)
+				{
 					return Err(located(
 						&EntityKey::ROOT,
 						format!(
-							"the schema of `{}` names itself through required \
-							 fields alone (`{}`), so no value is finite: make one \
-							 optional, nullable or a list",
+							"the schema of `{}` names itself through fields \
+							 alone (`{}`), so no value is finite: make one \
+							 nullable or a list",
 							document.path,
 							fields.join("`, `")
 						),
 					));
 				}
 			}
-			let own = document.record.try_get::<Props>()?;
+			let own = document.record.try_get::<DocumentSchema>()?;
 			for (key, read) in &document.reads {
 				if let Some(message) = Self::undeclared(
 					resolver,
@@ -91,14 +89,14 @@ mod test {
 	use super::super::package_compiler::test::*;
 	use beet_core::prelude::*;
 
-	/// The [`Props`] of `Doc.bsx`, declaring `fields`, compiled beside an
-	/// empty entry.
-	async fn props_of(fields: &str) -> Props {
-		props_in(&[("todos/Doc.bsx", fields)], "Doc.bsx").await
+	/// The [`DocumentSchema`] of `Doc.bsx`, declaring `fields`, compiled
+	/// beside an empty entry.
+	async fn schema_of(fields: &str) -> DocumentSchema {
+		schema_in(&[("todos/Doc.bsx", fields)], "Doc.bsx").await
 	}
 
-	/// The [`Props`] of the document at `path` among `files`.
-	async fn props_in(files: &[(&str, &str)], path: &str) -> Props {
+	/// The [`DocumentSchema`] of the document at `path` among `files`.
+	async fn schema_in(files: &[(&str, &str)], path: &str) -> DocumentSchema {
 		let mut files = files.to_vec();
 		files.push(("todos/main.bsx", "<Fragment/>"));
 		let source = source(&files).await;
@@ -106,7 +104,7 @@ mod test {
 		scene(&source, &report, path)
 			.await
 			.body()
-			.get::<Props>()
+			.get::<DocumentSchema>()
 			.unwrap()
 	}
 
@@ -128,108 +126,109 @@ mod test {
 		.await
 	}
 
-	const CARD: &str = r#"<Field name="title" schema="string"/>
-<Field name="count" schema="u32" default={3}/>
+	const CARD: &str = r#"<StringField name="title" required/>
+<U32Field name="count" default={3}/>
 <section><h2>{@prop:title}</h2></section>"#;
 
 	/// The one named field of a struct root.
-	fn field(props: &Props) -> &NamedFieldSchema {
-		let ValueSchema::Struct(schema) = &props.schema else {
-			panic!("expected a struct root, got {:?}", props.schema);
+	fn field(schema: &DocumentSchema) -> &NamedFieldSchema {
+		let ValueSchema::Struct(root) = &schema.schema else {
+			panic!("expected a struct root, got {:?}", schema.schema);
 		};
-		&schema.fields[0]
+		&root.fields[0]
 	}
 
 	// rows 1 to 10, what a declaration lowers to
 
+	/// A field with no default takes its zero, and `required` is the use's
+	/// alone.
 	#[beet_core::test]
-	async fn a_required_string() {
-		let props = props_of(r#"<Field name="title" schema="string"/>"#).await;
-		field(&props).required.xpect_true();
-		field(&props)
+	async fn every_field_has_a_value() {
+		let schema = schema_of(r#"<StringField name="title"/>"#).await;
+		field(&schema).required.xpect_false();
+		field(&schema)
+			.on_missing
+			.clone()
+			.xpect_eq(Some(OnMissing::Zero));
+		field(&schema)
 			.schema
 			.clone()
 			.xpect_eq(ValueSchema::String(default()));
+		let schema = schema_of(r#"<StringField name="title" required/>"#).await;
+		field(&schema).required.xpect_true();
 	}
 
 	#[beet_core::test]
-	async fn a_width_word_bounds_its_kind() {
-		let props =
-			props_of(r#"<Field name="count" schema="u32" default={3}/>"#).await;
-		field(&props)
-			.schema
-			.clone()
-			.xpect_eq(ValueSchema::U64(U64Schema {
-				constraints: vec![U64Constraint::Max(U64Max::new(
-					u32::MAX as u64,
-				))],
-			}));
-		field(&props)
+	async fn a_width_bounds_its_kind() {
+		let schema = schema_of(r#"<U32Field name="count" default={3}/>"#).await;
+		field(&schema).schema.clone().xpect_eq(ValueSchema::U64(
+			U64Schema::bounded(None, Some(u32::MAX as u64), None),
+		));
+		field(&schema)
 			.on_missing
 			.clone()
 			.xpect_eq(Some(OnMissing::Default(Value::Uint(3))));
 	}
 
 	#[beet_core::test]
-	async fn optional_and_nullable_are_two_facts() {
-		let props =
-			props_of(r#"<Field name="ratio" schema="f64" optional/>"#).await;
-		field(&props).required.xpect_false();
-		let props = props_of(
-			r#"<Field name="label" schema="string" optional nullable default="hi"/>"#,
-		)
-		.await;
-		field(&props)
+	async fn nullable_wraps_its_kind() {
+		let schema =
+			schema_of(r#"<StringField name="label" nullable default="hi"/>"#)
+				.await;
+		field(&schema)
 			.schema
 			.clone()
 			.xpect_eq(ValueSchema::Optional(Box::new(ValueSchema::String(
 				default(),
 			))));
-		field(&props)
+		field(&schema)
 			.on_missing
 			.clone()
 			.xpect_eq(Some(OnMissing::Default(Value::str("hi"))));
 	}
 
 	#[beet_core::test]
-	async fn options_are_a_unit_enum() {
-		let props = props_of(
-			r#"<Field name="tone" options={["plain", "loud"]} default="plain"/>"#,
+	async fn variants_are_a_unit_enum() {
+		let schema = schema_of(
+			r#"<EnumField name="tone" variants={["plain", "loud"]} default="loud"/>"#,
 		)
 		.await;
-		let ValueSchema::Enum(schema) = &field(&props).schema else {
+		let ValueSchema::Enum(enumeration) = &field(&schema).schema else {
 			panic!("expected an enum");
 		};
-		schema
+		enumeration
 			.variants
 			.iter()
 			.map(|variant| (variant.name.as_str(), variant.payload.is_none()))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![("plain", true), ("loud", true)]);
+		field(&schema)
+			.on_missing
+			.clone()
+			.xpect_eq(Some(OnMissing::Default(Value::str("loud"))));
 	}
 
-	/// A group, a list, a map and an enum of variants, nested fields in
-	/// declaration order.
+	/// A group, a list, a map and an enum of units and a payload, nested
+	/// fields in declaration order.
 	#[beet_core::test]
 	async fn composites_snapshot_in_declaration_order() {
-		props_of(
-			r#"<Field name="stem" label="Stem">
-	<Field name="zeta" schema="f64" min={0} max={1} step={0.01} default={0.55}/>
-	<Field name="alpha" schema="bool" default={true}/>
-</Field>
-<Field name="tags" schema="list" optional>
-	<Field schema="string"/>
-</Field>
-<Field name="scores" schema="map">
-	<Field schema="i64"/>
-</Field>
-<Field name="shape" default="none">
-	<Variant name="none"/>
-	<Variant name="circle"><Field name="radius" schema="f64" default={1}/></Variant>
-</Field>"#,
+		schema_of(
+			r#"<GroupField name="stem" label="Stem">
+	<F64Field name="zeta" min={0} max={1} step={0.01} default={0.55}/>
+	<BoolField name="alpha" default={true}/>
+</GroupField>
+<ListField name="tags">
+	<StringField/>
+</ListField>
+<MapField name="scores">
+	<I64Field/>
+</MapField>
+<EnumField name="shape" variants={["none"]} default="circle">
+	<FieldVariant name="circle"><F64Field name="radius" default={1}/></FieldVariant>
+</EnumField>"#,
 		)
 		.await
-		.xmap(|props| json_ext::to_string_pretty(&props).unwrap())
+		.xmap(|schema| json_ext::to_string_pretty(&schema).unwrap())
 		.xpect_snapshot();
 	}
 
@@ -238,15 +237,15 @@ mod test {
 		let files = [
 			(
 				"todos/logo/Part.bsx",
-				r#"<Field name="palette" schema="string"/><Field name="tone" schema="u8" default={0}/>"#,
+				r#"<StringField name="palette"/><U8Field name="tone" default={0}/>"#,
 			),
 			(
 				"todos/logo/Logo.bsx",
-				r#"<Field name="left" document="./Part.bsx" default={{palette:"primary", tone:43}}/>"#,
+				r#"<DocumentField name="left" document="./Part.bsx" default={{palette:"primary", tone:43}}/>"#,
 			),
 		];
-		let props = props_in(&files, "logo/Logo.bsx").await;
-		field(&props)
+		let schema = schema_in(&files, "logo/Logo.bsx").await;
+		field(&schema)
 			.schema
 			.clone()
 			.xpect_eq(ValueSchema::document(fwd_path!("logo/Part.bsx")));
@@ -254,11 +253,11 @@ mod test {
 
 	#[beet_core::test]
 	async fn a_hex_default_stores_its_color() {
-		let props = props_of(
-			r##"<Field name="accent" schema="org.beet.core#color" default="#ff8800"/>"##,
+		let schema = schema_of(
+			r##"<SchemaField name="accent" schema="org.beet.core#color" default="#ff8800"/>"##,
 		)
 		.await;
-		let Some(OnMissing::Default(default)) = &field(&props).on_missing
+		let Some(OnMissing::Default(default)) = &field(&schema).on_missing
 		else {
 			panic!("expected a default");
 		};
@@ -273,11 +272,11 @@ mod test {
 
 	#[beet_core::test]
 	async fn a_recursive_data_schema_is_valid() {
-		props_in(
+		schema_in(
 			&[(
 				"todos/Comment.bsx",
-				r#"<Field name="text" schema="string"/>
-<Field name="replies" schema="list" optional><Field document="./Comment.bsx"/></Field>"#,
+				r#"<StringField name="text"/>
+<ListField name="replies"><DocumentField document="./Comment.bsx"/></ListField>"#,
 			)],
 			"Comment.bsx",
 		)
@@ -288,15 +287,13 @@ mod test {
 	/// alone.
 	#[beet_core::test]
 	async fn a_schema_only_document() {
-		let props = props_of(
-			r#"<Field name="label" schema="string"/><Field name="done" schema="bool"/>"#,
-		)
-		.await;
-		let ValueSchema::Struct(schema) = props.schema else {
+		let schema =
+			schema_of(r#"<StringField name="label"/><BoolField name="done"/>"#)
+				.await;
+		let ValueSchema::Struct(root) = schema.schema else {
 			panic!("expected a struct root");
 		};
-		schema
-			.fields
+		root.fields
 			.iter()
 			.map(|field| field.key.as_str())
 			.collect::<Vec<_>>()
@@ -305,8 +302,8 @@ mod test {
 
 	#[beet_core::test]
 	async fn scalar_and_list_roots() {
-		let badge = props_of(
-			r#"<Field schema="string" default="new" description="The badge's text"/>
+		let badge = schema_of(
+			r#"<StringField default="new" description="The badge's text"/>
 <span class="badge">{@prop}</span>"#,
 		)
 		.await;
@@ -319,8 +316,8 @@ mod test {
 			.description
 			.clone()
 			.xpect_eq(Some("The badge's text".into()));
-		let tags = props_of(
-			r#"<Field schema="list"><Field schema="string"/></Field>
+		let tags = schema_of(
+			r#"<ListField><StringField/></ListField>
 <ul bx:for="@prop"><li>{@prop}</li></ul>"#,
 		)
 		.await;
@@ -352,13 +349,12 @@ mod test {
 			&source(&[
 				(
 					"todos/main.bsx",
-					r#"<Instance document="N.bsx" props={null}/><Instance document="D.bsx"/>"#,
+					r#"<Instance document="N.bsx" props={null}/><Instance document="D.bsx"/><Instance document="Z.bsx"/>"#,
 				),
-				("todos/N.bsx", r#"<Field schema="string" nullable/>"#),
-				(
-					"todos/D.bsx",
-					r#"<Field name="a" schema="u8" default={1}/>"#,
-				),
+				("todos/N.bsx", r#"<StringField nullable/>"#),
+				("todos/D.bsx", r#"<U8Field name="a" default={1}/>"#),
+				// a field with no default reads its zero
+				("todos/Z.bsx", r#"<StringField name="b"/>"#),
 			])
 			.await,
 		)
@@ -370,7 +366,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn refuses_a_name_not_snake_case() {
-		refused(r#"<Field name="stemAt" schema="f64"/>"#)
+		refused(r#"<F64Field name="stemAt"/>"#)
 			.await
 			.xpect_contains("Doc.bsx:1:1")
 			.xpect_contains(
@@ -380,165 +376,151 @@ mod test {
 
 	#[beet_core::test]
 	async fn refuses_a_field_declared_twice() {
-		refused("<Field name=\"title\" schema=\"string\"/>\n<Field name=\"title\" schema=\"string\"/>")
+		refused("<StringField name=\"title\"/>\n<StringField name=\"title\"/>")
 			.await
 			.xpect_contains("Doc.bsx:2:1")
 			.xpect_contains("the field `title` is declared twice");
 	}
 
 	#[beet_core::test]
-	async fn refuses_a_field_of_no_kind_or_two() {
-		refused(r#"<Field name="x"/>"#).await.xpect_contains(
-			"the field `x` declares no kind: give it `schema`, `document`, `options` or child fields",
-		);
-		compile_err(&[
-			("todos/main.bsx", "<Fragment/>"),
-			(
-				"todos/Doc.bsx",
-				r#"<Field name="x" schema="string" document="./A.bsx"/>"#,
-			),
-			("todos/A.bsx", r#"<Field name="a" schema="u8"/>"#),
-		])
+	async fn refuses_what_a_kind_does_not_hold() {
+		refused(
+			r#"<StringField name="x"><StringField name="y"/></StringField>"#,
+		)
 		.await
-		.xpect_contains(
-			"the field `x` declares its kind twice, by `schema` and by `document`",
-		);
+		.xpect_contains("the `<StringField>` `x` holds no fields");
+		refused(r#"<DocumentField name="x"/>"#)
+			.await
+			.xpect_contains("the field `x` names no `document`");
+		refused(
+			r#"<GroupField name="x" default={{a:1}}><U8Field name="a"/></GroupField>"#,
+		)
+		.await
+		.xpect_contains("has no field `default`");
 	}
 
 	#[beet_core::test]
 	async fn refuses_an_unknown_schema() {
-		refused(r#"<Field name="x" schema="strng"/>"#)
+		refused(r#"<SchemaField name="x" schema="org.beet.core#colr"/>"#)
 			.await
 			.xpect_contains(
-				"unknown schema `strng` for the field `x`, ie `string`",
+				"unknown schema `org.beet.core#colr` for the field `x`, ie `org.beet.core#color`",
 			);
 	}
 
+	/// A bound or default its width cannot hold is refused as it lowers, at
+	/// the attribute, in the words a use's mismatch reads.
 	#[beet_core::test]
-	async fn refuses_bounds_on_no_number() {
-		refused(r#"<Field name="x" schema="string" min={1}/>"#)
+	async fn refuses_a_value_outside_its_width() {
+		refused(r#"<U32Field name="x" min={-1}/>"#)
 			.await
-			.xpect_contains(
-				"the field `x` is a `string`, and `min` bounds a number",
-			);
-		refused(r#"<Field name="x" options={["a"]} min={1}/>"#)
+			.xpect_contains("Doc.bsx:1:20")
+			.xpect_contains("`min`: expected a `u32`, not -1");
+		refused(r#"<U8Field name="x" max={300}/>"#)
 			.await
-			.xpect_contains(
-				"the field `x` is a `enum`, and `min` bounds a number",
-			);
+			.xpect_contains("`max`: expected a `u8`, not 300");
+		refused(r#"<I64Field name="x" step={0.5}/>"#)
+			.await
+			.xpect_contains("`step`: expected an `i64`, not 0.5");
+		refused(r#"<U32Field name="x" default="three"/>"#)
+			.await
+			.xpect_contains("`default`");
 	}
 
 	#[beet_core::test]
-	async fn refuses_bounds_outside_the_kind() {
-		refused(r#"<Field name="x" schema="u32" min={-1}/>"#)
-			.await
-			.xpect_contains("the `min` of `x`, -1, is outside a `u32`");
-		refused(r#"<Field name="x" schema="u8" max={300}/>"#)
-			.await
-			.xpect_contains("the `max` of `x`, 300, is outside a `u8`");
-		refused(r#"<Field name="x" schema="i64" step={0.5}/>"#)
-			.await
-			.xpect_contains("the `step` of `x` must be an integer");
-		refused(r#"<Field name="x" schema="f64" min={5} max={2}/>"#)
+	async fn refuses_bounds_out_of_order() {
+		refused(r#"<F64Field name="x" min={5} max={2}/>"#)
 			.await
 			.xpect_contains("the field `x` has `min` 5 above `max` 2");
+		refused(r#"<U8Field name="x" step={0}/>"#)
+			.await
+			.xpect_contains("the `step` of `x` must be above zero");
 	}
 
 	#[beet_core::test]
-	async fn refuses_a_default_off_its_schema() {
-		refused(r#"<Field name="x" schema="u32" max={12} default={20}/>"#)
+	async fn refuses_a_default_off_its_bounds() {
+		refused(r#"<U32Field name="x" max={12} default={20}/>"#)
 			.await
 			.xpect_contains("the default of `x`, 20, is above its `max` 12");
-		refused(r#"<Field name="x" schema="f64" step={0.25} default={0.3}/>"#)
+		refused(r#"<F64Field name="x" step={0.25} default={0.3}/>"#)
 			.await
 			.xpect_contains("the default of `x`, 0.3, is off its `step` 0.25");
-		refused(r#"<Field name="x" schema="u32" default="three"/>"#)
-			.await
-			.xpect_contains("the default of `x` is a string, not a `u32`");
-	}
-
-	#[beet_core::test]
-	async fn refuses_bad_options() {
-		refused(r#"<Field name="x" options={[]}/>"#)
-			.await
-			.xpect_contains("the field `x` has no options");
-		refused(r#"<Field name="x" options={["dark", "dark"]}/>"#)
-			.await
-			.xpect_contains("the option `dark` of `x` is listed twice");
-	}
-
-	#[beet_core::test]
-	async fn refuses_a_collection_without_one_item() {
-		refused(r#"<Field name="x" schema="list"/>"#)
-			.await
-			.xpect_contains(
-				"the list `x` declares no item: add one unnamed `<Field>` child",
-			);
-		refused(r#"<Field name="x" schema="list"><Field schema="u8"/><Field schema="u8"/></Field>"#)
-			.await
-			.xpect_contains("the list `x` declares 2 items, it takes one");
-		refused("<Field name=\"x\" schema=\"list\">\n\t<Field schema=\"u8\" default={1}/>\n</Field>")
-			.await
-			.xpect_contains("Doc.bsx:2:2")
-			.xpect_contains("the item of `x` takes no `default`, set it on `x`");
 	}
 
 	#[beet_core::test]
 	async fn refuses_bad_variants() {
+		refused(r#"<EnumField name="x"/>"#)
+			.await
+			.xpect_contains("the field `x` has no variants");
+		refused(r#"<EnumField name="x" variants={["dark", "dark"]}/>"#)
+			.await
+			.xpect_contains("the variant `dark` of `x` is listed twice");
 		refused(
-			r#"<Field name="x"><Variant name="a"/><Variant name="b"/></Field>"#,
+			r#"<EnumField name="x" variants={["a"]}><FieldVariant name="a"/></EnumField>"#,
 		)
 		.await
-		.xpect_contains("every variant of `x` is a unit, write `options`");
-		refused(r#"<Field name="x"><Field name="a" schema="u8"/><Variant name="b"/></Field>"#)
+		.xpect_contains("the variant `a` of `x` is listed twice");
+		refused(r#"<EnumField name="x" variants={["a"]} default="b"/>"#)
 			.await
-			.xpect_contains("the field `x` mixes fields and variants");
-		refused(r#"<Field name="x" schema="string"/><Variant name="b"/>"#)
+			.xpect_contains(
+				"the default of `x`, `b`, is not one of its variants: `a`",
+			);
+		refused(r#"<EnumField name="x"><U8Field name="a"/></EnumField>"#)
 			.await
-			.xpect_contains("a `<Variant>` is a child of a `<Field>`");
+			.xpect_contains("the `<EnumField>` `x` holds no fields");
+		refused(r#"<StringField name="x"/><FieldVariant name="b"/>"#)
+			.await
+			.xpect_contains(
+				"a `<FieldVariant>` is a child of an `<EnumField>`",
+			);
 	}
 
 	#[beet_core::test]
-	async fn refuses_a_group_default() {
+	async fn refuses_a_collection_without_one_item() {
+		refused(r#"<ListField name="x"/>"#).await.xpect_contains(
+			"the list `x` declares no item: add one unnamed field child",
+		);
+		refused(r#"<ListField name="x"><U8Field/><U8Field/></ListField>"#)
+			.await
+			.xpect_contains("the list `x` declares 2 items, it takes one");
 		refused(
-			r#"<Field name="x" default={{a:1}}><Field name="a" schema="u8"/></Field>"#,
+			"<ListField name=\"x\">\n\t<U8Field default={1}/>\n</ListField>",
 		)
 		.await
-		.xpect_contains(
-			"the group `x` takes no `default`, its fields carry theirs",
-		);
+		.xpect_contains("Doc.bsx:2:2")
+		.xpect_contains("the item of `x` takes no `default`, set it on `x`");
 	}
 
 	#[beet_core::test]
 	async fn refuses_a_field_in_markup() {
-		refused("<p/>\n<div><Field name=\"x\" schema=\"u8\"/></div>")
+		refused("<p/>\n<div><U8Field name=\"x\"/></div>")
 			.await
 			.xpect_contains("Doc.bsx:2:6")
 			.xpect_contains(
-				"a `<Field>` is a child of the root, a field or a variant, not of `<div>`",
+				"a `<U8Field>` is a child of the root, a field or a variant, not of `<div>`",
 			);
-		refused("<p/>\n<template><Field name=\"x\" schema=\"u8\"/></template>")
+		refused("<p/>\n<template><U8Field name=\"x\"/></template>")
 			.await
 			.xpect_contains("not of `<template>`");
 	}
 
 	#[beet_core::test]
 	async fn refuses_a_mixed_or_doubled_root() {
-		refused(r#"<Field name="a" schema="u8"/><Field schema="u8"/>"#)
+		refused(r#"<U8Field name="a"/><U8Field/>"#)
 			.await
 			.xpect_contains(
 				"the document declares a root field and named fields, it takes one or the other",
 			);
-		refused(r#"<Field schema="u8" optional/><p/>"#)
+		refused(r#"<U8Field required/><p/>"#)
 			.await
 			.xpect_contains(
-				"the root field takes no `optional`: give it a `default` or `nullable`",
+				"the root field takes no `required`: a use passes its props or the document reads its default",
 			);
 	}
 
 	#[beet_core::test]
 	async fn refuses_a_missing_document_schema() {
-		refused(r#"<Field name="x" document="./Missing.bsx"/>"#)
+		refused(r#"<DocumentField name="x" document="./Missing.bsx"/>"#)
 			.await
 			.xpect_contains(
 				"the field `x` takes the schema of `./Missing.bsx`, which is not in the package",
@@ -547,7 +529,7 @@ mod test {
 			("todos/main.bsx", "<Fragment/>"),
 			(
 				"todos/Doc.bsx",
-				r#"<Field name="x" document="./Plain.bsx"/>"#,
+				r#"<DocumentField name="x" document="./Plain.bsx"/>"#,
 			),
 			("todos/Plain.bsx", "<p/>"),
 		])
@@ -561,8 +543,8 @@ mod test {
 	async fn refuses_a_schema_naming_itself() {
 		compile_err(&[
 			("todos/main.bsx", "<Fragment/>"),
-			("todos/A.bsx", r#"<Field document="./B.bsx"/>"#),
-			("todos/B.bsx", r#"<Field document="./A.bsx"/>"#),
+			("todos/A.bsx", r#"<DocumentField document="./B.bsx"/>"#),
+			("todos/B.bsx", r#"<DocumentField document="./A.bsx"/>"#),
 		])
 		.await
 		.xpect_contains(
@@ -572,12 +554,12 @@ mod test {
 			("todos/main.bsx", "<Fragment/>"),
 			(
 				"todos/Node.bsx",
-				r#"<Field name="value" schema="u8"/><Field name="next" document="./Node.bsx"/>"#,
+				r#"<U8Field name="value"/><DocumentField name="next" document="./Node.bsx"/>"#,
 			),
 		])
 		.await
 		.xpect_contains(
-			"the schema of `Node.bsx` names itself through required fields alone (`next`), so no value is finite: make one optional, nullable or a list",
+			"the schema of `Node.bsx` names itself through fields alone (`next`), so no value is finite: make one nullable or a list",
 		);
 	}
 
@@ -594,6 +576,9 @@ mod test {
 			"widgets/Card.bsx takes no field `colour`: it declares `title`, `count`",
 		);
 		refused_use(r#"<Instance document="widgets/Card.bsx" props={{}}/>"#)
+			.await
+			.xpect_contains("widgets/Card.bsx requires `title`, a `string`");
+		refused_use(r#"<Instance document="widgets/Card.bsx"/>"#)
 			.await
 			.xpect_contains("widgets/Card.bsx requires `title`, a `string`");
 		refused_use(
@@ -631,7 +616,7 @@ mod test {
 			("todos/main.bsx", "<Fragment/>"),
 			(
 				"todos/widgets/Card.bsx",
-				"<Field name=\"title\" schema=\"string\"/>\n<h2>{@prop:titel}</h2>",
+				"<StringField name=\"title\"/>\n<h2>{@prop:titel}</h2>",
 			),
 		])
 		.await
@@ -641,11 +626,11 @@ mod test {
 		);
 	}
 
-	/// The logo's whole input declaration compiles, its schema snapshotted, so
-	/// a designer builds from a tested artifact.
+	/// The logo's whole declaration compiles, its schema snapshotted, so a
+	/// designer builds from a tested artifact.
 	#[beet_core::test]
 	async fn the_logo_declaration_compiles() {
-		props_in(
+		schema_in(
 			&[
 				("todos/logo/Part.bsx", LOGO_PART),
 				("todos/logo/Logo.bsx", LOGO),
@@ -653,59 +638,59 @@ mod test {
 			"logo/Logo.bsx",
 		)
 		.await
-		.xmap(|props| json_ext::to_string_pretty(&props).unwrap())
+		.xmap(|schema| json_ext::to_string_pretty(&schema).unwrap())
 		.xpect_snapshot();
 	}
 
 	const LOGO_PART: &str = r#"<!-- logo/Part.bsx: one colored part, a palette and the tone it wears in each mode -->
-<Field name="palette" options={["primary", "secondary", "tertiary", "neutral", "neutral_variant", "error"]} description="The theme palette the part's color comes from"/>
-<Field name="tone_light" schema="u8" max={100} label="Light tone" description="The palette tone worn in light mode, 0 darkest to 100 lightest"/>
-<Field name="tone_dark" schema="u8" max={100} label="Dark tone" description="The palette tone worn in dark mode"/>"#;
+<EnumField name="palette" variants={["primary", "secondary", "tertiary", "neutral", "neutral_variant", "error"]} description="The theme palette the part's color comes from"/>
+<U8Field name="tone_light" max={100} label="Light tone" description="The palette tone worn in light mode, 0 darkest to 100 lightest"/>
+<U8Field name="tone_dark" max={100} label="Dark tone" description="The palette tone worn in dark mode"/>"#;
 
 	const LOGO: &str = r##"<!-- logo/Logo.bsx: every input of the beet logo, schema only -->
-<Field name="framing" label="Framing">
-	<Field name="rotation" schema="i64" min={-180} max={180} step={1} default={0} description="Turns the whole logo about its center, in degrees clockwise"/>
-	<Field name="zoom" schema="f64" min={0.5} max={1.5} step={0.01} default={0.85} label="Zoom" description="Magnification relative to the fitted artwork"/>
-</Field>
-<Field name="beets" label="Beets">
-	<Field name="gap" schema="f64" min={0} max={0.5} step={0.005} default={0.15} description="The channel between neighboring beets, 0 tessellates perfectly"/>
-	<Field name="chamfer" schema="f64" min={0} max={0.6} step={0.005} default={0.26} description="The depth of the left and right beets' cuts, the right beet reaching this far past the grid"/>
-	<Field name="identical" schema="bool" default={true} description="Ties reach to chamfer, so the three beets are identical"/>
-	<Field name="reach" schema="f64" min={0} max={0.8} step={0.005} default={0.39} description="How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts"/>
-	<Field name="round" schema="f64" min={0} max={0.2} step={0.005} default={0.04} description="Corner rounding radius"/>
-</Field>
-<Field name="stem" label="Stem">
-	<Field name="at" schema="f64" min={0} max={1} step={0.01} default={0.55} description="Where the stem grows from, 0 to 1 down the right beet's outer edge"/>
-	<Field name="depth" schema="f64" min={-0.3} max={0.6} step={0.005} default={0} description="How far inside the beet's edge the stem's two sides converge"/>
-	<Field name="angle" schema="i64" min={-90} max={90} step={1} default={30} description="Rotation from square to the edge in degrees, positive turning upward"/>
-	<Field name="spread" schema="u64" max={120} step={1} default={50} description="Angle between the stem's two sides, in degrees"/>
-	<Field name="inner" schema="f64" min={0} max={0.6} step={0.005} default={0.04} description="Distance from the convergence point to the stem's base"/>
-	<Field name="outer" schema="f64" min={0} max={1.2} step={0.005} default={0.475} description="Distance from the convergence point to the stem's shoulders"/>
-	<Field name="tip" schema="f64" min={0} max={1.4} step={0.005} default={0.555} description="Distance from the convergence point to the stem's tip"/>
-	<Field name="flat" schema="f64" min={0} max={1} step={0.01} default={0} description="How much of the tip is cut flat, 0 pointed, 1 square across the shoulders"/>
-</Field>
-<Field name="colors" label="Colors">
-	<Field name="mode" options={["light", "dark", "auto"]} default="light" description="Which of each part's two tones it wears, auto following the viewer's preferred scheme"/>
-	<Field name="left" document="./Part.bsx" default={{palette:"primary", tone_light:43, tone_dark:60}}/>
-	<Field name="right" document="./Part.bsx" default={{palette:"primary", tone_light:65, tone_dark:90}}/>
-	<Field name="bottom" document="./Part.bsx" default={{palette:"primary", tone_light:24, tone_dark:45}}/>
-	<Field name="stem" document="./Part.bsx" default={{palette:"secondary", tone_light:52, tone_dark:65}}/>
-	<Field name="background" document="./Part.bsx" default={{palette:"neutral", tone_light:94, tone_dark:8}}/>
-	<Field name="background_opacity" schema="f64" min={0} max={1} step={0.01} default={1} description="Background opacity, 0 for transparent"/>
-	<Field name="gradient" schema="i64" min={-50} max={50} step={1} default={0} description="Tones each beet shifts by from its top to its bottom, 0 for flat"/>
-</Field>
-<Field name="theme" label="Theme" optional description="The theme's key colors, each seeding its palette, the page's theme where absent">
-	<Field name="primary" schema="org.beet.core#color" optional/>
-	<Field name="secondary" schema="org.beet.core#color" optional/>
-	<Field name="tertiary" schema="org.beet.core#color" optional/>
-	<Field name="neutral" schema="org.beet.core#color" optional/>
-	<Field name="neutral_variant" schema="org.beet.core#color" optional/>
-	<Field name="error" schema="org.beet.core#color" optional/>
-</Field>
-<Field name="style" label="Style">
-	<Field name="stroke" schema="f64" min={0} max={0.1} step={0.002} default={0} description="Outline width, 0 for solid fills"/>
-	<Field name="stripes" schema="u64" max={30} step={1} default={0} description="Horizontal stripes across the whole logo, 0 for none"/>
-	<Field name="stripe_fill" schema="f64" min={0.05} max={0.95} step={0.01} default={0.6} description="The filled fraction of each stripe"/>
-	<Field name="padding" schema="f64" min={0} max={0.6} step={0.01} default={0.08} description="Space around the logo"/>
-</Field>"##;
+<GroupField name="framing" label="Framing">
+	<I16Field name="rotation" min={-180} max={180} step={1} description="Turns the whole logo about its center, in degrees clockwise"/>
+	<F64Field name="zoom" min={0.5} max={1.5} step={0.01} default={0.85} label="Zoom" description="Magnification relative to the fitted artwork"/>
+</GroupField>
+<GroupField name="beets" label="Beets">
+	<F64Field name="gap" min={0} max={0.5} step={0.005} default={0.15} description="The channel between neighboring beets, 0 tessellates perfectly"/>
+	<F64Field name="chamfer" min={0} max={0.6} step={0.005} default={0.26} description="The depth of the left and right beets' cuts, the right beet reaching this far past the grid"/>
+	<BoolField name="identical" default={true} description="Ties reach to chamfer, so the three beets are identical"/>
+	<F64Field name="reach" min={0} max={0.8} step={0.005} default={0.39} description="How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts"/>
+	<F64Field name="round" min={0} max={0.2} step={0.005} default={0.04} description="Corner rounding radius"/>
+</GroupField>
+<GroupField name="stem" label="Stem">
+	<F64Field name="at" min={0} max={1} step={0.01} default={0.55} description="Where the stem grows from, 0 to 1 down the right beet's outer edge"/>
+	<F64Field name="depth" min={-0.3} max={0.6} step={0.005} description="How far inside the beet's edge the stem's two sides converge"/>
+	<I16Field name="angle" min={-90} max={90} step={1} default={30} description="Rotation from square to the edge in degrees, positive turning upward"/>
+	<U16Field name="spread" max={120} step={1} default={50} description="Angle between the stem's two sides, in degrees"/>
+	<F64Field name="inner" min={0} max={0.6} step={0.005} default={0.04} description="Distance from the convergence point to the stem's base"/>
+	<F64Field name="outer" min={0} max={1.2} step={0.005} default={0.475} description="Distance from the convergence point to the stem's shoulders"/>
+	<F64Field name="tip" min={0} max={1.4} step={0.005} default={0.555} description="Distance from the convergence point to the stem's tip"/>
+	<F64Field name="flat" min={0} max={1} step={0.01} description="How much of the tip is cut flat, 0 pointed, 1 square across the shoulders"/>
+</GroupField>
+<GroupField name="colors" label="Colors">
+	<EnumField name="mode" variants={["light", "dark", "auto"]} description="Which of each part's two tones it wears, auto following the viewer's preferred scheme"/>
+	<DocumentField name="left" document="./Part.bsx" default={{palette:"primary", tone_light:43, tone_dark:60}}/>
+	<DocumentField name="right" document="./Part.bsx" default={{palette:"primary", tone_light:65, tone_dark:90}}/>
+	<DocumentField name="bottom" document="./Part.bsx" default={{palette:"primary", tone_light:24, tone_dark:45}}/>
+	<DocumentField name="stem" document="./Part.bsx" default={{palette:"secondary", tone_light:52, tone_dark:65}}/>
+	<DocumentField name="background" document="./Part.bsx" default={{palette:"neutral", tone_light:94, tone_dark:8}}/>
+	<F64Field name="background_opacity" min={0} max={1} step={0.01} default={1} description="Background opacity, 0 for transparent"/>
+	<I8Field name="gradient" min={-50} max={50} step={1} description="Tones each beet shifts by from its top to its bottom, 0 for flat"/>
+</GroupField>
+<GroupField name="theme" label="Theme" nullable description="The theme's key colors, each seeding its palette, the page's theme where null">
+	<SchemaField name="primary" schema="org.beet.core#color" nullable/>
+	<SchemaField name="secondary" schema="org.beet.core#color" nullable/>
+	<SchemaField name="tertiary" schema="org.beet.core#color" nullable/>
+	<SchemaField name="neutral" schema="org.beet.core#color" nullable/>
+	<SchemaField name="neutral_variant" schema="org.beet.core#color" nullable/>
+	<SchemaField name="error" schema="org.beet.core#color" nullable/>
+</GroupField>
+<GroupField name="style" label="Style">
+	<F64Field name="stroke" min={0} max={0.1} step={0.002} description="Outline width, 0 for solid fills"/>
+	<U8Field name="stripes" max={30} step={1} description="Horizontal stripes across the whole logo, 0 for none"/>
+	<F64Field name="stripe_fill" min={0.05} max={0.95} step={0.01} default={0.6} description="The filled fraction of each stripe"/>
+	<F64Field name="padding" min={0} max={0.6} step={0.01} default={0.08} description="Space around the logo"/>
+</GroupField>"##;
 }

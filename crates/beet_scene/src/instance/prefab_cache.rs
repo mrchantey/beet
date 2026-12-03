@@ -21,9 +21,9 @@ pub struct InstancePrefab {
 	/// The document as it was read, where its sources are at hand, so what a
 	/// use builds names where it was written.
 	source: Option<Arc<DocumentSource>>,
-	/// The document's input, hoisted from its fields as its scene record's
+	/// The document's schema, hoisted from its fields as its scene record's
 	/// is, `None` for a document declaring no field.
-	props: Option<Props>,
+	schema: Option<DocumentSchema>,
 }
 
 impl InstancePrefab {
@@ -41,15 +41,15 @@ impl InstancePrefab {
 	) -> Result<Self> {
 		DynamicTemplate::reflect_document(world, &body, Some(&path))
 			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
-		let props = SceneMetaHoist::new(world.resource::<AppTypeRegistry>())
-			.props(&body, &path)
+		let schema = SceneMetaHoist::new(world.resource::<AppTypeRegistry>())
+			.schema(&body, &path)
 			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
 		Self {
 			path,
 			cid,
 			body,
 			source: None,
-			props,
+			schema,
 		}
 		.xok()
 	}
@@ -88,8 +88,8 @@ impl InstancePrefab {
 		}
 	}
 
-	/// The document's input, `None` for one declaring no field.
-	pub fn props(&self) -> Option<&Props> { self.props.as_ref() }
+	/// The document's schema, `None` for one declaring no field.
+	pub fn schema(&self) -> Option<&DocumentSchema> { self.schema.as_ref() }
 
 	/// The scene as compiled, builders and all.
 	pub fn body(&self) -> &SceneBody { &self.body }

@@ -123,6 +123,45 @@ impl ValueSchema {
 		)
 	}
 
+	/// Every document this schema names by [`SchemaRef::Document`], at any
+	/// depth, in the order the schema writes them.
+	pub fn documents(&self) -> Vec<&DocPath> {
+		let mut found = Vec::new();
+		self.collect_documents(&mut found);
+		found
+	}
+
+	fn collect_documents<'a>(&'a self, found: &mut Vec<&'a DocPath>) {
+		match self {
+			Self::Ref(SchemaRef::Document(path)) => found.push(path),
+			Self::Optional(inner) => inner.collect_documents(found),
+			Self::List(list) => list.item.collect_documents(found),
+			Self::Map(MapSchema::Uniform { value }) => {
+				value.collect_documents(found)
+			}
+			Self::Struct(schema) => {
+				for field in &schema.fields {
+					field.schema.collect_documents(found);
+				}
+			}
+			Self::Tuple(schema) => {
+				for field in &schema.fields {
+					field.schema.collect_documents(found);
+				}
+			}
+			Self::Enum(schema) => {
+				for payload in schema
+					.variants
+					.iter()
+					.filter_map(|variant| variant.payload.as_ref())
+				{
+					payload.collect_documents(found);
+				}
+			}
+			_ => {}
+		}
+	}
+
 	/// The name a composite schema declares for itself, if any.
 	///
 	/// The authored equivalent of a Rust type's short path, and the key an

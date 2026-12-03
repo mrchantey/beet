@@ -17,7 +17,7 @@
 //! - a **scene record** ([`SceneRecord`], keyed by its body's cid) is one
 //!   document compiled, shared by every branch and release whose document did
 //!   not change, its meta hoisted from its body ([`SceneMetaHoist`]), its
-//!   input's schema ([`Props`]) from its [`Field`]s among it.
+//!   schema ([`DocumentSchema`]) from the field components among it.
 //!
 //! The package meta checks what one document cannot: every use's props
 //! complete against its target's [`Props`] (a schema named by document

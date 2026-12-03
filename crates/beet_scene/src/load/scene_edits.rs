@@ -16,7 +16,7 @@ impl LinkedPackage {
 	///
 	/// The scene record's meta is the edited body's own, derived again by the
 	/// hoist the compiler runs ([`SceneMetaHoist`]) over `types`, so an edit to
-	/// a field is an edit to the document's [`Props`], with its [`Provenance`]
+	/// a field is an edit to the document's [`DocumentSchema`], with its [`Provenance`]
 	/// naming the scene it was edited from. Then what one edit can move of the
 	/// package meta runs again over the package's scenes: each load set
 	/// reaching the document follows its imports, and every use of an edited

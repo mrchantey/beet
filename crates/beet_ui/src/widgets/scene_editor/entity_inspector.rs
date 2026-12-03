@@ -361,7 +361,7 @@ mod test {
 			),
 			(
 				"Card.bsx",
-				r#"<Field name="title" schema="string" description="The heading"/><i>{@prop:title}</i>"#,
+				r#"<StringField name="title" description="The heading"/><i>{@prop:title}</i>"#,
 			),
 			("main.bsx", r#"<div><Instance document="./page"/><SceneEditor/></div>"#),
 		])

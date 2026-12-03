@@ -2,7 +2,7 @@
      <Instance document="templates/widgets/Card.bsx" props={{title:"Today"}}/>. The
      `title` field binds into the heading via `@prop:`, the use's own children
      fill the default slot. -->
-<Field name="title" schema="string" description="The card's heading"/>
+<StringField name="title" required description="The card's heading"/>
 <section class="card-filled">
 	<h2>{@prop:title}</h2>
 	<slot/>

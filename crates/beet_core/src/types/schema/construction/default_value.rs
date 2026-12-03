@@ -23,15 +23,17 @@ impl ValueSchema {
 	/// Total, and valid wherever a schema *has* a zero:
 	///
 	/// - a scalar is its empty value (`false`, `0`, `""`, no bytes)
-	/// - a `Struct` is a map of its required fields' zeros, each field's own
-	///   [`OnMissing::Default`] winning where it declares one; an optional field
-	///   is absent, which is what optional means
+	/// - a `Struct` is a map of each field declaring a default
+	///   ([`OnMissing::Default`] or [`OnMissing::Zero`]) holding it, and of each
+	///   other required field holding its zero; any other field is absent,
+	///   which is what optional means
 	/// - a `Tuple` is its elements' zeros, in order
 	/// - a `List` is empty, or `min_items` copies of the item's zero
 	/// - a `Map` is empty, and an `Optional` is null
 	/// - an `Enum` is its first variant, carrying that variant's payload zero
-	/// - a floor a schema declares is honored (a numeric `Min`, `min_items`),
-	///   so the zero validates against the schema that produced it
+	/// - a range a schema declares is honored, a number's zero the nearest
+	///   its bounds allow to 0 and a list's `min_items` copies, so the zero
+	///   validates against the schema that produced it
 	///
 	/// Three kinds have no zero and answer [`Value::Null`]: `Any`/`Null`,
 	/// an `Entity` (an unbound reference filled by an entity picker), and
@@ -47,16 +49,14 @@ impl ValueSchema {
 				Value::Null
 			}
 			Self::Bool(_) => Value::Bool(false),
-			Self::I64(schema) => Value::Int(
-				schema
-					.constraints
-					.iter()
-					.find_map(|constraint| match constraint {
-						I64Constraint::Min(min) => Some(min.value),
-						_ => None,
-					})
-					.unwrap_or_default(),
-			),
+			Self::I64(schema) => Value::Int(schema.constraints.iter().fold(
+				0,
+				|zero, constraint| match constraint {
+					I64Constraint::Min(min) => zero.max(min.value),
+					I64Constraint::Max(max) => zero.min(max.value),
+					_ => zero,
+				},
+			)),
 			Self::U64(schema) => Value::Uint(
 				schema
 					.constraints
@@ -67,28 +67,31 @@ impl ValueSchema {
 					})
 					.unwrap_or_default(),
 			),
-			Self::F64(schema) => Value::Float(
-				schema
-					.constraints
-					.iter()
-					.find_map(|constraint| match constraint {
-						F64Constraint::Min(min) => Some(min.value),
-						_ => None,
-					})
-					.unwrap_or_default(),
-			),
+			Self::F64(schema) => Value::Float(schema.constraints.iter().fold(
+				0.,
+				|zero, constraint| match constraint {
+					F64Constraint::Min(min) => zero.max(min.value),
+					F64Constraint::Max(max) => zero.min(max.value),
+					_ => zero,
+				},
+			)),
 			Self::String(_) => Value::str(""),
 			Self::Bytes(_) => Value::Bytes(Vec::new()),
 			Self::Struct(schema) => schema
 				.fields
 				.iter()
-				.filter(|field| field.required)
-				.map(|field| {
+				.filter_map(|field| {
 					let value = match &field.on_missing {
 						Some(OnMissing::Default(value)) => value.clone(),
-						_ => field.schema.default_at(resolver, hops),
+						Some(OnMissing::Zero) => {
+							field.schema.default_at(resolver, hops)
+						}
+						_ if field.required => {
+							field.schema.default_at(resolver, hops)
+						}
+						_ => return None,
 					};
-					(field.key.clone(), value)
+					(field.key.clone(), value).xsome()
 				})
 				.collect::<Map>()
 				.xmap(Value::Map),

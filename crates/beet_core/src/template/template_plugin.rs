@@ -34,8 +34,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Disabled>()
 			// another document instantiated here, and what a document takes
 			.register_type::<Instance>()
-			.register_type::<Field>()
-			.register_type::<Variant>()
+			.install(FieldTypes)
 			.register_type::<HeldTemplate>()
 			// the markup nodes every front-end authors: registered here rather
 			// than by a renderer, so a page forked into a scene keeps its
@@ -82,7 +81,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Home>()
 			.register_type::<Files>()
 			.register_type::<Imports>()
-			.register_type::<Props>()
+			.register_type::<DocumentSchema>()
 			.register_type::<Scenes>()
 			.register_type::<LoadSets>()
 			.register_type::<Edits>();

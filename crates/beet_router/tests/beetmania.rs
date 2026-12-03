@@ -31,7 +31,7 @@ const LAYOUT_BSX: &str = r#"
 "#;
 
 const CARD_BSX: &str = r#"
-<Field name="title" schema="string" description="The card's heading"/>
+<StringField name="title" required description="The card's heading"/>
 <section class="card-filled">
 	<h2>{@prop:title}</h2>
 	<slot/>
