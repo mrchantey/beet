@@ -56,7 +56,8 @@ const MAX_DEPTH: usize = 8;
 /// - `String` -> [`TextField`], masked when `sensitive`, a [`TextArea`] when
 ///   `multiline`
 /// - `Optional` -> its inner schema (a missing value reads as empty)
-/// - `Reference` -> the schema it names, resolved against the [`SchemaRegistry`]
+/// - `Reference` -> the schema it names, resolved against the [`SchemaRegistry`],
+///   by name, by type or by document
 /// - `Struct` -> a labelled group, one nested control per field, each
 ///   [`FieldRef`] extending this one's path. At the top level the fields are the
 ///   form's own rows; nested, they sit in an open `<details>` disclosure.
@@ -187,9 +188,9 @@ pub(super) fn schema_field<'a>(
 			scalar_field::color_field(field, label, write)
 		}
 		// the registry's schema is borrowed, never copied out: a reference hop
-		// dispatches on the schema in place
-		ValueSchema::Ref(SchemaRef::Name(name)) => {
-			match resolver.schema(name) {
+		// dispatches on the schema in place, by name, by type or by document
+		ValueSchema::Ref(schema_ref) => {
+			match resolver.follow(schema_ref) {
 				Some(resolved) => {
 					schema_field(resolver, resolved, field, label, write, depth)
 				}

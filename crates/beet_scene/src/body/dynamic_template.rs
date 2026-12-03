@@ -185,19 +185,6 @@ impl DynamicTemplate {
 		found.xok()
 	}
 
-	/// The props the document declares, its [`Prop`] entities.
-	pub fn props(&self) -> Vec<Prop> {
-		self.slots()
-			.filter_map(|slot| match slot {
-				ComponentSlot::Value(value) => value
-					.try_as_reflect()
-					.and_then(|value| value.downcast_ref::<Prop>())
-					.cloned(),
-				_ => None,
-			})
-			.collect()
-	}
-
 	fn slots(&self) -> impl Iterator<Item = &ComponentSlot> {
 		self.entities
 			.iter()
@@ -407,8 +394,9 @@ fn use_site(world: &World, root: Entity) -> Option<Entity> {
 /// wrote it.
 ///
 /// A document no use instantiates, ie a page or an entry, was passed nothing,
-/// so its bindings read the defaults of its own [`Prop`]s, held by an entity
-/// related to `root` so it never renders.
+/// so its bindings read its props completed from no value, which its
+/// activation holds ([`Activating`]), in a document related to `root` so it
+/// never renders.
 fn settle_props(
 	world: &mut World,
 	root: Entity,
@@ -431,19 +419,14 @@ fn settle_props(
 		return;
 	}
 	let props = use_site.unwrap_or_else(|| {
-		let defaults = built
-			.iter()
-			.filter_map(|entity| world.get::<Prop>(*entity))
-			.filter_map(|prop| {
-				prop.default
-					.clone()
-					.map(|default| (prop.name.clone(), default))
-			})
-			.collect::<Map>();
+		let unused = world
+			.get_resource::<Activating>()
+			.and_then(|activating| activating.unused.clone())
+			.unwrap_or_else(Value::map);
 		world
 			.spawn((
 				AttributeOf::new(root),
-				Document::new(Value::Map(defaults)),
+				Document::new(unused),
 				PropsDocument,
 			))
 			.id()

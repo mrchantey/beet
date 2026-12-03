@@ -331,7 +331,11 @@ mod test {
 		let original = linked.package().scene(&card).unwrap().1;
 		let start = Instant::now();
 		let edited = linked
-			.write_scene(&fwd_path!("Card.bsx"), &body)
+			.write_scene(
+				DocParsers::of(&world).types(),
+				&fwd_path!("Card.bsx"),
+				&body,
+			)
 			.await
 			.unwrap();
 		(start.elapsed() < Duration::from_secs(2)).xpect_true();

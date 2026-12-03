@@ -395,7 +395,7 @@ impl PackageCompiler {
 					.records
 					.insert(document.path.clone(), document.record.clone());
 			}
-			scenes.check_props(&documents)?;
+			scenes.check_props(&self.parsers.types().read(), &documents)?;
 			scenes.check_cycles()?;
 			let mut load_sets = scenes.load_sets(&document_paths)?;
 			let package_meta = {
@@ -410,7 +410,7 @@ impl PackageCompiler {
 					&document_paths,
 					meta,
 				)?;
-				CompiledDocument::record_of(
+				SceneMetaHoist::record_of(
 					&world,
 					&registry,
 					meta,
@@ -453,11 +453,55 @@ impl PackageCompiler {
 			// an edit the user kept stays in front of what its source compiled to
 			let previous =
 				writer.existing::<PackageRecord>(&branch.rkey()).await?;
-			let edits = Self::keep_edits(
-				previous.as_ref(),
-				&mut scene_refs,
-				&mut load_sets,
-			)?;
+			let mut edits =
+				Self::keep_edits(previous.as_ref(), &mut scene_refs)?;
+			if !edits.0.is_empty() {
+				// each edit's own meta: its imports move the load sets, and
+				// what it leaves failing is a diagnostic, never a refusal
+				let space = self.pds.package_space(package.name.as_str())?;
+				for path in edits.0.keys() {
+					let rkey = scene_refs.0[path].record.uri.rkey().clone();
+					let record = space
+						.get::<SceneRecord>(&rkey)
+						.await?
+						.ok_or_else(|| {
+							bevyhow!(
+								"the edit to `{path}` holds no scene record"
+							)
+						})?;
+					scenes
+						.records
+						.insert(path.clone(), record.value.into_body());
+				}
+				load_sets = scenes.load_sets(&document_paths)?;
+				let mut read = BTreeMap::new();
+				for path in scenes.edit_readers(&edits) {
+					let cid = scene_refs.0[&path].body_cid()?;
+					let bytes =
+						space.get_blob(&cid).await?.ok_or_else(|| {
+							bevyhow!(
+								"the scene of `{path}` is not in its space"
+							)
+						})?;
+					read.insert(
+						path,
+						MediaType::Postcard.deserialize::<SceneBody>(&bytes)?,
+					);
+				}
+				let mut diagnostics = scenes.edit_diagnostics(
+					&types,
+					&edits,
+					&scene_refs,
+					&read,
+				)?;
+				for (path, edit) in edits.0.iter_mut() {
+					edit.diagnostics =
+						diagnostics.remove(path).unwrap_or_default();
+					for diagnostic in &edit.diagnostics {
+						warn!("{diagnostic}");
+					}
+				}
+			}
 			let entry_document = EntryDocument(entry_path.clone());
 			let mut branch_body =
 				EntityBodyRecord::new(BranchRecord::COLLECTION)
@@ -529,14 +573,12 @@ impl PackageCompiler {
 	}
 
 	/// Keep each edit the `previous` package record lists in front of this
-	/// compile: its scene stays in `scenes` and in every load set, and the
-	/// scene its document compiled to now is recorded as the edit's
-	/// `compiled`, which a discard restores. An edit whose document is gone
-	/// goes with it.
+	/// compile: its scene stays in `scenes`, and the scene its document
+	/// compiled to now is recorded as the edit's `compiled`, which a discard
+	/// restores. An edit whose document is gone goes with it.
 	fn keep_edits(
 		previous: Option<&PackageRecord>,
 		scenes: &mut Scenes,
-		load_sets: &mut LoadSets,
 	) -> Result<Edits> {
 		let Some(previous) = previous else {
 			return Edits::default().xok();
@@ -555,17 +597,9 @@ impl PackageCompiler {
 				warn!("the edit to `{path}` is dropped: it is no document now");
 				continue;
 			};
-			let (compiled_cid, edited_cid) =
-				(compiled.body_cid()?, edited.body_cid()?);
-			for set in load_sets.0.values_mut() {
-				for cid in
-					set.scenes.iter_mut().filter(|cid| **cid == compiled_cid)
-				{
-					*cid = edited_cid.clone();
-				}
-			}
 			scenes.0.insert(path.clone(), edited);
 			kept.0.insert(path, Edit {
+				diagnostics: default(),
 				edited_from: edit.edited_from,
 				compiled,
 			});
@@ -958,7 +992,9 @@ pub(super) mod test {
 		)
 	}
 
-	async fn compile(source: &BlobStore) -> Result<CompileReport> {
+	pub(in crate::compile) async fn compile(
+		source: &BlobStore,
+	) -> Result<CompileReport> {
 		compiler(source)
 			.compile(source, &fwd_path!("todos/main.bsx"))
 			.await
@@ -994,7 +1030,7 @@ pub(super) mod test {
 			.value
 	}
 
-	async fn scene(
+	pub(in crate::compile) async fn scene(
 		source: &BlobStore,
 		report: &CompileReport,
 		path: &str,
@@ -1038,8 +1074,8 @@ pub(super) mod test {
 	<Instance document="./widgets/Card" props={{title:"One"}}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>
 </main>"#;
-	const CARD: &str = r#"<Prop name="title" kind="string"/>
-<Prop name="count" kind="u32" default={3}/>
+	const CARD: &str = r#"<Field name="title" schema="string"/>
+<Field name="count" schema="u32" default={3}/>
 <RequireCfg cfg="feature:web"/>
 <section><h2>{@prop:title}</h2></section>"#;
 
@@ -1215,12 +1251,20 @@ pub(super) mod test {
 			.kind
 			.xpect_eq(ImportKind::Lazy);
 		let card = scene(&source, &report, "widgets/Card.bsx").await;
-		let props = card.body().get::<Props>().unwrap();
-		props.0["title"].kind.as_str().xpect_eq("string");
-		props.0["count"]
-			.default
+		let ValueSchema::Struct(props) =
+			card.body().get::<Props>().unwrap().schema
+		else {
+			panic!("named fields fold into a struct");
+		};
+		props.fields[0].key.as_str().xpect_eq("title");
+		props.fields[0]
+			.schema
+			.xpect_eq(ValueSchema::String(default()));
+		props.fields[1].key.as_str().xpect_eq("count");
+		props.fields[1]
+			.on_missing
 			.clone()
-			.xpect_eq(Some(Value::Uint(3)));
+			.xpect_eq(Some(OnMissing::Default(Value::Uint(3))));
 		card.body()
 			.get::<RequireCfg>()
 			.unwrap()
@@ -1615,7 +1659,9 @@ pub(super) mod test {
 			.xpect_eq(2);
 	}
 
-	async fn compile_err(files: &[(&str, &str)]) -> String {
+	pub(in crate::compile) async fn compile_err(
+		files: &[(&str, &str)],
+	) -> String {
 		compile(&source(files).await).await.unwrap_err().to_string()
 	}
 
@@ -1651,60 +1697,6 @@ pub(super) mod test {
 		])
 		.await
 		.xpect_contains("collides with the directory `widgets/`");
-	}
-
-	#[beet_core::test]
-	async fn refuses_a_prop_of_another_kind() {
-		compile_err(&[
-			(
-				"todos/main.bsx",
-				r#"<Instance document="Card.bsx" props={{title:3}}/>"#,
-			),
-			("todos/Card.bsx", CARD),
-		])
-		.await
-		.xpect_contains("`Card.bsx` takes `title` as `string`, not");
-	}
-
-	#[beet_core::test]
-	async fn refuses_a_missing_prop() {
-		compile_err(&[
-			("todos/main.bsx", r#"<Instance document="Card.bsx"/>"#),
-			("todos/Card.bsx", CARD),
-		])
-		.await
-		.xpect_contains("`Card.bsx` requires the prop `title`");
-	}
-
-	#[beet_core::test]
-	async fn refuses_an_unknown_prop() {
-		compile_err(&[
-			(
-				"todos/main.bsx",
-				r#"<Instance document="Card.bsx" props={{title:"a", color:"red"}}/>"#,
-			),
-			("todos/Card.bsx", CARD),
-		])
-		.await
-		.xpect_contains("takes no prop `color`");
-	}
-
-	/// A document declaring no props has no interface to check, whatever a
-	/// use passes; the runtime binds what it reads.
-	#[beet_core::test]
-	async fn leaves_an_undeclared_interface_unchecked() {
-		compile(
-			&source(&[
-				(
-					"todos/main.bsx",
-					r#"<Instance document="Card.bsx" props={{title:3}}/>"#,
-				),
-				("todos/Card.bsx", "<h2>{@prop:title}</h2>"),
-			])
-			.await,
-		)
-		.await
-		.unwrap();
 	}
 
 	#[beet_core::test]

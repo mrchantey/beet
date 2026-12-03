@@ -53,8 +53,10 @@ pub enum ValueSchema {
 	/// names `TodoItem`'s schema, so schemas form a graph mirroring the template
 	/// graph and validate recursively. It is also how a document declares its
 	/// own shape, and how a field says it is described by a sibling.
-	/// Until resolved, validation against it is a wildcard (deferred), since the
-	/// named schema may resolve asynchronously.
+	/// Validation follows it where it meets it ([`SchemaResolver::lookup`]):
+	/// one still loading is a wildcard (deferred), since the named schema may
+	/// resolve asynchronously, and a document missing or naming itself is an
+	/// error, never a wildcard.
 	Ref(SchemaRef),
 }
 

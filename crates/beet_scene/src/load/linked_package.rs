@@ -248,6 +248,18 @@ impl LinkedPackage {
 			.await
 	}
 
+	/// The key this package's documents register their schemas under in
+	/// [`SchemaRegistry`]'s by-location index, its repo's did and its name,
+	/// so one path in two packages is two entries.
+	pub fn schema_package(&self) -> SmolStr {
+		format!(
+			"{}/{}",
+			self.package.record().uri.did(),
+			self.package.package().name
+		)
+		.into()
+	}
+
 	/// The loader.
 	pub fn loader(&self) -> &PackageLoader { &self.loader }
 
@@ -404,9 +416,18 @@ impl LinkedPackage {
 				}
 			}
 		}
-		// each body decoded and held under every path naming it
+		// each body decoded and held under every path naming it, its schema
+		// replacing its document's entry in the by-location index
+		let package = self.schema_package();
+		let documents =
+			self.package.scenes().0.keys().cloned().collect::<Vec<_>>();
 		world
 			.with(move |world: &mut World| -> Result {
+				let mut schemas =
+					world.get_resource_or_init::<SchemaRegistry>();
+				for path in documents {
+					schemas.expect_located_in(package.clone(), path);
+				}
 				let parsers = DocParsers::of(world).clone();
 				let mut sources = sources
 					.into_iter()
@@ -432,6 +453,19 @@ impl LinkedPackage {
 						if let Some(source) = sources.remove(&path) {
 							prefab = prefab.with_source(source);
 						}
+						let mut schemas =
+							world.get_resource_or_init::<SchemaRegistry>();
+						match prefab.props() {
+							Some(props) => schemas.insert_located_in(
+								package.clone(),
+								path.clone(),
+								props.schema.clone(),
+							),
+							None => schemas.insert_no_field_in(
+								package.clone(),
+								path.clone(),
+							),
+						}
 						world
 							.get_resource_or_init::<PrefabCache>()
 							.insert(prefab);
@@ -454,6 +488,39 @@ impl LinkedPackage {
 			})
 			.map(|(path, _)| path.clone())
 			.collect()
+	}
+}
+
+/// System: load the set of each document a state document names as its
+/// schema ([`SchemaRef::Document`]) where the linked package above names it
+/// and its record has not landed, so its [`Props`] reach the by-location
+/// index as any landed scene's do: a schema-only document no use instantiates
+/// is still a shape a state document validates against.
+pub(crate) fn load_located_scenes(
+	registry: Res<SchemaRegistry>,
+	documents: Populated<(Entity, &DocumentSchema), Added<DocumentSchema>>,
+	linked: LinkedPackageQuery,
+	commands: AsyncCommands,
+) {
+	for (entity, schema) in documents.iter() {
+		let Ok(linked) = linked.get(entity) else {
+			continue;
+		};
+		for document in schema.0.documents() {
+			let Ok(path) = document.fwd_path() else {
+				continue;
+			};
+			if !registry.is_a_package_document(&path) {
+				continue;
+			}
+			let Ok((path, _)) = linked.package().scene(document) else {
+				continue;
+			};
+			let linked = linked.clone();
+			commands.run(async move |world: AsyncWorld| -> Result {
+				linked.load(&world, &path).await.map(|_| ())
+			});
+		}
 	}
 }
 

@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use bevy::ecs::reflect::AppTypeRegistry;
 
 /// A scene held to be instantiated: its body, which every use builds from.
 ///
@@ -20,26 +21,29 @@ pub struct InstancePrefab {
 	/// The document as it was read, where its sources are at hand, so what a
 	/// use builds names where it was written.
 	source: Option<Arc<DocumentSource>>,
-	/// The props the document declares.
-	props: Vec<Prop>,
+	/// The document's input, hoisted from its fields as its scene record's
+	/// is, `None` for a document declaring no field.
+	props: Option<Props>,
 }
 
 impl InstancePrefab {
-	/// Hold `body`, the scene `cid` of the document at `path`, its props read
-	/// once.
+	/// Hold `body`, the scene `cid` of the document at `path`, its input
+	/// hoisted once.
 	///
 	/// ## Errors
-	/// Errors when the body does not reflect against `world`'s registry.
+	/// Errors when the body does not reflect against `world`'s registry, or
+	/// its fields do not fold into a schema.
 	pub fn new(
 		world: &World,
 		path: FwdPath,
 		cid: Cid,
 		body: Arc<SceneBody>,
 	) -> Result<Self> {
-		let props =
-			DynamicTemplate::reflect_document(world, &body, Some(&path))
-				.map_err(|err| bevyhow!("`{path}`: {err}"))?
-				.props();
+		DynamicTemplate::reflect_document(world, &body, Some(&path))
+			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
+		let props = SceneMetaHoist::new(world.resource::<AppTypeRegistry>())
+			.props(&body, &path)
+			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
 		Self {
 			path,
 			cid,
@@ -84,8 +88,8 @@ impl InstancePrefab {
 		}
 	}
 
-	/// The props the document declares.
-	pub fn props(&self) -> &[Prop] { &self.props }
+	/// The document's input, `None` for one declaring no field.
+	pub fn props(&self) -> Option<&Props> { self.props.as_ref() }
 
 	/// The scene as compiled, builders and all.
 	pub fn body(&self) -> &SceneBody { &self.body }

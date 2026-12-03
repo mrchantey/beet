@@ -68,6 +68,8 @@
 //!   retains, so a re-save writes every entity back under the key it loaded from.
 //! - [`SceneDocument`] - A compiled scene as an editable [`Document`] every
 //!   live use of it follows per component, written back as the scene.
+//! - [`SceneMetaHoist`] - The scene meta of a body, its record's [`Props`],
+//!   [`Imports`] and the rest, which the compiler and an edit both derive.
 
 #[cfg(doc)]
 use beet_core::prelude::*;
@@ -79,8 +81,10 @@ mod conformance;
 mod dynamic_template;
 mod loader;
 mod parse_context;
+mod references;
 mod saver;
 mod scene_document;
+mod scene_meta_hoist;
 mod scene_reflect;
 mod scene_source;
 mod template_builder;
@@ -91,11 +95,12 @@ pub use dynamic_template::*;
 pub use loader::LoadTemplateSerde;
 pub use loader::TemplateLoader;
 pub use parse_context::*;
+pub(crate) use references::*;
 pub use saver::*;
 pub use scene_document::SceneDocument;
 pub(crate) use scene_document::sync_scene_documents;
 pub(crate) use scene_document::write_scene_documents;
-#[cfg(any(feature = "bsx", feature = "compile"))]
+pub use scene_meta_hoist::*;
 pub(crate) use scene_reflect::EntityKeys;
 pub(crate) use scene_reflect::KeySentinels;
 pub use scene_source::*;

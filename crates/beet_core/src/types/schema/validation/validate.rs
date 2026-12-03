@@ -154,16 +154,25 @@ impl ValueSchema {
 					}
 				}
 				// a reference the resolver answers is followed here rather than
-				// expanded ahead of time; one it cannot (unregistered, still
-				// arriving, or a cycle) is a wildcard, so validation defers. An
-				// `AtField` never reaches here: the struct holding it binds it
-				// before descending, which is the only scope it resolves against.
+				// expanded ahead of time; one still arriving is a wildcard, so
+				// validation defers, and one missing or cyclic is an error,
+				// never `Any`. An `AtField` never reaches here: the struct
+				// holding it binds it before descending, which is the only
+				// scope it resolves against.
 				ValueSchema::Ref(schema_ref) => {
-					match resolver.follow(schema_ref) {
-						Some(target) => {
+					match resolver.lookup(schema_ref) {
+						SchemaLookup::Found(target) => {
 							target.apply_in(resolver, path, value).await
 						}
-						None => Vec::new(),
+						SchemaLookup::Loading => Vec::new(),
+						SchemaLookup::Missing => vec![ValidationError::new(
+							path.clone(),
+							format!("the schema of {schema_ref} is missing"),
+						)],
+						SchemaLookup::Cyclic => vec![ValidationError::new(
+							path.clone(),
+							format!("the schema of {schema_ref} names itself"),
+						)],
 					}
 				}
 			}

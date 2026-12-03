@@ -58,6 +58,7 @@
 //!
 //! ```text
 //! binding = "@doc"    ":" fieldpath init?   | "@prop" ":" fieldpath
+//!         | "@doc"    | "@prop"              the whole value
 //!         | "@res"    ":" ShortTypePath "." fieldpath
 //!         | "@comp"   ":" ShortTypePath "." fieldpath
 //!         | "@entity" ":" RefName "::" ShortTypePath "." fieldpath
@@ -77,7 +78,9 @@
 //!   each sync pass) and may not be shadowed
 //! - `@prop:` the props of the document it is written in, what the [`Instance`]
 //!   using that document passed (a bound prop chains reactively), in content
-//!   slotted into another document as anywhere else
+//!   slotted into another document as anywhere else, at a path its [`Field`]s
+//!   declare; a bare `@prop` reads them whole, and a bare `@doc` the whole
+//!   nearest document
 //!
 //! Bindings work in attribute position (`value=@res:Theme.contrast`), text
 //! position (`{@doc:name}`), and as spread-tuple items
@@ -118,7 +121,9 @@
 //! bx:cfg="feature:infra"             {Cfg{cfg:"feature:infra"}}
 //! bx:scope="user"                    {DocumentScope{path:"user"}}
 //! bx:for="entries" bx:key="name"     {(ReactiveChildren{key:"name"}, @doc:entries)}
-//!                                    with the children wrapped in a <template>
+//!                                    with the children wrapped in a <template>,
+//!                                    a value starting `@` the binding itself
+//!                                    (bx:for="@prop" iterates a list root)
 //! bx:style="decls"                   {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                    <script {RunScript}>
 //! <script bx:event="click">          <script {OnEvent{event:"click"}}>
@@ -167,7 +172,8 @@
 //!
 //! ```text
 //! <!-- widgets/Card.bsx -->
-//! <Prop name="title" kind="string" default="Untitled"/>
+//! <Field name="title" schema="string" default="Untitled" description="The heading"/>
+//! <Field name="count" schema="u32" min={1} max={12} default={3}/>
 //! <section><h2>{@prop:title}</h2><slot/></section>
 //!
 //! <!-- a page -->
@@ -175,11 +181,26 @@
 //! ```
 //!
 //! The document is read once and held as data, and each use builds it under the
-//! use site with entities of its own: `props` fill its `@prop:` bindings, bound
-//! or literal, a [`Prop`] declares one with its default, and the use's children
-//! fill its `<slot>`s. A document instantiating itself, however indirectly, is
-//! refused; recursion over data is a list's. Activation is the `instance`
-//! module's.
+//! use site with entities of its own, the use's children filling its
+//! `<slot>`s. A document's input is its [`Field`]s, each an entity that
+//! renders nothing, hoisted into one schema ([`Props`]): named top-level fields
+//! a struct in declaration order, or one unnamed field the root of any kind.
+//! Exactly one of `schema` (a primitive or width word, `list`, `map` or a
+//! registered name), `document` (another document's schema, its fields in a
+//! file of their own), `options` (an enum of names) or child fields and
+//! [`Variant`]s says a field's kind, and a field sits under the root, a field
+//! or a variant, never in markup. A name is snake case.
+//!
+//! `props` is one value of any shape, an object, a scalar, a list or one whole
+//! binding (`props={@doc:tags}`), completed from the defaults (an omitted root
+//! its own, every absent field its own) and checked against the target's
+//! schema at compile, and again as it activates, where a use the schema refuses
+//! renders the refusal in its place. A document declaring no field takes no
+//! props. The body reads `@prop:title`, or the whole input with a bare `@prop`,
+//! and a path the schema does not declare refuses the compile; a row of a list
+//! reads its item, so a list root's rows are `bx:for="@prop"` reading `@prop`.
+//! A document instantiating itself, however indirectly, is refused; recursion
+//! over data is a list's. Activation is the `instance` module's.
 //!
 //! A template's root element is the tag's own entity, so an attribute beyond its
 //! declared props falls through to that element: `<Link href="/docs" hidden>`

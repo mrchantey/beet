@@ -152,11 +152,20 @@ impl Activation {
 			root.despawn();
 		}
 		// a default the old scene filled is the new one's to fill
-		if let Some(mut document) = world.get_mut::<Document>(site)
-			&& let Ok(props) = document.0.as_map_mut()
-		{
-			for name in &activation.defaulted {
-				props.remove(name);
+		if let Some(mut document) = world.get_mut::<Document>(site) {
+			for path in &activation.defaulted {
+				match path.split_last() {
+					// an omitted root is omitted again
+					None => document.0 = Value::Null,
+					Some((FieldSegment::ObjectKey(key), parent)) => {
+						if let Some(Value::Map(map)) =
+							document.0.get_path_mut(parent)
+						{
+							map.remove(key);
+						}
+					}
+					Some(_) => {}
+				}
 			}
 		}
 		world.entity_mut(site).insert_template(ReloadTemplate {

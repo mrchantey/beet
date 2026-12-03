@@ -692,10 +692,13 @@ fn read_value(world: &World, entity: Entity) -> Value {
 #[beet_core::test]
 async fn props_bind_every_source() {
 	let (mut world, package) = package(&[
-		("Card.bsx", "<section>{@prop:title}</section>"),
+		(
+			"Card.bsx",
+			r#"<Field name="title" schema="any"/><section>{@prop:title}</section>"#,
+		),
 		(
 			"Outer.bsx",
-			r#"<div><Instance document="./Card" props={{title:@prop:title}}/></div>"#,
+			r#"<Field name="title" schema="any"/><div><Instance document="./Card" props={{title:@prop:title}}/></div>"#,
 		),
 	])
 	.await;
@@ -752,8 +755,11 @@ async fn props_bind_every_source() {
 /// no user document.
 #[beet_core::test]
 async fn a_document_binding_skips_the_props() {
-	let (mut world, package) =
-		package(&[("Card.bsx", "<section>{@doc:name}</section>")]).await;
+	let (mut world, package) = package(&[(
+		"Card.bsx",
+		r#"<Field name="name" schema="string"/><section>{@doc:name}</section>"#,
+	)])
+	.await;
 	world
 		.entity_mut(package)
 		.insert(Document::new(value!({ "name": "Alice" })));
@@ -932,7 +938,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 	store
 		.insert(
 			&fwd_path!("widgets/Card.bsx"),
-			"<section><h2>{@prop:title}</h2><slot/></section>",
+			r#"<Field name="title" schema="string"/><section><h2>{@prop:title}</h2><slot/></section>"#,
 		)
 		.await
 		.unwrap();

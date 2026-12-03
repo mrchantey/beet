@@ -81,6 +81,9 @@ pub struct SceneMetaContext<'a> {
 	pub key: &'a EntityKey,
 	/// The meta entity, which becomes the record.
 	pub meta: Entity,
+	/// The key of every skeleton entity, so an apply reading beyond its own
+	/// entity places an error where it was written ([`error_at`](Self::error_at)).
+	pub keys: &'a HashMap<Entity, EntityKey>,
 }
 
 impl SceneMetaContext<'_> {
@@ -128,9 +131,53 @@ impl SceneMetaContext<'_> {
 
 	/// An error naming where the component being applied was written.
 	pub fn error(&self, message: impl core::fmt::Display) -> BevyError {
-		bevyhow!("`{}` at `{}`: {message}", self.document, self.key)
+		SceneMetaError::new(self.key.clone(), message)
+	}
+
+	/// An error naming where the skeleton entity `entity` was written, for an
+	/// apply checking a subtree it reads.
+	pub fn error_at(
+		&self,
+		entity: Entity,
+		message: impl core::fmt::Display,
+	) -> BevyError {
+		let key = self.keys.get(&entity).unwrap_or(self.key).clone();
+		SceneMetaError::new(key, message)
+	}
+
+	/// The key of the skeleton entity `entity`.
+	pub fn key_of(&self, entity: Entity) -> Option<&EntityKey> {
+		self.keys.get(&entity)
 	}
 }
+
+/// A [`SceneMeta`] refusal and the key of the entity it names, so the compiler
+/// places it at the source position the author wrote it.
+#[derive(Debug)]
+pub struct SceneMetaError {
+	/// The entity the refusal names.
+	pub key: EntityKey,
+	message: String,
+}
+
+impl SceneMetaError {
+	/// A refusal of the entity at `key`.
+	pub fn new(key: EntityKey, message: impl core::fmt::Display) -> BevyError {
+		Self {
+			key,
+			message: message.to_string(),
+		}
+		.into()
+	}
+}
+
+impl core::fmt::Display for SceneMetaError {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		write!(f, "{}", self.message)
+	}
+}
+
+impl core::error::Error for SceneMetaError {}
 
 /// A component taking part in the package record, registered with
 /// `#[reflect(PackageMeta)]`: run once the whole branch is compiled, for every

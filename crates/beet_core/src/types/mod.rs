@@ -17,6 +17,8 @@ mod fault;
 pub use fault::*;
 mod write_policy;
 pub use write_policy::*;
+pub mod params;
+pub use params::*;
 pub mod schema;
 pub use schema::*;
 pub mod json_schema;

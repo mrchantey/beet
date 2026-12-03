@@ -56,12 +56,14 @@ pub(crate) fn located_schemas_may_be_readable(
 ///
 /// Lazy by decision, as `DocRef` resolution is: a document legitimately arrives
 /// before the store that answers it, so finding no ancestor store is not an
-/// error, it leaves the arm deferred until one arrives. Once the schema lands,
-/// the read backstop tightens the invariant on the document that named it.
+/// error, it leaves the arm loading until one arrives. Once the schema lands,
+/// the read backstop tightens the invariant on the document that named it. A
+/// document a linked package names as its own is left to that package, whose
+/// scene record carries its schema.
 pub(crate) fn read_located_schemas(
 	mut commands: Commands,
 	mut async_commands: AsyncCommands,
-	registry: Res<SchemaRegistry>,
+	mut registry: ResMut<SchemaRegistry>,
 	documents: Populated<(Entity, &DocumentSchema, Option<&Loading>)>,
 ) {
 	for (entity, schema, loading) in documents.iter() {
@@ -69,13 +71,17 @@ pub(crate) fn read_located_schemas(
 			continue;
 		};
 		let document = path.clone();
-		if document
-			.fwd_path()
-			.is_ok_and(|path| registry.located(&path).is_some())
+		let Ok(located) = document.fwd_path() else {
+			continue;
+		};
+		if registry.located(&located).is_some()
+			|| registry.is_a_package_document(&located)
 			|| !Loading::may_read(loading)
 		{
 			continue;
 		}
+		// loading, never missing, while the read is in flight
+		registry.expect_located_in("", located);
 		// the resolver cannot hold a `Res` across an await, so the task carries
 		// its own snapshot, which is what validates the arriving document.
 		let snapshot = registry.clone();
@@ -187,13 +193,14 @@ mod test {
 			.xpect_eq(todo_schema());
 	}
 
-	/// Until the schema document is read the arm defers to a wildcard; after it
-	/// is, the state document validates against the schema it named.
+	/// While the schema document is read the arm defers to a wildcard; after
+	/// it is, the state document validates against the schema it named.
 	#[beet_core::test]
 	async fn a_located_schema_resolves_after_it_arrives() {
 		let mut registry = SchemaRegistry::default();
 		let store = todo_store().await;
 		let path = fwd_path!("schema.json");
+		registry.expect_located_in("", path.clone());
 
 		let mut document = store
 			.get_document(

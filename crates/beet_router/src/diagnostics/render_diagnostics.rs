@@ -69,6 +69,9 @@ pub enum DiagnosticKind {
 	/// since ([`Edit::source_moved`](beet_core::prelude::Edit::source_moved)),
 	/// until the edit is discarded.
 	MovedEdit,
+	/// A use an edit leaves failing, its props refused by the schema as the
+	/// edit left it ([`Edit::diagnostics`](beet_core::prelude::Edit::diagnostics)).
+	FailingUse,
 }
 
 /// Configures the [`DiagnosticSeverity`] of each check `beet check` runs,
@@ -86,7 +89,9 @@ pub enum DiagnosticKind {
 /// discovered file that could not be served is an error, since the site serves
 /// without it too, and metadata breaking the [`DocMetaRules`] is an error,
 /// since it would fail to syndicate. An edit whose source moved under it is
-/// a warning, since the edit is the user's choice and still serves.
+/// a warning, since the edit is the user's choice and still serves, and so is
+/// a use an edit leaves failing, which renders its refusal in its place while
+/// a rename of a field and its uses is under way.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -106,6 +111,8 @@ pub struct RenderDiagnostics {
 	pub doc_meta: DiagnosticSeverity,
 	/// An edit whose source moved under it. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub moved_edit: DiagnosticSeverity,
+	/// A use an edit leaves failing. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub failing_use: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -119,6 +126,7 @@ impl Default for RenderDiagnostics {
 			unwritten_derived_file: DiagnosticSeverity::Warn,
 			doc_meta: DiagnosticSeverity::Error,
 			moved_edit: DiagnosticSeverity::Warn,
+			failing_use: DiagnosticSeverity::Warn,
 		}
 	}
 }
@@ -135,6 +143,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::UnwrittenDerivedFile => self.unwritten_derived_file,
 			DiagnosticKind::DocMeta => self.doc_meta,
 			DiagnosticKind::MovedEdit => self.moved_edit,
+			DiagnosticKind::FailingUse => self.failing_use,
 		}
 	}
 }

@@ -66,3 +66,15 @@ where
 
 	deserializer.deserialize_any(BytesVisitor)
 }
+
+/// Deserialize an optional field whose present key is a value, `null`
+/// included, so only an absent key is `None`: pair with
+/// `#[serde(default, skip_serializing_if = "Option::is_none")]`, keeping an
+/// omitted value and an explicit null two facts in every serde form.
+pub fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+	D: Deserializer<'de>,
+	T: serde::Deserialize<'de>,
+{
+	T::deserialize(deserializer).map(Some)
+}

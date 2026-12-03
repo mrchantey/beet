@@ -9,9 +9,10 @@ use beet_scene::prelude::*;
 
 /// Says whether the open scene is the user's edit, kept in front of its
 /// document's source by every compile ([`Edits`]), and whether the source
-/// has changed under it since, beside a button discarding the edit: the
-/// package then shows what the source compiles to, and every use of it
-/// reloads. Empty while the open scene is the compiled one.
+/// has changed under it since, with each use the edit leaves failing, beside
+/// a button discarding the edit: the package then shows what the source
+/// compiles to, and every use of it reloads. Empty while the open scene is
+/// the compiled one.
 #[template]
 pub fn SceneEditStatus() -> impl Bundle {
 	rsx! { <div {(EditStatusHolder::default(), Classes::new([SCENE_EDIT_STATUS]))}/> }
@@ -29,6 +30,8 @@ struct EditShown {
 	path: FwdPath,
 	/// Whether the source changed under the edit.
 	moved: bool,
+	/// Each use the edit leaves failing.
+	failing: Vec<SmolStr>,
 }
 
 /// The [`SceneEditStatus`] button discarding the open scene's edit.
@@ -60,6 +63,7 @@ pub(super) fn rebuild_edit_statuses(
 					EditShown {
 						path: scene.path().clone(),
 						moved: edit.source_moved()?,
+						failing: edit.diagnostics.clone(),
 					}
 					.xok()
 				})
@@ -88,6 +92,11 @@ pub(super) fn rebuild_edit_statuses(
 						"Discard edit"
 					</Button>
 				});
+			for failing in shown.failing.iter().cloned() {
+				commands
+					.spawn(ChildOf(holder_entity))
+					.insert_template(rsx! { <p>{failing.to_string()}</p> });
+			}
 		}
 		holder.shown = wanted;
 	}

@@ -176,7 +176,11 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
 			.unwrap();
 		let edited = linked
-			.write_scene(&fwd_path!("Card.bsx"), &body)
+			.write_scene(
+				DocParsers::of(&world).types(),
+				&fwd_path!("Card.bsx"),
+				&body,
+			)
 			.await
 			.unwrap();
 		run(&mut world, host, "edits/list card")

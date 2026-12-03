@@ -92,17 +92,26 @@ impl Lowering<'_> {
 
 	/// Lower a binding valued prop of the use site keyed `site`: an entity
 	/// related to it mirroring the source into the props document's field
-	/// `prop`, so it never renders and despawns with the use.
+	/// `prop`, the whole document for an empty one, so it never renders and
+	/// despawns with the use.
 	pub fn prop_binding(
 		&mut self,
 		site: &EntityKey,
 		prop: &str,
 		binding: &BindingExpr,
 	) -> Result {
-		let key = self.attribute(site, prop, default(), &default())?;
+		let name = match prop.is_empty() {
+			true => "props",
+			false => prop,
+		};
+		let key = self.attribute(site, name, default(), &default())?;
 		self.seed_value(&key)?;
+		let field = match prop.is_empty() {
+			true => FieldPath::default(),
+			false => FieldPath::parse(prop),
+		};
 		self.insert_linked(&key, |keys| {
-			FieldRef::new(prop)
+			FieldRef::new(field.clone())
 				.with_document(DocumentPath::Entity(keys.entity(site.clone())))
 		})?;
 		// the source resolves from the use site, the binding entity being

@@ -126,7 +126,9 @@ pub enum NamedFields {
 ///
 /// ```text
 /// binding   = "@doc"  ":" fieldpath init?     eg @doc:count, @doc:count=0
+///           | "@doc"                          the whole document
 ///           | "@prop" ":" fieldpath           eg @prop:title
+///           | "@prop"                         the whole props
 ///           | "@res"  ":" ShortTypePath "." fieldpath   eg @res:PackageConfig.title
 ///           | "@comp" ":" ShortTypePath "." fieldpath   eg @comp:Bar.boo (this entity)
 ///           | "@entity" ":" RefName "::" ShortTypePath "." fieldpath

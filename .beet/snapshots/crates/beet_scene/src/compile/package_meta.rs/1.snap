@@ -1,0 +1,165 @@
+{
+  "schema": {
+    "Struct": {
+      "name": null,
+      "description": null,
+      "allow_additional": false,
+      "fields": [
+        {
+          "key": "stem",
+          "required": true,
+          "label": "Stem",
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "zeta",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": 0.55
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "alpha",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": true
+                  },
+                  "write": null,
+                  "schema": {
+                    "Bool": {}
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "key": "tags",
+          "required": false,
+          "label": null,
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "List": {
+              "item": {
+                "String": {
+                  "sensitive": false,
+                  "multiline": false,
+                  "constraints": []
+                }
+              },
+              "min_items": null,
+              "max_items": null,
+              "unique": false
+            }
+          }
+        },
+        {
+          "key": "scores",
+          "required": true,
+          "label": null,
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Map": {
+              "Uniform": {
+                "value": {
+                  "I64": {
+                    "constraints": []
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "key": "shape",
+          "required": true,
+          "label": null,
+          "description": null,
+          "on_missing": {
+            "Default": "none"
+          },
+          "write": null,
+          "schema": {
+            "Enum": {
+              "name": null,
+              "description": null,
+              "variants": [
+                {
+                  "name": "none",
+                  "payload": null
+                },
+                {
+                  "name": "circle",
+                  "payload": {
+                    "Struct": {
+                      "name": null,
+                      "description": null,
+                      "allow_additional": false,
+                      "fields": [
+                        {
+                          "key": "radius",
+                          "required": true,
+                          "label": null,
+                          "description": null,
+                          "on_missing": {
+                            "Default": 1.0
+                          },
+                          "write": null,
+                          "schema": {
+                            "F64": {
+                              "constraints": []
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

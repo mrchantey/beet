@@ -35,16 +35,19 @@ pub enum WritePolicy {
 	/// text and booleans, where a partial edit is a legitimate value and the
 	/// page following each key is the point.
 	#[default]
+	#[cfg_attr(feature = "serde", serde(alias = "input"))]
 	Input,
 	/// Changes are held while the control is focused and written when it
 	/// loses focus, as one edit. The default for parsed and referential
 	/// fields: a number mid-edit is not yet the number, and a reference
 	/// refined key by key (type-ahead on a select) would restructure the
 	/// document once per refinement.
+	#[cfg_attr(feature = "serde", serde(alias = "blur"))]
 	Blur,
 	/// The write-back never writes: an action consumes the control's value
 	/// in one atomic write of its own (the add button reading the key typed
 	/// beside it, a structural edit's press), or a form's submit gathers it.
+	#[cfg_attr(feature = "serde", serde(alias = "action"))]
 	Action,
 }
 

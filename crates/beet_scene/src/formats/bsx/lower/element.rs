@@ -271,7 +271,8 @@ impl Lowering<'_> {
 
 	/// The binding valued props of an [`Instance`], each left null (or its
 	/// `=init`) in the element, so the props document holds every key a use
-	/// passes before its source lands.
+	/// passes before its source lands. A binding written whole,
+	/// `props={@doc:tags}`, is the empty path, the whole value.
 	fn take_bound_props(
 		el: &BsxElement,
 	) -> Result<(
@@ -279,28 +280,35 @@ impl Lowering<'_> {
 		Vec<(SmolStr, BindingExpr)>,
 	)> {
 		const PROPS: &str = "props";
+		let seed = |binding: &BindingExpr| match &binding.init {
+			Some(init) => LiteralValues::plain(init),
+			None => Value::Null.xok(),
+		};
 		let mut owned = el.clone();
-		let fields = owned
-			.attributes
-			.iter_mut()
-			.filter(|attr| attr.key == PROPS)
-			.find_map(|attr| match &mut attr.value {
+		let mut bound = Vec::new();
+		for attr in owned.attributes.iter_mut().filter(|attr| attr.key == PROPS)
+		{
+			match &mut attr.value {
+				AttrValue::Expr(ValueExpr::Binding(binding)) => {
+					let binding = binding.clone();
+					attr.value = AttrValue::Expr(ValueExpr::Literal(
+						DataLiteral::Scalar(seed(&binding)?),
+					));
+					bound.push((SmolStr::default(), binding));
+				}
 				AttrValue::Expr(ValueExpr::Literal(DataLiteral::Struct(
 					fields,
-				))) => Some(fields),
-				_ => None,
-			});
-		let mut bound = Vec::new();
-		for (prop, literal) in fields.into_iter().flatten() {
-			let DataLiteral::Binding(binding) = literal else {
-				continue;
-			};
-			let seed = match &binding.init {
-				Some(init) => LiteralValues::plain(init)?,
-				None => Value::Null,
-			};
-			bound.push((prop.clone(), (**binding).clone()));
-			*literal = DataLiteral::Scalar(seed);
+				))) => {
+					for (prop, literal) in fields.iter_mut() {
+						let DataLiteral::Binding(binding) = literal else {
+							continue;
+						};
+						bound.push((prop.clone(), (**binding).clone()));
+						*literal = DataLiteral::Scalar(seed(binding)?);
+					}
+				}
+				_ => {}
+			}
 		}
 		match bound.is_empty() {
 			true => (alloc::borrow::Cow::Borrowed(el), bound),

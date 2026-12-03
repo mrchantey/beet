@@ -225,6 +225,8 @@ mod tests {
 	use crate::bindings_generator::*;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	// the generator's own field, not a document's input
+	use crate::bindings_generator::Field;
 
 	#[beet_core::test]
 	fn default_generator() {

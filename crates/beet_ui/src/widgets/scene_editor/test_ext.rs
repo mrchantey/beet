@@ -70,10 +70,27 @@ pub(super) async fn editor_over(main: &str) -> (World, Entity) {
 /// The entry `main` beside [`PAGE`] compiled and built in `world`, which
 /// holds the plugins its surface paints with and [`SceneStorePlugin`]'s, the
 /// editor opened on the page: `(world, host)`.
-pub(crate) async fn editor_in(mut world: World, main: &str) -> (World, Entity) {
+pub(crate) async fn editor_in(world: World, main: &str) -> (World, Entity) {
+	editor_of(world, &[(PAGE_PATH.as_str(), PAGE), ("main.bsx", main)]).await
+}
+
+/// [`editor`] over the documents `files`, `page.bsx` and the entry
+/// `main.bsx` among them.
+pub(super) async fn editor_over_files(
+	files: &[(&str, &str)],
+) -> (World, Entity) {
+	editor_of(editor_world(), files).await
+}
+
+/// The entry `main.bsx` of `files` compiled and built in `world`, the editor
+/// opened on the page: `(world, host)`.
+async fn editor_of(
+	mut world: World,
+	files: &[(&str, &str)],
+) -> (World, Entity) {
 	world.add_observer(open_as_its_route);
 	let store = BlobStore::temp();
-	for (path, text) in [(PAGE_PATH.as_str(), PAGE), ("main.bsx", main)] {
+	for (path, text) in files.iter().copied() {
 		store
 			.insert(&FwdPath::new(path).unwrap(), text.to_string())
 			.await

@@ -1,12 +1,9 @@
 //! One document compiled into a scene: its references resolved, its skeleton
 //! spawned in a compile world, and its scene meta hoisted onto the record.
-use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
-use bevy::ecs::reflect::ReflectComponent;
 use bevy_reflect::TypeRegistry;
-use bevy_reflect::serde::TypedReflectSerializer;
 use core::any::TypeId;
 
 /// One document compiled: the scene body with every reference package
@@ -23,7 +20,14 @@ pub(super) struct CompiledDocument {
 	/// as it is written.
 	pub record: EntityBodyRecord,
 	/// Every [`Instance`] the document makes, for the props check.
-	pub uses: Vec<InstanceUse>,
+	pub uses: Vec<BodyUse>,
+	/// Every `@prop` read outside a `<template>`, whose rows read their item,
+	/// by the key of the entity reading it, for the check that the document
+	/// declares what its body reads.
+	pub reads: Vec<(EntityKey, FieldPath)>,
+	/// Every field naming another document's schema, by its entity's key and
+	/// name, for the check that the reference resolves.
+	pub field_documents: Vec<(EntityKey, SmolStr, FwdPath)>,
 }
 
 impl CompiledDocument {
@@ -38,17 +42,7 @@ impl CompiledDocument {
 	/// keyed by NSID, which its [`SceneRef`] carries so a lister of the
 	/// package's documents fetches no scene.
 	pub fn metadata(&self, registry: &TypeRegistry) -> Map {
-		let mut meta = Map::default();
-		for (nsid, value) in self.record.components().filter(|(nsid, _)| {
-			ReflectLexiconDef::registration(registry, nsid).is_some_and(
-				|registration| {
-					registration.data::<ReflectFrontmatter>().is_some()
-				},
-			)
-		}) {
-			meta.insert(nsid.as_str(), Value::from(value.clone()));
-		}
-		meta
+		SceneMetaHoist::frontmatter(registry, &self.record)
 	}
 
 	/// Where the entity at `key` was written, its document's path where it
@@ -59,16 +53,6 @@ impl CompiledDocument {
 			.map(|position| position.to_string())
 			.unwrap_or_else(|| format!("{} at `{key}`", self.path))
 	}
-}
-
-/// One use of another document, as its props are checked.
-pub(super) struct InstanceUse {
-	/// The use site.
-	pub key: EntityKey,
-	/// The target, package absolute and complete.
-	pub document: FwdPath,
-	/// The props the use passes.
-	pub props: Map,
 }
 
 /// Every name a document's references may take: this package's files, and
@@ -173,20 +157,27 @@ impl CompiledDocument {
 			.map_err(|err| located(key, err))?;
 		}
 
-		// the meta entity, hoisted from the skeleton
-		let mut record = Self::scene_meta(&types, &registry, &body, path)
-			.map_err(|err| {
-				match err
-					.downcast_ref::<MetaError>()
-					.map(|meta| meta.key.clone())
-				{
-					Some(key) => located(&key, err),
-					None => err,
-				}
-			})?;
+		// the meta entity, hoisted from the skeleton, its imports the ones
+		// resolved above, extensions completed
+		let mut record = SceneMetaHoist::new(&types)
+			.meta(&body, path)
+			.map_err(|err| Self::placed(&source, path, err))?;
 		if !imports.0.is_empty() {
 			record.insert(&imports)?;
 		}
+		for use_site in uses.iter_mut() {
+			use_site.bound = Self::bound(&registry, &body, &use_site.key)?;
+		}
+		let reads = Self::reads(&registry, &body)?;
+		let field_documents =
+			SceneMetaHoist::components::<Field>(&registry, &body)?
+				.into_iter()
+				.filter_map(|(key, field)| {
+					let document = field.document?.fwd_path().ok()?;
+					(key, field.name.unwrap_or_else(|| "root".into()), document)
+						.xsome()
+				})
+				.collect();
 		let blob = MediaType::Postcard.serialize(&body)?;
 		record.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
 		Self {
@@ -195,6 +186,8 @@ impl CompiledDocument {
 			blob,
 			record,
 			uses,
+			reads,
+			field_documents,
 		}
 		.xok()
 	}
@@ -208,20 +201,113 @@ impl CompiledDocument {
 		bytes: &MediaBytes,
 	) -> Result<EntityBodyRecord> {
 		let source = parsers.read(bytes, Some(path))?;
-		let types = parsers.types().clone();
-		let registry = types.read();
-		Self::scene_meta(&types, &registry, source.body(), path).map_err(
-			|err| match err
-				.downcast_ref::<MetaError>()
-				.map(|meta| meta.key.clone())
-			{
-				Some(key) => match source.position(&key) {
-					Some(position) => bevyhow!("{position}: {err}"),
-					None => bevyhow!("{path} at `{key}`: {err}"),
-				},
-				None => err,
+		SceneMetaHoist::new(parsers.types())
+			.meta(source.body(), path)
+			.map_err(|err| Self::placed(&source, path, err))
+	}
+
+	/// `err` placed where the entity it names was written, when a
+	/// [`SceneMetaError`] names one.
+	pub fn placed(
+		source: &DocumentSource,
+		path: &FwdPath,
+		err: BevyError,
+	) -> BevyError {
+		match err
+			.downcast_ref::<SceneMetaError>()
+			.map(|meta| meta.key.clone())
+		{
+			Some(key) => match source.position(&key) {
+				Some(position) => bevyhow!("{position}: {err}"),
+				None => bevyhow!("{path} at `{key}`: {err}"),
 			},
-		)
+			None => err,
+		}
+	}
+
+	/// The paths of the props a binding fills at the use site `site`: each
+	/// binding entity related to it, by the field its [`FieldRef`] writes.
+	fn bound(
+		registry: &TypeRegistry,
+		body: &SceneBody,
+		site: &EntityKey,
+	) -> Result<Vec<FieldPath>> {
+		let prefix = format!("{site}/@");
+		SceneMetaHoist::components::<FieldRef>(registry, body)?
+			.into_iter()
+			.filter(|(key, _)| key.as_str().starts_with(&prefix))
+			.map(|(_, field)| field.field_path)
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Every `@prop` read of `body` outside a `<template>`, by the key of the
+	/// entity reading it.
+	fn reads(
+		registry: &TypeRegistry,
+		body: &SceneBody,
+	) -> Result<Vec<(EntityKey, FieldPath)>> {
+		let held = Self::held(registry, body);
+		let fields = SceneMetaHoist::components::<FieldRef>(registry, body)?
+			.into_iter()
+			.filter(|(_, field)| field.document == DocumentPath::Props)
+			.map(|(key, field)| (key, field.field_path));
+		let sources =
+			SceneMetaHoist::components::<SourceFieldRef>(registry, body)?
+				.into_iter()
+				.filter(|(_, source)| source.document == DocumentPath::Props)
+				.map(|(key, source)| (key, source.field_path));
+		fields
+			.chain(sources)
+			.filter(|(key, _)| !held.contains(key))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// The key of every entity under a [`Prefab`], a `<template>` whose rows
+	/// scope their own reads.
+	fn held(registry: &TypeRegistry, body: &SceneBody) -> HashSet<EntityKey> {
+		let parents = body
+			.entities
+			.iter()
+			.filter_map(|(key, entity)| {
+				entity
+					.iter()
+					.find_map(|(name, value)| {
+						DynamicTemplate::registration(registry, name)
+							.filter(|registration| {
+								registration.type_info().is::<ChildOf>()
+									|| registration
+										.type_info()
+										.is::<AttributeOf>()
+							})
+							.and_then(|_| EntityKey::of_reference(value))
+					})
+					.map(|parent| (key.clone(), parent))
+			})
+			.collect::<HashMap<_, _>>();
+		let prefabs = body
+			.entities
+			.iter()
+			.filter(|(_, entity)| {
+				SceneMetaHoist::holds::<Prefab>(registry, entity)
+			})
+			.map(|(key, _)| key.clone())
+			.collect::<HashSet<_>>();
+		body.entities
+			.keys()
+			.filter(|key| {
+				let mut next = parents.get(*key);
+				while let Some(parent) = next {
+					if prefabs.contains(parent) {
+						return true;
+					}
+					next = parents.get(parent);
+				}
+				false
+			})
+			.cloned()
+			.collect()
 	}
 
 	/// Resolve every reference one entity's components hold, rewriting each
@@ -235,11 +321,11 @@ impl CompiledDocument {
 		key: &EntityKey,
 		entity: &mut EntityBody,
 		imports: &mut Imports,
-		uses: &mut Vec<InstanceUse>,
+		uses: &mut Vec<BodyUse>,
 	) -> Result {
 		let kind = match (
-			Self::holds::<LoadRoot>(registry, entity),
-			Self::holds::<Preload>(registry, entity),
+			SceneMetaHoist::holds::<LoadRoot>(registry, entity),
+			SceneMetaHoist::holds::<Preload>(registry, entity),
 		) {
 			(true, true) => ImportKind::Preload,
 			(true, false) => ImportKind::Lazy,
@@ -253,10 +339,23 @@ impl CompiledDocument {
 			};
 			let instance = registration.type_id() == TypeId::of::<Instance>();
 			let reflected = keys.deserialize(registration, registry, value)?;
+			let field = reflected
+				.try_as_reflect()
+				.and_then(|reflected| reflected.downcast_ref::<Field>())
+				.map(|field| {
+					field.name.clone().unwrap_or_else(|| "root".into())
+				});
 			let mut found = |reference: &DocPath, text: Option<&mut Value>| {
-				let resolved = namespace
-					.complete(path, reference)
-					.map_err(|err| bevyhow!("`{name}`: {err}"))?;
+				let resolved =
+					namespace.complete(path, reference).map_err(|err| {
+						match &field {
+							Some(field) => bevyhow!(
+								"the field `{field}` takes the schema of \
+							 `{reference}`, which is not in the package"
+							),
+							None => bevyhow!("`{name}`: {err}"),
+						}
+					})?;
 				if let Some(text) = text {
 					*text = Value::Str(resolved.as_str().into());
 				}
@@ -276,171 +375,14 @@ impl CompiledDocument {
 					.try_as_reflect()
 					.and_then(|reflected| reflected.downcast_ref::<Instance>())
 			{
-				uses.push(InstanceUse {
+				uses.push(BodyUse {
 					key: key.clone(),
 					document: namespace.complete(path, &use_site.document)?,
 					props: use_site.props.clone(),
+					bound: Vec::new(),
 				});
 			}
 		}
 		Ok(())
 	}
-
-	/// Whether `entity` holds a `T`, by any name a body writes it under.
-	fn holds<T: 'static>(registry: &TypeRegistry, entity: &EntityBody) -> bool {
-		entity.iter().any(|(name, _)| {
-			DynamicTemplate::registration(registry, name).is_some_and(
-				|registration| registration.type_id() == TypeId::of::<T>(),
-			)
-		})
-	}
-
-	/// The scene meta of `body`: its skeleton spawned in a throwaway world,
-	/// every [`SceneMeta`] applied in body order, and the meta entity read
-	/// back as a record of every component that is a [`LexiconDef`].
-	fn scene_meta(
-		types: &AppTypeRegistry,
-		registry: &TypeRegistry,
-		body: &SceneBody,
-		path: &FwdPath,
-	) -> Result<EntityBodyRecord> {
-		let mut world = World::new();
-		world.insert_resource(types.clone());
-		let keys = EntityKeys::new(body.entities.keys().cloned());
-		let entities = body
-			.entities
-			.keys()
-			.map(|key| (key.clone(), world.spawn_empty().id()))
-			.collect::<HashMap<_, _>>();
-
-		// the hierarchy first, so a meta component's hooks find its parents
-		for (key, entity_body) in &body.entities {
-			let parent = entity_body.iter().find_map(|(name, value)| {
-				DynamicTemplate::registration(registry, name)
-					.filter(|registration| {
-						registration.type_info().is::<ChildOf>()
-					})
-					.and_then(|_| EntityKey::of_reference(value))
-					.and_then(|parent| entities.get(&parent))
-			});
-			if let Some(parent) = parent {
-				world.entity_mut(entities[key]).insert(ChildOf(*parent));
-			}
-		}
-
-		// only the components taking part in compilation, so no other hook runs
-		let mut applies = Vec::new();
-		for (key, entity_body) in &body.entities {
-			for (name, value) in entity_body.iter() {
-				let Some(registration) =
-					DynamicTemplate::registration(registry, name)
-				else {
-					continue;
-				};
-				let Some(apply) = registration.data::<ReflectSceneMeta>()
-				else {
-					continue;
-				};
-				if let Some(component) = registration.data::<ReflectComponent>()
-				{
-					let reflected = keys
-						.deserialize(registration, registry, value)
-						.map_err(|err| MetaError::new(key, err))?;
-					component.insert(
-						&mut world.entity_mut(entities[key]),
-						reflected.as_ref(),
-						registry,
-					);
-				}
-				applies.push((key.clone(), entities[key], apply.clone()));
-			}
-		}
-
-		let meta = world.spawn_empty().id();
-		for (key, entity, apply) in applies {
-			apply
-				.apply(&mut SceneMetaContext {
-					world: &mut world,
-					body,
-					document: path,
-					entity,
-					key: &key,
-					meta,
-				})
-				.map_err(|err| MetaError::new(&key, err))?;
-		}
-		Self::record_of(&world, registry, meta, SceneRecord::COLLECTION)
-	}
-
-	/// The components of `entity` as a record of `collection`, each keyed by
-	/// its [`LexiconDef`], in its serde form where it registers one and its
-	/// reflected form otherwise, which is the same for plain data; one that is
-	/// no def is left off.
-	pub fn record_of(
-		world: &World,
-		registry: &TypeRegistry,
-		entity: Entity,
-		collection: Nsid,
-	) -> Result<EntityBodyRecord> {
-		let entity = world.entity(entity);
-		let mut record = EntityBodyRecord::new(collection);
-		for &component_id in entity.archetype().components().iter() {
-			let Some(type_id) = world
-				.components()
-				.get_info(component_id)
-				.and_then(|info| info.type_id())
-			else {
-				continue;
-			};
-			let Some(registration) = registry.get(type_id) else {
-				continue;
-			};
-			let path = registration.type_info().type_path();
-			let (Some(def), Some(component)) = (
-				registration.data::<ReflectLexiconDef>(),
-				registration.data::<ReflectComponent>(),
-			) else {
-				warn!(
-					"`{path}` on a record's meta entity is no def, so it is \
-					 left off: derive and reflect `LexiconDef`"
-				);
-				continue;
-			};
-			let Some(reflected) = component.reflect(entity) else {
-				continue;
-			};
-			let value = Value::from_serde(&TypedReflectSerializer::new(
-				reflected.as_partial_reflect(),
-				registry,
-			))?;
-			record.insert_value(def.nsid().clone(), value.try_into()?);
-		}
-		record.xok()
-	}
 }
-
-/// An apply's error and the key of the entity it was applied on, so the
-/// error is placed where the author wrote it.
-#[derive(Debug)]
-struct MetaError {
-	key: EntityKey,
-	error: BevyError,
-}
-
-impl MetaError {
-	fn new(key: &EntityKey, error: BevyError) -> BevyError {
-		Self {
-			key: key.clone(),
-			error,
-		}
-		.into()
-	}
-}
-
-impl core::fmt::Display for MetaError {
-	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		write!(f, "{}", self.error)
-	}
-}
-
-impl core::error::Error for MetaError {}

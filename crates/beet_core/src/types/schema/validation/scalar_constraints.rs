@@ -277,8 +277,10 @@ fn apply_step_float(
 	value: &mut f64,
 	errors: &mut Vec<ValidationError>,
 ) {
-	let remainder = *value % step;
-	if remainder != 0.0 {
+	// a decimal step is no exact binary fraction, so `0.85 % 0.01` is never
+	// zero: a value within rounding of a whole number of steps is on it
+	let steps = *value / step;
+	if (steps - steps.round()).abs() > 1e-9 * steps.abs().max(1.) {
 		match behavior {
 			ConstraintBehavior::Error => {
 				errors.push(ValidationError::new(
@@ -286,7 +288,7 @@ fn apply_step_float(
 					format!("must be a multiple of {}", step),
 				));
 			}
-			ConstraintBehavior::Mutate => *value -= remainder,
+			ConstraintBehavior::Mutate => *value = steps.round() * step,
 		}
 	}
 }
@@ -294,6 +296,27 @@ fn apply_step_float(
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+
+	/// A decimal step admits every decimal on it, which no binary remainder
+	/// is exactly zero for, and refuses one off it.
+	#[crate::test]
+	async fn a_decimal_step_admits_its_multiples() {
+		let schema = ValueSchema::F64(F64Schema {
+			constraints: vec![F64Constraint::Step(F64Step::new(0.01))],
+		});
+		for value in [0.85, 0.55, 0.07, 1.0] {
+			schema
+				.validate(&mut Value::Float(value))
+				.await
+				.is_empty()
+				.xpect_true();
+		}
+		schema
+			.validate(&mut Value::Float(0.855))
+			.await
+			.is_empty()
+			.xpect_false();
+	}
 
 	#[crate::test]
 	async fn validate_min_constraint() {

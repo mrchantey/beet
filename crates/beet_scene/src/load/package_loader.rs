@@ -8,7 +8,7 @@ use bytes::Bytes;
 /// nothing else: a branch's package record in the package's space when
 /// developing, a release from the public repo when published, one code path
 /// for both, since a local `.beet/pds/` and a published bucket are each an
-/// [`EmulatorPds`] scope and a hosted account an [`XrpcPds`] one.
+/// [`EmulatorPds`] scope and a hosted account an `XrpcPds` one, behind `beet_net`'s `atproto` feature.
 ///
 /// Every fetch is verified before anything uses it. A record is hashed
 /// against the cid its repo answered with, and a release read as `latest`

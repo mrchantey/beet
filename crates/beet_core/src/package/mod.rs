@@ -16,8 +16,9 @@
 //! - [`Package`] and its children [`Export`], [`Dependency`], [`Import`] and
 //!   [`Runtime`], hoisted into [`Exports`], [`Dependencies`] and
 //!   [`ExportRuntimes`]
-//! - the scene meta the compiler writes, [`Imports`] and [`Props`] (and
-//!   [`RequireCfg`]'s union), and the use site's [`LoadRoot`] and [`Preload`]
+//! - the scene meta the compiler writes, [`Imports`] and [`Props`], hoisted
+//!   from a document's [`Field`]s (and [`RequireCfg`]'s union), and the use
+//!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`EntryDocument`],
 //!   [`Files`], [`Scenes`], [`LoadSets`] and [`Edits`]
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
@@ -33,6 +34,7 @@ mod names;
 #[allow(clippy::module_inception)]
 mod package;
 mod package_ignore;
+mod props;
 mod records;
 mod scene_meta;
 mod scenes;
@@ -41,6 +43,7 @@ pub use home::*;
 pub use names::*;
 pub use package::*;
 pub use package_ignore::*;
+pub use props::*;
 pub use records::*;
 pub use scene_meta::*;
 pub use scenes::*;

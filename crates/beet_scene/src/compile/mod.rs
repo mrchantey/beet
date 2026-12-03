@@ -16,7 +16,15 @@
 //!   rewritten, the newest with no prerelease also copied to `latest`;
 //! - a **scene record** ([`SceneRecord`], keyed by its body's cid) is one
 //!   document compiled, shared by every branch and release whose document did
-//!   not change.
+//!   not change, its meta hoisted from its body ([`SceneMetaHoist`]), its
+//!   input's schema ([`Props`]) from its [`Field`]s among it.
+//!
+//! The package meta checks what one document cannot: every use's props
+//! complete against its target's [`Props`] (a schema named by document
+//! resolving, none naming itself through required fields alone), every
+//! `@prop` read is declared, and no document instantiates itself. A kept edit
+//! is checked too, its failing uses diagnostics on the edit rather than a
+//! refusal, since the edit is the user's version ([`Edit::diagnostics`]).
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a
 //! package record in the package's space, so a release may stay private.
@@ -43,18 +51,19 @@
 //! ```
 // the record family is `beet_core`'s, named by the docs above
 #[cfg(doc)]
+use crate::prelude::*;
+#[cfg(doc)]
 use beet_core::prelude::*;
+#[cfg(doc)]
+use beet_net::prelude::*;
 mod document;
 mod git_ignore;
 mod package_compiler;
 mod package_meta;
 mod package_releaser;
-mod references;
 mod space_writer;
 use document::*;
 use git_ignore::*;
 pub use package_compiler::*;
-use package_meta::*;
 pub use package_releaser::*;
-use references::*;
 pub use space_writer::*;

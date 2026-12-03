@@ -541,9 +541,10 @@ mod test {
 			.body(&MediaBytes::new_bsx(text))
 			.unwrap();
 		let path = FwdPath::new(path).unwrap();
+		let types = DocParsers::of(world).types().clone();
 		world
 			.run_async_local_then(async move |_| {
-				linked.write_scene(&path, &body).await
+				linked.write_scene(&types, &path, &body).await
 			})
 			.await
 			.unwrap();
@@ -589,6 +590,102 @@ mod test {
 			.unwrap()
 			.xpect_contains(edited.body_cid().unwrap().as_str())
 			.xpect_contains(edit.compiled.body_cid().unwrap().as_str());
+	}
+
+	/// An edit to a field is an edit to the schema: the scene record's
+	/// `Props` follows, a passing use reloads under the new default, and a
+	/// use the new schema refuses renders the refusal in its place and is a
+	/// diagnostic on the edit naming the use, the field and the edit's cid,
+	/// which a compile keeping the edit raises again.
+	#[beet_core::test]
+	async fn an_edited_field_is_the_schema() {
+		let (mut world, source, root) = load(
+			&[
+				(
+					"Card.bsx",
+					r#"<Field name="title" schema="string" default="one"/><i>{@prop:title}</i>"#,
+				),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Card"/><Instance document="./Card" props={{title:"mine"}}/></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		outline(&world, root).xpect_eq("<main><i>one</i><i>mine</i></main>");
+		edit_scene(
+			&mut world,
+			root,
+			"Card.bsx",
+			r#"<Field name="title" schema="string" default="two"/><i>{@prop:title}</i>"#,
+		)
+		.await;
+		outline(&world, root).xpect_eq("<main><i>two</i><i>mine</i></main>");
+		let card = fwd_path!("Card.bsx");
+		let props = |world: &World| {
+			let linked = world.get::<LinkedPackage>(root).unwrap();
+			let (_, cid) = linked
+				.package()
+				.scene(&DocPath::from(card.clone()))
+				.unwrap();
+			world
+				.resource::<PrefabCache>()
+				.get(&card, &cid)
+				.unwrap()
+				.props()
+				.cloned()
+		};
+		let ValueSchema::Struct(schema) = props(&world).unwrap().schema else {
+			panic!("a struct root");
+		};
+		schema.fields[0]
+			.on_missing
+			.clone()
+			.xpect_eq(Some(OnMissing::Default(Value::str("two"))));
+		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&card]
+			.diagnostics
+			.is_empty()
+			.xpect_true();
+
+		edit_scene(
+			&mut world,
+			root,
+			"Card.bsx",
+			r#"<Field name="title" schema="u8" default={2}/><i>{@prop:title}</i>"#,
+		)
+		.await;
+		outline(&world, root).xpect_eq(
+			"<main><i>2</i><pre>Card.bsx takes `title` as a `u8`, not a string</pre></main>",
+		);
+		let edits = world.get::<LinkedPackage>(root).unwrap().edits().unwrap();
+		let edited = world
+			.get::<LinkedPackage>(root)
+			.unwrap()
+			.package()
+			.scenes()
+			.0[&card]
+			.body_cid()
+			.unwrap();
+		edits.0[&card].diagnostics[0]
+			.as_str()
+			.xpect_contains("main.bsx at")
+			.xpect_contains("Card.bsx takes `title` as a `u8`, not a string")
+			.xpect_contains(edited.as_str());
+
+		// a compile keeping the edit raises it again, never refusing, the
+		// entry reloading onto a fresh root
+		edit(&mut world, &source, "main.bsx", r#"<main><Instance document="./Card"/><Instance document="./Card" props={{title:"mine"}}/><b/></main>"#).await;
+		world
+			.query_filtered::<&LinkedPackage, With<Launched>>()
+			.single(&world)
+			.unwrap()
+			.edits()
+			.unwrap()
+			.0[&card]
+			.diagnostics
+			.len()
+			.xpect_eq(1);
 	}
 
 	/// A launch from source keeps the edit the last process wrote, and a
@@ -663,9 +760,12 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>three</i>"))
 			.unwrap();
 		let other = linked.clone();
+		let types = DocParsers::of(&world).types().clone();
 		world
 			.run_async_local_then(async move |_| {
-				other.write_scene(&fwd_path!("Card.bsx"), &body).await
+				other
+					.write_scene(&types, &fwd_path!("Card.bsx"), &body)
+					.await
 			})
 			.await
 			.unwrap();

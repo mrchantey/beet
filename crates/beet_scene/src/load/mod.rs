@@ -26,6 +26,8 @@ mod linked_package;
 mod package_loader;
 mod package_watch;
 mod scene_edits;
+mod scene_set;
 pub use linked_package::*;
 pub use package_loader::*;
 pub use package_watch::*;
+pub(crate) use scene_set::*;

@@ -1,0 +1,997 @@
+{
+  "schema": {
+    "Struct": {
+      "name": null,
+      "description": null,
+      "allow_additional": false,
+      "fields": [
+        {
+          "key": "framing",
+          "required": true,
+          "label": "Framing",
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "rotation",
+                  "required": true,
+                  "label": null,
+                  "description": "Turns the whole logo about its center, in degrees clockwise",
+                  "on_missing": {
+                    "Default": 0
+                  },
+                  "write": null,
+                  "schema": {
+                    "I64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": -180,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 180,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 1,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "zoom",
+                  "required": true,
+                  "label": "Zoom",
+                  "description": "Magnification relative to the fitted artwork",
+                  "on_missing": {
+                    "Default": 0.85
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.5,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.5,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "key": "beets",
+          "required": true,
+          "label": "Beets",
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "gap",
+                  "required": true,
+                  "label": null,
+                  "description": "The channel between neighboring beets, 0 tessellates perfectly",
+                  "on_missing": {
+                    "Default": 0.15
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.5,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "chamfer",
+                  "required": true,
+                  "label": null,
+                  "description": "The depth of the left and right beets' cuts, the right beet reaching this far past the grid",
+                  "on_missing": {
+                    "Default": 0.26
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.6,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "identical",
+                  "required": true,
+                  "label": null,
+                  "description": "Ties reach to chamfer, so the three beets are identical",
+                  "on_missing": {
+                    "Default": true
+                  },
+                  "write": null,
+                  "schema": {
+                    "Bool": {}
+                  }
+                },
+                {
+                  "key": "reach",
+                  "required": true,
+                  "label": null,
+                  "description": "How far the left and bottom beets reach left past the grid, also the depth of the bottom beet's cuts",
+                  "on_missing": {
+                    "Default": 0.39
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.8,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "round",
+                  "required": true,
+                  "label": null,
+                  "description": "Corner rounding radius",
+                  "on_missing": {
+                    "Default": 0.04
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.2,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "key": "stem",
+          "required": true,
+          "label": "Stem",
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "at",
+                  "required": true,
+                  "label": null,
+                  "description": "Where the stem grows from, 0 to 1 down the right beet's outer edge",
+                  "on_missing": {
+                    "Default": 0.55
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "depth",
+                  "required": true,
+                  "label": null,
+                  "description": "How far inside the beet's edge the stem's two sides converge",
+                  "on_missing": {
+                    "Default": 0.0
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": -0.3,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.6,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "angle",
+                  "required": true,
+                  "label": null,
+                  "description": "Rotation from square to the edge in degrees, positive turning upward",
+                  "on_missing": {
+                    "Default": 30
+                  },
+                  "write": null,
+                  "schema": {
+                    "I64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": -90,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 90,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 1,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "spread",
+                  "required": true,
+                  "label": null,
+                  "description": "Angle between the stem's two sides, in degrees",
+                  "on_missing": {
+                    "Default": 50
+                  },
+                  "write": null,
+                  "schema": {
+                    "U64": {
+                      "constraints": [
+                        {
+                          "Max": {
+                            "value": 120,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 1,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "inner",
+                  "required": true,
+                  "label": null,
+                  "description": "Distance from the convergence point to the stem's base",
+                  "on_missing": {
+                    "Default": 0.04
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.6,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "outer",
+                  "required": true,
+                  "label": null,
+                  "description": "Distance from the convergence point to the stem's shoulders",
+                  "on_missing": {
+                    "Default": 0.475
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.2,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "tip",
+                  "required": true,
+                  "label": null,
+                  "description": "Distance from the convergence point to the stem's tip",
+                  "on_missing": {
+                    "Default": 0.555
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.4,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.005,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "flat",
+                  "required": true,
+                  "label": null,
+                  "description": "How much of the tip is cut flat, 0 pointed, 1 square across the shoulders",
+                  "on_missing": {
+                    "Default": 0.0
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "key": "colors",
+          "required": true,
+          "label": "Colors",
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "mode",
+                  "required": true,
+                  "label": null,
+                  "description": "Which of each part's two tones it wears, auto following the viewer's preferred scheme",
+                  "on_missing": {
+                    "Default": "light"
+                  },
+                  "write": null,
+                  "schema": {
+                    "Enum": {
+                      "name": null,
+                      "description": null,
+                      "variants": [
+                        {
+                          "name": "light",
+                          "payload": null
+                        },
+                        {
+                          "name": "dark",
+                          "payload": null
+                        },
+                        {
+                          "name": "auto",
+                          "payload": null
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "left",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": {
+                      "palette": "primary",
+                      "tone_dark": 60,
+                      "tone_light": 43
+                    }
+                  },
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Document": "logo/Part.bsx"
+                    }
+                  }
+                },
+                {
+                  "key": "right",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": {
+                      "palette": "primary",
+                      "tone_dark": 90,
+                      "tone_light": 65
+                    }
+                  },
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Document": "logo/Part.bsx"
+                    }
+                  }
+                },
+                {
+                  "key": "bottom",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": {
+                      "palette": "primary",
+                      "tone_dark": 45,
+                      "tone_light": 24
+                    }
+                  },
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Document": "logo/Part.bsx"
+                    }
+                  }
+                },
+                {
+                  "key": "stem",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": {
+                      "palette": "secondary",
+                      "tone_dark": 65,
+                      "tone_light": 52
+                    }
+                  },
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Document": "logo/Part.bsx"
+                    }
+                  }
+                },
+                {
+                  "key": "background",
+                  "required": true,
+                  "label": null,
+                  "description": null,
+                  "on_missing": {
+                    "Default": {
+                      "palette": "neutral",
+                      "tone_dark": 8,
+                      "tone_light": 94
+                    }
+                  },
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Document": "logo/Part.bsx"
+                    }
+                  }
+                },
+                {
+                  "key": "background_opacity",
+                  "required": true,
+                  "label": null,
+                  "description": "Background opacity, 0 for transparent",
+                  "on_missing": {
+                    "Default": 1.0
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 1.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "gradient",
+                  "required": true,
+                  "label": null,
+                  "description": "Tones each beet shifts by from its top to its bottom, 0 for flat",
+                  "on_missing": {
+                    "Default": 0
+                  },
+                  "write": null,
+                  "schema": {
+                    "I64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": -50,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 50,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 1,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "key": "theme",
+          "required": false,
+          "label": "Theme",
+          "description": "The theme's key colors, each seeding its palette, the page's theme where absent",
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "primary",
+                  "required": false,
+                  "label": null,
+                  "description": null,
+                  "on_missing": null,
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Name": "org.beet.core#color"
+                    }
+                  }
+                },
+                {
+                  "key": "secondary",
+                  "required": false,
+                  "label": null,
+                  "description": null,
+                  "on_missing": null,
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Name": "org.beet.core#color"
+                    }
+                  }
+                },
+                {
+                  "key": "tertiary",
+                  "required": false,
+                  "label": null,
+                  "description": null,
+                  "on_missing": null,
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Name": "org.beet.core#color"
+                    }
+                  }
+                },
+                {
+                  "key": "neutral",
+                  "required": false,
+                  "label": null,
+                  "description": null,
+                  "on_missing": null,
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Name": "org.beet.core#color"
+                    }
+                  }
+                },
+                {
+                  "key": "neutral_variant",
+                  "required": false,
+                  "label": null,
+                  "description": null,
+                  "on_missing": null,
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Name": "org.beet.core#color"
+                    }
+                  }
+                },
+                {
+                  "key": "error",
+                  "required": false,
+                  "label": null,
+                  "description": null,
+                  "on_missing": null,
+                  "write": null,
+                  "schema": {
+                    "Ref": {
+                      "Name": "org.beet.core#color"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "key": "style",
+          "required": true,
+          "label": "Style",
+          "description": null,
+          "on_missing": null,
+          "write": null,
+          "schema": {
+            "Struct": {
+              "name": null,
+              "description": null,
+              "allow_additional": false,
+              "fields": [
+                {
+                  "key": "stroke",
+                  "required": true,
+                  "label": null,
+                  "description": "Outline width, 0 for solid fills",
+                  "on_missing": {
+                    "Default": 0.0
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.1,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.002,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "stripes",
+                  "required": true,
+                  "label": null,
+                  "description": "Horizontal stripes across the whole logo, 0 for none",
+                  "on_missing": {
+                    "Default": 0
+                  },
+                  "write": null,
+                  "schema": {
+                    "U64": {
+                      "constraints": [
+                        {
+                          "Max": {
+                            "value": 30,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 1,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "stripe_fill",
+                  "required": true,
+                  "label": null,
+                  "description": "The filled fraction of each stripe",
+                  "on_missing": {
+                    "Default": 0.6
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.05,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.95,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "key": "padding",
+                  "required": true,
+                  "label": null,
+                  "description": "Space around the logo",
+                  "on_missing": {
+                    "Default": 0.08
+                  },
+                  "write": null,
+                  "schema": {
+                    "F64": {
+                      "constraints": [
+                        {
+                          "Min": {
+                            "value": 0.0,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Max": {
+                            "value": 0.6,
+                            "behavior": "Error"
+                          }
+                        },
+                        {
+                          "Step": {
+                            "value": 0.01,
+                            "behavior": "Error"
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -278,14 +278,22 @@ mod test {
 	}
 
 	/// The three arms are the whole vocabulary: inline, by document, by type
-	/// path. A document reference defers to a wildcard until it arrives.
+	/// path. A document reference defers to a wildcard while it loads, and
+	/// one missing errors rather than validating as anything.
 	#[crate::test]
 	fn schema_arms() {
-		let resolver = SchemaResolver::default();
+		let mut registry = SchemaRegistry::default();
+		registry.expect_located_in("", fwd_path!("schema.json"));
+		let resolver = SchemaResolver::default().with_schemas(&registry);
 		ValueSchema::document(fwd_path!("schema.json"))
 			.resolve(resolver)
 			.unwrap()
 			.xpect_eq(ValueSchema::Any);
+		ValueSchema::document(fwd_path!("missing.json"))
+			.resolve(resolver)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("missing");
 		ValueSchema::Bool(default())
 			.resolve(resolver)
 			.unwrap()

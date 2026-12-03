@@ -147,6 +147,21 @@ impl Value {
 		}
 	}
 
+	/// This value's kind in an author's words, an integer whatever its sign:
+	/// what a diagnostic says a value is.
+	pub fn kind_word(&self) -> &'static str {
+		match self {
+			Self::Null => "null",
+			Self::Bool(_) => "bool",
+			Self::Int(_) | Self::Uint(_) => "integer",
+			Self::Float(_) => "float",
+			Self::Bytes(_) => "bytes",
+			Self::Str(_) => "string",
+			Self::Map(_) => "map",
+			Self::List(_) => "list",
+		}
+	}
+
 	/// Returns this value as a map reference.
 	pub fn as_map(&self) -> Result<&Map, ValueError> {
 		match self {

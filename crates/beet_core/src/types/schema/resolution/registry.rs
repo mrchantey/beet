@@ -31,12 +31,46 @@ pub struct SchemaRegistry {
 	/// Short name to every full key ending in it. One key resolves, several are
 	/// a collision.
 	aliases: HashMap<SmolStr, Vec<SmolStr>>,
-	/// A schema document's package absolute path, to the key its schema is stored under.
-	/// A pointer into `schemas` rather than a second copy, so the by-name and
-	/// by-location views of one schema can never disagree.
-	located: HashMap<FwdPath, SmolStr>,
+	/// A document's package and package absolute path, to where its schema
+	/// stands: the key it is stored under, a pointer into `schemas` rather
+	/// than a second copy, so the by-name and by-location views of one schema
+	/// can never disagree.
+	located: HashMap<LocatedKey, Located>,
 	/// A reference with its extension left off, to the document's path.
 	located_aliases: HashMap<FwdPath, FwdPath>,
+}
+
+/// A document in the by-location index: the package holding it, by the key
+/// its loader names it by (a local package by its root, a dependency by its
+/// did and name), and its package absolute path. One path in two packages is
+/// two keys.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LocatedKey {
+	/// The package, empty for a document read with no package in hand.
+	pub package: SmolStr,
+	/// The document's package absolute path.
+	pub path: FwdPath,
+}
+
+impl LocatedKey {
+	/// The document at `path` of `package`.
+	pub fn new(package: impl Into<SmolStr>, path: FwdPath) -> Self {
+		Self {
+			package: package.into(),
+			path,
+		}
+	}
+}
+
+/// Where a located document's schema stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Located {
+	/// Landed, stored under this key.
+	Schema(SmolStr),
+	/// Named by its package, its record not yet landed.
+	Pending,
+	/// Landed, declaring no field, so no schema.
+	NoField,
 }
 
 impl Default for SchemaRegistry {
@@ -107,34 +141,133 @@ impl SchemaRegistry {
 		self.insert(T::type_path(), ValueSchema::of::<T>());
 	}
 
-	/// Register the schema of the schema document at `path` of its package, the
-	/// by-location index a [`SchemaRef::Document`] resolves through.
-	///
-	/// The schema is stored **once**, in the one by-name namespace, under the
-	/// name it declares for itself or, declaring none, under `path`; the
-	/// by-location index holds that key alone. So an authored schema joins the
-	/// namespace beside the reflect-derived ones (a `Reference("TodoItem")` in a
-	/// document that only composes the row schema resolves to it), and editing
-	/// it by either route is what the other route then reads.
+	/// Register the schema of the schema document at `path`, read with no
+	/// package in hand, the by-location index a [`SchemaRef::Document`]
+	/// resolves through ([`insert_located_in`](Self::insert_located_in)).
 	pub fn insert_located(
 		&mut self,
 		path: impl Into<FwdPath>,
 		schema: ValueSchema,
 	) {
-		let path = self.full_path(&path.into()).clone();
-		let key = match schema.name() {
-			Some(name) => name.clone(),
-			None => SmolStr::from(path.as_str()),
-		};
-		self.insert(key.clone(), schema);
-		self.located.insert(path, key);
+		self.insert_located_in("", path, schema);
 	}
 
-	/// The schema of the schema document at `path`, if it has arrived.
+	/// Register the schema of the document at `path` of `package`.
+	///
+	/// The schema is stored **once**, in the one by-name namespace, under the
+	/// name it declares for itself or, declaring none, under its package and
+	/// path; the by-location index holds that key alone. So an authored
+	/// schema joins the namespace beside the reflect-derived ones (a
+	/// `Reference("TodoItem")` in a document that only composes the row
+	/// schema resolves to it), and editing it by either route is what the
+	/// other route then reads. Re-registering replaces it, which is how a
+	/// changed scene record's schema reaches every use.
+	pub fn insert_located_in(
+		&mut self,
+		package: impl Into<SmolStr>,
+		path: impl Into<FwdPath>,
+		schema: ValueSchema,
+	) {
+		let key =
+			LocatedKey::new(package, self.full_path(&path.into()).clone());
+		let name = match schema.name() {
+			Some(name) => name.clone(),
+			None if key.package.is_empty() => SmolStr::from(key.path.as_str()),
+			None => SmolStr::from(format!("{}/{}", key.package, key.path)),
+		};
+		self.insert(name.clone(), schema);
+		self.located.insert(key, Located::Schema(name));
+	}
+
+	/// Record that the document at `path` of `package` declares no field, so
+	/// a reference to its schema is missing rather than loading.
+	pub fn insert_no_field_in(
+		&mut self,
+		package: impl Into<SmolStr>,
+		path: impl Into<FwdPath>,
+	) {
+		let key =
+			LocatedKey::new(package, self.full_path(&path.into()).clone());
+		self.located.insert(key, Located::NoField);
+	}
+
+	/// Record that `package` names the document at `path`, its record not yet
+	/// landed, so a reference to it loads rather than missing. One already
+	/// landed keeps its entry.
+	pub fn expect_located_in(
+		&mut self,
+		package: impl Into<SmolStr>,
+		path: impl Into<FwdPath>,
+	) {
+		let key =
+			LocatedKey::new(package, self.full_path(&path.into()).clone());
+		self.located.entry(key).or_insert(Located::Pending);
+	}
+
+	/// The schema of the schema document at `path`, if it has arrived, in
+	/// whichever package holds it alone.
 	pub fn located(&self, path: &FwdPath) -> Option<&ValueSchema> {
-		self.located
-			.get(self.full_path(path))
-			.and_then(|key| self.schemas.get(key))
+		match self.lookup_located(None, path) {
+			SchemaLookup::Found(schema) => Some(schema),
+			_ => None,
+		}
+	}
+
+	/// Where the schema of the document at `path` stands: in `package`, or
+	/// with none named in whichever package holds the path alone, several
+	/// holding it being missing rather than a guess. A schema found wins over
+	/// a document declaring no field, so a schema document read from its file
+	/// stands though its package compiled it to a scene with no fields.
+	pub fn lookup_located(
+		&self,
+		package: Option<&str>,
+		path: &FwdPath,
+	) -> SchemaLookup<'_> {
+		let path = self.full_path(path);
+		let entries = self
+			.located
+			.iter()
+			.filter(|(key, _)| {
+				&key.path == path
+					&& match package {
+						Some(package) => {
+							key.package == package || key.package.is_empty()
+						}
+						None => true,
+					}
+			})
+			.map(|(_, located)| located)
+			.collect::<Vec<_>>();
+		let found = entries
+			.iter()
+			.filter_map(|located| match located {
+				Located::Schema(key) => self.schemas.get(key),
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		match found.as_slice() {
+			[schema] => SchemaLookup::Found(schema),
+			[_, _, ..] => SchemaLookup::Missing,
+			[] if entries
+				.iter()
+				.any(|located| **located == Located::Pending) =>
+			{
+				SchemaLookup::Loading
+			}
+			[] => SchemaLookup::Missing,
+		}
+	}
+
+	/// Whether a package names the document at `path` and its record has not
+	/// landed, so its schema arrives with its scene record rather than by
+	/// reading its source.
+	pub fn is_a_package_document(&self, path: &FwdPath) -> bool {
+		let path = self.full_path(path);
+		self.located.iter().any(|(key, located)| {
+			!key.package.is_empty()
+				&& &key.path == path
+				&& *located == Located::Pending
+		})
 	}
 
 	/// Have `alias`, a reference with its extension left off, locate the

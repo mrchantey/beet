@@ -3,6 +3,7 @@ use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::ecs::component::ComponentId;
+use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
@@ -11,10 +12,13 @@ use bevy::ecs::template::TemplateContext;
 /// Activating builds the document's scene as the use site's child, cloned
 /// from its [`InstancePrefab`], its references and state its own, and
 /// consumes the [`Instance`], a builder a save writes nothing of. The use site
-/// stays the props document the clone's `@prop:` bindings read, a prop the use
-/// did not pass taking the default its document declares. The children
-/// authored under the instance are its slot children, moved into the clone's
-/// `<slot>`s once everything it holds has arrived.
+/// stays the props document the clone's `@prop` bindings read, the props
+/// completed against the document's [`Props`]: an omitted root taking its
+/// default, each absent field its own, the whole validated, its schema landing
+/// beside it as the [`DocumentSchema`]. A use whose props the schema refuses
+/// renders the refusal in its place. The children authored under the
+/// instance are its slot children, moved into the clone's `<slot>`s once
+/// everything it holds has arrived.
 ///
 /// A use binds to its scene by path through the [`LinkedPackage`] above it.
 /// One whose scene is held activates where it is built, so templates in it
@@ -42,9 +46,9 @@ pub struct Activation {
 	/// The use site of the document this one was authored in, `None` for a
 	/// use the document at the root of its tree authored.
 	pub author: Option<Entity>,
-	/// The props the use passed none of, filled from the document's defaults,
-	/// so a reload reads the new document's.
-	pub(crate) defaulted: Vec<SmolStr>,
+	/// Each path of the props a default filled, so a reload refills it with
+	/// the new document's.
+	pub(crate) defaulted: Vec<FieldPath>,
 	/// An entry's launch: the components its root carried before the entry
 	/// built onto it, which a reload stands a fresh root up with.
 	pub(crate) launch: Vec<ComponentId>,
@@ -53,8 +57,16 @@ pub struct Activation {
 /// The use site whose document is being built, so a use within it knows where
 /// it was authored: a slot child sits under another document's use and is none
 /// of its own.
-#[derive(Clone, Copy, Resource)]
-pub(crate) struct Activating(Entity);
+///
+/// It also holds what a document no use instantiates reads, its props
+/// completed from no value, which its `@prop` bindings bind to.
+#[derive(Clone, Resource)]
+pub(crate) struct Activating {
+	/// The use site of the document being built.
+	pub site: Entity,
+	/// The props a document built with no use site reads.
+	pub unused: Option<Value>,
+}
 
 impl Activation {
 	/// Build `prefab` under the use site `site`, consuming its [`Instance`].
@@ -85,29 +97,146 @@ impl Activation {
 		instance: Instance,
 	) -> Result<Entity> {
 		Self::refuse_cycle(world, prefab, author)?;
-		// a prop the use does not pass reads the document's default
-		let mut document = world
-			.entity_mut(site)
-			.take::<Document>()
-			.unwrap_or_else(|| Document::new(Value::map()));
-		let mut defaulted = Vec::new();
-		if let Ok(props) = document.0.as_map_mut() {
-			for prop in prefab.props() {
-				if let (false, Some(default)) =
-					(props.contains(&prop.name), &prop.default)
-				{
-					props.insert(prop.name.clone(), default.clone());
-					defaulted.push(prop.name.clone());
-				}
-			}
-		}
-		world.entity_mut(site).insert((document, PropsDocument));
+		let passed = match (
+			&instance.props,
+			world.entity_mut(site).take::<Document>().map(|doc| doc.0),
+		) {
+			// nothing passed and nothing bound since
+			(None, Some(Value::Null) | None) => None,
+			(_, Some(value)) => Some(value),
+			(Some(props), None) => Some(props.clone()),
+		};
+		let completed = Self::complete(
+			world,
+			site,
+			prefab,
+			instance.props.as_ref(),
+			passed,
+		);
 		let root = world.spawn(ChildOf(site)).id();
+		let (value, defaulted) = match completed {
+			Ok(completed) => completed,
+			Err(message) => {
+				// the use renders its refusal in its place
+				error!("{message}");
+				world
+					.entity_mut(site)
+					.insert((Document::new(Value::Null), PropsDocument));
+				world
+					.entity_mut(root)
+					.insert((Element::new("pre"), children![Value::str(
+						message
+					)]));
+				world.entity_mut(site).insert(Activation {
+					path: prefab.path().clone(),
+					cid: prefab.cid().clone(),
+					instance,
+					root,
+					keys: default(),
+					author,
+					defaulted: default(),
+					launch: default(),
+				});
+				return root.xok();
+			}
+		};
+		let mut entity = world.entity_mut(site);
+		entity.insert((Document::new(value), PropsDocument));
+		if let Some(props) = prefab.props() {
+			entity.insert(DocumentSchema(props.schema.clone()));
+		}
 		Self::build(world, site, root, instance, prefab, author, Recorded {
 			defaulted,
 			launch: default(),
 		})?;
 		root.xok()
+	}
+
+	/// The props `passed` to the use at `site` completed against `prefab`'s
+	/// [`Props`]: the value its body reads and each path a default filled, or
+	/// the refusal in the author's words. Each part the use `authored` as
+	/// null is present whatever it holds, since a binding seeds null until it
+	/// resolves and the compile refused any other null a field does not take.
+	fn complete(
+		world: &mut World,
+		site: Entity,
+		prefab: &InstancePrefab,
+		authored: Option<&Value>,
+		passed: Option<Value>,
+	) -> Result<(Value, Vec<FieldPath>), String> {
+		let Some(props) = prefab.props() else {
+			return match passed {
+				Some(value) if !value.is_null() => Err(format!(
+					"{} declares no field, so it takes no props",
+					prefab.path()
+				)),
+				// filled as an omitted root is, so a reload omits it again
+				_ => (Value::map(), vec![FieldPath::default()]).xok(),
+			};
+		};
+		let mut bound = Vec::new();
+		if let Some(authored) = authored {
+			Self::nulls(authored, &mut FieldPath::default(), &mut bound);
+		}
+		let package = Self::schema_package(world, site);
+		let schemas = world.get_resource_or_init::<SchemaRegistry>().clone();
+		let types = world.resource::<AppTypeRegistry>().clone();
+		let types = types.read();
+		let mut resolver = SchemaResolver::new(&schemas, &types);
+		if let Some(package) = &package {
+			resolver = resolver.with_package(package);
+		}
+		async_ext::try_block_on(props.check_use(
+			resolver,
+			prefab.path(),
+			passed,
+			&bound,
+		))
+		.map_err(|err| err.to_string())?
+		.map(|completion| (completion.value, completion.filled))
+	}
+
+	/// Each path of `value` holding null, collected into `nulls`.
+	fn nulls(value: &Value, path: &mut FieldPath, nulls: &mut Vec<FieldPath>) {
+		match value {
+			Value::Null => nulls.push(path.clone()),
+			Value::Map(map) => {
+				for (key, child) in map.iter() {
+					path.push(FieldSegment::key(key.clone()));
+					Self::nulls(child, path, nulls);
+					path.pop();
+				}
+			}
+			_ => {}
+		}
+	}
+
+	/// The key the package above `site` registers its schemas under.
+	fn schema_package(world: &mut World, site: Entity) -> Option<SmolStr> {
+		world
+			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(site))
+			.ok()
+			.map(|linked| linked.schema_package())
+	}
+
+	/// The props a document `prefab` no use instantiates reads, completed
+	/// from no value, a required field with no default taking its kind's
+	/// zero with a diagnostic naming it.
+	fn unused_props(
+		world: &mut World,
+		prefab: &InstancePrefab,
+	) -> Option<Value> {
+		let props = prefab.props()?;
+		let schemas = world.get_resource_or_init::<SchemaRegistry>().clone();
+		let types = world.resource::<AppTypeRegistry>().clone();
+		let types = types.read();
+		let resolver = SchemaResolver::new(&schemas, &types);
+		let (value, diagnostics) =
+			async_ext::try_block_on(props.complete_unused(resolver)).ok()?;
+		for diagnostic in diagnostics {
+			warn!("{}: {diagnostic}", prefab.path());
+		}
+		value.xsome()
 	}
 
 	/// Activate the entry `prefab` on `root`, the entity its launch spawned
@@ -185,8 +314,14 @@ impl Activation {
 	) -> Result<TemplateEntityMap> {
 		// pruned to this binary as it links
 		let template = prefab.reflect(world)?;
+		// only a document no use passes props to completes from none: an
+		// entry or a page builds onto the root it is used at
+		let unused = match site == root {
+			true => Self::unused_props(world, prefab),
+			false => None,
+		};
 		let outer = world.remove_resource::<Activating>();
-		world.insert_resource(Activating(site));
+		world.insert_resource(Activating { site, unused });
 		let keys = template.build_keyed(&mut world.entity_mut(root));
 		match outer {
 			Some(outer) => world.insert_resource(outer),
@@ -221,7 +356,7 @@ impl Activation {
 /// What an [`Activation`] records for its reload beside what it built.
 #[derive(Default)]
 struct Recorded {
-	defaulted: Vec<SmolStr>,
+	defaulted: Vec<FieldPath>,
 	launch: Vec<ComponentId>,
 }
 
@@ -309,7 +444,7 @@ pub(crate) fn activate_on_insert(
 	mut commands: Commands,
 ) {
 	let site = ev.entity;
-	let author = authors.map(|author| author.0);
+	let author = authors.map(|author| author.site);
 	commands.queue(move |world: &mut World| -> Result {
 		let Some(instance) = world
 			.get_entity(site)
@@ -492,7 +627,7 @@ pub(crate) mod test {
 		}
 	}
 
-	const CARD: &str = "<!-- a card --><section><h2>{@prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";
+	const CARD: &str = "<!-- a card --><Field name=\"title\" schema=\"string\" nullable default={null}/><section><h2>{@prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";
 
 	#[beet_core::test]
 	async fn props_and_slots() {
@@ -550,7 +685,7 @@ pub(crate) mod test {
 		let root = spawn(&mut world, &[
 			(
 				"Card.bsx",
-				r#"<Prop name="title"/><Prop name="kind" kind="string" default="plain"/><h2>{@prop:title}</h2><i>{@prop:kind}</i>"#,
+				r#"<Field name="title" schema="string"/><Field name="kind" schema="string" default="plain"/><h2>{@prop:title}</h2><i>{@prop:kind}</i>"#,
 			),
 			(
 				"main.bsx",
@@ -583,7 +718,7 @@ pub(crate) mod test {
 			("widgets/Card.bsx", CARD),
 			(
 				"widgets/Pair.bsx",
-				r#"<div><Instance document="./Card" props={{title:@prop:left}}><em>{@prop:title}</em><Instance document="./Card" props={{title:@prop:title}}><i>{@prop:left}</i></Instance></Instance><slot/></div>"#,
+				r#"<Field name="left" schema="string"/><Field name="title" schema="string"/><div><Instance document="./Card" props={{title:@prop:left}}><em>{@prop:title}</em><Instance document="./Card" props={{title:@prop:title}}><i>{@prop:left}</i></Instance></Instance><slot/></div>"#,
 			),
 			(
 				"main.bsx",
@@ -788,11 +923,11 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"List.bsx",
-				r#"<ul {Document({items: [{name:"a"}, {name:"b"}]})} bx:for="items"><li>{@prop:name}{@doc:name}<Instance document="./Card" props={{title:@doc:name}}>{@prop:name}</Instance></li></ul>"#,
+				r#"<Field name="name" schema="string"/><ul {Document({items: [{name:"a"}, {name:"b"}]})} bx:for="items"><li>{@prop:name}{@doc:name}<Instance document="./Card" props={{title:@doc:name}}>{@prop:name}</Instance></li></ul>"#,
 			),
 			(
 				"Props.bsx",
-				r#"<ol {Document({name:"doc"})} {(ReactiveChildren, @prop:items)}><template><li>{@prop:name}{@doc:name}</li></template></ol>"#,
+				r#"<Field name="items" schema="list"><Field schema="any"/></Field><ol {Document({name:"doc"})} {(ReactiveChildren, @prop:items)}><template><li>{@prop:name}{@doc:name}</li></template></ol>"#,
 			),
 			(
 				"main.bsx",
@@ -812,8 +947,136 @@ pub(crate) mod test {
 			.xpect_contains("<li>cdoc</li>");
 	}
 
+	const BADGE: &str = r#"<Field schema="string" default="new" description="The badge's text"/>
+<span>{@prop}</span>"#;
+	const TAGS: &str = r#"<Field schema="list" description="The tags, in order">
+	<Field schema="string"/>
+</Field>
+<ul bx:for="@prop"><li>{@prop}</li></ul>"#;
+
+	/// A scalar root reads whole, its default where a use passes nothing, and
+	/// a list root's rows each read their item.
+	#[beet_core::test]
+	async fn scalar_and_list_bodies() {
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			("widgets/Badge.bsx", BADGE),
+			("widgets/Tags.bsx", TAGS),
+			(
+				"main.bsx",
+				r#"<main>
+				<Instance document="widgets/Badge.bsx" props={"beta"}/>
+				<Instance document="widgets/Badge.bsx"/>
+				<Instance document="widgets/Tags.bsx" props={["rust", "bevy"]}/>
+			</main>"#,
+			),
+		])
+		.await;
+		settle(&mut world).await;
+		// the row prefab is held in its `<template>`, which renders nothing
+		outline(&world, root)
+			.xpect_contains("<main><span>beta</span><span>new</span><ul>")
+			.xpect_contains(
+				"</template><li>rust</li><li>bevy</li></ul></main>",
+			);
+	}
+
+	/// A whole-props binding follows its document, the rows rebuilt when the
+	/// list it binds changes.
+	#[beet_core::test]
+	async fn a_whole_binding_follows_its_document() {
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			("widgets/Tags.bsx", TAGS),
+			(
+				"main.bsx",
+				r#"<main {Document({tags: ["a"]})}><Instance document="widgets/Tags.bsx" props={@doc:tags}/></main>"#,
+			),
+		])
+		.await;
+		settle(&mut world).await;
+		outline(&world, root)
+			.xpect_contains("</template><li>a</li></ul></main>");
+		world.get_mut::<Document>(root).unwrap().0 =
+			value!({ "tags": ["a", "b"] });
+		world.update_local();
+		world.update_local();
+		outline(&world, root)
+			.xpect_contains("</template><li>a</li><li>b</li></ul></main>");
+	}
+
+	/// A partial object, an omitted root and a nested group each complete
+	/// from the defaults, and an explicit null is told from omission.
+	#[beet_core::test]
+	async fn props_complete_from_their_defaults() {
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			(
+				"widgets/Card.bsx",
+				r#"<Field name="title" schema="string" default="untitled"/>
+<Field name="count" schema="u32" default={3}/>
+<Field name="stem"><Field name="at" schema="f64" default={0.5}/></Field>
+<Field name="note" schema="string" nullable default="none"/>
+<p>{@prop:title} {@prop:count} {@prop:stem.at} {@prop:note}</p>"#,
+			),
+			(
+				"main.bsx",
+				r#"<main>
+				<Instance document="widgets/Card.bsx" props={{title:"x"}}/>
+				<Instance document="widgets/Card.bsx"/>
+				<Instance document="widgets/Card.bsx" props={{note:null, stem:{}}}/>
+			</main>"#,
+			),
+		])
+		.await;
+		settle(&mut world).await;
+		outline(&world, root).xpect_eq(
+			"<main><p>x 3 0.5 none</p><p>untitled 3 0.5 none</p><p>untitled 3 0.5 null</p></main>",
+		);
+	}
+
+	/// A state document naming a schema-only document as its schema validates
+	/// against that document's fields, though no use instantiates it: its
+	/// scene's set loads, landing its schema in the by-location index.
+	#[beet_core::test]
+	async fn a_state_document_takes_a_schema_only_documents_fields() {
+		let mut world = world();
+		let root = spawn(&mut world, &[
+			(
+				"dynamic_view/TodoItem.bsx",
+				r#"<Field name="label" schema="string"/><Field name="done" schema="bool"/>"#,
+			),
+			("main.bsx", "<main/>"),
+		])
+		.await;
+		let todos = ValueSchema::List(ListSchema {
+			item: Box::new(ValueSchema::document(fwd_path!(
+				"dynamic_view/TodoItem.bsx"
+			))),
+			..default()
+		});
+		world.spawn((ChildOf(root), DocumentSchema(todos.clone())));
+		settle(&mut world).await;
+		settle(&mut world).await;
+		let schemas = world.resource::<SchemaRegistry>().clone();
+		let resolver = SchemaResolver::default().with_schemas(&schemas);
+		todos
+			.validate_in(
+				resolver,
+				&mut value!([{ "label": "buy milk", "done": false }]),
+			)
+			.await
+			.is_empty()
+			.xpect_true();
+		todos
+			.validate_in(resolver, &mut value!([{ "label": "buy milk" }]))
+			.await
+			.is_empty()
+			.xpect_false();
+	}
+
 	/// A document no use instantiates reads its own props' defaults, what it
-	/// slots into another document included, and never that document's props.
+	/// slots into another document included.
 	#[beet_core::test]
 	async fn an_unused_document_reads_its_defaults() {
 		let mut world = world();
@@ -821,13 +1084,13 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"main.bsx",
-				r#"<main><Prop name="who" default="Ada"/><h1>{@prop:who}</h1><Instance document="./Card" props={{title:@prop:who}}><em>{@prop:who}</em><i>{@prop:title}</i></Instance></main>"#,
+				r#"<main><Field name="who" schema="string" default="Ada"/><h1>{@prop:who}</h1><Instance document="./Card" props={{title:@prop:who}}><em>{@prop:who}</em></Instance></main>"#,
 			),
 		])
 		.await;
 		settle(&mut world).await;
 		outline(&world, root).xpect_contains(
-			"<h1>Ada</h1><section><h2>Ada</h2><em>Ada</em><i>null</i><footer>",
+			"<h1>Ada</h1><section><h2>Ada</h2><em>Ada</em><footer>",
 		);
 	}
 
@@ -840,7 +1103,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"Pair.bsx",
-				r#"<Instance document="./Card" props={{title:"card"}}><em>{@prop:name}</em></Instance>"#,
+				r#"<Field name="name" schema="string"/><Instance document="./Card" props={{title:"card"}}><em>{@prop:name}</em></Instance>"#,
 			),
 			(
 				"main.bsx",

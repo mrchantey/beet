@@ -96,6 +96,33 @@ macro_rules! number_schema {
 	};
 }
 
+/// A constructor per bound, its behavior [`ConstraintBehavior::Error`].
+macro_rules! bound_new {
+	($($bound:ident: $t:ty),*) => {$(
+		impl $bound {
+			#[doc = concat!("A [`", stringify!($bound), "`] of `value` that errors.")]
+			pub fn new(value: $t) -> Self {
+				Self {
+					value,
+					behavior: ConstraintBehavior::Error,
+				}
+			}
+		}
+	)*};
+}
+
+bound_new!(
+	I64Min: i64,
+	I64Max: i64,
+	I64Step: i64,
+	U64Min: u64,
+	U64Max: u64,
+	U64Step: u64,
+	F64Min: f64,
+	F64Max: f64,
+	F64Step: f64
+);
+
 number_schema!(I64Schema, I64Constraint, I64Min, I64Max, I64Step, i64);
 number_schema!(U64Schema, U64Constraint, U64Min, U64Max, U64Step, u64);
 

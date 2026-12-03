@@ -1,5 +1,5 @@
 //! What a compiled scene carries and what its package record says of it:
-//! [`Imports`] and [`Props`], the scene meta; [`Scenes`], [`LoadSets`] and
+//! [`Imports`], the scene meta beside [`Props`]; [`Scenes`], [`LoadSets`] and
 //! [`Edits`], the package meta; and the use site's [`LoadRoot`] and
 //! [`Preload`].
 use crate::prelude::*;
@@ -89,115 +89,6 @@ pub struct LoadRoot;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct Preload;
-
-/// `org.beet.core#props`, on scene meta: the document's named arguments,
-/// hoisted from its [`Prop`] entities, which a use's props are checked against
-/// at compile.
-#[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Eq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
-)]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct Props(pub BTreeMap<SmolStr, PropSchema>);
-
-/// One named argument as [`Props`] holds it.
-#[derive(
-	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
-)]
-#[reflect(Default, Serialize, Deserialize)]
-pub struct PropSchema {
-	/// The kind of value it takes, ie `string` ([`PropSchema::admits`]).
-	pub kind: SmolStr,
-	/// What a use passing none reads, required when absent.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub default: Option<Value>,
-	/// What it is for.
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub description: Option<SmolStr>,
-}
-
-impl PropSchema {
-	/// Whether `value` is of this prop's kind: `string`, `bool`, an integer
-	/// (`u32`, `i64`, `int`, ..), a number (`f32`, `float`, ..), `list` or
-	/// `map`, while an empty kind, `any` or one this does not know admits
-	/// anything, its check the type's own when the value reflects.
-	pub fn admits(&self, value: &Value) -> bool {
-		let kind = self.kind.as_str();
-		// a kind this vocabulary does not name is checked by its type
-		if !Self::is_known(kind) {
-			return true;
-		}
-		match value {
-			Value::Null => true,
-			Value::Str(_) => matches!(kind, "string" | "str"),
-			Value::Bool(_) => matches!(kind, "bool" | "boolean"),
-			Value::Int(int) => {
-				(Self::is_integer(kind)
-					&& (*int >= 0 || !kind.starts_with('u')))
-					|| Self::is_number(kind)
-			}
-			Value::Uint(_) => Self::is_integer(kind) || Self::is_number(kind),
-			Value::Float(_) => Self::is_number(kind),
-			Value::List(_) => matches!(kind, "list" | "array"),
-			Value::Map(_) => matches!(kind, "map" | "object"),
-			Value::Bytes(_) => kind == "bytes",
-		}
-	}
-
-	fn is_integer(kind: &str) -> bool {
-		matches!(
-			kind,
-			"u8" | "u16"
-				| "u32" | "u64"
-				| "usize" | "i8"
-				| "i16" | "i32"
-				| "i64" | "isize"
-				| "int" | "integer"
-		)
-	}
-
-	fn is_number(kind: &str) -> bool {
-		matches!(kind, "f32" | "f64" | "float" | "number")
-	}
-
-	fn is_known(kind: &str) -> bool {
-		Self::is_integer(kind)
-			|| Self::is_number(kind)
-			|| matches!(
-				kind,
-				"string"
-					| "str" | "bool"
-					| "boolean" | "list"
-					| "array" | "map"
-					| "object" | "bytes"
-			)
-	}
-}
-
-impl SceneMeta for Prop {
-	fn apply(cx: &mut SceneMetaContext) -> Result {
-		let prop = cx.get::<Self>()?.clone();
-		let error =
-			cx.error(format!("the prop `{}` is declared twice", prop.name));
-		let schema = PropSchema {
-			kind: prop.kind,
-			default: prop.default,
-			description: prop.description,
-		};
-		match cx.meta_mut::<Props>().0.insert(prop.name, schema) {
-			Some(_) => Err(error),
-			None => Ok(()),
-		}
-	}
-}
 
 /// `org.beet.core#scenes`, on a package record: every document of the
 /// package, sub packages excluded, keyed by its path in `Files`.
@@ -313,6 +204,11 @@ pub struct Edit {
 	pub edited_from: StrongRef,
 	/// The scene the document's source compiles to now.
 	pub compiled: SceneRef,
+	/// Each use the edit leaves failing, its own or another document's of
+	/// it, naming the use, the field and the edit's cid: written whatever the
+	/// check finds, since renaming a field and its uses takes several edits.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub diagnostics: Vec<SmolStr>,
 }
 
 impl Edit {

@@ -4,6 +4,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use bevy::ecs::reflect::AppTypeRegistry;
 
 impl LinkedPackage {
 	/// Write `body`, the document at `path` as edited, as that document's
@@ -13,22 +14,29 @@ impl LinkedPackage {
 	/// [`Edits`] so every later compile keeps it in front of its source until
 	/// it is discarded ([`discard_edit`](Self::discard_edit)).
 	///
-	/// The scene record keeps the meta of the scene the package record shows
-	/// at `path`, its [`Provenance`] naming that scene, the one it was edited
-	/// from. The package record is repointed as it now stands, every load set
-	/// naming the original naming the edit, written only if no other write
-	/// moves it between its read and this write. Answers the edited scene's
-	/// body cid.
+	/// The scene record's meta is the edited body's own, derived again by the
+	/// hoist the compiler runs ([`SceneMetaHoist`]) over `types`, so an edit to
+	/// a field is an edit to the document's [`Props`], with its [`Provenance`]
+	/// naming the scene it was edited from. Then what one edit can move of the
+	/// package meta runs again over the package's scenes: each load set
+	/// reaching the document follows its imports, and every use of an edited
+	/// document and every use one makes is checked against the schemas as
+	/// they now stand. The edit is written whatever the check finds, each
+	/// failing use a diagnostic on its edit ([`Edit::diagnostics`]), logged
+	/// here. The package record is written only if no other write moves it
+	/// between its read and this write. Answers the edited scene's body cid.
 	///
 	/// Every runtime reading the package hears the record change as any store
 	/// change, and reloads the uses not already showing the edit.
 	///
 	/// ## Errors
 	/// Errors for a release, which is never rewritten, when `path` is no
-	/// document of the package, and when another write moves the package
-	/// record between its read and this write ([`RecordConflict`]).
+	/// document of the package, when the edited body's fields do not fold into
+	/// a schema, and when another write moves the package record between its
+	/// read and this write ([`RecordConflict`]).
 	pub async fn write_scene(
 		&self,
+		types: &AppTypeRegistry,
 		path: &FwdPath,
 		body: &SceneBody,
 	) -> Result<Cid> {
@@ -36,19 +44,13 @@ impl LinkedPackage {
 		let shown = record.scene(path)?;
 		let pds = self.loader().pds();
 
-		// the scene, keyed by its content
+		// the scene, keyed by its content, its meta its own
+		let mut scene = SceneMetaHoist::new(types).record(body, path)?;
+		let meta = SceneMetaHoist::frontmatter(&types.read(), &scene);
 		let bytes = MediaType::Postcard.serialize(body)?;
 		let blob = pds
 			.upload_blob(bytes::Bytes::from(bytes), MediaType::Postcard)
 			.await?;
-		let mut scene = pds
-			.get::<SceneRecord>(shown.record.uri.rkey())
-			.await?
-			.ok_or_else(|| {
-				bevyhow!("`{}` holds no scene record", shown.record.uri)
-			})?
-			.value
-			.into_body();
 		scene.insert(&blob)?;
 		scene.insert(&Provenance::new([ProvenanceSource::Record(
 			shown.record.clone(),
@@ -56,7 +58,7 @@ impl LinkedPackage {
 		let written = pds
 			.put(&Rkeyed::new(
 				Rkey::parse(blob.cid.as_str())?,
-				SceneRecord::accept(scene)?,
+				SceneRecord::accept(scene.clone())?,
 			))
 			.await?;
 
@@ -66,15 +68,65 @@ impl LinkedPackage {
 		edits.0.entry(path.clone()).or_insert_with(|| Edit {
 			edited_from: shown.record.clone(),
 			compiled: shown.clone(),
+			diagnostics: default(),
 		});
 		record.repoint(path, SceneRef {
 			record: written,
-			..shown
+			meta,
+			heads: shown.heads.clone(),
 		})?;
+
+		// what one edit moves of the package meta
+		let set = record.scene_set(path, scene).await?;
+		record.relink_load_sets(&set, path)?;
+		let scenes = record.body.get::<Scenes>()?;
+		let reads = set
+			.edit_readers(&edits)
+			.into_iter()
+			.map(|document| {
+				let scenes = &scenes;
+				async move {
+					let body = self.scene_body(scenes, &document).await?;
+					Ok::<_, BevyError>((document, body))
+				}
+			})
+			.collect::<Vec<_>>();
+		let read = async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			reads,
+		)
+		.await?
+		.into_iter()
+		.collect::<alloc::collections::BTreeMap<_, _>>();
+		let mut diagnostics =
+			set.edit_diagnostics(types, &edits, &scenes, &read)?;
+		for (edited, edit) in edits.0.iter_mut() {
+			edit.diagnostics = diagnostics.remove(edited).unwrap_or_default();
+			for diagnostic in &edit.diagnostics {
+				warn!("{diagnostic}");
+			}
+		}
 		record.set_edits(edits)?;
 		record.write().await?;
 		debug!("`{path}` written as {} in {}", blob.cid, pds.describe());
 		blob.cid.xok()
+	}
+
+	/// The scene body `scenes` shows at `path`, fetched through the loader.
+	async fn scene_body(
+		&self,
+		scenes: &Scenes,
+		path: &FwdPath,
+	) -> Result<SceneBody> {
+		let cid = scenes
+			.0
+			.get(path)
+			.ok_or_else(|| bevyhow!("`{path}` is no document of the package"))?
+			.body_cid()?;
+		let (bytes, _) = self.loader().blob(&cid, path).await?;
+		MediaType::Postcard
+			.deserialize::<SceneBody>(&bytes)
+			.map_err(|err| bevyhow!("`{path}`: {err}"))
 	}
 
 	/// Discard the edit kept at `path`, restoring the scene its source
@@ -201,6 +253,89 @@ impl BranchRecordEdit {
 		Ok(())
 	}
 
+	/// Every scene record the record shows, `scene` in place of the one at
+	/// `path`, with the package's files.
+	async fn scene_set(
+		&self,
+		path: &FwdPath,
+		scene: EntityBodyRecord,
+	) -> Result<SceneSet> {
+		// every other record in parallel, a round trip as a load set's is
+		let reads = self
+			.body
+			.get::<Scenes>()?
+			.0
+			.into_iter()
+			.filter(|(document, _)| document != path)
+			.map(|(document, scene_ref)| {
+				let pds = self.pds.clone();
+				async move {
+					let record = pds
+						.get::<SceneRecord>(scene_ref.record.uri.rkey())
+						.await?
+						.ok_or_else(|| {
+							bevyhow!(
+								"`{}` holds no scene record",
+								scene_ref.record.uri
+							)
+						})?;
+					Ok::<_, BevyError>((document, record.value.into_body()))
+				}
+			})
+			.collect::<Vec<_>>();
+		let mut records = async_ext::try_join_all_bounded(
+			BlobStore::GET_ALL_CONCURRENCY,
+			reads,
+		)
+		.await?
+		.into_iter()
+		.collect::<alloc::collections::BTreeMap<_, _>>();
+		records.insert(path.clone(), scene);
+		SceneSet {
+			records,
+			files: self.body.try_get::<Files>()?.unwrap_or_default(),
+		}
+		.xok()
+	}
+
+	/// Follow each load set reaching the document at `path` through its
+	/// imports as they now stand, keeping what this package's scenes do not
+	/// name (a dependency's), which only a compile resolves.
+	fn relink_load_sets(&mut self, set: &SceneSet, path: &FwdPath) -> Result {
+		let scenes = self.body.get::<Scenes>()?;
+		let cid = scenes.0[path].body_cid()?;
+		let own = scenes
+			.0
+			.values()
+			.map(SceneRef::body_cid)
+			.collect::<Result<Vec<_>>>()?;
+		let mut load_sets =
+			self.body.try_get::<LoadSets>()?.unwrap_or_default();
+		let reaching = load_sets
+			.0
+			.iter()
+			.filter(|(_, load_set)| load_set.scenes.contains(&cid))
+			.map(|(root, _)| root.clone())
+			.collect::<Vec<_>>();
+		let relinked = set.load_sets(&reaching)?;
+		for (root, mut next) in relinked.0 {
+			if let Some(previous) = load_sets.0.get(&root) {
+				let foreign = previous
+					.scenes
+					.iter()
+					.filter(|scene| {
+						!own.contains(scene) && !next.scenes.contains(scene)
+					})
+					.cloned()
+					.collect::<Vec<_>>();
+				next.scenes.extend(foreign);
+			}
+			load_sets.0.insert(root, next);
+		}
+		self.body.insert(&load_sets)?;
+		Ok(())
+	}
+
 	/// Write the record, if nothing moved it since the read.
 	async fn write(self) -> Result {
 		self.pds
@@ -268,7 +403,11 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
 			.unwrap();
 		let edited = linked
-			.write_scene(&fwd_path!("Card.bsx"), &body)
+			.write_scene(
+				DocParsers::of(&world).types(),
+				&fwd_path!("Card.bsx"),
+				&body,
+			)
 			.await
 			.unwrap();
 		edited.xpect_not_eq(original.clone());
@@ -330,8 +469,11 @@ mod test {
 			.unwrap()
 		};
 		let body = parsers.body(&MediaBytes::new_bsx("<i>two</i>")).unwrap();
-		let edited =
-			open(fork()).await.write_scene(&card, &body).await.unwrap();
+		let edited = open(fork())
+			.await
+			.write_scene(parsers.types(), &card, &body)
+			.await
+			.unwrap();
 
 		upstream
 			.insert(&card, "<i>three</i>".to_string())

@@ -11,7 +11,7 @@ use bevy::reflect::ReflectRef;
 /// map, a newtype as its field, an option as its content, an enum
 /// externally tagged); where the two part ways the reference is still found,
 /// with no value to rewrite.
-pub(super) struct ReferenceWalk<'a> {
+pub(crate) struct ReferenceWalk<'a> {
 	found: &'a mut dyn FnMut(&DocPath, Option<&mut Value>) -> Result,
 }
 

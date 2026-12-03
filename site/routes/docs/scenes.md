@@ -72,6 +72,22 @@ Every `<Instance>` binds to its scene by path, and each use is a clone of the sc
 
 `beet --entry=..` compiles the package into its `.beet/pds/` first and loads its package record, so a source directory and a hosted package load the same way, and a runtime with no compiler loads one someone else compiled, `--package=at://<did>/<name>`.
 
+## Fields and props
+
+A document declares what it takes as fields, each an entity of its own that renders nothing, and the compiler folds them into the document's schema, the same schema every other value in beet validates against. A use passes one value, its props, which the schema completes from its defaults and checks, at compile and again as the use builds, so a typo or a missing field is refused where it was written.
+
+```html
+<!-- widgets/Card.bsx -->
+<Field name="title" schema="string" description="The card's heading"/>
+<Field name="count" schema="u32" min={1} max={12} default={3}/>
+<section><h2>{@prop:title}</h2><slot/></section>
+
+<!-- a page -->
+<Instance document="widgets/Card.bsx" props={{title:"Intro"}}/>
+```
+
+A document of fields alone is a shape, which another document's field or a state document names by path, so the shared part of a larger schema is a file. Since a field is an entity, editing a document's schema in the scene editor is a scene edit like any other, and every use follows, one the new schema refuses showing why in its place. The full grammar is the BSX authoring rules, the scene crate's `bsx` module docs.
+
 ## Scenes all the way down
 
 The entry document compiles to a scene, and so does a route, a page, a behavior tree, a thread of agents, a deploy stack and a [script](/docs/scripts). A reusable document is instantiated by cloning its scene, so a layout or a widget is a scene the same way a page is.

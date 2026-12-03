@@ -24,6 +24,11 @@ use beet_core::prelude::*;
 /// The form is one generation per selection, respawned when the selection
 /// changes and left alone while it does not, so typing into it is never
 /// interrupted by the edit it makes.
+///
+/// A use of another document ([`Instance`]) also shows its props as a form
+/// over its target's own schema, the [`Props`] the target's fields declare,
+/// read through the by-location index with no second declaration, writing
+/// `Instance.props` whole, so the use rebuilds with what it now passes.
 #[template]
 pub fn EntityInspector() -> impl Bundle {
 	rsx! {
@@ -102,7 +107,7 @@ fn generation(shown: Shown) -> Snippet {
 			let field = FieldRef::new(SceneEntities::entity_path(&key));
 			rsx! {
 				<div {Classes::new([SCENE_INSPECTOR_HEADER])}>
-					{title(key)}
+					{title(key.clone())}
 					<div {Classes::new([SCENE_INSPECTOR_ACTIONS])}>
 						<Button
 							action=true
@@ -120,6 +125,7 @@ fn generation(shown: Shown) -> Snippet {
 					schema={ValueSchema::Map(MapSchema::Keyed)}
 					field={field}
 				/>
+				{instance_props(key)}
 			}
 			.any_snippet()
 		}
@@ -140,6 +146,52 @@ fn title(key: EntityKey) -> Snippet {
 		},
 	);
 	rsx! { <span {(FieldRef::default(), rebuild)}/> }.any_snippet()
+}
+
+/// The props of the use at `key`, a form over its target's schema riding a
+/// rebuild keyed on the target, so naming another document regenerates it
+/// and typing into it does not.
+fn instance_props(key: EntityKey) -> Snippet {
+	let target_key = key.clone();
+	let rebuild = ValueRebuild::new(
+		move |scene| {
+			instance_target(scene, &target_key)
+				.map(|target| vec![RebuildKey::Name(target)])
+				.unwrap_or_default()
+		},
+		move |_resolver, _scene, rebuild_key| {
+			let RebuildKey::Name(target) = rebuild_key else {
+				return rsx! { <span/> }.any_snippet();
+			};
+			let Ok(target) = FwdPath::new(target.as_str()) else {
+				return rsx! { <span/> }.any_snippet();
+			};
+			let field = FieldRef::new(
+				SceneEntities::entity_path(&key)
+					.with_pushed(FieldSegment::key(Instance::type_path()))
+					.with_pushed(FieldSegment::key("props")),
+			);
+			rsx! {
+				<span {Classes::new([SCENE_INSPECTOR_TITLE])}>"Props"</span>
+				<DynamicForm schema={ValueSchema::document(target)} field={field}/>
+			}
+			.any_snippet()
+		},
+	);
+	rsx! { <div {(FieldRef::default(), rebuild)}/> }.any_snippet()
+}
+
+/// The document the use at `key` in `scene` instantiates, if it is one.
+fn instance_target(scene: &Value, key: &EntityKey) -> Option<SmolStr> {
+	SceneEntities::of(scene)
+		.ok()?
+		.components(key.clone())?
+		.get(Instance::type_path())
+		.ok()?
+		.get("document")?
+		.as_str()
+		.ok()
+		.map(SmolStr::from)
 }
 
 /// The label of the entity at `key` in `scene`, or the key alone while the
@@ -229,6 +281,7 @@ mod test {
 	use super::*;
 	use crate::widgets::scene_editor::test_ext;
 	use crate::widgets::schema_ui::test_ext as schema_test_ext;
+	use beet_scene::prelude::Activation;
 
 	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 
@@ -294,6 +347,63 @@ mod test {
 			.xpect_eq("Orchard");
 		// the tree's row followed the rename
 		test_ext::render_charcell(&mut world).xpect_contains("\"Orchard\"");
+	}
+
+	/// A use's props are a form over its target's schema: typing into it
+	/// writes `Instance.props`, and the live use rebuilds with what it now
+	/// passes.
+	#[beet_core::test]
+	async fn a_use_edits_its_props_through_its_target() {
+		let (mut world, host) = test_ext::editor_over_files(&[
+			(
+				"page.bsx",
+				r#"<main><Instance document="./Card" props={{title:"one"}}/></main>"#,
+			),
+			(
+				"Card.bsx",
+				r#"<Field name="title" schema="string" description="The heading"/><i>{@prop:title}</i>"#,
+			),
+			("main.bsx", r#"<div><Instance document="./page"/><SceneEditor/></div>"#),
+		])
+		.await;
+		let scene = test_ext::document_of(&mut world, host);
+		let entities = SceneEntities::of(&scene).unwrap();
+		let site = entities
+			.keys()
+			.unwrap()
+			.into_iter()
+			.find(|key| {
+				entities.components(key.clone()).is_some_and(|components| {
+					components.contains(Instance::type_path())
+				})
+			})
+			.unwrap();
+		test_ext::select(&mut world, &site);
+		test_ext::render_html(&mut world).xpect_contains("Props");
+		let mut path = SceneEntities::entity_path(&site);
+		path.push(FieldSegment::key(Instance::type_path()));
+		path.push(FieldSegment::key("props"));
+		path.push(FieldSegment::key("title"));
+		let bound = schema_test_ext::bound(&mut world, &path.to_string());
+		world
+			.entity_mut(bound)
+			.get_mut::<Value>()
+			.unwrap()
+			.set_if_neq(Value::str("two"));
+		test_ext::settle(&mut world).await;
+		world
+			.query_once::<&Activation>()
+			.into_iter()
+			.filter(|activation| activation.path.as_str() == "Card.bsx")
+			.any(|activation| {
+				activation.instance.props == Some(value!({ "title": "two" }))
+			})
+			.xpect_true();
+		world
+			.query_once::<&Value>()
+			.into_iter()
+			.any(|value| value.as_str().is_ok_and(|text| text == "two"))
+			.xpect_true();
 	}
 
 	/// Adding a component through the picker inserts its zero, which the live

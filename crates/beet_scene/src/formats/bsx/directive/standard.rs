@@ -44,8 +44,10 @@ impl Installer for ScopeDirective {
 
 /// `bx:for="entries" bx:key="name"` is
 /// `{(ReactiveChildren{key:"name"}, @doc:entries)}` with the element's
-/// children wrapped in a `<template>`, the item every row clones. `bx:key`
-/// is optional and means nothing without `bx:for`.
+/// children wrapped in a `<template>`, the item every row clones. A value
+/// starting with `@` is a binding written whole, `bx:for="@prop"` iterating a
+/// list root and `bx:for="@prop:tags"` a field of the props. `bx:key` is
+/// optional and means nothing without `bx:for`.
 #[derive(Debug, Default, Clone)]
 pub struct ForDirective;
 
@@ -84,10 +86,18 @@ impl BsxDirective for ForDirective {
 			),
 			None => SpreadItem::component("ReactiveChildren", []),
 		};
-		element.push_spread_items([
-			reactive,
-			SpreadItem::Binding(BindingExpr::doc(FieldPath::parse(&field))),
-		]);
+		let binding = match field.starts_with('@') {
+			true => match ValueExpr::parse_str(&field)? {
+				ValueExpr::Binding(binding) => binding,
+				_ => bevybail!(
+					"`{}=\"{field}\"` on `<{}>` is no binding, ie `@prop`",
+					Self::FOR,
+					element.tag
+				),
+			},
+			false => BindingExpr::doc(FieldPath::parse(&field)),
+		};
+		element.push_spread_items([reactive, SpreadItem::Binding(binding)]);
 		let children = core::mem::take(&mut element.children);
 		element.self_closing = false;
 		element.children = vec![BsxNode::Element(BsxElement::new(

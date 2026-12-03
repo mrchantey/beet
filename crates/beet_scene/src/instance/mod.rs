@@ -4,6 +4,7 @@ mod prefab_cache;
 mod reload;
 mod scene_target;
 
+pub(crate) use instance::Activating;
 pub use instance::Activation;
 pub use instance::InstanceTemplate;
 pub(crate) use instance::activate_on_insert;

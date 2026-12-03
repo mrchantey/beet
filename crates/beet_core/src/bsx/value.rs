@@ -126,6 +126,27 @@ pub(crate) fn parse_binding(cursor: &mut Cursor) -> Result<BindingExpr> {
 		),
 	};
 	if !cursor.eat(":") {
+		// a bare `@prop` or `@doc` binds the whole value, the empty path, so
+		// what follows it ends the expression
+		let ends = cursor
+			.rest()
+			.trim_start()
+			.chars()
+			.next()
+			.is_none_or(|ch| matches!(ch, '}' | ')' | ']' | ',' | '"'));
+		if matches!(source, BindingSource::Doc | BindingSource::Prop)
+			&& source_name != "entity"
+			&& ends
+		{
+			return BindingExpr {
+				source,
+				selector: None,
+				bound_type: None,
+				field_path: FieldPath::default(),
+				init: None,
+			}
+			.xok();
+		}
 		bevybail!("expected `:` after the `@{source_name}` binding source");
 	}
 	// `@entity:` leads with an `EntityName::` selector segment.
@@ -315,6 +336,8 @@ fn parse_ident_value(cursor: &mut Cursor) -> Result<DataLiteral> {
 	match ident {
 		"true" => return Ok(DataLiteral::Scalar(Value::Bool(true))),
 		"false" => return Ok(DataLiteral::Scalar(Value::Bool(false))),
+		// an explicit null, never the string `"null"`
+		"null" => return Ok(DataLiteral::Scalar(Value::Null)),
 		_ => {}
 	}
 	let fields = parse_named_fields(cursor)?;
@@ -517,6 +540,30 @@ mod test {
 			.field_path
 			.to_string()
 			.xpect_eq("style.width".to_string());
+	}
+
+	#[crate::test]
+	fn null_is_null() {
+		parse_literal(&mut Cursor::new("null"))
+			.unwrap()
+			.xpect_eq(DataLiteral::Scalar(Value::Null));
+		parse_literal(&mut Cursor::new("{title:null}"))
+			.unwrap()
+			.xpect_eq(DataLiteral::Struct(vec![(
+				"title".into(),
+				DataLiteral::Scalar(Value::Null),
+			)]));
+	}
+
+	#[crate::test]
+	fn bare_bindings_read_the_whole_value() {
+		for (input, source) in
+			[("@prop", BindingSource::Prop), ("@doc", BindingSource::Doc)]
+		{
+			let parsed = binding(input);
+			parsed.source.xpect_eq(source);
+			parsed.field_path.is_empty().xpect_true();
+		}
 	}
 
 	#[crate::test]

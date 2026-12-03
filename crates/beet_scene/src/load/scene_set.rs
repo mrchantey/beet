@@ -1,0 +1,440 @@
+//! [`SceneSet`]: every scene record in reach of one package, and the package
+//! meta read off them, which a compile and an edit both derive.
+use crate::prelude::*;
+use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
+use beet_core::prelude::*;
+use bevy::ecs::reflect::AppTypeRegistry;
+use bevy_reflect::TypeRegistry;
+
+/// Every scene in reach of one package, by its document's path: this
+/// package's own, and each dependency's under its prefix, with the files
+/// beside them. What needs more than one scene's meta is read off it: the
+/// load sets, the instance cycles, the by-location index of every
+/// document's [`Props`] and the checks of a schema naming itself.
+pub(crate) struct SceneSet {
+	/// The record of every scene, as its document's path names it.
+	pub records: BTreeMap<FwdPath, EntityBodyRecord>,
+	/// The files, this package's and each dependency's under its prefix.
+	pub files: Files,
+}
+
+impl SceneSet {
+	/// Check one use against its target's [`Props`], the refusal in the
+	/// author's words: a target declaring no field takes nothing, and any
+	/// other completes the props, a part a binding fills present. A target
+	/// out of reach is not checked.
+	///
+	/// ## Errors
+	/// Errors when a record's props do not read.
+	pub fn check_use(
+		&self,
+		resolver: SchemaResolver<'_>,
+		use_site: &BodyUse,
+	) -> Result<Result<(), String>> {
+		let target = &use_site.document;
+		let Some(record) = self.records.get(target) else {
+			return Ok(Ok(()));
+		};
+		match record.try_get::<Props>()? {
+			None => match &use_site.props {
+				Some(props) if !props.is_null() => Err(format!(
+					"{target} declares no field, so it takes no props"
+				)),
+				_ => Ok(()),
+			},
+			Some(props) => async_ext::try_block_on(props.check_use(
+				resolver,
+				target,
+				use_site.props.clone(),
+				&use_site.bound,
+			))?
+			.map(|_| ()),
+		}
+		.xok()
+	}
+
+	/// The documents whose bodies [`edit_diagnostics`](Self::edit_diagnostics)
+	/// reads for `edits`: each edited document and each document using one.
+	pub fn edit_readers(&self, edits: &Edits) -> Vec<FwdPath> {
+		self.records
+			.keys()
+			.filter(|path| {
+				edits.0.keys().any(|edited| {
+					*path == edited
+						|| self.imports(path).is_ok_and(|imports| {
+							imports
+								.0
+								.get(edited)
+								.is_some_and(|edge| edge.instance)
+						})
+				})
+			})
+			.cloned()
+			.collect()
+	}
+
+	/// What each kept edit leaves failing: every use of the edited document
+	/// and every use it makes, checked against the schemas as they now
+	/// stand, each failure naming the use, the field and the edit's cid, and
+	/// an instance cycle the edits make. `read` holds the body of each of
+	/// [`edit_readers`](Self::edit_readers) as the package shows it.
+	///
+	/// ## Errors
+	/// Errors when a record's props or a use's reference do not read.
+	pub fn edit_diagnostics(
+		&self,
+		types: &AppTypeRegistry,
+		edits: &Edits,
+		scenes: &Scenes,
+		read: &BTreeMap<FwdPath, SceneBody>,
+	) -> Result<BTreeMap<FwdPath, Vec<SmolStr>>> {
+		let schemas = self.schemas()?;
+		let registry = types.read();
+		let resolver = SchemaResolver::new(&schemas, &registry);
+		let mut diagnostics = BTreeMap::<FwdPath, Vec<SmolStr>>::new();
+		for edited in edits.0.keys() {
+			let Some(scene) = scenes.0.get(edited) else {
+				continue;
+			};
+			let cid = scene.body_cid()?;
+			for (user, body) in read {
+				for use_site in SceneMetaHoist::uses(&registry, body, user)? {
+					if user != edited && use_site.document != *edited {
+						continue;
+					}
+					if let Err(message) = self.check_use(resolver, &use_site)? {
+						diagnostics.entry(edited.clone()).or_default().push(
+							format!(
+								"{user} at `{}`: {message}, under the edit to \
+								 `{edited}` ({cid})",
+								use_site.key
+							)
+							.into(),
+						);
+					}
+				}
+			}
+		}
+		if let Err(err) = self.check_cycles() {
+			for edited in edits.0.keys() {
+				diagnostics
+					.entry(edited.clone())
+					.or_default()
+					.push(err.to_string().into());
+			}
+		}
+		diagnostics.xok()
+	}
+
+	/// The scene meta `T` of the document at `path`.
+	pub fn meta<T: LexiconDef + DeserializeOwned>(
+		&self,
+		path: &FwdPath,
+	) -> Result<Option<T>> {
+		match self.records.get(path) {
+			Some(record) => record.try_get::<T>(),
+			None => None.xok(),
+		}
+	}
+
+	/// The paths `path` imports, an empty set for a plain file.
+	pub fn imports(&self, path: &FwdPath) -> Result<Imports> {
+		self.meta::<Imports>(path).map(Option::unwrap_or_default)
+	}
+
+	/// The by-location index of every scene in reach: each document's
+	/// [`Props`] by its path, one declaring no field recorded as such, so a
+	/// reference resolving to neither is missing.
+	pub fn schemas(&self) -> Result<SchemaRegistry> {
+		let mut schemas = SchemaRegistry::default();
+		for (path, record) in &self.records {
+			match record.try_get::<Props>()? {
+				Some(props) => {
+					schemas.insert_located_in("", path.clone(), props.schema)
+				}
+				None => schemas.insert_no_field_in("", path.clone()),
+			}
+		}
+		schemas.xok()
+	}
+
+	/// The chain of root schemas from `path` back to itself, for the refusal.
+	pub fn root_cycle(
+		&self,
+		path: &FwdPath,
+		schemas: &SchemaRegistry,
+	) -> String {
+		let mut chain = vec![path.clone()];
+		let mut next = path.clone();
+		while let SchemaLookup::Found(ValueSchema::Ref(SchemaRef::Document(
+			target,
+		))) = schemas.lookup_located(None, &next)
+		{
+			let Ok(target) = target.fwd_path() else { break };
+			let done = chain.contains(&target);
+			chain.push(target.clone());
+			if done {
+				break;
+			}
+			next = target;
+		}
+		format!(
+			"the schema of `{path}` names itself: {}",
+			chain
+				.iter()
+				.map(|path| format!("`{path}`"))
+				.collect::<Vec<_>>()
+				.join(", ")
+		)
+	}
+
+	/// The required fields through which `schema`, the root of the document
+	/// at `path`, reaches itself again, `None` where every way back passes a
+	/// list, a map, an optional or nullable field or an enum, which a finite
+	/// value ends.
+	pub fn required_cycle(
+		resolver: SchemaResolver<'_>,
+		schema: &ValueSchema,
+		path: &FwdPath,
+	) -> Option<Vec<SmolStr>> {
+		fn walk(
+			resolver: SchemaResolver<'_>,
+			schema: &ValueSchema,
+			path: &FwdPath,
+			fields: &mut Vec<SmolStr>,
+			visited: &mut Vec<FwdPath>,
+		) -> bool {
+			match schema {
+				ValueSchema::Struct(schema) => {
+					for field in
+						schema.fields.iter().filter(|field| field.required)
+					{
+						fields.push(field.key.clone());
+						if walk(resolver, &field.schema, path, fields, visited)
+						{
+							return true;
+						}
+						fields.pop();
+					}
+					false
+				}
+				ValueSchema::Ref(SchemaRef::Document(target)) => {
+					let Ok(target) = target.fwd_path() else {
+						return false;
+					};
+					if &target == path {
+						return !fields.is_empty();
+					}
+					if visited.contains(&target) {
+						return false;
+					}
+					visited.push(target.clone());
+					match resolver.located(&target) {
+						Some(schema) => {
+							walk(resolver, schema, path, fields, visited)
+						}
+						None => false,
+					}
+				}
+				_ => false,
+			}
+		}
+		let mut fields = Vec::new();
+		walk(resolver, schema, path, &mut fields, &mut Vec::new())
+			.then_some(fields)
+	}
+
+	/// Whether the document at `path`, declaring `props`, declares the field
+	/// its body reads at `read`, the refusal naming it where it does not.
+	pub fn undeclared(
+		resolver: SchemaResolver<'_>,
+		props: Option<&Props>,
+		read: &FieldPath,
+		path: &FwdPath,
+	) -> Option<String> {
+		if read.is_empty() {
+			return None;
+		}
+		let refuse = |declared: Vec<SmolStr>| {
+			let closest = str_ext::closest(
+				&read.to_string(),
+				declared.iter().map(SmolStr::as_str),
+			)
+			.map(|closest| format!(", ie `{closest}`"))
+			.unwrap_or_default();
+			Some(format!(
+				"@prop:{read} reads a field {path} does not declare{closest}"
+			))
+		};
+		let Some(props) = props else {
+			return refuse(Vec::new());
+		};
+		let mut schema = props.schema.clone();
+		let mut walked = Vec::<SmolStr>::new();
+		for segment in read.iter() {
+			schema = match schema.resolve(resolver) {
+				Ok(ValueSchema::Optional(inner)) => {
+					inner.resolve(resolver).unwrap_or(ValueSchema::Any)
+				}
+				Ok(schema) => schema,
+				Err(_) => return None,
+			};
+			schema = match (&schema, segment) {
+				(ValueSchema::Struct(schema), FieldSegment::ObjectKey(key)) => {
+					match schema.fields.iter().find(|field| &field.key == key) {
+						Some(field) => field.schema.clone(),
+						None => {
+							let prefix = walked.join(".");
+							return refuse(
+								schema
+									.fields
+									.iter()
+									.map(|field| match prefix.is_empty() {
+										true => field.key.clone(),
+										false => {
+											format!("{prefix}.{}", field.key)
+												.into()
+										}
+									})
+									.collect(),
+							);
+						}
+					}
+				}
+				(ValueSchema::List(list), FieldSegment::ArrayIndex(_)) => {
+					(*list.item).clone()
+				}
+				(ValueSchema::Map(MapSchema::Uniform { value }), _) => {
+					(**value).clone()
+				}
+				(ValueSchema::Any | ValueSchema::Map(_), _) => return None,
+				_ => return refuse(Vec::new()),
+			};
+			if let FieldSegment::ObjectKey(key) = segment {
+				walked.push(key.clone());
+			}
+		}
+		None
+	}
+
+	/// Refuse a cycle through [`Instance`] edges, lazy or not: activation is
+	/// eager once a set has loaded, so a cycle would never finish building.
+	pub fn check_cycles(&self) -> Result {
+		let mut done = BTreeSet::new();
+		for path in self.records.keys() {
+			self.visit(path, &mut Vec::new(), &mut done)?;
+		}
+		Ok(())
+	}
+
+	fn visit(
+		&self,
+		path: &FwdPath,
+		stack: &mut Vec<FwdPath>,
+		done: &mut BTreeSet<FwdPath>,
+	) -> Result {
+		if done.contains(path) {
+			return Ok(());
+		}
+		if let Some(start) = stack.iter().position(|item| item == path) {
+			let cycle = stack[start..]
+				.iter()
+				.chain([path])
+				.map(|path| format!("`{path}`"))
+				.collect::<Vec<_>>()
+				.join(" instantiates ");
+			bevybail!("an instance cycle: {cycle}");
+		}
+		stack.push(path.clone());
+		for (target, edge) in self.imports(path)?.0 {
+			if edge.instance {
+				self.visit(&target, stack, done)?;
+			}
+		}
+		stack.pop();
+		done.insert(path.clone());
+		Ok(())
+	}
+
+	/// One [`LoadSet`] per document of this package: the document and its
+	/// closure through eager and preload edges, stopping at a lazy one, with
+	/// the union of every member's [`RequireCfg`].
+	pub fn load_sets(&self, documents: &[FwdPath]) -> Result<LoadSets> {
+		let mut sets = LoadSets::default();
+		for root in documents {
+			let mut set = LoadSet::default();
+			let mut requires = Vec::new();
+			let mut seen = BTreeSet::new();
+			let mut queue = vec![root.clone()];
+			while let Some(path) = queue.pop() {
+				if !seen.insert(path.clone()) {
+					continue;
+				}
+				match self.records.get(&path) {
+					Some(record) => {
+						set.scenes.push(record.get::<BlobRef>()?.cid);
+						if let Some(require) = record.try_get::<RequireCfg>()? {
+							requires.push(require.cfg);
+						}
+						// visited in reverse so the stack pops in path order
+						for (target, edge) in
+							self.imports(&path)?.0.into_iter().rev()
+						{
+							if edge.kind != ImportKind::Lazy {
+								queue.push(target);
+							}
+						}
+					}
+					None => {
+						if let Some(blob) = self.files.0.get(&path) {
+							set.blobs.push(blob.cid.clone());
+						}
+					}
+				}
+			}
+			set.requires =
+				RequireCfg::union(requires.iter().map(SmolStr::as_str))?
+					.map(|require| require.cfg);
+			sets.0.insert(root.clone(), set);
+		}
+		sets.xok()
+	}
+
+	/// Run every [`PackageMeta`] a scene of this package carries onto the
+	/// package's meta entity in `world`, in path then key order.
+	pub fn apply_package_meta(
+		&self,
+		world: &mut World,
+		registry: &TypeRegistry,
+		documents: &[FwdPath],
+		meta: Entity,
+	) -> Result {
+		for document in documents {
+			let Some(record) = self.records.get(document) else {
+				continue;
+			};
+			let applies = record
+				.components()
+				.filter_map(|(nsid, _)| {
+					ReflectLexiconDef::registration(registry, nsid)
+				})
+				.filter_map(|registration| {
+					registration.data::<ReflectPackageMeta>().cloned()
+				})
+				.collect::<Vec<_>>();
+			for apply in applies {
+				apply
+					.apply(&mut PackageMetaContext {
+						world,
+						files: &self.files,
+						scenes: &self.records,
+						document,
+						meta,
+					})
+					.map_err(|err| bevyhow!("{document}: {err}"))?;
+			}
+		}
+		Ok(())
+	}
+}

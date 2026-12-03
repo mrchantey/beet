@@ -300,31 +300,42 @@ async fn derived_file_diagnostics(
 }
 
 /// A [`MovedEdit`](DiagnosticKind::MovedEdit) for every edit the package
-/// linked at `root` keeps in front of a source that changed under it.
+/// linked at `root` keeps in front of a source that changed under it, and a
+/// [`FailingUse`](DiagnosticKind::FailingUse) for every use an edit leaves
+/// failing.
 fn moved_edit_diagnostics(
 	world: &mut World,
 	root: Entity,
 ) -> Result<Vec<Diagnostic>> {
-	let severity = world
+	let config = world
 		.get_resource::<RenderDiagnostics>()
 		.cloned()
-		.unwrap_or_default()
-		.severity(DiagnosticKind::MovedEdit);
+		.unwrap_or_default();
 	let Some(linked) = world.get::<LinkedPackage>(root) else {
 		return Ok(Vec::new());
 	};
-	if severity == DiagnosticSeverity::Off {
-		return Ok(Vec::new());
-	}
+	let (moved, failing) = (
+		config.severity(DiagnosticKind::MovedEdit),
+		config.severity(DiagnosticKind::FailingUse),
+	);
 	let mut diagnostics = Vec::new();
 	for (path, edit) in linked.edits()?.0 {
-		if edit.source_moved()? {
+		if moved != DiagnosticSeverity::Off && edit.source_moved()? {
 			let edited = &linked.package().scenes().0[&path];
 			diagnostics.push(Diagnostic::new(
 				DiagnosticKind::MovedEdit,
-				severity,
+				moved,
 				edit.moved(&path, edited)?,
 			));
+		}
+		if failing != DiagnosticSeverity::Off {
+			for message in edit.diagnostics {
+				diagnostics.push(Diagnostic::new(
+					DiagnosticKind::FailingUse,
+					failing,
+					message.to_string(),
+				));
+			}
 		}
 	}
 	diagnostics.xok()
@@ -877,9 +888,12 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
 			.unwrap();
 		let card = fwd_path!("Card.bsx");
+		let types = DocParsers::of(&world).types().clone();
 		world
 			.run_async_local_then(async move |_| {
-				linked.write_scene(&fwd_path!("Card.bsx"), &body).await
+				linked
+					.write_scene(&types, &fwd_path!("Card.bsx"), &body)
+					.await
 			})
 			.await
 			.unwrap();
@@ -915,6 +929,51 @@ mod test {
 			.1
 			.as_str()
 			.xpect_contains("`Card.bsx` changed under the edit");
+	}
+
+	/// A use an edit leaves failing is reported, a warning naming the use,
+	/// the field and the edit.
+	#[beet_core::test]
+	async fn reports_a_use_an_edit_leaves_failing() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			("Card.bsx", r#"<Field name="title" schema="string"/><i>{@prop:title}</i>"#),
+			(
+				"main.bsx",
+				r#"<Router><Route path="card" {FixedPage}><Instance document="./Card" props={{title:"one"}}/></Route></Router>"#,
+			),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
+		let body = DocParsers::of(&world)
+			.body(&MediaBytes::new_bsx(
+				r#"<Field name="title" schema="bool"/><i>{@prop:title}</i>"#,
+			))
+			.unwrap();
+		let types = DocParsers::of(&world).types().clone();
+		world
+			.run_async_local_then(async move |world| {
+				linked
+					.write_scene(&types, &fwd_path!("Card.bsx"), &body)
+					.await?;
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+		let failing = check(&mut world, root)
+			.await
+			.diagnostics
+			.into_iter()
+			.filter(|diagnostic| diagnostic.kind == DiagnosticKind::FailingUse)
+			.collect::<Vec<_>>();
+		failing.len().xpect_eq(1);
+		failing[0].severity.xpect_eq(DiagnosticSeverity::Warn);
+		failing[0]
+			.message
+			.as_str()
+			.xpect_contains("main.bsx at")
+			.xpect_contains("Card.bsx takes `title` as a `bool`, not a string");
 	}
 
 	async fn post_router(world: &mut World, files: &[(&str, &str)]) -> Entity {

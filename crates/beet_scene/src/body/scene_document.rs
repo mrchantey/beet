@@ -268,8 +268,9 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 			}
 		};
 		scene.writing = true;
+		let types = world.resource::<AppTypeRegistry>().clone();
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
-			let written = linked.0.write_scene(&path, &linked.1).await;
+			let written = linked.0.write_scene(&types, &path, &linked.1).await;
 			world
 				.with(move |world: &mut World| {
 					if let Some(mut scene) =
@@ -589,9 +590,11 @@ impl ScenePlan {
 			match (held, world.get_mut::<Activation>(nested)) {
 				(Some(prefab), Some(mut activation)) => {
 					activation.instance = instance.clone();
-					world.entity_mut(nested).insert(Document::new(Value::Map(
-						instance.props.clone(),
-					)));
+					// the props passed whole, completed again as it reloads
+					activation.defaulted.clear();
+					world.entity_mut(nested).insert(Document::new(
+						instance.props.clone().unwrap_or_default(),
+					));
 					Activation::reload(world, nested, prefab)?;
 				}
 				_ => {
@@ -1139,7 +1142,10 @@ mod test {
 	#[beet_core::test]
 	async fn an_instance_edit_rebuilds_that_use() {
 		let (mut world, _, root) = load(&[
-			("Card.bsx", "<h2>{@prop:title}</h2>"),
+			(
+				"Card.bsx",
+				r#"<Field name="title" schema="string"/><h2>{@prop:title}</h2>"#,
+			),
 			(
 				"Pair.bsx",
 				r#"<section><Instance document="./Card" props={{title:"one"}}/></section>"#,
