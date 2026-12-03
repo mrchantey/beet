@@ -10,6 +10,10 @@ mod app_shell;
 // above a post's body. std-only: it renders through the beet_ui widget layer.
 #[cfg(feature = "std")]
 mod article_header;
+// the browser half of server islands: vendored fixi, beet's adapter and the
+// managed control options it reads
+#[cfg(feature = "std")]
+mod fixi;
 #[cfg(feature = "std")]
 mod help;
 // `<IconSet/>`: the icons a browser and a PWA ask for, derived from one image
@@ -56,6 +60,8 @@ mod wasm;
 pub use app_shell::*;
 #[cfg(feature = "std")]
 pub use article_header::*;
+#[cfg(feature = "std")]
+pub use fixi::*;
 #[cfg(feature = "std")]
 pub use help::*;
 #[cfg(feature = "std")]

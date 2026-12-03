@@ -15,10 +15,14 @@
 //! read, a network fetch) is awaited before the root resolves. The island
 //! route refuses content any part of which failed to build (its
 //! [`TemplateError`]), so the placeholder keeps its fallback rather than
-//! swapping in an empty island. Everything the
-//! step spawns sits under its island marked [`IslandResolution`]: the next
-//! resolution of the same island replaces it, and the page's release takes it
-//! back, so a persistent tree keeps nothing between requests.
+//! swapping in an empty island.
+//!
+//! A placeholder is a managed control ([`IslandControl`]), and a page holding
+//! any, a placeholder or one authored, ends with the island script's tags
+//! once ([`IslandScript`]). Everything the step spawns is marked
+//! [`IslandResolution`], under its island or, for the script, at the end of
+//! the page: the next resolution replaces it, and the page's release takes
+//! it back, so a persistent tree keeps nothing between requests.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -46,6 +50,11 @@ pub(crate) enum IslandScope {
 /// by the island's next resolution and taken back on its page's release.
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub(crate) struct IslandResolution;
+
+/// Marks the island script's tags the island step spawned at the end of a
+/// page holding a managed control, taken back by its next resolution.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub(crate) struct IslandScriptTags;
 
 /// What the island step put on a page.
 #[derive(Debug, Default)]
@@ -102,6 +111,9 @@ impl IslandScope {
 		resolved: &mut ResolvedIslands,
 	) -> Result<Vec<(Entity, Entity)>> {
 		let islands = Self::islands(world, rendered)?;
+		if !matches!(self, Self::Only(_)) {
+			Self::clear_script(world, rendered);
+		}
 		match self {
 			Self::Placeholders => {
 				if !islands.is_empty() {
@@ -113,6 +125,7 @@ impl IslandScope {
 						world, entity, &island, cx, resolved,
 					)?;
 				}
+				Self::spawn_script(world, rendered, cx, resolved)?;
 				Vec::new().xok()
 			}
 			Self::Only(name) => {
@@ -198,8 +211,9 @@ impl IslandScope {
 		islands.xok()
 	}
 
-	/// Refuse a placeholder whose script would fetch nothing: the router
-	/// serving the page must declare [`ServerIslands`].
+	/// Refuse a managed control nothing would answer: the router serving
+	/// the page must declare [`ServerIslands`], which answers its islands and
+	/// serves the island script's library.
 	fn assert_island_route(world: &World, router: Entity) -> Result {
 		let path = vec![
 			SmolStr::new_static(ServerIsland::PREFIX),
@@ -214,9 +228,10 @@ impl IslandScope {
 		match declared {
 			true => Ok(()),
 			false => bevybail!(
-				"this page carries a server island but its router declares no \
-				 `<ServerIslands/>`, so the placeholder's script would fetch \
-				 nothing: declare `<ServerIslands/>` at the router's root"
+				"this page carries a server island or a control aimed at one \
+				 but its router declares no `<ServerIslands/>`, which answers \
+				 islands and serves their script: declare `<ServerIslands/>` at \
+				 the router's root"
 			),
 		}
 	}
@@ -254,11 +269,10 @@ impl IslandScope {
 	}
 
 	/// Spawn under `entity` the placeholder: a `<beet-island>` naming the
-	/// island with the fallback inside it, then the script that swaps the
-	/// island in. A custom element rather than a `<div>`, which the html
-	/// parser would end a surrounding `<p>` at. The wrapper's children are
-	/// [`ForeignChildren`], the script's to replace, and it carries its
-	/// [`IslandPlaceholder`] for a paint that runs no script.
+	/// island with the fallback inside it, carrying the island's fixi
+	/// attributes and its [`IslandControl`]. A custom element rather than a
+	/// `<div>`, which the html parser would end a surrounding `<p>` at. Its
+	/// children are [`ForeignChildren`], fixi's to replace.
 	fn spawn_placeholder(
 		world: &mut World,
 		entity: Entity,
@@ -267,19 +281,15 @@ impl IslandScope {
 		resolved: &mut ResolvedIslands,
 	) -> Result {
 		let name = island.name.to_string();
-		let placeholder = IslandPlaceholder {
-			name: island.name.clone(),
-			address: ServerIsland::address(cx.parts().path(), &island.name),
-		};
-		let wrapper = world
-			.spawn((
-				IslandResolution,
-				ChildOf(entity),
-				ForeignChildren,
-				placeholder,
-				rsx! { <beet-island name=name/> },
-			))
-			.id();
+		let address = ServerIsland::address(cx.parts().path(), &island.name);
+		let mut wrapper = world.spawn((
+			IslandResolution,
+			ChildOf(entity),
+			ForeignChildren,
+			rsx! { <beet-island name=name/> },
+		));
+		island.control().insert(&mut wrapper, Some(&address));
+		let wrapper = wrapper.id();
 		resolved.spawned.push(wrapper);
 		if !island.fallback.is_empty() {
 			let fallback = world.spawn(ChildOf(wrapper)).id();
@@ -287,13 +297,65 @@ impl IslandScope {
 				island.fallback.build(&mut world.entity_mut(fallback))
 			})?;
 		}
-		let script = world
-			.spawn((IslandResolution, ChildOf(entity), rsx! {
-				<script>{ServerIsland::SWAP_SCRIPT}</script>
-			}))
-			.id();
-		resolved.spawned.push(script);
 		Ok(())
+	}
+
+	/// End a page holding any managed control, a placeholder or an authored
+	/// one, with the island script's tags, once: at the end of its `<body>`,
+	/// or of the page itself when it has none. The script's library is the
+	/// island route's, so its router must declare one.
+	fn spawn_script(
+		world: &mut World,
+		rendered: Entity,
+		cx: &RequestContext,
+		resolved: &mut ResolvedIslands,
+	) -> Result {
+		let (managed, body) = world.with_state::<(
+			RenderTreeQuery,
+			Query<(), With<IslandControl>>,
+			Query<&Element>,
+		), _>(|(tree, controls, elements)| {
+			let managed = tree
+				.iter_descendants_inclusive(rendered)
+				.any(|entity| controls.contains(entity));
+			let body =
+				tree.iter_descendants_inclusive(rendered).find(|entity| {
+					elements
+						.get(*entity)
+						.is_ok_and(|element| element.tag() == "body")
+				});
+			(managed, body)
+		});
+		if !managed {
+			return Ok(());
+		}
+		Self::assert_island_route(world, cx.router())?;
+		let tags = world
+			.spawn((
+				IslandResolution,
+				IslandScriptTags,
+				ChildOf(body.unwrap_or(rendered)),
+				IslandScript::tags(),
+			))
+			.id();
+		resolved.spawned.push(tags);
+		Ok(())
+	}
+
+	/// Despawn the island script's tags an earlier resolution of the page
+	/// at `rendered` spawned.
+	fn clear_script(world: &mut World, rendered: Entity) {
+		let stale = world
+			.with_state::<(RenderTreeQuery, Query<(), With<IslandScriptTags>>), _>(
+				|(tree, tags)| {
+					tree.iter_descendants_inclusive(rendered)
+						.filter(|entity| tags.contains(*entity))
+						.collect::<Vec<_>>()
+				},
+			);
+		for entity in stale {
+			world.entity_mut(entity).despawn();
+		}
 	}
 
 	/// Refuse island content carrying a `<script>`, which a swap inserts

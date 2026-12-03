@@ -183,11 +183,27 @@ It is never a route of its own. Its address is its page's path under a reserved 
 
 One declaration, three renders, chosen by the caller of `LivePage::prepare` and never by a param:
 
-- **Placeholder.** The http page handler's html: a `<beet-island name="<name>">` custom element around the fallback (so it sits inside a paragraph as well as a block), then a fixed inline script that fetches the island with `Accept: text/html` and swaps it in only when the response's `beet-island` header names it. The content never builds, so nothing live is cached with the page. A page carrying an island under a router with no `<ServerIslands/>` fails here.
+- **Placeholder.** The http page handler's html: a `<beet-island name="<name>">` custom element around the fallback (so it sits inside a paragraph as well as a block) carrying the island's [fixi](https://github.com/bigskysoftware/fixi) attributes, and the page ending with the island script once. fixi fetches the island with `Accept: text/html` as it binds the placeholder, and the swap lands only when the response's `beet-island` header names it. The content never builds, so nothing live is cached with the page. A page carrying an island under a router with no `<ServerIslands/>` fails here.
 - **Island.** The island route's answer: the island built inside its page's request context, so a widget in it reads the page as a layout widget does, its async content awaited, led by a `<style>` of the rules its own subtree selects so a swap is styled on a process that never built it. Content any part of which failed to build (a `TemplateError`, a failed read included) answers an error, so the placeholder keeps its fallback rather than swapping in an empty island.
 - **Inline.** Every other render, a live surface, a scoped render or any non-html response, builds every island in place like any other content.
 
 The island route's response carries the island's own `CacheHeaders`, `no-store` when it has none, never the page's or the router's. Island content carrying a `<script>`, which a swap leaves inert, two islands sharing a name on one page, and an island nested in another are errors.
+
+In a browser fixi owns every island request and swap. It is vendored unchanged (`IslandScript`, its version, source and digest), served by `<ServerIslands/>` from the page's own origin and named with its integrity, beside a small adapter holding beet's policy for its own controls alone: a request is same origin and carries the body beet chooses, never an enclosing form's fields; a response swaps only when it succeeded, is html and names the island it lands in; anything else keeps what the island shows and says why on the console. A booted tab adopts a served placeholder whole, whatever fixi swapped in, and a placeholder it paints fresh is bound by fixi as it lands, installing the script first on a page that carried none, so nothing in the world fetches an island and the service worker answers none.
+
+An island's browser options are attributes, each an `fx-*` attribute of one managed control (`IslandControl`, the only code spelling them), ignored by every inline render:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `action` | the island's address | the address requested |
+| `method` | `IslandMethod::Get` | `Get` or `Post` |
+| `trigger` | `fx:inited`, as fixi binds it | one DOM event name |
+| `target` | the island itself | a selector for the island the answer lands in |
+| `swap` | `IslandSwap::InnerHtml` | `InnerHtml`, `AfterBegin`, `BeforeEnd` or `None`, never one escaping the island |
+| `ignore` | off | leave it unbound, so only another control fills it |
+| `transition` | off | swap inside a view transition |
+
+A page load is one DOM event, `beet:page-load` (`IslandControl::PAGE_LOAD`): the island script dispatches it once as a served document loads, and a booted tab once per in-world navigation it commits, never for its adoption of the served page, a repaint, a move through history or a reload, each relayed to every control it triggers with a token of its own.
 
 Async island content parks on its build root with `TemplatePending::park_task`, never `Loading`, and its failure rides `TemplateError`: `<VisitCount/>` (the analytics store's visits, read as `beet analytics` reads them) is the worked example, `<StandardSiteComments/>` (an article's comments, the replies to its announcement read from the Bluesky AppView with the `atproto` feature) the second, its fallback the `<StandardSiteReplyLink/>` reading the same index synchronously.
 

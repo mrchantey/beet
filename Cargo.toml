@@ -867,6 +867,16 @@ path = "tests/beetmania_browser.rs"
 harness = false
 required-features = ["router", "style", "markdown", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
 
+# server islands in a tab that boots a runtime and under the origin's service
+# worker: fixi owns every island request, the world adopting and painting the
+# placeholders it binds, and the worker answers none. A smoketest built and run
+# by `just test-island-browser`.
+[[test]]
+name = "island_browser"
+path = "tests/island_browser.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "scene", "testing", "webdriver", "compile"]
+
 # the scene editor's embodiment gate on both surfaces: the on-disk
 # `examples/ui/scene_editor.bsx` entry, the editor opened by its url and the
 # edit loop, each shared case run in a terminal and in a real tab, beside the

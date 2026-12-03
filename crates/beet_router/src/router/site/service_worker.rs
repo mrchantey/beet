@@ -36,8 +36,9 @@ use beet_net::prelude::*;
 ///
 /// The worker answers only navigations, and only those its world serves as
 /// a page ([`FetchWorld::serves`]): the package mount, the wasm and its glue,
-/// the `ClientIo` socket, a route only the server has and every request but
-/// a read reach the network untouched. A browser whose fork holds no writes
+/// the `ClientIo` socket, a route only the server has (a server island and
+/// its script among them) and every request but a read reach the network
+/// untouched. A browser whose fork holds no writes
 /// of its own is answered by the network through the navigation preload, so
 /// a first visitor never waits on a cold worker, and the worker renders the
 /// same page behind it so a page visited serves offline. A returning editor's

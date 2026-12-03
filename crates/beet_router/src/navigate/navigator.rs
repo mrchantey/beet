@@ -31,6 +31,34 @@ pub enum NavigatorTransport {
 	},
 }
 
+/// Why a [`Navigator`] loaded a page, so a surface tells a page load from a
+/// page it already counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadCause {
+	/// The navigator's first page: in a browser tab, the served page it
+	/// adopts, which loaded as a document.
+	Open,
+	/// A navigation to a url, ie a followed link.
+	Navigate,
+	/// A move through history, back or forward, to a page already shown.
+	History,
+	/// The current page again, ie a package edit's reload.
+	Reload,
+}
+
+/// Triggered on a [`Navigator`] once a page it loaded is bound and its page
+/// view recorded, for each load but an `about:` page.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct PageLoaded {
+	/// The navigator that loaded the page.
+	#[event_target]
+	pub navigator: Entity,
+	/// The url of the page shown, where any redirect led.
+	pub url: Url,
+	/// Why it loaded.
+	pub cause: LoadCause,
+}
+
 /// A browser-style navigation component that manages page history and fetches
 /// pages through its [`NavigatorTransport`].
 ///
@@ -86,8 +114,12 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 			// a failed opening load (eg network down) renders a user-facing
 			// error page in place of the missing page rather than crashing the
 			// host or leaving it blank, while still logging the cause.
-			if let Err(err) =
-				Navigator::navigate_to(entity, home_url.clone()).await
+			if let Err(err) = Navigator::navigate_with(
+				entity,
+				home_url.clone(),
+				LoadCause::Open,
+			)
+			.await
 			{
 				error!("Navigator failed to open {home_url}: {err}");
 				let message = err.to_string();
@@ -256,6 +288,25 @@ impl Navigator {
 		entity: AsyncEntity,
 		url: impl Into<Url>,
 	) -> Result {
+		Self::navigate_with(entity, url, LoadCause::Navigate).await
+	}
+
+	/// Navigate to the url a surface's own history moved to, ie a tab's back
+	/// button, pushed as [`Self::navigate_to`] does but loading as
+	/// [`LoadCause::History`], a page already shown.
+	pub async fn follow_history(
+		entity: AsyncEntity,
+		url: impl Into<Url>,
+	) -> Result {
+		Self::navigate_with(entity, url, LoadCause::History).await
+	}
+
+	/// Push `url` onto history and load it for `cause`.
+	async fn navigate_with(
+		entity: AsyncEntity,
+		url: impl Into<Url>,
+		cause: LoadCause,
+	) -> Result {
 		let url = url.into();
 		// resolve relative url and push history
 		let (transport, user_agent, resolved, accepts) = entity
@@ -272,8 +323,10 @@ impl Navigator {
 			})
 			.await?;
 
-		Self::fetch_and_render(entity, transport, user_agent, resolved, accepts)
-			.await
+		Self::fetch_and_render(
+			entity, transport, user_agent, resolved, accepts, cause,
+		)
+		.await
 	}
 
 	/// Navigate one step back in history, if possible.
@@ -295,8 +348,15 @@ impl Navigator {
 			.await?;
 
 		if let Some((transport, user_agent, url, accepts)) = nav_state {
-			Self::fetch_and_render(entity, transport, user_agent, url, accepts)
-				.await?;
+			Self::fetch_and_render(
+				entity,
+				transport,
+				user_agent,
+				url,
+				accepts,
+				LoadCause::History,
+			)
+			.await?;
 		}
 		Ok(())
 	}
@@ -320,8 +380,15 @@ impl Navigator {
 			.await?;
 
 		if let Some((transport, user_agent, url, accepts)) = nav_state {
-			Self::fetch_and_render(entity, transport, user_agent, url, accepts)
-				.await?;
+			Self::fetch_and_render(
+				entity,
+				transport,
+				user_agent,
+				url,
+				accepts,
+				LoadCause::History,
+			)
+			.await?;
 		}
 		Ok(())
 	}
@@ -364,12 +431,19 @@ impl Navigator {
 				)
 			})
 			.await?;
-		Self::fetch_and_render(entity, transport, user_agent, url, accepts)
-			.await
+		Self::fetch_and_render(
+			entity,
+			transport,
+			user_agent,
+			url,
+			accepts,
+			LoadCause::Reload,
+		)
+		.await
 	}
 
 	/// Shared fetch → render → clear-loading path used by all navigation
-	/// methods.
+	/// methods, announcing the load with its `cause` ([`PageLoaded`]).
 	///
 	/// The transport decides how the request travels (network vs in-world
 	/// router dispatch); both end by binding a living page tree to the navigator's
@@ -381,6 +455,7 @@ impl Navigator {
 		user_agent: SmolStr,
 		url: Url,
 		accepts: Vec<MediaType>,
+		cause: LoadCause,
 	) -> Result {
 		let navigator = entity.id();
 		// `about:` urls (eg the default `about:blank` home) are empty documents:
@@ -432,7 +507,13 @@ impl Navigator {
 		entity
 			.get_mut(|mut nav: Mut<Navigator>| nav.loading = false)
 			.await?;
-		Ok(())
+		entity
+			.trigger(move |navigator| PageLoaded {
+				navigator,
+				url: shown,
+				cause,
+			})
+			.await
 	}
 
 	/// Dispatch `url` in-world to the local `router`, keeping the built tree
@@ -813,12 +894,119 @@ pub(crate) mod test {
 		drive_until(&mut app, host, "/nowhere not found.").await;
 	}
 
-	/// An app whose in-world navigator opens at `home`, over a router serving
-	/// `alpha` and `beta` pages and an `old-alpha` redirect to `alpha`,
-	/// answering the app and the navigator's surface.
-	fn navigator_app(home: &str) -> (App, Entity) {
+	/// Each load says why it loaded: the first page opens, a navigation
+	/// navigates, back, forward and a tab's own history move through it, and
+	/// a reload reloads.
+	#[beet_core::test]
+	async fn announces_why_each_page_loaded() {
+		let (mut app, host) = navigator_app("alpha");
+		let causes = Store::new_vec();
+		let captor = causes.clone();
+		app.world_mut().add_observer(move |ev: On<PageLoaded>| {
+			captor.push(ev.cause);
+		});
+		let mut expect = Vec::new();
+		for (cause, step) in [
+			(LoadCause::Open, None),
+			(LoadCause::Navigate, Some(NavStep::To("beta"))),
+			(LoadCause::History, Some(NavStep::Back)),
+			(LoadCause::History, Some(NavStep::Forward)),
+			(LoadCause::Reload, Some(NavStep::Reload)),
+			(LoadCause::History, Some(NavStep::History("alpha"))),
+		] {
+			if let Some(step) = step {
+				step.run(&mut app, host);
+			}
+			expect.push(cause);
+			drive_while_loads(&mut app, &causes, expect.len()).await;
+			causes.get().xpect_eq(expect.clone());
+		}
+	}
+
+	/// A tab announces a page load for a navigation its navigator commits
+	/// alone: its first page is the served document, and a move through
+	/// history or a reload shows a page already counted.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn a_tab_marks_only_a_navigation_a_page_load() {
+		let (mut app, router) = routed_app();
+		let tab = app
+			.world_mut()
+			.spawn((DomHost::bundle(), Navigator::in_world(router, "alpha")))
+			.id();
+		let loads = Store::new_vec();
+		let captor = loads.clone();
+		app.world_mut().add_observer(move |ev: On<PageLoaded>| {
+			captor.push(ev.cause);
+		});
+		let mut count = 0;
+		for (step, marked) in [
+			(None, false),
+			(Some(NavStep::To("beta")), true),
+			(Some(NavStep::Back), false),
+			(Some(NavStep::Reload), false),
+			(Some(NavStep::History("beta")), false),
+			(Some(NavStep::To("alpha")), true),
+		] {
+			if let Some(step) = step {
+				step.run(&mut app, tab);
+			}
+			count += 1;
+			drive_while_loads(&mut app, &loads, count).await;
+			app.world_mut()
+				.entity_mut(tab)
+				.take::<PageLoadPending>()
+				.is_some()
+				.xpect_eq(marked);
+		}
+	}
+
+	/// One move a test makes a navigator take.
+	enum NavStep {
+		To(&'static str),
+		Back,
+		Forward,
+		Reload,
+		History(&'static str),
+	}
+
+	impl NavStep {
+		fn run(self, app: &mut App, host: Entity) {
+			let mut entity = app.world_mut().entity_mut(host);
+			match self {
+				Self::To(path) => entity.run_async_local(move |entity| {
+					Navigator::navigate_to(entity, Url::coerce(path))
+				}),
+				Self::Back => entity.run_async_local(Navigator::back),
+				Self::Forward => entity.run_async_local(Navigator::forward),
+				Self::Reload => entity.run_async_local(Navigator::reload),
+				Self::History(path) => entity.run_async_local(move |entity| {
+					Navigator::follow_history(entity, Url::coerce(path))
+				}),
+			};
+		}
+	}
+
+	/// Update `app` until `loads` holds `count` announced loads.
+	async fn drive_while_loads<T: 'static + Send + Sync + Clone>(
+		app: &mut App,
+		loads: &Store<Vec<T>>,
+		count: usize,
+	) {
+		for _ in 0..400 {
+			if loads.get().len() >= count {
+				return;
+			}
+			app.update();
+			AsyncRunner::tick(app.world()).await;
+		}
+		panic!("only {} of {count} loads announced", loads.get().len());
+	}
+
+	/// An app over a router serving `alpha` and `beta` pages and an
+	/// `old-alpha` redirect to `alpha`, answering the app and the router.
+	fn routed_app() -> (App, Entity) {
 		use beet_ui::prelude::*;
-		use bevy::math::UVec2;
 
 		let mut app = App::new();
 		app.add_plugins((
@@ -845,6 +1033,15 @@ pub(crate) mod test {
 			})))
 			.unwrap();
 		app.world_mut().flush();
+		(app, router)
+	}
+
+	/// An app whose in-world navigator opens at `home` over [`routed_app`]'s
+	/// router, answering the app and the navigator's surface.
+	fn navigator_app(home: &str) -> (App, Entity) {
+		use bevy::math::UVec2;
+
+		let (mut app, router) = routed_app();
 		let host = app
 			.world_mut()
 			.spawn((

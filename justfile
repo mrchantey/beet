@@ -480,6 +480,18 @@ test-browser *args:
 	just _test-scene-editor-browser {{ args }}
 	just _test-dynamic-view-browser {{ args }}
 	just _test-live-reload-browser {{ args }}
+	just _test-island-browser {{ args }}
+
+# Server islands in a real browser: the island script's own suite against
+# hand written fixtures, then a seeded entry whose tab boots a runtime under
+# the origin's service worker, fixi owning every island request.
+test-island-browser *args:
+	just build-wasm-ui build-wasm-sw
+	just _test-island-browser {{ args }}
+
+_test-island-browser *args:
+	cargo test -p beet_router --lib --all-features {{ args }} -- --include-ignored --include '*island_script*'
+	cargo test --test island_browser --features "router style json fs http_server scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The beetmania example in a real browser: build `beet-ui.wasm` (what its page
 # boots), borrow and derive the example's assets (its pages link them, and a

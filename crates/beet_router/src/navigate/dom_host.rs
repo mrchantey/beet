@@ -124,7 +124,7 @@ pub(crate) fn follow_tab_history(
 		}
 		let url = Url::coerce(document_ext::location_path());
 		commands.entity(host).queue_async(async move |entity| {
-			Navigator::navigate_to(entity, url).await
+			Navigator::follow_history(entity, url).await
 		});
 	}
 }
@@ -155,20 +155,54 @@ pub(crate) fn mount_dom_hosts(world: &mut World) {
 	}
 }
 
-/// Observer: a server island's placeholder painted fresh (an in-world
-/// navigation) ran no script, so its island is swapped in from here.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn swap_painted_islands(
-	ev: On<ForeignChildrenPainted>,
-	placeholders: Query<(&IslandPlaceholder, &DomNode)>,
+/// Marks a [`DomHost`] whose navigator committed a navigation the tab has
+/// yet to announce as a page load.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub(crate) struct PageLoadPending;
+
+/// Observer: a navigation a tab's navigator commits is a page load, and
+/// nothing else it loads is: its first page is the served document, which
+/// announced its own load, and a move through history or a reload shows a
+/// page already counted.
+pub(crate) fn mark_page_load(
+	ev: On<PageLoaded>,
+	hosts: Query<(), With<DomHost>>,
+	mut commands: Commands,
 ) {
-	let Ok((placeholder, node)) = placeholders.get(ev.entity) else {
-		return;
-	};
-	let Some(wrapper) = node.element().cloned() else {
-		return;
-	};
-	async_ext::spawn_local(placeholder.clone().swap(wrapper)).detach();
+	if ev.cause == LoadCause::Navigate && hosts.contains(ev.navigator) {
+		commands.entity(ev.navigator).try_insert(PageLoadPending);
+	}
+}
+
+/// System: announce each pending page load once its page is painted and
+/// settled, so the controls it triggers are in the document
+/// ([`IslandScript::dispatch_page_load`]).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn dispatch_page_loads(world: &mut World) {
+	let hosts: Vec<Entity> = world
+		.query_filtered::<Entity, (With<PageLoadPending>, With<DomNode>)>()
+		.iter(world)
+		.collect();
+	for host in hosts {
+		if DomHost::settled(world, host) {
+			world.entity_mut(host).remove::<PageLoadPending>();
+			IslandScript::dispatch_page_load();
+		}
+	}
+}
+
+/// Observer: a managed control ([`IslandControl`]) bound in the tab, fresh
+/// or adopted, needs the island script, which a page that carried no
+/// control never loaded and a fresh paint never runs: install it once, and
+/// fixi binds the control as it scans the document.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn install_island_script(
+	ev: On<Insert<DomNode>>,
+	controls: Query<(), With<IslandControl>>,
+) {
+	if controls.contains(ev.entity) {
+		IslandScript::ensure();
+	}
 }
 
 #[cfg(test)]

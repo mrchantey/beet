@@ -8,9 +8,9 @@
 //! its own route does and rendering the island alone.
 //!
 //! ```bsx
-//! <ServerIsland name="visits" {CacheHeaders{edge_max_age: "60s"}}>
-//! 	<VisitCount/>
-//! 	<p slot="fallback">Visits are counted live.</p>
+//! <ServerIsland name="comments" {CacheHeaders{edge_max_age: "60s"}}>
+//! 	<Comments/>
+//! 	<p slot="fallback">Comments load live.</p>
 //! </ServerIsland>
 //! ```
 //!
@@ -19,18 +19,22 @@
 //!
 //! - The http page handler's html leaves each island a placeholder:
 //!   `<beet-island name="<name>">` around the fallback, a custom element so it
-//!   sits in a paragraph as well as a block, then a fixed inline script that fetches the island's html and swaps it in. The content
-//!   never builds, so a page the edge holds for a week holds nothing live.
+//!   sits in a paragraph as well as a block, carrying the island's fixi
+//!   attributes ([`IslandControl`]), and the page ends with the island script
+//!   ([`IslandScript`]) once. fixi fetches the island's html as it binds the
+//!   placeholder and swaps it in. The content never builds, so a page the
+//!   edge holds for a week holds nothing live.
 //! - The island route builds the one island inline and answers it alone, led
 //!   by a `<style>` of the rules its own subtree selects, with a `beet-island`
-//!   header naming it, which the script checks before it swaps.
+//!   header naming it, which the island script checks before it swaps.
 //! - A page painted into a browser tab resolves placeholders too, the page
 //!   it adopts having been served with them: the wrapper is
-//!   [`ForeignChildren`], so the tab adopts it whole, whatever the script
-//!   already swapped in, and a page the tab paints fresh, which runs no
-//!   script, swaps each island in itself ([`IslandPlaceholder::swap`]).
+//!   [`ForeignChildren`], so the tab adopts it whole, whatever fixi already
+//!   swapped in, and a wrapper the tab paints fresh is bound by fixi as it
+//!   lands in the document. Nothing in the world fetches an island.
 //! - Every other render (a live surface, a scoped render, a non-html
-//!   response) builds every island inline, like any other content.
+//!   response) builds every island inline, like any other content, its
+//!   browser options ignored.
 //!
 //! The island route's response carries the island's own [`CacheHeaders`],
 //! `no-store` when it has none, never the page's or the router's.
@@ -56,6 +60,10 @@ use beet_net::prelude::*;
 /// 	/>
 /// };
 /// ```
+///
+/// Its remaining fields are its placeholder's browser options, attributes in
+/// markup (`<ServerIsland name="visits" ignore>`), each as [`IslandControl`]
+/// describes it, and ignored by every inline render.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default, HoldChildren)]
 pub struct ServerIsland {
@@ -67,6 +75,20 @@ pub struct ServerIsland {
 	/// What the placeholder shows until the island swaps in, and for good with
 	/// scripts off. Empty by default.
 	pub fallback: HeldTemplate,
+	/// The address the placeholder requests, absent the island's own.
+	pub action: Option<SmolStr>,
+	/// The placeholder's request method.
+	pub method: IslandMethod,
+	/// The DOM event sending the request, absent as fixi binds it.
+	pub trigger: Option<SmolStr>,
+	/// A selector for the island the answer lands in, absent this one.
+	pub target: Option<SmolStr>,
+	/// How the answer lands.
+	pub swap: IslandSwap,
+	/// Leave the placeholder unbound, so only another control fills it.
+	pub ignore: bool,
+	/// Swap inside a view transition.
+	pub transition: bool,
 }
 
 impl HoldChildren for ServerIsland {
@@ -79,25 +101,8 @@ impl ServerIsland {
 	pub const PREFIX: &str = "_server-islands";
 
 	/// The response header naming the island a response renders, which the
-	/// swap script requires before it swaps.
+	/// island script requires before it swaps.
 	pub const HEADER: &str = "beet-island";
-
-	/// The inline script after each placeholder: read the island's name off
-	/// the wrapper before it, fetch the island's html at its address, and swap
-	/// it into the wrapper only when the response names the island, leaving
-	/// the fallback otherwise. A fixed string, so no route data is ever
-	/// interpolated into a script.
-	pub(crate) const SWAP_SCRIPT: &str = concat!(
-		"(()=>{",
-		"const wrapper=document.currentScript.previousElementSibling;",
-		"const name=wrapper.getAttribute(\"name\");",
-		"const page=location.pathname.replace(/\\/$/,\"\");",
-		"fetch(\"/_server-islands\"+page+\"/\"+name,{headers:{accept:\"text/html\"}})",
-		".then(res=>res.ok&&res.headers.get(\"beet-island\")===name?res.text():null)",
-		".then(html=>{if(html!==null)wrapper.innerHTML=html;})",
-		".catch(()=>{});",
-		"})()"
-	);
 
 	/// The address of the island `name` on the page at `page`, ie
 	/// `/_server-islands/blog/ecs-router/comments`.
@@ -108,63 +113,42 @@ impl ServerIsland {
 			.fold(String::new(), |path, segment| path + "/" + segment)
 	}
 
-	/// Refuse a name that is not one non-empty path segment.
+	/// The placeholder's browser options.
+	pub fn control(&self) -> IslandControl {
+		IslandControl {
+			action: self.action.clone(),
+			method: self.method,
+			trigger: self.trigger.clone(),
+			target: self.target.clone(),
+			optional_target: false,
+			swap: self.swap,
+			ignore: self.ignore,
+			transition: self.transition,
+		}
+	}
+
+	/// The placeholder's fixi attributes on the page at `page`, its action
+	/// the island's own address unless it names another.
+	pub fn fx_attributes(&self, page: &[SmolStr]) -> Vec<(SmolStr, Value)> {
+		self.control()
+			.attributes(Some(&Self::address(page, &self.name)))
+	}
+
+	/// Refuse a name that is not one non-empty path segment, or is the
+	/// island script's own file.
 	pub(crate) fn assert_name(name: &str) -> Result {
+		if name == IslandScript::FILE {
+			bevybail!(
+				"a server island cannot be named `{name}`, the island script's \
+				 own address"
+			);
+		}
 		match name.is_empty() || name.contains('/') {
 			false => Ok(()),
 			true => bevybail!(
 				"a server island's name is one path segment, the last of its \
 				 address, not `{name}`"
 			),
-		}
-	}
-}
-
-/// The `<beet-island>` wrapper of an island's placeholder: which island it
-/// stands in for and where that island is fetched from, so a fresh paint in
-/// a browser tab, which runs no script, swaps the island in as the swap
-/// script would ([`Self::swap`]).
-#[derive(Debug, Clone, PartialEq, Eq, Component)]
-pub(crate) struct IslandPlaceholder {
-	/// The island's name, which the response must name before it swaps.
-	pub name: SmolStr,
-	/// The island's address, ie `/_server-islands/blog/ecs-router/comments`.
-	pub address: String,
-}
-
-impl IslandPlaceholder {
-	/// Fetch the island and set `wrapper`'s html to it when the response
-	/// names the island, leaving the fallback otherwise: the
-	/// [`SWAP_SCRIPT`](ServerIsland::SWAP_SCRIPT), run from the world.
-	#[cfg(target_arch = "wasm32")]
-	pub(crate) async fn swap(
-		self,
-		wrapper: beet_core::exports::web_sys::Element,
-	) {
-		let response = match Request::get(&self.address)
-			.with_header::<header::Accept>(vec![MediaType::Html])
-			.send()
-			.await
-		{
-			Ok(response) => response,
-			Err(err) => {
-				debug!(
-					"server island `{}` kept its fallback: {err}",
-					self.name
-				);
-				return;
-			}
-		};
-		let named = response.parts.headers.first_raw(ServerIsland::HEADER)
-			== Some(self.name.as_str());
-		if !response.status().is_ok() || !named {
-			return;
-		}
-		match response.text().await {
-			Ok(html) => wrapper.set_inner_html(&html),
-			Err(err) => {
-				debug!("server island `{}` kept its fallback: {err}", self.name)
-			}
 		}
 	}
 }
@@ -181,7 +165,8 @@ pub(crate) struct ServerIslandsRoute;
 
 /// The island route, `/_server-islands/<page path>/<name>`: builds the page
 /// at the path as its own route does and answers the named [`ServerIsland`]
-/// alone, as the request accepts.
+/// alone, as the request accepts. It also serves the island script's library
+/// at [`IslandScript::src`].
 ///
 /// Declared once at a router's root, like [`Sitemap`]. A glob with no
 /// [`PageRoute`], so the sitemap, the route index, syndication and static
@@ -213,6 +198,9 @@ async fn respond_island(
 		.get_params(ISLAND_PATH_PARAM)
 		.cloned()
 		.unwrap_or_default();
+	if segments.len() == 1 && segments[0] == IslandScript::FILE {
+		return IslandScript::respond().xok();
+	}
 	let Some((name, page)) = segments.split_last() else {
 		return Err(HttpError::not_found().into());
 	};
@@ -329,8 +317,9 @@ mod test {
 
 	/// The fixture: a home page and a post each holding a `visits` island, a
 	/// page living at the post's path plus `visits` holding its own, a
-	/// `docs/intro` page under [`IslandShell`], and the island route, under a
-	/// router edge caching html for seven days.
+	/// `docs/intro` page under [`IslandShell`] and a `docs/live` page holding
+	/// an island of its own under it, and the island route, under a router
+	/// edge caching html for seven days.
 	fn site(builds: &Arc<AtomicUsize>) -> (World, Entity) {
 		let mut app = App::new().with_plugins((AsyncPlugin, RouterPlugin));
 		app.install_types::<(PagePath, IslandShell)>();
@@ -359,10 +348,14 @@ mod test {
 					(
 						PathPartial::new("docs"),
 						Layout::of::<IslandShell>(),
-						children![page_with(
-							"intro",
-							|| rsx! { <p>"intro"</p> }
-						)]
+						children![
+							page_with("intro", || rsx! { <p>"intro"</p> }),
+							page_with("live", move || island(
+								"visits",
+								"docs visits",
+								&default()
+							)),
+						]
 					),
 					rsx! { <ServerIslands/> },
 				],
@@ -414,8 +407,9 @@ mod test {
 			.xpect_eq("/_server-islands/blog/post/comments");
 	}
 
-	/// The whole page's html carries the wrapper, its fallback and the swap
-	/// script, and builds none of the island's content.
+	/// The whole page's html carries the wrapper, its fixi attributes and
+	/// its fallback, then the island script once, and builds none of the
+	/// island's content.
 	#[beet_core::test]
 	async fn page_renders_the_placeholder() {
 		let builds = Arc::new(AtomicUsize::new(0));
@@ -423,12 +417,134 @@ mod test {
 		html(&mut world, router, "/blog/post")
 			.await
 			.xpect_contains(
-				"<beet-island name=\"visits\"><em>counting</em></beet-island><script>",
+				"<beet-island name=\"visits\" data-beet-fx \
+				 fx-action=\"/_server-islands/blog/post/visits\" \
+				 fx-method=\"GET\" fx-trigger=\"fx:inited\" \
+				 fx-swap=\"innerHTML\"><em>counting</em></beet-island>",
 			)
-			.xpect_contains("document.currentScript.previousElementSibling")
+			.xpect_contains(&format!(
+				"<script src=\"{}\" integrity=\"{}\" defer data-beet-fixi></script>",
+				IslandScript::src(),
+				IslandScript::INTEGRITY
+			))
+			.xpect_contains("globalThis[GLOBAL]")
 			.xnot()
 			.xpect_contains("post visits");
 		builds.load(Ordering::SeqCst).xpect_eq(0);
+	}
+
+	/// A page holding islands in its layout and its body carries the island
+	/// script once, at the end of its body; a page holding none carries none.
+	#[beet_core::test]
+	async fn the_script_ends_the_page_once() {
+		let (mut world, router) = site(&default());
+		let page = html(&mut world, router, "/docs/live").await;
+		page.matches("defer data-beet-fixi").count().xpect_eq(1);
+		page.matches(IslandScript::GLOBAL).count().xpect_eq(1);
+		page.as_str()
+			.xpect_contains("</script></body>")
+			.xpect_contains("<beet-island name=\"where\"")
+			.xpect_contains("<beet-island name=\"visits\"");
+		let (mut world, router) = serving(|| rsx! { <p>"no islands"</p> });
+		html(&mut world, router, "/")
+			.await
+			.xnot()
+			.xpect_contains("<script");
+	}
+
+	/// A page whose only managed control is authored, aimed at an island it
+	/// may lack, carries the island script too, and needs the island route
+	/// that serves it.
+	#[beet_core::test]
+	async fn an_authored_control_carries_the_script() {
+		let control = || {
+			rsx! {
+				<beet-visit hidden {OnSpawn::new(|entity: &mut EntityWorldMut| {
+					IslandControl {
+						action: Some("/_visit".into()),
+						method: IslandMethod::Post,
+						trigger: Some(IslandControl::PAGE_LOAD.into()),
+						target: Some("beet-island[name=visits]".into()),
+						optional_target: true,
+						swap: IslandSwap::InnerHtml,
+						..default()
+					}
+					.insert(entity, None);
+				})}/>
+			}
+		};
+		let (mut world, router) = serving(control);
+		html(&mut world, router, "/")
+			.await
+			.xpect_contains(
+				"<beet-visit hidden data-beet-fx fx-action=\"/_visit\" \
+				 fx-method=\"POST\" fx-trigger=\"beet:page-load\" \
+				 fx-target=\"beet-island[name=visits]\" \
+				 data-beet-target=\"optional\" fx-swap=\"innerHTML\">",
+			)
+			.xpect_contains("defer data-beet-fixi");
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let router = world
+			.spawn((Router, children![page_with("", control)]))
+			.flush();
+		error(&mut world, router, "/", MediaType::Html)
+			.await
+			.xpect_contains("declares no `<ServerIslands/>`");
+	}
+
+	/// The island route serves the vendored library unchanged, cached for
+	/// good, and no island may take its name.
+	#[beet_core::test]
+	async fn serves_the_library() {
+		let (mut world, router) = site(&default());
+		let response =
+			get(&mut world, router, &IslandScript::src(), MediaType::Html)
+				.await;
+		response
+			.parts
+			.headers
+			.get::<header::CacheControl>()
+			.unwrap()
+			.unwrap()
+			.xpect_contains("immutable");
+		response.unwrap_str().await.xpect_eq(IslandScript::FIXI);
+		ServerIsland::assert_name(IslandScript::FILE)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the island script's own address");
+	}
+
+	/// An island's browser options reach its placeholder alone: an inline
+	/// render builds its content as ever.
+	#[beet_core::test]
+	async fn browser_options_stay_in_the_browser() {
+		let (mut world, router) = serving(|| {
+			rsx! {
+				<ServerIsland
+					name="visits"
+					content={|| rsx! { <span>"live"</span> }}
+					fallback={|| rsx! { <em>"later"</em> }}
+					target="beet-island[name=other]"
+					swap=IslandSwap::BeforeEnd
+					ignore=true
+				/>
+			}
+		});
+		html(&mut world, router, "/")
+			.await
+			.xpect_contains("fx-target=\"beet-island[name=other]\"")
+			.xpect_contains("fx-swap=\"beforeend\" fx-ignore>")
+			.xnot()
+			.xpect_contains("live");
+		for accept in [MediaType::Text, MediaType::AnsiTerm] {
+			get(&mut world, router, "/", accept)
+				.await
+				.unwrap_str()
+				.await
+				.xpect_contains("live")
+				.xnot()
+				.xpect_contains("later");
+		}
 	}
 
 	/// The island route answers the island alone, led by the rules its own
@@ -491,7 +607,7 @@ mod test {
 			.xpect_contains("island on /docs/intro");
 		html(&mut world, router, "/docs/intro")
 			.await
-			.xpect_contains("<beet-island name=\"where\"></beet-island>")
+			.xpect_contains("<beet-island name=\"where\" data-beet-fx")
 			.xnot()
 			.xpect_contains("island on");
 	}
@@ -668,17 +784,18 @@ mod test {
 			.await
 			.unwrap()
 			.xmap(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
-			.xpect_contains("<beet-island name=\"visits\">")
+			.xpect_contains("<beet-island name=\"visits\" data-beet-fx")
 			.xnot()
 			.xpect_contains("post visits");
 	}
 
 	/// In markup the tag's children are its content and a `slot="fallback"`
-	/// child its fallback, held unbuilt, its spreads applied like any tag's.
+	/// child its fallback, held unbuilt, its options attributes and its
+	/// spreads applied like any tag's.
 	#[cfg(feature = "scene")]
 	#[beet_core::test]
 	async fn markup_holds_its_children() {
-		const MARKUP: &str = r#"<article><ServerIsland name="visits" {CacheHeaders{edge_max_age: "60s"}}>
+		const MARKUP: &str = r#"<article><ServerIsland name="visits" ignore {CacheHeaders{edge_max_age: "60s"}}>
 			<span>live</span>
 			<em slot="fallback">later</em>
 		</ServerIsland></article>"#;
@@ -701,7 +818,7 @@ mod test {
 		html(&mut world, router, "/")
 			.await
 			.xpect_contains(
-				"<beet-island name=\"visits\"><em>later</em></beet-island>",
+				"fx-swap=\"innerHTML\" fx-ignore><em>later</em></beet-island>",
 			)
 			.xnot()
 			.xpect_contains("live");

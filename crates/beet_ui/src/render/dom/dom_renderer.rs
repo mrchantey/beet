@@ -34,7 +34,8 @@ const MATHML_NAMESPACE: &str = "http://www.w3.org/1998/Math/MathML";
 ///
 /// A [`ForeignChildren`] element is adopted whole, never walked inside, its
 /// children being the document's; painted fresh, it paints the world's
-/// children and is announced with [`ForeignChildrenPainted`] once bound.
+/// children, and whatever fills it in the document (a server island's
+/// script, watching for inserted nodes) finds it as it lands.
 pub struct DomRenderer {
 	target: web_sys::Element,
 }
@@ -65,16 +66,6 @@ impl core::fmt::Display for Adoption {
 			self.adopted, self.replaced, self.patched
 		)
 	}
-}
-
-/// Triggered on a [`ForeignChildren`] element a fresh paint created, once
-/// bound to its [`DomNode`]: the paint ran no script, so whoever owns the
-/// element's fill runs it now.
-#[derive(Debug, Clone, Copy, EntityEvent)]
-pub struct ForeignChildrenPainted {
-	/// The element painted fresh.
-	#[event_target]
-	pub entity: Entity,
 }
 
 impl DomRenderer {
@@ -133,14 +124,10 @@ impl DomRenderer {
 			roots,
 			bindings,
 			edits,
-			foreign,
 			adoption,
 		} = painter.finish();
 		for (entity, binding) in bindings {
 			world.entity_mut(entity).insert(binding);
-		}
-		for entity in foreign {
-			world.trigger(ForeignChildrenPainted { entity });
 		}
 		// a control the user edited before the world existed: the world takes
 		// its value, as it takes every later `input`
@@ -253,8 +240,6 @@ struct Painted {
 	bindings: Vec<(Entity, DomNode)>,
 	/// Controls the served page holds an edit in, with the value to write.
 	edits: Vec<(Entity, LiveValue)>,
-	/// The [`ForeignChildren`] elements painted fresh.
-	foreign: Vec<Entity>,
 	adoption: Adoption,
 }
 
@@ -275,8 +260,6 @@ struct DomPainter<'w> {
 	bindings: Vec<(Entity, DomNode)>,
 	/// Adopted controls holding an edit made before the world existed.
 	edits: Vec<(Entity, LiveValue)>,
-	/// The [`ForeignChildren`] elements painted fresh.
-	foreign: Vec<Entity>,
 	adoption: Adoption,
 	/// The value of the `<select>` being painted fresh, for the `<option>`
 	/// it names; an adopted select's served options already carry theirs.
@@ -301,7 +284,6 @@ impl<'w> DomPainter<'w> {
 			roots: default(),
 			bindings: default(),
 			edits: default(),
-			foreign: default(),
 			adoption: default(),
 			select_value: None,
 		}
@@ -316,7 +298,6 @@ impl<'w> DomPainter<'w> {
 			roots: self.roots,
 			bindings: self.bindings,
 			edits: self.edits,
-			foreign: self.foreign,
 			adoption: self.adoption,
 		}
 	}
@@ -764,9 +745,6 @@ impl NodeVisitor for DomPainter<'_> {
 				self.apply_class(&element, &view);
 				self.place(&element);
 				self.frames.push(Frame::painting(element.clone()));
-				if self.world.entity(cx.entity).contains::<ForeignChildren>() {
-					self.foreign.push(cx.entity);
-				}
 				element
 			}
 		};
@@ -811,9 +789,6 @@ mod test {
 	use super::super::test_ext::*;
 	use crate::prelude::*;
 	use beet_core::prelude::*;
-	#[cfg(feature = "scene")]
-	use std::sync::Arc;
-	use std::sync::Mutex;
 	use wasm_bindgen::JsCast;
 
 	/// The control-heavy tree the probes run over.
@@ -1102,36 +1077,28 @@ mod test {
 	}
 
 	/// A page holding a [`ForeignChildren`] element, a paragraph inside it
-	/// and one after it, with every element it announces as painted fresh
-	/// recorded.
-	fn foreign_page(app: &mut App) -> (Entity, Arc<Mutex<Vec<Entity>>>) {
-		let painted = Arc::new(Mutex::new(Vec::new()));
-		let record = painted.clone();
-		app.world_mut()
-			.add_observer(move |ev: On<ForeignChildrenPainted>| {
-				record.lock().unwrap().push(ev.entity);
-			});
-		let host = build(app, rsx! {
+	/// and one after it.
+	fn foreign_page(app: &mut App) -> Entity {
+		build(app, rsx! {
 			<main>
 				<beet-island name="comments" {ForeignChildren}>
 					<p>"fallback"</p>
 				</beet-island>
 				<p>"after"</p>
 			</main>
-		});
-		(host, painted)
+		})
 	}
 
 	/// A served foreign element is adopted whole, whether the document has
 	/// already filled it (a server island's swap landing before the boot)
-	/// or not yet: nothing replaced, nothing inside bound or touched, no
-	/// paint announced, and a later change to the world's children inside
-	/// it leaves the document's alone.
+	/// or not yet: nothing replaced, nothing inside bound or touched, and a
+	/// later change to the world's children inside it leaves the document's
+	/// alone.
 	#[beet_core::test(browser)]
 	fn a_served_foreign_element_is_adopted_whole() {
 		for swapped in [true, false] {
 			let mut app = dom_app();
-			let (host, painted) = foreign_page(&mut app);
+			let host = foreign_page(&mut app);
 			let target = serve(&mut app, host);
 			if swapped {
 				target
@@ -1147,24 +1114,23 @@ mod test {
 			app.world().get::<DomNode>(island).xpect_some();
 			let fallback = element(app.world_mut(), "p");
 			app.world().get::<DomNode>(fallback).xpect_none();
-			painted.lock().unwrap().xpect_empty();
 			app.world_mut().entity_mut(fallback).despawn();
 			app.update();
 			target.inner_html().xpect_eq(served);
 		}
 	}
 
-	/// A fresh paint runs no script, so it paints a foreign element's
-	/// children as the world holds them and announces the element.
+	/// A fresh paint paints a foreign element's children as the world holds
+	/// them, bound like any element.
 	#[beet_core::test(browser)]
-	fn a_fresh_foreign_element_is_announced() {
+	fn a_fresh_foreign_element_paints_its_children() {
 		let mut app = dom_app();
-		let (host, painted) = foreign_page(&mut app);
+		let host = foreign_page(&mut app);
 		let target = paint(&mut app, host);
 		target
 			.inner_html()
 			.xpect_eq(ssr_html(app.world_mut(), host));
 		let island = element(app.world_mut(), "beet-island");
-		painted.lock().unwrap().clone().xpect_eq(vec![island]);
+		app.world().get::<DomNode>(island).xpect_some();
 	}
 }

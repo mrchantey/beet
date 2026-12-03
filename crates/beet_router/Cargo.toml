@@ -186,6 +186,9 @@ webbrowser = { version = "1", optional = true }
 beet_core = { workspace = true, features = ["testing", "fs", "rand"] }
 # the standard.site tests read a record's wire form, json, in every build
 # carrying the records, `json` or not
+# the vendored fixi's digest, checked against its pinned integrity
+sha2.workspace = true
+base64.workspace = true
 
 # `ureq` + `server`: the http store test reads a `<ServeBlobs>` mount over a
 # real listener, which needs a client transport beside the mini server.

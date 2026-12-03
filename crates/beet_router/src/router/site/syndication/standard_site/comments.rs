@@ -378,7 +378,7 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains(&format!(
-				r#"<beet-island name="comments"><p>{REPLY_LINK}</p></beet-island>"#
+				r#"fx-swap="innerHTML"><p>{REPLY_LINK}</p></beet-island>"#
 			))
 			.xnot()
 			.xpect_contains("the first reply");
@@ -393,7 +393,8 @@ mod test {
 			.await
 			.unwrap_str()
 			.await
-			.xpect_contains(r#"<beet-island name="comments"></beet-island>"#);
+			.xpect_contains(r#"<beet-island name="comments" data-beet-fx"#)
+			.xpect_contains(r#"fx-swap="innerHTML"></beet-island>"#);
 		get(
 			&mut world,
 			root,

@@ -182,6 +182,7 @@ mod test {
 
 	const ENTRY: &str = r#"<Router>
 	<Status/>
+	<ServerIslands/>
 	<ServeBlobs prefix="package"/>
 	<Route path="/" {FixedPage}><p>home</p></Route>
 	<RoutesDir src="pages"/>
@@ -189,7 +190,8 @@ mod test {
 
 	/// A world answers a read of a page it routes, and leaves the rest to
 	/// the network: a route only a server has, a blob mount, a write, a path
-	/// it routes nowhere.
+	/// it routes nowhere, and every request of a server island, its content
+	/// and its script, which only the origin builds.
 	#[beet_core::test]
 	async fn serves_its_pages_alone() {
 		let (fetch_world, _) =
@@ -205,6 +207,9 @@ mod test {
 		serves(HttpMethod::Get, "/package/main.bsx").xpect_false();
 		serves(HttpMethod::Post, "/about").xpect_false();
 		serves(HttpMethod::Get, "/nowhere").xpect_false();
+		serves(HttpMethod::Get, "/_server-islands/about/visits").xpect_false();
+		serves(HttpMethod::Get, &IslandScript::src()).xpect_false();
+		serves(HttpMethod::Post, "/_server-islands/visits").xpect_false();
 	}
 
 	/// A world follows its package: once a compile moves the record, the

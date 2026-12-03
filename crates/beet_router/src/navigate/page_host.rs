@@ -117,19 +117,26 @@ fn page_viewport_style() -> impl Bundle {
 /// binding, the page lifecycle: a page outlives each render but never its surface.
 ///
 /// In a browser it also paints and listens: the DOM sink's incremental pass,
-/// the [`DomHost`] mount that first paints a settled page after it, and the
-/// input path delivering the document's events to the painted entities.
+/// the [`DomHost`] mount that first paints a settled page after it, the
+/// input path delivering the document's events to the painted entities, and
+/// the page load each committed navigation announces to the island script.
 #[derive(Default)]
 pub struct PageHostPlugin;
 
 impl Plugin for PageHostPlugin {
 	fn build(&self, app: &mut App) {
-		app.add_observer(despawn_page_with_surface);
+		app.add_observer(despawn_page_with_surface)
+			.add_observer(mark_page_load);
 		#[cfg(target_arch = "wasm32")]
 		app.install_types::<(DomRenderPlugin, DomInputPlugin)>()
-			.add_systems(PostUpdate, mount_dom_hosts.after(DomRenderSet))
+			.add_systems(
+				PostUpdate,
+				(mount_dom_hosts, dispatch_page_loads)
+					.chain()
+					.after(DomRenderSet),
+			)
 			.add_systems(Update, (listen_tab_history, follow_tab_history))
-			.add_observer(swap_painted_islands);
+			.add_observer(install_island_script);
 	}
 }
 
@@ -584,7 +591,8 @@ mod test {
 	/// A browser tab's navigator resolves its page's server islands as the
 	/// placeholders the served html carries, since the tab adopts that html:
 	/// the wrapper foreign, so the document's swap survives the adoption, and
-	/// carrying the address a fresh paint fetches, the content never built.
+	/// a managed control whose fixi action is the island's address, the
+	/// content never built.
 	// the wasm runner (deno) has no document for the host to paint
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
@@ -615,14 +623,19 @@ mod test {
 			!app.world().entity(tab).contains::<RenderSurfaceOf>()
 		})
 		.await;
-		let mut placeholders = app
+		let wrapper = app
 			.world_mut()
-			.query_filtered::<&IslandPlaceholder, With<ForeignChildren>>();
-		placeholders
-			.iter(app.world())
-			.map(|placeholder| placeholder.address.clone())
-			.collect::<Vec<_>>()
-			.xpect_eq(vec!["/_server-islands/blog/post/visits".to_string()]);
+			.query_filtered::<Entity, (With<IslandControl>, With<ForeignChildren>)>(
+			)
+			.single(app.world())
+			.unwrap();
+		app.world_mut()
+			.with_state::<AttributeQuery, _>(|attributes| {
+				attributes
+					.find(wrapper, "fx-action")
+					.map(|(_, value)| value.to_string())
+			})
+			.xpect_eq(Some("/_server-islands/blog/post/visits".to_string()));
 		app.world_mut()
 			.query::<&Value>()
 			.iter(app.world())
