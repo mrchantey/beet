@@ -78,6 +78,8 @@
 	const params = { ...DEFAULTS, ...fromHash() };
 	// the tones the current keys seed, the server's until a key changes
 	let tones = BeetTheme.server().tones;
+	/** `props` as a drawing's input, in the current tones */
+	const drawing = props => ({ props, ThemeTones: tones });
 	// the favorite last loaded or saved, `null` for none
 	let current = null;
 	// renders in flight, so only the latest one draws
@@ -181,7 +183,7 @@
 			show(field, value);
 			// a tone's value is a swatch, titled with the color it resolves to
 			if (spec.swatch) {
-				field.style.background = field.title = color(params, tones, spec.swatch, params.mode);
+				field.style.background = field.title = color(drawing(params), spec.swatch, params.mode);
 				field.style.color = value < 50 ? "#fff" : "#000";
 			}
 		}
@@ -190,10 +192,10 @@
 		reach.input.disabled = reach.value.disabled = params.identical;
 		if (params.identical) reach.input.value = reach.value.value = params.chamfer;
 		// keep room for the zero-gap outline so a wider gap reads as smaller beets
-		preview.innerHTML = svg(params, tones, { tight: false });
+		preview.innerHTML = svg(drawing(params), { tight: false });
 		for (const { mode, cells } of variantsByMode) {
 			const art = imageSource({ ...params, mode, backgroundOpacity: 0 });
-			const background = color(params, tones, "background", mode);
+			const background = color(drawing(params), "background", mode);
 			for (const cell of cells) {
 				cell.image.src = art;
 				if (!cell.transparent) cell.art.style.backgroundColor = background;
@@ -211,7 +213,7 @@
 
 	/** The logo as an image, so each SVG's IDs stay local to it. */
 	function imageSource(values) {
-		return `data:image/svg+xml,${encodeURIComponent(svg(values, tones))}`;
+		return `data:image/svg+xml,${encodeURIComponent(svg(drawing(values)))}`;
 	}
 
 	/** favorites by name, in the order they were saved */
@@ -330,7 +332,7 @@
 	};
 	element("download").onclick = () => {
 		const link = document.createElement("a");
-		link.href = URL.createObjectURL(new Blob([svg(params, tones)], { type: "image/svg+xml" }));
+		link.href = URL.createObjectURL(new Blob([svg(drawing(params))], { type: "image/svg+xml" }));
 		link.download = "beet-logo.svg";
 		link.click();
 		URL.revokeObjectURL(link.href);

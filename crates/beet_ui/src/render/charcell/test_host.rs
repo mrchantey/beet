@@ -94,6 +94,23 @@ impl TestHost {
 	/// Advance one frame: runs `Update` then the `PostParseTree` repaint.
 	pub fn step(&mut self) { self.app.update(); }
 
+	/// Whether stepping, tasks included, attaches a [`KittyImage`] `px`
+	/// pixels wide, ie a raster landing off the blocking pool.
+	pub async fn rasterizes_at(&mut self, px: u32) -> bool {
+		for _ in 0..10_000 {
+			let world = self.app.world_mut();
+			if world
+				.query::<&KittyImage>()
+				.iter(world)
+				.any(|image| image.px.x == px)
+			{
+				return true;
+			}
+			AsyncRunner::step(&mut self.app).await;
+		}
+		false
+	}
+
 	/// The on-screen frame as plain text (no ANSI), the visual snapshot.
 	///
 	/// Reads the [front buffer](DoubleBuffer::front_buffer): the live host paints

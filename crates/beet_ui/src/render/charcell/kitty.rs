@@ -17,7 +17,9 @@
 //! port could never show; paint reserves its cells; and
 //! `place_kitty_images` transmits the bytes once and (re)places the picture
 //! whenever its on-screen rect changes — scroll, reflow, or resize — cropping
-//! to the visible part of a box the port only partly shows.
+//! to the visible part of a box the port only partly shows. An `<img>` whose
+//! `src` changes is visited again ([`revisit_changed_images`]), ie a picture
+//! redrawn as a new `data:` url.
 //!
 //! On any failure (no canonical server, a refused/non-2xx fetch, a decode error)
 //! the element shows both its `[image]: alt` marker and the styled error message
@@ -254,6 +256,49 @@ pub struct KittyErrorShown;
 #[derive(Debug, Clone, Copy, Component)]
 pub struct KittyImageLoading;
 
+/// The `src` an `<img>`'s raster was made from and the kitty id it attaches
+/// as, so a changed `src` is visited again ([`revisit_changed_images`]) and a
+/// raster still landing for the old one is dropped ([`attach_raster`]).
+#[cfg(feature = "tui")]
+#[derive(Debug, Clone, Component)]
+pub(crate) struct KittySource {
+	/// The `src` visited.
+	src: String,
+	/// The kitty image id its raster attaches as.
+	id: u32,
+}
+
+/// ECS system: forget the raster of each `<img>` whose `src` changed since it
+/// was visited, its error box included, so [`attach_kitty_images`] visits it
+/// again, ie a picture redrawn as a new `data:` url.
+#[cfg(feature = "tui")]
+pub(crate) fn revisit_changed_images(
+	elements: ElementQuery,
+	sources: Query<(Entity, &KittySource, Has<KittyErrorShown>)>,
+	mut commands: Commands,
+) {
+	for (entity, source, error_shown) in sources.iter() {
+		let changed = elements
+			.get(entity)
+			.is_ok_and(|view| view.attribute_string("src") != source.src);
+		if !changed {
+			continue;
+		}
+		let mut entity = commands.entity(entity);
+		entity.remove::<(
+			KittySource,
+			KittyImage,
+			KittyImageLoading,
+			KittyImageUnavailable,
+			KittyErrorShown,
+		)>();
+		// the error box `render_image_errors` spawned is the only child
+		if error_shown {
+			entity.despawn_related::<Children>();
+		}
+	}
+}
+
 /// ECS system: back each new `<img>` with a [`KittyImage`] when the terminal
 /// supports graphics, attaching on arrival. A `data:` `src` decodes from its
 /// own bytes; any other fetches over HTTP (`net` feature), an absolute
@@ -302,7 +347,9 @@ pub(crate) fn attach_kitty_images(
 			let id = placements.alloc_id();
 			let subject =
 				SmolStr::from(format!("img src data:{}", bytes.media_type()));
-			commands.entity(view.entity).insert(KittyImageLoading);
+			commands
+				.entity(view.entity)
+				.insert((KittyImageLoading, KittySource { src, id }));
 			commands.entity(view.entity).queue_async(move |entity| {
 				attach_raster(entity, Ok(bytes.bytes().to_vec()), id, subject)
 			});
@@ -313,17 +360,28 @@ pub(crate) fn attach_kitty_images(
 		#[cfg(feature = "net")]
 		{
 			let id = placements.alloc_id();
-			let src = src.clone();
-			commands.entity(view.entity).insert(KittyImageLoading);
+			commands.entity(view.entity).insert((
+				KittyImageLoading,
+				KittySource {
+					src: src.clone(),
+					id,
+				},
+			));
 			commands
 				.entity(view.entity)
 				.queue_async(move |entity| fetch_remote(entity, src, id));
 		}
 		// no transport compiled in: nothing can load the image.
 		#[cfg(not(feature = "net"))]
-		commands.entity(view.entity).insert(KittyImageUnavailable {
-			error: "the 'net' feature is required to load images".into(),
-		});
+		commands.entity(view.entity).insert((
+			KittyImageUnavailable {
+				error: "the 'net' feature is required to load images".into(),
+			},
+			KittySource {
+				src,
+				id: placements.alloc_id(),
+			},
+		));
 	}
 }
 
@@ -345,7 +403,8 @@ pub(crate) fn attach_image(mut entity: EntityWorldMut, image: KittyImage) {
 /// The bytes for a raster have arrived (`bytes`), or the fetch for them failed:
 /// decode them to PNG on the blocking pool, then attach the [`KittyImage`] as
 /// `id`, or mark the element [`KittyImageUnavailable`] carrying the failure so
-/// [`render_image_errors`] shows it. `subject` names the raster in the warning
+/// [`render_image_errors`] shows it. A raster whose `<img>` was since visited
+/// for another `src` ([`KittySource`]) is dropped. `subject` names the raster in the warning
 /// (`img src "x.png"`, `mermaid diagram sequenceDiagram`), so a no-port error
 /// reads differently from a refused connection, a non-2xx, or a decode error,
 /// instead of a silent blank.
@@ -355,7 +414,8 @@ pub(crate) fn attach_image(mut entity: EntityWorldMut, image: KittyImage) {
 /// `resvg::render` of up to 4096², or the one-time `fontdb::load_system_fonts()`
 /// directory walk freezes every other connection for as long as it runs. On a
 /// throttled 2-vCPU box that is a multi-second stall of the whole server per
-/// raster.
+/// raster. Wasm has no blocking pool and one thread, so there it decodes
+/// inline.
 #[cfg(feature = "tui")]
 pub(crate) async fn attach_raster(
 	entity: AsyncEntity,
@@ -365,11 +425,17 @@ pub(crate) async fn attach_raster(
 ) -> Result {
 	let loaded = match bytes {
 		Ok(bytes) => {
-			blocking::unblock(move || {
+			let decode = move || {
 				decode_image(bytes, id)
 					.ok_or_else(|| bevyhow!("not a decodable image"))
-			})
-			.await
+			};
+			cfg_if! {
+				if #[cfg(target_arch = "wasm32")] {
+					decode()
+				} else {
+					blocking::unblock(decode).await
+				}
+			}
 		}
 		Err(err) => Err(err),
 	};
@@ -378,6 +444,12 @@ pub(crate) async fn attach_raster(
 	}
 	entity
 		.with(move |mut entity| {
+			if entity
+				.get::<KittySource>()
+				.is_some_and(|source| source.id != id)
+			{
+				return;
+			}
 			entity.remove::<KittyImageLoading>();
 			match loaded {
 				Ok(image) => {
@@ -1095,6 +1167,46 @@ mod test {
 				value.parse().ok().map(|value| (key.to_string(), value))
 			})
 			.collect()
+	}
+
+	/// A `data:` url of an empty svg `width` by 10 css pixels.
+	#[cfg(feature = "tui")]
+	fn svg_url(width: u32) -> String {
+		Url::from_media_bytes(&MediaBytes::new(
+			MediaType::Svg,
+			format!(
+				"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"10\"/>"
+			)
+			.into_bytes(),
+		))
+		.to_string()
+	}
+
+	/// An `<img>` whose `src` changes is rasterised again, ie a picture
+	/// redrawn as a new `data:` url.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	async fn a_changed_src_rasterizes_again() {
+		let mut host = TestHost::new();
+		host.app
+			.world_mut()
+			.entity_mut(host.host)
+			.insert(KittyGraphicsSupport { enabled: true });
+		let src = svg_url(10);
+		host.spawn_content(rsx! { <div><img src=src alt="a picture"/></div> });
+		// an svg rasterises at 2x
+		host.rasterizes_at(20).await.xpect_true();
+		let world = host.app.world_mut();
+		let src = world
+			.query::<(Entity, &Attribute)>()
+			.iter(world)
+			.find(|(_, attribute)| attribute.as_str() == "src")
+			.map(|(entity, _)| entity)
+			.unwrap();
+		world.entity_mut(src).insert(Value::str(svg_url(30)));
+		host.rasterizes_at(60).await.xpect_true();
+		let world = host.app.world_mut();
+		world.query::<&KittyImage>().iter(world).count().xpect_eq(1);
 	}
 
 	/// A supported terminal transmits the PNG once and places it at its

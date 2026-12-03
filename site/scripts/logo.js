@@ -15,10 +15,11 @@
 //
 // Lengths are in grid units, the distance between neighbouring horizontal lines.
 //
-// A classic script, no `import` or `export`, defining the one global
-// `BeetLogo`: the logo designer page loads it with `<script src>`, and the
-// entry's `<ScriptDerivation>` runs it, handed the `ThemeTones` resource, to
-// write the files `files` answers into `assets/logo`.
+// A drawing script (`DrawingScript` in beet_action) defining the one global
+// `BeetLogo`, whose `svg` and `files` each take `input = { props, ThemeTones }`:
+// the logo designer page loads it with `<script src>`, and the entry's
+// `<ScriptDerivation>` runs `files`, handed the `ThemeTones` resource, to write
+// the files it answers into `assets/logo`.
 const BeetLogo = (() => {
 	/** Every knob the logo has. */
 	const DEFAULTS = {
@@ -102,12 +103,13 @@ const BeetLogo = (() => {
 	const PARTS = ["left", "right", "bottom", "stem", "background"];
 
 	/**
-	 * The hex color `part` wears in `mode`, shifted `shift` tones, from `tones`,
-	 * every tone of each palette (`tones.primary[40]`) as a `<Theme>` derives
-	 * them.
+	 * The hex color `part` of `input.props` wears in `mode`, shifted `shift`
+	 * tones, from `input.ThemeTones`, every tone of each palette
+	 * (`ThemeTones.primary[40]`) as a `<Theme>` derives them.
 	 */
-	function color(params, tones, part, mode, shift = 0) {
-		const p = { ...DEFAULTS, ...params };
+	function color(input, part, mode, shift = 0) {
+		const p = { ...DEFAULTS, ...input.props };
+		const tones = input.ThemeTones;
 		const dark = mode === "dark";
 		const name = p[`${part}Palette`];
 		const palette = name === "neutral" ? (dark ? "neutral_dark" : "neutral_light") : name;
@@ -218,13 +220,14 @@ const BeetLogo = (() => {
 	}
 
 	/**
-	 * The logo as an svg document, colored from `tones` (see [`color`]). In
-	 * `auto` mode every paint is its light color, restyled to its dark one by an
-	 * embedded `prefers-color-scheme` rule, so one file follows the viewer, ie a
-	 * favicon.
+	 * The logo `input.props` describe as an svg document, colored from
+	 * `input.ThemeTones` (see [`color`]). In `auto` mode every paint is its
+	 * light color, restyled to its dark one by an embedded
+	 * `prefers-color-scheme` rule, so one file follows the viewer, ie a favicon.
 	 */
-	function svg(params = {}, tones, { tight = true, squareFit = false } = {}) {
-		const p = { ...DEFAULTS, ...params };
+	function svg(input, { tight = true, squareFit = false } = {}) {
+		const p = { ...DEFAULTS, ...input.props };
+		const drawn = { ...input, props: p };
 		const { beets, stem, center } = geometry(p);
 		// The loose preview leaves room for the zero-gap outline around the same pivot.
 		const framed = tight ? [...beets, stem] : [...beets, stem, ...geometry({ ...p, gap: 0 }).beets];
@@ -240,9 +243,9 @@ const BeetLogo = (() => {
 		const auto = p.mode === "auto";
 		const darkRules = [];
 		const paint = (slot, property, part, shift = 0) => {
-			const light = color(p, tones, part, auto ? "light" : p.mode, shift);
+			const light = color(drawn, part, auto ? "light" : p.mode, shift);
 			if (!auto) return `${property}="${light}"`;
-			darkRules.push(`.beet-${slot}{${property}:${color(p, tones, part, "dark", shift)}}`);
+			darkRules.push(`.beet-${slot}{${property}:${color(drawn, part, "dark", shift)}}`);
 			return `${property}="${light}" class="beet-${slot}"`;
 		};
 		const fill = (slot, part) =>
@@ -297,18 +300,20 @@ ${beetPaths}
 	}
 
 	/**
-	 * Transparent logo artwork and the unpadded tab sources.
-	 * The entry's `<ScriptDerivation>` supplies the `ThemeTones` resource.
+	 * Transparent logo artwork and the unpadded tab sources of `input.props`,
+	 * by file name. The entry's `<ScriptDerivation>` supplies the `ThemeTones`
+	 * resource.
 	 */
-	function files({ ThemeTones: tones }, params = {}) {
-		const published = { ...params, backgroundOpacity: 0 };
+	function files(input) {
+		const published = { ...input.props, backgroundOpacity: 0 };
 		const tab = { ...published, zoom: 1, padding: 0 };
+		const draw = (props, options) => svg({ ...input, props }, options);
 		return {
-			"logo.svg": svg({ ...published, mode: "auto" }, tones),
-			"logo-light.svg": svg({ ...published, mode: "light" }, tones),
-			"logo-dark.svg": svg({ ...published, mode: "dark" }, tones),
-			"tab-light.svg": svg({ ...tab, mode: "auto" }, tones, { squareFit: true }),
-			"tab-dark.svg": svg({ ...tab, mode: "dark" }, tones, { squareFit: true }),
+			"logo.svg": draw({ ...published, mode: "auto" }),
+			"logo-light.svg": draw({ ...published, mode: "light" }),
+			"logo-dark.svg": draw({ ...published, mode: "dark" }),
+			"tab-light.svg": draw({ ...tab, mode: "auto" }, { squareFit: true }),
+			"tab-dark.svg": draw({ ...tab, mode: "dark" }, { squareFit: true }),
 		};
 	}
 

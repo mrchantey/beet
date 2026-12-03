@@ -495,7 +495,9 @@ mod test {
 	/// The editor previews the live use where it stands, held inert while
 	/// open, its pane a portal to what the use built, and moving on lets it
 	/// behave again.
-	#[beet_core::test]
+	// builds a whole editor, past the default budget on wasm's one runner
+	// thread when the suite's neighbours are in flight with it
+	#[beet_core::test(timeout_ms = 15_000)]
 	async fn previews_the_live_use_inert() {
 		let (mut world, _) = test_ext::editor().await;
 		let preview = preview(&mut world);
@@ -514,7 +516,9 @@ mod test {
 	/// A scene with no live use apart from the editor, the entry holding it,
 	/// is previewed by a fresh use under the running tree's root, inert, and
 	/// despawned when the editor moves on.
-	#[beet_core::test]
+	// builds a whole editor, past the default budget on wasm's one runner
+	// thread when the suite's neighbours are in flight with it
+	#[beet_core::test(timeout_ms = 15_000)]
 	async fn previews_a_fresh_use_of_an_unused_scene() {
 		let (mut world, _) = test_ext::editor().await;
 		test_ext::open(&mut world, "main.bsx").await;
@@ -605,7 +609,9 @@ mod test {
 	/// An edit button opens the editor on the document it names, and one
 	/// naming none arms point and edit, the next thing pointed at opening the
 	/// scene that built it with it selected.
-	#[beet_core::test]
+	// builds a whole editor, past the default budget on wasm's one runner
+	// thread when the suite's neighbours are in flight with it
+	#[beet_core::test(timeout_ms = 15_000)]
 	async fn edit_buttons_open_the_editor() {
 		let (mut world, _) = test_ext::editor_over(
 			r#"<div><Instance document="./page"/><SceneEditor/><EditButton document="main.bsx">edit</EditButton><EditButton>point</EditButton></div>"#,

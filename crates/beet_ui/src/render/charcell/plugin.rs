@@ -162,7 +162,11 @@ impl Plugin for CharcellPlugin {
 			// one-frame alt-text flash.
 			.add_systems(
 				PostParseTree,
-				(attach_kitty_images, render_image_errors)
+				(
+					revisit_changed_images,
+					attach_kitty_images,
+					render_image_errors,
+				)
 					.chain()
 					.before(ResolveStylesSet),
 			)

@@ -11,8 +11,9 @@
 //! shares, [`controls`] the authored form controls,
 //! [`schema_ui`] the ones a schema generates, [`scene_editor`] the ones that
 //! edit the scene a page is, [`chrome`] the page frame, [`browser`] the
-//! web-target `<style>`/`<script>` emitters, and [`debug`] the ones that
-//! surface the running app to whoever is working on it. Everything is
+//! web-target `<style>`/`<script>` emitters, [`debug`] the ones that
+//! surface the running app to whoever is working on it, and, with
+//! `scripting`, `ScriptPicture` the picture a drawing script draws. Everything is
 //! re-exported flat, so an author names a widget, not its domain.
 //!
 //! **Reactive substrate.** State lives in documents:
@@ -67,6 +68,9 @@ mod mermaid;
 #[cfg(feature = "scene")]
 pub(crate) mod scene_editor;
 mod schema_ui;
+// a drawing script runs on beet_action's `Script`
+#[cfg(feature = "scripting")]
+mod script_picture;
 /// Shared harness for the widget tests.
 #[cfg(test)]
 pub(crate) mod test_ext;
@@ -89,6 +93,8 @@ pub use mermaid::*;
 #[cfg(feature = "scene")]
 pub use scene_editor::*;
 pub use schema_ui::*;
+#[cfg(feature = "scripting")]
+pub use script_picture::*;
 pub use toast::*;
 pub(crate) use widget_plugin::widget_plugin;
 // `button::Button` collides with bevy's deprecated `bevy::ui::widget::Button`,

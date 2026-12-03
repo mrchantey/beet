@@ -156,33 +156,9 @@ impl Derivation {
 		&self,
 		world: &World,
 	) -> Result<Vec<(ReflectName, Value)>> {
-		let registry = world.resource::<AppTypeRegistry>().read();
 		self.resources
 			.iter()
-			.map(|name| {
-				let registration = name
-					.carried_registration(&registry)
-					.filter(|registration| {
-						registration.data::<ReflectResource>().is_some()
-					})
-					.ok_or_else(|| {
-						bevyhow!(
-							"derived file `{}` reads the resource `{name}`, which is no registered resource",
-							self.path
-						)
-					})?;
-				let value = match reflect_ext::reflect_resource(world, registration)
-				{
-					Some(resource) => {
-						reflect_value_ext::reflect_to_value(resource.as_partial_reflect(), &registry)
-							.ok_or_else(|| {
-								bevyhow!("the resource `{name}` does not serialize")
-							})?
-					}
-					None => Value::Null,
-				};
-				(name.clone(), value).xok()
-			})
+			.map(|name| (name.clone(), name.read_resource(world)?).xok())
 			.collect()
 	}
 

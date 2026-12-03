@@ -2,11 +2,15 @@
 // serde, and JSON is the wire currency of every backend, so the `scripting`
 // feature pulls both (`serde` + `json`) and one gate serves them.
 #[cfg(feature = "scripting")]
+mod drawing_script;
+#[cfg(feature = "scripting")]
 mod script;
 #[cfg(feature = "scripting")]
 mod script_action;
 #[cfg(feature = "scripting")]
 mod script_config;
+#[cfg(feature = "scripting")]
+pub use drawing_script::*;
 #[cfg(feature = "scripting")]
 pub use script::*;
 #[cfg(feature = "scripting")]

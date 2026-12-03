@@ -1,5 +1,6 @@
 //! [`ReflectName`]: a type as reflection names it.
 use crate::prelude::*;
+use bevy::ecs::component::ComponentId;
 use bevy::reflect::TypePath;
 use bevy::reflect::TypePathTable;
 use bevy::reflect::TypeRegistration;
@@ -71,6 +72,48 @@ impl ReflectName {
 	/// one a document wrote.
 	pub fn names(&self, path: &TypePathTable) -> bool {
 		self.as_str() == path.path() || self.as_str() == path.short_path()
+	}
+
+	/// The [`ComponentId`] of the reflected resource this names in `world`,
+	/// `None` where it names none or the resource was never initialized, so
+	/// its change ticks can be read.
+	pub fn resource_id(&self, world: &World) -> Option<ComponentId> {
+		let registry = world.resource::<AppTypeRegistry>().read();
+		self.carried_registration(&registry)
+			.filter(|registration| {
+				registration.data::<ReflectResource>().is_some()
+			})
+			.and_then(|registration| {
+				world.components().get_id(registration.type_id())
+			})
+	}
+
+	/// The resource this names as `world` holds it now, serialized: a
+	/// resource absent from the world reads as [`Value::Null`], so its arrival
+	/// is a change of value.
+	///
+	/// # Errors
+	/// Errors when this names no registered resource, or it does not
+	/// serialize.
+	#[cfg(feature = "serde")]
+	pub fn read_resource(&self, world: &World) -> Result<Value> {
+		let registry = world.resource::<AppTypeRegistry>().read();
+		let registration = self
+			.carried_registration(&registry)
+			.filter(|registration| {
+				registration.data::<ReflectResource>().is_some()
+			})
+			.ok_or_else(|| bevyhow!("`{self}` names no registered resource"))?;
+		match reflect_ext::reflect_resource(world, registration) {
+			Some(resource) => reflect_value_ext::reflect_to_value(
+				resource.as_partial_reflect(),
+				&registry,
+			)
+			.ok_or_else(|| {
+				bevyhow!("the resource `{self}` does not serialize")
+			}),
+			None => Value::Null.xok(),
+		}
 	}
 }
 

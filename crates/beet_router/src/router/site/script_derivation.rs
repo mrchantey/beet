@@ -1,23 +1,18 @@
-//! Files a script derives from resources of the world, ie a logo drawn in the
-//! brand colors.
+//! Files a drawing script derives from resources of the world, ie a logo
+//! drawn in the brand colors.
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use std::collections::BTreeMap;
 
 /// `<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files"
-/// dir="assets/logo" resources={["ThemeTones"]}/>`: the text files a script
-/// answers, derived into `dir` in the store this entity resolves by ancestry.
+/// dir="assets/logo" resources={["ThemeTones"]}/>`: the text files a
+/// [`DrawingScript`] answers, derived into `dir` in the store this entity
+/// resolves by ancestry.
 ///
-/// `src` is a classic script, no `import` or `export`, so a page can load the
-/// very same file with `<script src>` and draw live what is derived here. Run
-/// as the body of the derivation, it is followed by `return <call>(input)`,
-/// the call answering an object of file path, relative to `dir`, to text. Its
-/// `input` holds each
-/// of `resources` by the name it is declared by, serialized as the world holds
-/// it ([`Derivation::read_resources`]), ie `input.ThemeTones.primary[40]`. It
-/// runs pure, with no `world` bridge, since a derived file depends on what its
-/// provenance names and nothing else.
+/// The drawing is called with an empty `props`, so it draws its defaults, and
+/// each of `resources` beside it, and answers an object of file path, relative
+/// to `dir`, to text. A page can load the same script with `<script src>` and
+/// draw live what is derived here, or show it as a `ScriptPicture`.
 ///
 /// The declaration is its own producing action. Its [`Derivation`] is
 /// `<dir>/<src stem>.derived.json`, listing every file written, its input the
@@ -31,10 +26,10 @@ use std::collections::BTreeMap;
 #[reflect(Component, Default)]
 #[component(on_add = hook_ext::component_hook(ScriptDerivation::declare_derivation))]
 pub async fn ScriptDerivation(
-	/// The script, a classic script answering `call`.
+	/// The drawing script, a classic script answering `call`.
 	#[field]
 	src: FwdPath,
-	/// The expression the script answers with, called with its input.
+	/// The function the script draws with, ie `BeetLogo.files`.
 	#[field]
 	call: SmolStr,
 	/// The directory the files are written into.
@@ -57,21 +52,14 @@ pub async fn ScriptDerivation(
 		.world()
 		.with(move |world: &mut World| derivation.read_resources(world))
 		.await?
-		.into_iter()
-		.map(|(name, value)| (SmolStr::from(name), value))
-		.collect::<Map>();
-	let body = format!(
-		"{{\n{}\nreturn {}(input);\n}}",
-		str::from_utf8(&source)?,
-		declaration.call
-	);
-	let config = ScriptConfig {
-		world: false,
-		..default()
-	};
-	let files = Script::<Value, BTreeMap<FwdPath, String>>::new(body)
-		.run(Value::Map(input), cx.world().clone(), &config)
-		.await?;
+		.xmap(|resources| {
+			DrawingScript::input(Value::Map(default()), resources)
+		})?;
+	let files =
+		DrawingScript::new(str::from_utf8(&source)?, declaration.call.clone())
+			.draw(input, cx.world().clone())
+			.await?
+			.into_files()?;
 	let mut outputs = DerivationOutputs::default();
 	for (path, text) in files {
 		outputs
@@ -145,18 +133,31 @@ mod test {
 	/// A world with the theme's tones, declaring a derivation of `script` into
 	/// `out` handed them, in a temp store.
 	fn setup(script: &str) -> (World, Entity, BlobStore) {
+		setup_with(
+			Theme {
+				primary: Some(Color::srgb_u8(0x00, 0x6c, 0x4f)),
+				..default()
+			},
+			script,
+			"Swatch.files",
+		)
+	}
+
+	/// [`setup`] in `theme`, the derivation drawing with `call`.
+	fn setup_with(
+		theme: Theme,
+		script: &str,
+		call: &str,
+	) -> (World, Entity, BlobStore) {
 		let mut world =
 			(AsyncPlugin, material::MaterialStylePlugin).into_world();
-		world.insert_resource(Theme {
-			primary: Some(Color::srgb_u8(0x00, 0x6c, 0x4f)),
-			..default()
-		});
+		world.insert_resource(theme);
 		world.flush();
 		let store = BlobStore::temp();
 		let entity = world
 			.spawn(ScriptDerivation {
 				src: SRC,
-				call: "Swatch.files".into(),
+				call: call.into(),
 				dir: fwd_path!("out"),
 				resources: vec!["ThemeTones".into()],
 			})
@@ -206,6 +207,45 @@ mod test {
 			.xpect_eq(Freshness::Revalued("ThemeTones".into()));
 	}
 
+	/// The logo the site publishes, drawn by its own script in its own theme
+	/// (`site/main.bsx`), so a change to `logo.js` that moves a published byte
+	/// fails here.
+	#[beet_core::test]
+	async fn draws_the_site_logo_unchanged() {
+		let hex = |hex: &str| Some(Color::from(Srgba::hex(hex).unwrap()));
+		let (mut world, entity, store) = setup_with(
+			Theme {
+				color: Color::from(Srgba::hex("#006c4f").unwrap()),
+				primary: hex("#006c4f"),
+				secondary: hex("#f028a8"),
+				tertiary: hex("#ea8a0c"),
+				neutral_light: hex("#f7edcf"),
+				neutral_dark: hex("#1b1c1c"),
+				neutral_variant: hex("#6a7772"),
+				error: hex("#de3730"),
+				..default()
+			},
+			include_str!("../../../../../site/scripts/logo.js"),
+			"BeetLogo.files",
+		);
+		ensure(&mut world, entity, &store).await.unwrap();
+		let mut drawn = Vec::new();
+		for name in [
+			"logo.svg",
+			"logo-light.svg",
+			"logo-dark.svg",
+			"tab-light.svg",
+			"tab-dark.svg",
+		] {
+			let bytes = store
+				.get(&fwd_path!("out").join(&FwdPath::new(name).unwrap()))
+				.await
+				.unwrap();
+			drawn.push(format!("{name}\n{}", str::from_utf8(&bytes).unwrap()));
+		}
+		drawn.join("\n").xpect_snapshot();
+	}
+
 	#[beet_core::test]
 	async fn writes_nested_files() {
 		let (mut world, entity, store) =
@@ -232,6 +272,17 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_false();
+	}
+
+	#[beet_core::test]
+	async fn refuses_one_text() {
+		let (mut world, entity, store) =
+			setup("const Swatch = { files: () => '<svg/>' };");
+		ensure(&mut world, entity, &store)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("object of file path to text was wanted");
 	}
 
 	#[beet_core::test]

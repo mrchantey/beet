@@ -415,6 +415,39 @@ impl Value {
 			})
 	}
 
+	/// Assign `value` at a path of map keys, replacing what is there, a missing
+	/// or null parent becoming a map: a dotted field assignment.
+	///
+	/// ## Errors
+	/// Errors where a parent is neither a map nor null, or the path holds a
+	/// list index, since an assignment never invents a list element.
+	pub fn set_path(
+		&mut self,
+		path: &[FieldSegment],
+		value: impl Into<Value>,
+	) -> Result {
+		let slot = path.iter().try_fold(self, |current, segment| {
+			let FieldSegment::ObjectKey(key) = segment else {
+				bevybail!(
+					"`{}` assigns a list element, assign the whole list instead",
+					path.into_field_path()
+				);
+			};
+			if current.is_null() {
+				*current = Value::Map(default());
+			}
+			let map = current.as_map_mut().map_err(|_| {
+				bevyhow!(
+					"`{}` assigns into `{key}`'s parent, which is no map",
+					path.into_field_path()
+				)
+			})?;
+			map.entry(key.clone()).or_insert(Value::Null).xok()
+		})?;
+		*slot = value.into();
+		Ok(())
+	}
+
 	/// Pushes a value onto this list.
 	pub fn push(&mut self, value: impl Into<Value>) -> Result {
 		self.as_list_mut()?.push(value.into()).xok()
@@ -877,6 +910,41 @@ mod test {
 	fn hash(value: &Value) -> u64 {
 		use core::hash::BuildHasher;
 		FixedHasher.hash_one(value)
+	}
+
+	#[crate::test]
+	fn set_path_assigns_through_missing_parents() {
+		let mut value = value!({ "gap": 1, "stem": null });
+		value
+			.set_path(&FieldPath::parse("stem.at").into_inner(), 0.5)
+			.unwrap();
+		value
+			.set_path(&FieldPath::parse("gap").into_inner(), 0)
+			.unwrap();
+		value
+			.set_path(&FieldPath::parse("leaf.color.tone").into_inner(), 40)
+			.unwrap();
+		value.xpect_eq(value!({
+			"gap": 0,
+			"stem": { "at": 0.5 },
+			"leaf": { "color": { "tone": 40 } }
+		}));
+	}
+
+	#[crate::test]
+	fn set_path_refuses_a_scalar_parent_and_an_index() {
+		let mut value = value!({ "gap": 1, "items": [1] });
+		value
+			.set_path(&FieldPath::parse("gap.at").into_inner(), 0)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no map");
+		value
+			.set_path(&FieldPath::parse("items.[0]").into_inner(), 0)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("list element");
+		value.xpect_eq(value!({ "gap": 1, "items": [1] }));
 	}
 
 	/// Equality, hashing and ordering agree on every pair: both integer

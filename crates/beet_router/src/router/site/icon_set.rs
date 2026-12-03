@@ -730,7 +730,9 @@ mod test {
 		.into_rgba8()
 	}
 
-	#[beet_core::test]
+	// encodes the whole set twice, past the default budget under a loaded
+	// debug build
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn derives_the_set_idempotently() {
 		// wider than tall, so the square icons letterbox it
 		let (mut world, entity, store) = setup(png(768, 512, 0));
