@@ -26,11 +26,12 @@ static REGISTRY: LazyLock<Mutex<HashMap<SmolStr, Weak<InMemoryInner>>>> =
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let store = BlobStore::new(InMemoryBlobStore::new());
 /// store.insert(&fwd_path!("hello.txt"), "world").await?;
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 ///
 /// Every backing has a name: [`named`](Self::named) joins the backing of that

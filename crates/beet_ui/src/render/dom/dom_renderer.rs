@@ -1016,6 +1016,7 @@ mod test {
 	#[cfg(feature = "markdown")]
 	#[beet_core::test(browser)]
 	fn a_markdown_page_adopts_untouched() {
+		use beet_scene::prelude::ParseContext;
 		let mut app = dom_app();
 		let host = app.world_mut().spawn_empty().id();
 		let markdown = MediaBytes::new_markdown(

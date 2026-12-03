@@ -181,6 +181,12 @@ impl JsEnvironment {
 	pub fn has_fs(&self) -> bool {
 		matches!(self, JsEnvironment::Deno | JsEnvironment::Node)
 	}
+
+	/// Whether this runtime has the browser's `indexedDB`, ie a tab or its
+	/// service worker. Deno, Node and a Cloudflare Worker have none.
+	pub fn has_indexed_db(&self) -> bool {
+		matches!(self, JsEnvironment::Browser | JsEnvironment::ServiceWorker)
+	}
 }
 
 /// Whether the host defines a (non-function) global of the given name, eg the

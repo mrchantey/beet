@@ -307,7 +307,11 @@ mod test {
 	/// A watched world boots its page's runtime watching only where the
 	/// channel exists: without a `ClientIoRoute` the runtime would retry a
 	/// socket nothing serves.
-	#[cfg(feature = "client_io")]
+	#[cfg(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
 	#[beet_core::test]
 	fn watches_only_over_a_served_channel() {
 		let boots_watching = |route: bool| {

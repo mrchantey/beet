@@ -195,11 +195,12 @@ impl BlobStore {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// store.insert(&fwd_path!("file.txt"), "content").await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn insert(
 		&self,
@@ -215,11 +216,12 @@ impl BlobStore {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// store.try_insert(&fwd_path!("file.txt"), "content").await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn try_insert(
 		&self,
@@ -239,11 +241,12 @@ impl BlobStore {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// let all_data = store.get_all().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	///
 	/// # Caution

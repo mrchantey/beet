@@ -931,7 +931,7 @@ required-features = ["router", "style", "http_server", "testing", "webdriver"]
 name = "live_reload_browser"
 path = "tests/live_reload_browser.rs"
 harness = false
-required-features = ["router", "markdown", "fs", "rand", "client_io", "scene", "testing", "webdriver", "compile"]
+required-features = ["router", "markdown", "json", "fs", "rand", "client_io", "scene", "testing", "webdriver", "compile"]
 
 [[bench]]
 name = "bevy_coldstart"

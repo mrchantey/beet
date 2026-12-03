@@ -74,6 +74,17 @@ impl BrowserHost {
 	/// server. Fails unless the wasm runtimes the page boots are built, naming
 	/// the recipe.
 	pub async fn serve(store: BlobStore, entry: &str, command: &str) -> Self {
+		Self::serve_with(store, entry, command, default()).await
+	}
+
+	/// [`serve`](Self::serve) in a browser launched with `opts`, ie scripts
+	/// disabled.
+	pub async fn serve_with(
+		store: BlobStore,
+		entry: &str,
+		command: &str,
+		opts: NewSessionOptions,
+	) -> Self {
 		for runtime in Self::RUNTIMES {
 			let runtime = AbsPath::new_workspace_rel(runtime).unwrap();
 			if !fs_ext::exists(&runtime).unwrap_or_default() {
@@ -85,7 +96,8 @@ impl BrowserHost {
 		}
 		let origin = Store::new_vec();
 		let page =
-			Self::serve_entry(store.clone(), entry, command, origin).await;
+			Self::serve_entry(store.clone(), entry, command, origin, opts)
+				.await;
 		let console = page.console().await.unwrap();
 		let responses = page.responses().await.unwrap();
 		Self {
@@ -112,40 +124,46 @@ impl BrowserHost {
 		entry: &str,
 		command: &str,
 		origin: Store<Vec<String>>,
+		opts: NewSessionOptions,
 	) -> PageHarness {
 		let entry = entry.to_string();
 		let request = Request::from_cli_str(
 			format!("{command} --server=http --port=0").trim(),
 		);
-		PageHarness::serve_app(move |app| {
-			app.add_plugins((
-				RouterPlugin,
-				material::MaterialStylePlugin::default(),
-			))
-			.add_observer(move |ev: On<EndExchange>| {
-				origin.push(ev.path.clone());
-			});
-			// the primary registration the binary spawns: it serves the
-			// page and boots the web runtime the page names
-			app.world_mut().spawn(
-				crate_registration!()
-					.with_feature("tui")
-					.with_feature("web")
-					.with_skip_prefix(),
-			);
-			app.world_mut().run_async_local(async move |world| {
-				let resolved =
-					ResolvedEntry::source(store, FwdPath::new(entry.as_str())?);
-				let root = entry_build::load_entry(
-					&world,
-					&resolved,
-					BlobCache::new(BlobStore::temp()),
-					(PackageStore, Inert),
-				)
-				.await?;
-				CallOnReady::call(world.entity(root), request).await
-			});
-		})
+		PageHarness::serve_app_with_opts(
+			move |app| {
+				app.add_plugins((
+					RouterPlugin,
+					material::MaterialStylePlugin::default(),
+				))
+				.add_observer(move |ev: On<EndExchange>| {
+					origin.push(ev.path.clone());
+				});
+				// the primary registration the binary spawns: it serves the
+				// page and boots the web runtime the page names
+				app.world_mut().spawn(
+					crate_registration!()
+						.with_feature("tui")
+						.with_feature("web")
+						.with_skip_prefix(),
+				);
+				app.world_mut().run_async_local(async move |world| {
+					let resolved = ResolvedEntry::source(
+						store,
+						FwdPath::new(entry.as_str())?,
+					);
+					let root = entry_build::load_entry(
+						&world,
+						&resolved,
+						BlobCache::new(BlobStore::temp()),
+						(PackageStore, Inert),
+					)
+					.await?;
+					CallOnReady::call(world.entity(root), request).await
+				});
+			},
+			opts,
+		)
 		.await
 		.unwrap()
 	}

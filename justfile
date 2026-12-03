@@ -540,7 +540,7 @@ test-live-reload-browser *args:
 	just _test-live-reload-browser {{ args }}
 
 _test-live-reload-browser *args:
-	cargo test --test live_reload_browser --features "router markdown fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
+	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
 # The todo app's six cases in an in-process terminal.
 test-dynamic-view *args:

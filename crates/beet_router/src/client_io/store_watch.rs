@@ -125,8 +125,10 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	#[cfg(not(target_arch = "wasm32"))]
 	use beet_net::sockets::*;
 	// explicit: `sockets::Message` must win over bevy's `Message` trait
+	#[cfg(not(target_arch = "wasm32"))]
 	use beet_net::sockets::Message;
 
 	/// A change to the package store reaches every client as a store change
@@ -176,7 +178,7 @@ mod test {
 	/// A package of `documents` served from memory over a free port, its
 	/// entry `main.bsx` serving `/package` and the channel, as a launch
 	/// serves it: answers the origin and the store, which emits each write.
-	#[cfg(feature = "compile")]
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	async fn serve_package(documents: &[(&str, &str)]) -> (Url, BlobStore) {
 		let port = HttpServer::free_port().unwrap();
 		let memory = InMemoryBlobStore::new();
@@ -227,7 +229,7 @@ mod test {
 	}
 
 	/// The documents [`serve_package`]'s entry uses.
-	#[cfg(feature = "compile")]
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	const CARDS: &[(&str, &str)] =
 		&[("Card.bsx", "<i>first</i>"), ("Other.bsx", "<b>other</b>")];
 
@@ -235,7 +237,7 @@ mod test {
 	/// channel of the server serving it, reloads the use of a document the
 	/// server's edit changed, nothing else reloading and nothing fetched
 	/// again by hand: one store change reaching a runtime in another world.
-	#[cfg(feature = "compile")]
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn a_runtime_over_http_follows_its_server() {
 		use beet_scene::prelude::*;
@@ -304,7 +306,7 @@ mod test {
 	/// of it writes an edited scene into the fork's local half, quickly, and
 	/// a fresh fork over the same halves reads the edit back in front of the
 	/// published package, which the server holds as it was.
-	#[cfg(feature = "compile")]
+	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn an_edit_through_a_served_fork_reads_back() {
 		use beet_scene::prelude::*;

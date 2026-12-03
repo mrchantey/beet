@@ -14,13 +14,14 @@ use bytes::Bytes;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let store = BlobStore::temp();
 /// let blob = store.blob(fwd_path!("my-file.txt"));
 /// blob.insert("hello world").await?;
 /// let data = blob.get().await?;
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 #[derive(Debug, Clone, Component, Get, Deref)]
 pub struct Blob {
@@ -96,11 +97,12 @@ impl Blob {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let blob = BlobStore::temp().blob(fwd_path!("doc.txt"));
 	/// blob.insert("content").await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn insert(&self, body: impl Into<Bytes>) -> Result {
 		self.store.insert(&self.path, body.into()).await
@@ -122,12 +124,13 @@ impl Blob {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let blob = BlobStore::temp().blob(fwd_path!("doc.txt"));
 	/// blob.insert("hello").await?;
 	/// let data = blob.get().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn get(&self) -> Result<Bytes> {
 		self.store.get(&self.path).await
@@ -147,11 +150,12 @@ impl Blob {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let blob = BlobStore::temp().blob(fwd_path!("doc.txt"));
 	/// let exists = blob.exists().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn exists(&self) -> Result<bool> {
 		self.store.exists(&self.path).await
@@ -164,12 +168,13 @@ impl Blob {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let blob = BlobStore::temp().blob(fwd_path!("doc.txt"));
 	/// blob.insert("temp").await?;
 	/// blob.remove().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn remove(&self) -> Result { self.store.remove(&self.path).await }
 
@@ -180,13 +185,14 @@ impl Blob {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let blob = BlobStore::temp().blob(fwd_path!("doc.txt"));
 	/// if let Some(url) = blob.public_url().await? {
 	///     println!("Public URL: {url}");
 	/// }
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub async fn public_url(&self) -> Result<Option<String>> {
 		self.store.public_url(&self.path).await

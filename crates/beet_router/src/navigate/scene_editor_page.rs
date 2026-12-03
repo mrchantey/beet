@@ -166,7 +166,9 @@ mod test {
 	<Route path="edit" {SceneEditorPage}><SceneEditor/></Route>
 </Router>"#;
 
-	/// The entry loaded over a page, answering the world and its router.
+	/// The entry loaded over a page, answering the world and its router. A
+	/// compile and a full editor, so a case driving it takes a longer timeout:
+	/// the wasm runner interleaves every case on one thread.
 	async fn load() -> (World, Entity) {
 		let mut world = (
 			AsyncPlugin,
@@ -213,7 +215,7 @@ mod test {
 	/// The editor opens what its url names, its scene and the entity
 	/// selected in it, a reload of the url keeping it open, and a url naming
 	/// no document closes it on the picker alone.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn opens_what_its_url_names() {
 		let (mut world, root) = load().await;
 		let target = SceneTarget {
@@ -253,7 +255,7 @@ mod test {
 	/// A check over the routes scans the editor's page as it stands rather
 	/// than requesting it, so the editor stays open: a bare request would
 	/// name no document and close it on every surface sharing the page.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_check_leaves_the_editor_open() {
 		let (mut world, root) = load().await;
 		get(&mut world, root, "/edit?document=page.bsx").await;
@@ -280,7 +282,7 @@ mod test {
 
 	/// Asking for the editor navigates each in-world navigator to its url,
 	/// which opens it.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn asking_navigates_to_its_url() {
 		let (mut world, root) = load().await;
 		let navigator = world.spawn(Navigator::in_world(root, "/")).id();

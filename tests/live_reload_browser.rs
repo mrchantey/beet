@@ -59,25 +59,41 @@ fn index_md(body: &str) -> String {
 
 /// The entry booting itself in the tab: it publishes its package at
 /// `/package` and the wasm runtime at `/wasm`, and the shell's `<Wasm/>`
-/// boots the same entry under `--server=dom` at once.
+/// boots the same entry under `--server=dom` at once. Each page load records
+/// a visit, so a case sees which loads the tab announces.
 fn runtime_bsx(port: u16) -> String {
 	format!(
 		r#"<CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
+<InMemoryTableStore {{PackageTableStore}}/>
 <Router {{Layout(Document("templates/Shell.bsx"))}}>
 	<ServeBlobs prefix="package"/>
 	<AssetsDir src="wasm" prefix="wasm"/>
 	<ClientIoRoute/>
+	<ServerIslands/>
+	<RecordVisit/>
 	<RoutesDir src="routes"/>
 </Router>
 </CallOnReady>"#
 	)
 }
 
-/// The runtime fixture's document shell.
+/// The runtime fixture's document shell, recording each page load.
 const SHELL_BSX: &str = r#"<AppShell>
 	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
 	<slot/>
+	<VisitRecorder/>
 </AppShell>"#;
+
+/// How many page-load records this document has sent.
+async fn records_sent(page: &Page) -> usize {
+	page.evaluate_value(
+		"performance.getEntriesByType('resource').filter((entry) => entry.name.endsWith('/_visit')).length",
+	)
+	.await
+	.unwrap()
+	.as_i64()
+	.unwrap() as usize
+}
 
 /// The wasm runtime the runtime fixture's page boots, built by
 /// `just build-wasm-ui`.
@@ -295,7 +311,8 @@ async fn reloads_on_theme_edit() {
 
 /// A runtime booted in the tab follows an edit in place: the store change
 /// reaches its own channel, the package compiles again in the tab and the
-/// page repaints with no page load, so what the tab held survives it.
+/// page repaints with no page load, so what the tab held survives it and the
+/// load the document recorded is not recorded again.
 #[beet_core::test(timeout_ms = 120_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui`"]
 async fn a_runtime_follows_an_edit_in_place() {
@@ -325,6 +342,15 @@ async fn a_runtime_follows_an_edit_in_place() {
 	.await
 	.unwrap();
 	page.evaluate("window.kept = true").await.unwrap();
+	poll_ext::poll_async(async || {
+		Ok(match records_sent(&page).await {
+			0 => ControlFlow::Continue(()),
+			_ => ControlFlow::Break(()),
+		})
+	})
+	.await
+	.unwrap();
+	records_sent(&page).await.xpect_eq(1);
 
 	site.write("routes/index.md", index_md("second paint"));
 	// the package compiles again in the tab first, seconds on a loaded host
@@ -346,6 +372,10 @@ async fn a_runtime_follows_an_edit_in_place() {
 		.as_bool()
 		.unwrap()
 		.xpect_true();
+	// a page load is announced after the repaint settles, so a mistaken one
+	// would have been sent by now
+	time_ext::sleep(Duration::from_secs(2)).await;
+	records_sent(&page).await.xpect_eq(1);
 
 	page.kill().await.unwrap();
 }

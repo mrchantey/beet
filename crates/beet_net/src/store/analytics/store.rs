@@ -125,35 +125,6 @@ impl AnalyticsStore {
 		AnalyticsSummary::compose(&rollups, &events).xok()
 	}
 
-	/// The visits of everything recorded, [`summary`](Self::summary)'s count
-	/// read from the site-wide aggregates alone, one key a day: what a page
-	/// showing it can afford on every render.
-	pub async fn visits(&self) -> Result<usize> {
-		let last = self.last_rolled_day().await?;
-		let rollups = self.rollups();
-		let first = rollups.scan(Scan::default().limit(1)).await?;
-		let days = match (first.rows.first(), last) {
-			(Some(first), Some(last)) => {
-				let first = Date::parse(&first.date)?;
-				(0..=first.days_until(last))
-					.map(|days| first.add_days(days))
-					.collect()
-			}
-			_ => Vec::new(),
-		};
-		let sites = async_ext::try_join_all_bounded(
-			BlobStore::GET_ALL_CONCURRENCY,
-			days.into_iter()
-				.map(|date| rollups.get(Self::site_key(date))),
-		)
-		.await?
-		.into_iter()
-		.flatten()
-		.collect::<Vec<_>>();
-		let events = self.events_after(last).await?;
-		AnalyticsSummary::compose(&sites, &events).visits.xok()
-	}
-
 	/// The key of `date`'s site-wide aggregate.
 	fn site_key(date: Date) -> TableKey {
 		AnalyticsRollup::new(date.to_string(), AnalyticsScope::Site).key()

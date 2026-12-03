@@ -7,7 +7,7 @@ use beet_action::prelude::*;
 /// Opus encoded, reordered, decoded and played. Both devices are named, so
 /// nothing opens a microphone by default. Logs each second's peak levels
 /// and passes after `seconds`.
-#[action]
+#[action(local)]
 #[derive(Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn AudioLoopback(

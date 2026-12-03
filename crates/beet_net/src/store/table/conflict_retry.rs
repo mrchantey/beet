@@ -15,20 +15,22 @@ use beet_core::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let table = Table::<TableItem<u32>>::new(InMemoryTableStore::new());
 /// let item = TableItem::new(0);
 /// let key = item.key();
 /// table.push(item).await?;
 /// ConflictRetry::default()
-/// 	.run(async || {
+/// 	.run(|| async {
 /// 		let (mut row, cid) = table.get_with_cid(key.clone()).await?.unwrap();
 /// 		row.data += 1;
 /// 		table.put_if(row, Precondition::Matches(cid)).await
 /// 	})
 /// 	.await?;
-/// # Ok(())
-/// # }
+/// table.get(key).await?.unwrap().data.xpect_eq(1);
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 #[derive(Debug, Clone)]
 pub struct ConflictRetry {
@@ -57,9 +59,13 @@ impl ConflictRetry {
 	/// Run `attempt` until it succeeds, fails with anything but a conflict,
 	/// or conflicts on every attempt, which is an error naming the attempts
 	/// and the last conflict.
-	pub async fn run<O>(
+	///
+	/// `attempt` answers a future rather than being an `AsyncFnMut`, whose
+	/// borrowed future a caller needing a `Send` future (an action) cannot
+	/// name.
+	pub async fn run<O, Fut: Future<Output = Result<O>>>(
 		&self,
-		mut attempt: impl AsyncFnMut() -> Result<O>,
+		mut attempt: impl FnMut() -> Fut,
 	) -> Result<O> {
 		let mut backoff = self.backoff.stream();
 		let mut last = None;

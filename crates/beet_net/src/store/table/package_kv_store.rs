@@ -25,15 +25,23 @@ use serde::de::DeserializeOwned;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let kv = PackageKvStore::new(TableStore::new(InMemoryTableStore::new()));
 /// let key = Nsid::parse("org.beet.home#visitCount")?;
+/// // a missing counter starts at zero
 /// kv.increment(&key, 1).await?.xpect_eq(1);
 /// kv.get::<u64>(&key).await?.xpect_eq(Some(1));
 /// // a value written as one type is never read as another
 /// kv.get::<u32>(&key).await.unwrap_err();
-/// # Ok(())
-/// # }
+/// kv.get_entry(&key).await?.unwrap().r#type().xpect_eq(TypeName::of::<u64>());
+/// // a write swapping on a stale cid conflicts
+/// let (_, cid) = kv.get_with_cid::<u64>(&key).await?.unwrap();
+/// kv.increment(&key, 1).await?;
+/// kv.put_if(&key, &10u64, Precondition::Matches(cid)).await.unwrap_err();
+/// kv.put_if(&key, &10u64, Precondition::Absent).await.unwrap_err();
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 #[derive(Debug, Clone, SetWith)]
 pub struct PackageKvStore {
@@ -187,8 +195,8 @@ impl PackageKvStore {
 	/// there is none, swapping on the cid it read, answering the value
 	/// committed and its cid.
 	///
-	/// `func` reruns on every conflicting attempt, so it must be free of
-	/// side effects; an error from it aborts the update, nothing written.
+	/// `func` reruns on every conflicting attempt, so it is an [`Fn`], free
+	/// of side effects; an error from it aborts the update, nothing written.
 	///
 	/// ## Errors
 	/// Errors when the entry is of another type, `func` errors, the store
@@ -196,10 +204,10 @@ impl PackageKvStore {
 	pub async fn update<T: Serialize + DeserializeOwned>(
 		&self,
 		key: &Nsid,
-		mut func: impl FnMut(Option<T>) -> Result<T>,
+		func: impl Fn(Option<T>) -> Result<T>,
 	) -> Result<KvCommit<T>> {
 		self.retry
-			.run(async || {
+			.run(|| async {
 				let (current, precondition) =
 					match self.get_with_cid::<T>(key).await? {
 						Some((value, cid)) => {

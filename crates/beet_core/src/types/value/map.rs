@@ -15,10 +15,14 @@ use indexmap::IndexMap;
 /// use in fallible functions via `?`.
 ///
 /// Entries keep their **insertion order**, so a map read from a file iterates
-/// as the file did. A scene's `entities` map relies on that: its order is child
-/// order ([`SceneBody`]), a fact a hashed map would silently drop. Equality
-/// and [`Hash`] ignore order, and the generic serde form still sorts keys, so
-/// two maps holding the same entries stay equal however they were built.
+/// as the file did, and its serde form writes them in that order. A scene's
+/// `entities` map relies on that: its order is child order ([`SceneBody`]),
+/// a fact a hashed map or a sorted write would silently drop, so a body held
+/// as a value inside another keeps its order through every format but one
+/// whose data model sorts keys (DAG-CBOR). Equality and [`Hash`] ignore
+/// order, so two maps holding the same entries stay equal however they were
+/// built; a map whose bytes must be canonical is sorted first
+/// ([`Value::sort_maps`]).
 ///
 /// Its table is **seeded at random** ([`MapState`]) rather than with the
 /// fixed seed of beet's `HashMap`: a map's keys often come from untrusted
@@ -78,8 +82,8 @@ impl BuildHasher for MapState {
 	fn build_hasher(&self) -> FoldHasher<'static> { self.0.build_hasher() }
 }
 
-/// Serializes entries sorted by key, matching the deterministic
-/// [`Hash`], [`Ord`] and [`Display`] impls rather than insertion order.
+/// Serializes entries in insertion order, as [`Value::to_json_string`]
+/// writes them.
 #[cfg(feature = "serde")]
 impl ::serde::Serialize for Map {
 	fn serialize<S: ::serde::Serializer>(
@@ -87,10 +91,8 @@ impl ::serde::Serialize for Map {
 		serializer: S,
 	) -> core::result::Result<S::Ok, S::Error> {
 		use ::serde::ser::SerializeMap;
-		let mut entries: Vec<_> = self.0.iter().collect();
-		entries.sort_by_key(|(key, _)| key.as_str());
-		let mut map = serializer.serialize_map(Some(entries.len()))?;
-		for (key, value) in entries {
+		let mut map = serializer.serialize_map(Some(self.0.len()))?;
+		for (key, value) in self.0.iter() {
 			map.serialize_entry(key, value)?;
 		}
 		map.end()

@@ -61,6 +61,26 @@ impl PackageTableStore {
 /// Resolves the [`PackageTableStore`] of the package an entity belongs to:
 /// the root of the nearest [`PackageFiles`] at or above it, which must be the
 /// runtime's own package, the one rooted beside the [`PackageStore`].
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// let mut world = StorePlugin.into_world();
+/// let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+/// let tables = TableStore::new(InMemoryTableStore::new());
+/// world.spawn((ChildOf(root), tables.clone(), PackageTableStore));
+/// let widget = world.spawn(ChildOf(root)).id();
+/// world
+/// 	.with_state::<PackageTableStoreQuery, _>(|query| query.get(widget))
+/// 	.unwrap()
+/// 	.same(&tables)
+/// 	.xpect_true();
+/// // an entity of no package has no tables
+/// let stranger = world.spawn_empty().id();
+/// world
+/// 	.with_state::<PackageTableStoreQuery, _>(|query| query.get(stranger))
+/// 	.unwrap_err();
+/// ```
 #[derive(SystemParam)]
 pub struct PackageTableStoreQuery<'w, 's> {
 	files: AncestorQuery<'w, 's, &'static PackageFiles>,
@@ -334,7 +354,10 @@ mod test {
 					world.entity(declaration).insert(landed).await
 				};
 				let (resolved, landing) =
-					futures_lite::future::zip(resolving, landing).await;
+					beet_core::exports::futures_lite::future::zip(
+						resolving, landing,
+					)
+					.await;
 				landing.unwrap();
 				resolved.unwrap().same(&store).xpect_true();
 			})

@@ -11,11 +11,12 @@ use bevy::platform::sync::MutexGuard;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let tables = TableStore::new(InMemoryTableStore::new());
 /// tables.table::<TableItem<u32>>().push(TableItem::new(7)).await?;
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 ///
 /// - **Declared**, `<InMemoryTableStore/>` lands a [`TableStore`] beside it,

@@ -238,11 +238,12 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// store.insert(&fwd_path!("file.txt"), "content").await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result>;
 
@@ -271,11 +272,12 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// let paths = store.list().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>>;
 
@@ -290,14 +292,15 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// let listing = store.list_dir(&fwd_path!("2026")).await?;
 	/// for month in listing.dirs {
 	/// 	println!("{month}");
 	/// }
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
 		let this = self.box_clone();
@@ -324,11 +327,13 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
-	/// let data = store.get(&fwd_path!("file.txt")).await?;
-	/// # Ok(())
-	/// # }
+	/// store.insert(&fwd_path!("file.txt"), "hi").await?;
+	/// store.get(&fwd_path!("file.txt")).await?.xpect_eq("hi".as_bytes());
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>>;
 
@@ -365,11 +370,12 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// let exists = store.exists(&fwd_path!("file.txt")).await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>>;
 
@@ -379,11 +385,14 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
+	/// store.insert(&fwd_path!("file.txt"), "hi").await?;
 	/// store.remove(&fwd_path!("file.txt")).await?;
-	/// # Ok(())
-	/// # }
+	/// store.exists(&fwd_path!("file.txt")).await?.xpect_false();
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result>;
 
@@ -516,11 +525,12 @@ pub trait BlobProvider: StoreBackend {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// let url = store.public_url(&fwd_path!("file.txt")).await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn public_url(
 		&self,

@@ -53,7 +53,7 @@ A derived file is a document computed from declared sources and stored beside th
 
 | backend | atomic batches | secondary indexes | sql | a partition is | limits |
 | --- | --- | --- | --- | --- | --- |
-| `JsonTableStore` over a blob store (memory, fs, S3, R2, IndexedDB, local storage, `SqliteBlobStore`) | yes, the file replaced while it is the one read | yes, a sort | no | its own file, `<id>.json` | the blob store's object size; every operation reads its partition's file and a write rewrites it |
+| `JsonTableStore` over a blob store (memory, fs, S3, R2, IndexedDB, local storage, `SqliteBlobStore`) | yes, the file replaced while it is the one read | yes, a sort | no | its own file, `<id>.json` | the blob store's object size; every operation reads its partition's file and a write rewrites it, one writer of a process at a time |
 | `InMemoryTableStore` | yes, a copy swapped in | yes, a sort | no | its own map | process memory |
 | `SqliteStore` | yes, one transaction | yes, `json_extract` expression indexes | yes, `execute`/`query`/`SqlSelect` | its own file, `<dir>/<stem>/<id>.db` | none of its own |
 | `DynamoStore` | yes, `TransactWriteItems` | yes, four generic slots, eventually consistent | no | its `pk` | 100 writes a batch, 4 indexes a row type, 400KB an item |

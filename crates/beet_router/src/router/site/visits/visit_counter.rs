@@ -24,7 +24,7 @@ use beet_net::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # use beet_router::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let counter = VisitCounter::new(PackageKvStore::new(TableStore::new(
 /// 	InMemoryTableStore::new(),
 /// )));
@@ -34,8 +34,9 @@ use beet_net::prelude::*;
 /// counter.record(load).await?.xpect_eq(1);
 /// counter.record(Uuid::new_v4()).await?.xpect_eq(2);
 /// counter.count().await?.xpect_eq(2);
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 #[derive(Debug, Clone, SetWith)]
 pub struct VisitCounter {
@@ -111,7 +112,7 @@ impl VisitCounter {
 		let receipts = self.receipts();
 		let count = self
 			.retry
-			.run(async || {
+			.run(|| async {
 				// a load already counted answers its count
 				for day in [today, today.add_days(-1)] {
 					if let Some(receipt) =

@@ -247,8 +247,10 @@ impl<'w> TemplateBuilder<'w> {
 
 	/// Consume the builder, producing a [`SceneBody`] and the
 	/// [`TemplateEntityMap`] its keys came from, for the caller to retain.
-	pub fn build_mapped(self) -> Result<(SceneBody, TemplateEntityMap)> {
+	pub fn build_mapped(mut self) -> Result<(SceneBody, TemplateEntityMap)> {
 		self.log_skipped();
+		// by name, as each entity's components are
+		self.body.resources.sort_keys();
 		match self.error {
 			Some(error) => Err(error),
 			None => Ok((self.body, self.entity_map)),
@@ -413,6 +415,9 @@ impl<'w> TemplateBuilder<'w> {
 				resolved.insert(name, value);
 			}
 		}
+		// by name, so a save writes the same bytes however the world stored
+		// the entity
+		resolved.sort_keys();
 		resolved.xok()
 	}
 

@@ -18,13 +18,14 @@ use std::sync::Mutex;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let host = PartitionHost::memory("my-host");
 /// let store = TableStore::new(host.client().await?);
 /// let lobby = store.partition("lobby-42")?;
 /// lobby.table::<TableItem<u32>>().push(TableItem::new(7)).await?;
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 #[derive(Clone)]
 pub struct PartitionHost {

@@ -1445,8 +1445,11 @@ mod test {
 	}
 
 	/// A page declared in code has no file to track, so its drawn text is a
-	/// value, and a rebrand redraws the frame from the tones it reads.
-	#[beet_core::test]
+	/// value, and a rebrand redraws the frame from the tones it reads. It
+	/// derives the cards three times, so it takes a longer timeout: on the
+	/// wasm runner's one thread the icon set's cases hold it for seconds at
+	/// a time.
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn regenerates_a_page_declared_in_code() {
 		let (mut world, cards, store) = setup(&two_pages()).await;
 		let router = world.entity(cards).get::<ChildOf>().unwrap().parent();

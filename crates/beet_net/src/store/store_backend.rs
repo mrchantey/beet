@@ -22,11 +22,12 @@ pub trait StoreBackend: 'static + Send + Sync {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// let exists = store.store_exists().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>>;
 
@@ -36,11 +37,13 @@ pub trait StoreBackend: 'static + Send + Sync {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
-	/// store.store_create().await?;
-	/// # Ok(())
-	/// # }
+	/// // a temp store already exists
+	/// store.store_create().await.unwrap_err();
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	///
 	/// # Errors
@@ -53,11 +56,12 @@ pub trait StoreBackend: 'static + Send + Sync {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// store.store_try_create().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	fn store_try_create(&self) -> SendBoxedFuture<Result> {
 		let exists_fut = self.store_exists();
@@ -77,11 +81,12 @@ pub trait StoreBackend: 'static + Send + Sync {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let store = BlobStore::temp();
 	/// store.store_remove().await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	///
 	/// # Errors

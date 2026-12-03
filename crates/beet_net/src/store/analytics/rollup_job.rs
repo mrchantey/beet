@@ -527,8 +527,9 @@ mod test {
 			.unwrap()
 			.dates
 			.xpect_eq(vec![events[1].date()]);
-		store.summary(false).await.unwrap().page_views.xpect_eq(3);
-		store.visits().await.unwrap().xpect_eq(3);
+		let summary = store.summary(false).await.unwrap();
+		summary.page_views.xpect_eq(3);
+		summary.visits.xpect_eq(3);
 	}
 
 	/// The job resolves its package's tables and its archive field, and

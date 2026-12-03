@@ -677,6 +677,25 @@ pub(crate) mod test_package {
 	/// The `main.bsx` entry of `store` compiled, loaded inert and settled,
 	/// as a launch loads it, answering its root.
 	pub async fn load(world: &mut World, store: &BlobStore) -> Entity {
+		load_as(world, store, Inert).await
+	}
+
+	/// [`load`] a store of `files` as the runtime's own package, the one
+	/// reaching its package tables.
+	pub async fn load_own_files(
+		world: &mut World,
+		files: &[(&str, &str)],
+	) -> Entity {
+		let store = store(files).await;
+		load_as(world, &store, (Inert, PackageStore)).await
+	}
+
+	/// [`load`] with `root` landing on the entry's root.
+	async fn load_as(
+		world: &mut World,
+		store: &BlobStore,
+		root: impl 'static + Send + Bundle,
+	) -> Entity {
 		let resolved =
 			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx"));
 		let root = world
@@ -685,7 +704,7 @@ pub(crate) mod test_package {
 					&world,
 					&resolved,
 					BlobCache::new(BlobStore::temp()),
-					Inert,
+					root,
 				)
 				.await
 			})

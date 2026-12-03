@@ -167,7 +167,7 @@ mod test {
 /// ```sh
 /// cargo test -p beet_router --lib --all-features -- --include-ignored --include '*island_script*'
 /// ```
-#[cfg(all(test, feature = "webdriver"))]
+#[cfg(all(test, feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_test {
 	use super::*;
 	use beet_net::prelude::webdriver::*;

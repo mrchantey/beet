@@ -64,11 +64,12 @@ impl JsonTableStore {
 	/// ```
 	/// # use beet_core::prelude::*;
 	/// # use beet_net::prelude::*;
-	/// # async fn run() -> Result<()> {
+	/// # async_ext::block_on(async {
 	/// let tables = JsonTableStore::over(BlobStore::temp())?;
 	/// tables.table::<TableItem<u32>>().push(TableItem::new(7)).await?;
-	/// # Ok(())
-	/// # }
+	/// # Ok::<_, BevyError>(())
+	/// # })
+	/// # .unwrap();
 	/// ```
 	pub fn over(blobs: BlobStore) -> Result<TableStore> {
 		JsonTableProvider::new(blobs)?.xmap(TableStore::new).xok()
@@ -92,6 +93,11 @@ pub struct JsonTableProvider {
 	/// The files read or written through any partition of this declaration,
 	/// so a watcher tells them from the blobs beside them.
 	opened: Arc<Mutex<HashSet<FwdPath>>>,
+	/// One writer at a time per file in this process, so its writers take
+	/// turns rather than churning on a whole file's conflicts; the
+	/// conditional write still settles a writer in another process.
+	#[cfg(feature = "std")]
+	writing: Arc<Mutex<HashMap<FwdPath, Arc<async_lock::Mutex<()>>>>>,
 }
 
 impl JsonTableProvider {
@@ -119,6 +125,8 @@ impl JsonTableProvider {
 			blobs,
 			partition: None,
 			opened: default(),
+			#[cfg(feature = "std")]
+			writing: default(),
 		}
 		.xok()
 	}
@@ -175,6 +183,16 @@ impl JsonTableProvider {
 		func: impl Fn(&mut PartitionRows) -> Result<bool>,
 	) -> Result {
 		let file = self.file()?;
+		#[cfg(feature = "std")]
+		let turn = self
+			.writing
+			.lock()
+			.unwrap_or_else(|err| err.into_inner())
+			.entry(file.clone())
+			.or_default()
+			.clone();
+		#[cfg(feature = "std")]
+		let _turn = turn.lock().await;
 		loop {
 			let (mut partition, version) = self.read().await?;
 			if !func(&mut partition)? {
@@ -256,6 +274,8 @@ impl TableProvider for JsonTableProvider {
 		Box::new(Self {
 			blobs: self.blobs.clone(),
 			opened: self.opened.clone(),
+			#[cfg(feature = "std")]
+			writing: self.writing.clone(),
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
@@ -523,7 +543,11 @@ pub(crate) fn on_remove_json_tables(
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use alloc::sync::Arc;
 	use beet_core::prelude::*;
+	use bytes::Bytes;
+	use core::sync::atomic::AtomicUsize;
+	use core::sync::atomic::Ordering;
 
 	#[beet_core::test]
 	async fn memory_store() {
@@ -770,6 +794,131 @@ mod test {
 			.unwrap()
 			.len()
 			.xpect_eq(16);
+	}
+
+	/// REGRESSION: beet.org's local tables churned under a burst of page
+	/// loads, every request's analytics event and every visit rewriting one
+	/// file until it won, so visits took a minute and ran out of retries.
+	/// Writers through one handle take turns: each replaces the file once.
+	#[beet_core::test]
+	async fn writers_in_one_process_take_turns() {
+		let writes = Arc::new(AtomicUsize::new(0));
+		let blobs = BlobStore::new(CountingBlobs {
+			inner: Box::new(InMemoryBlobStore::new()),
+			writes: writes.clone(),
+		});
+		let rows = JsonTableStore::over(blobs)
+			.unwrap()
+			.table::<table_test::NamedRow>();
+		(0..16)
+			.map(|idx| {
+				let rows = rows.clone();
+				async move {
+					rows.push(table_test::NamedRow::new(format!("{idx}"), idx))
+						.await
+				}
+			})
+			.xmap(async_ext::try_join_all)
+			.await
+			.unwrap();
+		rows.list().await.unwrap().len().xpect_eq(16);
+		writes.load(Ordering::SeqCst).xpect_eq(16);
+	}
+
+	/// A blob store counting its conditional writes, landed or refused, each
+	/// yielding once as a write to a file would.
+	struct CountingBlobs {
+		inner: Box<dyn BlobProvider>,
+		writes: Arc<AtomicUsize>,
+	}
+
+	impl Clone for CountingBlobs {
+		fn clone(&self) -> Self {
+			Self {
+				inner: self.inner.box_clone(),
+				writes: self.writes.clone(),
+			}
+		}
+	}
+
+	impl StoreBackend for CountingBlobs {
+		fn id(&self) -> &'static str { "counting" }
+		fn describe(&self) -> String { self.inner.describe() }
+		fn region(&self) -> Option<String> { None }
+		fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
+			self.inner.store_exists()
+		}
+		fn store_create(&self) -> SendBoxedFuture<Result> {
+			self.inner.store_create()
+		}
+		fn store_remove(&self) -> SendBoxedFuture<Result> {
+			self.inner.store_remove()
+		}
+	}
+
+	impl BlobProvider for CountingBlobs {
+		fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
+		fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+			Box::new(Self {
+				inner: self.inner.with_subdir(path),
+				writes: self.writes.clone(),
+			})
+		}
+		fn base(&self) -> Box<dyn BlobProvider> { self.box_clone() }
+		fn root_key(&self) -> SmolStr { self.inner.root_key() }
+		fn insert(
+			&self,
+			path: &FwdPath,
+			body: Bytes,
+		) -> SendBoxedFuture<Result> {
+			self.inner.insert(path, body)
+		}
+		fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
+			self.inner.list()
+		}
+		fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
+			self.inner.get(path)
+		}
+		fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
+			self.inner.exists(path)
+		}
+		fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+			self.inner.remove(path)
+		}
+		fn public_url(
+			&self,
+			path: &FwdPath,
+		) -> SendBoxedFuture<Result<Option<String>>> {
+			self.inner.public_url(path)
+		}
+		fn conditional_writes(&self) -> bool { true }
+		fn get_versioned(
+			&self,
+			path: &FwdPath,
+		) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
+			self.inner.get_versioned(path)
+		}
+		fn insert_if(
+			&self,
+			path: &FwdPath,
+			body: Bytes,
+			condition: BlobCondition,
+		) -> SendBoxedFuture<Result<BlobVersion>> {
+			self.writes.fetch_add(1, Ordering::SeqCst);
+			let write = self.inner.insert_if(path, body, condition);
+			// a write takes a moment, as a file's does, so writers interleave
+			Box::pin(async move {
+				async_ext::yield_now().await;
+				write.await
+			})
+		}
+		fn remove_if(
+			&self,
+			path: &FwdPath,
+			condition: BlobCondition,
+		) -> SendBoxedFuture<Result> {
+			self.inner.remove_if(path, condition)
+		}
 	}
 
 	/// Removing the tables beside anything else is refused, naming it.

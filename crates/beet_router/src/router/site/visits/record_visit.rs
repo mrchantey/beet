@@ -521,46 +521,48 @@ mod test {
 		let host = world
 			.spawn(PageHost::open(router, "/", UVec2::new(60, 12)))
 			.id();
-		let settle = async |world: &mut World| {
+		// drive the world until the page is bound and the loads recorded
+		// reach `expected`, answering how many there are
+		let recorded = async |world: &mut World, expected: u64| {
+			let store = store.clone();
 			world
-				.run_async_then(async move |world| {
-					PageHost::bound_page(&world.entity(host)).await
+				.run_async_local_then(async move |world| {
+					PageHost::bound_page(&world.entity(host)).await?;
+					poll_ext::poll_async(async || {
+						Ok(match count(&store).await {
+							total if total >= expected => {
+								ControlFlow::Break(total)
+							}
+							_ => ControlFlow::Continue(()),
+						})
+					})
+					.await
+				})
+				.await
+				.unwrap()
+		};
+		// load a page for `cause`: back, a reload, else a link to `/blog`
+		let load = async |world: &mut World, cause: LoadCause| {
+			world
+				.run_async_local_then(async move |world| {
+					let entity = world.entity(host);
+					match cause {
+						LoadCause::History => Navigator::back(entity).await,
+						LoadCause::Reload => Navigator::reload(entity).await,
+						_ => Navigator::navigate_to(entity, "/blog").await,
+					}
 				})
 				.await
 				.unwrap();
-			world
-				.run_async_then(async |world| {
-					TemplatePending::settle(&world).await;
-					for _ in 0..20 {
-						async_ext::yield_now().await;
-					}
-				})
-				.await;
 		};
-		settle(&mut world).await;
-		count(&store).await.xpect_eq(1);
-		world
-			.run_async_then(async move |world| {
-				Navigator::navigate_to(world.entity(host), "/blog").await
-			})
-			.await
-			.unwrap();
-		settle(&mut world).await;
-		count(&store).await.xpect_eq(2);
-		world
-			.run_async_then(async move |world| {
-				Navigator::back(world.entity(host)).await
-			})
-			.await
-			.unwrap();
-		settle(&mut world).await;
-		world
-			.run_async_then(async move |world| {
-				Navigator::reload(world.entity(host)).await
-			})
-			.await
-			.unwrap();
-		settle(&mut world).await;
-		count(&store).await.xpect_eq(2);
+		recorded(&mut world, 1).await.xpect_eq(1);
+		load(&mut world, LoadCause::Navigate).await;
+		recorded(&mut world, 2).await.xpect_eq(2);
+		// back and a reload record nothing: one more navigation, queued
+		// after them, lands the next count and no more
+		load(&mut world, LoadCause::History).await;
+		load(&mut world, LoadCause::Reload).await;
+		load(&mut world, LoadCause::Navigate).await;
+		recorded(&mut world, 3).await.xpect_eq(3);
 	}
 }

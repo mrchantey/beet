@@ -1,9 +1,10 @@
 //! The browser half of the deploy skill's client verification (check `b`),
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
-//! prove the counter page's first paint, the logo designer's controls, in-page
-//! navigability, stage-specific visibility of the unlisted docs, asset store
-//! topology and the desktop and mobile layouts.
+//! prove the counter page's first paint, the logo designer's controls, the
+//! home page's visit count, in-page navigability, stage-specific visibility
+//! of the unlisted docs, asset store topology and the desktop and mobile
+//! layouts.
 //!
 //! Client-side interactivity is not asserted here: the deployed site does not
 //! yet boot the wasm runtime its pages could carry (`<Wasm/>`, see
@@ -64,10 +65,12 @@ async fn verifies_client() {
 
 	cross_log!("stage: counter done");
 	verify_logo_designer(&mut page, &base).await;
+	cross_log!("stage: logo designer done");
+	verify_visit_count(&mut page, &base).await;
 
 	// in-page navigability: the site's own links reach the blog and a post
 	// (proves navigation, not just direct loads)
-	cross_log!("stage: logo designer done");
+	cross_log!("stage: visit count done");
 	// `Page::click` re-queries on staleness: the client-side router
 	// re-renders the page, invalidating held node references
 	page.navigate(&base).await.unwrap();
@@ -254,6 +257,77 @@ async fn verifies_client() {
 		.xpect_empty();
 
 	page.kill().await.unwrap();
+}
+
+/// The home page's visit count: the served html carries its fallback and
+/// the page stays edge-cacheable, the count its own load committed replaces
+/// the fallback in a line of the same height, a reload shows a strictly
+/// greater one, and a record is never stored.
+async fn verify_visit_count(page: &mut Browser, base: &str) {
+	let island = "document.querySelector('beet-island[name=visits]')";
+	// the count the current load committed, once it has replaced the fallback
+	let read = async |page: &mut Browser| -> u64 {
+		page.find("beet-island[name=visits]")
+			.await
+			.xpect_contains_text("and counting")
+			.await;
+		// the count's own element, since the island leads with its styles
+		page.find("beet-island[name=visits] span")
+			.await
+			.text_content()
+			.await
+			.unwrap()
+			.unwrap_or_default()
+			.trim()
+			.split(' ')
+			.next()
+			.unwrap()
+			.parse()
+			.unwrap()
+	};
+	page.navigate(base).await.unwrap();
+	let first = read(page).await;
+	page.navigate(base).await.unwrap();
+	let second = read(page).await;
+	(second > first).xpect_true();
+	// the fallback and the count are one line of the same type
+	page.evaluate_value(&format!(
+		"(() => {{
+			const shown = {island}.querySelector('p');
+			const fallback = document.createElement('p');
+			fallback.className = shown.className;
+			fallback.textContent = 'Every visit counts.';
+			shown.after(fallback);
+			const height = (el) => el.getBoundingClientRect().height;
+			const same = height(fallback) === height(shown);
+			fallback.remove();
+			return same;
+		}})()"
+	))
+	.await
+	.unwrap()
+	.as_bool()
+	.unwrap()
+	.xpect_true();
+	let headers = page
+		.evaluate_value(
+			r#"Promise.all([
+				fetch('/', { cache: 'no-store' }).then(async res => [res.headers.get('cache-control'), await res.text()]),
+				fetch('/_visit', {
+					method: 'POST',
+					cache: 'no-store',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({ token: crypto.randomUUID(), page: '/' }),
+				}).then(res => [String(res.status), res.headers.get('cache-control')]),
+			])"#,
+		)
+		.await
+		.unwrap()
+		.to_json_string();
+	headers
+		.xpect_contains("s-maxage")
+		.xpect_contains("Every visit counts.")
+		.xpect_contains(r#"["204","no-cache, no-store, must-revalidate"]"#);
 }
 
 async fn verify_presentation_videos(page: &mut Browser) {

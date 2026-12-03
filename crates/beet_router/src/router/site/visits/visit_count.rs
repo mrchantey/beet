@@ -155,6 +155,35 @@ mod test {
 		counter.count().await.unwrap().xpect_eq(2);
 	}
 
+	/// REGRESSION: beet.org's markdown home page rendered its count after
+	/// the words around it, `and counting<span>0 visits</span>`: an island's
+	/// content is a body held in a component value, whose entities, its child
+	/// order, a value's serde form once wrote sorted by key.
+	#[beet_core::test]
+	async fn a_document_keeps_the_count_in_place() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_own_files(&mut world, &[
+			(
+				"index.md",
+				"<ServerIsland name=\"visits\">\n\t<p><VisitCount/> and counting</p>\n</ServerIsland>\n",
+			),
+			(
+				"main.bsx",
+				r#"<Router>
+					<InMemoryTableStore {PackageTableStore}/>
+					<ServerIslands/>
+					<Route path="/" {ScenePage{document:"index.md"}}/>
+				</Router>"#,
+			),
+		])
+		.await;
+		island(&mut world, root)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("<p><span>0 visits</span> and counting</p>");
+	}
+
 	/// A page of a package designating no tables, or tables that fail,
 	/// fails its island rather than showing zero.
 	#[beet_core::test]

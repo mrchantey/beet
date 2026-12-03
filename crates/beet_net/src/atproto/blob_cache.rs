@@ -46,9 +46,9 @@ impl BlobCache {
 	pub fn new(store: BlobStore) -> Self { Self { store } }
 
 	/// The cache a runtime keeps by default: the user's cache directory
-	/// natively (`~/.cache/beet/blobs`), IndexedDB in a browser, memory
-	/// anywhere else, so a target with no lasting store fetches once per
-	/// process.
+	/// natively (`~/.cache/beet/blobs`), IndexedDB in a browser tab or its
+	/// service worker, memory anywhere else (a Cloudflare Worker, Deno), so a
+	/// target with no lasting store fetches once per process.
 	pub fn local() -> Self {
 		cfg_if! {
 			if #[cfg(all(feature = "fs", not(target_arch = "wasm32")))] {
@@ -63,7 +63,12 @@ impl BlobCache {
 					}
 				}
 			} else if #[cfg(all(feature = "std", target_arch = "wasm32"))] {
-				Self::new(BlobStore::new(IndexedDbStore::new("beet-blobs")))
+				match js_runtime::environment().has_indexed_db() {
+					true => Self::new(BlobStore::new(IndexedDbStore::new(
+						"beet-blobs",
+					))),
+					false => Self::new(BlobStore::temp()),
+				}
 			} else {
 				Self::new(BlobStore::temp())
 			}

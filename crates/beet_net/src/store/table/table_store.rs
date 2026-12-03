@@ -318,7 +318,7 @@ impl TableStore {
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let table = Table::<TableItem<u32>>::new(InMemoryTableStore::new());
 /// let item = TableItem::new(7);
 /// let cid = table.push(item.clone()).await?;
@@ -326,8 +326,9 @@ impl TableStore {
 /// let (mut row, cid) = table.get_with_cid(item.key()).await?.unwrap();
 /// row.data += 1;
 /// table.put_if(row, Precondition::Matches(cid)).await?;
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 pub struct Table<T: TableStoreRow> {
 	store: TableStore,

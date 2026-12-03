@@ -16,15 +16,16 @@ use core::sync::atomic::Ordering;
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
-/// # async fn run() -> Result<()> {
+/// # async_ext::block_on(async {
 /// let faulty = FaultyTableStore::new(InMemoryTableStore::new())
 /// 	.with_fault(TableOp::Put, TableFault::Unavailable);
 /// let kv = PackageKvStore::new(TableStore::new(faulty.clone()));
 /// let key = Nsid::parse("org.beet.home#visitCount")?;
 /// kv.increment(&key, 1).await.unwrap_err();
 /// faulty.calls(TableOp::Put).xpect_eq(1);
-/// # Ok(())
-/// # }
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
 /// ```
 #[derive(Clone)]
 pub struct FaultyTableStore {

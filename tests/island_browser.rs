@@ -5,7 +5,9 @@
 //! load or committed navigation and never for an adoption or a move through
 //! history, and the worker answers no island request. The site's visit
 //! counter rides the same path: each page load records once, the home page
-//! showing the count its own load committed.
+//! showing the count its own load committed where its fallback was, however
+//! late it arrives, and with scripts disabled every fallback stays and
+//! nothing records.
 //!
 //! The entry is written here, an in-memory store beside the wasm runtimes
 //! the `examples/ui/wasm` links name: memory tables designated the package's
@@ -19,6 +21,7 @@
 //! ```
 beet::test_main!();
 
+use beet::net::prelude::webdriver::NewSessionOptions;
 use beet::prelude::*;
 
 /// The entry: the site, its package store, the runtimes, the worker and the
@@ -70,16 +73,42 @@ const RUNTIME: &[&str] = &[
 /// names its package store.
 const FORK_MARK: &str = "beet:fork:http:package";
 
+/// [`SHELL`] holding each page-load record in the tab until the case calls
+/// `releaseVisit()`, so it reads the page while the count is on its way.
+const HELD_SHELL: &str = r#"<AppShell>
+	<script slot="head">
+		const send = window.fetch.bind(window);
+		const held = new Promise((release) => globalThis.releaseVisit = release);
+		window.fetch = (input, init) => String(input).includes("/_visit")
+			? held.then(() => send(input, init))
+			: send(input, init);
+	</script>
+	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<slot/>
+	<VisitRecorder/>
+</AppShell>"#;
+
 /// The entry served beside a tab opened on nothing yet.
-async fn serve() -> BrowserHost {
+async fn serve() -> BrowserHost { serve_with(SHELL, default()).await }
+
+/// The entry under `shell`, in a browser launched with `opts`.
+async fn serve_with(
+	shell: &'static str,
+	opts: NewSessionOptions,
+) -> BrowserHost {
 	let store = ExampleStore::seeded("examples/ui", RUNTIME).await;
-	for (path, text) in [("main.bsx", ENTRY), ("Shell.bsx", SHELL)] {
+	for (path, text) in [("main.bsx", ENTRY), ("Shell.bsx", shell)] {
 		store
 			.insert(&FwdPath::new(path).unwrap(), text)
 			.await
 			.unwrap();
 	}
-	BrowserHost::serve(store, "main.bsx", "").await
+	BrowserHost::serve_with(store, "main.bsx", "", opts).await
+}
+
+/// Answer the script expression `expr` in the tab.
+async fn eval(host: &BrowserHost, expr: &str) -> Value {
+	host.evaluate_value(expr).await.unwrap()
 }
 
 /// How many requests for `path` reached the origin since the last take.
@@ -278,5 +307,68 @@ async fn the_worker_answers_no_island() {
 	// as does the tab's runtime, the network gone
 	host.claim_faults("Failed to fetch dynamically imported module");
 	host.failed_responses();
+	host.close().await;
+}
+
+/// A count answered late lands where the fallback was: the home page reads
+/// its fallback, marked busy, while its record is on its way, then the count
+/// that record committed, nothing below it moving.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn a_late_count_lands_in_place() {
+	let mut host = serve_with(HELD_SHELL, default()).await;
+	host.origin_requests();
+	host.load("/").await;
+	host.wait_for("Every visit counts.").await;
+	host.painted_clean("/").await;
+	host.quiesce().await;
+	reached(&mut host, "/_visit").xpect_eq(0);
+	let island = "document.querySelector('beet-island[name=visits]')";
+	let busy = format!("{island}.getAttribute('aria-busy')");
+	let below = "document.querySelector('a[href=\"/other\"]').getBoundingClientRect().top";
+	eval(&host, &busy).await.xpect_eq(Value::str("true"));
+	let top = eval(&host, below).await;
+	host.evaluate("globalThis.releaseVisit()").await.unwrap();
+	host.wait_for("1 visit").await;
+	reached(&mut host, "/_visit").xpect_eq(1);
+	host.shows("Every visit counts.").await.xpect_false();
+	eval(&host, &busy).await.xpect_eq(Value::Null);
+	eval(&host, below).await.xpect_eq(top);
+	host.close().await;
+}
+
+/// With scripts disabled the served page is the whole experience: every
+/// island shows its fallback, and loading it again records nothing and asks
+/// the origin for no island and no runtime.
+#[beet_core::test(timeout_ms = 300_000)]
+#[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
+async fn without_scripts_the_fallbacks_stay() {
+	let mut host = serve_with(
+		SHELL,
+		NewSessionOptions::default().with_extra_args(vec![
+			"--blink-settings=scriptEnabled=false".into(),
+		]),
+	)
+	.await;
+	host.origin_requests();
+	for _ in 0..2 {
+		host.load("/").await;
+		host.wait_for("Every visit counts.").await;
+		host.wait_for("greet later").await;
+		host.wait_for("not loaded").await;
+		host.quiesce().await;
+	}
+	let requests = host.origin_requests();
+	requests
+		.iter()
+		.filter(|request| *request == "/")
+		.count()
+		.xpect_eq(2);
+	// the browser's own icon request aside, nothing else reaches the origin
+	requests
+		.iter()
+		.filter(|request| !["/", "/favicon.ico"].contains(&request.as_str()))
+		.collect::<Vec<_>>()
+		.xpect_empty();
 	host.close().await;
 }

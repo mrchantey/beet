@@ -22,13 +22,13 @@
 //! 	host.close().await;
 //! }
 //! ```
-#[cfg(feature = "webdriver")]
+#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 mod browser_host;
 mod example_store;
 mod surface_host;
 #[cfg(feature = "tui")]
 mod tui_host;
-#[cfg(feature = "webdriver")]
+#[cfg(all(feature = "webdriver", not(target_arch = "wasm32")))]
 pub use browser_host::*;
 pub use example_store::*;
 pub use surface_host::*;
