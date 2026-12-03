@@ -14,7 +14,8 @@ use beet_net::prelude::*;
 /// ie a `<PackageAssemble>` whose source links to it, or an R2 sync of that source.
 ///
 /// The build is a release [`BuildWasm::build`], the same one the
-/// `build-wasm` command and the `just build-wasm-*` recipes run.
+/// `build-wasm` command and the `just build-wasm-*` recipes run, under
+/// `profile` where one is named (the workspace's `wasm-release`).
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -33,16 +34,21 @@ pub async fn WasmRuntime(
 	/// The workspace-relative `.wasm` path; its `.js` glue is written beside it.
 	#[field(required)]
 	out: WsPath,
+	/// A named cargo profile in place of `release`, ie `wasm-release`.
+	#[field]
+	profile: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	BuildWasm::default()
+	let mut build = BuildWasm::default()
 		.with_release(true)
 		.with_cargo_package(cargo_package.to_string())
 		.with_bin(bin.to_string())
 		.with_features(features.to_string())
-		.with_out(out.into_abs().to_string())
-		.build()
-		.await?;
+		.with_out(out.into_abs().to_string());
+	if let Some(profile) = profile {
+		build = build.with_profile(profile.to_string());
+	}
+	build.build().await?;
 	Pass(cx.input).xok()
 }
 

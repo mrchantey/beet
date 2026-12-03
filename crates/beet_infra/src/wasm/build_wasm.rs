@@ -17,6 +17,11 @@ use beet_net::prelude::*;
 pub struct BuildWasm {
 	/// Build in release mode and optimize the artifact with `wasm-opt -Oz`.
 	release: bool,
+	/// A named cargo profile in place of `release`, the artifact optimized
+	/// the same way, ie the workspace's size profile `wasm-release`, which
+	/// builds a browser binary at well under half the size.
+	#[set_with(unwrap_option)]
+	profile: Option<String>,
 	/// The cargo package to build (`--cargo-package`), apart from the launch's
 	/// `--package`. Omit to build the current directory's crate, a
 	/// non-workspace `main.bsx` wasm build.
@@ -70,11 +75,22 @@ pub async fn BuildWasmAction(cx: ActionContext<Request>) -> Result<String> {
 }
 
 impl BuildWasm {
+	/// The wasm features rustc's `wasm32-unknown-unknown` target enables,
+	/// which `wasm-opt` otherwise reads from a section a stripped build drops.
+	const WASM_FEATURES: [&'static str; 6] = [
+		"--enable-bulk-memory",
+		"--enable-multivalue",
+		"--enable-mutable-globals",
+		"--enable-nontrapping-float-to-int",
+		"--enable-reference-types",
+		"--enable-sign-ext",
+	];
+
 	/// Run the build these settings describe, returning the size report.
 	///
 	/// Runs `cargo build --target wasm32-unknown-unknown` (`--no-default-features`
-	/// plus the selected features), then `wasm-bindgen --target web`, then in
-	/// release `wasm-opt -Oz`, and finally renames the `<name>_bg.wasm`/`<name>.js`
+	/// plus the selected features), then `wasm-bindgen --target web`, then for
+	/// an optimized build (`release` or a `profile`) `wasm-opt -Oz`, and finally renames the `<name>_bg.wasm`/`<name>.js`
 	/// pair to the exact [`out`](Self::out) names (patching the glue's wasm URL to
 	/// match). A relative `out` resolves against the cwd.
 	pub async fn build(&self) -> Result<String> {
@@ -84,6 +100,7 @@ impl BuildWasm {
 			.with_target(BuildTarget::Wasm)
 			.with_no_default_features(!self.default_features)
 			.with_all_features(self.all_features);
+		cargo.profile = self.profile.as_deref().map(SmolStr::from);
 		// no `--cargo-package` builds the current directory's crate (a non-workspace build).
 		if let Some(package) = &self.cargo_package {
 			cargo = cargo.with_package(package.as_str());
@@ -155,17 +172,36 @@ impl BuildWasm {
 			.run_async()
 			.await?;
 
-		// 3. wasm-opt (release only), in place over the bindgen output
-		if cargo.release {
-			ChildProcess::new("wasm-opt")
-				.with_args([
-					"-Oz".to_string(),
-					"--output".to_string(),
-					bindgen_wasm.as_str().to_string(),
-					bindgen_wasm.as_str().to_string(),
-				])
-				.run_async()
-				.await?;
+		// 3. wasm-opt (optimized builds only), in place over the bindgen
+		// output, told the features a stripped build no longer declares, and
+		// kept by the module it optimized, so the same build optimizes once
+		if cargo.release || cargo.profile.is_some() {
+			let digest =
+				digest_ext::hex::<sha2::Sha256>(&fs_ext::read(&bindgen_wasm)?);
+			let cached = cargo
+				.target_dir()
+				.join("wasm-opt")
+				.join(format!("{digest}.wasm"));
+			match fs_ext::exists(&cached)? {
+				true => fs_ext::write(&bindgen_wasm, fs_ext::read(&cached)?)?,
+				false => {
+					ChildProcess::new("wasm-opt")
+						.with_args(
+							["-Oz"]
+								.into_iter()
+								.chain(Self::WASM_FEATURES)
+								.map(str::to_string)
+								.chain([
+									"--output".to_string(),
+									bindgen_wasm.as_str().to_string(),
+									bindgen_wasm.as_str().to_string(),
+								]),
+						)
+						.run_async()
+						.await?;
+					fs_ext::write(&cached, fs_ext::read(&bindgen_wasm)?)?;
+				}
+			}
 		}
 
 		// 4. rename `<stem>_bg.wasm` → the requested `.wasm` and patch the glue's

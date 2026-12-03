@@ -211,7 +211,8 @@ fn add_package_names(table: &mut Table) {
 	table
 		.add_parsed::<PackageName>("a package name, eg \"todos\"")
 		.add_parsed::<BranchName>("a branch name, eg \"main\"")
-		.add_parsed::<RuntimeName>("a runtime name, eg \"web\"")
+		.add_parsed::<RuntimeName>("a runtime name, eg \"beet-ui\"")
+		.add_parsed::<Platform>("a platform, eg \"browser\"")
 		.add_parsed::<PackageAddress>(
 			"a package address, eg \"@beet.org/site\"",
 		);

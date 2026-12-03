@@ -13,9 +13,12 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 3
 
-# Size-minimal profile for the wasm Cloudflare Worker build: optimize for size
-# (`z`), fat LTO and a single codegen unit to let the linker drop dead code, abort
-# on panic (no unwinding tables), and strip symbols. Used as:
+# Size-minimal profile for every wasm build, the Cloudflare Worker and the
+# browser runtimes: optimize for size (`z`), fat LTO and a single codegen unit to
+# let the linker drop dead code, abort on panic (no unwinding tables), and strip
+# symbols. A browser runtime under it is well under half its `release` size
+# (`beet build-wasm --profile=wasm-release`, the `just build-wasm-*` recipes).
+# The Worker is built as:
 #   cargo build --target wasm32-unknown-unknown -p beet-cli --lib \
 #     --no-default-features --features cloudflare --profile wasm-release
 [profile.wasm-release]
@@ -289,7 +292,7 @@ categories.workspace = true
 include = [
 	"/CHANGELOG.md", "/README.md", "/LICENSE-*.txt", "/src", "/examples", "/scenes",
 	# Examples are source only. Cargo follows symlinks and explicit includes bypass .gitignore.
-	"!/examples/*/**/wasm/", "!*.wasm",
+	"!/examples/*/**/runtime/", "!*.wasm",
 	"!/examples/**/secrets.toml", "!/examples/rsx_site/",
 	"!/examples/beetmania/assets/**", "/examples/beetmania/assets/logo/logo.svg",
 	"!/examples/beetmania/dist/", "!/examples/infra/assets/",

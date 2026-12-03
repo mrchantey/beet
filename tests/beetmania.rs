@@ -45,10 +45,16 @@ async fn render(world: &mut World, router: Entity, path: &str) -> String {
 #[beet::test]
 async fn entry_lands_on_root() {
 	let (world, root, router) = site_world().await;
-	// the entry root dispatches commands; the servers sit on the `serve` route,
-	// the site's router their child
-	world.entity(root).contains::<CallOnReady>().xpect_true();
-	world.entity(root).contains::<CliServer>().xpect_true();
+	// the entry declares its package beside the command dispatcher; the
+	// servers sit on the `serve` route, the site's router their child
+	let dispatcher = world
+		.entity(root)
+		.get::<Children>()
+		.unwrap()
+		.iter()
+		.find(|child| world.entity(*child).contains::<CliServer>())
+		.unwrap();
+	world.entity(dispatcher).contains::<CallOnReady>().xpect_true();
 	let serve = world.entity(router).get::<ChildOf>().unwrap().parent();
 	world.entity(serve).contains::<HttpServer>().xpect_true();
 	world.entity(serve).contains::<PathPartial>().xpect_true();

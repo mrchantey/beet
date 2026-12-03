@@ -15,6 +15,9 @@ examples/beetmania/assets/logo/*
 .claude
 .playwright-cli
 .beet/infra
+# the browser runtimes built into an example package, `runtime/<name>/<platform>/`
+# (`just build-wasm-*`), build outputs a package's `<Runtime>` declares
+examples/*/runtime/
 # a source directory's compiled form, every launch's and `beet compile`'s
 # packages and their spaces, wherever the source directory sits
 **/.beet/pds

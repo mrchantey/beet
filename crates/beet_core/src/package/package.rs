@@ -277,7 +277,26 @@ impl SceneMeta for Import {
 }
 
 /// One binary the package ships, a child of [`Package`], hoisted into
-/// [`ExportRuntimes`]; its files are entries in the record's `Files`.
+/// [`ExportRuntimes`], the manifest of what the package runs as.
+///
+/// Its build lives at a fixed place in the package, [`dir`](Self::dir),
+/// `runtime/<name>/<platform>/`, holding the files its platform names
+/// ([`Platform::files`]), and a package serving its runtimes serves that
+/// directory at the same url path, so a runtime's name and platform are all
+/// a page or a loader needs to find it:
+///
+/// ```text
+/// runtime/beet-ui/browser/main.wasm   the module
+/// runtime/beet-ui/browser/main.js     its wasm-bindgen glue
+/// runtime/beet/linux-x64/main         a native binary
+/// runtime/beet-esp/esp32/main.bin     firmware
+/// ```
+///
+/// ```html
+/// <Package name="ui" version="0.1.0">
+/// 	<Runtime name="beet-ui" platform="browser"/>
+/// </Package>
+/// ```
 #[derive(
 	Debug, Clone, PartialEq, Eq, Component, Reflect, Serialize, Deserialize,
 )]
@@ -285,7 +304,7 @@ impl SceneMeta for Import {
 pub struct Runtime {
 	/// The runtime's name, unique with its platform.
 	pub name: RuntimeName,
-	/// What it runs on and the files it needs.
+	/// What it runs on, which fixes its files.
 	pub platform: Platform,
 	/// The crates a document may verify against, the shape
 	/// [`CrateRegistration`] carries.
@@ -294,19 +313,44 @@ pub struct Runtime {
 	pub crates: BTreeMap<SmolStr, RuntimeCrate>,
 }
 
+impl Runtime {
+	/// The directory a package keeps its built runtimes in, one
+	/// `<name>/<platform>/` each, and the url path they are served at.
+	pub const DIR: &'static str = "runtime";
+
+	/// The directory this runtime's build lives in, `runtime/<name>/<platform>`,
+	/// relative to the package root and as a url path.
+	pub fn dir(&self) -> FwdPath { Self::dir_of(&self.name, self.platform) }
+
+	/// The [`dir`](Self::dir) of runtime `name` for `platform`.
+	pub fn dir_of(name: &RuntimeName, platform: Platform) -> FwdPath {
+		FwdPath::new(format!("{}/{name}/{platform}", Self::DIR))
+			// a runtime name is one segment by its parse
+			.unwrap_or_default()
+	}
+
+	/// The files of this runtime's build, in its [`dir`](Self::dir).
+	pub fn files(&self) -> Vec<FwdPath> {
+		let dir = self.dir();
+		self.platform
+			.files()
+			.iter()
+			.map(|file| dir.join(&FwdPath::from_canonical(file)))
+			.collect()
+	}
+}
+
 impl SceneMeta for Runtime {
 	fn apply(cx: &mut SceneMetaContext) -> Result {
 		Package::parent_of(cx, "Runtime")?;
 		let runtime = cx.get::<Self>()?.clone();
 		let error = cx.error(format!(
 			"the runtime `{}` is declared twice for `{}`",
-			runtime.name,
-			runtime.platform.triple()
+			runtime.name, runtime.platform
 		));
 		let mut runtimes = cx.meta_mut::<ExportRuntimes>();
 		match runtimes.0.iter().any(|other| {
-			other.name == runtime.name
-				&& other.platform.triple() == runtime.platform.triple()
+			other.name == runtime.name && other.platform == runtime.platform
 		}) {
 			true => Err(error),
 			false => {
@@ -330,52 +374,103 @@ pub struct RuntimeCrate {
 	pub features: Vec<SmolStr>,
 }
 
-/// The files a platform needs, as paths into the record's `Files`. One
-/// variant per target, so an arm64 and an x64 linux are two runtimes, as they
-/// are two binaries.
-#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+/// What a [`Runtime`] runs on: one variant per target, so an arm64 and an
+/// x64 linux are two runtimes, as they are two binaries. Written as its
+/// directory is named, `browser`, `linux-x64`, `linux-arm64`, `macos-arm64`
+/// or `esp32`.
+#[derive(
+	Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect, Serialize, Deserialize,
+)]
 #[reflect(Serialize, Deserialize)]
+#[serde(try_from = "SmolStr", into = "SmolStr")]
 pub enum Platform {
-	/// A browser: the wasm module and its js glue.
-	Browser {
-		/// The wasm module.
-		wasm: FwdPath,
-		/// Its js glue.
-		js: FwdPath,
-	},
+	/// A browser: a wasm module and its js glue.
+	Browser,
 	/// `x86_64-unknown-linux-gnu`.
-	LinuxX64 {
-		/// The binary.
-		bin: FwdPath,
-	},
+	LinuxX64,
 	/// `aarch64-unknown-linux-gnu`.
-	LinuxArm64 {
-		/// The binary.
-		bin: FwdPath,
-	},
+	LinuxArm64,
 	/// `aarch64-apple-darwin`.
-	MacosArm64 {
-		/// The binary.
-		bin: FwdPath,
-	},
+	MacosArm64,
 	/// `xtensa-esp32-none-elf`.
-	Esp32 {
-		/// The binary.
-		bin: FwdPath,
-	},
+	Esp32,
 }
 
 impl Platform {
+	/// Every platform.
+	pub const ALL: [Self; 5] = [
+		Self::Browser,
+		Self::LinuxX64,
+		Self::LinuxArm64,
+		Self::MacosArm64,
+		Self::Esp32,
+	];
+	/// A browser runtime's wasm module.
+	pub const WASM: &'static str = "main.wasm";
+	/// A browser runtime's wasm-bindgen glue.
+	pub const JS: &'static str = "main.js";
+
 	/// The target triple the variant builds for.
 	pub fn triple(&self) -> &'static str {
 		match self {
-			Self::Browser { .. } => "wasm32-unknown-unknown",
-			Self::LinuxX64 { .. } => "x86_64-unknown-linux-gnu",
-			Self::LinuxArm64 { .. } => "aarch64-unknown-linux-gnu",
-			Self::MacosArm64 { .. } => "aarch64-apple-darwin",
-			Self::Esp32 { .. } => "xtensa-esp32-none-elf",
+			Self::Browser => "wasm32-unknown-unknown",
+			Self::LinuxX64 => "x86_64-unknown-linux-gnu",
+			Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
+			Self::MacosArm64 => "aarch64-apple-darwin",
+			Self::Esp32 => "xtensa-esp32-none-elf",
 		}
 	}
+
+	/// How it is written, the name of its directory under a runtime's.
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Browser => "browser",
+			Self::LinuxX64 => "linux-x64",
+			Self::LinuxArm64 => "linux-arm64",
+			Self::MacosArm64 => "macos-arm64",
+			Self::Esp32 => "esp32",
+		}
+	}
+
+	/// The files a build for this platform holds, by name in its runtime's
+	/// directory: a browser's module and glue, else the one binary.
+	pub fn files(&self) -> &'static [&'static str] {
+		match self {
+			Self::Browser => &[Self::WASM, Self::JS],
+			Self::Esp32 => &["main.bin"],
+			Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64 => &["main"],
+		}
+	}
+}
+
+impl core::fmt::Display for Platform {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(self.as_str())
+	}
+}
+
+impl core::str::FromStr for Platform {
+	type Err = BevyError;
+	fn from_str(text: &str) -> Result<Self> {
+		Self::ALL
+			.into_iter()
+			.find(|platform| platform.as_str() == text)
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{text}` is no platform, one of {}",
+					Self::ALL.map(|platform| platform.as_str()).join(", ")
+				)
+			})
+	}
+}
+
+impl TryFrom<SmolStr> for Platform {
+	type Error = BevyError;
+	fn try_from(text: SmolStr) -> Result<Self> { text.parse() }
+}
+
+impl From<Platform> for SmolStr {
+	fn from(platform: Platform) -> Self { platform.as_str().into() }
 }
 
 /// `org.beet.core#exportRuntimes`, hoisted from the [`Runtime`] children of

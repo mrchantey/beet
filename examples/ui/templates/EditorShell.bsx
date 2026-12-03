@@ -9,7 +9,7 @@ entry's service worker, so a returning editor is served the page their own
 store shows, their edits already in it.
 -->
 <AppShell>
-	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="scene_editor.bsx" server="dom" boot="intent" slot="head"/>
+	<Wasm runtime="beet-ui" package="/package" entry="scene_editor.bsx" server="dom" boot="intent" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 	<RouteSidebar/>
 	<slot/>

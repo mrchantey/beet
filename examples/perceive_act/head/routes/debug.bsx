@@ -27,5 +27,5 @@ entry as `/`.
 	<video id="webcam" autoplay muted playsinline width="320"/>
 	<h2>Head log</h2>
 	<RenderConsole/>
-	<Wasm src="/wasm/beet-full.wasm" package="/examples/perceive_act/head" entry="head.bsx"/>
+	<Wasm runtime="beet-full" package="/examples/perceive_act/head" entry="head.bsx"/>
 </HtmlDocument>

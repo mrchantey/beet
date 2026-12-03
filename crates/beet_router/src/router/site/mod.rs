@@ -42,7 +42,10 @@ mod social_cards;
 // `search-index.json`): ordinary static routes over the `RouteTree`.
 #[cfg(feature = "std")]
 mod syndication;
-// `<ServiceWorkerRoute>` and `<ServiceWorkerScript>`: a page load answered
+// `<ServeRuntimes>`: the browser runtimes a page boots, at `/runtime`
+#[cfg(feature = "std")]
+mod serve_runtimes;
+// `<ServiceWorker>` and `<ServiceWorkerScript>`: a page load answered
 // local first by a runtime in the origin's service worker
 #[cfg(feature = "std")]
 mod service_worker;
@@ -78,6 +81,8 @@ pub use route_index::*;
 pub use script_derivation::*;
 #[cfg(feature = "std")]
 pub use server_island::*;
+#[cfg(feature = "std")]
+pub use serve_runtimes::*;
 #[cfg(feature = "std")]
 pub use service_worker::*;
 #[cfg(feature = "std")]

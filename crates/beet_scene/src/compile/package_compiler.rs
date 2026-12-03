@@ -1433,7 +1433,7 @@ pub(super) mod test {
 			"todos/main.bsx",
 			r#"<Package name="todos" version="0.1.0">
 	<Import name="." from="widgets"/>
-	<Runtime name="web" platform={Browser{wasm:"web.wasm", js:"web.js"}}/>
+	<Runtime name="web" platform="browser"/>
 	<Export key="." path="main.bsx"/>
 </Package>"#,
 		)])

@@ -24,19 +24,34 @@ impl PackageName {
 	/// Parse a name, refusing any but lowercase letters, digits and dashes
 	/// starting with a letter.
 	pub fn parse(text: &str) -> Result<Self> {
-		let valid = text.starts_with(|c: char| c.is_ascii_lowercase())
-			&& text.bytes().all(|byte| {
-				byte.is_ascii_lowercase()
-					|| byte.is_ascii_digit()
-					|| byte == b'-'
-			});
-		match valid {
+		match Self::is_canonical(text) {
 			true => Self(SmolStr::new(text)).xok(),
 			false => bevybail!(
 				"`{text}` is no package name: lowercase `a-z0-9` and dashes, \
 				 starting with a letter"
 			),
 		}
+	}
+
+	/// Whether `text` is a name by these rules, so a literal can be checked
+	/// as the code builds.
+	pub const fn is_canonical(text: &str) -> bool {
+		let bytes = text.as_bytes();
+		if bytes.is_empty() || !bytes[0].is_ascii_lowercase() {
+			return false;
+		}
+		let mut i = 0;
+		while i < bytes.len() {
+			let byte = bytes[i];
+			if !(byte.is_ascii_lowercase()
+				|| byte.is_ascii_digit()
+				|| byte == b'-')
+			{
+				return false;
+			}
+			i += 1;
+		}
+		true
 	}
 
 	/// The name an implicit package takes from its directory: lowercased,
@@ -114,6 +129,26 @@ impl RuntimeName {
 	/// Parse a name under a [`PackageName`]'s rules.
 	pub fn parse(text: &str) -> Result<Self> {
 		PackageName::parse(text).map(|name| Self(name.0))
+	}
+
+	/// A name already known to be one, ie a literal
+	/// [`PackageName::is_canonical`] checked as the code builds.
+	pub const fn from_canonical(text: &'static str) -> Self {
+		Self(SmolStr::new_static(text))
+	}
+}
+
+/// A runtime name literal, checked as the code builds:
+/// `<Wasm runtime="beet-ui"/>`.
+impl FromLit for RuntimeName {
+	fn from_lit<L: StaticStr>() -> Self {
+		const {
+			assert!(
+				PackageName::is_canonical(L::TEXT),
+				"a runtime name literal is lowercase `a-z0-9` and dashes, starting with a letter"
+			)
+		};
+		RuntimeName::from_canonical(L::TEXT)
 	}
 }
 

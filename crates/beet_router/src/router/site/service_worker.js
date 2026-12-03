@@ -1,4 +1,4 @@
-// The service worker a `<ServiceWorkerRoute>` serves, after the lines it
+// The service worker `<ServeRuntimes>` serves for a `<ServiceWorker>`, after the lines it
 // prepends: the import of the build's glue (`init`, `respond`), the launch
 // (`globalThis.beetBootstrap`), the build's wasm url (`WASM`), and the fork's
 // edited-state coordinates (`MARK`, `MARK_DB`, `MARK_STORE`, `MARK` null for a

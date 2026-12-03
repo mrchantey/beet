@@ -17,5 +17,5 @@ spawns `<WebHead>`) as its launch.
 		</style>
 	</Fragment>
 	<img id="face" src="/assets/extra/perceive-act/explorer/images/calm.png" alt="the robot's face"/>
-	<Wasm src="/wasm/beet-full.wasm" package="/examples/perceive_act/head" entry="head.bsx"/>
+	<Wasm runtime="beet-full" package="/examples/perceive_act/head" entry="head.bsx"/>
 </HtmlDocument>

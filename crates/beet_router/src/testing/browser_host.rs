@@ -51,10 +51,13 @@ impl DerefMut for BrowserHost {
 }
 
 impl BrowserHost {
-	/// The wasm runtimes the served pages boot, the tab's and the service
-	/// worker's (the build outputs the examples' `wasm/` links name).
-	pub const RUNTIMES: [&'static str; 2] =
-		["target/wasm/beet-ui.wasm", "target/wasm/beet-sw.wasm"];
+	/// The runtimes the served pages boot, the tab's and the service
+	/// worker's, as the recipe builds them into the examples.
+	pub const RUNTIMES: [&'static str; 3] = [
+		"examples/ui/runtime/beet-ui/browser/main.wasm",
+		"examples/ui/runtime/beet-sw/browser/main.wasm",
+		"examples/beetmania/runtime/beet-ui/browser/main.wasm",
+	];
 	/// The recipe building the [`RUNTIMES`](Self::RUNTIMES).
 	pub const BUILD_RECIPE: &'static str = "just build-wasm-ui build-wasm-sw";
 	/// How long a case waits for the tab to paint: the runtime fetched,
@@ -159,7 +162,19 @@ impl BrowserHost {
 						(PackageStore, Inert),
 					)
 					.await?;
-					CallOnReady::call(world.entity(root), request).await
+					// the dispatcher, the root or, beside a package declaration,
+					// the first entity beneath it carrying the call
+					let caller = world
+						.with_state::<(Query<&Children>, Query<(), With<CallOnReady>>), _>(
+							move |(children, carriers)| {
+								core::iter::once(root)
+									.chain(children.iter_descendants(root))
+									.find(|entity| carriers.contains(*entity))
+									.unwrap_or(root)
+							},
+						)
+						.await;
+					CallOnReady::call(world.entity(caller), request).await
 				});
 			},
 			opts,

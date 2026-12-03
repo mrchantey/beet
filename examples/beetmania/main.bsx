@@ -29,9 +29,9 @@ package compiles, and the blog is a subtree wearing `templates/ArticleLayout.bsx
 the site `Layout`.
 
 `<ServeBlobs prefix="package"/>` publishes this directory read-only at `/package`, the
-store the browser process reads this entry through, and `<AssetsDir src="wasm">`
-mounts the wasm binary the page boots: `wasm/beet-ui.{wasm,js}` link to the build
-output in `target/wasm`, which `just build-wasm-ui` provides and a deploy builds
+store the browser process reads this entry through, and `<ServeRuntimes>` serves
+the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
+the build, which `just build-wasm-ui` provides and a deploy builds
 before publishing (`<WasmRuntime/>`). The page's `<Wasm route="serve"/>` boots
 this same entry in the tab, dispatching `serve` with the page's own url as the
 opening route (see `templates/Layout.bsx`).
@@ -126,6 +126,11 @@ judge or delete.
 
     just beetmania audit --stage=prod   # the zone holds exactly what we declare, under our names
 -->
+<!-- the package, and the browser runtime its page boots, built under
+     `runtime/` (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
+<Package name="beetmania" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser"/>
+</Package>
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
 	<!-- this entry's own secrets document, loaded into the process
@@ -183,7 +188,7 @@ judge or delete.
 			</Route>
 			<ServeBlobs prefix="package"/>
 			<AssetsDir src="assets" cache="1h"/>
-			<AssetsDir src="wasm" prefix="wasm" cache="1h"/>
+			<ServeRuntimes cache="1h"/>
 		</Router>
 	</Route>
 	<!-- the font the assets borrow from the workspace and the files they derive, into this
@@ -212,7 +217,7 @@ judge or delete.
 		<S3BucketBlock label="package" {PackageStoreBlock}/>
 		<Group bx:ref="beetmania_up">
 			<TofuApply layer="storage"/>
-			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 			<PackageAssemble src="examples/beetmania">
 				<DirCopy src="assets" dest="assets" paths="fonts/FiraSans-Bold.ttf"/>
 				<Derive/>
@@ -231,7 +236,7 @@ judge or delete.
 		<!-- a content-only republish into the version the running function reads -->
 		<Route path="sync" {ExchangeSequence}>
 			<AdoptCurrentDeploy/>
-			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 			<PackageAssemble src="examples/beetmania">
 				<DirCopy src="assets" dest="assets" paths="fonts/FiraSans-Bold.ttf"/>
 				<Derive/>

@@ -16,7 +16,7 @@ pub struct ExampleStore;
 impl ExampleStore {
 	/// The files at `paths` within the workspace-relative `dir`, copied off
 	/// disk into an in-memory store, symlinked files
-	/// (`examples/ui/wasm/beet-ui.wasm`) included.
+	/// (`examples/ui/runtime/beet-ui.wasm`) included.
 	pub async fn seeded(dir: &str, paths: &[&str]) -> BlobStore {
 		let disk = Self::disk(dir);
 		let store = BlobStore::temp();

@@ -4,16 +4,16 @@
 //! entry resolved through the http package store and ran. The whole launch path the
 //! terminal and the server share, run in a tab:
 //!
-//! - the headless boot: `beet-min.wasm` on `examples/wasm/hello.bsx`, the
+//! - the headless boot: `beet-min` on `examples/wasm/hello.bsx`, the
 //!   `just serve-wasm` page's launch, logs the greeting and exits;
-//! - the DOM boot: `beet-ui.wasm` on `examples/ui/scene_editor.bsx` with
+//! - the DOM boot: `beet-ui` on `examples/ui/scene_editor.bsx` with
 //!   `--server=dom` boots its `DomServer`, lands its navigator on `/`, the
 //!   page's own url, paints the scene into the body once it settles (a
 //!   loader page holds no served scene to adopt, so this one paint replaces
 //!   it), and takes input: its edit button opens the editor, and a click on
 //!   a tree row selects it and the inspector appears. The served entry's own
 //!   page adopts instead, which `tests/scene_editor.rs` proves in a tab;
-//! - the worker boot: `beet-sw.wasm`, registered by the page's
+//! - the worker boot: `beet-sw`, registered by the page's
 //!   `<ServiceWorkerScript/>`, takes the tab, and once the browser's fork is
 //!   marked edited answers a navigation itself, rendering the scene editor
 //!   example's page from the package's compiled form with no compiler.
@@ -31,8 +31,12 @@ use beet::prelude::*;
 /// Serve `page`, open it, and drain the console until `needle` appears,
 /// failing on a panic or the deadline; the log so far and the still-open
 /// browser are returned for further assertions.
-async fn boot_until(page: String, needle: &str) -> (String, Browser) {
-	let port = serve_wasm_page(page).await.unwrap();
+async fn boot_until(
+	page: String,
+	runtime: &CheckRuntime,
+	needle: &str,
+) -> (String, Browser) {
+	let port = serve_wasm_page(page, runtime).await.unwrap();
 	let url = format!("http://127.0.0.1:{port}/");
 	let mut browser =
 		Browser::new_with_opts(Client::unique().unwrap(), default())
@@ -62,13 +66,14 @@ async fn boot_until(page: String, needle: &str) -> (String, Browser) {
 #[beet::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-min` + chromedriver"]
 async fn browser_headless_boot() {
-	require_runtime("beet-min.wasm", "just build-wasm-min");
+	CheckRuntime::MIN.require();
 	let page = wasm_page(rsx! {
-		<Wasm src="/wasm/beet-min.wasm" package="/examples/wasm" entry="hello.bsx"/>
+		<Wasm runtime="beet-min" package="/examples/wasm" entry="hello.bsx"/>
 	})
 	.unwrap();
 	let (log, browser) = boot_until(
 		page,
+		&CheckRuntime::MIN,
 		"Edit examples/wasm/hello.bsx and the page live-reloads.",
 	)
 	.await;
@@ -82,15 +87,16 @@ async fn browser_headless_boot() {
 #[beet::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui` + chromedriver"]
 async fn browser_dom_boot() {
-	require_runtime("beet-ui.wasm", "just build-wasm-ui");
+	CheckRuntime::UI.require();
 	let page = wasm_page(rsx! {
-		<Wasm src="/wasm/beet-ui.wasm" package="/examples/ui" entry="scene_editor.bsx" server="dom"/>
+		<Wasm runtime="beet-ui" package="/examples/ui" entry="scene_editor.bsx" server="dom"/>
 	})
 	.unwrap();
 	// what the DOM host logs once its navigator binds the page at the request
 	// path and, the scene having landed, paints it (see `DomHost`); the run
 	// then parks on the server, still up and quiet
-	let (log, browser) = boot_until(page, "dom host painted /").await;
+	let (log, browser) =
+		boot_until(page, &CheckRuntime::UI, "dom host painted /").await;
 	// the world's paint replaced the loader page's body (nothing served to
 	// adopt): the scene's heading is in the document, bound to its entity
 	let heading = browser
@@ -126,7 +132,7 @@ async fn browser_dom_boot() {
 #[beet::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-sw` + chromedriver"]
 async fn browser_worker_boot() {
-	require_runtime("beet-sw.wasm", "just build-wasm-sw");
+	CheckRuntime::SW.require();
 	// the compiled form a worker reads, as the example's publisher writes it
 	let example = BlobStore::new(FsStore::new(
 		AbsPath::new_workspace_rel("examples/ui").unwrap(),
@@ -140,7 +146,7 @@ async fn browser_worker_boot() {
 	.await
 	.unwrap();
 	let page = wasm_page(rsx! { <ServiceWorkerScript/> }).unwrap();
-	let port = serve_wasm_page(page).await.unwrap();
+	let port = serve_wasm_page(page, &CheckRuntime::SW).await.unwrap();
 	let mut browser =
 		Browser::new_with_opts(Client::unique().unwrap(), default())
 			.await

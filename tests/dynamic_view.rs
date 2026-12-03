@@ -35,12 +35,12 @@ const SCHEMA: &str = "dynamic_view/schema.json";
 /// shell; the browser's also the wasm runtime its page boots.
 const SEEDED: &[&str] = &[ENTRY, TODOS, SCHEMA, "templates/TodoShell.bsx"];
 /// The runtimes a browser's page boots, the tab's and its service worker's,
-/// through the `wasm/` links to the build output.
+/// as `just build-wasm-ui build-wasm-sw` builds them into the example.
 const RUNTIME: &[&str] = &[
-	"wasm/beet-ui.wasm",
-	"wasm/beet-ui.js",
-	"wasm/beet-sw.wasm",
-	"wasm/beet-sw.js",
+	"runtime/beet-ui/browser/main.wasm",
+	"runtime/beet-ui/browser/main.js",
+	"runtime/beet-sw/browser/main.wasm",
+	"runtime/beet-sw/browser/main.js",
 ];
 
 /// The app booted into a terminal tall enough that no case scrolls.

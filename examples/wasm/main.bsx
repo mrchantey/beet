@@ -2,33 +2,41 @@
 # Wasm: a beet program running in the browser
 
 Serves a page that boots the wasm `beet` binary with a launch of its own: the
-page's `<Wasm src package entry>` names the served package store and the entry within
+page's `<Wasm runtime package entry>` names the served package store and the entry within
 it, the browser process resolves and builds that entry exactly as the native
 binary does its `--entry`, runs it headless, and `<RenderConsole>` renders its
 console output. Honors `?color-scheme=dark`.
 
 Build the wasm binary, then serve (`just serve-wasm` runs both):
 
-    just build-wasm-min                  # target/wasm/beet-min.wasm, what `/` mounts
+    just build-wasm-min                  # runtime/beet-min/browser/, what `/` boots
     beet --entry=examples/wasm --watch    # then open http://127.0.0.1:8337
 
 The pages walk the artifact range, which is the whole point of the split: `/`
-boots `beet-min.wasm` (`web_min`, the smallest binary that is still a beet
+boots `beet-min` (`web_min`, the smallest binary that is still a beet
 runtime, so its entry sticks to the core vocabulary), `/render` boots
-`beet-render.wasm` (`web_render`, the render middle: a wgpu scene in the tab, so
-`just build-wasm-render` first), and `/scripting` boots `beet-full.wasm`
+`beet-render` (`web_render`, the render middle: a wgpu scene in the tab, so
+`just build-wasm-render` first), and `/scripting` boots `beet-full`
 (`web_full`, the kitchen sink, so `just build-wasm-full` first). Any
 `examples/action/*.bsx` runs off the full binary: point a page's `<Wasm package
 entry>` at eg `package="/examples/action" entry="malenia.bsx"`. This directory is
-the package, so the build outputs and the examples tree a browser reads as its
-package store are plain stores of the workspace's own, each a `<ServeBlobs>` over
-an `<FsStore>` beside the routes, and `--watch` live-reloads on any edit here.
+the package: its `<Package>` declares the three runtimes, each built under
+`runtime/` and served at `/runtime` by `<ServeRuntimes>`, while the examples tree
+a browser reads as its package store is a plain store of the workspace's own, a
+`<ServeBlobs>` over an `<FsStore>`, and `--watch` live-reloads on any edit here.
 
-`<RoutesDir>` serves `routes/` (the pages); the two `<ServeBlobs>` mount the
-wasm build outputs (`target/wasm`) at /wasm and the examples tree at /examples.
+`<RoutesDir>` serves `routes/` (the pages), `<ServeRuntimes>` the runtimes at
+/runtime, and `<ServeBlobs>` the examples tree at /examples.
 The server owns the boot (`CallOnReady` calls it with the process request the
 moment the entry loads) and the router is its dispatch child.
 -->
+<!-- the package, and the browser runtimes its pages boot, the artifact range,
+     each built under `runtime/` by its `just build-wasm-*` recipe -->
+<Package name="wasm" version="0.1.0">
+	<Runtime name="beet-min" platform="browser"/>
+	<Runtime name="beet-render" platform="browser"/>
+	<Runtime name="beet-full" platform="browser"/>
+</Package>
 <HttpServer {CallOnReady}>
 <Router>
 	<PackageConfig title="Beet Wasm" description="A headless beet program running in the browser"/>
@@ -39,11 +47,11 @@ moment the entry loads) and the router is its dispatch child.
 	<Rule tag="html" background-color="@token:Surface" color="@token:OnSurface"/>
 	<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 	<RoutesDir src="routes"/>
-	<!-- the wasm build outputs at /wasm (the wasm/js binaries the pages boot), and
-	     the examples tree at /examples, the package store a page's
-	     `<Wasm package="/examples/..">` names, read over http. Both sit outside
-	     this package, so each is a store of the workspace's own. -->
-	<ServeBlobs prefix="wasm" {FsStore{path: "target/wasm"}}/>
+	<!-- the runtimes the pages boot at /runtime, and the examples tree at
+	     /examples, the package store a page's `<Wasm package="/examples/..">`
+	     names, read over http, which sits outside this package, so is a store of
+	     the workspace's own. -->
+	<ServeRuntimes/>
 	<ServeBlobs prefix="examples" {FsStore{path: "examples"}}/>
 </Router>
 </HttpServer>

@@ -19,7 +19,7 @@ beet --help
 beet export-static examples/beetmania
 
 # the browser boots the same entry from the served page (see Layout.bsx),
-# on the wasm binary this builds into target/wasm (run from the workspace root)
+# on the browser runtime this builds into runtime/beet-ui/browser (run from the workspace root)
 just build-wasm-ui
 ```
 
@@ -48,14 +48,14 @@ The site is the router under the `serve` command:
 		<Instance document="templates/Styles.bsx"/>
 		<RoutesDir src="routes"/>
 		<ServeBlobs prefix="package"/>
-		<AssetsDir src="wasm" prefix="wasm" cache="1h"/>
+		<ServeRuntimes cache="1h"/>
 	</Router>
 </Route>
 ```
 
 - The servers own the route: `HttpServer`, `TuiServer`, `SshTuiServer` and `DomServer` are transport components, and `--server` selects which boot, so the same markup serves every target with no host binary. A server a binary cannot boot (`SshTuiServer` in a lean build, `HttpServer` in the browser) boots nothing there and the entry keeps its shape.
 - `<Router>` is the `beet_router` dispatch component, the servers' child, and a url space of its own: its pages are rooted at `/` however deep the command, and no request reaches a sibling command.
-- `<ServeBlobs prefix="package"/>` publishes the site's own directory read-only at `/package`, the store the browser process reads this entry through; `<AssetsDir>` mounts the wasm binary the page boots, whose `wasm/beet-ui.{wasm,js}` link to the build output in `target/wasm`.
+- `<ServeBlobs prefix="package"/>` publishes the site's own directory read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`.
 - `<PackageConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the compile-time version, untouched. It produces no markup.
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html edge-cacheable, purged by every deploy and `sync`), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.

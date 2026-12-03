@@ -566,51 +566,53 @@ test-scripting-fallback *args:
 	cargo test -p beet_action --lib --target wasm32-unknown-unknown {{ args }} -- {{ test-threads }}
 
 
-# The browser runtimes are build outputs under target/wasm, never stored or
-# synced: every consumer (a test, a check, a served example) builds what it
-# boots first, and a deploy shipping one builds it (`<WasmRuntime/>`).
+# The browser runtimes a package declares (`<Runtime name platform="browser"/>`
+# under its `<Package>`) are built into it, at `runtime/<name>/browser/`, which
+# `<ServeRuntimes/>` serves at the same url path. Build outputs, so gitignored and
+# never stored: every consumer (a test, a check, a served example) builds what it
+# boots first, and a deploy shipping one builds it (`<WasmRuntime/>`). Built
+# under the `wasm-release` size profile; a second package taking the same build
+# reuses the first's optimized module.
 
-# The floor (target/wasm/beet-min.wasm): the smallest binary that is still a beet
-# runtime in the browser, the `web` base and nothing else. A page whose program uses
-# only the core vocabulary mounts this.
-build-wasm-min:
-	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_min --out=target/wasm/beet-min.wasm
+# Build the browser runtime `name` with `features` into `package`'s runtimes.
+build-runtime package name features:
+	cargo run -p beet-cli -- build-wasm --profile=wasm-release --cargo-package=beet-cli --bin=beet --features={{ features }} --out={{ package }}/runtime/{{ name }}/browser/main.wasm
 
-# The editor middle (target/wasm/beet-ui.wasm): the browser binary plus the
-# scripting seam, so a page edits its own scene and its `bx:<event>` scripts run
-# through the iframe backend, with no JavaScript engine compiled in; see the
-# `web_ui` comment in crates/beet-cli/Cargo.toml.
-build-wasm-ui:
-	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_ui --out=target/wasm/beet-ui.wasm
+# The floor (`beet-min`): the smallest binary that is still a beet runtime in the
+# browser, the `web` base and the compiler. A page whose program uses only the
+# core vocabulary boots this.
+build-wasm-min: (build-runtime "examples/wasm" "beet-min" "web_min")
 
-# The service worker (target/wasm/beet-sw.wasm): the browser binary answering its
-# origin's navigations from the fork its tabs write, linking and rendering and
-# never compiling, so it carries no compiler. A page's `<ServiceWorkerRoute>`
-# serves it.
-build-wasm-sw:
-	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_sw --out=target/wasm/beet-sw.wasm
+# The editor middle (`beet-ui`): the browser binary plus the scripting seam, so a
+# page edits its own scene and its `bx:<event>` scripts run through the iframe
+# backend, with no JavaScript engine compiled in; see the `web_ui` comment in
+# crates/beet-cli/Cargo.toml.
+build-wasm-ui: (build-runtime "examples/ui" "beet-ui" "web_ui") (build-runtime "examples/beetmania" "beet-ui" "web_ui")
 
-# The render middle (target/wasm/beet-render.wasm): the browser binary plus the
-# windowed render stack (wgpu via WebGPU, the spatial + example scenes), so a
-# render scene `.bsx` boots in a tab without the full binary's weight; see the
-# `web_render` comment in crates/beet-cli/Cargo.toml.
-build-wasm-render:
-	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_render --out=target/wasm/beet-render.wasm
+# The service worker (`beet-sw`): the browser binary answering its origin's
+# navigations from the fork its tabs write, linking and rendering and never
+# compiling, so it carries no compiler. A package's `<ServiceWorker/>` boots it.
+build-wasm-sw: (build-runtime "examples/ui" "beet-sw" "web_sw")
 
-# The ceiling (target/wasm/beet-full.wasm): every feature a browser binary can boot
-# with, ie the example surface, the render stack and ml backend, the perceive-act
-# head, the thread runtime, the tui host, infra definitions and the embedded
-# JavaScript engine; see the `web_full` comment in crates/beet-cli/Cargo.toml.
-# Slower to build (the JS engine compiles its C sources) and several times
-# the floor's size, so a page mounts it only when its program needs more than it.
-build-wasm-full:
-	cargo run -p beet-cli -- build-wasm --release --cargo-package=beet-cli --bin=beet --features=web_full --out=target/wasm/beet-full.wasm
+# The render middle (`beet-render`): the browser binary plus the windowed render
+# stack (wgpu via WebGPU, the spatial + example scenes), so a render scene `.bsx`
+# boots in a tab without the full binary's weight; see the `web_render` comment
+# in crates/beet-cli/Cargo.toml.
+build-wasm-render: (build-runtime "examples/wasm" "beet-render" "web_render")
+
+# The ceiling (`beet-full`): every feature a browser binary can boot with, ie the
+# example surface, the render stack and ml backend, the perceive-act head, the
+# thread runtime, the tui host, infra definitions and the embedded JavaScript
+# engine; see the `web_full` comment in crates/beet-cli/Cargo.toml. Slower to
+# build (the JS engine compiles its C sources) and several times the floor's
+# size, so a page boots it only when its program needs more than it.
+build-wasm-full: (build-runtime "examples/wasm" "beet-full" "web_full") (build-runtime "examples/perceive_act" "beet-full" "web_full")
 
 # Build and serve the browser-wasm example at http://127.0.0.1:8337. Open the page
 # to run a headless beet entry (examples/wasm/hello.bsx) in the browser, read out
-# of the served package store through the page's `<Wasm package entry>` launch; its console
-# output renders on the page via <RenderConsole>. The served build outputs and
-# examples are stores of the workspace's own beside the package, and --watch
+# of the served package store through the page's `<Wasm runtime package entry>` launch; its
+# console output renders on the page via <RenderConsole>. The served examples are
+# a store of the workspace's own beside the package, and --watch
 # live-reloads on an edit to it. Its /render and /scripting pages boot the render and full
 # binaries, so build those first (`just build-wasm-render build-wasm-full`) to
 # serve them too.

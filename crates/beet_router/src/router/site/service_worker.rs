@@ -1,4 +1,4 @@
-//! `<ServiceWorkerRoute>` and `<ServiceWorkerScript>`: a browser's page load
+//! `<ServiceWorker>` and `<ServiceWorkerScript>`: a browser's page load
 //! answered local first, by a beet runtime in the origin's service worker.
 //!
 //! A tab's runtime reads its package store through a fork, but a page load is
@@ -22,137 +22,108 @@
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The service worker's script, at the origin root so its scope is every
-/// page: the launch the worker runs, its build and the edited state of the
-/// fork it reads, around the script that routes each navigation
-/// (`service_worker.js`).
-///
-/// The worker's build is a beet binary built for it (`web_sw`,
-/// `just build-wasm-sw`), at `src` in the package store with its
-/// wasm-bindgen glue beside it; this route serves both, each named by the
-/// build's digest, so the script changes with every build and the browser,
-/// which checks the script on each navigation, installs the new worker,
-/// which claims its pages once active.
+/// The origin's service worker: the launch of a browser runtime built for
+/// it (`web_sw`, `just build-wasm-sw`) and declared by the package, whose
+/// script [`ServeRuntimes`](crate::prelude::ServeRuntimes) serves beside it at
+/// `/runtime/<runtime>/browser/worker.js`, sent with
+/// `Service-Worker-Allowed: /` so its scope is every page. The script is
+/// the launch the worker runs, its build and the edited state of the fork
+/// it reads, around the script that routes each navigation
+/// (`service_worker.js`). It names its build's glue and wasm by the build's
+/// digest, so the script changes with every build and the browser, which
+/// checks the script on each navigation, installs the new worker, which
+/// claims its pages once active.
 ///
 /// The worker answers only navigations, and only those its world serves as
-/// a page ([`FetchWorld::serves`]): the package mount, the wasm and its glue,
-/// the `ClientIo` socket, a route only the server has (a server island and
-/// its script among them) and every request but a read reach the network
-/// untouched. A browser whose fork holds no writes
-/// of its own is answered by the network through the navigation preload, so
-/// a first visitor never waits on a cold worker, and the worker renders the
-/// same page behind it so a page visited serves offline. A returning editor's
-/// navigation waits for the worker's world instead, and never reaches the
-/// origin. The tab stays the one writer and announces each write, and the
-/// worker reads its package record again on every navigation it answers.
+/// a page ([`FetchWorld::serves`](crate::prelude::FetchWorld::serves)): the package mount, the runtimes, the
+/// `ClientIo` socket, a route only the server has (a server island and its
+/// script among them) and every request but a read reach the network untouched. A browser whose fork holds no writes of
+/// its own is answered by the network through the navigation preload, so a
+/// first visitor never waits on a cold worker, and the worker renders the
+/// same page behind it so a page visited serves offline. A returning
+/// editor's navigation waits for the worker's world instead, and never
+/// reaches the origin. The tab stays the one writer and announces each
+/// write, and the worker reads its package record again on every navigation
+/// it answers.
 ///
 /// A page registers the worker with [`ServiceWorkerScript`]; a page carrying
 /// none gets none.
 ///
 /// ```bsx
-/// <ServiceWorkerRoute src="wasm/beet-sw.wasm" package="/package" entry="main.bsx"/>
+/// <Package name="ui" version="0.1.0">
+/// 	<Runtime name="beet-sw" platform="browser"/>
+/// </Package>
+/// <Router>
+/// 	<ServeRuntimes/>
+/// 	<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
+/// </Router>
 /// ```
-#[action(route = "beet-sw.js")]
-#[derive(Default, Clone, Component, Reflect)]
-#[reflect(Component, Default)]
-pub async fn ServiceWorkerRoute(
-	/// The worker's build in the package store, eg `wasm/beet-sw.wasm`, its
-	/// glue beside it with a `.js` extension.
-	#[field]
-	src: SmolStr,
+#[derive(Debug, Clone, Component, Reflect)]
+#[reflect(Component)]
+pub struct ServiceWorker {
+	/// The browser runtime the worker boots, declared by the package.
+	pub runtime: RuntimeName,
 	/// The package store the worker reads, as a url: the mount a
 	/// `<ServeBlobs>` publishes (`/package`).
-	#[field]
-	package: Option<Url>,
+	pub package: Option<Url>,
 	/// The entry document within `package`, eg `main.bsx`.
-	#[field]
-	entry: Option<SmolStr>,
-	/// Which of the worker's files: `glue` or `wasm` for its build, none for
-	/// the script.
-	#[param]
-	part: Option<SmolStr>,
-	/// The build's digest the script names its files by, so a new build is
-	/// a new url and never a cached one.
-	#[param]
-	build: Option<SmolStr>,
-	cx: ActionContext<Request>,
-) -> Result<Response> {
-	let _ = build;
-	let caller = cx.id();
-	let store = cx
-		.world()
-		.with_state::<AncestorQuery<&BlobStore>, _>(move |stores| {
-			stores.get(caller).cloned()
-		})
-		.await
-		.map_err(|_| bevyhow!("`ServiceWorkerRoute` has no store above it"))?;
-	let wasm = FwdPath::new(src.as_str())?;
-	let glue = wasm.clone().with_extension("js");
-	let immutable = "public, max-age=31536000, immutable";
-	match part.as_deref() {
-		Some("glue") => {
-			Response::ok_body(store.get(&glue).await?, MediaType::Javascript)
-				.with_header("cache-control", immutable)
-		}
-		Some("wasm") => {
-			Response::ok_body(store.get(&wasm).await?, MediaType::Wasm)
-				.with_header("cache-control", immutable)
-		}
-		Some(other) => {
-			return Err(HttpError::bad_request(format!(
-				"`part={other}` names no part of the service worker, \
-				 `glue` or `wasm`"
-			))
-			.into());
-		}
-		None => {
-			let digest = store
-				.stat(&wasm)
-				.await?
-				.and_then(|stat| stat.md5)
-				.ok_or_else(|| {
-					HttpError::new(
-						StatusCode::NOT_FOUND,
-						format!(
-							"no service worker build at `{wasm}`, run `just \
-							 build-wasm-sw`"
-						),
-					)
-				})?;
-			Response::ok_body(
-				ServiceWorkerRoute::script(package.as_ref(), entry, &digest)?,
-				MediaType::Javascript,
-			)
-			// the browser checks the script itself on every navigation
-			.with_header("cache-control", "no-cache")
-		}
-	}
-	.xok()
+	pub entry: Option<SmolStr>,
 }
 
-impl ServiceWorkerRoute {
-	/// Where the script is served, the origin root, so the worker's scope
-	/// is every page.
-	pub const PATH: &'static str = "/beet-sw.js";
+impl ServiceWorker {
+	/// The script's name in its runtime's directory.
+	pub const SCRIPT: &'static str = "worker.js";
+
+	/// The script's path, in its runtime's directory and as a url path.
+	pub fn script_path(&self) -> FwdPath {
+		self.file(Self::SCRIPT)
+	}
+
+	/// `file` in the runtime's directory.
+	fn file(&self, file: &'static str) -> FwdPath {
+		Runtime::dir_of(&self.runtime, Platform::Browser)
+			.join(&FwdPath::from_canonical(file))
+	}
+
+	/// Answer the script from the package `store`, never cached since the
+	/// browser checks it on every navigation. A store holding no build
+	/// answers a `404` naming the recipe that builds one.
+	pub(crate) async fn respond(&self, store: &BlobStore) -> Result<Response> {
+		let wasm = self.file(Platform::WASM);
+		let digest = store
+			.stat(&wasm)
+			.await?
+			.and_then(|stat| stat.md5)
+			.ok_or_else(|| {
+				HttpError::new(
+					StatusCode::NOT_FOUND,
+					format!(
+						"no service worker build at `{wasm}`, run `just \
+						 build-wasm-sw`"
+					),
+				)
+			})?;
+		Response::ok_body(self.script(&digest)?, MediaType::Javascript)
+			// the browser checks the script itself on every navigation
+			.with_header("cache-control", "no-cache")
+			// served under `/runtime`, scoped to every page
+			.with_header("service-worker-allowed", "/")
+			.xok()
+	}
 
 	/// The worker's script: its build's glue imported and its launch, its
 	/// wasm and its fork's edited state set, before `service_worker.js`.
-	fn script(
-		package: Option<&Url>,
-		entry: Option<SmolStr>,
-		digest: &str,
-	) -> Result<String> {
-		let package = package.map(StoreUri::http).transpose()?;
+	fn script(&self, digest: &str) -> Result<String> {
+		let package = self.package.as_ref().map(StoreUri::http).transpose()?;
 		let mark = package.as_ref().map(StoreUri::fork_mark);
 		let launch = BootstrapConfig {
 			package,
-			entry,
+			entry: self.entry.clone(),
 			..default()
 		}
 		.to_script("")?;
-		let path = Self::PATH;
-		let glue = format!("{path}?part=glue&build={digest}");
-		let wasm = format!("{path}?part=wasm&build={digest}");
+		let glue = format!("/{}?build={digest}", self.file(Platform::JS));
+		let wasm = format!("/{}?build={digest}", self.file(Platform::WASM));
 		let mark = match mark {
 			Some(mark) => format!("{mark:?}"),
 			None => "null".into(),
@@ -175,7 +146,7 @@ impl ServiceWorkerRoute {
 }
 
 /// Registers the origin's service worker from a page's head, where the
-/// entry serves one ([`ServiceWorkerRoute`]): scoped to every page, and only
+/// entry declares one ([`ServiceWorker`]): scoped to every page, and only
 /// in a secure context (`localhost` and https), an insecure origin
 /// registering nothing and loading as a plain page does.
 ///
@@ -189,16 +160,16 @@ impl ServiceWorkerRoute {
 /// ```
 #[template(system)]
 pub fn ServiceWorkerScript(
-	routes: Query<&ServiceWorkerRoute>,
+	workers: Query<&ServiceWorker>,
 ) -> Result<Snippet> {
-	let Some(route) = routes.iter().next() else {
+	let Some(worker) = workers.iter().next() else {
 		return Snippet::from_bundle(()).xok();
 	};
 	let register = format!(
 		"navigator.serviceWorker.register({:?},{{type:\"module\",scope:\"/\"}}).catch(e=>console.warn(\"beet service worker:\",e));",
-		ServiceWorkerRoute::PATH
+		format!("/{}", worker.script_path())
 	);
-	let hear = match route.package.as_ref().map(StoreUri::http).transpose()? {
+	let hear = match worker.package.as_ref().map(StoreUri::http).transpose()? {
 		Some(package) => format!(
 			"new BroadcastChannel({:?}).onmessage=()=>navigator.serviceWorker.ready.then(r=>r.navigationPreload?.disable());",
 			package.fork_mark()
@@ -215,6 +186,7 @@ pub fn ServiceWorkerScript(
 mod test {
 	use super::*;
 	use crate::prelude::*;
+	use crate::router::site::serve_runtimes::test::served_runtimes;
 	use beet_ui::prelude::*;
 
 	/// `rsx` rendered as html.
@@ -229,53 +201,36 @@ mod test {
 			.to_string()
 	}
 
-	/// A router serving a worker build from a store holding `files`.
-	async fn served(files: &[(&str, &[u8])]) -> (World, Entity) {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let store = BlobStore::temp();
-		for (path, bytes) in files {
-			store
-				.insert(&FwdPath::new(*path).unwrap(), bytes.to_vec())
-				.await
-				.unwrap();
-		}
-		let router = world
-			.spawn((Router, store, children![ServiceWorkerRoute {
-				src: "wasm/beet-sw.wasm".into(),
-				package: Some(Url::coerce("/package")),
-				entry: Some("main.bsx".into()),
-			}]))
-			.id();
-		(world, router)
-	}
-
 	/// The script imports its build's glue and boots its wasm, each named by
 	/// the build's digest, with the launch and the fork's edited state the
-	/// worker reads, and is never cached; its parts are, being named by the
-	/// digest.
+	/// worker reads, never cached and scoped to every page; the files it
+	/// names are cached for good.
 	#[beet_core::test]
-	async fn serves_the_script_and_its_build() {
-		let (mut world, router) = served(&[
-			("wasm/beet-sw.wasm", b"wasm bytes"),
-			("wasm/beet-sw.js", b"export default 1"),
+	async fn serves_the_script_beside_its_runtime() {
+		let (mut world, router) = served_runtimes(&[
+			("runtime/beet-sw/browser/main.wasm", b"wasm bytes"),
+			("runtime/beet-sw/browser/main.js", b"export default 1"),
 		])
 		.await;
 		let digest = BlobStat::of(b"wasm bytes").md5.unwrap();
 		let response = world
 			.entity_mut(router)
-			.exchange(Request::get("/beet-sw.js"))
+			.exchange(Request::get("/runtime/beet-sw/browser/worker.js"))
 			.await;
 		response.headers.get_raw("cache-control").unwrap()[0]
 			.as_str()
 			.xpect_eq("no-cache");
+		response.headers.get_raw("service-worker-allowed").unwrap()[0]
+			.as_str()
+			.xpect_eq("/");
 		response
 			.unwrap_str()
 			.await
 			.xpect_contains(&format!(
-				"import init, {{ respond }} from \"/beet-sw.js?part=glue&build={digest}\""
+				"import init, {{ respond }} from \"/runtime/beet-sw/browser/main.js?build={digest}\""
 			))
 			.xpect_contains(&format!(
-				"const WASM = \"/beet-sw.js?part=wasm&build={digest}\""
+				"const WASM = \"/runtime/beet-sw/browser/main.wasm?build={digest}\""
 			))
 			.xpect_contains(
 				"globalThis.beetBootstrap = \"--entry=main.bsx --package=http:package\"",
@@ -283,17 +238,10 @@ mod test {
 			.xpect_contains("const MARK = \"beet:fork:http:package\"")
 			.xpect_contains("const MARK_DB = \"beet-fork\"")
 			.xpect_contains("self.addEventListener(\"fetch\"");
-		world
-			.entity_mut(router)
-			.exchange_str(Request::get(format!(
-				"/beet-sw.js?part=glue&build={digest}"
-			)))
-			.await
-			.xpect_eq("export default 1");
 		let wasm = world
 			.entity_mut(router)
 			.exchange(Request::get(format!(
-				"/beet-sw.js?part=wasm&build={digest}"
+				"/runtime/beet-sw/browser/main.wasm?build={digest}"
 			)))
 			.await;
 		wasm.headers.get_raw("cache-control").unwrap()[0]
@@ -302,16 +250,16 @@ mod test {
 		wasm.unwrap_str().await.xpect_eq("wasm bytes");
 	}
 
-	/// A store holding no build answers the script with a `404` naming the
-	/// recipe that builds it.
+	/// A store holding no build answers the script with a `404`.
 	#[beet_core::test]
-	async fn names_the_recipe_without_a_build() {
-		let (mut world, router) = served(&[]).await;
-		let response = world
+	async fn refuses_the_script_without_a_build() {
+		let (mut world, router) = served_runtimes(&[]).await;
+		world
 			.entity_mut(router)
-			.exchange(Request::get("/beet-sw.js"))
-			.await;
-		response.status().xpect_eq(StatusCode::NOT_FOUND);
+			.exchange(Request::get("/runtime/beet-sw/browser/worker.js"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 
 	/// A page registers the worker only where its entry serves one, scoped
@@ -327,7 +275,7 @@ mod test {
 		render(&mut world, root)
 			.xnot()
 			.xpect_contains("serviceWorker");
-		let (mut world, _) = served(&[]).await;
+		let (mut world, _) = served_runtimes(&[]).await;
 		let root = world
 			.spawn_template(rsx! { <ServiceWorkerScript/> })
 			.unwrap()
@@ -335,7 +283,7 @@ mod test {
 		render(&mut world, root)
 			.xpect_contains("isSecureContext")
 			.xpect_contains(
-				"navigator.serviceWorker.register(\"/beet-sw.js\",{type:\"module\",scope:\"/\"})",
+				"navigator.serviceWorker.register(\"/runtime/beet-sw/browser/worker.js\",{type:\"module\",scope:\"/\"})",
 			)
 			.xpect_contains(
 				"new BroadcastChannel(\"beet:fork:http:package\").onmessage",

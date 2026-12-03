@@ -68,17 +68,20 @@ impl R2WorkersStore {
 		}
 	}
 
-	/// The R2 object version of `path` (its `head` metadata), or `None` if the
-	/// object is absent. Used as a cheap rebuild marker: a re-synced object gets a
-	/// new version, so a deployed Worker can rebuild its world on the next request.
-	pub async fn head_version(&self, path: &FwdPath) -> Result<Option<String>> {
+	/// The [`BlobVersion`] of `path` (its etag, read by `head` with no body),
+	/// or `None` if the object is absent: a cheap rebuild marker, since a
+	/// re-synced object with new content gets a new one.
+	pub async fn head_version(
+		&self,
+		path: &FwdPath,
+	) -> Result<Option<BlobVersion>> {
 		let bucket = self.bucket();
 		let key = self.effective_key(path);
 		SendWrapper::new(async move {
 			bucket?
 				.head(key)
 				.await?
-				.map(|object| object.version())
+				.map(|object| BlobVersion::new(object.etag()))
 				.xok()
 		})
 		.await

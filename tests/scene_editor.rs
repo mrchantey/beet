@@ -43,12 +43,12 @@ const SEEDED: &[&str] = &[
 	"templates/EditorShell.bsx",
 ];
 /// The runtimes a browser's page boots, the tab's and its service worker's,
-/// through the `wasm/` links to the build output.
+/// as `just build-wasm-ui build-wasm-sw` builds them into the example.
 const RUNTIME: &[&str] = &[
-	"wasm/beet-ui.wasm",
-	"wasm/beet-ui.js",
-	"wasm/beet-sw.wasm",
-	"wasm/beet-sw.js",
+	"runtime/beet-ui/browser/main.wasm",
+	"runtime/beet-ui/browser/main.js",
+	"runtime/beet-sw/browser/main.wasm",
+	"runtime/beet-sw/browser/main.js",
 ];
 /// The key the browser's store keeps its edited state under, as the page
 /// names its package store.
@@ -625,7 +625,7 @@ async fn a_new_build_replaces_the_worker() {
 	edit_the_heading(&mut host).await;
 	// the same build with an empty custom section appended: valid wasm, new
 	// bytes
-	let wasm = fwd_path!("wasm/beet-sw.wasm");
+	let wasm = fwd_path!("runtime/beet-sw/browser/main.wasm");
 	let mut bytes = host.store.get(&wasm).await.unwrap().to_vec();
 	bytes.extend_from_slice(&[0, 5, 4, b'n', b'e', b'x', b't']);
 	host.store.insert(&wasm, bytes).await.unwrap();

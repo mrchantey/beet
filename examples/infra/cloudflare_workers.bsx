@@ -65,24 +65,24 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 		<DurableObjectStore binding="TABLES"/>
 		<CloudflareWorkerDeployAction/>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: the sync uploads it through the site's `wasm/` links -->
-		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+		     than borrowed: into the site's `runtime/`, which the sync uploads -->
+		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
 		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
 		<CloudflareWatch name="beet-hello-worker" timeout="10s"/>
 	</Route>
 	<Route path="sync" {ExchangeSequence}>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: the sync uploads it through the site's `wasm/` links -->
-		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+		     than borrowed: into the site's `runtime/`, which the sync uploads -->
+		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
 	</Route>
 	<!-- time a sync against a full rebuild + redeploy; add `url="https://
 	     beet-hello-worker.<subdomain>.workers.dev"` to also time the live fetch -->
 	<Route path="bench" {ExchangeSequence}>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: the sync uploads it through the site's `wasm/` links -->
-		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+		     than borrowed: into the site's `runtime/`, which the sync uploads -->
+		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 		<CloudflareBench name="beet-hello-worker" bucket="beet-hello-site" local_dir="examples/beetmania"/>
 	</Route>
 	<Route path="destroy" {ExchangeSequence}>

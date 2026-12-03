@@ -2,7 +2,7 @@
 //! browser support.
 //!
 //! A page built natively and served to the browser is a launch description:
-//! the SSR is the first paint, and `<Wasm src package entry server>` is the
+//! the SSR is the first paint, and `<Wasm runtime package entry server>` is the
 //! bootstrap of the browser process, emitting the `<script type="module">`
 //! that boots the wasm `beet` binary beside a
 //! `<script type="application/vnd.beet.bootstrap">` carrying the launch's argv.
@@ -17,9 +17,9 @@
 //! will replay once it has adopted the page and, on a page booting on intent,
 //! injects the loader when someone reaches for edit mode. A returning
 //! editor's page is already theirs when it is served, answered from their
-//! fork by the origin's service worker ([`ServiceWorkerRoute`]).
+//! fork by the origin's service worker ([`ServiceWorker`]).
 //!
-//! [`ServiceWorkerRoute`]: crate::prelude::ServiceWorkerRoute
+//! [`ServiceWorker`]: crate::prelude::ServiceWorker
 //!
 //! A plain synchronous template, so it renders inside a route's content (where
 //! only registered templates resolve, not the build-time BSX tag seam).
@@ -51,8 +51,8 @@ use beet_ui::prelude::*;
 /// than dispatching that. A page naming no launch mounts a module that boots
 /// on its own.
 ///
-/// `js` defaults to `src` with its `.wasm` extension swapped for `.js` (the
-/// wasm-bindgen pair `build-wasm` emits), so a page need only name the `.wasm`.
+/// `runtime` names the browser runtime the package declares, served with
+/// its glue at `/runtime/<runtime>/browser/` ([`ServeRuntimes`]).
 ///
 /// `boot` is the page's [`BootPolicy`]: `immediate` (the default) puts the
 /// loader in the page, `intent` holds it until the first click or toggle of
@@ -68,17 +68,14 @@ use beet_ui::prelude::*;
 /// server reloads what changed in the tab with no page reload.
 ///
 /// ```bsx
-/// <Wasm src="/wasm/beet-ui.wasm" package="/package" entry="scene_editor.bsx" server="dom" boot="intent"/>
-/// <Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" route="serve"/>
+/// <Wasm runtime="beet-ui" package="/package" entry="scene_editor.bsx" server="dom" boot="intent"/>
+/// <Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" route="serve"/>
 /// ```
 #[template(system)]
 pub fn Wasm(
-	/// The wasm runtime url, eg `/wasm/beet-min.wasm`.
+	/// The browser runtime the page boots, eg `beet-ui`.
 	#[prop]
-	src: String,
-	/// The wasm-bindgen glue url; defaults to `src` with `.wasm` swapped for `.js`.
-	#[prop(default)]
-	js: String,
+	runtime: Option<RuntimeName>,
 	/// The package store the browser process loads its entry through, as a url:
 	/// the mount a `<ServeBlobs>` publishes (`/package`), or another origin's.
 	#[prop]
@@ -98,13 +95,11 @@ pub fn Wasm(
 	boot: BootPolicy,
 	store_changes: StoreChangesServed,
 ) -> Result<impl Bundle> {
-	let js = if js.is_empty() {
-		src.strip_suffix(".wasm")
-			.map(|stem| format!("{stem}.js"))
-			.unwrap_or_else(|| format!("{src}.js"))
-	} else {
-		js
-	};
+	let runtime =
+		runtime.ok_or_else(|| bevyhow!("`<Wasm>` names no `runtime` to boot"))?;
+	let dir = Runtime::dir_of(&runtime, Platform::Browser);
+	let src = format!("/{dir}/{}", Platform::WASM);
+	let js = format!("/{dir}/{}", Platform::JS);
 	let package = package.as_ref().map(StoreUri::http).transpose()?;
 	let launch = BootstrapConfig {
 		package,
@@ -193,8 +188,8 @@ mod test {
 			.to_string()
 	}
 
-	// `<Wasm src>` emits the module loader, deriving the `.js` glue url from the
-	// `.wasm` name, calling the glue's default export (`init`) with an explicit
+	// `<Wasm runtime>` emits the module loader, the runtime's module and glue
+	// at their place among the runtimes, calling the glue's default export (`init`) with an explicit
 	// `module_or_path`, then optionally awaiting `start`. The import is dynamic and
 	// the `start` call optional, so a module without that export still mounts. A
 	// page naming no launch carries no bootstrap script; the pre-boot queue
@@ -203,14 +198,16 @@ mod test {
 	fn wasm_emits_module_loader() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
-			.spawn_template(rsx! { <Wasm src="/assets/min.wasm"/> })
+			.spawn_template(rsx! { <Wasm runtime="beet-min"/> })
 			.unwrap()
 			.id();
 		let html = render(&mut world, root);
 		html.as_str()
 			.xpect_contains("<script type=\"module\"")
-			.xpect_contains("await import(\"/assets/min.js\")")
-			.xpect_contains("module_or_path: \"/assets/min.wasm\"")
+			.xpect_contains("await import(\"/runtime/beet-min/browser/main.js\")")
+			.xpect_contains(
+				"module_or_path: \"/runtime/beet-min/browser/main.wasm\"",
+			)
 			.xpect_contains("await mod.start?.();")
 			.xpect_contains("globalThis.beetPreBoot=")
 			.xnot()
@@ -230,7 +227,7 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn_template(rsx! {
-				<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="scene_editor.bsx" server="dom" boot=BootPolicy::Intent/>
+				<Wasm runtime="beet-ui" package="/package" entry="scene_editor.bsx" server="dom" boot=BootPolicy::Intent/>
 			})
 			.unwrap()
 			.id();
@@ -244,17 +241,6 @@ mod test {
 			.xpect_contains("localStorage");
 	}
 
-	// `<Wasm src js>` honors an explicit `js` glue url over the derived default.
-	#[beet_core::test]
-	fn wasm_honors_explicit_js() {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = world
-			.spawn_template(rsx! { <Wasm src="/a/min.wasm" js="/b/glue.js"/> })
-			.unwrap()
-			.id();
-		render(&mut world, root).xpect_contains("await import(\"/b/glue.js\")");
-	}
-
 	// `<Wasm package entry server>` renders the launch as a bootstrap script before
 	// the loader: the package store as an origin-relative http store, the entry within
 	// it, and the server selection, in the argv the browser appends to its own.
@@ -263,7 +249,7 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn_template(rsx! {
-				<Wasm src="/wasm/beet-ui.wasm" package="/examples/ui" entry="scene_editor.bsx" server="dom"/>
+				<Wasm runtime="beet-ui" package="/examples/ui" entry="scene_editor.bsx" server="dom"/>
 			})
 			.unwrap()
 			.id();
@@ -279,7 +265,7 @@ mod test {
 		// an absolute package store keeps its origin
 		let root = world
 			.spawn_template(rsx! {
-				<Wasm src="/wasm/beet-min.wasm" package="https://beet.org/package" entry="hello.bsx"/>
+				<Wasm runtime="beet-min" package="https://beet.org/package" entry="hello.bsx"/>
 			})
 			.unwrap()
 			.id();
@@ -295,7 +281,7 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = world
 			.spawn_template(rsx! {
-				<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" route="serve"/>
+				<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" route="serve"/>
 			})
 			.unwrap()
 			.id();
@@ -326,7 +312,7 @@ mod test {
 			}
 			let root = world
 				.spawn_template(rsx! {
-					<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx"/>
+					<Wasm runtime="beet-ui" package="/package" entry="main.bsx"/>
 				})
 				.unwrap()
 				.id();

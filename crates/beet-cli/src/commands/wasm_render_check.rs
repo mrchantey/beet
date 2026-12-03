@@ -24,8 +24,6 @@ use beet::prelude::*;
 /// served examples tree.
 const SCENE_PACKAGE: &str = "/examples/spatial";
 const SCENE_MAIN: &str = "scene_3d.bsx";
-/// The runtime under test, built by `just build-wasm-render`.
-const WASM_SRC: &str = "/wasm/beet-render.wasm";
 
 /// Read the claimed canvas back: `null` when no canvas is claimed, else
 /// `[distinct_colors, width, height]`, resolved fully in-page so the test
@@ -60,15 +58,17 @@ const PIXEL_PROBE: &str = r#"(() => {
 /// exercising the created-and-appended path (`/render` covers page-supplied).
 fn render_page() -> Result<String> {
 	wasm_page(
-		rsx! { <Wasm src=WASM_SRC package=SCENE_PACKAGE entry=SCENE_MAIN/> },
+		rsx! { <Wasm runtime="beet-render" package=SCENE_PACKAGE entry=SCENE_MAIN/> },
 	)
 }
 
 #[beet::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-render` + chromedriver"]
 async fn browser_render_boot() {
-	require_runtime("beet-render.wasm", "just build-wasm-render");
-	let port = serve_wasm_page(render_page().unwrap()).await.unwrap();
+	CheckRuntime::RENDER.require();
+	let port = serve_wasm_page(render_page().unwrap(), &CheckRuntime::RENDER)
+		.await
+		.unwrap();
 	let url = format!("http://127.0.0.1:{port}/");
 
 	// -- the WebGPU boot claims a canvas and draws --

@@ -39,6 +39,10 @@ impl BuildTarget {
 pub struct CargoBuild {
 	/// Build in release mode with optimizations.
 	pub release: bool,
+	/// A named cargo profile in place of [`release`](Self::release), ie
+	/// `wasm-release`.
+	#[set_with(unwrap_option, into)]
+	pub profile: Option<SmolStr>,
 	/// Cross-compilation target.
 	pub target: BuildTarget,
 	/// Used as -p my-crate
@@ -103,7 +107,7 @@ impl CargoBuild {
 	/// The build's target directory, under [`workspace_dir`](Self::workspace_dir)
 	/// when the build runs in another checkout, so a caller resolving the artifact
 	/// from ITS own cwd still finds it.
-	fn target_dir(&self) -> PathBuf {
+	pub(crate) fn target_dir(&self) -> PathBuf {
 		let target_dir = env_ext::var("CARGO_TARGET_DIR")
 			.unwrap_or_else(|_| "target".into());
 		match &self.workspace_dir {
@@ -119,11 +123,7 @@ impl CargoBuild {
 		if let Some(triple) = self.target.target_triple() {
 			path.push(triple);
 		}
-		if self.release {
-			path.push("release");
-		} else {
-			path.push("debug");
-		}
+		path.push(self.profile_dir());
 		if self.example.is_some() {
 			path.push("examples");
 		}
@@ -132,6 +132,19 @@ impl CargoBuild {
 			path.set_extension("wasm");
 		}
 		path
+	}
+
+	/// The directory cargo writes this build's profile to: a named
+	/// profile's own, `dev` and `test` writing `debug` and `bench` writing
+	/// `release`, else `release` or `debug`.
+	fn profile_dir(&self) -> &str {
+		match self.profile.as_deref() {
+			Some("dev" | "test") => "debug",
+			Some("bench") => "release",
+			Some(profile) => profile,
+			None if self.release => "release",
+			None => "debug",
+		}
 	}
 
 	/// Resolve the lambda build output directory.
@@ -161,8 +174,13 @@ impl CargoBuild {
 			args.push("--example".into());
 			args.push(example.clone());
 		}
-		if self.release {
-			args.push("--release".into());
+		match &self.profile {
+			Some(profile) => {
+				args.push("--profile".into());
+				args.push(profile.clone());
+			}
+			None if self.release => args.push("--release".into()),
+			None => {}
 		}
 		if let Some(triple) = self.target.target_triple() {
 			args.push("--target".into());
@@ -344,6 +362,23 @@ mod test {
 	use beet_core::prelude::*;
 
 	#[beet_core::test]
+	fn exe_path_named_profile() {
+		let build = CargoBuild::default()
+			.with_target(BuildTarget::Wasm)
+			.with_profile("wasm-release")
+			.with_binary("beet");
+		build
+			.exe_path()
+			.ends_with("wasm32-unknown-unknown/wasm-release/beet.wasm")
+			.xpect_true();
+		build
+			.cargo_args()
+			.windows(2)
+			.any(|pair| pair[0] == "--profile" && pair[1] == "wasm-release")
+			.xpect_true();
+	}
+
+	#[test]
 	fn exe_path_example_release() {
 		let build = CargoBuild::default()
 			.with_release(true)

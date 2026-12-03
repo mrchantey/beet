@@ -274,16 +274,23 @@ mod test {
 	}
 
 	/// The entry declares its own servers and app routes: loading its entry document
-	/// through the resolved store yields a command dispatcher root whose `serve`
-	/// route carries a markup-declared `<HttpServer>` over the site's router,
-	/// plus the routes it names, `<Status/>` among them.
+	/// through the resolved store yields, beside its package declaration, a
+	/// command dispatcher whose `serve` route carries a markup-declared
+	/// `<HttpServer>` over the site's router, plus the routes it names,
+	/// `<Status/>` among them.
 	#[beet::test]
 	async fn entry_declares_server_and_app_routes() {
 		let mut world = render_world();
 		let (root, router) = build_example(&mut world).await;
-		// the root dispatches commands, and the markup `<HttpServer>` owns the
-		// `serve` route's boot, with the site's router as its child
-		world.entity(root).contains::<CliServer>().xpect_true();
+		// a child of the root dispatches commands, and the markup `<HttpServer>`
+		// owns the `serve` route's boot, with the site's router as its child
+		world
+			.entity(root)
+			.get::<Children>()
+			.unwrap()
+			.iter()
+			.any(|child| world.entity(child).contains::<CliServer>())
+			.xpect_true();
 		let serve = world.entity(router).get::<ChildOf>().unwrap().parent();
 		world.entity(serve).contains::<HttpServer>().xpect_true();
 		// and `<Status/>` serves in the site's own url space

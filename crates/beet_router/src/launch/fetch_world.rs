@@ -46,9 +46,9 @@ pub struct FetchWorld {
 	world: World,
 	/// The router exchanges dispatch to.
 	host: Entity,
-	/// What the world was built from, as the host versions it, `None` where
-	/// it keeps no version.
-	version: Option<SmolStr>,
+	/// The version of the entry blob the world was built from, which a host
+	/// rebuilding on a moved entry compares, `None` where it keeps none.
+	version: Option<BlobVersion>,
 }
 
 thread_local! {
@@ -86,14 +86,14 @@ impl FetchWorld {
 		.xok()
 	}
 
-	/// Record what the world was built from, as the host versions it.
-	pub fn with_version(mut self, version: Option<SmolStr>) -> Self {
+	/// Record the version of the entry blob the world was built from.
+	pub fn with_version(mut self, version: Option<BlobVersion>) -> Self {
 		self.version = version;
 		self
 	}
 
-	/// What the world was built from, as the host versions it.
-	pub fn version(&self) -> Option<&SmolStr> { self.version.as_ref() }
+	/// The version of the entry blob the world was built from.
+	pub fn version(&self) -> Option<&BlobVersion> { self.version.as_ref() }
 
 	/// The built world.
 	pub fn world_mut(&mut self) -> &mut World { &mut self.world }

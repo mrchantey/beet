@@ -7,6 +7,6 @@ and <ServiceWorkerScript/> registers the entry's service worker, which serves
 a returning visitor the page their own store shows.
 -->
 <AppShell>
-	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="dynamic_view.bsx" server="dom" slot="head"/>
+	<Wasm runtime="beet-ui" package="/package" entry="dynamic_view.bsx" server="dom" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 </AppShell>

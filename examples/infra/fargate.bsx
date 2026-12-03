@@ -45,8 +45,8 @@ and a container engine.
 			<!-- publish the site: assemble it, then one mirror into this deploy's
 			     version of the package store -->
 			<!-- the wasm runtime the site's pages boot, built by this verb rather
-			     than borrowed: the assemble reads it through the site's `wasm/` links -->
-			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+			     than borrowed: into the site's `runtime/`, which the assemble copies -->
+			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 			<PackageAssemble src="examples/beetmania"/>
 			<PackageSync/>
 			<!-- the full apply rolls the service, onto an image that is pushed and a
@@ -64,8 +64,8 @@ and a container engine.
 		<Route path="sync" {ExchangeSequence}>
 			<AdoptCurrentDeploy/>
 			<!-- the wasm runtime the site's pages boot, built by this verb rather
-			     than borrowed: the assemble reads it through the site's `wasm/` links -->
-			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>
+			     than borrowed: into the site's `runtime/`, which the assemble copies -->
+			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
 			<PackageAssemble src="examples/beetmania"/>
 			<PackageSync/>
 		</Route>

@@ -58,16 +58,19 @@ fn index_md(body: &str) -> String {
 }
 
 /// The entry booting itself in the tab: it publishes its package at
-/// `/package` and the wasm runtime at `/wasm`, and the shell's `<Wasm/>`
+/// `/package` and the wasm runtime at `/runtime`, and the shell's `<Wasm/>`
 /// boots the same entry under `--server=dom` at once. Each page load records
 /// a visit, so a case sees which loads the tab announces.
 fn runtime_bsx(port: u16) -> String {
 	format!(
-		r#"<CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
+		r#"<Package name="site" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser"/>
+</Package>
+<CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
 <InMemoryTableStore {{PackageTableStore}}/>
 <Router {{Layout(Document("templates/Shell.bsx"))}}>
 	<ServeBlobs prefix="package"/>
-	<AssetsDir src="wasm" prefix="wasm"/>
+	<ServeRuntimes/>
 	<ClientIoRoute/>
 	<ServerIslands/>
 	<RecordVisit/>
@@ -79,7 +82,7 @@ fn runtime_bsx(port: u16) -> String {
 
 /// The runtime fixture's document shell, recording each page load.
 const SHELL_BSX: &str = r#"<AppShell>
-	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
 </AppShell>"#;
@@ -97,7 +100,7 @@ async fn records_sent(page: &Page) -> usize {
 
 /// The wasm runtime the runtime fixture's page boots, built by
 /// `just build-wasm-ui`.
-const RUNTIME_FILES: &[&str] = &["beet-ui.wasm", "beet-ui.js"];
+const RUNTIME_FILES: &[&str] = &["main.wasm", "main.js"];
 
 /// A site fixture in a fresh system temp dir, outside the workspace, whose
 /// `.gitignore` would leave a fixture under `target/` out of its package.
@@ -133,9 +136,10 @@ impl SiteFixture {
 		fixture.write("main.bsx", runtime_bsx(fixture.port));
 		fixture.write("templates/Shell.bsx", SHELL_BSX.to_string());
 		fixture.write("routes/index.md", index_md("first paint"));
-		let built = fs_ext::workspace_root().join("target/wasm");
+		let dir = "runtime/beet-ui/browser";
+		let built = fs_ext::workspace_root().join("examples/ui").join(dir);
 		for file in RUNTIME_FILES {
-			fs_ext::copy(built.join(file), fixture.dir.join("wasm").join(file))
+			fs_ext::copy(built.join(file), fixture.dir.join(dir).join(file))
 				.unwrap_or_else(|err| {
 					panic!("no `{file}`, run `just build-wasm-ui`: {err}")
 				});

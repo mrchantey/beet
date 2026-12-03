@@ -40,6 +40,12 @@ them).
 The editor's url names what it opens, `/edit?document=..&entity=..`, so a
 reload, Back and a shared link reopen it.
 -->
+<!-- the package, and the browser runtimes it ships under `runtime/`
+     (`just build-wasm-ui build-wasm-sw` builds them there) -->
+<Package name="ui" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser"/>
+	<Runtime name="beet-sw" platform="browser"/>
+</Package>
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<!-- one entry, three launches: the site and the terminal run from the
 	     native binary, which carries the tui host, and the browser from the web
@@ -47,15 +53,16 @@ reload, Back and a shared link reopen it.
 	     on all three and refuses a binary that could paint on none. -->
 	<RequireCfg cfg="feature:tui || feature:web"/>
 	<Router {Layout(Document("templates/EditorShell.bsx"))}>
-		<!-- the store the browser reads this entry through, and the wasm binary
-		     its page boots (`wasm/` links to the build output, `just build-wasm-ui`). -->
+		<!-- the store the browser reads this entry through, and at `/runtime`
+		     the runtimes the package declares, its page's and its service
+		     worker's -->
 		<ServeBlobs prefix="package"/>
-		<AssetsDir src="wasm" prefix="wasm"/>
+		<ServeRuntimes/>
 		<!-- the origin's service worker, the entry again with no DOM, answering
 		     a page load from this browser's store, so a page only the browser
-		     holds, or a returning editor's, is served as it is shown
-		     (`just build-wasm-sw`) -->
-		<ServiceWorkerRoute src="wasm/beet-sw.wasm" package="/package" entry="scene_editor.bsx"/>
+		     holds, or a returning editor's, is served as it is shown; its script
+		     is `/runtime/beet-sw.js` -->
+		<ServiceWorker runtime="beet-sw" package="/package" entry="scene_editor.bsx"/>
 		<!-- the runtime's state, a route only the server answers -->
 		<Status/>
 		<Route path="/" {FixedPage}>

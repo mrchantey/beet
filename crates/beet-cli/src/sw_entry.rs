@@ -2,7 +2,7 @@
 //! (`web_sw`) answers its origin's navigations from the same fork the tab
 //! writes.
 //!
-//! Its script (`<ServiceWorkerRoute>`) routes each navigation and calls the
+//! Its script (`<ServiceWorker>`) routes each navigation and calls the
 //! binary's exported `respond` ([`ServiceWorkerEntry::respond`]) for those
 //! the world answers. The world is a
 //! [`FetchWorld`] over this binary's [`CliApp`], built on the first call from

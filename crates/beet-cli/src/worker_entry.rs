@@ -126,14 +126,16 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	WorkerEnv::to_worker_response(response).await
 }
 
-/// The R2 object version of `path`, used as the rebuild marker. Returns `None`
-/// when the head lookup fails or the object is absent, in which case every
-/// request rebuilds (a safe, if slower, fallback).
-async fn head_version(store: &R2WorkersStore, path: &str) -> Option<SmolStr> {
+/// The [`BlobVersion`] of `path`, the rebuild marker. `None` when the head
+/// lookup fails or the object is absent, in which case every request
+/// rebuilds (a safe, if slower, fallback).
+async fn head_version(
+	store: &R2WorkersStore,
+	path: &str,
+) -> Option<BlobVersion> {
 	store
 		.head_version(&FwdPath::new(path).ok()?)
 		.await
 		.ok()
 		.flatten()
-		.map(SmolStr::from)
 }

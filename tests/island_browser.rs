@@ -9,8 +9,8 @@
 //! late it arrives, and with scripts disabled every fallback stays and
 //! nothing records.
 //!
-//! The entry is written here, an in-memory store beside the wasm runtimes
-//! the `examples/ui/wasm` links name: memory tables designated the package's
+//! The entry is written here, an in-memory store beside the browser runtimes
+//! `just build-wasm-ui build-wasm-sw` builds into `examples/ui`: memory tables designated the package's
 //! own, two pages each holding a live island and one fetched per page load
 //! (the control that records), the home page holding the visit count, under
 //! a shell booting the tab at once, registering the worker and recording
@@ -24,14 +24,19 @@ beet::test_main!();
 use beet::net::prelude::webdriver::NewSessionOptions;
 use beet::prelude::*;
 
-/// The entry: the site, its package store, the runtimes, the worker and the
-/// island route, and two pages linking each other.
-const ENTRY: &str = r#"<CallOnReady {(HttpServer, DomServer)}>
+/// The entry: the package declaring its runtimes, the site, its package
+/// store, the runtimes, the worker and the island route, and two pages linking
+/// each other.
+const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
+	<Runtime name="beet-ui" platform="browser"/>
+	<Runtime name="beet-sw" platform="browser"/>
+</Package>
+<CallOnReady {(HttpServer, DomServer)}>
 	<InMemoryTableStore {PackageTableStore}/>
 	<Router {Layout(Document("Shell.bsx"))}>
 		<ServeBlobs prefix="package"/>
-		<AssetsDir src="wasm" prefix="wasm"/>
-		<ServiceWorkerRoute src="wasm/beet-sw.wasm" package="/package" entry="main.bsx"/>
+		<ServeRuntimes/>
+		<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
 		<ServerIslands/>
 		<RecordVisit/>
 		<Route path="/" {FixedPage}>
@@ -54,19 +59,19 @@ const ENTRY: &str = r#"<CallOnReady {(HttpServer, DomServer)}>
 /// The document shell: the tab boots at once, registers the worker and
 /// records each page load.
 const SHELL: &str = r#"<AppShell>
-	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 	<slot/>
 	<VisitRecorder/>
 </AppShell>"#;
 
-/// The runtimes the page boots, through the `wasm/` links to the build
-/// output.
+/// The runtimes the page boots, the tab's and its service worker's, as
+/// `just build-wasm-ui build-wasm-sw` builds them into the example.
 const RUNTIME: &[&str] = &[
-	"wasm/beet-ui.wasm",
-	"wasm/beet-ui.js",
-	"wasm/beet-sw.wasm",
-	"wasm/beet-sw.js",
+	"runtime/beet-ui/browser/main.wasm",
+	"runtime/beet-ui/browser/main.js",
+	"runtime/beet-sw/browser/main.wasm",
+	"runtime/beet-sw/browser/main.js",
 ];
 
 /// The key the browser's store keeps its edited state under, as the page
@@ -83,7 +88,7 @@ const HELD_SHELL: &str = r#"<AppShell>
 			? held.then(() => send(input, init))
 			: send(input, init);
 	</script>
-	<Wasm src="/wasm/beet-ui.wasm" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
 </AppShell>"#;
