@@ -86,10 +86,16 @@ fn standard_echo_response(req: Request) -> Response {
 		}
 	}
 
+	// a bare key echoes as a key with no value, apart from empty text
 	let mut query = MultiMap::new();
-	for (key, values) in req.params().iter_all() {
-		for value in values {
-			query.insert(key.clone(), value.clone());
+	for entry in req.params() {
+		match &entry.input {
+			ParamInput::Text(text) | ParamInput::Json(text) => {
+				query.insert(entry.key.clone(), text.clone())
+			}
+			ParamInput::Bare | ParamInput::Remove => {
+				query.insert_key(entry.key.clone())
+			}
 		}
 	}
 
@@ -214,13 +220,17 @@ mod test {
 	async fn echo_query_params() {
 		let server = EchoHttpServer::new().await;
 		let resp = echo(
-			Request::get(server.url().clone().push("search"))
+			Request::get(server.url().clone().push("search").with_flag("flag"))
 				.with_param("foo", "bar")
-				.with_param("baz", "42"),
+				.with_param("baz", "42")
+				.with_param("empty", ""),
 		)
 		.await;
 		resp.query.get("foo").unwrap().xpect_eq("bar");
 		resp.query.get("baz").unwrap().xpect_eq("42");
+		// a bare key survives the http hop apart from empty text
+		resp.query.get_vec("flag").unwrap().xpect_empty();
+		resp.query.get("empty").unwrap().xpect_eq("");
 	}
 
 	#[beet_core::test]

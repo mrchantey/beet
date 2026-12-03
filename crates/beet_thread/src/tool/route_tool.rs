@@ -83,12 +83,11 @@ pub async fn RouteToolCall(
 				let url_space = query.agent_url_space(entity)?;
 				let node = this.target(&query, &trees, url_space)?;
 				let captures = RouteToolCall::captures(&node.path, &this.path);
-				let params = node.reads_request().then(|| node.params.clone());
-				(url_space, captures, params).xok()
+				(url_space, captures, node.reads_request()).xok()
 			}
 		})
 		.await??;
-	let request = this.forward(cx.input, &captures, params.as_ref()).await?;
+	let request = this.forward(cx.input, &captures, params).await?;
 	world.entity(url_space).exchange(request).await.xok()
 }
 
@@ -125,8 +124,12 @@ impl RouteToolCall {
 					fields: node
 						.params
 						.own()
-						.filter(|param| !pinned.contains_key(param.name()))
-						.map(ParamMeta::field_schema)
+						.filter(|param| {
+							!pinned
+								.iter()
+								.any(|entry| param.matches(&entry.key))
+						})
+						.map(Self::argument_schema)
 						.chain(captures.iter().map(Capture::field_schema))
 						.collect(),
 					..default()
@@ -149,9 +152,36 @@ impl RouteToolCall {
 		FunctionToolDefinition::new(self.path.as_str(), description, schema)
 	}
 
-	/// The params pinned for every call.
-	fn pinned(&self) -> MultiMap<SmolStr, SmolStr> {
-		Url::parse_query_string(&self.params)
+	/// The params pinned for every call, in order.
+	fn pinned(&self) -> RequestParams {
+		RequestParams::parse_query(&self.params)
+	}
+
+	/// One declared param as an argument of the tool, keyed by its name:
+	/// required only where a call must supply it, and described by its doc
+	/// line and, where its type is written some particular way, how.
+	fn argument_schema(param: &ParamField) -> NamedFieldSchema {
+		let mut field = param.field().clone();
+		field.required = param.is_required();
+		if !field.required && !matches!(field.schema, ValueSchema::Optional(_))
+		{
+			field.schema = ValueSchema::Optional(Box::new(field.schema));
+		}
+		let kind = param.kind();
+		let hint = param
+			.leaf_inner()
+			.and_then(|info| LiteralParser::get(info.type_id()))
+			.and_then(|parser| parser.hint())
+			.filter(|hint| *hint == kind.as_str());
+		field.description = match (param.description(), hint) {
+			(Some(description), Some(hint)) => {
+				Some(format!("{description} ({hint})").into())
+			}
+			(Some(description), None) => Some(description.into()),
+			(None, Some(hint)) => Some(hint.into()),
+			(None, None) => None,
+		};
+		field
 	}
 
 	/// The route of the url space at `url_space` this tool forwards to: the
@@ -217,9 +247,9 @@ impl RouteToolCall {
 	}
 
 	/// The request forwarded for one `call`: its arguments less the captures,
-	/// which fill the path, as the `params` of a target route reading its
-	/// params off the request ([`Self::insert_params`]), else as a JSON body,
-	/// with the pinned params beside them.
+	/// which fill the path, each a JSON param where the target route
+	/// `reads_request` its params, else as a JSON body, with the pinned params
+	/// after them.
 	///
 	/// ## Errors
 	///
@@ -229,7 +259,7 @@ impl RouteToolCall {
 		&self,
 		call: Request,
 		captures: &[Capture],
-		params: Option<&ParamsPattern>,
+		reads_request: bool,
 	) -> Result<Request> {
 		let mut fields = match call.body.into_bytes().await? {
 			bytes if bytes.iter().all(u8::is_ascii_whitespace) => {
@@ -245,8 +275,9 @@ impl RouteToolCall {
 		};
 		let pinned = self.pinned();
 		if let Some(key) = fields.keys().find(|key| {
-			pinned.contains_key(key.as_str())
-				|| pinned.contains_key(key.replace('_', "-").as_str())
+			pinned
+				.iter()
+				.any(|entry| field_name_ext::same_key(key, &entry.key))
 		}) {
 			bevybail!(
 				"`{key}` is fixed by the tool `{}` and cannot be chosen",
@@ -275,57 +306,27 @@ impl RouteToolCall {
 		}
 		let mut request = Request::get(path.as_str())
 			.with_accept(MediaType::from(self.accept.as_str()));
-		match params {
-			Some(pattern) => {
-				Self::insert_params(&mut request, fields, pattern)?
+		match reads_request {
+			// every argument its JSON, so a call is lossless: a number stays
+			// a number, a null is told from absent, a string holding `[..]`
+			// stays a string
+			true => {
+				let params = request.request_parts_mut().params_mut();
+				for (key, value) in fields.0 {
+					params.push(
+						key,
+						ParamInput::Json(value.to_json_string().into()),
+					);
+				}
 			}
-			None => {
+			false => {
 				request = request
 					.with_body(Value::Map(fields).to_json_string())
 					.with_content_type(MediaType::Json);
 			}
 		}
-		for (key, values) in pinned.iter_all() {
-			for value in values {
-				request
-					.request_parts_mut()
-					.insert_param(key.clone(), value.clone());
-			}
-		}
+		request.request_parts_mut().params_mut().extend(pinned);
 		request.xok()
-	}
-
-	/// Each argument of a call as a param of `request`, as a flag spells it:
-	/// a string its text, a number or bool its JSON spelling, a null absent,
-	/// a list one value per item where `pattern` repeats the param, and any
-	/// other list or object its JSON text, which a structured param reads
-	/// back as the structure it spells.
-	fn insert_params(
-		request: &mut Request,
-		fields: Map,
-		pattern: &ParamsPattern,
-	) -> Result {
-		let text = |value: &Value| -> Result<SmolStr> {
-			match value {
-				Value::Str(text) => text.clone(),
-				other => other.to_json_string().into(),
-			}
-			.xok()
-		};
-		let parts = request.request_parts_mut();
-		for (key, value) in fields.0 {
-			let values = match value {
-				Value::Null => continue,
-				Value::List(items) if pattern.repeats(&key) => {
-					items.iter().map(text).collect::<Result<Vec<_>>>()?
-				}
-				value => vec![text(&value)?],
-			};
-			for value in values {
-				parts.insert_param(key.clone(), value);
-			}
-		}
-		Ok(())
 	}
 }
 
@@ -414,6 +415,21 @@ mod test {
 		.xok()
 	}
 
+	/// Stands in for a verb taking a multi-word param.
+	#[action(route = "eval/tag")]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Tag(
+		/// The table.
+		#[param]
+		table_name: String,
+		/// The label.
+		#[param]
+		label: String,
+	) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("tagged {label} in {table_name}")).xok()
+	}
+
 	/// Stands in for a verb whose target is a path capture.
 	#[action(route = "eval/build/*rubric")]
 	#[derive(Default, Clone, Component, Reflect)]
@@ -442,6 +458,7 @@ mod test {
 			.spawn((Router, children![
 				Grade::default(),
 				Put::default(),
+				Tag::default(),
 				Build::default(),
 				Secret::default(),
 			]))
@@ -454,6 +471,7 @@ mod test {
 		<Router>
 			<RouteTool path="eval/grade"/>
 			<RouteTool path="eval/put" params="table=claims"/>
+			<RouteTool path="eval/tag" params="table-name=claims"/>
 			<RouteTool path="eval/build"/>
 		</Router>
 	</CreateActor>
@@ -522,7 +540,8 @@ mod test {
 	}
 
 	/// A verb is a tool at its own path, its params the arguments, and a call
-	/// answers what the verb answers.
+	/// answers what the verb answers. A field with a default is no required
+	/// argument.
 	#[beet_core::test]
 	async fn calls_a_route_with_params() {
 		let (mut app, thread, agent) = setup(
@@ -607,5 +626,39 @@ mod test {
 		outputs[1]
 			.as_str()
 			.xpect_contains("`table` is fixed by the tool `eval/put`");
+	}
+
+	/// A pin is matched through the contract like any key, so a pinned
+	/// `table-name` is `table_name`, offered by neither spelling.
+	#[beet_core::test]
+	async fn pins_a_param_in_either_spelling() {
+		let (mut app, thread, agent) = setup(
+			r#"Call{tool:"eval/tag", arguments:{label:"x"}},
+			Call{tool:"eval/tag", arguments:{label:"x", table_name:"evals"}}"#,
+		);
+		tool(&mut app, agent, "eval/tag")
+			.params_schema()
+			.to_json_string()
+			.xpect_contains("label")
+			.xnot()
+			.xpect_contains("table");
+		let outputs = outputs(&mut app, thread, agent, 2).await;
+		outputs[0].as_str().xpect_eq(r#""tagged x in claims""#);
+		outputs[1]
+			.as_str()
+			.xpect_contains("`table_name` is fixed by the tool `eval/tag`");
+	}
+
+	/// Every argument is sent as JSON, so a number reaches a `Value` param a
+	/// number and a string holding brackets stays a string.
+	#[beet_core::test]
+	async fn arguments_are_lossless() {
+		let (mut app, thread, agent) = setup(
+			r#"Call{tool:"eval/put", arguments:{row:5}},
+			Call{tool:"eval/put", arguments:{row:"[x]"}}"#,
+		);
+		let outputs = outputs(&mut app, thread, agent, 2).await;
+		outputs[0].as_str().xpect_eq(r#""put 5 into claims""#);
+		outputs[1].as_str().xpect_eq(r#""put \"[x]\" into claims""#);
 	}
 }

@@ -125,8 +125,7 @@ impl Assessed {
 impl DeployGate {
 	/// The params a refusal and an elevated run strip from the request they
 	/// relay or re-run, under either spelling a request may carry them.
-	const OWN_PARAMS: [&'static str; 4] =
-		["elevated", "roll", "dry-run", "dry_run"];
+	const OWN_PARAMS: [&'static str; 3] = ["elevated", "roll", "dry_run"];
 
 	/// This gate in front of `pass`: the gate, the overload the route
 	/// dispatches through in place of its own, and what it runs once it lets
@@ -643,18 +642,21 @@ impl DeployGate {
 
 	/// This request as argv, less this gate's own params, every launch knob
 	/// (`--server`, `--port`, ..), which [`ChildProcess::this_launch`] and the
-	/// relay carry from the launch itself, and every param the route does not
-	/// take, so a typo is never repeated back: the route as one `a/b` path, the
-	/// way a person types it, then each param.
+	/// relay carry from the launch itself, each in either spelling, and every
+	/// param the route does not take, so a typo is never repeated back: the
+	/// route as one `a/b` path, the way a person types it, then each param in
+	/// the order written, a short key as written.
 	fn request_args(input: &Request, declared: &ParamsPattern) -> Vec<String> {
 		let mut args = input.parts().to_cli_args();
 		args.params = declared.recognised(&args.params);
-		for param in Self::OWN_PARAMS {
-			args.params.remove(param);
-		}
-		for knob in BootstrapConfig::arg_names() {
-			args.params.remove(knob.as_str());
-		}
+		args.params.retain(|entry| {
+			let root = entry.key.split('.').next().unwrap_or_default();
+			!Self::OWN_PARAMS
+				.into_iter()
+				.map(SmolStr::from)
+				.chain(BootstrapConfig::arg_names())
+				.any(|name| field_name_ext::same_key(&name, root))
+		});
 		let route = args.path.join("/");
 		args.path.clear();
 		Some(route)
@@ -1044,7 +1046,7 @@ mod test {
 			.entity(deploy.entity)
 			.contains::<DeployGate>()
 			.xpect_true();
-		deploy.params.contains("elevated").xpect_true();
+		deploy.params.declares("elevated").xpect_true();
 		world
 			.entity(tree.find(&["all", "plan"]).unwrap().entity)
 			.contains::<DeployGate>()
@@ -1548,12 +1550,15 @@ mod test {
 		.xpect_contains("lock denied");
 	}
 
-	/// A relayed command is this request less the gate's own params, with
-	/// `--elevated` appended, and a value with spaces quoted.
+	/// A relayed command is this request less the gate's own params, in
+	/// either spelling, with `--elevated` appended, and a value with spaces
+	/// quoted, each param in the order written so the suggestion is the same
+	/// every time.
 	#[beet_core::test]
 	fn relays_the_deploy_elevated() {
-		let request =
-			Request::from_cli_str("mail/deploy --dry-run --roll --note='a b'");
+		let request = Request::from_cli_str(
+			"mail/deploy --dry-run --dry_run --roll --note='a b'",
+		);
 		let args = super::DeployGate::request_args(&request, &declared());
 		args.iter().any(|arg| arg == "mail/deploy").xpect_true();
 		args.iter()

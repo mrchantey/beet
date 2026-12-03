@@ -91,7 +91,7 @@ Hand-written pairs remain permitted — the merge removes the *forced* two-type 
 
 ## Params: declare by taking
 
-An action reads request params by taking them in its signature, and that one statement is also their declaration, so nothing is declared in one place and read in another. A `#[param]` argument takes one param, a field of a hidden `{Action}Params` struct: its doc comment is its `--help` description, `short = 'x'` its short flag, and its type alone says whether it is required. A `Params<T>` argument takes every field of a `Reflect` group, named only when more than one extractor takes it, and `AnyParams` every param the request carries, so a strict url space refuses nothing on its route. All are parsed off the request before the body runs:
+An action reads request params by taking them in its signature, and that one statement is also their declaration, so nothing is declared in one place and read in another. A `#[param]` argument takes one param, a field of a hidden `{Action}Params` struct: its doc comment is its `--help` description, `short = 'x'` its short alias (`-x`), and its type alone says whether it is required. A `Params<T>` argument takes every field of a `Reflect` group, a nested struct a dotted group (`--markdown.frontmatter`) unless marked `#[reflect(@ParamOptions::flatten())]`, named only when more than one extractor takes it, and `AnyParams` every param the request carries, so a strict url space refuses nothing on its route. All are parsed off the request before the body runs:
 
 ```rust,ignore
 #[action(route = "audit")]

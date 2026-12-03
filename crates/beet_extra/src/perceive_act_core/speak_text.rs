@@ -27,15 +27,16 @@ pub async fn SpeakText(
 	info!("speak: \"{line}\"");
 	// the synthesizer's futures are local, so they run in a local task
 	let spoken =
-		super::on_local_task(&cx.caller, async move |caller: AsyncEntity| {
-			caller
-				.with_state::<SpeechQuery, _>(|entity, query| {
-					query.synth(entity)
-				})
-				.await??
-				.speak_on(line.as_str(), speaker.as_deref())
-				.await
-		});
+		cx.caller
+			.run_async_local_then(async move |caller: AsyncEntity| {
+				caller
+					.with_state::<SpeechQuery, _>(|entity, query| {
+						query.synth(entity)
+					})
+					.await??
+					.speak_on(line.as_str(), speaker.as_deref())
+					.await
+			});
 	if let Err(err) = spoken.await {
 		warn!("could not speak: {err}");
 	}

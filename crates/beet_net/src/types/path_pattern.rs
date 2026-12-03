@@ -238,14 +238,14 @@ impl PathPattern {
 	) -> Result<PathMatch, RouteMatchError> {
 		let mut remaining_path = VecDeque::from(path.to_vec());
 
-		let mut dyn_map = default();
+		let mut captures = PathCaptures::new();
 		// check each segment against the path
 		for segment in self.segments.iter() {
-			segment.parse_parts(&mut dyn_map, &mut remaining_path)?;
+			segment.parse_parts(&mut captures, &mut remaining_path)?;
 		}
 		PathMatch {
 			remaining_path,
-			dyn_map,
+			captures,
 		}
 		.xok()
 	}
@@ -288,9 +288,10 @@ pub struct PathPatternSegment {
 pub struct PathMatch {
 	/// Path segments that were not consumed by the pattern.
 	pub remaining_path: VecDeque<SmolStr>,
-	/// Dynamic segment values. For duplicate and greedy segments, each matched path segment
-	/// is stored as a separate value.
-	pub dyn_map: MultiMap<SmolStr, SmolStr>,
+	/// What the dynamic segments captured, each greedy segment's matched
+	/// path segments in order. An optional segment that matched nothing
+	/// captures nothing.
+	pub captures: PathCaptures,
 }
 impl PathMatch {
 	/// Returns true if there is no remaining path to match
@@ -462,10 +463,10 @@ impl PathPatternSegment {
 	/// returning the remaining path if it matches.
 	///
 	/// For greedy segments (OneOrMore, ZeroOrMore), all remaining parts are consumed
-	/// and stored as separate values in the multimap.
+	/// and captured in order.
 	pub fn parse_parts(
 		&self,
-		dyn_map: &mut MultiMap<SmolStr, SmolStr>,
+		captures: &mut PathCaptures,
 		path: &mut VecDeque<SmolStr>,
 	) -> Result<(), RouteMatchError> {
 		match (&self.modifier, path.pop_front()) {
@@ -495,7 +496,7 @@ impl PathPatternSegment {
 						path: value.to_string(),
 					})
 				} else {
-					dyn_map.insert(self.name.clone().into(), value);
+					captures.push(self.name.as_str(), [value]);
 					Ok(())
 				}
 			}
@@ -510,25 +511,20 @@ impl PathPatternSegment {
 				if value.is_empty() {
 					// Empty string from adjacent slash - treat as no match, put it back
 					path.push_front(value);
-					dyn_map.insert_key(self.name.clone().into());
 				} else {
-					dyn_map.insert(self.name.clone().into(), value);
+					captures.push(self.name.as_str(), [value]);
 				}
 				Ok(())
 			}
-			(PathPatternModifier::Optional, None) => {
-				dyn_map.insert_key(self.name.clone().into());
-				Ok(())
-			}
+			(PathPatternModifier::Optional, None) => Ok(()),
 
 			// Dynamic OneOrMore - greedy, must have at least one segment
 			(PathPatternModifier::OneOrMore, Some(value)) => {
-				// Insert first segment
-				dyn_map.insert(self.name.clone().into(), value);
-				// Insert remaining segments separately
-				while let Some(next) = path.pop_front() {
-					dyn_map.insert(self.name.clone().into(), next);
-				}
+				// the first segment, then every remaining one in order
+				captures.push(
+					self.name.as_str(),
+					core::iter::once(value).chain(path.drain(..)),
+				);
 				Ok(())
 			}
 			(PathPatternModifier::OneOrMore, None) => {
@@ -539,19 +535,15 @@ impl PathPatternSegment {
 
 			// Dynamic ZeroOrMore - greedy, can match empty
 			(PathPatternModifier::ZeroOrMore, Some(value)) => {
-				// Insert first segment
-				dyn_map.insert(self.name.clone().into(), value);
-				// Insert remaining segments separately
-				while let Some(next) = path.pop_front() {
-					dyn_map.insert(self.name.clone().into(), next);
-				}
+				// the first segment, then every remaining one in order
+				captures.push(
+					self.name.as_str(),
+					core::iter::once(value).chain(path.drain(..)),
+				);
 				Ok(())
 			}
-			(PathPatternModifier::ZeroOrMore, None) => {
-				// Zero matches is valid for ZeroOrMore - create empty entry
-				dyn_map.insert_key(self.name.clone().into());
-				Ok(())
-			}
+			// zero matches is valid for ZeroOrMore, and captures nothing
+			(PathPatternModifier::ZeroOrMore, None) => Ok(()),
 		}
 	}
 
@@ -609,7 +601,7 @@ mod test {
 		for (filter, request) in [("/", "/"), ("", ""), ("", "/"), ("/", "")] {
 			parse(filter, request)
 				.unwrap()
-				.dyn_map
+				.captures
 				.is_empty()
 				.xpect_true();
 		}
@@ -639,7 +631,7 @@ mod test {
 			("foo/bar", "foo/bar"),
 			("foo", "foo/bar"),
 		] {
-			let map = parse(filter, request).unwrap().dyn_map;
+			let map = parse(filter, request).unwrap().captures;
 			map.is_empty().xpect_true();
 		}
 	}
@@ -654,26 +646,26 @@ mod test {
 		parse("/:foo/:baz", "bar").xpect_err();
 		parse("/:foo", "").xpect_err();
 
-		let map = parse("/:foo", "bar").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
+		let map = parse("/:foo", "bar").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
 		map.len().xpect_eq(1);
 
-		let map = parse("/:foo", "/bar").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
+		let map = parse("/:foo", "/bar").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
 		map.len().xpect_eq(1);
 
-		let map = parse("/:foo/:baz", "bar/baz").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
-		map.get("baz").unwrap().xpect_eq("baz");
+		let map = parse("/:foo/:baz", "bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
+		map.joined("baz").unwrap().xpect_eq("baz");
 		map.len().xpect_eq(2);
 
-		let map = parse("/:foo/:baz", "/bar/baz").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
-		map.get("baz").unwrap().xpect_eq("baz");
+		let map = parse("/:foo/:baz", "/bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
+		map.joined("baz").unwrap().xpect_eq("baz");
 		map.len().xpect_eq(2);
 
-		let map = parse("/:foo", "bar/baz").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
+		let map = parse("/:foo", "bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
 		map.len().xpect_eq(1);
 	}
 
@@ -692,20 +684,20 @@ mod test {
 		parse("foo/*bar", "bar").xpect_err();
 		parse("/*foo", "").xpect_err();
 
-		let map = parse("/*foo", "bar").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
+		let map = parse("/*foo", "bar").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
 		map.len().xpect_eq(1);
 
-		let map = parse("/*foo", "bar/baz").unwrap().dyn_map;
-		map.get_vec("foo").unwrap().xpect_eq(vec!["bar", "baz"]);
+		let map = parse("/*foo", "bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar/baz");
 		map.len().xpect_eq(1);
 
-		let map = parse("/*foo", "/bar/baz").unwrap().dyn_map;
-		map.get_vec("foo").unwrap().xpect_eq(vec!["bar", "baz"]);
+		let map = parse("/*foo", "/bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar/baz");
 		map.len().xpect_eq(1);
 
-		let map = parse("foo/*bar", "foo/bar/baz").unwrap().dyn_map;
-		map.get_vec("bar").unwrap().xpect_eq(vec!["bar", "baz"]);
+		let map = parse("foo/*bar", "foo/bar/baz").unwrap().captures;
+		map.joined("bar").unwrap().xpect_eq("bar/baz");
 		map.len().xpect_eq(1);
 	}
 
@@ -719,20 +711,18 @@ mod test {
 		parse("/*foo?", "").xpect_ok();
 		parse("foo/*bar?", "foo").xpect_ok();
 
-		// Empty match creates key with no values
-		let map = parse("/*foo?", "").unwrap().dyn_map;
-		map.contains_key("foo").xpect_true();
-		map.get_vec("foo").unwrap().xpect_empty();
-		map.len().xpect_eq(1);
+		// an empty match captures nothing
+		let map = parse("/*foo?", "").unwrap().captures;
+		map.get("foo").xpect_none();
+		map.is_empty().xpect_true();
 
-		let map = parse("foo/*bar?", "foo").unwrap().dyn_map;
-		map.contains_key("bar").xpect_true();
-		map.get_vec("bar").unwrap().xpect_empty();
-		map.len().xpect_eq(1);
+		let map = parse("foo/*bar?", "foo").unwrap().captures;
+		map.get("bar").xpect_none();
+		map.is_empty().xpect_true();
 
-		// Non-empty match stores each segment separately
-		let map = parse("/*foo?", "bar/baz").unwrap().dyn_map;
-		map.get_vec("foo").unwrap().xpect_eq(vec!["bar", "baz"]);
+		// a non-empty match captures each segment in order
+		let map = parse("/*foo?", "bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar/baz");
 		map.len().xpect_eq(1);
 	}
 
@@ -744,21 +734,19 @@ mod test {
 		parse("/prefix/:foo?", "prefix").xpect_ok();
 		parse("/prefix/:foo?", "prefix/value").xpect_ok();
 
-		// Empty match creates key with no values
-		let map = parse("/:foo?", "").unwrap().dyn_map;
-		map.contains_key("foo").xpect_true();
-		map.get_vec("foo").unwrap().xpect_empty();
-		map.len().xpect_eq(1);
+		// an empty match captures nothing
+		let map = parse("/:foo?", "").unwrap().captures;
+		map.get("foo").xpect_none();
+		map.is_empty().xpect_true();
 
 		// With prefix
-		let map = parse("/prefix/:foo?", "prefix").unwrap().dyn_map;
-		map.contains_key("foo").xpect_true();
-		map.get_vec("foo").unwrap().xpect_empty();
-		map.len().xpect_eq(1);
+		let map = parse("/prefix/:foo?", "prefix").unwrap().captures;
+		map.get("foo").xpect_none();
+		map.is_empty().xpect_true();
 
 		// Non-empty match
-		let map = parse("/:foo?", "bar").unwrap().dyn_map;
-		map.get("foo").unwrap().xpect_eq("bar");
+		let map = parse("/:foo?", "bar").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar");
 		map.len().xpect_eq(1);
 	}
 
@@ -769,33 +757,32 @@ mod test {
 		parse("/:foo+", "bar/baz").xpect_ok();
 		parse("/:foo+", "").xpect_err();
 
-		let map = parse("/:foo+", "bar/baz").unwrap().dyn_map;
-		map.get_vec("foo").unwrap().xpect_eq(vec!["bar", "baz"]);
+		let map = parse("/:foo+", "bar/baz").unwrap().captures;
+		map.joined("foo").unwrap().xpect_eq("bar/baz");
 
 		// Test :foo* syntax (explicit ZeroOrMore)
 		parse("/:foo*", "bar").xpect_ok();
 		parse("/:foo*", "bar/baz").xpect_ok();
 		parse("/:foo*", "").xpect_ok();
 
-		let map = parse("/:foo*", "").unwrap().dyn_map;
-		map.contains_key("foo").xpect_true();
-		map.get_vec("foo").unwrap().xpect_empty();
+		let map = parse("/:foo*", "").unwrap().captures;
+		map.get("foo").xpect_none();
 	}
 
 	#[beet_core::test]
 	fn adjacent_slashes() {
 		// greedy segments store each part separately
-		let map = parse("foo/*bar", "foo//bar/baz.rs").unwrap().dyn_map;
-		map.get_vec("bar").unwrap().xpect_eq(vec!["bar", "baz.rs"]);
+		let map = parse("foo/*bar", "foo//bar/baz.rs").unwrap().captures;
+		map.joined("bar").unwrap().xpect_eq("bar/baz.rs");
 		map.len().xpect_eq(1);
 
-		let map = parse("/*file", "/bar//baz.rs").unwrap().dyn_map;
-		map.get_vec("file").unwrap().xpect_eq(vec!["bar", "baz.rs"]);
+		let map = parse("/*file", "/bar//baz.rs").unwrap().captures;
+		map.joined("file").unwrap().xpect_eq("bar/baz.rs");
 		map.len().xpect_eq(1);
 
 		// multiple adjacent slashes stored as empty strings
-		let map = parse("/*path", "foo///bar").unwrap().dyn_map;
-		map.get_vec("path").unwrap().xpect_eq(vec!["foo", "bar"]);
+		let map = parse("/*path", "foo///bar").unwrap().captures;
+		map.joined("path").unwrap().xpect_eq("foo/bar");
 		map.len().xpect_eq(1);
 	}
 

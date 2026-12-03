@@ -241,11 +241,8 @@ mod browser_test {
 			route::exchange(
 				"raw/*page",
 				exchange_ext::handler(move |cx| {
-					let name = cx
-						.input
-						.get_params("page")
-						.map(|page| page.join("/"))
-						.unwrap_or_default();
+					let name =
+						cx.input.captures().joined("page").unwrap_or_default();
 					match pages.get(&name) {
 						Some(html) => {
 							Response::ok_body(html.clone(), MediaType::Html)
@@ -272,7 +269,8 @@ mod browser_test {
 		mut request: Request,
 	) -> Response {
 		let kind = request
-			.get_params("kind")
+			.captures()
+			.get("kind")
 			.and_then(|kind| kind.first().cloned())
 			.unwrap_or_default();
 		let name = request.get_param("name").unwrap_or_default().to_string();
@@ -280,13 +278,8 @@ mod browser_test {
 			.get_param("ms")
 			.and_then(|ms| ms.parse().ok())
 			.unwrap_or(0);
-		// the query as sent, without the route's own capture
-		let query = request
-			.query_string()
-			.split('&')
-			.filter(|pair| !pair.starts_with("kind="))
-			.collect::<Vec<_>>()
-			.join("&");
+		// the query as sent, the route's own capture apart from it
+		let query = request.query_string().to_string();
 		let body = core::mem::take(&mut request.body)
 			.into_string()
 			.await

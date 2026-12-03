@@ -376,6 +376,27 @@ mod test {
 			.xpect_contains("href=\"/docs\"");
 	}
 
+	/// A scheme no page knows is refused as the declaration reads it, the
+	/// check a router makes before a page renders, never swallowed into the
+	/// negotiated scheme.
+	#[beet_core::test]
+	fn refuses_an_unknown_scheme() {
+		let declaration =
+			ParamsDeclaration::new::<PageClasses, ColorSchemeParams>();
+		let validate = |query: &str| {
+			declaration.validate(
+				&RequestParams::parse_query(query),
+				&default(),
+				false,
+			)
+		};
+		validate("color-scheme=dark").unwrap();
+		validate("color-scheme=purple")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("expected one of: Light, Dark");
+	}
+
 	/// A pinned `?color-scheme=light` request paints `page` plus the light-scheme
 	/// class on the body.
 	#[beet_core::test]

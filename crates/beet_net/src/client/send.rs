@@ -445,13 +445,6 @@ mod test_request {
 	}
 
 	#[beet_core::test]
-	fn query_params() {
-		Request::get("http://localhost/get")
-			.parse_query_param("foo", &(1, 2))
-			.xpect_err();
-	}
-
-	#[beet_core::test]
 	async fn query_params_work() {
 		let server = EchoHttpServer::new().await;
 		let resp: EchoResponse = Request::get(server.url().clone().push("get"))

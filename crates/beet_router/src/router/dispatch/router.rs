@@ -147,20 +147,22 @@ impl Router {
 							return Response::permanent_redirect(location)
 								.xok();
 						}
+						// the matched dynamic segments (`:id`) are the
+						// request's captures, a source of their own
+						node.capture_path(request.request_parts_mut());
 						// refuse a param the route cannot take before it runs,
-						// a strict url space an undeclared one too, before the
-						// path's own segments join the params
+						// a strict url space an undeclared one too, the
+						// captures validated with the params
 						let validation = match rejects_unknown_params {
 							true => ParamsValidation::Strict,
 							false => ParamsValidation::Readable,
 						};
-						if let Err(err) =
-							node.validate_params(request.params(), validation)
-						{
+						if let Err(err) = node.validate_params(
+							request.request_parts(),
+							validation,
+						) {
 							return Response::from(err).xok();
 						}
-						// surface matched dynamic segments (`:id`) to the handler
-						node.merge_path_params(&mut request);
 						let entity = world.entity(node.entity);
 						// dispatch through call resolution: the route's canonical
 						// `Action<Request, Response>`, else the `ActionOverload`
@@ -401,20 +403,19 @@ mod test {
 
 	fn router_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }
 
-	/// Test handler that echoes all request params as `key=v1/v2` pairs,
-	/// sorted for deterministic output.
+	/// Test handler that echoes the request's captures as `name=a/b` pairs
+	/// then its params in order, as a query.
 	#[action]
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn EchoParams(cx: ActionContext<RequestParts>) -> MediaBytes {
-		let mut pairs = cx
-			.input
-			.params()
-			.iter_all()
-			.map(|(key, values)| format!("{key}={}", values.join("/")))
-			.collect::<Vec<_>>();
-		pairs.sort();
-		MediaBytes::new_text(pairs.join("&"))
+		let captures = cx.input.captures().iter().map(|capture| {
+			format!("{}={}", capture.name, capture.segments.join("/"))
+		});
+		let params = cx.input.params().iter().map(ParamEntry::to_query_pair);
+		MediaBytes::new_text(
+			captures.chain(params).collect::<Vec<_>>().join("&"),
+		)
 	}
 
 	/// A route declaring an [`HttpMethod`] only dispatches to that method, and a
@@ -469,7 +470,8 @@ mod test {
 		let mut exchange = async |request: Request| {
 			world.entity_mut(router).exchange(request).await
 		};
-		let response = exchange(Request::get("/blog/foo/?page=2")).await;
+		// the query kept as written, its order and a bare key included
+		let response = exchange(Request::get("/blog/foo/?page=2&b&a=1")).await;
 		response.status().xpect_eq(StatusCode::MOVED_PERMANENTLY);
 		response
 			.parts
@@ -478,7 +480,7 @@ mod test {
 			.unwrap()
 			.unwrap()
 			.to_string()
-			.xpect_eq("/blog/foo?page=2");
+			.xpect_eq("/blog/foo?page=2&b&a=1");
 		exchange(Request::new(HttpMethod::Head, "/blog/foo/"))
 			.await
 			.status()
@@ -603,8 +605,10 @@ mod test {
 			.xpect_contains("name=x");
 	}
 
+	/// A capture is a source of its own, beside the params: neither merges
+	/// into the other.
 	#[beet_core::test]
-	async fn path_param_wins_over_query_param() {
+	async fn captures_are_their_own_source() {
 		router_world()
 			.spawn((Router::with_defaults(), children![route::exchange(
 				"users/:id",
@@ -614,9 +618,45 @@ mod test {
 			.await
 			.unwrap_str()
 			.await
-			.xpect_contains("id=42")
-			.xnot()
-			.xpect_contains("99");
+			.xpect_eq("id=42&id=99");
+	}
+
+	/// Stands in for a route reading its `:id` capture as a typed param.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn UserId(#[param] id: u32) -> Result<String> { Ok(id.to_string()) }
+
+	/// A declared param a capture assigns is read through its type, and the
+	/// request cannot also set it, nor give a capture its type refuses.
+	#[beet_core::test]
+	async fn a_captured_param_is_validated_and_refuses_a_collision() {
+		let mut world = router_world();
+		let router = world
+			.spawn((Router::with_defaults(), children![route::exchange(
+				"users/:id",
+				UserId
+			)]))
+			.id();
+		let mut exchange = async |path: &str| {
+			world.entity_mut(router).exchange(Request::get(path)).await
+		};
+		exchange("users/42")
+			.await
+			.unwrap_str()
+			.await
+			.xpect_eq("\"42\"");
+		let collision = exchange("users/42?id=99").await;
+		collision.status().xpect_eq(StatusCode::BAD_REQUEST);
+		collision
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("`id` is captured from the path");
+		exchange("users/abc")
+			.await
+			.status()
+			.xpect_eq(StatusCode::BAD_REQUEST);
 	}
 
 	#[beet_core::test]
@@ -1014,7 +1054,9 @@ mod test {
 			.text()
 			.await
 			.unwrap()
-			.xpect_contains("invalid param `--port`: invalid number")
+			.xpect_contains(
+				"invalid param `--port` (occurrence 1, `--port=abc`): expected an unsigned integer",
+			)
 			.xpect_contains("`--port` (u16): The port to listen on.")
 			.xpect_contains("`serve --help`");
 		exchange_cli("serve --port=8080")
@@ -1033,7 +1075,9 @@ mod test {
 			.text()
 			.await
 			.unwrap()
-			.xpect_contains("invalid param `--port`: invalid number")
+			.xpect_contains(
+				"invalid param `--port` (occurrence 1, `--port=abc`): expected an unsigned integer",
+			)
 			.xpect_contains("`--port` (u16): The port to bind.")
 			.xpect_contains("`bind --help`");
 		exchange_cli("bind --port=8080")

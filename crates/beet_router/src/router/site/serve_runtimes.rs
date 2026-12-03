@@ -59,8 +59,9 @@ pub(crate) async fn ServeRuntimesHandler(
 ) -> Result<Response> {
 	let path = cx
 		.input
-		.get_params(STORE_PATH_PARAM)
-		.map(|segments| FwdPath::from_segments(segments))
+		.captures()
+		.get(STORE_PATH_PARAM)
+		.map(FwdPath::from_segments)
 		.transpose()
 		.map_err(|err| {
 			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())

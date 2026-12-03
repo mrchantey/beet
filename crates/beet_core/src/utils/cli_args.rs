@@ -1,12 +1,19 @@
 use crate::prelude::*;
 
-/// Parses CLI args into request-style path and query parameters.
-#[derive(Debug, Clone)]
+/// A command line read as a request: positionals as path segments, named
+/// arguments as ordered [`RequestParams`].
+///
+/// The one spelling of a value is `=`, as in a query: `--key value` is the
+/// bare key `key` and the positional `value`, since no parser blind to the
+/// params' schemas can tell which tokens are values. A short flag is an alias
+/// its contract resolves, `-abc` is the key `abc` and never a cluster, and
+/// every token after `--` is a [`RequestParams::NESTED_ARGS`] occurrence.
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct CliArgs {
 	/// Positional arguments forming the path.
 	pub path: Vec<SmolStr>,
-	/// Named arguments as key-value pairs, supporting multiple values per key.
-	pub params: MultiMap<SmolStr, SmolStr>,
+	/// Named arguments, in the order written.
+	pub params: RequestParams,
 }
 
 impl CliArgs {
@@ -25,74 +32,36 @@ impl CliArgs {
 		Self::parse_tokens(Self::group_quotations(args))
 	}
 
-	/// Parses pre-tokenized CLI arguments into path and query parameters.
+	/// Parses pre-tokenized CLI arguments into path and params.
 	///
 	/// Tokens are taken verbatim, so any quoting must already be resolved.
-	pub fn parse_tokens(tokens: Vec<SmolStr>) -> Self {
+	pub fn parse_tokens(tokens: impl IntoIterator<Item = SmolStr>) -> Self {
 		let mut path = Vec::new();
-		let mut params = MultiMap::new();
-		let mut collecting_nested = false;
-		let mut pending_key: Option<SmolStr> = None;
-
-		let mut args_iter = tokens.into_iter();
-		while let Some(arg) = args_iter.next() {
-			if collecting_nested {
-				// After seeing `--`, everything goes into 'nested-args'
-				params.insert("nested-args".into(), arg.into());
-			} else if arg == "--" {
-				// Start collecting nested args.
-				// If there's a pending key, it's a flag.
-				if let Some(key) = pending_key.take() {
-					params.insert_key(key);
+		let mut params = RequestParams::new();
+		let mut tokens = tokens.into_iter();
+		while let Some(token) = tokens.next() {
+			if token == "--" {
+				for nested in tokens.by_ref() {
+					params.push_text(RequestParams::NESTED_ARGS, nested);
 				}
-				collecting_nested = true;
-			} else if let Some(stripped) =
-				arg.strip_prefix("--").or_else(|| arg.strip_prefix("-"))
-			{
-				// Query param with -- or - prefix.
-				// If there's a pending key, it's a flag.
-				if let Some(key) = pending_key.take() {
-					params.insert_key(key);
-				}
-
-				if let Some((key, value)) = stripped.split_once('=') {
-					// Key=value format. The value is kept whole (commas are not a
-					// list separator here, so a JSON body survives verbatim); a
-					// consumer that wants a list splits it itself.
-					params.insert(key.into(), value.into());
-				} else {
-					// No equals sign - might be followed by a value
-					pending_key = Some(stripped.into());
-				}
+			} else if let Some(entry) = RequestParams::parse_cli_token(&token) {
+				params.push(entry.key, entry.input);
+			} else if token.starts_with('/') || token.contains("://") {
+				// an absolute path (`beet load /abs/x.json`) or a url
+				// (`pretty_curl https://example.com`) is one value, never a
+				// route: kept whole so its `/`s survive
+				path.push(token);
 			} else {
-				// Non-dash argument
-				if let Some(key) = pending_key.take() {
-					// This is the value for the pending key
-					params.insert(key, arg.into());
-				} else if arg.starts_with('/') {
-					// An absolute path the user typed (eg `beet load /abs/x.json`)
-					// is a single value, not a route: keep it intact so its leading
-					// `/` survives and consumers (`*scene`/`*entry` joined by `/`)
-					// see it as absolute rather than relative-to-cwd.
-					path.push(arg.into());
-				} else {
-					// Path param: split slash-delimited segments so a single
-					// `blog/post-1` arg becomes `["blog", "post-1"]`, matching
-					// nested routes.
-					path.extend(
-						arg.split('/')
-							.filter(|seg| !seg.is_empty())
-							.map(SmolStr::from),
-					);
-				}
+				// a relative positional splits into route segments, so
+				// `blog/post-1` is `["blog", "post-1"]`
+				path.extend(
+					token
+						.split('/')
+						.filter(|segment| !segment.is_empty())
+						.map(SmolStr::from),
+				);
 			}
 		}
-
-		// Handle any remaining pending key as a flag
-		if let Some(key) = pending_key {
-			params.insert_key(key);
-		}
-
 		Self { path, params }
 	}
 
@@ -161,45 +130,16 @@ impl CliArgs {
 		result
 	}
 
-	/// Flattens into a CLI argument vector: each path segment as a positional,
-	/// then each param as a `--key` flag (no value) or `--key=value` pair.
-	///
-	/// Ordering between positionals and flags is not preserved. The inverse of
-	/// [`parse_tokens`](Self::parse_tokens), useful for forwarding to a subprocess.
+	/// The argument vector this parses back from: each path segment as a
+	/// positional, then each param in order, the `--` tail last. The inverse
+	/// of [`parse_tokens`](Self::parse_tokens), for forwarding to a
+	/// subprocess.
 	pub fn into_args(self) -> Vec<String> {
-		let mut args: Vec<String> =
-			self.path.into_iter().map(Into::into).collect();
-		for (key, values) in self.params.iter_all() {
-			if values.is_empty() {
-				args.push(format!("--{key}"));
-			} else {
-				for value in values {
-					args.push(format!("--{key}={value}"));
-				}
-			}
-		}
-		args
-	}
-
-	/// Converts the parsed arguments back into a path string with query params.
-	pub fn into_path_string(&self) -> String {
-		let mut path_str = format!("/{}", self.path.join("/"));
-
-		if !self.params.is_empty() {
-			let mut first = true;
-			for (key, values) in self.params.iter_all() {
-				for value in values {
-					if first {
-						path_str.push('?');
-						first = false;
-					} else {
-						path_str.push('&');
-					}
-					path_str.push_str(&format!("{}={}", key, value));
-				}
-			}
-		}
-		path_str
+		self.path
+			.into_iter()
+			.map(String::from)
+			.chain(self.params.to_argv())
+			.collect()
 	}
 }
 
@@ -207,391 +147,112 @@ impl CliArgs {
 mod tests {
 	use crate::prelude::*;
 
-	#[crate::test]
-	fn parse_empty() {
-		let cli = CliArgs::parse("");
-
-		cli.path.xpect_empty();
-		cli.params.is_empty().xpect_true();
+	/// The occurrences `args` parses to, each as its CLI token.
+	fn tokens(args: &str) -> Vec<String> {
+		CliArgs::parse(args)
+			.params
+			.iter()
+			.map(ParamEntry::to_cli_token)
+			.collect()
 	}
 
 	#[crate::test]
-	fn parse_single_path() {
-		let cli = CliArgs::parse("foo");
-
-		cli.path.len().xpect_eq(1);
-		cli.path[0].xpect_eq("foo");
-		cli.params.is_empty().xpect_true();
-	}
+	fn parse_empty() { CliArgs::parse("").xpect_eq(CliArgs::default()); }
 
 	#[crate::test]
-	fn parse_multiple_paths() {
-		let cli = CliArgs::parse("foo bar baz");
-
-		cli.path.xpect_eq(vec![
+	fn parse_paths() {
+		CliArgs::parse("foo bar baz").path.xpect_eq(vec![
 			"foo".to_string(),
-			"bar".to_string(),
-			"baz".to_string(),
+			"bar".into(),
+			"baz".into(),
 		]);
-		cli.params.is_empty().xpect_true();
-	}
-
-	#[crate::test]
-	fn parse_slash_delimited_path() {
 		// a relative positional with slashes splits into route segments
 		CliArgs::parse("blog/post-1")
 			.path
-			.xpect_eq(vec!["blog".to_string(), "post-1".to_string()]);
+			.xpect_eq(vec!["blog".to_string(), "post-1".into()]);
 		// trailing slashes produce no empty segments
 		CliArgs::parse("docs/web/")
 			.path
-			.xpect_eq(vec!["docs".to_string(), "web".to_string()]);
+			.xpect_eq(vec!["docs".to_string(), "web".into()]);
 	}
 
+	/// An absolute path or a url is one value, never a route, so its `/`s
+	/// survive.
 	#[crate::test]
-	fn parse_absolute_positional_kept_whole() {
-		// an absolute path is a single value, not a route: it stays intact so its
-		// leading `/` survives (eg `beet load /abs/scene.json` round-trips as an
-		// absolute path rather than resolving relative to the cwd).
+	fn parse_whole_positionals() {
 		CliArgs::parse("load /abs/scene.json")
 			.path
-			.xpect_eq(vec!["load".to_string(), "/abs/scene.json".to_string()]);
+			.xpect_eq(vec!["load".to_string(), "/abs/scene.json".into()]);
+		CliArgs::parse("https://example.com/a?b=1")
+			.path
+			.xpect_eq(vec!["https://example.com/a?b=1".to_string()]);
 	}
 
+	/// Every input keeps its spelling and its place.
 	#[crate::test]
-	fn parse_single_query_param() {
-		let cli = CliArgs::parse("--key=value");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get("key").unwrap().xpect_eq("value");
-	}
-
-	#[crate::test]
-	fn parse_query_flag_without_value() {
-		let cli = CliArgs::parse("--verbose");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.contains_key("verbose").xpect_true();
-		cli.params.get("verbose").xpect_none();
-	}
-
-	#[crate::test]
-	fn parse_multiple_query_params() {
-		let cli = CliArgs::parse("--a=1 --b=2 --c=3");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(3);
-		cli.params.get("a").unwrap().xpect_eq("1");
-		cli.params.get("b").unwrap().xpect_eq("2");
-		cli.params.get("c").unwrap().xpect_eq("3");
-	}
-
-	#[crate::test]
-	fn parse_duplicate_query_keys() {
-		let cli = CliArgs::parse("--key=val1 --key=val2 --key=val3");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get_vec("key").unwrap().xpect_eq(vec![
-			"val1".to_string(),
-			"val2".to_string(),
-			"val3".to_string(),
+	fn parse_each_input_in_order() {
+		tokens("--bb=2 --aa --cc= --dd:=[1] --ee:= -f --bb=3").xpect_eq(vec![
+			"--bb=2".to_string(),
+			"--aa".into(),
+			"--cc=".into(),
+			"--dd:=[1]".into(),
+			"--ee:=".into(),
+			"-f".into(),
+			"--bb=3".into(),
 		]);
+		// a value holding `=` keeps it
+		tokens("--key=val=ue").xpect_eq(vec!["--key=val=ue".to_string()]);
+		// a single dash with a longer key is that key, never a cluster
+		tokens("-abc").xpect_eq(vec!["--abc".to_string()]);
 	}
 
+	/// There is no space form: `--key value` is the bare key and a
+	/// positional, whatever the key's type.
+	#[crate::test]
+	fn no_space_form() {
+		let cli = CliArgs::parse("path1 --key path2 path3");
+		cli.path.xpect_eq(vec![
+			"path1".to_string(),
+			"path2".into(),
+			"path3".into(),
+		]);
+		tokens("path1 --key path2").xpect_eq(vec!["--key".to_string()]);
+	}
+
+	/// Inner JSON quotes survive a shell-resolved argv verbatim.
 	#[crate::test]
 	fn parse_tokens_preserves_quoted_value() {
-		// shell-resolved argv: quotes are already stripped from the wrapper,
-		// but inner json quotes must survive verbatim
-		let cli = CliArgs::parse_tokens(vec![
+		CliArgs::parse_tokens([
 			SmolStr::new("create"),
 			SmolStr::new(
 				r#"--body={"description":"take out garbage","done":false}"#,
 			),
-		]);
-
-		cli.path.xpect_eq(vec!["create".to_string()]);
-		cli.params
-			.get("body")
-			.unwrap()
-			.xpect_eq(r#"{"description":"take out garbage","done":false}"#);
+		])
+		.params
+		.get("body")
+		.unwrap()
+		.xpect_eq(r#"{"description":"take out garbage","done":false}"#);
 	}
 
+	/// Every token after `--` is a nested arg, in order, dashes and all.
 	#[crate::test]
-	fn parse_mixed_paths_and_query() {
-		let cli = CliArgs::parse("foo bar --key=value");
-
-		cli.path
-			.xpect_eq(vec!["foo".to_string(), "bar".to_string()]);
-		cli.params.len().xpect_eq(1);
-		cli.params.get("key").unwrap().xpect_eq("value");
-	}
-
-	#[crate::test]
-	fn parse_interleaved_paths_and_query() {
-		let cli = CliArgs::parse(
-			"path1 --key=val1 path2 --key=val2 --key=val3 --other=one",
-		);
-
-		cli.path
-			.xpect_eq(vec!["path1".to_string(), "path2".to_string()]);
-		cli.params.len().xpect_eq(2);
-		cli.params.get_vec("key").unwrap().xpect_eq(vec![
-			"val1".to_string(),
-			"val2".to_string(),
-			"val3".to_string(),
-		]);
-		cli.params.get("other").unwrap().xpect_eq("one");
-	}
-
-	#[crate::test]
-	fn parse_empty_value() {
-		let cli = CliArgs::parse("--key=");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get("key").unwrap().xpect_eq("");
-	}
-
-	#[crate::test]
-	fn parse_value_with_equals() {
-		let cli = CliArgs::parse("--key=val=ue");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get("key").unwrap().xpect_eq("val=ue");
-	}
-
-	#[crate::test]
-	fn parse_whitespace_separated_value() {
-		let cli = CliArgs::parse("--foo bar");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get("foo").unwrap().xpect_eq("bar");
-	}
-
-	#[crate::test]
-	fn parse_single_dash_with_equals() {
-		let cli = CliArgs::parse("-f=bar");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get("f").unwrap().xpect_eq("bar");
-	}
-
-	#[crate::test]
-	fn parse_single_dash_whitespace_separated() {
-		let cli = CliArgs::parse("-f bar");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get("f").unwrap().xpect_eq("bar");
-	}
-
-	#[crate::test]
-	fn parse_mixed_whitespace_and_equals() {
-		let cli = CliArgs::parse("--foo bar --baz=qux");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(2);
-		cli.params.get("foo").unwrap().xpect_eq("bar");
-		cli.params.get("baz").unwrap().xpect_eq("qux");
-	}
-
-	#[crate::test]
-	fn parse_path_then_whitespace_separated_query() {
-		let cli = CliArgs::parse("path1 path2 --key value");
-
-		cli.path
-			.xpect_eq(vec!["path1".to_string(), "path2".to_string()]);
-		cli.params.len().xpect_eq(1);
-		cli.params.get("key").unwrap().xpect_eq("value");
-	}
-
-	#[crate::test]
-	fn parse_flag_before_separator() {
-		let cli = CliArgs::parse("--verbose -- nested");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(2);
-		cli.params.get("verbose").xpect_none();
-		cli.params.get("nested-args").unwrap().xpect_eq("nested");
-	}
-
-	#[crate::test]
-	fn parse_multiple_flags_in_sequence() {
-		let cli = CliArgs::parse("--verbose --debug --trace");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(3);
-		cli.params.get("verbose").xpect_none();
-		cli.params.get("debug").xpect_none();
-		cli.params.get("trace").xpect_none();
-	}
-
-	#[crate::test]
-	fn parse_flag_at_end() {
-		let cli = CliArgs::parse("path1 --key=value --flag");
-
-		cli.path.xpect_eq(vec!["path1".to_string()]);
-		cli.params.len().xpect_eq(2);
-		cli.params.get("key").unwrap().xpect_eq("value");
-		cli.params.get_vec("flag").unwrap().xpect_empty();
-	}
-
-	#[crate::test]
-	fn parse_single_dash_flag() {
-		let cli = CliArgs::parse("-v");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get_vec("v").unwrap().xpect_empty();
-	}
-
-	#[crate::test]
-	fn parse_mixed_single_double_dash() {
-		let cli = CliArgs::parse("-v --verbose -f bar --foo=baz");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(4);
-		cli.params.get_vec("v").unwrap().xpect_empty();
-		cli.params.get_vec("verbose").unwrap().xpect_empty();
-		cli.params.get("f").unwrap().xpect_eq("bar");
-		cli.params.get("foo").unwrap().xpect_eq("baz");
-	}
-
-	#[crate::test]
-	fn parse_whitespace_value_looks_like_path() {
-		let cli = CliArgs::parse("path1 --key path2 path3");
-
-		cli.path
-			.xpect_eq(vec!["path1".to_string(), "path3".to_string()]);
-		cli.params.len().xpect_eq(1);
-		cli.params.get("key").unwrap().xpect_eq("path2");
-	}
-
-	#[crate::test]
-	fn parse_nested_args_separator() {
-		let cli = CliArgs::parse("foo bar -- nested1 nested2 --flag");
-
-		cli.path
-			.xpect_eq(vec!["foo".to_string(), "bar".to_string()]);
-		cli.params.len().xpect_eq(1);
-		cli.params.get_vec("nested-args").unwrap().xpect_eq(vec![
-			"nested1".to_string(),
-			"nested2".to_string(),
-			"--flag".to_string(),
-		]);
-	}
-
-	#[crate::test]
-	fn parse_nested_args_with_query_before() {
-		let cli = CliArgs::parse("foo --name=bob -- arg1 arg2");
-
+	fn parse_nested_args() {
+		let cli = CliArgs::parse("foo --name=bob -- nested1 --flag");
 		cli.path.xpect_eq(vec!["foo".to_string()]);
-		cli.params.len().xpect_eq(2);
-		cli.params.get("name").unwrap().xpect_eq("bob");
-		cli.params
-			.get_vec("nested-args")
-			.unwrap()
-			.xpect_eq(vec!["arg1".to_string(), "arg2".to_string()]);
+		cli.params.nested_args().xpect_eq(vec!["nested1", "--flag"]);
+		cli.params.get("name").xpect_eq(Some("bob"));
 	}
 
+	/// The argv round trips, the `--` tail last and nothing reordered.
 	#[crate::test]
-	fn parse_only_nested_args() {
-		let cli = CliArgs::parse("-- foo bar baz");
-
-		cli.path.xpect_empty();
-		cli.params.len().xpect_eq(1);
-		cli.params.get_vec("nested-args").unwrap().xpect_eq(vec![
-			"foo".to_string(),
-			"bar".to_string(),
-			"baz".to_string(),
-		]);
-	}
-
-	#[crate::test]
-	fn into_path_string_empty() {
-		let cli = CliArgs::parse("");
-		let path_string = cli.into_path_string();
-
-		path_string.xpect_eq("/");
-	}
-
-	#[crate::test]
-	fn into_path_string_path_only() {
-		let cli = CliArgs::parse("foo bar");
-		let path_string = cli.into_path_string();
-
-		path_string.xpect_eq("/foo/bar");
-	}
-
-	#[crate::test]
-	fn into_path_string_query_only() {
-		let cli = CliArgs::parse("--a=1 --b=2");
-		let path_string = cli.into_path_string();
-
-		path_string.starts_with("/").xpect_true();
-		path_string.contains("a=1").xpect_true();
-		path_string.contains("b=2").xpect_true();
-		path_string.contains('?').xpect_true();
-	}
-
-	#[crate::test]
-	fn into_path_string_path_and_query() {
-		let cli = CliArgs::parse("foo bar --a=1 --b=2");
-		let path_string = cli.into_path_string();
-
-		path_string.starts_with("/foo/bar").xpect_true();
-		path_string.contains("a=1").xpect_true();
-		path_string.contains("b=2").xpect_true();
-		path_string.contains('?').xpect_true();
-	}
-
-	#[crate::test]
-	fn into_path_string_multiple_values_same_key() {
-		let cli = CliArgs::parse("foo --key=val1 --key=val2 --key=val3");
-		let path_string = cli.into_path_string();
-
-		path_string.starts_with("/foo").xpect_true();
-		path_string.contains("key=val1").xpect_true();
-		path_string.contains("key=val2").xpect_true();
-		path_string.contains("key=val3").xpect_true();
-		path_string.contains('?').xpect_true();
-		path_string.contains('&').xpect_true();
-	}
-
-	#[crate::test]
-	fn into_path_string_preserves_empty_value() {
-		let cli = CliArgs::parse("foo --key=");
-		let path_string = cli.into_path_string();
-
-		path_string.starts_with("/foo").xpect_true();
-		path_string.contains("key=").xpect_true();
-	}
-
-	#[crate::test]
-	fn parse_with_string_from_vec() {
-		let cli = CliArgs::parse("foo bar --key=value");
-
-		cli.path
-			.xpect_eq(vec!["foo".to_string(), "bar".to_string()]);
-		cli.params.get("key").unwrap().xpect_eq("value");
-	}
-
-	#[crate::test]
-	fn roundtrip_path_string() {
-		let original = "api users --limit=10 --offset=20";
-		let cli = CliArgs::parse(original);
-		let path_string = cli.into_path_string();
-
-		// Should be able to parse it back (though order may differ)
-		path_string.starts_with("/api/users").xpect_true();
-		path_string.contains("limit=10").xpect_true();
-		path_string.contains("offset=20").xpect_true();
+	fn argv_round_trips() {
+		let args = "run --zz:= --yy --xx= -- a --b";
+		let cli = CliArgs::parse(args);
+		cli.clone().into_args().join(" ").xpect_eq(args);
+		CliArgs::parse_tokens(
+			cli.clone().into_args().into_iter().map(SmolStr::from),
+		)
+		.xpect_eq(cli);
 	}
 
 	// Tests for group_quotations
@@ -725,10 +386,7 @@ mod tests {
 	#[crate::test]
 	fn parse_with_quoted_query_value() {
 		let cli = CliArgs::parse("--message='hello world'");
-		cli.params
-			.get_vec("message")
-			.unwrap()
-			.xpect_eq(vec!["hello world".to_string()]);
+		cli.params.get("message").xpect_eq(Some("hello world"));
 	}
 
 	#[crate::test]
@@ -738,15 +396,6 @@ mod tests {
 			.get("text")
 			.unwrap()
 			.xpect_eq("foo bar");
-	}
-
-	#[crate::test]
-	fn parse_with_quoted_whitespace_value() {
-		CliArgs::parse("--name 'Jane Doe'")
-			.params
-			.get("name")
-			.unwrap()
-			.xpect_eq("Jane Doe");
 	}
 
 	#[crate::test]

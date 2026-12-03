@@ -30,18 +30,14 @@ impl DurableObjectStore {
 			TableWire::split_partition(request.request_parts().path())?;
 		let name =
 			id.map_or_else(|| Self::ROOT.to_string(), |id| id.to_string());
-		let mut url = Url::new(
+		// every occurrence forwarded in order, each input untouched
+		let url = Url::new(
 			Scheme::Https,
 			Some("object".into()),
 			path,
-			default(),
+			request.request_parts().params().clone(),
 			None,
 		);
-		for (key, value) in request.request_parts().params().iter_all() {
-			for value in value {
-				url = url.with_param(key.as_str(), value.as_str());
-			}
-		}
 		let stub = WorkerEnv::with(|env| {
 			env.durable_object(binding)?
 				.id_from_name(&name)?

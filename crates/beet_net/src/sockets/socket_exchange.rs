@@ -357,6 +357,38 @@ mod test {
 			.xpect_eq("/hello/world".to_string());
 	}
 
+	/// A request's params cross the socket as written: a bare key stays bare,
+	/// apart from empty text, and order is kept.
+	#[beet_core::test]
+	async fn params_cross_the_socket_as_written() {
+		let mut world = AsyncPlugin::world();
+		let (client, server) = socket_pair();
+		world.spawn((
+			server,
+			ExchangeSocket::postcard(),
+			exchange_ext::handler(|req| {
+				Response::ok().with_body(req.take().url().query_string())
+			}),
+		));
+		let origin = world.spawn((client, ExchangeSocket::postcard())).id();
+		world.flush();
+		world
+			.entity_mut(origin)
+			.run_async_then(move |origin| async move {
+				origin
+					.call_detached(
+						ExchangeSocket::action(origin.id()),
+						Request::get("echo?b=1&flag&empty=&a:=%5B%5D"),
+					)
+					.await
+			})
+			.await
+			.unwrap()
+			.unwrap_str()
+			.await
+			.xpect_eq("b=1&flag&empty=&a:=%5B%5D".to_string());
+	}
+
 	/// Several requests in flight over one connection each resolve to their own reply,
 	/// proving the `u64` correlation multiplexes rather than crossing wires.
 	#[beet_core::test]

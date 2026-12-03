@@ -469,15 +469,15 @@ impl LivePage {
 
 	/// Build the scene route `node` matched for `request` and
 	/// [settle](Self::settle) it, answering the route, the page it built, the
-	/// request's parts with the matched path params merged in and its
-	/// extensions, the [`LiveSurface`] among them.
+	/// request's parts with the matched path captured and its extensions,
+	/// the [`LiveSurface`] among them.
 	async fn build(
 		router: &AsyncEntity,
 		node: ActionNode,
 		mut request: Request,
 	) -> Result<(AsyncEntity, Entity, RequestParts, Extensions)> {
-		// surface matched dynamic segments (`:id`) to the handler
-		node.merge_path_params(&mut request);
+		// the matched dynamic segments (`:id`) are the request's captures
+		node.capture_path(request.request_parts_mut());
 		let parts = request.parts().clone();
 		let extensions = request.extensions.clone();
 		let route = router.world().entity(node.entity);

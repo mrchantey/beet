@@ -18,7 +18,9 @@ impl ComailEnroll {
 	/// is not something `std` does and the deploy is target-agnostic: the same
 	/// request works from a laptop, a lambda and a browser.
 	async fn lookup_txt(resolver: &str, name: &str) -> Result<Vec<String>> {
-		let response = Request::get(format!("{resolver}?name={name}&type=TXT"))
+		let response = Request::get(resolver)
+			.with_param("name", name)
+			.with_param("type", "TXT")
 			.with_header_raw("accept", "application/dns-json")
 			.send()
 			.await?;
@@ -185,7 +187,7 @@ pub async fn ComailEnroll(
 			(ComailRelay::dkim_rsa_variable(&slug), &rsa_record),
 			(ComailRelay::dkim_ed_variable(&slug), &ed_record),
 		] {
-			input = input.with_param(variable.key(), value);
+			input = input.set_param(variable.key(), value);
 		}
 
 		check_records(&resolver, domain, comail, &selector, &rsa_record).await;

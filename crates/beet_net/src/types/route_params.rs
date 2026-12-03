@@ -39,23 +39,20 @@ pub enum ParamsScope {
 	Subtree,
 }
 
-/// The params one extractor takes: its short type name, the [`ParamMeta`] of
-/// each, whether it takes any param ([`AnyParams`]), and how it reads them,
-/// so a request validates against it without running it
-/// ([`validate`](Self::validate)).
+/// The params one extractor takes: its short type name, the
+/// [`ParamContract`] of each params group it reads, and whether it takes any
+/// param ([`AnyParams`]), so a request validates against it without running
+/// it ([`validate`](Self::validate)).
 #[derive(Debug, Clone, PartialEq, Get)]
 pub struct ParamsDeclaration {
 	/// The extractor's short type name, ie `CliServer`.
 	name: SmolStr,
-	/// Each param the extractor takes, in declaration order.
-	metas: Vec<ParamMeta>,
+	/// The contract of each params group the extractor reads, in declaration
+	/// order: one per struct, or one built from data.
+	contracts: Vec<ParamContract>,
 	/// Whether the extractor takes any param, see [`AnyParams`].
 	#[get(copy)]
 	takes_any: bool,
-	/// Each params group the extractor parses whole, empty for a declaration
-	/// built from data, which validates by its metas.
-	#[get(skip)]
-	reads: Vec<ParamsRead>,
 }
 
 impl ParamsDeclaration {
@@ -64,57 +61,90 @@ impl ParamsDeclaration {
 	///
 	/// ## Panics
 	///
-	/// Panics if `T` is not a struct or tuple of structs, see [`ParamMeta::of`].
-	pub fn new<Extractor: ?Sized, T: FromReflect + Typed>() -> Self {
-		let mut metas = Vec::new();
-		let takes_any = ParamMeta::walk(T::type_info(), &mut metas).unwrap();
-		Self {
-			reads: ParamsRead::of(T::type_info()),
-			..Self::named(TypeName::of::<Extractor>().short(), metas, takes_any)
-		}
+	/// Panics if `T` is not a struct or tuple of structs, or declares no
+	/// contract ([`ParamContract::of`]), the route author's error, surfaced
+	/// as the extractor declares itself.
+	pub fn new<Extractor: ?Sized, T: Typed>() -> Self {
+		let mut declaration = Self {
+			name: TypeName::of::<Extractor>().short(),
+			contracts: Vec::new(),
+			takes_any: false,
+		};
+		declaration.read(T::type_info()).unwrap_or_else(|err| {
+			panic!(
+				"`{}` declares no params contract: {err}",
+				T::type_info().type_path()
+			)
+		});
+		declaration
 	}
 
-	/// The params an extractor built from data takes, ie an `ExchangeGroup`'s
-	/// force flag, under `name`.
+	/// Add the groups the declared `type_info` reads: itself for a struct,
+	/// each member of a tuple, recursively, an [`AnyParams`] taking any.
+	fn read(&mut self, type_info: &'static TypeInfo) -> Result {
+		match type_info {
+			_ if AnyParams::is(type_info) => self.takes_any = true,
+			TypeInfo::Tuple(info) => {
+				for field in info.iter() {
+					self.read(field.type_info().ok_or_else(|| {
+						bevyhow!("a tuple member has no type info")
+					})?)?;
+				}
+			}
+			_ => self.contracts.push(ParamContract::of_info(type_info)?),
+		}
+		Ok(())
+	}
+
+	/// The params an extractor built from data takes, ie an
+	/// `ExchangeGroup`'s force flag, under `name`.
 	pub fn named(
 		name: impl Into<SmolStr>,
-		metas: impl IntoIterator<Item = ParamMeta>,
+		fields: impl IntoIterator<Item = ParamField>,
 		takes_any: bool,
 	) -> Self {
 		Self {
 			name: name.into(),
-			metas: metas.into_iter().collect(),
+			contracts: vec![ParamContract::new(fields)],
 			takes_any,
-			reads: Vec::new(),
 		}
 	}
 
-	/// Read `params` as the extractor would, building nothing: every present
-	/// value through its type, and with `required` every required param
-	/// present. A declaration built from data reads by its metas, their
-	/// arity and whether they are required.
-	///
-	/// A params type the parse cannot read at all is the route author's
-	/// error, which the extractor raises when it runs, so it passes here.
+	/// Every param the extractor takes, in declaration order.
+	pub fn fields(&self) -> impl Iterator<Item = &ParamField> {
+		self.contracts
+			.iter()
+			.flat_map(|contract| contract.fields().iter())
+	}
+
+	/// Read `params` and `captures` as the extractor would, building
+	/// nothing: every occurrence decoded by its param, and with `complete`
+	/// every required param present. Every problem across the extractor's
+	/// groups is one [`ParamError`], in occurrence order per group.
 	pub fn validate(
 		&self,
-		params: &MultiMap<SmolStr, SmolStr>,
-		required: bool,
+		params: &RequestParams,
+		captures: &PathCaptures,
+		complete: bool,
 	) -> Result<(), ParamError> {
-		if self.reads.is_empty() {
-			for meta in &self.metas {
-				meta.validate(params, required)?;
-			}
-			return Ok(());
+		let issues = self
+			.contracts
+			.iter()
+			.filter_map(|contract| {
+				contract
+					.resolver()
+					.with_captures(captures)
+					.with_defaults(complete)
+					.with_complete(complete)
+					.resolve(params)
+					.err()
+			})
+			.flat_map(|err| err.issues().to_vec())
+			.collect();
+		match ParamError::from_issues(issues) {
+			Some(err) => Err(err),
+			None => Ok(()),
 		}
-		for read in &self.reads {
-			if let Err(err) = params.validate_reflect(read.0, required)
-				&& let Some(err) = err.downcast_ref::<ParamError>()
-			{
-				return Err(err.clone());
-			}
-		}
-		Ok(())
 	}
 
 	/// A declaration of nothing, by `Extractor`.
@@ -123,46 +153,15 @@ impl ParamsDeclaration {
 	}
 
 	/// Whether this declares no param and does not take any.
-	pub fn is_empty(&self) -> bool { self.metas.is_empty() && !self.takes_any }
+	pub fn is_empty(&self) -> bool {
+		self.fields().next().is_none() && !self.takes_any
+	}
 
 	/// This declaration with `other`'s params added, keeping this name.
 	pub fn with(mut self, other: Self) -> Self {
-		self.metas.extend(other.metas);
+		self.contracts.extend(other.contracts);
 		self.takes_any |= other.takes_any;
-		self.reads.extend(other.reads);
 		self
-	}
-}
-
-/// One params group a [`ParamsDeclaration`] parses whole, a struct by its
-/// reflected fields.
-#[derive(Clone, Copy)]
-struct ParamsRead(&'static TypeInfo);
-
-impl ParamsRead {
-	/// The groups the declared `type_info` parses: itself for a struct, each
-	/// member of a tuple, recursively, less any [`AnyParams`], which takes
-	/// any param and so refuses none.
-	fn of(type_info: &'static TypeInfo) -> Vec<Self> {
-		match type_info {
-			_ if AnyParams::is(type_info) => Vec::new(),
-			TypeInfo::Tuple(info) => info
-				.iter()
-				.filter_map(|field| field.type_info())
-				.flat_map(Self::of)
-				.collect(),
-			_ => vec![Self(type_info)],
-		}
-	}
-}
-
-impl PartialEq for ParamsRead {
-	fn eq(&self, other: &Self) -> bool { self.0.type_id() == other.0.type_id() }
-}
-
-impl core::fmt::Debug for ParamsRead {
-	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		f.write_str(self.0.type_path())
 	}
 }
 
@@ -172,7 +171,7 @@ macro_rules! scope_list {
 		impl $list {
 			/// The list holding `T`'s params read by `T`, for an extractor
 			/// declared by hand, ie a closure route in a test.
-			pub fn new<T: FromReflect + Typed>() -> Self {
+			pub fn new<T: Typed>() -> Self {
 				Self(vec![ParamsDeclaration::new::<T, T>()])
 			}
 
@@ -195,7 +194,7 @@ macro_rules! scope_list {
 												$scope,
 												" scope, see [`push_on`](Self::push_on)."
 											)]
-			pub fn declare<Extractor: Component, T: FromReflect + Typed>(
+			pub fn declare<Extractor: Component, T: Typed>(
 				mut world: DeferredWorld,
 				cx: HookContext,
 			) {
@@ -213,7 +212,7 @@ macro_rules! scope_list {
 				 declaration of an extractor that is not an `#[action]`, ie a \
 				 server, made by the plugin registering it."
 											)]
-			pub fn declare_on<Extractor: Component, T: FromReflect + Typed>()
+			pub fn declare_on<Extractor: Component, T: Typed>()
 			-> impl Installer {
 				Self::declare_on_with::<Extractor>(ParamsDeclaration::new::<
 					Extractor,
@@ -350,15 +349,6 @@ impl<T: FromReflect + Typed> FromRequestMeta<Self> for Params<T> {
 	fn params() -> ParamsDeclaration { ParamsDeclaration::new::<Self, T>() }
 }
 
-#[cfg(all(feature = "serde", feature = "std"))]
-impl<T: serde::Serialize> Params<T> {
-	/// The params as a URL-encoded query string, the form a client sends them
-	/// in.
-	pub fn encode(&self) -> Result<String> {
-		serde_urlencoded::to_string(&self.0)?.xok()
-	}
-}
-
 /// Every param a request carries. An extractor taking it, ie an `#[action]`
 /// argument `any: AnyParams`, takes any param, so a strict url space refuses
 /// nothing on its route.
@@ -367,17 +357,15 @@ impl<T: serde::Serialize> Params<T> {
 /// declares no param of its own.
 #[derive(Debug, Default, Clone, PartialEq, Deref, Reflect)]
 #[reflect(opaque)]
-pub struct AnyParams(MultiMap<SmolStr, SmolStr>);
+pub struct AnyParams(RequestParams);
 
 impl AnyParams {
-	/// The request's params less every one `pattern` declares, for a route
-	/// forwarding only what nothing on its path names.
-	pub fn undeclared(
-		&self,
-		pattern: &ParamsPattern,
-	) -> MultiMap<SmolStr, SmolStr> {
+	/// The request's params less every one `pattern` declares, in order and
+	/// each input untouched, for a route forwarding only what nothing on its
+	/// path names.
+	pub fn undeclared(&self, pattern: &ParamsPattern) -> RequestParams {
 		let mut params = self.0.clone();
-		params.retain(|key, _| !pattern.contains(key));
+		params.retain(|entry| !pattern.declares(&entry.key));
 		params
 	}
 
@@ -453,9 +441,8 @@ mod test {
 			ParamsDeclaration::new::<Gate, (DeployParams, AnyParams)>();
 		declaration.takes_any().xpect_true();
 		declaration
-			.metas()
-			.iter()
-			.map(ParamMeta::name)
+			.fields()
+			.map(ParamField::key)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["elevated"]);
 	}
@@ -484,9 +471,8 @@ mod test {
 		.verbose
 		.xpect_true();
 		<Params<VerboseParams> as FromRequest<_>>::params()
-			.metas()
-			.iter()
-			.map(ParamMeta::name)
+			.fields()
+			.map(ParamField::key)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["verbose"]);
 	}

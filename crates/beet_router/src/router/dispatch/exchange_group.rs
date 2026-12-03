@@ -62,17 +62,43 @@ impl ExchangeGroup {
 		else {
 			return;
 		};
-		let meta = ParamMeta::new(flag.as_str(), ParamValue::Flag)
-			.with_description("Keep going past a failing step.");
+		let field = match Self::force_field(&flag) {
+			Ok(field) => field,
+			Err(err) => {
+				return world.commands().handle_command_error::<Self>(err);
+			}
+		};
 		ParamsScope::Route.queue_push(
 			&mut world.commands(),
 			cx.entity,
 			ParamsDeclaration::named(
 				TypeName::of::<Self>().short(),
-				[meta],
+				[field],
 				false,
 			),
 		);
+	}
+
+	/// The force flag named `flag`, a bool.
+	fn force_field(flag: &str) -> Result<ParamField> {
+		ParamField::of_type::<bool>(flag)?
+			.with_description("Keep going past a failing step.")
+			.xok()
+	}
+
+	/// Whether `params` set the force flag named `flag`, read as a bool, so
+	/// `--force=false` does not force.
+	fn forced(flag: &str, params: &RequestParams) -> Result<bool> {
+		let field = Self::force_field(flag)?;
+		let key = SmolStr::from(field.key());
+		ParamContract::new([field])
+			.resolver()
+			.resolve(params)?
+			.value
+			.0
+			.get(key.as_str())
+			.is_some_and(|value| *value == Value::Bool(true))
+			.xok()
 	}
 }
 
@@ -82,11 +108,14 @@ impl ExchangeGroup {
 	/// a shell that wraps it (a deploy gated by its credentials) calls once it
 	/// has decided the run may go ahead.
 	pub async fn run(cx: ActionContext<Request>) -> Result<Response> {
-		let forced = cx
+		let forced = match cx
 			.caller
 			.get(|shell: &ExchangeGroup| shell.force_param.clone())
 			.await?
-			.is_some_and(|param| cx.input.has_param(&param));
+		{
+			Some(flag) => Self::forced(&flag, cx.input.params())?,
+			None => false,
+		};
 		// by value, so the request's flag decides this run's mode without
 		// editing the route's declaration.
 		let mut run = cx
@@ -156,6 +185,20 @@ mod test {
 	use beet_net::prelude::*;
 
 	fn router_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }
+
+	/// The force flag is read as a bool, so `--force=false` does not force,
+	/// and a value no bool reads is refused rather than taken as presence.
+	#[beet_core::test]
+	fn force_is_read_as_a_bool() {
+		let forced = |args: &str| {
+			ExchangeGroup::forced("force", CliArgs::parse(args).params.xref())
+		};
+		forced("--force").unwrap().xpect_true();
+		forced("--force=true").unwrap().xpect_true();
+		forced("--force=false").unwrap().xpect_false();
+		forced("").unwrap().xpect_false();
+		forced("--force=yes").unwrap_err();
+	}
 
 	fn passing_step() -> Action<Request, Outcome<Request, Response>> {
 		Action::new_pure(|cx: ActionContext<Request>| {

@@ -18,8 +18,8 @@ use beet::prelude::*;
 /// ```sh
 /// beet --entry=site analytics summary                          # the site's declared store
 /// beet --entry=site --service-access=remote analytics summary  # the same declaration, deployed
-/// beet analytics summary --store sqlite:target/stores/analytics.db
-/// beet analytics summary --store dynamo://beet-site--prod--analytics
+/// beet analytics summary --store=sqlite:target/stores/analytics.db
+/// beet analytics summary --store=dynamo://beet-site--prod--analytics
 /// ```
 #[action(route = "analytics/summary")]
 #[derive(Component, Reflect)]
@@ -60,7 +60,7 @@ impl AnalyticsReport {
 			None => {
 				PackageTableStore::resolve(caller).await.map_err(|err| {
 					bevyhow!(
-						"no analytics store: pass `--store <uri>` for one no entry \
+						"no analytics store: pass `--store=<uri>` for one no entry \
 					 declares, or run with an entry whose package designates \
 					 its tables. {err}"
 					)
@@ -173,7 +173,7 @@ mod test {
 		for row in AnalyticsRollup::from_events(&[view("/old", 2)]) {
 			store.rollups().put(row).await.unwrap();
 		}
-		report(&format!("analytics summary --store fs:{dir}"))
+		report(&format!("analytics summary --store=fs:{dir}"))
 			.await
 			.as_str()
 			.xpect_contains("2 events: 2 page views");

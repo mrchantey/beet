@@ -512,7 +512,7 @@ mod tests {
 	use std::sync::Mutex;
 
 	/// One call's form params.
-	type Params = MultiMap<SmolStr, SmolStr>;
+	type Params = RequestParams;
 
 	/// Every call an [`Ebs`] made.
 	type Calls = Arc<Mutex<Vec<Params>>>;
@@ -537,7 +537,7 @@ mod tests {
 						.xpect_contains("/ap-southeast-2/ec2/aws4_request");
 					let body = request.body.into_bytes().await?;
 					let params =
-						Url::parse_query_string(str::from_utf8(&body)?);
+						RequestParams::parse_query(str::from_utf8(&body)?);
 					let response = Response::ok().with_body(answer(&params));
 					recorded.lock().unwrap().push(params);
 					response.xok()
@@ -552,7 +552,7 @@ mod tests {
 
 	/// The value of `key` in `params`.
 	fn param<'a>(params: &'a Params, key: &str) -> Option<&'a str> {
-		params.get(key).map(SmolStr::as_str)
+		params.get(key)
 	}
 
 	/// A `DescribeSnapshots` page of `snapshots` (id, start time, status),

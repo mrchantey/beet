@@ -70,7 +70,7 @@ pub async fn EnsureSecret(
 	}
 
 	let input = match &variable {
-		Some(key) => cx.input.with_param(key, &value),
+		Some(key) => cx.input.set_param(key, &value),
 		None => cx.input,
 	};
 	Pass(input).xok()

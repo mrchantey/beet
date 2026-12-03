@@ -1,6 +1,5 @@
-//! [`MultiMap`]: a map holding several values per key, the shape of a query
-//! string or an argv (`--tag=a --tag=b`). Parsing one into a reflected type is
-//! [`MultiMapReflectExt`](super::MultiMapReflectExt).
+//! [`MultiMap`]: a map holding several values per key, ie a header map. A
+//! request's params are the ordered [`RequestParams`], never one of these.
 
 use crate::prelude::*;
 use core::borrow::Borrow;

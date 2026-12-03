@@ -73,6 +73,7 @@ pub struct RenderParams {
 	pub media_ingest: Option<MediaIngestPolicy>,
 	/// The markdown target's own params, flattened: `--frontmatter=toml` or
 	/// `=yaml` leads a markdown render with its root's frontmatter.
+	#[reflect(@ParamOptions::flatten())]
 	pub markdown: MarkdownParams,
 }
 
@@ -260,6 +261,6 @@ mod test {
 			.unwrap_str()
 			.await
 			.xpect_contains("root")
-			.xpect_contains("one of: main, content");
+			.xpect_contains("one of: Main, Content");
 	}
 }

@@ -1363,6 +1363,28 @@ impl AsyncEntity {
 		self.with(move |mut entity| entity.run_task(func))
 	}
 
+	/// Runs `func` in a task on the local thread for this entity and awaits
+	/// its result: work whose future is not `Send` (a `beet_av` device's, a
+	/// browser's), awaited from a future that must be wherever
+	/// `bevy_multithreaded` makes [`MaybeSend`] `Send`, so the local work
+	/// never crosses one of the caller's await points.
+	pub async fn run_async_local_then<Func, Fut, Out>(
+		&self,
+		func: Func,
+	) -> Result<Out>
+	where
+		Func: 'static + Send + FnOnce(AsyncEntity) -> Fut,
+		Fut: 'static + Future<Output = Result<Out>>,
+		Out: 'static + Send,
+	{
+		let (send, recv) = OnceValue::oneshot();
+		self.run_async_local(move |entity: AsyncEntity| async move {
+			send.signal(func(entity).await);
+		})
+		.await?;
+		recv.wait().await
+	}
+
 	/// Spawns an async task on the local thread for this entity, resolving to
 	/// its [`AsyncTask`] for the caller to own, or erroring if the entity has
 	/// been despawned.

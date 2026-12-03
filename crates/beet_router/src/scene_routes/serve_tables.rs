@@ -52,9 +52,9 @@ pub(crate) async fn ServeTablesHandler(
 	let store = TableStore::nearest(&cx.caller, "`<ServeTables/>`").await?;
 	let path = cx
 		.input
-		.request_parts()
-		.get_params(TABLE_PATH_PARAM)
-		.cloned()
+		.captures()
+		.get(TABLE_PATH_PARAM)
+		.map(<[SmolStr]>::to_vec)
 		.unwrap_or_default();
 	TableWire::serve_path(store.provider(), &path, cx.input)
 		.await

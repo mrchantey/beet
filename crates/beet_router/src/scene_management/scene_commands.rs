@@ -15,6 +15,7 @@
 //! [`scene_server`](super::scene_server), which applies a pushed scene via
 //! [`BeetSceneRoot::load`](super::BeetSceneRoot::load).
 
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -60,11 +61,7 @@ pub async fn SceneLoad(
 	target: Params<SceneTargetParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let path = cx
-		.input
-		.get_params("scene")
-		.map(|segments| segments.join("/"))
-		.unwrap_or_default();
+	let path = cx.input.captures().joined("scene").unwrap_or_default();
 	if path.is_empty() {
 		return Err(HttpError::bad_request(
 			"usage: load <path-to-scene.json> --url=<device>",
@@ -122,23 +119,30 @@ pub async fn SceneDump(target: Params<SceneTargetParams>) -> Result<Response> {
 }
 
 /// `run <route> --url=<device>` — fire an action route the device's scene
-/// installed, eg `beet run led-script`. The original request (method, headers,
-/// query and body) is forwarded unchanged; only its destination URL is rewritten
-/// to `<device>/<route>`. Its other params are the device route's, so it
-/// takes any param and a strict server passes them through.
+/// installed, eg `beet run led-script`. The original request (method, headers
+/// and body) is forwarded with its destination rewritten to
+/// `<device>/<route>`, carrying every param this command's own path does not
+/// declare, in order: its `--url` stays here. Those other params are the
+/// device route's, so it takes any param and a strict server passes them
+/// through.
 #[action(route = "run/:route")]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub async fn SceneRun(
 	target: Params<SceneTargetParams>,
-	_any: AnyParams,
+	any: AnyParams,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let route = SmolStr::from(cx.input.get_param("route").unwrap_or(""));
+	let route = cx.input.captures().joined("route").unwrap_or_default();
 	let url = target.device_url()?;
 	let target = Url::coerce(format!("{url}/{route}"));
+	let pattern = cx
+		.caller
+		.with_state::<ParamsQuery, _>(|entity, query| query.of(entity))
+		.await??;
 	let (mut parts, body) = cx.input.into_parts();
-	// redirect the request onto the device, keeping its query + fragment.
+	// redirect the request onto the device, carrying only the device's params
 	*parts.url_mut() = parts.url().forward(&target);
+	*parts.params_mut() = any.undeclared(&pattern);
 	Request::from_parts(parts, body).send().await
 }

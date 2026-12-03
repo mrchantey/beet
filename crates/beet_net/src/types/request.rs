@@ -15,7 +15,7 @@
 //! assert_eq!(request.get_param("limit"), Some("10"));
 //!
 //! // Create from CLI args
-//! let cli = CliArgs::parse("users list --limit 10");
+//! let cli = CliArgs::parse("users list --limit=10");
 //! let request = Request::from(cli);
 //! assert_eq!(request.path(), &["users", "list"]);
 //! ```
@@ -402,39 +402,31 @@ impl Request {
 		self
 	}
 
-	/// Parse both the key and value as valid URL query parameters
-	#[cfg(all(feature = "serde", feature = "std"))]
-	pub fn parse_query_param<
-		T1: serde::Serialize + ?Sized,
-		T2: serde::Serialize,
-	>(
-		self,
-		key: &T1,
-		value: &T2,
-	) -> Result<Self> {
-		let key = serde_urlencoded::to_string(key)?;
-		let value = serde_urlencoded::to_string(value)?;
-		self.with_param(&key, &value).xok()
-	}
-
-	/// Insert a query parameter into the request
+	/// Appends `key=value`.
 	pub fn with_param(mut self, key: &str, value: &str) -> Self {
 		self.parts.insert_param(key, value);
 		self
 	}
 
-	/// Sets query parameters from a string
+	/// Appends the bare `key`, a flag.
+	pub fn with_flag(mut self, key: &str) -> Self {
+		self.parts.insert_flag(key);
+		self
+	}
+
+	/// Replaces every occurrence of `key` with `key=value`: a value minted
+	/// for the request, which no earlier caller value may shadow.
+	pub fn set_param(mut self, key: &str, value: &str) -> Self {
+		self.parts.set_param(key, value);
+		self
+	}
+
+	/// Appends every occurrence of the encoded `query`, read by the one query
+	/// parser ([`RequestParams::parse_query`]).
 	pub fn with_query_string(mut self, query: &str) -> Self {
-		for pair in query.split('&') {
-			if pair.is_empty() {
-				continue;
-			}
-			let (key, value) = match pair.split_once('=') {
-				Some((key, value)) => (key.to_string(), value.to_string()),
-				None => (pair.to_string(), String::new()),
-			};
-			self.parts.insert_param(key, value);
-		}
+		self.parts
+			.params_mut()
+			.extend(RequestParams::parse_query(query));
 		self
 	}
 
@@ -469,21 +461,29 @@ impl Request {
 
 	/// Creates a request from CLI arguments.
 	///
-	/// A `--body=<value>` argument is lifted out of the query parameters and
-	/// set as the request body with a JSON `content-type`, mirroring an HTTP
-	/// request carrying a payload.
+	/// A `--body=<value>` argument is lifted out of the params and set as the
+	/// request body with a JSON `content-type`, mirroring an HTTP request
+	/// carrying a payload. A request has one body, so more than one `--body`
+	/// is lifted out not at all, and the router refuses the request naming
+	/// them ([`ParamsPattern::refusal`]).
 	///
 	/// no_std-clean (the boot verbs build a request from argv on every platform):
 	/// `CliArgs` and its `RequestParts` conversion need no std.
 	pub fn from_cli_args(mut args: CliArgs) -> Self {
-		let body = args.params.remove("body");
+		let body = match args.params.inputs(ParamsPattern::BODY).count() {
+			1 => args.params.get(ParamsPattern::BODY).map(SmolStr::from),
+			_ => None,
+		};
+		if body.is_some() {
+			args.params.remove(ParamsPattern::BODY);
+		}
 		let request = Self {
 			parts: RequestParts::from(args),
 			body: default(),
 			redirects: default(),
 			extensions: default(),
 		};
-		match body.and_then(|values| values.into_iter().next()) {
+		match body {
 			Some(body) => request
 				.with_body(body.as_bytes())
 				.with_content_type(MediaType::Json),
@@ -645,7 +645,12 @@ impl FromRequest<Self> for RequestParts {
 #[derive(TypePath)]
 pub struct ScriptInputMarker;
 
-/// The request as a script's `input`: a `{ path, params, body }` [`Value`] map.
+/// The request as a script's `input`: a `{ path, params, occurrences, body }`
+/// [`Value`] map. `params` groups each key's values in order, the first
+/// occurrence of each key first, a bare key an empty list, and
+/// `occurrences` is every one in request order as a `[key, value]` pair: a
+/// text its string, a JSON input its value, a bare key `true` and a removal
+/// `null`.
 ///
 /// The body is awaited and bound at `input.body` via [`Request::into_value`], as
 /// a string or bytes per its `content-type` (a text media type is a string,
@@ -662,22 +667,15 @@ impl FromRequest<ScriptInputMarker> for Value {
 				.filter(|segment| !segment.is_empty())
 				.map(Value::str)
 				.xmap(Value::new_list);
-			let params = request
-				.params()
-				.iter_all()
-				.map(|(key, values)| {
-					let values = Value::new_list(
-						values.iter().map(|value| value.as_str()),
-					);
-					(key.clone(), values)
-				})
-				.collect::<Map>();
+			let (params, occurrences) =
+				ScriptInputMarker::script_params(request.params());
 			// consumes the request, awaiting and decoding the body; path/params
 			// are already owned above, so the borrow is released before this.
 			let body = request.into_value().await?;
 			let mut input = Map::default();
 			input.insert("path", path);
 			input.insert("params", Value::Map(params));
+			input.insert("occurrences", occurrences);
 			input.insert("body", body);
 			Ok(Value::Map(input))
 		})
@@ -686,6 +684,42 @@ impl FromRequest<ScriptInputMarker> for Value {
 	/// The script reads whichever params it likes, so it takes any.
 	fn params() -> ParamsDeclaration {
 		ParamsDeclaration::new::<Self, AnyParams>()
+	}
+}
+
+impl ScriptInputMarker {
+	/// A script's `params` and `occurrences`, see the [`FromRequest`] impl
+	/// this marker selects.
+	fn script_params(params: &RequestParams) -> (Map, Value) {
+		let value = |input: &ParamInput| match input {
+			ParamInput::Text(text) => Value::Str(text.clone()),
+			ParamInput::Json(json) => Value::parse_json(json)
+				.unwrap_or_else(|_| Value::Str(json.clone())),
+			ParamInput::Bare => Value::Bool(true),
+			ParamInput::Remove => Value::Null,
+		};
+		let mut grouped = Map::default();
+		for entry in params.iter() {
+			let values = grouped
+				.0
+				.entry(entry.key.clone())
+				.or_insert_with(Value::list);
+			if let (Value::List(values), false) =
+				(values, entry.input == ParamInput::Bare)
+			{
+				values.push(value(&entry.input));
+			}
+		}
+		let occurrences = params
+			.iter()
+			.map(|entry| {
+				Value::List(vec![
+					Value::Str(entry.key.clone()),
+					value(&entry.input),
+				])
+			})
+			.collect::<Vec<_>>();
+		(grouped, Value::List(occurrences))
 	}
 }
 
@@ -773,7 +807,7 @@ mod test {
 
 	#[beet_core::test]
 	fn request_from_cli_args() {
-		let cli = CliArgs::parse("users list --limit 10");
+		let cli = CliArgs::parse("users list --limit=10");
 		let request = Request::from(cli);
 
 		(*request.method()).xpect_eq(HttpMethod::Get);
@@ -831,6 +865,50 @@ mod test {
 
 		request.get_param("limit").unwrap().xpect_eq("10");
 		request.get_param("offset").unwrap().xpect_eq("20");
+	}
+
+	/// A query string is read by the one query parser: decoded, a bare key
+	/// kept, order kept.
+	#[beet_core::test]
+	fn with_query_string_decodes() {
+		let request =
+			Request::get("/").with_query_string("q=a+b&r=a%2Bb&flag&s=%C3%A9");
+		request.get_param("q").xpect_eq(Some("a b"));
+		request.get_param("r").xpect_eq(Some("a+b"));
+		request.get_param("s").xpect_eq(Some("é"));
+		request
+			.params()
+			.last("flag")
+			.xpect_eq(Some(&ParamInput::Bare));
+		request
+			.url()
+			.query_string()
+			.xpect_eq("q=a%20b&r=a%2Bb&flag&s=%C3%A9");
+	}
+
+	/// The argv a request came from comes back from it, order exact.
+	#[beet_core::test]
+	fn cli_args_round_trip_in_order() {
+		let argv = "deploy --zz:= --yy --xx= --bb=2 -a=1 -- tail --x";
+		Request::from_cli_str(argv)
+			.request_parts()
+			.to_cli_args()
+			.into_args()
+			.join(" ")
+			.xpect_eq(argv);
+	}
+
+	/// More than one `--body` is lifted out not at all, left for the router
+	/// to refuse.
+	#[beet_core::test]
+	fn a_second_body_is_not_lifted() {
+		Request::from_cli_str("x --body=1")
+			.get_param("body")
+			.xpect_none();
+		Request::from_cli_str("x --body=1 --body=2")
+			.params()
+			.get_all("body")
+			.xpect_eq(vec!["1", "2"]);
 	}
 
 	#[beet_core::test]

@@ -115,10 +115,7 @@ pub(crate) fn path_arg(
 	name: &str,
 	usage: &str,
 ) -> Result<String> {
-	let path = parts
-		.get_params(name)
-		.map(|segments| segments.join("/"))
-		.unwrap_or_default();
+	let path = parts.captures().joined(name).unwrap_or_default();
 	if path.is_empty() {
 		return Err(HttpError::bad_request(format!(
 			"usage: beet <command> <{usage}>"

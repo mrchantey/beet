@@ -88,20 +88,20 @@ impl TestRunnerConfig {
 	pub fn from_cli_args(args: CliArgs) -> Self {
 		let params = args.params;
 
-		// while Multimap does have deserialization capabilities through bevy reflect,
-		// our merging of positional args to include filters requires a custom impl
+		// read raw rather than through a contract: the runner merges
+		// positional args into its include filter
 
 		// Parse boolean flags
-		let watch = params.contains_key("watch");
-		let no_incremental = params.contains_key("no-incremental");
-		let log_runs = params.contains_key("log-runs");
-		let log_skipped = params.contains_key("log-skipped");
-		let no_color = params.contains_key("no-color");
-		let quiet = params.contains_key("quiet");
-		let exact = params.contains_key("exact");
-		let log_cases = params.contains_key("log-cases");
-		let ignored = params.contains_key("ignored");
-		let include_ignored = params.contains_key("include-ignored");
+		let watch = params.contains("watch");
+		let no_incremental = params.contains("no-incremental");
+		let log_runs = params.contains("log-runs");
+		let log_skipped = params.contains("log-skipped");
+		let no_color = params.contains("no-color");
+		let quiet = params.contains("quiet");
+		let exact = params.contains("exact");
+		let log_cases = params.contains("log-cases");
+		let ignored = params.contains("ignored");
+		let include_ignored = params.contains("include-ignored");
 
 		// Parse timeout
 		let timeout_ms = params
@@ -117,12 +117,8 @@ impl TestRunnerConfig {
 
 		// Build the glob filter from named params and positional args
 		let mut filter = GlobFilter::default();
-		if let Some(includes) = params.get_vec("include") {
-			filter = filter.extend_include(includes);
-		}
-		if let Some(excludes) = params.get_vec("exclude") {
-			filter = filter.extend_exclude(excludes);
-		}
+		filter = filter.extend_include(params.get_all("include"));
+		filter = filter.extend_exclude(params.get_all("exclude"));
 
 		// Extend include by positional args
 		filter = filter.extend_include(&args.path);
@@ -169,5 +165,25 @@ impl TestRunnerConfig {
 	pub(crate) fn passes_filter(&self, test: &super::Test) -> bool {
 		self.filter.passes(test.name.to_string())
 			|| self.filter.passes(test.source_file)
+	}
+}
+
+#[cfg(all(test, feature = "std"))]
+mod test {
+	use crate::prelude::*;
+
+	/// A flag never takes the token after it: `--watch src` watches and
+	/// filters by `src`, where once the filter was swallowed as the flag's
+	/// value.
+	#[crate::test]
+	fn a_flag_never_takes_the_next_token() {
+		let args = TestRunnerConfig::from_cli_str("--watch src");
+		args.watch.xpect_true();
+		args.filter
+			.passes("crates/beet_core/src/lib.rs")
+			.xpect_true();
+		args.filter
+			.passes("crates/beet_core/tests/a.rs")
+			.xpect_false();
 	}
 }

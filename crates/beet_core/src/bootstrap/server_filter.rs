@@ -41,12 +41,15 @@ impl ServerFilter {
 	/// `None` when the flag is absent entirely, which is what leaves each
 	/// server's own `default_boot` to decide. A bare `--server` is present but
 	/// unconstrained, so it selects every server.
-	pub fn from_params(params: &MultiMap<SmolStr, SmolStr>) -> Option<Self> {
-		params.get_vec(Self::PARAM).map(|values| {
-			values.iter().fold(Self::default(), |mut filter, value| {
-				filter.extend(value);
-				filter
-			})
+	pub fn from_params(params: &RequestParams) -> Option<Self> {
+		params.contains(Self::PARAM).then(|| {
+			params.get_all(Self::PARAM).into_iter().fold(
+				Self::default(),
+				|mut filter, value| {
+					filter.extend(value);
+					filter
+				},
+			)
 		})
 	}
 
@@ -61,7 +64,7 @@ impl ServerFilter {
 	/// every built-in server, so a bare `beet` brings up every declared one, and
 	/// an entry clears it on a server that should boot only when named.
 	pub fn selects(
-		params: &MultiMap<SmolStr, SmolStr>,
+		params: &RequestParams,
 		name: &str,
 		default_boot: bool,
 	) -> bool {

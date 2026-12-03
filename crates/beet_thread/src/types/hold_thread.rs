@@ -255,12 +255,27 @@ impl HeldThread {
 		mount: &MountThreadStore,
 		joining: &ThreadEntry,
 	) -> ThreadEntry {
+		let names = mount.param_names();
+		let named = |key: &str| {
+			names.iter().any(|name| field_name_ext::same_key(name, key))
+		};
 		let mut parts = RequestParts::get(joining.parts().path_string());
-		for name in mount.param_names() {
-			if let Some(values) = joining.parts().get_params(&name) {
-				parts.params_mut().insert_vec(name, values.clone());
+		let mut captures = PathCaptures::new();
+		for capture in joining.parts().captures().iter() {
+			if named(&capture.name) {
+				captures.push(capture.name.clone(), capture.segments.clone());
 			}
 		}
+		parts.set_captures(captures);
+		// the named occurrences, in order
+		parts.params_mut().extend(
+			joining
+				.parts()
+				.params()
+				.iter()
+				.filter(|entry| named(&entry.key))
+				.cloned(),
+		);
 		ThreadEntry::new(parts, joining.params().clone())
 	}
 

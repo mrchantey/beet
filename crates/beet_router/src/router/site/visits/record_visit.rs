@@ -85,6 +85,7 @@ impl RecordVisit {
 					.with_method(HttpMethod::Get)
 					.with_accept(MediaType::Html);
 				*page.params_mut() = default();
+				page.set_captures(default());
 				page.headers_mut().remove::<header::ContentType>();
 				page.headers_mut().remove::<header::ContentLength>();
 				let mut page = Request::from_parts(page, default());

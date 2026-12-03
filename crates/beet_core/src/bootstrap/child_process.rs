@@ -281,8 +281,9 @@ impl ChildProcess {
 #[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 impl ChildProcess {
 	/// This same binary as a child that IS this launch serving another route:
-	/// `args` (a route and its params) first, then this launch's own knobs,
-	/// so a knob `args` repeats wins and every other one carries over. How a
+	/// this launch's own knobs, then `args` (a route and its params), so a
+	/// knob `args` repeats wins, the last occurrence of a param being the one
+	/// read, and every other one carries over. How a
 	/// verb that holds a credential for one command runs it, ie
 	/// `beet admin -- shared/plan`: the route resolves the same workspace,
 	/// entry and stage, and the environment is inherited, credential and all.
@@ -296,10 +297,10 @@ impl ChildProcess {
 		let binary = std::env::current_exe().map_err(|err| {
 			bevyhow!("cannot find this binary to run a route with: {err}")
 		})?;
-		let args = args
+		let args = BootstrapConfig::get()
+			.to_argv()?
 			.into_iter()
-			.map(Into::into)
-			.chain(BootstrapConfig::get().to_argv()?)
+			.chain(args.into_iter().map(Into::into))
 			.collect::<Vec<SmolStr>>();
 		Self::new(binary.to_string_lossy().to_string())
 			.with_args(args)
@@ -518,8 +519,8 @@ exited with non-zero status: {}
 mod test {
 	use crate::prelude::*;
 
-	/// A route run as this launch runs THIS binary, with the route first so a
-	/// knob it repeats wins.
+	/// A route run as this launch runs THIS binary, with the route after the
+	/// launch's knobs so a knob it repeats wins.
 	///
 	/// REGRESSION: `beet admin -- <verb>` once spawned the first argument as a
 	/// program, so the AWS mint verb (since folded into the elevated deploy)
@@ -534,7 +535,7 @@ mod test {
 				.to_string();
 		let (binary, args) = rendered.split_once(' ').unwrap();
 		std::path::Path::new(binary).is_file().xpect_true();
-		args.xpect_starts_with("mail/deploy --stage=prod");
+		args.xpect_ends_with("mail/deploy --stage=prod");
 	}
 
 	/// A failed process reports its own argv, which is how a reader knows what

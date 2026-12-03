@@ -10,13 +10,11 @@
 //! - [`OptionExt`] - Additional option operations
 //! - [`ResultXExt`] - Additional result operations
 //! - [`MultiMap`] - Multi-value map operations
-//! - [`MultiMapReflectExt`] - Parse a [`MultiMap`] into a reflected type
 
 mod duration;
 #[cfg(feature = "std")]
 mod exit_status;
 mod multimap;
-mod multimap_reflect;
 mod option;
 #[cfg(feature = "std")]
 mod path;
@@ -27,7 +25,6 @@ pub use duration::*;
 #[cfg(feature = "std")]
 pub use exit_status::*;
 pub use multimap::*;
-pub use multimap_reflect::*;
 pub use option::*;
 #[cfg(feature = "std")]
 pub use path::*;

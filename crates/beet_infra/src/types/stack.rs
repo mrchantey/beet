@@ -40,10 +40,6 @@ pub struct Stack {
 	/// stack opts out with `state_passphrase={None}`.
 	#[set_with(into)]
 	state_passphrase: Option<SmolStr>,
-	/// Additional parameters, some of which may be required by a config
-	/// generator.
-	#[reflect(ignore)]
-	params: MultiMap<SmolStr, SmolStr>,
 }
 
 impl Default for Stack {
@@ -52,7 +48,6 @@ impl Default for Stack {
 			app_name: None,
 			stage: None,
 			state_passphrase: Some(Self::DEFAULT_STATE_PASSPHRASE.into()),
-			params: MultiMap::default(),
 		}
 	}
 }
@@ -104,7 +99,6 @@ impl Stack {
 				.clone()
 				.map(StateEncryption::passphrase)
 				.unwrap_or_default(),
-			params: self.params.clone(),
 			bounded: true,
 		}
 	}
@@ -146,7 +140,6 @@ pub struct ResolvedStack {
 	/// the declaration names a passphrase; rendered onto this launch's
 	/// [`Deployment`] when the stack's config is seeded.
 	state_encryption: StateEncryption,
-	params: MultiMap<SmolStr, SmolStr>,
 	/// Whether every principal this stack renders wears its app and stage's
 	/// runtime boundary: true wherever a [`BoundedDeploy`] is declared, and
 	/// for a stack resolved outside a world, the safe side.

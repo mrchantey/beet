@@ -98,8 +98,8 @@ impl ParamsQuery<'_, '_> {
 	/// request never carries.
 	fn reject_launch_knobs(pattern: &ParamsPattern) -> Result {
 		let Some(item) = pattern.items().iter().find(|item| {
-			let key = item.meta.name();
-			!BootstrapConfig::REQUEST_RANK.contains(&key)
+			let key = item.meta.flag();
+			!BootstrapConfig::REQUEST_RANK.contains(&key.as_str())
 				&& BootstrapConfig::arg_names().any(|knob| knob == key)
 		}) else {
 			return Ok(());
@@ -108,7 +108,7 @@ impl ParamsQuery<'_, '_> {
 			"`{}` takes `--{}`, a launch knob the process request never \
 			carries: name the param otherwise",
 			item.extractors[0].name,
-			item.meta.name()
+			item.meta.flag()
 		)
 	}
 
@@ -181,7 +181,7 @@ mod test {
 				.of(route)
 				.unwrap()
 				.params()
-				.map(|meta| meta.name().to_string())
+				.map(|field| field.flag().to_string())
 				.collect()
 		})
 	}

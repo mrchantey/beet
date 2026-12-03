@@ -228,27 +228,26 @@ impl TableWire {
 		.xok()
 	}
 
-	/// The scan a row listing's query params ask for.
+	/// The scan a row listing's query params ask for, read through their
+	/// contract, so `reverse` is a bool a bare key sets.
 	fn scan_of(parts: &RequestParts) -> Result<Scan> {
+		let params = parts.parse_params::<ScanParams>()?;
 		let mut scan = Scan::default();
-		let key = |name: &str| parts.get_param(name).map(TableKey::from);
-		if let Some(key) = key("from") {
-			scan.start = Bound::Included(key);
+		if let Some(key) = params.from {
+			scan.start = Bound::Included(key.into());
 		}
-		if let Some(key) = key("after") {
-			scan.start = Bound::Excluded(key);
+		if let Some(key) = params.after {
+			scan.start = Bound::Excluded(key.into());
 		}
-		if let Some(key) = key("through") {
-			scan.end = Bound::Included(key);
+		if let Some(key) = params.through {
+			scan.end = Bound::Included(key.into());
 		}
-		if let Some(key) = key("before") {
-			scan.end = Bound::Excluded(key);
+		if let Some(key) = params.before {
+			scan.end = Bound::Excluded(key.into());
 		}
-		if let Some(limit) = parts.get_param("limit") {
-			scan.limit = Some(limit.parse()?);
-		}
-		scan.reverse = parts.get_param("reverse").is_some();
-		scan.cursor = parts.get_param("cursor").map(ScanCursor::new);
+		scan.limit = params.limit;
+		scan.reverse = params.reverse;
+		scan.cursor = params.cursor.map(ScanCursor::new);
 		scan.xok()
 	}
 
@@ -748,10 +747,36 @@ impl TableProvider for TableWireClient {
 	}
 }
 
+/// The query params of a row listing, [`TableWire::scan_of`]'s contract.
+#[derive(Reflect)]
+struct ScanParams {
+	from: Option<SmolStr>,
+	after: Option<SmolStr>,
+	through: Option<SmolStr>,
+	before: Option<SmolStr>,
+	limit: Option<usize>,
+	reverse: bool,
+	cursor: Option<SmolStr>,
+}
+
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+
+	/// `reverse` is a bool, so a bare key reads true, as a flag built in
+	/// process does, and `false` reads false.
+	#[beet_core::test]
+	fn scan_reads_reverse_as_a_bool() {
+		let scan =
+			|parts: RequestParts| TableWire::scan_of(&parts).unwrap().reverse;
+		scan(RequestParts::get("/").with_flag("reverse")).xpect_true();
+		scan(RequestParts::get("/?reverse")).xpect_true();
+		scan(RequestParts::get("/?reverse=true")).xpect_true();
+		scan(RequestParts::get("/?reverse=false")).xpect_false();
+		scan(RequestParts::get("/")).xpect_false();
+		TableWire::scan_of(&RequestParts::get("/?limit=x")).unwrap_err();
+	}
 
 	fn json_tables(blobs: BlobStore) -> JsonTableProvider {
 		JsonTableProvider::new(blobs).unwrap()

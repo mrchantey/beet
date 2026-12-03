@@ -69,14 +69,22 @@ pub async fn HelpHandler(
 /// [`BootstrapConfig`] field but the [request rank](BootstrapConfig::REQUEST_RANK)
 /// ones a server declares, none required since each has a default.
 fn launch_params() -> Vec<RouteParam> {
-	ParamMeta::of::<BootstrapConfig>()
-		.iter()
-		.filter(|meta| !BootstrapConfig::REQUEST_RANK.contains(&meta.name()))
-		.map(|meta| RouteParam {
-			required: false,
-			..RouteParam::from(meta)
+	ParamContract::of::<BootstrapConfig>()
+		.map(|contract| {
+			contract
+				.fields()
+				.iter()
+				.filter(|field| {
+					!BootstrapConfig::REQUEST_RANK
+						.contains(&field.flag().as_str())
+				})
+				.map(|field| RouteParam {
+					required: false,
+					..RouteParam::from(field)
+				})
+				.collect()
 		})
-		.collect()
+		.unwrap_or_default()
 }
 
 /// Fallback handler for an unmatched path: renders the small [`NotFoundPage`],
@@ -165,7 +173,7 @@ impl HelpListing {
 			.collect::<Vec<_>>();
 		// an extractor at or above the root is above every listed route, so it
 		// is listed once, beneath them all
-		let mut shared: Vec<(&ParamsExtractor, Vec<&ParamMeta>)> = Vec::new();
+		let mut shared: Vec<(&ParamsExtractor, Vec<&ParamField>)> = Vec::new();
 		for (extractor, params) in
 			routes.iter().flat_map(|node| node.params.inherited())
 		{
@@ -257,7 +265,7 @@ impl RouteEntry {
 
 		// its own params and its steps', once each by name
 		let own = node.params.own().collect::<Vec<_>>();
-		listed.extend(own.iter().map(|meta| meta.name().to_string()));
+		listed.extend(own.iter().map(|field| field.flag().to_string()));
 		let inherited = ParamsGroup::collect(
 			node.params
 				.inherited()
@@ -289,7 +297,7 @@ impl ParamsGroup {
 	/// One group per extractor, each param once: a param `listed` already names
 	/// is skipped, and a group left empty dropped.
 	fn collect<'a>(
-		groups: impl IntoIterator<Item = (&'a ParamsExtractor, Vec<&'a ParamMeta>)>,
+		groups: impl IntoIterator<Item = (&'a ParamsExtractor, Vec<&'a ParamField>)>,
 		listed: &mut HashSet<String>,
 	) -> Vec<Self> {
 		groups
@@ -297,7 +305,7 @@ impl ParamsGroup {
 			.filter_map(|(extractor, params)| {
 				let params = params
 					.into_iter()
-					.filter(|meta| listed.insert(meta.name().to_string()))
+					.filter(|field| listed.insert(field.flag().to_string()))
 					.map(RouteParam::from)
 					.collect::<Vec<_>>();
 				(!params.is_empty()).then(|| Self {
@@ -315,7 +323,7 @@ impl ParamsGroup {
 pub(crate) struct RouteParam {
 	/// The param name, eg `out-dir` in `--out-dir=…`.
 	pub name: String,
-	/// The concrete Rust type the param parses into, eg `String`.
+	/// How the param is written, eg `String` or `a YYYY-MM-DD date`.
 	pub kind: String,
 	/// Whether the param must be supplied.
 	pub required: bool,
@@ -325,14 +333,14 @@ pub(crate) struct RouteParam {
 	pub description: Option<String>,
 }
 
-impl From<&ParamMeta> for RouteParam {
-	fn from(meta: &ParamMeta) -> Self {
+impl From<&ParamField> for RouteParam {
+	fn from(field: &ParamField) -> Self {
 		Self {
-			name: meta.name().to_string(),
-			kind: meta.kind().to_string(),
-			required: meta.is_required(),
-			short: meta.short().map(|short| short.to_string()),
-			description: meta.description().map(String::from),
+			name: field.flag().to_string(),
+			kind: field.kind().to_string(),
+			required: field.is_required(),
+			short: field.short().map(|short| short.to_string()),
+			description: field.description().map(String::from),
 		}
 	}
 }
@@ -739,7 +747,7 @@ mod test {
 				let names = node
 					.params
 					.params()
-					.map(|meta| meta.name().to_string())
+					.map(|field| field.flag().to_string())
 					.collect::<Vec<_>>();
 				(node.path.annotated_path().to_string(), names)
 			})

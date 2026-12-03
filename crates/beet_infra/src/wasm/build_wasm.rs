@@ -284,7 +284,7 @@ mod tests {
 				query.of(entity)
 			})
 			.unwrap();
-		pattern.contains("features").xpect_true();
-		pattern.contains("out").xpect_true();
+		pattern.declares("features").xpect_true();
+		pattern.declares("out").xpect_true();
 	}
 }

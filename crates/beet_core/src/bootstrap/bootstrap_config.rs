@@ -216,14 +216,19 @@ impl BootstrapConfig {
 	/// [`REQUEST_RANK`](Self::REQUEST_RANK) ones: the process request a
 	/// `CliServer` dispatches carries what its routes and servers read, never
 	/// `--entry` or `--stage`, which the launch already consumed.
-	pub fn strip(params: &mut MultiMap<SmolStr, SmolStr>) {
-		for field in Self::field_names() {
-			let flag = field.to_kebab_case();
-			if !Self::REQUEST_RANK.contains(&flag.as_str()) {
-				params.remove(flag.as_str());
-				params.remove(field);
-			}
-		}
+	pub fn strip(params: &mut RequestParams) {
+		let launch_only = Self::field_names()
+			.filter(|field| {
+				!Self::REQUEST_RANK
+					.contains(&field_name_ext::flag(field).as_str())
+			})
+			.collect::<Vec<_>>();
+		params.retain(|entry| {
+			let root = entry.key.split('.').next().unwrap_or_default();
+			!launch_only
+				.iter()
+				.any(|field| field_name_ext::same_key(field, root))
+		});
 	}
 
 	/// A `BEET_*` name resolved from the real process environment, the fallback
@@ -269,7 +274,7 @@ impl BootstrapConfig {
 	/// The one parse. `env` resolves a `BEET_*` name, and is consulted only for a
 	/// field the params did not set.
 	fn parse(
-		params: &MultiMap<SmolStr, SmolStr>,
+		params: &RequestParams,
 		env: &dyn Fn(&str) -> Option<SmolStr>,
 	) -> Result<Self> {
 		let mut config = Self::default();
@@ -282,7 +287,7 @@ impl BootstrapConfig {
 	/// [`parse`](Self::parse) with each malformed field warned about and left
 	/// at its default instead of failing the whole parse.
 	fn parse_lenient(
-		params: &MultiMap<SmolStr, SmolStr>,
+		params: &RequestParams,
 		env: &dyn Fn(&str) -> Option<SmolStr>,
 	) -> Self {
 		let mut config = Self::default();
@@ -294,83 +299,99 @@ impl BootstrapConfig {
 		config
 	}
 
-	/// Apply one field over its current value: its params values when the
-	/// request names it, else its `BEET_*` variable, through the same reflected
-	/// read every request param takes. A malformed value is a [`ParamError`]
-	/// naming both transports.
+	/// Apply one field over its current value: its occurrences when the
+	/// request names it, else its `BEET_*` variable, through the same
+	/// resolution every request param takes. A malformed value is a
+	/// [`ParamError`] naming both transports.
 	fn apply_field(
 		&mut self,
 		field: &'static str,
-		params: &MultiMap<SmolStr, SmolStr>,
+		params: &RequestParams,
 		env: &dyn Fn(&str) -> Option<SmolStr>,
 	) -> Result {
-		let flag = field.to_kebab_case();
+		let flag = field_name_ext::flag(field);
 		let env_name = Self::env_name(field);
 		let info = Self::type_info()
 			.as_struct()?
 			.field(field)
 			.and_then(|field| field.type_info());
-		let Some(values) = params
-			.get_vec(flag.as_str())
-			.or_else(|| params.get_vec(field))
-			.cloned()
-			.and_then(|values| Self::present(values, info))
-			.or_else(|| env(&env_name).map(|value| vec![value]))
-		else {
+		let present = params
+			.iter()
+			.filter(|entry| field_name_ext::same_key(field, &entry.key))
+			.map(|entry| entry.input.clone())
+			.collect::<Vec<_>>();
+		let Some(inputs) = Self::present(present, info).or_else(|| {
+			env(&env_name).map(|value| vec![ParamInput::Text(value)])
+		}) else {
 			return Ok(());
 		};
-		let values = match Self::is_list(info) {
-			true => {
-				let names = values
-					.iter()
-					.flat_map(|value| str_ext::csv(value))
-					.map(SmolStr::from)
-					.collect::<Vec<_>>();
-				match names.is_empty()
-					&& !matches!(Self::leaf(info), Some(TypeInfo::List(_)))
-				{
-					// a newtype list (`--server`) reads present and empty
-					true => vec![SmolStr::default()],
-					false => names,
-				}
-			}
-			false => values,
+		let inputs = match Self::is_list(info) {
+			true => Self::list_items(inputs, Self::leaf(info)),
+			false => inputs,
 		};
-		let mut map = MultiMap::<SmolStr, SmolStr>::default();
-		map.insert_vec(field.into(), values);
-		map.apply_reflect(self).map_err(|err| {
-			let reason = match err.downcast_ref::<ParamError>() {
-				Some(param) => match param.problem() {
-					ParamProblem::Invalid { reason } => reason.clone(),
-					_ => param.to_string(),
-				},
-				None => err.to_string(),
-			};
-			ParamError::invalid(
-				&flag,
-				format!("{reason} (`--{flag}` / `{env_name}`)"),
-			)
-			.into()
-		})
+		inputs
+			.into_iter()
+			.map(|input| ParamEntry::new(field, input))
+			.collect::<RequestParams>()
+			.apply(self)
+			.map_err(|err| {
+				let reason = match err.downcast_ref::<ParamError>() {
+					Some(param) => match param.problem() {
+						ParamProblem::Invalid { reason } => reason.clone(),
+						_ => param.to_string(),
+					},
+					None => err.to_string(),
+				};
+				ParamError::invalid(
+					&flag,
+					format!("{reason} (`--{flag}` / `{env_name}`)"),
+				)
+				.into()
+			})
 	}
 
-	/// The values a present params key carries, `None` to fall back to env: a
-	/// bare key is a flag's `true` and a list's empty, but names no value for
-	/// any other knob.
+	/// The inputs a present knob carries, `None` to fall back to env: a bare
+	/// key is a flag's `true` and a list's empty, but names no value for any
+	/// other knob.
 	fn present(
-		values: Vec<SmolStr>,
+		inputs: Vec<ParamInput>,
 		info: Option<&TypeInfo>,
-	) -> Option<Vec<SmolStr>> {
-		match values.is_empty() {
-			false => Some(values),
-			true if Self::is_list(info)
-				|| Self::leaf(info).is_some_and(|leaf| {
-					leaf.type_id() == core::any::TypeId::of::<bool>()
-				}) =>
-			{
-				Some(values)
-			}
-			true => None,
+	) -> Option<Vec<ParamInput>> {
+		let flag_like = Self::is_list(info)
+			|| Self::leaf(info).is_some_and(|leaf| {
+				leaf.type_id() == core::any::TypeId::of::<bool>()
+			});
+		match inputs.iter().all(|input| *input == ParamInput::Bare) {
+			_ if inputs.is_empty() => None,
+			true if !flag_like => None,
+			_ => Some(inputs),
+		}
+	}
+
+	/// A list knob's inputs as one comma separated list, every occurrence
+	/// accumulating and a bare key the empty list: one text for a type
+	/// reading the list itself ([`ServerFilter`]), else each name an item.
+	fn list_items(
+		inputs: Vec<ParamInput>,
+		leaf: Option<&TypeInfo>,
+	) -> Vec<ParamInput> {
+		let names = inputs
+			.iter()
+			.filter_map(|input| match input {
+				ParamInput::Text(text) => Some(text.as_str()),
+				_ => None,
+			})
+			.flat_map(str_ext::csv)
+			.collect::<Vec<_>>();
+		let parsed = leaf
+			.is_some_and(|leaf| LiteralParser::get(leaf.type_id()).is_some());
+		match (parsed, names.is_empty()) {
+			(true, _) => vec![ParamInput::Text(names.join(",").into())],
+			(false, true) => vec![ParamInput::Json("[]".into())],
+			(false, false) => names
+				.into_iter()
+				.map(|name| ParamInput::Text(name.into()))
+				.collect(),
 		}
 	}
 
@@ -524,9 +545,9 @@ impl BootstrapConfig {
 			}
 		};
 		self.render(&mut push);
-		// a flag reads back `true` from any truthy value
-		push("watch", self.watch.then(|| "1".to_string()));
-		push("headless", self.headless.then(|| "1".to_string()));
+		// a flag's text is `true`, the one spelling a bool reads
+		push("watch", self.watch.then(|| "true".to_string()));
+		push("headless", self.headless.then(|| "true".to_string()));
 		pairs
 	}
 
@@ -889,7 +910,9 @@ mod test {
 	fn malformed_errors() {
 		let port = parse_argv("--port=nope").unwrap_err();
 		port.to_string()
-			.xpect_contains("invalid param `--port`: invalid number \"nope\"")
+			.xpect_contains(
+				"invalid param `--port`: expected an unsigned integer",
+			)
 			.xpect_contains("(`--port` / `BEET_PORT`)");
 		// the caller's mistake, which a launch exits on with the usage code
 		port.downcast_ref::<ParamError>()
@@ -901,6 +924,19 @@ mod test {
 			.to_string()
 			.xpect_contains("invalid param `--host`")
 			.xpect_contains("`BEET_HOST`");
+	}
+
+	/// A repeated knob is last wins, so a route run as this launch overrides
+	/// the knobs carried before it.
+	#[crate::test]
+	fn a_repeated_knob_is_last_wins() {
+		parse_argv("--stage=dev --stage=prod")
+			.unwrap()
+			.stage
+			.as_str()
+			.xpect_eq("prod");
+		// every occurrence still validates
+		parse_argv("--port=nope --port=80").unwrap_err();
 	}
 
 	/// A `Default` impl has no error channel, so one malformed field warns and
@@ -950,9 +986,7 @@ mod test {
 		argv.extend(BootstrapConfig::script_argv(&script));
 		let args = CliArgs::parse_tokens(argv);
 		args.path.xpect_eq(vec![SmolStr::new("docs")]);
-		args.params
-			.get("color-scheme")
-			.xpect_eq(Some(&"dark".into()));
+		args.params.get("color-scheme").xpect_eq(Some("dark"));
 		BootstrapConfig::parse(&args.params, &|_| None)
 			.unwrap()
 			.xpect_eq(launch);
@@ -999,9 +1033,12 @@ mod test {
 		)
 		.params;
 		BootstrapConfig::strip(&mut params);
-		let mut keys = params.keys().map(SmolStr::as_str).collect::<Vec<_>>();
-		keys.sort();
-		keys.xpect_eq(vec!["fix", "port", "server"]);
+		// in the order written
+		params.to_argv().xpect_eq(vec![
+			"--port=9090".to_string(),
+			"--server=http".into(),
+			"--fix".into(),
+		]);
 	}
 
 	/// The knob names derive from the fields: the kebab flag and the

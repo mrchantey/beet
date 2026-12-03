@@ -180,7 +180,7 @@ pub async fn NavigateHandler(
 
 	// dispatch through the resolved route: its canonical `Request -> Response`
 	// action, else the `ExchangeOverload` adapting a typed handler
-	node.merge_path_params(&mut request);
+	node.capture_path(request.request_parts_mut());
 	world.entity(node.entity).call(request).await
 }
 

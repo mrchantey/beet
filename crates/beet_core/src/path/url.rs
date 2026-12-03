@@ -70,8 +70,8 @@ pub struct Url {
 	/// Whether a non-empty path ends in `/`, ie `/blog/`. See
 	/// [`has_trailing_slash`](Self::has_trailing_slash).
 	trailing_slash: bool,
-	/// ie `?foo=bar&bazz`
-	params: MultiMap<SmolStr, SmolStr>,
+	/// ie `?foo=bar&bazz`, in the order written
+	params: RequestParams,
 	/// ie `#some-heading`
 	fragment: Option<SmolStr>,
 }
@@ -90,7 +90,7 @@ impl Url {
 		root: true,
 		path: Vec::new(),
 		trailing_slash: false,
-		params: MultiMap::new(),
+		params: RequestParams::new(),
 		fragment: None,
 	};
 
@@ -132,7 +132,7 @@ impl Url {
 			Some((before, query)) => (before, Some(query)),
 			None => (before_fragment, None),
 		};
-		let params = query.map(Self::parse_query_string).unwrap_or_default();
+		let params = query.map(RequestParams::parse_query).unwrap_or_default();
 
 		let (scheme, rest) = split_scheme(before_query);
 
@@ -219,7 +219,7 @@ impl Url {
 		scheme: Scheme,
 		authority: Option<SmolStr>,
 		path: Vec<SmolStr>,
-		params: MultiMap<SmolStr, SmolStr>,
+		params: RequestParams,
 		fragment: Option<SmolStr>,
 	) -> Self {
 		Self {
@@ -466,37 +466,42 @@ impl Url {
 			&& path.split('/').any(|segment| !segment.is_empty())
 	}
 
-	/// All query parameters, decoded.
-	pub fn params(&self) -> &MultiMap<SmolStr, SmolStr> { &self.params }
+	/// The query params, decoded, in the order written.
+	pub fn params(&self) -> &RequestParams { &self.params }
 
-	/// A mutable reference to the query parameters.
-	pub fn params_mut(&mut self) -> &mut MultiMap<SmolStr, SmolStr> {
-		&mut self.params
-	}
+	/// The query params, mutably.
+	pub fn params_mut(&mut self) -> &mut RequestParams { &mut self.params }
 
-	/// Get the first value for a query parameter.
-	pub fn get_param(&self, key: &str) -> Option<&str> {
-		self.params
-			.get_vec(key)
-			.and_then(|vals| vals.first().map(|val| val.as_str()))
-	}
+	/// The text of the last occurrence of `key`, see [`RequestParams::get`].
+	pub fn get_param(&self, key: &str) -> Option<&str> { self.params.get(key) }
 
-	/// Check if a query parameter exists.
-	pub fn has_param(&self, key: &str) -> bool { self.params.contains_key(key) }
+	/// Whether any occurrence names `key`.
+	pub fn has_param(&self, key: &str) -> bool { self.params.contains(key) }
 
-	/// Add a query parameter, returning self for chaining.
+	/// Append `key=value`, returning self for chaining.
 	pub fn with_param(
 		mut self,
 		key: impl Into<SmolStr>,
 		value: impl Into<SmolStr>,
 	) -> Self {
-		self.params.insert(key.into(), value.into());
+		self.params.push_text(key, value);
 		self
 	}
 
-	/// Add a flag parameter (key with no value).
+	/// Replace every occurrence of `key` with `key=value`, a value minted for
+	/// the request that no earlier caller value may shadow.
+	pub fn set_param(
+		mut self,
+		key: impl Into<SmolStr>,
+		value: impl Into<SmolStr>,
+	) -> Self {
+		self.params.set(key, ParamInput::Text(value.into()));
+		self
+	}
+
+	/// Append the bare `key`, a flag.
 	pub fn with_flag(mut self, key: impl Into<SmolStr>) -> Self {
-		self.params.insert_key(key.into());
+		self.params.push_bare(key);
 		self
 	}
 
@@ -534,10 +539,8 @@ impl Url {
 		}
 	}
 
-	/// The query string built from parameters, percent-encoded.
-	pub fn query_string(&self) -> String {
-		Self::build_query_string(&self.params)
-	}
+	/// The query string, percent-encoded, every occurrence in order.
+	pub fn query_string(&self) -> String { self.params.to_query() }
 
 	/// The address within an origin, the path and any query, ie
 	/// `/edit?document=page.bsx`, what a tab's address bar shows past its
@@ -647,59 +650,6 @@ impl Url {
 			.map(|segment| percent::decode(segment, false))
 			.collect()
 	}
-
-	/// Parse an encoded query string into decoded parameters. A pair with no
-	/// `=` is a flag, ie a key with an empty value.
-	pub fn parse_query_string(query: &str) -> MultiMap<SmolStr, SmolStr> {
-		let mut params = MultiMap::default();
-		for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-			let (key, value) = match pair.split_once('=') {
-				Some((key, value)) => (key, value),
-				None => (pair, ""),
-			};
-			// `+` is a space in a query, the form-encoding convention every
-			// browser writes and every server reads
-			params.insert(
-				percent::decode(key, true),
-				percent::decode(value, true),
-			);
-		}
-		params
-	}
-
-	/// Build an encoded query string from parameters. A parameter with an empty
-	/// value is written as a bare flag.
-	///
-	/// Keys are sorted, so the same params always render the same string:
-	/// a url is used as a cache key and read in snapshots, and the backing map
-	/// iterates in hash order. Repeated values under one key keep their order,
-	/// which is the only order that carries meaning.
-	pub fn build_query_string(params: &MultiMap<SmolStr, SmolStr>) -> String {
-		let mut pairs: Vec<_> = params.iter_all().collect();
-		pairs.sort_by(|(left, _), (right, _)| left.cmp(right));
-		pairs
-			.into_iter()
-			.flat_map(|(key, values)| {
-				let key = percent::encode(key, percent::QUERY_SAFE);
-				// a key with no value at all (`with_flag`) is the bare flag,
-				// exactly as a key with one empty value renders
-				match values.is_empty() {
-					true => vec![key],
-					false => values
-						.iter()
-						.map(|value| match value.is_empty() {
-							true => key.clone(),
-							false => format!(
-								"{key}={}",
-								percent::encode(value, percent::QUERY_SAFE)
-							),
-						})
-						.collect(),
-				}
-			})
-			.collect::<Vec<_>>()
-			.join("&")
-	}
 }
 
 /// Split a leading `scheme:` off `input`, along with the `//` that may follow
@@ -746,7 +696,7 @@ fn normalize_segments(segments: Vec<SmolStr>) -> Vec<SmolStr> {
 ///
 /// Each component has its own safe set, since `&` delimits a query pair but is
 /// ordinary in a path, and `?` begins a query but is ordinary in a fragment.
-mod percent {
+pub(crate) mod percent {
 	use crate::prelude::*;
 
 	/// Legal unescaped in a path segment: the RFC 3986 unreserved set, the
@@ -754,10 +704,12 @@ mod percent {
 	/// segment can never split itself in two.
 	pub const PATH_SAFE: &str = "-._~!$&'()*+,;=:@";
 	/// Legal unescaped in a query key or value: the path set minus the `&=+`
-	/// that delimit pairs and encode spaces, plus the `/?` that are ordinary
-	/// once a query has begun.
-	pub const QUERY_SAFE: &str = "-._~!$'()*,;:@/?";
-	/// Legal unescaped in a fragment: the query set plus `&=+`, none of which
+	/// that delimit pairs and encode spaces and the `:` that marks a param's
+	/// JSON form, plus the `/?` that are ordinary once a query has begun. So
+	/// `{"w":1}` writes as `%7B%22w%22%3A1%7D` and only a marker is a bare
+	/// `:=`.
+	pub const PARAM_SAFE: &str = "-._~!$'()*,;@/?";
+	/// Legal unescaped in a fragment: the query set plus `&=+:`, none of which
 	/// delimit anything after the `#`.
 	pub const FRAGMENT_SAFE: &str = "-._~!$&'()*+,;=:@/?";
 
@@ -1201,12 +1153,12 @@ mod test {
 		// a `/` inside a segment can never split it back in two
 		Url::default().push("a/b").to_string().xpect_eq("/a%2Fb");
 		// query values decode `%XX` and the form-encoded `+`, and render back
-		// sorted by key so the same params always render the same string
+		// in the order written, a bare key bare
 		let url = Url::coerce("/search?q=tom+%26+jerry&empty");
 		url.get_param("q").unwrap().xpect_eq("tom & jerry");
 		url.has_param("empty").xpect_true();
 		url.to_string()
-			.xpect_eq("/search?empty&q=tom%20%26%20jerry");
+			.xpect_eq("/search?q=tom%20%26%20jerry&empty");
 		// non-ascii is utf8 bytes, and decodes back
 		let url = Url::coerce("/caf\u{e9}");
 		url.to_string().xpect_eq("/caf%C3%A9");
@@ -1216,6 +1168,22 @@ mod test {
 			.xpect_eq("caf\u{e9}");
 		// a malformed escape stays literal, then encodes to a stable form
 		Url::coerce("/a%zz").to_string().xpect_eq("/a%25zz");
+	}
+
+	/// A bare key is one urls agree on however it was made, and order is
+	/// meaning.
+	#[crate::test]
+	fn params_keep_bare_keys_and_order() {
+		Url::coerce("/a")
+			.with_flag("v")
+			.xpect_eq(Url::coerce("/a?v"));
+		Url::coerce("/a?v").xpect_not_eq(Url::coerce("/a?v="));
+		Url::coerce("/a?b=1&a=2").xpect_not_eq(Url::coerce("/a?a=2&b=1"));
+		Url::coerce("/a?b=1&a=2").to_string().xpect_eq("/a?b=1&a=2");
+		Url::coerce("/a?k=1&j&k=2")
+			.set_param("k", "3")
+			.to_string()
+			.xpect_eq("/a?k=3&j");
 	}
 
 	/// The opaque schemes carry their payload verbatim: never split on `/`,

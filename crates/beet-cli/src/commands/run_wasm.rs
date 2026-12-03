@@ -73,22 +73,21 @@ impl RunWasm {
 	}
 
 	/// The module's argv: every param `pattern` does not declare (the runner's
-	/// own `--wasm-host`/`--chrome-args`, an inherited `--help` and the like)
-	/// as a `--key[=value]` flag, then the `trailing` positionals (eg a libtest
-	/// filter). The route's own `run-wasm-args` capture is dropped so it never
-	/// leaks into `Deno.args`, and so is every launch knob: a launch only one
-	/// never reaches the request, and a request rank one (`--port`) reaches the
-	/// module through its delivered config rather than twice.
+	/// own `--wasm-host`/`--chrome-args`, an inherited `--help` and the like),
+	/// in order as written, then the `trailing` positionals (eg a libtest
+	/// filter). Every launch knob is dropped in either spelling: a launch only
+	/// one never reaches the request, and a request rank one (`--port`)
+	/// reaches the module through its delivered config rather than twice.
 	fn module_args(
 		any: &AnyParams,
 		pattern: &ParamsPattern,
 		trailing: &[SmolStr],
 	) -> Vec<String> {
 		let mut params = any.undeclared(pattern);
-		params.remove("run-wasm-args");
-		for knob in BootstrapConfig::arg_names() {
-			params.remove(knob.as_str());
-		}
+		params.retain(|entry| {
+			!BootstrapConfig::arg_names()
+				.any(|knob| field_name_ext::same_key(&knob, &entry.key))
+		});
 		let mut args = CliArgs {
 			path: default(),
 			params,
@@ -308,9 +307,11 @@ website:    https://docs.deno.com/runtime/getting_started/installation/
 mod test {
 	use super::*;
 
-	/// The module receives only what the route does not declare: the runner's
-	/// own flags, its path capture and the launch knobs stay behind, the
-	/// test-runner flags and the trailing filter go through.
+	/// The module receives only what the route does not declare, in the
+	/// order written: the runner's own flags and the launch knobs stay
+	/// behind, its path capture is no param at all, and the test-runner flags
+	/// and the trailing filter go through. `--exact filter` is the flag and
+	/// the positional, never a flag swallowing its filter.
 	#[beet::test]
 	fn forwards_only_the_modules_args() {
 		let mut world = crate::commands::render_world();
@@ -318,13 +319,21 @@ mod test {
 		let pattern = world
 			.with_state::<ParamsQuery, _>(|query| query.of(entity))
 			.unwrap();
-		let parts = RequestParts::from(CliArgs::parse(
-			"run-wasm --nocapture --wasm-host=deno --chrome-args=--headless --port=8",
-		))
-		.with_param("run-wasm-args", "/tmp/module.wasm");
+		let mut parts = RequestParts::from(CliArgs::parse(
+			"run-wasm /tmp/module.wasm --nocapture --wasm-host=deno \
+			 --chrome-args=--headless --port=8 --exact --test-threads=1",
+		));
+		let mut captures = PathCaptures::new();
+		captures.push("run-wasm-args", ["tmp".into(), "module.wasm".into()]);
+		parts.set_captures(captures);
 		RunWasm::module_args(&AnyParams::from(&parts), &pattern, &[
 			"my_filter".into(),
 		])
-		.xpect_eq(vec!["--nocapture".to_string(), "my_filter".to_string()]);
+		.xpect_eq(vec![
+			"--nocapture".to_string(),
+			"--exact".into(),
+			"--test-threads=1".into(),
+			"my_filter".into(),
+		]);
 	}
 }

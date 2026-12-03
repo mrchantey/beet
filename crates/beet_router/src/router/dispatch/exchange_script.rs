@@ -179,8 +179,10 @@ where
 ///   "/>
 /// ```
 ///
-/// The request is the script's `input`, a `{ path, params, body }` map, and the
-/// world is reached through the `world` global, so there is no reply channel
+/// The request is the script's `input`, a `{ path, params, occurrences, body }`
+/// map: `params` each key's values in order, and `occurrences` every param in
+/// request order as a `[key, value]` pair. The world is reached through the
+/// `world` global, so there is no reply channel
 /// beyond `return`. A string answers as plain text, anything else as JSON, and a
 /// script that returned nothing answers JSON `null`. What it may reach rides
 /// alongside as a [`ScriptConfig`] spread.
@@ -276,6 +278,28 @@ mod route_test {
 			.unwrap_str()
 			.await
 			.xpect_contains("hello world");
+	}
+
+	/// A script reads its params in the order the request wrote them, a bare
+	/// key `true` and a JSON input its value.
+	#[beet_core::test]
+	async fn a_script_reads_params_in_order() {
+		world()
+			.spawn((Router::with_defaults(), children![(
+				Value::from(r#"JSON.stringify(input.occurrences)"#),
+				ExchangeScript::<
+					Value,
+					Value,
+					ScriptInputMarker,
+					ScriptAnswerMarker,
+				>::default(),
+				PathPartial::new("order"),
+			)]))
+			.exchange(Request::from_cli_str("order --b=1 --a --b=2 --n:=3"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains(r#"[["b","1"],["a",true],["b","2"],["n",3]]"#);
 	}
 
 	/// The markup front-end builds a working route: `<ScriptRoute>` expands to the

@@ -60,23 +60,18 @@ pub fn location_args() -> Vec<SmolStr> {
 
 /// The pure core of [`location_args`]: convert a URL `pathname` and `search` into
 /// CLI-style args, so the conversion is testable off a browser. Path segments become
-/// positionals and query params become `--key=value` flags.
+/// positionals and the query its occurrences as CLI tokens, both decoded, through
+/// the one query parser.
 fn args_from_location(pathname: &str, search: &str) -> Vec<SmolStr> {
-	let mut args = Vec::new();
-	args.extend(
-		pathname
-			.split('/')
-			.filter(|seg| !seg.is_empty())
-			.map(SmolStr::from),
-	);
-	for pair in search
-		.trim_start_matches('?')
-		.split('&')
-		.filter(|pair| !pair.is_empty())
-	{
-		args.push(format!("--{pair}").into());
-	}
-	args
+	crate::prelude::Url::split_path(pathname)
+		.into_iter()
+		.chain(
+			RequestParams::parse_query(search.trim_start_matches('?'))
+				.to_argv()
+				.into_iter()
+				.map(SmolStr::from),
+		)
+		.collect()
 }
 
 /// The location as the opening route of a page that names the command it is
@@ -299,6 +294,14 @@ mod test {
 		args_from_location("/", "?verbose")
 			.xpect_eq(vec![SmolStr::new("--verbose")]);
 		args_from_location("", "").xpect_eq(Vec::<SmolStr>::new());
+		// decoded, path and query alike, a json input keeping its marker
+		args_from_location("/my%20docs", "?query=a%20b&rest=a+b&tags:=%5B%5D")
+			.xpect_eq(vec![
+				SmolStr::new("my docs"),
+				SmolStr::new("--query=a b"),
+				SmolStr::new("--rest=a b"),
+				SmolStr::new("--tags:=[]"),
+			]);
 	}
 
 	/// A page naming its command opens at its location, path and query

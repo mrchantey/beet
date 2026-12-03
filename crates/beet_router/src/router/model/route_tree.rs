@@ -485,7 +485,7 @@ impl core::fmt::Display for RouteTree {
 					writeln!(f, "    output: {}", output)?;
 				}
 				for param in action.params.params() {
-					writeln!(f, "    {}", param)?;
+					writeln!(f, "    {}", param.summary())?;
 				}
 			}
 			for child in &node.children {

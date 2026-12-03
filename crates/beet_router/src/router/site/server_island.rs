@@ -195,8 +195,9 @@ async fn respond_island(
 	mut request: Request,
 ) -> Result<Response> {
 	let segments = request
-		.get_params(ISLAND_PATH_PARAM)
-		.cloned()
+		.captures()
+		.get(ISLAND_PATH_PARAM)
+		.map(<[SmolStr]>::to_vec)
 		.unwrap_or_default();
 	if segments.len() == 1 && segments[0] == IslandScript::FILE {
 		return IslandScript::respond().xok();
@@ -206,7 +207,7 @@ async fn respond_island(
 	};
 	let (name, page) = (name.clone(), page.to_vec());
 	// the page's own request, never the island route's capture
-	request.params_mut().remove(ISLAND_PATH_PARAM);
+	request.request_parts_mut().set_captures(default());
 	ServerIsland::respond(&route, page, name, request).await
 }
 

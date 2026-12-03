@@ -40,26 +40,3 @@ impl Plugin for PerceiveActCorePlugin {
 			.register_type::<WhoAmI>();
 	}
 }
-
-/// Run `func`'s future in a local task on `caller` and await its result: a
-/// `beet_av` device future (a camera's still, a synthesizer's line) is local,
-/// and an action's own future must be `Send` wherever `bevy_multithreaded`
-/// makes `MaybeSend` `Send`, so the device work never crosses one of its await
-/// points.
-pub(crate) async fn on_local_task<Out, Func, Fut>(
-	caller: &AsyncEntity,
-	func: Func,
-) -> Result<Out>
-where
-	Out: 'static + Send,
-	Func: 'static + Send + FnOnce(AsyncEntity) -> Fut,
-	Fut: 'static + Future<Output = Result<Out>>,
-{
-	let (send, recv) = OnceValue::oneshot();
-	caller
-		.run_async_local(move |entity: AsyncEntity| async move {
-			send.signal(func(entity).await);
-		})
-		.await?;
-	recv.wait().await
-}

@@ -366,7 +366,8 @@ where
 	bevy::tasks::IoTaskPool::get().spawn_local(fut)
 }
 
-/// Cross platform spawn function
+/// Cross platform spawn function. The future need only be [`MaybeSend`],
+/// since a task pool moves a future between threads but never shares one.
 #[cfg(feature = "std")]
 pub fn spawn<F>(fut: F) -> bevy::tasks::Task<F::Output>
 where

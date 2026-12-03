@@ -246,7 +246,7 @@ fn parse(attr: TokenStream, item: ItemFn) -> syn::Result<TokenStream> {
 		);
 	}
 	let params_ident = format_ident!("{}Params", fn_name);
-	let params_struct = params.make_struct(&params_ident, &beet_net, &bevy);
+	let params_struct = params.make_struct(&params_ident, &beet_core, &bevy);
 	let params_reads = params.make_reads(&params_ident, cx, &beet_net);
 
 	// ── 6. Build the struct definition ──
@@ -805,7 +805,7 @@ impl ActionParams {
 	fn make_struct(
 		&self,
 		ident: &syn::Ident,
-		beet_net: &syn::Path,
+		beet_core: &syn::Path,
 		bevy: &syn::Path,
 	) -> Option<TokenStream> {
 		if self.inline.is_empty() {
@@ -820,7 +820,7 @@ impl ActionParams {
 				..
 			} = prop;
 			let short = short.as_ref().map(|short| {
-				quote! { #[reflect(@#beet_net::prelude::ParamOptions::short(#short))] }
+				quote! { #[reflect(@#beet_core::prelude::ParamOptions::short(#short))] }
 			});
 			quote! {
 				#(#other_attrs)*

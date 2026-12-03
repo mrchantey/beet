@@ -27,5 +27,6 @@ pub use fwd_path::*;
 pub use path_segment::*;
 pub use smol_path::*;
 pub use uri::*;
+pub(crate) use url::percent;
 pub use url::*;
 pub use ws_path::*;

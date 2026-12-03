@@ -104,6 +104,9 @@ pub struct LiteralParser {
 	/// How a human writes this type, for a surface that must describe a value
 	/// it cannot show (see [`LiteralParser::hint`]).
 	hint: Option<&'static str>,
+	/// The text a value of this type is written as, which `parse` reads
+	/// back (see [`LiteralParser::format`]).
+	format: Option<Arc<dyn Fn(&Value) -> Option<SmolStr> + Send + Sync>>,
 }
 
 impl core::fmt::Debug for LiteralParser {
@@ -126,6 +129,7 @@ impl LiteralParser {
 				})
 			}),
 			hint: None,
+			format: None,
 		}
 	}
 
@@ -143,6 +147,24 @@ impl LiteralParser {
 
 	/// How a human writes this type, when [`with_hint`](Self::with_hint) said.
 	pub fn hint(&self) -> Option<&'static str> { self.hint }
+
+	/// Write a value of this type as text, the inverse of the parse: `format`
+	/// returns the text the parser reads back as the same value, or `None`
+	/// for a value it has no text for. A share link writes a color as
+	/// `#ff8800` this way rather than as its tagged JSON.
+	pub fn with_format(
+		mut self,
+		format: impl 'static + Send + Sync + Fn(&Value) -> Option<SmolStr>,
+	) -> Self {
+		self.format = Some(Arc::new(format));
+		self
+	}
+
+	/// The text `value` is written as, when [`with_format`](Self::with_format)
+	/// said and the formatter has one.
+	pub fn format(&self, value: &Value) -> Option<SmolStr> {
+		self.format.as_ref().and_then(|format| format(value))
+	}
 
 	/// Teach every authoring seam how `T` is spelled, replacing any parser `T`
 	/// already had (including a builtin, so an app may override one).

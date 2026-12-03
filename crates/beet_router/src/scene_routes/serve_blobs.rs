@@ -76,7 +76,7 @@ pub(crate) async fn ServeBlobsHandler(
 		.await??;
 	// an absent capture is the mount itself, its store's root, and a `..`
 	// climbing out of the mount is a bad request
-	let path = match cx.input.get_params(STORE_PATH_PARAM) {
+	let path = match cx.input.captures().get(STORE_PATH_PARAM) {
 		Some(segments) => FwdPath::from_segments(segments).map_err(|err| {
 			HttpError::new(StatusCode::BAD_REQUEST, err.to_string())
 		})?,
@@ -339,9 +339,7 @@ mod test {
 		let mut list = async |path: &str| -> Vec<FwdPath> {
 			world
 				.entity_mut(root)
-				.exchange(
-					Request::get(path).with_param(HttpStore::LIST_PARAM, ""),
-				)
+				.exchange(Request::get(path).with_flag(HttpStore::LIST_PARAM))
 				.await
 				.json()
 				.await

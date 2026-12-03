@@ -17,10 +17,10 @@ impl ActionNode {
 	/// runs, since middleware may answer first, as `--help` does.
 	pub(crate) fn validate_params(
 		&self,
-		params: &MultiMap<SmolStr, SmolStr>,
+		parts: &RequestParts,
 		validation: ParamsValidation,
 	) -> Result {
-		match self.params.refusal(params, validation) {
+		match self.params.refusal(parts, validation) {
 			Some(refusal) => Err(HttpError::bad_request(format!(
 				"{refusal}\n{}\n",
 				self.help_hint()
@@ -69,6 +69,14 @@ mod test {
 		Ok("deployed".into())
 	}
 
+	/// Stands in for a command with a short flag.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Fix(#[param(short = 'f')] fix: bool) -> Result<String> {
+		Ok(fix.to_string())
+	}
+
 	/// Stands in for a command with a required typed param.
 	#[action]
 	#[derive(Default, Clone, Component, Reflect)]
@@ -82,9 +90,7 @@ mod test {
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	async fn Forward(any: AnyParams) -> Result<String> {
-		let mut keys = any.keys().map(SmolStr::to_string).collect::<Vec<_>>();
-		keys.sort();
-		Ok(keys.join(","))
+		Ok(any.to_argv().join(" "))
 	}
 
 	fn router_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }
@@ -103,6 +109,7 @@ mod test {
 				children![
 					route::exchange("deploy", Deploy),
 					route::exchange("retry", Retry),
+					route::exchange("fix", Fix),
 					route::exchange("forward", Forward),
 					(PathPartial::new("audit"), ExchangeSequence, children![(
 						audit_step,
@@ -253,7 +260,7 @@ mod test {
 				.find(request.path())
 				.unwrap()
 				.params
-				.refusal(request.params(), ParamsValidation::Complete);
+				.refusal(request.request_parts(), ParamsValidation::Complete);
 			let response = send(&mut world, root, args).await;
 			let status = response.status();
 			let text = response.text().await.unwrap();
@@ -269,7 +276,27 @@ mod test {
 		}
 	}
 
-	/// A route taking any param refuses nothing, even in a strict url space.
+	/// A short flag is an alias the strict check accepts and the read reads,
+	/// in occurrence order with its long spelling.
+	#[beet_core::test]
+	async fn short_flags_are_read() {
+		let mut world = router_world();
+		let root = spawn_cli(&mut world, CliServer::default());
+		for (args, expected) in [
+			("fix -f", "true"),
+			("fix -f --fix=false", "false"),
+			("fix", "false"),
+		] {
+			send(&mut world, root, args)
+				.await
+				.unwrap_str()
+				.await
+				.xpect_contains(expected);
+		}
+	}
+
+	/// A route taking any param refuses nothing, even in a strict url space,
+	/// and receives every occurrence in order, each input untouched.
 	#[beet_core::test]
 	async fn any_params_refuses_nothing() {
 		let mut world = router_world();
@@ -278,7 +305,12 @@ mod test {
 			.await
 			.unwrap_str()
 			.await
-			.xpect_contains("nocapture,test-threads");
+			.xpect_contains("--nocapture --test-threads=1");
+		send(&mut world, root, "forward --zz:= --yy --xx=")
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("--zz:= --yy --xx=");
 	}
 
 	/// A router nested beneath a governed one is a url space of its own: the

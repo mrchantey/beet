@@ -120,26 +120,15 @@ impl ActionNode {
 			&& !(is_prod && meta.is_some_and(RouteMeta::is_draft))
 	}
 
-	/// Merge the dynamic path segments matched by this node's [`PathPattern`]
-	/// into the request params, so handlers can read a `:id` value via
-	/// [`RequestParts::get_param`] or a [`Params`] extractor.
-	///
-	/// Path params take precedence over query params on key collision. An
-	/// optional segment that matched nothing sets no param, so the handler
-	/// reads it absent rather than present without a value. A no-op when the
-	/// request path does not match this node's pattern.
-	pub fn merge_path_params(&self, request: &mut Request) {
-		let Ok(path_match) = self.path.parse_path(request.path()) else {
-			return;
-		};
-		let params = request.params_mut();
-		for (key, values) in path_match.dyn_map.into_iter_all() {
-			if values.is_empty() {
-				continue;
-			}
-			// path params win over query params on collision
-			params.remove(&key);
-			params.insert_vec(key, values);
+	/// Set what this node's [`PathPattern`] captures from the request's path
+	/// as the request's [`PathCaptures`], a source of their own beside its
+	/// params: a [`Params`] extractor reads a `:id` through them, and the
+	/// request cannot also set a captured param. An optional segment that
+	/// matched nothing captures nothing. A no-op when the request path does
+	/// not match this node's pattern.
+	pub fn capture_path(&self, parts: &mut RequestParts) {
+		if let Ok(path_match) = self.path.parse_path(parts.path()) {
+			parts.set_captures(path_match.captures);
 		}
 	}
 }

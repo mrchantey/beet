@@ -209,25 +209,28 @@ impl ThreadEntry {
 		Self::fill_with(text, |name| self.param(text, name))
 	}
 
-	/// The request's value for the param `name`, which `text` names, the
-	/// values of a greedy path param, ie `build/*rubric`'s `acme/01-plan`,
-	/// joined as the path they were.
+	/// The request's value for the param `name`, which `text` names: its
+	/// path capture, a greedy one's segments, ie `build/*rubric`'s
+	/// `acme/01-plan`, joined as the path they were, else its query values,
+	/// joined the same way.
 	///
 	/// ## Errors
 	///
 	/// Errors when the request lacks the param.
 	fn param(&self, text: &str, name: &str) -> Result<String> {
 		self.parts
-			.get_params(name)
-			.filter(|values| !values.is_empty())
+			.captures()
+			.joined(name)
+			.or_else(|| {
+				let values = self.parts.get_params(name);
+				(!values.is_empty()).then(|| values.join("/"))
+			})
 			.ok_or_else(|| {
 				bevyhow!(
 					"`{text}` names the param `{name}`, which the request `{}` lacks",
 					self.parts.path_string()
 				)
-			})?
-			.join("/")
-			.xok()
+			})
 	}
 
 	/// `path` filled as [`Self::fill`] fills text, refusing a value holding a
@@ -1113,9 +1116,9 @@ mod test {
 	async fn a_greedy_param_nests() {
 		let store = BlobStore::temp();
 		let mut request = Request::get("build/acme/01-plan");
-		request
-			.params_mut()
-			.insert_vec("rubric".into(), vec!["acme".into(), "01-plan".into()]);
+		let mut captures = PathCaptures::new();
+		captures.push("rubric", ["acme".into(), "01-plan".into()]);
+		request.request_parts_mut().set_captures(captures);
 		enter(
 			&store,
 			mount("threads/{rubric}"),

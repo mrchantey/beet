@@ -89,19 +89,17 @@ impl CardPosition {
 	/// `slide` when it names one, else its path's at `card`, its first when
 	/// unset.
 	pub fn of_url(positions: &[CardPosition], url: &Url) -> Self {
-		let param = |key: &str| {
-			url.params()
-				.get(key)
-				.and_then(|value| value.parse::<usize>().ok())
-		};
-		if let Some(slide) = param("slide")
+		// an address bar's own url, so a malformed index is the first card
+		// rather than a failed navigation
+		let params = url.params().parse::<CardParams>().unwrap_or_default();
+		if let Some(slide) = params.slide
 			&& let Ok(position) = CardNav::resolve_nth(positions, slide)
 		{
 			return position;
 		}
 		Self {
 			path: url.path().clone(),
-			card: param("card").unwrap_or_default(),
+			card: params.card.unwrap_or_default(),
 		}
 	}
 }

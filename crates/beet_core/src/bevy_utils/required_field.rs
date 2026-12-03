@@ -16,7 +16,7 @@ use crate::prelude::*;
 ///
 /// Not a params concern: a request params type reads its required set from
 /// its field types (anything that is not a `bool`, `Option` or `Vec`), see
-/// [`MultiMapReflectExt`].
+/// [`ParamContract`].
 ///
 /// ```
 /// # use beet_core::prelude::*;

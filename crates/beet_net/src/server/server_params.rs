@@ -80,9 +80,11 @@ mod test {
 	/// at request rank: its bind knobs and the boot selection.
 	#[beet_core::test]
 	fn request_rank_is_what_servers_read() {
-		let mut read = ParamMeta::of::<(BootParams, ServerParams)>()
-			.into_iter()
-			.map(|meta| meta.name().to_string())
+		let mut read =
+			ParamsDeclaration::new::<ServerParams, (BootParams, ServerParams)>(
+			)
+			.fields()
+			.map(|field| field.flag().to_string())
 			.collect::<Vec<_>>();
 		read.sort();
 		let mut rank = BootstrapConfig::REQUEST_RANK

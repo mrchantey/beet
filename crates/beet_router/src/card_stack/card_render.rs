@@ -144,9 +144,7 @@ impl CardDeck {
 							let world = next.world().clone();
 							let route = next.id();
 							let page = next.call(parts.clone()).await?;
-							let params = parts
-								.parse_params::<CardParams>()
-								.unwrap_or_default();
+							let params = parts.parse_params::<CardParams>()?;
 							// a slide shows the stack's card in place of the route's own
 							let (route, card) = match params.slide {
 								Some(slide) => {

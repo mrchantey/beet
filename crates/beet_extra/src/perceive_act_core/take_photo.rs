@@ -23,19 +23,22 @@ pub async fn TakePhoto(
 	cx: ActionContext<()>,
 ) -> Result<MediaBytes> {
 	// the camera's futures are local, so they run in a local task
-	super::on_local_task(&cx.caller, async move |caller: AsyncEntity| {
-		let held = match caller.get_cloned::<HeldCamera>().await {
-			Ok(held) => held,
-			Err(_) => {
-				let held = TakePhoto::open(&caller, camera).await?.hold();
-				caller.insert(held.clone()).await?;
-				held
-			}
-		};
-		held.still(StillOptions::default().with_max_edge(TakePhoto::MAX_EDGE))
+	cx.caller
+		.run_async_local_then(async move |caller: AsyncEntity| {
+			let held = match caller.get_cloned::<HeldCamera>().await {
+				Ok(held) => held,
+				Err(_) => {
+					let held = TakePhoto::open(&caller, camera).await?.hold();
+					caller.insert(held.clone()).await?;
+					held
+				}
+			};
+			held.still(
+				StillOptions::default().with_max_edge(TakePhoto::MAX_EDGE),
+			)
 			.await
-	})
-	.await
+		})
+		.await
 }
 
 impl TakePhoto {

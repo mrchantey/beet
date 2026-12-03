@@ -35,7 +35,7 @@ from **PageClasses**
 
 | name | kind | required | description |
 |---|---|---|---|
-| color-scheme | one of: light, dark | no | Pin the page's color scheme over the negotiated one. |
+| color-scheme | one of: Light, Dark | no | Pin the page's color scheme over the negotiated one. |
 
 from **CliServer**
 

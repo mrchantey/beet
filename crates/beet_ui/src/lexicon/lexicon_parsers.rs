@@ -305,7 +305,8 @@ mod test {
 		.xpect_eq(json);
 	}
 
-	/// A blob's url is the repo's `getBlob` on its PDS.
+	/// A blob's url is the repo's `getBlob` on its PDS, its params in the
+	/// order written.
 	#[beet_core::test]
 	fn addresses_a_blob() {
 		LexiconSource {
@@ -315,7 +316,7 @@ mod test {
 		.blob_url(&Cid::raw(b"hello"))
 		.to_string()
 		.xpect_eq(format!(
-			"https://pds.example.com/xrpc/com.atproto.sync.getBlob?cid={}&did=did:plc:vgxy56shhs3t3b2mu2avizjf",
+			"https://pds.example.com/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Avgxy56shhs3t3b2mu2avizjf&cid={}",
 			Cid::raw(b"hello").as_str()
 		));
 	}

@@ -726,18 +726,13 @@ impl OpeningRoute {
 			Self,
 			(BootParams, ServerParams, ColorSchemeParams),
 		>();
-		let is_knob = |key: &str| {
-			let key = key.replace('_', "-");
-			knobs.metas().iter().any(|meta| meta.name() == key)
-		};
-		for (key, values) in parts.params().iter_all() {
-			if is_knob(key) {
-				continue;
-			}
-			for value in values {
-				opening.0.params_mut().insert(key.clone(), value.clone());
-			}
-		}
+		// every other occurrence in order, bare keys and all
+		let mut params = parts.params().clone();
+		params.retain(|entry| {
+			let root = entry.key.split('.').next().unwrap_or_default();
+			!knobs.fields().any(|field| field.matches(root))
+		});
+		opening.0.params_mut().extend(params);
 		opening.xok()
 	}
 }
@@ -809,6 +804,14 @@ pub(crate) mod test {
 			.0
 			.to_string()
 			.xpect_eq("/?slide=3");
+		// a bare page param stays bare, every param in order
+		let parts =
+			RequestParts::get("/?zoom&server=tui&slide=3").with_flag("raw");
+		OpeningRoute::from_parts(&parts, false)
+			.unwrap()
+			.0
+			.to_string()
+			.xpect_eq("/?zoom&slide=3&raw");
 	}
 
 	/// An in-world navigation records a terminal page view for the page it leaves,

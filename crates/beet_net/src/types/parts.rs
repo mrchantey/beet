@@ -18,8 +18,8 @@
 //! assert_eq!(request.get_param("limit"), Some("10"));
 //! assert!(request.headers.get::<header::ContentType>().is_none());
 //!
-//! // From CLI: `myapp users list --limit 10`
-//! let cli = CliArgs::parse("users list --limit 10");
+//! // From CLI: `myapp users list --limit=10`
+//! let cli = CliArgs::parse("users list --limit=10");
 //! let parts = RequestParts::from(cli);
 //! assert_eq!(parts.path(), &["users", "list"]);
 //! assert_eq!(parts.get_param("limit"), Some("10"));
@@ -67,6 +67,10 @@ pub struct RequestParts {
 	pub headers: HeaderMap,
 	/// The HTTP version or CLI command version.
 	version: SmolStr,
+	/// What the matched route's path pattern captured, a source of its own
+	/// beside the url's params, set by the router once a route matches.
+	#[cfg_attr(feature = "serde", serde(skip))]
+	captures: PathCaptures,
 }
 
 impl Default for RequestParts {
@@ -76,6 +80,7 @@ impl Default for RequestParts {
 			url: Url::default(),
 			headers: default(),
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
+			captures: default(),
 		}
 	}
 }
@@ -97,6 +102,7 @@ impl RequestParts {
 			url: url.into().with_rooted(true),
 			headers: HeaderMap::default(),
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
+			captures: default(),
 		}
 	}
 
@@ -142,74 +148,92 @@ impl RequestParts {
 	/// Returns the version string.
 	pub fn version(&self) -> &str { &self.version }
 
-	/// Returns all parameters.
-	pub fn params(&self) -> &MultiMap<SmolStr, SmolStr> { self.url.params() }
+	/// The url's params, in the order written.
+	pub fn params(&self) -> &RequestParams { self.url.params() }
 
-	/// Returns a mutable reference to the parameters.
-	pub fn params_mut(&mut self) -> &mut MultiMap<SmolStr, SmolStr> {
-		self.url.params_mut()
-	}
+	/// The url's params, mutably.
+	pub fn params_mut(&mut self) -> &mut RequestParams { self.url.params_mut() }
 
 	/// Returns a mutable reference to the headers.
 	pub fn headers_mut(&mut self) -> &mut HeaderMap { &mut self.headers }
 
-	/// Adds a parameter and returns self for chaining.
+	/// Appends the bare `key`, a flag, returning self for chaining.
 	pub fn with_flag(mut self, key: impl Into<SmolStr>) -> Self {
-		self.url.params_mut().insert_key(key.into());
+		self.insert_flag(key);
 		self
 	}
 
-	/// Adds a parameter and returns self for chaining.
+	/// Appends `key=value`, returning self for chaining.
 	pub fn with_param(
 		mut self,
 		key: impl Into<SmolStr>,
 		value: impl Into<SmolStr>,
 	) -> Self {
-		self.url.params_mut().insert(key.into(), value.into());
+		self.insert_param(key, value);
 		self
 	}
 
-	/// Adds a flag parameter.
+	/// Appends the bare `key`, a flag.
 	pub fn insert_flag(&mut self, key: impl Into<SmolStr>) {
-		self.url.params_mut().insert_key(key.into());
+		self.url.params_mut().push_bare(key);
 	}
 
-	/// Adds a parameter.
+	/// Appends `key=value`.
 	pub fn insert_param(
 		&mut self,
 		key: impl Into<SmolStr>,
 		value: impl Into<SmolStr>,
 	) {
-		self.url.params_mut().insert(key.into(), value.into());
+		self.url.params_mut().push_text(key, value);
+	}
+
+	/// Replaces every occurrence of `key` with `key=value`: a value minted
+	/// for the request, which no earlier caller value may shadow.
+	pub fn set_param(
+		&mut self,
+		key: impl Into<SmolStr>,
+		value: impl Into<SmolStr>,
+	) {
+		self.url
+			.params_mut()
+			.set(key, ParamInput::Text(value.into()));
 	}
 
 	/// Returns all headers.
 	pub fn headers(&self) -> &HeaderMap { &self.headers }
 
-	/// Gets the first value for a parameter.
+	/// The text of the last occurrence of `key`, see [`RequestParams::get`].
 	pub fn get_param(&self, key: &str) -> Option<&str> {
 		self.url.get_param(key)
 	}
 
-	/// Gets all values for a parameter.
-	pub fn get_params(&self, key: &str) -> Option<&Vec<SmolStr>> {
-		self.url.params().get_vec(key)
+	/// The texts of every occurrence of `key`, in order.
+	pub fn get_params<'a>(&'a self, key: &'a str) -> Vec<&'a str> {
+		self.url.params().get_all(key)
 	}
 
-	/// Checks if a parameter exists (useful for CLI flags).
+	/// Whether any occurrence names `key` (useful for CLI flags).
 	pub fn has_param(&self, key: &str) -> bool { self.url.has_param(key) }
 
-	/// The params this request carries, read into `T` through its reflected
-	/// fields: the read behind an `#[action]`'s `#[param]` and [`Params`]
-	/// arguments, which declare what they read in the same signature.
+	/// What the matched route's path pattern captured, ie the segments of
+	/// `check/*entry`.
+	pub fn captures(&self) -> &PathCaptures { &self.captures }
+
+	/// Sets what the matched route's path pattern captured.
+	pub fn set_captures(&mut self, captures: PathCaptures) {
+		self.captures = captures;
+	}
+
+	/// The params this request carries, read into `T` through the contract
+	/// its fields declare ([`ParamContract::of`]): the read behind an
+	/// `#[action]`'s `#[param]` and [`Params`] arguments, which declare what
+	/// they read in the same signature.
 	///
-	/// A field name is its kebab-case flag, an `Option` is optional, a `Vec`
-	/// repeats, a `bool` is a flag present or absent, a unit enum is named by
-	/// its variant, anything else is required and named in the error when
-	/// absent, and each value parses through its type's [`LiteralParser`]
-	/// exactly as markup does. A param missing or malformed is a
-	/// [`ParamError`], answered `400`. The full contract is
-	/// [`MultiMapReflectExt::parse_reflect`].
+	/// The captures apply first and the occurrences in order after them,
+	/// each decoded by the schema at its path, defaults fill what is absent
+	/// and every required param must be present. A param the caller got
+	/// wrong is a [`ParamError`], answered `400`. The contract is
+	/// [`ParamResolver`]'s.
 	///
 	/// ```
 	/// # use beet_core::prelude::*;
@@ -226,15 +250,25 @@ impl RequestParts {
 	/// params.store.unwrap().to_string().xpect_eq("s3://bucket");
 	/// ```
 	pub fn parse_params<T: FromReflect + Typed>(&self) -> Result<T> {
-		self.params().parse_reflect()
+		ParamContract::of::<T>()?
+			.resolver()
+			.with_captures(&self.captures)
+			.resolve(self.params())?
+			.into_reflect()
 	}
 
-	/// Apply the params this request carries over `base` field by field,
-	/// leaving absent ones as `base` declares them: the read for a
-	/// markup-authored preset that request params override. The contract is
-	/// [`MultiMapReflectExt::apply_reflect`].
-	pub fn apply_params<T: Reflect + Typed>(&self, base: &mut T) -> Result {
-		self.params().apply_reflect(base)
+	/// The params this request carries written over `base`, leaving every
+	/// param they do not name as `base` holds it: the read for a
+	/// markup-authored preset that request params override, see
+	/// [`ParamResolver::apply`].
+	pub fn apply_params<T: Reflect + FromReflect + Typed>(
+		&self,
+		base: &mut T,
+	) -> Result {
+		ParamContract::of::<T>()?
+			.resolver()
+			.with_captures(&self.captures)
+			.apply(self.params(), base)
 	}
 
 	/// Check if this request indicates a body is present based on headers.
@@ -416,8 +450,10 @@ impl From<http::request::Parts> for RequestParts {
 		let authority =
 			uri.authority().map(|auth| SmolStr::from(auth.as_str()));
 		let path = Url::split_path(uri.path());
-		let params =
-			uri.query().map(Url::parse_query_string).unwrap_or_default();
+		let params = uri
+			.query()
+			.map(RequestParams::parse_query)
+			.unwrap_or_default();
 		let headers = http_header_map_to_header_map(&http_parts.headers);
 		let version =
 			SmolStr::new_static(http_ext::version_str(http_parts.version));
@@ -431,6 +467,7 @@ impl From<http::request::Parts> for RequestParts {
 			url,
 			headers,
 			version,
+			captures: default(),
 		}
 	}
 }
@@ -444,8 +481,10 @@ impl From<&http::request::Parts> for RequestParts {
 		let authority =
 			uri.authority().map(|auth| SmolStr::from(auth.as_str()));
 		let path = Url::split_path(uri.path());
-		let params =
-			uri.query().map(Url::parse_query_string).unwrap_or_default();
+		let params = uri
+			.query()
+			.map(RequestParams::parse_query)
+			.unwrap_or_default();
 		let headers = http_header_map_to_header_map(&http_parts.headers);
 		let version =
 			SmolStr::new_static(http_ext::version_str(http_parts.version));
@@ -459,6 +498,7 @@ impl From<&http::request::Parts> for RequestParts {
 			url,
 			headers,
 			version,
+			captures: default(),
 		}
 	}
 }
@@ -518,6 +558,7 @@ impl From<CliArgs> for RequestParts {
 				.as_deref()
 				.unwrap_or(DEFAULT_CLI_VERSION)
 				.into(),
+			captures: default(),
 		}
 	}
 }
@@ -739,7 +780,7 @@ mod test {
 
 	#[beet_core::test]
 	fn from_cli_args() {
-		let cli = CliArgs::parse("users list --limit 10 --verbose");
+		let cli = CliArgs::parse("users list --limit=10 --verbose");
 		let parts = RequestParts::from(cli);
 
 		parts.scheme().clone().xpect_eq(Scheme::None);

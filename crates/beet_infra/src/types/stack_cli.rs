@@ -364,7 +364,7 @@ mod tests {
 		let root = stack_with_verbs(&mut world);
 		let tree = RouteTree::of(&world, root).unwrap();
 		let destroy_node = tree.find(&["destroy"]).unwrap();
-		destroy_node.params.contains("force").xpect_true();
-		destroy_node.params.contains("elevated").xpect_true();
+		destroy_node.params.declares("force").xpect_true();
+		destroy_node.params.declares("elevated").xpect_true();
 	}
 }
