@@ -1,34 +1,55 @@
 //! Read a JSON Schema document (or beet's compact prop-map shorthand), as a
 //! [`Value`], into a [`ValueSchema`], the inverse of the JSON Schema form a
-//! `ValueSchema` produces. Read through beet's own [`Value`], so it needs no
-//! json feature: `Value::parse_json` reads the text.
+//! `ValueSchema` produces ([`JsonSchema::try_from_schema`]). Read through
+//! beet's own [`Value`], so it needs no json feature: `Value::parse_json`
+//! reads the text.
 //!
 //! Two surfaces are accepted, disambiguated by structure:
 //!
-//! - **Standard JSON Schema**: an object with a `type` keyword (`"object"`,
-//!   `"array"`, `"string"`, `"integer"`, `"number"`, `"boolean"`, `"null"`), or
-//!   `properties`/`items`/`$ref`. `object` reads `properties`, the `required`
-//!   array, and `additionalProperties`; `array` reads `items`, `minItems`,
-//!   `maxItems`, and `uniqueItems`.
+//! - **Standard JSON Schema**: an object carrying a `type` keyword (`"object"`,
+//!   `"array"`, `"string"`, `"integer"`, `"number"`, `"boolean"`, `"null"`),
+//!   or one of `properties`, `items`, `prefixItems`, `$ref`, `enum`, `oneOf`
+//!   or `anyOf`. The empty object is [`ValueSchema::Any`].
 //! - **Compact shorthand**: an object mapping each prop name directly to a
 //!   descriptor (a primitive name string, or an object with per-field
 //!   `required`/`optional`/`items`/`type`).
+//!
+//! What it reads, by the kind it builds:
+//!
+//! | keywords | lower to |
+//! | --- | --- |
+//! | `minimum`, `maximum`, `multipleOf` | a number's [`NumberBounds`] |
+//! | `minLength`, `maxLength`, `format: "email"`, `writeOnly` | a string's constraints, `writeOnly` its `sensitive` |
+//! | `enum` of strings | an [`EnumSchema`] of unit variants |
+//! | `oneOf` or `anyOf` of `const` names and one-key objects | an externally tagged [`EnumSchema`] |
+//! | `oneOf` or `anyOf` of `{"type":"null"}` and one schema | [`ValueSchema::Optional`] |
+//! | `anyOf` of one schema | that schema, the arm an annotated `$ref` is wrapped in |
+//! | `properties`, `required`, `additionalProperties` | a [`StructSchema`], or a [`MapSchema`] when only `additionalProperties` types the values |
+//! | `items`, `minItems`, `maxItems`, `uniqueItems` | a [`ListSchema`] |
+//! | `prefixItems` with `items: false` | a [`TupleSchema`] |
+//! | `title`, `description` | a property's label and description, else a composite's name and documentation |
+//! | `default` | a property's [`OnMissing::Default`] |
+//!
+//! JSON Schema says more than a `ValueSchema` can hold, so a constraint
+//! keyword is never dropped: one with no equivalent (`pattern`,
+//! `exclusiveMinimum`, `allOf`, ..), or written on a kind it cannot constrain
+//! (`minimum` on a string), refuses the schema, saying which. Only an
+//! annotation with nowhere to land, the `title` of a schema that is a number
+//! of its own, is dropped, as JSON Schema defines annotations as never
+//! affecting validation. One kind is lossy the other way: JSON Schema has one
+//! `integer`, read as [`ValueSchema::I64`], so a `U64` exported reads back
+//! signed.
 use crate::prelude::*;
 
 impl ValueSchema {
 	/// Build a [`ValueSchema`] from a JSON Schema descriptor.
+	///
+	/// # Errors
+	///
+	/// A descriptor that is not a schema, or a constraint keyword that has no
+	/// equivalent or cannot apply where it is written.
 	pub fn from_value(value: &Value) -> Result<ValueSchema> {
-		match value {
-			// a bare string names a primitive or references another schema by name.
-			Value::Str(name) => Ok(primitive_or_reference(name)),
-			// JSON Schema `true` accepts anything, `false` accepts nothing.
-			Value::Bool(true) => Ok(ValueSchema::Any),
-			Value::Bool(false) => Ok(ValueSchema::Null),
-			Value::Map(map) => object_to_schema(map),
-			other => {
-				bevybail!("unsupported JSON schema descriptor: {other:?}")
-			}
-		}
+		read(value, Position::Own)
 	}
 
 	/// Build a [`ValueSchema`] from JSON Schema text.
@@ -37,109 +58,442 @@ impl ValueSchema {
 	}
 }
 
-/// Build a schema from an object, dispatching on its `type` keyword or, absent
-/// one, the structural keywords it carries, falling back to the prop-map
-/// shorthand.
-fn object_to_schema(map: &Map) -> Result<ValueSchema> {
-	let mut schema = match str_field(map, "type") {
-		Some("object") => struct_schema(map)?,
-		Some("array") => list_schema(map)?,
-		Some(name) => primitive_or_reference(name),
-		None => {
-			if map.contains("properties") {
-				struct_schema(map)?
-			} else if map.contains("items") {
-				list_schema(map)?
-			} else if let Some(reference) = str_field(map, "$ref") {
-				ValueSchema::Ref(SchemaRef::Name(SmolStr::from(strip_ref(
-					reference,
-				))))
-			} else {
-				// the compact shorthand: this object is a map of prop -> descriptor.
-				shorthand_schema(map)?
-			}
+/// Whose a descriptor's `title` and `description` are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Position {
+	/// A schema of its own (the root, a list's items, an enum payload): a
+	/// composite takes them as its name and documentation.
+	Own,
+	/// A struct property or tuple element: they are the field's, and the
+	/// schema written in place takes neither.
+	Field,
+}
+
+/// JSON Schema keywords constraining a value in a way no [`ValueSchema`]
+/// holds, refused wherever they appear in a schema object.
+const UNSUPPORTED: &[&str] = &[
+	"exclusiveMinimum",
+	"exclusiveMaximum",
+	"pattern",
+	"const",
+	"allOf",
+	"not",
+	"if",
+	"then",
+	"else",
+	"dependentRequired",
+	"dependentSchemas",
+	"patternProperties",
+	"propertyNames",
+	"minProperties",
+	"maxProperties",
+	"contains",
+	"minContains",
+	"maxContains",
+	"unevaluatedProperties",
+	"unevaluatedItems",
+];
+
+/// The keywords that make an object a JSON Schema rather than a prop map.
+const SCHEMA_KEYWORDS: &[&str] = &[
+	"type",
+	"properties",
+	"items",
+	"prefixItems",
+	"$ref",
+	"enum",
+	"oneOf",
+	"anyOf",
+];
+
+/// Read one descriptor at `position`.
+fn read(value: &Value, position: Position) -> Result<ValueSchema> {
+	match value {
+		// a bare string names a primitive or references another schema by name.
+		Value::Str(name) => Ok(primitive_or_reference(name)),
+		// JSON Schema `true` accepts anything, `false` accepts nothing.
+		Value::Bool(true) => Ok(ValueSchema::Any),
+		Value::Bool(false) => Ok(ValueSchema::Null),
+		// the export's "anything"
+		Value::Map(map) if map.is_empty() => Ok(ValueSchema::Any),
+		Value::Map(map)
+			if SCHEMA_KEYWORDS.iter().any(|keyword| map.contains(keyword)) =>
+		{
+			schema_object(map, position)
 		}
+		// the compact shorthand: this object is a map of prop -> descriptor.
+		Value::Map(map) => shorthand_schema(map),
+		other => {
+			bevybail!("unsupported JSON schema descriptor: {other:?}")
+		}
+	}
+}
+
+/// A JSON Schema object: its kind by `type` or the structural keyword it
+/// carries, then the keywords constraining that kind, its own annotations and
+/// beet's `optional`/`nullable`.
+fn schema_object(map: &Map, position: Position) -> Result<ValueSchema> {
+	if let Some(keyword) =
+		UNSUPPORTED.iter().find(|keyword| map.contains(keyword))
+	{
+		bevybail!(
+			"the JSON Schema keyword `{keyword}` has no equivalent in a beet schema"
+		);
+	}
+	let mut schema = match str_field(map, "type") {
+		_ if map.contains("enum") => enum_of_names(map)?,
+		Some("object") => object_schema(map)?,
+		Some("array") => array_schema(map)?,
+		Some(name) => primitive_or_reference(name),
+		None if map.contains("properties") => object_schema(map)?,
+		None if map.contains("items") || map.contains("prefixItems") => {
+			array_schema(map)?
+		}
+		None if map.contains("oneOf") => union(map, "oneOf")?,
+		None if map.contains("anyOf") => union(map, "anyOf")?,
+		None => match str_field(map, "$ref") {
+			Some(reference) => ValueSchema::Ref(SchemaRef::Name(
+				SmolStr::from(strip_ref(reference)),
+			)),
+			None => bevybail!("a JSON Schema object with no kind: {map:?}"),
+		},
 	};
+	schema = constrained(schema, map)?;
+	if position == Position::Own {
+		named(&mut schema, map);
+	}
 	// `optional`/`nullable` wrap the base schema so a missing or null value passes.
-	let optional = flag(map, "optional") || flag(map, "nullable");
-	if optional {
+	if flag(map, "optional") || flag(map, "nullable") {
 		schema = ValueSchema::Optional(Box::new(schema));
 	}
 	Ok(schema)
 }
 
-/// A standard `{"type":"object", "properties":{..}, "required":[..]}` struct.
-fn struct_schema(map: &Map) -> Result<ValueSchema> {
-	let required: HashSet<&str> = map
-		.get("required")
-		.ok()
-		.and_then(|required| required.as_list().ok())
-		.map(|items| {
-			items.iter().filter_map(|item| item.as_str().ok()).collect()
-		})
-		.unwrap_or_default();
-	let properties = map
-		.get("properties")
-		.ok()
-		.and_then(|properties| properties.as_map().ok());
-	let fields = properties
-		.into_iter()
-		.flat_map(|properties| properties.0.iter())
-		.map(|(key, descriptor)| {
-			Ok(NamedFieldSchema {
-				key: key.clone(),
-				required: required.contains(key.as_str()),
-				label: None,
-				description: None,
-				on_missing: on_missing(descriptor)?,
-				write: write_policy(descriptor)?,
-				schema: ValueSchema::from_value(descriptor)?,
+/// `schema` with the constraint keywords `map` writes for its kind, refusing
+/// one written on a kind it cannot constrain.
+fn constrained(schema: ValueSchema, map: &Map) -> Result<ValueSchema> {
+	let bounds = NumberBounds {
+		min: number_field(map, "minimum")?,
+		max: number_field(map, "maximum")?,
+		step: number_field(map, "multipleOf")?,
+	};
+	let schema = match bounds.is_empty() {
+		true => schema,
+		false => bounds.apply(schema)?,
+	};
+	if !matches!(schema, ValueSchema::List(_))
+		&& let Some(keyword) = ["minItems", "maxItems", "uniqueItems"]
+			.into_iter()
+			.find(|keyword| map.contains(keyword))
+	{
+		bevybail!(
+			"`{keyword}` constrains a list, not a `{}` schema",
+			schema.variant_name()
+		);
+	}
+	string_constrained(schema, map)
+}
+
+/// `schema` with a string's length, format and `writeOnly` keywords.
+fn string_constrained(
+	mut schema: ValueSchema,
+	map: &Map,
+) -> Result<ValueSchema> {
+	let min_length = usize_field(map, "minLength")?;
+	let max_length = usize_field(map, "maxLength")?;
+	let ValueSchema::String(string) = &mut schema else {
+		if let Some(keyword) = ["minLength", "maxLength"]
+			.into_iter()
+			.find(|keyword| map.contains(keyword))
+		{
+			bevybail!(
+				"`{keyword}` constrains a string, not a `{}` schema",
+				schema.variant_name()
+			);
+		}
+		return schema.xok();
+	};
+	if let Some(value) = min_length {
+		string.constraints.push(StringConstraint::MinLength {
+			value,
+			behavior: ConstraintBehavior::Error,
+		});
+	}
+	if let Some(value) = max_length {
+		string.constraints.push(StringConstraint::MaxLength {
+			value,
+			behavior: ConstraintBehavior::Error,
+		});
+	}
+	// `format` is an annotation in JSON Schema, read where beet checks it
+	if str_field(map, "format") == Some("email") {
+		string.constraints.push(StringConstraint::Email);
+	}
+	string.sensitive = flag(map, "writeOnly");
+	schema.xok()
+}
+
+/// A composite's own `title` and `description` as its name and
+/// documentation.
+fn named(schema: &mut ValueSchema, map: &Map) {
+	let title = str_field(map, "title").map(SmolStr::from);
+	let description = str_field(map, "description").map(SmolStr::from);
+	let (name, docs) = match schema {
+		ValueSchema::Struct(schema) => {
+			(&mut schema.name, &mut schema.description)
+		}
+		ValueSchema::Tuple(schema) => {
+			(&mut schema.name, &mut schema.description)
+		}
+		ValueSchema::Enum(schema) => {
+			(&mut schema.name, &mut schema.description)
+		}
+		_ => return,
+	};
+	*name = title.or(name.take());
+	*docs = description.or(docs.take());
+}
+
+/// An `object`: a [`StructSchema`] when it declares `properties` or closes
+/// itself, else a [`MapSchema`] whose values `additionalProperties` types.
+fn object_schema(map: &Map) -> Result<ValueSchema> {
+	let additional = map.get("additionalProperties").ok();
+	if !map.contains("properties")
+		&& !matches!(additional, Some(Value::Bool(false)))
+	{
+		let value = match additional {
+			Some(additional @ Value::Map(_)) => {
+				read(additional, Position::Own)?
+			}
+			_ => ValueSchema::Any,
+		};
+		return ValueSchema::Map(MapSchema::uniform(value)).xok();
+	}
+	let allow_additional = match additional {
+		None | Some(Value::Bool(false)) => false,
+		Some(Value::Bool(true)) => true,
+		Some(_) => bevybail!(
+			"typed `additionalProperties` beside `properties` has no equivalent in a beet schema"
+		),
+	};
+	// a list names the required properties; a bool is the shorthand's flag
+	// on this object as a field of its parent
+	let required: HashSet<&str> = match map.get("required") {
+		Ok(Value::List(required)) => required
+			.iter()
+			.map(|item| item.as_str())
+			.collect::<Result<_>>()?,
+		Ok(Value::Bool(_)) | Err(_) => default(),
+		Ok(other) => bevybail!(
+			"`required` lists property names, and `{other:?}` is not a list"
+		),
+	};
+	let fields = match map.get("properties") {
+		Ok(properties) => properties
+			.as_map()?
+			.iter()
+			.map(|(key, descriptor)| {
+				named_field(key, descriptor, required.contains(key.as_str()))
 			})
-		})
-		.collect::<Result<Vec<_>>>()?;
-	// an authored struct is closed unless `additionalProperties` says otherwise.
-	let allow_additional = flag(map, "additionalProperties");
-	Ok(ValueSchema::Struct(StructSchema {
+			.collect::<Result<Vec<_>>>()?,
+		Err(_) => default(),
+	};
+	ValueSchema::Struct(StructSchema {
 		name: None,
 		description: None,
 		allow_additional,
 		fields,
-	}))
+	})
+	.xok()
 }
 
-/// A standard `{"type":"array", "items":..}` list with the size/uniqueness
-/// constraints.
-fn list_schema(map: &Map) -> Result<ValueSchema> {
+/// One property, its `title` its label and its `description` its own.
+fn named_field(
+	key: &SmolStr,
+	descriptor: &Value,
+	required: bool,
+) -> Result<NamedFieldSchema> {
+	let map = descriptor.as_map().ok();
+	let annotation = |keyword: &str| {
+		map.and_then(|map| str_field(map, keyword))
+			.map(SmolStr::from)
+	};
+	NamedFieldSchema {
+		key: key.clone(),
+		required,
+		label: annotation("title"),
+		description: annotation("description"),
+		on_missing: on_missing(descriptor)?,
+		write: write_policy(descriptor)?,
+		schema: read(descriptor, Position::Field)?,
+	}
+	.xok()
+}
+
+/// An `array`: a [`TupleSchema`] of its `prefixItems`, else a [`ListSchema`]
+/// of its `items` with the size and uniqueness constraints.
+fn array_schema(map: &Map) -> Result<ValueSchema> {
+	if let Ok(prefix) = map.get("prefixItems") {
+		if !matches!(map.get("items"), Ok(Value::Bool(false))) {
+			bevybail!(
+				"`prefixItems` reads as a tuple, so `items` must be `false`"
+			);
+		}
+		if let Some(keyword) = ["minItems", "maxItems", "uniqueItems"]
+			.into_iter()
+			.find(|keyword| map.contains(keyword))
+		{
+			bevybail!(
+				"`{keyword}` cannot apply to a tuple, its arity is fixed"
+			);
+		}
+		let fields = prefix
+			.as_list()?
+			.iter()
+			.map(|item| {
+				UnnamedFieldSchema {
+					required: true,
+					description: item
+						.as_map()
+						.ok()
+						.and_then(|map| str_field(map, "description"))
+						.map(SmolStr::from),
+					schema: read(item, Position::Field)?,
+				}
+				.xok()
+			})
+			.collect::<Result<Vec<_>>>()?;
+		return ValueSchema::Tuple(TupleSchema {
+			name: None,
+			description: None,
+			fields,
+		})
+		.xok();
+	}
 	let item = match map.get("items") {
-		Ok(items) => ValueSchema::from_value(items)?,
+		Ok(items) => read(items, Position::Own)?,
 		Err(_) => ValueSchema::Any,
 	};
-	Ok(ValueSchema::List(ListSchema {
+	ValueSchema::List(ListSchema {
 		item: Box::new(item),
-		min_items: usize_field(map, "minItems"),
-		max_items: usize_field(map, "maxItems"),
+		min_items: usize_field(map, "minItems")?,
+		max_items: usize_field(map, "maxItems")?,
 		unique: flag(map, "uniqueItems"),
-	}))
+	})
+	.xok()
+}
+
+/// An `enum`: the names of an [`EnumSchema`]'s unit variants, so it lists
+/// strings and types a string, if it says.
+fn enum_of_names(map: &Map) -> Result<ValueSchema> {
+	if let Some(kind) = str_field(map, "type")
+		&& kind != "string"
+	{
+		bevybail!(
+			"an `enum` lists variant names, so it cannot apply to a `{kind}`"
+		);
+	}
+	let variants = map
+		.get("enum")?
+		.as_list()?
+		.iter()
+		.map(|name| match name {
+			Value::Str(name) => VariantSchema {
+				name: name.clone(),
+				payload: None,
+			}
+			.xok(),
+			other => bevybail!(
+				"an `enum` lists variant names, and `{other:?}` is not a string"
+			),
+		})
+		.collect::<Result<Vec<_>>>()?;
+	ValueSchema::Enum(EnumSchema {
+		name: None,
+		description: None,
+		variants,
+	})
+	.xok()
+}
+
+/// A `oneOf` or `anyOf`, by `keyword`: the one arm of an `anyOf`, the wrapper
+/// the export puts an annotated `$ref` in; a null-or-schema pair, the
+/// export's optional; else every arm a variant of an externally tagged enum,
+/// a `const` name for a unit variant and a one-key object for one carrying a
+/// payload. Both keywords read alike since the arms of each shape exclude one
+/// another, and strict mode rewrites every `oneOf` as an `anyOf`.
+fn union(map: &Map, keyword: &str) -> Result<ValueSchema> {
+	let arms = map.get(keyword)?.as_list()?;
+	if let ([arm], "anyOf") = (arms.as_slice(), keyword) {
+		return read(arm, Position::Own);
+	}
+	let is_null = |arm: &Value| {
+		arm.as_map().is_ok_and(|arm| {
+			str_field(arm, "type") == Some("null") && arm.len() == 1
+		})
+	};
+	if let [first, second] = arms.as_slice()
+		&& (is_null(first) || is_null(second))
+	{
+		let inner = if is_null(first) { second } else { first };
+		return ValueSchema::Optional(Box::new(read(inner, Position::Own)?))
+			.xok();
+	}
+	let variants = arms
+		.iter()
+		.map(|arm| variant_arm(keyword, arm))
+		.collect::<Result<Vec<_>>>()?;
+	ValueSchema::Enum(EnumSchema {
+		name: None,
+		description: None,
+		variants,
+	})
+	.xok()
+}
+
+/// One arm of an externally tagged enum's `oneOf` or `anyOf`.
+fn variant_arm(keyword: &str, arm: &Value) -> Result<VariantSchema> {
+	let refusal = || {
+		bevyhow!(
+			"`{keyword}` reads as an optional value or an externally tagged enum, and {arm:?} is neither a `const` name nor a one-key object"
+		)
+	};
+	let arm = arm.as_map().map_err(|_| refusal())?;
+	if let Ok(Value::Str(name)) = arm.get("const") {
+		return VariantSchema {
+			name: name.clone(),
+			payload: None,
+		}
+		.xok();
+	}
+	let properties = arm
+		.get("properties")
+		.ok()
+		.and_then(|properties| properties.as_map().ok())
+		.ok_or_else(refusal)?;
+	let [(name, payload)] = properties.iter().collect::<Vec<_>>()[..] else {
+		return Err(refusal());
+	};
+	VariantSchema {
+		name: name.clone(),
+		payload: Some(read(payload, Position::Own)?),
+	}
+	.xok()
 }
 
 /// The compact shorthand: an object mapping each prop name to a descriptor, with
 /// a per-field `required` flag read off each descriptor.
 fn shorthand_schema(map: &Map) -> Result<ValueSchema> {
 	let fields = map
-		.0
 		.iter()
 		.map(|(key, descriptor)| {
-			Ok(NamedFieldSchema {
-				key: key.clone(),
-				required: descriptor
+			named_field(
+				key,
+				descriptor,
+				descriptor
 					.as_map()
 					.is_ok_and(|fields| flag(fields, "required")),
-				label: None,
-				description: None,
-				on_missing: on_missing(descriptor)?,
-				write: write_policy(descriptor)?,
-				schema: ValueSchema::from_value(descriptor)?,
-			})
+			)
 		})
 		.collect::<Result<Vec<_>>>()?;
 	Ok(ValueSchema::Struct(StructSchema {
@@ -221,12 +575,29 @@ fn str_field<'a>(map: &'a Map, key: &str) -> Option<&'a str> {
 	map.get(key).ok().and_then(|value| value.as_str().ok())
 }
 
-/// Read an unsigned-integer keyword as a `usize`, if present.
-fn usize_field(map: &Map, key: &str) -> Option<usize> {
+/// Read an unsigned-integer keyword as a `usize`, if present, refusing one
+/// that is not.
+fn usize_field(map: &Map, key: &str) -> Result<Option<usize>> {
 	map.get(key)
 		.ok()
-		.and_then(|value| value.as_u64().ok())
-		.map(|value| value as usize)
+		.map(|value| {
+			value.as_u64().map(|value| value as usize).map_err(|_| {
+				bevyhow!("`{key}` is a count, and `{value:?}` is not one")
+			})
+		})
+		.transpose()
+}
+
+/// Read a numeric keyword, if present, refusing one that is not a number.
+fn number_field(map: &Map, key: &str) -> Result<Option<f64>> {
+	map.get(key)
+		.ok()
+		.map(|value| {
+			value.as_f64().map_err(|_| {
+				bevyhow!("`{key}` is a number, and `{value:?}` is not one")
+			})
+		})
+		.transpose()
 }
 
 #[cfg(test)]
@@ -302,5 +673,371 @@ mod test {
 		parse(r##"{ "$ref": "#/$defs/TodoItem" }"##)
 			.unwrap()
 			.xpect_eq(ValueSchema::reference("TodoItem"));
+	}
+
+	/// The field schema at `key` of a struct schema.
+	fn field<'a>(schema: &'a ValueSchema, key: &str) -> &'a NamedFieldSchema {
+		let ValueSchema::Struct(schema) = schema else {
+			panic!("expected struct, got {schema:?}");
+		};
+		schema.fields.iter().find(|field| field.key == key).unwrap()
+	}
+
+	/// The numeric facts lower to the same constraints by every spelling: a
+	/// standard JSON Schema, beet's shorthand and a reflected attribute.
+	#[crate::test]
+	fn every_spelling_of_a_bound_agrees() {
+		#[derive(Reflect)]
+		struct Stem {
+			#[reflect(@NumberBounds::range(0., 1.).with_step(0.25))]
+			at: f64,
+		}
+		let external = parse(
+			r#"{ "type": "object", "required": ["at"], "properties": {
+				"at": { "type": "number", "minimum": 0, "maximum": 1, "multipleOf": 0.25 }
+			} }"#,
+		)
+		.unwrap();
+		let authored = parse(
+			r#"{ "at": { "type": "f64", "required": true, "minimum": 0, "maximum": 1, "multipleOf": 0.25 } }"#,
+		)
+		.unwrap();
+		let reflected = ValueSchema::of::<Stem>();
+		let bounds = NumberBounds::range(0., 1.).with_step(0.25);
+		for schema in [&external, &authored, &reflected] {
+			NumberBounds::of(&field(schema, "at").schema)
+				.unwrap()
+				.xpect_eq(bounds);
+		}
+		field(&external, "at")
+			.schema
+			.clone()
+			.xpect_eq(field(&reflected, "at").schema.clone());
+	}
+
+	#[crate::test]
+	fn integer_bounds() {
+		parse(r#"{ "type": "integer", "minimum": -3, "maximum": 9 }"#)
+			.unwrap()
+			.xpect_eq(
+				NumberBounds::range(-3., 9.)
+					.apply(ValueSchema::I64(default()))
+					.unwrap(),
+			);
+	}
+
+	/// An `enum` of names is the unit enum a reflected one is.
+	#[crate::test]
+	fn enum_of_names() {
+		#[derive(Reflect)]
+		#[allow(dead_code)]
+		enum Role {
+			Engineer,
+			Designer,
+		}
+		let ValueSchema::Enum(reflected) = ValueSchema::of::<Role>() else {
+			panic!("expected enum");
+		};
+		for json in [
+			r#"{ "type": "string", "enum": ["Engineer", "Designer"] }"#,
+			r#"{ "enum": ["Engineer", "Designer"] }"#,
+		] {
+			let ValueSchema::Enum(read) = parse(json).unwrap() else {
+				panic!("expected enum");
+			};
+			read.variants.clone().xpect_eq(reflected.variants.clone());
+		}
+	}
+
+	/// At a property, `title` and `description` are the field's label and
+	/// description; at the root, a composite's name and documentation.
+	#[crate::test]
+	fn titles_and_descriptions() {
+		let schema = parse(
+			r#"{
+			"type": "object",
+			"title": "Logo",
+			"description": "The logo's knobs.",
+			"properties": {
+				"stroke_width": {
+					"type": "number",
+					"title": "Stroke",
+					"description": "Line weight in pixels."
+				},
+				"stem": {
+					"type": "object",
+					"title": "Stem",
+					"description": "The upright.",
+					"properties": { "at": { "type": "number" } }
+				}
+			}
+		}"#,
+		)
+		.unwrap();
+		let ValueSchema::Struct(root) = &schema else {
+			panic!("expected struct");
+		};
+		root.name.clone().xpect_eq(Some("Logo".into()));
+		root.description
+			.clone()
+			.xpect_eq(Some("The logo's knobs.".into()));
+		let stroke = field(&schema, "stroke_width");
+		stroke.label.clone().xpect_eq(Some("Stroke".into()));
+		stroke
+			.description
+			.clone()
+			.xpect_eq(Some("Line weight in pixels.".into()));
+		// the nested object's annotations are the field's, not its own
+		let stem = field(&schema, "stem");
+		stem.label.clone().xpect_eq(Some("Stem".into()));
+		stem.description
+			.clone()
+			.xpect_eq(Some("The upright.".into()));
+		stem.schema.name().xpect_none();
+		stem.schema.description().xpect_none();
+	}
+
+	/// A fact refuses where it cannot apply, and a constraint with no
+	/// equivalent refuses rather than being dropped.
+	#[crate::test]
+	fn refuses_what_it_cannot_hold() {
+		for (json, expected) in [
+			(
+				r#"{ "type": "string", "minimum": 1 }"#,
+				"cannot apply to a `String`",
+			),
+			(r#"{ "type": "integer", "maximum": 0.5 }"#, "not an integer"),
+			(
+				r#"{ "type": "number", "minimum": "zero" }"#,
+				"`minimum` is a number",
+			),
+			(r#"{ "type": "number", "multipleOf": 0 }"#, "not positive"),
+			(
+				r#"{ "type": "integer", "enum": [1, 2] }"#,
+				"cannot apply to a `integer`",
+			),
+			(r#"{ "enum": ["a", 2] }"#, "is not a string"),
+			(
+				r#"{ "type": "number", "minLength": 1 }"#,
+				"`minLength` constrains a string",
+			),
+			(
+				r#"{ "type": "string", "minItems": 1 }"#,
+				"`minItems` constrains a list",
+			),
+			(
+				r#"{ "type": "number", "exclusiveMinimum": 0 }"#,
+				"`exclusiveMinimum`",
+			),
+			(r#"{ "type": "string", "pattern": "^a" }"#, "`pattern`"),
+			(
+				r#"{ "anyOf": [{ "type": "string" }, { "type": "number" }] }"#,
+				"`anyOf` reads as",
+			),
+			(
+				r#"{ "oneOf": [{ "type": "string" }, { "type": "number" }] }"#,
+				"`oneOf` reads as",
+			),
+			(
+				r#"{ "type": "array", "prefixItems": [{ "type": "string" }], "items": false, "minItems": 1 }"#,
+				"cannot apply to a tuple",
+			),
+			(
+				r#"{ "type": "object", "properties": {}, "additionalProperties": { "type": "string" } }"#,
+				"typed `additionalProperties`",
+			),
+		] {
+			parse(json)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(expected);
+		}
+	}
+
+	/// The empty schema and a bare `object` admit anything, and
+	/// `additionalProperties` alone types a map's values.
+	#[crate::test]
+	fn open_objects_are_maps() {
+		parse("{}").unwrap().xpect_eq(ValueSchema::Any);
+		parse(r#"{ "type": "object" }"#)
+			.unwrap()
+			.xpect_eq(ValueSchema::Map(MapSchema::uniform(ValueSchema::Any)));
+		parse(
+			r#"{ "type": "object", "additionalProperties": { "type": "boolean" } }"#,
+		)
+		.unwrap()
+		.xpect_eq(ValueSchema::Map(MapSchema::uniform(ValueSchema::Bool(
+			default(),
+		))));
+	}
+
+	/// Everything the export writes reads back as the schema it came from.
+	#[crate::test]
+	fn reads_back_what_the_export_writes() {
+		let bounded =
+			|schema, bounds: NumberBounds| bounds.apply(schema).unwrap();
+		let schema = ValueSchema::Struct(StructSchema {
+			name: Some("Logo".into()),
+			description: Some("The logo's knobs.".into()),
+			allow_additional: false,
+			fields: vec![
+				NamedFieldSchema::new(
+					"stroke_width",
+					bounded(
+						ValueSchema::F64(default()),
+						NumberBounds::range(0.5, 8.).with_step(0.5),
+					),
+				)
+				.with_label("Stroke")
+				.with_description("Line weight in pixels.")
+				.with_on_missing(OnMissing::Default(Value::Float(2.))),
+				NamedFieldSchema::new(
+					"count",
+					bounded(
+						ValueSchema::I64(default()),
+						NumberBounds::default().with_min(1.),
+					),
+				),
+				NamedFieldSchema::new(
+					"email",
+					ValueSchema::String(
+						StringSchema::default()
+							.with(StringConstraint::MinLength {
+								value: 3,
+								behavior: ConstraintBehavior::Error,
+							})
+							.with(StringConstraint::MaxLength {
+								value: 64,
+								behavior: ConstraintBehavior::Error,
+							})
+							.with(StringConstraint::Email),
+					),
+				),
+				NamedFieldSchema::new(
+					"token",
+					ValueSchema::String(StringSchema::default().sensitive()),
+				),
+				NamedFieldSchema::new(
+					"note",
+					ValueSchema::Optional(Box::new(ValueSchema::String(
+						default(),
+					))),
+				)
+				.optional(),
+				NamedFieldSchema::new(
+					"tags",
+					ValueSchema::List(ListSchema {
+						item: Box::new(ValueSchema::String(default())),
+						min_items: Some(1),
+						max_items: Some(4),
+						unique: true,
+					}),
+				),
+				NamedFieldSchema::new(
+					"pair",
+					ValueSchema::Tuple(TupleSchema {
+						name: None,
+						description: None,
+						fields: vec![
+							UnnamedFieldSchema {
+								required: true,
+								description: Some("The key.".into()),
+								schema: ValueSchema::String(default()),
+							},
+							UnnamedFieldSchema {
+								required: true,
+								description: None,
+								schema: ValueSchema::Bool(default()),
+							},
+						],
+					}),
+				),
+				NamedFieldSchema::new(
+					"flags",
+					ValueSchema::Map(MapSchema::uniform(ValueSchema::Bool(
+						default(),
+					))),
+				),
+				NamedFieldSchema::new(
+					"shape",
+					ValueSchema::Enum(EnumSchema {
+						name: None,
+						description: None,
+						variants: vec![
+							VariantSchema {
+								name: "Round".into(),
+								payload: None,
+							},
+							VariantSchema {
+								name: "Square".into(),
+								payload: Some(ValueSchema::F64(default())),
+							},
+						],
+					}),
+				),
+				NamedFieldSchema::new(
+					"tone",
+					ValueSchema::Enum(EnumSchema {
+						name: None,
+						description: None,
+						variants: vec![
+							VariantSchema {
+								name: "Light".into(),
+								payload: None,
+							},
+							VariantSchema {
+								name: "Dark".into(),
+								payload: None,
+							},
+						],
+					}),
+				),
+			],
+		});
+		ValueSchema::from_value(
+			&JsonSchema::try_from_schema(&schema).unwrap().into_inner(),
+		)
+		.unwrap()
+		.xpect_eq(schema);
+	}
+
+	/// Strict mode writes every `oneOf` as an `anyOf`, which reads the same.
+	#[crate::test]
+	fn any_of_reads_as_one_of() {
+		for keyword in ["oneOf", "anyOf"] {
+			parse(&format!(
+				r#"{{ "{keyword}": [{{ "type": "null" }}, {{ "type": "boolean" }}] }}"#
+			))
+			.unwrap()
+			.xpect_eq(ValueSchema::Optional(Box::new(ValueSchema::Bool(
+				default(),
+			))));
+			let ValueSchema::Enum(schema) = parse(&format!(
+				r#"{{ "{keyword}": [
+					{{ "const": "Round" }},
+					{{ "type": "object", "properties": {{ "Square": {{ "type": "number" }} }} }}
+				] }}"#
+			))
+			.unwrap() else {
+				panic!("expected enum");
+			};
+			schema.variants[1]
+				.payload
+				.clone()
+				.xpect_eq(Some(ValueSchema::F64(default())));
+		}
+	}
+
+	/// The shorthand's `required` flag on an object-typed field is the
+	/// field's, not a list of the object's own properties.
+	#[crate::test]
+	fn a_required_object_field_in_the_shorthand() {
+		let schema = parse(
+			r#"{ "stem": { "type": "object", "required": true, "properties": { "at": "f64" } } }"#,
+		)
+		.unwrap();
+		let stem = field(&schema, "stem");
+		stem.required.xpect_true();
+		field(&stem.schema, "at").required.xpect_false();
 	}
 }

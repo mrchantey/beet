@@ -5,6 +5,8 @@
 //! leaf's path as its `name` and its resolved [`WritePolicy`] as its `write`,
 //! so a schema's hints and constraints arrive as the widget's own bounds
 //! rather than as a second validation pass.
+use super::field_layout::FieldCaption;
+use super::field_layout::control_name;
 use super::field_layout::labeled;
 use super::field_layout::widget;
 use crate::prelude::*;
@@ -13,13 +15,13 @@ use beet_core::prelude::*;
 /// The boolean arm: the [`Checkbox`], the one control that produces a `Bool`.
 pub(super) fn bool_field(
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: WritePolicy,
 ) -> Snippet {
 	labeled(
-		label,
+		caption,
 		widget(Checkbox {
-			name: Some(field.field_path.to_string()),
+			name: control_name(&field),
 			field: Some(field),
 			write: Some(write),
 			checked: false,
@@ -32,10 +34,10 @@ pub(super) fn bool_field(
 pub(super) fn string_field(
 	schema: &StringSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: WritePolicy,
 ) -> Snippet {
-	let name = Some(field.field_path.to_string());
+	let name = control_name(&field);
 	let widget = if schema.multiline {
 		widget(TextArea {
 			name,
@@ -52,7 +54,7 @@ pub(super) fn string_field(
 			..default()
 		})
 	};
-	labeled(label, widget)
+	labeled(caption, widget)
 }
 
 /// The color arm, a field described by [`ValueSchema::COLOR`]: a
@@ -60,13 +62,13 @@ pub(super) fn string_field(
 /// unless a field above declared otherwise.
 pub(super) fn color_field(
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 ) -> Snippet {
 	labeled(
-		label,
+		caption,
 		widget(ColorField {
-			name: Some(field.field_path.to_string()),
+			name: control_name(&field),
 			field: Some(field),
 			write,
 			..default()
@@ -74,64 +76,17 @@ pub(super) fn color_field(
 	)
 }
 
-/// The numeric arms: a [`NumberField`] carrying whichever `Min`/`Max`/`Step`
-/// bounds the schema declares, the last of each kind winning, or a
-/// [`SliderField`] when both ends are bounded. `write` is the policy a field
-/// above declared, if any, else each control's own default.
-///
-/// A macro because the three numeric schemas share the shape but not the
-/// constraint type.
-macro_rules! number_arm {
-	($arm:ident, $schema:ident, $constraint:ident) => {
-		#[doc = concat!("The `", stringify!($schema), "` arm.")]
-		pub(super) fn $arm(
-			schema: &$schema,
-			field: FieldRef,
-			label: Option<String>,
-			write: Option<WritePolicy>,
-		) -> Snippet {
-			let mut bounds = NumberBounds::default();
-			for constraint in &schema.constraints {
-				match constraint {
-					$constraint::Min(min) => {
-						bounds.min = Some(min.value as f64)
-					}
-					$constraint::Max(max) => {
-						bounds.max = Some(max.value as f64)
-					}
-					$constraint::Step(step) => {
-						bounds.step = Some(step.value as f64)
-					}
-				}
-			}
-			number_field(bounds, field, label, write)
-		}
-	};
-}
-
-number_arm!(i64_field, I64Schema, I64Constraint);
-number_arm!(u64_field, U64Schema, U64Constraint);
-number_arm!(f64_field, F64Schema, F64Constraint);
-
-/// The bounds a numeric schema declares, each absent when unbounded.
-#[derive(Default)]
-struct NumberBounds {
-	min: Option<f64>,
-	max: Option<f64>,
-	step: Option<f64>,
-}
-
-/// The control the three numeric arms share, carrying their extracted
-/// bounds: a [`SliderField`] when both ends are bounded, else a
-/// [`NumberField`], which writes on [`Blur`](WritePolicy::Blur) unless a
-/// field above declared otherwise.
-fn number_field(
+/// The numeric arm, for an `I64`, `U64` or `F64` alike: the schema's
+/// [`NumberBounds`] carried onto a [`SliderField`] when both ends are
+/// bounded, else a [`NumberField`], which writes on
+/// [`Blur`](WritePolicy::Blur) unless a field above declared otherwise.
+pub(super) fn number_field(
 	NumberBounds { min, max, step }: NumberBounds,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 ) -> Snippet {
-	let name = Some(field.field_path.to_string());
+	let name = control_name(&field);
 	let control = match (min, max) {
 		(Some(_), Some(_)) => widget(SliderField {
 			name,
@@ -152,7 +107,7 @@ fn number_field(
 			..default()
 		}),
 	};
-	labeled(label, control)
+	labeled(caption, control)
 }
 
 #[cfg(test)]

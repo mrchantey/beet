@@ -11,11 +11,10 @@ use super::collection_edit::CollectionEdit;
 use super::collection_edit::add_component_row;
 use super::collection_edit::add_entry_row;
 use super::collection_edit::edit_button;
+use super::field_layout::FieldCaption;
 use super::field_layout::child_field;
 use super::field_layout::empty_note;
-use super::field_layout::field_label;
 use super::field_layout::group;
-use super::field_layout::hinted;
 use super::field_layout::labeled;
 use super::form::schema_field;
 use super::value_rebuild::RebuildKey;
@@ -24,22 +23,22 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The struct arm: one nested control per named field, each [`FieldRef`]
-/// extending this one's path and labelled by the field's label hint (else its
-/// key). The form's own top level *is* the group, so only a nested struct wraps
-/// its rows in a disclosure.
+/// extending this one's path and captioned by the field's label hint (else its
+/// key) and description. The form's own top level *is* the group, so only a
+/// nested struct wraps its rows in a labeled group.
 pub(super) fn struct_field<'a>(
 	resolver: SchemaResolver<'a>,
 	schema: &'a StructSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
 	let rows = struct_rows(resolver, schema, &field, write, depth);
 	// the form's own top level is already the group
 	match depth {
-		0 => labeled(None, rows),
-		_ => group(Some(struct_title(schema, &field, label)), rows),
+		0 => labeled(default(), rows),
+		_ => group(struct_caption(schema, &field, caption), rows),
 	}
 }
 
@@ -58,9 +57,9 @@ fn struct_rows<'a>(
 		.collect()
 }
 
-/// One named field's control under its label and hint, its [`FieldRef`]
-/// extending the struct's path and its own write policy, if declared,
-/// winning over the one inherited from above.
+/// One named field's control under its caption, its [`FieldRef`] extending
+/// the struct's path and its own write policy, if declared, winning over the
+/// one inherited from above.
 pub(super) fn struct_row(
 	resolver: SchemaResolver,
 	named: &NamedFieldSchema,
@@ -68,29 +67,33 @@ pub(super) fn struct_row(
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
-	hinted(
-		named.description.as_deref(),
-		schema_field(
-			resolver,
-			&named.schema,
-			child_field(field, named.key.clone()),
-			Some(field_label(named)),
-			named.write.or(write),
-			depth + 1,
-		),
+	schema_field(
+		resolver,
+		&named.schema,
+		child_field(field, named.key.clone()),
+		FieldCaption::of(named),
+		named.write.or(write),
+		depth + 1,
 	)
 }
 
-/// The title a nested struct's disclosure wears: its label hint, else the name
-/// the schema declares for itself, else the path it binds.
-pub(super) fn struct_title(
+/// The caption a nested struct's group wears: its label, else the name the
+/// schema declares for itself, else the path it binds; its help, else the
+/// schema's own documentation.
+pub(super) fn struct_caption(
 	schema: &StructSchema,
 	field: &FieldRef,
-	label: Option<String>,
-) -> String {
-	label
-		.or_else(|| schema.name.as_ref().map(|name| name.to_string()))
-		.unwrap_or_else(|| field.field_path.to_string())
+	FieldCaption { label, hint }: FieldCaption,
+) -> FieldCaption {
+	FieldCaption {
+		label: label
+			.or_else(|| schema.name.as_ref().map(|name| name.to_string()))
+			.unwrap_or_else(|| field.field_path.to_string())
+			.xsome(),
+		hint: hint.or_else(|| {
+			schema.description.as_ref().map(|hint| hint.to_string())
+		}),
+	}
 }
 
 /// The tuple arm: one control per element, labelled by the element's
@@ -100,7 +103,7 @@ pub(super) fn tuple_field<'a>(
 	resolver: SchemaResolver<'a>,
 	schema: &'a TupleSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
@@ -118,13 +121,13 @@ pub(super) fn tuple_field<'a>(
 				resolver,
 				&unnamed.schema,
 				child_field(&field, index),
-				Some(label),
+				FieldCaption::label(label),
 				write,
 				depth + 1,
 			)
 		})
 		.collect::<Vec<_>>();
-	group(label, rows)
+	group(caption, rows)
 }
 
 /// The list arm: one control per item with a remove button beside it, and an add
@@ -137,7 +140,7 @@ pub(super) fn list_field(
 	resolver: SchemaResolver,
 	schema: &ListSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
@@ -155,8 +158,8 @@ pub(super) fn list_field(
 		},
 	);
 	let zero = schema.item.default_value_in(resolver);
-	let add = add_label(label.as_deref(), "item");
-	group(label, rsx! {
+	let add = add_label(caption.label.as_deref(), "item");
+	group(caption, rsx! {
 		<div {(field.clone(), rebuild)}/>
 		{edit_button(add, field, CollectionEdit::Push(zero))}
 	})
@@ -196,7 +199,7 @@ fn list_row(
 				resolver,
 				item,
 				child_field(field, index),
-				Some(format!("Item {}", index + 1)),
+				FieldCaption::label(format!("Item {}", index + 1)),
 				write,
 				depth + 1,
 			)}
@@ -249,7 +252,7 @@ pub(super) fn map_field(
 	resolver: SchemaResolver,
 	schema: &MapSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
@@ -282,14 +285,14 @@ pub(super) fn map_field(
 		MapSchema::Uniform { value } => add_entry_row(
 			field.clone(),
 			value.default_value_in(resolver),
-			add_label(label.as_deref(), "entry"),
+			add_label(caption.label.as_deref(), "entry"),
 		),
 		MapSchema::Keyed => add_component_row(
 			field.clone(),
-			add_label(label.as_deref(), "component"),
+			add_label(caption.label.as_deref(), "component"),
 		),
 	};
-	group(label, rsx! {
+	group(caption, rsx! {
 		<div {(field, rebuild)}/>
 		{add_row}
 	})
@@ -321,7 +324,7 @@ fn map_entry(
 				resolver,
 				schema,
 				child_field(field, key.clone()),
-				Some(label),
+				FieldCaption::label(label),
 				write,
 				depth + 1,
 			)}
@@ -367,7 +370,7 @@ mod test {
 		active: bool,
 	}
 
-	/// The top level is the form's own rows; a nested struct is a disclosure
+	/// The top level is the form's own rows; a nested struct is a labeled
 	/// group, one labelled control per field dispatched by its own schema.
 	#[beet_core::test]
 	fn a_struct_recurses_with_labels() {
@@ -381,9 +384,9 @@ mod test {
 			)],
 		}));
 		html.clone()
-			// the top-level field is a row, its nested struct a titled section
-			.xpect_contains("<section>")
-			.xpect_contains(">Profile</h3>")
+			// the top-level field is a row, its nested struct a labeled group
+			.xpect_contains("<fieldset")
+			.xpect_contains(">Profile</legend>")
 			.xpect_contains("name")
 			.xpect_contains("count")
 			.xpect_contains("type=\"text\"")
@@ -392,7 +395,7 @@ mod test {
 		// the nested paths are the leaves' names, so a submit gathers them whole
 		html.clone().xpect_contains("name=\"field.profile.name\"");
 		// ...and the top level is the form itself, not a group inside it
-		html.xnot().xpect_contains(">Outer</h3>");
+		html.xnot().xpect_contains(">Outer</legend>");
 	}
 
 	/// A field's label hint replaces its key as the visible label; the key is

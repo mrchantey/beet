@@ -222,11 +222,11 @@ impl<'a> Exporter<'a> {
 					}
 					properties.insert(
 						field.key.clone(),
-						annotated(
-							value,
-							field.description.as_ref(),
-							default_of(field),
-						),
+						annotated(value, Annotations {
+							title: field.label.as_ref(),
+							description: field.description.as_ref(),
+							default: default_of(field),
+						}),
 					);
 				}
 				let mut map = keyword("object");
@@ -243,11 +243,10 @@ impl<'a> Exporter<'a> {
 				let mut prefix_items = Vec::new();
 				for field in &schema.fields {
 					let value = self.nested(&field.schema)?;
-					prefix_items.push(annotated(
-						value,
-						field.description.as_ref(),
-						None,
-					));
+					prefix_items.push(annotated(value, Annotations {
+						description: field.description.as_ref(),
+						..default()
+					}));
 				}
 				let mut map = keyword("array");
 				map.insert("prefixItems", prefix_items);
@@ -394,20 +393,35 @@ fn default_of(field: &NamedFieldSchema) -> Option<&Value> {
 	}
 }
 
+/// What a field says about itself beside its schema, each a JSON Schema
+/// annotation keyword.
+#[derive(Default)]
+struct Annotations<'a> {
+	/// The field's label, its `title`.
+	title: Option<&'a SmolStr>,
+	/// The field's `description`.
+	description: Option<&'a SmolStr>,
+	/// The value a commit assigns when the field is absent, its `default`.
+	default: Option<&'a Value>,
+}
+
 /// A field's annotations written onto its schema. A `$ref` may carry no sibling
 /// keywords in strict mode, so an annotated reference is wrapped in a one-arm
 /// `anyOf`. A field's `write` policy is a control hint with no JSON Schema
 /// equivalent and is not written, as `multiline` is not.
-fn annotated(
-	mut schema: Value,
-	description: Option<&SmolStr>,
-	default: Option<&Value>,
-) -> Value {
+///
+/// A field's `title` replaces the one an inline composite names itself by,
+/// which is what [`ValueSchema::from_value`] reads back: at a property, both
+/// annotations are the field's.
+fn annotated(mut schema: Value, field: Annotations) -> Value {
 	let mut annotations = Map::default();
-	if let Some(description) = description {
+	if let Some(title) = field.title {
+		annotations.insert("title", title.as_str());
+	}
+	if let Some(description) = field.description {
 		annotations.insert("description", description.as_str());
 	}
-	if let Some(default) = default {
+	if let Some(default) = field.default {
 		annotations.insert("default", default.clone());
 	}
 	if annotations.is_empty() {

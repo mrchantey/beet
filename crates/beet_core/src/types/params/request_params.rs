@@ -75,10 +75,16 @@ impl ParamEntry {
 		match &self.input {
 			ParamInput::Bare => key,
 			ParamInput::Text(text) => {
-				format!("{key}={}", percent::encode(text, percent::PARAM_VALUE_SAFE))
+				format!(
+					"{key}={}",
+					percent::encode(text, percent::PARAM_VALUE_SAFE)
+				)
 			}
 			ParamInput::Json(json) => {
-				format!("{key}:={}", percent::encode(json, percent::PARAM_VALUE_SAFE))
+				format!(
+					"{key}:={}",
+					percent::encode(json, percent::PARAM_VALUE_SAFE)
+				)
 			}
 			ParamInput::Remove => format!("{key}:="),
 		}

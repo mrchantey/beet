@@ -8,9 +8,11 @@
 //! that asked for them. The unit enum sits here as the arm the same select
 //! serves without a payload to rebuild, and the select itself is
 //! [`variant_select`](super::variant_select)'s.
+use super::composite_field::struct_caption;
 use super::composite_field::struct_row;
-use super::composite_field::struct_title;
+use super::field_layout::FieldCaption;
 use super::field_layout::child_field;
+use super::field_layout::control_name;
 use super::field_layout::group;
 use super::field_layout::labeled;
 use super::form::schema_field;
@@ -27,11 +29,11 @@ use beet_core::prelude::*;
 pub(super) fn unit_enum_field(
 	schema: &EnumSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: WritePolicy,
 ) -> Snippet {
-	let name = field.field_path.to_string();
-	labeled(label, rsx! {
+	let name = control_name(&field);
+	labeled(caption, rsx! {
 		<Select field={field} name={name} write={write}>
 			{variant_options(schema)}
 		</Select>
@@ -48,7 +50,7 @@ pub(super) fn unit_enum_field(
 pub(super) fn enum_field(
 	schema: &EnumSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
@@ -60,7 +62,7 @@ pub(super) fn enum_field(
 		},
 	);
 	// the holder carries the enum's own value, so it must be an element
-	group(label, rsx! { <div {(field, rebuild)}/> })
+	group(caption, rsx! { <div {(field, rebuild)}/> })
 }
 
 /// One generation of a payload-carrying enum: the select showing the variant the
@@ -98,12 +100,12 @@ fn variant_control(
 			resolver,
 			payload,
 			inner,
-			None,
+			default(),
 			write,
 			depth + 1,
 		));
 	}
-	labeled(None, rows)
+	labeled(default(), rows)
 }
 
 /// The struct arm for a struct whose fields name each other: the rows are a
@@ -120,11 +122,14 @@ fn variant_control(
 pub(super) fn bound_struct_field(
 	schema: &StructSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
-	let title = (depth > 0).then(|| struct_title(schema, &field, label));
+	let caption = match depth {
+		0 => FieldCaption::default(),
+		_ => struct_caption(schema, &field, caption),
+	};
 	let (keyed, owned, bound_field) =
 		(schema.clone(), schema.clone(), field.clone());
 	let rebuild = ValueRebuild::new(
@@ -139,7 +144,7 @@ pub(super) fn bound_struct_field(
 		},
 	);
 	// the holder carries the struct's own value, so it must be an element
-	group(title, rsx! { <div {(field, rebuild)}/> })
+	group(caption, rsx! { <div {(field, rebuild)}/> })
 }
 
 /// Each field of `schema` with every [`SchemaRef::AtField`] substituted for

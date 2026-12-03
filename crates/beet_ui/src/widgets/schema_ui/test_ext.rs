@@ -26,8 +26,25 @@ pub(in crate::widgets) fn build_form(
 	field: &str,
 	document: Value,
 ) -> (World, Entity) {
+	build_form_at(schema, FieldRef::new(field), document)
+}
+
+/// [`build_form`] over the whole of `document`, ie a form whose schema is the
+/// document's root.
+pub(in crate::widgets) fn build_root_form(
+	schema: ValueSchema,
+	document: Value,
+) -> (World, Entity) {
+	build_form_at(schema, FieldRef::default(), document)
+}
+
+/// The form both builders spawn, bound to `field`.
+fn build_form_at(
+	schema: ValueSchema,
+	field: FieldRef,
+	document: Value,
+) -> (World, Entity) {
 	let mut world = form_world();
-	let field = FieldRef::new(field);
 	let root = world
 		.spawn_template(rsx! {
 			<div>

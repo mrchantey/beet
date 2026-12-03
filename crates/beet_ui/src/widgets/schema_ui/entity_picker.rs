@@ -17,6 +17,7 @@
 //! the select being rebuilt under the focus that chose it. A reference writes
 //! on [`Blur`](WritePolicy::Blur) unless its field says otherwise: a pick
 //! refined key by key would reparent once per refinement.
+use super::field_layout::FieldCaption;
 use super::field_layout::empty_note;
 use super::field_layout::labeled;
 use super::value_rebuild::RebuildKey;
@@ -39,7 +40,7 @@ pub(in crate::widgets) struct EntityPicker {
 /// scene it picks from.
 pub(super) fn entity_field(
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: WritePolicy,
 ) -> Snippet {
 	// the holder binds the whole document, since the candidates are every
@@ -54,7 +55,7 @@ pub(super) fn entity_field(
 		move |scene| vec![RebuildKey::Name(fingerprint(scene, &keyed))],
 		move |resolver, scene, _key| picker(resolver, scene, &built, write),
 	);
-	labeled(label, rsx! { <div {(scene_field, rebuild)}/> })
+	labeled(caption, rsx! { <div {(scene_field, rebuild)}/> })
 }
 
 /// What one generation of the picker offers: the candidates and their labels,
@@ -115,7 +116,7 @@ fn picker(
 				.any_snippet()
 		})
 		.collect::<Vec<_>>();
-	let name = field.field_path.to_string();
+	let name = super::field_layout::control_name(field);
 	let picker = EntityPicker {
 		field: field.clone(),
 	};

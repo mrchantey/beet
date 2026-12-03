@@ -11,6 +11,7 @@
 //! button is not a submit, which is what lets a list live inside a form without
 //! committing it on every row (`fire_form_submit`).
 use super::component_picker::ComponentPicker;
+use super::field_layout::FieldCaption;
 use super::field_layout::labeled;
 use crate::prelude::Button;
 use crate::prelude::*;
@@ -99,7 +100,7 @@ pub(super) fn add_entry_row(
 			// placeholder, so on a terminal this is otherwise an unexplained
 			// empty box beside a button
 			{labeled(
-				Some("New key".into()),
+				FieldCaption::label("New key"),
 				rsx! { <TextField {NewEntryKey} placeholder="key"/> },
 			)}
 			{edit_button(label, field, CollectionEdit::Insert(zero))}
@@ -114,7 +115,7 @@ pub(super) fn add_component_row(field: FieldRef, label: String) -> Snippet {
 	rsx! {
 		<div>
 			{labeled(
-				Some("Component".into()),
+				FieldCaption::label("Component"),
 				rsx! { <ComponentPicker field={field.clone()}/> },
 			)}
 			{edit_button(label, field, CollectionEdit::InsertKeyed)}

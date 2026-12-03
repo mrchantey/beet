@@ -46,7 +46,7 @@
 <p>
 	Once you do, readers will see an email subscribe form on your publication and posts.
 </p>
-<img src="https://chanterelle.us-west.host.bsky.network/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Abtxrwcaeyodrap5mnjw2fvmz&amp;cid=bafkreif5ycvcmpfophtucucl77bvhlwrrjmh657bsanfgo2hptyyizioru" />
+<img src="https://chanterelle.us-west.host.bsky.network/xrpc/com.atproto.sync.getBlob?did=did:plc:btxrwcaeyodrap5mnjw2fvmz&amp;cid=bafkreif5ycvcmpfophtucucl77bvhlwrrjmh657bsanfgo2hptyyizioru" />
 <p>
 	With newsletter mode enabled, the subscribe form defaults to email but subscribers can toggle to atproto-only if they prefer.
 </p>
@@ -160,7 +160,7 @@
 <p>
 	Right now Pro includes newsletters with up to 1k active subscribers, as well as publication analytics. We have more planned, and would love to hear your top requests as well.
 </p>
-<img src="https://chanterelle.us-west.host.bsky.network/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Abtxrwcaeyodrap5mnjw2fvmz&amp;cid=bafkreibac3vtjwgjszxcefn42l464xprzypfu56sq7oarndngn7nehchfe" />
+<img src="https://chanterelle.us-west.host.bsky.network/xrpc/com.atproto.sync.getBlob?did=did:plc:btxrwcaeyodrap5mnjw2fvmz&amp;cid=bafkreibac3vtjwgjszxcefn42l464xprzypfu56sq7oarndngn7nehchfe" />
 <p>
 	Finally, a 
 	<mark>

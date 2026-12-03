@@ -1,5 +1,5 @@
 //! The shapes every generated control is built from: the label row a leaf
-//! wears, the disclosure a composite's rows sit in, the lift of a constructed
+//! wears, the labeled group a composite's rows sit in, the lift of a constructed
 //! widget into child position, and the child path a nested control binds.
 //!
 //! Neutral between the arms ([`scalar_field`](super::scalar_field),
@@ -9,16 +9,49 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
+/// What a generated field wears around its control: the label naming it and
+/// the help text describing it, either absent.
+///
+/// The two travel together because where the help goes is the arm's call: a
+/// leaf's sits under its control, a group's under its legend, so the struct
+/// row that read both off a [`NamedFieldSchema`] cannot place it alone.
+#[derive(Debug, Default, Clone)]
+pub(super) struct FieldCaption {
+	/// The label, ie the field's label hint or its humanized key.
+	pub label: Option<String>,
+	/// The help text, ie the field's description.
+	pub hint: Option<String>,
+}
+
+impl FieldCaption {
+	/// A caption with a label and no help text.
+	pub fn label(label: impl Into<String>) -> Self {
+		Self {
+			label: Some(label.into()),
+			hint: None,
+		}
+	}
+
+	/// What a named field wears: its label and its description.
+	pub fn of(named: &NamedFieldSchema) -> Self {
+		Self {
+			label: Some(field_label(named)),
+			hint: named.description.as_ref().map(|hint| hint.to_string()),
+		}
+	}
+}
+
 /// Wrap a control in a `<label>` row (the key above its value, per the form
-/// rules), or pass it through unlabelled.
+/// rules) with its help text under it, or pass it through uncaptioned.
 pub(super) fn labeled<M>(
-	label: Option<String>,
+	FieldCaption { label, hint }: FieldCaption,
 	widget: impl IntoSnippet<M>,
 ) -> Snippet {
-	match label {
+	let field = match label {
 		Some(label) => rsx! { <label>{label}{widget}</label> }.any_snippet(),
 		None => Snippet::from_bundle(widget.into_snippet()),
-	}
+	};
+	hinted(hint, field)
 }
 
 /// The label a named field wears: its own hint verbatim, else its key made
@@ -53,26 +86,21 @@ pub(super) fn humanize(key: &str) -> String {
 	}
 }
 
-/// Pair a generated field with its schema's description, rendered as help text
-/// under the control.
+/// Pair a generated field with its help text, rendered under the control.
 ///
-/// A description is the one thing a schema says *to the person filling the form*
-/// and nothing rendered it, so every hint an author wrote was invisible. The
-/// pair rides its own tight column so the form's row gap separates fields rather
-/// than a field from its own help.
-pub(super) fn hinted(hint: Option<&str>, field: Snippet) -> Snippet {
+/// A description is the one thing a schema says *to the person filling the
+/// form*. The pair rides its own tight column so the form's row gap separates
+/// fields rather than a field from its own help.
+fn hinted(hint: Option<String>, field: Snippet) -> Snippet {
 	match hint {
 		None => field,
-		Some(hint) => {
-			let hint = hint.to_string();
-			rsx! {
-				<div {hint_column()}>
-					{field}
-					<small {hint_style()}>{hint}</small>
-				</div>
-			}
-			.any_snippet()
+		Some(hint) => rsx! {
+			<div {hint_column()}>
+				{field}
+				<small {hint_style()}>{hint}</small>
+			</div>
 		}
+		.any_snippet(),
 	}
 }
 
@@ -106,40 +134,44 @@ fn hint_style() -> impl Bundle {
 	]
 }
 
-/// Wrap a composite's rows in a titled section, or pass them through when there
-/// is no title (the form's own top level, which is already the group).
+/// Wrap a composite's rows in a labeled group, its help text under the
+/// legend, or pass them through when there is no label (the form's own top
+/// level, which is already the group).
 ///
-/// A heading rather than a disclosure: a generated form is a place to *fill in*
-/// fields, so hiding them behind a caret buys nothing, and the heading carries
-/// the nesting a reader needs. A collapsible group is the app's call, which
+/// A `<fieldset>` named by its `<legend>`, the element HTML gives a group of
+/// controls, so the label is the group's accessible name rather than a heading
+/// in the page's outline. Unboxed (the web's reset strips a fieldset's own
+/// border), since a list's rows already sit in cards and a box per group
+/// would nest one inside each; a page wanting its groups outlined styles
+/// `fieldset` itself. A collapsible group is the app's call, which
 /// `ToggleSchemaEditor` makes by authoring its own `<details>`.
 pub(super) fn group<M>(
-	title: Option<String>,
+	FieldCaption { label, hint }: FieldCaption,
 	rows: impl IntoSnippet<M>,
 ) -> Snippet {
-	match title {
-		Some(title) => rsx! {
-			<section>
-				<h3 {group_title_style()}>{title}</h3>
-				{rows}
-			</section>
-		}
-		.any_snippet(),
-		None => Snippet::from_bundle(rows.into_snippet()),
+	let Some(label) = label else {
+		return hinted(hint, Snippet::from_bundle(rows.into_snippet()));
+	};
+	let hint = hint.map(|hint| {
+		rsx! { <small {hint_style()}>{hint}</small> }.any_snippet()
+	});
+	rsx! {
+		<fieldset {group_style()}>
+			<legend {group_title_style()}>{label}</legend>
+			{hint}
+			{rows}
+		</fieldset>
 	}
+	.any_snippet()
 }
 
-/// A field group's title reads as a label, not as prose chrome.
-///
-/// The shipped heading steps put `<h1>`..`<h4>` above `1em`, which the charcell
-/// font renders fullwidth — right for a page's own headings, wrong for a group
-/// of inputs, where a poster-set `Ｉｔｅｍ　１` shouts over the fields it names.
-/// Body size at the heading's weight keeps the hierarchy without the scale.
-///
-/// The prose margin goes with it: `h1`-`h6` carry a `1rem` bottom gap for
-/// paragraphs to breathe under, which on a terminal is a whole blank row
-/// between a group's title and its first field. A title belongs *to* the
-/// fields under it, so it sits against them.
+/// A group's box: as narrow as its container allows, since a fieldset is
+/// min-content wide by default, which overflows a narrow screen.
+fn group_style() -> impl Bundle {
+	inline_class![(style::common_props::MinWidth, style::Length::Rem(0.))]
+}
+
+/// A group's legend reads as a label, at body size and the heading's weight.
 fn group_title_style() -> impl Bundle {
 	inline_class![
 		Declaration::token(
@@ -150,7 +182,10 @@ fn group_title_style() -> impl Bundle {
 			style::common_props::LineHeight,
 			style::material::typography::LineHeightBodyLarge
 		),
-		(style::common_props::MarginProp, style::Spacing::DEFAULT),
+		Declaration::token(
+			style::common_props::FontWeightProp,
+			style::material::typography::WeightMedium
+		),
 	]
 }
 
@@ -182,6 +217,16 @@ fn empty_note_style() -> impl Bundle {
 /// cannot express.
 pub(super) fn widget(template: impl BuildTemplate) -> Snippet {
 	Snippet::from_bundle(template.into_snippet_bundle())
+}
+
+/// The `name` a generated control submits under: its path, absent at the
+/// root, since an empty `name` is HTML's nameless control, which a browser's
+/// form data skips and so the gather does too.
+pub(super) fn control_name(field: &FieldRef) -> Option<String> {
+	match field.field_path.is_empty() {
+		true => None,
+		false => Some(field.field_path.to_string()),
+	}
 }
 
 /// A child position of `field`: the same document, one segment deeper.

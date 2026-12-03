@@ -61,7 +61,7 @@ pub(super) fn variant_select(
 			(variant.name.clone(), variant.default_value_in(resolver))
 		})
 		.collect::<Vec<_>>();
-	let name = field.field_path.to_string();
+	let name = super::field_layout::control_name(field);
 	let select = VariantSelect {
 		field: field.clone(),
 		variants,

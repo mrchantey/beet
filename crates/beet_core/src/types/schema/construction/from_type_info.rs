@@ -143,6 +143,7 @@ impl Builder {
 	fn named_field_schema(&mut self, field: &NamedField) -> NamedFieldSchema {
 		let required = is_required_field(field.type_path());
 		let schema = self.resolve_field(field.type_info(), field.type_path());
+		let schema = bounded(schema, field);
 
 		#[cfg(feature = "bevy_reflect_documentation")]
 		let description = field.docs().map(SmolStr::from);
@@ -454,6 +455,27 @@ fn map_value_arg(args: &str) -> &str {
 /// [`ValueSchema::Optional`] and validates when absent or null.
 fn is_required_field(type_path: &str) -> bool {
 	!matches!(generic_parts(type_path), Some(("Option", _)))
+}
+
+/// `schema` with the [`NumberBounds`] a field declares as a reflect attribute,
+/// `#[reflect(@NumberBounds::range(0., 1.))]`, the reflected spelling of JSON
+/// Schema's `minimum`, `maximum` and `multipleOf`.
+///
+/// A bound that cannot apply to the field's type (a string field, a fractional
+/// bound on an integer) is a mistake in the type's declaration, which a schema
+/// walk has no caller to return to, so it is warned of and the field stays
+/// unbounded.
+fn bounded(schema: ValueSchema, field: &NamedField) -> ValueSchema {
+	let Some(bounds) = field.get_attribute::<NumberBounds>() else {
+		return schema;
+	};
+	match bounds.apply(schema.clone()) {
+		Ok(bounded) => bounded,
+		Err(err) => {
+			warn!("the bounds on field `{}`: {err}", field.name());
+			schema
+		}
+	}
 }
 
 #[cfg(test)]

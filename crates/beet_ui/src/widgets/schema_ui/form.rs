@@ -34,6 +34,7 @@
 use super::composite_field;
 use super::dependent_field;
 use super::entity_picker;
+use super::field_layout::FieldCaption;
 use super::field_layout::labeled;
 use super::scalar_field;
 use super::schema_rebuild::SchemaRebuild;
@@ -51,16 +52,18 @@ const MAX_DEPTH: usize = 8;
 /// leaf of the document `field` points into:
 ///
 /// - `Bool` -> [`Checkbox`]
-/// - `I64`/`U64`/`F64` -> [`NumberField`], carrying the schema's `Min`/`Max`/
-///   `Step` constraints as bounds
+/// - `I64`/`U64`/`F64` -> [`NumberField`], carrying the schema's
+///   [`NumberBounds`], or a [`SliderField`] beside it when both ends are
+///   bounded
 /// - `String` -> [`TextField`], masked when `sensitive`, a [`TextArea`] when
 ///   `multiline`
 /// - `Optional` -> its inner schema (a missing value reads as empty)
 /// - `Reference` -> the schema it names, resolved against the [`SchemaRegistry`],
 ///   by name, by type or by document
-/// - `Struct` -> a labelled group, one nested control per field, each
-///   [`FieldRef`] extending this one's path. At the top level the fields are the
-///   form's own rows; nested, they sit in an open `<details>` disclosure.
+/// - `Struct` -> one nested control per field, each [`FieldRef`] extending
+///   this one's path and captioned by the field's label and description. At
+///   the top level the fields are the form's own rows; nested, they sit in a
+///   `<fieldset>` named by its `<legend>`.
 /// - `Tuple` -> the same group over its elements, labelled by position
 /// - `List` -> one generated control per item, a remove button beside each and
 ///   an add button after them, appending the item schema's
@@ -76,6 +79,10 @@ const MAX_DEPTH: usize = 8;
 ///   [`RelationMeta`]
 /// - anything else (`Bytes`/`Any`/an unresolved `Reference`) -> a read-only
 ///   [`UneditableField`], since no control can produce a valid value for it.
+///
+/// The value need not be an object: a scalar or list schema at the root edits
+/// the document's whole value as it would edit a field of one, its control
+/// bound to the empty path and, having no path to submit under, unnamed.
 ///
 /// The default slot lands inside the `<form>` after the generated controls, ie
 /// where a submit [`Button`] goes.
@@ -110,7 +117,7 @@ pub fn DynamicForm(
 	let controls = {
 		let field = field.clone();
 		move |resolver: SchemaResolver, schema: &ValueSchema| {
-			schema_field(resolver, schema, field.clone(), None, None, 0)
+			schema_field(resolver, schema, field.clone(), default(), None, 0)
 		}
 	};
 	let source = match schema {
@@ -148,6 +155,7 @@ pub struct UneditableField(pub SmolStr);
 /// One dispatched leaf. Returns a [`Snippet`] because each arm builds a
 /// differently-shaped tree, which is also what lets the composite arms recurse.
 ///
+/// `caption` is the label and help the field wears, empty at the root.
 /// `write` is the policy a field above declared, if any, reaching every leaf
 /// under it; a leaf declaring none writes under its kind's default. `depth`
 /// counts *composite nesting* — a struct, tuple, list, map or enum payload,
@@ -158,49 +166,52 @@ pub(super) fn schema_field<'a>(
 	resolver: SchemaResolver<'a>,
 	schema: &'a ValueSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 	write: Option<WritePolicy>,
 	depth: usize,
 ) -> Snippet {
 	let policy = write.unwrap_or_else(|| schema.write_policy());
 	match schema {
-		ValueSchema::Bool(_) => scalar_field::bool_field(field, label, policy),
-		ValueSchema::I64(schema) => {
-			scalar_field::i64_field(schema, field, label, write)
+		ValueSchema::Bool(_) => {
+			scalar_field::bool_field(field, caption, policy)
 		}
-		ValueSchema::U64(schema) => {
-			scalar_field::u64_field(schema, field, label, write)
-		}
-		ValueSchema::F64(schema) => {
-			scalar_field::f64_field(schema, field, label, write)
+		ValueSchema::I64(_) | ValueSchema::U64(_) | ValueSchema::F64(_) => {
+			scalar_field::number_field(
+				NumberBounds::of(schema).unwrap_or_default(),
+				field,
+				caption,
+				write,
+			)
 		}
 		ValueSchema::String(schema) => {
-			scalar_field::string_field(schema, field, label, policy)
+			scalar_field::string_field(schema, field, caption, policy)
 		}
 		// null is one of the values, which a control's empty state already is
 		ValueSchema::Optional(inner) => {
-			schema_field(resolver, inner, field, label, write, depth)
+			schema_field(resolver, inner, field, caption, write, depth)
 		}
 		// a color is known by the name it is described by
 		ValueSchema::Ref(SchemaRef::Name(name))
 			if name.as_str() == ValueSchema::COLOR =>
 		{
-			scalar_field::color_field(field, label, write)
+			scalar_field::color_field(field, caption, write)
 		}
 		// the registry's schema is borrowed, never copied out: a reference hop
 		// dispatches on the schema in place, by name, by type or by document
 		ValueSchema::Ref(schema_ref) => {
 			match resolver.follow(schema_ref) {
 				Some(resolved) => {
-					schema_field(resolver, resolved, field, label, write, depth)
+					schema_field(
+						resolver, resolved, field, caption, write, depth,
+					)
 				}
 				// still arriving, or never coming: loud, not silently empty
-				None => uneditable(schema, field, label),
+				None => uneditable(schema, field, caption),
 			}
 		}
 		// a composite deeper than the budget is the one place the walk gives up
 		_ if depth >= MAX_DEPTH && schema.is_composite() => {
-			uneditable(schema, field, label)
+			uneditable(schema, field, caption)
 		}
 		// a payload carries data no `<option>` value can express, so only an
 		// all-unit enum is a plain select
@@ -210,10 +221,10 @@ pub(super) fn schema_field<'a>(
 				.iter()
 				.all(|variant| variant.payload.is_none()) =>
 		{
-			dependent_field::unit_enum_field(schema, field, label, policy)
+			dependent_field::unit_enum_field(schema, field, caption, policy)
 		}
 		ValueSchema::Enum(schema) => {
-			dependent_field::enum_field(schema, field, label, write, depth)
+			dependent_field::enum_field(schema, field, caption, write, depth)
 		}
 		// a field naming a sibling cannot be dispatched until that sibling's
 		// value is in hand, so the container binds before it descends
@@ -224,25 +235,25 @@ pub(super) fn schema_field<'a>(
 				.any(|named| named.schema.binds_a_field()) =>
 		{
 			dependent_field::bound_struct_field(
-				schema, field, label, write, depth,
+				schema, field, caption, write, depth,
 			)
 		}
 		ValueSchema::Struct(schema) => composite_field::struct_field(
-			resolver, schema, field, label, write, depth,
+			resolver, schema, field, caption, write, depth,
 		),
 		ValueSchema::Tuple(schema) => composite_field::tuple_field(
-			resolver, schema, field, label, write, depth,
+			resolver, schema, field, caption, write, depth,
 		),
 		ValueSchema::List(schema) => composite_field::list_field(
-			resolver, schema, field, label, write, depth,
+			resolver, schema, field, caption, write, depth,
 		),
 		ValueSchema::Map(schema) => composite_field::map_field(
-			resolver, schema, field, label, write, depth,
+			resolver, schema, field, caption, write, depth,
 		),
 		ValueSchema::Entity(_) => {
-			entity_picker::entity_field(field, label, policy)
+			entity_picker::entity_field(field, caption, policy)
 		}
-		_ => uneditable(schema, field, label),
+		_ => uneditable(schema, field, caption),
 	}
 }
 
@@ -257,7 +268,7 @@ pub(super) fn schema_field<'a>(
 fn uneditable(
 	schema: &ValueSchema,
 	field: FieldRef,
-	label: Option<String>,
+	caption: FieldCaption,
 ) -> Snippet {
 	let kind = schema.variant_name();
 	match schema {
@@ -275,7 +286,7 @@ fn uneditable(
 			field.field_path
 		),
 	}
-	labeled(label, (field, UneditableField(SmolStr::new_static(kind))))
+	labeled(caption, (field, UneditableField(SmolStr::new_static(kind))))
 }
 
 #[cfg(test)]
@@ -489,5 +500,117 @@ mod test {
 			])
 			.unwrap()
 			.xpect_eq("hi".to_string());
+	}
+
+	/// A scalar at the root is the document's whole value, edited by one
+	/// unnamed control as a field of an object would be.
+	#[beet_core::test]
+	fn a_root_scalar_edits_the_whole_document() {
+		let (mut world, root) = test_ext::build_root_form(
+			ValueSchema::F64(default()),
+			Value::Float(0.5),
+		);
+		test_ext::render_world(&mut world, root)
+			.xpect_contains("value=\"0.5\"")
+			.xnot()
+			.xpect_contains("name=");
+		let input = test_ext::bound(&mut world, "");
+		*world.entity_mut(input).get_mut::<Value>().unwrap() =
+			Value::Float(0.8);
+		test_ext::settle_world(&mut world);
+		test_ext::document_of(&mut world, root).xpect_eq(Value::Float(0.8));
+	}
+
+	/// A list at the root grows and edits the document's whole value, its
+	/// rows bound to their own indices.
+	#[beet_core::test]
+	fn a_root_list_edits_the_whole_document() {
+		let (mut world, root) = test_ext::build_root_form(
+			ValueSchema::of::<Vec<i64>>(),
+			value!([1, 2]),
+		);
+		let add = test_ext::collection_add(&mut world, "");
+		test_ext::click_world(&mut world, add);
+		test_ext::document_of(&mut world, root).xpect_eq(value!([1, 2, 0]));
+		let first = test_ext::bound(&mut world, "[0]");
+		*world.entity_mut(first).get_mut::<Value>().unwrap() = Value::Int(9);
+		test_ext::settle_world(&mut world);
+		test_ext::document_of(&mut world, root).xpect_eq(value!([9, 2, 0]));
+	}
+
+	/// A JSON Schema's titles, descriptions and bounds, as a form shows them:
+	/// a field's description under its control, a nested object a labeled
+	/// group with its description under the legend, a bounded number a slider.
+	fn described_schema() -> ValueSchema {
+		ValueSchema::from_json(
+			r#"{
+			"type": "object",
+			"required": ["name", "stem"],
+			"properties": {
+				"name": {
+					"type": "string",
+					"title": "Title",
+					"description": "Shown under the mark."
+				},
+				"stem": {
+					"type": "object",
+					"title": "Stem",
+					"description": "The upright stroke.",
+					"required": ["at"],
+					"properties": {
+						"at": {
+							"type": "number",
+							"description": "Where it stands, left to right.",
+							"minimum": 0,
+							"maximum": 1,
+							"multipleOf": 0.25
+						}
+					}
+				}
+			}
+		}"#,
+		)
+		.unwrap()
+	}
+
+	/// The document [`described_schema`] edits.
+	fn described_document() -> Value {
+		value!({ "name": "beet", "stem": { "at": 0.5 } })
+	}
+
+	#[beet_core::test]
+	fn a_described_form_in_html() {
+		let (mut world, root) =
+			test_ext::build_root_form(described_schema(), described_document());
+		test_ext::render_world(&mut world, root)
+			.xtap(|html| {
+				html.clone()
+					.xpect_contains("<legend")
+					.xpect_contains(">Stem</legend>")
+					.xpect_contains("The upright stroke.")
+					.xpect_contains("Where it stands, left to right.")
+					.xpect_contains("type=\"range\"");
+			})
+			.xpect_snapshot();
+	}
+
+	#[beet_core::test]
+	fn a_described_form_in_charcell() {
+		test_ext::render_charcell(
+			60,
+			Document::new(described_document()),
+			rsx! {
+				<div><DynamicForm schema={described_schema()}/></div>
+			},
+		)
+		.xtap(|cells| {
+			cells
+				.clone()
+				.xpect_contains("Stem")
+				.xpect_contains("The upright stroke.")
+				.xpect_contains("Where it stands, left to right.")
+				.xpect_contains("Shown under the mark.");
+		})
+		.xpect_snapshot();
 	}
 }

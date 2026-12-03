@@ -2,24 +2,32 @@
 use crate::prelude::*;
 
 /// A field within a [`StructSchema`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+#[derive(
+	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, SetWith,
+)]
+#[set_with(skip)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct NamedFieldSchema {
 	/// The map key for this field.
 	pub key: SmolStr,
 	/// Whether this field must be present.
 	pub required: bool,
-	/// Optional human readable label, falls back to `key` if missing.
+	/// The human readable label a generated form shows in place of the key,
+	/// which it humanizes when absent.
+	#[set_with(unwrap_option)]
 	pub label: Option<SmolStr>,
-	/// Optional description.
+	/// What the field means, shown as a generated control's help text.
+	#[set_with(unwrap_option)]
 	pub description: Option<SmolStr>,
 	/// How a schema commit resolves this field when the existing data has no
 	/// value for it. `None` declares no resolution, so a commit that would
 	/// leave the field required-but-absent is rejected.
+	#[set_with(unwrap_option)]
 	pub on_missing: Option<OnMissing>,
 	/// When a control's edit of this field lands in the document. `None`
 	/// takes the kind's default ([`ValueSchema::write_policy`]); a declared
 	/// policy also reaches every leaf under a composite field.
+	#[set_with(unwrap_option)]
 	pub write: Option<WritePolicy>,
 	/// The field's value schema.
 	pub schema: ValueSchema,
@@ -42,24 +50,6 @@ impl NamedFieldSchema {
 	/// Mark the field optional, so an absent value validates.
 	pub fn optional(mut self) -> Self {
 		self.required = false;
-		self
-	}
-
-	/// Set the human readable label a generated form shows in place of the key.
-	pub fn with_label(mut self, label: impl Into<SmolStr>) -> Self {
-		self.label = Some(label.into());
-		self
-	}
-
-	/// Declare how a schema commit resolves an absent value.
-	pub fn with_on_missing(mut self, on_missing: OnMissing) -> Self {
-		self.on_missing = Some(on_missing);
-		self
-	}
-
-	/// Declare when a control's edit of this field lands in the document.
-	pub fn with_write(mut self, write: WritePolicy) -> Self {
-		self.write = Some(write);
 		self
 	}
 }
