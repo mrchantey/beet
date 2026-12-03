@@ -24,6 +24,23 @@
 //! writing nothing, so the same tree may be on screen as it writes. The web
 //! needs neither: the browser cascades the serialized stylesheet itself.
 //!
+//! # Scope
+//!
+//! A [`RuleSet`](crate::prelude::RuleSet) and a [`Theme`](material::Theme)
+//! are components resolved by ancestry from the entity that asks
+//! (`ScopedQuery`), never world resources, so one world holds many trees each
+//! wearing its own: a terminal session's, another package's beside the
+//! host's. The `RootScope` holds the defaults every tree has unless it
+//! declares another, the rules every plugin registers
+//! (`RootScope::get_or_init::<RuleSet>`) and the default theme. A subtree
+//! carrying a `Theme` gets a rule set of its own laid over the enclosing
+//! one's, holding its tones, and a rule declared under it (a `<Rule>`, an
+//! inline class) lands there, so it styles that subtree alone. The cascade
+//! resolves an element through every layer of its scope and a `<Stylesheet/>`
+//! bakes them flattened ([`StyleQuery`]), so a page wears the same theme on
+//! both targets. A tree built apart from where it is served, a page built per
+//! request, carries a `ScopeAnchor` at the route it was built for.
+//!
 //! A rule may also be gated on a color scheme ([`Rule::scheme`](crate::prelude::Rule),
 //! `<Rule scheme="dark">`): it applies where the element's nearest
 //! `.light-scheme`/`.dark-scheme` class names that scheme, the page's own on

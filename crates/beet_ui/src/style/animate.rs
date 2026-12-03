@@ -140,7 +140,7 @@ mod test {
 	fn transition_world() -> (World, Entity) {
 		let mut world = CharcellPlugin::world();
 		world.init_resource::<Time>();
-		world.get_resource_or_init::<RuleSet>().extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
 			Rule::class("box")
 				.with_value(
 					common_props::TransitionDurationProp,

@@ -78,8 +78,8 @@ pub async fn StandardSitePublish(
 		publishing.announcement(slug)?;
 	}
 	let records = publishing.records().await?;
-	let site =
-		StandardSitePublish::publication(&world, &publishing, &records).await?;
+	let site = StandardSitePublish::publication(&caller, &publishing, &records)
+		.await?;
 	let mut wanted = Vec::new();
 	for page in &publishing.pages {
 		let published = publishing.published(&records, page)?;
@@ -117,7 +117,7 @@ pub async fn StandardSitePublish(
 impl StandardSitePublish {
 	/// Converge the publication record, answering the address it lives at.
 	async fn publication(
-		world: &AsyncWorld,
+		caller: &AsyncEntity,
 		publishing: &Publishing,
 		records: &StandardSiteRecords,
 	) -> Result<AtUri> {
@@ -132,10 +132,12 @@ impl StandardSitePublish {
 		{
 			icon.upload(&publishing.pds).await?;
 		}
-		let tones = world
-			.with(|world: &mut World| {
-				world
-					.get_resource::<ThemeTones>()
+		// the tones of the publishing route's own theme
+		let entity = caller.id();
+		let tones = caller
+			.world()
+			.with(move |world: &mut World| {
+				ScopeAnchor::get::<ThemeTones>(world, entity)
 					.cloned()
 					.unwrap_or_default()
 			})

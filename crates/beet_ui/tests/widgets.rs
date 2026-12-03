@@ -243,10 +243,13 @@ fn head_marks_noindex() {
 #[beet_core::test]
 fn head_tints_with_the_theme() {
 	let mut world = layout_world();
-	world.insert_resource(ThemeTones::new(&Theme {
-		color: Srgba::hex("#006c4f").unwrap().into(),
-		..default()
-	}));
+	RootScope::insert(
+		&mut world,
+		ThemeTones::new(&Theme {
+			color: Srgba::hex("#006c4f").unwrap().into(),
+			..default()
+		}),
+	);
 	let root = world.spawn_template(rsx! { <Head/> }).unwrap().id();
 	render_html(&mut world, root)
 		.as_str()
@@ -265,7 +268,8 @@ fn head_tints_with_the_theme() {
 #[beet_core::test]
 fn head_without_a_theme_omits_the_tint() {
 	let mut world = layout_world();
-	world.remove_resource::<Theme>();
+	let root = RootScope::entity(&mut world);
+	world.entity_mut(root).remove::<ThemeTones>();
 	let root = world.spawn_template(rsx! { <Head/> }).unwrap().id();
 	render_html(&mut world, root)
 		.as_str()

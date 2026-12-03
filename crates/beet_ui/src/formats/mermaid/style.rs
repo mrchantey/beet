@@ -142,9 +142,7 @@ mod test {
 		let css = app
 			.world_mut()
 			.run_system_once(|style: StyleQuery| {
-				style
-					.build_css(
-						&CssBuilder::default()
+				style.build_css(style.root().unwrap(), &CssBuilder::default()
 							.with_format_variables(FormatVariables::short()),
 					)
 					.unwrap()

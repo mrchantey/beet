@@ -63,7 +63,7 @@ impl InlineStyle {
 			// the rule lands synchronously where it can, as a `<Rule>`'s does:
 			// a stylesheet baked later in the same build reads the rule set
 			// before any command flush
-			if let Some(mut rules) = world.get_resource_mut::<RuleSet>()
+			if let Some(mut rules) = RuleSet::scope_mut(&mut world, cx.entity)
 				&& !rules.has_inline(rule.selector())
 			{
 				rules.try_insert_inline(rule.clone());
@@ -158,8 +158,8 @@ mod test {
 
 		// a matching one-off rule landed in the RuleSet with the parsed
 		// declarations, identical to what `inline_class!` would register.
-		let rule = world
-			.resource::<RuleSet>()
+		let rule = RootScope::get::<RuleSet>(&world)
+			.unwrap()
 			.rules()
 			.find(|rule| rule.selector() == &selector)
 			.unwrap();
@@ -206,8 +206,8 @@ mod test {
 		matches!(class, ClassName::Inline(_)).xpect_true();
 		// and its declarations landed in the live RuleSet.
 		let selector = Selector::Class(class.as_selector());
-		world
-			.resource::<RuleSet>()
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
 			.rules()
 			.find(|rule| rule.selector() == &selector)
 			.unwrap()
@@ -253,7 +253,7 @@ mod test {
 		let second = class_of(kids[1]);
 		first.clone().xpect_not_eq(second.clone());
 		// and both one-off rules landed (the second was previously clobbered).
-		let rule_set = world.resource::<RuleSet>();
+		let rule_set = RootScope::get::<RuleSet>(&world).unwrap();
 		let width_of = |class: ClassName| {
 			rule_set
 				.rules()
@@ -302,8 +302,8 @@ mod test {
 			.next()
 			.unwrap()
 			.clone();
-		loaded
-			.resource::<RuleSet>()
+		RootScope::get::<RuleSet>(&loaded)
+			.unwrap()
 			.rules()
 			.find(|rule| {
 				rule.selector() == &Selector::Class(class.as_selector())

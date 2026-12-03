@@ -1,6 +1,7 @@
-//! `Stylesheet` widget — emits the active rule set as an inline `<style>`.
+//! `Stylesheet` widget — emits the rule set its scope resolves as an inline
+//! `<style>`.
 //!
-//! Web target only: it reads the global [`RuleSet`](crate::style) at scene
+//! Web target only: it reads the [`RuleSet`] layers of its scope at scene
 //! build via [`StyleQuery`] and bakes the built CSS into a `<style>` element,
 //! so callers drop it into the document `<head>` instead of hand-assembling a
 //! `<style>{css}</style>` string. A rule registered after the bake (an async
@@ -12,13 +13,19 @@ use crate::style::FormatVariables;
 use crate::style::StyleQuery;
 use beet_core::prelude::*;
 
-/// Emits the CSS built from the active rule set as an inline `<style>` element.
+/// Emits the CSS built from the rule set its scope resolves as an inline
+/// `<style>` element, so a page under a themed subtree carries that subtree's
+/// tones.
 ///
 /// `minify` toggles whitespace stripping (off by default, for readable dev
 /// output). Variable names use [`FormatVariables::short`].
 #[template(system)]
-pub fn Stylesheet(#[prop] minify: bool, style: StyleQuery) -> impl Bundle {
-	let css = bake(&style, minify);
+pub fn Stylesheet(
+	#[prop] minify: bool,
+	entity: Entity,
+	style: StyleQuery,
+) -> impl Bundle {
+	let css = bake(&style, entity, minify);
 	rsx! {
 		<style {BakedStylesheet { minify }}>{css}</style>
 	}
@@ -41,35 +48,35 @@ impl BakedStylesheet {
 	}
 }
 
-/// The rule set as css, empty on a build failure (logged).
-fn bake(style: &StyleQuery, minify: bool) -> String {
+/// The rule set `entity` resolves as css, empty on a build failure (logged).
+fn bake(style: &StyleQuery, entity: Entity, minify: bool) -> String {
 	style
-		.build_css(&BakedStylesheet::builder(minify))
+		.build_css(entity, &BakedStylesheet::builder(minify))
 		.unwrap_or_else(|err| {
 			error!("Stylesheet: failed to build css: {err}");
 			String::new()
 		})
 }
 
-/// Re-bake every [`BakedStylesheet`] when the rule set changed since this last
+/// Re-bake every [`BakedStylesheet`] when a rule set changed since this last
 /// ran, so a rule registered after a sheet was built is in it. Runs in
 /// `PostParseTree`, and through [`settle_stylesheets`] before a one-shot
 /// render, which builds a page between frames.
 pub(crate) fn refresh_stylesheets(
-	rule_set: Res<RuleSet>,
+	changed: Query<(), Changed<RuleSet>>,
 	// the style query reads every `Value`, the bake lands after it
 	mut params: ParamSet<(StyleQuery, Query<&mut Value>)>,
-	sheets: Query<(&BakedStylesheet, &Children)>,
+	sheets: Query<(Entity, &BakedStylesheet, &Children)>,
 ) {
-	if !rule_set.is_changed() {
+	if changed.is_empty() {
 		return;
 	}
 	let baked: Vec<(Entity, String)> = sheets
 		.iter()
-		.filter_map(|(sheet, children)| {
+		.filter_map(|(entity, sheet, children)| {
 			children
 				.first()
-				.map(|text| (*text, bake(&params.p0(), sheet.minify)))
+				.map(|text| (*text, bake(&params.p0(), entity, sheet.minify)))
 		})
 		.collect();
 	for (text, css) in baked {
@@ -79,9 +86,8 @@ pub(crate) fn refresh_stylesheets(
 	}
 }
 
-/// Bring every [`BakedStylesheet`] up to the rule set before a one-shot
-/// render. A no-op in a world without one (a sheet only bakes where the style
-/// resources are).
+/// Bring every [`BakedStylesheet`] up to its rule set before a one-shot
+/// render. A no-op in a world without one.
 pub(crate) fn settle_stylesheets(world: &mut World) {
 	if world
 		.query_filtered::<(), With<BakedStylesheet>>()

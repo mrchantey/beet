@@ -128,7 +128,7 @@ mod test {
 		count: usize,
 	) -> (World, Vec<Entity>) {
 		let mut world = CharcellPlugin::world();
-		world.get_resource_or_init::<RuleSet>().extend_rules(rules);
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		let grid = world
 			.spawn((
 				Buffer::new(size).into_double_buffer(),
@@ -183,8 +183,7 @@ mod test {
 	#[beet_core::test]
 	fn fragment_wrapped_cells_flow_as_tracks() {
 		let mut world = CharcellPlugin::world();
-		world
-			.get_resource_or_init::<RuleSet>()
+		RootScope::get_or_init::<RuleSet>(&mut world)
 			.extend_rules(vec![grid_rule()]);
 		// a `.grid` whose four cells are nested under one tag-less wrapper (children,
 		// no `Element`), exactly the shape `Vec::into_snippet` lowers to.
@@ -222,8 +221,7 @@ mod test {
 	#[beet_core::test]
 	fn collected_vec_grid_cells_paint_as_tracks() {
 		let mut world = CharcellPlugin::world();
-		world
-			.get_resource_or_init::<RuleSet>()
+		RootScope::get_or_init::<RuleSet>(&mut world)
 			.extend_rules(vec![grid_rule()]);
 		// 12 cols over 12 cells = 1-cell tracks, so each digit lands on its own column
 		world.spawn((

@@ -1,13 +1,13 @@
-//! [`ThemeTones`]: every tone of the palettes the active [`Theme`] seeds, the
-//! one place they are computed.
+//! [`ThemeTones`]: every tone of the palettes a [`Theme`] seeds, the one place
+//! they are computed.
 //!
 //! The color maths runs once per theme, as the theme lands, into the
-//! [`ThemeTones`] resource, and everything drawing in the brand colors reads
-//! it rather than recomputing: the `:root` tone declarations the css bake and
-//! the charcell cascade resolve, a role resolved outside the cascade
-//! ([`ThemeTones::resolve`]: a browser tint, a social card, a syndicated
-//! record), a page's scripts (`<ThemeData/>`) and a derived file's script (a
-//! logo drawn in the brand), which names the resource as its input.
+//! [`ThemeTones`] beside it, and everything drawing in the brand colors reads
+//! them from its scope rather than recomputing: the `:root` tone declarations
+//! the css bake and the charcell cascade resolve, a role resolved outside the
+//! cascade ([`ThemeTones::resolve`]: a browser tint, a social card, a
+//! syndicated record), a page's scripts (`<ThemeData/>`) and a derived file's
+//! script (a logo drawn in the brand), which names the tones as its input.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
 use crate::style::material::themes;
@@ -65,9 +65,11 @@ impl ThemePalette {
 	];
 }
 
-/// Every tone 0 to 100 of the seven tonal palettes the active [`Theme`] seeds,
-/// with each palette's key color, kept current by [`MaterialStylePlugin`] as
-/// the theme changes.
+/// Every tone 0 to 100 of the seven tonal palettes a [`Theme`] seeds, with
+/// each palette's key color, kept current beside it by
+/// [`MaterialStylePlugin`](crate::style::material::MaterialStylePlugin) as
+/// the theme changes, and so scoped as the theme is: read through
+/// `ScopedQuery<&ThemeTones>` from the entity that asks.
 ///
 /// Each key color holds its own hue and chroma across its ramp, and an unset
 /// key falls back to the seed-derived [`CorePalette`], so a bare
@@ -79,10 +81,10 @@ impl ThemePalette {
 /// Serializes as an object of hex ramps keyed by [`ThemePalette::name`] in
 /// [`ThemePalette::ALL`] order, so a script reads `tones.neutral_light[94]`,
 /// and the same theme serializes to the same bytes, so a derived file may name
-/// the resource as an input.
-#[derive(Debug, Clone, PartialEq, Resource, Reflect)]
+/// the tones as an input, read from its own scope.
+#[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(opaque)]
-#[reflect(Resource, Default, Serialize)]
+#[reflect(Component, Default, Serialize, Derived)]
 // a short stable path, since a derived file names its inputs by path
 #[type_path = "beet_ui"]
 pub struct ThemeTones(Vec<(ThemePalette, ThemeRamp)>);

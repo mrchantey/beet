@@ -3,17 +3,19 @@ use beet_ui::prelude::style::*;
 use beet_ui::prelude::*;
 
 fn main() {
-	App::new()
-		.insert_resource(material::Theme {
-			color: palettes::basic::YELLOW.into(),
-			..default()
-		})
-		.add_plugins((material::MaterialStylePlugin, LogPlugin::default()))
-		.add_systems(Startup, setup)
-		.run();
+	let mut app = App::new();
+	app.add_plugins((material::MaterialStylePlugin, LogPlugin::default()))
+		.add_systems(Startup, setup);
+	RootScope::insert(app.world_mut(), material::Theme {
+		color: palettes::basic::YELLOW.into(),
+		..default()
+	});
+	app.run();
 }
 
-fn setup(ruleset: Res<RuleSet>, query: StyleQuery) -> Result {
+fn setup(query: StyleQuery) -> Result {
+	let root = query.root()?;
+	let ruleset = query.rule_set(root);
 	let ruleset_path =
 		AbsPath::new_workspace_rel("target/examples/style/ruleset.json")
 			.unwrap();
@@ -25,6 +27,7 @@ fn setup(ruleset: Res<RuleSet>, query: StyleQuery) -> Result {
 	info!("Ruleset written to: {}", ruleset_path);
 
 	let css = query.build_css(
+		root,
 		&CssBuilder::default()
 			// .with_format_variables(FormatVariables::Full),
 			// .with_format_variables(FormatVariables::Hash { min_len: 1 }),

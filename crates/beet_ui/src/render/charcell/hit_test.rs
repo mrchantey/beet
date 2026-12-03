@@ -509,10 +509,8 @@ mod test {
 	#[beet_core::test]
 	fn deeper_box_wins_over_painted_ancestor() {
 		let mut host = TestHost::sized(UVec2::new(20, 4));
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				// the rail: a full-width container that paints a background
 				Rule::class("rail").with_value(
 					common_props::BackgroundColor,
@@ -522,7 +520,8 @@ mod test {
 				// so the rail's fill shows through its empty cells
 				Rule::class("link")
 					.with_value(common_props::DisplayProp, Display::Block),
-			]);
+			],
+		);
 		host.spawn_content(rsx! {
 			<div class="rail"><a class="link" href="/x">"hi"</a></div>
 		});
@@ -614,13 +613,12 @@ mod test {
 	#[beet_core::test]
 	fn full_width_block_is_hit_past_its_text() {
 		let mut host = logging_host();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("row")
 					.with_value(common_props::DisplayProp, Display::Block),
-			]);
+			],
+		);
 		let row = host
 			.app
 			.world_mut()
@@ -720,14 +718,13 @@ mod test {
 	#[beet_core::test]
 	fn wheel_scrolls_hovered_container() {
 		let mut host = logging_host();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("scroller")
 					.with_value(common_props::Height, Length::Rem(3.))
 					.with_value(common_props::OverflowYProp, Overflow::Scroll),
-			]);
+			],
+		);
 		let content = host
 			.app
 			.world_mut()
@@ -762,14 +759,13 @@ mod test {
 	#[beet_core::test]
 	fn click_in_scrolled_container_uses_transform() {
 		let mut host = logging_host();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("scroller")
 					.with_value(common_props::Height, Length::Rem(3.))
 					.with_value(common_props::OverflowYProp, Overflow::Scroll),
-			]);
+			],
+		);
 		let scroller = host
 			.app
 			.world_mut()
@@ -853,14 +849,13 @@ mod test {
 		let mut host = TestHost::new();
 		// the host itself is the page scrollport: a viewport-height scroll container
 		// whose content overflows. No pointer ever moves, so nothing is hovered.
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("page")
 					.with_value(common_props::Height, Length::Rem(4.))
 					.with_value(common_props::OverflowYProp, Overflow::Scroll),
-			]);
+			],
+		);
 		let body: String = (0..30)
 			.map(|i| format!("r{i}"))
 			.collect::<Vec<_>>()
@@ -906,17 +901,16 @@ mod test {
 	#[beet_core::test]
 	fn focused_field_keeps_horizontal_arrows() {
 		let mut host = TestHost::sized(UVec2::new(20, 6));
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				// a page scrollport that can move on both axes
 				Rule::class("page")
 					.with_value(common_props::Width, Length::Rem(10.))
 					.with_value(common_props::Height, Length::Rem(3.))
 					.with_value(common_props::OverflowXProp, Overflow::Scroll)
 					.with_value(common_props::OverflowYProp, Overflow::Scroll),
-			]);
+			],
+		);
 		// long unbroken rows, so the page overflows on both axes.
 		let row: String =
 			('a'..='z').chain('A'..='Z').cycle().take(78).collect();
@@ -1005,15 +999,12 @@ mod test {
 		host.app
 			.add_plugins(crate::style::material::MaterialStylePlugin::default());
 		// a long duration holds the transition mid-flight however slow the step
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
-				Rule::new().with_selector(Selector::tag("a")).with_value(
-					common_props::TransitionDurationProp,
-					Duration::from_secs(60),
-				),
-			]);
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![Rule::new().with_selector(Selector::tag("a")).with_value(
+				common_props::TransitionDurationProp,
+				Duration::from_secs(60),
+			)],
+		);
 		host.spawn_content(rsx! { <div><a href="/x">"link"</a></div> });
 		host.step();
 		let link = host
@@ -1116,10 +1107,8 @@ mod test {
 	#[beet_core::test]
 	fn wheel_falls_through_non_scrollable_inner_container() {
 		let mut host = TestHost::new();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				// the outer page: short, scrollable, its content overflows.
 				Rule::class("outer")
 					.with_value(common_props::Height, Length::Rem(4.))
@@ -1129,7 +1118,8 @@ mod test {
 				Rule::class("inner")
 					.with_value(common_props::Height, Length::Rem(20.))
 					.with_value(common_props::OverflowYProp, Overflow::Auto),
-			]);
+			],
+		);
 		let content = host
 			.app
 			.world_mut()
@@ -1166,14 +1156,13 @@ mod test {
 	#[beet_core::test]
 	fn horizontal_wheel_scrolls_wide_container() {
 		let mut host = TestHost::new();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("wide")
 					.with_value(common_props::Width, Length::Rem(8.))
 					.with_value(common_props::OverflowXProp, Overflow::Scroll),
-			]);
+			],
+		);
 		let wide: String =
 			('a'..='z').chain('A'..='Z').cycle().take(80).collect();
 		host.spawn_content(rsx! { <div class="wide"><pre>{wide}</pre></div> });
@@ -1286,10 +1275,8 @@ mod test {
 	#[beet_core::test]
 	fn release_lands_on_the_pressed_entity_after_a_reflow() {
 		let mut host = logging_host();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				// one control per row
 				Rule::new()
 					.with_selector(
@@ -1307,7 +1294,8 @@ mod test {
 						common_props::BorderColorProp,
 						Color::srgb(1., 1., 1.),
 					),
-			]);
+			],
+		);
 		host.spawn_content(rsx! {
 			<div>
 				<button>"menu"</button>

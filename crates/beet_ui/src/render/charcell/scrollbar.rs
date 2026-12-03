@@ -510,7 +510,7 @@ mod test {
 		offset: IVec2,
 	) -> Buffer {
 		let mut world = CharcellPlugin::world();
-		world.get_resource_or_init::<RuleSet>().extend_rules(rules);
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		let body: String = (0..lines)
 			.map(|i| format!("r{i}"))
 			.collect::<Vec<_>>()
@@ -601,7 +601,7 @@ mod test {
 	#[beet_core::test]
 	fn horizontal_scroll_shifts_content() {
 		let mut world = CharcellPlugin::world();
-		world.get_resource_or_init::<RuleSet>().extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
 			Rule::class("scroller")
 				.with_value(common_props::Width, Length::Rem(6.))
 				.with_value(common_props::Height, Length::Rem(3.))
@@ -646,7 +646,7 @@ mod test {
 	fn horizontal_bar_adds_a_row_below_auto_height_content() {
 		let render = |body: &str| {
 			let mut world = CharcellPlugin::world();
-			world.get_resource_or_init::<RuleSet>().extend_rules(vec![
+			RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
 				Rule::class("scroller")
 					.with_value(common_props::OverflowXProp, Overflow::Auto),
 			]);

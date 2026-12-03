@@ -13,6 +13,7 @@
 //! # Entity Utilities
 //!
 //! - [`AncestorQuery`] - Query entities through ancestor relationships
+//! - [`ScopedQuery`] - A component resolved by ancestry, the [`RootScope`]'s where none declares one
 //! - [`EntityTargetEvent`] - Events targeting specific entities
 //! - [`SubtreeTrigger`] - Fire one event across a subtree, deepest first
 //! - [`Group`] - Ordered membership beside the hierarchy, run by `RunGroup`
@@ -60,6 +61,7 @@ mod group;
 pub mod hook_ext;
 mod install;
 mod required_field;
+mod scoped_query;
 mod subtree_trigger;
 #[cfg(all(
 	feature = "bevy_async",
@@ -104,6 +106,7 @@ pub use perf_log::*;
 #[cfg(feature = "std")]
 pub use pretty_tracing::*;
 pub use required_field::*;
+pub use scoped_query::*;
 pub use subtree_trigger::*;
 #[cfg(all(
 	feature = "bevy_async",

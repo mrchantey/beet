@@ -19,35 +19,37 @@ use beet::prelude::style::*;
 use beet::prelude::*;
 
 fn main() {
-	App::new()
-		.insert_resource(material::Theme {
-			color: palettes::basic::YELLOW.into(),
-			..default()
-		})
-		.add_plugins((
-			MinimalPlugins,
-			LogPlugin::default(),
-			ServerPlugin::default(),
-			material::MaterialStylePlugin,
-		))
-		.add_systems(Startup, |mut commands: Commands| {
-			// the server owns the run, its dispatch host is the child
-			commands.spawn((
-				HttpServer::default(),
-				children![Handler.into_action()],
-				CallOnReady::on_spawn(),
-			));
-		})
-		.run();
+	let mut app = App::new();
+	app.add_plugins((
+		MinimalPlugins,
+		LogPlugin::default(),
+		ServerPlugin::default(),
+		material::MaterialStylePlugin,
+	))
+	.add_systems(Startup, |mut commands: Commands| {
+		// the server owns the run, its dispatch host is the child
+		commands.spawn((
+			HttpServer::default(),
+			children![Handler.into_action()],
+			CallOnReady::on_spawn(),
+		));
+	});
+	RootScope::insert(app.world_mut(), material::Theme {
+		color: palettes::basic::YELLOW.into(),
+		..default()
+	});
+	app.run();
 }
 
 /// Handler function that generates a Material Design 3 styled page.
 #[action]
 fn Handler(
-	_cx: In<ActionContext<Request>>,
+	cx: In<ActionContext<Request>>,
 	query: StyleQuery,
 ) -> Result<Response> {
+	// the sheet of the theme the handler's scope resolves, the root's here
 	let css = query.build_css(
+		cx.id(),
 		&CssBuilder::default()
 			// .with_format_variables(FormatVariables::Full),
 			// .with_format_variables(FormatVariables::Hash { min_len: 1 }),

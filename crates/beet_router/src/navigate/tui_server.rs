@@ -126,14 +126,27 @@ async fn start_tui(
 	// together by `render_terminal`), a child of the server so it goes with it
 	// (as an ssh session's surface goes with its connection). Spawned with a
 	// "Loading…" placeholder and *without* the navigator yet, so the first frames
-	// paint loading rather than a blank screen. `--color-scheme` pins the session
-	// scheme app-wide.
+	// paint loading rather than a blank screen. `--color-scheme` pins the scheme
+	// of the theme the server's scope declares.
 	let server = entity.id();
 	let host = entity
 		.world()
 		.with(move |world: &mut World| {
 			if let Some(scheme) = scheme {
-				world.get_resource_or_init::<Theme>().scheme = scheme;
+				match ScopeAnchor::scope::<Theme>(world, server) {
+					Some(scope) => {
+						if let Some(mut theme) = world.get_mut::<Theme>(scope) {
+							theme.scheme = scheme;
+						}
+					}
+					// a world declaring no theme pins it on the root's default
+					None => {
+						RootScope::insert(world, Theme {
+							scheme,
+							..default()
+						});
+					}
+				}
 			}
 			let host = world
 				.spawn((

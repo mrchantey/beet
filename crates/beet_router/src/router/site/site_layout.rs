@@ -57,17 +57,19 @@ use beet_ui::prelude::Reset;
 /// [`RequestContextStack`]).
 #[template(system)]
 pub fn SiteLayout(
+	entity: Entity,
 	stack: Res<RequestContextStack>,
-	// the app-wide scheme default a TUI session seeds from `--color-scheme` (see
-	// `TuiServer`); the web ignores it and follows the OS. `RouterPlugin` inits
-	// `Theme`, so this resolves even without `MaterialStylePlugin`.
-	theme: Res<Theme>,
+	// the scheme default a TUI session seeds from `--color-scheme` (see
+	// `TuiServer`), the theme's of the layout's scope; the web ignores it and
+	// follows the OS.
+	themes: ScopedQuery<&Theme>,
 ) -> impl Bundle {
 	let cx = stack.current();
 	// `PAGE` plus the resolved scheme class (an explicit `?color-scheme=` on both
 	// targets, else the session default on the terminal, else none on the web so
 	// `color_scheme.js` follows the OS); shared with the help/not-found page.
-	let body_classes = PageClasses::resolve(cx.parts(), &theme);
+	let body_classes =
+		PageClasses::resolve(cx.parts(), themes.get(entity).ok());
 	// The web `<head>` chrome (the `<Stylesheet/>` CSS bake, preflight/reset,
 	// color-scheme script) is non-visual in the terminal, where `<head>` is
 	// `display: none`. Baking the whole rule set to CSS on every navigation is
@@ -173,15 +175,21 @@ impl PageClasses {
 	/// color-scheme class.
 	///
 	/// An explicit `?color-scheme=light|dark` pins the scheme on both targets;
-	/// absent it, a non-html target (the terminal) uses the session
-	/// [`Theme::scheme`] (defaulting to dark), and the web adds no class so its
-	/// `color_scheme.js` follows the OS. A bare-rendered page (eg the dev CLI
-	/// help, with no layout) is themed the same.
-	pub fn resolve(parts: &RequestParts, theme: &Theme) -> Classes {
+	/// absent it, a non-html target (the terminal) uses the [`Theme::scheme`]
+	/// of the page's scope, the default theme's (dark) where it has none, and
+	/// the web adds no class so its `color_scheme.js` follows the OS. A
+	/// bare-rendered page (eg the dev CLI help, with no layout) is themed the
+	/// same.
+	pub fn resolve(parts: &RequestParts, theme: Option<&Theme>) -> Classes {
 		let mut classes = Classes::new([classes::PAGE]);
 		let scheme = match ColorSchemeParams::of(parts) {
 			Some(scheme) => Some(scheme),
-			None if !parts.accepts(MediaType::Html) => Some(theme.scheme),
+			None if !parts.accepts(MediaType::Html) => {
+				Some(theme.map_or_else(
+					|| Theme::default().scheme,
+					|theme| theme.scheme,
+				))
+			}
 			None => None,
 		};
 		if let Some(scheme) = scheme {
@@ -463,20 +471,29 @@ mod test {
 		let has =
 			|classes: &Classes, name: &ClassName| classes.contains_name(name);
 		// a terminal request with no override → PAGE + the dark session default
-		let terminal =
-			PageClasses::resolve(&request("", MediaType::AnsiTerm), &theme);
+		let terminal = PageClasses::resolve(
+			&request("", MediaType::AnsiTerm),
+			Some(&theme),
+		);
 		has(&terminal, &classes::PAGE).xpect_true();
 		has(&terminal, &classes::DARK_SCHEME).xpect_true();
 		// the web adds no scheme class, leaving the OS to drive `color_scheme.js`
-		let web = PageClasses::resolve(&request("", MediaType::Html), &theme);
+		let web =
+			PageClasses::resolve(&request("", MediaType::Html), Some(&theme));
 		has(&web, &classes::PAGE).xpect_true();
 		has(&web, &classes::DARK_SCHEME).xpect_false();
 		has(&web, &classes::LIGHT_SCHEME).xpect_false();
 		// an explicit pin wins on both targets
 		let pinned = PageClasses::resolve(
 			&request("?color-scheme=light", MediaType::Html),
-			&theme,
+			Some(&theme),
 		);
 		has(&pinned, &classes::LIGHT_SCHEME).xpect_true();
+		// a page whose scope declares no theme wears the default's scheme
+		has(
+			&PageClasses::resolve(&request("", MediaType::AnsiTerm), None),
+			&classes::DARK_SCHEME,
+		)
+		.xpect_true();
 	}
 }

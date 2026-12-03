@@ -48,9 +48,10 @@ pub async fn ScriptDerivation(
 	};
 	let source = cx.input.get(&declaration.src).await?;
 	let derivation = declaration.derivation()?;
+	let entity = cx.id();
 	let input = cx
 		.world()
-		.with(move |world: &mut World| derivation.read_resources(world))
+		.with(move |world: &mut World| derivation.read_resources(world, entity))
 		.await?
 		.xmap(|resources| {
 			DrawingScript::input(Value::Map(default()), resources)
@@ -151,7 +152,7 @@ mod test {
 	) -> (World, Entity, BlobStore) {
 		let mut world =
 			(AsyncPlugin, material::MaterialStylePlugin).into_world();
-		world.insert_resource(theme);
+		RootScope::insert(&mut world, theme);
 		world.flush();
 		let store = BlobStore::temp();
 		let entity = world
@@ -199,12 +200,51 @@ mod test {
 			.unwrap()
 			.xpect_eq(Freshness::Fresh);
 		// a new theme is new tones, read as the freshness is checked
-		world.insert_resource(Theme::default());
+		RootScope::insert(&mut world, Theme::default());
 		world.flush();
 		ensure(&mut world, entity, &store)
 			.await
 			.unwrap()
 			.xpect_eq(Freshness::Revalued("ThemeTones".into()));
+	}
+
+	/// A declaration under a subtree declaring its own theme draws in that
+	/// theme's tones, not the root's, and a change to the root's leaves it
+	/// fresh.
+	#[beet_core::test]
+	async fn derives_in_its_scope() {
+		let (mut world, _, store) = setup(
+			"const Swatch = { files: (input) => ({ 'swatch.svg': `<rect fill=\"${input.ThemeTones.primary[40]}\"/>` }) };",
+		);
+		let theme = Theme {
+			primary: Some(Color::srgb_u8(0xaa, 0x22, 0x00)),
+			..default()
+		};
+		let fill = ThemeTones::new(&theme)
+			.tone(ThemePalette::Primary, 40)
+			.to_srgba()
+			.to_hex();
+		let scoped = world
+			.spawn((theme, children![ScriptDerivation {
+				src: SRC,
+				call: "Swatch.files".into(),
+				dir: fwd_path!("scoped"),
+				resources: vec!["ThemeTones".into()],
+			}]))
+			.flush();
+		let entity = world.entity(scoped).get::<Children>().unwrap()[0];
+		ensure(&mut world, entity, &store).await.unwrap();
+		str::from_utf8(
+			&store.get(&fwd_path!("scoped/swatch.svg")).await.unwrap(),
+		)
+		.unwrap()
+		.xpect_eq(format!("<rect fill=\"{fill}\"/>"));
+		RootScope::insert(&mut world, Theme::default());
+		world.flush();
+		ensure(&mut world, entity, &store)
+			.await
+			.unwrap()
+			.xpect_eq(Freshness::Fresh);
 	}
 
 	/// The logo the site publishes, drawn by its own script in its own theme

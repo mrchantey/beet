@@ -70,7 +70,9 @@ use beet_core::prelude::*;
 ///
 /// What a producer reads off the world rather than from a file is a value. A
 /// resource it reads whole (the theme's tones, the package) it names among its
-/// [`resources`](Self::resources), each read and digested as the file's
+/// [`resources`](Self::resources), each read from the declaring entity's scope
+/// ([`ReflectName::read_scoped`]), so a declaration under a themed subtree
+/// reads that subtree's tones, and digested as the file's
 /// freshness is checked, so nothing keeps them current between checks, and the
 /// producer reads the very same serialized form
 /// ([`read_resources`](Self::read_resources)) as its input. Anything else (a
@@ -99,8 +101,9 @@ pub struct Derivation {
 	/// digest, stamped onto each regeneration's [`Provenance`].
 	pub values: Vec<ProvenanceValue>,
 	/// The resources the producer reads, each by the name it is declared by,
-	/// short or full: read as the file's freshness is checked and stamped as a
-	/// value of that name.
+	/// short or full: a world resource, or a scoped component read from the
+	/// declaring entity's scope ([`ReflectName::read_scoped`]), read as the
+	/// file's freshness is checked and stamped as a value of that name.
 	pub resources: Vec<ReflectName>,
 	/// The verb that alone writes this file, ie `publish`, or `None` when any
 	/// ensure step may: `<Derive/>` skips a file one names, so a deploy
@@ -146,25 +149,32 @@ impl Derivation {
 		self.with_resource(ReflectName::of::<T>())
 	}
 
-	/// Each declared [`resource`](Self::resources) as `world` holds it now,
-	/// serialized, by the name declaring it: a resource absent from the world
-	/// reads as [`Value::Null`], so its arrival changes the file's freshness.
+	/// Each declared [`resource`](Self::resources) as `world` holds it now for
+	/// the declaring `entity`, serialized, by the name declaring it: one
+	/// absent from the world reads as [`Value::Null`], so its arrival changes
+	/// the file's freshness.
 	///
 	/// # Errors
-	/// Errors when a name resolves to no registered resource.
+	/// Errors when a name resolves to no registered component or resource.
 	pub fn read_resources(
 		&self,
 		world: &World,
+		entity: Entity,
 	) -> Result<Vec<(ReflectName, Value)>> {
 		self.resources
 			.iter()
-			.map(|name| (name.clone(), name.read_resource(world)?).xok())
+			.map(|name| (name.clone(), name.read_scoped(world, entity)?).xok())
 			.collect()
 	}
 
-	/// This derivation with each of its resources read from `world` as a value.
-	fn with_resource_values(self, world: &World) -> Result<Self> {
-		self.read_resources(world)?.into_iter().try_fold(
+	/// This derivation with each of its resources read from `world` for the
+	/// declaring `entity` as a value.
+	fn with_resource_values(
+		self,
+		world: &World,
+		entity: Entity,
+	) -> Result<Self> {
+		self.read_resources(world, entity)?.into_iter().try_fold(
 			self,
 			|derivation, (name, value)| {
 				derivation
@@ -187,7 +197,7 @@ impl Derivation {
 					.ok_or_else(|| {
 						bevyhow!("entity {entity} declares no derivation")
 					})?
-					.with_resource_values(world)
+					.with_resource_values(world, entity)
 			})
 			.await
 	}
@@ -976,7 +986,7 @@ mod test {
 		world
 			.get::<Derivation>(entity)
 			.unwrap()
-			.read_resources(&world)
+			.read_resources(&world, entity)
 			.unwrap()
 			.xpect_eq(vec![(name, Value::Str("red".into()))]);
 	}

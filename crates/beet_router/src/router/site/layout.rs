@@ -191,7 +191,7 @@ fn wrap_content(
 	// the request's parts alone, so a layout's context has no surface.
 	let cx = RequestContext::of_route(world, parts, page_content, route)?;
 	let layout = RequestContextStack::scoped(world, cx, |world| {
-		build_layout(world, source, rendered)
+		build_layout(world, source, route, rendered)
 	})?;
 
 	// link the layout root to the transcluded content, distinct from the
@@ -211,6 +211,7 @@ fn wrap_content(
 /// Build `source` around `rendered`: the slot child carrying the content
 /// [`Portal`] spawns first, then the layout builds below the same entity, whose
 /// slot-resolution pass routes the content into the layout's default `<slot/>`.
+/// Anchored at `route`, so the layout resolves the route's theme and rules.
 ///
 /// Below it always, since a layout is a DOCUMENT: a passthrough whose whole body
 /// is `<slot/>` would otherwise land its `SlotTarget` on the very entity holding
@@ -218,13 +219,14 @@ fn wrap_content(
 fn build_layout(
 	world: &mut World,
 	source: LoadedTemplate,
+	route: Entity,
 	rendered: Entity,
 ) -> Result<Entity> {
 	let layout = world
-		.spawn(children![(
+		.spawn((ScopeAnchor(route), children![(
 			beet_ui::prelude::Portal::new(rendered),
 			SlotChild::new()
-		)])
+		)]))
 		.id();
 	source.build(&mut world.entity_mut(layout))?;
 	layout.xok()

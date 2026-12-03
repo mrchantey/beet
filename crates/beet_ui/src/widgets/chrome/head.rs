@@ -45,7 +45,8 @@ use beet_core::prelude::*;
 ///
 /// The social card renders only when the caller, the page or [`PackageConfig`]
 /// names one, so an app that has no card gets the small summary preview rather
-/// than a broken image, and the theme color only in a world with [`ThemeTones`].
+/// than a broken image, and the theme color only where its scope has
+/// [`ThemeTones`].
 #[template(system)]
 pub fn Head(
 	#[prop] fixed_scale: bool,
@@ -83,8 +84,9 @@ pub fn Head(
 	/// one.
 	#[prop]
 	social_image_alt: Option<String>,
+	entity: Entity,
 	pkg_config: Res<PackageConfig>,
-	tones: Option<Res<ThemeTones>>,
+	tones: ScopedQuery<&ThemeTones>,
 ) -> Result<impl Bundle> {
 	// every PWA/application value names the site, sourced from the package config.
 	let title = pkg_config.title.clone();
@@ -110,7 +112,7 @@ pub fn Head(
 	let social_image = social_image
 		.or_else(|| meta.social_image_url())
 		.or_else(|| pkg_config.social_image.clone());
-	let tints = tones.map(|tones| ThemeTints::new(&tones)).transpose()?;
+	let tints = tones.get(entity).ok().map(ThemeTints::new).transpose()?;
 	// a dated page is an ARTICLE to a crawler and to a link preview, which is
 	// what earns it a byline and a date in a search result; the `article:*`
 	// block hangs off that same fact rather than off a second switch.

@@ -1085,9 +1085,7 @@ mod test {
 			.entity_mut(host.host)
 			.insert(KittyGraphicsSupport { enabled: true });
 		// rules must be registered before the content resolves its styles
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut())
 			.extend_rules(rules);
 		host.spawn_content(content);
 		let image = decode_image(png_bytes(px.x, px.y), 1).expect("valid png");

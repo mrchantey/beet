@@ -130,13 +130,12 @@ mod test {
 	/// exceeds the eight rows on screen.
 	fn field_column(count: usize) -> TestHost {
 		let mut host = TestHost::sized(UVec2::new(20, 8));
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("form")
 					.with_value(common_props::OverflowYProp, Overflow::Scroll),
-			]);
+			],
+		);
 		host.spawn_content(rsx! {
 			<div class="form">
 				{(0..count)

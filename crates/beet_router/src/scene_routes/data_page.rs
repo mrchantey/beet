@@ -48,11 +48,15 @@ impl<T: 'static + Send + Sync + Serialize> DataPage<T> {
 		scene: impl 'static + Send + Sync + Bundle,
 		data: T,
 	) -> Result<Self> {
+		let anchor = caller.id();
 		let page = caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
-				let mut entity =
-					world.spawn_template(Snippet::from_bundle(scene))?;
+				// anchored at the route it answers for, so it wears that
+				// route's theme and rules
+				let mut entity = world.spawn_template(Snippet::from_bundle(
+					(ScopeAnchor(anchor), scene),
+				))?;
 				let id = entity.id();
 				PageRoot::insert(&mut entity, vec![id]);
 				Ok(PageRequest(id))

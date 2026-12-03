@@ -21,7 +21,9 @@ use bevy::ecs::world::DeferredWorld;
 /// what its [`Instance`] passed, with each of `overrides` assigned over them
 /// by field path, so a comparison picture overrides one field of the same
 /// value and never needs a second drawing: `overrides={{gap: 0}}`. Each of
-/// `resources` is handed beside `props` by name.
+/// `resources` is handed beside `props` by name, read from the picture's
+/// scope ([`ReflectName::read_scoped`]), so a picture under a themed subtree
+/// draws in that subtree's tones.
 ///
 /// The picture is a `data:` url, which the web shows as any image and a
 /// graphics terminal rasterises through its kitty path. The first drawing is
@@ -177,7 +179,7 @@ impl ScriptPicture {
 		let resources = picture
 			.resources
 			.iter()
-			.map(|name| (name.clone(), name.read_resource(world)?).xok())
+			.map(|name| (name.clone(), name.read_scoped(world, entity)?).xok())
 			.collect::<Result<Vec<_>>>()?;
 		DrawingScript::input(props, resources)
 	}
@@ -358,8 +360,7 @@ impl ScriptPicture {
 			.map(|picture| picture.resources.clone())
 			.unwrap_or_default()
 			.iter()
-			.filter_map(|name| name.resource_id(world))
-			.any(|id| changed(world.get_resource_change_ticks_by_id(id)))
+			.any(|name| changed(name.scoped_change_ticks(world, entity)))
 	}
 }
 

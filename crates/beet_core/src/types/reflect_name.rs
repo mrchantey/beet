@@ -1,5 +1,6 @@
 //! [`ReflectName`]: a type as reflection names it.
 use crate::prelude::*;
+use bevy::ecs::change_detection::ComponentTicks;
 use bevy::ecs::component::ComponentId;
 use bevy::reflect::TypePath;
 use bevy::reflect::TypePathTable;
@@ -74,46 +75,66 @@ impl ReflectName {
 		self.as_str() == path.path() || self.as_str() == path.short_path()
 	}
 
-	/// The [`ComponentId`] of the reflected resource this names in `world`,
-	/// `None` where it names none or the resource was never initialized, so
-	/// its change ticks can be read.
-	pub fn resource_id(&self, world: &World) -> Option<ComponentId> {
+	/// The entity holding the value this names for `entity`, with its
+	/// [`ComponentId`]: the nearest scope carrying it as a component
+	/// ([`ScopeAnchor::lineage`], the [`RootScope`] last), else the world's
+	/// resource. `None` where it names no registered component or resource, or
+	/// nothing holds one.
+	pub fn holder(
+		&self,
+		world: &World,
+		entity: Entity,
+	) -> Option<(Entity, ComponentId)> {
 		let registry = world.resource::<AppTypeRegistry>().read();
-		self.carried_registration(&registry)
-			.filter(|registration| {
-				registration.data::<ReflectResource>().is_some()
-			})
-			.and_then(|registration| {
-				world.components().get_id(registration.type_id())
-			})
+		let registration = self.carried_registration(&registry)?;
+		registration.data::<ReflectComponent>()?;
+		let id = world.components().get_id(registration.type_id())?;
+		ScopeAnchor::lineage(world, entity)
+			.into_iter()
+			.find(|scope| world.entity(*scope).contains_id(id))
+			.or_else(|| world.resource_entities().get(id))
+			.map(|holder| (holder, id))
 	}
 
-	/// The resource this names as `world` holds it now, serialized: a
-	/// resource absent from the world reads as [`Value::Null`], so its arrival
-	/// is a change of value.
+	/// The change ticks of the value this names for `entity`, see
+	/// [`holder`](Self::holder), so a reader can tell it changed.
+	pub fn scoped_change_ticks(
+		&self,
+		world: &World,
+		entity: Entity,
+	) -> Option<ComponentTicks> {
+		let (holder, id) = self.holder(world, entity)?;
+		world.entity(holder).get_change_ticks_by_id(id)
+	}
+
+	/// The value this names for `entity` ([`holder`](Self::holder)) as
+	/// `world` holds it now, serialized: one nothing holds reads as
+	/// [`Value::Null`], so its arrival is a change of value.
 	///
 	/// # Errors
-	/// Errors when this names no registered resource, or it does not
-	/// serialize.
+	/// Errors when this names no registered component or resource, or it does
+	/// not serialize.
 	#[cfg(feature = "serde")]
-	pub fn read_resource(&self, world: &World) -> Result<Value> {
+	pub fn read_scoped(&self, world: &World, entity: Entity) -> Result<Value> {
 		let registry = world.resource::<AppTypeRegistry>().read();
-		let registration = self
+		let reflect = self
 			.carried_registration(&registry)
-			.filter(|registration| {
-				registration.data::<ReflectResource>().is_some()
-			})
-			.ok_or_else(|| bevyhow!("`{self}` names no registered resource"))?;
-		match reflect_ext::reflect_resource(world, registration) {
-			Some(resource) => reflect_value_ext::reflect_to_value(
-				resource.as_partial_reflect(),
-				&registry,
-			)
+			.and_then(|registration| registration.data::<ReflectComponent>())
 			.ok_or_else(|| {
-				bevyhow!("the resource `{self}` does not serialize")
-			}),
-			None => Value::Null.xok(),
-		}
+				bevyhow!("`{self}` names no registered component or resource")
+			})?;
+		let Some((holder, _)) = self.holder(world, entity) else {
+			return Value::Null.xok();
+		};
+		reflect
+			.reflect(world.entity(holder))
+			.and_then(|value| {
+				reflect_value_ext::reflect_to_value(
+					value.as_partial_reflect(),
+					&registry,
+				)
+			})
+			.ok_or_else(|| bevyhow!("`{self}` does not serialize"))
 	}
 }
 

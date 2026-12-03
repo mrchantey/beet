@@ -1526,7 +1526,7 @@ mod tests {
 		content: impl Bundle,
 	) -> HashMap<String, IRect> {
 		let mut world = CharcellPlugin::world();
-		world.get_resource_or_init::<RuleSet>().extend_rules(rules);
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		world.spawn((Buffer::new(size).into_double_buffer(), content));
 		world.run_schedule(PostParseTree);
 		world

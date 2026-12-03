@@ -436,7 +436,7 @@ impl IslandScope {
 		world: &mut World,
 		island: Entity,
 	) -> Result<Option<Entity>> {
-		if !world.contains_resource::<RuleSet>()
+		if RootScope::get::<RuleSet>(world).is_none()
 			|| !world.contains_resource::<CssTokenMap>()
 		{
 			return Ok(None);
@@ -449,6 +449,7 @@ impl IslandScope {
 					.flat_map(|view| view.iter_classes().collect::<Vec<_>>())
 					.collect::<HashSet<_>>();
 				style.build_css_selecting(
+					island,
 					&CssBuilder::default()
 						.with_minify(true)
 						.with_format_variables(FormatVariables::short()),

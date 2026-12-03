@@ -486,8 +486,7 @@ impl CardSet {
 				})
 				.collect(),
 			logo: logo?,
-			tones: world
-				.get_resource::<ThemeTones>()
+			tones: ScopeAnchor::get::<ThemeTones>(world, cards)
 				.cloned()
 				.unwrap_or_default(),
 			package: world
@@ -1474,7 +1473,7 @@ mod test {
 		ensure(&mut world, cards, &store)
 			.await
 			.xpect_eq(Freshness::Revalued("assets/og/about.png".into()));
-		world.insert_resource(Theme {
+		RootScope::insert(&mut world, Theme {
 			color: Color::srgb(0.5, 0.2, 0.8),
 			..default()
 		});

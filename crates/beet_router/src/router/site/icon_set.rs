@@ -120,12 +120,12 @@ pub async fn IconSet(
 		favicon,
 		favicon_dark,
 	};
+	let entity = cx.id();
 	let (tones, package) = cx
 		.world()
-		.with(|world: &mut World| {
+		.with(move |world: &mut World| {
 			(
-				world
-					.get_resource::<ThemeTones>()
+				ScopeAnchor::get::<ThemeTones>(world, entity)
 					.cloned()
 					.unwrap_or_default(),
 				world
@@ -790,7 +790,7 @@ mod test {
 	async fn regenerates_a_rebrand() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
 		ensure(&mut world, entity, &store).await;
-		world.insert_resource(Theme {
+		RootScope::insert(&mut world, Theme {
 			primary: Some(Color::srgb_u8(0xaa, 0x22, 0x00)),
 			..default()
 		});

@@ -3,28 +3,32 @@ use crate::style::material::*;
 use crate::style::*;
 use beet_core::prelude::*;
 
-/// The active theme: the key colors seeding the Material palettes plus the
-/// app-wide [`ColorScheme`] default for non-web targets.
+/// A theme: the key colors seeding the Material palettes plus the default
+/// [`ColorScheme`] for non-web targets, scoped by ancestry like the
+/// [`RuleSet`] it colors.
 ///
 /// [`Theme::color`] is the seed every unset key derives from, so a bare
-/// `<Theme color=../>` generates a whole palette from one brand color. A brand
-/// that has picked its own key colors overrides them individually, and the
-/// neutral key is split per mode so a light scheme can be cream while its dark
-/// twin is a near-black of its own (see [`ThemeTones`]). The scheme is
-/// the session default a non-html target (the terminal) falls back to when a
-/// request pins none, eg seeded from a `--color-scheme` CLI argument by the live
-/// TUI.
+/// `Theme { color: .. }` generates a whole palette from one brand color. A
+/// brand that has picked its own key colors overrides them individually, and
+/// the neutral key is split per mode so a light scheme can be cream while its
+/// dark twin is a near-black of its own (see [`ThemeTones`]). The scheme is
+/// the default a non-html target (the terminal) falls back to when a request
+/// pins none, eg seeded from a `--color-scheme` CLI argument by the live TUI.
 ///
-/// Declared in markup as `<Theme color="#006c4f" secondary="#f028a8"/>` — the
-/// resolver patches the live resource exactly like `<PackageConfig/>` — or
-/// inserted in Rust. A change recomputes [`ThemeTones`], whose change rewrites
-/// the `:root` tone declarations, so the web CSS bake, the charcell cascade and
-/// every reader of the tones recolor from the same keys.
+/// # Scope
 ///
-/// Always present once [`MaterialStylePlugin`] is added (it `init_resource`s the
-/// default), so consumers read `Res<Theme>` directly.
-#[derive(Debug, Clone, PartialEq, Resource, Reflect)]
-#[reflect(Resource, Default)]
+/// A theme covers the subtree of the entity carrying it, read through
+/// `ScopedQuery<&Theme>` from the entity that asks, and the [`RootScope`]'s
+/// covers every tree declaring none: [`MaterialStylePlugin`] gives the root
+/// the default. Declared in markup as a spread on the root of what it themes,
+/// ie `<CliServer {Theme{color: "#006c4f", secondary: "#f028a8"}}>`, or
+/// inserted in Rust. It requires a [`RuleSet`] of its own, the layer its
+/// [`ThemeTones`] write their `:root` tones into, so the web css bake, the
+/// charcell cascade and every reader of the tones recolor from the same keys,
+/// under that subtree alone.
+#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(RuleSet)]
 // a short stable path, since a browser preferences document keys it by path
 #[type_path = "beet_ui"]
 pub struct Theme {
@@ -106,9 +110,9 @@ impl ThemeTints {
 	}
 }
 
-/// Installs the Material rule set. The palette keys and scheme are owned by the
-/// [`Theme`] resource (insert it before adding this plugin to override the
-/// default), the only way to configure them.
+/// Installs the Material rule set into the [`RootScope`]'s [`RuleSet`] and
+/// gives the root the default [`Theme`], which a subtree overrides by
+/// carrying its own.
 #[derive(Default)]
 pub struct MaterialStylePlugin;
 
@@ -116,15 +120,14 @@ impl Plugin for MaterialStylePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<CssPlugin>()
 			.register_type::<(Theme, ThemeTones)>()
-			.init_resource::<Theme>()
 			.add_observer(derive_on_insert);
-		// Extend the existing rule set rather than replacing it, so the prose
+		// Extend the root's rule set rather than replacing it, so the prose
 		// `default_element_rules` seeded by `StylePlugin` (em → italic, h1 →
 		// bold, code/a → inline, …) survive alongside the Material rules. The
-		// color-DEPENDENT `:root` tones are written by `rebuild_theme_tones`
-		// (run below), keyed off the live `Theme`; only the color-INDEPENDENT
-		// half (scheme/opacity/typography/geometry/motion) merges in here.
-		let mut rules = app.world_mut().get_resource_or_init::<RuleSet>();
+		// color-DEPENDENT `:root` tones are written per theme by
+		// `rebuild_theme_tones`; only the color-INDEPENDENT half
+		// (scheme/opacity/typography/geometry/motion) merges in here.
+		let mut rules = RootScope::get_or_init::<RuleSet>(app.world_mut());
 		rules
 			.default_rule_mut()
 			.push_declarations(scheme_independent_declarations());
@@ -133,68 +136,89 @@ impl Plugin for MaterialStylePlugin {
 			.get_resource_or_init::<CssTokenMap>()
 			.extend(default_token_map());
 
-		// Derive `ThemeTones` from `Theme`, then the `:root` tones from
-		// `ThemeTones`, on every change: an insert or a late `<Theme>` patch
-		// derives at once (`derive_on_insert`), so a derived file naming the
-		// tones reads them current, and a mutation in place at the next of two
-		// schedules, one source of truth (`ThemeTones`):
+		// Derive each theme's `ThemeTones`, then its layer's `:root` tones from
+		// them, on every change: an insert or a late `<Theme>` patch derives at
+		// once (`derive_on_insert`), so a derived file naming the tones reads
+		// them current, and a mutation in place at the next of two schedules,
+		// one source of truth (`ThemeTones`):
 		// - `PostParseTree` before the cascade reads the rule set — recolors the
 		//   charcell render (every terminal render runs this schedule on demand).
 		// - `PreUpdate` — recolors a pure-web build, whose HTML/CSS bake does not
 		//   run `PostParseTree`, before the first request reads the rule set.
-		let tones = || {
-			(
-				derive_theme_tones.run_if(resource_changed::<Theme>),
-				rebuild_theme_tones.run_if(resource_changed::<ThemeTones>),
-			)
-				.chain()
-		};
+		let tones = || (derive_theme_tones, rebuild_theme_tones).chain();
 		app.add_systems(PostParseTree, tones().before(ResolveStylesSet))
 			.add_systems(PreUpdate, tones());
-		// seed the tones now from the same systems, so the rule set carries them
-		// immediately — before any schedule runs (eg a `with_state` style query,
-		// or a web bake reading the rule set on the very first request).
-		app.world_mut()
-			.run_system_cached(derive_theme_tones)
-			.unwrap();
-		app.world_mut()
-			.run_system_cached(rebuild_theme_tones)
-			.unwrap();
+		// give the root its default theme, whose insert observer derives the
+		// tones into the root's layer at once, before any schedule runs (eg a
+		// `with_state` style query, or a web bake on the very first request)
+		if RootScope::get::<Theme>(app.world()).is_none() {
+			RootScope::insert(app.world_mut(), Theme::default());
+		}
+		app.world_mut().flush();
 	}
 }
 
-/// Compute [`ThemeTones`] from the live [`Theme`] keys, leaving an unchanged
-/// result untouched so nothing downstream re-runs.
+/// Compute the [`ThemeTones`] of every theme changed since the last run,
+/// leaving an unchanged result untouched so nothing downstream re-runs.
 fn derive_theme_tones(
 	mut commands: Commands,
-	theme: Res<Theme>,
-	tones: Option<ResMut<ThemeTones>>,
+	mut themes: Query<
+		(Entity, &Theme, Option<&mut ThemeTones>),
+		Changed<Theme>,
+	>,
 ) {
-	let derived = ThemeTones::new(&theme);
+	for (entity, theme, tones) in themes.iter_mut() {
+		let derived = ThemeTones::new(theme);
+		match tones {
+			Some(mut tones) => {
+				tones.set_if_neq(derived);
+			}
+			None => {
+				commands.entity(entity).insert(derived);
+			}
+		}
+	}
+}
+
+/// Derive a [`Theme`]'s tones and write them into its layer the moment it is
+/// inserted, a `<Theme>` patch included, so whatever reads them next, a
+/// derivation or a bake, reads them current.
+fn derive_on_insert(
+	ev: On<Insert<Theme>>,
+	mut themes: Query<(&Theme, &mut RuleSet, Option<&mut ThemeTones>)>,
+	mut commands: Commands,
+) -> Result {
+	let (theme, mut rules, tones) = themes.get_mut(ev.entity)?;
+	let derived = ThemeTones::new(theme);
+	write_tones(&derived, &mut rules);
 	match tones {
 		Some(mut tones) => {
 			tones.set_if_neq(derived);
 		}
-		None => commands.insert_resource(derived),
+		None => {
+			commands.entity(ev.entity).insert(derived);
+		}
+	}
+	Ok(())
+}
+
+/// Rewrite the `:root` palette tones of each layer whose [`ThemeTones`]
+/// changed since the last run.
+fn rebuild_theme_tones(
+	mut themes: Query<(&ThemeTones, &mut RuleSet), Changed<ThemeTones>>,
+) {
+	for (tones, mut rules) in themes.iter_mut() {
+		write_tones(tones, &mut rules);
 	}
 }
 
-/// [`derive_theme_tones`] the moment a [`Theme`] is inserted, a `<Theme>`
-/// patch included.
-fn derive_on_insert(_ev: On<Insert<Theme>>, mut commands: Commands) {
-	commands.run_system_cached(derive_theme_tones);
-}
-
-/// Rewrite the `:root` palette tones from the live [`ThemeTones`].
+/// Write `tones` into the `:root` default of `rules`.
 ///
-/// The tones are the only color-dependent piece of the `:root` default; this
-/// writes their ~95 tone declarations into the default rule, keyed by token so
-/// it overwrites in place (idempotent — the scheme/opacity/typography keys are
-/// untouched). Runs whenever [`ThemeTones`] changes.
-pub(crate) fn rebuild_theme_tones(
-	tones: Res<ThemeTones>,
-	mut rules: ResMut<RuleSet>,
-) {
+/// The tones are the only color-dependent piece of a theme's `:root` default;
+/// this writes their ~95 tone declarations into the default rule, keyed by
+/// token so it overwrites in place (idempotent — the
+/// scheme/opacity/typography keys are untouched).
+fn write_tones(tones: &ThemeTones, rules: &mut RuleSet) {
 	rules
 		.default_rule_mut()
 		.push_declarations(Rule::new().with_extend(tones.declarations()));
@@ -251,7 +275,8 @@ mod tests {
 	#[beet_core::test]
 	fn material_rule_set() {
 		MaterialStylePlugin::world()
-			.with_state::<Res<RuleSet>, _>(|rules| {
+			.with_state::<ScopedQuery<&RuleSet>, _>(|rules| {
+				let rules = rules.root().unwrap();
 				// OnPrimary lives in the scheme rules (and the light `:root`
 				// default), so some rule resolves it
 				rules
@@ -306,15 +331,16 @@ mod tests {
 	fn theme_recolors_root_tones() {
 		let violet = seeded(Color::srgb(0.5, 0.0, 1.0));
 		let mut world = MaterialStylePlugin::world();
-		world.insert_resource(violet.clone());
+		RootScope::insert(&mut world, violet.clone());
 		world.flush();
-		world
-			.resource::<ThemeTones>()
+		RootScope::get::<ThemeTones>(&world)
+			.unwrap()
 			.clone()
 			.xpect_eq(ThemeTones::new(&violet));
 		world.run_system_cached(rebuild_theme_tones).unwrap();
 
-		world.with_state::<Res<RuleSet>, _>(|rules| {
+		world.with_state::<ScopedQuery<&RuleSet>, _>(|rules| {
+			let rules = rules.root().unwrap();
 			let root = rules.default_rule();
 			// every tone the seed produces is resident in the `:root` default
 			ThemeTones::new(&violet)
@@ -389,7 +415,7 @@ mod tests {
 			..default()
 		};
 		let mut world = MaterialStylePlugin::world();
-		world.insert_resource(theme.clone());
+		RootScope::insert(&mut world, theme.clone());
 		world.run_system_cached(rebuild_theme_tones).unwrap();
 		let light = world
 			.spawn((rsx! { <div/> }, Classes::new([classes::LIGHT_SCHEME])))
@@ -465,7 +491,7 @@ mod tests {
 	fn material_css() {
 		MaterialStylePlugin::world()
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(&default())
+				query.build_css(query.root().unwrap(), &default())
 			})
 			.xunwrap()
 			.xpect_contains(
@@ -483,7 +509,9 @@ mod tests {
 		let builder = CssBuilder::default()
 			.with_format_variables(FormatVariables::short());
 		MaterialStylePlugin::world()
-			.with_state::<StyleQuery, _>(|query| query.build_css(&builder))
+			.with_state::<StyleQuery, _>(|query| {
+				query.build_css(query.root().unwrap(), &builder)
+			})
 			.xunwrap()
 			.xpect_contains(".page")
 			.xpect_contains("var(--material-colors-background)")
@@ -573,7 +601,7 @@ mod tests {
 	#[beet_core::test]
 	fn scheme_gate_follows_the_nearest_scheme() {
 		let mut world = MaterialStylePlugin::world();
-		world.resource_mut::<RuleSet>().insert_rule(
+		RootScope::get_or_init::<RuleSet>(&mut world).insert_rule(
 			Rule::class("probe")
 				.with_scheme(ColorScheme::Dark)
 				.with_value(common_props::FontSize, Length::Rem(3.)),
@@ -697,5 +725,94 @@ mod tests {
 		// differing between schemes.
 		light_style.background.is_some().xpect_true();
 		(light_style.background != dark_style.background).xpect_true();
+	}
+
+	/// A theme's `Primary40` as the css bake writes it.
+	fn css_tone(theme: &Theme) -> String {
+		tone(theme, tones::Primary40)
+			.as_css_value()
+			.unwrap()
+			.to_string()
+	}
+
+	/// Two subtrees of one world, each declaring its own theme, resolve and
+	/// bake their own tones, on the terminal through the cascade and on the
+	/// web through their stylesheet, and a subtree declaring none the root's.
+	#[beet_core::test]
+	fn themes_scope_by_ancestry() {
+		let violet = seeded(Color::srgb(0.5, 0.0, 1.0));
+		let orange = seeded(Color::srgb(1.0, 0.5, 0.0));
+		let mut world = MaterialStylePlugin::world();
+		RootScope::get_or_init::<RuleSet>(&mut world).insert_rule(
+			Rule::tag("p")
+				.with_token(common_props::ForegroundColor, tones::Primary40)
+				.unwrap(),
+		);
+		// a `<section>` carrying `theme`, and the `<p>` it holds
+		let section = |world: &mut World, theme: Option<Theme>| {
+			let mut section = world.spawn(rsx! { <section><p/></section> });
+			if let Some(theme) = theme {
+				section.insert(theme);
+			}
+			let section = section.id();
+			world.flush();
+			let para = world.entity(section).get::<Children>().unwrap()[0];
+			(section, para)
+		};
+		let scopes = [
+			(section(&mut world, Some(violet.clone())), violet),
+			(section(&mut world, Some(orange.clone())), orange),
+			(section(&mut world, None), Theme::default()),
+		];
+		let builder = CssBuilder::default();
+		for ((section, para), theme) in scopes {
+			// the terminal: the cascade the charcell paint reads
+			world
+				.with_state::<RuleSetQuery, _>(|query| {
+					query
+						.resolve(
+							para,
+							common_props::ForegroundColor,
+							&mut default(),
+						)
+						.unwrap()
+				})
+				.xpect_eq(tone(&theme, tones::Primary40));
+			// the web: the stylesheet a page under the subtree bakes
+			world
+				.with_state::<StyleQuery, _>(|query| {
+					query.build_css(section, &builder)
+				})
+				.unwrap()
+				.xpect_contains(css_tone(&theme));
+		}
+	}
+
+	/// A theme changed in place recolors its own subtree at the next
+	/// schedule, leaving the root's tones alone.
+	#[beet_core::test]
+	fn a_scoped_theme_changes_in_place() {
+		let mut app = App::new();
+		app.add_plugins((StylePlugin, MaterialStylePlugin));
+		let world = app.world_mut();
+		let scoped = world.spawn(seeded(Color::srgb(0.5, 0.0, 1.0))).id();
+		world.flush();
+		let orange = seeded(Color::srgb(1.0, 0.5, 0.0));
+		*world.get_mut::<Theme>(scoped).unwrap() = orange.clone();
+		app.update();
+		let world = app.world();
+		world
+			.get::<RuleSet>(scoped)
+			.unwrap()
+			.default_rule()
+			.get_typed::<Color>(&tones::Primary40.into())
+			.unwrap()
+			.xpect_eq(tone(&orange, tones::Primary40));
+		RootScope::get::<RuleSet>(world)
+			.unwrap()
+			.default_rule()
+			.get_typed::<Color>(&tones::Primary40.into())
+			.unwrap()
+			.xpect_eq(tone(&Theme::default(), tones::Primary40));
 	}
 }

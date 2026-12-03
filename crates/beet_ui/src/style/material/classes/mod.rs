@@ -527,7 +527,9 @@ mod tests {
 	fn img_link_fallback_stays_off_the_web() {
 		(MaterialStylePlugin::default(), StylePlugin)
 			.into_world()
-			.with_state::<StyleQuery, _>(|query| query.build_css(&default()))
+			.with_state::<StyleQuery, _>(|query| {
+				query.build_css(query.root().unwrap(), &default())
+			})
 			.xunwrap()
 			// the shared hover affordance still reaches buttons and anchors
 			.xpect_contains("a:hover")

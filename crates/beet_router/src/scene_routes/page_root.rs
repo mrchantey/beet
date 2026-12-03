@@ -97,7 +97,8 @@ impl PageRoot {
 	/// Carry onto `root`, a page built detached from `route`, what a widget in
 	/// it resolves by self or ancestor lookup and would otherwise find by
 	/// walking to the router: the route's [`BlobStore`], its package's files
-	/// and the package its uses bind to, each where the route has it.
+	/// and the package its uses bind to, each where the route has it, and a
+	/// [`ScopeAnchor`] at the route, so its theme and rules are the route's.
 	pub(crate) fn carry(world: &mut World, route: Entity, root: Entity) {
 		let (store, package, linked) =
 			world.with_state::<(
@@ -112,6 +113,7 @@ impl PageRoot {
 				)
 			});
 		let mut root = world.entity_mut(root);
+		root.insert(ScopeAnchor(route));
 		if let Some(store) = store {
 			root.insert(store);
 		}

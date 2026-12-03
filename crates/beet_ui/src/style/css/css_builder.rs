@@ -454,25 +454,28 @@ mod tests {
 				.insert(common_props::ForegroundColor),
 		);
 
-		world.insert_resource(
-			RuleSet::default()
-				.with_token(colors::OnPrimary, tones::Primary20)
-				.unwrap()
-				.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
-				.unwrap()
-				.with_rule(
-					Rule::new()
-						.with_selector(Selector::class("color-primary"))
-						.with_token(
-							common_props::ForegroundColor,
-							colors::OnPrimary,
-						)
-						.unwrap(),
-				),
-		);
+		let root = world
+			.spawn((
+				RootScope,
+				RuleSet::default()
+					.with_token(colors::OnPrimary, tones::Primary20)
+					.unwrap()
+					.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
+					.unwrap()
+					.with_rule(
+						Rule::new()
+							.with_selector(Selector::class("color-primary"))
+							.with_token(
+								common_props::ForegroundColor,
+								colors::OnPrimary,
+							)
+							.unwrap(),
+					),
+			))
+			.id();
 		let _css = world
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(&test_builder())
+				query.build_css(root, &test_builder())
 			})
 			.xunwrap()
 			.xpect_snapshot();
@@ -492,31 +495,34 @@ mod tests {
 				.insert(ColorRoleProps),
 		);
 
-		world.insert_resource(
-			RuleSet::default()
-				.with_token(colors::Primary, tones::Primary80)
-				.unwrap()
-				.with_token(colors::OnPrimary, tones::Primary20)
-				.unwrap()
-				.with_value(colors::PrimaryRole, ColorRole {
-					background: colors::Primary.into(),
-					foreground: colors::OnPrimary.into(),
-				})
-				.unwrap()
-				.with_value(tones::Primary80, Color::srgb(0., 0.8, 0.))
-				.unwrap()
-				.with_value(tones::Primary20, Color::srgb(0., 0.2, 0.))
-				.unwrap()
-				.with_rule(
-					Rule::new()
-						.with_selector(Selector::class("primary-role"))
-						.with_token(ColorRoleProps, colors::PrimaryRole)
-						.unwrap(),
-				),
-		);
+		let root = world
+			.spawn((
+				RootScope,
+				RuleSet::default()
+					.with_token(colors::Primary, tones::Primary80)
+					.unwrap()
+					.with_token(colors::OnPrimary, tones::Primary20)
+					.unwrap()
+					.with_value(colors::PrimaryRole, ColorRole {
+						background: colors::Primary.into(),
+						foreground: colors::OnPrimary.into(),
+					})
+					.unwrap()
+					.with_value(tones::Primary80, Color::srgb(0., 0.8, 0.))
+					.unwrap()
+					.with_value(tones::Primary20, Color::srgb(0., 0.2, 0.))
+					.unwrap()
+					.with_rule(
+						Rule::new()
+							.with_selector(Selector::class("primary-role"))
+							.with_token(ColorRoleProps, colors::PrimaryRole)
+							.unwrap(),
+					),
+			))
+			.id();
 		world
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(&test_builder())
+				query.build_css(root, &test_builder())
 			})
 			.xunwrap()
 			.xpect_snapshot();
@@ -533,21 +539,24 @@ mod tests {
 		let color = |rule: Rule| {
 			rule.with_value(common_props::ForegroundColor, Color::BLACK)
 		};
-		world.insert_resource(
-			RuleSet::default().with_rules([
-				color(Rule::tag("p").with_origin(RuleOrigin::UserAgent)),
-				color(
-					Rule::tag("em")
-						.with_origin(RuleOrigin::UserAgent)
-						.with_media(MediaQuery::Print),
-				),
-				color(Rule::class("look").with_origin(RuleOrigin::Direct)),
-				color(Rule::class("theme")),
-			]),
-		);
+		let root = world
+			.spawn((
+				RootScope,
+				RuleSet::default().with_rules([
+					color(Rule::tag("p").with_origin(RuleOrigin::UserAgent)),
+					color(
+						Rule::tag("em")
+							.with_origin(RuleOrigin::UserAgent)
+							.with_media(MediaQuery::Print),
+					),
+					color(Rule::class("look").with_origin(RuleOrigin::Direct)),
+					color(Rule::class("theme")),
+				]),
+			))
+			.id();
 		world
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(&test_builder())
+				query.build_css(root, &test_builder())
 			})
 			.unwrap()
 			.xpect_contains("@layer user-agent {\n  p {\n    color: ")
@@ -576,24 +585,28 @@ mod tests {
 				.with_token(common_props::ForegroundColor, colors::OnPrimary)
 				.unwrap()
 		};
-		world.insert_resource(
-			RuleSet::default()
-				.with_token(colors::OnPrimary, tones::Primary20)
-				.unwrap()
-				.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
-				.unwrap()
-				.with_rule(rule("kept"))
-				.with_rule(rule("other")),
-		);
+		let root = world
+			.spawn((
+				RootScope,
+				RuleSet::default()
+					.with_token(colors::OnPrimary, tones::Primary20)
+					.unwrap()
+					.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
+					.unwrap()
+					.with_rule(rule("kept"))
+					.with_rule(rule("other")),
+			))
+			.id();
 		let whole = |world: &mut World| {
 			world.with_state::<StyleQuery, _>(|query| {
-				query.build_css(&test_builder())
+				query.build_css(root, &test_builder())
 			})
 		};
 		let fragment = |world: &mut World| {
 			world
 				.with_state::<StyleQuery, _>(|query| {
 					query.build_css_selecting(
+						root,
 						&test_builder(),
 						&HashSet::from_iter([SmolStr::new("kept")]),
 					)
@@ -608,7 +621,7 @@ mod tests {
 			.xnot()
 			.xpect_contains(":root");
 		whole(&mut world).unwrap().xpect_contains(kept.trim());
-		world.resource_mut::<RuleSet>().insert_rule(
+		world.get_mut::<RuleSet>(root).unwrap().insert_rule(
 			Rule::new()
 				.with_selector(Selector::class("broken"))
 				.with_token(ColorRoleProps, colors::PrimaryRole)

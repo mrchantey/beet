@@ -64,11 +64,12 @@ impl DeclaredRule {
 			};
 			// the rule must land synchronously: a `<Stylesheet/>` baked later in the
 			// same build reads the rule set before any command flush.
-			match world.get_resource_mut::<RuleSet>() {
+			// It lands in the nearest scope's rule set, so a package's rules
+			// style its own subtree alone.
+			match RuleSet::scope_mut(&mut world, cx.entity) {
 				Some(mut rules) => rules.insert_owned(Some(cx.entity), rule),
 				None => world.commands().queue(move |world: &mut World| {
-					world
-						.get_resource_or_init::<RuleSet>()
+					RootScope::get_or_init::<RuleSet>(world)
 						.insert_owned(Some(cx.entity), rule);
 				}),
 			}
@@ -77,9 +78,11 @@ impl DeclaredRule {
 
 	fn on_discard() -> impl FnOnce(DeferredWorld, HookContext) {
 		|mut world, cx| {
-			if let Some(mut rules) = world.get_resource_mut::<RuleSet>() {
-				rules.remove_owned(cx.entity);
-			}
+			// wherever it landed: the walk that found its scope may already
+			// be torn down
+			world.commands().queue(move |world: &mut World| {
+				RuleSet::remove_owned_anywhere(world, cx.entity);
+			});
 		}
 	}
 }
@@ -329,11 +332,11 @@ mod test {
 	/// the live [`RuleSet`] of a Material world.
 	fn rule_from(markup: &str) -> Rule {
 		let mut world = MaterialStylePlugin::world();
-		let before = world.resource::<RuleSet>().rules().count();
+		let before = RootScope::get::<RuleSet>(&world).unwrap().rules().count();
 		let body = BsxParser::body(&world, markup).unwrap();
 		world.spawn_template(body).unwrap();
-		world
-			.resource::<RuleSet>()
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
 			.rules()
 			.nth(before)
 			.cloned()
@@ -346,29 +349,37 @@ mod test {
 	#[beet_core::test]
 	fn rules_follow_their_declaring_scene() {
 		let mut world = MaterialStylePlugin::world();
-		let before = world.resource::<RuleSet>().rules().count();
+		let before = RootScope::get::<RuleSet>(&world).unwrap().rules().count();
 		let markup = r#"<Rule class="probe" display=Flex/>"#;
 		let spawn = |world: &mut World| {
 			let body = BsxParser::body(world, markup).unwrap();
 			world.spawn_template(body).unwrap().id()
 		};
 		let first = spawn(&mut world);
-		world
-			.resource::<RuleSet>()
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
 			.rules()
 			.count()
 			.xpect_eq(before + 1);
 		// a rebuild: the old scene goes, the new one declares the rule again
 		world.entity_mut(first).despawn();
-		world.resource::<RuleSet>().rules().count().xpect_eq(before);
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
+			.rules()
+			.count()
+			.xpect_eq(before);
 		let second = spawn(&mut world);
-		world
-			.resource::<RuleSet>()
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
 			.rules()
 			.count()
 			.xpect_eq(before + 1);
 		world.entity_mut(second).despawn();
-		world.resource::<RuleSet>().rules().count().xpect_eq(before);
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
+			.rules()
+			.count()
+			.xpect_eq(before);
 	}
 
 	/// The data [`Rule`] shares the `<Rule>` tag's short path once registered,
@@ -381,13 +392,13 @@ mod test {
 			.resource::<AppTypeRegistry>()
 			.write()
 			.register::<Rule>();
-		let before = world.resource::<RuleSet>().rules().count();
+		let before = RootScope::get::<RuleSet>(&world).unwrap().rules().count();
 		let body =
 			BsxParser::body(&world, r#"<Rule class="probe" display=Flex/>"#)
 				.unwrap();
 		world.spawn_template(body).unwrap();
-		world
-			.resource::<RuleSet>()
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
 			.rules()
 			.count()
 			.xpect_eq(before + 1);

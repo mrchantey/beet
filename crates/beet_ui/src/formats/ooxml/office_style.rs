@@ -674,19 +674,20 @@ impl OfficeLook {
 }
 
 impl OfficeStyleSheet {
-	/// The scheme a write resolves for: the request's `color-scheme` param,
-	/// else the theme's own, else the tree's own classes.
+	/// The scheme a write of `root` resolves for: the request's
+	/// `color-scheme` param, else that of the theme `root`'s scope declares,
+	/// else the tree's own classes.
 	pub fn scheme(
 		world: &World,
+		root: Entity,
 		request: &RequestParts,
 	) -> Option<ColorScheme> {
+		use crate::style::material::Theme;
 		request
 			.get_param("color-scheme")
 			.and_then(ColorScheme::parse)
 			.or_else(|| {
-				world
-					.get_resource::<crate::style::material::Theme>()
-					.map(|theme| theme.scheme)
+				ScopeAnchor::get::<Theme>(world, root).map(|theme| theme.scheme)
 			})
 	}
 
@@ -963,7 +964,7 @@ mod test {
 	#[beet_core::test]
 	fn print_rules_shape_a_print_write() {
 		let (mut world, root) = themed(rsx! { <div><p>"words"</p></div> });
-		world.resource_mut::<RuleSet>().extend_rules([
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules([
 			Rule::tag("p")
 				.with_media(MediaQuery::Print)
 				.with_canonical(FontWeight::Bold),
@@ -994,7 +995,7 @@ mod test {
 		let foreground = |options: OfficeReadOptions, look: &DirectLook| {
 			let (mut world, root) =
 				themed(rsx! { <div><p class="note">"x"</p></div> });
-			world.resource_mut::<RuleSet>().insert_rule(
+			RootScope::get_or_init::<RuleSet>(&mut world).insert_rule(
 				Rule::new()
 					.with_selector(Selector::AllOf(vec![
 						Selector::tag("p"),

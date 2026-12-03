@@ -36,7 +36,8 @@ pub struct NavigationError(pub String);
 /// Build the [`ErrorPage`] for `message` and bind it to the failing navigator's
 /// surface, so the live host paints it in place of the page that failed to load.
 ///
-/// `host` is the navigator's [`PageHost`] surface. Built through `spawn_template`
+/// `host` is the navigator's [`PageHost`] surface, which it is anchored at so
+/// it wears the surface's theme. Built through `spawn_template`
 /// (so its slots/lifecycle resolve) and marked [`DespawnAfterRender`] so it is
 /// cleaned up when the next navigation replaces it, exactly like a parsed or
 /// per-request page.
@@ -47,7 +48,10 @@ pub(crate) fn set_error_page(
 ) {
 	let message = message.into();
 	let page = world
-		.spawn_template(rsx! { <ErrorPage message=message.clone()/> })
+		.spawn_template(Snippet::from_bundle((
+			ScopeAnchor(host),
+			rsx! { <ErrorPage message=message.clone()/> },
+		)))
 		.map(|entity| entity.id());
 	match page {
 		Ok(page) => {
@@ -75,14 +79,18 @@ pub fn LoadingPage() -> impl Bundle {
 	}
 }
 
-/// Build the [`LoadingPage`] and bind it to `host` (a surface's [`PageHost`]), so
-/// the live host paints it until the first navigation replaces it. Mirrors
+/// Build the [`LoadingPage`] and bind it to `host` (a surface's [`PageHost`],
+/// its anchor), so the live host paints it until the first navigation
+/// replaces it. Mirrors
 /// [`set_error_page`]: built through `spawn_template` and marked
 /// [`DespawnAfterRender`] so the next page cleans it up.
 #[cfg(feature = "tui")]
 pub(crate) fn set_loading_page(world: &mut World, host: Entity) {
 	let page = world
-		.spawn_template(rsx! { <LoadingPage/> })
+		.spawn_template(Snippet::from_bundle((
+			ScopeAnchor(host),
+			rsx! { <LoadingPage/> },
+		)))
 		.map(|entity| entity.id());
 	match page {
 		Ok(page) => {

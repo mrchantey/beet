@@ -5,8 +5,9 @@
 // `LocalStorageStore` named `preferences` lays out its files (the key
 // `store:preferences:<path>`, the value base64), so a wasm runtime reads the
 // same document as an ordinary store file:
-// - `scene.json`: the scene body. Its `beet_ui::Theme` resource's `scheme`
-//   pins the scheme, `Light` or `Dark`; absent, the page follows the OS.
+// - `scene.json`: the scene body. The `scheme` of the `beet_ui::Theme` an
+//   entity of it carries pins the scheme, `Light` or `Dark`; absent, the page
+//   follows the OS.
 // - `tones.css`: palette tones a palette editor derived from the theme keys it
 //   stored, as css variable overrides, injected as written so applying them
 //   needs no color maths.
@@ -20,8 +21,9 @@
 // chrome it sits in does.
 //
 // `globalThis.beetPreferences` is the document's api for a page's scripts:
-// `read()`/`write(body)` the scene body, `setScheme("light" | "dark" | null)`,
-// `tones()`/`setTones(css | null)`, and `THEME`, the theme resource's key.
+// `read()`/`write(body)` the scene body, `themeOf(body)`/`setThemeOf(body,
+// theme)` its theme, `setScheme("light" | "dark" | null)`,
+// `tones()`/`setTones(css | null)`, and `THEME`, the theme's key.
 // Every change, a write in another tab included, dispatches
 // `beet-preferences` on `document`, and a change of the applied scheme, the
 // OS's included, `beet-color-scheme` with the `scheme` as its detail.
@@ -78,6 +80,28 @@
 		changed();
 	}
 
+	// the key of the entity carrying the theme, `undefined` when none does
+	function themeKey(body) {
+		return Object.keys(body.entities).find((key) => THEME in body.entities[key]);
+	}
+
+	// a copy of the stored theme, `{}` when the visitor stored none
+	function themeOf(body) {
+		return { ...body.entities[themeKey(body)]?.[THEME] };
+	}
+
+	// set the stored theme on its entity, an empty one removing it
+	function setThemeOf(body, theme) {
+		const key = themeKey(body);
+		if (Object.keys(theme).length) {
+			const next = Math.max(-1, ...Object.keys(body.entities).map(Number).filter(Number.isInteger)) + 1;
+			body.entities[key ?? String(next)] = { ...body.entities[key], [THEME]: theme };
+		} else if (key !== undefined) {
+			delete body.entities[key][THEME];
+			if (!Object.keys(body.entities[key]).length) delete body.entities[key];
+		}
+	}
+
 	// the page's own pin, `?color-scheme=light|dark`
 	function queryScheme() {
 		const value = new URLSearchParams(globalThis.location?.search).get(
@@ -88,18 +112,17 @@
 
 	// the stored pin, `null` to follow the OS
 	function storedScheme() {
-		const scheme = read().resources[THEME]?.scheme;
+		const scheme = themeOf(read()).scheme;
 		return scheme === "Light" ? "light" : scheme === "Dark" ? "dark" : null;
 	}
 
 	function setScheme(scheme) {
 		const body = read();
-		const theme = { ...body.resources[THEME] };
+		const theme = themeOf(body);
 		if (scheme === "light" || scheme === "dark") {
 			theme.scheme = scheme === "dark" ? "Dark" : "Light";
 		} else delete theme.scheme;
-		if (Object.keys(theme).length) body.resources[THEME] = theme;
-		else delete body.resources[THEME];
+		setThemeOf(body, theme);
 		write(body);
 	}
 
@@ -204,6 +227,8 @@
 		THEME,
 		read,
 		write,
+		themeOf,
+		setThemeOf,
 		setScheme,
 		tones: () => readFile(TONES),
 		setTones,

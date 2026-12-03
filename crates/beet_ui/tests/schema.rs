@@ -140,17 +140,12 @@ fn component_field_binds_document() {
 	world.update_local();
 
 	// the document value reached the component field.
-	let slider = root;
-	world
-		.entity(slider)
-		.get::<Dial>()
-		.unwrap()
-		.value
-		.xpect_eq(9);
+	let dial = root;
+	world.entity(dial).get::<Dial>().unwrap().value.xpect_eq(9);
 	// the binding components are present on the component entity.
-	world.entity(slider).contains::<FieldRef>().xpect_true();
+	world.entity(dial).contains::<FieldRef>().xpect_true();
 	world
-		.entity(slider)
+		.entity(dial)
 		.contains::<ReflectFieldRef>()
 		.xpect_true();
 }

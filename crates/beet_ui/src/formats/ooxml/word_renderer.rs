@@ -308,7 +308,7 @@ impl WordRenderer {
 		let mut media = MediaContext::new(Medium::Print).with_viewport(
 			MediaViewport::new(Self::CONTENT.x, Self::CONTENT.y),
 		);
-		if let Some(scheme) = OfficeStyleSheet::scheme(world, request) {
+		if let Some(scheme) = OfficeStyleSheet::scheme(world, root, request) {
 			media = media.with_scheme(scheme);
 		}
 		let styles = OfficeStyleSheet::resolve(world, root, media)?;

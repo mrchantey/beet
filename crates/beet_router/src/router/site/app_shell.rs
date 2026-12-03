@@ -41,11 +41,13 @@ use beet_ui::prelude::Reset;
 /// an app wraps its routes in it with `<Router {Layout(Template("AppShell"))}>`.
 #[template(system)]
 pub fn AppShell(
+	entity: Entity,
 	stack: Res<RequestContextStack>,
-	theme: Res<Theme>,
+	themes: ScopedQuery<&Theme>,
 ) -> impl Bundle {
 	let cx = stack.current();
-	let mut body_classes = PageClasses::resolve(cx.parts(), &theme);
+	let mut body_classes =
+		PageClasses::resolve(cx.parts(), themes.get(entity).ok());
 	body_classes.insert_class(APP_SHELL);
 	// the charset first: the response names none, and a browser reading utf-8
 	// as latin-1 renders every box-drawing guide and arrow as mojibake

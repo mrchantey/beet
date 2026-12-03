@@ -76,14 +76,14 @@ pub struct ResolvedFieldPath {
 /// share one walk. Splitting it out avoids borrowing all of [`DocumentQuery`]
 /// (with its [`Commands`]) in the resolve system.
 #[derive(SystemParam)]
-pub struct ScopeQuery<'w, 's> {
+pub struct DocumentScopeQuery<'w, 's> {
 	traverse: ElementTraverseQuery<'w, 's>,
 	scopes: Query<'w, 's, &'static DocumentScope>,
 	doc_refs: Query<'w, 's, &'static DocRef>,
 	documents: DocumentResolver<'w, 's>,
 }
 
-impl ScopeQuery<'_, '_> {
+impl DocumentScopeQuery<'_, '_> {
 	/// Accumulate the prefix of every [`DocumentScope`] opened on `document`,
 	/// walking `subject`'s ancestors inclusive. Outermost scope leads; a
 	/// `terminate` scope is collected, then the walk stops.
@@ -146,7 +146,7 @@ pub(super) fn resolve_field_path(
 	mut commands: Commands,
 	fields: Query<&FieldRef>,
 	docs: DocumentResolver,
-	resolver: ScopeQuery,
+	resolver: DocumentScopeQuery,
 ) -> Result {
 	let field = fields.get(ev.entity)?;
 	let document = docs.entity(ev.entity, &field.document);
@@ -199,7 +199,7 @@ pub(super) fn update_field_bindings(
 	children: Query<&Children>,
 	has_document: Query<(), With<Document>>,
 	docs: DocumentResolver,
-	resolver: ScopeQuery,
+	resolver: DocumentScopeQuery,
 	has_ref: Query<&FieldRef>,
 	links: Query<&FieldOf>,
 	mut resolved: Query<&mut ResolvedFieldPath>,

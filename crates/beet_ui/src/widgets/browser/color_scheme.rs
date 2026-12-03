@@ -16,10 +16,10 @@ use beet_core::prelude::*;
 /// `LocalStorageStore` named `preferences` lays out `scene.json`, beside a
 /// `tones.css` of palette overrides derived from it, so the browser applies
 /// them with no color maths and a wasm runtime reads the same document as an
-/// ordinary store file. The scheme is the stored [`Theme`]'s
-/// [`scheme`](Theme::scheme) (`{"beet_ui::Theme": {"scheme": "Dark"}}`),
-/// over the OS `prefers-color-scheme` and under a `?color-scheme=light|dark`
-/// pin, toggling the matching class on `<html>`.
+/// ordinary store file. The scheme is the [`scheme`](Theme::scheme) of the
+/// [`Theme`] one of its entities carries (`{"beet_ui::Theme": {"scheme":
+/// "Dark"}}`), over the OS `prefers-color-scheme` and under a
+/// `?color-scheme=light|dark` pin, toggling the matching class on `<html>`.
 ///
 /// `globalThis.beetPreferences` is the document's api for a page's scripts,
 /// `setColorScheme("light" | "dark" | null)` the scheme's, and a change in any
@@ -80,9 +80,10 @@ mod test {
 	use beet_scene::prelude::TemplateLoader;
 
 	/// The document the script and the site's editors write is an ordinary
-	/// scene: its theme loads onto the resource, each key the `Color` the
-	/// palette editor stores (whole channels written as json integers), and an entity of a type this world never
-	/// registered is held rather than refused.
+	/// scene: its theme loads onto an entity, each key the `Color` the
+	/// palette editor stores (whole channels written as json integers), and
+	/// an entity of a type this world never registered is held rather than
+	/// refused.
 	#[beet_core::test]
 	fn preferences_load_as_a_scene() {
 		// a runtime's world registers `Name`, never the site's own `Logo`
@@ -95,23 +96,23 @@ mod test {
 			.deserialize::<SceneBody>(
 				br##"{
 				"$type": "org.beet.scene#body",
-				"resources": {
-					"beet_ui::Theme": {
-						"scheme": "Light",
-						"primary": { "Srgba": { "red": 1, "green": 0, "blue": 0, "alpha": 1 } }
-					}
-				},
 				"entities": {
 					"0": {
 						"bevy_ecs::name::Name": "chunky",
 						"beet_site::Logo": { "gap": 0.3 }
+					},
+					"1": {
+						"beet_ui::Theme": {
+							"scheme": "Light",
+							"primary": { "Srgba": { "red": 1, "green": 0, "blue": 0, "alpha": 1 } }
+						}
 					}
 				}
 			}"##,
 			)
 			.unwrap();
 		let spawned = TemplateLoader::new(&mut world).load_body(&body).unwrap();
-		let theme = world.resource::<Theme>();
+		let theme = world.entity(spawned[1]).get::<Theme>().unwrap();
 		theme.scheme.xpect_eq(ColorScheme::Light);
 		theme.primary.xpect_eq(Some(Color::srgb_u8(255, 0, 0)));
 		let favorite = world.entity(spawned[0]);

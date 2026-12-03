@@ -71,7 +71,7 @@ pub struct DocumentQuery<'w, 's> {
 	declared: Query<'w, 's, (), With<DocConsumers>>,
 	/// Shared upward resolver for the [`DocumentScope`] prefix, so reads and
 	/// writes scope through the same walk.
-	scopes: ScopeQuery<'w, 's>,
+	scopes: DocumentScopeQuery<'w, 's>,
 	/// The one by-name and by-location schema namespace, so a document naming
 	/// its shape indirectly type-checks a write like an inline one.
 	schema_registry: Option<Res<'w, SchemaRegistry>>,

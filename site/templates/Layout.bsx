@@ -8,8 +8,9 @@ slot and replaces the `header`, to title it with the logo.
 The `head` slot carries the self hosted Inter the brand type names. The icons
 and the web app manifest are not listed here: the shell links them from the
 `<IconSet/>` `main.bsx` declares, so the links and the files cannot drift. The
-social card and the brand tint ride `<PackageConfig/>` and `<Theme/>` in
-`main.bsx` instead, since a crawler reads them as meta rather than links.
+social card and the brand tint ride `<PackageConfig/>` and the `Theme` the
+router in `main.bsx` carries instead, since a crawler reads them as meta
+rather than links.
 
 The font is served from our own bucket, not a CDN, so a visit costs no third
 party request and the site keeps working with the rest of the web unavailable.

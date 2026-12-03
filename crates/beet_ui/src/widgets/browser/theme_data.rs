@@ -5,9 +5,9 @@ use crate::style::StyleQuery;
 use crate::widgets::BakedStylesheet;
 use beet_core::prelude::*;
 
-/// Emits the active [`ThemeTones`] as `<script type="application/json"
-/// id="beet-theme">`, for a page whose scripts draw in or edit the brand
-/// colors: a logo designer, a palette editor.
+/// Emits the [`ThemeTones`] its scope resolves as `<script
+/// type="application/json" id="beet-theme">`, for a page whose scripts draw in
+/// or edit the brand colors: a logo designer, a palette editor.
 ///
 /// The object holds three maps, each keyed by [`ThemePalette::name`]:
 /// - `keys`: each palette's key color, the theme's own where it sets one.
@@ -20,10 +20,13 @@ use beet_core::prelude::*;
 /// Only a page asking for it carries it: the tones are a few kilobytes.
 #[template(system)]
 pub fn ThemeData(
-	tones: Res<ThemeTones>,
+	entity: Entity,
+	tones: ScopedQuery<&ThemeTones>,
 	style: StyleQuery,
 ) -> Result<impl Bundle> {
-	let names = style.variable_names(&BakedStylesheet::builder(false))?;
+	let tones = tones.get(entity)?;
+	let names =
+		style.variable_names(entity, &BakedStylesheet::builder(false))?;
 	let tokens = ThemeTones::tokens();
 	let mut keys = Map::default();
 	let mut variables = Map::default();
@@ -44,7 +47,7 @@ pub fn ThemeData(
 	}
 	let json = value!({
 		"keys": keys,
-		"tones": Value::from_serde(&*tones)?,
+		"tones": Value::from_serde(tones)?,
 		"variables": variables,
 	})
 	.to_json_string();

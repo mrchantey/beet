@@ -8,23 +8,18 @@ use beet_ui::style::common_props::ForegroundColor;
 use beet_ui::style::common_props::TextAlignProp;
 
 fn main() {
-	App::new()
-		.add_plugins((CharcellPlugin, RealtimeParsePlugin))
-		.insert_resource(
-			RuleSet::default().with_rule(
-				Rule::tag("h1")
-					.with_value(TextAlignProp, TextAlign::Center)
-					.with_value(FontWeightProp, FontWeight::Bold)
-					.with_value(
-						ForegroundColor,
-						palettes::tailwind::FUCHSIA_400,
-					)
-					.with_value(BackgroundColor, palettes::tailwind::GREEN_900),
-			),
-		)
+	let mut app = App::new();
+	app.add_plugins((CharcellPlugin, RealtimeParsePlugin))
 		.add_systems(Startup, setup)
-		.add_systems(PostParseTree, render.after(CharcellRenderSet))
-		.run();
+		.add_systems(PostParseTree, render.after(CharcellRenderSet));
+	RootScope::get_or_init::<RuleSet>(app.world_mut()).insert_rule(
+		Rule::tag("h1")
+			.with_value(TextAlignProp, TextAlign::Center)
+			.with_value(FontWeightProp, FontWeight::Bold)
+			.with_value(ForegroundColor, palettes::tailwind::FUCHSIA_400)
+			.with_value(BackgroundColor, palettes::tailwind::GREEN_900),
+	);
+	app.run();
 }
 
 fn setup(mut commands: Commands) {

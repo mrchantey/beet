@@ -160,8 +160,8 @@ impl ClassName {
 		})
 	}
 }
-/// Register a one-off `rule` keyed on `class` into the global [`RuleSet`] (only
-/// once) and add `class` to the element's [`Classes`].
+/// Register a one-off `rule` keyed on `class` into the element's nearest
+/// [`RuleSet`] (only once) and add `class` to the element's [`Classes`].
 ///
 /// The shared runtime of the `inline_class!` macro, [`InlineRule`] and the
 /// `bx:style` markup directive, each minting `class` from its declarations.
@@ -171,8 +171,14 @@ pub(crate) fn register_inline_rule(
 	class: ClassName,
 	rule: Rule,
 ) -> Result {
+	let id = entity.id();
 	entity.world_scope(move |world| {
-		let mut rule_set = world.get_resource_or_init::<RuleSet>();
+		let mut rule_set = match ScopeAnchor::scope::<RuleSet>(world, id) {
+			Some(scope) => world
+				.get_mut::<RuleSet>(scope)
+				.expect("the scope carries the rule set it was found by"),
+			None => RootScope::get_or_init::<RuleSet>(world),
+		};
 		// read before writing: a mutable touch marks the set changed, and a
 		// baked stylesheet re-bakes on that change
 		if !rule_set.has_inline(rule.selector()) {
@@ -256,7 +262,7 @@ impl InlineRule {
 			// the rule lands synchronously where it can, as an `InlineStyle`'s
 			// does: a stylesheet baked later in the same build reads the rule
 			// set before any command flush
-			if let Some(mut rules) = world.get_resource_mut::<RuleSet>()
+			if let Some(mut rules) = RuleSet::scope_mut(&mut world, cx.entity)
 				&& !rules.has_inline(rule.selector())
 			{
 				rules.try_insert_inline(rule.clone());

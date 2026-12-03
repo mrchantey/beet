@@ -313,8 +313,12 @@ binary serves the records and the comments (`atproto`).
 <!-- the provider addresses every stack below deploys into, resolved by
      ancestry: the region, the Cloudflare account and the `beet.org` zone,
      identifiers public in every dashboard url and so declared here rather
-     than read from anywhere -->
-<Router {(HelpHandler, AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"})}>
+     than read from anywhere. Beside them the brand palette, one key color per
+     Material palette, themed by ancestry over everything below: the served
+     pages, the terminal sessions and the derived logo, icons and cards. The
+     neutral is split per mode: light is the handout cream (print), dark is a
+     near-neutral ink. See docs/design/beet-branding. -->
+<Router {(HelpHandler, AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"}, Theme{color:"#006c4f", primary:"#006c4f", secondary:"#f028a8", tertiary:"#ea8a0c", neutral_light:"#f7edcf", neutral_dark:"#1b1c1c", neutral_variant:"#6a7772", error:"#de3730"})}>
 	<!-- this entry's own secrets document, `secrets.toml` beside this file,
 	     loaded into the process environment by the launch before this entry
 	     activates. Unconditional so its package record carries it; the
@@ -369,18 +373,6 @@ binary serves the records and the comments (`atproto`).
 	     the box, failing the serve rather than presenting a stranger's key -->
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, SshHostKeyRef($ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
-			<!-- the brand palette, one key color per Material palette. The neutral
-			     is split per mode: light is the handout cream (print), dark is a
-			     near-neutral ink. See docs/design/beet-branding. -->
-			<Theme
-				color="#006c4f"
-				primary="#006c4f"
-				secondary="#f028a8"
-				tertiary="#ea8a0c"
-				neutral_light="#f7edcf"
-				neutral_dark="#1b1c1c"
-				neutral_variant="#6a7772"
-				error="#de3730"/>
 			<Instance document="templates/Styles.bsx"/>
 			<Status/>
 			<AnalyticsBeacon/>

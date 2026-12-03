@@ -86,7 +86,7 @@ impl WorkbookRenderer {
 		request: &RequestParts,
 	) -> Result<Vec<u8>> {
 		let mut media = MediaContext::new(Medium::Screen);
-		if let Some(scheme) = OfficeStyleSheet::scheme(world, request) {
+		if let Some(scheme) = OfficeStyleSheet::scheme(world, root, request) {
 			media = media.with_scheme(scheme);
 		}
 		let styles = OfficeStyleSheet::resolve(world, root, media)?;

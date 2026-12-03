@@ -263,7 +263,7 @@ impl SourceFieldRef {
 /// within the same pass. A missing document or field is silently skipped.
 pub(super) fn sync_source_field_refs(
 	resolver: DocumentResolver,
-	scopes: ScopeQuery,
+	scopes: DocumentScopeQuery,
 	docs: Query<Ref<Document>>,
 	mut sources: Populated<(Entity, Ref<SourceFieldRef>, &mut Value)>,
 ) -> Result {

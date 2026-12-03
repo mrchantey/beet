@@ -552,11 +552,13 @@ async fn spawn_route_list(
 		inherited,
 		launch,
 	} = listing;
+	let anchor = caller.id();
 	caller
 		.world()
 		.with(move |world: &mut World| {
 			spawn_page(
 				world,
+				anchor,
 				&parts,
 				rsx! { <RouteList entries=entries inherited=inherited launch=launch/> },
 			)
@@ -573,11 +575,13 @@ async fn spawn_not_found(
 	notice: NotFoundNotice,
 ) -> Result<Entity> {
 	let parts = parts.clone();
+	let anchor = caller.id();
 	caller
 		.world()
 		.with(move |world: &mut World| {
 			let page = spawn_page(
 				world,
+				anchor,
 				&parts,
 				rsx! { <NotFoundPage notice=notice/> },
 			)?;
@@ -590,13 +594,18 @@ async fn spawn_not_found(
 }
 
 /// Spawn `body` inside a themed [`PageClasses`] root marked a self-referential
-/// [`PageRoot`], the shared tail of the two views above.
+/// [`PageRoot`], the shared tail of the two views above, anchored at the
+/// router `anchor` answers for so it wears that router's theme.
 fn spawn_page(
 	world: &mut World,
+	anchor: Entity,
 	parts: &RequestParts,
 	body: impl Bundle,
 ) -> Result<Entity> {
-	let page = PageClasses::resolve(parts, &world.resource::<Theme>().clone());
+	let page = (
+		PageClasses::resolve(parts, ScopeAnchor::get::<Theme>(world, anchor)),
+		ScopeAnchor(anchor),
+	);
 	let mut entity = world.spawn_template(rsx! { <div {page}>{body}</div> })?;
 	let id = entity.id();
 	PageRoot::insert(&mut entity, vec![id]);

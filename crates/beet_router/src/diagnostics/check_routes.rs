@@ -19,7 +19,7 @@ use beet_net::prelude::*;
 use beet_scene::prelude::*;
 use beet_ui::prelude::DocMeta;
 use beet_ui::prelude::DocMetaRules;
-use beet_ui::prelude::RuleSet;
+use beet_ui::style::StyleQuery;
 use std::sync::Arc;
 
 /// The outcome of a [`CheckReport::check_routes`] pass: every [`Diagnostic`] collected across
@@ -422,10 +422,15 @@ async fn build_and_scan(
 			world
 				.with(move |world: &mut World| {
 					// re-read the rule set *after* the build, so a `bx:style`/inline
-					// rule this route registered is present and not flagged unknown.
+					// rule this route registered is present and not flagged unknown,
+					// every layer of the page's scope as its stylesheet bakes them.
 					let rule_set = world
-						.get_resource::<RuleSet>()
-						.cloned()
+						.run_system_cached_with(
+							|In(content): In<Entity>, style: StyleQuery| {
+								style.rule_set(content).into_owned()
+							},
+							content,
+						)
 						.unwrap_or_default();
 					let diagnostics = render_diagnostics(
 						world,
@@ -531,8 +536,7 @@ mod test {
 			material::MaterialStylePlugin::default(),
 		)
 			.into_world();
-		world
-			.get_resource_or_init::<RuleSet>()
+		RootScope::get_or_init::<RuleSet>(&mut world)
 			.insert_rule(Rule::class("page"));
 		world
 	}

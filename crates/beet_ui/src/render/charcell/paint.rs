@@ -245,7 +245,7 @@ mod tests {
 				.with_value(common_props::OverflowYProp, overflow),
 		];
 		rules.extend(extra);
-		world.get_resource_or_init::<RuleSet>().extend_rules(rules);
+		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		// the container is wrapped so it is not the root (the root always fills the
 		// viewport, ignoring its own height); as a child its height: 2 constrains
 		// its rect, giving a real 2-row scrollport to clip against.

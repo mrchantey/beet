@@ -16,8 +16,9 @@ use std::collections::BTreeMap;
 ///
 /// `props` is the value being drawn, ie the props of the document a picture
 /// sits in, and each resource the consumer hands it sits beside `props` under
-/// the name it was declared by, serialized as the world holds it
-/// ([`ReflectName::read_resource`]), ie `input.ThemeTones.primary[40]`. The
+/// the name it was declared by, serialized as the consumer's scope holds it
+/// ([`ReflectName::read_scoped`]), ie `input.ThemeTones.primary[40]` in the
+/// theme of the subtree the declaration sits in. The
 /// call answers text, an svg, or an object of file path to text
 /// ([`Drawing`]). It declares no knobs, holds no defaults the caller cannot
 /// see and touches no DOM, and it runs with no `world` bridge, so a drawing

@@ -426,14 +426,13 @@ mod test {
 	/// A tall vertical scroll container (30 rows in a 6-row scrollport).
 	fn tall_scroller_host() -> TestHost {
 		let mut host = TestHost::new();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("scroller")
 					.with_value(common_props::Height, Length::Rem(6.))
 					.with_value(common_props::OverflowYProp, Overflow::Scroll),
-			]);
+			],
+		);
 		let body: String = (0..30)
 			.map(|i| format!("r{i}"))
 			.collect::<Vec<_>>()
@@ -492,14 +491,13 @@ mod test {
 	#[beet_core::test]
 	fn scrollbar_horizontal_track_click_pages() {
 		let mut host = TestHost::new();
-		host.app
-			.world_mut()
-			.get_resource_or_init::<RuleSet>()
-			.extend_rules(vec![
+		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+			vec![
 				Rule::class("wide")
 					.with_value(common_props::Width, Length::Rem(8.))
 					.with_value(common_props::OverflowXProp, Overflow::Scroll),
-			]);
+			],
+		);
 		// content wider than the 40-cell buffer, so it overflows horizontally.
 		let wide: String =
 			('a'..='z').chain('A'..='Z').cycle().take(60).collect();

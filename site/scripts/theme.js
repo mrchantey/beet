@@ -30,9 +30,10 @@ const BeetTheme = (() => {
 		return JSON.parse(element.textContent);
 	}
 
-	/** The stored theme resource, `{}` when the visitor stored none. */
+	/** The stored theme, `{}` when the visitor stored none. */
 	function stored() {
-		return globalThis.beetPreferences?.read().resources[beetPreferences.THEME] ?? {};
+		const preferences = globalThis.beetPreferences;
+		return preferences ? preferences.themeOf(preferences.read()) : {};
 	}
 
 	/**
@@ -101,16 +102,15 @@ const BeetTheme = (() => {
 	async function store(keys) {
 		const theme = server();
 		const body = beetPreferences.read();
-		const resource = { ...body.resources[beetPreferences.THEME] };
+		const own = beetPreferences.themeOf(body);
 		for (const palette of PALETTES) {
-			if (keys[palette] === theme.keys[palette].toLowerCase()) delete resource[palette];
-			else resource[palette] = toColor(keys[palette]);
+			if (keys[palette] === theme.keys[palette].toLowerCase()) delete own[palette];
+			else own[palette] = toColor(keys[palette]);
 		}
-		const own = PALETTES.some(palette => palette in resource);
-		if (Object.keys(resource).length) body.resources[beetPreferences.THEME] = resource;
-		else delete body.resources[beetPreferences.THEME];
+		const changed = PALETTES.some(palette => palette in own);
+		beetPreferences.setThemeOf(body, own);
 		// the tones first, so the write announcing the change applies them
-		const derived = own ? css(await tones(keys)) : null;
+		const derived = changed ? css(await tones(keys)) : null;
 		beetPreferences.setTones(derived);
 		beetPreferences.write(body);
 	}

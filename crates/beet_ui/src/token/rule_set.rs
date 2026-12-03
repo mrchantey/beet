@@ -1,10 +1,14 @@
 use crate::prelude::*;
+use alloc::borrow::Cow;
 use alloc::collections::VecDeque;
 use beet_core::prelude::*;
 #[cfg(feature = "serde")]
 use bevy::reflect::Typed;
 
-/// Global store of style [`Rule`]s.
+/// A store of style [`Rule`]s, scoped by ancestry: the [`RootScope`]'s holds
+/// every rule a plugin registers, and a subtree declaring its own lays it over
+/// the enclosing scope's, so its rules, and the `:root` tones its
+/// [`Theme`](crate::prelude::Theme) writes, apply under it alone.
 ///
 /// Holds an ordered list of matching rules plus a single `:root` default rule.
 /// The default rule is the **lowest-priority fallback**: the cascade only
@@ -13,7 +17,17 @@ use bevy::reflect::Typed;
 /// value baked into `:root`. Among the matching rules the highest
 /// [`RuleOrigin`] wins, then the most specific selector, and ties go to the
 /// later rule, mirroring CSS's cascade and source order.
-#[derive(Debug, Clone, Reflect, Resource)]
+///
+/// # Layers
+///
+/// An element resolves through every rule set from the root scope's to its
+/// nearest ([`ScopedQuery::scopes`]), as if they were one sheet in that order:
+/// a nearer layer's matching rule wins a tie with an outer one's, and its
+/// default declarations shadow the outer defaults key by key. A plugin
+/// extends the root's ([`RootScope::get_or_init`]), and a rule declared in a
+/// tree (a `<Rule>`, an inline class) lands in the nearest layer, so another
+/// package's subtree never sees it.
+#[derive(Debug, Clone, Reflect, Component)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct RuleSet {
 	/// The `:root` rule — the lowest-priority fallback, kept out of `rules` so
@@ -88,6 +102,57 @@ impl RuleSet {
 	/// Remove every rule `owner` declared, ie a despawned `<Rule>` element's.
 	pub fn remove_owned(&mut self, owner: Entity) {
 		self.rules.retain(|entry| entry.owner != Some(owner));
+	}
+
+	/// The one rule set `layers` resolve as, outermost first: their matching
+	/// rules in order, and their `:root` defaults merged with a nearer
+	/// layer's declaration shadowing an outer one's, what a stylesheet bakes.
+	/// A single layer is borrowed as is.
+	pub fn flatten<'a>(layers: &[&'a RuleSet]) -> Cow<'a, RuleSet> {
+		match layers {
+			[] => Cow::Owned(default()),
+			[layer] => Cow::Borrowed(*layer),
+			[outer, inner @ ..] => {
+				let mut flat = (*outer).clone();
+				for layer in inner {
+					flat.default_rule
+						.push_declarations(layer.default_rule.clone());
+					flat.rules.extend(layer.rules.iter().cloned());
+					flat.registered_inline
+						.extend(layer.registered_inline.iter().cloned());
+				}
+				Cow::Owned(flat)
+			}
+		}
+	}
+
+	/// Whether any rule here was declared by `owner`.
+	pub fn owns(&self, owner: Entity) -> bool {
+		self.rules.iter().any(|entry| entry.owner == Some(owner))
+	}
+
+	/// The rule set a rule `entity` declares lands in, its nearest scope's
+	/// ([`ScopeAnchor::scope`]), `None` in a world with no rule set at all.
+	/// Takes a [`DeferredWorld`] so a component hook registers synchronously,
+	/// before a stylesheet baked later in the same build reads it.
+	pub fn scope_mut<'w>(
+		world: &'w mut DeferredWorld,
+		entity: Entity,
+	) -> Option<Mut<'w, RuleSet>> {
+		let scope = ScopeAnchor::scope::<Self>(world, entity)?;
+		world.get_mut::<Self>(scope)
+	}
+
+	/// Remove every rule `owner` declared from whichever rule set holds them,
+	/// touching no other, so only that scope's stylesheets re-bake.
+	pub fn remove_owned_anywhere(world: &mut World, owner: Entity) {
+		let mut query = world.query::<&mut Self>();
+		for mut rule_set in query
+			.iter_mut(world)
+			.filter(|rule_set| rule_set.owns(owner))
+		{
+			rule_set.remove_owned(owner);
+		}
 	}
 	pub fn with_rule(mut self, rule: Rule) -> Self {
 		self.insert_rule(rule);
@@ -218,18 +283,16 @@ impl RuleSet {
 			.any(|scheme| *rule.selector() == Selector::class(scheme.class()))
 	}
 
-	/// The winning declaration of `key` among `scheme`'s class rules matching
-	/// `media`, as the root of a tree would resolve it carrying the scheme's
-	/// class alone.
-	fn scheme_value(
+	/// Indices (into [`Self::rules`]) of `scheme`'s class rules matching
+	/// `media`, as the root of a tree carrying the scheme's class alone would
+	/// match them.
+	fn scheme_rule_indices(
 		&self,
 		scheme: ColorScheme,
 		media: &MediaContext,
-		key: &Token,
-	) -> Result<&TokenValue> {
+	) -> Vec<usize> {
 		let selector = Selector::class(scheme.class());
-		let matched = self
-			.rules()
+		self.rules()
 			.enumerate()
 			.filter(|(_, rule)| {
 				*rule.selector() == selector
@@ -238,8 +301,7 @@ impl RuleSet {
 					})
 			})
 			.map(|(index, _)| index)
-			.collect::<Vec<_>>();
-		self.cascade_in(&matched, key)
+			.collect()
 	}
 
 	/// Whether any registered rule is gated on a viewport-width query
@@ -262,43 +324,22 @@ impl RuleSet {
 		})
 	}
 
-	/// Pick the winning declaration for `key` among the pre-matched rules. The
-	/// `:root` default rule is the lowest-priority fallback, applied by
-	/// [`RuleSetQuery`] after the ancestor walk, so a matching rule (eg
-	/// `.dark-scheme`) can override a `:root` default, mirroring CSS. The
-	/// highest [`RuleOrigin`] wins, then the most specific selector (class
-	/// beats tag); ties go to the later rule, mirroring CSS source order (and
-	/// the serialized stylesheet) so a theme override appended after another
-	/// author rule wins on both.
-	fn cascade_in(
-		&self,
-		matched: &[usize],
-		key: &Token,
-	) -> Result<&TokenValue> {
-		matched
-			.iter()
-			.filter_map(|&index| {
-				let rule = &self.rules[index].rule;
-				rule.get(key).ok().map(|value| {
-					((*rule.origin(), rule.selector().specificity()), value)
-				})
-			})
-			.reduce(|best, next| if next.0 >= best.0 { next } else { best })
-			.map(|(_, value)| value)
-			.ok_or_else(|| bevyhow!("no matching rule for token `{key}`"))
-	}
+	/// The matching rule at `index` (into [`Self::rules`]).
+	fn rule(&self, index: usize) -> &Rule { &self.rules[index].rule }
 }
 
 /// Within-pass cascade memo, owned by [`resolve_styles`] and fresh each pass so
-/// no stale value leaks across frames. Two caches collapse the cost:
+/// no stale value leaks across frames. Three caches collapse the cost:
 ///
 /// - `values`: `(Entity, Token)` -> resolved [`Value`] (`None` = no match). An
 ///   inherited token re-walked for every descendant becomes a single map hit
 ///   instead of another ancestor walk, the fix for the O(n²) inheritance blowup.
-/// - `matched_rules`: nearest-element [`Entity`] -> indices of the rules whose
-///   selector matches it. Resolving an element touches ~30 properties; without
-///   this each would re-scan all rules, so this runs the selector scan once per
+/// - `matched_rules`: nearest-element [`Entity`] -> the rules whose selector
+///   matches it. Resolving an element touches ~30 properties; without this
+///   each would re-scan all rules, so this runs the selector scan once per
 ///   element instead of once per property.
+/// - `layers`: [`Entity`] -> the rule sets it resolves through, so the scope
+///   walk runs once per entity, each reusing its parent's.
 #[derive(Default)]
 pub struct CascadeMemo {
 	/// The media every element resolves for, set by a pure resolve
@@ -308,16 +349,21 @@ pub struct CascadeMemo {
 	/// ancestor declaring one, so the surface walk runs once per entity.
 	mediums: HashMap<Entity, Medium>,
 	values: HashMap<(Entity, Token), Option<Value>>,
-	matched_rules: HashMap<Entity, Vec<usize>>,
+	/// element -> each matching rule as its layer's scope entity and its
+	/// index in that layer, outermost layer first, in source order.
+	matched_rules: HashMap<Entity, Vec<(Entity, usize)>>,
+	/// entity -> the scope entities of the rule sets it resolves through,
+	/// outermost (the root scope's) first.
+	layers: HashMap<Entity, Vec<Entity>>,
 	/// query [`Entity`] -> its nearest-ancestor element entity, so the
 	/// `get_in_ancestors` walk + [`ElementView`] build runs once per entity
 	/// rather than once per resolved property.
 	nearest_element: HashMap<Entity, Entity>,
-	/// Whether the rule set has any combinator (`>`/descendant) rule, resolved
-	/// once per pass. `None` until first computed; gates the ancestor-chain walk
-	/// so combinator-free rule sets pay nothing for it.
+	/// Whether any rule set has a combinator (`>`/descendant) rule, resolved
+	/// once per pass. `None` until first computed; gates the ancestor-chain
+	/// walk so combinator-free rule sets pay nothing for it.
 	has_combinators: Option<bool>,
-	/// Whether the rule set has any width-gated (`MaxWidth`) media rule,
+	/// Whether any rule set has a width-gated (`MaxWidth`) media rule,
 	/// resolved once per pass; gates the surface-viewport walk the same way
 	/// `has_combinators` gates the ancestor chain.
 	has_width_media: Option<bool>,
@@ -334,11 +380,12 @@ impl CascadeMemo {
 	}
 }
 
-/// The cascade: resolves a token for an entity through the [`RuleSet`], its
-/// ancestors and the `:root` default, reading the world and writing nothing.
+/// The cascade: resolves a token for an entity through the [`RuleSet`] layers
+/// of its scope, its ancestors and the `:root` defaults, reading the world and
+/// writing nothing.
 #[derive(SystemParam)]
 pub struct RuleSetQuery<'w, 's> {
-	rule_set: Res<'w, RuleSet>,
+	rule_sets: ScopedQuery<'w, 's, &'static RuleSet>,
 	// the visual ancestry, so the inherited cascade crosses transclusion
 	// boundaries: content transcluded into a layout by reference has no `ChildOf`
 	// edge to the layout, so inheritance (eg the color scheme) continues from the
@@ -395,16 +442,7 @@ impl RuleSetQuery<'_, '_> {
 		memo: &mut CascadeMemo,
 	) -> Result<Value> {
 		match self.cascade(entity, token, memo) {
-			Ok(TokenValue::Value(value)) =>
-			// mapped directly to value, ie background-color: green
-			{
-				value.value().clone().xok()
-			}
-			Ok(TokenValue::Token(next)) => {
-				// points to another token ie background-color: primary
-				let next = next.clone();
-				self.resolve_untyped(entity, &next, memo)
-			}
+			Ok(value) => self.follow(entity, value, memo),
 			Err(err) => {
 				// inherited tokens search ancestors before the root fallback:
 				// a transcluded entity (the target of a [`Portal`]) inherits from
@@ -418,22 +456,114 @@ impl RuleSetQuery<'_, '_> {
 				} else if let Some(media) = memo.media
 					&& let Some(scheme) = media.scheme()
 					&& let Ok(value) =
-						self.rule_set.scheme_value(*scheme, &media, token)
+						self.scheme_value(entity, *scheme, &media, token, memo)
 				{
 					// the stated scheme's class rules, as if the root carried it
-					match value {
-						TokenValue::Value(value) => value.value().clone().xok(),
-						TokenValue::Token(next) => {
-							let next = next.clone();
-							self.resolve_untyped(entity, &next, memo)
-						}
-					}
+					self.follow(entity, value, memo)
 				} else {
 					// fall back to the `:root` default declarations
 					self.resolve_default(entity, token, memo).map_err(|_| err)
 				}
 			}
 		}
+	}
+
+	/// A declaration's value: the value it states, or the one the token it
+	/// points at resolves to for `entity`, ie `background-color: primary`.
+	fn follow(
+		&self,
+		entity: Entity,
+		value: &TokenValue,
+		memo: &mut CascadeMemo,
+	) -> Result<Value> {
+		match value {
+			TokenValue::Value(value) => value.value().clone().xok(),
+			TokenValue::Token(next) => {
+				let next = next.clone();
+				self.resolve_untyped(entity, &next, memo)
+			}
+		}
+	}
+
+	/// The scope entities of the rule sets `entity` resolves through,
+	/// outermost (the root scope's) first: its scope's
+	/// ([`ScopedQuery::next`]), with its own laid over them where it carries
+	/// one, memoized so a tree walks each scope once.
+	fn layers(&self, entity: Entity, memo: &mut CascadeMemo) -> Vec<Entity> {
+		if let Some(layers) = memo.layers.get(&entity) {
+			return layers.clone();
+		}
+		let mut layers = match self.rule_sets.next(entity) {
+			Some(next) => self.layers(next, memo),
+			None => self
+				.rule_sets
+				.root_entity()
+				.filter(|root| self.rule_sets.query().contains(*root))
+				.into_iter()
+				.collect(),
+		};
+		if self.rule_sets.query().contains(entity) && !layers.contains(&entity)
+		{
+			layers.push(entity);
+		}
+		memo.layers.insert(entity, layers.clone());
+		layers
+	}
+
+	/// The rule set the scope entity `scope` carries.
+	fn layer(&self, scope: Entity) -> Option<&RuleSet> {
+		self.rule_sets.query().get(scope).ok()
+	}
+
+	/// Pick the winning declaration for `key` among the pre-matched rules,
+	/// outermost layer first and each in source order. The highest
+	/// [`RuleOrigin`] wins, then the most specific selector (class beats tag);
+	/// ties go to the later rule, a nearer layer's being later, mirroring CSS
+	/// source order (and the serialized stylesheet) so a theme override
+	/// appended after another author rule wins on both. The `:root` defaults
+	/// are no part of it: [`Self::resolve_default`] applies them after the
+	/// ancestor walk, so a matching rule (eg `.dark-scheme`) can override one.
+	fn cascade_in(
+		&self,
+		matched: &[(Entity, usize)],
+		key: &Token,
+	) -> Result<&TokenValue> {
+		matched
+			.iter()
+			.filter_map(|&(scope, index)| {
+				let rule = self.layer(scope)?.rule(index);
+				rule.get(key).ok().map(|value| {
+					((*rule.origin(), rule.selector().specificity()), value)
+				})
+			})
+			.reduce(|best, next| if next.0 >= best.0 { next } else { best })
+			.map(|(_, value)| value)
+			.ok_or_else(|| bevyhow!("no matching rule for token `{key}`"))
+	}
+
+	/// The winning declaration of `key` among `scheme`'s class rules matching
+	/// `media` in `entity`'s layers, as the root of a tree would resolve it
+	/// carrying the scheme's class alone.
+	fn scheme_value(
+		&self,
+		entity: Entity,
+		scheme: ColorScheme,
+		media: &MediaContext,
+		key: &Token,
+		memo: &mut CascadeMemo,
+	) -> Result<&TokenValue> {
+		let matched = self
+			.layers(entity, memo)
+			.into_iter()
+			.filter_map(|scope| self.layer(scope).map(|layer| (scope, layer)))
+			.flat_map(|(scope, layer)| {
+				layer
+					.scheme_rule_indices(scheme, media)
+					.into_iter()
+					.map(move |index| (scope, index))
+			})
+			.collect::<Vec<_>>();
+		self.cascade_in(&matched, key)
 	}
 
 	/// The surface `entity` renders into and its [`MediaViewport`]: the nearest
@@ -459,8 +589,23 @@ impl RuleSetQuery<'_, '_> {
 			})
 	}
 
-	/// See [`RuleSet::has_width_media`].
-	pub fn has_width_media(&self) -> bool { self.rule_set.has_width_media() }
+	/// Whether any rule set gates a rule on a viewport width, see
+	/// [`RuleSet::has_width_media`].
+	pub fn has_width_media(&self) -> bool {
+		self.rule_sets
+			.query()
+			.iter()
+			.any(|rule_set| rule_set.has_width_media())
+	}
+
+	/// Whether any rule set has a combinator or scheme gated rule, see
+	/// [`RuleSet::has_combinator_rules`].
+	fn has_combinator_rules(&self) -> bool {
+		self.rule_sets
+			.query()
+			.iter()
+			.any(|rule_set| rule_set.has_combinator_rules())
+	}
 
 	/// The [`Medium`] `entity` renders under: the nearest self or
 	/// [visual ancestor](RenderTreeQuery::visual_parent) declaring one, else
@@ -515,22 +660,30 @@ impl RuleSetQuery<'_, '_> {
 			.collect()
 	}
 
-	/// Resolves `token` against the `:root` default rule — the lowest-priority
-	/// fallback consulted once the cascade and ancestor walk find nothing.
+	/// Resolves `token` against the `:root` defaults of `entity`'s layers,
+	/// nearest first, so a scope's tones shadow the root's: the
+	/// lowest-priority fallback consulted once the cascade and ancestor walk
+	/// find nothing.
 	fn resolve_default(
 		&self,
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
 	) -> Result<Value> {
-		match self.rule_set.default_rule().get(token)? {
-			TokenValue::Value(value) => value.value().clone().xok(),
-			TokenValue::Token(next) => {
-				let next = next.clone();
-				self.resolve_untyped(entity, &next, memo)
-			}
-		}
+		let value = self
+			.layers(entity, memo)
+			.into_iter()
+			.rev()
+			.filter_map(|scope| self.layer(scope))
+			.find_map(|layer| layer.default_rule().get(token).ok())
+			.ok_or_else(|| {
+				bevyhow!("no `:root` default for token `{token}`")
+			})?;
+		self.follow(entity, value, memo)
 	}
+
+	/// The winning declaration of `token` among the rules matching `entity`'s
+	/// nearest element in its layers, the `:root` defaults aside.
 	pub fn cascade<'a>(
 		&'a self,
 		entity: Entity,
@@ -543,7 +696,7 @@ impl RuleSetQuery<'_, '_> {
 		if let Some(element) = memo.nearest_element.get(&entity)
 			&& let Some(matched) = memo.matched_rules.get(element)
 		{
-			return self.rule_set.cascade_in(matched, token);
+			return self.cascade_in(matched, token);
 		}
 		// cold path: resolve the nearest ancestor element (handling text and
 		// fragment nodes) and the rules matching it, caching both.
@@ -551,24 +704,34 @@ impl RuleSetQuery<'_, '_> {
 		memo.nearest_element.insert(entity, el.entity);
 		// only a combinator rule (`main > *`) needs the ancestor chain, and only
 		// a width-gated rule needs the surface viewport, so resolve each lazily
-		// and only when the rule set calls for it.
+		// and only when a rule set calls for it.
 		let needs_ancestors = *memo
 			.has_combinators
-			.get_or_insert_with(|| self.rule_set.has_combinator_rules());
+			.get_or_insert_with(|| self.has_combinator_rules());
 		let needs_viewport = *memo
 			.has_width_media
-			.get_or_insert_with(|| self.rule_set.has_width_media());
+			.get_or_insert_with(|| self.has_width_media());
 		if !memo.matched_rules.contains_key(&el.entity) {
 			let ancestors = needs_ancestors
 				.then(|| self.ancestor_elements(el.entity))
 				.unwrap_or_default();
 			let media = self.media_of(el.entity, needs_viewport, memo);
-			let matched =
-				self.rule_set.matching_rule_indices(&el, &ancestors, &media);
+			let matched = self
+				.layers(el.entity, memo)
+				.into_iter()
+				.filter_map(|scope| {
+					self.layer(scope).map(|layer| (scope, layer))
+				})
+				.flat_map(|(scope, layer)| {
+					layer
+						.matching_rule_indices(&el, &ancestors, &media)
+						.into_iter()
+						.map(move |index| (scope, index))
+				})
+				.collect();
 			memo.matched_rules.insert(el.entity, matched);
 		}
-		self.rule_set
-			.cascade_in(&memo.matched_rules[&el.entity], token)
+		self.cascade_in(&memo.matched_rules[&el.entity], token)
 	}
 }
 
@@ -584,14 +747,15 @@ mod tests {
 		let mut world = World::new();
 		// `Bar`'s value lives in the `:root` default rule (the lowest-priority
 		// fallback); `Foo` points at `Bar` from a matching rule.
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default().with_value(Bar, 3u32).unwrap().with_rule(
 				Rule::new()
 					.with_selector(Selector::Any)
 					.with_token(Foo, Bar)
 					.unwrap(),
 			),
-		);
+		));
 		let mut entity = world.spawn(rsx! { <div/> });
 
 		// a matching (non-default) rule is found directly by `cascade`
@@ -642,7 +806,8 @@ mod tests {
 	#[beet_core::test]
 	fn child_combinator_cascade() {
 		let mut world = World::new();
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default().with_rule(
 				Rule::new()
 					.with_selector(Selector::child(
@@ -651,7 +816,7 @@ mod tests {
 					))
 					.with_value(Foo, 1u32),
 			),
-		);
+		));
 		world.spawn(rsx! { <main><span><em/></span></main> });
 		let (span, em, main) = (
 			tag_entity(&mut world, "span"),
@@ -688,7 +853,8 @@ mod tests {
 	#[beet_core::test]
 	fn max_width_cascade() {
 		let mut world = World::new();
-		world.insert_resource(RuleSet::default().with_rule(max_width_rule()));
+		world
+			.spawn((RootScope, RuleSet::default().with_rule(max_width_rule())));
 		let narrow = div_under_viewport(&mut world, 640.);
 		let exact = div_under_viewport(&mut world, 1024.);
 		let wide = div_under_viewport(&mut world, 1600.);
@@ -703,14 +869,15 @@ mod tests {
 	/// declaring `medium`, and under no surface resolved for `medium`.
 	fn selects_in(media: MediaQuery, medium: Medium) -> (bool, bool) {
 		let mut world = World::new();
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default().with_rule(
 				Rule::new()
 					.with_media(media)
 					.with_selector(Selector::Any)
 					.with_value(Foo, 1u32),
 			),
-		);
+		));
 		let surface = world.spawn((medium, children![rsx! { <div/> }])).id();
 		let div = world.entity(surface).get::<Children>().unwrap()[0];
 		let unhosted = world.spawn(rsx! { <div/> }).id();
@@ -743,14 +910,15 @@ mod tests {
 		selects_in(MediaQuery::ReducedMotion, Medium::Screen)
 			.xpect_eq((false, false));
 		let mut world = World::new();
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default().with_rule(
 				Rule::new()
 					.with_media(MediaQuery::Terminal)
 					.with_selector(Selector::Any)
 					.with_value(Foo, 1u32),
 			),
-		);
+		));
 		let unhosted = world.spawn(rsx! { <div/> }).id();
 		selects(&mut world, unhosted).xpect_true();
 	}
@@ -760,7 +928,8 @@ mod tests {
 	#[beet_core::test]
 	fn max_width_against_a_print_viewport() {
 		let mut world = World::new();
-		world.insert_resource(RuleSet::default().with_rule(max_width_rule()));
+		world
+			.spawn((RootScope, RuleSet::default().with_rule(max_width_rule())));
 		let div = world.spawn(rsx! { <div/> }).id();
 		let resolves = |world: &mut World, width_px: f32| {
 			world.with_state::<RuleSetQuery, _>(|query| {
@@ -786,7 +955,8 @@ mod tests {
 	#[beet_core::test]
 	fn origins_rank_before_specificity() {
 		let mut world = World::new();
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default()
 				.with_rule(
 					Rule::new()
@@ -814,7 +984,7 @@ mod tests {
 						.with_selector(Selector::Any)
 						.with_value(Bar, 2u32),
 				),
-		);
+		));
 		world.spawn(rsx! {
 			<div>
 				<p class="theme direct"/>
@@ -839,7 +1009,8 @@ mod tests {
 	#[beet_core::test]
 	fn max_width_crosses_portals() {
 		let mut world = World::new();
-		world.insert_resource(RuleSet::default().with_rule(max_width_rule()));
+		world
+			.spawn((RootScope, RuleSet::default().with_rule(max_width_rule())));
 		let content = world.spawn(rsx! { <div/> }).id();
 		world.spawn((MediaViewport::new(640., 768.), children![Portal::new(
 			content
@@ -851,7 +1022,8 @@ mod tests {
 	#[beet_core::test]
 	fn descendant_combinator_cascade() {
 		let mut world = World::new();
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default().with_rule(
 				Rule::new()
 					.with_selector(Selector::descendant(
@@ -860,7 +1032,7 @@ mod tests {
 					))
 					.with_value(Foo, 1u32),
 			),
-		);
+		));
 		world.spawn(rsx! { <main><span><em/></span></main> });
 		let (em, span) =
 			(tag_entity(&mut world, "em"), tag_entity(&mut world, "span"));
@@ -875,7 +1047,8 @@ mod tests {
 	#[beet_core::test]
 	fn descendant_combinator_crosses_a_disclosure() {
 		let mut world = World::new();
-		world.insert_resource(
+		world.spawn((
+			RootScope,
 			RuleSet::default().with_rule(
 				Rule::new()
 					.with_selector(Selector::descendant(
@@ -884,7 +1057,7 @@ mod tests {
 					))
 					.with_value(Foo, 1u32),
 			),
-		);
+		));
 		world.spawn(rsx! {
 			<form>
 				<details open><summary>"row"</summary><button>"remove"</button></details>
@@ -897,5 +1070,67 @@ mod tests {
 		);
 		selects(&mut world, button).xpect_true();
 		selects(&mut world, em).xpect_false();
+	}
+
+	/// A subtree's rule set lays over the root's: its rules and defaults
+	/// apply under it alone, a tie going to the nearer layer, while the
+	/// root's still reach it, and a sibling sees only the root's.
+	#[beet_core::test]
+	fn layers_scope_by_ancestry() {
+		let mut world = World::new();
+		world.spawn((
+			RootScope,
+			RuleSet::default()
+				.with_value(Bar, 1u32)
+				.unwrap()
+				.with_rule(Rule::tag("em").with_value(Foo, 1u32)),
+		));
+		let scoped = world
+			.spawn((
+				RuleSet::default()
+					.with_value(Bar, 2u32)
+					.unwrap()
+					.with_rule(Rule::tag("em").with_value(Foo, 2u32)),
+				rsx! { <div><em/></div> },
+			))
+			.id();
+		world.flush();
+		let inner = world.entity(scoped).get::<Children>().unwrap()[0];
+		let outer = world.spawn(rsx! { <em/> }).id();
+		let resolve = |world: &mut World, entity: Entity, token: Token| {
+			world.with_state::<RuleSetQuery, _>(|query| {
+				query
+					.resolve_untyped(entity, &token, &mut default())
+					.unwrap()
+			})
+		};
+		resolve(&mut world, inner, Foo.into()).xpect_eq(2u32.into());
+		resolve(&mut world, inner, Bar.into()).xpect_eq(2u32.into());
+		resolve(&mut world, outer, Foo.into()).xpect_eq(1u32.into());
+		resolve(&mut world, outer, Bar.into()).xpect_eq(1u32.into());
+	}
+
+	/// A `<Rule>` or inline class declared in a scoped subtree lands in that
+	/// subtree's rule set, never the root's.
+	#[beet_core::test]
+	fn inline_rules_land_in_the_nearest_layer() {
+		let mut world = World::new();
+		world.spawn((RootScope, RuleSet::default()));
+		let scoped = world.spawn(RuleSet::default()).id();
+		world.spawn((ChildOf(scoped), Element::new("div"), inline_class![(
+			Foo, 3u32
+		)]));
+		world.flush();
+		world
+			.get::<RuleSet>(scoped)
+			.unwrap()
+			.rules()
+			.count()
+			.xpect_eq(1);
+		RootScope::get::<RuleSet>(&world)
+			.unwrap()
+			.rules()
+			.count()
+			.xpect_eq(0);
 	}
 }

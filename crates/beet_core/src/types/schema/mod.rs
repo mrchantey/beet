@@ -10,7 +10,7 @@
 //! Run validation with [`ValueSchema::validate`].
 //!
 //! A bevy `Color` is stored as the color space enum it reflects as, never a
-//! hex string, which is only how markup spells one (`<Theme primary="#006c4f"/>`)
+//! hex string, which is only how markup spells one (`{Theme{primary: "#006c4f"}}`)
 //! and how a color control shows one. Its schema is described by name,
 //! [`ValueSchema::COLOR`], so a form gives every color field a color control.
 

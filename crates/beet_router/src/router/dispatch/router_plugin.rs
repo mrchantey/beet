@@ -148,10 +148,6 @@ impl Plugin for RouterPlugin {
 				// the re-entrant stack of request-scoped render contexts the
 				// layout middleware pushes onto and layout widgets read the top of.
 				.init_resource::<RequestContextStack>()
-				// the app-wide color scheme `SiteLayout` reads: init here so a router
-				// app renders the shipped layout without `MaterialStylePlugin` (which
-				// also inits it; `init_resource` is idempotent).
-				.init_resource::<Theme>()
 				.register_type::<HelpHandler>()
 				.register_type::<NavigateHandler>()
 				// the color scheme a page is themed by, read leniently by
@@ -282,11 +278,10 @@ impl Plugin for RouterPlugin {
 			#[cfg(feature = "client_io")]
 			app.install_types::<ClientIoPlugin>();
 			// the site widgets' own rules (the app shell's scroll region, the
-			// index heading link), extending the shared rule set the way the
-			// card-stack rules do, so they compose with the material set and
+			// index heading link), extending the root scope's rule set the way
+			// the card-stack rules do, so they compose with the material set and
 			// override the bare tag rules on a tie.
-			app.world_mut()
-				.get_resource_or_init::<RuleSet>()
+			RootScope::get_or_init::<RuleSet>(app.world_mut())
 				.extend_rules(app_shell_rules())
 				.extend_rules(route_index_rules());
 			// the browser's server, declarable beside the others

@@ -28,8 +28,7 @@ impl Plugin for CardStackPlugin {
 			.install(SubtreeParams::declare_on::<CardDeck, CardParams>());
 		// the card-stack layout rules extend the shared rule set, as the
 		// material and style plugins do, so they compose with the material set
-		app.world_mut()
-			.get_resource_or_init::<RuleSet>()
+		RootScope::get_or_init::<RuleSet>(app.world_mut())
 			.extend_rules(card_rules());
 		// keyboard card nav rides the terminal input layer. The message
 		// registration is idempotent and lets the system validate with no input
