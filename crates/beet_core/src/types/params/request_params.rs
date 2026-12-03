@@ -71,14 +71,14 @@ impl ParamEntry {
 
 	/// This occurrence as one encoded query pair, ie `stem.at=0.8`.
 	pub fn to_query_pair(&self) -> String {
-		let key = percent::encode(&self.key, percent::PARAM_SAFE);
+		let key = percent::encode(&self.key, percent::PARAM_KEY_SAFE);
 		match &self.input {
 			ParamInput::Bare => key,
 			ParamInput::Text(text) => {
-				format!("{key}={}", percent::encode(text, percent::PARAM_SAFE))
+				format!("{key}={}", percent::encode(text, percent::PARAM_VALUE_SAFE))
 			}
 			ParamInput::Json(json) => {
-				format!("{key}:={}", percent::encode(json, percent::PARAM_SAFE))
+				format!("{key}:={}", percent::encode(json, percent::PARAM_VALUE_SAFE))
 			}
 			ParamInput::Remove => format!("{key}:="),
 		}

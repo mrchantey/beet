@@ -316,7 +316,7 @@ mod test {
 		.blob_url(&Cid::raw(b"hello"))
 		.to_string()
 		.xpect_eq(format!(
-			"https://pds.example.com/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Avgxy56shhs3t3b2mu2avizjf&cid={}",
+			"https://pds.example.com/xrpc/com.atproto.sync.getBlob?did=did:plc:vgxy56shhs3t3b2mu2avizjf&cid={}",
 			Cid::raw(b"hello").as_str()
 		));
 	}

@@ -348,7 +348,7 @@ fn query_decoding() {
 	query("name=a%2Bb").xpect_eq(changed(value!({ "name": "a+b" })));
 	query("name=%C3%A9").xpect_eq(changed(value!({ "name": "é" })));
 	query("verbose").xpect_eq(changed(value!({ "verbose": true })));
-	query("stem.at=0.8&stem=%7B%22width%22%3A4%7D")
+	query("stem.at=0.8&stem=%7B%22width%22:4%7D")
 		.xpect_eq(changed(value!({ "stem": { "at": 0.5, "width": 4 } })));
 }
 
@@ -438,7 +438,7 @@ fn round_trips() {
 	);
 	round_trip(
 		changed(value!({ "frame": { "w": 1 } })),
-		"frame=%7B%22w%22%3A1%7D",
+		"frame=%7B%22w%22:1%7D",
 	);
 	round_trip(changed(value!({ "stem": { "at": 0.5 } })), "stem.width:=");
 	round_trip(changed(value!({ "name": "a&b=c#d" })), "name=a%26b%3Dc%23d");

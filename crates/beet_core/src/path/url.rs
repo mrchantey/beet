@@ -703,12 +703,15 @@ pub(crate) mod percent {
 	/// sub-delims, and the `:@` a segment may carry. `/` is absent, so a
 	/// segment can never split itself in two.
 	pub const PATH_SAFE: &str = "-._~!$&'()*+,;=:@";
-	/// Legal unescaped in a query key or value: the path set minus the `&=+`
-	/// that delimit pairs and encode spaces and the `:` that marks a param's
-	/// JSON form, plus the `/?` that are ordinary once a query has begun. So
-	/// `{"w":1}` writes as `%7B%22w%22%3A1%7D` and only a marker is a bare
-	/// `:=`.
-	pub const PARAM_SAFE: &str = "-._~!$'()*,;@/?";
+	/// Legal unescaped in a query key: the path set minus the `&=+` that
+	/// delimit pairs and encode spaces and the `:` that marks a param's JSON
+	/// form, plus the `/?` that are ordinary once a query has begun. So a key
+	/// ending in a bare `:` is always the marker.
+	pub const PARAM_KEY_SAFE: &str = "-._~!$'()*,;@/?";
+	/// Legal unescaped in a query value: the key set plus `:`, which marks
+	/// nothing after the `=`. So `did:plc:x` stays readable and `{"w":1}`
+	/// writes as `%7B%22w%22:1%7D`.
+	pub const PARAM_VALUE_SAFE: &str = "-._~!$'()*,;:@/?";
 	/// Legal unescaped in a fragment: the query set plus `&=+:`, none of which
 	/// delimit anything after the `#`.
 	pub const FRAGMENT_SAFE: &str = "-._~!$&'()*+,;=:@/?";
