@@ -14,22 +14,20 @@ use beet_net::prelude::*;
 /// html and names the island it lands in; anything else keeps what the
 /// island shows and says why on the console.
 ///
-/// fixi is vendored unchanged, version [`VERSION`](Self::VERSION) from
-/// [`SOURCE`](Self::SOURCE), its digest [`INTEGRITY`](Self::INTEGRITY), with
-/// its Zero-Clause BSD license beside it (`fixi/LICENSE`). The
-/// [`ServerIslands`] route serves it from the page's own origin at
-/// [`src`](Self::src), immutable, the page's tag naming its integrity so the
+/// fixi is vendored unchanged, its version, source, digest and license in
+/// `fixi/mod.rs`. The [`ServerIslands`] route serves it from the page's own
+/// origin at [`src`](Self::src), immutable, the page's tag naming its integrity so the
 /// browser refuses any other bytes.
 ///
 /// A page holding a managed control carries the two tags once, at the end
 /// of its body: fixi, deferred, then the adapter, inline. A booted tab
 /// painting a control on a page that carried none installs the adapter
-/// itself ([`ensure`](Self::ensure)), which then loads fixi and scans the
+/// itself (`IslandScript::ensure`, wasm), which then loads fixi and scans the
 /// document fixi's own load listener missed.
 ///
 /// The adapter also dispatches one [`PAGE_LOAD`](IslandControl::PAGE_LOAD)
 /// as a served document loads, and a booted tab's navigator one per
-/// navigation it commits ([`dispatch_page_load`](Self::dispatch_page_load)):
+/// navigation it commits (`IslandScript::dispatch_page_load`, wasm):
 /// either is relayed to every control triggered by it, with a fresh token
 /// per load in `detail.token`, a control fixi has yet to bind firing once it
 /// does.
