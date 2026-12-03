@@ -81,11 +81,10 @@ pub struct PackageCompiler {
 /// The documents a [`PackageCompiler`] compiled, per package by its entry,
 /// each by its path and the cid of its source.
 #[derive(Default)]
-struct CompiledDocuments(HashMap<FwdPath, PackageDocuments>);
+struct CompiledDocuments(HashMap<FwdPath, Arc<PackageDocuments>>);
 
 /// One package's compiled documents, valid while its files keep the same
 /// paths, since a reference resolves against those alone.
-#[derive(Default)]
 struct PackageDocuments {
 	/// The package's file paths and its dependencies', each on a line.
 	namespace: String,
@@ -281,10 +280,23 @@ impl PackageCompiler {
 			let ignore =
 				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
 			let source =
-				PackageSource::read(&store, &self.parsers, &ignore).await?;
-			if source.media(&entry_path).is_none() {
-				bevybail!("the entry `{entry}` is no document of its package");
-			}
+				PackageSource::index(store, &self.parsers, &ignore).await?;
+			let entry_blob = source
+				.files
+				.0
+				.get(&entry_path)
+				.filter(|blob| self.parsers.reads(&blob.mime_type))
+				.ok_or_else(|| {
+					bevyhow!(
+						"the entry `{entry}` is no document of its package"
+					)
+				})?;
+			PackageSource::check_bytes(
+				&entry_path,
+				entry_blob,
+				entry_bytes.bytes(),
+			)?;
+			drop(entry_bytes);
 			let package = match declarations.try_get::<Package>()? {
 				Some(package) => package,
 				None => Package::implicit(
@@ -373,7 +385,7 @@ impl PackageCompiler {
 
 			// every document into a scene, then what needs them all
 			let documents =
-				self.compile_documents(&entry, &namespace, &source)?;
+				self.compile_documents(&entry, &namespace, &source).await?;
 			let document_paths = documents
 				.iter()
 				.map(|document| document.path.clone())
@@ -424,12 +436,8 @@ impl PackageCompiler {
 				.unwrap_or_default();
 			for (path, blob) in &source.files.0 {
 				if existing_files.0.get(path) != Some(blob) {
-					writer
-						.upload(
-							source.bytes[path].clone(),
-							blob.mime_type.clone(),
-						)
-						.await?;
+					let bytes = source.read_file(path, blob).await?;
+					writer.upload(bytes, blob.mime_type.clone()).await?;
 				}
 			}
 			let mut scene_refs = Scenes::default();
@@ -568,38 +576,55 @@ impl PackageCompiler {
 	/// Compile every document of `source`, the package entered at `entry`,
 	/// reusing each this compiler compiled before from the same source
 	/// against the same paths, and keeping only those compiled this time.
-	fn compile_documents(
+	async fn compile_documents(
 		&self,
 		entry: &FwdPath,
 		namespace: &Namespace,
 		source: &PackageSource,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
 		let key = PackageDocuments::namespace_key(namespace);
-		let mut compiled = self.compiled.lock().unwrap();
-		let held = compiled.0.entry(entry.clone()).or_default();
-		if held.namespace != key {
-			*held = PackageDocuments {
-				namespace: key,
-				documents: default(),
-			};
-		}
+		let previous = self
+			.compiled
+			.lock()
+			.unwrap()
+			.0
+			.get(entry)
+			.filter(|held| held.namespace == key)
+			.cloned();
 		let mut documents = Vec::new();
 		let mut kept = HashMap::default();
-		for (path, bytes) in source.documents() {
-			let id = (path.clone(), source.files.0[&path].cid.clone());
-			let document = match held.documents.get(&id).cloned() {
-				Some(document) => document,
-				None => Arc::new(CompiledDocument::compile(
-					&self.parsers,
-					namespace,
-					&path,
-					&bytes,
-				)?),
+		for (path, blob) in &source.files.0 {
+			if !self.parsers.reads(&blob.mime_type) {
+				continue;
+			}
+			let id = (path.clone(), blob.cid.clone());
+			let cached =
+				previous.as_ref().and_then(|held| held.documents.get(&id));
+			let document = match cached {
+				Some(document) => document.clone(),
+				None => {
+					let bytes = MediaBytes::new(
+						blob.mime_type.clone(),
+						source.read_file(path, blob).await?,
+					);
+					Arc::new(CompiledDocument::compile(
+						&self.parsers,
+						namespace,
+						path,
+						&bytes,
+					)?)
+				}
 			};
 			kept.insert(id, document.clone());
 			documents.push(document);
 		}
-		held.documents = kept;
+		self.compiled.lock().unwrap().0.insert(
+			entry.clone(),
+			Arc::new(PackageDocuments {
+				namespace: key,
+				documents: kept,
+			}),
+		);
 		documents.xok()
 	}
 
@@ -668,18 +693,15 @@ struct CompiledPackage {
 	report: CompileReport,
 }
 
-/// A package's files as read from its directory: every path's blob reference
-/// and bytes.
+/// A package's content references, with file bytes read one at a time.
 struct PackageSource {
+	store: BlobStore,
 	files: Files,
-	bytes: BTreeMap<FwdPath, Bytes>,
-	/// Which of the files are documents, by their parser.
-	documents: BTreeMap<FwdPath, MediaType>,
 }
 
 impl PackageSource {
-	/// Every file of the package `store` is rooted at, walked a directory at
-	/// a time so nothing it does not hold is read:
+	/// Indexes the package's files without retaining their bytes. Walks one
+	/// directory at a time so nothing outside the package is read:
 	///
 	/// - never a hidden path (a dot file or directory, `.git`, `.beet`'s
 	///   compiled form, an `.env`, an editor's settings), the machine's;
@@ -690,17 +712,13 @@ impl PackageSource {
 	/// - never a directory holding a manifest of its own, an entry (a second
 	///   entry is a package, design item 71, compiled on its own or as a
 	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
-	async fn read(
-		store: &BlobStore,
+	async fn index(
+		store: BlobStore,
 		parsers: &DocParsers,
 		ignore: &PackageIgnore,
 	) -> Result<Self> {
-		let mut source = Self {
-			files: default(),
-			bytes: default(),
-			documents: default(),
-		};
-		let gitignore = Self::gitignore(store, ignore)?;
+		let mut files = Files::default();
+		let gitignore = Self::gitignore(&store, ignore)?;
 		let paths = GitIgnore::parse(&ignore.paths.join("\n"));
 		let ignores = |path: &FwdPath, is_dir: bool| {
 			paths
@@ -721,7 +739,7 @@ impl PackageSource {
 				}) {
 				continue;
 			}
-			let files = listed
+			let included = listed
 				.files
 				.iter()
 				.filter(|file| !file.starts_with('.'))
@@ -740,20 +758,13 @@ impl PackageSource {
 					dirs.push(child);
 				}
 			}
-			for path in files {
+			for path in included {
 				let media_type = path.media_type().unwrap_or(MediaType::Bytes);
 				let bytes = store.get(&path).await?;
-				if parsers.reads(&media_type) {
-					source.documents.insert(path.clone(), media_type.clone());
-				}
-				source
-					.files
-					.0
-					.insert(path.clone(), BlobRef::of(&bytes, media_type));
-				source.bytes.insert(path, bytes);
+				files.0.insert(path, BlobRef::of(&bytes, media_type));
 			}
 		}
-		source.xok()
+		Self { store, files }.xok()
 	}
 
 	/// The ignore file `ignore` names, read where `store` has a directory in
@@ -808,30 +819,34 @@ impl PackageSource {
 			.is_some_and(|media_type| parsers.reads(&media_type))
 	}
 
-	/// The document at `path` as its bytes and media type.
-	fn media(&self, path: &FwdPath) -> Option<MediaBytes> {
-		let media_type = self.documents.get(path)?;
-		MediaBytes::new(media_type.clone(), self.bytes.get(path)?.clone())
-			.xsome()
+	/// Reads a file again without mixing a changed source into this compile.
+	async fn read_file(&self, path: &FwdPath, blob: &BlobRef) -> Result<Bytes> {
+		let bytes = self.store.get(path).await?;
+		Self::check_bytes(path, blob, &bytes)?;
+		bytes.xok()
 	}
 
-	/// Every document, in path order.
-	fn documents(&self) -> Vec<(FwdPath, MediaBytes)> {
-		self.documents
-			.keys()
-			.filter_map(|path| Some((path.clone(), self.media(path)?)))
-			.collect()
+	fn check_bytes(path: &FwdPath, blob: &BlobRef, bytes: &[u8]) -> Result {
+		if blob.size != bytes.len() as u64 || blob.cid != Cid::raw(bytes) {
+			bevybail!(
+				"`{path}` changed while compiling its package, retry the compile"
+			);
+		}
+		Ok(())
 	}
 }
 
 #[cfg(all(test, feature = "bsx"))]
 pub(super) mod test {
+	use super::PackageSource;
 	use crate::prelude::*;
 	use alloc::collections::BTreeMap;
+	use alloc::sync::Arc;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use bevy::ecs::lifecycle::HookContext;
 	use bevy::ecs::world::DeferredWorld;
+	use bytes::Bytes;
 	use core::sync::atomic::AtomicBool;
 	use core::sync::atomic::Ordering;
 
@@ -1039,6 +1054,39 @@ pub(super) mod test {
 			("todos/logo.png", "png"),
 		])
 		.await
+	}
+
+	#[beet_core::test]
+	async fn indexes_source_files_without_retaining_their_bytes() {
+		let store = BlobStore::temp();
+		let path = fwd_path!("asset.bin");
+		let original: Arc<[u8]> = Arc::from(b"first".as_slice());
+		store
+			.insert(&path, Bytes::from_owner(original.clone()))
+			.await
+			.unwrap();
+		let index = PackageSource::index(
+			store.clone(),
+			&DocParsers::of(&world()),
+			&PackageIgnore::default(),
+		)
+		.await
+		.unwrap();
+		let blob = &index.files.0[&path];
+		index
+			.read_file(&path, blob)
+			.await
+			.unwrap()
+			.xpect_eq("first".as_bytes());
+
+		store.insert(&path, "later").await.unwrap();
+		Arc::strong_count(&original).xpect_eq(1);
+		index
+			.read_file(&path, blob)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`asset.bin` changed while compiling");
 	}
 
 	#[beet_core::test]
