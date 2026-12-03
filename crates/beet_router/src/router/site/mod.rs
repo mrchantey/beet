@@ -80,9 +80,9 @@ pub use route_index::*;
 #[cfg(all(feature = "std", feature = "scripting"))]
 pub use script_derivation::*;
 #[cfg(feature = "std")]
-pub use server_island::*;
-#[cfg(feature = "std")]
 pub use serve_runtimes::*;
+#[cfg(feature = "std")]
+pub use server_island::*;
 #[cfg(feature = "std")]
 pub use service_worker::*;
 #[cfg(feature = "std")]

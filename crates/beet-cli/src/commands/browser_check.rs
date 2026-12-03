@@ -16,7 +16,8 @@ pub(crate) struct CheckRuntime {
 
 impl CheckRuntime {
 	/// The floor, in the wasm example.
-	pub const MIN: Self = Self::new("examples/wasm", "beet-min", "build-wasm-min");
+	pub const MIN: Self =
+		Self::new("examples/wasm", "beet-min", "build-wasm-min");
 	/// The editor middle, in the ui example.
 	pub const UI: Self = Self::new("examples/ui", "beet-ui", "build-wasm-ui");
 	/// The service worker, in the ui example.
@@ -137,7 +138,8 @@ pub(crate) async fn serve_wasm_page(
 					declaration,
 					(
 						DirPath(package),
-						ServeRuntimes { cache: default() }.into_snippet_bundle(),
+						ServeRuntimes { cache: default() }
+							.into_snippet_bundle(),
 					),
 					AssetsDir {
 						src: fwd_path!("examples"),

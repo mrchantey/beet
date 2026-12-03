@@ -75,9 +75,7 @@ impl ServiceWorker {
 	pub const SCRIPT: &'static str = "worker.js";
 
 	/// The script's path, in its runtime's directory and as a url path.
-	pub fn script_path(&self) -> FwdPath {
-		self.file(Self::SCRIPT)
-	}
+	pub fn script_path(&self) -> FwdPath { self.file(Self::SCRIPT) }
 
 	/// `file` in the runtime's directory.
 	fn file(&self, file: &'static str) -> FwdPath {
@@ -159,9 +157,7 @@ impl ServiceWorker {
 /// <head><ServiceWorkerScript/></head>
 /// ```
 #[template(system)]
-pub fn ServiceWorkerScript(
-	workers: Query<&ServiceWorker>,
-) -> Result<Snippet> {
+pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 	let Some(worker) = workers.iter().next() else {
 		return Snippet::from_bundle(()).xok();
 	};

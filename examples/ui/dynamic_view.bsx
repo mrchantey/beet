@@ -67,7 +67,7 @@ reloads.
 		<!-- the origin's service worker, the entry again with no DOM, answering
 		     a page load from this browser's store, so a page only the browser
 		     holds, or a returning editor's, is served as it is shown; its script
-		     is `/runtime/beet-sw.js` -->
+		     is `/runtime/beet-sw/browser/worker.js` -->
 		<ServiceWorker runtime="beet-sw" package="/package" entry="dynamic_view.bsx"/>
 		<Route path="/" {FixedPage}>
 			<DocumentBlob bx:ref="schema" path="dynamic_view/schema.json"/>

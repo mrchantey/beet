@@ -250,7 +250,9 @@ pub(super) fn schema_field<'a>(
 /// element, so the focus path cannot reach it). A gap is announced where it is
 /// built and marked where it landed; `Any` is no gap, since it names no shape
 /// a control could follow (a field schema's own zero, every appended field
-/// before it is typed).
+/// before it is typed), and nor is a `Ref` the registry does not hold yet,
+/// since a schema document lands frames after the tree reading it and the
+/// form rebuilds when it does.
 fn uneditable(
 	schema: &ValueSchema,
 	field: FieldRef,
@@ -260,6 +262,11 @@ fn uneditable(
 	match schema {
 		ValueSchema::Any => debug!(
 			"DynamicForm: an `Any` field at `{}` renders read-only",
+			field.field_path
+		),
+		ValueSchema::Ref(_) => debug!(
+			"DynamicForm: a `Ref` field at `{}` renders read-only until its \
+			 schema lands",
 			field.field_path
 		),
 		_ => warn!(

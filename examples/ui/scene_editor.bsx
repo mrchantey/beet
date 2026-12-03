@@ -61,7 +61,7 @@ reload, Back and a shared link reopen it.
 		<!-- the origin's service worker, the entry again with no DOM, answering
 		     a page load from this browser's store, so a page only the browser
 		     holds, or a returning editor's, is served as it is shown; its script
-		     is `/runtime/beet-sw.js` -->
+		     is `/runtime/beet-sw/browser/worker.js` -->
 		<ServiceWorker runtime="beet-sw" package="/package" entry="scene_editor.bsx"/>
 		<!-- the runtime's state, a route only the server answers -->
 		<Status/>

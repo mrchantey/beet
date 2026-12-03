@@ -54,7 +54,10 @@ async fn entry_lands_on_root() {
 		.iter()
 		.find(|child| world.entity(*child).contains::<CliServer>())
 		.unwrap();
-	world.entity(dispatcher).contains::<CallOnReady>().xpect_true();
+	world
+		.entity(dispatcher)
+		.contains::<CallOnReady>()
+		.xpect_true();
 	let serve = world.entity(router).get::<ChildOf>().unwrap().parent();
 	world.entity(serve).contains::<HttpServer>().xpect_true();
 	world.entity(serve).contains::<PathPartial>().xpect_true();

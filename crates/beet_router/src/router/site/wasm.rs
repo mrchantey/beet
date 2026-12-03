@@ -95,8 +95,8 @@ pub fn Wasm(
 	boot: BootPolicy,
 	store_changes: StoreChangesServed,
 ) -> Result<impl Bundle> {
-	let runtime =
-		runtime.ok_or_else(|| bevyhow!("`<Wasm>` names no `runtime` to boot"))?;
+	let runtime = runtime
+		.ok_or_else(|| bevyhow!("`<Wasm>` names no `runtime` to boot"))?;
 	let dir = Runtime::dir_of(&runtime, Platform::Browser);
 	let src = format!("/{dir}/{}", Platform::WASM);
 	let js = format!("/{dir}/{}", Platform::JS);
@@ -204,7 +204,9 @@ mod test {
 		let html = render(&mut world, root);
 		html.as_str()
 			.xpect_contains("<script type=\"module\"")
-			.xpect_contains("await import(\"/runtime/beet-min/browser/main.js\")")
+			.xpect_contains(
+				"await import(\"/runtime/beet-min/browser/main.js\")",
+			)
 			.xpect_contains(
 				"module_or_path: \"/runtime/beet-min/browser/main.wasm\"",
 			)
