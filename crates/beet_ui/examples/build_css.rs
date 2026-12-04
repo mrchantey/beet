@@ -18,7 +18,7 @@ fn main() {
 }
 
 fn setup(query: StyleQuery) -> Result {
-	let global = query.global()?;
+	let global = query.global();
 	let ruleset = query.rule_set(global);
 	let ruleset_path =
 		AbsPath::new_workspace_rel("target/examples/style/ruleset.json")

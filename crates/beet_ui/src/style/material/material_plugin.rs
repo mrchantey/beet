@@ -164,7 +164,7 @@ impl Plugin for MaterialStylePlugin {
 		// install the global palette, whose insert observer derives the tones
 		// into the global layer at once, before any schedule runs (eg a
 		// `with_state` style query, or a web bake on the very first request)
-		if GlobalScope::get::<Theme>(app.world()).is_none() {
+		if app.world().single::<Theme, With<GlobalScope>>().is_none() {
 			GlobalScope::insert(app.world_mut(), Theme::default());
 		}
 		app.world_mut().flush();
@@ -304,10 +304,12 @@ mod tests {
 	#[beet_core::test]
 	fn installs_the_global_palette() {
 		let world = MaterialStylePlugin.into_world();
-		GlobalScope::get::<Theme>(&world)
+		world
+			.single::<Theme, With<GlobalScope>>()
 			.unwrap()
 			.xpect_eq(Theme::default());
-		GlobalScope::get::<ThemeTones>(&world)
+		world
+			.single::<ThemeTones, With<GlobalScope>>()
 			.unwrap()
 			.xpect_eq(ThemeTones::default());
 	}
@@ -349,7 +351,8 @@ mod tests {
 		let mut world = MaterialStylePlugin::world();
 		GlobalScope::insert(&mut world, violet.clone());
 		world.flush();
-		GlobalScope::get::<ThemeTones>(&world)
+		world
+			.single::<ThemeTones, With<GlobalScope>>()
 			.unwrap()
 			.clone()
 			.xpect_eq(ThemeTones::new(&violet));
@@ -507,7 +510,7 @@ mod tests {
 	fn material_css() {
 		MaterialStylePlugin::world()
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(query.global().unwrap(), &default())
+				query.build_css(query.global(), &default())
 			})
 			.xunwrap()
 			.xpect_contains(
@@ -526,7 +529,7 @@ mod tests {
 			.with_format_variables(FormatVariables::short());
 		MaterialStylePlugin::world()
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(query.global().unwrap(), &builder)
+				query.build_css(query.global(), &builder)
 			})
 			.xunwrap()
 			.xpect_contains(".page")
@@ -824,7 +827,8 @@ mod tests {
 			.get_typed::<Color>(&tones::Primary40.into())
 			.unwrap()
 			.xpect_eq(tone(&orange, tones::Primary40));
-		GlobalScope::get::<RuleSet>(world)
+		world
+			.single::<RuleSet, With<GlobalScope>>()
 			.unwrap()
 			.default_rule()
 			.get_typed::<Color>(&tones::Primary40.into())

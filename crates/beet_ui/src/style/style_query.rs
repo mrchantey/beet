@@ -17,11 +17,7 @@ pub struct StyleQuery<'w, 's> {
 impl StyleQuery<'_, '_> {
 	/// The [`GlobalScope`]'s entity, whose rule set a tree declaring none
 	/// bakes.
-	pub fn global(&self) -> Result<Entity> {
-		self.rule_sets
-			.global_entity()
-			.ok_or_else(|| bevyhow!("this world has no global scope"))
-	}
+	pub fn global(&self) -> Entity { self.rule_sets.global_entity() }
 
 	/// The rule set `entity` bakes: every layer of its scope, outermost
 	/// first, as one.

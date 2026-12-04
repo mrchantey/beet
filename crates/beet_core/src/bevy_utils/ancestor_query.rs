@@ -65,7 +65,7 @@ pub struct AncestorQuery<
 	parents: Query<'w, 's, &'static ChildOf>,
 	attributes: Query<'w, 's, &'static AttributeOf>,
 	anchors: Query<'w, 's, &'static ScopeAnchor>,
-	globals: Query<'w, 's, Entity, With<GlobalScope>>,
+	global: GlobalScopeEntity,
 }
 
 impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
@@ -102,11 +102,9 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 
 	/// `entity`'s lineage, see the [module docs](self).
 	pub fn lineage(&self, entity: Entity) -> Vec<Entity> {
+		let global = self.global_entity();
 		let mut lineage = self.ancestors_inclusive(entity).collect::<Vec<_>>();
-		if let Some(global) = self
-			.global_entity()
-			.filter(|global| !lineage.contains(global))
-		{
+		if !lineage.contains(&global) {
 			lineage.push(global);
 		}
 		lineage
@@ -120,8 +118,9 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 			.any(|scope| self.query.contains(scope))
 	}
 
-	/// The [`GlobalScope`]'s entity, if the world has one.
-	pub fn global_entity(&self) -> Option<Entity> { self.globals.iter().next() }
+	/// The [`GlobalScope`]'s entity, spawned as the query initializes where
+	/// the world had none.
+	pub fn global_entity(&self) -> Entity { self.global.entity() }
 
 	/// The underlying query, ie to read an entity
 	/// [`get_entities`](Self::get_entities) named.
@@ -182,10 +181,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 	pub fn global(
 		&self,
 	) -> Result<<<D as QueryData>::ReadOnly as QueryData>::Item<'_, 's>> {
-		let global = self
-			.global_entity()
-			.ok_or_else(|| bevyhow!("this world has no global scope"))?;
-		self.query.get(global)?.xok()
+		self.query.get(self.global_entity())?.xok()
 	}
 }
 
@@ -203,7 +199,8 @@ impl AncestorQuery<'static, 'static> {
 	}
 
 	/// [`AncestorQuery::lineage`] over a `&World`, for code outside a system,
-	/// ie a hook or a read by reflection.
+	/// ie a hook or a read by reflection, without the [`GlobalScope`] where no
+	/// plugin or system has spawned it yet.
 	pub fn world_lineage(world: &World, entity: Entity) -> Vec<Entity> {
 		let mut lineage = vec![entity];
 		let mut current = entity;
@@ -223,8 +220,9 @@ impl AncestorQuery<'static, 'static> {
 			lineage.push(next);
 			current = next;
 		}
-		if let Some(global) =
-			GlobalScope::find(world).filter(|global| !lineage.contains(global))
+		if let Some(global) = world
+			.find::<With<GlobalScope>>()
+			.filter(|global| !lineage.contains(global))
 		{
 			lineage.push(global);
 		}
@@ -291,7 +289,7 @@ mod test {
 		ink(&mut world, beside).xpect_eq(Some(1));
 		ink(&mut world, detached).xpect_eq(Some(0));
 		world.with_state::<AncestorQuery<&Ink>, _>(|query| {
-			let global = query.global_entity().unwrap();
+			let global = query.global_entity();
 			query
 				.get_entities(leaf)
 				.xpect_eq(vec![inner, outer, global]);
@@ -310,7 +308,7 @@ mod test {
 			leaf,
 			page,
 			place,
-			GlobalScope::find(&world).unwrap(),
+			world.find::<With<GlobalScope>>().unwrap(),
 		]);
 	}
 
@@ -319,7 +317,7 @@ mod test {
 	#[crate::test]
 	fn an_anchor_at_the_global_isolates() {
 		let mut world = world();
-		let global = GlobalScope::find(&world).unwrap();
+		let global = world.find::<With<GlobalScope>>().unwrap();
 		let host = world.spawn(Ink(4)).id();
 		let hosted = world.spawn((ChildOf(host), ScopeAnchor(global))).id();
 		let leaf = world.spawn(ChildOf(hosted)).id();
@@ -349,7 +347,7 @@ mod test {
 	}
 
 	#[crate::test]
-	fn no_global_reads_nothing() {
+	fn an_empty_global_reads_nothing() {
 		let mut world = World::new();
 		let entity = world.spawn_empty().id();
 		ink(&mut world, entity).xpect_none();

@@ -362,6 +362,18 @@ pub impl World {
 		QueryOnce::new(self)
 	}
 
+	/// The first entity matching `F`, ie the one carrying a marker:
+	/// `world.find::<With<GlobalScope>>()`.
+	fn find<F: QueryFilter>(&self) -> Option<Entity> {
+		self.try_query_filtered::<Entity, F>()?.iter(self).next()
+	}
+
+	/// The `T` of the one entity matching `F`, `None` where none or several
+	/// do: `world.single::<RuleSet, With<GlobalScope>>()`.
+	fn single<T: Component, F: QueryFilter>(&self) -> Option<&T> {
+		self.try_query_filtered::<&T, F>()?.single(self).ok()
+	}
+
 	/// Returns all entities in the world.
 	fn all_entities(&mut self) -> Vec<Entity> {
 		self.query::<Entity>().iter(self).collect()

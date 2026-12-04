@@ -497,9 +497,7 @@ impl RuleSetQuery<'_, '_> {
 		memo.layers.insert(entity, Vec::new());
 		let mut layers = match self.rule_sets.next(entity) {
 			Some(next) => self.layers(next, memo),
-			None => self
-				.rule_sets
-				.global_entity()
+			None => Some(self.rule_sets.global_entity())
 				.filter(|global| self.rule_sets.query().contains(*global))
 				.into_iter()
 				.collect(),
@@ -1135,7 +1133,8 @@ mod tests {
 			.rules()
 			.count()
 			.xpect_eq(1);
-		GlobalScope::get::<RuleSet>(&world)
+		world
+			.single::<RuleSet, With<GlobalScope>>()
 			.unwrap()
 			.rules()
 			.count()
