@@ -530,13 +530,8 @@ mod test {
 
 	/// A router world whose `RuleSet` carries a `.page` rule.
 	fn check_world() -> World {
-		let mut world = (
-			AsyncPlugin,
-			RouterPlugin,
-			material::MaterialStylePlugin::default(),
-		)
-			.into_world();
-		RootScope::get_or_init::<RuleSet>(&mut world)
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		GlobalScope::get_or_init::<RuleSet>(&mut world)
 			.insert_rule(Rule::class("page"));
 		world
 	}

@@ -1,24 +1,28 @@
-//! Node ancestry over the combined element + attribute tree.
+//! Structural ancestry over the combined element + attribute tree.
 //!
 //! An [`Element`]'s [`Attribute`] nodes are separate entities linked by
 //! [`AttributeOf`], outside the [`ChildOf`] tree. A plain `ChildOf` walk from an
 //! attribute entity therefore finds neither its owning element nor the
-//! surrounding document. [`ElementTraverseQuery`] is the single ancestry walk
-//! that bridges the two: every step takes the `ChildOf` parent, falling back to
-//! the `AttributeOf` owner, so all node ancestry funnels through one place.
+//! surrounding document. [`ElementTraverseQuery`] bridges the two: every step
+//! takes the `ChildOf` parent, falling back to the `AttributeOf` owner.
+//!
+//! This is the walk asking which tree or document an entity is in, so it never
+//! crosses a [`ScopeAnchor`]. The walk asking what applies to an entity, its
+//! store or theme, is [`AncestorQuery`], whose step builds on
+//! [`element_parent`](ElementTraverseQuery::element_parent).
 
 use crate::prelude::*;
 use bevy::ecs::relationship::Relationship;
 
 /// Read-only ancestry walk over the element + attribute tree.
 ///
-/// Each step prioritises [`ChildOf`], hopping [`AttributeOf`] only when no
+/// Each step prioritizes [`ChildOf`], hopping [`AttributeOf`] only when no
 /// `ChildOf` parent exists, so an attribute entity walks up through its owning
 /// element. The shared single step is
 /// [`element_parent`](Self::element_parent), and
 /// [`world_ancestors_inclusive`](Self::world_ancestors_inclusive) runs the same
-/// walk directly over a `&World` for callers outside a system (see
-/// [`BindingTarget::resolve`](crate::prelude::BindingTarget::resolve)).
+/// walk directly over a `&World` for callers outside a system, ie finding the
+/// use a document was instanced at.
 #[derive(SystemParam)]
 pub struct ElementTraverseQuery<'w, 's> {
 	child_of: Query<'w, 's, &'static ChildOf>,
@@ -64,7 +68,7 @@ impl ElementTraverseQuery<'static, 'static> {
 	/// The single element-ancestry step, shared by [`ElementTraverseQuery`]'s
 	/// query walk and the `&World` walk below: the `ChildOf` parent, else the
 	/// `AttributeOf` owner (an attribute entity lives outside the `ChildOf` tree,
-	/// so it hops to its owning element). `ChildOf` is prioritised.
+	/// so it hops to its owning element). `ChildOf` is prioritized.
 	pub fn element_parent(
 		child_of: Option<&ChildOf>,
 		attribute_of: Option<&AttributeOf>,
@@ -75,8 +79,7 @@ impl ElementTraverseQuery<'static, 'static> {
 	}
 
 	/// `entity` then each element-ancestor, walked directly over a `&World` for
-	/// callers outside a system (eg
-	/// [`BindingTarget::resolve`](crate::prelude::BindingTarget::resolve)).
+	/// callers outside a system, ie finding the use a document was instanced at.
 	/// Mirrors [`ancestors_inclusive`](Self::ancestors_inclusive), which needs the
 	/// query's borrowed access, and is loop-safe the same way (stops on the first
 	/// revisited entity).

@@ -131,22 +131,16 @@ async fn start_tui(
 	let server = entity.id();
 	let host = entity
 		.world()
-		.with(move |world: &mut World| {
+		.with(move |world: &mut World| -> Result<Entity> {
 			if let Some(scheme) = scheme {
-				match ScopeAnchor::scope::<Theme>(world, server) {
-					Some(scope) => {
-						if let Some(mut theme) = world.get_mut::<Theme>(scope) {
-							theme.scheme = scheme;
-						}
-					}
-					// a world declaring no theme pins it on the root's default
-					None => {
-						RootScope::insert(world, Theme {
-							scheme,
-							..default()
-						});
-					}
-				}
+				AncestorQuery::world_entity::<Theme>(world, server)
+					.and_then(|scope| world.get_mut::<Theme>(scope))
+					.ok_or_else(|| {
+						bevyhow!(
+							"`--color-scheme` pins the theme of the server's scope, and none applies: `MaterialStylePlugin` installs the global one"
+						)
+					})?
+					.scheme = scheme;
 			}
 			let host = world
 				.spawn((
@@ -156,9 +150,9 @@ async fn start_tui(
 				))
 				.id();
 			set_loading_page(world, host);
-			host
+			host.xok()
 		})
-		.await;
+		.await?;
 	// `<RoutesDir>` discovery runs as an async task a few ticks behind boot, so the
 	// opening route is not in the tree the instant the navigator loads it. Settle it
 	// first so the home page resolves on the first load rather than flashing a

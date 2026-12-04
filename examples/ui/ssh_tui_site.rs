@@ -20,35 +20,39 @@ use beet::prelude::*;
 use bevy::app::ScheduleRunnerPlugin;
 use core::time::Duration;
 
-fn main() -> Result {
-	let mut app = App::new();
-	app.add_plugins((
-		// cap the repaint loop at ~30fps rather than busy-looping: a TUI needs no
-		// more, and a busy loop would peg the cpu, breaking cpu-based autoscaling
-		// (every task would read as maxed regardless of load).
-		MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(
-			Duration::from_secs_f64(1.0 / 30.0),
-		)),
-		LogPlugin::default(),
-		// the router + server backends + template/charcell pipeline.
-		RouterPlugin,
-		// the live interactive terminal stack (input bridge, repaint, navigation).
-		CharcellTuiPlugin,
-		NavigatorPlugin,
-		PageHostPlugin,
-		// the multi-tenant SSH-TUI per-connection behavior.
-		SshTuiPlugin,
-		// the style rule set the pages render with.
-		material::MaterialStylePlugin::default(),
-	))
-	.insert_resource(pkg_config!());
+fn main() -> AppExit {
+	App::new()
+		.add_plugins((
+			// cap the repaint loop at ~30fps rather than busy-looping: a TUI needs
+			// no more, and a busy loop would peg the cpu, breaking cpu-based
+			// autoscaling (every task would read as maxed regardless of load).
+			MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(
+				Duration::from_secs_f64(1.0 / 30.0),
+			)),
+			LogPlugin::default(),
+			// the router + server backends + template/charcell pipeline, and the
+			// global palette and rule set the pages render with.
+			RouterPlugin,
+			// the live interactive terminal stack (input bridge, repaint,
+			// navigation).
+			CharcellTuiPlugin,
+			NavigatorPlugin,
+			PageHostPlugin,
+			// the multi-tenant SSH-TUI per-connection behavior.
+			SshTuiPlugin,
+			site,
+		))
+		.insert_resource(pkg_config!())
+		.run()
+}
 
-	// one root carrying both servers, with the router + demo routes as its
-	// dispatch child; the start walk starts every server present (http + ssh),
-	// each on its own async accept loop, while the bevy loop repaints every ssh
-	// surface each frame. `HttpServer::default()` reads `BEET_PORT` / `BEET_HOST`
-	// (a deployed task sets `BEET_HOST=0.0.0.0`), falling back to localhost:8337
-	// locally; `SshTuiServer` reads `BEET_SSH_PORT` / `BEET_HOST` the same way.
+/// One root carrying both servers, with the router + demo routes as its
+/// dispatch child; the start walk starts every server present (http + ssh),
+/// each on its own async accept loop, while the bevy loop repaints every ssh
+/// surface each frame. `HttpServer::default()` reads `BEET_PORT` / `BEET_HOST`
+/// (a deployed task sets `BEET_HOST=0.0.0.0`), falling back to localhost:8337
+/// locally; `SshTuiServer` reads `BEET_SSH_PORT` / `BEET_HOST` the same way.
+fn site(app: &mut App) {
 	app.world_mut().spawn((
 		SshTuiServer::default(),
 		HttpServer::default(),
@@ -60,9 +64,6 @@ fn main() -> Result {
 			Status,
 		])],
 	));
-
-	app.run();
-	Ok(())
 }
 
 /// The home page, shared by the http (html) and ssh (terminal) renders.

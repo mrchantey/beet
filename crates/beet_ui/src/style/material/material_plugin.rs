@@ -18,9 +18,9 @@ use beet_core::prelude::*;
 /// # Scope
 ///
 /// A theme covers the subtree of the entity carrying it, read through
-/// `ScopedQuery<&Theme>` from the entity that asks, and the [`RootScope`]'s
-/// covers every tree declaring none: [`MaterialStylePlugin`] gives the root
-/// the default. Declared in markup as a spread on the root of what it themes,
+/// `AncestorQuery<&Theme>` from the entity that asks, and the [`GlobalScope`]'s
+/// covers every tree declaring none: [`MaterialStylePlugin`] installs the
+/// global palette ([`Theme::default`]), and a missing theme is an error. Declared in markup as a spread on the root of what it themes,
 /// ie `<CliServer {Theme{color: "#006c4f", secondary: "#f028a8"}}>`, or
 /// inserted in Rust. It requires a [`RuleSet`] of its own, the layer its
 /// [`ThemeTones`] write their `:root` tones into, so the web css bake, the
@@ -55,15 +55,13 @@ pub struct Theme {
 	pub scheme: ColorScheme,
 }
 
+/// The global palette, the one a runtime renders until a package declares its
+/// own: a plain blue seed, deliberately generic so a package wants to change
+/// it, its surfaces near-neutral with a faint blue cast.
 impl Default for Theme {
 	fn default() -> Self {
 		Self {
-			// the historical brand green the plugin baked, so a host that never
-			// touches the theme renders the framework's brand by default. The
-			// derived `Background`/`Surface` tones stay near-neutral (a faint green
-			// tint), conservative on both the web and the terminal. An app picks its
-			// own brand by inserting a seeded `Theme` (or `<Theme color=…/>`).
-			color: palettes::basic::GREEN.into(),
+			color: palettes::tailwind::BLUE_600.into(),
 			primary: None,
 			secondary: None,
 			tertiary: None,
@@ -73,6 +71,21 @@ impl Default for Theme {
 			error: None,
 			scheme: ColorScheme::Dark,
 		}
+	}
+}
+
+impl Theme {
+	/// The theme `entity` resolves by ancestry, for code holding a `&World`.
+	///
+	/// ## Errors
+	/// Errors when nothing in its lineage, the global scope included, carries
+	/// one, ie a world without [`MaterialStylePlugin`].
+	pub fn of(world: &World, entity: Entity) -> Result<&Self> {
+		AncestorQuery::world_get::<Self>(world, entity).ok_or_else(|| {
+			bevyhow!(
+				"no theme applies to {entity}: `MaterialStylePlugin` installs the global one"
+			)
+		})
 	}
 }
 
@@ -110,8 +123,8 @@ impl ThemeTints {
 	}
 }
 
-/// Installs the Material rule set into the [`RootScope`]'s [`RuleSet`] and
-/// gives the root the default [`Theme`], which a subtree overrides by
+/// Installs the Material rule set into the [`GlobalScope`]'s [`RuleSet`] and
+/// the global palette, [`Theme::default`], which a subtree overrides by
 /// carrying its own.
 #[derive(Default)]
 pub struct MaterialStylePlugin;
@@ -121,13 +134,13 @@ impl Plugin for MaterialStylePlugin {
 		app.install_types::<CssPlugin>()
 			.register_type::<(Theme, ThemeTones)>()
 			.add_observer(derive_on_insert);
-		// Extend the root's rule set rather than replacing it, so the prose
+		// Extend the global rule set rather than replacing it, so the prose
 		// `default_element_rules` seeded by `StylePlugin` (em → italic, h1 →
 		// bold, code/a → inline, …) survive alongside the Material rules. The
 		// color-DEPENDENT `:root` tones are written per theme by
 		// `rebuild_theme_tones`; only the color-INDEPENDENT half
 		// (scheme/opacity/typography/geometry/motion) merges in here.
-		let mut rules = RootScope::get_or_init::<RuleSet>(app.world_mut());
+		let mut rules = GlobalScope::get_or_init::<RuleSet>(app.world_mut());
 		rules
 			.default_rule_mut()
 			.push_declarations(scheme_independent_declarations());
@@ -148,11 +161,11 @@ impl Plugin for MaterialStylePlugin {
 		let tones = || (derive_theme_tones, rebuild_theme_tones).chain();
 		app.add_systems(PostParseTree, tones().before(ResolveStylesSet))
 			.add_systems(PreUpdate, tones());
-		// give the root its default theme, whose insert observer derives the
-		// tones into the root's layer at once, before any schedule runs (eg a
+		// install the global palette, whose insert observer derives the tones
+		// into the global layer at once, before any schedule runs (eg a
 		// `with_state` style query, or a web bake on the very first request)
-		if RootScope::get::<Theme>(app.world()).is_none() {
-			RootScope::insert(app.world_mut(), Theme::default());
+		if GlobalScope::get::<Theme>(app.world()).is_none() {
+			GlobalScope::insert(app.world_mut(), Theme::default());
 		}
 		app.world_mut().flush();
 	}
@@ -275,8 +288,8 @@ mod tests {
 	#[beet_core::test]
 	fn material_rule_set() {
 		MaterialStylePlugin::world()
-			.with_state::<ScopedQuery<&RuleSet>, _>(|rules| {
-				let rules = rules.root().unwrap();
+			.with_state::<AncestorQuery<&RuleSet>, _>(|rules| {
+				let rules = rules.global().unwrap();
 				// OnPrimary lives in the scheme rules (and the light `:root`
 				// default), so some rule resolves it
 				rules
@@ -286,14 +299,17 @@ mod tests {
 			.xpect_true();
 	}
 
-	/// The [`Theme`] default is the historical brand green the plugin bakes, so a
-	/// host that never touches the theme renders the framework brand by default. An
-	/// app with its own brand inserts a seeded `Theme`.
+	/// The plugin installs the global palette, its tones derived at once, so
+	/// a tree declaring no theme of its own resolves one.
 	#[beet_core::test]
-	fn theme_default_is_brand_green() {
-		Theme::default()
-			.color
-			.xpect_eq(palettes::basic::GREEN.into());
+	fn installs_the_global_palette() {
+		let world = MaterialStylePlugin.into_world();
+		GlobalScope::get::<Theme>(&world)
+			.unwrap()
+			.xpect_eq(Theme::default());
+		GlobalScope::get::<ThemeTones>(&world)
+			.unwrap()
+			.xpect_eq(ThemeTones::default());
 	}
 
 	/// The color a [`Theme`] derives for one palette tone, the expected value
@@ -331,16 +347,16 @@ mod tests {
 	fn theme_recolors_root_tones() {
 		let violet = seeded(Color::srgb(0.5, 0.0, 1.0));
 		let mut world = MaterialStylePlugin::world();
-		RootScope::insert(&mut world, violet.clone());
+		GlobalScope::insert(&mut world, violet.clone());
 		world.flush();
-		RootScope::get::<ThemeTones>(&world)
+		GlobalScope::get::<ThemeTones>(&world)
 			.unwrap()
 			.clone()
 			.xpect_eq(ThemeTones::new(&violet));
 		world.run_system_cached(rebuild_theme_tones).unwrap();
 
-		world.with_state::<ScopedQuery<&RuleSet>, _>(|rules| {
-			let rules = rules.root().unwrap();
+		world.with_state::<AncestorQuery<&RuleSet>, _>(|rules| {
+			let rules = rules.global().unwrap();
 			let root = rules.default_rule();
 			// every tone the seed produces is resident in the `:root` default
 			ThemeTones::new(&violet)
@@ -415,7 +431,7 @@ mod tests {
 			..default()
 		};
 		let mut world = MaterialStylePlugin::world();
-		RootScope::insert(&mut world, theme.clone());
+		GlobalScope::insert(&mut world, theme.clone());
 		world.run_system_cached(rebuild_theme_tones).unwrap();
 		let light = world
 			.spawn((rsx! { <div/> }, Classes::new([classes::LIGHT_SCHEME])))
@@ -491,7 +507,7 @@ mod tests {
 	fn material_css() {
 		MaterialStylePlugin::world()
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(query.root().unwrap(), &default())
+				query.build_css(query.global().unwrap(), &default())
 			})
 			.xunwrap()
 			.xpect_contains(
@@ -510,7 +526,7 @@ mod tests {
 			.with_format_variables(FormatVariables::short());
 		MaterialStylePlugin::world()
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(query.root().unwrap(), &builder)
+				query.build_css(query.global().unwrap(), &builder)
 			})
 			.xunwrap()
 			.xpect_contains(".page")
@@ -601,7 +617,7 @@ mod tests {
 	#[beet_core::test]
 	fn scheme_gate_follows_the_nearest_scheme() {
 		let mut world = MaterialStylePlugin::world();
-		RootScope::get_or_init::<RuleSet>(&mut world).insert_rule(
+		GlobalScope::get_or_init::<RuleSet>(&mut world).insert_rule(
 			Rule::class("probe")
 				.with_scheme(ColorScheme::Dark)
 				.with_value(common_props::FontSize, Length::Rem(3.)),
@@ -737,13 +753,13 @@ mod tests {
 
 	/// Two subtrees of one world, each declaring its own theme, resolve and
 	/// bake their own tones, on the terminal through the cascade and on the
-	/// web through their stylesheet, and a subtree declaring none the root's.
+	/// web through their stylesheet, and a subtree declaring none the global one.
 	#[beet_core::test]
 	fn themes_scope_by_ancestry() {
 		let violet = seeded(Color::srgb(0.5, 0.0, 1.0));
 		let orange = seeded(Color::srgb(1.0, 0.5, 0.0));
 		let mut world = MaterialStylePlugin::world();
-		RootScope::get_or_init::<RuleSet>(&mut world).insert_rule(
+		GlobalScope::get_or_init::<RuleSet>(&mut world).insert_rule(
 			Rule::tag("p")
 				.with_token(common_props::ForegroundColor, tones::Primary40)
 				.unwrap(),
@@ -789,7 +805,7 @@ mod tests {
 	}
 
 	/// A theme changed in place recolors its own subtree at the next
-	/// schedule, leaving the root's tones alone.
+	/// schedule, leaving the global tones alone.
 	#[beet_core::test]
 	fn a_scoped_theme_changes_in_place() {
 		let mut app = App::new();
@@ -808,7 +824,7 @@ mod tests {
 			.get_typed::<Color>(&tones::Primary40.into())
 			.unwrap()
 			.xpect_eq(tone(&orange, tones::Primary40));
-		RootScope::get::<RuleSet>(world)
+		GlobalScope::get::<RuleSet>(world)
 			.unwrap()
 			.default_rule()
 			.get_typed::<Color>(&tones::Primary40.into())

@@ -43,11 +43,11 @@ use beet_ui::prelude::Reset;
 pub fn AppShell(
 	entity: Entity,
 	stack: Res<RequestContextStack>,
-	themes: ScopedQuery<&Theme>,
-) -> impl Bundle {
+	themes: AncestorQuery<&Theme>,
+) -> Result<impl Bundle> {
 	let cx = stack.current();
 	let mut body_classes =
-		PageClasses::resolve(cx.parts(), themes.get(entity).ok());
+		PageClasses::resolve(cx.parts(), themes.get(entity).ok())?;
 	body_classes.insert_class(APP_SHELL);
 	// the charset first: the response names none, and a browser reading utf-8
 	// as latin-1 renders every box-drawing guide and arrow as mojibake
@@ -72,6 +72,7 @@ pub fn AppShell(
 			</body>
 		</html>
 	}
+	.xok()
 }
 
 /// The page body's column: a viewport-height flex column tinted with the surface

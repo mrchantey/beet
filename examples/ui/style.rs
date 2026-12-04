@@ -19,26 +19,28 @@ use beet::prelude::style::*;
 use beet::prelude::*;
 
 fn main() {
-	let mut app = App::new();
-	app.add_plugins((
-		MinimalPlugins,
-		LogPlugin::default(),
-		ServerPlugin::default(),
-		material::MaterialStylePlugin,
-	))
-	.add_systems(Startup, |mut commands: Commands| {
-		// the server owns the run, its dispatch host is the child
-		commands.spawn((
-			HttpServer::default(),
-			children![Handler.into_action()],
-			CallOnReady::on_spawn(),
-		));
-	});
-	RootScope::insert(app.world_mut(), material::Theme {
-		color: palettes::basic::YELLOW.into(),
-		..default()
-	});
-	app.run();
+	App::new()
+		.add_plugins((
+			MinimalPlugins,
+			LogPlugin::default(),
+			ServerPlugin::default(),
+			material::MaterialStylePlugin,
+			|app: &mut App| {
+				GlobalScope::insert(app.world_mut(), material::Theme {
+					color: palettes::basic::YELLOW.into(),
+					..default()
+				});
+			},
+		))
+		.add_systems(Startup, |mut commands: Commands| {
+			// the server owns the run, its dispatch host is the child
+			commands.spawn((
+				HttpServer::default(),
+				children![Handler.into_action()],
+				CallOnReady::on_spawn(),
+			));
+		})
+		.run();
 }
 
 /// Handler function that generates a Material Design 3 styled page.

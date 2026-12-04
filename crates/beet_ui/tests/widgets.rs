@@ -19,8 +19,15 @@ use beet_ui::prelude::Button;
 
 /// A scene world with a [`PackageConfig`] resource. The document-layout widgets
 /// read this synchronously at template build via `#[template(system)]`.
+/// The widgets, the global palette and the package config a layout reads.
 fn layout_world() -> World {
-	let mut world = world_ext::ui_world();
+	let mut app = world_ext::ui_app();
+	app.add_plugins(material::MaterialStylePlugin);
+	with_package_config(core::mem::take(app.world_mut()))
+}
+
+/// `world` with the package config a layout reads.
+fn with_package_config(mut world: World) -> World {
 	world.insert_resource(PackageConfig {
 		title: "Beet UI".into(),
 		description: "test".into(),
@@ -243,13 +250,10 @@ fn head_marks_noindex() {
 #[beet_core::test]
 fn head_tints_with_the_theme() {
 	let mut world = layout_world();
-	RootScope::insert(
-		&mut world,
-		ThemeTones::new(&Theme {
-			color: Srgba::hex("#006c4f").unwrap().into(),
-			..default()
-		}),
-	);
+	GlobalScope::insert(&mut world, Theme {
+		color: Srgba::hex("#006c4f").unwrap().into(),
+		..default()
+	});
 	let root = world.spawn_template(rsx! { <Head/> }).unwrap().id();
 	render_html(&mut world, root)
 		.as_str()
@@ -264,19 +268,15 @@ fn head_tints_with_the_theme() {
 		);
 }
 
-/// A world with no theme names no tint, rather than inventing one.
+/// A world with no theme has no tint to name, an error rather than an
+/// invented one.
 #[beet_core::test]
-fn head_without_a_theme_omits_the_tint() {
-	let mut world = layout_world();
-	let root = RootScope::entity(&mut world);
-	world.entity_mut(root).remove::<ThemeTones>();
-	let root = world.spawn_template(rsx! { <Head/> }).unwrap().id();
-	render_html(&mut world, root)
-		.as_str()
-		.xnot()
-		.xpect_contains("theme-color")
-		.xnot()
-		.xpect_contains("TileColor");
+fn head_without_a_theme_errors() {
+	with_package_config(world_ext::ui_world())
+		.spawn_template(rsx! { <Head/> })
+		.unwrap()
+		.contains::<TemplateError>()
+		.xpect_true();
 }
 
 #[beet_core::test]

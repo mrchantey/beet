@@ -16,14 +16,13 @@ use beetmania::build_site;
 
 /// A world with the render substrate the on-disk site loads against, then the built
 /// site root and its dispatch router: `RouterPlugin` brings the BSX engine + spread
-/// server/middleware types (+ `AsyncPlugin`), `MaterialStylePlugin` the style rules
-/// the `<Theme>`/`<Rule>` declarations resolve against.
+/// server/middleware types (+ `AsyncPlugin`) and the style rules the
+/// `<Theme>`/`<Rule>` declarations resolve against.
 ///
 /// The entry root is a command dispatcher whose `serve` route holds the servers,
 /// so a render addresses the [`Router`] that serves pages beneath it.
 async fn site_world() -> (World, Entity, Entity) {
-	let mut world =
-		(AsyncPlugin, RouterPlugin, material::MaterialStylePlugin).into_world();
+	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	let root = build_site(&mut world).await;
 	let router = world
 		.run_system_cached_with::<_, Result<Entity>, _, _>(find_router, root)

@@ -8,18 +8,22 @@ use beet_ui::style::common_props::ForegroundColor;
 use beet_ui::style::common_props::TextAlignProp;
 
 fn main() {
-	let mut app = App::new();
-	app.add_plugins((CharcellPlugin, RealtimeParsePlugin))
+	App::new()
+		.add_plugins((CharcellPlugin, RealtimeParsePlugin, |app: &mut App| {
+			GlobalScope::get_or_init::<RuleSet>(app.world_mut()).insert_rule(
+				Rule::tag("h1")
+					.with_value(TextAlignProp, TextAlign::Center)
+					.with_value(FontWeightProp, FontWeight::Bold)
+					.with_value(
+						ForegroundColor,
+						palettes::tailwind::FUCHSIA_400,
+					)
+					.with_value(BackgroundColor, palettes::tailwind::GREEN_900),
+			);
+		}))
 		.add_systems(Startup, setup)
-		.add_systems(PostParseTree, render.after(CharcellRenderSet));
-	RootScope::get_or_init::<RuleSet>(app.world_mut()).insert_rule(
-		Rule::tag("h1")
-			.with_value(TextAlignProp, TextAlign::Center)
-			.with_value(FontWeightProp, FontWeight::Bold)
-			.with_value(ForegroundColor, palettes::tailwind::FUCHSIA_400)
-			.with_value(BackgroundColor, palettes::tailwind::GREEN_900),
-	);
-	app.run();
+		.add_systems(PostParseTree, render.after(CharcellRenderSet))
+		.run();
 }
 
 fn setup(mut commands: Commands) {

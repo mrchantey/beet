@@ -456,7 +456,7 @@ mod tests {
 
 		let root = world
 			.spawn((
-				RootScope,
+				GlobalScope,
 				RuleSet::default()
 					.with_token(colors::OnPrimary, tones::Primary20)
 					.unwrap()
@@ -497,7 +497,7 @@ mod tests {
 
 		let root = world
 			.spawn((
-				RootScope,
+				GlobalScope,
 				RuleSet::default()
 					.with_token(colors::Primary, tones::Primary80)
 					.unwrap()
@@ -541,7 +541,7 @@ mod tests {
 		};
 		let root = world
 			.spawn((
-				RootScope,
+				GlobalScope,
 				RuleSet::default().with_rules([
 					color(Rule::tag("p").with_origin(RuleOrigin::UserAgent)),
 					color(
@@ -587,7 +587,7 @@ mod tests {
 		};
 		let root = world
 			.spawn((
-				RootScope,
+				GlobalScope,
 				RuleSet::default()
 					.with_token(colors::OnPrimary, tones::Primary20)
 					.unwrap()

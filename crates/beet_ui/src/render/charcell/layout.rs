@@ -1191,7 +1191,7 @@ mod tests {
 		content: impl Bundle,
 	) -> String {
 		let mut world = CharcellPlugin::world();
-		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
+		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		let root = world
 			.spawn((Buffer::new(size).into_double_buffer(), content))
 			.id();
@@ -1305,7 +1305,7 @@ mod tests {
 		content: impl Bundle,
 	) -> HashMap<String, IRect> {
 		let mut world = CharcellPlugin::world();
-		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
+		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		world.spawn((Buffer::new(size).into_double_buffer(), content));
 		world.run_schedule(PostParseTree);
 		world
@@ -1377,7 +1377,7 @@ mod tests {
 	#[beet_core::test]
 	fn sticky_pins_within_scroll_container() {
 		let mut world = CharcellPlugin::world();
-		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
+		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
 			Rule::class("scroller")
 				.with_value(common_props::Height, Length::Rem(4.))
 				.with_value(common_props::OverflowYProp, Overflow::Scroll),

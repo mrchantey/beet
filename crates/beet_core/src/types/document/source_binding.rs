@@ -75,23 +75,22 @@ impl BindingTarget {
 		match self {
 			Self::Reserved(name) => {
 				let component_id = component_id_by_short_path(world, name)?;
-				// walk self-or-ancestors over the element + attribute tree (the
-				// shared `ChildOf`-then-`AttributeOf` step) to the nearest holder of
-				// the named component.
-				ElementTraverseQuery::world_ancestors_inclusive(
-					world,
-					binding_entity,
-				)
-				.find_map(|entity| {
-					world
-						.get_entity(entity)
-						.ok()?
-						.contains_id(component_id)
-						// a render root linked to detached content (the layout case)
-						// resolves into the content; a self-referential one stays put.
-						.then(|| LayoutContent::terminal(world, entity).ok())
-						.flatten()
-				})
+				// the nearest holder of the named component in the binding's
+				// lineage, the global scope's where none nearer holds one
+				AncestorQuery::world_lineage(world, binding_entity)
+					.into_iter()
+					.find_map(|entity| {
+						world
+							.get_entity(entity)
+							.ok()?
+							.contains_id(component_id)
+							// a render root linked to detached content (the layout case)
+							// resolves into the content; a self-referential one stays put.
+							.then(|| {
+								LayoutContent::terminal(world, entity).ok()
+							})
+							.flatten()
+					})
 			}
 			_ => self.fixed(binding_entity),
 		}

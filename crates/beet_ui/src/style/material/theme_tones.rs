@@ -69,7 +69,7 @@ impl ThemePalette {
 /// each palette's key color, kept current beside it by
 /// [`MaterialStylePlugin`](crate::style::material::MaterialStylePlugin) as
 /// the theme changes, and so scoped as the theme is: read through
-/// `ScopedQuery<&ThemeTones>` from the entity that asks.
+/// `AncestorQuery<&ThemeTones>` from the entity that asks.
 ///
 /// Each key color holds its own hue and chroma across its ramp, and an unset
 /// key falls back to the seed-derived [`CorePalette`], so a bare
@@ -102,6 +102,20 @@ impl Default for ThemeTones {
 }
 
 impl ThemeTones {
+	/// The tones `entity` resolves by ancestry, for code holding a `&World`.
+	///
+	/// ## Errors
+	/// Errors when nothing in its lineage, the global scope included, carries
+	/// them, ie a world without
+	/// [`MaterialStylePlugin`](crate::style::material::MaterialStylePlugin).
+	pub fn of(world: &World, entity: Entity) -> Result<&Self> {
+		AncestorQuery::world_get::<Self>(world, entity).ok_or_else(|| {
+			bevyhow!(
+				"no theme applies to {entity}: `MaterialStylePlugin` installs the global one"
+			)
+		})
+	}
+
 	/// The tones `theme` seeds.
 	pub fn new(theme: &Theme) -> Self {
 		let core = CorePalette::of(theme.color.to_argb());

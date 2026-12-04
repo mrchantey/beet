@@ -426,7 +426,7 @@ mod test {
 	/// A tall vertical scroll container (30 rows in a 6-row scrollport).
 	fn tall_scroller_host() -> TestHost {
 		let mut host = TestHost::new();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("scroller")
 					.with_value(common_props::Height, Length::Rem(6.))
@@ -491,7 +491,7 @@ mod test {
 	#[beet_core::test]
 	fn scrollbar_horizontal_track_click_pages() {
 		let mut host = TestHost::new();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("wide")
 					.with_value(common_props::Width, Length::Rem(8.))

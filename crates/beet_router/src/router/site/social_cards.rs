@@ -486,9 +486,7 @@ impl CardSet {
 				})
 				.collect(),
 			logo: logo?,
-			tones: ScopeAnchor::get::<ThemeTones>(world, cards)
-				.cloned()
-				.unwrap_or_default(),
+			tones: ThemeTones::of(world, cards)?.clone(),
 			package: world
 				.get_resource::<PackageConfig>()
 				.cloned()
@@ -1281,13 +1279,8 @@ mod test {
 	/// A world whose `PackageConfig` names the site, running a frame at a
 	/// time.
 	fn world() -> World {
-		let mut world = (
-			MinimalPlugins,
-			AsyncPlugin,
-			RouterPlugin,
-			material::MaterialStylePlugin,
-		)
-			.into_world();
+		let mut world =
+			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(PackageConfig {
 			title: "Beet".into(),
 			description: "An Atmospheric OS for homegrown tech".into(),
@@ -1473,7 +1466,7 @@ mod test {
 		ensure(&mut world, cards, &store)
 			.await
 			.xpect_eq(Freshness::Revalued("assets/og/about.png".into()));
-		RootScope::insert(&mut world, Theme {
+		GlobalScope::insert(&mut world, Theme {
 			color: Color::srgb(0.5, 0.2, 0.8),
 			..default()
 		});

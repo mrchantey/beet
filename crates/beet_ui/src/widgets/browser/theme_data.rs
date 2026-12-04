@@ -21,7 +21,7 @@ use beet_core::prelude::*;
 #[template(system)]
 pub fn ThemeData(
 	entity: Entity,
-	tones: ScopedQuery<&ThemeTones>,
+	tones: AncestorQuery<&ThemeTones>,
 	style: StyleQuery,
 ) -> Result<impl Bundle> {
 	let tones = tones.get(entity)?;

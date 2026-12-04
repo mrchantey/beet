@@ -555,7 +555,7 @@ impl LinkedPackageQuery<'_, '_> {
 			bevyhow!(
 				"no package linked at or above {entity}: a runtime loads its \
 				 package record first, which a tree built apart from it \
-				 carries"
+				 reaches through its `ScopeAnchor`"
 			)
 		})
 	}

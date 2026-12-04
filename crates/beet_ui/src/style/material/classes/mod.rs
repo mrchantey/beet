@@ -528,7 +528,7 @@ mod tests {
 		(MaterialStylePlugin::default(), StylePlugin)
 			.into_world()
 			.with_state::<StyleQuery, _>(|query| {
-				query.build_css(query.root().unwrap(), &default())
+				query.build_css(query.global().unwrap(), &default())
 			})
 			.xunwrap()
 			// the shared hover affordance still reaches buttons and anchors

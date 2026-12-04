@@ -436,7 +436,7 @@ impl IslandScope {
 		world: &mut World,
 		island: Entity,
 	) -> Result<Option<Entity>> {
-		if RootScope::get::<RuleSet>(world).is_none()
+		if GlobalScope::get::<RuleSet>(world).is_none()
 			|| !world.contains_resource::<CssTokenMap>()
 		{
 			return Ok(None);

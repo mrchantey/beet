@@ -158,7 +158,7 @@ mod test {
 
 		// a matching one-off rule landed in the RuleSet with the parsed
 		// declarations, identical to what `inline_class!` would register.
-		let rule = RootScope::get::<RuleSet>(&world)
+		let rule = GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.find(|rule| rule.selector() == &selector)
@@ -206,7 +206,7 @@ mod test {
 		matches!(class, ClassName::Inline(_)).xpect_true();
 		// and its declarations landed in the live RuleSet.
 		let selector = Selector::Class(class.as_selector());
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.find(|rule| rule.selector() == &selector)
@@ -253,7 +253,7 @@ mod test {
 		let second = class_of(kids[1]);
 		first.clone().xpect_not_eq(second.clone());
 		// and both one-off rules landed (the second was previously clobbered).
-		let rule_set = RootScope::get::<RuleSet>(&world).unwrap();
+		let rule_set = GlobalScope::get::<RuleSet>(&world).unwrap();
 		let width_of = |class: ClassName| {
 			rule_set
 				.rules()
@@ -302,7 +302,7 @@ mod test {
 			.next()
 			.unwrap()
 			.clone();
-		RootScope::get::<RuleSet>(&loaded)
+		GlobalScope::get::<RuleSet>(&loaded)
 			.unwrap()
 			.rules()
 			.find(|rule| {

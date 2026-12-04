@@ -13,11 +13,17 @@ use beet::prelude::*;
 use beet_@name@::prelude::*;
 
 fn main() -> AppExit {
-	let mut app = App::new();
-	app.add_plugins((BeetPlugins, @Name@Plugin, LaunchPlugin));
-	// this binary's compiled surface, spawned before the entry loads so its
-	// `<RequireCfg/>` verifies against it
-	app.world_mut()
-		.spawn(crate_registration!().with_skip_prefix());
-	app.run()
+	App::new()
+		.add_plugins((
+			BeetPlugins,
+			@Name@Plugin,
+			LaunchPlugin,
+			// this binary's compiled surface, spawned before the entry loads so
+			// its `<RequireCfg/>` verifies against it
+			|app: &mut App| {
+				app.world_mut()
+					.spawn(crate_registration!().with_skip_prefix());
+			},
+		))
+		.run()
 }

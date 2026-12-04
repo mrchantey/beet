@@ -67,7 +67,7 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 		editor_systems().in_set(DocumentSyncSet::Rebuild),
 	)
 	.add_systems(SceneEditorSync, editor_systems());
-	RootScope::get_or_init::<crate::prelude::RuleSet>(app.world_mut())
+	GlobalScope::get_or_init::<crate::prelude::RuleSet>(app.world_mut())
 		.extend_rules(scene_editor_rules());
 }
 

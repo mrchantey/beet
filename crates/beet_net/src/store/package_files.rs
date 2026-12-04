@@ -18,8 +18,8 @@ use bevy::ecs::world::DeferredWorld;
 /// beneath a [`DirPath`]. Nothing hands out the package's files as a store, so no
 /// reader picks between them.
 ///
-/// Landed on an entry's root by its load, and on the root of a tree built
-/// apart from it (a page rendering for one request) by whatever builds it.
+/// Landed on an entry's root by its load; a tree built apart from it (a page
+/// rendering for one request) reads it through its [`ScopeAnchor`].
 ///
 /// It also says which package an entity belongs to: its [`root`](Self::root),
 /// the entity a fresh one is first inserted on, which every copy carries, so
@@ -124,8 +124,7 @@ impl PackageFiles {
 #[derive(SystemParam)]
 pub struct PackageFilesQuery<'w, 's> {
 	packages: AncestorQuery<'w, 's, &'static PackageFiles>,
-	parents: Query<'w, 's, &'static ChildOf>,
-	stores: Query<'w, 's, &'static BlobStore>,
+	stores: AncestorQuery<'w, 's, &'static BlobStore>,
 }
 
 impl PackageFilesQuery<'_, '_> {
@@ -137,17 +136,18 @@ impl PackageFilesQuery<'_, '_> {
 		self.get(entity)?.resolve(document)
 	}
 
-	/// The package of `entity`, for a tree built apart from it to carry.
+	/// The package of `entity`.
 	///
 	/// ## Errors
 	/// Errors when nothing above `entity` holds a store.
 	pub fn get(&self, entity: Entity) -> Result<PackageFiles> {
 		match self.packages.get(entity) {
 			Ok(package) => package.clone().xok(),
-			Err(_) => core::iter::once(entity)
-				.chain(self.parents.iter_ancestors(entity))
-				.filter_map(|entity| self.stores.get(entity).ok())
+			Err(_) => self
+				.stores
+				.get_all(entity)
 				.last()
+				.copied()
 				.cloned()
 				.map(PackageFiles::unrooted)
 				.ok_or_else(|| {

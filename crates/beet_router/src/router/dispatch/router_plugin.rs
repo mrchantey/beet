@@ -106,6 +106,10 @@ impl Plugin for RouterPlugin {
 		// to plain text without any of this.
 		#[cfg(feature = "std")]
 		{
+			// the global palette and the material rule set every layout, help
+			// page and card draws in, installed first so the router's own rules
+			// (the card stack's, the app shell's) extend it and win a tie
+			app.install_types::<material::MaterialStylePlugin>();
 			app
 				// every beet_net registration: the store types + the store-path
 				// resolution observers (`DirPath` / `BlobPath` -> scoped
@@ -278,10 +282,10 @@ impl Plugin for RouterPlugin {
 			#[cfg(feature = "client_io")]
 			app.install_types::<ClientIoPlugin>();
 			// the site widgets' own rules (the app shell's scroll region, the
-			// index heading link), extending the root scope's rule set the way
+			// index heading link), extending the global scope's rule set the way
 			// the card-stack rules do, so they compose with the material set and
 			// override the bare tag rules on a tie.
-			RootScope::get_or_init::<RuleSet>(app.world_mut())
+			GlobalScope::get_or_init::<RuleSet>(app.world_mut())
 				.extend_rules(app_shell_rules())
 				.extend_rules(route_index_rules());
 			// the browser's server, declarable beside the others

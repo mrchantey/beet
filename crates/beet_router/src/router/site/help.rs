@@ -603,7 +603,10 @@ fn spawn_page(
 	body: impl Bundle,
 ) -> Result<Entity> {
 	let page = (
-		PageClasses::resolve(parts, ScopeAnchor::get::<Theme>(world, anchor)),
+		PageClasses::resolve(
+			parts,
+			AncestorQuery::world_get::<Theme>(world, anchor),
+		)?,
 		ScopeAnchor(anchor),
 	);
 	let mut entity = world.spawn_template(rsx! { <div {page}>{body}</div> })?;

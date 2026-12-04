@@ -197,7 +197,7 @@ mod test {
 		content: impl Bundle,
 	) -> Buffer {
 		let mut world = CharcellPlugin::world();
-		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
+		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
 		let root = world
 			.spawn((Buffer::new(size).into_double_buffer(), content))
 			.id();

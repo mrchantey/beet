@@ -53,7 +53,6 @@ impl TuiHost {
 			CharcellTuiPlugin,
 			NavigatorPlugin,
 			PageHostPlugin,
-			material::MaterialStylePlugin,
 		))
 		.insert_resource(pkg_config!());
 		// the primary registration a binary spawns, here one painting a

@@ -170,25 +170,12 @@ where
 		Out: 'static + Send + Sync,
 	{
 		let mut wrapped = action.into_action();
-		// `get_ancestors` yields root-first, and each wrap lands outside the last,
-		// so walk it in reverse to leave the root ancestor outermost.
-		for list in self.middleware.get_ancestors(entity).into_iter().rev() {
+		// `get_all` yields nearest first, and each wrap lands outside the last,
+		// leaving the outermost ancestor's outermost.
+		for list in self.middleware.get_all(entity) {
 			wrapped = list.wrap(&wrapped);
 		}
 		wrapped
-	}
-
-	/// Returns `true` if any middleware exists on ancestors
-	/// of the given entity.
-	#[allow(unused)]
-	fn has_middleware(&self, entity: Entity) -> bool {
-		let ancestors = self.middleware.get_ancestors(entity);
-		for list in ancestors {
-			if !list.0.is_empty() {
-				return true;
-			}
-		}
-		false
 	}
 }
 

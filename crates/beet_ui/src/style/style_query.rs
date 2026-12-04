@@ -9,18 +9,18 @@ use beet_core::prelude::*;
 #[derive(SystemParam, Get)]
 pub struct StyleQuery<'w, 's> {
 	#[get(skip)]
-	rule_sets: ScopedQuery<'w, 's, &'static RuleSet>,
+	rule_sets: AncestorQuery<'w, 's, &'static RuleSet>,
 	css_map: Res<'w, CssTokenMap>,
 	elements: ElementQuery<'w, 's>,
 }
 
 impl StyleQuery<'_, '_> {
-	/// The [`RootScope`]'s entity, whose rule set a tree declaring none
+	/// The [`GlobalScope`]'s entity, whose rule set a tree declaring none
 	/// bakes.
-	pub fn root(&self) -> Result<Entity> {
+	pub fn global(&self) -> Result<Entity> {
 		self.rule_sets
-			.root_entity()
-			.ok_or_else(|| bevyhow!("this world has no root scope"))
+			.global_entity()
+			.ok_or_else(|| bevyhow!("this world has no global scope"))
 	}
 
 	/// The rule set `entity` bakes: every layer of its scope, outermost
@@ -28,7 +28,7 @@ impl StyleQuery<'_, '_> {
 	pub fn rule_set(&self, entity: Entity) -> Cow<'_, RuleSet> {
 		let layers = self
 			.rule_sets
-			.scopes(entity)
+			.get_entities(entity)
 			.into_iter()
 			.rev()
 			.filter_map(|scope| self.rule_sets.query().get(scope).ok())

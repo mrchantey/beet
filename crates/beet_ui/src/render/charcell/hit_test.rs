@@ -509,7 +509,7 @@ mod test {
 	#[beet_core::test]
 	fn deeper_box_wins_over_painted_ancestor() {
 		let mut host = TestHost::sized(UVec2::new(20, 4));
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				// the rail: a full-width container that paints a background
 				Rule::class("rail").with_value(
@@ -613,7 +613,7 @@ mod test {
 	#[beet_core::test]
 	fn full_width_block_is_hit_past_its_text() {
 		let mut host = logging_host();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("row")
 					.with_value(common_props::DisplayProp, Display::Block),
@@ -718,7 +718,7 @@ mod test {
 	#[beet_core::test]
 	fn wheel_scrolls_hovered_container() {
 		let mut host = logging_host();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("scroller")
 					.with_value(common_props::Height, Length::Rem(3.))
@@ -759,7 +759,7 @@ mod test {
 	#[beet_core::test]
 	fn click_in_scrolled_container_uses_transform() {
 		let mut host = logging_host();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("scroller")
 					.with_value(common_props::Height, Length::Rem(3.))
@@ -849,7 +849,7 @@ mod test {
 		let mut host = TestHost::new();
 		// the host itself is the page scrollport: a viewport-height scroll container
 		// whose content overflows. No pointer ever moves, so nothing is hovered.
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("page")
 					.with_value(common_props::Height, Length::Rem(4.))
@@ -901,7 +901,7 @@ mod test {
 	#[beet_core::test]
 	fn focused_field_keeps_horizontal_arrows() {
 		let mut host = TestHost::sized(UVec2::new(20, 6));
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				// a page scrollport that can move on both axes
 				Rule::class("page")
@@ -999,7 +999,7 @@ mod test {
 		host.app
 			.add_plugins(crate::style::material::MaterialStylePlugin::default());
 		// a long duration holds the transition mid-flight however slow the step
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![Rule::new().with_selector(Selector::tag("a")).with_value(
 				common_props::TransitionDurationProp,
 				Duration::from_secs(60),
@@ -1107,7 +1107,7 @@ mod test {
 	#[beet_core::test]
 	fn wheel_falls_through_non_scrollable_inner_container() {
 		let mut host = TestHost::new();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				// the outer page: short, scrollable, its content overflows.
 				Rule::class("outer")
@@ -1156,7 +1156,7 @@ mod test {
 	#[beet_core::test]
 	fn horizontal_wheel_scrolls_wide_container() {
 		let mut host = TestHost::new();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				Rule::class("wide")
 					.with_value(common_props::Width, Length::Rem(8.))
@@ -1275,7 +1275,7 @@ mod test {
 	#[beet_core::test]
 	fn release_lands_on_the_pressed_entity_after_a_reflow() {
 		let mut host = logging_host();
-		RootScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
+		GlobalScope::get_or_init::<RuleSet>(host.app.world_mut()).extend_rules(
 			vec![
 				// one control per row
 				Rule::new()

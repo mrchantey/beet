@@ -687,7 +687,8 @@ impl OfficeStyleSheet {
 			.get_param("color-scheme")
 			.and_then(ColorScheme::parse)
 			.or_else(|| {
-				ScopeAnchor::get::<Theme>(world, root).map(|theme| theme.scheme)
+				AncestorQuery::world_get::<Theme>(world, root)
+					.map(|theme| theme.scheme)
 			})
 	}
 
@@ -964,7 +965,7 @@ mod test {
 	#[beet_core::test]
 	fn print_rules_shape_a_print_write() {
 		let (mut world, root) = themed(rsx! { <div><p>"words"</p></div> });
-		RootScope::get_or_init::<RuleSet>(&mut world).extend_rules([
+		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules([
 			Rule::tag("p")
 				.with_media(MediaQuery::Print)
 				.with_canonical(FontWeight::Bold),
@@ -995,7 +996,7 @@ mod test {
 		let foreground = |options: OfficeReadOptions, look: &DirectLook| {
 			let (mut world, root) =
 				themed(rsx! { <div><p class="note">"x"</p></div> });
-			RootScope::get_or_init::<RuleSet>(&mut world).insert_rule(
+			GlobalScope::get_or_init::<RuleSet>(&mut world).insert_rule(
 				Rule::new()
 					.with_selector(Selector::AllOf(vec![
 						Selector::tag("p"),

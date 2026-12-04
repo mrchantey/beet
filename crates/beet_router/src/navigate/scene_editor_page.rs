@@ -170,12 +170,7 @@ mod test {
 	/// compile and a full editor, so a case driving it takes a longer timeout:
 	/// the wasm runner interleaves every case on one thread.
 	async fn load() -> (World, Entity) {
-		let mut world = (
-			AsyncPlugin,
-			RouterPlugin,
-			material::MaterialStylePlugin::default(),
-		)
-			.into_world();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = test_package::load_files(&mut world, &[
 			("page.bsx", "<main><h1>Garden</h1></main>"),
 			("main.bsx", MAIN),

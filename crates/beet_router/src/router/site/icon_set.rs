@@ -21,7 +21,7 @@
 //! | `icon-512-maskable.png` | the `maskable` purpose, below |
 //! | `icon-{size}.png`, `icon-{size}-background.png` | transparent and light-background variants at 180, 192 and 512, plus 1024 for SVG sources |
 //! | `icon-{size}-dark.png`, `icon-{size}-dark-background.png` | matching dark variants at each size when a dark SVG is declared |
-//! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `PackageConfig` declares and, since a manifest names one color, the light tint `<Head>` reads off the `ThemeTones` resource for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
+//! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `PackageConfig` declares and, since a manifest names one color, the light tint `<Head>` reads off the `ThemeTones` its scope resolves for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
 //!
 //! # The links
 //!
@@ -123,18 +123,17 @@ pub async fn IconSet(
 	let entity = cx.id();
 	let (tones, package) = cx
 		.world()
-		.with(move |world: &mut World| {
+		.with(move |world: &mut World| -> Result<_> {
 			(
-				ScopeAnchor::get::<ThemeTones>(world, entity)
-					.cloned()
-					.unwrap_or_default(),
+				ThemeTones::of(world, entity)?.clone(),
 				world
 					.get_resource::<PackageConfig>()
 					.cloned()
 					.unwrap_or_default(),
 			)
+				.xok()
 		})
-		.await;
+		.await?;
 	cfg_if! {
 		if #[cfg(feature = "site_images")] {
 			icon_set.derive(&cx.input, &tones, &package).await
@@ -790,7 +789,7 @@ mod test {
 	async fn regenerates_a_rebrand() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
 		ensure(&mut world, entity, &store).await;
-		RootScope::insert(&mut world, Theme {
+		GlobalScope::insert(&mut world, Theme {
 			primary: Some(Color::srgb_u8(0xaa, 0x22, 0x00)),
 			..default()
 		});

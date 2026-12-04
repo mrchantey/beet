@@ -576,11 +576,15 @@ mod test {
 	///
 	/// Reads the front buffer: a Terminal-backed surface paints into the back
 	/// buffer then swaps, so after a step the rendered frame is the front one.
+	/// `connection`'s frame as plain text, a heading's fullwidth glyphs
+	/// folded back to ascii.
 	fn frame(app: &mut App, connection: Entity) -> String {
 		app.update();
 		app.world()
 			.get::<DoubleBuffer>(connection)
-			.map(|buffer| buffer.front_buffer().render_plain())
+			.map(|buffer| {
+				FontScale::from_fullwidth(&buffer.front_buffer().render_plain())
+			})
 			.unwrap_or_default()
 	}
 
@@ -609,14 +613,15 @@ mod test {
 		connection: Entity,
 		needle: &str,
 	) -> String {
+		let mut last = String::new();
 		for _ in 0..200 {
-			let frame = frame(app, connection);
-			if frame.contains(needle) {
-				return frame;
+			last = frame(app, connection);
+			if last.contains(needle) {
+				return last;
 			}
 			time_ext::sleep_millis(0).await;
 		}
-		panic!("ssh surface frame never contained '{needle}'");
+		panic!("ssh surface frame never contained '{needle}', last:\n{last}");
 	}
 
 	/// Close a session exactly as the accept loop does when a client disconnects:

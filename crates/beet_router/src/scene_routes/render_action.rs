@@ -94,8 +94,9 @@ where
 ///
 /// Building through the template substrate (rather than a bare
 /// `world.spawn`) runs the slot resolution and lifecycle for content composed
-/// of `#[template]` widgets, onto a root carrying what a widget resolves by
-/// ancestry from its route ([`PageRoot::carry`]), as a scene page's does.
+/// of `#[template]` widgets, onto a root anchored at its route
+/// ([`ScopeAnchor`]), so a widget resolves by ancestry what the route has, as
+/// a scene page's does.
 fn spawn_render_step<B: 'static + Send + Sync + Bundle>()
 -> Action<B, PageRequest> {
 	Action::new_async(|cx: ActionContext<B>| async move {
@@ -104,10 +105,12 @@ fn spawn_render_step<B: 'static + Send + Sync + Bundle>()
 		caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
-				let id = world.spawn_empty().id();
-				PageRoot::carry(world, route, id);
-				let mut entity = world.entity_mut(id);
-				entity.insert_template(Snippet::from_bundle(bundle))?;
+				// anchored at the route it answers for, so it reads that
+				// route's store, package and theme
+				let mut entity = world.spawn_template(Snippet::from_bundle(
+					(ScopeAnchor(route), bundle),
+				))?;
+				let id = entity.id();
 				PageRoot::insert(&mut entity, vec![id]);
 				Ok(PageRequest(id))
 			})

@@ -1062,18 +1062,24 @@ pub(crate) mod test {
 	pub(crate) async fn drive_until(app: &mut App, host: Entity, needle: &str) {
 		use beet_ui::prelude::*;
 
+		let mut last = String::new();
 		for _ in 0..200 {
 			app.update();
 			AsyncRunner::tick(app.world()).await;
-			let frame = app
+			// a heading's fullwidth glyphs folded back to ascii
+			last = app
 				.world()
 				.get::<DoubleBuffer>(host)
-				.map(|buffer| buffer.current_buffer().render_plain())
+				.map(|buffer| {
+					FontScale::from_fullwidth(
+						&buffer.current_buffer().render_plain(),
+					)
+				})
 				.unwrap_or_default();
-			if frame.contains(needle) {
+			if last.contains(needle) {
 				return;
 			}
 		}
-		panic!("frame never contained '{needle}'");
+		panic!("frame never contained '{needle}', last:\n{last}");
 	}
 }

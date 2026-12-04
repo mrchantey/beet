@@ -107,7 +107,6 @@ async fn serve() -> PageHarness {
 	PageHarness::serve(
 		(
 			RouterPlugin,
-			material::MaterialStylePlugin::default(),
 			// `SiteLayout`'s head/header read the site identity off this
 			// resource; the live serve pipeline seeds it, a fixture must too.
 			// A repository, so the nav holds a link button beside the toggle.

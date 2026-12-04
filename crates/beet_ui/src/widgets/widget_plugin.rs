@@ -105,10 +105,10 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// (the charcell clipboard). `install_types` is idempotent, so a charcell app
 	// installing it directly still gets exactly one.
 	app.install_types::<ToastPlugin>();
-	// register the `RenderConsole` rules into the root scope's rule set at build time, so
+	// register the `RenderConsole` rules into the global scope's rule set at build time, so
 	// `<Stylesheet>` emits them without coupling a generic widget to the material
 	// `classes` module (the line classes are set by `render_console.js`).
-	RootScope::get_or_init::<RuleSet>(app.world_mut())
+	GlobalScope::get_or_init::<RuleSet>(app.world_mut())
 		.extend_rules(super::debug::render_console::console_rules());
 	#[cfg(feature = "net")]
 	app.install_types::<Analytics>();

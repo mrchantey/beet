@@ -135,10 +135,7 @@ impl BrowserHost {
 		);
 		PageHarness::serve_app_with_opts(
 			move |app| {
-				app.add_plugins((
-					RouterPlugin,
-					material::MaterialStylePlugin::default(),
-				))
+				app.add_plugins(RouterPlugin)
 				.add_observer(move |ev: On<EndExchange>| {
 					origin.push(ev.path.clone());
 				});

@@ -31,28 +31,30 @@ use bevy::MinimalPlugins;
 use bevy::app::App;
 
 fn main() {
-	let mut app = App::new();
-	app.add_plugins((
-		MinimalPlugins,
-		TemplatePlugin,
-		DocumentPlugin,
-		material::MaterialStylePlugin,
-		ServerPlugin,
-	))
-	.insert_resource(PackageConfig {
-		title: "Beet UI Showcase".into(),
-		description: "A gallery of beet_ui rules and widgets".into(),
-		app_name: "showcase".into(),
-		version: "0.0.0".into(),
-		homepage: Some("https://beet.org".into()),
-		..default()
-	})
-	.add_systems(Startup, serve_showcase);
-	RootScope::insert(app.world_mut(), material::Theme {
-		color: palettes::basic::BLUE.into(),
-		..default()
-	});
-	app.run();
+	App::new()
+		.add_plugins((
+			MinimalPlugins,
+			TemplatePlugin,
+			DocumentPlugin,
+			material::MaterialStylePlugin,
+			ServerPlugin,
+			|app: &mut App| {
+				GlobalScope::insert(app.world_mut(), material::Theme {
+					color: palettes::basic::BLUE.into(),
+					..default()
+				});
+			},
+		))
+		.insert_resource(PackageConfig {
+			title: "Beet UI Showcase".into(),
+			description: "A gallery of beet_ui rules and widgets".into(),
+			app_name: "showcase".into(),
+			version: "0.0.0".into(),
+			homepage: Some("https://beet.org".into()),
+			..default()
+		})
+		.add_systems(Startup, serve_showcase)
+		.run();
 }
 
 /// Render the showcase page once, write it to disk, and serve it on every route.

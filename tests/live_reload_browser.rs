@@ -159,10 +159,7 @@ impl SiteFixture {
 	async fn serve(&self) -> PageHarness {
 		let dir = self.dir.to_string();
 		let mut page = PageHarness::serve_app(move |app| {
-			app.add_plugins((
-				RouterPlugin,
-				material::MaterialStylePlugin::default(),
-			));
+			app.add_plugins(RouterPlugin);
 			app.world_mut().run_async_local(async move |world| {
 				let resolved =
 					entry_build::resolve_entry_path(None, None, &dir).await?;

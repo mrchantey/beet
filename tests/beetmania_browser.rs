@@ -35,8 +35,7 @@ async fn serve_site() -> BrowserHost {
 /// Every page the example's router serves, by url path: read off its route
 /// tree, so a post's `slug` (rather than its numbered filename) is the url.
 async fn routes() -> Vec<String> {
-	let mut world =
-		(AsyncPlugin, RouterPlugin, material::MaterialStylePlugin).into_world();
+	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	let root = build_site(&mut world).await;
 	let router = world
 		.run_system_cached_with::<_, Result<Entity>, _, _>(find_router, root)

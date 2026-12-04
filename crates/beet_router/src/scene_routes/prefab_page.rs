@@ -58,8 +58,9 @@ impl PrefabPage {
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
 				let prefab = Self::prefab(world, route)?;
-				let root = world.spawn_empty().id();
-				PageRoot::carry(world, route, root);
+				// anchored at its route, so the page reads its store, package
+				// and theme
+				let root = world.spawn(ScopeAnchor(route)).id();
 				let cx = RequestContext::of_route(world, parts, root, route)?
 					.with_extensions(extensions);
 				// the clone's hooks and the commands they queue run inside

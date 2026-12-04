@@ -150,13 +150,7 @@ pub(crate) async fn wait_for_port() -> Result<u16> {
 /// the inert build keeps the declared servers dormant anyway.
 #[cfg(test)]
 pub(crate) fn render_world() -> World {
-	(
-		AsyncPlugin,
-		BsxDefaultsPlugin,
-		RouterPlugin,
-		material::MaterialStylePlugin::default(),
-	)
-		.into_world()
+	(AsyncPlugin, BsxDefaultsPlugin, RouterPlugin).into_world()
 }
 
 /// A small clean site in a temp dir: a router over its `routes/`, wrapped

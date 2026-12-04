@@ -657,7 +657,11 @@ mod test {
 		let frame = |app: &App| {
 			app.world()
 				.get::<DoubleBuffer>(host)
-				.map(|buffer| buffer.current_buffer().render_plain())
+				.map(|buffer| {
+					FontScale::from_fullwidth(
+						&buffer.current_buffer().render_plain(),
+					)
+				})
 				.unwrap_or_default()
 		};
 		// one card shows, never its notes nor the route's other card

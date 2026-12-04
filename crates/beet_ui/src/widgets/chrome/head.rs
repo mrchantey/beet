@@ -22,7 +22,7 @@
 //! `DocMeta`), so `omit_title` drops this widget's own `<title>` to keep
 //! exactly one in the document.
 //!
-//! The brand tint is read off the [`ThemeTones`] resource, the tones the page's
+//! The brand tint is read off the [`ThemeTones`] its scope resolves, the tones the page's
 //! own css bakes from, so the browser chrome and the page cannot disagree: a
 //! `theme-color` per scheme the OS prefers, each naming its `data-scheme` so
 //! [`ColorSchemeScript`] can point the browser at a scheme the page pins, and the light one
@@ -45,8 +45,8 @@ use beet_core::prelude::*;
 ///
 /// The social card renders only when the caller, the page or [`PackageConfig`]
 /// names one, so an app that has no card gets the small summary preview rather
-/// than a broken image, and the theme color only where its scope has
-/// [`ThemeTones`].
+/// than a broken image. The theme color is the [`ThemeTones`] its scope
+/// resolves, an error where none applies.
 #[template(system)]
 pub fn Head(
 	#[prop] fixed_scale: bool,
@@ -86,7 +86,7 @@ pub fn Head(
 	social_image_alt: Option<String>,
 	entity: Entity,
 	pkg_config: Res<PackageConfig>,
-	tones: ScopedQuery<&ThemeTones>,
+	tones: AncestorQuery<&ThemeTones>,
 ) -> Result<impl Bundle> {
 	// every PWA/application value names the site, sourced from the package config.
 	let title = pkg_config.title.clone();
@@ -112,7 +112,7 @@ pub fn Head(
 	let social_image = social_image
 		.or_else(|| meta.social_image_url())
 		.or_else(|| pkg_config.social_image.clone());
-	let tints = tones.get(entity).ok().map(ThemeTints::new).transpose()?;
+	let tints = ThemeTints::new(tones.get(entity)?)?;
 	// a dated page is an ARTICLE to a crawler and to a link preview, which is
 	// what earns it a byline and a date in a search result; the `article:*`
 	// block hangs off that same fact rather than off a second switch.
@@ -170,10 +170,8 @@ pub fn Head(
 			<meta name="description" content={&card_description}/>
 			<meta name="version" content={&version}/>
 			<meta name="application-name" content={&title}/>
-			{tints.as_ref().map(|tints| rsx!{
-				<meta name="theme-color" media="(prefers-color-scheme: light)" content={&tints.light} data-scheme="light"/>
-				<meta name="theme-color" media="(prefers-color-scheme: dark)" content={&tints.dark} data-scheme="dark"/>
-			})}
+			<meta name="theme-color" media="(prefers-color-scheme: light)" content={&tints.light} data-scheme="light"/>
+			<meta name="theme-color" media="(prefers-color-scheme: dark)" content={&tints.dark} data-scheme="dark"/>
 			// Open Graph
 			<meta property="og:title" content={&card_title}/>
 			<meta property="og:type" content={og_type}/>
@@ -203,7 +201,7 @@ pub fn Head(
 			// Android PWA
 			<meta name="mobile-web-app-capable" content="yes"/>
 			// Microsoft tile
-			{tints.as_ref().map(|tints| rsx!{ <meta name="msapplication-TileColor" content={&tints.light}/> })}
+			<meta name="msapplication-TileColor" content={&tints.light}/>
 			<slot/>
 		</head>
 	}

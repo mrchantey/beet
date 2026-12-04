@@ -37,14 +37,13 @@ impl SiteHost {
 	async fn new(size: UVec2, home: &str) -> Self {
 		let mut app = App::new();
 		// the render substrate (`RouterPlugin` brings the BSX engine + server types
-		// + `AsyncPlugin`) plus the live interactive plugins and the style rules, as
+		// + `AsyncPlugin` and the style rules) plus the live interactive plugins, as
 		// the binary's `tui` arm composes them.
 		app.add_plugins((
 			RouterPlugin,
 			CharcellTuiPlugin,
 			NavigatorPlugin,
 			PageHostPlugin,
-			material::MaterialStylePlugin,
 		))
 		.insert_resource(pkg_config!());
 

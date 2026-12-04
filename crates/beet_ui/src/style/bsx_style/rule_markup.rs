@@ -69,7 +69,7 @@ impl DeclaredRule {
 			match RuleSet::scope_mut(&mut world, cx.entity) {
 				Some(mut rules) => rules.insert_owned(Some(cx.entity), rule),
 				None => world.commands().queue(move |world: &mut World| {
-					RootScope::get_or_init::<RuleSet>(world)
+					GlobalScope::get_or_init::<RuleSet>(world)
 						.insert_owned(Some(cx.entity), rule);
 				}),
 			}
@@ -332,10 +332,11 @@ mod test {
 	/// the live [`RuleSet`] of a Material world.
 	fn rule_from(markup: &str) -> Rule {
 		let mut world = MaterialStylePlugin::world();
-		let before = RootScope::get::<RuleSet>(&world).unwrap().rules().count();
+		let before =
+			GlobalScope::get::<RuleSet>(&world).unwrap().rules().count();
 		let body = BsxParser::body(&world, markup).unwrap();
 		world.spawn_template(body).unwrap();
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.nth(before)
@@ -349,33 +350,34 @@ mod test {
 	#[beet_core::test]
 	fn rules_follow_their_declaring_scene() {
 		let mut world = MaterialStylePlugin::world();
-		let before = RootScope::get::<RuleSet>(&world).unwrap().rules().count();
+		let before =
+			GlobalScope::get::<RuleSet>(&world).unwrap().rules().count();
 		let markup = r#"<Rule class="probe" display=Flex/>"#;
 		let spawn = |world: &mut World| {
 			let body = BsxParser::body(world, markup).unwrap();
 			world.spawn_template(body).unwrap().id()
 		};
 		let first = spawn(&mut world);
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.count()
 			.xpect_eq(before + 1);
 		// a rebuild: the old scene goes, the new one declares the rule again
 		world.entity_mut(first).despawn();
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.count()
 			.xpect_eq(before);
 		let second = spawn(&mut world);
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.count()
 			.xpect_eq(before + 1);
 		world.entity_mut(second).despawn();
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.count()
@@ -392,12 +394,13 @@ mod test {
 			.resource::<AppTypeRegistry>()
 			.write()
 			.register::<Rule>();
-		let before = RootScope::get::<RuleSet>(&world).unwrap().rules().count();
+		let before =
+			GlobalScope::get::<RuleSet>(&world).unwrap().rules().count();
 		let body =
 			BsxParser::body(&world, r#"<Rule class="probe" display=Flex/>"#)
 				.unwrap();
 		world.spawn_template(body).unwrap();
-		RootScope::get::<RuleSet>(&world)
+		GlobalScope::get::<RuleSet>(&world)
 			.unwrap()
 			.rules()
 			.count()

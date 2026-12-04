@@ -160,7 +160,7 @@ mod test {
 		scheme_class(&mut app, &classes::DARK_SCHEME).xpect_true();
 
 		// ... and a seeded light theme themes the next navigation
-		RootScope::get_or_init::<Theme>(app.world_mut()).scheme =
+		GlobalScope::get_or_init::<Theme>(app.world_mut()).scheme =
 			ColorScheme::Light;
 		navigate(&mut app, surface, "").await;
 		drive_until(&mut app, surface, "hi");

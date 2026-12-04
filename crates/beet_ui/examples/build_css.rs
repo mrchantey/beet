@@ -1,21 +1,25 @@
 use beet_core::prelude::*;
 use beet_ui::prelude::style::*;
-use beet_ui::prelude::*;
 
 fn main() {
-	let mut app = App::new();
-	app.add_plugins((material::MaterialStylePlugin, LogPlugin::default()))
-		.add_systems(Startup, setup);
-	RootScope::insert(app.world_mut(), material::Theme {
-		color: palettes::basic::YELLOW.into(),
-		..default()
-	});
-	app.run();
+	App::new()
+		.add_plugins((
+			material::MaterialStylePlugin,
+			LogPlugin::default(),
+			|app: &mut App| {
+				GlobalScope::insert(app.world_mut(), material::Theme {
+					color: palettes::basic::YELLOW.into(),
+					..default()
+				});
+			},
+		))
+		.add_systems(Startup, setup)
+		.run();
 }
 
 fn setup(query: StyleQuery) -> Result {
-	let root = query.root()?;
-	let ruleset = query.rule_set(root);
+	let global = query.global()?;
+	let ruleset = query.rule_set(global);
 	let ruleset_path =
 		AbsPath::new_workspace_rel("target/examples/style/ruleset.json")
 			.unwrap();
@@ -27,7 +31,7 @@ fn setup(query: StyleQuery) -> Result {
 	info!("Ruleset written to: {}", ruleset_path);
 
 	let css = query.build_css(
-		root,
+		global,
 		&CssBuilder::default()
 			// .with_format_variables(FormatVariables::Full),
 			// .with_format_variables(FormatVariables::Hash { min_len: 1 }),

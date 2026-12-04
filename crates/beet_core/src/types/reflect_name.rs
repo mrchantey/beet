@@ -77,7 +77,7 @@ impl ReflectName {
 
 	/// The entity holding the value this names for `entity`, with its
 	/// [`ComponentId`]: the nearest scope carrying it as a component
-	/// ([`ScopeAnchor::lineage`], the [`RootScope`] last), else the world's
+	/// ([`AncestorQuery::world_lineage`], the [`GlobalScope`] last), else the world's
 	/// resource. `None` where it names no registered component or resource, or
 	/// nothing holds one.
 	pub fn holder(
@@ -89,7 +89,7 @@ impl ReflectName {
 		let registration = self.carried_registration(&registry)?;
 		registration.data::<ReflectComponent>()?;
 		let id = world.components().get_id(registration.type_id())?;
-		ScopeAnchor::lineage(world, entity)
+		AncestorQuery::world_lineage(world, entity)
 			.into_iter()
 			.find(|scope| world.entity(*scope).contains_id(id))
 			.or_else(|| world.resource_entities().get(id))

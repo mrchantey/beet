@@ -70,8 +70,9 @@ impl ScenePage {
 		caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
-				let content = world.spawn_empty().id();
-				PageRoot::carry(world, route, content);
+				// anchored at its route, so the page reads its store, package
+				// and theme
+				let content = world.spawn(ScopeAnchor(route)).id();
 				let cx =
 					RequestContext::of_route(world, parts, content, route)?
 						.with_extensions(extensions);

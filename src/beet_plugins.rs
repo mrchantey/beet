@@ -80,17 +80,18 @@ impl PluginGroup for BeetPlugins {
 			builder = builder.add(beet_scene::prelude::SceneStorePlugin);
 		}
 
+		// the global palette and rule set a presented/served site renders
+		// with, before the router, which installs it too, absent
+		cfg_if! {
+			if #[cfg(feature = "style")] {
+				builder = builder.add(material::MaterialStylePlugin::default());
+			}
+		}
 		// the route tree / document / server / navigation observers plus scene
 		// management.
 		cfg_if! {
 			if #[cfg(any(feature = "router", feature = "router_render"))] {
 				builder = builder.add(router_plugin);
-			}
-		}
-		// the rule set a presented/served site renders with.
-		cfg_if! {
-			if #[cfg(feature = "style")] {
-				builder = builder.add(material::MaterialStylePlugin::default());
 			}
 		}
 		// the live terminal target the `TuiServer` boots into.

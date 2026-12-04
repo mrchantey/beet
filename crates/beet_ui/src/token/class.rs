@@ -173,12 +173,13 @@ pub(crate) fn register_inline_rule(
 ) -> Result {
 	let id = entity.id();
 	entity.world_scope(move |world| {
-		let mut rule_set = match ScopeAnchor::scope::<RuleSet>(world, id) {
-			Some(scope) => world
-				.get_mut::<RuleSet>(scope)
-				.expect("the scope carries the rule set it was found by"),
-			None => RootScope::get_or_init::<RuleSet>(world),
-		};
+		let mut rule_set =
+			match AncestorQuery::world_entity::<RuleSet>(world, id) {
+				Some(scope) => world
+					.get_mut::<RuleSet>(scope)
+					.expect("the scope carries the rule set it was found by"),
+				None => GlobalScope::get_or_init::<RuleSet>(world),
+			};
 		// read before writing: a mutable touch marks the set changed, and a
 		// baked stylesheet re-bakes on that change
 		if !rule_set.has_inline(rule.selector()) {

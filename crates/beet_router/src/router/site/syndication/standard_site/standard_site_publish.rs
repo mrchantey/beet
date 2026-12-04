@@ -137,11 +137,9 @@ impl StandardSitePublish {
 		let tones = caller
 			.world()
 			.with(move |world: &mut World| {
-				ScopeAnchor::get::<ThemeTones>(world, entity)
-					.cloned()
-					.unwrap_or_default()
+				ThemeTones::of(world, entity).cloned()
 			})
-			.await;
+			.await?;
 		let record = StandardSitePublication::from_declaration(
 			&publishing.declaration,
 			&publishing.package,
