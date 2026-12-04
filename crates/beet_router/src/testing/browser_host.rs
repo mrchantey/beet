@@ -683,6 +683,11 @@ impl SurfaceHost for BrowserHost {
 		ExampleStore::document(&self.store, path).await
 	}
 
+	fn allow_faults(&mut self, needle: &str) {
+		self.drain();
+		self.faults.retain(|fault| !fault.contains(needle));
+	}
+
 	async fn close(mut self) {
 		self.drain();
 		self.faults.xpect_empty();

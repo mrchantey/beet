@@ -16,8 +16,11 @@ impl LinkedPackage {
 	///
 	/// The scene record's meta is the edited body's own, derived again by the
 	/// hoist the compiler runs ([`SceneMetaHoist`]) over `types`, so an edit to
-	/// a field is an edit to the document's [`DocumentSchema`], with its [`Provenance`]
-	/// naming the scene it was edited from. Then what one edit can move of the
+	/// a field is an edit to the document's [`DocumentSchema`], with its
+	/// [`Provenance`] naming the scene it was edited from. An edit passing
+	/// through a state the hoist refuses, ie a field added before it is named,
+	/// is written too, keeping the meta of the scene it was edited from, the
+	/// refusal a diagnostic on its edit. Then what one edit can move of the
 	/// package meta runs again over the package's scenes: each load set
 	/// reaching the document follows its imports, and every use of an edited
 	/// document and every use one makes is checked against the schemas as
@@ -31,9 +34,8 @@ impl LinkedPackage {
 	///
 	/// ## Errors
 	/// Errors for a release, which is never rewritten, when `path` is no
-	/// document of the package, when the edited body's fields do not fold into
-	/// a schema, and when another write moves the package record between its
-	/// read and this write ([`RecordConflict`]).
+	/// document of the package, and when another write moves the package
+	/// record between its read and this write ([`RecordConflict`]).
 	pub async fn write_scene(
 		&self,
 		types: &AppTypeRegistry,
@@ -44,8 +46,25 @@ impl LinkedPackage {
 		let shown = record.scene(path)?;
 		let pds = self.loader().pds();
 
-		// the scene, keyed by its content, its meta its own
-		let mut scene = SceneMetaHoist::new(types).record(body, path)?;
+		// the scene, keyed by its content, its meta its own, or the meta it
+		// was edited from where the edit's own is refused
+		let (mut scene, refused) = match SceneMetaHoist::new(types)
+			.record(body, path)
+		{
+			Ok(scene) => (scene, None),
+			Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
+				let shown = pds
+					.get::<SceneRecord>(shown.record.uri.rkey())
+					.await?
+					.ok_or_else(|| {
+						bevyhow!("`{}` holds no scene record", shown.record.uri)
+					})?
+					.value
+					.into_body();
+				(shown, Some(err))
+			}
+			Err(err) => return Err(err),
+		};
 		let meta = SceneMetaHoist::frontmatter(&types.read(), &scene);
 		let bytes = MediaType::Postcard.serialize(body)?;
 		let blob = pds
@@ -100,6 +119,16 @@ impl LinkedPackage {
 		.collect::<alloc::collections::BTreeMap<_, _>>();
 		let mut diagnostics =
 			set.edit_diagnostics(types, &edits, &scenes, &read)?;
+		if let Some(refused) = refused {
+			diagnostics.entry(path.clone()).or_default().insert(
+				0,
+				format!(
+					"{path}: {refused}, so it keeps the meta of the scene it \
+					 was edited from"
+				)
+				.into(),
+			);
+		}
 		for (edited, edit) in edits.0.iter_mut() {
 			edit.diagnostics = diagnostics.remove(edited).unwrap_or_default();
 			for diagnostic in &edit.diagnostics {

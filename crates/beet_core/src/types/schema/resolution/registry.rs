@@ -258,6 +258,15 @@ impl SchemaRegistry {
 		}
 	}
 
+	/// Whether the located index holds `path` under any package, a schema or
+	/// a document declaring no field, so a change to it must reach the index.
+	pub fn is_located(&self, path: &FwdPath) -> bool {
+		let path = self.full_path(path);
+		self.located.iter().any(|(key, located)| {
+			&key.path == path && *located != Located::Pending
+		})
+	}
+
 	/// Whether a package names the document at `path` and its record has not
 	/// landed, so its schema arrives with its scene record rather than by
 	/// reading its source.
@@ -381,6 +390,27 @@ impl SchemaRegistry {
 				visiting.pop();
 				resolved
 			}
+			// a document's schema, as the located index answers it, so a
+			// holder rendering it follows an edit to that document
+			ValueSchema::Ref(SchemaRef::Document(path)) => {
+				let key = SmolStr::from(path.as_str());
+				if visiting.contains(&key) {
+					return schema.clone();
+				}
+				let target = path.fwd_path().ok().and_then(|path| {
+					match self.lookup_located(None, &path) {
+						SchemaLookup::Found(target) => Some(target.clone()),
+						_ => None,
+					}
+				});
+				let Some(target) = target else {
+					return schema.clone();
+				};
+				visiting.push(key);
+				let resolved = self.resolve_inner(&target, visiting);
+				visiting.pop();
+				resolved
+			}
 			ValueSchema::Optional(inner) => ValueSchema::Optional(Box::new(
 				self.resolve_inner(inner, visiting),
 			)),
@@ -449,6 +479,24 @@ impl SchemaRegistry {
 #[cfg(test)]
 mod test {
 	use super::*;
+
+	/// A document's schema resolves through the located index, so a holder
+	/// rendering a list of its rows follows an edit to the document.
+	#[crate::test]
+	fn a_document_reference_resolves() {
+		let mut registry = SchemaRegistry::default();
+		let rows = ValueSchema::List(ListSchema {
+			item: Box::new(ValueSchema::document(fwd_path!("TodoItem.bsx"))),
+			..default()
+		});
+		registry.insert_located_in("", fwd_path!("TodoItem.bsx"), todo_item());
+		registry
+			.resolve(&rows)
+			.xpect_eq(ValueSchema::List(ListSchema {
+				item: Box::new(registry.resolve(&todo_item())),
+				..default()
+			}));
+	}
 
 	#[derive(Reflect)]
 	struct Count(#[allow(dead_code)] u32);

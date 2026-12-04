@@ -78,6 +78,11 @@ pub trait SurfaceHost {
 	/// terminal runs over, which its edits write, or the one a browser's
 	/// page is served from, which its edits never reach.
 	async fn stored(&self, path: &str) -> TypedDocument;
+	/// Allow every fault saying `needle` the surface reported, for a case
+	/// whose steps pass through a state that warns, which
+	/// [`close`](Self::close) then does not refuse on. A terminal reports
+	/// none.
+	fn allow_faults(&mut self, _needle: &str) {}
 	/// Close the surface and the app behind it, failing on anything it
 	/// reported going wrong.
 	async fn close(self);

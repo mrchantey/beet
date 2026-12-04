@@ -24,15 +24,18 @@ pub struct InstancePrefab {
 	/// The document's schema, hoisted from its fields as its scene record's
 	/// is, `None` for a document declaring no field.
 	schema: Option<DocumentSchema>,
+	/// Why the fields do not fold into a schema, for a body an edit left
+	/// mid-change, ie a field added before it is named: written as the user's
+	/// version all the same, its uses refused with this until it folds.
+	refused: Option<SmolStr>,
 }
 
 impl InstancePrefab {
-	/// Hold `body`, the scene `cid` of the document at `path`, its input
-	/// hoisted once.
+	/// Hold `body`, the scene `cid` of the document at `path`, its schema
+	/// hoisted once, or the refusal of its fields where they do not fold.
 	///
 	/// ## Errors
-	/// Errors when the body does not reflect against `world`'s registry, or
-	/// its fields do not fold into a schema.
+	/// Errors when the body does not reflect against `world`'s registry.
 	pub fn new(
 		world: &World,
 		path: FwdPath,
@@ -41,15 +44,23 @@ impl InstancePrefab {
 	) -> Result<Self> {
 		DynamicTemplate::reflect_document(world, &body, Some(&path))
 			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
-		let schema = SceneMetaHoist::new(world.resource::<AppTypeRegistry>())
-			.schema(&body, &path)
-			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
+		let (schema, refused) =
+			match SceneMetaHoist::new(world.resource::<AppTypeRegistry>())
+				.schema(&body, &path)
+			{
+				Ok(schema) => (schema, None),
+				Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
+					(None, Some(format!("{path}: {err}").into()))
+				}
+				Err(err) => return Err(bevyhow!("`{path}`: {err}")),
+			};
 		Self {
 			path,
 			cid,
 			body,
 			source: None,
 			schema,
+			refused,
 		}
 		.xok()
 	}
@@ -90,6 +101,27 @@ impl InstancePrefab {
 
 	/// The document's schema, `None` for one declaring no field.
 	pub fn schema(&self) -> Option<&DocumentSchema> { self.schema.as_ref() }
+
+	/// Why the document's fields do not fold into a schema, where they do
+	/// not.
+	pub fn refused(&self) -> Option<&SmolStr> { self.refused.as_ref() }
+
+	/// Enter this document's schema into the located index under `package`,
+	/// or that it declares no field; fields that do not fold leave the entry
+	/// as it stood, the schema the edit was made from.
+	pub fn locate(&self, schemas: &mut SchemaRegistry, package: SmolStr) {
+		match (&self.schema, &self.refused) {
+			(Some(schema), _) => schemas.insert_located_in(
+				package,
+				self.path.clone(),
+				schema.schema.clone(),
+			),
+			(None, None) => {
+				schemas.insert_no_field_in(package, self.path.clone())
+			}
+			(None, Some(_)) => {}
+		}
+	}
 
 	/// The scene as compiled, builders and all.
 	pub fn body(&self) -> &SceneBody { &self.body }

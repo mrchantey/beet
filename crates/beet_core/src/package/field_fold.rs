@@ -16,7 +16,7 @@ macro_rules! field_scene_meta {
 }
 field_components!(field_scene_meta);
 
-impl SceneMeta for FieldVariant {
+impl SceneMeta for EnumVariant {
 	/// A variant is a case of the [`EnumField`] it is a child of, which folds
 	/// it.
 	fn apply(cx: &mut SceneMetaContext) -> Result {
@@ -26,7 +26,7 @@ impl SceneMeta for FieldVariant {
 			true => Ok(()),
 			false => {
 				Err(cx
-					.error("a `<FieldVariant>` is a child of an `<EnumField>`"))
+					.error("an `<EnumVariant>` is a child of an `<EnumField>`"))
 			}
 		}
 	}
@@ -68,7 +68,7 @@ impl FieldFold {
 		};
 		let parent_ref = cx.world.entity(parent);
 		if FieldDecl::is_field(parent_ref)
-			|| parent_ref.contains::<FieldVariant>()
+			|| parent_ref.contains::<EnumVariant>()
 		{
 			return Ok(());
 		}
@@ -128,7 +128,7 @@ impl FieldFold {
 		let variants = children
 			.iter()
 			.copied()
-			.filter(|child| cx.world.entity(*child).contains::<FieldVariant>())
+			.filter(|child| cx.world.entity(*child).contains::<EnumVariant>())
 			.collect();
 		(fields, variants)
 	}
@@ -287,7 +287,7 @@ impl FieldFold {
 				Err(error(format!("the `<{tag}>` `{name}` holds no fields")))
 			}
 			(_, Some(_)) if !variants_too => Err(error(format!(
-				"the `<{tag}>` `{name}` holds no `<FieldVariant>`"
+				"the `<{tag}>` `{name}` holds no `<EnumVariant>`"
 			))),
 			_ => Ok(()),
 		};
@@ -504,7 +504,7 @@ impl FieldFold {
 		})
 	}
 
-	/// The enum of the unit `units`, then of the [`FieldVariant`]s at
+	/// The enum of the unit `units`, then of the [`EnumVariant`]s at
 	/// `variants`, each carrying its fields.
 	fn enumeration(
 		&self,
@@ -537,7 +537,7 @@ impl FieldFold {
 			let case = cx
 				.world
 				.entity(*variant)
-				.get::<FieldVariant>()
+				.get::<EnumVariant>()
 				.cloned()
 				.unwrap_or_default();
 			let error = |message: String| cx.error_at(*variant, message);
@@ -555,7 +555,7 @@ impl FieldFold {
 			let (fields, inner) = Self::parts(cx, *variant);
 			if !inner.is_empty() {
 				return Err(error(format!(
-					"the variant `{}` of `{name}` holds a `<FieldVariant>`, \
+					"the variant `{}` of `{name}` holds an `<EnumVariant>`, \
 					 its payload is fields",
 					case.name
 				)));

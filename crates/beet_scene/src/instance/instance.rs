@@ -111,17 +111,19 @@ impl Activation {
 			site,
 			prefab,
 			instance.props.as_ref(),
-			passed,
+			passed.clone(),
 		);
 		let root = world.spawn(ChildOf(site)).id();
 		let (value, defaulted) = match completed {
 			Ok(completed) => completed,
 			Err(message) => {
-				// the use renders its refusal in its place
+				// the use renders its refusal in its place, keeping what it
+				// passed, so a rebuild once its target takes it reads it again
 				error!("{message}");
-				world
-					.entity_mut(site)
-					.insert((Document::new(Value::Null), PropsDocument));
+				world.entity_mut(site).insert((
+					Document::new(passed.unwrap_or_default()),
+					PropsDocument,
+				));
 				world
 					.entity_mut(root)
 					.insert((Element::new("pre"), children![Value::str(
@@ -164,6 +166,9 @@ impl Activation {
 		authored: Option<&Value>,
 		passed: Option<Value>,
 	) -> Result<(Value, Vec<FieldPath>), String> {
+		if let Some(refused) = prefab.refused() {
+			return Err(refused.to_string());
+		}
 		let Some(schema) = prefab.schema() else {
 			return match passed {
 				Some(value) if !value.is_null() => Err(format!(

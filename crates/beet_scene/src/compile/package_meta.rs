@@ -224,7 +224,7 @@ mod test {
 	<I64Field/>
 </MapField>
 <EnumField name="shape" variants={["none"]} default="circle">
-	<FieldVariant name="circle"><F64Field name="radius" default={1}/></FieldVariant>
+	<EnumVariant name="circle"><F64Field name="radius" default={1}/></EnumVariant>
 </EnumField>"#,
 		)
 		.await
@@ -456,7 +456,7 @@ mod test {
 			.await
 			.xpect_contains("the variant `dark` of `x` is listed twice");
 		refused(
-			r#"<EnumField name="x" variants={["a"]}><FieldVariant name="a"/></EnumField>"#,
+			r#"<EnumField name="x" variants={["a"]}><EnumVariant name="a"/></EnumField>"#,
 		)
 		.await
 		.xpect_contains("the variant `a` of `x` is listed twice");
@@ -468,10 +468,10 @@ mod test {
 		refused(r#"<EnumField name="x"><U8Field name="a"/></EnumField>"#)
 			.await
 			.xpect_contains("the `<EnumField>` `x` holds no fields");
-		refused(r#"<StringField name="x"/><FieldVariant name="b"/>"#)
+		refused(r#"<StringField name="x"/><EnumVariant name="b"/>"#)
 			.await
 			.xpect_contains(
-				"a `<FieldVariant>` is a child of an `<EnumField>`",
+				"an `<EnumVariant>` is a child of an `<EnumField>`",
 			);
 	}
 

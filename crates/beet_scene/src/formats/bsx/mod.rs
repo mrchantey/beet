@@ -188,7 +188,7 @@
 //! [`SchemaField`], ..), hoisted into one [`DocumentSchema`]: named top-level
 //! fields a struct in declaration order, or one unnamed field the root of any
 //! kind. A field sits under the root, a group, a collection or a
-//! [`FieldVariant`], never in markup, and a name is snake case. Every field
+//! [`EnumVariant`], never in markup, and a name is snake case. Every field
 //! holds a value, its `default` or else its kind's zero, so a use passes what
 //! it means to change, and `required` alone makes a use pass the field.
 //!

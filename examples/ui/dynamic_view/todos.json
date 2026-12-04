@@ -3,7 +3,7 @@
     "List": {
       "item": {
         "Ref": {
-          "Name": "TodoItem"
+          "Document": "dynamic_view/TodoItem.bsx"
         }
       },
       "min_items": null,

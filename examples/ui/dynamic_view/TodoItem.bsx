@@ -1,0 +1,5 @@
+<!-- dynamic_view/TodoItem.bsx: a todo row's shape, schema only. `todos.json`
+     names it as its rows' item, and the scene editor edits it as any scene:
+     a field added here is a column of the table and a control of the form. -->
+<StringField name="label"/>
+<BoolField name="done"/>

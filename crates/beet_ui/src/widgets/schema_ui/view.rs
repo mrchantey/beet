@@ -140,9 +140,10 @@ fn view_field<'a>(
 		ValueSchema::Optional(inner) => {
 			view_field(cx, inner, field, label, depth)
 		}
-		// the registry's schema is borrowed, never copied out
-		ValueSchema::Ref(SchemaRef::Name(name)) => {
-			match cx.resolver.schema(name) {
+		// the registry's schema is borrowed, never copied out, whatever names
+		// it: a name, a type or another document
+		ValueSchema::Ref(schema_ref) => {
+			match cx.resolver.lookup(schema_ref).found() {
 				Some(resolved) => view_field(cx, resolved, field, label, depth),
 				// still arriving, or never coming: the value still reads
 				None => value_row(field, label),
@@ -229,8 +230,8 @@ fn resolved<'a>(
 ) -> Option<&'a ValueSchema> {
 	match schema {
 		ValueSchema::Optional(inner) => resolved(resolver, inner),
-		ValueSchema::Ref(SchemaRef::Name(name)) => {
-			resolved(resolver, resolver.schema(name)?)
+		ValueSchema::Ref(schema_ref) => {
+			resolved(resolver, resolver.lookup(schema_ref).found()?)
 		}
 		schema => Some(schema),
 	}

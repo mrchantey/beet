@@ -22,7 +22,7 @@
 //! 	<StringField/>
 //! </ListField>
 //! <EnumField name="shape" variants={["none"]}>
-//! 	<FieldVariant name="circle"><F64Field name="radius" default={1}/></FieldVariant>
+//! 	<EnumVariant name="circle"><F64Field name="radius" default={1}/></EnumVariant>
 //! </EnumField>
 //! ```
 //!
@@ -49,8 +49,8 @@ macro_rules! field_component {
 		#[reflect(Component, Default)]
 		#[cfg_attr(feature = "serde", reflect(SceneMeta))]
 		pub struct $name {
-			/// The key, snake case ([`field_name_ext`]); absent for the root
-			/// field, a collection's item or a newtype payload.
+			/// The key, snake case; absent for the root field, a
+			/// collection's item or a newtype payload.
 			pub name: Option<SmolStr>,
 			/// The form's label in place of the key.
 			pub label: Option<SmolStr>,
@@ -254,7 +254,7 @@ impl DeclaresField for AnyField {
 
 field_component! {
 	/// One of named cases: the unit `variants` first, then each
-	/// [`FieldVariant`] child, a case carrying fields.
+	/// [`EnumVariant`] child, a case carrying fields.
 	EnumField {
 		/// The cases holding nothing, their value the bare name.
 		variants: Vec<SmolStr>,
@@ -382,13 +382,13 @@ impl DeclaresField for SchemaField {
 ///
 /// ```html
 /// <EnumField name="shape" variants={["none"]}>
-/// 	<FieldVariant name="circle"><F64Field name="radius" default={1}/></FieldVariant>
+/// 	<EnumVariant name="circle"><F64Field name="radius" default={1}/></EnumVariant>
 /// </EnumField>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", reflect(SceneMeta))]
-pub struct FieldVariant {
+pub struct EnumVariant {
 	/// The case's name, the value's tag.
 	pub name: SmolStr,
 }
@@ -513,7 +513,7 @@ impl FieldDecl {
 	}
 }
 
-/// Every field component and [`FieldVariant`], registered by
+/// Every field component and [`EnumVariant`], registered by
 /// `app.install(FieldTypes)`.
 pub struct FieldTypes;
 
@@ -525,6 +525,6 @@ impl Installer for FieldTypes {
 			};
 		}
 		field_components!(register);
-		app.register_type::<FieldVariant>();
+		app.register_type::<EnumVariant>();
 	}
 }

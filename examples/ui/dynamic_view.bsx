@@ -9,10 +9,10 @@ this directory at `/package`, and the served page's `<Wasm/>`
 (`templates/TodoShell.bsx`) boots the entry's `DomServer` through it, adopting
 the served page node for node (`just test-dynamic-view-browser`).
 
-Nothing here knows what a todo is. `dynamic_view/schema.json` is a schema
-document holding the row schema (`TodoItem`), `dynamic_view/todos.json` is the
-data document holding the rows and composing that schema by reference, and every
-widget on the page is generated from whichever one it is bound to:
+Nothing here knows what a todo is. `dynamic_view/TodoItem.bsx` is a
+schema-only document whose fields are the row's shape, `dynamic_view/todos.json`
+is the data document holding the rows and naming that document as their item,
+and every widget on the page is generated from the document it is bound to:
 
 The page is three sections, because they are three different jobs: reading the
 list, editing it, and changing its shape, plus a footer naming the keys, since a
@@ -20,33 +20,30 @@ terminal has nowhere else to advertise them.
 
 - `<DynamicView/>` reads the list as a table, one column per field of the row.
 - `<DynamicForm/>` edits the same list: a control per field per row, a remove
-  button beside each row and an add button that appends the row schema's zero.
-- `<ToggleSchemaEditor/>` is edit mode, closed by default. Open it and the form
-  inside edits the *schema* document, generated from the schema of schemas, and
-  every edit commits the new schema and backfills every existing row in one
-  transaction (or refuses, reverts the edit and touches neither document).
+  button beside each row and an add button that appends the row's defaults.
+- `<EditButton>` opens the scene editor (the `edit` route) on `TodoItem.bsx`,
+  whose fields are entities like any other.
 
-So the demonstration is the loop: open edit mode, add a field, name it
-`is_really_difficult` (a key lands when its control is left), choose `Bool`
-for its schema, close edit mode — and the table has a new column and the form
-a new control, because both are generated from the schema that just changed.
-A commit must leave the rows that already exist valid, so a *required* field
-also needs an `on_missing` of `Default`; leaving the new field optional is the
-other way to say the same thing, and a commit with neither is refused in the
-error line under the form, the edit that asked snapping back.
+So the demonstration is the loop: edit the row schema, add a child to its root,
+give it a `BoolField` and name it `difficult`, and the table has a new column
+and the form a new control, because both are generated from the schema that
+just changed. Every field holds a value, its default or its kind's zero, so
+the rows already written stay valid and read `false` for the new field, and
+nothing is backfilled.
 
 Naming which document is which is the whole wiring. `<DocumentBlob>` is a
-document that lives in the store (here the entry's own directory), so the schema
-document is a sibling declaration the editor points at with `{DocRef($schema)}`
-and the data document is the subtree everything else sits in. The widgets name
-no schema at all: a document is the authority on the shape of its own value, so
-they read it from the document they bind, whenever it arrives.
+document that lives in the store (here the entry's own directory), the data
+document the subtree everything else sits in. The widgets name no schema at
+all: a document is the authority on the shape of its own value, so they read
+it from the document they bind, whenever it arrives, and follow it when the
+document its rows name is edited.
 
-The two JSON files are the *living* state, not the authored original: editing in
-the terminal rewrites them, so `git diff examples/ui/dynamic_view` is the record
-of what the session changed and `git checkout` is the reset. A browser writes its
-edits into its own store instead, where they shadow the published files across
-reloads.
+`todos.json` is the *living* state, not the authored original: editing in the
+terminal rewrites it, so `git diff examples/ui/dynamic_view` is the record of
+what the session changed and `git checkout` is the reset. An edit to
+`TodoItem.bsx` is a scene edit, kept in front of its source until discarded.
+A browser writes its edits into its own store instead, where they shadow the
+published files across reloads.
 -->
 <!-- the package, and the browser runtimes it ships under `runtime/`
      (`just build-wasm-ui build-wasm-sw` builds them there) -->
@@ -70,7 +67,6 @@ reloads.
 		     is `/runtime/beet-sw/browser/worker.js` -->
 		<ServiceWorker runtime="beet-sw" package="/package" entry="dynamic_view.bsx"/>
 		<Route path="/" {FixedPage}>
-			<DocumentBlob bx:ref="schema" path="dynamic_view/schema.json"/>
 			<DocumentBlob path="dynamic_view/todos.json">
 				<main>
 					<h1>Todos</h1>
@@ -84,7 +80,7 @@ reloads.
 					</section>
 					<section>
 						<h2>Schema</h2>
-						<ToggleSchemaEditor {DocRef($schema)}/>
+						<EditButton document="dynamic_view/TodoItem.bsx">Edit the row schema</EditButton>
 					</section>
 					<!-- what the keys do on each surface, one line per surface forked
 					     by the `terminal-only`/`terminal-hidden` utilities. -->
@@ -94,6 +90,10 @@ reloads.
 					</footer>
 				</main>
 			</DocumentBlob>
+		</Route>
+		<!-- the scene editor, on the document its url names -->
+		<Route path="edit" {SceneEditorPage}>
+			<SceneEditor/>
 		</Route>
 	</Router>
 </CallOnReady>

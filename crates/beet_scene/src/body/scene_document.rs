@@ -183,6 +183,21 @@ impl SceneDocument {
 			}
 		};
 		let prefab = world.resource_mut::<PrefabCache>().insert(prefab);
+		// a document the located index holds follows the edit as its uses
+		// do, so a state document validating against its fields reads them
+		// at once
+		if world
+			.get_resource::<SchemaRegistry>()
+			.is_some_and(|schemas| schemas.is_located(&path))
+			&& let Ok(linked) =
+				world.with_state::<LinkedPackageQuery, _>(|packages| {
+					packages.get(host)
+				}) {
+			prefab.locate(
+				&mut world.resource_mut::<SchemaRegistry>(),
+				linked.schema_package(),
+			);
+		}
 		let uses = world
 			.query::<(Entity, &Activation)>()
 			.iter(world)

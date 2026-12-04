@@ -6,9 +6,10 @@
 //!
 //! This is the embodiment gate. Every piece the app is made of is unit-tested
 //! in its own crate; what only this suite can show is that an *authored*
-//! entry assembles them: a schema document and a data document read out of a
-//! store, a view and a form generated from what those documents declare, and
-//! edit mode evolving the schema and the rows together.
+//! entry assembles them: a data document read out of a store naming a
+//! schema-only document as its rows' item, a view and a form generated from
+//! what those documents declare, and the scene editor growing the row schema
+//! under rows that stay as they were.
 //!
 //! The store is an in-memory copy of the example ([`ExampleStore`]). A
 //! terminal runs over it, so its edits write it; a browser writes its own
@@ -29,11 +30,11 @@ const ENTRY_DIR: &str = "examples/ui";
 const ENTRY: &str = "dynamic_view.bsx";
 /// The data document, as the entry names it.
 const TODOS: &str = "dynamic_view/todos.json";
-/// The schema document, as the entry names it.
-const SCHEMA: &str = "dynamic_view/schema.json";
+/// The schema-only document the rows name as their item.
+const ITEM: &str = "dynamic_view/TodoItem.bsx";
 /// What a store must hold: the entry, its two documents and the document
 /// shell; the browser's also the wasm runtime its page boots.
-const SEEDED: &[&str] = &[ENTRY, TODOS, SCHEMA, "templates/TodoShell.bsx"];
+const SEEDED: &[&str] = &[ENTRY, TODOS, ITEM, "templates/TodoShell.bsx"];
 /// The runtimes a browser's page boots, the tab's and its service worker's,
 /// as `just build-wasm-ui build-wasm-sw` builds them into the example.
 const RUNTIME: &[&str] = &[
@@ -176,26 +177,25 @@ async fn the_add_button_survives_its_own_append<H: SurfaceHost>(mut host: H) {
 	host.close().await;
 }
 
-/// Edit mode is opt-in: the schema editor ships with the app but stays behind
-/// a closed disclosure until something opens it.
-async fn edit_mode_is_opt_in(mut host: impl SurfaceHost) {
+/// The row schema is a scene like any other: the page's edit button opens
+/// the scene editor on it, its fields the rows of the editor's tree.
+async fn the_row_schema_opens_in_the_editor(mut host: impl SurfaceHost) {
 	let label = seeded_label(&host, 0).await;
 	host.wait_for(&label).await;
-	// closed: the meta-schema form's own controls are not on the page
-	host.shows("Add to Fields").await.xpect_false();
-	host.click_text("Edit schema").await;
-	// open: the meta-schema form is
-	host.wait_for("Add to Fields").await;
-	host.wait_for("StructSchema").await;
+	// the editor is no part of the page
+	host.shows("Add component").await.xpect_false();
+	host.click_text("Edit the row schema").await;
+	host.wait_for("StringField").await;
+	host.wait_for("BoolField").await;
 	host.close().await;
 }
 
-/// The acceptance loop: open edit mode, add a bool field to the *row schema*,
-/// and the table has an extra column and the form an extra control, both
-/// because they are generated from the schema that just changed, and neither
-/// because anything here knows what a todo is. Each edit is its own commit,
-/// the key landing when its control is left and the kind as it is picked,
-/// and a reload shows the column still.
+/// The acceptance loop: in the scene editor, add a child to the row schema's
+/// root, make it a `BoolField` and name it, and back on the page the table
+/// has an extra column and the form an extra control, both generated from
+/// the schema that just changed and neither because anything here knows what
+/// a todo is. Every field holds a value, so the rows are left as they were
+/// and read the new field's zero, and a reload shows the column still.
 async fn adding_a_field_grows_the_table_and_survives_a_reload<
 	H: SurfaceHost,
 >(
@@ -207,56 +207,35 @@ async fn adding_a_field_grows_the_table_and_survives_a_reload<
 	let (first, second) =
 		(seeded_label(&host, 0).await, seeded_label(&host, 1).await);
 	host.wait_for(&first).await;
-	host.click_text("Edit schema").await;
-	host.wait_for("Add to Fields").await;
+	host.click_text("Edit the row schema").await;
+	host.wait_for("BoolField").await;
 
-	// each collection's add button names it, so the row schema's `fields`
-	// list is addressed by name; it appends the field schema's own zero, an
-	// optional `Any` field the rows already satisfy, so the commit accepts it
-	host.click_text("Add to Fields").await;
-	// name the field in the control the appended row generated, the third
-	// `Key`; a key lands on blur, so the column is not there while typed...
-	host.click_control_of("Key", 2).await;
-	host.type_text("is_really_difficult").await;
-	host.shows("Is really difficult").await.xpect_false();
-	// ...and type it through the variant select the meta-schema's own enum
-	// generated: reaching for the select is the blur that lands the key, and
-	// the pick lands as it is made
-	host.choose("Any", "Bool").await;
+	// a child of the root is a top-level field, selected as it lands
+	host.click_text("#0").await;
+	host.wait_for("Add child").await;
+	host.click_text("Add child").await;
+	host.wait_for("Add component").await;
+	host.choose_of("Component", "BoolField").await;
+	host.click_text("Add component").await;
+	// unnamed among named fields it does not fold, an edit written all the
+	// same until the name lands
+	host.wait_for("Name").await;
+	host.click_control_of("Name", 0).await;
+	host.type_text("difficult").await;
+	host.press(Key::Tab).await;
 
-	// the header is the key made readable, a different string from the one
-	// still in the `key` control, so it is evidence the column exists...
-	host.wait_for("Is really difficult").await;
-	// ...and every row survived it, bound a frame after the layout
+	// back on the page, the header is the key made readable
+	host.back().await;
+	host.wait_for("Difficult").await;
+	// ...and every row survived it, untouched in the store
 	host.wait_for(&first).await;
 	host.wait_for(&second).await;
-
 	if H::KIND == SurfaceKind::Terminal {
-		// the commit is transactional across the pair, and both halves
-		// persisted
-		host.stored(SCHEMA)
-			.await
-			.to_schema()
-			.unwrap()
-			.get_field_schema(&FieldPath::new(["is_really_difficult"]))
-			.unwrap()
-			.into_owned()
-			.xpect_eq(ValueSchema::Bool(default()));
-		// an optional field needs no backfill, so the commit leaves every row
-		// as it was; the form generated from the new schema then rests each
-		// row's new checkbox at `false`, the boolean an untouched box is
-		let mut stored = host.stored(TODOS).await.value;
-		for row in stored.as_list_mut().unwrap() {
-			if let Some(rested) =
-				row.as_map_mut().unwrap().remove("is_really_difficult")
-			{
-				rested.xpect_eq(Value::Bool(false));
-			}
-		}
-		stored.xpect_eq(rows);
+		host.stored(TODOS).await.value.xpect_eq(rows);
 	}
 	host.reload().await;
-	host.wait_for("Is really difficult").await;
+	host.wait_for("Difficult").await;
+	host.allow_faults("so it keeps the meta of the scene it was edited from");
 	host.close().await;
 }
 
@@ -265,6 +244,6 @@ on_every_surface!(
 	an_edit_reaches_the_view_and_survives_a_reload,
 	an_append_leaves_a_focused_control_alone,
 	the_add_button_survives_its_own_append,
-	edit_mode_is_opt_in,
+	the_row_schema_opens_in_the_editor,
 	adding_a_field_grows_the_table_and_survives_a_reload,
 );

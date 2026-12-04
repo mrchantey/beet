@@ -35,13 +35,16 @@ impl ExampleStore {
 	}
 
 	/// The document at `path` in `store`, read schema-free so a row schema
-	/// the data names defers to a wildcard, while a schema document's own
-	/// declaration resolves through the intrinsic meta-schema.
+	/// the data names, by name or by document, defers to a wildcard, while a
+	/// schema document's own declaration resolves through the intrinsic
+	/// meta-schema.
 	pub async fn document(store: &BlobStore, path: &str) -> TypedDocument {
 		let registry = SchemaRegistry::default();
 		store
 			.get_document(
-				SchemaResolver::default().with_schemas(&registry),
+				SchemaResolver::default()
+					.with_schemas(&registry)
+					.deferring_documents(),
 				&FwdPath::new(path).unwrap(),
 			)
 			.await

@@ -314,6 +314,29 @@ async fn reload_package(
 			prefabs.insert(path.clone(), prefab);
 		}
 	}
+	// a changed document the located index holds loads again, a schema-only
+	// one no use instantiates among them, so a state document validating
+	// against it follows the change
+	let located = {
+		let (changed, editing) = (changed.clone(), editing.clone());
+		world
+			.with(move |world: &mut World| {
+				let registry = world.get_resource_or_init::<SchemaRegistry>();
+				changed
+					.into_iter()
+					.filter(|path| {
+						registry.is_located(path) && !editing.contains(path)
+					})
+					.collect::<Vec<_>>()
+			})
+			.await
+	};
+	for path in located
+		.into_iter()
+		.filter(|path| relinked.package().is_document(path))
+	{
+		relinked.prefab(world, &DocPath::from(path)).await?;
+	}
 
 	world
 		.with(move |world: &mut World| -> Result {
@@ -590,6 +613,109 @@ mod test {
 			.unwrap()
 			.xpect_contains(edited.body_cid().unwrap().as_str())
 			.xpect_contains(edit.compiled.body_cid().unwrap().as_str());
+	}
+
+	/// A schema-only document no use instantiates follows its edit: a state
+	/// document naming it as its rows' item validates against the edited
+	/// fields.
+	#[beet_core::test]
+	async fn a_schema_only_document_follows_its_edit() {
+		let (mut world, _, root) = load(
+			&[
+				("Item.bsx", r#"<StringField name="label"/>"#),
+				("main.bsx", "<main/>"),
+			],
+			Launched,
+		)
+		.await;
+		world.spawn((
+			ChildOf(root),
+			DocumentSchema::new(ValueSchema::List(ListSchema {
+				item: Box::new(ValueSchema::document(fwd_path!("Item.bsx"))),
+				..default()
+			})),
+		));
+		settle(&mut world).await;
+		let item = fwd_path!("Item.bsx");
+		let fields = |world: &World| match world
+			.resource::<SchemaRegistry>()
+			.lookup_located(None, &item)
+			.found()
+		{
+			Some(ValueSchema::Struct(schema)) => schema.fields.len(),
+			other => panic!("expected a struct, got {other:?}"),
+		};
+		fields(&world).xpect_eq(1);
+		edit_scene(
+			&mut world,
+			root,
+			"Item.bsx",
+			r#"<StringField name="label"/><BoolField name="done"/>"#,
+		)
+		.await;
+		fields(&world).xpect_eq(2);
+	}
+
+	/// An edit passing through fields that do not fold, a field added before
+	/// it is named, is the user's version all the same: written, its schema
+	/// the one it was edited from, the refusal a diagnostic on the edit, and
+	/// the edit naming the field folds again.
+	#[beet_core::test]
+	async fn an_unfolded_edit_is_written() {
+		let (mut world, _, root) = load(
+			&[
+				(
+					"Item.bsx",
+					r#"<StringField name="label"/><i>{@prop:label}</i>"#,
+				),
+				(
+					"main.bsx",
+					r#"<main><Instance document="./Item" props={{label:"x"}}/></main>"#,
+				),
+			],
+			Launched,
+		)
+		.await;
+		let item = fwd_path!("Item.bsx");
+		let located = |world: &World| {
+			world
+				.resource::<SchemaRegistry>()
+				.lookup_located(None, &item)
+				.found()
+				.cloned()
+		};
+		let before = located(&world).unwrap();
+		edit_scene(
+			&mut world,
+			root,
+			"Item.bsx",
+			r#"<StringField name="label"/><BoolField/><i>{@prop:label}</i>"#,
+		)
+		.await;
+		located(&world).xpect_eq(Some(before));
+		// a use refuses until the fields fold again
+		outline(&world, root).xpect_contains("<pre>");
+		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&item]
+			.diagnostics[0]
+			.as_str()
+			.xpect_contains("a root field and named fields")
+			.xpect_contains("keeps the meta of the scene it was edited from");
+		edit_scene(
+			&mut world,
+			root,
+			"Item.bsx",
+			r#"<StringField name="label"/><BoolField name="done"/><i>{@prop:label}</i>"#,
+		)
+		.await;
+		outline(&world, root).xpect_eq("<main><i>x</i></main>");
+		let ValueSchema::Struct(schema) = located(&world).unwrap() else {
+			panic!("a struct root");
+		};
+		schema.fields.len().xpect_eq(2);
+		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&item]
+			.diagnostics
+			.is_empty()
+			.xpect_true();
 	}
 
 	/// An edit to a field is an edit to the schema: the scene record's

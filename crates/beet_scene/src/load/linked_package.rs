@@ -453,19 +453,10 @@ impl LinkedPackage {
 						if let Some(source) = sources.remove(&path) {
 							prefab = prefab.with_source(source);
 						}
-						let mut schemas =
-							world.get_resource_or_init::<SchemaRegistry>();
-						match prefab.schema() {
-							Some(schema) => schemas.insert_located_in(
-								package.clone(),
-								path.clone(),
-								schema.schema.clone(),
-							),
-							None => schemas.insert_no_field_in(
-								package.clone(),
-								path.clone(),
-							),
-						}
+						prefab.locate(
+							&mut world.get_resource_or_init::<SchemaRegistry>(),
+							package.clone(),
+						);
 						world
 							.get_resource_or_init::<PrefabCache>()
 							.insert(prefab);
@@ -491,37 +482,60 @@ impl LinkedPackage {
 	}
 }
 
-/// System: load the set of each document a state document names as its
+/// Observer: load the set of each document a state document names as its
 /// schema ([`SchemaRef::Document`]) where the linked package above names it
-/// and its record has not landed, so its [`Props`] reach the by-location
-/// index as any landed scene's do: a schema-only document no use instantiates
-/// is still a shape a state document validates against.
+/// and its record has not landed, so its [`DocumentSchema`] reaches the
+/// by-location index as any landed scene's do: a schema-only document no use
+/// instantiates is still a shape a state document validates against. The
+/// load parks on the state document's [`TemplatePending`] from the moment its
+/// schema lands until every one has, so a surface paints it resolved, as a
+/// server rendered it.
 pub(crate) fn load_located_scenes(
-	registry: Res<SchemaRegistry>,
-	documents: Populated<(Entity, &DocumentSchema), Added<DocumentSchema>>,
+	ev: On<Insert<DocumentSchema>>,
+	registry: Option<Res<SchemaRegistry>>,
+	schemas: Query<&DocumentSchema>,
 	linked: LinkedPackageQuery,
-	commands: AsyncCommands,
+	mut commands: Commands,
 ) {
-	for (entity, schema) in documents.iter() {
-		let Ok(linked) = linked.get(entity) else {
-			continue;
-		};
-		for document in schema.schema.documents() {
-			let Ok(path) = document.fwd_path() else {
-				continue;
-			};
-			if !registry.is_a_package_document(&path) {
-				continue;
-			}
-			let Ok((path, _)) = linked.package().scene(document) else {
-				continue;
-			};
-			let linked = linked.clone();
-			commands.run(async move |world: AsyncWorld| -> Result {
-				linked.load(&world, &path).await.map(|_| ())
-			});
-		}
+	let entity = ev.event_target();
+	let (Some(registry), Ok(schema), Ok(linked)) =
+		(registry, schemas.get(entity), linked.get(entity))
+	else {
+		return;
+	};
+	let paths = schema
+		.schema
+		.documents()
+		.into_iter()
+		.filter_map(|document| {
+			let path = document.fwd_path().ok()?;
+			registry.is_a_package_document(&path).then_some(())?;
+			linked.package().scene(document).ok().map(|(path, _)| path)
+		})
+		.collect::<Vec<_>>();
+	if paths.is_empty() {
+		return;
 	}
+	commands.queue(move |world: &mut World| {
+		let guard = TemplatePending::park_on(
+			world,
+			entity,
+			PendingKind::Passive,
+			format!("the schema of {}", paths[0]),
+		);
+		world.run_async_local(async move |world: AsyncWorld| -> Result {
+			let mut outcome = Ok(());
+			for path in paths {
+				if let Err(err) = linked.load(&world, &path).await {
+					outcome = Err(err);
+				}
+			}
+			world
+				.with(move |world: &mut World| guard.resolve(world))
+				.await;
+			outcome
+		});
+	});
 }
 
 /// The package an entity's references bind to: the nearest [`LinkedPackage`]
