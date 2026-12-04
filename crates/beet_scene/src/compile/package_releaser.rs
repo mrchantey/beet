@@ -1,5 +1,6 @@
 //! [`PackageReleaser`]: a package record frozen as a release in the package's
 //! space, and a release published to the account's public repo.
+use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -19,8 +20,14 @@ use beet_net::prelude::*;
 /// A path dependency within the same account is released first, and the
 /// release pins it to that release, its did and its version (design item
 /// 25); a publish publishes it first, so a published release never depends
-/// on a private one. A dependency by address is resolved by the dependency
-/// resolver, which pins it to a release itself.
+/// on a private one. A path beside another account's address is the address
+/// for everyone else, so a release pins the release the address resolves
+/// to, refusing one whose scenes and files are not the path's. A dependency
+/// by address alone keeps the pin its compile wrote. Two refusals keep a
+/// release loadable (design item 107): a release refuses a `#branch`
+/// dependency, whose pin goes stale at its next compile, and a publish
+/// refuses a dependency on a release that is not itself published, which an
+/// anonymous runtime could not read.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -47,6 +54,8 @@ use beet_net::prelude::*;
 #[derive(Debug, Clone)]
 pub struct PackageReleaser {
 	pds: Pds,
+	/// Where another account's repos are read, a dependency's.
+	directory: PdsDirectory,
 }
 
 impl PackageReleaser {
@@ -55,7 +64,23 @@ impl PackageReleaser {
 	pub const LATEST: &'static str = "latest";
 
 	/// A releaser over the account `pds` is a repo of.
-	pub fn new(pds: Pds) -> Self { Self { pds } }
+	pub fn new(pds: Pds) -> Self {
+		Self {
+			pds,
+			directory: default(),
+		}
+	}
+
+	/// Read another account's repos, a dependency's, through `directory`.
+	pub fn with_directory(mut self, directory: PdsDirectory) -> Self {
+		self.directory = directory;
+		self
+	}
+
+	/// The resolver of this account's dependencies.
+	fn resolver(&self) -> PackageResolver {
+		PackageResolver::new(self.pds.clone(), self.directory.clone())
+	}
 
 	/// The rkey of `package`'s `latest` release.
 	pub fn latest_rkey(package: &PackageName) -> Rkey {
@@ -90,22 +115,17 @@ impl PackageReleaser {
 			let mut body = EntityBodyRecord::try_from(entry.value)?;
 			let package = body.get::<Package>()?;
 
-			// path dependencies first, each pinned to its release
+			// path dependencies first, each pinned to its release, and every
+			// dependency a release
 			let mut dependencies = Vec::new();
 			if let Some(mut declared) = body.try_get::<Dependencies>()? {
 				for (key, dependency) in declared.0.iter_mut() {
-					if dependency.package.is_some() {
-						continue;
+					if let Some(released) = self
+						.release_dependency(&package, key, dependency)
+						.await?
+					{
+						dependencies.push(released);
 					}
-					let resolved =
-						self.path_dependency(&package, key, dependency)?;
-					let released = self.release(&resolved.record).await?;
-					dependency.resolved = Some(ResolvedDependency {
-						did: resolved.did.clone(),
-						version: released.package.version.clone(),
-						record: released.record.clone(),
-					});
-					dependencies.push(released);
 				}
 				body.insert(&declared)?;
 			}
@@ -188,18 +208,34 @@ impl PackageReleaser {
 			let package = body.get::<Package>()?;
 
 			// path dependencies first, so nothing published depends on a
-			// private release
+			// private release, and every other already published
 			let mut dependencies = Vec::new();
-			for (key, dependency) in body
-				.try_get::<Dependencies>()?
-				.unwrap_or_default()
-				.0
-				.iter()
-				.filter(|(_, dependency)| dependency.package.is_none())
+			for (key, dependency) in
+				body.try_get::<Dependencies>()?.unwrap_or_default().0.iter()
 			{
 				let resolved =
-					self.path_dependency(&package, key, dependency)?;
-				dependencies.push(self.publish(&resolved.record, false).await?);
+					dependency.resolved.as_ref().ok_or_else(|| {
+						bevyhow!(
+							"`{}` depends on `{key}` unresolved: compile and \
+						 release it again",
+							package.name
+						)
+					})?;
+				if dependency.path.is_some() && &resolved.did == self.pds.did()
+				{
+					let resolved =
+						self.path_dependency(&package, key, dependency)?;
+					dependencies
+						.push(self.publish(&resolved.record, false).await?);
+				} else if !self.resolver().is_published(resolved).await? {
+					bevybail!(
+						"`{}` depends on `{key}`, pinned to {}, which is not \
+						 published: publish it first, since an anonymous \
+						 runtime reads only the public repo",
+						package.name,
+						resolved.record.uri
+					);
+				}
 			}
 
 			let mut writes = ConvergeReport {
@@ -281,6 +317,92 @@ impl PackageReleaser {
 			);
 		}
 		entry.xok()
+	}
+
+	/// Pin the dependency `key` of `package` to a release: a path
+	/// dependency's own, released first and answered, or the release its
+	/// address resolves to.
+	///
+	/// ## Errors
+	/// Errors on a `#branch` dependency, on a path whose scenes and files are
+	/// not those of the release another account's address resolves to, and
+	/// as [`path_dependency`](Self::path_dependency) does.
+	async fn release_dependency(
+		&self,
+		package: &Package,
+		key: &PackageName,
+		dependency: &mut Dependency,
+	) -> Result<Option<ReleaseReport>> {
+		if let Some(address) = &dependency.package
+			&& address.parts().branch.is_some()
+		{
+			bevybail!(
+				"`{}` depends on `{key}` at `{address}`, a branch, whose pin \
+				 goes stale at its next compile: a release depends on \
+				 releases, so name a version",
+				package.name
+			);
+		}
+		let foreign = match &dependency.package {
+			Some(address) if dependency.path.is_some() => {
+				let did = self.resolver().did(address).await?;
+				(&did != self.pds.did()).then_some(address.clone())
+			}
+			_ => None,
+		};
+		match (&dependency.path, foreign) {
+			// the path for development, the address for everyone else
+			(Some(_), Some(address)) => {
+				let pin = self.resolver().resolve(&address).await?;
+				let path =
+					self.path_dependency(package, key, dependency)?.clone();
+				self.same_content(key, &path, &pin).await?;
+				dependency.resolved = Some(pin);
+				None.xok()
+			}
+			(Some(_), None) => {
+				let resolved =
+					self.path_dependency(package, key, dependency)?.clone();
+				let released = self.release(&resolved.record).await?;
+				dependency.resolved = Some(ResolvedDependency {
+					did: resolved.did.clone(),
+					version: released.package.version.clone(),
+					record: released.record.clone(),
+				});
+				released.xsome().xok()
+			}
+			(None, _) => None.xok(),
+		}
+	}
+
+	/// Refuse the release `pin` where its scenes and files are not those of
+	/// the package record `path` compiled from the path beside it.
+	async fn same_content(
+		&self,
+		key: &PackageName,
+		path: &ResolvedDependency,
+		pin: &ResolvedDependency,
+	) -> Result {
+		let loader = PackageLoader::new(self.pds.clone())
+			.with_directory(self.directory.clone());
+		let pinned = |resolved: &ResolvedDependency| Dependency {
+			resolved: Some(resolved.clone()),
+			..default()
+		};
+		let (_, compiled) = loader.dependency(key, &pinned(path)).await?;
+		let (_, released) = loader.dependency(key, &pinned(pin)).await?;
+		if compiled.scenes() != released.scenes()
+			|| compiled.files() != released.files()
+		{
+			bevybail!(
+				"the dependency `{key}` compiled from its path differs from \
+				 {}, the release its address resolves to and a release pins: \
+				 release the path's sources there first, or depend on the \
+				 address alone",
+				pin.record.uri
+			);
+		}
+		Ok(())
 	}
 
 	/// What the path dependency `key` of `package` resolved to, refused
@@ -415,6 +537,7 @@ impl core::fmt::Display for ReleaseReport {
 
 #[cfg(test)]
 mod test {
+	use super::super::package_compiler::test::WIDGETS;
 	use super::super::package_compiler::test::compiler;
 	use super::super::package_compiler::test::snapshot;
 	use super::super::package_compiler::test::source;
@@ -790,7 +913,7 @@ mod test {
 				r#"<Package name="todos" version="1.0.0"><Dependency path="../widgets"/></Package>
 <Instance document="widgets/Card.bsx"/>"#,
 			),
-			("widgets/main.bsx", r#"<Package name="widgets" version="0.2.0"/>"#),
+			("widgets/main.bsx", WIDGETS),
 			("widgets/Card.bsx", "<p>card</p>"),
 		])
 		.await;

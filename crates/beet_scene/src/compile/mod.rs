@@ -19,8 +19,22 @@
 //!   not change, its meta hoisted from its body ([`SceneMetaHoist`]), its
 //!   schema ([`DocumentSchema`]) from the field components among it.
 //!
+//! A package uses another through a [`Dependency`], by address, by path or
+//! both, and names its documents through the dependency's prefix, only by a
+//! name it [`Exports`]. The compile resolves each dependency first
+//! ([`PackageResolver`]) and pins the record it read on the package record:
+//! a version requirement to a release, the public repo's first and then the
+//! package's space where it holds a credential, `#branch` to a branch's
+//! package record, a path to the package compiled beside it. A pinned release
+//! is re-read every compile, refused naming both cids where it was rewritten,
+//! and moved only by an explicit update. What the package's documents name of
+//! a dependency is read from its records alone, never a body: a document's
+//! scene record for the props check and its load set, which the dependent's
+//! own sets take whole, so a dependency's change rewrites the package record
+//! and recompiles nothing.
+//!
 //! The package meta checks what one document cannot: every use's props
-//! complete against its target's [`Props`] (a schema named by document
+//! complete against its target's [`DocumentSchema`] (a schema named by document
 //! resolving, none naming itself through required fields alone), every
 //! `@prop` read is declared, and no document instantiates itself. A kept edit
 //! is checked too, its failing uses diagnostics on the edit rather than a
@@ -31,7 +45,8 @@
 //! *Publish* copies a release to the account's public repo byte for byte with
 //! every scene and blob it names, so the copy's cid is the space's and the two
 //! agree exactly when their cids do; asked to, it also writes the account's
-//! [`HomeRecord`].
+//! [`HomeRecord`]. A release refuses a `#branch` dependency and a publish a
+//! dependency on a release that is not itself published.
 //!
 //! [`PackageCompiler`] writes into the package's space under a source
 //! directory's `.beet/pds/`, the layout [`EmulatorPds`] keeps, so a source
@@ -40,8 +55,9 @@
 //!
 //! ```mermaid
 //! flowchart TD
-//!     files[the package's files] --> lower[each document lowered by its parser]
-//!     lower --> resolve[every DocPath resolved package absolute]
+//!     files[the package's files] --> resolve_deps[each dependency resolved and pinned]
+//!     resolve_deps --> lower[each document lowered by its parser]
+//!     lower --> resolve[every DocPath resolved: own, exported or a prelude's]
 //!     resolve --> skeleton[its skeleton in a compile world]
 //!     skeleton --> scene[scene meta hoisted: a scene record]
 //!     scene --> package[package meta: props, cycles, load sets]
@@ -61,9 +77,13 @@ mod git_ignore;
 mod package_compiler;
 mod package_meta;
 mod package_releaser;
+mod package_resolver;
 mod space_writer;
 use document::*;
 use git_ignore::*;
 pub use package_compiler::*;
 pub use package_releaser::*;
+#[cfg(all(test, feature = "bsx"))]
+pub(crate) use package_resolver::test as dependency_fixtures;
+pub use package_resolver::*;
 pub use space_writer::*;

@@ -4,11 +4,14 @@ use beet::prelude::*;
 /// the package's space under the package store's `.beet/pds/`
 /// ([`PackageCompiler`]). The entry is a document or the directory holding
 /// it, relative to the package store, which the launch's `--package` selects,
-/// and a second run over unchanged files writes nothing:
+/// and a second run over unchanged files writes nothing. Each dependency by
+/// address keeps the release its last compile pinned, refusing one rewritten
+/// since; `--update` resolves every one again:
 ///
 /// ```sh
 /// beet compile site                    # site/main.bsx, its `main` branch
 /// beet compile examples/beetmania --branch=dev
+/// beet compile site --update
 /// ```
 #[action(route = "compile/*entry")]
 #[derive(Component, Reflect)]
@@ -17,13 +20,17 @@ pub async fn Compile(
 	/// The branch compiled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// Resolve every dependency by address again, rather than keep its pin.
+	#[param]
+	update: bool,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
 	let pds = CompileRun::pds(&cx, false).await?;
-	CompileRun::compile(&cx, &pds, branch)
-		.await?
-		.to_string()
-		.xok()
+	let entry = FwdPath::new(crate::commands::entry_arg(&cx.input)?)?;
+	let (source, compiler) = CompileRun::compiler(&cx, &pds, branch).await?;
+	let compiler = compiler.with_update(update);
+	let entry = compiler.entry_of(&source, &entry).await?;
+	compiler.compile(&source, &entry).await?.to_string().xok()
 }
 
 /// Freezes a package's branch as a release at its version, in the package's
@@ -46,7 +53,7 @@ pub async fn Release(
 ) -> Result<String> {
 	let pds = CompileRun::pds(&cx, false).await?;
 	let compiled = CompileRun::compile(&cx, &pds, branch).await?;
-	let released = PackageReleaser::new(pds)
+	let released = CompileRun::releaser(pds)
 		.release(&compiled.package_record)
 		.await?;
 	format!("{compiled}\n{released}").xok()
@@ -79,7 +86,7 @@ pub async fn Publish(
 ) -> Result<String> {
 	let pds = CompileRun::pds(&cx, dry_run).await?;
 	let compiled = CompileRun::compile(&cx, &pds, branch).await?;
-	let releaser = PackageReleaser::new(pds);
+	let releaser = CompileRun::releaser(pds);
 	let released = releaser.release(&compiled.package_record).await?;
 	let published = releaser.publish(&released.record, as_home).await?;
 	format!("{compiled}\n{released}{published}").xok()
@@ -103,6 +110,12 @@ impl CompileRun {
 			false => pds,
 		}
 		.xok()
+	}
+
+	/// A releaser over `pds`, reading other accounts as a compile does.
+	fn releaser(pds: Pds) -> PackageReleaser {
+		PackageReleaser::new(pds)
+			.with_directory(PdsDirectory::network_or_offline())
 	}
 
 	/// Compile the entry the request names into `pds`.
@@ -129,7 +142,8 @@ impl CompileRun {
 				(PackageStore::get(world)?, DocParsers::of(world)).xok()
 			})
 			.await?;
-		let compiler = PackageCompiler::new(parsers, pds.clone());
+		let compiler = PackageCompiler::new(parsers, pds.clone())
+			.with_directory(PdsDirectory::network_or_offline());
 		let compiler = match branch {
 			Some(branch) => compiler.with_branch(branch),
 			None => compiler,

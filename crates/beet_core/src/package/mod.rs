@@ -15,7 +15,8 @@
 //!   package record, seeing the whole branch
 //! - [`Package`] and its children [`Export`], [`Dependency`], [`Import`] and
 //!   [`Runtime`], hoisted into [`Exports`], [`Dependencies`] and
-//!   [`ExportRuntimes`]
+//!   [`ExportRuntimes`], a dependency pinned by its [`ResolvedDependency`]
+//!   and read through the [`ExportedNames`] its exports give
 //! - the scene meta the compiler writes, [`Imports`] and [`DocumentSchema`],
 //!   hoisted from a document's field components ([`U8Field`], [`GroupField`],
 //!   ..) (and [`RequireCfg`]'s union), and the use

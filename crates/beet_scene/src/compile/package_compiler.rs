@@ -3,6 +3,7 @@
 use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -74,6 +75,10 @@ pub struct PackageCompiler {
 	parsers: DocParsers,
 	pds: Pds,
 	branch: BranchName,
+	/// Where another account's repos are read, a dependency's.
+	directory: PdsDirectory,
+	/// Resolve every dependency by address again rather than keep its pin.
+	update: bool,
 	/// Every document compiled so far, shared by clones.
 	compiled: Arc<Mutex<CompiledDocuments>>,
 }
@@ -83,32 +88,12 @@ pub struct PackageCompiler {
 #[derive(Default)]
 struct CompiledDocuments(HashMap<FwdPath, Arc<PackageDocuments>>);
 
-/// One package's compiled documents, valid while its files keep the same
-/// paths, since a reference resolves against those alone.
+/// One package's compiled documents, valid while every name a reference may
+/// take stays the same, since a reference resolves against those alone.
 struct PackageDocuments {
-	/// The package's file paths and its dependencies', each on a line.
+	/// The key of the namespace they were lowered against.
 	namespace: String,
 	documents: HashMap<(FwdPath, Cid), Arc<CompiledDocument>>,
-}
-
-impl PackageDocuments {
-	/// The key of `namespace`: every path a reference may name.
-	fn namespace_key(namespace: &Namespace) -> String {
-		let mut key = String::new();
-		for path in namespace.files.0.keys() {
-			key.push_str(path.as_str());
-			key.push('\n');
-		}
-		for (name, files) in &namespace.dependencies {
-			for path in files.0.keys() {
-				key.push_str(name.as_str());
-				key.push('/');
-				key.push_str(path.as_str());
-				key.push('\n');
-			}
-		}
-		key
-	}
 }
 
 impl PackageCompiler {
@@ -130,8 +115,23 @@ impl PackageCompiler {
 			parsers,
 			pds,
 			branch: BranchName::MAIN,
+			directory: default(),
+			update: false,
 			compiled: default(),
 		}
+	}
+
+	/// Read another account's repos, a dependency's, through `directory`.
+	pub fn with_directory(mut self, directory: PdsDirectory) -> Self {
+		self.directory = directory;
+		self
+	}
+
+	/// Resolve every dependency by address again rather than keep the pin
+	/// the last compile wrote: the explicit act that moves a pin.
+	pub fn with_update(mut self, update: bool) -> Self {
+		self.update = update;
+		self
 	}
 
 	/// The PDS it compiles into.
@@ -152,7 +152,6 @@ impl PackageCompiler {
 	) -> Result<CompileReport> {
 		self.compile_package(source.clone(), entry.clone(), Vec::new())
 			.await
-			.map(|package| package.report)
 	}
 
 	/// [`compile`](Self::compile), again where a compile of the same branch
@@ -248,7 +247,7 @@ impl PackageCompiler {
 		directory: BlobStore,
 		entry: FwdPath,
 		mut visiting: Vec<FwdPath>,
-	) -> LifetimeSendBoxedFuture<'_, Result<CompiledPackage>> {
+	) -> LifetimeSendBoxedFuture<'_, Result<CompileReport>> {
 		Box::pin(async move {
 			if visiting.contains(&entry) {
 				visiting.push(entry);
@@ -272,7 +271,7 @@ impl PackageCompiler {
 			// the entry's declarations, read before anything else, so they
 			// say what the package holds and what it depends on
 			let entry_bytes = store.get_media(&entry_path).await?;
-			let declarations = CompiledDocument::declarations(
+			let (declarations, entry_source) = CompiledDocument::declarations(
 				&self.parsers,
 				&entry_path,
 				&entry_bytes,
@@ -312,75 +311,115 @@ impl PackageCompiler {
 				),
 			};
 
-			// path dependencies, each into its own space
-			let mut namespace = Namespace {
-				files: source.files.clone(),
-				..default()
-			};
-			let mut scenes = SceneSet {
-				records: default(),
-				files: source.files.clone(),
-			};
+			// what this package exports, every name over its own files
+			let types = self.parsers.types().clone();
+			{
+				let registry = types.read();
+				let mut names = ExportedNames::default();
+				for (key, export) in SceneMetaHoist::components::<Export>(
+					&registry,
+					entry_source.body(),
+				)? {
+					names.insert(&export, &source.files).map_err(|err| {
+						match entry_source.position(&key) {
+							Some(position) => bevyhow!("{position}: {err}"),
+							None => bevyhow!("{entry}: {err}"),
+						}
+					})?;
+				}
+			}
+
+			// every dependency resolved, pinned and read, a path dependency
+			// compiled first into its own space
 			let mut dependencies =
 				declarations.try_get::<Dependencies>()?.unwrap_or_default();
+			let previous = self
+				.pds
+				.package_space(package.name.as_str())?
+				.get::<PackageRecord>(
+					&Branch::new(package.name.clone(), self.branch.clone())
+						.rkey(),
+				)
+				.await?
+				.map(|record| record.value.body().try_get::<Dependencies>())
+				.transpose()?
+				.flatten()
+				.unwrap_or_default();
 			let mut dependency_reports = Vec::new();
+			let mut resolved =
+				BTreeMap::<PackageName, DependencyPackage>::new();
 			for (key, dependency) in dependencies.0.iter_mut() {
+				let placed = |err: BevyError| {
+					CompiledDocument::place_declaration::<Dependency>(
+						&self.parsers,
+						&entry_source,
+						&entry,
+						|declared| declared.key().ok().as_ref() == Some(key),
+						err,
+					)
+				};
 				if source.files.0.keys().any(|path| {
 					path.as_str().split('/').next() == Some(key.as_str())
 						&& path.as_str().contains('/')
 				}) {
-					bevybail!(
+					return Err(placed(bevyhow!(
 						"the dependency `{key}` collides with the directory \
 						 `{key}/` of `{}`: both claim the first segment of a \
 						 path, so alias the dependency",
 						package.name
-					);
+					)));
 				}
-				let Some(path) = &dependency.path else {
-					warn!(
-						"`{}` depends on `{key}` by address alone, which this \
-						 compile does not resolve: give it a `path`",
-						package.name
-					);
-					continue;
-				};
-				let joined = dir.as_smol_path().join(path.as_str());
-				if joined.as_str().split('/').next() == Some("..") {
-					bevybail!(
-						"the dependency `{key}` at `{path}` is outside the source \
-						 directory: a path dependency is a package beside this \
-						 one"
-					);
+				let opened = match &dependency.path {
+					Some(path) => {
+						self.path_dependency(
+							&directory, &dir, key, path, &visiting,
+						)
+						.await
+					}
+					None => {
+						self.address_dependency(
+							key,
+							dependency,
+							previous.0.get(key),
+						)
+						.await
+					}
 				}
-				let dependency_dir = FwdPath::new(joined.as_str())?;
-				let dependency_entry = Self::find_entry(
-					&directory,
-					&dependency_dir,
-					&self.parsers,
-				)
-				.await?;
-				let compiled = self
-					.compile_package(
-						directory.clone(),
-						dependency_entry,
-						visiting.clone(),
+				.map_err(placed)?;
+				dependency.resolved = Some(opened.pin.clone());
+				if let Some(report) = opened.report.clone() {
+					dependency_reports.push(report);
+				}
+				resolved.insert(key.clone(), opened);
+			}
+
+			// every name a reference may take: own files, each dependency's
+			// exports under its prefix, and the preludes
+			let mut namespace = Namespace::new(
+				source.files.clone(),
+				resolved
+					.iter()
+					.map(|(key, opened)| {
+						(
+							key.clone(),
+							(
+								opened.names.clone(),
+								opened.package.files().clone(),
+							),
+						)
+					})
+					.collect(),
+			);
+			for import in &package.imports {
+				namespace.import(import).map_err(|err| {
+					CompiledDocument::place_declaration::<Import>(
+						&self.parsers,
+						&entry_source,
+						&entry,
+						|declared| declared == import,
+						err,
 					)
-					.await?;
-				dependency.resolved = Some(ResolvedDependency {
-					did: self.pds.did().clone(),
-					version: compiled.report.package.version.clone(),
-					record: compiled.report.package_record.clone(),
-				});
-				let key_path = FwdPath::new(key.as_str())?;
-				let prefixed = |path: &FwdPath| key_path.join(path);
-				for (path, blob) in &compiled.files.0 {
-					scenes.files.0.insert(prefixed(path), blob.clone());
-				}
-				for (path, record) in compiled.scenes {
-					scenes.records.insert(prefixed(&path), record);
-				}
-				namespace.dependencies.insert(key.clone(), compiled.files);
-				dependency_reports.push(compiled.report);
+				})?;
 			}
 
 			// every document into a scene, then what needs them all
@@ -390,16 +429,27 @@ impl PackageCompiler {
 				.iter()
 				.map(|document| document.path.clone())
 				.collect::<Vec<_>>();
+			let mut scenes = SceneSet {
+				records: default(),
+				files: source.files.clone(),
+				dependency_sets: default(),
+			};
 			for document in &documents {
 				scenes
 					.records
 					.insert(document.path.clone(), document.record.clone());
 			}
-			scenes.check_props(&self.parsers.types().read(), &documents)?;
+			self.dependency_scenes(
+				&documents,
+				&namespace,
+				&resolved,
+				&mut scenes,
+			)
+			.await?;
+			scenes.check_props(&types.read(), &documents)?;
 			scenes.check_cycles()?;
 			let mut load_sets = scenes.load_sets(&document_paths)?;
 			let package_meta = {
-				let types = self.parsers.types().clone();
 				let registry = types.read();
 				let mut world = World::new();
 				world.insert_resource(types.clone());
@@ -441,7 +491,6 @@ impl PackageCompiler {
 				}
 			}
 			let mut scene_refs = Scenes::default();
-			let types = self.parsers.types().clone();
 			for document in &documents {
 				let record = writer.write_scene(document).await?;
 				scene_refs.0.insert(document.path.clone(), SceneRef {
@@ -552,24 +601,238 @@ impl PackageCompiler {
 				}
 			}
 
-			CompiledPackage {
-				files: source.files,
-				scenes: documents
-					.iter()
-					.map(|document| {
-						(document.path.clone(), document.record.clone())
-					})
-					.collect(),
-				report: writer.report(
+			writer
+				.report(
 					package,
 					self.branch.clone(),
 					branch_ref,
 					package_ref,
 					dependency_reports,
-				),
-			}
-			.xok()
+				)
+				.xok()
 		})
+	}
+
+	/// The path dependency `key` at `path` relative to the package at `dir`
+	/// of `directory`, compiled into its own space first and read from it,
+	/// pinned to the package record it compiled to.
+	async fn path_dependency(
+		&self,
+		directory: &BlobStore,
+		dir: &FwdPath,
+		key: &PackageName,
+		path: &SmolPath,
+		visiting: &[FwdPath],
+	) -> Result<DependencyPackage> {
+		let joined = dir.as_smol_path().join(path.as_str());
+		if joined.as_str().split('/').next() == Some("..") {
+			bevybail!(
+				"the dependency `{key}` at `{path}` is outside the source \
+				 directory: a path dependency is a package beside this one"
+			);
+		}
+		let dependency_dir = FwdPath::new(joined.as_str())?;
+		let dependency_entry =
+			Self::find_entry(directory, &dependency_dir, &self.parsers).await?;
+		let report = self
+			.compile_package(
+				directory.clone(),
+				dependency_entry,
+				visiting.to_vec(),
+			)
+			.await?;
+		let name = report.package.name.clone();
+		let loader = PackageLoader::new(self.pds.package_space(name.as_str())?)
+			.with_directory(self.directory.clone());
+		let package = loader
+			.read(&name, &PackageVariant::Branch(report.branch.clone()))
+			.await?;
+		let names = package.exported_names()?;
+		DependencyPackage {
+			pin: ResolvedDependency {
+				did: self.pds.did().clone(),
+				version: report.package.version.clone(),
+				record: report.package_record.clone(),
+			},
+			loader,
+			package,
+			names,
+			report: Some(report),
+		}
+		.xok()
+	}
+
+	/// The dependency `key` by address alone, resolved to its pin, the one
+	/// `previous` held kept where it still stands unless this compile
+	/// [updates](Self::with_update), then read from the repo the pin names.
+	async fn address_dependency(
+		&self,
+		key: &PackageName,
+		dependency: &Dependency,
+		previous: Option<&Dependency>,
+	) -> Result<DependencyPackage> {
+		let Some(address) = &dependency.package else {
+			bevybail!("a dependency names a `package`, a `path` or both");
+		};
+		let resolver = self.resolver();
+		let kept = match previous
+			.filter(|previous| {
+				!self.update && previous.package == dependency.package
+			})
+			.and_then(|previous| previous.resolved.as_ref())
+		{
+			Some(pin) => resolver.check(address, pin).await?,
+			None => None,
+		};
+		let pin = match kept {
+			Some(pin) => pin,
+			None => resolver.resolve(address).await?,
+		};
+		let pinned = Dependency {
+			resolved: Some(pin.clone()),
+			..dependency.clone()
+		};
+		let (loader, package) = PackageLoader::new(self.pds.clone())
+			.with_directory(self.directory.clone())
+			.dependency(key, &pinned)
+			.await?;
+		let names = package.exported_names()?;
+		DependencyPackage {
+			pin,
+			loader,
+			package,
+			names,
+			report: None,
+		}
+		.xok()
+	}
+
+	/// Read what this package's `documents` name of each dependency in
+	/// `resolved` into `scenes`: the load set of each file, the dependency's
+	/// own for a document, and each document's scene record for the props
+	/// check, read from the dependency's repo and verified, never its body.
+	/// A record is entered under the name this package gives it, its schema
+	/// naming another of the dependency's documents under a name no file of
+	/// this package can take (`.<prefix>/<path>`), one of the dependency's
+	/// own dependencies being any value, which its own compile checked.
+	async fn dependency_scenes(
+		&self,
+		documents: &[Arc<CompiledDocument>],
+		namespace: &Namespace,
+		resolved: &BTreeMap<PackageName, DependencyPackage>,
+		scenes: &mut SceneSet,
+	) -> Result {
+		let mut named = BTreeSet::new();
+		for document in documents {
+			for path in document
+				.record
+				.try_get::<Imports>()?
+				.unwrap_or_default()
+				.0
+				.into_keys()
+			{
+				if let Some((key, name)) = namespace.dependency_of(&path) {
+					named.insert((path, key, name));
+				}
+			}
+		}
+		// each named file's set, and its record where it is a document
+		let mut queue = Vec::new();
+		for (path, key, name) in named {
+			let dependency = &resolved[&key];
+			let Some(file) = dependency.names.get(&name) else {
+				continue;
+			};
+			match dependency.package.is_document(file) {
+				true => {
+					scenes.dependency_sets.insert(
+						path.clone(),
+						dependency.package.load_set(file)?.clone(),
+					);
+					queue.push((path, key, file.clone()));
+				}
+				false => {
+					if let Some(blob) = dependency.package.files().0.get(file) {
+						scenes.dependency_sets.insert(path, LoadSet {
+							blobs: vec![blob.cid.clone()],
+							..default()
+						});
+					}
+				}
+			}
+		}
+		let hidden = |key: &PackageName, file: &FwdPath| {
+			FwdPath::new(format!(".{key}/{file}"))
+		};
+		while let Some((at, key, file)) = queue.pop() {
+			if scenes.records.contains_key(&at) {
+				continue;
+			}
+			let dependency = &resolved[&key];
+			let scene = &dependency.package.scenes().0[&file];
+			let found = dependency
+				.loader
+				.pds()
+				.get_record(&SceneRecord::COLLECTION, scene.record.uri.rkey())
+				.await?
+				.filter(|found| {
+					found.cid == scene.record.cid
+						&& found.value.cid() == found.cid
+				})
+				.ok_or_else(|| {
+					bevyhow!(
+						"the dependency `{key}`'s scene of `{file}` does not \
+						 read as {}",
+						scene.record.cid
+					)
+				})?;
+			let mut record = EntityBodyRecord::try_from(found.value)?;
+			record.remove(&Imports::NSID);
+			if let Some(mut schema) = record.try_get::<DocumentSchema>()? {
+				for named in schema.schema.documents_mut() {
+					let ValueSchema::Ref(SchemaRef::Document(target)) = named
+					else {
+						continue;
+					};
+					match target
+						.fwd_path()
+						.ok()
+						.filter(|target| dependency.package.is_document(target))
+					{
+						Some(target) => {
+							let at = hidden(&key, &target)?;
+							*named = ValueSchema::Ref(SchemaRef::Document(
+								DocPath::from(at.clone()),
+							));
+							queue.push((at, key.clone(), target));
+						}
+						None => *named = ValueSchema::Any,
+					}
+				}
+				record.insert(&schema)?;
+			}
+			scenes.records.insert(at, record);
+		}
+		Ok(())
+	}
+
+	/// A resolver of addresses for the account this compiles into.
+	pub fn resolver(&self) -> PackageResolver {
+		PackageResolver::new(self.pds.clone(), self.directory.clone())
+	}
+
+	/// A loader of the package `name`'s space this compiles into, fetching
+	/// through `cache` and reading dependencies through this compile's
+	/// directory: what a runtime links the package it compiled through.
+	pub fn loader(
+		&self,
+		name: &str,
+		cache: BlobCache,
+	) -> Result<PackageLoader> {
+		PackageLoader::new(self.pds.package_space(name)?)
+			.with_cache(cache)
+			.with_directory(self.directory.clone())
+			.xok()
 	}
 
 	/// Keep each edit the `previous` package record lists in front of this
@@ -616,7 +879,7 @@ impl PackageCompiler {
 		namespace: &Namespace,
 		source: &PackageSource,
 	) -> Result<Vec<Arc<CompiledDocument>>> {
-		let key = PackageDocuments::namespace_key(namespace);
+		let key = namespace.key();
 		let previous = self
 			.compiled
 			.lock()
@@ -720,11 +983,15 @@ impl PackageCompiler {
 	}
 }
 
-/// One package compiled, what a package depending on it reads.
-struct CompiledPackage {
-	files: Files,
-	scenes: BTreeMap<FwdPath, EntityBodyRecord>,
-	report: CompileReport,
+/// One dependency as a compile reads it: its pin, its package read through
+/// the loader of the repo the pin names, and what it exports.
+struct DependencyPackage {
+	pin: ResolvedDependency,
+	loader: PackageLoader,
+	package: LoadedPackage,
+	names: ExportedNames,
+	/// Its own compile, for a path dependency.
+	report: Option<CompileReport>,
 }
 
 /// A package's content references, with file bytes read one at a time.
@@ -1068,12 +1335,17 @@ pub(super) mod test {
 	}
 
 	const MAIN: &str = r#"<Package name="todos" version="0.1.0">
-	<Export key="." path="widgets/Card.bsx"/>
+	<Export name="." path="widgets/Card.bsx"/>
 </Package>
 <main {Route{path:"/"}}>
 	<Instance document="./widgets/Card" props={{title:"One"}}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>
 </main>"#;
+	/// A path dependency's entry, exporting its card.
+	pub(in crate::compile) const WIDGETS: &str = r#"<Package name="widgets" version="0.2.0">
+	<Export name="Card.bsx" path="Card.bsx"/>
+</Package>"#;
+
 	const CARD: &str = r#"<StringField name="title"/>
 <U32Field name="count" default={3}/>
 <RequireCfg cfg="feature:web"/>
@@ -1187,7 +1459,7 @@ pub(super) mod test {
 			.to_string()
 			.xpect_eq("0.1.0");
 		body.get::<Exports>().unwrap().0[&SmolStr::new(".")]
-			.xpect_eq(fwd_path!("widgets/Card.bsx"));
+			.xpect_eq(SmolStr::new("widgets/Card.bsx"));
 		body.get::<Files>().unwrap().0.len().xpect_eq(4);
 		body.get::<Scenes>()
 			.unwrap()
@@ -1473,14 +1745,19 @@ pub(super) mod test {
 	/// record and the package record.
 	#[beet_core::test]
 	async fn hoists_the_package_declaration() {
-		let source = source(&[(
-			"todos/main.bsx",
-			r#"<Package name="todos" version="0.1.0">
+		let source = source(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0">
+	<Dependency path="../widgets"/>
 	<Import name="." from="widgets"/>
 	<Runtime name="web" platform="browser"/>
-	<Export key="." path="main.bsx"/>
+	<Export name="." path="main.bsx"/>
 </Package>"#,
-		)])
+			),
+			("widgets/main.bsx", WIDGETS),
+			("widgets/Card.bsx", CARD),
+		])
 		.await;
 		compile(&source).await.unwrap();
 		let package = package_record(&source, "todos:main").await;
@@ -1518,7 +1795,7 @@ pub(super) mod test {
 	async fn refuses_a_declaration_outside_its_package() {
 		compile_err(&[(
 			"todos/main.bsx",
-			r#"<Export key="." path="main.bsx"/>"#,
+			r#"<Export name="." path="main.bsx"/>"#,
 		)])
 		.await
 		.xpect_contains("`Export` is a child of `Package`");
@@ -1636,7 +1913,7 @@ pub(super) mod test {
 				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
 <Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
 			),
-			("widgets/main.bsx", r#"<Package name="widgets" version="0.2.0"/>"#),
+			("widgets/main.bsx", WIDGETS),
 			("widgets/Card.bsx", CARD),
 		])
 		.await;

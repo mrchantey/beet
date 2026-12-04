@@ -5,7 +5,6 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::webdriver::*;
 use beet_net::prelude::*;
-use beet_ui::prelude::*;
 use bevy::input::keyboard::Key;
 use core::ops::ControlFlow;
 use core::ops::Deref;
@@ -135,10 +134,11 @@ impl BrowserHost {
 		);
 		PageHarness::serve_app_with_opts(
 			move |app| {
-				app.add_plugins(RouterPlugin)
-				.add_observer(move |ev: On<EndExchange>| {
-					origin.push(ev.path.clone());
-				});
+				app.add_plugins(RouterPlugin).add_observer(
+					move |ev: On<EndExchange>| {
+						origin.push(ev.path.clone());
+					},
+				);
 				// the primary registration the binary spawns: it serves the
 				// page and boots the web runtime the page names
 				app.world_mut().spawn(

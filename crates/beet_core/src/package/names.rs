@@ -232,6 +232,38 @@ impl PackageVariant {
 		(PackageName::parse(text)?, default).xok()
 	}
 
+	/// The package and variant a record of `collection` at `rkey` is, a
+	/// pin's: a package record a branch, a release a version or `latest`.
+	///
+	/// ## Errors
+	/// Errors when `collection` holds no package's variants, or `rkey` is no
+	/// `<name>:<variant>`.
+	pub fn of_record(
+		collection: &Nsid,
+		rkey: &Rkey,
+	) -> Result<(PackageName, Self)> {
+		let Some((name, variant)) = rkey.as_str().split_once(':') else {
+			bevybail!("`{rkey}` is no `<package>:<variant>` rkey");
+		};
+		let name = PackageName::parse(name)?;
+		let variant = match collection {
+			collection if *collection == PackageRecord::COLLECTION => {
+				Self::Branch(BranchName::parse(variant)?)
+			}
+			collection if *collection == ReleaseRecord::COLLECTION => {
+				match variant {
+					Self::LATEST => Self::Latest,
+					version => Self::Version(Version::parse(version)?),
+				}
+			}
+			collection => bevybail!(
+				"`{collection}` holds no package's variants: a package record \
+				 or a release"
+			),
+		};
+		(name, variant).xok()
+	}
+
 	/// [`parse_or`](Self::parse_or) defaulting to [`Latest`](Self::Latest).
 	pub fn parse(text: &str) -> Result<(PackageName, Self)> {
 		Self::parse_or(text, Self::Latest)

@@ -52,6 +52,8 @@ use bevy_reflect::TypeRegistry;
 /// document reaches each use in its [`DocumentSync`] pass.
 #[derive(Component)]
 pub struct SceneDocument {
+	/// The package the document is of, its [`LinkedPackage::key`].
+	package: SmolStr,
 	/// The document whose scene this is.
 	path: FwdPath,
 	/// The content id of the scene `synced` is.
@@ -90,6 +92,7 @@ impl SceneDocument {
 			Document::new(value.clone()),
 			DocumentSchema::new(ValueSchema::reference(ValueSchema::SCENE)),
 			Self {
+				package: prefab.package().clone(),
 				path: prefab.path().clone(),
 				cid: prefab.cid().clone(),
 				synced: value,
@@ -99,6 +102,9 @@ impl SceneDocument {
 		));
 		Ok(())
 	}
+
+	/// The package the document is of, its [`LinkedPackage::key`].
+	pub fn package(&self) -> &SmolStr { &self.package }
 
 	/// The document whose scene this is.
 	pub fn path(&self) -> &FwdPath { &self.path }
@@ -146,7 +152,11 @@ impl SceneDocument {
 		if !scene.changed(&next) {
 			return OK;
 		}
-		let (path, synced) = (scene.path.clone(), scene.synced.clone());
+		let (package, path, synced) = (
+			scene.package.clone(),
+			scene.path.clone(),
+			scene.synced.clone(),
+		);
 		let app_registry = world.resource::<AppTypeRegistry>().clone();
 		let planned = {
 			let registry = app_registry.read();
@@ -154,6 +164,7 @@ impl SceneDocument {
 				let body = SceneBody::from_value(next.clone())?;
 				let mut prefab = InstancePrefab::new(
 					world,
+					package.clone(),
 					path.clone(),
 					BlobRef::of(
 						&MediaType::Postcard.serialize(&body)?,
@@ -165,7 +176,7 @@ impl SceneDocument {
 				// an entity the edit kept keeps the place it was written
 				if let Some(source) = world
 					.resource::<PrefabCache>()
-					.get(&path, &scene.cid)
+					.get(&package, &path, &scene.cid)
 					.and_then(|original| original.source().cloned())
 				{
 					prefab = prefab.with_source(source);
@@ -189,19 +200,13 @@ impl SceneDocument {
 		if world
 			.get_resource::<SchemaRegistry>()
 			.is_some_and(|schemas| schemas.is_located(&path))
-			&& let Ok(linked) =
-				world.with_state::<LinkedPackageQuery, _>(|packages| {
-					packages.get(host)
-				}) {
-			prefab.locate(
-				&mut world.resource_mut::<SchemaRegistry>(),
-				linked.schema_package(),
-			);
+		{
+			prefab.locate(&mut world.resource_mut::<SchemaRegistry>());
 		}
 		let uses = world
 			.query::<(Entity, &Activation)>()
 			.iter(world)
-			.filter(|(_, activation)| activation.path == path)
+			.filter(|(_, activation)| activation.is_of(&package, &path))
 			.map(|(site, _)| site)
 			.collect::<Vec<_>>();
 		let registry = app_registry.read();
@@ -275,6 +280,17 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 		scene.unwritten = false;
 		let body = scene.body();
 		let path = scene.path.clone();
+		// a dependency's document is its own package's to edit
+		let linked =
+			linked.and_then(|linked| match linked.key() == scene.package {
+				true => linked.xok(),
+				false => bevybail!(
+					"`{path}` is a document of `{}`, a dependency of `{}`: edit it \
+				 in its own package",
+					scene.package,
+					linked.key()
+				),
+			});
 		let linked = match (linked, body) {
 			(Ok(linked), Ok(body)) => (linked, body),
 			(Err(err), _) | (_, Err(err)) => {
@@ -618,7 +634,11 @@ impl ScenePlan {
 					};
 					let prefab = world
 						.resource::<PrefabCache>()
-						.get(&activation.path, &activation.cid)
+						.get(
+							&activation.package,
+							&activation.path,
+							&activation.cid,
+						)
 						.ok_or_else(|| {
 							bevyhow!("`{}` is not held", activation.path)
 						})?;
@@ -867,7 +887,7 @@ mod test {
 			.unwrap();
 		let prefab = world
 			.resource::<PrefabCache>()
-			.get(&activation.path, &activation.cid)
+			.get(&activation.package, &activation.path, &activation.cid)
 			.unwrap();
 		let host = world.spawn(ChildOf(root)).id();
 		SceneDocument::open(world, host, &prefab).unwrap();
@@ -1082,10 +1102,11 @@ mod test {
 		})
 		.unwrap();
 		let planned = archetypes(&world);
-		let cid = world.get::<SceneDocument>(host).unwrap().cid().clone();
+		let scene = world.get::<SceneDocument>(host).unwrap();
+		let (package, cid) = (scene.package().clone(), scene.cid().clone());
 		let prefab = world
 			.resource::<PrefabCache>()
-			.get(&fwd_path!("Card.bsx"), &cid)
+			.get(&package, &fwd_path!("Card.bsx"), &cid)
 			.unwrap();
 		for site in uses(&mut world, "Card.bsx") {
 			Activation::reload(&mut world, site, prefab.clone()).unwrap();
@@ -1266,10 +1287,9 @@ mod test {
 		other
 			.run_async_local_then(async move |world| {
 				LinkedPackage::open(
-					pds.package_space(name.as_str())?,
+					PackageLoader::new(pds.package_space(name.as_str())?),
 					&name,
 					&PackageVariant::Branch(BranchName::MAIN),
-					BlobCache::new(BlobStore::temp()),
 				)
 				.await?
 				.build_entry(&world, other_root)

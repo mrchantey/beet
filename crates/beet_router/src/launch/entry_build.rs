@@ -361,7 +361,10 @@ impl EntryLink {
 							})
 							.await;
 						SourceCompile::new(
-							PackageCompiler::new(parsers, compile_pds(store)),
+							PackageCompiler::new(parsers, compile_pds(store))
+								.with_directory(
+									PdsDirectory::network_or_offline(),
+								),
 							store.clone(),
 							entry.clone(),
 							cache,
@@ -405,10 +408,11 @@ impl EntryLink {
 			EntrySource::Records(store) => {
 				let _ = world;
 				let linked = LinkedPackage::open(
-					store.pds().clone(),
+					PackageLoader::new(store.pds().clone())
+						.with_cache(cache)
+						.with_directory(PdsDirectory::network_or_offline()),
 					store.name(),
 					store.variant(),
-					cache,
 				)
 				.await?;
 				Self {
@@ -483,10 +487,11 @@ pub async fn open_compiled(
 		return Ok(None);
 	};
 	LinkedPackage::open(
-		pds.package_space(name.as_str())?,
+		PackageLoader::new(pds.package_space(name.as_str())?)
+			.with_cache(cache)
+			.with_directory(PdsDirectory::network_or_offline()),
 		name,
 		&PackageVariant::Branch(BranchName::MAIN),
-		cache,
 	)
 	.await?
 	.xsome()
@@ -546,7 +551,8 @@ pub async fn load_entry(
 	let linked = link.link().await?;
 	let entry = linked.package().entry().clone();
 	load_secrets(&linked, &resolved.package_store).await;
-	let files = PackageFiles::of_entry(&resolved.package_store, &entry);
+	let files =
+		linked.mount(PackageFiles::of_entry(&resolved.package_store, &entry));
 	world
 		.with(move |world: &mut World| {
 			world.entity_mut(root).insert(files);

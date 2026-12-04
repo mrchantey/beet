@@ -203,6 +203,14 @@
 //! A document instantiating itself, however indirectly, is refused; recursion
 //! over data is a list's. Activation is the `instance` module's.
 //!
+//! Another package's document is named through the prefix its [`Dependency`]
+//! binds, and only by a name that package exports ([`Export`]), so a file
+//! moved behind an unchanged name breaks no use: `widgets/Card.bsx`, the
+//! entry declaring `<Dependency package="@beet.org/widgets@0.1"/>`, or
+//! unprefixed through a prelude (`<Import name="." from="widgets"/>`). Its
+//! scene binds its own references within its package, while the slot children
+//! a use gives it bind within the package that wrote them.
+//!
 //! A template's root element is the tag's own entity, so an attribute beyond its
 //! declared props falls through to that element: `<Link href="/docs" hidden>`
 //! renders `<a href="/docs" hidden class="btn ..">`. A `class` joins the

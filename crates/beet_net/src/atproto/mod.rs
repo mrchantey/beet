@@ -40,6 +40,9 @@
 //! `bsky` module's, plain data like the rest; reading them from a Bluesky
 //! AppView (`AppView`) is behind `atproto`.
 //!
+//! Another account's repos are read through a [`PdsDirectory`], offline over
+//! the accounts it is given or over the network behind `atproto`.
+//!
 //! The protocol's primitives (`Did`, `Rkey`, `Tid`, `Cid`, `StrongRef`,
 //! `BlobRef`) and their words are `beet_core::atproto`'s.
 //!
@@ -87,6 +90,7 @@ mod converge;
 mod dry_run_pds;
 mod emulator_pds;
 mod pds;
+mod pds_directory;
 mod pds_query;
 mod pds_store;
 mod space;
@@ -99,6 +103,7 @@ pub use converge::*;
 pub use dry_run_pds::*;
 pub use emulator_pds::*;
 pub use pds::*;
+pub use pds_directory::*;
 pub use pds_query::*;
 pub use pds_store::*;
 pub use space::*;

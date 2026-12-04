@@ -105,19 +105,29 @@ impl Files {
 	/// `layouts/Article.bsx` for `layouts/Article`: the file itself where it
 	/// exists, else every file of that stem.
 	pub fn completions(&self, path: &FwdPath) -> Vec<FwdPath> {
-		if self.0.contains_key(path) {
-			return vec![path.clone()];
-		}
+		Self::completions_among(self.0.keys(), path)
+	}
+
+	/// [`completions`](Self::completions) of `path` among `paths`, any set
+	/// of names a reference may take, ie a dependency's exported names.
+	pub fn completions_among<'a>(
+		paths: impl IntoIterator<Item = &'a FwdPath>,
+		path: &FwdPath,
+	) -> Vec<FwdPath> {
 		let prefix = format!("{path}.");
-		self.0
-			.keys()
-			.filter(|candidate| {
-				candidate
-					.as_str()
-					.strip_prefix(prefix.as_str())
-					.is_some_and(|extension| !extension.contains('/'))
-			})
-			.cloned()
-			.collect()
+		let mut found = Vec::new();
+		for candidate in paths {
+			if candidate == path {
+				return vec![path.clone()];
+			}
+			if candidate
+				.as_str()
+				.strip_prefix(prefix.as_str())
+				.is_some_and(|extension| !extension.contains('/'))
+			{
+				found.push(candidate.clone());
+			}
+		}
+		found
 	}
 }

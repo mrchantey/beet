@@ -11,7 +11,7 @@ use alloc::collections::BTreeMap;
 ///
 /// ```html
 /// <Package name="todos" version="0.1.0">
-/// 	<Export key="." path="widgets/"/>
+/// 	<Export name="." path="widgets/"/>
 /// 	<Dependency package="@beet.org/widgets@0.1"/>
 /// 	<Import name="." from="widgets"/>
 /// </Package>
@@ -92,24 +92,131 @@ impl SceneMeta for Package {
 	}
 }
 
-/// One export, a child of [`Package`]: package.json's `exports` in shape, a key
-/// (`.` for the top of the namespace, a prefix, `*` patterns allowed) mapping
-/// to a path, any file. A document is private unless exported.
+/// One export, a child of [`Package`]: package.json's `exports` in shape, a
+/// name a dependent writes after the dependency's prefix, mapping to a file of
+/// this package. A document is private unless exported, and a name is
+/// independent of the file behind it, so a file moved behind an unchanged name
+/// breaks no dependent.
+///
+/// - `name` is `.` for the top of the namespace, the dependency's prefix
+///   alone, or a path below it, extension kept: `Card.bsx`, `icons/*`.
+/// - `path` is one file of the package, or a pattern holding one `*`, which
+///   matches one or more characters, `/` among them. A `path` ending in `/`
+///   is a directory, every file beneath it, the same as `<dir>/*`.
+/// - A pattern's `name` holds the `*` its match fills, or is a prefix the
+///   match is written under, `.` writing it at the top.
+///
+/// ```html
+/// <Package name="layouts" version="1.2.3">
+/// 	<!-- foo/Article.bsx as layouts/Article.bsx -->
+/// 	<Export name="." path="foo/*"/>
+/// 	<!-- assets/icons/star.svg as layouts/icons/star.svg -->
+/// 	<Export name="icons" path="assets/icons/"/>
+/// 	<!-- bazz/boo/Bing.bsx as layouts/Bing.bsx -->
+/// 	<Export name="Bing.bsx" path="bazz/boo/Bing.bsx"/>
+/// </Package>
+/// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default, SceneMeta)]
 pub struct Export {
-	/// What a dependent names, ie `.` or `widgets/*`.
-	pub key: SmolStr,
-	/// The file it names in this package.
-	pub path: FwdPath,
+	/// What a dependent names after the dependency's prefix, `.` for the
+	/// prefix alone.
+	pub name: SmolStr,
+	/// The file it names in this package, or a pattern over its files.
+	pub path: SmolStr,
+}
+
+impl Export {
+	/// The name of the top of the namespace.
+	pub const TOP: &'static str = ".";
+
+	/// An export of `path` as `name`.
+	pub fn new(name: impl Into<SmolStr>, path: impl Into<SmolStr>) -> Self {
+		Self {
+			name: name.into(),
+			path: path.into(),
+		}
+	}
+
+	/// Each name this export gives a file of `files`, and the file.
+	///
+	/// ## Errors
+	/// Errors on a name or path holding more than one `*`, a name holding a
+	/// `*` its path does not, and an export naming no file.
+	pub fn names(&self, files: &Files) -> Result<Vec<(FwdPath, FwdPath)>> {
+		let path = match self.path.ends_with('/') {
+			true => format!("{}*", self.path),
+			false => self.path.to_string(),
+		};
+		let stars = |text: &str| text.matches('*').count();
+		if stars(&path) > 1 || stars(&self.name) > 1 {
+			bevybail!(
+				"the export `{}` of `{}` holds more than one `*`",
+				self.name,
+				self.path
+			);
+		}
+		let Some((before, after)) = path.split_once('*') else {
+			if stars(&self.name) == 1 {
+				bevybail!(
+					"the export `{}` holds a `*` its path `{}` does not",
+					self.name,
+					self.path
+				);
+			}
+			let file = FwdPath::new(&path)?;
+			if !files.0.contains_key(&file) {
+				bevybail!(
+					"the export `{}` names `{file}`, no file of the package",
+					self.name
+				);
+			}
+			return vec![(self.name_path(None)?, file)].xok();
+		};
+		let mut names = Vec::new();
+		for file in files.0.keys() {
+			let Some(capture) = file
+				.as_str()
+				.strip_prefix(before)
+				.and_then(|rest| rest.strip_suffix(after))
+				.filter(|capture| !capture.is_empty())
+			else {
+				continue;
+			};
+			names.push((self.name_path(Some(capture))?, file.clone()));
+		}
+		if names.is_empty() {
+			bevybail!(
+				"the export `{}` names no file: none matches `{}`",
+				self.name,
+				self.path
+			);
+		}
+		names.xok()
+	}
+
+	/// The name this export gives the file its pattern matched `capture` of,
+	/// or its one file where `capture` is `None`.
+	fn name_path(&self, capture: Option<&str>) -> Result<FwdPath> {
+		let top = self.name == Self::TOP;
+		match capture {
+			None if top => FwdPath::default().xok(),
+			None => FwdPath::new(&self.name),
+			Some(capture) if self.name.contains('*') => {
+				FwdPath::new(self.name.replacen('*', capture, 1))
+			}
+			Some(capture) if top => FwdPath::new(capture),
+			Some(capture) => FwdPath::new(format!("{}/{capture}", self.name)),
+		}
+	}
 }
 
 impl SceneMeta for Export {
 	fn apply(cx: &mut SceneMetaContext) -> Result {
 		Package::parent_of(cx, "Export")?;
 		let export = cx.get::<Self>()?.clone();
-		let error = cx.error(format!("`{}` is exported twice", export.key));
-		match cx.meta_mut::<Exports>().0.insert(export.key, export.path) {
+		let error = cx.error(format!("`{}` is exported twice", export.name));
+		match cx.meta_mut::<Exports>().0.insert(export.name, export.path) {
 			Some(_) => Err(error),
 			None => Ok(()),
 		}
@@ -117,7 +224,8 @@ impl SceneMeta for Export {
 }
 
 /// `org.beet.core#exports`, hoisted from the [`Export`] children of
-/// [`Package`].
+/// [`Package`], each name to its path or pattern. What they give a dependent
+/// over the package's files is [`names`](Self::names).
 #[derive(
 	Debug,
 	Default,
@@ -131,15 +239,90 @@ impl SceneMeta for Export {
 	Deserialize,
 )]
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct Exports(pub BTreeMap<SmolStr, FwdPath>);
+pub struct Exports(pub BTreeMap<SmolStr, SmolStr>);
+
+impl Exports {
+	/// Every name these exports give over `files`, the namespace a dependent
+	/// reads.
+	///
+	/// ## Errors
+	/// Errors as [`Export::names`] does, and on two exports giving one name to
+	/// two files, an ambiguity.
+	pub fn names(&self, files: &Files) -> Result<ExportedNames> {
+		let mut names = ExportedNames::default();
+		for (name, path) in &self.0 {
+			names.insert(&Export::new(name.clone(), path.clone()), files)?;
+		}
+		names.xok()
+	}
+}
+
+/// What a package's [`Exports`] give over its [`Files`]: each exported name
+/// to the file behind it, the namespace a dependent names it by. Names are
+/// exact after mapping, an extension left off completing as a file's does.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ExportedNames(BTreeMap<FwdPath, FwdPath>);
+
+impl ExportedNames {
+	/// Add each name `export` gives over `files`.
+	///
+	/// ## Errors
+	/// Errors as [`Export::names`] does, and when a name is already another
+	/// file's.
+	pub fn insert(&mut self, export: &Export, files: &Files) -> Result {
+		for (name, file) in export.names(files)? {
+			match self.0.get(&name) {
+				Some(other) if other != &file => bevybail!(
+					"`{name}` is exported as both `{other}` and `{file}`: a \
+					 name answers to one file"
+				),
+				_ => {
+					self.0.insert(name, file);
+				}
+			}
+		}
+		Ok(())
+	}
+
+	/// The file the exact name `name` exports.
+	pub fn get(&self, name: &FwdPath) -> Option<&FwdPath> { self.0.get(name) }
+
+	/// Every name `name` may mean with its extension left off.
+	pub fn completions(&self, name: &FwdPath) -> Vec<FwdPath> {
+		Files::completions_among(self.0.keys(), name)
+	}
+
+	/// Every name, in order.
+	pub fn names(&self) -> impl Iterator<Item = &FwdPath> { self.0.keys() }
+
+	/// Each name and the file behind it, in name order.
+	pub fn iter(&self) -> impl Iterator<Item = (&FwdPath, &FwdPath)> {
+		self.0.iter()
+	}
+
+	/// Whether no name is exported.
+	pub fn is_empty(&self) -> bool { self.0.is_empty() }
+}
 
 /// One dependency, a child of [`Package`]: by address, by path, or both, the
-/// path while developing and the address for everyone else. Keyed in
-/// [`Dependencies`] by the prefix documents use ([`key`](Self::key)).
+/// path while developing and the address for everyone else, Cargo's
+/// `[patch]` in one line. Keyed in [`Dependencies`] by the prefix documents
+/// name it by ([`key`](Self::key)), never by its location, and every name
+/// through that prefix is one the dependency exports ([`Exports`]).
+///
+/// An address resolves when the package compiles, and the compile pins it in
+/// [`resolved`](Self::resolved): a version requirement to a release, the
+/// public repo's first and then the package's space where the compile holds
+/// a credential for it, `#branch` to that branch's package record in the
+/// space. A pinned release whose cid no longer matches refuses the next
+/// compile naming both cids, and nothing re-pins silently: re-resolving is
+/// an explicit act (`beet compile --update`). A release refuses a `#branch`
+/// dependency and a publish a dependency on an unpublished release.
 ///
 /// ```html
 /// <Dependency package="@beet.org/widgets@0.1"/>
 /// <Dependency alias="ui" path="../widgets"/>
+/// <Dependency package="@beet.org/widgets@0.1" path="../widgets"/>
 /// ```
 #[derive(
 	Debug,
@@ -210,7 +393,9 @@ impl SceneMeta for Dependency {
 		Package::parent_of(cx, "Dependency")?;
 		let dependency = cx.get::<Self>()?.clone();
 		let key = dependency.key().map_err(|err| cx.error(err))?;
-		let error = cx.error(format!("`{key}` is a dependency twice"));
+		let error = cx.error(format!(
+			"`{key}` names two dependencies: give one an `alias`"
+		));
 		match cx.meta_mut::<Dependencies>().0.insert(key, dependency) {
 			Some(_) => Err(error),
 			None => Ok(()),
@@ -235,9 +420,10 @@ impl SceneMeta for Dependency {
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
 pub struct Dependencies(pub BTreeMap<PackageName, Dependency>);
 
-/// What a [`Dependency`] resolved to: a release for a version requirement, a
-/// branch's package record for `#branch`, or for a path within one source
-/// directory that package's package record.
+/// What a [`Dependency`] resolved to, its pin: a release for a version
+/// requirement, a branch's package record for `#branch`, or for a path within
+/// one source directory that package's package record, which a release
+/// replaces with the path's own release.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct ResolvedDependency {
@@ -250,21 +436,38 @@ pub struct ResolvedDependency {
 	pub record: StrongRef,
 }
 
-/// A prelude, a child of [`Package`]: a dependency's `.` export appears
-/// unprefixed.
+/// A prelude, a child of [`Package`]: what a dependency exports appears
+/// unprefixed, every name for `.`, else the one name or prefix named. A name
+/// a prelude gives must be no file of this package and no other prelude's,
+/// an ambiguity refused when the package compiles, and a reference through
+/// one is stored through its prefix (`widgets/Card.bsx`).
 ///
 /// ```html
 /// <Import name="." from="widgets"/>
+/// <Import name="icons" from="layouts"/>
 /// ```
 #[derive(
 	Debug, Clone, PartialEq, Eq, Component, Reflect, Serialize, Deserialize,
 )]
 #[reflect(Component, SceneMeta, Serialize, Deserialize)]
 pub struct Import {
-	/// The export imported, `.` for the whole namespace.
+	/// The exported name or prefix imported, `.` for every name.
 	pub name: SmolStr,
 	/// The dependency's key.
 	pub from: PackageName,
+}
+
+impl Import {
+	/// Whether this import gives `name` unprefixed: every name for `.`,
+	/// else its own name and every name beneath it.
+	pub fn gives(&self, name: &FwdPath) -> bool {
+		self.name == Export::TOP
+			|| name.as_str() == self.name
+			|| name
+				.as_str()
+				.strip_prefix(self.name.as_str())
+				.is_some_and(|rest| rest.starts_with('/'))
+	}
 }
 
 impl SceneMeta for Import {

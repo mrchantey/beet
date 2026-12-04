@@ -222,6 +222,7 @@ impl Plugin for StorePlugin {
 
 		// tables in process memory, so a scratch runtime or a test's entry
 		// declares `<InMemoryTableStore/>`
+		#[cfg(feature = "json")]
 		app.register_type::<InMemoryTableStore>();
 
 		// partitions as Durable Objects (natively a partition host), so a

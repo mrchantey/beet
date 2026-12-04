@@ -2,6 +2,7 @@
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::template::Template;
@@ -20,7 +21,10 @@ use bevy::ecs::template::TemplateContext;
 /// instance are its slot children, moved into the clone's `<slot>`s once
 /// everything it holds has arrived.
 ///
-/// A use binds to its scene by path through the [`LinkedPackage`] above it.
+/// A use binds to its scene by path through the [`LinkedPackage`] above it,
+/// a dependency's document through its prefix, whose built scene then binds
+/// its own references within the dependency ([`PackageScope`]) while the slot
+/// children its author gave it keep binding within the author's package.
 /// One whose scene is held activates where it is built, so templates in it
 /// expand under whatever is building (a request's render); any other, a lazy
 /// use ([`LoadRoot`]) among them, loads its scene's set first and holds its
@@ -33,6 +37,8 @@ use bevy::ecs::template::TemplateContext;
 /// the use up again ([`Activation::reload`]).
 #[derive(Debug, Component)]
 pub struct Activation {
+	/// The package the document is of, its [`LinkedPackage::key`].
+	pub package: SmolStr,
 	/// The document's path in its package.
 	pub path: FwdPath,
 	/// The cid of the scene body it shows.
@@ -69,6 +75,12 @@ pub(crate) struct Activating {
 }
 
 impl Activation {
+	/// Whether this shows the document at `path` of the package keyed
+	/// `package`.
+	pub fn is_of(&self, package: &str, path: &FwdPath) -> bool {
+		self.package == package && &self.path == path
+	}
+
 	/// Build `prefab` under the use site `site`, consuming its [`Instance`].
 	///
 	/// ## Errors
@@ -108,7 +120,6 @@ impl Activation {
 		};
 		let completed = Self::complete(
 			world,
-			site,
 			prefab,
 			instance.props.as_ref(),
 			passed.clone(),
@@ -130,6 +141,7 @@ impl Activation {
 						message
 					)]));
 				world.entity_mut(site).insert(Activation {
+					package: prefab.package().clone(),
 					path: prefab.path().clone(),
 					cid: prefab.cid().clone(),
 					instance,
@@ -154,14 +166,14 @@ impl Activation {
 		root.xok()
 	}
 
-	/// The props `passed` to the use at `site` completed against `prefab`'s
-	/// [`DocumentSchema`]: the value its body reads and each path a default filled, or
+	/// The props `passed` to a use completed against `prefab`'s
+	/// [`DocumentSchema`], resolved within its package: the value its body
+	/// reads and each path a default filled, or
 	/// the refusal in the author's words. Each part the use `authored` as
 	/// null is present whatever it holds, since a binding seeds null until it
 	/// resolves and the compile refused any other null a field does not take.
 	fn complete(
 		world: &mut World,
-		site: Entity,
 		prefab: &InstancePrefab,
 		authored: Option<&Value>,
 		passed: Option<Value>,
@@ -183,14 +195,11 @@ impl Activation {
 		if let Some(authored) = authored {
 			Self::nulls(authored, &mut FieldPath::default(), &mut bound);
 		}
-		let package = Self::schema_package(world, site);
 		let schemas = world.get_resource_or_init::<SchemaRegistry>().clone();
 		let types = world.resource::<AppTypeRegistry>().clone();
 		let types = types.read();
-		let mut resolver = SchemaResolver::new(&schemas, &types);
-		if let Some(package) = &package {
-			resolver = resolver.with_package(package);
-		}
+		let resolver = SchemaResolver::new(&schemas, &types)
+			.with_package(prefab.package());
 		async_ext::try_block_on(schema.check_use(
 			resolver,
 			prefab.path(),
@@ -214,14 +223,6 @@ impl Activation {
 			}
 			_ => {}
 		}
-	}
-
-	/// The key the package above `site` registers its schemas under.
-	fn schema_package(world: &mut World, site: Entity) -> Option<SmolStr> {
-		world
-			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(site))
-			.ok()
-			.map(|linked| linked.schema_package())
 	}
 
 	/// The props a document `prefab` no use instantiates reads, every field
@@ -286,8 +287,10 @@ impl Activation {
 		author: Option<Entity>,
 		recorded: Recorded,
 	) -> Result {
+		Self::scope(world, site, root, &instance.document, prefab);
 		// recorded before it builds, so a use within answers its author
 		world.entity_mut(site).insert(Activation {
+			package: prefab.package().clone(),
 			path: prefab.path().clone(),
 			cid: prefab.cid().clone(),
 			instance,
@@ -302,6 +305,60 @@ impl Activation {
 			activation.keys = keys;
 		}
 		Ok(())
+	}
+
+	/// Where `prefab`, the scene `document` names, is a dependency's rather
+	/// than one of the package linked above `site`, scope what it builds on
+	/// `root` to the dependency, so its references bind and its paths
+	/// resolve there, and each slot child `site` holds to the package above,
+	/// whose author wrote it.
+	fn scope(
+		world: &mut World,
+		site: Entity,
+		root: Entity,
+		document: &DocPath,
+		prefab: &InstancePrefab,
+	) {
+		let Ok(above) = world
+			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(site))
+		else {
+			return;
+		};
+		if &above.key() == prefab.package() {
+			return;
+		}
+		let Some(owner) = above
+			.locate(document)
+			.ok()
+			.map(|(owner, _)| owner)
+			.filter(|owner| &owner.key() == prefab.package())
+		else {
+			return;
+		};
+		let files = world
+			.with_state::<PackageFilesQuery, _>(|files| files.get(site))
+			.ok();
+		let slotted = world
+			.get::<Children>(site)
+			.map(|children| {
+				children
+					.iter()
+					.filter(|child| *child != root)
+					.collect::<Vec<_>>()
+			})
+			.unwrap_or_default();
+		for child in slotted {
+			let mut child = world.entity_mut(child);
+			child.insert_if_new(PackageScope(above.clone()));
+			if let Some(files) = &files {
+				child.insert_if_new(files.clone());
+			}
+		}
+		let mut root = world.entity_mut(root);
+		if let Some(files) = &files {
+			root.insert(owner.files_within(files));
+		}
+		root.insert(PackageScope(owner));
 	}
 
 	/// Build `prefab` onto `root` with `site` the author of every use within,
@@ -344,7 +401,7 @@ impl Activation {
 			let Some(activation) = world.get::<Activation>(site) else {
 				break;
 			};
-			if activation.path == *prefab.path() {
+			if activation.is_of(prefab.package(), prefab.path()) {
 				bevybail!("`{}` instantiates itself", prefab.path());
 			}
 			next = activation.author;

@@ -17,6 +17,11 @@ use bytes::Bytes;
 /// record names, in [`BlobCache::get`]. A mismatch is an error naming both
 /// cids, never a warning.
 ///
+/// A dependency is read from the pin its dependent's record holds
+/// ([`dependency`](Self::dependency)), in whichever repo the pin names, the
+/// same account's through its own handle and another's through the loader's
+/// [`PdsDirectory`].
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
@@ -42,6 +47,8 @@ use bytes::Bytes;
 pub struct PackageLoader {
 	pds: Pds,
 	cache: BlobCache,
+	/// Where another account's repos are read, a dependency's.
+	directory: PdsDirectory,
 }
 
 impl PackageLoader {
@@ -67,8 +74,18 @@ impl PackageLoader {
 		Self {
 			pds,
 			cache: BlobCache::new(BlobStore::temp()),
+			directory: default(),
 		}
 	}
+
+	/// Read another account's repos through `directory`, a dependency's.
+	pub fn with_directory(mut self, directory: PdsDirectory) -> Self {
+		self.directory = directory;
+		self
+	}
+
+	/// Where another account's repos are read.
+	pub fn directory(&self) -> &PdsDirectory { &self.directory }
 
 	/// Keep every fetched scene and blob in `cache`, so a later boot of any
 	/// package naming one fetches nothing.
@@ -120,6 +137,69 @@ impl PackageLoader {
 			PackageVariant::Latest => self.read_latest(name).await?,
 		};
 		LoadedPackage::new(record, variant.clone(), body)
+	}
+
+	/// The loader of the dependency `key` and its package, read from the pin
+	/// `dependency` holds and verified: a release must still be the record
+	/// its pin names, while a branch's package record is followed as it
+	/// moves, as development does. A pin into a space this loader holds no
+	/// credential for reads the published copy, the same bytes at the same
+	/// rkey of the public repo.
+	///
+	/// ## Errors
+	/// Errors when the dependency is unresolved, when its record reads
+	/// nowhere, and when a release no longer hashes to its pin.
+	pub async fn dependency(
+		&self,
+		key: &PackageName,
+		dependency: &Dependency,
+	) -> Result<(Self, LoadedPackage)> {
+		let Some(pin) = &dependency.resolved else {
+			bevybail!(
+				"the dependency `{key}` is unresolved: compile the package again"
+			);
+		};
+		let uri = &pin.record.uri;
+		let (name, variant) =
+			PackageVariant::of_record(uri.collection(), uri.rkey())?;
+		let space = self.directory.repo(&self.pds, uri.did(), uri.scope())?;
+		let read = match space {
+			Some(pds) => match self.read_pin(pds, &name, &variant, pin).await {
+				Ok(read) => Ok(read),
+				Err(err) if uri.scope() != &RepoScope::Public => {
+					debug!("`{key}` reads its published copy: {err}");
+					let public =
+						self.directory.public_of(&self.pds, uri.did())?;
+					self.read_pin(public, &name, &variant, pin).await
+				}
+				Err(err) => Err(err),
+			},
+			None => {
+				let public = self.directory.public_of(&self.pds, uri.did())?;
+				self.read_pin(public, &name, &variant, pin).await
+			}
+		};
+		read.map_err(|err| bevyhow!("the dependency `{key}`: {err}"))
+	}
+
+	/// The package `name` at `variant` from `pds`, through this loader's
+	/// cache and directory, a release checked against `pin`.
+	async fn read_pin(
+		&self,
+		pds: Pds,
+		name: &PackageName,
+		variant: &PackageVariant,
+		pin: &ResolvedDependency,
+	) -> Result<(Self, LoadedPackage)> {
+		let loader = Self {
+			pds,
+			..self.clone()
+		};
+		let package = match variant.is_release() {
+			true => loader.read_pinned(name, variant, &pin.record.cid).await?,
+			false => loader.read(name, variant).await?,
+		};
+		(loader, package).xok()
 	}
 
 	/// The documents the document at `path` of `package` references
@@ -302,6 +382,20 @@ impl LoadedPackage {
 	/// The record read.
 	pub fn record(&self) -> &StrongRef { &self.record }
 
+	/// The key its documents are held and their schemas registered under,
+	/// [`LinkedPackage::key`].
+	///
+	/// [`LinkedPackage::key`]: crate::prelude::LinkedPackage::key
+	pub fn key(&self) -> SmolStr {
+		format!(
+			"{}/{}{}",
+			self.record.uri.did(),
+			self.package.name,
+			self.variant
+		)
+		.into()
+	}
+
 	/// The package's variant it is, a branch or a release.
 	pub fn variant(&self) -> &PackageVariant { &self.variant }
 
@@ -319,6 +413,28 @@ impl LoadedPackage {
 
 	/// The record's body, the package meta a plugin reads.
 	pub fn body(&self) -> &EntityBodyRecord { &self.body }
+
+	/// Each dependency by the prefix documents name it by, each pinned.
+	///
+	/// ## Errors
+	/// Errors when the record's dependencies do not read.
+	pub fn dependencies(&self) -> Result<Dependencies> {
+		self.body
+			.try_get::<Dependencies>()
+			.map(Option::unwrap_or_default)
+	}
+
+	/// What the package exports, by the name a dependent writes.
+	///
+	/// ## Errors
+	/// Errors when its exports do not read or name no file of it.
+	pub fn exported_names(&self) -> Result<ExportedNames> {
+		self.body
+			.try_get::<Exports>()?
+			.unwrap_or_default()
+			.names(&self.files)
+			.map_err(|err| bevyhow!("`{}`: {err}", self.package.name))
+	}
 
 	/// The document `document` names and its scene's body cid, its extension
 	/// completed where it was left off.
@@ -381,6 +497,16 @@ impl LoadedPackage {
 				self.record.uri
 			)
 		})
+	}
+
+	/// Whether one of this package's scenes or files is the blob `cid`, so
+	/// its repo holds it.
+	pub fn holds(&self, cid: &Cid) -> bool {
+		self.scenes
+			.0
+			.values()
+			.any(|scene| scene.record.uri.rkey().as_str() == cid.as_str())
+			|| self.files.0.values().any(|blob| &blob.cid == cid)
 	}
 
 	/// The path whose scene or file is the blob `cid`, for an error to name.

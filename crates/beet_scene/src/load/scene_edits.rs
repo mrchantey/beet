@@ -323,6 +323,7 @@ impl BranchRecordEdit {
 		SceneSet {
 			records,
 			files: self.body.try_get::<Files>()?.unwrap_or_default(),
+			dependency_sets: default(),
 		}
 		.xok()
 	}
@@ -415,12 +416,13 @@ mod test {
 			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
 		let open = async |store: BlobStore| {
 			LinkedPackage::open(
-				PackageLoader::local_pds(&store)
-					.package_space(name.as_str())
-					.unwrap(),
+				PackageLoader::new(
+					PackageLoader::local_pds(&store)
+						.package_space(name.as_str())
+						.unwrap(),
+				),
 				&name,
 				&PackageVariant::Branch(BranchName::MAIN),
-				BlobCache::new(BlobStore::temp()),
 			)
 			.await
 			.unwrap()
@@ -487,12 +489,13 @@ mod test {
 			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
 		let open = async |store: BlobStore| {
 			LinkedPackage::open(
-				PackageLoader::local_pds(&store)
-					.package_space(name.as_str())
-					.unwrap(),
+				PackageLoader::new(
+					PackageLoader::local_pds(&store)
+						.package_space(name.as_str())
+						.unwrap(),
+				),
 				&name,
 				&PackageVariant::Branch(BranchName::MAIN),
-				BlobCache::new(BlobStore::temp()),
 			)
 			.await
 			.unwrap()

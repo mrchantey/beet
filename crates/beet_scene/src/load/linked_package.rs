@@ -16,6 +16,14 @@ use bevy::ecs::system::SystemParam;
 /// never invalidates. [`load`](Self::load) fetches one load set in one round
 /// trip, refusing it first when this binary does not meet its requirement.
 ///
+/// Each dependency its record pins is linked with it, read and verified
+/// through the same loader ([`PackageLoader::dependency`]), so a use naming a
+/// document through a dependency's prefix binds to the file that name is
+/// exported from, in the dependency ([`locate`](Self::locate)), and what that
+/// document references binds within the dependency in turn. A load set
+/// naming a dependency's scenes fetches each from the dependency's repo in
+/// the same round trip.
+///
 /// On an entry's root it watches its package: a change to the record it was
 /// read from relinks it and reloads every use of what changed (see
 /// [`PackageWatchPlugin`]).
@@ -26,7 +34,25 @@ pub struct LinkedPackage {
 	/// The package's source files where they are at hand, a source launch's
 	/// directory, which a held scene reads its positions from.
 	sources: Option<PackageFiles>,
+	/// Each dependency, linked from its pin, by the prefix documents name it
+	/// by.
+	dependencies: Arc<BTreeMap<PackageName, LinkedDependency>>,
 }
+
+/// One dependency of a [`LinkedPackage`]: the package linked from its pin,
+/// and the names it exports.
+#[derive(Debug, Clone)]
+struct LinkedDependency {
+	linked: LinkedPackage,
+	names: Arc<ExportedNames>,
+}
+
+/// The package the references beneath bind to where it is not the one linked
+/// above: a dependency's, on what a use of one of its documents built, and
+/// the package that use was authored in, on each slot child it was given,
+/// which a dependency's scene holds but its author wrote.
+#[derive(Debug, Clone, Component)]
+pub(crate) struct PackageScope(pub LinkedPackage);
 
 /// On an entry's root: the package it runs is compiled here, from `source`'s
 /// entry at `entry`, and compiled again when a source changes, through the
@@ -76,10 +102,9 @@ impl SourceCompile {
 			.await?;
 		let name = report.package.name.clone();
 		LinkedPackage::open(
-			self.compiler.pds().package_space(name.as_str())?,
+			self.compiler.loader(name.as_str(), self.cache.clone())?,
 			&name,
 			&PackageVariant::Branch(report.branch),
-			self.cache.clone(),
 		)
 		.await?
 		.with_sources(PackageFiles::of_entry(&self.source, &self.entry))
@@ -122,13 +147,58 @@ pub struct LoadReport {
 }
 
 impl LinkedPackage {
-	/// Link `package`, read by `loader`.
-	pub fn new(loader: PackageLoader, package: LoadedPackage) -> Self {
-		Self {
-			loader,
-			package: Arc::new(package),
-			sources: None,
-		}
+	/// Link `package`, read by `loader`, with each dependency its record
+	/// pins, linked in turn.
+	///
+	/// ## Errors
+	/// Errors as [`PackageLoader::dependency`] does for any dependency, when
+	/// one's exports do not read, and on a dependency cycle.
+	pub fn link(
+		loader: PackageLoader,
+		package: LoadedPackage,
+	) -> SendBoxedFuture<Result<Self>> {
+		Self::link_within(loader, package, Vec::new())
+	}
+
+	/// [`link`](Self::link), `visiting` the keys of the packages depending
+	/// on this one, refusing a cycle.
+	fn link_within(
+		loader: PackageLoader,
+		package: LoadedPackage,
+		mut visiting: Vec<SmolStr>,
+	) -> SendBoxedFuture<Result<Self>> {
+		Box::pin(async move {
+			let key = package.key();
+			if visiting.contains(&key) {
+				visiting.push(key);
+				bevybail!(
+					"a dependency cycle: {}",
+					visiting
+						.iter()
+						.map(|key| format!("`{key}`"))
+						.collect::<Vec<_>>()
+						.join(" depends on ")
+				);
+			}
+			visiting.push(key);
+			let mut dependencies = BTreeMap::new();
+			for (prefix, dependency) in package.dependencies()?.0 {
+				let (loader, package) =
+					loader.dependency(&prefix, &dependency).await?;
+				let names = Arc::new(package.exported_names()?);
+				let linked =
+					Self::link_within(loader, package, visiting.clone())
+						.await?;
+				dependencies.insert(prefix, LinkedDependency { linked, names });
+			}
+			Self {
+				loader,
+				package: Arc::new(package),
+				sources: None,
+				dependencies: Arc::new(dependencies),
+			}
+			.xok()
+		})
 	}
 
 	/// The record read again, linked as this one is, `None` when it has not
@@ -144,12 +214,9 @@ impl LinkedPackage {
 		if package.record().cid == self.package.record().cid {
 			return Ok(None);
 		}
-		Self {
-			package: Arc::new(package),
-			..self.clone()
-		}
-		.xsome()
-		.xok()
+		let mut relinked = Self::link(self.loader.clone(), package).await?;
+		relinked.sources = self.sources.clone();
+		relinked.xsome().xok()
 	}
 
 	/// With the package's source files at hand, so each scene it holds names
@@ -160,20 +227,18 @@ impl LinkedPackage {
 		self
 	}
 
-	/// Read the package `name` at its `variant` from the repo `pds` is scoped to,
-	/// through `cache`, and link it.
+	/// Read the package `name` at its `variant` through `loader`, and link
+	/// it.
 	///
 	/// ## Errors
-	/// Errors as [`PackageLoader::read`] does.
+	/// Errors as [`PackageLoader::read`] and [`link`](Self::link) do.
 	pub async fn open(
-		pds: Pds,
+		loader: PackageLoader,
 		name: &PackageName,
 		variant: &PackageVariant,
-		cache: BlobCache,
 	) -> Result<Self> {
-		let loader = PackageLoader::new(pds).with_cache(cache);
 		let package = loader.read(name, variant).await?;
-		Self::new(loader, package).xok()
+		Self::link(loader, package).await
 	}
 
 	/// Compile the package whose entry is `entry` in the source directory
@@ -248,16 +313,109 @@ impl LinkedPackage {
 			.await
 	}
 
-	/// The key this package's documents register their schemas under in
-	/// [`SchemaRegistry`]'s by-location index, its repo's did and its name,
-	/// so one path in two packages is two entries.
-	pub fn schema_package(&self) -> SmolStr {
-		format!(
-			"{}/{}",
-			self.package.record().uri.did(),
-			self.package.package().name
-		)
-		.into()
+	/// The key this package's documents are held under in [`PrefabCache`]
+	/// and register their schemas under in [`SchemaRegistry`]'s by-location
+	/// index: its repo's did, its name and its variant, so one path in two
+	/// packages, or in two versions of one, is two entries.
+	pub fn key(&self) -> SmolStr { self.package.key() }
+
+	/// The package `document` is of and its path there: this package's
+	/// own, else, through a dependency's prefix, the file the name after it
+	/// is exported from, in that dependency, an extension left off
+	/// completing.
+	///
+	/// ## Errors
+	/// Errors when `document` names no document of this package and no name
+	/// a dependency exports.
+	pub fn locate(&self, document: &DocPath) -> Result<(Self, DocPath)> {
+		let own = self.package.scene(document);
+		if own.is_ok() {
+			return (self.clone(), document.clone()).xok();
+		}
+		let path = document.fwd_path()?;
+		let (prefix, name) = match path.as_str().split_once('/') {
+			Some((prefix, name)) => (prefix, name),
+			None => (path.as_str(), ""),
+		};
+		let Some((key, dependency)) = PackageName::parse(prefix)
+			.ok()
+			.and_then(|key| self.dependencies.get_key_value(&key))
+		else {
+			return own.map(|_| (self.clone(), document.clone()));
+		};
+		let name = FwdPath::new(name)?;
+		let file = match dependency.names.get(&name) {
+			Some(file) => file.clone(),
+			None => match dependency.names.completions(&name).as_slice() {
+				[found] => {
+					dependency.names.get(found).cloned().unwrap_or_default()
+				}
+				[] => bevybail!("`{document}` names nothing `{key}` exports"),
+				many => bevybail!(
+					"`{document}` names {} of `{key}`: write the extension",
+					many.iter()
+						.map(|name| format!("`{key}/{name}`"))
+						.collect::<Vec<_>>()
+						.join(", ")
+				),
+			},
+		};
+		(dependency.linked.clone(), DocPath::from(file)).xok()
+	}
+
+	/// `files` with each direct dependency's mounted beneath its prefix, read
+	/// from its records: what a [`DocPath`] at or under this package's root
+	/// resolves in.
+	pub fn mount(&self, files: PackageFiles) -> PackageFiles {
+		self.dependencies
+			.iter()
+			.fold(files, |files, (prefix, dependency)| {
+				let linked = &dependency.linked;
+				files.with_dependency(
+					prefix.clone(),
+					(*dependency.names).clone(),
+					linked.loader.package_store(&linked.package),
+				)
+			})
+	}
+
+	/// What a scene of this package, a dependency of the package `outer`
+	/// belongs to, resolves its paths in: its own files read from its
+	/// records, its own dependencies mounted, while it stays of `outer`'s
+	/// package.
+	pub(crate) fn files_within(&self, outer: &PackageFiles) -> PackageFiles {
+		self.mount(outer.reading(self.loader.package_store(&self.package)))
+	}
+
+	/// Each direct dependency's prefix and its package's [`key`](Self::key).
+	pub(crate) fn dependency_keys(&self) -> Vec<(PackageName, SmolStr)> {
+		self.dependencies
+			.iter()
+			.map(|(prefix, dependency)| {
+				(prefix.clone(), dependency.linked.key())
+			})
+			.collect()
+	}
+
+	/// This package and every dependency it links, transitively, this one
+	/// first and each once.
+	pub(crate) fn graph(&self) -> Vec<Self> {
+		let mut graph = vec![self.clone()];
+		let mut index = 0;
+		while index < graph.len() {
+			let next = graph[index]
+				.dependencies
+				.values()
+				.map(|dependency| dependency.linked.clone())
+				.collect::<Vec<_>>();
+			for linked in next {
+				if !graph.iter().any(|held| held.key() == linked.key()) {
+					graph.push(linked);
+				}
+			}
+			index += 1;
+		}
+		graph
 	}
 
 	/// The loader.
@@ -266,16 +424,18 @@ impl LinkedPackage {
 	/// The package record as read.
 	pub fn package(&self) -> &LoadedPackage { &self.package }
 
-	/// The prefab `document` names, if its set has been loaded.
+	/// The prefab `document` names, if its set has been loaded, a
+	/// dependency's through its prefix.
 	pub fn held(
 		&self,
 		world: &World,
 		document: &DocPath,
 	) -> Result<Option<Arc<InstancePrefab>>> {
-		let (path, cid) = self.package.scene(document)?;
+		let (owner, document) = self.locate(document)?;
+		let (path, cid) = owner.package.scene(&document)?;
 		world
 			.get_resource::<PrefabCache>()
-			.and_then(|cache| cache.get(&path, &cid))
+			.and_then(|cache| cache.get(&owner.key(), &path, &cid))
 			.xok()
 	}
 
@@ -289,26 +449,28 @@ impl LinkedPackage {
 		world: &AsyncWorld,
 		document: &DocPath,
 	) -> Result<Arc<InstancePrefab>> {
-		let (path, cid) = self.package.scene(document)?;
+		let (owner, document) = self.locate(document)?;
+		let (path, cid) = owner.package.scene(&document)?;
+		let key = owner.key();
 		let held = {
-			let (path, cid) = (path.clone(), cid.clone());
+			let (key, path, cid) = (key.clone(), path.clone(), cid.clone());
 			world
 				.with(move |world: &mut World| {
 					world
 						.get_resource::<PrefabCache>()
-						.and_then(|cache| cache.get(&path, &cid))
+						.and_then(|cache| cache.get(&key, &path, &cid))
 				})
 				.await
 		};
 		if let Some(prefab) = held {
 			return prefab.xok();
 		}
-		self.load(world, &path).await?;
+		owner.load(world, &path).await?;
 		world
 			.with(move |world: &mut World| {
 				world
 					.get_resource::<PrefabCache>()
-					.and_then(|cache| cache.get(&path, &cid))
+					.and_then(|cache| cache.get(&key, &path, &cid))
 					.ok_or_else(|| {
 						bevyhow!("`{path}` is not in its own load set")
 					})
@@ -316,11 +478,12 @@ impl LinkedPackage {
 			.await
 	}
 
-	/// Load the set of the document at `path` in one round trip: its
-	/// requirement checked against this binary's [`CrateRegistration`]s,
-	/// then every scene not held and every blob fetched in parallel through
-	/// the cache, each verified against its cid, and every scene held as a
-	/// prefab.
+	/// Load the set of the document at `path` of this package in one round
+	/// trip: its requirement checked against this binary's
+	/// [`CrateRegistration`]s, then every scene not held and every blob
+	/// fetched in parallel through the cache, each from the repo of the
+	/// package holding it, a dependency's among them, and verified against
+	/// its cid, and every scene held as a prefab of its package.
 	///
 	/// ## Errors
 	/// Errors when the requirement is unmet, before anything is fetched, and
@@ -341,11 +504,19 @@ impl LinkedPackage {
 				})
 				.await?;
 		}
-		// the scenes by every path naming them, and which are held already
+		// each scene by every package and path naming it, and which are held
+		let graph = self.graph();
 		let scenes = set
 			.scenes
 			.iter()
-			.map(|cid| (cid.clone(), self.paths_of(cid)))
+			.map(|cid| {
+				let holders = graph
+					.iter()
+					.map(|linked| (linked.key(), linked.paths_of(cid)))
+					.filter(|(_, paths)| !paths.is_empty())
+					.collect::<Vec<_>>();
+				(cid.clone(), holders)
+			})
 			.collect::<Vec<_>>();
 		let held = {
 			let scenes = scenes.clone();
@@ -354,10 +525,12 @@ impl LinkedPackage {
 					let cache = world.get_resource_or_init::<PrefabCache>();
 					scenes
 						.iter()
-						.filter(|(cid, paths)| {
-							paths
-								.iter()
-								.all(|path| cache.get(path, cid).is_some())
+						.filter(|(cid, holders)| {
+							holders.iter().all(|(key, paths)| {
+								paths.iter().all(|path| {
+									cache.get(key, path, cid).is_some()
+								})
+							})
 						})
 						.map(|(cid, _)| cid.clone())
 						.collect::<Vec<_>>()
@@ -368,15 +541,20 @@ impl LinkedPackage {
 			held: held.clone(),
 			..default()
 		};
-		// one round trip: every scene not held and every blob, in parallel
+		// one round trip: every scene not held and every blob, in parallel,
+		// each from the package holding it
 		let fetches = scenes
 			.iter()
 			.filter(|(cid, _)| !held.contains(cid))
 			.map(|(cid, _)| cid.clone())
 			.chain(set.blobs.iter().cloned())
 			.map(|cid| {
-				let loader = self.loader.clone();
-				let path = self.package.path_of(&cid);
+				let holder = graph
+					.iter()
+					.find(|linked| linked.package.holds(&cid))
+					.unwrap_or(self);
+				let loader = holder.loader.clone();
+				let path = holder.package.path_of(&cid);
 				async move {
 					let (bytes, fetched) = loader.blob(&cid, &path).await?;
 					Ok::<_, BevyError>((cid, bytes, fetched))
@@ -394,39 +572,60 @@ impl LinkedPackage {
 				true => report.fetched.push(cid.clone()),
 				false => report.cached.push(cid.clone()),
 			}
-			// a scene no path of this package names (a path dependency's) is
-			// fetched with its set but linked by the dependency's own record
-			if let Some((_, paths)) = scenes
+			if let Some((_, holders)) = scenes
 				.iter()
-				.find(|(scene, paths)| scene == &cid && !paths.is_empty())
+				.find(|(scene, holders)| scene == &cid && !holders.is_empty())
 			{
-				bodies.push((cid, paths.clone(), bytes));
+				bodies.push((cid, holders.clone(), bytes));
 			}
 		}
-		// where its sources are at hand, each document read for its positions
+		// where its sources are at hand, each own document read for its
+		// positions
+		let own = self.key();
 		let mut sources = Vec::new();
 		if let Some(files) = &self.sources {
-			for (_, paths, _) in &bodies {
-				for path in paths {
-					match files.resolve(&DocPath::from(path))?.get_media().await
-					{
-						Ok(bytes) => sources.push((path.clone(), bytes)),
-						Err(err) => debug!("`{path}` has no source: {err}"),
-					}
+			for path in bodies
+				.iter()
+				.flat_map(|(_, holders, _)| holders)
+				.filter(|(key, _)| key == &own)
+				.flat_map(|(_, paths)| paths)
+			{
+				match files.resolve(&DocPath::from(path))?.get_media().await {
+					Ok(bytes) => sources.push((path.clone(), bytes)),
+					Err(err) => debug!("`{path}` has no source: {err}"),
 				}
 			}
 		}
-		// each body decoded and held under every path naming it, its schema
-		// replacing its document's entry in the by-location index
-		let package = self.schema_package();
-		let documents =
-			self.package.scenes().0.keys().cloned().collect::<Vec<_>>();
+		// each body decoded and held under every package and path naming it,
+		// its schema replacing its document's entry in the by-location index
+		let documents = graph
+			.iter()
+			.filter(|linked| {
+				bodies.iter().any(|(_, holders, _)| {
+					holders.iter().any(|(key, _)| key == &linked.key())
+				})
+			})
+			.map(|linked| {
+				(
+					linked.key(),
+					linked
+						.package
+						.scenes()
+						.0
+						.keys()
+						.cloned()
+						.collect::<Vec<_>>(),
+				)
+			})
+			.collect::<Vec<_>>();
 		world
 			.with(move |world: &mut World| -> Result {
 				let mut schemas =
 					world.get_resource_or_init::<SchemaRegistry>();
-				for path in documents {
-					schemas.expect_located_in(package.clone(), path);
+				for (key, paths) in documents {
+					for path in paths {
+						schemas.expect_located_in(key.clone(), path);
+					}
 				}
 				let parsers = DocParsers::of(world).clone();
 				let mut sources = sources
@@ -438,28 +637,35 @@ impl LinkedPackage {
 							.ok()
 					})
 					.collect::<HashMap<_, _>>();
-				for (cid, paths, bytes) in bodies {
+				for (cid, holders, bytes) in bodies {
 					let body = MediaType::Postcard
 						.deserialize::<SceneBody>(&bytes)
-						.map_err(|err| bevyhow!("`{}`: {err}", paths[0]))?;
+						.map_err(|err| {
+							bevyhow!("`{}`: {err}", holders[0].1[0])
+						})?;
 					let body = Arc::new(body);
-					for path in paths {
-						let mut prefab = InstancePrefab::new(
-							world,
-							path.clone(),
-							cid.clone(),
-							body.clone(),
-						)?;
-						if let Some(source) = sources.remove(&path) {
-							prefab = prefab.with_source(source);
+					for (key, paths) in holders {
+						for path in paths {
+							let mut prefab = InstancePrefab::new(
+								world,
+								key.clone(),
+								path.clone(),
+								cid.clone(),
+								body.clone(),
+							)?;
+							if key == own
+								&& let Some(source) = sources.remove(&path)
+							{
+								prefab = prefab.with_source(source);
+							}
+							prefab.locate(
+								&mut world
+									.get_resource_or_init::<SchemaRegistry>(),
+							);
+							world
+								.get_resource_or_init::<PrefabCache>()
+								.insert(prefab);
 						}
-						prefab.locate(
-							&mut world.get_resource_or_init::<SchemaRegistry>(),
-							package.clone(),
-						);
-						world
-							.get_resource_or_init::<PrefabCache>()
-							.insert(prefab);
 					}
 				}
 				Ok(())
@@ -468,7 +674,8 @@ impl LinkedPackage {
 		report.xok()
 	}
 
-	/// Every document whose scene is the body `cid`, one in the usual case.
+	/// Every document of this package whose scene is the body `cid`, one in
+	/// the usual case.
 	fn paths_of(&self, cid: &Cid) -> Vec<FwdPath> {
 		self.package
 			.scenes()
@@ -510,7 +717,9 @@ pub(crate) fn load_located_scenes(
 		.filter_map(|document| {
 			let path = document.fwd_path().ok()?;
 			registry.is_a_package_document(&path).then_some(())?;
-			linked.package().scene(document).ok().map(|(path, _)| path)
+			let (owner, document) = linked.locate(document).ok()?;
+			let (path, _) = owner.package().scene(&document).ok()?;
+			(owner, path).xsome()
 		})
 		.collect::<Vec<_>>();
 	if paths.is_empty() {
@@ -521,12 +730,12 @@ pub(crate) fn load_located_scenes(
 			world,
 			entity,
 			PendingKind::Passive,
-			format!("the schema of {}", paths[0]),
+			format!("the schema of {}", paths[0].1),
 		);
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let mut outcome = Ok(());
-			for path in paths {
-				if let Err(err) = linked.load(&world, &path).await {
+			for (owner, path) in paths {
+				if let Err(err) = owner.load(&world, &path).await {
 					outcome = Err(err);
 				}
 			}
@@ -539,10 +748,15 @@ pub(crate) fn load_located_scenes(
 }
 
 /// The package an entity's references bind to: the nearest [`LinkedPackage`]
-/// at or above it.
+/// at or above it, or the nearer [`PackageScope`] a dependency's use or its
+/// slot content carries.
 #[derive(SystemParam)]
 pub struct LinkedPackageQuery<'w, 's> {
-	packages: AncestorQuery<'w, 's, &'static LinkedPackage>,
+	packages: AncestorQuery<
+		'w,
+		's,
+		AnyOf<(&'static LinkedPackage, &'static PackageScope)>,
+	>,
 }
 
 impl LinkedPackageQuery<'_, '_> {
@@ -551,13 +765,15 @@ impl LinkedPackageQuery<'_, '_> {
 	/// ## Errors
 	/// Errors when nothing at or above `entity` links one.
 	pub fn get(&self, entity: Entity) -> Result<LinkedPackage> {
-		self.packages.get(entity).cloned().map_err(|_| {
-			bevyhow!(
+		match self.packages.get(entity) {
+			Ok((_, Some(scope))) => scope.0.clone().xok(),
+			Ok((Some(linked), None)) => linked.clone().xok(),
+			_ => bevybail!(
 				"no package linked at or above {entity}: a runtime loads its \
 				 package record first, which a tree built apart from it \
 				 reaches through its `ScopeAnchor`"
-			)
-		})
+			),
+		}
 	}
 }
 
@@ -625,8 +841,12 @@ mod test {
 		let root = world.spawn_empty().id();
 		let report = world
 			.run_async_local_then(async move |world| -> Result<LoadReport> {
-				let linked =
-					LinkedPackage::open(pds, &name(), &variant, cache).await?;
+				let linked = LinkedPackage::open(
+					PackageLoader::new(pds).with_cache(cache),
+					&name(),
+					&variant,
+				)
+				.await?;
 				let entry = linked.package().entry().clone();
 				let report = linked.load(&world, &entry).await?;
 				linked.build_entry(&world, root).await?;
@@ -776,10 +996,9 @@ mod test {
 	async fn refuses_an_altered_scene() {
 		let (records, pds) = compiled(PACKAGE).await;
 		let package = LinkedPackage::open(
-			space(&pds),
+			PackageLoader::new(space(&pds)),
 			&name(),
 			&MAIN,
-			BlobCache::new(BlobStore::temp()),
 		)
 		.await
 		.unwrap();
@@ -858,5 +1077,306 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("rewritten since it was pinned");
+	}
+
+	/// Alice's `todos` booted from the repo `pds` is scoped to, reading
+	/// other accounts through `directory`, and the text it renders.
+	#[cfg(feature = "bsx")]
+	async fn boot_todos(
+		pds: Pds,
+		variant: PackageVariant,
+		directory: &PdsDirectory,
+	) -> Result<String> {
+		let (world, root) = boot_world(pds, variant, directory).await?;
+		text(&world, root).xok()
+	}
+
+	/// [`boot_todos`]'s world and root, its files read from its records
+	/// with each dependency's mounted, as a launch lands them.
+	#[cfg(feature = "bsx")]
+	async fn boot_world(
+		pds: Pds,
+		variant: PackageVariant,
+		directory: &PdsDirectory,
+	) -> Result<(World, Entity)> {
+		let mut world = world();
+		let root = world.spawn_empty().id();
+		let loader = PackageLoader::new(pds).with_directory(directory.clone());
+		world
+			.run_async_local_then(async move |world| -> Result {
+				let linked =
+					LinkedPackage::open(loader, &name(), &variant).await?;
+				let files = linked.mount(PackageFiles::new(
+					linked.loader().package_store(linked.package()),
+				));
+				world
+					.with(move |world: &mut World| {
+						world.entity_mut(root).insert(files);
+					})
+					.await;
+				linked.build_entry(&world, root).await
+			})
+			.await?;
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		world.update_local();
+		(world, root).xok()
+	}
+
+	/// Alice's `todos` declaring `dependencies`, its body `body`, with `files`
+	/// beside it, compiled and booted from her space.
+	#[cfg(feature = "bsx")]
+	async fn compile_and_boot(
+		alice: &crate::compile::dependency_fixtures::Account,
+		directory: &PdsDirectory,
+		dependencies: &str,
+		body: &str,
+		files: &[(&str, &str)],
+	) -> Result<String> {
+		use crate::compile::dependency_fixtures::todos;
+		alice
+			.write(&[("todos/main.bsx", &todos(dependencies, body))])
+			.await
+			.write(files)
+			.await
+			.compile("todos/main.bsx", directory)
+			.await?;
+		boot_todos(alice.pds.package_space("todos")?, MAIN, directory).await
+	}
+
+	/// A use of a dependency's document binds to the file its name is
+	/// exported from, whose own references bind within the dependency.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn links_a_dependency_by_address() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		let directory = directory(&[&alice, &bob]);
+		compile_and_boot(
+			&alice,
+			&directory,
+			r#"<Dependency package="@bob.test/widgets@1"/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("hi v1.0.0")
+		.xpect_contains("badge");
+	}
+
+	/// A dependency's scene resolves its paths in its own files, staying of
+	/// the package that runs it, and the dependent reaches the files it
+	/// exports through its prefix.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn resolves_paths_within_their_package() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		let directory = directory(&[&alice, &bob]);
+		alice
+			.write(&[
+				(
+					"todos/main.bsx",
+					&todos(
+						r#"<Dependency package="@bob.test/widgets@1"/>"#,
+						r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+					),
+				),
+				("todos/ui/Badge.bsx", "<b>mine</b>"),
+			])
+			.await
+			.compile("todos/main.bsx", &directory)
+			.await
+			.unwrap();
+		let (mut world, root) = boot_world(
+			alice.pds.package_space("todos").unwrap(),
+			MAIN,
+			&directory,
+		)
+		.await
+		.unwrap();
+		let read = async |files: &PackageFiles, path: &str| {
+			files
+				.resolve(&DocPath::parse(path).unwrap())
+				.unwrap()
+				.get()
+				.await
+				.unwrap()
+				.to_vec()
+				.xmap(String::from_utf8)
+				.unwrap()
+		};
+		let own = world.get::<PackageFiles>(root).unwrap().clone();
+		read(&own, "ui/Badge.bsx").await.xpect_eq("<b>mine</b>");
+		read(&own, "widgets/Card.bsx")
+			.await
+			.xpect_contains("v1.0.0");
+		let card = world
+			.query_once::<&Activation>()
+			.into_iter()
+			.find(|activation| activation.path.as_str() == "ui/Card.bsx")
+			.unwrap()
+			.root;
+		let within = world
+			.with_state::<PackageFilesQuery, _>(|files| files.get(card))
+			.unwrap();
+		read(&within, "ui/Badge.bsx").await.xpect_eq("<b>badge</b>");
+		within.root().xpect_eq(Some(root));
+	}
+
+	/// One path in two packages is two documents, each held apart.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn holds_one_path_in_two_packages() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		compile_and_boot(
+			&alice,
+			&directory(&[&alice, &bob]),
+			r#"<Dependency package="@bob.test/widgets@1"/>"#,
+			r#"<Instance document="ui/Badge.bsx"/><Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+			&[("todos/ui/Badge.bsx", "<b>mine</b>")],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("mine")
+		.xpect_contains("badge");
+	}
+
+	/// What a use of a dependency's document is given for its slot was
+	/// written by the dependent, and binds within the dependent.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn binds_slot_content_where_it_was_written() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		compile_and_boot(
+			&alice,
+			&directory(&[&alice, &bob]),
+			r#"<Dependency package="@bob.test/widgets@1"/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}><Instance document="ui/Note.bsx"/></Instance>"#,
+			&[("todos/ui/Note.bsx", "<i>alice note</i>")],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("alice note")
+		.xnot()
+		.xpect_contains("widgets note");
+	}
+
+	/// A `#branch` dependency loads its branch's package record while
+	/// developing.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn loads_a_branch_dependency() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		let files = widgets("1.0.0");
+		let files = files
+			.iter()
+			.map(|(path, text)| (path.as_str(), text.as_str()))
+			.collect::<Vec<_>>();
+		bob.write(&files)
+			.await
+			.compile("widgets/main.bsx", &directory(&[&bob]))
+			.await
+			.unwrap();
+		compile_and_boot(
+			&alice,
+			&directory(&[&alice, &bob])
+				.with_space_credential(bob.space("widgets")),
+			r#"<Dependency package="@bob.test/widgets#main"/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("hi v1.0.0");
+	}
+
+	/// A published release pins its path dependency's release in the
+	/// package's space, which an anonymous reader cannot read: it reads the
+	/// published copy, the same record at the same rkey.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn reads_a_published_dependency_anonymously() {
+		use crate::compile::dependency_fixtures::*;
+		let alice = Account::alice();
+		let directory = directory(&[&alice]);
+		alice
+			.write(&[
+				(
+					"todos/main.bsx",
+					&todos(
+						r#"<Dependency path="../gadgets"/>"#,
+						r#"<Instance document="gadgets/Dial.bsx"/>"#,
+					),
+				),
+				(
+					"gadgets/main.bsx",
+					r#"<Package name="gadgets" version="0.1.0"><Export name="." path="*"/></Package>"#,
+				),
+				("gadgets/Dial.bsx", "<p>dial</p>"),
+			])
+			.await
+			.publish("todos/main.bsx", &directory, false)
+			.await
+			.unwrap();
+		// the public repo alone, no space beside it
+		let public = BlobStore::temp();
+		for path in alice.store.list().await.unwrap() {
+			if !path.as_str().starts_with("space/") {
+				public
+					.insert(&path, alice.store.get(&path).await.unwrap())
+					.await
+					.unwrap();
+			}
+		}
+		let anonymous =
+			Pds::new(EmulatorPds::new(alice.pds.did().clone(), public));
+		boot_todos(anonymous, PackageVariant::Latest, &default())
+			.await
+			.unwrap()
+			.xpect_contains("dial");
+	}
+
+	/// Two branches depending on each other never finish linking: refused.
+	#[cfg(feature = "bsx")]
+	#[beet_core::test]
+	async fn refuses_a_dependency_cycle() {
+		use crate::compile::dependency_fixtures::*;
+		let (alice, bob) = (Account::alice(), Account::bob());
+		let directory = directory(&[&alice, &bob])
+			.with_space_credential(alice.space("todos"))
+			.with_space_credential(bob.space("widgets"));
+		alice
+			.write(&[("todos/main.bsx", &todos("", "<p/>"))])
+			.await
+			.compile("todos/main.bsx", &directory)
+			.await
+			.unwrap();
+		bob.write(&[(
+			"widgets/main.bsx",
+			r#"<Package name="widgets" version="0.1.0"><Dependency package="@alice.test/todos#main"/></Package>"#,
+		)])
+		.await
+		.compile("widgets/main.bsx", &directory)
+		.await
+		.unwrap();
+		compile_and_boot(
+			&alice,
+			&directory,
+			r#"<Dependency package="@bob.test/widgets#main"/>"#,
+			"<p/>",
+			&[],
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("a dependency cycle");
 	}
 }

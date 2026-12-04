@@ -1,6 +1,8 @@
 //! [`PackageFiles`]: what a [`DocPath`] resolves in, and which package an
 //! entity belongs to.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
@@ -21,6 +23,12 @@ use bevy::ecs::world::DeferredWorld;
 /// Landed on an entry's root by its load; a tree built apart from it (a page
 /// rendering for one request) reads it through its [`ScopeAnchor`].
 ///
+/// A dependency's files are mounted beneath the prefix its documents name it
+/// by ([`with_dependency`](Self::with_dependency)), reached only through the
+/// names it exports, and a dependency's own scene reads its paths in its own
+/// files while staying of the package that runs it
+/// ([`reading`](Self::reading)).
+///
 /// It also says which package an entity belongs to: its [`root`](Self::root),
 /// the entity a fresh one is first inserted on, which every copy carries, so
 /// a tree built apart from its entry, or an instance built within it, is of
@@ -36,6 +44,9 @@ pub struct PackageFiles {
 	/// Whether a first insert roots the package where it lands, false for
 	/// files that belong to no package.
 	claims: bool,
+	/// Each dependency's exported names and files, by the prefix its
+	/// documents are named by.
+	dependencies: Arc<BTreeMap<PackageName, (ExportedNames, BlobStore)>>,
 }
 
 impl PackageFiles {
@@ -53,6 +64,7 @@ impl PackageFiles {
 			store,
 			root: None,
 			claims: true,
+			dependencies: default(),
 		}
 	}
 
@@ -60,9 +72,31 @@ impl PackageFiles {
 	/// they are carried.
 	fn unrooted(store: BlobStore) -> Self {
 		Self {
-			store,
-			root: None,
 			claims: false,
+			..Self::new(store)
+		}
+	}
+
+	/// Mount the dependency `prefix`'s files, `store`, reached through the
+	/// `names` it exports.
+	pub fn with_dependency(
+		mut self,
+		prefix: PackageName,
+		names: ExportedNames,
+		store: BlobStore,
+	) -> Self {
+		Arc::make_mut(&mut self.dependencies).insert(prefix, (names, store));
+		self
+	}
+
+	/// The files of a dependency, `store`, as a scene of it reads them where
+	/// this package runs it: its paths resolve in its own files while it
+	/// stays of this package, whose tables it writes.
+	pub fn reading(&self, store: BlobStore) -> Self {
+		Self {
+			store,
+			dependencies: default(),
+			..self.clone()
 		}
 	}
 
@@ -99,7 +133,26 @@ impl PackageFiles {
 	/// # Errors
 	/// Errors when the reference is no path within the package.
 	pub fn resolve(&self, document: &DocPath) -> Result<Blob> {
-		self.store.blob(document.fwd_path()?).xok()
+		let path = document.fwd_path()?;
+		let (prefix, name) = match path.as_str().split_once('/') {
+			Some((prefix, name)) => (prefix, name),
+			None => (path.as_str(), ""),
+		};
+		let Some((prefix, (names, store))) = PackageName::parse(prefix)
+			.ok()
+			.and_then(|prefix| self.dependencies.get_key_value(&prefix))
+		else {
+			return self.store.blob(path).xok();
+		};
+		let name = FwdPath::new(name)?;
+		let file = match names.get(&name) {
+			Some(file) => file.clone(),
+			None => match names.completions(&name).as_slice() {
+				[found] => names.get(found).cloned().unwrap_or_default(),
+				_ => bevybail!("`{document}` names nothing `{prefix}` exports"),
+			},
+		};
+		store.blob(file).xok()
 	}
 
 	/// The path of `blob` in the package, its path in its own store when that

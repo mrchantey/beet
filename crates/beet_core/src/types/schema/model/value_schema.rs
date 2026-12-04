@@ -131,6 +131,46 @@ impl ValueSchema {
 		found
 	}
 
+	/// Every schema naming a document by [`SchemaRef::Document`], at any
+	/// depth, in the order the schema writes them, to rewrite: how a
+	/// dependency's schema is read under the names its dependent gives it.
+	pub fn documents_mut(&mut self) -> Vec<&mut ValueSchema> {
+		let mut found = Vec::new();
+		self.collect_documents_mut(&mut found);
+		found
+	}
+
+	fn collect_documents_mut<'a>(&'a mut self, found: &mut Vec<&'a mut Self>) {
+		match self {
+			Self::Ref(SchemaRef::Document(_)) => found.push(self),
+			Self::Optional(inner) => inner.collect_documents_mut(found),
+			Self::List(list) => list.item.collect_documents_mut(found),
+			Self::Map(MapSchema::Uniform { value }) => {
+				value.collect_documents_mut(found)
+			}
+			Self::Struct(schema) => {
+				for field in &mut schema.fields {
+					field.schema.collect_documents_mut(found);
+				}
+			}
+			Self::Tuple(schema) => {
+				for field in &mut schema.fields {
+					field.schema.collect_documents_mut(found);
+				}
+			}
+			Self::Enum(schema) => {
+				for payload in schema
+					.variants
+					.iter_mut()
+					.filter_map(|variant| variant.payload.as_mut())
+				{
+					payload.collect_documents_mut(found);
+				}
+			}
+			_ => {}
+		}
+	}
+
 	fn collect_documents<'a>(&'a self, found: &mut Vec<&'a DocPath>) {
 		match self {
 			Self::Ref(SchemaRef::Document(path)) => found.push(path),

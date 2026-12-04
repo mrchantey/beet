@@ -13,6 +13,8 @@ use bevy::ecs::reflect::AppTypeRegistry;
 /// never do. No saver dumps it: it is the runtime's copy of a scene, never
 /// content.
 pub struct InstancePrefab {
+	/// The package the document is of, its [`LinkedPackage::key`].
+	package: SmolStr,
 	/// The document's path in its package, its extension written.
 	path: FwdPath,
 	/// The cid of the scene body, the content it shows.
@@ -31,13 +33,15 @@ pub struct InstancePrefab {
 }
 
 impl InstancePrefab {
-	/// Hold `body`, the scene `cid` of the document at `path`, its schema
-	/// hoisted once, or the refusal of its fields where they do not fold.
+	/// Hold `body`, the scene `cid` of the document at `path` of the package
+	/// keyed `package`, its schema hoisted once, or the refusal of its fields
+	/// where they do not fold.
 	///
 	/// ## Errors
 	/// Errors when the body does not reflect against `world`'s registry.
 	pub fn new(
 		world: &World,
+		package: SmolStr,
 		path: FwdPath,
 		cid: Cid,
 		body: Arc<SceneBody>,
@@ -55,6 +59,7 @@ impl InstancePrefab {
 				Err(err) => return Err(bevyhow!("`{path}`: {err}")),
 			};
 		Self {
+			package,
 			path,
 			cid,
 			body,
@@ -71,6 +76,9 @@ impl InstancePrefab {
 		self.source = Some(source);
 		self
 	}
+
+	/// The package the document is of, its [`LinkedPackage::key`].
+	pub fn package(&self) -> &SmolStr { &self.package }
 
 	/// The document's path in its package.
 	pub fn path(&self) -> &FwdPath { &self.path }
@@ -106,19 +114,18 @@ impl InstancePrefab {
 	/// not.
 	pub fn refused(&self) -> Option<&SmolStr> { self.refused.as_ref() }
 
-	/// Enter this document's schema into the located index under `package`,
-	/// or that it declares no field; fields that do not fold leave the entry
-	/// as it stood, the schema the edit was made from.
-	pub fn locate(&self, schemas: &mut SchemaRegistry, package: SmolStr) {
+	/// Enter this document's schema into the located index under its
+	/// package, or that it declares no field; fields that do not fold leave
+	/// the entry as it stood, the schema the edit was made from.
+	pub fn locate(&self, schemas: &mut SchemaRegistry) {
 		match (&self.schema, &self.refused) {
 			(Some(schema), _) => schemas.insert_located_in(
-				package,
+				self.package.clone(),
 				self.path.clone(),
 				schema.schema.clone(),
 			),
-			(None, None) => {
-				schemas.insert_no_field_in(package, self.path.clone())
-			}
+			(None, None) => schemas
+				.insert_no_field_in(self.package.clone(), self.path.clone()),
 			(None, Some(_)) => {}
 		}
 	}
@@ -132,19 +139,24 @@ impl InstancePrefab {
 	}
 }
 
-/// Every scene held so far, by its document's path and its body's cid, so a
-/// recompiled document is a new entry and none is ever invalidated.
+/// Every scene held so far, by its package, its document's path and its
+/// body's cid, so a recompiled document is a new entry, none is ever
+/// invalidated, and one path in two packages is two entries.
 #[derive(Default, Clone, Resource)]
-pub struct PrefabCache(HashMap<(FwdPath, Cid), Arc<InstancePrefab>>);
+pub struct PrefabCache(HashMap<(SmolStr, FwdPath, Cid), Arc<InstancePrefab>>);
 
 impl PrefabCache {
-	/// The prefab of the document at `path` showing `cid`, if held.
+	/// The prefab of the document at `path` of the package keyed `package`
+	/// showing `cid`, if held.
 	pub fn get(
 		&self,
+		package: &SmolStr,
 		path: &FwdPath,
 		cid: &Cid,
 	) -> Option<Arc<InstancePrefab>> {
-		self.0.get(&(path.clone(), cid.clone())).cloned()
+		self.0
+			.get(&(package.clone(), path.clone(), cid.clone()))
+			.cloned()
 	}
 
 	/// How many scenes are held.
@@ -156,8 +168,14 @@ impl PrefabCache {
 	/// Hold `prefab`.
 	pub fn insert(&mut self, prefab: InstancePrefab) -> Arc<InstancePrefab> {
 		let prefab = Arc::new(prefab);
-		self.0
-			.insert((prefab.path.clone(), prefab.cid.clone()), prefab.clone());
+		self.0.insert(
+			(
+				prefab.package.clone(),
+				prefab.path.clone(),
+				prefab.cid.clone(),
+			),
+			prefab.clone(),
+		);
 		prefab
 	}
 }

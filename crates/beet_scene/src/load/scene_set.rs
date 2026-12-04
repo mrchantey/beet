@@ -5,18 +5,23 @@ use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
-use bevy_reflect::TypeRegistry;
 
 /// Every scene in reach of one package, by its document's path: this
-/// package's own, and each dependency's under its prefix, with the files
+/// package's own, and each dependency's its documents name, with the files
 /// beside them. What needs more than one scene's meta is read off it: the
 /// load sets, the instance cycles, the by-location index of every
 /// document's [`DocumentSchema`] and the checks of a schema naming itself.
 pub(crate) struct SceneSet {
-	/// The record of every scene, as its document's path names it.
+	/// The record of every scene, as its document's path names it, a
+	/// dependency's by the name this package gives it.
 	pub records: BTreeMap<FwdPath, EntityBodyRecord>,
-	/// The files, this package's and each dependency's under its prefix.
+	/// This package's files.
 	pub files: Files,
+	/// The load set of each file of a dependency this package's documents
+	/// name, by that name: the dependency's own for a document, already
+	/// closed over everything it reaches, and the blob alone for a plain
+	/// file.
+	pub dependency_sets: BTreeMap<FwdPath, LoadSet>,
 }
 
 impl SceneSet {
@@ -160,6 +165,7 @@ impl SceneSet {
 	}
 
 	/// The chain of root schemas from `path` back to itself, for the refusal.
+	#[cfg(feature = "compile")]
 	pub fn root_cycle(
 		&self,
 		path: &FwdPath,
@@ -193,6 +199,7 @@ impl SceneSet {
 	/// reaches itself again, `None` where every way back passes a list, a
 	/// map, a nullable field or an enum, which a finite value ends. Every
 	/// field holds a value, so a way back through fields alone never ends.
+	#[cfg(feature = "compile")]
 	pub fn field_cycle(
 		resolver: SchemaResolver<'_>,
 		schema: &ValueSchema,
@@ -245,6 +252,7 @@ impl SceneSet {
 
 	/// Whether the document at `path`, declaring `props`, declares the field
 	/// its body reads at `read`, the refusal naming it where it does not.
+	#[cfg(feature = "compile")]
 	pub fn undeclared(
 		resolver: SchemaResolver<'_>,
 		props: Option<&DocumentSchema>,
@@ -357,7 +365,8 @@ impl SceneSet {
 
 	/// One [`LoadSet`] per document of this package: the document and its
 	/// closure through eager and preload edges, stopping at a lazy one, with
-	/// the union of every member's [`RequireCfg`].
+	/// the union of every member's [`RequireCfg`]; an edge into a dependency
+	/// takes the dependency's set for what it names whole.
 	pub fn load_sets(&self, documents: &[FwdPath]) -> Result<LoadSets> {
 		let mut sets = LoadSets::default();
 		for root in documents {
@@ -369,9 +378,28 @@ impl SceneSet {
 				if !seen.insert(path.clone()) {
 					continue;
 				}
+				if let Some(dependency) = self.dependency_sets.get(&path) {
+					for cid in &dependency.scenes {
+						if !set.scenes.contains(cid) {
+							set.scenes.push(cid.clone());
+						}
+					}
+					for cid in &dependency.blobs {
+						if !set.blobs.contains(cid) {
+							set.blobs.push(cid.clone());
+						}
+					}
+					if let Some(require) = &dependency.requires {
+						requires.push(require.clone());
+					}
+					continue;
+				}
 				match self.records.get(&path) {
 					Some(record) => {
-						set.scenes.push(record.get::<BlobRef>()?.cid);
+						let cid = record.get::<BlobRef>()?.cid;
+						if !set.scenes.contains(&cid) {
+							set.scenes.push(cid);
+						}
 						if let Some(require) = record.try_get::<RequireCfg>()? {
 							requires.push(require.cfg);
 						}
@@ -401,10 +429,11 @@ impl SceneSet {
 
 	/// Run every [`PackageMeta`] a scene of this package carries onto the
 	/// package's meta entity in `world`, in path then key order.
+	#[cfg(feature = "compile")]
 	pub fn apply_package_meta(
 		&self,
 		world: &mut World,
-		registry: &TypeRegistry,
+		registry: &bevy_reflect::TypeRegistry,
 		documents: &[FwdPath],
 		meta: Entity,
 	) -> Result {

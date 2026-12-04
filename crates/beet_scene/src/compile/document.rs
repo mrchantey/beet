@@ -55,66 +55,174 @@ impl CompiledDocument {
 	}
 }
 
-/// Every name a document's references may take: this package's files, and
-/// each dependency's under the prefix documents name it by.
+/// Every name a document's references may take: this package's files, each
+/// dependency's exported names under the prefix documents name it by, and
+/// the names a prelude gives unprefixed.
 #[derive(Default)]
 pub(super) struct Namespace {
 	pub files: Files,
-	pub dependencies: BTreeMap<PackageName, Files>,
+	/// Each dependency's exported names and its files, by its prefix.
+	pub dependencies: BTreeMap<PackageName, (ExportedNames, Files)>,
+	/// Each name a prelude gives unprefixed, and the dependency giving it.
+	pub preludes: BTreeMap<FwdPath, PackageName>,
 }
 
 impl Namespace {
-	/// The file `reference`, written in the document at `document`, names:
-	/// package absolute with its extension, through a dependency's prefix
-	/// where its first segment is one.
+	/// The namespace of `files` and `dependencies` by their prefixes, with
+	/// no prelude.
+	pub fn new(
+		files: Files,
+		dependencies: BTreeMap<PackageName, (ExportedNames, Files)>,
+	) -> Self {
+		Self {
+			files,
+			dependencies,
+			preludes: default(),
+		}
+	}
+
+	/// Add the prelude `import` declares.
 	///
 	/// ## Errors
-	/// Errors when it names no file, or names two by leaving off an
-	/// extension they differ by.
+	/// Errors when it imports from no dependency or a name its dependency
+	/// does not export, and when it gives a name this package's files, a
+	/// dependency's prefix or another prelude already claims: names are
+	/// exact, so two answers to one is an ambiguity.
+	pub fn import(&mut self, import: &Import) -> Result {
+		let Some((names, _)) = self.dependencies.get(&import.from) else {
+			bevybail!(
+				"the import of `{}` from `{}` names no dependency",
+				import.name,
+				import.from
+			);
+		};
+		let given = names
+			.names()
+			.filter(|name| import.gives(name))
+			.cloned()
+			.collect::<Vec<_>>();
+		if given.is_empty() {
+			bevybail!(
+				"the import of `{}` from `{}` names nothing it exports",
+				import.name,
+				import.from
+			);
+		}
+		for name in given {
+			let claimed = if self.files.0.contains_key(&name) {
+				Some("a file of this package".to_string())
+			} else if self.dependency_of(&name).is_some() {
+				Some("a dependency's prefix".to_string())
+			} else {
+				self.preludes
+					.get(&name)
+					.filter(|from| *from != &import.from)
+					.map(|from| format!("the prelude of `{from}`"))
+			};
+			if let Some(claimed) = claimed {
+				bevybail!(
+					"the import of `{}` from `{}` gives `{name}` unprefixed, \
+					 which is already {claimed}: import a narrower name",
+					import.name,
+					import.from
+				);
+			}
+			self.preludes.insert(name, import.from.clone());
+		}
+		Ok(())
+	}
+
+	/// The key of this namespace: every name a reference may take, so a
+	/// compile reusing a document lowered against another is refused, while
+	/// a file moved behind an unchanged export changes nothing.
+	pub fn key(&self) -> String {
+		let mut key = String::new();
+		for path in self.files.0.keys() {
+			key.push_str(path.as_str());
+			key.push('\n');
+		}
+		for (prefix, (names, _)) in &self.dependencies {
+			for name in names.names() {
+				key.push_str(&format!("{prefix}/{name}\n"));
+			}
+		}
+		for (name, from) in &self.preludes {
+			key.push_str(&format!("{name} {from}\n"));
+		}
+		key
+	}
+
+	/// The file `reference`, written in the document at `document`, names,
+	/// package absolute with its extension: through a dependency's prefix a
+	/// name it exports, else this package's file or a prelude's name, which
+	/// is written through its dependency's prefix.
+	///
+	/// ## Errors
+	/// Errors when it names no file, a file a dependency does not export, or
+	/// two by leaving off an extension they differ by.
 	pub fn complete(
 		&self,
 		document: &FwdPath,
 		reference: &DocPath,
 	) -> Result<FwdPath> {
 		let path = reference.resolve(document)?;
-		let (prefix, files, within) =
-			match path.as_str().split_once('/').and_then(|(first, rest)| {
-				PackageName::parse(first)
-					.ok()
-					.and_then(|key| self.dependencies.get_key_value(&key))
-					.and_then(|(key, files)| {
-						FwdPath::new(rest)
-							.ok()
-							.map(|within| (Some(key), files, within))
-					})
-			}) {
-				Some(found) => found,
-				None => (None, &self.files, path.clone()),
-			};
-		let prefix_path = prefix
-			.map(|prefix| FwdPath::new(prefix.as_str()))
-			.transpose()?;
-		let prefixed = |path: FwdPath| match &prefix_path {
-			Some(prefix) => prefix.join(&path),
-			None => path,
+		let (first, rest) = match path.as_str().split_once('/') {
+			Some((first, rest)) => (first, rest),
+			None => (path.as_str(), ""),
 		};
-		match files.completions(&within).as_slice() {
-			[] => {
-				bevybail!("`{reference}` names no file of the {}", match prefix
-				{
-					Some(prefix) => format!("dependency `{prefix}`"),
-					None => "package".into(),
-				})
-			}
-			[found] => prefixed(found.clone()).xok(),
+		if let Some((key, (names, files))) = PackageName::parse(first)
+			.ok()
+			.and_then(|key| self.dependencies.get_key_value(&key))
+		{
+			let within = FwdPath::new(rest)?;
+			let prefix = FwdPath::new(key.as_str())?;
+			return match names.completions(&within).as_slice() {
+				[found] => prefix.join(found).xok(),
+				[] if !files.completions(&within).is_empty() => bevybail!(
+					"`{reference}` is private to `{key}`, which does not \
+					 export it"
+				),
+				[] => bevybail!("`{reference}` names nothing `{key}` exports"),
+				many => bevybail!(
+					"`{reference}` is ambiguous, naming {}: write its extension",
+					many.iter()
+						.map(|name| format!("`{}`", prefix.join(name)))
+						.collect::<Vec<_>>()
+						.join(" and ")
+				),
+			};
+		}
+		let mut found = self.files.completions(&path);
+		for name in Files::completions_among(self.preludes.keys(), &path) {
+			let from = FwdPath::new(self.preludes[&name].as_str())?;
+			found.push(from.join(&name));
+		}
+		match found.as_slice() {
+			[] => bevybail!("`{reference}` names no file of the package"),
+			[found] => found.clone().xok(),
 			many => bevybail!(
 				"`{reference}` is ambiguous, naming {}: write its extension",
 				many.iter()
-					.map(|path| format!("`{}`", prefixed(path.clone())))
+					.map(|path| format!("`{path}`"))
 					.collect::<Vec<_>>()
 					.join(" and ")
 			),
 		}
+	}
+
+	/// The dependency `path`, as [`complete`](Self::complete) answers it,
+	/// names a file of: its prefix and the exported name after it.
+	pub fn dependency_of(
+		&self,
+		path: &FwdPath,
+	) -> Option<(PackageName, FwdPath)> {
+		let (first, rest) = match path.as_str().split_once('/') {
+			Some((first, rest)) => (first, rest),
+			None => (path.as_str(), ""),
+		};
+		let key = PackageName::parse(first).ok()?;
+		self.dependencies.contains_key(&key).then_some(())?;
+		(key, FwdPath::new(rest).ok()?).xsome()
 	}
 }
 
@@ -194,16 +302,44 @@ impl CompiledDocument {
 
 	/// The scene meta of the document at `path` as written, nothing resolved:
 	/// what an entry declares (its [`Package`] and dependencies), read before
-	/// any reference can resolve.
+	/// any reference can resolve, beside the document read, which places a
+	/// declaration's refusal where it was written.
 	pub fn declarations(
 		parsers: &DocParsers,
 		path: &FwdPath,
 		bytes: &MediaBytes,
-	) -> Result<EntityBodyRecord> {
+	) -> Result<(EntityBodyRecord, DocumentSource)> {
 		let source = parsers.read(bytes, Some(path))?;
-		SceneMetaHoist::new(parsers.types())
+		let record = SceneMetaHoist::new(parsers.types())
 			.meta(source.body(), path)
-			.map_err(|err| Self::placed(&source, path, err))
+			.map_err(|err| Self::placed(&source, path, err))?;
+		(record, source).xok()
+	}
+
+	/// `err` placed where the first `T` of `source` that `matches` was
+	/// written, the document's path where none is: a declaration's refusal.
+	pub fn place_declaration<T: 'static + Clone>(
+		parsers: &DocParsers,
+		source: &DocumentSource,
+		path: &FwdPath,
+		matches: impl Fn(&T) -> bool,
+		err: BevyError,
+	) -> BevyError {
+		let key = SceneMetaHoist::components::<T>(
+			&parsers.types().read(),
+			source.body(),
+		)
+		.ok()
+		.and_then(|found| {
+			found
+				.into_iter()
+				.find(|(_, component)| matches(component))
+				.map(|(key, _)| key)
+		});
+		match key.and_then(|key| source.position(&key)) {
+			Some(position) => bevyhow!("{position}: {err}"),
+			None => bevyhow!("{path}: {err}"),
+		}
 	}
 
 	/// `err` placed where the entity it names was written, when a
@@ -353,7 +489,10 @@ impl CompiledDocument {
 								"the field `{field}` takes the schema of \
 							 `{reference}`, which is not in the package"
 							),
-							None => bevyhow!("`{name}`: {err}"),
+							None => bevyhow!(
+								"`{}`: {err}",
+								name.rsplit("::").next().unwrap_or(name)
+							),
 						}
 					})?;
 				if let Some(text) = text {

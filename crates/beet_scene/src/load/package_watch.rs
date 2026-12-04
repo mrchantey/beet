@@ -105,7 +105,8 @@ impl Plugin for PackageWatchPlugin {
 /// itself reloaded.
 #[derive(Debug, Clone, EntityTargetEvent)]
 pub struct PackageReloaded {
-	/// Every path whose scene or blob changed, added or removed.
+	/// Every path whose scene or blob changed, added or removed, a direct
+	/// dependency's beneath its prefix and its path in the dependency.
 	pub changed: Vec<FwdPath>,
 }
 
@@ -260,7 +261,24 @@ async fn reload_package(
 	let Some(relinked) = linked.reread().await? else {
 		return Ok(());
 	};
-	let changed = changed_paths(linked.package(), relinked.package());
+	// each package of the graph by its key, what changed in it
+	let graph = relinked.graph();
+	let changed = graph
+		.iter()
+		.map(|new| {
+			let paths = match linked
+				.graph()
+				.into_iter()
+				.find(|old| old.key() == new.key())
+			{
+				Some(old) => changed_paths(old.package(), new.package()),
+				None => new.package().scenes().0.keys().cloned().collect(),
+			};
+			(new.key(), paths)
+		})
+		.collect::<HashMap<_, _>>();
+	let member =
+		|key: &SmolStr| graph.iter().find(|linked| &linked.key() == key);
 
 	// every live use of a changed document, or of one referencing a changed
 	// plain file, but one whose document an editor is still writing: that
@@ -271,61 +289,71 @@ async fn reload_package(
 			(live_activations(world, root), unwritten_documents(world))
 		})
 		.await;
-	let mut imports = HashMap::<FwdPath, bool>::default();
+	let mut imports = HashMap::<(SmolStr, FwdPath), bool>::default();
 	let mut targets = Vec::new();
-	for (site, path, cid) in live {
-		if editing.contains(&path) {
+	for (site, package, path, cid) in live {
+		let key = (package, path);
+		let Some(owner) = member(&key.0) else {
+			continue;
+		};
+		if editing.contains(&key) {
 			continue;
 		}
 		let Ok((_, new_cid)) =
-			relinked.package().scene(&DocPath::from(path.clone()))
+			owner.package().scene(&DocPath::from(key.1.clone()))
 		else {
 			continue;
 		};
 		let reload = match new_cid != cid {
 			true => true,
-			false => match imports.get(&path) {
+			false => match imports.get(&key) {
 				Some(references) => *references,
 				None => {
-					let references = relinked
+					let references = owner
 						.loader()
-						.imports(relinked.package(), &path)
+						.imports(owner.package(), &key.1)
 						.await?
 						.0
 						.iter()
 						.any(|(import, _)| {
-							changed.contains(import)
-								&& !relinked.package().is_document(import)
+							changed[&key.0].contains(import)
+								&& !owner.package().is_document(import)
 						});
-					imports.insert(path.clone(), references);
+					imports.insert(key.clone(), references);
 					references
 				}
 			},
 		};
 		if reload {
-			targets.push((site, path));
+			targets.push((site, key));
 		}
 	}
-	let mut prefabs = HashMap::<FwdPath, Arc<InstancePrefab>>::default();
-	for (_, path) in &targets {
-		if !prefabs.contains_key(path) {
-			let prefab =
-				relinked.prefab(world, &DocPath::from(path.clone())).await?;
-			prefabs.insert(path.clone(), prefab);
+	let mut prefabs =
+		HashMap::<(SmolStr, FwdPath), Arc<InstancePrefab>>::default();
+	for (_, key) in &targets {
+		if !prefabs.contains_key(key) {
+			let prefab = member(&key.0)
+				.expect("a target's package is in the graph")
+				.prefab(world, &DocPath::from(key.1.clone()))
+				.await?;
+			prefabs.insert(key.clone(), prefab);
 		}
 	}
 	// a changed document the located index holds loads again, a schema-only
 	// one no use instantiates among them, so a state document validating
 	// against it follows the change
+	let own = relinked.key();
 	let located = {
-		let (changed, editing) = (changed.clone(), editing.clone());
+		let (changed, editing, own) =
+			(changed[&own].clone(), editing.clone(), own.clone());
 		world
 			.with(move |world: &mut World| {
 				let registry = world.get_resource_or_init::<SchemaRegistry>();
 				changed
 					.into_iter()
 					.filter(|path| {
-						registry.is_located(path) && !editing.contains(path)
+						registry.is_located(path)
+							&& !editing.contains(&(own.clone(), path.clone()))
 					})
 					.collect::<Vec<_>>()
 			})
@@ -337,26 +365,42 @@ async fn reload_package(
 	{
 		relinked.prefab(world, &DocPath::from(path)).await?;
 	}
+	// what changed, a dependency's paths beneath its prefix
+	let named = relinked
+		.dependency_keys()
+		.into_iter()
+		.flat_map(|(prefix, key)| {
+			changed
+				.get(&key)
+				.into_iter()
+				.flatten()
+				.filter_map(move |path| {
+					FwdPath::new(prefix.as_str()).ok().map(|dir| dir.join(path))
+				})
+				.collect::<Vec<_>>()
+		})
+		.chain(changed[&own].iter().cloned())
+		.collect::<Vec<_>>();
 
 	world
 		.with(move |world: &mut World| -> Result {
 			world.entity_mut(root).insert(relinked);
 			let sites = targets.iter().map(|(site, _)| *site).collect();
 			let mut root = root;
-			for (site, path) in targets {
+			for (site, key) in targets {
 				if !outermost(world, site, &sites) {
 					continue;
 				}
 				let reloaded =
-					Activation::reload(world, site, prefabs[&path].clone())?;
+					Activation::reload(world, site, prefabs[&key].clone())?;
 				if site == root {
 					root = reloaded;
 				}
 			}
 			world.flush();
-			world.entity_mut(root).trigger_target(PackageReloaded {
-				changed: changed.into_iter().collect(),
-			});
+			world
+				.entity_mut(root)
+				.trigger_target(PackageReloaded { changed: named });
 			Ok(())
 		})
 		.await
@@ -387,12 +431,12 @@ fn changed_paths(
 		.collect()
 }
 
-/// Every activation at or below `root`: its use site, document and the scene
-/// it shows.
+/// Every activation at or below `root`: its use site, its document's package
+/// and path, and the scene it shows.
 fn live_activations(
 	world: &mut World,
 	root: Entity,
-) -> Vec<(Entity, FwdPath, Cid)> {
+) -> Vec<(Entity, SmolStr, FwdPath, Cid)> {
 	let Ok(mut entity) = world.get_entity_mut(root) else {
 		return default();
 	};
@@ -401,18 +445,25 @@ fn live_activations(
 		.into_iter()
 		.filter_map(|entity| {
 			let activation = world.get::<Activation>(entity)?;
-			(entity, activation.path.clone(), activation.cid.clone()).xsome()
+			(
+				entity,
+				activation.package.clone(),
+				activation.path.clone(),
+				activation.cid.clone(),
+			)
+				.xsome()
 		})
 		.collect()
 }
 
-/// The documents a [`SceneDocument`] holds an edit of yet to be written.
-fn unwritten_documents(world: &mut World) -> HashSet<FwdPath> {
+/// The documents a [`SceneDocument`] holds an edit of yet to be written, by
+/// package and path.
+fn unwritten_documents(world: &mut World) -> HashSet<(SmolStr, FwdPath)> {
 	world
 		.query::<&SceneDocument>()
 		.iter(world)
 		.filter(|scene| !scene.is_written())
-		.map(|scene| scene.path().clone())
+		.map(|scene| (scene.package().clone(), scene.path().clone()))
 		.collect()
 }
 
@@ -757,7 +808,7 @@ mod test {
 				.unwrap();
 			world
 				.resource::<PrefabCache>()
-				.get(&card, &cid)
+				.get(&linked.key(), &card, &cid)
 				.unwrap()
 				.schema()
 				.cloned()

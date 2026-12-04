@@ -237,7 +237,7 @@ impl SceneEditorRoot {
 			.entity_mut(host)
 			.insert(SceneSelection(target.entity.clone()));
 		world.entity_mut(editor).insert(DocRef(host));
-		let (site, fresh) = match live_use(world, editor, prefab.path()) {
+		let (site, fresh) = match live_use(world, editor, &prefab) {
 			Some(site) => (site, false),
 			None => {
 				let root = world
@@ -273,18 +273,21 @@ impl SceneEditorRoot {
 	}
 }
 
-/// A live use of `path` apart from the editor: neither one built within it
-/// nor one holding it, which a preview would show inside itself.
+/// A live use of the document `prefab` holds apart from the editor: neither
+/// one built within it nor one holding it, which a preview would show inside
+/// itself.
 fn live_use(
 	world: &mut World,
 	editor: Entity,
-	path: &FwdPath,
+	prefab: &InstancePrefab,
 ) -> Option<Entity> {
 	world.with_state::<(Query<(Entity, &Activation)>, Query<&ChildOf>), _>(
 		|(activations, parents)| {
 			activations
 				.iter()
-				.filter(|(_, activation)| &activation.path == path)
+				.filter(|(_, activation)| {
+					activation.is_of(prefab.package(), prefab.path())
+				})
 				.map(|(site, _)| site)
 				.find(|site| {
 					!parents
