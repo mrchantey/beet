@@ -65,7 +65,9 @@ pub trait PostStreamer {
 	/// The action of a streamer component, ie [`O11sStreamer`], reading it off
 	/// the caller: [`take_turn`](Self::take_turn).
 	#[cfg(feature = "action")]
-	fn action(cx: ActionContext) -> impl Future<Output = Result<Outcome>> + Send
+	fn action(
+		cx: ActionContext,
+	) -> impl MaybeSend + Future<Output = Result<Outcome>>
 	where
 		Self: Sized + Clone + Component,
 	{
@@ -99,7 +101,7 @@ pub trait PostStreamer {
 	#[cfg(feature = "action")]
 	fn take_turn(
 		cx: ActionContext<Self>,
-	) -> impl Future<Output = Result<Outcome>> + Send
+	) -> impl MaybeSend + Future<Output = Result<Outcome>>
 	where
 		Self: Sized + Clone + Component,
 	{

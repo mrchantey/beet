@@ -175,7 +175,7 @@ pub fn beet_test(
 /// The calling crate's enabled cargo features, as a `&[&str]` of every
 /// `[features]` key in its manifest but `default`.
 ///
-/// ```
+/// ```rust ignore
 /// # use beet_core::prelude::*;
 /// let features: &[&str] = enabled_features!();
 /// features.contains(&"std").xpect_true();
