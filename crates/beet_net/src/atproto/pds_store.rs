@@ -115,11 +115,10 @@ impl PdsStore {
 	/// one emulated in the store `?pds=` names), scoped to the repo it names.
 	///
 	/// ## Errors
-	/// Errors on a malformed package, and on a uri naming no emulated PDS in a
-	/// build with no network half (`atproto`).
+	/// Errors on a uri naming no emulated PDS in a build with no network
+	/// half (`atproto`).
 	#[cfg(feature = "std")]
 	pub fn from_uri(uri: &PackageUri) -> Result<Self> {
-		let (name, variant) = uri.package_variant()?;
 		let pds = match &uri.pds {
 			Some(store) => Pds::new(EmulatorPds::new(
 				uri.did.clone(),
@@ -133,7 +132,12 @@ impl PdsStore {
 				 the `atproto` feature), or name an emulated one with `?pds=`"
 			),
 		};
-		Self::new(pds.scoped(uri.scope(&name)?)?, name, variant).xok()
+		Self::new(
+			pds.scoped(uri.scope()?)?,
+			uri.name.clone(),
+			uri.variant.clone(),
+		)
+		.xok()
 	}
 
 	/// The repo this reads.

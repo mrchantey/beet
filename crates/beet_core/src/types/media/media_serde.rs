@@ -22,6 +22,15 @@
 //! through the atproto data model ([`AtprotoValue`]): a link is CBOR tag 42,
 //! bytes a byte string and a float the object it crosses as, so its output is
 //! exactly the block a PDS stores.
+//!
+//! The format is chosen at the edge: code holds serde types, and a
+//! [`MediaType`] or a format registry picks the bytes, never a
+//! `json_ext::`/`postcard::`/`toml::` call unless the format is the protocol
+//! (an http api's json, atproto's dag-cbor, a file whose name fixes it). JSON
+//! is beet's own, exact for every float: `json_ext` for a serde type,
+//! [`Value::parse_json`] and [`Value::to_json_string`] for a value, `value!`
+//! for a literal; `serde_json` is only the reference beet_core's conformance
+//! tests compare against.
 use crate::prelude::*;
 
 /// Options for controlling serialization output.

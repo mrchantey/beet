@@ -27,11 +27,14 @@
 //! package's space where it holds a credential, `#branch` to a branch's
 //! package record, a path to the package compiled beside it. A pinned release
 //! is re-read every compile, refused naming both cids where it was rewritten,
-//! and moved only by an explicit update. What the package's documents name of
-//! a dependency is read from its records alone, never a body: a document's
-//! scene record for the props check and its load set, which the dependent's
-//! own sets take whole, so a dependency's change rewrites the package record
-//! and recompiles nothing.
+//! and moved only by an explicit update, while a branch, whose earlier record
+//! no repo keeps, is pinned again each compile. A runtime reads every pin
+//! verified ([`PackageLoader::dependency`]), so a branch moved since the
+//! compile is refused rather than run beside what the compile read of it.
+//! What the package's documents name of a dependency is read from its
+//! records alone, never a body: a document's scene record for the props
+//! check and its load set, which the dependent's own sets take whole, so a
+//! dependency's change rewrites the package record and recompiles nothing.
 //!
 //! The package meta checks what one document cannot: every use's props
 //! complete against its target's [`DocumentSchema`] (a schema named by document

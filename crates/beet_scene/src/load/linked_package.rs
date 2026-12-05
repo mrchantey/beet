@@ -161,28 +161,30 @@ impl LinkedPackage {
 	}
 
 	/// [`link`](Self::link), `visiting` the keys of the packages depending
-	/// on this one, refusing a cycle.
+	/// on this one, refusing a cycle before its pin is read, since no record
+	/// of a cycle can hold every pin it names.
 	fn link_within(
 		loader: PackageLoader,
 		package: LoadedPackage,
-		mut visiting: Vec<SmolStr>,
+		mut visiting: Vec<PackageKey>,
 	) -> SendBoxedFuture<Result<Self>> {
 		Box::pin(async move {
-			let key = package.key();
-			if visiting.contains(&key) {
-				visiting.push(key);
-				bevybail!(
-					"a dependency cycle: {}",
-					visiting
-						.iter()
-						.map(|key| format!("`{key}`"))
-						.collect::<Vec<_>>()
-						.join(" depends on ")
-				);
-			}
-			visiting.push(key);
+			visiting.push(package.key());
 			let mut dependencies = BTreeMap::new();
 			for (prefix, dependency) in package.dependencies()?.0 {
+				if let Some(pin) = &dependency.resolved {
+					let key = PackageKey::of_record(&pin.record.uri)?;
+					if visiting.contains(&key) {
+						bevybail!(
+							"a dependency cycle: {} depends on `{key}`",
+							visiting
+								.iter()
+								.map(|key| format!("`{key}`"))
+								.collect::<Vec<_>>()
+								.join(" depends on ")
+						);
+					}
+				}
 				let (loader, package) =
 					loader.dependency(&prefix, &dependency).await?;
 				let names = Arc::new(package.exported_names()?);
@@ -317,7 +319,7 @@ impl LinkedPackage {
 	/// and register their schemas under in [`SchemaRegistry`]'s by-location
 	/// index: its repo's did, its name and its variant, so one path in two
 	/// packages, or in two versions of one, is two entries.
-	pub fn key(&self) -> SmolStr { self.package.key() }
+	pub fn key(&self) -> PackageKey { self.package.key() }
 
 	/// The package `document` is of and its path there: this package's
 	/// own, else, through a dependency's prefix, the file the name after it
@@ -388,7 +390,7 @@ impl LinkedPackage {
 	}
 
 	/// Each direct dependency's prefix and its package's [`key`](Self::key).
-	pub(crate) fn dependency_keys(&self) -> Vec<(PackageName, SmolStr)> {
+	pub(crate) fn dependency_keys(&self) -> Vec<(PackageName, PackageKey)> {
 		self.dependencies
 			.iter()
 			.map(|(prefix, dependency)| {
@@ -624,7 +626,7 @@ impl LinkedPackage {
 					world.get_resource_or_init::<SchemaRegistry>();
 				for (key, paths) in documents {
 					for path in paths {
-						schemas.expect_located_in(key.clone(), path);
+						schemas.expect_located_in(&key, path);
 					}
 				}
 				let parsers = DocParsers::of(world).clone();
@@ -1268,34 +1270,48 @@ mod test {
 		.xpect_contains("widgets note");
 	}
 
-	/// A `#branch` dependency loads its branch's package record while
-	/// developing.
+	/// A `#branch` dependency loads the branch's package record its compile
+	/// pinned: once the branch moves the dependent is refused, naming both
+	/// cids, until it compiles again.
 	#[cfg(feature = "bsx")]
 	#[beet_core::test]
-	async fn loads_a_branch_dependency() {
+	async fn pins_a_branch_dependency_until_the_next_compile() {
 		use crate::compile::dependency_fixtures::*;
 		let (alice, bob) = (Account::alice(), Account::bob());
-		let files = widgets("1.0.0");
-		let files = files
-			.iter()
-			.map(|(path, text)| (path.as_str(), text.as_str()))
-			.collect::<Vec<_>>();
-		bob.write(&files)
+		let directory = directory(&[&alice, &bob])
+			.with_space_credential(bob.space("widgets"));
+		let compile_widgets = async |version: &str| {
+			let files = widgets(version);
+			let files = files
+				.iter()
+				.map(|(path, text)| (path.as_str(), text.as_str()))
+				.collect::<Vec<_>>();
+			bob.write(&files)
+				.await
+				.compile("widgets/main.bsx", &directory)
+				.await
+				.unwrap();
+		};
+		let boot = async |dependencies: &str| {
+			compile_and_boot(
+				&alice,
+				&directory,
+				dependencies,
+				r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
+				&[],
+			)
 			.await
-			.compile("widgets/main.bsx", &directory(&[&bob]))
+		};
+		let dependency = r#"<Dependency package="@bob.test/widgets#main"/>"#;
+		compile_widgets("1.0.0").await;
+		boot(dependency).await.unwrap().xpect_contains("hi v1.0.0");
+		compile_widgets("1.1.0").await;
+		boot_todos(alice.pds.package_space("todos").unwrap(), MAIN, &directory)
 			.await
-			.unwrap();
-		compile_and_boot(
-			&alice,
-			&directory(&[&alice, &bob])
-				.with_space_credential(bob.space("widgets")),
-			r#"<Dependency package="@bob.test/widgets#main"/>"#,
-			r#"<Instance document="widgets/Card.bsx" props={{title:"hi"}}/>"#,
-			&[],
-		)
-		.await
-		.unwrap()
-		.xpect_contains("hi v1.0.0");
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the branch moved since it was pinned");
+		boot(dependency).await.unwrap().xpect_contains("hi v1.1.0");
 	}
 
 	/// A published release pins its path dependency's release in the

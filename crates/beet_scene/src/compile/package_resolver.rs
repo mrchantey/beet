@@ -155,8 +155,9 @@ impl PackageResolver {
 
 	/// The pin `previous` of `address` re-read: kept where it is a release
 	/// that still matches what `address` asks for, `None` where it must be
-	/// resolved again, a branch's package record (followed as it moves) or a
-	/// release `address` no longer asks for.
+	/// resolved again, a branch's package record (pinned again each compile,
+	/// since no repo keeps its earlier record) or a release `address` no
+	/// longer asks for.
 	///
 	/// ## Errors
 	/// Errors when the pinned release is gone, or no longer hashes to its
@@ -465,7 +466,7 @@ pub(crate) mod test {
 				"widgets/main.bsx".into(),
 				format!(
 					r#"<Package name="widgets" version="{version}">
-	<Export name="Card.bsx" path="ui/Card.bsx"/>
+	<Export path="ui/Card.bsx"/>
 </Package>"#
 				),
 			),
@@ -900,7 +901,7 @@ pub(crate) mod test {
 			.write(&[
 				(
 					"widgets/main.bsx",
-					r#"<Package name="widgets" version="1.1.0"><Export name="Card.bsx" path="cards/Card.bsx"/></Package>"#,
+					r#"<Package name="widgets" version="1.1.0"><Export path="cards/Card.bsx"/></Package>"#,
 				),
 				("widgets/cards/Card.bsx", &card.replace("ui/Badge", "../ui/Badge")),
 			])
@@ -930,8 +931,8 @@ pub(crate) mod test {
 			.xpect_eq("1.1.0");
 	}
 
-	/// A `#branch` dependency follows the branch while developing, and a
-	/// release refuses it.
+	/// A `#branch` dependency compiles while developing, and a release
+	/// refuses it.
 	#[beet_core::test]
 	async fn refuses_a_branch_dependency_at_release() {
 		let (alice, bob) = (Account::alice(), Account::bob());

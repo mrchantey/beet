@@ -38,7 +38,7 @@ use bevy::ecs::template::TemplateContext;
 #[derive(Debug, Component)]
 pub struct Activation {
 	/// The package the document is of, its [`LinkedPackage::key`].
-	pub package: SmolStr,
+	pub package: PackageKey,
 	/// The document's path in its package.
 	pub path: FwdPath,
 	/// The cid of the scene body it shows.
@@ -77,8 +77,8 @@ pub(crate) struct Activating {
 impl Activation {
 	/// Whether this shows the document at `path` of the package keyed
 	/// `package`.
-	pub fn is_of(&self, package: &str, path: &FwdPath) -> bool {
-		self.package == package && &self.path == path
+	pub fn is_of(&self, package: &PackageKey, path: &FwdPath) -> bool {
+		&self.package == package && &self.path == path
 	}
 
 	/// Build `prefab` under the use site `site`, consuming its [`Instance`].

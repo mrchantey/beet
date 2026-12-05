@@ -140,15 +140,16 @@ impl PackageLoader {
 	}
 
 	/// The loader of the dependency `key` and its package, read from the pin
-	/// `dependency` holds and verified: a release must still be the record
-	/// its pin names, while a branch's package record is followed as it
-	/// moves, as development does. A pin into a space this loader holds no
-	/// credential for reads the published copy, the same bytes at the same
+	/// `dependency` holds and verified: the record read must be the one its
+	/// pin names, a release never rewritten and a branch not moved since the
+	/// dependent compiled, whose records hold what the compile read of it. A
+	/// release pinned in a space this loader holds no credential for, or
+	/// cannot read, reads the published copy, the same bytes at the same
 	/// rkey of the public repo.
 	///
 	/// ## Errors
 	/// Errors when the dependency is unresolved, when its record reads
-	/// nowhere, and when a release no longer hashes to its pin.
+	/// nowhere, and when the record no longer hashes to its pin.
 	pub async fn dependency(
 		&self,
 		key: &PackageName,
@@ -166,14 +167,28 @@ impl PackageLoader {
 		let read = match space {
 			Some(pds) => match self.read_pin(pds, &name, &variant, pin).await {
 				Ok(read) => Ok(read),
-				Err(err) if uri.scope() != &RepoScope::Public => {
+				// the public repo holds releases alone
+				Err(err)
+					if uri.scope() != &RepoScope::Public
+						&& variant.is_release() =>
+				{
 					debug!("`{key}` reads its published copy: {err}");
 					let public =
 						self.directory.public_of(&self.pds, uri.did())?;
-					self.read_pin(public, &name, &variant, pin).await
+					self.read_pin(public, &name, &variant, pin).await.map_err(
+						|public_err| {
+							bevyhow!(
+								"{err}, nor its published copy: {public_err}"
+							)
+						},
+					)
 				}
 				Err(err) => Err(err),
 			},
+			None if !variant.is_release() => Err(bevyhow!(
+				"`{uri}` is a branch, read from its space alone, and this \
+				 loader holds no credential for it"
+			)),
 			None => {
 				let public = self.directory.public_of(&self.pds, uri.did())?;
 				self.read_pin(public, &name, &variant, pin).await
@@ -183,7 +198,7 @@ impl PackageLoader {
 	}
 
 	/// The package `name` at `variant` from `pds`, through this loader's
-	/// cache and directory, a release checked against `pin`.
+	/// cache and directory, checked against `pin`.
 	async fn read_pin(
 		&self,
 		pds: Pds,
@@ -195,10 +210,8 @@ impl PackageLoader {
 			pds,
 			..self.clone()
 		};
-		let package = match variant.is_release() {
-			true => loader.read_pinned(name, variant, &pin.record.cid).await?,
-			false => loader.read(name, variant).await?,
-		};
+		let package =
+			loader.read_pinned(name, variant, &pin.record.cid).await?;
 		(loader, package).xok()
 	}
 
@@ -228,7 +241,8 @@ impl PackageLoader {
 	}
 
 	/// [`read`](Self::read) a record that must be the version `pin` names,
-	/// as a deploy names a release by its cid.
+	/// as a deploy names a release by its cid and a dependent its
+	/// dependencies.
 	///
 	/// ## Errors
 	/// Errors as [`read`](Self::read) does, and when the record read is
@@ -241,9 +255,15 @@ impl PackageLoader {
 	) -> Result<LoadedPackage> {
 		let package = self.read(name, variant).await?;
 		if &package.record.cid != pin {
+			let since = match variant.is_release() {
+				true => "it was rewritten since it was pinned",
+				false => {
+					"the branch moved since it was pinned: compile the \
+					 dependent again"
+				}
+			};
 			bevybail!(
-				"`{}` is pinned at {pin} but reads {}: it was rewritten since \
-				 it was pinned",
+				"`{}` is pinned at {pin} but reads {}: {since}",
 				package.record.uri,
 				package.record.cid
 			);
@@ -386,14 +406,12 @@ impl LoadedPackage {
 	/// [`LinkedPackage::key`].
 	///
 	/// [`LinkedPackage::key`]: crate::prelude::LinkedPackage::key
-	pub fn key(&self) -> SmolStr {
-		format!(
-			"{}/{}{}",
+	pub fn key(&self) -> PackageKey {
+		PackageKey::new(
 			self.record.uri.did(),
-			self.package.name,
-			self.variant
+			&self.package.name,
+			&self.variant,
 		)
-		.into()
 	}
 
 	/// The package's variant it is, a branch or a release.

@@ -11,25 +11,26 @@ Beet is a pre-release (no current users) Atmospheric OS for homegrown tech built
 
 ## This file
 
-Every agent reads this file, so it keeps only what every session needs and stays under ~16KB: a new subsystem gets one pointer line below, its cheatsheet in its crate docs, any procedure in a skill. A skill only this repo runs lives in `.agents/skills`; one a downstream also needs lives in the shared `~/.agents/skills` (`/home/pete/me/arch-config/stow/agents/.agents/skills`), named `beet-*` when it is about beet.
+Every agent reads this file, so it keeps only what every session needs and stays under ~16KB: a rule gets one line and a pointer to the docs that explain it, a new subsystem one pointer line below, its cheatsheet in its crate docs, any procedure in a skill. A skill only this repo runs lives in `.agents/skills`; one a downstream also needs lives in the shared `~/.agents/skills` (`/home/pete/me/arch-config/stow/agents/.agents/skills`), named `beet-*` when it is about beet.
 
 Situational cheatsheets, read before touching the subsystem:
 
 - Actions: one-per-entity, overloads, providers, `#[field]`, facets: `crates/beet_action/README.md`
-- Servers and the lifecycle verbs: `crates/beet_net/README.md`
-- Cloud resources: stacks, grants, buckets, jobs, a box's ssh authority: `crates/beet_infra/README.md` + `.agents/skills/infra-deploy`
-- Deploy credentials, `<stack>/deploy`, a package's `all/deploy` and `--elevated` (no mint verb; relay a refusal to the operator as is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; a package's own AWS account (`<AwsAccount/>`, `beet aws --account`) and a person's way in (`<IdentityCenter/>`, `beet sso login`): "The AWS account"
+- Servers and the lifecycle verbs, stores and the package store, swappable backends (the erased-provider pattern): `crates/beet_net/README.md`
+- Cloud resources: stacks, grants, buckets, jobs, a box's ssh authority, provider addresses: `crates/beet_infra/README.md` + `.agents/skills/infra-deploy`
+- Deploy credentials, `<stack>/deploy`, `all/deploy` and `--elevated` (no mint verb; relay a refusal to the operator as is): `crates/beet_infra/README.md`, "Deploy, and deploy elevated"; a package's AWS account and a person's way in (`<AwsAccount/>`, `<IdentityCenter/>`): "The AWS account"
 - AWS calls (`AwsClient`, signed, every target, no SDK or cli): `crates/beet_net/src/client/aws/mod.rs`; asking the operator: `OperatorPrompt`
-- The beet CLI, entries, wasm binaries, making any binary a beet runtime: `crates/beet-cli/README.md` + `crates/beet_router/src/launch/mod.rs`
+- The beet CLI, entries, wasm binaries, making any binary a beet runtime, a runtime running from records: `crates/beet-cli/README.md` + `crates/beet_router/src/launch/mod.rs`
+- Request params, `--help`, strict and lenient url spaces: `crates/beet_router/README.md`, "Params"
 - Styling: `crates/beet_ui/src/style/mod.rs`
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
 - Rendering (web + charcell): the `beet-rendering` skill
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
-- Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, capabilities, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
+- Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, package tables, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
 - Derived files (`Derivation`, `<Derive/>`, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`
 - Atproto (records and their primitives, an account's `Pds` scoped to its public repo or a space, a space's syncer, the converge, `<AtprotoAccount/>` and its OAuth login, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; the standard.site records: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
-- The compiler (a branch into scene, branch and package records, `SceneMeta`, `PackageMeta`, `LexiconDef`, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`
+- The compiler (a branch into scene, branch and package records, dependencies and exports, `SceneMeta`, `PackageMeta`, `LexiconDef`, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`
 - Lexicons (a tree rendered as, or parsed from, one atproto lexicon object by NSID, beside the media type registries; `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`
 
 ## Workflow
@@ -45,25 +46,23 @@ Situational cheatsheets, read before touching the subsystem:
 - Prefer `use crate::prelude::*` / `use other_crate::prelude::*` over individual imports.
 - Beet is cross-platform: use `fs_ext`, `env_ext` instead of `std::fs`/`std::env`, adding missing methods as needed.
 - prefer `beet::prelude::cfg_if!` over attributes where appropriate
-- The one canonical store a runtime runs from is the **package store**: `PackageStore` for types, `package_store` for idents, "package store" in prose (never "site"/"entry"/"app" store), enforced one per world. Every other `BlobStore` is a plain store, named by a `StoreRef`, or one field per role where a consumer needs several, or scoped out of an ancestor by a `DirPath`. Its deploy-side declaration is the store block carrying `PackageStoreBlock`, found by type through `PackageStoreQuery`, never by label. Its runtime rows live in the one `TableStore` it designates `PackageTableStore`, resolved relative to the asking entity (`PackageTableStoreQuery`), never world-wide.
-- Never scatter new env vars: config flows through request params, and an extractor declares a param by taking it, so `--help` documents it: a route or an `#[action]` middleware in its signature (`#[param] fix: bool`, `entry: Params<EntryParams>`), a hand written one with `app.install(SubtreeParams::declare_on::<Server, T>())`. Every `CliServer` is strict (a lenient command takes `any: AnyParams`); named groups and the launch only knobs no route takes are `crates/beet_router/README.md`, Params. `BootstrapConfig` describes ONE process launch: read with `BootstrapConfig::get()`, construct only to launch another process (`ChildProcess::with_bootstrap`).
+- The one canonical store a runtime runs from is the **package store**: `PackageStore` for types, `package_store` for idents, "package store" in prose (never "site"/"entry"/"app" store), one per world; every other `BlobStore` is a plain store, and a package's rows live in the `TableStore` it designates `PackageTableStore`, never world-wide: `crates/beet_net/README.md`.
+- Never scatter new env vars: config flows through request params, an extractor declaring a param by taking it so `--help` documents it (`crates/beet_router/README.md`, Params). `BootstrapConfig` describes ONE process launch: read with `BootstrapConfig::get()`, construct only to launch another process (`ChildProcess::with_bootstrap`).
 - Never run `cargo fmt`: `just fmt` pins the nightly `rustfmt.toml` needs and passes `--all`; bare `cargo fmt` makes a huge bogus diff.
-- The format is chosen at the edge: code holds serde types and `MediaType`'s serde or a format registry picks the bytes, never a `json_ext::`/`postcard::`/`toml::` call unless the format is the protocol (an http api's json, atproto's dag-cbor, a file whose name fixes it). JSON is beet's own, exact for every float: `json_ext` for a serde type, `Value::parse_json`/`to_json_string` for a value, `value!` for a literal; `serde_json` is only the reference beet_core's conformance tests compare against.
+- The format is chosen at the edge, never a `json_ext::`/`postcard::`/`toml::` call unless the format is the protocol; JSON is beet's own (`json_ext`, `Value::parse_json`, `value!`), `serde_json` only a test reference: `crates/beet_core/src/types/media/media_serde.rs`.
 - `HashMap`, `HashSet`, `Instant`, `Result` etc are re-exported from `beet_core::prelude::*`, optimized for beet (cross-platform, faster non-crypto), only use others with good reason. Prefer `SmolStr` for strings likely to be small.
-- A hash that leaves the process (a file, cache, class, css variable or cloud resource name, anything stored, sent or compared between builds) is `digest_ext::stable_u64` over the value's bytes (`digest_ext::hex::<Sha256>` for a long one), never `FixedHasher` or `DefaultHasher` over its `Hash`, which differ by target and toolchain and are for in-process tables only.
+- A hash that leaves the process (stored, sent or compared between builds) is `digest_ext::stable_u64`, never `FixedHasher` or `DefaultHasher`: `digest_ext`'s module docs.
 - Always use `bevyhow!{}`, `bevybail!{}` unless a consumer needs the error type, then `thiserror` (now no_std). Never wrap errors (`.map_err(|e| bevyhow!("{e}"))?`): `BevyError` implements `From<E: Error>`, just use `?`.
 - Where a `Result` cannot be returned (component hooks, commands, async tasks), raise through `World`/`Commands`/`AsyncWorld` `::handle_command_error`, never `panic!`, `debug_assert!` or a bare `error!`; a hook reaches it via `DeferredWorld::commands()`.
 - Continue `long().method().chains()` rather than storing temporaries; the `xtend.rs` blanket traits assist: `.xmap()` is `.map()` for any type, `bar(bazz).xmap(foo)` not `foo(bar(bazz))`, `.xok(foo)` not `Ok(foo)`.
 - Getters/setters: `#[derive(Get,Set,SetWith)]`, never by hand, adjusting the macros for a new use case. A validated string newtype over `SmolStr` derives `StringPrimitive`, its `parse` the one way in, never a `Default` its `parse` refuses.
 - Utility modules have the `_ext` suffix, are reexported as `pub mod`, and callers keep the qualifier: `async_ext::do_async_thing().await`.
-- Free items: a top-level `pub fn`/`pub const`/`pub static` is permitted only in a `*_ext` module, a sanctioned namespace module (ie `js_runtime::cwd()`), a `#[template]` constructor, or generated code; everything else is an associated item on its type, or not pub. Bevy systems and observers stay free fns but private, registered by their plugin. Visibility is private until needed, for types as well as functions. Audit recipe: the `beet-audit-free-fns` skill.
+- Free items: a top-level `pub fn`/`pub const`/`pub static` lives only in a `*_ext` module, a sanctioned namespace module, a `#[template]` constructor or generated code, everything else an associated item or not pub; visibility is private until needed: the `beet-audit-free-fns` skill.
 - git: never create branches or make commits unless explicitly told to, whatever the checkout state; keep things as unstaged changes.
 - never pass through bundles unnecessarily: `fn default_router(bundle: impl Bundle) -> impl Bundle` is pointless and obscures the signature
-- Unless explicitly told to, never create extension methods on `App`, `World`, `EntityRef`, `Commands` or their async/mut counterparts. A registration is an installer (`crates/beet_core/src/bevy_utils/install.rs`), the type or value deciding what it registers: a `TypeInstaller` installed by type, `app.install_types::<(Route, Redirect)>()` (a template), or an `Installer` installed by value, `app.install(LeafletRenderer)` (a doc renderer, a constructor returning `impl Installer`); a bevy `Plugin` is both, installed only when absent; tuples install in order.
+- Unless explicitly told to, never create extension methods on `App`, `World`, `EntityRef`, `Commands` or their async/mut counterparts: a registration is an installer, the type or value deciding what it registers, `app.install_types::<Route>()`, `app.install(LeafletRenderer)` (`crates/beet_core/src/bevy_utils/install.rs`).
 - An `#[action]` route spells its path `#[action(route = "..")]`, never a hand `#[require(PathPartial = ..)]`.
-- The erased-provider pattern, for any swappable backend (`BlobStore` over `BlobProvider`, `TableStore` over `TableProvider`, `SecretStore` over `SecretStoreProvider`): a provider trait (`'static + Send + Sync`, `box_clone`, `id`, `describe`, async methods as `SendBoxedFuture`), a handle wrapping the trait object in an `Arc` that is `Clone + Component` with a redacting `Debug` and the typed conveniences, a reflect declaration per provider whose attach observer lands the handle on the declaring entity, and a `SystemParam` that resolves it; a downstream provider is exactly those three pieces and nothing in the crate names it.
 - Web APIs: use the rust wrappers in `beet_core::web_utils` (`AnimationFrame`, `IntervalStream`, `HtmlEventListener` are `Stream`s), never a raw `wasm-bindgen` `Closure` at the call site, since a wrapper owns its lifetime in `Drop`; a missing wrapper is a reason to add one.
-
 
 ## Testing
 
@@ -99,11 +98,10 @@ Situational cheatsheets, read before touching the subsystem:
 
 ## BSX Cheatsheet
 
-Full authoring rules: `crates/beet_scene/src/formats/bsx/mod.rs`. The ones every session needs:
+Read `crates/beet_scene/src/formats/bsx/mod.rs` before authoring BSX. The rules every session needs:
 
-- **Every entity is authored under the tag of the type it most *is***, never a `<div>` with the real type in a spread: `<Route path="deploy" {ExchangeSequence}>`, not `<div {(Route{path:"deploy"}, ExchangeSequence)}>`. Between co-located types the entity's action wins (`<Repeat {RunThread}>`), absent an action the noun it names. `<Fragment>` is the plain grouping, `<Tag/>` spawns its own entity, `{Spread}` adds to the current one. A bare attribute or tag means what HTML means, `bx:` marks beet's: a prefab is `<template>`, a slot `<slot>`, a script beet runs `<script bx:run>`.
-- **A `bx:` directive is sugar for explicit BSX**, rewritten as a document lowers to a scene body, with no world (`bx:onclick` is a child `<script bx:event="click">`); a `#[template]` needs one, run at spawn. `app.install(MyDirective)` adds one; an unmatched `bx:` key refuses the document.
-- **Features remove components, never entities, unless the node is an effect.** A document loads whole in every binary: an unregistered uppercase tag or spread is held with its value in the entity's `Unregistered` and a tag still builds its children. `bx:cfg` is the one exclusion mechanism, pruning an effect's subtree as its scene links and leaving a `CfgExcluded` tombstone; `<RequireCfg cfg=".."/>` asserts the same condition and refuses the whole load.
-- **A runtime runs from records**: the launch compiles the entry's package (its directory) to `.beet/pds/` (or reads `--package=at://..`), activating its entry from the verified record; `<RequireCfg/>` refuses a load set before any fetch, beside a `<Sequence>`, and `<Secrets>` load first. A provider address (`AwsRegion`, `CloudflareAccount`, `CloudflareZone`) is a spread on the stack or an ancestor, resolved by ancestry from the entity that asks, never an environment variable.
-- **Another document is an `Instance`, by path**: `<Instance document="widgets/Card.bsx" props={{title:"Hi"}}/>`, `./` from its document, else from the entry's directory.
-- A `Router` is a **url space**: its subtree's routes root at it and it owns its own `RouteTree`, so a whole site mounts under a command route with urls still rooted at `/`. Resolve with `RouteTree::of`, not `entity.get::<RouteTree>()`.
+- **Every entity is authored under the tag of the type it most *is***, never a `<div>` with the real type in a spread: `<Route path="deploy" {ExchangeSequence}>`, not `<div {(Route{path:"deploy"}, ExchangeSequence)}>`. `<Tag/>` spawns its own entity, `{Spread}` adds to the current one, `<Fragment>` groups.
+- **A `bx:` directive is sugar for explicit BSX**, rewritten with no world as a document lowers; a bare attribute or tag means what HTML means.
+- **Features remove components, never entities, unless the node is an effect**: an unregistered tag or spread is held in `Unregistered`, and `bx:cfg` is the one exclusion.
+- **Another document is an `Instance`, by path**: `<Instance document="widgets/Card.bsx" props={{title:"Hi"}}/>`.
+- A `Router` is a **url space** owning its own `RouteTree`: resolve with `RouteTree::of`, not `entity.get::<RouteTree>()`.

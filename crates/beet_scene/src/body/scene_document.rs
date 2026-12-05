@@ -53,7 +53,7 @@ use bevy_reflect::TypeRegistry;
 #[derive(Component)]
 pub struct SceneDocument {
 	/// The package the document is of, its [`LinkedPackage::key`].
-	package: SmolStr,
+	package: PackageKey,
 	/// The document whose scene this is.
 	path: FwdPath,
 	/// The content id of the scene `synced` is.
@@ -104,7 +104,7 @@ impl SceneDocument {
 	}
 
 	/// The package the document is of, its [`LinkedPackage::key`].
-	pub fn package(&self) -> &SmolStr { &self.package }
+	pub fn package(&self) -> &PackageKey { &self.package }
 
 	/// The document whose scene this is.
 	pub fn path(&self) -> &FwdPath { &self.path }

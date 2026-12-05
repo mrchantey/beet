@@ -14,7 +14,7 @@ use bevy::ecs::reflect::AppTypeRegistry;
 /// content.
 pub struct InstancePrefab {
 	/// The package the document is of, its [`LinkedPackage::key`].
-	package: SmolStr,
+	package: PackageKey,
 	/// The document's path in its package, its extension written.
 	path: FwdPath,
 	/// The cid of the scene body, the content it shows.
@@ -41,7 +41,7 @@ impl InstancePrefab {
 	/// Errors when the body does not reflect against `world`'s registry.
 	pub fn new(
 		world: &World,
-		package: SmolStr,
+		package: PackageKey,
 		path: FwdPath,
 		cid: Cid,
 		body: Arc<SceneBody>,
@@ -78,7 +78,7 @@ impl InstancePrefab {
 	}
 
 	/// The package the document is of, its [`LinkedPackage::key`].
-	pub fn package(&self) -> &SmolStr { &self.package }
+	pub fn package(&self) -> &PackageKey { &self.package }
 
 	/// The document's path in its package.
 	pub fn path(&self) -> &FwdPath { &self.path }
@@ -120,12 +120,13 @@ impl InstancePrefab {
 	pub fn locate(&self, schemas: &mut SchemaRegistry) {
 		match (&self.schema, &self.refused) {
 			(Some(schema), _) => schemas.insert_located_in(
-				self.package.clone(),
+				&self.package,
 				self.path.clone(),
 				schema.schema.clone(),
 			),
-			(None, None) => schemas
-				.insert_no_field_in(self.package.clone(), self.path.clone()),
+			(None, None) => {
+				schemas.insert_no_field_in(&self.package, self.path.clone())
+			}
 			(None, Some(_)) => {}
 		}
 	}
@@ -143,14 +144,16 @@ impl InstancePrefab {
 /// body's cid, so a recompiled document is a new entry, none is ever
 /// invalidated, and one path in two packages is two entries.
 #[derive(Default, Clone, Resource)]
-pub struct PrefabCache(HashMap<(SmolStr, FwdPath, Cid), Arc<InstancePrefab>>);
+pub struct PrefabCache(
+	HashMap<(PackageKey, FwdPath, Cid), Arc<InstancePrefab>>,
+);
 
 impl PrefabCache {
 	/// The prefab of the document at `path` of the package keyed `package`
 	/// showing `cid`, if held.
 	pub fn get(
 		&self,
-		package: &SmolStr,
+		package: &PackageKey,
 		path: &FwdPath,
 		cid: &Cid,
 	) -> Option<Arc<InstancePrefab>> {

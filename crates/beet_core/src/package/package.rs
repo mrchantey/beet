@@ -105,23 +105,30 @@ impl SceneMeta for Package {
 ///   is a directory, every file beneath it, the same as `<dir>/*`.
 /// - A pattern's `name` holds the `*` its match fills, or is a prefix the
 ///   match is written under, `.` writing it at the top.
+/// - An unwritten `name` is the path's last segment: a file's name, a
+///   directory's name, or for a pattern, the segment holding its `*` and
+///   those after, so `foo/*` writes each match at the top
+///   ([`exported_name`](Self::exported_name)).
 ///
 /// ```html
 /// <Package name="layouts" version="1.2.3">
 /// 	<!-- foo/Article.bsx as layouts/Article.bsx -->
-/// 	<Export name="." path="foo/*"/>
+/// 	<Export path="foo/*"/>
 /// 	<!-- assets/icons/star.svg as layouts/icons/star.svg -->
-/// 	<Export name="icons" path="assets/icons/"/>
+/// 	<Export path="assets/icons/"/>
 /// 	<!-- bazz/boo/Bing.bsx as layouts/Bing.bsx -->
-/// 	<Export name="Bing.bsx" path="bazz/boo/Bing.bsx"/>
+/// 	<Export path="bazz/boo/Bing.bsx"/>
+/// 	<!-- bazz/boo/Bing.bsx as layouts/widgets/Bong.bsx too -->
+/// 	<Export name="widgets/Bong.bsx" path="bazz/boo/Bing.bsx"/>
 /// </Package>
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default, SceneMeta)]
 pub struct Export {
 	/// What a dependent names after the dependency's prefix, `.` for the
-	/// prefix alone.
-	pub name: SmolStr,
+	/// prefix alone, `None` for the path's last segment.
+	#[reflect(default)]
+	pub name: Option<SmolStr>,
 	/// The file it names in this package, or a pattern over its files.
 	pub path: SmolStr,
 }
@@ -133,9 +140,32 @@ impl Export {
 	/// An export of `path` as `name`.
 	pub fn new(name: impl Into<SmolStr>, path: impl Into<SmolStr>) -> Self {
 		Self {
-			name: name.into(),
+			name: Some(name.into()),
 			path: path.into(),
 		}
+	}
+
+	/// The name this export gives, `name` where written, else the path's
+	/// last segment, or a pattern's from the segment holding its `*`.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let unnamed = |path: &str| Export { name: None, path: path.into() };
+	/// unnamed("bazz/boo/Bing.bsx").exported_name().xpect_eq("Bing.bsx");
+	/// unnamed("assets/icons/").exported_name().xpect_eq("icons");
+	/// unnamed("foo/*").exported_name().xpect_eq("*");
+	/// unnamed("pages/*/index.bsx").exported_name().xpect_eq("*/index.bsx");
+	/// ```
+	pub fn exported_name(&self) -> SmolStr {
+		if let Some(name) = &self.name {
+			return name.clone();
+		}
+		let path = self.path.trim_end_matches('/');
+		let start = match path.find('*') {
+			Some(star) => path[..star].rfind('/'),
+			None => path.rfind('/'),
+		};
+		path[start.map_or(0, |slash| slash + 1)..].into()
 	}
 
 	/// Each name this export gives a file of `files`, and the file.
@@ -144,34 +174,32 @@ impl Export {
 	/// Errors on a name or path holding more than one `*`, a name holding a
 	/// `*` its path does not, and an export naming no file.
 	pub fn names(&self, files: &Files) -> Result<Vec<(FwdPath, FwdPath)>> {
+		let name = self.exported_name();
 		let path = match self.path.ends_with('/') {
 			true => format!("{}*", self.path),
 			false => self.path.to_string(),
 		};
 		let stars = |text: &str| text.matches('*').count();
-		if stars(&path) > 1 || stars(&self.name) > 1 {
+		if stars(&path) > 1 || stars(&name) > 1 {
 			bevybail!(
-				"the export `{}` of `{}` holds more than one `*`",
-				self.name,
+				"the export `{name}` of `{}` holds more than one `*`",
 				self.path
 			);
 		}
 		let Some((before, after)) = path.split_once('*') else {
-			if stars(&self.name) == 1 {
+			if stars(&name) == 1 {
 				bevybail!(
-					"the export `{}` holds a `*` its path `{}` does not",
-					self.name,
+					"the export `{name}` holds a `*` its path `{}` does not",
 					self.path
 				);
 			}
 			let file = FwdPath::new(&path)?;
 			if !files.0.contains_key(&file) {
 				bevybail!(
-					"the export `{}` names `{file}`, no file of the package",
-					self.name
+					"the export `{name}` names `{file}`, no file of the package"
 				);
 			}
-			return vec![(self.name_path(None)?, file)].xok();
+			return vec![(Self::name_path(&name, None)?, file)].xok();
 		};
 		let mut names = Vec::new();
 		for file in files.0.keys() {
@@ -183,30 +211,29 @@ impl Export {
 			else {
 				continue;
 			};
-			names.push((self.name_path(Some(capture))?, file.clone()));
+			names.push((Self::name_path(&name, Some(capture))?, file.clone()));
 		}
 		if names.is_empty() {
 			bevybail!(
-				"the export `{}` names no file: none matches `{}`",
-				self.name,
+				"the export `{name}` names no file: none matches `{}`",
 				self.path
 			);
 		}
 		names.xok()
 	}
 
-	/// The name this export gives the file its pattern matched `capture` of,
-	/// or its one file where `capture` is `None`.
-	fn name_path(&self, capture: Option<&str>) -> Result<FwdPath> {
-		let top = self.name == Self::TOP;
+	/// The name `name` gives the file its pattern matched `capture` of, or
+	/// its one file where `capture` is `None`.
+	fn name_path(name: &str, capture: Option<&str>) -> Result<FwdPath> {
+		let top = name == Self::TOP;
 		match capture {
 			None if top => FwdPath::default().xok(),
-			None => FwdPath::new(&self.name),
-			Some(capture) if self.name.contains('*') => {
-				FwdPath::new(self.name.replacen('*', capture, 1))
+			None => FwdPath::new(name),
+			Some(capture) if name.contains('*') => {
+				FwdPath::new(name.replacen('*', capture, 1))
 			}
 			Some(capture) if top => FwdPath::new(capture),
-			Some(capture) => FwdPath::new(format!("{}/{capture}", self.name)),
+			Some(capture) => FwdPath::new(format!("{name}/{capture}")),
 		}
 	}
 }
@@ -215,8 +242,9 @@ impl SceneMeta for Export {
 	fn apply(cx: &mut SceneMetaContext) -> Result {
 		Package::parent_of(cx, "Export")?;
 		let export = cx.get::<Self>()?.clone();
-		let error = cx.error(format!("`{}` is exported twice", export.name));
-		match cx.meta_mut::<Exports>().0.insert(export.name, export.path) {
+		let name = export.exported_name();
+		let error = cx.error(format!("`{name}` is exported twice"));
+		match cx.meta_mut::<Exports>().0.insert(name, export.path) {
 			Some(_) => Err(error),
 			None => Ok(()),
 		}

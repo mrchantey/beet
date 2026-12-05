@@ -28,7 +28,8 @@ use core::fmt;
 /// )
 /// .unwrap();
 /// let StoreUri::Atproto(package) = &uri else { panic!() };
-/// package.package.as_str().xpect_eq("todos#dev");
+/// package.name.as_str().xpect_eq("todos");
+/// package.variant.to_string().xpect_eq("#dev");
 /// uri.to_string().xpect_contains("?pds=fs:.beet/pds");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Reflect)]
@@ -41,8 +42,11 @@ pub struct PackageUri {
 	/// The type of the package's space it is read from, `None` for the
 	/// account's public repo.
 	pub space: Option<Nsid>,
-	/// The package and its variant, `<name>[#<branch>|@<version>|@latest]`.
-	pub package: SmolStr,
+	/// The package.
+	pub name: PackageName,
+	/// Its variant, written after the name: a space defaults to its `main`
+	/// branch, the public repo, which holds releases alone, to `latest`.
+	pub variant: PackageVariant,
 	/// The store an emulated PDS is laid out in, `None` for the did's own PDS.
 	pub pds: Option<Box<StoreUri>>,
 }
@@ -61,6 +65,10 @@ impl PackageUri {
 	}
 
 	/// Parse a package uri, see the type docs for its forms.
+	///
+	/// ## Errors
+	/// Errors on a malformed locator, name, version or branch, and on a
+	/// branch of the public repo.
 	pub fn parse(value: &str) -> Result<Self> {
 		let (locator, pds) = match value.split_once(Self::PDS_PARAM) {
 			Some((locator, pds)) => {
@@ -93,16 +101,33 @@ impl PackageUri {
 					 `at:space/..`"
 				);
 			};
-		if package.is_empty() {
-			bevybail!("`{value}` names no package");
+		let (name, variant) = PackageVariant::parse_or(
+			package,
+			Self::default_variant(space.as_ref()),
+		)?;
+		if space.is_none() && !variant.is_release() {
+			bevybail!(
+				"`{value}` names a branch of the public repo, which holds \
+				 releases alone: read a branch from the package's space"
+			);
 		}
 		Self {
 			did: Did::parse(did)?,
 			space,
-			package: package.into(),
+			name,
+			variant,
 			pds,
 		}
 		.xok()
+	}
+
+	/// The variant an unwritten one means: a space's `main` branch, the
+	/// public repo's `latest` release.
+	fn default_variant(space: Option<&Nsid>) -> PackageVariant {
+		match space {
+			Some(_) => PackageVariant::Branch(BranchName::MAIN),
+			None => PackageVariant::Latest,
+		}
 	}
 
 	/// This uri with a filesystem [`pds`](Self::pds) store pinned to `dir`,
@@ -115,23 +140,18 @@ impl PackageUri {
 	}
 }
 
+/// Writes the variant only where it is not the default.
 impl fmt::Display for PackageUri {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match &self.space {
-			Some(r#type) => write!(
-				f,
-				"{}{}/{type}/{}",
-				SpaceRef::PREFIX,
-				self.did,
-				self.package
-			)?,
-			None => write!(
-				f,
-				"{}{}/{}",
-				Self::PUBLIC_PREFIX,
-				self.did,
-				self.package
-			)?,
+			Some(r#type) => {
+				write!(f, "{}{}/{type}/", SpaceRef::PREFIX, self.did)?
+			}
+			None => write!(f, "{}{}/", Self::PUBLIC_PREFIX, self.did)?,
+		}
+		write!(f, "{}", self.name)?;
+		if self.variant != Self::default_variant(self.space.as_ref()) {
+			write!(f, "{}", self.variant)?;
 		}
 		match &self.pds {
 			Some(pds) => write!(f, "{}{pds}", Self::PDS_PARAM),
@@ -163,6 +183,14 @@ mod test {
 		] {
 			PackageUri::parse(uri).unwrap().to_string().xpect_eq(uri);
 		}
+		PackageUri::parse("at://did:web:localhost/todos@latest")
+			.unwrap()
+			.to_string()
+			.xpect_eq("at://did:web:localhost/todos");
+		PackageUri::parse("at://did:web:localhost/todos#dev")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("a branch of the public repo");
 		PackageUri::parse("at://did:web:localhost")
 			.unwrap_err()
 			.to_string()

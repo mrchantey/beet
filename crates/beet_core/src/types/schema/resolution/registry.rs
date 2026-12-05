@@ -40,26 +40,14 @@ pub struct SchemaRegistry {
 	located_aliases: HashMap<FwdPath, FwdPath>,
 }
 
-/// A document in the by-location index: the package holding it, by the key
-/// its loader names it by (a local package by its root, a dependency by its
-/// did and name), and its package absolute path. One path in two packages is
-/// two keys.
+/// A document in the by-location index: the package holding it and its
+/// package absolute path. One path in two packages is two keys.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct LocatedKey {
-	/// The package, empty for a document read with no package in hand.
-	pub package: SmolStr,
+struct LocatedKey {
+	/// The package, `None` for a document read with no package in hand.
+	package: Option<PackageKey>,
 	/// The document's package absolute path.
-	pub path: FwdPath,
-}
-
-impl LocatedKey {
-	/// The document at `path` of `package`.
-	pub fn new(package: impl Into<SmolStr>, path: FwdPath) -> Self {
-		Self {
-			package: package.into(),
-			path,
-		}
-	}
+	path: FwdPath,
 }
 
 /// Where a located document's schema stands.
@@ -149,7 +137,7 @@ impl SchemaRegistry {
 		path: impl Into<FwdPath>,
 		schema: ValueSchema,
 	) {
-		self.insert_located_in("", path, schema);
+		self.locate_schema(None, path.into(), schema);
 	}
 
 	/// Register the schema of the document at `path` of `package`.
@@ -164,31 +152,55 @@ impl SchemaRegistry {
 	/// changed scene record's schema reaches every use.
 	pub fn insert_located_in(
 		&mut self,
-		package: impl Into<SmolStr>,
+		package: &PackageKey,
 		path: impl Into<FwdPath>,
 		schema: ValueSchema,
 	) {
-		let key =
-			LocatedKey::new(package, self.full_path(&path.into()).clone());
-		let name = match schema.name() {
-			Some(name) => name.clone(),
-			None if key.package.is_empty() => SmolStr::from(key.path.as_str()),
-			None => SmolStr::from(format!("{}/{}", key.package, key.path)),
+		self.locate_schema(Some(package.clone()), path.into(), schema);
+	}
+
+	/// Register `schema` under its own name, else its package and path.
+	fn locate_schema(
+		&mut self,
+		package: Option<PackageKey>,
+		path: FwdPath,
+		schema: ValueSchema,
+	) {
+		let key = self.located_key(package, &path);
+		let name = match (schema.name(), &key.package) {
+			(Some(name), _) => name.clone(),
+			(None, None) => SmolStr::from(key.path.as_str()),
+			(None, Some(package)) => {
+				SmolStr::from(format!("{package}/{}", key.path))
+			}
 		};
 		self.insert(name.clone(), schema);
 		self.located.insert(key, Located::Schema(name));
+	}
+
+	/// Record that the document at `path`, read with no package in hand,
+	/// declares no field ([`insert_no_field_in`](Self::insert_no_field_in)).
+	pub fn insert_no_field(&mut self, path: impl Into<FwdPath>) {
+		let key = self.located_key(None, &path.into());
+		self.located.insert(key, Located::NoField);
 	}
 
 	/// Record that the document at `path` of `package` declares no field, so
 	/// a reference to its schema is missing rather than loading.
 	pub fn insert_no_field_in(
 		&mut self,
-		package: impl Into<SmolStr>,
+		package: &PackageKey,
 		path: impl Into<FwdPath>,
 	) {
-		let key =
-			LocatedKey::new(package, self.full_path(&path.into()).clone());
+		let key = self.located_key(Some(package.clone()), &path.into());
 		self.located.insert(key, Located::NoField);
+	}
+
+	/// Record that the schema document at `path`, read with no package in
+	/// hand, is still loading ([`expect_located_in`](Self::expect_located_in)).
+	pub fn expect_located(&mut self, path: impl Into<FwdPath>) {
+		let key = self.located_key(None, &path.into());
+		self.located.entry(key).or_insert(Located::Pending);
 	}
 
 	/// Record that `package` names the document at `path`, its record not yet
@@ -196,12 +208,23 @@ impl SchemaRegistry {
 	/// landed keeps its entry.
 	pub fn expect_located_in(
 		&mut self,
-		package: impl Into<SmolStr>,
+		package: &PackageKey,
 		path: impl Into<FwdPath>,
 	) {
-		let key =
-			LocatedKey::new(package, self.full_path(&path.into()).clone());
+		let key = self.located_key(Some(package.clone()), &path.into());
 		self.located.entry(key).or_insert(Located::Pending);
+	}
+
+	/// The by-location key of `path` in `package`, its alias followed.
+	fn located_key(
+		&self,
+		package: Option<PackageKey>,
+		path: &FwdPath,
+	) -> LocatedKey {
+		LocatedKey {
+			package,
+			path: self.full_path(path).clone(),
+		}
 	}
 
 	/// The schema of the schema document at `path`, if it has arrived, in
@@ -220,7 +243,7 @@ impl SchemaRegistry {
 	/// stands though its package compiled it to a scene with no fields.
 	pub fn lookup_located(
 		&self,
-		package: Option<&str>,
+		package: Option<&PackageKey>,
 		path: &FwdPath,
 	) -> SchemaLookup<'_> {
 		let path = self.full_path(path);
@@ -230,9 +253,10 @@ impl SchemaRegistry {
 			.filter(|(key, _)| {
 				&key.path == path
 					&& match package {
-						Some(package) => {
-							key.package == package || key.package.is_empty()
-						}
+						Some(package) => key
+							.package
+							.as_ref()
+							.is_none_or(|key| key == package),
 						None => true,
 					}
 			})
@@ -273,7 +297,7 @@ impl SchemaRegistry {
 	pub fn is_a_package_document(&self, path: &FwdPath) -> bool {
 		let path = self.full_path(path);
 		self.located.iter().any(|(key, located)| {
-			!key.package.is_empty()
+			key.package.is_some()
 				&& &key.path == path
 				&& *located == Located::Pending
 		})
@@ -489,7 +513,7 @@ mod test {
 			item: Box::new(ValueSchema::document(fwd_path!("TodoItem.bsx"))),
 			..default()
 		});
-		registry.insert_located_in("", fwd_path!("TodoItem.bsx"), todo_item());
+		registry.insert_located(fwd_path!("TodoItem.bsx"), todo_item());
 		registry
 			.resolve(&rows)
 			.xpect_eq(ValueSchema::List(ListSchema {

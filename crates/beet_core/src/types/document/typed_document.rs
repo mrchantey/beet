@@ -283,7 +283,7 @@ mod test {
 	#[crate::test]
 	fn schema_arms() {
 		let mut registry = SchemaRegistry::default();
-		registry.expect_located_in("", fwd_path!("schema.json"));
+		registry.expect_located(fwd_path!("schema.json"));
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		ValueSchema::document(fwd_path!("schema.json"))
 			.resolve(resolver)

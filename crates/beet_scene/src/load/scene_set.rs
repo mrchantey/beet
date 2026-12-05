@@ -156,9 +156,9 @@ impl SceneSet {
 		for (path, record) in &self.records {
 			match record.try_get::<DocumentSchema>()? {
 				Some(props) => {
-					schemas.insert_located_in("", path.clone(), props.schema)
+					schemas.insert_located(path.clone(), props.schema)
 				}
-				None => schemas.insert_no_field_in("", path.clone()),
+				None => schemas.insert_no_field(path.clone()),
 			}
 		}
 		schemas.xok()

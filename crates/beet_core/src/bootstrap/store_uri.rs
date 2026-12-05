@@ -351,7 +351,7 @@ impl StoreUri {
 			| Self::R2 { name, .. } => Some(name.as_str()),
 			Self::Http { origin, .. } => origin.as_deref(),
 			Self::Sqlite { path } => Some(path.as_str()),
-			Self::Atproto(package) => Some(package.package.as_str()),
+			Self::Atproto(package) => Some(package.name.as_str()),
 		}
 	}
 

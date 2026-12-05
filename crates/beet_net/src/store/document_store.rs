@@ -81,7 +81,7 @@ pub(crate) fn read_located_schemas(
 			continue;
 		}
 		// loading, never missing, while the read is in flight
-		registry.expect_located_in("", located);
+		registry.expect_located(located);
 		// the resolver cannot hold a `Res` across an await, so the task carries
 		// its own snapshot, which is what validates the arriving document.
 		let snapshot = registry.clone();
@@ -200,7 +200,7 @@ mod test {
 		let mut registry = SchemaRegistry::default();
 		let store = todo_store().await;
 		let path = fwd_path!("schema.json");
-		registry.expect_located_in("", path.clone());
+		registry.expect_located(path.clone());
 
 		let mut document = store
 			.get_document(

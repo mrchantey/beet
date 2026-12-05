@@ -23,7 +23,7 @@ pub struct SchemaResolver<'a> {
 	types: Option<&'a TypeRegistry>,
 	/// The package a [`SchemaRef::Document`] resolves in, else whichever
 	/// package holds its path alone.
-	package: Option<&'a str>,
+	package: Option<&'a PackageKey>,
 	/// Whether a document not in hand is still loading rather than missing,
 	/// for a check that sees one document and defers the rest.
 	defer_documents: bool,
@@ -80,7 +80,7 @@ impl<'a> SchemaResolver<'a> {
 
 	/// Resolve each [`SchemaRef::Document`] in `package`, the key its loader
 	/// names it by.
-	pub fn with_package(mut self, package: &'a str) -> Self {
+	pub fn with_package(mut self, package: &'a PackageKey) -> Self {
 		self.package = Some(package);
 		self
 	}
@@ -319,27 +319,28 @@ mod test {
 	/// loading defers.
 	#[crate::test]
 	async fn a_document_lookup_tells_its_four_outcomes() {
+		let package = PackageKey::parse("did:web:alice.test/pkg#main").unwrap();
 		let mut registry = SchemaRegistry::default();
 		registry.insert_located_in(
-			"pkg",
+			&package,
 			fwd_path!("Part.bsx"),
 			ValueSchema::of::<i64>(),
 		);
-		registry.expect_located_in("pkg", fwd_path!("Late.bsx"));
-		registry.insert_no_field_in("pkg", fwd_path!("Plain.bsx"));
+		registry.expect_located_in(&package, fwd_path!("Late.bsx"));
+		registry.insert_no_field_in(&package, fwd_path!("Plain.bsx"));
 		registry.insert_located_in(
-			"pkg",
+			&package,
 			fwd_path!("A.bsx"),
 			ValueSchema::document(fwd_path!("B.bsx")),
 		);
 		registry.insert_located_in(
-			"pkg",
+			&package,
 			fwd_path!("B.bsx"),
 			ValueSchema::document(fwd_path!("A.bsx")),
 		);
 		let resolver = SchemaResolver::default()
 			.with_schemas(&registry)
-			.with_package("pkg");
+			.with_package(&package);
 		let lookup = |path: &str| {
 			resolver.lookup(&SchemaRef::Document(DocPath::parse(path).unwrap()))
 		};
@@ -364,20 +365,25 @@ mod test {
 	/// One path in two packages is two entries, each package reading its own.
 	#[crate::test]
 	fn one_path_in_two_packages_is_two_entries() {
+		let key = |name: &str| {
+			PackageKey::parse(&format!("did:web:alice.test/{name}#main"))
+				.unwrap()
+		};
+		let (first, second) = (key("first"), key("second"));
 		let mut registry = SchemaRegistry::default();
 		registry.insert_located_in(
-			"a",
+			&first,
 			fwd_path!("Card.bsx"),
 			ValueSchema::of::<i64>(),
 		);
 		registry.insert_located_in(
-			"b",
+			&second,
 			fwd_path!("Card.bsx"),
 			ValueSchema::of::<bool>(),
 		);
 		for (package, schema) in [
-			("a", ValueSchema::of::<i64>()),
-			("b", ValueSchema::of::<bool>()),
+			(&first, ValueSchema::of::<i64>()),
+			(&second, ValueSchema::of::<bool>()),
 		] {
 			SchemaResolver::default()
 				.with_schemas(&registry)

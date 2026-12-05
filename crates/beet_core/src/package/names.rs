@@ -280,37 +280,78 @@ impl core::fmt::Display for PackageVariant {
 	}
 }
 
-impl PackageUri {
-	/// The package this names and its variant: a space defaults to its `main`
-	/// branch, the public repo to its `latest` release, since it holds
-	/// releases alone.
-	///
-	/// ## Errors
-	/// Errors on a malformed name, version or branch, and on a branch of the
-	/// public repo.
-	pub fn package_variant(&self) -> Result<(PackageName, PackageVariant)> {
-		let default = match self.space {
-			Some(_) => PackageVariant::Branch(BranchName::MAIN),
-			None => PackageVariant::Latest,
-		};
-		let (name, variant) = PackageVariant::parse_or(&self.package, default)?;
-		if self.space.is_none() && !variant.is_release() {
-			bevybail!(
-				"`{self}` names a branch of the public repo, which holds \
-				 releases alone: read a branch from the package's space"
-			);
-		}
-		(name, variant).xok()
+/// One variant of one account's package, `<did>/<name><variant>`: what a
+/// running package's documents are held, built and their schemas located
+/// under, so one path in two packages, or two variants of one, never meet.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let key = PackageKey::new(
+/// 	&Did::parse("did:web:alice.test").unwrap(),
+/// 	&PackageName::parse("todos").unwrap(),
+/// 	&PackageVariant::Branch(BranchName::MAIN),
+/// );
+/// key.as_str().xpect_eq("did:web:alice.test/todos#main");
+/// PackageKey::parse("did:web:alice.test/todos#main").unwrap().xpect_eq(key);
+/// PackageKey::parse("did:web:alice.test/todos").unwrap_err();
+/// ```
+#[derive(
+	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
+)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
+#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+pub struct PackageKey(SmolStr);
+
+impl PackageKey {
+	/// The key of `name` at `variant` on the account `did`.
+	pub fn new(
+		did: &Did,
+		name: &PackageName,
+		variant: &PackageVariant,
+	) -> Self {
+		Self(format!("{did}/{name}{variant}").into())
 	}
 
-	/// The repo this names, `name`'s space or the public repo.
-	pub fn scope(&self, name: &PackageName) -> Result<RepoScope> {
+	/// The key of the package variant the record at `uri` is, a pin's.
+	///
+	/// ## Errors
+	/// Errors as [`PackageVariant::of_record`] does.
+	pub fn of_record(uri: &AtUri) -> Result<Self> {
+		let (name, variant) =
+			PackageVariant::of_record(uri.collection(), uri.rkey())?;
+		Self::new(uri.did(), &name, &variant).xok()
+	}
+
+	/// Parse `<did>/<name><variant>`, its variant written.
+	///
+	/// ## Errors
+	/// Errors on a malformed did, name or variant, and on no variant.
+	pub fn parse(text: &str) -> Result<Self> {
+		let Some((did, package)) = text.split_once('/') else {
+			bevybail!("`{text}` is no package key: `<did>/<name><variant>`");
+		};
+		Did::parse(did)?;
+		if !package.contains(['#', '@']) {
+			bevybail!(
+				"`{text}` is no package key: its variant is unwritten, \
+				 `#<branch>` or `@<version>`"
+			);
+		}
+		PackageVariant::parse(package)?;
+		Self(SmolStr::new(text)).xok()
+	}
+}
+
+impl PackageUri {
+	/// The repo this names, the package's space or the public repo.
+	pub fn scope(&self) -> Result<RepoScope> {
 		match &self.space {
 			Some(r#type) => RepoScope::space(
 				SpaceRef::keyed(
 					self.did.clone(),
 					r#type.clone(),
-					name.as_str(),
+					self.name.as_str(),
 				)?,
 				self.did.clone(),
 			),

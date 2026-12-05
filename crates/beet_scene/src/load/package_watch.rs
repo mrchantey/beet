@@ -278,7 +278,7 @@ async fn reload_package(
 		})
 		.collect::<HashMap<_, _>>();
 	let member =
-		|key: &SmolStr| graph.iter().find(|linked| &linked.key() == key);
+		|key: &PackageKey| graph.iter().find(|linked| &linked.key() == key);
 
 	// every live use of a changed document, or of one referencing a changed
 	// plain file, but one whose document an editor is still writing: that
@@ -289,7 +289,7 @@ async fn reload_package(
 			(live_activations(world, root), unwritten_documents(world))
 		})
 		.await;
-	let mut imports = HashMap::<(SmolStr, FwdPath), bool>::default();
+	let mut imports = HashMap::<(PackageKey, FwdPath), bool>::default();
 	let mut targets = Vec::new();
 	for (site, package, path, cid) in live {
 		let key = (package, path);
@@ -329,7 +329,7 @@ async fn reload_package(
 		}
 	}
 	let mut prefabs =
-		HashMap::<(SmolStr, FwdPath), Arc<InstancePrefab>>::default();
+		HashMap::<(PackageKey, FwdPath), Arc<InstancePrefab>>::default();
 	for (_, key) in &targets {
 		if !prefabs.contains_key(key) {
 			let prefab = member(&key.0)
@@ -436,7 +436,7 @@ fn changed_paths(
 fn live_activations(
 	world: &mut World,
 	root: Entity,
-) -> Vec<(Entity, SmolStr, FwdPath, Cid)> {
+) -> Vec<(Entity, PackageKey, FwdPath, Cid)> {
 	let Ok(mut entity) = world.get_entity_mut(root) else {
 		return default();
 	};
@@ -458,7 +458,7 @@ fn live_activations(
 
 /// The documents a [`SceneDocument`] holds an edit of yet to be written, by
 /// package and path.
-fn unwritten_documents(world: &mut World) -> HashSet<(SmolStr, FwdPath)> {
+fn unwritten_documents(world: &mut World) -> HashSet<(PackageKey, FwdPath)> {
 	world
 		.query::<&SceneDocument>()
 		.iter(world)

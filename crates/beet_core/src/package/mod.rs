@@ -27,7 +27,7 @@
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out
 //! - [`Home`], an account's home package by name
-//! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`] and
+//! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`], [`PackageKey`] and
 //!   [`PackageAddress`], versions being beet's one [`Version`] and
 //!   [`VersionReq`]
 mod branch;
