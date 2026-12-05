@@ -55,10 +55,10 @@
 //! # Variable names
 //!
 //! The web sheet names each token's variable by its
-//! [`FormatVariables`], which shortens or hashes it per build, so a script
-//! never spells one: it reads the name the page reports. The exception is a
-//! token carrying a public name (`css_variable!(.., public = "..")`), which
-//! every sheet declares under that name, held by a test: the palette tones,
+//! [`FormatVariables`], which shortens or hashes it per build, so nothing
+//! outside the bake may spell one. The exception is a token carrying a
+//! public name (`css_variable!(.., public = "..")`), which every sheet
+//! declares under that name, held by a test: the palette tones,
 //! `--tone-primary-40` ([`material::tones`]).
 //!
 //! Conventions:

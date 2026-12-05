@@ -44,8 +44,7 @@ pub struct BakedStylesheet {
 }
 
 impl BakedStylesheet {
-	/// The builder a sheet bakes with, which also names its variables
-	/// ([`CssBuilder::variable_names`]).
+	/// The builder a sheet bakes with.
 	pub(crate) fn builder(minify: bool) -> CssBuilder {
 		CssBuilder::default()
 			.with_minify(minify)

@@ -447,8 +447,9 @@ async fn verify_logo_designer(page: &mut Page, base: &str) {
 }
 
 /// The palette editor: a changed key recolors the page through the public
-/// tone variable it overrides, the change survives a reload, and the reset
-/// restores the server's tones.
+/// tone variable it overrides, and the header logo with it, whose fills are
+/// in-between tones the sheet never declares; the change survives a reload,
+/// and the reset restores the server's tones.
 async fn verify_palette_editor(page: &mut Page, base: &str) {
 	let url = format!("{base}/docs/design/color_schemes");
 	// the page's primary tone, once `changed` says it moved from `from`
@@ -465,12 +466,16 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 		.evaluate_value(&format!(
 			r#"(async () => {{
 				{tone}
+				const logo = () => getComputedStyle(
+					document.querySelector('header svg.beet-logo-light [id$="-beet-left"]')
+				).fill;
 				const server = tone();
+				const logoBefore = logo();
 				const input = document.querySelector('#palette-primary');
 				input.value = '#ff0000';
 				input.dispatchEvent(new Event('input', {{ bubbles: true }}));
 				const changed = await until(now => now !== server);
-				return [server, changed];
+				return [server, changed, logoBefore, logo()];
 			}})()"#
 		))
 		.await
@@ -482,6 +487,11 @@ async fn verify_palette_editor(page: &mut Page, base: &str) {
 	);
 	original.is_empty().xpect_false();
 	changed.xref().xpect_not_eq(original.clone());
+	// the logo's primary fill follows the changed key
+	server[3]
+		.as_str()
+		.unwrap()
+		.xpect_not_eq(server[2].as_str().unwrap());
 	// stored, so the reloaded page paints the visitor's tone
 	page.navigate(&url).await.unwrap();
 	page.find("#palette-primary").await;

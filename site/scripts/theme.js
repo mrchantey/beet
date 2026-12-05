@@ -23,7 +23,7 @@ const BeetTheme = (() => {
 	const LIBRARY = "/assets/vendor/material-color-utilities.js";
 	let library = null;
 
-	/** The server's theme: its `keys`, `tones` and tone `variables`. */
+	/** The server's theme: its `keys` and `tones`. */
 	function server() {
 		const element = document.getElementById("beet-theme");
 		if (!element) throw new Error("the page carries no `<ThemeData/>`");
@@ -83,15 +83,21 @@ const BeetTheme = (() => {
 	}
 
 	/**
-	 * The css overriding every tone variable the page's sheet declares with
-	 * `tones`, the `tones.css` `ColorSchemeScript` applies before paint.
-	 * Doubled `:root` so it outranks the sheet's own declarations.
+	 * The css declaring every tone 0 to 100 of each palette whose key differs
+	 * from the server's, by its public name (`--tone-primary-43`), from
+	 * `tones`: the `tones.css` `ColorSchemeScript` applies before paint.
+	 * Every tone, not only those the sheet declares, so a drawing in variable
+	 * fills at an in-between tone (the inline logo) follows too, and an
+	 * unchanged palette is left to the sheet. Doubled `:root` so it outranks
+	 * the sheet's own declarations.
 	 */
-	function css(tones) {
-		const { variables } = server();
-		const declarations = Object.entries(variables).flatMap(([palette, ramp]) =>
-			Object.entries(ramp).map(([tone, variable]) => `${variable}:${tones[palette][tone]};`)
-		);
+	function css(keys, tones) {
+		const theme = server();
+		const declarations = PALETTES
+			.filter(palette => keys[palette] !== theme.keys[palette].toLowerCase())
+			.flatMap(palette =>
+				tones[palette].map((hex, tone) => `--tone-${palette.replaceAll("_", "-")}-${tone}:${hex};`)
+			);
 		return `:root:root{${declarations.join("")}}`;
 	}
 
@@ -110,7 +116,7 @@ const BeetTheme = (() => {
 		const changed = PALETTES.some(palette => palette in own);
 		beetPreferences.setThemeOf(body, own);
 		// the tones first, so the write announcing the change applies them
-		const derived = changed ? css(await tones(keys)) : null;
+		const derived = changed ? css(keys, await tones(keys)) : null;
 		beetPreferences.setTones(derived);
 		beetPreferences.write(body);
 	}
