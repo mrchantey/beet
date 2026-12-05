@@ -137,7 +137,7 @@ mod test {
 	/// A world a block resolves in: the process identity its store half
 	/// composes a name from.
 	fn world() -> World {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.init_resource::<PackageConfig>();
 		world
 	}

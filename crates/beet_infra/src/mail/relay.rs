@@ -563,7 +563,7 @@ mod tests {
 	/// that a stack declares its default once.
 	#[beet_core::test]
 	fn a_relay_resolves_by_ancestry() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let mut own = Entity::PLACEHOLDER;
 		let mut inherited = Entity::PLACEHOLDER;
 		world.spawn(SesRelay::default()).with_children(|parent| {
@@ -583,7 +583,7 @@ mod tests {
 	/// gets and the one behavior change of this refactor.
 	#[beet_core::test]
 	fn no_relay_is_direct_delivery() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity = world.spawn(()).id();
 		resolve(&mut world, entity)
 			.unwrap()
@@ -598,7 +598,7 @@ mod tests {
 	/// naming the entity instead of silently picking one.
 	#[beet_core::test]
 	fn both_relays_on_one_entity_error() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity = world
 			.spawn((SesRelay::default(), ComailRelay::default()))
 			.id();

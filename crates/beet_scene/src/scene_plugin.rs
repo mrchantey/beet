@@ -53,7 +53,7 @@ impl ScenePlugin {
 
 impl Plugin for ScenePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<TemplatePlugin>()
+		app.install_types::<(CorePlugin, TemplatePlugin)>()
 			.init_resource::<BsxConditions>()
 			.insert_resource(SceneBodyBuilder::new(|body, path, cx| {
 				DynamicTemplate::reflect_document(

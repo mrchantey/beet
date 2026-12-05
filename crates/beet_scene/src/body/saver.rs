@@ -287,8 +287,7 @@ mod test {
 	/// document has grown fields it never had.
 	#[beet_core::test]
 	fn dumped_component_types() {
-		let mut world =
-			<(ScenePlugin, DocumentPlugin, MinimalTypesPlugin)>::world();
+		let mut world = <(CorePlugin, ScenePlugin, DocumentPlugin)>::world();
 		let root = world
 			.spawn((Document::new(value!({ "count": 1 })), children![(
 				Value::default(),
@@ -330,7 +329,7 @@ mod test {
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	fn disabled_saves_and_held_does_not() {
-		let new_world = || <(ScenePlugin, MinimalTypesPlugin)>::world();
+		let new_world = || <(CorePlugin, ScenePlugin)>::world();
 		let mut world = new_world();
 		let root = world.spawn(Name::new("root")).id();
 		world.spawn((Name::new("off"), Disabled, ChildOf(root)));

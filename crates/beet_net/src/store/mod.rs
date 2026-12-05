@@ -139,7 +139,8 @@ pub struct StorePlugin;
 
 impl Plugin for StorePlugin {
 	fn build(&self, app: &mut App) {
-		app.register_type::<InMemoryBlobStore>()
+		app.install_types::<CorePlugin>()
+			.register_type::<InMemoryBlobStore>()
 			// store-path components: resolve a scoped store / blob from the nearest
 			// ancestor store, kept correct as stores churn above them.
 			.register_type::<DirPath>()

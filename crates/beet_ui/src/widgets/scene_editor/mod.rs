@@ -47,6 +47,7 @@ use beet_core::prelude::*;
 /// following the selection, and its rules.
 pub(super) fn scene_editor_plugin(app: &mut App) {
 	app.install_types::<(
+		CorePlugin,
 		SceneEditor,
 		SceneTree,
 		EntityInspector,
@@ -67,7 +68,9 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 		editor_systems().in_set(DocumentSyncSet::Rebuild),
 	)
 	.add_systems(SceneEditorSync, editor_systems());
-	GlobalScope::get_or_init::<crate::prelude::RuleSet>(app.world_mut())
+	app.world_mut()
+		.global_mut()
+		.get_or_init::<crate::prelude::RuleSet>()
 		.extend_rules(scene_editor_rules());
 }
 

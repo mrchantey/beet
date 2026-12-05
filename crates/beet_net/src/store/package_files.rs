@@ -222,7 +222,7 @@ mod test {
 	/// `path_of` answers the path it was named by.
 	#[beet_core::test]
 	fn resolves_in_the_package_not_the_nearest_store() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let store = BlobStore::temp();
 		let entry = fwd_path!("app/main.bsx");
 		let root = world

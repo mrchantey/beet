@@ -76,7 +76,7 @@ impl BindingTarget {
 			Self::Reserved(name) => {
 				let component_id = component_id_by_short_path(world, name)?;
 				// the nearest holder of the named component in the binding's
-				// lineage, the global scope's where none nearer holds one
+				// lineage, the global entity's where none nearer holds one
 				AncestorQuery::world_lineage(world, binding_entity)
 					.into_iter()
 					.find_map(|entity| {

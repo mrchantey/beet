@@ -965,7 +965,7 @@ mod test {
 	#[beet_core::test]
 	fn print_rules_shape_a_print_write() {
 		let (mut world, root) = themed(rsx! { <div><p>"words"</p></div> });
-		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules([
+		world.global_mut().get_or_init::<RuleSet>().extend_rules([
 			Rule::tag("p")
 				.with_media(MediaQuery::Print)
 				.with_canonical(FontWeight::Bold),
@@ -996,7 +996,7 @@ mod test {
 		let foreground = |options: OfficeReadOptions, look: &DirectLook| {
 			let (mut world, root) =
 				themed(rsx! { <div><p class="note">"x"</p></div> });
-			GlobalScope::get_or_init::<RuleSet>(&mut world).insert_rule(
+			world.global_mut().get_or_init::<RuleSet>().insert_rule(
 				Rule::new()
 					.with_selector(Selector::AllOf(vec![
 						Selector::tag("p"),

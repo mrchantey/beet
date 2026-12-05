@@ -21,6 +21,8 @@ pub struct RouterPlugin;
 
 impl Plugin for RouterPlugin {
 	fn build(&self, app: &mut App) {
+		// stores, secrets, themes and rules resolve by ancestry
+		app.install_types::<CorePlugin>();
 		// the table wire protocol over a mounted route (`<ServeTables
 		// prefix="tables"/>`), the table twin of `ServeBlobs`, gated as its
 		// std-only `scene_routes` module is
@@ -282,10 +284,12 @@ impl Plugin for RouterPlugin {
 			#[cfg(feature = "client_io")]
 			app.install_types::<ClientIoPlugin>();
 			// the site widgets' own rules (the app shell's scroll region, the
-			// index heading link), extending the global scope's rule set the way
+			// index heading link), extending the global entity's rule set the way
 			// the card-stack rules do, so they compose with the material set and
 			// override the bare tag rules on a tie.
-			GlobalScope::get_or_init::<RuleSet>(app.world_mut())
+			app.world_mut()
+				.global_mut()
+				.get_or_init::<RuleSet>()
 				.extend_rules(app_shell_rules())
 				.extend_rules(route_index_rules());
 			// the browser's server, declarable beside the others

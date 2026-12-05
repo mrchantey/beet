@@ -12,7 +12,8 @@
 //!
 //! # Entity Utilities
 //!
-//! - [`AncestorQuery`] - What applies to an entity, by ancestry, the [`GlobalScope`]'s where none declares it
+//! - [`AncestorQuery`] - What applies to an entity, by ancestry, the global entity's where none declares it
+//! - [`GlobalEntity`], [`Global`], [`GlobalMut`] - The global entity, its id and its components as system params
 //! - [`EntityTargetEvent`] - Events targeting specific entities
 //! - [`SubtreeTrigger`] - Fire one event across a subtree, deepest first
 //! - [`Group`] - Ordered membership beside the hierarchy, run by `RunGroup`
@@ -56,7 +57,7 @@ mod derived;
 mod despawn_after;
 mod entity_target_event;
 mod error_report;
-mod global_scope;
+mod global_entity;
 mod group;
 pub mod hook_ext;
 mod install;
@@ -95,7 +96,7 @@ pub use derived::*;
 pub use despawn_after::*;
 pub use entity_target_event::*;
 pub use error_report::*;
-pub use global_scope::*;
+pub use global_entity::*;
 pub use group::*;
 #[cfg(feature = "bevy_async")]
 pub(crate) use in_flight::*;

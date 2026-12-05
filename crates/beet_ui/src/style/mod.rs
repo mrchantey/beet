@@ -30,9 +30,9 @@
 //! are components resolved by ancestry from the entity that asks
 //! (`AncestorQuery`), never world resources, so one world holds many trees each
 //! wearing its own: a terminal session's, another package's beside the
-//! host's. The `GlobalScope` holds the defaults every tree has unless it
+//! host's. The global entity (`World::global`) holds the defaults every tree has unless it
 //! declares another, the rules every plugin registers
-//! (`GlobalScope::get_or_init::<RuleSet>`) and the global palette, which
+//! (`world.global_mut().get_or_init::<RuleSet>()`) and the global palette, which
 //! `MaterialStylePlugin` installs; a tree no theme applies to is an error,
 //! never a silent default. A subtree
 //! carrying a `Theme` gets a rule set of its own laid over the enclosing
@@ -43,7 +43,7 @@
 //! both targets. A tree built apart from where it is served, a page built per
 //! request, carries a `ScopeAnchor` at the route it was built for, and a
 //! tree that must not see the one it is mounted under, another package's
-//! hosted under a route of the host's, an anchor at the `GlobalScope`.
+//! hosted under a route of the host's, an anchor at the global entity.
 //!
 //! A rule may also be gated on a color scheme ([`Rule::scheme`](crate::prelude::Rule),
 //! `<Rule scheme="dark">`): it applies where the element's nearest

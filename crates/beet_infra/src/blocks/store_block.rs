@@ -267,7 +267,7 @@ mod test {
 	/// A world a store block resolves in: the process identity its stack
 	/// composes from, and nothing else.
 	fn world() -> World {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.init_resource::<PackageConfig>();
 		world
 	}

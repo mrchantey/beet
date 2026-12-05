@@ -445,7 +445,7 @@ mod tests {
 
 	#[beet_core::test]
 	fn test_color() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 
 		world.insert_resource(
 			CssTokenMap::default()
@@ -455,23 +455,21 @@ mod tests {
 		);
 
 		let root = world
-			.spawn((
-				GlobalScope,
-				RuleSet::default()
-					.with_token(colors::OnPrimary, tones::Primary20)
-					.unwrap()
-					.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
-					.unwrap()
-					.with_rule(
-						Rule::new()
-							.with_selector(Selector::class("color-primary"))
-							.with_token(
-								common_props::ForegroundColor,
-								colors::OnPrimary,
-							)
-							.unwrap(),
-					),
-			))
+			.global_mut()
+			.insert((RuleSet::default()
+				.with_token(colors::OnPrimary, tones::Primary20)
+				.unwrap()
+				.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
+				.unwrap()
+				.with_rule(
+					Rule::new()
+						.with_selector(Selector::class("color-primary"))
+						.with_token(
+							common_props::ForegroundColor,
+							colors::OnPrimary,
+						)
+						.unwrap(),
+				),))
 			.id();
 		let _css = world
 			.with_state::<StyleQuery, _>(|query| {
@@ -483,7 +481,7 @@ mod tests {
 	}
 	#[beet_core::test]
 	fn test_color_role() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 
 		world.insert_resource(
 			CssTokenMap::default()
@@ -496,29 +494,27 @@ mod tests {
 		);
 
 		let root = world
-			.spawn((
-				GlobalScope,
-				RuleSet::default()
-					.with_token(colors::Primary, tones::Primary80)
-					.unwrap()
-					.with_token(colors::OnPrimary, tones::Primary20)
-					.unwrap()
-					.with_value(colors::PrimaryRole, ColorRole {
-						background: colors::Primary.into(),
-						foreground: colors::OnPrimary.into(),
-					})
-					.unwrap()
-					.with_value(tones::Primary80, Color::srgb(0., 0.8, 0.))
-					.unwrap()
-					.with_value(tones::Primary20, Color::srgb(0., 0.2, 0.))
-					.unwrap()
-					.with_rule(
-						Rule::new()
-							.with_selector(Selector::class("primary-role"))
-							.with_token(ColorRoleProps, colors::PrimaryRole)
-							.unwrap(),
-					),
-			))
+			.global_mut()
+			.insert((RuleSet::default()
+				.with_token(colors::Primary, tones::Primary80)
+				.unwrap()
+				.with_token(colors::OnPrimary, tones::Primary20)
+				.unwrap()
+				.with_value(colors::PrimaryRole, ColorRole {
+					background: colors::Primary.into(),
+					foreground: colors::OnPrimary.into(),
+				})
+				.unwrap()
+				.with_value(tones::Primary80, Color::srgb(0., 0.8, 0.))
+				.unwrap()
+				.with_value(tones::Primary20, Color::srgb(0., 0.2, 0.))
+				.unwrap()
+				.with_rule(
+					Rule::new()
+						.with_selector(Selector::class("primary-role"))
+						.with_token(ColorRoleProps, colors::PrimaryRole)
+						.unwrap(),
+				),))
 			.id();
 		world
 			.with_state::<StyleQuery, _>(|query| {
@@ -532,7 +528,7 @@ mod tests {
 	/// within it, and a direct rule's declarations are `!important`.
 	#[beet_core::test]
 	fn layers_and_marks_origins() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.insert_resource(
 			CssTokenMap::default().insert(common_props::ForegroundColor),
 		);
@@ -540,19 +536,17 @@ mod tests {
 			rule.with_value(common_props::ForegroundColor, Color::BLACK)
 		};
 		let root = world
-			.spawn((
-				GlobalScope,
-				RuleSet::default().with_rules([
-					color(Rule::tag("p").with_origin(RuleOrigin::UserAgent)),
-					color(
-						Rule::tag("em")
-							.with_origin(RuleOrigin::UserAgent)
-							.with_media(MediaQuery::Print),
-					),
-					color(Rule::class("look").with_origin(RuleOrigin::Direct)),
-					color(Rule::class("theme")),
-				]),
-			))
+			.global_mut()
+			.insert((RuleSet::default().with_rules([
+				color(Rule::tag("p").with_origin(RuleOrigin::UserAgent)),
+				color(
+					Rule::tag("em")
+						.with_origin(RuleOrigin::UserAgent)
+						.with_media(MediaQuery::Print),
+				),
+				color(Rule::class("look").with_origin(RuleOrigin::Direct)),
+				color(Rule::class("theme")),
+			]),))
 			.id();
 		world
 			.with_state::<StyleQuery, _>(|query| {
@@ -572,7 +566,7 @@ mod tests {
 	/// outside it with no CSS form, which fails the whole sheet.
 	#[beet_core::test]
 	fn selecting_matches_the_whole_sheet() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.insert_resource(
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
@@ -586,16 +580,14 @@ mod tests {
 				.unwrap()
 		};
 		let root = world
-			.spawn((
-				GlobalScope,
-				RuleSet::default()
-					.with_token(colors::OnPrimary, tones::Primary20)
-					.unwrap()
-					.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
-					.unwrap()
-					.with_rule(rule("kept"))
-					.with_rule(rule("other")),
-			))
+			.global_mut()
+			.insert((RuleSet::default()
+				.with_token(colors::OnPrimary, tones::Primary20)
+				.unwrap()
+				.with_value(tones::Primary20, Color::srgb(0., 1., 0.))
+				.unwrap()
+				.with_rule(rule("kept"))
+				.with_rule(rule("other")),))
 			.id();
 		let whole = |world: &mut World| {
 			world.with_state::<StyleQuery, _>(|query| {

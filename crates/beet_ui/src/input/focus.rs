@@ -379,8 +379,10 @@ mod test {
 			FocusPlugin,
 		));
 		let ring = Color::srgb(0.1, 0.4, 0.9);
-		GlobalScope::get_or_init::<RuleSet>(app.world_mut()).extend_rules(
-			vec![
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(vec![
 				// `input:focus { border-color: <ring> }`, the focus-visible ring.
 				Rule::new()
 					.with_selector(Selector::AllOf(vec![
@@ -388,8 +390,7 @@ mod test {
 						Selector::state(ElementState::Focused),
 					]))
 					.with_value(common_props::BorderColorProp, ring),
-			],
-		);
+			]);
 		let input = app.world_mut().spawn(Element::new("input")).id();
 		// settle: resolve the unfocused style (the focus ring rule does not apply)
 		app.update();

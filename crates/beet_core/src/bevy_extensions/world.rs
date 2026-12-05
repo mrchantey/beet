@@ -42,6 +42,26 @@ pub impl World {
 		}
 	}
 
+	/// The global entity, the world's default of every component resolved by
+	/// ancestry, see [`GlobalEntity`].
+	///
+	/// # Panics
+	///
+	/// Panics where the world has none, ie lacks [`CorePlugin`].
+	#[track_caller]
+	fn global(&self) -> EntityRef<'_> { self.entity(IsGlobal::expect(self)) }
+
+	/// The global entity, mutably, see [`World::global`].
+	///
+	/// # Panics
+	///
+	/// Panics where the world has none, ie lacks [`CorePlugin`].
+	#[track_caller]
+	fn global_mut(&mut self) -> EntityWorldMut<'_> {
+		let global = IsGlobal::expect(self);
+		self.entity_mut(global)
+	}
+
 	/// Creates a new [`SystemState`] for the given system parameter type.
 	fn state<T: SystemParam>(&mut self) -> SystemState<T> {
 		SystemState::new(self)
@@ -360,18 +380,6 @@ pub impl World {
 		&mut self,
 	) -> QueryOnce<D, F> {
 		QueryOnce::new(self)
-	}
-
-	/// The first entity matching `F`, ie the one carrying a marker:
-	/// `world.find::<With<GlobalScope>>()`.
-	fn find<F: QueryFilter>(&self) -> Option<Entity> {
-		self.try_query_filtered::<Entity, F>()?.iter(self).next()
-	}
-
-	/// The `T` of the one entity matching `F`, `None` where none or several
-	/// do: `world.single::<RuleSet, With<GlobalScope>>()`.
-	fn single<T: Component, F: QueryFilter>(&self) -> Option<&T> {
-		self.try_query_filtered::<&T, F>()?.single(self).ok()
 	}
 
 	/// Returns all entities in the world.

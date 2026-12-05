@@ -24,11 +24,14 @@ pub struct CardStackPlugin;
 
 impl Plugin for CardStackPlugin {
 	fn build(&self, app: &mut App) {
-		app.register_type::<CardDeck>()
+		app.install_types::<CorePlugin>()
+			.register_type::<CardDeck>()
 			.install(SubtreeParams::declare_on::<CardDeck, CardParams>());
 		// the card-stack layout rules extend the shared rule set, as the
 		// material and style plugins do, so they compose with the material set
-		GlobalScope::get_or_init::<RuleSet>(app.world_mut())
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
 			.extend_rules(card_rules());
 		// keyboard card nav rides the terminal input layer. The message
 		// registration is idempotent and lets the system validate with no input

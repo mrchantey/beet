@@ -178,7 +178,7 @@ pub(crate) fn register_inline_rule(
 				Some(scope) => world
 					.get_mut::<RuleSet>(scope)
 					.expect("the scope carries the rule set it was found by"),
-				None => GlobalScope::get_or_init::<RuleSet>(world),
+				None => world.global_mut().get_or_init::<RuleSet>(),
 			};
 		// read before writing: a mutable touch marks the set changed, and a
 		// baked stylesheet re-bakes on that change

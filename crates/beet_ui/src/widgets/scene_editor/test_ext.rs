@@ -28,8 +28,8 @@ pub(super) const PAGE_PATH: FwdPath = fwd_path!("page.bsx");
 /// paints it over a compiled package.
 fn editor_world() -> World {
 	(
+		CorePlugin,
 		TemplatePlugin,
-		MinimalTypesPlugin,
 		DocumentPlugin,
 		BsxDefaultsPlugin,
 		FormPlugin,

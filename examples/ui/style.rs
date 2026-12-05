@@ -26,7 +26,7 @@ fn main() {
 			ServerPlugin::default(),
 			material::MaterialStylePlugin,
 			|app: &mut App| {
-				GlobalScope::insert(app.world_mut(), material::Theme {
+				app.world_mut().global_mut().insert(material::Theme {
 					color: palettes::basic::YELLOW.into(),
 					..default()
 				});

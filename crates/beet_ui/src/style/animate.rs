@@ -140,25 +140,28 @@ mod test {
 	fn transition_world() -> (World, Entity) {
 		let mut world = CharcellPlugin::world();
 		world.init_resource::<Time>();
-		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
-			Rule::class("box")
-				.with_value(
-					common_props::TransitionDurationProp,
-					Duration::from_secs(1),
-				)
-				.with_value(
-					common_props::TransitionEaseProp,
-					EaseFunction::Linear,
+		world
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(vec![
+				Rule::class("box")
+					.with_value(
+						common_props::TransitionDurationProp,
+						Duration::from_secs(1),
+					)
+					.with_value(
+						common_props::TransitionEaseProp,
+						EaseFunction::Linear,
+					),
+				Rule::class("a").with_value(
+					common_props::ForegroundColor,
+					Color::srgb(0., 0., 0.),
 				),
-			Rule::class("a").with_value(
-				common_props::ForegroundColor,
-				Color::srgb(0., 0., 0.),
-			),
-			Rule::class("b").with_value(
-				common_props::ForegroundColor,
-				Color::srgb(1., 1., 1.),
-			),
-		]);
+				Rule::class("b").with_value(
+					common_props::ForegroundColor,
+					Color::srgb(1., 1., 1.),
+				),
+			]);
 		world.spawn((
 			Buffer::new(UVec2::new(8, 2)).into_double_buffer(),
 			rsx! { <div class="box a">"x"</div> },

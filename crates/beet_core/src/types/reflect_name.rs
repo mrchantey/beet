@@ -77,7 +77,7 @@ impl ReflectName {
 
 	/// The entity holding the value this names for `entity`, with its
 	/// [`ComponentId`]: the nearest scope carrying it as a component
-	/// ([`AncestorQuery::world_lineage`], the [`GlobalScope`] last), else the world's
+	/// ([`AncestorQuery::world_lineage`], the global entity last), else the world's
 	/// resource. `None` where it names no registered component or resource, or
 	/// nothing holds one.
 	pub fn holder(

@@ -200,11 +200,9 @@ pub(super) fn schema_field<'a>(
 		// dispatches on the schema in place, by name, by type or by document
 		ValueSchema::Ref(schema_ref) => {
 			match resolver.follow(schema_ref) {
-				Some(resolved) => {
-					schema_field(
-						resolver, resolved, field, caption, write, depth,
-					)
-				}
+				Some(resolved) => schema_field(
+					resolver, resolved, field, caption, write, depth,
+				),
 				// still arriving, or never coming: loud, not silently empty
 				None => uneditable(schema, field, caption),
 			}

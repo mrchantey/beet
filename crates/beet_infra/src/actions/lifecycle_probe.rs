@@ -96,7 +96,7 @@ mod tests {
 	// layout), not only from a sibling.
 	#[beet_core::test]
 	fn store_resolves_from_own_entity() {
-		let mut world = BootstrapPlugin.into_world();
+		let mut world = (CorePlugin, BootstrapPlugin).into_world();
 		let entity = world.spawn((Stack::default(), BlobStore::temp())).id();
 		world.with_state::<StackQuery, _>(|query| {
 			query.store(entity).is_ok().xpect_true();

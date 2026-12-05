@@ -105,7 +105,7 @@ impl ThemeTones {
 	/// The tones `entity` resolves by ancestry, for code holding a `&World`.
 	///
 	/// ## Errors
-	/// Errors when nothing in its lineage, the global scope included, carries
+	/// Errors when nothing in its lineage, the global entity included, carries
 	/// them, ie a world without
 	/// [`MaterialStylePlugin`](crate::style::material::MaterialStylePlugin).
 	pub fn of(world: &World, entity: Entity) -> Result<&Self> {

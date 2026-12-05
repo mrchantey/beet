@@ -1149,8 +1149,7 @@ mod group_test {
 
 	/// Build `markup` into a world that registers the membership types.
 	fn build(markup: &str) -> (World, Entity) {
-		let mut world =
-			(ScenePlugin, DocumentPlugin, MinimalTypesPlugin).into_world();
+		let mut world = (CorePlugin, ScenePlugin, DocumentPlugin).into_world();
 		let body = BsxParser::body(&world, markup).unwrap();
 		let root = world.spawn_template(body).unwrap().id();
 		world.flush();
@@ -1196,7 +1195,7 @@ mod group_test {
 	#[beet_core::test]
 	fn a_template_prop_names_the_referenced_entity() {
 		let mut app = App::new();
-		app.add_plugins((ScenePlugin, DocumentPlugin, MinimalTypesPlugin))
+		app.add_plugins((CorePlugin, ScenePlugin, DocumentPlugin))
 			.install_types::<JoinsGroup>();
 		let mut world = core::mem::take(app.world_mut());
 		let body = BsxParser::body(

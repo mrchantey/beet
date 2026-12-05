@@ -30,11 +30,11 @@ mod app_exit;
 #[cfg(feature = "bevy_color")]
 mod color;
 mod commands;
+mod core_plugin;
 mod entity;
 mod hierarchy;
 #[cfg(feature = "bevy_keyboard")]
 mod key;
-mod minimal_types_plugin;
 mod plugin;
 mod quat;
 mod relationship;
@@ -49,11 +49,11 @@ pub use app_exit::*;
 #[cfg(feature = "bevy_color")]
 pub use color::*;
 pub use commands::*;
+pub use core_plugin::*;
 pub use entity::*;
 pub use hierarchy::*;
 #[cfg(feature = "bevy_keyboard")]
 pub use key::*;
-pub use minimal_types_plugin::*;
 pub use plugin::*;
 pub use quat::*;
 pub use relationship::*;

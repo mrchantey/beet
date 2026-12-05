@@ -5,7 +5,7 @@ use beet_core::prelude::*;
 #[cfg(feature = "serde")]
 use bevy::reflect::Typed;
 
-/// A store of style [`Rule`]s, scoped by ancestry: the [`GlobalScope`]'s holds
+/// A store of style [`Rule`]s, scoped by ancestry: the global entity's holds
 /// every rule a plugin registers, and a subtree declaring its own lays it over
 /// the enclosing scope's, so its rules, and the `:root` tones its
 /// [`Theme`](crate::prelude::Theme) writes, apply under it alone.
@@ -20,11 +20,11 @@ use bevy::reflect::Typed;
 ///
 /// # Layers
 ///
-/// An element resolves through every rule set from the global scope's to its
+/// An element resolves through every rule set from the global entity's to its
 /// nearest ([`AncestorQuery::get_entities`]), as if they were one sheet in that order:
 /// a nearer layer's matching rule wins a tie with an outer one's, and its
 /// default declarations shadow the outer defaults key by key. A plugin
-/// extends the global one ([`GlobalScope::get_or_init`]), and a rule declared in a
+/// extends the global one (`world.global_mut().get_or_init::<RuleSet>()`), and a rule declared in a
 /// tree (a `<Rule>`, an inline class) lands in the nearest layer, so another
 /// package's subtree never sees it.
 #[derive(Debug, Clone, Reflect, Component)]
@@ -353,7 +353,7 @@ pub struct CascadeMemo {
 	/// index in that layer, outermost layer first, in source order.
 	matched_rules: HashMap<Entity, Vec<(Entity, usize)>>,
 	/// entity -> the scope entities of the rule sets it resolves through,
-	/// outermost (the global scope's) first.
+	/// outermost (the global entity's) first.
 	layers: HashMap<Entity, Vec<Entity>>,
 	/// query [`Entity`] -> its nearest-ancestor element entity, so the
 	/// `get_in_ancestors` walk + [`ElementView`] build runs once per entity
@@ -486,7 +486,7 @@ impl RuleSetQuery<'_, '_> {
 	}
 
 	/// The scope entities of the rule sets `entity` resolves through,
-	/// outermost (the global scope's) first: its scope's
+	/// outermost (the global entity's) first: its scope's
 	/// ([`AncestorQuery::next`]), with its own laid over them where it carries
 	/// one, memoized so a tree walks each scope once.
 	fn layers(&self, entity: Entity, memo: &mut CascadeMemo) -> Vec<Entity> {
@@ -744,18 +744,18 @@ mod tests {
 
 	#[beet_core::test]
 	fn cascade() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		// `Bar`'s value lives in the `:root` default rule (the lowest-priority
 		// fallback); `Foo` points at `Bar` from a matching rule.
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_value(Bar, 3u32).unwrap().with_rule(
+		world.global_mut().insert((RuleSet::default()
+			.with_value(Bar, 3u32)
+			.unwrap()
+			.with_rule(
 				Rule::new()
 					.with_selector(Selector::Any)
 					.with_token(Foo, Bar)
 					.unwrap(),
-			),
-		));
+			),));
 		let mut entity = world.spawn(rsx! { <div/> });
 
 		// a matching (non-default) rule is found directly by `cascade`
@@ -805,18 +805,15 @@ mod tests {
 	// a direct child matches, a grandchild and main itself do not.
 	#[beet_core::test]
 	fn child_combinator_cascade() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(
-				Rule::new()
-					.with_selector(Selector::child(
-						Selector::tag("main"),
-						Selector::Any,
-					))
-					.with_value(Foo, 1u32),
-			),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default().with_rule(
+			Rule::new()
+				.with_selector(Selector::child(
+					Selector::tag("main"),
+					Selector::Any,
+				))
+				.with_value(Foo, 1u32),
+		),));
 		world.spawn(rsx! { <main><span><em/></span></main> });
 		let (span, em, main) = (
 			tag_entity(&mut world, "span"),
@@ -852,11 +849,10 @@ mod tests {
 	// evaluates the serialized `@media` instead).
 	#[beet_core::test]
 	fn max_width_cascade() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(max_width_rule()),
-		));
+		let mut world = CorePlugin::world();
+		world
+			.global_mut()
+			.insert((RuleSet::default().with_rule(max_width_rule()),));
 		let narrow = div_under_viewport(&mut world, 640.);
 		let exact = div_under_viewport(&mut world, 1024.);
 		let wide = div_under_viewport(&mut world, 1600.);
@@ -870,16 +866,13 @@ mod tests {
 	/// Whether a rule gated on `media` selects a div under a surface
 	/// declaring `medium`, and under no surface resolved for `medium`.
 	fn selects_in(media: MediaQuery, medium: Medium) -> (bool, bool) {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(
-				Rule::new()
-					.with_media(media)
-					.with_selector(Selector::Any)
-					.with_value(Foo, 1u32),
-			),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default().with_rule(
+			Rule::new()
+				.with_media(media)
+				.with_selector(Selector::Any)
+				.with_value(Foo, 1u32),
+		),));
 		let surface = world.spawn((medium, children![rsx! { <div/> }])).id();
 		let div = world.entity(surface).get::<Children>().unwrap()[0];
 		let unhosted = world.spawn(rsx! { <div/> }).id();
@@ -911,16 +904,13 @@ mod tests {
 		selects_in(MediaQuery::Screen, Medium::Screen).xpect_eq((true, true));
 		selects_in(MediaQuery::ReducedMotion, Medium::Screen)
 			.xpect_eq((false, false));
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(
-				Rule::new()
-					.with_media(MediaQuery::Terminal)
-					.with_selector(Selector::Any)
-					.with_value(Foo, 1u32),
-			),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default().with_rule(
+			Rule::new()
+				.with_media(MediaQuery::Terminal)
+				.with_selector(Selector::Any)
+				.with_value(Foo, 1u32),
+		),));
 		let unhosted = world.spawn(rsx! { <div/> }).id();
 		selects(&mut world, unhosted).xpect_true();
 	}
@@ -929,11 +919,10 @@ mod tests {
 	/// terminal's viewport.
 	#[beet_core::test]
 	fn max_width_against_a_print_viewport() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(max_width_rule()),
-		));
+		let mut world = CorePlugin::world();
+		world
+			.global_mut()
+			.insert((RuleSet::default().with_rule(max_width_rule()),));
 		let div = world.spawn(rsx! { <div/> }).id();
 		let resolves = |world: &mut World, width_px: f32| {
 			world.with_state::<RuleSetQuery, _>(|query| {
@@ -958,37 +947,34 @@ mod tests {
 	/// `Direct` rule beats an author rule of higher specificity.
 	#[beet_core::test]
 	fn origins_rank_before_specificity() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default()
-				.with_rule(
-					Rule::new()
-						.with_origin(RuleOrigin::Direct)
-						.with_selector(Selector::class("direct"))
-						.with_value(Foo, 3u32),
-				)
-				.with_rule(
-					Rule::new()
-						.with_selector(Selector::AllOf(vec![
-							Selector::tag("p"),
-							Selector::class("theme"),
-							Selector::class("direct"),
-						]))
-						.with_value(Foo, 2u32),
-				)
-				.with_rule(
-					Rule::new()
-						.with_origin(RuleOrigin::UserAgent)
-						.with_selector(Selector::tag("em"))
-						.with_value(Bar, 1u32),
-				)
-				.with_rule(
-					Rule::new()
-						.with_selector(Selector::Any)
-						.with_value(Bar, 2u32),
-				),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default()
+			.with_rule(
+				Rule::new()
+					.with_origin(RuleOrigin::Direct)
+					.with_selector(Selector::class("direct"))
+					.with_value(Foo, 3u32),
+			)
+			.with_rule(
+				Rule::new()
+					.with_selector(Selector::AllOf(vec![
+						Selector::tag("p"),
+						Selector::class("theme"),
+						Selector::class("direct"),
+					]))
+					.with_value(Foo, 2u32),
+			)
+			.with_rule(
+				Rule::new()
+					.with_origin(RuleOrigin::UserAgent)
+					.with_selector(Selector::tag("em"))
+					.with_value(Bar, 1u32),
+			)
+			.with_rule(
+				Rule::new()
+					.with_selector(Selector::Any)
+					.with_value(Bar, 2u32),
+			),));
 		world.spawn(rsx! {
 			<div>
 				<p class="theme direct"/>
@@ -1012,11 +998,10 @@ mod tests {
 	// resolves the surface that renders it across the transclusion boundary.
 	#[beet_core::test]
 	fn max_width_crosses_portals() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(max_width_rule()),
-		));
+		let mut world = CorePlugin::world();
+		world
+			.global_mut()
+			.insert((RuleSet::default().with_rule(max_width_rule()),));
 		let content = world.spawn(rsx! { <div/> }).id();
 		world.spawn((MediaViewport::new(640., 768.), children![Portal::new(
 			content
@@ -1027,18 +1012,15 @@ mod tests {
 	// the descendant combinator `main em` matches at any depth, unlike `>`.
 	#[beet_core::test]
 	fn descendant_combinator_cascade() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(
-				Rule::new()
-					.with_selector(Selector::descendant(
-						Selector::tag("main"),
-						Selector::tag("em"),
-					))
-					.with_value(Foo, 1u32),
-			),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default().with_rule(
+			Rule::new()
+				.with_selector(Selector::descendant(
+					Selector::tag("main"),
+					Selector::tag("em"),
+				))
+				.with_value(Foo, 1u32),
+		),));
 		world.spawn(rsx! { <main><span><em/></span></main> });
 		let (em, span) =
 			(tag_entity(&mut world, "em"), tag_entity(&mut world, "span"));
@@ -1052,18 +1034,15 @@ mod tests {
 	/// `remove` exactly as it matches the collection's `add`.
 	#[beet_core::test]
 	fn descendant_combinator_crosses_a_disclosure() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default().with_rule(
-				Rule::new()
-					.with_selector(Selector::descendant(
-						Selector::tag("form"),
-						Selector::tag("button"),
-					))
-					.with_value(Foo, 1u32),
-			),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default().with_rule(
+			Rule::new()
+				.with_selector(Selector::descendant(
+					Selector::tag("form"),
+					Selector::tag("button"),
+				))
+				.with_value(Foo, 1u32),
+		),));
 		world.spawn(rsx! {
 			<form>
 				<details open><summary>"row"</summary><button>"remove"</button></details>
@@ -1083,14 +1062,11 @@ mod tests {
 	/// global one's still reach it, and a sibling sees only the global one.
 	#[beet_core::test]
 	fn layers_scope_by_ancestry() {
-		let mut world = World::new();
-		world.spawn((
-			GlobalScope,
-			RuleSet::default()
-				.with_value(Bar, 1u32)
-				.unwrap()
-				.with_rule(Rule::tag("em").with_value(Foo, 1u32)),
-		));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert((RuleSet::default()
+			.with_value(Bar, 1u32)
+			.unwrap()
+			.with_rule(Rule::tag("em").with_value(Foo, 1u32)),));
 		let scoped = world
 			.spawn((
 				RuleSet::default()
@@ -1120,8 +1096,8 @@ mod tests {
 	/// subtree's rule set, never the global one.
 	#[beet_core::test]
 	fn inline_rules_land_in_the_nearest_layer() {
-		let mut world = World::new();
-		world.spawn((GlobalScope, RuleSet::default()));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert(RuleSet::default());
 		let scoped = world.spawn(RuleSet::default()).id();
 		world.spawn((ChildOf(scoped), Element::new("div"), inline_class![(
 			Foo, 3u32
@@ -1134,7 +1110,8 @@ mod tests {
 			.count()
 			.xpect_eq(1);
 		world
-			.single::<RuleSet, With<GlobalScope>>()
+			.global()
+			.get::<RuleSet>()
 			.unwrap()
 			.rules()
 			.count()

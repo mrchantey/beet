@@ -685,7 +685,7 @@ mod test {
 	/// template, and `Shield` when `full`.
 	fn world(full: bool) -> World {
 		let mut app = App::new();
-		app.add_plugins((ScenePlugin, MinimalTypesPlugin))
+		app.add_plugins((CorePlugin, ScenePlugin))
 			.install_types::<Badge>();
 		let world = core::mem::take(app.world_mut());
 		{

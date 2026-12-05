@@ -152,7 +152,7 @@ mod test {
 	) -> (World, Entity, BlobStore) {
 		let mut world =
 			(AsyncPlugin, material::MaterialStylePlugin).into_world();
-		GlobalScope::insert(&mut world, theme);
+		world.global_mut().insert(theme);
 		world.flush();
 		let store = BlobStore::temp();
 		let entity = world
@@ -200,7 +200,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(Freshness::Fresh);
 		// a new theme is new tones, read as the freshness is checked
-		GlobalScope::insert(&mut world, Theme::default());
+		world.global_mut().insert(Theme::default());
 		world.flush();
 		ensure(&mut world, entity, &store)
 			.await
@@ -239,7 +239,7 @@ mod test {
 		)
 		.unwrap()
 		.xpect_eq(format!("<rect fill=\"{fill}\"/>"));
-		GlobalScope::insert(&mut world, Theme::default());
+		world.global_mut().insert(Theme::default());
 		world.flush();
 		ensure(&mut world, entity, &store)
 			.await

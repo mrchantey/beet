@@ -1036,10 +1036,7 @@ mod test {
 	/// suite edits, answering the editor's root.
 	#[cfg(feature = "scene")]
 	async fn scene_editor_page(app: &mut App) -> Entity {
-		app.add_plugins((
-			MinimalTypesPlugin,
-			beet_scene::prelude::SceneStorePlugin,
-		));
+		app.add_plugins((CorePlugin, beet_scene::prelude::SceneStorePlugin));
 		let world = core::mem::take(app.world_mut());
 		let (world, _) = crate::widgets::scene_editor::test_ext::editor_in(
 			world,

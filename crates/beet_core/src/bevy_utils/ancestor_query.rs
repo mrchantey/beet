@@ -1,5 +1,5 @@
 //! The ancestor traversal: what applies to an entity is declared on it or the
-//! nearest of its ancestors, else on the [`GlobalScope`].
+//! nearest of its ancestors, else on the global entity ([`World::global`]).
 //!
 //! One world hosts many trees that each want their own store, secrets,
 //! provider address or theme, so such a component is declared on the root of
@@ -13,10 +13,10 @@
 //! - **next**: where an entity's lookups continue, its [`ScopeAnchor`], else
 //!   its parent. A tree built apart from the place it belongs to, ie a page
 //!   built per request for a route, is anchored there; an anchor at the
-//!   [`GlobalScope`] isolates a tree mounted under another, ie a package
+//!   global entity isolates a tree mounted under another, ie a package
 //!   hosted under a route of the host's.
 //! - **lineage**: an entity, then each `next`, stopping at the first entity
-//!   revisited, then the [`GlobalScope`] where the walk did not reach it.
+//!   revisited, then the global entity where the walk did not reach it.
 //!
 //! A lookup reads the first entity of the lineage matching, a layered read
 //! ([`AncestorQuery::get_entities`]) every one, nearest first.
@@ -26,7 +26,7 @@
 //! 	widget --> page[page root, ScopeAnchor]
 //! 	page -. anchor .-> route
 //! 	route --> router
-//! 	router -. walk ends .-> global[GlobalScope]
+//! 	router -. walk ends .-> global[global entity]
 //! ```
 use crate::prelude::*;
 use bevy::ecs::query::QueryData;
@@ -37,15 +37,15 @@ use bevy::ecs::system::SystemParam;
 /// lineage matching, see the [module docs](self).
 ///
 /// The scoped counterpart of a resource: `AncestorQuery<&Theme>` reads the
-/// theme a subtree declares on its root, and the [`GlobalScope`]'s for a tree
+/// theme a subtree declares on its root, and the global entity's for a tree
 /// declaring none.
 ///
 /// ```
 /// # use beet_core::prelude::*;
 /// #[derive(Debug, PartialEq, Component)]
 /// struct Ink(&'static str);
-/// let mut world = World::new();
-/// GlobalScope::insert(&mut world, Ink("black"));
+/// let mut world = CorePlugin::world();
+/// world.global_mut().insert(Ink("black"));
 /// let plain = world.spawn_empty().id();
 /// let red = world.spawn((Ink("red"), children![()])).id();
 /// let child = world.entity(red).get::<Children>().unwrap()[0];
@@ -65,7 +65,7 @@ pub struct AncestorQuery<
 	parents: Query<'w, 's, &'static ChildOf>,
 	attributes: Query<'w, 's, &'static AttributeOf>,
 	anchors: Query<'w, 's, &'static ScopeAnchor>,
-	global: GlobalScopeEntity,
+	global: GlobalEntity,
 }
 
 impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
@@ -82,7 +82,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 	}
 
 	/// `entity` then each entity a lookup visits after it, stopping at the
-	/// first revisited, the [`GlobalScope`] never appended.
+	/// first revisited, the global entity never appended.
 	pub fn ancestors_inclusive(
 		&self,
 		entity: Entity,
@@ -118,8 +118,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 			.any(|scope| self.query.contains(scope))
 	}
 
-	/// The [`GlobalScope`]'s entity, spawned as the query initializes where
-	/// the world had none.
+	/// The global entity ([`World::global`]).
 	pub fn global_entity(&self) -> Entity { self.global.entity() }
 
 	/// The underlying query, ie to read an entity
@@ -134,7 +133,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 			.find(|scope| self.query.contains(*scope))
 			.ok_or_else(|| {
 				bevyhow!(
-					"neither entity {entity}, its ancestors nor the global scope carry `{}`",
+					"neither entity {entity}, its ancestors nor the global entity carry `{}`",
 					TypeName::of::<D>().short()
 				)
 			})
@@ -177,7 +176,7 @@ impl<'w, 's, D: 'static + QueryData, F: 'static + QueryFilter>
 			.collect()
 	}
 
-	/// The [`GlobalScope`]'s `D`.
+	/// The global entity's `D`.
 	pub fn global(
 		&self,
 	) -> Result<<<D as QueryData>::ReadOnly as QueryData>::Item<'_, 's>> {
@@ -199,8 +198,11 @@ impl AncestorQuery<'static, 'static> {
 	}
 
 	/// [`AncestorQuery::lineage`] over a `&World`, for code outside a system,
-	/// ie a hook or a read by reflection, without the [`GlobalScope`] where no
-	/// plugin or system has spawned it yet.
+	/// ie a hook or a read by reflection.
+	///
+	/// # Panics
+	///
+	/// Panics where the world has no global entity, ie lacks [`CorePlugin`].
 	pub fn world_lineage(world: &World, entity: Entity) -> Vec<Entity> {
 		let mut lineage = vec![entity];
 		let mut current = entity;
@@ -220,10 +222,8 @@ impl AncestorQuery<'static, 'static> {
 			lineage.push(next);
 			current = next;
 		}
-		if let Some(global) = world
-			.find::<With<GlobalScope>>()
-			.filter(|global| !lineage.contains(global))
-		{
+		let global = IsGlobal::expect(world);
+		if !lineage.contains(&global) {
 			lineage.push(global);
 		}
 		lineage
@@ -253,7 +253,7 @@ impl AncestorQuery<'static, 'static> {
 /// On the root of a tree built apart from where it belongs, ie a page built
 /// per request for a route: the entity its lookups continue from, so the tree
 /// reads what applies there. Wins over the entity's parent, so an anchor at
-/// the [`GlobalScope`] isolates a tree mounted under another.
+/// the global entity isolates a tree mounted under another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component)]
 pub struct ScopeAnchor(#[entities] pub Entity);
 
@@ -264,10 +264,10 @@ mod test {
 	#[derive(Debug, PartialEq, Component)]
 	struct Ink(u32);
 
-	/// A world whose global scope inks `0`.
+	/// A world whose global entity inks `0`.
 	fn world() -> World {
-		let mut world = World::new();
-		GlobalScope::insert(&mut world, Ink(0));
+		let mut world = CorePlugin::world();
+		world.global_mut().insert(Ink(0));
 		world
 	}
 
@@ -308,16 +308,16 @@ mod test {
 			leaf,
 			page,
 			place,
-			world.find::<With<GlobalScope>>().unwrap(),
+			world.global().id(),
 		]);
 	}
 
-	/// An anchor at the global scope cuts a tree off from the one it is
+	/// An anchor at the global entity cuts a tree off from the one it is
 	/// mounted under.
 	#[crate::test]
 	fn an_anchor_at_the_global_isolates() {
 		let mut world = world();
-		let global = world.find::<With<GlobalScope>>().unwrap();
+		let global = world.global().id();
 		let host = world.spawn(Ink(4)).id();
 		let hosted = world.spawn((ChildOf(host), ScopeAnchor(global))).id();
 		let leaf = world.spawn(ChildOf(hosted)).id();
@@ -348,7 +348,7 @@ mod test {
 
 	#[crate::test]
 	fn an_empty_global_reads_nothing() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let entity = world.spawn_empty().id();
 		ink(&mut world, entity).xpect_none();
 	}

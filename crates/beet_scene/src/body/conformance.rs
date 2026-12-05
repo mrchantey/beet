@@ -7,7 +7,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A world that can round-trip a named hierarchy.
-fn world() -> World { <(ScenePlugin, MinimalTypesPlugin)>::world() }
+fn world() -> World { <(CorePlugin, ScenePlugin)>::world() }
 
 /// A parent with two named children, the smallest tree with hierarchy,
 /// order and a cross-entity reference.

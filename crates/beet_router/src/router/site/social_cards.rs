@@ -1466,7 +1466,7 @@ mod test {
 		ensure(&mut world, cards, &store)
 			.await
 			.xpect_eq(Freshness::Revalued("assets/og/about.png".into()));
-		GlobalScope::insert(&mut world, Theme {
+		world.global_mut().insert(Theme {
 			color: Color::srgb(0.5, 0.2, 0.8),
 			..default()
 		});

@@ -510,7 +510,10 @@ mod test {
 		offset: IVec2,
 	) -> Buffer {
 		let mut world = CharcellPlugin::world();
-		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(rules);
+		world
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(rules);
 		let body: String = (0..lines)
 			.map(|i| format!("r{i}"))
 			.collect::<Vec<_>>()
@@ -601,12 +604,15 @@ mod test {
 	#[beet_core::test]
 	fn horizontal_scroll_shifts_content() {
 		let mut world = CharcellPlugin::world();
-		GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
-			Rule::class("scroller")
-				.with_value(common_props::Width, Length::Rem(6.))
-				.with_value(common_props::Height, Length::Rem(3.))
-				.with_value(common_props::OverflowXProp, Overflow::Scroll),
-		]);
+		world
+			.global_mut()
+			.get_or_init::<RuleSet>()
+			.extend_rules(vec![
+				Rule::class("scroller")
+					.with_value(common_props::Width, Length::Rem(6.))
+					.with_value(common_props::Height, Length::Rem(3.))
+					.with_value(common_props::OverflowXProp, Overflow::Scroll),
+			]);
 		let root = world
 			.spawn((
 				Buffer::new(UVec2::new(20, 6)).into_double_buffer(),
@@ -644,32 +650,36 @@ mod test {
 	/// covering it; a container whose content fits reserves nothing.
 	#[beet_core::test]
 	fn horizontal_bar_adds_a_row_below_auto_height_content() {
-		let render = |body: &str| {
-			let mut world = CharcellPlugin::world();
-			GlobalScope::get_or_init::<RuleSet>(&mut world).extend_rules(vec![
-				Rule::class("scroller")
-					.with_value(common_props::OverflowXProp, Overflow::Auto),
-			]);
-			let body = body.to_string();
-			let root = world
-				.spawn((
-					Buffer::new(UVec2::new(10, 6)).into_double_buffer(),
-					rsx! {
-						<div>
-							<div class="scroller"><pre>{body}</pre></div>
-							<p>"after"</p>
-						</div>
-					},
-				))
-				.id();
-			world.run_schedule(PostParseTree);
-			world
-				.entity_mut(root)
-				.take::<DoubleBuffer>()
-				.unwrap()
-				.into_buffer()
-				.render_plain()
-		};
+		let render =
+			|body: &str| {
+				let mut world = CharcellPlugin::world();
+				world
+					.global_mut()
+					.get_or_init::<RuleSet>()
+					.extend_rules(vec![Rule::class("scroller").with_value(
+						common_props::OverflowXProp,
+						Overflow::Auto,
+					)]);
+				let body = body.to_string();
+				let root = world
+					.spawn((
+						Buffer::new(UVec2::new(10, 6)).into_double_buffer(),
+						rsx! {
+							<div>
+								<div class="scroller"><pre>{body}</pre></div>
+								<p>"after"</p>
+							</div>
+						},
+					))
+					.id();
+				world.run_schedule(PostParseTree);
+				world
+					.entity_mut(root)
+					.take::<DoubleBuffer>()
+					.unwrap()
+					.into_buffer()
+					.render_plain()
+			};
 		// wide: both content rows show, then the bar, then the next block
 		let wide = render("ABCDEFGHIJKLMNOP\nQRSTUVWXYZ012345");
 		let rows: Vec<&str> = wide.lines().map(str::trim_end).collect();

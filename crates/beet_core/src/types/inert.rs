@@ -18,7 +18,7 @@ use crate::prelude::*;
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let mut world = World::new();
+/// let mut world = CorePlugin::world();
 /// let root = world.spawn(Inert).id();
 /// let child = world.spawn(ChildOf(root)).id();
 /// world

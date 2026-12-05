@@ -789,7 +789,7 @@ mod test {
 	async fn regenerates_a_rebrand() {
 		let (mut world, entity, store) = setup(png(512, 512, 0));
 		ensure(&mut world, entity, &store).await;
-		GlobalScope::insert(&mut world, Theme {
+		world.global_mut().insert(Theme {
 			primary: Some(Color::srgb_u8(0xaa, 0x22, 0x00)),
 			..default()
 		});

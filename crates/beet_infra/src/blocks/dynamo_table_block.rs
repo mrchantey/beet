@@ -201,7 +201,7 @@ mod test {
 	/// the generic store attach serves a table exactly as it serves a bucket.
 	#[beet_core::test]
 	fn projects_a_dynamo_root() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.init_resource::<PackageConfig>();
 		let stack = world
 			.spawn((

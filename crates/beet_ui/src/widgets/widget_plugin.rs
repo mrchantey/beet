@@ -14,6 +14,7 @@ use beet_core::prelude::*;
 /// BSX `<Head/>` or a serialized scene) builds the widget. Added by
 /// [`BsxDefaultsPlugin`](crate::prelude::BsxDefaultsPlugin).
 pub(crate) fn widget_plugin(app: &mut App) {
+	app.install_types::<CorePlugin>();
 	// `controls::button::Button` is qualified so it resolves to this crate's
 	// widget rather than the bevy_ui `Button` that leaks through
 	// `beet_core::prelude` when `bevy_default` is co-enabled.
@@ -105,10 +106,12 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// (the charcell clipboard). `install_types` is idempotent, so a charcell app
 	// installing it directly still gets exactly one.
 	app.install_types::<ToastPlugin>();
-	// register the `RenderConsole` rules into the global scope's rule set at build time, so
+	// register the `RenderConsole` rules into the global entity's rule set at build time, so
 	// `<Stylesheet>` emits them without coupling a generic widget to the material
 	// `classes` module (the line classes are set by `render_console.js`).
-	GlobalScope::get_or_init::<RuleSet>(app.world_mut())
+	app.world_mut()
+		.global_mut()
+		.get_or_init::<RuleSet>()
 		.extend_rules(super::debug::render_console::console_rules());
 	#[cfg(feature = "net")]
 	app.install_types::<Analytics>();

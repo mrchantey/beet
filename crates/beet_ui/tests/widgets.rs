@@ -250,7 +250,7 @@ fn head_marks_noindex() {
 #[beet_core::test]
 fn head_tints_with_the_theme() {
 	let mut world = layout_world();
-	GlobalScope::insert(&mut world, Theme {
+	world.global_mut().insert(Theme {
 		color: Srgba::hex("#006c4f").unwrap().into(),
 		..default()
 	});

@@ -13,7 +13,7 @@ pub struct SecretsPlugin;
 
 impl Plugin for SecretsPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<VaultPlugin>()
+		app.install_types::<(CorePlugin, VaultPlugin)>()
 			.register_type::<Secrets>()
 			.register_type::<SecretRole>()
 			.add_observer(load_on_insert)

@@ -15,7 +15,7 @@ pub struct StyleQuery<'w, 's> {
 }
 
 impl StyleQuery<'_, '_> {
-	/// The [`GlobalScope`]'s entity, whose rule set a tree declaring none
+	/// The global entity ([`World::global`]), whose rule set a tree declaring none
 	/// bakes.
 	pub fn global(&self) -> Entity { self.rule_sets.global_entity() }
 

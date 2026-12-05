@@ -19,6 +19,30 @@ pub impl<'a> EntityRef<'a> {
 /// Extension trait adding utility methods to [`EntityWorldMut`].
 #[extend::ext(name=EntityWorldMutExt)]
 pub impl<'a> EntityWorldMut<'a> {
+	/// This entity's `T`, its default inserted where absent, ie how a plugin
+	/// extends the global entity's rule set.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// #[derive(Default, Component)]
+	/// struct Count(u32);
+	/// let mut world = CorePlugin::world();
+	/// world.global_mut().get_or_init::<Count>().0 += 1;
+	/// world.global_mut().get_or_init::<Count>().0.xpect_eq(1);
+	/// ```
+	///
+	/// Consumes the entity like [`EntityWorldMut::into_mut`], so the
+	/// component outlives a temporary `world.global_mut()`.
+	fn get_or_init<T: Default + Component<Mutability = Mutable>>(
+		mut self,
+	) -> Mut<'a, T> {
+		if !self.contains::<T>() {
+			self.insert(T::default());
+		}
+		self.into_mut::<T>()
+			.expect("inserted when absent, and a component is never refused")
+	}
+
 	/// Gets all children as a [`Vec<EntityRef>`].
 	fn children(self) -> Vec<EntityRef<'a>> { self.related::<Children>() }
 

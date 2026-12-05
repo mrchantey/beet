@@ -32,7 +32,9 @@ impl Plugin for StylePlugin {
 
 		// terminal/char-cell defaults for prose elements (em → italic,
 		// a → underline, …), expressed as ordinary tag rules.
-		GlobalScope::get_or_init::<RuleSet>(app.world_mut())
+		app.world_mut()
+			.global_mut()
+			.get_or_init::<RuleSet>()
 			.extend_rules(default_element_rules());
 
 		// the cascade, with the fence passes ahead of it: a diagram is drawn
@@ -56,7 +58,7 @@ impl Plugin for StylePlugin {
 			// auto` for a script to read, the cascade always resolves a mode, and
 			// every paint role has its material color for the svg's `var()`s
 			let mut rules =
-				GlobalScope::get_or_init::<RuleSet>(app.world_mut());
+				app.world_mut().global_mut().get_or_init::<RuleSet>();
 			rules.default_rule_mut().push_declarations(
 				diagram_paint_defaults().with_canonical(DiagramRender::Auto),
 			);
@@ -83,7 +85,7 @@ impl Plugin for StylePlugin {
 			// further setup: each class rule redirects `color` to a syntax
 			// token whose value lives in the root rule's declarations.
 			let mut rules =
-				GlobalScope::get_or_init::<RuleSet>(app.world_mut());
+				app.world_mut().global_mut().get_or_init::<RuleSet>();
 			rules.default_rule_mut().push_declarations(
 				Rule::new().with_extend(syntax::default_scheme()),
 			);

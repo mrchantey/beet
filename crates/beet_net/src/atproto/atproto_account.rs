@@ -203,7 +203,7 @@ mod test {
 
 	#[beet_core::test]
 	fn finds_one_account_by_display_name() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		world.spawn(account("Pete"));
 		world.spawn(account("Beet"));
 		world.spawn(account("Beet"));

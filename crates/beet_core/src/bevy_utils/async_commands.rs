@@ -115,6 +115,8 @@ impl Plugin for AsyncPlugin {
 		});
 
 		app.install(MainSchedulePlugin)
+			// an action resolves its store, secrets and providers by ancestry
+			.install_types::<CorePlugin>()
 			// drives `tick_global_task_pools_on_main_thread()` in the Last schedule
 			.install_types::<(TaskPoolPlugin, beet_async::AsyncPlugin)>()
 			.init_resource::<AsyncSpawner>()
