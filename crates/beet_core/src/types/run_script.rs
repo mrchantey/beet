@@ -26,11 +26,16 @@ pub struct RunScript;
 /// plugin owns leaves it inert.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[require(RunScript)]
 pub struct OnEvent {
 	/// The event name, ie `click` for `bx:onclick`.
 	pub event: SmolStr,
 }
+
+/// An event script runs in a live world.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for OnEvent {}
 
 impl OnEvent {
 	/// Answer the event named `event`.

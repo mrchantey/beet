@@ -20,7 +20,7 @@ use beet_net::prelude::*;
 /// Nothing is keyed on a route's output type: a scene route lists `--root`
 /// because its exchange adapter declared [`RenderParams`] like any extractor.
 ///
-/// No extractor may take a launch only knob (`--entry`, `--required-features`, ..): the
+/// No extractor may take a launch only knob (`--entry`, `--store-fork`, ..): the
 /// launch strips those from the process request ([`BootstrapConfig::strip`]),
 /// so a command declaring one would never receive it.
 ///

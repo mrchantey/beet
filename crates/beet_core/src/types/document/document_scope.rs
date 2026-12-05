@@ -25,6 +25,7 @@ use crate::prelude::*;
 /// `@doc:items` reads the prop.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 pub struct DocumentScope {
 	/// Segments prepended to descendant field paths.
 	pub path: FieldPath,
@@ -34,6 +35,10 @@ pub struct DocumentScope {
 	#[entities]
 	pub document: DocumentPath,
 }
+
+/// A stored document is read and written by a live world.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for DocumentScope {}
 
 impl DocumentScope {
 	/// A scope at `path` of the nearest document.

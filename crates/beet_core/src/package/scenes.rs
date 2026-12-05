@@ -174,6 +174,11 @@ pub struct LoadSet {
 	/// registration before any body is fetched.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub requires: Option<SmolStr>,
+	/// The eagerest [`RuntimeNeed`] of the members: whether a page rooted
+	/// here needs a runtime in the tab, and how soon.
+	#[serde(default, skip_serializing_if = "BootPolicy::is_never")]
+	#[reflect(default)]
+	pub boot: BootPolicy,
 }
 
 /// `org.beet.core#edits`, on a package record: each document whose scene is

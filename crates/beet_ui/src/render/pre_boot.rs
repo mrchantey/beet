@@ -15,8 +15,9 @@ use beet_core::prelude::*;
 ///   bound nodes once the world has adopted the page
 ///   ([`take_queue`](Self::take_queue)); a typed value needs no replay,
 ///   adoption reads it;
-/// - it decides when the wasm loads ([`BootPolicy`]): at once, or on the
-///   first click or toggle of an element marked [`INTENT`](Self::INTENT).
+/// - it decides when the wasm loads, the page's [`BootPolicy`]: at once, or
+///   on the first click or toggle of an element marked
+///   [`INTENT`](Self::INTENT).
 ///
 /// A returning editor needs nothing here: the origin's service worker serves
 /// the page from their fork, so the page they are served is already theirs.
@@ -86,20 +87,6 @@ impl PreBoot {
 			.filter_map(|ev| ev.dyn_into::<web_sys::Event>().ok())
 			.collect()
 	}
-}
-
-/// When a served page loads its wasm: the page's boot policy, two of the
-/// three a page chooses from (the third, never, is no `<Wasm>` at all).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[reflect(Default)]
-pub enum BootPolicy {
-	/// The module loader is in the page and runs as it parses: an app.
-	#[default]
-	Immediate,
-	/// The loader is injected on the first click or toggle of an element
-	/// marked [`PreBoot::INTENT`]: a page that is static until someone
-	/// reaches for edit mode.
-	Intent,
 }
 
 #[cfg(test)]

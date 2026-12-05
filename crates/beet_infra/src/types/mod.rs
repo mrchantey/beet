@@ -69,7 +69,9 @@ pub use state_encryption::*;
 // cargo/zigbuild invocations, hence a child process.
 #[cfg(not(target_arch = "wasm32"))]
 mod cargo_build;
+mod runtime_build;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cargo_build::*;
+pub use runtime_build::*;
 mod variable;
 pub use variable::*;

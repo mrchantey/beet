@@ -187,6 +187,21 @@ pub fn enabled_features(
 	enabled_features::impl_enabled_features(input.into()).into()
 }
 
+/// The calling crate's feature graph, as a `&[(&str, &[&str])]` of every
+/// `[features]` key in its manifest, `default` included, and the features
+/// of the same crate each enables.
+///
+/// ```rust ignore
+/// # use beet_core::prelude::*;
+/// let graph: &[(&str, &[&str])] = feature_graph!();
+/// ```
+#[proc_macro]
+pub fn feature_graph(
+	input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+	enabled_features::impl_feature_graph(input.into()).into()
+}
+
 /// JSX-like macro lowering HTML-like markup to an `impl Template<Output = ()>`
 /// built through beet's template substrate (`spawn_template`).
 ///

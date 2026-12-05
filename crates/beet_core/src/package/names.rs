@@ -238,6 +238,7 @@ impl PackageVariant {
 	/// ## Errors
 	/// Errors when `collection` holds no package's variants, or `rkey` is no
 	/// `<name>:<variant>`.
+	#[cfg(feature = "serde")]
 	pub fn of_record(
 		collection: &Nsid,
 		rkey: &Rkey,
@@ -317,6 +318,7 @@ impl PackageKey {
 	///
 	/// ## Errors
 	/// Errors as [`PackageVariant::of_record`] does.
+	#[cfg(feature = "serde")]
 	pub fn of_record(uri: &AtUri) -> Result<Self> {
 		let (name, variant) =
 			PackageVariant::of_record(uri.collection(), uri.rkey())?;

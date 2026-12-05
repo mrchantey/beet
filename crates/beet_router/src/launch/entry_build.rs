@@ -355,16 +355,20 @@ impl EntryLink {
 					|| matches!(store.id(), "fs" | "memory" | "fork");
 				let compile = match compiles {
 					true => {
-						let parsers = world
+						let (parsers, registration) = world
 							.with(|world: &mut World| {
-								DocParsers::of(world).clone()
+								(
+									DocParsers::of(world).clone(),
+									CrateRegistration::primary(world),
+								)
 							})
 							.await;
 						SourceCompile::new(
 							PackageCompiler::new(parsers, compile_pds(store))
 								.with_directory(
 									PdsDirectory::network_or_offline(),
-								),
+								)
+								.with_registration(registration),
 							store.clone(),
 							entry.clone(),
 							cache,
@@ -1208,5 +1212,66 @@ mod test {
 					.map(String::from)
 					.collect::<HashSet<_>>(),
 			);
+	}
+
+	/// The entry's theme, spread on the root it covers, reaches the page's
+	/// stylesheet, and an edit to it reloads the entry onto a fresh root
+	/// whose next page bakes the edited tones, as a `--watch` launch reloads
+	/// it.
+	#[beet_core::test]
+	async fn an_entry_theme_edit_rebakes_the_stylesheet() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let entry = |color: &str| {
+			format!(
+				r#"<Router {{(Layout(Document("Layout.bsx")), Theme{{color:"{color}", primary:"{color}"}})}}>
+	<Route path="/" {{FixedPage}}><p>home</p></Route>
+</Router>"#
+			)
+		};
+		let store = test_package::store(&[
+			("main.bsx", &entry("#006c4f")),
+			("Layout.bsx", "<SiteLayout/>"),
+		])
+		.await;
+		let root = load(
+			&mut world,
+			ResolvedEntry::source(store.clone(), fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		/// The primary tone the router's page bakes.
+		async fn tone(world: &mut World) -> String {
+			let router = world
+				.query_filtered::<Entity, (With<Router>, With<LinkedPackage>)>()
+				.single(world)
+				.unwrap();
+			let html = world
+				.entity_mut(router)
+				.exchange_str(
+					Request::get("/?color-scheme=light")
+						.with_header::<header::Accept>(vec![MediaType::Html]),
+				)
+				.await;
+			let (_, rest) = html
+				.split_once("--material-tones-primary40: ")
+				.unwrap_or_else(|| panic!("no primary tone in {html}"));
+			rest.split(';').next().unwrap().to_string()
+		}
+		let before = tone(&mut world).await;
+		store
+			.insert(&fwd_path!("main.bsx"), entry("#1a4fff"))
+			.await
+			.unwrap();
+		world
+			.run_async_local_then(async move |world| {
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+		world.update_local();
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		TemplatePending::settle_owned(&mut world).await;
+		tone(&mut world).await.xpect_not_eq(before);
 	}
 }

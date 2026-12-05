@@ -29,8 +29,8 @@ use beet_net::prelude::*;
 /// `Service-Worker-Allowed: /` so its scope is every page. The script is
 /// the launch the worker runs, its build and the edited state of the fork
 /// it reads, around the script that routes each navigation
-/// (`service_worker.js`). It names its build's glue and wasm by the build's
-/// digest, so the script changes with every build and the browser, which
+/// (`service_worker.js`). It names its build's glue and wasm by the cid its
+/// package record holds, so the script changes with every build and the browser, which
 /// checks the script on each navigation, installs the new worker, which
 /// claims its pages once active.
 ///
@@ -51,7 +51,7 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <Package name="ui" version="0.1.0">
-/// 	<Runtime name="beet-sw" platform="browser"/>
+/// 	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
 /// </Package>
 /// <Router>
 /// 	<ServeRuntimes/>
@@ -83,25 +83,25 @@ impl ServiceWorker {
 			.join(&FwdPath::from_canonical(file))
 	}
 
-	/// Answer the script from the package `store`, never cached since the
-	/// browser checks it on every navigation. A store holding no build
-	/// answers a `404` naming the recipe that builds one.
-	pub(crate) async fn respond(&self, store: &BlobStore) -> Result<Response> {
+	/// Answer the script, naming its build by the cid `files`, its package's,
+	/// hold for its wasm. Never cached, since the browser checks it on every
+	/// navigation. A package holding no build answers a `404` naming the verb
+	/// that builds one.
+	pub(crate) async fn respond(&self, files: &Files) -> Result<Response> {
 		let wasm = self.file(Platform::WASM);
-		let digest = store
-			.stat(&wasm)
-			.await?
-			.and_then(|stat| stat.md5)
-			.ok_or_else(|| {
-				HttpError::new(
-					StatusCode::NOT_FOUND,
-					format!(
-						"no service worker build at `{wasm}`, run `just \
-						 build-wasm-sw`"
-					),
-				)
-			})?;
-		Response::ok_body(self.script(&digest)?, MediaType::Javascript)
+		let digest =
+			files.0.get(&wasm).map(|blob| blob.cid.clone()).ok_or_else(
+				|| {
+					HttpError::new(
+						StatusCode::NOT_FOUND,
+						format!(
+							"no service worker build at `{wasm}`: `beet \
+						 build-runtimes` builds it, then compile again"
+						),
+					)
+				},
+			)?;
+		Response::ok_body(self.script(digest.as_str())?, MediaType::Javascript)
 			// the browser checks the script itself on every navigation
 			.with_header("cache-control", "no-cache")
 			// served under `/runtime`, scoped to every page
@@ -182,6 +182,7 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 mod test {
 	use super::*;
 	use crate::prelude::*;
+	#[cfg(feature = "compile")]
 	use crate::router::site::serve_runtimes::test::served_runtimes;
 	use beet_ui::prelude::*;
 
@@ -198,17 +199,18 @@ mod test {
 	}
 
 	/// The script imports its build's glue and boots its wasm, each named by
-	/// the build's digest, with the launch and the fork's edited state the
+	/// the cid its package record holds for the wasm, with the launch and the fork's edited state the
 	/// worker reads, never cached and scoped to every page; the files it
 	/// names are cached for good.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn serves_the_script_beside_its_runtime() {
-		let (mut world, router) = served_runtimes(&[
-			("runtime/beet-sw/browser/main.wasm", b"wasm bytes"),
-			("runtime/beet-sw/browser/main.js", b"export default 1"),
+		let (mut world, router, _) = served_runtimes(&[
+			("runtime/beet-sw/browser/main.wasm", "wasm bytes"),
+			("runtime/beet-sw/browser/main.js", "export default 1"),
 		])
 		.await;
-		let digest = BlobStat::of(b"wasm bytes").md5.unwrap();
+		let digest = Cid::raw(b"wasm bytes");
 		let response = world
 			.entity_mut(router)
 			.exchange(Request::get("/runtime/beet-sw/browser/worker.js"))
@@ -246,10 +248,11 @@ mod test {
 		wasm.unwrap_str().await.xpect_eq("wasm bytes");
 	}
 
-	/// A store holding no build answers the script with a `404`.
+	/// A package holding no build answers the script with a `404`.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn refuses_the_script_without_a_build() {
-		let (mut world, router) = served_runtimes(&[]).await;
+		let (mut world, router, _) = served_runtimes(&[]).await;
 		world
 			.entity_mut(router)
 			.exchange(Request::get("/runtime/beet-sw/browser/worker.js"))
@@ -261,6 +264,7 @@ mod test {
 	/// A page registers the worker only where its entry serves one, scoped
 	/// to every page and only in a secure context, and turns the preload
 	/// off on its fork's first write.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn registers_only_a_served_worker() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -271,7 +275,7 @@ mod test {
 		render(&mut world, root)
 			.xnot()
 			.xpect_contains("serviceWorker");
-		let (mut world, _) = served_runtimes(&[]).await;
+		let (mut world, _, _) = served_runtimes(&[]).await;
 		let root = world
 			.spawn_template(rsx! { <ServiceWorkerScript/> })
 			.unwrap()

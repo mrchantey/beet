@@ -109,7 +109,7 @@ From a Beet checkout, run an example by selecting its entry:
 beet --entry=examples/hello
 ```
 
-`--required-features` verifies the installed binary was compiled with those cargo features, and entries declare their own requirements with `<RequireCfg>`, so a leaner install fails fast with the full missing list instead of unresolved tags.
+An entry declares its requirements with `<RequireCfg>`, so a leaner install fails fast with the full missing list instead of unresolved tags.
 
 ## Local Development
 

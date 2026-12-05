@@ -17,12 +17,15 @@
 //!   [`Runtime`], hoisted into [`Exports`], [`Dependencies`] and
 //!   [`ExportRuntimes`], a dependency pinned by its [`ResolvedDependency`]
 //!   and read through the [`ExportedNames`] its exports give
+//! - what a package runs as: [`EntryRuntimes`], the runtime its entry runs
+//!   on per [`Platform`], and a page's [`BootPolicy`], hoisted as
+//!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`]
 //! - the scene meta the compiler writes, [`Imports`] and [`DocumentSchema`],
 //!   hoisted from a document's field components ([`U8Field`], [`GroupField`],
 //!   ..) (and [`RequireCfg`]'s union), and the use
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`EntryDocument`],
-//!   [`Files`], [`Scenes`], [`LoadSets`] and [`Edits`]
+//!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`] and [`Edits`]
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out
@@ -30,21 +33,42 @@
 //! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`], [`PackageKey`] and
 //!   [`PackageAddress`], versions being beet's one [`Version`] and
 //!   [`VersionReq`]
+// the names alone build without serde, since a store uri and the schema
+// registry name a package in every build; what a record is made of needs it
+#[cfg(feature = "serde")]
 mod branch;
+#[cfg(feature = "serde")]
 mod field_fold;
+#[cfg(feature = "serde")]
 mod home;
 mod names;
+#[cfg(feature = "serde")]
 #[allow(clippy::module_inception)]
 mod package;
+#[cfg(feature = "serde")]
 mod package_ignore;
+#[cfg(feature = "serde")]
 mod records;
+#[cfg(feature = "serde")]
+mod runtime;
+#[cfg(feature = "serde")]
 mod scene_meta;
+#[cfg(feature = "serde")]
 mod scenes;
+#[cfg(feature = "serde")]
 pub use branch::*;
+#[cfg(feature = "serde")]
 pub use home::*;
 pub use names::*;
+#[cfg(feature = "serde")]
 pub use package::*;
+#[cfg(feature = "serde")]
 pub use package_ignore::*;
+#[cfg(feature = "serde")]
 pub use records::*;
+#[cfg(feature = "serde")]
+pub use runtime::*;
+#[cfg(feature = "serde")]
 pub use scene_meta::*;
+#[cfg(feature = "serde")]
 pub use scenes::*;

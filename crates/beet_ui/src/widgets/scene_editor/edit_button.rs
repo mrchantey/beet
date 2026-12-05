@@ -12,7 +12,8 @@ use beet_scene::prelude::*;
 /// editor on the scene that built it ([`SceneTarget::of`]).
 ///
 /// Reaching for it is reaching for edit mode, so it carries the mark a
-/// served page booting on intent loads its wasm on ([`PreBoot::INTENT`]).
+/// served page booting on intent loads its wasm on ([`PreBoot::INTENT`]),
+/// and a page holding one boots on intent ([`NeedsRuntime`]).
 ///
 /// ```bsx
 /// <EditButton document="routes/guide.md">"Edit this page"</EditButton>
@@ -29,6 +30,11 @@ pub fn EditButton(#[prop] document: Option<FwdPath>) -> impl Bundle {
 			<slot/>
 		</Button>
 	}
+}
+
+/// A page holding one boots its runtime on intent, the click on it.
+impl NeedsRuntime for EditButton {
+	fn boot(&self) -> BootPolicy { BootPolicy::Intent }
 }
 
 /// What an [`EditButton`] does when activated: open the editor on a

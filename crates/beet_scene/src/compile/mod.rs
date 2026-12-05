@@ -39,7 +39,21 @@
 //! The package meta checks what one document cannot: every use's props
 //! complete against its target's [`DocumentSchema`] (a schema named by document
 //! resolving, none naming itself through required fields alone), every
-//! `@prop` read is declared, and no document instantiates itself. A kept edit
+//! `@prop` read is declared, and no document instantiates itself. Each load
+//! set carries its members' requirements ([`LoadSet::requires`]) and the
+//! eagerest runtime they need in a tab ([`LoadSet::boot`], hoisted from each
+//! scene's [`RuntimeNeed`]).
+//!
+//! The runtimes a package ships ([`ExportRuntimes`]) are written with their
+//! crates, each declared runtime's features expanded through the compiling
+//! binary's registration ([`PackageCompiler::with_registration`]), and their
+//! builds are files of the package however its ignores leave `runtime/` out.
+//! The one its entry runs on per platform ([`EntryRuntimes`]) is the first
+//! meeting the entry's requirement among its own, then each direct
+//! dependency's in declaration order, a
+//! [`runtime_priority`](Dependency::runtime_priority) dependency first; a
+//! platform whose every runtime is known to fall short refuses the compile,
+//! and one the compile cannot expand is taken unverified. A kept edit
 //! is checked too, its failing uses diagnostics on the edit rather than a
 //! refusal, since the edit is the user's version ([`Edit::diagnostics`]).
 //!

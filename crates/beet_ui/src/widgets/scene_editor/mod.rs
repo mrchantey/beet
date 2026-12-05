@@ -56,6 +56,8 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 		EditButton,
 		SceneEditStatus,
 	)>()
+	// reaching for one boots a page's runtime ([`PreBoot::INTENT`])
+	.register_type_data::<EditButton, ReflectNeedsRuntime>()
 	.add_observer(select_in_preview)
 	.add_observer(point_and_edit)
 	.add_observer(follow_package_reload)

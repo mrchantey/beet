@@ -28,6 +28,7 @@ use core::sync::atomic::Ordering;
 // over the default rather than failing `from_reflect`, which bevy raises as a
 // panic inside the build task, not a `TemplateError`.
 #[reflect(Component, Default, MapEntities)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[component(immutable, on_add=on_add)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FieldRef {
@@ -50,6 +51,19 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 			_ => Value::default(),
 		};
 		world.commands().entity(cx.entity).insert(value);
+	}
+}
+
+/// A binding to a document needs a live world to follow it, one to the
+/// props reads a value fixed per use and needs none, and the mirror of a
+/// use's props leaves the need to its source ([`SourceFieldRef`]).
+#[cfg(feature = "serde")]
+impl NeedsRuntime for FieldRef {
+	fn boot(&self) -> BootPolicy {
+		match self.document {
+			DocumentPath::Props | DocumentPath::Entity(_) => BootPolicy::Never,
+			_ => BootPolicy::Immediate,
+		}
 	}
 }
 

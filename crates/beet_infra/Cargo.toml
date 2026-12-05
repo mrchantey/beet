@@ -134,6 +134,9 @@ beet_net = { workspace = true, features = ["std", "serde", "fs", "http", "aws"] 
 bytes.workspace = true
 beet_action = { workspace = true, features = ["std", "reflect", "json"] }
 beet_router = { workspace = true, optional = true, features = ["json"] }
+# a package's declared runtimes, read off its entry, which `build-runtimes`
+# and a deploy's `<WasmRuntime/>` build
+beet_scene = { workspace = true, features = ["std", "compile"] }
 serde.workspace = true
 heck.workspace = true
 # not optional: a block's machine-config digest (`LightsailBlock::machine_config_hash`)

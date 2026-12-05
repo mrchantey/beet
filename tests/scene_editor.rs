@@ -58,7 +58,8 @@ const FORK_MARK: &str = "beet:fork:http:package";
 /// columns and tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
 	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
-	let mut host = TuiHost::boot(store, ENTRY, UVec2::new(220, 60)).await;
+	let mut host =
+		TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(220, 60)).await;
 	host.wait_for("carrots").await;
 	host
 }
@@ -616,8 +617,8 @@ async fn a_first_visitor_is_answered_by_the_preload() {
 
 /// A new build installs a new worker, which claims the tab once active and,
 /// booting cold on the next navigation, answers it from the browser's
-/// store: the script names its build by digest, so a build that changes the
-/// worker's bytes changes the script the browser checks.
+/// store: the script names its build by the cid the package record holds,
+/// so a build the package compiles changes the script the browser checks.
 #[beet_core::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-ui build-wasm-sw` + chromedriver"]
 async fn a_new_build_replaces_the_worker() {
@@ -628,6 +629,8 @@ async fn a_new_build_replaces_the_worker() {
 	let wasm = fwd_path!("runtime/beet-sw/browser/main.wasm");
 	let mut bytes = host.store.get(&wasm).await.unwrap().to_vec();
 	bytes.extend_from_slice(&[0, 5, 4, b'n', b'e', b'x', b't']);
+	// the watched package compiles the new build, so its record names the
+	// new bytes and the served runtime follows it
 	host.store.insert(&wasm, bytes).await.unwrap();
 	host.evaluate(
 		"globalThis.beetWorkerChanged = false; navigator.serviceWorker.addEventListener('controllerchange', () => { globalThis.beetWorkerChanged = true; }); navigator.serviceWorker.ready.then((registration) => registration.update())",

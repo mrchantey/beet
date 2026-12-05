@@ -47,6 +47,7 @@ use bevy::platform::sync::Mutex;
 /// so a surface knows the content is still on its way.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[component(on_insert = hook_ext::component_hook(|doc: &DocumentBlob| BlobPath::derive(&doc.path)))]
 #[require(Loading)]
 pub struct DocumentBlob {
@@ -66,6 +67,10 @@ pub struct DocumentBlob {
 	#[reflect(ignore)]
 	last_written: LastWritten,
 }
+
+/// A stored document is read and written back by a live world.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for DocumentBlob {}
 
 /// The [`BlobStat`] of the bytes a stored document's entity last wrote, shared
 /// between its write task and its reads.

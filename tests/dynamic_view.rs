@@ -47,7 +47,7 @@ const RUNTIME: &[&str] = &[
 /// The app booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
 	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
-	TuiHost::boot(store, ENTRY, UVec2::new(120, 260)).await
+	TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(120, 260)).await
 }
 
 /// The app served and its page opened, the runtime booting at once and

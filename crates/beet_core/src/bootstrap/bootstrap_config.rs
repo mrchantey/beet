@@ -94,9 +94,6 @@ pub struct BootstrapConfig {
 	pub store_fork: Option<StoreUri>,
 	/// Watch the entry's sources and live-reload.
 	pub watch: bool,
-	/// Cargo features this binary must have been built with, refusing the
-	/// launch otherwise, as Cargo's own `required-features` gates a target.
-	pub required_features: Vec<SmolStr>,
 	/// Which declared servers boot.
 	pub server: Option<ServerFilter>,
 	/// The opening route a freshly-opened tui/ssh surface navigates to.
@@ -142,7 +139,6 @@ impl Default for BootstrapConfig {
 			package: None,
 			store_fork: None,
 			watch: false,
-			required_features: default(),
 			server: None,
 			path: None,
 			host: None,
@@ -529,11 +525,6 @@ impl BootstrapConfig {
 		push("tls_dir", shown(self.tls_dir.as_ref()));
 		push("screenshot", shown(self.screenshot.as_ref()));
 		push("screenshot_frame", shown(self.screenshot_frame.as_ref()));
-		push(
-			"required_features",
-			(!self.required_features.is_empty())
-				.then(|| self.required_features.join(",")),
-		);
 	}
 
 	/// Every set field as `BEET_*` environment pairs, the exact names the parse
@@ -577,7 +568,7 @@ impl BootstrapConfig {
 	/// selection, the opening path) is visible on argv, ambient service config
 	/// (the bind address, the ports, the stage, the deploy identity) rides env.
 	///
-	/// The dev-harness fields (`entry`, `watch`, `required_features`, `tls_dir`,
+	/// The dev-harness fields (`entry`, `watch`, `tls_dir`,
 	/// `headless`, `screenshot*`) belong to neither deploy channel and
 	/// are dropped: a deploy has no use for them, and a deployed process probes
 	/// its package store for the entry rather than being told.
@@ -751,7 +742,6 @@ mod test {
 			),
 			store_fork: Some(StoreUri::parse("fs:/tmp/fork").unwrap()),
 			watch: true,
-			required_features: vec!["thread".into(), "sockets".into()],
 			server: Some(ServerFilter::new("http,ssh")),
 			path: Some("/docs".into()),
 			host: Some("0.0.0.0".parse().unwrap()),

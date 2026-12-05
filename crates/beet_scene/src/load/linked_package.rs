@@ -420,6 +420,90 @@ impl LinkedPackage {
 		graph
 	}
 
+	/// The package's files read from its records, each hashed against the
+	/// cid its record names before it is answered ([`PdsStore`]).
+	pub fn store(&self) -> BlobStore {
+		self.loader.package_store(&self.package)
+	}
+
+	/// The runtime `name` for `platform` as this package serves it, with the
+	/// package shipping it: one this package ships ([`ExportRuntimes`]), or
+	/// the one its entry runs on from a dependency ([`EntryRuntimes`]).
+	///
+	/// ## Errors
+	/// Errors when a record's runtimes do not read, or the entry's names a
+	/// dependency this package does not link.
+	pub fn runtime(
+		&self,
+		name: &RuntimeName,
+		platform: Platform,
+	) -> Result<Option<(Self, Runtime)>> {
+		let own = self
+			.package
+			.body()
+			.try_get::<ExportRuntimes>()?
+			.unwrap_or_default();
+		if let Some(runtime) = own.get(name, platform) {
+			return Some((self.clone(), runtime.clone())).xok();
+		}
+		match self.entry_runtime(platform)? {
+			Some((shipper, runtime)) if &runtime.name == name => {
+				Some((shipper, runtime)).xok()
+			}
+			_ => None.xok(),
+		}
+	}
+
+	/// The runtime the entry runs on for `platform` ([`EntryRuntimes`]),
+	/// with the package shipping it, this one or a dependency.
+	///
+	/// ## Errors
+	/// Errors when the record's runtimes do not read, or name a runtime or a
+	/// dependency that is not there.
+	pub fn entry_runtime(
+		&self,
+		platform: Platform,
+	) -> Result<Option<(Self, Runtime)>> {
+		let Some(chosen) = self
+			.package
+			.body()
+			.try_get::<EntryRuntimes>()?
+			.and_then(|runtimes| runtimes.get(platform).cloned())
+		else {
+			return None.xok();
+		};
+		let shipper = match &chosen.dependency {
+			Some(key) => self
+				.dependencies
+				.get(key)
+				.map(|dependency| dependency.linked.clone())
+				.ok_or_else(|| {
+					bevyhow!(
+						"the entry runs on `{key}`'s `{}`, a dependency \
+						 `{}` does not link",
+						chosen.name,
+						self.package.package().name
+					)
+				})?,
+			None => self.clone(),
+		};
+		let runtime = shipper
+			.package
+			.body()
+			.try_get::<ExportRuntimes>()?
+			.unwrap_or_default()
+			.get(&chosen.name, platform)
+			.cloned()
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{}` ships no `{platform}` runtime `{}`",
+					shipper.package.package().name,
+					chosen.name
+				)
+			})?;
+		Some((shipper, runtime)).xok()
+	}
+
 	/// The loader.
 	pub fn loader(&self) -> &PackageLoader { &self.loader }
 

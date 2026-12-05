@@ -76,6 +76,7 @@ mod test {
 				rsx! { <div/> },
 				Classes::new([classes::PAGE]),
 				ColorScheme::Light,
+				FlexBuffer::new(40),
 			))
 			.id();
 		world.update_local();

@@ -66,7 +66,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 		<CloudflareWorkerDeployAction/>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
 		     than borrowed: into the site's `runtime/`, which the sync uploads -->
-		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
+		<WasmRuntime package="examples/beetmania"/>
 		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
 		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
 		<CloudflareWatch name="beet-hello-worker" timeout="10s"/>
@@ -74,7 +74,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 	<Route path="sync" {ExchangeSequence}>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
 		     than borrowed: into the site's `runtime/`, which the sync uploads -->
-		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
+		<WasmRuntime package="examples/beetmania"/>
 		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
 	</Route>
 	<!-- time a sync against a full rebuild + redeploy; add `url="https://
@@ -82,7 +82,7 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 	<Route path="bench" {ExchangeSequence}>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
 		     than borrowed: into the site's `runtime/`, which the sync uploads -->
-		<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
+		<WasmRuntime package="examples/beetmania"/>
 		<CloudflareBench name="beet-hello-worker" bucket="beet-hello-site" local_dir="examples/beetmania"/>
 	</Route>
 	<Route path="destroy" {ExchangeSequence}>

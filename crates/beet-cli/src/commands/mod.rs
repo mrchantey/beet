@@ -1,6 +1,7 @@
 //! The individual `beet` CLI commands, each implemented as an action.
 
 mod analytics;
+mod build_runtimes;
 mod check;
 mod compile;
 mod edits;
@@ -26,6 +27,7 @@ mod wasm_boot_check;
 mod wasm_render_check;
 
 pub use analytics::*;
+pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
 pub use edits::*;
@@ -48,6 +50,7 @@ pub struct CliCommandsPlugin;
 impl Plugin for CliCommandsPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<AnalyticsReport>()
+			.register_type::<BuildRuntimes>()
 			.register_type::<Check>()
 			.register_type::<Compile>()
 			.register_type::<Release>()

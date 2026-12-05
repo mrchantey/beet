@@ -43,8 +43,8 @@ reload, Back and a shared link reopen it.
 <!-- the package, and the browser runtimes it ships under `runtime/`
      (`just build-wasm-ui build-wasm-sw` builds them there) -->
 <Package name="ui" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser"/>
-	<Runtime name="beet-sw" platform="browser"/>
+	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
 </Package>
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<!-- one entry, three launches: the site and the terminal run from the
@@ -52,7 +52,7 @@ reload, Back and a shared link reopen it.
 	     runtime. Each launch names the one it has, so the entry keeps its shape
 	     on all three and refuses a binary that could paint on none. -->
 	<RequireCfg cfg="feature:tui || feature:web"/>
-	<Router {Layout(Document("templates/EditorShell.bsx"))}>
+	<Router {(Layout(Document("templates/EditorShell.bsx")), BootPolicy::Intent)}>
 		<!-- the store the browser reads this entry through, and at `/runtime`
 		     the runtimes the package declares, its page's and its service
 		     worker's -->

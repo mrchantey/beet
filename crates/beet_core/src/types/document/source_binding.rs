@@ -214,6 +214,7 @@ pub(crate) fn component_id_by_short_path(
 /// itself).
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect, MapEntities)]
 #[reflect(Component, MapEntities)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SourceFieldRef {
 	/// The path to the source document, resolved from [`subject`](Self::subject).
@@ -224,6 +225,18 @@ pub struct SourceFieldRef {
 	/// The entity the document resolves from, the binding entity by default.
 	#[entities]
 	pub subject: BindingTarget,
+}
+
+/// A prop bound to a document follows it in a live world, one bound to the
+/// props of the document writing it is fixed per use.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for SourceFieldRef {
+	fn boot(&self) -> BootPolicy {
+		match self.document {
+			DocumentPath::Props => BootPolicy::Never,
+			_ => BootPolicy::Immediate,
+		}
+	}
 }
 
 impl SourceFieldRef {

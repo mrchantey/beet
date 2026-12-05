@@ -495,7 +495,11 @@ mod tests {
 		let mut world =
 			(MaterialStylePlugin::default(), StylePlugin).into_world();
 		let page = world
-			.spawn((rsx! { <div><hr/></div> }, ColorScheme::Light))
+			.spawn((
+				rsx! { <div><hr/></div> },
+				ColorScheme::Light,
+				FlexBuffer::new(40),
+			))
 			.id();
 		world.run_schedule(PostParseTree);
 		let rule = world.entity(page).get::<Children>().unwrap()[0];

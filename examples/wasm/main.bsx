@@ -33,14 +33,14 @@ moment the entry loads) and the router is its dispatch child.
 <!-- the package, and the browser runtimes its pages boot, the artifact range,
      each built under `runtime/` by its `just build-wasm-*` recipe -->
 <Package name="wasm" version="0.1.0">
-	<Runtime name="beet-min" platform="browser"/>
-	<Runtime name="beet-render" platform="browser"/>
-	<Runtime name="beet-full" platform="browser"/>
+	<Runtime name="beet-min" platform="browser" features={["web_min"]}/>
+	<Runtime name="beet-render" platform="browser" features={["web_render"]}/>
+	<Runtime name="beet-full" platform="browser" features={["web_full"]}/>
 </Package>
 <HttpServer {CallOnReady}>
-<Router>
+<!-- the theme covers what the router serves, its pages among them -->
+<Router {Theme{color:"#00cc99"}}>
 	<PackageConfig title="Beet Wasm" description="A headless beet program running in the browser"/>
-	<Theme color={Srgba(Srgba{red:0.0, green:0.8, blue:0.6, alpha:1.0})}/>
 	<!-- the whole document tracks the scheme: surface bg + on-surface text, bound to
 	     the material role tokens so ?color-scheme=dark recolors the page, not just
 	     the console panel. -->

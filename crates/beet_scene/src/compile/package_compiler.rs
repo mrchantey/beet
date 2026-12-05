@@ -79,6 +79,9 @@ pub struct PackageCompiler {
 	directory: PdsDirectory,
 	/// Resolve every dependency by address again rather than keep its pin.
 	update: bool,
+	/// The compiling binary's own registration, which a declared runtime's
+	/// crates are expanded through ([`Runtime::with_crates`]).
+	registration: Option<CrateRegistration>,
 	/// Every document compiled so far, shared by clones.
 	compiled: Arc<Mutex<CompiledDocuments>>,
 }
@@ -117,8 +120,23 @@ impl PackageCompiler {
 			branch: BranchName::MAIN,
 			directory: default(),
 			update: false,
+			registration: None,
 			compiled: default(),
 		}
+	}
+
+	/// Expand each declared runtime's features through `registration`, the
+	/// compiling binary's own ([`CrateRegistration::primary`]), so its
+	/// crates are known before it is built. A runtime the compile cannot
+	/// expand, with no registration or one of another crate, is written with
+	/// no crates: unverified, its load set's requirement still refusing a
+	/// binary that lacks it.
+	pub fn with_registration(
+		mut self,
+		registration: Option<CrateRegistration>,
+	) -> Self {
+		self.registration = registration;
+		self
 	}
 
 	/// Read another account's repos, a dependency's, through `directory`.
@@ -193,6 +211,34 @@ impl PackageCompiler {
 			true => path.clone().xok(),
 			false => Self::find_entry(source, path, &self.parsers).await,
 		}
+	}
+
+	/// The runtimes the package `path` of `source` names declares, read off
+	/// its entry's declarations with nothing compiled, and the entry: what a
+	/// build of them reads, since the builds are what a compile then lists.
+	/// `path` is an entry or the directory holding one, as
+	/// [`entry_of`](Self::entry_of) takes it, read through `parsers`.
+	///
+	/// ## Errors
+	/// Errors when no entry is found or its declarations do not read.
+	pub async fn declared_runtimes(
+		parsers: &DocParsers,
+		source: &BlobStore,
+		path: &FwdPath,
+	) -> Result<(FwdPath, ExportRuntimes)> {
+		let entry = match PackageSource::is_entry_like(path, parsers)
+			&& source.exists(path).await?
+		{
+			true => path.clone(),
+			false => Self::find_entry(source, path, parsers).await?,
+		};
+		let bytes = source.get_media(&entry).await?;
+		let (declarations, _) =
+			CompiledDocument::declarations(parsers, &entry, &bytes)?;
+		let runtimes = declarations
+			.try_get::<ExportRuntimes>()?
+			.unwrap_or_default();
+		(entry, runtimes).xok()
 	}
 
 	/// The entry of the package holding `document` in `source`: the entry of
@@ -278,8 +324,18 @@ impl PackageCompiler {
 			)?;
 			let ignore =
 				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
-			let source =
-				PackageSource::index(store, &self.parsers, &ignore).await?;
+			// a declared runtime's build is a file of the package however the
+			// workspace ignores it, so what serves or runs it is verified
+			let runtimes = declarations
+				.try_get::<ExportRuntimes>()?
+				.unwrap_or_default();
+			let source = PackageSource::index(
+				store,
+				&self.parsers,
+				&ignore,
+				runtimes.0.iter().flat_map(Runtime::files).collect(),
+			)
+			.await?;
 			let entry_blob = source
 				.files
 				.0
@@ -551,6 +607,18 @@ impl PackageCompiler {
 					}
 				}
 			}
+			// what the package ships, its crates known, and what its entry
+			// runs on per platform
+			let runtimes = self.runtimes(runtimes);
+			let entry_runtimes = Self::entry_runtimes(
+				&self.parsers,
+				&entry_source,
+				&entry,
+				&runtimes,
+				&resolved,
+				load_sets.0[&entry_path].requires.as_ref(),
+			)?;
+
 			let entry_document = EntryDocument(entry_path.clone());
 			let mut branch_body =
 				EntityBodyRecord::new(BranchRecord::COLLECTION)
@@ -586,11 +654,12 @@ impl PackageCompiler {
 				package_body.insert(&edits)?;
 			}
 			Self::copy::<Exports>(&declarations, &mut package_body, None)?;
-			Self::copy::<ExportRuntimes>(
-				&declarations,
-				&mut package_body,
-				None,
-			)?;
+			if !runtimes.0.is_empty() {
+				package_body.insert(&runtimes)?;
+			}
+			if !entry_runtimes.0.is_empty() {
+				package_body.insert(&entry_runtimes)?;
+			}
 			Self::copy::<RequireCfg>(&entry_record, &mut package_body, None)?;
 			Self::copy::<EntrySecrets>(&entry_record, &mut package_body, None)?;
 			let package_ref =
@@ -611,6 +680,123 @@ impl PackageCompiler {
 				)
 				.xok()
 		})
+	}
+
+	/// The package's declared runtimes, each with its crates expanded
+	/// through the compiling binary's registration where it can be.
+	fn runtimes(&self, declared: ExportRuntimes) -> ExportRuntimes {
+		let Some(registration) = &self.registration else {
+			return declared;
+		};
+		declared
+			.0
+			.into_iter()
+			.map(|runtime| match runtime.clone().with_crates(registration) {
+				Ok(expanded) => expanded,
+				Err(err) => {
+					debug!("unverified: {err}");
+					runtime
+				}
+			})
+			.collect::<Vec<_>>()
+			.xmap(ExportRuntimes)
+	}
+
+	/// The runtime the entry runs on per platform: the first meeting
+	/// `requires` among the package's own `runtimes`, then each dependency's
+	/// in declaration order, those with
+	/// [`runtime_priority`](Dependency::runtime_priority) first, a runtime
+	/// with no crates taken unverified. A platform whose every runtime is
+	/// known to fall short refuses the compile, naming what each leaves
+	/// unmet, since a page would otherwise boot a binary its entry refuses.
+	fn entry_runtimes(
+		parsers: &DocParsers,
+		entry_source: &DocumentSource,
+		entry: &FwdPath,
+		runtimes: &ExportRuntimes,
+		resolved: &BTreeMap<PackageName, DependencyPackage>,
+		requires: Option<&SmolStr>,
+	) -> Result<EntryRuntimes> {
+		let requirement = requires.map(|cfg| RequireCfg::new(cfg.clone()));
+		// the dependencies in the order the entry declares them
+		let mut declared = SceneMetaHoist::components::<Dependency>(
+			&parsers.types().read(),
+			entry_source.body(),
+		)?
+		.into_iter()
+		.map(|(_, dependency)| (dependency.runtime_priority, dependency.key()))
+		.collect::<Vec<_>>();
+		declared.sort_by_key(|(priority, _)| !priority);
+		let mut candidates = runtimes
+			.0
+			.iter()
+			.map(|runtime| (None, runtime.clone()))
+			.collect::<Vec<_>>();
+		for (_, key) in declared {
+			let key = key?;
+			let Some(dependency) = resolved.get(&key) else {
+				continue;
+			};
+			let shipped = dependency
+				.package
+				.body()
+				.try_get::<ExportRuntimes>()?
+				.unwrap_or_default();
+			candidates.extend(
+				shipped
+					.0
+					.into_iter()
+					.map(|runtime| (Some(key.clone()), runtime)),
+			);
+		}
+
+		let mut chosen = EntryRuntimes::default();
+		let mut refused = BTreeMap::<Platform, Vec<String>>::new();
+		for (dependency, runtime) in candidates {
+			if chosen.0.contains_key(&runtime.platform) {
+				continue;
+			}
+			let unmet = match runtime.crates.is_empty() {
+				true => Vec::new(),
+				false => runtime.unmet(requirement.as_ref())?,
+			};
+			match unmet.is_empty() {
+				true => {
+					refused.remove(&runtime.platform);
+					chosen.0.insert(runtime.platform, RuntimeRef {
+						dependency,
+						name: runtime.name,
+					});
+				}
+				false => {
+					let named = match &dependency {
+						Some(dependency) => {
+							format!("`{dependency}`'s `{}`", runtime.name)
+						}
+						None => format!("`{}`", runtime.name),
+					};
+					refused
+						.entry(runtime.platform)
+						.or_default()
+						.push(format!("{named} lacks {}", unmet.join(", ")));
+				}
+			}
+		}
+		if let Some((platform, reasons)) = refused.into_iter().next() {
+			let err = bevyhow!(
+				"no `{platform}` runtime meets the entry's requirement `{}`: {}",
+				requires.map(SmolStr::as_str).unwrap_or_default(),
+				reasons.join("; ")
+			);
+			return Err(CompiledDocument::place_declaration::<Runtime>(
+				parsers,
+				entry_source,
+				entry,
+				|runtime| runtime.platform == platform,
+				err,
+			));
+		}
+		chosen.xok()
 	}
 
 	/// The path dependency `key` at `path` relative to the package at `dir`
@@ -891,7 +1077,9 @@ impl PackageCompiler {
 		let mut documents = Vec::new();
 		let mut kept = HashMap::default();
 		for (path, blob) in &source.files.0 {
-			if !self.parsers.reads(&blob.mime_type) {
+			if !self.parsers.reads(&blob.mime_type)
+				|| source.runtimes.contains(path)
+			{
 				continue;
 			}
 			let id = (path.clone(), blob.cid.clone());
@@ -998,6 +1186,8 @@ struct DependencyPackage {
 struct PackageSource {
 	store: BlobStore,
 	files: Files,
+	/// The declared runtimes' builds, files that are never documents.
+	runtimes: BTreeSet<FwdPath>,
 }
 
 impl PackageSource {
@@ -1013,10 +1203,14 @@ impl PackageSource {
 	/// - never a directory holding a manifest of its own, an entry (a second
 	///   entry is a package, design item 71, compiled on its own or as a
 	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
+	///
+	/// Each of `runtimes`, a declared runtime's build, is a file wherever it
+	/// was built, whatever the ignores say, and never a document.
 	async fn index(
 		store: BlobStore,
 		parsers: &DocParsers,
 		ignore: &PackageIgnore,
+		runtimes: Vec<FwdPath>,
 	) -> Result<Self> {
 		let mut files = Files::default();
 		let gitignore = Self::gitignore(&store, ignore)?;
@@ -1065,7 +1259,24 @@ impl PackageSource {
 				files.0.insert(path, BlobRef::of(&bytes, media_type));
 			}
 		}
-		Self { store, files }.xok()
+		for path in &runtimes {
+			if !files.0.contains_key(path) && store.exists(path).await? {
+				let bytes = store.get(path).await?;
+				files.0.insert(
+					path.clone(),
+					BlobRef::of(
+						&bytes,
+						path.media_type().unwrap_or(MediaType::Bytes),
+					),
+				);
+			}
+		}
+		Self {
+			store,
+			files,
+			runtimes: runtimes.into_iter().collect(),
+		}
+		.xok()
 	}
 
 	/// The ignore file `ignore` names, read where `store` has a directory in
@@ -1377,6 +1588,7 @@ pub(super) mod test {
 			store.clone(),
 			&DocParsers::of(&world()),
 			&PackageIgnore::default(),
+			default(),
 		)
 		.await
 		.unwrap();
@@ -1934,6 +2146,284 @@ pub(super) mod test {
 			.scenes
 			.len()
 			.xpect_eq(2);
+	}
+
+	/// The compiling binary's registration: `web_ui` enabling `web`, which
+	/// enables `scene`, and `tui` alone.
+	fn registration() -> CrateRegistration {
+		CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+			.with_graph(&[
+				("default", &["tui"]),
+				("scene", &[]),
+				("tui", &[]),
+				("web", &["scene"]),
+				("web_ui", &["web"]),
+			])
+			.with_skip_prefix()
+	}
+
+	/// Compile `files`' `todos` package, its runtimes expanded through
+	/// [`registration`].
+	async fn compile_registered(
+		files: &[(&str, &str)],
+	) -> Result<(BlobStore, PackageRecord)> {
+		let source = source(files).await;
+		compiler(&source)
+			.with_registration(Some(registration()))
+			.compile(&source, &fwd_path!("todos/main.bsx"))
+			.await?;
+		let package = package_record(&source, "todos:main").await;
+		(source, package).xok()
+	}
+
+	/// A browser runtime `name` declared at `features`.
+	fn runtime(name: &str, features: &str) -> String {
+		format!(
+			r#"<Runtime name="{name}" platform="browser" features={{["{features}"]}}/>"#
+		)
+	}
+
+	/// The entry's runtime is the first of its own meeting its requirement,
+	/// each runtime's crates written from the compiling binary's
+	/// registration at its features and what they enable.
+	#[beet_core::test]
+	async fn resolves_the_entry_runtime() {
+		let (_, package) = compile_registered(&[(
+			"todos/main.bsx",
+			&format!(
+				r#"<Package name="todos" version="0.1.0">{}{}</Package>
+<RequireCfg cfg="feature:web"/>"#,
+				runtime("terminal", "tui"),
+				runtime("web", "web_ui")
+			),
+		)])
+		.await
+		.unwrap();
+		let body = package.body();
+		body.get::<EntryRuntimes>()
+			.unwrap()
+			.get(Platform::Browser)
+			.unwrap()
+			.xpect_eq(RuntimeRef {
+				dependency: None,
+				name: RuntimeName::parse("web").unwrap(),
+			});
+		let shipped = body.get::<ExportRuntimes>().unwrap();
+		let web = shipped
+			.get(&RuntimeName::parse("web").unwrap(), Platform::Browser)
+			.unwrap();
+		let app = &web.crates["app"];
+		app.primary.xpect_true();
+		app.features.clone().xpect_eq(vec![
+			SmolStr::new("scene"),
+			SmolStr::new("web"),
+			SmolStr::new("web_ui"),
+		]);
+	}
+
+	/// A package shipping no runtime of its own runs on its dependency's.
+	#[beet_core::test]
+	async fn resolves_the_entry_runtime_from_a_dependency() {
+		let (_, package) = compile_registered(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
+<Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
+			),
+			(
+				"widgets/main.bsx",
+				&format!(
+					r#"<Package name="widgets" version="0.2.0">
+	<Export name="Card.bsx" path="Card.bsx"/>
+	{}
+</Package>"#,
+					runtime("widgets-web", "web_ui")
+				),
+			),
+			("widgets/Card.bsx", CARD),
+		])
+		.await
+		.unwrap();
+		package
+			.body()
+			.get::<EntryRuntimes>()
+			.unwrap()
+			.get(Platform::Browser)
+			.unwrap()
+			.xpect_eq(RuntimeRef {
+				dependency: Some(PackageName::parse("widgets").unwrap()),
+				name: RuntimeName::parse("widgets-web").unwrap(),
+			});
+	}
+
+	/// A dependency with `runtime_priority` is matched before one declared
+	/// ahead of it.
+	#[beet_core::test]
+	async fn promotes_a_priority_dependency() {
+		let shipping = |name: &str| {
+			format!(
+				r#"<Package name="{name}" version="0.1.0">{}</Package>"#,
+				runtime(&format!("{name}-web"), "web_ui")
+			)
+		};
+		let (_, package) = compile_registered(&[
+			(
+				"todos/main.bsx",
+				r#"<Package name="todos" version="0.1.0">
+	<Dependency path="../widgets"/>
+	<Dependency path="../tools" runtime_priority=true/>
+</Package>"#,
+			),
+			("widgets/main.bsx", &shipping("widgets")),
+			("tools/main.bsx", &shipping("tools")),
+		])
+		.await
+		.unwrap();
+		package
+			.body()
+			.get::<EntryRuntimes>()
+			.unwrap()
+			.get(Platform::Browser)
+			.unwrap()
+			.name
+			.as_str()
+			.xpect_eq("tools-web");
+	}
+
+	/// A platform whose every runtime falls short of the entry's requirement
+	/// refuses the compile at the declaration, naming what each lacks.
+	#[beet_core::test]
+	async fn refuses_a_requirement_no_runtime_meets() {
+		compile_registered(&[(
+			"todos/main.bsx",
+			&format!(
+				r#"<Package name="todos" version="0.1.0">
+	{}
+</Package>
+<RequireCfg cfg="feature:web"/>"#,
+				runtime("terminal", "tui")
+			),
+		)])
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("main.bsx:2:2")
+		.xpect_contains(
+			"no `browser` runtime meets the entry's requirement `feature:web`",
+		)
+		.xpect_contains("`terminal` lacks feature:web");
+	}
+
+	/// A runtime the compile cannot expand, with no registration, is taken
+	/// unverified, its crates unwritten.
+	#[beet_core::test]
+	async fn takes_an_unexpanded_runtime_unverified() {
+		let source = source(&[(
+			"todos/main.bsx",
+			&format!(
+				r#"<Package name="todos" version="0.1.0">{}</Package>
+<RequireCfg cfg="feature:web"/>"#,
+				runtime("web", "web_ui")
+			),
+		)])
+		.await;
+		compile(&source).await.unwrap();
+		let package = package_record(&source, "todos:main").await;
+		let body = package.body();
+		body.get::<EntryRuntimes>()
+			.unwrap()
+			.get(Platform::Browser)
+			.unwrap()
+			.name
+			.as_str()
+			.xpect_eq("web");
+		body.get::<ExportRuntimes>().unwrap().0[0]
+			.crates
+			.is_empty()
+			.xpect_true();
+	}
+
+	/// A declared runtime's build is a file of the package however its
+	/// ignores leave `runtime/` out, and never a document; an undeclared
+	/// build stays out.
+	#[beet_core::test]
+	async fn lists_a_declared_build_as_a_file() {
+		let (_, package) = compile_registered(&[
+			(
+				"todos/main.bsx",
+				&format!(
+					r#"<Package name="todos" version="0.1.0">{}</Package>
+<PackageIgnore paths={{["runtime/"]}}/>"#,
+					runtime("web", "web_ui")
+				),
+			),
+			("todos/runtime/web/browser/main.wasm", "module"),
+			("todos/runtime/web/browser/main.js", "export default 1"),
+			("todos/runtime/other/browser/main.wasm", "other"),
+		])
+		.await
+		.unwrap();
+		let body = package.body();
+		let files = body.get::<Files>().unwrap();
+		files.0[&fwd_path!("runtime/web/browser/main.wasm")]
+			.cid
+			.xpect_eq(Cid::raw(b"module"));
+		files
+			.0
+			.contains_key(&fwd_path!("runtime/web/browser/main.js"))
+			.xpect_true();
+		files
+			.0
+			.contains_key(&fwd_path!("runtime/other/browser/main.wasm"))
+			.xpect_false();
+		body.get::<Scenes>()
+			.unwrap()
+			.0
+			.contains_key(&fwd_path!("runtime/web/browser/main.js"))
+			.xpect_false();
+	}
+
+	/// A scene holding a binding to a document needs a runtime at once,
+	/// carried into every load set holding it, while one binding only its
+	/// props needs none.
+	#[beet_core::test]
+	async fn hoists_the_runtime_a_page_needs() {
+		let (source, package) = compile_registered(&[
+			(
+				"todos/main.bsx",
+				r#"<Instance document="./Counter.bsx"/><Instance document="./Card.bsx" props={{title:"x"}}/>"#,
+			),
+			("todos/Counter.bsx", "<p>{@doc:count=0}</p>"),
+			("todos/Card.bsx", CARD),
+			("todos/Static.bsx", "<p>still</p>"),
+		])
+		.await
+		.unwrap();
+		let sets = package.body().get::<LoadSets>().unwrap();
+		sets.0[&fwd_path!("main.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Immediate);
+		sets.0[&fwd_path!("Counter.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Immediate);
+		sets.0[&fwd_path!("Card.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Never);
+		sets.0[&fwd_path!("Static.bsx")]
+			.boot
+			.xpect_eq(BootPolicy::Never);
+		let counter = &package.body().get::<Scenes>().unwrap().0
+			[&fwd_path!("Counter.bsx")];
+		space(&source, "todos")
+			.get::<SceneRecord>(counter.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.body()
+			.get::<RuntimeNeed>()
+			.unwrap()
+			.xpect_eq(RuntimeNeed(BootPolicy::Immediate));
 	}
 
 	pub(in crate::compile) async fn compile_err(

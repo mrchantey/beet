@@ -723,12 +723,14 @@ mod tests {
 			.spawn((
 				rsx! { <div/> },
 				Classes::new([classes::PAGE, classes::LIGHT_SCHEME]),
+				FlexBuffer::new(40),
 			))
 			.id();
 		let dark = world
 			.spawn((
 				rsx! { <div/> },
 				Classes::new([classes::PAGE, classes::DARK_SCHEME]),
+				FlexBuffer::new(40),
 			))
 			.id();
 

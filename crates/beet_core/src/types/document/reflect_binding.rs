@@ -41,6 +41,7 @@ use bevy::ecs::reflect::ReflectComponent;
 /// [`with_target`](Self::with_target) to bind a component on another entity.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect, MapEntities)]
 #[reflect(Component, MapEntities)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReflectFieldRef {
 	/// The target component, resolved as a tag is, so markup may write it
@@ -53,6 +54,10 @@ pub struct ReflectFieldRef {
 	#[entities]
 	pub target: BindingTarget,
 }
+
+/// A component binding follows the component in a live world.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for ReflectFieldRef {}
 
 impl ReflectFieldRef {
 	/// Bind to `component`'s `field` on this entity.

@@ -365,8 +365,9 @@ impl SceneSet {
 
 	/// One [`LoadSet`] per document of this package: the document and its
 	/// closure through eager and preload edges, stopping at a lazy one, with
-	/// the union of every member's [`RequireCfg`]; an edge into a dependency
-	/// takes the dependency's set for what it names whole.
+	/// the union of every member's [`RequireCfg`] and the eagerest of their
+	/// [`RuntimeNeed`]s; an edge into a dependency takes the dependency's set
+	/// for what it names whole.
 	pub fn load_sets(&self, documents: &[FwdPath]) -> Result<LoadSets> {
 		let mut sets = LoadSets::default();
 		for root in documents {
@@ -392,6 +393,7 @@ impl SceneSet {
 					if let Some(require) = &dependency.requires {
 						requires.push(require.clone());
 					}
+					set.boot = set.boot.max(dependency.boot);
 					continue;
 				}
 				match self.records.get(&path) {
@@ -402,6 +404,9 @@ impl SceneSet {
 						}
 						if let Some(require) = record.try_get::<RequireCfg>()? {
 							requires.push(require.cfg);
+						}
+						if let Some(need) = record.try_get::<RuntimeNeed>()? {
+							set.boot = set.boot.max(need.0);
 						}
 						// visited in reverse so the stack pops in path order
 						for (target, edge) in

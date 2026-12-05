@@ -16,22 +16,24 @@ pub struct ExampleStore;
 impl ExampleStore {
 	/// The files at `paths` within the workspace-relative `dir`, copied off
 	/// disk into an in-memory store, symlinked files
-	/// (`examples/ui/runtime/beet-ui.wasm`) included.
-	pub async fn seeded(dir: &str, paths: &[&str]) -> BlobStore {
-		let disk = Self::disk(dir);
-		let store = BlobStore::temp();
+	/// (`examples/ui/runtime/beet-ui.wasm`) included. The concrete store, so
+	/// a host spawning it in its world hears every write to it.
+	pub async fn seeded(dir: &str, paths: &[&str]) -> InMemoryBlobStore {
+		let disk = BlobStore::new(Self::disk(dir));
+		let memory = InMemoryBlobStore::new();
+		let store = BlobStore::new(memory.clone());
 		for path in paths {
 			let path = FwdPath::new(*path).unwrap();
 			let bytes = disk.get(&path).await.unwrap();
 			store.insert(&path, bytes).await.unwrap();
 		}
-		store
+		memory
 	}
 
 	/// The on-disk example at the workspace-relative `dir`, served as it
 	/// stands: for an entry that writes nothing beside its sources.
-	pub fn disk(dir: &str) -> BlobStore {
-		BlobStore::new(FsStore::new(AbsPath::new_workspace_rel(dir).unwrap()))
+	pub fn disk(dir: &str) -> FsStore {
+		FsStore::new(AbsPath::new_workspace_rel(dir).unwrap())
 	}
 
 	/// The document at `path` in `store`, read schema-free so a row schema

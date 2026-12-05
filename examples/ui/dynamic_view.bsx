@@ -48,8 +48,8 @@ published files across reloads.
 <!-- the package, and the browser runtimes it ships under `runtime/`
      (`just build-wasm-ui build-wasm-sw` builds them there) -->
 <Package name="ui" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser"/>
-	<Runtime name="beet-sw" platform="browser"/>
+	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
 </Package>
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<!-- one entry, three launches, as `scene_editor.bsx` says: each names the

@@ -29,8 +29,51 @@ pub fn impl_enabled_features(input: TokenStream) -> TokenStream {
 	}
 }
 
-/// The calling crate's manifest path and its feature names, sorted.
+/// Expands to the calling crate's feature graph as a `&[(&str, &[&str])]`:
+/// every `[features]` key of its manifest, `default` included, with the
+/// features of the same crate it enables, so a build at any set of features
+/// can be told apart from what those features imply without cargo.
+pub fn impl_feature_graph(input: TokenStream) -> TokenStream {
+	if !input.is_empty() {
+		return syn::Error::new(
+			Span::call_site(),
+			"feature_graph!() takes no arguments",
+		)
+		.into_compile_error();
+	}
+	match manifest_graph() {
+		Ok((manifest_path, graph)) => {
+			let entries = graph.iter().map(|(feature, enables)| {
+				quote! { (#feature, &[#(#enables),*]) }
+			});
+			quote! {{
+				// tracks the manifest, so a feature added to it re-expands
+				const _: &[u8] = include_bytes!(#manifest_path);
+				&[#(#entries,)*]
+			}}
+		}
+		Err(err) => {
+			syn::Error::new(Span::call_site(), err).into_compile_error()
+		}
+	}
+}
+
+/// The calling crate's manifest path and its feature names but `default`,
+/// sorted.
 fn manifest_features() -> Result<(String, Vec<String>), String> {
+	let (manifest_path, graph) = manifest_graph()?;
+	let features = graph
+		.into_iter()
+		.map(|(feature, _)| feature)
+		.filter(|feature| feature != "default")
+		.collect();
+	Ok((manifest_path, features))
+}
+
+/// The calling crate's manifest path and each of its features, sorted, with
+/// the features of the same crate it enables: an entry naming another crate's
+/// feature (`beet/web`) or a dependency (`dep:image`) is that crate's.
+fn manifest_graph() -> Result<(String, Vec<(String, Vec<String>)>), String> {
 	let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
 		.map_err(|err| format!("CARGO_MANIFEST_DIR: {err}"))?;
 	let manifest_path = format!("{manifest_dir}/Cargo.toml");
@@ -38,17 +81,28 @@ fn manifest_features() -> Result<(String, Vec<String>), String> {
 		.map_err(|err| format!("{manifest_path}: {err}"))?
 		.parse()
 		.map_err(|err| format!("{manifest_path}: {err}"))?;
-	let mut features = manifest
+	let mut graph = manifest
 		.get("features")
 		.and_then(toml::Value::as_table)
 		.map(|table| {
 			table
-				.keys()
-				.filter(|key| key.as_str() != "default")
-				.map(ToString::to_string)
+				.iter()
+				.map(|(feature, enables)| {
+					let enables = enables
+						.as_array()
+						.into_iter()
+						.flatten()
+						.filter_map(toml::Value::as_str)
+						.filter(|entry| {
+							!entry.contains('/') && !entry.starts_with("dep:")
+						})
+						.map(ToString::to_string)
+						.collect::<Vec<_>>();
+					(feature.to_string(), enables)
+				})
 				.collect::<Vec<_>>()
 		})
 		.unwrap_or_default();
-	features.sort();
-	Ok((manifest_path, features))
+	graph.sort();
+	Ok((manifest_path, graph))
 }

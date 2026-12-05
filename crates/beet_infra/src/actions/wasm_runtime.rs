@@ -1,54 +1,60 @@
-//! Building a wasm runtime as a deploy step.
+//! Building a package's browser runtimes as a deploy step.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 
-/// `<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="target/wasm/beet-ui.wasm"/>`:
-/// a deploy step that builds a release wasm runtime, so the step after it
-/// publishes the runtime this deploy built.
+/// `<WasmRuntime package="examples/beetmania"/>`: a deploy step that builds
+/// the browser runtimes the package declares ([`Runtime`] under its
+/// `<Package>`) into the package, so the step after it publishes the
+/// runtimes this deploy built. `runtime` builds the one of that name alone.
 ///
 /// A runtime is never borrowed as a stored file: whatever an earlier build
-/// (or a bucket pull) left at `out` is overwritten here, immediately before
-/// the publish reads it. Declare it directly before the step that reads `out`,
-/// ie a `<PackageAssemble>` whose source links to it, or an R2 sync of that source.
+/// (or a bucket pull) left in the package's `runtime/` is overwritten here,
+/// immediately before the publish reads it. Declare it directly before the
+/// step that compiles and publishes the package.
 ///
-/// The build is a release [`BuildWasm::build`], the same one the
-/// `build-wasm` command and the `just build-wasm-*` recipes run, under
-/// `profile` where one is named (the workspace's `wasm-release`).
+/// The build is the declaration's ([`RuntimeBuild`]), the same one
+/// `beet build-runtimes` and the `just build-wasm-*` recipes run, so its
+/// features are written once, on the `<Runtime>`.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn WasmRuntime(
-	/// The cargo package to build, cargo's `--package`.
+	/// The package's directory, holding its entry, workspace relative.
 	#[field(required)]
-	cargo_package: SmolStr,
-	/// The binary target to build (`--bin`).
-	#[field(required)]
-	bin: SmolStr,
-	/// The comma-separated cargo features the runtime is built with (`--features`).
-	/// The build disables the package's default features, so only these are
-	/// enabled.
+	package: WsPath,
+	/// The entry document within it, where the directory holds several.
 	#[field]
-	features: SmolStr,
-	/// The workspace-relative `.wasm` path; its `.js` glue is written beside it.
-	#[field(required)]
-	out: WsPath,
-	/// A named cargo profile in place of `release`, ie `wasm-release`.
+	entry: Option<SmolStr>,
+	/// The one runtime to build, every browser runtime declared when absent.
 	#[field]
-	profile: Option<SmolStr>,
+	runtime: Option<RuntimeName>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	let mut build = BuildWasm::default()
-		.with_release(true)
-		.with_cargo_package(cargo_package.to_string())
-		.with_bin(bin.to_string())
-		.with_features(features.to_string())
-		.with_out(out.into_abs().to_string());
-	if let Some(profile) = profile {
-		build = build.with_profile(profile.to_string());
+	let dir = package.into_abs();
+	let source = BlobStore::new(FsStore::new(dir.clone()));
+	let parsers = cx
+		.world()
+		.with(|world: &mut World| DocParsers::of(world))
+		.await;
+	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
+	let (_, mut runtimes) =
+		PackageCompiler::declared_runtimes(&parsers, &source, &entry).await?;
+	runtimes.0.retain(|declared| {
+		declared.platform == Platform::Browser
+			&& runtime.as_ref().is_none_or(|name| &declared.name == name)
+	});
+	if runtimes.0.is_empty() {
+		bevybail!(
+			"`{dir}` declares no browser runtime{} to build",
+			runtime
+				.map(|name| format!(" named `{name}`"))
+				.unwrap_or_default()
+		);
 	}
-	build.build().await?;
+	RuntimeBuild::default().build(&dir, &runtimes).await?;
 	Pass(cx.input).xok()
 }
 
@@ -73,6 +79,6 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("missing required field `cargo_package`");
+			.xpect_contains("missing required field `package`");
 	}
 }

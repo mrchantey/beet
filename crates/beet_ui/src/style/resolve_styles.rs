@@ -528,10 +528,15 @@ mod test {
 	use crate::style::*;
 	use beet_core::prelude::*;
 
-	/// The page of a tree in `scheme`, resolved live.
+	/// The page of a tree in `scheme`, resolved live on a terminal's buffer.
 	fn page(world: &mut World, scheme: ColorScheme) -> Entity {
 		world
-			.spawn((rsx! { <div/> }, Classes::new([classes::PAGE]), scheme))
+			.spawn((
+				rsx! { <div/> },
+				Classes::new([classes::PAGE]),
+				scheme,
+				FlexBuffer::new(40),
+			))
 			.id()
 	}
 
@@ -567,12 +572,33 @@ mod test {
 		live(&world, dark).xpect_eq(dark_live);
 	}
 
+	/// The cascade never runs on the web: a world painting no charcell
+	/// buffer, a page served as html or painted to the DOM, resolves no
+	/// style of its own, the browser cascading the stylesheet the server
+	/// baked, while a terminal's tree resolves.
+	#[beet_core::test]
+	fn the_cascade_runs_only_under_a_charcell_surface() {
+		let mut world =
+			(MaterialStylePlugin::default(), StylePlugin).into_world();
+		let web = world
+			.spawn((rsx! { <div/> }, Classes::new([classes::PAGE])))
+			.id();
+		world.run_schedule(PostParseTree);
+		world.entity(web).contains::<VisualStyle>().xpect_false();
+		let terminal = page(&mut world, ColorScheme::Light);
+		world.run_schedule(PostParseTree);
+		world
+			.entity(terminal)
+			.contains::<VisualStyle>()
+			.xpect_true();
+	}
+
 	/// An attribute added after its element first resolved re-resolves it,
 	/// so an attribute selector applies, ie `[hidden]` in the terminal.
 	#[beet_core::test]
 	fn resolves_an_added_attribute() {
 		let mut world = StylePlugin.into_world();
-		world.spawn(rsx! { <div><p>"words"</p></div> });
+		world.spawn((rsx! { <div><p>"words"</p></div> }, FlexBuffer::new(40)));
 		let paragraph = world
 			.query::<(Entity, &Element)>()
 			.iter(&world)

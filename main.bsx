@@ -22,11 +22,12 @@ answers `did you mean --release?` rather than building a debug module.
     beet run-wasm <module.wasm>            # run a wasm test module
     beet check examples/beetmania           # lint a no-code site
     beet compile examples/beetmania         # compile it into ./.beet/pds
+    beet build-runtimes examples/beetmania  # build the runtimes it declares into its runtime/
     beet edits/list examples/ui            # the edits an editor kept in front of its sources
     beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and one discarded
     beet export-static examples/beetmania   # write its dist/
-    just build-wasm-min                    # the smallest browser runtime (target/wasm/beet-min.wasm)
-    just build-wasm-full                   # ..and the kitchen sink (target/wasm/beet-full.wasm)
+    just build-wasm-min                    # the smallest browser runtime (examples/wasm/runtime/beet-min)
+    just build-wasm-full                   # ..and the kitchen sink (examples/wasm/runtime/beet-full)
 
 Serving a site is NOT a command here. A site entry is its own CLI, so it is
 launched directly and names its own verb, exactly as its deploy verbs are
@@ -100,6 +101,7 @@ stays, an inert tag in a lean build.
 	<PackageIgnore paths={["examples/", "tests/"]}/>
 	<RunWasm/>
 	<BuildWasm/>
+	<BuildRuntimes/>
 	<Check/>
 	<Compile/>
 	<Release/>

@@ -53,20 +53,25 @@ const PIXEL_PROBE: &str = r#"(() => {
 	});
 })()"#;
 
-/// The check page, rendered through the real template so the loader contract
-/// under test is the one the served `/render` page uses. No canvas is supplied,
-/// exercising the created-and-appended path (`/render` covers page-supplied).
-fn render_page() -> Result<String> {
-	wasm_page(
-		rsx! { <Wasm runtime="beet-render" package=SCENE_PACKAGE entry=SCENE_MAIN/> },
-	)
+/// The check page, carrying the loader `<Wasm>` renders, so the loader
+/// contract under test is the one the served `/render` page uses. No canvas
+/// is supplied, exercising the created-and-appended path (`/render` covers
+/// page-supplied).
+fn render_page(linked: &LinkedPackage) -> Result<String> {
+	let launch = BootstrapConfig {
+		package: Some(StoreUri::http(&Url::coerce(SCENE_PACKAGE))?),
+		entry: Some(SCENE_MAIN.into()),
+		..default()
+	};
+	wasm_page(CheckRuntime::RENDER.loader(linked, launch)?)
 }
 
 #[beet::test(timeout_ms = 300_000)]
 #[ignore = "smoketest: needs `just build-wasm-render` + chromedriver"]
 async fn browser_render_boot() {
 	CheckRuntime::RENDER.require();
-	let port = serve_wasm_page(render_page().unwrap(), &CheckRuntime::RENDER)
+	let linked = CheckRuntime::RENDER.linked().await.unwrap();
+	let port = serve_wasm_page(render_page(&linked).unwrap(), linked)
 		.await
 		.unwrap();
 	let url = format!("http://127.0.0.1:{port}/");

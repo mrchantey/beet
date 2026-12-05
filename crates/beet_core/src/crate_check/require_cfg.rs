@@ -107,18 +107,11 @@ impl RequireCfg {
 	/// holds: the condition and every unmet atom, since
 	/// [`BuildCondition::explain`] walks without short-circuiting.
 	fn report(&self, world: &mut World) -> Result<Option<String>> {
-		let condition = BuildCondition::parse(&self.cfg)?;
-		let conditions =
-			world.get_resource_or_init::<BsxConditions>().clone_seam();
 		let registrations =
 			world.with_state::<Query<&CrateRegistration>, _>(|query| {
 				query.iter().cloned().collect::<Vec<_>>()
 			});
-		let cx = ConditionCx {
-			world,
-			registrations: &registrations,
-		};
-		let failures = condition.explain(&conditions, &cx)?;
+		let failures = self.unmet_in(world, &registrations)?;
 		if failures.is_empty() {
 			return Ok(None);
 		}
@@ -131,6 +124,36 @@ impl RequireCfg {
 		)
 		.xsome()
 		.xok()
+	}
+}
+
+impl RequireCfg {
+	/// Every atom of the condition `registrations` leave unmet, empty when it
+	/// holds: how a binary that is not this one, a declared [`Runtime`], is
+	/// checked, each atom resolving against `registrations` alone.
+	pub fn unmet(
+		&self,
+		registrations: &[CrateRegistration],
+	) -> Result<Vec<String>> {
+		let mut world = World::new();
+		self.unmet_in(&mut world, registrations)
+	}
+
+	/// Every unmet atom, the condition read through `world`'s
+	/// [`BsxConditions`] against `registrations`.
+	fn unmet_in(
+		&self,
+		world: &mut World,
+		registrations: &[CrateRegistration],
+	) -> Result<Vec<String>> {
+		let condition = BuildCondition::parse(&self.cfg)?;
+		let conditions =
+			world.get_resource_or_init::<BsxConditions>().clone_seam();
+		let cx = ConditionCx {
+			world,
+			registrations,
+		};
+		condition.explain(&conditions, &cx)
 	}
 }
 

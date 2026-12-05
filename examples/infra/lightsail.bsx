@@ -40,7 +40,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 			     version of the package store -->
 			<!-- the wasm runtime the site's pages boot, built by this verb rather
 			     than borrowed: into the site's `runtime/`, which the assemble copies -->
-			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
+			<WasmRuntime package="examples/beetmania"/>
 			<PackageAssemble src="examples/beetmania"/>
 			<PackageSync/>
 			<TofuApply/>
@@ -59,7 +59,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 			<AdoptCurrentDeploy/>
 			<!-- the wasm runtime the site's pages boot, built by this verb rather
 			     than borrowed: into the site's `runtime/`, which the assemble copies -->
-			<WasmRuntime cargo_package="beet-cli" bin="beet" features="web_ui" out="examples/beetmania/runtime/beet-ui/browser/main.wasm" profile="wasm-release"/>
+			<WasmRuntime package="examples/beetmania"/>
 			<PackageAssemble src="examples/beetmania"/>
 			<PackageSync/>
 		</Route>

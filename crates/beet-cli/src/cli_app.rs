@@ -18,8 +18,9 @@ impl CliApp {
 		let mut app = App::new();
 		app.add_plugins((BeetPlugins, cli_plugins, driver));
 		// this binary's cargo features, spawned before the entry loads so its
-		// `<RequireCfg/>` and any `--required-features` verify against them. The
-		// primary registration, ie the one an unprefixed requirement resolves to.
+		// `<RequireCfg/>` verifies against them, and its feature graph, which a
+		// compile expands a declared runtime's features through. The primary
+		// registration, ie the one an unprefixed requirement resolves to.
 		app.world_mut()
 			.spawn(crate_registration!().with_skip_prefix());
 		// the windowed render path's window lifecycle + screenshot harness. The

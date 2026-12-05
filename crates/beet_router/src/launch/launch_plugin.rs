@@ -84,11 +84,6 @@ fn load_entry(world: &mut World) {
 			return;
 		}
 	};
-	if let Err(err) = features_self_check(world, &config, forwards_argv) {
-		error!("{err}");
-		world.write_message(AppExit::error());
-		return;
-	}
 	world.run_async_local(async move |world: AsyncWorld| {
 		// the wasm runner forwards the *module's* flags on this same argv, so a
 		// `beet run-wasm <module> --entry=<wasm-entry> --package=fs ...` invocation
@@ -156,30 +151,4 @@ async fn launch(
 	)
 	.await?;
 	Ok(())
-}
-
-/// The `--required-features` knob as a [`RequireCfg`]: verify this binary was
-/// compiled with the named cargo features, failing with the full missing list
-/// rather than degrading into unresolved tags. The wasm runner forwards its
-/// module's knobs untouched, so those are the module's to check.
-///
-/// The knob is a list, so it lowers to a conjunction of `feature:` atoms, which
-/// is the same condition an entry would have written by hand.
-fn features_self_check(
-	world: &mut World,
-	config: &BootstrapConfig,
-	forwards_argv: bool,
-) -> Result {
-	if forwards_argv || config.required_features.is_empty() {
-		return Ok(());
-	}
-	let required = RequireCfg::new(
-		config
-			.required_features
-			.iter()
-			.map(|feature| format!("feature:{feature}"))
-			.collect::<Vec<_>>()
-			.join(" && "),
-	);
-	RequireCfg::assert_all(world, [&required])
 }

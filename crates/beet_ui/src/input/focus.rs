@@ -391,7 +391,10 @@ mod test {
 					]))
 					.with_value(common_props::BorderColorProp, ring),
 			]);
-		let input = app.world_mut().spawn(Element::new("input")).id();
+		let input = app
+			.world_mut()
+			.spawn((Element::new("input"), FlexBuffer::new(20)))
+			.id();
 		// settle: resolve the unfocused style (the focus ring rule does not apply)
 		app.update();
 		app.update();

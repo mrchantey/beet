@@ -17,7 +17,7 @@ use beetmania::build_site;
 /// A world with the render substrate the on-disk site loads against, then the built
 /// site root and its dispatch router: `RouterPlugin` brings the BSX engine + spread
 /// server/middleware types (+ `AsyncPlugin`) and the style rules the
-/// `<Theme>`/`<Rule>` declarations resolve against.
+/// `Theme`/`<Rule>` declarations resolve against.
 ///
 /// The entry root is a command dispatcher whose `serve` route holds the servers,
 /// so a render addresses the [`Router`] that serves pages beneath it.
@@ -140,6 +140,32 @@ async fn counter_page_renders_its_bindings() {
 		.xpect_contains("Beets eaten today: 0")
 		.xnot()
 		.xpect_contains("bx:click");
+}
+
+/// A page holding something a live world runs boots the runtime its package
+/// declares, and one holding nothing ships no loader at all, both from the
+/// one layout: the counter's stored document and event scripts against the
+/// home page's prose.
+#[beet::test]
+async fn only_a_live_page_ships_a_loader() {
+	let (mut world, _root, router) = site_world().await;
+	render(&mut world, router, "counter")
+		.await
+		.xpect_contains(PreBoot::GLOBAL)
+		.xpect_contains("<script type=\"module\">")
+		.xpect_contains("import(\"/runtime/beet-ui/browser/main.js")
+		.xpect_contains(
+			">serve --entry=main.bsx --package=http:package --server=dom<",
+		);
+	render(&mut world, router, "")
+		.await
+		.xpect_contains("The home of the humble beet")
+		.xnot()
+		.xpect_contains("/runtime/beet-ui/")
+		.xnot()
+		.xpect_contains(PreBoot::GLOBAL)
+		.xnot()
+		.xpect_contains(BootstrapConfig::SCRIPT_TYPE);
 }
 
 #[beet::test]

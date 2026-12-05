@@ -39,12 +39,17 @@ impl Plugin for StylePlugin {
 
 		// the cascade, with the fence passes ahead of it: a diagram is drawn
 		// before the highlighter could tokenize it (`DiagramSet`), and
-		// the spans and figures both get styled by the one pass
-		app.configure_sets(PostParseTree, DiagramSet.before(ResolveStylesSet))
-			.add_systems(
-				PostParseTree,
-				resolve_styles.in_set(ResolveStylesSet),
-			);
+		// the spans and figures both get styled by the one pass. It runs only
+		// where a charcell buffer paints what it resolves, so never on the
+		// web, where the browser cascades the stylesheet the server baked
+		app.configure_sets(
+			PostParseTree,
+			(
+				DiagramSet.before(ResolveStylesSet),
+				ResolveStylesSet.run_if(paints_charcell),
+			),
+		)
+		.add_systems(PostParseTree, resolve_styles.in_set(ResolveStylesSet));
 
 		#[cfg(feature = "mermaid")]
 		{
@@ -117,6 +122,18 @@ pub struct DiagramSet;
 /// The [`PostParseTree`] set that resolves [`VisualStyle`](crate::style::VisualStyle),
 /// [`LayoutStyle`](crate::style::LayoutStyle), and [`BoxStyle`](crate::style::BoxStyle)
 /// from the [`RuleSet`] cascade. Charcell decorations and the paint pipeline
-/// run after it.
+/// run after it, and it runs only in a world holding a charcell buffer
+/// ([`DoubleBuffer`], [`FlexBuffer`]): a page served or painted to the DOM
+/// is styled by the stylesheet the server bakes, and a writer resolving a
+/// document reads [`CascadeQuery`] itself.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct ResolveStylesSet;
+
+/// Whether anything in the world paints the cascade's output: a charcell
+/// buffer, a terminal's or a one-shot render's.
+fn paints_charcell(
+	doubles: Query<(), With<DoubleBuffer>>,
+	flexes: Query<(), With<FlexBuffer>>,
+) -> bool {
+	!doubles.is_empty() || !flexes.is_empty()
+}

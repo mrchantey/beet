@@ -105,6 +105,7 @@ entity_record! {
 		RequireCfg,
 		EntrySecrets,
 		LoadSets,
+		EntryRuntimes,
 		Edits,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
@@ -135,6 +136,7 @@ entity_record! {
 		RequireCfg,
 		EntrySecrets,
 		LoadSets,
+		EntryRuntimes,
 		Edits,
 	],
 	rkey: |body| {
@@ -162,6 +164,7 @@ entity_record! {
 		Imports,
 		DocumentSchema,
 		RequireCfg,
+		RuntimeNeed,
 		EntrySecrets,
 		Package,
 		Exports,

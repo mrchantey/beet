@@ -1,0 +1,495 @@
+//! What a package runs as: the [`Runtime`]s it ships ([`ExportRuntimes`]),
+//! the one its entry runs on per platform, chosen at compile
+//! ([`EntryRuntimes`]), and whether a page needs one in the tab at all
+//! ([`BootPolicy`], hoisted from the [`NeedsRuntime`] its types declare).
+//!
+//! A runtime is a name, a [`Platform`] and the cargo features of the binary
+//! crate it is built with. Its build lives in the package at
+//! `runtime/<name>/<platform>/`, a file like any other: the compile lists it
+//! in the record's [`Files`] by content, so whatever serves or runs it reads
+//! bytes that hash to the cid the record names, or refuses.
+//!
+//! ```mermaid
+//! flowchart TD
+//! 	declared["&lt;Runtime name platform features/&gt;"] --> hoist[ExportRuntimes, crates from the compiler's registration]
+//! 	dependency[a dependency's ExportRuntimes] --> matched
+//! 	hoist --> matched{the entry's requirement met?}
+//! 	matched --> entry[EntryRuntimes, one per platform]
+//! 	entry --> loader["a page's &lt;Wasm&gt; boots the browser's"]
+//! ```
+use crate::prelude::*;
+use alloc::collections::BTreeMap;
+use bevy::reflect::CreateTypeData;
+
+/// One binary the package ships, a child of [`Package`], hoisted into
+/// [`ExportRuntimes`], the manifest of what the package runs as.
+///
+/// Its build lives at a fixed place in the package, [`dir`](Self::dir),
+/// `runtime/<name>/<platform>/`, holding the files its platform names
+/// ([`Platform::files`]), and a package serving its runtimes serves that
+/// directory at the same url path, so a runtime's name and platform are all
+/// a page or a loader needs to find it:
+///
+/// ```text
+/// runtime/beet-ui/browser/main.wasm   the module
+/// runtime/beet-ui/browser/main.js     its wasm-bindgen glue
+/// runtime/beet/linux-x64/main         a native binary
+/// runtime/beet-esp/esp32/main.bin     firmware
+/// ```
+///
+/// `features` are the cargo features of the binary crate the runtime is
+/// built from, default features off: what its build passes cargo, and what
+/// the compiler expands into its [`crates`](Self::crates) through the
+/// compiling binary's own registration, so a requirement is checked against
+/// a runtime before it is ever built.
+///
+/// ```html
+/// <Package name="ui" version="0.1.0">
+/// 	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+/// </Package>
+/// ```
+#[derive(
+	Debug, Clone, PartialEq, Eq, Component, Reflect, Serialize, Deserialize,
+)]
+#[reflect(Component, SceneMeta, Serialize, Deserialize)]
+pub struct Runtime {
+	/// The runtime's name, unique with its platform.
+	pub name: RuntimeName,
+	/// What it runs on, which fixes its files.
+	pub platform: Platform,
+	/// The binary crate's cargo features it is built with.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(default)]
+	pub features: Vec<SmolStr>,
+	/// The crates a document may verify against, the shape
+	/// [`CrateRegistration`] carries, written by the compiler.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	#[reflect(default)]
+	pub crates: BTreeMap<SmolStr, RuntimeCrate>,
+}
+
+impl Runtime {
+	/// The directory a package keeps its built runtimes in, one
+	/// `<name>/<platform>/` each, and the url path they are served at.
+	pub const DIR: &'static str = "runtime";
+
+	/// The directory this runtime's build lives in, `runtime/<name>/<platform>`,
+	/// relative to the package root and as a url path.
+	pub fn dir(&self) -> FwdPath { Self::dir_of(&self.name, self.platform) }
+
+	/// The [`dir`](Self::dir) of runtime `name` for `platform`.
+	pub fn dir_of(name: &RuntimeName, platform: Platform) -> FwdPath {
+		FwdPath::new(format!("{}/{name}/{platform}", Self::DIR))
+			// a runtime name is one segment by its parse
+			.unwrap_or_default()
+	}
+
+	/// The files of this runtime's build, in its [`dir`](Self::dir).
+	pub fn files(&self) -> Vec<FwdPath> {
+		let dir = self.dir();
+		self.platform
+			.files()
+			.iter()
+			.map(|file| dir.join(&FwdPath::from_canonical(file)))
+			.collect()
+	}
+
+	/// This runtime with its [`crates`](Self::crates) written: `binary`, the
+	/// compiling binary's own registration, built at this runtime's
+	/// [`features`](Self::features) ([`CrateRegistration::built_with`]).
+	///
+	/// ## Errors
+	/// Errors naming the runtime when a feature is none of `binary`'s.
+	pub fn with_crates(mut self, binary: &CrateRegistration) -> Result<Self> {
+		let built = binary.built_with(&self.features).map_err(|err| {
+			bevyhow!(
+				"the runtime `{}` for `{}`: {err}",
+				self.name,
+				self.platform
+			)
+		})?;
+		self.crates = BTreeMap::from([(
+			SmolStr::new(built.crate_name()),
+			RuntimeCrate::of(&built),
+		)]);
+		self.xok()
+	}
+
+	/// The registrations a binary of this runtime spawns, read off its
+	/// [`crates`](Self::crates).
+	pub fn registrations(&self) -> Vec<CrateRegistration> {
+		self.crates
+			.iter()
+			.map(|(name, runtime_crate)| runtime_crate.registration(name))
+			.collect()
+	}
+
+	/// What this runtime leaves unmet of `requirement`, empty when it meets
+	/// it or there is none.
+	pub fn unmet(
+		&self,
+		requirement: Option<&RequireCfg>,
+	) -> Result<Vec<String>> {
+		match requirement {
+			Some(requirement) => requirement.unmet(&self.registrations()),
+			None => Vec::new().xok(),
+		}
+	}
+}
+
+impl SceneMeta for Runtime {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		Package::parent_of(cx, "Runtime")?;
+		let runtime = cx.get::<Self>()?.clone();
+		let error = cx.error(format!(
+			"the runtime `{}` is declared twice for `{}`",
+			runtime.name, runtime.platform
+		));
+		let mut runtimes = cx.meta_mut::<ExportRuntimes>();
+		match runtimes.0.iter().any(|other| {
+			other.name == runtime.name && other.platform == runtime.platform
+		}) {
+			true => Err(error),
+			false => {
+				runtimes.0.push(runtime);
+				Ok(())
+			}
+		}
+	}
+}
+
+/// One crate of a [`Runtime`].
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
+)]
+#[reflect(Default, Serialize, Deserialize)]
+pub struct RuntimeCrate {
+	/// The crate's version.
+	pub version: Version,
+	/// Its enabled features.
+	#[serde(default)]
+	pub features: Vec<SmolStr>,
+	/// Whether it is the binary crate, which an unprefixed requirement
+	/// (`feature:web`) resolves to.
+	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	#[reflect(default)]
+	pub primary: bool,
+}
+
+impl RuntimeCrate {
+	/// The crate `registration` describes.
+	pub fn of(registration: &CrateRegistration) -> Self {
+		Self {
+			version: registration.version().clone(),
+			features: registration.features(),
+			primary: registration.skip_prefix(),
+		}
+	}
+
+	/// The registration of this crate, named `name`.
+	pub fn registration(&self, name: &str) -> CrateRegistration {
+		let registration = self.features.iter().fold(
+			CrateRegistration::new(name, self.version.clone()),
+			|registration, feature| registration.with_feature(feature.clone()),
+		);
+		match self.primary {
+			true => registration.with_skip_prefix(),
+			false => registration,
+		}
+	}
+}
+
+/// What a [`Runtime`] runs on: one variant per target, so an arm64 and an
+/// x64 linux are two runtimes, as they are two binaries. Written as its
+/// directory is named, `browser`, `linux-x64`, `linux-arm64`, `macos-arm64`
+/// or `esp32`.
+#[derive(
+	Debug,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Hash,
+	Reflect,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Serialize, Deserialize)]
+#[serde(try_from = "SmolStr", into = "SmolStr")]
+pub enum Platform {
+	/// A browser: a wasm module and its js glue.
+	Browser,
+	/// `x86_64-unknown-linux-gnu`.
+	LinuxX64,
+	/// `aarch64-unknown-linux-gnu`.
+	LinuxArm64,
+	/// `aarch64-apple-darwin`.
+	MacosArm64,
+	/// `xtensa-esp32-none-elf`.
+	Esp32,
+}
+
+impl Platform {
+	/// Every platform.
+	pub const ALL: [Self; 5] = [
+		Self::Browser,
+		Self::LinuxX64,
+		Self::LinuxArm64,
+		Self::MacosArm64,
+		Self::Esp32,
+	];
+	/// A browser runtime's wasm module.
+	pub const WASM: &'static str = "main.wasm";
+	/// A browser runtime's wasm-bindgen glue.
+	pub const JS: &'static str = "main.js";
+
+	/// The platform of the machine this binary was built for, `None` for
+	/// one no variant names.
+	pub fn host() -> Option<Self> {
+		cfg_if! {
+			if #[cfg(all(target_os = "linux", target_arch = "x86_64"))] {
+				Some(Self::LinuxX64)
+			} else if #[cfg(all(target_os = "linux", target_arch = "aarch64"))] {
+				Some(Self::LinuxArm64)
+			} else if #[cfg(all(target_os = "macos", target_arch = "aarch64"))] {
+				Some(Self::MacosArm64)
+			} else if #[cfg(target_arch = "wasm32")] {
+				Some(Self::Browser)
+			} else {
+				None
+			}
+		}
+	}
+
+	/// The target triple the variant builds for.
+	pub fn triple(&self) -> &'static str {
+		match self {
+			Self::Browser => "wasm32-unknown-unknown",
+			Self::LinuxX64 => "x86_64-unknown-linux-gnu",
+			Self::LinuxArm64 => "aarch64-unknown-linux-gnu",
+			Self::MacosArm64 => "aarch64-apple-darwin",
+			Self::Esp32 => "xtensa-esp32-none-elf",
+		}
+	}
+
+	/// How it is written, the name of its directory under a runtime's.
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Browser => "browser",
+			Self::LinuxX64 => "linux-x64",
+			Self::LinuxArm64 => "linux-arm64",
+			Self::MacosArm64 => "macos-arm64",
+			Self::Esp32 => "esp32",
+		}
+	}
+
+	/// The files a build for this platform holds, by name in its runtime's
+	/// directory: a browser's module and glue, else the one binary.
+	pub fn files(&self) -> &'static [&'static str] {
+		match self {
+			Self::Browser => &[Self::WASM, Self::JS],
+			Self::Esp32 => &["main.bin"],
+			Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64 => &["main"],
+		}
+	}
+}
+
+impl core::fmt::Display for Platform {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(self.as_str())
+	}
+}
+
+impl core::str::FromStr for Platform {
+	type Err = BevyError;
+	fn from_str(text: &str) -> Result<Self> {
+		Self::ALL
+			.into_iter()
+			.find(|platform| platform.as_str() == text)
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{text}` is no platform, one of {}",
+					Self::ALL.map(|platform| platform.as_str()).join(", ")
+				)
+			})
+	}
+}
+
+impl TryFrom<SmolStr> for Platform {
+	type Error = BevyError;
+	fn try_from(text: SmolStr) -> Result<Self> { text.parse() }
+}
+
+impl From<Platform> for SmolStr {
+	fn from(platform: Platform) -> Self { platform.as_str().into() }
+}
+
+/// `org.beet.core#exportRuntimes`, hoisted from the [`Runtime`] children of
+/// [`Package`]: every binary the package ships, unique by name and platform.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct ExportRuntimes(pub Vec<Runtime>);
+
+impl ExportRuntimes {
+	/// The runtime named `name` for `platform`.
+	pub fn get(
+		&self,
+		name: &RuntimeName,
+		platform: Platform,
+	) -> Option<&Runtime> {
+		self.0.iter().find(|runtime| {
+			&runtime.name == name && runtime.platform == platform
+		})
+	}
+}
+
+/// `org.beet.core#entryRuntimes`, package meta: the runtime the entry runs on
+/// per platform, chosen at compile by matching the entry's requirement (its
+/// load set's [`LoadSet::requires`]) against the package's own runtimes in
+/// declaration order, then each direct dependency's in declaration order, a
+/// dependency with [`runtime_priority`](Dependency::runtime_priority) ahead
+/// of the rest, never further. A default rather than a demand: a page loads
+/// the browser's, and a launch on a platform names its binary itself.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct EntryRuntimes(pub BTreeMap<Platform, RuntimeRef>);
+
+impl EntryRuntimes {
+	/// The entry's runtime for `platform`.
+	pub fn get(&self, platform: Platform) -> Option<&RuntimeRef> {
+		self.0.get(&platform)
+	}
+}
+
+/// A runtime of [`EntryRuntimes`]: its name, in the package itself or in the
+/// dependency documents name by `dependency`, whose pin in
+/// [`Dependencies`] says which release ships it.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct RuntimeRef {
+	/// The dependency shipping it by its prefix, `None` for the package's own.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub dependency: Option<PackageName>,
+	/// Its name there.
+	pub name: RuntimeName,
+}
+
+/// When a served page loads its runtime: never, on intent, or at once,
+/// ordered so the eagerest need wins a union.
+///
+/// A page's policy is the eagerest its load set's members need
+/// ([`LoadSet::boot`]), each type saying what it needs through
+/// [`NeedsRuntime`], unless the page, its route or an ancestor route places
+/// one itself, which wins: a page needing none ships no loader at all.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	PartialOrd,
+	Ord,
+	Hash,
+	Component,
+	Reflect,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BootPolicy {
+	/// No runtime: the page is what the server rendered.
+	#[default]
+	Never,
+	/// The loader is injected on the first click or toggle of an element
+	/// marked for it: a page static until someone reaches for edit mode.
+	Intent,
+	/// The loader is in the page and runs as it parses: an app.
+	Immediate,
+}
+
+impl BootPolicy {
+	/// Whether the page boots no runtime.
+	pub fn is_never(&self) -> bool { *self == Self::Never }
+}
+
+/// A type whose behavior needs a runtime in the tab, a binding, an event
+/// script, a stored document: registered as type data
+/// (`#[reflect(NeedsRuntime)]`), it raises the [`RuntimeNeed`] of every scene
+/// holding it, so a page holding none ships no loader. Asked of the value, so
+/// one type may need a runtime in one use and none in another, a binding to
+/// a document's props needing none.
+pub trait NeedsRuntime: FromReflect {
+	/// How soon this value needs one.
+	fn boot(&self) -> BootPolicy { BootPolicy::Immediate }
+}
+
+/// The type data of [`NeedsRuntime`], read by the compiler's hoist.
+#[derive(Debug, Clone, Copy)]
+pub struct ReflectNeedsRuntime {
+	boot: fn(&dyn PartialReflect) -> BootPolicy,
+}
+
+impl ReflectNeedsRuntime {
+	/// How soon `value`, one of the type, needs a runtime: at once where it
+	/// does not read as one.
+	pub fn boot(&self, value: &dyn PartialReflect) -> BootPolicy {
+		(self.boot)(value)
+	}
+}
+
+impl<T: NeedsRuntime> CreateTypeData<T> for ReflectNeedsRuntime {
+	fn create_type_data(_input: ()) -> Self {
+		Self {
+			boot: |value| {
+				T::from_reflect(value)
+					.map(|value| value.boot())
+					.unwrap_or(BootPolicy::Immediate)
+			},
+		}
+	}
+}
+
+/// `org.beet.core#runtimeNeed`, scene meta: the eagerest [`BootPolicy`] any
+/// type the scene holds needs ([`NeedsRuntime`]), absent for none, unioned
+/// over a load set into [`LoadSet::boot`].
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct RuntimeNeed(pub BootPolicy);

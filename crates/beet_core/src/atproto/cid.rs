@@ -77,6 +77,28 @@ impl Cid {
 		Self::base32_decode(self.multibase_body()?)
 	}
 
+	/// The subresource integrity of the bytes this cid names,
+	/// `sha256-<base64>`, so a browser fetching them refuses any other:
+	/// `fetch(url, { integrity })`.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// Cid::raw(b"hello")
+	/// 	.integrity()
+	/// 	.unwrap()
+	/// 	.xpect_eq("sha256-LPJNul+wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ=");
+	/// ```
+	pub fn integrity(&self) -> Result<String> {
+		use base64::Engine;
+		let binary = self.to_binary()?;
+		let digest = &binary[binary.len() - Self::DIGEST_LEN as usize..];
+		format!(
+			"sha256-{}",
+			base64::engine::general_purpose::STANDARD.encode(digest)
+		)
+		.xok()
+	}
+
 	/// The cid of a binary form, the inverse of [`Self::to_binary`].
 	pub fn from_binary(binary: &[u8]) -> Self {
 		Self(format!("b{}", Self::base32_encode(binary)).into())

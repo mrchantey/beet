@@ -59,7 +59,8 @@ impl<'a> SceneMetaHoist<'a> {
 	}
 
 	/// The scene meta alone, no reference resolved: what an entry declares,
-	/// read before any reference can resolve.
+	/// read before any reference can resolve, and the [`RuntimeNeed`] of
+	/// the types it holds.
 	///
 	/// ## Errors
 	/// Errors as [`record`](Self::record) does.
@@ -97,8 +98,10 @@ impl<'a> SceneMetaHoist<'a> {
 			}
 		}
 
-		// only the components taking part in compilation, so no other hook runs
+		// only the components taking part in compilation, so no other hook
+		// runs, and the eagerest runtime any type needs
 		let mut applies = Vec::new();
+		let mut need = BootPolicy::Never;
 		for (key, entity_body) in &body.entities {
 			for (name, value) in entity_body.iter() {
 				let Some(registration) =
@@ -106,6 +109,13 @@ impl<'a> SceneMetaHoist<'a> {
 				else {
 					continue;
 				};
+				if let Some(needs) = registration.data::<ReflectNeedsRuntime>()
+				{
+					let reflected = keys
+						.deserialize(registration, &registry, value)
+						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
+					need = need.max(needs.boot(reflected.as_ref()));
+				}
 				let Some(apply) = registration.data::<ReflectSceneMeta>()
 				else {
 					continue;
@@ -141,6 +151,9 @@ impl<'a> SceneMetaHoist<'a> {
 					Some(_) => err,
 					None => SceneMetaError::new(key.clone(), err),
 				})?;
+		}
+		if !need.is_never() {
+			world.entity_mut(meta).insert(RuntimeNeed(need));
 		}
 		Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)
 	}

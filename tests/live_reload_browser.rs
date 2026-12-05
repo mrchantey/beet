@@ -1,5 +1,5 @@
 //! Live reload round-tripped through a real browser: a [`PageHarness`] serves a
-//! watched on-disk site shaped like `site/` (a `main.bsx` entry with a `<Theme>`,
+//! watched on-disk site shaped like `site/` (a `main.bsx` entry themed by a `Theme`,
 //! a `templates/` dir holding the `SiteLayout` document and the `<Rule>` styles,
 //! a `routes/` dir of markdown), the browser opens it, the test edits the files,
 //! and the page's [`ClientIoScript`] reloads into the edited content with no
@@ -9,7 +9,7 @@
 //! ([`entry_build::load_launch`]): the package compiles again and every use
 //! of what changed reloads. A page and the per-request `Layout.bsx` are the
 //! next request's, `Styles.bsx` reloads its use under the entry, and an edit
-//! to the entry's `<Theme>` reloads the entry itself, its server closing and
+//! to the entry's `Theme` reloads the entry itself, its server closing and
 //! rebinding. A page whose runtime has booted in the tab is never reloaded:
 //! the runtime hears the change on its own channel, compiles the package
 //! again in the tab and repaints in place.
@@ -30,9 +30,8 @@ use beet::prelude::*;
 fn main_bsx(port: u16, primary: &str) -> String {
 	format!(
 		r#"<CallOnReady {{HttpServer{{port:{port}, canonical:false}}}}>
-<Router {{Layout(Document("templates/Layout.bsx"))}}>
+<Router {{(Layout(Document("templates/Layout.bsx")), Theme{{color:"{primary}", primary:"{primary}"}})}}>
 	<PackageConfig title="Live"/>
-	<Theme color="{primary}" primary="{primary}"/>
 	<Instance document="templates/Styles.bsx"/>
 	<ClientIoRoute/>
 	<RoutesDir src="routes"/>
@@ -59,16 +58,17 @@ fn index_md(body: &str) -> String {
 
 /// The entry booting itself in the tab: it publishes its package at
 /// `/package` and the wasm runtime at `/runtime`, and the shell's `<Wasm/>`
-/// boots the same entry under `--server=dom` at once. Each page load records
+/// boots the same entry under `--server=dom` at once, the policy its router
+/// places. Each page load records
 /// a visit, so a case sees which loads the tab announces.
 fn runtime_bsx(port: u16) -> String {
 	format!(
 		r#"<Package name="site" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser"/>
+	<Runtime name="beet-ui" platform="browser" features={{["web_ui"]}}/>
 </Package>
 <CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
 <InMemoryTableStore {{PackageTableStore}}/>
-<Router {{Layout(Document("templates/Shell.bsx"))}}>
+<Router {{(Layout(Document("templates/Shell.bsx")), BootPolicy::Immediate)}}>
 	<ServeBlobs prefix="package"/>
 	<ServeRuntimes/>
 	<ClientIoRoute/>
@@ -82,7 +82,7 @@ fn runtime_bsx(port: u16) -> String {
 
 /// The runtime fixture's document shell, recording each page load.
 const SHELL_BSX: &str = r#"<AppShell>
-	<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<Wasm package="/package" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
 </AppShell>"#;
@@ -275,7 +275,7 @@ async fn reloads_on_style_rule_edit() {
 	page.kill().await.unwrap();
 }
 
-/// A `<Theme>` edit in the entry document reloads the entry itself: the
+/// A `Theme` edit in the entry document reloads the entry itself: the
 /// rebuilt scene re-derives the palette tones and the reloaded page's root
 /// tone variables agree with the freshly served stylesheet.
 #[beet_core::test(timeout_ms = 120_000)]

@@ -18,6 +18,11 @@ pub struct CrateRegistration {
 	version: Version,
 	/// The cargo features the crate was compiled with.
 	features: HashSet<SmolStr>,
+	/// Every feature of the crate's manifest, `default` included, and the
+	/// features of the same crate each enables, so a build of this crate at
+	/// other features is known without building it
+	/// ([`built_with`](Self::built_with)). Empty where nothing set it.
+	graph: HashMap<SmolStr, Vec<SmolStr>>,
 }
 
 impl CrateRegistration {
@@ -28,7 +33,86 @@ impl CrateRegistration {
 			skip_prefix: false,
 			version,
 			features: HashSet::default(),
+			graph: HashMap::default(),
 		}
+	}
+
+	/// Record the crate's feature graph, usually via [`crate_registration!`].
+	pub fn with_graph(mut self, graph: &[(&str, &[&str])]) -> Self {
+		self.graph = graph
+			.iter()
+			.map(|(feature, enables)| {
+				(
+					SmolStr::new(feature),
+					enables.iter().map(SmolStr::new).collect(),
+				)
+			})
+			.collect();
+		self
+	}
+
+	/// The registration a build of this crate at exactly `features` would
+	/// spawn, default features off: each feature with every feature of the
+	/// crate it enables, at this version, primary as this one is. How a
+	/// declared [`Runtime`] is known before it is built.
+	///
+	/// ## Errors
+	/// Errors naming a feature the crate's manifest does not declare, or when
+	/// this registration carries no graph to expand through.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let registration = CrateRegistration::new("app", Version::parse("0.1.0").unwrap())
+	/// 	.with_graph(&[("web", &["scene"]), ("scene", &[]), ("tui", &[])]);
+	/// let built = registration.built_with(&["web".into()]).unwrap();
+	/// built.has_feature("scene").xpect_true();
+	/// built.has_feature("tui").xpect_false();
+	/// ```
+	pub fn built_with(&self, features: &[SmolStr]) -> Result<Self> {
+		if self.graph.is_empty() {
+			bevybail!(
+				"`{}` registers no feature graph, so no build of it at other \
+				 features can be known: register it with `crate_registration!`",
+				self.crate_name
+			);
+		}
+		let mut enabled = HashSet::<SmolStr>::default();
+		let mut pending = features.to_vec();
+		while let Some(feature) = pending.pop() {
+			let Some(enables) = self.graph.get(&feature) else {
+				let mut known =
+					self.graph.keys().map(SmolStr::as_str).collect::<Vec<_>>();
+				known.sort();
+				bevybail!(
+					"`{}` declares no feature `{feature}`, only {}",
+					self.crate_name,
+					known.join(", ")
+				);
+			};
+			if enabled.insert(feature.clone()) {
+				pending.extend(enables.iter().cloned());
+			}
+		}
+		// `default` names a set, never a feature a requirement asks for
+		enabled.remove("default");
+		Self {
+			crate_name: self.crate_name.clone(),
+			skip_prefix: self.skip_prefix,
+			version: self.version.clone(),
+			features: enabled,
+			graph: self.graph.clone(),
+		}
+		.xok()
+	}
+
+	/// The world's primary registration, the binary's own, `None` where the
+	/// binary spawned none.
+	pub fn primary(world: &mut World) -> Option<Self> {
+		world
+			.query::<&Self>()
+			.iter(world)
+			.find(|registration| registration.skip_prefix)
+			.cloned()
 	}
 
 	/// Record `feature` as compiled in, usually via [`crate_registration!`].
@@ -57,6 +141,13 @@ impl CrateRegistration {
 	/// Whether `feature` was compiled in.
 	pub fn has_feature(&self, feature: &str) -> bool {
 		self.features.contains(feature)
+	}
+
+	/// The features compiled in, sorted.
+	pub fn features(&self) -> Vec<SmolStr> {
+		let mut features = self.features.iter().cloned().collect::<Vec<_>>();
+		features.sort();
+		features
 	}
 
 	/// The `cargo run` that builds this crate at these features and runs it,
@@ -144,7 +235,8 @@ impl CrateRegistration {
 
 /// Builds a [`CrateRegistration`] for the calling crate from compile-time
 /// cargo env vars, recording every feature of its manifest enabled in this
-/// build ([`enabled_features!`](crate::prelude::enabled_features)).
+/// build ([`enabled_features!`](crate::prelude::enabled_features)) and its
+/// feature graph ([`feature_graph!`](crate::prelude::feature_graph)).
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -159,7 +251,8 @@ macro_rules! crate_registration {
 				env!("CARGO_PKG_NAME"),
 				$crate::prelude::Version::parse(env!("CARGO_PKG_VERSION"))
 					.expect("cargo versions are semver"),
-			),
+			)
+			.with_graph($crate::feature_graph!()),
 			|registration, feature| registration.with_feature(*feature),
 		)
 	};

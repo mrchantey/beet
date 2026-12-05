@@ -26,14 +26,14 @@ use beet::prelude::*;
 
 /// The entry: the package declaring its runtimes, the site, its package
 /// store, the runtimes, the worker and the island route, and two pages linking
-/// each other.
+/// each other, every page booting the tab at once.
 const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
-	<Runtime name="beet-ui" platform="browser"/>
-	<Runtime name="beet-sw" platform="browser"/>
+	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+	<Runtime name="beet-sw" platform="browser" features={["web_sw"]}/>
 </Package>
 <CallOnReady {(HttpServer, DomServer)}>
 	<InMemoryTableStore {PackageTableStore}/>
-	<Router {Layout(Document("Shell.bsx"))}>
+	<Router {(Layout(Document("Shell.bsx")), BootPolicy::Immediate)}>
 		<ServeBlobs prefix="package"/>
 		<ServeRuntimes/>
 		<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
@@ -59,7 +59,7 @@ const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
 /// The document shell: the tab boots at once, registers the worker and
 /// records each page load.
 const SHELL: &str = r#"<AppShell>
-	<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<Wasm package="/package" server="dom" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 	<slot/>
 	<VisitRecorder/>
@@ -88,7 +88,7 @@ const HELD_SHELL: &str = r#"<AppShell>
 			? held.then(() => send(input, init))
 			: send(input, init);
 	</script>
-	<Wasm runtime="beet-ui" package="/package" entry="main.bsx" server="dom" slot="head"/>
+	<Wasm package="/package" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
 </AppShell>"#;
@@ -103,7 +103,7 @@ async fn serve_with(
 ) -> BrowserHost {
 	let store = ExampleStore::seeded("examples/ui", RUNTIME).await;
 	for (path, text) in [("main.bsx", ENTRY), ("Shell.bsx", shell)] {
-		store
+		BlobStore::new(store.clone())
 			.insert(&FwdPath::new(path).unwrap(), text)
 			.await
 			.unwrap();
@@ -309,8 +309,10 @@ async fn the_worker_answers_no_island() {
 	// nothing queues either
 	host.claim_faults("/_server-islands/loads failed");
 	host.claim_faults("/_visit failed");
-	// as does the tab's runtime, the network gone
-	host.claim_faults("Failed to fetch dynamically imported module");
+	// as does the tab's runtime, the network gone: its files are named by
+	// cid and cached for good, so it loads from the browser's cache and fails
+	// reaching its package store
+	host.claim_faults("JsValue(TypeError: Failed to fetch");
 	host.failed_responses();
 	host.close().await;
 }

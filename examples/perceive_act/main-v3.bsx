@@ -31,7 +31,7 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	<!-- the package, and the browser runtime the head page boots, built under
 	     `runtime/` (`just build-wasm-full`) -->
 	<Package name="perceive-act" version="0.1.0">
-		<Runtime name="beet-full" platform="browser"/>
+		<Runtime name="beet-full" platform="browser" features={["web_full"]}/>
 	</Package>
 	<RequireCfg cfg="feature:thread && feature:sockets && feature:secure && feature:extra"/>
 	<!-- the always-socket agent: a socket server whose head capabilities forward to the

@@ -1,7 +1,8 @@
-//! The browser half of the no-code `examples/beetmania` example: the served
-//! page boots the wasm `beet` binary on the same entry it was rendered by, the
-//! world adopts every route's served page as it stands, and the counter counts
-//! again through the world running in the tab.
+//! The browser half of the no-code `examples/beetmania` example: a served page
+//! needing a live world boots the runtime the package declares on the same
+//! entry it was rendered by, the world adopts it as it stands, every other
+//! page ships no loader, and the counter counts again through the world
+//! running in the tab.
 //!
 //! The site is served exactly as `beet --entry=examples/beetmania` serves it
 //! (the entry resolved through its own fs package store, built through the plain
@@ -100,8 +101,9 @@ async fn a_pinned_scheme_tints_the_browser() {
 	host.close().await;
 }
 
-/// The conformance probe over the whole site: every route's served page is
-/// adopted by the world that boots on it with nothing replaced or patched,
+/// The conformance probe over the whole site: every route whose page needs a
+/// live world is adopted by the world that boots on it with nothing replaced
+/// or patched, every other ships no loader at all, both from the one layout,
 /// and the served chrome keeps working through the boot (the sidebar's menu
 /// button binds its own script to the served node, which adoption keeps).
 #[beet_core::test(timeout_ms = 600_000)]
@@ -110,12 +112,28 @@ async fn every_route_adopts_untouched() {
 	let mut host = serve_site().await;
 	let routes = routes().await;
 	routes.len().xpect_greater_than(3);
+	let mut booted = Vec::new();
 	for route in &routes {
 		host.load(route).await;
-		host.painted_clean(route).await;
+		// the pre-boot queue is the first script a booting page carries
+		let boots = host
+			.evaluate_value(&format!("!!globalThis.{}", PreBoot::GLOBAL))
+			.await
+			.unwrap()
+			.as_bool()
+			.unwrap();
+		if boots {
+			host.painted_clean(route).await;
+			booted.push(route.clone());
+		}
 	}
+	// the counter's stored document and scripts boot it, and the prose of
+	// the rest boots nothing
+	booted.xpect_eq(vec!["/counter".to_string()]);
 	// the served menu button's own script survives the boot: a click still
 	// flips the rail
+	host.load("/counter").await;
+	host.painted_clean("/counter").await;
 	let rail = host.find("#sidebar").await;
 	let hidden = rail.get_attribute("aria-hidden").await.unwrap();
 	host.click("#menu-button").await.unwrap();

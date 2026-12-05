@@ -32,6 +32,7 @@ use bevy::ecs::reflect::ReflectResource;
 /// also link it to a document field, chaining `resource <-> Value <-> document`.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
+#[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResourceFieldRef {
 	/// The target resource, resolved as a tag is, so markup may write it short,
@@ -41,6 +42,10 @@ pub struct ResourceFieldRef {
 	/// binds the whole resource value.
 	pub field: SmolStr,
 }
+
+/// A resource binding follows the resource in a live world.
+#[cfg(feature = "serde")]
+impl NeedsRuntime for ResourceFieldRef {}
 
 impl ResourceFieldRef {
 	/// Bind to `resource`'s `field`.

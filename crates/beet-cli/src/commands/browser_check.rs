@@ -1,15 +1,17 @@
-//! What the committed browser boot checks share: a page generated through the
-//! real `<Wasm>` template, served with the runtime under test and the
-//! workspace's examples on an ephemeral `HttpServer`, and a uniquely-ported
-//! headless chromium whose console the check reads.
+//! What the committed browser boot checks share: a page carrying the loader
+//! `<Wasm>` renders, served with the runtime under test from the package it
+//! is built into and the workspace's examples on an ephemeral `HttpServer`,
+//! and a uniquely-ported headless chromium whose console the check reads.
 
 use beet::prelude::webdriver::*;
 use beet::prelude::*;
 
 /// A browser runtime a check boots: its name, the example package the
-/// `just build-wasm-*` recipes build it into, and the recipe.
+/// `just build-wasm-*` recipes build it into and that package's entry, and
+/// the recipe.
 pub(crate) struct CheckRuntime {
 	package: &'static str,
+	entry: &'static str,
 	name: &'static str,
 	recipe: &'static str,
 }
@@ -17,35 +19,41 @@ pub(crate) struct CheckRuntime {
 impl CheckRuntime {
 	/// The floor, in the wasm example.
 	pub const MIN: Self =
-		Self::new("examples/wasm", "beet-min", "build-wasm-min");
+		Self::new("examples/wasm", "main.bsx", "beet-min", "build-wasm-min");
 	/// The editor middle, in the ui example.
-	pub const UI: Self = Self::new("examples/ui", "beet-ui", "build-wasm-ui");
+	pub const UI: Self = Self::new(
+		"examples/ui",
+		"scene_editor.bsx",
+		"beet-ui",
+		"build-wasm-ui",
+	);
 	/// The service worker, in the ui example.
-	pub const SW: Self = Self::new("examples/ui", "beet-sw", "build-wasm-sw");
+	pub const SW: Self = Self::new(
+		"examples/ui",
+		"scene_editor.bsx",
+		"beet-sw",
+		"build-wasm-sw",
+	);
 	/// The render middle, in the wasm example.
-	pub const RENDER: Self =
-		Self::new("examples/wasm", "beet-render", "build-wasm-render");
+	pub const RENDER: Self = Self::new(
+		"examples/wasm",
+		"main.bsx",
+		"beet-render",
+		"build-wasm-render",
+	);
 
 	const fn new(
 		package: &'static str,
+		entry: &'static str,
 		name: &'static str,
 		recipe: &'static str,
 	) -> Self {
 		Self {
 			package,
+			entry,
 			name,
 			recipe,
 		}
-	}
-
-	/// Its declaration, as its package's `<Package>` holds it.
-	fn declaration(&self) -> Result<Runtime> {
-		Runtime {
-			name: RuntimeName::parse(self.name)?,
-			platform: Platform::Browser,
-			crates: default(),
-		}
-		.xok()
 	}
 
 	/// Fail unless it is built into its package, naming the recipe.
@@ -65,6 +73,62 @@ impl CheckRuntime {
 				self.recipe
 			);
 		}
+	}
+
+	/// Its package, compiled from the example as its publisher compiles it,
+	/// the build among its files, and linked as a launch links it.
+	pub async fn linked(&self) -> Result<LinkedPackage> {
+		let example = BlobStore::new(FsStore::new(AbsPath::new_workspace_rel(
+			self.package,
+		)?));
+		let world = RouterPlugin.into_world();
+		let compiler = PackageCompiler::new(
+			DocParsers::of(&world).clone(),
+			PackageLoader::local_pds(&example),
+		)
+		.with_registration(Some(crate_registration!().with_skip_prefix()));
+		// two checks booting runtimes of one example compile it at once
+		let report = compiler
+			.compile_current(&example, &FwdPath::new(self.entry)?)
+			.await?;
+		LinkedPackage::open(
+			compiler.loader(
+				report.package.name.as_str(),
+				BlobCache::new(BlobStore::temp()),
+			)?,
+			&report.package.name,
+			&PackageVariant::Branch(report.branch),
+		)
+		.await
+	}
+
+	/// The loader a page booting this runtime with `launch` carries, as
+	/// `<Wasm>` renders it, each file named by the cid `linked` holds.
+	pub fn loader(
+		&self,
+		linked: &LinkedPackage,
+		launch: BootstrapConfig,
+	) -> Result<Snippet> {
+		let name = RuntimeName::parse(self.name)?;
+		let file = |file: &'static str| {
+			linked
+				.package()
+				.files()
+				.0
+				.get(
+					&Runtime::dir_of(&name, Platform::Browser)
+						.join(&FwdPath::from_canonical(file)),
+				)
+				.map(|blob| blob.cid.clone())
+		};
+		PageRuntime {
+			boot: BootPolicy::Immediate,
+			wasm: file(Platform::WASM),
+			js: file(Platform::JS),
+			entry: linked.package().entry().clone(),
+			name,
+		}
+		.loader(&launch, "")
 	}
 }
 
@@ -99,22 +163,20 @@ fn service_worker() -> ServiceWorker {
 	}
 }
 
-/// Serve `page` at `/`, `runtime` at `/runtime`, declared and read from its
-/// package, and
-/// the workspace's `examples/` on a pre-bound port-0 `HttpServer` in a
-/// background app (its own thread, mirroring `run_wasm_browser`'s server
-/// shape), returning the bound port.
+/// Serve `page` at `/`, the runtimes `linked`, the package a runtime is
+/// built into, serves at `/runtime`, read from its records, and the
+/// workspace's `examples/` on a pre-bound port-0 `HttpServer` in a background
+/// app (its own thread, mirroring `run_wasm_browser`'s server shape),
+/// returning the bound port.
 /// The page is the root route, so a launch booting a `DomServer` lands where
 /// the served entry's own page would; the server is not the process's
 /// canonical one, so several checks serve at once in one test binary without
 /// reading each other's port.
 pub(crate) async fn serve_wasm_page(
 	page: String,
-	runtime: &CheckRuntime,
+	linked: LinkedPackage,
 ) -> Result<u16> {
 	let workspace = FsStore::new(AbsPath::new_workspace_rel("")?);
-	let declaration = runtime.declaration()?;
-	let package = FwdPath::new(runtime.package)?;
 	let (mut server, on_spawn) =
 		HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
 	server.canonical = false;
@@ -126,6 +188,8 @@ pub(crate) async fn serve_wasm_page(
 		app.world_mut()
 			.spawn((server, on_spawn, workspace, children![(
 				Router::default(),
+				// the package whose runtimes are served
+				linked,
 				children![
 					route::new(
 						"/",
@@ -133,14 +197,7 @@ pub(crate) async fn serve_wasm_page(
 							Response::ok_body(page.clone(), MediaType::Html)
 						})
 					),
-					// the runtime, from its package within the ancestor
-					// workspace store, and the entry's package store
-					declaration,
-					(
-						DirPath(package),
-						ServeRuntimes { cache: default() }
-							.into_snippet_bundle(),
-					),
+					ServeRuntimes { cache: default() }.into_snippet_bundle(),
 					AssetsDir {
 						src: fwd_path!("examples"),
 						prefix: default(),

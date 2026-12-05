@@ -75,14 +75,18 @@ impl BrowserHost {
 	/// that is its own CLI (`serve`), empty for an entry whose root is its
 	/// server. Fails unless the wasm runtimes the page boots are built, naming
 	/// the recipe.
-	pub async fn serve(store: BlobStore, entry: &str, command: &str) -> Self {
+	pub async fn serve(
+		store: impl BlobProvider + Component + Clone,
+		entry: &str,
+		command: &str,
+	) -> Self {
 		Self::serve_with(store, entry, command, default()).await
 	}
 
 	/// [`serve`](Self::serve) in a browser launched with `opts`, ie scripts
 	/// disabled.
 	pub async fn serve_with(
-		store: BlobStore,
+		store: impl BlobProvider + Component + Clone,
 		entry: &str,
 		command: &str,
 		opts: NewSessionOptions,
@@ -100,6 +104,7 @@ impl BrowserHost {
 		let page =
 			Self::serve_entry(store.clone(), entry, command, origin, opts)
 				.await;
+		let store = BlobStore::new(store);
 		let console = page.console().await.unwrap();
 		let responses = page.responses().await.unwrap();
 		Self {
@@ -113,16 +118,19 @@ impl BrowserHost {
 		}
 	}
 
-	/// Serve the entry at `entry` within `store` as `beet --entry` would:
-	/// the package compiled and its entry loaded through the plain one-shot
-	/// path, its declared `<HttpServer>` booting on an OS port rather than
+	/// Serve the entry at `entry` within `store` as `beet --entry --watch`
+	/// would: the package compiled and its entry loaded through the launch
+	/// path, its directory watched where it has one, so a write to `store`
+	/// (a new runtime build among them) compiles the package again and the
+	/// served package follows it, its declared `<HttpServer>` booting on an
+	/// OS port rather than
 	/// the default, so a suite never fights a running dev server. The load's
 	/// own call is held [`Inert`], since the process argv is the test
 	/// runner's, and the harness dispatches `<command> --server=http
 	/// --port=0` itself: request params rather than the process environment,
 	/// which every case in the process shares.
 	async fn serve_entry(
-		store: BlobStore,
+		provider: impl BlobProvider + Component + Clone,
 		entry: &str,
 		command: &str,
 		origin: Store<Vec<String>>,
@@ -139,6 +147,11 @@ impl BrowserHost {
 						origin.push(ev.path.clone());
 					},
 				);
+				// the store spawned in the world, so a write to it from anywhere
+				// is the world's store change, as a watched launch hears its
+				// directory, and the package follows it
+				let store = BlobStore::new(provider.clone());
+				app.world_mut().spawn(provider);
 				// the primary registration the binary spawns: it serves the
 				// page and boots the web runtime the page names
 				app.world_mut().spawn(
@@ -148,6 +161,7 @@ impl BrowserHost {
 						.with_skip_prefix(),
 				);
 				app.world_mut().run_async_local(async move |world| {
+					let watch = WatchDir::for_entry(&store, entry.as_str());
 					let resolved = ResolvedEntry::source(
 						store,
 						FwdPath::new(entry.as_str())?,
@@ -156,7 +170,7 @@ impl BrowserHost {
 						&world,
 						&resolved,
 						BlobCache::new(BlobStore::temp()),
-						(PackageStore, Inert),
+						(PackageStore, Inert, OnSpawn::insert_option(watch)),
 					)
 					.await?;
 					// the dispatcher, the root or, beside a package declaration,

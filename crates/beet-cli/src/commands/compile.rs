@@ -136,14 +136,20 @@ impl CompileRun {
 		pds: &Pds,
 		branch: Option<BranchName>,
 	) -> Result<(BlobStore, PackageCompiler)> {
-		let (source, parsers) = cx
+		let (source, parsers, registration) = cx
 			.world()
 			.with(|world: &mut World| -> Result<_> {
-				(PackageStore::get(world)?, DocParsers::of(world)).xok()
+				(
+					PackageStore::get(world)?,
+					DocParsers::of(world),
+					CrateRegistration::primary(world),
+				)
+					.xok()
 			})
 			.await?;
 		let compiler = PackageCompiler::new(parsers, pds.clone())
-			.with_directory(PdsDirectory::network_or_offline());
+			.with_directory(PdsDirectory::network_or_offline())
+			.with_registration(registration);
 		let compiler = match branch {
 			Some(branch) => compiler.with_branch(branch),
 			None => compiler,
