@@ -13,7 +13,8 @@
 //! edit the scene a page is, [`chrome`] the page frame, [`browser`] the
 //! web-target `<style>`/`<script>` emitters, [`debug`] the ones that
 //! surface the running app to whoever is working on it, and, with
-//! `scripting`, `ScriptPicture` the picture a drawing script draws. Everything is
+//! `scripting`, `ScriptPicture` the picture a drawing script draws, and
+//! `InlineSvg` an svg of the package placed inline. Everything is
 //! re-exported flat, so an author names a widget, not its domain.
 //!
 //! **Reactive substrate.** State lives in documents:
@@ -62,6 +63,9 @@ mod code_snippet;
 mod controls;
 mod debug;
 mod icon;
+// `<InlineSvg src>` reads through `beet_net`'s package files.
+#[cfg(all(feature = "net", feature = "scene"))]
+mod inline_svg;
 // `<Mermaid src>` reads through `beet_net`'s `BlobStore`.
 #[cfg(all(feature = "net", feature = "mermaid"))]
 mod mermaid;
@@ -88,6 +92,8 @@ pub use code_snippet::*;
 pub use controls::*;
 pub use debug::*;
 pub use icon::*;
+#[cfg(all(feature = "net", feature = "scene"))]
+pub use inline_svg::*;
 #[cfg(all(feature = "net", feature = "mermaid"))]
 pub use mermaid::*;
 #[cfg(feature = "scene")]

@@ -1,5 +1,6 @@
-//! [`ValueSchema::fill_defaults_in`]: completing a value from its schema's
-//! defaults, the step a use's props and a request's params share.
+//! [`ValueSchema::fill_defaults_in`] and its siblings: completing a value
+//! from its schema's defaults, the step a use's props and a request's params
+//! share.
 use crate::prelude::*;
 
 /// Bound on [`ValueSchema::Ref`] hops while filling, so a recursive schema
@@ -21,7 +22,7 @@ impl ValueSchema {
 		Fill {
 			resolver,
 			filled,
-			required: false,
+			policy: FillPolicy::Unrequired,
 		}
 		.fill(self, value, &mut FieldPath::default(), 0);
 	}
@@ -38,18 +39,46 @@ impl ValueSchema {
 		Fill {
 			resolver,
 			filled,
-			required: true,
+			policy: FillPolicy::All,
 		}
 		.fill(self, value, &mut FieldPath::default(), 0);
 	}
+
+	/// Fill every absent field declaring a default, an
+	/// [`OnMissing::Default`] or [`OnMissing::Zero`], required or not, and
+	/// leave one declaring none absent: a request's defaults step, whose
+	/// required field with no default is the caller's to pass.
+	pub fn fill_declared_in(
+		&self,
+		resolver: SchemaResolver<'_>,
+		value: &mut Value,
+		filled: &mut Vec<FieldPath>,
+	) {
+		Fill {
+			resolver,
+			filled,
+			policy: FillPolicy::Declared,
+		}
+		.fill(self, value, &mut FieldPath::default(), 0);
+	}
+}
+
+/// Which absent fields a [`Fill`] fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FillPolicy {
+	/// Every field declaring a default but a required one.
+	Unrequired,
+	/// Every field declaring a default, and every required one from its zero.
+	All,
+	/// Every field declaring a default.
+	Declared,
 }
 
 /// One fill of a value against its schema.
 struct Fill<'a, 'r> {
 	resolver: SchemaResolver<'r>,
 	filled: &'a mut Vec<FieldPath>,
-	/// Whether a required field fills too.
-	required: bool,
+	policy: FillPolicy,
 }
 
 impl Fill<'_, '_> {
@@ -125,15 +154,26 @@ impl Fill<'_, '_> {
 	/// The value an absent `field` fills with, a group's the empty object
 	/// its fields then fill, `None` for a field left absent.
 	fn default_of(&self, field: &NamedFieldSchema) -> Option<Value> {
-		let zero = || match field.schema.resolve(self.resolver) {
-			Ok(ValueSchema::Struct(_)) => Value::map(),
-			_ => field.schema.default_value_in(self.resolver),
-		};
-		match (&field.on_missing, field.required) {
-			(_, true) if !self.required => None,
-			(Some(OnMissing::Default(default)), _) => Some(default.clone()),
-			(Some(OnMissing::Zero), _) | (_, true) => Some(zero()),
+		let zero = || field.schema.fill_zero_in(self.resolver);
+		match (self.policy, &field.on_missing, field.required) {
+			(FillPolicy::Unrequired, _, true) => None,
+			(_, Some(OnMissing::Default(default)), _) => Some(default.clone()),
+			(_, Some(OnMissing::Zero), _) | (FillPolicy::All, _, true) => {
+				Some(zero())
+			}
 			_ => None,
+		}
+	}
+}
+
+impl ValueSchema {
+	/// The value an absent field of this schema fills with from its zero: a
+	/// group's the empty object its own fields then fill, else
+	/// [`default_value_in`](Self::default_value_in).
+	pub fn fill_zero_in(&self, resolver: SchemaResolver<'_>) -> Value {
+		match self.resolve(resolver) {
+			Ok(ValueSchema::Struct(_)) => Value::map(),
+			_ => self.default_value_in(resolver),
 		}
 	}
 }

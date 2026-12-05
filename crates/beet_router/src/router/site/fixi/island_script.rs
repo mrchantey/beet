@@ -622,9 +622,10 @@ mod browser_test {
 		until(&page, "document.querySelectorAll('pre').length === 2").await;
 		let mut sent = log.get();
 		sent.sort();
+		// each query in the order its `fx-action` wrote it
 		sent.xpect_eq(vec![
 			"Get echo?name=got".to_string(),
-			"Get ok?ms=400&name=slow".into(),
+			"Get ok?name=slow&ms=400".into(),
 			"Post echo?name=posted {\"page\":\"/raw/sends\",\"island\":\"posted\"}".into(),
 		]);
 		// a control whose trigger changed is rebound once, on its new trigger

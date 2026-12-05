@@ -168,12 +168,19 @@ fn strings() {
 fn null_and_removal() {
 	// 6 to 10
 	refuse("--name:=null", "`name` is not nullable");
-	refuse("--name:=", "cannot remove `name`, it is required");
+	// a removal reverts a field to the default it declares
+	expect("--name=x --name:=", value!({}));
 	expect("--label:=null", value!({ "label": null }));
 	expect("--label=null", value!({ "label": "null" }));
-	let mut removed = defaults();
-	removed.remove("label");
-	resolve("--label:=").unwrap().xpect_eq(removed);
+	expect("--label=x --label:=", value!({}));
+	// and makes one declaring none absent, refused where it is required
+	expect("--ratio=0.5 --ratio:=", value!({}));
+	let count =
+		ParamContract::new([ParamField::of_type::<u32>("count").unwrap()]);
+	resolve_in(&count, "--count=4 --count:=")
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("cannot remove `count`, it is required");
 }
 
 #[crate::test]
@@ -260,8 +267,8 @@ fn dotted_paths() {
 		r#"--stem='{"width":4}' --stem.at=0.8"#,
 		value!({ "stem": { "at": 0.8, "width": 4 } }),
 	);
-	expect("--stem.width:=", value!({ "stem": { "at": 0.5 } }));
-	refuse("--stem.at:=", "cannot remove `stem.at`, it is required");
+	expect("--stem.width=4 --stem.width:=", value!({}));
+	expect("--stem.at=0.8 --stem.at:=", value!({}));
 	refuse("--stem.bogus=1", "`stem` has no field `bogus`");
 	refuse("--stem.wdith=1", "did you mean `width`?");
 	refuse(
@@ -421,13 +428,14 @@ fn round_trips() {
 			.xpect_eq(value);
 	};
 	round_trip(defaults(), "");
-	let mut value = changed(value!({
-		"count": 4,
-		"tags": ["b"],
-		"stem": { "at": 0.8, "width": 2 },
-	}));
-	value.remove("label");
-	round_trip(value, "count=4&label:=&tags=b&stem.at=0.8");
+	round_trip(
+		changed(value!({
+			"count": 4,
+			"tags": ["b"],
+			"stem": { "at": 0.8, "width": 2 },
+		})),
+		"count=4&tags=b&stem.at=0.8",
+	);
 	round_trip(
 		changed(value!({ "tags": [], "frame": null })),
 		"tags=%5B%5D&frame:=null",
@@ -440,7 +448,29 @@ fn round_trips() {
 		changed(value!({ "frame": { "w": 1 } })),
 		"frame=%7B%22w%22:1%7D",
 	);
-	round_trip(changed(value!({ "stem": { "at": 0.5 } })), "stem.width:=");
+	round_trip(changed(value!({ "ratio": 0.25 })), "ratio=0.25");
+	// a value lacking a field declaring a default reads that default
+	let mut lacking = defaults();
+	lacking.remove("label");
+	contract.encode(&lacking).to_query().xpect_eq("");
+	// one declaring none, beneath a default holding it, is removed
+	let stem = ParamContract::new([ParamField::new(NamedFieldSchema::new(
+		"stem",
+		ValueSchema::Struct(StructSchema {
+			fields: vec![
+				NamedFieldSchema::new("at", ValueSchema::F64(default()))
+					.optional(),
+			],
+			..default()
+		}),
+	))
+	.unwrap()
+	.with_default(value!({ "at": 0.5 }))]);
+	let lacking = value!({ "stem": {} }).as_map().unwrap().clone();
+	stem.encode(&lacking).to_query().xpect_eq("stem.at:=");
+	resolve_params(&stem, &RequestParams::parse_query("stem.at:="))
+		.unwrap()
+		.xpect_eq(lacking);
 	round_trip(changed(value!({ "name": "a&b=c#d" })), "name=a%26b%3Dc%23d");
 	// the root inputs, under their keys
 	let count = ParamContract::new([ParamField::of_type::<u32>("count")

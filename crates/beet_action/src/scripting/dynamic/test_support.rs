@@ -47,12 +47,16 @@ pub(crate) async fn serve_with(
 
 /// The entities a scene would consider its own.
 ///
-/// A resource is an entity too, so a bare `iter_entities` count answers a
-/// different question than the one these tests are asking.
+/// A resource is an entity too, as is the world's global entity, so a bare
+/// `iter_entities` count answers a different question than the one these
+/// tests are asking.
 pub(crate) fn entity_count(world: &World) -> usize {
+	let global = world.global().id();
 	world
 		.iter_entities()
-		.filter(|entity| !entity.contains_id(IS_RESOURCE))
+		.filter(|entity| {
+			!entity.contains_id(IS_RESOURCE) && entity.id() != global
+		})
 		.count()
 }
 

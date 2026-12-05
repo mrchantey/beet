@@ -159,6 +159,15 @@ impl Plugin for CharcellPlugin {
 		// `KittyGraphicsSupport` is a per-surface component (each terminal detects
 		// its own client's capability), not a global resource; the terminal hosts
 		// insert it (a `StdioTerminal` from the env, an SSH session from its pty).
+		// an inline svg's raster, beside the `<img>`s' and before the cascade
+		// for the same reason
+		#[cfg(all(feature = "tui", feature = "net", feature = "scene"))]
+		app.add_systems(
+			PostParseTree,
+			attach_inline_svgs
+				.after(attach_kitty_images)
+				.before(render_image_errors),
+		);
 		#[cfg(feature = "tui")]
 		app.init_resource::<KittyPlacements>()
 			// a surface's placements are per-terminal state in a resource, so they

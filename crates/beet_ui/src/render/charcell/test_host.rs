@@ -95,9 +95,11 @@ impl TestHost {
 	pub fn step(&mut self) { self.app.update(); }
 
 	/// Whether stepping, tasks included, attaches a [`KittyImage`] `px`
-	/// pixels wide, ie a raster landing off the blocking pool.
+	/// pixels wide within a minute, ie a raster landing off the blocking
+	/// pool, the first of which loads the system fonts.
 	pub async fn rasterizes_at(&mut self, px: u32) -> bool {
-		for _ in 0..10_000 {
+		let deadline = Instant::now() + Duration::from_secs(60);
+		while Instant::now() < deadline {
 			let world = self.app.world_mut();
 			if world
 				.query::<&KittyImage>()

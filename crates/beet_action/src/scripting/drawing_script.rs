@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 /// (`BeetLogo.svg`), with one argument:
 ///
 /// ```js
-/// input = { props, ...resources }
+/// input = { props, fills, ...resources }
 /// ```
 ///
 /// `props` is the value being drawn, ie the props of the document a picture
-/// sits in, and each resource the consumer hands it sits beside `props` under
+/// sits in, `fills` how its colors are written ([`DrawingFills`]), and each resource the consumer hands it sits beside `props` under
 /// the name it was declared by, serialized as the consumer's scope holds it
 /// ([`ReflectName::read_scoped`]), ie `input.ThemeTones.primary[40]` in the
 /// theme of the subtree the declaration sits in. The
@@ -32,6 +32,35 @@ pub struct DrawingScript {
 	source: String,
 	/// The function the script answers with, called with the input.
 	call: SmolStr,
+}
+
+/// How a drawing writes a color it takes from a theme tone, an invocation
+/// input beside its `props`, never one of them: the same props drawn either
+/// way are the same picture.
+///
+/// Serializes as `"literal"` or `"variables"`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum DrawingFills {
+	/// The tone's hex, so the file shows the same wherever it goes: an
+	/// `<img>`, an icon, a raster, another site.
+	#[default]
+	Literal,
+	/// The tone's public css variable with its hex as the fallback,
+	/// `var(--tone-primary-40,#006C4F)`, so a drawing placed inline in a page
+	/// follows the tones the page declares, and shows the literal wherever
+	/// none is declared.
+	Variables,
+}
+
+impl DrawingFills {
+	/// The name a drawing reads, `literal` or `variables`.
+	pub fn name(&self) -> &'static str {
+		match self {
+			Self::Literal => "literal",
+			Self::Variables => "variables",
+		}
+	}
 }
 
 /// What a [`DrawingScript`] answers: text, or files by path.
@@ -53,20 +82,22 @@ impl DrawingScript {
 		}
 	}
 
-	/// The input a drawing is called with, `{ props, ...resources }`.
+	/// The input a drawing is called with, `{ props, fills, ...resources }`.
 	///
 	/// # Errors
-	/// Errors when a resource is named `props`, which would hide the value
-	/// being drawn.
+	/// Errors when a resource is named `props` or `fills`, which would hide an
+	/// input of the drawing's own.
 	pub fn input(
 		props: Value,
+		fills: DrawingFills,
 		resources: impl IntoIterator<Item = (ReflectName, Value)>,
 	) -> Result<Value> {
-		let mut input = Map::new([("props", props)]);
+		let mut input =
+			Map::new([("props", props), ("fills", Value::str(fills.name()))]);
 		for (name, value) in resources {
-			if name.as_str() == "props" {
+			if matches!(name.as_str(), "props" | "fills") {
 				bevybail!(
-					"a drawing's input holds the value drawn as `props`, so no resource may be named `props`"
+					"a drawing's input holds its own `props` and `fills`, so no resource may be named `{name}`"
 				);
 			}
 			input.insert(SmolStr::from(name), value);
@@ -170,7 +201,7 @@ mod test {
 	}
 
 	fn input() -> Value {
-		DrawingScript::input(value!({ "size": 2 }), [(
+		DrawingScript::input(value!({ "size": 2 }), DrawingFills::Literal, [(
 			ReflectName::new("Tones"),
 			value!({ "primary": "#006C4F" }),
 		)])
@@ -228,13 +259,27 @@ mod test {
 	}
 
 	#[beet_core::test]
-	fn refuses_a_resource_named_props() {
-		DrawingScript::input(Value::Null, [(
-			ReflectName::new("props"),
-			Value::Null,
-		)])
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("no resource may be named `props`");
+	fn refuses_a_resource_named_as_an_input() {
+		for name in ["props", "fills"] {
+			DrawingScript::input(Value::Null, DrawingFills::Literal, [(
+				ReflectName::new(name),
+				Value::Null,
+			)])
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(format!("no resource may be named `{name}`"));
+		}
+	}
+
+	#[beet_core::test]
+	async fn reads_its_fills() {
+		draw(
+			"const Draw = { call: (input) => input.fills };",
+			DrawingScript::input(Value::Null, DrawingFills::Variables, [])
+				.unwrap(),
+		)
+		.await
+		.unwrap()
+		.xpect_eq(Drawing::Text("variables".into()));
 	}
 }

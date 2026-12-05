@@ -285,7 +285,7 @@ async fn reloads_on_theme_edit() {
 	let page = site.serve().await;
 	let tone = async || {
 		page.evaluate_value(
-			"getComputedStyle(document.documentElement).getPropertyValue('--material-tones-primary40').trim()",
+			"getComputedStyle(document.documentElement).getPropertyValue('--tone-primary-40').trim()",
 		)
 		.await?
 		.as_str()?
@@ -305,7 +305,7 @@ async fn reloads_on_theme_edit() {
 		.text()
 		.await
 		.unwrap()
-		.xpect_contains(&format!("--material-tones-primary40: {after};"));
+		.xpect_contains(&format!("--tone-primary-40: {after};"));
 
 	page.kill().await.unwrap();
 }

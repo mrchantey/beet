@@ -53,6 +53,14 @@ impl ThemePalette {
 		}
 	}
 
+	/// The palette `name` names, ie `neutral_light`, or in a css variable's
+	/// spelling `neutral-light`.
+	pub fn from_name(name: &str) -> Option<Self> {
+		Self::ALL
+			.into_iter()
+			.find(|palette| palette.name().replace('_', "-") == name.replace('_', "-"))
+	}
+
 	/// Every palette, in the order a [`Theme`] declares its keys.
 	pub const ALL: [Self; 7] = [
 		Self::Primary,
@@ -155,6 +163,38 @@ impl ThemeTones {
 		self.ramp(palette).tones[tone.min(100) as usize]
 	}
 
+	/// `text` with each `var(--tone-<palette>-<n>, <fallback>)` replaced by
+	/// that tone's hex, ie an svg drawn in variable fills for a target that
+	/// reads no css variable (a raster). A variable naming no palette tone
+	/// takes its fallback, as css would where none is declared.
+	pub fn resolve_variables(&self, text: &str) -> String {
+		const OPEN: &str = "var(--tone-";
+		let mut resolved = String::with_capacity(text.len());
+		let mut rest = text;
+		while let Some(at) = rest.find(OPEN) {
+			resolved.push_str(&rest[..at]);
+			let body = &rest[at + OPEN.len()..];
+			let Some(close) = body.find(')') else {
+				resolved.push_str(&rest[at..]);
+				return resolved;
+			};
+			let (name, fallback) = body[..close]
+				.split_once(',')
+				.map(|(name, fallback)| (name.trim(), fallback.trim()))
+				.unwrap_or((body[..close].trim(), ""));
+			let tone = name.rsplit_once('-').and_then(|(palette, tone)| {
+				(ThemePalette::from_name(palette)?, tone.parse::<u8>().ok()?).xsome()
+			});
+			match tone {
+				Some((palette, tone)) => resolved.push_str(&self.tone(palette, tone).to_srgba().to_hex()),
+				None => resolved.push_str(fallback),
+			}
+			rest = &body[close + 1..];
+		}
+		resolved.push_str(rest);
+		resolved
+	}
+
 	/// The key color seeding `palette`: the theme's own where it sets one,
 	/// else the one the seed derived.
 	pub fn key(&self, palette: ThemePalette) -> Color { self.ramp(palette).key }
@@ -242,7 +282,58 @@ impl Serialize for ThemeTones {
 #[cfg(test)]
 mod test {
 	use crate::style::material::*;
+	use crate::style::*;
 	use beet_core::prelude::*;
+
+	/// The name each tone token takes in the global sheet `format` bakes, in
+	/// [`ThemeTones::tokens`] order.
+	fn tone_names(format: FormatVariables) -> Vec<String> {
+		let names = MaterialStylePlugin::world()
+			.with_state::<StyleQuery, _>(|query| {
+				query.variable_names(
+					query.global(),
+					&CssBuilder::default().with_format_variables(format),
+				)
+			})
+			.unwrap();
+		ThemeTones::tokens()
+			.into_iter()
+			.map(|(_, _, token)| {
+				names[&CssVariable::from_token_key(token.key())].to_string()
+			})
+			.collect()
+	}
+
+	/// Every tone variable is `--tone-<palette>-<n>` in every build, the
+	/// public names a contract no format touches.
+	#[beet_core::test]
+	fn tone_names_are_public() {
+		let full = tone_names(FormatVariables::Full);
+		tone_names(FormatVariables::short()).xpect_eq(full.clone());
+		tone_names(FormatVariables::Hash { min_len: 4 }).xpect_eq(full.clone());
+		ThemeTones::tokens()
+			.into_iter()
+			.map(|(palette, tone, _)| {
+				format!("--tone-{}-{tone}", palette.name().replace('_', "-"))
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(full.clone());
+		full.join("\n").xpect_snapshot();
+	}
+
+	/// Each tone variable resolves to its tone, a stranger to its fallback.
+	#[beet_core::test]
+	fn resolves_tone_variables() {
+		let tones = ThemeTones::default();
+		let hex = |palette, tone| tones.tone(palette, tone).to_srgba().to_hex();
+		tones
+			.resolve_variables("a:var(--tone-primary-43,#000); b:var(--tone-neutral-light-94, #111); c:var(--tone-sky-4,#222) d")
+			.xpect_eq(format!(
+				"a:{}; b:{}; c:#222 d",
+				hex(ThemePalette::Primary, 43),
+				hex(ThemePalette::NeutralLight, 94)
+			));
+	}
 
 	/// The site's brand keys sit at their palettes' anchor tones, which a
 	/// script drawing in them relies on.

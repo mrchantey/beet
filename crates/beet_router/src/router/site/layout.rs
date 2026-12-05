@@ -129,14 +129,17 @@ fn push_layout_middleware(mut world: DeferredWorld, cx: HookContext) {
 								.get::<Layout, _>(Layout::clone)
 								.await?;
 							let source = layout.0.load(&declarer).await?;
-							next.world()
+							let layout = next
+								.world()
 								.clone()
 								.with(move |world: &mut World| {
 									wrap_content(
 										world, parts, route, content, source,
 									)
 								})
-								.await
+								.await?;
+							settle_layout(next.world(), layout).await?;
+							Ok::<_, BevyError>(layout)
 						}
 					},
 				);
@@ -208,6 +211,26 @@ fn wrap_content(
 	layout.xok()
 }
 
+/// Await the async parts of the built `layout` (a file an `<InlineSvg>` or a
+/// `ScriptPicture` reads), so they land before the render, as a route's own
+/// content does.
+///
+/// ## Errors
+///
+/// Errors with the layout's [`TemplateError`] when a part of it failed to
+/// build.
+async fn settle_layout(world: &AsyncWorld, layout: Entity) -> Result {
+	TemplatePending::settle_root(&world.entity(layout)).await;
+	world
+		.with(move |world: &mut World| {
+			match world.get::<TemplateError>(layout) {
+				Some(error) => Err(error.error.clone().into()),
+				None => Ok(()),
+			}
+		})
+		.await
+}
+
 /// Build `source` around `rendered`: the slot child carrying the content
 /// [`Portal`] spawns first, then the layout builds below the same entity, whose
 /// slot-resolution pass routes the content into the layout's default `<slot/>`.
@@ -267,7 +290,7 @@ mod test {
 	/// `#[template]` layout needs to be nameable from a [`Layout`] declaration.
 	fn router_world() -> World {
 		let mut app = App::new().with_plugins((AsyncPlugin, RouterPlugin));
-		app.install_types::<(PageShell, NavLayout)>();
+		app.install_types::<(PageShell, NavLayout, LateLayout)>();
 		#[cfg(feature = "json")]
 		app.install_types::<MetaLayout>();
 		core::mem::take(app.world_mut())
@@ -342,6 +365,66 @@ mod test {
 			.await
 			.as_str()
 			.xpect_contains("<meta charset=\"utf-8\"")
+			.xpect_contains("<p>page body</p>");
+	}
+
+	/// A part of a layout landing a while after its build, as a file read
+	/// does, parked on the build root as an `<InlineSvg>` parks its read.
+	#[derive(Component)]
+	#[component(on_add = LatePart::on_add)]
+	struct LatePart;
+
+	impl LatePart {
+		fn on_add(
+			mut world: bevy::ecs::world::DeferredWorld,
+			cx: bevy::ecs::lifecycle::HookContext,
+		) {
+			let entity = cx.entity;
+			let root = world
+				.get_resource::<TemplateBuildRoot>()
+				.map(|root| **root)
+				.unwrap_or(entity);
+			world.commands().queue(move |world: &mut World| {
+				let guard = TemplatePending::park_on(
+					world,
+					root,
+					PendingKind::Passive,
+					"a late part",
+				);
+				world.entity_mut(entity).run_async_local(
+					async move |part: AsyncEntity| {
+						time_ext::sleep_millis(50).await;
+						part.world()
+							.with(move |world: &mut World| {
+								world.spawn((
+									ChildOf(entity),
+									Value::str("landed late"),
+								));
+								guard.resolve(world);
+							})
+							.await;
+					},
+				);
+			});
+		}
+	}
+
+	#[template]
+	fn LateLayout() -> impl Bundle {
+		rsx! { <html><body><header {LatePart}/><main><slot/></main></body></html> }
+	}
+
+	/// A layout's async parts land before the page renders: an
+	/// `<InlineSvg>` in the site's header once served an empty `<svg>`, the
+	/// layout rendered as soon as it was built.
+	#[beet_core::test]
+	async fn settles_the_layout_before_rendering() {
+		let mut world = router_world();
+		let root = layout_root(&mut world, Layout::of::<LateLayout>());
+		get(&mut world, root, "")
+			.await
+			.as_str()
+			.xpect_contains("landed late")
 			.xpect_contains("<p>page body</p>");
 	}
 

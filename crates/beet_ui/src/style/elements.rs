@@ -139,12 +139,13 @@ fn user_agent_rules() -> Vec<Rule> {
 		Rule::tags(&["svg"])
 			.with_media(MediaQuery::Terminal)
 			.with_canonical(Display::None),
-		// an `<img>` backed by a kitty-graphics raster (the attach system sets
-		// the `graphics` state) gets its own block box sized by the raster;
-		// the inline alt-text presentation applies everywhere else.
+		// an `<img>`, or an inline `<svg>`, backed by a kitty-graphics raster
+		// (the attach system sets the `graphics` state) gets its own block box
+		// sized by the raster; the inline alt-text presentation applies
+		// everywhere else.
 		Rule::new()
 			.with_selector(Selector::AllOf(vec![
-				Selector::tag("img"),
+				Selector::AnyOf(vec![Selector::tag("img"), Selector::tag("svg")]),
 				Selector::state(graphics_state()),
 			]))
 			.with_media(MediaQuery::Terminal)

@@ -9,16 +9,22 @@ use beet_net::prelude::*;
 /// [`DrawingScript`] answers, derived into `dir` in the store this entity
 /// resolves by ancestry.
 ///
-/// The drawing is called with an empty `props`, so it draws its defaults, and
-/// each of `resources` beside it, and answers an object of file path, relative
+/// The drawing is called with an empty `props`, so it draws its defaults,
+/// `fills` ([`DrawingFills`], literal unless set), and each of `resources`
+/// beside it, and answers an object of file path, relative
 /// to `dir`, to text. A page can load the same script with `<script src>` and
-/// draw live what is derived here, or show it as a `ScriptPicture`.
+/// draw live what is derived here, or show it as a `ScriptPicture`. Each
+/// resource is read from the declaration's scope, never from a page, so a
+/// file is drawn in the published colors whatever a page shows; a file drawn
+/// in variable fills carries them as its fallbacks.
 ///
 /// The declaration is its own producing action. Its [`Derivation`] is
 /// `<dir>/<src stem>.derived.json`, listing every file written, its input the
-/// script and its resources the ones handed to it, read as the file's
-/// freshness is checked, so editing the script or a change to a resource
-/// regenerates the files at the next `<Derive/>`. Declare it before a
+/// script, its values `call` and `fills`, and its resources the ones handed
+/// to it, read as the file's freshness is checked, so editing the script or
+/// the declaration, or a change to a resource, regenerates the files at the
+/// next `<Derive/>`. Two declarations drawing one script write into two
+/// `dir`s, since each keeps its record there. Declare it before a
 /// declaration reading its files (an [`IconSet`](crate::prelude::IconSet)
 /// drawn from the svg), since `<Derive/>` ensures in document order.
 #[action]
@@ -38,6 +44,10 @@ pub async fn ScriptDerivation(
 	/// The resources the script is handed, each by a short or full type path.
 	#[field]
 	resources: Vec<ReflectName>,
+	/// How the drawing writes its colors, literal unless the files are
+	/// placed inline in a page.
+	#[field]
+	fills: DrawingFills,
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
 	let declaration = ScriptDerivation {
@@ -45,6 +55,7 @@ pub async fn ScriptDerivation(
 		call,
 		dir,
 		resources,
+		fills,
 	};
 	let source = cx.input.get(&declaration.src).await?;
 	let derivation = declaration.derivation()?;
@@ -54,7 +65,7 @@ pub async fn ScriptDerivation(
 		.with(move |world: &mut World| derivation.read_resources(world, entity))
 		.await?
 		.xmap(|resources| {
-			DrawingScript::input(Value::Map(default()), resources)
+			DrawingScript::input(Value::Map(default()), fills, resources)
 		})?;
 	let files =
 		DrawingScript::new(str::from_utf8(&source)?, declaration.call.clone())
@@ -87,7 +98,12 @@ impl ScriptDerivation {
 				Derivation::new(
 					self.dir.try_join(format!("{stem}.derived.json"))?,
 				)
-				.with_input(self.src.clone()),
+				.with_input(self.src.clone())
+				.with_value(ProvenanceValue::new("call", self.call.as_bytes()))
+				.with_value(ProvenanceValue::new(
+					"fills",
+					self.fills.name().as_bytes(),
+				)),
 				|derivation, resource| {
 					derivation.with_resource(resource.clone())
 				},
@@ -125,6 +141,7 @@ impl ScriptDerivation {
 #[cfg(all(test, feature = "quickjs"))]
 mod test {
 	use crate::prelude::*;
+	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
@@ -161,6 +178,7 @@ mod test {
 				call: call.into(),
 				dir: fwd_path!("out"),
 				resources: vec!["ThemeTones".into()],
+				..default()
 			})
 			.flush();
 		let inserted = store.clone();
@@ -230,6 +248,7 @@ mod test {
 				call: "Swatch.files".into(),
 				dir: fwd_path!("scoped"),
 				resources: vec!["ThemeTones".into()],
+				..default()
 			}]))
 			.flush();
 		let entity = world.entity(scoped).get::<Children>().unwrap()[0];
@@ -248,8 +267,9 @@ mod test {
 	}
 
 	/// The logo the site publishes, drawn by its own script in its own theme
-	/// (`site/main.bsx`), so a change to `logo.js` that moves a published byte
-	/// fails here.
+	/// (`site/main.bsx`), with the pair a page places inline drawn in
+	/// variable fills beside it, so a change to `logo.js` that moves a
+	/// published byte fails here.
 	#[beet_core::test]
 	async fn draws_the_site_logo_unchanged() {
 		let hex = |hex: &str| Some(Color::from(Srgba::hex(hex).unwrap()));
@@ -268,7 +288,17 @@ mod test {
 			include_str!("../../../../../site/scripts/logo.js"),
 			"BeetLogo.files",
 		);
+		let page = world
+			.spawn(ScriptDerivation {
+				src: SRC,
+				call: "BeetLogo.files".into(),
+				dir: fwd_path!("out/page"),
+				resources: vec!["ThemeTones".into()],
+				fills: DrawingFills::Variables,
+			})
+			.flush();
 		ensure(&mut world, entity, &store).await.unwrap();
+		ensure(&mut world, page, &store).await.unwrap();
 		let mut drawn = Vec::new();
 		for name in [
 			"logo.svg",
@@ -276,6 +306,8 @@ mod test {
 			"logo-dark.svg",
 			"tab-light.svg",
 			"tab-dark.svg",
+			"page/logo-light.svg",
+			"page/logo-dark.svg",
 		] {
 			let bytes = store
 				.get(&fwd_path!("out").join(&FwdPath::new(name).unwrap()))

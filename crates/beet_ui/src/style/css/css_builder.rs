@@ -81,8 +81,8 @@ impl CssBuilder {
 	}
 
 	/// The name each variable the whole sheet declares or reads takes in it,
-	/// keyed by its full name ([`CssVariable::from_token_key`]): how a script
-	/// addresses a token's variable, ie to override a tone in the browser,
+	/// keyed by its full name ([`CssVariable::from_token_key`]): a token's
+	/// [public name](AsCssRule::public_name) where it carries one, else
 	/// whatever the [`FormatVariables`] and its collision widening chose.
 	pub fn variable_names(
 		&self,
@@ -99,13 +99,15 @@ impl CssBuilder {
 
 	/// Every rule `keep` admits formatted, and the variable names the
 	/// formatting chose, formatted to full, widening the format on a
-	/// collision.
+	/// collision. A public name is never formatted: a formatted name
+	/// colliding with one widens, and two tokens claiming one refuse the bake.
 	fn format_all(
 		&self,
 		css_map: &CssTokenMap,
 		rule_set: &RuleSet,
 		keep: impl Fn(&Rule) -> bool,
 	) -> Result<(Vec<String>, HashMap<CssVariable, CssVariable>)> {
+		css_map.validate_public_names()?;
 		let (kept, css_rules): (Vec<bool>, Vec<CssRule>) = rule_set
 			.iter()
 			// rules gated on a query with no CSS condition (`Terminal`) never reach
@@ -133,9 +135,14 @@ impl CssBuilder {
 		let mut format_variables = self.format_variables;
 
 		for i in 0..self.max_iterations {
-			match css_rules.iter().xtry_map(|rule| {
-				self.format_rule(format_variables, &mut declared, rule)
-			}) {
+			let names = VariableNames {
+				css_map,
+				format_variables,
+			};
+			match css_rules
+				.iter()
+				.xtry_map(|rule| self.format_rule(names, &mut declared, rule))
+			{
 				Ok(formatted) => {
 					let formatted = formatted
 						.into_iter()
@@ -165,7 +172,7 @@ impl CssBuilder {
 	}
 	fn format_rule(
 		&self,
-		format_variables: FormatVariables,
+		names: VariableNames,
 		declared: &mut HashMap<CssVariable, CssVariable>,
 		css_rule: &CssRule,
 	) -> Result<String, CollisionFound> {
@@ -177,8 +184,8 @@ impl CssBuilder {
 		};
 		let mut declarations =
 			css_rule.declarations().iter().xtry_map(|(key, value)| {
-				Self::format_declaration(format_variables, declared, key, value)
-					.map(|declaration| match important {
+				Self::format_declaration(names, declared, key, value).map(
+					|declaration| match important {
 						"" => declaration,
 						important => declaration
 							.strip_suffix(';')
@@ -186,7 +193,8 @@ impl CssBuilder {
 								format!("{declaration}{important};")
 							})
 							.unwrap_or(declaration),
-					})
+					},
+				)
 			})?;
 
 		declarations.sort();
@@ -250,21 +258,20 @@ impl CssBuilder {
 	}
 
 	fn format_declaration(
-		format_variables: FormatVariables,
+		names: VariableNames,
 		declared: &mut HashMap<CssVariable, CssVariable>,
 		key: &CssKey,
 		value: &CssValue,
 	) -> Result<String, CollisionFound> {
 		let key = match key {
 			CssKey::Variable(var) => {
-				Self::format_var(format_variables, declared, var)?.as_css_key()
+				Self::format_var(names, declared, var)?.as_css_key()
 			}
 			CssKey::Property(prop) => prop.to_string(),
 		};
 		let value = match value {
 			CssValue::Variable(var) => {
-				Self::format_var(format_variables, declared, var)?
-					.as_css_value()
+				Self::format_var(names, declared, var)?.as_css_value()
 			}
 			CssValue::Expression(expr) => expr.clone(),
 		};
@@ -273,14 +280,19 @@ impl CssBuilder {
 	}
 
 	fn format_var(
-		format_variables: FormatVariables,
+		names: VariableNames,
 		declared: &mut HashMap<CssVariable, CssVariable>,
 		original: &CssVariable,
 	) -> Result<CssVariable, CollisionFound> {
-		let formatted = format_variables.format(original);
+		// a collision widens the format, which a public name never takes, so
+		// only the formatted name of the pair moves
+		let formatted = names
+			.css_map
+			.public_name(original)
+			.cloned()
+			.unwrap_or_else(|| names.format_variables.format(original));
 		if let Some(prev_original) = declared.get(&formatted) {
 			if prev_original != original {
-				// collision found
 				return Err(CollisionFound {
 					original: original.clone(),
 					formatted,
@@ -294,6 +306,13 @@ impl CssBuilder {
 			return Ok(formatted);
 		}
 	}
+}
+
+/// How the sheet names a variable: by its public name, else by the format.
+#[derive(Clone, Copy)]
+struct VariableNames<'a> {
+	css_map: &'a CssTokenMap,
+	format_variables: FormatVariables,
 }
 
 struct CollisionFound {
@@ -400,6 +419,8 @@ impl CssVariable {
 		let token_key = token_key.to_string().to_kebab_case().replace("/", "-");
 		Self(token_key)
 	}
+	/// A variable named `name`, given without the leading `--`.
+	pub fn new(name: impl Into<String>) -> Self { Self(name.into()) }
 	pub fn as_css_key(&self) -> String { self.to_string() }
 	pub fn as_css_value(&self) -> String { format!("var({})", self) }
 	pub fn with_suffix(&self, suffix: impl Into<SmolStr>) -> Self {
@@ -433,6 +454,57 @@ mod tests {
 			.format(&variable)
 			.0
 			.xpect_eq(full[..4].to_string());
+	}
+
+	css_variable!(Claimed, Color, public = "claimed");
+	css_variable!(AlsoClaimed, Color, public = "claimed");
+	css_variable!(Plain, Color);
+	css_variable!(TakesPlain, Color, public = "plain");
+
+	/// A sheet declaring each of `tokens` black on `:root`.
+	fn bake(
+		css_map: CssTokenMap,
+		tokens: Vec<Token>,
+		format_variables: FormatVariables,
+	) -> Result<String> {
+		let rule_set = tokens
+			.into_iter()
+			.fold(RuleSet::default(), |rule_set, token| {
+				rule_set.with_value(token, Color::BLACK).unwrap()
+			});
+		test_builder()
+			.with_format_variables(format_variables)
+			.build(&css_map, &rule_set)
+	}
+
+	/// A formatted name equal to a public one widens, the public one kept.
+	#[beet_core::test]
+	fn formatted_collision_widens_past_public() {
+		let full = CssVariable::from_token_key(&TokenKey::of::<Plain>());
+		// the shortening leaving only the last part, `plain`
+		let skip_parts = full.0.split('-').count() - 1;
+		let css = bake(
+			CssTokenMap::default().insert(Plain).insert(TakesPlain),
+			vec![Plain.into(), TakesPlain.into()],
+			FormatVariables::Short { skip_parts },
+		)
+		.unwrap();
+		css.xref()
+			.xpect_contains("--plain: ")
+			.xpect_contains("--tests-plain: ");
+	}
+
+	/// Two tokens claiming one public name refuse the bake.
+	#[beet_core::test]
+	fn refuses_a_public_name_claimed_twice() {
+		bake(
+			CssTokenMap::default().insert(Claimed).insert(AlsoClaimed),
+			vec![Claimed.into()],
+			FormatVariables::Full,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("two tokens claim the public css name `--claimed`");
 	}
 
 	fn test_builder() -> CssBuilder {

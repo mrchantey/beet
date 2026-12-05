@@ -181,7 +181,8 @@ impl ScriptPicture {
 			.iter()
 			.map(|name| (name.clone(), name.read_scoped(world, entity)?).xok())
 			.collect::<Result<Vec<_>>>()?;
-		DrawingScript::input(props, resources)
+		// an `<img>` reads no variable of the page, so its colors are literal
+		DrawingScript::input(props, DrawingFills::Literal, resources)
 	}
 
 	/// The entity holding the props `entity` draws.

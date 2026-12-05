@@ -124,6 +124,8 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	app.install_types::<super::code_snippet::CodeSnippet>();
 	#[cfg(all(feature = "net", feature = "mermaid"))]
 	app.install_types::<super::mermaid::Mermaid>();
+	#[cfg(all(feature = "net", feature = "scene"))]
+	app.install_types::<super::inline_svg::InlineSvg>();
 	#[cfg(feature = "scripting")]
 	app.install_types::<super::script_picture::ScriptPicture>();
 	#[cfg(feature = "style")]

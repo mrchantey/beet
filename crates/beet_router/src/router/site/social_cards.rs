@@ -19,7 +19,9 @@
 //! date), the description in the `OnSurfaceVariant` tone (filling the room
 //! left, then ellipsized), and along the bottom the logo, the site title and the homepage's
 //! host. The logo is the source image of the world's one [`IconSet`], so a
-//! site declares it once.
+//! site declares it once. Every tone is the scope's [`ThemeTones`], never a
+//! page's tone variables, so a card wears the published colors whatever a
+//! page shows.
 //!
 //! A page with no media spans its text across the card. A page with media
 //! narrows the text to the left column and fills one fixed slot on the right

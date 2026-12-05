@@ -385,6 +385,47 @@ pub(crate) fn attach_kitty_images(
 	}
 }
 
+/// ECS system: back each landed [`InlineSvg`](crate::prelude::InlineSvg)
+/// with a [`KittyImage`] when its terminal supports graphics, the raster of
+/// its markup with each tone variable resolved from the tones its scope
+/// resolves, since a raster reads no css variable: the same picture the web
+/// paints inline.
+#[cfg(all(feature = "tui", feature = "net", feature = "scene"))]
+pub(crate) fn attach_inline_svgs(
+	mut placements: ResMut<KittyPlacements>,
+	surfaces: SurfaceQuery,
+	support: Query<&KittyGraphicsSupport>,
+	tones: AncestorQuery<&ThemeTones>,
+	svgs: Query<
+		(Entity, &InlineSvgMarkup),
+		(
+			Without<KittyImage>,
+			Without<KittyImageLoading>,
+			Without<KittyImageUnavailable>,
+		),
+	>,
+	mut commands: Commands,
+) {
+	for (entity, markup) in svgs.iter() {
+		let supported = surfaces
+			.surface_of(entity)
+			.and_then(|surface| support.get(surface).ok())
+			.is_some_and(|support| support.enabled);
+		if !supported {
+			continue;
+		}
+		let svg = match tones.get(entity) {
+			Ok(tones) => tones.resolve_variables(&markup.0),
+			Err(_) => markup.0.clone(),
+		};
+		let id = placements.alloc_id();
+		commands.entity(entity).insert(KittyImageLoading);
+		commands.entity(entity).queue_async(move |entity| {
+			attach_raster(entity, Ok(svg.into_bytes()), id, "inline svg".into())
+		});
+	}
+}
+
 /// Insert the raster and the `graphics` element state driving its block box,
 /// merging into any states the element already carries (eg hover).
 #[cfg(feature = "tui")]

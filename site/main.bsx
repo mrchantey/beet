@@ -396,8 +396,11 @@ binary serves the records and the comments (`atproto`).
 	     designer at /docs/design/logo loads the same file), handed the
 	     `ThemeTones` resource, and written into `site/assets/logo` by
 	     `<Derive/>`: the regular artwork and an unpadded crop for browser
-	     tabs. Declared before the icon set, which reads both. -->
+	     tabs, and in `page` the pair the header places inline, whose fills
+	     read the page's tone variables. Declared before the icon set, which
+	     reads both. -->
 	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" dir="assets/logo" resources={["ThemeTones"]}/>
+	<ScriptDerivation src="scripts/logo.js" call="BeetLogo.files" dir="assets/logo/page" resources={["ThemeTones"]} fills=DrawingFills::Variables/>
 	<!-- Browser tabs use the square-fitted drawing, while launcher and
 	     publication icons use the regular logo. -->
 	<IconSet src="assets/logo/logo.svg" dark="assets/logo/logo-dark.svg"

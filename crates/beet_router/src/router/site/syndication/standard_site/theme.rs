@@ -1,5 +1,7 @@
 //! `site.standard.theme.basic` and `site.standard.theme.color`, the colors a
-//! publication asks a foreign reader to render it in.
+//! publication asks a foreign reader to render it in, resolved from the
+//! scope's [`ThemeTones`] alone, so they are the published colors whatever a
+//! page shows.
 use beet_core::prelude::*;
 use beet_ui::prelude::*;
 

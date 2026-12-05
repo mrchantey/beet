@@ -249,13 +249,20 @@ impl CssRule {
 /// Converts a token value to a [`CssRule`].
 pub trait AsCssRule {
 	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule>;
+	/// The fixed css name the token's variable takes in every sheet, without
+	/// the leading `--`, ie `tone-primary-40`, which no
+	/// [`FormatVariables`] touches. `None` for a token named by the format.
+	fn public_name(&self) -> Option<&'static str> { None }
 }
 
-/// Maps token keys to their [`AsCssRule`] resolvers.
-#[derive(Default, Deref, Resource)]
-pub struct CssTokenMap(
-	HashMap<TokenKey, Arc<dyn 'static + Send + Sync + AsCssRule>>,
-);
+/// Maps token keys to their [`AsCssRule`] resolvers, and the variables of
+/// tokens carrying a [public name](AsCssRule::public_name) to it.
+#[derive(Default, Resource)]
+pub struct CssTokenMap {
+	resolvers: HashMap<TokenKey, Arc<dyn 'static + Send + Sync + AsCssRule>>,
+	/// Each public token's full variable name, and the public name it carries.
+	public: HashMap<CssVariable, CssVariable>,
+}
 
 impl CssTokenMap {
 	/// Registers a CSS resolver keyed on `T`'s type path.
@@ -263,7 +270,14 @@ impl CssTokenMap {
 		mut self,
 		token: T,
 	) -> Self {
-		self.0.insert(TokenKey::of::<T>(), Arc::new(token));
+		let key = TokenKey::of::<T>();
+		if let Some(name) = token.public_name() {
+			self.public.insert(
+				CssVariable::from_token_key(&key),
+				CssVariable::new(name),
+			);
+		}
+		self.resolvers.insert(key, Arc::new(token));
 		self
 	}
 
@@ -271,18 +285,47 @@ impl CssTokenMap {
 		&self,
 		key: &TokenKey,
 	) -> Result<&(dyn Send + Sync + AsCssRule)> {
-		self.0.get(key).map(|arc| arc.as_ref()).ok_or_else(|| {
-			bevyhow!("No CSS resolver registered for token key:\n{}", key)
-		})
+		self.resolvers
+			.get(key)
+			.map(|arc| arc.as_ref())
+			.ok_or_else(|| {
+				bevyhow!("No CSS resolver registered for token key:\n{}", key)
+			})
+	}
+
+	/// Every registered token's key.
+	pub fn keys(&self) -> impl Iterator<Item = &TokenKey> {
+		self.resolvers.keys()
+	}
+
+	/// The public name of the token whose full variable name is `full`, if it
+	/// carries one.
+	pub fn public_name(&self, full: &CssVariable) -> Option<&CssVariable> {
+		self.public.get(full)
+	}
+
+	/// Refuses a map in which two tokens claim one public name, since a sheet
+	/// could declare only one of them under it.
+	pub fn validate_public_names(&self) -> Result {
+		let mut claimed = HashMap::<&CssVariable, &CssVariable>::default();
+		for (full, name) in &self.public {
+			if let Some(prev) = claimed.insert(name, full) {
+				bevybail!(
+					"two tokens claim the public css name `{name}`: `{prev}` and `{full}`"
+				);
+			}
+		}
+		Ok(())
 	}
 
 	pub fn extend(&mut self, other: Self) -> &mut Self {
-		self.0.extend(other.0);
+		self.resolvers.extend(other.resolvers);
+		self.public.extend(other.public);
 		self
 	}
 
 	pub fn with_extend(mut self, other: Self) -> Self {
-		self.0.extend(other.0);
+		self.extend(other);
 		self
 	}
 }
@@ -369,10 +412,16 @@ macro_rules! canonical_property {
 
 /// Generates a token type that resolves to a CSS variable declaration.
 ///
+/// The variable is named by the sheet's
+/// [`FormatVariables`](crate::style::FormatVariables) unless the token
+/// carries a `public` name, which every sheet declares it under, so a script
+/// or a drawn file written against one build reads it on every other.
+///
 /// ```rust
 /// # use beet_ui::prelude::*;
 /// # use beet_ui::prelude::style::*;
 /// css_variable!(MyOpacityVar, f32);
+/// css_variable!(MyPublicVar, f32, public = "my-opacity");
 /// ```
 #[macro_export]
 macro_rules! css_variable {
@@ -380,6 +429,23 @@ macro_rules! css_variable {
   $(#[$meta:meta])*
   $new_ty:ident,
   $schema_ty:ident
+ ) => {
+  $crate::css_variable!(@token $(#[$meta])* $new_ty, $schema_ty, None);
+ };
+ (
+  $(#[$meta:meta])*
+  $new_ty:ident,
+  $schema_ty:ident,
+  public = $public:literal
+ ) => {
+  $crate::css_variable!(@token $(#[$meta])* $new_ty, $schema_ty, Some($public));
+ };
+ (
+  @token
+  $(#[$meta:meta])*
+  $new_ty:ident,
+  $schema_ty:ident,
+  $public:expr
  ) => {
   $crate::token!(
    $(#[$meta])*
@@ -393,6 +459,7 @@ macro_rules! css_variable {
    ) -> ::bevy::prelude::Result<$crate::prelude::style::CssRule> {
     $crate::prelude::style::CssRule::from_key_value::<$schema_ty>(&$new_ty::token_key(), value)
    }
+   fn public_name(&self) -> Option<&'static str> { $public }
   }
  };
 }

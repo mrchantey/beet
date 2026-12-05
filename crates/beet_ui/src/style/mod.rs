@@ -52,6 +52,15 @@
 //! is one rule rather than a script, and the web serializes it as an
 //! `@scope (.dark-scheme) to (.light-scheme)` block.
 //!
+//! # Variable names
+//!
+//! The web sheet names each token's variable by its
+//! [`FormatVariables`], which shortens or hashes it per build, so a script
+//! never spells one: it reads the name the page reports. The exception is a
+//! token carrying a public name (`css_variable!(.., public = "..")`), which
+//! every sheet declares under that name, held by a test: the palette tones,
+//! `--tone-primary-40` ([`material::tones`]).
+//!
 //! Conventions:
 //! - Colocate a widget's own classes with the widget: a class only that widget
 //!   emits is declared and styled beside it, never in a central rules file.

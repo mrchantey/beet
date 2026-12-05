@@ -5,7 +5,9 @@
 //! source images' digests and the two resources it reads, the theme's
 //! [`ThemeTones`] (the padding and the manifest's colors) and the
 //! [`PackageConfig`] (the manifest's name), so a changed source or a rebrand
-//! regenerates the set and an unchanged one costs a hash each.
+//! regenerates the set and an unchanged one costs a hash each. The tones are
+//! the scope's alone, never a page's tone variables, so the icons wear the
+//! published colors whatever a page shows.
 //!
 //! # The set
 //!

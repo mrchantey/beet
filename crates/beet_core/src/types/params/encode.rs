@@ -7,7 +7,9 @@
 //! - a struct present in both the value and the defaults recurses into dotted
 //!   leaves;
 //! - a value differing from its default writes `path=` its text form;
-//! - a field the defaults have and the value lacks writes `path:=`;
+//! - a field the defaults have and the value lacks writes `path:=` where it
+//!   declares no default, a removal making it absent, and nothing where it
+//!   declares one, since a value lacking it reads that default;
 //! - a null writes `path:=null`;
 //! - a list of scalar items, none opening with `[`, writes its items repeated,
 //!   an empty list `[]`;
@@ -37,7 +39,7 @@ impl ParamContract {
 			}
 			.field(
 				field.flag().into(),
-				field.schema(),
+				field.field(),
 				field.leaf(),
 				Self::at(&defaults, field.target()),
 				Self::at(value, field.target()),
@@ -63,18 +65,21 @@ struct Encoder<'a> {
 }
 
 impl Encoder<'_> {
-	/// The occurrences turning `default` into `value` at the request `path`.
+	/// The occurrences turning `default` into `value` at the request `path`,
+	/// where `field` is declared.
 	fn field(
 		&mut self,
 		path: String,
-		schema: &ValueSchema,
+		field: &NamedFieldSchema,
 		info: Option<&'static TypeInfo>,
 		default: Option<&Value>,
 		value: Option<&Value>,
 	) {
-		let (schema, info) = Self::unwrap(schema, info);
+		let (schema, info) = Self::unwrap(&field.schema, info);
 		match (default, value) {
 			(None, None) => {}
+			// a value lacking a field that declares a default reads it
+			(Some(_), None) if field.on_missing.is_some() => {}
 			(Some(_), None) => self.params.push(path, ParamInput::Remove),
 			(default, Some(Value::Null)) if default != Some(&Value::Null) => {
 				self.params.push(path, ParamInput::Json("null".into()))
@@ -99,7 +104,7 @@ impl Encoder<'_> {
 						});
 						self.field(
 							child,
-							&field.schema,
+							field,
 							info,
 							default.0.get(field.key.as_str()),
 							value.0.get(field.key.as_str()),

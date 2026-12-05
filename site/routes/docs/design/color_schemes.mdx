@@ -8,6 +8,9 @@ visibility = "unlisted"
 	<p>
 		Every role below is a tone of a palette seeded by one of the theme's key colors. Change a key to recolor the whole site in this browser: the keys and the tones they derive are kept in your color preferences and applied on every page before it paints, and the header's scheme button cycles between auto, light and dark.
 	</p>
+	<p>
+		Each tone is a css variable with a public name that never changes between builds, <code>--tone-</code> then the palette and the tone, ie <code>--tone-primary-40</code> or <code>--tone-neutral-light-94</code>, so a stylesheet or a drawing can name a tone directly and follow whatever palette the page wears.
+	</p>
 	<ThemeData/>
 	<div class="design-row">
 		<div id="palette-editor" class="design-row"></div>

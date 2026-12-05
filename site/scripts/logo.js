@@ -16,7 +16,8 @@
 // Lengths are in grid units, the distance between neighbouring horizontal lines.
 //
 // A drawing script (`DrawingScript` in beet_action) defining the one global
-// `BeetLogo`, whose `svg` and `files` each take `input = { props, ThemeTones }`:
+// `BeetLogo`, whose `svg` and `files` each take
+// `input = { props, fills, ThemeTones }`:
 // the logo designer page loads it with `<script src>`, and the entry's
 // `<ScriptDerivation>` runs `files`, handed the `ThemeTones` resource, to write
 // the files it answers into `assets/logo`.
@@ -103,9 +104,11 @@ const BeetLogo = (() => {
 	const PARTS = ["left", "right", "bottom", "stem", "background"];
 
 	/**
-	 * The hex color `part` of `input.props` wears in `mode`, shifted `shift`
+	 * The color `part` of `input.props` wears in `mode`, shifted `shift`
 	 * tones, from `input.ThemeTones`, every tone of each palette
-	 * (`ThemeTones.primary[40]`) as a `<Theme>` derives them.
+	 * (`ThemeTones.primary[40]`) as a `<Theme>` derives them: its hex, or
+	 * where `input.fills` is `variables`, the tone's public css variable with
+	 * the hex as its fallback, `var(--tone-primary-40,#006C4F)`.
 	 */
 	function color(input, part, mode, shift = 0) {
 		const p = { ...DEFAULTS, ...input.props };
@@ -113,8 +116,9 @@ const BeetLogo = (() => {
 		const dark = mode === "dark";
 		const name = p[`${part}Palette`];
 		const palette = name === "neutral" ? (dark ? "neutral_dark" : "neutral_light") : name;
-		const tone = p[`${part}Tone${dark ? "Dark" : "Light"}`] + shift;
-		return tones[palette][Math.round(Math.min(100, Math.max(0, tone)))];
+		const tone = Math.round(Math.min(100, Math.max(0, p[`${part}Tone${dark ? "Dark" : "Light"}`] + shift)));
+		const hex = tones[palette][tone];
+		return input.fills === "variables" ? `var(--tone-${palette.replaceAll("_", "-")}-${tone},${hex})` : hex;
 	}
 
 	/**
@@ -239,14 +243,19 @@ const BeetLogo = (() => {
 		const [minX, minY] = sub(squareFit ? fit : center, [size / 2, size / 2]);
 
 		// each paint a slot with its color per mode, its attribute the light one
-		// where the mode is auto
+		// where the mode is auto. A variable is no presentation attribute's
+		// value, so variable fills are a `style`, which a dark rule outranks
+		// only as `!important`.
 		const auto = p.mode === "auto";
+		const variables = input.fills === "variables";
 		const darkRules = [];
 		const paint = (slot, property, part, shift = 0) => {
 			const light = color(drawn, part, auto ? "light" : p.mode, shift);
-			if (!auto) return `${property}="${light}"`;
-			darkRules.push(`.beet-${slot}{${property}:${color(drawn, part, "dark", shift)}}`);
-			return `${property}="${light}" class="beet-${slot}"`;
+			const painted = variables ? `style="${property}:${light}"` : `${property}="${light}"`;
+			if (!auto) return painted;
+			const important = variables ? "!important" : "";
+			darkRules.push(`.beet-${slot}{${property}:${color(drawn, part, "dark", shift)}${important}}`);
+			return `${painted} class="beet-${slot}"`;
 		};
 		const fill = (slot, part) =>
 			p.stroke > 0
@@ -302,12 +311,19 @@ ${beetPaths}
 	/**
 	 * Transparent logo artwork and the unpadded tab sources of `input.props`,
 	 * by file name. The entry's `<ScriptDerivation>` supplies the `ThemeTones`
-	 * resource.
+	 * resource. With `variables` fills, only the light and dark artwork a page
+	 * places inline, the rest being shown where no page's variables reach.
 	 */
 	function files(input) {
 		const published = { ...input.props, backgroundOpacity: 0 };
 		const tab = { ...published, zoom: 1, padding: 0 };
 		const draw = (props, options) => svg({ ...input, props }, options);
+		if (input.fills === "variables") {
+			return {
+				"logo-light.svg": draw({ ...published, mode: "light" }),
+				"logo-dark.svg": draw({ ...published, mode: "dark" }),
+			};
+		}
 		return {
 			"logo.svg": draw({ ...published, mode: "auto" }),
 			"logo-light.svg": draw({ ...published, mode: "light" }),

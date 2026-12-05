@@ -2,9 +2,10 @@
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
 //! prove the counter page's first paint and its click round trip through the
-//! runtime it boots, the logo designer's controls, the home page's visit
-//! count, in-page navigability, stage-specific visibility of the unlisted
-//! docs, asset store topology and the desktop and mobile layouts.
+//! runtime it boots, the logo designer's controls, the palette editor's
+//! stored key, the header logo following the page's tone variables, the home
+//! page's visit count, in-page navigability, stage-specific visibility of the
+//! unlisted docs, asset store topology and the desktop and mobile layouts.
 //!
 //! The counter is the one page booting the site's runtime; `tests/site.rs`
 //! holds the in-process suite proving its adoption and that no other page
@@ -93,6 +94,10 @@ async fn verifies_client() {
 	cross_log!("stage: counter done");
 	verify_logo_designer(&mut page, &base).await;
 	cross_log!("stage: logo designer done");
+	verify_palette_editor(&mut page, &base).await;
+	cross_log!("stage: palette editor done");
+	verify_inline_logo(&mut page, &base).await;
+	cross_log!("stage: inline logo done");
 	verify_visit_count(&mut page, &base).await;
 
 	// in-page navigability: the site's own links reach the blog and a post
@@ -428,6 +433,110 @@ async fn verify_logo_designer(page: &mut Page, base: &str) {
 			if (document.querySelector('#logo-changed-error').hidden)
 				faults.push('invalid json was not flagged');
 			changed.dispatchEvent(new Event('blur'));
+			return faults;
+		})()"#,
+	)
+	.await
+	.unwrap()
+	.as_list()
+	.unwrap()
+	.iter()
+	.filter_map(|fault| fault.as_str().ok().map(str::to_string))
+	.collect::<Vec<_>>()
+	.xpect_empty();
+}
+
+/// The palette editor: a changed key recolors the page through the public
+/// tone variable it overrides, the change survives a reload, and the reset
+/// restores the server's tones.
+async fn verify_palette_editor(page: &mut Page, base: &str) {
+	let url = format!("{base}/docs/design/color_schemes");
+	// the page's primary tone, once `changed` says it moved from `from`
+	let tone = r#"const tone = () => getComputedStyle(document.documentElement)
+		.getPropertyValue('--tone-primary-40').trim();
+	const until = async (changed) => {
+		for (let i = 0; i < 50 && !changed(tone()); i++)
+			await new Promise(resolve => setTimeout(resolve, 100));
+		return tone();
+	};"#;
+	page.navigate(&url).await.unwrap();
+	page.find("#palette-primary").await;
+	let server = page
+		.evaluate_value(&format!(
+			r#"(async () => {{
+				{tone}
+				const server = tone();
+				const input = document.querySelector('#palette-primary');
+				input.value = '#ff0000';
+				input.dispatchEvent(new Event('input', {{ bubbles: true }}));
+				const changed = await until(now => now !== server);
+				return [server, changed];
+			}})()"#
+		))
+		.await
+		.unwrap();
+	let server = server.as_list().unwrap();
+	let (original, changed) = (
+		server[0].as_str().unwrap().to_string(),
+		server[1].as_str().unwrap().to_string(),
+	);
+	original.is_empty().xpect_false();
+	changed.xref().xpect_not_eq(original.clone());
+	// stored, so the reloaded page paints the visitor's tone
+	page.navigate(&url).await.unwrap();
+	page.find("#palette-primary").await;
+	page.evaluate_value(&format!("(() => {{ {tone} return tone(); }})()"))
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq(changed.as_str());
+	// the reset restores the server's tones, leaving the browser as found
+	page.evaluate_value(&format!(
+		r#"(async () => {{
+			{tone}
+			document.querySelector('#palette-reset').click();
+			return await until(now => now === {original:?});
+		}})()"#
+	))
+	.await
+	.unwrap()
+	.as_str()
+	.unwrap()
+	.xpect_eq(original.as_str());
+}
+
+/// The header logo is drawn inline: with no tone variable declared for its
+/// fills it shows the published file's literal colors, a tone variable
+/// declared on `:root` recolors it, and its ids are unique on the page.
+async fn verify_inline_logo(page: &mut Page, base: &str) {
+	page.navigate(&format!("{base}/?color-scheme=light"))
+		.await
+		.unwrap();
+	page.find("header svg.beet-logo-light").await;
+	page.evaluate_value(
+		r#"(async () => {
+			const faults = [];
+			const left = () => document.querySelector('header svg.beet-logo-light [id$="-beet-left"]');
+			const fill = () => getComputedStyle(left()).fill;
+			// the published file's literal fill, as the browser computes a hex
+			const published = await fetch('/assets/logo/logo-light.svg').then(res => res.text());
+			const hex = published.match(/id="beet-left"[^>]*fill="(#[0-9A-Fa-f]{6})"/)[1];
+			const probe = document.createElement('div');
+			probe.style.color = hex;
+			document.body.append(probe);
+			const literal = getComputedStyle(probe).color;
+			probe.remove();
+			if (fill() !== literal) faults.push(`unset fill ${fill()} is not the published ${literal}`);
+			// the variable the fill names, declared on the root
+			const variable = left().getAttribute('style').match(/var\((--tone-[a-z-]+-\d+),/)[1];
+			document.documentElement.style.setProperty(variable, 'rgb(255, 0, 0)');
+			if (fill() !== 'rgb(255, 0, 0)') faults.push(`declared ${variable} left the fill ${fill()}`);
+			document.documentElement.style.removeProperty(variable);
+			// every id on the page is unique, both schemes' logos included
+			const ids = [...document.querySelectorAll('[id]')].map(el => el.id);
+			const repeated = ids.filter((id, i) => ids.indexOf(id) !== i);
+			if (repeated.length) faults.push(`repeated ids: ${repeated.join(', ')}`);
 			return faults;
 		})()"#,
 	)

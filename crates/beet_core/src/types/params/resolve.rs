@@ -10,11 +10,13 @@
 //! 4. **The occurrences**, in request order, each its own explicit assignment
 //!    and never a deep merge: a whole value replaces its target, a dotted one
 //!    sets that field, scalars are last wins, a list's first item on a path the
-//!    request has not touched starts a fresh list, and a removal makes a field
-//!    absent.
+//!    request has not touched starts a fresh list, and a removal reverts a
+//!    field to the default it declares, else makes it absent, refused for a
+//!    required field declaring none.
 //! 5. **Defaults**: every absent field, at every depth the value reaches,
-//!    that is not removed nor beneath a removal takes its
-//!    [`OnMissing::Default`].
+//!    that declares a default takes it, an [`OnMissing::Default`] its value
+//!    and an [`OnMissing::Zero`] its kind's zero
+//!    ([`ValueSchema::fill_declared_in`]).
 //! 6. (Pinned values are the route adapter's.)
 //! 7. **Completion**, every required field present.
 //!
@@ -43,12 +45,12 @@ pub struct ParamResolver<'a> {
 }
 
 /// What a [`ParamResolver`] resolved: the value, and the paths the request
-/// removed, which no default refilled.
+/// removed that declare no default, so are absent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamResolution {
 	/// The resolved value, a map of the contract's targets.
 	pub value: Map,
-	/// Each path the request removed, in its field names.
+	/// Each path the request made absent, in its field names.
 	pub removed: Vec<Vec<SmolStr>>,
 }
 
@@ -130,11 +132,7 @@ impl<'a> ParamResolver<'a> {
 		}
 		if self.defaults {
 			for field in self.contract.fields() {
-				walk.fill(
-					field.target(),
-					field.schema(),
-					&field.field().on_missing,
-				);
+				walk.fill(field);
 			}
 		}
 		if self.complete {
@@ -170,12 +168,13 @@ struct Walk<'a> {
 	issues: Vec<ParamIssue>,
 }
 
-/// Where an occurrence lands: its target, the value path, whether the field
-/// there is required, and its flag spelled path for messages.
+/// Where an occurrence lands: its target, the value path, and whether the
+/// field there is required and declares a default.
 struct Landing<'a> {
 	target: Target<'a>,
 	path: Vec<SmolStr>,
 	required: bool,
+	defaulted: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -211,7 +210,7 @@ impl<'a> Walk<'a> {
 			),
 		};
 		match decoded {
-			Ok(decoded) => self.assign(field.target().to_vec(), decoded),
+			Ok(decoded) => self.assign(field.target().to_vec(), decoded, false),
 			Err(problem) => self.issues.push(ParamIssue::new(&flag, problem)),
 		}
 	}
@@ -262,7 +261,8 @@ impl<'a> Walk<'a> {
 			Ok(decoded) => decoded,
 			Err(problem) => return self.issues.push(issue(problem)),
 		};
-		if decoded == Decoded::Remove && landing.required {
+		if decoded == Decoded::Remove && landing.required && !landing.defaulted
+		{
 			return self.issues.push(invalid(format!(
 				"cannot remove `{flag_path}`, it is required"
 			)));
@@ -273,7 +273,7 @@ impl<'a> Walk<'a> {
 		if let Err(reason) = self.prepare_parents(&landing.path, &flag_path) {
 			return self.issues.push(invalid(reason));
 		}
-		self.assign(landing.path, decoded);
+		self.assign(landing.path, decoded, landing.defaulted);
 	}
 
 	/// Descend from `field` through the dotted `rest`, a segment matching a
@@ -288,6 +288,7 @@ impl<'a> Walk<'a> {
 		let mut schema = field.schema();
 		let mut info = field.leaf();
 		let mut required = field.field().required;
+		let mut defaulted = Self::declares_default(&field.field().on_missing);
 		let mut path = field.target().to_vec();
 		for segment in rest {
 			let unwrapped = Target {
@@ -323,6 +324,7 @@ impl<'a> Walk<'a> {
 					info = decode::struct_field_info(unwrapped.info, &next.key);
 					schema = &next.schema;
 					required = next.required;
+					defaulted = Self::declares_default(&next.on_missing);
 					path.push(next.key.clone());
 					flag_path.push('.');
 					flag_path.push_str(&field_name_ext::flag(&next.key));
@@ -337,6 +339,7 @@ impl<'a> Walk<'a> {
 						_ => None,
 					});
 					required = false;
+					defaulted = false;
 					path.push((*segment).into());
 					flag_path.push('.');
 					flag_path.push_str(segment);
@@ -357,6 +360,7 @@ impl<'a> Walk<'a> {
 			},
 			path,
 			required,
+			defaulted,
 		}
 		.xok()
 	}
@@ -394,7 +398,11 @@ impl<'a> Walk<'a> {
 			},
 			Decoded::Remove => return Ok(()),
 		};
-		Self::fill_value(&mut value, schema);
+		schema.fill_declared_in(
+			SchemaResolver::default(),
+			&mut value,
+			&mut Vec::new(),
+		);
 		let errors = async_ext::try_block_on(schema.validate(&mut value))
 			.map_err(|err| err.to_string())?;
 		match errors.as_slice() {
@@ -446,8 +454,21 @@ impl<'a> Walk<'a> {
 		Ok(())
 	}
 
-	/// Assign `decoded` at `path`, its parents already prepared.
-	fn assign(&mut self, path: Vec<SmolStr>, decoded: Decoded) {
+	/// Whether a field with `on_missing` declares the default a removal
+	/// reverts it to.
+	fn declares_default(on_missing: &Option<OnMissing>) -> bool {
+		matches!(on_missing, Some(OnMissing::Default(_) | OnMissing::Zero))
+	}
+
+	/// Assign `decoded` at `path`, its parents already prepared, a removal
+	/// of a field declaring a default (`defaulted`) left for step 5 to
+	/// revert.
+	fn assign(
+		&mut self,
+		path: Vec<SmolStr>,
+		decoded: Decoded,
+		defaulted: bool,
+	) {
 		self.removed.retain(|removed| !path.starts_with(removed));
 		let Some((last, parents)) = path.split_last() else {
 			return;
@@ -475,7 +496,9 @@ impl<'a> Walk<'a> {
 			}
 			Decoded::Remove => {
 				parent.remove(last);
-				self.removed.push(path.clone());
+				if !defaulted {
+					self.removed.push(path.clone());
+				}
 				self.touched.push(path);
 			}
 		}
@@ -507,25 +530,17 @@ impl<'a> Walk<'a> {
 		Some(current)
 	}
 
-	/// Whether `path` or an ancestor of it was removed.
-	fn is_removed(&self, path: &[SmolStr]) -> bool {
-		self.removed.iter().any(|removed| path.starts_with(removed))
-	}
-
-	/// Step 5 at `path`: its default where it is absent and not removed, then
-	/// every field beneath it the value reaches.
-	fn fill(
-		&mut self,
-		path: &[SmolStr],
-		schema: &ValueSchema,
-		on_missing: &Option<OnMissing>,
-	) {
-		if self.is_removed(path) {
-			return;
-		}
+	/// Step 5 for a root param: its default where it is absent and declares
+	/// one, then every absent field beneath it declaring one.
+	fn fill(&mut self, field: &ParamField) {
+		let path = field.target();
 		if self.get(path).is_none() {
-			let Some(OnMissing::Default(value)) = on_missing else {
-				return;
+			let default = match &field.field().on_missing {
+				Some(OnMissing::Default(value)) => value.clone(),
+				Some(OnMissing::Zero) => {
+					field.schema().fill_zero_in(SchemaResolver::default())
+				}
+				_ => return,
 			};
 			let Some((last, parents)) = path.split_last() else {
 				return;
@@ -533,28 +548,14 @@ impl<'a> Walk<'a> {
 			let Some(parent) = Self::map_at(&mut self.value, parents) else {
 				return;
 			};
-			parent.insert(last.clone(), value.clone());
+			parent.insert(last.clone(), default);
 		}
-		let schema = match schema {
-			ValueSchema::Optional(inner) => inner.as_ref(),
-			schema => schema,
-		};
-		match (schema, self.get(path)) {
-			(ValueSchema::Struct(schema), Some(Value::Map(_))) => {
-				for field in &schema.fields {
-					let mut child = path.to_vec();
-					child.push(field.key.clone());
-					self.fill(&child, &field.schema, &field.on_missing);
-				}
-			}
-			(ValueSchema::List(list), Some(Value::List(_))) => {
-				if let Some(Value::List(items)) = self.get_mut(path) {
-					for item in items {
-						Self::fill_value(item, &list.item);
-					}
-				}
-			}
-			_ => {}
+		if let Some(value) = self.get_mut(path) {
+			field.schema().fill_declared_in(
+				SchemaResolver::default(),
+				value,
+				&mut Vec::new(),
+			);
 		}
 	}
 
@@ -568,34 +569,6 @@ impl<'a> Walk<'a> {
 		Some(current)
 	}
 
-	/// Step 5 within a list item, where no path can remove anything.
-	fn fill_value(value: &mut Value, schema: &ValueSchema) {
-		match (schema, value) {
-			(ValueSchema::Optional(inner), value) => {
-				Self::fill_value(value, inner)
-			}
-			(ValueSchema::Struct(schema), Value::Map(map)) => {
-				for field in &schema.fields {
-					if !map.contains(&field.key)
-						&& let Some(OnMissing::Default(default)) =
-							&field.on_missing
-					{
-						map.insert(field.key.clone(), default.clone());
-					}
-					if let Some(child) = map.0.get_mut(field.key.as_str()) {
-						Self::fill_value(child, &field.schema);
-					}
-				}
-			}
-			(ValueSchema::List(list), Value::List(items)) => {
-				for item in items {
-					Self::fill_value(item, &list.item);
-				}
-			}
-			_ => {}
-		}
-	}
-
 	/// Step 7 for a root param.
 	fn complete_root(&mut self, field: &ParamField) {
 		let flag = field.flag();
@@ -603,9 +576,7 @@ impl<'a> Walk<'a> {
 			return;
 		}
 		match self.get(field.target()).cloned() {
-			None if field.field().required
-				&& !self.is_removed(field.target()) =>
-			{
+			None if field.field().required => {
 				self.issues
 					.push(ParamIssue::new(&flag, ParamProblem::Missing));
 			}
