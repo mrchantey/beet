@@ -69,6 +69,8 @@ macro_rules! field_component {
 
 		impl $name {
 			/// The parts every field shares.
+			// read through `DeclaresField`, whose fold needs serde
+			#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 			fn common(&self) -> FieldCommon {
 				FieldCommon {
 					name: self.name.clone(),

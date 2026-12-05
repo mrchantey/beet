@@ -40,6 +40,8 @@ pub mod json_ext;
 /// JSONL, one JSON value per line, and its zstd compressed form.
 #[cfg(feature = "jsonl")]
 pub mod jsonl_ext;
+/// Float math with no `std`, ported from `libm` as callers need it.
+pub mod math_ext;
 mod type_filter;
 // LazyPool is built on async_lock (std-only).
 #[cfg(feature = "rand")]

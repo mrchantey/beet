@@ -151,7 +151,7 @@ macro_rules! to_integer {
 		match $value {
 			Value::Uint(uint) => <$ty>::try_from(*uint).ok(),
 			Value::Int(int) => <$ty>::try_from(*int).ok(),
-			Value::Float(float) if float.fract() == 0. => {
+			Value::Float(float) if math_ext::fract(*float) == 0. => {
 				<$ty>::try_from(*float as i128).ok()
 			}
 			_ => None,

@@ -209,7 +209,7 @@ impl NumberBounds {
 /// `value` as an integer bound, refused when fractional or outside the
 /// integer type's range.
 fn integral(value: f64, name: &str, least: f64, most: f64) -> Result<f64> {
-	if value.fract() != 0. {
+	if math_ext::fract(value) != 0. {
 		bevybail!("the {name} `{value}` is not an integer");
 	}
 	if value < least || value > most {

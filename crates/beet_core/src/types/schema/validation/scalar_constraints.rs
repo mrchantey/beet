@@ -280,7 +280,7 @@ fn apply_step_float(
 	// a decimal step is no exact binary fraction, so `0.85 % 0.01` is never
 	// zero: a value within rounding of a whole number of steps is on it
 	let steps = *value / step;
-	if (steps - steps.round()).abs() > 1e-9 * steps.abs().max(1.) {
+	if (steps - math_ext::round(steps)).abs() > 1e-9 * steps.abs().max(1.) {
 		match behavior {
 			ConstraintBehavior::Error => {
 				errors.push(ValidationError::new(
@@ -288,7 +288,9 @@ fn apply_step_float(
 					format!("must be a multiple of {}", step),
 				));
 			}
-			ConstraintBehavior::Mutate => *value = steps.round() * step,
+			ConstraintBehavior::Mutate => {
+				*value = math_ext::round(steps) * step
+			}
 		}
 	}
 }
