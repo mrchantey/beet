@@ -127,7 +127,8 @@ pub enum JsEnvironment {
 	Deno,
 	/// Node.js (`process.versions.node`). Has fs/env globals.
 	Node,
-	/// A Cloudflare Worker (`navigator.userAgent`). No process / fs, and no way
+	/// A Cloudflare Worker (`navigator.userAgent`). No fs (`nodejs_compat`
+	/// defines a `process`, but no filesystem behind it), and no way
 	/// to spawn an attenuated child isolate short of Worker Loaders.
 	Cloudflare,
 	/// A browser tab: a `window` carrying a `document`. No process / fs.
@@ -148,10 +149,11 @@ impl JsEnvironment {
 	/// Ordering is load-bearing: the beet Deno runner polyfills a `window`, so a
 	/// `window` alone does not mean browser; `Deno` is therefore checked first and
 	/// `Browser` additionally requires a `document` (which Deno does not provide).
-	/// A service worker is known by its global scope's own type, which no
-	/// other host carries. `Cloudflare` sits last before the catch-all, since
-	/// its marker is the weakest (a user-agent string) and every stronger
-	/// marker should win.
+	/// `Cloudflare` comes next: workerd's global scope is itself a
+	/// `ServiceWorkerGlobalScope` and `nodejs_compat` defines
+	/// `process.versions.node`, so a Worker carries both of those markers too,
+	/// while its exact `Cloudflare-Workers` user agent is carried by no other
+	/// host. A service worker is then known by its global scope's own type.
 	fn detect(
 		has_deno: bool,
 		has_node: bool,
@@ -162,14 +164,14 @@ impl JsEnvironment {
 	) -> Self {
 		if has_deno {
 			JsEnvironment::Deno
+		} else if has_cloudflare {
+			JsEnvironment::Cloudflare
 		} else if has_window && has_document {
 			JsEnvironment::Browser
 		} else if has_service_worker {
 			JsEnvironment::ServiceWorker
 		} else if has_node {
 			JsEnvironment::Node
-		} else if has_cloudflare {
-			JsEnvironment::Cloudflare
 		} else {
 			JsEnvironment::Unknown
 		}
@@ -238,9 +240,10 @@ fn has_service_worker_marker() -> bool {
 		.is_some_and(|name| name == "ServiceWorkerGlobalScope")
 }
 
-/// Whether `navigator.userAgent` is Cloudflare's, ie the host is a Worker. The
-/// runtime advertises itself there and nowhere else, so it is the only marker
-/// available.
+/// Whether `navigator.userAgent` is Cloudflare's, ie the host is a Worker:
+/// exactly `Cloudflare-Workers`, which no other host reports, while the
+/// Worker's other globals (a `ServiceWorkerGlobalScope`, `nodejs_compat`'s
+/// `process`) are shared with other hosts.
 fn has_cloudflare_marker() -> bool {
 	navigator_value("userAgent")
 		.and_then(|agent| agent.as_string())
@@ -600,7 +603,8 @@ mod test {
 
 	// the marker matrix: Deno wins even when it polyfills `window`; Browser needs
 	// both `window` and `document`; Node is the `process` host without a DOM;
-	// Cloudflare's user-agent marker is the weakest and loses to every other;
+	// Cloudflare's exact user agent beats the service worker scope and the
+	// `nodejs_compat` process a Worker also carries;
 	// Unknown is the marker-less catch-all.
 	#[crate::test]
 	fn detect_matrix() {
@@ -621,7 +625,13 @@ mod test {
 			.xpect_eq(JsEnvironment::Node);
 		JsEnvironment::detect(false, false, false, false, false, true)
 			.xpect_eq(JsEnvironment::Cloudflare);
-		// a stronger marker always beats the user-agent string.
+		// a Worker as workerd presents it: a `ServiceWorkerGlobalScope` with
+		// `nodejs_compat`'s `process.versions.node`, never a service worker
+		// (which would reach for an `indexedDB` the Worker lacks)
+		JsEnvironment::detect(false, true, false, false, true, true)
+			.xpect_eq(JsEnvironment::Cloudflare);
+		JsEnvironment::has_indexed_db(&JsEnvironment::Cloudflare).xpect_false();
+		// the Deno runner wins even over the user-agent string.
 		JsEnvironment::detect(true, false, false, false, false, true)
 			.xpect_eq(JsEnvironment::Deno);
 		JsEnvironment::detect(false, false, false, false, false, false)

@@ -34,7 +34,7 @@ use beet_core::prelude::*;
 /// ```
 ///
 /// Rows alone: bytes belong in a bucket (`R2WorkersStore`), a Durable Object's
-/// row being at most 2MB.
+/// row being at most 8MB.
 #[derive(Debug, Clone, Get, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_insert = DurableObjectStore::on_insert)]

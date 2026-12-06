@@ -61,7 +61,7 @@ Every swappable backend is one erased-provider pattern: `BlobStore` over `BlobPr
 | `InMemoryTableStore` | yes, a copy swapped in | yes, a sort | no | its own map | process memory |
 | `SqliteStore` | yes, one transaction | yes, `json_extract` expression indexes | yes, `execute`/`query`/`SqlSelect` | its own file, `<dir>/<stem>/<id>.db` | none of its own |
 | `DynamoStore` | yes, `TransactWriteItems` | yes, four generic slots, eventually consistent | no | its `pk` | 100 writes a batch, 4 indexes a row type, 400KB an item |
-| `DurableObjectStore` (natively a `PartitionHost`) | yes, `storage.transactionSync` (a transaction natively) | yes, as SQLite | no | its own Durable Object, natively its own file | 2MB a row; an integer past 2^53 binds as a float |
+| `DurableObjectStore` (natively a `PartitionHost`) | yes, `storage.transactionSync` (a transaction natively) | yes, as SQLite | no | its own Durable Object, natively its own file | 8MB a row; an integer past 2^53 binds as a float |
 | `TableWireClient` | the server's | the server's | no | the `@<id>` path prefix | the server's |
 | a PDS (the scene compiler's `PdsStore`) | `applyWrites` under `swapCommit` | no | no | an atproto repo | record tables only |
 

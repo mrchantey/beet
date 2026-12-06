@@ -13,14 +13,15 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 3
 
-# Size-minimal profile for every wasm build, the Cloudflare Worker and the
-# browser runtimes: optimize for size (`z`), fat LTO and a single codegen unit to
-# let the linker drop dead code, abort on panic (no unwinding tables), and strip
-# symbols. A browser runtime under it is well under half its `release` size
-# (`beet build-wasm --profile=wasm-release`, the `just build-wasm-*` recipes).
-# The Worker is built as:
-#   cargo build --target wasm32-unknown-unknown -p beet-cli --lib \
-#     --no-default-features --features cloudflare --profile wasm-release
+# Size-minimal profile for the browser runtimes: optimize for size (`z`), fat
+# LTO and a single codegen unit to let the linker drop dead code, abort on panic
+# (no unwinding tables), and strip symbols. A browser runtime under it is well
+# under half its `release` size (`beet build-wasm --profile=wasm-release`, the
+# `just build-wasm-*` recipes). The Cloudflare Worker cannot use it as is:
+# `strip = true` also drops the `target_features` section wasm-bindgen reads
+# `reference-types` from, and `worker-build`'s forced abort handler then fails
+# for want of the externref table, so the Worker deploys under `release`
+# (`worker-build --release`, `crates/beet_infra/src/actions/cloudflare.rs`).
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
