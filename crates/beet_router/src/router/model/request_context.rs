@@ -112,6 +112,9 @@ pub struct RequestContext {
 	/// The request's extensions, see [`extensions`](Self::extensions).
 	#[set_with]
 	extensions: Extensions,
+	/// The request's body, see [`body`](Self::body).
+	#[set_with]
+	body: Option<MediaBytes>,
 }
 
 impl RequestContext {
@@ -137,6 +140,7 @@ impl RequestContext {
 			route,
 			router,
 			extensions: default(),
+			body: None,
 		}
 		.xok()
 	}
@@ -192,6 +196,18 @@ impl RequestContext {
 	/// Set by a route's own content build, so a layout, built by middleware
 	/// that receives the request's parts alone, reads none.
 	pub fn extensions(&self) -> &Extensions { &self.extensions }
+
+	/// The request's body, read by a route's own content build where it
+	/// carries one, ie the typed body a [`RequestProps`] takes, so a layout
+	/// reads none.
+	pub fn body(&self) -> Option<&MediaBytes> { self.body.as_ref() }
+
+	/// The body `request` carries, read whole, `None` where it is empty: what
+	/// a page route sets as its content build's [`body`](Self::body).
+	pub async fn read_body(request: Request) -> Result<Option<MediaBytes>> {
+		let body = request.into_media_bytes().await?;
+		(!body.bytes().is_empty()).then_some(body).xok()
+	}
 
 	/// The current request path below the router's root, eg `docs/intro`.
 	pub fn current_path(&self) -> &FwdPath { &self.path }

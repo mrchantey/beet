@@ -188,6 +188,8 @@ impl Plugin for RouterPlugin {
 					// the generated page listing a content index page places instead
 					// of a hand-maintained list, eg `<RouteIndex reverse="true"/>`
 					RouteIndex,
+					// a form over a route's inputs, invoking it on submission
+					RouteFormPlugin,
 					// the article chrome a blog layout places above the post body,
 					// rendered from the page's own `DocMeta`
 					ArticleHeader,
@@ -263,6 +265,9 @@ impl Plugin for RouterPlugin {
 			// the per-request page route (`<Route path="notes" {PrefabPage}>`):
 			// its one `<template>` child cloned for every request.
 			.register_type::<PrefabPage>()
+			// a document's fields opted in as the inputs of the route
+			// rendering it (`<Instance {RequestProps}/>` in that template)
+			.install_types::<RequestPropsPlugin>()
 			.install_types::<ServeBlobs>()
 			.register_type::<ServeBlobsHandler>()
 			// any document in the store a request names, rendered as it

@@ -200,8 +200,17 @@ pub struct Submit {
 	pub values: Value,
 }
 
+/// Marks the pointer of a surface whose own document submits its forms, a
+/// browser page's mount root: a submit button's activation there is the
+/// document's to submit, so [`Submit`] lands from the `submit` event it fires
+/// (a click, Enter in a field, a page script's `requestSubmit(button)`) rather
+/// than from the activation, once either way.
+#[derive(Debug, Default, Clone, Copy, Component)]
+pub struct NativeSubmit;
+
 /// Makes [`Form`] controls behave like a browser form: editable by default, and
-/// a submit-button activation fires [`Submit`] on the `<form>`.
+/// a submit-button activation fires [`Submit`] on the `<form>`, but on a
+/// surface whose document submits its forms itself ([`NativeSubmit`]).
 ///
 /// Backend-agnostic: the generic gathering and firing live here; a consumer
 /// observes [`Submit`] to do something with the values (eg render them).
@@ -298,14 +307,19 @@ fn ensure_form_field_value(
 }
 
 /// On a button activation inside a form, gather the named fields and fire
-/// [`Submit`] on the `<form>` carrying their values.
+/// [`Submit`] on the `<form>` carrying their values, unless the pointer's
+/// document submits it ([`NativeSubmit`]).
 fn fire_form_submit(
 	ev: On<PointerUp>,
 	elements: ElementQuery,
 	parents: Query<&ChildOf>,
 	values: Query<&Value>,
+	native: Query<(), With<NativeSubmit>>,
 	mut commands: Commands,
 ) {
+	if native.contains(ev.pointer) {
+		return;
+	}
 	// `PointerUp` propagates up the tree, firing this global observer per
 	// ancestor; act exactly once, at the activated `<button>` itself.
 	let target = ev.event_target();

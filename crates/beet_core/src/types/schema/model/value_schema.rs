@@ -106,6 +106,29 @@ impl ValueSchema {
 		}
 	}
 
+	/// The Rust type this schema stands for by name, seen through
+	/// `Optional`: a bevy `Color` by [`COLOR`](Self::COLOR), a
+	/// [`SchemaRef::TypePath`] its registered type. What reads the authored
+	/// spelling of a value of it, ie a color's hex, through its
+	/// [`LiteralParser`].
+	pub fn named_type(
+		&self,
+		types: &bevy::reflect::TypeRegistry,
+	) -> Option<&'static bevy::reflect::TypeInfo> {
+		match self {
+			Self::Optional(inner) => inner.named_type(types),
+			#[cfg(feature = "bevy_color")]
+			Self::Ref(SchemaRef::Name(name)) if name == Self::COLOR => {
+				use bevy::reflect::Typed;
+				Some(bevy::color::Color::type_info())
+			}
+			Self::Ref(SchemaRef::TypePath(path)) => types
+				.get_with_type_path(path)
+				.map(|registration| registration.type_info()),
+			_ => None,
+		}
+	}
+
 	/// Whether this schema describes a value with *parts*: a struct, tuple,
 	/// list, map or enum.
 	///

@@ -39,9 +39,11 @@ use wasm_bindgen::JsCast;
 /// - Enter or Space on a focusable with no native activation (a tree row) is
 ///   the pointer pair, the twin of the terminal's Enter activation; its default
 ///   (Space scrolling the page) is prevented.
-/// - `submit` is prevented at dispatch, and lands [`Submit`] with the form's
-///   world values when no button submitted it (Enter in a lone field); a
-///   submitting button's own activation has already fired it through the click.
+/// - `submit` is prevented at dispatch and lands [`Submit`] with the form's
+///   world values, however the document submitted it: a button's click, Enter
+///   in a field, a page script's `requestSubmit(button)`. The mount root is
+///   the pointer of a document submitting its own forms ([`NativeSubmit`]), so
+///   a submit button's activation fires nothing of its own.
 ///
 /// A mount root also takes what the page did before the world existed: the
 /// element the document had focused takes [`Focus`], and the `click`s and
@@ -216,6 +218,8 @@ fn listen_on_mount(
 	commands
 		.entity(root)
 		.insert(DomListeners::listen((**element).clone()));
+	#[cfg(feature = "template")]
+	commands.entity(root).insert(NativeSubmit);
 	commands.queue(move |world: &mut World| replay_pre_boot(world, root));
 }
 
@@ -303,7 +307,7 @@ fn dispatch(world: &mut World, root: Entity, ev: &web_sys::Event) {
 			world.entity_mut(target).remove::<Focus>();
 		}
 		#[cfg(feature = "template")]
-		"submit" => submit(world, target, ev),
+		"submit" => submit(world, target),
 		_ => {}
 	}
 }
@@ -332,18 +336,10 @@ fn write_control_value(world: &mut World, target: Entity, ev: &web_sys::Event) {
 }
 
 /// A `submit`, its navigation already prevented at dispatch: [`Submit`] with
-/// the form's world values when nothing submitted it but the form itself
-/// (Enter in a lone field, a `requestSubmit()`); a submitting button's click
-/// has fired it already.
+/// the form's world values, whatever submitted it, since the document owns
+/// its forms' submission ([`NativeSubmit`]).
 #[cfg(feature = "template")]
-fn submit(world: &mut World, form: Entity, ev: &web_sys::Event) {
-	let submitted_by_button = ev
-		.dyn_ref::<web_sys::SubmitEvent>()
-		.and_then(|ev| ev.submitter())
-		.is_some();
-	if submitted_by_button {
-		return;
-	}
+fn submit(world: &mut World, form: Entity) {
 	world
 		.run_system_cached_with(
 			|form: In<Entity>,
@@ -759,8 +755,9 @@ mod test {
 	struct Submits(Vec<Value>);
 
 	/// A submit is prevented and lands [`Submit`] with the form's world
-	/// values when the form submitted itself; a button's click has already
-	/// fired it, so its submit adds nothing, and the page never navigates.
+	/// values however the document submitted it, a page script's
+	/// `requestSubmit(button)` included, a click landing it once, and the page
+	/// never navigates.
 	#[beet_core::test(browser)]
 	fn submit_is_prevented_and_lands_submit_with_the_forms_values() {
 		let mut app = dom_app();
@@ -793,14 +790,17 @@ mod test {
 			.0
 			.clone()
 			.xpect_eq(vec![value!({ "who": "pete", "done": true })]);
-		// a button's submit names it: the click path fired the event already
-		fire(&form, &submit(Some(&button))).xpect_false();
+		// a page script's `requestSubmit(button)` names the button, and no
+		// click came before it
+		form.unchecked_ref::<web_sys::HtmlFormElement>()
+			.request_submit_with_submitter(Some(&button))
+			.unwrap();
 		app.update();
-		app.world().resource::<Submits>().0.len().xpect_eq(1);
+		app.world().resource::<Submits>().0.len().xpect_eq(2);
 		// the real thing: one click, one submit, the test page still here
 		button.click();
 		app.update();
-		app.world().resource::<Submits>().0.len().xpect_eq(2);
+		app.world().resource::<Submits>().0.len().xpect_eq(3);
 	}
 
 	/// A submit before the world existed is prevented by the pre-boot script

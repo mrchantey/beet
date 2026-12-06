@@ -15,7 +15,8 @@ use beet_net::prelude::*;
 ///    `<ZoneAudit/>` an `<Route path="audit" {ExchangeSequence}>` runs, and
 ///    every member of a [`Group`] a [`RunGroup`] there runs, authored wherever
 ///    it is, ie the `<TofuDestroy/>` a stack's `destroy` route runs by
-///    reference.
+///    reference. A step may be [`Held`], the template a [`PrefabPage`] clones
+///    per request, whose clone reads what it declares.
 ///
 /// Nothing is keyed on a route's output type: a scene route lists `--root`
 /// because its exchange adapter declared [`RenderParams`] like any extractor.
@@ -39,11 +40,11 @@ use beet_net::prelude::*;
 #[derive(SystemParam)]
 pub struct ParamsQuery<'w, 's> {
 	ancestors: Query<'w, 's, &'static ChildOf>,
-	children: Query<'w, 's, &'static Children>,
+	children: Query<'w, 's, &'static Children, Allow<Held>>,
 	members: Query<'w, 's, &'static Members>,
 	groups: Query<'w, 's, (Entity, &'static RunGroup<Request, Response>)>,
-	paths: Query<'w, 's, (), With<PathPartial>>,
-	route_params: Query<'w, 's, &'static RouteParams>,
+	paths: Query<'w, 's, (), (With<PathPartial>, Allow<Held>)>,
+	route_params: Query<'w, 's, &'static RouteParams, Allow<Held>>,
 	subtree_params: Query<'w, 's, &'static SubtreeParams>,
 }
 

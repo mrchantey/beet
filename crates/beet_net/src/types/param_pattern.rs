@@ -184,8 +184,16 @@ impl ParamsPattern {
 		self.params().find(|field| field.matches(root))
 	}
 
-	/// Whether the request `key` names a declared param at its root.
-	pub fn declares(&self, key: &str) -> bool { self.find(key).is_some() }
+	/// Whether the request `key` names a declared param at its root, or
+	/// reaches a pinned value, which its declaration refuses by name rather
+	/// than as unknown.
+	pub fn declares(&self, key: &str) -> bool {
+		self.find(key).is_some()
+			|| self
+				.declarations
+				.iter()
+				.any(|declaration| declaration.pins(key))
+	}
 
 	/// Refuses, as a `400` [`HttpError`] carrying the
 	/// [`refusal`](Self::refusal) message, params this pattern does not take

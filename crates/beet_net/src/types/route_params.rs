@@ -117,6 +117,14 @@ impl ParamsDeclaration {
 			.flat_map(|contract| contract.fields().iter())
 	}
 
+	/// Whether the dotted request `key` reaches a value one of the
+	/// extractor's contracts pins, which the request may never set.
+	pub fn pins(&self, key: &str) -> bool {
+		self.contracts
+			.iter()
+			.any(|contract| contract.pinned(key).is_some())
+	}
+
 	/// Read `params` and `captures` as the extractor would, building
 	/// nothing: every occurrence decoded by its param, and with `complete`
 	/// every required param present. Every problem across the extractor's
@@ -144,6 +152,19 @@ impl ParamsDeclaration {
 		match ParamError::from_issues(issues) {
 			Some(err) => Err(err),
 			None => Ok(()),
+		}
+	}
+
+	/// The params `contract` declares, read by something built from data
+	/// under `name`, ie a [`RequestProps`] over its document's schema.
+	pub fn of_contract(
+		name: impl Into<SmolStr>,
+		contract: ParamContract,
+	) -> Self {
+		Self {
+			name: name.into(),
+			contracts: vec![contract],
+			takes_any: false,
 		}
 	}
 

@@ -21,6 +21,9 @@ mod help;
 mod icon_set;
 #[cfg(feature = "std")]
 mod layout;
+// a form generated from a route's inputs, invoking it on submission
+#[cfg(feature = "std")]
+mod route_form;
 #[cfg(feature = "std")]
 mod route_index;
 #[cfg(feature = "std")]
@@ -75,6 +78,8 @@ pub use help::*;
 pub use icon_set::*;
 #[cfg(feature = "std")]
 pub use layout::*;
+#[cfg(feature = "std")]
+pub use route_form::*;
 #[cfg(feature = "std")]
 pub use route_index::*;
 #[cfg(all(feature = "std", feature = "scripting"))]

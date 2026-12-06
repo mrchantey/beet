@@ -37,23 +37,22 @@ use beet_net::prelude::*;
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 pub async fn PrefabPage(cx: ActionContext<Request>) -> Result<PageRequest> {
-	PrefabPage::serve(
-		&cx.caller,
-		cx.input.parts().clone(),
-		cx.input.extensions.clone(),
-	)
-	.await
+	let caller = cx.caller.clone();
+	PrefabPage::serve(&caller, cx.take()).await
 }
 
 impl PrefabPage {
 	/// Clone the template of `caller`, the route, into a fresh detached page
-	/// root for the request `parts`, carrying its `extensions`.
+	/// root for `request`, its extensions and body carried into the clone's
+	/// [`RequestContext`].
 	async fn serve(
 		caller: &AsyncEntity,
-		parts: RequestParts,
-		extensions: Extensions,
+		request: Request,
 	) -> Result<PageRequest> {
 		let route = caller.id();
+		let parts = request.parts().clone();
+		let extensions = request.extensions.clone();
+		let body = RequestContext::read_body(request).await?;
 		caller
 			.world()
 			.with(move |world: &mut World| -> Result<PageRequest> {
@@ -62,7 +61,8 @@ impl PrefabPage {
 				// and theme
 				let root = world.spawn(ScopeAnchor(route)).id();
 				let cx = RequestContext::of_route(world, parts, root, route)?
-					.with_extensions(extensions);
+					.with_extensions(extensions)
+					.with_body(body);
 				// the clone's hooks and the commands they queue run inside
 				// both scopes, so each sees the request and parks on the page
 				let cloned = RequestContextStack::scoped(world, cx, |world| {

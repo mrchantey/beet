@@ -32,6 +32,13 @@ impl ParamContract {
 			.resolve(&RequestParams::new())
 			.map(|resolution| resolution.value)
 			.unwrap_or_default();
+		self.encode_from(value, &defaults)
+	}
+
+	/// The occurrences that, applied to `base`, yield `value`: from an empty
+	/// base, every param `value` holds written whole, as a form's submission
+	/// to a route whose base is its own.
+	pub fn encode_from(&self, value: &Map, base: &Map) -> RequestParams {
 		let mut params = RequestParams::new();
 		for field in self.fields() {
 			Encoder {
@@ -41,7 +48,7 @@ impl ParamContract {
 				field.flag().into(),
 				field.field(),
 				field.leaf(),
-				Self::at(&defaults, field.target()),
+				Self::at(base, field.target()),
 				Self::at(value, field.target()),
 			);
 		}

@@ -75,34 +75,25 @@ pub async fn RouteToolCall(
 		accept,
 	};
 	let world = cx.world();
-	let (url_space, captures, params) = cx
+	let (url_space, inputs, reads_request) = cx
 		.caller
 		.with_state::<(ThreadQuery, Query<&RouteTree>), _>({
 			let this = this.clone();
 			move |entity, (query, trees)| -> Result<_> {
 				let url_space = query.agent_url_space(entity)?;
 				let node = this.target(&query, &trees, url_space)?;
-				let captures = RouteToolCall::captures(&node.path, &this.path);
-				(url_space, captures, node.reads_request()).xok()
+				(url_space, this.inputs(node), node.reads_request()).xok()
 			}
 		})
 		.await??;
-	let request = this.forward(cx.input, &captures, params).await?;
+	let request = this.forward(cx.input, &inputs, reads_request).await?;
 	world.entity(url_space).exchange(request).await.xok()
-}
-
-/// A dynamic segment of a target route after a [`RouteTool`]'s path: a string
-/// argument of the tool, filled into the path.
-struct Capture {
-	name: SmolStr,
-	optional: bool,
-	greedy: bool,
 }
 
 impl RouteToolCall {
 	/// The tool definition of this route: the target route's description, and
-	/// as its arguments the target's own params less those pinned, beside a
-	/// string per dynamic segment after [`path`](Self::path).
+	/// as its arguments its [`RouteInputs`], its own params less those pinned
+	/// beside a string per dynamic segment after [`path`](Self::path).
 	///
 	/// ## Errors
 	///
@@ -116,26 +107,15 @@ impl RouteToolCall {
 	) -> Result<FunctionToolDefinition> {
 		let node = self.target(query, trees, url_space)?;
 		let description = node.description().unwrap_or_default();
-		let captures = Self::captures(&node.path, &self.path);
-		let pinned = self.pinned();
+		let inputs = self.inputs(node);
 		let schema = match node.reads_request() {
 			true => JsonSchema::try_from_schema(&ValueSchema::Struct(
-				StructSchema {
-					fields: node
-						.params
-						.own()
-						.filter(|param| {
-							!pinned
-								.iter()
-								.any(|entry| param.matches(&entry.key))
-						})
-						.map(Self::argument_schema)
-						.chain(captures.iter().map(Capture::field_schema))
-						.collect(),
-					..default()
-				},
+				inputs.schema(),
 			))?,
-			false if pinned.is_empty() && captures.is_empty() => {
+			false
+				if inputs.pinned().is_empty()
+					&& inputs.captures().is_empty() =>
+			{
 				node.meta.input_json_schema()?.ok_or_else(|| {
 					bevyhow!(
 						"the route `{}` takes no input a tool can describe",
@@ -152,48 +132,25 @@ impl RouteToolCall {
 		FunctionToolDefinition::new(self.path.as_str(), description, schema)
 	}
 
-	/// The params pinned for every call, in order.
-	fn pinned(&self) -> RequestParams {
-		RequestParams::parse_query(&self.params)
+	/// What a call supplies the target `node`.
+	fn inputs(&self, node: &ActionNode) -> RouteInputs {
+		RouteInputs::new(
+			&node.params,
+			&node.path,
+			&self.path,
+			RequestParams::parse_query(&self.params),
+		)
 	}
 
-	/// One declared param as an argument of the tool, keyed by its name:
-	/// required only where a call must supply it, and described by its doc
-	/// line and, where its type is written some particular way, how.
-	fn argument_schema(param: &ParamField) -> NamedFieldSchema {
-		let mut field = param.field().clone();
-		field.required = param.is_required();
-		if !field.required && !matches!(field.schema, ValueSchema::Optional(_))
-		{
-			field.schema = ValueSchema::Optional(Box::new(field.schema));
-		}
-		let kind = param.kind();
-		let hint = param
-			.leaf_inner()
-			.and_then(|info| LiteralParser::get(info.type_id()))
-			.and_then(|parser| parser.hint())
-			.filter(|hint| *hint == kind.as_str());
-		field.description = match (param.description(), hint) {
-			(Some(description), Some(hint)) => {
-				Some(format!("{description} ({hint})").into())
-			}
-			(Some(description), None) => Some(description.into()),
-			(None, Some(hint)) => Some(hint.into()),
-			(None, None) => None,
-		};
-		field
-	}
-
-	/// The route of the url space at `url_space` this tool forwards to: the
-	/// one whose static segments are [`path`](Self::path), every segment after
-	/// them dynamic, a route at exactly `path` preferred.
+	/// The route of the url space at `url_space` this tool forwards to
+	/// ([`RouteTree::by_prefix`]).
 	fn target<'a>(
 		&self,
 		query: &ThreadQuery,
 		trees: &'a Query<&RouteTree>,
 		url_space: Entity,
 	) -> Result<&'a ActionNode> {
-		let tree = query
+		query
 			.children
 			.iter_descendants_inclusive(url_space)
 			.find_map(|entity| trees.get(entity).ok())
@@ -201,67 +158,31 @@ impl RouteToolCall {
 				bevyhow!(
 					"no RouteTree at or under the agent's url space {url_space}"
 				)
-			})?;
-		let segments = self
-			.path
-			.split('/')
-			.filter(|segment| !segment.is_empty())
-			.collect::<Vec<_>>();
-		let mut candidates = tree
-			.iter_dfs()
-			.into_iter()
-			.filter_map(RouteTree::node)
-			.filter(|node| {
-				let (head, tail) =
-					node.path.split_at(segments.len().min(node.path.len()));
-				head.len() == segments.len()
-					&& head.iter().zip(&segments).all(|(seg, name)| {
-						seg.is_static() && seg.name() == *name
-					}) && tail.iter().all(|seg| !seg.is_static())
+			})?
+			.by_prefix(&self.path)
+			.ok_or_else(|| {
+				bevyhow!(
+					"`<RouteTool path=\"{}\"/>` names no route of the url space surrounding the agent",
+					self.path
+				)
 			})
-			.collect::<Vec<_>>();
-		candidates.sort_by_key(|node| node.path.len());
-		candidates.into_iter().next().ok_or_else(|| {
-			bevyhow!(
-				"`<RouteTool path=\"{}\"/>` names no route of the url space surrounding the agent",
-				self.path
-			)
-		})
 	}
 
-	/// Each dynamic segment of `pattern` after the `path` prefix.
-	fn captures(pattern: &PathPattern, path: &str) -> Vec<Capture> {
-		let skip = path
-			.split('/')
-			.filter(|segment| !segment.is_empty())
-			.count();
-		pattern
-			.iter()
-			.skip(skip)
-			.map(|segment| Capture {
-				name: segment.name().into(),
-				optional: segment.modifier().is_optional(),
-				greedy: segment.is_greedy(),
-			})
-			.collect()
-	}
-
-	/// The request forwarded for one `call`: its arguments less the captures,
-	/// which fill the path, each a JSON param where the target route
-	/// `reads_request` its params, else as a JSON body, with the pinned params
-	/// after them.
+	/// The request forwarded for one `call`: its arguments a lossless
+	/// request to a route that `reads_request` its params
+	/// ([`RouteInputs::request`]), else a JSON body.
 	///
 	/// ## Errors
 	///
-	/// Errors when the call supplies a pinned param, leaves out a required
-	/// capture, or sends a body that is not a JSON object.
+	/// Errors when the call sends a body that is not a JSON object, or its
+	/// arguments do not fit the route's inputs.
 	async fn forward(
 		&self,
 		call: Request,
-		captures: &[Capture],
+		inputs: &RouteInputs,
 		reads_request: bool,
 	) -> Result<Request> {
-		let mut fields = match call.body.into_bytes().await? {
+		let fields = match call.body.into_bytes().await? {
 			bytes if bytes.iter().all(u8::is_ascii_whitespace) => {
 				Map::default()
 			}
@@ -273,82 +194,17 @@ impl RouteToolCall {
 				),
 			},
 		};
-		let pinned = self.pinned();
-		if let Some(key) = fields.keys().find(|key| {
-			pinned
-				.iter()
-				.any(|entry| field_name_ext::same_key(key, &entry.key))
-		}) {
-			bevybail!(
-				"`{key}` is fixed by the tool `{}` and cannot be chosen",
-				self.path
-			);
-		}
-		let mut path = self.path.to_string();
-		for capture in captures {
-			match fields.shift_remove(capture.name.as_str()) {
-				Some(Value::Str(value)) => {
-					path.push('/');
-					path.push_str(value.trim_matches('/'));
-				}
-				Some(Value::Null) | None if capture.optional => {}
-				Some(other) => bevybail!(
-					"`{}` of `{}` is a path, a string, not {other}",
-					capture.name,
-					self.path
-				),
-				None => bevybail!(
-					"`{}` needs the argument `{}`",
-					self.path,
-					capture.name
-				),
-			}
-		}
-		let mut request = Request::get(path.as_str())
-			.with_accept(MediaType::from(self.accept.as_str()));
+		let accept = MediaType::from(self.accept.as_str());
 		match reads_request {
-			// every argument its JSON, so a call is lossless: a number stays
-			// a number, a null is told from absent, a string holding `[..]`
-			// stays a string
-			true => {
-				let params = request.request_parts_mut().params_mut();
-				for (key, value) in fields.0 {
-					params.push(
-						key,
-						ParamInput::Json(value.to_json_string().into()),
-					);
-				}
-			}
-			false => {
-				request = request
-					.with_body(Value::Map(fields).to_json_string())
-					.with_content_type(MediaType::Json);
-			}
+			true => inputs
+				.request(fields, ArgumentEncoding::Json)?
+				.with_accept(accept),
+			false => Request::get(self.path.as_str())
+				.with_accept(accept)
+				.with_body(Value::Map(fields).to_json_string())
+				.with_content_type(MediaType::Json),
 		}
-		request.request_parts_mut().params_mut().extend(pinned);
-		request.xok()
-	}
-}
-
-impl Capture {
-	/// This capture as a string field of the tool's arguments.
-	fn field_schema(&self) -> NamedFieldSchema {
-		let what = match self.greedy {
-			true => "a path, its segments joined by `/`",
-			false => "one path segment",
-		};
-		let string = ValueSchema::String(default());
-		let mut field = match self.optional {
-			true => NamedFieldSchema::new(
-				self.name.clone(),
-				ValueSchema::Optional(Box::new(string)),
-			)
-			.optional(),
-			false => NamedFieldSchema::new(self.name.clone(), string),
-		};
-		field.description =
-			Some(format!("The `{}`, {what}.", self.name).into());
-		field
+		.xok()
 	}
 }
 
@@ -438,6 +294,15 @@ mod test {
 		MediaBytes::new_text(format!("built {}", cx.input.path_string())).xok()
 	}
 
+	/// Stands in for an explicitly untyped verb, forwarding whatever it is
+	/// given.
+	#[action(route = "eval/forward")]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn Forward(any: AnyParams) -> Result<MediaBytes> {
+		MediaBytes::new_text(format!("forwarded {}", any.to_query())).xok()
+	}
+
 	/// Stands in for a verb the agent is given no tool for.
 	#[action(route = "eval/secret")]
 	#[derive(Default, Clone, Component, Reflect)]
@@ -460,6 +325,7 @@ mod test {
 				Put::default(),
 				Tag::default(),
 				Build::default(),
+				Forward::default(),
 				Secret::default(),
 			]))
 			.flush();
@@ -473,6 +339,7 @@ mod test {
 			<RouteTool path="eval/put" params="table=claims"/>
 			<RouteTool path="eval/tag" params="table-name=claims"/>
 			<RouteTool path="eval/build"/>
+			<RouteTool path="eval/forward"/>
 		</Router>
 	</CreateActor>
 </Thread>
@@ -603,6 +470,22 @@ mod test {
 			.xpect_eq(vec![r#""built /eval/build/acme/owner""#.to_string()]);
 	}
 
+	/// An explicitly untyped route takes any argument, each forwarded as the
+	/// JSON param it is.
+	#[beet_core::test]
+	async fn forwards_an_untyped_route() {
+		let (mut app, thread, agent) = setup(
+			r#"Call{tool:"eval/forward", arguments:{anything:[1, "two"]}}"#,
+		);
+		tool(&mut app, agent, "eval/forward")
+			.params_schema()
+			.get("additionalProperties")
+			.xpect_none();
+		outputs(&mut app, thread, agent, 1).await.xpect_eq(vec![
+			r#""forwarded anything:=%5B1,%22two%22%5D""#.to_string(),
+		]);
+	}
+
 	/// A pinned param is left out of the schema and sent with every call, and
 	/// a call supplying it is refused.
 	#[beet_core::test]
@@ -625,7 +508,7 @@ mod test {
 			.xpect_eq(r#""put {\"id\":\"a\"} into claims""#);
 		outputs[1]
 			.as_str()
-			.xpect_contains("`table` is fixed by the tool `eval/put`");
+			.xpect_contains("`table` is fixed for `eval/put`");
 	}
 
 	/// A pin is matched through the contract like any key, so a pinned
@@ -646,7 +529,7 @@ mod test {
 		outputs[0].as_str().xpect_eq(r#""tagged x in claims""#);
 		outputs[1]
 			.as_str()
-			.xpect_contains("`table_name` is fixed by the tool `eval/tag`");
+			.xpect_contains("`table_name` is fixed for `eval/tag`");
 	}
 
 	/// Every argument is sent as JSON, so a number reaches a `Value` param a

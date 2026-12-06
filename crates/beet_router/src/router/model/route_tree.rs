@@ -370,6 +370,28 @@ impl RouteTree {
 		inner(self, &path_vec)
 	}
 
+	/// The route whose static segments are `prefix`, every segment after
+	/// them dynamic, a route at exactly `prefix` preferred: a route named by
+	/// the path a person types, ie `eval/build` for `eval/build/*rubric`.
+	pub fn by_prefix(&self, prefix: &str) -> Option<&ActionNode> {
+		let segments = prefix
+			.split('/')
+			.filter(|segment| !segment.is_empty())
+			.collect::<Vec<_>>();
+		self.iter_dfs()
+			.into_iter()
+			.filter_map(RouteTree::node)
+			.filter(|node| {
+				let (head, tail) =
+					node.path.split_at(segments.len().min(node.path.len()));
+				head.len() == segments.len()
+					&& head.iter().zip(&segments).all(|(segment, name)| {
+						segment.is_static() && segment.name() == *name
+					}) && tail.iter().all(|segment| !segment.is_static())
+			})
+			.min_by_key(|node| node.path.len())
+	}
+
 	/// Find the subtree rooted at the given path prefix.
 	///
 	/// Walks the tree children matching each segment of `prefix` in

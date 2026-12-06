@@ -519,6 +519,71 @@ fn captures() {
 		.xpect_contains("`id` is captured from the path");
 }
 
+/// The fixture pinning `mode` at its root and `stem.at` beneath an input.
+fn pinned() -> ParamContract {
+	let mut contract = fixture();
+	contract = ParamContract::new(
+		contract
+			.fields()
+			.iter()
+			.filter(|field| field.key() != "mode")
+			.cloned(),
+	)
+	.with_pin(["mode"], "Dark")
+	.with_pin(["stem", "at"], 0.9);
+	contract
+}
+
+#[crate::test]
+fn pins() {
+	let contract = pinned();
+	let resolved = resolve_in(&contract, "--stem.width=4").unwrap();
+	resolved.get("mode").unwrap().xpect_eq(Value::str("Dark"));
+	resolved
+		.get("stem")
+		.unwrap()
+		.clone()
+		.xpect_eq(value!({ "at": 0.9, "width": 4 }));
+	// at a pin, beneath it, or above it, never unknown
+	contract.declares("mode").xpect_true();
+	resolve_in(&contract, "--mode=Light")
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`--mode` is pinned");
+	resolve_in(&contract, "--stem.at=0.1")
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`--stem.at` is pinned");
+	resolve_in(&contract, r#"--stem={"at":0.1}"#)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("`--stem` would overwrite `--stem.at`");
+	// a link never writes what the contract pins
+	contract
+		.encode(&resolved)
+		.to_query()
+		.xpect_eq("stem.width=4");
+}
+
+#[crate::test]
+fn typed_body() {
+	let body = value!({ "name": "body", "tags": ["x"] });
+	let resolve = |args: &str| {
+		fixture()
+			.resolver()
+			.with_body(body.as_map().unwrap().clone())
+			.resolve(&CliArgs::parse(args).params)
+			.map(|resolution| resolution.value)
+	};
+	// the occurrences override the body, a list it supplies appended to
+	resolve("--tags=y")
+		.unwrap()
+		.xpect_eq(changed(value!({ "name": "body", "tags": ["x", "y"] })));
+	resolve("--name=x")
+		.unwrap()
+		.xpect_eq(changed(value!({ "name": "x", "tags": ["x"] })));
+}
+
 // ── reflected params types ──────────────────────────────────────────
 
 #[derive(Debug, PartialEq, Reflect)]

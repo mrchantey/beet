@@ -48,6 +48,9 @@ pub use data_page::*;
 // served request after request.
 mod fixed_page;
 pub use fixed_page::*;
+// a document's fields opted in as the inputs of the route rendering it
+mod request_props_plugin;
+pub use request_props_plugin::*;
 // a route's `<template>` cloned per request, a page each surface has its own of
 mod prefab_page;
 #[cfg(test)]

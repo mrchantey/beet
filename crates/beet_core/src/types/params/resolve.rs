@@ -4,7 +4,9 @@
 //! The sequence, each step over one working value:
 //!
 //! 1. **The base**, the value resolution starts from, empty unless given.
-//! 2. (A typed body replacing the root is the route adapter's.)
+//! 2. **The body**, a typed body replacing the whole base, which the
+//!    occurrences then override, a list it supplies appended to rather than
+//!    started fresh ([`with_body`](ParamResolver::with_body)).
 //! 3. **Captures**, each [`PathCapture`] naming a param assigning it, a greedy
 //!    one's segments a list's items or the path they were.
 //! 4. **The occurrences**, in request order, each its own explicit assignment
@@ -12,12 +14,14 @@
 //!    sets that field, scalars are last wins, a list's first item on a path the
 //!    request has not touched starts a fresh list, and a removal reverts a
 //!    field to the default it declares, else makes it absent, refused for a
-//!    required field declaring none.
+//!    required field declaring none. An occurrence at, beneath or above a
+//!    pinned path is refused.
 //! 5. **Defaults**: every absent field, at every depth the value reaches,
 //!    that declares a default takes it, an [`OnMissing::Default`] its value
 //!    and an [`OnMissing::Zero`] its kind's zero
 //!    ([`ValueSchema::fill_declared_in`]).
-//! 6. (Pinned values are the route adapter's.)
+//! 6. **Pins**, each value the contract pins ([`ParamContract::with_pin`])
+//!    written at its path.
 //! 7. **Completion**, every required field present.
 //!
 //! Every occurrence decodes and validates, an overwritten one included, and
@@ -39,6 +43,9 @@ use bevy::reflect::TypeInfo;
 pub struct ParamResolver<'a> {
 	contract: &'a ParamContract,
 	base: Map,
+	/// Whether the base is a typed body the request supplied, so every list
+	/// in it is already touched.
+	body: bool,
 	captures: Option<&'a PathCaptures>,
 	defaults: bool,
 	complete: bool,
@@ -61,6 +68,7 @@ impl ParamContract {
 		ParamResolver {
 			contract: self,
 			base: Map::default(),
+			body: false,
 			captures: None,
 			defaults: true,
 			complete: true,
@@ -72,6 +80,16 @@ impl<'a> ParamResolver<'a> {
 	/// Start from `base` rather than an empty value.
 	pub fn with_base(mut self, base: Map) -> Self {
 		self.base = base;
+		self.body = false;
+		self
+	}
+
+	/// Start from `body`, a typed body the request supplied whole (step 2):
+	/// the occurrences override it in order, and an item on a list it holds
+	/// appends, the request having touched the list already.
+	pub fn with_body(mut self, body: Map) -> Self {
+		self.base = body;
+		self.body = true;
 		self
 	}
 
@@ -108,7 +126,11 @@ impl<'a> ParamResolver<'a> {
 		let mut walk = Walk {
 			contract: self.contract,
 			value: self.base,
-			touched: Vec::new(),
+			// a body is a whole value at the root, touching every list
+			touched: match self.body {
+				true => vec![Vec::new()],
+				false => Vec::new(),
+			},
 			removed: Vec::new(),
 			captured: Vec::new(),
 			failed: Vec::new(),
@@ -134,6 +156,9 @@ impl<'a> ParamResolver<'a> {
 			for field in self.contract.fields() {
 				walk.fill(field);
 			}
+		}
+		for pin in self.contract.pins() {
+			walk.pin(pin);
 		}
 		if self.complete {
 			for field in self.contract.fields() {
@@ -188,7 +213,7 @@ impl<'a> Walk<'a> {
 		let flag = field.flag();
 		let target = Target {
 			schema: field.schema(),
-			info: field.leaf(),
+			info: self.leaf(field.leaf(), field.schema()),
 			path: &flag,
 		};
 		let decoded = match target.unwrap().schema {
@@ -217,6 +242,9 @@ impl<'a> Walk<'a> {
 
 	/// Step 4: one occurrence, at its 1-based `position`.
 	fn occurrence(&mut self, position: usize, entry: &ParamEntry) {
+		if let Some(pin) = self.contract.pinned(&entry.key) {
+			return self.refuse_pinned(position, entry, pin);
+		}
 		let mut segments = entry.key.split('.');
 		let root_key = segments.next().unwrap_or_default();
 		let Some(field) = self.contract.find(root_key) else {
@@ -276,6 +304,32 @@ impl<'a> Walk<'a> {
 		self.assign(landing.path, decoded, landing.defaulted);
 	}
 
+	/// Refuse the occurrence at `position`, which reaches `pin`: at or
+	/// beneath it, setting what the contract fixes, or above it, a whole value
+	/// that would overwrite it.
+	fn refuse_pinned(
+		&mut self,
+		position: usize,
+		entry: &ParamEntry,
+		pin: &ParamPin,
+	) {
+		let written = field_name_ext::flag_path(entry.key.split('.'));
+		let pinned =
+			field_name_ext::flag_path(pin.path.iter().map(SmolStr::as_str));
+		let reason = match entry.key.split('.').count() < pin.path.len() {
+			true => format!(
+				"`--{written}` would overwrite `--{pinned}`, which is pinned, so the request cannot set it whole"
+			),
+			false => {
+				format!("`--{pinned}` is pinned, so the request cannot set it")
+			}
+		};
+		self.issues.push(
+			ParamIssue::new(&written, ParamProblem::Invalid { reason })
+				.at(position, entry.to_cli_token()),
+		);
+	}
+
 	/// Descend from `field` through the dotted `rest`, a segment matching a
 	/// struct's field by its name or flag spelling and a map's key exactly,
 	/// extending `flag_path` as it goes.
@@ -286,7 +340,7 @@ impl<'a> Walk<'a> {
 		flag_path: &mut String,
 	) -> Result<Landing<'a>, String> {
 		let mut schema = field.schema();
-		let mut info = field.leaf();
+		let mut info = self.leaf(field.leaf(), schema);
 		let mut required = field.field().required;
 		let mut defaulted = Self::declares_default(&field.field().on_missing);
 		let mut path = field.target().to_vec();
@@ -321,8 +375,11 @@ impl<'a> Walk<'a> {
 							}
 						});
 					};
-					info = decode::struct_field_info(unwrapped.info, &next.key);
 					schema = &next.schema;
+					info = self.leaf(
+						decode::struct_field_info(unwrapped.info, &next.key),
+						schema,
+					);
 					required = next.required;
 					defaulted = Self::declares_default(&next.on_missing);
 					path.push(next.key.clone());
@@ -334,10 +391,13 @@ impl<'a> Walk<'a> {
 						MapSchema::Uniform { value } => value,
 						MapSchema::Keyed => &ValueSchema::Any,
 					};
-					info = unwrapped.info.and_then(|info| match info {
-						TypeInfo::Map(map) => map.value_info(),
-						_ => None,
-					});
+					info = self.leaf(
+						unwrapped.info.and_then(|info| match info {
+							TypeInfo::Map(map) => map.value_info(),
+							_ => None,
+						}),
+						schema,
+					);
 					required = false;
 					defaulted = false;
 					path.push((*segment).into());
@@ -363,6 +423,16 @@ impl<'a> Walk<'a> {
 			defaulted,
 		}
 		.xok()
+	}
+
+	/// The reflected type at a path: the one reflected there, else the
+	/// one the named `schema` stands for ([`ParamContract::named_type`]).
+	fn leaf(
+		&self,
+		reflected: Option<&'static TypeInfo>,
+		schema: &ValueSchema,
+	) -> Option<&'static TypeInfo> {
+		reflected.or_else(|| self.contract.named_type(schema))
 	}
 
 	/// A schema's kind as a sentence names it, ie `a number`.
@@ -567,6 +637,16 @@ impl<'a> Walk<'a> {
 			current = current.get_mut(segment)?;
 		}
 		Some(current)
+	}
+
+	/// Step 6: write `pin`'s value at its path.
+	fn pin(&mut self, pin: &ParamPin) {
+		let Some((last, parents)) = pin.path.split_last() else {
+			return;
+		};
+		if let Some(parent) = Self::map_at(&mut self.value, parents) {
+			parent.insert(last.clone(), pin.value.clone());
+		}
 	}
 
 	/// Step 7 for a root param.

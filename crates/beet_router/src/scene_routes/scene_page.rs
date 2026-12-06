@@ -25,13 +25,8 @@ pub async fn ScenePage(
 	document: FwdPath,
 	cx: ActionContext<Request>,
 ) -> Result<PageRequest> {
-	ScenePage::serve(
-		&cx.caller,
-		cx.input.parts().clone(),
-		cx.input.extensions.clone(),
-		document,
-	)
-	.await
+	let caller = cx.caller.clone();
+	ScenePage::serve(&caller, cx.take(), document).await
 }
 
 impl ScenePage {
@@ -42,16 +37,18 @@ impl ScenePage {
 		}
 	}
 
-	/// Activate `document` onto a fresh render root for the request `parts` to
-	/// `caller`, the route serving it, carrying the request's `extensions`
-	/// ([`RequestContext::extensions`]).
+	/// Activate `document` onto a fresh render root for `request` to
+	/// `caller`, the route serving it, carrying the request's extensions and
+	/// body ([`RequestContext::extensions`], [`RequestContext::body`]).
 	pub(crate) async fn serve(
 		caller: &AsyncEntity,
-		parts: RequestParts,
-		extensions: Extensions,
+		request: Request,
 		document: FwdPath,
 	) -> Result<PageRequest> {
 		let route = caller.id();
+		let parts = request.parts().clone();
+		let extensions = request.extensions.clone();
+		let body = RequestContext::read_body(request).await?;
 		let linked = caller
 			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
 				linked.get(entity)
@@ -75,7 +72,8 @@ impl ScenePage {
 				let content = world.spawn(ScopeAnchor(route)).id();
 				let cx =
 					RequestContext::of_route(world, parts, content, route)?
-						.with_extensions(extensions);
+						.with_extensions(extensions)
+						.with_body(body);
 				// the page is a request scoped render like the layout around
 				// it, so its own build gets the same context: that is what lets
 				// a route aware widget (`<RouteIndex/>`) live in the CONTENT

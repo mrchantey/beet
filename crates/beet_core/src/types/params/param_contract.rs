@@ -13,6 +13,11 @@
 //! to its empty form, and a nested struct a dotted group (`--markdown.frontmatter`)
 //! unless marked [`ParamOptions::flatten`], which lifts its fields into the
 //! parent's keys.
+//!
+//! A contract may also pin values ([`ParamContract::with_pin`]): a path the
+//! request can never set, at, beneath or above it, which resolution writes
+//! after its defaults, ie a route adapter fixing a document field its inline
+//! props give.
 
 use crate::prelude::*;
 use bevy::reflect::NamedField;
@@ -26,6 +31,21 @@ use core::any::TypeId;
 pub struct ParamContract {
 	/// Each param, in declaration order.
 	fields: Vec<ParamField>,
+	/// Each pinned value, in declaration order.
+	pins: Vec<ParamPin>,
+	/// The Rust type each named schema in a param's schema stands for, so a
+	/// leaf declared from data reads its authored spelling, ie a color's hex.
+	named: Vec<(SchemaRef, ParamType)>,
+}
+
+/// A value a [`ParamContract`] fixes: the request can never set it, at,
+/// beneath or above its path, and resolution writes it after the defaults.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParamPin {
+	/// Where the value lands in the resolved value, in field names.
+	pub path: Vec<SmolStr>,
+	/// The pinned value.
+	pub value: Value,
 }
 
 /// One param of a [`ParamContract`]: a key, its aliases, its field schema and,
@@ -135,7 +155,117 @@ impl ParamContract {
 	pub fn new(fields: impl IntoIterator<Item = ParamField>) -> Self {
 		Self {
 			fields: fields.into_iter().collect(),
+			pins: Vec::new(),
+			named: Vec::new(),
 		}
+	}
+
+	/// This contract reading each named schema in its params' schemas that
+	/// stands for a Rust type ([`ValueSchema::named_type`]) by that type's
+	/// [`LiteralParser`], so `--accent=#ff8800` reads a color field declared
+	/// from data, the text kept as the resolved value. A param whose own
+	/// schema names one reads into it, so `--help` writes its hint.
+	pub fn with_named_types(
+		mut self,
+		types: &bevy::reflect::TypeRegistry,
+	) -> Self {
+		let mut named = Vec::new();
+		for field in &mut self.fields {
+			Self::collect_named(field.schema(), types, &mut named);
+			if field.leaf.is_none() {
+				field.leaf = field.schema().named_type(types).map(ParamType);
+			}
+		}
+		self.named = named;
+		self
+	}
+
+	/// Each named schema at or beneath `schema` standing for a Rust type.
+	fn collect_named(
+		schema: &ValueSchema,
+		types: &bevy::reflect::TypeRegistry,
+		named: &mut Vec<(SchemaRef, ParamType)>,
+	) {
+		match schema {
+			ValueSchema::Optional(inner) => {
+				Self::collect_named(inner, types, named)
+			}
+			ValueSchema::Ref(schema_ref) => {
+				if let Some(info) = schema.named_type(types)
+					&& !named.iter().any(|(held, _)| held == schema_ref)
+				{
+					named.push((schema_ref.clone(), ParamType(info)));
+				}
+			}
+			ValueSchema::Struct(schema) => {
+				for field in &schema.fields {
+					Self::collect_named(&field.schema, types, named);
+				}
+			}
+			ValueSchema::List(list) => {
+				Self::collect_named(&list.item, types, named)
+			}
+			ValueSchema::Map(MapSchema::Uniform { value }) => {
+				Self::collect_named(value, types, named)
+			}
+			_ => {}
+		}
+	}
+
+	/// The Rust type the named `schema` stands for, seen through
+	/// `Optional`, where [`with_named_types`](Self::with_named_types) found
+	/// one.
+	pub fn named_type(
+		&self,
+		schema: &ValueSchema,
+	) -> Option<&'static TypeInfo> {
+		match schema {
+			ValueSchema::Optional(inner) => self.named_type(inner),
+			ValueSchema::Ref(schema_ref) => self
+				.named
+				.iter()
+				.find(|(held, _)| held == schema_ref)
+				.map(|(_, info)| info.0),
+			_ => None,
+		}
+	}
+
+	/// This contract pinning `value` at `path`, in field names.
+	pub fn with_pin(
+		mut self,
+		path: impl IntoIterator<Item = impl Into<SmolStr>>,
+		value: impl Into<Value>,
+	) -> Self {
+		self.pins.push(ParamPin {
+			path: path.into_iter().map(Into::into).collect(),
+			value: value.into(),
+		});
+		self
+	}
+
+	/// Each pinned value, in declaration order.
+	pub fn pins(&self) -> &[ParamPin] { &self.pins }
+
+	/// The pin the dotted request `key` reaches, at, beneath or above it,
+	/// matched segment by segment through each field's name, flag spelling
+	/// or short alias.
+	pub fn pinned(&self, key: &str) -> Option<&ParamPin> {
+		let mut segments = key.split('.');
+		let root = segments.next().unwrap_or_default();
+		let path = match self.find(root) {
+			Some(field) => field
+				.target()
+				.iter()
+				.map(SmolStr::as_str)
+				.chain(segments)
+				.collect::<Vec<_>>(),
+			None => key.split('.').collect(),
+		};
+		self.pins.iter().find(|pin| {
+			pin.path.iter().zip(&path).all(|(pinned, segment)| {
+				field_name_ext::same_key(pinned, segment)
+			})
+		})
 	}
 
 	/// The contract a reflected params struct declares, see the
@@ -212,11 +342,13 @@ impl ParamContract {
 		Ok(())
 	}
 
-	/// This contract with `other`'s fields after its own.
+	/// This contract with `other`'s fields and pins after its own.
 	pub fn with(mut self, other: Self) -> Result<Self> {
 		for field in other.fields {
 			self.push(field)?;
 		}
+		self.pins.extend(other.pins);
+		self.named.extend(other.named);
 		self.xok()
 	}
 
@@ -229,10 +361,12 @@ impl ParamContract {
 		self.fields.iter().find(|field| field.matches(key))
 	}
 
-	/// Whether the root of the dotted request `key` names a param here.
+	/// Whether the root of the dotted request `key` names a param here, or
+	/// a pin, which the request names to be refused rather than unknown.
 	pub fn declares(&self, key: &str) -> bool {
 		self.find(key.split('.').next().unwrap_or_default())
 			.is_some()
+			|| self.pinned(key).is_some()
 	}
 
 	/// The params as one struct, each field keyed by its name: what a

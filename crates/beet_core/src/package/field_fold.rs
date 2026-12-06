@@ -2,7 +2,6 @@
 //! hoisted at compile with every refusal placed at the entity it names.
 use crate::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
-use bevy::reflect::TypeRegistry;
 
 /// A field component's scene meta: the first top-level field folds the
 /// document's whole tree of fields, a nested one is folded by its holder, and
@@ -834,35 +833,15 @@ impl FieldFold {
 	/// type has a spelling of its own ([`LiteralParser`]), ie a color's hex.
 	fn decode(&self, schema: &ValueSchema, value: &Value) -> Result<Value> {
 		let types = self.types.read();
-		let Some(type_id) = Self::type_of(schema, &types) else {
+		let Some(info) = schema.named_type(&types) else {
 			return value.clone().xok();
 		};
-		match LiteralParser::parse_type(type_id, value)? {
+		match LiteralParser::parse_type(info.type_id(), value)? {
 			Some(parsed) => {
 				reflect_value_ext::reflect_to_value(parsed.as_ref(), &types)
 					.ok_or_else(|| bevyhow!("it does not serialize"))
 			}
 			None => value.clone().xok(),
-		}
-	}
-
-	/// The Rust type a named schema stands for, if any.
-	fn type_of(
-		schema: &ValueSchema,
-		types: &TypeRegistry,
-	) -> Option<core::any::TypeId> {
-		match schema {
-			ValueSchema::Optional(inner) => Self::type_of(inner, types),
-			#[cfg(feature = "bevy_color")]
-			ValueSchema::Ref(SchemaRef::Name(name))
-				if name == ValueSchema::COLOR =>
-			{
-				Some(core::any::TypeId::of::<bevy::color::Color>())
-			}
-			ValueSchema::Ref(SchemaRef::TypePath(path)) => types
-				.get_with_type_path(path)
-				.map(|registration| registration.type_id()),
-			_ => None,
 		}
 	}
 }

@@ -13,10 +13,11 @@ use bevy::ecs::template::TemplateContext;
 /// Activating builds the document's scene as the use site's child, cloned
 /// from its [`InstancePrefab`], its references and state its own, and
 /// consumes the [`Instance`], a builder a save writes nothing of. The use site
-/// stays the props document the clone's `@prop` bindings read, the props
-/// completed against the document's [`DocumentSchema`]: an omitted root taking
-/// its default, each absent field its own, the whole validated, the schema
-/// landing beside it. A use whose props the schema refuses
+/// stays the props document the clone's `@prop` bindings read, the props, a
+/// [`RequestProps`] there first resolving the request the use is built for
+/// over them, completed against the document's [`DocumentSchema`]: an omitted
+/// root taking its default, each absent field its own, the whole validated,
+/// the schema landing beside it. A use whose props the schema refuses
 /// renders the refusal in its place. The children authored under the
 /// instance are its slot children, moved into the clone's `<slot>`s once
 /// everything it holds has arrived.
@@ -118,12 +119,15 @@ impl Activation {
 			(_, Some(value)) => Some(value),
 			(Some(props), None) => Some(props.clone()),
 		};
-		let completed = Self::complete(
-			world,
-			prefab,
-			instance.props.as_ref(),
-			passed.clone(),
-		);
+		let completed = Self::requested(world, site, prefab, passed.clone())
+			.and_then(|requested| {
+				Self::complete(
+					world,
+					prefab,
+					instance.props.as_ref(),
+					requested,
+				)
+			});
 		let root = world.spawn(ChildOf(site)).id();
 		let (value, defaulted) = match completed {
 			Ok(completed) => completed,
@@ -164,6 +168,34 @@ impl Activation {
 			launch: default(),
 		})?;
 		root.xok()
+	}
+
+	/// What a use passes once the [`RequestProps`] on `site`, if any, has
+	/// resolved the request the use is built for over `passed`, against
+	/// `prefab`'s schema resolved within its package.
+	fn requested(
+		world: &World,
+		site: Entity,
+		prefab: &InstancePrefab,
+		passed: Option<Value>,
+	) -> Result<Option<Value>, String> {
+		let Some(props) = world.get::<RequestProps>(site) else {
+			return passed.xok();
+		};
+		let Some(schema) = prefab.schema() else {
+			return Err(format!(
+				"{} declares no field, so `RequestProps` has nothing to read",
+				prefab.path()
+			));
+		};
+		let schemas = world.get_resource::<SchemaRegistry>().cloned();
+		let schemas = schemas.unwrap_or_default();
+		let types = world.resource::<AppTypeRegistry>().read();
+		let resolver = SchemaResolver::new(&schemas, &types)
+			.with_package(prefab.package());
+		props
+			.resolve(resolver, &schema.schema, passed)
+			.map_err(|err| err.to_string())
 	}
 
 	/// The props `passed` to a use completed against `prefab`'s
