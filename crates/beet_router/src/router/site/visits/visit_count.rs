@@ -159,6 +159,7 @@ mod test {
 	/// the words around it, `and counting<span>0 visits</span>`: an island's
 	/// content is a body held in a component value, whose entities, its child
 	/// order, a value's serde form once wrote sorted by key.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn a_document_keeps_the_count_in_place() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();

@@ -16,6 +16,8 @@
 //!   [`BlobRef`], the two references a record holds
 //! - [`LexiconDef`], the NSID a type is keyed by in a record, and [`ReflectLexiconDef`], a
 //!   registry's lookup both ways
+//! - the `lexicon` module, beet's lexicons generated from its types:
+//!   [`LexiconDoc`] and [`LexiconSet`]
 //! - [`AtprotoRecord`], one shape for every record type beet reads or writes,
 //!   the body alone, and [`Rkeyed`], a body paired with the rkey it lives at
 //! - [`EntityBodyRecord`], an entity body in the data model keyed by NSID,
@@ -67,6 +69,8 @@ mod cid;
 mod dag_cbor;
 mod did;
 mod entity_body_record;
+#[cfg(feature = "serde")]
+mod lexicon;
 mod lexicon_def;
 mod nsid;
 mod open_union;
@@ -86,6 +90,8 @@ pub use blob_ref::*;
 pub use cid::*;
 pub use did::*;
 pub use entity_body_record::*;
+#[cfg(feature = "serde")]
+pub use lexicon::*;
 pub use lexicon_def::*;
 pub use nsid::*;
 pub use open_union::*;

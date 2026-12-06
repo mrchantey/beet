@@ -24,6 +24,7 @@ use crate::prelude::*;
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(@ValueSchema::string_format(StringFormat::AtUri))]
 pub struct AtUri {
 	/// Whose repo holds the record: the public repo's account, or the member
 	/// who wrote it within a space.

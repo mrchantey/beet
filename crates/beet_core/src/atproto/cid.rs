@@ -24,6 +24,7 @@ use sha2::Sha256;
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(@ValueSchema::string_format(StringFormat::Cid))]
 pub struct Cid(SmolStr);
 
 impl Cid {

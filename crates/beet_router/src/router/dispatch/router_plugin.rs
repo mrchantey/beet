@@ -703,6 +703,8 @@ fn rebuild_route_trees_on_load(
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	// read by the cases gated on `compile`
+	#[allow(unused_imports)]
 	use beet_net::prelude::*;
 	#[cfg(feature = "scene")]
 	use beet_scene::prelude::*;
@@ -763,6 +765,7 @@ mod test {
 	/// The page routes are authored in markup, as an entry declares them, so
 	/// each must be registered: an unregistered tag builds inert and its route
 	/// answers `404`.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn registers_the_page_routes() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();

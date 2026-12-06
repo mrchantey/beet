@@ -301,6 +301,7 @@ mod test {
 	/// The fixture site wearing a layout whose head is `RouteHead`, its public repo
 	/// store holding `index` when given, the fixture publication declared at
 	/// its root and its index loaded.
+	#[cfg(feature = "compile")]
 	async fn served(index: Option<StandardSiteIndex>) -> (World, Entity) {
 		let store = BlobStore::temp();
 		if let Some(index) = index {
@@ -342,6 +343,7 @@ mod test {
 
 	/// The index serves the well-known body, the publication's link on every
 	/// page beneath it and the document's on a page it knows.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn serves_the_well_known_and_the_links() {
 		let index = harvest_index();
@@ -373,6 +375,7 @@ mod test {
 
 	/// Without an index the site claims nothing: no well-known route and no
 	/// links.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn claims_nothing_without_an_index() {
 		let (mut world, root) = served(None).await;

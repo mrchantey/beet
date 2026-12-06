@@ -4,12 +4,14 @@
 use crate::prelude::*;
 
 /// Declare a record type over an [`EntityBodyRecord`]: serialized as the body
-/// alone, read back through [`EntityCollection::accept`].
+/// alone, read back through [`EntityCollection::accept`], its lexicon
+/// generated from its components ([`LexiconRecord`]).
 macro_rules! entity_record {
 	(
 		$(#[$meta:meta])*
 		$name:ident,
 		collection: $collection:literal,
+		key: $key:literal,
 		required: [$($required:ty),* $(,)?],
 		optional: [$($optional:ty),* $(,)?],
 		rkey: $rkey:expr $(,)?
@@ -38,6 +40,16 @@ macro_rules! entity_record {
 			}
 			fn body(&self) -> &EntityBodyRecord { &self.body }
 			fn rkey(&self) -> &Rkey { &self.rkey }
+		}
+
+		impl LexiconRecord for $name {
+			const KEY: &'static str = $key;
+			fn components() -> Vec<LexiconComponent> {
+				vec![
+					$(LexiconComponent::of::<$required>(true),)*
+					$(LexiconComponent::of::<$optional>(false),)*
+				]
+			}
 		}
 
 		impl TryFrom<EntityBodyRecord> for $name {
@@ -72,6 +84,7 @@ entity_record! {
 	/// resolver reads them without compiling.
 	BranchRecord,
 	collection: "org.beet.branch",
+	key: "any",
 	required: [Provenance, Branch],
 	optional: [
 		Files,
@@ -93,6 +106,7 @@ entity_record! {
 	/// body and recompiles nothing.
 	PackageRecord,
 	collection: "org.beet.package",
+	key: "any",
 	required: [Provenance, Branch, SourceBranch],
 	optional: [
 		Package,
@@ -124,6 +138,7 @@ entity_record! {
 	/// it.
 	ReleaseRecord,
 	collection: "org.beet.release",
+	key: "any",
 	required: [Provenance, Package, SourceBranch],
 	optional: [
 		Branch,
@@ -159,6 +174,7 @@ entity_record! {
 	/// own lexicon and inert in a runtime without the plugin.
 	SceneRecord,
 	collection: "org.beet.scene",
+	key: "any",
 	required: [Provenance, BlobRef],
 	optional: [
 		Imports,
@@ -182,6 +198,7 @@ entity_record! {
 	/// creation since nothing else identifies it. A derived file is one.
 	EntityRecord,
 	collection: "org.beet.entity",
+	key: "tid",
 	required: [Provenance],
 	optional: [],
 	rkey: |body| {
@@ -197,6 +214,7 @@ entity_record! {
 	/// publish asked to (`beet publish --as-home`), never implicitly.
 	HomeRecord,
 	collection: "org.beet.home",
+	key: "literal:self",
 	required: [Provenance, Home],
 	optional: [],
 	rkey: |_| Rkey::parse(HomeRecord::RKEY),

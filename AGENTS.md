@@ -31,7 +31,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`
 - Atproto (records and their primitives, an account's `Pds` scoped to its public repo or a space, a space's syncer, the converge, `<AtprotoAccount/>` and its OAuth login, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; the standard.site records: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
 - The compiler (a branch into scene, branch and package records, dependencies and exports, `SceneMeta`, `PackageMeta`, `LexiconDef`, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`
-- Lexicons (a tree rendered as, or parsed from, one atproto lexicon object by NSID, beside the media type registries; `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`
+- Lexicons (a tree rendered as, or parsed from, one atproto lexicon object by NSID, beside the media type registries; `UnknownLexicon`): `crates/beet_ui/src/lexicon/mod.rs`; beet's own lexicons generated from its types and published under `_lexicon` records (`LexiconSet`, a type's `#[reflect(@ValueSchema)]` wire form, `<AtprotoLexiconBlock/>`): `crates/beet_core/src/atproto/lexicon/mod.rs`
 
 ## Workflow
 

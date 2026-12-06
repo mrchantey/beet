@@ -253,6 +253,7 @@ mod test {
 	/// End to end through the real page path: a discovered `blog/index.md`
 	/// placing `<RouteIndex/>` lists the posts discovered beside it, at the urls
 	/// their `slug` frontmatter names.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn lists_discovered_posts() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();

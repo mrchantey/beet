@@ -41,7 +41,11 @@
 //! AppView (`AppView`) is behind `atproto`.
 //!
 //! Another account's repos are read through a [`PdsDirectory`], offline over
-//! the accounts it is given or over the network behind `atproto`.
+//! the accounts it is given or over the network behind `atproto`. Behind
+//! `atproto` too, the names that resolve through DNS (`DohResolver`, the
+//! `did=` TXT record): a handle (`HandleResolver`) and a lexicon
+//! (`LexiconResolver`, through its authority's `_lexicon` record to the
+//! account publishing it).
 //!
 //! The protocol's primitives (`Did`, `Rkey`, `Tid`, `Cid`, `StrongRef`,
 //! `BlobRef`) and their words are `beet_core::atproto`'s.
@@ -110,6 +114,8 @@ pub use space::*;
 pub use sync::*;
 #[cfg(feature = "atproto")]
 mod identity;
+#[cfg(feature = "atproto")]
+mod lexicon_resolver;
 #[cfg(all(
 	test,
 	feature = "atproto",
@@ -131,6 +137,8 @@ mod oauth;
 mod xrpc_pds;
 #[cfg(feature = "atproto")]
 pub use identity::*;
+#[cfg(feature = "atproto")]
+pub use lexicon_resolver::*;
 #[cfg(feature = "atproto")]
 pub use oauth::*;
 #[cfg(feature = "atproto")]

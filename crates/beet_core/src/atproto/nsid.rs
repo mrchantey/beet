@@ -22,6 +22,7 @@ use crate::prelude::*;
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(@ValueSchema::string_format(StringFormat::Nsid))]
 pub struct Nsid(SmolStr);
 
 impl Nsid {
@@ -110,6 +111,23 @@ impl Nsid {
 			.rsplit_once('.')
 			.map(|(_, name)| name)
 			.unwrap_or_default()
+	}
+
+	/// The domain the authority reverses, ie `beet.org` of `org.beet.scene`.
+	pub fn authority_domain(&self) -> String {
+		self.authority()
+			.split('.')
+			.rev()
+			.collect::<Vec<_>>()
+			.join(".")
+	}
+
+	/// The DNS TXT record naming the account that publishes this NSID's
+	/// lexicon, `did=<did>`: `_lexicon.beet.org` for `org.beet.scene`, and
+	/// `_lexicon.space.beet.org` for `org.beet.space.package`, since a
+	/// resolver never walks up to a parent domain's.
+	pub fn lexicon_record(&self) -> String {
+		format!("_lexicon.{}", self.authority_domain())
 	}
 
 	/// The def a fragment names, ie `provenance` of `org.beet.core#provenance`.

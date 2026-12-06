@@ -183,16 +183,26 @@ impl Plugin for InfraPlugin {
 		// $pete]}/>`), the accounts themselves, and the post-apply probe asking
 		// the network whether each resolves. Definitions, so every target: a
 		// wasm consumer authors the stack it cannot apply.
+		// The lexicons a domain names the publisher of, likewise
+		// (`<AtprotoLexiconBlock domain="beet.org" account={$beet_org}/>`),
+		// with the step publishing them and the probe resolving each.
 		#[cfg(feature = "atproto")]
 		app.install_types::<beet_net::prelude::AtprotoPlugin>()
 			.register_type::<crate::prelude::AtprotoHandleBlock>()
 			.register_type::<crate::prelude::AtprotoHandleProbe>()
+			.register_type::<crate::prelude::AtprotoLexiconBlock>()
+			.register_type::<crate::prelude::AtprotoLexiconPublish>()
+			.register_type::<crate::prelude::AtprotoLexiconProbe>()
 			.add_systems(
 				DeployRender,
 				(
 					crate::types::declare::<crate::prelude::AtprotoHandleBlock>
 						.in_set(DeployRenderSet::Declare),
+					crate::types::declare::<crate::prelude::AtprotoLexiconBlock>
+						.in_set(DeployRenderSet::Declare),
 					crate::prelude::AtprotoHandleBlock::render
+						.in_set(DeployRenderSet::Render),
+					crate::prelude::AtprotoLexiconBlock::render
 						.in_set(DeployRenderSet::Render),
 				),
 			);

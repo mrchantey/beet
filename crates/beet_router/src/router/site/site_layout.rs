@@ -303,6 +303,7 @@ mod test {
 	/// With social cards declared, a listed page previews as its own card and
 	/// an unlisted one as the root route's, each an absolute url filling the
 	/// large summary card.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn head_previews_the_declared_social_card() {
 		let mut world = syndication_world(Some("https://beet.org"));

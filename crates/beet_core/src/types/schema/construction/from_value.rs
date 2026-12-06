@@ -226,8 +226,14 @@ fn string_constrained(
 		});
 	}
 	// `format` is an annotation in JSON Schema, read where beet checks it
-	if str_field(map, "format") == Some("email") {
-		string.constraints.push(StringConstraint::Email);
+	match str_field(map, "format") {
+		Some("email") => string.constraints.push(StringConstraint::Email),
+		Some(name) => {
+			if let Some(format) = StringFormat::from_name(name) {
+				string.constraints.push(StringConstraint::Format(format));
+			}
+		}
+		None => {}
 	}
 	string.sensitive = flag(map, "writeOnly");
 	schema.xok()

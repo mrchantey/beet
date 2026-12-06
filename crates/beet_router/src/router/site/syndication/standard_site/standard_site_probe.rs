@@ -142,7 +142,8 @@ impl StandardSiteProbe {
 	}
 }
 
-#[cfg(test)]
+// over the publishing fixture, a compiled package
+#[cfg(all(test, feature = "compile"))]
 mod test {
 	use super::super::publishing::test::*;
 	use super::super::publishing::*;
@@ -151,6 +152,7 @@ mod test {
 	use beet_net::prelude::*;
 
 	/// Probe `site` against what its own router serves.
+	#[cfg(feature = "compile")]
 	async fn probe(site: &mut Site) -> Result {
 		let (root, publication) = (site.root, site.publication);
 		let step = site.world.spawn(PublicationRef(publication)).id();
@@ -175,6 +177,7 @@ mod test {
 	/// A published site verifies; a document published since its index was
 	/// written fails twice, its page linking no document and the index
 	/// behind the public repo.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn verifies_the_served_site() {
 		let mut site = Site::new().await;

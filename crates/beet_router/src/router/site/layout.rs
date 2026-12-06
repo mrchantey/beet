@@ -238,6 +238,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	#[cfg(feature = "compile")]
 	use beet_scene::prelude::*;
 	use beet_ui::prelude::DocMeta;
 	// the `MetaLayout` test template's site-title link, gated like its only user.
@@ -274,6 +275,7 @@ mod test {
 
 	/// A router in the [`PageShell`] layout serving `post.md`, holding
 	/// `content`, at `post`.
+	#[cfg(feature = "compile")]
 	async fn post_root(world: &mut World, content: &str) -> Entity {
 		let (store, linked) =
 			test_package::link_files(world, &[("post.md", content)]).await;
@@ -292,6 +294,7 @@ mod test {
 	}
 
 	/// A single route serving one page body under the `Layout.bsx` `source`.
+	#[cfg(feature = "compile")]
 	async fn document_root(world: &mut World, source: &str) -> Entity {
 		let store =
 			test_package::link_files(world, &[("Layout.bsx", source)]).await;
@@ -342,6 +345,7 @@ mod test {
 			.xpect_contains("<p>page body</p>");
 	}
 
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn wraps_route_in_a_document() {
 		let mut world = router_world();
@@ -406,6 +410,7 @@ mod test {
 		}
 	}
 
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn wraps_a_scene_page() {
 		let mut world = router_world();
@@ -425,6 +430,7 @@ mod test {
 	/// render, and the persistent route tree is diffed in place. A growing entity
 	/// count is the ramp-up bug (a page got slower with every visit because the
 	/// post-parse pipeline re-scanned ever more resident entities).
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn repeated_requests_stay_bounded() {
 		let mut world = router_world();
@@ -467,6 +473,7 @@ mod test {
 	/// chrome) with no relay `<slot/>`: the middleware routes the body as
 	/// SiteLayout's default-slot child, which forwards into its own default slot.
 	/// Regression for a bare-`<slot/>` relay that leaked the body above the header.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn site_layout_routes_body_into_main() {
 		let mut world = router_world();
@@ -499,6 +506,7 @@ mod test {
 	/// going unconsumed) when a nested widget exposed a competing default slot.
 	const SLOTTED_LAYOUT_BSX: &str = "<!-- layout -->\n<SiteLayout>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<div slot=\"sidebar\">\"custom rail\"</div>\n</SiteLayout>";
 
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn site_layout_slotted_idiom_routes_body_and_slots() {
 		let mut world = router_world();
@@ -525,6 +533,7 @@ mod test {
 	/// `display:none`, so the misrouted body vanishes entirely. Regression for the
 	/// body landing in the head instead of `<main>` when nested layouts are
 	/// multi-root.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn site_layout_nested_multiroot_routes_body_into_main() {
 		let mut world = router_world();
@@ -551,6 +560,7 @@ mod test {
 	/// applies exactly once, and the route body sits inside both. The
 	/// double-wrap regression is the inner template applied twice (each middleware
 	/// instance resolving the nearest `Layout` rather than its own declaration).
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn nested_layouts_wrap_outer_then_inner() {
 		let mut world = router_world();
@@ -598,6 +608,7 @@ mod test {
 	/// FIRST element it found, a sibling of the slot the body belonged in, and a
 	/// bare `<slot/>` passthrough built its target onto the very entity holding
 	/// the content, where slot resolution could not see it.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn layout_shapes_all_receive_the_body() {
 		for source in [
@@ -622,6 +633,7 @@ mod test {
 
 	/// A route under only the router's layout is untouched by a sibling subtree's
 	/// declaration, and each sibling subtree gets its own.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn sibling_subtrees_get_their_own_layouts() {
 		let mut world = router_world();
@@ -678,6 +690,7 @@ mod test {
 	/// the in-markup replacement for the Rust `RouteHead` title lookup: the
 	/// layout builds detached and the binding follows the `LayoutContent` link
 	/// (installed by `wrap_content`) across the transclusion boundary.
+	#[cfg(feature = "compile")]
 	async fn meta_layout_store(
 		world: &mut World,
 	) -> (BlobStore, LinkedPackage) {
@@ -706,6 +719,7 @@ mod test {
 	/// transcluded route's meta, and differs per route (the gap this stream
 	/// closes: the layout root's self-referential render root is not the content,
 	/// so the walk must follow the distinct content link).
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn layout_title_binds_transcluded_route_meta() {
 		let mut world = router_world();
@@ -735,6 +749,7 @@ mod test {
 	/// The nested-layout title hop: the site layout's head binds the ROUTE's meta
 	/// through the intervening article layout, rather than the article layout root
 	/// (which carries no `DocMeta`, so the title would go blank).
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn layout_title_binds_through_a_nested_layout() {
 		let mut world = router_world();
@@ -873,6 +888,7 @@ mod test {
 	/// The SSR seed of the `<title>` (what `RouteHead` renders before any document
 	/// sync, and all a static export ever gets) reads the route's meta through a
 	/// nested layout, not the intervening layout root.
+	#[cfg(feature = "compile")]
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	async fn nested_layout_seeds_the_route_title() {

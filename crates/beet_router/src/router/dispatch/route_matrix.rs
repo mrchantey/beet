@@ -327,7 +327,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
-	#[cfg(feature = "scene")]
+	#[cfg(feature = "compile")]
 	use beet_scene::prelude::*;
 
 	fn router_world() -> World { (AsyncPlugin, RouterPlugin).into_world() }

@@ -1,0 +1,163 @@
+//! `<AtprotoLexiconPublish/>`: beet's lexicons converged into their
+//! publisher's public repo.
+use crate::prelude::*;
+use beet_action::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// Converge every `<AtprotoLexiconBlock/>`'s lexicons in this stack into its
+/// publisher's public repo, one `com.atproto.lexicon.schema` record per
+/// lexicon at its id, so a stranger reading a record resolves its `$type`.
+/// Each line is the converge's, `created`, `updated` or `unchanged`, so a
+/// second run is `unchanged` throughout.
+///
+/// ```html
+/// <Route path="publish" {ExchangeSequence}>
+/// 	<AtprotoLexiconPublish/>
+/// </Route>
+/// ```
+///
+/// A lexicon under the block's authority that beet no longer generates is
+/// an orphan, reported, and deleted under `--prune-lexicons`; a lexicon of
+/// any other authority in the same repo is never touched. The records are
+/// the publisher's whatever the stage, so every stage publishes them, where
+/// only the owning stage publishes the `_lexicon` DNS records.
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub async fn AtprotoLexiconPublish(
+	/// Run against a dry repo, writing nothing: each line says what a run
+	/// would do, ie `would create`.
+	#[param]
+	dry_run: bool,
+	/// Delete the lexicons under each block's authority that beet no longer
+	/// generates, rather than only reporting them.
+	#[param]
+	prune_lexicons: bool,
+	cx: ActionContext<Request>,
+) -> Result<Outcome<Request, Response>> {
+	let ActionContext { caller, mut input } = cx;
+	let declared = caller.with_world(AtprotoLexiconQuery::declared).await??;
+	if declared.is_empty() {
+		bevybail!(
+			"no lexicons are declared in this stack, so the publish would \
+			 write nothing: declare an <AtprotoLexiconBlock/> naming their \
+			 publisher"
+		);
+	}
+	for lexicons in declared {
+		let pds =
+			DryRunRepos::resolve(&mut input, lexicons.pds.clone(), dry_run);
+		for line in lexicons
+			.publish(&pds, prune_lexicons)
+			.await?
+			.to_string()
+			.lines()
+		{
+			info!("{line}");
+		}
+	}
+	Ok(Pass(input))
+}
+
+impl DeclaredLexicons {
+	/// Converge the lexicons into `pds`, answering what it did: each at its
+	/// id, scoped to this authority, its orphans deleted under `prune`.
+	pub async fn publish(
+		&self,
+		pds: &Pds,
+		prune: bool,
+	) -> Result<ConvergeReport> {
+		let wanted = self
+			.lexicons
+			.docs()
+			.map(LexiconDoc::rkeyed)
+			.collect::<Result<Vec<_>>>()?;
+		let prefix = format!("{}.", self.authority);
+		pds.converge(
+			wanted,
+			&Converge::default().with_prune(prune).with_scope(
+				move |doc: &LexiconDoc| doc.id.as_str().starts_with(&prefix),
+			),
+		)
+		.await
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	fn rehearsal(pds: Pds) -> DeclaredLexicons {
+		DeclaredLexicons {
+			lexicons: LexiconSet::beet("beetmania.beet.org").unwrap(),
+			authority: "org.beet.beetmania".into(),
+			did: pds.did().clone(),
+			pds,
+			owned: true,
+		}
+	}
+
+	/// The lexicons publish once and a second run writes nothing, a dry run
+	/// reads as a run would and writes nothing, and a stranger's lexicon in
+	/// the same repo is never an orphan.
+	#[beet_core::test]
+	async fn publishes_twice_unchanged() {
+		let pds = Pds::temp();
+		let stranger = LexiconDoc::new(nsid!("com.example.note"));
+		pds.put(&stranger.rkeyed().unwrap()).await.unwrap();
+		let lexicons = rehearsal(pds.clone());
+		let count = lexicons.lexicons.docs().count();
+
+		let dry = lexicons.publish(&pds.dry(), false).await.unwrap();
+		dry.created.len().xpect_eq(count);
+		dry.to_string().xpect_contains("would create");
+		pds.list::<LexiconDoc>().await.unwrap().len().xpect_eq(1);
+
+		let first = lexicons.publish(&pds, false).await.unwrap();
+		first.created.len().xpect_eq(count);
+		first.orphans.xpect_empty();
+		let second = lexicons.publish(&pds, false).await.unwrap();
+		second.is_noop().xpect_true();
+		second.unchanged.len().xpect_eq(count);
+		// each published at its id, read back as it was generated
+		let doc = lexicons.lexicons.get("org.beet.beetmania.scene").unwrap();
+		pds.get::<LexiconDoc>(&doc.rkeyed().unwrap().rkey().clone())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xpect_eq(doc.clone());
+	}
+
+	/// A lexicon under the authority that beet no longer generates is an
+	/// orphan, deleted only under `prune`.
+	#[beet_core::test]
+	async fn prunes_a_lexicon_beet_no_longer_generates() {
+		let pds = Pds::temp();
+		let stale = LexiconDoc::new(nsid!("org.beet.beetmania.retired"));
+		pds.put(&stale.rkeyed().unwrap()).await.unwrap();
+		let lexicons = rehearsal(pds.clone());
+		lexicons
+			.publish(&pds, false)
+			.await
+			.unwrap()
+			.orphans
+			.len()
+			.xpect_eq(1);
+		lexicons
+			.publish(&pds, true)
+			.await
+			.unwrap()
+			.removed
+			.len()
+			.xpect_eq(1);
+		pds.list::<LexiconDoc>()
+			.await
+			.unwrap()
+			.len()
+			.xpect_eq(lexicons.lexicons.docs().count());
+	}
+}

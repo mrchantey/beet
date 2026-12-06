@@ -320,6 +320,83 @@ pub enum StringConstraint {
 	},
 	/// String must look like an email address.
 	Email,
+	/// String must parse as `format`, one of the AT Protocol's string formats.
+	Format(StringFormat),
+}
+
+/// A string format the AT Protocol's lexicons name, which a type serialized
+/// as a string declares so a lexicon generated from it says what the string
+/// holds: an [`AtUri`] is `at-uri`, a [`Cid`] `cid`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum StringFormat {
+	/// An RFC 3339 timestamp, `datetime`.
+	Datetime,
+	/// A record address, `at-uri`.
+	AtUri,
+	/// An account, `did`.
+	Did,
+	/// A lexicon or def name, `nsid`.
+	Nsid,
+	/// A content id, `cid`.
+	Cid,
+	/// A timestamp identifier, `tid`.
+	Tid,
+	/// A record key, `record-key`.
+	RecordKey,
+}
+
+impl StringFormat {
+	/// The format's name in a lexicon, ie `at-uri`.
+	pub fn as_str(&self) -> &'static str {
+		match self {
+			Self::Datetime => "datetime",
+			Self::AtUri => "at-uri",
+			Self::Did => "did",
+			Self::Nsid => "nsid",
+			Self::Cid => "cid",
+			Self::Tid => "tid",
+			Self::RecordKey => "record-key",
+		}
+	}
+
+	/// The format a lexicon's `name` names, `None` for one beet declares no
+	/// type with.
+	pub fn from_name(name: &str) -> Option<Self> {
+		[
+			Self::Datetime,
+			Self::AtUri,
+			Self::Did,
+			Self::Nsid,
+			Self::Cid,
+			Self::Tid,
+			Self::RecordKey,
+		]
+		.into_iter()
+		.find(|format| format.as_str() == name)
+	}
+
+	/// Whether `text` is a string of this format, through the parser of the
+	/// type that declares it.
+	pub fn check(&self, text: &str) -> Result {
+		match self {
+			Self::Datetime => Timestamp::parse_rfc3339(text)
+				.map(|_| ())
+				.ok_or_else(|| bevyhow!("`{text}` is no RFC 3339 datetime")),
+			Self::AtUri => AtUri::parse(text).map(|_| ()),
+			Self::Did => Did::parse(text).map(|_| ()),
+			Self::Nsid => Nsid::parse(text).map(|_| ()),
+			Self::Cid => Cid::parse(text).map(|_| ()),
+			Self::Tid => Tid::parse(text).map(|_| ()),
+			Self::RecordKey => Rkey::parse(text).map(|_| ()),
+		}
+	}
+}
+
+impl core::fmt::Display for StringFormat {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.write_str(self.as_str())
+	}
 }
 
 /// Schema for a string value.
@@ -353,6 +430,26 @@ impl StringSchema {
 	pub fn with(mut self, constraint: StringConstraint) -> Self {
 		self.constraints.push(constraint);
 		self
+	}
+
+	/// The [`StringFormat`] a constraint names, if any.
+	pub fn format(&self) -> Option<StringFormat> {
+		self.constraints
+			.iter()
+			.find_map(|constraint| match constraint {
+				StringConstraint::Format(format) => Some(*format),
+				_ => None,
+			})
+	}
+}
+
+impl ValueSchema {
+	/// A string of `format`, the schema a type serialized as one declares
+	/// with `#[reflect(@ValueSchema::string_format(StringFormat::Did))]`.
+	pub fn string_format(format: StringFormat) -> Self {
+		Self::String(
+			StringSchema::default().with(StringConstraint::Format(format)),
+		)
 	}
 }
 

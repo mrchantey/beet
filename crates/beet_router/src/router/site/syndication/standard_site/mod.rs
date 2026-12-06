@@ -40,6 +40,10 @@
 //!   `pub.leaflet.content` today (the `leaflet` module), which also reads a
 //!   Leaflet document back through `LexiconParsers`. The whole document is
 //!   held to one budget, `StandardSiteDocument::BUDGET`
+//! - a document's `links`, for a page a package document serves, the
+//!   `SceneLink` (`org.beet.scene#link`) to the scene record its post
+//!   compiled into, as the copy a publish of the package puts in the same
+//!   public repo
 //!
 //! # Limits
 //!

@@ -713,7 +713,7 @@ impl FieldFold {
 
 	/// A number as an author wrote it, `5` rather than `5.0`.
 	fn show(value: f64) -> String {
-		match value.fract() == 0. && value.abs() < 1e15 {
+		match math_ext::fract(value) == 0. && value.abs() < 1e15 {
 			true => format!("{}", value as i64),
 			false => format!("{value}"),
 		}
@@ -819,7 +819,7 @@ impl FieldFold {
 		}
 		if let Some(step) = step {
 			let steps = number / step;
-			if (steps - steps.round()).abs() > 1e-9 {
+			if (steps - math_ext::round(steps)).abs() > 1e-9 {
 				return Err(format!(
 					"the default of `{name}`, {}, is off its `step` {}",
 					Self::show(number),

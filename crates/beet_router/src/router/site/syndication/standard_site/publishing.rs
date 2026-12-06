@@ -394,8 +394,9 @@ impl PublishingQuery<'_, '_> {
 	}
 }
 
-/// The fixture site publishing its blog through the publish sequence.
-#[cfg(test)]
+/// The fixture site publishing its blog through the publish sequence, a
+/// compiled package.
+#[cfg(all(test, feature = "compile"))]
 pub(super) mod test {
 	use crate::prelude::*;
 	use beet_action::prelude::*;
@@ -729,6 +730,32 @@ pub(super) mod test {
 		site.publish("--only=full-stack-bevy").await.unwrap();
 		site.versions().await.xpect_eq(versions);
 		site.index().await.unwrap().xpect_eq(index);
+	}
+
+	/// The publication wears the theme covering its declaration, the one its
+	/// pages are served under, though the publish verb runs outside the
+	/// served router and so beneath the global theme.
+	#[beet_core::test]
+	async fn the_publication_wears_its_own_theme() {
+		let mut site = Site::new().await;
+		let theme = Theme {
+			color: Color::srgb_u8(0x9c, 0x1f, 0x4a),
+			..default()
+		};
+		site.world.entity_mut(site.root).insert(theme.clone());
+		site.world.flush();
+		site.publish("--only=full-stack-bevy").await.unwrap();
+		site.beet
+			.list::<StandardSitePublication>()
+			.await
+			.unwrap()
+			.pop()
+			.unwrap()
+			.value
+			.basic_theme
+			.xpect_eq(Some(
+				ThemeBasic::from_tones(&ThemeTones::new(&theme)).unwrap(),
+			));
 	}
 
 	/// A publication naming `pub.leaflet.content` publishes each document's

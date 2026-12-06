@@ -60,13 +60,16 @@ pub struct Provenance {
 	/// When this was first written; on a scene record the first compile that
 	/// produced this content, on a derived file the derivation that wrote it.
 	#[cfg_attr(feature = "serde", serde(with = "timestamp_iso8601"))]
+	#[reflect(@ValueSchema::string_format(StringFormat::Datetime))]
 	pub created: Timestamp,
 	/// The inputs a derived document was computed from, each with the digest
 	/// it had.
 	#[cfg_attr(feature = "serde", serde(default))]
+	#[reflect(@OnMissing::Zero)]
 	pub sources: Vec<ProvenanceSource>,
 	/// How long the derivation holds for an input nothing local can hash.
 	#[cfg_attr(feature = "serde", serde(default))]
+	#[reflect(@Provenance::ttl_schema())]
 	pub ttl: Option<Duration>,
 }
 
@@ -84,6 +87,20 @@ impl Provenance {
 	pub fn with_ttl(mut self, ttl: Option<Duration>) -> Self {
 		self.ttl = ttl;
 		self
+	}
+
+	/// The schema of a stored `ttl`, a [`Duration`]'s serde form, where an
+	/// authored one is a unit-suffixed string.
+	fn ttl_schema() -> ValueSchema {
+		ValueSchema::Optional(Box::new(ValueSchema::Struct(StructSchema {
+			name: Some("Duration".into()),
+			description: None,
+			allow_additional: false,
+			fields: vec![
+				NamedFieldSchema::new("secs", ValueSchema::U64(default())),
+				NamedFieldSchema::new("nanos", ValueSchema::U64(default())),
+			],
+		})))
 	}
 
 	/// Whether the ttl has run out at `now`; never without one.

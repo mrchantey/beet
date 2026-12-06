@@ -96,6 +96,14 @@ impl ApplyConstraints for StringSchema {
 							));
 						}
 					}
+					StringConstraint::Format(format) => {
+						if format.check(value).is_err() {
+							errors.push(ValidationError::new(
+								path.clone(),
+								format!("must be a valid `{format}`"),
+							));
+						}
+					}
 				}
 			}
 			errors

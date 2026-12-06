@@ -17,7 +17,7 @@ use crate::prelude::*;
 	serde(try_from = "BlobRefWire", into = "BlobRefWire")
 )]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
-#[reflect(LexiconDef)]
+#[reflect(LexiconDef, @ValueSchema::reference(BlobRef::NSID))]
 pub struct BlobRef {
 	/// The blob's content id, under the raw codec.
 	pub cid: Cid,
@@ -30,6 +30,36 @@ pub struct BlobRef {
 impl BlobRef {
 	/// The `$type` a blob reference is written with.
 	pub const TYPE: &'static str = "blob";
+
+	/// The wire form a [`BlobRef`] field is described by, registered under
+	/// its NSID by every [`SchemaRegistry`]: a lexicon names it `blob`.
+	pub fn wire_schema() -> ValueSchema {
+		ValueSchema::Struct(StructSchema {
+			name: Some("BlobRef".into()),
+			description: None,
+			allow_additional: false,
+			fields: vec![
+				NamedFieldSchema::new("$type", ValueSchema::String(default())),
+				NamedFieldSchema::new(
+					"ref",
+					ValueSchema::Struct(StructSchema {
+						name: None,
+						description: None,
+						allow_additional: false,
+						fields: vec![NamedFieldSchema::new(
+							"$link",
+							ValueSchema::string_format(StringFormat::Cid),
+						)],
+					}),
+				),
+				NamedFieldSchema::new(
+					"mimeType",
+					ValueSchema::String(default()),
+				),
+				NamedFieldSchema::new("size", ValueSchema::U64(default())),
+			],
+		})
+	}
 
 	/// The reference `uploadBlob` would answer for `bytes`, computed locally,
 	/// so a file compares against a record's blob without an upload.

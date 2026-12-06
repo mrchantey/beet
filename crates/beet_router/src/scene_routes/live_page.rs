@@ -595,6 +595,7 @@ mod test {
 	const POST: &str = "/blog/full-stack-bevy";
 
 	/// The layout fixture site's world and router.
+	#[cfg(feature = "compile")]
 	async fn site() -> (World, Entity) {
 		let mut world = syndication_world(Some("https://beet.org"));
 		let router = spawn_layout_router(&mut world).await;
@@ -661,6 +662,7 @@ mod test {
 	/// The whole page by default, `main` the layout's main content with the
 	/// article header, `content` the route's own content alone: html answers
 	/// a fragment with no head, no description and no stylesheet.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn html_at_each_root() {
 		let (mut world, router) = site().await;
@@ -690,6 +692,7 @@ mod test {
 	/// leaves out what the article layout contributed. Asked for frontmatter,
 	/// markdown leads the rung with the page's, so `content` reads back as the
 	/// source it was parsed from.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn text_formats_at_each_root() {
 		let (mut world, router) = site().await;
@@ -734,6 +737,7 @@ mod test {
 
 	/// A scene response is rooted at the cascade's root, the route's
 	/// `DocMeta` carried onto that root at every rung.
+	#[cfg(feature = "compile")]
 	#[cfg(all(feature = "scene", feature = "json"))]
 	#[beet_core::test]
 	async fn scene_root_carries_the_doc_meta() {
@@ -816,6 +820,7 @@ mod test {
 	/// layout's transcluded content where it has no `<main>` (rung 2), a
 	/// page's `<body>` (rung 3) and a page with neither (rung 4), each holding
 	/// its own text and none of the chrome around it.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn every_target_at_every_rung() {
 		let mut world = syndication_world(Some("https://beet.org"));
@@ -884,6 +889,7 @@ mod test {
 
 	/// A direct caller naming a target receives exactly the body a request
 	/// for that media type answers.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn scope_equals_the_request() {
 		let (mut world, router) = site().await;
@@ -906,6 +912,7 @@ mod test {
 	}
 
 	/// A type no target renders answers `406 Not Acceptable`, building nothing.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn unrenderable_type_is_not_acceptable() {
 		let (mut world, router) = site().await;
@@ -923,6 +930,7 @@ mod test {
 
 	/// One live page renders as every type its holder asks for, each the body
 	/// a request for that type answers.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn renders_one_page_as_two_types() {
 		let (mut world, router) = site().await;
@@ -957,6 +965,7 @@ mod test {
 
 	/// The scope releases the page whether its closure succeeds or fails, and
 	/// a request leaves nothing behind either.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn releases_the_page() {
 		let (mut world, router) = site().await;
@@ -989,6 +998,7 @@ mod test {
 
 	/// A target registered from outside `beet_ui` answers a request through
 	/// the same registry the built-ins do, reading the request it answers.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn renders_a_downstream_target() {
 		#[derive(Clone)]

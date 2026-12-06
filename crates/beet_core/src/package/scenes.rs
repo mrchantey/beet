@@ -47,6 +47,7 @@ pub struct ImportEdge {
 	/// activation is eager once a set has loaded, so a cycle of instances
 	/// would never finish building.
 	#[serde(default)]
+	#[reflect(@OnMissing::Zero)]
 	pub instance: bool,
 }
 
@@ -123,10 +124,61 @@ pub struct SceneRef {
 	/// all with the package record and fetches no scene. Empty for a document
 	/// declaring none.
 	#[serde(default, skip_serializing_if = "Map::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	pub meta: Map,
 	/// The Automerge heads it was compiled at.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	pub heads: Vec<ChangeHash>,
+}
+
+/// `org.beet.scene#link`: one exact scene record, the member of a standard
+/// site document's open `links` union naming the scene its post compiled
+/// into, beside the post itself inline in its `content` (design item 101).
+/// A strong ref under beet's own `$type`, so a reader of the union knows what
+/// it points at.
+///
+/// ```json
+/// {"$type":"org.beet.scene#link","uri":"at://did:plc:../org.beet.scene/bafkrei..","cid":"bafyrei.."}
+/// ```
+#[derive(
+	Debug, Clone, PartialEq, Eq, Reflect, LexiconDef, Serialize, Deserialize,
+)]
+#[lexicon_def(nsid = "org.beet.scene#link")]
+#[reflect(LexiconDef, Serialize, Deserialize)]
+pub struct SceneLink {
+	/// The scene record's address.
+	pub uri: AtUri,
+	/// The scene record's cid, the version linked.
+	pub cid: Cid,
+}
+
+impl SceneLink {
+	/// The copy of `record`, a scene record wherever it was compiled, that a
+	/// publish puts in `did`'s public repo: the same rkey and the same cid,
+	/// since a scene record is the same bytes wherever it lives.
+	pub fn published(record: &StrongRef, did: Did) -> Self {
+		Self {
+			uri: AtUri::new(
+				did,
+				SceneRecord::COLLECTION,
+				record.uri.rkey().clone(),
+			),
+			cid: record.cid.clone(),
+		}
+	}
+
+	/// The link as a member of an open union, its `$type` written.
+	pub fn to_union(&self) -> Result<OpenUnion> {
+		OpenUnion::new(Self::NSID, Value::from_serde(self)?)
+	}
+
+	/// The link `union` holds, `None` when it is another member.
+	pub fn from_union(union: &OpenUnion) -> Option<Self> {
+		(union.r#type() == &Self::NSID)
+			.then(|| union.clone().into_serde().ok())
+			.flatten()
+	}
 }
 
 impl SceneRef {
@@ -169,6 +221,7 @@ pub struct LoadSet {
 	pub scenes: Vec<Cid>,
 	/// The plain files reached.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	pub blobs: Vec<Cid>,
 	/// The union of the members' [`RequireCfg`], checked against a runtime's
 	/// registration before any body is fetched.
@@ -177,6 +230,7 @@ pub struct LoadSet {
 	/// The eagerest [`RuntimeNeed`] of the members: whether a page rooted
 	/// here needs a runtime in the tab, and how soon.
 	#[serde(default, skip_serializing_if = "BootPolicy::is_never")]
+	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub boot: BootPolicy,
 }
@@ -213,6 +267,7 @@ pub struct Edit {
 	/// it, naming the use, the field and the edit's cid: written whatever the
 	/// check finds, since renaming a field and its uses takes several edits.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	pub diagnostics: Vec<SmolStr>,
 }
 

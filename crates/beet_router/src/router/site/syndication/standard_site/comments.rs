@@ -244,7 +244,10 @@ impl StandardSiteComments {
 
 #[cfg(test)]
 mod test {
+	// the cases reading the fixtures gate on `compile` or `atproto`
+	#[allow(unused_imports)]
 	use super::super::test_fixtures::*;
+	#[allow(unused_imports)]
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -318,6 +321,7 @@ mod test {
 	/// The fixture site under an article layout holding the comments island,
 	/// its index announcing `blog/full-stack-bevy` and no other post, reading
 	/// threads through `app_view`.
+	#[cfg(feature = "compile")]
 	async fn site(app_view: impl Bundle) -> (World, Entity) {
 		let store = BlobStore::temp();
 		let mut index = harvest_index();
@@ -370,6 +374,7 @@ mod test {
 
 	/// The whole page leaves the island a placeholder, the reply link its
 	/// fallback, reading no reply.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn page_carries_the_fallback() {
 		let (mut world, root) = site(()).await;
@@ -386,6 +391,7 @@ mod test {
 
 	/// A page with no announcement renders nothing, fallback and island
 	/// alike.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn no_announcement_renders_nothing() {
 		let (mut world, root) = site(()).await;
@@ -497,6 +503,7 @@ mod test {
 
 	/// A build without the AppView client answers the reply link alone,
 	/// logging the feature it lacks as an error.
+	#[cfg(feature = "compile")]
 	#[cfg(not(feature = "atproto"))]
 	#[beet_core::test]
 	async fn answers_the_reply_link_without_atproto() {

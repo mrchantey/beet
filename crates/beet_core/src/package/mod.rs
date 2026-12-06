@@ -30,6 +30,8 @@
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out
 //! - [`Home`], an account's home package by name
+//! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the
+//!   pointer a standard site document carries to its post's scene record
 //! - the names, [`PackageName`], [`BranchName`], [`RuntimeName`], [`PackageKey`] and
 //!   [`PackageAddress`], versions being beet's one [`Version`] and
 //!   [`VersionReq`]
@@ -41,6 +43,8 @@ mod branch;
 mod field_fold;
 #[cfg(feature = "serde")]
 mod home;
+#[cfg(feature = "serde")]
+mod lexicons;
 mod names;
 #[cfg(feature = "serde")]
 #[allow(clippy::module_inception)]

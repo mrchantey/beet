@@ -198,6 +198,19 @@ fn string_constraint() -> ValueSchema {
 		variant("MinLength", bound("MinLength", unsigned())),
 		variant("MaxLength", bound("MaxLength", unsigned())),
 		unit_variant("Email"),
+		variant("Format", string_format()),
+	])
+}
+
+fn string_format() -> ValueSchema {
+	enumeration("StringFormat", vec![
+		unit_variant("Datetime"),
+		unit_variant("AtUri"),
+		unit_variant("Did"),
+		unit_variant("Nsid"),
+		unit_variant("Cid"),
+		unit_variant("Tid"),
+		unit_variant("RecordKey"),
 	])
 }
 
@@ -318,12 +331,15 @@ mod test {
 					behavior: ConstraintBehavior::Error,
 				})],
 			}),
-			ValueSchema::String(StringSchema::default().sensitive().with(
-				StringConstraint::MinLength {
-					value: 3,
-					behavior: ConstraintBehavior::Error,
-				},
-			)),
+			ValueSchema::String(
+				StringSchema::default()
+					.sensitive()
+					.with(StringConstraint::MinLength {
+						value: 3,
+						behavior: ConstraintBehavior::Error,
+					})
+					.with(StringConstraint::Format(StringFormat::Did)),
+			),
 			ValueSchema::Bytes(BytesSchema { max_len: Some(8) }),
 			ValueSchema::Entity(default()),
 			ValueSchema::Struct(StructSchema {

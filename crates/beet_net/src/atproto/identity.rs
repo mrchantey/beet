@@ -173,18 +173,12 @@ pub enum HandleResolver {
 impl Default for HandleResolver {
 	fn default() -> Self {
 		Self::Direct {
-			doh: SmolStr::new_static(Self::CLOUDFLARE_DOH),
+			doh: SmolStr::new_static(DohResolver::CLOUDFLARE),
 		}
 	}
 }
 
 impl HandleResolver {
-	/// Cloudflare's DNS-over-HTTPS json endpoint.
-	pub const CLOUDFLARE_DOH: &'static str =
-		"https://cloudflare-dns.com/dns-query";
-	/// The DNS record type of a TXT record.
-	const TXT: u16 = 16;
-
 	/// Ask `host`'s `resolveHandle`, see [`HandleResolver::Service`].
 	pub fn service(host: impl Into<SmolStr>) -> Self {
 		Self::Service { host: host.into() }
@@ -210,45 +204,13 @@ impl HandleResolver {
 			.await?
 			.did
 			.xok(),
-			Self::Direct { doh } => match Self::dns(doh, &handle).await? {
+			Self::Direct { doh } => match DohResolver::new(doh.clone())
+				.did_record(&format!("_atproto.{handle}"))
+				.await?
+			{
 				Some(did) => did.xok(),
 				None => Self::well_known(&handle).await,
 			},
-		}
-	}
-
-	/// The did the `_atproto` TXT record names, `None` when there is none.
-	/// Two records is an error: resolvers do not merge them, so the handle
-	/// resolves to neither.
-	async fn dns(doh: &str, handle: &str) -> Result<Option<Did>> {
-		let name = format!("_atproto.{handle}");
-		let answer = Request::get(doh)
-			.with_param("name", &name)
-			.with_param("type", "TXT")
-			.with_header_raw("accept", "application/dns-json")
-			.send()
-			.await?
-			.into_result()
-			.await?
-			.json::<DnsAnswer>()
-			.await?;
-		let dids = answer
-			.answer
-			.iter()
-			.filter(|record| record.r#type == Self::TXT)
-			.filter_map(|record| {
-				record.data.trim_matches('"').strip_prefix("did=")
-			})
-			.map(Did::parse)
-			.collect::<Result<Vec<_>>>()?;
-		match dids.as_slice() {
-			[] => Ok(None),
-			[did] => Ok(Some(did.clone())),
-			_ => bevybail!(
-				"`{name}` holds {} did records, so @{handle} resolves to none \
-				 of them",
-				dids.len()
-			),
 		}
 	}
 
@@ -282,6 +244,68 @@ impl HandleResolver {
 pub struct ResolveHandleResponse {
 	/// The did the handle points at.
 	pub did: Did,
+}
+
+/// A DNS-over-HTTPS endpoint answering `application/dns-json`, asked for the
+/// one TXT record both atproto's names hang on: `did=<did>` at
+/// `_atproto.<handle>` makes a handle, at `_lexicon.<authority>` names the
+/// account publishing a lexicon. Works wherever an http request does, a
+/// browser included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DohResolver {
+	/// The endpoint, ie [`CLOUDFLARE`](Self::CLOUDFLARE).
+	endpoint: SmolStr,
+}
+
+impl Default for DohResolver {
+	fn default() -> Self { Self::new(Self::CLOUDFLARE) }
+}
+
+impl DohResolver {
+	/// Cloudflare's DNS-over-HTTPS json endpoint.
+	pub const CLOUDFLARE: &'static str = "https://cloudflare-dns.com/dns-query";
+	/// The DNS record type of a TXT record.
+	const TXT: u16 = 16;
+
+	/// Ask the DNS-over-HTTPS json endpoint `endpoint`.
+	pub fn new(endpoint: impl Into<SmolStr>) -> Self {
+		Self {
+			endpoint: endpoint.into(),
+		}
+	}
+
+	/// The did the `did=` TXT record at `name` names, `None` when there is
+	/// none. Two records is an error: resolvers do not merge them, so the
+	/// name resolves to neither.
+	pub async fn did_record(&self, name: &str) -> Result<Option<Did>> {
+		let answer = Request::get(self.endpoint.as_str())
+			.with_param("name", name)
+			.with_param("type", "TXT")
+			.with_header_raw("accept", "application/dns-json")
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.json::<DnsAnswer>()
+			.await?;
+		let dids = answer
+			.answer
+			.iter()
+			.filter(|record| record.r#type == Self::TXT)
+			.filter_map(|record| {
+				record.data.trim_matches('"').strip_prefix("did=")
+			})
+			.map(Did::parse)
+			.collect::<Result<Vec<_>>>()?;
+		match dids.as_slice() {
+			[] => Ok(None),
+			[did] => Ok(Some(did.clone())),
+			_ => bevybail!(
+				"`{name}` holds {} did records, so it resolves to none of them",
+				dids.len()
+			),
+		}
+	}
 }
 
 /// A DNS-over-HTTPS json answer, the parts a TXT lookup reads.

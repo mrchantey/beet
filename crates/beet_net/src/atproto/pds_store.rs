@@ -770,6 +770,7 @@ mod test {
 		store
 			.describe()
 			.xpect_contains("org.beet.branch/todos:main");
+		// a public repo's branch is refused as the uri parses
 		StoreUri::parse("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/todos#dev")
 			.unwrap_err()
 			.to_string()

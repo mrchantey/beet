@@ -28,6 +28,7 @@ pub struct Package {
 	/// The dependencies whose exports appear unprefixed, hoisted from the
 	/// [`Import`] children.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub imports: Vec<Import>,
 }
@@ -384,6 +385,7 @@ pub struct Dependency {
 	/// compile chooses the entry's ([`EntryRuntimes`]), the package's own
 	/// still first.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub runtime_priority: bool,
 	/// What it resolved to, written by the compiler.

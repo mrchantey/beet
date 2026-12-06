@@ -181,6 +181,8 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 #[cfg(test)]
 mod test {
 	use super::*;
+	// read by the cases gated on `compile`
+	#[allow(unused_imports)]
 	use crate::prelude::*;
 	#[cfg(feature = "compile")]
 	use crate::router::site::serve_runtimes::test::served_runtimes;

@@ -78,17 +78,25 @@ resolves once.
 
 The blog is a standard.site publication on `beetmania.beet.org`'s public repo, one
 document per dated post, each document's `content` the post as a beet scene
-(`org.beet.scene#body`). `beetlover.beet.org` is a contributor who reposts each
+(`org.beet.scene#body`) and its `links` the scene record the post compiled
+into (`org.beet.scene#link`). `beetlover.beet.org` is a contributor who reposts each
 announcement it is credited on and replies to it, so the comments island under
 each post has something to show. The README's "Test accounts" lists both.
 `social/publish` converges the public repo
 to the posts it names and rewrites the committed index the served site reads
 (`derived/standard-site.json`), which lands with the next `sync`.
 
-    just beetmania social deploy --stage=prod                                  # the handle records
+The same account rehearses beet's own lexicons under its own authority,
+`org.beet.beetmania.*` for `org.beet.*`: `social deploy` declares the
+`_lexicon.beetmania.beet.org` and `_lexicon.space.beetmania.beet.org` records
+naming it, `social publish` converges every lexicon into its public repo
+first (`--prune-lexicons` deletes one beet no longer generates), and
+`social probe` resolves each as a stranger does.
+
+    just beetmania social deploy --stage=prod                                  # the handle and lexicon records
     just beetmania social publish --only=<slug> --announce=<slug> --dry-run   # read every line first
     just beetmania social publish --only=<slug> --announce=<slug>             # publish and announce
-    just beetmania social probe --stage=prod                                   # the handle, then the live site
+    just beetmania social probe --stage=prod                                   # the handles, the lexicons, then the live site
 
 The publisher writes through the atproto OAuth session in
 `BEETMANIA_BEET_ORG_OAUTH` and the contributor through `BEETLOVER_BEET_ORG_OAUTH`,
@@ -270,13 +278,19 @@ judge or delete.
 			</Group>
 			<DeployRoutes deploy={$social_up} destroy={$social_down}/>
 			<AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$beetmania, $beetlover]}/>
+			<!-- beet's lexicons rehearsed as `org.beet.beetmania.*`, the
+			     publisher named by `_lexicon.beetmania.beet.org` and, for the
+			     space type, `_lexicon.space.beetmania.beet.org` -->
+			<AtprotoLexiconBlock domain="beetmania.beet.org" dns_stage="prod" account={$beetmania}/>
 			<Route path="publish" {(ExchangeSequence, PublicationRef($blog))}>
+				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
 				<StandardSiteAnnounce/>
 				<StandardSiteIndexWrite/>
 			</Route>
 			<Route path="probe" {ExchangeSequence}>
 				<AtprotoHandleProbe/>
+				<AtprotoLexiconProbe/>
 				<StandardSiteProbe {PublicationRef($blog)}/>
 			</Route>
 		</Stack>

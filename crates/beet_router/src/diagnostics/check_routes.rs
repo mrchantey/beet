@@ -756,6 +756,7 @@ mod test {
 	/// Regression for a boot-time check pass that despawned every route node,
 	/// 500-ing every later serve request and `export-static` with "entity
 	/// despawned, generation N".
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn scene_route_survives_check_and_renders() {
 		let mut world = check_world();
@@ -842,6 +843,7 @@ mod test {
 
 	/// A page whose metadata breaks the rules fails the check, one
 	/// diagnostic per violation, and the vocabulary is the site's to declare.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn doc_meta_violations_fail() {
 		let mut world = check_world();
@@ -872,6 +874,7 @@ mod test {
 	/// An edit kept in front of a document whose source then changed is
 	/// reported, a warning naming the document and both scenes, until it is
 	/// discarded.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn reports_an_edit_whose_source_moved() {
 		let mut world = check_world();
@@ -934,6 +937,7 @@ mod test {
 
 	/// A use an edit leaves failing is reported, a warning naming the use,
 	/// the field and the edit.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn reports_a_use_an_edit_leaves_failing() {
 		let mut world = check_world();
@@ -977,6 +981,7 @@ mod test {
 			.xpect_contains("Card.bsx takes `title` as a `bool`, not a string");
 	}
 
+	#[cfg(feature = "compile")]
 	async fn post_router(world: &mut World, files: &[(&str, &str)]) -> Entity {
 		let store = test_package::store(files).await;
 		let linked = test_package::link(world, &store).await;

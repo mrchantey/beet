@@ -13,6 +13,21 @@ mod atproto_handle_probe;
 pub use atproto_handle_block::*;
 #[cfg(feature = "atproto")]
 pub use atproto_handle_probe::*;
+// The lexicons a domain names the publisher of: one `_lexicon` TXT record per
+// authority, the publish converging them into the publisher's public repo,
+// and the probe resolving each as a stranger does.
+#[cfg(feature = "atproto")]
+mod atproto_lexicon_block;
+#[cfg(feature = "atproto")]
+mod atproto_lexicon_probe;
+#[cfg(feature = "atproto")]
+mod atproto_lexicon_publish;
+#[cfg(feature = "atproto")]
+pub use atproto_lexicon_block::*;
+#[cfg(feature = "atproto")]
+pub use atproto_lexicon_probe::*;
+#[cfg(feature = "atproto")]
+pub use atproto_lexicon_publish::*;
 // A block whose resource is a store, its erased half and the generic runtime
 // attach; the marker naming which store block is the package store, and the
 // block naming a store this deploy does not create. Feature-free, so a lean

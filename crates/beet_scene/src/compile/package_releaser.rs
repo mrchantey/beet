@@ -955,4 +955,79 @@ mod test {
 			.unwrap()
 			.xpect_some();
 	}
+
+	/// Every record a compile, a release and a publish as home write, in the
+	/// package's space and its account's public repo, reads by beet's own
+	/// lexicons: each component an export, a runtime, a path dependency, a
+	/// schema, an import or a load set reaches.
+	#[beet_core::test]
+	async fn every_record_reads_by_beets_lexicons() {
+		let source = source(&[
+			(
+				ENTRY,
+				r#"<Package name="todos" version="1.0.0">
+	<Dependency path="../widgets"/>
+	<Runtime name="web" platform="browser"/>
+	<Export name="." path="pages/Card.bsx"/>
+</Package>
+<main {Route{path:"/"}}>
+	<Instance document="./pages/Card" props={{title:"One"}}/>
+	<Instance document="pages/About.bsx" {LoadRoot}/>
+</main>"#,
+			),
+			(
+				"todos/pages/Card.bsx",
+				r#"<StringField name="title"/>
+<U32Field name="count" default={3}/>
+<RequireCfg cfg="feature:web"/>
+<section><h2>{@prop:title}</h2></section>"#,
+			),
+			(
+				"todos/pages/About.bsx",
+				r#"<p {Route{path:"/about"}}>about</p>"#,
+			),
+			("todos/logo.png", "png"),
+			("widgets/main.bsx", WIDGETS),
+			("widgets/Card.bsx", "<p>card</p>"),
+		])
+		.await;
+		let released = release(&source).await.unwrap();
+		releaser(&source)
+			.publish(&released.record, true)
+			.await
+			.unwrap();
+
+		let lexicons = LexiconSet::beet("beet.org").unwrap();
+		let mut read = Vec::new();
+		for pds in [space(&source, "todos"), public(&source)] {
+			for collection in [
+				BranchRecord::COLLECTION,
+				PackageRecord::COLLECTION,
+				ReleaseRecord::COLLECTION,
+				SceneRecord::COLLECTION,
+				HomeRecord::COLLECTION,
+			] {
+				for entry in pds.list_records(&collection).await.unwrap() {
+					lexicons
+						.validate(
+							collection.as_str(),
+							&Value::from(entry.value),
+						)
+						.unwrap();
+					read.push(collection.clone());
+				}
+			}
+		}
+		// the branch, the package record, the release and latest, each
+		// scene, and the home record
+		for collection in [
+			BranchRecord::COLLECTION,
+			PackageRecord::COLLECTION,
+			ReleaseRecord::COLLECTION,
+			SceneRecord::COLLECTION,
+			HomeRecord::COLLECTION,
+		] {
+			read.contains(&collection).xpect_true();
+		}
+	}
 }

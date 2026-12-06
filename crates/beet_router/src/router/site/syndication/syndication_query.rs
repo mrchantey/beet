@@ -169,6 +169,8 @@ impl SyndicationQuery<'_, '_> {
 pub(crate) mod test_fixtures {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	// read by the fixtures gated on `compile`
+	#[allow(unused_imports)]
 	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
 
@@ -274,6 +276,7 @@ pub(crate) mod test_fixtures {
 	/// document shell (a head, a nav, a `<main>` around the page, a footer) on
 	/// every page, and inside it the article layout, `<ArticleHeader/>` above
 	/// the post, on the blog's dated post `blog/full-stack-bevy`.
+	#[cfg(feature = "compile")]
 	pub async fn spawn_layout_router(world: &mut World) -> Entity {
 		let store = BlobStore::temp();
 		for (path, source) in [

@@ -375,6 +375,10 @@ fn string_schema(schema: &StringSchema) -> Map {
 			StringConstraint::Email => {
 				map.insert("format", "email");
 			}
+			// JSON Schema's `format` is open, so a lexicon's name passes as is
+			StringConstraint::Format(format) => {
+				map.insert("format", format.as_str());
+			}
 		}
 	}
 	if schema.sensitive {

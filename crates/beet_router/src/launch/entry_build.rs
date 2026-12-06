@@ -25,7 +25,9 @@
 //!     activate --> ready[Ready]
 //! ```
 
+// read only by the cases gated on `compile`
 #[cfg(test)]
+#[allow(unused_imports)]
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -805,6 +807,7 @@ mod test {
 
 	/// Compile and load `source` as the `main.bsx` entry of an in-memory store,
 	/// through the same resolve and load a launch runs.
+	#[cfg(feature = "compile")]
 	async fn build_source(world: &mut World, source: &str) -> Result<Entity> {
 		let store = test_package::store(&[("main.bsx", source)]).await;
 		load(world, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
@@ -813,6 +816,7 @@ mod test {
 	/// The shared core loads an entry from any store: an in-memory store here, so
 	/// it runs storage-agnostic (on wasm too), no filesystem involved. The entry's
 	/// `<Status/>` lands on the built router root.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn builds_an_entry_from_an_in_memory_store() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -837,6 +841,7 @@ mod test {
 	/// The readiness gate settles and returns once the entry has nothing pending.
 	/// This entry has no `<RoutesDir>` and uses nothing, so it is ready the
 	/// moment the load returns; the gate must return rather than hang.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn gate_settles_when_ready() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -850,6 +855,7 @@ mod test {
 	/// set first, so nothing it declares spawns and no `CallOnReady` action
 	/// runs in a binary that cannot support it (the windowed `wgpu-action.bsx`
 	/// drove its fox on a headless binary).
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn unmet_requirement_refuses_the_build() {
 		for source in [
@@ -872,6 +878,7 @@ mod test {
 
 	/// An entry is a document like any other, so it may have several roots, a
 	/// declaration beside the rest among them, each built under a bare root.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn several_roots_build() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -902,6 +909,7 @@ mod test {
 	}
 
 	/// Every root declaring `CallOnReady` runs: nothing calls an entry's root.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn each_armed_root_runs() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -935,6 +943,7 @@ mod test {
 	/// The entry's declared document lands in the process environment as the
 	/// entry loads, before anything builds: an identity handed in through the
 	/// environment opens it, and a record already set is left alone.
+	#[cfg(feature = "compile")]
 	#[cfg(all(feature = "vault", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	async fn loading_sets_the_entry_secrets() {
@@ -1061,6 +1070,7 @@ mod test {
 	/// `--package=at://..`, a `PdsStore` over an emulated PDS: from the
 	/// package's space at its branch, and from the public repo at its
 	/// published release, its plain files read through the same records.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn boots_from_a_package_uri() {
 		let source = StoreUri::parse("memory://package-uri-source").unwrap();
@@ -1145,6 +1155,7 @@ mod test {
 	/// A store the process only reads (a fork of a published one here) loads
 	/// the compiled form its publisher wrote beside the sources, compiling
 	/// nothing, so a browser reading a served package fetches no source.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn a_read_store_loads_its_compiled_form() {
 		let upstream = StoreUri::parse("memory://compiled-upstream").unwrap();
@@ -1180,6 +1191,7 @@ mod test {
 
 	/// An entry using a document: the document resolves from the entry's
 	/// directory and its use is recorded, beside the entry's own activation.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn an_entry_uses_documents() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -1218,6 +1230,7 @@ mod test {
 	/// stylesheet, and an edit to it reloads the entry onto a fresh root
 	/// whose next page bakes the edited tones, as a `--watch` launch reloads
 	/// it.
+	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn an_entry_theme_edit_rebakes_the_stylesheet() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();

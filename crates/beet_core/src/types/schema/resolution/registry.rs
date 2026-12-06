@@ -78,7 +78,9 @@ impl SchemaRegistry {
 	/// [`Name`] and [`Value`] derive `Any` from reflection, which nothing can
 	/// edit, so the by-name entry that wins over reflection makes each text and
 	/// an inspector edits both in a text field. A bevy `Color` is described
-	/// by name, [`ValueSchema::COLOR`], so its entry is here too.
+	/// by name, [`ValueSchema::COLOR`], and so are the protocol's two
+	/// references, [`BlobRef`] and [`StrongRef`] by NSID, so their entries
+	/// are here too.
 	pub fn new() -> Self {
 		let mut registry = Self {
 			schemas: HashMap::default(),
@@ -90,7 +92,9 @@ impl SchemaRegistry {
 			.insert(ValueSchema::type_path(), ValueSchema::meta())
 			.insert(ValueSchema::SCENE, ValueSchema::scene())
 			.insert(Name::type_path(), ValueSchema::String(default()))
-			.insert(Value::type_path(), ValueSchema::String(default()));
+			.insert(Value::type_path(), ValueSchema::String(default()))
+			.insert(BlobRef::NSID.as_str(), BlobRef::wire_schema())
+			.insert(StrongRef::NSID.as_str(), StrongRef::wire_schema());
 		#[cfg(feature = "bevy_color")]
 		registry.insert(ValueSchema::COLOR, ValueSchema::color());
 		registry

@@ -64,6 +64,9 @@ impl Builder {
 		if type_info.type_id() == TypeId::of::<bevy::color::Color>() {
 			return ValueSchema::reference(ValueSchema::COLOR);
 		}
+		if let Some(schema) = declared_schema(type_info) {
+			return schema.clone();
+		}
 		self.build_type(type_info)
 	}
 
@@ -141,8 +144,16 @@ impl Builder {
 	}
 
 	fn named_field_schema(&mut self, field: &NamedField) -> NamedFieldSchema {
-		let required = is_required_field(field.type_path());
-		let schema = self.resolve_field(field.type_info(), field.type_path());
+		// a field read with its zero when absent, `#[serde(default)]`,
+		// declares so, `#[reflect(@OnMissing::Zero)]`, and is never required
+		let on_missing = field.get_attribute::<OnMissing>().cloned();
+		let required =
+			on_missing.is_none() && is_required_field(field.type_path());
+		// a field serialized `with` a form of its own declares that form
+		let schema = match field.get_attribute::<ValueSchema>() {
+			Some(schema) => schema.clone(),
+			None => self.resolve_field(field.type_info(), field.type_path()),
+		};
 		let schema = bounded(schema, field);
 
 		#[cfg(feature = "bevy_reflect_documentation")]
@@ -155,7 +166,7 @@ impl Builder {
 			required,
 			label: None,
 			description,
-			on_missing: None,
+			on_missing,
 			write: None,
 			schema,
 		}
@@ -327,6 +338,19 @@ fn set_schema(info: &SetInfo) -> ListSchema {
 	}
 }
 
+/// The schema a type declares for its serialized form,
+/// `#[reflect(@ValueSchema::string_format(StringFormat::AtUri))]`, where that
+/// form is not its reflected shape: an `AtUri` reflects as its parts and
+/// serializes as one string.
+fn declared_schema(type_info: &TypeInfo) -> Option<&ValueSchema> {
+	match type_info {
+		TypeInfo::Struct(info) => info.get_attribute::<ValueSchema>(),
+		TypeInfo::TupleStruct(info) => info.get_attribute::<ValueSchema>(),
+		TypeInfo::Enum(info) => info.get_attribute::<ValueSchema>(),
+		_ => None,
+	}
+}
+
 /// The type's own doc comment, the type-level twin of a field's description.
 #[cfg(feature = "bevy_reflect_documentation")]
 fn type_docs(type_info: &TypeInfo) -> Option<SmolStr> {
@@ -379,10 +403,13 @@ fn type_path_schema(type_path: &str) -> ValueSchema {
 	match short {
 		// `Duration` reflects as opaque but is authored as a unit-suffixed string
 		// (eg `"30s"`), coerced by `scalar_to_reflect`, so validate it as a string;
-		// `Date` is opaque with `YYYY-MM-DD` as its serde form.
+		// `Date`, `Version` and `VersionReq` are opaque, carrying no attribute to
+		// declare a form with, and serialize as their written strings.
 		"String" | "str" | "char" | "Cow<str>" | "PathBuf" | "OsString"
 		| "SmolStr" | "SmolPath" | "FwdPath" | "AbsPath" | "WsPath"
-		| "Duration" | "Date" => ValueSchema::String(StringSchema::default()),
+		| "Duration" | "Date" | "Version" | "VersionReq" => {
+			ValueSchema::String(StringSchema::default())
+		}
 		// a narrow width bounds its kind, so a value outside it is refused
 		// rather than truncated
 		"u8" => ValueSchema::U64(U64Schema::bounded(

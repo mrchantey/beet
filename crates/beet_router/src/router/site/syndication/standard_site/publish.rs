@@ -14,7 +14,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_ui::prelude::*;
+#[cfg(feature = "scene")]
+use beet_scene::prelude::*;
 
 impl StandardSitePub {
 	/// The request a document of this publication renders the page at `path`
@@ -34,29 +35,35 @@ impl StandardSiteDocument {
 	/// fetches a record whole.
 	pub const BUDGET: usize = 1_000_000;
 
-	/// The document the listed page at `path` publishes as within
-	/// `publication`, written to the publication record at `site`, rendered
-	/// off `live`, the page prepared with the publication's
+	/// The document the listed `page` publishes as within `publication`,
+	/// written to the publication record at `site`, rendered off `live`, the
+	/// page prepared with the publication's
 	/// [`request`](StandardSitePub::request): what
-	/// [`from_page`](Self::from_page) fills from `meta`, the plain text render
-	/// as `textContent`, the page rendered as a member of the publication's
-	/// `content` def ([`LivePage::render_lexicon`], an unregistered def
-	/// failing with the registered ones), and the cover image the media
-	/// resolve step fetched as `coverImage`. The contributors and the
-	/// announcement are the publish step's.
+	/// [`from_page`](Self::from_page) fills from its metadata, the plain text
+	/// render as `textContent`, the page rendered as a member of the
+	/// publication's `content` def ([`LivePage::render_lexicon`], an
+	/// unregistered def failing with the registered ones), the cover image
+	/// the media resolve step fetched as `coverImage`, and, for a page a
+	/// package document serves, the [`SceneLink`] to the scene record it
+	/// compiled into as `links`, the copy a publish puts in the public repo
+	/// beside the document. The contributors and the announcement are the
+	/// publish step's.
 	///
 	/// # Errors
 	/// Errors naming the page when its `content` cannot be rendered or holds a
 	/// value the data model cannot, and when the document weighs more than
 	/// [`BUDGET`](Self::BUDGET): never a truncation.
-	pub async fn render(
+	pub(crate) async fn render(
 		publication: &StandardSitePub,
 		site: AtUri,
-		path: &FwdPath,
-		meta: &DocMeta,
+		page: &SyndicationPage,
 		live: &LivePage,
 	) -> Result<Self> {
-		let mut document = Self::from_page(publication, site, path, meta)?;
+		let path = &page.path;
+		#[cfg(feature = "scene")]
+		let did = site.did().clone();
+		let mut document =
+			Self::from_page(publication, site, path, &page.meta)?;
 		if publication.text_content {
 			document.text_content = live
 				.render(&MediaType::Text)
@@ -73,8 +80,60 @@ impl StandardSiteDocument {
 				})?);
 		}
 		document.cover_image = live.cover().await.map(|cover| cover.blob_ref());
+		#[cfg(feature = "scene")]
+		{
+			document.links = Self::scene_link(live, page.route, did)
+				.await?
+				.map(|link| link.to_union())
+				.transpose()?;
+		}
 		document.assert_within_budget(path)?;
 		document.xok()
+	}
+
+	/// The scene record the page at `route` compiled into, as its copy in
+	/// `did`'s public repo, `None` for a page no package document serves.
+	///
+	/// # Errors
+	/// Errors when the package record holds no scene for the document the
+	/// page serves.
+	#[cfg(feature = "scene")]
+	async fn scene_link(
+		live: &LivePage,
+		route: Entity,
+		did: Did,
+	) -> Result<Option<SceneLink>> {
+		live.world()
+			.with(move |world: &mut World| -> Result<Option<SceneLink>> {
+				let Some(document) = world
+					.get::<ScenePage>(route)
+					.map(|page| page.document.clone())
+				else {
+					return Ok(None);
+				};
+				let linked =
+					world.with_state::<LinkedPackageQuery, _>(|linked| {
+						linked.get(route)
+					})?;
+				let scene =
+					linked.package().scenes().0.get(&document).ok_or_else(
+						|| {
+							bevyhow!(
+								"the package record holds no scene for \
+								 `{document}`, which the page at route {route} \
+								 serves"
+							)
+						},
+					)?;
+				SceneLink::published(&scene.record, did).xmap(Some).xok()
+			})
+			.await
+	}
+
+	/// The [`SceneLink`] the document's `links` holds, `None` when it holds
+	/// none or another member.
+	pub fn scene_link_member(&self) -> Option<SceneLink> {
+		self.links.as_ref().and_then(SceneLink::from_union)
 	}
 
 	/// Refuse a document over [`BUDGET`](Self::BUDGET), naming the page at
@@ -163,6 +222,16 @@ mod test {
 		}
 	}
 
+	/// The fixture post as the listed page at `path`, served by no package
+	/// document.
+	fn page(path: &FwdPath) -> SyndicationPage {
+		SyndicationPage {
+			path: path.clone(),
+			meta: meta(),
+			route: Entity::PLACEHOLDER,
+		}
+	}
+
 	/// A router serving the fixture post at `blog/full-stack-bevy`, an image
 	/// in its body and a cover in its frontmatter, the media in its public repo
 	/// store.
@@ -223,8 +292,7 @@ mod test {
 						let document = StandardSiteDocument::render(
 							&publication,
 							harvest_uri(),
-							&path,
-							&meta(),
+							&page(&path),
 							&live,
 						)
 						.await?;
@@ -334,6 +402,90 @@ mod test {
 			.xpect_eq(vec![Value::str("/media/photo.png")]);
 	}
 
+	/// A page a package document serves links the scene record it compiled
+	/// into, as its copy in the publication's public repo, the rkey and cid
+	/// the package record names, beside its `content` as it was. A page no
+	/// document serves links nothing.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn links_the_scene_record_of_a_package_page() {
+		let mut world = syndication_world(Some("https://beet.org"));
+		let router = test_package::load_files(&mut world, &[
+			("main.bsx", "<Router><RoutesDir/></Router>"),
+			(
+				"blog/full-stack-bevy.md",
+				"+++\ntitle = \"Full Stack Bevy\"\ncreated = \"2025-07-11\"\n+++\n\nA **post**.",
+			),
+		])
+		.await;
+		let document = fwd_path!("blog/full-stack-bevy.md");
+		let route = world
+			.query::<(Entity, &ScenePage)>()
+			.iter(&world)
+			.find(|(_, page)| page.document == document)
+			.unwrap()
+			.0;
+		let record = world
+			.with_state::<LinkedPackageQuery, _>(|linked| linked.get(route))
+			.unwrap()
+			.package()
+			.scenes()
+			.0[&document]
+			.record
+			.clone();
+		// compiled into the package's space, linked as its public copy
+		(record.uri.scope() == &RepoScope::Public).xpect_false();
+
+		let page = SyndicationPage {
+			path: fwd_path!("blog/full-stack-bevy"),
+			meta: post("Full Stack Bevy", "2025-07-11"),
+			route,
+		};
+		let document = world
+			.run_async_then(async move |world| {
+				let publication = harvest();
+				LivePage::scoped(
+					&world.entity(router),
+					publication.request(&page.path),
+					async |live| {
+						StandardSiteDocument::render(
+							&publication,
+							harvest_uri(),
+							&page,
+							&live,
+						)
+						.await
+					},
+				)
+				.await
+			})
+			.await
+			.unwrap();
+		let link = document.scene_link_member().unwrap();
+		link.clone().xpect_eq(SceneLink::published(
+			&record,
+			harvest_uri().did().clone(),
+		));
+		link.uri.scope().xpect_eq(RepoScope::Public);
+		link.uri.collection().xpect_eq(SceneRecord::COLLECTION);
+		link.uri.rkey().xpect_eq(record.uri.rkey().clone());
+		document
+			.content
+			.unwrap()
+			.r#type()
+			.clone()
+			.xpect_eq(SceneBody::NSID);
+
+		// the fixture post is a function route, served by no document
+		let (mut world, router) = site().await;
+		publish(&mut world, router, None)
+			.await
+			.unwrap()
+			.0
+			.links
+			.xpect_none();
+	}
+
 	/// The document stored as the DAG-CBOR block a record is and read back,
 	/// its `content` parsed into a fresh world, renders the html the page's
 	/// own content does, byte for byte: the reader's half of the format.
@@ -353,8 +505,7 @@ mod test {
 						let document = StandardSiteDocument::render(
 							&publication,
 							harvest_uri(),
-							&path,
-							&meta(),
+							&page(&path),
 							&live,
 						)
 						.await?;

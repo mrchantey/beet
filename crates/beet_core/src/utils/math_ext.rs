@@ -60,9 +60,24 @@ mod test {
 	#[crate::test]
 	fn agrees_with_std() {
 		for x in [
-			0., -0., 0.4, 0.5, 0.49999999999999994, 1.5, 2.5, -2.5, -0.5,
-			1.25, -1.25, 1e15 + 0.5, 4503599627370495.5, 9007199254740993.,
-			f64::MAX, f64::MIN, f64::INFINITY, f64::NEG_INFINITY,
+			0.,
+			-0.,
+			0.4,
+			0.5,
+			0.49999999999999994,
+			1.5,
+			2.5,
+			-2.5,
+			-0.5,
+			1.25,
+			-1.25,
+			1e15 + 0.5,
+			4503599627370495.5,
+			9007199254740993.,
+			f64::MAX,
+			f64::MIN,
+			f64::INFINITY,
+			f64::NEG_INFINITY,
 		] {
 			trunc(x).to_bits().xpect_eq(x.trunc().to_bits());
 			round(x).to_bits().xpect_eq(x.round().to_bits());

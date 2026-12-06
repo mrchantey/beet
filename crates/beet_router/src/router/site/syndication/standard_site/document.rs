@@ -62,8 +62,9 @@ pub struct StandardSiteDocument {
 	/// The topics the post belongs to, without a leading `#`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub tags: Vec<SmolStr>,
-	/// Relationships to external resources, a union the lexicon defines no
-	/// member of yet.
+	/// Relationships to external resources, an open union the lexicon
+	/// defines no member of: beet writes a `SceneLink`, the scene record its
+	/// post compiled into.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub links: Option<OpenUnion>,
 	/// The post's self labels, effectively content warnings.
@@ -94,7 +95,7 @@ impl StandardSiteDocument {
 	///
 	/// What the publish step derives rather than reads is left empty for it to
 	/// fill: the body forms (`text_content`, `content`), the uploaded
-	/// `cover_image` (all three [`render`](Self::render)'s), the
+	/// `cover_image` and the scene `links` (each `render`'s), the
 	/// `contributors` its authors resolve to and the announcement's
 	/// `bsky_post_ref`.
 	///

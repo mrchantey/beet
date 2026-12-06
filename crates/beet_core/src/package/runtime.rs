@@ -59,11 +59,13 @@ pub struct Runtime {
 	pub platform: Platform,
 	/// The binary crate's cargo features it is built with.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub features: Vec<SmolStr>,
 	/// The crates a document may verify against, the shape
 	/// [`CrateRegistration`] carries, written by the compiler.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub crates: BTreeMap<SmolStr, RuntimeCrate>,
 }
@@ -168,10 +170,12 @@ pub struct RuntimeCrate {
 	pub version: Version,
 	/// Its enabled features.
 	#[serde(default)]
+	#[reflect(@OnMissing::Zero)]
 	pub features: Vec<SmolStr>,
 	/// Whether it is the binary crate, which an unprefixed requirement
 	/// (`feature:web`) resolves to.
 	#[serde(default, skip_serializing_if = "core::ops::Not::not")]
+	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub primary: bool,
 }
@@ -216,7 +220,7 @@ impl RuntimeCrate {
 	Serialize,
 	Deserialize,
 )]
-#[reflect(Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize, @Platform::wire_schema())]
 #[serde(try_from = "SmolStr", into = "SmolStr")]
 pub enum Platform {
 	/// A browser: a wasm module and its js glue.
@@ -272,6 +276,22 @@ impl Platform {
 			Self::MacosArm64 => "aarch64-apple-darwin",
 			Self::Esp32 => "xtensa-esp32-none-elf",
 		}
+	}
+
+	/// The schema of how it is written, one name per variant, which its
+	/// reflected variant names are not.
+	fn wire_schema() -> ValueSchema {
+		ValueSchema::Enum(EnumSchema {
+			name: Some("Platform".into()),
+			description: None,
+			variants: Self::ALL
+				.iter()
+				.map(|platform| VariantSchema {
+					name: platform.as_str().into(),
+					payload: None,
+				})
+				.collect(),
+		})
 	}
 
 	/// How it is written, the name of its directory under a runtime's.
@@ -421,7 +441,6 @@ pub struct RuntimeRef {
 	Deserialize,
 )]
 #[reflect(Component, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum BootPolicy {
 	/// No runtime: the page is what the server rendered.
 	#[default]

@@ -1,0 +1,844 @@
+{
+  "defs": {
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
+          "org.beet.core#branch": {
+            "ref": "org.beet.core#branch",
+            "type": "ref"
+          },
+          "org.beet.core#dependencies": {
+            "ref": "org.beet.core#dependencies",
+            "type": "ref"
+          },
+          "org.beet.core#entryDocument": {
+            "ref": "org.beet.core#entryDocument",
+            "type": "ref"
+          },
+          "org.beet.core#exportRuntimes": {
+            "ref": "org.beet.core#exportRuntimes",
+            "type": "ref"
+          },
+          "org.beet.core#exports": {
+            "ref": "org.beet.core#exports",
+            "type": "ref"
+          },
+          "org.beet.core#files": {
+            "ref": "org.beet.core#files",
+            "type": "ref"
+          },
+          "org.beet.core#package": {
+            "ref": "org.beet.core#package",
+            "type": "ref"
+          },
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance",
+          "org.beet.core#branch"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.branch",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "blobRef": {
+      "type": "blob"
+    },
+    "branch": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "name"
+      ],
+      "type": "object"
+    },
+    "dependencies": {
+      "description": "A map of string keys to `org.beet.core#dependency`.",
+      "properties": {},
+      "type": "object"
+    },
+    "dependency": {
+      "nullable": [
+        "alias",
+        "package",
+        "path",
+        "resolved"
+      ],
+      "properties": {
+        "alias": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "resolved": {
+          "ref": "org.beet.core#resolvedDependency",
+          "type": "ref"
+        },
+        "runtime_priority": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "documentSchema": {
+      "nullable": [
+        "default",
+        "description"
+      ],
+      "properties": {
+        "default": {
+          "type": "unknown"
+        },
+        "description": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "unknown"
+        }
+      },
+      "required": [
+        "schema"
+      ],
+      "type": "object"
+    },
+    "duration": {
+      "properties": {
+        "nanos": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "secs": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "secs",
+        "nanos"
+      ],
+      "type": "object"
+    },
+    "edit": {
+      "properties": {
+        "compiled": {
+          "ref": "org.beet.core#sceneRef",
+          "type": "ref"
+        },
+        "diagnostics": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "edited_from": {
+          "ref": "com.atproto.repo.strongRef",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "edited_from",
+        "compiled"
+      ],
+      "type": "object"
+    },
+    "edits": {
+      "description": "A map of string keys to `org.beet.core#edit`.",
+      "properties": {},
+      "type": "object"
+    },
+    "entryDocument": {
+      "type": "string"
+    },
+    "entryRuntimes": {
+      "description": "A map of string keys to `org.beet.core#runtimeRef`.",
+      "properties": {},
+      "type": "object"
+    },
+    "entrySecrets": {
+      "items": {
+        "ref": "org.beet.core#secrets",
+        "type": "ref"
+      },
+      "type": "array"
+    },
+    "exportRuntimes": {
+      "items": {
+        "ref": "org.beet.core#runtime",
+        "type": "ref"
+      },
+      "type": "array"
+    },
+    "exports": {
+      "description": "A map of string keys to strings.",
+      "properties": {},
+      "type": "object"
+    },
+    "files": {
+      "description": "A map of string keys to blobs.",
+      "properties": {},
+      "type": "object"
+    },
+    "float": {
+      "description": "A float, as the shortest decimal reading back to the same 64 bit float, `NaN`, `inf`, `-inf` and `-0` included.",
+      "properties": {
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "home": {
+      "properties": {
+        "package": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "package"
+      ],
+      "type": "object"
+    },
+    "import": {
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "from"
+      ],
+      "type": "object"
+    },
+    "importEdge": {
+      "properties": {
+        "instance": {
+          "type": "boolean"
+        },
+        "kind": {
+          "knownValues": [
+            "Eager",
+            "Preload",
+            "Lazy"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "imports": {
+      "description": "A map of string keys to `org.beet.core#importEdge`.",
+      "properties": {},
+      "type": "object"
+    },
+    "loadSet": {
+      "nullable": [
+        "requires"
+      ],
+      "properties": {
+        "blobs": {
+          "items": {
+            "format": "cid",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "boot": {
+          "knownValues": [
+            "Never",
+            "Intent",
+            "Immediate"
+          ],
+          "type": "string"
+        },
+        "requires": {
+          "type": "string"
+        },
+        "scenes": {
+          "items": {
+            "format": "cid",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "scenes"
+      ],
+      "type": "object"
+    },
+    "loadSets": {
+      "description": "A map of string keys to `org.beet.core#loadSet`.",
+      "properties": {},
+      "type": "object"
+    },
+    "package": {
+      "properties": {
+        "imports": {
+          "items": {
+            "ref": "org.beet.core#import",
+            "type": "ref"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "provenance": {
+      "nullable": [
+        "ttl"
+      ],
+      "properties": {
+        "created": {
+          "format": "datetime",
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "description": "One key naming the variant, one of `File`, `Record`, `Url`, `Value`, holding its payload.",
+            "type": "unknown"
+          },
+          "type": "array"
+        },
+        "ttl": {
+          "ref": "org.beet.core#duration",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "created"
+      ],
+      "type": "object"
+    },
+    "requireCfg": {
+      "properties": {
+        "cfg": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cfg"
+      ],
+      "type": "object"
+    },
+    "resolvedDependency": {
+      "properties": {
+        "did": {
+          "format": "did",
+          "type": "string"
+        },
+        "record": {
+          "ref": "com.atproto.repo.strongRef",
+          "type": "ref"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "did",
+        "version",
+        "record"
+      ],
+      "type": "object"
+    },
+    "runtime": {
+      "properties": {
+        "crates": {
+          "description": "A map of string keys to `org.beet.core#runtimeCrate`.",
+          "type": "unknown"
+        },
+        "features": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "platform": {
+          "knownValues": [
+            "browser",
+            "linux-x64",
+            "linux-arm64",
+            "macos-arm64",
+            "esp32"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "platform"
+      ],
+      "type": "object"
+    },
+    "runtimeCrate": {
+      "properties": {
+        "features": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "runtimeNeed": {
+      "knownValues": [
+        "Never",
+        "Intent",
+        "Immediate"
+      ],
+      "type": "string"
+    },
+    "runtimeRef": {
+      "nullable": [
+        "dependency"
+      ],
+      "properties": {
+        "dependency": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "sceneRef": {
+      "properties": {
+        "heads": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "meta": {
+          "type": "unknown"
+        },
+        "record": {
+          "ref": "com.atproto.repo.strongRef",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "record"
+      ],
+      "type": "object"
+    },
+    "scenes": {
+      "description": "A map of string keys to `org.beet.core#sceneRef`.",
+      "properties": {},
+      "type": "object"
+    },
+    "secrets": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "path"
+      ],
+      "type": "object"
+    },
+    "sourceBranch": {
+      "properties": {
+        "cid": {
+          "format": "cid",
+          "type": "string"
+        },
+        "uri": {
+          "format": "at-uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "cid"
+      ],
+      "type": "object"
+    }
+  },
+  "id": "org.beet.core",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "tid",
+      "record": {
+        "properties": {
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.entity",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "literal:self",
+      "record": {
+        "properties": {
+          "org.beet.core#home": {
+            "ref": "org.beet.core#home",
+            "type": "ref"
+          },
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance",
+          "org.beet.core#home"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.home",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
+          "org.beet.core#branch": {
+            "ref": "org.beet.core#branch",
+            "type": "ref"
+          },
+          "org.beet.core#dependencies": {
+            "ref": "org.beet.core#dependencies",
+            "type": "ref"
+          },
+          "org.beet.core#edits": {
+            "ref": "org.beet.core#edits",
+            "type": "ref"
+          },
+          "org.beet.core#entryDocument": {
+            "ref": "org.beet.core#entryDocument",
+            "type": "ref"
+          },
+          "org.beet.core#entryRuntimes": {
+            "ref": "org.beet.core#entryRuntimes",
+            "type": "ref"
+          },
+          "org.beet.core#entrySecrets": {
+            "ref": "org.beet.core#entrySecrets",
+            "type": "ref"
+          },
+          "org.beet.core#exportRuntimes": {
+            "ref": "org.beet.core#exportRuntimes",
+            "type": "ref"
+          },
+          "org.beet.core#exports": {
+            "ref": "org.beet.core#exports",
+            "type": "ref"
+          },
+          "org.beet.core#files": {
+            "ref": "org.beet.core#files",
+            "type": "ref"
+          },
+          "org.beet.core#loadSets": {
+            "ref": "org.beet.core#loadSets",
+            "type": "ref"
+          },
+          "org.beet.core#package": {
+            "ref": "org.beet.core#package",
+            "type": "ref"
+          },
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          },
+          "org.beet.core#requireCfg": {
+            "ref": "org.beet.core#requireCfg",
+            "type": "ref"
+          },
+          "org.beet.core#scenes": {
+            "ref": "org.beet.core#scenes",
+            "type": "ref"
+          },
+          "org.beet.core#sourceBranch": {
+            "ref": "org.beet.core#sourceBranch",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance",
+          "org.beet.core#branch",
+          "org.beet.core#sourceBranch"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.package",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
+          "org.beet.core#branch": {
+            "ref": "org.beet.core#branch",
+            "type": "ref"
+          },
+          "org.beet.core#dependencies": {
+            "ref": "org.beet.core#dependencies",
+            "type": "ref"
+          },
+          "org.beet.core#edits": {
+            "ref": "org.beet.core#edits",
+            "type": "ref"
+          },
+          "org.beet.core#entryDocument": {
+            "ref": "org.beet.core#entryDocument",
+            "type": "ref"
+          },
+          "org.beet.core#entryRuntimes": {
+            "ref": "org.beet.core#entryRuntimes",
+            "type": "ref"
+          },
+          "org.beet.core#entrySecrets": {
+            "ref": "org.beet.core#entrySecrets",
+            "type": "ref"
+          },
+          "org.beet.core#exportRuntimes": {
+            "ref": "org.beet.core#exportRuntimes",
+            "type": "ref"
+          },
+          "org.beet.core#exports": {
+            "ref": "org.beet.core#exports",
+            "type": "ref"
+          },
+          "org.beet.core#files": {
+            "ref": "org.beet.core#files",
+            "type": "ref"
+          },
+          "org.beet.core#loadSets": {
+            "ref": "org.beet.core#loadSets",
+            "type": "ref"
+          },
+          "org.beet.core#package": {
+            "ref": "org.beet.core#package",
+            "type": "ref"
+          },
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          },
+          "org.beet.core#requireCfg": {
+            "ref": "org.beet.core#requireCfg",
+            "type": "ref"
+          },
+          "org.beet.core#scenes": {
+            "ref": "org.beet.core#scenes",
+            "type": "ref"
+          },
+          "org.beet.core#sourceBranch": {
+            "ref": "org.beet.core#sourceBranch",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance",
+          "org.beet.core#package",
+          "org.beet.core#sourceBranch"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.release",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "body": {
+      "description": "A beet scene: its resources and entities, each a map of components keyed by Rust type path.",
+      "properties": {
+        "entities": {
+          "description": "Each entity's components keyed by Rust type path, by entity key, the root `0`, in key order: shortest first, then bytewise.",
+          "type": "unknown"
+        },
+        "resources": {
+          "description": "The scene's resources, components keyed by Rust type path.",
+          "type": "unknown"
+        }
+      },
+      "type": "object"
+    },
+    "link": {
+      "properties": {
+        "cid": {
+          "format": "cid",
+          "type": "string"
+        },
+        "uri": {
+          "format": "at-uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "cid"
+      ],
+      "type": "object"
+    },
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
+          "org.beet.core#blobRef": {
+            "ref": "org.beet.core#blobRef",
+            "type": "ref"
+          },
+          "org.beet.core#dependencies": {
+            "ref": "org.beet.core#dependencies",
+            "type": "ref"
+          },
+          "org.beet.core#documentSchema": {
+            "ref": "org.beet.core#documentSchema",
+            "type": "ref"
+          },
+          "org.beet.core#entrySecrets": {
+            "ref": "org.beet.core#entrySecrets",
+            "type": "ref"
+          },
+          "org.beet.core#exportRuntimes": {
+            "ref": "org.beet.core#exportRuntimes",
+            "type": "ref"
+          },
+          "org.beet.core#exports": {
+            "ref": "org.beet.core#exports",
+            "type": "ref"
+          },
+          "org.beet.core#imports": {
+            "ref": "org.beet.core#imports",
+            "type": "ref"
+          },
+          "org.beet.core#package": {
+            "ref": "org.beet.core#package",
+            "type": "ref"
+          },
+          "org.beet.core#provenance": {
+            "ref": "org.beet.core#provenance",
+            "type": "ref"
+          },
+          "org.beet.core#requireCfg": {
+            "ref": "org.beet.core#requireCfg",
+            "type": "ref"
+          },
+          "org.beet.core#runtimeNeed": {
+            "ref": "org.beet.core#runtimeNeed",
+            "type": "ref"
+          }
+        },
+        "required": [
+          "org.beet.core#provenance",
+          "org.beet.core#blobRef"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    }
+  },
+  "id": "org.beet.scene",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "collections": [
+        "org.beet.branch",
+        "org.beet.package",
+        "org.beet.release",
+        "org.beet.scene",
+        "org.beet.entity"
+      ],
+      "key": "any",
+      "title": "Beet package",
+      "type": "space"
+    }
+  },
+  "id": "org.beet.space.package",
+  "lexicon": 1
+}

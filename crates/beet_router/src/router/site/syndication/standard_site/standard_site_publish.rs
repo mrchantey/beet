@@ -132,8 +132,10 @@ impl StandardSitePublish {
 		{
 			icon.upload(&publishing.pds).await?;
 		}
-		// the tones of the publishing route's own theme
-		let entity = caller.id();
+		// the tones of the theme covering the declaration, the one its pages
+		// are served under, never the publishing verb's, which may sit
+		// outside the served router
+		let entity = publishing.entity;
 		let tones = caller
 			.world()
 			.with(move |world: &mut World| {
@@ -194,8 +196,7 @@ impl StandardSitePublish {
 				let rendered = StandardSiteDocument::render(
 					&publication,
 					site,
-					&page.path,
-					&page.meta,
+					&page,
 					&live,
 				)
 				.await?;

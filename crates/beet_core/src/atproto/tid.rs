@@ -23,6 +23,7 @@ use crate::prelude::*;
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(@ValueSchema::string_format(StringFormat::Tid))]
 pub struct Tid(u64);
 
 impl Tid {

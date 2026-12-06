@@ -220,8 +220,8 @@ it, and the audit never loads another entry's tree to learn what it holds. The
 example audits those names itself (`<ZoneAudit names={[..]}/>`, `just
 beetmania audit --stage=prod`), so a stray under them is still found.
 
-    just site-social deploy --stage=prod   # publish the handle records
-    just site-social probe --stage=prod    # after the claim: does each handle resolve
+    just site-social deploy --stage=prod   # publish the handle and lexicon records
+    just site-social probe --stage=prod    # after the claim: does each handle, and each lexicon, resolve
     just site-audit --stage=prod           # the zone holds exactly what we declare
 
     just beet-deploy [--stage=prod]        # the package: site, shared (and its asset push), social, in that order
@@ -250,6 +250,20 @@ identifiers, not secrets, declared as spreads on the root `<Router>` below and
 resolved by ancestry. The social stack and the audit need only the Cloudflare
 token (plus AWS for the social stack's state bucket).
 
+## The lexicons
+
+Every beet record names its lexicon in `$type`, `org.beet.package`, and
+`beet.org` publishes them so a stranger resolves each: generated from the
+types that write the records (`LexiconSet::beet`), one
+`com.atproto.lexicon.schema` record per lexicon in `beet.org`'s public repo.
+An NSID resolves through its authority alone, never a parent domain, so the
+social stack's `<AtprotoLexiconBlock/>` declares `_lexicon.beet.org` and, for
+the package space type `org.beet.space.package`, `_lexicon.space.beet.org`,
+both naming `beet.org`. `social/publish` converges the lexicons before the
+blog's records, and `social/probe` resolves each as a stranger does. A change
+to them is rehearsed on `examples/beetmania` first, under
+`org.beet.beetmania.*`.
+
 ## The publication
 
 The blog is a standard.site publication on `beet.org`'s public repo, one document per
@@ -257,7 +271,9 @@ dated post, each crediting its author and, once announced, pointing at the
 Bluesky post whose replies are its comments. Each document's `content` is the
 post itself as a beet scene (`org.beet.scene#body`, the default, so the
 declaration names nothing): every entity and component of the post's own
-content, its images by url. `<StandardSitePub bx:ref="harvest">`
+content, its images by url. Its `links` carry the scene record the post
+compiled into (`org.beet.scene#link`), the copy a publish of the package puts
+in the same public repo. `<StandardSitePub bx:ref="harvest">`
 in the served router declares it; `social/publish` converges the public repo to it and
 rewrites the committed index the served site reads
 (`site/derived/standard-site.json`), so the index lands with the next deploy or
@@ -646,9 +662,15 @@ binary serves the records and the comments (`atproto`).
 			     `CloudflareZone` declared on the root. -->
 			<AtprotoHandleBlock domain="beet.org" dns_stage="prod"
 				accounts={[$beet_org, $pete]}/>
-			<!-- the blog's records on `beet.org`'s public repo, published on purpose
-			     and one post at a time, see "The publication" above -->
+			<!-- beet's lexicons, `org.beet.*`, published by `beet.org`: one
+			     TXT record per authority, `_lexicon.beet.org` and
+			     `_lexicon.space.beet.org`, see "The lexicons" above -->
+			<AtprotoLexiconBlock domain="beet.org" dns_stage="prod" account={$beet_org}/>
+			<!-- the lexicons, then the blog's records on `beet.org`'s public
+			     repo, published on purpose and one post at a time, see "The
+			     publication" above -->
 			<Route path="publish" {(ExchangeSequence, PublicationRef($harvest))}>
+				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
 				<StandardSiteAnnounce/>
 				<StandardSiteIndexWrite/>
@@ -660,6 +682,7 @@ binary serves the records and the comments (`atproto`).
 			     holds, run once a deploy serves the index `publish` wrote. -->
 			<Route path="probe" {ExchangeSequence}>
 				<AtprotoHandleProbe/>
+				<AtprotoLexiconProbe/>
 				<StandardSiteProbe {PublicationRef($harvest)}/>
 			</Route>
 		</Stack>
@@ -681,7 +704,7 @@ binary serves the records and the comments (`atproto`).
 			{name:"beetmania.beet.org", record_type:"",
 				reason:"beetmania's hostname, declared and audited by examples/beetmania"},
 			{name:"*.beetmania.beet.org", record_type:"",
-				reason:"beetmania's handle record and certificate validation records, declared and audited by examples/beetmania"},
+				reason:"beetmania's handle record, its rehearsal lexicon records and certificate validation records, declared and audited by examples/beetmania"},
 			{name:"_atproto.beetlover.beet.org", record_type:"TXT",
 				reason:"the handle of beetmania's contributor account, declared and audited by examples/beetmania"},
 		]}/>
