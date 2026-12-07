@@ -89,7 +89,7 @@ pub struct BootstrapConfig {
 	/// The cid the package record `package` names must have, refusing to run
 	/// any other: a deployed process runs exactly the release its deploy
 	/// published.
-	pub package_cid: Option<SmolStr>,
+	pub package_cid: Option<Cid>,
 	/// The local store the package store is forked into: reads fall through to
 	/// the package store, writes land here, so a process on a remote one forks
 	/// rather than writes back. Absent, a browser whose package store is remote
@@ -110,24 +110,20 @@ pub struct BootstrapConfig {
 	/// The ssh listener port.
 	pub ssh_port: Option<u16>,
 	/// The infrastructure stage this process runs in, defaulting to `dev`.
-	pub stage: SmolStr,
+	pub stage: StageName,
 	/// Whether services resolve locally or against the cloud, defaulting to
 	/// `local`.
 	pub service_access: ServiceAccess,
-	/// This deployment's unique id.
-	pub deploy_id: Option<SmolStr>,
-	/// This deployment's timestamp.
-	pub deploy_timestamp: Option<SmolStr>,
 	/// Force TLS on or off, overriding the managed-platform detection; the
 	/// default of a declared `Tls`, which the server's `--tls` overlays.
 	pub tls: Option<bool>,
 	/// Where the cached dev certificate lives; the default of a declared
 	/// `Tls`, which the server's `--tls-dir` overlays.
-	pub tls_dir: Option<SmolStr>,
+	pub tls_dir: Option<SmolPath>,
 	/// Run terminal surfaces buffered, never touching the real tty.
 	pub headless: bool,
 	/// Capture the first window to this PNG and exit.
-	pub screenshot: Option<SmolStr>,
+	pub screenshot: Option<SmolPath>,
 	/// The frame the screenshot harness captures on.
 	pub screenshot_frame: Option<u32>,
 }
@@ -149,10 +145,8 @@ impl Default for BootstrapConfig {
 			host: None,
 			port: None,
 			ssh_port: None,
-			stage: Self::DEFAULT_STAGE.into(),
+			stage: default(),
 			service_access: default(),
-			deploy_id: None,
-			deploy_timestamp: None,
 			tls: None,
 			tls_dir: None,
 			headless: false,
@@ -163,12 +157,6 @@ impl Default for BootstrapConfig {
 }
 
 impl BootstrapConfig {
-	/// The stage an unqualified launch runs in. A deploy names its own stage on
-	/// either transport, so only a local run relies on this.
-	pub const DEFAULT_STAGE: &'static str = "dev";
-	/// The stage that turns on production behavior, ie dropping draft routes
-	/// from a static export.
-	pub const PROD_STAGE: &'static str = "prod";
 	/// The `type` of the `<script>` a served page carries its browser launch
 	/// in, see [`to_script`](Self::to_script).
 	pub const SCRIPT_TYPE: &'static str = "application/vnd.beet.bootstrap";
@@ -416,16 +404,16 @@ impl BootstrapConfig {
 		}
 	}
 
-	/// Whether this process runs in the [production stage](Self::PROD_STAGE), the
-	/// one stage that changes behavior rather than just naming resources (a
+	/// Whether this process runs in the [production stage](StageName::PROD),
+	/// the one stage that changes behavior rather than just naming resources (a
 	/// static export drops draft routes there).
-	pub fn is_prod(&self) -> bool { self.stage == Self::PROD_STAGE }
+	pub fn is_prod(&self) -> bool { self.stage.is_prod() }
 
-	/// The stage as a renderable value, `None` when it is
-	/// [`DEFAULT_STAGE`](Self::DEFAULT_STAGE): a field left at its default parses
-	/// back to that default anyway, so rendering it would only add noise.
+	/// The stage as a renderable value, `None` when it is the
+	/// [default](StageName::DEV): a field left at its default parses back to
+	/// that default anyway, so rendering it would only add noise.
 	fn rendered_stage(&self) -> Option<String> {
-		(self.stage != Self::DEFAULT_STAGE).then(|| self.stage.to_string())
+		(self.stage != StageName::default()).then(|| self.stage.to_string())
 	}
 
 	/// The service access as a renderable value, `None` when it is the default.
@@ -525,8 +513,6 @@ impl BootstrapConfig {
 		push("ssh_port", shown(self.ssh_port.as_ref()));
 		push("stage", self.rendered_stage());
 		push("service_access", self.rendered_service_access());
-		push("deploy_id", shown(self.deploy_id.as_ref()));
-		push("deploy_timestamp", shown(self.deploy_timestamp.as_ref()));
 		push("tls", shown(self.tls.as_ref()));
 		push("tls_dir", shown(self.tls_dir.as_ref()));
 		push("screenshot", shown(self.screenshot.as_ref()));
@@ -572,7 +558,7 @@ impl BootstrapConfig {
 	/// Split into the `(argv, env)` pair a platform encoder emits, each field on
 	/// its documented default channel: boot selection (the package store, the server
 	/// selection, the opening path) is visible on argv, ambient service config
-	/// (the bind address, the ports, the stage, the deploy identity) rides env.
+	/// (the bind address, the ports, the stage) rides env.
 	///
 	/// The dev-harness fields (`entry`, `watch`, `tls_dir`,
 	/// `headless`, `screenshot*`) belong to neither deploy channel and
@@ -593,8 +579,6 @@ impl BootstrapConfig {
 			ssh_port: self.ssh_port,
 			stage: self.stage,
 			service_access: self.service_access,
-			deploy_id: self.deploy_id,
-			deploy_timestamp: self.deploy_timestamp,
 			tls: self.tls,
 			..default()
 		};
@@ -747,7 +731,7 @@ mod test {
 			package: Some(
 				StoreUri::parse("s3://site?region=us-west-2").unwrap(),
 			),
-			package_cid: Some("bafyreirelease".into()),
+			package_cid: Some(Cid::raw(b"release")),
 			store_fork: Some(StoreUri::parse("fs:/tmp/fork").unwrap()),
 			watch: true,
 			server: Some(ServerFilter::new("http,ssh")),
@@ -755,10 +739,8 @@ mod test {
 			host: Some("0.0.0.0".parse().unwrap()),
 			port: Some(8337),
 			ssh_port: Some(2222),
-			stage: "prod".into(),
+			stage: StageName::PROD,
 			service_access: ServiceAccess::Remote,
-			deploy_id: Some("019823ff-0000-7000-8000-000000000000".into()),
-			deploy_timestamp: Some("2026-08-09T00:00:00Z".into()),
 			tls: Some(true),
 			tls_dir: Some("/tmp/tls".into()),
 			headless: true,
@@ -809,7 +791,7 @@ mod test {
 	#[crate::test]
 	fn defaulted_fields_render_only_when_named() {
 		BootstrapConfig {
-			stage: "staging".into(),
+			stage: StageName::parse("staging").unwrap(),
 			service_access: ServiceAccess::Remote,
 			..default()
 		}
@@ -885,10 +867,11 @@ mod test {
 	#[crate::test]
 	fn splits_channels() {
 		let (argv, env) = full().split_channels();
-		argv.to_argv().unwrap().join(" ").xpect_eq(
-			"--package=s3://site?region=us-west-2 --package-cid=bafyreirelease \
+		argv.to_argv().unwrap().join(" ").xpect_eq(format!(
+			"--package=s3://site?region=us-west-2 --package-cid={} \
 			 --store-fork=fs:/tmp/fork --server=http,ssh --path=/docs",
-		);
+			Cid::raw(b"release")
+		));
 		env.to_env()
 			.iter()
 			.map(|(key, _)| key.as_str())
@@ -899,8 +882,6 @@ mod test {
 				"BEET_SSH_PORT",
 				"BEET_STAGE",
 				"BEET_SERVICE_ACCESS",
-				"BEET_DEPLOY_ID",
-				"BEET_DEPLOY_TIMESTAMP",
 				"BEET_TLS",
 			]);
 	}
@@ -924,6 +905,15 @@ mod test {
 			.to_string()
 			.xpect_contains("invalid param `--host`")
 			.xpect_contains("`BEET_HOST`");
+		// a typed knob refuses at launch what it would only refuse later
+		parse_argv("--package-cid=bafyreirelease")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("invalid param `--package-cid`");
+		parse_argv("--stage=Prod")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("is no stage name");
 	}
 
 	/// A repeated knob is last wins, so a route run as this launch overrides

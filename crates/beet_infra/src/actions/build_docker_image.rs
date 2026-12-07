@@ -78,20 +78,9 @@ pub async fn BuildDockerImage(
 		.await??;
 
 	// the runtime's blob, exactly the bytes the release names
-	let (_, blob) =
-		served.runtime(Platform::LinuxX64, block.runtime().as_ref())?;
-	let bytes = BlobStore::from_uri(served.store())?
-		.get(&ServedRelease::blob_key(&blob))
+	let (blob, bytes) = served
+		.runtime_bytes(Platform::LinuxX64, block.runtime().as_ref())
 		.await?;
-	let found = Cid::new(blob.cid.codec(), &bytes);
-	if found != blob.cid {
-		bevybail!(
-			"{} names the runtime blob {}, but the store answers bytes \
-			 hashing to {found}",
-			served.describe(),
-			blob.cid
-		);
-	}
 	info!("building docker image for {}", served.describe());
 
 	// setup dockerfile directory

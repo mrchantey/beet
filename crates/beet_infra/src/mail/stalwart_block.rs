@@ -104,7 +104,7 @@ pub struct StalwartBlock {
 	/// infrastructure and touches no record at all. Empty means no guard,
 	/// which is right for a stack whose domain nothing else serves.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<SmolStr>,
+	dns_stage: Option<StageName>,
 	instance_type: SmolStr,
 	/// Root EBS volume size in GB, encrypted gp3.
 	volume_gb: i64,
@@ -2034,7 +2034,7 @@ mod tests {
 	/// The Sydney stack every test renders against, zoned for `beetmash.com`
 	/// with the account the box's cold store names.
 	fn sydney_stack() -> (Stack, AwsRegion, CloudflareZone, CloudflareAccount) {
-		sydney_stage(BootstrapConfig::DEFAULT_STAGE)
+		sydney_stage("dev")
 	}
 
 	/// [`sydney_stack`] deployed to `stage`.
@@ -2042,7 +2042,8 @@ mod tests {
 		stage: &str,
 	) -> (Stack, AwsRegion, CloudflareZone, CloudflareAccount) {
 		(
-			Stack::new("beet_infra").with_stage(stage),
+			Stack::new("beet_infra")
+				.with_stage(StageName::parse(stage).unwrap()),
 			AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 			CloudflareZone::new("beetmash.com", Stack::TEST_ZONE_ID),
 			CloudflareAccount::new("acct123"),
@@ -2116,10 +2117,7 @@ mod tests {
 			// and the unit it caps is Stalwart's, not beet's
 			.xpect_contains("systemctl show stalwart -p MainPID")
 			// nothing in it can abort the boot
-			.xpect_contains("setup_memory || echo")
-			// no beet release pointer here, so no deploy field to carry
-			.xnot()
-			.xpect_contains("BEET_DEPLOY_ID=");
+			.xpect_contains("setup_memory || echo");
 		// installed BEFORE the unit it caps, so Stalwart has swap from its first
 		// second rather than from whenever cloud-init reaches the tail
 		let (swap, unit) = (
@@ -2207,10 +2205,7 @@ mod tests {
 	#[beet_core::test]
 	fn code_only_deploy_renders_one_box() {
 		let (deployment, _dir) = Deployment::default_local();
-		let second = deployment
-			.clone()
-			.with_deploy_id(uuid_ext::now_v7())
-			.with_deploy_timestamp("2026-08-27T00:00:00Z".to_string());
+		let second = deployment.clone().with_deploy_id(uuid_ext::now_v7());
 		// [`RenderScope::test_render_stack`] mints its own deployment, so this
 		// render seeds the schedule with the caller's directly
 		let render = |deployment: &Deployment| {
@@ -2507,10 +2502,8 @@ mod tests {
 	/// while the attachment remains replaceable with the cattle box.
 	#[beet_core::test]
 	fn production_data_volume_and_replaceable_attachment_are_protected() {
-		let (stack, _deployment, config) = build_config_at(
-			&mail_box(),
-			sydney_stage(BootstrapConfig::PROD_STAGE),
-		);
+		let (stack, _deployment, config) =
+			build_config_at(&mail_box(), sydney_stage("prod"));
 		let volume = resource(&config, "aws_ebs_volume");
 		// the subnet's zone by reference, never a second literal: a volume in a
 		// zone the box is not in is an attachment that fails at apply
@@ -2625,7 +2618,7 @@ mod tests {
 
 		let (_stack, _deployment, config) = build_config_at(
 			&mail_box().with_data_volume_protected(false),
-			sydney_stage(BootstrapConfig::PROD_STAGE),
+			sydney_stage("prod"),
 		);
 		let volume = resource(&config, "aws_ebs_volume");
 		volume["final_snapshot"].as_bool().unwrap().xpect_false();

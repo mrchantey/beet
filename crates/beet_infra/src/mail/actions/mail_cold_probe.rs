@@ -447,7 +447,7 @@ mod tests {
 	#[beet_core::test]
 	fn the_export_must_name_this_stack() {
 		let stack = Stack::new("beetmash-mail")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default());
 		let mut document = SecretsDocument::default();
 		MailColdProbe::check_origin(&document, &stack)
@@ -456,7 +456,7 @@ mod tests {
 			.xpect_contains("no origin");
 		let origin = SecretsOrigin {
 			app: "beetmash-mail".into(),
-			stage: "drill".into(),
+			stage: StageName::parse("drill").unwrap(),
 			region: None,
 			provider: "ssm".into(),
 			exported: Timestamp::UNIX_EPOCH,
@@ -469,7 +469,7 @@ mod tests {
 				"`beetmash-mail--drill`, not this stack `beetmash-mail--prod`",
 			);
 		document.origin = Some(SecretsOrigin {
-			stage: "prod".into(),
+			stage: StageName::PROD,
 			..origin
 		});
 		MailColdProbe::check_origin(&document, &stack).unwrap();

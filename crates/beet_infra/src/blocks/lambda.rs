@@ -258,7 +258,6 @@ impl LambdaBlock {
 				},
 			)
 			.await??;
-		let store = BlobStore::from_uri(served.store())?;
 		for (block, dir) in functions {
 			let (_, blob) =
 				served.runtime(Platform::LinuxX64, block.runtime.as_ref())?;
@@ -266,16 +265,9 @@ impl LambdaBlock {
 			if fs_ext::exists(&zip)? {
 				continue;
 			}
-			let bytes = store.get(&ServedRelease::blob_key(&blob)).await?;
-			let found = Cid::new(blob.cid.codec(), &bytes);
-			if found != blob.cid {
-				bevybail!(
-					"{} names the runtime blob {}, but the store answers \
-					 bytes hashing to {found}",
-					served.describe(),
-					blob.cid
-				);
-			}
+			let (_, bytes) = served
+				.runtime_bytes(Platform::LinuxX64, block.runtime.as_ref())
+				.await?;
 			let staging = dir.join(format!("lambda/{}/staging", block.label));
 			fs_ext::remove(&staging).ok();
 			fs_ext::write(staging.join("beet"), &bytes)?;
@@ -910,7 +902,7 @@ mod tests {
 	fn injects_beet_stage_env() {
 		let (stack, region) = Stack::test_local();
 		let (scope, _dir) = RenderScope::test_render_stack(
-			(stack.with_stage("prod"), region),
+			(stack.with_stage(StageName::PROD), region),
 			|parent| {
 				parent.spawn(PackageStoreBlock::test_store());
 				parent.spawn(LambdaBlock::default());

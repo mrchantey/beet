@@ -2,7 +2,7 @@
 //! machinery that runs it.
 //!
 //! The DESCRIPTION compiles everywhere: a wasm consumer authors a
-//! [`ChildProcess`] (ie a [`BuildArtifact`]'s build command) it cannot itself
+//! [`ChildProcess`] (ie a deploy's runtime build) it cannot itself
 //! run, exactly as it authors a stack it cannot apply. Everything that touches
 //! `std::process` rides the `fs` feature and native targets.
 use crate::prelude::*;

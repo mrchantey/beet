@@ -87,7 +87,7 @@ The macro emits no constructors: where `Foo::new(..)` earns its keep, write a pl
 
 Metadata needs no declaration either. A macro cannot test a trait bound, so [`MaybeTyped`] probes `Self`, `In` and `Out` where the call is written and [`ActionMeta`] takes whatever came back: a doc description from a reflecting handler, a schema from a reflecting input or output. An action whose input is a `Request` and a generic one whose own type is not `Typed` both simply get less, with nothing to spell.
 
-Hand-written pairs remain permitted — the merge removes the *forced* two-type pattern, not the ability to write a provider. Two in the tree keep theirs and say why: `BuildArtifact`, whose type must exist in builds its action does not, and `BuildWasm`, whose fields are a patch base the request writes over through reflect rather than values bound once per call.
+Hand-written pairs remain permitted — the merge removes the *forced* two-type pattern, not the ability to write a provider. One in the tree keeps its own and says why: `BuildWasm`, whose fields are a patch base the request writes over through reflect rather than values bound once per call.
 
 ## Params: declare by taking
 

@@ -20,7 +20,7 @@ cycle 3: acted in 0.10s (show-image 0.07s | speak-text 0.10s | drive 0.07s)
 
 - The beet cli with the listed features, ie `cargo install --path crates/beet-cli --all-features` (each entry declares its requirements with `<RequireCfg>` and the command's `--features` verifies them, so a leaner install fails fast with the missing list).
 - `OPENAI_API_KEY` in `.env` (loaded automatically), used by the agent. To harden the sockets without a model, set `mock:true` on the `Robot`'s streamer in `agent.bsx` (`RobotStreamer{effort:ReasoningEffort::None, mock:true}`), which cycles canned `respond-multi-modal` calls and makes no network call.
-- Assets: `just beet-shared pull`, for the floor-photo fixtures, the fox model, and the perceive-act scene face images. (The website borrows the robot faces into `site/assets` through the `<DirCopy/>` manifest in `site/main.bsx`; this tree is where they are owned.)
+- Assets: `just beet-shared pull`, for the floor-photo fixtures, the fox model, and the perceive-act scene face images. (The website borrows the robot faces into `site/assets` through the `<StoreSync>` borrow in `site/main.bsx`; this tree is where they are owned.)
 - Optional: a Kokoro server on port 9000 speaking OpenAI's audio api (`/v1/audio/speech`), for spoken audio. The heads speak through `beet_av`'s speech seam, natively by the OpenAI audio provider at Kokoro's url, so without one each line is logged and skipped.
 
 ## v1: mock head and body

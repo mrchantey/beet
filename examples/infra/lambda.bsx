@@ -6,7 +6,7 @@ no custom domain). The package's `linux-x64` runtime is zipped as a
 `provided.al2023` function running the release its package store serves (the
 zip's `bootstrap` script launches it with `serve`, the example's command that IS
 the site, and its environment names the release and the cid it must hash to), so
-a change ships by re-running `sync`, which releases it under a new version. Run
+a change ships by re-running `sync`, which releases it as the next patch. Run
 `just beetmania assets` first, so the icons, link previews and images the site
 borrows and derives are in the tree it releases.
 

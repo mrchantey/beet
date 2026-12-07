@@ -155,7 +155,10 @@ impl TestDeploy {
 				parent.spawn(package_store_block());
 			})
 			.id();
-		if let Some(served) = ServedRelease::read(&self.package_store()).await?
+		if let Some(served) = ServedRelease::read(&PackageStoreReach::of_uri(
+			self.package_store(),
+		)?)
+		.await?
 		{
 			let decl = world
 				.query_filtered::<Entity, With<PackageStoreBlock>>()
@@ -169,9 +172,11 @@ impl TestDeploy {
 
 	/// Assert the stage serves `version`.
 	pub async fn verify_served(&self, version: &str) -> Result {
-		let served = ServedRelease::read(&self.package_store())
-			.await?
-			.ok_or_else(|| bevyhow!("the stage serves nothing"))?;
+		let served = ServedRelease::read(&PackageStoreReach::of_uri(
+			self.package_store(),
+		)?)
+		.await?
+		.ok_or_else(|| bevyhow!("the stage serves nothing"))?;
 		served.package().version.to_string().xpect_eq(version);
 		info!("the stage serves {}", served.describe());
 		Ok(())

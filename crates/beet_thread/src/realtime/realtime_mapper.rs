@@ -166,7 +166,10 @@ impl RealtimePriming {
 	fn call_id(id: &str) -> SmolStr {
 		match id.len() <= Self::MAX_CALL_ID {
 			true => id.into(),
-			false => format!("call_{:016x}", fs_ext::hash_string(id)).into(),
+			false => {
+				format!("call_{:016x}", digest_ext::stable_u64(id.as_bytes()))
+					.into()
+			}
 		}
 	}
 

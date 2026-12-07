@@ -66,7 +66,7 @@ pub struct AtprotoHandleBlock {
 	/// So a stage that is not this one publishes nothing. Empty means no guard,
 	/// which is right for a domain no other stage deploys.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<SmolStr>,
+	dns_stage: Option<StageName>,
 }
 
 impl AtprotoHandleBlock {
@@ -451,12 +451,22 @@ mod test {
 	#[beet_core::test]
 	fn only_the_owning_stage_publishes() {
 		let accounts = [("alice.example.com", ALICE)];
-		let owned = |block: AtprotoHandleBlock| block.with_dns_stage("prod");
-		rendered(Stack::new("atproto").with_stage("prod"), &accounts, owned)
-			.len()
-			.xpect_eq(1);
-		rendered(Stack::new("atproto").with_stage("drill"), &accounts, owned)
-			.xpect_eq(Vec::new());
+		let owned =
+			|block: AtprotoHandleBlock| block.with_dns_stage(StageName::PROD);
+		rendered(
+			Stack::new("atproto").with_stage(StageName::PROD),
+			&accounts,
+			owned,
+		)
+		.len()
+		.xpect_eq(1);
+		rendered(
+			Stack::new("atproto")
+				.with_stage(StageName::parse("drill").unwrap()),
+			&accounts,
+			owned,
+		)
+		.xpect_eq(Vec::new());
 	}
 
 	/// A typo is caught before any record exists, since the alternative is

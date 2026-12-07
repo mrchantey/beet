@@ -58,7 +58,10 @@
 //! refusal, since the edit is the user's version ([`Edit::diagnostics`]).
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a
-//! package record in the package's space, so a release may stay private.
+//! package record in the package's space, so a release may stay private, at
+//! its declared version, or for a deploy at the version picked from the
+//! releases already made, the declared one a floor
+//! ([`PackageReleaser::release_next`]).
 //! *Publish* copies a release to the account's public repo byte for byte with
 //! every scene and blob it names, so the copy's cid is the space's and the two
 //! agree exactly when their cids do; asked to, it also writes the account's

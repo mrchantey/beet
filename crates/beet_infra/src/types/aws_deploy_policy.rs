@@ -109,7 +109,7 @@ pub struct AwsDeployPolicy {
 	/// scoped to alongside `prod`. Collected rather than assumed: an app whose
 	/// only stage is `shared` gets its buckets protected too, where a
 	/// hard-coded `prod` named nothing that exists.
-	stages: BTreeSet<SmolStr>,
+	stages: BTreeSet<StageName>,
 	/// Whether every principal the app's stacks render already carries its
 	/// boundary. Until it does, the IAM statement is unconditioned, which is
 	/// the one-time state a migration passes through.
@@ -637,7 +637,7 @@ impl AwsDeployPolicy {
 	/// assumes a role with a code is the only principal that gets through.
 	///
 	/// Scoped to the stages this launch RENDERED, plus `prod` unconditionally
-	/// and minus [`DEFAULT_STAGE`](BootstrapConfig::DEFAULT_STAGE), one
+	/// and minus the [default stage](StageName::DEV), one
 	/// resource per stage. The rendered stages are what protects an app whose
 	/// only stage is `shared`: the assets buckets are a source of record and
 	/// not a mirror, and a hard-coded `--prod--` pattern named nothing that
@@ -687,9 +687,9 @@ impl AwsDeployPolicy {
 		let stages = self
 			.stages
 			.iter()
-			.map(SmolStr::as_str)
-			.chain([BootstrapConfig::PROD_STAGE])
-			.filter(|stage| *stage != BootstrapConfig::DEFAULT_STAGE)
+			.cloned()
+			.chain([StageName::PROD])
+			.filter(|stage| *stage != StageName::DEV)
 			.collect::<BTreeSet<_>>();
 		let mut per_stage = |template: &str| {
 			resources.extend(stages.iter().map(|stage| {
@@ -757,7 +757,7 @@ impl AwsDeployPolicy {
 					"BoolIfExists": { "aws:MultiFactorAuthPresent": "false" },
 					"StringEquals": { "aws:ResourceTag/Project": &self.app },
 					"StringNotEquals": {
-						"aws:ResourceTag/Stage": BootstrapConfig::DEFAULT_STAGE
+						"aws:ResourceTag/Stage": StageName::DEV.as_str()
 					},
 				},
 			})
@@ -793,7 +793,7 @@ impl AwsDeployPolicy {
 	pub(crate) fn test_lowered(app: &str, declared: &[&str]) -> Self {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(app).with_stage("prod"),
+				Stack::new(app).with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -847,7 +847,7 @@ mod test {
 	fn lowers_a_bucket_stack() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("my-egress").with_stage("prod"),
+				Stack::new("my-egress").with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -884,7 +884,7 @@ mod test {
 	fn the_secret_store_is_granted_without_a_rendered_parameter() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("my-egress").with_stage("prod"),
+				Stack::new("my-egress").with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -946,7 +946,8 @@ mod test {
 		let render = |stage: &str| {
 			let (scope, dir) = RenderScope::test_render_stack(
 				(
-					Stack::new("beet-site").with_stage(stage),
+					Stack::new("beet-site")
+						.with_stage(StageName::parse(stage).unwrap()),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {
@@ -1058,7 +1059,7 @@ mod test {
 		let document = |app: &str| {
 			let (scope, _dir) = RenderScope::test_render_stack(
 				(
-					Stack::new(app).with_stage("prod"),
+					Stack::new(app).with_stage(StageName::PROD),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {
@@ -1118,7 +1119,7 @@ mod test {
 	fn irreversible_prod_actions_need_mfa() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("my-egress").with_stage("prod"),
+				Stack::new("my-egress").with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -1201,7 +1202,7 @@ mod test {
 		deny["Condition"]["StringNotEquals"]["aws:ResourceTag/Stage"]
 			.as_str()
 			.unwrap()
-			.xpect_eq(BootstrapConfig::DEFAULT_STAGE);
+			.xpect_eq(StageName::DEV.as_str());
 		// and an app rendering no `ec2` carries no such statement
 		AwsDeployPolicy::new("site", "state")
 			.to_json()
@@ -1220,7 +1221,8 @@ mod test {
 		let render = |stage: &str| {
 			let (scope, dir) = RenderScope::test_render_stack(
 				(
-					Stack::new("beet-site").with_stage(stage),
+					Stack::new("beet-site")
+						.with_stage(StageName::parse(stage).unwrap()),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {
@@ -1280,8 +1282,7 @@ mod test {
 	fn the_disposable_stage_is_never_irreversible() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("beet-site")
-					.with_stage(BootstrapConfig::DEFAULT_STAGE),
+				Stack::new("beet-site").with_stage(StageName::DEV),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {

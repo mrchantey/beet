@@ -163,13 +163,13 @@ impl DeployCredential {
 		world: &mut World,
 	) -> Result<Vec<(ResolvedStack, Deployment, terra::Config)>> {
 		let launch = BootstrapConfig::get().stage.clone();
-		let prod = SmolStr::new(BootstrapConfig::PROD_STAGE);
+		let prod = StageName::PROD;
 		let mut stages = vec![launch];
 		if !stages.contains(&prod) {
 			stages.push(prod);
 		}
 		let mut rendered = Vec::new();
-		let mut seen = HashSet::<(SmolStr, SmolStr)>::default();
+		let mut seen = HashSet::<(SmolStr, StageName)>::default();
 		for stage in stages {
 			for scope in RenderScope::render_all_at(world, &stage)? {
 				let (stack, deployment, config) = scope.finish()?;
@@ -520,7 +520,7 @@ mod test {
 		world.init_resource::<PackageConfig>();
 		world.spawn((Stack::new("app"), AwsRegion::new("us-west-2")));
 		world.spawn((
-			Stack::new("assets").with_stage("shared"),
+			Stack::new("assets").with_stage(StageName::SHARED),
 			AwsRegion::new("us-west-2"),
 		));
 		let mut rendered = DeployCredential::render_stages(&mut world)

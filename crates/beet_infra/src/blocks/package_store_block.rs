@@ -111,6 +111,104 @@ impl PackageStoreDecl {
 			.map(ServedRelease::bootstrap)
 			.unwrap_or_default()
 	}
+
+	/// The store as this deploy reaches it. Its own uri where a deploy can
+	/// dial it, ie an `s3://` bucket. A declaration carrying a
+	/// [`CloudflareAccess`] over a bucket is an R2 bucket its computes read
+	/// through a binding or a pair of their own, so the deploy reaches it
+	/// over R2's S3 api as the deploy token's pair, at the stack's account.
+	///
+	/// ## Errors
+	/// Errors when the store has no backend in this build, and for an R2
+	/// bucket when the stack declares no account or the token derives no
+	/// pair.
+	pub async fn reach(&self, world: &AsyncWorld) -> Result<PackageStoreReach> {
+		let entity = self.entity;
+		let r2 = world
+			.with_state::<(Query<&CloudflareAccess>, Query<EntityRef>, StackQuery), _>(
+				move |(access, entities, stacks)| -> Result<_> {
+					let Ok(access) = access.get(entity) else {
+						return Ok(None);
+					};
+					let Some(bucket) = access.bucket(entities.get(entity)?)
+					else {
+						return Ok(None);
+					};
+					let account =
+						stacks.resolve(entity).cloudflare_account()?.clone();
+					(access.clone(), account, bucket).xsome().xok()
+				},
+			)
+			.await?;
+		let store = match r2 {
+			None => BlobStore::from_uri(self.root())?,
+			#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
+			Some((access, account, bucket)) => {
+				let (access_key, secret_key) =
+					access.r2_credentials(account.id()).await?;
+				BlobStore::new(
+					S3Store::r2(account.id(), bucket).with_credentials(
+						AwsCredentials::new(access_key, secret_key),
+					),
+				)
+			}
+			#[cfg(not(all(feature = "deploy", not(target_arch = "wasm32"))))]
+			Some((_, _, bucket)) => bevybail!(
+				"the package store `{bucket}` is an R2 bucket, which only a \
+				 deploy build reaches"
+			),
+		};
+		PackageStoreReach::new(self.root().clone(), store).xok()
+	}
+}
+
+/// A package store as a deploy reaches it: the uri its computes boot from,
+/// and the store the deploy reads and writes through. The two name one
+/// bucket, but a Worker reads its bucket through a binding no deploy can
+/// dial, so a deploy may reach it another way
+/// ([`PackageStoreDecl::reach`]). Two are equal when they name the same uri.
+#[derive(Debug, Clone)]
+pub struct PackageStoreReach {
+	/// The store as its computes boot from it.
+	uri: StoreUri,
+	/// The store as the deploy reads and writes it.
+	store: BlobStore,
+}
+
+impl PartialEq for PackageStoreReach {
+	fn eq(&self, other: &Self) -> bool { self.uri == other.uri }
+}
+
+impl PackageStoreReach {
+	/// A store computes boot from as `uri` and a deploy reaches as `store`.
+	pub fn new(uri: StoreUri, store: BlobStore) -> Self { Self { uri, store } }
+
+	/// A store a deploy reaches as its computes do, by `uri`.
+	///
+	/// ## Errors
+	/// Errors when this build has no backend for the store.
+	pub fn of_uri(uri: StoreUri) -> Result<Self> {
+		let store = BlobStore::from_uri(&uri)?;
+		Self::new(uri, store).xok()
+	}
+
+	/// The store as its computes boot from it.
+	pub fn uri(&self) -> &StoreUri { &self.uri }
+
+	/// The store as the deploy reads and writes it.
+	pub fn store(&self) -> &BlobStore { &self.store }
+
+	/// The account's public repo laid out in the store by [`EmulatorPds`],
+	/// answering for [`ServedRelease::did`].
+	pub fn repo(&self) -> Pds {
+		Pds::new(EmulatorPds::new(ServedRelease::did(), self.store.clone()))
+	}
+}
+
+impl core::fmt::Display for PackageStoreReach {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		self.uri.fmt(f)
+	}
 }
 
 #[cfg(test)]
@@ -212,17 +310,6 @@ impl PackageStoreQuery<'_, '_> {
 	/// launch pushed or rolled back to is the one baked.
 	pub fn bootstrap(&self, entity: Entity) -> Result<BootstrapConfig> {
 		self.get(entity)?.bootstrap().xok()
-	}
-
-	/// What a process reading the stack's package store as a source
-	/// directory is launched with, its uri as `--package`: a Worker's, which
-	/// compiles the sources its bucket holds rather than booting a release.
-	pub fn source_bootstrap(&self, entity: Entity) -> Result<BootstrapConfig> {
-		BootstrapConfig {
-			package: Some(self.get(entity)?.root().clone()),
-			..default()
-		}
-		.xok()
 	}
 }
 

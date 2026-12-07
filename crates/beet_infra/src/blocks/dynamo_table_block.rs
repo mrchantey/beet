@@ -205,7 +205,7 @@ mod test {
 		world.init_resource::<PackageConfig>();
 		let stack = world
 			.spawn((
-				Stack::new("app").with_stage("prod"),
+				Stack::new("app").with_stage(StageName::PROD),
 				AwsRegion::new("eu-west-1"),
 				children![DynamoTableBlock::new("analytics")],
 			))

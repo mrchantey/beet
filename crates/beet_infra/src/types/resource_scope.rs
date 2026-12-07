@@ -86,7 +86,7 @@ impl RenderScope {
 	/// override removed again whatever the render answers.
 	pub fn render_all_at(
 		world: &mut World,
-		stage: &SmolStr,
+		stage: &StageName,
 	) -> Result<Vec<Self>> {
 		let previous = world.remove_resource::<RenderStage>();
 		world.insert_resource(RenderStage(stage.clone()));

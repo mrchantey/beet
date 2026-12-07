@@ -53,7 +53,7 @@ pub struct RuntimeBoundary {
 	app: SmolStr,
 	/// The stage, since the content is one stage's and the names it grants are
 	/// that stage's alone.
-	stage: SmolStr,
+	stage: StageName,
 	/// The unioned statements, in render order, deduplicated by everything but
 	/// their `Sid`.
 	statements: Vec<Value>,
@@ -120,10 +120,10 @@ impl RuntimeBoundary {
 		&[("aws_lambda_function", "lambda", "function")];
 
 	/// A boundary for one stage of `app`.
-	pub fn new(app: impl Into<SmolStr>, stage: impl Into<SmolStr>) -> Self {
+	pub fn new(app: impl Into<SmolStr>, stage: StageName) -> Self {
 		Self {
 			app: app.into(),
-			stage: stage.into(),
+			stage,
 			statements: Vec::new(),
 		}
 	}
@@ -538,7 +538,7 @@ mod test {
 	fn a_bucket_only_stack_has_no_boundary() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("my-egress").with_stage("prod"),
+				Stack::new("my-egress").with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -548,7 +548,7 @@ mod test {
 			},
 		);
 		let (_stack, _deployment, config) = scope.finish().unwrap();
-		RuntimeBoundary::new("my-egress", "prod")
+		RuntimeBoundary::new("my-egress", StageName::PROD)
 			.lower(&config)
 			.unwrap()
 			.is_empty()
@@ -586,7 +586,7 @@ mod test {
 			// the declaration lands at the launch's stage, as at build
 			world.flush();
 			let (stack, _deployment, config) =
-				RenderScope::render_all_at(&mut world, &"prod".into())
+				RenderScope::render_all_at(&mut world, &StageName::PROD)
 					.unwrap()
 					.pop()
 					.unwrap()
@@ -607,7 +607,8 @@ mod test {
 			.as_str()
 			.xpect_contains("arn:aws:s3:::app--prod--package");
 		// what a prod launch resolves
-		from_any_launch.xpect_eq(prod(Stack::new("app").with_stage("prod")));
+		from_any_launch
+			.xpect_eq(prod(Stack::new("app").with_stage(StageName::PROD)));
 	}
 
 	/// The union is a set: two principals of one app routinely read the same
@@ -620,7 +621,7 @@ mod test {
 			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		});
 		let (_stack, _deployment, config) = scope.finish().unwrap();
-		let once = RuntimeBoundary::new("beet-site", "prod")
+		let once = RuntimeBoundary::new("beet-site", StageName::PROD)
 			.lower(&config)
 			.unwrap();
 		// lowering the same render twice adds nothing
@@ -683,7 +684,7 @@ mod test {
 				}),
 			)
 			.unwrap();
-		RuntimeBoundary::new("app", "prod")
+		RuntimeBoundary::new("app", StageName::PROD)
 			.lower(&config)
 			.unwrap_err()
 			.to_string()
@@ -716,7 +717,7 @@ mod test {
 				)
 				.unwrap();
 		}
-		let document = RuntimeBoundary::new("app", "prod")
+		let document = RuntimeBoundary::new("app", StageName::PROD)
 			.lower(&config)
 			.unwrap()
 			.to_json();
