@@ -333,7 +333,7 @@ fn list_marker(
 	// the marker, so navigation lists read as links rather than bullets.
 	if ruleset
 		.resolve(li, ListStyleProp, &mut default())
-		.is_ok_and(|style| style == ListStyle::None)
+		.is_some_and(|style| style == ListStyle::None)
 	{
 		return None;
 	}
@@ -500,6 +500,29 @@ mod tests {
 	/// Render to plain text, collapsing the flex buffer to trimmed lines.
 	fn render(bundle: impl Bundle) -> String {
 		FlexBuffer::render_oneshot_plain(40, bundle).trim_lines()
+	}
+
+	/// Whether each `<li>` in `world` carries a [`Marker`].
+	fn li_markers(world: &mut World) -> Vec<bool> {
+		world
+			.query::<(&Element, Has<Marker>)>()
+			.iter(world)
+			.filter(|(element, _)| element.tag() == "li")
+			.map(|(_, has_marker)| has_marker)
+			.collect()
+	}
+
+	/// Decorations are for a charcell surface to paint, so a world with none
+	/// (an html render) decorates nothing until one exists.
+	#[beet_core::test]
+	fn decorates_only_with_a_surface() {
+		let mut world = CharcellPlugin::world();
+		world.spawn(rsx! { <ul><li>"alpha"</li></ul> });
+		world.run_schedule(PostParseTree);
+		li_markers(&mut world).xpect_eq(vec![false]);
+		world.spawn(FlexBuffer::new(10));
+		world.run_schedule(PostParseTree);
+		li_markers(&mut world).xpect_eq(vec![true]);
 	}
 
 	#[beet_core::test]

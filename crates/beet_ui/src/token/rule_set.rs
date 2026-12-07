@@ -331,9 +331,11 @@ impl RuleSet {
 /// Within-pass cascade memo, owned by [`resolve_styles`] and fresh each pass so
 /// no stale value leaks across frames. Three caches collapse the cost:
 ///
-/// - `values`: `(Entity, Token)` -> resolved [`Value`] (`None` = no match). An
-///   inherited token re-walked for every descendant becomes a single map hit
-///   instead of another ancestor walk, the fix for the O(n²) inheritance blowup.
+/// - `values`: `(Entity, TokenKey)` -> resolved [`Value`] (`None` = no match),
+///   keyed by the token's unique key rather than the whole [`Token`] so a hit
+///   hashes no schema. An inherited token re-walked for every descendant
+///   becomes a single map hit instead of another ancestor walk, the fix for
+///   the O(n²) inheritance blowup.
 /// - `matched_rules`: nearest-element [`Entity`] -> the rules whose selector
 ///   matches it. Resolving an element touches ~30 properties; without this
 ///   each would re-scan all rules, so this runs the selector scan once per
@@ -348,7 +350,7 @@ pub struct CascadeMemo {
 	/// entity -> the [`Medium`] it renders under, the nearest self or
 	/// ancestor declaring one, so the surface walk runs once per entity.
 	mediums: HashMap<Entity, Medium>,
-	values: HashMap<(Entity, Token), Option<Value>>,
+	values: HashMap<(Entity, TokenKey), Option<Value>>,
 	/// element -> each matching rule as its layer's scope entity and its
 	/// index in that layer, outermost layer first, in source order.
 	matched_rules: HashMap<Entity, Vec<(Entity, usize)>>,
@@ -400,38 +402,42 @@ pub struct RuleSetQuery<'w, 's> {
 }
 
 impl RuleSetQuery<'_, '_> {
-	/// Resolve `token` for `entity`, memoizing the result in `memo`. The cache
-	/// collapses the inheritance ancestor walk (and `:root` fallback) so each
-	/// `(entity, token)` is cascaded once per pass.
+	/// Resolve `token` for `entity`, memoizing the result in `memo`, `None`
+	/// when nothing declares it. The cache collapses the inheritance ancestor
+	/// walk (and `:root` fallback) so each `(entity, token)` is cascaded once
+	/// per pass. Like an invalid CSS declaration, a value that is not a
+	/// `T::Value` resolves as none.
 	pub fn resolve<T>(
 		&self,
 		entity: Entity,
 		token: T,
 		memo: &mut CascadeMemo,
-	) -> Result<T::Value>
+	) -> Option<T::Value>
 	where
 		T: TypedToken + Into<Token>,
 		T::Value: DeserializeOwned,
 	{
-		self.resolve_untyped(entity, &token.into(), memo)
-			.and_then(|value| value.into_serde::<T::Value>())
+		self.resolve_untyped(entity, &token.into(), memo)?
+			.into_serde::<T::Value>()
+			.ok()
 	}
+
+	/// [`Self::resolve`] without the value's type, `None` when nothing
+	/// declares `token`.
 	pub fn resolve_untyped(
 		&self,
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
-	) -> Result<Value> {
+	) -> Option<Value> {
 		// inheritance re-walks the same `(ancestor, token)` for every descendant,
 		// so a cache hit here is what turns the cascade from O(n²) back to O(n).
-		let key = (entity, token.clone());
+		let key = (entity, token.key().clone());
 		if let Some(cached) = memo.values.get(&key) {
-			return cached.clone().ok_or_else(|| {
-				bevyhow!("no matching rule for token `{token}`")
-			});
+			return cached.clone();
 		}
 		let resolved = self.resolve_untyped_uncached(entity, token, memo);
-		memo.values.insert(key, resolved.as_ref().ok().cloned());
+		memo.values.insert(key, resolved.clone());
 		resolved
 	}
 
@@ -440,31 +446,29 @@ impl RuleSetQuery<'_, '_> {
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
-	) -> Result<Value> {
-		match self.cascade(entity, token, memo) {
-			Ok(value) => self.follow(entity, value, memo),
-			Err(err) => {
-				// inherited tokens search ancestors before the root fallback:
-				// a transcluded entity (the target of a [`Portal`]) inherits from
-				// the holder that renders it in place, not from its `ChildOf`
-				// spawn location, so the cascade (eg the color scheme) crosses
-				// the transclusion boundary.
-				if token.is_inherited()
-					&& let Some(ancestor) = self.tree.visual_parent(entity)
-				{
-					self.resolve_untyped(ancestor, token, memo)
-				} else if let Some(media) = memo.media
-					&& let Some(scheme) = media.scheme()
-					&& let Ok(value) =
-						self.scheme_value(entity, *scheme, &media, token, memo)
-				{
-					// the stated scheme's class rules, as if the root carried it
-					self.follow(entity, value, memo)
-				} else {
-					// fall back to the `:root` default declarations
-					self.resolve_default(entity, token, memo).map_err(|_| err)
-				}
-			}
+	) -> Option<Value> {
+		if let Some(value) = self.cascade(entity, token, memo) {
+			return self.follow(entity, value, memo);
+		}
+		// inherited tokens search ancestors before the root fallback:
+		// a transcluded entity (the target of a [`Portal`]) inherits from
+		// the holder that renders it in place, not from its `ChildOf`
+		// spawn location, so the cascade (eg the color scheme) crosses
+		// the transclusion boundary.
+		if token.is_inherited()
+			&& let Some(ancestor) = self.tree.visual_parent(entity)
+		{
+			self.resolve_untyped(ancestor, token, memo)
+		} else if let Some(media) = memo.media
+			&& let Some(scheme) = media.scheme()
+			&& let Some(value) =
+				self.scheme_value(entity, *scheme, &media, token, memo)
+		{
+			// the stated scheme's class rules, as if the root carried it
+			self.follow(entity, value, memo)
+		} else {
+			// fall back to the `:root` default declarations
+			self.resolve_default(entity, token, memo)
 		}
 	}
 
@@ -475,9 +479,9 @@ impl RuleSetQuery<'_, '_> {
 		entity: Entity,
 		value: &TokenValue,
 		memo: &mut CascadeMemo,
-	) -> Result<Value> {
+	) -> Option<Value> {
 		match value {
-			TokenValue::Value(value) => value.value().clone().xok(),
+			TokenValue::Value(value) => value.value().clone().xsome(),
 			TokenValue::Token(next) => {
 				let next = next.clone();
 				self.resolve_untyped(entity, &next, memo)
@@ -527,18 +531,17 @@ impl RuleSetQuery<'_, '_> {
 		&self,
 		matched: &[(Entity, usize)],
 		key: &Token,
-	) -> Result<&TokenValue> {
+	) -> Option<&TokenValue> {
 		matched
 			.iter()
 			.filter_map(|&(scope, index)| {
 				let rule = self.layer(scope)?.rule(index);
-				rule.get(key).ok().map(|value| {
+				rule.get(key).ok().flatten().map(|value| {
 					((*rule.origin(), rule.selector().specificity()), value)
 				})
 			})
 			.reduce(|best, next| if next.0 >= best.0 { next } else { best })
 			.map(|(_, value)| value)
-			.ok_or_else(|| bevyhow!("no matching rule for token `{key}`"))
 	}
 
 	/// The winning declaration of `key` among `scheme`'s class rules matching
@@ -551,7 +554,7 @@ impl RuleSetQuery<'_, '_> {
 		media: &MediaContext,
 		key: &Token,
 		memo: &mut CascadeMemo,
-	) -> Result<&TokenValue> {
+	) -> Option<&TokenValue> {
 		let matched = self
 			.layers(entity, memo)
 			.into_iter()
@@ -669,27 +672,25 @@ impl RuleSetQuery<'_, '_> {
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
-	) -> Result<Value> {
+	) -> Option<Value> {
 		let value = self
 			.layers(entity, memo)
 			.into_iter()
 			.rev()
 			.filter_map(|scope| self.layer(scope))
-			.find_map(|layer| layer.default_rule().get(token).ok())
-			.ok_or_else(|| {
-				bevyhow!("no `:root` default for token `{token}`")
-			})?;
+			.find_map(|layer| layer.default_rule().get(token).ok().flatten())?;
 		self.follow(entity, value, memo)
 	}
 
 	/// The winning declaration of `token` among the rules matching `entity`'s
-	/// nearest element in its layers, the `:root` defaults aside.
+	/// nearest element in its layers, the `:root` defaults aside, `None` when
+	/// none declares it or `entity` is under no element.
 	pub fn cascade<'a>(
 		&'a self,
 		entity: Entity,
 		token: &Token,
 		memo: &mut CascadeMemo,
-	) -> Result<&'a TokenValue> {
+	) -> Option<&'a TokenValue> {
 		// fast path: once an entity's nearest element and that element's matched
 		// rules are cached, skip the `get_in_ancestors` walk and `ElementView`
 		// build entirely (the common case across an entity's ~30 properties).
@@ -700,7 +701,7 @@ impl RuleSetQuery<'_, '_> {
 		}
 		// cold path: resolve the nearest ancestor element (handling text and
 		// fragment nodes) and the rules matching it, caching both.
-		let el = self.element_query.get_in_ancestors(entity)?;
+		let el = self.element_query.get_in_ancestors(entity).ok()?;
 		memo.nearest_element.insert(entity, el.entity);
 		// only a combinator rule (`main > *`) needs the ancestor chain, and only
 		// a width-gated rule needs the surface viewport, so resolve each lazily
@@ -741,6 +742,7 @@ mod tests {
 
 	token!(Foo, u32);
 	token!(Bar, u32);
+	token!(Unset, u32);
 
 	#[beet_core::test]
 	fn cascade() {
@@ -769,7 +771,7 @@ mod tests {
 		// `Bar` lives only in the `:root` default rule, which `cascade` excludes ...
 		entity
 			.with_state::<RuleSetQuery, _>(|entity, query| {
-				query.cascade(entity, &Bar.into(), &mut default()).is_err()
+				query.cascade(entity, &Bar.into(), &mut default()).is_none()
 			})
 			.xpect_true();
 
@@ -780,6 +782,37 @@ mod tests {
 			})
 			.unwrap()
 			.xpect_eq(3u32.into());
+	}
+
+	/// A token nothing declares resolves to `None` at every step, a rule's
+	/// own lookup included, while a rule declaring it under another schema
+	/// is still an error.
+	#[beet_core::test]
+	fn miss_answers_none() {
+		let rule = Rule::new().with_value(Bar, 1u32);
+		rule.get(&Unset.into()).unwrap().xpect_none();
+		let bar: Token = Bar.into();
+		rule.get(&Token::new(
+			bar.key().clone(),
+			ValueSchema::type_ref::<bool>(),
+		))
+		.xpect_err();
+
+		let mut world = CorePlugin::world();
+		world
+			.global_mut()
+			.insert((RuleSet::default().with_value(Bar, 3u32).unwrap(),));
+		let entity = world.spawn(rsx! { <div/> }).id();
+		world.with_state::<RuleSetQuery, _>(|query| {
+			let memo = &mut default();
+			query.cascade(entity, &Unset.into(), memo).xpect_none();
+			query
+				.resolve_untyped(entity, &Unset.into(), memo)
+				.xpect_none();
+			// a second miss reads the memo, still `None`
+			query.resolve(entity, Unset, memo).xpect_none();
+			query.resolve(entity, Bar, memo).xpect_eq(Some(3));
+		});
 	}
 
 	/// The entity of the sole element with `tag`.
@@ -797,7 +830,7 @@ mod tests {
 	/// ancestor fallback can't be mistaken for a combinator match.
 	fn selects(world: &mut World, entity: Entity) -> bool {
 		world.with_state::<RuleSetQuery, _>(|query| {
-			query.cascade(entity, &Foo.into(), &mut default()).is_ok()
+			query.cascade(entity, &Foo.into(), &mut default()).is_some()
 		})
 	}
 
@@ -884,7 +917,7 @@ mod tests {
 					&Foo.into(),
 					&mut CascadeMemo::for_media(MediaContext::new(medium)),
 				)
-				.is_ok()
+				.is_some()
 		});
 		(live, stated)
 	}
@@ -936,7 +969,7 @@ mod tests {
 							),
 						),
 					)
-					.is_ok()
+					.is_some()
 			})
 		};
 		resolves(&mut world, 602.).xpect_true();

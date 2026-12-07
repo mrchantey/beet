@@ -183,11 +183,13 @@ impl ThemeTones {
 			ColorScheme::Light => themes::light_scheme(),
 			ColorScheme::Dark => themes::dark_scheme(),
 		};
-		match roles.get(&role.into())? {
-			TokenValue::Token(tone) => Rule::new()
+		let role = role.into();
+		match roles.get(&role)? {
+			Some(TokenValue::Token(tone)) => Rule::new()
 				.with_extend(self.declarations())
 				.get_typed::<Color>(tone),
-			TokenValue::Value(value) => value.into_typed::<Color>(),
+			Some(TokenValue::Value(value)) => value.into_typed::<Color>(),
+			None => bevybail!("`{role}` is not a color role of the scheme"),
 		}
 	}
 

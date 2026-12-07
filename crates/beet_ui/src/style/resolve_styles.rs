@@ -247,9 +247,9 @@ fn resolve_visual(
 	entity: Entity,
 	memo: &mut CascadeMemo,
 ) -> Result<VisualStyle> {
-	let foreground = query.resolve(entity, ForegroundColor, memo).ok();
-	let background = query.resolve(entity, BackgroundColor, memo).ok();
-	let decoration_color = query.resolve(entity, DecorationColor, memo).ok();
+	let foreground = query.resolve(entity, ForegroundColor, memo);
+	let background = query.resolve(entity, BackgroundColor, memo);
+	let decoration_color = query.resolve(entity, DecorationColor, memo);
 	let decoration_line = query
 		.resolve(entity, DecorationLineProp, memo)
 		.unwrap_or_default();
@@ -343,7 +343,7 @@ fn resolve_layout(
 	let flex_shrink = query
 		.resolve(entity, FlexShrinkProp, memo)
 		.unwrap_or(LayoutStyle::DEFAULT.flex_shrink);
-	let flex_basis = query.resolve(entity, FlexBasisProp, memo).ok();
+	let flex_basis = query.resolve(entity, FlexBasisProp, memo);
 	let flex_order = query
 		.resolve(entity, FlexOrderProp, memo)
 		.unwrap_or_default();
@@ -433,12 +433,12 @@ fn resolve_position(
 	PositionStyle {
 		position,
 		inset: [
-			query.resolve(entity, InsetTop, memo).ok(),
-			query.resolve(entity, InsetRight, memo).ok(),
-			query.resolve(entity, InsetBottom, memo).ok(),
-			query.resolve(entity, InsetLeft, memo).ok(),
+			query.resolve(entity, InsetTop, memo),
+			query.resolve(entity, InsetRight, memo),
+			query.resolve(entity, InsetBottom, memo),
+			query.resolve(entity, InsetLeft, memo),
 		],
-		z_index: query.resolve(entity, ZIndexProp, memo).ok(),
+		z_index: query.resolve(entity, ZIndexProp, memo),
 		try_fallbacks: query
 			.resolve(entity, PositionTryProp, memo)
 			.unwrap_or_default(),
@@ -455,7 +455,7 @@ fn resolve_scrollbar(
 		.resolve(entity, ScrollbarWidthProp, memo)
 		.unwrap_or_default();
 	// scrollbar-color sets both thumb and track; absent leaves renderer defaults.
-	let color = query.resolve(entity, ScrollbarColorProp, memo).ok();
+	let color = query.resolve(entity, ScrollbarColorProp, memo);
 	ScrollbarStyle {
 		thumb: color.map(|c| c.thumb),
 		track: color.map(|c| c.track),
@@ -488,13 +488,12 @@ fn resolve_box(
 ) -> Result<BoxStyle> {
 	let padding = query.resolve(entity, Padding, memo).unwrap_or_default();
 	let margin = query.resolve(entity, MarginProp, memo).unwrap_or_default();
-	let border_color = query.resolve(entity, BorderColorProp, memo).ok();
+	let border_color = query.resolve(entity, BorderColorProp, memo);
 	// per-side border widths fall back to the uniform `border-width`, so a rule
 	// can reserve a single edge (eg `border-right`) or a full box.
-	let uniform = query.resolve(entity, OutlineWidth, memo).ok();
-	let resolve_side = |width: Result<Length>| {
-		width.ok().or(uniform).unwrap_or(Length::DEFAULT)
-	};
+	let uniform = query.resolve(entity, OutlineWidth, memo);
+	let resolve_side =
+		|width: Option<Length>| width.or(uniform).unwrap_or(Length::DEFAULT);
 	BoxStyle {
 		border_left: border_color,
 		border_right: border_color,
@@ -512,12 +511,12 @@ fn resolve_box(
 		},
 		margin,
 		padding,
-		width: query.resolve(entity, Width, memo).ok(),
-		min_width: query.resolve(entity, MinWidth, memo).ok(),
-		max_width: query.resolve(entity, MaxWidth, memo).ok(),
-		height: query.resolve(entity, Height, memo).ok(),
-		min_height: query.resolve(entity, MinHeight, memo).ok(),
-		max_height: query.resolve(entity, MaxHeight, memo).ok(),
+		width: query.resolve(entity, Width, memo),
+		min_width: query.resolve(entity, MinWidth, memo),
+		max_width: query.resolve(entity, MaxWidth, memo),
+		height: query.resolve(entity, Height, memo),
+		min_height: query.resolve(entity, MinHeight, memo),
+		max_height: query.resolve(entity, MaxHeight, memo),
 	}
 	.xok()
 }

@@ -496,8 +496,8 @@ mod test {
 		]));
 		// the declaration is a token-to-token binding to the Primary role
 		matches!(
-			rule.get(&common_props::BackgroundColor.into()).unwrap(),
-			TokenValue::Token(_)
+			rule.get(&common_props::BackgroundColor.into()),
+			Ok(Some(TokenValue::Token(_)))
 		)
 		.xpect_true();
 	}
@@ -510,6 +510,7 @@ mod test {
 			r#"<Rule class="mono" font-family="@token:TypefaceMono"/>"#,
 		);
 		rule.get(&common_props::FontFamilyProp.into())
+			.unwrap()
 			.unwrap()
 			.clone()
 			.xpect_eq(TokenValue::Token(typography::TypefaceMono.into()));

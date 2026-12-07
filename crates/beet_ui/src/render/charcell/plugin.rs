@@ -122,12 +122,19 @@ impl Plugin for CharcellPlugin {
 					.before(DiagramSet)
 					.before(ResolveStylesSet),
 			)
-			// decorations run after styles resolve, the paint pipeline after both
-			// decorations and the style transitions it reads displayed values from
+			// decorations run after styles resolve, and only while a charcell
+			// surface exists to paint them, so an html render pays nothing for
+			// them; the paint pipeline after both decorations and the style
+			// transitions it reads displayed values from
 			.configure_sets(
 				PostParseTree,
 				(
-					DecorateSet.after(ResolveStylesSet),
+					DecorateSet.after(ResolveStylesSet).run_if(
+						|double: Query<(), With<DoubleBuffer>>,
+						 flex: Query<(), With<FlexBuffer>>| {
+							!double.is_empty() || !flex.is_empty()
+						},
+					),
 					CharcellRenderSet
 						.after(DecorateSet)
 						.after(crate::style::AnimateStylesSet),
@@ -264,8 +271,9 @@ fn buffer_plugin<B: Component<Mutability = Mutable> + AsBuffer>(app: &mut App) {
 }
 
 /// [`PostParseTree`] set for post-resolve structural decorations: list/quote
-/// markers and hyperlinks. A natural extension point — add your own
-/// [`Marker`]-inserting systems here.
+/// markers and hyperlinks, run only while a charcell surface (a
+/// [`DoubleBuffer`] or [`FlexBuffer`]) exists. A natural extension point, add
+/// your own [`Marker`]-inserting systems here.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct DecorateSet;
 

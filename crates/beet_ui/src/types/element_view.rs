@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use core::cell::OnceCell;
 
 /// Read-only view of an element and its attributes, provided to
 /// [`NodeVisitor::visit_element`] for convenient attribute lookup.
@@ -23,6 +24,9 @@ pub struct ElementView<'a> {
 	/// own `Value` is binding state, never content, and a control's null is
 	/// nothing typed rather than the word "null".
 	pub value: Option<&'a Value>,
+	/// Every visible class name, split on first use so a view matched against
+	/// many selectors splits its `class` attribute once.
+	class_names: OnceCell<Vec<SmolStr>>,
 }
 
 pub enum TypedElementViewEnum<'a, Custom = ElementView<'a>> {
@@ -50,6 +54,7 @@ impl<'a> ElementView<'a> {
 			classes,
 			inner_text,
 			value,
+			class_names: OnceCell::new(),
 		}
 	}
 
@@ -151,31 +156,37 @@ impl<'a> ElementView<'a> {
 	}
 
 	pub fn contains_class(&self, class: &str) -> bool {
-		self.iter_classes().any(|c| c == class)
+		self.class_names().iter().any(|name| name == class)
 	}
 
 	/// `true` if any visible class matches the given [`ClassName`]. Prefer this
 	/// over [`Self::contains_class`] when asserting against the shared
 	/// class-name constants.
 	pub fn contains_class_name(&self, class: &ClassName) -> bool {
-		let selector = class.as_selector();
-		self.iter_classes().any(|c| c == selector)
+		self.contains_class(&class.as_selector())
 	}
 
-	/// Iterate every class name visible to selector matching, combining the
-	/// `class` attribute (a space-separated string *or* a list of strings, eg
-	/// `class={["color-box", "primary"]}`) with names stored in the [`Classes`]
-	/// component.
+	/// Iterate every class name visible to selector matching, see
+	/// [`Self::class_names`].
 	pub fn iter_classes(&self) -> impl Iterator<Item = SmolStr> + '_ {
-		let attr_classes = self
-			.attribute("class")
-			.map(|attr| class_attr_names(&attr.value))
-			.unwrap_or_default();
-		let entity_classes = self
-			.classes
-			.map(|c| c.iter().map(|n| n.as_selector()).collect::<Vec<_>>())
-			.unwrap_or_default();
-		attr_classes.into_iter().chain(entity_classes)
+		self.class_names().iter().cloned()
+	}
+
+	/// Every class name visible to selector matching, combining the `class`
+	/// attribute (a space-separated string *or* a list of strings, eg
+	/// `class={["color-box", "primary"]}`) with names stored in the [`Classes`]
+	/// component, collected once per view.
+	pub fn class_names(&self) -> &[SmolStr] {
+		self.class_names.get_or_init(|| {
+			let mut names = self
+				.attribute("class")
+				.map(|attr| class_attr_names(attr.value))
+				.unwrap_or_default();
+			if let Some(classes) = self.classes {
+				names.extend(classes.iter().map(ClassName::as_selector));
+			}
+			names
+		})
 	}
 
 	/// The one `class` attribute a sink writes: every visible class name

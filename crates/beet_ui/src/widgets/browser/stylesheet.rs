@@ -6,9 +6,12 @@
 //! so callers drop it into the document `<head>` instead of hand-assembling a
 //! `<style>{css}</style>` string. A rule registered after the bake (an async
 //! widget's inline rule, a `<Mermaid src>` pinning its picture's width once
-//! the file lands) reaches the sheet through [`refresh_stylesheets`].
+//! the file lands) reaches the sheet through [`refresh_stylesheets`], and a
+//! sheet spawned while no rule set changed reuses the last bake of its scope
+//! ([`StylesheetBakes`]), so a page per request does not rebuild the sheet.
 use crate::prelude::RuleSet;
 use crate::style::CssBuilder;
+use crate::style::CssTokenMap;
 use crate::style::FormatVariables;
 use crate::style::StyleQuery;
 use beet_core::prelude::*;
@@ -24,8 +27,10 @@ pub fn Stylesheet(
 	#[prop] minify: bool,
 	entity: Entity,
 	style: StyleQuery,
+	mut bakes: Option<ResMut<StylesheetBakes>>,
 ) -> impl Bundle {
-	let css = bake(&style, entity, minify);
+	let css =
+		StylesheetBakes::bake(bakes.as_deref_mut(), &style, entity, minify);
 	rsx! {
 		<style {BakedStylesheet { minify }}>{css}</style>
 	}
@@ -48,14 +53,61 @@ impl BakedStylesheet {
 	}
 }
 
-/// The rule set `entity` resolves as css, empty on a build failure (logged).
-fn bake(style: &StyleQuery, entity: Entity, minify: bool) -> String {
-	style
-		.build_css(entity, &BakedStylesheet::builder(minify))
-		.unwrap_or_else(|err| {
-			error!("Stylesheet: failed to build css: {err}");
-			String::new()
-		})
+/// The css each scope's sheet last baked, keyed by its layers
+/// ([`StyleQuery::layers`]) and `minify`, so a sheet spawned under rule sets
+/// unchanged since reuses it rather than re-baking the whole sheet.
+///
+/// Present only where [`refresh_stylesheets`] is scheduled, which empties it
+/// on the same `Changed<RuleSet>` (or [`CssTokenMap`] change) that re-bakes
+/// every live sheet, so a sheet built in the window before it runs is
+/// re-baked with the rest and a cached bake cannot go stale.
+#[derive(Default, Resource)]
+pub(crate) struct StylesheetBakes {
+	css: HashMap<(Vec<Entity>, bool), String>,
+	/// Bakes run, so a test can count them.
+	#[cfg(test)]
+	count: usize,
+}
+
+impl StylesheetBakes {
+	/// The css `entity` resolves, from `bakes` where it holds the scope's,
+	/// empty on a build failure (logged, never cached).
+	fn bake(
+		bakes: Option<&mut Self>,
+		style: &StyleQuery,
+		entity: Entity,
+		minify: bool,
+	) -> String {
+		let Some(bakes) = bakes else {
+			return Self::build(style, entity, minify).unwrap_or_default();
+		};
+		let key = (style.layers(entity), minify);
+		if let Some(css) = bakes.css.get(&key) {
+			return css.clone();
+		}
+		#[cfg(test)]
+		{
+			bakes.count += 1;
+		}
+		let Some(css) = Self::build(style, entity, minify) else {
+			return String::new();
+		};
+		bakes.css.insert(key, css.clone());
+		css
+	}
+
+	/// The rule set `entity` resolves as css, `None` on a build failure
+	/// (logged).
+	fn build(
+		style: &StyleQuery,
+		entity: Entity,
+		minify: bool,
+	) -> Option<String> {
+		style
+			.build_css(entity, &BakedStylesheet::builder(minify))
+			.map_err(|err| error!("Stylesheet: failed to build css: {err}"))
+			.ok()
+	}
 }
 
 /// Re-bake every [`BakedStylesheet`] when a rule set changed since this last
@@ -64,19 +116,31 @@ fn bake(style: &StyleQuery, entity: Entity, minify: bool) -> String {
 /// render, which builds a page between frames.
 pub(crate) fn refresh_stylesheets(
 	changed: Query<(), Changed<RuleSet>>,
+	css_map: Res<CssTokenMap>,
+	mut bakes: Option<ResMut<StylesheetBakes>>,
 	// the style query reads every `Value`, the bake lands after it
 	mut params: ParamSet<(StyleQuery, Query<&mut Value>)>,
 	sheets: Query<(Entity, &BakedStylesheet, &Children)>,
 ) {
-	if changed.is_empty() {
+	if changed.is_empty() && !css_map.is_changed() {
 		return;
+	}
+	// every cached bake predates the change, and sheets of one scope share
+	// the fresh one
+	if let Some(bakes) = bakes.as_mut() {
+		bakes.css.clear();
 	}
 	let baked: Vec<(Entity, String)> = sheets
 		.iter()
 		.filter_map(|(entity, sheet, children)| {
-			children
-				.first()
-				.map(|text| (*text, bake(&params.p0(), entity, sheet.minify)))
+			let text = *children.first()?;
+			let css = StylesheetBakes::bake(
+				bakes.as_deref_mut(),
+				&params.p0(),
+				entity,
+				sheet.minify,
+			);
+			Some((text, css))
 		})
 		.collect();
 	for (text, css) in baked {
@@ -110,32 +174,72 @@ mod test {
 	use crate::style::common_props::MaxWidth;
 	use crate::style::material::MaterialStylePlugin;
 
+	fn style_world() -> World {
+		(TemplatePlugin, MaterialStylePlugin, StylePlugin).into_world()
+	}
+
+	fn spawn_sheet(world: &mut World) -> Entity {
+		world.spawn_template(rsx! { <Stylesheet/> }).unwrap().id()
+	}
+
+	fn html(world: &mut World, sheet: Entity) -> String {
+		crate::widgets::test_ext::render_world(world, sheet)
+	}
+
+	/// A late rule, the way a widget's inline class registers one.
+	fn spawn_late_rule(world: &mut World) {
+		world.spawn((Element::new("div"), inline_class![(
+			MaxWidth,
+			Length::Px(42.)
+		)]));
+	}
+
 	/// A rule registered after the sheet baked (an async widget's) is in the
 	/// sheet once it settles, and a settle with nothing new leaves it be.
 	#[beet_core::test]
 	fn follows_late_rules() {
-		let mut world =
-			(TemplatePlugin, MaterialStylePlugin, StylePlugin).into_world();
-		let head = world.spawn_template(rsx! { <Stylesheet/> }).unwrap().id();
-		let html = |world: &mut World| {
-			crate::widgets::test_ext::render_world(world, head)
-		};
+		let mut world = style_world();
+		let head = spawn_sheet(&mut world);
+		let html = |world: &mut World| html(world, head);
 		let baked = html(&mut world);
 		baked
 			.xref()
 			.xpect_contains("<style>")
 			.xnot()
 			.xpect_contains("max-width: 42px");
-		// a late rule, the way a widget's inline class registers one
-		world.spawn((Element::new("div"), inline_class![(
-			MaxWidth,
-			Length::Px(42.)
-		)]));
+		spawn_late_rule(&mut world);
 		settle_stylesheets(&mut world);
 		html(&mut world).xpect_contains("max-width: 42px");
 		// steady: another settle changes nothing
 		let settled = html(&mut world);
 		settle_stylesheets(&mut world);
 		html(&mut world).xpect_eq(settled);
+	}
+
+	/// A sheet spawned under an unchanged rule set reuses the last bake of its
+	/// scope, and a rule change re-bakes once for every sheet of the scope.
+	#[beet_core::test]
+	fn bakes_once_per_rule_set_change() {
+		let mut world = style_world();
+		world.init_resource::<StylesheetBakes>();
+		let bakes = |world: &World| world.resource::<StylesheetBakes>().count;
+		let first = spawn_sheet(&mut world);
+		settle_stylesheets(&mut world);
+		let baked = bakes(&world);
+		// unchanged: the second sheet bakes nothing and matches the first
+		let second = spawn_sheet(&mut world);
+		settle_stylesheets(&mut world);
+		bakes(&world).xpect_eq(baked);
+		html(&mut world, second).xpect_eq(html(&mut world, first));
+		// a rule change: both live sheets re-bake through one bake
+		spawn_late_rule(&mut world);
+		settle_stylesheets(&mut world);
+		bakes(&world).xpect_eq(baked + 1);
+		html(&mut world, first).xpect_contains("max-width: 42px");
+		html(&mut world, second).xpect_contains("max-width: 42px");
+		// and a sheet after it reuses that bake, the late rule in it
+		let third = spawn_sheet(&mut world);
+		bakes(&world).xpect_eq(baked + 1);
+		html(&mut world, third).xpect_contains("max-width: 42px");
 	}
 }

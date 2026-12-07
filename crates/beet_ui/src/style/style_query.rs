@@ -19,14 +19,22 @@ impl StyleQuery<'_, '_> {
 	/// bakes.
 	pub fn global(&self) -> Entity { self.rule_sets.global_entity() }
 
+	/// The scope entities whose rule sets `entity` bakes, outermost first,
+	/// which with the [`CssTokenMap`] decide its css.
+	pub fn layers(&self, entity: Entity) -> Vec<Entity> {
+		self.rule_sets
+			.get_entities(entity)
+			.into_iter()
+			.rev()
+			.collect()
+	}
+
 	/// The rule set `entity` bakes: every layer of its scope, outermost
 	/// first, as one.
 	pub fn rule_set(&self, entity: Entity) -> Cow<'_, RuleSet> {
 		let layers = self
-			.rule_sets
-			.get_entities(entity)
+			.layers(entity)
 			.into_iter()
-			.rev()
 			.filter_map(|scope| self.rule_sets.query().get(scope).ok())
 			.collect::<Vec<_>>();
 		RuleSet::flatten(&layers)

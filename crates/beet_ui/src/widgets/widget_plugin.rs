@@ -64,8 +64,9 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	)>();
 	// a baked `<Stylesheet/>` follows rules registered after it baked; gated on
 	// a sheet existing, as a sheet only bakes where the style resources are
-	// (a world without them, ie a bare markdown parse, has no `StyleQuery`)
-	app.add_systems(
+	// (a world without them, ie a bare markdown parse, has no `StyleQuery`).
+	// The bake cache lives beside the system that invalidates it.
+	app.init_resource::<super::StylesheetBakes>().add_systems(
 		beet_core::prelude::PostParseTree,
 		super::refresh_stylesheets
 			.run_if(any_with_component::<super::BakedStylesheet>)

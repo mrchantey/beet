@@ -64,11 +64,12 @@ pub fn CodeSnippet(
 		};
 		snippet
 			.world()
-			.with(move |world: &mut World| {
-				build_code_block(world, target, &lang, &source);
+			.with(move |world: &mut World| -> Result {
+				build_code_block(world, target, &lang, &source)?;
 				world.flush();
+				Ok(())
 			})
-			.await;
+			.await?;
 		Ok(())
 	})
 }
@@ -105,10 +106,10 @@ fn build_code_block(
 	target: Entity,
 	lang: &str,
 	source: &str,
-) {
+) -> Result {
 	let spans = world
 		.resource::<SyntaxHighlighting>()
-		.highlight(lang, source);
+		.highlight(lang, source)?;
 	let pre = world.spawn((Element::new("pre"), ChildOf(target))).id();
 	let code = world.spawn((Element::new("code"), ChildOf(pre))).id();
 	world.spawn((
@@ -127,6 +128,7 @@ fn build_code_block(
 		}
 		world.spawn((Value::Str(span.text), ChildOf(span_el)));
 	}
+	Ok(())
 }
 
 #[cfg(test)]

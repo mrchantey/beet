@@ -318,7 +318,7 @@ impl SidebarState {
 			Vec::new()
 		};
 		for child in self.sort_children(tree) {
-			if let Some(node) = self.collect_node(&child) {
+			if let Some(node) = self.collect_node(child) {
 				nodes.push(node);
 			}
 		}
@@ -343,7 +343,7 @@ impl SidebarState {
 		let info = self.infos.get(&path);
 		let children: Vec<SidebarNode> = self
 			.sort_children(tree)
-			.iter()
+			.into_iter()
 			.filter_map(|child| self.collect_node(child))
 			.collect();
 		// only page routes belong in the nav; infra/data routes (eg
@@ -390,13 +390,13 @@ impl SidebarState {
 	}
 
 	/// Sort children by configured order, then natural order by path,
-	/// dropping any whose path is excluded.
-	fn sort_children(&self, tree: &RouteTree) -> Vec<RouteTree> {
-		let mut children: Vec<RouteTree> = tree
+	/// dropping any whose path is excluded, borrowed since a walk visits
+	/// every subtree.
+	fn sort_children<'a>(&self, tree: &'a RouteTree) -> Vec<&'a RouteTree> {
+		let mut children: Vec<&RouteTree> = tree
 			.children
 			.iter()
 			.filter(|child| self.filter.passes(child.path.annotated_path()))
-			.cloned()
 			.collect();
 		children.sort_by(|a, b| {
 			let path_a = a.path.annotated_path();
@@ -407,7 +407,7 @@ impl SidebarState {
 					.and_then(|info| info.order)
 					.unwrap_or(u32::MAX)
 			};
-			match order(&path_a).cmp(&order(&path_b)) {
+			match order(path_a).cmp(&order(path_b)) {
 				std::cmp::Ordering::Equal => {
 					natural_cmp(path_a.as_ref(), path_b.as_ref())
 				}
@@ -769,6 +769,47 @@ mod test {
 		// branch carries its own route, and is active at /docs
 		docs.path.is_some().xpect_true();
 		docs.active.xpect_true();
+	}
+
+	/// A fixture tree exercising order, natural sort, nesting, exclusion and a
+	/// hidden page renders exactly its snapshot.
+	#[beet_core::test]
+	fn renders_fixture_tree() {
+		let mut world = router_world();
+		let root = world
+			.spawn(children![
+				page_route("about"),
+				page_route("status"),
+				(PathPartial::new("docs"), children![
+					page_route("page10"),
+					page_route("page2"),
+					page_route("intro"),
+					(PathPartial::new("guides"), children![
+						page_route("first"),
+						page_route("secret"),
+					]),
+				]),
+				(PathPartial::new("blog"), children![page_route("post")]),
+			])
+			.flush();
+		let tree = tree_of(&mut world, root);
+		let nodes = SidebarState::new(fwd_path!("docs/guides/first"))
+			.with_exclude("status")
+			.with_info(fwd_path!("blog"), SidebarInfo {
+				order: Some(0),
+				..default()
+			})
+			.with_info(fwd_path!("docs/intro"), SidebarInfo {
+				order: Some(0),
+				label: Some("Start Here".into()),
+				..default()
+			})
+			.with_info(fwd_path!("docs/guides/secret"), SidebarInfo {
+				hidden: true,
+				..default()
+			})
+			.collect(&tree);
+		render_sidebar(&mut world, nodes).xpect_snapshot();
 	}
 
 	/// End-to-end: render the widget from a collected tree and check the

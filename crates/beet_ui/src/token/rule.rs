@@ -324,24 +324,29 @@ impl Rule {
 		self
 	}
 
-	/// Get a declaration value by token, performing schema validation.
-	pub fn get(&self, token: &Token) -> Result<&TokenValue> {
+	/// The declaration of `token`, `None` when this rule declares none,
+	/// erroring only when its value's schema is not the token's.
+	pub fn get(&self, token: &Token) -> Result<Option<&TokenValue>> {
 		match self.declarations.get(token.key()) {
 			Some(value) => {
 				token.schema().assert_eq(value.schema())?;
-				Ok(value)
+				Ok(Some(value))
 			}
-			None => bevybail!("Token Not Found: `{token}`"),
+			None => Ok(None),
 		}
 	}
 
-	pub fn get_mut(&mut self, token: &Token) -> Result<&mut TokenValue> {
+	/// The mutable counterpart of [`Self::get`].
+	pub fn get_mut(
+		&mut self,
+		token: &Token,
+	) -> Result<Option<&mut TokenValue>> {
 		match self.declarations.get_mut(token.key()) {
 			Some(value) => {
 				token.schema().assert_eq(value.schema())?;
-				Ok(value)
+				Ok(Some(value))
 			}
-			None => bevybail!("Token Not Found: `{token}`"),
+			None => Ok(None),
 		}
 	}
 
@@ -381,10 +386,11 @@ impl Rule {
 	) -> Result<T> {
 		key.schema().assert_eq_ty::<T>()?;
 		match self.get(key)? {
-			TokenValue::Value(value) => value.into_typed::<T>(),
-			TokenValue::Token(_) => {
+			Some(TokenValue::Value(value)) => value.into_typed::<T>(),
+			Some(TokenValue::Token(_)) => {
 				bevybail!("Expected Value, found Token: `{key}`")
 			}
+			None => bevybail!("Token Not Found: `{key}`"),
 		}
 	}
 

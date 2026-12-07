@@ -712,7 +712,6 @@ impl OfficeStyleSheet {
 					if let Some(color) = cascade
 						.rules()
 						.resolve_untyped(root, &slot.token(), memo)
-						.ok()
 						.and_then(|value| value.into_serde::<Color>().ok())
 					{
 						palette = palette.with_color(slot, color);
@@ -1011,8 +1010,8 @@ mod test {
 			world.with_state::<RuleSetQuery, _>(|query| {
 				let memo = &mut CascadeMemo::for_media(screen());
 				(
-					query.resolve(para, ForegroundColor, memo).ok(),
-					query.resolve(root, colors::Primary, memo).ok(),
+					query.resolve(para, ForegroundColor, memo),
+					query.resolve(root, colors::Primary, memo),
 				)
 			})
 		};

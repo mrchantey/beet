@@ -1,4 +1,7 @@
 use beet_core::prelude::*;
+use bevy::platform::sync::LazyLock;
+use bevy::platform::sync::PoisonError;
+use core::any::TypeId;
 
 /// Identifies a token instance.
 ///
@@ -71,11 +74,30 @@ impl TokenKey {
 	}
 }
 
+/// A type naming its own [`TokenKey`], its module path.
 pub trait TypedTokenKey {
 	fn token_key() -> TokenKey;
 }
 impl<T: TypePath> TypedTokenKey for T {
-	fn token_key() -> TokenKey { TokenKey::from_module_path(T::type_path()) }
+	/// Built from the type path once per type, since a cascade asks for the
+	/// same keys on every lookup.
+	fn token_key() -> TokenKey {
+		static KEYS: LazyLock<RwLock<HashMap<TypeId, TokenKey>>> =
+			LazyLock::new(default);
+		let type_id = TypeId::of::<T>();
+		if let Some(key) = KEYS
+			.read()
+			.unwrap_or_else(PoisonError::into_inner)
+			.get(&type_id)
+		{
+			return key.clone();
+		}
+		let key = TokenKey::from_module_path(T::type_path());
+		KEYS.write()
+			.unwrap_or_else(PoisonError::into_inner)
+			.insert(type_id, key.clone());
+		key
+	}
 }
 
 impl From<TokenKey> for FieldPath {
@@ -124,5 +146,29 @@ impl<'de> serde::Deserialize<'de> for TokenKey {
 			}
 		}
 		des.deserialize_str(TokenKeyVisitor)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[derive(TypePath)]
+	struct Foo;
+	#[derive(TypePath)]
+	struct Bar;
+
+	/// Each type keeps its own key however often and in whatever order it is
+	/// asked, though one cache serves every type.
+	#[beet_core::test]
+	fn key_per_type() {
+		let foo = TokenKey::of::<Foo>();
+		foo.xref().xpect_eq(TokenKey::new(
+			"io.crates/beet_ui/token/token_key/tests/Foo",
+		));
+		TokenKey::of::<Bar>().xpect_eq(TokenKey::new(
+			"io.crates/beet_ui/token/token_key/tests/Bar",
+		));
+		TokenKey::of::<Foo>().xpect_eq(foo);
 	}
 }

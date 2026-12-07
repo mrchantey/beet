@@ -292,9 +292,9 @@ mod tests {
 				let rules = rules.global().unwrap();
 				// OnPrimary lives in the scheme rules (and the light `:root`
 				// default), so some rule resolves it
-				rules
-					.iter()
-					.any(|rule| rule.get(&colors::OnPrimary.into()).is_ok())
+				rules.iter().any(|rule| {
+					matches!(rule.get(&colors::OnPrimary.into()), Ok(Some(_)))
+				})
 			})
 			.xpect_true();
 	}
@@ -651,9 +651,7 @@ mod tests {
 		let bare = probe(&mut world, None);
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let size = |entity| {
-				query
-					.resolve(entity, common_props::FontSize, &mut default())
-					.ok()
+				query.resolve(entity, common_props::FontSize, &mut default())
 			};
 			size(in_dark).xpect_eq(Some(Length::Rem(3.)));
 			(size(in_light) != Some(Length::Rem(3.))).xpect_true();

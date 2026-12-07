@@ -38,7 +38,7 @@ pub(super) fn terminal_theme(
 	memo: &mut CascadeMemo,
 ) -> (Theme, LayoutConfig) {
 	let metrics = ThemeMetrics::resolve(rules, figure, memo);
-	let ramp = rules.resolve(figure, DiagramRampProp, memo).ok();
+	let ramp = rules.resolve(figure, DiagramRampProp, memo);
 	let mut missing = Vec::new();
 	let theme = build_theme(
 		&mut |paint| {
@@ -73,8 +73,7 @@ fn resolve_paint(
 	let mut hex = |token: Token| {
 		rules
 			.resolve_untyped(figure, &token, memo)
-			.and_then(|value| value.into_serde::<Color>())
-			.ok()
+			.and_then(|value| value.into_serde::<Color>().ok())
 			.map(|color| {
 				let [red, green, blue] =
 					color.to_srgba().to_u8_array_no_alpha();
@@ -97,7 +96,6 @@ fn resolve_paint(
 		RampText(step) => hex(ramp?.step(step)?.foreground.clone()),
 		Font => rules
 			.resolve(figure, DiagramFontProp, memo)
-			.ok()
 			.and_then(|typeface| typeface.as_css_value().ok())
 			.map(|value| value.to_string()),
 	}
@@ -171,7 +169,7 @@ impl ThemeMetrics {
 		let mut px = |token: Token, default: f32| {
 			rules
 				.resolve_untyped(figure, &token, memo)
-				.and_then(|value| value.into_serde::<Length>())
+				.and_then(|value| value.into_serde::<Length>().ok())
 				.map(|length| length.into_px(Vec2::ZERO))
 				.unwrap_or(default)
 		};
