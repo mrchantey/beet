@@ -107,11 +107,11 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// A page whose root is a use, of a document holding a use of its own,
-	/// renders: the use built onto the page's root authors what it nests
-	/// without authoring itself.
+	/// A page whose root is an instance, of a document holding an instance
+	/// of its own, renders: the instance built onto the page's root authors
+	/// what it nests without authoring itself.
 	#[beet_core::test]
-	async fn a_page_rooted_in_a_use_renders() {
+	async fn a_page_rooted_in_an_instance_renders() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = test_package::load_files(&mut world, &[
 			(

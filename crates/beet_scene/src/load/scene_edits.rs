@@ -618,7 +618,7 @@ mod test {
 			SceneStorePlugin,
 			|app: &mut App| {
 				app.register_type::<RequestProps>()
-					.register_type::<RequestUses>()
+					.register_type::<RequestInstances>()
 					.register_type::<RequestInputs>();
 			},
 		)

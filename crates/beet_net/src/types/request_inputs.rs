@@ -1,18 +1,19 @@
 //! What a document reads of the request rendering it, derived at compile so a
 //! route serving it declares its inputs with no page fetched.
 //!
-//! A [`RequestProps`] use outside every `<template>` hoists itself onto its
-//! document's scene as [`RequestUses`]. Once the branch is compiled, the
-//! package record's [`RequestInputs`] folds each document's own uses with
-//! those of every document it renders, followed through the instance imports
-//! outside a template, a dependency's read off that dependency's own record:
-//! everything its render resolves against the request, refused at compile
-//! where two uses read one param apart.
+//! An instance carrying [`RequestProps`] outside every `<template>` records
+//! itself on its document's scene, among its [`RequestInstances`]. Once the
+//! branch is compiled, the package record's [`RequestInputs`] folds each
+//! document's own request instances with those of every document it renders,
+//! followed through the instance imports outside a template, a dependency's
+//! read off that dependency's own record: everything its render resolves
+//! against the request, refused at compile where two instances read one
+//! param apart.
 //!
 //! ```mermaid
 //! flowchart TD
-//!     use["RequestProps use, outside a template"] --> uses["RequestUses on its scene"]
-//!     uses --> fold["RequestInputs: each document's uses, and those of each document it renders"]
+//!     instance["an instance carrying RequestProps, outside a template"] --> instances["RequestInstances on its scene"]
+//!     instances --> fold["RequestInputs: each document's request instances, and those of each document it renders"]
 //!     dep["a dependency's RequestInputs"] --> fold
 //!     fold --> route["a route serving the document declares them"]
 //! ```
@@ -27,7 +28,7 @@ use beet_core::prelude::*;
 #[derive(Debug, Default, Clone, PartialEq, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentInputs {
-	/// Each input, optional, since the use's inline props are its base.
+	/// Each input, optional, since the instance's inline props are its base.
 	#[cfg_attr(
 		feature = "serde",
 		serde(default, skip_serializing_if = "Vec::is_empty")
@@ -115,12 +116,12 @@ impl DocumentInputs {
 		.xok()
 	}
 
-	/// These inputs and `other`'s: two uses reading one param read it alike,
-	/// once, and what one pins the other neither takes nor pins apart.
+	/// These inputs and `other`'s: two instances reading one param read it
+	/// alike, once, and what one pins the other neither takes nor pins apart.
 	///
 	/// ## Errors
-	/// Errors when two uses read one param as different fields, pin one path
-	/// to different values, or one pins what the other takes.
+	/// Errors when two instances read one param as different fields, pin one
+	/// path to different values, or one pins what the other takes.
 	pub fn with(mut self, other: Self) -> Result<Self> {
 		for (pins, theirs, fields) in [
 			(&self.pins, &other.pins, &other.fields),
@@ -129,7 +130,7 @@ impl DocumentInputs {
 			for pin in pins.iter().filter(|pin| !theirs.contains(pin)) {
 				if fields.iter().any(|field| field.key == pin.path[0]) {
 					bevybail!(
-						"`--{}` is pinned by one use and read by another",
+						"`--{}` is pinned by one instance and read by another",
 						field_name_ext::flag_path(
 							pin.path.iter().map(SmolStr::as_str)
 						)
@@ -141,7 +142,7 @@ impl DocumentInputs {
 			match self.fields.iter().find(|own| own.key == field.key) {
 				Some(own) if *own == field => {}
 				Some(own) => bevybail!(
-					"two uses read `--{}`, one as {} and one as {}",
+					"two instances read `--{}`, one as {} and one as {}",
 					field_name_ext::flag(&field.key),
 					own.schema,
 					field.schema
@@ -153,7 +154,7 @@ impl DocumentInputs {
 			match self.pins.iter().find(|own| own.path == pin.path) {
 				Some(own) if *own == pin => {}
 				Some(_) => bevybail!(
-					"two uses pin `--{}` to different values",
+					"two instances pin `--{}` to different values",
 					field_name_ext::flag_path(
 						pin.path.iter().map(SmolStr::as_str)
 					)
@@ -165,10 +166,10 @@ impl DocumentInputs {
 	}
 }
 
-/// `org.beet.net#requestUses`, on scene meta: each [`RequestProps`] use of a
-/// document outside every `<template>`, hoisted by the adapter itself. A use
-/// inside a template renders as a clone per use, so it is declared where the
-/// template is held.
+/// `org.beet.net#requestInstances`, on scene meta: each instance in a
+/// document carrying [`RequestProps`] outside every `<template>`, recorded by
+/// the adapter itself. An instance inside a template renders as a clone per
+/// copy of the template, so it is declared where the template is held.
 #[cfg(feature = "serde")]
 #[derive(
 	Debug,
@@ -182,18 +183,18 @@ impl DocumentInputs {
 	serde::Deserialize,
 )]
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct RequestUses(pub Vec<RequestUse>);
+pub struct RequestInstances(pub Vec<RequestInstance>);
 
-/// One [`RequestProps`] use: where it sits, the document it uses, what it
-/// passes and the adapter.
+/// One instance carrying [`RequestProps`]: where it sits, the document it
+/// instances, what it passes and the adapter.
 #[cfg(feature = "serde")]
 #[derive(
 	Debug, Clone, PartialEq, Reflect, serde::Serialize, serde::Deserialize,
 )]
-pub struct RequestUse {
-	/// The use site.
+pub struct RequestInstance {
+	/// The instance's entity in its document.
 	pub key: EntityKey,
-	/// The document used, package absolute.
+	/// The document it instances, package absolute.
 	pub document: FwdPath,
 	/// The inline props, the base the request resolves over.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -243,7 +244,7 @@ impl SceneMeta for RequestProps {
 			));
 		};
 		let document = instance.document.resolve(cx.document)?;
-		cx.meta_mut::<RequestUses>().0.push(RequestUse {
+		cx.meta_mut::<RequestInstances>().0.push(RequestInstance {
 			key,
 			document,
 			props: instance.props,
@@ -298,8 +299,8 @@ struct InputsFold<'a, 'w> {
 #[cfg(feature = "serde")]
 impl InputsFold<'_, '_> {
 	/// What the document at `path` reads as it renders: a dependency's as its
-	/// own record says, any other's its own uses' and each rendered
-	/// document's.
+	/// own record says, any other's its own request instances' and each
+	/// rendered document's.
 	fn of(&mut self, path: &FwdPath) -> Result<DocumentInputs> {
 		if let Some(folded) = self.folded.get(path) {
 			return folded.clone().xok();
@@ -319,13 +320,14 @@ impl InputsFold<'_, '_> {
 		folded.xok()
 	}
 
-	/// The inputs of this package's document at `path`: its own uses', then
-	/// each document it renders.
+	/// The inputs of this package's document at `path`: its own request
+	/// instances', then each document it renders.
 	fn own(&mut self, path: &FwdPath) -> Result<DocumentInputs> {
 		let Some(scene) = self.cx.scenes.get(path) else {
 			return DocumentInputs::default().xok();
 		};
-		let uses = scene.try_get::<RequestUses>()?.unwrap_or_default();
+		let instances =
+			scene.try_get::<RequestInstances>()?.unwrap_or_default();
 		let rendered = scene
 			.try_get::<Imports>()?
 			.unwrap_or_default()
@@ -335,13 +337,13 @@ impl InputsFold<'_, '_> {
 			.map(|(target, _)| target)
 			.collect::<Vec<_>>();
 		let mut inputs = DocumentInputs::default();
-		for use_site in uses.0 {
+		for instance in instances.0 {
 			let label = format!(
 				"{path} at `{}`: <Instance document=\"{}\" {{RequestProps}}>",
-				use_site.key, use_site.document
+				instance.key, instance.document
 			);
 			let read = self
-				.use_inputs(&use_site)
+				.instance_inputs(&instance)
 				.map_err(|err| bevyhow!("{label}: {err}"))?;
 			inputs = inputs
 				.with(read)
@@ -356,25 +358,29 @@ impl InputsFold<'_, '_> {
 		inputs.xok()
 	}
 
-	/// What one use reads: its adapter's projection of its document's schema.
-	fn use_inputs(&self, use_site: &RequestUse) -> Result<DocumentInputs> {
+	/// What one instance reads: its adapter's projection of the schema of the
+	/// document it instances.
+	fn instance_inputs(
+		&self,
+		instance: &RequestInstance,
+	) -> Result<DocumentInputs> {
 		let schema = self
 			.cx
 			.scenes
-			.get(&use_site.document)
+			.get(&instance.document)
 			.map(|scene| scene.try_get::<DocumentSchema>())
 			.transpose()?
 			.flatten()
 			.ok_or_else(|| {
 				bevyhow!(
 					"{} declares no field, so `RequestProps` has nothing to read",
-					use_site.document
+					instance.document
 				)
 			})?;
-		use_site.adapter.inputs(
+		instance.adapter.inputs(
 			self.resolver,
 			&schema.schema,
-			use_site.props.as_ref(),
+			instance.props.as_ref(),
 		)
 	}
 }

@@ -533,8 +533,8 @@ pub(crate) fn activate_on_insert(
 	mut commands: Commands,
 ) {
 	let site = ev.entity;
-	// a use is never its own author: a document whose root is a use builds
-	// it onto the site it is activated at, ie a page's root
+	// an instance is never its own author: a document whose root is an
+	// instance builds it onto the site it is activated at, ie a page's root
 	let author = authors
 		.map(|author| author.site)
 		.filter(|author| *author != site);
@@ -546,8 +546,8 @@ pub(crate) fn activate_on_insert(
 	});
 }
 
-/// Activate the use at `site`, authored at `author`, unless a prefab holds
-/// it or it is gone.
+/// Activate the instance at `site`, authored at `author`, unless a prefab
+/// holds it or it is gone.
 fn activate_site(world: &mut World, site: Entity, author: Option<Entity>) {
 	let Some(instance) = world
 		.get_entity(site)

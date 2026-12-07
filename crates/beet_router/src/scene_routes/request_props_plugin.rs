@@ -6,14 +6,14 @@ use beet_scene::prelude::*;
 
 /// Wires [`RequestProps`] into the router.
 ///
-/// - **The request**: a use built for a request, ie a [`PrefabPage`]'s
+/// - **The request**: an instance built for a request, ie a [`PrefabPage`]'s
 ///   template cloned for one or a [`ScenePage`] document activated for one,
 ///   captures it as it is built, so its activation resolves the request over
 ///   its inline props.
 /// - **A page's declarations**: a [`ScenePage`] route declares what its
 ///   document reads, folded at compile into the package record's
 ///   [`RequestInputs`], so no page is fetched to list them.
-/// - **A template's declarations**: the held original of a use in a
+/// - **A template's declarations**: the held original of an instance in a
 ///   template, an [`Instance`] its route's steps hold, declares its own
 ///   adapter's inputs, its document's schema read once its scene is held,
 ///   and whatever that document reads as it renders, off the record.
@@ -27,19 +27,19 @@ pub struct RequestPropsPlugin;
 impl Plugin for RequestPropsPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<RequestProps>()
-			.register_type::<RequestUses>()
+			.register_type::<RequestInstances>()
 			.register_type::<RequestInputs>()
 			.add_observer(capture_request)
-			.add_observer(declare_use)
+			.add_observer(declare_adapter)
 			.add_observer(declare_instance)
 			.add_observer(declare_page)
 			.add_observer(declare_again);
 	}
 }
 
-/// Observer: capture the request the use is built for, in place, so its
-/// activation, queued behind this insert, reads it. A use built for none
-/// captures none.
+/// Observer: capture the request the instance is built for, in place, so its
+/// activation, queued behind this insert, reads it. An instance built for
+/// none captures none.
 fn capture_request(
 	ev: On<Insert<RequestProps>>,
 	stack: Option<Res<RequestContextStack>>,
@@ -55,23 +55,24 @@ fn capture_request(
 	props.set_request(request);
 }
 
-/// Observer: an adapter landing on a held use declares it again.
-fn declare_use(
+/// Observer: an adapter landing on a held instance declares it again.
+fn declare_adapter(
 	ev: On<Insert<RequestProps>>,
 	build_root: Option<Res<TemplateBuildRoot>>,
 	commands: Commands,
 ) {
-	RequestPropsPlugin::queue_use(ev.entity, build_root, commands);
+	RequestPropsPlugin::queue_instance(ev.entity, build_root, commands);
 }
 
-/// Observer: a held use declares what it reads, which
-/// [`declare_use`](RequestPropsPlugin::declare_use) tells once it has landed.
+/// Observer: a held instance declares what it reads, which
+/// [`declare_held`](RequestPropsPlugin::declare_held) tells once it has
+/// landed.
 fn declare_instance(
 	ev: On<Insert<Instance>>,
 	build_root: Option<Res<TemplateBuildRoot>>,
 	commands: Commands,
 ) {
-	RequestPropsPlugin::queue_use(ev.entity, build_root, commands);
+	RequestPropsPlugin::queue_instance(ev.entity, build_root, commands);
 }
 
 /// Observer: a page route declares what its document reads.
@@ -83,13 +84,13 @@ fn declare_page(ev: On<Insert<ScenePage>>, mut commands: Commands) {
 }
 
 /// Observer: a package linked again, ie recompiled by a content reload,
-/// declares every page and held use beneath it again, since what a document
+/// declares every page and held instance beneath it again, since what a document
 /// reads may have changed with any document it renders.
 fn declare_again(
 	ev: On<Insert<LinkedPackage>>,
 	children: Query<&Children, Allow<Held>>,
 	pages: Query<(), With<ScenePage>>,
-	uses: Query<(), (With<Instance>, With<Held>, Allow<Held>)>,
+	held: Query<(), (With<Instance>, With<Held>, Allow<Held>)>,
 	mut commands: Commands,
 ) {
 	for entity in children.iter_descendants(ev.entity) {
@@ -97,25 +98,25 @@ fn declare_again(
 			commands.queue(move |world: &mut World| {
 				RequestPropsPlugin::declare_page(world, entity)
 			});
-		} else if uses.contains(entity) {
+		} else if held.contains(entity) {
 			commands.queue(move |world: &mut World| {
-				RequestPropsPlugin::declare_use(world, entity, entity)
+				RequestPropsPlugin::declare_held(world, entity, entity)
 			});
 		}
 	}
 }
 
 impl RequestPropsPlugin {
-	/// Queue [`declare_use`](Self::declare_use) for `entity`, parking on the
+	/// Queue [`declare_held`](Self::declare_held) for `entity`, parking on the
 	/// root being built, read now since it is gone by then.
-	fn queue_use(
+	fn queue_instance(
 		entity: Entity,
 		build_root: Option<Res<TemplateBuildRoot>>,
 		mut commands: Commands,
 	) {
 		let root = build_root.map(|root| **root).unwrap_or(entity);
 		commands.queue(move |world: &mut World| {
-			Self::declare_use(world, entity, root)
+			Self::declare_held(world, entity, root)
 		});
 	}
 
@@ -156,11 +157,11 @@ impl RequestPropsPlugin {
 		}
 	}
 
-	/// Declare what the use at `entity` reads where it is held, at once when
+	/// Declare what the instance at `entity` reads where it is held, at once when
 	/// its adapter needs no schema or its document's scene is held, else
 	/// once that has loaded, `root` the build its load parks on and a
 	/// refusal is recorded on.
-	fn declare_use(world: &mut World, entity: Entity, root: Entity) {
+	fn declare_held(world: &mut World, entity: Entity, root: Entity) {
 		let Some((held, unheld)) = Self::holding(world, entity) else {
 			return;
 		};
@@ -193,7 +194,7 @@ impl RequestPropsPlugin {
 				packages.get(unheld)
 			}) {
 				Ok(linked) => linked,
-				// a plain use of a tree linking no package reads nothing
+				// a plain instance in a tree linking no package reads nothing
 				Err(_) if adapter.is_none() => return,
 				Err(err) => {
 					return Self::fail(world, root, bevyhow!("{label}: {err}"));
@@ -306,7 +307,7 @@ impl RequestPropsPlugin {
 		})
 	}
 
-	/// Declare on the use at `entity` what `adapter` reads of `prefab`'s
+	/// Declare on the instance at `entity` what `adapter` reads of `prefab`'s
 	/// schema and what that document reads as it `rendered`, a refusal
 	/// recorded on `root`.
 	fn push(
@@ -634,7 +635,7 @@ mod test {
 		)
 	}
 
-	/// A page document's uses are declared off the record, so a strict url
+	/// A page document's request instances are declared off the record, so a strict url
 	/// space serving it accepts its inputs and refuses the rest.
 	#[beet_core::test]
 	async fn a_page_declares_its_inputs() {
@@ -669,10 +670,10 @@ mod test {
 			.xpect_contains("`--mode` is pinned");
 	}
 
-	/// A use in a document another renders is that document's input too,
+	/// An instance in a document another renders is that document's input too,
 	/// wherever it is served: a page, or a template holding it.
 	#[beet_core::test]
-	async fn a_rendered_use_declares_through_its_user() {
+	async fn a_rendered_instance_declares_through_its_document() {
 		let main = router(
 			r#"<Route path="page" {ScenePage{document:"page.bsx"}}/><Route path="held" {PrefabPage}><template><Instance document="./Layout"/></template></Route>"#,
 		);
@@ -701,7 +702,7 @@ mod test {
 	}
 
 	/// The record holds what each document reads as it renders: not the
-	/// document used, nor a use in a template, which renders apart.
+	/// document instanced, nor an instance in a template, which renders apart.
 	#[beet_core::test]
 	async fn the_record_holds_what_each_document_reads() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -753,10 +754,10 @@ mod test {
 		.to_string()
 	}
 
-	/// Two uses one document renders reading one param apart, or one
+	/// Two instances one document renders reading one param apart, or one
 	/// pinning what the other takes, refuse the compile.
 	#[beet_core::test]
-	async fn refuses_two_uses_reading_one_param_apart() {
+	async fn refuses_two_instances_reading_one_param_apart() {
 		refused(&[
 			("Card.bsx", CARD),
 			("Count.bsx", r#"<U32Field name="title"/><b>{@prop:title}</b>"#),
@@ -768,7 +769,7 @@ mod test {
 		])
 		.await
 		.xpect_contains("page.bsx at `")
-		.xpect_contains("two uses read `--title`");
+		.xpect_contains("two instances read `--title`");
 		refused(&[
 			("Card.bsx", CARD),
 			(
@@ -778,11 +779,12 @@ mod test {
 			("main.bsx", "<Router/>"),
 		])
 		.await
-		.xpect_contains("`--mode` is pinned by one use and read by another");
+		.xpect_contains("`--mode` is pinned by one instance and read by another");
 	}
 
 	/// A dependency's document reads what its own record says, so a page
-	/// rendering it declares the inputs of a use only the dependency holds.
+	/// rendering it declares the inputs of an instance only the dependency
+	/// holds.
 	#[beet_core::test]
 	async fn a_dependency_declares_through_its_record() {
 		let main = format!(

@@ -2,8 +2,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Opts the fields of the document an [`Instance`] uses in as the inputs of
-/// the route rendering it: spread on the `Instance`, its declarations derived
+/// Opts the fields of an [`Instance`]'s document in as the inputs of the
+/// route rendering it: spread on the `Instance`, its declarations derived
 /// from the document's schema, so `--help`, a strict url space, a generated
 /// route form and an agent tool see exactly what it reads, and no field list
 /// is copied.
@@ -19,7 +19,7 @@ use beet_core::prelude::*;
 ///
 /// The request resolves over the inline props, its base: each occurrence in
 /// order, then the defaults, then the pins, and the result is the props the
-/// use instantiates its document with. A request never writes a stored value.
+/// instance activates its document with. A request never writes a stored value.
 ///
 /// - **Fields**: every field of the document's schema is an input, but the
 ///   pinned ones, narrowed by `only` and `except`, each name checked against
@@ -33,15 +33,15 @@ use beet_core::prelude::*;
 ///   then overriding it.
 ///
 /// A capture of the route's path naming an input assigns it, and a sensitive
-/// field is never echoed. The request is read where the use is built, so the
-/// instance sits in a page built per request, a `PrefabPage`'s `<template>`
+/// field is never echoed. The request is read where the instance is built, so
+/// it sits in a page built per request, a `PrefabPage`'s `<template>`
 /// or a `ScenePage` document, at any depth of the documents it renders; built
 /// outside a request it passes its inline props as written.
 ///
-/// Its route declares what it reads either way: a document's uses are
-/// folded at compile into the package record's [`RequestInputs`], which a
-/// route serving the document reads, and a template's are declared where it
-/// is held.
+/// Its route declares what it reads either way: a document's request
+/// instances are folded at compile into the package record's
+/// [`RequestInputs`], which a route serving the document reads, and a
+/// template's are declared where it is held.
 ///
 /// [`Instance`]: beet_core::prelude::Instance
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
@@ -84,13 +84,13 @@ pub struct RequestProps {
 	#[reflect(default)]
 	#[cfg_attr(feature = "serde", serde(default))]
 	pub body: bool,
-	/// The request the use is built for, captured as it is built.
+	/// The request the instance is built for, captured as it is built.
 	#[reflect(ignore)]
 	#[cfg_attr(feature = "serde", serde(skip))]
 	request: Option<PropsRequest>,
 }
 
-/// What a [`RequestProps`] reads of the request its use is built for.
+/// What a [`RequestProps`] reads of the request its instance is built for.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PropsRequest {
 	/// The request's params, in order.
@@ -116,15 +116,15 @@ impl RequestProps {
 	/// The name its declarations go by, in `--help` and a conflict.
 	pub const NAME: &'static str = "RequestProps";
 
-	/// The request the use is built for, if it is built for one.
+	/// The request the instance is built for, if it is built for one.
 	pub fn request(&self) -> Option<&PropsRequest> { self.request.as_ref() }
 
-	/// Capture `request` as the one the use is built for.
+	/// Capture `request` as the one the instance is built for.
 	pub fn set_request(&mut self, request: Option<PropsRequest>) {
 		self.request = request;
 	}
 
-	/// The params this reads of a document of the root `schema` whose use
+	/// The params this reads of a document of the root `schema` whose instance
 	/// passes `inline`, as its route declares them.
 	///
 	/// ## Errors
@@ -141,8 +141,8 @@ impl RequestProps {
 			.declaration(resolver.types())
 	}
 
-	/// The contract this reads of a document of the root `schema` whose use
-	/// passes `inline`, its [`inputs`](Self::inputs), a named schema standing
+	/// The contract this reads of a document of the root `schema` whose
+	/// instance passes `inline`, its [`inputs`](Self::inputs), a named schema standing
 	/// for a Rust type, a color among them, read by that type's parser
 	/// ([`ParamContract::with_named_types`]).
 	///
@@ -160,8 +160,8 @@ impl RequestProps {
 			.contract(resolver.types())
 	}
 
-	/// What this reads of a document of the root `schema` whose use passes
-	/// `inline`: one input per field, or the one `key` names, each optional,
+	/// What this reads of a document of the root `schema` whose instance
+	/// passes `inline`: one input per field, or the one `key` names, each optional,
 	/// since the inline props are its base, and each pin's inline value. Each
 	/// reference is followed through `resolver` but one naming a Rust type,
 	/// which reads its authored spelling.
@@ -244,8 +244,8 @@ impl RequestProps {
 		}
 	}
 
-	/// The props a use passing `inline` instantiates a document of the root
-	/// `schema` with: `inline` as written where the use is built for no
+	/// The props an instance passing `inline` activates a document of the root
+	/// `schema` with: `inline` as written where the instance is built for no
 	/// request, else the request resolved over it, each value a named type
 	/// read from its authored spelling into the form it stores as, ie a
 	/// color's hex into the color.
