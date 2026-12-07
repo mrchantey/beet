@@ -10,6 +10,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::ExitStatus;
+use std::sync::Arc;
 
 /// The workspace relative directory for this file,
 /// internally using the `file!()` macro.
@@ -776,6 +777,88 @@ pub fn lock_dir(path: impl AsRef<Path>) -> FsResult<DirLock> {
 	}
 }
 
+/// The file at a path held exclusively by this process, from [`try_lock_file`]
+/// until its last clone drops. Every clone is one hold, so a process taking
+/// the same lock twice shares it rather than contending with itself.
+#[derive(Debug, Clone)]
+pub struct FileLock(
+	#[allow(dead_code, reason = "held for its drop")] Arc<HeldFile>,
+);
+
+/// The open handle a [`FileLock`] holds, released by the kernel as it closes.
+#[derive(Debug)]
+pub struct HeldFile {
+	path: PathBuf,
+	#[cfg(not(target_arch = "wasm32"))]
+	#[allow(dead_code, reason = "held for its drop")]
+	file: fs::File,
+}
+
+impl FileLock {
+	/// The locked file.
+	pub fn path(&self) -> &Path { &self.0.path }
+}
+
+/// Take an exclusive advisory lock (`flock`) on the file at `path`, created
+/// with its directory where missing, answering `None` while another process
+/// holds it. The holder's pid is written into the file, so a refusal can name
+/// it ([`read_to_string`]). The kernel releases the lock as the process ends,
+/// however it ends.
+///
+/// A process already holding the lock answers the hold it has, since flock
+/// contends per open file and a second open in one process would refuse
+/// itself. A wasm runtime has no file locks and answers a hold it never
+/// contends.
+///
+/// # Errors
+/// Errors when the file cannot be created or opened.
+pub fn try_lock_file(path: impl AsRef<Path>) -> FsResult<Option<FileLock>> {
+	use std::sync::Mutex;
+	use std::sync::Weak;
+	static HELD: Mutex<Vec<Weak<HeldFile>>> = Mutex::new(Vec::new());
+	let path = path.as_ref().to_path_buf();
+	let mut held = HELD.lock().unwrap_or_else(|err| err.into_inner());
+	held.retain(|hold| hold.strong_count() > 0);
+	if let Some(hold) = held
+		.iter()
+		.filter_map(Weak::upgrade)
+		.find(|hold| hold.path == path)
+	{
+		return Ok(Some(FileLock(hold)));
+	}
+	cfg_if! {
+		if #[cfg(target_arch = "wasm32")] {
+			let hold = Arc::new(HeldFile { path });
+		} else {
+			use std::io::Write;
+			if let Some(parent) = path.parent() {
+				fs_ext::create_dir_all(parent)?;
+			}
+			let mut file = fs::OpenOptions::new()
+				.create(true)
+				.truncate(false)
+				.write(true)
+				.open(&path)
+				.map_err(|err| FsError::io(&path, err))?;
+			match file.try_lock() {
+				Ok(()) => {}
+				Err(fs::TryLockError::WouldBlock) => return Ok(None),
+				Err(fs::TryLockError::Error(err))
+					if err.kind() == std::io::ErrorKind::Unsupported => {}
+				Err(fs::TryLockError::Error(err)) => {
+					return Err(FsError::io(&path, err));
+				}
+			}
+			file.set_len(0).map_err(|err| FsError::io(&path, err))?;
+			write!(file, "{}", std::process::id())
+				.map_err(|err| FsError::io(&path, err))?;
+			let hold = Arc::new(HeldFile { path, file });
+		}
+	}
+	held.push(Arc::downgrade(&hold));
+	Ok(Some(FileLock(hold)))
+}
+
 /// Write a file only if the data is different from the existing file.
 /// If the file does not exist it will be created.
 pub fn write_if_diff(
@@ -818,6 +901,24 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_false();
+	}
+
+	/// A held lock is shared within its process and released with its last
+	/// hold; another process is refused, which a test cannot spawn, so the
+	/// refusal is the kernel's and the sharing is ours.
+	#[cfg(feature = "uuid")]
+	#[crate::test]
+	fn a_file_lock_is_shared_within_its_process() {
+		let dir = TempDir::new_ws().unwrap();
+		let path = dir.join("pds.lock");
+		let first = fs_ext::try_lock_file(&path).unwrap().unwrap();
+		let second = fs_ext::try_lock_file(&path).unwrap().unwrap();
+		first.path().xpect_eq(second.path());
+		fs_ext::read_to_string(&path)
+			.unwrap()
+			.xpect_eq(std::process::id().to_string());
+		drop((first, second));
+		fs_ext::try_lock_file(&path).unwrap().xpect_some();
 	}
 
 	#[crate::test]

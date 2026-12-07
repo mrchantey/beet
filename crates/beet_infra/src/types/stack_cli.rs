@@ -7,8 +7,8 @@ use beet_router::prelude::*;
 /// `<DeployRoutes deploy={$up} destroy={$down}/>` — the standard IaC verb routes
 /// as children: the two lifecycle verbs that run this stack's own groups
 /// (`deploy` forward, `destroy` in reverse), the raw tofu lifecycle
-/// (validate/plan/apply/show/list) and the artifact ledger's
-/// rollback/rollforward.
+/// (validate/plan/apply/show/list) and the release a stage serves moved
+/// back and forward (rollback/rollforward).
 ///
 /// Each verb resolves its stack by ancestry, so this carries no identity of its
 /// own and hosting it is the whole declaration: author it under a `<Stack>` and
@@ -128,38 +128,54 @@ impl terra::Project {
 	}
 }
 
-/// The [`ArtifactsClient`] of the stack's package store, see
-/// [`PackageStoreQuery::artifacts_client`].
-async fn artifacts_client(caller: &AsyncEntity) -> Result<ArtifactsClient> {
-	caller
+/// Serve the release `pick` chooses among the releases the stack's package
+/// store holds, oldest first, and the index of the one it serves now, then
+/// re-apply so every compute boots it, and roll a box onto it.
+async fn serve_release(
+	caller: &AsyncEntity,
+	pick: impl FnOnce(&[ServedRelease], usize) -> Result<usize>,
+) -> Result<ServedRelease> {
+	let served = ServedRelease::ensure(caller).await?.ok_or_else(|| {
+		bevyhow!("the stack's package store serves no release to move from")
+	})?;
+	let releases = served.releases().await?;
+	let current = releases
+		.iter()
+		.position(|release| release.record() == served.record())
+		.ok_or_else(|| {
+			bevyhow!(
+				"the store serves {}, which is no plain version of its own",
+				served.describe()
+			)
+		})?;
+	let target =
+		ServedRelease::serve(&releases[pick(&releases, current)?]).await?;
+	info!("the stage now serves {}", target.describe());
+	let decl = caller
 		.with_state::<PackageStoreQuery, _>(|entity, package_stores| {
-			package_stores.artifacts_client(entity)
+			package_stores.get(entity).map(|decl| decl.entity())
 		})
+		.await??;
+	caller.world().entity(decl).insert(target.clone()).await?;
+
+	#[cfg(feature = "lambda_block")]
+	LambdaBlock::prepare(caller).await?;
+	let result = terra::Project::resolve(caller).await?.apply().await?;
+	info!("{result}");
+	#[cfg(feature = "lightsail_block")]
+	if caller
+		.with_state::<(StackQuery, Query<&LightsailBlock>), _>(
+			|entity, (stacks, blocks)| {
+				stacks.declared(entity).is_ok_and(|declared| {
+					declared.iter().any(|child| blocks.contains(*child))
+				})
+			},
+		)
 		.await?
-}
-
-/// Read the current ledger, point this launch's [`Deployment`] at it,
-/// rebuild the config, and re-apply terraform.
-async fn apply_with_current_ledger(caller: &AsyncEntity) -> Result<String> {
-	let client = artifacts_client(caller).await?;
-	let ledger = client
-		.current_ledger()
-		.await?
-		.ok_or_else(|| bevyhow!("no current artifact ledger found"))?;
-
-	// point this deploy at the target version
-	let target_id = ledger.deploy_id;
-	caller
-		.world()
-		.with_resource::<Deployment, _>(move |mut deployment| {
-			deployment.update_from_ledger(&ledger);
-		})
-		.await;
-
-	// rebuild and re-apply with the updated deploy_id
-	let proj = terra::Project::resolve(caller).await?;
-	info!("re-applying with deploy_id: {target_id}");
-	proj.apply().await
+	{
+		LightsailRelease::default().roll(caller).await?;
+	}
+	target.xok()
 }
 
 /// Validate the stack configuration.
@@ -272,8 +288,11 @@ pub async fn RollState(
 		.await
 }
 
-/// Roll back to a previous artifact version, then re-apply infrastructure
-/// with the rolled-back deploy_id.
+/// Roll the stage back to an older release: `latest` in its package store
+/// moved to the release `count` plain versions before the one it serves,
+/// then the stack re-applied so every compute boots it, and a box rolled
+/// onto it ([`LightsailRelease`]). Nothing is deleted, so a rollforward
+/// returns.
 #[action(route = "rollback")]
 #[derive(Component)]
 pub async fn Rollback(
@@ -282,25 +301,27 @@ pub async fn Rollback(
 	count: Option<usize>,
 	cx: ActionContext<Request>,
 ) -> Result<String> {
-	let client = artifacts_client(&cx.caller).await?;
-	let ledger = client.rollback(count.unwrap_or(1)).await?;
-	info!("rolled back to {}", ledger.describe());
-	let result = apply_with_current_ledger(&cx.caller).await?;
-	info!("{result}");
-	format!("Rolled back to {} and re-applied", ledger.describe()).xok()
+	let count = count.unwrap_or(1);
+	let target = serve_release(&cx.caller, |_, current| {
+		current.checked_sub(count).ok_or_else(|| {
+			bevyhow!(
+				"cannot roll back {count} versions, only {current} are older"
+			)
+		})
+	})
+	.await?;
+	format!("Rolled back to {}\n", target.describe()).xok()
 }
 
-/// Roll forward to the latest artifact version, then re-apply infrastructure
-/// with the latest deploy_id.
+/// Roll the stage forward to the newest release its package store holds,
+/// as [`Rollback`] does to an older one.
 #[action(route = "rollforward")]
 #[derive(Component)]
-pub async fn Rollforward(cx: ActionContext) -> Result<String> {
-	let client = artifacts_client(&cx.caller).await?;
-	let ledger = client.rollforward().await?;
-	info!("rolled forward to {}", ledger.describe());
-	let result = apply_with_current_ledger(&cx.caller).await?;
-	info!("{result}");
-	format!("Rolled forward to {} and re-applied", ledger.describe()).xok()
+pub async fn Rollforward(cx: ActionContext<Request>) -> Result<String> {
+	let target =
+		serve_release(&cx.caller, |releases, _| (releases.len() - 1).xok())
+			.await?;
+	format!("Rolled forward to {}\n", target.describe()).xok()
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 //! [`BootstrapConfig::get`], read off the environment, which is the Worker's
 //! `vars` seeded into the agnostic env on each `fetch` ([`seed_env`]). The
 //! deploy bakes `BEET_PACKAGE=r2://<binding>` in there
-//! (`PackageStoreQuery::bootstrap` on the `CloudflareWorkerBlock`), so the package
+//! (`PackageStoreQuery::source_bootstrap` on the `CloudflareWorkerBlock`), so the package
 //! store is a declaration on the deploy side and a uri on this side, with no
 //! binding name in between. The per-isolate world is a [`FetchWorld`], the
 //! one a browser's service worker builds too, over this binary's [`CliApp`]:

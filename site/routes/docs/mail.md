@@ -258,9 +258,9 @@ Now the automated part. One `.bsx` file declares the whole system, and the bound
 	<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false ipv6=true/>
 	<SnsTopicBlock label="ses-events" name="acme-ses-events"
 		publishers={["ses.amazonaws.com"]}/>
-	<S3BucketBlock label="mail-blobs" deploy_versioned=false force_destroy=false
+	<S3BucketBlock label="mail-blobs" force_destroy=false
 		runtime_write=true object_versioning=true/>
-	<S3BucketBlock label="archive" deploy_versioned=false runtime_write=true
+	<S3BucketBlock label="archive" runtime_write=true
 		object_versioning=true expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
 
 	<StalwartBlock label="mail" hostname="mail.example.com"

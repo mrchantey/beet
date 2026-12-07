@@ -21,35 +21,29 @@ pub struct InfraExamplesPlugin;
 
 impl Plugin for InfraExamplesPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(
-			InfraPlugin,
-			// the `beet` binary build artifact (zigbuild), for binary-shipping deploys.
-			BeetBinaryBuild,
-			// an example-target binary build artifact (eg the `ssh_tui_site` server).
-			ExampleBinaryBuild,
-		)>()
-		// the state-backend toggle middleware the bucket and handle examples
-		// put on their router. The IaC verb routes register upstream in
-		// `InfraPlugin`, beside the verbs.
-		.register_type::<StateBackendToggle>()
-		// the AWS deploy templates, wrapping the non-`Reflect` infra types so a
-		// `.bsx` deploy entry composes them (see `templates.rs`): the
-		// beet-site entry's lightsail block, stage-aware through the
-		// `<Stack>` it resolves by ancestry. The resource declarations
-		// themselves are authored as their blocks (`<S3BucketBlock/>`,
-		// `<DynamoTableBlock/>`), registered upstream.
-		.install_types::<(
-			LightsailBeetSiteBlock,
-			LambdaSiteBlock,
-			// the invoke-only counterpart, the target a `<ScheduledJobBlock/>`
-			// drives on a timer.
-			LambdaJobBlock,
-			LambdaWatch,
-			LightsailSiteBlock,
-			LightsailWatch,
-			FargateSiteBlock,
-			FargateSshBlock,
-			FargateWatch,
-		)>();
+		app.install_types::<InfraPlugin>()
+			// the state-backend toggle middleware the bucket and handle examples
+			// put on their router. The IaC verb routes register upstream in
+			// `InfraPlugin`, beside the verbs.
+			.register_type::<StateBackendToggle>()
+			// the AWS deploy templates, wrapping the non-`Reflect` infra types so a
+			// `.bsx` deploy entry composes them (see `templates.rs`): the
+			// beet-site entry's lightsail block, stage-aware through the
+			// `<Stack>` it resolves by ancestry. The resource declarations
+			// themselves are authored as their blocks (`<S3BucketBlock/>`,
+			// `<DynamoTableBlock/>`), registered upstream.
+			.install_types::<(
+				LightsailBeetSiteBlock,
+				LambdaSiteBlock,
+				// the invoke-only counterpart, the target a `<ScheduledJobBlock/>`
+				// drives on a timer.
+				LambdaJobBlock,
+				LambdaWatch,
+				LightsailSiteBlock,
+				LightsailWatch,
+				FargateSiteBlock,
+				FargateSshBlock,
+				FargateWatch,
+			)>();
 	}
 }

@@ -62,15 +62,15 @@ Cloudflare's edge caches what the origin's `Cache-Control` allows:
 `CacheHeadersMiddleware` + `CacheHeaders` mark html edge-cacheable for a week,
 and `cache="1h"` the assets and the wasm. So everything that changes what is
 served purges this stack's hostnames from the edge (`<CloudflarePurgeCache/>`,
-never the site's, which shares the zone): the deploy after its apply,
-and `sync` after `<LambdaRestart/>`, which retires the function's warm
-environments so the next request boots afresh, re-discovering the routes and
-re-reading this document and the publication's index, all of which a boot
-resolves once.
+never the site's, which shares the zone): the deploy and `sync` alike after
+their apply. Each publishes a version: the package compiled, released at its
+`<Package>` version and published into the package store, then the function's
+environment moved onto it, so its next request boots the new release. A
+release is never rewritten, so changed content ships under a new version.
 
-    just beetmania deploy --stage=prod   # bucket, site, function, hostname
+    just beetmania deploy --stage=prod   # bucket, runtimes, release, function, hostname
     just beetmania deploy --stage=prod --elevated   # ..converging this entry's deploy credentials first
-    just beetmania sync --stage=prod     # republish the site, no redeploy, refused where the live function would not read it
+    just beetmania sync --stage=prod     # release what changed, no storage layer
     just beetmania watch --stage=prod    # tail the function's logs
     just beetmania destroy --stage=prod --force
 
@@ -140,7 +140,14 @@ judge or delete.
      `runtime/` (`just build-wasm-ui`, or the deploy's `<WasmRuntime/>`) -->
 <Package name="beetmania" version="0.1.0">
 	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
+	<!-- the server every compute deploying this package runs, the function
+	     below and the infra examples' box and task, a lambda-featured binary
+	     serving plainly anywhere but a function -->
+	<Runtime name="beetmania-server" platform="linux-x64" features={["lambda", "atproto"]}/>
 </Package>
+<!-- the borrowed and derived assets are gitignored, and still files of the
+     package, so a release serves them -->
+<PackageIgnore paths={["!assets/**"]}/>
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
 	<!-- this entry's own secrets document, loaded into the process
@@ -204,7 +211,7 @@ judge or delete.
 	<!-- the font the assets borrow from the workspace and the files they derive, into this
 	     directory for a local serve -->
 	<Route path="assets" bx:cfg="feature:infra && feature:extra" {ExchangeSequence}>
-		<DirCopy src="assets" dest="examples/beetmania/assets" paths="fonts/FiraSans-Bold.ttf"/>
+		<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
 		<Derive/>
 	</Route>
 	<!-- the deploy machinery, absent from a binary that only serves, carrying
@@ -220,19 +227,19 @@ judge or delete.
 	<AwsAccount name="beet"/>
 	<AwsDeployCredential/>
 	<CloudflareDeployCredential/>
-	<!-- the deploy: a lambda serving the package bucket at `beetmania.beet.org` -->
+	<!-- the deploy: a lambda running the release its package store serves,
+	     at `beetmania.beet.org` -->
 	<Stack app_name="beetmania">
-		<!-- the block + its build artifact share one entity, booting `serve` -->
-		<LambdaSiteBlock features="lambda,atproto" authorities="beetmania.beet.org" exec_route="serve"/>
+		<LambdaSiteBlock authorities="beetmania.beet.org" exec_route="serve"/>
 		<S3BucketBlock label="package" {PackageStoreBlock}/>
 		<Group bx:ref="beetmania_up">
 			<TofuApply layer="storage"/>
+			<NativeRuntime package="examples/beetmania"/>
 			<WasmRuntime package="examples/beetmania"/>
-			<PackageAssemble src="examples/beetmania">
-				<DirCopy src="assets" dest="assets" paths="fonts/FiraSans-Bold.ttf"/>
-				<Derive/>
-			</PackageAssemble>
-			<PackageSync/>
+			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
+			<Derive/>
+			<!-- compiled, released, and published as the release the stage serves -->
+			<PackagePush package="examples/beetmania"/>
 			<TofuApply/>
 			<!-- after the apply rolls the function, so the edge refills from it -->
 			<CloudflarePurgeCache/>
@@ -243,21 +250,17 @@ judge or delete.
 			<TofuDestroy/>
 		</Group>
 		<DeployRoutes deploy={$beetmania_up} destroy={$beetmania_down}/>
-		<!-- a content-only republish into the version the running function reads -->
+		<!-- a release of what changed: the deploy without its storage layer,
+		     the apply moving the function's environment onto it. Before the
+		     purge, since purging while the old environments serve re-caches
+		     them. -->
 		<Route path="sync" {ExchangeSequence}>
-			<AdoptCurrentDeploy/>
+			<NativeRuntime package="examples/beetmania"/>
 			<WasmRuntime package="examples/beetmania"/>
-			<PackageAssemble src="examples/beetmania">
-				<DirCopy src="assets" dest="assets" paths="fonts/FiraSans-Bold.ttf"/>
-				<Derive/>
-			</PackageAssemble>
-			<PackageSync/>
-			<!-- a page's bytes are read per request, so the sync above is live
-			     already; the restart is for what a boot resolves once: route
-			     discovery, this document, the publication's index. Before the
-			     purge, since purging while the old environments serve
-			     re-caches them. -->
-			<LambdaRestart/>
+			<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
+			<Derive/>
+			<PackagePush package="examples/beetmania"/>
+			<TofuApply/>
 			<CloudflarePurgeCache/>
 		</Route>
 		<Route path="watch" {ExchangeSequence}>

@@ -97,6 +97,12 @@ a completed enrolment. A `429` from the send API during the 14-day warming
 window is expected rather than a fault, and the probe logs it and skips the
 inbound assertion rather than failing the deploy.
 -->
+<!-- the observer function runs this entry as a package of its own, alone of
+     the examples beside it, on the runtime it declares -->
+<Package name="mail-comail-example" version="0.1.0">
+	<Runtime name="observer" platform="linux-x64" features={["infra", "extra", "lambda"]}/>
+</Package>
+<PackageIgnore paths={["*.bsx", "!mail_comail.bsx", "*.md"]}/>
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
@@ -113,6 +119,10 @@ inbound assertion rather than failing the deploy.
 			     empty `p=` is a REVOKED selector rather than a missing one. -->
 			<ComailEnroll/>
 			<StalwartSnapshot/>
+			<!-- the observer's runtime and the release it runs -->
+			<TofuApply layer="storage"/>
+			<NativeRuntime package="examples/infra" entry="mail_comail.bsx"/>
+			<PackagePush package="examples/infra" entry="mail_comail.bsx"/>
 			<TofuApply/>
 			<Group bx:ref="attach_up"/>
 			<StalwartProvision/>
@@ -128,12 +138,12 @@ inbound assertion rather than failing the deploy.
 		<Route path="ssh" {SshShell}/>
 
 		<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false/>
-		<!-- the REPO STORE the observer function's code is published into and
-		     boots from; every stack with a lambda marks one -->
+		<!-- the package store the observer function's release is published
+		     into; every stack with a lambda marks one -->
 		<S3BucketBlock label="package" {PackageStoreBlock}/>
-		<S3BucketBlock label="mail-blobs" deploy_versioned=false force_destroy=false
+		<S3BucketBlock label="mail-blobs" force_destroy=false
 			runtime_write=true object_versioning=true/>
-		<S3BucketBlock label="archive" deploy_versioned=false runtime_write=true
+		<S3BucketBlock label="archive" runtime_write=true
 			object_versioning=true
 			expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
 
@@ -170,8 +180,7 @@ inbound assertion rather than failing the deploy.
 
 		<!-- the observability pair. The function is invoke-only (no gateway), so
 		     nothing but the timer can reach a job that publishes metrics. -->
-		<LambdaJobBlock bx:ref="observer" label="mail-observer" exec_route="jobs"
-			features="infra,extra"/>
+		<LambdaJobBlock bx:ref="observer" label="mail-observer" exec_route="jobs"/>
 		<ScheduledJobBlock label="comail-deliverability" {InvokeTarget($observer)}
 			schedule="rate(30 minutes)" path="comail-deliverability"/>
 

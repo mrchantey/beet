@@ -260,7 +260,7 @@ impl LinkedPackage {
 		let parsers = world
 			.with(|world: &mut World| DocParsers::of(world).clone())
 			.await;
-		let pds = PackageLoader::local_pds(source);
+		let pds = PackageLoader::writable_pds(source)?;
 		let compiler = PackageCompiler::new(parsers, pds);
 		let entry = compiler.entry_of(source, entry).await?;
 		SourceCompile::new(compiler, source.clone(), entry, cache)

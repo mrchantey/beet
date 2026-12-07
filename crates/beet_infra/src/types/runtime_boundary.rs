@@ -480,11 +480,7 @@ mod test {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			parent.spawn(LambdaBlock::default());
-			parent.spawn(
-				S3BucketBlock::new("app")
-					.with_deploy_versioned(false)
-					.with_accept_data_loss(true),
-			);
+			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
 		let boundary = RuntimeBoundary::new(
@@ -547,9 +543,7 @@ mod test {
 			),
 			|parent| {
 				parent.spawn(
-					S3BucketBlock::new("store")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("store").with_accept_data_loss(true),
 				);
 			},
 		);
@@ -583,7 +577,6 @@ mod test {
 				children![
 					(
 						S3BucketBlock::new("package")
-							.with_deploy_versioned(true)
 							.with_accept_data_loss(true),
 						PackageStoreBlock
 					),
@@ -624,11 +617,7 @@ mod test {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			parent.spawn(LambdaBlock::default());
-			parent.spawn(
-				S3BucketBlock::new("app")
-					.with_deploy_versioned(false)
-					.with_accept_data_loss(true),
-			);
+			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		});
 		let (_stack, _deployment, config) = scope.finish().unwrap();
 		let once = RuntimeBoundary::new("beet-site", "prod")

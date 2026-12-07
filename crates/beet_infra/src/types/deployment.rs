@@ -1,5 +1,5 @@
 //! The one-launch mechanics of a deploy: where its state lives, where it works,
-//! and the id every artifact it publishes is keyed by.
+//! and the id its run is known by.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -55,7 +55,7 @@ impl Default for Deployment {
 				.deploy_timestamp
 				.as_ref()
 				.map(|stamp| stamp.to_string())
-				.unwrap_or_else(crate::types::artifacts::now_timestamp),
+				.unwrap_or_else(|| format!("{}s", time_ext::now().as_secs())),
 			backend: default(),
 			state_encryption: default(),
 			work_directory: None,
@@ -65,13 +65,6 @@ impl Default for Deployment {
 }
 
 impl Deployment {
-	/// Point this deploy at the version `ledger` names, so a rollback re-applies
-	/// the artifacts of an earlier run rather than of this one.
-	pub fn update_from_ledger(&mut self, ledger: &ArtifactLedger) {
-		self.deploy_id = ledger.deploy_id;
-		self.deploy_timestamp = ledger.timestamp.clone();
-	}
-
 	/// The opentofu working directory for `stack`, ie `target/infra/beet-site`.
 	/// Per app rather than per stage, since one app's stacks share a checkout.
 	///

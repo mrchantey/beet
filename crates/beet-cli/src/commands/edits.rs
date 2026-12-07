@@ -56,9 +56,16 @@ pub async fn EditsDiscard(cx: ActionContext<RequestParts>) -> Result<String> {
 	let document = FwdPath::new(crate::commands::path_arg(
 		&cx.input, "document", "document",
 	)?)?;
-	let pds = CompileRun::pds(&cx, false).await?;
-	let (source, compiler) = CompileRun::compiler(&cx, &pds, None).await?;
-	let entry = compiler.entry_above(&source, &document).await?;
+	let (source, parsers) = cx
+		.world()
+		.with(|world: &mut World| -> Result<_> {
+			(PackageStore::get(world)?, DocParsers::of(world)).xok()
+		})
+		.await?;
+	let entry =
+		PackageCompiler::new(parsers, PackageLoader::local_pds(&source))
+			.entry_above(&source, &document)
+			.await?;
 	let linked = PackageEdits::open(&cx, &entry).await?;
 	let path = entry
 		.parent()
@@ -88,20 +95,11 @@ impl PackageEdits {
 		cx: &ActionContext<RequestParts>,
 		entry: &FwdPath,
 	) -> Result<LinkedPackage> {
-		let pds = CompileRun::pds(cx, false).await?;
-		let (source, compiler) = CompileRun::compiler(cx, &pds, None).await?;
-		let entry = compiler.entry_of(&source, entry).await?;
-		let (dir, file) = match entry.parent() {
-			Some(dir) if !dir.is_empty() => (
-				source.with_subdir(dir.clone()),
-				entry.strip_prefix(&dir).unwrap_or(entry.clone()),
-			),
-			_ => (source, entry),
-		};
+		let run = CompileRun::new(cx, entry, None, false).await?;
 		LinkedPackage::compile(
 			&cx.world(),
-			&dir,
-			&file,
+			&run.root,
+			&run.entry,
 			BlobCache::new(BlobStore::temp()),
 		)
 		.await

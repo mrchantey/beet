@@ -47,7 +47,7 @@ pub struct MemoryGuards {
 	/// The unit's ceiling, absent on a box too small to carry one that is not
 	/// hostile (see [`for_ram_mb`](Self::for_ram_mb)).
 	ceiling: Option<Ceiling>,
-	/// A `KEY=value` file holding `BEET_DEPLOY_ID`, so every sample names the
+	/// A `KEY=value` file holding `BEET_PACKAGE_CID`, so every sample names the
 	/// artifact it belongs to. `None` on a box running something that is not a
 	/// beet release, which simply omits the field.
 	release_env: Option<SmolStr>,
@@ -110,8 +110,8 @@ impl MemoryGuards {
 		}
 	}
 
-	/// Name the file whose `BEET_DEPLOY_ID` every sample carries, so a reading
-	/// is attributable to the artifact that produced it (a later deploy
+	/// Name the file whose `BEET_PACKAGE_CID` every sample carries, so a reading
+	/// is attributable to the release that produced it (a later deploy
 	/// invalidates the curve before it).
 	pub fn with_release_env(mut self, path: impl Into<SmolStr>) -> Self {
 		self.release_env = Some(path.into());
@@ -147,15 +147,15 @@ impl MemoryGuards {
 	/// restarts, so the minutes BEFORE a kill survive it.
 	pub fn sampler_script(&self) -> String {
 		let name = &self.name;
-		// the leak is always on a specific artifact, so a box that HAS a release
+		// the leak is always on a specific release, so a box that HAS a release
 		// pointer names its own on every line
 		let (read_release, release_field) = match &self.release_env {
 			Some(path) => (
 				format!(
-					"# the leak is always on a specific artifact, so every sample names its own\n\
-					deploy=$(sed -n 's/^BEET_DEPLOY_ID=//p' {path} 2>/dev/null | tail -1)\n"
+					"# the leak is always on a specific release, so every sample names its own\n\
+					release=$(sed -n 's/^BEET_PACKAGE_CID=//p' {path} 2>/dev/null | tail -1)\n"
 				),
-				" deploy=${deploy:-unknown}",
+				" release=${release:-unknown}",
 			),
 			None => (String::new(), ""),
 		};
@@ -318,7 +318,7 @@ mod test {
 			.xpect_contains("memory sampler timer not started, continuing");
 	}
 
-	/// A box running something that is not a beet release omits the `deploy=`
+	/// A box running something that is not a beet release omits the `release=`
 	/// field rather than carrying a permanently `unknown` one.
 	#[beet_core::test]
 	fn a_sample_names_its_release_only_where_there_is_one() {
@@ -327,15 +327,15 @@ mod test {
 			.sampler_script()
 			.as_str()
 			.xnot()
-			.xpect_contains("deploy=")
+			.xpect_contains("release=")
 			// the rest of the line is the same wherever it is sampled
 			.xpect_contains("rss_kb=")
 			.xpect_contains("swapfree_kb=");
 		anonymous
-			.with_release_env("/etc/app/deploy.env")
+			.with_release_env("/etc/app/release.env")
 			.sampler_script()
 			.as_str()
-			.xpect_contains("BEET_DEPLOY_ID=")
-			.xpect_contains("deploy=${deploy:-unknown}");
+			.xpect_contains("BEET_PACKAGE_CID=")
+			.xpect_contains("release=${release:-unknown}");
 	}
 }

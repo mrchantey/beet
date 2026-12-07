@@ -21,6 +21,7 @@ site/runtime/
 # a source directory's compiled form, every launch's and `beet compile`'s
 # packages and their spaces, wherever the source directory sits
 **/.beet/pds
+**/.beet/pds.lock
 out.txt
 examples/beetmania/dist
 # the ml examples' model, seeded once from HuggingFace (`Bert::seed`)

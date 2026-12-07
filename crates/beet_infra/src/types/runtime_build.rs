@@ -11,9 +11,9 @@ use beet_core::prelude::*;
 /// A runtime is a build of the binary crate the compiling binary is
 /// ([`cargo_package`](Self::cargo_package), `beet-cli`), which is how the
 /// compile knows its crates before it is built. A browser runtime is a
-/// [`BuildWasm`] under the size profile, a native one a cargo build for the
-/// machine running it; another platform's is refused, naming it, since
-/// nothing here cross compiles.
+/// [`BuildWasm`] under the size profile, a native one a cargo build for its
+/// platform, cross compiled where that is not this machine's
+/// ([`NativeRuntime`]); bare metal is refused, naming it.
 ///
 /// ```no_run
 /// # use beet_core::prelude::*;
@@ -41,6 +41,10 @@ pub struct RuntimeBuild {
 	/// The cargo profile a browser runtime builds under.
 	#[set_with(into)]
 	wasm_profile: SmolStr,
+	/// The cargo workspace a native runtime builds in, for a package whose
+	/// own checkout holds no beet crates; the current one when `None`.
+	#[set_with(unwrap_option)]
+	workspace_dir: Option<AbsPath>,
 }
 
 impl Default for RuntimeBuild {
@@ -49,17 +53,95 @@ impl Default for RuntimeBuild {
 			cargo_package: "beet-cli".into(),
 			bin: "beet".into(),
 			wasm_profile: "wasm-release".into(),
+			workspace_dir: None,
 		}
 	}
 }
 
 impl RuntimeBuild {
+	/// The runtimes the package in `dir` declares whose platform `keep`
+	/// keeps, the one named `runtime` alone where one is named, read off its
+	/// entry (`entry` within `dir`, its one entry when absent) with nothing
+	/// compiled.
+	///
+	/// ## Errors
+	/// Errors when no entry is found, or none of its runtimes is kept.
+	#[cfg(feature = "deploy")]
+	pub async fn declared(
+		world: &AsyncWorld,
+		dir: &AbsPath,
+		entry: Option<&str>,
+		runtime: Option<&RuntimeName>,
+		keep: impl Fn(Platform) -> bool,
+	) -> Result<ExportRuntimes> {
+		use beet_net::prelude::*;
+		use beet_scene::prelude::*;
+		let source = BlobStore::new(FsStore::new(dir.clone()));
+		let parsers =
+			world.with(|world: &mut World| DocParsers::of(world)).await;
+		let entry = FwdPath::new(entry.unwrap_or_default())?;
+		let (_, mut runtimes) =
+			PackageCompiler::declared_runtimes(&parsers, &source, &entry)
+				.await?;
+		runtimes.0.retain(|declared| {
+			keep(declared.platform)
+				&& runtime.is_none_or(|name| &declared.name == name)
+		});
+		if runtimes.0.is_empty() {
+			bevybail!(
+				"`{dir}` declares no {} runtime{} to build",
+				match keep(Platform::Browser) {
+					true => "browser",
+					false => "native",
+				},
+				runtime
+					.map(|name| format!(" named `{name}`"))
+					.unwrap_or_default()
+			);
+		}
+		runtimes.xok()
+	}
+
+	/// The build of the native runtime the package in `dir` declares for
+	/// `platform`, the one named `runtime` where one is named, refused where
+	/// it was not built: what a step shipping it reads after the
+	/// [`NativeRuntime`] that built it.
+	///
+	/// ## Errors
+	/// Errors when the package declares no such runtime or it is not built.
+	#[cfg(feature = "deploy")]
+	pub async fn built(
+		world: &AsyncWorld,
+		dir: &AbsPath,
+		platform: Platform,
+		runtime: Option<&RuntimeName>,
+	) -> Result<AbsPath> {
+		let runtimes = Self::declared(world, dir, None, runtime, |found| {
+			found == platform
+		})
+		.await?;
+		let [declared] = runtimes.0.as_slice() else {
+			bevybail!(
+				"`{dir}` declares several `{platform}` runtimes: name the one \
+				 to ship"
+			);
+		};
+		let main = dir.join(declared.files()[0].as_str());
+		if !fs_ext::exists(&main)? {
+			bevybail!(
+				"`{main}` is not built: declare a `<NativeRuntime package=\"..\"/>` \
+				 before this step"
+			);
+		}
+		main.xok()
+	}
+
 	/// Build each of `runtimes` into `package`, the package's directory,
 	/// answering a line per runtime built.
 	///
 	/// ## Errors
-	/// Errors when a build fails, or a runtime runs on a platform this
-	/// machine cannot build for.
+	/// Errors when a build fails, or a runtime runs on a platform nothing
+	/// here builds, bare metal.
 	pub async fn build(
 		&self,
 		package: &AbsPath,
@@ -82,30 +164,72 @@ impl RuntimeBuild {
 						.await?;
 					built.push(format!("{}: {report}", runtime.dir()));
 				}
-				platform if Some(platform) == Platform::host() => {
-					let cargo = CargoBuild::default()
-						.with_release(true)
-						.with_package(self.cargo_package.clone())
-						.with_binary(self.bin.clone())
-						.with_no_default_features(true)
-						.with_features(runtime.features.clone());
-					ChildProcess::new("cargo")
-						.with_args(cargo.cargo_args())
-						.run_async()
-						.await?;
+				platform if platform.is_native() => {
+					let cargo = self.native(platform, &runtime.features);
+					cargo.run().await?;
 					fs_ext::create_dir_all(&dir)?;
 					let main = dir.join(platform.files()[0]);
 					fs_ext::copy(cargo.exe_path(), &main)?;
 					built.push(format!("{}: {main}", runtime.dir()));
 				}
 				platform => bevybail!(
-					"the runtime `{}` runs on `{platform}` ({}), which this \
-					 machine cannot build: build it on one",
+					"the runtime `{}` runs on `{platform}` ({}), which nothing \
+					 here builds: build it with its own toolchain",
 					runtime.name,
 					platform.triple()
 				),
 			}
 		}
 		built.join("\n").xok()
+	}
+
+	/// The cargo build of a native runtime for `platform`: this machine's own
+	/// target where it is the platform and no Linux, else a cross build
+	/// through `cargo-zigbuild`, which links a Linux binary against an older
+	/// glibc than the machine building it has, so it runs on a deployed box.
+	fn native(&self, platform: Platform, features: &[SmolStr]) -> CargoBuild {
+		let target = match (Platform::host() == Some(platform), platform) {
+			(_, Platform::LinuxX64 | Platform::LinuxArm64) => {
+				BuildTarget::Zigbuild(platform)
+			}
+			(true, _) => BuildTarget::Native,
+			(false, _) => BuildTarget::Cross(platform),
+		};
+		let build = CargoBuild::default()
+			.with_release(true)
+			.with_target(target)
+			.with_package(self.cargo_package.clone())
+			.with_binary(self.bin.clone())
+			.with_no_default_features(true)
+			.with_features(features.to_vec());
+		match &self.workspace_dir {
+			Some(dir) => build.with_workspace_dir(dir.clone()),
+			None => build,
+		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A Linux runtime is always cross linked through zigbuild, wherever it
+	/// is built, so a box with an older glibc runs it.
+	#[beet_core::test]
+	fn a_linux_runtime_builds_through_zigbuild() {
+		let build = RuntimeBuild::default()
+			.native(Platform::LinuxX64, &["aws".into(), "ssh".into()]);
+		build
+			.target
+			.xpect_eq(BuildTarget::Zigbuild(Platform::LinuxX64));
+		build.cargo_args().join(" ").xpect_eq(
+			"build --package beet-cli --bin beet --release --target \
+				 x86_64-unknown-linux-gnu --no-default-features --features aws,ssh",
+		);
+		build
+			.exe_path()
+			.ends_with("x86_64-unknown-linux-gnu/release/beet")
+			.xpect_true();
 	}
 }

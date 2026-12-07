@@ -20,15 +20,13 @@ pub enum StoreKind {
 
 /// A [`Block`] whose resource is a store: a bucket or a table the deploy
 /// creates, or a [`StoreUriBlock`] naming one it does not. What every store block shares
-/// is where a process reads it, a [`StoreUri`], and whether each deploy
-/// publishes under its own id; [`ErasedStoreBlock`] projects exactly that, so
-/// the consumers that want "the store" rather than "the bucket" (the package
-/// store a compute boots from, the destination a sync publishes to, the
-/// ledger) never name a provider.
+/// is where a process reads it, a [`StoreUri`]; [`ErasedStoreBlock`] projects
+/// exactly that, so the consumers that want "the store" rather than "the
+/// bucket" (the package store a compute boots from, the destination a sync
+/// publishes to) never name a provider.
 pub trait StoreBlock: Block {
-	/// The uri of this store's ROOT resolved against `stack`: a bucket's
-	/// composed name and region, a filesystem store's path. No per-deploy
-	/// prefix, which [`ErasedStoreBlock::store_uri`] applies. An error when
+	/// The uri of this store resolved against `stack`: a bucket's composed
+	/// name and region, a filesystem store's path. An error when
 	/// the stack declares no address the uri needs (a bucket's region), so a
 	/// declaration never lands a store the deploy would not have created.
 	fn store_uri(&self, stack: &ResolvedStack) -> Result<StoreUri>;
@@ -36,11 +34,10 @@ pub trait StoreBlock: Block {
 	/// The kind of store this declares, bytes by default.
 	fn kind(&self) -> StoreKind { StoreKind::Blob }
 
-	/// Whether every deploy publishes under its own id below the root, so a
-	/// process reads the document version it shipped with: the window between
-	/// publishing a new document and swapping the binary that serves it is then
-	/// not a window where the old binary parses the new document.
-	fn deploy_versioned(&self) -> bool { false }
+	/// Whether an object overwritten or deleted in this store can be
+	/// recovered, so a deploy may write over it in place ([`StoreSync`]).
+	/// Refused by default: a store keeps no history unless it says so.
+	fn recoverable(&self) -> bool { false }
 
 	/// The class a push into this store uploads objects as, `None` for the
 	/// store's default. Read off the declaration rather than declared on the
@@ -49,16 +46,12 @@ pub trait StoreBlock: Block {
 	fn storage_class(&self) -> Option<S3StorageClass> { None }
 }
 
-/// The erased half of any [`StoreBlock`], beside its [`ErasedBlock`]: the root
+/// The erased half of any [`StoreBlock`], beside its [`ErasedBlock`]: the
 /// uri resolved against the declaration's stack, the local stand-in for the
-/// same declaration, the versioning flag and the storage class, inserted by
-/// [`on_insert`](Self::on_insert) and removed with the block.
-///
-/// The ROOT rather than a per-deploy uri, because the deploy id is a property
-/// of the launch and may change within it (`<AdoptCurrentDeploy/>` points a
-/// content sync at the live version): a consumer applies the id it holds
-/// through [`store_uri`](Self::store_uri). Both uris are total, so the store
-/// a process attaches is nothing but [`runtime_uri`](Self::runtime_uri) built.
+/// same declaration and the storage class, inserted by
+/// [`on_insert`](Self::on_insert) and removed with the block. Both uris are
+/// total, so the store a process attaches is nothing but
+/// [`runtime_uri`](Self::runtime_uri) built.
 ///
 /// Both are resolved against the stack as the declaration LANDED, ie at the
 /// launch's stage; a render at another stage ([`RenderStage`]) reads the
@@ -74,8 +67,8 @@ pub struct ErasedStoreBlock {
 	local: StoreUri,
 	/// See [`StoreBlock::kind`].
 	kind: StoreKind,
-	/// See [`StoreBlock::deploy_versioned`].
-	deploy_versioned: bool,
+	/// See [`StoreBlock::recoverable`].
+	recoverable: bool,
 	/// See [`StoreBlock::storage_class`].
 	storage_class: Option<S3StorageClass>,
 	/// The declaration this projects, for [`at`](Self::at).
@@ -90,7 +83,7 @@ impl PartialEq for ErasedStoreBlock {
 		self.root == other.root
 			&& self.local == other.local
 			&& self.kind == other.kind
-			&& self.deploy_versioned == other.deploy_versioned
+			&& self.recoverable == other.recoverable
 			&& self.storage_class == other.storage_class
 	}
 }
@@ -108,7 +101,7 @@ impl ErasedStoreBlock {
 				&stack.resource_name(block.label().clone()),
 			)?,
 			kind: block.kind(),
-			deploy_versioned: block.deploy_versioned(),
+			recoverable: block.recoverable(),
 			storage_class: block.storage_class(),
 			declared: Reproject(Arc::new(move |stack| {
 				Self::new(&declared, stack)
@@ -126,37 +119,17 @@ impl ErasedStoreBlock {
 		(self.declared.0)(stack)
 	}
 
-	/// The uri a deploy hands a process: the root, nested under the version's
-	/// document dir (`<id>/package`, [`ArtifactLedger::version_package_dir`]) when
-	/// the store is versioned, so the binary and ledger beside the document
-	/// are never inside the root a process reads or a sync mirrors. The ONE
-	/// place that uri is shaped, so the argv a lambda bakes, the env a release
-	/// pointer publishes and the prefix a sync writes to cannot describe the
-	/// same store differently.
-	pub fn store_uri(&self, deploy_id: Option<&Uuid>) -> StoreUri {
-		match (self.deploy_versioned, deploy_id) {
-			(true, Some(deploy_id)) => self
-				.root
-				.with_subdir(ArtifactLedger::version_package_dir(deploy_id)),
-			_ => self.root.clone(),
-		}
-	}
-
 	/// The store a process running under `access` attaches for this
-	/// declaration: [`Remote`](ServiceAccess::Remote) reads
-	/// [`store_uri`](Self::store_uri), exactly the uri a deploy bakes;
+	/// declaration: [`Remote`](ServiceAccess::Remote) reads the
+	/// [`root`](Self::root), exactly the uri a deploy writes;
 	/// [`Local`](ServiceAccess::Local) reads the host's stand-in, a table's a
 	/// [`JsonTableStore`] over it. The ONE place the two-way choice is made, so
 	/// a declaration runs both ways without any consumer knowing there are two;
 	/// an exact store (`<S3Store/>`, `--package=s3://..`) never chooses, and a
 	/// [`StoreSync`] end is the remote root whatever the launch's access.
-	pub fn runtime_uri(
-		&self,
-		access: ServiceAccess,
-		deploy_id: Option<&Uuid>,
-	) -> StoreUri {
+	pub fn runtime_uri(&self, access: ServiceAccess) -> StoreUri {
 		match access {
-			ServiceAccess::Remote => self.store_uri(deploy_id),
+			ServiceAccess::Remote => self.root.clone(),
 			ServiceAccess::Local => self.local.clone(),
 		}
 	}
@@ -222,12 +195,7 @@ pub(crate) fn attach_store(
 		.entity(ev.entity)
 		.queue(|mut entity: EntityWorldMut| -> Result {
 			let store = entity.get_or_else::<ErasedStoreBlock>()?.clone();
-			let deploy_id = entity
-				.with_state::<StackQuery, _>(|_, stacks| stacks.deploy_id());
-			let uri = store.runtime_uri(
-				BootstrapConfig::get().service_access,
-				Some(&deploy_id),
-			);
+			let uri = store.runtime_uri(BootstrapConfig::get().service_access);
 			match store.kind {
 				StoreKind::Blob => {
 					BlobStoreProvider::from_uri(&uri)?.insert(&mut entity)
@@ -327,7 +295,7 @@ mod test {
 	}
 
 	/// The two-way choice lives on the erased half: remote is the declared
-	/// root (versioned when the store is), local is the stand-in.
+	/// root, local is the stand-in.
 	#[beet_core::test]
 	fn runtime_uri_picks_by_service_access() {
 		let mut world = world();
@@ -336,20 +304,16 @@ mod test {
 			StoreUriBlock::new(
 				"package",
 				StoreUri::parse("s3://bucket").unwrap(),
-			)
-			.with_deploy_versioned(true),
+			),
 		);
 		let erased = world.get::<ErasedStoreBlock>(entity).unwrap();
-		let deploy_id = uuid_ext::now_v7();
 		erased
-			.runtime_uri(ServiceAccess::Remote, Some(&deploy_id))
+			.runtime_uri(ServiceAccess::Remote)
 			.to_string()
-			.xpect_eq(format!("s3://bucket/{deploy_id}/package"));
-		erased
-			.runtime_uri(ServiceAccess::Local, Some(&deploy_id))
-			.xpect_eq(
-				ServiceAccess::local_store_uri("app--prod--package").unwrap(),
-			);
+			.xpect_eq("s3://bucket");
+		erased.runtime_uri(ServiceAccess::Local).xpect_eq(
+			ServiceAccess::local_store_uri("app--prod--package").unwrap(),
+		);
 	}
 
 	/// A declaration naming a memory store names ONE store: every remote read
@@ -368,7 +332,7 @@ mod test {
 		let erased = world.get::<ErasedStoreBlock>(entity).unwrap();
 		let read = || {
 			BlobStoreProvider::from_uri(
-				&erased.runtime_uri(ServiceAccess::Remote, None),
+				&erased.runtime_uri(ServiceAccess::Remote),
 			)
 			.unwrap()
 			.into_blob_store()
@@ -382,34 +346,10 @@ mod test {
 			.xpect_eq(bytes::Bytes::from_static(b"hi"));
 	}
 
-	/// The erased half is the store's ROOT; the per-deploy prefix is applied by
-	/// the consumer holding the id, since the id is the launch's and may change
-	/// within it.
+	/// The erased half is the store's root, and both halves leave with the
+	/// block.
 	#[beet_core::test]
-	fn projects_the_root_and_nests_a_version() {
-		let mut world = world();
-		let entity = spawn_store(
-			&mut world,
-			StoreUriBlock::new(
-				"package",
-				StoreUri::parse("s3://bucket").unwrap(),
-			)
-			.with_deploy_versioned(true),
-		);
-		let erased = world.get::<ErasedStoreBlock>(entity).unwrap();
-		erased.root().to_string().xpect_eq("s3://bucket");
-		let deploy_id = uuid_ext::now_v7();
-		erased
-			.store_uri(Some(&deploy_id))
-			.to_string()
-			.xpect_eq(format!("s3://bucket/{deploy_id}/package"));
-		erased.store_uri(None).to_string().xpect_eq("s3://bucket");
-	}
-
-	/// An unversioned store publishes at its root whatever id the consumer
-	/// holds, and both halves leave with the block.
-	#[beet_core::test]
-	fn unversioned_stays_at_the_root_and_removal_takes_both_halves() {
+	fn projects_the_root_and_removal_takes_both_halves() {
 		let mut world = world();
 		let entity = spawn_store(
 			&mut world,
@@ -421,7 +361,7 @@ mod test {
 		world
 			.get::<ErasedStoreBlock>(entity)
 			.unwrap()
-			.store_uri(Some(&uuid_ext::now_v7()))
+			.root()
 			.to_string()
 			.xpect_eq("fs:/srv/data");
 		world.entity_mut(entity).remove::<StoreUriBlock>();

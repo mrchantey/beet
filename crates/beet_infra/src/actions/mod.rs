@@ -1,4 +1,3 @@
-mod adopt_current_deploy;
 mod aws_watch;
 #[cfg(feature = "fargate_block")]
 mod build_docker_image;
@@ -10,17 +9,13 @@ pub mod cloudflare_api_ext;
 mod cloudflare_zone;
 pub mod cloudwatch_ext;
 mod derive;
-mod dir_copy;
 mod ensure_secret;
-#[cfg(feature = "lambda_block")]
-mod lambda_restart;
 #[cfg(feature = "aws")]
 mod lifecycle_probe;
 #[cfg(feature = "lightsail_block")]
 mod lightsail_release;
-mod package_assemble;
-mod package_sync;
-mod prune_versions;
+mod native_runtime;
+mod package_push;
 mod secrets_export;
 mod secrets_restore;
 mod secrets_revoke;
@@ -32,7 +27,6 @@ mod tofu_apply_action;
 mod tofu_destroy_action;
 mod wasm_runtime;
 pub mod wrangler_ext;
-pub use adopt_current_deploy::*;
 pub use aws_watch::*;
 #[cfg(feature = "fargate_block")]
 pub use build_docker_image::*;
@@ -41,17 +35,13 @@ pub use cloudflare::*;
 pub use cloudflare_zone::*;
 pub use cloudwatch_ext::MetricDatum;
 pub use derive::*;
-pub use dir_copy::*;
 pub use ensure_secret::*;
-#[cfg(feature = "lambda_block")]
-pub use lambda_restart::*;
 #[cfg(feature = "aws")]
 pub use lifecycle_probe::*;
 #[cfg(feature = "lightsail_block")]
 pub use lightsail_release::*;
-pub use package_assemble::*;
-pub use package_sync::*;
-pub use prune_versions::*;
+pub use native_runtime::*;
+pub use package_push::*;
 pub use secrets_export::*;
 pub use secrets_restore::*;
 pub use secrets_revoke::*;

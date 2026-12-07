@@ -47,6 +47,9 @@ pub struct ResolvedEntry {
 	pub package_store: BlobStore,
 	/// Where the package comes from.
 	pub source: EntrySource,
+	/// The cid a compiled package's record must have (`--package-cid`), so a
+	/// deployed process runs exactly the release its deploy published.
+	pub pin: Option<Cid>,
 }
 
 /// Where a launch's package comes from.
@@ -65,6 +68,7 @@ impl ResolvedEntry {
 		Self {
 			package_store,
 			source: EntrySource::Source(entry),
+			pin: None,
 		}
 	}
 
@@ -73,7 +77,29 @@ impl ResolvedEntry {
 		Self {
 			package_store: BlobStore::new(store.clone()),
 			source: EntrySource::Records(store),
+			pin: None,
 		}
+	}
+
+	/// Pin a compiled package's record to `cid`, the `--package-cid` a
+	/// deploy hands its process.
+	///
+	/// ## Errors
+	/// Errors on a malformed cid, and on a pin of a source directory, which
+	/// has no record until it compiles.
+	pub fn pinned(mut self, cid: Option<&str>) -> Result<Self> {
+		let Some(cid) = cid else {
+			return self.xok();
+		};
+		if let EntrySource::Source(entry) = &self.source {
+			bevybail!(
+				"`--package-cid={cid}` pins a compiled package, and `{entry}` \
+				 is a source directory's: name its record, \
+				 `--package=at://<did>/<name>@<version>`"
+			);
+		}
+		self.pin = Some(Cid::parse(cid)?);
+		self.xok()
 	}
 
 	/// The entry document's path in the package store, `None` for a package
@@ -366,7 +392,7 @@ impl EntryLink {
 							})
 							.await;
 						SourceCompile::new(
-							PackageCompiler::new(parsers, compile_pds(store))
+							PackageCompiler::new(parsers, compile_pds(store)?)
 								.with_directory(
 									PdsDirectory::network_or_offline(),
 								)
@@ -413,14 +439,23 @@ impl EntryLink {
 			}
 			EntrySource::Records(store) => {
 				let _ = world;
-				let linked = LinkedPackage::open(
-					PackageLoader::new(store.pds().clone())
-						.with_cache(cache)
-						.with_directory(PdsDirectory::network_or_offline()),
-					store.name(),
-					store.variant(),
-				)
-				.await?;
+				let loader = PackageLoader::new(store.pds().clone())
+					.with_cache(cache)
+					.with_directory(PdsDirectory::network_or_offline());
+				let package =
+					loader.read(store.name(), store.variant()).await?;
+				if let Some(pin) = &resolved.pin
+					&& &package.record().cid != pin
+				{
+					bevybail!(
+						"{} is {}, but this process is pinned to {pin} \
+						 (`--package-cid`): refusing to run anything but the \
+						 release its deploy published",
+						package.record().uri,
+						package.record().cid
+					);
+				}
+				let linked = LinkedPackage::link(loader, package).await?;
 				Self {
 					#[cfg(feature = "compile")]
 					compile: None,
@@ -508,14 +543,19 @@ pub async fn open_compiled(
 /// `.beet/pds/` when the process owns the store (a directory, memory, a
 /// local fork), else an emulated PDS in memory, since a bucket or an http
 /// store is read, never written.
+///
+/// ## Errors
+/// Errors when another process writes the store's `.beet/pds/`
+/// ([`PackageLoader::writable_pds`]).
 #[cfg(feature = "compile")]
-pub fn compile_pds(store: &BlobStore) -> Pds {
+pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 	match store.id() {
-		"fs" | "memory" | "fork" => PackageLoader::local_pds(store),
+		"fs" | "memory" | "fork" => PackageLoader::writable_pds(store),
 		_ => Pds::new(EmulatorPds::new(
 			Did::parse(PackageLoader::LOCAL_DID).expect("a valid did"),
 			BlobStore::temp(),
-		)),
+		))
+		.xok(),
 	}
 }
 

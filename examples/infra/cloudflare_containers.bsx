@@ -9,8 +9,9 @@ the files the site borrows and derives are in the directory it syncs. Toggling
 between this and the wasm Worker (`cloudflare_workers.bsx`) is a small swap:
 
 - block: `CloudflareContainerBlock` <-> `CloudflareWorkerBlock`
-- build: a `<BeetBinaryBuild/>` (native binary baked into the image) vs none (the
-  Worker IS `beet-cli` wasm, built by `worker-build` on every deploy)
+- build: a `<NativeRuntime/>` (the package's `linux-x64` runtime baked into the
+  image) vs none (the Worker IS `beet-cli` wasm, built by `worker-build` on
+  every deploy)
 - deploy: `<CloudflareContainerDeployAction/>` (+ wrangler) <-> `<CloudflareWorkerDeployAction/>`
 
 The served content and the deploy/sync/destroy route shape are identical.
@@ -43,9 +44,10 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Route path="deploy" {ExchangeSequence}>
 		<CloudflareContainerBlock name="beet-hello-container" bucket="beet-hello-site" exec_route="serve"/>
-		<!-- build the native binary, then the deploy bakes it into the image -->
-		<BeetBinaryBuild features="aws"/>
-		<CloudflareContainerDeployAction/>
+		<!-- build the package's native runtime, then the deploy bakes it into
+		     the image -->
+		<NativeRuntime package="examples/beetmania"/>
+		<CloudflareContainerDeployAction package="examples/beetmania"/>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
 		     than borrowed: into the site's `runtime/`, which the sync uploads -->
 		<WasmRuntime package="examples/beetmania"/>

@@ -1,12 +1,10 @@
 //! ECS types for interacting with terraform configurations.
 mod access_grant;
-mod artifacts;
 // what a package's AWS deploy credential is allowed to do, lowered from the
 // provider types its stacks render. Gated with the AWS IAM lowering it mirrors
 // (`IamPolicy`), since both speak AWS policy documents.
 #[cfg(feature = "bindings_aws_common")]
 mod aws_deploy_policy;
-mod build_artifact;
 // what a Cloudflare action asks of the deploy token, declared on the action and
 // the only way it reaches that token.
 mod cloudflare_access;
@@ -14,7 +12,7 @@ mod cloudflare_access;
 // no bindings behind it: the input is declared type names and the
 // `CloudflareAccess` each action declares, so it is ungated.
 mod cloudflare_deploy_token;
-// the source tree a deploy was built from, recorded on its ledger.
+// the source tree a deploy was built from.
 mod deploy_source;
 mod deployment;
 mod infra_plugin;
@@ -34,6 +32,8 @@ mod s3_storage_class;
 // the providers a stack's secrets live in, in every build: a deployed box
 // reads its secrets through them
 mod secret_store;
+// the release a stage serves, which every compute boots.
+mod served_release;
 // the ssh certificate authority a stack's boxes trust, as a render reads it.
 mod ssh_authority;
 mod stack;
@@ -43,10 +43,8 @@ mod state_encryption;
 #[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 mod stack_cli;
 pub use access_grant::*;
-pub use artifacts::*;
 #[cfg(feature = "bindings_aws_common")]
 pub use aws_deploy_policy::*;
-pub use build_artifact::*;
 pub use cloudflare_access::*;
 pub use cloudflare_deploy_token::*;
 pub use deploy_source::*;
@@ -60,6 +58,7 @@ pub use resource_scope::*;
 pub use runtime_boundary::*;
 pub use s3_storage_class::*;
 pub use secret_store::*;
+pub use served_release::*;
 pub use ssh_authority::*;
 pub use stack::*;
 pub use stack_backend::*;
@@ -69,9 +68,12 @@ pub use state_encryption::*;
 // cargo/zigbuild invocations, hence a child process.
 #[cfg(not(target_arch = "wasm32"))]
 mod cargo_build;
+// a package's runtimes built into it, a browser one through `BuildWasm`
+#[cfg(all(feature = "beet_router", not(target_arch = "wasm32")))]
 mod runtime_build;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cargo_build::*;
+#[cfg(all(feature = "beet_router", not(target_arch = "wasm32")))]
 pub use runtime_build::*;
 mod variable;
 pub use variable::*;

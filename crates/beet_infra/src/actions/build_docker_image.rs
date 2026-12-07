@@ -26,14 +26,16 @@ impl ContainerEngine {
 	}
 }
 
-/// Builds and pushes a container image to ECR for Fargate deployment.
-/// Looks for a [`BuildArtifact`] sibling to find the binary to containerize,
-/// and a [`FargateBlock`] sibling for the ECR repository name and the `CMD`
-/// bootstrap config.
+/// Builds and pushes a container image to ECR for Fargate deployment: the
+/// runtime the stage serves ([`ServedRelease`]), its blob fetched from the
+/// package store and verified by its cid, tagged by that cid so an unchanged
+/// runtime is the same image, and a [`FargateBlock`] sibling for the ECR
+/// repository name and the `CMD` bootstrap config.
 ///
 /// The image `CMD` is not configured here: it is rendered from the sibling
 /// [`FargateBlock`]'s [`BootstrapConfig`], so the deployed binary's argv and the
-/// task definition's env come from one declaration.
+/// task definition's env come from one declaration, the release it runs riding
+/// the task's env. Declared after the [`PackagePush`] publishing the release.
 #[action]
 #[derive(Debug, Default, Component, Serialize, Deserialize, Reflect)]
 #[reflect(Component, Default)]
@@ -43,82 +45,62 @@ pub async fn BuildDockerImage(
 	engine: ContainerEngine,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	// the resolved stack (region, resource names) and this launch's deploy id
-	let (stack, deployment) = cx
+	let served = ServedRelease::ensure(&cx.caller).await?.ok_or_else(|| {
+		bevyhow!(
+			"the stack's package store serves no release to containerize: \
+			 declare a `<PackagePush/>` before this step"
+		)
+	})?;
+	let stack = cx
 		.caller
-		.with_state::<StackQuery, _>(|entity, query| {
-			(query.resolve(entity), query.deployment())
-		})
+		.with_state::<StackQuery, _>(|entity, query| query.resolve(entity))
 		.await?;
 
-	// get siblings by querying the parent's children
-	let (block, artifact) = cx
+	// the sibling block
+	let block = cx
 		.caller
-		.with_state::<(
-			Query<&Children>,
-			Query<&ChildOf>,
-			Query<&FargateBlock>,
-			Query<&BuildArtifact>,
-		), _>(
-			|entity,
-			 (children_q, child_of_q, block_q, artifact_q)|
-			 -> Result<_> {
-				// find parent
+		.with_state::<(Query<&ChildOf>, Query<&Children>, Query<&FargateBlock>), _>(
+			|entity, (child_of_q, children_q, block_q)| -> Result<_> {
 				let parent = child_of_q
 					.get(entity)
-					.ok()
 					.map(|child_of| child_of.parent())
-					.ok_or_else(|| bevyhow!("no parent found"))?;
-
-				// find siblings
-				let children = children_q
+					.map_err(|_| bevyhow!("no parent found"))?;
+				children_q
 					.get(parent)
-					.map_err(|_| bevyhow!("parent has no children"))?;
-
-				let mut block_opt = None;
-				let mut artifact_opt = None;
-
-				for child in children.iter() {
-					if let Ok(b) = block_q.get(child) {
-						block_opt = Some(b.clone());
-					}
-					if let Ok(a) = artifact_q.get(child) {
-						artifact_opt = Some(a.clone());
-					}
-				}
-
-				let block = block_opt.ok_or_else(|| {
-					bevyhow!("no FargateBlock found in siblings")
-				})?;
-				let artifact = artifact_opt.ok_or_else(|| {
-					bevyhow!("no BuildArtifact found in siblings")
-				})?;
-
-				(block, artifact).xok()
+					.map_err(|_| bevyhow!("parent has no children"))?
+					.iter()
+					.find_map(|child| block_q.get(child).ok().cloned())
+					.ok_or_else(|| {
+						bevyhow!("no FargateBlock found in siblings")
+					})
 			},
 		)
 		.await??;
 
-	let binary_path = AbsPath::new(artifact.artifact_path())?;
-	if !fs_ext::exists(&binary_path)? {
-		bevybail!("binary not found at: {}", binary_path);
+	// the runtime's blob, exactly the bytes the release names
+	let (_, blob) =
+		served.runtime(Platform::LinuxX64, block.runtime().as_ref())?;
+	let bytes = BlobStore::from_uri(served.store())?
+		.get(&ServedRelease::blob_key(&blob))
+		.await?;
+	let found = Cid::new(blob.cid.codec(), &bytes);
+	if found != blob.cid {
+		bevybail!(
+			"{} names the runtime blob {}, but the store answers bytes \
+			 hashing to {found}",
+			served.describe(),
+			blob.cid
+		);
 	}
-
-	info!("building docker image for binary: {}", binary_path);
+	info!("building docker image for {}", served.describe());
 
 	// setup dockerfile directory
 	let workspace_root = AbsPath::new_workspace_rel(".")?;
 	let dockerfile_dir = workspace_root
 		.join("target")
-		.join(format!("{}-docker", artifact.label()));
-	fs_ext::create_dir_all(&dockerfile_dir)?;
-
-	// copy binary to dockerfile directory
-	let binary_filename = binary_path
-		.file_name()
-		.ok_or_else(|| bevyhow!("invalid binary path"))?;
-	let binary_dest = dockerfile_dir.join(binary_filename);
-	fs_ext::copy(&binary_path, &binary_dest)?;
+		.join(format!("{}-docker", block.label()));
+	let binary_filename = "beet";
+	fs_ext::write(dockerfile_dir.join(binary_filename), &bytes)?;
 
 	// create Dockerfile
 	let base_image = block.container_image().base_image();
@@ -138,9 +120,9 @@ pub async fn BuildDockerImage(
 		expose.push_str(&format!("EXPOSE {}\n", block.ssh_container_port()));
 	}
 	// the `CMD` runs the copied binary at `/app` with the block's argv-channel
-	// bootstrap config and the route it boots, eg `["/app", "--package=s3://<bucket>",
-	// "--server=http,ssh", "serve"]`, so deploy config reaches the binary as argv
-	// (the site itself is pulled from S3 at boot, not baked in). Rendered as a
+	// bootstrap config and the route it boots, eg `["/app", "--server=http,ssh",
+	// "serve"]`, the release it runs riding the task's env so an unchanged
+	// runtime is one image whatever release it serves. Rendered as a
 	// real JSON array, so the encoding is correct by construction rather than by
 	// a hand-written quote join.
 	let cmd_json = block
@@ -172,7 +154,7 @@ pub async fn BuildDockerImage(
 		.map_err(|err| bevyhow!("ECR authentication failed: {err}"))?;
 
 	// build container image
-	let image_tag = format!("{}:{}", ecr_url, deployment.deploy_id());
+	let image_tag = format!("{ecr_url}:{}", FargateBlock::image_tag(&blob));
 	info!("building {} image: {image_tag}", engine_cmd);
 	let build_cmd = ChildProcess::new(engine_cmd).with_args([
 		"build",

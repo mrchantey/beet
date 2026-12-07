@@ -113,7 +113,8 @@ async fn sibling<T: Component + Clone>(
 /// (Dockerfile + worker shim + `wrangler.jsonc`), ensure the R2 bucket, then
 /// `wrangler deploy` (which builds + pushes the image to Cloudflare's managed
 /// registry and deploys the fronting Worker). Reads the sibling
-/// [`CloudflareContainerBlock`] + [`BuildArtifact`].
+/// [`CloudflareContainerBlock`], and runs the package's native runtime as
+/// the [`NativeRuntime`] before it built it.
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -127,16 +128,25 @@ async fn sibling<T: Component + Clone>(
 	TokenPermission::WORKERS_SCRIPTS_WRITE,
 ]))]
 pub async fn CloudflareContainerDeployAction(
+	/// The package whose native runtime the container runs, workspace
+	/// relative.
+	#[field(required)]
+	package: WsPath,
+	/// The runtime it runs, the package's one `linux-x64` runtime when
+	/// absent.
+	#[field]
+	runtime: Option<RuntimeName>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
 	let block = sibling::<CloudflareContainerBlock>(&cx).await?;
-	let artifact = sibling::<BuildArtifact>(&cx).await?;
-
-	let binary = AbsPath::new(artifact.artifact_path())?;
-	if !fs_ext::exists(&binary)? {
-		bevybail!("binary not found at: {}", binary);
-	}
+	let binary = RuntimeBuild::built(
+		&cx.world(),
+		&package.into_abs(),
+		Platform::LinuxX64,
+		runtime.as_ref(),
+	)
+	.await?;
 
 	// the R2 endpoint the container's `S3Store::r2` reads through, at the
 	// account the stack declares; the account is also what addresses the
@@ -462,9 +472,9 @@ pub async fn CloudflareWorkerDeployAction(
 }
 
 /// The Worker's `vars`: the boot config the deploy bakes, ie the stack's package
-/// store ([`PackageStoreQuery::bootstrap`], the block itself) under the names the
-/// runtime parses, exactly as the lambda and lightsail blocks bake theirs; then
-/// the block's own, resolved against the request.
+/// store read as a source directory ([`PackageStoreQuery::source_bootstrap`],
+/// the block itself) under the names the runtime parses; then the block's
+/// own, resolved against the request.
 async fn worker_vars(
 	cx: &ActionContext<Request>,
 	block: &CloudflareWorkerBlock,
@@ -472,7 +482,7 @@ async fn worker_vars(
 	let mut vars = cx
 		.caller
 		.with_state::<PackageStoreQuery, _>(|entity, package_stores| {
-			package_stores.bootstrap(entity)
+			package_stores.source_bootstrap(entity)
 		})
 		.await??
 		.to_env()

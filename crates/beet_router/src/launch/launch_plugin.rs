@@ -104,7 +104,12 @@ fn load_entry(world: &mut World) {
 		let resolved =
 			match entry_build::resolve_entry(package_uri, store_fork, entry)
 				.await
-			{
+				.and_then(|resolved| {
+					resolved.pinned(match forwards_argv {
+						true => None,
+						false => config.package_cid.as_deref(),
+					})
+				}) {
 				Ok(resolved) => resolved,
 				Err(err) => {
 					error!("{err}");

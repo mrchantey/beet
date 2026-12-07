@@ -7,6 +7,9 @@ extern crate alloc;
 // config), so the whole module is std-gated.
 #[cfg(feature = "std")]
 mod beet_plugins;
+// the package store as bevy's default asset source, for a native render binary
+#[cfg(all(feature = "winit", feature = "net", not(target_arch = "wasm32")))]
+mod package_assets;
 
 
 #[cfg(feature = "action")]

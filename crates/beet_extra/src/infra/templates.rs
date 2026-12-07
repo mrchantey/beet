@@ -2,11 +2,14 @@
 //!
 //! Most deploy types are reflect components spawned directly by tag (eg
 //! `<Stack/>`, `<S3BucketBlock/>`, `<CloudflareWorkerBlock/>`). The wrappers here
-//! cover the rest: types that build a non-`Reflect` value (a [`BuildArtifact`]'s
-//! `ChildProcess`, an action route bundle) or compute stack-derived config. A thin
+//! cover the rest: opinionated computes composing a block with its stack's
+//! identity (stage-aware hostnames) and the servers they boot. A thin
 //! `#[template]` wraps each: its props struct is reflect-registered, its body
-//! builds the bundle. Beside them sits [`StateBackendToggle`], the router
-//! middleware an example switching state backends per launch declares.
+//! builds the bundle. What a compute runs is its package's: a `<Runtime>`
+//! under its `<Package>` names the features, `<NativeRuntime/>` builds it and
+//! the release it lands in is what the block boots. Beside them sits
+//! [`StateBackendToggle`], the router middleware an example switching state
+//! backends per launch declares.
 //!
 //! None of them carries resource identity. That belongs to `<Stack>`, a component
 //! registered in every native build: a stage or app name on a template prop is
@@ -17,32 +20,6 @@ use beet_core::prelude::*;
 use beet_infra::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
-
-/// `<BeetBinaryBuild features="aws"/>` — builds the generic `beet` binary
-/// (release, zigbuild) with the given feature set as a [`BuildArtifact`], the markup
-/// form of the infra examples' `build_beet_binary`. A deploy that ships a binary (a
-/// container image, a Lambda zip) reads the produced artifact from its sibling.
-#[template]
-pub fn BeetBinaryBuild(#[prop] features: String) -> impl Bundle {
-	infra_ext::beet_cargo_build(features).into_build_artifact()
-}
-
-/// `<ExampleBinaryBuild example="ssh_tui_site" features="ssh_tui,http_server,markdown"/>`
-/// — builds a specific *example* binary (release, zigbuild) as a [`BuildArtifact`], the
-/// example-target counterpart of [`BeetBinaryBuild`]. No `--no-default-features` (the
-/// example needs the workspace example feature set).
-#[template]
-pub fn ExampleBinaryBuild(
-	#[prop] example: String,
-	#[prop] features: String,
-) -> impl Bundle {
-	CargoBuild::default()
-		.with_target(BuildTarget::Zigbuild)
-		.with_example(example)
-		.with_additional_args(vec!["--features".into(), features.into()])
-		.with_release(true)
-		.into_build_artifact()
-}
 
 /// `<Router {StateBackendToggle}>` — router middleware selecting the tofu
 /// state backend from the request: this account's S3 state bucket when it
@@ -79,14 +56,9 @@ pub async fn StateBackendToggle(
 }
 
 /// An **opinionated** block for websites built with lambda.
-/// `<LambdaSiteBlock features="lambda"/>` — the lambda deploy block plus
-/// its build artifact, on one entity. They share an entity because
-/// `TofuApply` pairs the `BuildArtifact` with the block on the same entity
-/// to upload it under the block's label, the S3 key the lambda reads its code
-/// from. The lambda runtime offers no argv, so the package-store args
-/// (`http_bootstrap`) bake into the zip's `bootstrap` script (the env-to-args
-/// boundary); the artifact is built on [`Ready`] ([`infra_ext::lambda_artifact`])
-/// once the stack's `{PackageStoreBlock}` declaration has settled.
+/// `<LambdaSiteBlock exec_route="serve"/>` — the lambda deploy block serving
+/// http, running the release its stack's package store serves (its code a
+/// zip of the release's `linux-x64` runtime, see [`LambdaBlock`]).
 ///
 /// `authorities` publishes the site's public hostnames as api gateway custom
 /// domains behind Cloudflare's edge (proxied, so they are cached and the origin
@@ -99,7 +71,6 @@ pub async fn StateBackendToggle(
 /// takes the production apex, and it makes `--stage` meaningful.
 #[template(system)]
 pub fn LambdaSiteBlock(
-	#[prop] features: String,
 	/// Comma-separated public hostnames, the first being the certificate's
 	/// primary domain, eg `beetmash.com,www.beetmash.com`, published into the
 	/// stack's `{CloudflareZone{..}}` at render.
@@ -109,39 +80,30 @@ pub fn LambdaSiteBlock(
 	/// and so names which of its verbs IS the site.
 	#[prop]
 	exec_route: Option<String>,
-	/// The beet checkout to build the binary out of: an absolute path, or one
-	/// relative to the workspace root that may climb out of it, ie
-	/// `../beet`. A site package carrying no beet crates of its own names
-	/// one; a site inside the beet workspace leaves it unset.
-	#[prop]
-	workspace_dir: Option<SmolPath>,
 	stacks: StackQuery,
 	entity: Entity,
 ) -> impl Bundle {
 	// the ancestor `<Stack>`'s identity, behind the stage-aware DNS
 	let is_production = stacks.resolve(entity).is_production();
-	let block = str_ext::csv(&authorities).filter(|_| is_production).fold(
-		LambdaBlock::default(),
+	let block = LambdaBlock::default().with_bootstrap(BootstrapConfig {
+		server: Some(ServerFilter::new("http")),
+		..default()
+	});
+	let block = match exec_route {
+		Some(route) => block.with_exec_route(route),
+		None => block,
+	};
+	str_ext::csv(&authorities).filter(|_| is_production).fold(
+		block,
 		|block, authority| {
 			block
 				.with_dns(DnsProvider::cloudflare(authority).with_proxied(true))
 		},
-	);
-	let mut build = infra_ext::beet_cargo_build(features);
-	if let Some(exec_route) = exec_route {
-		build = build.with_exec_route(exec_route);
-	}
-	if let Some(workspace_dir) = workspace_dir {
-		build =
-			build.with_workspace_dir(AbsPath::from_workspace(&workspace_dir));
-	}
-	(block, infra_ext::lambda_artifact(build))
+	)
 }
 
-/// `<LambdaJobBlock label="rollup" features="lambda" exec_route="jobs"/>`
-/// — an INVOKE-ONLY lambda plus its build artifact, on one entity (paired by
-/// `TofuApply`, see [`LambdaSiteBlock`]): the target a
-/// `<ScheduledJobBlock/>` drives.
+/// `<LambdaJobBlock label="rollup" exec_route="jobs"/>` — an INVOKE-ONLY
+/// lambda: the target a `<ScheduledJobBlock/>` drives.
 ///
 /// The counterpart of [`LambdaSiteBlock`] for work rather than serving, and the
 /// difference is the whole point: it publishes no function url, no api gateway
@@ -149,17 +111,15 @@ pub fn LambdaSiteBlock(
 /// job that scans a table and rewrites every row in it has no business behind an
 /// endpoint whose authorization is `NONE`.
 ///
-/// Otherwise it boots exactly as a served lambda does: the runtime offers no
-/// argv, so the entry-store config (`http_bootstrap`) bakes into the zip's
-/// `bootstrap` script and `exec_route` names the verb it launches. That verb
-/// hosts the router the schedule's invoke is dispatched into, so what runs is a
+/// Otherwise it boots exactly as a served lambda does, the release its
+/// stack serves, and `exec_route` names the verb it launches. That verb hosts
+/// the router the schedule's invoke is dispatched into, so what runs is a
 /// route of the same entry document the site serves from.
-#[template(system)]
+#[template]
 pub fn LambdaJobBlock(
 	/// The function's label, which the schedule's `target` names.
 	#[prop]
 	label: String,
-	#[prop] features: String,
 	/// The entry verb the function boots, whose router hosts the job routes an
 	/// invoke dispatches.
 	#[prop]
@@ -170,15 +130,15 @@ pub fn LambdaJobBlock(
 	#[prop(default = 900)]
 	timeout_secs: i64,
 ) -> impl Bundle {
-	(
-		LambdaBlock::default()
-			.with_label(label)
-			.with_http(false)
-			.with_timeout_secs(timeout_secs),
-		infra_ext::lambda_artifact(
-			infra_ext::beet_cargo_build(features).with_exec_route(exec_route),
-		),
-	)
+	LambdaBlock::default()
+		.with_label(label)
+		.with_http(false)
+		.with_timeout_secs(timeout_secs)
+		.with_exec_route(exec_route)
+		.with_bootstrap(BootstrapConfig {
+			server: Some(ServerFilter::new("http")),
+			..default()
+		})
 }
 
 /// `<LambdaWatch timeout="30s"/>` — tail the deployed lambda's logs. The log
@@ -192,24 +152,16 @@ pub fn LambdaWatch(timeout: Option<Duration>) -> impl Bundle {
 	)
 }
 
-/// `<LightsailSiteBlock features="aws"/>` — the lightsail deploy block plus
-/// its build artifact, on one entity (paired by `TofuApply`, see
-/// [`LambdaSiteBlock`]).
+/// `<LightsailSiteBlock exec_route="serve"/>` — the lightsail deploy block
+/// serving http, running the release its stack's package store serves.
 ///
-/// It bakes no package store uri, unlike every other site block here, and the
-/// omission is the declaration. Everything a Lightsail block is given renders
-/// into `user_data`, which terraform cannot update in place, so a per-deploy
-/// value there rebuilds the box on every code-only deploy. The release pointer
-/// carries the stack's `{PackageStoreBlock}` store instead
-/// ([`ArtifactLedger::package`]), and the unit sources that pointer immediately
-/// before `exec`, so the box resolves its binary and the document that binary
-/// was built against from one file at every start.
-///
-/// It resolves nothing from its stack for the same reason: the only per-stack
-/// value it wanted was the store name.
+/// It bakes nothing per release: everything a Lightsail block is given
+/// renders into `user_data`, which terraform cannot update in place, so a
+/// per-release value there rebuilds the box on every deploy. Its machine
+/// bucket's bootstrap pointer names the release instead, written by
+/// `<LightsailRelease/>`, and the unit sources it at every start.
 #[template]
 pub fn LightsailSiteBlock(
-	#[prop] features: String,
 	/// The route the unit boots, for an entry that is its own CLI and so names
 	/// which of its verbs IS the site.
 	#[prop]
@@ -219,13 +171,10 @@ pub fn LightsailSiteBlock(
 		server: Some(ServerFilter::new("http")),
 		..default()
 	});
-	(
-		match exec_route {
-			Some(route) => block.with_exec_route(route),
-			None => block,
-		},
-		infra_ext::beet_cargo_build(features).into_build_artifact(),
-	)
+	match exec_route {
+		Some(route) => block.with_exec_route(route),
+		None => block,
+	}
 }
 
 /// `<LightsailWatch timeout="30s"/>` — tail the deployed instance's logs, the
@@ -239,11 +188,10 @@ pub fn LightsailWatch(timeout: Option<Duration>) -> impl Bundle {
 	)
 }
 
-/// `<FargateSiteBlock exec_route="serve"/>` — the fargate deploy block wired to serve the site from
-/// the stack's package store: the package-store config (`http_bootstrap`) lands in
-/// the container `CMD` via the sibling `<BuildDockerImage/>`. Named to avoid
-/// the [`FargateBlock`] it builds, on [`Ready`] through [`PackageStoreQuery`]
-/// once the stack's `{PackageStoreBlock}` declaration has settled.
+/// `<FargateSiteBlock exec_route="serve"/>` — the fargate deploy block
+/// serving http, its container the image `<BuildDockerImage/>` makes of the
+/// release its stack's package store serves, the release riding the task's
+/// env. Named to avoid the [`FargateBlock`] it builds.
 #[template]
 pub fn FargateSiteBlock(
 	/// The route the container boots, for an entry that is its own CLI and so
@@ -251,30 +199,30 @@ pub fn FargateSiteBlock(
 	#[prop(default)]
 	exec_route: String,
 ) -> impl Bundle {
-	OnSpawn::observe(
-		move |ev: On<Ready>,
-		      package_stores: PackageStoreQuery,
-		      mut commands: Commands|
-		      -> Result {
-			commands.entity(ev.entity).insert(
-				FargateBlock::default()
-					.with_bootstrap(infra_ext::http_bootstrap(
-						&package_stores,
-						ev.entity,
-					)?)
-					.with_exec_route(exec_route.clone()),
-			);
-			Ok(())
-		},
-	)
+	FargateBlock::default()
+		.with_bootstrap(BootstrapConfig {
+			server: Some(ServerFilter::new("http")),
+			..default()
+		})
+		.with_exec_route(exec_route)
 }
 
-/// `<FargateSshBlock/>` — a [`FargateBlock`] with ssh enabled. No site-store
-/// wiring: its deploy bakes a specific example binary into the image rather than
-/// serving a synced bucket. Named to avoid the [`FargateBlock`] it builds.
+/// `<FargateSshBlock exec_route="serve"/>` — a [`FargateSiteBlock`] serving
+/// ssh beside http, behind an ssh-capable load balancer. Named to avoid the
+/// [`FargateBlock`] it builds.
 #[template]
-pub fn FargateSshBlock() -> impl Bundle {
-	FargateBlock::default().with_allow_ssh(true)
+pub fn FargateSshBlock(
+	/// The route the container boots.
+	#[prop(default)]
+	exec_route: String,
+) -> impl Bundle {
+	FargateBlock::default()
+		.with_allow_ssh(true)
+		.with_bootstrap(BootstrapConfig {
+			server: Some(ServerFilter::new("http,ssh")),
+			..default()
+		})
+		.with_exec_route(exec_route)
 }
 
 /// `<FargateWatch timeout="300s"/>` — tail the deployed service's logs.
@@ -284,13 +232,10 @@ pub fn FargateWatch(timeout: Option<Duration>) -> impl Bundle {
 	infra_ext::watch(WatchTarget::Fargate, timeout)
 }
 
-/// `<LightsailBeetSiteBlock features="aws,ssh,geoip"/>` —
-/// the beet website's Lightsail block plus its build artifact, on one entity
-/// (paired by `TofuApply`, see [`LambdaSiteBlock`]): one `small_3_0` box
-/// (2 GB, known monthly price, no NLB) serving http behind Caddy and the beet
-/// ssh TUI on port 22, with STAGE-AWARE Cloudflare DNS at the static IP.
-/// Runtime env wired so the binary reads its one package store (site and assets
-/// alike). Store names derived from the stack (declared once).
+/// `<LightsailBeetSiteBlock/>` — the beet website's Lightsail block: one
+/// `small_3_0` box (2 GB, known monthly price, no NLB) running the release its
+/// stack serves, http behind Caddy and the beet ssh TUI on port 22, with
+/// STAGE-AWARE Cloudflare DNS at the static IP.
 ///
 /// The box presents one stable ssh fingerprint by reading its host key from
 /// the stack's secret store at every start, never from anything it was
@@ -312,7 +257,6 @@ pub fn FargateWatch(timeout: Option<Duration>) -> impl Bundle {
 /// `dev` deploy never touches production apex DNS, and it makes `--stage` meaningful.
 #[template(system)]
 pub fn LightsailBeetSiteBlock(
-	#[prop] features: String,
 	/// The boot route the unit dispatches: the site entry is a `CliServer`
 	/// dispatcher, so the deployed process names which of its routes IS the site.
 	#[prop(default = String::from("serve"))]
@@ -329,14 +273,14 @@ pub fn LightsailBeetSiteBlock(
 		.with_allow_ssh(true)
 		.with_exec_route(exec_route)
 		// one declaration for both channels: the block splits boot selection (the
-		// package store, the transports) onto the unit's `ExecStart` and the service
-		// config the runtime reads onto its `Environment=` lines. The analytics
-		// table is NOT here: the site declares it, and the deployed process
-		// resolves the same declaration.
+		// transports) onto the unit's `ExecStart` and the service config the
+		// runtime reads onto its `Environment=` lines. The analytics table is
+		// NOT here: the site declares it, and the deployed process resolves the
+		// same declaration.
 		//
-		// No package store: everything here renders into `user_data`, which terraform
-		// cannot update in place, so a per-deploy value would rebuild the box on
-		// every deploy. The release pointer carries it, resolved per start.
+		// No release: everything here renders into `user_data`, which terraform
+		// cannot update in place, so a per-release value would rebuild the box
+		// on every deploy. The bootstrap pointer carries it, resolved per start.
 		.with_bootstrap(BootstrapConfig {
 			server: Some(ServerFilter::new("http,ssh")),
 			service_access: ServiceAccess::Remote,
@@ -359,11 +303,7 @@ pub fn LightsailBeetSiteBlock(
 			)
 			.with_dns(DnsProvider::cloudflare("app.dev.beet.org"))
 	};
-	(
-		block,
-		infra_ext::beet_cargo_build(features).into_build_artifact(),
-	)
-		.xok()
+	block.xok()
 }
 
 #[cfg(test)]
@@ -468,7 +408,7 @@ mod test {
 			.unwrap();
 		world
 			.with_state::<PackageStoreQuery, _>(|package_stores| {
-				package_stores.bootstrap(action)
+				package_stores.source_bootstrap(action)
 			})
 			.unwrap()
 			.to_env()
@@ -580,7 +520,7 @@ mod test {
 			r#"<Stack {(CloudflareAccount("account"), CloudflareZone{domain:"beet.org", id:"zone"})}>
 				<S3BucketBlock label="package" {PackageStoreBlock}/>
 				<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY"/>
-				<LightsailBeetSiteBlock features="aws,ssh,geoip" {ReadsSecrets([$ssh_host_key])}/>
+				<LightsailBeetSiteBlock {ReadsSecrets([$ssh_host_key])}/>
 			</Stack>"#,
 		);
 		let mut renders = Vec::new();
@@ -744,7 +684,7 @@ mod test {
 			&mut world,
 			router,
 			r#"<Route path="run" {ExchangeSequence}>
-				<S3BucketBlock label="my-bucket" deploy_versioned=false/>
+				<S3BucketBlock label="my-bucket"/>
 			</Route>"#,
 		);
 		world
@@ -776,7 +716,7 @@ mod test {
 			router,
 			r#"<Stack app_name="bucket-example" stage="staging">
 				<Route path="run" {ExchangeSequence}>
-					<S3BucketBlock label="my-bucket" deploy_versioned=false/>
+					<S3BucketBlock label="my-bucket"/>
 				</Route>
 			</Stack>"#,
 		);
@@ -823,7 +763,7 @@ mod test {
 			router,
 			r#"<Fragment>
 				<Stack>
-					<S3BucketBlock label="analytics" deploy_versioned=false runtime_write=true object_versioning=true/>
+					<S3BucketBlock label="analytics" runtime_write=true object_versioning=true/>
 				</Stack>
 				<Route path="shared"><Stack stage="shared"/></Route>
 			</Fragment>"#,
@@ -904,12 +844,12 @@ mod test {
 				</Route>
 				<Stack>
 					<DynamoTableBlock label="events" {PackageTableStore}/>
-					<S3BucketBlock bx:ref="archive" label="archive" deploy_versioned=false runtime_write=true object_versioning=true/>
+					<S3BucketBlock bx:ref="archive" label="archive" runtime_write=true object_versioning=true/>
 					<!-- the package store the job boots from, deploy-versioned like
 					     every served store: the job dispatches a route of the same
 					     document the site serves -->
 					<S3BucketBlock label="package" {PackageStoreBlock}/>
-					<LambdaJobBlock bx:ref="rollup_fn" label="rollup" exec_route="jobs" features="lambda"/>
+					<LambdaJobBlock bx:ref="rollup_fn" label="rollup" exec_route="jobs"/>
 					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
 				</Stack>
 			</Fragment>"#,
@@ -922,16 +862,15 @@ mod test {
 				(
 					bucket.label().to_string(),
 					bucket.runtime_write(),
-					bucket.deploy_versioned(),
 					bucket.object_versioning(),
 				)
 			})
 			.collect::<Vec<_>>();
 		buckets.sort();
 		buckets.xpect_eq(vec![
-			("archive".to_string(), true, false, true),
-			// the package store, versioned per deploy
-			("package".to_string(), false, true, false),
+			("archive".to_string(), true, true),
+			// the package store, content addressed
+			("package".to_string(), false, false),
 		]);
 		// nothing but the timer may reach analytics compaction
 		world
@@ -1080,7 +1019,7 @@ mod test {
 			router,
 			r#"<Route path="shared">
 				<Stack stage="shared">
-					<S3BucketBlock bx:ref="assets" label="assets" deploy_versioned=false public_read=true force_destroy=false/>
+					<S3BucketBlock bx:ref="assets" label="assets" public_read=true force_destroy=false/>
 					<Group bx:ref="deploy_up"><TofuApply/></Group>
 					<Group bx:ref="deploy_down"><StackTeardown/><TofuDestroy/></Group>
 					<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
@@ -1188,16 +1127,13 @@ mod test {
 		tree.find(&["audit"]).xpect_some();
 	}
 
-	/// A Lightsail site bakes NO package store uri, and the omission is the whole
-	/// point: everything the block is given renders into `user_data`, which
-	/// terraform cannot update in place, so a per-deploy value there would
-	/// rebuild the box on every code-only deploy. The store rides the release
-	/// pointer instead, which the unit sources immediately before `exec`.
-	///
-	/// The lambda beside it is the contrast: its config is baked into an
-	/// immutable zip, so it carries the prefix directly.
+	/// A Lightsail site bakes NO release, and the omission is the whole point:
+	/// everything the block is given renders into `user_data`, which terraform
+	/// cannot update in place, so a per-release value there would rebuild the
+	/// box on every code-only deploy. The release rides the bootstrap pointer
+	/// instead, which the unit sources immediately before `exec`.
 	#[beet_core::test]
-	fn a_lightsail_site_bakes_no_package_store() {
+	fn a_lightsail_site_bakes_no_release() {
 		let mut world = test_world();
 		world.insert_resource(PackageConfig {
 			app_name: "beet-site".into(),
@@ -1207,93 +1143,16 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Stack><LightsailSiteBlock features="aws"/></Stack>"#,
+			r#"<Stack><LightsailSiteBlock exec_route="serve"/></Stack>"#,
 		);
-		world
+		let bootstrap = world
 			.query::<&LightsailBlock>()
 			.single(&world)
 			.unwrap()
 			.bootstrap()
-			.package
-			.xpect_none();
-	}
-
-	/// A compute that bakes the uri it boots from reads it off the stack's
-	/// `{PackageStoreBlock}` declaration once the document settles, so the
-	/// declaration may follow the compute in the document, and the uri it bakes
-	/// is the store's own composition nested under this launch's id.
-	#[beet_core::test]
-	fn a_compute_bakes_the_package_store_it_settles_against() {
-		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
-			..default()
-		});
-		let router = router(&mut world);
-		spawn_markup(
-			&mut world,
-			router,
-			r#"<Stack>
-				<LambdaSiteBlock features="lambda"/>
-				<S3BucketBlock label="package" {PackageStoreBlock}/>
-			</Stack>"#,
-		);
-		let deploy_id = *world.resource::<Deployment>().deploy_id();
-		world
-			.query_filtered::<&BuildArtifact, With<LambdaBlock>>()
-			.single(&world)
-			.unwrap()
-			.process()
-			.to_string()
-			.xpect_contains(format!(
-				"--package=s3://beet-site--dev--package/{deploy_id}/package"
-			));
-	}
-
-	/// A site package with no beet crates of its own builds out of a sibling
-	/// checkout, which sits outside its workspace by definition.
-	#[beet_core::test]
-	fn a_site_builds_out_of_a_sibling_checkout() {
-		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
-			..default()
-		});
-		let router = router(&mut world);
-		spawn_markup(
-			&mut world,
-			router,
-			r#"<Stack>
-				<LambdaSiteBlock features="lambda" workspace_dir="../beet"/>
-				<S3BucketBlock label="package" {PackageStoreBlock}/>
-			</Stack>"#,
-		);
-		let sibling = AbsPath::workspace_root().parent().unwrap().join("beet");
-		world
-			.query_filtered::<&BuildArtifact, With<LambdaBlock>>()
-			.single(&world)
-			.unwrap()
-			.artifact_path()
-			.starts_with(sibling.as_str())
-			.xpect_true();
-	}
-
-	/// ..and a stack shipping such a compute without declaring a package store is
-	/// told what to declare, where the document settles rather than at deploy.
-	#[beet_core::test]
-	#[should_panic = "no package store declared"]
-	fn a_compute_without_a_package_store_is_an_error() {
-		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
-			..default()
-		});
-		let router = router(&mut world);
-		spawn_markup(
-			&mut world,
-			router,
-			r#"<Stack><LambdaSiteBlock features="lambda"/></Stack>"#,
-		);
+			.clone();
+		bootstrap.package.xpect_none();
+		bootstrap.package_cid.xpect_none();
 	}
 
 	/// The apply layer coerces from markup, so a deploy route can author its

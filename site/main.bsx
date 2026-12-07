@@ -2,9 +2,9 @@
 The single canonical entry for the beet website, and the one place its cloud
 resources are declared. Discovery loads it locally when the `beet` binary runs
 from the `site/` directory (`cd site && beet serve --server=http`), and the
-deployed Lightsail box loads the same entry out of the package store, under the
-prefix its own deploy published, which it resolves from the release pointer at
-every start.
+deployed Lightsail box loads the same entry from the release its deploy
+published into the package store, which its bootstrap pointer names at every
+start.
 The workspace commands that take an entry as an argument (`beet check site`,
 `beet export-static site`) load it from the workspace root.
 
@@ -16,7 +16,7 @@ transports, not this entry's. A `CliServer` is strict by requirement, refusing a
 flag the command does not take, so `all/deploy --elevate` answers `did you mean
 --elevated?` rather than running a plain deploy; the site `serve` serves is its
 own url space and keeps accepting whatever a link carries (`?utm_source=..`). The box launches
-`app --package=s3://.. --server=http,ssh serve` and a developer launches
+`app --server=http,ssh serve` with its release's `BEET_PACKAGE` and a developer launches
 `beet --entry=site serve --server=http`: one process, one argv, the same verb,
 so local and deployed take the same path.
 
@@ -90,14 +90,15 @@ INSIDE the site `Layout`. Urls are unchanged, since a listed route composes
 its ancestors' paths either way.
 
 `site/assets` is a real directory whose source of record is the site's own shared
-bucket (`beet-site--shared--assets`), hydrated with `just site-shared pull`. A
-few files it serves are owned by the workspace tree (the geoip database, the
-perceive-act robot faces); `<DirCopy/>` is the one declaration of what is
-borrowed. Under the deploy's `<PackageAssemble>` it borrows into the assembled copy
-the mirror publishes, so nothing is written into the checkout; the `assets` verb
-borrows into `site/assets` for a local `serve`. Only source files are borrowed,
-never a build output: the site's runtime is built into the package by
-`<WasmRuntime/>` right before each assemble (see "Live pages" below).
+bucket (`beet-site--shared--assets`), hydrated with `just site-shared pull`, and
+gitignored, so the `<PackageIgnore paths={["!assets/"]}/>` above makes it files of
+the package all the same. A few files it serves are owned by the workspace tree
+(the geoip database, the perceive-act robot faces); a `<StoreSync>` from
+`fs:assets` filtered to them is the one declaration of what is borrowed, run by
+the deploy, the `sync` and the `assets` verb alike. Only source files are
+borrowed, never a build output: the site's runtimes are built into the package
+by `<NativeRuntime/>` and `<WasmRuntime/>` right before each push (see "Live
+pages" and "The deploy" below).
 
 ## Live pages
 
@@ -125,15 +126,14 @@ nothing there and the page's beacon reports what it navigates to.
 
 A derived file (one computed from declared sources and stored beside the
 provenance naming them, regenerated only when stale) is ensured the same way,
-by `<Derive/>` beside each `<DirCopy/>`: into the assembled copy under a
-`<PackageAssemble>`, and into the site's own tree for the `assets` verb and the asset
-publish. `beet check site` reports a declared one that is missing as an error
+by `<Derive/>` beside each borrow, into the site's own tree. `beet check site` reports a declared one that is missing as an error
 and a stale one as a warning, since a stale one still serves.
 
 ## The deploy
 
-This same file loads in the deployed binary (built `--no-default-features`
-with the `features` its `<LightsailBeetSiteBlock/>` names), which never compiled the deploy stack: the
+This same file loads in the deployed binary (`beet-site-server`, the
+`linux-x64` runtime the `<Package>` declares, built `--no-default-features`
+with the features it names), which never compiled the deploy stack: the
 `<Fragment bx:cfg="feature:infra && feature:extra">` inside the `<Stack>`
 excludes the deploy machinery before the build walk, so none of its tags resolve
 and none of it is linked or touched. What is left in its place is a tombstone
@@ -154,19 +154,16 @@ with the verbs it hosts) adds the tofu lifecycle routes
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
 `deploy` forward and `destroy` in reverse.
 
-The deploy group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table and the archive bucket. `<WasmRuntime/>` builds the live pages' runtime into the site, `<PackageAssemble>` assembles the site, its borrowed files and its derived files in `target/infra/beet-site/package`, `<PackageSync/>` mirrors that dir into this deploy's version of the package store (`<id>/package/`), and a bare `<TofuApply/>` converges the whole stack:
-it builds and uploads the binary beside that document (`<id>/bin/`), publishes
-the release pointer naming both, and converges the instance against a bucket
-that already holds the site. One apply boots the new instance first, so it finds
-an empty bucket and no entry document. Naming a layer no block declares is a
-loud error, never a silent skip. `<PruneVersions/>` then drops every version
-prefix outside the retention window, document and binary together.
+The deploy publishes a version. Its group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table, the archive bucket and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit kept there ships), releases it at its `<Package>` version and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so changed content ships under a new version, and the push refuses a version the stage would not serve. A bare `<TofuApply/>` then converges the whole stack, the rollup function's code and environment naming the release, and `<LightsailRelease/>` points the box at it and rolls the unit onto it. Naming a layer no block declares is a loud error, never a silent skip.
 
 Most deploys do NOT replace the box. The instance's cloud-init renders machine
 config only (Caddy, the sshd relocation, the CloudWatch agent, the unit), never a
-version, so a code-only deploy plans no change to it; `<LightsailRelease/>` then
-reaches the box over the management sshd on 2222 and rolls the unit onto the new
-binary, verifying the RUNNING process reports this deploy's id. A machine-config
+release, so a code-only deploy plans no change to it. The release the box runs is
+its bootstrap pointer, `release.env` in its machine bucket, naming the release's
+package uri, the cid the launch must find there and the blob of its runtime; the
+unit fetches that blob from the package bucket at every start. `<LightsailRelease/>`
+writes the pointer, reaches the box over the management sshd on 2222 and rolls
+the unit onto it, verifying the RUNNING process carries the release's cid. A machine-config
 change still replaces the box, and rolls its access key with it. Either way the
 static IP re-attaches so DNS never moves, and the fingerprint never changes: the
 ssh host key is a `<SecretBlock/>`, a parameter of the stack whose write-only
@@ -176,14 +173,17 @@ there at every start, so it is in no rendered config, plan, state or disk.
 Cloudflare fronts the box: http hostnames are proxied and edge-cached `A` records
 at the static IP, ssh (and future live apps) ride the DNS-only `app.beet.org` /
 `app.dev.beet.org` hostnames straight to it. Caddy's Let's Encrypt certificates
-are saved to the package bucket's `caddy/` prefix and restored on a rebuild, so a replaced box
+are saved to the machine bucket's `caddy/` prefix and restored on a rebuild, so a replaced box
 serves on the certificate the last one held rather than issuing at boot.
 `<CloudflareZoneSetup/>` converges the zone-level edge config,
 `<CloudflareApexRedirect aliases=["www"]/>` answers every `www.beet.org` url with a
 `301` to the same path on `beet.org`, so a page has one address, and every deploy or sync ends with a
-`<CloudflarePurgeCache/>`, purging the stage's own proxied hostnames and no other stack's. On the deploy route the purge comes *after*
-`<LightsailWatch/>`, since purging while the old instance still serves just
-re-caches the old responses for the full edge TTL.
+`<CloudflarePurgeCache/>`, purging the stage's own proxied hostnames and no other stack's, after `<LightsailRelease/>` has proven the box serves the new release.
+
+`rollback` moves the stage back to an older release, `latest` in the package
+store rewritten as a copy of it, then applies and rolls the box onto it as a
+deploy does; `rollforward` moves it to the newest. Nothing a release names is
+ever deleted, so either reaches every version the stage has served.
 
 The assets bucket lives on its own `shared` stage under the `shared/` route
 prefix, provisioned as its own stack since a source shared by developers is a
@@ -249,8 +249,8 @@ beetmania audit --stage=prod`), so a stray under them is still found.
     just site-audit --stage=prod           # the zone holds exactly what we declare
 
     just beet-deploy [--stage=prod]        # the package: site, shared (and its asset push), social, in that order
-    just site-stage deploy [--stage=prod]  # the stage stack alone: build -> stores -> sync -> release -> watch -> purge
-    just beet-sync --stage=prod            # re-publish the site + restart (no redeploy)
+    just site-stage deploy [--stage=prod]  # the stage stack alone: stores -> runtimes -> push -> apply -> release -> watch -> purge
+    just beet-sync --stage=prod            # release what changed, no zone or storage layer
     just beet-watch                        # tail the instance logs
     just site-shared apply                 # provision the site assets bucket
     just site-shared pull                  # hydrate site/assets from it (no credentials)
@@ -307,7 +307,7 @@ announced in one run, a dry run first:
 
     just site-social publish --only=<slug> --announce=<slug> --dry-run   # read every line first
     just site-social publish --only=<slug> --announce=<slug>             # the week's post, its announcement and the reposts
-    just beet-sync --stage=prod                                          # promptly: serve the index, restart, purge
+    just beet-sync --stage=prod                                          # promptly: release the index, roll the box, purge
     just site-social probe --stage=prod                                  # the handles, then the live site against the public repo
     just site-social publish                                             # update what is published, create nothing
 
@@ -317,7 +317,9 @@ will log, and an already published document reads `unchanged` exactly when its
 record matches the page. Nothing needs syncing between the publish and the
 announcement, but the document's `<link>` tag, a pasted url's card and the
 comments island all read the served index, so the sync follows the run in the
-same session, and it is live only once its restart and its purge have run.
+same session, and it is live only once its release and its purge have run.
+The index changing is a change to the package, so the sync ships it under a
+new `<Package>` version.
 
 A change to the pipeline itself (a renderer, a lexicon, the announcement's
 format) is rehearsed first on `examples/beetmania`'s publication at
@@ -349,13 +351,20 @@ each document off its post's page with the features every binary carrying
 `atproto` has, so the `site-social` recipe needs no extra one; the deployed
 binary serves the records and the comments (`atproto`).
 -->
-<!-- the package, and the browser runtime its live pages boot, built under
-     `runtime/` (`just build-wasm-site`, or the deploy's `<WasmRuntime/>`):
-     the page set with the embedded engine, so a page's scripts run in the
-     one engine the build and the terminal run them in -->
+<!-- the package and the runtimes it ships, built under `runtime/`: the
+     browser runtime its live pages boot (`just build-wasm-site`, or the
+     deploy's `<WasmRuntime/>`), the page set with the embedded engine, so a
+     page's scripts run in the one engine the build and the terminal run them
+     in; and the server the box and the rollup function both run (the
+     deploy's `<NativeRuntime/>`), a lambda-featured binary serving plainly
+     anywhere but a function -->
 <Package name="beet-site" version="0.0.9">
 	<Runtime name="beet-site" platform="browser" features={["web_ui", "quickjs"]}/>
+	<Runtime name="beet-site-server" platform="linux-x64" features={["aws", "ssh", "geoip", "atproto", "lambda", "sqlite"]}/>
 </Package>
+<!-- `assets/` is hydrated from the shared bucket and gitignored, and still
+     files of the package, so a release serves them -->
+<PackageIgnore paths={["!assets/"]}/>
 <CliServer always=true {CallOnReady}>
 <!-- the provider addresses every stack below deploys into, resolved by
      ancestry: the region, the Cloudflare account and the `beet.org` zone,
@@ -537,17 +546,17 @@ binary serves the records and the comments (`atproto`).
 			     layout. Granted to the box that records and the job that rolls up
 			     and archives, the two computes of this stack. -->
 			<DynamoTableBlock label="events" {PackageTableStore}/>
-			<!-- the REPO STORE, marked so the deploy publishes the site into it and
-			     the ledger names it; deploy-versioned by taking the default. The box
-			     does not bake the prefix into its `user_data` (that would rebuild it
-			     every deploy); it resolves it from the release pointer at every
-			     start, so a rollback moves the binary and its document together. -->
+			<!-- the PACKAGE STORE, the public repo every release of the site is
+			     published into, records and blobs by cid. The box does not bake
+			     the release into its `user_data` (that would rebuild it every
+			     deploy); its bootstrap pointer names it, resolved at every start,
+			     so a rollback moves the binary and its scenes together. -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
 			<!-- the `archive` profile: append-only cold data, the inverse of the app
 			     bucket by lifecycle. Never touched by a deploy sync, which would prune
 			     it. Analytics owns the `analytics/` prefix: each cold day's events as
 			     one SQLite file, the primary raw history, so nothing here expires. -->
-			<S3BucketBlock bx:ref="archive" label="archive" deploy_versioned=false runtime_write=true object_versioning=true/>
+			<S3BucketBlock bx:ref="archive" label="archive" runtime_write=true object_versioning=true/>
 			<!-- the box's ssh host key, so every start presents one fingerprint: the
 			     `BEET_SSH_HOST_KEY` record, written by the full apply into this
 			     stack's parameter `/beet-site/<stage>/ssh-host-key` as a write-only
@@ -560,11 +569,11 @@ binary serves the records and the comments (`atproto`).
 			<Fragment bx:cfg="feature:infra && feature:extra">
 			<!-- the block + its build artifact share one entity (the deploy pairs them);
 			     the box alone is granted read on the host key -->
-			<LightsailBeetSiteBlock features="aws,ssh,geoip,atproto" {ReadsSecrets([$ssh_host_key])}/>
+			<LightsailBeetSiteBlock {ReadsSecrets([$ssh_host_key])}/>
 			<!-- the box is replaceable, so it owns no durable timer: the rollup runs
 			     as an invoke-only lambda the schedule calls at 03:00 UTC, booting the
 			     `jobs` verb of this same document. -->
-			<LambdaJobBlock bx:ref="rollup_fn" label="rollup" exec_route="jobs" features="ssh,geoip,lambda,atproto,sqlite"/>
+			<LambdaJobBlock bx:ref="rollup_fn" label="rollup" exec_route="jobs"/>
 			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
 			<!-- 💡 what a deploy DOES, as an ordered group rather than a route: the
 			     `deploy` verb `<DeployRoutes/>` spawns runs this list forward. -->
@@ -573,18 +582,17 @@ binary serves the records and the comments (`atproto`).
 				     the first apply renders the box that reads it -->
 				<EnsureSshAuthority/>
 				<TofuApply layer="storage"/>
-				<!-- the runtime a live page boots, built into the package so
-				     the assemble below carries it -->
+				<!-- the runtimes this release ships, built into the package -->
+				<NativeRuntime package="site"/>
 				<WasmRuntime package="site"/>
-				<!-- the published document: the site plus what it borrows from the
-				     workspace, assembled outside the checkout and mirrored whole -->
-				<PackageAssemble src="site">
-					<DirCopy src="assets" dest="assets" paths="extra/robot-eyes,databases/country.mmdb"/>
-					<Derive/>
-				</PackageAssemble>
-				<PackageSync/>
+				<!-- what the site borrows from the workspace and derives, into
+				     its own tree -->
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<Derive/>
+				<!-- compiled into `site/.beet/pds/`, released, and published
+				     into the package store as the release the stage serves -->
+				<PackagePush package="site"/>
 				<TofuApply/>
-				<PruneVersions/>
 				<LightsailRelease/>
 				<CloudflareZoneSetup/>
 				<CloudflareApexRedirect aliases=["www"]/>
@@ -600,22 +608,17 @@ binary serves the records and the comments (`atproto`).
 				<TofuDestroy/>
 			</Group>
 			<DeployRoutes deploy={$site_up} destroy={$site_down}/>
+			<!-- a release of what changed without the zone or the storage
+			     layer: the deploy's steps from the runtimes to the box, the
+			     apply moving the rollup function's environment onto it -->
 			<Route path="sync" {ExchangeSequence}>
-				<!-- publish into the version the RUNNING box reads, rather than
-				     minting one of this launch's own that nothing serves -->
-				<AdoptCurrentDeploy/>
+				<NativeRuntime package="site"/>
 				<WasmRuntime package="site"/>
-				<PackageAssemble src="site">
-					<DirCopy src="assets" dest="assets" paths="extra/robot-eyes,databases/country.mmdb"/>
-					<Derive/>
-				</PackageAssemble>
-				<PackageSync/>
-				<!-- the box compiles the package ONCE at boot, its pages and the
-				     routes `<RoutesDir/>` lists from them (a page added, removed,
-				     or renamed by its slug) and this entry document itself, so the
-				     restart is what makes the sync above live. Before the purge,
-				     since purging while the old process serves re-caches it. -->
-				<LightsailRestart/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
+				<Derive/>
+				<PackagePush package="site"/>
+				<TofuApply/>
+				<LightsailRelease/>
 				<CloudflarePurgeCache/>
 			</Route>
 			<Route path="watch" {ExchangeSequence}>
@@ -625,7 +628,7 @@ binary serves the records and the comments (`atproto`).
 			     logged in with a certificate the stack's authority signs -->
 			<Route path="ssh" {SshShell}/>
 			<Route path="assets" {ExchangeSequence}>
-				<DirCopy src="assets" dest="site/assets" paths="extra/robot-eyes,databases/country.mmdb"/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
 			</Route>
 			</Fragment>
@@ -635,7 +638,7 @@ binary serves the records and the comments (`atproto`).
 		<!-- the stage rides the `Stack` COMPONENT, so it is correct in every
 		     binary, including the lean one where the verbs around it are inert -->
 		<Stack stage="shared">
-			<S3BucketBlock bx:ref="shared_assets" label="assets" deploy_versioned=false public_read=true force_destroy=false object_versioning=true/>
+			<S3BucketBlock bx:ref="shared_assets" label="assets" public_read=true force_destroy=false object_versioning=true/>
 			<!-- one resource, so the deploy is an apply and the teardown is that
 			     read backwards. The deploy then publishes `site/assets` to it, as
 			     `push` does, so a package deploy (`all/deploy`) never leaves the
@@ -647,7 +650,7 @@ binary serves the records and the comments (`atproto`).
 			     is the guard working, since these assets are a source of record. -->
 			<Group bx:ref="shared_up">
 				<TofuApply/>
-				<DirCopy src="assets" dest="site/assets" paths="extra/robot-eyes,databases/country.mmdb"/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
 				<StoreSync src="fs:site/assets" dest={$shared_assets}/>
 			</Group>
@@ -657,7 +660,7 @@ binary serves the records and the comments (`atproto`).
 			</Group>
 			<DeployRoutes deploy={$shared_up} destroy={$shared_down}/>
 			<Route path="push" {ExchangeSequence}>
-				<DirCopy src="assets" dest="site/assets" paths="extra/robot-eyes,databases/country.mmdb"/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
 				<StoreSync src="fs:site/assets" dest={$shared_assets}/>
 			</Route>
@@ -666,7 +669,7 @@ binary serves the records and the comments (`atproto`).
 			     against an unhydrated dir, and object versioning keeps every
 			     pruned object recoverable; run `pull` first. -->
 			<Route path="mirror" {ExchangeSequence}>
-				<DirCopy src="assets" dest="site/assets" paths="extra/robot-eyes,databases/country.mmdb"/>
+				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
 				<StoreSync src="fs:site/assets" dest={$shared_assets} delete=true/>
 			</Route>

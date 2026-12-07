@@ -632,7 +632,6 @@ mod tests {
 				parent.spawn(S3BucketBlock::new("package"));
 				parent.spawn(
 					S3BucketBlock::new("archive")
-						.with_deploy_versioned(false)
 						.with_runtime_write(true)
 						.with_object_versioning(true),
 				);

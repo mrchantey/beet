@@ -182,21 +182,6 @@ beet_infra = { path = ".", features = [
 	"mail",
 ] }
 
-[[example]]
-name = "lambda_test"
-path = "examples/lambda_test.rs"
-required-features = ["deploy", "aws", "lambda_block"]
-
-[[example]]
-name = "lightsail_test"
-path = "examples/lightsail_test.rs"
-required-features = ["deploy", "aws", "lightsail_block"]
-
-[[example]]
-name = "fargate_test"
-path = "examples/fargate_test.rs"
-required-features = ["deploy", "aws", "fargate_block"]
-
 [lib]
 harness = false
 

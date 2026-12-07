@@ -58,12 +58,12 @@ pub struct FargateBlock {
 	#[serde(default)]
 	env_vars: Vec<Variable>,
 	/// The deployed binary's [`BootstrapConfig`], split at render time by
-	/// [`BootstrapConfig::split_channels`]: boot selection (the store, the
-	/// `--server` set) rides the container `CMD` that [`BuildDockerImage`] writes,
-	/// ambient service config (the stage, the service access, the analytics table)
-	/// rides the task-definition env. The platform bindings the block itself owns
-	/// (the bind host, the container ports, the deploy identity) are merged in at
-	/// render time, so a caller never sets them.
+	/// [`BootstrapConfig::split_channels`]: boot selection (the `--server`
+	/// set) rides the container `CMD` that [`BuildDockerImage`] writes,
+	/// ambient service config (the stage, the service access, the analytics
+	/// table) rides the task-definition env. The platform bindings the block
+	/// itself owns (the bind host, the container ports, the release the stage
+	/// serves) are merged in at render time, so a caller never sets them.
 	#[serde(default)]
 	bootstrap: BootstrapConfig,
 	/// The route the container boots, trailing the `CMD`'s flags, for an entry
@@ -73,6 +73,11 @@ pub struct FargateBlock {
 	#[serde(default)]
 	#[set_with(into)]
 	exec_route: SmolStr,
+	/// The runtime the container runs, the entry's `linux-x64` one when
+	/// absent.
+	#[serde(default)]
+	#[set_with(unwrap_option, into)]
+	runtime: Option<RuntimeName>,
 	/// DNS + HTTPS configuration, one entry per hostname the NLB answers. When
 	/// non-empty, a single ACM certificate is provisioned covering every
 	/// authority (the first is the cert's primary domain, the rest are subject
@@ -135,6 +140,7 @@ impl Default for FargateBlock {
 			env_vars: Vec::new(),
 			bootstrap: default(),
 			exec_route: default(),
+			runtime: None,
 		}
 	}
 }
@@ -184,13 +190,24 @@ impl FargateBlock {
 		}
 	}
 
-	/// Get the container image URI for the task definition.
+	/// The tag of the image running the runtime `blob`, its cid, so an
+	/// unchanged runtime is one image whatever release it serves.
+	pub fn image_tag(blob: &BlobRef) -> SmolStr { blob.cid.to_string().into() }
+
+	/// The container image uri for the task definition: the image of the
+	/// served release's runtime, `unreleased` where the stage serves none.
 	fn container_image_uri(
 		&self,
-		deployment: &Deployment,
+		served: Option<&ServedRelease>,
 		ecr_repo_url_ref: &str,
-	) -> SmolStr {
-		format!("{}:{}", ecr_repo_url_ref, deployment.deploy_id()).into()
+	) -> Result<SmolStr> {
+		let tag = match served {
+			Some(served) => Self::image_tag(
+				&served.runtime(Platform::LinuxX64, self.runtime.as_ref())?.1,
+			),
+			None => "unreleased".into(),
+		};
+		SmolStr::from(format!("{ecr_repo_url_ref}:{tag}")).xok()
 	}
 }
 
@@ -203,7 +220,7 @@ impl Block for FargateBlock {
 		self.env_vars.clone()
 	}
 
-	fn artifact_label(&self) -> Option<&SmolStr> { Some(&self.label) }
+	fn runtime_label(&self) -> Option<&SmolStr> { Some(&self.label) }
 }
 
 /// The [`DeployRender`] render system, registered by [`InfraPlugin`] beside
@@ -215,6 +232,7 @@ impl FargateBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &FargateBlock)>,
+		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
 	) {
 		for (entity, block) in blocks.iter() {
@@ -223,11 +241,15 @@ impl FargateBlock {
 			};
 			let access = scope.access();
 			let stack = stacks.resolve(entity);
-			let (deployment, config) = scope.ctx();
-			if let Err(err) = reads
-				.refuse(entity)
-				.and_then(|()| block.emit(&stack, deployment, &access, config))
-			{
+			let served = package_stores
+				.find(entity)
+				.ok()
+				.flatten()
+				.and_then(|decl| decl.served().clone());
+			let (_, config) = scope.ctx();
+			if let Err(err) = reads.refuse(entity).and_then(|()| {
+				block.emit(&stack, served.as_ref(), &access, config)
+			}) {
 				scope
 					.error(bevyhow!("FargateBlock '{}': {err}", block.label()));
 			}
@@ -240,15 +262,13 @@ impl FargateBlock {
 	fn emit(
 		&self,
 		stack: &ResolvedStack,
-		deployment: &Deployment,
+		served: Option<&ServedRelease>,
 		access: &AccessGrants,
 		config: &mut terra::Config,
 	) -> Result {
 		let region = stack.aws_region()?;
 		let app_name = stack.app_name();
 		let stage = stack.stage();
-		let deploy_id = deployment.deploy_id();
-		let deploy_timestamp = deployment.deploy_timestamp();
 
 		// declare terraform variables for env_vars
 		for variable in &self.env_vars {
@@ -593,12 +613,19 @@ impl FargateBlock {
 			// the deployed stage, so the running process reports (and names cloud
 			// resources for) the stage it is actually deployed to.
 			stage: stage.clone(),
-			deploy_id: Some(deploy_id.to_string().into()),
-			deploy_timestamp: Some(deploy_timestamp.into()),
 			..self.bootstrap.clone()
 		};
 		let mut env_vars = BTreeMap::new();
-		for (key, value) in runtime.split_channels().1.to_env() {
+		// the release the stage serves and the cid it must hash to, so the
+		// image stays the runtime's alone
+		let release = served.map(ServedRelease::bootstrap).unwrap_or_default();
+		for (key, value) in runtime
+			.split_channels()
+			.1
+			.to_env()
+			.into_iter()
+			.chain(release.to_env())
+		{
 			env_vars.insert(key, value.to_string());
 		}
 		// third-party conventions the block emits directly; not beet config.
@@ -624,7 +651,7 @@ impl FargateBlock {
 		}
 		let container_defs = value!([{
 			"name": self.label.to_string(),
-			"image": self.container_image_uri(deployment, &ecr_url_ref),
+			"image": self.container_image_uri(served, &ecr_url_ref)?,
 			"essential": true,
 			"portMappings": port_mappings,
 			"environment": env_vars.iter().map(|(k, v)| {
@@ -1059,11 +1086,7 @@ mod tests {
 	fn grants_only_least_privilege_policies() {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(FargateBlock::default());
-			parent.spawn(
-				S3BucketBlock::new("app")
-					.with_deploy_versioned(false)
-					.with_accept_data_loss(true),
-			);
+			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 			parent.spawn(DynamoTableBlock::new("analytics"));
 		});
 		let stack = scope.stack().clone();
@@ -1132,7 +1155,7 @@ mod tests {
 		FargateBlock::default()
 			.emit(
 				&stack,
-				&deployment,
+				None,
 				&AccessGrants::new(vec![AccessGrant::read(
 					"gcs_bucket",
 					"some-bucket",

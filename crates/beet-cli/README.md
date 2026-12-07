@@ -24,7 +24,7 @@ site (eg `examples/beetmania`) declares its own servers and commands in markup, 
 | `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets |
 | `build-wasm` | Build a wasm module and its bindings |
 | `check` | Lint a no-code site's routes |
-| `compile` | Compile a package's branch into its scene records and package record, in the package's space under the package store's `.beet/pds/` (`--branch`; the launch's `--package` selects the package store) |
+| `compile` | Compile a package's branch into its scene records and package record, in the package's space under its own directory's `.beet/pds/`, where a launch of it compiles too (`--branch`; the launch's `--package` selects the package store) |
 | `release` | Compile, then freeze the package record as a release at its version in the package's space, never rewritten (`--branch`) |
 | `publish` | Release, then copy the release byte for byte to the account's public repo with its scenes and blobs (`--branch`, `--as-home` for the home record, `--dry-run`) |
 | `edits/list`, `edits/discard` | The edits an editor kept in front of a package's sources, listed with whether each source changed under it since, and one discarded by document path, restoring what its source compiles to; both compile first as a launch does, into the entry directory's `.beet/pds/` |

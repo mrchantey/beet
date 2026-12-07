@@ -18,9 +18,11 @@ pub enum LightsailNetworking {
 /// - IAM user with a least-privilege inline policy for runtime persistence,
 ///   and read on exactly the stack secrets its entity's [`ReadsSecrets`] names
 /// - Static IP with attachment (configurable via networking mode)
-/// - Systemd service that fetches its binary from S3 on startup
-/// - Optional HTTPS via Caddy reverse proxy with automatic Let's Encrypt, its
-///   certificate store saved to the package bucket so a rebuild reuses it
+/// - Systemd service that fetches, at every start, the runtime of the release
+///   its bootstrap pointer names from the package bucket
+/// - A machine bucket of its own holding that pointer and the certificate
+///   store, so a rebuilt box serves what the last one did
+/// - Optional HTTPS via Caddy reverse proxy with automatic Let's Encrypt
 /// - Optional DNS records pointing each authority at the public address
 /// - Optional beet ssh on 22, relocating the management sshd
 #[derive(Debug, Clone, Get, SetWith, Serialize, Deserialize, Component)]
@@ -28,8 +30,8 @@ pub enum LightsailNetworking {
 	on_remove = ErasedBlock::on_remove
 )]
 pub struct LightsailBlock {
-	/// Label used as a prefix for all terraform resources.
-	/// Also used as the artifact name.
+	/// Label used as a prefix for all terraform resources, its machine
+	/// bucket's among them.
 	label: SmolStr,
 	/// Tofu variables to be inserted as environment variables
 	/// in the lightsail instance. Never a secret: everything the box is told
@@ -100,6 +102,9 @@ pub struct LightsailBlock {
 	/// of a tui/ssh surface once booted, not a boot selector.
 	#[set_with(unwrap_option, into)]
 	exec_route: Option<SmolStr>,
+	/// The runtime the box runs, the entry's `linux-x64` one when absent.
+	#[set_with(unwrap_option, into)]
+	runtime: Option<RuntimeName>,
 }
 
 impl Default for LightsailBlock {
@@ -118,6 +123,7 @@ impl Default for LightsailBlock {
 			bootstrap: default(),
 			app_port: None,
 			exec_route: None,
+			runtime: None,
 		}
 	}
 }
@@ -138,8 +144,8 @@ impl LightsailBlock {
 	/// box and catches that shape.
 	pub const RELEASE_STREAK: u32 = 3;
 
-	/// The prefix in the package bucket Caddy's certificate store is saved
-	/// under, beside the versions and the release pointer.
+	/// The prefix in the box's machine bucket Caddy's certificate store is
+	/// saved under, beside the release pointer.
 	///
 	/// A certificate is the one thing a rebuilt box cannot make for itself:
 	/// issuance is a public CA's rate-limited validation through the firewall
@@ -150,6 +156,51 @@ impl LightsailBlock {
 	/// (good for 90 days, renewed by Caddy a month early as usual). Only the
 	/// first box of a stage ever issues at boot.
 	pub const CADDY_STORE_PREFIX: &'static str = "caddy";
+
+	/// The bootstrap pointer's key in the machine bucket: an env file naming
+	/// the release the box runs and its runtime's blob, read by the unit at
+	/// every start before any beet code runs ([`release_pointer`]).
+	///
+	/// [`release_pointer`]: Self::release_pointer
+	pub const RELEASE_POINTER: &'static str = "release.env";
+
+	/// The pointer's variable naming the runtime's blob in the package
+	/// bucket, the file the unit downloads and runs.
+	pub const RUNTIME_KEY_VAR: &'static str = "BEET_RUNTIME_KEY";
+
+	/// The box's machine bucket, ie `beet-site--prod--main-lightsail--machine`:
+	/// what the box needs before beet runs and keeps across a rebuild, its
+	/// bootstrap pointer and its certificate store, apart from the package
+	/// bucket, which holds the published records and nothing else.
+	pub fn machine_bucket(&self, stack: &ResolvedStack) -> String {
+		stack.resource_name(self.build_label("machine")).to_string()
+	}
+
+	/// The bootstrap pointer for `served`: the release this box runs, its
+	/// package uri and the cid it must hash to, as the launch parses them
+	/// ([`BootstrapConfig::to_env`]), and [`RUNTIME_KEY_VAR`] naming its
+	/// runtime's blob, an env file one shell `.` and one systemd
+	/// `EnvironmentFile=` both read.
+	///
+	/// [`RUNTIME_KEY_VAR`]: Self::RUNTIME_KEY_VAR
+	///
+	/// ## Errors
+	/// Errors when the release ships no runtime for this box.
+	pub fn release_pointer(&self, served: &ServedRelease) -> Result<String> {
+		let (_, blob) =
+			served.runtime(Platform::LinuxX64, self.runtime.as_ref())?;
+		served
+			.bootstrap()
+			.to_env()
+			.into_iter()
+			.chain([(
+				SmolStr::from(Self::RUNTIME_KEY_VAR),
+				SmolStr::from(ServedRelease::blob_key(&blob).as_str()),
+			)])
+			.map(|(key, value)| format!("{key}={value}\n"))
+			.collect::<String>()
+			.xok()
+	}
 
 
 	/// Build a prefixed label for terraform resources.
@@ -251,10 +302,11 @@ impl LightsailBlock {
 	/// The inline IAM policy document for the box's runtime identity, LOWERED
 	/// from the [`AccessGrants`] the stack's blocks declared by the shared
 	/// [`IamPolicy`]. The grants this block owns internally are added here
-	/// because its declaration may grant nothing: the package bucket it pulls its
-	/// binary from at boot, its own log group, (with hostnames) the prefix
-	/// of that bucket it saves Caddy's certificate store to, write-only so a
-	/// compromised box still cannot touch a release, and read on exactly the
+	/// because its declaration may grant nothing: the package bucket it pulls
+	/// its runtime from at boot, its machine bucket (read, for its bootstrap
+	/// pointer and its saved certificate store, and with hostnames write on
+	/// the certificate store's prefix alone, so a compromised box still cannot
+	/// move its own release), its own log group, and read on exactly the
 	/// `secrets` it fetches: the ones its [`ReadsSecrets`] names and its ssh
 	/// host key and certificate.
 	fn runtime_policy(
@@ -266,18 +318,20 @@ impl LightsailBlock {
 	) -> Result<String> {
 		let region = stack.aws_region()?;
 		let log_group = self.log_group(stack);
+		let machine_bucket = self.machine_bucket(stack);
 		let certificate_store = value!({
 			"Sid": "CertificateStore",
 			"Effect": "Allow",
 			"Action": ["s3:PutObject"],
 			"Resource": format!(
-				"arn:aws:s3:::{package_bucket}/{}/*",
+				"arn:aws:s3:::{machine_bucket}/{}/*",
 				Self::CADDY_STORE_PREFIX
 			)
 		});
 		IamPolicy::new(region.clone(), "lightsail instance")
 			// seeded, since a bare `StoreUriBlock` package store declares no grant
 			.read_bucket(package_bucket)
+			.read_bucket(&machine_bucket)
 			.lower(access)?
 			.xmap(|policy| match self.caddy_hostnames().is_empty() {
 				true => policy,
@@ -317,7 +371,7 @@ impl LightsailBlock {
 	fn memory_guards(&self, stack: &ResolvedStack) -> MemoryGuards {
 		let app_name = Self::service_name(stack);
 		MemoryGuards::for_ram_mb(app_name.clone(), self.bundle_ram_mb())
-			.with_release_env(format!("/etc/{app_name}/deploy.env"))
+			.with_release_env(format!("/etc/{app_name}/release.env"))
 	}
 
 	/// The USABLE memory of this block's bundle, in MiB: what the instance
@@ -362,13 +416,14 @@ impl LightsailBlock {
 	/// *is* (a new Caddy, a new blueprint, a new unit definition) and the wrong
 	/// answer for a change to what it *runs*.
 	///
-	/// So APP config is deliberately absent. The versioned artifact key and the
-	/// deploy identity live in the package bucket behind
-	/// [`ArtifactLedger::release_pointer_key`], and the unit resolves them at
-	/// every start through the fetch/run script pair below. A code-only deploy
-	/// therefore renders a byte-identical script, terraform plans no change to
-	/// the instance, and [`LightsailRelease`] rolls the running unit onto the
-	/// new binary instead. Pinned by `code_only_deploy_renders_one_box`.
+	/// So APP config is deliberately absent. The release the box runs and its
+	/// runtime's blob live in its machine bucket's bootstrap pointer
+	/// ([`RELEASE_POINTER`](Self::RELEASE_POINTER)), and the unit resolves them
+	/// at every start through the fetch/run script pair below. A code-only
+	/// deploy therefore renders a byte-identical script, terraform plans no
+	/// change to the instance, and [`LightsailRelease`] rewrites the pointer and
+	/// rolls the running unit onto the new release instead. Pinned by
+	/// `code_only_deploy_renders_one_box`.
 	///
 	/// Adding a value here is a decision to rebuild the box whenever that value
 	/// changes. If it changes per deploy it belongs on the release pointer, not
@@ -408,6 +463,7 @@ impl LightsailBlock {
 		let region = stack.aws_region()?;
 		let app_port = self.app_port();
 		let caddy_store_prefix = Self::CADDY_STORE_PREFIX;
+		let machine_bucket = self.machine_bucket(stack);
 		// the deployed binary's config, with the platform bindings this block owns
 		// merged in, then split onto its two channels. The deploy identity is
 		// absent by design: it is per-deploy, so it rides the release pointer.
@@ -489,7 +545,7 @@ CADDY_EOF
 
 # the certificate store outlives the box (see `CADDY_STORE_PREFIX`): restore
 # what the last box saved so this one serves without an issuance
-aws s3 sync --no-progress "s3://{package_bucket}/{caddy_store_prefix}/" /var/lib/caddy/ >&2 \
+aws s3 sync --no-progress "s3://{machine_bucket}/{caddy_store_prefix}/" /var/lib/caddy/ >&2 \
   || echo "beet: no saved certificate store, caddy will obtain one" >&2
 chown -R caddy:caddy /var/lib/caddy
 
@@ -500,7 +556,7 @@ After=caddy.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/aws s3 sync --no-progress /var/lib/caddy/ s3://{package_bucket}/{caddy_store_prefix}/
+ExecStart=/usr/bin/aws s3 sync --no-progress /var/lib/caddy/ s3://{machine_bucket}/{caddy_store_prefix}/
 CADDY_BACKUP_EOF
 
 cat > /etc/systemd/system/caddy-backup.timer <<'CADDY_TIMER_EOF'
@@ -746,8 +802,8 @@ systemctl enable --now {app_name}.service
 	}
 
 	/// The release fetcher installed at `/usr/local/bin/<app>-fetch`: read the
-	/// package bucket's release pointer, install the binary it names and the
-	/// deploy identity it carries.
+	/// machine bucket's bootstrap pointer, install the runtime blob it names
+	/// from the package bucket, and the release identity it carries.
 	///
 	/// A fetch failure is not fatal while a binary is already installed. A
 	/// restart after a crash must not be blocked by a transient S3 error, and
@@ -759,47 +815,44 @@ systemctl enable --now {app_name}.service
 	) -> Result<String> {
 		Self::render_script(
 			r#"#!/bin/bash
-# Install the release the package bucket currently points at.
+# Install the release the machine bucket's pointer names.
 set -uo pipefail
 mkdir -p /opt/__APP__ /etc/__APP__
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-if ! aws s3 cp --no-progress "s3://__BUCKET__/__POINTER__" "$tmp/deploy.env" >&2; then
-	echo "beet: no release pointer at __POINTER__, keeping the installed binary" >&2
-elif ! . "$tmp/deploy.env"; then
+if ! aws s3 cp --no-progress "s3://__MACHINE__/__POINTER__" "$tmp/release.env" >&2; then
+	echo "beet: no release pointer at s3://__MACHINE__/__POINTER__, keeping the installed binary" >&2
+elif ! . "$tmp/release.env"; then
 	echo "beet: release pointer is unreadable, keeping the installed binary" >&2
-elif [ -z "${__ARTIFACT_KEY_VAR__:-}" ]; then
+elif [ -z "${__RUNTIME_KEY_VAR__:-}" ]; then
 	# guarded: under `set -u` a bare expansion of a missing var would abort the
 	# whole script instead of landing here
-	echo "beet: release pointer names no __ARTIFACT_KEY_VAR__, keeping the installed binary" >&2
-elif ! aws s3 cp --no-progress "s3://__BUCKET__/$__ARTIFACT_KEY_VAR__" "$tmp/app" >&2; then
-	echo "beet: cannot download $__ARTIFACT_KEY_VAR__, keeping the installed binary" >&2
+	echo "beet: release pointer names no __RUNTIME_KEY_VAR__, keeping the installed binary" >&2
+elif ! aws s3 cp --no-progress "s3://__BUCKET__/$__RUNTIME_KEY_VAR__" "$tmp/app" >&2; then
+	echo "beet: cannot download $__RUNTIME_KEY_VAR__, keeping the installed binary" >&2
 else
 	# staged in the destination directory then renamed, so the swap is atomic
 	# and never truncates an inode something is still executing
 	install -m 755 "$tmp/app" /opt/__APP__/app.next
-	install -m 644 "$tmp/deploy.env" /etc/__APP__/deploy.env.next
+	install -m 644 "$tmp/release.env" /etc/__APP__/release.env.next
 	mv -f /opt/__APP__/app.next /opt/__APP__/app
-	mv -f /etc/__APP__/deploy.env.next /etc/__APP__/deploy.env
-	echo "beet: installed release ${BEET_DEPLOY_ID:-unknown}" >&2
+	mv -f /etc/__APP__/release.env.next /etc/__APP__/release.env
+	echo "beet: installed release ${BEET_PACKAGE_CID:-unknown}" >&2
 fi
 
 if [ ! -x /opt/__APP__/app ]; then
 	echo "beet: no binary installed and none could be fetched" >&2
 	exit 1
 fi
-touch /etc/__APP__/deploy.env
+touch /etc/__APP__/release.env
 "#,
 			stack,
 			&[
 				("__BUCKET__", package_bucket),
-				(
-					"__POINTER__",
-					&ArtifactLedger::release_pointer_key(&self.label)?
-						.to_string(),
-				),
-				("__ARTIFACT_KEY_VAR__", ArtifactLedger::ARTIFACT_KEY_VAR),
+				("__MACHINE__", &self.machine_bucket(stack)),
+				("__POINTER__", Self::RELEASE_POINTER),
+				("__RUNTIME_KEY_VAR__", Self::RUNTIME_KEY_VAR),
 			],
 		)
 		.xok()
@@ -820,7 +873,7 @@ touch /etc/__APP__/deploy.env
 set -euo pipefail
 /usr/local/bin/__APP__-fetch
 set -a
-. /etc/__APP__/deploy.env
+. /etc/__APP__/release.env
 set +a
 exec /opt/__APP__/app__EXEC_ARGS__
 "#,
@@ -852,10 +905,9 @@ exec /opt/__APP__/app__EXEC_ARGS__
 	/// own port is reachable from the box alone — which is exactly "the app
 	/// itself serves", independent of Caddy, DNS and certificate state.
 	///
-	/// With `serves_package` (the stack declares a [`PackageStoreBlock`]) the identity is
-	/// also the package store: the prefix reaches this box through the release
-	/// pointer alone, so a pointer without one boots a process reading no
-	/// document, and nothing else would notice.
+	/// The identity is the release's cid, `BEET_PACKAGE_CID`: the launch
+	/// refuses to run any package record but the one it names, so a process
+	/// carrying it is running exactly that release.
 	///
 	/// Idempotent: a box that already serves this release (a freshly rebuilt
 	/// one, which pulled it at boot) is left alone rather than bounced, but it
@@ -871,21 +923,15 @@ exec /opt/__APP__/app__EXEC_ARGS__
 	pub fn release_script(
 		&self,
 		stack: &ResolvedStack,
-		deploy_id: &str,
-		serves_package: bool,
+		package_cid: &str,
 		timeout: Duration,
 		poll: Duration,
 	) -> String {
-		let package_check = if serves_package {
-			" && [ -n \"$(running_env BEET_PACKAGE)\" ]"
-		} else {
-			""
-		};
 		self.unit_gate_script(
 			stack,
 			&format!(
-				"expect={deploy_id}\n\
-				identity_ok() {{ [ \"$(running_env BEET_DEPLOY_ID)\" = \"$expect\" ]{package_check}; }}"
+				"expect={package_cid}\n\
+				identity_ok() {{ [ \"$(running_env BEET_PACKAGE_CID)\" = \"$expect\" ]; }}"
 			),
 			r#"if identity_ok; then
 	echo "beet: already serving $expect" >&2
@@ -900,41 +946,7 @@ fi"#,
 		)
 	}
 
-	/// The script [`LightsailRestart`] runs on the box: bounce the unit so it
-	/// re-reads the package store, and prove it came back serving.
-	///
-	/// The counterpart to [`release_script`](Self::release_script) for a content
-	/// sync, which publishes no artifact and moves no release pointer. A page's
-	/// bytes are read from the store per request, so a sync is already live
-	/// without this; what the restart buys is everything resolved ONCE at boot,
-	/// ie `<RoutesDir/>` discovery (a page added, deleted, or renamed by its
-	/// `slug`) and the entry document itself (`main.bsx`, so its `<Redirect/>`
-	/// block and middleware).
-	///
-	/// The gate is [`release_script`](Self::release_script)'s minus the identity
-	/// check, which has nothing to check here: the unit comes back on the same
-	/// release it was already running, so the proof is that it is active,
-	/// answers a request on its own port, and does not restart underneath that.
-	pub fn restart_script(
-		&self,
-		stack: &ResolvedStack,
-		timeout: Duration,
-		poll: Duration,
-	) -> String {
-		self.unit_gate_script(
-			stack,
-			// no release to identify: the sync published content, not a binary
-			"identity_ok() { true; }",
-			r#"echo "beet: restarting $unit onto the published stores" >&2
-systemctl restart "$unit" >&2 || true"#,
-			"$(running_env BEET_DEPLOY_ID)",
-			"after a restart",
-			timeout,
-			poll,
-		)
-	}
-
-	/// The gate both scripts above converge on, ie everything except WHICH unit
+	/// The gate the release script converges on, ie everything except WHICH unit
 	/// state counts as arrived.
 	///
 	/// `prelude` defines `identity_ok`, the extra test an attempt must pass;
@@ -1120,7 +1132,7 @@ impl Block for LightsailBlock {
 			.collect()
 	}
 
-	fn artifact_label(&self) -> Option<&SmolStr> { Some(&self.label) }
+	fn runtime_label(&self) -> Option<&SmolStr> { Some(&self.label) }
 }
 
 /// The [`DeployRender`] render system, registered by [`InfraPlugin`] beside
@@ -1185,6 +1197,21 @@ impl LightsailBlock {
 		secrets: &[SecretBlock],
 		config: &mut terra::Config,
 	) -> Result {
+		// The machine bucket: the bootstrap pointer and the certificate store,
+		// what the box needs before beet runs and keeps across a rebuild. In
+		// the storage layer, so it exists before a release step writes the
+		// pointer, and expendable, since a release rewrites the one and Caddy
+		// reissues the other.
+		let machine = terra::ResourceDef::new_primary(
+			stack.resource_ident(self.build_label("machine")),
+			AwsS3BucketDetails {
+				force_destroy: Some(true),
+				region: Some(stack.aws_region()?.clone()),
+				..default()
+			},
+		);
+		config.add_layer_resource(terra::Config::STORAGE_LAYER, &machine)?;
+
 		// The box's RUNTIME identity: what the instance itself authenticates
 		// as, for the binary it downloads at boot and the stores it serves.
 		// Named `runtime-*` and not `deploy-*` because it is nothing to do with
@@ -1563,8 +1590,8 @@ mod tests {
 		script.xpect_contains("OnUnitActiveSec=1min");
 		script.xpect_contains("/var/log/beet_infra-mem.log");
 		script.xpect_contains("\"log_stream_name\": \"beet_infra-mem\"");
-		// every sample names the artifact it belongs to
-		script.xpect_contains("BEET_DEPLOY_ID=");
+		// every sample names the release it belongs to
+		script.xpect_contains("BEET_PACKAGE_CID=");
 		// and none of it can stop the box serving: cloud-init runs under
 		// `set -e`, so a guard against a spike that aborted the boot would be
 		// strictly worse than the spike. Each piece is independently fail-safe,
@@ -1672,8 +1699,8 @@ mod tests {
 		first_config
 			.to_json_string()
 			.xpect_eq(second_config.to_json_string());
-		// the version it serves is resolved per start from the artifacts
-		// bucket's stable pointer, and named nowhere in the machine config
+		// the release it serves is resolved per start from its machine
+		// bucket's pointer, and named nowhere in the machine config
 		block
 			.build_user_data(
 				&stack,
@@ -1682,11 +1709,11 @@ mod tests {
 			)
 			.unwrap()
 			.as_str()
-			.xpect_contains("current/main-lightsail.env")
+			.xpect_contains(LightsailBlock::RELEASE_POINTER)
 			.xnot()
 			.xpect_contains(&first.deploy_id().to_string())
 			.xnot()
-			.xpect_contains("Environment=BEET_DEPLOY_ID");
+			.xpect_contains("Environment=BEET_PACKAGE");
 	}
 
 	/// A machine-config change DOES rebuild the box, and rolls the access key
@@ -1827,18 +1854,20 @@ mod tests {
 	/// here is a box that boots the version it was built with forever.
 	#[beet_core::test]
 	fn machine_reads_the_pointer_the_deploy_writes() {
-		let (script, _dir) = build_user_data(&LightsailBlock::default());
+		let block = LightsailBlock::default();
+		let (script, _dir) = build_user_data(&block);
+		let (stack, _deployment, _stack_dir) = ResolvedStack::default_local();
 		script
 			.as_str()
-			.xpect_contains(
-				&ArtifactLedger::release_pointer_key("main-lightsail")
-					.unwrap()
-					.to_string(),
-			)
+			.xpect_contains(&format!(
+				"s3://{}/{}",
+				block.machine_bucket(&stack),
+				LightsailBlock::RELEASE_POINTER
+			))
 			.xpect_contains(&format!(
 				"aws s3 cp --no-progress \"s3://{}/${}\"",
 				PackageStoreBlock::TEST_BUCKET,
-				ArtifactLedger::ARTIFACT_KEY_VAR
+				LightsailBlock::RUNTIME_KEY_VAR
 			))
 			// a pointer missing the key lands in the narrated keep-serving
 			// path rather than aborting the fetch under `set -u`. Escaped
@@ -1847,10 +1876,10 @@ mod tests {
 			// mis-render: unescaped, `tofu validate` rejects the whole config.
 			.xpect_contains(&format!(
 				"[ -z \"$${{{}:-}}\" ]",
-				ArtifactLedger::ARTIFACT_KEY_VAR
+				LightsailBlock::RUNTIME_KEY_VAR
 			))
 			// the launcher exports the pointer's identity into the process
-			.xpect_contains(". /etc/beet_infra/deploy.env");
+			.xpect_contains(". /etc/beet_infra/release.env");
 	}
 
 	/// Terraform reads `user_data` as a string, so every `${..}` in it is an
@@ -1902,8 +1931,7 @@ mod tests {
 		LightsailBlock::default()
 			.release_script(
 				&stack,
-				"my-deploy-id",
-				false,
+				"my-release-cid",
 				Duration::from_secs(60),
 				Duration::from_secs(5),
 			)
@@ -1918,8 +1946,7 @@ mod tests {
 		LightsailBlock::default()
 			.release_script(
 				&stack,
-				"my-deploy-id",
-				false,
+				"my-release-cid",
 				Duration::from_secs(1),
 				Duration::from_secs(5),
 			)
@@ -1927,7 +1954,7 @@ mod tests {
 			.xpect_contains(&format!("seq 1 {streak}"));
 	}
 
-	/// The release step proves the RUNNING process carries the deploy's id,
+	/// The release step proves the RUNNING process carries the release's cid,
 	/// read out of its own environment, AND that it answers a request without a
 	/// restart underneath.
 	///
@@ -1945,15 +1972,14 @@ mod tests {
 		LightsailBlock::default()
 			.release_script(
 				&stack,
-				"my-deploy-id",
-				false,
+				"my-release-cid",
 				Duration::from_secs(60),
 				Duration::from_secs(5),
 			)
 			.as_str()
-			.xpect_contains("expect=my-deploy-id")
+			.xpect_contains("expect=my-release-cid")
 			.xpect_contains("/proc/$pid/environ")
-			.xpect_contains("$(running_env BEET_DEPLOY_ID)")
+			.xpect_contains("$(running_env BEET_PACKAGE_CID)")
 			.xpect_contains("unit=beet_infra.service")
 			// the app's own port, on loopback: past Caddy, DNS and certs
 			.xpect_contains(&format!(
@@ -1970,43 +1996,6 @@ mod tests {
 			.xpect_contains("seq 1 12");
 	}
 
-	/// The sync's restart keeps the release gate but drops the identity check,
-	/// which a content sync has nothing to satisfy.
-	///
-	/// A sync publishes no artifact and moves no release pointer, so the unit
-	/// comes back on the release it was already running: gating on the deploy id
-	/// would restart the box and then fail for the whole timeout. What still has
-	/// to hold is everything that caught a box that was not serving — active,
-	/// answers a request on its own port, and no restart underneath that check.
-	#[beet_core::test]
-	fn restart_gates_on_serving_not_identity() {
-		let (stack, _deployment, _dir) = ResolvedStack::default_local();
-		let block = LightsailBlock::default();
-		let script = block.restart_script(
-			&stack,
-			Duration::from_secs(60),
-			Duration::from_secs(5),
-		);
-		script
-			.as_str()
-			// the whole gate, shared with the release script
-			.xpect_contains("identity_ok &&")
-			.xpect_contains(&format!(
-				"curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:{}/\"",
-				block.app_port()
-			))
-			.xpect_contains("before=$(restarts)")
-			.xpect_contains("[ \"$(restarts)\" = \"$before\" ]")
-			.xpect_contains("seq 1 12")
-			// ... minus the identity, and it always bounces: the box is serving
-			// content it read at boot, so "already serving" is never the answer
-			.xpect_contains("identity_ok() { true; }")
-			.xnot()
-			.xpect_contains("already serving")
-			.xnot()
-			.xpect_contains("BEET_DEPLOY_ID=$expect");
-	}
-
 	/// The gate probes the port the unit was told to listen on.
 	///
 	/// The release script is scp'd and run as a file, never embedded in
@@ -2019,8 +2008,7 @@ mod tests {
 		block
 			.release_script(
 				&stack,
-				"my-deploy-id",
-				false,
+				"my-release-cid",
 				Duration::from_secs(60),
 				Duration::from_secs(5),
 			)
@@ -2196,9 +2184,7 @@ mod tests {
 				parent.spawn(block);
 				parent.spawn(PackageStoreBlock::test_store());
 				parent.spawn(
-					S3BucketBlock::new("app")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("app").with_accept_data_loss(true),
 				);
 				parent.spawn(DynamoTableBlock::new("analytics"));
 			}
@@ -2371,7 +2357,9 @@ mod tests {
 	fn rebuild_restores_the_certificate_store() {
 		let block = LightsailBlock::default()
 			.with_dns(DnsProvider::cloudflare("example.org"));
-		let bucket = PackageStoreBlock::TEST_BUCKET;
+		let (stack, _deployment, _stack_dir) = ResolvedStack::default_local();
+		// the box's own machine bucket, never the package bucket
+		let bucket = block.machine_bucket(&stack);
 		let (script, _dir) = build_user_data(&block);
 		let restore = format!(
 			"aws s3 sync --no-progress \"s3://{bucket}/caddy/\" /var/lib/caddy/"
@@ -2422,39 +2410,38 @@ mod tests {
 			.xpect_contains("enable --now caddy\n");
 		let poll = Duration::from_secs(5);
 		block
-			.release_script(&stack, "my-deploy-id", false, poll, poll)
+			.release_script(&stack, "my-release-cid", poll, poll)
 			.as_str()
 			.xpect_contains("tls_unit=caddy.service")
 			.xpect_contains("systemctl start \"$tls_unit\"");
-		// the sync's restart starts it too, a no-op on a box already serving
-		block
-			.restart_script(&stack, poll, poll)
-			.as_str()
-			.xpect_contains("tls_unit=caddy.service");
 		// no hostnames, no terminator to start
 		LightsailBlock::default()
-			.release_script(&stack, "my-deploy-id", false, poll, poll)
+			.release_script(&stack, "my-release-cid", poll, poll)
 			.as_str()
 			.xpect_contains("tls_unit=\n");
 	}
 
-	/// A box serving a package store must carry the prefix the release pointer
-	/// named, or it booted reading no document: the pointer is the ONLY channel
-	/// the prefix reaches a Lightsail box by, so the running process's
-	/// environment is where it is proven.
+	/// The release pointer names the release, the cid it must hash to and its
+	/// runtime's blob, in the one format the fetch script sources and the
+	/// unit loads: a box boots exactly what the stage serves.
 	#[beet_core::test]
-	fn release_proves_the_package_store_when_served() {
-		let (stack, _deployment, _dir) = ResolvedStack::default_local();
-		let poll = Duration::from_secs(5);
-		LightsailBlock::default()
-			.release_script(&stack, "my-deploy-id", true, poll, poll)
+	async fn the_pointer_names_the_release_and_its_runtime() {
+		let served = ServedRelease::test().await;
+		let pointer =
+			LightsailBlock::default().release_pointer(&served).unwrap();
+		let (_, blob) = served.runtime(Platform::LinuxX64, None).unwrap();
+		pointer
 			.as_str()
-			.xpect_contains("[ -n \"$(running_env BEET_PACKAGE)\" ]");
-		LightsailBlock::default()
-			.release_script(&stack, "my-deploy-id", false, poll, poll)
-			.as_str()
-			.xnot()
-			.xpect_contains("BEET_PACKAGE");
+			.xpect_contains(&format!("BEET_PACKAGE={}\n", served.package_uri()))
+			.xpect_contains(&format!(
+				"BEET_PACKAGE_CID={}\n",
+				served.record().cid
+			))
+			.xpect_contains(&format!(
+				"{}=blobs/{}\n",
+				LightsailBlock::RUNTIME_KEY_VAR,
+				blob.cid
+			));
 	}
 
 	/// REGRESSION: Caddy is installed from the upstream static binary, never the
@@ -2527,7 +2514,6 @@ mod tests {
 		let stack = stack.with_stage("staging");
 		let script = LightsailBlock::default()
 			.with_bootstrap(BootstrapConfig {
-				package: Some(StoreUri::parse("s3://beet--dev--app").unwrap()),
 				server: Some(ServerFilter::new("http")),
 				..default()
 			})
@@ -2540,16 +2526,13 @@ mod tests {
 			.unwrap();
 		script
 			.as_str()
-			.xpect_contains(
-				"exec /opt/beet_infra/app --package=s3://beet--dev--app \
-				--server=http serve",
-			)
+			.xpect_contains("exec /opt/beet_infra/app --server=http serve")
 			// the unit runs the launcher, which resolves the release per start
 			.xpect_contains("ExecStart=/usr/local/bin/beet_infra-run")
 			.xpect_contains("Environment=BEET_STAGE=staging")
-			// the store never leaks onto the env channel
+			// the release rides the pointer, never the unit
 			.xnot()
-			.xpect_contains("BEET_PACKAGE");
+			.xpect_contains("Environment=BEET_PACKAGE");
 	}
 
 	/// No boot route renders the bare invocation, ie an entry whose root boots

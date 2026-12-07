@@ -206,11 +206,39 @@ impl PackageCompiler {
 		source: &BlobStore,
 		path: &FwdPath,
 	) -> Result<FwdPath> {
-		match PackageSource::is_entry_like(path, &self.parsers)
+		Self::entry_in(&self.parsers, source, path).await
+	}
+
+	/// [`entry_of`](Self::entry_of) read through `parsers`, before any
+	/// compiler exists.
+	pub async fn entry_in(
+		parsers: &DocParsers,
+		source: &BlobStore,
+		path: &FwdPath,
+	) -> Result<FwdPath> {
+		match PackageSource::is_entry_like(path, parsers)
 			&& source.exists(path).await?
 		{
 			true => path.clone().xok(),
-			false => Self::find_entry(source, path, &self.parsers).await,
+			false => Self::find_entry(source, path, parsers).await,
+		}
+	}
+
+	/// The directory of the package whose entry is `entry` in `source`, as a
+	/// store of its own, and the entry within it: the root its compiled form
+	/// lives under ([`PackageLoader::writable_pds`]), whoever compiles it, a
+	/// launch, an editor or a verb.
+	pub fn package_root(
+		source: &BlobStore,
+		entry: &FwdPath,
+	) -> (BlobStore, FwdPath) {
+		let dir = entry.parent().unwrap_or_default();
+		match dir.is_empty() {
+			true => (source.clone(), entry.clone()),
+			false => (
+				source.with_subdir(dir.clone()),
+				entry.strip_prefix(&dir).unwrap_or_else(|| entry.clone()),
+			),
 		}
 	}
 
@@ -227,12 +255,7 @@ impl PackageCompiler {
 		source: &BlobStore,
 		path: &FwdPath,
 	) -> Result<(FwdPath, ExportRuntimes)> {
-		let entry = match PackageSource::is_entry_like(path, parsers)
-			&& source.exists(path).await?
-		{
-			true => path.clone(),
-			false => Self::find_entry(source, path, parsers).await?,
-		};
+		let entry = Self::entry_in(parsers, source, path).await?;
 		let bytes = source.get_media(&entry).await?;
 		let (declarations, _) =
 			CompiledDocument::declarations(parsers, &entry, &bytes)?;
@@ -309,12 +332,7 @@ impl PackageCompiler {
 			}
 			visiting.push(entry.clone());
 			let dir = entry.parent().unwrap_or_default();
-			let store = match dir.is_empty() {
-				true => directory.clone(),
-				false => directory.with_subdir(dir.clone()),
-			};
-			let entry_path =
-				entry.strip_prefix(&dir).unwrap_or_else(|| entry.clone());
+			let (store, entry_path) = Self::package_root(&directory, &entry);
 			// the entry's declarations, read before anything else, so they
 			// say what the package holds and what it depends on
 			let entry_bytes = store.get_media(&entry_path).await?;
@@ -323,8 +341,19 @@ impl PackageCompiler {
 				&entry_path,
 				&entry_bytes,
 			)?;
-			let ignore =
+			let mut ignore =
 				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
+			// a declared secrets document never travels with its package,
+			// sealed or not: a release is published whole
+			ignore.paths.extend(
+				declarations
+					.try_get::<EntrySecrets>()?
+					.unwrap_or_default()
+					.0
+					.iter()
+					.filter_map(Secrets::within_store)
+					.map(|path| SmolStr::from(format!("/{path}"))),
+			);
 			// a declared runtime's build is a file of the package however the
 			// workspace ignores it, so what serves or runs it is verified
 			let runtimes = declarations
@@ -2102,6 +2131,35 @@ pub(super) mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["kept.log".to_string(), "main.bsx".to_string()]);
 		report.dependencies.xpect_empty();
+	}
+
+	/// The secrets document an entry declares is no file of its package,
+	/// sealed or not, while a same-named file elsewhere is.
+	///
+	/// REGRESSION: a publish copies a release whole into the public repo, and
+	/// `site/secrets.toml` was a file of the site's.
+	#[beet_core::test]
+	async fn leaves_the_secrets_document_out() {
+		let source = source(&[
+			("todos/main.bsx", "<Secrets/><p>hi</p>"),
+			("todos/secrets.toml", "sealed"),
+			("todos/notes/secrets.toml", "example = 1"),
+		])
+		.await;
+		compile(&source).await.unwrap();
+		package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<Files>()
+			.unwrap()
+			.0
+			.into_keys()
+			.map(|path| path.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"main.bsx".to_string(),
+				"notes/secrets.toml".to_string(),
+			]);
 	}
 
 	/// The workspace's ignore file reaches a package beneath its directory,

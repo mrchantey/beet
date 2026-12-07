@@ -63,10 +63,25 @@ impl PackageLoader {
 	/// package's space beneath. A runtime with no compiler reads a compiled
 	/// form its publisher wrote there.
 	pub fn local_pds(source: &BlobStore) -> Pds {
-		Pds::new(EmulatorPds::new(
+		Pds::new(Self::local_emulator(source))
+	}
+
+	/// [`local_pds`](Self::local_pds) for a process that compiles into it,
+	/// holding it as the one writer while the answer lives
+	/// ([`EmulatorPds::locked`]).
+	///
+	/// ## Errors
+	/// Errors when another process writes there.
+	pub fn writable_pds(source: &BlobStore) -> Result<Pds> {
+		Self::local_emulator(source).locked()?.xmap(Pds::new).xok()
+	}
+
+	/// The emulator a source directory's compiled form is laid out by.
+	fn local_emulator(source: &BlobStore) -> EmulatorPds {
+		EmulatorPds::new(
 			Did::parse(Self::LOCAL_DID).expect("a valid did"),
 			source.with_subdir(Self::PDS_DIR),
-		))
+		)
 	}
 
 	/// A loader reading the repo `pds` is scoped to, caching in memory.

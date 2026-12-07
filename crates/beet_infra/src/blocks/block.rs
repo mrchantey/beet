@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// `dyn`. What a block *is* (its label, what it grants, what it declares) lives
 /// here; what a block *does* at render time lives in its [`DeployRender`]
 /// system, generic for a simple block ([`EmitBlock`]) and bespoke for one with
-/// cross-entity inputs (a relation, an artifact, the grant pool).
+/// cross-entity inputs (a relation, the served release, the grant pool).
 pub trait Block: Component + Clone {
 	/// The label its resource names compose from, ie the `analytics` behind
 	/// `beet-site--prod--analytics`.
@@ -33,13 +33,14 @@ pub trait Block: Component + Clone {
 	/// name is stack-composed.
 	fn variables(&self, _stack: &ResolvedStack) -> Vec<Variable> { Vec::new() }
 
-	/// If this block creates a deployable artifact, its label: the key the
-	/// artifact uploads under and the ledger records.
-	fn artifact_label(&self) -> Option<&SmolStr> { None }
+	/// If this block runs the release its stack serves ([`ServedRelease`]),
+	/// its label: the key the build of its runtime is prepared under, ie a
+	/// function's zip.
+	fn runtime_label(&self) -> Option<&SmolStr> { None }
 }
 
 /// A simple block's emission: pure data in, resources out. Blocks with
-/// cross-entity inputs (relations, artifacts, the grant pool) skip this trait
+/// cross-entity inputs (relations, the served release, the grant pool) skip this trait
 /// and write their own render system instead, which is what stops this
 /// signature growing an argument every time one block needs something the
 /// others do not.
@@ -58,8 +59,8 @@ pub trait EmitBlock: Block {
 /// [`on_remove`](Self::on_remove).
 ///
 /// No `dyn` and no behavior: just the common data a consumer of "a block,
-/// whichever kind" needs, ie [`TofuApply`] pairing a [`BuildArtifact`]
-/// with the label its block declared. Blocks are immutable components, so
+/// whichever kind" needs, ie [`TofuApply`] preparing the runtime of each
+/// block running one under the label it declared. Blocks are immutable components, so
 /// reinsertion is the only way a block changes and the `on_insert` edge is
 /// exactly every path by which this projection could go stale.
 #[derive(Debug, Clone, Component)]
@@ -70,8 +71,8 @@ pub struct ErasedBlock {
 	pub type_name: TypeName,
 	/// The block's [`label`](Block::label).
 	pub label: SmolStr,
-	/// The block's [`artifact_label`](Block::artifact_label).
-	pub artifact_label: Option<SmolStr>,
+	/// The block's [`runtime_label`](Block::runtime_label).
+	pub runtime_label: Option<SmolStr>,
 }
 
 impl ErasedBlock {
@@ -108,7 +109,7 @@ impl ErasedBlock {
 			let erased = Self {
 				type_name,
 				label: block.label().clone(),
-				artifact_label: block.artifact_label().cloned(),
+				runtime_label: block.runtime_label().cloned(),
 			};
 			world.entity_mut(entity).insert(erased);
 			Ok(())
@@ -169,7 +170,7 @@ mod test {
 	}
 
 	/// The projection leaves with its block; a lingering `ErasedBlock` would
-	/// keep pairing artifacts for a declaration that no longer exists.
+	/// keep preparing a runtime for a declaration that no longer exists.
 	#[beet_core::test]
 	fn removal_takes_the_erased_half() {
 		let mut world = world();

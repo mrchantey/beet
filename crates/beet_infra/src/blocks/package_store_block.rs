@@ -4,9 +4,10 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Marks the store block an app is served from: the one [`StoreBlock`] the
-/// deploy publishes the entry document to and every compute it ships boots
-/// from, ie `<S3BucketBlock label="package" {PackageStoreBlock}/>`.
+/// Marks the store block a package is served from: the account's public
+/// repo the deploy publishes its release into ([`PackagePush`]) and every
+/// compute it ships boots from ([`ServedRelease`]), ie `<S3BucketBlock
+/// label="package" {PackageStoreBlock}/>`.
 ///
 /// A marker on the store's own declaration rather than a block of its own,
 /// because the store may be any [`StoreBlock`]: a bucket the deploy creates, a
@@ -54,28 +55,26 @@ pub(crate) fn assert_package_store_blocks(
 }
 
 /// The declaration a consumer resolved: the entity carrying
-/// [`PackageStoreBlock`], its label and its erased store half. No launch state
-/// lives here; the uri this launch publishes at is read through
-/// [`PackageStoreQuery::store_uri`] as it is needed.
+/// [`PackageStoreBlock`], its label, its erased store half, and the release
+/// it serves once a step has read it ([`ServedRelease::ensure`]).
 #[derive(Debug, Clone, Get)]
 pub struct PackageStoreDecl {
 	entity: Entity,
 	/// The declaration's [`label`](Block::label).
 	label: SmolStr,
 	store: ErasedStoreBlock,
+	/// The release the store serves, `None` until read or where it serves
+	/// none.
+	served: Option<ServedRelease>,
 }
 
 impl PackageStoreDecl {
-	/// The store's root, every version of the document below it.
+	/// The store: the account's public repo, laid out by `EmulatorPds`.
 	pub fn root(&self) -> &StoreUri { self.store.root() }
 
-	/// Whether each deploy publishes under its own id, see
-	/// [`StoreBlock::deploy_versioned`].
-	pub fn deploy_versioned(&self) -> bool { self.store.deploy_versioned() }
-
 	/// The bucket the store is, for a consumer that can only address S3: the
-	/// box's `aws s3 cp`, a function's `s3_bucket`. Any other kind is an error
-	/// naming it, since such a consumer cannot boot from it.
+	/// box's `aws s3 cp`. Any other kind is an error naming it, since such a
+	/// consumer cannot boot from it.
 	pub fn bucket_name(&self) -> Result<SmolStr> {
 		match self.root() {
 			StoreUri::S3 { name, .. } => name.clone().xok(),
@@ -87,6 +86,31 @@ impl PackageStoreDecl {
 			),
 		}
 	}
+
+	/// The release the store serves, refused where none was read: a step
+	/// rendering a compute reads it first ([`ServedRelease::ensure`]).
+	///
+	/// ## Errors
+	/// Errors when the store serves no release.
+	pub fn served_or_err(&self) -> Result<&ServedRelease> {
+		self.served.as_ref().ok_or_else(|| {
+			bevyhow!(
+				"the package store `{}` serves no release: publish one with a \
+				 `<PackagePush package=\"..\"/>` in the stack's deploy",
+				self.root()
+			)
+		})
+	}
+
+	/// What a process booting the release the store serves is launched with
+	/// ([`ServedRelease::bootstrap`]), nothing at all where it serves none, ie
+	/// a `validate` before the first deploy.
+	pub fn bootstrap(&self) -> BootstrapConfig {
+		self.served
+			.as_ref()
+			.map(ServedRelease::bootstrap)
+			.unwrap_or_default()
+	}
 }
 
 #[cfg(test)]
@@ -94,16 +118,15 @@ impl PackageStoreBlock {
 	/// The bucket [`test_store`](Self::test_store) names.
 	pub(crate) const TEST_BUCKET: &'static str = "test-package";
 
-	/// A versioned S3 package store for a render test, declared as a bare uri so
-	/// it emits no resource and no grant of its own.
+	/// An S3 package store for a render test, declared as a bare uri so it
+	/// emits no resource and no grant of its own.
 	pub(crate) fn test_store() -> impl Bundle {
 		(
 			StoreUriBlock::new(
 				"package",
 				StoreUri::parse(&format!("s3://{}", Self::TEST_BUCKET))
 					.unwrap(),
-			)
-			.with_deploy_versioned(true),
+			),
 			PackageStoreBlock,
 		)
 	}
@@ -125,6 +148,7 @@ pub struct PackageStoreQuery<'w, 's> {
 			Entity,
 			Option<&'static ErasedBlock>,
 			Option<&'static ErasedStoreBlock>,
+			Option<&'static ServedRelease>,
 		),
 		With<PackageStoreBlock>,
 	>,
@@ -137,7 +161,7 @@ impl PackageStoreQuery<'_, '_> {
 	/// outside every stack sees the process's one.
 	pub fn find(&self, entity: Entity) -> Result<Option<PackageStoreDecl>> {
 		let declared = self.stacks.declared(entity).ok();
-		let Some((marker, erased, store)) =
+		let Some((marker, erased, store, served)) =
 			self.package_stores.iter().find(|(marker, ..)| {
 				declared
 					.as_ref()
@@ -155,6 +179,7 @@ impl PackageStoreQuery<'_, '_> {
 			// the stack as this query sees it rather than as the declaration
 			// landed, so a render at another stage names that stage's store
 			store: store.at(&self.stacks.resolve(marker))?,
+			served: served.cloned(),
 		})
 		.xok()
 	}
@@ -180,94 +205,21 @@ impl PackageStoreQuery<'_, '_> {
 		})
 	}
 
-	/// The uri a process this launch deploys boots from: the root nested under
-	/// this launch's version when the store is versioned, see
-	/// [`ErasedStoreBlock::store_uri`]. The id is read as this is called, so a
-	/// launch that adopts or rolls back to another version
-	/// ([`Deployment::update_from_ledger`]) bakes that version's uri.
-	pub fn store_uri(&self, entity: Entity) -> Result<StoreUri> {
-		self.get(entity)?
-			.store
-			.store_uri(Some(&self.stacks.deploy_id()))
-			.xok()
-	}
-
-	/// The client publishing this launch's version into the package store, `None`
-	/// for a stack declaring no package store or an unversioned one: a store read
-	/// at its root has no version prefix to hold a ledger. Its ledger records
-	/// the document at [`store_uri`](Self::store_uri), so the release pointer
-	/// publishes the same uri a compute bakes.
-	pub fn find_artifacts_client(
-		&self,
-		entity: Entity,
-	) -> Result<Option<ArtifactsClient>> {
-		let Some(package_store) = self
-			.find(entity)?
-			.filter(|package_store| package_store.deploy_versioned())
-		else {
-			return Ok(None);
-		};
-		let deployment = self.stacks.deployment();
-		let ledger = ArtifactLedger::new(
-			*deployment.deploy_id(),
-			deployment.deploy_timestamp().to_string(),
-		)
-		.with_package(
-			package_store.store.store_uri(Some(deployment.deploy_id())),
-		);
-		ArtifactsClient::new(BlobStore::from_uri(package_store.root())?, ledger)
-			.xmap(Some)
-			.xok()
-	}
-
-	/// [`find_artifacts_client`](Self::find_artifacts_client) for a verb that
-	/// cannot do without one (an artifact upload, an adopt, a rollback): an
-	/// undeclared or unversioned package store is an error naming what to declare.
-	pub fn artifacts_client(&self, entity: Entity) -> Result<ArtifactsClient> {
-		self.find_artifacts_client(entity)?.ok_or_else(|| {
-			match self.get(entity) {
-				Ok(package_store) => bevyhow!(
-					"the package store `{}` is not deploy-versioned, so it has no \
-					 version prefix to hold a ledger or a binary: declare it \
-					 `deploy_versioned=true`",
-					package_store.label()
-				),
-				Err(err) => err,
-			}
-		})
-	}
-
 	/// The [`BootstrapConfig`] a process this launch deploys boots with: the
-	/// package store at [`store_uri`](Self::store_uri) and nothing else, a deploy
-	/// target adding only what its transport needs.
-	///
-	/// ## Why the deploy id is baked in rather than resolved at run time
-	///
-	/// A deploy publishes the site into the store and THEN swaps the binary that
-	/// serves it, because the store has to hold the site before the process
-	/// that reads it exists. At one mutable location that ordering is a window
-	/// in which the OLD binary reads the NEW document, which is a hard parse
-	/// failure the moment the document uses syntax that binary predates. Giving
-	/// each deploy its own prefix closes the window: a binary only ever reads
-	/// the document it shipped with.
-	///
-	/// It also makes a rollback whole for free. Re-applying with an earlier
-	/// deploy id swaps the process back to that version's artifact, and that
-	/// artifact was baked pointing at that version's document, so the binary
-	/// and the document move together with nothing keeping them in step.
-	///
-	/// The prefix, the sync's destination and the ledger's record all derive
-	/// from the store's one erased declaration, so they agree by construction;
-	/// a store declaring `deploy_versioned=false` is read at its root by every
-	/// one of them.
-	///
-	/// A deploy target that cannot bake a per-deploy value into its own boot
-	/// config does not call this at all. It sets no `package`, and the release
-	/// pointer it resolves per start publishes one instead: see
-	/// [`ArtifactLedger::package`].
+	/// release the stack's package store serves
+	/// ([`PackageStoreDecl::bootstrap`]), a deploy target adding only what its
+	/// transport needs. Read as the render runs, so whichever release the
+	/// launch pushed or rolled back to is the one baked.
 	pub fn bootstrap(&self, entity: Entity) -> Result<BootstrapConfig> {
+		self.get(entity)?.bootstrap().xok()
+	}
+
+	/// What a process reading the stack's package store as a source
+	/// directory is launched with, its uri as `--package`: a Worker's, which
+	/// compiles the sources its bucket holds rather than booting a release.
+	pub fn source_bootstrap(&self, entity: Entity) -> Result<BootstrapConfig> {
 		BootstrapConfig {
-			package: Some(self.store_uri(entity)?),
+			package: Some(self.get(entity)?.root().clone()),
 			..default()
 		}
 		.xok()
@@ -288,7 +240,6 @@ mod test {
 
 	fn package_block() -> StoreUriBlock {
 		StoreUriBlock::new("package", StoreUri::parse("s3://bucket").unwrap())
-			.with_deploy_versioned(true)
 	}
 
 	/// A stack declaring `blocks`, returning the entity of a consumer declared
@@ -310,24 +261,12 @@ mod test {
 			.unwrap()
 	}
 
-	/// The uri a consumer under `world`'s one stack boots from.
-	fn store_uri(world: &mut World, consumer: Entity) -> String {
-		world
-			.with_state::<PackageStoreQuery, _>(|package_stores| {
-				package_stores.store_uri(consumer)
-			})
-			.unwrap()
-			.to_string()
-	}
-
-	/// A consumer under the stack finds the marked store by type and reads the
-	/// uri this launch publishes it at.
+	/// A consumer under the stack finds the marked store by type.
 	#[beet_core::test]
 	fn resolves_the_marked_store() {
 		let mut world = world();
 		let consumer =
 			stack_with(&mut world, (package_block(), PackageStoreBlock));
-		let deploy_id = *world.resource::<Deployment>().deploy_id();
 		let package_store = world
 			.with_state::<PackageStoreQuery, _>(|package_stores| {
 				package_stores.get(consumer)
@@ -340,88 +279,11 @@ mod test {
 			.unwrap()
 			.as_str()
 			.xpect_eq("bucket");
-		store_uri(&mut world, consumer)
-			.xpect_eq(format!("s3://bucket/{deploy_id}/package"));
-	}
-
-	/// The client publishes into the declared store, and its ledger names the
-	/// same document uri a compute bakes. An unversioned store has no version
-	/// prefix to publish into, so a verb needing the client is told why.
-	#[beet_core::test]
-	fn artifacts_client_publishes_into_the_package_store() {
-		let mut world = world();
-		let memory = StoreUri::parse("memory://package-client").unwrap();
-		let consumer = stack_with(
-			&mut world,
-			(
-				StoreUriBlock::new("package", memory.clone())
-					.with_deploy_versioned(true),
-				PackageStoreBlock,
-			),
-		);
-		let deploy_id = *world.resource::<Deployment>().deploy_id();
-		let client = world
-			.with_state::<PackageStoreQuery, _>(|package_stores| {
-				package_stores.artifacts_client(consumer)
-			})
-			.unwrap();
-		client
-			.store()
-			.root_key()
-			.xpect_eq(BlobStore::from_uri(&memory).unwrap().root_key());
-		client
-			.ledger()
-			.package
-			.as_ref()
-			.unwrap()
-			.to_string()
-			.xpect_eq(format!("memory://package-client/{deploy_id}/package"));
-	}
-
-	/// An unversioned store has no version prefix to publish into, so a verb
-	/// needing the client is told why rather than writing beside the document.
-	#[beet_core::test]
-	fn an_unversioned_store_has_no_client() {
-		let mut world = world();
-		let consumer = stack_with(
-			&mut world,
-			(
-				StoreUriBlock::new(
-					"package",
-					StoreUri::parse("memory://package-unversioned").unwrap(),
-				),
-				PackageStoreBlock,
-			),
-		);
-		world.with_state::<PackageStoreQuery, _>(|package_stores| {
-			package_stores
-				.find_artifacts_client(consumer)
-				.unwrap()
-				.xpect_none();
-			package_stores
-				.artifacts_client(consumer)
-				.unwrap_err()
-				.to_string()
-				.xpect_contains("not deploy-versioned");
-		});
-	}
-
-	/// The uri nests under the id the launch holds WHEN it is read, so a launch
-	/// that adopts or rolls back to another version bakes that version.
-	#[beet_core::test]
-	fn reads_the_deploy_id_when_called() {
-		let mut world = world();
-		let consumer =
-			stack_with(&mut world, (package_block(), PackageStoreBlock));
-		let first = *world.resource::<Deployment>().deploy_id();
-		store_uri(&mut world, consumer)
-			.xpect_eq(format!("s3://bucket/{first}/package"));
-		let ledger = ArtifactLedger::new(uuid_ext::now_v7(), "later".into());
-		world
-			.resource_mut::<Deployment>()
-			.update_from_ledger(&ledger);
-		store_uri(&mut world, consumer)
-			.xpect_eq(format!("s3://bucket/{}/package", ledger.deploy_id));
+		// nothing read yet, so nothing to boot
+		package_store.served().xpect_none();
+		package_store
+			.bootstrap()
+			.xpect_eq(BootstrapConfig::default());
 	}
 
 	/// A stack declaring no package store finds none, and a consumer that cannot

@@ -54,6 +54,8 @@ use beet_net::prelude::*;
 #[derive(Debug, Clone)]
 pub struct PackageReleaser {
 	pds: Pds,
+	/// Where a publish writes, the account's own public repo when `None`.
+	public: Option<Pds>,
 	/// Where another account's repos are read, a dependency's.
 	directory: PdsDirectory,
 }
@@ -67,7 +69,24 @@ impl PackageReleaser {
 	pub fn new(pds: Pds) -> Self {
 		Self {
 			pds,
+			public: None,
 			directory: default(),
+		}
+	}
+
+	/// Publish into `public` rather than the account's own public repo: a
+	/// deploy's package store, a bucket laid out as a public repo
+	/// ([`EmulatorPds`]), its records the same bytes and cids as the space's.
+	pub fn with_public(mut self, public: Pds) -> Self {
+		self.public = Some(public);
+		self
+	}
+
+	/// The repo a publish writes.
+	fn public(&self) -> Result<Pds> {
+		match &self.public {
+			Some(public) => public.clone().xok(),
+			None => self.pds.public(),
 		}
 	}
 
@@ -200,7 +219,7 @@ impl PackageReleaser {
 	) -> LifetimeSendBoxedFuture<'a, Result<ReleaseReport>> {
 		Box::pin(async move {
 			let space = self.pds.scoped(release.uri.scope().clone())?;
-			let public = self.pds.public()?;
+			let public = self.public()?;
 			let entry =
 				Self::read_exact(&space, &ReleaseRecord::COLLECTION, release)
 					.await?;
@@ -265,6 +284,22 @@ impl PackageReleaser {
 					.await?;
 			}
 			let value = entry.value.clone();
+			// created and never put, as in the space
+			if let Some(published) = public
+				.get_record(&ReleaseRecord::COLLECTION, entry.uri.rkey())
+				.await? && published.cid != entry.cid
+			{
+				bevybail!(
+					"`{}@{}` is already published to {} as {}, and \
+					 publishing it again would write {}: a release is never \
+					 rewritten, so give the package a new version",
+					package.name,
+					package.version,
+					public.describe(),
+					published.cid,
+					entry.cid
+				);
+			}
 			let record = public
 				.converge_copy(
 					&space,
@@ -805,6 +840,50 @@ mod test {
 		again.is_noop().xpect_true();
 		again.writes.unchanged.len().xpect_eq(4);
 		snapshot(&source).await.xpect_eq(before);
+	}
+
+	/// A publish into another public repo, a deploy's bucket, writes the
+	/// same bytes there, unchanged a second time, and a version published
+	/// with other bytes, ie released on another machine, is refused rather
+	/// than put.
+	#[beet_core::test]
+	async fn publishes_into_another_public_repo() {
+		let bucket = Pds::new(EmulatorPds::new(
+			Did::parse(PackageLoader::LOCAL_DID).unwrap(),
+			BlobStore::temp(),
+		));
+		let here = todos("1.0.0").await;
+		let released = release(&here).await.unwrap();
+		let publish = async |store: &BlobStore, record: &StrongRef| {
+			releaser(store)
+				.with_public(bucket.clone())
+				.publish(record, false)
+				.await
+		};
+		publish(&here, &released.record)
+			.await
+			.unwrap()
+			.record
+			.cid
+			.xpect_eq(released.record.cid.clone());
+		latest(&bucket).await.xpect_eq(Some("1.0.0".into()));
+		// the account's own public repo is untouched
+		latest(&public(&here)).await.xpect_none();
+		publish(&here, &released.record)
+			.await
+			.unwrap()
+			.is_noop()
+			.xpect_true();
+
+		let elsewhere = source(&[]).await;
+		write(&elsewhere, &files("1.0.0", "changed")).await;
+		let other = release(&elsewhere).await.unwrap();
+		publish(&elsewhere, &other.record)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`todos@1.0.0` is already published")
+			.xpect_contains(&released.record.cid.to_string());
 	}
 
 	/// A public copy deleted by hand is copied again by the next publish,

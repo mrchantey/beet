@@ -1985,7 +1985,6 @@ mod tests {
 			// the mail blob store is the record, so it is versioned exactly
 			// as the live declaration is
 			S3BucketBlock::new("mail-blobs")
-				.with_deploy_versioned(false)
 				.with_runtime_write(true)
 				.with_object_versioning(true),
 		)
@@ -3096,7 +3095,6 @@ mod tests {
 				spawn_stack(block, parent);
 				parent.spawn(
 					S3BucketBlock::new("archive")
-						.with_deploy_versioned(false)
 						.with_runtime_write(true)
 						.with_object_versioning(true),
 				);

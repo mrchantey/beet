@@ -296,7 +296,7 @@ include = [
 	"!/examples/*/**/runtime/", "!*.wasm",
 	"!/examples/**/secrets.toml", "!/examples/rsx_site/",
 	"!/examples/beetmania/assets/**", "/examples/beetmania/assets/logo/logo.svg",
-	"!/examples/beetmania/dist/", "!/examples/infra/assets/",
+	"!/examples/beetmania/dist/",
 	"!/examples/router/router_serde.json", "!/examples/todo/todos.json",
 	"!/examples/ui/scene_editor/scene.json", "!/examples/thread/thread/", "!/examples/thread/thread_*/",
 ]

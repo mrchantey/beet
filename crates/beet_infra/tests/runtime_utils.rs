@@ -1,5 +1,7 @@
-//! Shared utilities for Lambda, Lightsail, and Fargate integration tests.
-// each test binary that includes this module uses a different subset of helpers.
+//! The lifecycle every compute's live suite runs: a test package deployed,
+//! changed and deployed again, rolled back and forward through the stack's
+//! own verbs, then destroyed.
+// each suite including this module uses the one lifecycle
 #![allow(dead_code)]
 
 beet_core::test_main!();
@@ -7,8 +9,7 @@ beet_core::test_main!();
 use beet_core::prelude::*;
 use beet_infra::prelude::*;
 use beet_net::prelude::*;
-
-pub const ASSETS_PATH: &str = "examples/infra/assets";
+use beet_router::prelude::*;
 
 pub const MARKER_V1: &str = "test-v1";
 pub const MARKER_V2: &str = "test-v2";
@@ -18,80 +19,68 @@ pub const MARKER_V2: &str = "test-v2";
 /// global logger may already be initialized by a prior test.
 pub fn init_logger() { pretty_env_logger::try_init().ok(); }
 
-/// Guard that reverts source file changes on drop.
-pub struct SourceRevert {
-	pub path: AbsPath,
-	pub original: String,
+/// A package in a temp dir under the workspace, so a step names it
+/// workspace relative: an entry serving its marker at `/` and `/version`,
+/// declaring one `linux-x64` runtime, the build every compute runs.
+pub struct TestPackage {
+	_dir: TempDir,
+	/// The package's directory.
+	pub path: WsPath,
+	name: &'static str,
+	features: &'static [&'static str],
 }
 
-impl Drop for SourceRevert {
-	fn drop(&mut self) { fs_ext::write(&self.path, &self.original).ok(); }
-}
-
-/// Owns isolated temp assets so tests can run in parallel without
-/// interfering via the shared `examples/infra/assets/` directory.
-/// Fields drop in declaration order: source/assets reverts first,
-/// then the temp dir is removed.
-pub struct IsolatedTestGuards {
-	/// Path to the real source file (eg `examples/fargate_test.rs`).
-	pub source: AbsPath,
-	/// Path to `index.html` inside the isolated temp assets dir.
-	pub assets_file: AbsPath,
-	/// Isolated temp assets directory used by `assets_s3_fs_store`.
-	pub assets_dir: AbsPath,
-	// reverts first
-	_source_guard: SourceRevert,
-	// reverts second (temp file still alive)
-	_assets_guard: SourceRevert,
-	// deleted last
-	_temp_dir: TempDir,
-}
-
-/// Create isolated test guards: reverts real source on drop and
-/// copies assets into a per-test temp dir to prevent concurrent modifications.
-pub fn setup_isolated_test_guards(
-	source_path: &str,
-) -> Result<IsolatedTestGuards> {
-	// real source file guard
-	let source = AbsPath::new_workspace_rel(source_path)?;
-	let original_source = fs_ext::read_to_string(&source)?;
-	let source_guard = SourceRevert {
-		path: source.clone(),
-		original: original_source,
-	};
-
-	// isolated temp assets dir
-	let temp_dir = TempDir::new_ws()?;
-	let src_assets = AbsPath::new_workspace_rel(ASSETS_PATH)?;
-	for entry in ReadDir::files(&src_assets)? {
-		fs_ext::copy(
-			&entry,
-			temp_dir
-				.path()
-				.join(path_ext::file_name(&entry)?.to_string_lossy()),
-		)?;
+impl TestPackage {
+	/// An empty package named `name`, its runtime built with `features`.
+	pub fn new(name: &'static str, features: &'static [&'static str]) -> Self {
+		let dir = TempDir::new_ws().unwrap();
+		let path = dir.path().join(name).into_ws_path().unwrap();
+		Self {
+			_dir: dir,
+			path,
+			name,
+			features,
+		}
 	}
-	let assets_dir = temp_dir.path().clone();
-	let assets_file = assets_dir.join("index.html");
-	let original_assets = fs_ext::read_to_string(&assets_file)?;
-	let assets_guard = SourceRevert {
-		path: assets_file.clone(),
-		original: original_assets,
-	};
 
-	Ok(IsolatedTestGuards {
-		source,
-		assets_file,
-		assets_dir,
-		_source_guard: source_guard,
-		_assets_guard: assets_guard,
-		_temp_dir: temp_dir,
-	})
+	/// Write the package at `version`, serving `marker`.
+	pub fn write(&self, version: &str, marker: &str) {
+		let dir = self.path.clone().into_abs();
+		let features = self
+			.features
+			.iter()
+			.map(|feature| format!("\"{feature}\""))
+			.collect::<Vec<_>>()
+			.join(", ");
+		fs_ext::write(
+			dir.join("main.bsx"),
+			format!(
+				r#"<Package name="{name}" version="{version}">
+	<Runtime name="server" platform="linux-x64" features={{[{features}]}}/>
+</Package>
+<CliServer {{CallOnReady}}>
+	<Router>
+		<Route path="serve" {{HttpServer}}>
+			<Router>
+				<Status/>
+				<RoutesDir src="routes"/>
+			</Router>
+		</Route>
+	</Router>
+</CliServer>
+"#,
+				name = self.name
+			),
+		)
+		.unwrap();
+		for page in ["index.md", "version.md"] {
+			fs_ext::write(dir.join("routes").join(page), format!("{marker}\n"))
+				.unwrap();
+		}
+	}
 }
 
-/// The identity + launch pair every lifecycle step threads through, so one run
-/// publishes every artifact under one deploy id and a re-deploy is an explicit
-/// new [`Deployment`] rather than a rebuilt stack.
+/// The identity + launch pair every lifecycle step threads through.
 pub struct TestDeploy {
 	/// The declaration, which is what a world spawns so descendants resolve it
 	/// by ancestry.
@@ -113,14 +102,6 @@ impl TestDeploy {
 	/// The region the live tests pin.
 	pub const AWS_REGION: &'static str = "us-west-2";
 
-	/// The next deploy of the same app: same identity, new launch.
-	pub fn redeploy(&self) -> Self {
-		Self {
-			stack: self.stack.clone(),
-			deployment: Deployment::default(),
-		}
-	}
-
 	/// The stack root a test spawns: the stack with the region the live tests
 	/// pin declared beside it.
 	pub fn root(&self) -> (Stack, AwsRegion) {
@@ -134,118 +115,139 @@ impl TestDeploy {
 			.with_aws_region(Self::AWS_REGION)
 	}
 
-	/// Point this launch at the version the ledger currently selects, so the
-	/// project built next applies what a rollback or rollforward chose: the
-	/// test's half of what those verbs do in a deploy.
-	pub async fn use_current_ledger(&mut self) -> Result {
-		let ledger = self
-			.artifacts_client()
-			.current_ledger()
-			.await?
-			.ok_or_else(|| bevyhow!("no current ledger"))?;
-		self.deployment.update_from_ledger(&ledger);
+	/// The stack's package store, the public repo every release lands in.
+	pub fn package_store(&self) -> StoreUri {
+		ErasedStoreBlock::new(&S3BucketBlock::new("package"), &self.resolved())
+			.unwrap()
+			.root()
+			.clone()
+	}
+
+	/// Run `steps`, one step or a nested sequence, under the stack beside
+	/// `block` and the package store.
+	pub async fn run(&self, block: impl Bundle, steps: impl Bundle) -> Result {
+		(AsyncPlugin, BootstrapPlugin, InfraPlugin)
+			.into_world()
+			.xtap(|world| world.insert_resource(self.deployment.clone()))
+			.spawn((self.root(), ExchangeSequence, children![
+				block,
+				package_store_block(),
+				steps
+			]))
+			.exchange(Request::get(""))
+			.await
+			.into_result()
+			.await?;
 		Ok(())
 	}
 
-	/// The client of the stack's package store, exactly as
-	/// `PackageStoreQuery::artifacts_client` builds it in a deploy.
-	pub fn artifacts_client(&self) -> ArtifactsClient {
-		ArtifactsClient::new(
-			BlobStore::from_uri(package_store(self).root()).unwrap(),
-			ArtifactLedger::new(
-				*self.deployment.deploy_id(),
-				self.deployment.deploy_timestamp().to_string(),
-			),
-		)
+	/// Build the terraform project for `block` deployed beside the package
+	/// store, rendered through the same [`DeployRender`] schedule the deploy
+	/// runs, booting the release the store serves.
+	pub async fn project(&self, block: impl Bundle) -> Result<terra::Project> {
+		let mut world = InfraPlugin.into_world();
+		world.insert_resource(self.deployment.clone());
+		world.init_resource::<PackageConfig>();
+		let root = world
+			.spawn(self.root())
+			.with_children(|parent| {
+				parent.spawn(block);
+				parent.spawn(package_store_block());
+			})
+			.id();
+		if let Some(served) = ServedRelease::read(&self.package_store()).await?
+		{
+			let decl = world
+				.query_filtered::<Entity, With<PackageStoreBlock>>()
+				.single(&world)?;
+			world.entity_mut(decl).insert(served);
+		}
+		RenderScope::render(&mut world, root)?
+			.resolve_project()
+			.await
+	}
+
+	/// Assert the stage serves `version`.
+	pub async fn verify_served(&self, version: &str) -> Result {
+		let served = ServedRelease::read(&self.package_store())
+			.await?
+			.ok_or_else(|| bevyhow!("the stage serves nothing"))?;
+		served.package().version.to_string().xpect_eq(version);
+		info!("the stage serves {}", served.describe());
+		Ok(())
+	}
+
+	/// Destroy the stack and remove its package store, a best-effort sweep
+	/// of what an interrupted run left behind.
+	pub async fn cleanup(&self, block: impl Bundle) {
+		if let Ok(project) = self.project(block).await {
+			project.tofu_destroy(true).await.ok();
+		}
+		if let Ok(store) = BlobStore::from_uri(&self.package_store()) {
+			store.store_remove().await.ok();
+		}
 	}
 }
 
-/// The package store declaration every test stack carries: the bucket the site
-/// is published into and the ledger lives in, deploy-versioned by default.
+/// The package store declaration every test stack carries.
 pub fn package_store_block() -> impl Bundle {
 	(S3BucketBlock::new("package"), PackageStoreBlock)
 }
 
-/// The erased half of [`package_store_block`] under `deploy`'s stack.
-fn package_store(deploy: &TestDeploy) -> ErasedStoreBlock {
-	ErasedStoreBlock::new(&S3BucketBlock::new("package"), &deploy.resolved())
-		.unwrap()
-}
+/// One compute's whole lifecycle against a real account: the package at
+/// `1.0.0` deployed and served, changed to `1.1.0` and deployed again,
+/// rolled back to `1.0.0` and forward to `1.1.0` through the stack's own
+/// verbs, each verified live at `url` (read off the stack's output `output`),
+/// then destroyed. `deploy` is the steps after the push, `block` the compute.
+pub async fn lifecycle<B: Bundle, S: Bundle>(
+	app: &str,
+	package: &TestPackage,
+	block: impl Fn() -> B,
+	deploy: impl Fn(&WsPath) -> S,
+	output: &str,
+	url: impl Fn(&str) -> String,
+) {
+	init_logger();
+	let ctx = TestDeploy::new(app);
+	ctx.cleanup(block()).await;
+	let live = async |marker: &str| {
+		let project = ctx.project(block()).await.unwrap();
+		let address = project.output(output).await.unwrap();
+		verify_live(&url(&address), marker, 40, 10).await.unwrap();
+		address
+	};
 
-/// The publish steps of a deploy: assemble `site_dir` and mirror it into the
-/// package store, so the test's isolated copy of the site is what gets served.
-pub fn publish_site(site_dir: &AbsPath) -> Result<impl Bundle> {
-	(
-		PackageAssemble::new(site_dir.into_ws_path()?),
-		PackageSync::default(),
-	)
-		.xok()
-}
-
-/// Build the terraform project for `block` deployed beside the package store,
-/// rendered through the same [`DeployRender`] schedule the deploy runs and
-/// against the state backend this launch declares.
-pub async fn render_test_project(
-	deploy: &TestDeploy,
-	block: impl Bundle,
-) -> Result<terra::Project> {
-	let mut world = InfraPlugin.into_world();
-	world.insert_resource(deploy.deployment.clone());
-	world.init_resource::<PackageConfig>();
-	let root = world
-		.spawn(deploy.root())
-		.with_children(|parent| {
-			parent.spawn(block);
-			parent.spawn(package_store_block());
-		})
-		.id();
-	RenderScope::render(&mut world, root)?
-		.resolve_project()
-		.await
-}
-
-/// The document root of `deploy`'s version in the package store, exactly as the
-/// declaration projects it.
-pub fn package_uri(deploy: &TestDeploy) -> StoreUri {
-	package_store(deploy).store_uri(Some(deploy.deployment.deploy_id()))
-}
-
-/// The published document of `deploy`'s version, for verification.
-pub fn repo_document(deploy: &TestDeploy) -> BlobStore {
-	BlobStore::from_uri(&package_uri(deploy)).unwrap()
-}
-
-/// Verify the published document of `deploy`'s version carries the expected
-/// version marker.
-pub async fn verify_assets(deploy: &TestDeploy, expected: &str) -> Result {
-	let store = repo_document(deploy);
-	let files = store.list().await?;
-	let deploy_id = deploy.deployment.deploy_id();
-	info!("document at deploy {deploy_id}: {files:?}");
-	files
-		.iter()
-		.any(|path| path.contains("index.html"))
-		.xpect_true();
-	let bytes = store.get(&fwd_path!("index.html")).await?;
-	let content = String::from_utf8(bytes.to_vec())?;
-	content.contains(expected).xpect_true();
-	info!("verified assets contain '{expected}' at deploy {deploy_id}");
-	Ok(())
-}
-
-/// Modify a file to use a different version marker.
-pub fn swap_version(path: &AbsPath, from: &str, to: &str) -> Result {
-	let content = fs_ext::read_to_string(path)?;
-	let updated = content.replacen(from, to, 1);
-	if content == updated {
-		bevybail!("marker '{from}' not found in {path}");
+	for (version, marker) in [("1.0.0", MARKER_V1), ("1.1.0", MARKER_V2)] {
+		info!("deploying {version}");
+		package.write(version, marker);
+		ctx.run(block(), deploy(&package.path)).await.unwrap();
+		ctx.verify_served(version).await.unwrap();
+		live(marker).await;
 	}
-	fs_ext::write(path, &updated)?;
-	Ok(())
+
+	info!("rolling back");
+	ctx.run(block(), Rollback).await.unwrap();
+	ctx.verify_served("1.0.0").await.unwrap();
+	live(MARKER_V1).await;
+
+	info!("rolling forward");
+	ctx.run(block(), Rollforward).await.unwrap();
+	ctx.verify_served("1.1.0").await.unwrap();
+	let address = live(MARKER_V2).await;
+
+	info!("destroying");
+	ctx.project(block())
+		.await
+		.unwrap()
+		.tofu_destroy(false)
+		.await
+		.unwrap();
+	verify_dead(&url(&address), 30, 10, 10).await.unwrap();
+	ctx.cleanup(block()).await;
 }
 
 /// Verify the deployed endpoint returns the expected version marker.
-/// Retries with exponential backoff.
+/// Retries with a fixed sleep.
 pub async fn verify_live(
 	url: &str,
 	expected: &str,
@@ -292,15 +294,4 @@ pub async fn verify_dead(
 		time_ext::sleep(Duration::from_secs(sleep_secs)).await;
 	}
 	bevybail!("endpoint still reachable after destroy")
-}
-
-/// Clean up any prior state before test starts. Terraform owns every
-/// resource including the package store, so this is the forced destroy plus a
-/// best-effort sweep of a package bucket an interrupted run left behind.
-pub async fn cleanup_prior_state(deploy: &TestDeploy, project: terra::Project) {
-	info!("cleanup_prior_state: calling tofu_destroy --force");
-	project.tofu_destroy(true).await.ok();
-	info!("cleanup_prior_state: removing the package store");
-	deploy.artifacts_client().store().store_remove().await.ok();
-	info!("cleanup_prior_state: complete");
 }

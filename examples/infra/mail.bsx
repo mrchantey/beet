@@ -171,13 +171,13 @@ route.
 		<VpcBlock bx:ref="net" label="net" zones={["a"]} private_tier=false/>
 		<!-- message bodies: the source of record, so versioned and not
 		     force-destroyable. -->
-		<S3BucketBlock label="mail-blobs" deploy_versioned=false force_destroy=false
+		<S3BucketBlock label="mail-blobs" force_destroy=false
 			runtime_write=true object_versioning=true/>
 		<!-- the `archive` profile: cold, append-only, written by the box rather
 		     than by any deploy. The nightly verified SQLite snapshot under `sqlite/`
 		     is a copy and expires after a season; prefixes holding primary data beside
 		     it would expire never. -->
-		<S3BucketBlock label="archive" deploy_versioned=false runtime_write=true
+		<S3BucketBlock label="archive" runtime_write=true
 			object_versioning=true
 			expire_prefixes={[{prefix:"sqlite/", expire_days:180}]}/>
 

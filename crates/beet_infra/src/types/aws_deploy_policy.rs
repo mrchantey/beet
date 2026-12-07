@@ -798,9 +798,7 @@ impl AwsDeployPolicy {
 			),
 			|parent| {
 				parent.spawn(
-					S3BucketBlock::new("store")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("store").with_accept_data_loss(true),
 				);
 			},
 		);
@@ -854,9 +852,7 @@ mod test {
 			),
 			|parent| {
 				parent.spawn(
-					S3BucketBlock::new("store")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("store").with_accept_data_loss(true),
 				);
 			},
 		);
@@ -893,9 +889,7 @@ mod test {
 			),
 			|parent| {
 				parent.spawn(
-					S3BucketBlock::new("store")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("store").with_accept_data_loss(true),
 				);
 			},
 		);
@@ -1129,9 +1123,7 @@ mod test {
 			),
 			|parent| {
 				parent.spawn(
-					S3BucketBlock::new("store")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("store").with_accept_data_loss(true),
 				);
 			},
 		);
@@ -1234,7 +1226,6 @@ mod test {
 				|parent| {
 					parent.spawn(
 						S3BucketBlock::new("assets")
-							.with_deploy_versioned(false)
 							.with_accept_data_loss(true),
 					);
 				},
@@ -1295,9 +1286,7 @@ mod test {
 			),
 			|parent| {
 				parent.spawn(
-					S3BucketBlock::new("assets")
-						.with_deploy_versioned(false)
-						.with_accept_data_loss(true),
+					S3BucketBlock::new("assets").with_accept_data_loss(true),
 				);
 			},
 		);

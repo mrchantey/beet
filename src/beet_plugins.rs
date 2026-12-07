@@ -250,12 +250,12 @@ fn wasm_render_runner() -> PluginGroupBuilder {
 }
 
 /// The [`AssetPlugin`] shared by every render-capable runner: skips `.meta`
-/// lookups (beet sites ship no sidecars) and roots the assets dir per target.
-/// Native resolves from the workspace root (the nearest ancestor with a
-/// `Cargo.lock`) so a scene loads its assets regardless of the process cwd; a
-/// browser has no filesystem, so bevy's http reader fetches the origin-rooted
-/// `/assets` url the serving site mounts (eg `<AssetsDir src="assets"
-/// prefix="assets"/>`).
+/// lookups (beet sites ship no sidecars) and roots the assets per target. A
+/// native binary reads its package store ([`PackageAssets`](crate::package_assets::PackageAssets),
+/// added before it, where the binary links a store at all, else the workspace
+/// root's `assets/`); a browser has no filesystem, so bevy's http reader
+/// fetches the origin-rooted `/assets` url the serving site mounts (eg
+/// `<AssetsDir src="assets" prefix="assets"/>`).
 #[cfg(feature = "winit")]
 fn asset_plugin() -> AssetPlugin {
 	use bevy::asset::AssetMetaCheck;
@@ -290,8 +290,12 @@ fn asset_plugin() -> AssetPlugin {
 fn winit_default_plugins() -> PluginGroupBuilder {
 	use bevy::window::ExitCondition;
 	use bevy::window::WindowPlugin;
-	DefaultPlugins
-		.set(asset_plugin())
+	let plugins = DefaultPlugins.set(asset_plugin());
+	#[cfg(all(feature = "net", not(target_arch = "wasm32")))]
+	let plugins = plugins.add_before::<AssetPlugin>(
+		crate::package_assets::PackageAssets::default(),
+	);
+	plugins
 		.set(WindowPlugin {
 			primary_window: None,
 			exit_condition: ExitCondition::DontExit,

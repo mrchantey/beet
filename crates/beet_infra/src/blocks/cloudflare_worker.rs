@@ -15,7 +15,7 @@ use beet_core::prelude::*;
 /// A [`StoreBlock`] whose root is `r2://<binding>`, the uri a Worker reads its
 /// bucket through, and the package store of its stack ([`PackageStoreBlock`]): the
 /// Worker is nothing but a server of that bucket, so the deploy bakes
-/// [`PackageStoreQuery::bootstrap`] into the Worker's `vars` and the Worker boots
+/// [`PackageStoreQuery::source_bootstrap`] into the Worker's `vars` and the Worker boots
 /// from `BEET_PACKAGE` exactly as a native binary boots from `--package`.
 #[derive(Debug, Clone, Get, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -122,7 +122,7 @@ mod test {
 			.xpect_eq("r2://SITE");
 		world
 			.with_state::<PackageStoreQuery, _>(|package_stores| {
-				package_stores.bootstrap(block)
+				package_stores.source_bootstrap(block)
 			})
 			.unwrap()
 			.to_env()

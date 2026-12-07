@@ -10,7 +10,7 @@ use beet_net::prelude::*;
 /// of one bucket are the two orders of the same tag:
 ///
 /// ```bsx
-/// <S3BucketBlock bx:ref="assets" label="assets" deploy_versioned=false/>
+/// <S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
 /// <StoreSync src="fs:site/assets" dest={$assets}/>
 /// <StoreSync src={$assets} dest="fs:site/assets" anonymous=true/>
 /// ```
@@ -19,10 +19,11 @@ use beet_net::prelude::*;
 /// every other workspace path. A declared end is the real store, never the
 /// local form the launch's [`ServiceAccess`] may have attached beside it, since
 /// a deploy launched with local access must still reach the bucket: a store
-/// block is its remote root, resolved through its own stack, its deploy's
-/// folder when `deploy_versioned` (the launch's version, which
-/// [`AdoptCurrentDeploy`] points at the live one) and its storage class when
-/// written to. Any other declaration is exactly the store on its entity.
+/// block is its remote root, resolved through its own stack, and its storage
+/// class when written to. Any other declaration is exactly the store on its
+/// entity. A sync writes over what it replaces, so a declared destination
+/// must keep a way back ([`StoreBlock::recoverable`], ie
+/// `object_versioning=true`), or say its contents are expendable.
 ///
 /// Additive by default. `delete` opts into a *mirror*, where objects absent
 /// from the source are pruned so the destination exactly reflects it: a deploy
@@ -85,6 +86,13 @@ pub async fn StoreSync(
 ) -> Result<Outcome<Request, Response>> {
 	let src = StoreSync::resolve(&cx.caller, src).await?;
 	let dest = StoreSync::resolve(&cx.caller, dest).await?;
+	if let Some(label) = &dest.unrecoverable {
+		bevybail!(
+			"a sync writes over `{label}` in place, and it keeps no way back: \
+			 declare `object_versioning=true` on it, or `accept_data_loss=true` \
+			 if its contents are a copy of something that survives losing it"
+		);
+	}
 	// a class declared on the store lands new objects there directly, sparing
 	// each a day at the default class and a transition request
 	#[cfg(feature = "aws")]
@@ -113,6 +121,9 @@ struct ResolvedEnd {
 	/// one.
 	#[cfg_attr(not(feature = "aws"), allow(dead_code))]
 	storage_class: Option<S3StorageClass>,
+	/// The declaration's label where it is a store this deploy declared
+	/// that keeps no way back from an overwrite.
+	unrecoverable: Option<SmolStr>,
 }
 
 impl StoreSync {
@@ -128,6 +139,7 @@ impl StoreSync {
 						&uri.rooted_at(&AbsPath::workspace_root()),
 					)?,
 					storage_class: None,
+					unrecoverable: None,
 				}
 				.xok();
 			}
@@ -152,21 +164,24 @@ impl StoreSync {
 					// stage's store
 					let block = block.at(&stacks.resolve(target))?;
 					Some((
-						block.store_uri(Some(&stacks.deploy_id())),
+						block.root().clone(),
 						*block.storage_class(),
+						(!block.recoverable()).then(|| erased.label.clone()),
 					))
 					.xok()
 				},
 			)
 			.await??;
 		match block {
-			Some((uri, storage_class)) => ResolvedEnd {
+			Some((uri, storage_class, unrecoverable)) => ResolvedEnd {
 				end: SyncEnd::from_uri(&uri)?,
 				storage_class,
+				unrecoverable,
 			},
 			None => ResolvedEnd {
 				end: SyncEnd::declared(caller.world(), target).await?,
 				storage_class: None,
+				unrecoverable: None,
 			},
 		}
 		.xok()
@@ -378,7 +393,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_declared_bucket_is_the_real_one() {
 		resolved(
-			r#"<S3BucketBlock bx:ref="assets" label="assets" deploy_versioned=false/>
+			r#"<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
 			<StoreSync src="fs:site/assets" dest={$assets}/>"#,
 		)
 		.await
@@ -390,7 +405,7 @@ mod test {
 		// a pull is the other order, and a forward reference resolves
 		resolved(
 			r#"<StoreSync src={$assets} dest="fs:site/assets" anonymous=true/>
-			<S3BucketBlock bx:ref="assets" label="assets" deploy_versioned=false/>"#,
+			<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>"#,
 		)
 		.await
 		.unwrap()
@@ -404,7 +419,7 @@ mod test {
 	async fn a_bucket_of_another_stack_is_addressed_there() {
 		resolved(
 			r#"<Stack app_name="other" stage="shared" {AwsRegion("ap-southeast-2")}>
-				<S3BucketBlock bx:ref="assets" label="assets" deploy_versioned=false/>
+				<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
 			</Stack>
 			<StoreSync src="fs:site/assets" dest={$assets}/>"#,
 		)
@@ -414,27 +429,24 @@ mod test {
 		.xpect_eq("s3://other--shared--assets?region=ap-southeast-2");
 	}
 
-	/// A deploy-versioned store is synced below the version the launch
-	/// addresses, its document folder.
+	/// A declared destination keeping no way back from an overwrite is
+	/// named, so the sync refuses it before writing.
 	#[beet_core::test]
-	async fn a_versioned_store_nests_the_deploy() {
+	async fn an_unrecoverable_destination_is_named() {
 		let (mut world, sync) = declared(
-			r#"<S3BucketBlock bx:ref="package" label="package"/>
-			<StoreSync src="fs:site" dest={$package}/>"#,
+			r#"<S3BucketBlock bx:ref="assets" label="assets"/>
+			<StoreSync src="fs:site" dest={$assets}/>"#,
 		);
 		let dest = world.get::<StoreSync>(sync).unwrap().dest.clone().unwrap();
-		let deploy_id = *world.resource::<Deployment>().deploy_id();
 		world
 			.run_async_then(move |world| async move {
 				StoreSync::resolve(&world.entity(sync), dest)
 					.await
-					.map(|end| end.end.to_string())
+					.map(|end| end.unrecoverable)
 			})
 			.await
 			.unwrap()
-			.xpect_eq(format!(
-				"s3://app--prod--package/{deploy_id}/package?region=eu-west-1"
-			));
+			.xpect_eq(Some(SmolStr::from("assets")));
 	}
 
 	/// The class a write lands objects in is the bucket's own declaration, and
@@ -449,7 +461,7 @@ mod test {
 			),
 		] {
 			let (mut world, sync) = declared(&format!(
-				r#"<S3BucketBlock bx:ref="cold" label="cold" deploy_versioned=false {attr}/>
+				r#"<S3BucketBlock bx:ref="cold" label="cold" object_versioning=true {attr}/>
 				<StoreSync src="fs:store" dest={{$cold}}/>"#
 			));
 			let dest =

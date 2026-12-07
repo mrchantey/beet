@@ -5,8 +5,10 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// Opinionated terraform configuration for a standard web application:
-/// - Serverless lambda function with API Gateway v2
-/// - HTML and assets S3 buckets
+/// - Serverless lambda function with API Gateway v2, running the release its
+///   stack's package store serves ([`ServedRelease`]): its code a zip of the
+///   release's runtime ([`code_path`](Self::code_path)), its environment the
+///   release's package uri and the cid it must hash to
 /// - Custom domains with a DNS-validated ACM certificate, when [`dns`] is set
 ///
 /// [`dns`]: Self::dns
@@ -19,7 +21,7 @@ use beet_net::prelude::*;
 )]
 pub struct LambdaBlock {
 	/// Label used as a prefix for all terraform resources,
-	/// variables, and outputs. Also used as the artifact name.
+	/// variables, and outputs, and the name its code is prepared under.
 	/// Defaults to `main-lambda`
 	label: SmolStr,
 	/// Tofu variables to be inserted as environment variables
@@ -51,6 +53,21 @@ pub struct LambdaBlock {
 	/// correctness problem for a pipeline whose stages are ordered and
 	/// idempotent, but it is a run that never finishes.
 	timeout_secs: i64,
+	/// The runtime the function runs, the entry's `linux-x64` one when
+	/// absent.
+	#[serde(default)]
+	#[set_with(unwrap_option, into)]
+	runtime: Option<RuntimeName>,
+	/// The route the function's entry dispatches, the positional arg its
+	/// zip's `bootstrap` script execs the runtime with, ie `serve`: an entry
+	/// that is its own CLI names which of its verbs the function is.
+	#[serde(default)]
+	#[set_with(unwrap_option, into)]
+	exec_route: Option<SmolStr>,
+	/// What the runtime is launched with beyond the release it runs, ie the
+	/// servers it boots, written into the function's environment.
+	#[serde(default)]
+	bootstrap: BootstrapConfig,
 }
 
 impl Default for LambdaBlock {
@@ -61,6 +78,9 @@ impl Default for LambdaBlock {
 			http: true,
 			timeout_secs: 180,
 			env_vars: Vec::new(),
+			runtime: None,
+			exec_route: None,
+			bootstrap: default(),
 		}
 	}
 }
@@ -80,12 +100,14 @@ impl LambdaBlock {
 		stack.resource_ident(self.build_label(Self::FUNCTION))
 	}
 
-	/// The function's code in the package bucket, under the version `deploy_id`.
+	/// The function's code, a zip of the runtime `blob` in the deploy's work
+	/// directory, ie `target/infra/beet-site/lambda/rollup/<cid>.zip`: named
+	/// by the build's cid, so a release whose runtime did not change uploads
+	/// the same zip and the function is not updated ([`prepare`]).
 	///
-	/// # Errors
-	/// Errors when the label names no file.
-	pub fn code_key(&self, deploy_id: &Uuid) -> Result<FwdPath> {
-		ArtifactLedger::version_artifact_key(deploy_id, &self.label)
+	/// [`prepare`]: Self::prepare
+	pub fn code_path(&self, work_dir: &AbsPath, blob: &BlobRef) -> AbsPath {
+		work_dir.join(format!("lambda/{}/{}.zip", self.label, blob.cid))
 	}
 
 	/// An interpolated reference to the function's arn, ie what an invoker
@@ -127,22 +149,22 @@ impl Block for LambdaBlock {
 		self.env_vars.clone()
 	}
 
-	fn artifact_label(&self) -> Option<&SmolStr> { Some(&self.label) }
+	fn runtime_label(&self) -> Option<&SmolStr> { Some(&self.label) }
 }
 
 /// The [`DeployRender`] render system, registered by [`InfraPlugin`] beside
 /// the type registration.
 impl LambdaBlock {
-	/// Render the function and its secondaries into the config, hashing the
-	/// colocated [`BuildArtifact`] when there is one.
+	/// Render the function and its secondaries into the config, its code the
+	/// zip of the runtime its stack's served release ships.
 	pub(crate) fn render(
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
-		blocks: Query<(Entity, &LambdaBlock, Option<&BuildArtifact>)>,
+		blocks: Query<(Entity, &LambdaBlock)>,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
 	) {
-		for (entity, block, artifact) in blocks.iter() {
+		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
 				continue;
 			};
@@ -150,12 +172,9 @@ impl LambdaBlock {
 				scope.error(bevyhow!("LambdaBlock '{}': {err}", block.label()));
 				continue;
 			}
-			// the function's code is read from the stack's package store
-			let package_bucket = match package_stores
-				.get(entity)
-				.and_then(|package_store| package_store.bucket_name())
-			{
-				Ok(bucket) => bucket,
+			let stack = stacks.resolve(entity);
+			let served = match package_stores.get(entity) {
+				Ok(decl) => decl.served().clone(),
 				Err(err) => {
 					scope.error(bevyhow!(
 						"LambdaBlock '{}': {err}",
@@ -164,40 +183,144 @@ impl LambdaBlock {
 					continue;
 				}
 			};
-			let source_hash = artifact
-				.and_then(|artifact| artifact.compute_source_hash().ok());
 			let access = scope.access();
-			let stack = stacks.resolve(entity);
 			let (deployment, config) = scope.ctx();
-			if let Err(err) = block.emit(
-				source_hash,
-				&stack,
-				&package_bucket,
-				deployment,
-				&access,
-				config,
-			) {
+			if let Err(err) = deployment
+				.work_directory(&stack)
+				.and_then(|dir| block.code(&dir.into_abs(), served.as_ref()))
+				.and_then(|code| {
+					block.emit(code, served.as_ref(), &stack, &access, config)
+				}) {
 				scope.error(bevyhow!("LambdaBlock '{}': {err}", block.label()));
 			}
 		}
 	}
-}
 
-impl LambdaBlock {
+	/// The zip the function runs and its `filebase64sha256` where it is
+	/// prepared, a placeholder no apply can create where the stack serves no
+	/// release yet, so a `validate` before the first deploy renders.
+	fn code(
+		&self,
+		work_dir: &AbsPath,
+		served: Option<&ServedRelease>,
+	) -> Result<(AbsPath, Option<String>)> {
+		let Some(served) = served else {
+			return (
+				work_dir.join(format!("lambda/{}/unreleased.zip", self.label)),
+				None,
+			)
+				.xok();
+		};
+		let (_, blob) =
+			served.runtime(Platform::LinuxX64, self.runtime.as_ref())?;
+		let path = self.code_path(work_dir, &blob);
+		let hash = match fs_ext::exists(&path)? {
+			#[cfg(feature = "deploy")]
+			true => {
+				use base64::Engine;
+				use sha2::Digest;
+				base64::engine::general_purpose::STANDARD
+					.encode(sha2::Sha256::digest(fs_ext::read(&path)?))
+					.xsome()
+			}
+			_ => None,
+		};
+		(path, hash).xok()
+	}
+
+	/// Prepare the zip of every function under `caller`'s stack, for the
+	/// release its package store serves, where it is not prepared already:
+	/// the runtime's blob fetched from the store, verified by its cid, and
+	/// zipped beside a `bootstrap` script exec'ing it with the block's
+	/// [`exec_route`](Self::exec_route). Run by an apply before it renders,
+	/// since a render cannot fetch.
+	///
+	/// ## Errors
+	/// Errors when the release ships no runtime for a function, its blob is
+	/// missing, or `zip` fails.
+	#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
+	pub async fn prepare(caller: &AsyncEntity) -> Result {
+		let Some(served) = ServedRelease::ensure(caller).await? else {
+			return Ok(());
+		};
+		let functions = caller
+			.with_state::<(StackQuery, Query<&LambdaBlock>), _>(
+				|entity, (stacks, blocks)| -> Result<_> {
+					let (_, stack) = stacks.root(entity)?;
+					let dir = stacks.deployment().work_directory(&stack)?;
+					stacks
+						.declared(entity)?
+						.into_iter()
+						.filter_map(|child| blocks.get(child).ok().cloned())
+						.map(|block| (block, dir.clone().into_abs()))
+						.collect::<Vec<_>>()
+						.xok()
+				},
+			)
+			.await??;
+		let store = BlobStore::from_uri(served.store())?;
+		for (block, dir) in functions {
+			let (_, blob) =
+				served.runtime(Platform::LinuxX64, block.runtime.as_ref())?;
+			let zip = block.code_path(&dir, &blob);
+			if fs_ext::exists(&zip)? {
+				continue;
+			}
+			let bytes = store.get(&ServedRelease::blob_key(&blob)).await?;
+			let found = Cid::new(blob.cid.codec(), &bytes);
+			if found != blob.cid {
+				bevybail!(
+					"{} names the runtime blob {}, but the store answers \
+					 bytes hashing to {found}",
+					served.describe(),
+					blob.cid
+				);
+			}
+			let staging = dir.join(format!("lambda/{}/staging", block.label));
+			fs_ext::remove(&staging).ok();
+			fs_ext::write(staging.join("beet"), &bytes)?;
+			fs_ext::write(
+				staging.join("bootstrap"),
+				format!(
+					"#!/bin/sh\nexec /var/task/beet{}\n",
+					block
+						.exec_route
+						.as_ref()
+						.map(|route| format!(" {route}"))
+						.unwrap_or_default()
+				),
+			)?;
+			// the two zipped executable with their dates pinned, so the
+			// bytes are the binary's and the script's alone
+			ChildProcess::new("sh")
+				.with_args([
+					"-c".to_string(),
+					format!(
+						"cd {staging} && chmod 755 beet bootstrap && \
+						 touch -d @315532800 beet bootstrap && \
+						 zip -X -q {zip} bootstrap beet"
+					),
+				])
+				.run_async()
+				.await?;
+			fs_ext::remove(&staging)?;
+			info!("prepared {zip} for {}", served.describe());
+		}
+		Ok(())
+	}
+
 	/// Emit the function and its secondaries: its log group, role and lowered
 	/// runtime policy, and (when [`http`](Self::http)) the public front end.
 	fn emit(
 		&self,
-		source_hash: Option<String>,
+		(code, source_hash): (AbsPath, Option<String>),
+		served: Option<&ServedRelease>,
 		stack: &ResolvedStack,
-		package_bucket: &str,
-		deployment: &Deployment,
 		access: &AccessGrants,
 		config: &mut terra::Config,
 	) -> Result {
 		self.validate()?;
 		let region = stack.aws_region()?.clone();
-		let artifact_key = self.code_key(deployment.deploy_id())?;
 
 		// CloudWatch log group for Lambda logs
 		// Must be created before the Lambda function to ensure proper cleanup
@@ -291,9 +414,8 @@ impl LambdaBlock {
 			AwsLambdaFunctionDetails {
 				runtime: Some("provided.al2023".into()),
 				handler: Some("bootstrap".into()),
-				filename: None,
-				s3_bucket: Some(package_bucket.into()),
-				s3_key: Some(artifact_key.to_string().into()),
+				// uploaded by the apply itself, so no bucket holds a copy
+				filename: Some(code.to_string().into()),
 				region: Some(region.clone()),
 				role: lambda_role.field_ref("arn").into(),
 				timeout: Some(self.timeout_secs),
@@ -303,30 +425,24 @@ impl LambdaBlock {
 					AwsLambdaFunctionResourceBlockTypeEnvironment {
 						variables: Some({
 							let mut vars = BTreeMap::new();
-							// the deploy identity, named by the same table the
-							// runtime parses.
+							// the release it runs and the cid it must hash
+							// to, beside what the block launches it with, named
+							// by the same table the runtime parses
+							let release = served
+								.map(ServedRelease::bootstrap)
+								.unwrap_or_default();
 							let runtime = BootstrapConfig {
-								deploy_id: Some(
-									deployment.deploy_id().to_string().into(),
-								),
-								deploy_timestamp: Some(
-									deployment
-										.deploy_timestamp()
-										.to_string()
-										.into(),
-								),
+								package: release.package,
+								package_cid: release.package_cid,
 								// the stage the function actually runs in, or it
 								// reports the `dev` default from a prod stack
 								stage: stack.stage().clone(),
 								// a deployed function IS remote, and this is the
-								// only channel that can say so: the zip's
-								// `bootstrap` script carries the argv half of the
-								// artifact's config and the runtime reads this
-								// half off the environment. Without it a declared
-								// `<DynamoTableBlock/>` resolves to a workspace
-								// directory inside the container.
+								// only channel that can say so. Without it a
+								// declared `<DynamoTableBlock/>` resolves to a
+								// workspace directory inside the container.
 								service_access: ServiceAccess::Remote,
-								..default()
+								..self.bootstrap.clone()
 							};
 							for (key, value) in runtime.to_env() {
 								vars.insert(key, value.to_string().into());
@@ -662,11 +778,7 @@ mod tests {
 		RenderScope::test_json(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			parent.spawn(block.clone());
-			parent.spawn(
-				S3BucketBlock::new("app")
-					.with_deploy_versioned(false)
-					.with_accept_data_loss(true),
-			);
+			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		})
 		.as_str()
 		.xpect_contains("aws_lambda_function")
@@ -703,11 +815,7 @@ mod tests {
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			parent.spawn(LambdaBlock::default());
-			parent.spawn(
-				S3BucketBlock::new("app")
-					.with_deploy_versioned(false)
-					.with_accept_data_loss(true),
-			);
+			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		});
 		let stack = scope.stack().clone();
 		scope
@@ -779,10 +887,9 @@ mod tests {
 		let mut config = deployment.create_config(&stack);
 		LambdaBlock::default()
 			.emit(
+				(AbsPath::new("/tmp/code.zip").unwrap(), None),
 				None,
 				&stack,
-				PackageStoreBlock::TEST_BUCKET,
-				&deployment,
 				&AccessGrants::new(vec![AccessGrant::read(
 					"gcs_bucket",
 					"some-bucket",

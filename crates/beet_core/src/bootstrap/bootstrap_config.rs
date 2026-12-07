@@ -86,6 +86,10 @@ pub struct BootstrapConfig {
 	pub entry: Option<SmolStr>,
 	/// The package store the entry loads through.
 	pub package: Option<StoreUri>,
+	/// The cid the package record `package` names must have, refusing to run
+	/// any other: a deployed process runs exactly the release its deploy
+	/// published.
+	pub package_cid: Option<SmolStr>,
 	/// The local store the package store is forked into: reads fall through to
 	/// the package store, writes land here, so a process on a remote one forks
 	/// rather than writes back. Absent, a browser whose package store is remote
@@ -137,6 +141,7 @@ impl Default for BootstrapConfig {
 		Self {
 			entry: None,
 			package: None,
+			package_cid: None,
 			store_fork: None,
 			watch: false,
 			server: None,
@@ -511,6 +516,7 @@ impl BootstrapConfig {
 		}
 		push("entry", shown(self.entry.as_ref()));
 		push("package", shown(self.package.as_ref()));
+		push("package_cid", shown(self.package_cid.as_ref()));
 		push("store_fork", shown(self.store_fork.as_ref()));
 		push("server", shown(self.server.as_ref()));
 		push("path", shown(self.path.as_ref()));
@@ -575,6 +581,7 @@ impl BootstrapConfig {
 	pub fn split_channels(self) -> (Self, Self) {
 		let argv = Self {
 			package: self.package,
+			package_cid: self.package_cid,
 			store_fork: self.store_fork,
 			server: self.server,
 			path: self.path,
@@ -740,6 +747,7 @@ mod test {
 			package: Some(
 				StoreUri::parse("s3://site?region=us-west-2").unwrap(),
 			),
+			package_cid: Some("bafyreirelease".into()),
 			store_fork: Some(StoreUri::parse("fs:/tmp/fork").unwrap()),
 			watch: true,
 			server: Some(ServerFilter::new("http,ssh")),
@@ -878,8 +886,8 @@ mod test {
 	fn splits_channels() {
 		let (argv, env) = full().split_channels();
 		argv.to_argv().unwrap().join(" ").xpect_eq(
-			"--package=s3://site?region=us-west-2 --store-fork=fs:/tmp/fork \
-			 --server=http,ssh --path=/docs",
+			"--package=s3://site?region=us-west-2 --package-cid=bafyreirelease \
+			 --store-fork=fs:/tmp/fork --server=http,ssh --path=/docs",
 		);
 		env.to_env()
 			.iter()

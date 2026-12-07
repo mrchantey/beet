@@ -1,8 +1,10 @@
 //! The source tree a deploy was built from.
 use beet_core::prelude::*;
 
-/// The source tree a deploy was built from, recorded on its
-/// [`ArtifactLedger`] so a released version names the code it runs.
+/// The source tree a deploy was built from, which [`PackagePush`] reports as
+/// it publishes, so a deploy's log names the checkout its infrastructure and
+/// runtimes came from. The release itself names its package's sources byte
+/// for byte, so this is the deploying checkout's, never the package's.
 ///
 /// A deploy builds from the working tree rather than from a commit, so the
 /// commit alone does not pin what shipped: a dirty tree also records a digest
@@ -12,8 +14,7 @@ use beet_core::prelude::*;
 /// with no `git` on its path, or in a repository with no commit records
 /// [`Unknown`](Self::Unknown) and deploys anyway. A detached or shallow
 /// checkout still names its commit.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DeploySource {
 	/// Built from a git checkout.
 	Git {
@@ -26,7 +27,6 @@ pub enum DeploySource {
 		/// untracked non-ignored files alike, `None` for a clean tree. The same
 		/// tree always hashes the same, so two deploys carrying one diff record
 		/// one hash.
-		#[serde(default)]
 		diff_hash: Option<SmolStr>,
 	},
 	/// The source could not be read.
@@ -34,11 +34,6 @@ pub enum DeploySource {
 		/// Why, ie git's own explanation.
 		reason: SmolStr,
 	},
-}
-
-/// A ledger published before the source was recorded.
-impl Default for DeploySource {
-	fn default() -> Self { Self::unknown("not recorded") }
 }
 
 impl core::fmt::Display for DeploySource {

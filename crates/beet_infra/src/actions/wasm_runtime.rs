@@ -3,17 +3,17 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_scene::prelude::*;
 
 /// `<WasmRuntime package="examples/beetmania"/>`: a deploy step that builds
 /// the browser runtimes the package declares ([`Runtime`] under its
-/// `<Package>`) into the package, so the step after it publishes the
-/// runtimes this deploy built. `runtime` builds the one of that name alone.
+/// `<Package>`) into the package, so the [`PackagePush`] after it releases
+/// the runtimes this deploy built. `runtime` builds the one of that name
+/// alone. The twin of [`NativeRuntime`].
 ///
 /// A runtime is never borrowed as a stored file: whatever an earlier build
 /// (or a bucket pull) left in the package's `runtime/` is overwritten here,
-/// immediately before the publish reads it. Declare it directly before the
-/// step that compiles and publishes the package.
+/// immediately before the push reads it. Declare it before the step that
+/// compiles and publishes the package.
 ///
 /// The build is the declaration's ([`RuntimeBuild`]), the same one
 /// `beet build-runtimes` and the `just build-wasm-*` recipes run, so its
@@ -34,27 +34,15 @@ pub async fn WasmRuntime(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let dir = package.into_abs();
-	let source = BlobStore::new(FsStore::new(dir.clone()));
-	let parsers = cx
-		.world()
-		.with(|world: &mut World| DocParsers::of(world))
-		.await;
-	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
-	let (_, mut runtimes) =
-		PackageCompiler::declared_runtimes(&parsers, &source, &entry).await?;
-	runtimes.0.retain(|declared| {
-		declared.platform == Platform::Browser
-			&& runtime.as_ref().is_none_or(|name| &declared.name == name)
-	});
-	if runtimes.0.is_empty() {
-		bevybail!(
-			"`{dir}` declares no browser runtime{} to build",
-			runtime
-				.map(|name| format!(" named `{name}`"))
-				.unwrap_or_default()
-		);
-	}
-	RuntimeBuild::default().build(&dir, &runtimes).await?;
+	let runtimes = RuntimeBuild::declared(
+		&cx.world(),
+		&dir,
+		entry.as_deref(),
+		runtime.as_ref(),
+		|platform| platform == Platform::Browser,
+	)
+	.await?;
+	info!("{}", RuntimeBuild::default().build(&dir, &runtimes).await?);
 	Pass(cx.input).xok()
 }
 

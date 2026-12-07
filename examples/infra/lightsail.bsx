@@ -1,13 +1,14 @@
 <!--
 # Hello Lightsail
 
-Deploys `examples/beetmania` as an http-only Lightsail instance. The generic `beet`
-binary runs under systemd and reads the site from an S3 bucket at request time
-(its `ExecStart` passes `--package=s3://<bucket> --server=http serve`, `serve`
-being the example's command that IS the site), so a site change re-publishes by
-re-running `sync` with no redeploy. Served on the instance's public address. Run
-`just beetmania assets` first, so the files the site borrows and derives are in
-the tree it publishes.
+Deploys `examples/beetmania` as an http-only Lightsail instance. The package's
+`linux-x64` runtime runs under systemd as the release its package store serves:
+the box's bootstrap pointer names the release and its runtime's blob, read at
+every start, and `serve` is the example's command that IS the site. A change
+ships by re-running `sync`, which releases it under a new version and rolls the
+box onto it. Served on the instance's public address. Run `just beetmania
+assets` first, so the files the site borrows and derives are in the tree it
+releases.
 
 This is `lambda` with the block swapped for a long-running VM: the deploy/sync/
 watch shape and the served content are identical (see `crates/beet_extra/src/infra`).
@@ -28,22 +29,22 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Stack app_name="lightsail" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
-			<!-- the block + its build artifact share one entity (the deploy pairs them) -->
-			<LightsailSiteBlock features="aws" exec_route="serve"/>
+			<LightsailSiteBlock exec_route="serve"/>
+			<!-- the public repo every release is published into -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
 			<!-- the ssh authority the box trusts, before the apply that boots it -->
 			<EnsureSshAuthority/>
-			<!-- the bucket first, so the site is in place before the instance that
-			     serves it boots -->
+			<!-- the buckets first, so the release and the box's pointer have
+			     somewhere to go -->
 			<TofuApply layer="storage"/>
-			<!-- publish the site: assemble it, then one mirror into this deploy's
-			     version of the package store -->
-			<!-- the wasm runtime the site's pages boot, built by this verb rather
-			     than borrowed: into the site's `runtime/`, which the assemble copies -->
+			<!-- the runtimes the release ships, then the package compiled,
+			     released and published as the release the stage serves -->
+			<NativeRuntime package="examples/beetmania"/>
 			<WasmRuntime package="examples/beetmania"/>
-			<PackageAssemble src="examples/beetmania"/>
-			<PackageSync/>
+			<PackagePush package="examples/beetmania"/>
 			<TofuApply/>
+			<!-- the box pointed at the release and rolled onto it -->
+			<LightsailRelease/>
 			<LightsailWatch timeout="30s"/>
 		</Group>
 		<Group bx:ref="deploy_down">
@@ -53,15 +54,12 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
 		<!-- a shell on the box, logged in through the stack's ssh authority -->
 		<Route path="ssh" {SshShell}/>
-		<!-- a content-only republish, into the version the running service was
-		     built against rather than a fresh one nothing reads -->
+		<!-- a release of what changed, the deploy without its storage layer -->
 		<Route path="sync" {ExchangeSequence}>
-			<AdoptCurrentDeploy/>
-			<!-- the wasm runtime the site's pages boot, built by this verb rather
-			     than borrowed: into the site's `runtime/`, which the assemble copies -->
+			<NativeRuntime package="examples/beetmania"/>
 			<WasmRuntime package="examples/beetmania"/>
-			<PackageAssemble src="examples/beetmania"/>
-			<PackageSync/>
+			<PackagePush package="examples/beetmania"/>
+			<LightsailRelease/>
 		</Route>
 		<Route path="watch" {ExchangeSequence}>
 			<LightsailWatch/>

@@ -102,14 +102,6 @@ impl Plugin for InfraPlugin {
 
 		// the serverless function, so a stack authors `<LambdaBlock
 		// label="rollup"/>` from markup rather than only from Rust.
-		// a sync's restart, retiring the warm environments a boot built: an
-		// action, so `deploy`-gated like the rest of them
-		#[cfg(all(
-			feature = "lambda_block",
-			feature = "deploy",
-			not(target_arch = "wasm32")
-		))]
-		app.register_type::<crate::prelude::LambdaRestart>();
 		#[cfg(feature = "lambda_block")]
 		app.register_type::<crate::prelude::LambdaBlock>()
 			.add_systems(
@@ -350,9 +342,6 @@ impl Plugin for InfraPlugin {
 		// `deploy`, and is native-only).
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 		app
-			// the step a content-only verb runs first, so it publishes into the
-			// live version rather than minting one nothing serves.
-			.register_type::<crate::prelude::AdoptCurrentDeploy>()
 			// the IaC verb routes a `<Stack>` hosts, registered beside the verbs
 			// themselves rather than by whichever crate happens to author markup.
 			.install_types::<(
@@ -485,22 +474,18 @@ impl Plugin for InfraPlugin {
 				crate::prelude::MtaStsPolicyHost,
 			)>();
 
-		// publishing the document: the assemble composing it, the mirror of
-		// the assembled copy into the package store, the borrowed-paths copy
-		// (`<DirCopy src=".." dest=".." paths=".."/>`) and the derived files
-		// (`<Derive/>`) the assemble hosts, the wasm runtime a deploy builds
-		// before publishing it (`<WasmRuntime/>`), the one sync between any two
-		// stores (`<StoreSync src=".." dest={$bucket}/>`), and the retention
-		// window over the versions the store holds. Plain fs and `BlobStore`
-		// work, so none needs a cloud backend.
+		// publishing a package: the runtimes a deploy builds into it before
+		// releasing them (`<NativeRuntime/>`, `<WasmRuntime/>`), its derived
+		// files (`<Derive/>`), the push compiling, releasing and publishing it
+		// into the package store (`<PackagePush/>`), and the one sync between
+		// any two stores (`<StoreSync src=".." dest={$bucket}/>`). Plain fs
+		// and `BlobStore` work, so none needs a cloud backend.
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
-		app.register_type::<crate::prelude::PackageAssemble>()
-			.register_type::<crate::prelude::PackageSync>()
-			.register_type::<crate::prelude::DirCopy>()
-			.register_type::<crate::prelude::Derive>()
+		app.register_type::<crate::prelude::NativeRuntime>()
 			.register_type::<crate::prelude::WasmRuntime>()
-			.register_type::<crate::prelude::StoreSync>()
-			.register_type::<crate::prelude::PruneVersions>();
+			.register_type::<crate::prelude::Derive>()
+			.register_type::<crate::prelude::PackagePush>()
+			.register_type::<crate::prelude::StoreSync>();
 
 		// the CloudWatch tail and the target it composes its log group from.
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
@@ -517,16 +502,14 @@ impl Plugin for InfraPlugin {
 		))]
 		app.register_type::<crate::prelude::LifecycleProbe>();
 
-		// the two steps that make a running Lightsail box run what the stores
-		// hold: a release onto the deploy's binary (the counterpart to its
-		// machine-config-only user data), and a restart after a content sync.
+		// the step that makes a running Lightsail box run the release its
+		// stage serves, the counterpart to its machine-config-only user data
 		#[cfg(all(
 			feature = "deploy",
 			feature = "lightsail_block",
 			not(target_arch = "wasm32")
 		))]
-		app.register_type::<crate::prelude::LightsailRelease>()
-			.register_type::<crate::prelude::LightsailRestart>();
+		app.register_type::<crate::prelude::LightsailRelease>();
 
 		// the docker/podman image build action + its engine selector. It lives in
 		// the `actions` module, so it is `deploy`-gated and native-only like the

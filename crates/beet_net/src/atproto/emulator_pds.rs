@@ -76,6 +76,12 @@ pub struct EmulatorPds {
 	/// The format a record body is stored in, [`MediaType::DagCbor`] by
 	/// default.
 	storage_format: MediaType,
+	/// This process's hold on the root as its one writer, see
+	/// [`locked`](Self::locked).
+	#[cfg(feature = "std")]
+	#[get(skip)]
+	#[set_with(skip)]
+	writer: Option<fs_ext::FileLock>,
 }
 
 impl EmulatorPds {
@@ -105,7 +111,38 @@ impl EmulatorPds {
 			scope: RepoScope::Public,
 			store,
 			storage_format: MediaType::DagCbor,
+			#[cfg(feature = "std")]
+			writer: None,
 		}
+	}
+
+	/// Hold the root as this process's one writer for as long as any clone
+	/// of this repo lives, refusing one another process holds: a write that
+	/// drops a record's last reference deletes its blob, so a second writer
+	/// deletes what the first one's world still reads. The hold is a lock
+	/// file beside the root (`.beet/pds.lock`), and a root that is no local
+	/// directory has none to hold.
+	///
+	/// ## Errors
+	/// Errors naming the holder's pid when another process holds the root.
+	#[cfg(feature = "std")]
+	pub fn locked(mut self) -> Result<Self> {
+		let Some(base) = self.root.base_dir() else {
+			return self.xok();
+		};
+		let root = base.join(self.root.subdir().as_str());
+		let path = AbsPath::new(format!("{root}.lock"))?;
+		match fs_ext::try_lock_file(&path)? {
+			Some(lock) => self.writer = Some(lock),
+			None => bevybail!(
+				"`{root}` is written by another process (pid {}): one process \
+				 writes a package's compiled form at a time, since each write \
+				 retires the blobs it no longer names. Stop it, or run this \
+				 through it",
+				fs_ext::read_to_string(&path).unwrap_or_default().trim()
+			),
+		}
+		self.xok()
 	}
 
 	/// This account's repo `scope`, laid out beneath the same root.
@@ -207,7 +244,12 @@ impl EmulatorPds {
 		Self::RECORDS.try_join(format!("{collection}/{rkey}{}", self.suffix()))
 	}
 
-	fn blob_path(cid: &Cid) -> FwdPath { Self::BLOBS.join(&cid.into()) }
+	fn blob_path(cid: &Cid) -> FwdPath { Self::blob_key(cid) }
+
+	/// Where the public repo keeps the blob `cid`, `blobs/<cid>`, relative
+	/// to its root: what a reader with no PDS of its own downloads, ie a
+	/// box fetching its runtime from a bucket before any beet code runs.
+	pub fn blob_key(cid: &Cid) -> FwdPath { Self::BLOBS.join(&cid.into()) }
 
 	/// The body stored at `path`, `None` when there is none.
 	async fn read(&self, path: &FwdPath) -> Result<Option<AtprotoValue>> {

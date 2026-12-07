@@ -10,7 +10,7 @@ use beet_net::prelude::*;
 /// [`ErasedStoreBlock`]).
 ///
 /// Authored directly from markup, ie `<S3BucketBlock label="app"
-/// deploy_versioned=false/>`. The label alone is declared; the
+/// object_versioning=true/>`. The label alone is declared; the
 /// `<app>--<stage>--<label>` name composes at resolution through the ancestor
 /// [`Stack`], so both sides read the same string. The bucket an app is served
 /// from carries the [`PackageStoreBlock`] marker.
@@ -28,9 +28,6 @@ pub struct S3BucketBlock {
 	/// Allow the deploy to delete a non-empty bucket. `false` for a source of
 	/// record, whose accidental teardown is unrecoverable.
 	force_destroy: bool,
-	/// All objects will be nested under the deploy uuid,
-	/// ensuring unique files per deploy
-	deploy_versioned: bool,
 	/// Declare the runtime grant as read/write rather than read-only, for a
 	/// bucket the deployed process stores into (a mail blob store) rather than
 	/// one the deploy publishes and the process merely serves.
@@ -44,12 +41,9 @@ pub struct S3BucketBlock {
 	public_read: bool,
 	/// Keep every version of every object, so an overwrite or a delete is
 	/// recoverable rather than final. For a SOURCE OF RECORD (a mail blob
-	/// store) this is the difference between a bug and a loss; a bucket the
-	/// deploy re-publishes into on every run wants it off, since every version
-	/// is a copy of something git already has.
-	///
-	/// Distinct from [`deploy_versioned`](Self::deploy_versioned), which nests
-	/// objects under the deploy id and is about publication, not durability.
+	/// store) this is the difference between a bug and a loss; a package
+	/// store wants it off, since a publish writes each object once under its
+	/// content's address and never over another.
 	object_versioning: bool,
 	/// Admit that this bucket's contents are expendable, for a bucket that can
 	/// be overwritten in place and declares no
@@ -108,7 +102,6 @@ impl S3BucketBlock {
 			label: label.into(),
 			output: true,
 			force_destroy: true,
-			deploy_versioned: true,
 			runtime_write: false,
 			public_read: false,
 			object_versioning: false,
@@ -147,7 +140,9 @@ impl StoreBlock for S3BucketBlock {
 		.xok()
 	}
 
-	fn deploy_versioned(&self) -> bool { self.deploy_versioned }
+	fn recoverable(&self) -> bool {
+		self.object_versioning || self.accept_data_loss
+	}
 
 	fn storage_class(&self) -> Option<S3StorageClass> {
 		self.storage_class.declared()
@@ -181,7 +176,7 @@ impl EmitBlock for S3BucketBlock {
 }
 
 impl S3BucketBlock {
-	/// Refuse a bucket that can be overwritten in place and keeps no way back.
+	/// Refuse a bucket the runtime writes that keeps no way back.
 	///
 	/// This is what makes "agents may break things within reason" true rather
 	/// than hopeful: the protection for a credential used every day is
@@ -190,37 +185,22 @@ impl S3BucketBlock {
 	/// remembers. [`accept_data_loss`](Self::accept_data_loss) is the way out,
 	/// and it is named for what it admits.
 	///
-	/// ## What counts as overwritable
-	///
-	/// Either writer can be the one that loses the data:
-	///
-	/// - [`runtime_write`](Self::runtime_write) is primary data the running
-	///   process stores, which exists nowhere else.
-	/// - `deploy_versioned=false` is a bucket a sync writes OVER rather than
-	///   beside: without the per-deploy nesting, this run's objects replace
-	///   the last run's. **Do not assume such a bucket is a mirror of the
-	///   package.** `beet`'s two `assets` buckets are the counter-example that
-	///   forced this rule to cover the deploy side too: `./assets` is
-	///   gitignored and HYDRATED from the bucket, so the bucket is the source
-	///   of record and a stale local tree pushed over it is final.
-	///
-	/// `deploy_versioned=true` needs nothing, since every run writes under its
-	/// own id and `rollback` is repointing at the previous one.
+	/// [`runtime_write`](Self::runtime_write) is primary data the running
+	/// process stores, which exists nowhere else. The deploy's own writes are
+	/// guarded where it makes them: a [`StoreSync`] refuses to write over a
+	/// declared store that is not [`recoverable`](StoreBlock::recoverable), and
+	/// a package store is written once per object by a publish and never over
+	/// one.
 	fn validate(&self, stack: &ResolvedStack) -> Result {
-		let overwritable = self.runtime_write || !self.deploy_versioned;
-		if !overwritable || self.object_versioning || self.accept_data_loss {
+		if !self.runtime_write || self.recoverable() {
 			return OK;
 		}
 		bevybail!(
-			"bucket `{}` is written {} and declares no `object_versioning`, so \
-			an overwrite or a delete is final. Declare \
+			"bucket `{}` is written by the runtime and declares no \
+			`object_versioning`, so an overwrite or a delete is final. Declare \
 			`object_versioning=true`, or `accept_data_loss=true` if its \
 			contents are a copy of something that survives losing it",
 			stack.resource_name(self.label.clone()),
-			match self.runtime_write {
-				true => "by the runtime",
-				false => "in place by the deploy, each run over the last",
-			}
 		)
 	}
 
@@ -483,8 +463,8 @@ mod tests {
 		build_config(block).1.to_json_string()
 	}
 
-	/// A bucket anything can overwrite and that declares no way back is
-	/// refused at render, and the override is named for what it admits.
+	/// A bucket the runtime overwrites that declares no way back is refused
+	/// at render, and the override is named for what it admits.
 	#[beet_core::test]
 	fn a_writable_bucket_must_be_recoverable() {
 		let render = |block: S3BucketBlock| {
@@ -501,39 +481,26 @@ mod tests {
 			.finish()
 			.map(|_| ())
 		};
-		render(
-			S3BucketBlock::new("analytics")
-				.with_deploy_versioned(false)
-				.with_runtime_write(true),
-		)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("beet-site--prod--analytics")
-		.xpect_contains("object_versioning=true")
-		.xpect_contains("accept_data_loss=true");
+		render(S3BucketBlock::new("analytics").with_runtime_write(true))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("beet-site--prod--analytics")
+			.xpect_contains("object_versioning=true")
+			.xpect_contains("accept_data_loss=true");
 		// either declaration is accepted; only silence is not
 		render(
 			S3BucketBlock::new("analytics")
-				.with_deploy_versioned(false)
 				.with_runtime_write(true)
 				.with_object_versioning(true),
 		)
 		.unwrap();
 		render(
 			S3BucketBlock::new("analytics")
-				.with_deploy_versioned(false)
 				.with_runtime_write(true)
 				.with_accept_data_loss(true),
 		)
 		.unwrap();
-		// the DEPLOY side is refused too: a sync writes this run's objects over
-		// the last run's, and `./assets` is gitignored and hydrated FROM the
-		// bucket, so nothing on disk is a way back
-		render(S3BucketBlock::new("assets").with_deploy_versioned(false))
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("in place by the deploy");
-		// per-deploy nesting needs nothing: every run writes under its own id
+		// a bucket only the deploy writes is guarded where it writes
 		render(S3BucketBlock::new("package")).unwrap();
 	}
 

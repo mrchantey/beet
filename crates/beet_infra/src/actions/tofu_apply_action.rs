@@ -24,25 +24,16 @@ use beet_net::prelude::*;
 /// assignment as a field, so a route can declare more layers and order them
 /// freely.
 ///
-/// A full apply builds the terraform config, records the source tree the
-/// deploy is built from ([`DeploySource`]), builds and uploads the artifacts
-/// into the stack's package store, publishes the ledger and applies. It collects
-/// each [`BuildArtifact`] paired with the
-/// [`artifact_label`](ErasedBlock::artifact_label) its [`ErasedBlock`] carries
-/// from stack descendants to build the [`ArtifactLedger`], using
-/// [`BuildArtifact::compute_source_hash`] for the hash. A layered apply skips
-/// the artifacts entirely, since nothing that reads one converges in it.
+/// Every apply first reads the release the stack's package store serves
+/// ([`ServedRelease`]), the one a [`PackagePush`] earlier in the deploy just
+/// published, so each compute renders booting it, and a full apply prepares
+/// what a compute uploads with it (a function's zip, [`LambdaBlock::prepare`])
+/// before it renders.
 ///
 /// A declared [`SecretBlock`] needs nothing here: its parameter is a resource
 /// of the stack, written by the apply itself through a write-only value the
 /// project resolves from the launch's environment, and every apply refuses,
 /// naming the record, when the launch lacks it.
-///
-/// The ledger lives in the package store ([`PackageStoreQuery::artifacts_client`]),
-/// so a stack shipping an artifact must declare a versioned one and is told
-/// what to declare when it does not; a stack with a package store and no
-/// artifact still publishes its ledger, since that is what a content sync
-/// adopts and a rollback indexes.
 ///
 /// What a deploy may change at all is decided before its first step, by the
 /// route's [`DeployGate`]: a change no stored credential may make is refused
@@ -52,139 +43,48 @@ use beet_net::prelude::*;
 #[reflect(Component, Default)]
 pub async fn TofuApply(
 	/// The layer this apply converges, the whole stack when absent. A layered
-	/// apply skips the artifact upload and the ledger publish: those belong to
-	/// the full apply, which alone converges resources that read artifacts and
-	/// marks the deploy current. Naming a layer no resource declares is an
-	/// error, never a silent no-op.
+	/// apply prepares no function's code: that belongs to the full apply,
+	/// which alone converges the computes booting the release. Naming a
+	/// layer no resource declares is an error, never a silent no-op.
 	#[field]
 	layer: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	trace!("TofuApply: starting, layer {layer:?}");
-	// step 1: build the project and collect variables and artifact pairs
-	trace!("TofuApply: step 1 - building project and collecting artifacts");
+	// step 1: the release each compute boots, and a function's zip of it
+	ServedRelease::ensure(&cx.caller).await?;
+	#[cfg(feature = "lambda_block")]
+	if layer.is_none() {
+		LambdaBlock::prepare(&cx.caller).await?;
+	}
+
+	// step 2: build the project
 	let backend = terra::Project::resolve_backend(&cx.caller).await?;
-	let (project, artifacts, client, variables) = cx
+	let project = cx
 		.caller
 		.with_world(move |world, entity| -> Result<_> {
 			let scope = RenderScope::render(world, entity)?;
 			let variables = scope.variables();
-			// each declared artifact, paired with the label its block declared,
-			// the client publishing them into the stack's package store, and the
-			// secret store a content variable resolves through
-			let (artifacts, client, secrets) = world.with_state::<(
-				StackQuery,
-				Query<(&ErasedBlock, &BuildArtifact)>,
-				PackageStoreQuery,
-			), _>(
-				|(stacks, artifacts, package_stores)| -> Result<_> {
-					let declared = stacks.declared(entity)?;
-					let secrets = stacks.secret_store(entity)?;
-					let built = declared
-						.iter()
-						.filter_map(|child| artifacts.get(*child).ok())
-						.filter_map(|(erased, artifact)| {
-							erased
-								.artifact_label
-								.clone()
-								.map(|label| (artifact.clone(), label))
-						})
-						.collect::<Vec<_>>();
-					// a binary needs a versioned package store to publish into,
-					// and a stack shipping one without it is told what to
-					// declare here rather than after the build
-					let client = match built.is_empty() {
-						true => package_stores.find_artifacts_client(entity)?,
-						false => Some(package_stores.artifacts_client(entity)?),
-					};
-					(built, client, secrets).xok()
-				},
-			)?;
+			let secrets = world.with_state::<StackQuery, _>(|stacks| {
+				stacks.secret_store(entity)
+			})?;
 			let (stack, deployment, config) = scope.finish()?;
 			// with the declared variables, so the apply resolves the content
 			// ones from their source rather than expecting them on the request
-			let project = terra::Project::new_with_variables(
-				stack,
-				deployment,
-				config,
-				backend,
-				variables.clone(),
+			terra::Project::new_with_variables(
+				stack, deployment, config, backend, variables,
 			)
-			.with_secret_store(secrets);
-			(project, artifacts, client, variables).xok()
+			.with_secret_store(secrets)
+			.xok()
 		})
 		.await??;
-	trace!(
-		"TofuApply: collected {} artifacts, {} variables",
-		artifacts.len(),
-		variables.len()
-	);
 
-	// steps 2 to 4 belong to the full apply: a layered apply converges no
-	// resource that reads an artifact, and publishing the ledger before the
-	// service rolls would mark an undeployed version current.
-	if let (None, Some(client)) = (&layer, client) {
-		// step 2: record the source tree the artifacts are built from, read
-		// before the builds so it names what they compile. Best-effort: a
-		// deploy from outside a checkout records why and ships anyway.
-		let source = DeploySource::read(&AbsPath::workspace_root()).await;
-		match &source {
-			DeploySource::Unknown { .. } => warn!("deploying an {source}"),
-			DeploySource::Git { .. } => info!("deploying {source}"),
-		}
-		// and the schemas the package compiled to from that source, so a
-		// later content-only sync knows whether this binary reads its own
-		let schemas = ArtifactLedger::linked_schemas(&cx.caller).await?;
-		let mut client = client.with_source(source).with_schemas(schemas);
-
-		// step 3: build and upload each artifact under this launch's version
-		trace!(
-			"TofuApply: step 3 - uploading {} artifacts",
-			artifacts.len()
-		);
-		for (artifact, label) in &artifacts {
-			// build before reading: a block is declared under its `<Stack>`
-			// rather than as a sequence step, so this is the only thing that
-			// runs its build, and uploading a file some earlier deploy left on
-			// disk is how a stale binary ships while the deploy reports success.
-			artifact.build().await?;
-			trace!("TofuApply: uploading artifact '{}'", label);
-			let artifact_path = AbsPath::new(artifact.artifact_path())?;
-			let bytes = fs_ext::read_async(artifact_path).await?;
-			let source_hash = artifact.compute_source_hash()?;
-			let artifact_key = client.ledger().artifact_key(label)?;
-
-			client
-				.upload_artifact(label, bytes, ArtifactEntry {
-					bucket_key: artifact_key.to_string().into(),
-					source_hash: source_hash.into(),
-				})
-				.await?;
-			info!(
-				"uploaded artifact {label} to {}/{artifact_key}",
-				client.store().describe()
-			);
-		}
-
-		// step 4: publish ledger
-		trace!("TofuApply: step 4 - publishing artifact ledger");
-		client.publish_ledger().await.map_err(|err| {
-			bevyhow!("failed to publish artifact ledger: {err}")
-		})?;
-		trace!(
-			"TofuApply: published artifact ledger: {}",
-			client.ledger().deploy_id
-		);
-	}
-
-	// step 5: apply, narrowed to the layer's addresses when one is named. An
+	// step 3: apply, narrowed to the layer's addresses when one is named. An
 	// unknown layer errors rather than silently widening to the whole stack.
 	let resolved_vars = project.ambient_vars(cx.input.parts())?;
 	let targets: &[String] = match layer.as_ref() {
 		None => &[],
 		Some(layer) => project.config().layer_targets(layer)?,
 	};
-	trace!("TofuApply: step 5 - applying terraform");
 	let result = project.apply_with_vars(&resolved_vars, targets).await?;
 	trace!("TofuApply: terraform apply complete");
 	trace!("{result}");

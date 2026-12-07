@@ -249,6 +249,13 @@ impl Platform {
 	/// A browser runtime's wasm-bindgen glue.
 	pub const JS: &'static str = "main.js";
 
+	/// Whether a build for this platform is an operating system's binary,
+	/// built by cargo for its triple rather than for a browser or bare
+	/// metal.
+	pub fn is_native(&self) -> bool {
+		matches!(self, Self::LinuxX64 | Self::LinuxArm64 | Self::MacosArm64)
+	}
+
 	/// The platform of the machine this binary was built for, `None` for
 	/// one no variant names.
 	pub fn host() -> Option<Self> {
