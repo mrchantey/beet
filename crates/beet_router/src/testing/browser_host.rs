@@ -5,6 +5,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::webdriver::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 use bevy::input::keyboard::Key;
 use core::ops::ControlFlow;
 use core::ops::Deref;
@@ -50,15 +51,6 @@ impl DerefMut for BrowserHost {
 }
 
 impl BrowserHost {
-	/// The runtimes the served pages boot, the tab's and the service
-	/// worker's, as the recipe builds them into the examples.
-	pub const RUNTIMES: [&'static str; 3] = [
-		"examples/ui/runtime/beet-ui/browser/main.wasm",
-		"examples/ui/runtime/beet-sw/browser/main.wasm",
-		"examples/beetmania/runtime/beet-ui/browser/main.wasm",
-	];
-	/// The recipe building the [`RUNTIMES`](Self::RUNTIMES).
-	pub const BUILD_RECIPE: &'static str = "just build-wasm-ui build-wasm-sw";
 	/// How long a case waits for the tab to paint: the runtime fetched,
 	/// instantiated and booted through the served package store, generous
 	/// for a loaded host.
@@ -73,8 +65,8 @@ impl BrowserHost {
 	/// yet, its collectors attached, so the first page load is watched from
 	/// its first byte. `command` is the route serving the pages of an entry
 	/// that is its own CLI (`serve`), empty for an entry whose root is its
-	/// server. Fails unless the wasm runtimes the page boots are built, naming
-	/// the recipe.
+	/// server. Fails unless every runtime the entry's package declares is
+	/// built into `store`, naming the verb building it.
 	pub async fn serve(
 		store: impl BlobProvider + Component + Clone,
 		entry: &str,
@@ -91,19 +83,45 @@ impl BrowserHost {
 		command: &str,
 		opts: NewSessionOptions,
 	) -> Self {
-		for runtime in Self::RUNTIMES {
-			let runtime = AbsPath::new_workspace_rel(runtime).unwrap();
-			if !fs_ext::exists(&runtime).unwrap_or_default() {
-				panic!(
-					"missing wasm runtime `{runtime}`, run `{}`",
-					Self::BUILD_RECIPE
-				);
-			}
-		}
+		Self::serve_app(store, entry, command, opts, |_| {}).await
+	}
+
+	/// [`serve`](Self::serve) with `plugins` beside the router, the ones the
+	/// binary serving the entry adds, so a declaration only they register
+	/// (a deploy block designating the package's tables) means there what it
+	/// means under `beet`.
+	pub async fn serve_with_plugins<M>(
+		store: impl BlobProvider + Component + Clone,
+		entry: &str,
+		command: &str,
+		plugins: impl 'static + Send + bevy::app::Plugins<M>,
+	) -> Self {
+		Self::serve_app(store, entry, command, default(), move |app| {
+			app.add_plugins(plugins);
+		})
+		.await
+	}
+
+	/// Serve as [`serve`](Self::serve) does, `setup` building on the app
+	/// after the router.
+	async fn serve_app(
+		store: impl BlobProvider + Component + Clone,
+		entry: &str,
+		command: &str,
+		opts: NewSessionOptions,
+		setup: impl 'static + Send + FnOnce(&mut App),
+	) -> Self {
+		Self::require_runtimes(BlobStore::new(store.clone()), entry).await;
 		let origin = Store::new_vec();
-		let page =
-			Self::serve_entry(store.clone(), entry, command, origin, opts)
-				.await;
+		let page = Self::serve_entry(
+			store.clone(),
+			entry,
+			command,
+			origin,
+			opts,
+			setup,
+		)
+		.await;
 		let store = BlobStore::new(store);
 		let console = page.console().await.unwrap();
 		let responses = page.responses().await.unwrap();
@@ -115,6 +133,32 @@ impl BrowserHost {
 			faults: Vec::new(),
 			store,
 			origin,
+		}
+	}
+
+	/// Panic unless every file of every runtime the package of `entry`
+	/// declares is in `store`, naming the verb building the missing one, so
+	/// a case fails on a missing build rather than on a page that never
+	/// boots.
+	async fn require_runtimes(store: BlobStore, entry: &str) {
+		let parsers = DocParsers::of(&RouterPlugin.into_world());
+		let entry = FwdPath::new(entry).unwrap();
+		let (entry, runtimes) =
+			PackageCompiler::declared_runtimes(&parsers, &store, &entry)
+				.await
+				.unwrap();
+		let package = entry.parent().unwrap_or_default();
+		for runtime in runtimes.0 {
+			for file in runtime.files() {
+				let file = package.join(&file);
+				if !store.exists(&file).await.unwrap_or_default() {
+					panic!(
+						"missing runtime build `{file}` in `{}`, run `beet build-runtimes <package> --name={}`",
+						store.describe(),
+						runtime.name
+					);
+				}
+			}
 		}
 	}
 
@@ -135,6 +179,7 @@ impl BrowserHost {
 		command: &str,
 		origin: Store<Vec<String>>,
 		opts: NewSessionOptions,
+		setup: impl 'static + Send + FnOnce(&mut App),
 	) -> PageHarness {
 		let entry = entry.to_string();
 		let request = Request::from_cli_str(
@@ -147,6 +192,7 @@ impl BrowserHost {
 						origin.push(ev.path.clone());
 					},
 				);
+				setup(app);
 				// the store spawned in the world, so a write to it from anywhere
 				// is the world's store change, as a watched launch hears its
 				// directory, and the package follows it

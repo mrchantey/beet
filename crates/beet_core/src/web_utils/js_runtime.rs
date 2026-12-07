@@ -186,7 +186,11 @@ impl JsEnvironment {
 
 	/// Whether this runtime has the browser's `indexedDB`, ie a tab or its
 	/// service worker. Deno, Node and a Cloudflare Worker have none.
-	pub fn has_indexed_db(&self) -> bool {
+	pub fn has_indexed_db(&self) -> bool { self.is_visitor() }
+
+	/// Whether this runtime is a visitor's, a browser tab or its service
+	/// worker, running a page its origin served rather than serving one.
+	pub fn is_visitor(&self) -> bool {
 		matches!(self, JsEnvironment::Browser | JsEnvironment::ServiceWorker)
 	}
 }

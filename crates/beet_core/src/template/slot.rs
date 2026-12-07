@@ -130,6 +130,12 @@ impl SlotTarget {
 }
 
 /// Splices each wiring's content into its target.
+///
+/// A wiring whose target went with a fallback an earlier wiring of the same
+/// pass dropped is moot: the target sat in a slot's fallback, so its content
+/// was that fallback's too (a shell's default `<Header>` filling its own
+/// `nav` while the caller replaces the whole header). Scopes plan in no fixed
+/// order, so either may splice first.
 fn apply_wirings(world: &mut World, wirings: Vec<SlotWiring>) {
 	for SlotWiring {
 		scope,
@@ -138,6 +144,13 @@ fn apply_wirings(world: &mut World, wirings: Vec<SlotWiring>) {
 		is_relay,
 	} in wirings
 	{
+		if world.get_entity(target).is_err() {
+			continue;
+		}
+		let content = content
+			.into_iter()
+			.filter(|content| world.get_entity(*content).is_ok())
+			.collect();
 		splice_into_target(world, scope, target, content, is_relay);
 	}
 }
@@ -211,6 +224,7 @@ fn plan_slots(
 	parents: Query<&ChildOf>,
 	slot_children: Query<&SlotChild>,
 	slot_targets: Query<&SlotTarget>,
+	slotted: Query<&'static Slotted>,
 	elements: Query<(), With<Element>>,
 	instances: Query<(), With<Instance>>,
 ) -> SlotPlan {
@@ -221,16 +235,28 @@ fn plan_slots(
 		.filter(|entity| slot_children.contains(*entity))
 		.filter_map(|entity| parents.get(entity).ok().map(ChildOf::parent))
 		.collect();
+	let boundaries = Boundaries {
+		// a scope a pass already filled is still one: its body's unfilled
+		// slots stay its own
+		former: children
+			.iter_descendants_inclusive(*root)
+			.filter_map(|entity| slotted.get(entity).ok())
+			.map(|slotted| slotted.scope)
+			.collect(),
+		scopes,
+		slotted: &slotted,
+	};
 
 	let mut plan = SlotPlan::default();
-	for scope in scopes
+	for scope in boundaries
+		.scopes
 		.iter()
 		.copied()
 		.filter(|scope| !instances.contains(*scope))
 	{
 		plan_scope(
 			scope,
-			&scopes,
+			&boundaries,
 			&children,
 			&slot_children,
 			&slot_targets,
@@ -241,10 +267,22 @@ fn plan_slots(
 	plan
 }
 
+/// The edges slot resolution never sees across: where one composition
+/// scope's slots end and a nested one's begin.
+struct Boundaries<'a, 'w, 's> {
+	/// Every composition scope with content still to route.
+	scopes: HashSet<Entity>,
+	/// Every composition scope some content was already routed out of.
+	former: HashSet<Entity>,
+	/// Where routed content came from, telling a nested scope's own body from
+	/// what an enclosing one passed through it.
+	slotted: &'a Query<'w, 's, &'static Slotted>,
+}
+
 /// Matches one composition scope's direct content to its subtree's targets.
 fn plan_scope(
 	scope: Entity,
-	scopes: &HashSet<Entity>,
+	boundaries: &Boundaries,
 	children: &Query<&Children>,
 	slot_children: &Query<&SlotChild>,
 	slot_targets: &Query<&SlotTarget>,
@@ -266,8 +304,13 @@ fn plan_scope(
 
 	// targets: this scope's structural slots, descending its subtree but never
 	// crossing into routed content or a nested scope.
-	let mut targets =
-		collect_targets(scope, scopes, children, slot_children, slot_targets);
+	let mut targets = collect_targets(
+		scope,
+		boundaries,
+		children,
+		slot_children,
+		slot_targets,
+	);
 
 	// fixpoint: a filled transfer target re-opens, so deeper content flows.
 	let mut next = 0;
@@ -323,7 +366,7 @@ fn plan_scope(
 			.flat_map(|target| {
 				collect_targets(
 					target,
-					scopes,
+					boundaries,
 					children,
 					slot_children,
 					slot_targets,
@@ -361,17 +404,32 @@ fn plan_scope(
 /// Collects the [`SlotTarget`]s reachable from `scope`, stopping at routed
 /// content and nested composition scopes so a parent never sees a nested
 /// template's targets.
+///
+/// A nested scope a pass already filled is still a boundary: its body's
+/// unfilled slots stay its own, so a layout's default content never lands in
+/// a slot its `Header` or `Head` left open. What the enclosing scopes routed
+/// through it (a relay, `<slot name="nav" slot="nav"/>` passed to a widget)
+/// is theirs again, so the walk hides each filled scope's body until it
+/// reaches content routed out of that scope.
 fn collect_targets(
 	scope: Entity,
-	scopes: &HashSet<Entity>,
+	boundaries: &Boundaries,
 	children: &Query<&Children>,
 	slot_children: &Query<&SlotChild>,
 	slot_targets: &Query<&SlotTarget>,
 ) -> Vec<(SmolStr, Entity)> {
 	let mut targets = Vec::new();
-	let mut stack = vec![scope];
-	while let Some(entity) = stack.pop() {
+	// each entity with the filled scopes whose bodies hide it, innermost last
+	let mut stack = vec![(scope, Vec::<Entity>::new())];
+	while let Some((entity, mut hidden)) = stack.pop() {
+		// content routed out of the innermost hiding scope is its user's
+		if let Ok(slotted) = boundaries.slotted.get(entity)
+			&& hidden.last() == Some(&slotted.scope)
+		{
+			hidden.pop();
+		}
 		if entity != scope
+			&& hidden.is_empty()
 			&& let Ok(target) = slot_targets.get(entity)
 		{
 			// a target (including a forwarding relay that is also a `SlotChild`) is
@@ -382,12 +440,18 @@ fn collect_targets(
 		}
 		// do not descend into plain routed content or a nested scope's own subtree.
 		if entity != scope
-			&& (slot_children.contains(entity) || scopes.contains(&entity))
+			&& (slot_children.contains(entity)
+				|| boundaries.scopes.contains(&entity))
 		{
 			continue;
 		}
+		if entity != scope && boundaries.former.contains(&entity) {
+			hidden.push(entity);
+		}
 		if let Ok(child_list) = children.get(entity) {
-			stack.extend(child_list.iter().rev());
+			stack.extend(
+				child_list.iter().rev().map(|child| (child, hidden.clone())),
+			);
 		}
 	}
 	targets
@@ -815,5 +879,89 @@ mod test {
 			.unwrap()
 			.parent()
 			.xpect_eq(relay);
+	}
+
+	/// A nested template use whose content a pass already routed keeps its
+	/// body's open slots: the enclosing scope's default content skips the
+	/// widget's own unfilled default slot, first in document order, for the
+	/// scope's own, while a relay the scope passed through the widget stays
+	/// its to fill.
+	#[crate::test]
+	fn a_filled_scope_keeps_its_open_slots() {
+		let mut world = World::new();
+		let scope = node(&mut world, "scope");
+		// the widget, its content already routed into its body
+		let widget = node(&mut world, "widget");
+		world.entity_mut(widget).insert(ChildOf(scope));
+		let open = world.spawn((SlotTarget::new(), ChildOf(widget))).id();
+		let relay = world
+			.spawn((
+				SlotTarget::named("nav"),
+				Slotted {
+					scope: widget,
+					slot: SlotChild::named("nav"),
+				},
+				ChildOf(widget),
+			))
+			.id();
+		let own = world.spawn((SlotTarget::new(), ChildOf(scope))).id();
+		// the scope's content: a default body and a nav item
+		world.spawn((Name::new("body"), SlotChild::new(), ChildOf(scope)));
+		world.spawn((
+			Name::new("nav item"),
+			SlotChild::named("nav"),
+			ChildOf(scope),
+		));
+
+		SlotTarget::resolve_all(&mut world, scope).unwrap();
+
+		child_names(&world, scope)
+			.xpect_eq(vec!["widget".to_string(), "body".to_string()]);
+		world.get_entity(own).is_err().xpect_true();
+		world.entity(open).contains::<SlotTarget>().xpect_true();
+		child_names(&world, widget).xpect_eq(vec!["nav item".to_string()]);
+		world.get_entity(relay).is_err().xpect_true();
+	}
+
+	/// A wiring into a slot inside another slot's fallback is moot once a
+	/// wiring of the same pass fills that slot and drops the fallback, its
+	/// content going with it: a caller's header replacing a shell's default
+	/// one, which fills its own `nav`.
+	#[crate::test]
+	fn a_wiring_into_a_dropped_fallback_is_moot() {
+		let mut world = World::new();
+		let scope = node(&mut world, "scope");
+		let header = world
+			.spawn((SlotTarget::named("header"), ChildOf(scope)))
+			.id();
+		let fallback = node(&mut world, "default header");
+		world.entity_mut(fallback).insert(ChildOf(header));
+		let nav = world
+			.spawn((SlotTarget::named("nav"), ChildOf(fallback)))
+			.id();
+		let nav_item =
+			world.spawn((Name::new("nav item"), ChildOf(fallback))).id();
+		let custom = world
+			.spawn((Name::new("custom header"), ChildOf(scope)))
+			.id();
+
+		// the order a pass may plan them in, the fallback's last
+		apply_wirings(&mut world, vec![
+			SlotWiring {
+				scope,
+				target: header,
+				content: vec![custom],
+				is_relay: false,
+			},
+			SlotWiring {
+				scope: fallback,
+				target: nav,
+				content: vec![nav_item],
+				is_relay: false,
+			},
+		]);
+
+		child_names(&world, scope).xpect_eq(vec!["custom header".to_string()]);
+		world.get_entity(fallback).is_err().xpect_true();
 	}
 }

@@ -28,9 +28,18 @@ toggle. The Docs link is `hidden`, like the unlisted pages it leads to: in
 production they serve to whoever holds a url, and nobody browsing the site is
 shown the way in, though the sidebar lists them in every other stage.
 
+<Wasm/> is what makes a served page a launch, where the page needs one: the
+browser boots the runtime the package declares on this same entry, read
+through the `/package` store `main.bsx` publishes, and dispatches its `serve`
+command under `--server=dom` at the page's own url, so the page's world runs
+in the tab and its event scripts run on click (`routes/docs/design/counter.bsx`).
+A page holding nothing a live world runs, the posts and nearly every doc,
+ships no loader at all.
+
 <Analytics/> injects the page-view beacon script on every page (web only; the
 runtime ignores the <script> on terminal targets, whose page views come from the
-in-world navigator instead).
+in-world navigator instead), and counts a page a booted tab follows in world,
+which loads no document, as a view of its own.
 
 <VisitRecorder/> records each page load, a refresh among them, by posting to
 `main.bsx`'s <RecordVisit/>: once per document load, and once per link a booted
@@ -39,6 +48,7 @@ shows the count its own load committed, and every other page records without
 showing it. A terminal records at its navigator instead.
 -->
 <SiteLayout>
+	<Wasm package="/package" server="dom" route="serve" slot="head"/>
 	<Fragment slot="head">
 		<link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
 		<link rel="stylesheet" href="/assets/fonts/inter.css"/>

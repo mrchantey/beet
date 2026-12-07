@@ -832,6 +832,14 @@ path = "tests/beet_site_analytics.rs"
 harness = false
 required-features = ["router", "json", "fs", "testing", "compile"]
 
+# beet.org on both surfaces: the counter counting in a terminal and in a tab
+# booting the site's runtime, and every page swept for its loader.
+[[test]]
+name = "site"
+path = "tests/site.rs"
+harness = false
+required-features = ["router", "style", "json", "markdown", "fs", "http_server", "tui", "tui_server", "quickjs", "bindings_aws_dynamo", "scene", "compile", "testing", "webdriver"]
+
 # the deploy skill's check `b`: drive the live site (`BEET_BASE_URL`) through the
 # in-house webdriver, failing on any console error or 4xx/5xx response, and
 # proving the counter's reactive round trip.

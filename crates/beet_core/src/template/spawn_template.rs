@@ -295,15 +295,50 @@ pub(crate) fn anchor_pre_slot_children(
 /// `<slot>` beside an element rather than inside one, and descending would anchor
 /// the body inside that element — a SIBLING of the slot it belongs in.
 ///
+/// A template use already holding authored slot content is the scope the
+/// content joins first, as one more child of the use (`<SiteLayout><Analytics/>
+/// </SiteLayout>` takes the body beside `<Analytics/>`), so the two fill the
+/// layout's default slot together rather than racing for it from two scopes.
+///
 /// The content anchored, `content`, is never its own content root: a use site
 /// rebuilt in place holds its authored slot content beside what it built.
 fn content_root(world: &World, root: Entity, content: &[Entity]) -> Entity {
+	if let Some(scope) = authored_scope(world, root, content) {
+		return scope;
+	}
 	if world.entity(root).contains::<Element>()
 		|| declares_slot_target(world, root)
 	{
 		return root;
 	}
 	descend_to_content_element(world, root, content).unwrap_or(root)
+}
+
+/// The nearest entity at or below `entity`, through tag-less wrapper nodes,
+/// holding authored [`SlotChild`] content beside `content`: a template use
+/// whose own children fill the layout's slots.
+fn authored_scope(
+	world: &World,
+	entity: Entity,
+	content: &[Entity],
+) -> Option<Entity> {
+	let children: Vec<Entity> = world
+		.entity(entity)
+		.get::<Children>()
+		.into_iter()
+		.flat_map(Children::iter)
+		.filter(|child| !content.contains(child))
+		.collect();
+	if children
+		.iter()
+		.any(|child| world.entity(*child).contains::<SlotChild>())
+	{
+		return Some(entity);
+	}
+	children
+		.into_iter()
+		.filter(|child| !world.entity(*child).contains::<Element>())
+		.find_map(|child| authored_scope(world, child, content))
 }
 
 /// Whether `entity`'s own tag-less span declares a [`SlotTarget`], ie one is

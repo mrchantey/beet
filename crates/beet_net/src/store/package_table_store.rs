@@ -31,6 +31,20 @@ use bevy::ecs::system::SystemParam;
 pub struct PackageTableStore;
 
 impl PackageTableStore {
+	/// Whether this process reaches its package's tables: every runtime but
+	/// a visitor's (`JsEnvironment::is_visitor`), a browser tab or its
+	/// service worker, which holds no credential for them, so a row it would
+	/// write is its origin's to write.
+	pub fn reachable() -> bool {
+		cfg_if! {
+			if #[cfg(all(target_arch = "wasm32", feature = "std"))] {
+				!js_runtime::environment().is_visitor()
+			} else {
+				true
+			}
+		}
+	}
+
 	/// The tables of the package `entity` belongs to, waiting out a
 	/// designated declaration whose table store is still attaching.
 	///

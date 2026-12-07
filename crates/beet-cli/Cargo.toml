@@ -197,7 +197,7 @@ web_sw = ["web"]
 # (`beet/compile`), so a document the editor creates in the tab compiles into the
 # browser's local store and serves as a route.
 # No engine: scripts run through the iframe backend, the sandbox the browser
-# already has, and the embedded engine stays `web_full`'s.
+# already has, unless the runtime composes `quickjs` onto it (beet.org's does).
 # Excluded, each for its reason: `winit`/`ml` (a page is not a wgpu scene), `tui`
 # (charcell paints a terminal; the DOM paints itself), `thread` (the agent runtime
 # is a native process), `infra` (deploy definitions are authored in a deploy
@@ -205,6 +205,13 @@ web_sw = ["web"]
 # own artifact), `vault` (a page holds no identity, so it opens no vault).
 # Build with: `just build-wasm-ui`.
 web_ui = ["web", "beet/scripting", "beet/compile"]
+# The embedded QuickJS engine in a browser runtime, composed onto a set by the
+# `<Runtime>` declaring it (`features={["web_ui", "quickjs"]}`), so a page's
+# scripts run in the one engine the build and the terminal run them in, in
+# process and under enforced limits, rather than the iframe backend. About
+# +0.3 MB brotli. Every native build links the engine already (the non-wasm
+# dependency table below), so this feature only changes a wasm one.
+quickjs = ["beet/quickjs"]
 # `beet-render.wasm`, the render middle: the browser binary plus the windowed
 # render stack (`winit` pulls bevy_default, spatial and extra), so
 # a wgpu scene `.bsx` boots in a tab without hauling the full binary's thread/tui/
@@ -238,7 +245,7 @@ web_full = [
 	"thread",
 	"infra",
 	"geoip",
-	"beet/quickjs",
+	"quickjs",
 	# ```mermaid fences as box-drawing text: pure Rust, wasm-clean; kept out of
 	# `web_min` so the smallest browser binary stays small.
 	"beet/mermaid",

@@ -20,9 +20,13 @@ use beet_core::prelude::*;
 /// A package declaring no tables is a loud error rather than a silent drop,
 /// since a config with nowhere to record is the failure this design exists
 /// to make unrepresentable. A config in a tree built to render rather than
-/// run ([`Inert`]) records nothing and resolves nothing.
+/// run ([`Inert`]) records nothing and resolves nothing, and so does one in a
+/// visitor's browser, a tab booting the page it was served
+/// ([`PackageTableStore::reachable`]), whose page views its page's beacon
+/// reports to the origin.
 ///
 /// [`PackageTableStore`]: crate::prelude::PackageTableStore
+/// [`PackageTableStore::reachable`]: crate::prelude::PackageTableStore::reachable
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct AnalyticsConfig {

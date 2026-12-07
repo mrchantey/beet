@@ -23,6 +23,8 @@ pub struct TuiHost {
 	entry: FwdPath,
 	/// The viewport in cells.
 	size: UVec2,
+	/// The router the navigator serves pages from.
+	router: Entity,
 }
 
 /// An SGR mouse sequence: button `button` at 0-indexed cell `(col, row)`,
@@ -44,7 +46,9 @@ impl TuiHost {
 	/// The entry is built to be driven, not to boot: its `<CallOnReady>`
 	/// would start the real stdio `TuiServer` inside the test process, giving
 	/// a `FixedPage` tree a second surface that scoped input would be routed
-	/// to, so the load is held [`Inert`].
+	/// to, so the load is held [`Inert`]. Only the load: once its `Ready`
+	/// sweep has passed, the root is released, so a click runs a
+	/// `bx:on<event>` script as a person's would.
 	pub async fn boot(store: BlobStore, entry: &str, size: UVec2) -> Self {
 		let entry = FwdPath::new(entry).unwrap();
 		let mut app = App::new();
@@ -77,6 +81,7 @@ impl TuiHost {
 		// the store reads answering the documents are tasks, so the tree
 		// exists frames before they do; settling here is the boot
 		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		app.world_mut().entity_mut(root).remove::<Inert>();
 		let router = app
 			.world_mut()
 			.run_system_cached_with::<_, Result<Entity>, _, _>(
@@ -105,7 +110,27 @@ impl TuiHost {
 			store,
 			entry,
 			size,
+			router,
 		}
+	}
+
+	/// The path of every page the navigated router serves, sorted, read off
+	/// its route tree, so a case sweeps a site's pages whatever names its
+	/// posts take.
+	pub fn page_paths(&self) -> Vec<String> {
+		RouteTree::of(self.app.world(), self.router)
+			.unwrap()
+			.flatten_nodes()
+			.into_iter()
+			.filter(|node| node.is_page_route)
+			.map(|node| {
+				format!("/{}", node.path.to_string().trim_start_matches('/'))
+			})
+			.collect::<Vec<_>>()
+			.xmap(|mut paths| {
+				paths.sort();
+				paths
+			})
 	}
 
 	/// Push raw input bytes (keys, SGR mouse) into the channel terminal.
@@ -537,4 +562,36 @@ impl SurfaceHost for TuiHost {
 	}
 
 	async fn close(self) {}
+}
+
+#[cfg(all(test, feature = "quickjs"))]
+mod test {
+	use super::*;
+
+	/// The load is held inert and the world it leaves is not: the entry's
+	/// own call stays dormant, and a click runs the script under it.
+	#[beet_core::test]
+	async fn a_click_runs_its_script() {
+		let store = BlobStore::new(InMemoryBlobStore::new());
+		for (path, text) in [
+			(
+				"main.bsx",
+				r#"<CallOnReady><Router><RoutesDir src="routes"/></Router></CallOnReady>"#,
+			),
+			(
+				"routes/index.bsx",
+				r#"<article bx:scope="counter"><p>You have clicked {@doc:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
+			),
+		] {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let mut host =
+			TuiHost::boot(store, "main.bsx", UVec2::new(60, 12)).await;
+		host.wait_for("You have clicked 0 times.").await;
+		host.click_text("More").await;
+		host.wait_for("You have clicked 1 times.").await;
+	}
 }

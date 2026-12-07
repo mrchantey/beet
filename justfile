@@ -509,6 +509,8 @@ test-browser *args:
 	just _test-dynamic-view-browser {{ args }}
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
+	just build-wasm-site
+	just _test-site-browser {{ args }}
 
 # Server islands in a real browser: the island script's own suite against
 # hand written fixtures, then a seeded entry whose tab boots a runtime under
@@ -570,6 +572,27 @@ test-live-reload-browser *args:
 _test-live-reload-browser *args:
 	cargo test --test live_reload_browser --features "router markdown json fs rand client_io scene compile testing webdriver" {{ args }} -- --include-ignored
 
+# beet.org's suite in an in-process terminal: the counter counting through
+# its scripts, and each kind of page rendering. One case at a time, since
+# every case compiles the one `site/` directory, and a compile retires the
+# blobs its own record no longer names.
+test-site *args:
+	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo" {{ args }} -- --test-threads=1
+
+# beet.org on both surfaces: build the site's runtime, then every shared case
+# in a terminal and in a tab booting it, beside the tab's own: the counter's
+# first paint adopted untouched, and every page swept for its loader, only the
+# counter shipping one. Borrows and derives the site's assets first (its
+# pages link them, and a missing one fails the run). Needs chromedriver + a
+# chromium on PATH, and `site/assets` hydrated (`just site-shared pull`).
+test-site-browser *args:
+	just build-wasm-site
+	just _test-site-browser {{ args }}
+
+_test-site-browser *args:
+	just beet-site site/assets
+	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo" {{ args }} -- --include-ignored --test-threads=1
+
 # The todo app's six cases in an in-process terminal.
 test-dynamic-view *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
@@ -617,6 +640,12 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
 build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui")
+
+# beet.org's runtime (`beet-site`): the editor middle with the embedded
+# JavaScript engine, so the site's scripts run in the one engine its build
+# and its terminal run them in; see the `quickjs` comment in
+# crates/beet-cli/Cargo.toml. A deploy builds it with `<WasmRuntime/>`.
+build-wasm-site: (build-runtimes "site" "--name=beet-site")
 
 # The service worker (`beet-sw`): the browser binary answering its origin's
 # navigations from the fork its tabs write, linking and rendering and never

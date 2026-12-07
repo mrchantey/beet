@@ -163,14 +163,18 @@ impl AnalyticsStore {
 }
 
 /// Observer: attach the [`AnalyticsStore`] over the package tables of an
-/// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`].
+/// [`AnalyticsConfig`]'s entity to it, unless it is [`Inert`] or the process
+/// cannot reach them ([`PackageTableStore::reachable`]).
 pub(super) fn spawn_store_on_config(
 	ev: On<Add<AnalyticsConfig>>,
 	stores: Query<&AnalyticsStore>,
 	inert: AncestorQuery<(), With<Inert>>,
 	commands: AsyncCommands,
 ) {
-	if stores.contains(ev.entity) || inert.contains(ev.entity) {
+	if stores.contains(ev.entity)
+		|| inert.contains(ev.entity)
+		|| !PackageTableStore::reachable()
+	{
 		return;
 	}
 	let entity = ev.entity;

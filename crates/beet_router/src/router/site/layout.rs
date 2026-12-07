@@ -556,6 +556,49 @@ mod test {
 			.xpect_contains("page body");
 	}
 
+	/// A layout document's unslotted chrome is the shell's default content,
+	/// landing in `<main>` beside the body, never in a slot a widget of the
+	/// shell left open: `RouteHead`'s once, first in document order, then the
+	/// `Header`'s. An element a head cannot hold ends the head where a
+	/// browser parses the page, taking every later head node into the body.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn unslotted_chrome_lands_in_main() {
+		for source in [
+			"<SiteLayout><aside data-chrome/></SiteLayout>",
+			"<!-- layout -->\n<SiteLayout>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<aside data-chrome/>\n</SiteLayout>",
+		] {
+			let mut world = router_world();
+			world.init_resource::<PackageConfig>();
+			let root = document_root(&mut world, source).await;
+			let html = get(&mut world, root, "").await;
+			assert_within_main(&html, "data-chrome");
+			assert_within_main(&html, "page body");
+		}
+	}
+
+	/// A layout replacing the shell's header with its own renders on every
+	/// request: the caller's header fills the slot while the shell's default
+	/// one, the slot's fallback, fills its own `nav` in the same pass, and
+	/// whichever lands first the dropped fallback's wirings are moot.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_replaced_header_renders() {
+		let mut world = router_world();
+		world.init_resource::<PackageConfig>();
+		let root = document_root(
+			&mut world,
+			r#"<SiteLayout><Header slot="header"><MenuButton slot="leading"/><span slot="title">custom title</span><Link slot="nav" href="/blog">Blog</Link></Header><aside data-chrome/></SiteLayout>"#,
+		)
+		.await;
+		for _ in 0..3 {
+			let html = get(&mut world, root, "").await;
+			html.as_str().xpect_contains("custom title");
+			assert_within_main(&html, "data-chrome");
+			assert_within_main(&html, "page body");
+		}
+	}
+
 	/// The nesting semantics: an ancestor's layout is OUTERMOST, each declaration
 	/// applies exactly once, and the route body sits inside both. The
 	/// double-wrap regression is the inner template applied twice (each middleware

@@ -41,8 +41,8 @@ use beet_ui::prelude::*;
 /// [`SocialCards`], when the world holds them, hand the head this page's card
 /// (else the root route's) as its social image. A page of a published
 /// standard.site publication links its records ([`StandardSiteQuery`]).
-/// Extra tags (stylesheet, fonts, ...) flow through to the `<head>` via the
-/// default slot.
+/// Its children are further tags of the `<head>` (stylesheets, fonts, ...),
+/// after the icons and records.
 ///
 /// Registered by name (see [`RouterPlugin`](crate::prelude::RouterPlugin)), so
 /// a BSX layout declares `<RouteHead>...</RouteHead>`. Builds inside a layout
@@ -94,7 +94,6 @@ pub fn RouteHead(
 			<title>{title}</title>
 			{icons}
 			{records}
-			<slot/>
 		</Head>
 	}
 	.xok()

@@ -96,8 +96,32 @@ perceive-act robot faces); `<DirCopy/>` is the one declaration of what is
 borrowed. Under the deploy's `<PackageAssemble>` it borrows into the assembled copy
 the mirror publishes, so nothing is written into the checkout; the `assets` verb
 borrows into `site/assets` for a local `serve`. Only source files are borrowed,
-never a build output: the site boots no wasm, and a deploy that ships one
-builds it right before its assemble (`<WasmRuntime/>`).
+never a build output: the site's runtime is built into the package by
+`<WasmRuntime/>` right before each assemble (see "Live pages" below).
+
+## Live pages
+
+A page holding something a live world runs boots the site's runtime on this
+same entry in the tab. The `<Package>` above declares it, `beet-site`, the
+page set with the embedded QuickJS engine (`web_ui` and `quickjs`), so a
+page's event scripts run in the one engine the build and the terminal run
+them in. `just build-wasm-site` builds it into `runtime/beet-site/browser/`,
+gitignored, and the deploy's `<WasmRuntime/>` before it publishes.
+`<ServeBlobs prefix="package"/>` publishes this directory at `/package`, the
+store the tab reads this entry through (never the secrets document), and
+`<ServeRuntimes/>` the runtime at `/runtime`, each file named by the cid
+the package record holds. The layout's `<Wasm/>` (`templates/Layout.bsx`)
+is the loader: the served page boots under `--server=dom` at its own url and
+is adopted as it stands, so a visitor never waits on wasm for a page that is
+not blank. Today that is the counter (`/docs/design/counter`) alone; every
+other page needs no live world and ships no loader. No page declares the
+service worker (`<ServiceWorker/>`): the site keeps no visitor documents, so
+there is no edit for a returning visitor to see before the tab boots. In the
+tab the package tables are the origin's, so its `AnalyticsConfig` records
+nothing there and the page's beacon reports what it navigates to.
+
+    just build-wasm-site                         # the runtime, before a local serve boots a live page
+    just test-site-browser                       # the counter counting in a tab, every page swept for its loader
 
 A derived file (one computed from declared sources and stored beside the
 provenance naming them, regenerated only when stale) is ensured the same way,
@@ -130,7 +154,7 @@ with the verbs it hosts) adds the tofu lifecycle routes
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
 `deploy` forward and `destroy` in reverse.
 
-The deploy group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table and the archive bucket. `<PackageAssemble>` assembles the site, its borrowed files and its derived files in `target/infra/beet-site/package`, `<PackageSync/>` mirrors that dir into this deploy's version of the package store (`<id>/package/`), and a bare `<TofuApply/>` converges the whole stack:
+The deploy group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table and the archive bucket. `<WasmRuntime/>` builds the live pages' runtime into the site, `<PackageAssemble>` assembles the site, its borrowed files and its derived files in `target/infra/beet-site/package`, `<PackageSync/>` mirrors that dir into this deploy's version of the package store (`<id>/package/`), and a bare `<TofuApply/>` converges the whole stack:
 it builds and uploads the binary beside that document (`<id>/bin/`), publishes
 the release pointer naming both, and converges the instance against a bucket
 that already holds the site. One apply boots the new instance first, so it finds
@@ -325,6 +349,13 @@ each document off its post's page with the features every binary carrying
 `atproto` has, so the `site-social` recipe needs no extra one; the deployed
 binary serves the records and the comments (`atproto`).
 -->
+<!-- the package, and the browser runtime its live pages boot, built under
+     `runtime/` (`just build-wasm-site`, or the deploy's `<WasmRuntime/>`):
+     the page set with the embedded engine, so a page's scripts run in the
+     one engine the build and the terminal run them in -->
+<Package name="beet-site" version="0.0.9">
+	<Runtime name="beet-site" platform="browser" features={["web_ui", "quickjs"]}/>
+</Package>
 <CliServer always=true {CallOnReady}>
 <!-- the provider addresses every stack below deploys into, resolved by
      ancestry: the region, the Cloudflare account and the `beet.org` zone,
@@ -387,7 +418,7 @@ binary serves the records and the comments (`atproto`).
 	<!-- the ssh terminal presents the host key `$ssh_host_key` declares: the
 	     launch's `secrets.toml` record locally, the stack's secret store on
 	     the box, failing the serve rather than presenting a stranger's key -->
-	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, SshHostKeyRef($ssh_host_key))}>
+	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
 			<Status/>
@@ -458,6 +489,10 @@ binary serves the records and the comments (`atproto`).
 			<!-- the site's own scripts, tracked source unlike `assets`: the
 			     logo generator and the theme and logo editors -->
 			<AssetsDir src="scripts" cache="1h"/>
+			<!-- the package store a live page's runtime reads this entry
+			     through, and the runtime itself, see "Live pages" above -->
+			<ServeBlobs prefix="package"/>
+			<ServeRuntimes cache="1h"/>
 		</Router>
 	</Route>
 	<!-- the nightly job host: its own url space and its own process. The rollup
@@ -538,6 +573,9 @@ binary serves the records and the comments (`atproto`).
 				     the first apply renders the box that reads it -->
 				<EnsureSshAuthority/>
 				<TofuApply layer="storage"/>
+				<!-- the runtime a live page boots, built into the package so
+				     the assemble below carries it -->
+				<WasmRuntime package="site"/>
 				<!-- the published document: the site plus what it borrows from the
 				     workspace, assembled outside the checkout and mirrored whole -->
 				<PackageAssemble src="site">
@@ -566,6 +604,7 @@ binary serves the records and the comments (`atproto`).
 				<!-- publish into the version the RUNNING box reads, rather than
 				     minting one of this launch's own that nothing serves -->
 				<AdoptCurrentDeploy/>
+				<WasmRuntime package="site"/>
 				<PackageAssemble src="site">
 					<DirCopy src="assets" dest="assets" paths="extra/robot-eyes,databases/country.mmdb"/>
 					<Derive/>

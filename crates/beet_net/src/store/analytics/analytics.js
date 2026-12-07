@@ -10,6 +10,9 @@ Beet web analytics client.
 - Posts to POST /analytics. A page view carries a page_view_id shared by its
   load, every heartbeat and the final report; the store keeps the newest, so the
   one record that survives holds the total dwell. Other events are one-shot.
+- A page a booted tab navigates to in world, with no document load, is a page
+  view too: the tab dispatches `beet:page-load` (`IslandControl::PAGE_LOAD`)
+  for each navigation it commits, which ends the current view and starts one.
 **/
 
 // The heartbeat bounds the dwell when `pagehide` is lost (mobile, tab discard),
@@ -79,8 +82,11 @@ function clientDescriptor() {
 function createBeetAnalytics() {
 	const session = sessionId();
 	const client = clientDescriptor();
-	const pageViewId = uuidv7();
-	const startedAt = Date.now();
+	// the current page view, replaced by each navigation a booted tab commits
+	let pageViewId = uuidv7();
+	let startedAt = Date.now();
+	let path = window.location.pathname;
+	let referrer = document.referrer || "direct";
 	let maxScroll = 0;
 
 	// POST a payload to the analytics endpoint, beacon-first for reliability.
@@ -105,7 +111,7 @@ function createBeetAnalytics() {
 	const sendEvent = (kind, data) =>
 		post(
 			Object.assign(
-				{ kind, session, path: window.location.pathname },
+				{ kind, session, path },
 				data,
 			),
 		);
@@ -117,9 +123,9 @@ function createBeetAnalytics() {
 			kind: "page_view",
 			page_view_id: pageViewId,
 			session,
-			path: window.location.pathname,
+			path,
 			duration_ms: Date.now() - startedAt,
-			referrer: document.referrer || "direct",
+			referrer,
 			title: document.title,
 			client,
 		});
@@ -196,6 +202,20 @@ function createBeetAnalytics() {
 	window.addEventListener("pagehide", finalize);
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState === "hidden") sendPageView();
+	});
+	// a navigation a booted tab committed in world: the page it left is
+	// finalized and the one it reached begins, referred by the last. The
+	// document's own load dispatches one too, for the page already counted.
+	document.addEventListener("beet:page-load", (event) => {
+		if (event.target !== document || window.location.pathname === path)
+			return;
+		finalize();
+		referrer = new URL(path, window.location.origin).href;
+		path = window.location.pathname;
+		pageViewId = uuidv7();
+		startedAt = Date.now();
+		maxScroll = 0;
+		beat();
 	});
 
 	return { sendPageView, sendEvent, finalize };

@@ -1,15 +1,14 @@
 //! The browser half of the deploy skill's client verification (check `b`),
 //! the in-house replacement for the retired playwright `verify_client.js`:
 //! drive the live site through the webdriver, fail on any client error, and
-//! prove the counter page's first paint, the logo designer's controls, the
-//! home page's visit count, in-page navigability, stage-specific visibility
-//! of the unlisted docs, asset store topology and the desktop and mobile
-//! layouts.
+//! prove the counter page's first paint and its click round trip through the
+//! runtime it boots, the logo designer's controls, the home page's visit
+//! count, in-page navigability, stage-specific visibility of the unlisted
+//! docs, asset store topology and the desktop and mobile layouts.
 //!
-//! Client-side interactivity is not asserted here: the deployed site does not
-//! yet boot the wasm runtime its pages could carry (`<Wasm/>`, see
-//! `tests/beetmania_browser.rs` for the example that does), so a served page is
-//! first paint plus whatever bespoke page script it ships.
+//! The counter is the one page booting the site's runtime; `tests/site.rs`
+//! holds the in-process suite proving its adoption and that no other page
+//! ships a loader.
 //!
 //! Three collectors gate the whole run, attached before the first navigation
 //! so nothing slips past: console errors (which include uncaught exceptions,
@@ -60,8 +59,36 @@ async fn verifies_client() {
 	cross_log!("stage: counter page loaded");
 	// the sentence, since the locator is an exact innerText match
 	page.find_text("You have clicked 0 times.").await;
-	page.find_text("More").await;
 	page.find_text("Less").await;
+	// the boot: the world takes the pre-boot queue once it has adopted the
+	// page, a 15 MB module on a cold cache
+	poll_ext::poll_async_with(
+		async || {
+			Ok(
+				match page
+					.evaluate_value(&format!("!globalThis.{}", PreBoot::GLOBAL))
+					.await?
+					.as_bool()?
+				{
+					true => core::ops::ControlFlow::Break(()),
+					false => core::ops::ControlFlow::Continue(()),
+				},
+			)
+		},
+		Duration::from_secs(120),
+		Duration::from_millis(250),
+	)
+	.await
+	.unwrap();
+	cross_log!("stage: counter booted");
+	// the round trip: a click runs the button's script, the count
+	// repainting in place
+	page.find_text("More").await.click().await.unwrap();
+	page.find_text("You have clicked 1 times.").await;
+	page.find_text("More").await.click().await.unwrap();
+	page.find_text("You have clicked 2 times.").await;
+	page.find_text("Less").await.click().await.unwrap();
+	page.find_text("You have clicked 1 times.").await;
 
 	cross_log!("stage: counter done");
 	verify_logo_designer(&mut page, &base).await;

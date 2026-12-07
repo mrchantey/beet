@@ -53,6 +53,7 @@ impl StandardSiteDocument {
 	/// Errors naming the page when its `content` cannot be rendered or holds a
 	/// value the data model cannot, and when the document weighs more than
 	/// [`BUDGET`](Self::BUDGET): never a truncation.
+	#[cfg(any(feature = "atproto", test))]
 	pub(crate) async fn render(
 		publication: &StandardSitePub,
 		site: AtUri,
@@ -97,7 +98,7 @@ impl StandardSiteDocument {
 	/// # Errors
 	/// Errors when the package record holds no scene for the document the
 	/// page serves.
-	#[cfg(feature = "scene")]
+	#[cfg(all(feature = "scene", any(feature = "atproto", test)))]
 	async fn scene_link(
 		live: &LivePage,
 		route: Entity,
@@ -138,6 +139,7 @@ impl StandardSiteDocument {
 
 	/// Refuse a document over [`BUDGET`](Self::BUDGET), naming the page at
 	/// `path`, the record's size, its `content`'s and the budget.
+	#[cfg(any(feature = "atproto", test))]
 	fn assert_within_budget(&self, path: &FwdPath) -> Result {
 		let block = |value: AtprotoValue| -> Result<usize> {
 			MediaType::DagCbor.serialize(&value)?.len().xok()
