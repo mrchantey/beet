@@ -2,6 +2,7 @@
 //! spawned in a compile world, and its scene meta hoisted onto the record.
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
+use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 use bevy_reflect::TypeRegistry;
 use core::any::TypeId;
@@ -28,6 +29,9 @@ pub(super) struct CompiledDocument {
 	/// Every field naming another document's schema, by its entity's key and
 	/// name, for the check that the reference resolves.
 	pub field_documents: Vec<(EntityKey, SmolStr, FwdPath)>,
+	/// The type path of every component and resource the body holds that
+	/// the compiling binary registers, for the package's [`TypeSchemas`].
+	pub type_paths: BTreeSet<SmolStr>,
 }
 
 impl CompiledDocument {
@@ -286,6 +290,7 @@ impl CompiledDocument {
 						.xsome()
 				})
 				.collect();
+		let type_paths = Self::type_paths(&registry, &body);
 		let blob = MediaType::Postcard.serialize(&body)?;
 		record.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
 		Self {
@@ -296,6 +301,7 @@ impl CompiledDocument {
 			uses,
 			reads,
 			field_documents,
+			type_paths,
 		}
 		.xok()
 	}
@@ -398,6 +404,22 @@ impl CompiledDocument {
 			.filter(|(key, _)| !held.contains(key))
 			.collect::<Vec<_>>()
 			.xok()
+	}
+
+	/// The type path of every component and resource `body` holds that
+	/// `registry` registers.
+	fn type_paths(
+		registry: &TypeRegistry,
+		body: &SceneBody,
+	) -> BTreeSet<SmolStr> {
+		body.resources
+			.iter()
+			.chain(body.entities.values().flat_map(|entity| entity.iter()))
+			.filter_map(|(name, _)| {
+				DynamicTemplate::registration(registry, name)
+			})
+			.map(|registration| registration.type_info().type_path().into())
+			.collect()
 	}
 
 	/// The key of every entity under a [`Prefab`], a `<template>` whose rows

@@ -132,7 +132,10 @@ pub async fn TofuApply(
 			DeploySource::Unknown { .. } => warn!("deploying an {source}"),
 			DeploySource::Git { .. } => info!("deploying {source}"),
 		}
-		let mut client = client.with_source(source);
+		// and the schemas the package compiled to from that source, so a
+		// later content-only sync knows whether this binary reads its own
+		let schemas = ArtifactLedger::linked_schemas(&cx.caller).await?;
+		let mut client = client.with_source(source).with_schemas(schemas);
 
 		// step 3: build and upload each artifact under this launch's version
 		trace!(

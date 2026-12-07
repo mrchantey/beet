@@ -8,6 +8,7 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::platform::sync::Mutex;
+use bevy_reflect::TypeRegistry;
 use bytes::Bytes;
 
 /// Compiles one branch of a package into the package's space: every document
@@ -660,6 +661,10 @@ impl PackageCompiler {
 			if !entry_runtimes.0.is_empty() {
 				package_body.insert(&entry_runtimes)?;
 			}
+			let type_schemas = Self::type_schemas(&types.read(), &documents)?;
+			if !type_schemas.0.is_empty() {
+				package_body.insert(&type_schemas)?;
+			}
 			Self::copy::<RequireCfg>(&entry_record, &mut package_body, None)?;
 			Self::copy::<EntrySecrets>(&entry_record, &mut package_body, None)?;
 			let package_ref =
@@ -1111,6 +1116,24 @@ impl PackageCompiler {
 			}),
 		);
 		documents.xok()
+	}
+
+	/// The digest of every type the package's own documents hold, as this
+	/// binary reflects it.
+	fn type_schemas(
+		registry: &TypeRegistry,
+		documents: &[Arc<CompiledDocument>],
+	) -> Result<TypeSchemas> {
+		let mut schemas = TypeSchemas::default();
+		for path in documents.iter().flat_map(|document| &document.type_paths) {
+			if let Some(registration) = registry
+				.get_with_type_path(path)
+				.filter(|_| !schemas.0.contains_key(path))
+			{
+				schemas.insert(registration.type_info())?;
+			}
+		}
+		schemas.xok()
 	}
 
 	/// Copy `T` from `from` into `into` where it holds one, else `fallback`.
@@ -1707,6 +1730,24 @@ pub(super) mod test {
 			.requires
 			.clone()
 			.xpect_none();
+	}
+
+	/// The record names the shape of each type its scenes hold, so a binary
+	/// built from other source is known not to read them before it is asked.
+	#[beet_core::test]
+	async fn records_the_schema_of_each_type() {
+		let source = todos().await;
+		compile(&source).await.unwrap();
+		let schemas = package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<TypeSchemas>()
+			.unwrap();
+		schemas.0[Route::type_path()].xpect_eq(
+			TypeSchemas::digest(<Route as bevy::reflect::Typed>::type_info())
+				.unwrap(),
+		);
+		schemas.0.contains_key(Package::type_path()).xpect_true();
 	}
 
 	#[beet_core::test]

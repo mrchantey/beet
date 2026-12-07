@@ -516,6 +516,11 @@
         "cid"
       ],
       "type": "object"
+    },
+    "typeSchemas": {
+      "description": "A map of string keys to strings.",
+      "properties": {},
+      "type": "object"
     }
   },
   "id": "org.beet.core",
@@ -635,6 +640,10 @@
           "org.beet.core#sourceBranch": {
             "ref": "org.beet.core#sourceBranch",
             "type": "ref"
+          },
+          "org.beet.core#typeSchemas": {
+            "ref": "org.beet.core#typeSchemas",
+            "type": "ref"
           }
         },
         "required": [
@@ -714,6 +723,10 @@
           },
           "org.beet.core#sourceBranch": {
             "ref": "org.beet.core#sourceBranch",
+            "type": "ref"
+          },
+          "org.beet.core#typeSchemas": {
+            "ref": "org.beet.core#typeSchemas",
             "type": "ref"
           }
         },

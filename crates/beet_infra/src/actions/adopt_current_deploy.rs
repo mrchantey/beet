@@ -24,6 +24,13 @@ use beet_net::prelude::*;
 /// </Route>
 /// ```
 ///
+/// The live binary keeps running, so the adopt first checks that it reads
+/// what the sync publishes: a package whose types it reflects differently, a
+/// field added since the deploy, would fail every boot after the restart.
+/// The ledger records the [`TypeSchemas`] the deploy compiled, and a sync
+/// compiling other ones is refused, naming the types and `deploy`
+/// ([`ArtifactLedger::check_reads`]).
+///
 /// The deploy route must NOT: it is the thing minting the new version, and
 /// adopting the old one would publish this deploy's document over the running
 /// one, which is the skew the versioning exists to remove.
@@ -49,6 +56,9 @@ pub async fn AdoptCurrentDeploy(
 			 no live version to publish into. Run the stack's `deploy` verb."
 		)
 	})?;
+	if let Some(compiled) = ArtifactLedger::linked_schemas(&cx.caller).await? {
+		ledger.check_reads(&compiled)?;
+	}
 	info!("publishing into the live {}", ledger.describe());
 	cx.caller
 		.world()

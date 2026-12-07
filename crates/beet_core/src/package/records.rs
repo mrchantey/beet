@@ -121,6 +121,7 @@ entity_record! {
 		LoadSets,
 		EntryRuntimes,
 		Edits,
+		TypeSchemas,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
@@ -153,6 +154,7 @@ entity_record! {
 		LoadSets,
 		EntryRuntimes,
 		Edits,
+		TypeSchemas,
 	],
 	rkey: |body| {
 		let package = body.get::<Package>()?;

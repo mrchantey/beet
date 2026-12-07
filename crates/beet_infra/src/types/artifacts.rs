@@ -5,6 +5,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+use beet_scene::prelude::*;
 use bytes::Bytes;
 
 /// Metadata about a deployed version, published by [`ArtifactsClient`] into
@@ -47,6 +48,15 @@ pub struct ArtifactLedger {
 	/// recorded, for the same reason as [`package`](Self::package).
 	#[serde(default)]
 	pub source: DeploySource,
+	/// The [`TypeSchemas`] of the package this version's binary was deployed
+	/// with, compiled from the source it was built from: how a content-only
+	/// verb tells whether the binary reads what it is about to publish
+	/// ([`check_reads`](Self::check_reads)).
+	///
+	/// `None` where the deploy linked no package, and on a ledger published
+	/// before this field existed.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub schemas: Option<TypeSchemas>,
 }
 
 impl ArtifactLedger {
@@ -62,7 +72,57 @@ impl ArtifactLedger {
 			artifacts: default(),
 			package: None,
 			source: default(),
+			schemas: None,
 		}
+	}
+
+	/// Check that this version's binary reads a package whose scenes compiled
+	/// to `compiled`, what a content-only verb asks before publishing into
+	/// it: a binary reflecting one of their types differently fails to boot
+	/// from them.
+	///
+	/// ## Errors
+	/// Errors, naming the `deploy` that ships a binary reading them, when
+	/// the binary reflects a type differently or is not known to hold one,
+	/// and when this version recorded no schemas to compare.
+	pub fn check_reads(&self, compiled: &TypeSchemas) -> Result {
+		let Some(live) = &self.schemas else {
+			bevybail!(
+				"the live {} recorded no type schemas, so whether its binary \
+				 reads this package is unknown. Run the stack's `deploy` verb.",
+				self.describe()
+			);
+		};
+		compiled.read_by(live).map_err(|err| {
+			bevyhow!(
+				"the live {} cannot read this package: its binary {err}. Run \
+				 the stack's `deploy` verb, which ships a binary built from \
+				 this source.",
+				self.describe()
+			)
+		})
+	}
+
+	/// The [`TypeSchemas`] of the package the launch at `caller` linked,
+	/// `None` where it links none or its record holds none.
+	///
+	/// ## Errors
+	/// Errors when the record's schemas do not read.
+	pub async fn linked_schemas(
+		caller: &AsyncEntity,
+	) -> Result<Option<TypeSchemas>> {
+		caller
+			.with_state::<LinkedPackageQuery, _>(|entity, linked| {
+				linked
+					.get(entity)
+					.ok()
+					.map(|linked| {
+						linked.package().body().try_get::<TypeSchemas>()
+					})
+					.transpose()
+					.map(Option::flatten)
+			})
+			.await?
 	}
 
 	/// One line naming this version and the source it was built from, ie
@@ -253,6 +313,13 @@ impl ArtifactsClient {
 	/// [`ArtifactLedger::source`].
 	pub fn with_source(mut self, source: DeploySource) -> Self {
 		self.ledger.source = source;
+		self
+	}
+
+	/// Record the schemas of the package this deploy ships with. See
+	/// [`ArtifactLedger::schemas`].
+	pub fn with_schemas(mut self, schemas: Option<TypeSchemas>) -> Self {
+		self.ledger.schemas = schemas;
 		self
 	}
 
@@ -522,6 +589,40 @@ mod tests {
 			.unwrap()
 			.source
 			.xpect_eq(source("38f69137d0"));
+	}
+
+	/// A sync publishes into the live version without replacing its binary,
+	/// so it is refused where that binary reflects a type of the package
+	/// differently: a field added since the deploy failed every boot after
+	/// a sync restarted the function.
+	#[beet_core::test]
+	fn checks_its_binary_reads_the_package() {
+		let schemas = |digest: &str| {
+			TypeSchemas(
+				[(
+					"beet_core::package::runtime::Runtime".into(),
+					digest.into(),
+				)]
+				.into(),
+			)
+		};
+		let mut ledger = test_ledger(vec![("app", "versions/v1/app", "h1")]);
+		ledger
+			.check_reads(&schemas("01"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("recorded no type schemas")
+			.xpect_contains("`deploy`");
+		ledger.schemas = Some(schemas("01"));
+		ledger.check_reads(&schemas("01")).unwrap();
+		ledger
+			.check_reads(&schemas("02"))
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"reflects `beet_core::package::runtime::Runtime` differently",
+			)
+			.xpect_contains("`deploy`");
 	}
 
 	/// A ledger published before the store and the source rode it is still a

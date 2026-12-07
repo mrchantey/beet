@@ -70,7 +70,7 @@ resolves once.
 
     just beetmania deploy --stage=prod   # bucket, site, function, hostname
     just beetmania deploy --stage=prod --elevated   # ..converging this entry's deploy credentials first
-    just beetmania sync --stage=prod     # republish the site, no redeploy
+    just beetmania sync --stage=prod     # republish the site, no redeploy, refused where the live function would not read it
     just beetmania watch --stage=prod    # tail the function's logs
     just beetmania destroy --stage=prod --force
 

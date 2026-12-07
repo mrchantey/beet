@@ -25,7 +25,8 @@
 //!   ..) (and [`RequireCfg`]'s union), and the use
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`EntryDocument`],
-//!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`] and [`Edits`]
+//!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`], [`Edits`] and
+//!   [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out
@@ -60,6 +61,8 @@ mod scene_meta;
 #[cfg(feature = "serde")]
 mod scenes;
 #[cfg(feature = "serde")]
+mod type_schemas;
+#[cfg(feature = "serde")]
 pub use branch::*;
 #[cfg(feature = "serde")]
 pub use home::*;
@@ -76,3 +79,5 @@ pub use runtime::*;
 pub use scene_meta::*;
 #[cfg(feature = "serde")]
 pub use scenes::*;
+#[cfg(feature = "serde")]
+pub use type_schemas::*;
