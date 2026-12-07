@@ -98,7 +98,7 @@ impl RouteTreeBuilder<'_, '_> {
 	/// spawned, while the parent's `Children` is maintained by a deferred
 	/// relationship hook, so descending sees a hierarchy one command flush
 	/// stale — which silently drops the routes most recently added to a router.
-	fn is_at_or_under(&self, entity: Entity, root: Entity) -> bool {
+	pub(crate) fn is_at_or_under(&self, entity: Entity, root: Entity) -> bool {
 		self.ancestors
 			.iter_ancestors_inclusive_once::<ChildOf>(entity)
 			.any(|ancestor| ancestor == root)

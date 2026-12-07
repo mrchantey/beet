@@ -5,7 +5,6 @@ use bevy::platform::sync::LazyLock;
 use bevy::reflect::TypeInfo;
 use bevy::reflect::Typed;
 use core::net::IpAddr;
-use heck::ToKebabCase;
 use heck::ToShoutySnakeCase;
 
 /// Every pre-scene knob a beet process boots from, in one type.
@@ -217,17 +216,10 @@ impl BootstrapConfig {
 	/// `CliServer` dispatches carries what its routes and servers read, never
 	/// `--entry` or `--stage`, which the launch already consumed.
 	pub fn strip(params: &mut RequestParams) {
-		let launch_only = Self::field_names()
-			.filter(|field| {
-				!Self::REQUEST_RANK
-					.contains(&field_name_ext::flag(field).as_str())
-			})
-			.collect::<Vec<_>>();
 		params.retain(|entry| {
-			let root = entry.key.split('.').next().unwrap_or_default();
-			!launch_only
-				.iter()
-				.any(|field| field_name_ext::same_key(field, root))
+			!Self::is_launch_only(
+				entry.key.split('.').next().unwrap_or_default(),
+			)
 		});
 	}
 
@@ -251,10 +243,20 @@ impl BootstrapConfig {
 		format!("BEET_{}", field.to_shouty_snake_case()).into()
 	}
 
-	/// Every argv key a beet launch reads, ie the `entry` of `--entry`, derived
-	/// from the field names.
-	pub fn arg_names() -> impl Iterator<Item = SmolStr> {
-		Self::field_names().map(|field| field.to_kebab_case().into())
+	/// Whether the request `key` names a knob, as its field or its flag, ie
+	/// `store_fork` or `store-fork`, derived from the field names.
+	pub fn is_knob(key: &str) -> bool {
+		Self::field_names().any(|field| field_name_ext::same_key(field, key))
+	}
+
+	/// Whether the request `key` names a launch only knob, one
+	/// [`strip`](Self::strip) removes: every knob but the
+	/// [request rank](Self::REQUEST_RANK) ones.
+	pub fn is_launch_only(key: &str) -> bool {
+		Self::is_knob(key)
+			&& !Self::REQUEST_RANK
+				.iter()
+				.any(|rank| field_name_ext::same_key(rank, key))
 	}
 
 	/// Every environment variable name a beet launch reads, derived from the
@@ -444,7 +446,7 @@ impl BootstrapConfig {
 			if let Some(value) = value {
 				argv.push(SmolStr::from(format!(
 					"--{}={value}",
-					field.to_kebab_case()
+					field_name_ext::flag(field)
 				)));
 			}
 		};
@@ -1041,19 +1043,21 @@ mod test {
 		]);
 	}
 
-	/// The knob names derive from the fields: the kebab flag and the
+	/// The knob names derive from the fields: the field or its flag, and the
 	/// `BEET_` screaming snake variable.
 	#[crate::test]
 	fn names_derive_from_the_fields() {
-		BootstrapConfig::arg_names()
-			.any(|name| name == "store-fork")
-			.xpect_true();
+		BootstrapConfig::is_knob("store-fork").xpect_true();
+		BootstrapConfig::is_knob("store_fork").xpect_true();
+		BootstrapConfig::is_knob("store-forks").xpect_false();
 		BootstrapConfig::env_names()
 			.any(|name| name == "BEET_STORE_FORK")
 			.xpect_true();
 		BootstrapConfig::REQUEST_RANK
 			.iter()
-			.all(|knob| BootstrapConfig::arg_names().any(|name| name == *knob))
+			.all(|knob| BootstrapConfig::is_knob(knob))
 			.xpect_true();
+		BootstrapConfig::is_launch_only("entry").xpect_true();
+		BootstrapConfig::is_launch_only("ssh_port").xpect_false();
 	}
 }

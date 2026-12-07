@@ -771,8 +771,6 @@ mod test {
 			.describe()
 			.xpect_contains("org.beet.branch/todos:main");
 		StoreUri::parse("at://did:plc:aaaaaaaaaaaaaaaaaaaaaaaa/todos#dev")
-			.unwrap()
-			.xmap(|uri| BlobStoreProvider::from_uri(&uri))
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("holds releases alone");

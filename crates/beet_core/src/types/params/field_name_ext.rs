@@ -27,8 +27,10 @@ use crate::prelude::*;
 /// field_name_ext::is_valid("stem__at").xpect_false();
 /// field_name_ext::is_valid("stem-at").xpect_false();
 /// ```
-pub fn is_valid(name: &str) -> bool {
-	let mut chars = name.chars();
+pub fn is_valid(name: &str) -> bool { is_valid_chars(name.chars()) }
+
+/// [`is_valid`] over the characters of a name.
+fn is_valid_chars(mut chars: impl Iterator<Item = char>) -> bool {
 	if !chars.next().is_some_and(|char| char.is_ascii_lowercase()) {
 		return false;
 	}
@@ -90,11 +92,13 @@ pub fn flag(name: &str) -> SmolStr {
 /// its flag spelling, which inverts exactly, so a route's `*run-wasm-args`
 /// capture names the field `run_wasm_args`.
 pub fn same_key(name: &str, key: &str) -> bool {
-	if name == key {
-		return true;
-	}
-	let name = name.replace('-', "_");
-	is_valid(&name) && key.replace('-', "_") == name
+	// compared char by char, since a route's params are matched by it on
+	// every tree rebuild and request
+	let unify = |char: char| if char == '-' { '_' } else { char };
+	name == key
+		|| (name.len() == key.len()
+			&& name.chars().map(unify).eq(key.chars().map(unify))
+			&& is_valid_chars(name.chars().map(unify)))
 }
 
 /// A dotted request path in its flag spelling, ie `stem.stroke-width`.

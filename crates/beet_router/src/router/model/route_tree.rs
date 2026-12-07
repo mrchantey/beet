@@ -66,33 +66,25 @@ impl RouteTree {
 	///
 	/// Returns an error if there are conflicting or duplicate paths.
 	pub fn from_nodes(nodes: Vec<ActionNode>) -> Result<Self> {
+		/// A tree under construction, its children keyed by annotated
+		/// segment beside the segment itself.
 		#[derive(Default)]
 		struct Node {
-			children: HashMap<String, Node>,
+			children: HashMap<String, (PathPatternSegment, Node)>,
 			route: Option<ActionNode>,
-			is_static: Option<bool>,
 		}
 
 		let mut root = Node::default();
-
-		for action_node in &nodes {
-			let path = &action_node.path;
-			let segments = path.iter().cloned().collect::<Vec<_>>();
+		for action_node in nodes {
 			let mut node = &mut root;
-
-			for (idx, seg) in segments.iter().enumerate() {
-				let is_last = idx == segments.len() - 1;
-				let seg_is_static = seg.is_static();
-				let key = seg.to_string_annotated();
-
+			for segment in action_node.path.iter() {
+				let key = segment.to_string_annotated();
 				// check for conflicts at this level
-				for (existing_key, existing_node) in &node.children {
-					let existing_is_static =
-						existing_node.is_static.unwrap_or(true);
-
-					if existing_key != &key
-						&& !seg_is_static && !existing_is_static
-					{
+				for (existing_key, (existing, _)) in &node.children {
+					if existing_key == &key {
+						continue;
+					}
+					if !segment.is_static() && !existing.is_static() {
 						bevybail!(
 							"Path conflict: cannot have multiple dynamic/greedy segments at same level. \
 							Found '{}' and '{}' at the same position",
@@ -100,10 +92,7 @@ impl RouteTree {
 							key
 						);
 					}
-
-					if existing_key != &key
-						&& (seg_is_static != existing_is_static)
-					{
+					if segment.is_static() != existing.is_static() {
 						bevybail!(
 							"Path conflict: cannot mix static and dynamic segments at same level. \
 							Found '{}' and '{}'",
@@ -112,52 +101,41 @@ impl RouteTree {
 						);
 					}
 				}
-
-				node = node.children.entry(key).or_insert_with(|| Node {
-					is_static: Some(seg_is_static),
-					route: None,
-					children: default(),
-				});
-
-				if is_last {
-					Self::assert_unique(node.route.as_ref(), action_node)?;
-					node.route = Some(action_node.clone());
-				}
+				node = &mut node
+					.children
+					.entry(key)
+					.or_insert_with(|| (segment.clone(), Node::default()))
+					.1;
 			}
-
-			// handle root path (empty segments)
-			if segments.is_empty() {
-				Self::assert_unique(node.route.as_ref(), action_node)?;
-				node.route = Some(action_node.clone());
-			}
+			// the node at the path's last segment, or the root for an empty one
+			Self::assert_unique(node.route.as_ref(), &action_node)?;
+			node.route = Some(action_node);
 		}
 
-		/// Recursively build the RouteTree, sorting children by their path.
-		fn build_tree(pattern: PathPattern, node: &Node) -> RouteTree {
-			let mut children: Vec<RouteTree> = node
+		/// Build the [`RouteTree`] at `segments`, children sorted by path.
+		fn build_tree(
+			segments: Vec<PathPatternSegment>,
+			node: Node,
+		) -> Result<RouteTree> {
+			let mut children = node
 				.children
-				.iter()
-				.map(|(key, child_node)| {
-					let segment = PathPatternSegment::new(key);
-					let mut child_segments =
-						pattern.iter().cloned().collect::<Vec<_>>();
+				.into_values()
+				.map(|(segment, child)| {
+					let mut child_segments = segments.clone();
 					child_segments.push(segment);
-					let child_pattern =
-						PathPattern::from_segments(child_segments).unwrap();
-					build_tree(child_pattern, child_node)
+					build_tree(child_segments, child)
 				})
-				.collect();
-
+				.collect::<Result<Vec<_>>>()?;
 			children.sort_by(|a, b| a.path.cmp(&b.path));
-
 			RouteTree {
-				path: pattern,
-				node: node.route.clone(),
+				path: PathPattern::from_segments(segments)?,
+				node: node.route,
 				children,
 			}
+			.xok()
 		}
 
-		build_tree(PathPattern::from_segments(vec![]).unwrap(), &root).xok()
+		build_tree(Vec::new(), root)
 	}
 
 	/// Refuse a second route at a path one url space already answers, naming
@@ -497,6 +475,34 @@ impl core::fmt::Display for RouteTree {
 		inner(self, f)
 	}
 }
+/// How many [`RouteTree`]s were inserted since [`RouteTree::count_rebuilds`],
+/// one per url space rebuilt.
+#[cfg(test)]
+#[derive(Default, Resource)]
+struct RouteTreeRebuilds(usize);
+
+#[cfg(test)]
+impl RouteTree {
+	/// Count every url space rebuilt from here on, read back with
+	/// [`Self::rebuilds`].
+	pub(crate) fn count_rebuilds(world: &mut World) {
+		if !world.contains_resource::<RouteTreeRebuilds>() {
+			world.add_observer(
+				|_: On<Insert<RouteTree>>,
+				 mut rebuilds: ResMut<RouteTreeRebuilds>| {
+					rebuilds.0 += 1;
+				},
+			);
+		}
+		world.insert_resource(RouteTreeRebuilds::default());
+	}
+
+	/// The url spaces rebuilt since [`Self::count_rebuilds`].
+	pub(crate) fn rebuilds(world: &World) -> usize {
+		world.resource::<RouteTreeRebuilds>().0
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;

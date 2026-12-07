@@ -352,7 +352,7 @@ mod test {
 			)
 			.await
 			.unwrap();
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let root = world.spawn(store).id();
 		let entity = world.spawn((declaration, ChildOf(root))).id();
 		world.flush();

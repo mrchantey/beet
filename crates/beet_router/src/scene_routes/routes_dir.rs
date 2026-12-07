@@ -96,14 +96,16 @@ impl RoutesDir {
 	}
 
 	/// Observer: spawn the routes of a landed dir from the package linked
-	/// above it, swapping out any it spawned before.
+	/// above it, swapping out any it spawned before, as one [`WorldBatch`] so
+	/// its url space rebuilds once rather than twice per page.
 	pub(crate) fn spawn_on_insert(
 		ev: On<Insert<RoutesDir>>,
 		mut commands: Commands,
 	) {
 		let entity = ev.entity;
-		commands
-			.queue(move |world: &mut World| Self::spawn_routes(world, entity));
+		commands.queue(move |world: &mut World| {
+			WorldBatch::scoped(world, |world| Self::spawn_routes(world, entity))
+		});
 	}
 
 	/// Observer: a package linked again, ie recompiled by a content reload,
@@ -244,10 +246,10 @@ impl RoutesDir {
 
 	/// Swap `dir`'s routes for the ones just `spawned`: every route a previous
 	/// spawn left (a child carrying a [`PathPattern`] not among them) is
-	/// retired first, then the new set is unhidden, so at no flush do old and
-	/// new paths coexist in the tree (a duplicate fails the rebuild). Runs in
-	/// one world access, so no request observes the window between; a route
-	/// already [`Retired`] by an earlier swap is left to its sweep.
+	/// retired first, then the new set is unhidden, so old and new paths never
+	/// coexist in the tree (a duplicate fails the rebuild). Runs in one world
+	/// access, so no request observes the window between; a route already
+	/// [`Retired`] by an earlier swap is left to its sweep.
 	fn swap_routes(world: &mut World, dir: Entity, spawned: &[Entity]) {
 		let previous = world
 			.entity(dir)
@@ -640,6 +642,35 @@ mod test {
 		title("notes/untitled.md").xpect_none();
 		// only the entry's scene was fetched
 		world.resource::<PrefabCache>().len().xpect_eq(1);
+	}
+
+	/// A dir's pages land as one batch, so respawning them rebuilds the url
+	/// space once, where each page used to rebuild it twice, spawned and
+	/// unhidden.
+	#[beet_core::test]
+	async fn a_respawn_rebuilds_once() {
+		let mut world = world();
+		let pages = (0..10)
+			.map(|index| {
+				(format!("routes/page-{index}.md"), format!("# {index}"))
+			})
+			.collect::<Vec<_>>();
+		let files = pages
+			.iter()
+			.map(|(path, body)| (path.as_str(), body.as_str()))
+			.collect::<Vec<_>>();
+		let root =
+			site(&mut world, r#"<RoutesDir src="routes"/>"#, &files).await;
+		let (dir, declaration) = world
+			.query::<(Entity, &RoutesDir)>()
+			.single(&world)
+			.map(|(dir, declaration)| (dir, declaration.clone()))
+			.unwrap();
+		RouteTree::count_rebuilds(&mut world);
+		world.entity_mut(dir).insert(declaration);
+		world.flush();
+		RouteTree::rebuilds(&world).xpect_eq(1);
+		paths(&world, root).len().xpect_eq(10);
 	}
 
 	/// A page added swaps the routes as the package is linked again: the new page

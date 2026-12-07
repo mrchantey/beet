@@ -145,6 +145,9 @@ pub impl EntityCommands<'_> {
 /// 3. Fire [`SpawnTemplate`] on the root (the post-build boundary).
 /// 4. Drain the pending-dependency set, sweeping [`Ready`] when empty.
 ///
+/// Steps 1 to 3 are one [`WorldBatch`], so what they spawn and reparent
+/// settles once, before anything observing [`Ready`] reads it.
+///
 /// Structured so nested template nodes (the `DynamicTemplate` IR) and future
 /// post-build passes attach at the slot/`SpawnTemplate` boundary without
 /// rewriting this function.
@@ -157,12 +160,27 @@ fn build_root(
 	// middleware's transcluded body, a `SlotChild` portal), to anchor onto the
 	// built layout once it exists.
 	let pre_slot_children = root_slot_children(world, root);
+	let outcome = WorldBatch::scoped(world, |world| {
+		build_and_resolve(world, root, &template, &pre_slot_children)
+	});
+	// step 4: fire Ready when nothing is pending.
+	TemplatePending::drain_dependencies(&mut world.entity_mut(root));
+	outcome
+}
 
+/// Steps 1 to 3 of [`build_root`]: build, resolve slots, fire
+/// [`SpawnTemplate`].
+fn build_and_resolve(
+	world: &mut World,
+	root: Entity,
+	template: &impl Template<Output = ()>,
+	pre_slot_children: &[Entity],
+) -> Result<(), CloneError> {
 	// step 1: build into the root with it exposed as the build root, so a
 	// deferred dependency (asset, include, remote schema) parks its pending id
 	// on it; failures are recorded rather than escaped.
 	let build_result = TemplateBuildRoot::scoped(world, root, |world| {
-		world.entity_mut(root).build_template(&template)
+		world.entity_mut(root).build_template(template)
 	})
 	// step 2: slot resolution, only when the build itself succeeded.
 	.and_then(|()| {
@@ -180,7 +198,7 @@ fn build_root(
 				.entity_mut(root)
 				.get_mut::<TemplatePending>()
 				.unwrap()
-				.defer_slots(pre_slot_children);
+				.defer_slots(pre_slot_children.to_vec());
 			Ok(())
 		} else {
 			// anchor the pre-build slot children onto the built layout's content
@@ -188,7 +206,7 @@ fn build_root(
 			// root template built (clobbering the root's `Children`, or nesting
 			// the content under a tag-less wrapper when the document is
 			// multi-root), then resolve.
-			anchor_pre_slot_children(world, root, &pre_slot_children);
+			anchor_pre_slot_children(world, root, pre_slot_children);
 			SlotTarget::resolve_all(world, root)
 		}
 	});
@@ -205,12 +223,10 @@ fn build_root(
 		}
 	};
 
-	let mut entity = world.entity_mut(root);
 	// step 3: the built signal / post-build phase boundary.
-	entity.trigger(|entity| SpawnTemplate { entity });
-	// step 4: fire Ready when nothing is pending.
-	TemplatePending::drain_dependencies(&mut entity);
-
+	world
+		.entity_mut(root)
+		.trigger(|entity| SpawnTemplate { entity });
 	outcome
 }
 

@@ -190,6 +190,9 @@ impl TemplateBuildRoot {
 	/// content (an include resolving) wraps its `build_template` in it too, so
 	/// dependencies discovered inside the continuation (a nested include) park
 	/// on the *original* root rather than the include site.
+	///
+	/// The build is a [`WorldBatch`], so what it spawns settles once as it
+	/// returns, ie a router's tree rebuilt once for all its routes.
 	pub fn scoped<O>(
 		world: &mut World,
 		root: Entity,
@@ -197,7 +200,7 @@ impl TemplateBuildRoot {
 	) -> O {
 		let previous = world.remove_resource::<TemplateBuildRoot>();
 		world.insert_resource(TemplateBuildRoot(root));
-		let out = func(world);
+		let out = WorldBatch::scoped(world, func);
 		match previous {
 			Some(previous) => world.insert_resource(previous),
 			None => {

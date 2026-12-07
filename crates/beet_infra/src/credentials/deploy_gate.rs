@@ -651,11 +651,10 @@ impl DeployGate {
 		args.params = declared.recognised(&args.params);
 		args.params.retain(|entry| {
 			let root = entry.key.split('.').next().unwrap_or_default();
-			!Self::OWN_PARAMS
-				.into_iter()
-				.map(SmolStr::from)
-				.chain(BootstrapConfig::arg_names())
-				.any(|name| field_name_ext::same_key(&name, root))
+			!(Self::OWN_PARAMS
+				.iter()
+				.any(|name| field_name_ext::same_key(name, root))
+				|| BootstrapConfig::is_knob(root))
 		});
 		let route = args.path.join("/");
 		args.path.clear();

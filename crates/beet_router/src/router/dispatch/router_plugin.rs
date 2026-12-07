@@ -57,6 +57,9 @@ impl Plugin for RouterPlugin {
 		.add_observer(queue_route_tree_rebuild_on_insert::<RouteParams>)
 		.add_observer(queue_route_tree_rebuild_on_insert::<SubtreeParams>)
 		.add_observer(rebuild_route_tree_on_build)
+		// a build's wakes wait for it to end, so its routes rebuild once
+		.init_resource::<DeferredRouteTreeWakes>()
+		.add_observer(rebuild_route_trees_on_batch_end)
 		// a replaced route outlives the swap while a request holds it
 		.add_systems(Update, despawn_idle_retired);
 		// documents read as scenes, and a loaded scene's routes settle their
@@ -508,14 +511,19 @@ struct RebuildWake {
 	namespace: Option<Entity>,
 }
 
-/// Queue one run of [`rebuild_dirty_route_trees`] for `entity`, deferred past
+/// The wakes an open [`WorldBatch`] deferred, rebuilt together as it ends
+/// ([`rebuild_route_trees_on_batch_end`]).
+#[derive(Debug, Default, Resource)]
+struct DeferredRouteTreeWakes(Vec<RebuildWake>);
+
+/// Queue a wake of [`rebuild_dirty_route_trees`] for `entity`, deferred past
 /// whatever structural change triggered it.
 ///
 /// The triggering entity is passed *in* rather than left to be rediscovered by
 /// change detection: several routes commonly join one router in a single
 /// command flush, and every wake in that flush shares one change tick, so only
 /// the first run would see a [`Changed`] filter answer true. Every later
-/// route — in particular the last one added — would then be dropped from the
+/// route, in particular the last one added, would then be dropped from the
 /// tree with nothing left to wake it again.
 fn queue_route_tree_rebuild(commands: &mut Commands, entity: Entity) {
 	queue_route_tree_wake(commands, RebuildWake {
@@ -524,15 +532,42 @@ fn queue_route_tree_rebuild(commands: &mut Commands, entity: Entity) {
 	});
 }
 
-/// Queue one run of [`rebuild_dirty_route_trees`] for `wake`.
+/// Queue `wake`, which rebuilds at once outside a [`WorldBatch`] and waits for
+/// the batch to end inside one.
+///
+/// Bevy applies each command's own commands before the next, so a wake queued
+/// per route still runs once per route: a router of n routes built together
+/// rebuilt its whole tree n times. A build is a batch, so its routes rebuild
+/// their url space once.
 fn queue_route_tree_wake(commands: &mut Commands, wake: RebuildWake) {
 	commands.queue(move |world: &mut World| {
-		if let Ok(Err(err)) =
-			world.run_system_cached_with(rebuild_dirty_route_trees, wake)
-		{
-			world.handle_command_error::<RouteTree>(err);
+		world.resource_mut::<DeferredRouteTreeWakes>().0.push(wake);
+		if !WorldBatch::is_open(world) {
+			rebuild_deferred_route_trees(world);
 		}
 	});
+}
+
+/// Observer rebuilding the trees an ended [`WorldBatch`] deferred.
+fn rebuild_route_trees_on_batch_end(
+	_: On<WorldBatchEnd>,
+	mut commands: Commands,
+) {
+	commands.queue(rebuild_deferred_route_trees);
+}
+
+/// Run [`rebuild_dirty_route_trees`] once over every deferred wake.
+fn rebuild_deferred_route_trees(world: &mut World) {
+	let wakes =
+		core::mem::take(&mut world.resource_mut::<DeferredRouteTreeWakes>().0);
+	if wakes.is_empty() {
+		return;
+	}
+	if let Ok(Err(err)) =
+		world.run_system_cached_with(rebuild_dirty_route_trees, wakes)
+	{
+		world.handle_command_error::<RouteTree>(err);
+	}
 }
 
 /// Recomputes every dirty [`RouteTree`] namespace: the one grouping walk
@@ -540,9 +575,9 @@ fn queue_route_tree_wake(commands: &mut Commands, wake: RebuildWake) {
 /// funnels into, run once per dirty namespace root rather than once per
 /// changed entity.
 ///
-/// `trigger` names the entity whose [`PathPattern`], [`RouteHidden`],
-/// [`RouteParams`] or [`SubtreeParams`] just changed, handed over by the
-/// waking observer.
+/// Each wake names an entity whose [`PathPattern`], [`RouteHidden`],
+/// [`RouteParams`] or [`SubtreeParams`] changed, handed over by the waking
+/// observer, and a batch hands over every wake it deferred.
 /// An insert or a live removal leaves the entity and its ancestry intact, so
 /// [`PathPattern::namespace_root`] answers
 /// and only that namespace is dirty. A despawn does not: by the time this runs
@@ -553,12 +588,12 @@ fn queue_route_tree_wake(commands: &mut Commands, wake: RebuildWake) {
 /// down leaves first, ie a thread a route built for one request, rebuilds
 /// only the url spaces that survive it.
 ///
-/// The [`Changed`] query is the *mutation* half — a path edited in place fires
-/// no insert observer — and is a superset filter only, never the sole source
-/// of dirt: several wakes in one flush share one change tick, so every run
-/// after the first sees it empty.
+/// The [`Changed`] query is the *mutation* half, since a path edited in place
+/// fires no insert observer, and is a superset filter only, never the sole
+/// source of dirt: several wakes in one flush share one change tick, so every
+/// run after the first sees it empty.
 fn rebuild_dirty_route_trees(
-	trigger: In<RebuildWake>,
+	wakes: In<Vec<RebuildWake>>,
 	changed: Query<Entity, Or<(Changed<PathPattern>, Changed<RouteHidden>)>>,
 	all_entities: Query<Entity>,
 	mut builder: RouteTreeBuilder,
@@ -568,24 +603,41 @@ fn rebuild_dirty_route_trees(
 	for entity in changed.iter() {
 		dirty.insert(builder.namespace_of(entity));
 	}
-	// `all_entities` (an unfiltered `Query<Entity>`) is the only reliable
-	// liveness check, since ancestry-based lookups fail alike for "gone" and
-	// for "alive but parentless"/"alive but no `PathPartial`".
-	match (all_entities.contains(trigger.entity), trigger.namespace) {
-		(true, _) => {
-			dirty.insert(builder.namespace_of(trigger.entity));
-		}
-		// a despawn took the route with it, out of the url space it recorded
-		(false, Some(namespace)) => {
-			if all_entities.contains(namespace) {
-				dirty.insert(namespace);
+	let mut sweep = false;
+	for wake in wakes.iter() {
+		// `all_entities` (an unfiltered `Query<Entity>`) is the only reliable
+		// liveness check, since ancestry-based lookups fail alike for "gone"
+		// and for "alive but parentless"/"alive but no `PathPartial`".
+		match (all_entities.contains(wake.entity), wake.namespace) {
+			(true, _) => {
+				dirty.insert(builder.namespace_of(wake.entity));
 			}
+			// a despawn took the route with it, out of the url space it
+			// recorded
+			(false, Some(namespace)) => {
+				if all_entities.contains(namespace) {
+					dirty.insert(namespace);
+				}
+			}
+			// a despawn whose url space is unknown, so sweep every namespace
+			(false, None) => sweep = true,
 		}
-		// a despawn whose url space is unknown, so sweep every namespace
-		(false, None) => dirty.extend(builder.existing_roots()),
+	}
+	if sweep {
+		dirty.extend(builder.existing_roots());
 	}
 
-	for root in dirty {
+	// a url space nested in another dirty one rebuilds with it
+	let outermost = dirty
+		.iter()
+		.copied()
+		.filter(|root| {
+			!dirty.iter().any(|other| {
+				other != root && builder.is_at_or_under(*root, *other)
+			})
+		})
+		.collect::<Vec<_>>();
+	for root in outermost {
 		builder.rebuild_subtree(root)?;
 	}
 	Ok(())
@@ -681,6 +733,31 @@ mod test {
 			.contains::<Unregistered>()
 			.xpect_false();
 		world.entity(root).get::<TemplateError>().xpect_none();
+	}
+
+	/// Routes built together rebuild their url space once, where each used to
+	/// rebuild the whole tree as it landed, quadratic in the routes.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn routes_built_together_rebuild_once() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		RouteTree::count_rebuilds(&mut world);
+		let routes = (0..20)
+			.map(|index| {
+				format!(r#"<Redirect path="page-{index}" redirect="/"/>"#)
+			})
+			.collect::<String>();
+		let body =
+			BsxParser::body(&world, &format!("<Router>{routes}</Router>"))
+				.unwrap();
+		let router = world.spawn_template(body).unwrap().id();
+		world.flush();
+		RouteTree::rebuilds(&world).xpect_eq(1);
+		RouteTree::of(&world, router)
+			.unwrap()
+			.flatten_nodes()
+			.len()
+			.xpect_eq(20);
 	}
 
 	/// The page routes are authored in markup, as an entry declares them, so

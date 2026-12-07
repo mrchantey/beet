@@ -839,7 +839,7 @@ mod test {
 
 	/// A [`RouteHidden`] inserted after the tree was built hides the route from
 	/// dispatch immediately, without a manual rebuild: the insert observer
-	/// wakes the reconciler ([`RouteTree::rebuild_subtree`]), which excludes a
+	/// wakes the reconciler ([`RouteTreeBuilder::rebuild_subtree`]), which excludes a
 	/// hidden route the same way a fresh build always has.
 	#[beet_core::test]
 	async fn late_route_hidden_hides() {

@@ -23,6 +23,7 @@
 //! - [`Installer`], [`TypeInstaller`] - What an [`App`] installs by value or by type
 //! - [`OnSpawn`] - Run logic when entities are spawned
 //! - [`When`] - Conditional system execution
+//! - [`WorldBatch`] - A span of edits whose derived state settles once, at its end
 //!
 //! # Debugging
 //!
@@ -82,6 +83,7 @@ mod pretty_tracing;
 pub mod reflect_ext;
 
 mod when;
+mod world_batch;
 
 pub use ancestor_query::*;
 #[cfg(feature = "bevy_async")]
@@ -115,3 +117,4 @@ pub use subtree_trigger::*;
 ))]
 pub use wake_runner::*;
 pub use when::*;
+pub use world_batch::*;

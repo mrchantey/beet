@@ -97,11 +97,11 @@ impl ParamsQuery<'_, '_> {
 	/// Refuse a param named after a launch only knob, which the process
 	/// request never carries.
 	fn reject_launch_knobs(pattern: &ParamsPattern) -> Result {
-		let Some(item) = pattern.items().iter().find(|item| {
-			let key = item.meta.flag();
-			!BootstrapConfig::REQUEST_RANK.contains(&key.as_str())
-				&& BootstrapConfig::arg_names().any(|knob| knob == key)
-		}) else {
+		let Some(item) = pattern
+			.items()
+			.iter()
+			.find(|item| BootstrapConfig::is_launch_only(item.meta.key()))
+		else {
 			return Ok(());
 		};
 		bevybail!(

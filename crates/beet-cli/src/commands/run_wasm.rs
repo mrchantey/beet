@@ -84,10 +84,7 @@ impl RunWasm {
 		trailing: &[SmolStr],
 	) -> Vec<String> {
 		let mut params = any.undeclared(pattern);
-		params.retain(|entry| {
-			!BootstrapConfig::arg_names()
-				.any(|knob| field_name_ext::same_key(&knob, &entry.key))
-		});
+		params.retain(|entry| !BootstrapConfig::is_knob(&entry.key));
 		let mut args = CliArgs {
 			path: default(),
 			params,
