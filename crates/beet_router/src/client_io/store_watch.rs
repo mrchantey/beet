@@ -303,15 +303,18 @@ mod test {
 	}
 
 	/// A browser's edits: a runtime reading a served package through a fork
-	/// of it writes an edited scene into the fork's local half, quickly, and
-	/// a fresh fork over the same halves reads the edit back in front of the
-	/// published package, which the server holds as it was.
+	/// of it writes an edited scene into the fork's local half, reading only
+	/// the records the edit touches from the server, never walking the
+	/// package, and a fresh fork over the same halves reads the edit back in
+	/// front of the published package, which the server holds as it was.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn an_edit_through_a_served_fork_reads_back() {
 		use beet_scene::prelude::*;
 		let (origin, _) = serve_package(CARDS).await;
-		let upstream = BlobStore::new(HttpStore::new(origin.push("package")));
+		let counting =
+			CountingBlobStore::new(HttpStore::new(origin.push("package")));
+		let upstream = BlobStore::new(counting.clone());
 		let local = BlobStore::temp();
 		let fork =
 			|| BlobStore::new(StoreFork::new(local.clone(), upstream.clone()));
@@ -329,7 +332,16 @@ mod test {
 		.unwrap()
 		.expect("the served package holds its compiled form");
 		let original = linked.package().scene(&card).unwrap().1;
-		let start = Instant::now();
+		// a walk of the package is a listing, and an edit reads only the
+		// records it touches, so fewer objects than the package holds
+		let objects = upstream.list().await.unwrap().len();
+		let listings = |counting: &CountingBlobStore| {
+			[BlobOp::List, BlobOp::ListDir, BlobOp::ListStats]
+				.map(|op| counting.calls(op))
+				.into_iter()
+				.sum::<usize>()
+		};
+		let (listed, read) = (listings(&counting), counting.calls(BlobOp::Get));
 		let edited = linked
 			.write_scene(
 				DocParsers::of(&world).types(),
@@ -338,7 +350,8 @@ mod test {
 			)
 			.await
 			.unwrap();
-		(start.elapsed() < Duration::from_secs(2)).xpect_true();
+		listings(&counting).xpect_eq(listed);
+		(counting.calls(BlobOp::Get) - read < objects).xpect_true();
 		edited.xpect_not_eq(original.clone());
 		entry_build::open_compiled(
 			&fork(),

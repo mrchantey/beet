@@ -51,9 +51,10 @@ impl SidebarNode {
 
 /// A collapsible navigation tree, styled by `nav`/`details`/`summary` rules.
 ///
-/// `nodes` is the tree to render. Each branch becomes a `<details>` (open when
-/// its node is `expanded`); leaves become `<a>` links, marked `aria-current`
-/// when `active`.
+/// `nodes` is the tree to render, a `<ul>` of root items under the `<nav>`,
+/// each level a list like the root. Each branch becomes a `<details>` (open
+/// when its node is `expanded`); leaves become `<a>` links, marked
+/// `aria-current` when `active`.
 ///
 /// Ships its own [`SidebarScript`]: on both targets the rail collapses below
 /// [`classes::SIDEBAR_BREAKPOINT_PX`] and is toggled by a [`MenuButton`] in the
@@ -71,7 +72,7 @@ pub fn Sidebar(nodes: Vec<SidebarNode>) -> impl Bundle {
 		.collect();
 	rsx! {
 		<nav id="sidebar" {Classes::new([classes::SIDEBAR, classes::PRINT_HIDDEN])}>
-			{items}
+			<ul {Classes::new([classes::SIDEBAR_LIST])}>{items}</ul>
 			<SidebarScript/>
 		</nav>
 	}

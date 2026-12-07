@@ -32,7 +32,8 @@ pub const SIDEBAR_CARET_CLOSED: ClassName = ClassName::new_static("sidebar-caret
 /// The label/link of a `<summary>` branch row, grown to fill the row so its
 /// (active) highlight reaches the right-hand caret.
 pub const SIDEBAR_BRANCH: ClassName = ClassName::new_static("sidebar-branch");
-/// A nested `<ul>` of sidebar items, with no list block spacing.
+/// A `<ul>` of sidebar items, the root list or a group's, with no list block
+/// spacing.
 pub const SIDEBAR_LIST: ClassName = ClassName::new_static("sidebar-list");
 /// A non-root sidebar item, indented one level under its parent group.
 pub const SIDEBAR_ITEM: ClassName = ClassName::new_static("sidebar-item");
@@ -144,8 +145,9 @@ pub fn sidebar_caret_collapsed() -> Rule {
 		.with_value(common_props::TransformProp, Transform::Rotate(-90.))
 }
 
-/// Nested sidebar `<ul>` - drops the prose list's block spacing so the tree's
-/// rows sit flush (overriding the `ul` block-gap margin on both targets).
+/// Sidebar `<ul>`, the root list and each group's - drops the prose list's
+/// block spacing so the tree's rows sit flush (overriding the `ul` block-gap
+/// margin on both targets).
 pub fn sidebar_list() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_LIST))

@@ -1,0 +1,306 @@
+//! [`CountingBlobStore`]: a store counting the operations made on it.
+use crate::prelude::*;
+use alloc::sync::Arc;
+use beet_core::prelude::*;
+use bytes::Bytes;
+use core::sync::atomic::AtomicUsize;
+use core::sync::atomic::Ordering;
+
+/// A store serving every operation from the provider it wraps and counting
+/// each by its [`BlobOp`]: for a test bounding the work a path does by what
+/// it asks of a store, never by how long it takes.
+///
+/// Its counts are shared by every clone and every scope of it
+/// ([`with_subdir`](BlobProvider::with_subdir), [`base`](BlobProvider::base)),
+/// so a test keeps a clone and reads what a runtime holding another did.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # async_ext::block_on(async {
+/// let counting = CountingBlobStore::new(InMemoryBlobStore::new());
+/// let store = BlobStore::new(counting.clone());
+/// store.insert(&fwd_path!("a.txt"), "a").await?;
+/// store.get(&fwd_path!("a.txt")).await?;
+/// counting.calls(BlobOp::Insert).xpect_eq(1);
+/// counting.total_calls().xpect_eq(2);
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
+/// ```
+pub struct CountingBlobStore {
+	/// The provider every operation reaches.
+	inner: Box<dyn BlobProvider>,
+	/// How many times each operation was called, failed or not.
+	calls: Arc<[AtomicUsize; BlobOp::COUNT]>,
+	/// Whether each write yields once before it lands, as a write to a file
+	/// would, so concurrent writers interleave.
+	yield_writes: bool,
+}
+
+/// An operation of a [`BlobProvider`] a [`CountingBlobStore`] counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlobOp {
+	/// [`BlobProvider::insert`].
+	Insert,
+	/// [`BlobProvider::insert_file`].
+	InsertFile,
+	/// [`BlobProvider::insert_if`].
+	InsertIf,
+	/// [`BlobProvider::get`].
+	Get,
+	/// [`BlobProvider::get_file`].
+	GetFile,
+	/// [`BlobProvider::get_versioned`].
+	GetVersioned,
+	/// [`BlobProvider::exists`].
+	Exists,
+	/// [`BlobProvider::stat`].
+	Stat,
+	/// [`BlobProvider::size`].
+	Size,
+	/// [`BlobProvider::list`].
+	List,
+	/// [`BlobProvider::list_dir`].
+	ListDir,
+	/// [`BlobProvider::list_stats`].
+	ListStats,
+	/// [`BlobProvider::store_is_empty`].
+	IsEmpty,
+	/// [`BlobProvider::remove`].
+	Remove,
+	/// [`BlobProvider::remove_if`].
+	RemoveIf,
+}
+
+impl BlobOp {
+	const COUNT: usize = 15;
+}
+
+impl Clone for CountingBlobStore {
+	fn clone(&self) -> Self { self.scoped(self.inner.box_clone()) }
+}
+
+impl CountingBlobStore {
+	/// The objects of `inner`, counting from zero.
+	pub fn new(inner: impl BlobProvider) -> Self {
+		Self {
+			inner: Box::new(inner),
+			calls: default(),
+			yield_writes: false,
+		}
+	}
+
+	/// Yield once before each write lands, as a write to a file would, so
+	/// writers racing through one handle interleave.
+	pub fn with_yielding_writes(mut self) -> Self {
+		self.yield_writes = true;
+		self
+	}
+
+	/// How many times `op` was called, failed or not.
+	pub fn calls(&self, op: BlobOp) -> usize {
+		self.calls[op as usize].load(Ordering::SeqCst)
+	}
+
+	/// How many operations were called, of every kind.
+	pub fn total_calls(&self) -> usize {
+		self.calls
+			.iter()
+			.map(|calls| calls.load(Ordering::SeqCst))
+			.sum()
+	}
+
+	/// This store's counts over another provider, ie a scope of its own.
+	fn scoped(&self, inner: Box<dyn BlobProvider>) -> Self {
+		Self {
+			inner,
+			calls: self.calls.clone(),
+			yield_writes: self.yield_writes,
+		}
+	}
+
+	/// Count a call of `op`.
+	fn call(&self, op: BlobOp) {
+		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+	}
+
+	/// Count a write of `op`, yielding first where writes yield.
+	fn write<T: 'static + Send>(
+		&self,
+		op: BlobOp,
+		write: SendBoxedFuture<Result<T>>,
+	) -> SendBoxedFuture<Result<T>> {
+		self.call(op);
+		match self.yield_writes {
+			true => Box::pin(async move {
+				async_ext::yield_now().await;
+				write.await
+			}),
+			false => write,
+		}
+	}
+}
+
+impl StoreBackend for CountingBlobStore {
+	fn id(&self) -> &'static str { self.inner.id() }
+	fn describe(&self) -> String {
+		format!("counting {}", self.inner.describe())
+	}
+	fn region(&self) -> Option<String> { self.inner.region() }
+	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
+		self.inner.store_exists()
+	}
+	fn store_create(&self) -> SendBoxedFuture<Result> {
+		self.inner.store_create()
+	}
+	fn store_remove(&self) -> SendBoxedFuture<Result> {
+		self.inner.store_remove()
+	}
+}
+
+impl BlobProvider for CountingBlobStore {
+	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
+	fn with_subdir(&self, path: FwdPath) -> Box<dyn BlobProvider> {
+		Box::new(self.scoped(self.inner.with_subdir(path)))
+	}
+	fn base(&self) -> Box<dyn BlobProvider> {
+		Box::new(self.scoped(self.inner.base()))
+	}
+	fn rebase(
+		&self,
+		entry_name: &FwdPath,
+		root: &SmolPath,
+	) -> Result<(Box<dyn BlobProvider>, FwdPath)> {
+		let (inner, entry_name) = self.inner.rebase(entry_name, root)?;
+		(
+			Box::new(self.scoped(inner)) as Box<dyn BlobProvider>,
+			entry_name,
+		)
+			.xok()
+	}
+	fn root_key(&self) -> SmolStr { self.inner.root_key() }
+	fn subdir(&self) -> FwdPath { self.inner.subdir() }
+	fn watch_dir(&self) -> Option<AbsPath> { self.inner.watch_dir() }
+	fn base_dir(&self) -> Option<AbsPath> { self.inner.base_dir() }
+	fn did_change(&self, event: &BlobEvent) -> bool {
+		self.inner.did_change(event)
+	}
+	fn matches_object(&self, event: &BlobEvent, path: &FwdPath) -> bool {
+		self.inner.matches_object(event, path)
+	}
+	fn store_is_empty(&self) -> SendBoxedFuture<Result<bool>> {
+		self.call(BlobOp::IsEmpty);
+		self.inner.store_is_empty()
+	}
+	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
+		self.write(BlobOp::Insert, self.inner.insert(path, body))
+	}
+	#[cfg(feature = "std")]
+	fn insert_file(
+		&self,
+		path: &FwdPath,
+		file: &AbsPath,
+	) -> SendBoxedFuture<Result> {
+		self.write(BlobOp::InsertFile, self.inner.insert_file(path, file))
+	}
+	fn list(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
+		self.call(BlobOp::List);
+		self.inner.list()
+	}
+	fn list_dir(&self, path: &FwdPath) -> SendBoxedFuture<Result<BlobDir>> {
+		self.call(BlobOp::ListDir);
+		self.inner.list_dir(path)
+	}
+	fn get(&self, path: &FwdPath) -> SendBoxedFuture<Result<Bytes>> {
+		self.call(BlobOp::Get);
+		self.inner.get(path)
+	}
+	#[cfg(feature = "std")]
+	fn get_file(
+		&self,
+		path: &FwdPath,
+		file: &AbsPath,
+	) -> SendBoxedFuture<Result> {
+		self.call(BlobOp::GetFile);
+		self.inner.get_file(path, file)
+	}
+	fn local_path(&self, path: &FwdPath) -> Option<AbsPath> {
+		self.inner.local_path(path)
+	}
+	fn exists(&self, path: &FwdPath) -> SendBoxedFuture<Result<bool>> {
+		self.call(BlobOp::Exists);
+		self.inner.exists(path)
+	}
+	fn remove(&self, path: &FwdPath) -> SendBoxedFuture<Result> {
+		self.write(BlobOp::Remove, self.inner.remove(path))
+	}
+	fn conditional_writes(&self) -> bool { self.inner.conditional_writes() }
+	fn get_versioned(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
+		self.call(BlobOp::GetVersioned);
+		self.inner.get_versioned(path)
+	}
+	fn insert_if(
+		&self,
+		path: &FwdPath,
+		body: Bytes,
+		condition: BlobCondition,
+	) -> SendBoxedFuture<Result<BlobVersion>> {
+		self.write(
+			BlobOp::InsertIf,
+			self.inner.insert_if(path, body, condition),
+		)
+	}
+	fn remove_if(
+		&self,
+		path: &FwdPath,
+		condition: BlobCondition,
+	) -> SendBoxedFuture<Result> {
+		self.write(BlobOp::RemoveIf, self.inner.remove_if(path, condition))
+	}
+	fn stat(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<BlobStat>>> {
+		self.call(BlobOp::Stat);
+		self.inner.stat(path)
+	}
+	fn size(&self, path: &FwdPath) -> SendBoxedFuture<Result<Option<u64>>> {
+		self.call(BlobOp::Size);
+		self.inner.size(path)
+	}
+	fn list_stats(&self) -> SendBoxedFuture<Result<Vec<(FwdPath, BlobStat)>>> {
+		self.call(BlobOp::ListStats);
+		self.inner.list_stats()
+	}
+	fn empty_links(&self) -> SendBoxedFuture<Result<Vec<FwdPath>>> {
+		self.inner.empty_links()
+	}
+	fn public_url(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<String>>> {
+		self.inner.public_url(path)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A scope's calls count toward the store it was scoped from.
+	#[beet_core::test]
+	async fn scopes_share_counts() {
+		let counting = CountingBlobStore::new(InMemoryBlobStore::new());
+		let docs =
+			BlobStore::new(counting.clone()).with_subdir(fwd_path!("docs"));
+		docs.insert(&fwd_path!("a.md"), "a").await.unwrap();
+		docs.list().await.unwrap();
+		counting.calls(BlobOp::Insert).xpect_eq(1);
+		counting.calls(BlobOp::List).xpect_eq(1);
+		counting.calls(BlobOp::Get).xpect_eq(0);
+	}
+}

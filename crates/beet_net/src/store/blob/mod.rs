@@ -13,11 +13,16 @@ mod in_memory_blob_store;
 // core.
 mod store_fork;
 mod store_path;
+// a store counting the operations made on it, for tests bounding work by calls
+#[cfg(any(test, feature = "testing"))]
+mod counting_blob_store;
 pub use blob::*;
 pub use blob_event::*;
 pub use blob_provider::*;
 pub use blob_store::*;
 pub use blob_sync::*;
+#[cfg(any(test, feature = "testing"))]
+pub use counting_blob_store::*;
 pub use in_memory_blob_store::*;
 pub use store_fork::*;
 pub use store_path::*;
