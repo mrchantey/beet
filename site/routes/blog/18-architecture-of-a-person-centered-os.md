@@ -1,20 +1,43 @@
 +++
-title = "Anatomy of a Malleable™ OS"
+title = "Architecture of a person-centered OS"
 description = "A malleable system must bend as far as possible but never ever break."
 tags = ["malleable-software", "atproto"]
 created = "2026-11-24"
 authors = ["Pete Hayman"]
 
 [RouteMeta]
-slug = "anatomy-of-a-malleable-os"
+slug = "architecture-of-a-person-centered-os"
 visibility = "draft"
 +++
 
-Beet is now a person-centered Operating System, a single place for us to work with our data. While it doesn't yet have an ISO or android fork, the plan is very much to abstract over any hardware the user happens to be using at the time, providing all the data and software they need to accomplish their task. The three big ideas that make this a practical and powerful reality are hardware abstractions, documents as scenes and a unified package system.
 
-## People not hardware
+About ten years ago I was exploring the usage of humanoid robots in aged care, and my facility at the time was undergoing a paradigm shift called *person-centered care*. Rigid schedules were being replaced with personalized care. The priorities of the facility, and sometimes even the doctor, were being demoted in favor of the wants and needs of the individuals they serve.
 
-An OS is the bridge between the user and the system. Originally there was one device shared by many users, but these days the inverse is more common with each user frequently switching between desktop, mobile and web contexts, each with its own siloed OS driven opinions on how data and software works.
+An operating system is a bridge between task and machine, we provide 'what' needs doing and the OS manages exactly 'how' to do it. Operating systems based on a principles that determine who the main character in the story is.
+
+## Machine-centered
+
+The first operating systems didn't have users, just anonymous tasks ran as pure functions, with all inputs supplied and no outputs retained after printing. The role was simply one of coreagraphing the machine.
+
+## Platform-centered
+
+In 2008 Apple saw an opportunity to shift the center from the needs of the machine to the needs of the company.
+
+
+Things look very different these days, an everyday task like checking your calendar spans many services.
+
+
+
+Traditionally the machine has been a single device with a single layer of abstraction: the Commodore 64 terminal, the iOS app launcher, the Windows GUI. The cloud made the browser feel like an OS in its own right,
+
+The browser changed things a bit, with our data now living in 'the cloud'.
+
+These days we frequently find ourselves switching between devices.
+
+Docker, Urbit, NixOS
+
+
+Originally there was one device shared by many users, but these days the inverse is more common with each user frequently switching between desktop, mobile and web contexts, each with its own siloed OS driven opinions on how data and software works.
 
 ```mermaid
 flowchart LR
@@ -71,9 +94,12 @@ If it breaks its brittle. It breaks and then gets taped together real quick afte
 
 Arch linux is probably about as close as you can get in the current paradigm. The everything-is-a-file system of UNIX combined with a standardized location for config files of all components including the compositor and shell gives agents everything they need to make sweeping adjustments and fix any issues before even detected by the user. But this is a malleable system wrapping a very brittle system
 
+This is why, despite being my daily driver I don't consider Omarchy malleable in the sense of [Malleable Software™](https://www.inkandswitch.com/essay/malleable-software/). 
 
-This is why, despite being my favorite currently available, I don't consider Omarchy malleable in the sense of [Malleable Software™](https://www.inkandswitch.com/essay/malleable-software/). 
 
+
+
+Beet is now a person-centered Operating System, a single place for us to work with our data. While it doesn't yet have an ISO or android fork, the plan is very much to abstract over any hardware the user happens to be using at the time, providing all the data and software they need to accomplish their task. The three big ideas that make this a practical and powerful reality are hardware abstractions, documents as scenes and a unified package system.
 
 
 ## References
