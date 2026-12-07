@@ -533,53 +533,63 @@ pub(crate) fn activate_on_insert(
 	mut commands: Commands,
 ) {
 	let site = ev.entity;
-	let author = authors.map(|author| author.site);
-	commands.queue(move |world: &mut World| -> Result {
-		let Some(instance) = world
-			.get_entity(site)
-			.ok()
-			.and_then(|entity| entity.get::<Instance>().cloned())
-		else {
-			return Ok(());
-		};
-		if is_held(world, site) {
-			return Ok(());
-		}
-		let document = instance.document;
-		let label = format!("<Instance document=\"{document}\">");
-		let linked = match world
-			.with_state::<LinkedPackageQuery, _>(|packages| packages.get(site))
-		{
-			Ok(linked) => linked,
-			Err(err) => {
-				fail(world, site, bevyhow!("{label}: {err}"));
-				return Ok(());
-			}
-		};
-		match linked.held(world, &document) {
-			// a build reports its own failure; the document's is the tree's
-			Ok(Some(prefab)) => {
-				if let Err(err) =
-					Activation::activate(world, site, &prefab, author)
-				{
-					fail(world, site, err);
-				}
-			}
-			Ok(None) => {
-				let guard = TemplatePending::park_content(world, site, label);
-				world.entity_mut(site).run_async_local(
-					async move |entity: AsyncEntity| {
-						activate_when_loaded(
-							entity, linked, document, author, guard,
-						)
-						.await
-					},
-				);
-			}
-			Err(err) => fail(world, site, bevyhow!("{label}: {err}")),
-		}
-		Ok(())
+	// a use is never its own author: a document whose root is a use builds
+	// it onto the site it is activated at, ie a page's root
+	let author = authors
+		.map(|author| author.site)
+		.filter(|author| *author != site);
+	commands.queue(move |world: &mut World| {
+		// its spreads land first, ie the `RequestProps` its props resolve by
+		EntityBuild::when_whole(world, site, move |world| {
+			activate_site(world, site, author)
+		});
 	});
+}
+
+/// Activate the use at `site`, authored at `author`, unless a prefab holds
+/// it or it is gone.
+fn activate_site(world: &mut World, site: Entity, author: Option<Entity>) {
+	let Some(instance) = world
+		.get_entity(site)
+		.ok()
+		.and_then(|entity| entity.get::<Instance>().cloned())
+	else {
+		return;
+	};
+	if is_held(world, site) {
+		return;
+	}
+	let document = instance.document;
+	let label = format!("<Instance document=\"{document}\">");
+	let linked = match world
+		.with_state::<LinkedPackageQuery, _>(|packages| packages.get(site))
+	{
+		Ok(linked) => linked,
+		Err(err) => {
+			return fail(world, site, bevyhow!("{label}: {err}"));
+		}
+	};
+	match linked.held(world, &document) {
+		// a build reports its own failure; the document's is the tree's
+		Ok(Some(prefab)) => {
+			if let Err(err) = Activation::activate(world, site, &prefab, author)
+			{
+				fail(world, site, err);
+			}
+		}
+		Ok(None) => {
+			let guard = TemplatePending::park_content(world, site, label);
+			world.entity_mut(site).run_async_local(
+				async move |entity: AsyncEntity| {
+					activate_when_loaded(
+						entity, linked, document, author, guard,
+					)
+					.await
+				},
+			);
+		}
+		Err(err) => fail(world, site, bevyhow!("{label}: {err}")),
+	}
 }
 
 /// Whether `entity` is content of a prefab, which clones it rather than

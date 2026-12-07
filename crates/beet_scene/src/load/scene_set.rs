@@ -22,6 +22,9 @@ pub(crate) struct SceneSet {
 	/// closed over everything it reaches, and the blob alone for a plain
 	/// file.
 	pub dependency_sets: BTreeMap<FwdPath, LoadSet>,
+	/// Each dependency's document in reach, by that name, with its package
+	/// record, which holds what that package's compile derived of it.
+	pub dependencies: BTreeMap<FwdPath, DependencyDocument>,
 }
 
 impl SceneSet {
@@ -432,9 +435,8 @@ impl SceneSet {
 		sets.xok()
 	}
 
-	/// Run every [`PackageMeta`] a scene of this package carries onto the
-	/// package's meta entity in `world`, in path then key order.
-	#[cfg(feature = "compile")]
+	/// Run every registered [`PackageMeta`] once onto the package's meta
+	/// entity in `world`, in type path order, `documents` this package's.
 	pub fn apply_package_meta(
 		&self,
 		world: &mut World,
@@ -442,30 +444,29 @@ impl SceneSet {
 		documents: &[FwdPath],
 		meta: Entity,
 	) -> Result {
-		for document in documents {
-			let Some(record) = self.records.get(document) else {
-				continue;
-			};
-			let applies = record
-				.components()
-				.filter_map(|(nsid, _)| {
-					ReflectLexiconDef::registration(registry, nsid)
+		let mut applies = registry
+			.iter_with_data::<ReflectPackageMeta>()
+			.map(|(registration, apply)| {
+				(registration.type_info().type_path(), apply.clone())
+			})
+			.collect::<Vec<_>>();
+		applies.sort_by_key(|(path, _)| *path);
+		for (path, apply) in applies {
+			apply
+				.apply(&mut PackageMetaContext {
+					world,
+					files: &self.files,
+					documents,
+					scenes: &self.records,
+					dependencies: &self.dependencies,
+					meta,
 				})
-				.filter_map(|registration| {
-					registration.data::<ReflectPackageMeta>().cloned()
-				})
-				.collect::<Vec<_>>();
-			for apply in applies {
-				apply
-					.apply(&mut PackageMetaContext {
-						world,
-						files: &self.files,
-						scenes: &self.records,
-						document,
-						meta,
-					})
-					.map_err(|err| bevyhow!("{document}: {err}"))?;
-			}
+				.map_err(|err| {
+					bevyhow!(
+						"{}: {err}",
+						path.rsplit("::").next().unwrap_or(path)
+					)
+				})?;
 		}
 		Ok(())
 	}

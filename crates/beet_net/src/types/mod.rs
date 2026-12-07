@@ -54,6 +54,8 @@ mod param_pattern;
 pub use param_pattern::*;
 mod route_params;
 pub use route_params::*;
+mod request_inputs;
+pub use request_inputs::*;
 mod request_props;
 pub use request_props::*;
 mod route_inputs;

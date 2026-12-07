@@ -32,6 +32,7 @@ impl Imports {
 		let entry = self.0.entry(path).or_insert(edge);
 		entry.kind = entry.kind.min(edge.kind);
 		entry.instance |= edge.instance;
+		entry.rendered |= edge.rendered;
 	}
 }
 
@@ -49,6 +50,11 @@ pub struct ImportEdge {
 	#[serde(default)]
 	#[reflect(@OnMissing::Zero)]
 	pub instance: bool,
+	/// Whether an [`Instance`] outside every `<template>` names it, so it
+	/// renders with this document rather than as a clone per use: the edges
+	/// what a document reads as it renders is found through.
+	#[serde(default)]
+	pub rendered: bool,
 }
 
 /// How a use reaches its target, set by the components beside the

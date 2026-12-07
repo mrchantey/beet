@@ -95,9 +95,11 @@ impl LinkedPackage {
 			heads: shown.heads.clone(),
 		})?;
 
-		// what one edit moves of the package meta
-		let set = record.scene_set(path, scene).await?;
+		// what one edit moves of the package meta: the load sets, and all a
+		// package meta derives, as a compile derives it
+		let mut set = record.scene_set(path, scene).await?;
 		record.relink_load_sets(&set, path)?;
+		let derived = record.derive_package_meta(types, &mut set, self);
 		let scenes = record.body.get::<Scenes>()?;
 		let reads = set
 			.edit_readers(&edits)
@@ -119,6 +121,15 @@ impl LinkedPackage {
 		.collect::<alloc::collections::BTreeMap<_, _>>();
 		let mut diagnostics =
 			set.edit_diagnostics(types, &edits, &scenes, &read)?;
+		if let Err(err) = derived {
+			diagnostics.entry(path.clone()).or_default().push(
+				format!(
+					"{path}: {err}, so the package keeps the meta it had \
+					 before the edit"
+				)
+				.into(),
+			);
+		}
 		if let Some(refused) = refused {
 			diagnostics.entry(path.clone()).or_default().insert(
 				0,
@@ -324,6 +335,7 @@ impl BranchRecordEdit {
 			records,
 			files: self.body.try_get::<Files>()?.unwrap_or_default(),
 			dependency_sets: default(),
+			dependencies: default(),
 		}
 		.xok()
 	}
@@ -363,6 +375,64 @@ impl BranchRecordEdit {
 			load_sets.0.insert(root, next);
 		}
 		self.body.insert(&load_sets)?;
+		Ok(())
+	}
+
+	/// Derive every [`PackageMeta`] again over `set`, the scenes as the edit
+	/// leaves them, each dependency's document in reach read through
+	/// `linked`, replacing what the record held: what a compile derives, so
+	/// an edit moves it as a compile would. The record is untouched where a
+	/// derivation refuses.
+	fn derive_package_meta(
+		&mut self,
+		types: &AppTypeRegistry,
+		set: &mut SceneSet,
+		linked: &LinkedPackage,
+	) -> Result {
+		let documents =
+			self.body.get::<Scenes>()?.0.into_keys().collect::<Vec<_>>();
+		let targets = set
+			.records
+			.values()
+			.filter_map(|record| record.try_get::<Imports>().ok().flatten())
+			.flat_map(|imports| imports.0.into_keys())
+			.filter(|target| !set.records.contains_key(target))
+			.collect::<alloc::collections::BTreeSet<_>>();
+		for target in targets {
+			let Ok((owner, local)) =
+				linked.locate(&DocPath::from(target.clone()))
+			else {
+				continue;
+			};
+			if owner.key() == linked.key() {
+				continue;
+			}
+			let (file, _) = owner.package().scene(&local)?;
+			set.dependencies.insert(target, DependencyDocument {
+				file,
+				package: alloc::sync::Arc::new(owner.package().body().clone()),
+			});
+		}
+		let registry = types.read();
+		let mut world = World::new();
+		world.insert_resource(types.clone());
+		let meta = world.spawn_empty().id();
+		set.apply_package_meta(&mut world, &registry, &documents, meta)?;
+		let derived = SceneMetaHoist::record_of(
+			&world,
+			&registry,
+			meta,
+			PackageRecord::COLLECTION,
+		)?;
+		for (registration, _) in registry.iter_with_data::<ReflectPackageMeta>()
+		{
+			if let Some(lexicon) = registration.data::<ReflectLexiconDef>() {
+				self.body.remove(lexicon.nsid());
+			}
+		}
+		for (nsid, value) in derived.components() {
+			self.body.insert_value(nsid.clone(), value.clone());
+		}
 		Ok(())
 	}
 
@@ -536,5 +606,86 @@ mod test {
 			.body_cid()
 			.unwrap()
 			.xpect_eq(published);
+	}
+
+	/// An edit moves what a package meta derives, as a compile would: a page
+	/// edited to read the request declares it, with no compile between.
+	#[beet_core::test]
+	async fn an_edit_moves_the_package_meta() {
+		let world = (
+			AsyncPlugin,
+			DocumentPlugin,
+			SceneStorePlugin,
+			|app: &mut App| {
+				app.register_type::<RequestProps>()
+					.register_type::<RequestUses>()
+					.register_type::<RequestInputs>();
+			},
+		)
+			.into_world();
+		let parsers = DocParsers::of(&world).clone();
+		let store = BlobStore::temp();
+		for (path, text) in [
+			(
+				"Card.bsx",
+				r#"<StringField name="title"/><h2>{@prop:title}</h2>"#,
+			),
+			(
+				"page.bsx",
+				r#"<Instance document="./Card" props={{title:"Hi"}}/>"#,
+			),
+			("main.bsx", "<Fragment/>"),
+		] {
+			store
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+		}
+		let name = PackageCompiler::new(
+			parsers.clone(),
+			PackageLoader::local_pds(&store),
+		)
+		.compile(&store, &fwd_path!("main.bsx"))
+		.await
+		.unwrap()
+		.package
+		.name;
+		let open = async || {
+			LinkedPackage::open(
+				PackageLoader::new(
+					PackageLoader::local_pds(&store)
+						.package_space(name.as_str())
+						.unwrap(),
+				),
+				&name,
+				&PackageVariant::Branch(BranchName::MAIN),
+			)
+			.await
+			.unwrap()
+		};
+		let inputs = |linked: &LinkedPackage| {
+			linked.package().body().try_get::<RequestInputs>().unwrap()
+		};
+		inputs(&open().await).xpect_none();
+		let body = parsers
+			.body(&MediaBytes::new_bsx(
+				// an editor's body holds its references completed
+				r#"<Instance document="Card.bsx" props={{title:"Hi"}} {RequestProps}/>"#,
+			))
+			.unwrap();
+		open()
+			.await
+			.write_scene(parsers.types(), &fwd_path!("page.bsx"), &body)
+			.await
+			.unwrap();
+		inputs(&open().await)
+			.unwrap()
+			.get(&fwd_path!("page.bsx"))
+			.unwrap()
+			.fields
+			.iter()
+			.map(|field| field.key.as_str().to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["title".to_string()]);
 	}
 }

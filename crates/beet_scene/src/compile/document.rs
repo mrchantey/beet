@@ -255,6 +255,7 @@ impl CompiledDocument {
 		let mut imports = Imports::default();
 		let mut uses = Vec::new();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
+		let held = SceneMetaHoist::held(&registry, &body);
 		for (key, entity) in body.entities.iter_mut() {
 			Self::resolve_entity(
 				&registry,
@@ -263,6 +264,7 @@ impl CompiledDocument {
 				path,
 				key,
 				entity,
+				held.contains(key),
 				&mut imports,
 				&mut uses,
 			)
@@ -389,7 +391,7 @@ impl CompiledDocument {
 		registry: &TypeRegistry,
 		body: &SceneBody,
 	) -> Result<Vec<(EntityKey, FieldPath)>> {
-		let held = Self::held(registry, body);
+		let held = SceneMetaHoist::held(registry, body);
 		let fields = SceneMetaHoist::components::<FieldRef>(registry, body)?
 			.into_iter()
 			.filter(|(_, field)| field.document == DocumentPath::Props)
@@ -422,52 +424,6 @@ impl CompiledDocument {
 			.collect()
 	}
 
-	/// The key of every entity under a [`Prefab`], a `<template>` whose rows
-	/// scope their own reads.
-	fn held(registry: &TypeRegistry, body: &SceneBody) -> HashSet<EntityKey> {
-		let parents = body
-			.entities
-			.iter()
-			.filter_map(|(key, entity)| {
-				entity
-					.iter()
-					.find_map(|(name, value)| {
-						DynamicTemplate::registration(registry, name)
-							.filter(|registration| {
-								registration.type_info().is::<ChildOf>()
-									|| registration
-										.type_info()
-										.is::<AttributeOf>()
-							})
-							.and_then(|_| EntityKey::of_reference(value))
-					})
-					.map(|parent| (key.clone(), parent))
-			})
-			.collect::<HashMap<_, _>>();
-		let prefabs = body
-			.entities
-			.iter()
-			.filter(|(_, entity)| {
-				SceneMetaHoist::holds::<Prefab>(registry, entity)
-			})
-			.map(|(key, _)| key.clone())
-			.collect::<HashSet<_>>();
-		body.entities
-			.keys()
-			.filter(|key| {
-				let mut next = parents.get(*key);
-				while let Some(parent) = next {
-					if prefabs.contains(parent) {
-						return true;
-					}
-					next = parents.get(parent);
-				}
-				false
-			})
-			.cloned()
-			.collect()
-	}
-
 	/// Resolve every reference one entity's components hold, rewriting each
 	/// where it was written.
 	#[allow(clippy::too_many_arguments)]
@@ -478,6 +434,7 @@ impl CompiledDocument {
 		path: &FwdPath,
 		key: &EntityKey,
 		entity: &mut EntityBody,
+		held: bool,
 		imports: &mut Imports,
 		uses: &mut Vec<BodyUse>,
 	) -> Result {
@@ -526,6 +483,7 @@ impl CompiledDocument {
 						false => ImportKind::Eager,
 					},
 					instance,
+					rendered: instance && !held,
 				});
 				Ok(())
 			};

@@ -7,21 +7,33 @@ use beet_scene::prelude::*;
 /// Wires [`RequestProps`] into the router.
 ///
 /// - **The request**: a use built for a request, ie a [`PrefabPage`]'s
-///   template cloned for one, captures it as it is built, so its activation
-///   resolves the request over its inline props.
-/// - **The declarations**: the held original of such a use, the template
-///   itself, declares the inputs its document's schema gives as
-///   [`RouteParams`] on its own entity, a step of the route the
-///   [`ParamsQuery`] collects, once the document's scene is held, so
-///   `--help`, a strict url space, a route form and an agent tool see them.
+///   template cloned for one or a [`ScenePage`] document activated for one,
+///   captures it as it is built, so its activation resolves the request over
+///   its inline props.
+/// - **A page's declarations**: a [`ScenePage`] route declares what its
+///   document reads, folded at compile into the package record's
+///   [`RequestInputs`], so no page is fetched to list them.
+/// - **A template's declarations**: the held original of a use in a
+///   template, an [`Instance`] its route's steps hold, declares its own
+///   adapter's inputs, its document's schema read once its scene is held,
+///   and whatever that document reads as it renders, off the record.
+///
+/// Each lands as [`RouteParams`] on the entity it describes, a route or a
+/// step of one, so `--help`, a strict url space, a route form and an agent
+/// tool see them, declared again when the package is linked again.
 #[derive(Default)]
 pub struct RequestPropsPlugin;
 
 impl Plugin for RequestPropsPlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<RequestProps>()
+			.register_type::<RequestUses>()
+			.register_type::<RequestInputs>()
 			.add_observer(capture_request)
-			.add_observer(declare_inputs);
+			.add_observer(declare_use)
+			.add_observer(declare_instance)
+			.add_observer(declare_page)
+			.add_observer(declare_again);
 	}
 }
 
@@ -43,43 +55,135 @@ fn capture_request(
 	props.set_request(request);
 }
 
-/// Observer: once the insert settles, declare the inputs of a held use,
-/// parking on the root being built, read now since it is gone by then.
-fn declare_inputs(
+/// Observer: an adapter landing on a held use declares it again.
+fn declare_use(
 	ev: On<Insert<RequestProps>>,
 	build_root: Option<Res<TemplateBuildRoot>>,
-	mut commands: Commands,
+	commands: Commands,
 ) {
-	let entity = ev.entity;
-	let root = build_root.map(|root| **root).unwrap_or(entity);
+	RequestPropsPlugin::queue_use(ev.entity, build_root, commands);
+}
+
+/// Observer: a held use declares what it reads, which
+/// [`declare_use`](RequestPropsPlugin::declare_use) tells once it has landed.
+fn declare_instance(
+	ev: On<Insert<Instance>>,
+	build_root: Option<Res<TemplateBuildRoot>>,
+	commands: Commands,
+) {
+	RequestPropsPlugin::queue_use(ev.entity, build_root, commands);
+}
+
+/// Observer: a page route declares what its document reads.
+fn declare_page(ev: On<Insert<ScenePage>>, mut commands: Commands) {
+	let route = ev.entity;
 	commands.queue(move |world: &mut World| {
-		RequestPropsPlugin::declare(world, entity, root)
+		RequestPropsPlugin::declare_page(world, route)
 	});
 }
 
+/// Observer: a package linked again, ie recompiled by a content reload,
+/// declares every page and held use beneath it again, since what a document
+/// reads may have changed with any document it renders.
+fn declare_again(
+	ev: On<Insert<LinkedPackage>>,
+	children: Query<&Children, Allow<Held>>,
+	pages: Query<(), With<ScenePage>>,
+	uses: Query<(), (With<Instance>, With<Held>, Allow<Held>)>,
+	mut commands: Commands,
+) {
+	for entity in children.iter_descendants(ev.entity) {
+		if pages.contains(entity) {
+			commands.queue(move |world: &mut World| {
+				RequestPropsPlugin::declare_page(world, entity)
+			});
+		} else if uses.contains(entity) {
+			commands.queue(move |world: &mut World| {
+				RequestPropsPlugin::declare_use(world, entity, entity)
+			});
+		}
+	}
+}
+
 impl RequestPropsPlugin {
-	/// Declare the inputs of the use at `entity` where it is held, at once
-	/// when its document's scene is held, else once it has loaded, `root`
-	/// the build its load parks on and a refusal is recorded on.
-	fn declare(world: &mut World, entity: Entity, root: Entity) {
+	/// Queue [`declare_use`](Self::declare_use) for `entity`, parking on the
+	/// root being built, read now since it is gone by then.
+	fn queue_use(
+		entity: Entity,
+		build_root: Option<Res<TemplateBuildRoot>>,
+		mut commands: Commands,
+	) {
+		let root = build_root.map(|root| **root).unwrap_or(entity);
+		commands.queue(move |world: &mut World| {
+			Self::declare_use(world, entity, root)
+		});
+	}
+
+	/// Declare on the [`ScenePage`] route `route` what its document reads,
+	/// off the record of the package linked above it, or nothing where it
+	/// reads nothing.
+	fn declare_page(world: &mut World, route: Entity) {
+		let Some(document) = world
+			.get::<ScenePage>(route)
+			.map(|page| DocPath::from(page.document.clone()))
+		else {
+			return;
+		};
+		// a page with no package linked above it serves nothing to declare
+		let Ok(linked) =
+			world.with_state::<LinkedPackageQuery, _>(|packages| {
+				packages.get(route)
+			})
+		else {
+			return;
+		};
+		let declared = Self::recorded(&linked, &document).and_then(|inputs| {
+			inputs
+				.filter(|inputs| !inputs.is_empty())
+				.map(|inputs| {
+					let types = world.resource::<AppTypeRegistry>().read();
+					inputs.declaration(Some(&types))
+				})
+				.transpose()
+		});
+		match declared {
+			Ok(declaration) => Self::set(world, route, declaration),
+			Err(err) => Self::fail(
+				world,
+				route,
+				bevyhow!("<ScenePage document=\"{document}\">: {err}"),
+			),
+		}
+	}
+
+	/// Declare what the use at `entity` reads where it is held, at once when
+	/// its adapter needs no schema or its document's scene is held, else
+	/// once that has loaded, `root` the build its load parks on and a
+	/// refusal is recorded on.
+	fn declare_use(world: &mut World, entity: Entity, root: Entity) {
 		let Some((held, unheld)) = Self::holding(world, entity) else {
 			return;
 		};
 		if !held {
 			return;
 		}
-		let Some(document) = world
-			.get::<Instance>(entity)
-			.map(|instance| instance.document.clone())
-		else {
-			return Self::fail(
-				world,
-				root,
-				bevyhow!(
-					"`RequestProps` reads a document's fields, so it is spread on an `<Instance>`"
-				),
-			);
+		let Ok(entity_ref) = world.get_entity(entity) else {
+			return;
 		};
+		let adapter = entity_ref.get::<RequestProps>().cloned();
+		let Some(instance) = entity_ref.get::<Instance>().cloned() else {
+			if adapter.is_some() {
+				Self::fail(
+					world,
+					root,
+					bevyhow!(
+						"`RequestProps` reads a document's fields, so it is spread on an `<Instance>`"
+					),
+				);
+			}
+			return;
+		};
+		let document = instance.document.clone();
 		let label =
 			format!("<Instance document=\"{document}\" {{RequestProps}}>");
 		// a held entity is outside every query, so its package is the
@@ -89,12 +193,36 @@ impl RequestPropsPlugin {
 				packages.get(unheld)
 			}) {
 				Ok(linked) => linked,
+				// a plain use of a tree linking no package reads nothing
+				Err(_) if adapter.is_none() => return,
 				Err(err) => {
 					return Self::fail(world, root, bevyhow!("{label}: {err}"));
 				}
 			};
+		let rendered = match Self::recorded(&linked, &document) {
+			Ok(rendered) => rendered.unwrap_or_default(),
+			Err(_) if adapter.is_none() => return,
+			Err(err) => {
+				return Self::fail(world, root, bevyhow!("{label}: {err}"));
+			}
+		};
+		let Some(adapter) = adapter else {
+			let declaration = match rendered.is_empty() {
+				true => Ok(None),
+				false => {
+					let types = world.resource::<AppTypeRegistry>().read();
+					rendered.declaration(Some(&types)).map(Some)
+				}
+			};
+			return match declaration {
+				Ok(declaration) => Self::set(world, entity, declaration),
+				Err(err) => Self::fail(world, root, bevyhow!("{label}: {err}")),
+			};
+		};
 		match linked.held(world, &document) {
-			Ok(Some(prefab)) => Self::push(world, entity, root, &prefab),
+			Ok(Some(prefab)) => {
+				Self::push(world, entity, root, &prefab, &adapter, rendered)
+			}
 			Ok(None) => {
 				let guard = TemplatePending::park_on(
 					world,
@@ -111,9 +239,10 @@ impl RequestPropsPlugin {
 							.world()
 							.with(move |world: &mut World| {
 								match loaded {
-									Ok(prefab) => {
-										Self::push(world, id, root, &prefab)
-									}
+									Ok(prefab) => Self::push(
+										world, id, root, &prefab, &adapter,
+										rendered,
+									),
 									Err(err) => Self::fail(
 										world,
 										root,
@@ -128,6 +257,24 @@ impl RequestPropsPlugin {
 			}
 			Err(err) => Self::fail(world, root, bevyhow!("{label}: {err}")),
 		}
+	}
+
+	/// What the document `document` names reads as it renders, off the
+	/// record of the package owning it, `None` where it reads nothing.
+	fn recorded(
+		linked: &LinkedPackage,
+		document: &DocPath,
+	) -> Result<Option<DocumentInputs>> {
+		let (owner, local) = linked.locate(document)?;
+		let (path, _) = owner.package().scene(&local)?;
+		let record = owner.package().body();
+		if !record.contains(&RequestInputs::NSID) {
+			return None.xok();
+		}
+		record
+			.try_get::<RequestInputs>()?
+			.and_then(|mut inputs| inputs.0.remove(&path))
+			.xok()
 	}
 
 	/// Whether `entity` is held, content of a [`Prefab`], beside the nearest
@@ -159,29 +306,30 @@ impl RequestPropsPlugin {
 		})
 	}
 
-	/// Push the declaration the use at `entity` makes of `prefab`'s schema,
-	/// a refusal recorded on `root`.
+	/// Declare on the use at `entity` what `adapter` reads of `prefab`'s
+	/// schema and what that document reads as it `rendered`, a refusal
+	/// recorded on `root`.
 	fn push(
 		world: &mut World,
 		entity: Entity,
 		root: Entity,
 		prefab: &InstancePrefab,
+		adapter: &RequestProps,
+		rendered: DocumentInputs,
 	) {
-		let Ok(entity_ref) = world.get_entity(entity) else {
+		let Some(instance) = world.get::<Instance>(entity).cloned() else {
 			return;
 		};
-		let (Some(props), Some(instance)) = (
-			entity_ref.get::<RequestProps>().cloned(),
-			entity_ref.get::<Instance>().cloned(),
-		) else {
-			return;
-		};
+		let label = format!(
+			"<Instance document=\"{}\" {{RequestProps}}>",
+			instance.document
+		);
 		let Some(schema) = prefab.schema() else {
 			return Self::fail(
 				world,
 				root,
 				bevyhow!(
-					"{} declares no field, so `RequestProps` has nothing to read",
+					"{label}: {} declares no field, so `RequestProps` has nothing to read",
 					prefab.path()
 				),
 			);
@@ -192,24 +340,34 @@ impl RequestPropsPlugin {
 			.unwrap_or_default();
 		let types = world.resource::<AppTypeRegistry>().clone();
 		let types = types.read();
-		let declared = props.declaration(
-			SchemaResolver::new(&schemas, &types)
-				.with_package(prefab.package()),
-			&schema.schema,
-			instance.props.as_ref(),
-		);
+		let resolver = SchemaResolver::new(&schemas, &types)
+			.with_package(prefab.package());
+		let declared = adapter
+			.inputs(resolver, &schema.schema, instance.props.as_ref())
+			.and_then(|own| own.with(rendered))
+			.and_then(|inputs| inputs.declaration(Some(&types)));
 		drop(types);
 		match declared {
-			Ok(declaration) => ParamsScope::Route
-				.push(&mut world.entity_mut(entity), declaration),
-			Err(err) => Self::fail(
-				world,
-				root,
-				bevyhow!(
-					"<Instance document=\"{}\" {{RequestProps}}>: {err}",
-					instance.document
-				),
-			),
+			Ok(declaration) => Self::set(world, entity, Some(declaration)),
+			Err(err) => Self::fail(world, root, bevyhow!("{label}: {err}")),
+		}
+	}
+
+	/// Set the [`RequestProps`] declaration on `entity`, or retract an
+	/// earlier one where it reads nothing.
+	fn set(
+		world: &mut World,
+		entity: Entity,
+		declaration: Option<ParamsDeclaration>,
+	) {
+		let Ok(mut entity) = world.get_entity_mut(entity) else {
+			return;
+		};
+		match declaration {
+			Some(declaration) => {
+				ParamsScope::Route.push(&mut entity, declaration)
+			}
+			None => ParamsScope::Route.retract(&mut entity, RequestProps::NAME),
 		}
 	}
 
@@ -229,6 +387,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
+	use beet_scene::prelude::*;
 
 	/// A card taking a title, a mode and a count.
 	const CARD: &str = r##"<StringField name="title" description="The heading"/><StringField name="mode" default="auto"/><U32Field name="count" default={1}/><SchemaField name="accent" schema="org.beet.core#color" default="#000000"/><h2>{@prop:title}</h2><i>{@prop:mode}</i><b>{@prop:count}</b>"##;
@@ -459,5 +618,200 @@ mod test {
 			));
 			form.as_str().xpect_contains(format!("name=\"{key}\""));
 		}
+	}
+
+	/// A strict runtime of `files` beside `main`'s router.
+	async fn strict(files: &[(&str, &str)]) -> (World, Entity) {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, files).await;
+		(world, root)
+	}
+
+	/// The router of a strict url space serving `routes`.
+	fn router(routes: &str) -> String {
+		format!(
+			r#"<Router {{HelpHandler}} {{RejectUnknownParams}}>{routes}</Router>"#
+		)
+	}
+
+	/// A page document's uses are declared off the record, so a strict url
+	/// space serving it accepts its inputs and refuses the rest.
+	#[beet_core::test]
+	async fn a_page_declares_its_inputs() {
+		let main =
+			router(r#"<Route path="card" {ScenePage{document:"card.bsx"}}/>"#);
+		let (mut world, root) = strict(&[
+			("Card.bsx", CARD),
+			(
+				"card.bsx",
+				r#"<Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/>"#,
+			),
+			("main.bsx", &main),
+		])
+		.await;
+		text(&mut world, root, Request::get("card?title=Yo&count=4"))
+			.await
+			.xpect_contains("<h2>Yo</h2>")
+			.xpect_contains("<i>light</i>")
+			.xpect_contains("<b>4</b>");
+		text(&mut world, root, Request::from_cli_str("card --help"))
+			.await
+			.xpect_contains(
+				"<td>title</td><td>string</td><td>no</td><td>The heading</td>",
+			)
+			.xnot()
+			.xpect_contains("<td>mode</td>");
+		refusal(&mut world, root, Request::get("card?titel=x"))
+			.await
+			.xpect_contains("did you mean `--title`?");
+		refusal(&mut world, root, Request::get("card?mode=dark"))
+			.await
+			.xpect_contains("`--mode` is pinned");
+	}
+
+	/// A use in a document another renders is that document's input too,
+	/// wherever it is served: a page, or a template holding it.
+	#[beet_core::test]
+	async fn a_rendered_use_declares_through_its_user() {
+		let main = router(
+			r#"<Route path="page" {ScenePage{document:"page.bsx"}}/><Route path="held" {PrefabPage}><template><Instance document="./Layout"/></template></Route>"#,
+		);
+		let (mut world, root) = strict(&[
+			("Card.bsx", CARD),
+			(
+				"Layout.bsx",
+				r#"<main><Instance document="./Card" props={{title:"Hi"}} {RequestProps}/></main>"#,
+			),
+			("page.bsx", r#"<Instance document="./Layout"/>"#),
+			("main.bsx", &main),
+		])
+		.await;
+		for route in ["page", "held"] {
+			text(&mut world, root, Request::get(format!("{route}?title=Yo")))
+				.await
+				.xpect_contains("<h2>Yo</h2>");
+			text(
+				&mut world,
+				root,
+				Request::from_cli_str(&format!("{route} --help")),
+			)
+			.await
+			.xpect_contains("<td>count</td>");
+		}
+	}
+
+	/// The record holds what each document reads as it renders: not the
+	/// document used, nor a use in a template, which renders apart.
+	#[beet_core::test]
+	async fn the_record_holds_what_each_document_reads() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let (_store, linked) = test_package::link_files(&mut world, &[
+			("Card.bsx", CARD),
+			(
+				"card.bsx",
+				r#"<Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/>"#,
+			),
+			("page.bsx", r#"<section><Instance document="./card"/></section>"#),
+			(
+				"rows.bsx",
+				r#"<template><Instance document="./Card" props={{title:"Hi"}} {RequestProps}/></template>"#,
+			),
+			("main.bsx", "<Router/>"),
+		])
+		.await;
+		let inputs = linked.package().body().get::<RequestInputs>().unwrap();
+		inputs
+			.0
+			.keys()
+			.map(FwdPath::to_string)
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["card.bsx".to_string(), "page.bsx".to_string()]);
+		let card = inputs.get(&fwd_path!("card.bsx")).unwrap();
+		card.fields
+			.iter()
+			.map(|field| field.key.as_str())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["title", "count", "accent"]);
+		card.pins[0].path.xpect_eq(vec![SmolStr::from("mode")]);
+		inputs
+			.get(&fwd_path!("page.bsx"))
+			.unwrap()
+			.xpect_eq(card.clone());
+	}
+
+	/// The compile of `files`' refusal.
+	async fn refused(files: &[(&str, &str)]) -> String {
+		let world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = test_package::store(files).await;
+		PackageCompiler::new(
+			DocParsers::of(&world).clone(),
+			PackageLoader::local_pds(&store),
+		)
+		.compile(&store, &fwd_path!("main.bsx"))
+		.await
+		.unwrap_err()
+		.to_string()
+	}
+
+	/// Two uses one document renders reading one param apart, or one
+	/// pinning what the other takes, refuse the compile.
+	#[beet_core::test]
+	async fn refuses_two_uses_reading_one_param_apart() {
+		refused(&[
+			("Card.bsx", CARD),
+			("Count.bsx", r#"<U32Field name="title"/><b>{@prop:title}</b>"#),
+			(
+				"page.bsx",
+				r#"<Instance document="./Card" props={{title:"Hi"}} {RequestProps}/><Instance document="./Count" props={{title:2}} {RequestProps}/>"#,
+			),
+			("main.bsx", "<Router/>"),
+		])
+		.await
+		.xpect_contains("page.bsx at `")
+		.xpect_contains("two uses read `--title`");
+		refused(&[
+			("Card.bsx", CARD),
+			(
+				"page.bsx",
+				r#"<Instance document="./Card" props={{title:"Hi", mode:"light"}} {RequestProps{pin:["mode"]}}/><Instance document="./Card" props={{title:"Hi"}} {RequestProps{only:["mode"]}}/>"#,
+			),
+			("main.bsx", "<Router/>"),
+		])
+		.await
+		.xpect_contains("`--mode` is pinned by one use and read by another");
+	}
+
+	/// A dependency's document reads what its own record says, so a page
+	/// rendering it declares the inputs of a use only the dependency holds.
+	#[beet_core::test]
+	async fn a_dependency_declares_through_its_record() {
+		let main = format!(
+			r#"<Package name="app" version="0.1.0"><Dependency path="kit"/></Package>{}"#,
+			router(r#"<Route path="page" {ScenePage{document:"page.bsx"}}/>"#)
+		);
+		let (mut world, _) = strict(&[
+			(
+				"kit/main.bsx",
+				r#"<Package name="widgets" version="0.1.0"><Export name="Banner.bsx" path="Banner.bsx"/></Package>"#,
+			),
+			("kit/Card.bsx", CARD),
+			(
+				"kit/Banner.bsx",
+				r#"<Instance document="./Card" props={{title:"Hi"}} {RequestProps{only:["title"]}}/>"#,
+			),
+			("page.bsx", r#"<Instance document="kit/Banner.bsx"/>"#),
+			("main.bsx", &main),
+		])
+		.await;
+		let root = world
+			.query_filtered::<Entity, With<Router>>()
+			.single(&world)
+			.unwrap();
+		text(&mut world, root, Request::get("page?title=Yo"))
+			.await
+			.xpect_contains("<h2>Yo</h2>");
+		refusal(&mut world, root, Request::get("page?count=2"))
+			.await
+			.xpect_contains("`--count`");
 	}
 }

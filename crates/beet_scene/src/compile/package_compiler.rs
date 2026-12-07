@@ -519,6 +519,7 @@ impl PackageCompiler {
 				records: default(),
 				files: source.files.clone(),
 				dependency_sets: default(),
+				dependencies: default(),
 			};
 			for document in &documents {
 				scenes
@@ -984,6 +985,13 @@ impl PackageCompiler {
 		let hidden = |key: &PackageName, file: &FwdPath| {
 			FwdPath::new(format!(".{key}/{file}"))
 		};
+		// each dependency's package record, shared by its documents in reach
+		let packages = resolved
+			.iter()
+			.map(|(key, dependency)| {
+				(key.clone(), Arc::new(dependency.package.body().clone()))
+			})
+			.collect::<BTreeMap<_, _>>();
 		while let Some((at, key, file)) = queue.pop() {
 			if scenes.records.contains_key(&at) {
 				continue;
@@ -1031,6 +1039,10 @@ impl PackageCompiler {
 				}
 				record.insert(&schema)?;
 			}
+			scenes.dependencies.insert(at.clone(), DependencyDocument {
+				file,
+				package: packages[&key].clone(),
+			});
 			scenes.records.insert(at, record);
 		}
 		Ok(())
@@ -1451,9 +1463,12 @@ pub(super) mod test {
 
 	impl PackageMeta for Route {
 		fn apply(cx: &mut PackageMetaContext) -> Result {
-			let route = cx.scene().get::<Self>()?;
-			let document = cx.document.clone();
-			cx.meta_mut::<RouteTable>().0.insert(route.path, document);
+			let routes = cx
+				.carrying::<Self>()?
+				.into_iter()
+				.map(|(document, route)| (route.path, document.clone()))
+				.collect::<Vec<_>>();
+			cx.meta_mut::<RouteTable>().0.extend(routes);
 			Ok(())
 		}
 	}
@@ -1800,6 +1815,7 @@ pub(super) mod test {
 		imports.0[&fwd_path!("widgets/Card.bsx")].xpect_eq(ImportEdge {
 			kind: ImportKind::Eager,
 			instance: true,
+			rendered: true,
 		});
 		imports.0[&fwd_path!("pages/About.bsx")]
 			.kind

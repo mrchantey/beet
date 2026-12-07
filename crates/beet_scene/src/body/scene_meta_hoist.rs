@@ -136,6 +136,31 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 
 		let meta = world.spawn_empty().id();
+		let held = Self::held(&registry, body);
+		let read = |key: &EntityKey,
+		            type_id: TypeId|
+		 -> Result<Option<Box<dyn Reflect>>> {
+			let Some(entity) = body.entities.get(key) else {
+				return None.xok();
+			};
+			for (name, value) in entity.iter() {
+				let Some(registration) = DynamicTemplate::registration(
+					&registry, name,
+				)
+				.filter(|registration| registration.type_id() == type_id) else {
+					continue;
+				};
+				return keys
+					.deserialize(registration, &registry, value)?
+					.try_into_reflect()
+					.map_err(|_| {
+						bevyhow!("`{name}` reads as no concrete type")
+					})?
+					.xsome()
+					.xok();
+			}
+			None.xok()
+		};
 		for (key, entity, apply) in applies {
 			apply
 				.apply(&mut SceneMetaContext {
@@ -146,6 +171,8 @@ impl<'a> SceneMetaHoist<'a> {
 					key: &key,
 					meta,
 					keys: &skeleton_keys,
+					held: &held,
+					read: &read,
 				})
 				.map_err(|err| match err.downcast_ref::<SceneMetaError>() {
 					Some(_) => err,
@@ -163,6 +190,7 @@ impl<'a> SceneMetaHoist<'a> {
 	fn imports(&self, body: &SceneBody, path: &FwdPath) -> Result<Imports> {
 		let registry = self.types.read();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
+		let held = Self::held(&registry, body);
 		let mut imports = Imports::default();
 		for (key, entity) in body.entities.iter() {
 			let kind = match (
@@ -191,6 +219,7 @@ impl<'a> SceneMetaHoist<'a> {
 							false => ImportKind::Eager,
 						},
 						instance,
+						rendered: instance && !held.contains(key),
 					});
 					Ok(())
 				};
@@ -199,6 +228,56 @@ impl<'a> SceneMetaHoist<'a> {
 			}
 		}
 		imports.xok()
+	}
+
+	/// The key of every entity under a [`Prefab`], a `<template>`, whose
+	/// content renders apart from the document, as a clone per use, and whose
+	/// rows scope their own reads.
+	pub(crate) fn held(
+		registry: &TypeRegistry,
+		body: &SceneBody,
+	) -> HashSet<EntityKey> {
+		let parents = body
+			.entities
+			.iter()
+			.filter_map(|(key, entity)| {
+				entity
+					.iter()
+					.find_map(|(name, value)| {
+						DynamicTemplate::registration(registry, name)
+							.filter(|registration| {
+								registration.type_info().is::<ChildOf>()
+									|| registration
+										.type_info()
+										.is::<AttributeOf>()
+							})
+							.and_then(|_| EntityKey::of_reference(value))
+					})
+					.map(|parent| (key.clone(), parent))
+			})
+			.collect::<HashMap<_, _>>();
+		let prefabs = body
+			.entities
+			.iter()
+			.filter(|(_, entity)| {
+				SceneMetaHoist::holds::<Prefab>(registry, entity)
+			})
+			.map(|(key, _)| key.clone())
+			.collect::<HashSet<_>>();
+		body.entities
+			.keys()
+			.filter(|key| {
+				let mut next = parents.get(*key);
+				while let Some(parent) = next {
+					if prefabs.contains(parent) {
+						return true;
+					}
+					next = parents.get(parent);
+				}
+				false
+			})
+			.cloned()
+			.collect()
 	}
 
 	/// Every `T` `body` holds, read as the registered type, with the key of

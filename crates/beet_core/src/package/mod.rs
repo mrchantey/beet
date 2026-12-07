@@ -12,7 +12,8 @@
 //!
 //! - [`SceneMeta`], type data a component carries to contribute to the
 //!   record beside its scene, seeing one document; [`PackageMeta`], to the
-//!   package record, seeing the whole branch
+//!   package record, seeing the whole branch and each dependency's record
+//!   ([`DependencyDocument`])
 //! - [`Package`] and its children [`Export`], [`Dependency`], [`Import`] and
 //!   [`Runtime`], hoisted into [`Exports`], [`Dependencies`] and
 //!   [`ExportRuntimes`], a dependency pinned by its [`ResolvedDependency`]

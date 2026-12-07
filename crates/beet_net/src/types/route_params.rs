@@ -279,6 +279,17 @@ macro_rules! scope_list {
 				entity.insert(list);
 			}
 
+			/// Remove the declaration by the extractor `name` from the list
+			/// on `entity`, re-inserted as [`push_on`](Self::push_on) does
+			/// so the route tree rebuilds.
+			fn retract_on(entity: &mut EntityWorldMut, name: &str) {
+				let Some(mut list) = entity.take::<Self>() else {
+					return;
+				};
+				list.0.retain(|existing| existing.name != name);
+				entity.insert(list);
+			}
+
 			/// Queue [`push_on`](Self::push_on) for `entity`, tolerating its
 			/// despawn before the flush.
 			fn queue_push(
@@ -310,6 +321,15 @@ impl ParamsScope {
 		match self {
 			Self::Route => RouteParams::push_on(entity, declaration),
 			Self::Subtree => SubtreeParams::push_on(entity, declaration),
+		}
+	}
+
+	/// Remove the declaration by the extractor `name` from the list this
+	/// scope names on `entity` now, ie where what it reads went away.
+	pub fn retract(self, entity: &mut EntityWorldMut, name: &str) {
+		match self {
+			Self::Route => RouteParams::retract_on(entity, name),
+			Self::Subtree => SubtreeParams::retract_on(entity, name),
 		}
 	}
 

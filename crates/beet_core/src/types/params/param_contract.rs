@@ -40,7 +40,8 @@ pub struct ParamContract {
 
 /// A value a [`ParamContract`] fixes: the request can never set it, at,
 /// beneath or above its path, and resolution writes it after the defaults.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ParamPin {
 	/// Where the value lands in the resolved value, in field names.
 	pub path: Vec<SmolStr>,

@@ -82,8 +82,11 @@ impl ScenePage {
 				let built = RequestContextStack::scoped(world, cx, |world| {
 					world
 						.entity_mut(content)
-						.insert_template(InstanceTemplate::transient(prefab))
-						.map(|_| ())
+						.insert_template(InstanceTemplate::transient(prefab))?;
+					// the uses its build queued land inside the scope, so a
+					// `RequestProps` among them captures this request
+					world.flush();
+					Ok(())
 				});
 				if let Err(err) = built {
 					world.entity_mut(content).despawn();
@@ -95,5 +98,46 @@ impl ScenePage {
 				Ok(PageRequest(content))
 			})
 			.await
+	}
+}
+
+#[cfg(all(test, feature = "compile"))]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// A page whose root is a use, of a document holding a use of its own,
+	/// renders: the use built onto the page's root authors what it nests
+	/// without authoring itself.
+	#[beet_core::test]
+	async fn a_page_rooted_in_a_use_renders() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = test_package::load_files(&mut world, &[
+			(
+				"Card.bsx",
+				"<StringField name=\"title\"/><h2>{@prop:title}</h2>",
+			),
+			(
+				"Layout.bsx",
+				r#"<main><Instance document="./Card" props={{title:"Hi"}}/></main>"#,
+			),
+			("page.bsx", r#"<Instance document="./Layout"/>"#),
+			(
+				"main.bsx",
+				r#"<Router><Route path="page" {ScenePage{document:"page.bsx"}}/></Router>"#,
+			),
+		])
+		.await;
+		world
+			.entity_mut(root)
+			.exchange(
+				Request::get("page")
+					.with_header::<header::Accept>(vec![MediaType::Html]),
+			)
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("<main><h2>Hi</h2></main>");
 	}
 }

@@ -4,6 +4,7 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use bevy::ecs::component::Mutable;
 use bevy::reflect::CreateTypeData;
+use core::any::TypeId;
 
 /// A component taking part in compilation, registered as type data with
 /// `#[reflect(SceneMeta)]` so `app.register_type` is the whole registration.
@@ -84,9 +85,43 @@ pub struct SceneMetaContext<'a> {
 	/// The key of every skeleton entity, so an apply reading beyond its own
 	/// entity places an error where it was written ([`error_at`](Self::error_at)).
 	pub keys: &'a HashMap<Entity, EntityKey>,
+	/// The key of every entity under a [`Prefab`], a `<template>`, whose
+	/// content renders apart from the document.
+	pub held: &'a HashSet<EntityKey>,
+	/// Reads the component of a type the body holds at a key, as the
+	/// registered type, `None` where it holds none.
+	pub read:
+		&'a dyn Fn(&EntityKey, TypeId) -> Result<Option<Box<dyn Reflect>>>,
 }
 
 impl SceneMetaContext<'_> {
+	/// Whether the entity being applied is under a `<template>`, so its
+	/// content renders apart from the document, as a clone per use.
+	pub fn is_held(&self) -> bool { self.held.contains(self.key) }
+
+	/// The `T` the body holds at `key`, read as its registered type: a
+	/// component beside the one being applied that takes no part in
+	/// compilation, ie the [`Instance`] a spread sits on.
+	///
+	/// ## Errors
+	/// Errors when the body's `T` does not read as one.
+	pub fn body_get<T: Reflect + TypePath>(
+		&self,
+		key: &EntityKey,
+	) -> Result<Option<T>> {
+		match (self.read)(key, TypeId::of::<T>())? {
+			Some(reflected) => reflected
+				.downcast::<T>()
+				.map(|component| *component)
+				.map_err(|_| {
+					bevyhow!("`{}` does not read as itself", T::type_path())
+				})?
+				.xsome(),
+			None => None,
+		}
+		.xok()
+	}
+
 	/// The `T` on the entity being applied, ie the component itself.
 	pub fn get<T: Component>(&self) -> Result<&T> {
 		self.world.entity(self.entity).get::<T>().ok_or_else(|| {
@@ -179,15 +214,18 @@ impl core::fmt::Display for SceneMetaError {
 
 impl core::error::Error for SceneMetaError {}
 
-/// A component taking part in the package record, registered with
-/// `#[reflect(PackageMeta)]`: run once the whole branch is compiled, for every
-/// scene record carrying it, so it may see beyond one document (every file,
-/// every scene's meta), where [`SceneMeta`] may not.
+/// A component the package record holds, registered with
+/// `#[reflect(PackageMeta)]`: derived once the whole branch is compiled, so it
+/// may see beyond one document (every file, every scene in reach and its meta,
+/// each dependency's package record), where [`SceneMeta`] may not.
 ///
-/// The component reaches here as scene meta: its [`SceneMeta::apply`] hoisted
-/// it onto a scene record, and this reads it back off that record
-/// ([`PackageMetaContext::scene`]) and writes the package's meta entity, under
-/// the same rules as scene meta.
+/// Its apply runs once per compile, in a world to which no plugin was added,
+/// and writes only the package's meta entity, under the same rules as scene
+/// meta. What it reads is usually scene meta its type hoisted onto the scenes
+/// carrying it ([`PackageMetaContext::carrying`]), and a dependency's document
+/// is read through that dependency's own package record
+/// ([`PackageMetaContext::dependency`]), since the compile reads its scene
+/// alone.
 pub trait PackageMeta {
 	/// Contribute to the package record's meta entity.
 	fn apply(cx: &mut PackageMetaContext) -> Result;
@@ -210,9 +248,10 @@ impl<T: PackageMeta> CreateTypeData<T> for ReflectPackageMeta {
 	fn create_type_data(_input: ()) -> Self { Self { apply: T::apply } }
 }
 
-/// The compile world's view for one [`PackageMeta::apply`]: the branch's files,
-/// the record of every scene in reach by its path, the document whose scene
-/// carries the component, and the package's meta entity.
+/// The compile world's view for one [`PackageMeta::apply`]: the branch's files
+/// and documents, the record of every scene in reach by its path, each
+/// dependency's document among them with its package record, and the
+/// package's meta entity.
 #[derive(Deref, DerefMut)]
 pub struct PackageMetaContext<'a> {
 	/// The compile world, holding the package's meta entity.
@@ -220,20 +259,41 @@ pub struct PackageMetaContext<'a> {
 	pub world: &'a mut World,
 	/// Every file of the branch.
 	pub files: &'a Files,
-	/// Every scene record in reach, by its document's path.
+	/// This package's documents, in path order.
+	pub documents: &'a [FwdPath],
+	/// Every scene record in reach, by its document's path: this package's,
+	/// and each of a dependency its documents name, its imports left off.
 	pub scenes: &'a BTreeMap<FwdPath, EntityBodyRecord>,
-	/// The document whose scene carries the component.
-	pub document: &'a FwdPath,
+	/// Each dependency's document in reach, by the path this package names
+	/// it by.
+	pub dependencies: &'a BTreeMap<FwdPath, DependencyDocument>,
 	/// The package's meta entity, which becomes the package record.
 	pub meta: Entity,
 }
 
 impl PackageMetaContext<'_> {
-	/// The record of the scene carrying the component.
-	pub fn scene(&self) -> &EntityBodyRecord {
-		self.scenes
-			.get(self.document)
-			.expect("the compiler applies a scene in reach")
+	/// Each of this package's documents whose scene carries `T`, with it, in
+	/// path order.
+	///
+	/// ## Errors
+	/// Errors when a scene's `T` does not read.
+	pub fn carrying<T: LexiconDef + DeserializeOwned>(
+		&self,
+	) -> Result<Vec<(&FwdPath, T)>> {
+		let mut carrying = Vec::new();
+		for document in self.documents {
+			if let Some(scene) = self.scenes.get(document)
+				&& let Some(component) = scene.try_get::<T>()?
+			{
+				carrying.push((document, component));
+			}
+		}
+		carrying.xok()
+	}
+
+	/// The dependency's document this package names `path`, where it is one.
+	pub fn dependency(&self, path: &FwdPath) -> Option<&DependencyDocument> {
+		self.dependencies.get(path)
 	}
 
 	/// The `T` on the package's meta entity, inserted by default where absent.
@@ -246,5 +306,26 @@ impl PackageMetaContext<'_> {
 			entity.insert(T::default());
 		}
 		self.world.get_mut::<T>(meta).expect("inserted just above")
+	}
+}
+
+/// A dependency's document in reach of a compile: its path in the
+/// dependency, and the dependency's package record, which holds what that
+/// package's own compile derived of it.
+#[derive(Debug, Clone)]
+pub struct DependencyDocument {
+	/// The document's path in the dependency.
+	pub file: FwdPath,
+	/// The dependency's package record.
+	pub package: alloc::sync::Arc<EntityBodyRecord>,
+}
+
+impl DependencyDocument {
+	/// The dependency's package meta `T`.
+	///
+	/// ## Errors
+	/// Errors when its `T` does not read.
+	pub fn meta<T: LexiconDef + DeserializeOwned>(&self) -> Result<Option<T>> {
+		self.package.try_get::<T>()
 	}
 }

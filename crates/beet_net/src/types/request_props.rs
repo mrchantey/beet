@@ -34,33 +34,59 @@ use beet_core::prelude::*;
 ///
 /// A capture of the route's path naming an input assigns it, and a sensitive
 /// field is never echoed. The request is read where the use is built, so the
-/// instance sits in a page built per request, ie a `PrefabPage`'s
-/// `<template>`; built outside a request it passes its inline props as
-/// written.
+/// instance sits in a page built per request, a `PrefabPage`'s `<template>`
+/// or a `ScenePage` document, at any depth of the documents it renders; built
+/// outside a request it passes its inline props as written.
+///
+/// Its route declares what it reads either way: a document's uses are
+/// folded at compile into the package record's [`RequestInputs`], which a
+/// route serving the document reads, and a template's are declared where it
+/// is held.
 ///
 /// [`Instance`]: beet_core::prelude::Instance
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+// read field by field, as authored: no `ReflectDeserialize`
+#[cfg_attr(feature = "serde", reflect(SceneMeta))]
 pub struct RequestProps {
 	/// The top level fields that are inputs, every field when empty.
 	#[reflect(default)]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
 	pub only: Vec<SmolStr>,
 	/// The top level fields that are not inputs.
 	#[reflect(default)]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
 	pub except: Vec<SmolStr>,
 	/// The paths fixed to the inline props' values, dotted for a nested
 	/// field, ie `stem.at`.
 	#[reflect(default)]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Vec::is_empty")
+	)]
 	pub pin: Vec<SmolStr>,
 	/// The root's request name, a parent segment for an object root and
 	/// required for any other.
 	#[reflect(default)]
+	#[cfg_attr(
+		feature = "serde",
+		serde(default, skip_serializing_if = "Option::is_none")
+	)]
 	pub key: Option<SmolStr>,
 	/// Whether a typed JSON body supplies the whole root.
 	#[reflect(default)]
+	#[cfg_attr(feature = "serde", serde(default))]
 	pub body: bool,
 	/// The request the use is built for, captured as it is built.
 	#[reflect(ignore)]
+	#[cfg_attr(feature = "serde", serde(skip))]
 	request: Option<PropsRequest>,
 }
 
@@ -104,53 +130,62 @@ impl RequestProps {
 	/// ## Errors
 	///
 	/// Errors where the adapter does not fit the document, see
-	/// [`contract`](Self::contract).
+	/// [`inputs`](Self::inputs).
 	pub fn declaration(
 		&self,
 		resolver: SchemaResolver,
 		schema: &ValueSchema,
 		inline: Option<&Value>,
 	) -> Result<ParamsDeclaration> {
-		ParamsDeclaration::of_contract(
-			Self::NAME,
-			self.contract(resolver, schema, inline)?,
-		)
-		.xok()
+		self.inputs(resolver, schema, inline)?
+			.declaration(resolver.types())
 	}
 
 	/// The contract this reads of a document of the root `schema` whose use
-	/// passes `inline`: one param per input field, or the one `key` names,
-	/// each optional, since the inline props are its base, and each pin's
-	/// inline value. Each reference is followed through `resolver` but one
-	/// naming a Rust type, a color among them, which reads its authored
-	/// spelling ([`ParamContract::with_named_types`]).
+	/// passes `inline`, its [`inputs`](Self::inputs), a named schema standing
+	/// for a Rust type, a color among them, read by that type's parser
+	/// ([`ParamContract::with_named_types`]).
 	///
 	/// ## Errors
 	///
-	/// Errors when `only`, `except` or `pin` names no field of the schema, a
-	/// pin has no inline value, a non-object root has no `key` or narrows
-	/// its fields, or a field name is no param name.
+	/// Errors where the adapter does not fit the document, see
+	/// [`inputs`](Self::inputs).
 	pub fn contract(
 		&self,
 		resolver: SchemaResolver,
 		schema: &ValueSchema,
 		inline: Option<&Value>,
 	) -> Result<ParamContract> {
-		let contract =
-			self.contract_of(&Self::prepared(resolver, schema, 0), inline)?;
-		match resolver.types() {
-			Some(types) => contract.with_named_types(types),
-			None => contract,
-		}
-		.xok()
+		self.inputs(resolver, schema, inline)?
+			.contract(resolver.types())
 	}
 
-	/// [`contract`](Self::contract) over the `schema` already prepared.
-	fn contract_of(
+	/// What this reads of a document of the root `schema` whose use passes
+	/// `inline`: one input per field, or the one `key` names, each optional,
+	/// since the inline props are its base, and each pin's inline value. Each
+	/// reference is followed through `resolver` but one naming a Rust type,
+	/// which reads its authored spelling.
+	///
+	/// ## Errors
+	///
+	/// Errors when `only`, `except` or `pin` names no field of the schema, a
+	/// pin has no inline value, a non-object root has no `key` or narrows
+	/// its fields, or a field name is no param name.
+	pub fn inputs(
+		&self,
+		resolver: SchemaResolver,
+		schema: &ValueSchema,
+		inline: Option<&Value>,
+	) -> Result<DocumentInputs> {
+		self.inputs_of(&Self::prepared(resolver, schema, 0), inline)
+	}
+
+	/// [`inputs`](Self::inputs) over the `schema` already prepared.
+	fn inputs_of(
 		&self,
 		schema: &ValueSchema,
 		inline: Option<&Value>,
-	) -> Result<ParamContract> {
+	) -> Result<DocumentInputs> {
 		let ValueSchema::Struct(root) = schema else {
 			let Some(key) = &self.key else {
 				bevybail!(
@@ -167,11 +202,10 @@ impl RequestProps {
 					schema.to_string().to_lowercase()
 				);
 			}
-			return ParamContract::new([Self::input(NamedFieldSchema::new(
-				key.clone(),
-				schema.clone(),
-			))?])
-			.xok();
+			return DocumentInputs::new(
+				[NamedFieldSchema::new(key.clone(), schema.clone())],
+				[],
+			);
 		};
 		for name in self.only.iter().chain(&self.except) {
 			Self::assert_field(root, name)?;
@@ -195,28 +229,19 @@ impl RequestProps {
 				field
 			})
 			.collect::<Vec<_>>();
-		let contract = match &self.key {
-			None => ParamContract::new(
-				fields
-					.into_iter()
-					.map(Self::input)
-					.collect::<Result<Vec<_>>>()?,
-			),
-			Some(key) => {
-				ParamContract::new([Self::input(NamedFieldSchema::new(
+		match &self.key {
+			None => DocumentInputs::new(fields, pins),
+			Some(key) => DocumentInputs::new(
+				[NamedFieldSchema::new(
 					key.clone(),
 					ValueSchema::Struct(StructSchema {
 						fields,
 						..root.clone()
 					}),
-				))?])
-			}
-		};
-		pins.into_iter()
-			.fold(contract, |contract, (path, value)| {
-				contract.with_pin(path, value)
-			})
-			.xok()
+				)],
+				pins,
+			),
+		}
 	}
 
 	/// The props a use passing `inline` instantiates a document of the root
@@ -389,13 +414,6 @@ impl RequestProps {
 		}
 	}
 
-	/// A document field as an input: optional, since the inline props are
-	/// its base and a field's requiredness is its use's.
-	fn input(mut field: NamedFieldSchema) -> Result<ParamField> {
-		field.required = false;
-		ParamField::new(field)
-	}
-
 	/// Refuse `name` unless it names a field of `root`.
 	fn assert_field(root: &StructSchema, name: &str) -> Result {
 		if root.fields.iter().any(|field| field.key == name) {
@@ -415,14 +433,14 @@ impl RequestProps {
 		}
 	}
 
-	/// The contract's path and the inline value of the dotted `pin`, each
-	/// segment checked against `root`.
+	/// The dotted `pin` at its path in the resolved value, holding its inline
+	/// value, each segment checked against `root`.
 	fn pin_of(
 		&self,
 		root: &StructSchema,
 		inline: Option<&Value>,
 		pin: &str,
-	) -> Result<(Vec<SmolStr>, Value)> {
+	) -> Result<ParamPin> {
 		let mut schema = root;
 		let mut value = inline;
 		let segments = pin.split('.').collect::<Vec<_>>();
@@ -449,13 +467,16 @@ impl RequestProps {
 				"the pin `{pin}` has no value in the inline props, which a pin keeps"
 			);
 		};
-		let path = self
-			.key
-			.iter()
-			.cloned()
-			.chain(segments.into_iter().map(SmolStr::from))
-			.collect();
-		(path, value.clone()).xok()
+		ParamPin {
+			path: self
+				.key
+				.iter()
+				.cloned()
+				.chain(segments.into_iter().map(SmolStr::from))
+				.collect(),
+			value: value.clone(),
+		}
+		.xok()
 	}
 
 	/// Remove from `field`'s schema every nested field a dotted pin names,
