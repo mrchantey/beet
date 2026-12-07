@@ -84,13 +84,19 @@ impl WorkerEnv {
 	}
 
 	/// A beet [`Response`] as a [`worker::Response`]: the body bytes, the
-	/// status and the headers.
+	/// status and the headers. An empty body is no body at all, as a `204`
+	/// or `304` must be: workerd warns on a null body status carrying a
+	/// zero-length one.
 	pub async fn to_worker_response(
 		response: Response,
 	) -> Result<worker::Response> {
 		let (parts, body) = response.into_parts();
 		let bytes = body.into_bytes().await?;
-		let mut worker_response = worker::Response::from_bytes(bytes.to_vec())?
+		let body = match bytes.is_empty() {
+			true => worker::ResponseBody::Empty,
+			false => worker::ResponseBody::Body(bytes.to_vec()),
+		};
+		let mut worker_response = worker::Response::from_body(body)?
 			.with_status(parts.status().as_u16());
 		let headers = worker_response.headers_mut();
 		for (key, values) in parts.headers.iter_all() {
