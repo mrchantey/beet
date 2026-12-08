@@ -173,17 +173,17 @@ impl Export {
 		path[start.map_or(0, |slash| slash + 1)..].into()
 	}
 
-	/// Each name this export gives a file of `files`, and the file.
+	/// Each name this export gives a file of `files`, and the file, none
+	/// where it matches nothing, which only the exporting package's compile
+	/// refuses ([`check`](Self::check)): a dependent reads what a compile
+	/// let through.
 	///
 	/// ## Errors
-	/// Errors on a name or path holding more than one `*`, a name holding a
-	/// `*` its path does not, and an export naming no file.
+	/// Errors on a name or path holding more than one `*`, and a name holding
+	/// a `*` its path does not.
 	pub fn names(&self, files: &Files) -> Result<Vec<(FwdPath, FwdPath)>> {
 		let name = self.exported_name();
-		let path = match self.path.ends_with('/') {
-			true => format!("{}*", self.path),
-			false => self.path.to_string(),
-		};
+		let path = self.pattern();
 		let stars = |text: &str| text.matches('*').count();
 		if stars(&path) > 1 || stars(&name) > 1 {
 			bevybail!(
@@ -199,12 +199,11 @@ impl Export {
 				);
 			}
 			let file = FwdPath::new(&path)?;
-			if !files.0.contains_key(&file) {
-				bevybail!(
-					"the export `{name}` names `{file}`, no file of the package"
-				);
+			return match files.0.contains_key(&file) {
+				true => vec![(Self::name_path(&name, None)?, file)],
+				false => Vec::new(),
 			}
-			return vec![(Self::name_path(&name, None)?, file)].xok();
+			.xok();
 		};
 		let mut names = Vec::new();
 		for file in files.0.keys() {
@@ -218,13 +217,101 @@ impl Export {
 			};
 			names.push((Self::name_path(&name, Some(capture))?, file.clone()));
 		}
-		if names.is_empty() {
-			bevybail!(
+		names.xok()
+	}
+
+	/// Refuse this export where it names no file of `files`, unless what it
+	/// names lies in a directory a derivation of the package claims
+	/// (`derived`), which a fresh checkout has not derived yet.
+	///
+	/// ## Errors
+	/// Errors as [`names`](Self::names) does, and on an export naming no
+	/// file outside every claimed directory.
+	pub fn check(&self, files: &Files, derived: &DerivedDirs) -> Result {
+		if !self.names(files)?.is_empty() {
+			return Ok(());
+		}
+		let literal = self.literal()?;
+		if derived.holding(&literal).next().is_some() {
+			return Ok(());
+		}
+		let name = self.exported_name();
+		match self.pattern().contains('*') {
+			true => bevybail!(
 				"the export `{name}` names no file: none matches `{}`",
 				self.path
-			);
+			),
+			false => bevybail!(
+				"the export `{name}` names `{literal}`, no file of the package"
+			),
 		}
-		names.xok()
+	}
+
+	/// The file of the package this export gives `name`, whether or not it
+	/// exists: the inverse of [`names`](Self::names), so a dependent names a
+	/// file its dependency has not derived yet.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let export = |name: Option<&str>, path: &str| Export {
+	/// 	name: name.map(Into::into),
+	/// 	path: path.into(),
+	/// };
+	/// export(None, "assets/icons/")
+	/// 	.path_of(&fwd_path!("icons/star.svg"))
+	/// 	.xpect_eq(Some(fwd_path!("assets/icons/star.svg")));
+	/// export(Some("."), "foo/*")
+	/// 	.path_of(&fwd_path!("Card.bsx"))
+	/// 	.xpect_eq(Some(fwd_path!("foo/Card.bsx")));
+	/// export(Some("widgets/*.bsx"), "ui/*.bsx")
+	/// 	.path_of(&fwd_path!("widgets/Card.bsx"))
+	/// 	.xpect_eq(Some(fwd_path!("ui/Card.bsx")));
+	/// export(None, "bazz/Bing.bsx")
+	/// 	.path_of(&fwd_path!("Bing.bsx"))
+	/// 	.xpect_eq(Some(fwd_path!("bazz/Bing.bsx")));
+	/// export(None, "bazz/Bing.bsx").path_of(&fwd_path!("Bong.bsx")).xpect_none();
+	/// ```
+	pub fn path_of(&self, name: &FwdPath) -> Option<FwdPath> {
+		let exported = self.exported_name();
+		let path = self.pattern();
+		let name = name.as_str();
+		let Some((before, after)) = path.split_once('*') else {
+			let named = match exported == Self::TOP {
+				true => name.is_empty(),
+				false => name == exported,
+			};
+			return named.then(|| FwdPath::new(&path).ok()).flatten();
+		};
+		let capture = match exported.split_once('*') {
+			Some((prefix, suffix)) => name
+				.strip_prefix(prefix)
+				.and_then(|rest| rest.strip_suffix(suffix)),
+			None if exported == Self::TOP => Some(name),
+			None => name
+				.strip_prefix(exported.as_str())
+				.and_then(|rest| rest.strip_prefix('/')),
+		}
+		.filter(|capture| !capture.is_empty())?;
+		FwdPath::new(format!("{before}{capture}{after}")).ok()
+	}
+
+	/// The path, a directory written as every file beneath it.
+	fn pattern(&self) -> String {
+		match self.path.ends_with('/') {
+			true => format!("{}*", self.path),
+			false => self.path.to_string(),
+		}
+	}
+
+	/// What the path names before any `*`: its one file, or the directory a
+	/// pattern matches beneath.
+	fn literal(&self) -> Result<FwdPath> {
+		match self.pattern().split_once('*') {
+			Some((before, _)) => {
+				FwdPath::new(before.rsplit_once('/').map_or("", |(dir, _)| dir))
+			}
+			None => FwdPath::new(self.path.as_str()),
+		}
 	}
 
 	/// The name `name` gives the file its pattern matched `capture` of, or
@@ -276,7 +363,7 @@ pub struct Exports(pub BTreeMap<SmolStr, SmolStr>);
 
 impl Exports {
 	/// Every name these exports give over `files`, the namespace a dependent
-	/// reads.
+	/// reads, an export matching nothing giving nothing.
 	///
 	/// ## Errors
 	/// Errors as [`Export::names`] does, and on two exports giving one name to
@@ -319,6 +406,9 @@ impl ExportedNames {
 
 	/// The file the exact name `name` exports.
 	pub fn get(&self, name: &FwdPath) -> Option<&FwdPath> { self.0.get(name) }
+
+	/// Whether the exact name `name` is exported.
+	pub fn contains(&self, name: &FwdPath) -> bool { self.0.contains_key(name) }
 
 	/// Every name `name` may mean with its extension left off.
 	pub fn completions(&self, name: &FwdPath) -> Vec<FwdPath> {

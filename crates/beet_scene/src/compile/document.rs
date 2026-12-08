@@ -1,5 +1,6 @@
 //! One document compiled into a scene: its references resolved, its skeleton
 //! spawned in a compile world, and its scene meta hoisted onto the record.
+use super::*;
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
@@ -32,6 +33,9 @@ pub(super) struct CompiledDocument {
 	/// The type path of every component and resource the body holds that
 	/// the compiling binary registers, for the package's [`TypeSchemas`].
 	pub type_paths: BTreeSet<SmolStr>,
+	/// Every file of a claimed directory the body names that is not made
+	/// yet, for the package's [`MissingDerivedFiles`].
+	pub missing: BTreeSet<FwdPath>,
 }
 
 impl CompiledDocument {
@@ -59,27 +63,61 @@ impl CompiledDocument {
 	}
 }
 
-/// Every name a document's references may take: this package's files, each
-/// dependency's exported names under the prefix documents name it by, and
-/// the names a prelude gives unprefixed.
+/// Every name a document's references may take: this package's files and
+/// what its derivations claim, each dependency's exported names under the
+/// prefix documents name it by, and the names a prelude gives unprefixed.
 #[derive(Default)]
 pub(super) struct Namespace {
 	pub files: Files,
-	/// Each dependency's exported names and its files, by its prefix.
-	pub dependencies: BTreeMap<PackageName, (ExportedNames, Files)>,
+	/// The directories this package's derivations claim, with what each has
+	/// made.
+	pub derived: DerivedFiles,
+	/// Each dependency's names, by its prefix.
+	pub dependencies: BTreeMap<PackageName, DependencyNames>,
 	/// Each name a prelude gives unprefixed, and the dependency giving it.
 	pub preludes: BTreeMap<FwdPath, PackageName>,
 }
 
+/// What a dependency gives a reference through its prefix.
+pub(super) struct DependencyNames {
+	/// The names it exports.
+	pub names: ExportedNames,
+	/// Its files, which tell a private name from a missing one.
+	pub files: Files,
+	/// Its exports as declared, which reach a file it has not derived yet.
+	pub exports: Exports,
+	/// The directories its derivations claim.
+	pub derived: DerivedDirs,
+}
+
+impl DependencyNames {
+	/// Whether `name`, exported by no file, is one its exports give a file of
+	/// a claimed directory not derived yet: taken as written, with its
+	/// extension, and a typo there refused only by the dependency's own
+	/// compile, which read its manifests.
+	fn unmade(&self, name: &FwdPath) -> bool {
+		name.as_smol_path().extension().is_some()
+			&& self.exports.0.iter().any(|(exported, path)| {
+				Export::new(exported.clone(), path.clone())
+					.path_of(name)
+					.is_some_and(|file| {
+						self.derived.holding(&file).next().is_some()
+					})
+			})
+	}
+}
+
 impl Namespace {
-	/// The namespace of `files` and `dependencies` by their prefixes, with
-	/// no prelude.
+	/// The namespace of `files`, what `derived` claims and `dependencies` by
+	/// their prefixes, with no prelude.
 	pub fn new(
 		files: Files,
-		dependencies: BTreeMap<PackageName, (ExportedNames, Files)>,
+		derived: DerivedFiles,
+		dependencies: BTreeMap<PackageName, DependencyNames>,
 	) -> Self {
 		Self {
 			files,
+			derived,
 			dependencies,
 			preludes: default(),
 		}
@@ -93,7 +131,9 @@ impl Namespace {
 	/// dependency's prefix or another prelude already claims: names are
 	/// exact, so two answers to one is an ambiguity.
 	pub fn import(&mut self, import: &Import) -> Result {
-		let Some((names, _)) = self.dependencies.get(&import.from) else {
+		let Some(DependencyNames { names, .. }) =
+			self.dependencies.get(&import.from)
+		else {
 			bevybail!(
 				"the import of `{}` from `{}` names no dependency",
 				import.name,
@@ -145,11 +185,12 @@ impl Namespace {
 			key.push_str(path.as_str());
 			key.push('\n');
 		}
-		for (prefix, (names, _)) in &self.dependencies {
-			for name in names.names() {
+		for (prefix, dependency) in &self.dependencies {
+			for name in dependency.names.names() {
 				key.push_str(&format!("{prefix}/{name}\n"));
 			}
 		}
+		key.push_str(&self.derived.key());
 		for (name, from) in &self.preludes {
 			key.push_str(&format!("{name} {from}\n"));
 		}
@@ -159,11 +200,14 @@ impl Namespace {
 	/// The file `reference`, written in the document at `document`, names,
 	/// package absolute with its extension: through a dependency's prefix a
 	/// name it exports, else this package's file or a prelude's name, which
-	/// is written through its dependency's prefix.
+	/// is written through its dependency's prefix. A file of a directory a
+	/// derivation claims resolves whether or not it is made yet
+	/// ([`exists`](Self::exists) tells which).
 	///
 	/// ## Errors
 	/// Errors when it names no file, a file a dependency does not export, or
-	/// two by leaving off an extension they differ by.
+	/// two by leaving off an extension they differ by, and as
+	/// [`DerivedFiles::resolve`] does.
 	pub fn complete(
 		&self,
 		document: &FwdPath,
@@ -174,18 +218,21 @@ impl Namespace {
 			Some((first, rest)) => (first, rest),
 			None => (path.as_str(), ""),
 		};
-		if let Some((key, (names, files))) = PackageName::parse(first)
+		if let Some((key, dependency)) = PackageName::parse(first)
 			.ok()
 			.and_then(|key| self.dependencies.get_key_value(&key))
 		{
 			let within = FwdPath::new(rest)?;
 			let prefix = FwdPath::new(key.as_str())?;
-			return match names.completions(&within).as_slice() {
+			return match dependency.names.completions(&within).as_slice() {
 				[found] => prefix.join(found).xok(),
-				[] if !files.completions(&within).is_empty() => bevybail!(
-					"`{reference}` is private to `{key}`, which does not \
-					 export it"
-				),
+				[] if !dependency.files.completions(&within).is_empty() => {
+					bevybail!(
+						"`{reference}` is private to `{key}`, which does not \
+						 export it"
+					)
+				}
+				[] if dependency.unmade(&within) => prefix.join(&within).xok(),
 				[] => bevybail!("`{reference}` names nothing `{key}` exports"),
 				many => bevybail!(
 					"`{reference}` is ambiguous, naming {}: write its extension",
@@ -202,7 +249,12 @@ impl Namespace {
 			found.push(from.join(&name));
 		}
 		match found.as_slice() {
-			[] => bevybail!("`{reference}` names no file of the package"),
+			[] => match self.derived.resolve(reference, &path) {
+				Some(resolved) => resolved,
+				None => {
+					bevybail!("`{reference}` names no file of the package")
+				}
+			},
 			[found] => found.clone().xok(),
 			many => bevybail!(
 				"`{reference}` is ambiguous, naming {}: write its extension",
@@ -211,6 +263,15 @@ impl Namespace {
 					.collect::<Vec<_>>()
 					.join(" and ")
 			),
+		}
+	}
+
+	/// Whether the file `path`, as [`complete`](Self::complete) answers it,
+	/// exists: false only for a file of a claimed directory not made yet.
+	pub fn exists(&self, path: &FwdPath) -> bool {
+		match self.dependency_of(path) {
+			Some((key, name)) => self.dependencies[&key].names.contains(&name),
+			None => self.files.0.contains_key(path),
 		}
 	}
 
@@ -276,6 +337,12 @@ impl CompiledDocument {
 		let mut record = SceneMetaHoist::new(&types)
 			.meta(&body, path)
 			.map_err(|err| Self::placed(&source, path, err))?;
+		let missing = imports
+			.0
+			.keys()
+			.filter(|path| !namespace.exists(path))
+			.cloned()
+			.collect();
 		if !imports.0.is_empty() {
 			record.insert(&imports)?;
 		}
@@ -304,6 +371,7 @@ impl CompiledDocument {
 			reads,
 			field_documents,
 			type_paths,
+			missing,
 		}
 		.xok()
 	}
@@ -453,6 +521,7 @@ impl CompiledDocument {
 				continue;
 			};
 			let instance = registration.type_id() == TypeId::of::<Instance>();
+			let edge = SceneMetaHoist::edge_kind(registration, kind);
 			let reflected = keys.deserialize(registration, registry, value)?;
 			let field = reflected
 				.try_as_reflect()
@@ -478,10 +547,7 @@ impl CompiledDocument {
 					*text = Value::Str(resolved.as_str().into());
 				}
 				imports.insert(resolved, ImportEdge {
-					kind: match instance {
-						true => kind,
-						false => ImportKind::Eager,
-					},
+					kind: edge,
 					instance,
 					rendered: instance && !held,
 				});

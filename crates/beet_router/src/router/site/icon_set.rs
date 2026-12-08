@@ -91,29 +91,38 @@ use beet_ui::prelude::*;
 /// The declaration is its own producing action. Its [`Derivation`] is
 /// `icon-set.json` beside the source, listing every file written
 /// ([`DerivationOutputs`]), so `<Derive/>` regenerates a stale or incomplete
-/// set and `beet check` fails a missing one. [`RouteHead`] links the set from
-/// the declaration, each file at the url its store path serves at (`/` joined
-/// to the path, as `<AssetsDir src="assets"/>` serves `assets/`).
+/// set and `beet check` reports a missing one. [`RouteHead`] links the set
+/// from the declaration, each file at the url its store path serves at (`/`
+/// joined to the path, as `<AssetsDir src="assets"/>` serves `assets/`).
+///
+/// Each source is a file of the package, often itself derived (a logo a
+/// `ScriptDerivation` draws), which compiles before its first derive since
+/// its directory is claimed. Declared in its package's entry, the set claims
+/// the directory beside its source in turn ([`DerivedDir`]), its document
+/// the manifest.
 ///
 /// Deriving needs the `site_images` feature; a binary without it, ie a served
 /// site, still links the set it declares.
-#[action]
-#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[action(no_default)]
+#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, ClaimsDerivedDir)]
 #[component(on_add = hook_ext::component_hook(IconSet::declare_derivation))]
 pub async fn IconSet(
 	/// The source image, a raster at least 512 square or an svg.
 	#[field]
-	src: FwdPath,
+	src: DocPath,
 	/// The SVG source for dark regular icons.
 	#[field]
-	dark: Option<FwdPath>,
+	#[reflect(default)]
+	dark: Option<DocPath>,
 	/// Overrides the tab artwork and ICO with this SVG.
 	#[field]
-	favicon: Option<FwdPath>,
+	#[reflect(default)]
+	favicon: Option<DocPath>,
 	/// Overrides the tab artwork for a dark system with this SVG.
 	#[field]
-	favicon_dark: Option<FwdPath>,
+	#[reflect(default)]
+	favicon_dark: Option<DocPath>,
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
 	let icon_set = IconSet {
@@ -192,15 +201,17 @@ impl IconSet {
 	}
 
 	/// The set derived from `src`.
-	pub fn new(src: impl Into<FwdPath>) -> Self {
+	pub fn new(src: impl Into<DocPath>) -> Self {
 		Self {
 			src: src.into(),
-			..default()
+			dark: None,
+			favicon: None,
+			favicon_dark: None,
 		}
 	}
 
 	/// Sets the SVG source for dark regular icons and the default dark favicon.
-	pub fn with_dark(self, dark: impl Into<FwdPath>) -> Self {
+	pub fn with_dark(self, dark: impl Into<DocPath>) -> Self {
 		Self {
 			dark: Some(dark.into()),
 			..self
@@ -209,9 +220,12 @@ impl IconSet {
 
 	/// The [`Derivation`] this set declares: its document beside the source,
 	/// reading the sources and the module docs' resources.
-	pub fn derivation(&self) -> Derivation {
-		let derivation = Derivation::new(self.path(&Self::DOCUMENT))
-			.with_input(self.src.clone())
+	///
+	/// ## Errors
+	/// Errors as [`file`](Self::file) does.
+	pub fn derivation(&self) -> Result<Derivation> {
+		let derivation = Derivation::new(self.path(&Self::DOCUMENT)?)
+			.with_input(Self::file(&self.src)?)
 			.with_resource_type::<ThemeTones>()
 			.with_resource_type::<PackageConfig>()
 			.with_value(ProvenanceValue::new(
@@ -222,44 +236,68 @@ impl IconSet {
 					.collect::<Vec<_>>(),
 			));
 		self.additional_sources()
-			.fold(derivation, |derivation, path| {
-				derivation.with_input(path.clone())
+			.try_fold(derivation, |derivation, path| {
+				derivation.with_input(Self::file(path)?).xok()
 			})
 	}
 
-	fn additional_sources(&self) -> impl Iterator<Item = &FwdPath> {
+	fn additional_sources(&self) -> impl Iterator<Item = &DocPath> {
 		[&self.dark, &self.favicon, &self.favicon_dark]
 			.into_iter()
 			.flatten()
 	}
 
-	fn favicon_source(&self) -> Option<&FwdPath> {
+	fn favicon_source(&self) -> Option<&DocPath> {
 		self.favicon
 			.as_ref()
 			.or_else(|| self.is_svg().then_some(&self.src))
 	}
 
-	fn dark_favicon_source(&self) -> Option<&FwdPath> {
+	fn dark_favicon_source(&self) -> Option<&DocPath> {
 		self.favicon_dark.as_ref().or(self.dark.as_ref())
 	}
 
 	/// The store path of the 512, unpadded, which a standard.site publication
 	/// carries as its icon.
-	pub fn publication_icon(&self) -> FwdPath { self.png(Self::LARGEST) }
+	///
+	/// ## Errors
+	/// Errors as [`file`](Self::file) does.
+	pub fn publication_icon(&self) -> Result<FwdPath> {
+		self.png(Self::LARGEST)
+	}
 
 	/// Whether the main artwork is SVG.
 	pub fn is_svg(&self) -> bool { Self::is_svg_path(&self.src) }
 
 	/// Whether `path` names an svg.
-	fn is_svg_path(path: &FwdPath) -> bool {
-		path.as_smol_path()
+	fn is_svg_path(path: &DocPath) -> bool {
+		SmolPath::new(path.to_string())
 			.extension()
 			.is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
 	}
 
+	/// The path of the source `path` in the store the set derives in, the
+	/// package's own, which a compile wrote package absolute.
+	///
+	/// ## Errors
+	/// Errors on a reference still relative to its document, which only a
+	/// set built outside a compiled document holds.
+	pub(crate) fn file(path: &DocPath) -> Result<FwdPath> {
+		match path.is_relative() {
+			true => bevybail!(
+				"icon source `{path}` is relative to a document, so it names \
+				 no file of the store the set derives in"
+			),
+			false => path.fwd_path(),
+		}
+	}
+
 	/// The icon links a document head carries for the set, in the order the
 	/// module docs give.
-	pub fn links(&self) -> Vec<IconLink> {
+	///
+	/// ## Errors
+	/// Errors as [`file`](Self::file) does.
+	pub fn links(&self) -> Result<Vec<IconLink>> {
 		let link = |rel, mime, sizes: String, path: FwdPath| IconLink {
 			rel,
 			mime,
@@ -271,19 +309,21 @@ impl IconSet {
 			"icon",
 			"image/x-icon",
 			format!("{0}x{0}", Self::ICO_LINKED),
-			self.path(&Self::FAVICON_ICO),
+			self.path(&Self::FAVICON_ICO)?,
 		)];
 		if self.favicon_source().is_some() {
 			links.push(IconLink {
-				dark_href: self
-					.dark_favicon_source()
-					.is_some()
-					.then(|| Self::href(&self.path(&Self::FAVICON_DARK_SVG))),
+				dark_href: match self.dark_favicon_source() {
+					Some(_) => {
+						Some(Self::href(&self.path(&Self::FAVICON_DARK_SVG)?))
+					}
+					None => None,
+				},
 				..link(
 					"icon",
 					"image/svg+xml",
 					"any".into(),
-					self.path(&Self::FAVICON_SVG),
+					self.path(&Self::FAVICON_SVG)?,
 				)
 			});
 		}
@@ -294,35 +334,54 @@ impl IconSet {
 			self.path(
 				&path_segment!("icon-{}-background.png", Self::APPLE_TOUCH)
 					.into(),
-			),
+			)?,
 		));
-		links
+		links.xok()
 	}
 
 	/// The url the web app manifest serves at.
-	pub fn manifest_href(&self) -> SmolStr {
-		Self::href(&self.path(&Self::MANIFEST))
+	///
+	/// ## Errors
+	/// Errors as [`file`](Self::file) does.
+	pub fn manifest_href(&self) -> Result<SmolStr> {
+		Self::href(&self.path(&Self::MANIFEST)?).xok()
 	}
 
 	/// The url a file at `path` in the store serves at.
 	pub(crate) fn href(path: &FwdPath) -> SmolStr { format!("/{path}").into() }
 
+	/// The directory beside the source, which the set writes into.
+	fn dir(&self) -> Result<FwdPath> {
+		Self::file(&self.src)?.parent().unwrap_or_default().xok()
+	}
+
 	/// The file `name` beside the source.
-	fn path(&self, name: &FwdPath) -> FwdPath {
-		self.src.parent().unwrap_or_default().join(name)
+	fn path(&self, name: &FwdPath) -> Result<FwdPath> {
+		self.dir()?.join(name).xok()
 	}
 
 	/// The unpadded png of `size`.
-	fn png(&self, size: u32) -> FwdPath {
+	fn png(&self, size: u32) -> Result<FwdPath> {
 		self.path(&path_segment!("icon-{}.png", size).into())
 	}
 
 	/// The hook landing this set's [`Derivation`] on its entity.
 	fn declare_derivation(&self) -> impl FnOnce(&mut EntityCommands) + use<> {
 		let derivation = self.derivation();
-		move |entity: &mut EntityCommands| {
-			entity.insert(derivation);
+		move |entity: &mut EntityCommands| match derivation {
+			Ok(derivation) => {
+				entity.insert(derivation);
+			}
+			Err(error) => entity.commands().queue(move |world: &mut World| {
+				world.handle_command_error::<Self>(error)
+			}),
 		}
+	}
+}
+
+impl ClaimsDerivedDir for IconSet {
+	fn derived_dir(&self) -> Result<DerivedDir> {
+		DerivedDir::new(self.dir()?, self.path(&Self::DOCUMENT)?)
 	}
 }
 
@@ -342,13 +401,16 @@ impl IconSet {
 		tones: &ThemeTones,
 		package: &PackageConfig,
 	) -> Result<EntityBody> {
-		let mut inputs: HashMap<_, _> = HashMap::default();
-		inputs.insert(&self.src, store.get(&self.src).await?.to_vec());
-		for path in self.additional_sources() {
-			if !Self::is_svg_path(path) {
+		let mut inputs: HashMap<&DocPath, (FwdPath, Vec<u8>)> =
+			HashMap::default();
+		for path in core::iter::once(&self.src).chain(self.additional_sources())
+		{
+			if path != &self.src && !Self::is_svg_path(path) {
 				bevybail!("icon artwork override `{path}` must be SVG");
 			}
-			inputs.insert(path, store.get(path).await?.to_vec());
+			let file = Self::file(path)?;
+			let bytes = store.get(&file).await?.to_vec();
+			inputs.insert(path, (file, bytes));
 		}
 		if self.dark.is_some() && !self.is_svg() {
 			bevybail!(
@@ -373,14 +435,14 @@ impl IconSet {
 			.as_ref()
 			.map(|path| -> Result<_> {
 				Ok((
-					inputs[path].clone(),
+					inputs[path].1.clone(),
 					background(ColorScheme::Dark)?.to_u8_array(),
 				))
 			})
 			.transpose()?;
-		let favicon = self.favicon.as_ref().map(|path| inputs[path].clone());
+		let favicon = self.favicon.as_ref().map(|path| inputs[path].1.clone());
 		let tints = ThemeTints::new(tones)?;
-		let (icon_set, source) = (self.clone(), inputs[&self.src].clone());
+		let (icon_set, source) = (self.clone(), inputs[&self.src].1.clone());
 		let rasters = async_ext::unblock(move || {
 			icon_set.rasters(&source, light.to_u8_array(), dark_source, favicon)
 		})
@@ -395,17 +457,20 @@ impl IconSet {
 		] {
 			if let Some(path) = path {
 				outputs
-					.write(store, self.path(name), inputs[path].clone())
+					.write(store, self.path(name)?, inputs[path].1.clone())
 					.await?;
 			}
 		}
 		let sources = core::iter::once(&self.src)
 			.chain(self.additional_sources())
-			.map(|path| ProvenanceSource::file(path.clone(), &inputs[path]));
+			.map(|path| {
+				let (file, bytes) = &inputs[path];
+				ProvenanceSource::file(file.clone(), bytes)
+			});
 		outputs
 			.write(
 				store,
-				self.path(&Self::MANIFEST),
+				self.path(&Self::MANIFEST)?,
 				self.manifest(package, &tints, &light.to_hex())?,
 			)
 			.await?;
@@ -429,13 +494,13 @@ impl IconSet {
 			rasters.extend(self.png_variants(&source, "-dark", background)?);
 		}
 		rasters.push((
-			self.path(&Self::MASKABLE),
+			self.path(&Self::MASKABLE)?,
 			source.padded(Self::LARGEST, background)?,
 		));
 		let favicon =
 			favicon.as_deref().map(IconSource::decode_svg).transpose()?;
 		rasters.push((
-			self.path(&Self::FAVICON_ICO),
+			self.path(&Self::FAVICON_ICO)?,
 			favicon.as_ref().unwrap_or(&source).ico()?,
 		));
 
@@ -459,13 +524,13 @@ impl IconSet {
 			);
 			image::imageops::overlay(&mut canvas, &art, 0, 0);
 			variants.push((
-				self.path(&FwdPath::new(format!("icon-{size}{suffix}.png"))?),
+				self.path(&FwdPath::new(format!("icon-{size}{suffix}.png"))?)?,
 				IconSource::encode_png(&art)?,
 			));
 			variants.push((
 				self.path(&FwdPath::new(format!(
 					"icon-{size}{suffix}-background.png"
-				))?),
+				))?)?,
 				IconSource::encode_png(&canvas)?,
 			));
 		}
@@ -715,6 +780,7 @@ mod test {
 	async fn outputs(store: &BlobStore) -> DerivationOutputs {
 		IconSet::new(SRC)
 			.derivation()
+			.unwrap()
 			.read(store)
 			.await
 			.unwrap()
@@ -762,7 +828,7 @@ mod test {
 			.xpect_eq(Freshness::Fresh);
 		// a regeneration from the same source writes the same bytes
 		store
-			.remove(&IconSet::new(SRC).derivation().path)
+			.remove(&IconSet::new(SRC).derivation().unwrap().path)
 			.await
 			.unwrap();
 		ensure(&mut world, entity, &store).await;
@@ -870,9 +936,10 @@ mod test {
 		let icon_set = IconSet::new(SRC);
 		for href in icon_set
 			.links()
+			.unwrap()
 			.into_iter()
 			.map(|link| link.href)
-			.chain([icon_set.manifest_href()])
+			.chain([icon_set.manifest_href().unwrap()])
 		{
 			outputs
 				.get(&FwdPath::new(href.trim_start_matches('/')).unwrap())
@@ -900,7 +967,7 @@ mod test {
 		// letterboxed: transparent above the art, red within it
 		icon.get_pixel(256, 10).0[3].xpect_eq(0);
 		icon.get_pixel(256, 256).0.xpect_eq([255, 0, 0, 255]);
-		IconSet::new(SVG).links()[1]
+		IconSet::new(SVG).links().unwrap()[1]
 			.href
 			.xpect_eq("/branding/favicon.svg");
 		store
@@ -928,8 +995,8 @@ mod test {
 		}
 		let entity = world
 			.spawn(IconSet {
-				favicon: Some(TAB),
-				favicon_dark: Some(TAB_DARK),
+				favicon: Some(TAB.into()),
+				favicon_dark: Some(TAB_DARK.into()),
 				..IconSet::new(LIGHT)
 			})
 			.flush();
@@ -1019,7 +1086,7 @@ mod test {
 				opaque.get_pixel(size / 4, size / 2).0.xpect_eq(fill);
 			}
 		}
-		let links = icon_set.links();
+		let links = icon_set.links().unwrap();
 		(links[0].mime, links[0].sizes.as_str())
 			.xpect_eq(("image/x-icon", "32x32"));
 		links[1]

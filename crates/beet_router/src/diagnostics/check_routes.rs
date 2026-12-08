@@ -107,9 +107,10 @@ impl CheckReport {
 	/// loads held in an [`Unregistered`] in every binary, so this, run by a
 	/// binary that registers everything, is where the typo it might be surfaces
 	/// as an error. It closes on the derived files the document declares, each
-	/// missing or stale one a diagnostic, and on the edits its package keeps in
-	/// front of a source that changed under them, which a narrowed pass skips
-	/// since no page edit changes them.
+	/// missing or stale one a diagnostic, on the files of a claimed directory
+	/// its package names before they are made, and on the edits its package
+	/// keeps in front of a source that changed under them, which a narrowed
+	/// pass skips since no page edit changes them.
 	pub async fn check_routes(
 		world: &AsyncWorld,
 		root: Entity,
@@ -120,9 +121,7 @@ impl CheckReport {
 			.extend(derived_file_diagnostics(world, root).await?);
 		report.diagnostics.extend(
 			world
-				.with(move |world: &mut World| {
-					moved_edit_diagnostics(world, root)
-				})
+				.with(move |world: &mut World| package_diagnostics(world, root))
 				.await?,
 		);
 		Ok(report)
@@ -267,15 +266,16 @@ async fn derived_file_diagnostics(
 			(Freshness::Missing, None) => (
 				DiagnosticKind::MissingDerivedFile,
 				format!(
-					"derived file `{path}` is missing: the site serves without it"
+					"derived file `{path}` is missing: `<Derive/>` makes it, \
+					 and the site serves without it until then"
 				),
 			),
-			// an incomplete set serves broken links, so it fails as missing
+			// an incomplete set serves broken links until it is derived again
 			(Freshness::OutputMissing(output), _) => (
 				DiagnosticKind::MissingDerivedFile,
 				format!(
 					"derived file `{path}` is incomplete, output `{output}` \
-					 is missing: the site serves without it"
+					 is missing: `<Derive/>` makes it again"
 				),
 			),
 			(stale, Some(verb)) => (
@@ -300,10 +300,12 @@ async fn derived_file_diagnostics(
 }
 
 /// A [`MovedEdit`](DiagnosticKind::MovedEdit) for every edit the package
-/// linked at `root` keeps in front of a source that changed under it, and a
+/// linked at `root` keeps in front of a source that changed under it, a
 /// [`FailingUse`](DiagnosticKind::FailingUse) for every use an edit leaves
-/// failing.
-fn moved_edit_diagnostics(
+/// failing, and a [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile)
+/// for every file of a claimed directory its compile found named but not made
+/// yet.
+fn package_diagnostics(
 	world: &mut World,
 	root: Entity,
 ) -> Result<Vec<Diagnostic>> {
@@ -314,11 +316,24 @@ fn moved_edit_diagnostics(
 	let Some(linked) = world.get::<LinkedPackage>(root) else {
 		return Ok(Vec::new());
 	};
-	let (moved, failing) = (
+	let (moved, failing, missing) = (
 		config.severity(DiagnosticKind::MovedEdit),
 		config.severity(DiagnosticKind::FailingUse),
+		config.severity(DiagnosticKind::MissingDerivedFile),
 	);
 	let mut diagnostics = Vec::new();
+	if missing != DiagnosticSeverity::Off
+		&& let Some(files) =
+			linked.package().body().try_get::<MissingDerivedFiles>()?
+	{
+		diagnostics.extend(files.messages().map(|message| {
+			Diagnostic::new(
+				DiagnosticKind::MissingDerivedFile,
+				missing,
+				message,
+			)
+		}));
+	}
 	for (path, edit) in linked.edits()?.0 {
 		if moved != DiagnosticSeverity::Off && edit.source_moved()? {
 			let edited = &linked.package().scenes().0[&path];
@@ -869,8 +884,6 @@ mod test {
 			]);
 	}
 
-	/// A router serving `post.md` of a store holding `files` at `post`, its
-	/// package linked.
 	/// An edit kept in front of a document whose source then changed is
 	/// reported, a warning naming the document and both scenes, until it is
 	/// discarded.
@@ -935,6 +948,56 @@ mod test {
 			.xpect_contains("`Card.bsx` changed under the edit");
 	}
 
+	/// A file of the directory a derivation claims, named before the first
+	/// derive, compiles and is a warning naming the document until the derive
+	/// makes it and the package compiles again.
+	#[cfg(all(feature = "compile", feature = "quickjs"))]
+	#[beet_core::test]
+	async fn reports_a_derived_file_named_before_it_is_made() {
+		let mut world = check_world();
+		let store = test_package::store(&[
+			(
+				"main.bsx",
+				r#"<ScriptDerivation src="scripts/swatch.js" call="Swatch.files" dir="art"/><Router/>"#,
+			),
+			(
+				"scripts/swatch.js",
+				"const Swatch = { files: () => ({ 'swatch.svg': '<svg/>' }) };",
+			),
+			("pages/logo.bsx", r#"<InlineSvg src="art/swatch.svg"/>"#),
+		])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let unmade = |report: CheckReport| {
+			report
+				.diagnostics
+				.into_iter()
+				.filter(|diagnostic| {
+					diagnostic.kind == DiagnosticKind::MissingDerivedFile
+						&& diagnostic.message.contains(" names ")
+				})
+				.map(|diagnostic| (diagnostic.severity, diagnostic.message))
+				.collect::<Vec<_>>()
+		};
+		let found = check(&mut world, root).await.xmap(unmade);
+		found.len().xpect_eq(1);
+		found[0].0.xpect_eq(DiagnosticSeverity::Warn);
+		found[0]
+			.1
+			.as_str()
+			.xpect_contains("`pages/logo.bsx` names `art/swatch.svg`");
+		let derivation = Derivation::declared(&mut world, root)[0];
+		let ensured = store.clone();
+		world
+			.run_async_local_then(async move |world| {
+				Derivation::ensure(&world, derivation, &ensured).await?;
+				LinkedPackage::reload(&world, root, true).await
+			})
+			.await
+			.unwrap();
+		check(&mut world, root).await.xmap(unmade).xpect_empty();
+	}
+
 	/// A use an edit leaves failing is reported, a warning naming the use,
 	/// the field and the edit.
 	#[cfg(feature = "compile")]
@@ -981,6 +1044,8 @@ mod test {
 			.xpect_contains("Card.bsx takes `title` as a `bool`, not a string");
 	}
 
+	/// A router serving `post.md` of a store holding `files` at `post`, its
+	/// package linked.
 	#[cfg(feature = "compile")]
 	async fn post_router(world: &mut World, files: &[(&str, &str)]) -> Entity {
 		let store = test_package::store(files).await;
@@ -1047,8 +1112,9 @@ mod test {
 			.collect()
 	}
 
-	/// A declared derived file is an error while missing, silent once fresh,
-	/// and a warning once a source changes, since a stale one still serves.
+	/// A declared derived file is a warning while missing, as it is once a
+	/// source changes, the next derive making it either way, and silent once
+	/// fresh.
 	#[beet_core::test]
 	async fn reports_missing_and_stale_derived_files() {
 		let store = BlobStore::temp();
@@ -1064,7 +1130,7 @@ mod test {
 			.xmap(derived)
 			.xpect_eq(vec![(
 				DiagnosticKind::MissingDerivedFile,
-				DiagnosticSeverity::Error,
+				DiagnosticSeverity::Warn,
 			)]);
 		let derivation = Derivation::declared(&mut world, router)[0];
 		let ensured = store.clone();

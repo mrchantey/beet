@@ -53,7 +53,8 @@ pub enum DiagnosticKind {
 	/// A `class`/[`Classes`] token with no matching selector in the [`RuleSet`].
 	UnknownClass,
 	/// A derived file the document declares, or an output it lists, absent
-	/// from its store.
+	/// from its store, or a file of a claimed directory a document names
+	/// before it is made ([`MissingDerivedFiles`]).
 	MissingDerivedFile,
 	/// A derived file the document declares whose sources changed or whose ttl
 	/// ran out: it still serves, but no longer says what its sources do.
@@ -83,9 +84,10 @@ pub enum DiagnosticKind {
 /// internal href are hard [`Error`](DiagnosticSeverity::Error)s, while an unknown class is
 /// a [`Warn`](DiagnosticSeverity::Warn) (a one-off marker class with no rule is sometimes
 /// intentional; classes carry no rule-existence guarantee even in Rust). A
-/// missing derived file is an error, since the site serves without it, a
-/// stale one a warning, since it still serves, and one only its verb writes a
-/// warning when missing, since the verb not having run yet is no fault. A
+/// missing derived file is a warning, as a stale one is: whether it exists is
+/// a freshness question the next `<Derive/>` answers, which a fresh checkout
+/// has not run yet, and one only its verb writes is a warning when missing,
+/// since the verb not having run yet is no fault. A
 /// discovered file that could not be served is an error, since the site serves
 /// without it too, and metadata breaking the [`DocMetaRules`] is an error,
 /// since it would fail to syndicate. An edit whose source moved under it is
@@ -101,7 +103,7 @@ pub struct RenderDiagnostics {
 	pub broken_href: DiagnosticSeverity,
 	/// A class with no matching selector. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub unknown_class: DiagnosticSeverity,
-	/// A declared derived file that is absent. Default [`Error`](DiagnosticSeverity::Error).
+	/// A declared derived file that is absent. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub missing_derived_file: DiagnosticSeverity,
 	/// A declared derived file that is stale. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub stale_derived_file: DiagnosticSeverity,
@@ -121,7 +123,7 @@ impl Default for RenderDiagnostics {
 			unregistered: DiagnosticSeverity::Error,
 			broken_href: DiagnosticSeverity::Error,
 			unknown_class: DiagnosticSeverity::Warn,
-			missing_derived_file: DiagnosticSeverity::Error,
+			missing_derived_file: DiagnosticSeverity::Warn,
 			stale_derived_file: DiagnosticSeverity::Warn,
 			unwritten_derived_file: DiagnosticSeverity::Warn,
 			doc_meta: DiagnosticSeverity::Error,

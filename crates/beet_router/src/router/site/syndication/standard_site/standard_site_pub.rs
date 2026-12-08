@@ -48,7 +48,7 @@ use beet_net::prelude::*;
 /// [`Router`]: crate::prelude::Router
 #[action]
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ClaimsDerivedDir)]
 pub async fn StandardSitePub(
 	/// The route path the publication roots at, ie `blog`, joined to the
 	/// site's homepage to form the publication's url. Empty for a whole site.
@@ -161,6 +161,17 @@ impl StandardSitePub {
 	/// The [`Derivation`] declaring the index, which `publish` alone writes.
 	pub fn derivation(&self) -> Derivation {
 		Derivation::new(self.index.clone()).with_written_by(Self::WRITTEN_BY)
+	}
+}
+
+/// The index claims the directory holding it, the index itself the manifest,
+/// listing nothing beside it.
+impl ClaimsDerivedDir for StandardSitePub {
+	fn derived_dir(&self) -> Result<DerivedDir> {
+		DerivedDir::new(
+			self.index.parent().unwrap_or_default(),
+			self.index.clone(),
+		)
 	}
 }
 

@@ -1,4 +1,4 @@
-//! `<InlineSvg/>`: an svg file of a store placed in the page as elements.
+//! `<InlineSvg/>`: an svg file of the package placed in the page as elements.
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
@@ -6,8 +6,8 @@ use beet_scene::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::world::DeferredWorld;
 
-/// The svg file `src` names, read from the store its scope resolves (the
-/// package store, for a page) at build and placed inline, so the page's css
+/// The svg file `src` names, a file of the package read at build and placed
+/// inline, so the page's css
 /// reaches its paint where an `<img>` is opaque to it: a fill of
 /// `var(--org-beet-ui-themeTones-primary-40,#006C4F)` follows the tone the page declares, and
 /// shows its fallback wherever none is declared.
@@ -28,14 +28,15 @@ use bevy::ecs::world::DeferredWorld;
 /// resolves ([`ThemeTones::resolve_variables`]), so one file means one thing
 /// on both surfaces.
 ///
-/// `src` is a store path rather than a document's reference, since the svg
-/// is often derived (a drawing in variable fills, `ScriptDerivation`), which
-/// a compile cannot see before `<Derive/>` writes it. No `src`, a missing
-/// file, or one holding no `<svg>`, fails the build.
+/// The svg is often derived, a drawing in variable fills a
+/// `ScriptDerivation` writes, and a reference into the directory a
+/// derivation claims compiles before `<Derive/>` first writes it
+/// ([`DerivedDir`]). No `src`, a missing file, or one holding no `<svg>`,
+/// fails the build.
 #[template]
 pub fn InlineSvg(
-	/// The svg's path in the store.
-	src: FwdPath,
+	/// The svg, a file of the package.
+	src: Option<DocPath>,
 ) -> impl Bundle {
 	rsx! { <svg {InlineSvgSource { src }}/> }
 }
@@ -44,7 +45,7 @@ pub fn InlineSvg(
 #[derive(Debug, Clone, Component)]
 #[component(on_add = InlineSvgSource::on_add)]
 struct InlineSvgSource {
-	src: FwdPath,
+	src: Option<DocPath>,
 }
 
 /// The markup an [`InlineSvg`] placed, its ids prefixed and its root sized
@@ -76,12 +77,12 @@ impl InlineSvgSource {
 		else {
 			return;
 		};
-		if src.as_str().is_empty() {
+		let Some(src) = src else {
 			world.entity_mut(entity).insert(TemplateError::new(bevyhow!(
 				"`<InlineSvg>` names no `src`"
 			)));
 			return;
-		}
+		};
 		let guard = TemplatePending::park_on(
 			world,
 			root,
@@ -91,26 +92,28 @@ impl InlineSvgSource {
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| {
 				let read = src.clone();
-				let text = async {
-					entity
-						.with_state::<AncestorQuery<&BlobStore>, Result<BlobStore>>(
-							move |entity, stores| stores.get(entity).cloned(),
+				let file = async {
+					let blob = entity
+						.with_state::<PackageFilesQuery, Result<Blob>>(
+							move |entity, packages| {
+								packages.resolve(entity, &read)
+							},
 						)
 						.await??
-						.get(&read)
-						.await?
-						.to_vec()
-						.xmap(String::from_utf8)?
-						.xok()
+						.complete()
+						.await?;
+					let text = String::from_utf8(blob.get().await?.to_vec())?;
+					Ok::<_, BevyError>((blob.path().clone(), text))
 				}
-				.await;
+				.await
+				.map_err(|err| bevyhow!("`<InlineSvg src=\"{src}\">`: {err}"));
 				let id = entity.id();
 				entity
 					.world()
 					.with(move |world: &mut World| {
-						if let Err(err) = text
-							.and_then(|text| Self::land(world, id, &src, text))
-							&& let Ok(mut entity) = world.get_entity_mut(id)
+						if let Err(err) = file.and_then(|(path, text)| {
+							Self::land(world, id, &path, text)
+						}) && let Ok(mut entity) = world.get_entity_mut(id)
 						{
 							entity.insert(TemplateError::new(err));
 						}

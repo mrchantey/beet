@@ -1,7 +1,9 @@
 //! [`Derivation`]: a derived file declared, checked and regenerated.
 //!
 //! The pattern, its words and where each kind of derived file is stored are
-//! [`Provenance`]'s module docs; this is the store side.
+//! [`Provenance`]'s module docs; this is the store side. A declaration a
+//! compile sees claims the directory it writes into, its document the
+//! manifest ([`DerivedDir`]), which [`DerivationOutputs::of_document`] reads.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
@@ -509,6 +511,30 @@ impl DerivationOutputs {
 			true => body.get_typed::<Self>(),
 			false => Self::default().xok(),
 		}
+	}
+
+	/// The outputs the derived document at `path` lists, read from its
+	/// `bytes` in the format its extension names: a manifest, as a compile
+	/// reads it.
+	///
+	/// ## Errors
+	/// Errors when the extension names no format, or the bytes are no derived
+	/// document.
+	pub fn of_document(path: &FwdPath, bytes: &[u8]) -> Result<Self> {
+		path.media_type()
+			.ok_or_else(|| {
+				bevyhow!(
+					"derived file `{path}` has no extension naming its format"
+				)
+			})?
+			.deserialize::<EntityBody>(bytes)?
+			.xref()
+			.xmap(Self::of)
+	}
+
+	/// Every listed path, in order.
+	pub fn paths(&self) -> impl Iterator<Item = &FwdPath> {
+		self.0.iter().map(|output| &output.path)
 	}
 
 	/// Write `bytes` at `path` in `store` and list it.

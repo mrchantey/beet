@@ -34,6 +34,15 @@
 //! A reproducible non-binary file is a cache: ignored locally and published
 //! under a derived prefix, never committed.
 //!
+//! Where it is stored never decides how it is named. A derivation declared in
+//! its package's entry claims the directory it writes into, its document the
+//! manifest of what it made there (`DerivedDir`), so a document names a
+//! derived file by the same reference as any file of its package, checked at
+//! compile, and what the manifest lists is a file of the package wherever it
+//! is stored: exported, named by a dependent and published like any other.
+//! One not made yet is a warning, as a stale one is, which is what lets a
+//! fresh checkout compile before its first derive.
+//!
 //! # A stale file still serves
 //!
 //! A consumer reads a derived file and never asks how it was made, so a stale

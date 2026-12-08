@@ -85,6 +85,35 @@ impl DocPath {
 	pub fn fwd_path(&self) -> Result<FwdPath> { FwdPath::new(&self.0) }
 }
 
+/// An `rsx!` literal, checked as the code builds: relative to its document
+/// (`./Card`, `../Card`) or a canonical package absolute path, never empty.
+impl FromLit for DocPath {
+	fn from_lit<L: StaticStr>() -> Self {
+		const {
+			assert!(
+				DocPath::is_literal(L::TEXT),
+				"a `DocPath` prop literal names a file of the package: `./Card`, `../Card` or a canonical path, ie `widgets/Card.bsx`"
+			)
+		};
+		Self(SmolStr::new_static(L::TEXT))
+	}
+}
+
+impl DocPath {
+	/// Whether `text` is a reference [`parse`](Self::parse) takes, as a
+	/// constant: relative, or a canonical package absolute path.
+	const fn is_literal(text: &str) -> bool {
+		let bytes = text.as_bytes();
+		let relative =
+			(bytes.len() >= 2 && bytes[0] == b'.' && bytes[1] == b'/')
+				|| (bytes.len() >= 3
+					&& bytes[0] == b'.'
+					&& bytes[1] == b'.'
+					&& bytes[2] == b'/');
+		!bytes.is_empty() && (relative || FwdPath::is_canonical(text))
+	}
+}
+
 /// A package absolute path as the reference that names it.
 impl From<FwdPath> for DocPath {
 	fn from(path: FwdPath) -> Self { Self(path.into()) }
@@ -113,6 +142,25 @@ mod test {
 		resolve("a/Card", "x/Page.bsx").xpect_eq("a/Card");
 		// a dotted file name is no relative prefix
 		resolve(".well-known/Card", "x/Page.bsx").xpect_eq(".well-known/Card");
+	}
+
+	#[crate::test]
+	fn reads_a_literal() {
+		struct Relative;
+		impl StaticStr for Relative {
+			const TEXT: &'static str = "../Card";
+		}
+		struct Absolute;
+		impl StaticStr for Absolute {
+			const TEXT: &'static str = "widgets/Card.bsx";
+		}
+		DocPath::from_lit::<Relative>().is_relative().xpect_true();
+		DocPath::from_lit::<Absolute>()
+			.fwd_path()
+			.unwrap()
+			.xpect_eq(fwd_path!("widgets/Card.bsx"));
+		DocPath::is_literal("").xpect_false();
+		DocPath::is_literal("https://example.com/Card").xpect_false();
 	}
 
 	#[crate::test]

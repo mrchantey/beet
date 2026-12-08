@@ -27,14 +27,18 @@ use beet_net::prelude::*;
 /// `dir`s, since each keeps its record there. Declare it before a
 /// declaration reading its files (an [`IconSet`](crate::prelude::IconSet)
 /// drawn from the svg), since `<Derive/>` ensures in document order.
-#[action]
-#[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
+///
+/// Declared in its package's entry, it claims `dir` ([`DerivedDir`]), its
+/// record the manifest, so a document names a file it draws before the
+/// first `<Derive/>` writes it: `<InlineSvg src="assets/logo/logo.svg"/>`.
+#[action(no_default)]
+#[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
+#[reflect(Component, ClaimsDerivedDir)]
 #[component(on_add = hook_ext::component_hook(ScriptDerivation::declare_derivation))]
 pub async fn ScriptDerivation(
-	/// The drawing script, a classic script answering `call`.
+	/// The drawing script, a classic script of the package answering `call`.
 	#[field]
-	src: FwdPath,
+	src: DocPath,
 	/// The function the script draws with, ie `BeetLogo.files`.
 	#[field]
 	call: SmolStr,
@@ -43,10 +47,12 @@ pub async fn ScriptDerivation(
 	dir: FwdPath,
 	/// The resources the script is handed, each by a short or full type path.
 	#[field]
+	#[reflect(default)]
 	resources: Vec<ReflectName>,
 	/// How the drawing writes its colors, literal unless the files are
 	/// placed inline in a page.
 	#[field]
+	#[reflect(default)]
 	fills: DrawingFills,
 	cx: ActionContext<BlobStore>,
 ) -> Result<EntityBody> {
@@ -57,7 +63,7 @@ pub async fn ScriptDerivation(
 		resources,
 		fills,
 	};
-	let source = cx.input.get(&declaration.src).await?;
+	let source = cx.input.get(&declaration.src.fwd_path()?).await?;
 	let derivation = declaration.derivation()?;
 	let entity = cx.id();
 	let input = cx
@@ -80,7 +86,7 @@ pub async fn ScriptDerivation(
 	}
 	EntityBody::default()
 		.with_typed(&Provenance::new([ProvenanceSource::file(
-			declaration.src.clone(),
+			declaration.src.fwd_path()?,
 			&source,
 		)]))?
 		.with_typed(&outputs)
@@ -89,26 +95,37 @@ pub async fn ScriptDerivation(
 impl ScriptDerivation {
 	/// The [`Derivation`] this declaration declares.
 	pub fn derivation(&self) -> Result<Derivation> {
-		let stem = self.src.as_smol_path().file_stem().ok_or_else(|| {
-			bevyhow!("script `{}` has no file name", self.src)
-		})?;
+		let src = self.src.fwd_path()?;
 		self.resources
 			.iter()
 			.fold(
-				Derivation::new(
-					self.dir.try_join(format!("{stem}.derived.json"))?,
-				)
-				.with_input(self.src.clone())
-				.with_value(ProvenanceValue::new("call", self.call.as_bytes()))
-				.with_value(ProvenanceValue::new(
-					"fills",
-					self.fills.name().as_bytes(),
-				)),
+				Derivation::new(self.manifest()?)
+					.with_input(src)
+					.with_value(ProvenanceValue::new(
+						"call",
+						self.call.as_bytes(),
+					))
+					.with_value(ProvenanceValue::new(
+						"fills",
+						self.fills.name().as_bytes(),
+					)),
 				|derivation, resource| {
 					derivation.with_resource(resource.clone())
 				},
 			)
 			.xok()
+	}
+
+	/// The derivation's record, `<dir>/<src stem>.derived.json`, which lists
+	/// what it drew. Read off the script's last segment, so a reference
+	/// relative to its document names the same record.
+	fn manifest(&self) -> Result<FwdPath> {
+		let src = self.src.to_string();
+		let stem = SmolPath::new(src.as_str())
+			.file_stem()
+			.map(str::to_string)
+			.ok_or_else(|| bevyhow!("script `{src}` has no file name"))?;
+		self.dir.try_join(format!("{stem}.derived.json"))
 	}
 
 	/// The store path of the file at `path` in `dir` the script answered. A
@@ -138,6 +155,12 @@ impl ScriptDerivation {
 	}
 }
 
+impl ClaimsDerivedDir for ScriptDerivation {
+	fn derived_dir(&self) -> Result<DerivedDir> {
+		DerivedDir::new(self.dir.clone(), self.manifest()?)
+	}
+}
+
 #[cfg(all(test, feature = "quickjs"))]
 mod test {
 	use crate::prelude::*;
@@ -147,6 +170,9 @@ mod test {
 	use beet_ui::prelude::*;
 
 	const SRC: FwdPath = fwd_path!("scripts/swatch.js");
+
+	/// The script as a declaration names it.
+	fn src() -> DocPath { SRC.into() }
 
 	/// A world with the theme's tones, declaring a derivation of `script` into
 	/// `out` handed them, in a temp store.
@@ -174,11 +200,11 @@ mod test {
 		let store = BlobStore::temp();
 		let entity = world
 			.spawn(ScriptDerivation {
-				src: SRC,
+				src: src(),
 				call: call.into(),
 				dir: fwd_path!("out"),
 				resources: vec!["ThemeTones".into()],
-				..default()
+				fills: default(),
 			})
 			.flush();
 		let inserted = store.clone();
@@ -244,11 +270,11 @@ mod test {
 			.to_hex();
 		let scoped = world
 			.spawn((theme, children![ScriptDerivation {
-				src: SRC,
+				src: src(),
 				call: "Swatch.files".into(),
 				dir: fwd_path!("scoped"),
 				resources: vec!["ThemeTones".into()],
-				..default()
+				fills: default(),
 			}]))
 			.flush();
 		let entity = world.entity(scoped).get::<Children>().unwrap()[0];
@@ -290,7 +316,7 @@ mod test {
 		);
 		let page = world
 			.spawn(ScriptDerivation {
-				src: SRC,
+				src: src(),
 				call: "BeetLogo.files".into(),
 				dir: fwd_path!("out/page"),
 				resources: vec!["ThemeTones".into()],

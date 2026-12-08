@@ -89,14 +89,19 @@ use beet_ui::prelude::*;
 /// The declaration is its own producing action. Its [`Derivation`] is
 /// `assets/og/social-cards.json`, listing every card written
 /// ([`DerivationOutputs`]), so `<Derive/>` regenerates a stale or incomplete
-/// set and `beet check` fails a missing one. It covers its router's whole url
-/// space wherever it sits, and a world declares at most one.
+/// set and `beet check` reports a missing one. It covers its router's whole
+/// url space wherever it sits, and a world declares at most one. Declared in
+/// its package's entry it claims `assets/og` ([`DerivedDir`]), so the cards
+/// are files of the package wherever they are ignored.
+///
+/// `font` stays a store path, since a site borrows its font from elsewhere
+/// (a `<StoreSync>` before the `<Derive/>`), which a fresh checkout lacks.
 ///
 /// Deriving needs the `site_images` feature; a binary without it, ie a served
 /// site, still points each page's head at its card.
 #[action]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ClaimsDerivedDir)]
 #[component(on_add = hook_ext::component_hook(SocialCards::declare_derivation))]
 pub async fn SocialCards(
 	/// The font the text is set in, a TTF or OTF in the store: `fontdb` reads
@@ -350,7 +355,11 @@ impl SocialCardsQuery<'_, '_> {
 	/// The sources the set at `cards` reads beside its font, as far as the
 	/// world can name them now: the logo and each page's source file.
 	fn inputs(&self, cards: Entity) -> Vec<FwdPath> {
-		let logo = self.logo().ok().flatten().map(|logo| logo.src);
+		let logo = self
+			.logo()
+			.ok()
+			.flatten()
+			.and_then(|logo| IconSet::file(&logo.src).ok());
 		let sources = self
 			.pages(cards)
 			.into_iter()
@@ -498,6 +507,12 @@ impl CardSet {
 	}
 }
 
+impl ClaimsDerivedDir for SocialCards {
+	fn derived_dir(&self) -> Result<DerivedDir> {
+		DerivedDir::new(Self::DIR, Self::DIR.join(&Self::DOCUMENT))
+	}
+}
+
 #[cfg(feature = "site_images")]
 impl SocialCards {
 	/// Draw every card of `set` into `store`, answering the document: what each
@@ -511,7 +526,9 @@ impl SocialCards {
 		let mut sources = CardSources::default();
 		let font = sources.file(store, &self.font).await?;
 		let logo = match &set.logo {
-			Some(icon_set) => Some(sources.file(store, &icon_set.src).await?),
+			Some(icon_set) => {
+				Some(sources.file(store, &IconSet::file(&icon_set.src)?).await?)
+			}
 			None => None,
 		};
 		let mut media = Vec::with_capacity(set.pages.len());

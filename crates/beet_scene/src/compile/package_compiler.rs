@@ -50,6 +50,14 @@ use bytes::Bytes;
 /// each another package, so a source directory holding several (the
 /// workspace root beside `site/` and `examples/`) lists only its own.
 ///
+/// What a derivation declared in the entry made is a file of the package
+/// whatever its ignores say, as a declared runtime's build is: the directory
+/// it claims ([`DerivedDir`]) holds its manifest, and each file the manifest
+/// lists joins the listing. A reference into a claimed directory resolves
+/// before the first derive, recorded on the package record as a
+/// [`MissingDerivedFiles`] warning, and once every manifest claiming it
+/// exists, one naming a file none lists is refused.
+///
 /// A path dependency within the same source directory compiles first into its
 /// own space, and its documents are named through its prefix.
 ///
@@ -359,11 +367,16 @@ impl PackageCompiler {
 			let runtimes = declarations
 				.try_get::<ExportRuntimes>()?
 				.unwrap_or_default();
+			// so is what a declared derivation made, its manifest read first
+			let derived_dirs =
+				declarations.try_get::<DerivedDirs>()?.unwrap_or_default();
+			let derived = DerivedFiles::read(&store, &derived_dirs).await?;
 			let source = PackageSource::index(
 				store,
 				&self.parsers,
 				&ignore,
 				runtimes.0.iter().flat_map(Runtime::files).collect(),
+				derived.files(),
 			)
 			.await?;
 			let entry_blob = source
@@ -406,12 +419,13 @@ impl PackageCompiler {
 					&registry,
 					entry_source.body(),
 				)? {
-					names.insert(&export, &source.files).map_err(|err| {
-						match entry_source.position(&key) {
+					export
+						.check(&source.files, &derived_dirs)
+						.and_then(|()| names.insert(&export, &source.files))
+						.map_err(|err| match entry_source.position(&key) {
 							Some(position) => bevyhow!("{position}: {err}"),
 							None => bevyhow!("{entry}: {err}"),
-						}
-					})?;
+						})?;
 				}
 			}
 
@@ -479,22 +493,29 @@ impl PackageCompiler {
 				resolved.insert(key.clone(), opened);
 			}
 
-			// every name a reference may take: own files, each dependency's
-			// exports under its prefix, and the preludes
+			// every name a reference may take: own files and what the
+			// derivations claim, each dependency's exports under its prefix,
+			// and the preludes
 			let mut namespace = Namespace::new(
 				source.files.clone(),
+				derived,
 				resolved
 					.iter()
 					.map(|(key, opened)| {
-						(
-							key.clone(),
-							(
-								opened.names.clone(),
-								opened.package.files().clone(),
-							),
-						)
+						let body = opened.package.body();
+						(key.clone(), DependencyNames {
+							names: opened.names.clone(),
+							files: opened.package.files().clone(),
+							exports: body
+								.try_get::<Exports>()?
+								.unwrap_or_default(),
+							derived: body
+								.try_get::<DerivedDirs>()?
+								.unwrap_or_default(),
+						})
+							.xok()
 					})
-					.collect(),
+					.collect::<Result<_>>()?,
 			);
 			for import in &package.imports {
 				namespace.import(import).map_err(|err| {
@@ -511,6 +532,19 @@ impl PackageCompiler {
 			// every document into a scene, then what needs them all
 			let documents =
 				self.compile_documents(&entry, &namespace, &source).await?;
+			// a file named before it is derived is a warning, as a stale one is
+			let missing = MissingDerivedFiles(
+				documents
+					.iter()
+					.filter(|document| !document.missing.is_empty())
+					.map(|document| {
+						(document.path.clone(), document.missing.clone())
+					})
+					.collect(),
+			);
+			for message in missing.messages() {
+				warn!("{message}");
+			}
 			let document_paths = documents
 				.iter()
 				.map(|document| document.path.clone())
@@ -668,6 +702,7 @@ impl PackageCompiler {
 				&mut branch_body,
 				None,
 			)?;
+			Self::copy::<DerivedDirs>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer.write::<BranchRecord>(branch_body).await?;
 
 			let mut package_body = package_meta
@@ -685,6 +720,10 @@ impl PackageCompiler {
 				package_body.insert(&edits)?;
 			}
 			Self::copy::<Exports>(&declarations, &mut package_body, None)?;
+			Self::copy::<DerivedDirs>(&declarations, &mut package_body, None)?;
+			if !missing.0.is_empty() {
+				package_body.insert(&missing)?;
+			}
 			if !runtimes.0.is_empty() {
 				package_body.insert(&runtimes)?;
 			}
@@ -1269,12 +1308,15 @@ impl PackageSource {
 	///   path dependency) or a `Cargo.toml` (a crate, cargo's to build).
 	///
 	/// Each of `runtimes`, a declared runtime's build, is a file wherever it
-	/// was built, whatever the ignores say, and never a document.
+	/// was built, whatever the ignores say, and never a document. Each of
+	/// `derived`, a manifest a declared derivation wrote or a file it lists,
+	/// is a file wherever it exists too, whatever the ignores say.
 	async fn index(
 		store: BlobStore,
 		parsers: &DocParsers,
 		ignore: &PackageIgnore,
 		runtimes: Vec<FwdPath>,
+		derived: Vec<FwdPath>,
 	) -> Result<Self> {
 		let mut files = Files::default();
 		let gitignore = Self::gitignore(&store, ignore)?;
@@ -1323,7 +1365,7 @@ impl PackageSource {
 				files.0.insert(path, BlobRef::of(&bytes, media_type));
 			}
 		}
-		for path in &runtimes {
+		for path in runtimes.iter().chain(&derived) {
 			if !files.0.contains_key(path) && store.exists(path).await? {
 				let bytes = store.get(path).await?;
 				files.0.insert(
@@ -1655,6 +1697,7 @@ pub(super) mod test {
 			store.clone(),
 			&DocParsers::of(&world()),
 			&PackageIgnore::default(),
+			default(),
 			default(),
 		)
 		.await

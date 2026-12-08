@@ -940,6 +940,8 @@ mod test {
 		let first = fs_ext::try_lock_file(&path).unwrap().unwrap();
 		let second = fs_ext::try_lock_file(&path).unwrap().unwrap();
 		first.path().xpect_eq(second.path());
+		// a wasm runtime has no file locks, so writes no holder
+		#[cfg(not(target_arch = "wasm32"))]
 		fs_ext::read_to_string(&path)
 			.unwrap()
 			.xpect_eq(std::process::id().to_string());

@@ -36,6 +36,12 @@
 //! check and its load set, which the dependent's own sets take whole, so a
 //! dependency's change rewrites the package record and recompiles nothing.
 //!
+//! A derivation the entry declares claims the directory it writes into
+//! ([`DerivedDir`]), so a document names a file it makes before it exists, a
+//! warning until then ([`MissingDerivedFiles`]), and what its manifest lists
+//! is a file of the package whatever the ignores say, which a dependent names
+//! through its exports.
+//!
 //! The package meta checks what one document cannot: every use's props
 //! complete against its target's [`DocumentSchema`] (a schema named by document
 //! resolving, none naming itself through required fields alone), every
@@ -92,6 +98,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(doc)]
 use beet_net::prelude::*;
+mod derived_files;
 mod document;
 mod git_ignore;
 mod package_compiler;
@@ -99,6 +106,7 @@ mod package_meta;
 mod package_releaser;
 mod package_resolver;
 mod space_writer;
+use derived_files::*;
 use document::*;
 use git_ignore::*;
 pub use package_compiler::*;

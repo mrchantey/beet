@@ -12,6 +12,10 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
+          "org.beet.core#derivedDirs": {
+            "ref": "org.beet.core#derivedDirs",
+            "type": "ref"
+          },
           "org.beet.core#entryDocument": {
             "ref": "org.beet.core#entryDocument",
             "type": "ref"
@@ -100,6 +104,12 @@
         }
       },
       "type": "object"
+    },
+    "derivedDirs": {
+      "items": {
+        "type": "unknown"
+      },
+      "type": "array"
     },
     "documentSchema": {
       "nullable": [
@@ -303,6 +313,11 @@
     },
     "loadSets": {
       "description": "A map of string keys to `org.beet.core#loadSet`.",
+      "properties": {},
+      "type": "object"
+    },
+    "missingDerivedFiles": {
+      "description": "A map of string keys to arrays of strings.",
       "properties": {},
       "type": "object"
     },
@@ -593,6 +608,10 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
+          "org.beet.core#derivedDirs": {
+            "ref": "org.beet.core#derivedDirs",
+            "type": "ref"
+          },
           "org.beet.core#edits": {
             "ref": "org.beet.core#edits",
             "type": "ref"
@@ -623,6 +642,10 @@
           },
           "org.beet.core#loadSets": {
             "ref": "org.beet.core#loadSets",
+            "type": "ref"
+          },
+          "org.beet.core#missingDerivedFiles": {
+            "ref": "org.beet.core#missingDerivedFiles",
             "type": "ref"
           },
           "org.beet.core#package": {
@@ -677,6 +700,10 @@
             "ref": "org.beet.core#dependencies",
             "type": "ref"
           },
+          "org.beet.core#derivedDirs": {
+            "ref": "org.beet.core#derivedDirs",
+            "type": "ref"
+          },
           "org.beet.core#edits": {
             "ref": "org.beet.core#edits",
             "type": "ref"
@@ -707,6 +734,10 @@
           },
           "org.beet.core#loadSets": {
             "ref": "org.beet.core#loadSets",
+            "type": "ref"
+          },
+          "org.beet.core#missingDerivedFiles": {
+            "ref": "org.beet.core#missingDerivedFiles",
             "type": "ref"
           },
           "org.beet.core#package": {
@@ -790,6 +821,10 @@
           },
           "org.beet.core#dependencies": {
             "ref": "org.beet.core#dependencies",
+            "type": "ref"
+          },
+          "org.beet.core#derivedDirs": {
+            "ref": "org.beet.core#derivedDirs",
             "type": "ref"
           },
           "org.beet.core#documentSchema": {

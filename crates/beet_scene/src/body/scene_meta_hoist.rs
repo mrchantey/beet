@@ -99,9 +99,11 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 
 		// only the components taking part in compilation, so no other hook
-		// runs, and the eagerest runtime any type needs
+		// runs, the eagerest runtime any type needs, and the directories its
+		// derivations claim, read off the values alone
 		let mut applies = Vec::new();
 		let mut need = BootPolicy::Never;
+		let mut derived = DerivedDirs::default();
 		for (key, entity_body) in &body.entities {
 			for (name, value) in entity_body.iter() {
 				let Some(registration) =
@@ -115,6 +117,16 @@ impl<'a> SceneMetaHoist<'a> {
 						.deserialize(registration, &registry, value)
 						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
 					need = need.max(needs.boot(reflected.as_ref()));
+				}
+				if let Some(claims) =
+					registration.data::<ReflectClaimsDerivedDir>()
+				{
+					keys.deserialize(registration, &registry, value)
+						.and_then(|reflected| {
+							derived
+								.insert(claims.derived_dir(reflected.as_ref())?)
+						})
+						.map_err(|err| SceneMetaError::new(key.clone(), err))?;
 				}
 				let Some(apply) = registration.data::<ReflectSceneMeta>()
 				else {
@@ -182,6 +194,9 @@ impl<'a> SceneMetaHoist<'a> {
 		if !need.is_never() {
 			world.entity_mut(meta).insert(RuntimeNeed(need));
 		}
+		if !derived.0.is_empty() {
+			world.entity_mut(meta).insert(derived);
+		}
 		Self::record_of(&world, &registry, meta, SceneRecord::COLLECTION)
 	}
 
@@ -212,12 +227,10 @@ impl<'a> SceneMetaHoist<'a> {
 				let reflected = keys
 					.deserialize(registration, &registry, value)
 					.map_err(|err| SceneMetaError::new(key.clone(), err))?;
+				let edge = Self::edge_kind(registration, kind);
 				let mut found = |reference: &DocPath, _: Option<&mut Value>| {
 					imports.insert(reference.resolve(path)?, ImportEdge {
-						kind: match instance {
-							true => kind,
-							false => ImportKind::Eager,
-						},
+						kind: edge,
 						instance,
 						rendered: instance && !held.contains(key),
 					});
@@ -228,6 +241,23 @@ impl<'a> SceneMetaHoist<'a> {
 			}
 		}
 		imports.xok()
+	}
+
+	/// The kind of edge a reference held by a component of `registration`
+	/// makes, `kind` its entity's: an [`Instance`]'s is its entity's, a
+	/// derivation's ([`ClaimsDerivedDir`]) lazy, since it reads its sources as
+	/// it derives and never as its document loads, and any other eager.
+	pub(crate) fn edge_kind(
+		registration: &bevy_reflect::TypeRegistration,
+		kind: ImportKind,
+	) -> ImportKind {
+		if registration.type_id() == TypeId::of::<Instance>() {
+			kind
+		} else if registration.data::<ReflectClaimsDerivedDir>().is_some() {
+			ImportKind::Lazy
+		} else {
+			ImportKind::Eager
+		}
 	}
 
 	/// The key of every entity under a [`Prefab`], a `<template>`, whose

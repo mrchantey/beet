@@ -93,6 +93,7 @@ entity_record! {
 		Exports,
 		Dependencies,
 		ExportRuntimes,
+		DerivedDirs,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
@@ -122,6 +123,8 @@ entity_record! {
 		EntryRuntimes,
 		Edits,
 		TypeSchemas,
+		DerivedDirs,
+		MissingDerivedFiles,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
@@ -155,6 +158,8 @@ entity_record! {
 		EntryRuntimes,
 		Edits,
 		TypeSchemas,
+		DerivedDirs,
+		MissingDerivedFiles,
 	],
 	rkey: |body| {
 		let package = body.get::<Package>()?;
@@ -188,6 +193,7 @@ entity_record! {
 		Exports,
 		Dependencies,
 		ExportRuntimes,
+		DerivedDirs,
 	],
 	rkey: |body| {
 		body.get::<BlobRef>().and_then(|blob| Rkey::parse(blob.cid.as_str()))

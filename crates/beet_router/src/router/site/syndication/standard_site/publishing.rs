@@ -365,9 +365,9 @@ impl PublishingQuery<'_, '_> {
 			.iter()
 			.next()
 			.map(|(icon_entity, icon_set)| {
-				self.stores
-					.get(icon_entity)
-					.map(|store| (store.clone(), icon_set.publication_icon()))
+				self.stores.get(icon_entity).and_then(|store| {
+					(store.clone(), icon_set.publication_icon()?).xok()
+				})
 			})
 			.transpose()?;
 		let cards = self
@@ -437,7 +437,8 @@ pub(super) mod test {
 		pub async fn with(homepage: &str, publisher: Pds) -> Self {
 			let store = BlobStore::temp();
 			let icon = IconSet::new(fwd_path!("assets/logo/logo.png"))
-				.publication_icon();
+				.publication_icon()
+				.unwrap();
 			store.insert(&icon, png(512, 512)).await.unwrap();
 			store
 				.insert(&FwdPath::new(CARD).unwrap(), png(1200, 630))
@@ -461,7 +462,7 @@ pub(super) mod test {
 				),
 				rsx! {
 					<StandardSitePub path="blog" name="The Full Moon Harvest"/>
-					<IconSet src="assets/logo/logo.png"/>
+					{IconSet::new(fwd_path!("assets/logo/logo.png"))}
 					<SocialCards font="assets/fonts/Inter.ttf"/>
 					<Redirect path="blog/full-stack" redirect="/blog/full-stack-bevy"/>
 				},

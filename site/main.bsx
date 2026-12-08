@@ -126,8 +126,12 @@ nothing there and the page's beacon reports what it navigates to.
 
 A derived file (one computed from declared sources and stored beside the
 provenance naming them, regenerated only when stale) is ensured the same way,
-by `<Derive/>` beside each borrow, into the site's own tree. `beet check site` reports a declared one that is missing as an error
-and a stale one as a warning, since a stale one still serves.
+by `<Derive/>` beside each borrow, into the site's own tree. Each declaration
+claims the directory it writes into, so a page names a file it makes (the
+header's `<InlineSvg src="assets/logo/page/logo-light.svg"/>`) before the first
+derive, and what it made is a file of the package whatever the ignores say.
+`beet check site` reports a declared one that is missing, or named before it
+is made, as a warning, as it does a stale one: the next `<Derive/>` makes it.
 
 ## The deploy
 
