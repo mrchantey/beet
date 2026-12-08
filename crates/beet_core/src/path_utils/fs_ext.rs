@@ -704,7 +704,7 @@ pub const REPLACING_SUFFIX: &str = ".beet-replacing";
 /// Write a file whole or not at all, ensuring the path exists: the data
 /// lands in a sibling temporary file, named with [`REPLACING_SUFFIX`], renamed
 /// over `path`, so a concurrent reader sees the old content or the new and
-/// never a torn write. On wasm a plain [`write`], the runner's fs having no
+/// never a torn write. On wasm a plain [`write()`], the runner's fs having no
 /// rename.
 pub fn write_replacing(
 	path: impl AsRef<Path>,
