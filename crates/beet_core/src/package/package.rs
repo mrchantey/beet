@@ -221,12 +221,12 @@ impl Export {
 	}
 
 	/// Refuse this export where it names no file of `files`, unless what it
-	/// names lies in a directory a derivation of the package claims
+	/// names lies in an output dir of one of the package's derivations
 	/// (`derived`), which a fresh checkout has not derived yet.
 	///
 	/// ## Errors
 	/// Errors as [`names`](Self::names) does, and on an export naming no
-	/// file outside every claimed directory.
+	/// file outside every output dir.
 	pub fn check(&self, files: &Files, derived: &DerivedDirs) -> Result {
 		if !self.names(files)?.is_empty() {
 			return Ok(());

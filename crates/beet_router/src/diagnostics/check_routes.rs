@@ -107,7 +107,7 @@ impl CheckReport {
 	/// loads held in an [`Unregistered`] in every binary, so this, run by a
 	/// binary that registers everything, is where the typo it might be surfaces
 	/// as an error. It closes on the derived files the document declares, each
-	/// missing or stale one a diagnostic, on the files of a claimed directory
+	/// missing or stale one a diagnostic, on the files of an output dir
 	/// its package names before they are made, and on the edits its package
 	/// keeps in front of a source that changed under them, which a narrowed
 	/// pass skips since no page edit changes them.
@@ -303,7 +303,7 @@ async fn derived_file_diagnostics(
 /// linked at `root` keeps in front of a source that changed under it, a
 /// [`FailingUse`](DiagnosticKind::FailingUse) for every use an edit leaves
 /// failing, and a [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile)
-/// for every file of a claimed directory its compile found named but not made
+/// for every file of an output dir its compile found named but not made
 /// yet.
 fn package_diagnostics(
 	world: &mut World,
@@ -948,7 +948,7 @@ mod test {
 			.xpect_contains("`Card.bsx` changed under the edit");
 	}
 
-	/// A file of the directory a derivation claims, named before the first
+	/// A file of a derivation's output dir, named before the first
 	/// derive, compiles and is a warning naming the document until the derive
 	/// makes it and the package compiles again.
 	#[cfg(all(feature = "compile", feature = "quickjs"))]

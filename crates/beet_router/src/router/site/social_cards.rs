@@ -91,7 +91,7 @@ use beet_ui::prelude::*;
 /// ([`DerivationOutputs`]), so `<Derive/>` regenerates a stale or incomplete
 /// set and `beet check` reports a missing one. It covers its router's whole
 /// url space wherever it sits, and a world declares at most one. Declared in
-/// its package's entry it claims `assets/og` ([`DerivedDir`]), so the cards
+/// its package's entry its output dir is `assets/og` ([`DerivedDir`]), so the cards
 /// are files of the package wherever they are ignored.
 ///
 /// `font` stays a store path, since a site borrows its font from elsewhere
@@ -101,7 +101,7 @@ use beet_ui::prelude::*;
 /// site, still points each page's head at its card.
 #[action]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default, ClaimsDerivedDir)]
+#[reflect(Component, Default, DerivedOutput)]
 #[component(on_add = hook_ext::component_hook(SocialCards::declare_derivation))]
 pub async fn SocialCards(
 	/// The font the text is set in, a TTF or OTF in the store: `fontdb` reads
@@ -507,7 +507,7 @@ impl CardSet {
 	}
 }
 
-impl ClaimsDerivedDir for SocialCards {
+impl DerivedOutput for SocialCards {
 	fn derived_dir(&self) -> Result<DerivedDir> {
 		DerivedDir::new(Self::DIR, Self::DIR.join(&Self::DOCUMENT))
 	}

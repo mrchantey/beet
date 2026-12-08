@@ -33,7 +33,7 @@ pub(super) struct CompiledDocument {
 	/// The type path of every component and resource the body holds that
 	/// the compiling binary registers, for the package's [`TypeSchemas`].
 	pub type_paths: BTreeSet<SmolStr>,
-	/// Every file of a claimed directory the body names that is not made
+	/// Every file of an output dir the body names that is not made
 	/// yet, for the package's [`MissingDerivedFiles`].
 	pub missing: BTreeSet<FwdPath>,
 }
@@ -64,13 +64,12 @@ impl CompiledDocument {
 }
 
 /// Every name a document's references may take: this package's files and
-/// what its derivations claim, each dependency's exported names under the
+/// its derivations' output dirs, each dependency's exported names under the
 /// prefix documents name it by, and the names a prelude gives unprefixed.
 #[derive(Default)]
 pub(super) struct Namespace {
 	pub files: Files,
-	/// The directories this package's derivations claim, with what each has
-	/// made.
+	/// This package's derivations' output dirs, with what each has made.
 	pub derived: DerivedFiles,
 	/// Each dependency's names, by its prefix.
 	pub dependencies: BTreeMap<PackageName, DependencyNames>,
@@ -86,13 +85,13 @@ pub(super) struct DependencyNames {
 	pub files: Files,
 	/// Its exports as declared, which reach a file it has not derived yet.
 	pub exports: Exports,
-	/// The directories its derivations claim.
+	/// Its derivations' output dirs.
 	pub derived: DerivedDirs,
 }
 
 impl DependencyNames {
 	/// Whether `name`, exported by no file, is one its exports give a file of
-	/// a claimed directory not derived yet: taken as written, with its
+	/// an output dir not derived yet: taken as written, with its
 	/// extension, and a typo there refused only by the dependency's own
 	/// compile, which read its manifests.
 	fn unmade(&self, name: &FwdPath) -> bool {
@@ -108,7 +107,7 @@ impl DependencyNames {
 }
 
 impl Namespace {
-	/// The namespace of `files`, what `derived` claims and `dependencies` by
+	/// The namespace of `files`, the output dirs `derived` reads and `dependencies` by
 	/// their prefixes, with no prelude.
 	pub fn new(
 		files: Files,
@@ -201,7 +200,7 @@ impl Namespace {
 	/// package absolute with its extension: through a dependency's prefix a
 	/// name it exports, else this package's file or a prelude's name, which
 	/// is written through its dependency's prefix. A file of a directory a
-	/// derivation claims resolves whether or not it is made yet
+	/// derivation writes into resolves whether or not it is made yet
 	/// ([`exists`](Self::exists) tells which).
 	///
 	/// ## Errors
@@ -267,7 +266,7 @@ impl Namespace {
 	}
 
 	/// Whether the file `path`, as [`complete`](Self::complete) answers it,
-	/// exists: false only for a file of a claimed directory not made yet.
+	/// exists: false only for a file of an output dir not made yet.
 	pub fn exists(&self, path: &FwdPath) -> bool {
 		match self.dependency_of(path) {
 			Some((key, name)) => self.dependencies[&key].names.contains(&name),

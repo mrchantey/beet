@@ -1,79 +1,97 @@
-//! [`DerivedFiles`]: the directories a package's derivations claim, as its
+//! [`DerivedFiles`]: the output dirs a package's derivations declare, as its
 //! compile reads them.
+use super::GitIgnore;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Each directory the package's derivations claim ([`DerivedDirs`]), with
-/// what its manifest lists, `None` until the derivation first runs: what a
-/// reference naming no file of the package is checked against.
+/// Each output dir the package's derivations declare ([`DerivedDirs`]), with
+/// what its manifest lists, `None` until the derivation first runs, and the
+/// entry's own ignore patterns: what a reference naming no file of the
+/// package is checked against.
 #[derive(Default)]
-pub(super) struct DerivedFiles(Vec<ClaimedDir>);
+pub(super) struct DerivedFiles {
+	outputs: Vec<ListedDir>,
+	/// The entry's own [`PackageIgnore::paths`], which leave an output out of
+	/// the package where the workspace's `.gitignore` never does.
+	left_out: GitIgnore,
+}
 
-/// One claim and its listing.
-struct ClaimedDir {
-	claim: DerivedDir,
+/// One output dir and what its manifest lists.
+struct ListedDir {
+	output: DerivedDir,
 	/// What the manifest lists, `None` where there is none yet, or it is no
 	/// derived document, which the next derive replaces.
 	listed: Option<BTreeSet<FwdPath>>,
 }
 
 impl DerivedFiles {
-	/// Each of `claims` with its manifest read from `store`.
-	pub async fn read(store: &BlobStore, claims: &DerivedDirs) -> Result<Self> {
+	/// Each of `outputs` with its manifest read from `store`, `left_out` the
+	/// entry's own ignore patterns.
+	pub async fn read(
+		store: &BlobStore,
+		outputs: &DerivedDirs,
+		left_out: GitIgnore,
+	) -> Result<Self> {
 		let mut read = Vec::new();
-		for claim in &claims.0 {
-			let listed = match store.exists(&claim.manifest).await? {
+		for output in &outputs.0 {
+			let listed = match store.exists(&output.manifest).await? {
 				false => None,
 				true => match DerivationOutputs::of_document(
-					&claim.manifest,
-					&store.get(&claim.manifest).await?,
+					&output.manifest,
+					&store.get(&output.manifest).await?,
 				) {
 					Ok(outputs) => Some(outputs.paths().cloned().collect()),
 					Err(err) => {
 						warn!(
 							"`{}` is no derived document, so what `{}` holds is \
 							 unchecked until the next derive: {err}",
-							claim.manifest, claim.dir
+							output.manifest, output.dir
 						);
 						None
 					}
 				},
 			};
-			read.push(ClaimedDir {
-				claim: claim.clone(),
+			read.push(ListedDir {
+				output: output.clone(),
 				listed,
 			});
 		}
-		Self(read).xok()
+		Self {
+			outputs: read,
+			left_out,
+		}
+		.xok()
 	}
 
 	/// Every manifest read and every file it lists, each a file of the
-	/// package wherever it exists, whatever the package's ignores say.
+	/// package wherever it exists, however the workspace's `.gitignore` leaves
+	/// it out, and none the entry's own patterns leave out.
 	pub fn files(&self) -> Vec<FwdPath> {
-		self.0
+		self.outputs
 			.iter()
-			.filter_map(|claimed| {
-				claimed.listed.as_ref().map(|listed| {
-					core::iter::once(claimed.claim.manifest.clone())
+			.filter_map(|listed_dir| {
+				listed_dir.listed.as_ref().map(|listed| {
+					core::iter::once(listed_dir.output.manifest.clone())
 						.chain(listed.iter().cloned())
 				})
 			})
 			.flatten()
+			.filter(|path| !self.left_out.excludes(path))
 			.collect()
 	}
 
-	/// The part of a namespace's key these claims make: every claim and what
-	/// its manifest lists, so a derive that lists another file lowers every
-	/// document again.
+	/// The part of a namespace's key these output dirs make: every one and
+	/// what its manifest lists, so a derive that lists another file lowers
+	/// every document again.
 	pub fn key(&self) -> String {
 		let mut key = String::new();
-		for claimed in &self.0 {
+		for listed_dir in &self.outputs {
 			key.push_str(&format!(
 				"{} {}\n",
-				claimed.claim.dir, claimed.claim.manifest
+				listed_dir.output.dir, listed_dir.output.manifest
 			));
-			for path in claimed.listed.iter().flatten() {
+			for path in listed_dir.listed.iter().flatten() {
 				key.push_str(&format!("  {path}\n"));
 			}
 		}
@@ -81,34 +99,35 @@ impl DerivedFiles {
 	}
 
 	/// The file `path`, which `reference` names and no file of the package
-	/// is, is in a claimed directory: `None` where no derivation claims it.
-	/// A file a manifest lists completes its extension as a file does, and
-	/// one no manifest lists yet is taken as written.
+	/// is, is in an output dir: `None` where no derivation writes there. A
+	/// file a manifest lists completes its extension as a file does, and one
+	/// no manifest lists yet is taken as written.
 	///
 	/// ## Errors
-	/// Errors where every manifest claiming the directory exists and none
-	/// lists it, a typo, where it is ambiguous, and where one not listed yet
-	/// leaves off its extension, which nothing can complete.
+	/// Errors where the entry's own patterns leave the file out of the
+	/// package, where every manifest of an output dir holding it exists and
+	/// none lists it, a typo, where it is ambiguous, and where one not listed
+	/// yet leaves off its extension, which nothing can complete.
 	pub fn resolve(
 		&self,
 		reference: &DocPath,
 		path: &FwdPath,
 	) -> Option<Result<FwdPath>> {
-		let claims = self
-			.0
+		let holding = self
+			.outputs
 			.iter()
-			.filter(|claimed| claimed.claim.holds(path))
+			.filter(|listed_dir| listed_dir.output.holds(path))
 			.collect::<Vec<_>>();
-		if claims.is_empty() {
+		if holding.is_empty() {
 			return None;
 		}
-		let listed = claims
+		let listed = holding
 			.iter()
-			.filter_map(|claimed| claimed.listed.as_ref())
+			.filter_map(|listed_dir| listed_dir.listed.as_ref())
 			.flatten();
-		match Files::completions_among(listed, path).as_slice() {
-			[found] => return Some(found.clone().xok()),
-			[] => {}
+		let resolved = match Files::completions_among(listed, path).as_slice() {
+			[found] => found.clone(),
+			[] => path.clone(),
 			many => {
 				return Some(Err(bevyhow!(
 					"`{reference}` is ambiguous, naming {}: write its extension",
@@ -118,13 +137,28 @@ impl DerivedFiles {
 						.join(" and ")
 				)));
 			}
+		};
+		if self.left_out.excludes(&resolved) {
+			return Some(Err(bevyhow!(
+				"`{reference}` names `{resolved}`, a derived file the package \
+				 leaves out: its `PackageIgnore` paths exclude it"
+			)));
 		}
-		let dirs = claims
+		if &resolved != path
+			|| holding.iter().any(|listed_dir| {
+				listed_dir
+					.listed
+					.as_ref()
+					.is_some_and(|listed| listed.contains(path))
+			}) {
+			return Some(resolved.xok());
+		}
+		let dirs = holding
 			.iter()
-			.map(|claimed| format!("`{}`", claimed.claim.dir))
+			.map(|listed_dir| format!("`{}`", listed_dir.output.dir))
 			.collect::<Vec<_>>()
 			.join(" and ");
-		if claims.iter().all(|claimed| claimed.listed.is_some()) {
+		if holding.iter().all(|listed_dir| listed_dir.listed.is_some()) {
 			return Some(Err(bevyhow!(
 				"`{reference}` names no file the derivation into {dirs} made"
 			)));
@@ -146,17 +180,17 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// A derivation's stand-in: it claims `dir`, its manifest
+	/// A derivation's stand-in: `dir` is its output dir, its manifest
 	/// `<dir>/manifest.json`, and reads `src` as it derives.
 	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-	#[reflect(Component, Default, ClaimsDerivedDir)]
+	#[reflect(Component, Default, DerivedOutput)]
 	struct Draws {
 		dir: FwdPath,
 		#[reflect(default)]
 		src: Option<DocPath>,
 	}
 
-	impl ClaimsDerivedDir for Draws {
+	impl DerivedOutput for Draws {
 		fn derived_dir(&self) -> Result<DerivedDir> {
 			DerivedDir::new(self.dir.clone(), self.dir.join(&MANIFEST_NAME))
 		}
@@ -204,11 +238,13 @@ mod test {
 		String::from_utf8(MediaType::Json.serialize(&body).unwrap()).unwrap()
 	}
 
-	/// An entry claiming `out`, ignored as a bucket synced directory is, and
-	/// a page naming `src` in it.
-	fn entry(src: &str) -> String {
+	/// An entry whose output dir is `out`, and a page naming `src` in it.
+	fn entry(src: &str) -> String { entry_leaving_out("", src) }
+
+	/// [`entry`] whose own `PackageIgnore` paths are `paths`.
+	fn entry_leaving_out(paths: &str, src: &str) -> String {
 		format!(
-			r#"<PackageIgnore paths={{["out/"]}}/>
+			r#"<PackageIgnore paths={{[{paths}]}}/>
 <Draws dir="out"/>
 <img {{Picture{{src:"{src}"}}}}/>"#
 		)
@@ -278,20 +314,23 @@ mod test {
 			.xpect_contains("has not made yet, so it writes its extension");
 	}
 
-	/// What the manifest lists is a file of the package however the ignores
-	/// leave its directory out, a reference to one checked, its extension
+	/// A reference to a file the manifest lists is checked, its extension
 	/// completed.
 	#[beet_core::test]
 	async fn checks_a_reference_once_derived() {
-		let record = compile(&[
+		compile(&[
 			("todos/main.bsx", &entry("out/logo")),
 			("todos/out/manifest.json", &manifest(&["out/logo.svg"])),
 			("todos/out/logo.svg", "<svg/>"),
-			("todos/out/stray.svg", "<svg/>"),
 		])
 		.await
-		.unwrap();
-		missing(&record).xpect_empty();
+		.unwrap()
+		.xmap(|record| missing(&record))
+		.xpect_empty();
+	}
+
+	/// The files of `record`'s package under `out/`.
+	fn outputs(record: &PackageRecord) -> Vec<String> {
 		record
 			.body()
 			.get::<Files>()
@@ -300,11 +339,99 @@ mod test {
 			.into_keys()
 			.map(|path| path.to_string())
 			.filter(|path| path.starts_with("out/"))
-			.collect::<Vec<_>>()
+			.collect()
+	}
+
+	/// What the manifest lists is a file of the package however the
+	/// workspace's `.gitignore` leaves its directory out, since that says what
+	/// is committed, and nothing else beneath it is.
+	#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn lists_an_output_the_workspace_ignores() {
+		let dir = TempDir::new_ws().unwrap();
+		let package = dir.join("site");
+		fs_ext::write(dir.join(".gitignore"), "site/out/\n").unwrap();
+		let ignore_file =
+			dir.join(".gitignore").into_ws_path().unwrap().to_string();
+		for (path, text) in [
+			(
+				"main.bsx".to_string(),
+				format!(
+					r#"<PackageIgnore gitignore="{ignore_file}"/><Draws dir="out"/>"#
+				),
+			),
+			("out/manifest.json".into(), manifest(&["out/logo.svg"])),
+			("out/logo.svg".into(), "<svg/>".into()),
+			("out/stray.svg".into(), "<svg/>".into()),
+		] {
+			fs_ext::write(package.join(path), text).unwrap();
+		}
+		let store = BlobStore::new(FsStore::new(package));
+		compiler(&store)
+			.compile(&store, &fwd_path!("main.bsx"))
+			.await
+			.unwrap();
+		PackageLoader::local_pds(&store)
+			.package_space("site")
+			.unwrap()
+			.get::<PackageRecord>(&Rkey::parse("site:main").unwrap())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xmap(|record| outputs(&record))
 			.xpect_eq(vec![
 				"out/logo.svg".to_string(),
 				"out/manifest.json".to_string(),
 			]);
+	}
+
+	/// The entry's own `PackageIgnore` paths say what the package holds, so an
+	/// output they leave out is no file of it, and a reference to one is
+	/// refused, before the first derive and after.
+	#[beet_core::test]
+	async fn leaves_out_what_the_entry_excludes() {
+		let derived = manifest(&["out/logo.svg", "out/secret.svg"]);
+		let files = |src: &str| {
+			vec![
+				(
+					"todos/main.bsx".to_string(),
+					entry_leaving_out(r#""out/secret.svg""#, src),
+				),
+				("todos/out/manifest.json".to_string(), derived.clone()),
+				("todos/out/logo.svg".to_string(), "<svg/>".to_string()),
+				("todos/out/secret.svg".to_string(), "<svg/>".to_string()),
+			]
+		};
+		let compile_files = async |files: Vec<(String, String)>| {
+			let files = files
+				.iter()
+				.map(|(path, text)| (path.as_str(), text.as_str()))
+				.collect::<Vec<_>>();
+			compile(&files).await
+		};
+		compile_files(files("out/logo.svg"))
+			.await
+			.unwrap()
+			.xmap(|record| outputs(&record))
+			.xpect_eq(vec![
+				"out/logo.svg".to_string(),
+				"out/manifest.json".to_string(),
+			]);
+		compile_files(files("out/secret.svg"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("a derived file the package leaves out");
+		// before the first derive too
+		compile(&[(
+			"todos/main.bsx",
+			&entry_leaving_out(r#""out/secret.svg""#, "out/secret.svg"),
+		)])
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("a derived file the package leaves out");
 	}
 
 	#[beet_core::test]
@@ -368,7 +495,6 @@ mod test {
 		let widgets = r#"<Package name="widgets" version="0.2.0">
 	<Export path="icons/"/>
 </Package>
-<PackageIgnore paths={["icons/"]}/>
 <Draws dir="icons"/>"#;
 		let todos = r#"<Package name="todos" version="0.1.0"><Dependency path="../widgets"/></Package>
 <img {Picture{src:"widgets/icons/star.svg"}}/>"#;
@@ -394,7 +520,7 @@ mod test {
 		.await
 		.unwrap();
 		missing(&record).xpect_empty();
-		// a name its exports give no claimed directory is refused as before
+		// a name its exports give no output dir is refused as before
 		compile(&[
 			(
 				"todos/main.bsx",

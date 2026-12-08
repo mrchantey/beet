@@ -97,15 +97,15 @@ use beet_ui::prelude::*;
 ///
 /// Each source is a file of the package, often itself derived (a logo a
 /// `ScriptDerivation` draws), which compiles before its first derive since
-/// its directory is claimed. Declared in its package's entry, the set claims
-/// the directory beside its source in turn ([`DerivedDir`]), its document
-/// the manifest.
+/// it is in an output dir. Declared in its package's entry, the set declares
+/// the directory beside its source as its own output dir in turn
+/// ([`DerivedDir`]), its document the manifest.
 ///
 /// Deriving needs the `site_images` feature; a binary without it, ie a served
 /// site, still links the set it declares.
 #[action(no_default)]
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, ClaimsDerivedDir)]
+#[reflect(Component, DerivedOutput)]
 #[component(on_add = hook_ext::component_hook(IconSet::declare_derivation))]
 pub async fn IconSet(
 	/// The source image, a raster at least 512 square or an svg.
@@ -379,7 +379,7 @@ impl IconSet {
 	}
 }
 
-impl ClaimsDerivedDir for IconSet {
+impl DerivedOutput for IconSet {
 	fn derived_dir(&self) -> Result<DerivedDir> {
 		DerivedDir::new(self.dir()?, self.path(&Self::DOCUMENT)?)
 	}

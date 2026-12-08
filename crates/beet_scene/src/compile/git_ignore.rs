@@ -90,6 +90,15 @@ impl GitIgnore {
 			.map(|pattern| !pattern.negated)
 	}
 
+	/// Whether `path`, a package path naming a file, is left out: a directory
+	/// above it ignored, which a listing never walks, or the file itself.
+	pub fn excludes(&self, path: &FwdPath) -> bool {
+		let segments = path.as_str().split('/').collect::<Vec<_>>();
+		(1..segments.len()).any(|depth| {
+			self.decide(&segments[..depth].join("/"), true) == Some(true)
+		}) || self.decide(path.as_str(), false) == Some(true)
+	}
+
 	/// Whether `path` is ignored, as [`decide`](Self::decide) answers.
 	#[cfg(test)]
 	fn ignores(&self, path: &str, is_dir: bool) -> bool {

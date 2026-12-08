@@ -36,11 +36,11 @@
 //! check and its load set, which the dependent's own sets take whole, so a
 //! dependency's change rewrites the package record and recompiles nothing.
 //!
-//! A derivation the entry declares claims the directory it writes into
-//! ([`DerivedDir`]), so a document names a file it makes before it exists, a
-//! warning until then ([`MissingDerivedFiles`]), and what its manifest lists
-//! is a file of the package whatever the ignores say, which a dependent names
-//! through its exports.
+//! A derivation the entry declares names its output dir ([`DerivedDir`]), so a
+//! document names a file it makes before it exists, a warning until then
+//! ([`MissingDerivedFiles`]), and what its manifest lists is a file of the
+//! package however the workspace's `.gitignore` leaves it out, which a
+//! dependent names through its exports.
 //!
 //! The package meta checks what one document cannot: every use's props
 //! complete against its target's [`DocumentSchema`] (a schema named by document

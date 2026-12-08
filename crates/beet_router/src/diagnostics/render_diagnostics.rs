@@ -53,7 +53,7 @@ pub enum DiagnosticKind {
 	/// A `class`/[`Classes`] token with no matching selector in the [`RuleSet`].
 	UnknownClass,
 	/// A derived file the document declares, or an output it lists, absent
-	/// from its store, or a file of a claimed directory a document names
+	/// from its store, or a file of an output dir a document names
 	/// before it is made ([`MissingDerivedFiles`]).
 	MissingDerivedFile,
 	/// A derived file the document declares whose sources changed or whose ttl

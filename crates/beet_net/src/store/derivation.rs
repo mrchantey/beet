@@ -2,7 +2,7 @@
 //!
 //! The pattern, its words and where each kind of derived file is stored are
 //! [`Provenance`]'s module docs; this is the store side. A declaration a
-//! compile sees claims the directory it writes into, its document the
+//! compile sees names the output dir it writes into, its document the
 //! manifest ([`DerivedDir`]), which [`DerivationOutputs::of_document`] reads.
 use crate::prelude::*;
 use beet_action::prelude::*;

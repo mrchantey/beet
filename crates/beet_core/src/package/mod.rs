@@ -31,8 +31,9 @@
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out, and
-//!   [`DerivedDirs`], the directories its derivations claim
-//!   ([`ClaimsDerivedDir`]), which every listing holds whatever it ignores,
+//!   [`DerivedDirs`], the directories its derivations write into
+//!   ([`DerivedOutput`]), which every listing holds however the
+//!   workspace's `.gitignore` leaves them out,
 //!   and the [`MissingDerivedFiles`] a compile found named but not made yet
 //! - [`Home`], an account's home package by name
 //! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the

@@ -51,12 +51,13 @@ use bytes::Bytes;
 /// workspace root beside `site/` and `examples/`) lists only its own.
 ///
 /// What a derivation declared in the entry made is a file of the package
-/// whatever its ignores say, as a declared runtime's build is: the directory
-/// it claims ([`DerivedDir`]) holds its manifest, and each file the manifest
-/// lists joins the listing. A reference into a claimed directory resolves
-/// before the first derive, recorded on the package record as a
-/// [`MissingDerivedFiles`] warning, and once every manifest claiming it
-/// exists, one naming a file none lists is refused.
+/// however the workspace's `.gitignore` leaves it out, as a declared
+/// runtime's build is: its output dir ([`DerivedDir`]) holds its manifest,
+/// and each file the manifest lists joins the listing, unless the entry's own
+/// [`PackageIgnore::paths`] leave it out. A reference into an output dir
+/// resolves before the first derive, recorded on the package record as a
+/// [`MissingDerivedFiles`] warning, and once every manifest of an output dir
+/// holding it exists, one naming a file none lists is refused.
 ///
 /// A path dependency within the same source directory compiles first into its
 /// own space, and its documents are named through its prefix.
@@ -367,10 +368,16 @@ impl PackageCompiler {
 			let runtimes = declarations
 				.try_get::<ExportRuntimes>()?
 				.unwrap_or_default();
-			// so is what a declared derivation made, its manifest read first
+			// so is what a declared derivation made, its manifest read first,
+			// unless the entry's own patterns leave it out
 			let derived_dirs =
 				declarations.try_get::<DerivedDirs>()?.unwrap_or_default();
-			let derived = DerivedFiles::read(&store, &derived_dirs).await?;
+			let derived = DerivedFiles::read(
+				&store,
+				&derived_dirs,
+				GitIgnore::parse(&ignore.paths.join("\n")),
+			)
+			.await?;
 			let source = PackageSource::index(
 				store,
 				&self.parsers,
@@ -493,8 +500,8 @@ impl PackageCompiler {
 				resolved.insert(key.clone(), opened);
 			}
 
-			// every name a reference may take: own files and what the
-			// derivations claim, each dependency's exports under its prefix,
+			// every name a reference may take: own files and the derivations'
+			// output dirs, each dependency's exports under its prefix,
 			// and the preludes
 			let mut namespace = Namespace::new(
 				source.files.clone(),

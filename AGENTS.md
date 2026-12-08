@@ -27,7 +27,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Rendering (web + charcell): the `beet-rendering` skill
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
 - Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, package tables, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
-- Derived files (`Derivation`, `<Derive/>`, the directory a derivation claims so a document names its output before it exists, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
+- Derived files (`Derivation`, `<Derive/>`, a derivation's output dir, so a document names its output before it exists, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`
 - Atproto (records and their primitives, an account's `Pds` scoped to its public repo or a space, a space's syncer, the converge, `<AtprotoAccount/>` and its OAuth login, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; the standard.site records: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
 - The compiler (a branch into scene, branch and package records, dependencies and exports, `SceneMeta`, `PackageMeta`, `LexiconDef`, `beet compile`): `crates/beet_scene/src/compile/mod.rs` + `crates/beet_core/src/package/mod.rs`

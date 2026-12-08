@@ -30,7 +30,7 @@ use bevy::ecs::world::DeferredWorld;
 ///
 /// The svg is often derived, a drawing in variable fills a
 /// `ScriptDerivation` writes, and a reference into the directory a
-/// derivation claims compiles before `<Derive/>` first writes it
+/// derivation writes into compiles before `<Derive/>` first writes it
 /// ([`DerivedDir`]). No `src`, a missing file, or one holding no `<svg>`,
 /// fails the build.
 #[template]

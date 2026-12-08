@@ -28,12 +28,12 @@ use beet_net::prelude::*;
 /// declaration reading its files (an [`IconSet`](crate::prelude::IconSet)
 /// drawn from the svg), since `<Derive/>` ensures in document order.
 ///
-/// Declared in its package's entry, it claims `dir` ([`DerivedDir`]), its
+/// Declared in its package's entry, `dir` is its output dir ([`DerivedDir`]), its
 /// record the manifest, so a document names a file it draws before the
 /// first `<Derive/>` writes it: `<InlineSvg src="assets/logo/logo.svg"/>`.
 #[action(no_default)]
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, ClaimsDerivedDir)]
+#[reflect(Component, DerivedOutput)]
 #[component(on_add = hook_ext::component_hook(ScriptDerivation::declare_derivation))]
 pub async fn ScriptDerivation(
 	/// The drawing script, a classic script of the package answering `call`.
@@ -155,7 +155,7 @@ impl ScriptDerivation {
 	}
 }
 
-impl ClaimsDerivedDir for ScriptDerivation {
+impl DerivedOutput for ScriptDerivation {
 	fn derived_dir(&self) -> Result<DerivedDir> {
 		DerivedDir::new(self.dir.clone(), self.manifest()?)
 	}
