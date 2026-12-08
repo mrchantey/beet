@@ -305,7 +305,7 @@ mod test {
 			.get("A")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("1");
 		SecretsHandle::new(store, "cert.pem.age")
 			.unwrap_err()

@@ -14,6 +14,8 @@
 //!   parameter store and a secrets document as a stack's store in `beet_infra`
 //! - [`StoredSecret`]: one secret a process reads, a store and its key,
 //!   landed by a declaration and named by a consumer's relation
+//! - [`SecretValue`]: a value read through the seam, opaque but for its one
+//!   door
 //! - [`SecretRoll`]: how a secret is rolled, declared at mint, since a stack
 //!   declaration renders it
 //!
@@ -87,9 +89,9 @@
 //! - **Values never reach a log.** `Debug` redacts an identity, a sealed
 //!   record and an opened [`Secret`]; `secrets/get` and `vault/decrypt` print
 //!   deliberately as their response. `set` takes its value from a no-echo
-//!   prompt, a pipe, `--from-env` or `--generate` ([`Secret::generate`], the
+//!   prompt, a pipe, `--from-env` or `--generate` ([`SecretValue::generate`], the
 //!   one mint every credential draws from), never argv by preference.
-//! - **A value read through the seam is a `SecretValue`.** An opened
+//! - **A value read through the seam is a [`SecretValue`].** An opened
 //!   record's value and every read of a [`SecretStore`] or a [`StoredSecret`]
 //!   answer one: redacted `Debug`, no `Display`, `Serialize`, `Reflect` or
 //!   `Deref`, and one door, `expose()`, so every read of a value is
@@ -129,12 +131,13 @@
 //!   error naming both. An http `TableWireTransport` signs by construction
 //!   and `<ServeTables/>` carries `RequireRuntimeKey`, so nothing between
 //!   them handles a key.
-//! - **Opaque.** Each runtime holds a `RuntimeKeyring`, the keys derived
-//!   from the stored value: not `Reflect`, `Serialize` or `Display`, its
-//!   `Debug` the label, the store's address and the key ids, with no getter.
-//!   Every mechanism touching a key is in its one file: `RuntimeKeyClient`
-//!   signs and sends, `verify` checks a request, and the deploy's ring
-//!   operations write the store and return nothing.
+//! - **Opaque, as a crypto library's key is.** Each runtime holds a
+//!   `RuntimeKeyring`, the keys derived from the stored value: not
+//!   `Reflect`, `Serialize` or `Display`, its `Debug` the label, the
+//!   store's address and the key ids, and nothing answers a key's bytes. A
+//!   runtime signs and verifies through it. The deploy and the roll verb
+//!   change the stored value, a `RuntimeKeyValue` read through the seam as
+//!   every other secret is.
 //! - **Proof, never presentation.** A request carries an RFC 9421 signature,
 //!   `hmac-sha256` under `tag="beet-runtime-key"`, over exactly
 //!   `("@method" "@authority" "@path" "@query" "content-digest")`, the body
@@ -153,9 +156,11 @@
 //!   `<SecretBlock/>` is; the deployer reads it the same way. Under local
 //!   access the record `env` from the launch's environment, else a key the
 //!   first resolve mints into the process environment, shared by the
-//!   process and every child it starts: two launches started apart set the
-//!   record in both (`secrets/set BEET_RUNTIME_KEY --generate
-//!   --role=env_var`). A browser is a visitor's runtime and holds none.
+//!   process and every child inheriting its environment: two launches
+//!   started apart, or a beet child `ChildProcess::with_bootstrap` starts
+//!   (which drops every `BEET_*` variable), set the record in both
+//!   (`secrets/set BEET_RUNTIME_KEY --generate --role=env_var`). A browser
+//!   is a visitor's runtime and holds none.
 //! - **A ring of two, so a roll cuts nobody off.** The stored value is at
 //!   most two keys, newest first, space separated, the newest marked
 //!   pending (a leading `+`) until a deploy has delivered it. A signer signs
@@ -189,6 +194,7 @@ mod secret_record;
 mod secret_ref;
 mod secret_roll;
 mod secret_store;
+mod secret_value;
 mod secrets;
 #[cfg(feature = "vault")]
 mod secrets_document;
@@ -203,6 +209,7 @@ pub use secret_record::*;
 pub use secret_ref::*;
 pub use secret_roll::*;
 pub use secret_store::*;
+pub use secret_value::*;
 pub use secrets::*;
 #[cfg(feature = "vault")]
 pub use secrets_document::*;

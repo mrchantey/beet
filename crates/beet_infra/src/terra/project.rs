@@ -171,7 +171,7 @@ impl Project {
 			return Ok(None);
 		};
 		match self.read_secret(secret).await? {
-			Some(value) => Ok(Some(SmolStr::new(value))),
+			Some(value) => Ok(Some(SmolStr::new(value.expose()))),
 			// the resource this variable is the content of does not exist yet,
 			// and the block reading it emits nothing for empty
 			None if variable.absent_is_empty() => {
@@ -209,7 +209,10 @@ impl Project {
 	/// no `plan`/`apply` that would need one, so the unresolvable case says so
 	/// rather than pretending the secret was empty, which is the failure mode
 	/// this whole path exists to prevent.
-	async fn read_secret(&self, secret: &SecretRef) -> Result<Option<String>> {
+	async fn read_secret(
+		&self,
+		secret: &SecretRef,
+	) -> Result<Option<SecretValue>> {
 		cfg_if! {
 			if #[cfg(feature = "vault")] {
 				self.secret_store()?.get(secret).await

@@ -231,7 +231,7 @@ impl SecretStoreProvider for DocumentSecretStore {
 			this.open(&document)
 				.await?
 				.get(secret.label())
-				.map(|secret| secret.value.to_string())
+				.map(|secret| secret.value.expose().to_string())
 				.xok()
 		})
 	}
@@ -287,7 +287,7 @@ impl SecretStoreProvider for DocumentSecretStore {
 				.map(|(_, name, record)| {
 					let value = opened
 						.get(name)
-						.map(|secret| secret.value.to_string())
+						.map(|secret| secret.value.expose().to_string())
 						.ok_or_else(|| {
 							bevyhow!(
 								"record `{name}` is in the index of {} but not \
@@ -475,6 +475,7 @@ mod test {
 			.await
 			.unwrap()
 			.unwrap()
+			.expose()
 			.xpect_eq("hunter2");
 		let err = store
 			.create(&secret, "other", None, SecretRoll::Remint)
@@ -504,7 +505,7 @@ mod test {
 			.clone()
 			.xpect_eq(Some(SecretRoll::manual("by hand")));
 		let all = store.read_all().await.unwrap();
-		all[0].1.as_str().xpect_eq("hunter3");
+		all[0].1.expose().xpect_eq("hunter3");
 		store
 			.delete(&[secret.clone(), SecretRef::new("nope")])
 			.await
@@ -522,22 +523,22 @@ mod test {
 		let secret = SecretRef::new("db-password");
 		let (value, minted) = store
 			.ensure(&secret, Some("db"), SecretRoll::Remint, async || {
-				"first".to_string().xok()
+				SecretValue::new("first").xok()
 			})
 			.await
 			.unwrap();
-		value.as_str().xpect_eq("first");
+		value.expose().xpect_eq("first");
 		minted.xpect_true();
 		let (value, minted) = store
 			.ensure(
 				&secret,
 				Some("the db"),
 				SecretRoll::manual("why"),
-				async || "second".to_string().xok(),
+				async || SecretValue::new("second").xok(),
 			)
 			.await
 			.unwrap();
-		value.as_str().xpect_eq("first");
+		value.expose().xpect_eq("first");
 		minted.xpect_false();
 		store
 			.meta(&secret)
@@ -586,7 +587,13 @@ mod test {
 		pin("def", "DANE pin for mail.example.com")
 			.await
 			.xpect_true();
-		store.get(&secret).await.unwrap().unwrap().xpect_eq("def");
+		store
+			.get(&secret)
+			.await
+			.unwrap()
+			.unwrap()
+			.expose()
+			.xpect_eq("def");
 	}
 
 	/// One document, one stack: rescoping to another stage is refused by
@@ -711,11 +718,11 @@ mod test {
 		});
 		let (value, minted) = store
 			.ensure(&secret, None, SecretRoll::Remint, async || {
-				"loser".to_string().xok()
+				SecretValue::new("loser").xok()
 			})
 			.await
 			.unwrap();
-		value.as_str().xpect_eq("winner");
+		value.expose().xpect_eq("winner");
 		minted.xpect_false();
 	}
 

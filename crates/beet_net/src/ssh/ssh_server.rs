@@ -345,7 +345,7 @@ impl SshHostKey {
 		else {
 			return Ok(None);
 		};
-		let key = Self::parse(value).map_err(|err| {
+		let key = Self::parse(value.expose()).map_err(|err| {
 			bevyhow!("malformed ssh host key from {}: {err}", secret.describe())
 		})?;
 		info!("ssh host key from {}", secret.describe());

@@ -73,7 +73,7 @@ impl NativeRealtime {
 				}
 			});
 		}
-		Self::call(&peer, &config.session, &key).await?;
+		Self::call(&peer, &config.session, key.expose()).await?;
 		live.store(true, Ordering::Release);
 		RealtimeConnection::new(Self { peer, voice }).xok()
 	}

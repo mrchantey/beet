@@ -162,7 +162,7 @@ impl SecretsExport {
 		group: &str,
 		recipients: Vec<AgeRecipient>,
 		exported: Timestamp,
-		entries: Vec<(SecretEntry, String)>,
+		entries: Vec<(SecretEntry, SecretValue)>,
 	) -> Result<SecretsDocument> {
 		let mut document = SecretsDocument::new(media_type);
 		document.origin = Some(SecretsOrigin {
@@ -178,7 +178,7 @@ impl SecretsExport {
 			entries.into_iter().map(|(entry, value)| {
 				(
 					entry.secret.label().clone(),
-					SmolStr::new(value),
+					SmolStr::new(value.expose()),
 					SecretRecord {
 						note: entry.note,
 						modified: entry.modified,
@@ -400,7 +400,7 @@ pub(crate) mod tests {
 			.xpect_eq(vec![alice.to_recipient()]);
 		let opened = exported.open(&alice_file).unwrap();
 		let key = opened.get("dkim-example-com").unwrap();
-		key.value.as_str().xpect_eq("-----BEGIN PRIVATE KEY-----");
+		key.value.expose().xpect_eq("-----BEGIN PRIVATE KEY-----");
 		key.record
 			.note
 			.clone()
@@ -418,7 +418,7 @@ pub(crate) mod tests {
 			.get("mail-tlsa")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("abc");
 		// the index reads without a key; the blob and lists differ per run
 		let text = String::from_utf8(exported.to_bytes().unwrap()).unwrap();

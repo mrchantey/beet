@@ -395,8 +395,8 @@ impl StalwartPlan {
 			"protocol": "smtp",
 			"implicitTls": false,
 			"allowInvalidCerts": false,
-			"authUsername": &credential.username,
-			"authSecret": { "@type": "Value", "secret": &credential.password },
+			"authUsername": credential.username.expose(),
+			"authSecret": { "@type": "Value", "secret": credential.password.expose() },
 		})
 	}
 
@@ -572,8 +572,8 @@ impl StalwartPlan {
 /// by the operator from the enrolment response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayCredential {
-	pub username: String,
-	pub password: String,
+	pub username: SecretValue,
+	pub password: SecretValue,
 }
 
 impl DomainPlan {
@@ -882,8 +882,8 @@ mod tests {
 			.iter()
 			.map(|name| {
 				(name.to_string(), RelayCredential {
-					username: format!("user-{name}"),
-					password: format!("password-{name}"),
+					username: format!("user-{name}").into(),
+					password: format!("password-{name}").into(),
 				})
 			})
 			.collect()

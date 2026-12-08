@@ -15,7 +15,7 @@ use beet_net::prelude::*;
 /// own resources. So the parameter is the source of truth from the moment it
 /// exists, and every later deploy reads it back.
 ///
-/// The value is [`Secret::generate`]'s: alphanumeric and nothing else, since
+/// The value is [`SecretValue::generate`]'s: alphanumeric and nothing else, since
 /// these passwords land in shell environment files, connection strings and
 /// a JSON config spliced together on a booting box.
 ///
@@ -41,8 +41,8 @@ pub async fn EnsureSecret(
 	/// which terraform never needs to see at all.
 	#[field]
 	variable: Option<SmolStr>,
-	/// Generated length, in characters of [`Secret::ALPHABET`].
-	#[field(default = Secret::GENERATED_LENGTH)]
+	/// Generated length, in characters of [`SecretValue::ALPHABET`].
+	#[field(default = SecretValue::GENERATED_LENGTH)]
 	length: usize,
 	/// One line of what the secret is, with its address in it, stored
 	/// beside the value.
@@ -60,8 +60,7 @@ pub async fn EnsureSecret(
 	// can never disagree about which value is in use.
 	let (value, minted) = store
 		.ensure(&secret, Some(&note), SecretRoll::Remint, async || {
-			Secret::generate(secret.label(), length)
-				.map(|value| value.to_string())
+			SecretValue::generate(secret.label(), length)
 		})
 		.await?;
 	match minted {
@@ -70,7 +69,7 @@ pub async fn EnsureSecret(
 	}
 
 	let input = match &variable {
-		Some(key) => cx.input.set_param(key, &value),
+		Some(key) => cx.input.set_param(key, value.expose()),
 		None => cx.input,
 	};
 	Pass(input).xok()
@@ -89,7 +88,7 @@ impl EnsureSecret {
 		Self {
 			secret,
 			variable: None,
-			length: Secret::GENERATED_LENGTH,
+			length: SecretValue::GENERATED_LENGTH,
 			note: Self::default_note(),
 		}
 	}
@@ -150,7 +149,7 @@ mod tests {
 		};
 		let first = run(&mut world).await.unwrap();
 		let value = first.get_param("db_password").unwrap().to_string();
-		value.len().xpect_eq(Secret::GENERATED_LENGTH);
+		value.len().xpect_eq(SecretValue::GENERATED_LENGTH);
 		let second = run(&mut world).await.unwrap();
 		second
 			.get_param("db_password")

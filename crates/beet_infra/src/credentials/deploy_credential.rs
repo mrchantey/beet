@@ -147,7 +147,12 @@ impl DeployCredential {
 			.await?;
 		match env_ext::var(record).ok().map(SmolStr::from) {
 			None => Holding::None,
-			Some(value) if Some(&value) == sealed.as_ref() => Holding::Sealed,
+			Some(value)
+				if Some(value.as_str())
+					== sealed.as_ref().map(SecretValue::expose) =>
+			{
+				Holding::Sealed
+			}
 			Some(_) => Holding::Another,
 		}
 		.xok()

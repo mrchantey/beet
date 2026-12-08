@@ -97,8 +97,7 @@ impl PackageTableStore {
 /// ```
 #[derive(SystemParam)]
 pub struct PackageTableStoreQuery<'w, 's> {
-	files: AncestorQuery<'w, 's, &'static PackageFiles>,
-	drivers: Query<'w, 's, (), With<PackageStore>>,
+	package: OwnPackageQuery<'w, 's>,
 	designations: Query<
 		'w,
 		's,
@@ -116,11 +115,11 @@ impl PackageTableStoreQuery<'_, '_> {
 	/// Errors when `asker` belongs to no package, to a package other than
 	/// the runtime's own, or to one designating no tables or several.
 	pub fn find(&self, asker: Entity) -> Result<Option<TableStore>> {
-		let root = self.package_of(asker)?;
+		let root = self.package.root(asker)?;
 		let designations = self
 			.designations
 			.iter()
-			.filter(|(entity, _)| self.package_of(*entity).ok() == Some(root))
+			.filter(|(entity, _)| self.package.is_in(*entity, root))
 			.collect::<Vec<_>>();
 		match designations.as_slice() {
 			[(_, store)] => store.cloned().xok(),
@@ -152,11 +151,11 @@ impl PackageTableStoreQuery<'_, '_> {
 		if let Some(store) = self.find(asker)? {
 			return store.xok();
 		}
-		let root = self.package_of(asker)?;
+		let root = self.package.root(asker)?;
 		let (entity, _) = self
 			.designations
 			.iter()
-			.find(|(entity, _)| self.package_of(*entity).ok() == Some(root))
+			.find(|(entity, _)| self.package.is_in(*entity, root))
 			.ok_or_else(|| bevyhow!("{asker}'s package tables vanished"))?;
 		match self.unregistered.names(entity).as_slice() {
 			[] => bevybail!(
@@ -174,28 +173,6 @@ impl PackageTableStoreQuery<'_, '_> {
 					.map(|name| format!("`{name}`"))
 					.collect::<Vec<_>>()
 					.join(", ")
-			),
-		}
-	}
-
-	/// The root of the runtime's own package `entity` belongs to.
-	fn package_of(&self, entity: Entity) -> Result<Entity> {
-		let files = self.files.get(entity).map_err(|_| {
-			bevyhow!(
-				"{entity} belongs to no package, so it has no package tables: \
-				 an entry load roots its package"
-			)
-		})?;
-		let root = files
-			.root()
-			.ok_or_else(|| bevyhow!("{entity}'s package files have no root"))?;
-		match self.drivers.contains(root) {
-			true => root.xok(),
-			false => bevybail!(
-				"{entity} belongs to the package rooted at {root} ({}), not \
-				 the one this runtime runs: only the runtime's own package \
-				 reaches its tables",
-				files.describe()
 			),
 		}
 	}

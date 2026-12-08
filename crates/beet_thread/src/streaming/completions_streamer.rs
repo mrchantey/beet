@@ -230,7 +230,7 @@ impl PostStreamer for CompletionsStreamer {
 			let mut request = Request::post(self.model.url.as_str())
 				.with_json_body(&req_body)?;
 			if let Some(token) = bearer {
-				request = request.with_auth_bearer(&token);
+				request = request.with_auth_bearer(token.expose());
 			}
 			let response = request.send().await?.into_result().await?;
 

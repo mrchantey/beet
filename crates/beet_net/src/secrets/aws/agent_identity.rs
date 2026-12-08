@@ -84,7 +84,7 @@ impl AgentIdentity {
 	/// The global document's record `name`, opened on demand like the pair
 	/// and handed to the caller alone, never to an environment. `None` when
 	/// the document holds no such record.
-	pub async fn record(name: &str) -> Result<Option<SmolStr>> {
+	pub async fn record(name: &str) -> Result<Option<SecretValue>> {
 		Self::handle()
 			.await?
 			.read()
@@ -115,7 +115,7 @@ impl AgentIdentity {
 			pairs
 				.iter()
 				.find(|(key, _)| key == name)
-				.map(|(_, value)| value.clone())
+				.map(|(_, value)| value.expose())
 				.ok_or_else(|| {
 					bevyhow!("the global document holds no `{name}`")
 				})

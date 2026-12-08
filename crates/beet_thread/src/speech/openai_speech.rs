@@ -163,10 +163,10 @@ async fn authorize(
 	key: &Option<StoredSecret>,
 ) -> Result<Request> {
 	match key {
-		Some(key) => {
-			let key = key.get().await?.unwrap_or_default();
-			request.with_auth_bearer(&key).xok()
-		}
+		Some(key) => match key.get().await? {
+			Some(key) => request.with_auth_bearer(key.expose()).xok(),
+			None => request.xok(),
+		},
 		None => request.xok(),
 	}
 }

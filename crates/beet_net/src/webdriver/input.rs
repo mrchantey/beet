@@ -147,11 +147,12 @@ impl WebElement {
 	/// any user types.
 	#[cfg(feature = "vault")]
 	pub async fn type_secret(&self, secret: &Secret) -> Result<()> {
-		self.type_text(&secret.value).await.map_err(|err| {
+		let value = secret.value.expose();
+		self.type_text(value).await.map_err(|err| {
 			let text = err.to_string();
-			let text = match secret.value.is_empty() {
+			let text = match value.is_empty() {
 				true => text,
-				false => text.replace(secret.value.as_str(), "<redacted>"),
+				false => text.replace(value, "<redacted>"),
 			};
 			bevyhow!("typing `{}` failed: {text}", secret.name)
 		})

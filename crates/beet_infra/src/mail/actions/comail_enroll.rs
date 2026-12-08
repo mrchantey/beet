@@ -152,7 +152,11 @@ pub async fn ComailEnroll(
 		for (secret, holds) in ComailRelay::secrets(&slug) {
 			let address = mail.secrets.address(&secret);
 			match mail.secrets.get(&secret).await? {
-				Some(value) if !value.is_empty() => values.push(value),
+				// a did, a selector and two dns records are public, and the
+				// key is handed straight to the credential check below
+				Some(value) if !value.expose().is_empty() => {
+					values.push(value.expose().to_string())
+				}
 				_ => missing.push(format!("  {address}  ({holds})")),
 			}
 		}

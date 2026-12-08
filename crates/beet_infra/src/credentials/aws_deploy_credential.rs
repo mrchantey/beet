@@ -761,7 +761,10 @@ impl AwsDeployCredential {
 			.as_ref()
 			.map(|secret| secret.group.to_string())
 			.unwrap_or_else(|| Self::DEFAULT_GROUP.to_string());
-		let held = held_id.as_ref().map(|secret| secret.value.clone());
+		// a key id, the one half of the pair safe to print
+		let held = held_id
+			.as_ref()
+			.map(|secret| SmolStr::new(secret.value.expose()));
 		let existing = admin.access_keys(user).await?;
 		let holds_active = held
 			.as_ref()
@@ -783,7 +786,7 @@ impl AwsDeployCredential {
 						&identity,
 						&group,
 						&secret.name,
-						&secret.value,
+						secret.value.expose(),
 						record,
 					)?;
 					resealed = true;

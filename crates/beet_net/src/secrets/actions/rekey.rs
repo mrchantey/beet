@@ -158,7 +158,7 @@ mod test {
 			.get("A")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("1");
 	}
 }

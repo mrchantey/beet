@@ -88,7 +88,7 @@ pub async fn SecretsRestore(
 		store
 			.overwrite(
 				&secret_ref,
-				&secret.value,
+				secret.value.expose(),
 				secret.record.note.as_deref(),
 				secret.record.roll.clone(),
 			)

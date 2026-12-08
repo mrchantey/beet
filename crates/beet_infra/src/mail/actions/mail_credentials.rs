@@ -140,7 +140,10 @@ pub async fn MailCredentials(
 		let address = mail.secrets.address(&secret);
 		match mail.secrets.get(&secret).await? {
 			Some(value) => {
-				cross_log!("{name}\n  {value}\n  {address} ({note})\n")
+				cross_log!(
+					"{name}\n  {}\n  {address} ({note})\n",
+					value.expose()
+				)
 			}
 			// a mailbox declared but never provisioned, which is a real and
 			// readable state rather than a failure: the next deploy mints it.

@@ -147,7 +147,7 @@ struct Management {
 	client: JmapClient,
 	origin: String,
 	user: String,
-	password: String,
+	password: SecretValue,
 	/// The ssh port forward, held open for as long as `origin` names its near
 	/// end, and closed when this value is dropped. `None` for the public
 	/// endpoint. Never read: HOLDING it is the whole job, which is what keeps
@@ -176,7 +176,9 @@ impl Management {
 		// the world already reaches. No tunnel, no recovery credential, and
 		// nothing on the box listening in the clear.
 		if let Some(password) = mail.secrets.get(&admin_secret).await? {
-			match JmapClient::connect(&public_origin, &user, &password).await {
+			match JmapClient::connect(&public_origin, &user, password.expose())
+				.await
+			{
 				Ok(client) => {
 					info!(
 						"management over {public_origin} as the administrator account"
@@ -186,7 +188,7 @@ impl Management {
 					mail.secrets
 						.converge(
 							&admin_secret,
-							&password,
+							password.expose(),
 							Some(&AccountPlan::admin_note(
 								mail.mail_box.hostname(),
 							)),
@@ -232,7 +234,9 @@ impl Management {
 		// one failed request and a ten-minute poll against the wrong password.
 		wait_for_endpoint(&tunnel_origin, timeout, poll).await?;
 		let recovery = read_secret(mail, &mail.mail_box.admin_secret()).await?;
-		match JmapClient::connect(&tunnel_origin, &user, &recovery).await {
+		match JmapClient::connect(&tunnel_origin, &user, recovery.expose())
+			.await
+		{
 			Ok(client) => {
 				Self::commission(&client, connection, plan, mail).await?
 			}
@@ -263,7 +267,7 @@ impl Management {
 		let (client, origin) = wait_for_management(
 			&[&public_origin, &tunnel_origin],
 			&user,
-			&password,
+			password.expose(),
 			timeout,
 			poll,
 		)
@@ -338,7 +342,7 @@ impl Management {
 		(self.client, _) = wait_for_management(
 			&[&origin],
 			&self.user,
-			&self.password,
+			self.password.expose(),
 			timeout,
 			poll,
 		)
@@ -887,7 +891,7 @@ async fn converge_dkim(
 			client
 				.create(
 					"x:DkimSignature",
-					&domain.dkim_object(domain_id, Some(&private_key)),
+					&domain.dkim_object(domain_id, Some(private_key.expose())),
 				)
 				.await?;
 			info!(
@@ -934,11 +938,10 @@ async fn converge_account(
 			Some(&account.note(&domain.name)),
 			AccountPlan::roll(),
 			async || {
-				Secret::generate(
+				SecretValue::generate(
 					account.secret.label(),
-					Secret::GENERATED_LENGTH,
+					SecretValue::GENERATED_LENGTH,
 				)
-				.map(|value| value.to_string())
 			},
 		)
 		.await?;
@@ -955,7 +958,7 @@ async fn converge_account(
 			client
 				.create(
 					"x:Account",
-					&account.object(domain_id, Some(&password)),
+					&account.object(domain_id, Some(password.expose())),
 				)
 				.await
 		}
@@ -973,7 +976,7 @@ async fn converge_account(
 				.ok()
 				.ok_or_else(|| bevyhow!("an account patch is an object"))?
 				.extend(
-					AccountPlan::credentials_patch(&password)
+					AccountPlan::credentials_patch(password.expose())
 						.as_map()
 						.ok()
 						.into_iter()
@@ -985,7 +988,7 @@ async fn converge_account(
 			// a `revoke` that relies on this never reports a roll the
 			// server did not take
 			let address = account.address(&domain.name);
-			JmapClient::connect(client.origin(), &address, &password)
+			JmapClient::connect(client.origin(), &address, password.expose())
 				.await
 				.map_err(|err| {
 					bevyhow!(
@@ -1008,7 +1011,10 @@ async fn converge_account(
 
 /// The one place a secret is read, so a missing one names the step that
 /// should have created it rather than failing as an authentication error later.
-async fn read_secret(mail: &MailStack, secret: &SecretRef) -> Result<String> {
+async fn read_secret(
+	mail: &MailStack,
+	secret: &SecretRef,
+) -> Result<SecretValue> {
 	mail.secrets
 		.require(secret, || {
 			"the deploy runs <EnsureSecret/> and the apply before this step for \
@@ -1083,7 +1089,7 @@ async fn read_comail_secret(
 	mail: &MailStack,
 	secret: &SecretRef,
 	domain: &str,
-) -> Result<String> {
+) -> Result<SecretValue> {
 	mail.secrets
 		.require(secret, || {
 			format!(

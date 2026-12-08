@@ -25,7 +25,9 @@ pub async fn SecretsGet(
 	let document = handle.read().await?;
 	let opened = document.open(&AgeIdentityFile::require()?)?;
 	match opened.get(&name) {
-		Some(secret) => Response::ok_text(secret.value.to_string()).xok(),
+		Some(secret) => {
+			Response::ok_text(secret.value.expose().to_string()).xok()
+		}
 		None => match document.group_of(&name) {
 			Some(group) => bevybail!(
 				"`{name}` is in group `{group}` of {}, which this identity \

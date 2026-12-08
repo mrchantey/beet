@@ -384,7 +384,13 @@ mod test {
 			.find(|path| fs_ext::exists(path).unwrap_or(false))?;
 		let dir = TempDir::new().unwrap();
 		let read = async |store: &SecretStore, secret: &SecretRef| {
-			store.get(secret).await.unwrap().unwrap()
+			store
+				.get(secret)
+				.await
+				.unwrap()
+				.unwrap()
+				.expose()
+				.to_string()
 		};
 		let key = dir.join("host_key");
 		fs_ext::write_private(&key, read(store, &host.host_key_secret()).await)

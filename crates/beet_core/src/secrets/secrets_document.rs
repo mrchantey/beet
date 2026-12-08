@@ -53,7 +53,7 @@ use crate::prelude::*;
 /// 	.unwrap()
 /// 	.open(&identities)
 /// 	.unwrap();
-/// opened.get("OPENAI_API_KEY").unwrap().value.as_str().xpect_eq("sk-test");
+/// opened.get("OPENAI_API_KEY").unwrap().value.expose().xpect_eq("sk-test");
 /// opened.env_vars().len().xpect_eq(1);
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Component)]
@@ -311,7 +311,7 @@ impl SecretsDocument {
 				open.secrets.insert(record_name.clone(), Secret {
 					name: record_name,
 					group: name.clone(),
-					value: sealed_record.value,
+					value: sealed_record.value.into(),
 					record: sealed_record.record,
 				});
 			}
@@ -733,7 +733,7 @@ mod test {
 		opened.secrets.len().xpect_eq(3);
 		opened.opened.xpect_eq(names(&["agents", "default"]));
 		let key = opened.get("OPENAI_API_KEY").unwrap();
-		key.value.as_str().xpect_eq("sk-test");
+		key.value.expose().xpect_eq("sk-test");
 		key.record.role.xpect_eq(Some(SecretRole::EnvVar));
 		key.record
 			.note
@@ -767,7 +767,7 @@ mod test {
 			.get("A")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("1");
 	}
 
@@ -966,7 +966,7 @@ mod test {
 			.get("OPENAI_API_KEY")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("sk-test");
 		// the agent can rekey only its own group
 		let (mut document, _, agent_file) = two_groups();
@@ -1088,7 +1088,7 @@ mod test {
 			.get("mail-tlsa")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("abc");
 		opened
 			.get("dkim-example-com")

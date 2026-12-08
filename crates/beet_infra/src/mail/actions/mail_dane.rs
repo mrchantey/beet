@@ -140,7 +140,7 @@ pub async fn MailDane(
 			Some(SecretRoll::Remint),
 		)
 		.await?;
-	match parked.as_deref() {
+	match parked.as_ref().map(SecretValue::expose) {
 		Some(parked) if parked == pin => info!(
 			"{} pins {usage} {selector} {matching} {pin}, unchanged{}",
 			mail.mail_box.tlsa_record_name(),

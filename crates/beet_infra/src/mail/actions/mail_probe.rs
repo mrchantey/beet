@@ -219,7 +219,10 @@ pub async fn MailProbe(
 
 	// one token per run, so both legs and the mailbox poll agree on which
 	// message this is.
-	let token = Secret::generate(secret.label(), 16)?;
+	// a probe token, not a credential: it rides the message in the clear
+	let token = SecretValue::generate(secret.label(), 16)?
+		.expose()
+		.to_string();
 
 	// both legs are the SENDER domain's, since its relay is what decides how
 	// the message leaves and what a receiver can conclude about it
@@ -228,7 +231,7 @@ pub async fn MailProbe(
 		&mail,
 		&relay,
 		&address,
-		&password,
+		password.expose(),
 		&token,
 		&mail.project.work_dir()?,
 	)
@@ -246,8 +249,16 @@ pub async fn MailProbe(
 	{
 		return Pass(cx.input).xok();
 	}
-	assert_inbound(&mail, &relay, &address, &password, &token, timeout, poll)
-		.await?;
+	assert_inbound(
+		&mail,
+		&relay,
+		&address,
+		password.expose(),
+		&token,
+		timeout,
+		poll,
+	)
+	.await?;
 
 	info!(
 		"mail probe passed: {address} sends through {} and receives \
@@ -439,8 +450,8 @@ async fn send_inbound_comail(
 	// will answer the same however many times it is asked.
 	for attempt in 1..=MailProbe::SEND_ATTEMPTS {
 		let response = Request::post(comail.send_url())
-			.with_auth_bearer(&api_key)
-			.with_header_raw("x-atmos-did", &did)
+			.with_auth_bearer(api_key.expose())
+			.with_header_raw("x-atmos-did", did.expose())
 			.with_json_body(&value!({
 				"from": from,
 				"to": [address],
@@ -526,11 +537,11 @@ async fn send_inbound_local(
 			"--mail-rcpt".to_string(),
 			address.to_string(),
 			"--user".to_string(),
-			format!("{from}:{password}"),
+			format!("{from}:{}", password.expose()),
 			"--upload-file".to_string(),
 			message.to_string(),
 		])
-		.with_secret(&password)
+		.with_secret(password.expose())
 		.run_async()
 		.await?;
 	Ok(())

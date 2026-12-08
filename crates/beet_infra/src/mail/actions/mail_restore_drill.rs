@@ -459,7 +459,7 @@ async fn assert_restored(
 	let attempts = (timeout.as_secs() / poll.as_secs()).max(1);
 	let mut last = None;
 	for _ in 0..attempts {
-		match read_mailboxes(&host, &ip, &address, &password).await {
+		match read_mailboxes(&host, &ip, &address, password.expose()).await {
 			Ok(0) => bevybail!(
 				"{address} authenticated against the restored store but holds \
 				no mailboxes, so the schema came back and the data did not"

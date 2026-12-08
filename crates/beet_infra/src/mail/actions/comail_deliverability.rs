@@ -103,11 +103,16 @@ pub async fn ComailDeliverability(
 			continue;
 		};
 		let slug = domain.slug();
-		let did = read(&mail, ComailRelay::did_secret(&slug)).await?;
+		// a did is public, read through the seam only because it is parked
+		// beside the key
+		let did = read(&mail, ComailRelay::did_secret(&slug))
+			.await?
+			.expose()
+			.to_string();
 		let api_key = read(&mail, ComailRelay::api_key_secret(&slug)).await?;
 
 		let response = Request::get(comail.deliverability_url(&did))
-			.with_auth_bearer(&api_key)
+			.with_auth_bearer(api_key.expose())
 			.send()
 			.await?;
 		let status = response.status();
@@ -140,7 +145,7 @@ pub async fn ComailDeliverability(
 }
 
 /// One of the enrolment secrets, failing with the step that fills it.
-async fn read(mail: &MailStack, secret: SecretRef) -> Result<String> {
+async fn read(mail: &MailStack, secret: SecretRef) -> Result<SecretValue> {
 	mail.secrets
 		.require(&secret, || {
 			"run <ComailEnroll/>, which checks it".to_string()

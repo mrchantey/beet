@@ -36,7 +36,7 @@ impl OpenSecrets {
 	}
 
 	/// The `EnvVar` records as pairs, from the sealed side.
-	pub fn env_vars(&self) -> Vec<(SmolStr, SmolStr)> {
+	pub fn env_vars(&self) -> Vec<(SmolStr, SecretValue)> {
 		self.secrets
 			.values()
 			.filter(|secret| secret.record.role == Some(SecretRole::EnvVar))
@@ -71,11 +71,9 @@ impl OpenSecrets {
 			.iter()
 			.map(|secret| secret.name.clone())
 			.collect::<Vec<_>>();
-		env_ext::set_missing(
-			landing
-				.into_iter()
-				.map(|secret| (secret.name.clone(), secret.value.clone())),
-		)?;
+		env_ext::set_missing(landing.into_iter().map(|secret| {
+			(secret.name.clone(), secret.value.expose().into())
+		}))?;
 		names.xok()
 	}
 
@@ -176,7 +174,7 @@ mod test {
 		OpenSecrets::find(&mut world, "B")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("B-value");
 		OpenSecrets::find(&mut world, "C")
 			.unwrap_err()

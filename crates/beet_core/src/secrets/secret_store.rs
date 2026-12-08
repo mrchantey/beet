@@ -24,8 +24,9 @@ use core::fmt;
 /// observer of its declaration and resolved by ancestry, an
 /// `AncestorQuery<&SecretStore>` as a `BlobStore` is; a
 /// process reading one secret holds the store beside its key, a
-/// [`StoredSecret`]. [`Debug`] prints the provider id and scope, never a
-/// value; a consumer that prints one says so in its own docs.
+/// [`StoredSecret`]. Every read answers a [`SecretValue`], while a provider
+/// keeps plain text inside its trait. [`Debug`] prints the provider id and
+/// scope, never a value; a consumer that prints one says so in its own docs.
 ///
 /// ## Example
 ///
@@ -36,9 +37,10 @@ use core::fmt;
 /// 	unsafe { env_ext::set_var("BEET_DOC_SECRET", "hunter2") }?;
 /// 	let store = SecretStore::new(EnvSecretStore);
 /// 	store
-/// 		.get(&SecretRef::new("BEET_DOC_SECRET"))
+/// 		.require(&SecretRef::new("BEET_DOC_SECRET"), || "set the record".into())
 /// 		.await?
-/// 		.xpect_eq(Some("hunter2".into()));
+/// 		.expose()
+/// 		.xpect_eq("hunter2");
 /// 	// absence is `None`, and a caller that needs the value names its source
 /// 	store
 /// 		.require(&SecretRef::new("BEET_DOC_UNSET"), || "set the record".into())
@@ -102,8 +104,12 @@ impl SecretStore {
 	/// The value, `None` when the secret does not exist. Any other failure
 	/// (no credentials, no identity, no permission) is an error rather than a
 	/// silent mint of a second secret.
-	pub async fn get(&self, secret: &SecretRef) -> Result<Option<String>> {
-		self.provider.get(secret.clone()).await
+	pub async fn get(&self, secret: &SecretRef) -> Result<Option<SecretValue>> {
+		self.provider
+			.get(secret.clone())
+			.await?
+			.map(SecretValue::from)
+			.xok()
 	}
 
 	/// [`get`](Self::get) for a caller that cannot proceed without the value:
@@ -113,7 +119,7 @@ impl SecretStore {
 		&self,
 		secret: &SecretRef,
 		hint: impl FnOnce() -> String,
-	) -> Result<String> {
+	) -> Result<SecretValue> {
 		self.get(secret).await?.ok_or_else(|| {
 			bevyhow!("no secret at {}: {}", self.address(secret), hint())
 		})
@@ -184,7 +190,8 @@ impl SecretStore {
 		roll: Option<SecretRoll>,
 	) -> Result<bool> {
 		let declared = SecretMeta::new(note, roll.clone());
-		if self.get(secret).await?.as_deref() == Some(value)
+		if self.get(secret).await?.as_ref().map(SecretValue::expose)
+			== Some(value)
 			&& self.meta(secret).await?.as_ref() == Some(&declared)
 		{
 			return false.xok();
@@ -206,19 +213,20 @@ impl SecretStore {
 		secret: &SecretRef,
 		note: Option<&str>,
 		roll: SecretRoll,
-		generate: impl AsyncFnOnce() -> Result<String>,
-	) -> Result<(String, bool)> {
+		generate: impl AsyncFnOnce() -> Result<SecretValue>,
+	) -> Result<(SecretValue, bool)> {
 		let address = self.address(secret);
 		if let Some(value) = self.get(secret).await? {
 			let declared = SecretMeta::new(note, Some(roll));
 			if self.meta(secret).await?.as_ref() != Some(&declared) {
-				self.overwrite(secret, &value, note, declared.roll).await?;
+				self.overwrite(secret, value.expose(), note, declared.roll)
+					.await?;
 				info!("converged the metadata of secret {address}");
 			}
 			return (value, false).xok();
 		}
 		let generated = generate().await?;
-		match self.create(secret, &generated, note, roll).await {
+		match self.create(secret, generated.expose(), note, roll).await {
 			Ok(()) => (generated, true).xok(),
 			Err(err) if SecretStoreError::is_already_exists(&err) => {
 				info!("secret {address} was minted concurrently, re-reading");
@@ -239,8 +247,14 @@ impl SecretStore {
 	}
 
 	/// Every secret of the scope with its value: what an export reads.
-	pub async fn read_all(&self) -> Result<Vec<(SecretEntry, String)>> {
-		self.provider.read_all().await
+	pub async fn read_all(&self) -> Result<Vec<(SecretEntry, SecretValue)>> {
+		self.provider
+			.read_all()
+			.await?
+			.into_iter()
+			.map(|(entry, value)| (entry, SecretValue::from(value)))
+			.collect::<Vec<_>>()
+			.xok()
 	}
 
 	/// Delete `secrets`, answering the ones actually deleted; one already

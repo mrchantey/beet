@@ -58,7 +58,7 @@ mod test {
 			.get("B")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("2");
 		fixture
 			.call(SecretsRm, Request::get("/").with_param("name", "A"))

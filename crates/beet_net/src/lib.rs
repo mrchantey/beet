@@ -36,8 +36,12 @@ mod actions;
 #[cfg(feature = "http_signature")]
 mod http_signature;
 mod net_plugin;
+// a package's runtimes proving themselves to each other: needs the
+// signature code and the mint `json` brings, and a process to read from.
 #[cfg(feature = "oauth")]
 mod oauth;
+#[cfg(all(feature = "std", feature = "json"))]
+mod runtime_key;
 #[cfg(feature = "vault")]
 mod secrets;
 #[cfg(feature = "std")]
@@ -119,6 +123,8 @@ pub mod prelude {
 	pub use crate::oauth::*;
 	#[cfg(all(feature = "webrtc", not(target_arch = "wasm32")))]
 	pub use crate::peer::*;
+	#[cfg(all(feature = "std", feature = "json"))]
+	pub use crate::runtime_key::*;
 	#[cfg(feature = "vault")]
 	pub use crate::secrets::*;
 	pub use crate::server::*;

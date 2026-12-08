@@ -96,7 +96,7 @@ impl StoredSecret {
 
 	/// The value, `None` when the store holds none and the secret is not
 	/// [`required`](Self::required).
-	pub async fn get(&self) -> Result<Option<String>> {
+	pub async fn get(&self) -> Result<Option<SecretValue>> {
 		match &self.supplied_by {
 			None => self.store.get(&self.secret).await,
 			Some(supplied_by) => self

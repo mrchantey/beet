@@ -489,7 +489,7 @@ impl CloudflareDeployCredential {
 			.open(&identity)
 			.ok()
 			.and_then(|opened| opened.get(Self::RECORD).cloned());
-		let held_value = held.as_ref().map(|secret| secret.value.as_str());
+		let held_value = held.as_ref().map(|secret| secret.value.expose());
 		// a record stays in the group it was sealed in
 		let group = held
 			.as_ref()
@@ -526,7 +526,7 @@ impl CloudflareDeployCredential {
 						&identity,
 						group,
 						Self::RECORD,
-						&secret.value,
+						secret.value.expose(),
 						record,
 					)?;
 					handle.write(&document).await?;
@@ -867,7 +867,7 @@ impl CloudflareDeployCredential {
 		let existing = mint.find_tokens(&account, &name).await?;
 		let current = match (&parked, existing.as_slice()) {
 			((Some(access_key), Some(_)), [held_token]) => {
-				held_token.active && held_token.id == *access_key
+				held_token.active && held_token.id == access_key.expose()
 			}
 			_ => false,
 		};
@@ -963,7 +963,7 @@ impl CloudflareDeployCredential {
 				store
 					.overwrite(
 						&secret,
-						&value,
+						value.expose(),
 						Some(&note),
 						Some(Self::bucket_roll()),
 					)

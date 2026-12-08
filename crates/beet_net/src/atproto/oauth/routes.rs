@@ -118,7 +118,7 @@ pub async fn AtprotoClientKey(cx: ActionContext<Request>) -> Result<Response> {
 	let secret = SecretRef::new(client_key.clone());
 	let (key, answer) = match declared.store.get(&secret).await? {
 		Some(held) => (
-			Es256Key::from_secret(&held)?,
+			Es256Key::from_secret(held.expose())?,
 			format!(
 				"{client_key} already holds a key in {}",
 				declared.store.describe()
@@ -267,7 +267,7 @@ impl DeclaredAccount {
 				format!("`beet atproto/client-key` mints {client_key}")
 			})
 			.await?;
-		let key = Es256Key::from_secret(&key)?;
+		let key = Es256Key::from_secret(key.expose())?;
 		OAuthConfidential::new(site, key.thumbprint(), &key)
 			.xsome()
 			.xok()
@@ -432,7 +432,8 @@ mod test {
 				.get(&SecretRef::new(CLIENT_KEY))
 				.await
 				.unwrap()
-				.unwrap(),
+				.unwrap()
+				.expose(),
 		)
 		.unwrap();
 		// the site holds no secret
@@ -471,6 +472,7 @@ mod test {
 			.await
 			.unwrap()
 			.unwrap()
+			.expose()
 			.xpect_eq(key.secret().to_string());
 	}
 }

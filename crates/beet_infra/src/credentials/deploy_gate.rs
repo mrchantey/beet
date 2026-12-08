@@ -244,7 +244,7 @@ impl DeployGate {
 			.into_iter()
 			.filter(|secret| {
 				env_ext::var(&secret.name)
-					.is_ok_and(|value| value == secret.value.as_str())
+					.is_ok_and(|value| value == secret.value.expose())
 			})
 			.map(|secret| {
 				let what = secret

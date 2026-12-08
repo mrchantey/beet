@@ -44,7 +44,7 @@ impl RealtimeConfig {
 	/// ## Errors
 	///
 	/// Errors when no key is configured, or its store has none.
-	pub async fn bearer(&self) -> Result<String> {
+	pub async fn bearer(&self) -> Result<SecretValue> {
 		let Some(key) = &self.key else {
 			bevybail!("a realtime connection needs a key, and none was given");
 		};

@@ -100,7 +100,8 @@ impl ColdStore {
 	) -> Result<Self> {
 		let (access_key, secret_key) =
 			block.parked_pair(stack, secrets).await?;
-		let credentials = AwsCredentials::new(access_key, secret_key);
+		let credentials =
+			AwsCredentials::new(access_key.expose(), secret_key.expose());
 		let bucket = block.bucket_name(stack);
 		let endpoint = block.endpoint(stack)?;
 		let region = CloudflareAccount::R2_REGION;

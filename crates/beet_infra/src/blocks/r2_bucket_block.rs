@@ -222,7 +222,7 @@ impl R2BucketBlock {
 		&self,
 		stack: &ResolvedStack,
 		secrets: &SecretStore,
-	) -> Result<(String, String)> {
+	) -> Result<(SecretValue, SecretValue)> {
 		let access_key = secrets.get(&self.access_key_secret()).await?;
 		let secret_key = secrets.get(&self.secret_key_secret()).await?;
 		match (access_key, secret_key) {
@@ -251,7 +251,10 @@ impl R2BucketBlock {
 	) -> Result<BlobStore> {
 		let (access_key, secret_key) = self.parked_pair(stack, secrets).await?;
 		S3Store::from_uri(&self.store_uri(stack)?)?
-			.with_credentials(AwsCredentials::new(access_key, secret_key))
+			.with_credentials(AwsCredentials::new(
+				access_key.expose(),
+				secret_key.expose(),
+			))
 			.xmap(BlobStore::new)
 			.xok()
 	}

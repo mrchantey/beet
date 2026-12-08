@@ -75,8 +75,10 @@ mod loading;
 pub use loading::*;
 // the package a runtime runs from, the singleton it enforces, and the files
 // every `DocPath` under a package resolves in.
+mod own_package_query;
 mod package_files;
 mod package_store;
+pub use own_package_query::*;
 pub use package_files::*;
 pub use package_store::*;
 

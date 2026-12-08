@@ -153,7 +153,9 @@ pub async fn EnsureDkimKey(
 				&domain.dkim_secret(),
 				Some(&EnsureDkimKey::note(domain.domain())),
 				EnsureDkimKey::roll(),
-				async || EnsureDkimKey::generate(bits).await,
+				async || {
+					EnsureDkimKey::generate(bits).await.map(SecretValue::new)
+				},
 			)
 			.await?;
 		if minted {
@@ -164,7 +166,7 @@ pub async fn EnsureDkimKey(
 		// Converged every deploy rather than created once: it is derived, so a
 		// missing or stale copy (its note included) should heal rather than
 		// need intervention.
-		let public = EnsureDkimKey::public_key(&private).await?;
+		let public = EnsureDkimKey::public_key(private.expose()).await?;
 		if mail
 			.secrets
 			.converge(

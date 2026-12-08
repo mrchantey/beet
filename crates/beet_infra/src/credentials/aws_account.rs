@@ -950,6 +950,7 @@ impl ManagementCalls for AwsManagement {
 	async fn base_email(&self) -> Result<SmolStr> {
 		AgentIdentity::record(AwsAccount::BASE_EMAIL)
 			.await?
+			.map(|email| SmolStr::new(email.expose()))
 			.ok_or_else(|| {
 				bevyhow!(
 					"no `{0}` in the global document, so a new account has no \

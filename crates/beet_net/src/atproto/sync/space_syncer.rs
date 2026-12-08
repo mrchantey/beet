@@ -440,7 +440,7 @@ impl SpaceSyncer {
 	) -> Result<SyncRegistration> {
 		let secret = self.token_secret();
 		let token = match secrets.get(&secret).await? {
-			Some(token) => SmolStr::new(token),
+			Some(token) => SmolStr::new(token.expose()),
 			None => {
 				let token = SyncRegistration::mint_token()?;
 				secrets

@@ -95,11 +95,11 @@ impl SshAuthority {
 		let user_ca = store
 			.require(&Self::user_ca(), hint)
 			.await?
-			.xmap(|key| PrivateKey::from_openssh(key.as_bytes()))?;
+			.xmap(|key| PrivateKey::from_openssh(key.expose().as_bytes()))?;
 		let host_ca = store
 			.require(&Self::host_ca_public(), hint)
 			.await?
-			.xmap(|key| PublicKey::from_openssh(&key))?;
+			.xmap(|key| PublicKey::from_openssh(key.expose()))?;
 		SshAccess { user_ca, host_ca }.xok()
 	}
 
@@ -119,14 +119,16 @@ impl SshAuthority {
 				)),
 				Self::authority_roll(),
 				async || {
-					Self::generate_key().and_then(|key| Self::encode(&key))
+					Self::generate_key()
+						.and_then(|key| Self::encode(&key))
+						.map(SecretValue::new)
 				},
 			)
 			.await?;
 		if minted {
 			info!("minted the ssh {role} authority {}", store.address(secret));
 		}
-		let key = PrivateKey::from_openssh(encoded.as_bytes())?;
+		let key = PrivateKey::from_openssh(encoded.expose().as_bytes())?;
 		let derived = key.public_key().to_openssh()?;
 		if store
 			.converge(
@@ -240,18 +242,19 @@ impl SshAuthorityKeys {
 				async || {
 					SshAuthority::generate_key()
 						.and_then(|key| SshAuthority::encode(&key))
+						.map(SecretValue::new)
 				},
 			)
 			.await?;
 		if minted {
 			info!("minted the ssh host key of {}", host.name());
 		}
-		let key = PrivateKey::from_openssh(encoded.as_bytes())?;
+		let key = PrivateKey::from_openssh(encoded.expose().as_bytes())?;
 		let cert_secret = host.host_cert_secret();
 		let held = store
 			.get(&cert_secret)
 			.await?
-			.and_then(|cert| Certificate::from_openssh(&cert).ok())
+			.and_then(|cert| Certificate::from_openssh(cert.expose()).ok())
 			.filter(|cert| {
 				SshAccess::certifies_host(
 					cert,
@@ -516,6 +519,7 @@ mod tests {
 			.await
 			.unwrap()
 			.unwrap()
+			.expose()
 			.xpect_eq(first.host.public_key().to_openssh().unwrap());
 	}
 
@@ -573,7 +577,8 @@ mod tests {
 			"mail_public_ip",
 		);
 		keys.ensure_host(&store, &renamed).await.unwrap();
-		let cert = Certificate::from_openssh(&read(&store).await).unwrap();
+		let cert =
+			Certificate::from_openssh(read(&store).await.expose()).unwrap();
 		cert.valid_principals()
 			.xpect_eq(["mx.example.com".to_string()]);
 		let key = store
@@ -581,7 +586,7 @@ mod tests {
 			.await
 			.unwrap()
 			.unwrap()
-			.xmap(|key| PrivateKey::from_openssh(key.as_bytes()))
+			.xmap(|key| PrivateKey::from_openssh(key.expose().as_bytes()))
 			.unwrap();
 		SshAccess::certifies_host(
 			&cert,

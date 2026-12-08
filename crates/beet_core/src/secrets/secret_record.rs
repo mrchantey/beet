@@ -176,71 +176,20 @@ pub struct SealedGroup {
 }
 
 /// One opened record: its name, the group it was sealed in, its value and
-/// its sealed metadata. [`Debug`] redacts the value.
-#[derive(Clone, PartialEq, Eq)]
+/// its sealed metadata. [`Debug`] redacts the value, a [`SecretValue`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Secret {
 	/// The record's name: an env var name, or a stack's secret label.
 	pub name: SmolStr,
 	/// The group the record was sealed in.
 	pub group: SmolStr,
 	/// The secret itself.
-	pub value: SmolStr,
+	pub value: SecretValue,
 	/// The sealed metadata.
 	pub record: SecretRecord,
 }
 
 impl Secret {
-	/// Unambiguous alphanumerics: no `0`/`O` or `1`/`l`, since a generated
-	/// value is read aloud and typed by hand during an incident, and
-	/// nothing else, since these values land in shell environment files,
-	/// connection strings and a JSON config spliced together on a booting
-	/// box: restraint in the alphabet is far cheaper than correct escaping
-	/// in every one of those places, and it costs only length to make up
-	/// the entropy.
-	pub const ALPHABET: &'static [u8] =
-		b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-	/// 32 characters of [`ALPHABET`](Self::ALPHABET) is ~185 bits, which is
-	/// more than the 128 anything here needs and still fits on one line.
-	pub const GENERATED_LENGTH: usize = 32;
-
-	/// Below this a generated value is not worth generating.
-	pub const MIN_GENERATED_LENGTH: usize = 16;
-
-	/// A generated value of `length` characters of
-	/// [`ALPHABET`](Self::ALPHABET), drawn from the platform entropy source:
-	/// how every minted credential and every `set --generate` value is
-	/// born. Errors, naming `label`, on a length not worth generating.
-	///
-	/// ```
-	/// # use beet_core::prelude::*;
-	/// let value = Secret::generate("db-password", Secret::GENERATED_LENGTH).unwrap();
-	/// value.len().xpect_eq(32);
-	/// value
-	/// 	.bytes()
-	/// 	.all(|byte| Secret::ALPHABET.contains(&byte))
-	/// 	.xpect_true();
-	/// Secret::generate("db-password", 8).unwrap_err();
-	/// ```
-	pub fn generate(label: &str, length: usize) -> Result<SmolStr> {
-		if length < Self::MIN_GENERATED_LENGTH {
-			bevybail!(
-				"secret `{label}` is {length} characters: too short to be worth \
-				generating (at least {})",
-				Self::MIN_GENERATED_LENGTH
-			);
-		}
-		let mut random = SecureRandom::new()?;
-		(0..length)
-			.map(|_| {
-				Self::ALPHABET[random.random_range(0..Self::ALPHABET.len())]
-					as char
-			})
-			.collect::<String>()
-			.xmap(SmolStr::from)
-			.xok()
-	}
-
 	/// One line saying this record is expiring or has expired, and how it
 	/// rolls; `None` while it lasts. What a launch warns and
 	/// `secrets/check` reports.
@@ -297,16 +246,6 @@ impl Secret {
 	}
 }
 
-impl fmt::Debug for Secret {
-	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_struct("Secret")
-			.field("name", &self.name)
-			.field("value", &"<redacted>")
-			.field("record", &self.record)
-			.finish()
-	}
-}
-
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
@@ -331,31 +270,6 @@ mod test {
 			.to_string()
 			.xpect_contains("env_var");
 		SecretRole::EnvVar.to_string().xpect_eq("env_var");
-	}
-
-	/// The alphabet is the whole reason a value is generated here rather than
-	/// taken from `openssl rand -base64`: a `/` or a `+` in a password that
-	/// gets spliced into a DSN or a shell env file is a bug in a different
-	/// file. Two calls must not agree, or the entropy source is not one, and
-	/// a length that would not survive being guessed is an error rather than
-	/// a weak value nobody notices.
-	#[crate::test]
-	fn generates_alphanumerics() {
-		let value =
-			Secret::generate("db-password", Secret::GENERATED_LENGTH).unwrap();
-		value.len().xpect_eq(Secret::GENERATED_LENGTH);
-		value
-			.chars()
-			.all(|char| char.is_ascii_alphanumeric())
-			.xpect_true();
-		(value
-			!= Secret::generate("db-password", Secret::GENERATED_LENGTH)
-				.unwrap())
-		.xpect_true();
-		Secret::generate("db-password", 8)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("too short");
 	}
 
 	#[crate::test]

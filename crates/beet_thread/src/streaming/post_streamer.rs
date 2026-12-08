@@ -32,7 +32,10 @@ impl ModelDef {
 	/// turn renders as its error post.
 	///
 	/// [`auth`]: Self::auth
-	pub async fn bearer(&self, caller: &AsyncEntity) -> Result<Option<String>> {
+	pub async fn bearer(
+		&self,
+		caller: &AsyncEntity,
+	) -> Result<Option<SecretValue>> {
 		let Some(secret) = &self.auth else {
 			return Ok(None);
 		};
@@ -297,7 +300,9 @@ mod test {
 					.bearer(&agent)
 					.await
 					.unwrap()
-					.xpect_eq(Some("token".to_string()));
+					.unwrap()
+					.expose()
+					.xpect_eq("token");
 				model("TEST_MODEL_MISSING")
 					.bearer(&agent)
 					.await

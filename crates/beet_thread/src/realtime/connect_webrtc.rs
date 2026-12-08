@@ -202,7 +202,7 @@ pub(super) async fn connect_webrtc(
 		.map_jserr()?;
 	let answer_sdp = RealtimeApi::create_call_ephemeral(
 		&offer.get_sdp().unwrap_or_default(),
-		&ephemeral_key,
+		ephemeral_key.expose(),
 	)
 	.await?;
 	let answer = RtcSessionDescriptionInit::new(web_sys::RtcSdpType::Answer);

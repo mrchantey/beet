@@ -74,11 +74,15 @@ pub async fn SecretsExec(
 		.iter()
 		.fold(
 			ChildProcess::new(command.as_str()),
-			|process, (_, value)| process.with_secret(value.clone()),
+			|process, (_, value)| process.with_secret(value.expose()),
 		)
 		.without_launch_env()
 		.with_args(args.iter().map(String::as_str))
-		.with_envs(pairs);
+		.with_envs(
+			pairs
+				.iter()
+				.map(|(name, value)| (name.clone(), value.expose())),
+		);
 	let status = process.spawn()?.status().await?;
 	match status.success() {
 		true => Response::ok().xok(),
@@ -95,10 +99,10 @@ impl SecretsExec {
 	/// runs without the credential it was asked to carry, and one typo per run
 	/// is one run per typo.
 	pub(crate) fn narrow(
-		pairs: Vec<(SmolStr, SmolStr)>,
+		pairs: Vec<(SmolStr, SecretValue)>,
 		only: Option<&str>,
 		document: &str,
-	) -> Result<Vec<(SmolStr, SmolStr)>> {
+	) -> Result<Vec<(SmolStr, SecretValue)>> {
 		let Some(only) = only else {
 			return pairs.xok();
 		};

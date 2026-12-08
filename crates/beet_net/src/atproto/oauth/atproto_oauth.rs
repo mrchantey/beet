@@ -112,7 +112,8 @@ impl AtprotoOAuth {
 				self.secret.describe()
 			)
 		})?;
-		let session = AtprotoSession::parse(&self.secret.describe(), &text)?;
+		let session =
+			AtprotoSession::parse(&self.secret.describe(), text.expose())?;
 		if session.did != self.did {
 			bevybail!(
 				"{} holds a session for {}, not {}",

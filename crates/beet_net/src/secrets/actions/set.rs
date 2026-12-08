@@ -99,7 +99,7 @@ pub async fn SecretsSet(
 	// as a roll (`modified` versions what a deploy writes from the record)
 	let same_value = held
 		.as_ref()
-		.filter(|held| held.value == value)
+		.filter(|held| held.value.expose() == value)
 		.map(|held| held.record.clone())
 		.unwrap_or_default();
 	// the group, role, note and roll describe the record: a flag replaces
@@ -172,7 +172,7 @@ impl ValueSource {
 			from_env.then_some(Self::FromEnv),
 			copy.map(Self::Copy),
 			generate.then(|| {
-				Self::Generate(length.unwrap_or(Secret::GENERATED_LENGTH))
+				Self::Generate(length.unwrap_or(SecretValue::GENERATED_LENGTH))
 			}),
 		]
 		.into_iter()
@@ -199,7 +199,7 @@ impl ValueSource {
 			Self::Copy(source) => document
 				.open(identity)?
 				.get(&source)
-				.map(|secret| secret.value.to_string())
+				.map(|secret| secret.value.expose().to_string())
 				.ok_or_else(|| {
 					bevyhow!(
 						"`--copy`: no record `{source}` this identity can open \
@@ -214,9 +214,8 @@ impl ValueSource {
 						environment"
 					)
 				}),
-			Self::Generate(length) => {
-				Secret::generate(name, length).map(|value| value.to_string())
-			}
+			Self::Generate(length) => SecretValue::generate(name, length)
+				.map(|value| value.expose().to_string()),
 			Self::Stdin => read_stdin_value().await,
 		}
 	}
@@ -297,7 +296,7 @@ mod test {
 		document.groups.len().xpect_eq(2);
 		let opened = document.open(&fixture.identities()).unwrap();
 		let key = opened.get("OPENAI_API_KEY").unwrap();
-		key.value.as_str().xpect_eq("sk-test");
+		key.value.expose().xpect_eq("sk-test");
 		key.record.role.xpect_eq(Some(SecretRole::EnvVar));
 		key.record
 			.note
@@ -457,7 +456,7 @@ mod test {
 		.await;
 		set(&mut fixture, "--value=sk-new").await;
 		let rolled = record(&mut fixture).await;
-		rolled.value.as_str().xpect_eq("sk-new");
+		rolled.value.expose().xpect_eq("sk-new");
 		rolled.group.as_str().xpect_eq("agents");
 		rolled.record.role.xpect_eq(Some(SecretRole::EnvVar));
 		rolled.record.note.xpect_eq(Some(SmolStr::from("billing")));
@@ -506,7 +505,7 @@ mod test {
 			.get("TF_STATE_PASSPHRASE_OLD")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("current");
 		fixture
 			.call(
@@ -541,8 +540,9 @@ mod test {
 			.get("TF_STATE_PASSPHRASE")
 			.unwrap()
 			.value
-			.clone();
-		value.len().xpect_eq(Secret::GENERATED_LENGTH);
+			.expose()
+			.to_string();
+		value.len().xpect_eq(SecretValue::GENERATED_LENGTH);
 		value
 			.chars()
 			.all(|char| char.is_ascii_alphanumeric())
@@ -563,6 +563,7 @@ mod test {
 			.get("SHORT")
 			.unwrap()
 			.value
+			.expose()
 			.len()
 			.xpect_eq(20);
 		fixture
@@ -614,7 +615,7 @@ mod test {
 			.get("BEET_TEST_SET_FROM_ENV")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("from-env");
 		fixture
 			.call(

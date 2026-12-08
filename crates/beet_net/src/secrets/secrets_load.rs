@@ -260,7 +260,7 @@ mod test {
 			.get("BEET_TEST_SECRETS_KEPT")
 			.unwrap()
 			.value
-			.as_str()
+			.expose()
 			.xpect_eq("kept");
 		env_ext::var("BEET_TEST_SECRETS_LOAD")
 			.unwrap()
@@ -390,7 +390,7 @@ mod test {
 			.get("BEET_TEST_SECRETS_ROLL")
 			.cloned()
 			.unwrap();
-		rolled.value.as_str().xpect_eq("two");
+		rolled.value.expose().xpect_eq("two");
 		rolled.group.as_str().xpect_eq("agents");
 		rolled.record.role.xpect_eq(Some(SecretRole::EnvVar));
 		rolled.record.note.xpect_eq(Some("a session".into()));

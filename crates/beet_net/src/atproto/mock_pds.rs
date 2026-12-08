@@ -1957,7 +1957,8 @@ mod test {
 				.get(&SecretRef::new("ATPROTO"))
 				.await
 				.unwrap()
-				.unwrap(),
+				.unwrap()
+				.expose(),
 		)
 		.unwrap();
 		(kept.tokens().refresh_token() != Some(spent.as_str())).xpect_true();
