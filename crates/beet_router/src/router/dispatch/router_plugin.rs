@@ -28,7 +28,8 @@ impl Plugin for RouterPlugin {
 		// std-only `scene_routes` module is
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<ServeTables>()
-			.register_type::<ServeTablesHandler>();
+			.register_type::<ServeTablesHandler>()
+			.register_type::<RequireRuntimeKey>();
 		app.install_types::<(
 			ActionPlugin,
 			AsyncPlugin,

@@ -245,7 +245,6 @@ impl DerivedKey {
 	pub fn id(&self) -> &str { &self.id }
 
 	/// The MAC key, for the signature code alone.
-	#[allow(dead_code, reason = "signing and verifying land beside it")]
 	pub(crate) fn mac(&self) -> &[u8; 32] { &self.mac }
 }
 

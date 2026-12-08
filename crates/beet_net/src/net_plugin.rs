@@ -22,6 +22,12 @@ impl Plugin for NetPlugin {
 		app.install_types::<AtprotoPlugin>();
 		#[cfg(feature = "vault")]
 		app.install_types::<SecretsPlugin>();
+		// a package's runtime key, so a stack declares `<RuntimeKey/>` and a
+		// consumer names another by `{RuntimeKeyRef($key)}`
+		#[cfg(all(feature = "std", feature = "json"))]
+		app.register_type::<RuntimeKey>()
+			.register_type::<RuntimeKeyRef>()
+			.register_type::<RuntimeKeyConsumers>();
 		// the read a route asks of a declared index, ie
 		// `<Route path="query/senders" {(SqlSelect{sql:".."}, StoreRef($index))}/>`
 		#[cfg(feature = "sqlite")]

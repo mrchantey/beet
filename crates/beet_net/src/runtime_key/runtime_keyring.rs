@@ -68,6 +68,9 @@ pub struct RuntimeKeyring {
 	source: KeySource,
 	/// The keys last read, shared by every clone.
 	held: Arc<RwLock<Option<Arc<HeldKeys>>>>,
+	/// Every nonce a verified signature carried, by its `created`, pruned
+	/// once outside the window, shared by every clone.
+	seen: Arc<Mutex<HashMap<SmolStr, i64>>>,
 }
 
 /// Where a runtime reads its ring.
@@ -102,15 +105,12 @@ impl HeldKeys {
 	}
 
 	/// Every key, newest first.
-	#[allow(dead_code, reason = "verifying lands beside it")]
 	pub(crate) fn keys(&self) -> &[DerivedKey] { &self.keys }
 
 	/// The key a signer signs with.
-	#[allow(dead_code, reason = "signing lands beside it")]
 	pub(crate) fn signing(&self) -> &DerivedKey { &self.signing }
 
 	/// When the ring was read.
-	#[allow(dead_code, reason = "verifying lands beside it")]
 	pub(crate) fn read_at(&self) -> Instant { self.read_at }
 }
 
@@ -166,6 +166,7 @@ impl RuntimeKeyring {
 			label: label.into(),
 			source,
 			held: default(),
+			seen: default(),
 		}
 	}
 
@@ -219,6 +220,20 @@ impl RuntimeKeyring {
 		*self.held.write().unwrap_or_else(|err| err.into_inner()) =
 			Some(held.clone());
 		held.xok()
+	}
+
+	/// Record `nonce`, a verified signature's, answering whether it was
+	/// unseen: every nonce whose `created` has left the window is pruned
+	/// first, since a signature that old is refused as stale anyway.
+	pub(crate) fn first_use(
+		&self,
+		nonce: &str,
+		created: i64,
+		now: i64,
+	) -> bool {
+		let mut seen = self.seen.lock().unwrap_or_else(|err| err.into_inner());
+		seen.retain(|_, at| now - *at <= RuntimeKeySignature::WINDOW_SECS);
+		seen.insert(nonce.into(), created).is_none()
 	}
 
 	fn cached(&self) -> Option<Arc<HeldKeys>> {

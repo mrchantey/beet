@@ -15,8 +15,13 @@ const TABLE_PATH_PARAM: &str = "table_path";
 /// Beside [`ServeBlobs`] rather than merged with it: that route serves bytes
 /// as a static host does (an `index.html` for a directory, a redirect to a
 /// public url), this one serves rows exactly, every write guarded by its
-/// precondition. Anything that can reach the mount can write the
-/// store, so it belongs behind whatever authenticates its callers.
+/// precondition.
+///
+/// Signed, with no way to mount it unsigned: it carries
+/// [`RequireRuntimeKey`], so it answers only a request one of the package's
+/// own runtimes signed with its runtime key, ie a [`TableWireClient`] over
+/// http, and refuses any other naming the fix. A visitor never reaches it;
+/// their writes go through the package's routes.
 ///
 /// It serves everything, exactly as stored: a row is never filtered for who
 /// asks, so a thread's partitions answer with what its people edited away or
@@ -37,6 +42,7 @@ pub fn ServeTables(
 	(
 		PathPartial::new(format!("{prefix}/*{TABLE_PATH_PARAM}?")),
 		ServeTablesHandler,
+		RequireRuntimeKey,
 		route::exchange_overload::<Request, Response, _, _>(),
 	)
 }
@@ -67,74 +73,307 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// The mounted route answers the protocol below its prefix: a put, a
-	/// read, a failed precondition and a partition kept apart.
-	#[beet_core::test]
-	async fn serves_the_protocol() {
-		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let router = world
-			.spawn((
-				Router,
-				TableStore::new(InMemoryTableStore::new()),
-				children![
-					ServeTables {
-						prefix: "tables".into()
-					}
-					.into_snippet_bundle()
-				],
-			))
-			.flush();
-		let row = StoredRow::new(
-			"k",
-			Row::from_value(value!({ "key": "k", "value": 7 })).unwrap(),
-		)
-		.unwrap();
-		let put = || {
-			Request::put("/tables/named_rows/k").with_body(
-				value!({ "row": Value::from_serde(&row).unwrap() })
-					.to_json_string(),
-			)
-		};
-		let mut exchange = async |request: Request| {
-			world.entity_mut(router).exchange(request).await
-		};
-		exchange(put())
-			.await
-			.status()
-			.xpect_eq(StatusCode::NO_CONTENT);
-		exchange(Request::get("/tables/named_rows/k"))
-			.await
-			.json::<StoredRow>()
-			.await
-			.unwrap()
-			.xpect_eq(row.clone());
-		exchange(put().with_header_raw("if-none-match", "*"))
-			.await
-			.status()
-			.xpect_eq(StatusCode::PRECONDITION_FAILED);
-		exchange(Request::get("/tables/@lobby/named_rows/k"))
-			.await
-			.status()
-			.xpect_eq(StatusCode::NOT_FOUND);
-	}
+	/// The environment record every mount here reads its key from, apart
+	/// from any other test's.
+	const KEY_ENV: &str = "BEET_TEST_SERVE_TABLES_KEY";
 
-	/// A mount under a blob store alone is refused, naming itself and the fix,
-	/// rather than serving rows out of the wrong store.
-	#[beet_core::test]
-	async fn a_blob_store_is_not_served() {
+	/// A router serving `store` at `tables`, in the runtime's package beside
+	/// its runtime key when `keyed`, and the keyring the key landed.
+	fn mount(
+		store: impl Bundle,
+		keyed: bool,
+	) -> (World, Entity, Option<RuntimeKeyring>) {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		let key = keyed.then(|| {
+			world
+				.spawn((ChildOf(root), RuntimeKey::default().with_env(KEY_ENV)))
+				.id()
+		});
 		let router = world
-			.spawn((Router, InMemoryBlobStore::new(), children![
+			.spawn((ChildOf(root), Router, store, children![
 				ServeTables {
 					prefix: "tables".into()
 				}
 				.into_snippet_bundle()
 			]))
 			.flush();
-		let response = world
-			.entity_mut(router)
-			.exchange(Request::get("/tables/named_rows/k"))
-			.await;
+		let keyring = key.map(|key| {
+			world.entity(key).get::<RuntimeKeyring>().unwrap().clone()
+		});
+		(world, router, keyring)
+	}
+
+	fn memory() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
+
+	fn row() -> StoredRow {
+		StoredRow::new(
+			"k",
+			Row::from_value(value!({ "key": "k", "value": 7 })).unwrap(),
+		)
+		.unwrap()
+	}
+
+	/// A request to the mount as a server receives one, its authority in
+	/// the `host` header.
+	fn request(method: HttpMethod, path: &str) -> Request {
+		Request::new(method, path).with_header_raw("host", "tables.test")
+	}
+
+	fn put() -> Request {
+		request(HttpMethod::Put, "/tables/named_rows/k").with_body(
+			value!({ "row": Value::from_serde(&row()).unwrap() })
+				.to_json_string(),
+		)
+	}
+
+	async fn exchange(
+		world: &mut World,
+		router: Entity,
+		request: Request,
+	) -> Response {
+		world.entity_mut(router).exchange(request).await
+	}
+
+	/// The refusal `response` carries.
+	async fn refusal(response: Response) -> RuntimeKeyRefusal {
+		RuntimeKeyRefusal::from_response(response).await.unwrap()
+	}
+
+	/// `signed`'s signature and body on `target`'s method and url: the
+	/// request changed after signing.
+	async fn retarget(signed: Request, target: Request) -> Request {
+		let (signed, body) = signed.into_parts();
+		let (mut parts, _) = target.into_parts();
+		*parts.headers_mut() = signed.headers().clone();
+		Request::from_parts(parts, body.into_bytes().await.unwrap().into())
+	}
+
+	/// `signed` with its `signature-input` rewritten by `edit`.
+	fn edit_input(
+		mut signed: Request,
+		edit: impl FnOnce(&str) -> String,
+	) -> Request {
+		let headers = signed.request_parts_mut().headers_mut();
+		let input =
+			headers.first_raw(HttpSignature::INPUT).unwrap().to_string();
+		headers.remove_raw(HttpSignature::INPUT);
+		headers.set_raw(HttpSignature::INPUT, edit(&input));
+		signed
+	}
+
+	/// The mounted route answers the protocol below its prefix to a signed
+	/// request: a put, a read, a failed precondition and a partition kept
+	/// apart.
+	#[beet_core::test]
+	async fn serves_the_protocol() {
+		let (mut world, router, keyring) = mount(memory(), true);
+		let keyring = keyring.unwrap();
+		let mut send = async |request: Request| {
+			let signed = keyring.sign(request).await.unwrap();
+			exchange(&mut world, router, signed).await
+		};
+		send(put()).await.status().xpect_eq(StatusCode::NO_CONTENT);
+		send(request(HttpMethod::Get, "/tables/named_rows/k"))
+			.await
+			.json::<StoredRow>()
+			.await
+			.unwrap()
+			.xpect_eq(row());
+		send(put().with_header_raw("if-none-match", "*"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::PRECONDITION_FAILED);
+		send(request(HttpMethod::Get, "/tables/@lobby/named_rows/k"))
+			.await
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
+	}
+
+	/// Every way a request fails its signature is refused with its typed
+	/// refusal, and the refused write never reaches the store.
+	#[beet_core::test]
+	async fn refuses_and_writes_nothing() {
+		let (mut world, router, keyring) = mount(memory(), true);
+		let keyring = keyring.unwrap();
+		let now = Timestamp::now();
+		let signed = async || keyring.sign(put()).await.unwrap();
+		let cases: Vec<(&str, Request, fn(&RuntimeKeyRefusal) -> bool)> = vec![
+			("unsigned", put(), |refusal| {
+				matches!(refusal, RuntimeKeyRefusal::Unsigned { .. })
+			}),
+			(
+				"created 61 seconds ago",
+				keyring
+					.sign_at(put(), Timestamp::from_secs(now.secs() - 61))
+					.await
+					.unwrap(),
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Stale { .. }),
+			),
+			(
+				"created 61 seconds ahead",
+				keyring
+					.sign_at(put(), Timestamp::from_secs(now.secs() + 61))
+					.await
+					.unwrap(),
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Stale { .. }),
+			),
+			(
+				"the body changed",
+				{
+					let mut changed = signed().await;
+					changed.set_body("{}");
+					changed
+				},
+				|refusal| {
+					matches!(refusal, RuntimeKeyRefusal::DigestMismatch { .. })
+				},
+			),
+			(
+				"the path changed",
+				retarget(
+					signed().await,
+					request(HttpMethod::Put, "/tables/named_rows/j"),
+				)
+				.await,
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Mismatch { .. }),
+			),
+			(
+				"the method changed",
+				retarget(
+					signed().await,
+					request(HttpMethod::Post, "/tables/named_rows/k"),
+				)
+				.await,
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Mismatch { .. }),
+			),
+			(
+				"the query changed",
+				retarget(
+					signed().await,
+					request(HttpMethod::Put, "/tables/named_rows/k?x=1"),
+				)
+				.await,
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Mismatch { .. }),
+			),
+			(
+				"another tag",
+				edit_input(signed().await, |input| {
+					input.replace("beet-runtime-key", "another")
+				}),
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Unsigned { .. }),
+			),
+			(
+				"a component missing",
+				edit_input(signed().await, |input| {
+					input.replace("\"@query\" ", "")
+				}),
+				|refusal| {
+					matches!(refusal, RuntimeKeyRefusal::OtherComponents { .. })
+				},
+			),
+			(
+				"a component added",
+				edit_input(signed().await, |input| {
+					input.replace("\"@query\" ", "\"@query\" \"content-type\" ")
+				}),
+				|refusal| {
+					matches!(refusal, RuntimeKeyRefusal::OtherComponents { .. })
+				},
+			),
+		];
+		for (case, sent, expected) in cases {
+			let response = exchange(&mut world, router, sent).await;
+			response.status().xpect_eq(StatusCode::UNAUTHORIZED);
+			response
+				.headers()
+				.contains_raw(HttpSignature::ACCEPT)
+				.xpect_true();
+			let refusal = refusal(response).await;
+			if !expected(&refusal) {
+				panic!("{case}: refused with {refusal:?}");
+			}
+			let read = keyring
+				.sign(request(HttpMethod::Get, "/tables/named_rows/k"))
+				.await
+				.unwrap();
+			exchange(&mut world, router, read)
+				.await
+				.status()
+				.xpect_eq(StatusCode::NOT_FOUND);
+		}
+	}
+
+	/// A key the mount's ring does not hold is refused by id, and a nonce
+	/// is spent by its first use.
+	#[beet_core::test]
+	async fn refuses_another_key_and_a_replay() {
+		let (mut world, router, keyring) = mount(memory(), true);
+		let keyring = keyring.unwrap();
+		let store = SecretStore::new(MemorySecretStore::default());
+		let secret = SecretRef::new("runtime-key");
+		let other = RuntimeKeyValue::mint("runtime-key").unwrap();
+		store
+			.create(
+				&secret,
+				other.to_value().expose(),
+				None,
+				SecretRoll::Remint,
+			)
+			.await
+			.unwrap();
+		let stranger = RuntimeKeyring::stored(
+			"runtime-key",
+			StoredSecret::new(store, secret),
+		);
+		let response =
+			exchange(&mut world, router, stranger.sign(put()).await.unwrap())
+				.await;
+		match refusal(response).await {
+			RuntimeKeyRefusal::UnknownKey { key_id, .. } => {
+				key_id.xpect_eq(other.key_ids()[0].clone());
+			}
+			refusal => panic!("refused with {refusal:?}"),
+		}
+		let (parts, body) = keyring.sign(put()).await.unwrap().into_parts();
+		let body = body.into_bytes().await.unwrap();
+		let again = || Request::from_parts(parts.clone(), body.clone().into());
+		exchange(&mut world, router, again())
+			.await
+			.status()
+			.xpect_eq(StatusCode::NO_CONTENT);
+		let response = exchange(&mut world, router, again()).await;
+		matches!(refusal(response).await, RuntimeKeyRefusal::Replayed { .. })
+			.xpect_true();
+	}
+
+	/// A mount whose package declares no key refuses, naming the
+	/// declaration to add.
+	#[beet_core::test]
+	async fn refuses_without_a_key_declared() {
+		let (mut world, router, _) = mount(memory(), false);
+		let response = exchange(&mut world, router, put()).await;
+		response.status().xpect_eq(StatusCode::UNAUTHORIZED);
+		match refusal(response).await {
+			RuntimeKeyRefusal::NoKey { why } => {
+				why.xpect_contains("declare `<RuntimeKey/>`");
+			}
+			refusal => panic!("refused with {refusal:?}"),
+		}
+	}
+
+	/// A mount under a blob store alone is refused, naming itself and the fix,
+	/// rather than serving rows out of the wrong store.
+	#[beet_core::test]
+	async fn a_blob_store_is_not_served() {
+		let (mut world, router, keyring) =
+			mount(InMemoryBlobStore::new(), true);
+		let read = keyring
+			.unwrap()
+			.sign(request(HttpMethod::Get, "/tables/named_rows/k"))
+			.await
+			.unwrap();
+		let response = exchange(&mut world, router, read).await;
 		response.status().is_success().xpect_false();
 		response
 			.into_result()
