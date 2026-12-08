@@ -6,7 +6,7 @@
           "cid": "bafyreianztrecyklti7rrihe4y4p3x5bm7igx7prepxzcrjnrvntlqgzyi",
           "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2xi7xwhqd"
         },
-        "cid": "bafyreif3w2635667htvb4v2orqik7bghty6rnwj4iyf4gncqz54uzjkrpu",
+        "cid": "bafyreiesggj6gfyztdp7hgb2haryc3ejybbnab2ehqpsrepg6umxbjh7b4",
         "path": "/every-name-for-a-beet",
         "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s2xbamucqd"
       },
@@ -15,7 +15,7 @@
           "cid": "bafyreiemkitw6vgdfc6bb2btith6sgvuiykxswigwtk7vjzwgltxes2or4",
           "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n34a2ks6obny"
         },
-        "cid": "bafyreigm63woso2dr5y2popuaiwe4hq2dnnjtow4gqyf63zfi3b4cvellm",
+        "cid": "bafyreiexgjmmskzbtxj6lx7rtjxjx5wu4joetee6cdcwowcgdtmdl2ndyy",
         "path": "/pickled-beets-two-ways",
         "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n34a2eyilgny"
       },
@@ -24,7 +24,7 @@
           "cid": "bafyreigx452vcgtznpvcenex3kyyblpecosdwnz6ha5ndov4f4xryx2h4e",
           "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s2pafhsxis"
         },
-        "cid": "bafyreiha7wfq7utxsnhzyi5krstco7brpatgnds4s432qrj7duc4hcywde",
+        "cid": "bafyreievvepg36w3s6bvoby4oawt5cn4dxzfhtjxez37qxzhju5allf74m",
         "path": "/the-great-beet-harvest",
         "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2rvxnjmwcba"
       },
@@ -33,7 +33,7 @@
           "cid": "bafyreiakvv24z3d6nbgkm3hfauyq435nsl4s27dalvrbhvkmjwzr6ladby",
           "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n2s35qhcjupr"
         },
-        "cid": "bafyreihwy3io36x6pukyqefnrhdotdombgkgo6ovleeggll65gbwtd5mym",
+        "cid": "bafyreicv5mjs6w56u7delyyawhch7yclm4olcluzzbqnkefmseydjzkd3y",
         "path": "/this-weeks-bunch",
         "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n2s35iwqkfpr"
       },
@@ -42,7 +42,7 @@
           "cid": "bafyreicq2ftacwb7zdlvh23dlgtqily7gg5rf5nvp75bfdoh42kpwoh52i",
           "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3n33tnl4qwbwo"
         },
-        "cid": "bafyreihkz7wpf56ygitrnjeyaxos2mtz3baxwk7nnhvcq2fnvdcnb7mcta",
+        "cid": "bafyreiam2ma6xmfj4wjyfggptpidi4thcoe5bkiu3d6ek7vlazfrofiutm",
         "path": "/welcome-to-beetmania",
         "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3n33tnht7fiwo"
       }
@@ -53,7 +53,7 @@
     }
   },
   "beet_core::atproto::provenance::Provenance": {
-    "created": "2026-12-05T08:09:52.563Z",
+    "created": "2026-12-08T05:15:05.373Z",
     "sources": [],
     "ttl": null
   }
