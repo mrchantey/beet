@@ -26,13 +26,13 @@
 //! ```
 
 // read only by the cases gated on `compile`
+use super::PackageRepo;
 #[cfg(test)]
 #[allow(unused_imports)]
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
-use super::PackageRepo;
 
 /// Entry-document file names discovery looks for, in priority order. The native
 /// binary walks the cwd and its ancestors for the first match; the `check`/`serve`/
@@ -1254,12 +1254,20 @@ mod test {
 		)])
 		.await;
 		/// The status and body of `GET path` from the router under `root`.
-		async fn get(world: &mut World, root: Entity, path: &str) -> (StatusCode, Vec<u8>) {
+		async fn get(
+			world: &mut World,
+			root: Entity,
+			path: &str,
+		) -> (StatusCode, Vec<u8>) {
 			let router = world
-				.run_system_cached_with::<_, Result<Entity>, _, _>(find_router, root)
+				.run_system_cached_with::<_, Result<Entity>, _, _>(
+					find_router,
+					root,
+				)
 				.unwrap()
 				.unwrap();
-			let response = world.entity_mut(router).exchange(Request::get(path)).await;
+			let response =
+				world.entity_mut(router).exchange(Request::get(path)).await;
 			let status = response.status();
 			let body = match response.into_result().await {
 				Ok(response) => response.bytes_vec().await.unwrap(),
@@ -1273,9 +1281,12 @@ mod test {
 		)
 		.unwrap();
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		let root = load(&mut world, resolve_entry(Some(&uri), None, None).await.unwrap())
-			.await
-			.unwrap();
+		let root = load(
+			&mut world,
+			resolve_entry(Some(&uri), None, None).await.unwrap(),
+		)
+		.await
+		.unwrap();
 		TemplatePending::settle_owned(&mut world).await;
 		let repo = world.get::<PackageRepo>(root).unwrap().store().clone();
 		let record = repo
@@ -1287,8 +1298,14 @@ mod test {
 			.unwrap();
 		get(&mut world, root, &format!("/package/{record}"))
 			.await
-			.xpect_eq((StatusCode::OK, repo.get(&record).await.unwrap().to_vec()));
-		get(&mut world, root, "/package/main.bsx").await.0.xpect_eq(StatusCode::NOT_FOUND);
+			.xpect_eq((
+				StatusCode::OK,
+				repo.get(&record).await.unwrap().to_vec(),
+			));
+		get(&mut world, root, "/package/main.bsx")
+			.await
+			.0
+			.xpect_eq(StatusCode::NOT_FOUND);
 		// from its source directory, the directory
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = load(
@@ -1299,7 +1316,10 @@ mod test {
 		.unwrap();
 		TemplatePending::settle_owned(&mut world).await;
 		world.get::<PackageRepo>(root).xpect_none();
-		get(&mut world, root, "/package/main.bsx").await.0.xpect_eq(StatusCode::OK);
+		get(&mut world, root, "/package/main.bsx")
+			.await
+			.0
+			.xpect_eq(StatusCode::OK);
 	}
 
 	/// A store the process only reads (a fork of a published one here) loads

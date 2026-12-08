@@ -124,7 +124,10 @@ pub fn Wasm(
 					..repo.launch_at(url)?
 				},
 				_ => BootstrapConfig {
-					package: package.as_ref().map(StoreUri::http).transpose()?,
+					package: package
+						.as_ref()
+						.map(StoreUri::http)
+						.transpose()?,
 					entry: entry
 						.or_else(|| Some(runtime.entry.as_str().into())),
 					server,
