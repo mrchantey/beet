@@ -1426,11 +1426,8 @@ pub(crate) mod aws_seam {
 		let transport: AwsTransport = Arc::new(move |request: Request| {
 			let (recorded, answer) = (recorded.clone(), answer.clone());
 			Box::pin(async move {
-				let line = format!(
-					"{} {}",
-					request.method().to_string().to_uppercase(),
-					request.url()
-				);
+				let line =
+					format!("{} {}", request.method().as_str(), request.url());
 				let target = request
 					.headers
 					.first_raw("x-amz-target")

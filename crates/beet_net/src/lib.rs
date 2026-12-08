@@ -30,6 +30,11 @@ mod store;
 // `beet_action`, so it rides the no_std-capable `action` feature, not `std`.
 #[cfg(feature = "action")]
 mod actions;
+// RFC 9421 message signatures, the structured fields they are written in and
+// RFC 9530 body digests, protocol neutral: the spaces profiles and the
+// runtime key are built on it.
+#[cfg(feature = "http_signature")]
+mod http_signature;
 mod net_plugin;
 #[cfg(feature = "oauth")]
 mod oauth;
@@ -107,6 +112,8 @@ pub mod prelude {
 	#[cfg(feature = "dag_cbor")]
 	pub use crate::atproto::*;
 	pub use crate::client::*;
+	#[cfg(feature = "http_signature")]
+	pub use crate::http_signature::*;
 	#[cfg(feature = "mdns")]
 	pub use crate::mdns::*;
 	pub use crate::net_plugin::*;

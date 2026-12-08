@@ -31,8 +31,8 @@
 //!   delegation token (`getDelegationToken`, the reader's session) and
 //!   `authorizeSpaceSync` at the authority's PDS, bound to a key made for it
 //!   alone ([`SpaceToken`], [`DidKey`]), presented with an RFC 9421
-//!   signature ([`CredentialSignature`], [`HttpSignature`], the RFC 9651
-//!   sliver [`SfDictionary`]).
+//!   signature ([`CredentialSignature`], a profile over
+//!   [`HttpSignature`](crate::prelude::HttpSignature)).
 //! - [`SpaceRepoReader`]: one author's repo through that credential, each
 //!   commit and record MAC verified ([`SpaceKem`]'s per request secret,
 //!   [`SpaceMac`]); refused MACs are [`InvalidSpaceMac`].
@@ -57,9 +57,9 @@ pub use lthash::*;
 pub use notice::*;
 pub use star::*;
 #[cfg(feature = "atproto")]
-mod did_key;
+mod credential_signature;
 #[cfg(feature = "atproto")]
-mod http_signature;
+mod did_key;
 #[cfg(feature = "atproto")]
 mod space_access;
 #[cfg(feature = "atproto")]
@@ -73,11 +73,9 @@ mod space_syncer;
 #[cfg(feature = "atproto")]
 mod space_token;
 #[cfg(feature = "atproto")]
-mod structured_field;
+pub use credential_signature::*;
 #[cfg(feature = "atproto")]
 pub use did_key::*;
-#[cfg(feature = "atproto")]
-pub use http_signature::*;
 #[cfg(feature = "atproto")]
 pub use space_access::*;
 #[cfg(feature = "atproto")]
@@ -90,5 +88,3 @@ pub use space_sync_routes::*;
 pub use space_syncer::*;
 #[cfg(feature = "atproto")]
 pub use space_token::*;
-#[cfg(feature = "atproto")]
-pub use structured_field::*;

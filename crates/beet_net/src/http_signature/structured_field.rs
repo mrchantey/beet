@@ -1,8 +1,9 @@
-//! The sliver of RFC 9651's structured fields the spaces protocol speaks.
+//! The sliver of RFC 9651's structured fields HTTP message signatures
+//! speak.
 use base64::Engine;
 use beet_core::prelude::*;
 
-/// A bare item (RFC 9651 §3.3), the kinds the spaces profiles use: an
+/// A bare item (RFC 9651 §3.3), the kinds the signature profiles use: an
 /// integer, a string, a token, a byte sequence and a boolean. A decimal, a
 /// date and a display string are refused when parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +35,8 @@ pub enum SfMember {
 
 /// A structured field dictionary (RFC 9651 §3.2): ordered members by key, a
 /// later duplicate replacing an earlier one. The one field shape every
-/// spaces header takes: `Signature-Input`, `Signature`, `Accept-Signature`,
+/// signature header takes: `Signature-Input`, `Signature`,
+/// `Accept-Signature` and `Content-Digest`, and the spaces profiles'
 /// `Atproto-Space-Commit` and `Atproto-Space-Record`.
 ///
 /// Parsing then serializing gives the canonical form a signature covers
@@ -468,10 +470,13 @@ impl Parser<'_> {
 		}
 		let encoded = core::str::from_utf8(&self.bytes[start..self.position])?;
 		self.position += 1;
-		SfItem::Bytes(
-			base64::engine::general_purpose::STANDARD.decode(encoded)?,
-		)
-		.xok()
+		// `DecodeError` is an `Error` only with std, so refuse it by hand
+		let Ok(bytes) =
+			base64::engine::general_purpose::STANDARD.decode(encoded)
+		else {
+			bevybail!("a structured field byte sequence is not base64");
+		};
+		SfItem::Bytes(bytes).xok()
 	}
 }
 
@@ -512,5 +517,6 @@ mod test {
 		SfDictionary::parse("a=\"unterminated").unwrap_err();
 		SfDictionary::parse("a=1,").unwrap_err();
 		SfDictionary::parse("a=1 b=2").unwrap_err();
+		SfDictionary::parse("a=:not base64:").unwrap_err();
 	}
 }

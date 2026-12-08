@@ -72,7 +72,7 @@ impl WorkerEnv {
 		}
 		let mut init = worker::RequestInit::new();
 		init.with_method(worker::Method::from(
-			parts.method().to_string().to_uppercase(),
+			parts.method().as_str().to_string(),
 		))
 		.with_headers(headers);
 		if !body.is_empty() {

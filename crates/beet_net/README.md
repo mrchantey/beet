@@ -119,7 +119,8 @@ App::new()
 | `server` | Lightweight mini HTTP server using `async-io` TCP |
 | `hyper` | Full-featured Hyper HTTP server (implies `server`) |
 | `lambda` | The Lambda runtime: beet's own loop over the Runtime API (`LambdaRuntime`) |
-| `json` | Tables (`TableStore`, `JsonTableStore`, the wire, `DurableObjectStore`), rows hashed through `dag_cbor` |
+| `json` | Tables (`TableStore`, `JsonTableStore`, the wire, `DurableObjectStore`), rows hashed through `dag_cbor`, and `http_signature` |
+| `http_signature` | RFC 9421 message signatures (`HttpSignature`, its derived components, `HmacSha256`), the RFC 9651 structured fields they are written in and RFC 9530 body digests (`ContentDigest`), protocol neutral: see `src/http_signature/mod.rs` |
 | `sqlite` | `SqliteStore`, `SqliteBlobStore`, `PartitionHost` and `TableArchive`, every target |
 | `cloudflare` | The Worker runtime's stores: `R2WorkersStore` and `DurableObjectStore`'s objects (wasm only) |
 | `aws` | AWS over signed requests (`AwsClient`), the S3 and DynamoDB stores, STS and Identity Center, see AWS above |

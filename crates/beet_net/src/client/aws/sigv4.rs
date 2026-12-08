@@ -7,8 +7,6 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
-use hmac::KeyInit;
-use hmac::Mac;
 use sha2::Sha256;
 
 /// How one service signs a request: the region and signing name its
@@ -107,7 +105,7 @@ impl SigV4 {
 		};
 		let signed = self.sign_wire(
 			&WireRequest {
-				method: parts.method().to_string().to_uppercase(),
+				method: parts.method().as_str().to_string(),
 				path: uri.path().to_string(),
 				query: uri.query().unwrap_or_default().to_string(),
 				headers,
@@ -183,13 +181,16 @@ impl SigV4 {
 		.into_iter()
 		.fold(
 			format!("AWS4{}", credentials.secret_access_key()).into_bytes(),
-			|key, part| Self::hmac(&key, part.as_bytes()),
+			|key, part| HmacSha256::sign(&key, part.as_bytes()).to_vec(),
 		);
 		added.authorization = format!(
 			"{} Credential={}/{scope}, SignedHeaders={signed_names}, Signature={}",
 			Self::ALGORITHM,
 			credentials.access_key_id(),
-			digest_ext::to_hex(&Self::hmac(&key, string_to_sign.as_bytes()))
+			digest_ext::to_hex(&HmacSha256::sign(
+				&key,
+				string_to_sign.as_bytes()
+			))
 		);
 		added
 	}
@@ -333,13 +334,6 @@ impl SigV4 {
 	/// `20150830T123600Z`.
 	fn amz_date(at: Timestamp) -> String {
 		at.format_iso8601_secs().replace(['-', ':'], "")
-	}
-
-	fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-		let mut mac = hmac::Hmac::<Sha256>::new_from_slice(key)
-			.expect("hmac takes a key of any length");
-		mac.update(data);
-		mac.finalize().into_bytes().to_vec()
 	}
 }
 
