@@ -446,20 +446,23 @@ async fn verify_logo_designer(page: &mut Page, base: &str) {
 	.xpect_empty();
 }
 
-/// The palette editor: a changed key recolors the page through the public
-/// tone variable it overrides, and the header logo with it, whose fills are
+/// The palette editor: a changed key recolors the page through the tone
+/// variable it overrides, and the header logo with it, whose fills are
 /// in-between tones the sheet never declares; the change survives a reload,
 /// and the reset restores the server's tones.
 async fn verify_palette_editor(page: &mut Page, base: &str) {
 	let url = format!("{base}/docs/design/color_schemes");
 	// the page's primary tone, once `changed` says it moved from `from`
-	let tone = r#"const tone = () => getComputedStyle(document.documentElement)
-		.getPropertyValue('--tone-primary-40').trim();
-	const until = async (changed) => {
+	let variable = ThemeTones::variable(ThemePalette::Primary, 40);
+	let tone = format!(
+		r#"const tone = () => getComputedStyle(document.documentElement)
+		.getPropertyValue('{variable}').trim();
+	const until = async (changed) => {{
 		for (let i = 0; i < 50 && !changed(tone()); i++)
 			await new Promise(resolve => setTimeout(resolve, 100));
 		return tone();
-	};"#;
+	}};"#
+	);
 	page.navigate(&url).await.unwrap();
 	page.find("#palette-primary").await;
 	let server = page
@@ -539,7 +542,7 @@ async fn verify_inline_logo(page: &mut Page, base: &str) {
 			probe.remove();
 			if (fill() !== literal) faults.push(`unset fill ${fill()} is not the published ${literal}`);
 			// the variable the fill names, declared on the root
-			const variable = left().getAttribute('style').match(/var\((--tone-[a-z-]+-\d+),/)[1];
+			const variable = left().getAttribute('style').match(/var\((--org-beet-ui-themeTones-[a-z_]+-\d+),/)[1];
 			document.documentElement.style.setProperty(variable, 'rgb(255, 0, 0)');
 			if (fill() !== 'rgb(255, 0, 0)') faults.push(`declared ${variable} left the fill ${fill()}`);
 			document.documentElement.style.removeProperty(variable);

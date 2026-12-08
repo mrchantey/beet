@@ -82,7 +82,7 @@ impl CssBuilder {
 
 	/// The name each variable the whole sheet declares or reads takes in it,
 	/// keyed by its full name ([`CssVariable::from_token_key`]): a token's
-	/// [public name](AsCssRule::public_name) where it carries one, else
+	/// [fixed name](AsCssRule::fixed_name) where it carries one, else
 	/// whatever the [`FormatVariables`] and its collision widening chose.
 	pub fn variable_names(
 		&self,
@@ -99,7 +99,7 @@ impl CssBuilder {
 
 	/// Every rule `keep` admits formatted, and the variable names the
 	/// formatting chose, formatted to full, widening the format on a
-	/// collision. A public name is never formatted: a formatted name
+	/// collision. A fixed name is never formatted: a formatted name
 	/// colliding with one widens, and two tokens claiming one refuse the bake.
 	fn format_all(
 		&self,
@@ -107,7 +107,7 @@ impl CssBuilder {
 		rule_set: &RuleSet,
 		keep: impl Fn(&Rule) -> bool,
 	) -> Result<(Vec<String>, HashMap<CssVariable, CssVariable>)> {
-		css_map.validate_public_names()?;
+		css_map.validate_fixed_names()?;
 		let (kept, css_rules): (Vec<bool>, Vec<CssRule>) = rule_set
 			.iter()
 			// rules gated on a query with no CSS condition (`Terminal`) never reach
@@ -284,11 +284,11 @@ impl CssBuilder {
 		declared: &mut HashMap<CssVariable, CssVariable>,
 		original: &CssVariable,
 	) -> Result<CssVariable, CollisionFound> {
-		// a collision widens the format, which a public name never takes, so
+		// a collision widens the format, which a fixed name never takes, so
 		// only the formatted name of the pair moves
 		let formatted = names
 			.css_map
-			.public_name(original)
+			.fixed_name(original)
 			.cloned()
 			.unwrap_or_else(|| names.format_variables.format(original));
 		if let Some(prev_original) = declared.get(&formatted) {
@@ -308,7 +308,7 @@ impl CssBuilder {
 	}
 }
 
-/// How the sheet names a variable: by its public name, else by the format.
+/// How the sheet names a variable: by its fixed name, else by the format.
 #[derive(Clone, Copy)]
 struct VariableNames<'a> {
 	css_map: &'a CssTokenMap,
@@ -419,8 +419,20 @@ impl CssVariable {
 		let token_key = token_key.to_string().to_kebab_case().replace("/", "-");
 		Self(token_key)
 	}
-	/// A variable named `name`, given without the leading `--`.
-	pub fn new(name: impl Into<String>) -> Self { Self(name.into()) }
+	/// The variable the field at `path` of the typed record `R` is: `--`, its
+	/// NSID and each segment of `path` (a [`FieldPath`] in its dotted
+	/// spelling), every separator a hyphen, so `primary.[40]` of
+	/// `org.beet.ui#themeTones` is `--org-beet-ui-themeTones-primary-40`.
+	/// Mechanical, so a script computes it and every build agrees.
+	pub fn of_field<R: LexiconDef>(path: &str) -> Self {
+		FieldPath::parse(path)
+			.iter()
+			.fold(
+				R::NSID.as_str().replace(['.', '#'], "-"),
+				|name, segment| format!("{name}-{segment}"),
+			)
+			.xmap(Self)
+	}
 	pub fn as_css_key(&self) -> String { self.to_string() }
 	pub fn as_css_value(&self) -> String { format!("var({})", self) }
 	pub fn with_suffix(&self, suffix: impl Into<SmolStr>) -> Self {
@@ -456,10 +468,19 @@ mod tests {
 			.xpect_eq(full[..4].to_string());
 	}
 
-	css_variable!(Claimed, Color, public = "claimed");
-	css_variable!(AlsoClaimed, Color, public = "claimed");
+	/// A record whose fields the tokens below are.
+	#[derive(LexiconDef)]
+	struct Swatch;
+
+	/// A record whose NSID spells the tail of `Plain`'s full variable name.
+	#[derive(LexiconDef)]
+	#[lexicon_def(nsid = "css.builder.tests")]
+	struct BuilderTests;
+
+	css_variable!(Claimed, Color, record = Swatch, field = "color");
+	css_variable!(AlsoClaimed, Color, record = Swatch, field = "color");
 	css_variable!(Plain, Color);
-	css_variable!(TakesPlain, Color, public = "plain");
+	css_variable!(TakesPlain, Color, record = BuilderTests, field = "plain");
 
 	/// A sheet declaring each of `tokens` black on `:root`.
 	fn bake(
@@ -477,12 +498,21 @@ mod tests {
 			.build(&css_map, &rule_set)
 	}
 
-	/// A formatted name equal to a public one widens, the public one kept.
+	/// A field's variable is its record's NSID and the field path, every
+	/// separator a hyphen.
 	#[beet_core::test]
-	fn formatted_collision_widens_past_public() {
+	fn names_a_field_by_its_address() {
+		CssVariable::of_field::<Swatch>("tint.[40]")
+			.to_string()
+			.xpect_eq("--org-beet-ui-swatch-tint-40");
+	}
+
+	/// A formatted name equal to a fixed one widens, the fixed one kept.
+	#[beet_core::test]
+	fn formatted_collision_widens_past_fixed() {
 		let full = CssVariable::from_token_key(&TokenKey::of::<Plain>());
-		// the shortening leaving only the last part, `plain`
-		let skip_parts = full.0.split('-').count() - 1;
+		// the shortening leaving the last four parts, `css-builder-tests-plain`
+		let skip_parts = full.0.split('-').count() - 4;
 		let css = bake(
 			CssTokenMap::default().insert(Plain).insert(TakesPlain),
 			vec![Plain.into(), TakesPlain.into()],
@@ -490,13 +520,13 @@ mod tests {
 		)
 		.unwrap();
 		css.xref()
-			.xpect_contains("--plain: ")
-			.xpect_contains("--tests-plain: ");
+			.xpect_contains("--css-builder-tests-plain: ")
+			.xpect_contains("--css-css-builder-tests-plain: ");
 	}
 
-	/// Two tokens claiming one public name refuse the bake.
+	/// Two tokens claiming one fixed name refuse the bake.
 	#[beet_core::test]
-	fn refuses_a_public_name_claimed_twice() {
+	fn refuses_a_fixed_name_claimed_twice() {
 		bake(
 			CssTokenMap::default().insert(Claimed).insert(AlsoClaimed),
 			vec![Claimed.into()],
@@ -504,7 +534,9 @@ mod tests {
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("two tokens claim the public css name `--claimed`");
+		.xpect_contains(
+			"two tokens claim the css name `--org-beet-ui-swatch-color`",
+		);
 	}
 
 	fn test_builder() -> CssBuilder {

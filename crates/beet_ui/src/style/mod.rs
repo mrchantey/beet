@@ -56,10 +56,11 @@
 //!
 //! The web sheet names each token's variable by its
 //! [`FormatVariables`], which shortens or hashes it per build, so nothing
-//! outside the bake may spell one. The exception is a token carrying a
-//! public name (`css_variable!(.., public = "..")`), which every sheet
-//! declares under that name, held by a test: the palette tones,
-//! `--tone-primary-40` ([`material::tones`]).
+//! outside the bake may spell one. The exception is a token that is a field
+//! of a typed record (`css_variable!(.., record = Type, field = "..")`), which
+//! every sheet declares under the name that address gives it
+//! ([`CssVariable::of_field`]), held by a test: the palette tones,
+//! `--org-beet-ui-themeTones-primary-40` ([`material::tones`]).
 //!
 //! Conventions:
 //! - Colocate a widget's own classes with the widget: a class only that widget

@@ -84,7 +84,7 @@ const BeetTheme = (() => {
 
 	/**
 	 * The css declaring every tone 0 to 100 of each palette whose key differs
-	 * from the server's, by its public name (`--tone-primary-43`), from
+	 * from the server's, by its address (`--org-beet-ui-themeTones-primary-43`), from
 	 * `tones`: the `tones.css` `ColorSchemeScript` applies before paint.
 	 * Every tone, not only those the sheet declares, so a drawing in variable
 	 * fills at an in-between tone (the inline logo) follows too, and an
@@ -96,7 +96,7 @@ const BeetTheme = (() => {
 		const declarations = PALETTES
 			.filter(palette => keys[palette] !== theme.keys[palette].toLowerCase())
 			.flatMap(palette =>
-				tones[palette].map((hex, tone) => `--tone-${palette.replaceAll("_", "-")}-${tone}:${hex};`)
+				tones[palette].map((hex, tone) => `--org-beet-ui-themeTones-${palette}-${tone}:${hex};`)
 			);
 		return `:root:root{${declarations.join("")}}`;
 	}

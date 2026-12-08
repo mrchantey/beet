@@ -249,19 +249,19 @@ impl CssRule {
 /// Converts a token value to a [`CssRule`].
 pub trait AsCssRule {
 	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule>;
-	/// The fixed css name the token's variable takes in every sheet, without
-	/// the leading `--`, ie `tone-primary-40`, which no
-	/// [`FormatVariables`] touches. `None` for a token named by the format.
-	fn public_name(&self) -> Option<&'static str> { None }
+	/// The fixed css name the token's variable takes in every sheet, which no
+	/// [`FormatVariables`] touches: that of the record field the token is
+	/// ([`CssVariable::of_field`]). `None` for a token named by the format.
+	fn fixed_name(&self) -> Option<CssVariable> { None }
 }
 
 /// Maps token keys to their [`AsCssRule`] resolvers, and the variables of
-/// tokens carrying a [public name](AsCssRule::public_name) to it.
+/// tokens carrying a [fixed name](AsCssRule::fixed_name) to it.
 #[derive(Default, Resource)]
 pub struct CssTokenMap {
 	resolvers: HashMap<TokenKey, Arc<dyn 'static + Send + Sync + AsCssRule>>,
-	/// Each public token's full variable name, and the public name it carries.
-	public: HashMap<CssVariable, CssVariable>,
+	/// Each fixed token's full variable name, and the fixed name it carries.
+	fixed: HashMap<CssVariable, CssVariable>,
 }
 
 impl CssTokenMap {
@@ -271,11 +271,8 @@ impl CssTokenMap {
 		token: T,
 	) -> Self {
 		let key = TokenKey::of::<T>();
-		if let Some(name) = token.public_name() {
-			self.public.insert(
-				CssVariable::from_token_key(&key),
-				CssVariable::new(name),
-			);
+		if let Some(name) = token.fixed_name() {
+			self.fixed.insert(CssVariable::from_token_key(&key), name);
 		}
 		self.resolvers.insert(key, Arc::new(token));
 		self
@@ -298,20 +295,20 @@ impl CssTokenMap {
 		self.resolvers.keys()
 	}
 
-	/// The public name of the token whose full variable name is `full`, if it
+	/// The fixed name of the token whose full variable name is `full`, if it
 	/// carries one.
-	pub fn public_name(&self, full: &CssVariable) -> Option<&CssVariable> {
-		self.public.get(full)
+	pub fn fixed_name(&self, full: &CssVariable) -> Option<&CssVariable> {
+		self.fixed.get(full)
 	}
 
-	/// Refuses a map in which two tokens claim one public name, since a sheet
+	/// Refuses a map in which two tokens claim one fixed name, since a sheet
 	/// could declare only one of them under it.
-	pub fn validate_public_names(&self) -> Result {
+	pub fn validate_fixed_names(&self) -> Result {
 		let mut claimed = HashMap::<&CssVariable, &CssVariable>::default();
-		for (full, name) in &self.public {
+		for (full, name) in &self.fixed {
 			if let Some(prev) = claimed.insert(name, full) {
 				bevybail!(
-					"two tokens claim the public css name `{name}`: `{prev}` and `{full}`"
+					"two tokens claim the css name `{name}`: `{prev}` and `{full}`"
 				);
 			}
 		}
@@ -320,7 +317,7 @@ impl CssTokenMap {
 
 	pub fn extend(&mut self, other: Self) -> &mut Self {
 		self.resolvers.extend(other.resolvers);
-		self.public.extend(other.public);
+		self.fixed.extend(other.fixed);
 		self
 	}
 
@@ -413,15 +410,27 @@ macro_rules! canonical_property {
 /// Generates a token type that resolves to a CSS variable declaration.
 ///
 /// The variable is named by the sheet's
-/// [`FormatVariables`](crate::style::FormatVariables) unless the token
-/// carries a `public` name, which every sheet declares it under, so a script
-/// or a drawn file written against one build reads it on every other.
+/// [`FormatVariables`](crate::style::FormatVariables) unless the token is a
+/// field of a typed record, `record = Type, field = "path"`, when every sheet
+/// declares it under the name that address gives it
+/// ([`CssVariable::of_field`]), so a script or a drawn file written against
+/// one build reads it on every other.
 ///
 /// ```rust
 /// # use beet_ui::prelude::*;
 /// # use beet_ui::prelude::style::*;
+/// # use beet_core::prelude::*;
+/// #[derive(LexiconDef)]
+/// #[lexicon_def(lexicon = "com.example.ui")]
+/// struct Fade;
+///
 /// css_variable!(MyOpacityVar, f32);
-/// css_variable!(MyPublicVar, f32, public = "my-opacity");
+/// css_variable!(FadeOpacity, f32, record = Fade, field = "opacity");
+/// FadeOpacity
+/// 	.fixed_name()
+/// 	.unwrap()
+/// 	.to_string()
+/// 	.xpect_eq("--com-example-ui-fade-opacity");
 /// ```
 #[macro_export]
 macro_rules! css_variable {
@@ -436,16 +445,20 @@ macro_rules! css_variable {
   $(#[$meta:meta])*
   $new_ty:ident,
   $schema_ty:ident,
-  public = $public:literal
+  record = $record:ty,
+  field = $field:literal
  ) => {
-  $crate::css_variable!(@token $(#[$meta])* $new_ty, $schema_ty, Some($public));
+  $crate::css_variable!(
+   @token $(#[$meta])* $new_ty, $schema_ty,
+   Some($crate::prelude::style::CssVariable::of_field::<$record>($field))
+  );
  };
  (
   @token
   $(#[$meta:meta])*
   $new_ty:ident,
   $schema_ty:ident,
-  $public:expr
+  $fixed:expr
  ) => {
   $crate::token!(
    $(#[$meta])*
@@ -459,7 +472,7 @@ macro_rules! css_variable {
    ) -> ::bevy::prelude::Result<$crate::prelude::style::CssRule> {
     $crate::prelude::style::CssRule::from_key_value::<$schema_ty>(&$new_ty::token_key(), value)
    }
-   fn public_name(&self) -> Option<&'static str> { $public }
+   fn fixed_name(&self) -> Option<$crate::prelude::style::CssVariable> { $fixed }
   }
  };
 }

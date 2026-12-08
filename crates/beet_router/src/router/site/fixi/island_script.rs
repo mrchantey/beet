@@ -278,15 +278,9 @@ mod browser_test {
 			.get_param("ms")
 			.and_then(|ms| ms.parse().ok())
 			.unwrap_or(0);
-		// the query's params, the route's own capture apart from them,
-		// sorted since the request holds them as a map in no fixed order
-		let mut params = request
-			.query_string()
-			.split('&')
-			.map(str::to_string)
-			.collect::<Vec<_>>();
-		params.sort();
-		let query = params.join("&");
+		// the query as sent, in the order its params were written, the
+		// route's own capture apart from it
+		let query = request.query_string().to_string();
 		let body = core::mem::take(&mut request.body)
 			.into_string()
 			.await

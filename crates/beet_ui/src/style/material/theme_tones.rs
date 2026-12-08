@@ -10,6 +10,7 @@
 //! script (a logo drawn in the brand), which names the tones as its input.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
+use crate::style::CssVariable;
 use crate::style::material::themes;
 use crate::style::material::themes::MaterialColorExt;
 use crate::style::material::tones;
@@ -90,9 +91,13 @@ impl ThemePalette {
 /// [`ThemePalette::ALL`] order, so a script reads `tones.neutral_light[94]`,
 /// and the same theme serializes to the same bytes, so a derived file may name
 /// the tones as an input, read from its own scope.
-#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+///
+/// A typed record, `org.beet.ui#themeTones`, so each tone is a field
+/// (`neutral_light.[94]`) and its css variable the name that address gives it
+/// ([`Self::variable`]).
+#[derive(Debug, Clone, PartialEq, Component, Reflect, LexiconDef)]
 #[reflect(opaque)]
-#[reflect(Component, Default, Serialize, Derived)]
+#[reflect(Component, Default, Serialize, Derived, LexiconDef)]
 // a short stable path, since a derived file names its inputs by path
 #[type_path = "beet_ui"]
 pub struct ThemeTones(Vec<(ThemePalette, ThemeRamp)>);
@@ -163,17 +168,24 @@ impl ThemeTones {
 		self.ramp(palette).tones[tone.min(100) as usize]
 	}
 
-	/// `text` with each `var(--tone-<palette>-<n>, <fallback>)` replaced by
-	/// that tone's hex, ie an svg drawn in variable fills for a target that
-	/// reads no css variable (a raster). A variable naming no palette tone
-	/// takes its fallback, as css would where none is declared.
+	/// The css variable of `palette` at `tone`, the name its field's address
+	/// gives it, ie `--org-beet-ui-themeTones-primary-40`.
+	pub fn variable(palette: ThemePalette, tone: u8) -> CssVariable {
+		CssVariable::of_field::<Self>(&format!("{}.[{tone}]", palette.name()))
+	}
+
+	/// `text` with each tone's `var(<variable>, <fallback>)` replaced by that
+	/// tone's hex, ie an svg drawn in variable fills for a target that reads no
+	/// css variable (a raster). A variable naming no palette tone takes its
+	/// fallback, as css would where none is declared.
 	pub fn resolve_variables(&self, text: &str) -> String {
-		const OPEN: &str = "var(--tone-";
+		// every tone's variable is the record's name, a palette and a tone
+		let open = format!("var({}-", CssVariable::of_field::<Self>(""));
 		let mut resolved = String::with_capacity(text.len());
 		let mut rest = text;
-		while let Some(at) = rest.find(OPEN) {
+		while let Some(at) = rest.find(&open) {
 			resolved.push_str(&rest[..at]);
-			let body = &rest[at + OPEN.len()..];
+			let body = &rest[at + open.len()..];
 			let Some(close) = body.find(')') else {
 				resolved.push_str(&rest[at..]);
 				return resolved;
@@ -285,10 +297,10 @@ mod test {
 	use crate::style::*;
 	use beet_core::prelude::*;
 
-	/// The name each tone token takes in the global sheet `format` bakes, in
-	/// [`ThemeTones::tokens`] order.
-	fn tone_names(format: FormatVariables) -> Vec<String> {
-		let names = MaterialStylePlugin::world()
+	/// The name each tone token takes in the global sheet of `world` that
+	/// `format` bakes, in [`ThemeTones::tokens`] order.
+	fn tone_names(world: &mut World, format: FormatVariables) -> Vec<String> {
+		let names = world
 			.with_state::<StyleQuery, _>(|query| {
 				query.variable_names(
 					query.global(),
@@ -304,17 +316,25 @@ mod test {
 			.collect()
 	}
 
-	/// Every tone variable is `--tone-<palette>-<n>` in every build, the
-	/// public names a contract no format touches.
+	/// Every tone variable is its field's address in every build, the record's
+	/// registered NSID, the palette and the tone, every separator a hyphen.
 	#[beet_core::test]
-	fn tone_names_are_public() {
-		let full = tone_names(FormatVariables::Full);
-		tone_names(FormatVariables::short()).xpect_eq(full.clone());
-		tone_names(FormatVariables::Hash { min_len: 4 }).xpect_eq(full.clone());
+	fn tone_names_are_addressed() {
+		let mut world = MaterialStylePlugin::world();
+		let full = tone_names(&mut world, FormatVariables::Full);
+		tone_names(&mut world, FormatVariables::short()).xpect_eq(full.clone());
+		tone_names(&mut world, FormatVariables::Hash { min_len: 4 }).xpect_eq(full.clone());
+		let nsid = world
+			.resource::<AppTypeRegistry>()
+			.read()
+			.xmap(|registry| {
+				ReflectLexiconDef::nsid_of(&registry, core::any::TypeId::of::<ThemeTones>())
+			})
+			.unwrap();
 		ThemeTones::tokens()
 			.into_iter()
 			.map(|(palette, tone, _)| {
-				format!("--tone-{}-{tone}", palette.name().replace('_', "-"))
+				format!("--{}-{}-{tone}", nsid.as_str().replace(['.', '#'], "-"), palette.name())
 			})
 			.collect::<Vec<_>>()
 			.xpect_eq(full.clone());
@@ -327,7 +347,7 @@ mod test {
 		let tones = ThemeTones::default();
 		let hex = |palette, tone| tones.tone(palette, tone).to_srgba().to_hex();
 		tones
-			.resolve_variables("a:var(--tone-primary-43,#000); b:var(--tone-neutral-light-94, #111); c:var(--tone-sky-4,#222) d")
+			.resolve_variables("a:var(--org-beet-ui-themeTones-primary-43,#000); b:var(--org-beet-ui-themeTones-neutral_light-94, #111); c:var(--org-beet-ui-themeTones-sky-4,#222) d")
 			.xpect_eq(format!(
 				"a:{}; b:{}; c:#222 d",
 				hex(ThemePalette::Primary, 43),

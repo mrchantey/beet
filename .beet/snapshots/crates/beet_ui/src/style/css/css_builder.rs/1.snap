@@ -1,7 +1,7 @@
 
 :root {
-  --io-crates-beet-ui-style-material-colors-on-primary: var(--tone-primary-20);
-  --tone-primary-20: rgb(0, 255, 0);
+  --io-crates-beet-ui-style-material-colors-on-primary: var(--org-beet-ui-themeTones-primary-20);
+  --org-beet-ui-themeTones-primary-20: rgb(0, 255, 0);
 }
 
 .color-primary {

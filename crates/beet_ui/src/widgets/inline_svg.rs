@@ -9,7 +9,7 @@ use bevy::ecs::world::DeferredWorld;
 /// The svg file `src` names, read from the store its scope resolves (the
 /// package store, for a page) at build and placed inline, so the page's css
 /// reaches its paint where an `<img>` is opaque to it: a fill of
-/// `var(--tone-primary-40,#006C4F)` follows the tone the page declares, and
+/// `var(--org-beet-ui-themeTones-primary-40,#006C4F)` follows the tone the page declares, and
 /// shows its fallback wherever none is declared.
 ///
 /// ```html
@@ -18,12 +18,13 @@ use bevy::ecs::world::DeferredWorld;
 ///
 /// The use site's attributes are the `<svg>`'s, the file's root attributes
 /// filling those it does not set, and the file's own ids (and the `url(#..)`
-/// and `href="#.."` naming them) take a prefix of this instance's, so two
-/// copies on one page never collide. A `<style>` the file holds styles the
+/// and `href="#.."` naming them) take a prefix of this instance's, a digest
+/// of its place in the tree, so two copies on one page never collide and a
+/// tab adopting the served page computes the same ids. A `<style>` the file holds styles the
 /// whole page, as any inline style does.
 ///
 /// On a terminal the `<svg>` shows the same bytes rasterised through the
-/// kitty path, each `var(--tone-*, ..)` resolved from the tones its scope
+/// kitty path, each tone's `var(..)` resolved from the tones its scope
 /// resolves ([`ThemeTones::resolve_variables`]), so one file means one thing
 /// on both surfaces.
 ///
@@ -49,6 +50,7 @@ struct InlineSvgSource {
 /// The markup an [`InlineSvg`] placed, its ids prefixed and its root sized
 /// by the use site's `width` and `height` where it sets them, for a target
 /// drawing it whole rather than as elements, ie a terminal's raster.
+#[cfg(feature = "tui")]
 #[derive(Debug, Clone, Component)]
 pub(crate) struct InlineSvgMarkup(pub(crate) String);
 
@@ -134,7 +136,12 @@ impl InlineSvgSource {
 			.file_stem()
 			.map(|stem| stem.to_string())
 			.unwrap_or_else(|| "svg".into());
-		let markup = prefix_ids(&text, &format!("{stem}-{}", entity.index()));
+		let markup = prefix_ids(
+			&text,
+			&format!("{stem}-{:08x}", Self::position(world, entity) as u32),
+		);
+		// a terminal draws the markup whole, sized as the use site says
+		#[cfg(feature = "tui")]
 		let sizes = world.with_state::<AttributeQuery, _>(|attributes| {
 			["width", "height"]
 				.into_iter()
@@ -150,10 +157,39 @@ impl InlineSvgSource {
 			.load(&MediaBytes::new_html(&markup))?;
 		Self::hoist(world, entity)
 			.map_err(|err| bevyhow!("`{src}` is not an svg: {err}"))?;
+		#[cfg(feature = "tui")]
 		world
 			.entity_mut(entity)
 			.insert(InlineSvgMarkup(sized(&markup, &sizes)));
 		Ok(())
+	}
+
+	/// Where `entity` sits in its tree, each step's index among its siblings
+	/// up to the root, digested: the same in every world building the same
+	/// tree, where the entity's own index differs between a server and the tab
+	/// adopting its page, so the prefixed ids adopt untouched.
+	fn position(world: &mut World, entity: Entity) -> u64 {
+		world.with_state::<(Query<&ChildOf>, Query<&Children>), _>(
+			|(parents, children)| {
+				let mut path = Vec::new();
+				let mut current = entity;
+				while let Ok(child_of) = parents.get(current) {
+					let parent = child_of.parent();
+					let index = children
+						.get(parent)
+						.ok()
+						.and_then(|siblings| {
+							siblings
+								.iter()
+								.position(|sibling| sibling == current)
+						})
+						.unwrap_or_default();
+					path.push(index.to_string());
+					current = parent;
+				}
+				digest_ext::stable_u64(path.join(".").as_bytes())
+			},
+		)
 	}
 
 	/// Replace what the file loaded under `entity` with its `<svg>` root's
@@ -208,6 +244,7 @@ impl InlineSvgSource {
 
 /// `svg` with its root's `sizes`, each `(attribute, value)`, in place of
 /// its own.
+#[cfg(feature = "tui")]
 fn sized(svg: &str, sizes: &[(&str, String)]) -> String {
 	let Some(open) = svg.find("<svg") else {
 		return svg.to_string();
@@ -252,7 +289,7 @@ mod test {
 
 	const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" width="9">
 	<defs><linearGradient id="fade"/></defs>
-	<path id="dot" d="M0 0" style="fill:var(--tone-primary-40,#006C4F)" stroke="url(#fade)"/>
+	<path id="dot" d="M0 0" style="fill:var(--org-beet-ui-themeTones-primary-40,#006C4F)" stroke="url(#fade)"/>
 </svg>
 "##;
 
@@ -271,10 +308,23 @@ mod test {
 	/// The BSX `markup` built as a root holding `files`, settled, and the
 	/// root.
 	async fn build(files: &[(&str, &str)], markup: &str) -> (World, Entity) {
+		build_after(files, markup, 0).await
+	}
+
+	/// [`build`] in a world that spawned `spawned` entities first, so its
+	/// entities take other indices than another world's.
+	async fn build_after(
+		files: &[(&str, &str)],
+		markup: &str,
+		spawned: usize,
+	) -> (World, Entity) {
 		let mut world = crate::world_ext::ui_app()
 			.install_types::<(AsyncPlugin, InlineSvg, Button)>()
 			.world_mut()
 			.xmap(core::mem::take);
+		for _ in 0..spawned {
+			world.spawn_empty();
+		}
 		let store = store(files).await;
 		let body = BsxParser::body(&world, markup).unwrap();
 		let root = world.spawn_template(body).unwrap().insert(store).id();
@@ -283,6 +333,7 @@ mod test {
 	}
 
 	/// The root takes the use site's size, the rest of the file as written.
+	#[cfg(feature = "tui")]
 	#[beet_core::test]
 	fn sizes_the_root() {
 		sized(
@@ -362,7 +413,9 @@ mod test {
 			.xpect_contains("class=\"logo\"")
 			.xpect_contains("width=\"4\"")
 			.xpect_contains("viewBox=\"0 0 2 2\"")
-			.xpect_contains("style=\"fill:var(--tone-primary-40,#006C4F)\"");
+			.xpect_contains(
+				"style=\"fill:var(--org-beet-ui-themeTones-primary-40,#006C4F)\"",
+			);
 		// the use site's width, and the file's for the copy setting none
 		html.matches("width=\"9\"").count().xpect_eq(1);
 		// two copies, two prefixes, each naming its own gradient
@@ -375,6 +428,24 @@ mod test {
 		for id in ids.iter().filter(|id| id.ends_with("-fade")) {
 			html.xref().xpect_contains(format!("url(#{id})"));
 		}
+	}
+
+	/// The ids are the same in every world building the same tree, so a tab
+	/// adopts the served page's untouched whatever indices its entities take.
+	#[beet_core::test]
+	async fn ids_agree_across_worlds() {
+		let markup = r#"<div>
+				<InlineSvg src="art/dot.svg"/>
+				<InlineSvg src="art/dot.svg"/>
+			</div>"#;
+		let files = [("art/dot.svg", SVG)];
+		let (mut served, root) = build(&files, markup).await;
+		let (mut adopting, adopted) = build_after(&files, markup, 37).await;
+		crate::widgets::test_ext::render_world(&mut adopting, adopted)
+			.xpect_eq(crate::widgets::test_ext::render_world(
+				&mut served,
+				root,
+			));
 	}
 
 	/// Content slotted into a template lands as content built in place.

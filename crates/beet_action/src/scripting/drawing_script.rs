@@ -46,8 +46,8 @@ pub enum DrawingFills {
 	/// `<img>`, an icon, a raster, another site.
 	#[default]
 	Literal,
-	/// The tone's public css variable with its hex as the fallback,
-	/// `var(--tone-primary-40,#006C4F)`, so a drawing placed inline in a page
+	/// The tone's css variable with its hex as the fallback,
+	/// `var(--org-beet-ui-themeTones-primary-40,#006C4F)`, so a drawing placed inline in a page
 	/// follows the tones the page declares, and shows the literal wherever
 	/// none is declared.
 	Variables,

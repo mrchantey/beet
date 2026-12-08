@@ -107,8 +107,10 @@ const BeetLogo = (() => {
 	 * The color `part` of `input.props` wears in `mode`, shifted `shift`
 	 * tones, from `input.ThemeTones`, every tone of each palette
 	 * (`ThemeTones.primary[40]`) as a `<Theme>` derives them: its hex, or
-	 * where `input.fills` is `variables`, the tone's public css variable with
-	 * the hex as its fallback, `var(--tone-primary-40,#006C4F)`.
+	 * where `input.fills` is `variables`, the tone's css variable with the hex
+	 * as its fallback, `var(--org-beet-ui-themeTones-primary-40,#006C4F)`: the
+	 * NSID of beet's `ThemeTones`, the palette and the tone, every separator a
+	 * hyphen.
 	 */
 	function color(input, part, mode, shift = 0) {
 		const p = { ...DEFAULTS, ...input.props };
@@ -118,7 +120,7 @@ const BeetLogo = (() => {
 		const palette = name === "neutral" ? (dark ? "neutral_dark" : "neutral_light") : name;
 		const tone = Math.round(Math.min(100, Math.max(0, p[`${part}Tone${dark ? "Dark" : "Light"}`] + shift)));
 		const hex = tones[palette][tone];
-		return input.fills === "variables" ? `var(--tone-${palette.replaceAll("_", "-")}-${tone},${hex})` : hex;
+		return input.fills === "variables" ? `var(--org-beet-ui-themeTones-${palette}-${tone},${hex})` : hex;
 	}
 
 	/**

@@ -283,10 +283,11 @@ async fn reloads_on_style_rule_edit() {
 async fn reloads_on_theme_edit() {
 	let site = SiteFixture::new();
 	let page = site.serve().await;
+	let variable = ThemeTones::variable(ThemePalette::Primary, 40);
 	let tone = async || {
-		page.evaluate_value(
-			"getComputedStyle(document.documentElement).getPropertyValue('--tone-primary-40').trim()",
-		)
+		page.evaluate_value(&format!(
+			"getComputedStyle(document.documentElement).getPropertyValue('{variable}').trim()",
+		))
 		.await?
 		.as_str()?
 		.to_string()
@@ -305,7 +306,7 @@ async fn reloads_on_theme_edit() {
 		.text()
 		.await
 		.unwrap()
-		.xpect_contains(&format!("--tone-primary-40: {after};"));
+		.xpect_contains(&format!("{variable}: {after};"));
 
 	page.kill().await.unwrap();
 }

@@ -1,12 +1,13 @@
 //! The tone tokens: each a palette's color at one tone, declared on `:root`
 //! by the cascade from the scope's [`ThemeTones`].
 //!
-//! Every tone variable has one public css name, `--tone-<palette>-<n>`, the
-//! palette's [name](ThemePalette::name) with underscores as hyphens, ie
-//! `--tone-neutral-light-94`, which no
+//! Each tone token is a field of [`ThemeTones`], its palette's
+//! [name](ThemePalette::name) then the tone, so its css variable is the name
+//! that address gives it ([`CssVariable::of_field`](crate::style::CssVariable::of_field)), ie
+//! `--org-beet-ui-themeTones-neutral_light-94`, which no
 //! [`FormatVariables`](crate::style::FormatVariables) touches in any build: a
-//! script, a stored override or a drawn file written against one build reads
-//! the same on every other.
+//! script or a drawn file written against one build reads the same on every
+//! other.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::{prelude::*, style::CssTokenMap};
 use beet_core::prelude::*;
@@ -119,116 +120,116 @@ pub(crate) fn token_map() -> CssTokenMap {
 
 // ── Primary ───────────────────────────────────────────────────────────────────
 
-css_variable!(Primary0, Color, public = "tone-primary-0");
-css_variable!(Primary10, Color, public = "tone-primary-10");
-css_variable!(Primary20, Color, public = "tone-primary-20");
-css_variable!(Primary30, Color, public = "tone-primary-30");
-css_variable!(Primary40, Color, public = "tone-primary-40");
-css_variable!(Primary50, Color, public = "tone-primary-50");
-css_variable!(Primary60, Color, public = "tone-primary-60");
-css_variable!(Primary70, Color, public = "tone-primary-70");
-css_variable!(Primary80, Color, public = "tone-primary-80");
-css_variable!(Primary90, Color, public = "tone-primary-90");
-css_variable!(Primary95, Color, public = "tone-primary-95");
-css_variable!(Primary99, Color, public = "tone-primary-99");
-css_variable!(Primary100, Color, public = "tone-primary-100");
+css_variable!(Primary0, Color, record = ThemeTones, field = "primary.[0]");
+css_variable!(Primary10, Color, record = ThemeTones, field = "primary.[10]");
+css_variable!(Primary20, Color, record = ThemeTones, field = "primary.[20]");
+css_variable!(Primary30, Color, record = ThemeTones, field = "primary.[30]");
+css_variable!(Primary40, Color, record = ThemeTones, field = "primary.[40]");
+css_variable!(Primary50, Color, record = ThemeTones, field = "primary.[50]");
+css_variable!(Primary60, Color, record = ThemeTones, field = "primary.[60]");
+css_variable!(Primary70, Color, record = ThemeTones, field = "primary.[70]");
+css_variable!(Primary80, Color, record = ThemeTones, field = "primary.[80]");
+css_variable!(Primary90, Color, record = ThemeTones, field = "primary.[90]");
+css_variable!(Primary95, Color, record = ThemeTones, field = "primary.[95]");
+css_variable!(Primary99, Color, record = ThemeTones, field = "primary.[99]");
+css_variable!(Primary100, Color, record = ThemeTones, field = "primary.[100]");
 
 // ── Secondary ─────────────────────────────────────────────────────────────────
 
-css_variable!(Secondary0, Color, public = "tone-secondary-0");
-css_variable!(Secondary10, Color, public = "tone-secondary-10");
-css_variable!(Secondary20, Color, public = "tone-secondary-20");
-css_variable!(Secondary30, Color, public = "tone-secondary-30");
-css_variable!(Secondary40, Color, public = "tone-secondary-40");
-css_variable!(Secondary50, Color, public = "tone-secondary-50");
-css_variable!(Secondary60, Color, public = "tone-secondary-60");
-css_variable!(Secondary70, Color, public = "tone-secondary-70");
-css_variable!(Secondary80, Color, public = "tone-secondary-80");
-css_variable!(Secondary90, Color, public = "tone-secondary-90");
-css_variable!(Secondary95, Color, public = "tone-secondary-95");
-css_variable!(Secondary99, Color, public = "tone-secondary-99");
-css_variable!(Secondary100, Color, public = "tone-secondary-100");
+css_variable!(Secondary0, Color, record = ThemeTones, field = "secondary.[0]");
+css_variable!(Secondary10, Color, record = ThemeTones, field = "secondary.[10]");
+css_variable!(Secondary20, Color, record = ThemeTones, field = "secondary.[20]");
+css_variable!(Secondary30, Color, record = ThemeTones, field = "secondary.[30]");
+css_variable!(Secondary40, Color, record = ThemeTones, field = "secondary.[40]");
+css_variable!(Secondary50, Color, record = ThemeTones, field = "secondary.[50]");
+css_variable!(Secondary60, Color, record = ThemeTones, field = "secondary.[60]");
+css_variable!(Secondary70, Color, record = ThemeTones, field = "secondary.[70]");
+css_variable!(Secondary80, Color, record = ThemeTones, field = "secondary.[80]");
+css_variable!(Secondary90, Color, record = ThemeTones, field = "secondary.[90]");
+css_variable!(Secondary95, Color, record = ThemeTones, field = "secondary.[95]");
+css_variable!(Secondary99, Color, record = ThemeTones, field = "secondary.[99]");
+css_variable!(Secondary100, Color, record = ThemeTones, field = "secondary.[100]");
 
 // ── Tertiary ──────────────────────────────────────────────────────────────────
 
-css_variable!(Tertiary0, Color, public = "tone-tertiary-0");
-css_variable!(Tertiary10, Color, public = "tone-tertiary-10");
-css_variable!(Tertiary20, Color, public = "tone-tertiary-20");
-css_variable!(Tertiary30, Color, public = "tone-tertiary-30");
-css_variable!(Tertiary40, Color, public = "tone-tertiary-40");
-css_variable!(Tertiary50, Color, public = "tone-tertiary-50");
-css_variable!(Tertiary60, Color, public = "tone-tertiary-60");
-css_variable!(Tertiary70, Color, public = "tone-tertiary-70");
-css_variable!(Tertiary80, Color, public = "tone-tertiary-80");
-css_variable!(Tertiary90, Color, public = "tone-tertiary-90");
-css_variable!(Tertiary95, Color, public = "tone-tertiary-95");
-css_variable!(Tertiary99, Color, public = "tone-tertiary-99");
-css_variable!(Tertiary100, Color, public = "tone-tertiary-100");
+css_variable!(Tertiary0, Color, record = ThemeTones, field = "tertiary.[0]");
+css_variable!(Tertiary10, Color, record = ThemeTones, field = "tertiary.[10]");
+css_variable!(Tertiary20, Color, record = ThemeTones, field = "tertiary.[20]");
+css_variable!(Tertiary30, Color, record = ThemeTones, field = "tertiary.[30]");
+css_variable!(Tertiary40, Color, record = ThemeTones, field = "tertiary.[40]");
+css_variable!(Tertiary50, Color, record = ThemeTones, field = "tertiary.[50]");
+css_variable!(Tertiary60, Color, record = ThemeTones, field = "tertiary.[60]");
+css_variable!(Tertiary70, Color, record = ThemeTones, field = "tertiary.[70]");
+css_variable!(Tertiary80, Color, record = ThemeTones, field = "tertiary.[80]");
+css_variable!(Tertiary90, Color, record = ThemeTones, field = "tertiary.[90]");
+css_variable!(Tertiary95, Color, record = ThemeTones, field = "tertiary.[95]");
+css_variable!(Tertiary99, Color, record = ThemeTones, field = "tertiary.[99]");
+css_variable!(Tertiary100, Color, record = ThemeTones, field = "tertiary.[100]");
 
 // ── Neutral, light ───────────────────────────────────────────────────────────
 
-css_variable!(NeutralLight0, Color, public = "tone-neutral-light-0");
-css_variable!(NeutralLight8, Color, public = "tone-neutral-light-8");
-css_variable!(NeutralLight10, Color, public = "tone-neutral-light-10");
-css_variable!(NeutralLight20, Color, public = "tone-neutral-light-20");
-css_variable!(NeutralLight30, Color, public = "tone-neutral-light-30");
-css_variable!(NeutralLight40, Color, public = "tone-neutral-light-40");
-css_variable!(NeutralLight50, Color, public = "tone-neutral-light-50");
-css_variable!(NeutralLight60, Color, public = "tone-neutral-light-60");
-css_variable!(NeutralLight70, Color, public = "tone-neutral-light-70");
-css_variable!(NeutralLight80, Color, public = "tone-neutral-light-80");
-css_variable!(NeutralLight90, Color, public = "tone-neutral-light-90");
-css_variable!(NeutralLight94, Color, public = "tone-neutral-light-94");
-css_variable!(NeutralLight95, Color, public = "tone-neutral-light-95");
-css_variable!(NeutralLight99, Color, public = "tone-neutral-light-99");
-css_variable!(NeutralLight100, Color, public = "tone-neutral-light-100");
+css_variable!(NeutralLight0, Color, record = ThemeTones, field = "neutral_light.[0]");
+css_variable!(NeutralLight8, Color, record = ThemeTones, field = "neutral_light.[8]");
+css_variable!(NeutralLight10, Color, record = ThemeTones, field = "neutral_light.[10]");
+css_variable!(NeutralLight20, Color, record = ThemeTones, field = "neutral_light.[20]");
+css_variable!(NeutralLight30, Color, record = ThemeTones, field = "neutral_light.[30]");
+css_variable!(NeutralLight40, Color, record = ThemeTones, field = "neutral_light.[40]");
+css_variable!(NeutralLight50, Color, record = ThemeTones, field = "neutral_light.[50]");
+css_variable!(NeutralLight60, Color, record = ThemeTones, field = "neutral_light.[60]");
+css_variable!(NeutralLight70, Color, record = ThemeTones, field = "neutral_light.[70]");
+css_variable!(NeutralLight80, Color, record = ThemeTones, field = "neutral_light.[80]");
+css_variable!(NeutralLight90, Color, record = ThemeTones, field = "neutral_light.[90]");
+css_variable!(NeutralLight94, Color, record = ThemeTones, field = "neutral_light.[94]");
+css_variable!(NeutralLight95, Color, record = ThemeTones, field = "neutral_light.[95]");
+css_variable!(NeutralLight99, Color, record = ThemeTones, field = "neutral_light.[99]");
+css_variable!(NeutralLight100, Color, record = ThemeTones, field = "neutral_light.[100]");
 
 // ── Neutral, dark ────────────────────────────────────────────────────────────
 
-css_variable!(NeutralDark0, Color, public = "tone-neutral-dark-0");
-css_variable!(NeutralDark8, Color, public = "tone-neutral-dark-8");
-css_variable!(NeutralDark10, Color, public = "tone-neutral-dark-10");
-css_variable!(NeutralDark20, Color, public = "tone-neutral-dark-20");
-css_variable!(NeutralDark30, Color, public = "tone-neutral-dark-30");
-css_variable!(NeutralDark40, Color, public = "tone-neutral-dark-40");
-css_variable!(NeutralDark50, Color, public = "tone-neutral-dark-50");
-css_variable!(NeutralDark60, Color, public = "tone-neutral-dark-60");
-css_variable!(NeutralDark70, Color, public = "tone-neutral-dark-70");
-css_variable!(NeutralDark80, Color, public = "tone-neutral-dark-80");
-css_variable!(NeutralDark90, Color, public = "tone-neutral-dark-90");
-css_variable!(NeutralDark94, Color, public = "tone-neutral-dark-94");
-css_variable!(NeutralDark95, Color, public = "tone-neutral-dark-95");
-css_variable!(NeutralDark99, Color, public = "tone-neutral-dark-99");
-css_variable!(NeutralDark100, Color, public = "tone-neutral-dark-100");
+css_variable!(NeutralDark0, Color, record = ThemeTones, field = "neutral_dark.[0]");
+css_variable!(NeutralDark8, Color, record = ThemeTones, field = "neutral_dark.[8]");
+css_variable!(NeutralDark10, Color, record = ThemeTones, field = "neutral_dark.[10]");
+css_variable!(NeutralDark20, Color, record = ThemeTones, field = "neutral_dark.[20]");
+css_variable!(NeutralDark30, Color, record = ThemeTones, field = "neutral_dark.[30]");
+css_variable!(NeutralDark40, Color, record = ThemeTones, field = "neutral_dark.[40]");
+css_variable!(NeutralDark50, Color, record = ThemeTones, field = "neutral_dark.[50]");
+css_variable!(NeutralDark60, Color, record = ThemeTones, field = "neutral_dark.[60]");
+css_variable!(NeutralDark70, Color, record = ThemeTones, field = "neutral_dark.[70]");
+css_variable!(NeutralDark80, Color, record = ThemeTones, field = "neutral_dark.[80]");
+css_variable!(NeutralDark90, Color, record = ThemeTones, field = "neutral_dark.[90]");
+css_variable!(NeutralDark94, Color, record = ThemeTones, field = "neutral_dark.[94]");
+css_variable!(NeutralDark95, Color, record = ThemeTones, field = "neutral_dark.[95]");
+css_variable!(NeutralDark99, Color, record = ThemeTones, field = "neutral_dark.[99]");
+css_variable!(NeutralDark100, Color, record = ThemeTones, field = "neutral_dark.[100]");
 
 // ── NeutralVariant ────────────────────────────────────────────────────────────
 
-css_variable!(NeutralVariant0, Color, public = "tone-neutral-variant-0");
-css_variable!(NeutralVariant10, Color, public = "tone-neutral-variant-10");
-css_variable!(NeutralVariant20, Color, public = "tone-neutral-variant-20");
-css_variable!(NeutralVariant30, Color, public = "tone-neutral-variant-30");
-css_variable!(NeutralVariant40, Color, public = "tone-neutral-variant-40");
-css_variable!(NeutralVariant50, Color, public = "tone-neutral-variant-50");
-css_variable!(NeutralVariant60, Color, public = "tone-neutral-variant-60");
-css_variable!(NeutralVariant70, Color, public = "tone-neutral-variant-70");
-css_variable!(NeutralVariant80, Color, public = "tone-neutral-variant-80");
-css_variable!(NeutralVariant90, Color, public = "tone-neutral-variant-90");
-css_variable!(NeutralVariant95, Color, public = "tone-neutral-variant-95");
-css_variable!(NeutralVariant99, Color, public = "tone-neutral-variant-99");
-css_variable!(NeutralVariant100, Color, public = "tone-neutral-variant-100");
+css_variable!(NeutralVariant0, Color, record = ThemeTones, field = "neutral_variant.[0]");
+css_variable!(NeutralVariant10, Color, record = ThemeTones, field = "neutral_variant.[10]");
+css_variable!(NeutralVariant20, Color, record = ThemeTones, field = "neutral_variant.[20]");
+css_variable!(NeutralVariant30, Color, record = ThemeTones, field = "neutral_variant.[30]");
+css_variable!(NeutralVariant40, Color, record = ThemeTones, field = "neutral_variant.[40]");
+css_variable!(NeutralVariant50, Color, record = ThemeTones, field = "neutral_variant.[50]");
+css_variable!(NeutralVariant60, Color, record = ThemeTones, field = "neutral_variant.[60]");
+css_variable!(NeutralVariant70, Color, record = ThemeTones, field = "neutral_variant.[70]");
+css_variable!(NeutralVariant80, Color, record = ThemeTones, field = "neutral_variant.[80]");
+css_variable!(NeutralVariant90, Color, record = ThemeTones, field = "neutral_variant.[90]");
+css_variable!(NeutralVariant95, Color, record = ThemeTones, field = "neutral_variant.[95]");
+css_variable!(NeutralVariant99, Color, record = ThemeTones, field = "neutral_variant.[99]");
+css_variable!(NeutralVariant100, Color, record = ThemeTones, field = "neutral_variant.[100]");
 
 // ── Error ─────────────────────────────────────────────────────────────────────
 
-css_variable!(Error0, Color, public = "tone-error-0");
-css_variable!(Error10, Color, public = "tone-error-10");
-css_variable!(Error20, Color, public = "tone-error-20");
-css_variable!(Error30, Color, public = "tone-error-30");
-css_variable!(Error40, Color, public = "tone-error-40");
-css_variable!(Error50, Color, public = "tone-error-50");
-css_variable!(Error60, Color, public = "tone-error-60");
-css_variable!(Error70, Color, public = "tone-error-70");
-css_variable!(Error80, Color, public = "tone-error-80");
-css_variable!(Error90, Color, public = "tone-error-90");
-css_variable!(Error95, Color, public = "tone-error-95");
-css_variable!(Error99, Color, public = "tone-error-99");
-css_variable!(Error100, Color, public = "tone-error-100");
+css_variable!(Error0, Color, record = ThemeTones, field = "error.[0]");
+css_variable!(Error10, Color, record = ThemeTones, field = "error.[10]");
+css_variable!(Error20, Color, record = ThemeTones, field = "error.[20]");
+css_variable!(Error30, Color, record = ThemeTones, field = "error.[30]");
+css_variable!(Error40, Color, record = ThemeTones, field = "error.[40]");
+css_variable!(Error50, Color, record = ThemeTones, field = "error.[50]");
+css_variable!(Error60, Color, record = ThemeTones, field = "error.[60]");
+css_variable!(Error70, Color, record = ThemeTones, field = "error.[70]");
+css_variable!(Error80, Color, record = ThemeTones, field = "error.[80]");
+css_variable!(Error90, Color, record = ThemeTones, field = "error.[90]");
+css_variable!(Error95, Color, record = ThemeTones, field = "error.[95]");
+css_variable!(Error99, Color, record = ThemeTones, field = "error.[99]");
+css_variable!(Error100, Color, record = ThemeTones, field = "error.[100]");

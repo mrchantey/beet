@@ -10,8 +10,8 @@ use beet_core::prelude::*;
 /// - `keys`: each palette's key color, the theme's own where it sets one.
 /// - `tones`: every tone 0 to 100 as hex, [`ThemeTones`].
 ///
-/// A script overriding a tone names its public css variable,
-/// `--tone-<palette>-<n>` ([`tones`](crate::style::material::tones)).
+/// A script overriding a tone names its css variable,
+/// `--org-beet-ui-themeTones-<palette>-<n>` ([`ThemeTones::variable`]).
 ///
 /// Only a page asking for it carries it: the tones are a few kilobytes.
 #[template(system)]

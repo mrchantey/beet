@@ -1,11 +1,11 @@
 
 :root {
-  --io-crates-beet-ui-style-material-colors-on-primary: var(--tone-primary-20);
+  --io-crates-beet-ui-style-material-colors-on-primary: var(--org-beet-ui-themeTones-primary-20);
   --io-crates-beet-ui-style-material-colors-primary-role-bg: var(--io-crates-beet-ui-style-material-colors-primary);
   --io-crates-beet-ui-style-material-colors-primary-role-fg: var(--io-crates-beet-ui-style-material-colors-on-primary);
-  --io-crates-beet-ui-style-material-colors-primary: var(--tone-primary-80);
-  --tone-primary-20: rgb(0, 51, 0);
-  --tone-primary-80: rgb(0, 204, 0);
+  --io-crates-beet-ui-style-material-colors-primary: var(--org-beet-ui-themeTones-primary-80);
+  --org-beet-ui-themeTones-primary-20: rgb(0, 51, 0);
+  --org-beet-ui-themeTones-primary-80: rgb(0, 204, 0);
 }
 
 .primary-role {
