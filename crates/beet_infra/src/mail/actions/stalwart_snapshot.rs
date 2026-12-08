@@ -674,7 +674,7 @@ mod tests {
 	#[beet_core::test]
 	async fn creates_a_tagged_snapshot() {
 		let stack = Stack::new("mail-example")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default());
 		let mail_box = StalwartBlock::new("mail", "mail.example.com");
 		let tags = StalwartSnapshot::tags(

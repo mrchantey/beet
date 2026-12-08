@@ -29,7 +29,7 @@ pub struct Stack {
 	/// (`--stage=<x>`, else `BEET_STAGE`, else `dev`). A resource not owned by
 	/// any deploy stage declares its own, ie `<Stack stage="shared"/>`.
 	#[set_with(unwrap_option, into)]
-	stage: Option<SmolStr>,
+	stage: Option<StageName>,
 	/// The environment variable holding the passphrase this stack's tofu
 	/// state and plans are encrypted with, see [`StateEncryption`]:
 	/// [`DEFAULT_STATE_PASSPHRASE`](Self::DEFAULT_STATE_PASSPHRASE) unless
@@ -83,7 +83,7 @@ impl Stack {
 	pub fn resolve_at(
 		&self,
 		package: &PackageConfig,
-		stage: &SmolStr,
+		stage: &StageName,
 	) -> ResolvedStack {
 		ResolvedStack {
 			app_name: self
@@ -121,7 +121,7 @@ impl Stack {
 #[derive(Debug, Clone, PartialEq, Eq, Get, SetWith)]
 pub struct ResolvedStack {
 	app_name: SmolStr,
-	stage: SmolStr,
+	stage: StageName,
 	/// The nearest [`AwsRegion`], see [`aws_region`](Self::aws_region).
 	#[get(skip)]
 	#[set_with(unwrap_option, into)]
@@ -214,11 +214,9 @@ impl ResolvedStack {
 	}
 
 	/// Whether this stack deploys the [production
-	/// stage](BootstrapConfig::PROD_STAGE), which often receives special
+	/// stage](StageName::PROD), which often receives special
 	/// treatment like bucket locking and no subdomain.
-	pub fn is_production(&self) -> bool {
-		self.stage == BootstrapConfig::PROD_STAGE
-	}
+	pub fn is_production(&self) -> bool { self.stage == StageName::PROD }
 
 	/// The identifier a resource label composes to in this stack, the single
 	/// definition of the `app--stage--label` convention.
@@ -237,7 +235,7 @@ impl ResolvedStack {
 	pub fn tags(&self) -> BTreeMap<SmolStr, SmolStr> {
 		[
 			(SmolStr::from("Project"), self.app_name.clone()),
-			(SmolStr::from("Stage"), self.stage.clone()),
+			(SmolStr::from("Stage"), self.stage.clone().into()),
 		]
 		.into_iter()
 		.collect()
@@ -246,7 +244,7 @@ impl ResolvedStack {
 	/// The scope this stack's secrets nest under, the app then the stage,
 	/// ie `beet-site/prod`: what its [`SecretStore`] composes addresses in.
 	pub fn secret_scope(&self) -> SecretScope {
-		SecretScope::new([&self.app_name, &self.stage])
+		SecretScope::new([self.app_name.as_str(), self.stage.as_str()])
 	}
 
 	/// The parameter store path of `secret` in this stack, ie
@@ -320,7 +318,7 @@ pub struct BoundedDeploy;
 /// [`RenderScope::render_all_at`], which is how a deploy credential lowers
 /// what `prod` declares from a launch of any stage.
 #[derive(Debug, Clone, PartialEq, Eq, Resource)]
-pub struct RenderStage(pub SmolStr);
+pub struct RenderStage(pub StageName);
 
 /// Resolves the [`Stack`] an entity belongs to and the provider addresses
 /// above it, and the deploy traversal that starts from it. Rendering the
@@ -383,17 +381,6 @@ impl<'w, 's> StackQuery<'w, 's> {
 			.as_deref()
 			.cloned()
 			.unwrap_or_else(Deployment::default)
-	}
-
-	/// This launch's deploy id, the version every artifact it publishes is
-	/// keyed by, read from the [`Deployment`] resource. A world without
-	/// [`InfraPlugin`] has no resource, so unless the launch names one
-	/// (`--deploy-id`) each call mints a fresh id: a caller reads it once.
-	pub fn deploy_id(&self) -> Uuid {
-		self.deployment
-			.as_deref()
-			.map(|deployment| *deployment.deploy_id())
-			.unwrap_or_else(|| *Deployment::default().deploy_id())
 	}
 
 	/// The entity carrying the nearest ancestor [`Stack`], and that stack
@@ -489,20 +476,20 @@ mod tests {
 	/// deployed resource is a production incident, so these strings are pinned.
 	#[beet_core::test]
 	fn composes_the_live_names() {
-		let prod = resolved(Stack::default().with_stage("prod"));
+		let prod = resolved(Stack::default().with_stage(StageName::PROD));
 		prod.resource_name("events")
 			.xpect_eq("beet-site--prod--events");
 		prod.resource_name("package")
 			.xpect_eq("beet-site--prod--package");
 		prod.resource_name("archive")
 			.xpect_eq("beet-site--prod--archive");
-		resolved(Stack::default().with_stage("dev"))
+		resolved(Stack::default().with_stage(StageName::DEV))
 			.resource_name("package")
 			.xpect_eq("beet-site--dev--package");
-		resolved(Stack::default().with_stage("shared"))
+		resolved(Stack::default().with_stage(StageName::SHARED))
 			.resource_name("assets")
 			.xpect_eq("beet-site--shared--assets");
-		resolved(Stack::new("beet").with_stage("shared"))
+		resolved(Stack::new("beet").with_stage(StageName::SHARED))
 			.resource_name("assets")
 			.xpect_eq("beet--shared--assets");
 	}
@@ -534,7 +521,7 @@ mod tests {
 	/// flipping the stage-aware paths (eg the beet-site apex dns).
 	#[beet_core::test]
 	fn prod_stage_is_production() {
-		resolved(Stack::default().with_stage("prod"))
+		resolved(Stack::default().with_stage(StageName::PROD))
 			.is_production()
 			.xpect_true();
 	}
@@ -545,7 +532,7 @@ mod tests {
 	fn authored_fields_win() {
 		let stack = resolved(
 			Stack::new("other-app")
-				.with_stage("shared")
+				.with_stage(StageName::SHARED)
 				.with_state_passphrase(None),
 		);
 		stack.app_name().as_str().xpect_eq("other-app");
@@ -557,7 +544,7 @@ mod tests {
 	/// stack and the spread that declares it rather than falling back.
 	#[beet_core::test]
 	fn an_undeclared_region_fails_by_name() {
-		resolved(Stack::default().with_stage("prod"))
+		resolved(Stack::default().with_stage(StageName::PROD))
 			.aws_region()
 			.unwrap_err()
 			.to_string()
@@ -625,7 +612,7 @@ mod tests {
 	fn the_storage_layer_renders_the_live_names() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("beet-site").with_stage("prod"),
+				Stack::new("beet-site").with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -655,8 +642,8 @@ mod tests {
 	#[beet_core::test]
 	fn stacks_share_a_launch_and_split_their_state() {
 		let (deployment, _dir) = Deployment::default_local();
-		let stage = resolved(Stack::default().with_stage("dev"));
-		let shared = resolved(Stack::default().with_stage("shared"));
+		let stage = resolved(Stack::default().with_stage(StageName::DEV));
+		let shared = resolved(Stack::default().with_stage(StageName::SHARED));
 		deployment
 			.backend_path(&stage)
 			.unwrap()

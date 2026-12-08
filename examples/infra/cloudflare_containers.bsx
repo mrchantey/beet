@@ -1,37 +1,40 @@
 <!--
 # Hello Cloudflare Containers
 
-Deploys `examples/beetmania` to Cloudflare Containers: the SAME native `beet` binary
-as `fargate`, run in a container that reads the site from R2 at request time
-via `S3Store::r2` and boots the example's `serve` command (`exec_route`). Served
+Deploys `examples/beetmania` to Cloudflare Containers: the package's `linux-x64`
+runtime, the same release `fargate` runs, in a container that reads its release from
+R2 via `S3Store::r2` and boots the example's `serve` command (`exec_route`). Served
 on `<name>.workers.dev` (no custom domain). Run `just beetmania assets` first, so
-the files the site borrows and derives are in the directory it syncs. Toggling
-between this and the wasm Worker (`cloudflare_workers.bsx`) is a small swap:
+the files the site borrows and derives are in the package it releases.
+`<CloudflareContainerBlock>` is the stack's package store: `deploy` creates its
+bucket, builds the runtimes, publishes the release into it (`<PackagePush/>`)
+and bakes the release's runtime into the image, booting it pinned to its cid.
+Toggling between this and the wasm Worker (`cloudflare_workers.bsx`) is a small
+swap:
 
 - block: `CloudflareContainerBlock` <-> `CloudflareWorkerBlock`
-- build: a `<NativeRuntime/>` (the package's `linux-x64` runtime baked into the
-  image) vs none (the Worker IS `beet-cli` wasm, built by `worker-build` on
-  every deploy)
+- build: a `<NativeRuntime/>` (the package's `linux-x64` runtime, a file of its
+  release baked into the image) vs none (the Worker IS `beet-cli` wasm, built by
+  `worker-build` on every deploy)
 - deploy: `<CloudflareContainerDeployAction/>` (+ wrangler) <-> `<CloudflareWorkerDeployAction/>`
 
-The served content and the deploy/sync/destroy route shape are identical.
+The served release and the deploy/destroy route shape are identical.
 
 ## Usage
 
     beet --entry=examples/infra/cloudflare_containers.bsx deploy
-    beet --entry=examples/infra/cloudflare_containers.bsx sync
     beet --entry=examples/infra/cloudflare_containers.bsx destroy
 
 Live deploy needs `CLOUDFLARE_API_TOKEN` and the account declared on the root
 (`{CloudflareAccount("..")}`, a placeholder below), plus `wrangler` and a
 container engine. The Workers Paid plan is required for Containers. No R2 pair
-is held anywhere: the deploy DERIVES the S3 credentials the container reads the
-site with from that token (a token's id is the access key id, the sha256 of its
+is held anywhere: the deploy DERIVES the S3 credentials it publishes the release
+with and the container reads it with from that token (a token's id is the access key id, the sha256 of its
 value the secret) and uploads them as the Worker's own secrets, so an R2
 credential with object write over the account is never a record of a document
 the age key opens. The container holds one as wide as the token the deploy ran
 with, which is honest for an example whose bucket holds nothing but published
-site files; a container of its own takes a token scoped to one bucket's
+releases; a container of its own takes a token scoped to one bucket's
 objects, the way an `<R2BucketBlock/>`'s is.
 
 The token a package's document holds is lowered from what its DEPLOYED entry declares
@@ -44,22 +47,15 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Route path="deploy" {ExchangeSequence}>
 		<CloudflareContainerBlock name="beet-hello-container" bucket="beet-hello-site" exec_route="serve"/>
-		<!-- build the package's native runtime, then the deploy bakes it into
-		     the image -->
+		<CloudflareBucketEnsure/>
+		<!-- the package's runtimes, built into it so the push ships them: the
+		     native one the image runs, the wasm one the site's pages boot -->
 		<NativeRuntime package="examples/beetmania"/>
-		<CloudflareContainerDeployAction package="examples/beetmania"/>
-		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: into the site's `runtime/`, which the sync uploads -->
 		<WasmRuntime package="examples/beetmania"/>
-		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
+		<PackagePush package="examples/beetmania"/>
+		<CloudflareContainerDeployAction/>
 		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
 		<CloudflareWatch name="beet-hello-container" timeout="10s"/>
-	</Route>
-	<Route path="sync" {ExchangeSequence}>
-		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: into the site's `runtime/`, which the sync uploads -->
-		<WasmRuntime package="examples/beetmania"/>
-		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
 	</Route>
 	<Route path="destroy" {ExchangeSequence}>
 		<CloudflareDestroy name="beet-hello-container" bucket="beet-hello-site"/>

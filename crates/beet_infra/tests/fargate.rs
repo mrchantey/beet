@@ -13,7 +13,7 @@ use runtime_utils::*;
 #[beet_core::test(timeout_ms = 2_400_000)]
 #[ignore = "deploys resources and takes twenty five minutes"]
 async fn fargate_lifecycle() {
-	let package = TestPackage::new("fargate-test", &["aws"]);
+	let package = TestPackage::new("fargate-test", &["aws", "scene"]);
 	lifecycle(
 		"fargate-test",
 		&package,
@@ -40,6 +40,18 @@ async fn fargate_lifecycle() {
 		},
 		"load_balancer_dns",
 		|dns| format!("http://{dns}/version"),
+	)
+	.await;
+}
+
+/// What a failed lifecycle left standing, torn down by hand:
+/// `cargo test -p beet_infra --all-features --test fargate -- --ignored fargate_teardown`.
+#[beet_core::test(timeout_ms = 1_800_000)]
+#[ignore = "destroys resources"]
+async fn fargate_teardown() {
+	teardown(
+		"fargate-test",
+		FargateBlock::default().with_exec_route("serve"),
 	)
 	.await;
 }

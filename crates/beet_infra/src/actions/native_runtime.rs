@@ -54,7 +54,10 @@ pub async fn NativeRuntime(
 			.with_workspace_dir(AbsPath::from_workspace(&dir)),
 		None => RuntimeBuild::default(),
 	};
-	info!("{}", build.build(&dir, &runtimes).await?);
+	// built outside the log line: a disabled level never evaluates its
+	// arguments, so a build inside one would never run
+	let report = build.build(&dir, &runtimes).await?;
+	info!("{report}");
 	Pass(cx.input).xok()
 }
 
@@ -78,15 +81,15 @@ mod test {
 	use beet_net::prelude::*;
 	use beet_router::prelude::*;
 
-	/// A package declaring no native runtime fails the step by name, rather
-	/// than a push shipping no binary for the compute after it to run.
-	#[beet_core::test]
-	async fn a_package_with_no_native_runtime_fails() {
+	/// Run the step over a package declaring `runtimes`, answering its error.
+	async fn build(runtimes: &str) -> String {
 		let dir = TempDir::new_ws().unwrap();
 		let site = dir.path().join("site");
 		fs_ext::write(
 			site.join("main.bsx"),
-			r#"<Package name="site" version="1.0.0"><Runtime name="web" platform="browser"/></Package>"#,
+			format!(
+				r#"<Package name="site" version="1.0.0">{runtimes}</Package>"#
+			),
 		)
 		.unwrap();
 		(AsyncPlugin, BootstrapPlugin, InfraPlugin)
@@ -98,6 +101,30 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
+	}
+
+	/// A package declaring no native runtime fails the step by name, rather
+	/// than a push shipping no binary for the compute after it to run.
+	#[beet_core::test]
+	async fn a_package_with_no_native_runtime_fails() {
+		build(r#"<Runtime name="web" platform="browser"/>"#)
+			.await
 			.xpect_contains("declares no native runtime");
+	}
+
+	/// The build runs whatever the log level: a feature beet-cli does not
+	/// have fails it, before anything compiles.
+	///
+	/// REGRESSION: the build sat inside an `info!`, whose arguments a
+	/// disabled level never evaluates, so a deploy logging less built
+	/// nothing and pushed a release naming a runtime it did not hold (found
+	/// by the Lightsail lifecycle, whose test logs nothing).
+	#[beet_core::test(timeout_ms = 300_000)]
+	async fn builds_whatever_the_log_level() {
+		build(
+			r#"<Runtime name="server" platform="linux-x64" features={["no-such-feature"]}/>"#,
+		)
+		.await
+		.xpect_contains("no-such-feature");
 	}
 }

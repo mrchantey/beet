@@ -223,6 +223,7 @@ fn add_atproto(table: &mut Table) {
 			_ => Ok(None),
 		})
 		.add_parsed::<Cid>("a cid, eg \"bafkrei..\"")
+		.add_parsed::<StageName>("a stage name, eg \"prod\"")
 		.add_hinted(
 			"an at uri, eg \"at://did:plc:../<collection>/<rkey>\"",
 			|value: &Value| match value {

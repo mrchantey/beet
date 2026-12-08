@@ -470,7 +470,7 @@ mod tests {
 		let render = |block: S3BucketBlock| {
 			RenderScope::test_render_stack(
 				(
-					Stack::new("beet-site").with_stage("prod"),
+					Stack::new("beet-site").with_stage(StageName::PROD),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {

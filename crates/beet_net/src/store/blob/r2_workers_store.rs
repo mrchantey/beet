@@ -68,25 +68,6 @@ impl R2WorkersStore {
 		}
 	}
 
-	/// The [`BlobVersion`] of `path` (its etag, read by `head` with no body),
-	/// or `None` if the object is absent: a cheap rebuild marker, since a
-	/// re-synced object with new content gets a new one.
-	pub async fn head_version(
-		&self,
-		path: &FwdPath,
-	) -> Result<Option<BlobVersion>> {
-		let bucket = self.bucket();
-		let key = self.effective_key(path);
-		SendWrapper::new(async move {
-			bucket?
-				.head(key)
-				.await?
-				.map(|object| BlobVersion::new(object.etag()))
-				.xok()
-		})
-		.await
-	}
-
 	/// Resolve the live [`worker::Bucket`] from the ambient [`worker::Env`].
 	fn bucket(&self) -> Result<worker::Bucket> {
 		WorkerEnv::with(|env| {

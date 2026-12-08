@@ -49,6 +49,12 @@ impl Version {
 
 	/// Whether this is a prerelease, which `latest` never names.
 	pub fn is_prerelease(&self) -> bool { !self.0.pre.is_empty() }
+
+	/// The next patch release, any prerelease and build dropped, ie `0.1.3`
+	/// after `0.1.2`.
+	pub fn next_patch(&self) -> Self {
+		Self::new(self.major(), self.minor(), self.patch() + 1)
+	}
 }
 
 impl Default for Version {

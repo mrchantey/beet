@@ -111,7 +111,7 @@ pub struct SecretsOrigin {
 	/// The stack's app name.
 	pub app: SmolStr,
 	/// The stack's stage.
-	pub stage: SmolStr,
+	pub stage: StageName,
 	/// The provider's region, where it has one.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub region: Option<SmolStr>,

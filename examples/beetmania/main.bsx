@@ -63,10 +63,11 @@ Cloudflare's edge caches what the origin's `Cache-Control` allows:
 and `cache="1h"` the assets and the wasm. So everything that changes what is
 served purges this stack's hostnames from the edge (`<CloudflarePurgeCache/>`,
 never the site's, which shares the zone): the deploy and `sync` alike after
-their apply. Each publishes a version: the package compiled, released at its
-`<Package>` version and published into the package store, then the function's
-environment moved onto it, so its next request boots the new release. A
-release is never rewritten, so changed content ships under a new version.
+their apply. Each publishes a version: the package compiled, released at the
+version the push picks (its `<Package>` version a floor, changed content the
+next patch, an unchanged package nothing new) and published into the package
+store, then the function's environment moved onto it, so its next request
+boots the new release.
 
     just beetmania deploy --stage=prod   # bucket, runtimes, release, function, hostname
     just beetmania deploy --stage=prod --elevated   # ..converging this entry's deploy credentials first

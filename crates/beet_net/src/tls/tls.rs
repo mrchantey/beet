@@ -42,15 +42,15 @@ pub struct Tls {
 	/// PEM certificate chain path, eg a Let's Encrypt `fullchain.pem`. Both
 	/// `cert` and `key` set means real certificates; neither means the cached
 	/// self-signed dev certificate.
-	pub cert: Option<SmolStr>,
+	pub cert: Option<SmolPath>,
 	/// PEM private key path, eg a Let's Encrypt `privkey.pem`.
-	pub key: Option<SmolStr>,
+	pub key: Option<SmolPath>,
 	/// Force TLS on or off, else on unless a managed platform terminates it
 	/// in front ([`Self::platform_tls_layer`]).
 	pub enabled: Option<bool>,
 	/// Where the generated dev certificate is cached, else the user's config
 	/// directory (`DevCert`).
-	pub dev_cert_dir: Option<SmolStr>,
+	pub dev_cert_dir: Option<SmolPath>,
 }
 
 impl Default for Tls {
@@ -96,7 +96,7 @@ impl Tls {
 						tls.enabled = enabled;
 					}
 					if let Some(dir) = dir {
-						tls.dev_cert_dir = Some(dir.into());
+						tls.dev_cert_dir = Some(dir);
 					}
 				}
 			})

@@ -30,8 +30,8 @@ scene = ["beet/scene"]
 qrcode = ["dep:qrcode", "dep:image"]
 # Offline geoip country lookup for analytics, so a served/deployed site derives a
 # visitor country (needs a `country.mmdb` in `assets/databases/`). Opt-in, so a
-# plain dev build never links `maxminddb`. Deployed via `<BeetBinaryBuild
-# features="..,geoip"/>` in the site entry.
+# plain dev build never links `maxminddb`. Deployed via the `features` of the
+# site entry's `beet-site-server` `<Runtime>`.
 geoip = ["beet/geoip"]
 # `SqliteStore`: a database file as a store, and the in-memory database a
 # `TableArchive` builds, so a job archiving cold rows (the analytics rollup)

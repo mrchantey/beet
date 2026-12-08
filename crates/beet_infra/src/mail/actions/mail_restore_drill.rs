@@ -21,10 +21,6 @@ pub enum SnapshotSource {
 }
 
 impl MailRestoreDrill {
-	/// The stage a drill proves by default, ie the one carrying real mail.
-	pub const SOURCE_STAGE: &'static str = "prod";
-
-
 	/// Where the snapshot is staged on the box. Under the service account's own
 	/// directory rather than `/tmp`, so it inherits the same ownership as
 	/// everything else the box holds.
@@ -112,8 +108,8 @@ impl MailRestoreDrill {
 pub async fn MailRestoreDrill(
 	/// The stage whose backups are restored, ie the one being proven
 	/// recoverable.
-	#[field(default = Self::SOURCE_STAGE)]
-	source_stage: SmolStr,
+	#[field(default = StageName::PROD)]
+	source_stage: StageName,
 	/// The mail domain the restored account belongs to, ie one the SOURCE
 	/// stage serves.
 	///
@@ -596,7 +592,7 @@ mod tests {
 	#[beet_core::test]
 	fn the_drill_reads_the_source_stage_and_the_source_domain() {
 		let (stack, _deployment, _dir) = ResolvedStack::default_local();
-		let source = stack.clone().with_stage("prod");
+		let source = stack.clone().with_stage(StageName::PROD);
 		AccountPlan::secret_ref(
 			"mail",
 			"probe",

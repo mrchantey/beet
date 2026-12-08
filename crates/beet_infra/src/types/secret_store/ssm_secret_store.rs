@@ -431,7 +431,7 @@ mod test {
 
 	fn stack() -> ResolvedStack {
 		Stack::new("beetmash")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default())
 			.with_aws_region("ap-southeast-2")
 	}
@@ -505,7 +505,7 @@ mod test {
 		store.region().unwrap().as_str().xpect_eq("ap-southeast-2");
 		// a rescope keeps the region and composes the other stack's names
 		let drill = Stack::new("beetmash")
-			.with_stage("drill")
+			.with_stage(StageName::parse("drill").unwrap())
 			.resolve(&PackageConfig::default());
 		store
 			.for_scope(&drill.secret_scope())

@@ -293,7 +293,7 @@ pub(crate) mod tests {
 		let export = world.spawn_empty().id();
 		let root = world
 			.spawn((
-				Stack::new("mail").with_stage("prod"),
+				Stack::new("mail").with_stage(StageName::PROD),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("store.toml")),
@@ -505,7 +505,7 @@ pub(crate) mod tests {
 		let mut world = infra_world();
 		let root = world
 			.spawn((
-				Stack::new("mail").with_stage("dev"),
+				Stack::new("mail").with_stage(StageName::DEV),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("store.toml")),

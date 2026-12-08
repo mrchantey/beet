@@ -29,10 +29,10 @@ impl ContainerEngine {
 /// Builds and pushes a container image to ECR for Fargate deployment: the
 /// runtime the stage serves ([`ServedRelease`]), its blob fetched from the
 /// package store and verified by its cid, tagged by that cid so an unchanged
-/// runtime is the same image, and a [`FargateBlock`] sibling for the ECR
-/// repository name and the `CMD` bootstrap config.
+/// runtime is the same image, and the stack's one [`FargateBlock`] for the
+/// ECR repository name and the `CMD` bootstrap config.
 ///
-/// The image `CMD` is not configured here: it is rendered from the sibling
+/// The image `CMD` is not configured here: it is rendered from the
 /// [`FargateBlock`]'s [`BootstrapConfig`], so the deployed binary's argv and the
 /// task definition's env come from one declaration, the release it runs riding
 /// the task's env. Declared after the [`PackagePush`] publishing the release.
@@ -56,42 +56,32 @@ pub async fn BuildDockerImage(
 		.with_state::<StackQuery, _>(|entity, query| query.resolve(entity))
 		.await?;
 
-	// the sibling block
+	// the stack's one Fargate service
 	let block = cx
 		.caller
-		.with_state::<(Query<&ChildOf>, Query<&Children>, Query<&FargateBlock>), _>(
-			|entity, (child_of_q, children_q, block_q)| -> Result<_> {
-				let parent = child_of_q
-					.get(entity)
-					.map(|child_of| child_of.parent())
-					.map_err(|_| bevyhow!("no parent found"))?;
-				children_q
-					.get(parent)
-					.map_err(|_| bevyhow!("parent has no children"))?
-					.iter()
-					.find_map(|child| block_q.get(child).ok().cloned())
-					.ok_or_else(|| {
-						bevyhow!("no FargateBlock found in siblings")
-					})
+		.with_state::<(StackQuery, Query<&FargateBlock>), _>(
+			|entity, (stacks, blocks)| -> Result<_> {
+				let declared = stacks
+					.declared(entity)?
+					.into_iter()
+					.filter_map(|child| blocks.get(child).ok().cloned())
+					.collect::<Vec<_>>();
+				match declared.as_slice() {
+					[block] => block.clone().xok(),
+					[] => bevybail!("the stack declares no `<FargateBlock/>`"),
+					_ => bevybail!(
+						"the stack declares several `<FargateBlock/>`s, and \
+						 an image is one service's"
+					),
+				}
 			},
 		)
 		.await??;
 
 	// the runtime's blob, exactly the bytes the release names
-	let (_, blob) =
-		served.runtime(Platform::LinuxX64, block.runtime().as_ref())?;
-	let bytes = BlobStore::from_uri(served.store())?
-		.get(&ServedRelease::blob_key(&blob))
+	let (blob, bytes) = served
+		.runtime_bytes(Platform::LinuxX64, block.runtime().as_ref())
 		.await?;
-	let found = Cid::new(blob.cid.codec(), &bytes);
-	if found != blob.cid {
-		bevybail!(
-			"{} names the runtime blob {}, but the store answers bytes \
-			 hashing to {found}",
-			served.describe(),
-			blob.cid
-		);
-	}
 	info!("building docker image for {}", served.describe());
 
 	// setup dockerfile directory

@@ -42,7 +42,10 @@ pub async fn WasmRuntime(
 		|platform| platform == Platform::Browser,
 	)
 	.await?;
-	info!("{}", RuntimeBuild::default().build(&dir, &runtimes).await?);
+	// built outside the log line: a disabled level never evaluates its
+	// arguments, so a build inside one would never run
+	let report = RuntimeBuild::default().build(&dir, &runtimes).await?;
+	info!("{report}");
 	Pass(cx.input).xok()
 }
 

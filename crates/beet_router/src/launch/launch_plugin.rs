@@ -107,7 +107,7 @@ fn load_entry(world: &mut World) {
 				.and_then(|resolved| {
 					resolved.pinned(match forwards_argv {
 						true => None,
-						false => config.package_cid.as_deref(),
+						false => config.package_cid.as_ref(),
 					})
 				}) {
 				Ok(resolved) => resolved,

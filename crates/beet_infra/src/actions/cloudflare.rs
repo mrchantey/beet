@@ -10,13 +10,14 @@
 //!
 //! Live deploy needs `CLOUDFLARE_API_TOKEN` in the environment and a
 //! `{CloudflareAccount("..")}` on the stack or an ancestor, and nothing else:
-//! the R2 data-plane pair the container reads the site with ([`S3Store::r2`])
-//! and the teardown empties the bucket with is DERIVED from that same token
-//! ([`CloudflareAccess::r2_credentials`]), never held as a second credential.
-//! The Worker path needs no pair at all to deploy (native `worker::Bucket`
-//! binding). Each action declares the groups its calls need on itself
-//! ([`CloudflareAccess`]), which is also how it reaches the token. All commands
-//! are `--dry-run`-able; see each example's module doc.
+//! the R2 data-plane pair a deploy publishes the release with
+//! ([`PackageStoreDecl::reach`]), the container reads it with
+//! ([`S3Store::r2`]) and the teardown empties the bucket with is DERIVED from
+//! that same token ([`CloudflareAccess::r2_credentials`]), never held as a
+//! second credential. The Worker reads its bucket through the native
+//! `worker::Bucket` binding. Each action declares the groups its calls need
+//! on itself ([`CloudflareAccess`]), which is also how it reaches the token.
+//! All commands are `--dry-run`-able; see each example's module doc.
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
@@ -43,30 +44,69 @@ fn container_app_name(worker_name: &str) -> String {
 
 // ───────────────────────────── shared wrangler helpers ─────────────────────
 
-/// Create an R2 bucket, treating an "already exists" failure as success so
-/// `deploy` is idempotent.
-async fn wrangler_r2_create(access: &CloudflareAccess, bucket: &str) -> Result {
+/// `<CloudflareBucketEnsure/>`: create the R2 bucket of the stack's package
+/// store, the Cloudflare counterpart of a storage layer apply, so the
+/// [`PackagePush`] after it has a bucket to publish into. Idempotent: an
+/// existing bucket is left as it is. The bucket is the one the package
+/// store's declaration ([`CloudflareWorkerBlock`],
+/// [`CloudflareContainerBlock`]) grants object write over.
+#[action]
+#[derive(Debug, Default, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(CloudflareAccess = CloudflareAccess::new::<Self>(&[
+	TokenPermission::ACCOUNT_SETTINGS_READ,
+	TokenPermission::WORKERS_R2_STORAGE_WRITE,
+]))]
+pub async fn CloudflareBucketEnsure(
+	cx: ActionContext<Request>,
+) -> Result<Outcome<Request, Response>> {
+	let access = CloudflareAccess::resolve(&cx.caller).await?;
+	let bucket = cx
+		.caller
+		.with_state::<(
+			PackageStoreQuery,
+			Query<&CloudflareAccess>,
+			Query<EntityRef>,
+		), _>(
+			|entity, (package_stores, declared, entities)| -> Result<_> {
+				let decl = package_stores.get(entity)?;
+				declared
+					.get(decl.entity())
+					.ok()
+					.and_then(|declared| {
+						declared.bucket(entities.get(decl.entity()).ok()?)
+					})
+					.ok_or_else(|| {
+						bevyhow!(
+							"the package store `{}` is no R2 bucket: declare a \
+							 `<CloudflareWorkerBlock/>` or \
+							 `<CloudflareContainerBlock/>`",
+							decl.root()
+						)
+					})
+			},
+		)
+		.await??;
 	info!("ensuring R2 bucket `{bucket}`");
 	// `run_async` errors on a non-zero exit, folding wrangler's stderr into the
 	// error message, so match on that: `10004` / "already exists" / "already
 	// owned" are the idempotent cases (the bucket is already there and ours).
 	match access
 		.wrangler()
-		.with_args(["r2", "bucket", "create", bucket])
+		.with_args(["r2", "bucket", "create", bucket.as_str()])
 		.run_async()
 		.await
 	{
-		Ok(_) => Ok(()),
-		Err(err) => {
-			let message = err.to_string();
-			if message.contains("already") || message.contains("10004") {
-				info!("R2 bucket `{bucket}` already exists");
-				Ok(())
-			} else {
-				Err(err)
-			}
+		Ok(_) => {}
+		Err(err)
+			if err.to_string().contains("already")
+				|| err.to_string().contains("10004") =>
+		{
+			info!("R2 bucket `{bucket}` already exists");
 		}
+		Err(err) => return Err(err),
 	}
+	Pass(cx.input).xok()
 }
 
 /// The [`CloudflareAccount`] the action's entity resolves by ancestry, an
@@ -109,12 +149,13 @@ async fn sibling<T: Component + Clone>(
 
 // ───────────────────────────── container deploy ────────────────────────────
 
-/// Deploy the native `beet` binary to Cloudflare Containers: build the project
-/// (Dockerfile + worker shim + `wrangler.jsonc`), ensure the R2 bucket, then
-/// `wrangler deploy` (which builds + pushes the image to Cloudflare's managed
-/// registry and deploys the fronting Worker). Reads the sibling
-/// [`CloudflareContainerBlock`], and runs the package's native runtime as
-/// the [`NativeRuntime`] before it built it.
+/// Deploy the release the sibling [`CloudflareContainerBlock`] serves to
+/// Cloudflare Containers: its `linux-x64` runtime baked into the image, booting
+/// the release pinned to its cid. Writes the project (Dockerfile, worker shim,
+/// `wrangler.jsonc`), then `wrangler deploy`, which
+/// builds and pushes the image to Cloudflare's managed registry and deploys
+/// the fronting Worker. Declare it after the [`PackagePush`] publishing the
+/// release.
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -128,36 +169,26 @@ async fn sibling<T: Component + Clone>(
 	TokenPermission::WORKERS_SCRIPTS_WRITE,
 ]))]
 pub async fn CloudflareContainerDeployAction(
-	/// The package whose native runtime the container runs, workspace
-	/// relative.
-	#[field(required)]
-	package: WsPath,
-	/// The runtime it runs, the package's one `linux-x64` runtime when
-	/// absent.
+	/// The runtime the container runs, the release's entry runtime for
+	/// `linux-x64` when absent.
 	#[field]
 	runtime: Option<RuntimeName>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
 	let block = sibling::<CloudflareContainerBlock>(&cx).await?;
-	let binary = RuntimeBuild::built(
-		&cx.world(),
-		&package.into_abs(),
-		Platform::LinuxX64,
-		runtime.as_ref(),
-	)
-	.await?;
+	let served = served_or_err(&cx).await?;
+	let (_, binary) = served
+		.runtime_bytes(Platform::LinuxX64, runtime.as_ref())
+		.await?;
 
-	// the R2 endpoint the container's `S3Store::r2` reads through, at the
-	// account the stack declares; the account is also what addresses the
-	// managed registry on deploy.
+	// the account is what addresses the managed registry on deploy, and the
+	// R2 pair the container reads its bucket with
 	let account = cloudflare_account(&cx).await?;
-	let endpoint = account.r2_endpoint();
-
 	let dir = wrangler_ext::project_dir(block.name())?;
 	let binary_name = "beet";
-	std::fs::copy(&binary, dir.join(binary_name))?;
-	write_container_dockerfile(&dir, binary_name, &block, &endpoint)?;
+	fs_ext::write(dir.join(binary_name), &binary)?;
+	write_container_dockerfile(&dir, binary_name, &block, &served)?;
 	write_container_worker_js(&dir, &block)?;
 	write_container_wrangler(&dir, &block)?;
 	write_container_package_json(&dir)?;
@@ -167,32 +198,46 @@ pub async fn CloudflareContainerDeployAction(
 	// `wrangler deploy` bundles `worker.js`, whose `@cloudflare/containers` import
 	// is resolved from `node_modules`, so install deps before deploying.
 	npm_install(&dir).await?;
-	wrangler_r2_create(&access, block.bucket()).await?;
 	// upload the R2 keys as real Worker secrets with this version (`.dev.vars` is
 	// otherwise local-only), so the container's `this.env.R2_*` reads resolve.
 	wrangler_ext::deploy(&access, &dir, secrets_file.as_deref()).await?;
-	info!("deployed container worker `{}`", block.name());
+	info!(
+		"deployed container worker `{}` serving {}",
+		block.name(),
+		served.describe()
+	);
 	Pass(cx.input).xok()
 }
 
-/// The Dockerfile: the native `beet` binary on debian-slim, serving http on the
-/// container port. The site is pulled from R2 at boot, not baked in: the `CMD`
-/// renders the block's argv-channel [`BootstrapConfig`] (the R2 store uri and the
-/// `--server` selection, both known at deploy time), so deploy config reaches the
-/// binary as argv; only the R2 credentials stay env (SDK convention, injected by
-/// the fronting Worker).
+/// The release the stack's package store serves, refused where it serves
+/// none: a Cloudflare deploy declares its [`PackagePush`] first.
+async fn served_or_err(cx: &ActionContext<Request>) -> Result<ServedRelease> {
+	ServedRelease::ensure(&cx.caller).await?.ok_or_else(|| {
+		bevyhow!(
+			"the stack's package store serves no release to deploy: declare a \
+			 `<PackagePush package=\"..\"/>` before this step"
+		)
+	})
+}
+
+/// The Dockerfile: the release's native runtime on debian-slim, serving http
+/// on the container port. The package is read from R2 at boot, not baked in:
+/// the `CMD` renders the release's argv-channel [`BootstrapConfig`] (its
+/// package uri and cid) and the `--server` selection, so deploy config
+/// reaches the binary as argv; only the R2 credentials stay env (SDK
+/// convention, injected by the fronting Worker).
 fn write_container_dockerfile(
 	dir: &AbsPath,
 	binary_name: &str,
 	block: &CloudflareContainerBlock,
-	endpoint: &str,
+	served: &ServedRelease,
 ) -> Result {
 	let port = block.port();
 	// the port is driven by the served site's markup `HttpServer{port}` (the
 	// binary loads it from R2 at boot), so the container only needs to EXPOSE it.
 	// A real JSON array, so the encoding is correct by construction.
 	let cmd = block
-		.cmd_bootstrap(endpoint)
+		.cmd_bootstrap(served)
 		.to_cmd_json("/app", block.exec_route())?;
 	let dockerfile = format!(
 		"FROM debian:bookworm-slim\n\
@@ -424,16 +469,18 @@ fn fmt_bytes(bytes: u64) -> String {
 
 // ───────────────────────────── worker deploy ───────────────────────────────
 
-/// Deploy `beet-cli` (wasm) as a Cloudflare Worker: build the artifacts, write
-/// `wrangler.jsonc` pointing `main` at them plus the R2 binding, ensure the R2
-/// bucket, then `wrangler deploy` (an upload of what was just built, no
-/// further compile). Reads the sibling [`CloudflareWorkerBlock`].
+/// Deploy `beet-cli` (wasm) as a Cloudflare Worker booting the release its
+/// stack's package store serves: build the artifacts, write `wrangler.jsonc`
+/// pointing `main` at them plus the R2 binding and the release in its `vars`,
+/// then `wrangler deploy` (an upload of what was just built, no further
+/// compile). Reads the sibling [`CloudflareWorkerBlock`],
+/// and runs after the [`PackagePush`] publishing the release, so a new
+/// release is a new deploy of its vars, as a function's environment is.
 ///
-/// The build belongs to the step that uploads it, as [`TofuApply`] builds each
-/// [`BuildArtifact`] before reading it: an earlier `build` (or a stale copy)
-/// is never reused. The artifact is produced from the `beet-cli` crate
-/// (`--features cloudflare`) by `worker-build` in [`build_worker_artifacts`],
-/// so this action carries no separate [`BuildArtifact`].
+/// The build belongs to the step that uploads it: an earlier `build` (or a
+/// stale copy) is never reused. The artifact is produced from the `beet-cli`
+/// crate (`--features cloudflare`) by `worker-build` in
+/// [`build_worker_artifacts`].
 #[action]
 #[derive(Default, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -451,6 +498,7 @@ pub async fn CloudflareWorkerDeployAction(
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
 	let start = Instant::now();
 	let block = sibling::<CloudflareWorkerBlock>(&cx).await?;
+	let served = served_or_err(&cx).await?;
 	build_worker_artifacts().await?;
 	let dir = wrangler_ext::project_dir(block.name())?;
 	let objects = table_object_bindings(&cx).await?;
@@ -461,20 +509,20 @@ pub async fn CloudflareWorkerDeployAction(
 		&objects,
 	)?;
 
-	wrangler_r2_create(&access, block.bucket()).await?;
 	wrangler_ext::deploy(&access, &dir, None).await?;
 	info!(
-		"deployed wasm worker `{}` in {}",
+		"deployed wasm worker `{}` serving {} in {}",
 		block.name(),
+		served.describe(),
 		time_ext::pretty_print_duration(start.elapsed()),
 	);
 	Pass(cx.input).xok()
 }
 
-/// The Worker's `vars`: the boot config the deploy bakes, ie the stack's package
-/// store read as a source directory ([`PackageStoreQuery::source_bootstrap`],
-/// the block itself) under the names the runtime parses; then the block's
-/// own, resolved against the request.
+/// The Worker's `vars`: the boot config the deploy bakes, ie the release its
+/// package store serves pinned to its cid ([`PackageStoreQuery::bootstrap`]),
+/// read through the binding the block names, under the names the runtime
+/// parses; then the block's own, resolved against the request.
 async fn worker_vars(
 	cx: &ActionContext<Request>,
 	block: &CloudflareWorkerBlock,
@@ -482,7 +530,7 @@ async fn worker_vars(
 	let mut vars = cx
 		.caller
 		.with_state::<PackageStoreQuery, _>(|entity, package_stores| {
-			package_stores.source_bootstrap(entity)
+			package_stores.bootstrap(entity)
 		})
 		.await??
 		.to_env()
@@ -600,228 +648,6 @@ fn worker_wrangler_json(
 		)?;
 	}
 	config.to_json_pretty().xok()
-}
-
-// ───────────────────────────── R2 site sync ────────────────────────────────
-
-/// Publishes a local site directory to an R2 bucket with one [`BlobSync`]
-/// over R2's S3 endpoint, as the S3 pair the deploy token derives
-/// ([`CloudflareAccess::r2_credentials`]), timing the publish (the headline
-/// the `bench` verb measures against a full redeploy). Uploads what changed
-/// and never deletes.
-///
-/// Over the S3 api rather than `wrangler r2 object put` because only S3
-/// accepts the bucket-scoped object group, so the deploy token holds object
-/// write on exactly this bucket and nothing account-wide: no other bucket's
-/// objects, and no bucket's configuration (its lock among it).
-#[action]
-#[derive(Debug, Default, Component, Reflect)]
-#[reflect(Component, Default)]
-#[require(CloudflareAccess = CloudflareAccess::new::<Self>(&[
-	TokenPermission::BUCKET_ITEM_WRITE,
-])
-.with_bucket(|entity| entity.get::<Self>().map(|sync| sync.bucket.clone())))]
-pub async fn CloudflareR2Sync(
-	/// Local directory to publish (cwd-relative), eg `examples/beetmania`.
-	#[field]
-	local_dir: SmolPath,
-	/// Target R2 bucket.
-	#[field]
-	bucket: SmolStr,
-	/// Optional R2 key prefix: each uploaded key becomes `<prefix>/<key>`
-	/// instead of `<key>`, mounting a local directory under a sub-path of the
-	/// bucket. Absent uploads to the bucket root.
-	#[field]
-	prefix: Option<FwdPath>,
-	cx: ActionContext<Request>,
-) -> Result<Outcome<Request, Response>> {
-	let access = CloudflareAccess::resolve(&cx.caller).await?;
-	let account = cloudflare_account(&cx).await?;
-	let start = Instant::now();
-	sync_dir_to_r2(
-		&access,
-		&account,
-		local_dir.as_str(),
-		&bucket,
-		prefix.as_ref().map(|prefix| prefix.as_str()),
-	)
-	.await?;
-	info!(
-		"synced site in {} (live on the next fetch)",
-		time_ext::pretty_print_duration(start.elapsed()),
-	);
-	Pass(cx.input).xok()
-}
-
-impl CloudflareR2Sync {
-	/// Publish `local_dir` to `bucket` at the bucket root.
-	pub fn new(
-		local_dir: impl Into<SmolPath>,
-		bucket: impl Into<SmolStr>,
-	) -> Self {
-		Self {
-			local_dir: local_dir.into(),
-			bucket: bucket.into(),
-			prefix: None,
-		}
-	}
-}
-
-/// Sync `local_dir` into `bucket` as the deploy token's derived S3 pair,
-/// uploading what changed and deleting nothing, so a deploy only ever adds
-/// and replaces. Shared by
-/// [`CloudflareR2Sync`] and [`CloudflareBench`].
-///
-/// `local_dir` is resolved relative to the cwd (like `--entry`), not the
-/// workspace: the site is the user's, and a deploy `.bsx` may be run from a
-/// different repo than the beet workspace that holds the Worker source.
-///
-/// `prefix`, when set, is prepended to every key (`<prefix>/<key>`), so a
-/// directory can mount under a bucket sub-path (eg workspace `assets/` under
-/// the site's `assets/` prefix). `None` syncs to the bucket root.
-async fn sync_dir_to_r2(
-	access: &CloudflareAccess,
-	account: &CloudflareAccount,
-	local_dir: &str,
-	bucket: &str,
-	prefix: Option<&str>,
-) -> Result {
-	let root = AbsPath::new(local_dir)?;
-	let (access_key, secret_key) = access.r2_credentials(account.id()).await?;
-	let store = S3Store::r2(account.id(), bucket)
-		.with_credentials(AwsCredentials::new(access_key, secret_key));
-	let store = match prefix {
-		Some(prefix) => store.with_subdir(FwdPath::new(prefix)?),
-		None => store,
-	};
-	info!("syncing {root} to {}", store.s3_uri());
-	let report = BlobSync::new(
-		BlobStore::new(FsStore::new(root)),
-		BlobStore::new(store),
-	)
-	.run()
-	.await?;
-	info!("{report}");
-	Ok(())
-}
-
-// ───────────────────────────── bench ───────────────────────────────────────
-
-/// Benchmarks the two ways to change a deployed Worker's behavior: an R2 `sync`
-/// (publish the site, served on the next fetch via the Worker's per-request
-/// version check) versus a full Worker rebuild + redeploy. Prints a side-by-side
-/// comparison: the headline of the infra demo.
-///
-/// Times an R2 `sync` (and, with a `url`, how soon the live Worker serves it)
-/// against a full rebuild + redeploy, then prints the comparison.
-#[action]
-#[derive(Debug, Default, Component, Reflect)]
-#[reflect(Component, Default)]
-// times a redeploy against an R2 sync, so it asks for both paths
-#[require(CloudflareAccess = CloudflareAccess::new::<Self>(&[
-	TokenPermission::ACCOUNT_SETTINGS_READ,
-	TokenPermission::WORKERS_R2_STORAGE_WRITE,
-	TokenPermission::WORKERS_ROUTES_WRITE,
-	TokenPermission::WORKERS_SCRIPTS_WRITE,
-]))]
-pub async fn CloudflareBench(
-	/// Worker name, redeployed to time the full-redeploy path.
-	#[field]
-	name: SmolStr,
-	/// R2 bucket the site is published to.
-	#[field]
-	bucket: SmolStr,
-	/// Local site directory published on the sync path (cwd-relative).
-	#[field]
-	local_dir: SmolPath,
-	/// Optional live Worker URL; when set, the sync path also polls it until it
-	/// serves a 200, timing how soon the fresh site is live.
-	#[field]
-	url: Option<SmolStr>,
-	cx: ActionContext<Request>,
-) -> Result<Outcome<Request, Response>> {
-	let access = CloudflareAccess::resolve(&cx.caller).await?;
-	let account = cloudflare_account(&cx).await?;
-	// sync path: publish the site to R2; the Worker serves it on the next fetch.
-	let sync_start = Instant::now();
-	sync_dir_to_r2(&access, &account, local_dir.as_str(), &bucket, None)
-		.await?;
-	let sync_elapsed = sync_start.elapsed();
-
-	// with a url, also time how soon the live Worker serves the fresh site.
-	let live_elapsed = match &url {
-		Some(url) => Some(poll_until_ok(url.as_str(), sync_start).await?),
-		None => None,
-	};
-
-	// redeploy path: a full wasm rebuild + Worker redeploy.
-	let redeploy_start = Instant::now();
-	build_worker_artifacts().await?;
-	let block =
-		CloudflareWorkerBlock::new(name.clone()).with_bucket(bucket.clone());
-	let dir = wrangler_ext::project_dir(&name)?;
-	write_worker_wrangler(
-		&dir,
-		&block,
-		&worker_vars(&cx, &block).await?,
-		&table_object_bindings(&cx).await?,
-	)?;
-	wrangler_ext::deploy(&access, &dir, None).await?;
-	let redeploy_elapsed = redeploy_start.elapsed();
-
-	let speedup = redeploy_elapsed.as_secs_f64() / sync_elapsed.as_secs_f64();
-	cross_log!("\nupdate worker behavior — sync vs full redeploy");
-	cross_log!(
-		"  sync (R2 publish):       {}",
-		time_ext::pretty_print_duration(sync_elapsed)
-	);
-	if let Some(live_elapsed) = live_elapsed {
-		cross_log!(
-			"  first fresh fetch:       {}",
-			time_ext::pretty_print_duration(live_elapsed)
-		);
-	}
-	cross_log!(
-		"  full rebuild + redeploy: {}",
-		time_ext::pretty_print_duration(redeploy_elapsed)
-	);
-	cross_log!("  → sync is {speedup:.0}x faster\n");
-	Pass(cx.input).xok()
-}
-
-impl CloudflareBench {
-	/// Bench publishing `local_dir` to `bucket` against redeploying `name`.
-	pub fn new(
-		name: impl Into<SmolStr>,
-		bucket: impl Into<SmolStr>,
-		local_dir: impl Into<SmolPath>,
-	) -> Self {
-		Self {
-			name: name.into(),
-			bucket: bucket.into(),
-			local_dir: local_dir.into(),
-			url: None,
-		}
-	}
-}
-
-/// Poll `url` until it serves a 200, returning how long after `since` that took.
-/// Bounded so an unreachable Worker fails the bench instead of hanging.
-///
-/// Open-coded rather than through `poll_ext`: [`CloudflareBench`] awaits this
-/// from an `#[action]`, whose future must be `Send`, and an `async ||` probe
-/// borrowing `url` makes that obligation higher-ranked (rustc's
-/// "higher-ranked lifetime error").
-async fn poll_until_ok(url: &str, since: Instant) -> Result<Duration> {
-	for _ in 0..100 {
-		if let Ok(res) = Request::get(url).send().await
-			&& res.status().is_ok()
-		{
-			return since.elapsed().xok();
-		}
-		time_ext::sleep(Duration::from_millis(100)).await;
-	}
-	bevybail!("worker at {url} did not serve a 200 within the bench window");
 }
 
 // ───────────────────────────── watch + destroy ─────────────────────────────
@@ -1047,7 +873,7 @@ async fn empty_bucket(
 	let (access_key, secret_key) = access.r2_credentials(account.id()).await?;
 	info!("emptying all objects from r2://{bucket}");
 	// an already-deleted bucket has nothing to empty, so a repeat teardown is
-	// idempotent (mirrors `wrangler_r2_create`'s "already exists")
+	// idempotent (mirrors `CloudflareBucketEnsure`'s "already exists")
 	let removed = S3Store::r2(account.id(), bucket)
 		.with_credentials(AwsCredentials::new(access_key, secret_key))
 		.clear()
@@ -1059,24 +885,6 @@ async fn empty_bucket(
 #[cfg(test)]
 mod test {
 	use super::*;
-
-	/// The R2 sync asks for object write and names its own bucket for it, so
-	/// the deploy token is granted that bucket's objects and nothing
-	/// account-wide.
-	#[beet_core::test]
-	fn the_sync_names_its_bucket() {
-		let mut world = World::new();
-		let sync = world
-			.spawn(CloudflareR2Sync::new("examples/beetmania", "site"))
-			.id();
-		let access = CloudflareAccess::of(world.entity(sync)).unwrap();
-		access
-			.permissions()
-			.xpect_eq(&[TokenPermission::BUCKET_ITEM_WRITE][..]);
-		access
-			.bucket(world.entity(sync))
-			.xpect_eq(Some(SmolStr::from("site")));
-	}
 
 	/// A declared host lands as a wrangler custom domain, so wrangler creates
 	/// its record and certificate. Without one the key is absent entirely: an
@@ -1103,30 +911,32 @@ mod test {
 	}
 
 	/// The bucket is bound under the block's binding, and the `vars` carry the
-	/// package store as `BEET_PACKAGE=r2://<binding>`, so the Worker boots from the
-	/// same binding wrangler bound.
+	/// release read through that binding, pinned to its cid, so the Worker boots
+	/// the release from the same binding wrangler bound.
 	#[beet_core::test]
-	fn binds_the_bucket_and_bakes_the_package_store() {
+	async fn binds_the_bucket_and_bakes_the_release() {
 		let block = CloudflareWorkerBlock::new("hello")
 			.with_bucket("hello-site")
 			.with_binding("SITE");
-		let vars = BootstrapConfig {
-			package: Some(
-				block
-					.store_uri(&Stack::default().resolve(&default()))
-					.unwrap(),
-			),
-			..default()
-		}
-		.to_env()
-		.into_iter()
-		.collect();
+		let served = ServedRelease::test_at(
+			block
+				.store_uri(&Stack::default().resolve(&default()))
+				.unwrap(),
+		)
+		.await;
+		let vars = served.bootstrap().to_env().into_iter().collect();
 		worker_wrangler_json(&block, "index.js", &vars, &[])
 			.unwrap()
 			.as_str()
 			.xpect_contains("\"binding\": \"SITE\"")
 			.xpect_contains("\"bucket_name\": \"hello-site\"")
-			.xpect_contains("\"BEET_PACKAGE\": \"r2://SITE\"");
+			.xpect_contains(
+				"\"BEET_PACKAGE\": \"at://did:web:localhost/todos@1.0.0?pds=r2://SITE\"",
+			)
+			.xpect_contains(&format!(
+				"\"BEET_PACKAGE_CID\": \"{}\"",
+				served.record().cid
+			));
 	}
 
 	/// Each table object namespace is bound to the one class, made a SQLite

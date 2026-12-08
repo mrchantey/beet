@@ -65,7 +65,9 @@ pub struct LambdaBlock {
 	#[set_with(unwrap_option, into)]
 	exec_route: Option<SmolStr>,
 	/// What the runtime is launched with beyond the release it runs, ie the
-	/// servers it boots, written into the function's environment.
+	/// servers it boots: its argv half on the zip's `bootstrap` script, where
+	/// a request rank knob (`--server`) reaches the route it starts, the rest
+	/// in the function's environment.
 	#[serde(default)]
 	bootstrap: BootstrapConfig,
 }
@@ -101,13 +103,48 @@ impl LambdaBlock {
 	}
 
 	/// The function's code, a zip of the runtime `blob` in the deploy's work
-	/// directory, ie `target/infra/beet-site/lambda/rollup/<cid>.zip`: named
-	/// by the build's cid, so a release whose runtime did not change uploads
+	/// directory beside its [`bootstrap_script`](Self::bootstrap_script), ie
+	/// `target/infra/beet-site/lambda/rollup/<cid>-<script digest>.zip`: named
+	/// by both, so a release whose runtime and launch did not change uploads
 	/// the same zip and the function is not updated ([`prepare`]).
 	///
+	/// ## Errors
+	/// Errors as [`bootstrap_script`](Self::bootstrap_script) does.
+	///
 	/// [`prepare`]: Self::prepare
-	pub fn code_path(&self, work_dir: &AbsPath, blob: &BlobRef) -> AbsPath {
-		work_dir.join(format!("lambda/{}/{}.zip", self.label, blob.cid))
+	pub fn code_path(
+		&self,
+		work_dir: &AbsPath,
+		blob: &BlobRef,
+	) -> Result<AbsPath> {
+		let script =
+			digest_ext::stable_u64(self.bootstrap_script()?.as_bytes());
+		work_dir
+			.join(format!(
+				"lambda/{}/{}-{script:016x}.zip",
+				self.label, blob.cid
+			))
+			.xok()
+	}
+
+	/// The zip's `bootstrap` script: the runtime exec'd with the argv half
+	/// of the block's [`bootstrap`](Self::bootstrap), then its
+	/// [`exec_route`](Self::exec_route), ie `exec /var/task/beet
+	/// --server=http serve`. A request rank knob reaches the route it starts
+	/// only on argv: from the environment it filters the entry's root, so a
+	/// `CliServer` entry declines its own start.
+	///
+	/// ## Errors
+	/// Errors when a knob cannot be rendered into an exec line.
+	pub fn bootstrap_script(&self) -> Result<String> {
+		let (argv, _) = self.bootstrap.clone().split_channels();
+		let args = argv
+			.to_argv()?
+			.into_iter()
+			.chain(self.exec_route.iter().cloned())
+			.map(|arg| format!(" {arg}"))
+			.collect::<String>();
+		format!("#!/bin/sh\nexec /var/task/beet{args}\n").xok()
 	}
 
 	/// An interpolated reference to the function's arn, ie what an invoker
@@ -213,7 +250,7 @@ impl LambdaBlock {
 		};
 		let (_, blob) =
 			served.runtime(Platform::LinuxX64, self.runtime.as_ref())?;
-		let path = self.code_path(work_dir, &blob);
+		let path = self.code_path(work_dir, &blob)?;
 		let hash = match fs_ext::exists(&path)? {
 			#[cfg(feature = "deploy")]
 			true => {
@@ -258,37 +295,22 @@ impl LambdaBlock {
 				},
 			)
 			.await??;
-		let store = BlobStore::from_uri(served.store())?;
 		for (block, dir) in functions {
 			let (_, blob) =
 				served.runtime(Platform::LinuxX64, block.runtime.as_ref())?;
-			let zip = block.code_path(&dir, &blob);
+			let zip = block.code_path(&dir, &blob)?;
 			if fs_ext::exists(&zip)? {
 				continue;
 			}
-			let bytes = store.get(&ServedRelease::blob_key(&blob)).await?;
-			let found = Cid::new(blob.cid.codec(), &bytes);
-			if found != blob.cid {
-				bevybail!(
-					"{} names the runtime blob {}, but the store answers \
-					 bytes hashing to {found}",
-					served.describe(),
-					blob.cid
-				);
-			}
+			let (_, bytes) = served
+				.runtime_bytes(Platform::LinuxX64, block.runtime.as_ref())
+				.await?;
 			let staging = dir.join(format!("lambda/{}/staging", block.label));
 			fs_ext::remove(&staging).ok();
 			fs_ext::write(staging.join("beet"), &bytes)?;
 			fs_ext::write(
 				staging.join("bootstrap"),
-				format!(
-					"#!/bin/sh\nexec /var/task/beet{}\n",
-					block
-						.exec_route
-						.as_ref()
-						.map(|route| format!(" {route}"))
-						.unwrap_or_default()
-				),
+				block.bootstrap_script()?,
 			)?;
 			// the two zipped executable with their dates pinned, so the
 			// bytes are the binary's and the script's alone
@@ -442,7 +464,8 @@ impl LambdaBlock {
 								// declared `<DynamoTableBlock/>` resolves to a
 								// workspace directory inside the container.
 								service_access: ServiceAccess::Remote,
-								..self.bootstrap.clone()
+								// the argv half rides the zip's script
+								..self.bootstrap.clone().split_channels().1
 							};
 							for (key, value) in runtime.to_env() {
 								vars.insert(key, value.to_string().into());
@@ -772,6 +795,34 @@ mod tests {
 	/// a table and rewrites every row in it would otherwise sit behind a public
 	/// url anyone could hold open. It keeps everything a function needs to run:
 	/// its role, its log group and the runtime policy its grants lower into.
+
+	/// The zip's script carries the launch's argv half, so `--server` reaches
+	/// the route the function starts, and the environment holds none of it.
+	///
+	/// REGRESSION: `BEET_SERVER=http` in the environment filtered the entry's
+	/// root `CliServer`, which declined its own start, so every invocation
+	/// of the lifecycle's function exited.
+	#[beet_core::test]
+	fn the_script_carries_the_argv_half() {
+		let block = LambdaBlock::default()
+			.with_exec_route("serve")
+			.with_bootstrap(BootstrapConfig {
+				server: Some(ServerFilter::new("http")),
+				..default()
+			});
+		block
+			.bootstrap_script()
+			.unwrap()
+			.xpect_eq("#!/bin/sh\nexec /var/task/beet --server=http serve\n");
+		RenderScope::test_json(|parent| {
+			parent.spawn(PackageStoreBlock::test_store());
+			parent.spawn(block.clone());
+		})
+		.as_str()
+		.xnot()
+		.xpect_contains("BEET_SERVER");
+	}
+
 	#[beet_core::test]
 	fn an_invoke_only_lambda_publishes_no_endpoint() {
 		let block = LambdaBlock::default().with_http(false);
@@ -910,7 +961,7 @@ mod tests {
 	fn injects_beet_stage_env() {
 		let (stack, region) = Stack::test_local();
 		let (scope, _dir) = RenderScope::test_render_stack(
-			(stack.with_stage("prod"), region),
+			(stack.with_stage(StageName::PROD), region),
 			|parent| {
 				parent.spawn(PackageStoreBlock::test_store());
 				parent.spawn(LambdaBlock::default());

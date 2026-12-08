@@ -85,9 +85,9 @@ impl ResolvedEntry {
 	/// deploy hands its process.
 	///
 	/// ## Errors
-	/// Errors on a malformed cid, and on a pin of a source directory, which
-	/// has no record until it compiles.
-	pub fn pinned(mut self, cid: Option<&str>) -> Result<Self> {
+	/// Errors on a pin of a source directory, which has no record until it
+	/// compiles.
+	pub fn pinned(mut self, cid: Option<&Cid>) -> Result<Self> {
 		let Some(cid) = cid else {
 			return self.xok();
 		};
@@ -98,7 +98,7 @@ impl ResolvedEntry {
 				 `--package=at://<did>/<name>@<version>`"
 			);
 		}
-		self.pin = Some(Cid::parse(cid)?);
+		self.pin = Some(cid.clone());
 		self.xok()
 	}
 
@@ -222,7 +222,7 @@ fn compose_package_store(
 /// one, else the first [`ENTRY_NAMES`] match at the store's root, erroring with
 /// guidance on none. Shared by [`resolve_entry`] and a driver that heads the
 /// document between builds (the Worker's version check).
-pub async fn self_rooted_entry_name(
+async fn self_rooted_entry_name(
 	package_store: &BlobStore,
 	entry: Option<&str>,
 ) -> Result<String> {

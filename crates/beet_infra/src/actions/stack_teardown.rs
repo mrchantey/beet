@@ -207,7 +207,7 @@ mod test {
 	#[beet_core::test]
 	async fn the_sweep_is_scoped_to_the_stacks_own_labels() {
 		let stack = Stack::new("beetmash-mail")
-			.with_stage("drill")
+			.with_stage(StageName::parse("drill").unwrap())
 			.resolve(&PackageConfig::default());
 		let store = crate::types::test_support::memory_secret_store(&stack);
 		for label in ["mail-admin-password", "dkim-example-com"] {

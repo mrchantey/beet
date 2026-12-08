@@ -19,8 +19,9 @@ use beet_scene::prelude::*;
 /// none, and a compute booting from it renders no package.
 #[derive(Debug, Clone, PartialEq, Component)]
 pub struct ServedRelease {
-	/// The package store, the public repo the release is in.
-	store: StoreUri,
+	/// The package store, the public repo the release is in, as the deploy
+	/// reaches it.
+	reach: PackageStoreReach,
 	/// The package and its version.
 	package: Package,
 	/// The release record.
@@ -41,27 +42,18 @@ impl ServedRelease {
 		Did::parse(PackageLoader::LOCAL_DID).expect("a valid did")
 	}
 
-	/// The repo laid out in the package store `store`.
-	///
-	/// ## Errors
-	/// Errors when this build has no backend for the store.
-	pub fn repo(store: &StoreUri) -> Result<Pds> {
-		Pds::new(EmulatorPds::new(Self::did(), BlobStore::from_uri(store)?))
-			.xok()
-	}
-
 	/// The release `latest` names for the home package of `store`, `None`
 	/// where the store does not exist or holds no home record or no release
 	/// of it, ie it was never deployed to.
 	///
 	/// ## Errors
 	/// Errors when the store cannot be read, or a record there does not.
-	pub async fn read(store: &StoreUri) -> Result<Option<Self>> {
+	pub async fn read(reach: &PackageStoreReach) -> Result<Option<Self>> {
 		// a stage's first deploy reads before its storage layer applies
-		if !BlobStore::from_uri(store)?.store_exists().await? {
+		if !reach.store().store_exists().await? {
 			return Ok(None);
 		}
-		let repo = Self::repo(store)?;
+		let repo = reach.repo();
 		let Some(home) = repo
 			.get_record(
 				&HomeRecord::COLLECTION,
@@ -82,20 +74,45 @@ impl ServedRelease {
 			)
 			.await?
 		{
-			Some(entry) => Self::of(store.clone(), entry)?.xsome(),
+			Some(entry) => Self::of(reach.clone(), entry)?.xsome(),
 			None => None,
 		}
 		.xok()
 	}
 
-	/// The release record `entry` in `store`.
+	/// The release `record` names in `store`.
+	///
+	/// ## Errors
+	/// Errors when the store holds no such record, or holds it with another
+	/// cid.
+	pub async fn find(
+		reach: &PackageStoreReach,
+		record: &StrongRef,
+	) -> Result<Self> {
+		let entry = reach
+			.repo()
+			.get_record(&ReleaseRecord::COLLECTION, record.uri.rkey())
+			.await?
+			.ok_or_else(|| bevyhow!("`{reach}` holds no {}", record.uri))?;
+		if entry.cid != record.cid {
+			bevybail!(
+				"`{reach}` holds {} as {}, not {}",
+				record.uri,
+				entry.cid,
+				record.cid
+			);
+		}
+		Self::of(reach.clone(), entry)
+	}
+
+	/// The release record `entry` in `reach`.
 	///
 	/// ## Errors
 	/// Errors when the record is no release.
-	pub fn of(store: StoreUri, entry: RecordEntry) -> Result<Self> {
+	pub fn of(reach: PackageStoreReach, entry: RecordEntry) -> Result<Self> {
 		let body = EntityBodyRecord::try_from(entry.value.clone())?;
 		Self {
-			store,
+			reach,
 			package: body.get::<Package>()?,
 			record: entry.strong_ref(),
 			files: body.try_get::<Files>()?.unwrap_or_default(),
@@ -116,36 +133,26 @@ impl ServedRelease {
 	/// Errors when the store cannot be read.
 	pub async fn ensure(caller: &AsyncEntity) -> Result<Option<Self>> {
 		let found = caller
-			.with_state::<(PackageStoreQuery, Query<&ServedRelease>), _>(
-				|entity, (package_stores, served)| -> Result<_> {
-					package_stores
-						.find(entity)?
-						.map(|decl| {
-							(
-								decl.entity(),
-								decl.root().clone(),
-								served.get(decl.entity()).ok().cloned(),
-							)
-						})
-						.xok()
-				},
-			)
+			.with_state::<PackageStoreQuery, _>(|entity, package_stores| {
+				package_stores.find(entity)
+			})
 			.await??;
-		let Some((decl, root, served)) = found else {
+		let Some(decl) = found else {
 			return Ok(None);
 		};
-		if served.is_some() {
-			return served.xok();
+		if let Some(served) = decl.served() {
+			return served.clone().xsome().xok();
 		}
-		let served = Self::read(&root).await?;
+		let reach = decl.reach(&caller.world()).await?;
+		let served = Self::read(&reach).await?;
 		match &served {
 			Some(served) => {
 				info!("the stage serves {}", served.describe());
 				let held = served.clone();
-				caller.world().entity(decl).insert(held).await?;
+				caller.world().entity(decl.entity()).insert(held).await?;
 			}
 			None => info!(
-				"`{root}` serves no release yet: a compute booting from it \
+				"`{reach}` serves no release yet: a compute booting from it \
 				 renders no package until a deploy publishes one"
 			),
 		}
@@ -159,24 +166,11 @@ impl ServedRelease {
 	/// ## Errors
 	/// Errors when the store cannot be listed.
 	pub async fn releases(&self) -> Result<Vec<Self>> {
-		let prefix = format!("{}:", self.package.name);
-		let mut releases =
-			Self::repo(&self.store)?
-				.list_records(&ReleaseRecord::COLLECTION)
-				.await?
-				.into_iter()
-				.filter(|entry| {
-					entry.uri.rkey().as_str().strip_prefix(&prefix).is_some_and(
-						|version| version != PackageReleaser::LATEST,
-					)
-				})
-				.map(|entry| Self::of(self.store.clone(), entry))
-				.collect::<Result<Vec<_>>>()?
-				.into_iter()
-				.filter(|release| !release.package.version.is_prerelease())
-				.collect::<Vec<_>>();
-		releases.sort_by(|a, b| a.package.version.cmp(&b.package.version));
-		releases.xok()
+		PackageReleaser::releases(&self.reach.repo(), &self.package.name)
+			.await?
+			.into_iter()
+			.map(|entry| Self::of(self.reach.clone(), entry))
+			.collect()
 	}
 
 	/// Serve `release` from here on: `latest` rewritten as a whole copy of
@@ -186,7 +180,7 @@ impl ServedRelease {
 	/// ## Errors
 	/// Errors when the store cannot be written.
 	pub async fn serve(release: &Self) -> Result<Self> {
-		let repo = Self::repo(&release.store)?;
+		let repo = release.reach.repo();
 		let entry = repo
 			.get_record(&ReleaseRecord::COLLECTION, release.record.uri.rkey())
 			.await?
@@ -212,8 +206,8 @@ impl ServedRelease {
 		)
 	}
 
-	/// The package store.
-	pub fn store(&self) -> &StoreUri { &self.store }
+	/// The package store, as the deploy reaches it.
+	pub fn reach(&self) -> &PackageStoreReach { &self.reach }
 
 	/// The package and its version.
 	pub fn package(&self) -> &Package { &self.package }
@@ -229,7 +223,7 @@ impl ServedRelease {
 			space: None,
 			name: self.package.name.clone(),
 			variant: PackageVariant::Version(self.package.version.clone()),
-			pds: Some(Box::new(self.store.clone())),
+			pds: Some(Box::new(self.reach.uri().clone())),
 		}
 	}
 
@@ -238,7 +232,7 @@ impl ServedRelease {
 	pub fn bootstrap(&self) -> BootstrapConfig {
 		BootstrapConfig {
 			package: Some(StoreUri::Atproto(self.package_uri())),
-			package_cid: Some(self.record.cid.to_string().into()),
+			package_cid: Some(self.record.cid.clone()),
 			..default()
 		}
 	}
@@ -300,6 +294,37 @@ impl ServedRelease {
 		(main, blob).xok()
 	}
 
+	/// The bytes of the runtime build [`runtime`](Self::runtime) names, read
+	/// from the package store and verified against the cid the release names
+	/// them by.
+	///
+	/// ## Errors
+	/// Errors as [`runtime`](Self::runtime) does, when the store cannot be
+	/// read, and when its bytes hash to another cid.
+	pub async fn runtime_bytes(
+		&self,
+		platform: Platform,
+		runtime: Option<&RuntimeName>,
+	) -> Result<(BlobRef, Vec<u8>)> {
+		let (_, blob) = self.runtime(platform, runtime)?;
+		let bytes = self
+			.reach
+			.store()
+			.get(&Self::blob_key(&blob))
+			.await?
+			.to_vec();
+		let found = Cid::new(blob.cid.codec(), &bytes);
+		if found != blob.cid {
+			bevybail!(
+				"{} names the runtime blob {}, but the store answers bytes \
+				 hashing to {found}",
+				self.describe(),
+				blob.cid
+			);
+		}
+		(blob, bytes).xok()
+	}
+
 	/// The key of a runtime's build in the package store, the blob `blob`
 	/// as the repo lays it out: what a box downloads before any beet code
 	/// runs.
@@ -313,7 +338,7 @@ impl ServedRelease {
 	/// Publish `todos` at `version`, with a `linux-x64` runtime whose build is
 	/// the bytes `elf`, into `store` as its home, answering the release.
 	pub(crate) async fn publish_test(
-		store: &StoreUri,
+		reach: &PackageStoreReach,
 		version: &str,
 	) -> StrongRef {
 		let source = BlobStore::temp();
@@ -338,8 +363,7 @@ impl ServedRelease {
 		.compile(&source, &fwd_path!("todos/main.bsx"))
 		.await
 		.unwrap();
-		let releaser =
-			PackageReleaser::new(pds).with_public(Self::repo(store).unwrap());
+		let releaser = PackageReleaser::new(pds).with_public(reach.repo());
 		let released =
 			releaser.release(&compiled.package_record).await.unwrap();
 		releaser.publish(&released.record, true).await.unwrap();
@@ -348,16 +372,22 @@ impl ServedRelease {
 
 	/// `todos@1.0.0` as a fresh memory store serves it.
 	pub(crate) async fn test() -> Self {
-		let store = StoreUri::parse(&format!(
-			"memory://served-release-{}",
-			uuid_ext::now_v7()
-		))
-		.unwrap();
-		let held = BlobStore::from_uri(&store).unwrap();
-		Self::publish_test(&store, "1.0.0").await;
-		let served = Self::read(&store).await.unwrap().unwrap();
-		drop(held);
-		served
+		Self::test_at(
+			StoreUri::parse(&format!(
+				"memory://served-release-{}",
+				uuid_ext::now_v7()
+			))
+			.unwrap(),
+		)
+		.await
+	}
+
+	/// `todos@1.0.0` as a store its computes boot from as `uri` serves it,
+	/// the deploy reaching it as a fresh store in memory.
+	pub(crate) async fn test_at(uri: StoreUri) -> Self {
+		let reach = PackageStoreReach::new(uri, BlobStore::temp());
+		Self::publish_test(&reach, "1.0.0").await;
+		Self::read(&reach).await.unwrap().unwrap()
 	}
 }
 
@@ -373,23 +403,20 @@ mod test {
 	#[beet_core::test]
 	async fn reads_the_home_package_at_latest() {
 		let store = StoreUri::parse("memory://served-release").unwrap();
-		let _held = BlobStore::from_uri(&store).unwrap();
-		ServedRelease::read(&store).await.unwrap().xpect_none();
-		let record = ServedRelease::publish_test(&store, "1.0.0").await;
-		let served = ServedRelease::read(&store).await.unwrap().unwrap();
+		let reach = PackageStoreReach::of_uri(store.clone()).unwrap();
+		ServedRelease::read(&reach).await.unwrap().xpect_none();
+		let record = ServedRelease::publish_test(&reach, "1.0.0").await;
+		let served = ServedRelease::read(&reach).await.unwrap().unwrap();
 		served.record().cid.clone().xpect_eq(record.cid.clone());
 		let bootstrap = served.bootstrap();
 		bootstrap.package.unwrap().to_string().xpect_eq(
 			"at://did:web:localhost/todos@1.0.0?pds=memory://served-release",
 		);
-		bootstrap
-			.package_cid
-			.unwrap()
-			.xpect_eq(record.cid.to_string());
+		bootstrap.package_cid.unwrap().xpect_eq(record.cid.clone());
 		let (main, blob) = served.runtime(Platform::LinuxX64, None).unwrap();
 		main.to_string().xpect_eq("runtime/server/linux-x64/main");
-		BlobStore::from_uri(&store)
-			.unwrap()
+		reach
+			.store()
 			.get(&ServedRelease::blob_key(&blob))
 			.await
 			.unwrap()
@@ -408,19 +435,25 @@ mod test {
 	#[beet_core::test]
 	async fn serves_an_older_release() {
 		let store = StoreUri::parse("memory://served-rollback").unwrap();
-		let _held = BlobStore::from_uri(&store).unwrap();
-		let first = ServedRelease::publish_test(&store, "1.0.0").await;
-		let second = ServedRelease::publish_test(&store, "1.1.0").await;
-		let served = ServedRelease::read(&store).await.unwrap().unwrap();
+		let reach = PackageStoreReach::of_uri(store.clone()).unwrap();
+		let first = ServedRelease::publish_test(&reach, "1.0.0").await;
+		let second = ServedRelease::publish_test(&reach, "1.1.0").await;
+		let served = ServedRelease::read(&reach).await.unwrap().unwrap();
 		served.record().cid.clone().xpect_eq(second.cid.clone());
 		let releases = served.releases().await.unwrap();
+		// what the store serves is its `latest` copy: one release by cid,
+		// another by uri, so a rollback finds it by cid
+		releases[1]
+			.record()
+			.uri
+			.xpect_not_eq(served.record().uri.clone());
 		releases
 			.iter()
 			.map(|release| release.record().cid.clone())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![first.cid.clone(), second.cid.clone()]);
 		ServedRelease::serve(&releases[0]).await.unwrap();
-		ServedRelease::read(&store)
+		ServedRelease::read(&reach)
 			.await
 			.unwrap()
 			.unwrap()

@@ -123,7 +123,7 @@ impl DeployCredentialProvider for AwsDeployCredential {
 		change: &tofu::PlannedChange,
 		stack: &ResolvedStack,
 	) -> Option<String> {
-		if stack.stage() == BootstrapConfig::DEFAULT_STAGE {
+		if *stack.stage() == StageName::DEV {
 			return None;
 		}
 		let kind = change.resource_type.as_str();
@@ -138,7 +138,7 @@ impl DeployCredentialProvider for AwsDeployCredential {
 				final",
 				change.action,
 				change.address,
-				BootstrapConfig::DEFAULT_STAGE
+				StageName::DEV
 			)
 		})
 	}
@@ -172,7 +172,7 @@ struct AppPolicies {
 	deploy: AwsDeployPolicy,
 	/// Per STAGE, since a boundary's content is one stage's names. The deploy
 	/// policy is per app, and its condition matches any of them.
-	boundaries: BTreeMap<SmolStr, RuntimeBoundary>,
+	boundaries: BTreeMap<StageName, RuntimeBoundary>,
 	/// `(kind, name)` per principal, ie `("role", "beet-site--prod--..")`.
 	principals: Vec<(&'static str, SmolStr)>,
 }
@@ -374,11 +374,8 @@ impl AwsDeployCredential {
 				.and_then(|rest| rest.strip_prefix("--"))
 				.and_then(|rest| rest.strip_suffix(RuntimeBoundary::SUFFIX))
 				.and_then(|stage| stage.strip_suffix("--"))
-				.is_some_and(|stage| {
-					!stage.is_empty()
-						&& !stage.contains("--")
-						&& !app.boundaries.contains_key(stage)
-				})
+				.and_then(|stage| StageName::parse(stage).ok())
+				.is_some_and(|stage| !app.boundaries.contains_key(&stage))
 		})
 	}
 
@@ -1823,8 +1820,8 @@ mod test {
 		vec![AppPolicies {
 			deploy: AwsDeployPolicy::new(app, "state"),
 			boundaries: BTreeMap::from([(
-				SmolStr::new(BootstrapConfig::PROD_STAGE),
-				RuntimeBoundary::new(app, BootstrapConfig::PROD_STAGE),
+				StageName::PROD,
+				RuntimeBoundary::new(app, StageName::PROD),
 			)]),
 			principals: Vec::new(),
 		}]
@@ -2069,9 +2066,11 @@ mod test {
 			resource_type: kind.into(),
 			action: action.into(),
 		};
-		let prod = Stack::new("app").with_stage("prod").resolve(&default());
+		let prod = Stack::new("app")
+			.with_stage(StageName::PROD)
+			.resolve(&default());
 		let dev = Stack::new("app")
-			.with_stage(BootstrapConfig::DEFAULT_STAGE)
+			.with_stage(StageName::DEV)
 			.resolve(&default());
 		AwsDeployCredential
 			.protects(&change("aws_s3_bucket", "delete"), &prod)

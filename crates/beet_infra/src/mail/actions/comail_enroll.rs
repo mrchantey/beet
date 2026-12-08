@@ -250,7 +250,7 @@ mod tests {
 	#[beet_core::test]
 	fn every_parameter_is_named_once_and_per_domain() {
 		let stack = Stack::new("beetmash")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default());
 		ComailRelay::secrets("news-example-com")
 			.into_iter()
@@ -272,7 +272,7 @@ mod tests {
 	#[beet_core::test]
 	fn a_missing_parameter_names_itself_and_the_enrolment() {
 		let stack = Stack::new("beetmash")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default());
 		let missing = ComailRelay::secrets("news-example-com")
 			.into_iter()
