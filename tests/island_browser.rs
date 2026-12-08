@@ -34,7 +34,7 @@ const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
 <CallOnReady {(HttpServer, DomServer)}>
 	<InMemoryTableStore {PackageTableStore}/>
 	<Router {(Layout(Document("Shell.bsx")), BootPolicy::Immediate)}>
-		<ServeBlobs prefix="package"/>
+		<ServePackage/>
 		<ServeRuntimes/>
 		<ServiceWorker runtime="beet-sw" package="/package" entry="main.bsx"/>
 		<ServerIslands/>

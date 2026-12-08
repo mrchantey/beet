@@ -56,13 +56,16 @@ use beet_ui::prelude::*;
 /// The launch is the [`BootstrapConfig`] the props describe, rendered through
 /// [`BootstrapConfig::to_script`] into a bootstrap script the binary reads
 /// ([`BootstrapConfig::SCRIPT_TYPE`]): `package` names the http store the entry
-/// loads through (the site's `<ServeBlobs prefix="package"/>`, so `/package`; an
+/// loads through (the site's `<ServePackage/>`, so `/package`; an
 /// absolute url reads another origin), `entry` the entry document within it,
 /// the package's own entry by default, and `server` which of the entry's
 /// declared servers boot (`dom` paints the page; none boots the entry
 /// headless). `route` names the command serving the page when the entry is
 /// its own CLI (`serve` under a `<CliServer>` root): the process dispatches
-/// it, opening at the page's own url rather than dispatching that.
+/// it, opening at the page's own url rather than dispatching that. A page
+/// served by a runtime booted from records ([`PackageRepo`]) boots its own
+/// entry on the same release instead, by record and pinned to its cid, the
+/// repo read through `package`, so the tab compiles nothing.
 ///
 /// When the loader runs is the page's [`BootPolicy`]: at once puts the loader
 /// in the page, on intent holds it until the first click or toggle of an
@@ -107,14 +110,27 @@ pub fn Wasm(
 	store_changes: StoreChangesServed,
 	page: PageRuntimeQuery,
 ) -> Result<impl Bundle> {
+	let named = runtime.is_some() || entry.is_some();
 	let loader = match page.page_runtime(runtime.as_ref())? {
 		Some(runtime) => {
-			let launch = BootstrapConfig {
-				package: package.as_ref().map(StoreUri::http).transpose()?,
-				entry: entry.or_else(|| Some(runtime.entry.as_str().into())),
-				server: server.as_deref().map(ServerFilter::new),
-				watch: store_changes.served(),
-				..default()
+			let server = server.as_deref().map(ServerFilter::new);
+			let watch = store_changes.served();
+			let launch = match (page.repo(), &package) {
+				// served from records: the tab boots the same release by
+				// record, through the repo the page's mount publishes
+				(Some(repo), Some(url)) if !named => BootstrapConfig {
+					server,
+					watch,
+					..repo.launch_at(url)?
+				},
+				_ => BootstrapConfig {
+					package: package.as_ref().map(StoreUri::http).transpose()?,
+					entry: entry
+						.or_else(|| Some(runtime.entry.as_str().into())),
+					server,
+					watch,
+					..default()
+				},
 			};
 			Some(runtime.loader(&launch, &route)?)
 		}
@@ -216,9 +232,17 @@ pub struct PageRuntimeQuery<'w, 's> {
 	parents: Query<'w, 's, &'static ChildOf>,
 	layouts: Query<'w, 's, &'static Layout>,
 	linked: LinkedPackageQuery<'w, 's>,
+	repos: AncestorQuery<'w, 's, &'static PackageRepo>,
 }
 
 impl PageRuntimeQuery<'_, '_> {
+	/// The repo the runtime serving the page read its package from, where it
+	/// booted from records ([`PackageRepo`]).
+	pub fn repo(&self) -> Option<&PackageRepo> {
+		let cx = self.stack.as_ref()?.try_current()?;
+		self.repos.get(cx.route()).ok()
+	}
+
 	/// What the page being rendered boots, `None` for a page booting none:
 	/// `named` where the page names the runtime, else the entry's own.
 	///

@@ -6,7 +6,9 @@
 //! (resolve a store, read its sources, build them into a root); [`LaunchPlugin`]
 //! is the `Startup` system that drives it for a running app, and
 //! [`FetchWorld`] the world a fetch host builds once and drives a request at
-//! a time. A binary composes this with its chosen capability plugins.
+//! a time, and [`PackageRepo`] the repo a runtime booted from records
+//! publishes to the tabs its pages boot. A binary composes this with its
+//! chosen capability plugins.
 pub mod entry_build;
 pub use entry_build::EntryLink;
 pub use entry_build::EntrySource;
@@ -19,3 +21,5 @@ pub(crate) use entry_build::test_package;
 pub use fetch_world::*;
 mod launch_plugin;
 pub use launch_plugin::*;
+mod package_repo;
+pub use package_repo::*;

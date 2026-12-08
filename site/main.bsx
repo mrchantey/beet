@@ -107,8 +107,10 @@ page set with the embedded QuickJS engine (`web_ui` and `quickjs`), so a
 page's event scripts run in the one engine the build and the terminal run
 them in. `just build-wasm-site` builds it into `runtime/beet-site/browser/`,
 gitignored, and the deploy's `<WasmRuntime/>` before it publishes.
-`<ServeBlobs prefix="package"/>` publishes this directory at `/package`, the
-store the tab reads this entry through (never the secrets document), and
+`<ServePackage/>` publishes this directory at `/package`, the
+store the tab reads this entry through (never the secrets document), and on
+the deployed box, which runs from the release, the public repo it read, so
+the tab boots that same release by record and compiles nothing, and
 `<ServeRuntimes/>` the runtime at `/runtime`, each file named by the cid
 the package record holds. The layout's `<Wasm/>` (`templates/Layout.bsx`)
 is the loader: the served page boots under `--server=dom` at its own url and
@@ -505,7 +507,7 @@ binary serves the records and the comments (`atproto`).
 			<AssetsDir src="scripts" cache="1h"/>
 			<!-- the package store a live page's runtime reads this entry
 			     through, and the runtime itself, see "Live pages" above -->
-			<ServeBlobs prefix="package"/>
+			<ServePackage/>
 			<ServeRuntimes cache="1h"/>
 		</Router>
 	</Route>

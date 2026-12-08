@@ -166,7 +166,7 @@ mod test {
 	const ENTRY: &str = r#"<Router>
 	<Status/>
 	<ServerIslands/>
-	<ServeBlobs prefix="package"/>
+	<ServePackage/>
 	<Route path="/" {FixedPage}><p>home</p></Route>
 	<RoutesDir src="pages"/>
 </Router>"#;

@@ -42,7 +42,7 @@ use core::str::FromStr;
 ///    Worker's binding of that name (a Worker), not the S3-compatible API,
 ///    which is an `s3://<bucket>?endpoint=..` uri.
 /// 7. `http://<host>[:port][/<path_prefix>]` / `https://..` / `http:[<path_prefix>]`:
-///    a store published over http (a site's `<ServeBlobs prefix="package"/>`),
+///    a store published over http (a site's `<ServePackage/>`),
 ///    read-only. The scheme-only form is origin-relative, the `fs:<path>` of
 ///    the web: a browser reads it against `location.origin`, a native process
 ///    against its canonical loopback server. A process forks a remote package store

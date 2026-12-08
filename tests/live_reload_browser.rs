@@ -71,7 +71,7 @@ fn runtime_bsx(port: u16) -> String {
 <CallOnReady {{(HttpServer{{port:{port}, canonical:false}}, DomServer)}}>
 <InMemoryTableStore {{PackageTableStore}}/>
 <Router {{(Layout(Document("templates/Shell.bsx")), BootPolicy::Immediate)}}>
-	<ServeBlobs prefix="package"/>
+	<ServePackage/>
 	<ServeRuntimes/>
 	<ClientIoRoute/>
 	<ServerIslands/>

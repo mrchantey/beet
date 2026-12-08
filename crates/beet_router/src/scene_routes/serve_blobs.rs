@@ -18,11 +18,10 @@ pub(crate) const STORE_PATH_PARAM: &str = "store_path";
 /// co-locate a store of its own. The greedy trailing capture and the
 /// request/response adapter are private details ServeBlobs inserts for itself.
 ///
-/// The mount is also a store another process reads: `<ServeBlobs prefix="package"/>`
-/// publishes a site's package store, and an `HttpStore` at `/package` (a browser the
-/// site's page boots, a terminal pulling the site) reads it key for key. Its
-/// listing rides the same route under `json`: `GET /package/docs?list` answers the
-/// keys under `docs` as a JSON array, relative to it.
+/// The mount is also a store another process reads, an `HttpStore` reading it
+/// key for key; its listing rides the same route under `json`: `GET
+/// /assets/docs?list` answers the keys under `docs` as a JSON array, relative
+/// to it. The package a page's tab boots is published by [`ServePackage`].
 #[template]
 pub fn ServeBlobs(
 	/// The mount path the static files are served under, eg `assets`.
@@ -33,6 +32,38 @@ pub fn ServeBlobs(
 	/// purge. Unset serves with no cache header (a live dev mount).
 	cache: Option<Duration>,
 ) -> impl Bundle {
+	serve_blobs(prefix, cache)
+}
+
+/// Publishes the package the runtime serves at `/package`, the store a
+/// page's `<Wasm>` boots its tab through, and a terminal pulling the site
+/// reads: a source launch's directory, with the compiled form the launch
+/// wrote beside its sources, or, for a runtime booted from records, the repo
+/// they were read from ([`PackageRepo`]), its records and blobs by cid, so the
+/// tab boots the same release by record. A secrets document in the directory
+/// is never served.
+///
+/// ```bsx
+/// <ServePackage/>
+/// ```
+#[template(system)]
+pub fn ServePackage(
+	/// The mount path, `package` unless written.
+	#[prop(default = String::from("package"))]
+	prefix: String,
+	/// Mark served files cacheable with this browser TTL, as [`ServeBlobs`].
+	#[prop]
+	cache: Option<Duration>,
+	entity: Entity,
+	repos: AncestorQuery<&PackageRepo>,
+) -> impl Bundle {
+	let repo = repos.get(entity).ok().map(|repo| repo.store().clone());
+	(serve_blobs(prefix, cache), OnSpawn::insert_option(repo))
+}
+
+/// A static-file route under `prefix` serving its nearest self-or-ancestor
+/// [`BlobStore`], the bundle [`ServeBlobs`] and [`ServePackage`] share.
+fn serve_blobs(prefix: String, cache: Option<Duration>) -> impl Bundle {
 	(
 		PathPartial::new(format!("{prefix}/*{STORE_PATH_PARAM}?")),
 		ServeBlobsHandler,
@@ -248,7 +279,7 @@ mod test {
 	/// listed, while the rest of the store is.
 	///
 	/// REGRESSION: `examples/beetmania` gained its own document, and its
-	/// `<ServeBlobs prefix="package"/>` would have published it at
+	/// package mount would have published it at
 	/// `/package/secrets.toml`.
 	#[cfg(feature = "json")]
 	#[beet_core::test]

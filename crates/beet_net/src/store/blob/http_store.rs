@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 use bytes::Bytes;
 
 /// A store published over http, read-only: a site's package store as its
-/// `<ServeBlobs prefix="package"/>` serves it, read by the browser process the
+/// `<ServePackage/>` serves it, read by the browser process the
 /// site's page boots and by a native process pulling the site into a terminal
 /// (`beet --package=https://beet.org/package --server=tui`).
 ///

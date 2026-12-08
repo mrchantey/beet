@@ -56,7 +56,7 @@ reload, Back and a shared link reopen it.
 		<!-- the store the browser reads this entry through, and at `/runtime`
 		     the runtimes the package declares, its page's and its service
 		     worker's -->
-		<ServeBlobs prefix="package"/>
+		<ServePackage/>
 		<ServeRuntimes/>
 		<!-- the origin's service worker, the entry again with no DOM, answering
 		     a page load from this browser's store, so a page only the browser

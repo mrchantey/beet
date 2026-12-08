@@ -269,7 +269,8 @@ impl Plugin for RouterPlugin {
 			// a document's fields opted in as the inputs of the route
 			// rendering it (`<Instance {RequestProps}/>` in that template)
 			.install_types::<RequestPropsPlugin>()
-			.install_types::<ServeBlobs>()
+			// and the package a page's tab boots, at `/package`
+			.install_types::<(ServeBlobs, ServePackage)>()
 			.register_type::<ServeBlobsHandler>()
 			// any document in the store a request names, rendered as it
 			// accepts (`<DocumentView/>`, `view docs/plan.docx`)

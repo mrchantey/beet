@@ -32,6 +32,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
+use super::PackageRepo;
 
 /// Entry-document file names discovery looks for, in priority order. The native
 /// binary walks the cwd and its ancestors for the first match; the `check`/`serve`/
@@ -50,6 +51,9 @@ pub struct ResolvedEntry {
 	/// The cid a compiled package's record must have (`--package-cid`), so a
 	/// deployed process runs exactly the release its deploy published.
 	pub pin: Option<Cid>,
+	/// The package uri a launch from records named, where its records are an
+	/// emulated repo's a page can publish ([`PackageRepo`]).
+	pub repo: Option<PackageUri>,
 }
 
 /// Where a launch's package comes from.
@@ -69,6 +73,7 @@ impl ResolvedEntry {
 			package_store,
 			source: EntrySource::Source(entry),
 			pin: None,
+			repo: None,
 		}
 	}
 
@@ -78,7 +83,22 @@ impl ResolvedEntry {
 			package_store: BlobStore::new(store.clone()),
 			source: EntrySource::Records(store),
 			pin: None,
+			repo: None,
 		}
+	}
+
+	/// The compiled package `uri` names, its records read through a
+	/// [`PdsStore`] and, where they are an emulated repo's, the repo kept for
+	/// a page to publish.
+	///
+	/// ## Errors
+	/// Errors where `uri`'s PDS does not build.
+	pub fn package(uri: &PackageUri) -> Result<Self> {
+		Self {
+			repo: uri.pds.is_some().then(|| uri.clone()),
+			..Self::records(PdsStore::from_uri(uri)?)
+		}
+		.xok()
 	}
 
 	/// Pin a compiled package's record to `cid`, the `--package-cid` a
@@ -151,7 +171,7 @@ pub async fn resolve_entry(
 				 record names its own entry: drop it"
 			);
 		}
-		return ResolvedEntry::records(PdsStore::from_uri(package)?).xok();
+		return ResolvedEntry::package(package);
 	}
 	// a self-rooted store: no local dir and no ancestor walk, so `entry` is a
 	// key within the store, defaulting to the entry-name probe.
@@ -588,11 +608,21 @@ pub async fn load_entry(
 	extra: impl Bundle,
 ) -> Result<Entity> {
 	let package_store = resolved.package_store.clone();
+	// the repo a launch from records read, which its pages publish
+	let repo = resolved
+		.repo
+		.clone()
+		.map(|uri| PackageRepo::new(uri, resolved.pin.clone()))
+		.transpose()?;
 	let link = EntryLink::of(world, resolved, cache).await?;
 	#[cfg(feature = "compile")]
 	let extra = (extra, OnSpawn::insert_option(link.compile.clone()));
 	let root = world
-		.with(move |world: &mut World| world.spawn((extra, package_store)).id())
+		.with(move |world: &mut World| {
+			world
+				.spawn((extra, package_store, OnSpawn::insert_option(repo)))
+				.id()
+		})
 		.await;
 	let linked = link.link().await?;
 	let entry = linked.package().entry().clone();
@@ -1106,29 +1136,22 @@ mod test {
 			.xpect_eq("memory");
 	}
 
-	/// A package someone compiled boots from its records alone through
-	/// `--package=at://..`, a `PdsStore` over an emulated PDS: from the
-	/// package's space at its branch, and from the public repo at its
-	/// published release, its plain files read through the same records.
+	/// `files` written to the store `source` names, compiled by one runtime
+	/// as its launch compiles it, released and published into its own
+	/// `.beet/pds/`, answering the store.
 	#[cfg(feature = "compile")]
-	#[beet_core::test]
-	async fn boots_from_a_package_uri() {
-		let source = StoreUri::parse("memory://package-uri-source").unwrap();
-		let store = BlobStore::from_uri(&source).unwrap();
-		for (path, text) in [
-			(
-				"main.bsx",
-				r#"<Package name="todos" version="1.0.0"/><Router><Instance document="./hello"/></Router>"#,
-			),
-			("hello.bsx", r#"<Route path="hello"/>"#),
-			("notes.txt", "kept"),
-		] {
+	async fn published(
+		source: &StoreUri,
+		name: &str,
+		files: &[(&str, &str)],
+	) -> BlobStore {
+		let store = BlobStore::from_uri(source).unwrap();
+		for (path, text) in files {
 			store
-				.insert(&FwdPath::new(path).unwrap(), text)
+				.insert(&FwdPath::new(*path).unwrap(), text.to_string())
 				.await
 				.unwrap();
 		}
-		// compiled by one runtime, released and published
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		load(
 			&mut world,
@@ -1138,12 +1161,12 @@ mod test {
 		.unwrap();
 		let pds = PackageLoader::local_pds(&store);
 		let package = pds
-			.package_space("todos")
+			.package_space(name)
 			.unwrap()
 			.get_record(
 				&PackageRecord::COLLECTION,
 				&PackageVariant::Branch(BranchName::MAIN)
-					.rkey(&PackageName::parse("todos").unwrap()),
+					.rkey(&PackageName::parse(name).unwrap()),
 			)
 			.await
 			.unwrap()
@@ -1151,6 +1174,27 @@ mod test {
 		let releaser = PackageReleaser::new(pds);
 		let release = releaser.release(&package.strong_ref()).await.unwrap();
 		releaser.publish(&release.record, false).await.unwrap();
+		store
+	}
+
+	/// A package someone compiled boots from its records alone through
+	/// `--package=at://..`, a `PdsStore` over an emulated PDS: from the
+	/// package's space at its branch, and from the public repo at its
+	/// published release, its plain files read through the same records.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn boots_from_a_package_uri() {
+		let source = StoreUri::parse("memory://package-uri-source").unwrap();
+		// held: a named memory store lives while a handle to it does
+		let _source = published(&source, "todos", &[
+			(
+				"main.bsx",
+				r#"<Package name="todos" version="1.0.0"/><Router><Instance document="./hello"/></Router>"#,
+			),
+			("hello.bsx", r#"<Route path="hello"/>"#),
+			("notes.txt", "kept"),
+		])
+		.await;
 		// booted by another from its records alone, both ways
 		for uri in [
 			"at:space/did:web:localhost/org.beet.space.package/todos?pds=memory://package-uri-source/.beet/pds",
@@ -1190,6 +1234,72 @@ mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("names its own entry");
+	}
+
+	/// A runtime booted from its published release publishes the repo it
+	/// read at `/package`, records and blobs by cid, so a page's tab boots
+	/// the same release by record, where a source launch publishes its
+	/// directory.
+	///
+	/// REGRESSION: the deployed box published its package's files with no
+	/// compiled form beside them, so the counter's tab compiled the whole
+	/// site in wasm over the network and never booted.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_release_publishes_its_repo() {
+		let source = StoreUri::parse("memory://release-repo").unwrap();
+		let store = published(&source, "shop", &[(
+			"main.bsx",
+			r#"<Package name="shop" version="1.0.0"/><Router><ServePackage/></Router>"#,
+		)])
+		.await;
+		/// The status and body of `GET path` from the router under `root`.
+		async fn get(world: &mut World, root: Entity, path: &str) -> (StatusCode, Vec<u8>) {
+			let router = world
+				.run_system_cached_with::<_, Result<Entity>, _, _>(find_router, root)
+				.unwrap()
+				.unwrap();
+			let response = world.entity_mut(router).exchange(Request::get(path)).await;
+			let status = response.status();
+			let body = match response.into_result().await {
+				Ok(response) => response.bytes_vec().await.unwrap(),
+				Err(_) => Vec::new(),
+			};
+			(status, body)
+		}
+		// from its records, the repo
+		let uri = StoreUri::parse(
+			"at://did:web:localhost/shop?pds=memory://release-repo/.beet/pds",
+		)
+		.unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = load(&mut world, resolve_entry(Some(&uri), None, None).await.unwrap())
+			.await
+			.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		let repo = world.get::<PackageRepo>(root).unwrap().store().clone();
+		let record = repo
+			.list()
+			.await
+			.unwrap()
+			.into_iter()
+			.find(|key| key.as_str().starts_with("records/"))
+			.unwrap();
+		get(&mut world, root, &format!("/package/{record}"))
+			.await
+			.xpect_eq((StatusCode::OK, repo.get(&record).await.unwrap().to_vec()));
+		get(&mut world, root, "/package/main.bsx").await.0.xpect_eq(StatusCode::NOT_FOUND);
+		// from its source directory, the directory
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let root = load(
+			&mut world,
+			ResolvedEntry::source(store, fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		TemplatePending::settle_owned(&mut world).await;
+		world.get::<PackageRepo>(root).xpect_none();
+		get(&mut world, root, "/package/main.bsx").await.0.xpect_eq(StatusCode::OK);
 	}
 
 	/// A store the process only reads (a fork of a published one here) loads

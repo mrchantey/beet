@@ -28,8 +28,9 @@ serves is one it names (`<Status/>` at `/status`, `<ClientIoRoute/>` for
 package compiles, and the blog is a subtree wearing `templates/ArticleLayout.bsx` inside
 the site `Layout`.
 
-`<ServeBlobs prefix="package"/>` publishes this directory read-only at `/package`, the
-store the browser process reads this entry through, and `<ServeRuntimes>` serves
+`<ServePackage/>` publishes this directory read-only at `/package`, the
+store the browser process reads this entry through (deployed, the public repo
+its function read the release from, which the tab boots by record), and `<ServeRuntimes>` serves
 the runtime its `<Package>` declares at `/runtime`: `runtime/beet-ui/browser/` holds
 the build, at the features the `<Runtime>` names, which `just build-wasm-ui`
 provides and a deploy builds before publishing (`<WasmRuntime/>`). A page
@@ -204,7 +205,7 @@ judge or delete.
 			<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>
 				<RoutesDir src="routes/blog"/>
 			</Route>
-			<ServeBlobs prefix="package"/>
+			<ServePackage/>
 			<AssetsDir src="assets" cache="1h"/>
 			<ServeRuntimes cache="1h"/>
 		</Router>
