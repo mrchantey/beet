@@ -139,8 +139,10 @@ impl RuntimeKeyring {
 
 	/// The ring the launch's environment record `env` holds, else one
 	/// minted into the process environment on first use: how a local launch
-	/// needs no setup.
+	/// needs no setup. `env` is shared with every beet child the launch
+	/// starts ([`env_ext::share_with_children`]), so parent and child agree.
 	pub fn local(label: impl Into<SmolStr>, env: &str) -> Self {
+		env_ext::share_with_children(env);
 		Self::new(
 			label,
 			KeySource::Local(StoredSecret::new(
@@ -251,8 +253,8 @@ impl RuntimeKeyring {
 
 	/// Mint a ring into the process environment, once per process however
 	/// many declarations ask at once, so every runtime of the process and
-	/// every child inheriting its environment agree. Logged at debug by key
-	/// id, never by value.
+	/// every child it starts agree. Logged at debug by key id, never by
+	/// value.
 	async fn mint_local(&self, secret: &StoredSecret) -> Result<SecretValue> {
 		static MINT: Mutex<()> = Mutex::new(());
 		let env = secret.secret().label();
@@ -371,7 +373,8 @@ mod test {
 		use beet_core::prelude::*;
 
 		/// Two declarations of one process agree on the ring the first
-		/// minted, and a child inheriting the environment reads the same.
+		/// minted, and a beet child it starts reads the same, though a
+		/// bootstrapped child is stripped of every other `BEET_*` variable.
 		#[beet_core::test]
 		async fn mints_once_per_process() {
 			const ENV: &str = "BEET_TEST_RUNTIME_KEY_MINT";
@@ -381,6 +384,8 @@ mod test {
 			second.key_ids().await.unwrap().xpect_eq(ids.clone());
 			let output = ChildProcess::new("sh")
 				.with_args(["-c", &format!("printf %s \"${ENV}\"")])
+				.with_bootstrap(&default())
+				.unwrap()
 				.run_async()
 				.await
 				.unwrap();

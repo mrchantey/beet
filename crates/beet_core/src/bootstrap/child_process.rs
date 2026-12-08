@@ -236,9 +236,13 @@ impl ChildProcess {
 	///
 	/// Only `BEET_*` names are scrubbed, so SDK-convention secrets
 	/// (`AWS_ACCESS_KEY_ID`, …) still inherit where a child legitimately needs
-	/// them.
+	/// them. A variable the launch shares with its children
+	/// ([`env_ext::share_with_children`], ie a runtime key) is handed over
+	/// as it is set, since parent and child are one runtime: never config,
+	/// so never argv.
 	pub fn with_bootstrap(mut self, config: &BootstrapConfig) -> Result<Self> {
 		self = self.scrub_beet_env();
+		self.envs.extend(env_ext::shared_with_children());
 		self.args.extend(config.to_argv()?);
 		self.xok()
 	}
@@ -573,6 +577,32 @@ mod test {
 			.run_stdout()
 			.unwrap()
 			.xpect_eq("kept");
+	}
+
+	/// A beet child is stripped of the launch's `BEET_*` variables but for
+	/// the ones it shares with its children.
+	#[crate::test]
+	fn a_bootstrapped_child_keeps_shared_variables() {
+		// SAFETY: test-only, names no other test reads
+		unsafe {
+			env_ext::set_var("BEET_TEST_SHARED", "shared").unwrap();
+			env_ext::set_var("BEET_TEST_UNSHARED", "unshared").unwrap();
+		}
+		env_ext::share_with_children("BEET_TEST_SHARED");
+		ChildProcess::new("sh")
+			.with_args([
+				"-c",
+				"printf %s \"$BEET_TEST_SHARED,$BEET_TEST_UNSHARED\"",
+			])
+			.with_bootstrap(&default())
+			.unwrap()
+			.run_stdout()
+			.unwrap()
+			.xpect_eq("shared,");
+		unsafe {
+			env_ext::remove_var("BEET_TEST_SHARED").unwrap();
+			env_ext::remove_var("BEET_TEST_UNSHARED").unwrap();
+		}
 	}
 
 	/// The child's own stderr is where a cli is most likely to echo an argument

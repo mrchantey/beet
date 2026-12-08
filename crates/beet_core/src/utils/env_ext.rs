@@ -313,6 +313,38 @@ pub fn beet_var_names() -> Vec<SmolStr> {
 		.collect()
 }
 
+/// The variables registered with [`share_with_children`].
+#[cfg(feature = "std")]
+static SHARED_WITH_CHILDREN: std::sync::Mutex<Vec<SmolStr>> =
+	std::sync::Mutex::new(Vec::new());
+
+/// Share `key` with every beet child this process launches, which
+/// `ChildProcess::with_bootstrap` otherwise strips of every `BEET_*`
+/// variable: for a value parent and child must agree on as one runtime, ie
+/// a runtime key, registered by the declaration that reads it.
+#[cfg(feature = "std")]
+pub fn share_with_children(key: &str) {
+	let mut shared = SHARED_WITH_CHILDREN
+		.lock()
+		.unwrap_or_else(|err| err.into_inner());
+	if !shared.iter().any(|name| name == key) {
+		shared.push(key.into());
+	}
+}
+
+/// Every variable registered with [`share_with_children`] that is set,
+/// with its value: what a beet child receives through
+/// `ChildProcess::with_bootstrap`.
+#[cfg(feature = "std")]
+pub fn shared_with_children() -> Vec<(SmolStr, SmolStr)> {
+	SHARED_WITH_CHILDREN
+		.lock()
+		.unwrap_or_else(|err| err.into_inner())
+		.iter()
+		.filter_map(|key| var(key).ok().map(|value| (key.clone(), value)))
+		.collect()
+}
+
 /// Get all environment variables that match the given filter.
 pub fn vars_filtered(filter: GlobFilter) -> Vec<(SmolStr, SmolStr)> {
 	vars()

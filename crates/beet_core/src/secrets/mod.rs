@@ -156,11 +156,11 @@
 //!   `<SecretBlock/>` is; the deployer reads it the same way. Under local
 //!   access the record `env` from the launch's environment, else a key the
 //!   first resolve mints into the process environment, shared by the
-//!   process and every child inheriting its environment: two launches
-//!   started apart, or a beet child `ChildProcess::with_bootstrap` starts
-//!   (which drops every `BEET_*` variable), set the record in both
-//!   (`secrets/set BEET_RUNTIME_KEY --generate --role=env_var`). A browser
-//!   is a visitor's runtime and holds none.
+//!   process and every child it starts, a beet child included
+//!   ([`env_ext::share_with_children`](crate::prelude::env_ext::share_with_children)):
+//!   two launches started apart set the record in both (`secrets/set
+//!   BEET_RUNTIME_KEY --generate --role=env_var`). A browser is a visitor's
+//!   runtime and holds none.
 //! - **A ring of two, so a roll cuts nobody off.** The stored value is at
 //!   most two keys, newest first, space separated, the newest marked
 //!   pending (a leading `+`) until a deploy has delivered it. A signer signs
