@@ -390,7 +390,8 @@ impl RenderScope {
 	) -> String {
 		let (stack, region, zone) = Stack::test_zoned(domain);
 		let stack = stack.with_stage(StageName::parse(stage).unwrap());
-		let (scope, _dir) = Self::test_render_stack((stack, region, zone), func);
+		let (scope, _dir) =
+			Self::test_render_stack((stack, region, zone), func);
 		scope.finish().unwrap().2.to_json_string()
 	}
 

@@ -79,6 +79,8 @@ pub use icon_set::*;
 #[cfg(feature = "std")]
 pub use layout::*;
 #[cfg(feature = "std")]
+pub use page_classes::*;
+#[cfg(feature = "std")]
 pub use route_form::*;
 #[cfg(feature = "std")]
 pub use route_index::*;
@@ -92,8 +94,6 @@ pub use server_island::*;
 pub use service_worker::*;
 #[cfg(feature = "std")]
 pub use sidebar::*;
-#[cfg(feature = "std")]
-pub use page_classes::*;
 #[cfg(feature = "std")]
 pub use social_cards::*;
 #[cfg(feature = "std")]

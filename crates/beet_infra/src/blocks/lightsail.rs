@@ -269,7 +269,11 @@ impl LightsailBlock {
 
 	/// This block as its stage publishes it: its own records, then the
 	/// [`DnsRecord`] children of `entity` the stage names.
-	pub fn published(&self, records: &DnsRecords, entity: Entity) -> Result<Self> {
+	pub fn published(
+		&self,
+		records: &DnsRecords,
+		entity: Entity,
+	) -> Result<Self> {
 		records
 			.of(entity)?
 			.into_iter()

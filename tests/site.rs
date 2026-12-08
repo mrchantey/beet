@@ -288,7 +288,8 @@ mod browser_only {
 		(main.min.x <= 1.).xpect_true();
 		(main.width() >= viewport - 1.).xpect_true();
 		// ... with the rail painted over its left edge, not flowed beside it ...
-		let sidebar = host.find("#sidebar").await.bounding_rect().await.unwrap();
+		let sidebar =
+			host.find("#sidebar").await.bounding_rect().await.unwrap();
 		(sidebar.min.x <= 1.).xpect_true();
 		(sidebar.max.x > main.min.x + 100.).xpect_true();
 		// ... and nothing spills: the card stays inside the viewport
@@ -301,11 +302,17 @@ mod browser_only {
 			.unwrap();
 		(card.min.x >= -1.).xpect_true();
 		(card.max.x <= viewport + 1.).xpect_true();
-		// the site's nav list outgrows a phone, so it scrolls within the
-		// drawer's own box rather than lengthening the page
+		// the drawer ends above the footer, a list outgrowing it scrolling
+		// within the drawer's own box rather than spilling over the footer
+		// or lengthening the page
 		host.evaluate_value(
 			"(() => { const sidebar = document.getElementById('sidebar'); \
-			 sidebar.scrollTop = 9999; return sidebar.scrollTop > 0; })()",
+			 const footer = document.querySelector('footer'); \
+			 const fits = sidebar.getBoundingClientRect().bottom \
+			 	<= footer.getBoundingClientRect().top + 1; \
+			 const overflows = sidebar.scrollHeight > sidebar.clientHeight; \
+			 sidebar.scrollTop = 9999; \
+			 return fits && (!overflows || sidebar.scrollTop > 0); })()",
 		)
 		.await
 		.unwrap()
@@ -358,7 +365,9 @@ mod deploy {
 			}
 		}
 		let source = fs_ext::read_to_string(
-			WsPath::new(format!("{ENTRY_DIR}/{ENTRY}")).unwrap().into_abs(),
+			WsPath::new(format!("{ENTRY_DIR}/{ENTRY}"))
+				.unwrap()
+				.into_abs(),
 		)
 		.unwrap();
 		let nodes =
@@ -435,7 +444,11 @@ mod deploy {
 				.map(|(authority, _)| authority.as_str())
 				.collect::<Vec<_>>()
 		};
-		of_stage("prod").xpect_eq(vec!["beet.org", "www.beet.org", "app.beet.org"]);
+		of_stage("prod").xpect_eq(vec![
+			"beet.org",
+			"www.beet.org",
+			"app.beet.org",
+		]);
 		of_stage("dev").xpect_eq(vec!["dev.beet.org", "app.dev.beet.org"]);
 		records.len().xpect_eq(5);
 	}

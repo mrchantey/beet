@@ -136,10 +136,11 @@ impl BrowserHost {
 		}
 	}
 
-	/// Panic unless every file of every runtime the package of `entry`
-	/// declares is in `store`, naming the verb building the missing one, so
-	/// a case fails on a missing build rather than on a page that never
-	/// boots.
+	/// Panic unless every file of every browser runtime the package of
+	/// `entry` declares is in `store`, naming the verb building the missing
+	/// one, so a case fails on a missing build rather than on a page that
+	/// never boots. A native runtime (the server a deploy ships) is no tab's
+	/// to boot, so its build is not required.
 	async fn require_runtimes(store: BlobStore, entry: &str) {
 		let parsers = DocParsers::of(&RouterPlugin.into_world());
 		let entry = FwdPath::new(entry).unwrap();
@@ -148,7 +149,11 @@ impl BrowserHost {
 				.await
 				.unwrap();
 		let package = entry.parent().unwrap_or_default();
-		for runtime in runtimes.0 {
+		for runtime in runtimes
+			.0
+			.into_iter()
+			.filter(|runtime| !runtime.platform.is_native())
+		{
 			for file in runtime.files() {
 				let file = package.join(&file);
 				if !store.exists(&file).await.unwrap_or_default() {

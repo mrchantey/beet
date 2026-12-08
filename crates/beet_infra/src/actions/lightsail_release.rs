@@ -167,13 +167,13 @@ impl ReleaseQuery<'_, '_> {
 	/// different management ports and different units.
 	fn resolve(&self, entity: Entity) -> Result<(LightsailBlock, SecretStore)> {
 		let tag = "<LightsailRelease/>";
-		let mut blocks = self
-			.stacks
-			.declared(entity)?
-			.into_iter()
-			.filter_map(|child| {
-				self.blocks.get(child).ok().map(|block| (child, block))
-			});
+		let mut blocks =
+			self.stacks
+				.declared(entity)?
+				.into_iter()
+				.filter_map(|child| {
+					self.blocks.get(child).ok().map(|block| (child, block))
+				});
 		let (block_entity, block) = blocks.next().ok_or_else(|| {
 			bevyhow!(
 				"{tag} found no LightsailBlock under its stack, \

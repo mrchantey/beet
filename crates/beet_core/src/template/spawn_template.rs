@@ -316,7 +316,10 @@ fn carries_default_slot(
 		{
 			return true;
 		}
-		let children = entity_ref.get::<Children>().into_iter().flat_map(Children::iter);
+		let children = entity_ref
+			.get::<Children>()
+			.into_iter()
+			.flat_map(Children::iter);
 		// a child routed into this entity's own slots makes it a nested scope
 		let nested = children
 			.clone()

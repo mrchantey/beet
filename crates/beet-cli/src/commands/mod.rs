@@ -5,8 +5,8 @@ mod build_runtimes;
 mod check;
 mod compile;
 mod edits;
-mod package_arg;
 mod export_pdf;
+mod package_arg;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
 #[cfg(feature = "qrcode")]
@@ -30,8 +30,8 @@ pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
 pub use edits::*;
-pub(crate) use package_arg::*;
 pub use export_pdf::*;
+pub(crate) use package_arg::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
 pub use run_wasm::*;
