@@ -249,10 +249,14 @@
             "Lazy"
           ],
           "type": "string"
+        },
+        "rendered": {
+          "type": "boolean"
         }
       },
       "required": [
-        "kind"
+        "kind",
+        "rendered"
       ],
       "type": "object"
     },

@@ -1,6 +1,9 @@
 # Peter Hayman
 
-Hi, I'm Pete. a father, husband and malleable software nerd. I'm currently building Beet, a person-centered OS with [Bevy](https://bevy.org) as its kernel and [ATProto](https://atproto.com) as its file system.
+
+![Pete Headshot](/assets/@pete/pete-wapengo.jpg)
+
+Hi, I'm Pete. a father, husband and malleable software nerd. I'm currently building Beet, a person-centered OS for homegrown tech.
 
 ## Links
 
@@ -11,28 +14,26 @@ Hi, I'm Pete. a father, husband and malleable software nerd. I'm currently build
 - [LinkedIn](https://linkedin.com/in/mrchantey)
 <!--[![YouTube channel stats](https://youtube-stats-card.vercel.app/api?channelid=UCuqVdyk3I8wUtqOAzCoQJIA)](https://youtube.com/c/chantey)
 [![GitHub profile](https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=mrchantey&theme=default)](https://github.com/mrchantey)-->
-<!--
 
 
 ## Portfolio
-
-### Beet
-
-- [crates.io](https://crates.io/crates/beet)
-- [GitHub](https://github.com/mrchantey/beet)
-- [BlueSky](https://bsky.app/profile/beet.org)
-- [YouTube](https://youtube.com/playlist?list=PLKIKuXdn4ZMjKxet6G2oQkdIZqsKXLit7&si=vJvO5HRp4u7PAyAd)
 
 ### Presentations
 - [Tool Engines, Local-first Conf 2026](https://www.youtube.com/watch?v=eRpMQhOR93U)
 - [Unifying the Fuller Stack with ECS, DevOps Days 2025](https://www.youtube.com/watch?v=a-Sx0aEhDhc)
 - [Intermediate Representations for Reactive Structures, Bevy Meetup 2025](https://www.youtube.com/watch?v=JeXOajFv8Dk)
 
+### Beet - Person centered OS
+Beet is a person-centered OS for homegrown tech, with [Bevy](https://bevy.org) as its kernel and [ATProto](https://atproto.com) as its file system.
 
-### Humanoids in aged care
+- [crates.io](https://crates.io/crates/beet)
+- [GitHub](https://github.com/mrchantey/beet)
+- [BlueSky](https://bsky.app/profile/beet.org)
+- [YouTube](https://youtube.com/playlist?list=PLKIKuXdn4ZMjKxet6G2oQkdIZqsKXLit7&si=vJvO5HRp4u7PAyAd)
+
+### NAO - Humanoids in aged care
 
 [![Developing software for robots at Aged Care Facilities](https://img.youtube.com/vi/JKZQMVu10WI/maxresdefault.jpg)](https://youtu.be/JKZQMVu10WI)
-
 [Developing software](https://youtu.be/JKZQMVu10WI) for robots at Aged Care Facilities
 
 ### VR for HP and Devika
@@ -46,6 +47,7 @@ Creating VR Apps for [HP Laptops](https://www.youtube.com/watch?v=_bffJw2lvnw) a
 ![Teaching coding](./personal-site/teaching.jpg)
 
 Teaching coding in classrooms and on [YouTube](https://youtube.com/c/chantey)
+<!--
 
 ### Open source
 

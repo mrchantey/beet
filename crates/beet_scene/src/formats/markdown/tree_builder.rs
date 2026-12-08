@@ -192,6 +192,9 @@ struct MdTreeBuilder<'a> {
 	parsers: &'a DocParsers,
 	/// The fence being read as a document, if one is.
 	fence: Option<Fence>,
+	/// Whether the events are the lines of an html block, already applied
+	/// whole as the block opened.
+	in_html_block: bool,
 }
 
 /// A fence read as a document rather than as code.
@@ -360,6 +363,7 @@ impl<'a> MdTreeBuilder<'a> {
 			fragment,
 			parsers,
 			fence: None,
+			in_html_block: false,
 		}
 	}
 
@@ -445,11 +449,19 @@ impl<'a> MdTreeBuilder<'a> {
 			{
 				self.fence = Some(fence);
 			}
+			// a block's markup is one fragment, its range spanning every line,
+			// so a construct written over several lines (a comment around
+			// whole paragraphs, a tag whose attributes wrap) reads as one
+			Event::Start(Tag::HtmlBlock) => {
+				self.in_html_block = true;
+				self.apply_html_fragment(source, range)?;
+			}
 			Event::Start(tag) => self.handle_start(tag, source, range),
 			Event::End(TagEnd::CodeBlock) if self.fence.is_some() => {
 				self.finish_fence()
 			}
-			Event::End(TagEnd::HtmlBlock) => {}
+			Event::End(TagEnd::HtmlBlock) => self.in_html_block = false,
+			Event::Html(_) if self.in_html_block => {}
 			Event::End(_) => self.handle_end(),
 			Event::Text(text) => {
 				if self.in_metadata {
@@ -598,8 +610,7 @@ impl<'a> MdTreeBuilder<'a> {
 				};
 				self.push(StackFrame::with_attributes("code", attrs, span));
 			}
-			// the block's markup drives the stack as it streams in, so an
-			// element it opens stays open for the markdown that follows
+			// applied whole by `handle_event` as the block opens
 			Tag::HtmlBlock => {}
 			Tag::List(start) => match start {
 				Some(_start_num) => {
@@ -820,8 +831,8 @@ impl<'a> MdTreeBuilder<'a> {
 	/// Open tags push a frame, close tags pop the matching one, and
 	/// void/self-closing tags become leaf elements. Driving the shared stack
 	/// (rather than building a sub-tree) lets a single element span several
-	/// `Event::Html` lines — the open tag on one line, the close on another —
-	/// and lets a paired inline tag (`<strong>…</strong>`) wrap the markdown
+	/// html blocks, the open tag in one and the close in another, and lets a
+	/// paired inline tag (`<strong>…</strong>`) wrap the markdown
 	/// text events that arrive between its open and close.
 	fn apply_html_fragment(
 		&mut self,
@@ -1532,5 +1543,24 @@ mod test {
 		bound(&children[0]).xpect_eq("a");
 		node_name(&children[1]).xpect_eq(" and ");
 		bound(&children[2]).xpect_eq("b");
+	}
+
+	/// An html block is one fragment however many lines it spans, so a
+	/// comment around whole paragraphs hides them, and one ending on a later
+	/// line leaves no `-->` behind.
+	#[beet_core::test]
+	fn comment_spans_html_block_lines() {
+		let nodes = build(
+			"a\n\n<!--[x](y)\n[z](w)-->\n\n<!--\n\n## h\n\n![x](y.jpg)\n\nc-->\n\nb",
+		);
+		nodes
+			.iter()
+			.map(|node| match node {
+				BsxNode::Comment(_) => "<!---->",
+				node => node_name(node),
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["p", "<!---->", "<!---->", "p"]);
+		node_name(&nodes[2]).xpect_contains("![x](y.jpg)");
 	}
 }
