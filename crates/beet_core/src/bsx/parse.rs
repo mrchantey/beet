@@ -528,8 +528,8 @@ fn parse_attribute(
 				Err(err) => return Err(err),
 			}
 		}
-		// an unquoted html value, ie `<meta charset=utf-8>`, ends at
-		// whitespace or the tag's close, references decoded as quoted ones
+		// an unquoted html value, ie `<meta charset=utf-8>`, its references
+		// decoded as a quoted one's are
 		Some(_) if config.dialect == MarkupDialect::Html => {
 			let written = cursor.take_while(is_unquoted_value_char);
 			if written.is_empty() {
@@ -611,9 +611,11 @@ pub(super) fn is_attr_key_char(ch: char) -> bool {
 	ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ':'
 }
 
-/// Whether `ch` continues an unquoted attribute value, which html's
-/// tokenizer ends at whitespace or `>` alone. BSX also ends one at the `/>`
-/// closing the tag, where html reads the `/` as the value's.
+/// Whether `ch` continues an unquoted attribute value: anything but
+/// whitespace and `>`, as the specification's tokenizer reads one (a quote,
+/// `=`, `<` or a backtick inside it is an error it keeps reading past), so
+/// `<a href=?a=1>`'s value is `?a=1` and `<br class=a/>`'s is `a/`. BSX
+/// alone also ends one at the `/>` closing the tag.
 fn is_unquoted_value_char(ch: char) -> bool { !ch.is_whitespace() && ch != '>' }
 
 #[cfg(test)]
@@ -854,12 +856,15 @@ mod test {
 			.xpect_eq(AttrValue::Str("?a=1&b=2".into()));
 	}
 
-	/// HTML reads an unquoted value up to whitespace or the tag's close, a
-	/// `/` included, as the specification does.
+	/// HTML allows an unquoted attribute value, which a minified page writes
+	/// throughout, ie `<meta charset=utf8>`; XML does not.
+	///
+	/// REGRESSION: a shared asset, a minified html page under `site/assets`,
+	/// failed the site's compile once `assets/` became files of its package.
 	#[crate::test]
-	fn html_mode_unquoted_attributes() {
+	fn html_mode_reads_unquoted_values() {
 		let nodes = BsxNode::parse_document(
-			"<meta charset=utf8><a href=/x/?a=1&amp;b=2 hidden>x</a>",
+			"<meta charset=utf8><a href=?a=1&amp;b=2 title=x>y</a>",
 			&BsxParseConfig::html(),
 		)
 		.unwrap();
@@ -873,12 +878,18 @@ mod test {
 		let BsxNode::Element(link) = &nodes[1] else {
 			panic!("expected a");
 		};
-		link.attributes[0]
-			.value
-			.clone()
-			.xpect_eq(AttrValue::Str("/x/?a=1&b=2".into()));
-		link.attributes[1].value.clone().xpect_eq(AttrValue::Flag);
-		link.text().xpect_eq("x");
+		link.attributes
+			.iter()
+			.map(|attr| attr.value.clone())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				AttrValue::Str("?a=1&b=2".into()),
+				AttrValue::Str("x".into()),
+			]);
+		BsxNode::parse_document("<a b=c/>", &BsxParseConfig::xml())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("requires a quoted value");
 	}
 
 	/// BSX reads html's unquoted values too: an unbraced value is an

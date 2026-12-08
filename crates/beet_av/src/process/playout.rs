@@ -11,15 +11,12 @@ use crate::prelude::*;
 /// drain one packet and play silence before the next arrives.
 ///
 /// [`Self::silence`] drops everything queued at once, the decoder's history
-/// with it, and answers how much of the response playing was heard, so a
-/// conversation's item can be truncated to what the person actually heard.
+/// with it, ie as the person speaks over it.
 pub struct Playout {
 	output: AudioOutput,
 	reorder: ReorderBuffer,
 	decoder: OpusDecoder,
 	resampler: Resampler,
-	/// what the output had played when the current response began
-	mark: Duration,
 	/// decoded audio held while the speaker has nothing queued, in its format
 	held: Vec<f32>,
 	/// when the first held sample was decoded
@@ -38,7 +35,6 @@ impl Playout {
 			output,
 			reorder: default(),
 			decoder: OpusDecoder::new()?,
-			mark: Duration::ZERO,
 			held: default(),
 			held_since: None,
 		}
@@ -118,29 +114,19 @@ impl Playout {
 		Ok(())
 	}
 
-	/// Count what is heard from now, as a response begins playing.
-	pub fn begin_response(&mut self) { self.mark = self.output.played(); }
-
-	/// How much of the current response has played.
-	pub fn heard(&self) -> Duration {
-		self.output.played().saturating_sub(self.mark)
-	}
-
-	/// Drop everything queued at once, answering how much of the current
-	/// response had played.
+	/// Drop everything queued at once.
 	///
 	/// ## Errors
 	///
 	/// Errors when the decoder fails to reset.
-	pub fn silence(&mut self) -> Result<Duration> {
-		let heard = self.output.clear().saturating_sub(self.mark);
-		self.mark = Duration::ZERO;
+	pub fn silence(&mut self) -> Result {
+		self.output.clear();
 		self.held.clear();
 		self.held_since = None;
 		self.reorder.clear();
 		self.decoder.reset()?;
 		self.resampler.reset();
-		heard.xok()
+		Ok(())
 	}
 }
 
@@ -209,20 +195,15 @@ mod test {
 	}
 
 	#[beet_core::test]
-	fn silence_drops_the_queue_and_answers_what_was_heard() {
+	fn silence_drops_the_queue() {
 		let tone = signal_ext::tone(300., 48_000, Duration::from_millis(400));
 		let (output, mut speaker) = AudioOutput::scripted(AudioFormat::VOICE);
 		let mut playout = Playout::new(output).unwrap();
-		playout.begin_response();
 		for (seq, packet) in packets(&tone).into_iter().enumerate() {
 			playout.push(seq as u16, packet.data).unwrap();
 		}
 		speaker.render_for(Duration::from_millis(100));
-		playout.heard().xpect_eq(Duration::from_millis(100));
-		playout
-			.silence()
-			.unwrap()
-			.xpect_eq(Duration::from_millis(100));
+		playout.silence().unwrap();
 		playout.output().queued().xpect_eq(Duration::ZERO);
 		signal_ext::rms(
 			&speaker.render_for(Duration::from_millis(100)).samples,

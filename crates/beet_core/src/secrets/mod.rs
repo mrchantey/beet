@@ -89,6 +89,13 @@
 //!   deliberately as their response. `set` takes its value from a no-echo
 //!   prompt, a pipe, `--from-env` or `--generate` ([`Secret::generate`], the
 //!   one mint every credential draws from), never argv by preference.
+//! - **A value read through the seam is a `SecretValue`.** An opened
+//!   record's value and every read of a [`SecretStore`] or a [`StoredSecret`]
+//!   answer one: redacted `Debug`, no `Display`, `Serialize`, `Reflect` or
+//!   `Deref`, and one door, `expose()`, so every read of a value is
+//!   greppable. Providers keep text inside the trait.
+//! - **One runtime proves itself to another with a runtime key, and never
+//!   presents it.** See "Runtime keys" below.
 //! - **Every mint names its roll.** [`SecretRoll`] is
 //!   `replace:<resource>`, `remint`, `elevated` (a deploy credential, which
 //!   `<stack>/deploy --elevated --roll` replaces) or `manual:<how>` (the url
@@ -104,6 +111,74 @@
 //!   `--document=<label or path>` (the declaration labelled `secrets`, else
 //!   the sole one, else `secrets.toml` beside the entry); `vault/*` verbs
 //!   take `--vault=<path or uri>` for one age file by path.
+//!
+//! ## Runtime keys
+//!
+//! A package's own runtimes (a box, its Worker, the deployer publishing to
+//! them) prove a request came from one of them with a **runtime key**, the
+//! glossary's word: a mount the package keeps to itself, its tables over the
+//! wire or a Worker's cache purge, refuses what one of them did not sign.
+//! The types live in `beet_net::runtime_key`, the signature code in
+//! `beet_net::http_signature`, the deploy's half in `beet_infra`.
+//!
+//! - **One declaration, no call site.** `<RuntimeKey/>` (`label`
+//!   `runtime-key`, `env` `BEET_RUNTIME_KEY`), once under the package's
+//!   `<Stack>` and outside every `bx:cfg`, is resolved by every consumer of
+//!   the package, as its package tables are; a consumer names another by
+//!   relation (`{RuntimeKeyRef($key)}`), and two with no relation is an
+//!   error naming both. An http `TableWireTransport` signs by construction
+//!   and `<ServeTables/>` carries `RequireRuntimeKey`, so nothing between
+//!   them handles a key.
+//! - **Opaque.** Each runtime holds a `RuntimeKeyring`, the keys derived
+//!   from the stored value: not `Reflect`, `Serialize` or `Display`, its
+//!   `Debug` the label, the store's address and the key ids, with no getter.
+//!   Every mechanism touching a key is in its one file: `RuntimeKeyClient`
+//!   signs and sends, `verify` checks a request, and the deploy's ring
+//!   operations write the store and return nothing.
+//! - **Proof, never presentation.** A request carries an RFC 9421 signature,
+//!   `hmac-sha256` under `tag="beet-runtime-key"`, over exactly
+//!   `("@method" "@authority" "@path" "@query" "content-digest")`, the body
+//!   covered by its RFC 9530 digest, with `keyid`, `created` and a 128 bit
+//!   `nonce`. The MAC key and its id are HKDF-SHA256 expansions of the
+//!   stored value (info `beet-runtime-key/v1` and `beet-runtime-key/v1/id`),
+//!   so the stored text is never a key and an id reveals nothing. The key
+//!   never crosses the wire.
+//! - **Fresh, and once per process.** `created` within 60 seconds either
+//!   side of the verifier's clock and a `nonce` that process has not seen in
+//!   the window. A Worker's isolates share no memory, so exactly-once is the
+//!   channel's idempotency token's job, never the signature's.
+//! - **Where it is read.** A Worker reads the binding named `env`. A native
+//!   runtime under remote access reads `label` from its stack's secret
+//!   store, required, granted to a box through `ReadsSecrets` as a
+//!   `<SecretBlock/>` is; the deployer reads it the same way. Under local
+//!   access the record `env` from the launch's environment, else a key the
+//!   first resolve mints into the process environment, shared by the
+//!   process and every child it starts: two launches started apart set the
+//!   record in both (`secrets/set BEET_RUNTIME_KEY --generate
+//!   --role=env_var`). A browser is a visitor's runtime and holds none.
+//! - **A ring of two, so a roll cuts nobody off.** The stored value is at
+//!   most two keys, newest first, space separated, the newest marked
+//!   pending (a leading `+`) until a deploy has delivered it. A signer signs
+//!   with the newest delivered key and a verifier accepts any, re-reading
+//!   its ring once on an unknown id. `<stack>/runtime-key/roll`
+//!   (`<RuntimeKeyRoll/>`), a plain verb asking for no human factor, pushes a
+//!   fresh pending key in front. `<EnsureRuntimeKey/>`, ahead of every
+//!   apply, mints a ring of one when there is none, delivers a pending key
+//!   (clearing its mark, keeping both), and otherwise drops the older of
+//!   two. So a roll is the verb, then a deploy that hands both keys to every
+//!   runtime, then the next deploy settling to the new one. Its stored roll
+//!   is `remint`: `secrets/revoke` deletes the ring, cutting every runtime
+//!   off as a revocation should, and the next deploy mints a fresh one.
+//! - **One key per declaration, and nothing narrower.** Every use of a
+//!   declaration shares its key, the covered path and the tag keeping one
+//!   use's signature from another's mount. A narrower trust is a second
+//!   declaration named by relation. A visitor never holds one: their writes
+//!   go through the package's routes, never the wire.
+//! - **A refusal names the fix.** `RequireRuntimeKey` answers `401` with
+//!   `Accept-Signature` advertising the profile and a `RuntimeKeyRefusal`
+//!   as json, which the client reads back typed: no key declared, unsigned,
+//!   malformed, other components, stale, replayed, unknown key, digest
+//!   mismatch or mismatch, each naming the declaration.
 
 mod env_secret_store;
 mod memory_secret_store;

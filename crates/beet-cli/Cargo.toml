@@ -30,8 +30,8 @@ scene = ["beet/scene"]
 qrcode = ["dep:qrcode", "dep:image"]
 # Offline geoip country lookup for analytics, so a served/deployed site derives a
 # visitor country (needs a `country.mmdb` in `assets/databases/`). Opt-in, so a
-# plain dev build never links `maxminddb`. Deployed via `<BeetBinaryBuild
-# features="..,geoip"/>` in the site entry.
+# plain dev build never links `maxminddb`. Deployed via the `features` of the
+# site entry's `beet-site-server` `<Runtime>`.
 geoip = ["beet/geoip"]
 # `SqliteStore`: a database file as a store, and the in-memory database a
 # `TableArchive` builds, so a job archiving cold rows (the analytics rollup)
@@ -60,6 +60,11 @@ av = ["beet/av_cpal", "beet/av_pipeline", "beet/av_camera"]
 # chain) and the charcell host are present. Example tools (eg the `tool_call`
 # demo's inline tool) ride the separate `extra` feature.
 thread = ["beet/thread", "beet/ui"]
+# A spoken thread on this machine's microphone and speaker: a `RealtimeStreamer`
+# agent calls its provider over a native WebRTC peer. Needs what `av` needs.
+voice = ["thread", "av", "beet/voice"]
+# The audio rig's spoken calls (`SpokenCall`), for `tests/voice_rig.rs`.
+voice_rig = ["voice", "beet/voice_rig"]
 # The cloudflare/aws deploy blocks + route actions, so one `beet` binary runs an
 # infra deploy entry (eg `examples/infra/cloudflare_workers.bsx deploy`).
 # Opt-in (like `winit`), so a plain `beet` never links the deploy
@@ -343,6 +348,14 @@ name = "rig"
 path = "tests/rig.rs"
 harness = false
 required-features = ["thread", "sockets", "extra", "av"]
+
+# spoken threads heard on the audio rig against the live provider, ignored by
+# default: `just test-voice-rig`
+[[test]]
+name = "voice_rig"
+path = "tests/voice_rig.rs"
+harness = false
+required-features = ["voice_rig"]
 
 # the `beet` test runner replaces libtest's harness. `cdylib` builds the wasm
 # Worker (the Cloudflare target), `rlib` keeps the native `beet` bin linking the lib.

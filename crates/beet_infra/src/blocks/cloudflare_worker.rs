@@ -3,23 +3,34 @@
 //! Like [`CloudflareContainerBlock`](crate::prelude::CloudflareContainerBlock)
 //! this is wrangler-provisioned rather than terraform, but it deploys `beet-cli`
 //! compiled to wasm as the Worker itself rather than a container. The Worker
-//! reads the site from R2 through the native `worker::Bucket` binding (the only
-//! wasm-compatible R2 access), so it needs no S3 credentials at runtime: the R2
-//! bucket is bound to the Worker by name.
+//! reads its release from R2 through the native `worker::Bucket` binding (the
+//! only wasm-compatible R2 access), so it needs no S3 credentials at runtime:
+//! the R2 bucket is bound to the Worker by name.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Configuration for deploying `beet-cli` (wasm) to a Cloudflare Worker: the
-/// Worker, and the R2 bucket it serves the site from.
+/// Worker, and the R2 bucket it serves its release from.
 ///
 /// A [`StoreBlock`] whose root is `r2://<binding>`, the uri a Worker reads its
-/// bucket through, and the package store of its stack ([`PackageStoreBlock`]): the
-/// Worker is nothing but a server of that bucket, so the deploy bakes
-/// [`PackageStoreQuery::source_bootstrap`] into the Worker's `vars` and the Worker boots
-/// from `BEET_PACKAGE` exactly as a native binary boots from `--package`.
+/// bucket through, and the package store of its stack ([`PackageStoreBlock`]):
+/// a deploy publishes the release into the bucket ([`PackagePush`], reaching
+/// it over R2's S3 api as the deploy token's pair, so the block declares
+/// object write on its bucket), then bakes the release, read through the
+/// binding and pinned to its cid ([`PackageStoreQuery::bootstrap`]), into the
+/// Worker's `vars`, so the Worker boots it from `BEET_PACKAGE` exactly as a
+/// native binary boots from `--package`.
 #[derive(Debug, Clone, Get, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(PackageStoreBlock)]
+#[require(
+	PackageStoreBlock,
+	CloudflareAccess = CloudflareAccess::new::<Self>(&[
+		TokenPermission::BUCKET_ITEM_WRITE,
+	])
+	.with_bucket(|entity| {
+		entity.get::<Self>().map(|block| block.bucket.clone())
+	})
+)]
 #[component(immutable, on_insert = ErasedStoreBlock::on_insert::<Self>,
 	on_remove = ErasedStoreBlock::on_remove
 )]
@@ -32,8 +43,8 @@ pub struct CloudflareWorkerBlock {
 	bucket: SmolStr,
 	/// The wrangler R2 binding name the Worker resolves its bucket from, ie the
 	/// `SITE_BUCKET` in `env.SITE_BUCKET`. Written into the generated
-	/// `wrangler.jsonc` and, as `r2://<binding>`, into the Worker's `BEET_PACKAGE`
-	/// var, so the two cannot drift.
+	/// `wrangler.jsonc` and, as the `pds=r2://<binding>` of its release, into
+	/// the Worker's `BEET_PACKAGE` var, so the two cannot drift.
 	binding: SmolStr,
 	/// Plain `vars` injected into the Worker (non-secret), eg a deploy id.
 	env_vars: Vec<Variable>,
@@ -100,8 +111,9 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// The block declares the package store: its erased half roots at the
-	/// binding, and a consumer beside it bakes `BEET_PACKAGE=r2://<binding>`.
+	/// The block declares the package store, its erased half rooted at the
+	/// binding, and object write over its own bucket, which a deploy
+	/// publishing the release into it reaches.
 	#[beet_core::test]
 	fn declares_the_package_store() {
 		let mut world = InfraPlugin.into_world();
@@ -120,15 +132,12 @@ mod test {
 			.root()
 			.to_string()
 			.xpect_eq("r2://SITE");
-		world
-			.with_state::<PackageStoreQuery, _>(|package_stores| {
-				package_stores.source_bootstrap(block)
-			})
-			.unwrap()
-			.to_env()
-			.xpect_eq(vec![(
-				SmolStr::new("BEET_PACKAGE"),
-				SmolStr::new("r2://SITE"),
-			)]);
+		let access = CloudflareAccess::of(world.entity(block)).unwrap();
+		access
+			.permissions()
+			.xpect_eq(&[TokenPermission::BUCKET_ITEM_WRITE][..]);
+		access
+			.bucket(world.entity(block))
+			.xpect_eq(Some(SmolStr::from("hello-site")));
 	}
 }

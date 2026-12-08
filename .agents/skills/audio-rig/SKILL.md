@@ -50,6 +50,7 @@ A claim heard on the rig is a test, so it holds the next time too. Each is ignor
 | --- | --- | --- |
 | `crates/beet_av/tests/rig.rs` | `just test-av-rig` | the loopback, the feedback, the native camera's still of the virtual camera |
 | `crates/beet-cli/tests/rig.rs` | `just test-cli-rig` | Kokoro's speech on the speaker, OpenAI's recognition of the microphone (a small paid call), perceive-act v1 speaking and taking stills, run as the real `beet` binary |
+| `crates/beet-cli/tests/voice_rig.rs` | `just test-voice-rig` | spoken threads against the live OpenAI Realtime API (small paid calls), in this process on the rig's devices: a turn based question answered, speech over the reply silencing it in a semi duplex thread and a full duplex call, the last two again with `--feedback`, and a cut with nobody speaking; its recordings, reports and timings in `.agents/tmp/rig/voice/` |
 | `beet_av`'s `web_speech` browser tests | `just test-av-speech-browser` | the browser's recognition of the microphone and its synthesis on the speaker, in headless Chromium |
 
 1. `AudioRig::up` runs `rig.sh down` then `rig.sh up [--feedback ..] [--camera]`, and its drop runs `down`, pass or fail.

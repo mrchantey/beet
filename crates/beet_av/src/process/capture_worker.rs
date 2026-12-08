@@ -6,6 +6,10 @@ use crate::prelude::*;
 /// evened ([`EchoCanceller`]), then encoded. While muted it still answers a
 /// packet of encoded silence per 20 ms captured, so a peer stays alive.
 ///
+/// Muting cuts off by when audio was captured, never when it is processed:
+/// audio captured before an unmute, still queued as it lands, is never
+/// sent, and audio captured before a mute still is.
+///
 /// The echo reference is what the speaker actually played, its rendered
 /// audio, resampled the same way ([`Self::render`]).
 pub struct CaptureWorker {
@@ -13,7 +17,13 @@ pub struct CaptureWorker {
 	render: Resampler,
 	echo: EchoCanceller,
 	encoder: OpusEncoder,
+	/// whether the microphone is muted, from [`Self::since`] on
 	muted: bool,
+	/// when the microphone was last muted or opened
+	since: Option<Instant>,
+	/// whether the audio last processed was muted, so a packet never mixes
+	/// the two
+	muting: bool,
 	/// muted samples captured since the last silence packet
 	muted_samples: usize,
 	/// just past the last capture, to notice a gap
@@ -43,6 +53,8 @@ impl CaptureWorker {
 			echo: EchoCanceller::new(config),
 			encoder: OpusEncoder::new()?,
 			muted: false,
+			since: None,
+			muting: false,
 			muted_samples: 0,
 			capture_end: None,
 			render_lead: Duration::ZERO,
@@ -53,13 +65,21 @@ impl CaptureWorker {
 	/// Whether the microphone is muted.
 	pub fn muted(&self) -> bool { self.muted }
 
-	/// Mute or open the microphone. What was half encoded across the change
-	/// is dropped, so no packet mixes the two.
-	pub fn set_muted(&mut self, muted: bool) {
+	/// Mute or open the microphone for audio captured from `at` on, the
+	/// instant it was asked, so what was captured before it keeps the state
+	/// it was captured in.
+	pub fn set_muted(&mut self, muted: bool, at: Instant) {
 		if self.muted != muted {
 			self.muted = muted;
-			self.muted_samples = 0;
-			self.encoder.reset();
+			self.since = Some(at);
+		}
+	}
+
+	/// Whether audio captured at `at` is muted.
+	fn muted_at(&self, at: Instant) -> bool {
+		match self.since {
+			Some(since) if at < since => !self.muted,
+			_ => self.muted,
 		}
 	}
 
@@ -95,18 +115,25 @@ impl CaptureWorker {
 		let age = Instant::now().saturating_duration_since(frame.at);
 		self.echo.set_delay(age + self.render_lead)?;
 		let samples = self.echo.capture(&frame.samples)?;
-		if self.muted {
+		// the canceller holds a partial block, so the output trails the input
+		let held = AudioFormat::VOICE.frames_duration(samples.len());
+		let at = frame.end().checked_sub(held).unwrap_or(frame.at);
+		let muted = self.muted_at(at);
+		if self.muting != muted {
+			// what was half encoded across the change is dropped
+			self.muting = muted;
+			self.muted_samples = 0;
+			self.encoder.reset();
+		}
+		if muted {
 			self.muted_samples += samples.len();
 			let mut packets = Vec::new();
 			while self.muted_samples >= OpusPacket::SAMPLES {
 				self.muted_samples -= OpusPacket::SAMPLES;
-				packets.push(self.encoder.silence(frame.at)?);
+				packets.push(self.encoder.silence(at)?);
 			}
 			return packets.xok();
 		}
-		// the canceller holds a partial block, so the output trails the input
-		let held = AudioFormat::VOICE.frames_duration(samples.len());
-		let at = frame.end().checked_sub(held).unwrap_or(frame.at);
 		self.encoder
 			.encode(&AudioFrame::new(AudioFormat::VOICE, samples, at))
 	}
@@ -164,7 +191,7 @@ mod test {
 			EchoConfig::ECHO_ONLY,
 		)
 		.unwrap();
-		worker.set_muted(true);
+		worker.set_muted(true, Instant::now());
 		let tone = signal_ext::tone(440., 48_000, Duration::from_secs(1));
 		let packets = worker
 			.capture(AudioFrame::new(AudioFormat::VOICE, tone, Instant::now()))
@@ -176,5 +203,73 @@ mod test {
 			.flat_map(|packet| decoder.decode(Some(&packet.data)).unwrap())
 			.collect();
 		signal_ext::rms(&decoded).xpect_less_than(0.001);
+	}
+
+	/// The level of what `packets` decode to.
+	fn level(packets: &[OpusPacket]) -> f32 {
+		let mut decoder = OpusDecoder::new().unwrap();
+		packets
+			.iter()
+			.flat_map(|packet| decoder.decode(Some(&packet.data)).unwrap())
+			.collect::<Vec<_>>()
+			.xmap(|decoded| signal_ext::rms(&decoded))
+	}
+
+	/// A tone of `length` captured `ago`.
+	fn captured(ago: Duration, length: Duration) -> AudioFrame {
+		AudioFrame::new(
+			AudioFormat::VOICE,
+			signal_ext::tone(440., 48_000, length),
+			Instant::now() - ago,
+		)
+	}
+
+	/// Audio captured while muted and processed after an unmute is never
+	/// sent, and audio captured after it is.
+	#[beet_core::test]
+	fn an_unmute_cuts_off_what_came_before() {
+		let mut worker = CaptureWorker::new(
+			AudioFormat::VOICE,
+			AudioFormat::VOICE,
+			EchoConfig::ECHO_ONLY,
+		)
+		.unwrap();
+		let start = Instant::now();
+		worker.set_muted(true, start - Duration::from_secs(1));
+		worker.set_muted(false, start);
+		let before = worker
+			.capture(captured(
+				Duration::from_millis(400),
+				Duration::from_millis(400),
+			))
+			.unwrap();
+		level(&before).xpect_less_than(0.001);
+		let after = worker
+			.capture(AudioFrame::new(
+				AudioFormat::VOICE,
+				signal_ext::tone(440., 48_000, Duration::from_millis(400)),
+				start,
+			))
+			.unwrap();
+		level(&after).xpect_greater_than(0.1);
+	}
+
+	/// Audio captured before a mute and processed after it is still sent.
+	#[beet_core::test]
+	fn a_mute_keeps_what_came_before() {
+		let mut worker = CaptureWorker::new(
+			AudioFormat::VOICE,
+			AudioFormat::VOICE,
+			EchoConfig::ECHO_ONLY,
+		)
+		.unwrap();
+		worker.set_muted(true, Instant::now());
+		let before = worker
+			.capture(captured(
+				Duration::from_millis(800),
+				Duration::from_millis(400),
+			))
+			.unwrap();
+		level(&before).xpect_greater_than(0.1);
 	}
 }

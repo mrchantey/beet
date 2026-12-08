@@ -82,6 +82,27 @@ impl RequestContextStack {
 	pub fn try_current(&self) -> Option<&RequestContext> { self.0.last() }
 }
 
+/// A request's context is ambient to its render, so a build deferred past
+/// an async load, ie an `<Instance>` in a page, resumes inside the request
+/// that parked it, its widgets reading the request as the rest of its page's
+/// did.
+impl BuildScopeLayer for RequestContext {
+	fn capture(world: &World) -> Option<Self> {
+		world
+			.get_resource::<RequestContextStack>()
+			.and_then(RequestContextStack::try_current)
+			.cloned()
+	}
+	fn enter(&self, world: &mut World) {
+		world
+			.resource_mut::<RequestContextStack>()
+			.push(self.clone());
+	}
+	fn exit(&self, world: &mut World) {
+		world.resource_mut::<RequestContextStack>().pop();
+	}
+}
+
 /// Request-scoped facts available to layout scene systems during a render. Held
 /// on the [`RequestContextStack`]; see its docs for the re-entrancy model.
 #[derive(Debug, Clone, SetWith)]

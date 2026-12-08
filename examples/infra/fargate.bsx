@@ -6,7 +6,7 @@ the package's `linux-x64` runtime as the release its package store serves: the
 image is that runtime's blob (`<BuildDockerImage/>`, tagged by its cid, so an
 unchanged runtime is one image), its `CMD` the block's `--server=http serve`,
 and the task's environment names the release and the cid it must hash to. A
-change ships by re-running `sync`, which releases it under a new version and
+change ships by re-running `sync`, which releases it as the next patch and
 rolls the service onto it. The ALB serves http on its own DNS name (no custom
 domain). Run `just beetmania assets` first, so the files the site borrows and
 derives are in the tree it releases.

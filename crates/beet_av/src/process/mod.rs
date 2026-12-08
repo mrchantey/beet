@@ -31,5 +31,9 @@ cfg_if! {
 		mod loopback;
 		#[cfg(all(feature = "resample", feature = "echo"))]
 		pub use loopback::*;
+		#[cfg(all(feature = "resample", feature = "echo"))]
+		mod voice_thread;
+		#[cfg(all(feature = "resample", feature = "echo"))]
+		pub use voice_thread::*;
 	}
 }

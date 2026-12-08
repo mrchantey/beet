@@ -1012,7 +1012,7 @@ mod tests {
 	#[beet_core::test]
 	fn shortens_long_names_stably() {
 		let stack = Stack::new("a-long-application-name")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default());
 		let block = FargateBlock::default();
 		let digest = digest_ext::hex::<sha2::Sha256>(
@@ -1029,7 +1029,7 @@ mod tests {
 	fn build_config(
 		block: &FargateBlock,
 	) -> (terra::Config, ResolvedStack, TempDir) {
-		build_config_at(block, BootstrapConfig::DEFAULT_STAGE)
+		build_config_at(block, "dev")
 	}
 
 	/// [`build_config`] against a stack deployed to `stage`.
@@ -1040,7 +1040,11 @@ mod tests {
 		let block = block.clone();
 		let (stack, region, zone) = Stack::test_zoned("example.org");
 		let (scope, dir) = RenderScope::test_render_stack(
-			(stack.with_stage(stage), region, zone),
+			(
+				stack.with_stage(StageName::parse(stage).unwrap()),
+				region,
+				zone,
+			),
 			move |parent| {
 				parent.spawn(block);
 			},
@@ -1342,7 +1346,7 @@ mod tests {
 		let block = FargateBlock::default().with_bootstrap(BootstrapConfig {
 			package: Some(StoreUri::parse("s3://beet--dev--app").unwrap()),
 			server: Some(ServerFilter::new("http,ssh")),
-			stage: "staging".into(),
+			stage: StageName::parse("staging").unwrap(),
 			..default()
 		});
 		block

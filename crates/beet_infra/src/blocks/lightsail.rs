@@ -168,7 +168,7 @@ impl LightsailBlock {
 	/// bucket, the file the unit downloads and runs.
 	pub const RUNTIME_KEY_VAR: &'static str = "BEET_RUNTIME_KEY";
 
-	/// The box's machine bucket, ie `beet-site--prod--main-lightsail--machine`:
+	/// The box's machine bucket, ie `beet-site--prod--main-lightsail-machine`:
 	/// what the box needs before beet runs and keeps across a rebuild, its
 	/// bootstrap pointer and its certificate store, apart from the package
 	/// bucket, which holds the published records and nothing else.
@@ -923,7 +923,7 @@ exec /opt/__APP__/app__EXEC_ARGS__
 	pub fn release_script(
 		&self,
 		stack: &ResolvedStack,
-		package_cid: &str,
+		package_cid: &Cid,
 		timeout: Duration,
 		poll: Duration,
 	) -> String {
@@ -1931,7 +1931,7 @@ mod tests {
 		LightsailBlock::default()
 			.release_script(
 				&stack,
-				"my-release-cid",
+				&Cid::raw(b"my-release"),
 				Duration::from_secs(60),
 				Duration::from_secs(5),
 			)
@@ -1946,7 +1946,7 @@ mod tests {
 		LightsailBlock::default()
 			.release_script(
 				&stack,
-				"my-release-cid",
+				&Cid::raw(b"my-release"),
 				Duration::from_secs(1),
 				Duration::from_secs(5),
 			)
@@ -1972,12 +1972,12 @@ mod tests {
 		LightsailBlock::default()
 			.release_script(
 				&stack,
-				"my-release-cid",
+				&Cid::raw(b"my-release"),
 				Duration::from_secs(60),
 				Duration::from_secs(5),
 			)
 			.as_str()
-			.xpect_contains("expect=my-release-cid")
+			.xpect_contains(&format!("expect={}", Cid::raw(b"my-release")))
 			.xpect_contains("/proc/$pid/environ")
 			.xpect_contains("$(running_env BEET_PACKAGE_CID)")
 			.xpect_contains("unit=beet_infra.service")
@@ -2008,7 +2008,7 @@ mod tests {
 		block
 			.release_script(
 				&stack,
-				"my-release-cid",
+				&Cid::raw(b"my-release"),
 				Duration::from_secs(60),
 				Duration::from_secs(5),
 			)
@@ -2410,13 +2410,13 @@ mod tests {
 			.xpect_contains("enable --now caddy\n");
 		let poll = Duration::from_secs(5);
 		block
-			.release_script(&stack, "my-release-cid", poll, poll)
+			.release_script(&stack, &Cid::raw(b"my-release"), poll, poll)
 			.as_str()
 			.xpect_contains("tls_unit=caddy.service")
 			.xpect_contains("systemctl start \"$tls_unit\"");
 		// no hostnames, no terminator to start
 		LightsailBlock::default()
-			.release_script(&stack, "my-release-cid", poll, poll)
+			.release_script(&stack, &Cid::raw(b"my-release"), poll, poll)
 			.as_str()
 			.xpect_contains("tls_unit=\n");
 	}
@@ -2511,7 +2511,7 @@ mod tests {
 	#[beet_core::test]
 	fn splits_exec_and_env_channels() {
 		let (stack, deployment, _dir) = ResolvedStack::default_local();
-		let stack = stack.with_stage("staging");
+		let stack = stack.with_stage(StageName::parse("staging").unwrap());
 		let script = LightsailBlock::default()
 			.with_bootstrap(BootstrapConfig {
 				server: Some(ServerFilter::new("http")),

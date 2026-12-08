@@ -5,7 +5,6 @@
 beet::test_main!();
 
 use beet::prelude::*;
-use beet_extra::prelude::*;
 
 /// The shared agent, as each entry instances it, its model mocked.
 const AGENT: &str = include_str!("../examples/perceive_act/agent.bsx");

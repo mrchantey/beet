@@ -129,14 +129,14 @@ impl RealtimePriming {
 		let text = match view.post.as_agent_post() {
 			Some(AgentPost::FunctionCall(call)) => {
 				return RealtimeItem::FunctionCall {
-					call_id: call.call_id().into(),
+					call_id: Self::call_id(call.call_id()),
 					name: call.name().into(),
 					arguments: call.arguments().to_string(),
 				};
 			}
 			Some(AgentPost::FunctionCallOutput(output)) => {
 				return RealtimeItem::FunctionCallOutput {
-					call_id: output.call_id().into(),
+					call_id: Self::call_id(output.call_id()),
 					output: Self::output_text(view.post),
 				};
 			}
@@ -154,6 +154,23 @@ impl RealtimePriming {
 			_ => text,
 		};
 		RealtimeItem::message(role, text)
+	}
+
+	/// The longest call id a realtime conversation takes.
+	const MAX_CALL_ID: usize = 32;
+
+	/// A call's id as a realtime conversation takes it: itself where short
+	/// enough, else `call_` and a hash of it, the same for the call and its
+	/// output, since another provider's ids run longer, ie a typed turn's on
+	/// the Responses API.
+	fn call_id(id: &str) -> SmolStr {
+		match id.len() <= Self::MAX_CALL_ID {
+			true => id.into(),
+			false => {
+				format!("call_{:016x}", digest_ext::stable_u64(id.as_bytes()))
+					.into()
+			}
+		}
 	}
 
 	/// A tool's answer as text: its text, then each file's line.
@@ -190,6 +207,44 @@ mod test {
 		records.upsert_post(text(&person, thread, "hi"));
 		records.upsert_post(text(&agent, thread, "hello"));
 		(records, thread, person, agent)
+	}
+
+	/// A typed turn's call, its id longer than a realtime conversation
+	/// takes, primes with a short id its output shares.
+	#[beet_core::test]
+	fn shortens_a_long_call_id() {
+		let (mut records, thread, _, agent) = records();
+		let long = "call_0123456789abcdef0123456789abcdef";
+		let call = AgentPost::new_function_call(
+			agent.clone(),
+			thread,
+			"read-blob",
+			long,
+			"{}",
+			PostStatus::Completed,
+		);
+		let call_post = call.id();
+		records.upsert_post(call);
+		records.upsert_post(AgentPost::new_function_call_output(
+			agent.clone(),
+			thread,
+			call_post,
+			long,
+			"read",
+			PostStatus::Completed,
+		));
+		let ids = RealtimePriming::new(&records, &agent)
+			.items
+			.into_iter()
+			.filter_map(|item| match item {
+				RealtimeItem::FunctionCall { call_id, .. }
+				| RealtimeItem::FunctionCallOutput { call_id, .. } => Some(call_id),
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		ids.len().xpect_eq(2);
+		(ids[0].len() <= 32).xpect_true();
+		ids[1].xpect_eq(ids[0].clone());
 	}
 
 	/// The seed's system post is the instructions, the rest its items in

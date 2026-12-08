@@ -31,11 +31,8 @@ use core::str::FromStr;
 ///    `endpoint` (eg a Cloudflare R2 account endpoint) the region defaults to
 ///    `auto`; without one an unnamed region is the launch's (`AWS_REGION`).
 ///
-///    The path prefix is what lets a deploy give each version of a document
-///    its own root: a binary baked with `s3://<bucket>/<deploy-id>` reads only the
-///    document it shipped with, so the window between publishing a new document
-///    and swapping the binary that serves it is not a window where the old
-///    binary reads the new document.
+///    The path prefix roots a store at one prefix of a bucket other stores
+///    share.
 /// 4. `dynamo://<table>[?region=<region>]`: a DynamoDB table, the table store a
 ///    declaration wanting indexed queries names. It holds rows alone, so there
 ///    is no key prefix within it, and it is never a blob store.

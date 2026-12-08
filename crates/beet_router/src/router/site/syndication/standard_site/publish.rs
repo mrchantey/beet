@@ -14,7 +14,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-#[cfg(feature = "scene")]
+#[cfg(all(feature = "scene", any(feature = "atproto", test)))]
 use beet_scene::prelude::*;
 
 impl StandardSitePub {

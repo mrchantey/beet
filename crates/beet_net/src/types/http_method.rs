@@ -120,6 +120,21 @@ impl HttpMethod {
 		matches!(self, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch)
 	}
 
+	/// The method as the wire spells it, ie `POST`.
+	pub const fn as_str(&self) -> &'static str {
+		match self {
+			HttpMethod::Get => "GET",
+			HttpMethod::Post => "POST",
+			HttpMethod::Put => "PUT",
+			HttpMethod::Patch => "PATCH",
+			HttpMethod::Delete => "DELETE",
+			HttpMethod::Options => "OPTIONS",
+			HttpMethod::Head => "HEAD",
+			HttpMethod::Trace => "TRACE",
+			HttpMethod::Connect => "CONNECT",
+		}
+	}
+
 	/// Returns the method name in lowercase.
 	pub fn to_string_lowercase(&self) -> String {
 		self.to_string().to_ascii_lowercase()

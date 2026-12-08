@@ -1570,7 +1570,7 @@ mod test {
 		use crate::types::test_support::*;
 		let mut world = infra_world();
 		world.spawn((
-			Stack::new("mail").with_stage("prod"),
+			Stack::new("mail").with_stage(StageName::PROD),
 			// the default store is the stack's own ssm prefix, which is
 			// regional, so the addresses below need the region declared
 			AwsRegion::new("us-west-2"),

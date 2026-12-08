@@ -6,12 +6,11 @@
 //! via [`map_jserr`], so a bevy error (eg the microphone failing to open) flows
 //! through with a plain `?` rather than being round-tripped back into a
 //! `JsValue`.
-use crate::realtime::realtime_session_create_request::Model;
 use crate::realtime::*;
 use beet_av::prelude::AudioInput;
 use beet_av::prelude::DeviceInfo;
+use beet_core::exports::futures_lite::future;
 use beet_core::prelude::*;
-use beet_net::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlAudioElement;
@@ -19,6 +18,7 @@ use web_sys::MediaStreamTrack;
 use web_sys::MessageEvent;
 use web_sys::RtcDataChannel;
 use web_sys::RtcPeerConnection;
+use web_sys::RtcPeerConnectionState;
 use web_sys::RtcSessionDescriptionInit;
 use web_sys::RtcTrackEvent;
 
@@ -45,9 +45,18 @@ struct WebRtcLink {
 	_on_track: HtmlEventHandler<RtcTrackEvent>,
 	/// server events, a stream of `message` events on the data channel
 	messages: HtmlEventListener<MessageEvent>,
-	/// when the speaker began playing the response it plays, as the
-	/// provider reports it
-	playing: Option<Instant>,
+	/// the data channel closing, which ends the conversation
+	closed: HtmlEventListener<web_sys::Event>,
+	/// each change of the peer's connection state, its failure ending the
+	/// conversation as a dropped network does
+	changed: HtmlEventListener<web_sys::Event>,
+}
+
+/// What a [`WebRtcLink`] heard next.
+enum Heard {
+	Message(Option<MessageEvent>),
+	Closed,
+	Changed,
 }
 
 impl RealtimeLink for WebRtcLink {
@@ -59,33 +68,56 @@ impl RealtimeLink for WebRtcLink {
 		&mut self,
 	) -> LocalBoxedFuture<'_, Option<Result<RealtimeServerEvent>>> {
 		Box::pin(async move {
-			let ev = self.messages.next_event().await?;
-			let event = Self::parse_event(ev);
-			match &event {
-				Ok(RealtimeServerEvent::OutputAudioStarted) => {
-					self.playing = Some(Instant::now());
+			let Self {
+				pc,
+				messages,
+				closed,
+				changed,
+				..
+			} = self;
+			loop {
+				let heard = future::or(
+					future::or(
+						async { Heard::Message(messages.next_event().await) },
+						async {
+							closed.next_event().await;
+							Heard::Closed
+						},
+					),
+					async {
+						changed.next_event().await;
+						Heard::Changed
+					},
+				)
+				.await;
+				match heard {
+					Heard::Message(Some(ev)) => {
+						return Some(Self::parse_event(ev));
+					}
+					Heard::Message(None) | Heard::Closed => return None,
+					Heard::Changed
+						if matches!(
+							pc.connection_state(),
+							RtcPeerConnectionState::Failed
+								| RtcPeerConnectionState::Closed
+						) =>
+					{
+						return None;
+					}
+					Heard::Changed => {}
 				}
-				Ok(RealtimeServerEvent::OutputAudioStopped) => {
-					self.playing = None;
-				}
-				_ => {}
 			}
-			Some(event)
 		})
 	}
 
 	fn set_muted(&mut self, muted: bool) { self.track.set_enabled(!muted); }
 
 	/// The provider holds what the browser's speaker has yet to play, so it
-	/// is told to drop it, and what was heard is the time since it began.
-	fn silence(&mut self) -> Duration {
+	/// is told to drop it.
+	fn silence(&mut self) {
 		if let Err(err) = self.send(&RealtimeClientEvent::OutputAudioClear) {
 			warn!("the speaker failed to silence: {err}");
 		}
-		self.playing
-			.take()
-			.map(|playing| playing.elapsed())
-			.unwrap_or_default()
 	}
 
 	/// The browser's levels are not measured, so both read zero.
@@ -110,12 +142,14 @@ impl Drop for WebRtcLink {
 }
 
 /// Establish the WebRTC session: microphone capture, the remote audio sink,
-/// SDP negotiation against the realtime endpoint, and the opened `oai-events`
-/// data channel, then a `session.update` applying `request`'s session settings.
+/// the sdp exchange through [`RealtimeApi::create_call_ephemeral`] with the
+/// ephemeral key `config` holds, and the opened `oai-events` data channel,
+/// then a `session.update` applying `config`'s session settings, since an
+/// ephemeral key carries those it was minted with.
 pub(super) async fn connect_webrtc(
-	ephemeral_key: String,
-	request: RealtimeSessionCreateRequest,
+	config: RealtimeConfig,
 ) -> Result<RealtimeConnection> {
+	let ephemeral_key = config.bearer().await?;
 	let pc = RtcPeerConnection::new().map_jserr()?;
 
 	// remote model audio plays through a detached element, wired inside the
@@ -150,28 +184,26 @@ pub(super) async fn connect_webrtc(
 		"message",
 		dc.clone(),
 	);
+	let closed = HtmlEventListener::<web_sys::Event>::new_with_target(
+		"close",
+		dc.clone(),
+	);
+	let changed = HtmlEventListener::<web_sys::Event>::new_with_target(
+		"connectionstatechange",
+		pc.clone(),
+	);
 
-	// SDP offer -> answer against the realtime endpoint, through beet's
-	// `Request` (wasm-capable), never a raw fetch.
+	// sdp offer to answer, through beet's `Request`, never a raw fetch
 	debug!("creating sdp offer");
 	let offer: RtcSessionDescriptionInit =
 		JsFuture::from(pc.create_offer()).await.map_jserr()?.into();
 	JsFuture::from(pc.set_local_description(&offer))
 		.await
 		.map_jserr()?;
-	let model = model_slug(request.model.unwrap_or_default())?;
-	let answer_sdp = Request::new(
-		HttpMethod::Post,
-		format!("https://api.openai.com/v1/realtime?model={model}"),
+	let answer_sdp = RealtimeApi::create_call_ephemeral(
+		&offer.get_sdp().unwrap_or_default(),
+		&ephemeral_key,
 	)
-	.with_auth_bearer(&ephemeral_key)
-	.with_content_type(MediaType::Other("application/sdp".into()))
-	.with_body(offer.get_sdp().unwrap_or_default())
-	.send()
-	.await?
-	.into_result()
-	.await?
-	.text()
 	.await?;
 	let answer = RtcSessionDescriptionInit::new(web_sys::RtcSdpType::Answer);
 	answer.set_sdp(&answer_sdp);
@@ -195,18 +227,11 @@ pub(super) async fn connect_webrtc(
 		_audio: audio,
 		_on_track: on_track,
 		messages,
-		playing: None,
+		closed,
+		changed,
 	});
-	// align the live session with the requested settings (instructions, voice,
-	// ..): the session was created server-side, but an updated request or a
-	// reconnect re-applies them here.
 	connection.send(&RealtimeClientEvent::SessionUpdate {
-		session: Value::from_serde(&request)?,
+		session: Value::from_serde(&config.session)?,
 	})?;
 	Ok(connection)
-}
-
-/// The wire name a [`Model`] serializes to, ie `gpt-4o-realtime-preview`.
-fn model_slug(model: Model) -> Result<String> {
-	Value::from_serde(model)?.as_str()?.to_string().xok()
 }

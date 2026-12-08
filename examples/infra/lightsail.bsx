@@ -5,7 +5,7 @@ Deploys `examples/beetmania` as an http-only Lightsail instance. The package's
 `linux-x64` runtime runs under systemd as the release its package store serves:
 the box's bootstrap pointer names the release and its runtime's blob, read at
 every start, and `serve` is the example's command that IS the site. A change
-ships by re-running `sync`, which releases it under a new version and rolls the
+ships by re-running `sync`, which releases it as the next patch and rolls the
 box onto it. Served on the instance's public address. Run `just beetmania
 assets` first, so the files the site borrows and derives are in the tree it
 releases.

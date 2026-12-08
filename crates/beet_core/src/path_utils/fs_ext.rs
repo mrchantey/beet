@@ -704,7 +704,7 @@ pub const REPLACING_SUFFIX: &str = ".beet-replacing";
 /// Write a file whole or not at all, ensuring the path exists: the data
 /// lands in a sibling temporary file, named with [`REPLACING_SUFFIX`], renamed
 /// over `path`, so a concurrent reader sees the old content or the new and
-/// never a torn write. On wasm a plain [`write`], the runner's fs having no
+/// never a torn write. On wasm a plain [`write()`], the runner's fs having no
 /// rename.
 pub fn write_replacing(
 	path: impl AsRef<Path>,
@@ -807,8 +807,9 @@ impl FileLock {
 ///
 /// A process already holding the lock answers the hold it has, since flock
 /// contends per open file and a second open in one process would refuse
-/// itself. A wasm runtime has no file locks and answers a hold it never
-/// contends.
+/// itself. So does a process whose parent holds it ([`held_by_parent`]),
+/// ie a deploy an elevated launch runs as its child while it waits. A wasm
+/// runtime has no file locks and answers a hold it never contends.
 ///
 /// # Errors
 /// Errors when the file cannot be created or opened.
@@ -842,6 +843,12 @@ pub fn try_lock_file(path: impl AsRef<Path>) -> FsResult<Option<FileLock>> {
 				.map_err(|err| FsError::io(&path, err))?;
 			match file.try_lock() {
 				Ok(()) => {}
+				// written under the parent's hold, its pid left in the file
+				Err(fs::TryLockError::WouldBlock) if held_by_parent(&path) => {
+					let hold = Arc::new(HeldFile { path, file });
+					held.push(Arc::downgrade(&hold));
+					return Ok(Some(FileLock(hold)));
+				}
 				Err(fs::TryLockError::WouldBlock) => return Ok(None),
 				Err(fs::TryLockError::Error(err))
 					if err.kind() == std::io::ErrorKind::Unsupported => {}
@@ -857,6 +864,25 @@ pub fn try_lock_file(path: impl AsRef<Path>) -> FsResult<Option<FileLock>> {
 	}
 	held.push(Arc::downgrade(&hold));
 	Ok(Some(FileLock(hold)))
+}
+
+/// Whether the lock file at `path` names this process's parent as its
+/// holder, a [`try_lock_file`] that a child of the holder writes under: a
+/// launch running another as its child waits on it, so the two never write
+/// at once.
+#[cfg(not(target_arch = "wasm32"))]
+fn held_by_parent(path: &Path) -> bool {
+	cfg_if! {
+		if #[cfg(unix)] {
+			fs::read_to_string(path)
+				.ok()
+				.and_then(|pid| pid.trim().parse::<u32>().ok())
+				== Some(std::os::unix::process::parent_id())
+		} else {
+			let _ = path;
+			false
+		}
+	}
 }
 
 /// Write a file only if the data is different from the existing file.
@@ -919,6 +945,24 @@ mod test {
 			.xpect_eq(std::process::id().to_string());
 		drop((first, second));
 		fs_ext::try_lock_file(&path).unwrap().xpect_some();
+	}
+
+	/// A lock file naming this process's parent is the parent's hold, which
+	/// a child writes under; one naming this process is no parent's.
+	///
+	/// REGRESSION: an elevated deploy runs the deploy as its child while it
+	/// waits, holding the entry's `.beet/pds/` lock, and its child was
+	/// refused the package it was launched to push.
+	#[cfg(all(unix, feature = "uuid"))]
+	#[crate::test]
+	fn a_parents_hold_is_its_childs() {
+		let dir = TempDir::new_ws().unwrap();
+		let path = dir.join("pds.lock");
+		fs_ext::write(&path, std::os::unix::process::parent_id().to_string())
+			.unwrap();
+		super::held_by_parent(path.as_ref()).xpect_true();
+		fs_ext::write(&path, std::process::id().to_string()).unwrap();
+		super::held_by_parent(path.as_ref()).xpect_false();
 	}
 
 	#[crate::test]

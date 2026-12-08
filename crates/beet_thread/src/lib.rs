@@ -26,6 +26,8 @@ pub mod prelude {
 	pub use crate::providers::*;
 	pub use crate::realtime;
 	pub use crate::realtime::AudioLevels;
+	#[cfg(feature = "rig")]
+	pub use crate::realtime::CallReport;
 	#[cfg(feature = "agent")]
 	pub use crate::realtime::MockRealtime;
 	#[cfg(feature = "agent")]
@@ -37,12 +39,20 @@ pub mod prelude {
 	pub use crate::realtime::RealtimeStreamer;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::Respond;
+	#[cfg(feature = "rig")]
+	pub use crate::realtime::SaidPost;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::SetMuted;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::SetVoice;
+	#[cfg(feature = "rig")]
+	pub use crate::realtime::SpokenCall;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::VoiceActivity;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::VoiceParams;
+	#[cfg(feature = "action")]
+	pub use crate::realtime::VoiceQuery;
 	#[cfg(feature = "action")]
 	pub use crate::realtime::VoiceState;
 	#[cfg(feature = "agent")]

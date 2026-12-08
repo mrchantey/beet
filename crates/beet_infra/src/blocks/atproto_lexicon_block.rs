@@ -47,7 +47,7 @@ pub struct AtprotoLexiconBlock {
 	/// them: a second stage publishing a second `did=` record at a name is a
 	/// lexicon that resolves to neither. Empty means no guard.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<SmolStr>,
+	dns_stage: Option<StageName>,
 }
 
 impl Default for AtprotoLexiconBlock {
@@ -330,9 +330,9 @@ mod test {
 	#[beet_core::test]
 	fn every_lexicon_resolves_through_a_declared_record() {
 		let records = rendered(
-			Stack::new("social").with_stage("prod"),
+			Stack::new("social").with_stage(StageName::PROD),
 			"beetmania.beet.org",
-			|block| block.with_dns_stage("prod"),
+			|block| block.with_dns_stage(StageName::PROD),
 		);
 		records
 			.iter()
@@ -368,17 +368,26 @@ mod test {
 	/// Only the owning stage publishes the records.
 	#[beet_core::test]
 	fn only_the_owning_stage_publishes() {
-		let owned = |block: AtprotoLexiconBlock| block.with_dns_stage("prod");
-		rendered(Stack::new("social").with_stage("dev"), "beet.org", owned)
-			.xpect_eq(Vec::new());
-		rendered(Stack::new("social").with_stage("prod"), "beet.org", owned)
-			.into_iter()
-			.map(|(_, name, _)| name)
-			.collect::<Vec<_>>()
-			.xpect_eq(vec![
-				"_lexicon.beet.org".to_string(),
-				"_lexicon.space.beet.org".to_string(),
-			]);
+		let owned =
+			|block: AtprotoLexiconBlock| block.with_dns_stage(StageName::PROD);
+		rendered(
+			Stack::new("social").with_stage(StageName::DEV),
+			"beet.org",
+			owned,
+		)
+		.xpect_eq(Vec::new());
+		rendered(
+			Stack::new("social").with_stage(StageName::PROD),
+			"beet.org",
+			owned,
+		)
+		.into_iter()
+		.map(|(_, name, _)| name)
+		.collect::<Vec<_>>()
+		.xpect_eq(vec![
+			"_lexicon.beet.org".to_string(),
+			"_lexicon.space.beet.org".to_string(),
+		]);
 	}
 
 	/// The block authors from markup, its account named by `bx:ref`.

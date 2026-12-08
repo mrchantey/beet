@@ -61,12 +61,11 @@ opus = ["std", "dep:opus"]
 # devices loaded around a rig test, for any crate's. Native: cpal and nokhwa.
 rig = ["cpal", "camera", "jpeg"]
 # This crate's actions, registered by `AvPlugin`, ie
-# `<AudioLoopback>` where the native pipeline is built.
+# `<AudioLoopback>`, native only.
 action = ["std", "dep:beet_action"]
 
 [dependencies]
 beet_core = { workspace = true }
-beet_action = { workspace = true, features = ["std", "reflect"], optional = true }
 # The lock-free ring a device callback copies into: no allocation, lock or log.
 # The smol family's bounded queue, already beneath async-channel and
 # async-executor, no_std, with a `portable-atomic` polyfill for targets lacking
@@ -82,6 +81,8 @@ sonora = { version = "0.3", optional = true }
 image = { workspace = true, optional = true, features = ["jpeg"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# this crate's actions build only with the native pipeline
+beet_action = { workspace = true, features = ["std", "reflect"], optional = true }
 # Audio devices: PipeWire on Linux, falling back to ALSA where no PipeWire
 # daemon runs, CoreAudio, WASAPI. Default features are already none.
 cpal = { version = "0.18", optional = true }

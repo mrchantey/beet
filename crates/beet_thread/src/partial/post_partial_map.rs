@@ -192,14 +192,14 @@ impl PostPartialMap {
 						.and_then(|s| s.to_str())
 						.map(|s| s.to_string())
 				});
-				if let Some(url) = file.file_url {
+				if let Some(url) = file.file_url.clone() {
 					AgentPost::new_url(
 						author, thread, url, media_type, file_stem, status,
 					)
-				} else if let Some(data) = file.file_data {
+				} else if let Some(data) = file.base64_data() {
 					use base64::Engine;
 					let bytes = base64::prelude::BASE64_STANDARD
-						.decode(&data)
+						.decode(data)
 						.map_err(|err| {
 							bevyhow!(
 								"Failed to decode base64 file data: {err}"

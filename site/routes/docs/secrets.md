@@ -415,6 +415,33 @@ Because tofu never sees the value again, it cannot tell when the value changes; 
 
 [Self-hosted mail](/docs/mail) section 9 is where these run for real, and the [`beet_infra` README](https://github.com/mrchantey/beet/blob/main/crates/beet_infra/README.md#secrets) covers the stack side of the seam, `SecretStore` (`beet_core::secrets`): the providers that ship (the launch's environment for a local read, `{SsmSecrets}` for parameter store, reached as signed requests with no `aws` cli, `{DocumentSecrets{path:".."}}` for a document as a stack's store), and what a downstream provider (1Password, a KMS) implements, which is one trait, one declaration and one attach observer.
 
+## One runtime to another
+
+Some of a package's routes are for its own runtimes alone: its tables served over the wire to its box, or the cache purge its publish calls on its Worker. Those runtimes prove themselves with a *runtime key*, one key they share, declared once under the stack and minted by the deploy:
+
+```jsx
+<Router>
+	<DurableObjectStore binding="TABLES" {PackageTableStore}>
+		<ServeTables prefix="_tables"/>
+	</DurableObjectStore>
+	<Stack>
+		<RuntimeKey bx:ref="runtime_key"/>
+		<LightsailBeetSiteBlock {ReadsSecrets([$runtime_key])}/>
+		<Group bx:ref="up">
+			<EnsureRuntimeKey/>
+			<TofuApply/>
+			..
+		</Group>
+	</Stack>
+</Router>
+```
+
+Nothing else names it. `<ServeTables/>` refuses any request the key did not sign, and a table client reaching a mount over http signs every request it sends, so the box writing the Worker's tables, and the Worker answering, never see the key in their own code. A request is signed rather than carrying the key: an HTTP message signature over its method, host, path, query and a digest of its body, with the time and a fresh nonce, so a captured request proves nothing a minute later and the key itself never crosses the wire. A refused request is told why and what to fix.
+
+`<EnsureRuntimeKey/>` mints the key into the stack's secret store before the apply, the box is granted read on exactly that one secret, and the Worker receives it as a secret binding. Run locally there is nothing to do: a launch reads `BEET_RUNTIME_KEY` from `secrets.toml` if you sealed one, and otherwise makes one up for itself and every process it starts. Two launches started separately need the same record, which `beet secrets/set BEET_RUNTIME_KEY --generate --role=env_var` seals once for both.
+
+**Rolling it** must not cut the box off from the Worker halfway through a deploy, so the store holds up to two keys, newest first, and every runtime accepts either. `beet site/runtime-key/roll` puts a fresh key in front, marked as not yet delivered so nothing signs with it, the next deploy hands both keys to every runtime and starts signing with the new one, and the deploy after drops the old one. Neither step asks you for a code or a login. Revoking it is harsher on purpose: `secrets/revoke` deletes the key outright, every runtime is refused until the next deploy mints a fresh one. A visitor's browser runs the same package but is never one of its runtimes, so it never holds the key, and a visitor's own writes go through the package's routes, never its tables.
+
 ## Who holds what: the credential model
 
 Every credential beet deploys with, at AWS and at Cloudflare, sits on one line: **power and frequency are inversely related, and the line between them is a human factor.** A thing that happens constantly is low power; a thing that is high power is rare and needs something an automated process cannot supply. The corollary is what makes the design tractable: "requires a human" and "an agent cannot reach it" are the same sentence, because an agent cannot type a six-digit code off a phone or log in to a dashboard.
@@ -487,7 +514,7 @@ flowchart TB
 | 0b person | the operator and anyone invited, from the terminal and the AWS access portal | each working day | an IAM Identity Center sign in (`beet sso login`, behind the instance's own MFA), kept on tmpfs: `beet-read` in every assigned account freely, `beet-admin` only in the hour after the interactive sign in | read everywhere it is assigned; admin for the hour a human just opened |
 | 0c read | agents, constantly | constantly | `beet-agent`, sealed in the global document, and `beet-agent-read` inside each package's account, which it assumes | metadata disclosure |
 | 1 deploy | the operator and CI | every deploy | `<app_name>-deploy` at AWS, inside the package's own account, and at Cloudflare, both named for the entry and sealed in that entry's own document with what they were converged to grant | its own entry's apps, recoverably |
-| 2 runtime | the servers | continuous | minted by an apply, or by an elevated deploy for an R2 bucket, or written from the entry's document by an apply as a write-only parameter (a `<SecretBlock/>`); parked in the stack's store, and in its sealed export where it has one | its own app's data; for a bucket's token, nothing younger than the bucket's lock |
+| 2 runtime | the servers | continuous | minted by an apply, by a deploy (a runtime key), or by an elevated deploy for an R2 bucket, or written from the entry's document by an apply as a write-only parameter (a `<SecretBlock/>`); parked in the stack's store, and in its sealed export where it has one | its own app's data; for a bucket's token, nothing younger than the bucket's lock |
 | break-glass | the operator, in the console | when 0a is broken | `pete`: password + MFA, no key | full admin, behind a phone and a browser |
 
 **The invariant: the age key unlocks everything that is recoverable, and nothing that is not.** Recoverable is a claim about every credential a document holds: it cannot mint a credential wider than itself, and the worst it can destroy is rebuilt from the declarations, a version or a backup. What it can read is a separate question, settled by holding the key at all: whoever holds it reads everything it opens, which is why the key belongs to one person and is backed up rather than shared.

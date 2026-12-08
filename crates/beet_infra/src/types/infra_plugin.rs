@@ -329,8 +329,7 @@ impl Plugin for InfraPlugin {
 		// deploy actions (`#[action]` + `#[reflect(Component,
 		// Default)]`), all of which drive `wrangler` as a child process.
 		#[cfg(all(feature = "cloudflare_block", not(target_arch = "wasm32")))]
-		app.register_type::<crate::prelude::CloudflareR2Sync>()
-			.register_type::<crate::prelude::CloudflareBench>()
+		app.register_type::<crate::prelude::CloudflareBucketEnsure>()
 			.register_type::<crate::prelude::CloudflareWatch>()
 			.register_type::<crate::prelude::CloudflareDestroy>()
 			.register_type::<crate::prelude::CloudflareWorkerBuildAction>()

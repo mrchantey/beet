@@ -135,12 +135,7 @@ impl VoiceState {
 			.ok_or_else(|| bevyhow!("the entity {window} is no thread window"))?
 			.id();
 		world
-			.with_state::<ThreadWindows, _>(|windows| {
-				match windows.holds_behavior(window) {
-					true => Some(window),
-					false => windows.canonical(id, window),
-				}
-			})
+			.with_state::<VoiceQuery, _>(|voice| voice.canonical(window))
 			.ok_or_else(|| {
 				bevyhow!(
 					"the thread {id} has no canonical window: voice belongs \
@@ -167,6 +162,137 @@ impl VoiceState {
 	}
 }
 
+/// What a thread's voice is doing, for the person to see: the most pressing
+/// of its agents' calls, in ascending order of how pressing.
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VoiceActivity {
+	/// No behavior runs, or no agent of it has a voice, so voice cannot be
+	/// turned on.
+	Unavailable,
+	/// Voice is off.
+	#[default]
+	Off,
+	/// Listening for the person.
+	Listening,
+	/// The person's microphone is muted, by them or for the agent's turn.
+	Muted,
+	/// The person is speaking.
+	Hearing,
+	/// A response has begun, or been asked for, and says nothing yet.
+	Thinking,
+	/// A tool call is running.
+	Working,
+	/// The agent is speaking.
+	Speaking,
+	/// A connection is opening.
+	Connecting,
+	/// An agent's connection opens again: on the summary, its context
+	/// compacted, or primed as before, the last connection dropped.
+	Reconnecting,
+	/// A connection failed, and why.
+	Failed(String),
+}
+
+impl std::fmt::Display for VoiceActivity {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Unavailable => write!(f, "no voice"),
+			Self::Off => write!(f, "voice off"),
+			Self::Listening => write!(f, "listening"),
+			Self::Muted => write!(f, "muted"),
+			Self::Hearing => write!(f, "hearing you"),
+			Self::Thinking => write!(f, "thinking"),
+			Self::Working => write!(f, "working"),
+			Self::Speaking => write!(f, "speaking"),
+			Self::Connecting => write!(f, "connecting"),
+			Self::Reconnecting => write!(f, "catching up, reconnecting"),
+			Self::Failed(why) => write!(f, "{why}"),
+		}
+	}
+}
+
+/// A thread's voice read from any of its windows, a page's included,
+/// through its canonical window: its [`VoiceState`], what it is doing and
+/// its levels, as a surface shows them, ie the `ui` feature's `VoiceControls`.
+#[derive(SystemParam)]
+pub struct VoiceQuery<'w, 's> {
+	windows: ThreadWindows<'w, 's>,
+	threads: Query<'w, 's, &'static Thread>,
+	states: Query<'w, 's, &'static VoiceState>,
+	children: Query<'w, 's, &'static Children>,
+	speakers:
+		Query<'w, 's, Option<&'static RealtimeCall>, With<RealtimeStreamer>>,
+}
+
+impl VoiceQuery<'_, '_> {
+	/// The canonical window of the thread `window` is a window of: itself
+	/// when it holds behavior.
+	pub fn canonical(&self, window: Entity) -> Option<Entity> {
+		let id = self.threads.get(window).ok()?.id();
+		match self.windows.holds_behavior(window) {
+			true => Some(window),
+			false => self.windows.canonical(id, window),
+		}
+	}
+
+	/// The voice state of the thread `window` is a window of, off where it
+	/// has none.
+	pub fn state(&self, window: Entity) -> VoiceState {
+		self.canonical(window)
+			.and_then(|canonical| self.states.get(canonical).ok())
+			.cloned()
+			.unwrap_or_default()
+	}
+
+	/// What the voice of the thread `window` is a window of is doing.
+	pub fn activity(&self, window: Entity) -> VoiceActivity {
+		let Some(canonical) = self.canonical(window) else {
+			return VoiceActivity::Unavailable;
+		};
+		let calls = self.calls(canonical).collect::<Vec<_>>();
+		if calls.is_empty() {
+			return VoiceActivity::Unavailable;
+		}
+		if !self.states.get(canonical).is_ok_and(VoiceState::on) {
+			return VoiceActivity::Off;
+		}
+		// a held call opens as its turn begins
+		calls
+			.into_iter()
+			.map(|call| {
+				call.map(RealtimeCall::activity)
+					.unwrap_or(VoiceActivity::Connecting)
+			})
+			.max()
+			.unwrap_or(VoiceActivity::Connecting)
+	}
+
+	/// The loudest of the levels of the calls of the thread `window` is a
+	/// window of, each asked for newer ones.
+	pub fn levels(&self, window: Entity) -> AudioLevels {
+		self.canonical(window)
+			.into_iter()
+			.flat_map(|canonical| self.calls(canonical))
+			.flatten()
+			.map(RealtimeCall::read_levels)
+			.fold(AudioLevels::default(), |loudest, levels| AudioLevels {
+				microphone: loudest.microphone.max(levels.microphone),
+				speaker: loudest.speaker.max(levels.speaker),
+			})
+	}
+
+	/// The call of each agent with a voice beneath `canonical`, `None` for
+	/// one with no call open.
+	fn calls(
+		&self,
+		canonical: Entity,
+	) -> impl Iterator<Item = Option<&RealtimeCall>> {
+		self.children
+			.iter_descendants(canonical)
+			.filter_map(|entity| self.speakers.get(entity).ok())
+	}
+}
+
 /// Flip the voice of [`SetVoice`]'s thread.
 pub(crate) fn set_voice(ev: On<SetVoice>, mut commands: Commands) {
 	let SetVoice { entity, on, actor } = ev.event().clone();
@@ -189,7 +315,9 @@ pub(crate) fn set_muted(ev: On<SetMuted>, mut commands: Commands) {
 
 #[cfg(all(test, feature = "agent"))]
 mod test {
+	use super::VoiceQuery;
 	use crate::prelude::*;
+	use crate::realtime::RealtimeCall;
 	use crate::realtime::realtime_streamer::voice_test::*;
 	use crate::types::hold_thread::held_test::*;
 	use beet_core::prelude::*;
@@ -228,6 +356,58 @@ mod test {
 				.map(String::from)
 				.to_vec(),
 		);
+	}
+
+	/// The voice of the thread `window` is a window of, what it is doing.
+	fn activity(world: &mut World, window: Entity) -> VoiceActivity {
+		world.with_state::<VoiceQuery, _>(|voice| voice.activity(window))
+	}
+
+	/// What a thread's voice is doing follows its calls: off, listening once
+	/// connected, muted with the person, and reconnecting while a
+	/// compacted agent's connection opens again, which tells the person so.
+	#[beet_core::test]
+	async fn the_activity_follows_the_call() {
+		let store = BlobStore::temp();
+		let (mut app, root) =
+			spoken(&store, &chat(1), MockRealtime::default()).await;
+		let done = start(&mut app, root, false);
+		pump_until(&mut app, "entered", |world| {
+			world.query::<&ThreadRecords>().iter(world).count() > 0
+		});
+		let window = window(app.world_mut());
+		activity(app.world_mut(), window).xpect_eq(VoiceActivity::Off);
+		VoiceState::set(app.world_mut(), window, true, None).unwrap();
+		activity(app.world_mut(), window).xpect_eq(VoiceActivity::Connecting);
+		pump_until(&mut app, "listening", |world| {
+			activity(world, window) == VoiceActivity::Listening
+		});
+		VoiceState::set_muted(app.world_mut(), window, true).unwrap();
+		activity(app.world_mut(), window).xpect_eq(VoiceActivity::Muted);
+		VoiceState::set_muted(app.world_mut(), window, false).unwrap();
+		let agent = app
+			.world_mut()
+			.query_filtered::<Entity, With<RealtimeStreamer>>()
+			.single(app.world())
+			.unwrap();
+		RealtimeCall::reconnect(app.world_mut(), agent).unwrap();
+		activity(app.world_mut(), window).xpect_eq(VoiceActivity::Reconnecting);
+		pump_until(&mut app, "reconnected", |world| {
+			activity(world, window) == VoiceActivity::Listening
+		});
+		heard(app.world_mut())
+			.iter()
+			.filter(|heard| heard.starts_with("connected"))
+			.count()
+			.xpect_eq(2);
+		done.get().xpect_false();
+
+		// a thread no behavior runs has no voice to turn on
+		let mut world = ThreadPlugin::world();
+		let idle = world
+			.spawn((Thread::default(), children![Actor::user()]))
+			.id();
+		activity(&mut world, idle).xpect_eq(VoiceActivity::Unavailable);
 	}
 
 	/// A flip to what already holds changes nothing, and a thread with no

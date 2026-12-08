@@ -1,31 +1,110 @@
+//! [`RealtimeApi`], OpenAI's Realtime API over http.
 use crate::realtime::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// REST API endpoint to generate ephemeral session tokens for use in client-side applications.
+/// OpenAI's Realtime API over http ([guide]): a WebRTC call's sdp exchange,
+/// and the ephemeral key a browser calls with, minted where the real key
+/// is kept.
+///
+/// [guide]: https://platform.openai.com/docs/guides/realtime-webrtc
 pub struct RealtimeApi;
 
 impl RealtimeApi {
-	/// Create an ephemeral API token on the server for use in client-side applications with the Realtime API. Can be configured with the same session parameters as the session.update client event.
-	/// It responds with a session object, plus a client_secret key which contains a usable ephemeral API token that can be used to authenticate browser clients for the Realtime API.
-	/// <https://platform.openai.com/docs/api-reference/realtime-sessions>
-	pub async fn create_session(
-		req: RealtimeSessionCreateRequest,
-	) -> Result<RealtimeSessionCreateResponse> {
-		Request::new(
-			HttpMethod::Post,
-			"https://api.openai.com/v1/realtime/sessions",
-		)
-		.with_auth_bearer(&env_ext::var("OPENAI_API_KEY")?)
-		.with_json_body(&req)
-		.unwrap()
-		.send()
-		.await?
-		.into_result()
-		.await?
-		.json::<RealtimeSessionCreateResponse>()
-		.await?
-		.xok()
+	/// The record the api key is read from, as every OpenAI provider's is.
+	pub const AUTH_ENV: &str = "OPENAI_API_KEY";
+	/// Where a call's sdp offer is posted.
+	pub const CALLS_URL: &str = "https://api.openai.com/v1/realtime/calls";
+	/// Where an ephemeral key is minted.
+	pub const CLIENT_SECRETS_URL: &str =
+		"https://api.openai.com/v1/realtime/client_secrets";
+
+	/// Open a call with an api key: the sdp offer and the session settings
+	/// as a form, answering the sdp answer.
+	///
+	/// ## Errors
+	///
+	/// Errors when the provider refuses the call, ie the key or a setting.
+	pub async fn create_call(
+		offer: &str,
+		session: &RealtimeSession,
+		key: &str,
+	) -> Result<String> {
+		let (content_type, body) = Multipart::default()
+			.with_part(
+				MultipartPart::new(MediaBytes::new(
+					Self::sdp(),
+					offer.to_string(),
+				))
+				.with_name("sdp"),
+			)
+			.with_part(
+				MultipartPart::new(MediaBytes::new(
+					MediaType::Json,
+					json_ext::to_string(session)?,
+				))
+				.with_name("session"),
+			)
+			.encode_form();
+		Request::post(Self::CALLS_URL)
+			.with_auth_bearer(key)
+			.with_header_raw("content-type", &content_type)
+			.with_body(body)
+			.xmap(Self::answer)
+			.await
+	}
+
+	/// Open a call with an ephemeral key, which carries its session: the
+	/// bare sdp offer, answering the sdp answer.
+	///
+	/// ## Errors
+	///
+	/// Errors when the provider refuses the call, ie the key has expired.
+	pub async fn create_call_ephemeral(
+		offer: &str,
+		ephemeral_key: &str,
+	) -> Result<String> {
+		Request::post(Self::CALLS_URL)
+			.with_auth_bearer(ephemeral_key)
+			.with_content_type(Self::sdp())
+			.with_body(offer.to_string())
+			.xmap(Self::answer)
+			.await
+	}
+
+	/// Mint an ephemeral key for `session` with the api key `key`, for a
+	/// browser to call with ([`Self::create_call_ephemeral`]) while the api
+	/// key stays where it is kept. It expires in ten minutes.
+	///
+	/// ## Errors
+	///
+	/// Errors when the provider refuses the key or the session.
+	pub async fn client_secret(
+		session: &RealtimeSession,
+		key: &str,
+	) -> Result<String> {
+		Request::post(Self::CLIENT_SECRETS_URL)
+			.with_auth_bearer(key)
+			.with_json_body(
+				&value!({ "session": Value::from_serde(session)? }),
+			)?
+			.send()
+			.await?
+			.into_result()
+			.await?
+			.into_value()
+			.await?
+			.field("value")?
+			.as_str()?
+			.to_string()
+			.xok()
+	}
+
+	fn sdp() -> MediaType { MediaType::Other("application/sdp".into()) }
+
+	/// The sdp answer `request` is answered with.
+	async fn answer(request: Request) -> Result<String> {
+		request.send().await?.into_result().await?.text().await
 	}
 }
 
@@ -35,18 +114,18 @@ mod test {
 	use beet_core::prelude::*;
 
 	#[beet_core::test]
-	#[ignore = "actually hits api"]
-	async fn works() {
-		use crate::realtime::types::RealtimeSessionCreateRequest;
-
-		RealtimeApi::create_session(RealtimeSessionCreateRequest {
-			voice: Some(Box::new(types::VoiceIdsShared::Ash)),
-			model: Some(types::realtime_session_create_request::Model::Gpt4oRealtimePreview),
-			..Default::default()
-		})
+	#[ignore = "calls the provider"]
+	async fn mints_an_ephemeral_key() {
+		let key = env_ext::var(RealtimeApi::AUTH_ENV).unwrap();
+		RealtimeApi::client_secret(
+			&RealtimeSession {
+				model: Some(RealtimeSession::MODEL.into()),
+				..default()
+			},
+			&key,
+		)
 		.await
-		.unwrap().xmap(|res|res.voice).xpect_eq(Some(Box::new(types::VoiceIdsShared::Ash)));
-
-		// println!("{:#?}", res);
+		.unwrap()
+		.xpect_starts_with("ek_");
 	}
 }

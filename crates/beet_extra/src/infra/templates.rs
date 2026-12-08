@@ -387,12 +387,13 @@ mod test {
 			.unwrap()
 	}
 
-	/// The Worker example declares its package store on the Worker block itself:
-	/// the deploy action beside it bakes `BEET_PACKAGE=r2://<binding>` into the
-	/// wrangler `vars`, so the Worker boots from the binding wrangler bound with
-	/// no binding name in Rust.
+	/// The Worker example declares its package store on the Worker block
+	/// itself, root `r2://<binding>`, so the release the deploy bakes into the
+	/// wrangler `vars` is read through the binding wrangler bound, with no
+	/// binding name in Rust; the push and the Worker deploy find it from
+	/// either step.
 	#[beet_core::test]
-	fn the_worker_example_bakes_its_package_store() {
+	fn the_worker_example_declares_its_package_store() {
 		let source = fs_ext::read_to_string(
 			WsPath::from(fwd_path!("examples/infra/cloudflare_workers.bsx"))
 				.into_abs(),
@@ -402,20 +403,24 @@ mod test {
 		world.init_resource::<PackageConfig>();
 		let router = router(&mut world);
 		spawn_markup(&mut world, router, &source);
-		let action = world
-			.query_filtered::<Entity, With<CloudflareWorkerDeployAction>>()
-			.single(&world)
-			.unwrap();
-		world
-			.with_state::<PackageStoreQuery, _>(|package_stores| {
-				package_stores.source_bootstrap(action)
-			})
-			.unwrap()
-			.to_env()
-			.xpect_eq(vec![(
-				SmolStr::new("BEET_PACKAGE"),
-				SmolStr::new("r2://SITE_BUCKET"),
-			)]);
+		for action in [
+			world
+				.query_filtered::<Entity, With<CloudflareWorkerDeployAction>>()
+				.single(&world)
+				.unwrap(),
+			world
+				.query_filtered::<Entity, With<PackagePush>>()
+				.single(&world)
+				.unwrap(),
+		] {
+			world
+				.with_state::<PackageStoreQuery, _>(|package_stores| {
+					package_stores.get(action).map(|decl| decl.root().clone())
+				})
+				.unwrap()
+				.to_string()
+				.xpect_eq("r2://SITE_BUCKET");
+		}
 	}
 
 	/// Every infra example renders its whole config offline, ie each block
@@ -525,8 +530,11 @@ mod test {
 		);
 		let mut renders = Vec::new();
 		for stage in ["dev", "prod"] {
-			let scopes =
-				RenderScope::render_all_at(&mut world, &stage.into()).unwrap();
+			let scopes = RenderScope::render_all_at(
+				&mut world,
+				&StageName::parse(stage).unwrap(),
+			)
+			.unwrap();
 			for scope in scopes {
 				let (stack, _deployment, config) = scope.finish().unwrap();
 				renders.push((
@@ -726,7 +734,7 @@ mod test {
 			.unwrap()
 			.bucket_name(
 				&Stack::new("bucket-example")
-					.with_stage("staging")
+					.with_stage(StageName::parse("staging").unwrap())
 					.resolve(&PackageConfig::default()),
 			)
 			.xpect_eq("bucket-example--staging--my-bucket");
@@ -769,7 +777,7 @@ mod test {
 			</Fragment>"#,
 		);
 		let scope = Stack::new("beet-site")
-			.with_stage("dev")
+			.with_stage(StageName::DEV)
 			.resolve(&PackageConfig::default());
 		let expected = scope.resource_name("analytics");
 
@@ -1048,7 +1056,7 @@ mod test {
 			.unwrap()
 			.bucket_name(
 				&Stack::new("beet-site")
-					.with_stage("shared")
+					.with_stage(StageName::SHARED)
 					.resolve(&PackageConfig::default()),
 			)
 			.xpect_eq("beet-site--shared--assets");

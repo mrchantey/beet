@@ -28,7 +28,7 @@ pub struct ServerParams {
 	/// detection.
 	pub tls: Option<bool>,
 	/// Where a declared `Tls` caches its generated dev certificate.
-	pub tls_dir: Option<String>,
+	pub tls_dir: Option<SmolPath>,
 }
 
 /// The boot selection every server reads off its start request, declared beside

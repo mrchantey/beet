@@ -134,9 +134,7 @@ impl S3Store {
 	/// onto an S3-compatible service with region `auto`, so one binary serves
 	/// identically on AWS S3 and R2; otherwise an unnamed region is the
 	/// launch's, the process boundary's region convention (the deploy writes `Environment=AWS_REGION=..` into the
-	/// unit). A `path_prefix` roots the store inside the bucket, so a binary
-	/// baked with `s3://<bucket>/<deploy-id>` reads only the document version
-	/// it shipped with.
+	/// unit). A `path_prefix` roots the store at one prefix of the bucket.
 	pub fn from_uri(uri: &StoreUri) -> Result<Self> {
 		let StoreUri::S3 {
 			name,

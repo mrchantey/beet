@@ -2,8 +2,6 @@
 //! shared secret per request, and a MAC keyed by it.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use hmac::KeyInit;
-use hmac::Mac;
 use p256::SecretKey;
 
 /// The shared secret a syncer and a repo host derive per request (proposal
@@ -165,8 +163,6 @@ pub struct SpaceMac;
 impl SpaceMac {
 	/// The label a syncer asks under.
 	const LABEL: &'static str = "mac";
-	/// The one algorithm a MAC takes.
-	const ALG: &'static str = "hmac-sha256";
 	/// The parameters a host fulfils.
 	const PARAMS: [&'static str; 3] = ["keyid", "tag", "alg"];
 
@@ -215,9 +211,9 @@ impl SpaceMac {
 		}
 		if member
 			.param("alg")
-			.is_some_and(|alg| alg.as_str() != Some(Self::ALG))
+			.is_some_and(|alg| alg.as_str() != Some(HmacSha256::ALG))
 		{
-			bevybail!("a MAC's algorithm is `{}`", Self::ALG);
+			bevybail!("a MAC's algorithm is `{}`", HmacSha256::ALG);
 		}
 		let Some(key_share) = member.param("keyid").and_then(SfItem::as_str)
 		else {
@@ -297,7 +293,7 @@ impl SpaceMac {
 			&[&header],
 			&request.signature_params,
 		)?;
-		let mac = Self::mac(secret, &base);
+		let mac = HmacSha256::sign(secret, base.as_bytes());
 		vec![
 			(profile.tag(), header),
 			(
@@ -340,7 +336,7 @@ impl SpaceMac {
 			headers,
 			profile.tag(),
 			&profile.components(),
-			Self::ALG,
+			HmacSha256::ALG,
 			Some(&share.to_string()),
 		)?;
 		let Some(header) = headers.first_raw(profile.tag()) else {
@@ -352,12 +348,9 @@ impl SpaceMac {
 			&[&fields.serialize()?],
 			&found.signature_params,
 		)?;
-		let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret)
-			.unwrap_or_else(|_| unreachable!("hmac takes a key of any length"));
-		mac.update(base.as_bytes());
-		mac.verify_slice(&found.signature).map_err(|_| {
-			bevyhow!("the `{}` MAC does not match", profile.tag())
-		})?;
+		if !HmacSha256::verify(secret, base.as_bytes(), &found.signature) {
+			bevybail!("the `{}` MAC does not match", profile.tag());
+		}
 		fields.xok()
 	}
 
@@ -409,13 +402,6 @@ impl SpaceMac {
 			)
 			.into()),
 		}
-	}
-
-	fn mac(secret: &[u8; 32], base: &str) -> [u8; 32] {
-		let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret)
-			.unwrap_or_else(|_| unreachable!("hmac takes a key of any length"));
-		mac.update(base.as_bytes());
-		mac.finalize().into_bytes().into()
 	}
 }
 

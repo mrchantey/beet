@@ -3,35 +3,35 @@
 
 Deploys `examples/beetmania` to a Cloudflare Worker, where the Worker IS `beet-cli`
 compiled to wasm (`--features cloudflare`): one binary for every target, native on
-Fargate/Lightsail/Lambda/Containers, wasm here. The Worker reads the site from R2
-through the native `worker::Bucket` binding (no S3 credentials at runtime), renders
-per request through the url space that serves the example's pages (its `serve`
-command's router), and serves on `<name>.workers.dev`. Run `just beetmania assets`
-first, so the files the site borrows and derives are in the directory it syncs.
+Fargate/Lightsail/Lambda/Containers, wasm here. The Worker reads the package's
+release from R2 through the native `worker::Bucket` binding (no S3 credentials at
+runtime), renders per request through the url space that serves the example's
+pages (its `serve` command's router), and serves on `<name>.workers.dev`. Run
+`just beetmania assets` first, so the files the site borrows and derives are in
+the package it releases.
 
-The resources are the Worker, the R2 bucket holding the site, and the Durable
+The resources are the Worker, the R2 bucket holding the release, and the Durable
 Object namespace `TABLES` every partition of a `<DurableObjectStore
 binding="TABLES"/>` the site declares lives in: one object per partition, the
 class the Worker exports, bound with its `new_sqlite_classes` migration because
 the deploy route declares the store. `examples/infra/cloudflare_tables.bsx` is a
 document mounting those tables, for a local `wrangler dev`. The bucket is one
-declaration: `<CloudflareWorkerBlock>` is the stack's package store, so `deploy` bakes
-`BEET_PACKAGE=r2://<binding>` into the Worker's `vars` and the Worker boots from it
-exactly as a native binary boots from `--package`. The Worker is generic: it loads
-`main.bsx`, `routes/` and `templates/` from R2 and version-checks the entry on every
-request, so a `sync` updates the entire site behavior with no redeploy, live on the
-very next fetch. `build` compiles the Worker alone, to inspect it before an
-upload; `deploy` builds it again and uploads what it just built, never an
-earlier build; `bench` times a `sync` against a full rebuild + redeploy. The
-site's page boots `beet-ui.wasm` in the browser, so every verb publishing the
-site builds that first (`<WasmRuntime/>`).
+declaration: `<CloudflareWorkerBlock>` is the stack's package store, the
+account's public repo. `deploy` creates it (`<CloudflareBucketEnsure/>`),
+publishes the package's release into it (`<PackagePush/>`, over R2's S3 api as
+the pair the deploy token derives, skipping every blob the bucket holds), then
+deploys the Worker with that release in its `vars`, read through the binding and
+pinned to its cid, so the Worker boots it exactly as a native binary boots from
+`--package`. A changed package is a new release and a new deploy of the vars,
+its version picked by the push. `build` compiles the Worker alone, to inspect it
+before an upload; `deploy` builds it again and uploads what it just built, never
+an earlier build. The site's page boots `beet-ui.wasm` in the browser, so the
+deploy builds that first (`<WasmRuntime/>`).
 
 ## Usage
 
     beet --entry=examples/infra/cloudflare_workers.bsx build
     beet --entry=examples/infra/cloudflare_workers.bsx deploy
-    beet --entry=examples/infra/cloudflare_workers.bsx sync
-    beet --entry=examples/infra/cloudflare_workers.bsx bench
     beet --entry=examples/infra/cloudflare_workers.bsx destroy
 
 A one-shot `CliServer` root (no long-running server) with the `Router` as its child;
@@ -42,10 +42,10 @@ children of the route and the sequence runs them in order.
 
 Live deploy needs `CLOUDFLARE_API_TOKEN` in the entry's `secrets.toml` and the
 account declared on the root (`{CloudflareAccount("..")}`, a placeholder below),
-plus `wrangler` and `worker-build`. No R2 pair is needed anywhere: the Worker
-reads its bucket through the native binding, and the teardown's empty derives
-its S3 credentials from the same token. `build` needs neither (a local
-compile).
+plus `wrangler` and `worker-build`. No R2 pair is held anywhere: the Worker
+reads its bucket through the native binding, and the push and the teardown's
+empty derive their S3 credentials from the same token. `build` needs neither (a
+local compile).
 
 The token a package's document holds is lowered from what its DEPLOYED entry declares
 (`<CloudflareDeployCredential/>`), so it carries no account-level Workers group: a live run
@@ -63,27 +63,14 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 		<CloudflareWorkerBlock name="beet-hello-worker" bucket="beet-hello-site"/>
 		<!-- the table namespace, its partitions Durable Objects -->
 		<DurableObjectStore binding="TABLES"/>
-		<CloudflareWorkerDeployAction/>
+		<CloudflareBucketEnsure/>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: into the site's `runtime/`, which the sync uploads -->
+		     than borrowed: into the package's `runtime/`, which the push ships -->
 		<WasmRuntime package="examples/beetmania"/>
-		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
+		<PackagePush package="examples/beetmania"/>
+		<CloudflareWorkerDeployAction/>
 		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
 		<CloudflareWatch name="beet-hello-worker" timeout="10s"/>
-	</Route>
-	<Route path="sync" {ExchangeSequence}>
-		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: into the site's `runtime/`, which the sync uploads -->
-		<WasmRuntime package="examples/beetmania"/>
-		<CloudflareR2Sync local_dir="examples/beetmania" bucket="beet-hello-site"/>
-	</Route>
-	<!-- time a sync against a full rebuild + redeploy; add `url="https://
-	     beet-hello-worker.<subdomain>.workers.dev"` to also time the live fetch -->
-	<Route path="bench" {ExchangeSequence}>
-		<!-- the wasm runtime the site's pages boot, built by this verb rather
-		     than borrowed: into the site's `runtime/`, which the sync uploads -->
-		<WasmRuntime package="examples/beetmania"/>
-		<CloudflareBench name="beet-hello-worker" bucket="beet-hello-site" local_dir="examples/beetmania"/>
 	</Route>
 	<Route path="destroy" {ExchangeSequence}>
 		<!-- empties the whole bucket before deleting it -->

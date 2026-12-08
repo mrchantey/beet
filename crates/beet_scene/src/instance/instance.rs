@@ -579,10 +579,11 @@ fn activate_site(world: &mut World, site: Entity, author: Option<Entity>) {
 		}
 		Ok(None) => {
 			let guard = TemplatePending::park_content(world, site, label);
+			let scope = BuildScope::capture(world);
 			world.entity_mut(site).run_async_local(
 				async move |entity: AsyncEntity| {
 					activate_when_loaded(
-						entity, linked, document, author, guard,
+						entity, linked, document, author, guard, scope,
 					)
 					.await
 				},
@@ -605,14 +606,16 @@ fn is_held(world: &World, entity: Entity) -> bool {
 	false
 }
 
-/// Load the set of the scene a use names and activate it, then resolve
-/// `guard`.
+/// Load the set of the scene a use names and activate it inside the `scope`
+/// its build parked in, ie the request a page's clone was built for, then
+/// resolve `guard`.
 async fn activate_when_loaded(
 	entity: AsyncEntity,
 	linked: LinkedPackage,
 	document: DocPath,
 	author: Option<Entity>,
 	guard: PendingGuard,
+	scope: BuildScope,
 ) {
 	let site = entity.id();
 	let root = guard.root();
@@ -626,8 +629,10 @@ async fn activate_when_loaded(
 			}
 			let activated = loaded.and_then(|prefab| {
 				// what it nests parks on the root the use itself waits for
-				TemplateBuildRoot::scoped(world, root, |world| {
-					Activation::activate(world, site, &prefab, author)
+				scope.enter(world, |world| {
+					TemplateBuildRoot::scoped(world, root, |world| {
+						Activation::activate(world, site, &prefab, author)
+					})
 				})
 			});
 			if let Err(err) = activated {

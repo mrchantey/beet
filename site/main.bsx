@@ -154,7 +154,7 @@ with the verbs it hosts) adds the tofu lifecycle routes
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
 `deploy` forward and `destroy` in reverse.
 
-The deploy publishes a version. Its group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table, the archive bucket and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit kept there ships), releases it at its `<Package>` version and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so changed content ships under a new version, and the push refuses a version the stage would not serve. A bare `<TofuApply/>` then converges the whole stack, the rollup function's code and environment naming the release, and `<LightsailRelease/>` points the box at it and rolls the unit onto it. Naming a layer no block declares is a loud error, never a silent skip.
+The deploy publishes a version. Its group applies once per layer, and the order is the point: `<TofuApply layer="storage"/>` brings up the package store, the analytics table, the archive bucket and the box's machine bucket. `<NativeRuntime/>` and `<WasmRuntime/>` build the runtimes into the site, the borrowed and derived files land in its tree, and `<PackagePush/>` compiles the site into `site/.beet/pds/` (where a local `serve` compiles too, so an edit kept there ships), releases it at the version the push picks and publishes the release into the package store: the account's public repo, records and blobs by cid, so an unchanged file or runtime is never sent again. A release is created and never rewritten, so the push picks the version: the `<Package>` version is a floor, changed content ships as the next patch, an unchanged site publishes nothing, and a minor or major bump is declared there. A bare `<TofuApply/>` then converges the whole stack, the rollup function's code and environment naming the release, and `<LightsailRelease/>` points the box at it and rolls the unit onto it. Naming a layer no block declares is a loud error, never a silent skip.
 
 Most deploys do NOT replace the box. The instance's cloud-init renders machine
 config only (Caddy, the sshd relocation, the CloudWatch agent, the unit), never a
@@ -318,8 +318,8 @@ record matches the page. Nothing needs syncing between the publish and the
 announcement, but the document's `<link>` tag, a pasted url's card and the
 comments island all read the served index, so the sync follows the run in the
 same session, and it is live only once its release and its purge have run.
-The index changing is a change to the package, so the sync ships it under a
-new `<Package>` version.
+The index changing is a change to the package, so the sync ships it as the
+next patch release.
 
 A change to the pipeline itself (a renderer, a lexicon, the announcement's
 format) is rehearsed first on `examples/beetmania`'s publication at

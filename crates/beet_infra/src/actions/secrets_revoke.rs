@@ -301,7 +301,7 @@ mod tests {
 		let destroy = world.spawn(Group).id();
 		let root = world
 			.spawn((
-				Stack::new("mail").with_stage("prod"),
+				Stack::new("mail").with_stage(StageName::PROD),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("store.toml")),

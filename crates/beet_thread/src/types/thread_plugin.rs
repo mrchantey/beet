@@ -77,6 +77,7 @@ impl Plugin for ThreadPlugin {
 			.register_type::<VoiceParams>()
 			.add_observer(set_voice)
 			.add_observer(set_muted)
+			.add_observer(interrupt_call)
 			.add_systems(
 				PostUpdate,
 				(

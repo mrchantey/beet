@@ -173,9 +173,7 @@ impl<'a> Exporter<'a> {
 	/// The schema written out in place, whatever it names itself.
 	fn inline(&mut self, schema: &'a ValueSchema) -> Result<Value> {
 		let mut map = match schema {
-			// the unconstrained schema: JSON Schema spells "anything" as an
-			// empty object, not as a type.
-			ValueSchema::Any => Map::default(),
+			ValueSchema::Any => unconstrained(),
 			ValueSchema::Null => keyword("null"),
 			ValueSchema::Bool(_) => keyword("boolean"),
 			ValueSchema::I64(schema) => {
@@ -278,6 +276,13 @@ impl<'a> Exporter<'a> {
 				map
 			}
 			ValueSchema::Enum(schema) => self.enum_schema(schema)?,
+			// a union holding the unconstrained schema accepts anything, so
+			// it is that schema
+			ValueSchema::Optional(schema)
+				if matches!(**schema, ValueSchema::Any) =>
+			{
+				unconstrained()
+			}
 			ValueSchema::Optional(schema) => {
 				let inner = self.nested(schema)?;
 				let mut map = Map::default();
@@ -315,8 +320,9 @@ impl<'a> Exporter<'a> {
 		let mut one_of = Vec::new();
 		for variant in &schema.variants {
 			one_of.push(Value::Map(match &variant.payload {
+				// typed, since a provider refuses an untyped `anyOf` member
 				None => {
-					let mut map = Map::default();
+					let mut map = keyword("string");
 					map.insert("const", Value::str(variant.name.as_str()));
 					map
 				}
@@ -341,6 +347,20 @@ impl<'a> Exporter<'a> {
 }
 
 /// A `{"type": ..}` map, the start of most schemas.
+/// The unconstrained schema, any JSON value: every JSON type by name, which
+/// means what the empty schema `{}` means, since a provider refuses a schema
+/// naming no type.
+fn unconstrained() -> Map {
+	let mut map = Map::default();
+	map.insert(
+		"type",
+		["object", "array", "string", "number", "boolean", "null"]
+			.map(Value::str)
+			.to_vec(),
+	);
+	map
+}
+
 fn keyword(type_name: &str) -> Map {
 	let mut map = Map::default();
 	map.insert("type", type_name);
@@ -621,6 +641,9 @@ mod test {
 		let one_of = at(&schema, "oneOf").as_list().unwrap();
 		one_of.len().xpect_eq(3);
 		string_at(&one_of[0], "const").xpect_eq("Unit");
+		// every member typed, which a provider requires of each `anyOf`
+		// member strict mode makes it
+		string_at(&one_of[0], "type").xpect_eq("string");
 		string_at(&one_of[1], "properties/Tuple/type").xpect_eq("string");
 		string_at(&one_of[2], "properties/Struct/properties/x/type")
 			.xpect_eq("number");
@@ -747,15 +770,29 @@ mod test {
 			.xpect_eq(Value::Uint(1));
 	}
 
-	/// Nothing is known about an unregistered opaque type, which JSON Schema
-	/// spells as the empty schema. The previous `{"type":"object"}` claimed a
-	/// shape the value does not have.
+	/// Nothing is known about an unregistered opaque type, so it is any JSON
+	/// value, every type named, since a provider refuses the empty schema
+	/// naming none. The previous `{"type":"object"}` claimed a shape the
+	/// value does not have.
 	#[crate::test]
 	fn an_unknown_opaque_type_is_unconstrained() {
 		JsonSchema::try_from_schema(&ValueSchema::Any)
 			.unwrap()
 			.into_inner()
-			.xpect_eq(Value::Map(Map::default()));
+			.xpect_eq(value!({
+				"type": ["object", "array", "string", "number", "boolean", "null"]
+			}));
+	}
+
+	/// An optional unconstrained value accepts null already, so it is the
+	/// unconstrained schema rather than a union holding it.
+	#[crate::test]
+	fn an_optional_unknown_is_unconstrained() {
+		JsonSchema::try_from_schema(&ValueSchema::Optional(Box::new(
+			ValueSchema::Any,
+		)))
+		.unwrap()
+		.xpect_eq(JsonSchema::try_from_schema(&ValueSchema::Any).unwrap());
 	}
 
 	/// A rejecting bound is a JSON Schema keyword; a coercing one is not, since

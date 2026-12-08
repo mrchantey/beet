@@ -780,7 +780,7 @@ mod test {
 		let (url, calls) = fake_ssm(CANARY);
 		let block = SecretBlock::new("ssh-host-key", "BEET_TEST_TOFU_KEY");
 		let stack = Stack::new("app")
-			.with_stage("dev")
+			.with_stage(StageName::DEV)
 			.resolve(&PackageConfig::default());
 		let dir = TempDir::new().unwrap();
 		let write = |version: i64| {

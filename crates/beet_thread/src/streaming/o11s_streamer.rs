@@ -246,6 +246,24 @@ impl<S> O11sSseStream<S> {
 			prev_state: None,
 		}
 	}
+
+	/// The message of an `error` event, the provider refusing the request,
+	/// ie a tool schema it cannot read.
+	fn refusal(event: &Value) -> Option<String> {
+		if event.get("type").and_then(|kind| kind.as_str().ok())
+			!= Some("error")
+		{
+			return None;
+		}
+		event
+			.get("error")
+			.and_then(|error| error.get("message"))
+			.or_else(|| event.get("message"))
+			.and_then(|message| message.as_str().ok())
+			.unwrap_or("no message")
+			.to_string()
+			.xsome()
+	}
 }
 
 impl<S, E> Stream for O11sSseStream<S>
@@ -296,6 +314,15 @@ where
 
 				let ev_result = match ev_result {
 					Ok(StreamingEventOrUnknown::Known(ev)) => Ok(ev),
+					Ok(StreamingEventOrUnknown::Unknown(ev))
+						if let Some(message) = Self::refusal(&ev) =>
+					{
+						// the provider refused the request and ends the stream
+						self.done = true;
+						return Poll::Ready(Some(Err(bevyhow!(
+							"the provider refused the request: {message}"
+						))));
+					}
 					Ok(StreamingEventOrUnknown::Unknown(ev)) => {
 						debug!("Ignoring unknown streaming event: {:#?}", ev);
 						// wake immediately: a bare Pending would stall the
@@ -363,5 +390,29 @@ mod test {
 			StreamingEventOrUnknown::Known(_) => Value::Null,
 		})
 		.xpect_eq(value!({ "type": "keepalive", "sequence_number": 4 }));
+	}
+
+	/// A provider's `error` event fails the stream with its message, so a
+	/// turn reports the refusal rather than ending empty and being taken
+	/// again.
+	#[beet_core::test]
+	fn an_error_event_fails_the_stream() {
+		let event = |data: &str| {
+			Ok::<_, String>(beet_net::exports::eventsource_stream::Event {
+				event: "error".into(),
+				data: data.into(),
+				id: String::new(),
+				retry: None,
+			})
+		};
+		let mut stream = O11sSseStream::new(futures::stream::iter([event(
+			r#"{"type":"error","error":{"message":"Invalid schema for function 'eval__rows'","type":"invalid_request_error"}}"#,
+		)]));
+		async_ext::block_on(futures::StreamExt::next(&mut stream))
+			.unwrap()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("Invalid schema for function 'eval__rows'");
+		async_ext::block_on(futures::StreamExt::next(&mut stream)).xpect_none();
 	}
 }

@@ -104,12 +104,36 @@ pub struct InputFile {
 	/// The name of the file.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub filename: Option<String>,
-	/// The base64-encoded file data.
+	/// The file's bytes as a base64 data url, ie
+	/// `data:application/pdf;base64,..`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub file_data: Option<String>,
 	/// The URL of the file.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub file_url: Option<String>,
+}
+
+impl InputFile {
+	/// A file input of base64 `data`, as the data url its `file_data` holds.
+	pub fn from_base64(
+		filename: impl Into<String>,
+		media_type: &str,
+		data: &str,
+	) -> Self {
+		Self {
+			filename: Some(filename.into()),
+			file_data: Some(format!("data:{media_type};base64,{data}")),
+			file_url: None,
+		}
+	}
+
+	/// The base64 payload of `file_data`, its data url prefix stripped.
+	pub fn base64_data(&self) -> Option<&str> {
+		self.file_data.as_deref().map(|data| {
+			data.split_once(";base64,")
+				.map_or(data, |(_, payload)| payload)
+		})
+	}
 }
 
 /// A video input to the model.

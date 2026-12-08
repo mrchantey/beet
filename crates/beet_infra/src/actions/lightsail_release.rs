@@ -90,10 +90,9 @@ impl LightsailRelease {
 			.await?;
 		info!("pointed {machine} at {}", served.describe());
 
-		let cid = served.record().cid.to_string();
 		let script = block.release_script(
 			project.stack(),
-			&cid,
+			&served.record().cid,
 			self.timeout,
 			self.poll,
 		);

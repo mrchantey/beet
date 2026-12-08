@@ -427,7 +427,7 @@ pub(crate) mod test_support {
 	) -> Entity {
 		let root = world
 			.spawn((
-				Stack::new("app").with_stage("prod"),
+				Stack::new("app").with_stage(StageName::PROD),
 				AwsRegion::new(Stack::TEST_AWS_REGION),
 				BlobStore::temp(),
 				PackageStore,
@@ -447,7 +447,7 @@ mod test {
 
 	fn stack() -> ResolvedStack {
 		Stack::new("beet_infra")
-			.with_stage("dev")
+			.with_stage(StageName::DEV)
 			.resolve(&PackageConfig::default())
 	}
 
@@ -596,7 +596,7 @@ mod test {
 		let stack = stack();
 		let store = memory_secret_store(&stack);
 		let other = Stack::new("beet_infra")
-			.with_stage("prod")
+			.with_stage(StageName::PROD)
 			.resolve(&PackageConfig::default());
 		store
 			.for_scope(&other.secret_scope())

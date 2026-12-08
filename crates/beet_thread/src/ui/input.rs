@@ -375,8 +375,8 @@ fn input_style() -> OnSpawn {
 	]
 }
 
-/// The send button: bold on the primary tint.
-fn button_style() -> OnSpawn {
+/// A composer's button, and the voice bar's: bold on the primary tint.
+pub(super) fn button_style() -> OnSpawn {
 	inline_class![
 		(style::common_props::FontWeightProp, style::FontWeight::Bold),
 		Declaration::token(

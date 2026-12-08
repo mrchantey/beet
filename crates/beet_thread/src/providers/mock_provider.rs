@@ -38,8 +38,9 @@ fn next_id(prefix: &str) -> String {
 ///
 /// - **With a script**: plays its turns in order, one per call: a
 ///   [`MockTurn::Call`] calls the tool at its route path, a [`MockTurn::Text`]
-///   answers and a [`MockTurn::Hold`] streams its text in progress, completing
-///   it once its [`gate`](Self::gate) is released.
+///   answers, a [`MockTurn::Hold`] streams its text in progress, completing
+///   it once its [`gate`](Self::gate) is released, and a [`MockTurn::Fail`]
+///   fails the call.
 ///   Once the script is spent it answers with text, so a
 ///   [`RepeatWhileFunctionCallOutput`] loop ends, unless it
 ///   [`cycles`](Self::cycle), playing it again from the start
@@ -93,6 +94,9 @@ pub enum MockTurn {
 	/// streamer's [`MockGate`] is released, then completes it, ie a reply
 	/// still being written.
 	Hold(String),
+	/// Fails the model call with this message, as a provider refusing a key
+	/// or erroring mid stream does.
+	Fail(String),
 }
 
 /// Releases the [`MockTurn::Hold`] steps of a [`MockPostStreamer`], one per
@@ -305,6 +309,7 @@ impl PostStreamer for MockPostStreamer {
 						input,
 					);
 				}
+				Some(MockTurn::Fail(message)) => bevybail!("{message}"),
 				Some(MockTurn::Hold(text)) => {
 					return Self::stream_held(
 						agent_id,

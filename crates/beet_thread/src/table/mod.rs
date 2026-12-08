@@ -96,7 +96,7 @@
 //!
 //! | kind | body | a model reads | a view shows |
 //! | --- | --- | --- | --- |
-//! | `text` | `text` | its text, in its author's role | its text |
+//! | `text` | `text` | its text, in its author's role; interrupted, its whole text then a note saying so | its text |
 //! | `url` | `url`, `media_type`, `file_stem`? | an image as an image by url; on open responses any other as a file by url, on completions a video as `[Video: <url>]` and any other as its url in text | its url |
 //! | `media` | `blob`, `file_stem`? | its bytes (Bytes, below): an image as an image; on open responses any other as a file, on completions a text file as its text and any other as a line naming it | its media type and size |
 //! | `refusal` | `text` | its text, in its author's role | its text |
@@ -110,7 +110,7 @@
 //! | `deleted` | none; `subject` the post | a note as an edit's | no row: the post shows that it was deleted, with no body |
 //! | `compaction` | `text`, `from`, `previous`, `seed`; `subject` the last post it covers | its author's newest, unless stale, as a note opening its context (Contexts and compaction); no other | a divider saying how far it covers |
 //! | `voice_opened`, `voice_closed` | none | nothing | `── Ann turned voice on ──`, `── Ann turned voice off ──` ([`realtime`](crate::realtime), "Voice on and off") |
-//! | `voice_reconnecting` | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction") |
+//! | `voice_reconnecting` | none | nothing | `── Coach is catching up, reconnecting ──` ([`realtime`](crate::realtime), "Compaction" and "Reconnects") |
 //! | any other log | that kind's fields | nothing | a divider naming its kind |
 //!
 //! A post's **role** is relative to the agent reading it, the same on every
@@ -320,7 +320,11 @@
 //!   role whoever joined, the reading agent's own join included
 //!   ([`ModelPost::Note`]): it is something that happened, never something
 //!   the agent said. An edit, a deletion and a compaction are read as notes
-//!   too (Posts); no other log reaches a model.
+//!   too (Posts); no other log reaches a model. An interrupted text is read
+//!   whole, as it was written, followed by its own note
+//!   ([`ThreadRecords::interruption_note`]),
+//!   `<system>Coach was interrupted partway through that post.</system>`,
+//!   saying nothing of how much of it landed, which the reader judges.
 //!
 //! # Posting and turns
 //!

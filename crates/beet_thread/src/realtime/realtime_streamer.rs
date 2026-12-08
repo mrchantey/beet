@@ -34,6 +34,12 @@ pub struct RealtimeStreamer {
 	/// branch of the delegating post (`--branch-of`), which its mount's store
 	/// must hold.
 	pub branch: bool,
+	/// The microphone a native connection hears, by device name, ie
+	/// `beet-rig-mic`; empty for the default.
+	pub microphone: SmolStr,
+	/// The speaker a native connection plays on, by device name; empty for
+	/// the default.
+	pub speaker: SmolStr,
 }
 
 /// Who starts a spoken agent's responses, the agent's own setting and never
@@ -59,7 +65,7 @@ impl RealtimeStreamer {
 	pub fn provider_slug(&self) -> SmolStr { "openai".into() }
 
 	/// The model the posts it writes name.
-	pub fn model_slug(&self) -> SmolStr { "gpt-realtime".into() }
+	pub fn model_slug(&self) -> SmolStr { RealtimeSession::MODEL.into() }
 
 	/// The provider's session settings a connection of this voice opens
 	/// with: `instructions`, its voice, the person's speech transcribed,
@@ -75,56 +81,75 @@ impl RealtimeStreamer {
 		&self,
 		instructions: Option<String>,
 		tools: &[ToolDefinition],
-	) -> Result<RealtimeSessionCreateRequest> {
+	) -> Result<RealtimeSession> {
 		let voice = match self.voice.is_empty() {
 			true => None,
-			false => Value::Str(self.voice.clone())
-				.into_serde::<VoiceIdsShared>()
-				.map_err(|_| {
-					bevyhow!("the provider has no voice `{}`", self.voice)
-				})?
-				.xmap(Box::new)
-				.xsome(),
+			false if RealtimeSession::VOICES.contains(&self.voice.as_str()) => {
+				Some(self.voice.clone())
+			}
+			false => bevybail!(
+				"the provider has no voice `{}`, only {}",
+				self.voice,
+				RealtimeSession::VOICES.join(", ")
+			),
 		};
 		let respond = self.respond == Respond::Provider;
-		RealtimeSessionCreateRequest {
+		RealtimeSession {
+			model: Some(self.model_slug()),
 			instructions,
-			voice,
-			input_audio_transcription: Box::new(
-				RealtimeSessionInputAudioTranscription {
-					model: Some("gpt-4o-mini-transcribe".into()),
-					..default()
+			audio: RealtimeAudio {
+				input: RealtimeAudioInput {
+					transcription: Some(RealtimeTranscription {
+						model: RealtimeSession::TRANSCRIPTION_MODEL.into(),
+					}),
+					noise_reduction: None,
+					turn_detection: Some(RealtimeTurnDetection {
+						r#type: RealtimeVad::ServerVad,
+						create_response: respond,
+						interrupt_response: respond,
+						silence_duration_ms: Some(
+							RealtimeSession::SILENCE_DURATION.as_millis()
+								as u32,
+						),
+					}),
 				},
-			)
-			.xsome(),
-			turn_detection: Box::new(RealtimeSessionTurnDetection {
-				r#type: Some(realtime_session_turn_detection::Type::ServerVad),
-				create_response: Some(respond),
-				interrupt_response: Some(respond),
-				..default()
-			})
-			.xsome(),
-			tools: self.tools(tools)?.xsome(),
+				output: RealtimeAudioOutput { voice },
+			},
+			tools: self.tools(tools)?,
 			tool_choice: Some("auto".into()),
-			..default()
+		}
+		.xok()
+	}
+
+	/// What a connection of this voice opens with: [`Self::session`], the
+	/// agent's key and its devices.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::session`] does.
+	pub fn config(
+		&self,
+		instructions: Option<String>,
+		tools: &[ToolDefinition],
+		key: Option<StoredSecret>,
+	) -> Result<RealtimeConfig> {
+		RealtimeConfig {
+			session: self.session(instructions, tools)?,
+			key,
+			microphone: self.microphone.clone(),
+			speaker: self.speaker.clone(),
 		}
 		.xok()
 	}
 
 	/// The session's tools: each of the agent's routes by its encoded name,
 	/// then voice's own.
-	fn tools(
-		&self,
-		tools: &[ToolDefinition],
-	) -> Result<Vec<RealtimeResponseCreateParamsToolsInner>> {
+	fn tools(&self, tools: &[ToolDefinition]) -> Result<Vec<RealtimeTool>> {
 		let function =
-			|name: &str, description: &str, parameters: Value| {
-				RealtimeResponseCreateParamsToolsInner {
-				r#type: Some(realtime_response_create_params_tools_inner::Type::Function),
-				name: Some(name.into()),
-				description: Some(description.into()),
-				parameters: Some(parameters),
-			}
+			|name: &str, description: &str, parameters: Value| RealtimeTool {
+				name: name.into(),
+				description: description.into(),
+				parameters,
 			};
 		let mut declared = Vec::new();
 		for func in tools.iter().filter_map(|tool| match tool {
@@ -501,7 +526,7 @@ pub(crate) mod voice_test {
 
 	/// What the mock's connections saw, each in a word: `connected` with its
 	/// instructions, an item's text, a call's output, `create`, `cancel`,
-	/// `truncate` with its item, `muted`, `open`, `silenced` and `closed`.
+	/// `muted`, `open`, `silenced` and `closed`.
 	pub fn heard(world: &mut World) -> Vec<String> {
 		mock(world)
 			.records()
@@ -517,10 +542,6 @@ pub(crate) mod voice_test {
 				MockRecord::Sent(RealtimeClientEvent::ItemCreate { item }) => {
 					format!("item: {}", item.text().unwrap_or_default())
 				}
-				MockRecord::Sent(RealtimeClientEvent::ItemTruncate {
-					item_id,
-					..
-				}) => format!("truncate: {item_id}"),
 				MockRecord::Sent(RealtimeClientEvent::ResponseCreate) => {
 					"create".into()
 				}
@@ -634,6 +655,30 @@ mod test {
 		]);
 	}
 
+	/// Speech transcribed as nothing, ie a noise, is no post, so it never
+	/// passes the person's turn.
+	#[beet_core::test]
+	async fn nothing_heard_is_no_post() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken(
+			&store,
+			&chat(1),
+			MockRealtime::with_script([
+				MockVoice::Said("".into()),
+				MockVoice::Said("hello".into()),
+				MockVoice::Reply("hi there".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "finished", |_| done.get());
+		said(app.world_mut()).xpect_eq(
+			["system: be brief", "person: hello", "agent: hi there"]
+				.map(String::from)
+				.to_vec(),
+		);
+	}
+
 	/// A streaming transcript is a post in progress, the agent's carrying its
 	/// response, completed as its transcript does.
 	#[beet_core::test]
@@ -707,13 +752,11 @@ mod test {
 			.to_vec(),
 		);
 		let heard = heard(app.world_mut());
-		heard[2..6].to_vec().xpect_eq(
-			["muted", "create", "cancel", "silenced"]
+		heard[2..7].to_vec().xpect_eq(
+			["muted", "create", "cancel", "silenced", "open"]
 				.map(String::from)
 				.to_vec(),
 		);
-		heard[6].as_str().xpect_starts_with("truncate: item_");
-		heard[7].xpect_eq("open");
 	}
 
 	/// A typed post reaches the connection as an item, and passes the
@@ -866,7 +909,7 @@ mod test {
 	}
 
 	/// The session the mock's `n`th connection opened with.
-	fn session(app: &mut App, n: usize) -> RealtimeSessionCreateRequest {
+	fn session(app: &mut App, n: usize) -> RealtimeSession {
 		mock(app.world_mut())
 			.records()
 			.into_iter()
@@ -880,12 +923,9 @@ mod test {
 
 	/// Whether the provider's voice detection creates and interrupts
 	/// responses in `session`.
-	fn detects(session: &RealtimeSessionCreateRequest) -> (bool, bool) {
-		let detection = session.turn_detection.as_deref().unwrap();
-		(
-			detection.create_response.unwrap(),
-			detection.interrupt_response.unwrap(),
-		)
+	fn detects(session: &RealtimeSession) -> (bool, bool) {
+		let detection = session.audio.input.turn_detection.as_ref().unwrap();
+		(detection.create_response, detection.interrupt_response)
 	}
 
 	/// Semi duplex: speech over a yielding agent's reply is beet's own
@@ -929,9 +969,6 @@ mod test {
 		heard.contains(&"muted".to_string()).xpect_false();
 		let cancel = heard.iter().position(|heard| heard == "cancel").unwrap();
 		heard[cancel + 1].xpect_eq("silenced");
-		heard[cancel + 2]
-			.as_str()
-			.xpect_starts_with("truncate: item_");
 		heard
 			.iter()
 			.filter(|heard| *heard == "create")
@@ -1006,6 +1043,62 @@ mod test {
 			.iter(app.world())
 			.count()
 			.xpect_eq(0);
+	}
+
+	/// A connection dropping mid reply is opened again at once, primed with
+	/// the thread so far: the reply cut short closes as interrupted, the
+	/// person is told the agent is reconnecting, and the turn waiting on the
+	/// reply is answered on the new connection.
+	#[beet_core::test]
+	async fn a_dropped_connection_reconnects() {
+		let store = BlobStore::temp();
+		let (mut app, root) = spoken(
+			&store,
+			&chat(1),
+			MockRealtime::with_script([
+				MockVoice::Said("hello".into()),
+				MockVoice::Hold("a long answer".into()),
+				MockVoice::Disconnect,
+				MockVoice::Reply("as I was saying".into()),
+			]),
+		)
+		.await;
+		let done = start(&mut app, root, true);
+		pump_until(&mut app, "finished", |_| done.get());
+		said(app.world_mut()).xpect_eq(
+			[
+				"system: be brief",
+				"person: hello",
+				"agent: a long answer (Interrupted)",
+				"agent: as I was saying",
+			]
+			.map(String::from)
+			.to_vec(),
+		);
+		let window = window(app.world_mut());
+		app.world()
+			.get::<ThreadRecords>(window)
+			.unwrap()
+			.posts()
+			.iter()
+			.filter(|post| post.kind() == &PostKind::VoiceReconnecting)
+			.count()
+			.xpect_eq(1);
+		let heard = heard(app.world_mut());
+		let reopened =
+			heard.iter().position(|heard| heard == "closed").unwrap();
+		let again = &heard[reopened + 1..];
+		again[0].as_str().xpect_starts_with("connected");
+		again
+			.iter()
+			.any(|heard| {
+				heard.starts_with("item: <post") && heard.contains("hello")
+			})
+			.xpect_true();
+		again
+			.contains(&"item: a long answer".to_string())
+			.xpect_true();
+		again.contains(&"create".to_string()).xpect_true();
 	}
 
 	/// A compacting spoken agent past its `at` compacts before it answers,

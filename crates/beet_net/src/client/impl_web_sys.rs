@@ -24,8 +24,7 @@ pub(super) async fn send_wasm(request: Request) -> Result<Response> {
 
 fn into_request(req: Request) -> Result<web_sys::Request> {
 	let init = web_sys::RequestInit::new();
-	let method_str = req.method().to_string().to_uppercase();
-	init.set_method(&method_str);
+	init.set_method(req.method().as_str());
 	// the browser owns the hop: `manual` answers an opaque response, so a
 	// caller here can refuse to follow but cannot read where it was sent
 	if req.redirects.is_none() {

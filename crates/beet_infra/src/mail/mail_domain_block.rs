@@ -142,7 +142,7 @@ pub struct MailDomainBlock {
 	/// infrastructure and touches no record at all. Empty means no guard,
 	/// which is right for a stack whose domain nothing else serves.
 	#[set_with(unwrap_option, into)]
-	dns_stage: Option<SmolStr>,
+	dns_stage: Option<StageName>,
 }
 
 impl Default for MailDomainBlock {
@@ -1247,13 +1247,14 @@ mod tests {
 	/// The Sydney stack every test renders against, ie the one the mail stack
 	/// deploys into, zoned for `beetmash.com`.
 	fn sydney_stack() -> (Stack, AwsRegion, CloudflareZone) {
-		sydney_stage(BootstrapConfig::DEFAULT_STAGE)
+		sydney_stage("dev")
 	}
 
 	/// [`sydney_stack`] deployed to `stage`.
 	fn sydney_stage(stage: &str) -> (Stack, AwsRegion, CloudflareZone) {
 		(
-			Stack::new("beet_infra").with_stage(stage),
+			Stack::new("beet_infra")
+				.with_stage(StageName::parse(stage).unwrap()),
 			AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 			CloudflareZone::new("beetmash.com", Stack::TEST_ZONE_ID),
 		)
@@ -1607,7 +1608,7 @@ mod tests {
 			let (scope, _dir) =
 				RenderScope::test_render_stack(sydney_stage(stage), |parent| {
 					parent.spawn((
-						staging().with_dns_stage("prod"),
+						staging().with_dns_stage(StageName::PROD),
 						SesRelay::default(),
 					));
 				});
@@ -1663,7 +1664,7 @@ mod tests {
 		let (scope, _dir) =
 			RenderScope::test_render_stack(sydney_stage("drill"), |parent| {
 				parent.spawn((
-					staging().with_dns_stage("prod"),
+					staging().with_dns_stage(StageName::PROD),
 					SesRelay::default(),
 				));
 			});

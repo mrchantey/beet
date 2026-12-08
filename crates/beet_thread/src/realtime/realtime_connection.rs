@@ -10,8 +10,11 @@ use std::sync::Arc;
 /// words are the [`realtime`](crate::realtime) module's.
 ///
 /// [`connect`](Self::connect) opens one by the transport installed at startup
-/// ([`set_transport`](Self::set_transport)), else the one the target selects,
-/// the browser's own peer on wasm ([`try_install_default_transport`](Self::try_install_default_transport)). A scene declaring a
+/// ([`set_transport`](Self::set_transport)), else the one the target selects
+/// ([`try_install_default_transport`](Self::try_install_default_transport)):
+/// the browser's own peer on wasm, and natively, with the `webrtc` feature,
+/// a peer of `beet_net`'s joined to `beet_av`'s microphone and speaker. A
+/// scene declaring a
 /// [`RealtimeTransport`], ie a [`MockRealtime`], connects through that
 /// instead. Dropping the connection hangs up.
 pub struct RealtimeConnection {
@@ -22,10 +25,33 @@ pub struct RealtimeConnection {
 #[derive(Debug, Clone, Default)]
 pub struct RealtimeConfig {
 	/// The provider's session settings the conversation opens with.
-	pub session: RealtimeSessionCreateRequest,
-	/// The bearer the provider is called with, an ephemeral key in a browser
-	/// ([`RealtimeApi::create_session`]).
-	pub key: Option<String>,
+	pub session: RealtimeSession,
+	/// The bearer the provider is called with, read as the connection opens:
+	/// an api key natively, an ephemeral one in a browser, minted where the
+	/// api key is kept ([`RealtimeApi::client_secret`]).
+	pub key: Option<StoredSecret>,
+	/// The microphone a native connection hears, by device name; empty for
+	/// the default. A browser's is always its default.
+	pub microphone: SmolStr,
+	/// The speaker a native connection plays on, by device name; empty for
+	/// the default. A browser's is always its default.
+	pub speaker: SmolStr,
+}
+
+impl RealtimeConfig {
+	/// The bearer the provider is called with.
+	///
+	/// ## Errors
+	///
+	/// Errors when no key is configured, or its store has none.
+	pub async fn bearer(&self) -> Result<String> {
+		let Some(key) = &self.key else {
+			bevybail!("a realtime connection needs a key, and none was given");
+		};
+		key.get()
+			.await?
+			.ok_or_else(|| bevyhow!("the realtime key is unset"))
+	}
 }
 
 /// The microphone's and the speaker's peak levels, each from `0` to `1`.
@@ -50,10 +76,12 @@ pub trait RealtimeLink: 'static {
 	/// Mute or open the microphone. A muted microphone still sends silence,
 	/// so the conversation stays alive.
 	fn set_muted(&mut self, muted: bool);
-	/// Drop what the speaker has queued at once, answering how much of the
-	/// response it was playing had been heard, so its item is truncated to
-	/// that.
-	fn silence(&mut self) -> Duration;
+	/// Drop what the speaker has queued at once, and what the provider
+	/// holds for it: over WebRTC the provider sends a response's audio as it
+	/// plays, so a cancel alone leaves the rest arriving. Dropping what it
+	/// holds truncates its item to what it sent, so the conversation holds
+	/// what was heard.
+	fn silence(&mut self);
 	/// The current levels.
 	fn levels(&self) -> AudioLevels;
 }
@@ -97,7 +125,7 @@ impl RealtimeConnection {
 	}
 
 	/// The installed transport, else the target's, installed now: the
-	/// browser's peer on wasm.
+	/// browser's peer on wasm, the native peer with the `webrtc` feature.
 	///
 	/// ## Errors
 	///
@@ -107,24 +135,19 @@ impl RealtimeConnection {
 			.get_or_install(|| {
 				cfg_if! {
 					if #[cfg(target_arch = "wasm32")] {
-						let connect: RealtimeConnectFn = |config| {
-							Box::pin(async move {
-								let Some(key) = config.key.clone() else {
-									bevybail!(
-										"a browser's realtime connection needs an \
-										 ephemeral key, minted by \
-										 `RealtimeApi::create_session`"
-									);
-								};
-								connect_webrtc(key, config.session).await
-							})
-						};
+						let connect: RealtimeConnectFn =
+							|config| Box::pin(connect_webrtc(config));
+						connect.xok()
+					} else if #[cfg(feature = "webrtc")] {
+						let connect: RealtimeConnectFn =
+							|config| Box::pin(NativeRealtime::connect(config));
 						connect.xok()
 					} else {
 						bevybail!(
-							"this target has no realtime transport of its own: \
-							 install one with `RealtimeConnection::set_transport`, \
-							 or declare one on the scene, ie a `MockRealtime`"
+							"this build has no realtime transport of its own: \
+							 enable the `webrtc` feature, install one with \
+							 `RealtimeConnection::set_transport`, or declare one \
+							 on the scene, ie a `MockRealtime`"
 						)
 					}
 				}
@@ -150,9 +173,9 @@ impl RealtimeConnection {
 	/// Mute or open the microphone.
 	pub fn set_muted(&mut self, muted: bool) { self.link.set_muted(muted); }
 
-	/// Drop what the speaker has queued at once, answering how much of the
-	/// response it was playing had been heard.
-	pub fn silence(&mut self) -> Duration { self.link.silence() }
+	/// Drop what the speaker has queued at once, and what the provider
+	/// holds for it ([`RealtimeLink::silence`]).
+	pub fn silence(&mut self) { self.link.silence(); }
 
 	/// The microphone's and the speaker's levels.
 	pub fn levels(&self) -> AudioLevels { self.link.levels() }

@@ -16,12 +16,9 @@ use beet_net::prelude::*;
 /// own identity.
 #[derive(Debug, Clone, Resource, Get, Set, SetWith)]
 pub struct Deployment {
-	/// Unique deploy identifier, regenerated for each deployment unless the
-	/// launch names one (a beet process spawned by a deploy inherits it).
+	/// Unique deploy identifier, minted for each deployment, ie the tag of a
+	/// data volume snapshot taken before it.
 	deploy_id: Uuid,
-	/// Timestamp for this deployment, in the same inherit-else-generate shape as
-	/// [`Self::deploy_id`].
-	deploy_timestamp: String,
 	/// Where the tofu state for every stack in this deploy is kept.
 	#[set_with(into)]
 	backend: StackBackend,
@@ -39,23 +36,10 @@ pub struct Deployment {
 	state_suffix: SmolStr,
 }
 
-/// The deploy identity flows from the process [`BootstrapConfig`] (`--deploy-id`
-/// and friends), so it reaches every deploy verb without per-template threading,
-/// and a beet process spawned by a deploy publishes under the same id.
 impl Default for Deployment {
 	fn default() -> Self {
-		let config = BootstrapConfig::get();
 		Self {
-			deploy_id: config
-				.deploy_id
-				.as_deref()
-				.and_then(|id| Uuid::parse_str(id).ok())
-				.unwrap_or_else(Uuid::now_v7),
-			deploy_timestamp: config
-				.deploy_timestamp
-				.as_ref()
-				.map(|stamp| stamp.to_string())
-				.unwrap_or_else(|| format!("{}s", time_ext::now().as_secs())),
+			deploy_id: uuid_ext::now_v7(),
 			backend: default(),
 			state_encryption: default(),
 			work_directory: None,

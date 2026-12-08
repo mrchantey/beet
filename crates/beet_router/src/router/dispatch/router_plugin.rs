@@ -157,6 +157,9 @@ impl Plugin for RouterPlugin {
 				// the re-entrant stack of request-scoped render contexts the
 				// layout middleware pushes onto and layout widgets read the top of.
 				.init_resource::<RequestContextStack>()
+				// a page's build resumed after a load, ie an `<Instance>`,
+				// reads its request as the page did
+				.install(BuildScope::layer::<RequestContext>())
 				.register_type::<HelpHandler>()
 				.register_type::<NavigateHandler>()
 				// the color scheme a page is themed by, read leniently by

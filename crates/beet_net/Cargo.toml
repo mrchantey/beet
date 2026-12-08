@@ -67,8 +67,14 @@ action = ["dep:beet_action"]
 # features on top of it.
 sockets = ["action", "dep:sha1", "dep:base64"]
 # Tables ride `json`: rows are canonical json, hashed through `dag_cbor`, keyed
-# by default by a TID `rand` mints.
-json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand"]
+# by default by a TID `rand` mints. Their wire is signed, hence `http_signature`.
+json = ["serde", "beet_core/json", "beet_action?/json", "dag_cbor", "beet_core/rand", "http_signature"]
+# RFC 9421 HTTP message signatures, RFC 9651 structured fields and RFC 9530
+# body digests (`HttpSignature`, `HmacSha256`, `ContentDigest`), and the
+# crypto a signature's key is derived and keyed with: `hkdf`, `hmac` and
+# `sha2`, all no_std. `json` turns it on, since the table wire is signed, and
+# so does `atproto`, whose spaces profiles are built on it.
+http_signature = ["dep:base64", "dep:hmac", "dep:sha2", "dep:hkdf"]
 # The `atproto` module's data model half: the `Pds` family, `EmulatorPds`, the
 # converge and the `<AtprotoAccount/>` declaration, every record crossing
 # through `MediaType::DagCbor`, and a space repo's commit: its LtHash set hash
@@ -84,9 +90,9 @@ dag_cbor = ["serde", "beet_core/dag_cbor", "beet_core/rand", "dep:blake3", "dep:
 # `dag_cbor`, since the data model needs no network; `json` is the wire. `rand`
 # mints a TID. A syncer's half of spaces (the space credential, its HTTP
 # message signature, the key encapsulation and MACs, the sync calls and write
-# notifications) rides it too, `hkdf` and `hmac` composing the shared secret
-# and the MAC.
-atproto = ["std", "json", "dag_cbor", "dpop", "beet_core/rand", "dep:hkdf", "dep:hmac"]
+# notifications) rides it too, its signatures and MACs profiles over
+# `http_signature`, and `hkdf` composing the shared secret.
+atproto = ["std", "json", "dag_cbor", "dpop", "beet_core/rand", "http_signature"]
 # The `SqliteStore` backend: real SQL tables behind the erased `TableStore`,
 # rows written as canonical json (hence `json`). Every target: rusqlite swaps
 # its ffi for `sqlite-wasm-rs` on wasm (see its dependency entry below). `blocking`
@@ -156,8 +162,8 @@ aws = [
 	"serde",
 	# `DynamoStore` is a table backend
 	"json",
-	"dep:sha2",
-	"dep:hmac",
+	# SigV4's HMAC chain is `HmacSha256`
+	"http_signature",
 	# `BsxElement::parse_xml`, the S3 and query protocol answers
 	"beet_core/bsx",
 	"beet_core/rand",
@@ -235,7 +241,15 @@ russh_client = [
 # A WebRTC peer, its tracks carrying encoded frames and its data channels,
 # native only. webrtc-rs on its smol runtime, the async-* crates underneath,
 # so no tokio; its DTLS uses `ring`, as the rest of this crate's tls does.
-webrtc = ["std", "dep:webrtc", "dep:rtc", "webrtc?/runtime-smol"]
+webrtc = [
+	"std",
+	"dep:webrtc",
+	"dep:rtc",
+	"webrtc?/runtime-smol",
+	"dep:async-trait",
+	"dep:async-channel",
+	"beet_core/rand",
+]
 
 [dependencies]
 #💡 geoip (offline country lookup, pure rust, no tokio). Reads a `.mmdb` shipped
@@ -308,6 +322,8 @@ async-process = { workspace = true, optional = true }
 webrtc = { version = "0.20", default-features = false, optional = true }
 # webrtc's sans-io core, for the codec, sample and sdp types its async api takes.
 rtc = { version = "0.20", optional = true }
+# webrtc's event handler trait is written with it.
+async-trait = { version = "0.1", optional = true }
 # http (native). Held at 0.12: 0.13's `rustls` feature forces the aws-lc-rs
 # provider, which needs a C/cmake toolchain the zigbuild cross-compile lacks and
 # which the rest of this crate's rustls stack deliberately avoids (see `rustls-tls`).

@@ -6,7 +6,8 @@
 //! looked ([`ThreadRecords::changed_since`](crate::prelude::ThreadRecords::changed_since)),
 //! so an appended post spawns one row and a growing in-progress body writes
 //! that row's document alone, however long the thread. The view + composer are host-agnostic
-//! ([`ThreadView`] / [`CreatePostForm`]); hosting is the server's job, and a thread
+//! ([`ThreadView`] / [`CreatePostForm`]), and a thread whose agent speaks has
+//! its voice bar beside the composer ([`VoiceControls`]); hosting is the server's job, and a thread
 //! scene wraps its routes in `beet_router`'s chrome-free `AppShell`. A page each
 //! surface has its own of, with its own view and composer, is a
 //! [`PrefabPage`], its window a
@@ -25,6 +26,11 @@ mod of_thread;
 pub use of_thread::*;
 mod thread_view;
 pub use thread_view::*;
+mod voice_controls;
+pub use voice_controls::*;
+// the spoken surface's end-to-end suite
+#[cfg(all(test, feature = "agent"))]
+mod voice_surface;
 
 use beet_core::prelude::*;
 use beet_router::prelude::*;
@@ -41,6 +47,7 @@ impl Plugin for ThreadUiPlugin {
 		app.register_type::<ThreadView>()
 			.register_type::<ThreadScroll>()
 			.register_type::<CreatePostForm>()
+			.register_type::<VoiceControls>()
 			// the thread<->UI relationship binding views/forms to their thread
 			.register_type::<OfThread>()
 			.register_type::<ThreadItems>()
@@ -55,6 +62,7 @@ impl Plugin for ThreadUiPlugin {
 			Update,
 			(sync_thread_rows, follow_thread_scroll, read_older_on_scroll)
 				.chain(),
-		);
+		)
+		.add_systems(Update, voice_controls::sync_voice_controls);
 	}
 }

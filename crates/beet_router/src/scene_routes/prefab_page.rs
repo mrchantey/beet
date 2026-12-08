@@ -403,6 +403,41 @@ mod test {
 			.xpect_eq(vec![None]);
 	}
 
+	/// An `<Instance>` in the template builds, once its document is read,
+	/// inside the request its clone was built for, so what it holds reads
+	/// the request as the rest of the page does.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn an_instance_reads_its_request() {
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		register_fixtures(&mut world);
+		let (store, linked) = crate::launch::test_package::link_files(
+			&mut world,
+			&[("Probed.bsx", r#"<p {Probe}>"probed"</p>"#)],
+		)
+		.await;
+		let router = world.spawn((store, linked, Router)).flush();
+		spawn_markup(
+			&mut world,
+			router,
+			r#"<Route path="notes" {PrefabPage}>
+				<template><Instance document="Probed.bsx"/></template>
+			</Route>"#,
+		);
+		world
+			.entity_mut(router)
+			.exchange(Request::get("notes"))
+			.await
+			.unwrap_str()
+			.await
+			.xpect_contains("probed");
+		world
+			.resource::<SeenSurfaces>()
+			.0
+			.clone()
+			.xpect_eq(vec![None]);
+	}
+
 	/// A hook parking a task delays the answer until its guard resolves, and a
 	/// parked failure fails the request, leaving no page.
 	#[beet_core::test]

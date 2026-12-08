@@ -92,8 +92,10 @@ pub trait PostStreamer {
 	/// completes instead of hanging.
 	///
 	/// The turn honors [`InterruptTurn`]: the stream is dropped with the tool
-	/// calls in flight, the turn closed as interrupted and passed. A turn whose
-	/// call is dropped, ie the loser of a `Race`, is closed the same way.
+	/// calls in flight, the turn closed as interrupted and passed, save a held
+	/// call's, whose interrupt cuts what it says and leaves it open. A turn
+	/// whose call is dropped, ie the loser of a `Race`, is closed as
+	/// interrupted.
 	///
 	/// An agent carrying a [`RealtimeStreamer`] takes its turn on its
 	/// connection while voice is on in its thread, and through `Self` while it

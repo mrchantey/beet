@@ -10,19 +10,39 @@
 //! The surface mirrors [`FargateBlock`](crate::prelude::FargateBlock) (a name,
 //! a port, instance bounds, and an `env_vars` list) so an example toggles between
 //! Fargate and Cloudflare Containers by swapping the block + the deploy action.
-//! It deploys the same native `beet` binary, run in a container that reads the
-//! site from R2 at request time via [`S3Store::r2`](crate::prelude::S3Store).
+//! It deploys a release's native runtime, run in a container that reads the
+//! release from R2 via [`S3Store::r2`](crate::prelude::S3Store).
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// Configuration for deploying the native `beet` binary to Cloudflare Containers.
+/// Configuration for deploying a release's native runtime to Cloudflare
+/// Containers.
+///
+/// A [`StoreBlock`] whose root is its bucket over R2's S3 api at the stack's
+/// account, which the container reads as the R2 pair the fronting Worker
+/// injects, and the package store of its stack ([`PackageStoreBlock`]): a
+/// deploy publishes the release into it ([`PackagePush`], reaching it as the
+/// deploy token's pair, so the block declares object write on its bucket)
+/// and the container boots it pinned to its cid.
 #[derive(Debug, Clone, Get, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
+#[require(
+	PackageStoreBlock,
+	CloudflareAccess = CloudflareAccess::new::<Self>(&[
+		TokenPermission::BUCKET_ITEM_WRITE,
+	])
+	.with_bucket(|entity| {
+		entity.get::<Self>().map(|block| block.bucket.clone())
+	})
+)]
+#[component(immutable, on_insert = ErasedStoreBlock::on_insert::<Self>,
+	on_remove = ErasedStoreBlock::on_remove
+)]
 pub struct CloudflareContainerBlock {
 	/// Worker + container name; the deployed host is
 	/// `<name>.<account-subdomain>.workers.dev`.
 	name: SmolStr,
-	/// R2 bucket the container reads the site from (created on deploy).
+	/// R2 bucket the container reads the release from (created on deploy).
 	bucket: SmolStr,
 	/// Explicit port the container exposes and the fronting Worker proxies to. When
 	/// `None`, resolved from `--port` / `BEET_PORT` or
@@ -36,8 +56,8 @@ pub struct CloudflareContainerBlock {
 	sleep_after: SmolStr,
 	/// Maximum concurrent container instances.
 	max_instances: u32,
-	/// Extra literal env injected into the container. The entry-store selection is
-	/// *not* env: the deploy action bakes `--package=s3://<bucket>?endpoint=..` into
+	/// Extra literal env injected into the container. The release is *not*
+	/// env: the deploy action bakes its `--package` and `--package-cid` into
 	/// the image `CMD`; only the R2 credentials (SDK convention) ride env.
 	env_vars: Vec<Variable>,
 	/// The route the container boots, trailing the `CMD`'s flags, for an entry
@@ -78,19 +98,12 @@ impl CloudflareContainerBlock {
 		beet_net::prelude::resolve_server_port(self.app_port)
 	}
 
-	/// The deployed binary's argv config, baked into the image `CMD`: the R2
-	/// store uri (bucket + account `endpoint`, both known only at deploy time)
-	/// constrained to the http transport.
-	pub fn cmd_bootstrap(&self, endpoint: &str) -> BootstrapConfig {
+	/// The deployed binary's argv config, baked into the image `CMD`: the
+	/// release `served` pinned to its cid, constrained to the http transport.
+	pub fn cmd_bootstrap(&self, served: &ServedRelease) -> BootstrapConfig {
 		BootstrapConfig {
-			package: Some(StoreUri::S3 {
-				name: self.bucket.clone(),
-				path_prefix: None,
-				endpoint: Some(endpoint.into()),
-				region: None,
-			}),
 			server: Some(ServerFilter::new("http")),
-			..default()
+			..served.bootstrap()
 		}
 	}
 
@@ -105,25 +118,53 @@ impl CloudflareContainerBlock {
 	}
 }
 
+impl Block for CloudflareContainerBlock {
+	/// The Worker name: wrangler names are the account's, composed by nothing.
+	fn label(&self) -> &SmolStr { &self.name }
+}
+
+impl StoreBlock for CloudflareContainerBlock {
+	/// The bucket over R2's S3 api at the stack's account, as the container
+	/// reads it.
+	fn store_uri(&self, stack: &ResolvedStack) -> Result<StoreUri> {
+		StoreUri::S3 {
+			name: self.bucket.clone(),
+			path_prefix: None,
+			endpoint: Some(stack.cloudflare_account()?.r2_endpoint().into()),
+			region: None,
+		}
+		.xok()
+	}
+}
+
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// The image `CMD` is a real JSON array carrying the argv channel, the R2
-	/// store uri and the transport selection, then the route the entry boots,
-	/// with no `--path=/` workaround (an empty boot path already opens `/`).
+	/// The image `CMD` is a real JSON array carrying the argv channel, the
+	/// release pinned to its cid and the transport selection, then the route
+	/// the entry boots, with no `--path=/` workaround (an empty boot path
+	/// already opens `/`).
 	#[beet_core::test]
-	fn renders_cmd_json() {
+	async fn renders_cmd_json() {
 		let block = CloudflareContainerBlock::new("beet-hello")
 			.with_exec_route("serve");
+		let served = ServedRelease::test_at(
+			StoreUri::parse(
+				"s3://beet-site?endpoint=https://acc.r2.cloudflarestorage.com",
+			)
+			.unwrap(),
+		)
+		.await;
 		block
-			.cmd_bootstrap("https://acc.r2.cloudflarestorage.com")
+			.cmd_bootstrap(&served)
 			.to_cmd_json("/app", block.exec_route())
 			.unwrap()
-			.xpect_eq(
-				r#"["/app", "--package=s3://beet-site?endpoint=https://acc.r2.cloudflarestorage.com", "--server=http", "serve"]"#,
-			);
+			.xpect_eq(format!(
+				r#"["/app", "--package=at://did:web:localhost/todos@1.0.0?pds=s3://beet-site?endpoint=https://acc.r2.cloudflarestorage.com", "--package-cid={}", "--server=http", "serve"]"#,
+				served.record().cid
+			));
 	}
 
 	/// The Worker's `envVars` carry the bind host under the name the runtime

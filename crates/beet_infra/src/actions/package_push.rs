@@ -15,12 +15,14 @@ use beet_scene::prelude::*;
 /// store already holds it, the release is created and never put, then
 /// `latest` moves to it.
 ///
-/// What the stage serves is its home package at `latest`
-/// ([`ServedRelease`]), so a push that would not become it is refused before
-/// anything is published: a prerelease, which `latest` never names, and a
-/// version older than the one served, which is a rollback's to choose. A
-/// version already published with other bytes is refused by the publish, a
-/// release being immutable, so a change ships under a new version.
+/// The push picks the version ([`PackageReleaser::release_next`]), the
+/// declared `<Package version>` a floor: content the newest release already
+/// holds is that release again, and changed content is the declared version
+/// where it is newer than every release, else the newest's next patch. So a
+/// change ships with no bump, and a person bumps the minor or major by
+/// declaring it. What the stage serves is its home package at `latest`
+/// ([`ServedRelease`]), which never names a prerelease, so a prerelease is
+/// refused before anything is published.
 ///
 /// The release is held on the store's declaration for the steps after it:
 /// the apply renders each compute booting it, and [`LightsailRelease`] rolls
@@ -47,14 +49,13 @@ pub async fn PackagePush(
 	entry: Option<SmolStr>,
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
-	let (decl, root) = cx
+	let decl = cx
 		.caller
 		.with_state::<PackageStoreQuery, _>(|entity, package_stores| {
-			package_stores
-				.get(entity)
-				.map(|decl| (decl.entity(), decl.root().clone()))
+			package_stores.get(entity)
 		})
 		.await??;
+	let reach = decl.reach(&cx.world()).await?;
 	let (parsers, registration) = cx
 		.world()
 		.with(|world: &mut World| {
@@ -82,29 +83,44 @@ pub async fn PackagePush(
 		.compile(&source, &entry)
 		.await?;
 	info!("{compiled}");
-	PackagePush::check_served(&compiled.package, &root).await?;
+	PackagePush::refuse_prerelease(&compiled.package)?;
 
-	// release in the space, then publish into the store as its home
+	// release in the space at the version picked, then publish into the
+	// store as its home
 	let releaser = PackageReleaser::new(pds)
 		.with_directory(PdsDirectory::network_or_offline())
-		.with_public(ServedRelease::repo(&root)?);
-	let released = releaser.release(&compiled.package_record).await?;
-	info!("{released}");
-	let published = releaser.publish(&released.record, true).await?;
-	info!("{published}");
+		.with_public(reach.repo());
+	let published =
+		match releaser.release_next(&compiled.package_record).await? {
+			NextRelease::Space(released) => {
+				info!("{released}");
+				let published =
+					releaser.publish(&released.record, true).await?;
+				info!("{published}");
+				published.record
+			}
+			// published already, from this checkout or another: served again,
+			// which after a rollback is a rollforward
+			NextRelease::Published(record) => {
+				let release = ServedRelease::find(&reach, &record).await?;
+				info!("{} holds this content already", release.describe());
+				ServedRelease::serve(&release).await?;
+				record
+			}
+		};
 
-	let served = ServedRelease::read(&root).await?.ok_or_else(|| {
-		bevyhow!("`{root}` serves nothing after publishing to it")
+	let served = ServedRelease::read(&reach).await?.ok_or_else(|| {
+		bevyhow!("`{reach}` serves nothing after publishing to it")
 	})?;
-	if served.record().cid != published.record.cid {
+	if served.record().cid != published.cid {
 		bevybail!(
-			"`{root}` serves {} after publishing {}",
+			"`{reach}` serves {} after publishing {}",
 			served.describe(),
-			published.record.cid
+			published.cid
 		);
 	}
 	info!("the stage now serves {}", served.describe());
-	cx.world().entity(decl).insert(served).await?;
+	cx.world().entity(decl.entity()).insert(served).await?;
 	Pass(cx.input).xok()
 }
 
@@ -117,26 +133,14 @@ impl PackagePush {
 		}
 	}
 
-	/// A push of `package` into `root` publishing a version `latest` names
-	/// once published: a plain version no older than the one served.
-	async fn check_served(package: &Package, root: &StoreUri) -> Result {
+	/// Refuse a prerelease, which `latest` never names, so a stage would
+	/// never serve it.
+	fn refuse_prerelease(package: &Package) -> Result {
 		if package.version.is_prerelease() {
 			bevybail!(
 				"`{}@{}` is a prerelease, which a stage never serves: its \
 				 package store serves `latest`, the newest plain version",
 				package.name,
-				package.version
-			);
-		}
-		if let Some(served) = ServedRelease::read(root).await?
-			&& served.package().name == package.name
-			&& served.package().version > package.version
-		{
-			bevybail!(
-				"`{root}` serves {}, newer than `{}`: give the package a \
-				 newer version, or move the stage back to an older release \
-				 with the stack's `rollback` verb",
-				served.describe(),
 				package.version
 			);
 		}
@@ -153,8 +157,8 @@ mod test {
 	use beet_router::prelude::*;
 
 	/// A package directory under `target/` so the push names it workspace
-	/// relative, at `version`.
-	fn package(version: &str) -> (TempDir, WsPath) {
+	/// relative, at `version` with its index page reading `page`.
+	fn package(version: &str, page: &str) -> (TempDir, WsPath) {
 		let dir = TempDir::new_ws().unwrap();
 		let site = dir.path().join("site");
 		fs_ext::write(
@@ -162,7 +166,8 @@ mod test {
 			format!(r#"<Package name="site" version="{version}"/><p>hi</p>"#),
 		)
 		.unwrap();
-		fs_ext::write(site.join("routes/index.md"), "# hi").unwrap();
+		fs_ext::write(site.join("routes/index.md"), format!("# {page}"))
+			.unwrap();
 		(dir, site.into_ws_path().unwrap())
 	}
 
@@ -187,17 +192,44 @@ mod test {
 			.xok()
 	}
 
+	/// A declared native runtime built into the package ships as a file of
+	/// its release, whatever the workspace ignores, so a compute reads its
+	/// blob.
+	#[beet_core::test]
+	async fn ships_a_built_native_runtime() {
+		let store = StoreUri::parse("memory://package-push-runtime").unwrap();
+		let _held = BlobStore::from_uri(&store).unwrap();
+		let dir = TempDir::new_ws().unwrap();
+		let site = dir.path().join("site");
+		fs_ext::write(
+			site.join("main.bsx"),
+			r#"<Package name="site" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package><p>hi</p>"#,
+		)
+		.unwrap();
+		fs_ext::write(site.join("runtime/server/linux-x64/main"), "elf")
+			.unwrap();
+		let served = push(&site.into_ws_path().unwrap(), &store).await.unwrap();
+		served
+			.runtime_bytes(Platform::LinuxX64, None)
+			.await
+			.unwrap()
+			.1
+			.xpect_eq(b"elf".to_vec());
+	}
+
 	/// A push publishes the package as the store's home at `latest`, which
-	/// the stage then serves; again unchanged, a newer version moves it, and
-	/// an older one or a prerelease is refused before anything is written.
+	/// the stage then serves. The declared version is a floor: unchanged
+	/// content is the same release, from this checkout or another, changed
+	/// content the next patch, a newer declared version itself, and a
+	/// prerelease is refused before anything is written.
 	#[beet_core::test]
 	async fn publishes_the_release_the_stage_serves() {
 		let store = StoreUri::parse("memory://package-push-test").unwrap();
 		let _held = BlobStore::from_uri(&store).unwrap();
-		let (_dir, site) = package("1.0.0");
+		let (_dir, site) = package("1.0.0", "hi");
 		let first = push(&site, &store).await.unwrap();
 		first.describe().xpect_contains("site@1.0.0");
-		ServedRelease::read(&store)
+		ServedRelease::read(&PackageStoreReach::of_uri(store.clone()).unwrap())
 			.await
 			.unwrap()
 			.unwrap()
@@ -208,19 +240,22 @@ mod test {
 			.xpect_true();
 		push(&site, &store).await.unwrap().xpect_eq(first.clone());
 
-		let (_dir, newer) = package("1.1.0");
+		// changed content at the same declared version is the next patch
+		fs_ext::write(site.into_abs().join("routes/index.md"), "# changed")
+			.unwrap();
+		let changed = push(&site, &store).await.unwrap();
+		changed.describe().xpect_contains("site@1.0.1");
+		// another checkout of the same content serves that release again
+		let (_dir, checkout) = package("1.0.0", "changed");
+		push(&checkout, &store).await.unwrap().xpect_eq(changed);
+
+		let (_dir, newer) = package("1.1.0", "hi");
 		push(&newer, &store)
 			.await
 			.unwrap()
 			.describe()
 			.xpect_contains("site@1.1.0");
-		let (_dir, older) = package("1.0.5");
-		push(&older, &store)
-			.await
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("newer than `1.0.5`");
-		let (_dir, pre) = package("2.0.0-rc.1");
+		let (_dir, pre) = package("2.0.0-rc.1", "hi");
 		push(&pre, &store)
 			.await
 			.unwrap_err()

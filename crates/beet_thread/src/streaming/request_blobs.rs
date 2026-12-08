@@ -199,24 +199,29 @@ mod test {
 
 	/// A person and an agent carrying one file, looking through `read-blob`
 	/// at a store holding `cat.png`: the app, the window and the agent.
-	async fn looker() -> (App, Entity, Entity) {
+	async fn looker() -> (App, Entity, Entity) { reader("cat.png", CAT).await }
+
+	/// A person and an agent carrying one file, reading `path` through
+	/// `read-blob` from a store holding `bytes` there.
+	async fn reader(path: &str, bytes: &[u8]) -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
 			.install_types::<ThreadPlugin>();
 		let source = r#"
 <Thread {Sequence}>
 	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Looker" kind="Agent" {(MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"cat.png"}}]}, KeepBlobs{count:1})}>
+	<CreateActor name="Looker" kind="Agent" {(MockPostStreamer{script:[Call{tool:"read-blob", arguments:{path:"{path}"}}]}, KeepBlobs{count:1})}>
 		<Router><StoreToolset read_only=true/></Router>
 	</CreateActor>
 </Thread>
-"#;
+"#
+		.replace("{path}", path);
 		let store = BlobStore::temp();
 		store
-			.insert(&fwd_path!("cat.png"), CAT.to_vec())
+			.insert(&FwdPath::new(path).unwrap(), bytes.to_vec())
 			.await
 			.unwrap();
-		let window = BsxParser::spawn(app.world_mut(), source).unwrap();
+		let window = BsxParser::spawn(app.world_mut(), &source).unwrap();
 		app.world_mut().entity_mut(window).insert(store);
 		app.update();
 		ThreadRecords::reduce_now(app.world_mut());
@@ -318,6 +323,37 @@ mod test {
 			.as_str()
 			.unwrap()
 			.xpect_eq(data_url(CAT));
+	}
+
+	/// The open responses output part a tool answering `bytes` at `path`
+	/// carries after its line.
+	async fn carried_output(path: &str, bytes: &[u8]) -> Value {
+		let (mut app, _, agent) = reader(path, bytes).await;
+		app.world_mut()
+			.entity_mut(agent)
+			.call::<(), Outcome>(())
+			.await
+			.unwrap();
+		let [responses, _] = request_test::requests(&mut app, agent).await;
+		responses["input"][1]["output"][1].clone()
+	}
+
+	/// A typed file is carried as a data url, and bytes of no known type,
+	/// which every provider refuses as a file, as their line.
+	#[beet_core::test]
+	async fn a_file_is_carried_as_its_type_allows() {
+		let pdf = carried_output("report.pdf", b"%PDF-1.4").await;
+		pdf["type"].as_str().unwrap().xpect_eq("input_file");
+		pdf["file_data"]
+			.as_str()
+			.unwrap()
+			.xpect_starts_with("data:application/pdf;base64,");
+		let raw = carried_output("raw", &[0, 159, 146]).await;
+		raw["type"].as_str().unwrap().xpect_eq("input_text");
+		raw["text"]
+			.as_str()
+			.unwrap()
+			.xpect_eq("[file: read-blob, application/octet-stream, 3 B]");
 	}
 
 	/// Past its `KeepBlobs`, an older file is listed by its post, and once a
