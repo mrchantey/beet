@@ -2,7 +2,11 @@
   "beet_router::router::site::syndication::standard_site::standard_site_index::StandardSiteIndex": {
     "documents": [
       {
-        "cid": "bafyreibpri2abvdk3fsw5rucsoeqlyphns2lsjrtarzrq5z5ukhisl6zyq",
+        "bsky_post": {
+          "cid": "bafyreiehn4dpz3oz5doe4dkx7ejekiam55563nrpiy6rolil6ef6y65qs4",
+          "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3n45fja6r3u2h"
+        },
+        "cid": "bafyreigsbs66bkf4qnkqreg7akawkdfklkvikj42kidrun3morlmb3oaxq",
         "path": "/ecs-router",
         "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3n455oemxkhba"
       },
@@ -22,7 +26,7 @@
     }
   },
   "beet_core::atproto::provenance::Provenance": {
-    "created": "2026-12-08T05:49:55.391Z",
+    "created": "2026-12-08T08:10:09.839Z",
     "sources": [],
     "ttl": null
   }
