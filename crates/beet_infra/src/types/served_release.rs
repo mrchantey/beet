@@ -441,6 +441,12 @@ mod test {
 		let served = ServedRelease::read(&reach).await.unwrap().unwrap();
 		served.record().cid.clone().xpect_eq(second.cid.clone());
 		let releases = served.releases().await.unwrap();
+		// what the store serves is its `latest` copy: one release by cid,
+		// another by uri, so a rollback finds it by cid
+		releases[1]
+			.record()
+			.uri
+			.xpect_not_eq(served.record().uri.clone());
 		releases
 			.iter()
 			.map(|release| release.record().cid.clone())

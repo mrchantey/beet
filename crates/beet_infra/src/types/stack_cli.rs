@@ -139,9 +139,11 @@ async fn serve_release(
 		bevyhow!("the stack's package store serves no release to move from")
 	})?;
 	let releases = served.releases().await?;
+	// by cid: what the store serves is its `latest` copy, the same bytes at
+	// another rkey
 	let current = releases
 		.iter()
-		.position(|release| release.record() == served.record())
+		.position(|release| release.record().cid == served.record().cid)
 		.ok_or_else(|| {
 			bevyhow!(
 				"the store serves {}, which is no plain version of its own",

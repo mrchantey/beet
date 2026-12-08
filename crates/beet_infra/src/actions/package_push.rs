@@ -192,6 +192,31 @@ mod test {
 			.xok()
 	}
 
+	/// A declared native runtime built into the package ships as a file of
+	/// its release, whatever the workspace ignores, so a compute reads its
+	/// blob.
+	#[beet_core::test]
+	async fn ships_a_built_native_runtime() {
+		let store = StoreUri::parse("memory://package-push-runtime").unwrap();
+		let _held = BlobStore::from_uri(&store).unwrap();
+		let dir = TempDir::new_ws().unwrap();
+		let site = dir.path().join("site");
+		fs_ext::write(
+			site.join("main.bsx"),
+			r#"<Package name="site" version="1.0.0"><Runtime name="server" platform="linux-x64"/></Package><p>hi</p>"#,
+		)
+		.unwrap();
+		fs_ext::write(site.join("runtime/server/linux-x64/main"), "elf")
+			.unwrap();
+		let served = push(&site.into_ws_path().unwrap(), &store).await.unwrap();
+		served
+			.runtime_bytes(Platform::LinuxX64, None)
+			.await
+			.unwrap()
+			.1
+			.xpect_eq(b"elf".to_vec());
+	}
+
 	/// A push publishes the package as the store's home at `latest`, which
 	/// the stage then serves. The declared version is a floor: unchanged
 	/// content is the same release, from this checkout or another, changed

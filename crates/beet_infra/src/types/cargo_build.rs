@@ -99,15 +99,16 @@ impl CargoBuild {
 		}
 	}
 
-	/// The build's target directory, under [`workspace_dir`](Self::workspace_dir)
-	/// when the build runs in another checkout, so a caller resolving the artifact
-	/// from ITS own cwd still finds it.
+	/// The build's target directory, absolute: under
+	/// [`workspace_dir`](Self::workspace_dir) when the build runs in another
+	/// checkout, else this workspace's, so a caller resolving the artifact
+	/// finds it whatever its cwd (a test runs in its crate's directory).
 	pub(crate) fn target_dir(&self) -> PathBuf {
 		let target_dir = env_ext::var("CARGO_TARGET_DIR")
 			.unwrap_or_else(|_| "target".into());
 		match &self.workspace_dir {
 			Some(dir) => dir.join(target_dir.as_str()).into(),
-			None => PathBuf::from(target_dir.as_str()),
+			None => AbsPath::workspace_root().join(target_dir.as_str()).into(),
 		}
 	}
 
@@ -235,6 +236,21 @@ mod test {
 		let path = build.exe_path();
 		// exact path depends on CARGO_TARGET_DIR, just check it ends correctly
 		path.ends_with("release/examples/my-app").xpect_true();
+	}
+
+	/// The artifact resolves from any cwd: a test runs in its crate's
+	/// directory, where a relative `target/` names nothing.
+	///
+	/// REGRESSION: the Lightsail lifecycle's runtime build copied from
+	/// `target/..` relative to `crates/beet_infra` and found no file.
+	#[beet_core::test]
+	fn exe_path_is_absolute() {
+		CargoBuild::default()
+			.with_target(BuildTarget::Zigbuild(Platform::LinuxX64))
+			.with_binary("beet")
+			.exe_path()
+			.is_absolute()
+			.xpect_true();
 	}
 
 	#[beet_core::test]

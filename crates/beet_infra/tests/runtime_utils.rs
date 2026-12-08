@@ -6,6 +6,7 @@
 
 beet_core::test_main!();
 
+use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_infra::prelude::*;
 use beet_net::prelude::*;
@@ -58,7 +59,7 @@ impl TestPackage {
 				r#"<Package name="{name}" version="{version}">
 	<Runtime name="server" platform="linux-x64" features={{[{features}]}}/>
 </Package>
-<CliServer {{CallOnReady}}>
+<CliServer always=true {{CallOnReady}}>
 	<Router>
 		<Route path="serve" {{HttpServer}}>
 			<Router>
@@ -73,9 +74,14 @@ impl TestPackage {
 			),
 		)
 		.unwrap();
-		for page in ["index.md", "version.md"] {
-			fs_ext::write(dir.join("routes").join(page), format!("{marker}\n"))
-				.unwrap();
+		// bsx pages, which every build parses, where markdown needs the
+		// parser a lean test build may not have
+		for page in ["index.bsx", "version.bsx"] {
+			fs_ext::write(
+				dir.join("routes").join(page),
+				format!("<p>{marker}</p>\n"),
+			)
+			.unwrap();
 		}
 	}
 }
@@ -126,7 +132,9 @@ impl TestDeploy {
 	/// Run `steps`, one step or a nested sequence, under the stack beside
 	/// `block` and the package store.
 	pub async fn run(&self, block: impl Bundle, steps: impl Bundle) -> Result {
-		(AsyncPlugin, BootstrapPlugin, InfraPlugin)
+		// the router's parsers, so the push compiles the package's markdown
+		// routes into scenes as a deploy from the cli does
+		(AsyncPlugin, BootstrapPlugin, RouterPlugin, InfraPlugin)
 			.into_world()
 			.xtap(|world| world.insert_resource(self.deployment.clone()))
 			.spawn((self.root(), ExchangeSequence, children![
@@ -138,6 +146,24 @@ impl TestDeploy {
 			.await
 			.into_result()
 			.await?;
+		Ok(())
+	}
+
+	/// Run the stack verb `verb` (a [`Rollback`], a [`Rollforward`]) beside
+	/// `block` and the package store, as the stack's route would.
+	pub async fn verb(&self, block: impl Bundle, verb: impl Bundle) -> Result {
+		let mut world =
+			(AsyncPlugin, BootstrapPlugin, RouterPlugin, InfraPlugin)
+				.into_world()
+				.xtap(|world| world.insert_resource(self.deployment.clone()));
+		let root = world
+			.spawn((self.root(), children![block, package_store_block()]))
+			.id();
+		let answer = world
+			.spawn((verb, ChildOf(root)))
+			.call::<Request, String>(Request::get(""))
+			.await?;
+		info!("{answer}");
 		Ok(())
 	}
 
@@ -231,12 +257,12 @@ pub async fn lifecycle<B: Bundle, S: Bundle>(
 	}
 
 	info!("rolling back");
-	ctx.run(block(), Rollback).await.unwrap();
+	ctx.verb(block(), Rollback).await.unwrap();
 	ctx.verify_served("1.0.0").await.unwrap();
 	live(MARKER_V1).await;
 
 	info!("rolling forward");
-	ctx.run(block(), Rollforward).await.unwrap();
+	ctx.verb(block(), Rollforward).await.unwrap();
 	ctx.verify_served("1.1.0").await.unwrap();
 	let address = live(MARKER_V2).await;
 
@@ -249,6 +275,13 @@ pub async fn lifecycle<B: Bundle, S: Bundle>(
 		.unwrap();
 	verify_dead(&url(&address), 30, 10, 10).await.unwrap();
 	ctx.cleanup(block()).await;
+}
+
+/// Tear down whatever a failed lifecycle of `app` left standing, its stack
+/// and its package store.
+pub async fn teardown(app: &str, block: impl Bundle) {
+	init_logger();
+	TestDeploy::new(app).cleanup(block).await;
 }
 
 /// Verify the deployed endpoint returns the expected version marker.
