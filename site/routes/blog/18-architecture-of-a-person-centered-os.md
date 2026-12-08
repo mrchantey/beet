@@ -10,11 +10,12 @@ slug = "architecture-of-a-person-centered-os"
 visibility = "draft"
 +++
 
-About ten years ago I was working in aged care exploring the applications for humanoid robots, and my facility at the time was undergoing a paradigm shift called *person-centered care*. Rigid schedules were being replaced with personalized care. The priorities of the facility, and sometimes even the doctor, were demoted in favor of the wants and needs of the individuals they serve.
+About ten years ago I was working in aged care exploring applications for NAO humanoid robots, and my facility was undergoing a paradigm shift called *person-centered care*. Rigid schedules were being replaced with personalized care. The priorities of the facility, and sometimes even the doctor, were demoted in favor of the wants and needs of the individuals they serve.
 
-An operating system is a bridge between task and machine, we provide 'what' needs doing and the OS manages exactly 'how' to do it. Operating systems are built on principles with wide-reaching consequences, essentially determining who the main character in the story is.
 
-The first operating systems were **machine-centered**. They didn't have users, just anonymous tasks ran as pure functions, with all inputs supplied and no outputs retained after printing. The role was simply one of coreagraphing the machine. The advent of the internet led to tasks distributed across multiple machines, and companies built **platform-centered** technologies to span them with iCloud, Google Workspace and Microsoft 365 shifting the center of the system from the needs of the machine to the needs of the company.
+The first operating systems were **machine-centered**. They didn't have users, just anonymous tasks ran as pure functions, with all inputs supplied and no outputs retained. The role was simply one of coreagraphing the machine. The advent of the internet led to tasks distributed across multiple machines, and companies built **platform-centered** technologies to span them with iCloud, Google Workspace and Microsoft 365 shifting the center of the system from the needs of the machine to the needs of the platform.
+
+The canonical example for person-centered care is in eating, residents at risk of choking may have their food pureed first for safety. Now some residents would rather accept the risk and ask for their food as-is but a **health-centered** or **reputation-centered** facility may deny the request.
 
 We now have almost two decades of this model and it isn't working. Nobody likes the tech they use every day and they like the mega companies that make it even less.
 

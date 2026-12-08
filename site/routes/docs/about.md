@@ -33,7 +33,7 @@ Beet is short for Beetmash, a mispronunciation of Beat Match which nods to [MIT 
 1. Beet started as an entities-as-behavior library.
 2. In need of a framework for presenting the beet examples, beet evolved into a web meta framework, something like Astro but written in Rust.
 3. It then gained all kinds of other scene loading capabilities and other abstractions, like blob stores, and became a general purpose malleable engine.
-4. Finally, it gained at proto integrations and developed into an Atmospheric OS for homegrown tech.
+4. Finally, it gained at proto integrations and developed into a person-centered OS for homegrown tech.
 
 ## Beet and beetmash
 

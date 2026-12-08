@@ -7,7 +7,7 @@ title = "Beet"
 	<InlineSvg class="beet-logo-dark" src="assets/logo/page/logo-dark.svg" aria-hidden="true" width="256" height="256"/>
 	<h1 class="text-wordmark">Beet</h1>
 	<p class="text-title-large">
-		<b>An Atmospheric OS for homegrown tech</b>
+		<b>A person-centered OS for homegrown tech</b>
 	</p>
 	<ServerIsland name="visits" ignore>
 		<p class="text-label-medium"><VisitCount/> and counting</p>

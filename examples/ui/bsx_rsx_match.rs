@@ -31,7 +31,7 @@ fn main() {
 		.spawn_template(rsx! {
 			<article class="card">
 				<h1>"Beet"</h1>
-				<p>"An Atmospheric OS for homegrown tech."</p>
+				<p>"A person-centered OS for homegrown tech."</p>
 				<input type="text" name="email" placeholder="you@example.com"/>
 			</article>
 		})

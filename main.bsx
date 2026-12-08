@@ -91,7 +91,7 @@ stays, an inert tag in a lean build.
 -->
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
-	<PackageConfig title="Beet" app_name="beet" description="An Atmospheric OS for homegrown tech"/>
+	<PackageConfig title="Beet" app_name="beet" description="A person-centered OS for homegrown tech"/>
 	<!-- this entry's package is the workspace root, compiled whenever a `beet`
 	     command runs here: beside the workspace's `.gitignore`, which it reads by
 	     default, it holds none of the examples (each a package run by an entry

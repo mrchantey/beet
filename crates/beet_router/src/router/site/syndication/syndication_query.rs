@@ -180,7 +180,7 @@ pub(crate) mod test_fixtures {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(PackageConfig {
 			title: "Beet".into(),
-			description: "An Atmospheric OS for homegrown tech".into(),
+			description: "A person-centered OS for homegrown tech".into(),
 			homepage: homepage.map(Url::coerce),
 			..default()
 		});

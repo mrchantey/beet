@@ -1302,7 +1302,7 @@ mod test {
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(PackageConfig {
 			title: "Beet".into(),
-			description: "An Atmospheric OS for homegrown tech".into(),
+			description: "A person-centered OS for homegrown tech".into(),
 			homepage: Some(Url::coerce("https://beet.org")),
 			..default()
 		});
