@@ -5,7 +5,13 @@ use beet_core::prelude::*;
 /// object per partition, named by `id_from_name(<partition>)` (`@` for the
 /// declaration's own), owning that partition's SQLite storage and answering
 /// the [`TableWire`] protocol over it. The Worker routes and does stateless
-/// work; anything that reads then writes a partition runs in its object.
+/// work; anything that reads then writes a partition runs in its object, as a
+/// partition action: a route of the `<PartitionRouter>` beneath this
+/// declaration, sent through the store (`_action` on the wire) and answered
+/// one request at a time with the partition's rows, through a world of the
+/// same entry the object builds on its first action. Natively the
+/// [`PartitionHost`] answers both the same way. The net crate's README,
+/// "Tables", has the rules a partition action keeps.
 ///
 /// A declaration of several backends, resolved once when it is inserted
 /// ([`client`](Self::client)) into the [`TableStore`] landing beside it, so

@@ -97,11 +97,10 @@
 //! - **One runtime proves itself to another with a runtime key, and never
 //!   presents it.** See "Runtime keys" below.
 //! - **Every mint names its roll.** [`SecretRoll`] is
-//!   `replace:<resource>`, `remint`, `elevated` (a credential
-//!   `<stack>/deploy --elevated --roll` replaces: a deploy credential, or a
-//!   runtime key) or `manual:<how>` (the url first, one step per line); a
-//!   mint site cannot omit it, and `secrets/revoke` runs what it can and
-//!   prints the rest.
+//!   `replace:<resource>`, `remint`, `elevated` (a deploy credential, which
+//!   `<stack>/deploy --elevated --roll` replaces) or `manual:<how>` (the url
+//!   first, one step per line); a mint site cannot omit it, and
+//!   `secrets/revoke` runs what it can and prints the rest.
 //! - **A credential with a lifetime says when it dies.** A mint that sets
 //!   one records `expires`; the launch that sets the record into the
 //!   environment warns inside its last
@@ -158,13 +157,18 @@
 //!   record in both (`secrets/set BEET_RUNTIME_KEY --generate
 //!   --role=env_var`). A browser is a visitor's runtime and holds none.
 //! - **A ring of two, so a roll cuts nobody off.** The stored value is at
-//!   most two keys, newest first, space separated. A signer signs with the
-//!   newest and a verifier accepts either, re-reading its ring once on an
-//!   unknown id. `<EnsureRuntimeKey/>`, ahead of the apply, mints a ring of
-//!   one when there is none, drops the older of two (the deploy that pushed
-//!   the newer has updated every runtime), and under `--roll` pushes a fresh
-//!   key in front. Its roll is `elevated`: a roll is
-//!   `<stack>/deploy --elevated --roll` and the next deploy settles it.
+//!   most two keys, newest first, space separated, the newest marked
+//!   pending (a leading `+`) until a deploy has delivered it. A signer signs
+//!   with the newest delivered key and a verifier accepts any, re-reading
+//!   its ring once on an unknown id. `<stack>/runtime-key/roll`
+//!   (`<RuntimeKeyRoll/>`), a plain verb asking for no human factor, pushes a
+//!   fresh pending key in front. `<EnsureRuntimeKey/>`, ahead of every
+//!   apply, mints a ring of one when there is none, delivers a pending key
+//!   (clearing its mark, keeping both), and otherwise drops the older of
+//!   two. So a roll is the verb, then a deploy that hands both keys to every
+//!   runtime, then the next deploy settling to the new one. Its stored roll
+//!   is `remint`: `secrets/revoke` deletes the ring, cutting every runtime
+//!   off as a revocation should, and the next deploy mints a fresh one.
 //! - **One key per declaration, and nothing narrower.** Every use of a
 //!   declaration shares its key, the covered path and the tag keeping one
 //!   use's signature from another's mount. A narrower trust is a second
