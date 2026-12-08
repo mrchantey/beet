@@ -605,8 +605,8 @@ mod test {
 		child_names(&world, scope).xpect_eq(vec!["body".to_string()]);
 	}
 
-	/// A shell's `header` slot whose fallback holds a `nav` slot, the
-	/// `<SiteLayout>` shape.
+	/// A shell's `header` slot whose fallback holds a `nav` slot, a site
+	/// chrome's shape.
 	fn shell(world: &mut World) -> (Entity, Entity) {
 		let scope = node(world, "scope");
 		let header = world

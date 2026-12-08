@@ -382,6 +382,18 @@ impl RenderScope {
 		scope.finish().unwrap().2.to_json_string()
 	}
 
+	/// [`test_json_zoned`](Self::test_json_zoned) for a stack of `stage`.
+	pub(crate) fn test_json_staged(
+		domain: &str,
+		stage: &str,
+		func: impl FnOnce(&mut ChildSpawner),
+	) -> String {
+		let (stack, region, zone) = Stack::test_zoned(domain);
+		let stack = stack.with_stage(StageName::parse(stage).unwrap());
+		let (scope, _dir) = Self::test_render_stack((stack, region, zone), func);
+		scope.finish().unwrap().2.to_json_string()
+	}
+
 	/// The terraform json the blocks `func` spawns render to, failing the test
 	/// on any collected error.
 	pub(crate) fn test_json(func: impl FnOnce(&mut ChildSpawner)) -> String {

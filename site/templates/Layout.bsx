@@ -1,33 +1,33 @@
 <!--
-The document layout wrapping every route: the shipped <SiteLayout> shell, the
-head/header/sidebar/footer chrome plus the body `page` + color-scheme class. The
-layout middleware transcludes each route's body in as SiteLayout's default-slot
-child, so it lands in <main> with no relay here. The site adds to the `head`
-slot and replaces the `header`, to title it with the logo.
+The document layout wrapping every route: the site's whole chrome, its header,
+sidebar and footer, composed on the crate's page shell, `<AppShell>` in its
+document flow, which owns only the document itself (the route's `<head>`, the
+web head chrome and the body's `page` and color-scheme classes). The layout
+middleware transcludes each route's body into the `<slot/>` inside `<main>`.
 
 The `head` slot carries the self hosted Inter the brand type names. The icons
-and the web app manifest are not listed here: the shell links them from the
-`<IconSet/>` `main.bsx` declares, so the links and the files cannot drift. The
-social card and the brand tint ride `<PackageConfig/>` and the `Theme` the
-router in `main.bsx` carries instead, since a crawler reads them as meta
-rather than links.
+and the web app manifest are not listed here: the shell's head links them from
+the `<IconSet/>` `main.bsx` declares, so the links and the files cannot drift.
+The social card and the brand tint ride `<PackageConfig/>` and the `Theme` the
+router in `main.bsx` carries instead, since a crawler reads them as meta rather
+than links.
 
 The font is served from our own bucket, not a CDN, so a visit costs no third
 party request and the site keeps working with the rest of the web unavailable.
 Without it the heaviest weights the type scale asks for are a browser's synthetic
 bold, so the wordmark and every display heading would arrive at the wrong weight.
 
-The header is the shell's own restated, its title the logo beside the site
-name, the name dropping on a narrow screen (`Styles.bsx`). The logo is two
-inline drawings, the light and dark files `main.bsx`'s `<ScriptDerivation>`
-draws in variable fills, so they wear the tones the page declares, a
-scheme-gated `<Rule>` in `Styles.bsx` showing the one of the page's scheme on
-both targets, since one drawing following the OS would miss a scheme the
-visitor pinned. The nav
-carries the site's own links ahead of the repository link and the scheme
-toggle. The Docs link is `hidden`, like the unlisted pages it leads to: in
-production they serve to whoever holds a url, and nobody browsing the site is
-shown the way in, though the sidebar lists them in every other stage.
+The header's title is the logo beside the site name, the name dropping on a
+narrow screen (`Styles.bsx`). The logo is two inline drawings, the light and
+dark files `main.bsx`'s `<ScriptDerivation>` draws in variable fills, so they
+wear the tones the page declares, a scheme-gated `<Rule>` in `Styles.bsx`
+showing the one of the page's scheme on both targets, since one drawing
+following the OS would miss a scheme the visitor pinned. The nav carries the
+site's own links ahead of the repository link and the scheme toggle. The Docs
+link is `hidden`, like the unlisted pages it leads to: in production they serve
+to whoever holds a url, and nobody browsing the site is shown the way in,
+though the sidebar lists them in every other stage. Below a phone's width the
+nav hides and `<MenuButton/>` opens the sidebar as a drawer over the content.
 
 <Wasm/> is what makes a served page a launch, where the page needs one: the
 browser boots the runtime the package declares on this same entry, read
@@ -37,10 +37,10 @@ in the tab and its event scripts run on click (`routes/docs/design/counter.bsx`)
 A page holding nothing a live world runs, the posts and nearly every doc,
 ships no loader at all.
 
-<Analytics/> injects the page-view beacon script on every page (web only; the
-runtime ignores the <script> on terminal targets, whose page views come from the
-in-world navigator instead), and counts a page a booted tab follows in world,
-which loads no document, as a view of its own.
+`scripts/analytics.js` is the page-view beacon, posting to `main.bsx`'s
+`<AnalyticsBeacon/>` (web only; a terminal ignores a `<script>`, its page
+views coming from the in-world navigator instead), and it counts a page a
+booted tab follows in world, which loads no document, as a view of its own.
 
 <VisitRecorder/> records each page load, a refresh among them, by posting to
 `main.bsx`'s <RecordVisit/>: once per document load, and once per link a booted
@@ -48,13 +48,14 @@ tab follows, never for a move through history. The home page's `visits` island
 shows the count its own load committed, and every other page records without
 showing it. A terminal records at its navigator instead.
 -->
-<SiteLayout>
+<AppShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
 	<Fragment slot="head">
 		<link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
 		<link rel="stylesheet" href="/assets/fonts/inter.css"/>
+		<script src="/scripts/analytics.js" defer></script>
 	</Fragment>
-	<Header slot="header">
+	<Header>
 		<MenuButton slot="leading"/>
 		<span slot="title" class="site-title">
 			<InlineSvg class="beet-logo-light site-title-logo" src="assets/logo/page/logo-light.svg" aria-hidden="true"/>
@@ -66,6 +67,12 @@ showing it. A terminal records at its navigator instead.
 		<RepositoryLink slot="nav"/>
 		<ColorSchemeToggle slot="nav"/>
 	</Header>
-	<Analytics/>
+	<div class="container">
+		<RouteSidebar home=false/>
+		<main>
+			<slot/>
+		</main>
+	</div>
+	<Footer/>
 	<VisitRecorder/>
-</SiteLayout>
+</AppShell>

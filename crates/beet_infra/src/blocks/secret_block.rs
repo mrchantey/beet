@@ -338,7 +338,7 @@ pub(crate) fn attach_secret_block(
 
 /// The secrets a compute's runtime reads from its stack's secret store, each
 /// a [`SecretBlock`] named by `bx:ref`:
-/// `<LightsailBeetSiteBlock {ReadsSecrets([$ssh_host_key])}/>`. The compute
+/// `<LightsailBlock {ReadsSecrets([$ssh_host_key])}/>`. The compute
 /// grants read on exactly those addresses and no other compute in the stack
 /// is granted them, which is why a `<SecretBlock/>` declares no stack-wide
 /// grant. Lowered by `LightsailBlock`, whose IAM user policy it extends;

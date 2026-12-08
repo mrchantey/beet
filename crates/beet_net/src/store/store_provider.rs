@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// The concrete blob store component a [`StoreUri`] names, built by
 /// [`from_uri`](Self::from_uri): the single construction seam for store
 /// selection, shared by the binary's entry resolution, the `check`/`serve`/
-/// `export-static` commands and every declaration's runtime attach, so store
+/// `export-pdf` commands and every declaration's runtime attach, so store
 /// selection is uri-driven everywhere and no call site matches on a kind.
 ///
 /// A concrete component rather than an erased [`BlobStore`], because the

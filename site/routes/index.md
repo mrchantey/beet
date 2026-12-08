@@ -43,7 +43,7 @@ title = "Beet"
 <!---->
 <!--## **Agnostic** to platforms and domains-->
 <!---->
-<!--- One package runs the same in a browser tab, a terminal, over ssh, in a window and on a microcontroller.-->
+<!--- One package runs the same in a browser tab, a terminal, over ssh and in a desktop window, and the runtime beneath it builds for bare metal.-->
 <!--- The same capabilities serve web sites, games, robots, infra deploys and agent harnesses.-->
 <!--- Every layer of the stack is swappable, the renderer, the http server, the blob store, the filesystem. Keep what you love and swap out the rest.-->
 <!---->

@@ -1,6 +1,6 @@
 //! Live reload round-tripped through a real browser: a [`PageHarness`] serves a
 //! watched on-disk site shaped like `site/` (a `main.bsx` entry themed by a `Theme`,
-//! a `templates/` dir holding the `SiteLayout` document and the `<Rule>` styles,
+//! a `templates/` dir holding the layout document and the `<Rule>` styles,
 //! a `routes/` dir of markdown), the browser opens it, the test edits the files,
 //! and the page's [`ClientIoScript`] reloads into the edited content with no
 //! navigation from the test, hearing the store change over `/__client_io`.
@@ -40,10 +40,12 @@ fn main_bsx(port: u16, primary: &str) -> String {
 	)
 }
 
-/// The document layout wrapping every route: the shipped chrome (which injects
+/// The document layout wrapping every route: the page shell (which injects
 /// the channel script) around the page body, with a marked footer.
 fn layout_bsx(footer: &str) -> String {
-	format!(r#"<SiteLayout><p slot="footer">{footer}</p></SiteLayout>"#)
+	format!(
+		r#"<AppShell flow=ShellFlow::Document><main><slot/></main><footer><p>{footer}</p></footer></AppShell>"#
+	)
 }
 
 /// The site's named rules: the `.probe` swatch's literal fill.

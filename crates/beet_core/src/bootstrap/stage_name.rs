@@ -25,8 +25,7 @@ impl StageName {
 	/// The stage an unqualified launch runs in. A deploy names its own stage on
 	/// either transport, so only a local run relies on this.
 	pub const DEV: Self = Self(SmolStr::new_inline("dev"));
-	/// The stage that turns on production behavior, ie dropping draft routes
-	/// from a static export.
+	/// The stage that turns on production behavior, ie hiding draft routes.
 	pub const PROD: Self = Self(SmolStr::new_inline("prod"));
 	/// The stage of what every other stage shares, ie a shared assets bucket.
 	pub const SHARED: Self = Self(SmolStr::new_inline("shared"));

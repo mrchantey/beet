@@ -10,6 +10,8 @@ video_url = "https://youtu.be/BhLvfvw1rgw"
 slug = "declarative-state"
 +++
 
+> **Update, December 2026.** The verb model this post explores has since been retired. A page's state is a document its elements bind to, and its behavior is event scripts, ie `bx:onclick="target.with_field('count', count => count + 1)"`, run sandboxed in QuickJS on every surface, so a page is no longer limited to the verbs a client library ships. See [scenes](/docs/scenes) and [scripts](/docs/scripts) for how it works today.
+
 Writing a metaframework can be surprisingly straightforward: Start with an unmet need, and copy-pasta the best modern patterns and principles that align with this need. So far the web layer of beet has been entirely based on Astro which is taking the web dev world by storm with a single principle:
 
 > Make writing performant web apps a delightful developer experience.

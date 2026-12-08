@@ -365,14 +365,14 @@ async fn counter_page_renders_its_bindings() {
 async fn sidebar_excludes_foreign_host_command_tree() {
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 	// a separate host root with its own command route tree, mirroring the dev
-	// commands beet's own `main.bsx` wires (run-wasm, export-static, ...).
+	// commands beet's own `main.bsx` wires (run-wasm, export-pdf, ...).
 	world.spawn(children![
 		render_action::fixed_func_route(
 			"run-wasm",
 			|| rsx! { <p>"run-wasm"</p> }
 		),
 		render_action::fixed_func_route(
-			"export-static",
+			"export-pdf",
 			|| rsx! { <p>"export"</p> }
 		),
 	]);
@@ -401,7 +401,7 @@ async fn sidebar_excludes_foreign_host_command_tree() {
 			.xnot()
 			.xpect_contains("run-wasm")
 			.xnot()
-			.xpect_contains("export-static");
+			.xpect_contains("export-pdf");
 	}
 }
 

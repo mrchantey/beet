@@ -1,4 +1,4 @@
-//! The page chrome a route renders through: the layout middleware, the site
+//! The page chrome a route renders through: the layout middleware, the page
 //! shell, the nav rail and index, the help/404 pages, and the article header.
 //!
 //! std-only throughout: every module here builds on the `beet_ui` scene
@@ -21,6 +21,8 @@ mod help;
 mod icon_set;
 #[cfg(feature = "std")]
 mod layout;
+#[cfg(feature = "std")]
+mod page_classes;
 // a form generated from a route's inputs, invoking it on submission
 #[cfg(feature = "std")]
 mod route_form;
@@ -35,8 +37,6 @@ mod script_derivation;
 // the route answering each one
 #[cfg(feature = "std")]
 mod server_island;
-#[cfg(feature = "std")]
-mod site_layout;
 // `<SocialCards/>`: a link preview drawn for every page, on the icon set's
 // image toolchain
 #[cfg(feature = "std")]
@@ -93,7 +93,7 @@ pub use service_worker::*;
 #[cfg(feature = "std")]
 pub use sidebar::*;
 #[cfg(feature = "std")]
-pub use site_layout::*;
+pub use page_classes::*;
 #[cfg(feature = "std")]
 pub use social_cards::*;
 #[cfg(feature = "std")]

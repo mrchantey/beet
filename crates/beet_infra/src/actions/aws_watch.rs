@@ -67,6 +67,42 @@ impl AwsWatch {
 	}
 }
 
+/// `<LambdaWatch timeout="30s"/>`: tail the stack's [`LambdaBlock`] of the
+/// default label, its group composed from the ancestor [`Stack`] when the
+/// tail runs.
+#[cfg(feature = "lambda_block")]
+#[template]
+pub fn LambdaWatch(timeout: Option<Duration>) -> impl Bundle {
+	AwsWatch {
+		target: WatchTarget::Lambda(LambdaBlock::default().label().clone()),
+		timeout,
+	}
+}
+
+/// `<LightsailWatch timeout="300s"/>`: tail the stack's [`LightsailBlock`]
+/// of the default label, the group its cloud-init agent forwards to.
+#[cfg(feature = "lightsail_block")]
+#[template]
+pub fn LightsailWatch(timeout: Option<Duration>) -> impl Bundle {
+	AwsWatch {
+		target: WatchTarget::Instance(
+			LightsailBlock::default().label().clone(),
+		),
+		timeout,
+	}
+}
+
+/// `<FargateWatch timeout="300s"/>`: tail the stack's [`FargateBlock`]
+/// service.
+#[cfg(feature = "fargate_block")]
+#[template]
+pub fn FargateWatch(timeout: Option<Duration>) -> impl Bundle {
+	AwsWatch {
+		target: WatchTarget::Fargate,
+		timeout,
+	}
+}
+
 /// Tails the CloudWatch logs of a [`WatchTarget`], resolved against the nearest
 /// ancestor [`Stack`] when the tail runs, so a watch verb declares WHAT it
 /// follows and never restates the app identity.

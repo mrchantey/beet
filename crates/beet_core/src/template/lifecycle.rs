@@ -593,7 +593,7 @@ impl TemplatePending {
 		{
 			let root_id = root.id();
 			let result = root.world_scope(|world| {
-				anchor_pre_slot_children(world, root_id, &pre_slot_children);
+				anchor_pre_slot_children(world, root_id, &pre_slot_children)?;
 				SlotTarget::resolve_all(world, root_id)
 			});
 			if let Err(err) = result {
@@ -691,7 +691,7 @@ impl TemplatePending {
 	/// [`Self::settle`] with a ceiling: fails once `deadline` elapses with a
 	/// dependency still outstanding.
 	///
-	/// The bounded settle a one-shot command uses (`check`, `export-static`,
+	/// The bounded settle a one-shot command uses (`check`, `export-pdf`,
 	/// `export-pdf`): those produce a result and exit, so a dependency that never
 	/// resolves has to fail the command rather than hang it. A long-running app
 	/// (`serve` included) settles through [`Self::settle`] instead, where a slow

@@ -14,9 +14,10 @@ use beet_core::prelude::*;
 /// swaps nothing. One request per load either way.
 ///
 /// ```html
-/// <SiteLayout>
+/// <AppShell flow=ShellFlow::Document>
+/// 	<main><slot/></main>
 /// 	<VisitRecorder/>
-/// </SiteLayout>
+/// </AppShell>
 /// ```
 ///
 /// Browser only: a terminal records at its navigator instead

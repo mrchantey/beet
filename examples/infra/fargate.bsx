@@ -27,7 +27,7 @@ and a container engine.
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Stack app_name="fargate" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
-			<FargateSiteBlock exec_route="serve"/>
+			<FargateBlock exec_route="serve"/>
 			<!-- the public repo every release is published into -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
 			<!-- the stores the deploy publishes into: the image registry and the

@@ -23,7 +23,7 @@ engine.
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Stack app_name="ssh-site" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
-			<FargateSshBlock exec_route="serve"/>
+			<FargateBlock exec_route="serve" allow_ssh=true/>
 			<!-- the public repo every release is published into -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
 			<!-- the image registry and the package store first -->

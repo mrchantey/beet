@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Networking mode for the Lightsail instance.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Reflect)]
 pub enum LightsailNetworking {
 	/// Public static IPv4 address attached to the instance.
 	#[default]
@@ -23,9 +23,25 @@ pub enum LightsailNetworking {
 /// - A machine bucket of its own holding that pointer and the certificate
 ///   store, so a rebuilt box serves what the last one did
 /// - Optional HTTPS via Caddy reverse proxy with automatic Let's Encrypt
-/// - Optional DNS records pointing each authority at the public address
+/// - Optional DNS records pointing each authority at the public address,
+///   declared as [`DnsRecord`] children
 /// - Optional beet ssh on 22, relocating the management sshd
-#[derive(Debug, Clone, Get, SetWith, Serialize, Deserialize, Component)]
+///
+/// Authored directly, its records as children:
+///
+/// ```bsx
+/// <LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve">
+/// 	<DnsRecord authority="example.org" proxied=true stage="prod"/>
+/// </LightsailBlock>
+/// ```
+///
+/// The box boots http, and the ssh terminal under
+/// [`allow_ssh`](Self::allow_ssh), unless its bootstrap names its servers,
+/// and binds every declaration remotely.
+#[derive(
+	Debug, Clone, Get, SetWith, Serialize, Deserialize, Component, Reflect,
+)]
+#[reflect(Component, Default)]
 #[component(immutable, on_insert = ErasedBlock::on_insert::<Self>,
 	on_remove = ErasedBlock::on_remove
 )]
@@ -251,6 +267,16 @@ impl LightsailBlock {
 		self
 	}
 
+	/// This block as its stage publishes it: its own records, then the
+	/// [`DnsRecord`] children of `entity` the stage names.
+	pub fn published(&self, records: &DnsRecords, entity: Entity) -> Result<Self> {
+		records
+			.of(entity)?
+			.into_iter()
+			.fold(self.clone(), Self::with_dns)
+			.xok()
+	}
+
 	/// Every hostname Caddy serves: the manual [`domain`](Self::with_domain)
 	/// plus each [`dns`](Self::with_dns) authority. Non-empty means Caddy
 	/// terminates TLS on 80/443 and the app port stays private.
@@ -474,7 +500,10 @@ impl LightsailBlock {
 			// the deployed stage, so the running process reports (and names cloud
 			// resources for) the stage it is actually deployed to.
 			stage: stack.stage().clone(),
-			..self.bootstrap.clone()
+			// a deployed box IS remote: without it a declared
+			// `<DynamoTableBlock/>` resolves to a directory on the box
+			service_access: ServiceAccess::Remote,
+			..deployed_servers(&self.bootstrap, self.allow_ssh)
 		};
 		let (argv, env) = runtime.split_channels();
 		// boot selection rides the `ExecStart` invocation. `to_argv` validates every
@@ -1144,12 +1173,23 @@ impl LightsailBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &LightsailBlock)>,
+		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
 				continue;
+			};
+			let block = match block.published(&records, entity) {
+				Ok(block) => block,
+				Err(err) => {
+					scope.error(bevyhow!(
+						"LightsailBlock '{}': {err}",
+						block.label()
+					));
+					continue;
+				}
 			};
 			// the box pulls its release from the stack's package store
 			let package_bucket = match package_stores
@@ -1675,6 +1715,58 @@ mod tests {
 		let (script, _dir) = build_user_data(&LightsailBlock::default());
 		script.as_str().xnot().xpect_contains(relocation);
 		LightsailBlock::default().sshd_port().xpect_eq(22);
+	}
+
+	/// A box boots http, and the ssh terminal where it allows ssh, unless its
+	/// bootstrap names its servers, and binds every declaration remotely:
+	/// never a launch's every declared server, nor a table as a directory on
+	/// the box.
+	#[beet_core::test]
+	fn boots_its_servers_remotely() {
+		let (script, _dir) = build_user_data(&LightsailBlock::default());
+		script
+			.as_str()
+			.xpect_contains("app --server=http\n")
+			.xpect_contains("Environment=BEET_SERVICE_ACCESS=remote");
+		let (script, _dir) =
+			build_user_data(&LightsailBlock::default().with_allow_ssh(true));
+		script.as_str().xpect_contains("--server=http,ssh");
+	}
+
+	/// The hostnames a box publishes are its `DnsRecord` children its stage
+	/// names, after its own, so a `dev` deploy never takes a production name.
+	#[cfg(feature = "cloudflare_dns")]
+	#[beet_core::test]
+	fn publishes_the_records_its_stage_names() {
+		let json = |stage: &str| {
+			RenderScope::test_json_staged("example.org", stage, |parent| {
+				parent.spawn(PackageStoreBlock::test_store());
+				parent.spawn((LightsailBlock::default(), children![
+					DnsRecord {
+						authority: "example.org".into(),
+						proxied: true,
+						stage: Some(StageName::PROD),
+					},
+					DnsRecord {
+						authority: "dev.example.org".into(),
+						proxied: true,
+						stage: Some(StageName::DEV),
+					},
+					DnsRecord {
+						authority: "status.example.org".into(),
+						..default()
+					},
+				]));
+			})
+		};
+		json("prod")
+			.xpect_contains("example.org, status.example.org {")
+			.xnot()
+			.xpect_contains("dev.example.org");
+		json("dev")
+			.xpect_contains("dev.example.org, status.example.org {")
+			.xnot()
+			.xpect_contains("\"example.org\"");
 	}
 
 	/// A code-only deploy renders the SAME box, so terraform plans no change to

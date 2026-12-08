@@ -1,35 +1,37 @@
-//! Resolving and loading a no-code entry, shared by the [`Check`],
-//! [`ExportStatic`] and [`ExportPdf`] commands.
+//! Resolving and loading the package a command names, shared by the
+//! [`Check`] and [`ExportPdf`] commands.
 //!
-//! An entry is a directory containing an entry document ([`entry_build::ENTRY_NAMES`], eg
-//! `main.bsx`) or the entry file itself, loaded as the app root. The entry declares its own servers and app routes;
-//! these helpers only resolve and load it.
+//! A package is named by its directory, holding an entry document
+//! ([`entry_build::ENTRY_NAMES`], eg `main.bsx`), or by the entry file
+//! itself, and compiled, its entry activated as the root. The entry declares
+//! its own servers and routes; these helpers only resolve and load it.
 
 use beet::prelude::*;
 
-/// The package store selector every entry-loading command shares (`check`,
-/// `export-static`, `export-pdf`), naming the backend the entry loads through.
+/// The package store selector every package-loading command shares (`check`,
+/// `export-pdf`), naming the backend the package loads through.
 ///
-/// A command loads an entry into *this* process rather than launching one, so
-/// it takes its own `--entry-package` (documented in its `--help`) rather than the
-/// launch's `--package`, which the launch consumes as its own package store and
-/// never hands a route.
+/// A command loads a package into *this* process rather than launching one,
+/// so it takes its own `--package-store` (documented in its `--help`) rather
+/// than the launch's `--package`, which the launch consumes as its own
+/// package store and never hands a route.
 #[derive(Reflect)]
-pub(crate) struct EntryParams {
-	/// The package store the entry loads through, eg
-	/// `--entry-package=s3://my-bucket`. Defaults to the filesystem, rooted at the
-	/// entry directory.
-	entry_package: Option<StoreUri>,
+pub(crate) struct PackageParams {
+	/// The store the package loads through, eg
+	/// `--package-store=s3://my-bucket`, or a compiled package,
+	/// `--package-store=at://<did>/<name>`. Defaults to the filesystem,
+	/// rooted at the package's directory.
+	package_store: Option<StoreUri>,
 }
 
-impl EntryParams {
-	/// Load the entry at `entry_path` onto the caller's world through its
+impl PackageParams {
+	/// Load the package at `package_path` onto the caller's world through its
 	/// [`BlobStore`], returning its root entity. Resolution is the binary's own
-	/// [`entry_build::resolve_entry_path`] (`--entry-package` picks the backend),
-	/// and the load is the binary's own [`entry_build::load_entry`], which
-	/// compiles the package and activates its entry from its records, so the
-	/// same path serves `beet --entry=..` and these commands. An
-	/// `--entry-package=at://..` loads a package someone compiled.
+	/// [`entry_build::resolve_entry_path`] (`--package-store` picks the
+	/// backend), and the load is the binary's own [`entry_build::load_entry`],
+	/// which compiles the package and activates its entry from its records, so
+	/// the same path serves `beet --entry=..` and these commands. A
+	/// `--package-store=at://..` loads a package someone compiled.
 	///
 	/// The commands render the entry rather than serve it, so the build
 	/// holds the root [`Inert`] and the entry's `CallOnReady`
@@ -42,22 +44,22 @@ impl EntryParams {
 	pub async fn load(
 		&self,
 		caller: &AsyncEntity,
-		entry_path: &str,
+		package_path: &str,
 	) -> Result<Entity> {
-		let resolved = match &self.entry_package {
+		let resolved = match &self.package_store {
 			Some(StoreUri::Atproto(_)) => {
 				entry_build::resolve_entry(
-					self.entry_package.as_ref(),
+					self.package_store.as_ref(),
 					None,
 					None,
 				)
 				.await?
 			}
-			package => {
+			store => {
 				entry_build::resolve_entry_path(
-					package.as_ref(),
+					store.as_ref(),
 					None,
-					entry_path,
+					package_path,
 				)
 				.await?
 			}
@@ -71,7 +73,7 @@ impl EntryParams {
 		.await?;
 		// a document the entry uses loads its set as the tree builds; wait for
 		// every one so the whole tree exists before the caller renders or
-		// exports the entry.
+		// exports the package.
 		TemplatePending::settle_before(
 			caller.world(),
 			ONE_SHOT_SETTLE_DEADLINE,
@@ -81,8 +83,8 @@ impl EntryParams {
 	}
 }
 
-/// How long a one-shot command (`check`, `export-static`, `export-pdf`) waits on
-/// the entry's dependencies before failing.
+/// How long a one-shot command (`check`, `export-pdf`) waits on the
+/// package's dependencies before failing.
 ///
 /// Generous, since it covers every load set an entry fetches on a cold cache;
 /// it exists to turn a genuinely stuck
@@ -90,22 +92,27 @@ impl EntryParams {
 /// speed.
 const ONE_SHOT_SETTLE_DEADLINE: Duration = Duration::from_secs(60);
 
-/// The entry's own directory (an entry file's parent, or the dir itself): the
-/// package's root, and the default home for command outputs like `dist/` and
-/// `site.pdf`, so they land beside the entry.
-pub(crate) fn entry_dir(entry_path: &str) -> Result<AbsPath> {
-	let path = AbsPath::new(entry_path)?;
-	if path.extension().is_some() {
-		path.parent()
-			.ok_or_else(|| bevyhow!("entry `{path}` has no parent directory"))
-	} else {
-		path.xok()
-	}
+/// The package's name as a command's default output names it: its
+/// directory's last segment, or its entry file's directory's, ie `site` for
+/// `site/main.bsx`.
+pub(crate) fn package_name(package_path: &str) -> Result<String> {
+	let path = AbsPath::new(package_path)?;
+	let dir = match path.extension() {
+		Some(_) => path.parent().ok_or_else(|| {
+			bevyhow!("package `{path}` has no parent directory")
+		})?,
+		None => path,
+	};
+	dir.file_name()
+		.ok_or_else(|| bevyhow!("package `{dir}` has no name"))?
+		.to_string()
+		.xok()
 }
 
-/// The `*entry` path argument, joined back into a path. Errors with usage if empty.
-pub(crate) fn entry_arg(parts: &RequestParts) -> Result<String> {
-	path_arg(parts, "entry", "entry-dir")
+/// The `*package` path argument, joined back into a path. Errors with usage
+/// if empty.
+pub(crate) fn package_arg(parts: &RequestParts) -> Result<String> {
+	path_arg(parts, "package", "package-dir")
 }
 
 /// The `*name` path argument, joined back into a path. Errors with usage,
@@ -138,8 +145,8 @@ pub(crate) async fn wait_for_port() -> Result<u16> {
 	.await
 }
 
-/// A world able to load and render a no-code entry for the `check` /
-/// `export-static` / entry-load tests. It mirrors the running app's widget surface:
+/// A world able to load and render a package for the `check` and
+/// package-load tests. It mirrors the running app's widget surface:
 /// [`BsxDefaultsPlugin`] registers the beet_ui widget templates (`<Button>`/`<Form>`/…)
 /// and the default `bx:` event vocabulary, so a markup entry using live widgets renders
 /// here as it would under `BeetPlugins`. It is added *before* [`RouterPlugin`] so its
@@ -156,8 +163,7 @@ pub(crate) fn render_world() -> World {
 /// A small clean site in a temp dir: a router over its `routes/`, wrapped
 /// in a layout from its `templates/`, and a page linking another. Written
 /// rather than borrowed from `examples/`, whose sites declare derived
-/// files a fresh checkout has not generated, for the `check` and
-/// `export-static` tests.
+/// files a fresh checkout has not generated, for the `check` tests.
 #[cfg(test)]
 pub(crate) fn clean_site() -> TempDir {
 	let dir = TempDir::new().unwrap();

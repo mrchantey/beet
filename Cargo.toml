@@ -296,7 +296,6 @@ include = [
 	"!/examples/*/**/runtime/", "!*.wasm",
 	"!/examples/**/secrets.toml", "!/examples/rsx_site/",
 	"!/examples/beetmania/assets/**", "/examples/beetmania/assets/logo/logo.svg",
-	"!/examples/beetmania/dist/",
 	"!/examples/router/router_serde.json", "!/examples/todo/todos.json",
 	"!/examples/ui/scene_editor/scene.json", "!/examples/thread/thread/", "!/examples/thread/thread_*/",
 ]
@@ -841,7 +840,8 @@ harness = false
 required-features = ["router", "json", "fs", "testing", "compile"]
 
 # beet.org on both surfaces: the counter counting in a terminal and in a tab
-# booting the site's runtime, and every page swept for its loader.
+# booting the site's runtime, every page swept for its loader, the site's own
+# chrome at every width, and its deploy declarations read from its source.
 [[test]]
 name = "site"
 path = "tests/site.rs"
@@ -856,15 +856,6 @@ name = "site_browser"
 path = "tests/site_browser.rs"
 harness = false
 required-features = ["router", "json", "testing", "webdriver"]
-
-# the responsive site chrome over a `PageHarness`-served `SiteLayout` fixture:
-# the app bar holds one height at every width, and below the breakpoint the
-# opened rail overlays the content instead of squeezing it.
-[[test]]
-name = "site_chrome"
-path = "tests/site_chrome.rs"
-harness = false
-required-features = ["router", "style", "http_server", "testing", "webdriver"]
 
 # live reload round-tripped through a real browser: a `PageHarness`-served
 # watched site, edited on disk, reloads the open page into the new content.

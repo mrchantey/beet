@@ -5,7 +5,7 @@ into the `beet` binary.
 The wasm test runner depends on it: `.cargo/config.toml` sets
 `runner = 'beet run-wasm'`, so `cargo test --target wasm32-...` invokes
 `beet run-wasm <module>`, which discovers this entry and dispatches the
-`<RunWasm/>` route. The rest are convenience: build, check, static export, pdf,
+`<RunWasm/>` route. The rest are convenience: build, check, pdf,
 s3 sync.
 
 It is a one-shot `<CliServer always=true {CallOnReady}>` root with the `Router`
@@ -20,12 +20,11 @@ answers `did you mean --release?` rather than building a debug module.
 
     cargo install --path crates/beet-cli --all-features   # then, from anywhere in the workspace:
     beet run-wasm <module.wasm>            # run a wasm test module
-    beet check examples/beetmania           # lint a no-code site
+    beet check examples/beetmania           # lint a package's routes
     beet compile examples/beetmania         # compile it into ./.beet/pds
     beet build-runtimes examples/beetmania  # build the runtimes it declares into its runtime/
     beet edits/list examples/ui            # the edits an editor kept in front of its sources
     beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and one discarded
-    beet export-static examples/beetmania   # write its dist/
     just build-wasm-min                    # the smallest browser runtime (examples/wasm/runtime/beet-min)
     just build-wasm-full                   # ..and the kitchen sink (examples/wasm/runtime/beet-full)
 
@@ -92,7 +91,7 @@ stays, an inert tag in a lean build.
 -->
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
-	<PackageConfig title="Beet" app_name="beet" description="An Atmospheric OS for homegrown tech" version="0.0.9"/>
+	<PackageConfig title="Beet" app_name="beet" description="An Atmospheric OS for homegrown tech"/>
 	<!-- this entry's package is the workspace root, compiled whenever a `beet`
 	     command runs here: beside the workspace's `.gitignore`, which it reads by
 	     default, it holds none of the examples (each a package run by an entry
@@ -109,7 +108,6 @@ stays, an inert tag in a lean build.
 	<EditsList/>
 	<EditsDiscard/>
 	<AnalyticsReport/>
-	<ExportStatic/>
 	<ExportPdf/>
 	<CaptureScreenshot/>
 	<SyncStores/>

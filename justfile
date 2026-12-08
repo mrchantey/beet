@@ -37,7 +37,7 @@ default:
 
 #💡 Init
 
-# Install the cli. The dev commands (run-wasm, check, export-static, store-sync, ...)
+# Install the cli. The dev commands (run-wasm, check, export-pdf, store-sync, ...)
 # are wired in beet's own `main.bsx`, discovered at runtime — no scene to load.
 init-cli:
 	just install-cli
@@ -73,16 +73,17 @@ beet *args:
 # AWS credential.
 # `--entry=site`: the SITE entry declares its own resources and deploy verbs, so
 # the application that runs on them is the thing that provisions them.
-# `infra,extra` links the deploy blocks and the IaC verb routes, and `atproto`
-# the social stack's block, which the package lists. Without them the entry
+# `infra` links the deploy blocks and the IaC verb routes, and `atproto` the
+# social stack's block, which the package lists. The site names no example
+# plugin, so `extra` is never linked. Without them the entry
 # still loads whole, with the deploy tags inert and `all` excluded, naming the
 # features it needs.
 beet-deploy *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site all/deploy "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site all/deploy "$@"
 # Any verb the site entry declares, ie `just beet-site atproto/login beet.org`
 # or `just beet-site secrets/ls`.
 beet-site *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site "$@"
 # Every recipe over the site entry carries `atproto`: a build without it drops the
 # social stack's declarations, so an elevated run would converge the deploy
 # credential without that stack's grant.
@@ -90,39 +91,40 @@ beet-site *args:
 # The site entry's STAGE stack alone, the Lightsail box and its stores:
 # `just site-stage deploy|plan|destroy|.. [--stage=prod]`, for targeted work.
 site-stage *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site "$@"
-# Re-publish the site to S3 without a redeploy (site assets: `site-shared push`).
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site "$@"
+# Release what changed and roll the box onto it, with no zone or storage layer
+# (site assets: `site-shared push`).
 beet-sync *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/sync "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/sync "$@"
 # A shell on the deployed box's management sshd, or one command with
 # `--command=..`, logged in through the stack's ssh authority.
 beet-ssh *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/ssh "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/ssh "$@"
 # Tail the deployed instance's logs.
 beet-watch *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/watch "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/watch "$@"
 # Refresh the files site/assets borrows from the workspace tree (the geoip
 # database, the robot faces), and regenerate any of the site's derived files
 # that is stale or missing. Every publish does the same into its assembled copy.
 beet-assets *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/assets "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/assets "$@"
 # Tear the deployed stage stack down (pass --stage=prod for the prod stack).
 # Stage only: the `shared` stage (the assets bucket) has its own verbs under
 # `site-shared`, and the package deploy lists no `destroy`.
 beet-destroy *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/destroy --force "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/destroy --force "$@"
 # Resolve the stage stack's deploy config without touching cloud (safe
 # pre-apply check).
 beet-validate *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/validate "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/validate "$@"
 # Show the stage stack's tofu plan without applying (eyeball before deploy).
 beet-plan *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/plan "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/plan "$@"
 # Re-encrypt the stage stack's state under the current `TF_STATE_PASSPHRASE`
 # (the record's roll note has the surrounding steps); the shared and social
 # stacks take the same verb as args: `just site-shared roll-state`.
 beet-roll-state *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site site/roll-state "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site site/roll-state "$@"
 # The WORKSPACE assets bucket (`beet--shared--assets`), the source of record for
 # ./assets: `just beet-shared plan|apply|pull|push|..`. Rooted at the workspace
 # entry, since these assets belong to the workspace rather than to the website.
@@ -142,29 +144,29 @@ sso *args:
 # ./site/assets: `just site-shared plan|apply|pull|push|mirror|..` (`mirror` is a
 # push that also prunes what `site/assets` no longer holds).
 site-shared *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site shared "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site shared "$@"
 # The atproto handles under beet.org and the blog's standard.site records (the
 # site entry's `social` stack): `just site-social plan|deploy|probe|destroy
 # --stage=prod`, and `just site-social publish --only=<slug>`. Prod only for
 # the handles: the block's `dns_stage` publishes nothing from any other stage.
 # `atproto` with `infra` links the block and the publish sequence.
 site-social *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site social "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site social "$@"
 # Diff the beet.org zone against every stack the site entry declares, reporting
 # the strays; `--fix` deletes them. Built with `atproto` so the handle records
 # are declarations rather than strays.
 site-audit *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=site audit "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=site audit "$@"
 # The beetmania example (`examples/beetmania`, https://beetmania.beet.org), every
 # command its entry declares: `just beetmania serve --server=http` to serve it,
 # `assets` to borrow and derive its icons, cards and images, `deploy|sync|watch
 # --stage=prod` for its lambda stack, `social deploy|probe --stage=prod` for its
 # handle record and `social publish --only=<slug> --announce=<slug>` for its
 # blog. Prod only: its hostname and handle record publish from no other stage.
-# `infra,extra` link the deploy verbs and `atproto` the social ones, one build
-# for all of them.
+# `infra` links the deploy verbs and `atproto` the social ones, one build for
+# all of them.
 beetmania *args:
-  cargo run -p beet-cli --features infra,extra,atproto -- --entry=examples/beetmania "$@"
+  cargo run -p beet-cli --features infra,atproto -- --entry=examples/beetmania "$@"
 # There is no mint recipe: the deploy credentials (`<AwsDeployCredential/>`,
 # `<CloudflareDeployCredential/>`) are kept in line with the declarations by an
 # elevated deploy. Any deploy recipe above takes `--elevated`, which asks for the

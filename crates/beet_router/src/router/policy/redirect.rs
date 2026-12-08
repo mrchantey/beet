@@ -17,16 +17,12 @@ use beet_net::prelude::*;
 /// Carries no [`PageRoute`], so it stays out of the navigation
 /// ([`RouteSidebar`]) and any generated [`RouteIndex`]; it is deliberately NOT
 /// [`RouteHidden`], which drops a route from the [`RouteTree`] altogether and
-/// so from dispatch. It leaves its [`ExportStrategy`] at the default `Dynamic`,
-/// since there is no response to render: a static export instead writes a
-/// meta-refresh stub for it (see [`StaticExport`]), while runtime serving
-/// answers the real 301.
+/// so from dispatch. Dispatch answers the real 301.
 ///
 /// The Rust equivalent is spawning the same bundle; like [`Route`] it is a
 /// [`template`](macro@template) rather than a component, so it expands away at
 /// build time with nothing left to re-fire on reload. What it leaves behind is
-/// [`RedirectTo`], the target as plain data, which both dispatch and the export
-/// read.
+/// [`RedirectTo`], the target as plain data, which dispatch reads.
 ///
 /// [`PageRoute`]: crate::prelude::PageRoute
 /// [`RouteSidebar`]: crate::prelude::RouteSidebar
@@ -34,7 +30,6 @@ use beet_net::prelude::*;
 /// [`RouteHidden`]: crate::prelude::RouteHidden
 /// [`RouteTree`]: crate::prelude::RouteTree
 /// [`Route`]: crate::prelude::Route
-/// [`StaticExport`]: crate::prelude::StaticExport
 #[template]
 pub fn Redirect(
 	/// The route path pattern to redirect FROM, eg `post-1`.
@@ -73,10 +68,8 @@ pub fn Redirect(
 /// Where a [`Redirect`] route sends a caller, as plain data on the route
 /// entity.
 ///
-/// A component rather than a value captured in the handler because two
-/// consumers read it: dispatch answers the 301 with it, and a static export
-/// writes a meta-refresh stub from it for hosts that serve files and nothing
-/// else.
+/// A component rather than a value captured in the handler, so the route
+/// tree carries it as data: dispatch answers the 301 with it.
 #[derive(Debug, Clone, Component, Reflect)]
 #[reflect(Component)]
 pub struct RedirectTo {

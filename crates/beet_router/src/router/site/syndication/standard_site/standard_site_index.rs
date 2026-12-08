@@ -196,7 +196,6 @@ impl StandardSiteIndex {
 				),
 			),
 			HttpMethod::Get,
-			ExportStrategy::Static,
 		));
 		world.flush();
 		Ok(())

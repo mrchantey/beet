@@ -16,7 +16,6 @@ visibility = "unlisted"
 | `check` | Lint an entry's routes, exiting non-zero on an error |
 | `compile` | Compile an entry into its package records under `.beet/pds` |
 | `release`, `publish` | Freeze a package's branch as a release, then make it public |
-| `export-static` | Write a site's static `dist/` |
 | `export-pdf` | Render a route to PDF |
 | `screenshot` | Capture a url as a png |
 | `store-sync` | Copy one store into another |

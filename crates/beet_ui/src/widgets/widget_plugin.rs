@@ -114,8 +114,6 @@ pub(crate) fn widget_plugin(app: &mut App) {
 		.global_mut()
 		.get_or_init::<RuleSet>()
 		.extend_rules(super::debug::render_console::console_rules());
-	#[cfg(feature = "net")]
-	app.install_types::<Analytics>();
 	#[cfg(all(
 		feature = "net",
 		feature = "syntax_highlighting",

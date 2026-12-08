@@ -69,7 +69,6 @@ pub fn RssFeed(
 			),
 		),
 		HttpMethod::Get,
-		ExportStrategy::Static,
 	)
 }
 

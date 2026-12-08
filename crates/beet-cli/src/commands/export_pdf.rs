@@ -4,11 +4,13 @@ use crate::prelude::*;
 use beet::prelude::webdriver::*;
 use beet::prelude::*;
 
-/// Exports the pages of a no-code entry to PDF via a headless browser (webdriver),
-/// merged into one document in route order or, with `--separate`, one file per route.
+/// Exports the public pages of a package to PDF via a headless browser
+/// (webdriver), merged into one document in route order or, with
+/// `--separate`, one file per route.
 ///
-/// Builds and validates the entry, boots its declared `HttpServer` on an ephemeral
-/// port, then prints each static route. `--width`/`--height` set the page size (in
+/// Builds and validates the package, boots its declared `HttpServer` on an
+/// ephemeral port, then prints each public page
+/// ([`ActionNode::is_public_page`], the sitemap's rule). `--width`/`--height` set the page size (in
 /// `--unit`s: `mm` default, or `px`), `--zoom` scales the content, `--page-ranges`
 /// limits each route's pages (ie `--page-ranges=1` for a single page),
 /// `--include`/`--exclude` glob-filter the routes, and `--search-params` rides every
@@ -19,7 +21,7 @@ use beet::prelude::*;
 /// beet export-pdf site --width=1920 --height=1080 --unit=px --zoom=1.5 \
 ///   --search-params="color-scheme=light"
 /// ```
-#[action(route = "export-pdf/*entry")]
+#[action(route = "export-pdf/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn ExportPdf(
@@ -54,21 +56,22 @@ pub async fn ExportPdf(
 	/// into a single document.
 	#[param]
 	separate: bool,
-	/// Output path: the merged file (default `<entry>/site.pdf`), or with
-	/// `--separate` the directory for per-route files (default `<entry>/pdf`).
+	/// Output path: the merged file (default `<package>.pdf`), or with
+	/// `--separate` the directory for per-route files (default
+	/// `<package>-pdf`), in the working directory.
 	#[param]
 	output: Option<SmolPath>,
 	/// Disable page margins.
 	#[param]
 	no_margin: bool,
-	entry_params: Params<EntryParams>,
+	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let entry_path = entry_arg(&cx.input)?;
-	let root = entry_params.load(&cx.caller, &entry_path).await?;
+	let package_path = package_arg(&cx.input)?;
+	let root = package_params.load(&cx.caller, &package_path).await?;
 
-	// validate before exporting, like `export-static`: a broken no-code entry fails
-	// with a non-zero exit rather than shipping a broken PDF.
+	// validate before exporting, like `check`: a broken package fails with a
+	// non-zero exit rather than shipping a broken PDF.
 	let report = CheckReport::check_routes(&cx.world(), root).await?;
 	report.log();
 	if report.has_errors() {
@@ -108,7 +111,7 @@ pub async fn ExportPdf(
 		options.scale = zoom;
 	}
 
-	// the entry's static pages, glob-filtered by `--include`/`--exclude`.
+	// the package's public pages, glob-filtered by `--include`/`--exclude`.
 	let mut filter = GlobFilter::default();
 	if let Some(include) = &include {
 		filter = filter.with_include(include);
@@ -116,7 +119,10 @@ pub async fn ExportPdf(
 	if let Some(exclude) = &exclude {
 		filter = filter.with_exclude(exclude);
 	}
-	let paths = StaticExport::collect_paths(&cx.world(), root)
+	let is_prod = BootstrapConfig::get().is_prod();
+	let paths = cx
+		.world()
+		.with(move |world: &mut World| public_pages(world, root, is_prod))
 		.await?
 		.into_iter()
 		.filter(|path| filter.passes(path.as_str()))
@@ -180,15 +186,16 @@ pub async fn ExportPdf(
 		.await;
 
 	// `--separate` writes one file per route to a dir; the default merges into one
-	// file (which needs the `pdf` feature). The default lands in the entry's own
-	// dir, its package's root.
+	// file (which needs the `pdf` feature), named for the package.
 	let output = match output {
 		Some(output) => AbsPath::new(output)?,
-		None => entry_dir(&entry_path)?.join(if separate {
-			"pdf"
-		} else {
-			"site.pdf"
-		}),
+		None => {
+			let name = package_name(&package_path)?;
+			AbsPath::new(match separate {
+				true => format!("{name}-pdf"),
+				false => format!("{name}.pdf"),
+			})?
+		}
 	};
 	let count = if separate {
 		write_separate(pages, &output).await?
@@ -196,6 +203,28 @@ pub async fn ExportPdf(
 		write_concat(pages, &output).await?
 	};
 	Response::ok_text(format!("exported {count} pages to {output}\n")).xok()
+}
+
+/// The paths of the public pages under `root`, in route-tree order: the
+/// pages a sitemap lists and dispatch serves in a process of this stage
+/// ([`ActionNode::is_public_page`]).
+fn public_pages(
+	world: &World,
+	root: Entity,
+	is_prod: bool,
+) -> Result<Vec<FwdPath>> {
+	RouteTree::of(world, root)?
+		.flatten_nodes()
+		.into_iter()
+		.filter(|node| {
+			node.is_public_page(
+				world.entity(node.entity).get::<RouteMeta>(),
+				is_prod,
+			)
+		})
+		.map(|node| node.path.annotated_path().clone())
+		.collect::<Vec<_>>()
+		.xok()
 }
 
 /// Drives one headless browser session over `paths`, returning each route paired

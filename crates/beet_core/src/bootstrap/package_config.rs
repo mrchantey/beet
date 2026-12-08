@@ -29,8 +29,10 @@ pub struct PackageConfig {
 	/// disagree. (The live incident this guards was two INDEPENDENT
 	/// derivations, not the existence of a fallback.)
 	pub app_name: SmolStr,
-	/// The package version, defaulting to `0.0.1` and usually overridden via
-	/// `CARGO_PKG_VERSION` in [`pkg_config!`].
+	/// The package version, defaulting to `0.0.1`: a binary's own via
+	/// `CARGO_PKG_VERSION` in [`pkg_config!`], and a launch's the version of
+	/// the package record its entry links, the release a deploy picked or
+	/// the `<Package version>` a source launch compiled.
 	pub version: SmolStr,
 	/// The site's origin, ie `https://beet.org`, usually set via
 	/// `CARGO_PKG_HOMEPAGE` in [`pkg_config!`]. The base every absolute url the

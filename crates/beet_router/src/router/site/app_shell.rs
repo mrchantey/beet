@@ -1,4 +1,4 @@
-//! The minimal document shell: an app's pages, themed, with no chrome.
+//! The page shell: the document around every page, themed, with no chrome.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -8,71 +8,119 @@ use beet_ui::prelude::*;
 // which glob (`crate::prelude` vs `beet_ui::prelude`) also defines a `Reset`.
 use beet_ui::prelude::Reset;
 
-/// An html document whose body is one full-height flex column around the page,
-/// the shell an app wraps its routes in when it wants the theme but none of
-/// [`SiteLayout`]'s chrome.
+/// The html document a layout wraps its pages in: the route's head and a
+/// themed body, and no chrome of its own, so a site composes its header,
+/// sidebar and footer in its own layout document:
 ///
-/// Themed exactly as [`SiteLayout`] is: [`PageClasses`] pins the session scheme
-/// per request, so `--color-scheme` reaches a page over the same two hops, and
-/// the web-only head chrome (the [`Stylesheet`] CSS bake, preflight/reset, the
-/// color-scheme script) is emitted only for the HTML target, since `<head>` is
-/// `display: none` in the terminal and baking the rule set there is pure cost.
+/// ```bsx
+/// <AppShell flow=ShellFlow::Document>
+/// 	<Header>..</Header>
+/// 	<main><slot/></main>
+/// 	<Footer/>
+/// </AppShell>
+/// ```
 ///
-/// What it deliberately lacks is chrome: no header, sidebar or footer, and no
-/// `<main>` — the column stretches its children to the full width, so a page
-/// pins a composer to the bottom or fills the window with a table as it likes.
-/// A page wanting the padded, measure-capped content column authors its own
-/// `<main>`, which the shipped rules style.
+/// The head is the route's [`RouteHead`] (its title, meta, icons and social
+/// card), with the web-only chrome (the [`Stylesheet`] CSS bake,
+/// preflight/reset, the color-scheme script) emitted only for the HTML
+/// target, since `<head>` is `display: none` in the terminal and baking the
+/// rule set there is pure cost. The page's channel script
+/// ([`ClientIoScript`]) joins it, so every page served through the shell
+/// reloads on a watched change without opting in; it renders nothing unless a
+/// launch watches its store (`--watch`) and the entry declares the channel's
+/// route. [`PageClasses`] themes the body per request, so `--color-scheme`
+/// reaches a page.
 ///
-/// One slot, `head`: extra head content appended to the chrome (a page's
-/// `<Wasm>` launch), for a layout wrapping this shell to fill.
+/// One named slot, `head`: extra head content appended to the chrome (a
+/// page's `<Wasm>` launch, a font). The default slot is the body.
 ///
-/// # Scrolling
+/// # Flow
 ///
-/// The body is a *fixed* `100vh` column, so the content region is what scrolls
-/// rather than the page: [`app_shell_rules`] gives a `<main>` inside this shell
-/// `overflow-y: auto`, the same `flex-grow` + `auto` recipe a thread transcript
-/// uses for its own region. A page that wants the scroll elsewhere (a thread
-/// pinning its composer) simply scrolls that element instead, and one that
-/// authors no `<main>` is clipped to the viewport, which is what a fixed shell
-/// means.
+/// [`ShellFlow::Viewport`], the default, is an app's: the body is a *fixed*
+/// `100vh` flex column stretching its children to the full width, so a page
+/// pins a composer to the bottom or fills the window with a table, and
+/// [`app_shell_rules`] gives a `<main>` inside it `overflow-y: auto`, so the
+/// content region scrolls rather than the page. A page wanting the scroll
+/// elsewhere (a thread pinning its composer) scrolls that element instead,
+/// and one that authors no `<main>` is clipped to the viewport.
+/// [`ShellFlow::Document`] is a site's: the body grows with its content and
+/// the page scrolls.
 ///
 /// Registered by name (see [`RouterPlugin`](crate::prelude::RouterPlugin)), so
 /// an app wraps its routes in it with `<Router {Layout(Template("AppShell"))}>`.
+/// Builds inside a layout render (it reads [`RequestContextStack`]).
 #[template(system)]
 pub fn AppShell(
+	/// How the body meets the viewport.
+	#[prop(default)]
+	flow: ShellFlow,
 	entity: Entity,
 	stack: Res<RequestContextStack>,
+	// the scheme default a TUI session seeds from `--color-scheme` (see
+	// `TuiServer`), the theme of the shell's scope; the web ignores it and
+	// follows the OS.
 	themes: AncestorQuery<&Theme>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
-	let mut body_classes =
+	let body_classes =
 		PageClasses::resolve(cx.parts(), themes.get(entity).ok())?;
-	body_classes.insert_class(APP_SHELL);
-	// the charset first: the response names none, and a browser reading utf-8
-	// as latin-1 renders every box-drawing guide and arrow as mojibake
 	let html_head = cx.parts().accepts(MediaType::Html).then(|| {
 		rsx! {
-			<meta charset="utf-8"/>
-			<meta name="viewport" content="width=device-width, initial-scale=1"/>
 			<Preflight/>
 			<Reset/>
 			<Stylesheet/>
 			<ColorSchemeScript/>
 		}
 	});
+	// the page's channel script, compiled to nothing without the channel's
+	// server half
+	#[cfg(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	let client_io = rsx! { <ClientIoScript/> };
+	#[cfg(not(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	)))]
+	let client_io = ();
+	// an app's body is the viewport's column, a site's the document's flow
+	let (body_classes, column) = match flow {
+		ShellFlow::Viewport => {
+			let mut classes = body_classes;
+			classes.insert_class(APP_SHELL);
+			(classes, Some(page_column()))
+		}
+		ShellFlow::Document => (body_classes, None),
+	};
+	let body = (body_classes, OnSpawn::insert_option(column));
 	rsx! {
+		<!DOCTYPE html>
 		<html lang="en">
-			<head>
+			<RouteHead>
 				{html_head}
+				{client_io}
 				<slot name="head"/>
-			</head>
-			<body {(body_classes, page_column())}>
+			</RouteHead>
+			<body {body}>
 				<slot/>
 			</body>
 		</html>
 	}
 	.xok()
+}
+
+/// How an [`AppShell`]'s body meets the viewport.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum ShellFlow {
+	/// An app's: a fixed viewport-height column whose `<main>` scrolls.
+	#[default]
+	Viewport,
+	/// A site's: the body grows with its content and the page scrolls.
+	Document,
 }
 
 /// The page body's column: a viewport-height flex column tinted with the surface
@@ -146,39 +194,41 @@ mod test {
 	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
 
-	/// A router world seeded with the request-scoped facts the shell reads.
-	fn shell_world(accept: MediaType) -> World {
+	/// A router world (which installs the [`RequestContextStack`] and the
+	/// Material rule set) seeded with the request-scoped facts the shell
+	/// reads: a one-route tree, doubling as the context's
+	/// content/route/router anchor.
+	fn shell_world(parts: RequestParts) -> World {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world.init_resource::<PackageConfig>();
 		let route = world
 			.spawn((
 				render_action::fixed_func_route("", || rsx! { <p>"body"</p> }),
 				PageRoute,
 			))
 			.flush();
-		let mut parts = RequestParts::get("");
-		parts.headers_mut().set::<header::Accept>(vec![accept]);
 		world
 			.resource_mut::<RequestContextStack>()
 			.push(RequestContext::new(parts, route, route, route).unwrap());
 		world
 	}
 
-	/// Render `<AppShell>` with a page body and a head-slot fill.
-	fn render(accept: MediaType) -> String {
-		let mut world = shell_world(accept);
-		let entity = world
-			.spawn_template(rsx! {
-				<AppShell>
-					<meta name="page-launch" slot="head"/>
-					<p>"page body"</p>
-				</AppShell>
-			})
-			.unwrap()
-			.id();
+	/// A `GET` request pinning the given `Accept` media type, so the html
+	/// gate resolves deterministically (an unset `Accept` accepts everything).
+	fn request(query: &str, accept: MediaType) -> RequestParts {
+		let mut parts = RequestParts::get(query);
+		parts.headers_mut().set::<header::Accept>(vec![accept]);
+		parts
+	}
+
+	/// Render `template` to HTML in `world`.
+	fn render_template(
+		world: &mut World,
+		template: impl bevy::ecs::template::Template<Output = ()>,
+	) -> String {
+		let entity = world.spawn_template(template).unwrap().id();
 		HtmlRenderer::new()
 			.render(&mut RenderContext::new(
-				&mut world,
+				world,
 				entity,
 				&RequestParts::default(),
 			))
@@ -186,19 +236,208 @@ mod test {
 			.to_string()
 	}
 
+	/// A site's shell around a page body and a head-slot fill, rendered in
+	/// `world`.
+	fn render_world(world: &mut World) -> String {
+		render_template(world, rsx! {
+			<AppShell flow=ShellFlow::Document>
+				<meta name="page-launch" slot="head"/>
+				<p>"page body"</p>
+			</AppShell>
+		})
+	}
+
+	/// [`render_world`] for a request.
+	fn render(parts: RequestParts) -> String {
+		render_world(&mut shell_world(parts))
+	}
+
 	/// The web head declares its charset before anything else, so a served
 	/// page's box-drawing guides never read as latin-1, and a wrapping
-	/// layout's head-slot content lands in it; the terminal's head is bare.
+	/// layout's head-slot content lands in it, on the terminal too.
 	#[beet_core::test]
-	fn the_web_head_names_its_charset_and_takes_the_slot() {
-		let html = render(MediaType::Html);
-		html.as_str()
-			.xpect_contains("<head><meta charset=\"utf-8\" />")
+	fn the_head_names_its_charset_and_takes_the_slot() {
+		render(request("", MediaType::Html))
+			.as_str()
+			.xpect_contains("<!DOCTYPE html>")
+			.xpect_contains("<head><meta charset=\"UTF-8\" />")
 			.xpect_contains("<meta name=\"page-launch\" />")
 			.xpect_contains("<p>page body</p>");
-		render(MediaType::Text)
-			.xnot()
-			.xpect_contains("charset")
+		render(request("", MediaType::Text))
 			.xpect_contains("<meta name=\"page-launch\" />");
+	}
+
+	/// An app's body is the viewport's column, a site's the document's flow.
+	#[beet_core::test]
+	fn the_flow_shapes_the_body() {
+		/// The `<body ..>` open tag of `html`.
+		fn body_tag(html: &str) -> String {
+			let open = html.find("<body").unwrap();
+			html[open..open + html[open..].find('>').unwrap()].to_string()
+		}
+		let app = render_template(
+			&mut shell_world(request("", MediaType::Html)),
+			rsx! { <AppShell><p>"page body"</p></AppShell> },
+		);
+		body_tag(&app).xpect_contains(APP_SHELL.as_selector().as_str());
+		body_tag(&render(request("", MediaType::Html)))
+			.xpect_contains(classes::PAGE.as_selector().as_str())
+			.xnot()
+			.xpect_contains(APP_SHELL.as_selector().as_str());
+	}
+
+	/// The web-only chrome (`<Stylesheet/>` bakes a `<style>`) is emitted for
+	/// an HTML request.
+	#[beet_core::test]
+	fn chrome_present_for_html() {
+		render(request("", MediaType::Html)).xpect_contains("<style");
+	}
+
+	/// A wildcard `Accept` (`*/*`, the curl/bot default) gets the same styled
+	/// chrome: it renders the html page, so it must ship the html head.
+	/// Regression: the bare variant was cacheable html, so one wildcard
+	/// request poisoned the edge cache with an unstyled page for every
+	/// browser.
+	#[beet_core::test]
+	fn chrome_present_for_wildcard() {
+		render(request("", MediaType::from_content_type("*/*")))
+			.xpect_contains("<style");
+	}
+
+	/// The same chrome is gated off for a non-html (terminal) request: baking
+	/// the rule set to CSS there is wasted, since the terminal's `<head>` is
+	/// hidden.
+	#[beet_core::test]
+	fn chrome_absent_for_non_html() {
+		render(request("", MediaType::AnsiTerm))
+			.xpect_contains("page")
+			.xnot()
+			.xpect_contains("<style");
+	}
+
+	/// A pinned `?color-scheme=light` request paints `page` plus the
+	/// light-scheme class on the body.
+	#[beet_core::test]
+	fn pinned_scheme_on_body() {
+		render(request("?color-scheme=light", MediaType::Html))
+			.xpect_contains(classes::PAGE.as_selector().as_str())
+			.xpect_contains(classes::LIGHT_SCHEME.as_selector().as_str());
+	}
+
+	/// The head links the declared icon set, and no icon without one.
+	#[beet_core::test]
+	fn head_links_the_declared_icon_set() {
+		render(request("", MediaType::Html))
+			.xnot()
+			.xpect_contains("rel=\"icon\"");
+		let mut world = shell_world(request("", MediaType::Html));
+		world.spawn(IconSet::new(fwd_path!("assets/logo/logo.png")));
+		render_world(&mut world)
+			.xpect_contains("href=\"/assets/logo/favicon.ico\"")
+			.xpect_contains("href=\"/assets/logo/icon-180-background.png\"")
+			.xpect_contains("href=\"/assets/logo/site.webmanifest\"");
+	}
+
+	/// The page's channel script is injected into the head centrally: with
+	/// the channel's route declared and a directory watched (`--watch`),
+	/// the shell emits it, so every page served through it reloads without
+	/// opting in. Otherwise it renders nothing.
+	#[cfg(all(
+		feature = "client_io",
+		feature = "http",
+		not(target_arch = "wasm32")
+	))]
+	#[beet_core::test]
+	fn injects_the_channel_script_when_watching() {
+		let mut world = shell_world(request("", MediaType::Html));
+		let dir = TempDir::new_ws().unwrap();
+		world.spawn(ClientIoRoute);
+		world.spawn(WatchDir {
+			dir: dir.path().clone(),
+			base: BlobStore::temp(),
+		});
+		render_world(&mut world).xpect_contains("CLIENT_IO_PATH");
+		render(request("", MediaType::Html))
+			.xnot()
+			.xpect_contains("CLIENT_IO_PATH");
+	}
+
+	/// No-flash sidebar: the served `<nav id="sidebar">` carries no
+	/// `aria-hidden` attribute, and the baked stylesheet hides the rail below
+	/// the breakpoint unless `sidebar.js` has set `aria-hidden="false"`, so a
+	/// narrow-screen first paint never shows the rail while the script defers.
+	#[beet_core::test]
+	fn sidebar_hidden_before_script() {
+		let html = render_template(
+			&mut shell_world(request("", MediaType::Html)),
+			rsx! {
+				<AppShell flow=ShellFlow::Document>
+					<RouteSidebar home=false/>
+				</AppShell>
+			},
+		);
+		// the nav's open tag ships without an aria-hidden attribute
+		let idx = html.find("id=\"sidebar\"").unwrap();
+		let open = html[..idx].rfind('<').unwrap();
+		let close = idx + html[idx..].find('>').unwrap();
+		html[open..close].xnot().xpect_contains("aria-hidden");
+		// the stylesheet's CSS-first collapse rule is baked into the page
+		html.as_str()
+			.xpect_contains(&format!(
+				"(max-width: {}px)",
+				classes::SIDEBAR_BREAKPOINT_PX
+			))
+			.xpect_contains(":not([aria-hidden=");
+	}
+
+	/// With social cards declared, a listed page previews as its own card and
+	/// an unlisted one as the root route's, each an absolute url filling the
+	/// large summary card.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn head_previews_the_declared_social_card() {
+		let mut world = syndication_world(Some("https://beet.org"));
+		let store = BlobStore::temp();
+		store
+			.insert(
+				&fwd_path!("HeadLayout.bsx"),
+				"<html><RouteHead/><body><slot/></body></html>",
+			)
+			.await
+			.unwrap();
+		let linked = test_package::link(&mut world, &store).await;
+		let root = spawn_syndication_router(&mut world, rsx! {
+			<SocialCards font="fonts/inter.ttf"/>
+		});
+		world.entity_mut(root).insert((
+			store,
+			linked,
+			Layout::document(fwd_path!("HeadLayout.bsx")),
+		));
+		let mut head = async |path: &str| {
+			world
+				.entity_mut(root)
+				.exchange(Request::get(path))
+				.await
+				.unwrap_str()
+				.await
+		};
+		let card = "https://beet.org/assets/og/blog/ecs-router.png";
+		head("blog/ecs-router")
+			.await
+			.xpect_contains(format!(
+				r#"<meta property="og:image" content="{card}" />"#
+			))
+			.xpect_contains(format!(
+				r#"<meta name="twitter:image" content="{card}" />"#
+			))
+			.xpect_contains(
+				r#"<meta name="twitter:card" content="summary_large_image" />"#,
+			)
+			.xpect_contains(r#"<meta property="og:image:alt" content="#)
+			.xpect_contains(r#"<meta name="twitter:image:alt" content="#);
+		head("blog/hidden").await.xpect_contains(
+			r#"content="https://beet.org/assets/og/index.png""#,
+		);
 	}
 }

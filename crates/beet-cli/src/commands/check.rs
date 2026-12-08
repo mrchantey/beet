@@ -1,8 +1,8 @@
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// Validates a no-code BSX entry without rendering it to disk: builds the entry
-/// world like [`ExportStatic`], then runs the render-diagnostics pass
+/// Lints a package's routes: compiles the package and activates its entry,
+/// held inert so its servers stay down, then runs the render-diagnostics pass
 /// over every static route, printing a summary and exiting NON-ZERO if any
 /// error-level diagnostic fired.
 ///
@@ -13,15 +13,15 @@ use beet::prelude::*;
 /// ```sh
 /// beet check examples/beetmania   # exit 0 if clean, non-zero on an error
 /// ```
-#[action(route = "check/*entry")]
+#[action(route = "check/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Check(
-	entry_params: Params<EntryParams>,
+	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<Response> {
-	let root = entry_params
-		.load(&cx.caller, &entry_arg(&cx.input)?)
+	let root = package_params
+		.load(&cx.caller, &package_arg(&cx.input)?)
 		.await?;
 	let report = CheckReport::check_routes(&cx.world(), root).await?;
 

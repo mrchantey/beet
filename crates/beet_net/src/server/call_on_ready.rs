@@ -11,7 +11,7 @@
 //!
 //! The verb fires on every load, so a document says exactly what happens when
 //! it is loaded, wherever it is loaded. A loader building a document to render
-//! or inspect rather than run (`check`, `export-static`, the wasm Worker)
+//! or inspect rather than run (`check`, `export-pdf`, the wasm Worker)
 //! holds the subtree [`Inert`] by inserting it on its root. A
 //! synthesized request (serve forwarding a route, `export-pdf`) never rides the
 //! sweep; it goes through the explicit [`CallOnReady::call`].
@@ -37,7 +37,7 @@ use beet_core::prelude::*;
 ///
 /// It fires on every load: a scene carrying the verb runs wherever it is
 /// loaded, so the file alone says what loading it does. A render-only build
-/// (`check`, `export-static`) holds its subtree [`Inert`]; a failed build
+/// (`check`, `export-pdf`) holds its subtree [`Inert`]; a failed build
 /// exits with an error and never runs.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]

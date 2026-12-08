@@ -53,9 +53,9 @@ writes is committed.
 ## The deploy
 
 The site runs on AWS Lambda behind Cloudflare at `beetmania.beet.org`, the
-`beetmania` stack. A `<LambdaSiteBlock>` publishes its `authorities` only from
-a production stage, so the example deploys as `--stage=prod` of its own app; any
-other stage answers only at its gateway url. The deploy machinery sits behind
+`beetmania` stack. Its `<LambdaBlock>`'s hostname is a `<DnsRecord>` the
+production stage alone publishes, so the example deploys as `--stage=prod` of
+its own app; any other stage answers only at its gateway url. The deploy machinery sits behind
 `bx:cfg`, absent from a lean binary that only serves.
 
 Cloudflare's edge caches what the origin's `Cache-Control` allows:
@@ -211,7 +211,7 @@ judge or delete.
 	</Route>
 	<!-- the font the assets borrow from the workspace and the files they derive, into this
 	     directory for a local serve -->
-	<Route path="assets" bx:cfg="feature:infra && feature:extra" {ExchangeSequence}>
+	<Route path="assets" bx:cfg="feature:infra" {ExchangeSequence}>
 		<StoreSync src="fs:assets" dest="fs:examples/beetmania/assets" filter={{include:["fonts/FiraSans-Bold.ttf"]}}/>
 		<Derive/>
 	</Route>
@@ -221,7 +221,7 @@ judge or delete.
 	     site's hostname and handle records live in. On the fragment rather
 	     than the root, so the browser runtime, which links none of them, never
 	     meets them. -->
-	<Fragment bx:cfg="feature:infra && feature:extra" {(AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"})}>
+	<Fragment bx:cfg="feature:infra" {(AwsRegion("us-west-2"), CloudflareAccount("74aba4da669f57fc6fc3e63ebcfcff26"), CloudflareZone{domain:"beet.org", id:"45905c861559d9eb8c9b72ee87adca7b"})}>
 	<!-- beet's AWS account, shared with `site/`, and this entry's own
 	     deploy credentials, `beetmania-deploy` at each provider, sealed in
 	     this entry's document and lowered from the stacks below alone -->
@@ -231,7 +231,9 @@ judge or delete.
 	<!-- the deploy: a lambda running the release its package store serves,
 	     at `beetmania.beet.org` -->
 	<Stack app_name="beetmania">
-		<LambdaSiteBlock authorities="beetmania.beet.org" exec_route="serve"/>
+		<LambdaBlock exec_route="serve">
+			<DnsRecord authority="beetmania.beet.org" proxied=true stage="prod"/>
+		</LambdaBlock>
 		<S3BucketBlock label="package" {PackageStoreBlock}/>
 		<Group bx:ref="beetmania_up">
 			<TofuApply layer="storage"/>

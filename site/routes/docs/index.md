@@ -9,7 +9,7 @@ visibility = "unlisted"
 
 # Beet
 
-Beet is an operating system built around a person rather than a machine. The software you build on it is a package of scenes, records and blobs that belongs to an account, and can be accessed via browser, terminal, ssh session or native GUI.
+Beet is an operating system built around a person rather than a machine. The software you build on it is a package of scenes, records and blobs that belongs to an account, and can be accessed via browser, terminal, ssh session or desktop window.
 
 > 🚧 Beet is pre-release and under active construction. If it sounds interesting, come and say hi in the [Beet Roomy space](https://roomy.space/did:plc:ldv7dtcgryzerqtffzmleeqm).
 

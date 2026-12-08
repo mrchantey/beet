@@ -79,8 +79,6 @@ mod peer;
 
 /// Prelude module re-exporting commonly used items.
 pub mod prelude {
-	/// JavaScript analytics snippet for client-side tracking.
-	pub const ANALYTICS_JS: &str = include_str!("store/analytics/analytics.js");
 	/// Default URL for local server connections.
 	pub const DEFAULT_HTTP_LOCAL_URL: &str = "http://127.0.0.1:8337";
 	/// Default port for a beet server.

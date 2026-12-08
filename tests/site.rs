@@ -11,6 +11,10 @@
 //! responses free of errors throughout. The site is served as the binary
 //! serves it, its package tables the local stand-in its
 //! `<DynamoTableBlock/>` binds, so a page's visit records as it does there.
+//! The tab also drives the site's own chrome: the app bar at every width and
+//! the sidebar's drawer on a phone. Beside them the entry's deploy
+//! declarations are read from its source, what the lean binary must still
+//! bind and which stage claims which hostname.
 //!
 //! Every case compiles the one `site/` directory, so the recipes run them
 //! one at a time: a compile retires the blobs its own record no longer
@@ -170,5 +174,269 @@ mod browser_only {
 		}
 		booted.xpect_eq(vec![COUNTER.to_string()]);
 		host.close().await;
+	}
+
+	/// The computed `display` of the header's nav-links cluster.
+	async fn nav_display(host: &BrowserHost) -> String {
+		host.evaluate_value(
+			"getComputedStyle(document.querySelector('.app-bar-nav')).display",
+		)
+		.await
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.to_string()
+	}
+
+	/// The document's `clientWidth`: the viewport minus any scrollbar, the
+	/// width every box is measured against.
+	async fn client_width(host: &BrowserHost) -> f32 {
+		host.evaluate_value("document.documentElement.clientWidth")
+			.await
+			.unwrap()
+			.as_f64()
+			.unwrap() as f32
+	}
+
+	/// The `<main>` content column's bounding rect.
+	async fn main_rect(host: &BrowserHost) -> Rect {
+		host.find("main").await.bounding_rect().await.unwrap()
+	}
+
+	/// The page's scrollable height, which opening the drawer must not grow.
+	async fn scroll_height(host: &BrowserHost) -> f64 {
+		host.evaluate_value("document.documentElement.scrollHeight")
+			.await
+			.unwrap()
+			.as_f64()
+			.unwrap()
+	}
+
+	/// The app bar is one height at every width: whether the nav shows, the
+	/// drawer's menu button shows, or neither, no child sets its height.
+	///
+	/// REGRESSION: a nav button taller than the title line grew the bar, so it
+	/// jumped as the nav hid at a breakpoint.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs chromedriver"]
+	async fn the_app_bar_holds_its_height() {
+		let mut host = browser().await;
+		let expected = (classes::APP_BAR_HEIGHT_REM * 16.) as f64;
+		let nav_breakpoint = classes::APP_BAR_NAV_BREAKPOINT_PX;
+		let mut faults = Vec::new();
+		for width in [1280, 1000, 700, nav_breakpoint + 1, nav_breakpoint, 375]
+		{
+			host.set_viewport(width, 800).await.unwrap();
+			host.load("/").await;
+			let height = host
+				.evaluate_value(
+					"document.querySelector('.app-bar').getBoundingClientRect().height",
+				)
+				.await
+				.unwrap()
+				.as_f64()
+				.unwrap();
+			if (height - expected).abs() > 0.5 {
+				faults.push(format!(
+					"{width}px: the app bar is {height}px, not {expected}px"
+				));
+			}
+			// the nav links stay until a phone's width
+			let display = nav_display(&host).await;
+			if (display != "none") != (width > nav_breakpoint) {
+				faults.push(format!("{width}px: the nav is `{display}`"));
+			}
+		}
+		faults.xpect_empty();
+		host.close().await;
+	}
+
+	/// On a phone the sidebar is a drawer over the home page's content.
+	///
+	/// REGRESSION: the opened rail joined the container's flex row instead of
+	/// overlaying it, so `<main>` was squeezed to a ~100px sliver beside the
+	/// 16rem rail, and the card's unshrinkable button row spilled under the
+	/// rail and past the viewport edge.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "smoketest: needs chromedriver"]
+	async fn the_drawer_overlays_the_content_on_a_phone() {
+		let mut host = browser().await;
+		// an iphone-ish viewport, well below the collapse breakpoint
+		host.set_viewport(375, 812).await.unwrap();
+		host.load("/").await;
+
+		// collapsed rail: the content column owns the viewport and the card fits
+		let viewport = client_width(&host).await;
+		host.xpect_no_horizontal_overflow().await;
+		(main_rect(&host).await.width() >= viewport - 1.).xpect_true();
+		// the header's nav links hide rather than wrapping onto a second row:
+		// below the breakpoint the drawer owns navigation
+		nav_display(&host).await.xpect_eq("none");
+		let closed_height = scroll_height(&host).await;
+
+		// open the drawer
+		host.find("#menu-button").await.click().await.unwrap();
+		host.find("#sidebar")
+			.await
+			.xpect_attr("aria-hidden", "false")
+			.await;
+
+		// the open rail overlays the content: `<main>` keeps the full viewport
+		// (re-read, since a drawer inflating the page also costs a scrollbar)
+		let viewport = client_width(&host).await;
+		let main = main_rect(&host).await;
+		(main.min.x <= 1.).xpect_true();
+		(main.width() >= viewport - 1.).xpect_true();
+		// ... with the rail painted over its left edge, not flowed beside it ...
+		let sidebar = host.find("#sidebar").await.bounding_rect().await.unwrap();
+		(sidebar.min.x <= 1.).xpect_true();
+		(sidebar.max.x > main.min.x + 100.).xpect_true();
+		// ... and nothing spills: the card stays inside the viewport
+		host.xpect_no_horizontal_overflow().await;
+		let card = host
+			.find(".card-filled")
+			.await
+			.bounding_rect()
+			.await
+			.unwrap();
+		(card.min.x >= -1.).xpect_true();
+		(card.max.x <= viewport + 1.).xpect_true();
+		// the site's nav list outgrows a phone, so it scrolls within the
+		// drawer's own box rather than lengthening the page
+		host.evaluate_value(
+			"(() => { const sidebar = document.getElementById('sidebar'); \
+			 sidebar.scrollTop = 9999; return sidebar.scrollTop > 0; })()",
+		)
+		.await
+		.unwrap()
+		.as_bool()
+		.unwrap()
+		.xpect_true();
+		scroll_height(&host).await.xpect_eq(closed_height);
+
+		// the app bar sits above the drawer, so the toggle stays reachable
+		host.find("#menu-button").await.click().await.unwrap();
+		host.find("#sidebar")
+			.await
+			.xpect_attr("aria-hidden", "true")
+			.await;
+
+		// crossing back above the breakpoint restores the flowed rail beside
+		// the content and the header nav: the drawer is narrow-viewport only
+		host.set_viewport(1280, 800).await.unwrap();
+		host.find("#sidebar")
+			.await
+			.xpect_attr("aria-hidden", "false")
+			.await;
+		(main_rect(&host).await.min.x >= 200.).xpect_true();
+		nav_display(&host).await.xpect_eq("flex");
+		host.close().await;
+	}
+}
+
+/// What the entry declares for its deploy, read from its source, since the
+/// lean binary the box runs never builds the deploy machinery a load would
+/// show.
+mod deploy {
+	use super::*;
+
+	/// Every element of the site's entry, each with whether a `bx:cfg`
+	/// ancestor (or itself) guards it.
+	fn entry_elements() -> Vec<(BsxElement, bool)> {
+		fn walk(
+			nodes: &[BsxNode],
+			under_cfg: bool,
+			out: &mut Vec<(BsxElement, bool)>,
+		) {
+			for node in nodes {
+				let BsxNode::Element(element) = node else {
+					continue;
+				};
+				let under_cfg = under_cfg || attr(element, "bx:cfg").is_some();
+				out.push((element.clone(), under_cfg));
+				walk(&element.children, under_cfg, out);
+			}
+		}
+		let source = fs_ext::read_to_string(
+			WsPath::new(format!("{ENTRY_DIR}/{ENTRY}")).unwrap().into_abs(),
+		)
+		.unwrap();
+		let nodes =
+			BsxNode::parse_document(&source, &BsxParseConfig::bsx()).unwrap();
+		let mut out = Vec::new();
+		walk(&nodes, false, &mut out);
+		out
+	}
+
+	/// The string value of `element`'s attribute `key`.
+	fn attr(element: &BsxElement, key: &str) -> Option<String> {
+		element
+			.attributes
+			.iter()
+			.find(|attr| attr.key == key)
+			.and_then(|attr| match &attr.value {
+				AttrValue::Str(value) => Some(value.clone()),
+				_ => None,
+			})
+	}
+
+	/// The declarations the served site reaches (its package tables, its
+	/// archive, its ssh host key) are declared OUTSIDE every
+	/// `bx:cfg`-excluded branch of the entry, so the lean binary still binds
+	/// them.
+	///
+	/// REGRESSION: the entry carried its `bx:cfg` on the `<Stack>` itself,
+	/// excluding the analytics store along with the deploy verbs. The served
+	/// binary bound its analytics to a placeholder nothing built, the store
+	/// never attached, and every analytics event on prod was dropped with
+	/// nothing but a boot-time log line to show for it.
+	#[beet_core::test]
+	fn the_stores_survive_the_lean_binary() {
+		let elements = entry_elements();
+		let guarded = |matches: &dyn Fn(&BsxElement) -> bool| {
+			elements
+				.iter()
+				.find(|(element, _)| matches(element))
+				.unwrap()
+				.1
+		};
+		guarded(&|element| element.tag == "DynamoTableBlock").xpect_false();
+		for name in ["archive", "ssh_host_key"] {
+			guarded(&|element| {
+				attr(element, "bx:ref").as_deref() == Some(name)
+			})
+			.xpect_false();
+		}
+	}
+
+	/// The box's hostnames each name the one stage that publishes them, and
+	/// only `prod` claims the production names, so a `dev` deploy never
+	/// touches the apex.
+	#[beet_core::test]
+	fn only_prod_claims_the_production_names() {
+		let records = entry_elements()
+			.into_iter()
+			.filter(|(element, _)| element.tag == "LightsailBlock")
+			.flat_map(|(element, _)| element.children)
+			.filter_map(|node| match node {
+				BsxNode::Element(element) if element.tag == "DnsRecord" => {
+					Some((
+						attr(&element, "authority").unwrap(),
+						attr(&element, "stage").unwrap(),
+					))
+				}
+				_ => None,
+			})
+			.collect::<Vec<_>>();
+		let of_stage = |stage: &str| {
+			records
+				.iter()
+				.filter(|(_, of)| of == stage)
+				.map(|(authority, _)| authority.as_str())
+				.collect::<Vec<_>>()
+		};
+		of_stage("prod").xpect_eq(vec!["beet.org", "www.beet.org", "app.beet.org"]);
+		of_stage("dev").xpect_eq(vec!["dev.beet.org", "app.dev.beet.org"]);
+		records.len().xpect_eq(5);
 	}
 }

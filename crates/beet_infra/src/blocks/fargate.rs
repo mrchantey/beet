@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Container image base to use for the Fargate task.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Reflect)]
 pub enum ContainerImage {
 	/// Scratch image - most lightweight, requires static binary.
 	Scratch,
@@ -44,8 +44,16 @@ impl ContainerImage {
 /// is raw TCP (the NLB cannot terminate it), while 80 and 443 forward to the
 /// same HTTP target group (443 after terminating TLS).
 ///
+/// Authored directly, ie `<FargateBlock exec_route="serve" allow_ssh=true/>`,
+/// its hostnames as [`DnsRecord`] children. The task boots http, and the ssh
+/// terminal under [`allow_ssh`](Self::allow_ssh), unless its bootstrap names
+/// its servers, and binds every declaration remotely.
+///
 /// [`dns`]: Self::dns
-#[derive(Debug, Clone, Get, SetWith, Serialize, Deserialize, Component)]
+#[derive(
+	Debug, Clone, Get, SetWith, Serialize, Deserialize, Component, Reflect,
+)]
+#[reflect(Component, Default)]
 #[component(immutable, on_insert = ErasedBlock::on_insert::<Self>,
 	on_remove = ErasedBlock::on_remove
 )]
@@ -162,7 +170,19 @@ impl FargateBlock {
 	/// reduced to its argv channel, which [`BuildDockerImage`] renders into the
 	/// image `CMD`.
 	pub fn cmd_bootstrap(&self) -> BootstrapConfig {
-		self.bootstrap.clone().split_channels().0
+		deployed_servers(&self.bootstrap, self.allow_ssh)
+			.split_channels()
+			.0
+	}
+
+	/// This block as its stage publishes it: its own hostnames, then the
+	/// [`DnsRecord`] children of `entity` the stage names.
+	pub fn published(&self, records: &DnsRecords, entity: Entity) -> Result<Self> {
+		records
+			.of(entity)?
+			.into_iter()
+			.fold(self.clone(), Self::with_dns)
+			.xok()
 	}
 
 	/// Generate a shortened name for AWS resources with length limits (eg LB +
@@ -232,12 +252,23 @@ impl FargateBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &FargateBlock)>,
+		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
 				continue;
+			};
+			let block = match block.published(&records, entity) {
+				Ok(block) => block,
+				Err(err) => {
+					scope.error(bevyhow!(
+						"FargateBlock '{}': {err}",
+						block.label()
+					));
+					continue;
+				}
 			};
 			let access = scope.access();
 			let stack = stacks.resolve(entity);
@@ -613,7 +644,10 @@ impl FargateBlock {
 			// the deployed stage, so the running process reports (and names cloud
 			// resources for) the stage it is actually deployed to.
 			stage: stage.clone(),
-			..self.bootstrap.clone()
+			// a deployed task IS remote: without it a declared
+			// `<DynamoTableBlock/>` resolves to a directory in the container
+			service_access: ServiceAccess::Remote,
+			..deployed_servers(&self.bootstrap, self.allow_ssh)
 		};
 		let mut env_vars = BTreeMap::new();
 		// the release the stage serves and the cid it must hash to, so the

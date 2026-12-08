@@ -89,7 +89,7 @@ impl RouteMeta {
 	/// so whoever works on the site can find what they are working on; in
 	/// production an [`Unlisted`](RouteVisibility::Unlisted) page is reachable
 	/// by its link alone, and a [`Draft`](RouteVisibility::Draft) not at all,
-	/// matching static export.
+	/// matching dispatch.
 	pub fn is_browsable(&self, is_prod: bool) -> bool {
 		!is_prod || self.visibility == RouteVisibility::Public
 	}

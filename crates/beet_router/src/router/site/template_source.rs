@@ -18,7 +18,7 @@ pub enum TemplateSource {
 	/// `templates/Layout.bsx`.
 	Document(DocPath),
 	/// A rust `#[template]` by its type path, a document writing it short, ie
-	/// `SiteLayout`, registered with `app.install_types::<SiteLayout>()`.
+	/// `AppShell`, registered with `app.install_types::<AppShell>()`.
 	Template(ReflectName),
 }
 

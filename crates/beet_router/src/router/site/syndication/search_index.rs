@@ -39,7 +39,6 @@ pub fn SearchIndex() -> impl Bundle {
 			),
 		),
 		HttpMethod::Get,
-		ExportStrategy::Static,
 	)
 }
 
@@ -73,9 +72,9 @@ impl SearchEntry {
 	/// The entries for every page in `scope`, in route-tree order, each
 	/// rendered in-process for its body text.
 	///
-	/// Unlike the feed this renders EVERY listed page, which a static export
-	/// pays once at export time and a live site pays per fetch of a document
-	/// meant to be cached; the timing is logged rather than pre-optimized.
+	/// Unlike the feed this renders EVERY listed page, which a live site pays
+	/// per fetch of a document meant to be cached; the timing is logged rather
+	/// than pre-optimized.
 	async fn document(
 		world: &AsyncWorld,
 		scope: &SyndicationScope,

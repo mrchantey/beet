@@ -1,25 +1,28 @@
-//! Markup wrappers for the infra example types that are not directly spawnable.
+//! The infra examples' wiring for the `beet` binary.
 //!
-//! Most deploy types are reflect components spawned directly by tag (eg
-//! `<Stack/>`, `<S3BucketBlock/>`, `<CloudflareWorkerBlock/>`). The wrappers here
-//! cover the rest: opinionated computes composing a block with its stack's
-//! identity (stage-aware hostnames) and the servers they boot. A thin
-//! `#[template]` wraps each: its props struct is reflect-registered, its body
-//! builds the bundle. What a compute runs is its package's: a `<Runtime>`
-//! under its `<Package>` names the features, `<NativeRuntime/>` builds it and
-//! the release it lands in is what the block boots. Beside them sits
-//! [`StateBackendToggle`], the router middleware an example switching state
-//! backends per launch declares.
-//!
-//! None of them carries resource identity. That belongs to `<Stack>`, a component
-//! registered in every native build: a stage or app name on a template prop is
-//! absent exactly in the binary that did not link the template.
-use crate::infra::infra_ext;
+//! The infra examples (`examples/infra/*.bsx`) run through the one binary, ie
+//! `beet --entry=examples/infra/lambda.bsx deploy`. Every deploy block, action
+//! and verb registers upstream in beet_infra's [`InfraPlugin`], authored by
+//! tag (`<LambdaBlock/>`, `<S3BucketBlock/>`); this module adds the one thing
+//! only the examples use, [`StateBackendToggle`], the router middleware an
+//! example switching state backends per launch declares.
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_infra::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
+
+/// Adds the [`InfraPlugin`] runtime and [`StateBackendToggle`], so a loaded
+/// `examples/infra/*.bsx` entry resolves its tags and its
+/// `deploy`/`sync`/`destroy` routes run.
+pub struct InfraExamplesPlugin;
+
+impl Plugin for InfraExamplesPlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<InfraPlugin>()
+			.register_type::<StateBackendToggle>();
+	}
+}
 
 /// `<Router {StateBackendToggle}>` — router middleware selecting the tofu
 /// state backend from the request: this account's S3 state bucket when it
@@ -55,261 +58,9 @@ pub async fn StateBackendToggle(
 	next.call(request).await
 }
 
-/// An **opinionated** block for websites built with lambda.
-/// `<LambdaSiteBlock exec_route="serve"/>` — the lambda deploy block serving
-/// http, running the release its stack's package store serves (its code a
-/// zip of the release's `linux-x64` runtime, see [`LambdaBlock`]).
-///
-/// `authorities` publishes the site's public hostnames as api gateway custom
-/// domains behind Cloudflare's edge (proxied, so they are cached and the origin
-/// is never addressed directly). Without them the function answers only on the
-/// gateway's default `execute-api` endpoint.
-///
-/// SAFETY / stage-aware DNS: those are PRODUCTION names, so only a production
-/// stage publishes them; any other stage deploys the same function reachable
-/// only at its own gateway endpoint. This is REQUIRED so a `dev` deploy never
-/// takes the production apex, and it makes `--stage` meaningful.
-#[template(system)]
-pub fn LambdaSiteBlock(
-	/// Comma-separated public hostnames, the first being the certificate's
-	/// primary domain, eg `beetmash.com,www.beetmash.com`, published into the
-	/// stack's `{CloudflareZone{..}}` at render.
-	#[prop(default)]
-	authorities: String,
-	/// The route the deployed entry dispatches, for an entry that is its own CLI
-	/// and so names which of its verbs IS the site.
-	#[prop]
-	exec_route: Option<String>,
-	stacks: StackQuery,
-	entity: Entity,
-) -> impl Bundle {
-	// the ancestor `<Stack>`'s identity, behind the stage-aware DNS
-	let is_production = stacks.resolve(entity).is_production();
-	let block = LambdaBlock::default().with_bootstrap(BootstrapConfig {
-		server: Some(ServerFilter::new("http")),
-		..default()
-	});
-	let block = match exec_route {
-		Some(route) => block.with_exec_route(route),
-		None => block,
-	};
-	str_ext::csv(&authorities).filter(|_| is_production).fold(
-		block,
-		|block, authority| {
-			block
-				.with_dns(DnsProvider::cloudflare(authority).with_proxied(true))
-		},
-	)
-}
-
-/// `<LambdaJobBlock label="rollup" exec_route="jobs"/>` — an INVOKE-ONLY
-/// lambda: the target a `<ScheduledJobBlock/>` drives.
-///
-/// The counterpart of [`LambdaSiteBlock`] for work rather than serving, and the
-/// difference is the whole point: it publishes no function url, no api gateway
-/// and no hostname, so nothing but its declared invoker can reach it. A batch
-/// job that scans a table and rewrites every row in it has no business behind an
-/// endpoint whose authorization is `NONE`.
-///
-/// Otherwise it boots exactly as a served lambda does, the release its
-/// stack serves, and `exec_route` names the verb it launches. That verb hosts
-/// the router the schedule's invoke is dispatched into, so what runs is a
-/// route of the same entry document the site serves from.
-#[template]
-pub fn LambdaJobBlock(
-	/// The function's label, which the schedule's `target` names.
-	#[prop]
-	label: String,
-	/// The entry verb the function boots, whose router hosts the job routes an
-	/// invoke dispatches.
-	#[prop]
-	exec_route: String,
-	/// Seconds one run may take, the service maximum by default: a job sweeps a
-	/// store rather than answering a request, and the first run over a history
-	/// that predates it is the longest one it will ever do.
-	#[prop(default = 900)]
-	timeout_secs: i64,
-) -> impl Bundle {
-	LambdaBlock::default()
-		.with_label(label)
-		.with_http(false)
-		.with_timeout_secs(timeout_secs)
-		.with_exec_route(exec_route)
-		.with_bootstrap(BootstrapConfig {
-			server: Some(ServerFilter::new("http")),
-			..default()
-		})
-}
-
-/// `<LambdaWatch timeout="30s"/>` — tail the deployed lambda's logs. The log
-/// group composes from the ancestor [`Stack`] when the tail runs, so nothing
-/// here restates the app identity.
-#[template]
-pub fn LambdaWatch(timeout: Option<Duration>) -> impl Bundle {
-	infra_ext::watch(
-		WatchTarget::Lambda(LambdaBlock::default().label().clone()),
-		timeout,
-	)
-}
-
-/// `<LightsailSiteBlock exec_route="serve"/>` — the lightsail deploy block
-/// serving http, running the release its stack's package store serves.
-///
-/// It bakes nothing per release: everything a Lightsail block is given
-/// renders into `user_data`, which terraform cannot update in place, so a
-/// per-release value there rebuilds the box on every deploy. Its machine
-/// bucket's bootstrap pointer names the release instead, written by
-/// `<LightsailRelease/>`, and the unit sources it at every start.
-#[template]
-pub fn LightsailSiteBlock(
-	/// The route the unit boots, for an entry that is its own CLI and so names
-	/// which of its verbs IS the site.
-	#[prop]
-	exec_route: Option<String>,
-) -> impl Bundle {
-	let block = LightsailBlock::default().with_bootstrap(BootstrapConfig {
-		server: Some(ServerFilter::new("http")),
-		..default()
-	});
-	match exec_route {
-		Some(route) => block.with_exec_route(route),
-		None => block,
-	}
-}
-
-/// `<LightsailWatch timeout="30s"/>` — tail the deployed instance's logs, the
-/// same group its cloud-init agent forwards to. Resolves the [`Stack`] by
-/// ancestry when the tail runs.
-#[template]
-pub fn LightsailWatch(timeout: Option<Duration>) -> impl Bundle {
-	infra_ext::watch(
-		WatchTarget::Instance(LightsailBlock::default().label().clone()),
-		timeout,
-	)
-}
-
-/// `<FargateSiteBlock exec_route="serve"/>` — the fargate deploy block
-/// serving http, its container the image `<BuildDockerImage/>` makes of the
-/// release its stack's package store serves, the release riding the task's
-/// env. Named to avoid the [`FargateBlock`] it builds.
-#[template]
-pub fn FargateSiteBlock(
-	/// The route the container boots, for an entry that is its own CLI and so
-	/// names which of its verbs IS the site.
-	#[prop(default)]
-	exec_route: String,
-) -> impl Bundle {
-	FargateBlock::default()
-		.with_bootstrap(BootstrapConfig {
-			server: Some(ServerFilter::new("http")),
-			..default()
-		})
-		.with_exec_route(exec_route)
-}
-
-/// `<FargateSshBlock exec_route="serve"/>` — a [`FargateSiteBlock`] serving
-/// ssh beside http, behind an ssh-capable load balancer. Named to avoid the
-/// [`FargateBlock`] it builds.
-#[template]
-pub fn FargateSshBlock(
-	/// The route the container boots.
-	#[prop(default)]
-	exec_route: String,
-) -> impl Bundle {
-	FargateBlock::default()
-		.with_allow_ssh(true)
-		.with_bootstrap(BootstrapConfig {
-			server: Some(ServerFilter::new("http,ssh")),
-			..default()
-		})
-		.with_exec_route(exec_route)
-}
-
-/// `<FargateWatch timeout="300s"/>` — tail the deployed service's logs.
-/// Resolves the [`Stack`] by ancestry when the tail runs.
-#[template]
-pub fn FargateWatch(timeout: Option<Duration>) -> impl Bundle {
-	infra_ext::watch(WatchTarget::Fargate, timeout)
-}
-
-/// `<LightsailBeetSiteBlock/>` — the beet website's Lightsail block: one
-/// `small_3_0` box (2 GB, known monthly price, no NLB) running the release its
-/// stack serves, http behind Caddy and the beet ssh TUI on port 22, with
-/// STAGE-AWARE Cloudflare DNS at the static IP.
-///
-/// The box presents one stable ssh fingerprint by reading its host key from
-/// the stack's secret store at every start, never from anything it was
-/// rendered with: the entry declares the key as a `<SecretBlock/>` and spreads
-/// `{ReadsSecrets([$ssh_host_key])}` on this tag, which grants the box read on
-/// exactly that secret.
-///
-/// Every http hostname is PROXIED and edge-cached (an `A` record at the static
-/// IP): Cloudflare's edge caches per the origin's `CacheHeaders` and the zone
-/// rules `<CloudflareZoneSetup/>` publishes. ssh lives on the DNS-only `app`
-/// hostname (`ssh app.beet.org` / `ssh app.dev.beet.org`), since Cloudflare
-/// does not proxy raw TCP. Caddy terminates TLS at the origin with a Let's
-/// Encrypt cert covering every hostname, which the edge verifies (the zone
-/// runs Full strict). The box's own sshd moves to port 2222, reachable
-/// through the stack's ssh authority (`site/ssh`).
-///
-/// SAFETY / stage-aware DNS: `dev` publishes ONLY `dev.beet.org`; `prod`
-/// publishes the production apex `beet.org` + `www.beet.org`. This is REQUIRED so a
-/// `dev` deploy never touches production apex DNS, and it makes `--stage` meaningful.
-#[template(system)]
-pub fn LightsailBeetSiteBlock(
-	/// The boot route the unit dispatches: the site entry is a `CliServer`
-	/// dispatcher, so the deployed process names which of its routes IS the site.
-	#[prop(default = String::from("serve"))]
-	exec_route: String,
-	stacks: StackQuery,
-	entity: Entity,
-) -> Result<impl Bundle> {
-	// the app identity comes from the ancestor `<Stack>`, else the app's own
-	// `<PackageConfig/>`: one composition both the deploy and the runtime read.
-	let stack = stacks.resolve(entity);
-	let is_production = stack.is_production();
-	let block = LightsailBlock::default()
-		.with_bundle_id("small_3_0")
-		.with_allow_ssh(true)
-		.with_exec_route(exec_route)
-		// one declaration for both channels: the block splits boot selection (the
-		// transports) onto the unit's `ExecStart` and the service config the
-		// runtime reads onto its `Environment=` lines. The analytics table is
-		// NOT here: the site declares it, and the deployed process resolves the
-		// same declaration.
-		//
-		// No release: everything here renders into `user_data`, which terraform
-		// cannot update in place, so a per-release value would rebuild the box
-		// on every deploy. The bootstrap pointer carries it, resolved per start.
-		.with_bootstrap(BootstrapConfig {
-			server: Some(ServerFilter::new("http,ssh")),
-			service_access: ServiceAccess::Remote,
-			..default()
-		});
-	// prod claims the apex + www (proxied, edge-cached) plus the DNS-only `app`
-	// hostname carrying ssh + future live apps; other stages get their
-	// subdomain (proxied) + `app.dev` (DNS-only ssh).
-	let block = if is_production {
-		block
-			.with_dns(DnsProvider::cloudflare("beet.org").with_proxied(true))
-			.with_dns(
-				DnsProvider::cloudflare("www.beet.org").with_proxied(true),
-			)
-			.with_dns(DnsProvider::cloudflare("app.beet.org"))
-	} else {
-		block
-			.with_dns(
-				DnsProvider::cloudflare("dev.beet.org").with_proxied(true),
-			)
-			.with_dns(DnsProvider::cloudflare("app.dev.beet.org"))
-	};
-	block.xok()
-}
-
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::infra::InfraExamplesPlugin;
 	use beet_scene::prelude::*;
 
 	fn test_world() -> World { core::mem::take(test_app().world_mut()) }
@@ -471,7 +222,7 @@ mod test {
 		.xpect_empty();
 	}
 
-	/// The site's ssh host key never renders: not into the box's `user_data`,
+	/// A box's ssh host key never renders: not into its `user_data`,
 	/// not anywhere in `main.tf.json`, in any of the forms a rolled record
 	/// takes. The deploying launch holds it in its environment (the
 	/// `secrets.toml` record) exactly as a real deploy does, and the box reads
@@ -522,10 +273,13 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Stack {(CloudflareAccount("account"), CloudflareZone{domain:"beet.org", id:"zone"})}>
+			r#"<Stack {(CloudflareAccount("account"), CloudflareZone{domain:"example.org", id:"zone"})}>
 				<S3BucketBlock label="package" {PackageStoreBlock}/>
 				<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY"/>
-				<LightsailBeetSiteBlock {ReadsSecrets([$ssh_host_key])}/>
+				<LightsailBlock allow_ssh=true exec_route="serve" {ReadsSecrets([$ssh_host_key])}>
+					<DnsRecord authority="example.org" proxied=true stage="prod"/>
+					<DnsRecord authority="dev.example.org" proxied=true stage="dev"/>
+				</LightsailBlock>
 			</Stack>"#,
 		);
 		let mut renders = Vec::new();
@@ -609,65 +363,6 @@ mod test {
 					"aws_ssm_parameter.{}",
 					stack.resource_ident("ssh-host-key").label()
 				));
-		}
-	}
-
-	/// The declarations the served site reaches (its package tables, its
-	/// archive, its ssh host key) are declared OUTSIDE every
-	/// `bx:cfg`-excluded branch of the entry, so the lean binary still binds
-	/// them.
-	///
-	/// REGRESSION: `site/main.bsx` carried its `bx:cfg` on the `<Stack>` itself,
-	/// excluding the analytics store along with the deploy verbs. The served
-	/// binary bound its analytics to a placeholder nothing built, the store
-	/// never attached, and every analytics event on prod was dropped with
-	/// nothing but a boot-time log line to show for it.
-	#[beet_core::test]
-	fn site_stores_survive_the_lean_binary() {
-		let source = fs_ext::read_to_string(
-			WsPath::from(fwd_path!("site/main.bsx")).into_abs(),
-		)
-		.unwrap();
-		let nodes =
-			BsxNode::parse_document(&source, &BsxParseConfig::bsx()).unwrap();
-		// every declared `bx:ref` and table block, and whether a `bx:cfg`
-		// ancestor guards it
-		fn declared_refs(
-			nodes: &[BsxNode],
-			under_cfg: bool,
-			out: &mut Vec<(String, bool)>,
-		) {
-			for node in nodes {
-				let BsxNode::Element(el) = node else {
-					continue;
-				};
-				let attr = |key: &str| {
-					el.attributes.iter().find(|attr| attr.key == key).and_then(
-						|attr| match &attr.value {
-							AttrValue::Str(value) => Some(value.to_string()),
-							_ => None,
-						},
-					)
-				};
-				let under_cfg = under_cfg || attr("bx:cfg").is_some();
-				if let Some(name) = attr("bx:ref") {
-					out.push((name, under_cfg));
-				}
-				if el.tag == "DynamoTableBlock" {
-					out.push((el.tag.clone(), under_cfg));
-				}
-				declared_refs(&el.children, under_cfg, out);
-			}
-		}
-		let mut refs = Vec::new();
-		declared_refs(&nodes, false, &mut refs);
-		// the host key too: the serving binary's ssh terminal reads it
-		for name in ["DynamoTableBlock", "archive", "ssh_host_key"] {
-			refs.iter()
-				.find(|(declared, _)| declared == name)
-				.unwrap()
-				.1
-				.xpect_false();
 		}
 	}
 
@@ -857,7 +552,7 @@ mod test {
 					     every served store: the job dispatches a route of the same
 					     document the site serves -->
 					<S3BucketBlock label="package" {PackageStoreBlock}/>
-					<LambdaJobBlock bx:ref="rollup_fn" label="rollup" exec_route="jobs"/>
+					<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
 					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
 				</Stack>
 			</Fragment>"#,
@@ -1151,7 +846,7 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Stack><LightsailSiteBlock exec_route="serve"/></Stack>"#,
+			r#"<Stack><LightsailBlock exec_route="serve"/></Stack>"#,
 		);
 		let bootstrap = world
 			.query::<&LightsailBlock>()

@@ -41,7 +41,6 @@ pub fn Robots(
 			),
 		),
 		HttpMethod::Get,
-		ExportStrategy::Static,
 	)
 }
 

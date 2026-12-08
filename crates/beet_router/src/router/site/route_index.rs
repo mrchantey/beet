@@ -20,7 +20,7 @@ use beet_ui::prelude::*;
 /// each page's [`DocMeta`], ie its root declarations: a child declaring none
 /// has nothing to list and is skipped, as is one that is not a [`PageRoute`].
 /// An unlisted page never appears (an index is a listing), and a draft appears
-/// everywhere but production, exactly as static export drops it there.
+/// everywhere but production, exactly as dispatch hides it there.
 ///
 /// Entries are ordered like the nav: the [`RouteMeta`] `order`, which a numbered
 /// filename fills in ([`RouteMeta::with_file_defaults`]), then natural order

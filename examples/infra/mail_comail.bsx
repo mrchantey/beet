@@ -82,7 +82,7 @@ What can be automated is the deliverability aggregates endpoint, and
 `Comail` CloudWatch namespace, where the alarms the domain block emits read them
 at 4% and 0.05%, deliberately under the pause.
 
-So the `<ScheduledJobBlock/>` and its `<LambdaJobBlock/>` below are part of what
+So the `<ScheduledJobBlock/>` and its invoke-only `<LambdaBlock/>` below are part of what
 using comail means. Without them the alarms sit on a metric nothing writes, which
 in CloudWatch looks exactly like a healthy one, and your first complaint arrives
 as a pause.
@@ -180,7 +180,7 @@ inbound assertion rather than failing the deploy.
 
 		<!-- the observability pair. The function is invoke-only (no gateway), so
 		     nothing but the timer can reach a job that publishes metrics. -->
-		<LambdaJobBlock bx:ref="observer" label="mail-observer" exec_route="jobs"/>
+		<LambdaBlock bx:ref="observer" label="mail-observer" http=false timeout_secs=900 exec_route="jobs"/>
 		<ScheduledJobBlock label="comail-deliverability" {InvokeTarget($observer)}
 			schedule="rate(30 minutes)" path="comail-deliverability"/>
 

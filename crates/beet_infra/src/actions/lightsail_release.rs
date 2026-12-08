@@ -157,6 +157,7 @@ async fn run_gate_script(
 struct ReleaseQuery<'w, 's> {
 	stacks: StackQuery<'w, 's>,
 	blocks: Query<'w, 's, &'static LightsailBlock>,
+	records: DnsRecords<'w, 's>,
 }
 
 impl ReleaseQuery<'_, '_> {
@@ -170,8 +171,10 @@ impl ReleaseQuery<'_, '_> {
 			.stacks
 			.declared(entity)?
 			.into_iter()
-			.filter_map(|child| self.blocks.get(child).ok());
-		let block = blocks.next().ok_or_else(|| {
+			.filter_map(|child| {
+				self.blocks.get(child).ok().map(|block| (child, block))
+			});
+		let (block_entity, block) = blocks.next().ok_or_else(|| {
 			bevyhow!(
 				"{tag} found no LightsailBlock under its stack, \
 				so there is no box to drive"
@@ -183,6 +186,10 @@ impl ReleaseQuery<'_, '_> {
 				so it cannot tell which box to drive"
 			);
 		}
-		(block.clone(), self.stacks.secret_store(entity)?).xok()
+		(
+			block.published(&self.records, block_entity)?,
+			self.stacks.secret_store(entity)?,
+		)
+			.xok()
 	}
 }

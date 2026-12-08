@@ -10,6 +10,11 @@ use beet_net::prelude::*;
 ///   release's runtime ([`code_path`](Self::code_path)), its environment the
 ///   release's package uri and the cid it must hash to
 /// - Custom domains with a DNS-validated ACM certificate, when [`dns`] is set
+///   or [`DnsRecord`] children are declared
+///
+/// Authored directly, ie `<LambdaBlock exec_route="serve"/>` serving http
+/// or `<LambdaBlock label="rollup" http=false exec_route="jobs"/>`, an
+/// invoke-only job. It boots http unless its bootstrap names its servers.
 ///
 /// [`dns`]: Self::dns
 #[derive(
@@ -137,7 +142,8 @@ impl LambdaBlock {
 	/// ## Errors
 	/// Errors when a knob cannot be rendered into an exec line.
 	pub fn bootstrap_script(&self) -> Result<String> {
-		let (argv, _) = self.bootstrap.clone().split_channels();
+		let (argv, _) =
+			deployed_servers(&self.bootstrap, false).split_channels();
 		let args = argv
 			.to_argv()?
 			.into_iter()
@@ -159,6 +165,16 @@ impl LambdaBlock {
 	pub fn with_dns(mut self, dns: DnsProvider) -> Self {
 		self.dns.push(dns);
 		self
+	}
+
+	/// This block as its stage publishes it: its own hostnames, then the
+	/// [`DnsRecord`] children of `entity` the stage names.
+	pub fn published(&self, records: &DnsRecords, entity: Entity) -> Result<Self> {
+		records
+			.of(entity)?
+			.into_iter()
+			.fold(self.clone(), Self::with_dns)
+			.xok()
 	}
 
 	/// Whether this declaration is coherent: a function with no http front end
@@ -198,12 +214,23 @@ impl LambdaBlock {
 		mut scopes: AncestorQuery<&mut RenderScope>,
 		stacks: StackQuery,
 		blocks: Query<(Entity, &LambdaBlock)>,
+		records: DnsRecords,
 		package_stores: PackageStoreQuery,
 		reads: ReadsSecretsQuery,
 	) {
 		for (entity, block) in blocks.iter() {
 			let Ok(mut scope) = scopes.get_mut(entity) else {
 				continue;
+			};
+			let block = match block.published(&records, entity) {
+				Ok(block) => block,
+				Err(err) => {
+					scope.error(bevyhow!(
+						"LambdaBlock '{}': {err}",
+						block.label()
+					));
+					continue;
+				}
 			};
 			if let Err(err) = reads.refuse(entity) {
 				scope.error(bevyhow!("LambdaBlock '{}': {err}", block.label()));
@@ -821,6 +848,40 @@ mod tests {
 		.as_str()
 		.xnot()
 		.xpect_contains("BEET_SERVER");
+	}
+
+	/// A function names no servers of its own, so it boots http, and never a
+	/// launch's every declared server.
+	#[beet_core::test]
+	fn boots_http_unless_named() {
+		LambdaBlock::default()
+			.with_exec_route("jobs")
+			.bootstrap_script()
+			.unwrap()
+			.xpect_eq("#!/bin/sh\nexec /var/task/beet --server=http jobs\n");
+	}
+
+	/// The hostnames a function publishes are its `DnsRecord` children its
+	/// stage names, so another stage answers at its gateway alone.
+	#[cfg(feature = "cloudflare_dns")]
+	#[beet_core::test]
+	fn publishes_the_records_its_stage_names() {
+		let json = |stage: &str| {
+			RenderScope::test_json_staged("example.org", stage, |parent| {
+				parent.spawn(PackageStoreBlock::test_store());
+				parent.spawn((LambdaBlock::default(), children![DnsRecord {
+					authority: "example.org".into(),
+					proxied: true,
+					stage: Some(StageName::PROD),
+				}]));
+			})
+		};
+		json("prod")
+			.xpect_contains("aws_apigatewayv2_domain_name")
+			.xpect_contains("\"example.org\"");
+		json("dev")
+			.xnot()
+			.xpect_contains("aws_apigatewayv2_domain_name");
 	}
 
 	#[beet_core::test]

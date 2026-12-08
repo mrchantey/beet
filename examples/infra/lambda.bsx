@@ -40,7 +40,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu`,
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Stack app_name="lambda" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
-			<LambdaSiteBlock exec_route="serve"/>
+			<LambdaBlock exec_route="serve"/>
 			<!-- the public repo every release is published into -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
 			<!-- the bucket first, so the release is in place before the

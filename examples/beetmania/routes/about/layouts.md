@@ -7,7 +7,7 @@ order = 2
 
 # Layouts
 
-`Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body is transcluded into the default `<slot/>` of that document, instantiated around the page per request. `Layout(Template("SiteLayout"))` names a rust `#[template]` instead.
+`Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body is transcluded into the default `<slot/>` of that document, instantiated around the page per request. `Layout(Template("AppShell"))` names a rust `#[template]` instead. This site's `templates/Layout.bsx` composes its header, sidebar and footer on `<AppShell flow=ShellFlow::Document>`, the page shell, which owns only the document: the route's head and the themed body.
 
 Declare one on any route, not just the router, and they nest: an ancestor's layout is the outer one, so `<Route path="blog" {Layout(Document("templates/ArticleLayout.bsx"))}>` gives the blog its own chrome inside the site shell. An inner layout is chrome only, never a second `<html>` document.
 

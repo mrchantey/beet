@@ -403,7 +403,7 @@ The first is a committed file, overwritten only when a secret changed, so git ho
 <Route path="serve" {(HttpServer, SshTuiServer, SshHostKeyRef($ssh_host_key))}>..</Route>
 <Stack>
 	<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY"/>
-	<LightsailBeetSiteBlock features="aws,ssh,geoip" {ReadsSecrets([$ssh_host_key])}/>
+	<LightsailBlock allow_ssh=true {ReadsSecrets([$ssh_host_key])}/>
 </Stack>
 ```
 
@@ -426,7 +426,7 @@ Some of a package's routes are for its own runtimes alone: its tables served ove
 	</DurableObjectStore>
 	<Stack>
 		<RuntimeKey bx:ref="runtime_key"/>
-		<LightsailBeetSiteBlock {ReadsSecrets([$runtime_key])}/>
+		<LightsailBlock {ReadsSecrets([$runtime_key])}/>
 		<Group bx:ref="up">
 			<EnsureRuntimeKey/>
 			<TofuApply/>

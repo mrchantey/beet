@@ -264,10 +264,11 @@ mod test {
 	#[cfg(feature = "compile")]
 	use beet_scene::prelude::*;
 	use beet_ui::prelude::DocMeta;
-	// the `MetaLayout` test template's site-title link, gated like its only user.
-	// Named rather than glob-imported: `beet_net` has a `Header` trait too.
-	#[cfg(feature = "json")]
+	// the chrome widgets, named rather than glob-imported: `beet_net` has a
+	// `Header` trait too.
+	use beet_ui::prelude::Footer;
 	use beet_ui::prelude::Header;
+	use beet_ui::prelude::MenuButton;
 
 	/// A document layout with a `<meta charset>` head; the content fills `<main>`.
 	#[template]
@@ -277,6 +278,35 @@ mod test {
 				<head><meta charset="utf-8"/></head>
 				<body><main><slot/></main></body>
 			</html>
+		}
+	}
+
+	/// A site's chrome as a template: the page shell around named slots whose
+	/// fallbacks hold widgets with slots of their own (the header's `nav`,
+	/// the route head's default), the shape slot routing must see through.
+	#[template]
+	fn ChromeShell() -> impl Bundle {
+		rsx! {
+			<AppShell flow=ShellFlow::Document>
+				<slot name="head" slot="head"/>
+				<slot name="header">
+					<Header>
+						<MenuButton slot="leading"/>
+						<slot name="nav" slot="nav"/>
+					</Header>
+				</slot>
+				<div>
+					<slot name="sidebar">
+						<RouteSidebar home=false/>
+					</slot>
+					<main>
+						<slot/>
+					</main>
+				</div>
+				<slot name="footer">
+					<Footer/>
+				</slot>
+			</AppShell>
 		}
 	}
 
@@ -290,7 +320,7 @@ mod test {
 	/// `#[template]` layout needs to be nameable from a [`Layout`] declaration.
 	fn router_world() -> World {
 		let mut app = App::new().with_plugins((AsyncPlugin, RouterPlugin));
-		app.install_types::<(PageShell, NavLayout, LateLayout)>();
+		app.install_types::<(PageShell, ChromeShell, NavLayout, LateLayout)>();
 		#[cfg(feature = "json")]
 		app.install_types::<MetaLayout>();
 		core::mem::take(app.world_mut())
@@ -551,22 +581,42 @@ mod test {
 		}
 	}
 
-	/// The shipped `<SiteLayout>` shell, used as a no-code site's layout template,
-	/// lands the transcluded route body inside its `<main>` (below the header
-	/// chrome) with no relay `<slot/>`: the middleware routes the body as
-	/// SiteLayout's default-slot child, which forwards into its own default slot.
-	/// Regression for a bare-`<slot/>` relay that leaked the body above the header.
+	/// A chrome template used as a layout lands the transcluded route body
+	/// inside its `<main>` (below the header chrome) with no relay `<slot/>`:
+	/// the middleware routes the body as its default-slot child, which forwards
+	/// into its own default slot. Regression for a bare-`<slot/>` relay that
+	/// leaked the body above the header.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn site_layout_routes_body_into_main() {
+	async fn chrome_template_routes_body_into_main() {
 		let mut world = router_world();
-		// SiteLayout's Header/RouteHead read the site name off PackageConfig.
 		world.init_resource::<PackageConfig>();
-		let root = document_root(&mut world, "<SiteLayout/>").await;
+		let root = document_root(&mut world, "<ChromeShell/>").await;
 
 		let html = get(&mut world, root, "").await;
 		// the body sits inside <main>, not leaked above the header.
 		assert_within_main(&html, "page body");
+	}
+
+	/// The site's shape: a layout document composing its chrome on the page
+	/// shell, its `<slot/>` inside a `<main>` of the shell's content, takes
+	/// the body there.
+	///
+	/// REGRESSION: the body joined the shell's own content, filling the
+	/// shell's body slot after the footer, so every page of a site rendered
+	/// outside its `<main>`.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_document_nests_its_slot_in_the_shell() {
+		let mut world = router_world();
+		let root = document_root(
+			&mut world,
+			"<AppShell flow=ShellFlow::Document><header>chrome</header><div><main><slot/></main></div><footer>foot</footer></AppShell>",
+		)
+		.await;
+		let html = get(&mut world, root, "").await;
+		let main = html.find("<main>").unwrap();
+		html[main..].xpect_starts_with("<main><p>page body</p></main>");
 	}
 
 	/// The body must land inside the layout's `<main>` rather than above the
@@ -578,20 +628,20 @@ mod test {
 		(body_at > main_open && body_at < main_close).xpect_true();
 	}
 
-	/// The shipped `Layout.bsx` idiom verbatim: a leading comment then
-	/// `<SiteLayout>` carrying slotted children that override named slots. The
-	/// leading comment makes the layout document *multi-root*, so `<SiteLayout>`
-	/// builds one level below the layout root (a tag-less wrapper). The transcluded
-	/// body must still reach SiteLayout's default `<main>` slot (the wrapper
+	/// A layout document's idiom: a leading comment then the chrome template
+	/// carrying slotted children that override named slots. The leading
+	/// comment makes the layout document *multi-root*, so the template builds
+	/// one level below the layout root (a tag-less wrapper). The transcluded
+	/// body must still reach its default `<main>` slot (the wrapper
 	/// forwards its default content into its lone template-invocation child) *and*
 	/// the slotted children fill their named slots, all in one resolution pass.
 	/// Regression for the body leaking into the head widget's default `<slot/>` (or
 	/// going unconsumed) when a nested widget exposed a competing default slot.
-	const SLOTTED_LAYOUT_BSX: &str = "<!-- layout -->\n<SiteLayout>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<div slot=\"sidebar\">\"custom rail\"</div>\n</SiteLayout>";
+	const SLOTTED_LAYOUT_BSX: &str = "<!-- layout -->\n<ChromeShell>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<div slot=\"sidebar\">\"custom rail\"</div>\n</ChromeShell>";
 
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn site_layout_slotted_idiom_routes_body_and_slots() {
+	async fn chrome_template_slotted_idiom_routes_body_and_slots() {
 		let mut world = router_world();
 		world.init_resource::<PackageConfig>();
 		let root = document_root(&mut world, SLOTTED_LAYOUT_BSX).await;
@@ -606,10 +656,10 @@ mod test {
 		assert_within_main(&html, "page body");
 	}
 
-	/// The doubly-nested multi-root case: the `Layout.bsx` idiom (a leading comment
-	/// before `<SiteLayout>`) wrapping the shipped `<SiteLayout>`, which itself is
-	/// multi-root (its `<!DOCTYPE html>` sits before `<html>`). So `<html>` builds
-	/// two tag-less wrappers below the layout root, and the transcluded body must
+	/// The doubly-nested multi-root case: a leading comment before the chrome
+	/// template, whose shell is itself multi-root (its `<!DOCTYPE html>` sits
+	/// before `<html>`). So `<html>` builds at least two tag-less wrappers
+	/// below the layout root, and the transcluded body must
 	/// still anchor at `<html>` to reach `<main>`'s default slot rather than widen
 	/// its scope into `RouteHead`'s default slot (first in document order). On the
 	/// web that head-leak is merely invisible; on the terminal `<head>` is
@@ -618,7 +668,7 @@ mod test {
 	/// multi-root.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn site_layout_nested_multiroot_routes_body_into_main() {
+	async fn chrome_template_nested_multiroot_routes_body_into_main() {
 		let mut world = router_world();
 		world.init_resource::<PackageConfig>();
 		let root = document_root(&mut world, SLOTTED_LAYOUT_BSX).await;
@@ -639,46 +689,26 @@ mod test {
 			.xpect_contains("page body");
 	}
 
-	/// A layout document's unslotted chrome is the shell's default content,
-	/// landing in `<main>` beside the body, never in a slot a widget of the
-	/// shell left open: `RouteHead`'s once, first in document order, then the
-	/// `Header`'s. An element a head cannot hold ends the head where a
-	/// browser parses the page, taking every later head node into the body.
+	/// A layout document's unslotted chrome is the shell's body content,
+	/// never in a slot a widget of the shell left open: `RouteHead`'s once,
+	/// first in document order, then the `Header`'s. An element a head cannot
+	/// hold ends the head where a browser parses the page, taking every later
+	/// head node into the body.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn unslotted_chrome_lands_in_main() {
+	async fn unslotted_chrome_lands_in_the_body() {
 		for source in [
-			"<SiteLayout><aside data-chrome/></SiteLayout>",
-			"<!-- layout -->\n<SiteLayout>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<aside data-chrome/>\n</SiteLayout>",
+			"<AppShell flow=ShellFlow::Document><Header><MenuButton slot=\"leading\"/></Header><main><slot/></main><aside data-chrome/></AppShell>",
+			"<!-- layout -->\n<AppShell flow=ShellFlow::Document>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<Header><MenuButton slot=\"leading\"/></Header>\n\t<main><slot/></main>\n\t<aside data-chrome/>\n</AppShell>",
 		] {
 			let mut world = router_world();
-			world.init_resource::<PackageConfig>();
 			let root = document_root(&mut world, source).await;
 			let html = get(&mut world, root, "").await;
-			assert_within_main(&html, "data-chrome");
 			assert_within_main(&html, "page body");
-		}
-	}
-
-	/// A layout replacing the shell's header with its own renders on every
-	/// request: the caller's header fills the slot while the shell's default
-	/// one, the slot's fallback, fills its own `nav` in the same pass, and
-	/// whichever lands first the dropped fallback's wirings are moot.
-	#[cfg(feature = "compile")]
-	#[beet_core::test]
-	async fn a_replaced_header_renders() {
-		let mut world = router_world();
-		world.init_resource::<PackageConfig>();
-		let root = document_root(
-			&mut world,
-			r#"<SiteLayout><Header slot="header"><MenuButton slot="leading"/><span slot="title">custom title</span><Link slot="nav" href="/blog">Blog</Link></Header><aside data-chrome/></SiteLayout>"#,
-		)
-		.await;
-		for _ in 0..3 {
-			let html = get(&mut world, root, "").await;
-			html.as_str().xpect_contains("custom title");
-			assert_within_main(&html, "data-chrome");
-			assert_within_main(&html, "page body");
+			let body = html.find("<body").unwrap();
+			let header_end = html.find("</header>").unwrap();
+			let aside = html.find("data-chrome").unwrap();
+			(aside > body && aside > header_end).xpect_true();
 		}
 	}
 
@@ -1012,7 +1042,7 @@ mod test {
 	}
 
 	/// The SSR seed of the `<title>` (what `RouteHead` renders before any document
-	/// sync, and all a static export ever gets) reads the route's meta through a
+	/// sync) reads the route's meta through a
 	/// nested layout, not the intervening layout root.
 	#[cfg(feature = "compile")]
 	#[cfg(feature = "json")]

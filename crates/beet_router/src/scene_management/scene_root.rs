@@ -70,7 +70,7 @@ impl BeetSceneRoot {
 	/// loaded.
 	///
 	/// Resource removal is scoped by [`SceneResource::root`], never global: a
-	/// non-scene build root (a `serve`/`export-static` entry, which carries no
+	/// non-scene build root (a `serve`/`check` entry, which carries no
 	/// [`BeetSceneRoot`]) owns its resources for the process lifetime, and must not
 	/// lose them when a scene swaps underneath it.
 	pub fn despawn_all(world: &mut World) {
@@ -240,7 +240,7 @@ mod test {
 
 	/// Resource teardown is scoped to the roots being despawned: a resource
 	/// declared by a build root that is *not* a [`BeetSceneRoot`] (a `serve` /
-	/// `export-static` entry) survives a scene swap. A global sweep would take it,
+	/// `check` entry) survives a scene swap. A global sweep would take it,
 	/// leaving the host entry without the config it declared.
 	#[beet_core::test]
 	async fn despawn_scene_keeps_other_roots_resources() {

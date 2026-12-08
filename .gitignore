@@ -23,10 +23,8 @@ site/runtime/
 **/.beet/pds
 **/.beet/pds.lock
 out.txt
-examples/beetmania/dist
 # the ml examples' model, seeded once from HuggingFace (`Bert::seed`)
 examples/ml/minilm
-site/dist
 examples/thread/thread/
 examples/thread/thread_*/
 examples/router/router_serde.json

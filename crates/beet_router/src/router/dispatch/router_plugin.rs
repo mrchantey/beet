@@ -197,11 +197,10 @@ impl Plugin for RouterPlugin {
 					// rendered from the page's own `DocMeta`
 					ArticleHeader,
 					YouTubeEmbed,
-					// the shipped document shell a no-code site wraps its pages in,
-					// requested with `<SiteLayout>`.
-					SiteLayout,
-					// its chrome-free twin, for an app that wants the theme and
-					// nothing else: `<Router {Layout(Template("AppShell"))}>`.
+					// the page shell a layout wraps its pages in, an app's as it
+					// stands (`<Router {Layout(Template("AppShell"))}>`) and a
+					// site's under its own chrome
+					// (`<AppShell flow=ShellFlow::Document>`)
 					AppShell,
 					// the machine-readable faces of a site, each an opt-in static
 					// route scoped by where it is declared
@@ -254,8 +253,7 @@ impl Plugin for RouterPlugin {
 				// answering a 301
 				Redirect,
 			)>()
-			// the redirect's target as plain data, read by dispatch and by
-			// the static export's meta-refresh stub
+			// the redirect's target as plain data, read by dispatch
 			.register_type::<RedirectTo>()
 			// the document-field route (`<FieldRoute path=".." field=".."
 			// verb="push"/>`): a typed document action plus the

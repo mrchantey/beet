@@ -18,7 +18,7 @@
 //!
 //! Each check's severity is configurable through the [`RenderDiagnostics`]
 //! resource (a site patches it like `PackageConfig`). The error-level diagnostics
-//! gate `export-static` and `beet check`.
+//! gate `beet check` and `export-pdf`.
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -35,7 +35,7 @@ pub enum DiagnosticSeverity {
 	Off,
 	/// A warning: logged, but does not fail a gated entry point.
 	Warn,
-	/// An error: logged and fails `export-static`/`beet check` with a non-zero exit.
+	/// An error: logged and fails `beet check` with a non-zero exit.
 	#[default]
 	Error,
 }
@@ -215,7 +215,7 @@ impl Diagnostic {
 	}
 
 	/// Whether this is an [`Error`](DiagnosticSeverity::Error)-level diagnostic, ie one that
-	/// gates `export-static`/`beet check`.
+	/// gates `beet check`.
 	pub fn is_error(&self) -> bool {
 		self.severity == DiagnosticSeverity::Error
 	}

@@ -61,7 +61,7 @@ impl Default for ScheduledJobBlock {
 /// The lambda a schedule invokes: the source half of the [`Invokers`]
 /// relationship, on the [`ScheduledJobBlock`] entity, targeting a declaration
 /// carrying a [`LambdaBlock`]. Authored in markup as `{InvokeTarget($rollup)}`
-/// beside a `<LambdaJobBlock bx:ref="rollup"/>`.
+/// beside a `<LambdaBlock bx:ref="rollup" http=false/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component)]
 #[relationship(relationship_target = Invokers)]

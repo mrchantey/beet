@@ -212,7 +212,6 @@ impl RoutesDir {
 			ChildOf(dir),
 			route::new(path.as_str(), ScenePage::new(document.clone())),
 			HttpMethod::Get,
-			ExportStrategy::Static,
 			// a page is user facing, so it carries `PageRoute` and appears in
 			// the nav
 			PageRoute,

@@ -206,7 +206,7 @@ fn build_and_resolve(
 			// root template built (clobbering the root's `Children`, or nesting
 			// the content under a tag-less wrapper when the document is
 			// multi-root), then resolve.
-			anchor_pre_slot_children(world, root, pre_slot_children);
+			anchor_pre_slot_children(world, root, pre_slot_children)?;
 			SlotTarget::resolve_all(world, root)
 		}
 	});
@@ -248,10 +248,10 @@ fn root_slot_children(world: &World, root: Entity) -> Vec<Entity> {
 /// same anchoring once an async include settles.
 ///
 /// The root template may build in two ways that strand pre-added slot children:
-/// - a template-invocation root (`<SiteLayout/>`) whose body lowers to
+/// - a template-invocation root (`<AppShell/>`) whose body lowers to
 ///   `children!`/`Children::spawn` *sets* the root's [`Children`], detaching them
 ///   (Bevy drops the [`ChildOf`] rather than despawning);
-/// - a multi-root document (eg a leading `<!-- comment -->` before `<SiteLayout>`)
+/// - a multi-root document (eg a leading `<!-- comment -->` before `<AppShell>`)
 ///   builds the content under a tag-less wrapper below the root (one level per
 ///   multi-root layer, which can nest), so a child of the root sits in a
 ///   *different composition scope* than the content's `<slot>`s and never matches.
@@ -260,11 +260,32 @@ fn root_slot_children(world: &World, root: Entity) -> Vec<Entity> {
 /// resolved by [`content_root`] (the built [`Element`], however many tag-less
 /// wrappers deep). This keeps the portal in the same scope as the layout's slot
 /// targets, matching the additive single-root element-root case.
+///
+/// A root that is a template use whose authored content carries the layout's
+/// own default slot (a site's `<AppShell><main><slot/></main></AppShell>`)
+/// routes that content first, so the slot sits in the document the use built
+/// and the content root reaches it; joined to the use instead, the body would
+/// fill the use's slot beside the content, outside the `<main>` meant for it.
+///
+/// ## Errors
+/// Errors where routing the use's own content fails, as
+/// [`SlotTarget::resolve_all`] does.
 pub(crate) fn anchor_pre_slot_children(
 	world: &mut World,
 	root: Entity,
 	pre_slot_children: &[Entity],
-) {
+) -> Result {
+	if let Some(scope) = authored_scope(world, root, pre_slot_children)
+		&& carries_default_slot(world, scope, pre_slot_children)
+	{
+		// held apart while the use routes its own content, then anchored
+		for &child in pre_slot_children {
+			if let Ok(mut child) = world.get_entity_mut(child) {
+				child.remove::<ChildOf>();
+			}
+		}
+		SlotTarget::resolve_all(world, scope)?;
+	}
 	let content_root = content_root(world, root, pre_slot_children);
 	for &child in pre_slot_children {
 		// skip a child the build consumed (despawned) or already re-homed under the
@@ -276,6 +297,42 @@ pub(crate) fn anchor_pre_slot_children(
 			world.entity_mut(child).insert(ChildOf(content_root));
 		}
 	}
+	Ok(())
+}
+
+/// Whether the content `scope` was authored with, beside `content`, carries
+/// a default [`SlotTarget`] of its own, stopping at a nested scope, whose
+/// slots are its own.
+fn carries_default_slot(
+	world: &World,
+	scope: Entity,
+	content: &[Entity],
+) -> bool {
+	fn carries(world: &World, entity: Entity) -> bool {
+		let entity_ref = world.entity(entity);
+		if entity_ref
+			.get::<SlotTarget>()
+			.is_some_and(|target| target.name.is_none())
+		{
+			return true;
+		}
+		let children = entity_ref.get::<Children>().into_iter().flat_map(Children::iter);
+		// a child routed into this entity's own slots makes it a nested scope
+		let nested = children
+			.clone()
+			.any(|child| world.entity(child).contains::<SlotChild>());
+		!nested && children.into_iter().any(|child| carries(world, child))
+	}
+	world
+		.entity(scope)
+		.get::<Children>()
+		.into_iter()
+		.flat_map(Children::iter)
+		.filter(|child| {
+			!content.contains(child)
+				&& world.entity(*child).contains::<SlotChild>()
+		})
+		.any(|child| carries(world, child))
 }
 
 /// The entity a layout's `<slot>`s live under: the root if it built an
@@ -296,8 +353,8 @@ pub(crate) fn anchor_pre_slot_children(
 /// the body inside that element — a SIBLING of the slot it belongs in.
 ///
 /// A template use already holding authored slot content is the scope the
-/// content joins first, as one more child of the use (`<SiteLayout><Analytics/>
-/// </SiteLayout>` takes the body beside `<Analytics/>`), so the two fill the
+/// content joins first, as one more child of the use (`<AppShell><Footer/>
+/// </AppShell>` takes the body beside `<Footer/>`), so the two fill the
 /// layout's default slot together rather than racing for it from two scopes.
 ///
 /// The content anchored, `content`, is never its own content root: a use site

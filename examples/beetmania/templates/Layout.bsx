@@ -1,10 +1,10 @@
 <!--
-The document layout wrapping every route: a thin use of the shipped <SiteLayout>
-shell, which carries the full beet chrome (head/header/sidebar/footer + the body
-`page` + color-scheme class). The layout middleware transcludes each route's body
-in as SiteLayout's default-slot child, so it lands in <main> with no relay here;
-<Wasm/> appends to the head chrome, the `nav` links name this site's own
-sections, and the sidebar override excludes the `export` route.
+The document layout wrapping every route: the site's chrome, its header, nav
+rail and footer, composed on the crate's page shell, `<AppShell>` in its
+document flow, which owns only the document itself (the route's head and the
+body's `page` + color-scheme class). The layout middleware transcludes each
+route's body into the `<slot/>` inside `<main>`, and the `nav` links name this
+site's own sections.
 
 <Wasm/> is what makes a served page a launch, where the page needs one: the
 browser boots the runtime the package declares on this same entry (`main.bsx`
@@ -14,10 +14,21 @@ page's world runs in the tab and its event scripts (`routes/counter.bsx`) run
 on click. A page holding nothing a live world runs, the guides, the recipes
 and the posts, ships no loader at all.
 -->
-<SiteLayout>
+<AppShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
-	<Link slot="nav" href="/recipes" variant=ButtonVariant::Text>Recipes</Link>
-	<Link slot="nav" href="/guides" variant=ButtonVariant::Text>Guides</Link>
-	<Link slot="nav" href="/blog" variant=ButtonVariant::Text>Almanac</Link>
-	<RouteSidebar home=false exclude={["export"]} slot="sidebar"/>
-</SiteLayout>
+	<Header>
+		<MenuButton slot="leading"/>
+		<Link slot="nav" href="/recipes" variant=ButtonVariant::Text>Recipes</Link>
+		<Link slot="nav" href="/guides" variant=ButtonVariant::Text>Guides</Link>
+		<Link slot="nav" href="/blog" variant=ButtonVariant::Text>Almanac</Link>
+		<RepositoryLink slot="nav"/>
+		<ColorSchemeToggle slot="nav"/>
+	</Header>
+	<div class="container">
+		<RouteSidebar home=false/>
+		<main>
+			<slot/>
+		</main>
+	</div>
+	<Footer/>
+</AppShell>

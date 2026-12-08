@@ -721,19 +721,6 @@ fn render_console_emits_panel() {
 	});
 }
 
-#[cfg(feature = "net")]
-#[beet_core::test]
-fn analytics_emits_script() {
-	let mut world = world_ext::ui_world();
-	let root = world.spawn_template(rsx! { <Analytics/> }).unwrap().id();
-	world
-		.entity(root)
-		.get::<Element>()
-		.unwrap()
-		.tag()
-		.xpect_eq("script");
-}
-
 #[beet_core::test]
 fn page_break_emits_page_break_class() {
 	let mut world = world_ext::ui_world();

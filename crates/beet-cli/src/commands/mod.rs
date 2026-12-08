@@ -5,9 +5,8 @@ mod build_runtimes;
 mod check;
 mod compile;
 mod edits;
-mod entry;
+mod package_arg;
 mod export_pdf;
-mod export_static;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
 #[cfg(feature = "qrcode")]
@@ -31,9 +30,8 @@ pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
 pub use edits::*;
-pub(crate) use entry::*;
+pub(crate) use package_arg::*;
 pub use export_pdf::*;
-pub use export_static::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
 pub use run_wasm::*;
@@ -57,7 +55,6 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<Publish>()
 			.register_type::<EditsList>()
 			.register_type::<EditsDiscard>()
-			.register_type::<ExportStatic>()
 			.register_type::<RunWasm>()
 			.register_type::<BuildWasm>()
 			.register_type::<BuildWasmAction>()

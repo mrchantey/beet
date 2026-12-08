@@ -7,7 +7,7 @@ use beet_net::prelude::*;
 /// where it is declared, beside the
 /// [`AnalyticsMiddleware`](crate::prelude::AnalyticsMiddleware) it feeds.
 ///
-/// The client (the `<Analytics/>` script) posts page views (on load, a
+/// The client (a page's beacon script) posts page views (on load, a
 /// heartbeat that slows with the page's age, and `pagehide`) plus click / scroll
 /// / error events. Every post of a page view carries its `page_view_id`, and
 /// compaction keeps the newest, so the final duration lands even when the server

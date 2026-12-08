@@ -169,8 +169,8 @@ pub(crate) struct ServerIslandsRoute;
 /// at [`IslandScript::src`].
 ///
 /// Declared once at a router's root, like [`Sitemap`]. A glob with no
-/// [`PageRoute`], so the sitemap, the route index, syndication and static
-/// export never list it. A path no page matches, or a page with no island of
+/// [`PageRoute`], so the sitemap, the route index and syndication never list
+/// it. A path no page matches, or a page with no island of
 /// that name, is a `404`.
 #[template]
 pub fn ServerIslands() -> impl Bundle {
@@ -790,31 +790,6 @@ mod test {
 		html(&mut world, router, "/_server-islands/late")
 			.await
 			.xpect_contains("<span>arrived</span>");
-	}
-
-	/// Static export writes the placeholder and never walks the island route.
-	#[beet_core::test]
-	async fn static_export_writes_the_placeholder() {
-		let (mut world, router) = site(&default());
-		let out = BlobStore::temp();
-		let store = out.clone();
-		let written = world
-			.run_async_then(async move |world| {
-				StaticExport::export(&world, router, &store).await
-			})
-			.await
-			.unwrap();
-		written
-			.iter()
-			.any(|path| path.starts_with(ServerIsland::PREFIX))
-			.xpect_false();
-		out.get(&fwd_path!("blog/post/index.html"))
-			.await
-			.unwrap()
-			.xmap(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
-			.xpect_contains("<beet-island name=\"visits\" data-beet-fx")
-			.xnot()
-			.xpect_contains("post visits");
 	}
 
 	/// In markup the tag's children are its content and a `slot="fallback"`

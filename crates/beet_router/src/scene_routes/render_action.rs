@@ -146,9 +146,7 @@ where
 }
 
 /// A static page from a no-argument handler `fn() -> impl Bundle`. The
-/// handler runs fresh each request
-/// (nothing is cached at serve time); static export is governed separately by
-/// [`ExportStrategy`].
+/// handler runs fresh each request (nothing is cached at serve time).
 pub fn fixed_func_route<Func, B>(
 	path: &str,
 	handler: Func,

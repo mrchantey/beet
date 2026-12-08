@@ -18,6 +18,61 @@
         {
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
+            "$type": "pub.leaflet.blocks.blockquote",
+            "facets": [
+              {
+                "features": [
+                  {
+                    "$type": "pub.leaflet.richtext.facet#bold"
+                  }
+                ],
+                "index": {
+                  "byteEnd": 22,
+                  "byteStart": 0
+                }
+              },
+              {
+                "features": [
+                  {
+                    "$type": "pub.leaflet.richtext.facet#code"
+                  }
+                ],
+                "index": {
+                  "byteEnd": 229,
+                  "byteStart": 170
+                }
+              },
+              {
+                "features": [
+                  {
+                    "$type": "pub.leaflet.richtext.facet#link",
+                    "uri": "https://beet.org/docs/scenes"
+                  }
+                ],
+                "index": {
+                  "byteEnd": 352,
+                  "byteStart": 346
+                }
+              },
+              {
+                "features": [
+                  {
+                    "$type": "pub.leaflet.richtext.facet#link",
+                    "uri": "https://beet.org/docs/scripts"
+                  }
+                ],
+                "index": {
+                  "byteEnd": 364,
+                  "byteStart": 357
+                }
+              }
+            ],
+            "plaintext": "Update, December 2026. The verb model this post explores has since been retired. A page's state is a document its elements bind to, and its behavior is event scripts, ie bx:onclick=\"target.with_field('count', count => count + 1)\", run sandboxed in QuickJS on every surface, so a page is no longer limited to the verbs a client library ships. See scenes and scripts for how it works today."
+          }
+        },
+        {
+          "$type": "pub.leaflet.pages.linearDocument#block",
+          "block": {
             "$type": "pub.leaflet.blocks.text",
             "plaintext": "Writing a metaframework can be surprisingly straightforward: Start with an unmet need, and copy-pasta the best modern patterns and principles that align with this need. So far the web layer of beet has been entirely based on Astro which is taking the web dev world by storm with a single principle:"
           }

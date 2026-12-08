@@ -14,7 +14,7 @@ use beet::prelude::*;
 /// beet compile examples/beetmania --branch=dev
 /// beet compile site --update
 /// ```
-#[action(route = "compile/*entry")]
+#[action(route = "compile/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Compile(
@@ -44,7 +44,7 @@ pub async fn Compile(
 /// ```sh
 /// beet release site
 /// ```
-#[action(route = "release/*entry")]
+#[action(route = "release/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Release(
@@ -68,7 +68,7 @@ pub async fn Release(
 /// ```sh
 /// beet publish site --as-home --dry-run
 /// ```
-#[action(route = "publish/*entry")]
+#[action(route = "publish/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn Publish(
@@ -108,14 +108,14 @@ pub(crate) struct CompileRun {
 }
 
 impl CompileRun {
-	/// The package whose entry the request's `entry` names, an entry or the
+	/// The package the request's `package` names, an entry or the
 	/// directory holding one.
 	pub(crate) async fn of_request(
 		cx: &ActionContext<RequestParts>,
 		branch: Option<BranchName>,
 		dry_run: bool,
 	) -> Result<Self> {
-		let entry = FwdPath::new(crate::commands::entry_arg(&cx.input)?)?;
+		let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 		Self::new(cx, &entry, branch, dry_run).await
 	}
 

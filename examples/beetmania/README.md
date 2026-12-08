@@ -15,8 +15,8 @@ beet serve --server=tui
 # every command the entry declares
 beet --help
 
-# static export to dist/ (a dev command, run from the workspace root)
-beet export-static examples/beetmania
+# lint every page (a dev command, run from the workspace root)
+beet check examples/beetmania
 
 # the browser boots the same entry from the served page (see Layout.bsx),
 # on the browser runtime this builds into runtime/beet-ui/browser (run from the workspace root)
@@ -36,7 +36,7 @@ beetmania/
   derived/       the blog's standard.site index, written by `social/publish`
 ```
 
-There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the app root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab. Static export is a separate dev command, `beet export-static <site-dir>`.
+There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the app root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab.
 
 ## The served site
 
@@ -56,7 +56,7 @@ The site is the router under the `serve` command:
 - The servers own the route: `HttpServer`, `TuiServer`, `SshTuiServer` and `DomServer` are transport components, and `--server` selects which boot, so the same markup serves every target with no host binary. A server a binary cannot boot (`SshTuiServer` in a lean build, `HttpServer` in the browser) boots nothing there and the entry keeps its shape.
 - `<Router>` is the `beet_router` dispatch component, the servers' child, and a url space of its own: its pages are rooted at `/` however deep the command, and no request reaches a sibling command.
 - `<ServeBlobs prefix="package"/>` publishes the site's own directory read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`.
-- `<PackageConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the compile-time version, untouched. It produces no markup.
+- `<PackageConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html edge-cacheable, purged by every deploy and `sync`), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.
 - `Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body transcludes into the default `<slot/>` of that document, instantiated around it per request. Declared on a child route instead, it nests inside its ancestors', which is how the blog wears `templates/ArticleLayout.bsx`.
@@ -74,7 +74,7 @@ All interpolation is reactive and source-prefixed with `@` (the canonical gramma
 
 HTML responses render with the bindings settled, while live targets (the terminal today) keep syncing them continuously.
 
-The same site renders on the web (a full HTML document), in the terminal (charcell with the same style rules), and exports statically, all through the standard router pipeline.
+The same site renders on the web (a full HTML document), in the terminal (charcell with the same style rules), all through the standard router pipeline.
 
 ## One counter, three targets
 
@@ -82,7 +82,6 @@ The same site renders on the web (a full HTML document), in the terminal (charce
 
 - **Terminal (in-process):** `beet serve --server=tui` drives the same `@doc:count` and event scripts natively through the document sync, the count repainting in charcell on each click.
 - **Web (the browser runtime):** `beet serve --server=http` serves the page as its first paint, and the `<Wasm route="serve"/>` in `templates/Layout.bsx` boots the wasm `beet` binary on this same entry, read through `/package`, dispatching `serve` under `--server=dom` and opening at the page's own url. The tab then runs the page's world: a click reaches the button's entity through the DOM binding, its `bx:onclick` script runs in the sandboxed iframe backend, and the bound count repaints in place with no network round-trip. Until it boots, the served page is inert.
-- **Static export:** `beet export-static examples/beetmania` writes the page with its bindings settled to the initial state, the correct first paint.
 
 There is no framework tier between SSR and the world: below wasm the page is plain HTML and CSS, and above it the browser is one more beet runtime, launched by the page.
 

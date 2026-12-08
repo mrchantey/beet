@@ -95,16 +95,15 @@ impl ActionNode {
 	/// fully static path answering `GET`, and not a draft in a production
 	/// build.
 	///
-	/// The ONE visibility predicate a static export, a sitemap, a feed and a
-	/// search index share, so a site can never export a page it does not list
-	/// or list one it does not export.
+	/// The ONE visibility predicate a sitemap, a feed, a search index and the
+	/// pdf export share, so a site never prints a page it does not list.
 	/// [`Unlisted`](beet_ui::prelude::RouteVisibility::Unlisted) pages pass
-	/// here — they serve and export like any other — and each syndication route
+	/// here, since they serve like any other, and each syndication route
 	/// drops them itself with [`RouteMeta::is_listed`].
 	///
 	/// [`PageRoute`]: crate::prelude::PageRoute
 	// Takes the metadata rather than reading it, so the same predicate serves a
-	// `&World` caller (static export) and a `Query` one (the syndication
+	// `&World` caller (the pdf export) and a `Query` one (the syndication
 	// routes). std-only: `RouteMeta` is a beet_ui type, and a no_std router has
 	// no scene pipeline to render a page with.
 	#[cfg(feature = "std")]

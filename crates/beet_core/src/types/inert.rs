@@ -12,7 +12,7 @@ use crate::prelude::*;
 /// is deliberate. A plain system is not reached and keeps running unless it
 /// filters on the marker.
 ///
-/// A render only build inserts it on its root (`check`, `export-static`, the
+/// A render only build inserts it on its root (`check`, `export-pdf`, the
 /// wasm Worker), as does the scene editor on the preview it takes input on as
 /// selection.
 ///

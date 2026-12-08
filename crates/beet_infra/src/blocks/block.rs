@@ -225,3 +225,27 @@ mod test {
 		world.flush();
 	}
 }
+
+/// `bootstrap` with the servers a deployed compute boots where it names
+/// none: http, and the ssh terminal where the block serves one. A launch
+/// naming no `--server` starts every server its entry declares, a local
+/// terminal among them, which a box or a function has no use for.
+#[cfg(any(
+	feature = "lambda_block",
+	feature = "fargate_block",
+	feature = "lightsail_block"
+))]
+pub(crate) fn deployed_servers(
+	bootstrap: &BootstrapConfig,
+	ssh: bool,
+) -> BootstrapConfig {
+	BootstrapConfig {
+		server: bootstrap.server.clone().or_else(|| {
+			Some(ServerFilter::new(match ssh {
+				true => "http,ssh",
+				false => "http",
+			}))
+		}),
+		..bootstrap.clone()
+	}
+}

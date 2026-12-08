@@ -11,7 +11,7 @@ assets` first, so the files the site borrows and derives are in the tree it
 releases.
 
 This is `lambda` with the block swapped for a long-running VM: the deploy/sync/
-watch shape and the served content are identical (see `crates/beet_extra/src/infra`).
+watch shape and the served content are identical.
 
 ## Usage
 
@@ -29,7 +29,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 	<RequireCfg cfg="feature:infra && feature:extra"/>
 	<Stack app_name="lightsail" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
-			<LightsailSiteBlock exec_route="serve"/>
+			<LightsailBlock exec_route="serve"/>
 			<!-- the public repo every release is published into -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
 			<!-- the ssh authority the box trusts, before the apply that boots it -->

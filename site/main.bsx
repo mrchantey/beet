@@ -5,8 +5,8 @@ from the `site/` directory (`cd site && beet serve --server=http`), and the
 deployed Lightsail box loads the same entry from the release its deploy
 published into the package store, which its bootstrap pointer names at every
 start.
-The workspace commands that take an entry as an argument (`beet check site`,
-`beet export-static site`) load it from the workspace root.
+The workspace commands that take a package as an argument (`beet check site`,
+`beet export-pdf site`) load it from the workspace root.
 
 The root is a one-shot `<CliServer always=true {CallOnReady}>`
 dispatcher whose `Router` is its child, so the entry is a set of commands and the
@@ -78,8 +78,7 @@ scripts.
 the site, and `<RssFeed/>` the blog's. They are ordinary static routes scoped by
 where they sit, so the first three cover the whole url space while the feed,
 declared inside `<Route path="blog">`, serves at `/blog/rss.xml` and carries the
-posts alone. Being ordinary routes they serve live and static-export as files
-with no special casing. `<SocialCards/>` beside them draws a link preview for
+posts alone. `<SocialCards/>` beside them draws a link preview for
 every page the sitemap lists, a derived png per page under `assets/og` that
 each page's head names as its `og:image`.
 
@@ -138,7 +137,7 @@ is made, as a warning, as it does a stale one: the next `<Derive/>` makes it.
 This same file loads in the deployed binary (`beet-site-server`, the
 `linux-x64` runtime the `<Package>` declares, built `--no-default-features`
 with the features it names), which never compiled the deploy stack: the
-`<Fragment bx:cfg="feature:infra && feature:extra">` inside the `<Stack>`
+`<Fragment bx:cfg="feature:infra">` inside the `<Stack>`
 excludes the deploy machinery before the build walk, so none of its tags resolve
 and none of it is linked or touched. What is left in its place is a tombstone
 per route it hosted, so those report the condition that excluded them rather
@@ -393,7 +392,6 @@ binary serves the records and the comments (`atproto`).
 		title="Beet"
 		app_name="beet-site"
 		description="An Atmospheric OS for homegrown tech"
-		version="0.0.9"
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>
 	<!-- the logo, drawn in the theme's tones by `scripts/logo.js` (the
@@ -535,11 +533,11 @@ binary serves the records and the comments (`atproto`).
 	     Cloudflare token as the MINT token, rolled on the dashboard for the
 	     run and kept nowhere. Built with `atproto` so the social app's policy
 	     renders too -->
-	<AwsDeployCredential bx:cfg="feature:infra && feature:extra"/>
-	<CloudflareDeployCredential bx:cfg="feature:infra && feature:extra"/>
+	<AwsDeployCredential bx:cfg="feature:infra"/>
+	<CloudflareDeployCredential bx:cfg="feature:infra"/>
 	<!-- beet's own AWS account, a member of the Organization the AWS
 	     deploy credential lives and deploys in, in the region above -->
-	<AwsAccount name="beet" bx:cfg="feature:infra && feature:extra"/>
+	<AwsAccount name="beet" bx:cfg="feature:infra"/>
 	<!-- the stage stack, under the `site` prefix so its verbs read
 	     `site/deploy` beside `shared/deploy` and `social/deploy`: every
 	     resource the running site needs, then the verbs that provision them
@@ -573,14 +571,27 @@ binary serves the records and the comments (`atproto`).
 			     binary reads it by `bx:ref`. -->
 			<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY" note="ssh host key of the site box: every stage presents one fingerprint"/>
 			<!-- everything from here down is the deploy machinery, absent from the lean binary -->
-			<Fragment bx:cfg="feature:infra && feature:extra">
-			<!-- the block + its build artifact share one entity (the deploy pairs them);
-			     the box alone is granted read on the host key -->
-			<LightsailBeetSiteBlock {ReadsSecrets([$ssh_host_key])}/>
+			<Fragment bx:cfg="feature:infra">
+			<!-- the box: one `small_3_0` (2 GB, a known monthly price, no load
+			     balancer) running the release the stack serves, http behind
+			     Caddy and the beet ssh terminal on 22, its own sshd moved to
+			     2222. It alone is granted read on the host key. Each record is
+			     published by the one stage it names, so a `dev` deploy never
+			     touches the production apex: the http names proxied and
+			     edge-cached, ssh on the DNS-only `app` names, since Cloudflare
+			     does not proxy raw TCP. -->
+			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {ReadsSecrets([$ssh_host_key])}>
+				<DnsRecord authority="beet.org" proxied=true stage="prod"/>
+				<DnsRecord authority="www.beet.org" proxied=true stage="prod"/>
+				<DnsRecord authority="app.beet.org" stage="prod"/>
+				<DnsRecord authority="dev.beet.org" proxied=true stage="dev"/>
+				<DnsRecord authority="app.dev.beet.org" stage="dev"/>
+			</LightsailBlock>
 			<!-- the box is replaceable, so it owns no durable timer: the rollup runs
-			     as an invoke-only lambda the schedule calls at 03:00 UTC, booting the
-			     `jobs` verb of this same document. -->
-			<LambdaJobBlock bx:ref="rollup_fn" label="rollup" exec_route="jobs"/>
+			     as an invoke-only lambda (no url, no gateway) the schedule calls
+			     at 03:00 UTC, booting the `jobs` verb of this same document, given
+			     the service maximum since a sweep is not a request. -->
+			<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
 			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
 			<!-- 💡 what a deploy DOES, as an ordered group rather than a route: the
 			     `deploy` verb `<DeployRoutes/>` spawns runs this list forward. -->
@@ -641,7 +652,7 @@ binary serves the records and the comments (`atproto`).
 			</Fragment>
 		</Stack>
 	</Route>
-	<Route path="shared" bx:cfg="feature:infra && feature:extra">
+	<Route path="shared" bx:cfg="feature:infra">
 		<!-- the stage rides the `Stack` COMPONENT, so it is correct in every
 		     binary, including the lean one where the verbs around it are inert -->
 		<Stack stage="shared">
@@ -690,7 +701,7 @@ binary serves the records and the comments (`atproto`).
 	     route needs the binary that links the block: an infra build without
 	     `atproto` would spawn the tag as nothing and deploy an empty
 	     stack green. -->
-	<Route path="social" bx:cfg="feature:infra && feature:extra && feature:atproto">
+	<Route path="social" bx:cfg="feature:infra && feature:atproto">
 		<Stack app_name="beet-social">
 			<!-- a deploy is the apply alone, and the teardown that read
 			     backwards, since this stack owns nothing outside terraform. The
@@ -742,11 +753,11 @@ binary serves the records and the comments (`atproto`).
 	     source of record for site/assets, so tearing down stays per stack.
 	     Gated by the most restrictive target's features, `social`'s, else a
 	     build without `atproto` would fail the load on a missing target. -->
-	<Route path="all" bx:cfg="feature:infra && feature:extra && feature:atproto" {RouteMatrix{prefixes:["site","shared","social"], routes:["validate","plan","deploy"]}}/>
+	<Route path="all" bx:cfg="feature:infra && feature:atproto" {RouteMatrix{prefixes:["site","shared","social"], routes:["validate","plan","deploy"]}}/>
 	<!-- the zone is the unit, so its audit belongs to no stack: every record
 	     the stacks above declare is accounted for under `Zone` scope, and what
 	     remains below is only what NOTHING in this entry declares. -->
-	<Route path="audit" bx:cfg="feature:infra && feature:extra" {ExchangeSequence}>
+	<Route path="audit" bx:cfg="feature:infra" {ExchangeSequence}>
 		<ZoneAudit scope="Zone" allowed={[
 			{name:"beet.org", record_type:"TXT",
 				reason:"google search console domain verification, hand-created"},

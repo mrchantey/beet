@@ -135,8 +135,8 @@ impl SyndicationQuery<'_, '_> {
 		root: &FwdPath,
 	) -> Result<Vec<SyndicationPage>> {
 		let tree = self.trees.get(entity)?;
-		// a draft is invisible in production exactly as it is to dispatch and
-		// to static export; the syndication routes additionally drop every
+		// a draft is invisible in production exactly as it is to dispatch;
+		// the syndication routes additionally drop every
 		// page that is not public, the unlisted (which serve but are
 		// advertised nowhere) and a draft in every build.
 		let is_prod = BootstrapConfig::get().is_prod();

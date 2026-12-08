@@ -12,11 +12,11 @@ use beet::prelude::*;
 /// ```sh
 /// beet edits/list examples/ui/scene_editor.bsx
 /// ```
-#[action(route = "edits/list/*entry")]
+#[action(route = "edits/list/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn EditsList(cx: ActionContext<RequestParts>) -> Result<String> {
-	let entry = FwdPath::new(crate::commands::entry_arg(&cx.input)?)?;
+	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let linked = PackageEdits::open(&cx, &entry).await?;
 	let edits = linked.edits()?;
 	if edits.0.is_empty() {

@@ -43,7 +43,6 @@ pub fn Sitemap() -> impl Bundle {
 			),
 		),
 		HttpMethod::Get,
-		ExportStrategy::Static,
 	)
 }
 

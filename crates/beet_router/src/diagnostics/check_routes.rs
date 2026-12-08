@@ -1,4 +1,4 @@
-//! The route driver behind `beet check`, `export-static` and the `--watch` dev
+//! The route driver behind `beet check`, `export-pdf` and the `--watch` dev
 //! serve: render every static route's content into a persistent tree, run
 //! [`render_diagnostics`] over it and check its [`DocMeta`] against the
 //! [`DocMetaRules`], and aggregate the results, then, for the
@@ -96,9 +96,8 @@ impl CheckReport {
 	/// loaded entry root, the dev serve one router at a time. [`RouteTree::of`]
 	/// resolves the tree from either.
 	///
-	/// A route is checked when its path is fully static and its method is `GET`
-	/// (mirroring `export-static`), so the scan covers exactly the pages a no-code
-	/// site ships. The [`RenderDiagnostics`] config is read from the world (defaulting
+	/// A route is checked when its path is fully static and its method is `GET`,
+	/// so the scan covers exactly the pages a site serves at a fixed address. The [`RenderDiagnostics`] config is read from the world (defaulting
 	/// when absent); the [`RuleSet`] is re-read per route *after* its build, so a
 	/// `bx:style`/`inline_class!` rule a route registers at build time is matched
 	/// rather than flagged unknown.
@@ -358,7 +357,7 @@ fn package_diagnostics(
 
 /// Whether a route node is a static `GET` page worth scanning: a fully-static
 /// path whose method is `GET` (or unset), and which builds a render tree (a scene
-/// route). Mirrors `export-static`'s selection.
+/// route).
 fn checkable(node: &ActionNode) -> bool {
 	node.path.is_static()
 		&& node
@@ -769,7 +768,7 @@ mod test {
 	/// `check_routes` pass and still renders afterwards: the scan despawns only
 	/// the page it built for the request, never the persistent route node.
 	/// Regression for a boot-time check pass that despawned every route node,
-	/// 500-ing every later serve request and `export-static` with "entity
+	/// 500-ing every later serve request with "entity
 	/// despawned, generation N".
 	#[cfg(feature = "compile")]
 	#[beet_core::test]

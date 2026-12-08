@@ -90,7 +90,7 @@ async fn home_renders_in_layout() {
 		// the `templates/Layout.bsx` doctype leads the document, so the served page
 		// is a standards-mode HTML document
 		.xpect_starts_with("<!DOCTYPE html><html")
-		// the `templates/Layout.bsx` `<SiteLayout>` document wraps the page
+		// the `templates/Layout.bsx` document wraps the page in the shell's head
 		.xpect_contains(r#"<meta charset="UTF-8""#)
 		// the markdown home body, parsed to elements and transcluded into <main>
 		.xpect_contains("The home of the humble beet")

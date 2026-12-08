@@ -406,7 +406,7 @@ impl BootstrapConfig {
 
 	/// Whether this process runs in the [production stage](StageName::PROD),
 	/// the one stage that changes behavior rather than just naming resources (a
-	/// static export drops draft routes there).
+	/// draft route is hidden there).
 	pub fn is_prod(&self) -> bool { self.stage.is_prod() }
 
 	/// The stage as a renderable value, `None` when it is the

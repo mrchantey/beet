@@ -523,6 +523,86 @@ fn quote_txt_value(value: &str) -> String {
 	}
 }
 
+/// A hostname a compute block publishes at its address, declared as a child
+/// of the block, a record in the stack's [`CloudflareZone`]:
+///
+/// ```bsx
+/// <LightsailBlock allow_ssh=true>
+/// 	<DnsRecord authority="example.org" proxied=true stage="prod"/>
+/// 	<DnsRecord authority="dev.example.org" proxied=true stage="dev"/>
+/// </LightsailBlock>
+/// ```
+///
+/// A record naming a [`stage`](Self::stage) is published by that stage
+/// alone, so a `dev` deploy never takes a production name; one naming none
+/// is published by every stage. Read by the block's render through
+/// [`DnsRecords`], after the block's own [`DnsProvider`]s.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct DnsRecord {
+	/// Fully-qualified record name, eg `dev.example.org`.
+	pub authority: SmolStr,
+	/// Proxy through Cloudflare's edge, which caches what the origin allows.
+	/// DNS-only (`false`) where the origin must be reached directly, ie raw
+	/// TCP ssh.
+	pub proxied: bool,
+	/// The one stage that publishes this record, every stage when absent.
+	pub stage: Option<StageName>,
+}
+
+impl DnsRecord {
+	/// The provider this record publishes through.
+	///
+	/// ## Errors
+	/// Errors in a binary built without `cloudflare_dns`, which has no zone
+	/// to publish it into.
+	pub fn provider(&self) -> Result<DnsProvider> {
+		#[cfg(feature = "cloudflare_dns")]
+		return DnsProvider::cloudflare(self.authority.clone())
+			.with_proxied(self.proxied)
+			.xok();
+		#[cfg(not(feature = "cloudflare_dns"))]
+		bevybail!(
+			"`<DnsRecord authority=\"{}\"/>` is a Cloudflare record, and this binary lacks `cloudflare_dns`",
+			self.authority
+		)
+	}
+}
+
+/// The [`DnsRecord`] children of a compute block that its stack's stage
+/// publishes, in declaration order.
+#[derive(SystemParam)]
+pub struct DnsRecords<'w, 's> {
+	stacks: StackQuery<'w, 's>,
+	children: Query<'w, 's, &'static Children>,
+	records: Query<'w, 's, &'static DnsRecord>,
+}
+
+impl DnsRecords<'_, '_> {
+	/// The providers of the records declared beneath `block` that its
+	/// stack's stage publishes.
+	///
+	/// ## Errors
+	/// Errors where a published record has no provider, see
+	/// [`DnsRecord::provider`].
+	pub fn of(&self, block: Entity) -> Result<Vec<DnsProvider>> {
+		let stack = self.stacks.resolve(block);
+		self.children
+			.get(block)
+			.into_iter()
+			.flatten()
+			.filter_map(|child| self.records.get(*child).ok())
+			.filter(|record| {
+				record
+					.stage
+					.as_ref()
+					.is_none_or(|stage| stage == stack.stage())
+			})
+			.map(DnsRecord::provider)
+			.collect()
+	}
+}
+
 /// Ensure the Cloudflare terraform provider is configured. The block stays
 /// empty: the provider authenticates from `CLOUDFLARE_API_TOKEN` in the
 /// environment (inherited by the tofu subprocess), keeping the secret out of

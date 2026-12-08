@@ -114,28 +114,40 @@ impl Plugin for InfraPlugin {
 				),
 			);
 
-		// the compute and failover blocks are Rust-authored (no register_type
-		// yet), but their render systems run wherever they compile.
+		// the container service and the box, authored by tag like the
+		// function, ie `<LightsailBlock allow_ssh=true>`
 		#[cfg(feature = "fargate_block")]
-		app.add_systems(
-			DeployRender,
-			(
-				crate::types::declare::<crate::prelude::FargateBlock>
-					.in_set(DeployRenderSet::Declare),
-				crate::prelude::FargateBlock::render
-					.in_set(DeployRenderSet::Render),
-			),
-		);
+		app.register_type::<crate::prelude::FargateBlock>()
+			.register_type::<crate::prelude::ContainerImage>()
+			.add_systems(
+				DeployRender,
+				(
+					crate::types::declare::<crate::prelude::FargateBlock>
+						.in_set(DeployRenderSet::Declare),
+					crate::prelude::FargateBlock::render
+						.in_set(DeployRenderSet::Render),
+				),
+			);
 		#[cfg(feature = "lightsail_block")]
-		app.add_systems(
-			DeployRender,
-			(
-				crate::types::declare::<crate::prelude::LightsailBlock>
-					.in_set(DeployRenderSet::Declare),
-				crate::prelude::LightsailBlock::render
-					.in_set(DeployRenderSet::Render),
-			),
-		);
+		app.register_type::<crate::prelude::LightsailBlock>()
+			.register_type::<crate::prelude::LightsailNetworking>()
+			.add_systems(
+				DeployRender,
+				(
+					crate::types::declare::<crate::prelude::LightsailBlock>
+						.in_set(DeployRenderSet::Declare),
+					crate::prelude::LightsailBlock::render
+						.in_set(DeployRenderSet::Render),
+				),
+			);
+		// a hostname a compute publishes, declared as the block's child
+		#[cfg(any(
+			feature = "lambda_block",
+			feature = "fargate_block",
+			feature = "lightsail_block",
+			feature = "cloudflare_dns"
+		))]
+		app.register_type::<crate::prelude::DnsRecord>();
 		#[cfg(feature = "cloudflare_dns")]
 		app.add_systems(
 			DeployRender,
@@ -490,6 +502,25 @@ impl Plugin for InfraPlugin {
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 		app.register_type::<crate::prelude::AwsWatch>()
 			.register_type::<crate::prelude::WatchTarget>();
+		// the watch of each compute's default label, ie `<LightsailWatch/>`
+		#[cfg(all(
+			feature = "deploy",
+			feature = "lambda_block",
+			not(target_arch = "wasm32")
+		))]
+		app.install_types::<crate::prelude::LambdaWatch>();
+		#[cfg(all(
+			feature = "deploy",
+			feature = "lightsail_block",
+			not(target_arch = "wasm32")
+		))]
+		app.install_types::<crate::prelude::LightsailWatch>();
+		#[cfg(all(
+			feature = "deploy",
+			feature = "fargate_block",
+			not(target_arch = "wasm32")
+		))]
+		app.install_types::<crate::prelude::FargateWatch>();
 
 		// the full-lifecycle smoke-test action: reads a bucket's `BlobStore` (so
 		// `aws`-gated like the store) and lives in the `actions` module (so

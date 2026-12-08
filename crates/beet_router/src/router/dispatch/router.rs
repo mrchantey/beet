@@ -31,7 +31,7 @@ pub struct Router;
 /// The [`Router`] at or under `root`, the entity a request is dispatched to.
 ///
 /// A built entry root is its *server*, which parks on its boot action rather than
-/// dispatching, so a caller holding that root (static export, pdf export) addresses
+/// dispatching, so a caller holding that root (the pdf export) addresses
 /// the router beneath it. A bare router root resolves to itself.
 ///
 /// Each `Router` is a url space of its own, and an entry can hold several (a
@@ -219,10 +219,6 @@ impl Router {
 /// ie `/blog/foo/?q=1` to `/blog/foo?q=1`: rooted and server-relative like a
 /// [`Redirect`]'s, so it holds on every host. `None` for any other request,
 /// which keeps its usual handling.
-///
-/// A static export never reaches it, since it requests the slashless path of
-/// every route and writes `foo/index.html`, which a static host serves at both
-/// addresses.
 fn slashless_location(request: &Request) -> Option<String> {
 	let url = request.url();
 	(url.has_trailing_slash()
@@ -309,8 +305,8 @@ async fn find_route(
 ///
 /// The dispatch half of the one draft rule
 /// ([`ActionNode::is_public_page`](crate::prelude::ActionNode::is_public_page),
-/// which static export reads for the SSG half), so a draft is invisible in
-/// production however the site is served.
+/// which the sitemap, the feeds and the pdf export read), so a draft is
+/// invisible in production wherever a page is listed or served.
 ///
 /// Takes the stage rather than reading it, both because the caller's read
 /// short-circuits the world roundtrip in dev and because the process stage is
@@ -504,11 +500,11 @@ mod test {
 	}
 
 	/// A draft page serves in dev and 404s in prod, the live-serving half of the
-	/// rule static export applies to the exported half.
+	/// rule the listings apply.
 	///
 	/// The process stage is an immutable global, so the dev side runs through
 	/// real dispatch and the prod side is asserted against [`hides_draft`], the
-	/// one gate dispatch consults (the same split `StaticExport` uses).
+	/// one gate dispatch consults.
 	#[beet_core::test]
 	async fn prod_hides_draft_pages() {
 		let mut world = router_world();

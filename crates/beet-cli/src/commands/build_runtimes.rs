@@ -10,7 +10,7 @@ use beet::prelude::*;
 /// beet build-runtimes examples/beetmania
 /// beet build-runtimes examples/ui/scene_editor.bsx --name=beet-sw
 /// ```
-#[action(route = "build-runtimes/*entry")]
+#[action(route = "build-runtimes/*package")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn BuildRuntimes(
@@ -19,7 +19,7 @@ pub async fn BuildRuntimes(
 	name: Option<RuntimeName>,
 	cx: ActionContext<RequestParts>,
 ) -> Result<String> {
-	let entry = FwdPath::new(crate::commands::entry_arg(&cx.input)?)?;
+	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let (source, parsers) = cx
 		.world()
 		.with(|world: &mut World| -> Result<_> {

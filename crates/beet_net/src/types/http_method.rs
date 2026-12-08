@@ -12,24 +12,6 @@
 use beet_core::prelude::*;
 use core::fmt;
 
-/// Whether a route is pre-rendered to disk during static export (SSG).
-///
-/// Read only by static export (`export_static`) to pick which routes to write
-/// out. It is not a live response cache: at serve time every route renders
-/// fresh per request regardless of this value.
-#[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Component, Reflect)]
-#[reflect(Default, Component)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum ExportStrategy {
-	/// An endpoint that may produce different responses for the same path and
-	/// method, so it is skipped by static export.
-	#[default]
-	Dynamic,
-	/// An endpoint that always returns the same response for a given path and
-	/// method, so static export pre-renders it to a file.
-	Static,
-}
-
 /// A high-level representation of HTTP methods.
 ///
 /// This enum provides a safer alternative to [`http::Method`] with:
