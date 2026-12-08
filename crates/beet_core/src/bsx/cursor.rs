@@ -63,12 +63,19 @@ impl<'a> Cursor<'a> {
 	/// The byte offset the range ends at.
 	pub fn end(&self) -> usize { self.end }
 
-	/// Read the whole of a nested cursor by `read`, its error placed.
+	/// Read the whole of a nested cursor by `read`, its error placed: a
+	/// remainder past trailing whitespace is refused rather than dropped.
 	pub fn read<T>(
 		mut self,
 		read: impl FnOnce(&mut Self) -> Result<T>,
 	) -> Result<T> {
-		let result = read(&mut self);
+		let result = read(&mut self).and_then(|value| {
+			self.skip_ws();
+			match self.is_eof() {
+				true => value.xok(),
+				false => bevybail!("unexpected `{}`", self.rest()),
+			}
+		});
 		self.locate(result)
 	}
 

@@ -547,7 +547,7 @@ mod test {
 	#[crate::test]
 	fn fragment_braced_attr_uses_value_grammar() {
 		let BsxFragmentToken::Open { attributes, .. } =
-			&fragment("<button bx:onclick={count.increment}>")[0]
+			&fragment("<input value={@doc:count=0}>")[0]
 		else {
 			panic!("expected open");
 		};

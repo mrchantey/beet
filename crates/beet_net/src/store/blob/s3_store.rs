@@ -269,12 +269,22 @@ impl S3Store {
 	async fn put_object(&self, key: &str, body: Bytes) -> Result {
 		let request =
 			AwsRequest::put("PutObject", Self::key_path(key)).with_body(body);
-		self.send(self.in_storage_class(request)).await?;
+		self.send(self.as_object(request, key)).await?;
 		().xok()
 	}
 
-	/// `request` in this store's storage class, where it names one.
-	fn in_storage_class(&self, request: AwsRequest) -> AwsRequest {
+	/// `request` writing the object at `key`: its media type, inferred from
+	/// the key's extension so a public read serves it as what it is, and
+	/// this store's storage class where it names one.
+	fn as_object(&self, request: AwsRequest, key: &str) -> AwsRequest {
+		let media_type = key
+			.rsplit('/')
+			.next()
+			.and_then(|name| name.rsplit_once('.'))
+			.map_or(MediaType::Bytes, |(_, ext)| {
+				MediaType::from_extension(ext)
+			});
+		let request = request.with_header("content-type", media_type.as_str());
 		match &self.storage_class {
 			Some(class) => {
 				request.with_header("x-amz-storage-class", class.as_str())
@@ -302,7 +312,7 @@ impl S3Store {
 			.with_flag("uploads")
 			.with_header(Self::MD5_METADATA, body.md5().await?);
 		let upload_id = self
-			.send_xml(self.in_storage_class(open))
+			.send_xml(self.as_object(open, key))
 			.await?
 			.text_at("UploadId")
 			.map(ToString::to_string)
@@ -1042,13 +1052,8 @@ impl BlobProvider for S3Store {
 		let path = path.clone();
 		let request =
 			AwsRequest::put("PutObject", Self::key_path(&key)).with_body(body);
-		let request = match &self.storage_class {
-			Some(class) => {
-				request.with_header("x-amz-storage-class", class.as_str())
-			}
-			None => request,
-		};
-		let request = Self::with_condition(request, &condition);
+		let request =
+			Self::with_condition(self.as_object(request, &key), &condition);
 		Box::pin(async move {
 			match this.send(request).await {
 				Ok(response) => Self::version_of(&response, &key),
@@ -1203,6 +1208,23 @@ mod test {
 			.xpect_contains("AKIA")
 			.xnot()
 			.xpect_contains("hunter2");
+	}
+
+	/// An object is written as the media type its key's extension names, so
+	/// a public read serves it as such rather than as `binary/octet-stream`.
+	#[beet_core::test]
+	fn writes_media_type() {
+		let store = S3Store::new("bucket", "us-west-2");
+		let written = |key: &str| {
+			format!(
+				"{:?}",
+				store.as_object(AwsRequest::put("PutObject", key), key)
+			)
+		};
+		written("@pete/headshot.JPG")
+			.xpect_contains(r#"("content-type", "image/jpeg")"#);
+		written("v1.2/no-extension")
+			.xpect_contains(r#"("content-type", "application/octet-stream")"#);
 	}
 
 	/// The store suite against AWS, in the bucket the root entry's `test`

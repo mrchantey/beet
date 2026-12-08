@@ -25,8 +25,13 @@ pub struct BsxParseConfig {
 /// The dialects of the one markup grammar.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum MarkupDialect {
-	/// The full BSX grammar: the value grammar (`{..}` literals and
-	/// references, bare spreads) and `bx:` directives.
+	/// The full BSX grammar, more or less a superset of HTML: an HTML
+	/// document reads as BSX, which adds the value grammar (`{..}` literals
+	/// and references, bare spreads) and `bx:` directives. Where the two
+	/// collide BSX wins: a `{` in text or an attribute opens an expression,
+	/// an unquoted value is an expression where it parses as one whole
+	/// (`align=Center`) and HTML's string otherwise (`charset=utf-8`), and a
+	/// `/>` closes the tag it ends rather than giving the value its `/`.
 	#[default]
 	Bsx,
 	/// HTML: the BSX surface disabled, so lowercase tags, string attributes,
@@ -500,20 +505,33 @@ fn parse_attribute(
 		Some('{') if config.is_bsx() => {
 			AttrValue::Expr(take_braced(cursor)?.read(parse_value_expr)?)
 		}
-		// unbraced value grammar, BSX only: `value=@doc:foo=42`, `align=Center`.
+		// unbraced value grammar, BSX only: `value=@doc:foo=42`,
+		// `align=Center`, or html's unquoted string where the value is no
+		// expression, ie `charset=utf-8`. A binding or reference is always an
+		// expression, so a malformed one is refused rather than read as text.
 		_ if config.is_bsx() => {
 			let start = cursor.offset();
-			cursor.take_while(is_unbraced_value_char);
-			AttrValue::Expr(
-				cursor
-					.nested(start..cursor.offset())
-					.read(parse_value_expr)?,
-			)
+			while cursor.peek().is_some_and(is_unquoted_value_char)
+				&& !cursor.starts_with("/>")
+			{
+				cursor.bump();
+			}
+			let written = cursor.slice(start, cursor.offset());
+			if written.is_empty() {
+				bevybail!("attribute `{key}` has an empty unbraced value");
+			}
+			match cursor.nested(start..cursor.offset()).read(parse_value_expr) {
+				Ok(expr) => AttrValue::Expr(expr),
+				Err(_) if !written.starts_with(['@', '$']) => {
+					AttrValue::Str(written.to_string())
+				}
+				Err(err) => return Err(err),
+			}
 		}
 		// an unquoted html value, ie `<meta charset=utf-8>`, ends at
 		// whitespace or the tag's close, references decoded as quoted ones
 		Some(_) if config.dialect == MarkupDialect::Html => {
-			let written = cursor.take_while(is_unquoted_html_value_char);
+			let written = cursor.take_while(is_unquoted_value_char);
 			if written.is_empty() {
 				bevybail!("attribute `{key}` has an empty unquoted value");
 			}
@@ -593,17 +611,10 @@ pub(super) fn is_attr_key_char(ch: char) -> bool {
 	ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ':'
 }
 
-/// Whether `ch` continues an unbraced attribute value.
-fn is_unbraced_value_char(ch: char) -> bool {
-	!ch.is_whitespace() && ch != '>' && ch != '/'
-}
-
-/// A character of an unquoted html attribute value, which the
-/// specification ends at whitespace or `>`, and which may not hold a quote,
-/// `=`, `<` or a backtick.
-fn is_unquoted_html_value_char(ch: char) -> bool {
-	!ch.is_whitespace() && !matches!(ch, '>' | '"' | '\'' | '=' | '<' | '`')
-}
+/// Whether `ch` continues an unquoted attribute value, which html's
+/// tokenizer ends at whitespace or `>` alone. BSX also ends one at the `/>`
+/// closing the tag, where html reads the `/` as the value's.
+fn is_unquoted_value_char(ch: char) -> bool { !ch.is_whitespace() && ch != '>' }
 
 #[cfg(test)]
 mod test {
@@ -868,6 +879,38 @@ mod test {
 			.xpect_eq(AttrValue::Str("/x/?a=1&b=2".into()));
 		link.attributes[1].value.clone().xpect_eq(AttrValue::Flag);
 		link.text().xpect_eq("x");
+	}
+
+	/// BSX reads html's unquoted values too: an unbraced value is an
+	/// expression where it parses as one whole, html's string otherwise, and
+	/// a `/` is the value's unless it closes the tag.
+	#[crate::test]
+	fn bsx_unbraced_values() {
+		let values = |source: &str| {
+			let nodes = BsxNode::parse_document(source, &BsxParseConfig::bsx())
+				.unwrap();
+			let BsxNode::Element(el) = &nodes[0] else {
+				panic!("expected an element");
+			};
+			el.attributes
+				.iter()
+				.map(|attribute| attribute.value.clone())
+				.collect::<Vec<_>>()
+		};
+		values("<meta charset=utf-8 href=/x/y width=device-width>").xpect_eq(
+			vec![
+				AttrValue::Str("utf-8".into()),
+				AttrValue::Str("/x/y".into()),
+				AttrValue::Str("device-width".into()),
+			],
+		);
+		values("<Foo tabindex=-1 align=Center/>")
+			.iter()
+			.all(|value| matches!(value, AttrValue::Expr(_)))
+			.xpect_true();
+		// a malformed binding is refused rather than read as text
+		BsxNode::parse_document("<Foo value=@doc:/>", &BsxParseConfig::bsx())
+			.xpect_err();
 	}
 
 	#[crate::test]

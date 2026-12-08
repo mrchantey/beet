@@ -1306,8 +1306,15 @@ mod test {
 						.with_header::<header::Accept>(vec![MediaType::Html]),
 				)
 				.await;
+			use beet_ui::prelude::style::AsCssRule;
+			let variable = format!(
+				"--{}: ",
+				beet_ui::style::material::tones::Primary40
+					.public_name()
+					.unwrap()
+			);
 			let (_, rest) = html
-				.split_once("--material-tones-primary40: ")
+				.split_once(&variable)
 				.unwrap_or_else(|| panic!("no primary tone in {html}"));
 			rest.split(';').next().unwrap().to_string()
 		}

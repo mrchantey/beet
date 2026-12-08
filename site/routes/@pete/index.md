@@ -44,7 +44,7 @@ Creating VR Apps for [HP Laptops](https://www.youtube.com/watch?v=_bffJw2lvnw) a
 
 ### Teaching
 
-![Teaching coding](./personal-site/teaching.jpg)
+![Teaching coding](/assets/@pete/pete-youtube-teaching.png)
 
 Teaching coding in classrooms and on [YouTube](https://youtube.com/c/chantey)
 <!--
