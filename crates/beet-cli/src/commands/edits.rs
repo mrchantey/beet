@@ -44,7 +44,7 @@ pub async fn EditsList(cx: ActionContext<RequestParts>) -> Result<String> {
 /// Discards the edit kept in front of a document, restoring the scene its
 /// source compiles to ([`LinkedPackage::discard_edit`]). The document is a
 /// path in the package store, its package the nearest above it, and a
-/// runtime following the package reloads the document's uses:
+/// runtime following the package reloads the document's instances:
 ///
 /// ```sh
 /// beet edits/discard examples/ui/scene_editor/scene.bsx

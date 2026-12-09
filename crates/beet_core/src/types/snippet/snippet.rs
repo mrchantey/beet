@@ -380,16 +380,17 @@ impl<B: Bundle> IntoSnippetBundle<SnippetBundleSpreadMarker> for B {
 	fn into_snippet_bundle(self) -> impl Bundle { self }
 }
 
-/// A build-subtree template builds into the entity via the substrate's
-/// `build_template`, without firing the root lifecycle: the surrounding
-/// `spawn_template` owns slot resolution and lifecycle across the whole tree.
+/// A build-subtree template builds into the entity without firing the root
+/// lifecycle: the surrounding `spawn_template` owns slot resolution and
+/// lifecycle across the whole tree, save the content a body leaves for an
+/// inner instance built onto the same entity, routed as it builds.
 impl<T: BuildTemplate> IntoSnippetBundle<SnippetBuildTemplateMarker> for T {
 	fn into_snippet_bundle(self) -> impl Bundle {
 		OnSpawnClone::new(move |entity| {
 			let template = self.clone();
 			// build the template's subtree into this entity; a build failure rides
 			// `TemplateError` so it surfaces through the root's `Ready`.
-			if let Err(error) = entity.build_template(&template) {
+			if let Err(error) = build_nested_template(entity, &template) {
 				entity.insert(TemplateError::new(error));
 			}
 		})

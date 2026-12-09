@@ -10,14 +10,14 @@ use bevy::ecs::system::SystemParam;
 /// and carried onto the root of a tree built apart from it (a page rendering
 /// for one request) by whatever builds it.
 ///
-/// Linking binds a use to its scene by path through the record's [`Scenes`]:
-/// fetched once, parsed once, however many uses, each scene held as an
+/// Linking binds an instance to its scene by path through the record's [`Scenes`]:
+/// fetched once, parsed once, however many instances, each scene held as an
 /// [`InstancePrefab`] keyed by its path and cid in [`PrefabCache`], so a cid
 /// never invalidates. [`load`](Self::load) fetches one load set in one round
 /// trip, refusing it first when this binary does not meet its requirement.
 ///
 /// Each dependency its record pins is linked with it, read and verified
-/// through the same loader ([`PackageLoader::dependency`]), so a use naming a
+/// through the same loader ([`PackageLoader::dependency`]), so an instance naming a
 /// document through a dependency's prefix binds to the file that name is
 /// exported from, in the dependency ([`locate`](Self::locate)), and what that
 /// document references binds within the dependency in turn. A load set
@@ -25,7 +25,7 @@ use bevy::ecs::system::SystemParam;
 /// the same round trip.
 ///
 /// On an entry's root it watches its package: a change to the record it was
-/// read from relinks it and reloads every use of what changed (see
+/// read from relinks it and reloads every instance of what changed (see
 /// [`PackageWatchPlugin`]).
 #[derive(Debug, Clone, Component)]
 pub struct LinkedPackage {
@@ -48,8 +48,8 @@ struct LinkedDependency {
 }
 
 /// The package the references beneath bind to where it is not the one linked
-/// above: a dependency's, on what a use of one of its documents built, and
-/// the package that use was authored in, on each slot child it was given,
+/// above: a dependency's, on what an instance of one of its documents built, and
+/// the package that instance was authored in, on each slot child it was given,
 /// which a dependency's scene holds but its author wrote.
 #[derive(Debug, Clone, Component)]
 pub(crate) struct PackageScope(pub LinkedPackage);
@@ -222,7 +222,7 @@ impl LinkedPackage {
 	}
 
 	/// With the package's source files at hand, so each scene it holds names
-	/// `path:line:col` for what its uses build, as a parsed document does: a
+	/// `path:line:col` for what its instances build, as a parsed document does: a
 	/// source launch's, whose directory is the branch it compiled.
 	pub fn with_sources(mut self, sources: PackageFiles) -> Self {
 		self.sources = Some(sources);
@@ -290,7 +290,7 @@ impl LinkedPackage {
 
 	/// Load the entry's set, then land this package on `root` and activate
 	/// the entry onto it, so its [`Ready`] fires once the entry, and every
-	/// use it loads, has built.
+	/// instance it loads, has built.
 	///
 	/// ## Errors
 	/// Errors when the entry's set is refused or does not load, and when the
@@ -778,7 +778,7 @@ impl LinkedPackage {
 /// Observer: load the set of each document a state document names as its
 /// schema ([`SchemaRef::Document`]) where the linked package above names it
 /// and its record has not landed, so its [`DocumentSchema`] reaches the
-/// by-location index as any landed scene's do: a schema-only document no use
+/// by-location index as any landed scene's do: a schema-only document no instance
 /// instantiates is still a shape a state document validates against. The
 /// load parks on the state document's [`TemplatePending`] from the moment its
 /// schema lands until every one has, so a surface paints it resolved, as a
@@ -1027,7 +1027,7 @@ mod test {
 		}
 	}
 
-	/// A lazy use is outside its parent's set and loads its own, every scene
+	/// A lazy instance is outside its parent's set and loads its own, every scene
 	/// of it in the one round trip its activation makes.
 	#[beet_core::test]
 	async fn a_lazy_use_loads_its_own_set() {
@@ -1229,7 +1229,7 @@ mod test {
 		boot_todos(alice.pds.package_space("todos")?, MAIN, directory).await
 	}
 
-	/// A use of a dependency's document binds to the file its name is
+	/// An instance of a dependency's document binds to the file its name is
 	/// exported from, whose own references bind within the dependency.
 	#[cfg(feature = "bsx")]
 	#[beet_core::test]
@@ -1332,7 +1332,7 @@ mod test {
 		.xpect_contains("badge");
 	}
 
-	/// What a use of a dependency's document is given for its slot was
+	/// What an instance of a dependency's document is given for its slot was
 	/// written by the dependent, and binds within the dependent.
 	#[cfg(feature = "bsx")]
 	#[beet_core::test]

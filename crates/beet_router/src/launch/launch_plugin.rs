@@ -131,7 +131,7 @@ fn load_entry(world: &mut World) {
 /// `--watch` is the dev loop, opt-in so a running presentation never reloads
 /// underfoot: the entry's directory is watched ([`WatchDir`]), so an edit is
 /// the package store's change and the package follows it, compiling again
-/// and reloading every use of what changed; a browser runtime instead
+/// and reloading every instance of what changed; a browser runtime instead
 /// watches its store through the channel of the server that served its page
 /// ([`ClientIoWatch`]), where that server watches too.
 async fn launch(

@@ -1,5 +1,5 @@
 //! [`ValueSchema::fill_defaults_in`] and its siblings: completing a value
-//! from its schema's defaults, the step a use's props and a request's params
+//! from its schema's defaults, the step an instance's props and a request's params
 //! share.
 use crate::prelude::*;
 
@@ -12,7 +12,7 @@ impl ValueSchema {
 	/// default, recording each path filled in `filled`: an
 	/// [`OnMissing::Default`] its value, an [`OnMissing::Zero`] its kind's
 	/// zero, a group the empty object its own fields then fill. A required
-	/// field is left absent, for its use to pass.
+	/// field is left absent, for its instance to pass.
 	pub fn fill_defaults_in(
 		&self,
 		resolver: SchemaResolver<'_>,
@@ -29,7 +29,7 @@ impl ValueSchema {
 
 	/// [`fill_defaults_in`](Self::fill_defaults_in), each required field
 	/// filled too, from its default or else its zero: the value a document
-	/// reads when no use passes one.
+	/// reads when no instance passes one.
 	pub fn fill_all_in(
 		&self,
 		resolver: SchemaResolver<'_>,
@@ -223,7 +223,7 @@ mod test {
 	}
 
 	/// A group fills from its own fields' defaults, a list from its zero,
-	/// and a required field is left for its use.
+	/// and a required field is left for its instance.
 	#[crate::test]
 	fn fills_all_but_the_required() {
 		let mut value = Value::map();
@@ -237,7 +237,7 @@ mod test {
 		filled.len().xpect_eq(3);
 	}
 
-	/// A value no use passes fills its required fields with their zeros.
+	/// A value no instance passes fills its required fields with their zeros.
 	#[crate::test]
 	fn fills_the_required_where_nothing_passes() {
 		let mut value = Value::map();

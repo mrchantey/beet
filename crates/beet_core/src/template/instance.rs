@@ -1,11 +1,11 @@
-//! [`Instance`]: another document's scene, instantiated at a use site.
+//! [`Instance`]: another document's scene, instantiated at an instance.
 use crate::prelude::*;
 
 /// Instantiate another document's scene here: the target is loaded through its
-/// parser and built under this entity, the use site, each use with its own
+/// parser and built under this entity, the instance, each instance with its own
 /// entities, state and references.
 ///
-/// The use site is the props document the target's `@prop` bindings read
+/// The instance is the props document the target's `@prop` bindings read
 /// ([`PropsDocument`]), and the children authored under it are its slot
 /// children, moved into the target's `<slot>`s. Activation lives where
 /// documents are read (`beet_scene`), so a binary without it holds the
@@ -35,7 +35,7 @@ use crate::prelude::*;
 // a document is serde's, so a build without it holds the reference as data
 #[cfg_attr(feature = "serde", component(on_insert = hook_ext::component_hook(|instance: &Instance| {
 	let props = instance.props.clone().unwrap_or_default();
-	// a use despawned before the queue applies (a per-request layout
+	// an instance despawned before the queue applies (a per-request layout
 	// released after its render) takes nothing with it
 	move |entity: &mut EntityCommands| {
 		entity.try_insert((Document::new(props), PropsDocument));
@@ -44,7 +44,7 @@ use crate::prelude::*;
 pub struct Instance {
 	/// The document to instantiate.
 	pub document: DocPath,
-	/// The whole input, `None` when the use passes nothing and
+	/// The whole input, `None` when the instance passes nothing and
 	/// `Some(Value::Null)` when it passes null: an absent key and a present
 	/// `null` in every serde form, never folded together.
 	#[reflect(default)]

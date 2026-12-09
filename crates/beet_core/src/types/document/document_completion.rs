@@ -1,8 +1,8 @@
-//! [`DocumentSchema::complete_in`]: the value a use of a document reads, its
+//! [`DocumentSchema::complete_in`]: the value an instance of a document reads, its
 //! props completed against the document's schema.
 use crate::prelude::*;
 
-/// A use's props completed against its target's [`DocumentSchema`].
+/// An instance's props completed against its target's [`DocumentSchema`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Completion {
 	/// The whole value the body reads.
@@ -13,9 +13,9 @@ pub struct Completion {
 }
 
 impl DocumentSchema {
-	/// The value a use passing `props` reads: an omitted root takes the root's
+	/// The value an instance passing `props` reads: an omitted root takes the root's
 	/// default, every absent field at every depth takes its default, and the
-	/// whole validates against the schema, so a required field the use did not
+	/// whole validates against the schema, so a required field the instance did not
 	/// pass is refused. Answers the completed value and every path a default
 	/// filled.
 	///
@@ -38,7 +38,7 @@ impl DocumentSchema {
 	}
 
 	/// [`complete_in`](Self::complete_in) before it validates: the root and
-	/// every absent field defaulted, a required one left for its use.
+	/// every absent field defaulted, a required one left for its instance.
 	pub fn fill_in(
 		&self,
 		resolver: SchemaResolver<'_>,
@@ -57,7 +57,7 @@ impl DocumentSchema {
 		Completion { value, filled }
 	}
 
-	/// The value a document no use passes props to reads: every field its
+	/// The value a document no instance passes props to reads: every field its
 	/// default, a required one included, else its kind's zero.
 	pub fn complete_unused(&self, resolver: SchemaResolver<'_>) -> Value {
 		let mut value = self.root_default(resolver);
@@ -66,14 +66,14 @@ impl DocumentSchema {
 		value
 	}
 
-	/// Check one use of the document at `target` passing `props`, each part at
+	/// Check one instance of the document at `target` passing `props`, each part at
 	/// a `bound` path present whatever it holds, since a binding is validated
 	/// when it resolves: [`complete_in`](Self::complete_in), its first failure
 	/// in the author's words.
 	///
 	/// ## Errors
-	/// Errors naming `target` and what the use passed that it does not take.
-	pub async fn check_use(
+	/// Errors naming `target` and what the instance passed that it does not take.
+	pub async fn check_instance(
 		&self,
 		resolver: SchemaResolver<'_>,
 		target: &impl core::fmt::Display,
@@ -332,8 +332,8 @@ mod test {
 	}
 
 	/// An explicit null is a value, refused where the schema is not nullable,
-	/// and a required field a use does not pass is refused, though a document
-	/// with no use reads its zero.
+	/// and a required field an instance does not pass is refused, though a document
+	/// with no instance reads its zero.
 	#[crate::test]
 	async fn refuses_what_the_schema_does_not_take() {
 		card()
@@ -352,7 +352,7 @@ mod test {
 			)],
 		}));
 		strict
-			.check_use(SchemaResolver::default(), &"Card.bsx", None, &[])
+			.check_instance(SchemaResolver::default(), &"Card.bsx", None, &[])
 			.await
 			.unwrap_err()
 			.xpect_eq("Card.bsx requires `title`, a `string`");

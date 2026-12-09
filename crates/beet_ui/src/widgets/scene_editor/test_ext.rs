@@ -201,7 +201,7 @@ pub(super) fn select(world: &mut World, key: &EntityKey) {
 	settle_world(world);
 }
 
-/// The live entity the use of the page the entry authored built at `key`,
+/// The live entity the instance of the page the entry authored built at `key`,
 /// never one a fresh preview built.
 pub(super) fn live(world: &mut World, key: &EntityKey) -> Entity {
 	let entry = world

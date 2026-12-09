@@ -23,14 +23,14 @@ impl LinkedPackage {
 	/// refusal a diagnostic on its edit. Then what one edit can move of the
 	/// package meta runs again over the package's scenes: each load set
 	/// reaching the document follows its imports, and every use of an edited
-	/// document and every use one makes is checked against the schemas as
+	/// document and every instance one makes is checked against the schemas as
 	/// they now stand. The edit is written whatever the check finds, each
-	/// failing use a diagnostic on its edit ([`Edit::diagnostics`]), logged
+	/// failing instance a diagnostic on its edit ([`Edit::diagnostics`]), logged
 	/// here. The package record is written only if no other write moves it
 	/// between its read and this write. Answers the edited scene's body cid.
 	///
 	/// Every runtime reading the package hears the record change as any store
-	/// change, and reloads the uses not already showing the edit.
+	/// change, and reloads the instances not already showing the edit.
 	///
 	/// ## Errors
 	/// Errors for a release, which is never rewritten, when `path` is no

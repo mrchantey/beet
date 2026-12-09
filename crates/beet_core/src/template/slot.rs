@@ -88,7 +88,7 @@ impl SlotChild {
 
 /// Content a slot took: the composition scope it was authored in and the slot
 /// it named, which its [`SlotChild`] said before the splice consumed it. A
-/// scope rebuilding what it holds, a use reloaded on its changed document,
+/// scope rebuilding what it holds, an instance reloaded on its changed document,
 /// gives each back to the new slots. Runtime bookkeeping, never saved.
 #[derive(Debug, Clone, PartialEq, Component)]
 pub struct Slotted {
@@ -228,8 +228,8 @@ fn plan_slots(
 	elements: Query<(), With<Element>>,
 	instances: Query<(), With<Instance>>,
 ) -> SlotPlan {
-	// composition scopes: the distinct parents of routed `SlotChild` content, a
-	// use whose document has not been built keeping its content until it has.
+	// composition scopes: the distinct parents of routed `SlotChild` content, an
+	// instance whose document has not been built keeping its content until it has.
 	let scopes: HashSet<Entity> = children
 		.iter_descendants_inclusive(*root)
 		.filter(|entity| slot_children.contains(*entity))
@@ -881,7 +881,7 @@ mod test {
 			.xpect_eq(relay);
 	}
 
-	/// A nested template use whose content a pass already routed keeps its
+	/// A nested template instance whose content a pass already routed keeps its
 	/// body's open slots: the enclosing scope's default content skips the
 	/// widget's own unfilled default slot, first in document order, for the
 	/// scope's own, while a relay the scope passed through the widget stays

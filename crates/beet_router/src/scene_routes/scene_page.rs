@@ -54,7 +54,7 @@ impl ScenePage {
 				linked.get(entity)
 			})
 			.await??;
-		// the page's load set is held before it builds, so its uses build with
+		// the page's load set is held before it builds, so its instances build with
 		// it, under the request's context
 		let prefab = linked
 			.prefab(&caller.world(), &DocPath::from(document))
@@ -83,7 +83,7 @@ impl ScenePage {
 					world
 						.entity_mut(content)
 						.insert_template(InstanceTemplate::transient(prefab))?;
-					// the uses its build queued land inside the scope, so a
+					// the instances its build queued land inside the scope, so a
 					// `RequestProps` among them captures this request
 					world.flush();
 					Ok(())

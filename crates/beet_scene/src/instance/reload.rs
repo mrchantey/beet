@@ -1,4 +1,4 @@
-//! [`Activation::reload`] and [`PersistOnReload`]: a use stood up again on its
+//! [`Activation::reload`] and [`PersistOnReload`]: an instance stood up again on its
 //! document's changed scene.
 use crate::prelude::*;
 use alloc::sync::Arc;
@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
-/// Carries a state document across its use's reload: on the entity holding a
+/// Carries a state document across its instance's reload: on the entity holding a
 /// [`Document`], its value is collected by the entity's key before the clone
 /// is despawned and set on the entity of the same key after the new one is
 /// built, winning over a binding's `=init`. A key the new scene lacks drops
@@ -24,13 +24,13 @@ use bevy::ecs::template::TemplateContext;
 pub struct PersistOnReload;
 
 impl Activation {
-	/// Stand the use at `site` up again from `prefab`, the changed scene of
+	/// Stand the instance at `site` up again from `prefab`, the changed scene of
 	/// the document it shows: what it built is despawned and `prefab` built
-	/// under the same use site through the template lifecycle, so its slots
+	/// under the same instance through the template lifecycle, so its slots
 	/// take the authored content again and its [`Ready`] fires again, the
 	/// state marked [`PersistOnReload`] carried across by key.
 	///
-	/// A reload replaces the use's subtree and nothing else: anything the
+	/// A reload replaces the instance's subtree and nothing else: anything the
 	/// scene did outside it, a resource written, an entity spawned elsewhere,
 	/// a task still running, stays until the process restarts, the clean
 	/// slate. A builder staying inside its subtree is a contract for authors
@@ -38,7 +38,7 @@ impl Activation {
 	///
 	/// The entry reloads as any other, its root's components the launch's:
 	/// a fresh root is stood up with those and the old one despawned, so its
-	/// servers close and rebind. Answers where the use now stands, the fresh
+	/// servers close and rebind. Answers where the instance now stands, the fresh
 	/// root for an entry and `site` for any other.
 	///
 	/// ## Errors
@@ -63,11 +63,11 @@ impl Activation {
 	}
 
 	/// Whether this activation shows `cid` already, so a change naming it
-	/// asks nothing of it: how a use the scene editor changed in place sits
+	/// asks nothing of it: how an instance the scene editor changed in place sits
 	/// out the reload its own write signals.
 	pub fn shows(&self, cid: &Cid) -> bool { &self.cid == cid }
 
-	/// The value of every state document marked [`PersistOnReload`] the use
+	/// The value of every state document marked [`PersistOnReload`] the instance
 	/// built, by its entity's key.
 	fn persisted(
 		world: &mut World,
@@ -97,7 +97,7 @@ impl Activation {
 			.collect()
 	}
 
-	/// Set each persisted value on the entity of its key in the use now at
+	/// Set each persisted value on the entity of its key in the instance now at
 	/// `site`.
 	fn restore(
 		world: &mut World,
@@ -125,8 +125,8 @@ impl Activation {
 		}
 	}
 
-	/// Despawn what a use built and build `prefab` under the same use site,
-	/// the content its slots took from the use's author ([`Slotted`]) set
+	/// Despawn what an instance built and build `prefab` under the same instance,
+	/// the content its slots took from the instance's author ([`Slotted`]) set
 	/// aside first and given to the new slots.
 	fn reload_use(
 		world: &mut World,
@@ -201,8 +201,8 @@ impl Activation {
 	}
 }
 
-/// A use built again from its changed scene, its [`Instance`] as the
-/// activation recorded it, then its slot content given back under the use
+/// An instance built again from its changed scene, its [`Instance`] as the
+/// activation recorded it, then its slot content given back under the instance
 /// site, where the build's slot resolution routes it as the first build did.
 #[derive(Clone)]
 struct ReloadTemplate {

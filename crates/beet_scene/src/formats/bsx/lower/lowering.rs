@@ -1035,7 +1035,7 @@ mod test {
 	}
 
 	/// An instance's literal props are its own and a bound one a binding
-	/// related to the use site, the prop seeded until its source lands.
+	/// related to the instance, the prop seeded until its source lands.
 	#[beet_core::test]
 	fn an_instance_is_a_reference() {
 		let world = (ScenePlugin, DocumentPlugin).into_world();
@@ -1055,7 +1055,7 @@ mod test {
 				"props": { "title": "Intro", "count": 3 }
 			}));
 		let bound = entity("0/Instance.0/@count");
-		// its sink names the use site, as the key a body holds for an entity
+		// its sink names the instance, as the key a body holds for an entity
 		bound
 			.get(<FieldRef as bevy::reflect::TypePath>::type_path())
 			.unwrap()

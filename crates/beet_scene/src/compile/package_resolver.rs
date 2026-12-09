@@ -689,7 +689,7 @@ pub(crate) mod test {
 	}
 
 	/// What a dependency does not export is private: naming it is refused
-	/// at its position, and a use's props are checked against the exported
+	/// at its position, and an instance's props are checked against the exported
 	/// card's schema, read from Bob's repo.
 	#[beet_core::test]
 	async fn hides_what_is_not_exported() {

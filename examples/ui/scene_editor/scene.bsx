@@ -5,7 +5,7 @@ compiled scene.
 -->
 <main>
 	<h1>Garden</h1>
-	<p>Every entity on this page is in a scene, and the editor edits that scene: each use of it follows, one component at a time.</p>
+	<p>Every entity on this page is in a scene, and the editor edits that scene: each instance of it follows, one component at a time.</p>
 	<h2>Beds</h2>
 	<ul>
 		<li>carrots</li>

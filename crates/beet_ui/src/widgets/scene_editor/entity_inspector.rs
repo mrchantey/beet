@@ -25,10 +25,10 @@ use beet_core::prelude::*;
 /// changes and left alone while it does not, so typing into it is never
 /// interrupted by the edit it makes.
 ///
-/// A use of another document ([`Instance`]) also shows its props as a form
+/// An instance of another document ([`Instance`]) also shows its props as a form
 /// over its target's own schema, the [`Props`] the target's fields declare,
 /// read through the by-location index with no second declaration, writing
-/// `Instance.props` whole, so the use rebuilds with what it now passes.
+/// `Instance.props` whole, so the instance rebuilds with what it now passes.
 #[template]
 pub fn EntityInspector() -> impl Bundle {
 	rsx! {
@@ -148,7 +148,7 @@ fn title(key: EntityKey) -> Snippet {
 	rsx! { <span {(FieldRef::default(), rebuild)}/> }.any_snippet()
 }
 
-/// The props of the use at `key`, a form over its target's schema riding a
+/// The props of the instance at `key`, a form over its target's schema riding a
 /// rebuild keyed on the target, so naming another document regenerates it
 /// and typing into it does not.
 fn instance_props(key: EntityKey) -> Snippet {
@@ -181,7 +181,7 @@ fn instance_props(key: EntityKey) -> Snippet {
 	rsx! { <div {(FieldRef::default(), rebuild)}/> }.any_snippet()
 }
 
-/// The document the use at `key` in `scene` instantiates, if it is one.
+/// The document the instance at `key` in `scene` instantiates, if it is one.
 fn instance_target(scene: &Value, key: &EntityKey) -> Option<SmolStr> {
 	SceneEntities::of(scene)
 		.ok()?
@@ -322,7 +322,7 @@ mod test {
 	}
 
 	/// Typing into a component's control edits the document, and the live
-	/// use follows in place.
+	/// instance follows in place.
 	#[beet_core::test]
 	async fn an_edit_reaches_the_document_and_the_world() {
 		let (mut world, host) = test_ext::editor().await;
@@ -349,11 +349,11 @@ mod test {
 		test_ext::render_charcell(&mut world).xpect_contains("\"Orchard\"");
 	}
 
-	/// A use's props are a form over its target's schema: typing into it
-	/// writes `Instance.props`, and the live use rebuilds with what it now
+	/// An instance's props are a form over its target's schema: typing into it
+	/// writes `Instance.props`, and the live instance rebuilds with what it now
 	/// passes.
 	#[beet_core::test]
-	async fn a_use_edits_its_props_through_its_target() {
+	async fn an_instance_edits_its_props_through_its_target() {
 		let (mut world, host) = test_ext::editor_over_files(&[
 			(
 				"page.bsx",
@@ -407,7 +407,7 @@ mod test {
 	}
 
 	/// Adding a component through the picker inserts its zero, which the live
-	/// use applies, and removing it through its card drops it again.
+	/// instance applies, and removing it through its card drops it again.
 	#[beet_core::test]
 	async fn a_component_is_added_and_removed() {
 		let (mut world, host) = test_ext::editor().await;

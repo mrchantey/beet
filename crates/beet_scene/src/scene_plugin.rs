@@ -88,7 +88,7 @@ impl Plugin for ScenePlugin {
 }
 
 /// Activates the scenes a tree uses: each [`Instance`] bound through the
-/// [`LinkedPackage`] above it, and every use reloaded as its package changes
+/// [`LinkedPackage`] above it, and every instance reloaded as its package changes
 /// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
 /// its package is read from.
 #[derive(Default)]

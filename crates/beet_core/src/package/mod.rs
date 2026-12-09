@@ -23,7 +23,7 @@
 //!   [`RuntimeNeed`] from the types that declare [`NeedsRuntime`]
 //! - the scene meta the compiler writes, [`Imports`] and [`DocumentSchema`],
 //!   hoisted from a document's field components ([`U8Field`], [`GroupField`],
-//!   ..) (and [`RequireCfg`]'s union), and the use
+//!   ..) (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`EntryDocument`],
 //!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`], [`Edits`] and

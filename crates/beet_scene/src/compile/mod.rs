@@ -42,7 +42,7 @@
 //! package however the workspace's `.gitignore` leaves it out, which a
 //! dependent names through its exports.
 //!
-//! The package meta checks what one document cannot: every use's props
+//! The package meta checks what one document cannot: every instance's props
 //! complete against its target's [`DocumentSchema`] (a schema named by document
 //! resolving, none naming itself through required fields alone), every
 //! `@prop` read is declared, and no document instantiates itself. Each load
@@ -60,7 +60,7 @@
 //! [`runtime_priority`](Dependency::runtime_priority) dependency first; a
 //! platform whose every runtime is known to fall short refuses the compile,
 //! and one the compile cannot expand is taken unverified. A kept edit
-//! is checked too, its failing uses diagnostics on the edit rather than a
+//! is checked too, its failing instances diagnostics on the edit rather than a
 //! refusal, since the edit is the user's version ([`Edit::diagnostics`]).
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a

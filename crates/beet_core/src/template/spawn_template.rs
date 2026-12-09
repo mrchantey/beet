@@ -230,6 +230,44 @@ fn build_and_resolve(
 	outcome
 }
 
+/// Build `template` into `entity` within a walker's build, ie a template tag
+/// nested in `rsx!`, routing the slot content its body left on `entity`.
+///
+/// A body whose root is itself a slotted template instance (`Chrome`'s
+/// `<AppShell><main><slot/></main></AppShell>`) builds that instance onto
+/// `entity`, so its content and the caller's would share one composition
+/// scope and race for the inner instance's slots. Where that content declares
+/// a default slot of its own, routing it as the template builds, the caller's
+/// held apart, leaves that slot open for the caller's content, whenever it
+/// lands. A body declaring none (`RouteHead`'s `<Head>..</Head>`) keeps the
+/// one scope, so its caller's content fills the inner instance's slots beside
+/// the body's, as the layout path does ([`anchor_pre_slot_children`]).
+///
+/// ## Errors
+/// Errors where the build or routing the body's content fails.
+pub(crate) fn build_nested_template(
+	entity: &mut EntityWorldMut,
+	template: &impl Template<Output = ()>,
+) -> Result {
+	let id = entity.id();
+	let caller = entity.world_scope(|world| root_slot_children(world, id));
+	entity.build_template(template)?;
+	entity.world_scope(|world| -> Result {
+		if !carries_default_slot(world, id, &caller) {
+			return OK;
+		}
+		// held apart while the body routes its own content, then given back
+		for &child in &caller {
+			world.entity_mut(child).remove::<ChildOf>();
+		}
+		SlotTarget::resolve_all(world, id)?;
+		for &child in &caller {
+			world.entity_mut(child).insert(ChildOf(id));
+		}
+		OK
+	})
+}
+
 /// The root's direct [`SlotChild`] children present before the build, ie caller
 /// content routed to the root by the spawner (the layout middleware's portal).
 fn root_slot_children(world: &World, root: Entity) -> Vec<Entity> {
@@ -261,14 +299,14 @@ fn root_slot_children(world: &World, root: Entity) -> Vec<Entity> {
 /// wrappers deep). This keeps the portal in the same scope as the layout's slot
 /// targets, matching the additive single-root element-root case.
 ///
-/// A root that is a template use whose authored content carries the layout's
+/// A root that is a template instance whose authored content carries the layout's
 /// own default slot (a site's `<AppShell><main><slot/></main></AppShell>`)
-/// routes that content first, so the slot sits in the document the use built
-/// and the content root reaches it; joined to the use instead, the body would
-/// fill the use's slot beside the content, outside the `<main>` meant for it.
+/// routes that content first, so the slot sits in the document the instance built
+/// and the content root reaches it; joined to the instance instead, the body would
+/// fill the instance's slot beside the content, outside the `<main>` meant for it.
 ///
 /// ## Errors
-/// Errors where routing the use's own content fails, as
+/// Errors where routing the instance's own content fails, as
 /// [`SlotTarget::resolve_all`] does.
 pub(crate) fn anchor_pre_slot_children(
 	world: &mut World,
@@ -278,7 +316,7 @@ pub(crate) fn anchor_pre_slot_children(
 	if let Some(scope) = authored_scope(world, root, pre_slot_children)
 		&& carries_default_slot(world, scope, pre_slot_children)
 	{
-		// held apart while the use routes its own content, then anchored
+		// held apart while the instance routes its own content, then anchored
 		for &child in pre_slot_children {
 			if let Ok(mut child) = world.get_entity_mut(child) {
 				child.remove::<ChildOf>();
@@ -355,12 +393,12 @@ fn carries_default_slot(
 /// `<slot>` beside an element rather than inside one, and descending would anchor
 /// the body inside that element — a SIBLING of the slot it belongs in.
 ///
-/// A template use already holding authored slot content is the scope the
-/// content joins first, as one more child of the use (`<AppShell><Footer/>
+/// A template instance already holding authored slot content is the scope the
+/// content joins first, as one more child of the instance (`<AppShell><Footer/>
 /// </AppShell>` takes the body beside `<Footer/>`), so the two fill the
 /// layout's default slot together rather than racing for it from two scopes.
 ///
-/// The content anchored, `content`, is never its own content root: a use site
+/// The content anchored, `content`, is never its own content root: an instance
 /// rebuilt in place holds its authored slot content beside what it built.
 fn content_root(world: &World, root: Entity, content: &[Entity]) -> Entity {
 	if let Some(scope) = authored_scope(world, root, content) {
@@ -375,7 +413,7 @@ fn content_root(world: &World, root: Entity, content: &[Entity]) -> Entity {
 }
 
 /// The nearest entity at or below `entity`, through tag-less wrapper nodes,
-/// holding authored [`SlotChild`] content beside `content`: a template use
+/// holding authored [`SlotChild`] content beside `content`: a template instance
 /// whose own children fill the layout's slots.
 fn authored_scope(
 	world: &World,

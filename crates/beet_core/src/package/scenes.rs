@@ -1,6 +1,6 @@
 //! What a compiled scene carries and what its package record says of it:
 //! [`Imports`], the scene meta beside [`DocumentSchema`]; [`Scenes`], [`LoadSets`] and
-//! [`Edits`], the package meta; and the use site's [`LoadRoot`] and
+//! [`Edits`], the package meta; and the instance's [`LoadRoot`] and
 //! [`Preload`].
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
@@ -51,14 +51,14 @@ pub struct ImportEdge {
 	#[reflect(@OnMissing::Zero)]
 	pub instance: bool,
 	/// Whether an [`Instance`] outside every `<template>` names it, so it
-	/// renders with this document rather than as a clone per use: the edges
+	/// renders with this document rather than as a clone per instance: the edges
 	/// what a document reads as it renders is found through.
 	#[serde(default)]
 	pub rendered: bool,
 }
 
-/// How a use reaches its target, set by the components beside the
-/// [`Instance`] on the use site; a reference held by any other component is
+/// How an instance reaches its target, set by the components beside the
+/// [`Instance`] on the instance; a reference held by any other component is
 /// [`Eager`](Self::Eager). Ordered eagerest first.
 #[derive(
 	Debug,
@@ -81,12 +81,12 @@ pub enum ImportKind {
 	/// [`LoadRoot`] with [`Preload`]: the target's own set, fetched in the
 	/// parent's round trip.
 	Preload,
-	/// [`LoadRoot`]: the target's own set, fetched when the use activates.
+	/// [`LoadRoot`]: the target's own set, fetched when the instance activates.
 	Lazy,
 }
 
-/// On a use site beside its [`Instance`]: this use is lazy, its target fetched
-/// with its own load set when the use activates. An edge, never the target's
+/// On an instance beside its [`Instance`]: this instance is lazy, its target fetched
+/// with its own load set when the instance activates. An edge, never the target's
 /// meta, so one document can be a route in one place and inline in another.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -201,7 +201,7 @@ impl SceneRef {
 /// `org.beet.core#loadSets`, on a package record: per document, everything
 /// one round trip fetches when that document is a load root, its closure
 /// through eager and preload [`Imports`] stopping at a lazy one, whose target
-/// fetches its own set when the use activates.
+/// fetches its own set when the instance activates.
 #[derive(
 	Debug,
 	Default,
@@ -269,9 +269,9 @@ pub struct Edit {
 	pub edited_from: StrongRef,
 	/// The scene the document's source compiles to now.
 	pub compiled: SceneRef,
-	/// Each use the edit leaves failing, its own or another document's of
-	/// it, naming the use, the field and the edit's cid: written whatever the
-	/// check finds, since renaming a field and its uses takes several edits.
+	/// Each instance the edit leaves failing, its own or another document's of
+	/// it, naming the instance, the field and the edit's cid: written whatever the
+	/// check finds, since renaming a field and its instances takes several edits.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	#[reflect(@OnMissing::Zero)]
 	pub diagnostics: Vec<SmolStr>,

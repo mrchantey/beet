@@ -70,7 +70,7 @@ pub enum DiagnosticKind {
 	/// since ([`Edit::source_moved`](beet_core::prelude::Edit::source_moved)),
 	/// until the edit is discarded.
 	MovedEdit,
-	/// A use an edit leaves failing, its props refused by the schema as the
+	/// An instance an edit leaves failing, its props refused by the schema as the
 	/// edit left it ([`Edit::diagnostics`](beet_core::prelude::Edit::diagnostics)).
 	FailingUse,
 }
@@ -92,8 +92,8 @@ pub enum DiagnosticKind {
 /// without it too, and metadata breaking the [`DocMetaRules`] is an error,
 /// since it would fail to syndicate. An edit whose source moved under it is
 /// a warning, since the edit is the user's choice and still serves, and so is
-/// a use an edit leaves failing, which renders its refusal in its place while
-/// a rename of a field and its uses is under way.
+/// an instance an edit leaves failing, which renders its refusal in its place while
+/// a rename of a field and its instances is under way.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -113,7 +113,7 @@ pub struct RenderDiagnostics {
 	pub doc_meta: DiagnosticSeverity,
 	/// An edit whose source moved under it. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub moved_edit: DiagnosticSeverity,
-	/// A use an edit leaves failing. Default [`Warn`](DiagnosticSeverity::Warn).
+	/// An instance an edit leaves failing. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub failing_use: DiagnosticSeverity,
 }
 

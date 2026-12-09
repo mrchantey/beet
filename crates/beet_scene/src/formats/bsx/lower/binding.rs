@@ -90,10 +90,10 @@ impl Lowering<'_> {
 		}
 	}
 
-	/// Lower a binding valued prop of the use site keyed `site`: an entity
+	/// Lower a binding valued prop of the instance keyed `site`: an entity
 	/// related to it mirroring the source into the props document's field
 	/// `prop`, the whole document for an empty one, so it never renders and
-	/// despawns with the use.
+	/// despawns with the instance.
 	pub fn prop_binding(
 		&mut self,
 		site: &EntityKey,
@@ -114,7 +114,7 @@ impl Lowering<'_> {
 			FieldRef::new(field.clone())
 				.with_document(DocumentPath::Entity(keys.entity(site.clone())))
 		})?;
-		// the source resolves from the use site, the binding entity being
+		// the source resolves from the instance, the binding entity being
 		// outside the hierarchy; an `@comp` is a component beside the instance
 		match binding.source {
 			BindingSource::Doc | BindingSource::Prop => {

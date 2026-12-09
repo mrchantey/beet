@@ -1,16 +1,16 @@
 //! The package meta a compile checks of its documents: every field naming
 //! another document's schema resolving, every `@prop` read declared and every
-//! use's props completing against its target's [`DocumentSchema`].
+//! instance's props completing against its target's [`DocumentSchema`].
 use super::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy_reflect::TypeRegistry;
 
 impl SceneSet {
-	/// Check every document's interface and every use of one: each field
+	/// Check every document's interface and every instance of one: each field
 	/// naming another document's schema resolves to one declaring fields, no
 	/// schema names itself through roots or through fields alone,
-	/// each `@prop` read is declared, and each use's props complete against
+	/// each `@prop` read is declared, and each instance's props complete against
 	/// its target's [`DocumentSchema`], a part a binding fills present.
 	///
 	/// ## Errors
@@ -75,9 +75,9 @@ impl SceneSet {
 					return Err(located(key, message));
 				}
 			}
-			for use_site in &document.uses {
-				self.check_use(resolver, use_site)?
-					.map_err(|message| located(&use_site.key, message))?;
+			for instance in &document.instances {
+				self.check_instance(resolver, instance)?
+					.map_err(|message| located(&instance.key, message))?;
 			}
 		}
 		Ok(())
@@ -140,7 +140,7 @@ mod test {
 
 	// rows 1 to 10, what a declaration lowers to
 
-	/// A field with no default takes its zero, and `required` is the use's
+	/// A field with no default takes its zero, and `required` is the instance's
 	/// alone.
 	#[beet_core::test]
 	async fn every_field_has_a_value() {
@@ -409,7 +409,7 @@ mod test {
 	}
 
 	/// A bound or default its width cannot hold is refused as it lowers, at
-	/// the attribute, in the words a use's mismatch reads.
+	/// the attribute, in the words an instance's mismatch reads.
 	#[beet_core::test]
 	async fn refuses_a_value_outside_its_width() {
 		refused(r#"<U32Field name="x" min={-1}/>"#)
@@ -514,7 +514,7 @@ mod test {
 		refused(r#"<U8Field required/><p/>"#)
 			.await
 			.xpect_contains(
-				"the root field takes no `required`: a use passes its props or the document reads its default",
+				"the root field takes no `required`: an instance passes its props or the document reads its default",
 			);
 	}
 

@@ -77,7 +77,7 @@ impl TemplateSource {
 pub enum LoadedTemplate {
 	/// A document's scene and the package it is of.
 	Document {
-		/// The package its uses bind to.
+		/// The package its instances bind to.
 		linked: LinkedPackage,
 		/// The files its other references name, where it has them.
 		package: Option<PackageFiles>,

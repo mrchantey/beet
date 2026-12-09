@@ -10,7 +10,7 @@ use bevy::reflect::Typed;
 /// type-checked. A field's schema is derived by walking the document schema
 /// with the field's [`FieldPath`]. When absent, writes are untyped.
 ///
-/// The value a use of the document passes, its props, completes against it
+/// The value an instance of the document passes, its props, completes against it
 /// ([`complete_in`](Self::complete_in)): an omitted root takes
 /// [`default`](Self::default), every absent field its own default, then the
 /// whole validates.

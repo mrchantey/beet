@@ -5,8 +5,8 @@ use bevy::ecs::entity::EntityCloner;
 use bevy::ecs::entity::EntityHashMap;
 
 /// The root of a prefab: a subtree held as a template and cloned under each
-/// use site with Bevy's entity cloning ([`clone_under`](Self::clone_under)),
-/// never built again. Each use has its own entities, state and input target.
+/// instance with Bevy's entity cloning ([`clone_under`](Self::clone_under)),
+/// never built again. Each instance has its own entities, state and input target.
 /// In markup a prefab is HTML's `<template>`.
 ///
 /// The whole subtree is [`Held`] ([`hold`](Self::hold)), so nothing of it
@@ -71,7 +71,7 @@ impl Prefab {
 	/// [`Prefab`] nor [`Held`], save a prefab within it, which stays one, and
 	/// lands after `target`'s existing children.
 	///
-	/// `use_site` is inserted on the clone's root before anything is cloned,
+	/// `root_bundle` is inserted on the clone's root before anything is cloned,
 	/// so every hook the clone runs already sees it, ie a row's
 	/// [`DocumentScope`]. Derived state ([`ReflectDerived`]) is never cloned,
 	/// since a clone recomputes its own, and a [`Derived`] entity under the
@@ -81,7 +81,7 @@ impl Prefab {
 		world: &mut World,
 		prefab: Entity,
 		target: Entity,
-		use_site: impl Bundle,
+		root_bundle: impl Bundle,
 	) -> Result<PrefabClone> {
 		if !world
 			.get_entity(prefab)
@@ -96,15 +96,17 @@ impl Prefab {
 		for source in &sources {
 			map.insert(*source, world.spawn_empty().id());
 		}
-		// the root's own parent stands for the use site
+		// the root's own parent stands for the instance
 		let root = map[&prefab];
 		match world.get::<ChildOf>(prefab).map(ChildOf::parent) {
 			Some(parent) => {
 				map.insert(parent, target);
-				world.entity_mut(root).insert(use_site);
+				world.entity_mut(root).insert(root_bundle);
 			}
 			None => {
-				world.entity_mut(root).insert((ChildOf(target), use_site));
+				world
+					.entity_mut(root)
+					.insert((ChildOf(target), root_bundle));
 			}
 		}
 		let derived = Self::derived_components(world);
@@ -162,8 +164,8 @@ impl Prefab {
 		// the root's own mark routed the prefab into its holder's slot, which
 		// a held prefab never left, while its clone sits where it is cloned
 		world.entity_mut(root).remove::<SlotChild>();
-		// a use of a document builds as it is cloned, its slot children after
-		// it: what the row slots fills what the use built
+		// an instance of a document builds as it is cloned, its slot children after
+		// it: what the row slots fills what the instance built
 		if map
 			.values()
 			.any(|clone| world.get::<SlotChild>(*clone).is_some())
@@ -181,9 +183,9 @@ impl Prefab {
 		world: &mut World,
 		prefab: Entity,
 		target: Entity,
-		use_site: impl Bundle,
+		root_bundle: impl Bundle,
 	) -> Result<PrefabClone> {
-		let clone = Self::clone_under(world, prefab, target, use_site)?;
+		let clone = Self::clone_under(world, prefab, target, root_bundle)?;
 		if world
 			.get::<Element>(clone.root)
 			.is_some_and(|element| element.tag() == "template")

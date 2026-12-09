@@ -13,14 +13,14 @@ the same entry with no DOM, answers a page load from the browser's own store,
 so a page created in the tab loads as a page and a returning editor is served
 their edits.
 
-The page is a use of `scene_editor/scene.bsx`. The editor is no part of it:
+The page is an instance of `scene_editor/scene.bsx`. The editor is no part of it:
 it sits on a route of its own, `/edit`, and opens on a scene from the edit
 button under the page, from the point and edit gesture (the second button,
 then whatever you point at), or from its own list of the package's
 documents, this entry among them. The tree on the left lists every entity
 the scene holds, by name else by key and kind; select one and the inspector
 is a form over its components. Every control edits the scene, never the
-world: each live use of it follows per component, in place, and the page
+world: each live instance of it follows per component, in place, and the page
 behind the editor's preview is held inert while it is open, pointing at it
 selecting.
 

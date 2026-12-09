@@ -1,5 +1,5 @@
 //! A running package following its store: one signal, one recompile, one
-//! reload for every use.
+//! reload for every instance.
 //!
 //! The signal is the store changing ([`BlobEvent`]), whoever changed it: a
 //! file watcher, an editor in this process, an agent, a sync from upstream,
@@ -16,10 +16,10 @@
 //!    [`RoutesDir`](https://docs.rs/beet_router) and lister reads the new
 //!    metadata, and reloads every live use of a document whose scene changed,
 //!    or which references a changed plain file (a stylesheet, a data file),
-//!    outermost first, so a use nested in another goes with it
+//!    outermost first, so an instance nested in another goes with it
 //!    ([`Activation::reload`]). A document referenced any other way than by an
 //!    [`Instance`] (a layout) is read through its prefab by whatever uses it,
-//!    each use binding the scene its package now names.
+//!    each instance binding the scene its package now names.
 //!
 //! A runtime without the compiler runs the second stage alone, which is how a
 //! deployed runtime following a record someone else compiles stays current.
@@ -34,7 +34,7 @@
 //!     compile --> reread
 //!     record -->|yes| reread[read the record again]
 //!     reread --> moved{moved?}
-//!     moved -->|yes| relink[relink, then reload each use of what changed]
+//!     moved -->|yes| relink[relink, then reload each instance of what changed]
 //!     relink --> reloaded[PackageReloaded on the root]
 //! ```
 use crate::prelude::*;
@@ -69,7 +69,7 @@ impl PackageWatchPlugin {
 	/// Latch a change on the root of the package linked above `entity`, as a
 	/// change to its store does: how a writer is followed where its store
 	/// has no watch of its own (a browser's, a test's), its write relinked
-	/// and every use not already showing it reloaded. A store that does
+	/// and every instance not already showing it reloaded. A store that does
 	/// watch folds the two signals into one reload.
 	pub fn changed_above(world: &mut World, entity: Entity) {
 		let root = world.with_state::<AncestorQuery<
@@ -97,7 +97,7 @@ impl Plugin for PackageWatchPlugin {
 }
 
 /// Triggered on an entry's root once its package has been relinked and
-/// every use of what changed reloaded, naming every changed path, a
+/// every instance of what changed reloaded, naming every changed path, a
 /// document's or a plain file's: what a surface showing a page activated per
 /// request (a terminal, a browser tab's runtime) re-requests on.
 ///
@@ -237,7 +237,7 @@ impl LinkedPackage {
 	/// What a change to its store does, called directly: compile the package
 	/// of `root` again where `compile` asks and it is compiled here
 	/// ([`SourceCompile`]), read its record again, and where it moved relink
-	/// it and reload every live use of what changed, triggering
+	/// it and reload every live instance of what changed, triggering
 	/// [`PackageReloaded`]. A root whose first compile failed links and builds
 	/// its entry instead.
 	///
@@ -320,7 +320,7 @@ async fn reload_package(
 
 	// every live use of a changed document, or of one referencing a changed
 	// plain file, but one whose document an editor is still writing: that
-	// editor's next write brings the record to what the use shows, so a
+	// editor's next write brings the record to what the instance shows, so a
 	// record read between two of its writes is already behind it
 	let (live, editing) = world
 		.with(move |world: &mut World| {
@@ -378,7 +378,7 @@ async fn reload_package(
 		}
 	}
 	// a changed document the located index holds loads again, a schema-only
-	// one no use instantiates among them, so a state document validating
+	// one nothing instantiates among them, so a state document validating
 	// against it follows the change
 	let own = relinked.key();
 	let located = {
@@ -469,7 +469,7 @@ fn changed_paths(
 		.collect()
 }
 
-/// Every activation at or below `root`: its use site, its document's package
+/// Every activation at or below `root`: its instance, its document's package
 /// and path, and the scene it shows.
 fn live_activations(
 	world: &mut World,
@@ -656,7 +656,7 @@ mod test {
 			.unwrap()
 	}
 
-	/// The root of what the use of `path` under `root` built.
+	/// The root of what the instance of `path` under `root` built.
 	fn built(world: &mut World, path: &str) -> Vec<Entity> {
 		world
 			.query_once::<&Activation>()
@@ -730,7 +730,7 @@ mod test {
 			.xpect_contains(edit.compiled.body_cid().unwrap().as_str());
 	}
 
-	/// A schema-only document no use instantiates follows its edit: a state
+	/// A schema-only document nothing instantiates follows its edit: a state
 	/// document naming it as its rows' item validates against the edited
 	/// fields.
 	#[beet_core::test]
@@ -808,7 +808,7 @@ mod test {
 		)
 		.await;
 		located(&world).xpect_eq(Some(before));
-		// a use refuses until the fields fold again
+		// an instance refuses until the fields fold again
 		outline(&world, root).xpect_contains("<pre>");
 		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&item]
 			.diagnostics[0]
@@ -834,9 +834,9 @@ mod test {
 	}
 
 	/// An edit to a field is an edit to the schema: the scene record's
-	/// `Props` follows, a passing use reloads under the new default, and a
-	/// use the new schema refuses renders the refusal in its place and is a
-	/// diagnostic on the edit naming the use, the field and the edit's cid,
+	/// `Props` follows, a passing instance reloads under the new default, and an
+	/// instance the new schema refuses renders the refusal in its place and is a
+	/// diagnostic on the edit naming the instance, the field and the edit's cid,
 	/// which a compile keeping the edit raises again.
 	#[beet_core::test]
 	async fn an_edited_field_is_the_schema() {
@@ -930,7 +930,7 @@ mod test {
 	}
 
 	/// A launch from source keeps the edit the last process wrote, and a
-	/// discard restores what the source compiles to, its uses reloading.
+	/// discard restores what the source compiles to, its instances reloading.
 	#[beet_core::test]
 	async fn an_edit_survives_a_restart_until_discarded() {
 		let memory = InMemoryBlobStore::new();
@@ -979,12 +979,12 @@ mod test {
 			.xpect_eq(restored);
 	}
 
-	/// A use whose document an editor is still writing sits a reload out,
-	/// since the editor's next write brings the record to what the use
+	/// An instance whose document an editor is still writing sits a reload out,
+	/// since the editor's next write brings the record to what the instance
 	/// shows: a record read between two of its writes is already behind it,
 	/// and reloading to it would revert the page under the cursor.
 	#[beet_core::test]
-	async fn a_use_an_editor_is_writing_sits_out_a_reload() {
+	async fn an_instance_an_editor_is_writing_sits_out_a_reload() {
 		let (mut world, _, root) = load(
 			&[
 				("Card.bsx", "<i>one</i>"),
@@ -1010,7 +1010,7 @@ mod test {
 			})
 			.await
 			.unwrap();
-		// an edit applied to the use, its write in flight
+		// an edit applied to the instance, its write in flight
 		let host = world.spawn(ChildOf(root)).id();
 		SceneDocument::open(&mut world, host, &prefab).unwrap();
 		let scene = &mut world.get_mut::<Document>(host).unwrap().0;
@@ -1040,9 +1040,9 @@ mod test {
 		outline(&world, root).xpect_eq("<main><i>two</i></main>");
 	}
 
-	/// An edit to a document reloads every use of it, and no other.
+	/// An edit to a document reloads every instance of it, and no other.
 	#[beet_core::test]
-	async fn an_edit_reloads_every_use_of_it() {
+	async fn an_edit_reloads_every_instance_of_it() {
 		let (mut world, source, root) = load(
 			&[
 				("Card.bsx", "<i/>"),
@@ -1063,7 +1063,7 @@ mod test {
 		self::root(&mut world).xpect_eq(root);
 	}
 
-	/// The content authored under a use moves into the new scene's slots,
+	/// The content authored under an instance moves into the new scene's slots,
 	/// the same entities.
 	#[beet_core::test]
 	async fn slot_children_move_with_the_reload() {
@@ -1102,7 +1102,7 @@ mod test {
 	}
 
 	/// The value of a state document marked [`PersistOnReload`] survives
-	/// its use's reload, an unmarked one starting over.
+	/// its instance's reload, an unmarked one starting over.
 	#[beet_core::test]
 	async fn a_marked_state_document_survives() {
 		let card = |extra: &str| {

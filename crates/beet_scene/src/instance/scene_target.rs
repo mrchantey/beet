@@ -24,7 +24,7 @@ impl SceneTarget {
 	/// key map holds it, never the nearest ancestor rooting a scene, so a slot
 	/// child sitting under a layout's clone is its page's. A row a list
 	/// generated is the `<template>` entity it was cloned from, in the scene
-	/// holding the list, or its own scene where the template holds a use.
+	/// holding the list, or its own scene where the template holds an instance.
 	///
 	/// ## Errors
 	/// Errors when no scene built `entity`, naming the snapshot that would

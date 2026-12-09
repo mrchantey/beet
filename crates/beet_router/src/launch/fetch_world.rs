@@ -63,7 +63,7 @@ pub type FetchTurn = async_lock::MutexGuard<'static, ()>;
 
 impl FetchWorld {
 	/// Build `app` and load `resolved` into its world, held [`Inert`] and
-	/// settled, so the documents its uses load have landed before the first
+	/// settled, so the documents its instances load have landed before the first
 	/// request. The host is the url space that serves pages, beneath any
 	/// command routes the entry declares (a `CliServer` root's `serve`).
 	///
@@ -126,7 +126,7 @@ impl FetchWorld {
 	}
 
 	/// Follow the package: read its record again and, where it moved,
-	/// relink and reload every use of what changed, settled before the next
+	/// relink and reload every instance of what changed, settled before the next
 	/// request is answered. A record that cannot be read leaves the world as
 	/// it is, so an offline host keeps answering from what it holds.
 	pub async fn follow(&mut self) {

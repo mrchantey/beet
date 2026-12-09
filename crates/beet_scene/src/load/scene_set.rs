@@ -28,34 +28,34 @@ pub(crate) struct SceneSet {
 }
 
 impl SceneSet {
-	/// Check one use against its target's [`DocumentSchema`], the refusal in the
+	/// Check one instance against its target's [`DocumentSchema`], the refusal in the
 	/// author's words: a target declaring no field takes nothing, and any
 	/// other completes the props, a part a binding fills present. A target
 	/// out of reach is not checked.
 	///
 	/// ## Errors
 	/// Errors when a record's props do not read.
-	pub fn check_use(
+	pub fn check_instance(
 		&self,
 		resolver: SchemaResolver<'_>,
-		use_site: &BodyUse,
+		instance: &BodyInstance,
 	) -> Result<Result<(), String>> {
-		let target = &use_site.document;
+		let target = &instance.document;
 		let Some(record) = self.records.get(target) else {
 			return Ok(Ok(()));
 		};
 		match record.try_get::<DocumentSchema>()? {
-			None => match &use_site.props {
+			None => match &instance.props {
 				Some(props) if !props.is_null() => Err(format!(
 					"{target} declares no field, so it takes no props"
 				)),
 				_ => Ok(()),
 			},
-			Some(props) => async_ext::try_block_on(props.check_use(
+			Some(props) => async_ext::try_block_on(props.check_instance(
 				resolver,
 				target,
-				use_site.props.clone(),
-				&use_site.bound,
+				instance.props.clone(),
+				&instance.bound,
 			))?
 			.map(|_| ()),
 		}
@@ -82,14 +82,14 @@ impl SceneSet {
 			.collect()
 	}
 
-	/// What each kept edit leaves failing: every use of the edited document
-	/// and every use it makes, checked against the schemas as they now
-	/// stand, each failure naming the use, the field and the edit's cid, and
+	/// What each kept edit leaves failing: every instance of the edited document
+	/// and every instance it makes, checked against the schemas as they now
+	/// stand, each failure naming the instance, the field and the edit's cid, and
 	/// an instance cycle the edits make. `read` holds the body of each of
 	/// [`edit_readers`](Self::edit_readers) as the package shows it.
 	///
 	/// ## Errors
-	/// Errors when a record's props or a use's reference do not read.
+	/// Errors when a record's props or an instance's reference do not read.
 	pub fn edit_diagnostics(
 		&self,
 		types: &AppTypeRegistry,
@@ -107,16 +107,20 @@ impl SceneSet {
 			};
 			let cid = scene.body_cid()?;
 			for (user, body) in read {
-				for use_site in SceneMetaHoist::uses(&registry, body, user)? {
-					if user != edited && use_site.document != *edited {
+				for instance in
+					SceneMetaHoist::instances(&registry, body, user)?
+				{
+					if user != edited && instance.document != *edited {
 						continue;
 					}
-					if let Err(message) = self.check_use(resolver, &use_site)? {
+					if let Err(message) =
+						self.check_instance(resolver, &instance)?
+					{
 						diagnostics.entry(edited.clone()).or_default().push(
 							format!(
 								"{user} at `{}`: {message}, under the edit to \
 								 `{edited}` ({cid})",
-								use_site.key
+								instance.key
 							)
 							.into(),
 						);

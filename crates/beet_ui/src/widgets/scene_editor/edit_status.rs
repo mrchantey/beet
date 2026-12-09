@@ -9,9 +9,9 @@ use beet_scene::prelude::*;
 
 /// Says whether the open scene is the user's edit, kept in front of its
 /// document's source by every compile ([`Edits`]), and whether the source
-/// has changed under it since, with each use the edit leaves failing, beside
+/// has changed under it since, with each instance the edit leaves failing, beside
 /// a button discarding the edit: the package then shows what the source
-/// compiles to, and every use of it reloads. Empty while the open scene is
+/// compiles to, and every instance of it reloads. Empty while the open scene is
 /// the compiled one.
 #[template]
 pub fn SceneEditStatus() -> impl Bundle {
@@ -30,7 +30,7 @@ struct EditShown {
 	path: FwdPath,
 	/// Whether the source changed under the edit.
 	moved: bool,
-	/// Each use the edit leaves failing.
+	/// Each instance the edit leaves failing.
 	failing: Vec<SmolStr>,
 }
 
@@ -105,7 +105,7 @@ pub(super) fn rebuild_edit_statuses(
 
 /// Observer: the discard button discards its editor's open scene's edit,
 /// then follows the change as a store change, so the scene reopens as its
-/// source compiles and every use of it reloads.
+/// source compiles and every instance of it reloads.
 fn discard_on_activate(
 	ev: On<PointerUp>,
 	buttons: Query<(), With<DiscardEdit>>,

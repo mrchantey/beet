@@ -4,11 +4,11 @@ use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 
-/// A scene held to be instantiated: its body, which every use builds from.
+/// A scene held to be instantiated: its body, which every instance builds from.
 ///
 /// Held as data rather than as entities, since what a document says runs where
-/// it is used: a template expands per use, under the request rendering it, a
-/// default is minted per use, and a component acts as it lands, a server
+/// it is used: a template expands per instance, under the request rendering it, a
+/// default is minted per instance, and a component acts as it lands, a server
 /// binding its port or a layout joining its middleware, which a held copy must
 /// never do. No saver dumps it: it is the runtime's copy of a scene, never
 /// content.
@@ -20,15 +20,15 @@ pub struct InstancePrefab {
 	/// The cid of the scene body, the content it shows.
 	cid: Cid,
 	body: Arc<SceneBody>,
-	/// The document as it was read, where its sources are at hand, so what a
-	/// use builds names where it was written.
+	/// The document as it was read, where its sources are at hand, so what an
+	/// instance builds names where it was written.
 	source: Option<Arc<DocumentSource>>,
 	/// The document's schema, hoisted from its fields as its scene record's
 	/// is, `None` for a document declaring no field.
 	schema: Option<DocumentSchema>,
 	/// Why the fields do not fold into a schema, for a body an edit left
 	/// mid-change, ie a field added before it is named: written as the user's
-	/// version all the same, its uses refused with this until it folds.
+	/// version all the same, its instances refused with this until it folds.
 	refused: Option<SmolStr>,
 }
 
@@ -70,7 +70,7 @@ impl InstancePrefab {
 		.xok()
 	}
 
-	/// With the document `source` was read from, which a use's entities then
+	/// With the document `source` was read from, which an instance's entities then
 	/// answer their positions from.
 	pub fn with_source(mut self, source: Arc<DocumentSource>) -> Self {
 		self.source = Some(source);
@@ -86,7 +86,7 @@ impl InstancePrefab {
 	/// The cid of its scene body.
 	pub fn cid(&self) -> &Cid { &self.cid }
 
-	/// What one use builds, pruned to this binary: each branch whose
+	/// What one instance builds, pruned to this binary: each branch whose
 	/// [`Cfg`] is unmet tombstoned ([`CfgExcluded`]).
 	///
 	/// ## Errors

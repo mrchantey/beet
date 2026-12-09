@@ -3,7 +3,7 @@
 //!
 //! **Edit the scene, never the world.** Every widget here reads and writes
 //! the [`SceneDocument`](beet_scene::prelude::SceneDocument) the editor has
-//! open, and every live use of the scene follows per component; nothing
+//! open, and every live instance of the scene follows per component; nothing
 //! reaches into a live entity. The editor is therefore the same generated
 //! machinery as any other document editor: the [`EntityInspector`] is a
 //! [`DynamicForm`](super::DynamicForm) over the keyed component map the

@@ -55,8 +55,8 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 }
 
 /// A binding to a document needs a live world to follow it, one to the
-/// props reads a value fixed per use and needs none, and the mirror of a
-/// use's props leaves the need to its source ([`SourceFieldRef`]).
+/// props reads a value fixed per instance and needs none, and the mirror of a
+/// instance's props leaves the need to its source ([`SourceFieldRef`]).
 #[cfg(feature = "serde")]
 impl NeedsRuntime for FieldRef {
 	fn boot(&self) -> BootPolicy {

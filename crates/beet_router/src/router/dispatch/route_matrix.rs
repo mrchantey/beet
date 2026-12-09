@@ -549,7 +549,7 @@ mod test {
 	}
 
 	/// Targets that arrive through an instantiated document resolve fine: the
-	/// use is a structural pending dependency, so `Ready` is deferred until it
+	/// instance is a structural pending dependency, so `Ready` is deferred until it
 	/// has built. The regression this pins is a slide back to insert-time
 	/// resolution, which would see no `site` route at all.
 	#[cfg(feature = "compile")]

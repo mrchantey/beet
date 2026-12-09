@@ -35,7 +35,7 @@ impl DocumentView {
 	/// The document at `file` in the store above `caller` parsed into a
 	/// fresh render root for `request`, its root declarations seeded: the one
 	/// parse every view of a store document goes through. A document of the
-	/// package linked above loads its set first, so its uses build with it.
+	/// package linked above loads its set first, so its instances build with it.
 	pub(crate) async fn page(
 		caller: &AsyncEntity,
 		request: &Request,

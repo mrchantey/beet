@@ -262,7 +262,7 @@ impl<'a> SceneMetaHoist<'a> {
 	}
 
 	/// The key of every entity under a [`Prefab`], a `<template>`, whose
-	/// content renders apart from the document, as a clone per use, and whose
+	/// content renders apart from the document, as a clone per instance, and whose
 	/// rows scope their own reads.
 	pub(crate) fn held(
 		registry: &TypeRegistry,
@@ -345,23 +345,23 @@ impl<'a> SceneMetaHoist<'a> {
 		found.xok()
 	}
 
-	/// Every [`Instance`] `body`, the document at `path`, makes: its use
+	/// Every [`Instance`] `body`, the document at `path`, makes: its instance
 	/// site, its target resolved against `path`, what it passes and each
 	/// path of that a binding fills.
 	///
 	/// ## Errors
 	/// Errors when a reference climbs above the package.
-	pub fn uses(
+	pub fn instances(
 		registry: &TypeRegistry,
 		body: &SceneBody,
 		path: &FwdPath,
-	) -> Result<Vec<BodyUse>> {
+	) -> Result<Vec<BodyInstance>> {
 		let bindings = Self::components::<FieldRef>(registry, body)?;
 		Self::components::<Instance>(registry, body)?
 			.into_iter()
 			.map(|(key, instance)| {
 				let prefix = format!("{key}/@");
-				BodyUse {
+				BodyInstance {
 					document: instance.document.resolve(path)?,
 					props: instance.props,
 					bound: bindings
@@ -462,12 +462,12 @@ impl<'a> SceneMetaHoist<'a> {
 
 /// One use of another document a body makes, as its props are checked.
 #[derive(Debug, Clone)]
-pub struct BodyUse {
-	/// The use site.
+pub struct BodyInstance {
+	/// The instance.
 	pub key: EntityKey,
 	/// The target, package absolute.
 	pub document: FwdPath,
-	/// What the use passes, `None` for nothing.
+	/// What the instance passes, `None` for nothing.
 	pub props: Option<Value>,
 	/// Each path of the props a binding fills, present whatever it holds
 	/// until it resolves, the empty path for a whole binding.

@@ -468,7 +468,7 @@ impl BootPolicy {
 /// script, a stored document: registered as type data
 /// (`#[reflect(NeedsRuntime)]`), it raises the [`RuntimeNeed`] of every scene
 /// holding it, so a page holding none ships no loader. Asked of the value, so
-/// one type may need a runtime in one use and none in another, a binding to
+/// one type may need a runtime in one instance and none in another, a binding to
 /// a document's props needing none.
 pub trait NeedsRuntime: FromReflect {
 	/// How soon this value needs one.

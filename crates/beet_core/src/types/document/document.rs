@@ -270,8 +270,8 @@ pub enum DocumentError {
 	},
 }
 
-/// Marker for a [`Document`] holding the props of a use of a document, on the
-/// use site beside it ([`Instance`]). [`DocumentPath::Props`] resolves to the
+/// Marker for a [`Document`] holding the props of an instance of a document, on the
+/// instance beside it ([`Instance`]). [`DocumentPath::Props`] resolves to the
 /// nearest ancestor carrying this marker, while [`DocumentPath::Ancestor`] skips
 /// it, so user document scoping inside the instance is unaffected by its props.
 #[derive(
@@ -310,12 +310,12 @@ pub enum DocumentPath {
 	/// The root entity.
 	Root,
 	/// The nearest ancestor (inclusive) props store, ie a [`Document`] marked
-	/// with [`PropsDocument`], what a use of a document passed it.
+	/// with [`PropsDocument`], what an instance of a document passed it.
 	///
-	/// A document building under a use settles its own to that use
+	/// A document building under an instance settles its own to that instance
 	/// ([`Entity`](Self::Entity)), so content it passes to another document's
 	/// slot still reads the props of the document that wrote it. One built under
-	/// no use settles to its own props completed from no value, its fields'
+	/// no instance settles to its own props completed from no value, its fields'
 	/// defaults ([`DocumentSchema::complete_unused`]).
 	Props,
 	/// A specific document by entity id.

@@ -300,7 +300,7 @@ async fn derived_file_diagnostics(
 
 /// A [`MovedEdit`](DiagnosticKind::MovedEdit) for every edit the package
 /// linked at `root` keeps in front of a source that changed under it, a
-/// [`FailingUse`](DiagnosticKind::FailingUse) for every use an edit leaves
+/// [`FailingUse`](DiagnosticKind::FailingUse) for every instance an edit leaves
 /// failing, and a [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile)
 /// for every file of an output dir its compile found named but not made
 /// yet.
@@ -1065,11 +1065,11 @@ mod test {
 		check(&mut world, root).await.xmap(unmade).xpect_empty();
 	}
 
-	/// A use an edit leaves failing is reported, a warning naming the use,
+	/// An instance an edit leaves failing is reported, a warning naming the instance,
 	/// the field and the edit.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn reports_a_use_an_edit_leaves_failing() {
+	async fn reports_an_instance_an_edit_leaves_failing() {
 		let mut world = check_world();
 		let store = test_package::store(&[
 			("Card.bsx", r#"<StringField name="title"/><i>{@prop:title}</i>"#),

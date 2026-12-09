@@ -180,8 +180,8 @@
 //! <Instance document="widgets/Card.bsx" props={{title:"Intro"}}><p>hi</p></Instance>
 //! ```
 //!
-//! The document is read once and held as data, and each use builds it under the
-//! use site with entities of its own, the use's children filling its
+//! The document is read once and held as data, and each instance builds it under the
+//! instance with entities of its own, the instance's children filling its
 //! `<slot>`s. A document's schema is its field components, each an entity that
 //! renders nothing and whose tag is its kind ([`StringField`], [`U32Field`],
 //! [`GroupField`], [`ListField`], [`EnumField`], [`DocumentField`],
@@ -189,13 +189,13 @@
 //! fields a struct in declaration order, or one unnamed field the root of any
 //! kind. A field sits under the root, a group, a collection or a
 //! [`EnumVariant`], never in markup, and a name is snake case. Every field
-//! holds a value, its `default` or else its kind's zero, so a use passes what
-//! it means to change, and `required` alone makes a use pass the field.
+//! holds a value, its `default` or else its kind's zero, so an instance passes what
+//! it means to change, and `required` alone makes an instance pass the field.
 //!
 //! `props` is one value of any shape, an object, a scalar, a list or one whole
 //! binding (`props={@doc:tags}`), completed from the defaults (an omitted root
 //! its own, every absent field its own) and checked against the target's
-//! schema at compile, and again as it activates, where a use the schema refuses
+//! schema at compile, and again as it activates, where an instance the schema refuses
 //! renders the refusal in its place. A document declaring no field takes no
 //! props. The body reads `@prop:title`, or the whole input with a bare `@prop`,
 //! and a path the schema does not declare refuses the compile; a row of a list
@@ -205,11 +205,11 @@
 //!
 //! Another package's document is named through the prefix its [`Dependency`]
 //! binds, and only by a name that package exports ([`Export`]), so a file
-//! moved behind an unchanged name breaks no use: `widgets/Card.bsx`, the
+//! moved behind an unchanged name breaks no instance: `widgets/Card.bsx`, the
 //! entry declaring `<Dependency package="@beetmania.beet.org/widgets@0.1"/>`, or
 //! unprefixed through a prelude (`<Import name="." from="widgets"/>`). Its
 //! scene binds its own references within its package, while the slot children
-//! a use gives it bind within the package that wrote them.
+//! an instance gives it bind within the package that wrote them.
 //!
 //! A template's root element is the tag's own entity, so an attribute beyond its
 //! declared props falls through to that element: `<Link href="/docs" hidden>`

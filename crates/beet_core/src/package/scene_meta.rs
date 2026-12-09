@@ -96,7 +96,7 @@ pub struct SceneMetaContext<'a> {
 
 impl SceneMetaContext<'_> {
 	/// Whether the entity being applied is under a `<template>`, so its
-	/// content renders apart from the document, as a clone per use.
+	/// content renders apart from the document, as a clone per instance.
 	pub fn is_held(&self) -> bool { self.held.contains(self.key) }
 
 	/// The `T` the body holds at `key`, read as its registered type: a

@@ -66,15 +66,15 @@ Releasing keeps a version in the space, so it may stay private. Publishing copie
 
 A runtime is handed a package, a scoped repo and a name, and nothing else. It reads the package record of a branch from the space when developing, or a release from the public repo when published, the same code for both, and hashes every record and blob it fetches against the content id that named it before it uses anything, refusing a mismatch outright.
 
-Each document has a load set, the scenes and blobs it reaches through its uses, so loading the entry is one round trip, through a local cache that never invalidates since a content id names its content. A set's requirements, the features a runtime must have, are checked before any of it is fetched. A use marked lazy, a route's page among them, is outside its parent's set and fetches its own as it activates.
+Each document has a load set, the scenes and blobs it reaches through its instances, so loading the entry is one round trip, through a local cache that never invalidates since a content id names its content. A set's requirements, the features a runtime must have, are checked before any of it is fetched. An instance marked lazy, a route's page among them, is outside its parent's set and fetches its own as it activates.
 
-Every `<Instance>` binds to its scene by path, and each use is a clone of the scene held once, its entities, state and input its own, built under the use site so its bindings read outward from there. A branch a binary cannot run, behind a `bx:cfg` it does not meet, is left as a tombstone as the scene links, so one scene serves every target.
+Every `<Instance>` binds to its scene by path, and each instance is a clone of the scene held once, its entities, state and input its own, built under the instance so its bindings read outward from there. A branch a binary cannot run, behind a `bx:cfg` it does not meet, is left as a tombstone as the scene links, so one scene serves every target.
 
 `beet --entry=..` compiles the package into its `.beet/pds/` first and loads its package record, so a source directory and a hosted package load the same way, and a runtime with no compiler loads one someone else compiled, `--package=at://<did>/<name>`.
 
 ## Fields and props
 
-A document declares its schema as fields, each an entity of its own that renders nothing, its tag its kind, and the compiler folds them into the document's schema, the same schema every other value in beet validates against. Every field holds a value, the default its author wrote or else its kind's zero, so a use passes one value, its props, holding only what it changes, which the schema completes and checks at compile and again as the use builds. A typo, a wrong kind or a `required` field left out is refused where it was written.
+A document declares its schema as fields, each an entity of its own that renders nothing, its tag its kind, and the compiler folds them into the document's schema, the same schema every other value in beet validates against. Every field holds a value, the default its author wrote or else its kind's zero, so an instance passes one value, its props, holding only what it changes, which the schema completes and checks at compile and again as the instance builds. A typo, a wrong kind or a `required` field left out is refused where it was written.
 
 ```html
 <!-- widgets/Card.bsx -->
@@ -86,7 +86,7 @@ A document declares its schema as fields, each an entity of its own that renders
 <Instance document="widgets/Card.bsx" props={{title:"Intro"}}/>
 ```
 
-A document of fields alone is a shape, which another document's field or a state document names by path, so the shared part of a larger schema is a file. Since a field is an entity, editing a document's schema in the scene editor is a scene edit like any other, and every use follows, one the new schema refuses showing why in its place. The full grammar is the BSX authoring rules, the scene crate's `bsx` module docs.
+A document of fields alone is a shape, which another document's field or a state document names by path, so the shared part of a larger schema is a file. Since a field is an entity, editing a document's schema in the scene editor is a scene edit like any other, and every instance follows, one the new schema refuses showing why in its place. The full grammar is the BSX authoring rules, the scene crate's `bsx` module docs.
 
 ## Scenes all the way down
 

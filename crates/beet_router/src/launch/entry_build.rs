@@ -593,7 +593,7 @@ pub fn compile_pds(store: &BlobStore) -> Result<Pds> {
 ///
 /// The root follows its package: a change to its sources compiles it again
 /// where it compiles here ([`SourceCompile`], landed before the first
-/// compile), and a change to its record reloads every use of what changed
+/// compile), and a change to its record reloads every instance of what changed
 /// (`beet_scene`'s `PackageWatchPlugin`), the entry among them. A build that
 /// fails leaves the root behind carrying `extra` and the store, so a fix
 /// builds it.
@@ -701,7 +701,7 @@ async fn load_secrets(linked: &LinkedPackage, package_store: &BlobStore) {
 }
 
 /// Load a resolved entry into an owned world and settle it to readiness, so
-/// the documents its uses load land before the caller serves. The
+/// the documents its instances load land before the caller serves. The
 /// world-owning driver path (the wasm Worker, a one-shot build); an in-app
 /// caller settles via [`TemplatePending::settle`] instead. Returns the entry
 /// root.
@@ -1360,7 +1360,7 @@ mod test {
 	}
 
 	/// An entry using a document: the document resolves from the entry's
-	/// directory and its use is recorded, beside the entry's own activation.
+	/// directory and its instance is recorded, beside the entry's own activation.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn an_entry_uses_documents() {

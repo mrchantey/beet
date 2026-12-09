@@ -1,26 +1,26 @@
 //! [`SceneDocument`]: a compiled scene as an editable [`Document`] every live
-//! use of it follows.
+//! instance of it follows.
 //!
 //! **Edit the scene, never the world.** A scene document is the
 //! [`SceneBody`] shape (`{ resources, entities }`, each entity exactly its
 //! component map) held as a [`Value`]: the scene of one document as it stands
 //! before anything ran, builders and all, opened from its prefab on whatever
-//! entity edits it, never on a use. An inspector reads and writes that
+//! entity edits it, never on an instance. An inspector reads and writes that
 //! document; [`sync_scene_documents`] plans each change against the scene as
-//! it stood, never against the world, and applies it to every live use of the
+//! it stood, never against the world, and applies it to every live instance of the
 //! document in this world by key, through each [`Activation`]'s key map: a
 //! changed value reflect-applies into the live component, an added key inserts
 //! one, a removed key removes one, a `ChildOf` edit reparents and a removed
-//! entity despawns its subtree, so no use loses its state. A change that passes
+//! entity despawns its subtree, so no instance loses its state. A change that passes
 //! through a builder is rebuilt instead: an [`Instance`]'s entry rebuilds that
-//! use within each, and a template invocation reloads the document's uses
+//! instance within each, and a template invocation reloads the document's instances
 //! ([`Activation::reload`]).
 //!
 //! An applied edit is the document's scene at a new content id: held as a
-//! prefab, recorded on every use it was applied to, and written as the scene
+//! prefab, recorded on every instance it was applied to, and written as the scene
 //! at its path into the store the runtime writes to
 //! ([`LinkedPackage::write_scene`]), so every other runtime reading the
-//! package reloads it while the uses here, already showing it, sit out the
+//! package reloads it while the instances here, already showing it, sit out the
 //! reload their own write signals.
 //!
 //! Order rides the document. A `Value` map keeps insertion order, so the
@@ -30,7 +30,7 @@
 //! A write that would leave the scene invalid (a cyclic `ChildOf`, a dangling
 //! reference, an unregistered component, a value its component rejects) is
 //! refused whole: the document is reverted to the scene as it stood and the
-//! error names the offence, so no use is ever half-applied. An unregistered
+//! error names the offence, so no instance is ever half-applied. An unregistered
 //! component a load held ([`Unregistered`]) is not a write: it stays in the
 //! document untouched until an edit removes it.
 
@@ -46,10 +46,10 @@ use bevy_reflect::PartialReflect;
 use bevy_reflect::TypeRegistry;
 
 /// The scene of the document at [`path`](Self::path) as an editable
-/// [`Document`] every live use of it follows, landed by
+/// [`Document`] every live instance of it follows, landed by
 /// [`open`](Self::open) beside the [`Document`] and its [`DocumentSchema`]
 /// ([`ValueSchema::SCENE`]) on the entity editing it. Every edit to the
-/// document reaches each use in its [`DocumentSync`] pass.
+/// document reaches each instance in its [`DocumentSync`] pass.
 #[derive(Component)]
 pub struct SceneDocument {
 	/// The package the document is of, its [`LinkedPackage::key`].
@@ -74,7 +74,7 @@ impl SceneDocument {
 	/// attribute belongs to its element, so it is never a root.
 	const ATTRIBUTE_OF: &'static str =
 		"beet_core::types::snippet::attribute::AttributeOf";
-	/// The registered `Instance`, a builder an edit rebuilds a use through.
+	/// The registered `Instance`, a builder an edit rebuilds an instance through.
 	const INSTANCE: &'static str = "beet_core::template::instance::Instance";
 
 	/// Open the scene `prefab` holds on `host`, the entity editing it, as it
@@ -142,9 +142,9 @@ impl SceneDocument {
 		self.synced != *next || keys(&self.synced) != keys(next)
 	}
 
-	/// Bring every live use of the scene to `next`: plan every change against
+	/// Bring every live instance of the scene to `next`: plan every change against
 	/// the scene as it stood, refusing the whole edit if any part is invalid,
-	/// then apply it to each use, hold the new scene and mark it unwritten.
+	/// then apply it to each instance, hold the new scene and mark it unwritten.
 	fn apply(world: &mut World, host: Entity, next: Value) -> Result {
 		let scene = world
 			.get::<Self>(host)
@@ -194,7 +194,7 @@ impl SceneDocument {
 			}
 		};
 		let prefab = world.resource_mut::<PrefabCache>().insert(prefab);
-		// a document the located index holds follows the edit as its uses
+		// a document the located index holds follows the edit as its instances
 		// do, so a state document validating against its fields reads them
 		// at once
 		if world
@@ -212,7 +212,7 @@ impl SceneDocument {
 		let registry = app_registry.read();
 		let mut resources_written = false;
 		for site in uses {
-			match plan.rebuilds_uses {
+			match plan.rebuilds_instances {
 				true => {
 					Activation::reload(world, site, prefab.clone())?;
 				}
@@ -242,7 +242,7 @@ impl SceneDocument {
 	}
 }
 
-/// The system driving every changed scene document onto its live uses, in
+/// The system driving every changed scene document onto its live instances, in
 /// the [`DocumentSync`] chain after the field write-back, so an inspector's
 /// edit lands in the world in the same pass it lands in the document.
 pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
@@ -265,7 +265,7 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 /// write in flight per document, so a burst of keystrokes is a write or two
 /// and never one per key. Each write is followed as a store change is
 /// ([`PackageWatchPlugin::changed_above`]), so the package relinks and lists
-/// the edit, the uses already showing it sitting the reload out.
+/// the edit, the instances already showing it sitting the reload out.
 pub(crate) fn write_scene_documents(world: &mut World) {
 	let due = world
 		.query::<(Entity, &SceneDocument)>()
@@ -320,13 +320,13 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 	}
 }
 
-/// Every change one edit asks of a use, validated and deserialized before
-/// anything is touched, so a refused edit leaves every use exactly as it was.
+/// Every change one edit asks of an instance, validated and deserialized before
+/// anything is touched, so a refused edit leaves every instance exactly as it was.
 struct ScenePlan {
 	/// Whether the edit passes through a template invocation, which nothing
-	/// patches through, so every use reloads instead.
-	rebuilds_uses: bool,
-	/// The use sites whose [`Instance`] changed, each rebuilt with its new
+	/// patches through, so every instance reloads instead.
+	rebuilds_instances: bool,
+	/// The instances whose [`Instance`] changed, each rebuilt with its new
 	/// entry rather than patched.
 	instances: Vec<(EntityKey, Instance)>,
 	/// The entities the planned values reference, by position.
@@ -377,8 +377,8 @@ impl ScenePlan {
 		let mut references = Vec::new();
 		let mut entities = Vec::new();
 		let mut instances = Vec::new();
-		let mut rebuilds_uses = false;
-		// a builder has no component to patch: it ran when the use was built
+		let mut rebuilds_instances = false;
+		// a builder has no component to patch: it ran when the instance was built
 		let builds = |type_path: &str| {
 			DynamicTemplate::registration(registry, type_path).is_some_and(
 				|registration| {
@@ -403,11 +403,11 @@ impl ScenePlan {
 				{
 					continue;
 				}
-				rebuilds_uses |= builds(type_path);
+				rebuilds_instances |= builds(type_path);
 				let mut component =
 					deserialize_typed(registry, &keys, type_path, value)
 						.map_err(|err| bevyhow!("entity #{key}: {err}"))?;
-				// a use already built is rebuilt with its new entry
+				// an instance already built is rebuilt with its new entry
 				if type_path.as_str() == SceneDocument::INSTANCE
 					&& previous.is_some_and(|map| map.contains(type_path))
 				{
@@ -436,7 +436,7 @@ impl ScenePlan {
 					.filter(|type_path| !components.contains(type_path))
 					.cloned(),
 			);
-			rebuilds_uses |=
+			rebuilds_instances |=
 				plan.remove.iter().any(|type_path| builds(type_path));
 			entities.push(plan);
 		}
@@ -454,7 +454,7 @@ impl ScenePlan {
 		let (resources, removed_resources) =
 			Self::resource_diff(registry, &keys, synced, next)?;
 		Self {
-			rebuilds_uses,
+			rebuilds_instances,
 			instances,
 			keys,
 			removed,
@@ -496,9 +496,9 @@ impl ScenePlan {
 		Ok((write, remove))
 	}
 
-	/// Apply the plan to the use at `site`, through its activation's key map,
+	/// Apply the plan to the instance at `site`, through its activation's key map,
 	/// writing the resources where `write_resources` asks, once per edit
-	/// whatever the uses. Infallible by construction: every lookup it needs
+	/// whatever the instances. Infallible by construction: every lookup it needs
 	/// was made while planning.
 	fn commit(
 		&self,
@@ -560,7 +560,7 @@ impl ScenePlan {
 					),
 				}
 			}
-			// an entity owned by nothing sits under the use's root, which the
+			// an entity owned by nothing sits under the instance's root, which the
 			// scene's own root is
 			if !plan.has_parent
 				&& entity != root
@@ -601,10 +601,10 @@ impl ScenePlan {
 		}
 	}
 
-	/// Rebuild each use within the use at `site` whose [`Instance`] the edit
+	/// Rebuild each instance within the instance at `site` whose [`Instance`] the edit
 	/// changed, with its new entry: its props and the document it names, where
-	/// that document's scene is held, else the use at `site` reloads whole,
-	/// the use within loading its scene as it builds.
+	/// that document's scene is held, else the instance at `site` reloads whole,
+	/// the instance within loading its scene as it builds.
 	fn rebuild_instances(&self, world: &mut World, site: Entity) -> Result {
 		for (key, instance) in &self.instances {
 			let Some(nested) = world
@@ -894,7 +894,7 @@ mod test {
 		host
 	}
 
-	/// The use sites of `path`, in tree order.
+	/// The instances of `path`, in tree order.
 	fn uses(world: &mut World, path: &str) -> Vec<Entity> {
 		world
 			.query::<(Entity, &Activation)>()
@@ -904,7 +904,7 @@ mod test {
 			.collect()
 	}
 
-	/// The live entity at `key` in the use at `site`.
+	/// The live entity at `key` in the instance at `site`.
 	fn entity(world: &World, site: Entity, at: &str) -> Entity {
 		world
 			.get::<Activation>(site)
@@ -968,8 +968,8 @@ mod test {
 		SceneEntities::of_mut(scene).unwrap()
 	}
 
-	/// A value edit lands on every live use in place: the same entities, their
-	/// runtime state kept, each use recording the edited scene.
+	/// A value edit lands on every live instance in place: the same entities, their
+	/// runtime state kept, each instance recording the edited scene.
 	#[beet_core::test]
 	async fn an_edit_changes_every_live_use_in_place() {
 		let (mut world, _, root) = two_cards().await;
@@ -1006,7 +1006,7 @@ mod test {
 	}
 
 	/// An added component inserts, a removed one removes, an added entity
-	/// spawns under each use's root, a removed one despawns, and a reparent
+	/// spawns under each instance's root, a removed one despawns, and a reparent
 	/// follows the document's order.
 	#[beet_core::test]
 	async fn the_document_shapes_every_use() {
@@ -1041,7 +1041,7 @@ mod test {
 	}
 
 	/// A write that would leave the scene invalid is refused whole and the
-	/// document reverted, no use touched.
+	/// document reverted, no instance touched.
 	#[beet_core::test]
 	async fn an_invalid_edit_is_refused_and_reverted() {
 		let (mut world, _, root) = two_cards().await;
@@ -1071,7 +1071,7 @@ mod test {
 		}
 	}
 
-	/// A resource the scene holds is written once whatever the uses.
+	/// A resource the scene holds is written once whatever the instances.
 	#[beet_core::test]
 	async fn a_resource_is_written_once() {
 		let (mut world, _, root) = two_cards().await;
@@ -1115,10 +1115,10 @@ mod test {
 		archetypes(&world).xpect_eq(planned);
 	}
 
-	/// An edit to a template invocation reloads the document's uses, since
+	/// An edit to a template invocation reloads the document's instances, since
 	/// nothing patches through a builder.
 	#[beet_core::test]
-	async fn a_builder_edit_reloads_the_uses() {
+	async fn a_builder_edit_reloads_the_instances() {
 		let (mut world, _, root) = load(&[
 			("Card.bsx", r#"<section><Badge label="one"/></section>"#),
 			("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
@@ -1173,8 +1173,8 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A use within the open scene is one node: editing its props rebuilds
-	/// that use within each use of the scene, the rest of the scene in place.
+	/// An instance within the open scene is one node: editing its props rebuilds
+	/// it within each instance of the scene, the rest of the scene in place.
 	#[beet_core::test]
 	async fn an_instance_edit_rebuilds_that_use() {
 		let (mut world, _, root) = load(&[
@@ -1232,7 +1232,7 @@ mod test {
 	}
 
 	/// An applied edit is written as the scene at its path where the package
-	/// is read from: the uses here, already showing it, sit out the reload
+	/// is read from: the instances here, already showing it, sit out the reload
 	/// it signals, and a second runtime reading the package reloads.
 	#[beet_core::test]
 	async fn an_edit_is_written_for_every_runtime() {

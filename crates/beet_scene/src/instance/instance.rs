@@ -8,34 +8,34 @@ use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
-/// One use of a document, on the use site it was built under.
+/// One use of a document, on the instance it was built under.
 ///
-/// Activating builds the document's scene as the use site's child, cloned
+/// Activating builds the document's scene as the instance's child, cloned
 /// from its [`InstancePrefab`], its references and state its own, and
-/// consumes the [`Instance`], a builder a save writes nothing of. The use site
+/// consumes the [`Instance`], a builder a save writes nothing of. The instance
 /// stays the props document the clone's `@prop` bindings read, the props, a
-/// [`RequestProps`] there first resolving the request the use is built for
+/// [`RequestProps`] there first resolving the request the instance is built for
 /// over them, completed against the document's [`DocumentSchema`]: an omitted
 /// root taking its default, each absent field its own, the whole validated,
-/// the schema landing beside it. A use whose props the schema refuses
+/// the schema landing beside it. An instance whose props the schema refuses
 /// renders the refusal in its place. The children authored under the
 /// instance are its slot children, moved into the clone's `<slot>`s once
 /// everything it holds has arrived.
 ///
-/// A use binds to its scene by path through the [`LinkedPackage`] above it,
+/// An instance binds to its scene by path through the [`LinkedPackage`] above it,
 /// a dependency's document through its prefix, whose built scene then binds
 /// its own references within the dependency ([`PackageScope`]) while the slot
 /// children its author gave it keep binding within the author's package.
 /// One whose scene is held activates where it is built, so templates in it
 /// expand under whatever is building (a request's render); any other, a lazy
-/// use ([`LoadRoot`]) among them, loads its scene's set first and holds its
+/// instance ([`LoadRoot`]) among them, loads its scene's set first and holds its
 /// root's [`Ready`] until it has.
 ///
-/// Recorded so a reload and the scene editor find what a use built: the
+/// Recorded so a reload and the scene editor find what an instance built: the
 /// document's path, the scene it shows by cid, and its key map, which answers
 /// a key's entity ([`TemplateEntityMap::world`]) and an entity's key
 /// ([`TemplateEntityMap::get_file_key`]), with what a reload needs to stand
-/// the use up again ([`Activation::reload`]).
+/// the instance up again ([`Activation::reload`]).
 #[derive(Debug, Component)]
 pub struct Activation {
 	/// The package the document is of, its [`LinkedPackage::key`].
@@ -44,14 +44,14 @@ pub struct Activation {
 	pub path: FwdPath,
 	/// The cid of the scene body it shows.
 	pub cid: Cid,
-	/// What the use site asked for.
+	/// What the instance asked for.
 	pub instance: Instance,
 	/// The root of what was built.
 	pub root: Entity,
 	/// The document's entities by key.
 	pub keys: TemplateEntityMap,
-	/// The use site of the document this one was authored in, `None` for a
-	/// use the document at the root of its tree authored.
+	/// The instance of the document this one was authored in, `None` for an
+	/// instance the document at the root of its tree authored.
 	pub author: Option<Entity>,
 	/// Each path of the props a default filled, so a reload refills it with
 	/// the new document's.
@@ -61,17 +61,17 @@ pub struct Activation {
 	pub(crate) launch: Vec<ComponentId>,
 }
 
-/// The use site whose document is being built, so a use within it knows where
-/// it was authored: a slot child sits under another document's use and is none
+/// The instance whose document is being built, so an instance within it knows where
+/// it was authored: a slot child sits under another document's instance and is none
 /// of its own.
 ///
-/// It also holds what a document no use instantiates reads, its props
+/// It also holds what a document nothing instantiates reads, its props
 /// completed from no value, which its `@prop` bindings bind to.
 #[derive(Clone, Resource)]
 pub(crate) struct Activating {
-	/// The use site of the document being built.
+	/// The instance of the document being built.
 	pub site: Entity,
-	/// The props a document built with no use site reads.
+	/// The props a document built with no instance reads.
 	pub unused: Option<Value>,
 }
 
@@ -82,7 +82,7 @@ impl Activation {
 		&self.package == package && &self.path == path
 	}
 
-	/// Build `prefab` under the use site `site`, consuming its [`Instance`].
+	/// Build `prefab` under the instance `site`, consuming its [`Instance`].
 	///
 	/// ## Errors
 	/// Errors when `site` is used by the document it instantiates, however
@@ -132,7 +132,7 @@ impl Activation {
 		let (value, defaulted) = match completed {
 			Ok(completed) => completed,
 			Err(message) => {
-				// the use renders its refusal in its place, keeping what it
+				// the instance renders its refusal in its place, keeping what it
 				// passed, so a rebuild once its target takes it reads it again
 				error!("{message}");
 				world.entity_mut(site).insert((
@@ -170,8 +170,8 @@ impl Activation {
 		root.xok()
 	}
 
-	/// What a use passes once the [`RequestProps`] on `site`, if any, has
-	/// resolved the request the use is built for over `passed`, against
+	/// What an instance passes once the [`RequestProps`] on `site`, if any, has
+	/// resolved the request the instance is built for over `passed`, against
 	/// `prefab`'s schema resolved within its package.
 	fn requested(
 		world: &World,
@@ -198,10 +198,10 @@ impl Activation {
 			.map_err(|err| err.to_string())
 	}
 
-	/// The props `passed` to a use completed against `prefab`'s
+	/// The props `passed` to an instance completed against `prefab`'s
 	/// [`DocumentSchema`], resolved within its package: the value its body
 	/// reads and each path a default filled, or
-	/// the refusal in the author's words. Each part the use `authored` as
+	/// the refusal in the author's words. Each part the instance `authored` as
 	/// null is present whatever it holds, since a binding seeds null until it
 	/// resolves and the compile refused any other null a field does not take.
 	fn complete(
@@ -232,7 +232,7 @@ impl Activation {
 		let types = types.read();
 		let resolver = SchemaResolver::new(&schemas, &types)
 			.with_package(prefab.package());
-		async_ext::try_block_on(schema.check_use(
+		async_ext::try_block_on(schema.check_instance(
 			resolver,
 			prefab.path(),
 			passed,
@@ -257,7 +257,7 @@ impl Activation {
 		}
 	}
 
-	/// The props a document `prefab` no use instantiates reads, every field
+	/// The props a document `prefab` nothing instantiates reads, every field
 	/// its default, a required one included, else its kind's zero.
 	fn unused_props(
 		world: &mut World,
@@ -275,7 +275,7 @@ impl Activation {
 	/// Activate the entry `prefab` on `root`, the entity its launch spawned
 	/// for it: the entry's own root components land on `root` itself rather
 	/// than on a child, so the root a launch hands back is the entry's, and,
-	/// a use of no other document, it takes no props and no slots.
+	/// an instance of no other document, it takes no props and no slots.
 	///
 	/// ## Errors
 	/// Errors when the document does not build.
@@ -309,7 +309,7 @@ impl Activation {
 	}
 
 	/// Record the activation on `site` and build `prefab` onto `root`, the
-	/// clone's own uses authored at `site`.
+	/// clone's own instances authored at `site`.
 	fn build(
 		world: &mut World,
 		site: Entity,
@@ -320,7 +320,7 @@ impl Activation {
 		recorded: Recorded,
 	) -> Result {
 		Self::scope(world, site, root, &instance.document, prefab);
-		// recorded before it builds, so a use within answers its author
+		// recorded before it builds, so an instance within answers its author
 		world.entity_mut(site).insert(Activation {
 			package: prefab.package().clone(),
 			path: prefab.path().clone(),
@@ -393,7 +393,7 @@ impl Activation {
 		root.insert(PackageScope(owner));
 	}
 
-	/// Build `prefab` onto `root` with `site` the author of every use within,
+	/// Build `prefab` onto `root` with `site` the author of every instance within,
 	/// answering its key map.
 	fn build_scoped(
 		world: &mut World,
@@ -403,7 +403,7 @@ impl Activation {
 	) -> Result<TemplateEntityMap> {
 		// pruned to this binary as it links
 		let template = prefab.reflect(world)?;
-		// only a document no use passes props to completes from none: an
+		// only a document no instance passes props to completes from none: an
 		// entry or a page builds onto the root it is used at
 		let unused = match site == root {
 			true => Self::unused_props(world, prefab),
@@ -421,7 +421,7 @@ impl Activation {
 		keys.map_err(|err| bevyhow!("in `{}`: {err}", prefab.path()))
 	}
 
-	/// Refuse a document authored within a use of itself, which would never
+	/// Refuse a document authored within an instance of itself, which would never
 	/// finish building: recursion over data is a list's.
 	fn refuse_cycle(
 		world: &World,
@@ -449,7 +449,7 @@ struct Recorded {
 	launch: Vec<ComponentId>,
 }
 
-/// A document activated as a build of its own: a use whose clone is the
+/// A document activated as a build of its own: an instance whose clone is the
 /// child of the entity built into (`world.spawn_template(InstanceTemplate::new(prefab))`,
 /// a layout around a page), an entry, whose root components land on that
 /// entity itself ([`entry`](Self::entry)), or a page answering one request
@@ -472,7 +472,7 @@ enum InstanceKind {
 }
 
 impl InstanceTemplate {
-	/// A use of `prefab`, its clone the child of the entity built into.
+	/// An instance of `prefab`, its clone the child of the entity built into.
 	pub fn new(prefab: Arc<InstancePrefab>) -> Self {
 		Self {
 			prefab,
@@ -606,7 +606,7 @@ fn is_held(world: &World, entity: Entity) -> bool {
 	false
 }
 
-/// Load the set of the scene a use names and activate it inside the `scope`
+/// Load the set of the scene an instance names and activate it inside the `scope`
 /// its build parked in, ie the request a page's clone was built for, then
 /// resolve `guard`.
 async fn activate_when_loaded(
@@ -628,7 +628,7 @@ async fn activate_when_loaded(
 				return guard.resolve(world);
 			}
 			let activated = loaded.and_then(|prefab| {
-				// what it nests parks on the root the use itself waits for
+				// what it nests parks on the root the instance itself waits for
 				scope.enter(world, |world| {
 					TemplateBuildRoot::scoped(world, root, |world| {
 						Activation::activate(world, site, &prefab, author)
@@ -647,7 +647,7 @@ async fn activate_when_loaded(
 		.await;
 }
 
-/// Record a use that could not activate on the build root above it, which is
+/// Record an instance that could not activate on the build root above it, which is
 /// where a load reads what failed it.
 fn fail(world: &mut World, entity: Entity, err: BevyError) {
 	error!("{err}");
@@ -781,7 +781,7 @@ pub(crate) mod test {
 			.xpect_eq("main.bsx");
 	}
 
-	/// A bound prop follows its source, and one the use does not pass reads the
+	/// A bound prop follows its source, and one the instance does not pass reads the
 	/// default its document declares.
 	#[beet_core::test]
 	async fn bound_and_defaulted_props() {
@@ -812,8 +812,8 @@ pub(crate) mod test {
 			.xpect_eq("<main><h2>Grace</h2><i>plain</i></main>");
 	}
 
-	/// A use within a document resolves from that document, its props its own,
-	/// bound ones from the use it is within; a prop is of the document that
+	/// An instance within a document resolves from that document, its props its own,
+	/// bound ones from the instance it is within; a prop is of the document that
 	/// wrote it, in content slotted into another as anywhere else.
 	#[beet_core::test]
 	async fn nested_instances() {
@@ -887,7 +887,7 @@ pub(crate) mod test {
 		}
 	}
 
-	/// A scene is held once by its content, each use its own; a changed
+	/// A scene is held once by its content, each instance its own; a changed
 	/// document is another scene, and its next use shows it.
 	#[beet_core::test]
 	async fn holds_each_scene_once() {
@@ -924,9 +924,9 @@ pub(crate) mod test {
 		}
 	}
 
-	/// A default is minted per use, never once for the document.
+	/// A default is minted per instance, never once for the document.
 	#[beet_core::test]
-	async fn each_use_has_its_own_defaults() {
+	async fn each_instance_has_its_own_defaults() {
 		let mut world = world();
 		world
 			.resource::<AppTypeRegistry>()
@@ -945,7 +945,7 @@ pub(crate) mod test {
 		ids[0].id.xpect_not_eq(ids[1].id);
 	}
 
-	/// A use under a `bx:cfg` this binary does not meet is tombstoned as its
+	/// An instance under a `bx:cfg` this binary does not meet is tombstoned as its
 	/// scene links, and never activated; the same package in a binary that
 	/// meets it activates it.
 	#[beet_core::test]
@@ -1058,7 +1058,7 @@ pub(crate) mod test {
 </ListField>
 <ul bx:for="@prop"><li>{@prop}</li></ul>"#;
 
-	/// A scalar root reads whole, its default where a use passes nothing, and
+	/// A scalar root reads whole, its default where an instance passes nothing, and
 	/// a list root's rows each read their item.
 	#[beet_core::test]
 	async fn scalar_and_list_bodies() {
@@ -1140,7 +1140,7 @@ pub(crate) mod test {
 	}
 
 	/// A state document naming a schema-only document as its schema validates
-	/// against that document's fields, though no use instantiates it: its
+	/// against that document's fields, though nothing instantiates it: its
 	/// scene's set loads, landing its schema in the by-location index.
 	#[beet_core::test]
 	async fn a_state_document_takes_a_schema_only_documents_fields() {
@@ -1189,7 +1189,7 @@ pub(crate) mod test {
 			.xpect_false();
 	}
 
-	/// A document no use instantiates reads its own props' defaults, what it
+	/// A document nothing instantiates reads its own props' defaults, what it
 	/// slots into another document included.
 	#[beet_core::test]
 	async fn an_unused_document_reads_its_defaults() {
@@ -1209,7 +1209,7 @@ pub(crate) mod test {
 	}
 
 	/// A snapshot holds what an activation built and nothing of the reference,
-	/// its bindings still reading the use they were built at.
+	/// its bindings still reading the instance they were built at.
 	#[beet_core::test]
 	async fn a_snapshot_holds_what_it_built() {
 		let mut world = world();
@@ -1261,9 +1261,9 @@ pub(crate) mod test {
 		outline(&world, root).xpect_contains("<em>Grace</em>");
 	}
 
-	/// A use with nothing linked above it fails its root naming why.
+	/// An instance with nothing linked above it fails its root naming why.
 	#[beet_core::test]
-	async fn an_unlinked_use_fails() {
+	async fn an_unlinked_instance_fails() {
 		let mut world = world();
 		let body = BsxParser::body(
 			&world,

@@ -192,7 +192,7 @@ impl DynamicTemplate {
 	}
 
 	/// Build into `entity`, its root, answering the key of every entity it
-	/// built: one use of a scene held as data, each use its own entities.
+	/// built: the scene held as data, each instance its own entities.
 	pub fn build_keyed(
 		&self,
 		entity: &mut EntityWorldMut,
@@ -273,9 +273,9 @@ impl DynamicTemplate {
 				)?;
 			}
 		}
-		// before anything lands, which may make the root a use site itself
+		// before anything lands, which may make the root an instance itself
 		let root = cx.entity.id();
-		let use_site = use_site(cx.entity.world(), root);
+		let instance = instance_of(cx.entity.world(), root);
 		// this build's own, so what it nests (a template building a document)
 		// records nothing in it
 		// SAFETY: only used to take the sink resource.
@@ -321,7 +321,7 @@ impl DynamicTemplate {
 					.zip(built.iter().copied()),
 			);
 		}
-		settle_props(world, root, use_site, &built);
+		settle_props(world, root, instance, &built);
 		self.forward_attributes(world, &built)?;
 		hold_prefabs(world, &built)
 	}
@@ -389,25 +389,25 @@ impl DynamicTemplate {
 	}
 }
 
-/// The use site a document building at `root` was used at, if any.
-fn use_site(world: &World, root: Entity) -> Option<Entity> {
+/// The instance a document building at `root` was instantiated at, if any.
+fn instance_of(world: &World, root: Entity) -> Option<Entity> {
 	ElementTraverseQuery::world_ancestors_inclusive(world, root)
 		.skip(1)
 		.find(|entity| world.entity(*entity).contains::<PropsDocument>())
 }
 
-/// Settle every [`DocumentPath::Props`] binding among `built` to `use_site`, so
+/// Settle every [`DocumentPath::Props`] binding among `built` to `instance`, so
 /// one slotted into another document reads the props of the document that
 /// wrote it.
 ///
-/// A document no use instantiates, ie a page or an entry, was passed nothing,
+/// A document nothing instantiates, ie a page or an entry, was passed nothing,
 /// so its bindings read its props completed from no value, which its
 /// activation holds ([`Activating`]), in a document related to `root` so it
 /// never renders.
 fn settle_props(
 	world: &mut World,
 	root: Entity,
-	use_site: Option<Entity>,
+	instance: Option<Entity>,
 	built: &[Entity],
 ) {
 	let bound = built
@@ -425,7 +425,7 @@ fn settle_props(
 	if bound.is_empty() {
 		return;
 	}
-	let props = use_site.unwrap_or_else(|| {
+	let props = instance.unwrap_or_else(|| {
 		let unused = world
 			.get_resource::<Activating>()
 			.and_then(|activating| activating.unused.clone())

@@ -416,12 +416,12 @@ impl FieldFold {
 		}
 	}
 
-	/// A root has no key, so nothing describing one, and its use passes it
+	/// A root has no key, so nothing describing one, and its instance passes it
 	/// or reads its default.
 	fn refuse_root_attributes(common: &FieldCommon) -> Result<(), String> {
 		if common.required {
 			return Err(
-				"the root field takes no `required`: a use passes its \
+				"the root field takes no `required`: an instance passes its \
 			            props or the document reads its default"
 					.into(),
 			);

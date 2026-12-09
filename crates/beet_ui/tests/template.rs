@@ -1,7 +1,6 @@
 //! Tests for the `#[template]` and `#[template(system)]` macros: prop grammar
 //! (required/default/option/into), verbatim body emission, slots
-//! (named/default/fallback/transfer), system world-reads, and events. This is
-//! part of the Task 3 gate.
+//! (named/default/fallback/transfer), system world-reads, and events.
 beet_core::test_main!();
 
 use beet_core::prelude::*;
@@ -382,3 +381,26 @@ fn nested_template_in_named_slot() {
 // reference the imported `classes` so the import is exercised.
 #[beet_core::test]
 fn classes_constant_is_a_class_name() { let _ = classes::BTN; }
+
+// a template whose body is itself a slotted template: the shell's default
+// slot takes the chrome's `<main>`, and the chrome's slot the caller's content.
+#[template]
+fn Shell() -> impl Bundle {
+	rsx! { <body><slot/><footer/></body> }
+}
+
+#[template]
+fn Chrome() -> impl Bundle {
+	rsx! { <Shell><main><slot/></main></Shell> }
+}
+
+#[beet_core::test]
+fn a_template_over_a_slotted_template_slots_its_callers_content() {
+	let mut world = world();
+	let root = world
+		.spawn_template(rsx! { <Chrome><p>"Page"</p></Chrome> })
+		.unwrap()
+		.id();
+	render_html(&mut world, root)
+		.xpect_eq("<body><main><p>Page</p></main><footer></footer></body>");
+}

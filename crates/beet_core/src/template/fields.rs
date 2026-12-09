@@ -32,10 +32,10 @@
 //! kind's zero ([`ValueSchema::default_value_in`]), 0 or its `min`, the
 //! empty string, false, an enum's first variant, an empty list or map, a
 //! group's fields' own defaults, the schema of the document a
-//! [`DocumentField`] names, and null for a `nullable` field. A use omitting
+//! [`DocumentField`] names, and null for a `nullable` field. An instance omitting
 //! a field reads that value, so a new field never strands what was written
-//! before it. `required` says a use must pass the field, checked against what
-//! the use wrote, and never against stored data.
+//! before it. `required` says an instance must pass the field, checked against what
+//! the instance wrote, and never against stored data.
 use crate::prelude::*;
 
 /// The parts every field component shares, then its kind's own.
@@ -56,7 +56,7 @@ macro_rules! field_component {
 			pub label: Option<SmolStr>,
 			/// What it is for.
 			pub description: Option<SmolStr>,
-			/// A use must pass it, where any other reads its default.
+			/// An instance must pass it, where any other reads its default.
 			#[reflect(default)]
 			pub required: bool,
 			/// It may hold null, its zero.
@@ -91,7 +91,7 @@ macro_rules! number_field {
 		field_component! {
 			$(#[$meta])*
 			$name {
-				/// The value a use omitting it reads, its zero where unwritten.
+				/// The value an instance omitting it reads, its zero where unwritten.
 				default: Option<$t>,
 				/// The least it may be.
 				min: Option<$t>,
@@ -197,7 +197,7 @@ number_field! {
 field_component! {
 	/// Text.
 	StringField {
-		/// The value a use omitting it reads, its zero where unwritten.
+		/// The value an instance omitting it reads, its zero where unwritten.
 		default: Option<SmolStr>,
 	}
 }
@@ -217,7 +217,7 @@ impl DeclaresField for StringField {
 field_component! {
 	/// True or false.
 	BoolField {
-		/// The value a use omitting it reads, false where unwritten.
+		/// The value an instance omitting it reads, false where unwritten.
 		default: Option<bool>,
 	}
 }
@@ -237,7 +237,7 @@ impl DeclaresField for BoolField {
 field_component! {
 	/// Any value at all, its zero null.
 	AnyField {
-		/// The value a use omitting it reads.
+		/// The value an instance omitting it reads.
 		default: Option<Value>,
 	}
 }
@@ -260,7 +260,7 @@ field_component! {
 	EnumField {
 		/// The cases holding nothing, their value the bare name.
 		variants: Vec<SmolStr>,
-		/// The case a use omitting it reads, its payload its fields'
+		/// The case an instance omitting it reads, its payload its fields'
 		/// defaults; the first case where unwritten.
 		default: Option<SmolStr>,
 	}
@@ -295,7 +295,7 @@ impl DeclaresField for GroupField {
 field_component! {
 	/// A list of its one unnamed child field, the item.
 	ListField {
-		/// The value a use omitting it reads, empty where unwritten.
+		/// The value an instance omitting it reads, empty where unwritten.
 		default: Option<Value>,
 	}
 }
@@ -314,7 +314,7 @@ impl DeclaresField for ListField {
 field_component! {
 	/// A map of string keys to its one unnamed child field, the item.
 	MapField {
-		/// The value a use omitting it reads, empty where unwritten.
+		/// The value an instance omitting it reads, empty where unwritten.
 		default: Option<Value>,
 	}
 }
@@ -336,7 +336,7 @@ field_component! {
 	DocumentField {
 		/// The document whose schema it takes.
 		document: Option<DocPath>,
-		/// The value a use omitting it reads, the document's own defaults
+		/// The value an instance omitting it reads, the document's own defaults
 		/// where unwritten.
 		default: Option<Value>,
 	}
@@ -360,7 +360,7 @@ field_component! {
 	SchemaField {
 		/// The schema's name.
 		schema: SmolStr,
-		/// The value a use omitting it reads, written as the type spells it
+		/// The value an instance omitting it reads, written as the type spells it
 		/// (a color's hex); the schema's zero where unwritten.
 		default: Option<Value>,
 	}

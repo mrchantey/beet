@@ -22,7 +22,7 @@ pub(super) struct CompiledDocument {
 	/// as it is written.
 	pub record: EntityBodyRecord,
 	/// Every [`Instance`] the document makes, for the props check.
-	pub uses: Vec<BodyUse>,
+	pub instances: Vec<BodyInstance>,
 	/// Every `@prop` read outside a `<template>`, whose rows read their item,
 	/// by the key of the entity reading it, for the check that the document
 	/// declares what its body reads.
@@ -311,9 +311,9 @@ impl CompiledDocument {
 				None => bevyhow!("{path} at `{key}`: {err}"),
 			};
 
-		// resolve every reference, recording each edge and every use
+		// resolve every reference, recording each edge and every instance
 		let mut imports = Imports::default();
-		let mut uses = Vec::new();
+		let mut instances = Vec::new();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
 		let held = SceneMetaHoist::held(&registry, &body);
 		for (key, entity) in body.entities.iter_mut() {
@@ -326,7 +326,7 @@ impl CompiledDocument {
 				entity,
 				held.contains(key),
 				&mut imports,
-				&mut uses,
+				&mut instances,
 			)
 			.map_err(|err| located(key, err))?;
 		}
@@ -345,8 +345,8 @@ impl CompiledDocument {
 		if !imports.0.is_empty() {
 			record.insert(&imports)?;
 		}
-		for use_site in uses.iter_mut() {
-			use_site.bound = Self::bound(&registry, &body, &use_site.key)?;
+		for instance in instances.iter_mut() {
+			instance.bound = Self::bound(&registry, &body, &instance.key)?;
 		}
 		let reads = Self::reads(&registry, &body)?;
 		let field_documents =
@@ -366,7 +366,7 @@ impl CompiledDocument {
 			source,
 			blob,
 			record,
-			uses,
+			instances,
 			reads,
 			field_documents,
 			type_paths,
@@ -436,7 +436,7 @@ impl CompiledDocument {
 		}
 	}
 
-	/// The paths of the props a binding fills at the use site `site`: each
+	/// The paths of the props a binding fills at the instance `site`: each
 	/// binding entity related to it, by the field its [`FieldRef`] writes.
 	fn bound(
 		registry: &TypeRegistry,
@@ -503,7 +503,7 @@ impl CompiledDocument {
 		entity: &mut EntityBody,
 		held: bool,
 		imports: &mut Imports,
-		uses: &mut Vec<BodyUse>,
+		instances: &mut Vec<BodyInstance>,
 	) -> Result {
 		let kind = match (
 			SceneMetaHoist::holds::<LoadRoot>(registry, entity),
@@ -519,7 +519,8 @@ impl CompiledDocument {
 			else {
 				continue;
 			};
-			let instance = registration.type_id() == TypeId::of::<Instance>();
+			let is_instance =
+				registration.type_id() == TypeId::of::<Instance>();
 			let edge = SceneMetaHoist::edge_kind(registration, kind);
 			let reflected = keys.deserialize(registration, registry, value)?;
 			let field = reflected
@@ -547,22 +548,22 @@ impl CompiledDocument {
 				}
 				imports.insert(resolved, ImportEdge {
 					kind: edge,
-					instance,
-					rendered: instance && !held,
+					instance: is_instance,
+					rendered: is_instance && !held,
 				});
 				Ok(())
 			};
 			ReferenceWalk::new(&mut found)
 				.walk(reflected.as_ref(), Some(value))?;
-			if instance
-				&& let Some(use_site) = reflected
+			if is_instance
+				&& let Some(instance) = reflected
 					.try_as_reflect()
 					.and_then(|reflected| reflected.downcast_ref::<Instance>())
 			{
-				uses.push(BodyUse {
+				instances.push(BodyInstance {
 					key: key.clone(),
-					document: namespace.complete(path, &use_site.document)?,
-					props: use_site.props.clone(),
+					document: namespace.complete(path, &instance.document)?,
+					props: instance.props.clone(),
 					bound: Vec::new(),
 				});
 			}

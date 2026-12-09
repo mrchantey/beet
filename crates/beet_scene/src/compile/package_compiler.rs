@@ -20,7 +20,7 @@ use bytes::Bytes;
 /// absolute with its extension, and its scene meta is hoisted in a compile
 /// world to which no plugin was added ([`SceneMeta`]), so a scene is a
 /// function of its document alone. Then package meta sees them all: every
-/// use's props are checked against its target's [`DocumentSchema`], an instance cycle
+/// instance's props are checked against its target's [`DocumentSchema`], an instance cycle
 /// is refused, one [`LoadSet`] is computed per document, and every
 /// [`PackageMeta`] runs.
 ///

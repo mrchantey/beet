@@ -19,12 +19,12 @@ use beet_scene::prelude::*;
 /// on anything rendered (an `EditButton` naming no document arms it), and
 /// the picker, which lists the editor's own documents too. The open scene is
 /// a [`SceneDocument`] as it stands before anything ran, every edit applied
-/// to each live use of it.
+/// to each live instance of it.
 ///
 /// The preview is the running tree itself ([`ScenePreview`]), shown in the
 /// pane where it stands through a [`Portal`], so what it resolves by ancestry
 /// still resolves, and held [`Inert`] while open, input on it selecting what
-/// was pointed at. A scene with no live use is previewed by a fresh use built
+/// was pointed at. A scene with no live instance is previewed by a fresh instance built
 /// under the running tree's root.
 ///
 /// ```bsx
@@ -88,30 +88,30 @@ impl SceneEditorSync {
 	pub fn run(world: &mut World) { world.try_run_schedule(Self).ok(); }
 }
 
-/// Marks a use a [`SceneEditor`] previews: content being edited, so an
+/// Marks an instance a [`SceneEditor`] previews: content being edited, so an
 /// editor within it is never opened.
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub struct Previewed;
 
-/// On a [`SceneEditor`]'s root: the open scene's host, and the use it
+/// On a [`SceneEditor`]'s root: the open scene's host, and the instance it
 /// previews, held [`Inert`] while it does.
 #[derive(Debug, Clone, Copy, Component)]
 pub struct ScenePreviewOf {
 	/// The entity holding the open [`SceneDocument`].
 	pub host: Entity,
-	/// The use site previewed.
+	/// The instance previewed.
 	pub site: Entity,
-	/// Whether the editor built the use, for a scene with none live, so
+	/// Whether the editor built the instance, for a scene with none live, so
 	/// despawns it when the target moves on.
 	pub fresh: bool,
-	/// Whether the editor made the use [`Inert`], so takes it off again.
+	/// Whether the editor made the instance [`Inert`], so takes it off again.
 	pub held: bool,
 }
 
 /// Observer: an editor whose target is removed closes its scene, its
 /// widgets bound to an empty document so each says it has none, leaving the
 /// picker alone. The preview is read here, while a despawning editor still
-/// holds it, so the use it held inert behaves again whatever became of the
+/// holds it, so the instance it held inert behaves again whatever became of the
 /// editor.
 fn close_on_remove(
 	ev: On<Remove<SceneTarget>>,
@@ -137,7 +137,7 @@ fn close_on_remove(
 }
 
 /// System: open each editor whose target moved on its new scene
-/// ([`SceneEditorRoot::open`]), but one inside a use an editor previews,
+/// ([`SceneEditorRoot::open`]), but one inside an instance an editor previews,
 /// which is content being edited and never an editor.
 pub(super) fn open_scene_targets(world: &mut World) -> Result {
 	let editors = world
@@ -162,7 +162,7 @@ pub(super) fn open_scene_targets(world: &mut World) -> Result {
 impl SceneEditorRoot {
 	/// Open `editor` on its [`SceneTarget`]: the scene document on a host of
 	/// its own, the selection the target names, and the preview of a live
-	/// use, or of a fresh one under the running tree's root where none is
+	/// instance, or of a fresh one under the running tree's root where none is
 	/// live. A target naming the scene already open moves the selection
 	/// alone. A scene whose set has not loaded loads first and opens once it
 	/// has, so a caller wanting it open at once loads the set before
@@ -237,7 +237,7 @@ impl SceneEditorRoot {
 			.entity_mut(host)
 			.insert(SceneSelection(target.entity.clone()));
 		world.entity_mut(editor).insert(DocRef(host));
-		let (site, fresh) = match live_use(world, editor, &prefab) {
+		let (site, fresh) = match live_instance(world, editor, &prefab) {
 			Some(site) => (site, false),
 			None => {
 				let root = world
@@ -273,10 +273,10 @@ impl SceneEditorRoot {
 	}
 }
 
-/// A live use of the document `prefab` holds apart from the editor: neither
+/// A live instance of the document `prefab` holds apart from the editor: neither
 /// one built within it nor one holding it, which a preview would show inside
 /// itself.
-fn live_use(
+fn live_instance(
 	world: &mut World,
 	editor: Entity,
 	prefab: &InstancePrefab,
@@ -302,8 +302,8 @@ fn live_use(
 }
 
 impl ScenePreviewOf {
-	/// Close the preview and its scene document: the use it held inert
-	/// behaves again, and a use built for the preview is despawned.
+	/// Close the preview and its scene document: the instance it held inert
+	/// behaves again, and an instance built for the preview is despawned.
 	fn close(self, world: &mut World) {
 		if let Ok(host) = world.get_entity_mut(self.host) {
 			host.despawn();
@@ -432,7 +432,7 @@ impl SceneQuery<'_, '_> {
 	}
 }
 
-/// The preview pane: the use the editor previews, rendered where it stands
+/// The preview pane: the instance the editor previews, rendered where it stands
 /// through a [`Portal`], nothing moved.
 #[template]
 pub fn ScenePreview() -> impl Bundle {
@@ -443,7 +443,7 @@ pub fn ScenePreview() -> impl Bundle {
 #[derive(Debug, Default, Clone, Copy, Component)]
 pub struct ScenePreviewPane;
 
-/// System: point each preview pane at the use its editor previews.
+/// System: point each preview pane at the instance its editor previews.
 pub(super) fn portal_previews(
 	panes: Query<(Entity, Option<&Children>), With<ScenePreviewPane>>,
 	editors: AncestorQuery<&ScenePreviewOf, With<SceneEditorRoot>>,
@@ -489,19 +489,19 @@ mod test {
 	use super::*;
 	use crate::widgets::scene_editor::test_ext;
 
-	/// The use of the page the editor previews.
+	/// The instance of the page the editor previews.
 	fn preview(world: &mut World) -> ScenePreviewOf {
 		let editor = test_ext::editor_root(world);
 		*world.get::<ScenePreviewOf>(editor).unwrap()
 	}
 
-	/// The editor previews the live use where it stands, held inert while
-	/// open, its pane a portal to what the use built, and moving on lets it
+	/// The editor previews the live instance where it stands, held inert while
+	/// open, its pane a portal to what the instance built, and moving on lets it
 	/// behave again.
 	// builds a whole editor, past the default budget on wasm's one runner
 	// thread when the suite's neighbours are in flight with it
 	#[beet_core::test(timeout_ms = 15_000)]
-	async fn previews_the_live_use_inert() {
+	async fn previews_the_live_instance_inert() {
 		let (mut world, _) = test_ext::editor().await;
 		let preview = preview(&mut world);
 		preview.fresh.xpect_false();
@@ -516,8 +516,8 @@ mod test {
 		world.entity(preview.site).contains::<Inert>().xpect_false();
 	}
 
-	/// A scene with no live use apart from the editor, the entry holding it,
-	/// is previewed by a fresh use under the running tree's root, inert, and
+	/// A scene with no live instance apart from the editor, the entry holding it,
+	/// is previewed by a fresh instance under the running tree's root, inert, and
 	/// despawned when the editor moves on.
 	// builds a whole editor, past the default budget on wasm's one runner
 	// thread when the suite's neighbours are in flight with it
@@ -534,7 +534,7 @@ mod test {
 	}
 
 	/// A target removed, a url naming no document, closes the scene: the
-	/// use behaves again and the picker stands alone.
+	/// instance behaves again and the picker stands alone.
 	#[beet_core::test]
 	async fn no_target_leaves_the_picker_alone() {
 		let (mut world, host) = test_ext::editor().await;
