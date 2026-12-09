@@ -495,12 +495,18 @@ impl DynamoStore {
 	}
 
 	/// The index of the first write a cancelled transaction's message names
-	/// as failing its condition, ie `.. reasons [None, ConditionalCheckFailed]`.
-	fn failed_condition(message: &str) -> Option<usize> {
+	/// as conflicting, ie `.. reasons [None, ConditionalCheckFailed]`: its
+	/// condition failed, or `TransactionConflict`, another transaction held
+	/// the item. Either way nothing landed, so the write is a conflict to
+	/// retry, never an unknown outcome.
+	fn conflicting_write(message: &str) -> Option<usize> {
 		let reasons = message.rsplit_once('[')?.1.split_once(']')?.0;
-		reasons
-			.split(',')
-			.position(|reason| reason.trim() == "ConditionalCheckFailed")
+		reasons.split(',').position(|reason| {
+			matches!(
+				reason.trim(),
+				"ConditionalCheckFailed" | "TransactionConflict"
+			)
+		})
 	}
 }
 
@@ -680,12 +686,12 @@ impl TableProvider for DynamoStore {
 			match this.client()?.call_json("TransactWriteItems", &body).await {
 				Ok(_) => Ok(()),
 				Err(err) => {
-					let failed = AwsError::of(&err)
+					let conflicting = AwsError::of(&err)
 						.filter(|aws| {
 							aws.error_code() == "TransactionCanceledException"
 						})
-						.and_then(|aws| Self::failed_condition(aws.message()));
-					match failed.and_then(|idx| writes.get(idx)) {
+						.and_then(|aws| Self::conflicting_write(aws.message()));
+					match conflicting.and_then(|idx| writes.get(idx)) {
 						Some(write) => Err(this
 							.conflict(
 								write.table(),
@@ -969,11 +975,22 @@ mod test {
 
 	#[beet_core::test]
 	fn reads_a_cancelled_transaction() {
-		DynamoStore::failed_condition(
+		DynamoStore::conflicting_write(
 			"Transaction cancelled, please refer cancellation reasons for specific reasons [None, ConditionalCheckFailed, None]",
 		)
 		.xpect_eq(Some(1));
-		DynamoStore::failed_condition("Transaction cancelled [None]")
+		DynamoStore::conflicting_write("Transaction cancelled [None]")
 			.xpect_none();
+	}
+
+	/// Another transaction holding the item is a conflict to retry, not a
+	/// 500: concurrent visits to a live site cancelled each other's counter
+	/// writes this way.
+	#[beet_core::test]
+	fn a_transaction_conflict_is_a_conflict() {
+		DynamoStore::conflicting_write(
+			"Transaction cancelled, please refer cancellation reasons for specific reasons [TransactionConflict, None]",
+		)
+		.xpect_eq(Some(0));
 	}
 }
