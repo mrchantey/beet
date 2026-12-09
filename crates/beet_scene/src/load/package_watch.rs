@@ -185,13 +185,51 @@ fn reload_changed_packages(world: &mut World) {
 		world.resource_mut::<PackageReloading>().0 += 1;
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let reloaded = reload_package(&world, root, changed.compile).await;
+			let retry = PackageChanged::moved_mid_compile(&reloaded);
 			world
-				.with(|world: &mut World| {
-					world.resource_mut::<PackageReloading>().0 -= 1;
+				.with(move |world: &mut World| {
+					PackageChanged::reloaded(world, root, retry);
 				})
 				.await;
-			reloaded
+			match retry {
+				true => Ok(()),
+				false => reloaded,
+			}
 		});
+	}
+}
+
+impl PackageChanged {
+	/// Whether `reloaded` refused because a source was written while it
+	/// compiled, logging it: that write is a change like any other, so the
+	/// root latches again and compiles once the burst settles, where a
+	/// one-shot compile reports the refusal.
+	fn moved_mid_compile(reloaded: &Result) -> bool {
+		#[cfg(feature = "compile")]
+		if let Some(path) = SourceMoved::of(reloaded) {
+			debug!(
+				"`{path}` was written while its package compiled, compiling again"
+			);
+			return true;
+		}
+		#[cfg(not(feature = "compile"))]
+		let _ = reloaded;
+		false
+	}
+
+	/// A reload of `root` ended, latching it to compile again where `retry`.
+	fn reloaded(world: &mut World, root: Entity, retry: bool) {
+		world.resource_mut::<PackageReloading>().0 -= 1;
+		let Ok(mut root) = world.get_entity_mut(root) else {
+			return;
+		};
+		match (retry, root.get_mut::<PackageChanged>()) {
+			(false, _) => {}
+			(true, Some(mut latched)) => latched.compile = true,
+			(true, None) => {
+				root.insert(PackageChanged { compile: true });
+			}
+		}
 	}
 }
 
@@ -553,6 +591,32 @@ mod test {
 		world.spawn(memory);
 		settle(&mut world).await;
 		(world, root)
+	}
+
+	/// A reload refused because a source was written mid-compile latches its
+	/// root to compile again rather than raising, and any other refusal is
+	/// still raised.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn a_source_written_mid_compile_compiles_again() {
+		let (mut world, _source, root) =
+			load(&[("main.bsx", "<p>one</p>")], Launched).await;
+		let moved: Result = Err(SourceMoved {
+			path: fwd_path!("main.bsx"),
+		}
+		.into());
+		PackageChanged::moved_mid_compile(&moved).xpect_true();
+		PackageChanged::moved_mid_compile(&Err(bevyhow!("no such file")))
+			.xpect_false();
+		world.resource_mut::<PackageReloading>().0 += 1;
+		PackageChanged::reloaded(&mut world, root, true);
+		world
+			.get::<PackageChanged>(root)
+			.unwrap()
+			.compile
+			.xpect_true();
+		settle(&mut world).await;
+		world.resource::<PackageReloading>().0.xpect_eq(0);
 	}
 
 	/// Run frames and tasks until no change is latched or reloading.

@@ -1453,11 +1453,29 @@ impl PackageSource {
 
 	fn check_bytes(path: &FwdPath, blob: &BlobRef, bytes: &[u8]) -> Result {
 		if blob.size != bytes.len() as u64 || blob.cid != Cid::raw(bytes) {
-			bevybail!(
-				"`{path}` changed while compiling its package, retry the compile"
-			);
+			return Err(SourceMoved { path: path.clone() }.into());
 		}
 		Ok(())
+	}
+}
+
+/// A source file changed while its package compiled, so the compile refused
+/// rather than mix two versions of the package.
+#[derive(Debug, thiserror::Error)]
+#[error("`{path}` changed while compiling its package, retry the compile")]
+pub struct SourceMoved {
+	/// The file that changed.
+	pub path: FwdPath,
+}
+
+impl SourceMoved {
+	/// The file `result` refused over, when it refused for this.
+	pub fn of<T>(result: &Result<T>) -> Option<&FwdPath> {
+		result
+			.as_ref()
+			.err()
+			.and_then(|err| err.downcast_ref::<Self>())
+			.map(|moved| &moved.path)
 	}
 }
 

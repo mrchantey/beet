@@ -405,6 +405,10 @@ async fn check_route(
 /// error so it is never silently dropped. A [`PersistentPage`] is scanned as it
 /// stands and never requested: its tree is already built, and its action may
 /// move what every surface viewing it shares (the scene editor's target).
+///
+/// A route a reload swapped out since the pass began ([`Retired::taken`]),
+/// before its build or during it, is no page to scan and reports nothing: the
+/// swap's own pass checks its replacement.
 async fn build_and_scan(
 	world: &AsyncWorld,
 	entity: Entity,
@@ -412,17 +416,16 @@ async fn build_and_scan(
 	route_tree: Arc<RouteTree>,
 	config: RenderDiagnostics,
 ) -> Vec<Diagnostic> {
-	let persistent = world
+	let route = world
 		.with(move |world: &mut World| {
-			// a route a reload took since the pass began is no page to scan
-			world
-				.get_entity(entity)
-				.is_ok_and(|route| route.contains::<PersistentPage>())
+			(!Retired::taken(world, entity))
+				.then(|| world.entity(entity).contains::<PersistentPage>())
 		})
 		.await;
-	let built = match persistent {
-		true => PageRequest(entity).xok(),
-		false => {
+	let built = match route {
+		None => return Vec::new(),
+		Some(true) => PageRequest(entity).xok(),
+		Some(false) => {
 			world
 				.entity(entity)
 				.call::<Request, PageRequest>(Request::get(
@@ -463,9 +466,16 @@ async fn build_and_scan(
 				.await
 		}
 		// a build that bailed with an `Err` (not riding `TemplateError`) is still a
-		// loud, route-attached unregistered error rather than a silent skip.
+		// loud, route-attached unregistered error rather than a silent skip,
+		// unless a swap took its route mid-build and so interrupted it
 		Err(error) => match config.severity(DiagnosticKind::Unregistered) {
 			DiagnosticSeverity::Off => Vec::new(),
+			_ if world
+				.with(move |world: &mut World| Retired::taken(world, entity))
+				.await =>
+			{
+				Vec::new()
+			}
 			severity => vec![
 				Diagnostic::new(
 					DiagnosticKind::Unregistered,
@@ -672,6 +682,64 @@ mod test {
 		report.get().xpect_none();
 		ephemerals(&mut world).xpect_eq(0);
 		world.resource::<AsyncSpawner>().in_flight().xpect_eq(0);
+	}
+
+	/// A pass a reload's swap overtakes, the route in flight taken mid-build
+	/// and a later one before its turn, reports neither, and still reports a
+	/// route the swap left.
+	#[beet_core::test]
+	async fn a_route_a_swap_took_reports_nothing() {
+		let mut world = check_world();
+		let (open, gate) = OnceValue::<()>::oneshot();
+		let gate = Store::new(Some(gate));
+		let parked = Store::new(false);
+		let broken = || rsx! { <a href="/does-not-exist">"x"</a> };
+		let router = world
+			.spawn((Router, children![
+				render_action::async_route(
+					"a",
+					move |_cx: ActionContext<Request>| async move {
+						parked.set(true);
+						if let Some(gate) = gate.take() {
+							gate.wait().await;
+						}
+						broken()
+					}
+				),
+				render_action::fixed_func_route("b", broken),
+				render_action::fixed_func_route("c", broken),
+			]))
+			.flush();
+		let tree = RouteTree::of(&world, router).unwrap();
+		let taken =
+			[&["a"], &["b"]].map(|path| tree.find(path).unwrap().entity);
+		let report = Store::<Option<CheckReport>>::default();
+		let _task = world.run_task(move |world| async move {
+			let out = CheckReport::check_routes(&world, router).await.unwrap();
+			report.set(Some(out));
+		});
+		for _ in 0..100 {
+			if parked.get() {
+				break;
+			}
+			world.update_local();
+			AsyncRunner::tick(&world).await;
+		}
+		parked.get().xpect_true();
+		for route in taken {
+			Retired::retire(&mut world, route);
+		}
+		world.flush();
+		open.signal(());
+		AsyncRunner::settle_async_tasks(&mut world).await;
+		report
+			.get()
+			.unwrap()
+			.diagnostics
+			.into_iter()
+			.map(|diagnostic| diagnostic.route.unwrap().to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["c".to_string()]);
 	}
 
 	#[beet_core::test]

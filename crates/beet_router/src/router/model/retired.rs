@@ -31,6 +31,14 @@ impl Retired {
 			}
 		}
 	}
+
+	/// Whether a swap has taken `route`: despawned, or retired and awaiting
+	/// its sweep.
+	pub(crate) fn taken(world: &World, route: Entity) -> bool {
+		world
+			.get_entity(route)
+			.map_or(true, |route| route.contains::<Retired>())
+	}
 }
 
 /// Despawn every [`Retired`] route no request holds any more, each tick

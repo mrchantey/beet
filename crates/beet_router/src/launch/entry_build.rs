@@ -1413,7 +1413,7 @@ mod test {
 		};
 		let store = test_package::store(&[
 			("main.bsx", &entry("#006c4f")),
-			("Layout.bsx", "<AppShell/>"),
+			("Layout.bsx", "<AppShell><main><slot/></main></AppShell>"),
 		])
 		.await;
 		let root = load(

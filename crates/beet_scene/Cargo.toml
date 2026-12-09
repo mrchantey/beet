@@ -45,6 +45,7 @@ beet_net = { workspace = true, features = ["dag_cbor"] }
 bevy.workspace = true
 indexmap.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 pulldown-cmark = { version = "0.13", optional = true, features = ["html"] }
 bytes.workspace = true
 
