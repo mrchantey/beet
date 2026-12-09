@@ -12,7 +12,7 @@ use beet::prelude::*;
 /// store uri names one directly, for a report with no package in reach.
 ///
 /// Two tables form one report: the daily [`AnalyticsRollup`] rows carry the
-/// history, and the raw `analytics_event` rows the days after the last of
+/// history, and the raw `org.beet.net.analyticsEvent` rows the days after the last of
 /// them. A day is read from exactly one.
 ///
 /// ```sh

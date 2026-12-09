@@ -5,6 +5,7 @@
 //! world as it is at the moment of the call.
 use crate::prelude::*;
 use beet_core::prelude::*;
+use bevy::reflect::Type;
 use bevy::reflect::TypeInfo;
 use bevy::reflect::serde::TypedReflectSerializer;
 use serde::Serialize;
@@ -117,7 +118,7 @@ impl WorldRead {
 	/// [`DynamicComponent`] declared, which *is* a contract: every write to it
 	/// is validated against exactly this. A registered component answers with a
 	/// shallow sketch of its reflected [`TypeInfo`], the kind and one level of
-	/// field names and type paths, which stays a courtesy for a script author
+	/// field names and types by def id, which stays a courtesy for a script author
 	/// working against vocabulary they did not write and which nothing validates
 	/// against.
 	///
@@ -166,10 +167,10 @@ impl WorldRead {
 
 	/// One level of structure for a reflected type.
 	fn describe(info: &TypeInfo) -> Value {
-		let field = |name: String, type_path: &str| {
+		let field = |name: String, ty: &Type| {
 			Self::map([
 				("name", Value::str(name)),
-				("type", Value::str(type_path)),
+				("type", Self::type_name(ty)),
 			])
 		};
 		let list = |values: Vec<Value>| Value::List(values);
@@ -181,7 +182,7 @@ impl WorldRead {
 					list(
 						info.iter()
 							.map(|info| {
-								field(info.name().to_string(), info.type_path())
+								field(info.name().to_string(), info.ty())
 							})
 							.collect(),
 					),
@@ -195,7 +196,7 @@ impl WorldRead {
 						info.iter()
 							.enumerate()
 							.map(|(index, info)| {
-								field(index.to_string(), info.type_path())
+								field(index.to_string(), info.ty())
 							})
 							.collect(),
 					),
@@ -214,25 +215,34 @@ impl WorldRead {
 			]),
 			TypeInfo::List(info) => Self::map([
 				("kind", Value::str("list")),
-				("item", Value::str(info.item_ty().path())),
+				("item", Self::type_name(&info.item_ty())),
 			]),
 			TypeInfo::Array(info) => Self::map([
 				("kind", Value::str("array")),
-				("item", Value::str(info.item_ty().path())),
+				("item", Self::type_name(&info.item_ty())),
 				("length", Value::Uint(info.capacity() as u64)),
 			]),
 			TypeInfo::Map(info) => Self::map([
 				("kind", Value::str("map")),
-				("key", Value::str(info.key_ty().path())),
-				("value", Value::str(info.value_ty().path())),
+				("key", Self::type_name(&info.key_ty())),
+				("value", Self::type_name(&info.value_ty())),
 			]),
 			TypeInfo::Set(info) => Self::map([
 				("kind", Value::str("set")),
-				("item", Value::str(info.value_ty().path())),
+				("item", Self::type_name(&info.value_ty())),
 			]),
 			// a tuple or an opaque type (a number, a string, a `Name`) has no
 			// structure worth describing; the kind alone is the honest answer.
 			other => Self::map([("kind", Value::str(Self::kind(other)))]),
+		}
+	}
+
+	/// A type as a script reads it, its def id, else its short path for a
+	/// type no def id names (an array, a tuple).
+	fn type_name(ty: &Type) -> Value {
+		match DefId::computed(ty.type_path_table(), None) {
+			Ok(Some(def)) => Value::str(def.as_str()),
+			_ => Value::str(ty.short_path()),
 		}
 	}
 
@@ -273,7 +283,7 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::Any,
 		)
 		.unwrap();
@@ -281,7 +291,7 @@ mod test {
 		WorldWrite::insert(
 			&mut world,
 			entity,
-			"game.Health",
+			"com.example.game#health",
 			Value::Uint(3),
 			&ScriptConfig::default(),
 		)
@@ -289,7 +299,7 @@ mod test {
 		WorldRead::get(
 			&mut world,
 			entity,
-			"game.Health",
+			"com.example.game#health",
 			&ScriptConfig::default(),
 		)
 		.unwrap()
@@ -319,11 +329,11 @@ mod test {
 			&mut world,
 			entity,
 			"Name",
-			&ScriptConfig::new(["game.Health"]),
+			&ScriptConfig::new(["com.example.game#health"]),
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("may not read `bevy_ecs::name::Name`");
+		.xpect_contains("may not read `org.beet.vnd.bevyecs#name`");
 	}
 
 	#[beet_core::test]
@@ -332,7 +342,7 @@ mod test {
 		WorldRead::schema(&mut world, "Name", &ScriptConfig::default())
 			.unwrap()
 			.to_string()
-			.xpect_contains("bevy_ecs::name::Name")
+			.xpect_contains("org.beet.vnd.bevyecs#name")
 			.xpect_contains("kind");
 	}
 
@@ -343,19 +353,23 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::U64(default()),
 		)
 		.unwrap();
-		WorldRead::schema(&mut world, "game.Health", &ScriptConfig::default())
-			.unwrap()
-			.xpect_eq(WorldRead::map([
-				("component", Value::str("game.Health")),
-				(
-					"schema",
-					Value::from_serde(&ValueSchema::U64(default())).unwrap(),
-				),
-			]));
+		WorldRead::schema(
+			&mut world,
+			"com.example.game#health",
+			&ScriptConfig::default(),
+		)
+		.unwrap()
+		.xpect_eq(WorldRead::map([
+			("component", Value::str("com.example.game#health")),
+			(
+				"schema",
+				Value::from_serde(&ValueSchema::U64(default())).unwrap(),
+			),
+		]));
 	}
 
 	/// An undeclared runtime component is `Any`, so its schema says so rather
@@ -363,11 +377,19 @@ mod test {
 	#[beet_core::test]
 	fn an_undeclared_dynamic_component_is_any() {
 		let mut world = test_world();
-		DynamicComponents::register(&mut world, "game.Loot", ValueSchema::Any)
-			.unwrap();
-		WorldRead::schema(&mut world, "game.Loot", &ScriptConfig::default())
-			.unwrap()
-			.to_string()
-			.xpect_contains("Any");
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#loot",
+			ValueSchema::Any,
+		)
+		.unwrap();
+		WorldRead::schema(
+			&mut world,
+			"com.example.game#loot",
+			&ScriptConfig::default(),
+		)
+		.unwrap()
+		.to_string()
+		.xpect_contains("Any");
 	}
 }

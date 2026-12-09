@@ -84,20 +84,23 @@ impl<'a> SceneEntities<'a> {
 		])
 	}
 
-	/// The scene position a field path names: the file key of the entity and
-	/// the type path of the component it descends into, ie
-	/// `entities.3.bevy_ecs::hierarchy::ChildOf[.target]`. `None` for a path
-	/// into anything else, which an entity picker takes to mean no relation to
-	/// filter by.
-	pub fn position(path: &[FieldSegment]) -> Option<(EntityKey, &str)> {
+	/// The scene address a field path into a scene document names: the
+	/// file key of the entity, the def id of the component it descends into
+	/// and the field below it, so `entities.3.org.beet.vnd.bevyecs#childOf`
+	/// is `3/org.beet.vnd.bevyecs#childOf`. `None` for a path into anything
+	/// else, which an entity picker takes to mean no relation to filter by.
+	pub fn position(path: &[FieldSegment]) -> Option<SceneAddress> {
 		match path {
 			[
 				FieldSegment::ObjectKey(entities),
 				FieldSegment::ObjectKey(key),
-				FieldSegment::ObjectKey(type_path),
-				..,
+				FieldSegment::ObjectKey(component),
+				field @ ..,
 			] if entities == Self::ENTITIES => {
-				Some((EntityKey::parse(key).ok()?, type_path.as_str()))
+				SceneAddress::of_component(DefId::parse(component).ok()?)
+					.with_place([EntityKey::parse(key).ok()?])
+					.with_field(field.into())
+					.xsome()
 			}
 			_ => None,
 		}
@@ -131,7 +134,7 @@ impl<'a> SceneEntities<'a> {
 	/// document order: for `ChildOf`, the `Children` the document describes.
 	pub fn related(
 		&self,
-		relation: &str,
+		relation: &DefId,
 		parent: impl Into<EntityKey>,
 	) -> Result<Vec<EntityKey>> {
 		let parent = Some(parent.into());
@@ -153,21 +156,21 @@ impl<'a> SceneEntities<'a> {
 		self.entities.0.get(key.into().as_str())?.as_map().ok()
 	}
 
-	/// The component at `type_path` of the entity at `key`, if it holds one.
+	/// The component keyed `component` of the entity at `key`, if it holds one.
 	pub fn component(
 		&self,
 		key: impl Into<EntityKey>,
-		type_path: &str,
+		component: &DefId,
 	) -> Option<&'a Value> {
-		self.components(key)?.0.get(type_path)
+		self.components(key)?.0.get(component.as_str())
 	}
 
-	/// The entity `key`'s target under `relation` (a component type path), when
+	/// The entity `key`'s target under `relation` (a component's key), when
 	/// it holds one.
 	pub fn target(
 		&self,
 		key: impl Into<EntityKey>,
-		relation: &str,
+		relation: &DefId,
 	) -> Option<EntityKey> {
 		self.component(key, relation)
 			.and_then(EntityKey::of_reference)
@@ -180,7 +183,7 @@ impl<'a> SceneEntities<'a> {
 	/// never offers the entity's own descendants.
 	pub fn would_cycle(
 		&self,
-		relation: &str,
+		relation: &DefId,
 		source: impl Into<EntityKey>,
 		target: impl Into<EntityKey>,
 	) -> bool {
@@ -198,25 +201,32 @@ impl<'a> SceneEntities<'a> {
 		true
 	}
 
-	/// The entities `source`'s `relation` may target without violating the
-	/// [`RelationMeta`] `types` registered for it, in document order: every
-	/// entity for a relation free to cycle, else every one that does not lead
-	/// back to `source`. An entity picker's options, and the first is the zero
+	/// The entities the relation at `position` (an entity and a relation
+	/// component, ie [`position`](Self::position)) may target without
+	/// violating the [`RelationMeta`] `types` registered for it, in document
+	/// order: every entity for a relation free to cycle, else every one that
+	/// does not lead back to the entity. An entity picker's options, and the first is the zero
 	/// an added reference starts as, so a component added through a picker is
 	/// valid before its target is chosen.
 	pub fn candidates(
 		&self,
 		types: &TypeRegistry,
-		relation: &str,
-		source: impl Into<EntityKey>,
+		def_ids: &DefIds,
+		position: &SceneAddress,
 	) -> Result<Vec<EntityKey>> {
-		let source = source.into();
-		let acyclic =
-			RelationMeta::of(types, relation).is_some_and(|meta| meta.acyclic);
+		let (Some(source), Some(relation)) =
+			(position.entity(), position.def())
+		else {
+			bevybail!(
+				"`{position}` names no entity's component, so no relation"
+			);
+		};
+		let acyclic = RelationMeta::of(types, def_ids, relation.as_str())?
+			.is_some_and(|meta| meta.acyclic);
 		self.keys()?
 			.into_iter()
 			.filter(|target| {
-				!acyclic || !self.would_cycle(relation, &source, target)
+				!acyclic || !self.would_cycle(relation, source, target)
 			})
 			.collect::<Vec<_>>()
 			.xok()
@@ -232,25 +242,26 @@ impl<'a> SceneEntities<'a> {
 		let Some(components) = self.components(&key) else {
 			return format!("#{key}");
 		};
-		let text = |type_path: &str| {
+		let text = |component: &str| {
 			components
 				.0
-				.get(type_path)
+				.get(component)
 				.and_then(|value| value.as_str().ok())
 				.map(str::to_string)
 		};
 		// a name reads alone, unless it is the empty one a freshly added `Name`
 		// starts as, which names nothing yet
 		if let Some(name) =
-			text(Name::type_path()).filter(|name| !name.is_empty())
+			text(DefId::of::<Name>().as_str()).filter(|name| !name.is_empty())
 		{
 			return name;
 		}
-		let kind = if let Some(tag) = text(Element::type_path()) {
+		let kind = if let Some(tag) = text(DefId::of::<Element>().as_str()) {
 			tag
-		} else if let Some(attribute) = text(Attribute::type_path()) {
+		} else if let Some(attribute) = text(DefId::of::<Attribute>().as_str())
+		{
 			format!("@{attribute}")
-		} else if let Some(value) = text(Value::type_path()) {
+		} else if let Some(value) = text(DefId::of::<Value>().as_str()) {
 			// a text node reads by its opening words, ended with an ellipsis
 			// where they were cut, so a paragraph still fits a tree's rail
 			let mut preview = value.chars().take(18).collect::<String>();
@@ -259,16 +270,12 @@ impl<'a> SceneEntities<'a> {
 			}
 			format!("{preview:?}")
 		} else {
+			let owners = [DefId::of::<ChildOf>(), DefId::of::<AttributeOf>()];
 			components
 				.0
 				.keys()
-				.find(|type_path| {
-					*type_path != ChildOf::type_path()
-						&& *type_path != AttributeOf::type_path()
-				})
-				.map(|type_path| {
-					TypeName::new(type_path.as_str()).short().to_string()
-				})
+				.find(|key| !owners.iter().any(|def| def.as_str() == *key))
+				.map(|key| EntityBody::type_label(key).to_string())
 				.unwrap_or_default()
 		};
 		match kind.is_empty() {
@@ -283,7 +290,11 @@ impl<'a> SceneEntities<'a> {
 	///
 	/// The document layer's check on a relation write: the world would only
 	/// discover the cycle by panicking, so the document refuses it first.
-	pub fn assert_acyclic(&self, types: &TypeRegistry) -> Result {
+	pub fn assert_acyclic(
+		&self,
+		types: &TypeRegistry,
+		def_ids: &DefIds,
+	) -> Result {
 		for key in self.keys()? {
 			let Some(components) = self.components(&key) else {
 				continue;
@@ -292,14 +303,16 @@ impl<'a> SceneEntities<'a> {
 				// every fact the meta carries is read here, so a new one fails to
 				// compile until this check says what it means
 				let Some(RelationMeta { acyclic }) =
-					RelationMeta::of(types, relation).copied()
+					RelationMeta::of(types, def_ids, relation)?.copied()
 				else {
 					continue;
 				};
 				let Some(target) = EntityKey::of_reference(value) else {
 					continue;
 				};
-				if acyclic && self.would_cycle(relation, &key, &target) {
+				// a key the registry resolved is a def id
+				let relation = DefId::parse(relation)?;
+				if acyclic && self.would_cycle(&relation, &key, &target) {
 					match target == key {
 						true => bevybail!(
 							"relation `{relation}` on entity #{key} targets itself"
@@ -369,38 +382,38 @@ impl<'a> SceneEntitiesMut<'a> {
 			.ok()
 	}
 
-	/// The component at `type_path` of the entity at `key`, to edit.
+	/// The component keyed `component` of the entity at `key`, to edit.
 	pub fn component_mut(
 		&mut self,
 		key: impl Into<EntityKey>,
-		type_path: &str,
+		component: &DefId,
 	) -> Option<&mut Value> {
-		self.components_mut(key)?.0.get_mut(type_path)
+		self.components_mut(key)?.0.get_mut(component.as_str())
 	}
 
-	/// Set the component at `type_path` of the entity at `key`, adding it last
+	/// Set the component keyed `component` of the entity at `key`, adding it last
 	/// if the entity lacks one; an error for an entity the scene lacks.
 	pub fn insert_component(
 		&mut self,
 		key: impl Into<EntityKey>,
-		type_path: impl Into<SmolStr>,
+		component: &DefId,
 		value: impl Into<Value>,
 	) -> Result {
 		let key = key.into();
 		self.components_mut(&key)
 			.ok_or_else(|| bevyhow!("the scene holds no entity #{key}"))?
-			.insert(type_path, value);
+			.insert(component.as_str(), value);
 		OK
 	}
 
-	/// Remove the component at `type_path` from the entity at `key`, answering
+	/// Remove the component keyed `component` from the entity at `key`, answering
 	/// it if there was one.
 	pub fn remove_component(
 		&mut self,
 		key: impl Into<EntityKey>,
-		type_path: &str,
+		component: &DefId,
 	) -> Option<Value> {
-		self.components_mut(key)?.remove(type_path)
+		self.components_mut(key)?.remove(component.as_str())
 	}
 }
 
@@ -409,11 +422,16 @@ mod test {
 	use crate::prelude::*;
 	use bevy_reflect::TypeRegistry;
 
-	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
-	const NAME: &str = "bevy_ecs::name::Name";
-	const ELEMENT: &str = "beet_core::types::element::element::Element";
-	const ATTRIBUTE: &str = "beet_core::types::snippet::attribute::Attribute";
-	const VALUE: &str = "beet_core::types::value::value::Value";
+	const CHILD_OF: DefId = def_id!("org.beet.vnd.bevyecs#childOf");
+
+	/// The `ChildOf` of the entity keyed `key`.
+	fn child_of_at(key: u32) -> SceneAddress {
+		SceneAddress::of_component(CHILD_OF).with_place([key])
+	}
+	const NAME: DefId = def_id!("org.beet.vnd.bevyecs#name");
+	const ELEMENT: DefId = def_id!("org.beet.core#element");
+	const ATTRIBUTE: DefId = def_id!("org.beet.core#attribute");
+	const VALUE: DefId = def_id!("org.beet.core#value");
 
 	fn types() -> TypeRegistry {
 		let mut types = TypeRegistry::default();
@@ -423,7 +441,7 @@ mod test {
 
 	/// The components of a child of `parent`.
 	fn child(parent: u32) -> Map {
-		Map::new([(CHILD_OF, EntityKey::from(parent).reference())])
+		Map::new([(CHILD_OF.as_str(), EntityKey::from(parent).reference())])
 	}
 
 	/// A root with a chain of two children: `0 <- 1 <- 2`.
@@ -441,7 +459,7 @@ mod test {
 			.unwrap()
 			.insert_component(
 				key,
-				CHILD_OF,
+				&CHILD_OF,
 				EntityKey::from(parent).reference(),
 			)
 			.unwrap();
@@ -451,11 +469,11 @@ mod test {
 	fn a_tree_is_acyclic() {
 		let scene = scene();
 		let entities = SceneEntities::of(&scene).unwrap();
-		entities.assert_acyclic(&types()).unwrap();
+		entities.assert_acyclic(&types(), &default()).unwrap();
 		entities.keys().unwrap().xpect_eq(vec![0, 1, 2]);
 		entities.mint().unwrap().xpect_eq(3);
-		entities.target(2, CHILD_OF).unwrap().xpect_eq(1);
-		entities.target(0, CHILD_OF).xpect_none();
+		entities.target(2, &CHILD_OF).unwrap().xpect_eq(1);
+		entities.target(0, &CHILD_OF).xpect_none();
 	}
 
 	/// The edits land in the shape the view reads, and in document order: an
@@ -466,26 +484,26 @@ mod test {
 		let mut scene = scene();
 		let mut entities = SceneEntities::of_mut(&mut scene).unwrap();
 		entities.insert_entity(3, child(0));
-		entities.insert_component(3, NAME, "c").unwrap();
-		entities.insert_component(9, NAME, "nobody").unwrap_err();
-		*entities.component_mut(3, NAME).unwrap() = Value::str("d");
+		entities.insert_component(3, &NAME, "c").unwrap();
+		entities.insert_component(9, &NAME, "nobody").unwrap_err();
+		*entities.component_mut(3, &NAME).unwrap() = Value::str("d");
 		entities.move_entity(3, 1).unwrap();
 		entities.move_entity(9, 0).unwrap_err();
-		entities.remove_component(1, CHILD_OF).unwrap();
+		entities.remove_component(1, &CHILD_OF).unwrap();
 		entities.remove_entity(2).xpect_true();
 		entities.remove_entity(2).xpect_false();
 		let entities = SceneEntities::of(&scene).unwrap();
 		entities.keys().unwrap().xpect_eq(vec![0, 3, 1]);
 		entities
-			.component(3, NAME)
+			.component(3, &NAME)
 			.unwrap()
 			.as_str()
 			.unwrap()
 			.xpect_eq("d");
-		entities.target(3, CHILD_OF).unwrap().xpect_eq(0);
-		entities.target(1, CHILD_OF).xpect_none();
+		entities.target(3, &CHILD_OF).unwrap().xpect_eq(0);
+		entities.target(1, &CHILD_OF).xpect_none();
 		entities.components(1).unwrap().0.len().xpect_eq(0);
-		entities.related(CHILD_OF, 0).unwrap().xpect_eq(vec![3]);
+		entities.related(&CHILD_OF, 0).unwrap().xpect_eq(vec![3]);
 	}
 
 	/// Reparenting the root under its grandchild is rejected naming the
@@ -496,10 +514,10 @@ mod test {
 		reparent(&mut scene, 0, 2);
 		SceneEntities::of(&scene)
 			.unwrap()
-			.assert_acyclic(&types())
+			.assert_acyclic(&types(), &default())
 			.unwrap_err()
 			.to_string()
-			.xpect_contains(CHILD_OF)
+			.xpect_contains(&CHILD_OF)
 			.xpect_contains("#0")
 			.xpect_contains("#2");
 	}
@@ -510,10 +528,10 @@ mod test {
 		reparent(&mut scene, 1, 1);
 		SceneEntities::of(&scene)
 			.unwrap()
-			.assert_acyclic(&types())
+			.assert_acyclic(&types(), &default())
 			.unwrap_err()
 			.to_string()
-			.xpect_contains(CHILD_OF)
+			.xpect_contains(&CHILD_OF)
 			.xpect_contains("#1 targets itself");
 	}
 
@@ -526,10 +544,10 @@ mod test {
 			.unwrap()
 			.insert_entity(3, child(0));
 		let entities = SceneEntities::of(&scene).unwrap();
-		entities.would_cycle(CHILD_OF, 1, 1).xpect_true();
-		entities.would_cycle(CHILD_OF, 1, 2).xpect_true();
-		entities.would_cycle(CHILD_OF, 1, 0).xpect_false();
-		entities.would_cycle(CHILD_OF, 1, 3).xpect_false();
+		entities.would_cycle(&CHILD_OF, 1, 1).xpect_true();
+		entities.would_cycle(&CHILD_OF, 1, 2).xpect_true();
+		entities.would_cycle(&CHILD_OF, 1, 0).xpect_false();
+		entities.would_cycle(&CHILD_OF, 1, 3).xpect_false();
 	}
 
 	/// The picker's options for a reparent of `1`: every entity but itself and
@@ -543,11 +561,11 @@ mod test {
 			.insert_entity(3, child(0));
 		let entities = SceneEntities::of(&scene).unwrap();
 		entities
-			.candidates(&types(), CHILD_OF, 1)
+			.candidates(&types(), &default(), &child_of_at(1))
 			.unwrap()
 			.xpect_eq(vec![0, 3]);
 		entities
-			.candidates(&TypeRegistry::default(), CHILD_OF, 1)
+			.candidates(&TypeRegistry::default(), &default(), &child_of_at(1))
 			.unwrap()
 			.xpect_eq(vec![0, 1, 2, 3]);
 	}
@@ -556,22 +574,38 @@ mod test {
 	#[crate::test]
 	fn labels_say_what_an_entity_is() {
 		let scene = SceneEntities::scene([
-			(0, Map::new([(NAME, "root")])),
+			(0, Map::new([(NAME.as_str(), "root")])),
 			(
 				1,
 				Map::new([
-					(ELEMENT, Value::str("div")),
-					(CHILD_OF, EntityKey::from(0).reference()),
+					(ELEMENT.as_str(), Value::str("div")),
+					(CHILD_OF.as_str(), EntityKey::from(0).reference()),
 				]),
 			),
-			(2, Map::new([(ATTRIBUTE, "class"), (VALUE, "card")])),
-			(3, Map::new([(VALUE, "hello")])),
-			(6, Map::new([(VALUE, "a paragraph long enough to cut")])),
+			(
+				2,
+				Map::new([
+					(ATTRIBUTE.as_str(), "class"),
+					(VALUE.as_str(), "card"),
+				]),
+			),
+			(3, Map::new([(VALUE.as_str(), "hello")])),
+			(
+				6,
+				Map::new([(VALUE.as_str(), "a paragraph long enough to cut")]),
+			),
 			(
 				4,
 				Map::new([
-					(CHILD_OF, EntityKey::from(0).reference()),
-					("my_crate::widgets::Toggle", Value::map()),
+					(CHILD_OF.as_str(), EntityKey::from(0).reference()),
+					("com.example.widgets#toggle", Value::map()),
+				]),
+			),
+			(
+				7,
+				Map::new([
+					(CHILD_OF.as_str(), EntityKey::from(0).reference()),
+					("Held", Value::map()),
 				]),
 			),
 			(5, Map::default()),
@@ -582,7 +616,7 @@ mod test {
 		let mut unnamed = scene.clone();
 		SceneEntities::of_mut(&mut unnamed)
 			.unwrap()
-			.insert_component(1, NAME, "")
+			.insert_component(1, &NAME, "")
 			.unwrap();
 		SceneEntities::of(&unnamed)
 			.unwrap()
@@ -592,6 +626,7 @@ mod test {
 		entities.label(3).xpect_eq("#3 \"hello\"");
 		entities.label(6).xpect_eq("#6 \"a paragraph long e…\"");
 		entities.label(4).xpect_eq("#4 Toggle");
+		entities.label(7).xpect_eq("#7 Held");
 		entities.label(5).xpect_eq("#5");
 		entities.label(9).xpect_eq("#9");
 	}
@@ -603,7 +638,23 @@ mod test {
 		reparent(&mut scene, 0, 2);
 		SceneEntities::of(&scene)
 			.unwrap()
-			.assert_acyclic(&TypeRegistry::default())
+			.assert_acyclic(&TypeRegistry::default(), &default())
 			.unwrap();
+	}
+
+	#[crate::test]
+	fn position_is_an_address() {
+		let path =
+			FieldPath::new(["entities", "3", CHILD_OF.as_str(), "target"]);
+		SceneEntities::position(&path)
+			.unwrap()
+			.to_string()
+			.xpect_eq("3/org.beet.vnd.bevyecs#childOf.target");
+		SceneEntities::position(&FieldPath::new([
+			"resources",
+			"3",
+			CHILD_OF.as_str(),
+		]))
+		.xpect_none();
 	}
 }

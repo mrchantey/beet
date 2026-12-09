@@ -35,7 +35,7 @@ pub fn ColorSchemeScript() -> impl Bundle {
 		"const LIGHT_SCHEME={:?},DARK_SCHEME={:?},THEME={:?};\n{}",
 		classes::LIGHT_SCHEME.as_selector(),
 		classes::DARK_SCHEME.as_selector(),
-		Theme::type_path(),
+		DefId::of::<Theme>().as_str(),
 		include_str!("./color_scheme.js"),
 	);
 	rsx! {
@@ -98,11 +98,11 @@ mod test {
 				"$type": "org.beet.scene#body",
 				"entities": {
 					"0": {
-						"bevy_ecs::name::Name": "chunky",
-						"beet_site::Logo": { "gap": 0.3 }
+						"org.beet.vnd.bevyecs#name": "chunky",
+						"org.beet.site#logo": { "gap": 0.3 }
 					},
 					"1": {
-						"beet_ui::Theme": {
+						"org.beet.ui#theme": {
 							"scheme": "Light",
 							"primary": { "Srgba": { "red": 1, "green": 0, "blue": 0, "alpha": 1 } }
 						}
@@ -120,7 +120,7 @@ mod test {
 		favorite
 			.get::<Unregistered>()
 			.unwrap()
-			.contains("beet_site::Logo")
+			.contains("org.beet.site#logo")
 			.xpect_true();
 	}
 }

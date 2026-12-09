@@ -245,14 +245,18 @@ impl<'a> Walk<'a> {
 		if let Some(pin) = self.contract.pinned(&entry.key) {
 			return self.refuse_pinned(position, entry, pin);
 		}
-		let mut segments = entry.key.split('.');
-		let root_key = segments.next().unwrap_or_default();
+		let (root_key, rest) = match entry.key.split_once('.') {
+			Some((root_key, rest)) => (root_key, Some(rest)),
+			None => (entry.key.as_str(), None),
+		};
 		let Some(field) = self.contract.find(root_key) else {
 			return;
 		};
-		let rest = segments.collect::<Vec<_>>();
 		let mut flag_path = field.flag().to_string();
-		let landing = match self.land(field, &rest, &mut flag_path) {
+		let landing = match Self::names(field, rest).and_then(|rest| {
+			let rest = rest.iter().map(SmolStr::as_str).collect::<Vec<_>>();
+			self.land(field, &rest, &mut flag_path)
+		}) {
 			Ok(landing) => landing,
 			Err(reason) => {
 				return self.issues.push(
@@ -328,6 +332,33 @@ impl<'a> Walk<'a> {
 			ParamIssue::new(&written, ParamProblem::Invalid { reason })
 				.at(position, entry.to_cli_token()),
 		);
+	}
+
+	/// The field names of a request path after its param, read by a
+	/// [`SceneAddress`]'s field production and refusing an index, which a
+	/// request path never takes: `rows.[0]` is refused, `rows.0` a key.
+	fn names(
+		field: &ParamField,
+		rest: Option<&str>,
+	) -> Result<Vec<SmolStr>, String> {
+		let Some(rest) = rest else {
+			return Ok(Vec::new());
+		};
+		let path = SceneAddress::parse(rest, AddressRoot::Value)
+			.map_err(|err| err.to_string())?
+			.field()
+			.clone();
+		path.into_inner()
+			.into_iter()
+			.map(|segment| match segment {
+				FieldSegment::ObjectKey(name) => Ok(name),
+				FieldSegment::ArrayIndex(index) => Err(format!(
+					"`{}.{rest}` indexes `[{index}]`, and a request path \
+					 names fields alone",
+					field.flag()
+				)),
+			})
+			.collect()
 	}
 
 	/// Descend from `field` through the dotted `rest`, a segment matching a

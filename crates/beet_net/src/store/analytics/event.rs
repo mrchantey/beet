@@ -174,13 +174,13 @@ pub enum ClientKind {
 }
 
 /// A single analytics record: common fields plus typed [`AnalyticsEventData`],
-/// stored as one row of the `analytics_event` table the moment it happens.
+/// stored as one row of the `org.beet.net.analyticsEvent` table the moment it happens.
 ///
 /// The fields are what every event shares; [`Self::data`] is the per-kind
 /// payload and [`Self::event_kind`] is its discriminant. For an
 /// [`AnalyticsEventKind::PageView`], [`Self::id`] is the client-generated view
 /// id, so a reader keeps only its newest heartbeat ([`Self::dedupe`]).
-#[derive(Debug, Clone, Serialize, Deserialize, Event)]
+#[derive(Debug, Clone, Serialize, Deserialize, Event, TypePath)]
 pub struct AnalyticsEvent {
 	/// The row key, and the event's one clock: a TID of the instant it was
 	/// recorded ([`Self::timestamp`]), so a day's events are one key range of
@@ -376,7 +376,7 @@ impl AnalyticsEvent {
 }
 
 
-/// One row per event in `analytics_event`, keyed by [`AnalyticsEvent::key`].
+/// One row per event in `org.beet.net.analyticsEvent`, keyed by [`AnalyticsEvent::key`].
 #[cfg(feature = "json")]
 impl TableStoreRow for AnalyticsEvent {
 	fn key(&self) -> TableKey { self.key.into() }

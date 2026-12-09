@@ -36,7 +36,7 @@ impl ParsePlugin {
 	/// test reading frontmatter.
 	#[cfg(feature = "scene")]
 	pub fn parsers() -> DocParsers {
-		ScenePlugin::parsers().with_metadata_type(ReflectName::of::<DocMeta>())
+		ScenePlugin::parsers().with_metadata_type(DocMeta::short_type_path())
 	}
 }
 
@@ -51,7 +51,7 @@ impl Plugin for ParsePlugin {
 		app.install_types::<ScenePlugin>()
 			.world_mut()
 			.get_resource_or_init::<DocParsers>()
-			.set_metadata_type(ReflectName::of::<DocMeta>());
+			.set_metadata_type(DocMeta::short_type_path());
 		// the default BSX event vocabulary, so every `bx:onclick="..."` runs
 		// its script on a click.
 		#[cfg(feature = "scene")]
@@ -174,7 +174,7 @@ mod test {
 	#[beet_core::test]
 	fn text_fallback_reads_markdown_frontmatter() {
 		let mut parsers = DocParsers::default()
-			.with_metadata_type(ReflectName::of::<DocMeta>());
+			.with_metadata_type(DocMeta::short_type_path());
 		parsers.register(PlainTextParser::default());
 		parsers
 			.root_components(
@@ -188,7 +188,7 @@ mod test {
 			.map(|name| name.as_str())
 			.collect::<Vec<_>>()
 			// no registry, so each is held by the name it was declared by
-			.xpect_eq(vec![ReflectName::of::<DocMeta>().as_str(), "RouteMeta"]);
+			.xpect_eq(vec!["DocMeta", "RouteMeta"]);
 		// a plain text document leading with a fence declares nothing
 		parsers
 			.root_components(
@@ -366,5 +366,21 @@ mod test {
 	#[beet_core::test]
 	fn roundtrip_inline_code() {
 		roundtrip("use `foo()` here").xpect_contains("<code>foo()</code>");
+	}
+
+	/// Every type this crate's plugins register is named by a def id of its
+	/// own.
+	#[beet_core::test]
+	fn names_every_stored_type_apart() {
+		beet_core::testing::test_ext::def_ids_apart((
+			AsyncPlugin,
+			DocumentPlugin,
+			RealtimeParsePlugin,
+			RenderPlugin,
+			material::MaterialStylePlugin,
+			CharcellPlugin,
+			DocumentUiPlugin,
+		))
+		.unwrap();
 	}
 }

@@ -723,7 +723,7 @@ pub(super) mod test {
 			.xpect_eq("did:plc:xfhml5eyathkdgloyiresv4d");
 		// the public repo answers the post as a scene body, read with no registry
 		let content = document.content.clone().unwrap();
-		content.r#type().clone().xpect_eq(SceneBody::NSID);
+		content.r#type().clone().xpect_eq(SceneBody::DEF);
 		SceneBody::from_value(Value::Map(content.fields().clone()))
 			.unwrap()
 			.entities
@@ -775,7 +775,7 @@ pub(super) mod test {
 		site.world
 			.get_mut::<StandardSitePub>(site.publication)
 			.unwrap()
-			.content = Some(LeafletContent::NSID);
+			.content = Some(LeafletContent::DEF);
 		site.publish("--only=full-stack-bevy").await.unwrap();
 		site.document("/full-stack-bevy")
 			.await
@@ -783,7 +783,7 @@ pub(super) mod test {
 			.content
 			.unwrap()
 			.r#type()
-			.xpect_eq(LeafletContent::NSID);
+			.xpect_eq(LeafletContent::DEF);
 		let versions = site.versions().await;
 		site.publish("--only=full-stack-bevy").await.unwrap();
 		site.versions().await.xpect_eq(versions);

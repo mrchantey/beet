@@ -889,7 +889,7 @@ impl ThreadStore {
 }
 
 /// A row of the directory index: the thread `{dir}//{thread}` lists.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, TypePath)]
 struct ThreadIndex {
 	#[serde(skip, default = "ThreadIndex::unkeyed")]
 	key: TableKey,

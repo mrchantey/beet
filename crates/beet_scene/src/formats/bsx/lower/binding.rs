@@ -4,7 +4,7 @@ use crate::body::KeySentinels;
 use crate::literal::*;
 use beet_core::prelude::*;
 
-/// The reserved selector names, targeting well-known entities rather than a
+/// The reserved place names, targeting well-known entities rather than a
 /// `bx:ref`, which may not shadow them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReservedRef {
@@ -22,11 +22,11 @@ pub(super) enum ReservedRef {
 }
 
 impl ReservedRef {
-	/// Every reserved selector name.
+	/// Every reserved place name.
 	pub const NAMES: &[&str] =
 		&["BuildRoot", "SnippetRoot", "PageRoot", "Router"];
 
-	/// Classify a selector name, `None` for a user `bx:ref` name.
+	/// Classify a place name, `None` for a user `bx:ref` name.
 	pub fn parse(name: &str) -> Option<Self> {
 		match name {
 			"BuildRoot" => Some(Self::BuildRoot),
@@ -48,8 +48,7 @@ enum CompTarget {
 
 impl Lowering<'_> {
 	/// Lower `binding` onto the entity keyed `key`, an `@comp` with no
-	/// selector binding `element` where given and the entity itself
-	/// otherwise.
+	/// place binding `element` where given and the entity itself otherwise.
 	pub fn binding(
 		&mut self,
 		binding: &BindingExpr,
@@ -58,7 +57,7 @@ impl Lowering<'_> {
 	) -> Result {
 		match binding.source {
 			BindingSource::Doc => {
-				let mut field = FieldRef::new(binding.field_path.clone());
+				let mut field = FieldRef::new(binding.address.field().clone());
 				if let Some(init) = &binding.init {
 					field = field.with_init(LiteralValues::plain(init)?);
 				}
@@ -66,23 +65,24 @@ impl Lowering<'_> {
 			}
 			BindingSource::Prop => self.insert(
 				key,
-				&FieldRef::new(binding.field_path.clone())
+				&FieldRef::new(binding.address.field().clone())
 					.with_document(DocumentPath::Props),
 			),
 			BindingSource::Res => {
 				self.seed_value(key)?;
-				self.insert(key, &Self::resource_ref(binding)?)
+				let field = self.resource_ref(binding)?;
+				self.insert(key, &field)
 			}
 			BindingSource::Comp => {
 				self.seed_value(key)?;
-				let target = match (&binding.selector, element) {
-					(Some(name), _) => self.selector(name)?,
+				let target = match (binding.address.entity(), element) {
+					(Some(name), _) => self.place(name)?,
 					(None, Some(element)) => {
 						CompTarget::Entity(element.clone())
 					}
 					(None, None) => CompTarget::This,
 				};
-				let component = Self::bound_type(binding)?;
+				let component = self.bound_type(binding)?;
 				self.insert_linked(key, |keys| {
 					Self::component_ref(binding, component, target, keys)
 				})
@@ -123,20 +123,21 @@ impl Lowering<'_> {
 					_ => DocumentPath::Ancestor,
 				};
 				self.insert_linked(&key, |keys| {
-					SourceFieldRef::new(binding.field_path.clone())
+					SourceFieldRef::new(binding.address.field().clone())
 						.with_document(document)
 						.with_subject(keys.entity(site.clone()))
 				})
 			}
 			BindingSource::Res => {
-				self.insert(&key, &Self::resource_ref(binding)?)
+				let field = self.resource_ref(binding)?;
+				self.insert(&key, &field)
 			}
 			BindingSource::Comp => {
-				let target = match &binding.selector {
-					Some(name) => self.selector(name)?,
+				let target = match binding.address.entity() {
+					Some(name) => self.place(name)?,
 					None => CompTarget::Entity(site.clone()),
 				};
-				let component = Self::bound_type(binding)?;
+				let component = self.bound_type(binding)?;
 				self.insert_linked(&key, |keys| {
 					Self::component_ref(binding, component, target, keys)
 				})
@@ -144,19 +145,44 @@ impl Lowering<'_> {
 		}
 	}
 
-	/// The resource or component an `@res` or `@comp` binding names, which its
-	/// parse requires.
-	fn bound_type(binding: &BindingExpr) -> Result<ReflectName> {
-		binding.bound_type.clone().ok_or_else(|| {
-			bevyhow!("the binding `{}` names no type", binding.field_path)
-		})
+	/// The def id of the resource or component an `@res` or `@comp` binding
+	/// names, which its parse requires. A binding is resolved as it lowers,
+	/// so a type this binary does not register is refused here rather than
+	/// syncing nothing.
+	fn bound_type(&self, binding: &BindingExpr) -> Result<DefId> {
+		let unregistered = || {
+			bevyhow!(
+				"the binding `{}` names no registered component or resource",
+				binding.address
+			)
+		};
+		match binding.address.component() {
+			Some(AddressComponent::Def(def)) => self
+				.parsers
+				.def_ids()
+				.registration(self.types, def)?
+				.ok_or_else(unregistered)?
+				.xmap(|_| def.clone())
+				.xok(),
+			Some(AddressComponent::Named(name)) => {
+				let registration = ReflectName::new(name.clone())
+					.carried_registration(self.types)
+					.ok_or_else(unregistered)?;
+				self.parsers
+					.def_ids()
+					.of(self.types, registration.type_id())
+			}
+			None => {
+				bevybail!("the binding `{}` names no type", binding.address)
+			}
+		}
 	}
 
 	/// The resource field an `@res` binding names.
-	fn resource_ref(binding: &BindingExpr) -> Result<ResourceFieldRef> {
+	fn resource_ref(&self, binding: &BindingExpr) -> Result<ResourceFieldRef> {
 		ResourceFieldRef::new(
-			Self::bound_type(binding)?,
-			binding.field_path.to_string(),
+			self.bound_type(binding)?,
+			binding.address.field().to_string(),
 		)
 		.xok()
 	}
@@ -164,12 +190,14 @@ impl Lowering<'_> {
 	/// The `component` field an `@comp` binding names, on `target`.
 	fn component_ref(
 		binding: &BindingExpr,
-		component: ReflectName,
+		component: DefId,
 		target: CompTarget,
 		keys: &mut KeySentinels,
 	) -> ReflectFieldRef {
-		let mut field =
-			ReflectFieldRef::new(component, binding.field_path.to_string());
+		let mut field = ReflectFieldRef::new(
+			component,
+			binding.address.field().to_string(),
+		);
 		field.target = match target {
 			CompTarget::This => BindingTarget::This,
 			CompTarget::Entity(key) => BindingTarget::Entity(keys.entity(key)),
@@ -178,14 +206,14 @@ impl Lowering<'_> {
 		field
 	}
 
-	/// What an `@entity:name::` selector targets: the entity `name` keys, or
-	/// a reserved one the sync pass resolves.
-	fn selector(&self, name: &SmolStr) -> Result<CompTarget> {
-		match ReservedRef::parse(name) {
+	/// What an `@comp:name/` place targets: the entity `name` keys, or a
+	/// reserved one the sync pass resolves.
+	fn place(&self, name: &EntityKey) -> Result<CompTarget> {
+		match ReservedRef::parse(name.as_str()) {
 			Some(ReservedRef::PageRoot | ReservedRef::Router) => {
-				CompTarget::Reserved(name.clone()).xok()
+				CompTarget::Reserved(name.as_str().into()).xok()
 			}
-			_ => self.reference(name).map(CompTarget::Entity),
+			_ => self.reference(name.as_str()).map(CompTarget::Entity),
 		}
 	}
 

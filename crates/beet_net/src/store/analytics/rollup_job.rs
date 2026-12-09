@@ -8,7 +8,7 @@ use serde::Serialize;
 /// One run of the nightly job over an [`AnalyticsStore`].
 ///
 /// Each complete UTC day after the last one rolled up is scanned (one key
-/// range of `analytics_event`), reduced to [`AnalyticsRollup`] rows, and each
+/// range of `org.beet.net.analyticsEvent`), reduced to [`AnalyticsRollup`] rows, and each
 /// row written and read back. The rows are keyed by day and scope, so a rerun
 /// rewrites the same rows: idempotent, and `full` rebuilds every day from its
 /// rows and its archive both, for a new aggregate schema. Then every day older than `keep_days` is moved to the
@@ -396,7 +396,7 @@ mod test {
 	async fn archives_cold_days() {
 		let tables = TableStore::new(InMemoryTableStore::new());
 		let kv = PackageKvStore::new(tables.clone());
-		let visits = Nsid::parse("org.beet.home#visitCount").unwrap();
+		let visits = DefId::parse("org.beet.home#visitCount").unwrap();
 		kv.put(&visits, &7u64).await.unwrap();
 		let store = recorded_in(tables, &[
 			page_view(40, "/cold", 1),

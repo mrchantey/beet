@@ -15,7 +15,7 @@ impl LinkedPackage {
 	/// it is discarded ([`discard_edit`](Self::discard_edit)).
 	///
 	/// The scene record's meta is the edited body's own, derived again by the
-	/// hoist the compiler runs ([`SceneMetaHoist`]) over `types`, so an edit to
+	/// hoist the compiler runs ([`SceneMetaHoist`]) over `parsers`' types, so an edit to
 	/// a field is an edit to the document's [`DocumentSchema`], with its
 	/// [`Provenance`] naming the scene it was edited from. An edit passing
 	/// through a state the hoist refuses, ie a field added before it is named,
@@ -38,7 +38,7 @@ impl LinkedPackage {
 	/// record between its read and this write ([`RecordConflict`]).
 	pub async fn write_scene(
 		&self,
-		types: &AppTypeRegistry,
+		parsers: &DocParsers,
 		path: &FwdPath,
 		body: &SceneBody,
 	) -> Result<Cid> {
@@ -48,24 +48,28 @@ impl LinkedPackage {
 
 		// the scene, keyed by its content, its meta its own, or the meta it
 		// was edited from where the edit's own is refused
-		let (mut scene, refused) = match SceneMetaHoist::new(types)
-			.record(body, path)
-		{
-			Ok(scene) => (scene, None),
-			Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
-				let shown = pds
-					.get::<SceneRecord>(shown.record.uri.rkey())
-					.await?
-					.ok_or_else(|| {
-						bevyhow!("`{}` holds no scene record", shown.record.uri)
-					})?
-					.value
-					.into_body();
-				(shown, Some(err))
-			}
-			Err(err) => return Err(err),
-		};
-		let meta = SceneMetaHoist::frontmatter(&types.read(), &scene);
+		let (mut scene, refused) =
+			match SceneMetaHoist::new(parsers.types(), parsers.def_ids())
+				.record(body, path)
+			{
+				Ok(scene) => (scene, None),
+				Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
+					let shown = pds
+						.get::<SceneRecord>(shown.record.uri.rkey())
+						.await?
+						.ok_or_else(|| {
+							bevyhow!(
+								"`{}` holds no scene record",
+								shown.record.uri
+							)
+						})?
+						.value
+						.into_body();
+					(shown, Some(err))
+				}
+				Err(err) => return Err(err),
+			};
+		let meta = SceneMetaHoist::frontmatter(&parsers.types().read(), &scene);
 		let bytes = MediaType::Postcard.serialize(body)?;
 		let blob = pds
 			.upload_blob(bytes::Bytes::from(bytes), MediaType::Postcard)
@@ -99,7 +103,8 @@ impl LinkedPackage {
 		// package meta derives, as a compile derives it
 		let mut set = record.scene_set(path, scene).await?;
 		record.relink_load_sets(&set, path)?;
-		let derived = record.derive_package_meta(types, &mut set, self);
+		let derived =
+			record.derive_package_meta(parsers.types(), &mut set, self);
 		let scenes = record.body.get::<Scenes>()?;
 		let reads = set
 			.edit_readers(&edits)
@@ -120,7 +125,7 @@ impl LinkedPackage {
 		.into_iter()
 		.collect::<alloc::collections::BTreeMap<_, _>>();
 		let mut diagnostics =
-			set.edit_diagnostics(types, &edits, &scenes, &read)?;
+			set.edit_diagnostics(parsers, &edits, &scenes, &read)?;
 		if let Err(err) = derived {
 			diagnostics.entry(path.clone()).or_default().push(
 				format!(
@@ -264,7 +269,7 @@ impl BranchRecordEdit {
 	fn set_edits(&mut self, edits: Edits) -> Result {
 		match edits.0.is_empty() {
 			true => {
-				self.body.remove(&Edits::NSID);
+				self.body.remove(&Edits::DEF);
 			}
 			false => self.body.insert(&edits)?,
 		}
@@ -427,7 +432,7 @@ impl BranchRecordEdit {
 		for (registration, _) in registry.iter_with_data::<ReflectPackageMeta>()
 		{
 			if let Some(lexicon) = registration.data::<ReflectLexiconDef>() {
-				self.body.remove(lexicon.nsid());
+				self.body.remove(lexicon.def());
 			}
 		}
 		for (nsid, value) in derived.components() {
@@ -504,11 +509,7 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
 			.unwrap();
 		let edited = linked
-			.write_scene(
-				DocParsers::of(&world).types(),
-				&fwd_path!("Card.bsx"),
-				&body,
-			)
+			.write_scene(&DocParsers::of(&world), &fwd_path!("Card.bsx"), &body)
 			.await
 			.unwrap();
 		edited.xpect_not_eq(original.clone());
@@ -573,7 +574,7 @@ mod test {
 		let body = parsers.body(&MediaBytes::new_bsx("<i>two</i>")).unwrap();
 		let edited = open(fork())
 			.await
-			.write_scene(parsers.types(), &card, &body)
+			.write_scene(&parsers, &card, &body)
 			.await
 			.unwrap();
 
@@ -675,7 +676,7 @@ mod test {
 			.unwrap();
 		open()
 			.await
-			.write_scene(parsers.types(), &fwd_path!("page.bsx"), &body)
+			.write_scene(&parsers, &fwd_path!("page.bsx"), &body)
 			.await
 			.unwrap();
 		inputs(&open().await)

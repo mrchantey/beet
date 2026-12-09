@@ -2,11 +2,11 @@
 //! connect, what pages they visit, and for how long.
 //!
 //! One [`AnalyticsEvent`] type (built on beet's [`Value`]) spans every
-//! transport, each event a row of the `analytics_event` table in the
+//! transport, each event a row of the `org.beet.net.analyticsEvent` table in the
 //! package's own tables ([`PackageTableStore`]) the moment it happens
 //! ([`AnalyticsStore`]). The
 //! nightly [`AnalyticsRollupJob`] reduces each complete day to
-//! `analytics_rollup` rows and archives cold days to a bucket as SQLite files
+//! `org.beet.net.analyticsRollup` rows and archives cold days to a bucket as SQLite files
 //! ([`TableArchive`]). Its [`AnalyticsEventKind`]
 //! discriminates the [`AnalyticsEventData`] payload: a `Request` is the raw
 //! server traffic log, a `PageView` a viewed page with a dwell duration, and the

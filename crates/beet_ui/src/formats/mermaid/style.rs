@@ -149,9 +149,9 @@ mod test {
 			})
 			.unwrap();
 		css.as_str()
-			.xpect_contains("--diagram-node-fill: var(--material-colors-primary-container);")
-			.xpect_contains("--diagram-font: var(--material-typography-typeface-plain);")
-			.xpect_contains("--diagram-ramp-12-text: var(--material-colors-on-tertiary);")
+			.xpect_contains("--diagram-node-fill: var(--primary-container);")
+			.xpect_contains("--diagram-font: var(--typeface-plain);")
+			.xpect_contains("--diagram-ramp-12-text: var(--on-tertiary);")
 			.xpect_contains("--diagram-render: auto;")
 			.xpect_contains(".diagram > svg {");
 		// declared again on each scheme class, where the redirect resolves to
@@ -163,7 +163,7 @@ mod test {
 			.split('}')
 			.next()
 			.unwrap()
-			.xpect_contains("--diagram-node-fill: var(--material-colors-primary-container);");
+			.xpect_contains("--diagram-node-fill: var(--primary-container);");
 	}
 
 	/// A page root re-paints its diagrams with the same declaration surface
@@ -181,7 +181,7 @@ mod test {
 			.map(|(key, value)| format!("{key}: {value}"))
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![
-				"--diagram-node-fill: var(--io-crates-beet-ui-style-material-colors-tertiary-container)".to_string(),
+				"--diagram-node-fill: var(--org-beet-ui-tertiary-container)".to_string(),
 			]);
 	}
 }

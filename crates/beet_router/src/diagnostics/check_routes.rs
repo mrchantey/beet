@@ -109,12 +109,16 @@ impl CheckReport {
 	/// missing or stale one a diagnostic, on the files of an output dir
 	/// its package names before they are made, and on the edits its package
 	/// keeps in front of a source that changed under them, which a narrowed
-	/// pass skips since no page edit changes them.
+	/// pass skips since no page edit changes them, and on the binary's
+	/// registry, two stored types naming one def id an error.
 	pub async fn check_routes(
 		world: &AsyncWorld,
 		root: Entity,
 	) -> Result<CheckReport> {
 		let mut report = Self::check_routes_in(world, root, None).await?;
+		report
+			.diagnostics
+			.extend(world.with(registry_diagnostics).await);
 		report
 			.diagnostics
 			.extend(derived_file_diagnostics(world, root).await?);
@@ -193,6 +197,22 @@ impl CheckReport {
 			diagnostic.route.is_some() || !routed.contains(&diagnostic.message)
 		});
 		Ok(report)
+	}
+}
+
+/// A [`MalformedRegistry`](DiagnosticKind::MalformedRegistry) diagnostic
+/// when the world's [`DefIds`] refuses to build, two stored types naming one
+/// def id.
+fn registry_diagnostics(world: &mut World) -> Vec<Diagnostic> {
+	let def_ids = world.get_resource_or_init::<DefIds>().clone();
+	let registry = world.resource::<AppTypeRegistry>().read();
+	match def_ids.all(&registry) {
+		Ok(_) => Vec::new(),
+		Err(err) => vec![Diagnostic::new(
+			DiagnosticKind::MalformedRegistry,
+			DiagnosticSeverity::Error,
+			err.to_string(),
+		)],
 	}
 }
 
@@ -601,6 +621,50 @@ mod test {
 		ephemerals(&mut world).xpect_eq(0);
 	}
 
+	/// Two stored types naming one def id are a malformed registry, an error
+	/// naming both.
+	#[beet_core::test]
+	async fn reports_a_malformed_registry() {
+		mod first {
+			use beet_core::prelude::*;
+			#[derive(Component, Reflect)]
+			#[reflect(Component)]
+			pub struct Twin;
+		}
+		mod second {
+			use beet_core::prelude::*;
+			#[derive(Component, Reflect)]
+			#[reflect(Component)]
+			pub struct Twin;
+		}
+		let mut world = check_world();
+		{
+			let mut registry = world.resource::<AppTypeRegistry>().write();
+			registry.register::<first::Twin>();
+			registry.register::<second::Twin>();
+		}
+		let router = world
+			.spawn((Router, children![render_action::fixed_func_route(
+				"",
+				|| rsx! { <p class="page">"home"</p> }
+			)]))
+			.flush();
+		let report = check(&mut world, router).await;
+		report
+			.diagnostics
+			.iter()
+			.find(|diagnostic| {
+				diagnostic.kind == DiagnosticKind::MalformedRegistry
+			})
+			.unwrap()
+			.xmap(|diagnostic| {
+				diagnostic.is_error().xpect_true();
+				diagnostic.message.clone()
+			})
+			.xpect_contains("first::Twin")
+			.xpect_contains("second::Twin");
+	}
+
 	/// A narrowed pass checks only its routes.
 	#[beet_core::test]
 	async fn narrows_to_the_given_routes() {
@@ -972,11 +1036,11 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
 			.unwrap();
 		let card = fwd_path!("Card.bsx");
-		let types = DocParsers::of(&world).types().clone();
+		let parsers = DocParsers::of(&world);
 		world
 			.run_async_local_then(async move |_| {
 				linked
-					.write_scene(&types, &fwd_path!("Card.bsx"), &body)
+					.write_scene(&parsers, &fwd_path!("Card.bsx"), &body)
 					.await
 			})
 			.await
@@ -1086,11 +1150,11 @@ mod test {
 				r#"<BoolField name="title"/><i>{@prop:title}</i>"#,
 			))
 			.unwrap();
-		let types = DocParsers::of(&world).types().clone();
+		let parsers = DocParsers::of(&world);
 		world
 			.run_async_local_then(async move |world| {
 				linked
-					.write_scene(&types, &fwd_path!("Card.bsx"), &body)
+					.write_scene(&parsers, &fwd_path!("Card.bsx"), &body)
 					.await?;
 				LinkedPackage::reload(&world, root, true).await
 			})

@@ -120,7 +120,7 @@ pub enum LexiconSchema {
 		/// Each item's schema.
 		items: Box<LexiconSchema>,
 	},
-	/// Another def, by NSID: `org.beet.core#provenance`, or a bare `<id>`
+	/// Another def, by def id: `org.beet.core#provenance`, or a bare `<id>`
 	/// for its `main`.
 	Ref {
 		/// The def named.

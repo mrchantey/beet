@@ -4,10 +4,10 @@ use beet_core::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// A typed key-value view over one table of a [`TableStore`], `package_kv`:
-/// each entry a row keyed by its [`Nsid`], ie `org.beet.home#visitCount`,
-/// holding the full [`TypeName`] of the value written and the value itself
-/// as a [`Value`]. A thin view rather than a backend, so every table store is
+/// A typed key-value view over one table of a [`TableStore`],
+/// `package_kv`: each entry a row keyed by its [`DefId`], ie
+/// `org.beet.home#visitCount`, holding the def id of the value's type and
+/// the value itself as a [`Value`]. A thin view rather than a backend, so every table store is
 /// one, and a package's own is resolved by [`resolve`](Self::resolve).
 ///
 /// The type tag is an identity guard: a typed read refuses an entry written
@@ -27,13 +27,13 @@ use serde::de::DeserializeOwned;
 /// # use beet_net::prelude::*;
 /// # async_ext::block_on(async {
 /// let kv = PackageKvStore::new(TableStore::new(InMemoryTableStore::new()));
-/// let key = Nsid::parse("org.beet.home#visitCount")?;
+/// let key = DefId::parse("org.beet.home#visitCount")?;
 /// // a missing counter starts at zero
 /// kv.increment(&key, 1).await?.xpect_eq(1);
 /// kv.get::<u64>(&key).await?.xpect_eq(Some(1));
 /// // a value written as one type is never read as another
 /// kv.get::<u32>(&key).await.unwrap_err();
-/// kv.get_entry(&key).await?.unwrap().r#type().xpect_eq(TypeName::of::<u64>());
+/// kv.get_entry(&key).await?.unwrap().r#type().xpect_eq(DefId::of::<u64>());
 /// // a write swapping on a stale cid conflicts
 /// let (_, cid) = kv.get_with_cid::<u64>(&key).await?.unwrap();
 /// kv.increment(&key, 1).await?;
@@ -54,9 +54,6 @@ pub struct PackageKvStore {
 }
 
 impl PackageKvStore {
-	/// The table every entry is a row of.
-	pub const TABLE: &str = "package_kv";
-
 	/// The entries in `store`.
 	pub fn new(store: TableStore) -> Self {
 		Self {
@@ -80,17 +77,23 @@ impl PackageKvStore {
 	/// The tables the entries live in.
 	pub fn store(&self) -> &TableStore { &self.store }
 
+	/// The table every entry is a row of, keyed by the entry's def id.
+	///
+	/// A plain table rather than a collection: a value is any [`Value`], a
+	/// float or a `u64` past the data model included, so no entry is a record.
+	pub fn table_name() -> SmolStr { "package_kv".into() }
+
 	/// The table as a provider sees it.
-	pub fn spec() -> TableSpec { TableSpec::new(Self::TABLE) }
+	pub fn spec() -> TableSpec { TableSpec::new(Self::table_name().as_str()) }
 
 	/// The value at `key`, `None` where there is none.
 	///
 	/// ## Errors
 	/// Errors when the entry was written as another type than `T`, or does
 	/// not read as one.
-	pub async fn get<T: DeserializeOwned>(
+	pub async fn get<T: DeserializeOwned + TypePath>(
 		&self,
-		key: &Nsid,
+		key: &DefId,
 	) -> Result<Option<T>> {
 		self.get_with_cid(key).await?.map(|(value, _)| value).xok()
 	}
@@ -99,9 +102,9 @@ impl PackageKvStore {
 	///
 	/// ## Errors
 	/// Errors as [`get`](Self::get) does.
-	pub async fn get_with_cid<T: DeserializeOwned>(
+	pub async fn get_with_cid<T: DeserializeOwned + TypePath>(
 		&self,
-		key: &Nsid,
+		key: &DefId,
 	) -> Result<Option<(T, Cid)>> {
 		match self.get_entry(key).await? {
 			Some(entry) => {
@@ -117,7 +120,7 @@ impl PackageKvStore {
 	///
 	/// ## Errors
 	/// Errors when the row is not an entry, ie lacks its type tag.
-	pub async fn get_entry(&self, key: &Nsid) -> Result<Option<KvEntry>> {
+	pub async fn get_entry(&self, key: &DefId) -> Result<Option<KvEntry>> {
 		self.store
 			.get(Self::spec(), key.as_str())
 			.await?
@@ -126,9 +129,9 @@ impl PackageKvStore {
 	}
 
 	/// Write `value` at `key` whatever is there, its type included.
-	pub async fn put<T: Serialize>(
+	pub async fn put<T: Serialize + TypePath>(
 		&self,
-		key: &Nsid,
+		key: &DefId,
 		value: &T,
 	) -> Result<Cid> {
 		self.put_if(key, value, Precondition::Any).await
@@ -138,9 +141,9 @@ impl PackageKvStore {
 	///
 	/// ## Errors
 	/// Errors with [`TableError::Conflict`] when it does not.
-	pub async fn put_if<T: Serialize>(
+	pub async fn put_if<T: Serialize + TypePath>(
 		&self,
-		key: &Nsid,
+		key: &DefId,
 		value: &T,
 		precondition: Precondition,
 	) -> Result<Cid> {
@@ -151,14 +154,14 @@ impl PackageKvStore {
 	}
 
 	/// Remove the entry at `key`, if any.
-	pub async fn remove(&self, key: &Nsid) -> Result {
+	pub async fn remove(&self, key: &DefId) -> Result {
 		self.remove_if(key, Precondition::Any).await
 	}
 
 	/// Remove the entry at `key` when `precondition` holds.
 	pub async fn remove_if(
 		&self,
-		key: &Nsid,
+		key: &DefId,
 		precondition: Precondition,
 	) -> Result {
 		self.store
@@ -168,8 +171,8 @@ impl PackageKvStore {
 
 	/// The write putting `value` at `key` under `precondition`, for a
 	/// [`TableStore::apply`] composing it with other rows of the partition.
-	pub fn put_write<T: Serialize>(
-		key: &Nsid,
+	pub fn put_write<T: Serialize + TypePath>(
+		key: &DefId,
 		value: &T,
 		precondition: Precondition,
 	) -> Result<TableWrite> {
@@ -183,7 +186,7 @@ impl PackageKvStore {
 
 	/// The write removing `key` under `precondition`, for a
 	/// [`TableStore::apply`].
-	pub fn remove_write(key: &Nsid, precondition: Precondition) -> TableWrite {
+	pub fn remove_write(key: &DefId, precondition: Precondition) -> TableWrite {
 		TableWrite::Remove {
 			table: Self::spec(),
 			key: key.as_str().into(),
@@ -201,9 +204,9 @@ impl PackageKvStore {
 	/// ## Errors
 	/// Errors when the entry is of another type, `func` errors, the store
 	/// fails, or every attempt conflicts.
-	pub async fn update<T: Serialize + DeserializeOwned>(
+	pub async fn update<T: Serialize + DeserializeOwned + TypePath>(
 		&self,
-		key: &Nsid,
+		key: &DefId,
 		func: impl Fn(Option<T>) -> Result<T>,
 	) -> Result<KvCommit<T>> {
 		self.retry
@@ -228,7 +231,7 @@ impl PackageKvStore {
 	/// ## Errors
 	/// Errors when the entry is not a `u64`, the total would overflow, or as
 	/// [`update`](Self::update) does, nothing written.
-	pub async fn increment(&self, key: &Nsid, by: u64) -> Result<u64> {
+	pub async fn increment(&self, key: &DefId, by: u64) -> Result<u64> {
 		self.update::<u64>(key, |count| {
 			let count = count.unwrap_or_default();
 			count.checked_add(by).ok_or_else(|| {
@@ -241,14 +244,14 @@ impl PackageKvStore {
 	}
 }
 
-/// One entry of a [`PackageKvStore`] as stored: its key, the [`TypeName`] it
-/// was written as and its value, with the row's cid.
-#[derive(Debug, Clone, PartialEq, Get)]
+/// One entry of a [`PackageKvStore`] as stored: its key, the def id of the
+/// type it was written as and its value, with the row's cid.
+#[derive(Debug, Clone, PartialEq, Get, TypePath)]
 pub struct KvEntry {
 	/// The entry's key, the row's primary key.
-	key: Nsid,
-	/// The full type name the value was written as.
-	r#type: TypeName,
+	key: DefId,
+	/// The def id of the type the value was written as.
+	r#type: DefId,
 	/// The value as written.
 	value: Value,
 	/// The row's cid, what a conditional write swaps on.
@@ -261,27 +264,13 @@ impl KvEntry {
 	/// The row field holding the value.
 	const VALUE: &str = "value";
 
-	/// The type tag of a `T`, the logical payload type: a reference a
-	/// borrowing call wrote through is not part of it.
-	pub fn type_of<T: ?Sized>() -> TypeName {
-		let name = TypeName::of::<T>();
-		let mut logical = name.as_str();
-		while let Some(rest) = logical
-			.strip_prefix("&mut ")
-			.or_else(|| logical.strip_prefix('&'))
-		{
-			logical = rest;
-		}
-		TypeName::new(logical)
-	}
-
 	/// The value as a `T`, refused when it was written as another type.
 	///
 	/// ## Errors
 	/// Errors naming the key and both types on a mismatch, or when the value
 	/// does not read as a `T`.
-	pub fn decode<T: DeserializeOwned>(self) -> Result<T> {
-		let expected = Self::type_of::<T>();
+	pub fn decode<T: DeserializeOwned + TypePath>(self) -> Result<T> {
+		let expected = DefId::of::<T>();
 		if self.r#type != expected {
 			bevybail!(
 				"kv `{}` holds a `{}`, not the `{expected}` asked for",
@@ -298,24 +287,29 @@ impl KvEntry {
 	pub fn into_value(self) -> Value { self.value }
 
 	/// The row `value` is at `key`, tagged with its type.
-	fn stored<T: Serialize>(key: &Nsid, value: &T) -> Result<StoredRow> {
+	fn stored<T: Serialize + TypePath>(
+		key: &DefId,
+		value: &T,
+	) -> Result<StoredRow> {
 		StoredRow::new(
 			key.as_str(),
 			Row::new(Map::new([
-				(Self::TYPE, Value::str(Self::type_of::<T>().as_str())),
+				(Self::TYPE, Value::str(DefId::of::<T>().as_str())),
 				(Self::VALUE, Value::from_serde(value)?),
 			])),
 		)
 	}
 
 	/// The entry a stored row at `key` is.
-	fn from_stored(key: &Nsid, row: StoredRow) -> Result<Self> {
+	fn from_stored(key: &DefId, row: StoredRow) -> Result<Self> {
 		let (_, cid, row) = row.into_parts();
 		let mut map = row.into_map();
 		let r#type = match map.remove(Self::TYPE) {
-			Some(Value::Str(name)) => TypeName::new(name),
+			Some(Value::Str(name)) => DefId::parse(&name).map_err(|err| {
+				bevyhow!("kv `{key}` is malformed: its `{}` {err}", Self::TYPE)
+			})?,
 			Some(other) => bevybail!(
-				"kv `{key}` is malformed: its `{}` is a {}, not a type name",
+				"kv `{key}` is malformed: its `{}` is a {}, not a def id",
 				Self::TYPE,
 				other.kind()
 			),
@@ -359,7 +353,7 @@ impl<T> KvCommit<T> {
 mod test {
 	use super::*;
 
-	fn visits() -> Nsid { Nsid::parse("org.beet.home#visitCount").unwrap() }
+	fn visits() -> DefId { DefId::parse("org.beet.home#visitCount").unwrap() }
 
 	/// `writers` handles each incrementing `visits` `each` times at once,
 	/// answering every committed total, sorted.
@@ -509,13 +503,6 @@ mod test {
 			.to_string()
 			.xpect_contains("unavailable");
 		faulty.calls(TableOp::Put).xpect_eq(1);
-	}
-
-	/// Typed writes through a reference tag the type referred to.
-	#[beet_core::test]
-	fn tags_the_logical_type() {
-		KvEntry::type_of::<&&u64>().xpect_eq(TypeName::of::<u64>());
-		KvEntry::type_of::<&mut Vec<u8>>().xpect_eq(TypeName::of::<Vec<u8>>());
 	}
 
 	/// Key-value entries over memory tables failing every write with

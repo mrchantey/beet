@@ -1,7 +1,6 @@
 //! [`BodyComponents`]: one entity's components read off its body.
 use super::dynamic_template::DocPathResolver;
 use super::scene_reflect::EntityKeys;
-use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::ecs::reflect::ReflectResource;
@@ -25,7 +24,8 @@ impl BodyComponents {
 		body: &EntityBody,
 		registry: &TypeRegistry,
 	) -> Result<Option<T>> {
-		let Some(value) = Self::named::<T>(body) else {
+		let Some(value) = body.key_of::<T>().and_then(|key| body.get(key).ok())
+		else {
 			return Ok(None);
 		};
 		let registration =
@@ -64,10 +64,18 @@ impl BodyComponents {
 				bevyhow!("a body's components require an `AppTypeRegistry`")
 			})?;
 		let registry = app_registry.read();
+		let def_ids = entity
+			.world()
+			.get_resource::<DefIds>()
+			.cloned()
+			.ok_or_else(|| {
+				bevyhow!(
+					"a body's components require `DefIds`, add `CorePlugin`"
+				)
+			})?;
 		let keys = EntityKeys::new([]);
 		for (name, value) in body.iter() {
-			let Some(registration) =
-				DynamicTemplate::registration(&registry, name)
+			let Some(registration) = def_ids.resolve_key(&registry, name)?
 			else {
 				debug!(
 					"skipping `{name}`: no component of that name is registered in this binary"
@@ -103,12 +111,5 @@ impl BodyComponents {
 		OnSpawn::new(move |entity: &mut EntityWorldMut| {
 			Self::insert(&body, entity, None)
 		})
-	}
-
-	/// The value `body` keys by `T`, its full type path or its short one.
-	fn named<T: TypePath>(body: &EntityBody) -> Option<&Value> {
-		body.get(T::type_path())
-			.or_else(|_| body.get(TypeName::of::<T>().short().as_str()))
-			.ok()
 	}
 }

@@ -103,26 +103,32 @@ pub(crate) fn parse_literal(cursor: &mut Cursor) -> Result<DataLiteral> {
 	}
 }
 
-/// Parse an `@source : path init?` binding, the module-level grammar.
-///
-/// `@entity:` is `@comp` retargeted to a named entity: its first segment is the
-/// entity name, `::` separates it from the `Type.field` path
-/// (`@entity:slider::Slider.value`). The name is a `bx:ref` name or a reserved
-/// well-known name (`BuildRoot`, `SnippetRoot`, `PageRoot`, `Router`);
-/// reservation is the resolver's concern (`ReservedRef`),
-/// the grammar does not distinguish them.
+/// Parse an `@source:address init?` binding, the address a [`SceneAddress`]
+/// relative to the source: a component and field on `@comp` (a place
+/// naming a `bx:ref` or reserved entity before a `/`) and `@res`, a field
+/// alone on `@doc` and `@prop`, the whole value when bare.
 pub(crate) fn parse_binding(cursor: &mut Cursor) -> Result<BindingExpr> {
 	cursor.eat("@");
 	let source_name = cursor.take_while(|ch| ch.is_alphanumeric());
-	let source = match source_name {
-		"doc" => BindingSource::Doc,
-		"res" => BindingSource::Res,
-		"comp" => BindingSource::Comp,
-		"prop" => BindingSource::Prop,
-		// `@entity` lowers to a `@comp` retargeted by a leading entity selector.
-		"entity" => BindingSource::Comp,
+	let (source, root) = match source_name {
+		"doc" => (BindingSource::Doc, AddressRoot::Value),
+		"res" => (BindingSource::Res, AddressRoot::Resources),
+		"comp" => (BindingSource::Comp, AddressRoot::Document),
+		"prop" => (BindingSource::Prop, AddressRoot::Value),
+		"entity" => {
+			cursor.eat(":");
+			let written = take_address(cursor);
+			let spelled = written
+				.split_once("::")
+				.map(|(name, path)| format!("@comp:{name}/{path}"))
+				.unwrap_or_else(|| "@comp:Name/Type.field".into());
+			bevybail!(
+				"`@entity:{written}` was removed, write `{spelled}`, the \
+				 entity's name then `/`"
+			)
+		}
 		other => bevybail!(
-			"unknown binding source `@{other}`, expected `doc`, `res`, `comp`, `prop` or `entity`"
+			"unknown binding source `@{other}`, expected `doc`, `res`, `comp` or `prop`"
 		),
 	};
 	if !cursor.eat(":") {
@@ -134,57 +140,30 @@ pub(crate) fn parse_binding(cursor: &mut Cursor) -> Result<BindingExpr> {
 			.chars()
 			.next()
 			.is_none_or(|ch| matches!(ch, '}' | ')' | ']' | ',' | '"'));
-		if matches!(source, BindingSource::Doc | BindingSource::Prop)
-			&& source_name != "entity"
-			&& ends
-		{
+		if root == AddressRoot::Value && ends {
 			return BindingExpr {
 				source,
-				selector: None,
-				bound_type: None,
-				field_path: FieldPath::default(),
+				address: default(),
 				init: None,
 			}
 			.xok();
 		}
 		bevybail!("expected `:` after the `@{source_name}` binding source");
 	}
-	// `@entity:` leads with an `EntityName::` selector segment.
-	let selector = if source_name == "entity" {
-		let name = cursor.take_while(|ch| ch.is_alphanumeric() || ch == '_');
-		if name.is_empty() {
-			bevybail!(
-				"`@entity:` expects an entity name, ie `@entity:Name::Type.field`"
-			);
-		}
-		if !cursor.eat("::") {
-			bevybail!(
-				"`@entity:{name}` is missing its `::Type.field` path, expected `@entity:{name}::Type.field`"
-			);
-		}
-		Some(SmolStr::from(name))
-	} else {
-		None
-	};
-	// `@res`/`@comp`/`@entity` lead with a `ShortTypePath.` segment.
-	let bound_type = match source {
-		BindingSource::Res | BindingSource::Comp => {
-			let type_path = cursor.take_while(|ch| {
-				ch.is_alphanumeric() || ch == '_' || ch == ':'
-			});
-			if type_path.is_empty() {
-				bevybail!("`@{source_name}:` expects a `Type.field` path");
-			}
-			if !cursor.eat(".") {
-				bevybail!(
-					"`@{source_name}:` is missing its field path, expected a `Type.field` path"
-				);
-			}
-			Some(ReflectName::new(type_path))
-		}
-		BindingSource::Doc | BindingSource::Prop => None,
-	};
-	let field_path = parse_field_path(cursor)?;
+	let written = take_address(cursor);
+	let address = SceneAddress::parse(written, root)?;
+	if address.place().len() > 1 {
+		bevybail!(
+			"`@{source_name}:{written}` takes a step `>`, and a binding never \
+			 reaches into the scene an instance shows"
+		);
+	}
+	if root == AddressRoot::Document && address.component().is_none() {
+		bevybail!(
+			"`@comp:{written}` names no component, ie `@comp:Type.field` or \
+			 `@comp:Name/Type.field`"
+		);
+	}
 	// an optional `=literal` initializer, `@doc` only.
 	let init = if cursor.peek() == Some('=') {
 		if source != BindingSource::Doc {
@@ -197,12 +176,28 @@ pub(crate) fn parse_binding(cursor: &mut Cursor) -> Result<BindingExpr> {
 	};
 	BindingExpr {
 		source,
-		selector,
-		bound_type,
-		field_path,
+		address,
 		init,
 	}
 	.xok()
+}
+
+/// Take the text of a binding's address: the characters an address holds,
+/// a `[` and `]` only around an index, so a list's closing `]` ends it.
+fn take_address<'a>(cursor: &mut Cursor<'a>) -> &'a str {
+	let start = cursor.offset();
+	let mut index = false;
+	while let Some(ch) = cursor.peek() {
+		match ch {
+			'[' if !index => index = true,
+			']' if index => index = false,
+			ch if ch.is_alphanumeric()
+				|| matches!(ch, '_' | '-' | '.' | '/' | '>' | '#' | ':') => {}
+			_ => break,
+		}
+		cursor.bump();
+	}
+	cursor.slice(start, cursor.offset())
 }
 
 /// Parse a `$name` entity reference.
@@ -213,32 +208,6 @@ fn parse_entity_ref(cursor: &mut Cursor) -> Result<ValueExpr> {
 		bevybail!("expected an entity name after `$`");
 	}
 	Ok(ValueExpr::EntityRef(name.into()))
-}
-
-/// Parse a dotted field path, eg `count`, `user.name`.
-fn parse_field_path(cursor: &mut Cursor) -> Result<FieldPath> {
-	let mut segments = Vec::new();
-	loop {
-		let segment = cursor.take_while(|ch| ch.is_alphanumeric() || ch == '_');
-		if segment.is_empty() {
-			bevybail!("expected a field path segment");
-		}
-		segments.push(FieldSegment::key(segment));
-		if cursor.peek() == Some('.') {
-			cursor.bump();
-		} else {
-			break;
-		}
-	}
-	Ok(FieldPath::new(
-		segments
-			.into_iter()
-			.map(|segment| match segment {
-				FieldSegment::ObjectKey(key) => key.to_string(),
-				FieldSegment::ArrayIndex(index) => index.to_string(),
-			})
-			.collect::<Vec<_>>(),
-	))
 }
 
 /// Parse a double-quoted string with the common escapes.
@@ -480,23 +449,24 @@ mod test {
 		binding
 	}
 
+	/// The address a binding parsed to, as text.
+	fn address(input: &str) -> String { binding(input).address.to_string() }
+
 	#[crate::test]
 	fn doc_binding() {
 		let parsed = binding("@doc:count");
 		parsed.source.xpect_eq(BindingSource::Doc);
-		parsed.selector.xpect_eq(None);
-		parsed.bound_type.xpect_eq(None);
-		parsed.field_path.to_string().xpect_eq("count".to_string());
+		parsed
+			.address
+			.xpect_eq(SceneAddress::of_field(FieldPath::new(["count"])));
 		parsed.init.xpect_eq(None);
+		address("@doc:rows.[0].name").xpect_eq("rows.[0].name");
 	}
 
 	#[crate::test]
 	fn doc_binding_with_init() {
 		let parsed = binding("@doc:user.name=\"x\"");
-		parsed
-			.field_path
-			.to_string()
-			.xpect_eq("user.name".to_string());
+		parsed.address.to_string().xpect_eq("user.name");
 		parsed
 			.init
 			.xpect_eq(Some(DataLiteral::Scalar(Value::Str("x".into()))));
@@ -506,40 +476,39 @@ mod test {
 	fn res_binding() {
 		let parsed = binding("@res:PackageConfig.title");
 		parsed.source.xpect_eq(BindingSource::Res);
-		parsed
-			.bound_type
-			.xpect_eq(Some(ReflectName::new("PackageConfig")));
-		parsed.field_path.to_string().xpect_eq("title".to_string());
+		parsed.address.xpect_eq(
+			SceneAddress::of_component(AddressComponent::Named(
+				"PackageConfig".into(),
+			))
+			.with_field(FieldPath::new(["title"])),
+		);
 	}
 
 	#[crate::test]
-	fn entity_binding_with_selector() {
-		let parsed = binding("@entity:myref::Bar.boo");
+	fn comp_binding_on_a_named_entity() {
+		let parsed = binding("@comp:myref/Bar.boo");
 		parsed.source.xpect_eq(BindingSource::Comp);
-		parsed.selector.xpect_eq(Some("myref".into()));
-		parsed.bound_type.xpect_eq(Some(ReflectName::new("Bar")));
-		parsed.field_path.to_string().xpect_eq("boo".to_string());
-	}
-
-	#[crate::test]
-	fn entity_binding_reserved_name() {
-		let parsed = binding("@entity:PageRoot::DocMeta.title");
-		parsed.source.xpect_eq(BindingSource::Comp);
-		parsed.selector.xpect_eq(Some("PageRoot".into()));
-		parsed
-			.bound_type
-			.xpect_eq(Some(ReflectName::new("DocMeta")));
-		parsed.field_path.to_string().xpect_eq("title".to_string());
+		parsed.address.entity().unwrap().as_str().xpect_eq("myref");
+		parsed.address.to_string().xpect_eq("myref/Bar.boo");
+		address("@comp:PageRoot/DocMeta.title")
+			.xpect_eq("PageRoot/DocMeta.title");
 	}
 
 	#[crate::test]
 	fn comp_binding_nested_field() {
 		let parsed = binding("@comp:Bar.style.width");
-		parsed.bound_type.xpect_eq(Some(ReflectName::new("Bar")));
-		parsed
-			.field_path
-			.to_string()
-			.xpect_eq("style.width".to_string());
+		parsed.address.place().is_empty().xpect_true();
+		parsed.address.to_string().xpect_eq("Bar.style.width");
+	}
+
+	#[crate::test]
+	fn comp_binding_by_def_id() {
+		binding("@comp:org.beet.ui#theme.hue")
+			.address
+			.def()
+			.unwrap()
+			.as_str()
+			.xpect_eq("org.beet.ui#theme");
 	}
 
 	#[crate::test]
@@ -562,7 +531,7 @@ mod test {
 		{
 			let parsed = binding(input);
 			parsed.source.xpect_eq(source);
-			parsed.field_path.is_empty().xpect_true();
+			parsed.address.xpect_eq(SceneAddress::default());
 		}
 	}
 
@@ -570,8 +539,7 @@ mod test {
 	fn prop_binding() {
 		let parsed = binding("@prop:title");
 		parsed.source.xpect_eq(BindingSource::Prop);
-		parsed.bound_type.xpect_eq(None);
-		parsed.field_path.to_string().xpect_eq("title".to_string());
+		parsed.address.to_string().xpect_eq("title");
 	}
 
 	/// Shorthand for the parse error of a value source string.
@@ -585,12 +553,15 @@ mod test {
 	fn binding_errors() {
 		parse_err("@bogus:x").xpect_contains("unknown binding source");
 		parse_err("@doc count").xpect_contains("expected `:`");
-		parse_err("@res:NoField").xpect_contains("missing its field path");
-		parse_err("@comp:").xpect_contains("expects a `Type.field` path");
+		parse_err("@comp:").xpect_contains("names nothing");
 		parse_err("@res:Type.field=1").xpect_contains("only valid on `@doc`");
-		parse_err("@entity:::Bar.boo").xpect_contains("expects an entity name");
-		parse_err("@entity:Name.Bar.boo")
-			.xpect_contains("missing its `::Type.field` path");
+		parse_err("@res:a/Type.field").xpect_contains("names a place");
+		parse_err("@comp:0").xpect_contains("names no component");
+		parse_err("@comp:card>0/Bar.boo").xpect_contains("takes a step `>`");
+		parse_err("@doc:a..b").xpect_contains("empty field segment");
+		parse_err("@entity:slider::Slider.value")
+			.xpect_contains("was removed")
+			.xpect_contains("`@comp:slider/Slider.value`");
 	}
 
 	#[crate::test]
@@ -610,9 +581,6 @@ mod test {
 			panic!("expected binding item");
 		};
 		parsed.source.xpect_eq(BindingSource::Comp);
-		parsed
-			.bound_type
-			.clone()
-			.xpect_eq(Some(ReflectName::new("Bar")));
+		parsed.address.to_string().xpect_eq("Bar.boo");
 	}
 }

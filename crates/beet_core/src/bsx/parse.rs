@@ -509,7 +509,7 @@ fn parse_attribute(
 		// refused whole rather than read in part: quote it.
 		_ if config.is_bsx() => {
 			let start = cursor.offset();
-			cursor.take_while(is_unbraced_value_char);
+			take_unbraced_value(cursor);
 			AttrValue::Expr(
 				cursor
 					.nested(start..cursor.offset())
@@ -599,17 +599,22 @@ pub(super) fn is_attr_key_char(ch: char) -> bool {
 	ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == ':'
 }
 
+/// Take an unbraced attribute value, ended by whitespace, `>` or `/>`, so an
+/// address's `/` reads on, ie `value=@comp:slider/Slider.value/>`.
+fn take_unbraced_value(cursor: &mut Cursor) {
+	while let Some(ch) = cursor.peek() {
+		if ch.is_whitespace() || ch == '>' || cursor.starts_with("/>") {
+			break;
+		}
+		cursor.bump();
+	}
+}
+
 /// Whether `ch` continues an unquoted attribute value: anything but
 /// whitespace and `>`, as the specification's tokenizer reads one (a quote,
 /// `=`, `<` or a backtick inside it is an error it keeps reading past), so
 /// `<a href=?a=1>`'s value is `?a=1` and `<br class=a/>`'s is `a/`.
 fn is_unquoted_value_char(ch: char) -> bool { !ch.is_whitespace() && ch != '>' }
-
-/// Whether `ch` continues an unbraced BSX value, which a `/` ends so
-/// `<Foo value=3/>` closes.
-fn is_unbraced_value_char(ch: char) -> bool {
-	!ch.is_whitespace() && ch != '>' && ch != '/'
-}
 
 #[cfg(test)]
 mod test {

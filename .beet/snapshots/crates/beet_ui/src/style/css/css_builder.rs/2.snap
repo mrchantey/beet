@@ -1,14 +1,14 @@
 
 :root {
-  --io-crates-beet-ui-style-material-colors-on-primary: var(--org-beet-ui-themeTones-primary-20);
-  --io-crates-beet-ui-style-material-colors-primary-role-bg: var(--io-crates-beet-ui-style-material-colors-primary);
-  --io-crates-beet-ui-style-material-colors-primary-role-fg: var(--io-crates-beet-ui-style-material-colors-on-primary);
-  --io-crates-beet-ui-style-material-colors-primary: var(--org-beet-ui-themeTones-primary-80);
+  --org-beet-ui-on-primary: var(--org-beet-ui-themeTones-primary-20);
+  --org-beet-ui-primary-role-bg: var(--org-beet-ui-primary);
+  --org-beet-ui-primary-role-fg: var(--org-beet-ui-on-primary);
+  --org-beet-ui-primary: var(--org-beet-ui-themeTones-primary-80);
   --org-beet-ui-themeTones-primary-20: rgb(0, 51, 0);
   --org-beet-ui-themeTones-primary-80: rgb(0, 204, 0);
 }
 
 .primary-role {
-  background-color: var(--io-crates-beet-ui-style-material-colors-primary-role-bg);
-  color: var(--io-crates-beet-ui-style-material-colors-primary-role-fg);
+  background-color: var(--org-beet-ui-primary-role-bg);
+  color: var(--org-beet-ui-primary-role-fg);
 }

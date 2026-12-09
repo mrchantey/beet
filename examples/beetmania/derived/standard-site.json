@@ -1,5 +1,10 @@
 {
-  "beet_router::router::site::syndication::standard_site::standard_site_index::StandardSiteIndex": {
+  "org.beet.core#provenance": {
+    "created": "2026-12-08T05:15:05.373Z",
+    "sources": [],
+    "ttl": null
+  },
+  "org.beet.router#standardSiteIndex": {
     "documents": [
       {
         "bsky_post": {
@@ -51,10 +56,5 @@
       "cid": "bafyreiff45hn55j4n53gmces5zw3mhryhkssvh5echbv2wbcxomp4zvu4i",
       "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3n2rvxjq4vvba"
     }
-  },
-  "beet_core::atproto::provenance::Provenance": {
-    "created": "2026-12-08T05:15:05.373Z",
-    "sources": [],
-    "ttl": null
   }
 }

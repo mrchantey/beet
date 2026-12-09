@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 	Debug, Clone, PartialEq, Eq, Reflect, Component, Serialize, Deserialize,
 )]
 #[reflect(Component, Serialize, Deserialize)]
-#[require(Classes = Classes::new([DIAGRAM]))]
+#[component(on_insert = MermaidDiagram::on_insert())]
 pub struct MermaidDiagram {
 	/// The mermaid source, the fence body verbatim.
 	pub source: String,
@@ -26,6 +26,20 @@ impl MermaidDiagram {
 			kind: DiagramKind::parse(&source),
 			source,
 		}
+	}
+
+	/// Add [`DIAGRAM`] to the entity's [`Classes`], whatever classes it
+	/// already holds: a `require` would lose to any `Classes` that landed
+	/// first, an inline style's or an authored `class`.
+	fn on_insert() -> impl FnOnce(DeferredWorld, HookContext) {
+		hook_ext::entity_hook(|entity| {
+			entity
+				.entry::<Classes>()
+				.and_modify(|mut classes| {
+					classes.insert_class(DIAGRAM);
+				})
+				.or_insert(Classes::new([DIAGRAM]));
+		})
 	}
 
 	/// The first meaningful line of the source (`graph LR`, `sequenceDiagram`),
@@ -86,5 +100,21 @@ mod test {
 		MermaidDiagram::new("%% note\npie title Pets")
 			.title()
 			.xpect_eq("pie title Pets");
+	}
+
+	/// The diagram's class joins the classes the entity already holds, so
+	/// a fence's inline style landing first keeps both.
+	#[beet_core::test]
+	fn joins_the_classes_it_finds() {
+		let mut world = World::new();
+		let inline = ClassName::from_inline_source("diagram-render: text");
+		let entity = world
+			.spawn(Classes::new([inline.clone()]))
+			.insert(MermaidDiagram::new("graph LR; A --> B"))
+			.id();
+		world.flush();
+		let classes = world.entity(entity).get::<Classes>().unwrap();
+		classes.contains_name(&DIAGRAM).xpect_true();
+		classes.contains_name(&inline).xpect_true();
 	}
 }

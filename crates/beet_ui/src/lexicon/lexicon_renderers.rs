@@ -10,12 +10,12 @@ use beet_net::prelude::*;
 /// instance for every render, as [`DocRenderers`] does.
 pub trait LexiconRenderer: 'static + Send + Sync + Clone + Installer {
 	/// The def this renderer writes, ie `org.beet.scene#body`.
-	fn nsid(&self) -> Nsid;
+	fn def(&self) -> DefId;
 	/// Render the tree at `cx.entity` as a member of [`nsid`](Self::nsid).
 	fn render(&mut self, cx: &mut RenderContext) -> Result<OpenUnion>;
 }
 
-/// Every [`LexiconRenderer`] this world writes, keyed by NSID, the last
+/// Every [`LexiconRenderer`] this world writes, keyed by def id, the last
 /// registered for a def replacing any before it.
 ///
 /// Initialized empty by [`RenderPlugin`], each renderer registered by
@@ -23,14 +23,14 @@ pub trait LexiconRenderer: 'static + Send + Sync + Clone + Installer {
 /// several defs registers a configured instance per def.
 #[derive(Default, Clone, Resource)]
 pub struct LexiconRenderers {
-	renderers: HashMap<Nsid, Arc<dyn ErasedLexiconRenderer>>,
+	renderers: HashMap<DefId, Arc<dyn ErasedLexiconRenderer>>,
 }
 
 impl LexiconRenderers {
 	/// Register `renderer` for its def, replacing any renderer registered
 	/// for it before.
 	pub fn register(&mut self, renderer: impl LexiconRenderer) -> &mut Self {
-		self.renderers.insert(renderer.nsid(), Arc::new(renderer));
+		self.renderers.insert(renderer.def(), Arc::new(renderer));
 		self
 	}
 
@@ -43,8 +43,9 @@ impl LexiconRenderers {
 	}
 
 	/// Every registered def, sorted.
-	pub fn available(&self) -> Vec<Nsid> {
-		let mut available: Vec<Nsid> = self.renderers.keys().cloned().collect();
+	pub fn available(&self) -> Vec<DefId> {
+		let mut available: Vec<DefId> =
+			self.renderers.keys().cloned().collect();
 		available.sort();
 		available
 	}
@@ -59,7 +60,7 @@ impl LexiconRenderers {
 		world: &mut World,
 		entity: Entity,
 		request: &RequestParts,
-		nsid: &Nsid,
+		nsid: &DefId,
 	) -> Result<OpenUnion> {
 		if let Some(unknown) = world
 			.get::<UnknownLexicon>(entity)
@@ -88,13 +89,13 @@ impl LexiconRenderers {
 
 	/// The renderer writing `nsid`, else an error listing the registered
 	/// defs.
-	fn choose(&self, nsid: &Nsid) -> Result<Arc<dyn ErasedLexiconRenderer>> {
+	fn choose(&self, nsid: &DefId) -> Result<Arc<dyn ErasedLexiconRenderer>> {
 		self.renderers.get(nsid).cloned().ok_or_else(|| {
 			bevyhow!(
 				"no lexicon renderer for `{nsid}`: the registered defs are {:?}",
 				self.available()
 					.iter()
-					.map(Nsid::as_str)
+					.map(DefId::as_str)
 					.collect::<Vec<_>>()
 			)
 		})
@@ -140,13 +141,13 @@ mod test {
 	}
 
 	impl LexiconRenderer for Plain {
-		fn nsid(&self) -> Nsid { Nsid::parse(self.nsid).unwrap() }
+		fn def(&self) -> DefId { DefId::parse(self.nsid).unwrap() }
 
 		fn render(&mut self, cx: &mut RenderContext) -> Result<OpenUnion> {
 			let mut text = PlainTextRenderer::default();
 			cx.walk(&mut text);
 			OpenUnion::new(
-				self.nsid(),
+				self.def(),
 				value!({ "text": (text.into_string()), "tag": (self.tag) }),
 			)
 		}
@@ -163,10 +164,10 @@ mod test {
 	struct Liar;
 
 	impl LexiconRenderer for Liar {
-		fn nsid(&self) -> Nsid { nsid!("com.example.liar") }
+		fn def(&self) -> DefId { def_id!("com.example.liar") }
 
 		fn render(&mut self, _cx: &mut RenderContext) -> Result<OpenUnion> {
-			OpenUnion::new(nsid!("com.example.other"), value!({}))
+			OpenUnion::new(def_id!("com.example.other"), value!({}))
 		}
 	}
 
@@ -190,7 +191,7 @@ mod test {
 			world,
 			entity,
 			&RequestParts::default(),
-			&Nsid::parse(nsid)?,
+			&DefId::parse(nsid)?,
 		)
 		.map(Value::from)
 	}
@@ -262,10 +263,10 @@ mod test {
 			.xpect_eq(Value::from("last"));
 		// replaced, not registered beside it, and sorted with the built-ins
 		world.resource::<LexiconRenderers>().available().xpect_eq(
-			[nsid!("com.example.a")]
+			[def_id!("com.example.a")]
 				.into_iter()
 				// the built-in, installed with the scene serializer
-				.chain(cfg!(feature = "scene").then_some(SceneBody::NSID))
+				.chain(cfg!(feature = "scene").then_some(SceneBody::DEF))
 				.collect::<Vec<_>>(),
 		);
 	}

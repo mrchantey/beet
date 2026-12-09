@@ -183,14 +183,14 @@ mod test {
 
 	#[derive(Reflect)]
 	#[allow(dead_code)]
-	enum Role {
+	enum DependentRole {
 		Engineer,
 		Designer,
 	}
 
 	#[beet_core::test]
 	fn a_unit_enum_dispatches_to_a_select() {
-		test_ext::form_html(ValueSchema::of::<Role>())
+		test_ext::form_html(ValueSchema::of::<DependentRole>())
 			.xpect_contains("<select")
 			.xpect_contains("<option value=\"Engineer\"")
 			.xpect_contains("<option value=\"Designer\"");

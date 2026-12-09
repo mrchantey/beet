@@ -147,9 +147,9 @@ impl TypedDocument {
 		declaration: &mut Self,
 		schema: ValueSchema,
 	) -> Result {
-		if let ValueSchema::Ref(SchemaRef::TypePath(path)) = &self.schema {
+		if let ValueSchema::Ref(SchemaRef::Def(def)) = &self.schema {
 			bevybail!(
-				"{subject} is described by the Rust type `{path}`, which an \
+				"{subject} is described by the Rust type `{def}`, which an \
 				editor cannot evolve; author its schema as a document first"
 			);
 		}
@@ -298,7 +298,7 @@ mod test {
 			.resolve(resolver)
 			.unwrap()
 			.xpect_eq(ValueSchema::Bool(default()));
-		ValueSchema::Ref(SchemaRef::TypePath("nope::Nope".into()))
+		ValueSchema::Ref(SchemaRef::Def(def_id!("org.beet.nope#nope")))
 			.resolve(resolver)
 			.is_err()
 			.xpect_true();

@@ -29,8 +29,8 @@ macro_rules! entity_record {
 		}
 
 		impl EntityCollection for $name {
-			const REQUIRED: &'static [Nsid] = &[$(<$required>::NSID),*];
-			const OPTIONAL: &'static [Nsid] = &[$(<$optional>::NSID),*];
+			const REQUIRED: &'static [DefId] = &[$(<$required>::DEF),*];
+			const OPTIONAL: &'static [DefId] = &[$(<$optional>::DEF),*];
 			fn derive_rkey(body: &EntityBodyRecord) -> Result<Rkey> {
 				let derive: fn(&EntityBodyRecord) -> Result<Rkey> = $rkey;
 				derive(body)
@@ -284,7 +284,7 @@ mod test {
 			.with(&BlobRef::of(b"body", MediaType::Postcard))
 			.unwrap();
 		body.insert_value(
-			nsid!("com.example.plugin#route"),
+			def_id!("com.example.plugin#route"),
 			value!({ "scale": 0.5 }).try_into().unwrap(),
 		);
 		let record = SceneRecord::accept(body).unwrap();

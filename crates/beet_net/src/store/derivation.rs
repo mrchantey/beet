@@ -105,7 +105,8 @@ pub struct Derivation {
 	/// The resources the producer reads, each by the name it is declared by,
 	/// short or full: a world resource, or a scoped component read from the
 	/// declaring entity's scope ([`ReflectName::read_scoped`]), read as the
-	/// file's freshness is checked and stamped as a value of that name.
+	/// file's freshness is checked and stamped as a value named by the
+	/// type's def id.
 	pub resources: Vec<ReflectName>,
 	/// The verb that alone writes this file, ie `publish`, or `None` when any
 	/// ensure step may: `<Derive/>` skips a file one names, so a deploy
@@ -170,7 +171,7 @@ impl Derivation {
 	}
 
 	/// This derivation with each of its resources read from `world` for the
-	/// declaring `entity` as a value.
+	/// declaring `entity` as a value, stamped under its type's def id.
 	fn with_resource_values(
 		self,
 		world: &World,
@@ -181,12 +182,28 @@ impl Derivation {
 			|derivation, (name, value)| {
 				derivation
 					.with_value(ProvenanceValue::new(
-						name,
+						Self::resource_def(world, &name)?.as_str(),
 						&MediaType::Json.serialize(&value)?,
 					))
 					.xok()
 			},
 		)
+	}
+
+	/// The def id of the resource `name` declares, the name its value is
+	/// stamped under, so a provenance never carries a Rust path.
+	fn resource_def(world: &World, name: &ReflectName) -> Result<DefId> {
+		let registry = world.resource::<AppTypeRegistry>().read();
+		let registration =
+			name.carried_registration(&registry).ok_or_else(|| {
+				bevyhow!("`{name}` names no registered component or resource")
+			})?;
+		world
+			.get_resource::<DefIds>()
+			.cloned()
+			.unwrap_or_default()
+			.def_of(registration)?
+			.ok_or_else(|| bevyhow!("`{name}` names no def id"))
 	}
 
 	/// The derivation `entity` declares, its resources read as values.
@@ -998,16 +1015,18 @@ mod test {
 			.unwrap()
 			.xpect_eq(Freshness::Fresh);
 		let name = ReflectName::of::<Brand>();
+		// stamped under its def id
+		let stamped = SmolStr::from(DefId::of::<Brand>().as_str());
 		world.insert_resource(Brand("green".into()));
 		ensure(&mut world, entity, &store)
 			.await
 			.unwrap()
-			.xpect_eq(Freshness::Revalued(name.clone().into()));
+			.xpect_eq(Freshness::Revalued(stamped.clone().into()));
 		world.resource_mut::<Brand>().0 = "red".into();
 		ensure(&mut world, entity, &store)
 			.await
 			.unwrap()
-			.xpect_eq(Freshness::Revalued(name.clone().into()));
+			.xpect_eq(Freshness::Revalued(stamped.into()));
 		runs.get().xpect_eq(3);
 		world
 			.get::<Derivation>(entity)

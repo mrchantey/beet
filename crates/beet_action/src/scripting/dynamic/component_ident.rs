@@ -7,16 +7,19 @@ use core::any::TypeId;
 
 /// A component identifier resolved against a [`World`].
 ///
-/// One identifier space covers both kinds of component: a registered rust type
-/// is named by its type path (short or full), a runtime-minted one by the name
-/// its [`DynamicComponent`] declaration gave it. Everything downstream, the
-/// reads, the writes and the config checks, addresses components through this.
+/// One identifier space covers both kinds of component, each named by its
+/// [`DefId`]: a registered rust type by the def id [`DefIds`] gives it (and,
+/// as authoring sugar, its short type path), a runtime-minted one by the def
+/// id its [`DynamicComponent`] declaration gave it. Everything downstream,
+/// the reads, the writes and the config checks, addresses components through
+/// this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentIdent {
-	/// The identifier as it appears on the wire: a registered component's full
-	/// type path, or a dynamic component's declared name, which a
-	/// [`ScriptConfig`] matches by either of its names.
-	pub name: ReflectName,
+	/// The identifier as it appears on the wire, the component's def id.
+	pub name: DefId,
+	/// A registered component's short type path, which a [`ScriptConfig`]
+	/// also matches, `None` for a dynamic component.
+	pub short: Option<SmolStr>,
 	/// The live component.
 	pub id: ComponentId,
 	/// The reflected type, absent for a dynamic component, which has none.
@@ -24,8 +27,8 @@ pub struct ComponentIdent {
 }
 
 impl ComponentIdent {
-	/// Resolve `ident` against the world's dynamic vocabulary, then its type
-	/// registry.
+	/// Resolve `ident`, a def id or a short type path, against the world's
+	/// dynamic vocabulary, then its type registry.
 	///
 	/// A registered component is registered with the world on demand, so an
 	/// identifier resolves whether or not any entity carries it yet.
@@ -35,7 +38,8 @@ impl ComponentIdent {
 	pub fn resolve(world: &mut World, ident: &str) -> Result<Self> {
 		if let Some(id) = DynamicComponents::get(world, ident) {
 			return Self {
-				name: ReflectName::new(ident),
+				name: DefId::parse(ident)?,
+				short: None,
 				id,
 				type_id: None,
 			}
@@ -44,11 +48,21 @@ impl ComponentIdent {
 		// the registry lock is released before the world is borrowed mutably to
 		// register the component, so the two never overlap.
 		let registry = world.resource::<AppTypeRegistry>().clone();
+		let def_ids = world.get_resource_or_init::<DefIds>().clone();
 		let resolved = {
 			let registry = registry.read();
-			match reflect_ext::carried_registration_by_name(&registry, ident) {
+			let registration = match DefId::parse(ident) {
+				Ok(def) => def_ids.registration(&registry, &def)?,
+				Err(_) => {
+					reflect_ext::carried_registration_by_name(&registry, ident)
+				}
+			};
+			match registration {
 				Some(registration) => Some((
-					ReflectName::new(registration.type_info().type_path()),
+					def_ids.of(&registry, registration.type_id())?,
+					SmolStr::from(
+						registration.type_info().type_path_table().short_path(),
+					),
 					registration.type_id(),
 					registration
 						.data::<ReflectComponent>()
@@ -63,15 +77,25 @@ it is missing `#[reflect(Component)]`"
 				None => None,
 			}
 		};
-		let Some((name, type_id, reflect_component)) = resolved else {
-			return Err(Self::unknown(&registry.read(), ident));
+		let Some((name, short, type_id, reflect_component)) = resolved else {
+			return Err(Self::unknown(&registry.read(), &def_ids, ident));
 		};
 		Self {
 			name,
+			short: Some(short),
 			id: reflect_component.register_component(world),
 			type_id: Some(type_id),
 		}
 		.xok()
+	}
+
+	/// Every name this identifier answers to, its def id then its short type
+	/// path, so a [`ScriptConfig`] tests the component and never its
+	/// spelling.
+	pub fn names(&self) -> impl Clone + Iterator<Item = &str> {
+		[Some(self.name.as_str()), self.short.as_deref()]
+			.into_iter()
+			.flatten()
 	}
 
 	/// The [`Document`] identifier, which the `get_field`/`set_field` helpers'
@@ -79,7 +103,8 @@ it is missing `#[reflect(Component)]`"
 	/// or writing the document that holds it, so a config narrowing components
 	/// narrows the helpers with it.
 	pub fn document(world: &mut World) -> Result<Self> {
-		Self::resolve(world, <Document as bevy::reflect::TypePath>::type_path())
+		let short = <Document as bevy::reflect::TypePath>::short_type_path();
+		Self::resolve(world, short)
 	}
 
 	/// Whether this identifier names a runtime-minted component rather than a
@@ -87,24 +112,29 @@ it is missing `#[reflect(Component)]`"
 	pub fn is_dynamic(&self) -> bool { self.type_id.is_none() }
 
 	/// The error for an identifier nothing matched, naming the near misses.
-	fn unknown(registry: &TypeRegistry, ident: &str) -> BevyError {
-		let near = registry
-			.iter()
-			.map(|registration| {
-				registration.type_info().type_path_table().short_path()
-			})
-			.filter(|short| {
-				short.eq_ignore_ascii_case(ident)
-					|| short.contains(ident)
-					|| ident.contains(*short)
+	fn unknown(
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+		ident: &str,
+	) -> BevyError {
+		let lower = ident.to_lowercase();
+		let near = def_ids
+			.all(registry)
+			.unwrap_or_default()
+			.into_iter()
+			.filter(|def| {
+				let name = def.name().to_lowercase();
+				def.as_str().to_lowercase().contains(&lower)
+					|| lower.contains(&name)
 			})
 			.take(4)
+			.map(|def| def.as_str().to_string())
 			.collect::<Vec<_>>();
 		match near.is_empty() {
 			true => bevyhow!(
 				"unknown component `{ident}`. Registered components are named by \
-type path; a runtime component must be declared first, ie \
-`<DynamicComponent name=\"{ident}\"/>`"
+def id; a runtime component must be declared first, ie \
+`<DynamicComponent name=\"com.example.game#health\"/>`"
 			),
 			false => bevyhow!(
 				"unknown component `{ident}`. Did you mean one of {near:?}?"
@@ -125,13 +155,13 @@ mod test {
 		ComponentIdent::resolve(&mut world, "Name")
 			.unwrap()
 			.name
-			.xpect_eq(ReflectName::new("bevy_ecs::name::Name"));
+			.xpect_eq(def_id!("org.beet.vnd.bevyecs#name"));
 	}
 
 	#[beet_core::test]
-	fn resolves_a_full_path() {
+	fn resolves_a_def_id() {
 		let mut world = test_world();
-		ComponentIdent::resolve(&mut world, "bevy_ecs::name::Name")
+		ComponentIdent::resolve(&mut world, "org.beet.vnd.bevyecs#name")
 			.unwrap()
 			.is_dynamic()
 			.xpect_false();
@@ -142,11 +172,11 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"guestbook.Flagged",
+			"com.example.guestbook#flagged",
 			ValueSchema::Any,
 		)
 		.unwrap();
-		ComponentIdent::resolve(&mut world, "guestbook.Flagged")
+		ComponentIdent::resolve(&mut world, "com.example.guestbook#flagged")
 			.unwrap()
 			.is_dynamic()
 			.xpect_true();

@@ -1,20 +1,20 @@
 use crate::prelude::*;
 
-/// A lexicon's name: a reversed domain authority then a name segment of
-/// letters and digits starting with a letter, ie `site.standard.document`.
-/// With a `#` fragment it names one def of the lexicon,
-/// `org.beet.core#provenance`; without one, its `main`.
+/// A lexicon's or a collection's name: a reversed domain authority then a
+/// name segment of letters and digits starting with a letter, ie
+/// `site.standard.document`. Never a `#` fragment: one def of a lexicon is a
+/// [`DefId`].
 ///
-/// The collection of a record type and the key of a component in a record, so
-/// it is const constructible through [`nsid!`].
+/// The collection of a record type, so it is const constructible through
+/// [`nsid!`].
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let nsid = Nsid::parse("org.beet.core#provenance").unwrap();
+/// let nsid = Nsid::parse("org.beet.core").unwrap();
 /// nsid.authority().xpect_eq("org.beet");
 /// nsid.name().xpect_eq("core");
-/// nsid.fragment().xpect_eq(Some("provenance"));
 /// Nsid::parse("beet.org").unwrap_err();
+/// Nsid::parse("org.beet.core#provenance").unwrap_err();
 /// ```
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
@@ -26,10 +26,10 @@ use crate::prelude::*;
 pub struct Nsid(SmolStr);
 
 impl Nsid {
-	/// The longest nsid the protocol allows, fragment excluded.
+	/// The longest nsid the protocol allows.
 	pub const MAX_LEN: usize = 317;
 
-	/// Parse an nsid with an optional `#def` fragment.
+	/// Parse an nsid, refusing a `#` fragment.
 	///
 	/// # Errors
 	/// Errors as [`check`](Self::check) refuses.
@@ -42,28 +42,36 @@ impl Nsid {
 
 	/// The rule an nsid keeps, the one [`parse`](Self::parse) and [`nsid!`]
 	/// check, else which part `text` breaks: a reversed domain of at least
-	/// two segments, a name, then an optional `#` fragment naming a def.
+	/// two segments, then a name, and no fragment.
 	pub const fn check(text: &str) -> Result<(), &'static str> {
 		let bytes = text.as_bytes();
-		let mut hash = bytes.len();
 		let mut index = 0;
 		while index < bytes.len() {
 			if bytes[index] == b'#' {
-				hash = index;
-				break;
+				return Err("holds a `#` fragment, which names one def of a \
+					lexicon, a def id");
 			}
 			index += 1;
 		}
-		if hash > Self::MAX_LEN {
+		Self::check_range(bytes, bytes.len())
+	}
+
+	/// Whether `bytes[..end]` is an nsid, the rule [`check`](Self::check)
+	/// and [`DefId::check`] share.
+	pub(crate) const fn check_range(
+		bytes: &[u8],
+		end: usize,
+	) -> Result<(), &'static str> {
+		if end > Self::MAX_LEN {
 			return Err("is longer than the 317 characters an nsid may hold");
 		}
 		// each `.` ends a domain segment, the end of the nsid its name
 		let mut start = 0;
 		let mut domains = 0;
 		let mut index = 0;
-		while index <= hash {
-			if index == hash {
-				if !Self::is_name(bytes, start, hash) {
+		while index <= end {
+			if index == end {
+				if !Self::is_name(bytes, start, end) {
 					return Err("has an invalid name: 1 to 63 letters and \
 						digits starting with a letter");
 				}
@@ -83,12 +91,11 @@ impl Nsid {
 				"needs a reversed domain and a name, ie `com.example.thing`",
 			);
 		}
-		if hash < bytes.len() && !Self::is_name(bytes, hash + 1, bytes.len()) {
-			return Err("has an invalid fragment: 1 to 63 letters and digits \
-				starting with a letter");
-		}
 		Ok(())
 	}
+
+	/// An nsid from text a [`DefId`] already checked.
+	pub(crate) fn from_checked(text: &str) -> Self { Self(SmolStr::new(text)) }
 
 	/// An nsid from text [`check`](Self::check) passed, see [`nsid!`].
 	#[doc(hidden)]
@@ -99,7 +106,7 @@ impl Nsid {
 	/// The reversed domain authority, ie `site.standard` of
 	/// `site.standard.document`.
 	pub fn authority(&self) -> &str {
-		self.without_fragment()
+		self.0
 			.rsplit_once('.')
 			.map(|(authority, _)| authority)
 			.unwrap_or_default()
@@ -107,7 +114,7 @@ impl Nsid {
 
 	/// The name segment, ie `document` of `site.standard.document`.
 	pub fn name(&self) -> &str {
-		self.without_fragment()
+		self.0
 			.rsplit_once('.')
 			.map(|(_, name)| name)
 			.unwrap_or_default()
@@ -130,18 +137,13 @@ impl Nsid {
 		format!("_lexicon.{}", self.authority_domain())
 	}
 
-	/// The def a fragment names, ie `provenance` of `org.beet.core#provenance`.
-	pub fn fragment(&self) -> Option<&str> {
-		self.0.split_once('#').map(|(_, fragment)| fragment)
-	}
-
-	fn without_fragment(&self) -> &str {
-		self.0.split('#').next().unwrap_or_default()
-	}
-
 	/// Whether `bytes[start..end]` is a name: 1 to 63 letters and digits
 	/// starting with a letter.
-	const fn is_name(bytes: &[u8], start: usize, end: usize) -> bool {
+	pub(crate) const fn is_name(
+		bytes: &[u8],
+		start: usize,
+		end: usize,
+	) -> bool {
 		if end <= start
 			|| end - start > 63
 			|| !bytes[start].is_ascii_alphabetic()
@@ -240,7 +242,9 @@ mod test {
 		Nsid::parse("1com.example.foo").unwrap_err();
 		Nsid::parse("com.-example.foo").unwrap_err();
 		Nsid::parse("com..foo").unwrap_err();
-		Nsid::parse("com.example.foo#").unwrap_err();
-		Nsid::parse("com.example.foo#bar-baz").unwrap_err();
+		Nsid::parse("com.example.foo#bar")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("def id");
 	}
 }

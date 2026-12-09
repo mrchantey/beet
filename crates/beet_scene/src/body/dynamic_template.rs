@@ -597,57 +597,6 @@ impl DocPathResolver<'_> {
 	}
 }
 
-/// The entity a template build is inserting components onto, and the work
-/// waiting for it to be whole. Each insert flushes the command queue, so what
-/// an insert queued would otherwise run between two of the entity's
-/// components, ie an [`Instance`] activating before the spread beside it
-/// lands; a clone lands whole, and a build reads the same.
-#[derive(Resource)]
-pub(crate) struct EntityBuild {
-	/// The entity being built.
-	entity: Entity,
-	/// What waits for it, in the order it was queued.
-	deferred: Vec<Box<dyn FnOnce(&mut World) + Send + Sync>>,
-}
-
-impl EntityBuild {
-	/// Run `func` now, or once `entity` is whole where a build is inserting
-	/// its components.
-	pub(crate) fn when_whole(
-		world: &mut World,
-		entity: Entity,
-		func: impl 'static + Send + Sync + FnOnce(&mut World),
-	) {
-		match world.get_resource_mut::<Self>() {
-			Some(mut build) if build.entity == entity => {
-				build.deferred.push(Box::new(func));
-			}
-			_ => func(world),
-		}
-	}
-
-	/// Begin building `entity`, answering the build it nests in.
-	fn begin(world: &mut World, entity: Entity) -> Option<Self> {
-		let outer = world.remove_resource::<Self>();
-		world.insert_resource(Self {
-			entity,
-			deferred: Vec::new(),
-		});
-		outer
-	}
-
-	/// End the build begun last, restoring `outer`, then run what waited.
-	fn end(world: &mut World, outer: Option<Self>) {
-		let built = world.remove_resource::<Self>();
-		if let Some(outer) = outer {
-			world.insert_resource(outer);
-		}
-		for func in built.map(|built| built.deferred).unwrap_or_default() {
-			func(world);
-		}
-	}
-}
-
 /// Builds one entity's component slots onto its mapped real entity.
 ///
 /// Value slots apply by reflection over the inserted-or-defaulted component,
@@ -1118,7 +1067,7 @@ mod test {
 
 	#[derive(Component, Reflect, Default, PartialEq, Debug)]
 	#[reflect(Component)]
-	struct Score(u32);
+	struct TemplateScore(u32);
 
 	/// A component holding a forward reference to another in-template entity.
 	#[derive(Component, Reflect, MapEntities, Debug)]
@@ -1158,7 +1107,7 @@ mod test {
 		{
 			let registry = world.resource::<AppTypeRegistry>();
 			let mut registry = registry.write();
-			registry.register::<Score>();
+			registry.register::<TemplateScore>();
 			registry.register::<Target>();
 			registry.register::<Name>();
 			registry.register::<ChildOf>();
@@ -1188,14 +1137,14 @@ mod test {
 		let template = DynamicTemplate {
 			resources: vec![],
 			source: None,
-			entities: vec![entity(0, vec![value(Score(7))])],
+			entities: vec![entity(0, vec![value(TemplateScore(7))])],
 		};
 		let root = world.spawn_template(template).unwrap().id();
 		world
 			.entity(root)
-			.get::<Score>()
+			.get::<TemplateScore>()
 			.unwrap()
-			.xpect_eq(Score(7));
+			.xpect_eq(TemplateScore(7));
 	}
 
 	#[beet_core::test]

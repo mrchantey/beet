@@ -198,7 +198,7 @@ fn wrap_content(
 	})?;
 
 	// link the layout root to the transcluded content, distinct from the
-	// self-referential render root: a layout-head `@entity:PageRoot::` binding
+	// self-referential render root: a layout-head `@comp:PageRoot/` binding
 	// follows this to read the route's `DocMeta` across the transclusion.
 	world
 		.entity_mut(layout)
@@ -842,7 +842,7 @@ mod test {
 	}
 
 	/// A store whose `Layout.bsx` binds its `<title>` from the transcluded
-	/// route's `DocMeta` via the reserved `@entity:PageRoot::` selector. This is
+	/// route's `DocMeta` via the reserved `@comp:PageRoot/` place. This is
 	/// the in-markup replacement for the Rust `RouteHead` title lookup: the
 	/// layout builds detached and the binding follows the `LayoutContent` link
 	/// (installed by `wrap_content`) across the transclusion boundary.
@@ -853,7 +853,7 @@ mod test {
 		test_package::link_files(world, &[
 			(
 				"Layout.bsx",
-				"<html><head><title>{@entity:PageRoot::DocMeta.title}</title></head><body><main><slot/></main></body></html>",
+				"<html><head><title>{@comp:PageRoot/DocMeta.title}</title></head><body><main><slot/></main></body></html>",
 			),
 			("ArticleLayout.bsx", "<article><slot/></article>"),
 		])
@@ -871,7 +871,7 @@ mod test {
 		})
 	}
 
-	/// A layout-head `@entity:PageRoot::DocMeta.title` binding resolves to the
+	/// A layout-head `@comp:PageRoot/DocMeta.title` binding resolves to the
 	/// transcluded route's meta, and differs per route (the gap this stream
 	/// closes: the layout root's self-referential render root is not the content,
 	/// so the walk must follow the distinct content link).

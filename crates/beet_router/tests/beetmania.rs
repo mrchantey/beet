@@ -473,7 +473,7 @@ fn text_value(world: &World, entity: Entity) -> Value {
 	world.entity(text).get::<Value>().unwrap().clone()
 }
 
-/// `@entity:PageRoot::` resolves to the nearest render-root ancestor, the
+/// `@comp:PageRoot/` resolves to the nearest render-root ancestor, the
 /// in-content replacement for the Rust `RouteHead` meta lookup.
 #[beet_core::test]
 fn render_root_binding_reads_doc_meta() {
@@ -489,7 +489,7 @@ fn render_root_binding_reads_doc_meta() {
 	let span = spawn_bsx_under(
 		&mut world,
 		route,
-		"<span>{@entity:PageRoot::DocMeta.title}</span>",
+		"<span>{@comp:PageRoot/DocMeta.title}</span>",
 	);
 	world.update_local();
 	text_value(&world, span).xpect_eq(Value::Str("The Title".into()));
@@ -508,7 +508,7 @@ struct SiteBrand {
 	name: String,
 }
 
-/// `@entity:Router::` resolves to the nearest router ancestor, lazily: content
+/// `@comp:Router/` resolves to the nearest router ancestor, lazily: content
 /// built detached stays silent until it attaches beneath the router.
 #[beet_core::test]
 fn router_binding_resolves_lazily() {
@@ -527,7 +527,7 @@ fn router_binding_resolves_lazily() {
 	let span = spawn_bsx_under(
 		&mut world,
 		holder,
-		"<span>{@entity:Router::SiteBrand.name}</span>",
+		"<span>{@comp:Router/SiteBrand.name}</span>",
 	);
 	world.update_local();
 	text_value(&world, span).xpect_eq(Value::Null);

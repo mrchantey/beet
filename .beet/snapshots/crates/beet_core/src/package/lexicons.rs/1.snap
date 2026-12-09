@@ -781,14 +781,14 @@
 {
   "defs": {
     "body": {
-      "description": "A beet scene: its resources and entities, each a map of components keyed by Rust type path.",
+      "description": "A beet scene: its resources and entities, each a map of components keyed by def id.",
       "properties": {
         "entities": {
-          "description": "Each entity's components keyed by Rust type path, by entity key, the root `0`, in key order: shortest first, then bytewise.",
+          "description": "Each entity's components keyed by def id, by entity key, the root `0`, in key order: shortest first, then bytewise.",
           "type": "unknown"
         },
         "resources": {
-          "description": "The scene's resources, components keyed by Rust type path.",
+          "description": "The scene's resources, components keyed by def id.",
           "type": "unknown"
         }
       },

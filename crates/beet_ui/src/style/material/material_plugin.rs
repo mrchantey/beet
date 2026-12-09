@@ -29,8 +29,6 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(RuleSet)]
-// a short stable path, since a browser preferences document keys it by path
-#[type_path = "beet_ui"]
 pub struct Theme {
 	/// The seed color every unset palette key derives from.
 	pub color: Color,
@@ -516,10 +514,10 @@ mod tests {
 				query.build_css(query.global(), &default())
 			})
 			.xunwrap()
+			.xpect_contains("--org-beet-ui-short2: 100ms;")
 			.xpect_contains(
-				"--io-crates-beet-ui-style-material-motion-short2: 100ms;",
-			)
-			.xpect_contains("--io-crates-beet-ui-style-material-typography-headline-large-weight: var(--io-crates-beet-ui-style-material-typography-weight-bold);");
+				"--org-beet-ui-headline-large-weight: var(--org-beet-ui-weight-bold);",
+			);
 	}
 
 	/// The page/card surface fills are ungated, so the built CSS paints them on
@@ -536,9 +534,9 @@ mod tests {
 			})
 			.xunwrap()
 			.xpect_contains(".page")
-			.xpect_contains("var(--material-colors-background)")
+			.xpect_contains("var(--background)")
 			.xpect_contains(".card-filled")
-			.xpect_contains("var(--material-colors-surface-container-highest)");
+			.xpect_contains("var(--surface-container-highest)");
 	}
 
 	/// A deep `.card-filled` under a `.dark-scheme` ancestor resolves the card

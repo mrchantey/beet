@@ -8,9 +8,9 @@ use beet_core::prelude::*;
 )]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Token {
-	/// Unique key for this token, ie `io.crates/beet_net/style/material/colors/Primary`
+	/// Unique key for this token, ie `org.beet.ui#primary`.
 	key: TokenKey,
-	/// Schema identifying the value type, ie `bevy_color::color::Color`.
+	/// Schema identifying the value type, ie `org.beet.vnd.bevycolor#color`.
 	schema: ValueSchema,
 	/// Whether the value for this token should be searched for in parent contexts
 	/// during RuleSet resolution, defaulting to true for regular tokens and false for property
@@ -135,6 +135,6 @@ mod tests {
 		Foo.xinto::<Token>()
 			.key()
 			.to_string()
-			.xpect_eq("io.crates/beet_ui/token/token/tests/Foo");
+			.xpect_eq("org.beet.ui#foo");
 	}
 }

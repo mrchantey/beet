@@ -2,7 +2,6 @@
 //! out, its tombstones in its place.
 use alloc::borrow::Cow;
 use beet_core::prelude::*;
-use bevy::reflect::TypePath;
 
 /// A body to prune to one binary.
 pub(super) struct CfgPrune<'a> {
@@ -72,8 +71,9 @@ impl<'a> CfgPrune<'a> {
 				excluded.insert(key, cfg.cfg.clone());
 			}
 			// a branch's first tombstone stands at its root, the rest beside it
+			let child_of = DefId::of::<ChildOf>();
 			let parent = components
-				.get(ChildOf::type_path())
+				.get(child_of.as_str())
 				.ok()
 				.cloned()
 				.unwrap_or_else(|| key.reference());
@@ -88,8 +88,8 @@ impl<'a> CfgPrune<'a> {
 				};
 				let mut entity =
 					EntityBody::default().with_typed(&tombstone)?;
-				if index > 0 || components.contains(ChildOf::type_path()) {
-					entity.insert(ChildOf::type_path(), parent.clone());
+				if index > 0 || components.contains(child_of.as_str()) {
+					entity.insert(child_of.as_str(), parent.clone());
 				}
 				body.entities.insert(standing, entity);
 			}
@@ -97,13 +97,10 @@ impl<'a> CfgPrune<'a> {
 		Ok((Cow::Owned(body), excluded))
 	}
 
-	/// The condition an entity's components carry, by type path or the name a
+	/// The condition an entity's components carry, by def id or the name a
 	/// document lowered with no registry wrote.
 	fn cfg(components: &EntityBody) -> Option<Cfg> {
-		let value = components
-			.get(Cfg::type_path())
-			.or_else(|_| components.get("Cfg"))
-			.ok()?;
+		let value = components.get(components.key_of::<Cfg>()?).ok()?;
 		Cfg {
 			cfg: Self::str_field(value, "cfg").unwrap_or_default(),
 			tag: Self::str_field(value, "tag").unwrap_or_default(),
@@ -158,7 +155,7 @@ impl<'a> CfgPrune<'a> {
 	}
 
 	/// The component of the entity keyed `key` declaring a `path`, by its
-	/// short name, and the path, if any does.
+	/// [label](EntityBody::type_label), and the path, if any does.
 	fn addressed(&self, key: &EntityKey) -> Option<(SmolStr, SmolStr)> {
 		self.body
 			.entities
@@ -166,7 +163,7 @@ impl<'a> CfgPrune<'a> {
 			.iter()
 			.find_map(|(name, value)| {
 				Self::str_field(value, "path")
-					.map(|path| (TypeName::new(name.as_str()).short(), path))
+					.map(|path| (EntityBody::type_label(name), path))
 			})
 	}
 
@@ -174,9 +171,11 @@ impl<'a> CfgPrune<'a> {
 	fn owned(&self) -> HashMap<EntityKey, Vec<EntityKey>> {
 		let mut children = HashMap::<EntityKey, Vec<EntityKey>>::default();
 		for (key, components) in &self.body.entities {
-			for owner in [ChildOf::type_path(), AttributeOf::type_path()] {
-				if let Some(owner) =
-					components.get(owner).ok().and_then(EntityKey::of_reference)
+			for owner in [DefId::of::<ChildOf>(), DefId::of::<AttributeOf>()] {
+				if let Some(owner) = components
+					.get(owner.as_str())
+					.ok()
+					.and_then(EntityKey::of_reference)
 				{
 					children.entry(owner).or_default().push(key.clone());
 				}

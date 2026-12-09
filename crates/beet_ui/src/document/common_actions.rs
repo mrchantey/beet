@@ -738,7 +738,7 @@ mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains("Increment");
+			.xpect_contains(DefId::of::<Increment>().as_str());
 
 		// Despawn original
 		app.world_mut().entity_mut(entity).despawn();

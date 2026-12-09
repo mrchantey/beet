@@ -25,10 +25,10 @@ impl LexiconSet {
 		set.insert_record::<SceneRecord>()?;
 		set.insert_record::<EntityRecord>()?;
 		set.insert_record::<HomeRecord>()?;
-		set.insert(&SceneBody::NSID, Self::scene_body())?;
+		set.insert(&SceneBody::DEF, Self::scene_body())?;
 		set.insert_type::<SceneLink>()?;
 		set.insert(&AtprotoValue::FLOAT, Self::float())?;
-		set.insert(&SpaceRef::PACKAGE, LexiconSchema::Space {
+		set.insert(&SpaceRef::PACKAGE.main(), LexiconSchema::Space {
 			key: "any".into(),
 			title: Some(Self::PACKAGE_SPACE_TITLE.into()),
 			collections: vec![
@@ -50,29 +50,26 @@ impl LexiconSet {
 	pub const BEET: &'static str = "org.beet";
 
 	/// `org.beet.scene#body`, a scene body inline in a record: its
-	/// components keyed by Rust type path, a separate type system from the
-	/// NSIDs a record is keyed by (design item 101), so every value is
-	/// beet's to read.
+	/// components keyed by def id, each value beet's to read.
 	fn scene_body() -> LexiconSchema {
 		LexiconSchema::Object(LexiconObject {
 			description: Some(
 				"A beet scene: its resources and entities, each a map of \
-				 components keyed by Rust type path."
+				 components keyed by def id."
 					.into(),
 			),
 			properties: [
 				(
 					SmolStr::new_static("resources"),
 					LexiconSchema::unknown(
-						"The scene's resources, components keyed by Rust \
-						 type path.",
+						"The scene's resources, components keyed by def id.",
 					),
 				),
 				(
 					SmolStr::new_static("entities"),
 					LexiconSchema::unknown(
-						"Each entity's components keyed by Rust type path, \
-						 by entity key, the root `0`, in key order: shortest \
+						"Each entity's components keyed by def id, by \
+						 entity key, the root `0`, in key order: shortest \
 						 first, then bytewise.",
 					),
 				),

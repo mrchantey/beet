@@ -290,7 +290,7 @@ mod test {
 
 	#[beet_core::test]
 	fn a_scene_declares_its_voice_and_ears() {
-		let mut world = World::new();
+		let mut world = CorePlugin::world();
 		let root = world
 			.spawn((
 				MockSpeechSynth::default(),

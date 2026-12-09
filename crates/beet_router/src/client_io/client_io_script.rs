@@ -26,7 +26,7 @@ pub fn ClientIoScript(store_changes: StoreChangesServed) -> Snippet {
 			let body = format!(
 				"const CLIENT_IO_PATH={:?};\nconst STORE_CHANGE={:?};\nconst RUNTIME_ATTRIBUTE={:?};\n{}",
 				ClientIo::PATH,
-				StoreChange::NSID.as_str(),
+				StoreChange::DEF.as_str(),
 				ClientIoWatch::RUNTIME_ATTRIBUTE,
 				include_str!("./client_io.js")
 			);

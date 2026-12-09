@@ -308,7 +308,7 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"game.Refused",
+			"com.example.game#refused",
 			ValueSchema::Any,
 		)
 		.unwrap();
@@ -320,7 +320,7 @@ mod test {
 			try {
 				await world.insert(entry, "Name", "bob");
 			} catch (err) {
-				await world.insert(entry, "game.Refused", err.message);
+				await world.insert(entry, "com.example.game#refused", err.message);
 			}
 			}"#,
 			// everything but the name, so the catch block can still record what
@@ -338,7 +338,7 @@ mod test {
 			.unwrap()
 			.as_str()
 			.xpect_eq("ada");
-		read_value(&mut world, entity, "game.Refused")
+		read_value(&mut world, entity, "com.example.game#refused")
 			.to_string()
 			.xpect_contains("may not write");
 	}

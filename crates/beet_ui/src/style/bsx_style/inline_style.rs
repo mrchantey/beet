@@ -294,7 +294,7 @@ mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains("InlineStyle");
+			.xpect_contains(DefId::of::<super::InlineStyle>().as_str());
 		let mut loaded = MaterialStylePlugin::world();
 		let element = TemplateLoader::new(&mut loaded).load(&bytes).unwrap()[0];
 		loaded.flush();

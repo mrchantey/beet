@@ -23,7 +23,7 @@
    its cascade can't express this ancestor-scoped sibling rule.) */
 .table-vertical-borders th + th,
 .table-vertical-borders td + td {
-	border-inline-start: var(--material-geometry-outline-width-thin) solid var(--material-colors-outline-variant);
+	border-inline-start: var(--outline-width-thin) solid var(--outline-variant);
 }
 
 ul {
@@ -64,10 +64,10 @@ nav summary::-webkit-details-marker {
 /* Text selection reads as Material's: a translucent primary over the text,
    which keeps its own color, so a selected link or code span stays one. */
 ::selection {
-	background-color: color-mix(in srgb, var(--material-colors-primary) 20%, transparent);
+	background-color: color-mix(in srgb, var(--primary) 20%, transparent);
 }
 ::-moz-selection {
-	background-color: color-mix(in srgb, var(--material-colors-primary) 20%, transparent);
+	background-color: color-mix(in srgb, var(--primary) 20%, transparent);
 }
 
 /* Embedded media (eg the blog's YouTube embeds): a centered, responsive 16:9
@@ -123,7 +123,7 @@ blockquote > :last-child {
 	appearance: base-select;
 }
 .select::picker-icon {
-	color: var(--material-colors-on-surface-variant);
+	color: var(--on-surface-variant);
 	transition: rotate 150ms;
 }
 .select:open::picker-icon {
@@ -133,35 +133,35 @@ blockquote > :last-child {
 	margin-block: 0.25rem;
 	padding-block: 0.5rem;
 	border: none;
-	border-radius: var(--material-geometry-shape-extra-small-tl);
-	box-shadow: var(--material-geometry-elevation2);
-	background-color: var(--material-colors-surface-container);
-	color: var(--material-colors-on-surface);
+	border-radius: var(--shape-extra-small-tl);
+	box-shadow: var(--elevation2);
+	background-color: var(--surface-container);
+	color: var(--on-surface);
 }
 .select option {
 	min-height: 3rem;
 	padding-inline: 0.75rem;
 	gap: 0.75rem;
-	font-family: var(--material-typography-label-large-family);
-	font-size: var(--material-typography-font-size-label-large);
-	font-weight: var(--material-typography-label-large-weight);
-	letter-spacing: var(--material-typography-label-large-ls);
+	font-family: var(--label-large-family);
+	font-size: var(--font-size-label-large);
+	font-weight: var(--label-large-weight);
+	letter-spacing: var(--label-large-ls);
 }
 .select option::checkmark {
 	display: none;
 }
 .select option:hover,
 .select option:focus-visible {
-	background-color: color-mix(in srgb, var(--material-colors-on-surface) 8%, transparent);
+	background-color: color-mix(in srgb, var(--on-surface) 8%, transparent);
 	outline: none;
 }
 .select option:checked {
-	color: var(--material-colors-primary);
+	color: var(--primary);
 }
 /* the chosen row's raised surface gives way to the hover layer, so the row
    under the pointer always reads as the hovered one */
 .select option:checked:not(:hover, :focus-visible) {
-	background-color: var(--material-colors-surface-container-highest);
+	background-color: var(--surface-container-highest);
 }
 
 /* The slider: the browser's range input with its own track and thumb painted
@@ -178,17 +178,17 @@ blockquote > :last-child {
 .slider::-webkit-slider-runnable-track {
 	height: 0.25rem;
 	border-radius: 0.125rem;
-	background-color: var(--material-colors-surface-container-highest);
+	background-color: var(--surface-container-highest);
 }
 .slider::-moz-range-track {
 	height: 0.25rem;
 	border-radius: 0.125rem;
-	background-color: var(--material-colors-surface-container-highest);
+	background-color: var(--surface-container-highest);
 }
 .slider::-moz-range-progress {
 	height: 0.25rem;
 	border-radius: 0.125rem;
-	background-color: var(--material-colors-primary);
+	background-color: var(--primary);
 }
 .slider::-webkit-slider-thumb {
 	appearance: none;
@@ -197,17 +197,17 @@ blockquote > :last-child {
 	margin-top: -0.5rem;
 	border: none;
 	border-radius: 50%;
-	background-color: var(--material-colors-primary);
+	background-color: var(--primary);
 }
 .slider::-moz-range-thumb {
 	width: 1.25rem;
 	height: 1.25rem;
 	border: none;
 	border-radius: 50%;
-	background-color: var(--material-colors-primary);
+	background-color: var(--primary);
 }
 .slider:focus-visible {
-	outline: 2px solid var(--material-colors-primary);
+	outline: 2px solid var(--primary);
 	outline-offset: 2px;
 }
 
@@ -215,8 +215,8 @@ blockquote > :last-child {
    browser frame around it, sized by its `color_swatch_screen` rule. */
 .color-swatch {
 	padding: 0;
-	border: var(--material-geometry-outline-width-thin) solid var(--material-colors-outline);
-	border-radius: var(--material-geometry-shape-extra-small-tl);
+	border: var(--outline-width-thin) solid var(--outline);
+	border-radius: var(--shape-extra-small-tl);
 	background: transparent;
 	cursor: pointer;
 }
@@ -225,9 +225,9 @@ blockquote > :last-child {
 }
 .color-swatch::-webkit-color-swatch {
 	border: none;
-	border-radius: var(--material-geometry-shape-extra-small-tl);
+	border-radius: var(--shape-extra-small-tl);
 }
 .color-swatch::-moz-color-swatch {
 	border: none;
-	border-radius: var(--material-geometry-shape-extra-small-tl);
+	border-radius: var(--shape-extra-small-tl);
 }

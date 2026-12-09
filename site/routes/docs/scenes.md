@@ -24,14 +24,14 @@ A scene body is a set of entities, each holding components keyed by identifier, 
 {
 	"$type": "org.beet.scene#body",
 	"resources": {
-		"bevy_ecs::Time": 393933892
+		"org.beet.vnd.bevytime#time": 393933892
 	},
 	"entities": {
 		"0": {
-			"bevy_ecs::Name": "Bob"
+			"org.beet.vnd.bevyecs#name": "Bob"
 		},
 		"1": {
-			"bevy_ecs::ChildOf": "0"
+			"org.beet.vnd.bevyecs#childOf": "0"
 		}
 	}
 }
@@ -98,9 +98,8 @@ Because behavior lives in scenes rather than compiled control flow, a scene stay
 
 > 🚧 This section is an early draft, please come and share your thoughts in the [Beet Roomy space](https://roomy.space/did:plc:ldv7dtcgryzerqtffzmleeqm).
 
-Today the format is Bevy scenes. Identifiers are rust module paths like `bevy_ecs::Name`, the type registry defines what each component deserializes to, and interoperability reaches as far as the Bevy ecosystem. The work ahead is decoupling the format from any one engine or language, just as [standard.site](https://standard.site) unlocked interoperable blogging platforms.
+Today the format is Bevy scenes. Identifiers are reverse domain def ids computed from each type's rust path, `bevy_ecs::name::Name` as `org.beet.vnd.bevyecs#name`, so a crate or a package names its own types under an authority it holds, extensible beyond the cargo ecosystem. The type registry defines what each component deserializes to, and interoperability reaches as far as the Bevy ecosystem. The work ahead is decoupling the format from any one engine or language, just as [standard.site](https://standard.site) unlocked interoperable blogging platforms.
 
-- **Namespaced identity.** Identifiers move from rust conventions like `module::path` to reverse domain names like `org.bevy.Name`, extensible beyond the cargo ecosystem.
 - **Component definitions.** Components gain published definitions in the spirit of an [ATProto lexicon](https://atproto.com/specs/lexicon), where an implementation supports the definitions it cares about and carries the rest untouched, respecting round-trip retention much as the USD spec does.
 - **Script interop.** Scenes embed sandboxed scripts, and the spec will formalize how data and methods pass in and out of the sandbox so a script written against one implementation runs on another.
 

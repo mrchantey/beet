@@ -70,13 +70,14 @@ pub trait DocParser: 'static + Send + Sync + Clone + Installer {
 /// [`MediaType::Text`] parser, since any text reads as a single text entity.
 ///
 /// It carries what every lowering reads with no world: the type registry names
-/// resolve against and the component a document's unsectioned metadata
-/// declares. What a format reads of another it embeds, ie markdown of BSX's
+/// resolve against, the [`DefIds`] each resolved type is written under, and
+/// the component a document's unsectioned metadata declares. What a format reads of another it embeds, ie markdown of BSX's
 /// directives, is that format's registered parser ([`get`](Self::get)).
 #[derive(Clone, Resource)]
 pub struct DocParsers {
 	parsers: Vec<Arc<dyn ErasedDocParser>>,
 	types: AppTypeRegistry,
+	def_ids: DefIds,
 	metadata_type: ReflectName,
 }
 
@@ -87,6 +88,7 @@ impl Default for DocParsers {
 		Self {
 			parsers: default(),
 			types: default(),
+			def_ids: default(),
 			metadata_type: ReflectName::new(Self::METADATA_TYPE),
 		}
 	}
@@ -123,9 +125,15 @@ impl DocParsers {
 	/// this came from one ([`of`](Self::of)), else none.
 	pub fn types(&self) -> &AppTypeRegistry { &self.types }
 
+	/// The def id of each of [`types`](Self::types), a scene body's keys: a
+	/// world's own where this came from one ([`of`](Self::of)).
+	pub fn def_ids(&self) -> &DefIds { &self.def_ids }
+
 	/// The component a document's unsectioned metadata declares, ie a
 	/// markdown page's frontmatter keys:
-	/// [`METADATA_TYPE`](Self::METADATA_TYPE) until a plugin names one.
+	/// [`METADATA_TYPE`](Self::METADATA_TYPE) until a plugin names one. Named
+	/// as markup writes it, its short type path, so a lowering with no type
+	/// registered holds it by that name and never by a type path.
 	pub fn metadata_type(&self) -> &ReflectName { &self.metadata_type }
 
 	/// Declare unsectioned metadata as the component `metadata_type` names.
@@ -292,6 +300,9 @@ impl DocParsers {
 			world.get_resource::<Self>().cloned().unwrap_or_default();
 		if let Some(types) = world.get_resource::<AppTypeRegistry>() {
 			parsers.types = types.clone();
+		}
+		if let Some(def_ids) = world.get_resource::<DefIds>() {
+			parsers.def_ids = def_ids.clone();
 		}
 		parsers
 	}

@@ -30,9 +30,9 @@ pub(super) struct CompiledDocument {
 	/// Every field naming another document's schema, by its entity's key and
 	/// name, for the check that the reference resolves.
 	pub field_documents: Vec<(EntityKey, SmolStr, FwdPath)>,
-	/// The type path of every component and resource the body holds that
-	/// the compiling binary registers, for the package's [`TypeSchemas`].
-	pub type_paths: BTreeSet<SmolStr>,
+	/// The def id of every component and resource the body holds that the
+	/// compiling binary registers, for the package's [`TypeSchemas`].
+	pub types: BTreeSet<DefId>,
 	/// Every file of an output dir the body names that is not made
 	/// yet, for the package's [`MissingDerivedFiles`].
 	pub missing: BTreeSet<FwdPath>,
@@ -47,7 +47,7 @@ impl CompiledDocument {
 	}
 
 	/// The document's metadata, every frontmatter component of its record
-	/// keyed by NSID, which its [`SceneRef`] carries so a lister of the
+	/// keyed by def id, which its [`SceneRef`] carries so a lister of the
 	/// package's documents fetches no scene.
 	pub fn metadata(&self, registry: &TypeRegistry) -> Map {
 		SceneMetaHoist::frontmatter(registry, &self.record)
@@ -304,6 +304,7 @@ impl CompiledDocument {
 		let source = parsers.read(bytes, Some(path))?;
 		let mut body = source.body().clone();
 		let types = parsers.types().clone();
+		let def_ids = parsers.def_ids();
 		let registry = types.read();
 		let located =
 			|key: &EntityKey, err: BevyError| match source.position(key) {
@@ -315,10 +316,11 @@ impl CompiledDocument {
 		let mut imports = Imports::default();
 		let mut instances = Vec::new();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
-		let held = SceneMetaHoist::held(&registry, &body);
+		let held = SceneMetaHoist::held(&body);
 		for (key, entity) in body.entities.iter_mut() {
 			Self::resolve_entity(
 				&registry,
+				def_ids,
 				&keys,
 				namespace,
 				path,
@@ -333,7 +335,7 @@ impl CompiledDocument {
 
 		// the meta entity, hoisted from the skeleton, its imports the ones
 		// resolved above, extensions completed
-		let mut record = SceneMetaHoist::new(&types)
+		let mut record = SceneMetaHoist::new(&types, def_ids)
 			.meta(&body, path)
 			.map_err(|err| Self::placed(&source, path, err))?;
 		let missing = imports
@@ -346,19 +348,20 @@ impl CompiledDocument {
 			record.insert(&imports)?;
 		}
 		for instance in instances.iter_mut() {
-			instance.bound = Self::bound(&registry, &body, &instance.key)?;
+			instance.bound =
+				Self::bound(&registry, def_ids, &body, &instance.key)?;
 		}
-		let reads = Self::reads(&registry, &body)?;
-		let field_documents =
-			SceneMetaHoist::components::<DocumentField>(&registry, &body)?
-				.into_iter()
-				.filter_map(|(key, field)| {
-					let document = field.document?.fwd_path().ok()?;
-					(key, field.name.unwrap_or_else(|| "root".into()), document)
-						.xsome()
-				})
-				.collect();
-		let type_paths = Self::type_paths(&registry, &body);
+		let reads = Self::reads(&registry, def_ids, &body)?;
+		let field_documents = SceneMetaHoist::components::<DocumentField>(
+			&registry, def_ids, &body,
+		)?
+		.into_iter()
+		.filter_map(|(key, field)| {
+			let document = field.document?.fwd_path().ok()?;
+			(key, field.name.unwrap_or_else(|| "root".into()), document).xsome()
+		})
+		.collect();
+		let types = Self::types(&registry, def_ids, &body)?;
 		let blob = MediaType::Postcard.serialize(&body)?;
 		record.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
 		Self {
@@ -369,7 +372,7 @@ impl CompiledDocument {
 			instances,
 			reads,
 			field_documents,
-			type_paths,
+			types,
 			missing,
 		}
 		.xok()
@@ -385,7 +388,7 @@ impl CompiledDocument {
 		bytes: &MediaBytes,
 	) -> Result<(EntityBodyRecord, DocumentSource)> {
 		let source = parsers.read(bytes, Some(path))?;
-		let record = SceneMetaHoist::new(parsers.types())
+		let record = SceneMetaHoist::new(parsers.types(), parsers.def_ids())
 			.meta(source.body(), path)
 			.map_err(|err| Self::placed(&source, path, err))?;
 		(record, source).xok()
@@ -402,6 +405,7 @@ impl CompiledDocument {
 	) -> BevyError {
 		let key = SceneMetaHoist::components::<T>(
 			&parsers.types().read(),
+			parsers.def_ids(),
 			source.body(),
 		)
 		.ok()
@@ -440,11 +444,12 @@ impl CompiledDocument {
 	/// binding entity related to it, by the field its [`FieldRef`] writes.
 	fn bound(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		body: &SceneBody,
 		site: &EntityKey,
 	) -> Result<Vec<FieldPath>> {
 		let prefix = format!("{site}/@");
-		SceneMetaHoist::components::<FieldRef>(registry, body)?
+		SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)?
 			.into_iter()
 			.filter(|(key, _)| key.as_str().starts_with(&prefix))
 			.map(|(_, field)| field.field_path)
@@ -456,18 +461,21 @@ impl CompiledDocument {
 	/// entity reading it.
 	fn reads(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		body: &SceneBody,
 	) -> Result<Vec<(EntityKey, FieldPath)>> {
-		let held = SceneMetaHoist::held(registry, body);
-		let fields = SceneMetaHoist::components::<FieldRef>(registry, body)?
-			.into_iter()
-			.filter(|(_, field)| field.document == DocumentPath::Props)
-			.map(|(key, field)| (key, field.field_path));
-		let sources =
-			SceneMetaHoist::components::<SourceFieldRef>(registry, body)?
+		let held = SceneMetaHoist::held(body);
+		let fields =
+			SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)?
 				.into_iter()
-				.filter(|(_, source)| source.document == DocumentPath::Props)
-				.map(|(key, source)| (key, source.field_path));
+				.filter(|(_, field)| field.document == DocumentPath::Props)
+				.map(|(key, field)| (key, field.field_path));
+		let sources = SceneMetaHoist::components::<SourceFieldRef>(
+			registry, def_ids, body,
+		)?
+		.into_iter()
+		.filter(|(_, source)| source.document == DocumentPath::Props)
+		.map(|(key, source)| (key, source.field_path));
 		fields
 			.chain(sources)
 			.filter(|(key, _)| !held.contains(key))
@@ -475,20 +483,24 @@ impl CompiledDocument {
 			.xok()
 	}
 
-	/// The type path of every component and resource `body` holds that
+	/// The def id of every component and resource `body` holds that
 	/// `registry` registers.
-	fn type_paths(
+	fn types(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		body: &SceneBody,
-	) -> BTreeSet<SmolStr> {
-		body.resources
+	) -> Result<BTreeSet<DefId>> {
+		let mut types = BTreeSet::new();
+		for (name, _) in body
+			.resources
 			.iter()
 			.chain(body.entities.values().flat_map(|entity| entity.iter()))
-			.filter_map(|(name, _)| {
-				DynamicTemplate::registration(registry, name)
-			})
-			.map(|registration| registration.type_info().type_path().into())
-			.collect()
+		{
+			if let Some(registration) = def_ids.resolve_key(registry, name)? {
+				types.insert(def_ids.of(registry, registration.type_id())?);
+			}
+		}
+		types.xok()
 	}
 
 	/// Resolve every reference one entity's components hold, rewriting each
@@ -496,6 +508,7 @@ impl CompiledDocument {
 	#[allow(clippy::too_many_arguments)]
 	fn resolve_entity(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		keys: &EntityKeys,
 		namespace: &Namespace,
 		path: &FwdPath,
@@ -506,16 +519,15 @@ impl CompiledDocument {
 		instances: &mut Vec<BodyInstance>,
 	) -> Result {
 		let kind = match (
-			SceneMetaHoist::holds::<LoadRoot>(registry, entity),
-			SceneMetaHoist::holds::<Preload>(registry, entity),
+			entity.key_of::<LoadRoot>().is_some(),
+			entity.key_of::<Preload>().is_some(),
 		) {
 			(true, true) => ImportKind::Preload,
 			(true, false) => ImportKind::Lazy,
 			_ => ImportKind::Eager,
 		};
 		for (name, value) in entity.iter_mut() {
-			let Some(registration) =
-				DynamicTemplate::registration(registry, name)
+			let Some(registration) = def_ids.resolve_key(registry, name)?
 			else {
 				continue;
 			};

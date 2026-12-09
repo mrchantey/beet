@@ -105,15 +105,15 @@ mod test {
 	#[crate::test]
 	fn an_exported_schema_normalizes() {
 		#[derive(Reflect)]
-		struct Inner {
+		struct StrictInner {
 			flag: bool,
 		}
 		#[derive(Reflect)]
-		struct Params {
-			inner: Inner,
+		struct StrictParams {
+			inner: StrictInner,
 			maybe: Option<String>,
 		}
-		let mut schema = JsonSchema::new::<Params>().unwrap();
+		let mut schema = JsonSchema::new::<StrictParams>().unwrap();
 		schema.sanitize_for_strict_mode();
 		assert_strict(&schema);
 	}

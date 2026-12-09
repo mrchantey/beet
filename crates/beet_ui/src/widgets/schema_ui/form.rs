@@ -109,9 +109,14 @@ pub fn DynamicForm(
 	schemas: Option<Res<SchemaRegistry>>,
 	/// The reflect fallback a keyed map's entry resolves through.
 	types: Option<Res<AppTypeRegistry>>,
+	def_ids: Option<Res<DefIds>>,
 ) -> impl Bundle {
 	let types = types.as_ref().map(|types| types.read());
-	let resolver = super::resolver(schemas.as_deref(), types.as_deref());
+	let resolver = super::resolver(
+		schemas.as_deref(),
+		types.as_deref(),
+		def_ids.as_deref(),
+	);
 	// the controls are one generation, respawned when a committed schema edit
 	// changes what this schema resolves to; the slot's children are its siblings
 	let controls = {

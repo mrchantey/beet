@@ -144,12 +144,17 @@ pub(in crate::widgets) fn schema_widgets_may_rebuild(
 pub(in crate::widgets) fn rebuild_schema_widgets(
 	registry: Option<Res<SchemaRegistry>>,
 	types: Option<Res<AppTypeRegistry>>,
+	def_ids: Option<Res<DefIds>>,
 	documents: DocumentQuery,
 	mut holders: Populated<(Entity, &mut SchemaRebuild, Option<&Children>)>,
 	mut commands: Commands,
 ) {
 	let types = types.as_ref().map(|types| types.read());
-	let resolver = super::resolver(registry.as_deref(), types.as_deref());
+	let resolver = super::resolver(
+		registry.as_deref(),
+		types.as_deref(),
+		def_ids.as_deref(),
+	);
 	for (entity, mut rebuild, children) in holders.iter_mut() {
 		// the source is re-read rather than remembered: a document's schema is
 		// its own, and may arrive, change or be committed long after this holder
@@ -187,7 +192,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	#[derive(Reflect)]
-	struct Profile {
+	struct RebuildProfile {
 		name: String,
 	}
 
@@ -199,10 +204,10 @@ mod test {
 		let mut world = world_ext::ui_world();
 		world
 			.get_resource_or_init::<SchemaRegistry>()
-			.insert("Profile", ValueSchema::of::<Profile>());
+			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
 		let root = world
 			.spawn_template(rsx! {
-				<DynamicForm schema={ValueSchema::reference("Profile")}/>
+				<DynamicForm schema={ValueSchema::reference("RebuildProfile")}/>
 			})
 			.unwrap()
 			.id();
@@ -212,9 +217,9 @@ mod test {
 			.xpect_contains("type=\"checkbox\"");
 
 		world.get_resource_or_init::<SchemaRegistry>().insert(
-			"Profile",
+			"RebuildProfile",
 			ValueSchema::Struct(StructSchema {
-				name: Some("Profile".into()),
+				name: Some("RebuildProfile".into()),
 				description: None,
 				allow_additional: false,
 				fields: vec![
@@ -241,16 +246,16 @@ mod test {
 		let mut world = world_ext::ui_world();
 		world
 			.get_resource_or_init::<SchemaRegistry>()
-			.insert("Profile", ValueSchema::of::<Profile>());
+			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
 		world
 			.spawn_template(rsx! {
-				<DynamicForm schema={ValueSchema::reference("Profile")}/>
+				<DynamicForm schema={ValueSchema::reference("RebuildProfile")}/>
 			})
 			.unwrap();
 		world.update_local();
 		world
 			.get_resource_or_init::<SchemaRegistry>()
-			.insert("Profile", ValueSchema::of::<Profile>());
+			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
 		world.update_local();
 
 		world
@@ -269,10 +274,10 @@ mod test {
 		let mut world = world_ext::ui_world();
 		world
 			.get_resource_or_init::<SchemaRegistry>()
-			.insert("Profile", ValueSchema::of::<Profile>());
+			.insert("RebuildProfile", ValueSchema::of::<RebuildProfile>());
 		let root = world
 			.spawn_template(rsx! {
-				<DynamicForm schema={ValueSchema::reference("Profile")}>
+				<DynamicForm schema={ValueSchema::reference("RebuildProfile")}>
 					<Button>"Save"</Button>
 				</DynamicForm>
 			})
@@ -280,9 +285,9 @@ mod test {
 			.id();
 		world.update_local();
 		world.get_resource_or_init::<SchemaRegistry>().insert(
-			"Profile",
+			"RebuildProfile",
 			ValueSchema::Struct(StructSchema {
-				name: Some("Profile".into()),
+				name: Some("RebuildProfile".into()),
 				description: None,
 				allow_additional: false,
 				fields: vec![NamedFieldSchema::new(
@@ -369,7 +374,7 @@ mod test {
 
 		world.entity_mut(root).insert((
 			Document::new(value!({ "name": "buy milk" })),
-			DocumentSchema::of::<Profile>(),
+			DocumentSchema::of::<RebuildProfile>(),
 		));
 		test_ext::settle_world(&mut world);
 

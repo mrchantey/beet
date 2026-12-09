@@ -298,12 +298,12 @@ pub(super) fn map_field(
 	})
 }
 
-/// What an entry's row is titled: its key, which for a keyed map is a type
-/// path and reads by its short name.
+/// What an entry's row is titled: its key, which for a keyed map is a
+/// component's key and reads by its [label](EntityBody::type_label).
 fn entry_label(schema: &MapSchema, key: &str) -> String {
 	match schema {
 		MapSchema::Uniform { .. } => key.to_string(),
-		MapSchema::Keyed => TypeName::new(key).short().to_string(),
+		MapSchema::Keyed => EntityBody::type_label(key).to_string(),
 	}
 }
 
@@ -364,7 +364,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	#[derive(Reflect)]
-	struct Profile {
+	struct CompositeProfile {
 		name: String,
 		count: i64,
 		active: bool,
@@ -380,7 +380,7 @@ mod test {
 			allow_additional: false,
 			fields: vec![NamedFieldSchema::new(
 				"profile",
-				ValueSchema::of::<Profile>(),
+				ValueSchema::of::<CompositeProfile>(),
 			)],
 		}));
 		html.clone()
@@ -460,7 +460,7 @@ mod test {
 	#[beet_core::test]
 	fn a_list_of_structs_recurses_per_row() {
 		let (mut world, root) = test_ext::build_form(
-			ValueSchema::of::<Vec<Profile>>(),
+			ValueSchema::of::<Vec<CompositeProfile>>(),
 			"field",
 			value!({ "field": [{ "name": "ada", "count": 1, "active": true }] }),
 		);

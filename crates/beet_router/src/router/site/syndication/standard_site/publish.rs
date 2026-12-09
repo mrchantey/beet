@@ -334,7 +334,7 @@ mod test {
 			.unwrap()
 			.r#type()
 			.clone()
-			.xpect_eq(SceneBody::NSID);
+			.xpect_eq(SceneBody::DEF);
 		publish_as(
 			&mut world,
 			router,
@@ -389,7 +389,9 @@ mod test {
 		let (mut world, router) = site().await;
 		let body = scene(&mut world, router).await;
 		let text = body.to_bytes(MediaType::Json).unwrap().to_string();
-		text.xref().xnot().xpect_contains("InlineBlob");
+		text.xref()
+			.xnot()
+			.xpect_contains(DefId::of::<InlineBlob>().as_str());
 		// a fetched png would be thousands of bytes of integers
 		(text.len() < 2_000).xpect_true();
 		body.entities
@@ -476,7 +478,7 @@ mod test {
 			.unwrap()
 			.r#type()
 			.clone()
-			.xpect_eq(SceneBody::NSID);
+			.xpect_eq(SceneBody::DEF);
 
 		// the fixture post is a function route, served by no document
 		let (mut world, router) = site().await;
@@ -586,7 +588,7 @@ mod test {
 	#[cfg(feature = "standard_site_extra")]
 	fn leaflet_harvest() -> StandardSitePub {
 		StandardSitePub {
-			content: Some(LeafletContent::NSID),
+			content: Some(LeafletContent::DEF),
 			..harvest()
 		}
 	}
@@ -603,7 +605,7 @@ mod test {
 				.await
 				.unwrap();
 		let content = document.content.unwrap();
-		content.r#type().xpect_eq(LeafletContent::NSID);
+		content.r#type().xpect_eq(LeafletContent::DEF);
 		let content = content.into_serde::<LeafletContent>().unwrap();
 		match &content.pages[0].blocks[..] {
 			[
@@ -631,7 +633,7 @@ mod test {
 	#[beet_core::test]
 	async fn resolves_the_content_format_when_publishing() {
 		let (mut world, router) = site().await;
-		let unknown = nsid!("com.example.unknown");
+		let unknown = def_id!("com.example.unknown");
 		let body = BsxParser::body(
 			&world,
 			r#"<StandardSitePub path="blog" name="Harvest" content="com.example.unknown"/>"#,

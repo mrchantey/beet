@@ -1,8 +1,8 @@
 //! The by-name template registry bridge.
 //!
 //! Bevy resolves a `Template` by its concrete Rust type. beet additionally
-//! needs to resolve one by name (a short type path from markup or a serialized
-//! tag), so it owns [`ReflectTemplate`]: reflect type-data that builds a
+//! needs to resolve one by name (a short type path from markup, or a def id
+//! from a scene body), so it owns [`ReflectTemplate`]: reflect type-data that builds a
 //! template from a reflected data value. `app.install_types::<T>()` installs it, and
 //! [`ReflectTemplate::build_named`] looks it up from the [`AppTypeRegistry`].
 //!
@@ -211,7 +211,7 @@ where
 
 /// The components a loader could not resolve on an entity, held as values
 /// keyed by the name their source wrote (`TofuApply` from BSX,
-/// `beet_infra::TofuApply` from a scene body), so the entity and its children
+/// `org.beet.infra#tofuApply` from a scene body), so the entity and its children
 /// exist in every binary and only behavior is missing. Never saved as itself:
 /// a saver writes each held component back as one of the entity's own keys,
 /// so a binary with the plugin reads it on the next load and a round trip

@@ -122,40 +122,32 @@ pub enum NamedFields {
 	Struct(Vec<(SmolStr, DataLiteral)>),
 }
 
-/// An `@` reactive binding: `@source ":" path init?`.
+/// An `@` reactive binding: `@source ":" address init?`, the address a
+/// [`SceneAddress`] relative to the source, which says which parts it takes.
 ///
 /// ```text
-/// binding   = "@doc"  ":" fieldpath init?     eg @doc:count, @doc:count=0
-///           | "@doc"                          the whole document
-///           | "@prop" ":" fieldpath           eg @prop:title
-///           | "@prop"                         the whole props
-///           | "@res"  ":" ShortTypePath "." fieldpath   eg @res:PackageConfig.title
-///           | "@comp" ":" ShortTypePath "." fieldpath   eg @comp:Bar.boo (this entity)
-///           | "@entity" ":" RefName "::" ShortTypePath "." fieldpath
-///                                              eg @entity:slider::Slider.value
-/// fieldpath = a dotted field path, eg count or user.name
-/// init      = "=" literal             @doc only, eg {@doc:count=0}
+/// binding = "@doc"  [ ":" field init? ]          eg @doc:count, @doc:count=0, @doc
+///         | "@prop" [ ":" field ]                eg @prop:title, @prop
+///         | "@res"  ":" component [ "." field ]  eg @res:PackageConfig.title
+///         | "@comp" ":" [ name "/" ] component [ "." field ]
+///                                                eg @comp:Bar.boo, @comp:slider/Slider.value
+/// field   = a FieldPath, names, data keys and [n]   eg user.name, rows.[0].name
+/// init    = "=" literal                          @doc only
 /// ```
 ///
-/// `@entity:` is `@comp` retargeted to a named entity: the [`selector`] names a
-/// `bx:ref` entity, or one of the reserved well-known entities `BuildRoot`,
-/// `SnippetRoot`, `PageRoot`, `Router` (see `ReservedRef` in the resolver), eg
-/// `@entity:PageRoot::DocMeta.title`. `@comp:` (no `@entity:`) binds the
-/// current entity.
-///
-/// [`selector`]: Self::selector
+/// A bare `@doc` or `@prop` binds the whole value. An `@comp` binds this
+/// entity's component, or with a place the entity a `bx:ref` names, or a
+/// reserved one (`BuildRoot`, `SnippetRoot`, `PageRoot`, `Router`, see
+/// `ReservedRef` in the resolver), ie `@comp:PageRoot/DocMeta.title`. A
+/// component is written as markup names its type, or by its def id with
+/// the fragment, `@comp:org.beet.ui#theme.hue`, and lowers to the def id. A
+/// binding never takes a step `>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingExpr {
 	/// What the binding reads from and writes to.
 	pub source: BindingSource,
-	/// The `@entity:` selector retargeting a component binding to a `bx:ref`-named
-	/// entity, or a reserved well-known entity (`BuildRoot`, `SnippetRoot`,
-	/// `PageRoot`, `Router`). Only [`BindingSource::Comp`] carries one.
-	pub selector: Option<SmolStr>,
-	/// The bound resource or component, as written, eg `PackageConfig`.
-	pub bound_type: Option<ReflectName>,
-	/// The field path within the source, eg `count`, `user.name`.
-	pub field_path: FieldPath,
+	/// Where in the source, parsed with the root the source names.
+	pub address: SceneAddress,
 	/// The `=init` initializer literal, `@doc` only.
 	pub init: Option<DataLiteral>,
 }
@@ -165,9 +157,7 @@ impl BindingExpr {
 	pub fn doc<M>(field_path: impl IntoFieldPath<M>) -> Self {
 		Self {
 			source: BindingSource::Doc,
-			selector: None,
-			bound_type: None,
-			field_path: field_path.into_field_path(),
+			address: SceneAddress::of_field(field_path.into_field_path()),
 			init: None,
 		}
 	}

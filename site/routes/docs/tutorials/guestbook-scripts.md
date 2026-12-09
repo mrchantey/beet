@@ -62,10 +62,10 @@ Notice where that behavior lives. It is an attribute, in the same file as the ma
 
 ## Mint a word the engine never shipped
 
-The guestbook should count visits. Nothing in beet has a component called `guestbook.Visits`, so we will make one. Add this as the first child of the router:
+The guestbook should count visits. Nothing in beet has a component called `com.example.guestbook#visits`, so we will make one. Add this as the first child of the router:
 
 ```jsx
-	<DynamicComponent name="guestbook.Visits" schema="u64"/>
+	<DynamicComponent name="com.example.guestbook#visits" schema="u64"/>
 ```
 
 That is a component type with no Rust definition behind it, minted when the scene loads. It is a declaration the scene keeps, so a guestbook that mints a word still mints it after being saved and loaded again. The `schema` says what the word means: a visit count is a whole number, and the guestbook will not hold anything else under that name.
@@ -76,12 +76,12 @@ Now a route that uses it. Add this below the greet route:
 
 ```jsx
 	<ScriptRoute path="visit"
-		{ScriptConfig{read:["guestbook.Visits"],write:["guestbook.Visits"]}}
+		{ScriptConfig{read:["com.example.guestbook#visits"],write:["com.example.guestbook#visits"]}}
 		script="{
-		const found = await world.entities('guestbook.Visits');
-		const counter = found.length ? found[0] : await world.spawn({ 'guestbook.Visits': 0 });
-		await world.insert(counter, 'guestbook.Visits', (await world.get(counter, 'guestbook.Visits')) + 1);
-		return 'visit ' + (await world.get(counter, 'guestbook.Visits'));
+		const found = await world.entities('com.example.guestbook#visits');
+		const counter = found.length ? found[0] : await world.spawn({ 'com.example.guestbook#visits': 0 });
+		await world.insert(counter, 'com.example.guestbook#visits', (await world.get(counter, 'com.example.guestbook#visits')) + 1);
+		return 'visit ' + (await world.get(counter, 'com.example.guestbook#visits'));
 		}"/>
 ```
 
@@ -117,11 +117,11 @@ Notice too that the script has no `reply`. What it returns is the answer: a stri
 
 ```jsx
 	<ScriptRoute path="tamper"
-		{ScriptConfig{read:["guestbook.Visits"],write:["nothing.*"]}}
+		{ScriptConfig{read:["com.example.guestbook#visits"],write:["nothing.*"]}}
 		script="{
-		const [counter] = await world.entities('guestbook.Visits');
+		const [counter] = await world.entities('com.example.guestbook#visits');
 		try {
-			await world.insert(counter, 'guestbook.Visits', 9999);
+			await world.insert(counter, 'com.example.guestbook#visits', 9999);
 			return 'tampered';
 		} catch (err) { return err.message; }
 		}"/>
@@ -139,27 +139,27 @@ curl localhost:8080/visit
 ```text
 visit 1
 visit 2
-script may not write `guestbook.Visits`: its write filter is include: nothing.*
+script may not write `com.example.guestbook#visits`: its write filter is include: nothing.*
 visit 3
 ```
 
 The refusal arrived as an error where the script made the call, so the script caught it and answered with the message. The count carried on from two to three, untouched.
 
-Notice that the script could still *read* `guestbook.Visits`; the two halves of the config are separate lists. A script you did not write gets a shorter one. `ScriptConfig` carries the rest of the envelope too: `world:false` withholds the `world` global outright, leaving a script that is provably a pure transform of its input.
+Notice that the script could still *read* `com.example.guestbook#visits`; the two halves of the config are separate lists. A script you did not write gets a shorter one. `ScriptConfig` carries the rest of the envelope too: `world:false` withholds the `world` global outright, leaving a script that is provably a pure transform of its input.
 
 Remember that neither script ever held the world. Each one asked, one call at a time, and the host decided every time whether to answer. That is what lets a script be untrusted and useful at the same time.
 
 ## A word that means something
 
-We told the guestbook that `guestbook.Visits` is a whole number. Add a route that ignores that, below the tamper route:
+We told the guestbook that `com.example.guestbook#visits` is a whole number. Add a route that ignores that, below the tamper route:
 
 ```jsx
 	<ScriptRoute path="miscount"
-		{ScriptConfig{read:["guestbook.Visits"],write:["guestbook.Visits"]}}
+		{ScriptConfig{read:["com.example.guestbook#visits"],write:["com.example.guestbook#visits"]}}
 		script="{
-		const [counter] = await world.entities('guestbook.Visits');
+		const [counter] = await world.entities('com.example.guestbook#visits');
 		try {
-			await world.insert(counter, 'guestbook.Visits', 'lots');
+			await world.insert(counter, 'com.example.guestbook#visits', 'lots');
 			return 'miscounted';
 		} catch (err) { return err.message; }
 		}"/>
@@ -177,11 +177,11 @@ curl localhost:8080/visit
 ```text
 visit 1
 visit 2
-`guestbook.Visits` does not accept this value: expected u64, got str
+`com.example.guestbook#visits` does not accept this value: expected u64, got str
 visit 3
 ```
 
-Notice that this route *was* allowed to write `guestbook.Visits`; its config says so. What refused it was the word's own meaning. The refusal arrived exactly as the tamper route's did, where the call was made, and the count carried on untouched.
+Notice that this route *was* allowed to write `com.example.guestbook#visits`; its config says so. What refused it was the word's own meaning. The refusal arrived exactly as the tamper route's did, where the call was made, and the count carried on untouched.
 
 ## What you have built
 

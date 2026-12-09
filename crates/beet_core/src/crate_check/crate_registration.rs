@@ -4,9 +4,11 @@ use crate::prelude::*;
 ///
 /// Spawned once per participating crate, usually via [`crate_registration!`]
 /// in the crate's primary plugin, so a `feature:`/`version:` cfg atom can ask
-/// what this binary was actually built with.
+/// what this binary was actually built with. Inserted, the lexicon it
+/// declares enters the world's [`DefIds`], naming the crate's types.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
+#[component(on_insert = DefIds::on_registration)]
 pub struct CrateRegistration {
 	/// The crate name as compiled, ie `CARGO_PKG_NAME`.
 	crate_name: SmolStr,
@@ -23,6 +25,9 @@ pub struct CrateRegistration {
 	/// other features is known without building it
 	/// ([`built_with`](Self::built_with)). Empty where nothing set it.
 	graph: HashMap<SmolStr, Vec<SmolStr>>,
+	/// The lexicon authority its manifest declares, the one its types are
+	/// named under in place of `org.beet.vnd.<crate>`.
+	lexicon: Option<SmolStr>,
 }
 
 impl CrateRegistration {
@@ -34,6 +39,7 @@ impl CrateRegistration {
 			version,
 			features: HashSet::default(),
 			graph: HashMap::default(),
+			lexicon: None,
 		}
 	}
 
@@ -101,6 +107,7 @@ impl CrateRegistration {
 			version: self.version.clone(),
 			features: enabled,
 			graph: self.graph.clone(),
+			lexicon: self.lexicon.clone(),
 		}
 		.xok()
 	}
@@ -128,6 +135,16 @@ impl CrateRegistration {
 		self.skip_prefix = true;
 		self
 	}
+
+	/// This registration naming its types under `lexicon` when its
+	/// manifest declares one, see [`crate_lexicon!`].
+	pub fn with_lexicon(mut self, lexicon: Option<&str>) -> Self {
+		self.lexicon = lexicon.map(SmolStr::new);
+		self
+	}
+
+	/// The lexicon authority the crate's manifest declares.
+	pub fn lexicon(&self) -> Option<&str> { self.lexicon.as_deref() }
 
 	/// The crate name as compiled.
 	pub fn crate_name(&self) -> &str { &self.crate_name }
@@ -252,7 +269,8 @@ macro_rules! crate_registration {
 				$crate::prelude::Version::parse(env!("CARGO_PKG_VERSION"))
 					.expect("cargo versions are semver"),
 			)
-			.with_graph($crate::feature_graph!()),
+			.with_graph($crate::feature_graph!())
+			.with_lexicon($crate::crate_lexicon!()),
 			|registration, feature| registration.with_feature(*feature),
 		)
 	};

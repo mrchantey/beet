@@ -5,8 +5,8 @@ use alloc::collections::BTreeMap;
 use bevy::reflect::TypeInfo;
 
 /// `org.beet.core#typeSchemas`, on a package record: a digest of the schema
-/// of every type its compiled scenes hold, by type path, as the compiling
-/// binary reflects it.
+/// of every type its compiled scenes hold, by def id, as the compiling binary
+/// reflects it.
 ///
 /// A binary built from other source may reflect a type differently, a field
 /// added, renamed or retyped, and then cannot read a scene written in it.
@@ -24,7 +24,7 @@ use bevy::reflect::TypeInfo;
 /// # use beet_core::prelude::*;
 /// # use bevy::reflect::Typed;
 /// let mut compiled = TypeSchemas::default();
-/// compiled.insert(Name::type_info()).unwrap();
+/// compiled.insert(DefId::of::<Name>(), Name::type_info()).unwrap();
 /// compiled.read_by(&compiled).unwrap();
 /// compiled.read_by(&TypeSchemas::default()).unwrap_err();
 /// ```
@@ -41,16 +41,15 @@ use bevy::reflect::TypeInfo;
 	Deserialize,
 )]
 #[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct TypeSchemas(pub BTreeMap<SmolStr, SmolStr>);
+pub struct TypeSchemas(pub BTreeMap<DefId, SmolStr>);
 
 impl TypeSchemas {
-	/// Record the digest of `type_info`'s schema under its type path.
+	/// Record the digest of `type_info`'s schema under `def`, its def id.
 	///
 	/// ## Errors
 	/// Errors when the schema does not serialize.
-	pub fn insert(&mut self, type_info: &TypeInfo) -> Result {
-		self.0
-			.insert(type_info.type_path().into(), Self::digest(type_info)?);
+	pub fn insert(&mut self, def: DefId, type_info: &TypeInfo) -> Result {
+		self.0.insert(def, Self::digest(type_info)?);
 		Ok(())
 	}
 
@@ -190,20 +189,20 @@ mod test {
 
 	#[crate::test]
 	fn names_what_a_binary_reads_differently() {
-		let path: SmolStr = "beet::Runtime".into();
+		let runtime = def_id!("org.beet.core#runtime");
 		let compiled = TypeSchemas(
 			[
-				(path.clone(), digest::<after::Runtime>()),
-				("beet::Theme".into(), "00".into()),
+				(runtime.clone(), digest::<after::Runtime>()),
+				(def_id!("org.beet.ui#theme"), "00".into()),
 			]
 			.into(),
 		);
-		let live = TypeSchemas([(path, digest::<before::Runtime>())].into());
+		let live = TypeSchemas([(runtime, digest::<before::Runtime>())].into());
 		compiled
 			.read_by(&live)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("reflects `beet::Runtime` differently")
-			.xpect_contains("is not known to hold `beet::Theme`");
+			.xpect_contains("reflects `org.beet.core#runtime` differently")
+			.xpect_contains("is not known to hold `org.beet.ui#theme`");
 	}
 }

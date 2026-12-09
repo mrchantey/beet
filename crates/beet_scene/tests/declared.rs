@@ -112,7 +112,7 @@ fn wrapper_template_roundtrip() {
 		.as_utf8()
 		.unwrap()
 		.xref()
-		.xpect_contains("AddOneWrapper");
+		.xpect_contains(DefId::of::<AddOneWrapper<Doubler>>().as_str());
 
 	// Despawn original
 	app.world_mut().entity_mut(entity).despawn();
@@ -182,19 +182,26 @@ fn a_runtime_component_round_trips_a_scene() {
 		world
 	};
 	let mut world = scene_world();
-	DynamicComponents::register(&mut world, "game.Loot", ValueSchema::Any)
-		.unwrap();
+	DynamicComponents::register(
+		&mut world,
+		"com.example.game#loot",
+		ValueSchema::Any,
+	)
+	.unwrap();
 	let root = world.spawn_empty().id();
 	let looted = world.spawn(ChildOf(root)).id();
 	WorldWrite::insert(
 		&mut world,
 		looted,
-		"game.Loot",
+		"com.example.game#loot",
 		value!(["sword"]),
 		&ScriptConfig::default(),
 	)
 	.unwrap();
-	world.spawn((DynamicComponent::new("game.Loot"), ChildOf(root)));
+	world.spawn((
+		DynamicComponent::new("com.example.game#loot"),
+		ChildOf(root),
+	));
 	world.flush();
 	let bytes = TemplateSaver::new()
 		.save_roots(&mut world, MediaType::Json, [root])
@@ -203,16 +210,21 @@ fn a_runtime_component_round_trips_a_scene() {
 		.as_utf8()
 		.unwrap()
 		.xref()
-		.xpect_contains(r#""game.Loot":["sword"]"#);
+		.xpect_contains(r#""com.example.game#loot":["sword"]"#);
 
 	let mut loaded = scene_world();
 	let root = TemplateLoader::new(&mut loaded).load(&bytes).unwrap()[0];
 	loaded.flush();
 	let looted = loaded.entity(root).get::<Children>().unwrap()[0];
-	WorldRead::get(&mut loaded, looted, "game.Loot", &ScriptConfig::default())
-		.unwrap()
-		.unwrap()
-		.xpect_eq(value!(["sword"]));
+	WorldRead::get(
+		&mut loaded,
+		looted,
+		"com.example.game#loot",
+		&ScriptConfig::default(),
+	)
+	.unwrap()
+	.unwrap()
+	.xpect_eq(value!(["sword"]));
 	loaded.get::<Unregistered>(looted).xpect_none();
 	// and the reload re-saves the bytes it read
 	TemplateSaver::new()

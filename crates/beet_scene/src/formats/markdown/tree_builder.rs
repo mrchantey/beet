@@ -1477,7 +1477,7 @@ mod test {
 	fn bound(node: &BsxNode) -> String {
 		match node {
 			BsxNode::Expr(expr) => match &expr.value {
-				ValueExpr::Binding(binding) => binding.field_path.to_string(),
+				ValueExpr::Binding(binding) => binding.address.to_string(),
 				_ => default(),
 			},
 			_ => default(),

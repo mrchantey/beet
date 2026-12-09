@@ -354,11 +354,11 @@ mod test {
 			entity,
 			"Name",
 			Value::from("ada"),
-			&ScriptConfig::new(["game.Health"]),
+			&ScriptConfig::new(["com.example.game#health"]),
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("may not write `bevy_ecs::name::Name`");
+		.xpect_contains("may not write `org.beet.vnd.bevyecs#name`");
 	}
 
 	/// A target the world despawned between the script taking its id and the
@@ -401,11 +401,15 @@ mod test {
 	#[beet_core::test]
 	fn an_any_schema_is_nothing_to_check() {
 		let mut world = test_world();
-		DynamicComponents::register(&mut world, "game.Loot", ValueSchema::Any)
-			.unwrap();
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#loot",
+			ValueSchema::Any,
+		)
+		.unwrap();
 		WorldWrite::declared_schema(
 			&mut world,
-			"game.Loot",
+			"com.example.game#loot",
 			&ScriptConfig::default(),
 		)
 		.unwrap()
@@ -417,12 +421,12 @@ mod test {
 	async fn a_rejected_value_names_the_component() {
 		WorldWrite::validate(
 			&ValueSchema::U64(default()),
-			"game.Health",
+			"com.example.game#health",
 			&mut Value::from("not a number"),
 		)
 		.await
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("`game.Health` does not accept this value");
+		.xpect_contains("`com.example.game#health` does not accept this value");
 	}
 }

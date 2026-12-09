@@ -1,12 +1,12 @@
 //! Lexicon objects as trees: a tree rendered as one atproto lexicon object,
 //! and one parsed back onto entities.
 //!
-//! A lexicon names the schema of a value inside a record by NSID, ie
+//! A lexicon names the schema of a value inside a record by def id, ie
 //! `org.beet.scene#body` or `pub.leaflet.blocks.text`, and the value is
 //! written as json or DAG-CBOR alike. A media type names a whole document's
 //! bytes, negotiated per request ([`DocRenderers`], [`DocParsers`]), which is
 //! a different axis, so lexicons get their own pair of registries, keyed by
-//! NSID and working on [`OpenUnion`] values rather than bytes:
+//! def id and working on [`OpenUnion`] values rather than bytes:
 //!
 //! - [`LexiconRenderers`]: a [`LexiconRenderer`] per def a caller asks for,
 //!   rendering the tree at an entity as a member of that def. A renderer walks
@@ -41,7 +41,7 @@
 //! # The targets
 //!
 //! - `org.beet.scene#body` ([`SceneBodyLexicon`], with `scene`): the
-//!   tree as a scene body, every component keyed by type path and read back
+//!   tree as a scene body, every component keyed by def id and read back
 //!   without loss. A standard site document's `content` by default.
 //! - Leaflet (`pub.leaflet.content` and its blocks, `beet_router`'s
 //!   `standard_site_extra` feature): the tree as Leaflet's block model, lossy

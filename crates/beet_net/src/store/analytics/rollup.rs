@@ -54,7 +54,7 @@ impl core::fmt::Display for AnalyticsScope {
 /// The [`id`](Self::id) is a pure function of the version, date and scope, so
 /// re-running a day overwrites its rows in place and a backfill is safe to run
 /// twice.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct AnalyticsRollup {
 	/// The deterministic row id, composed by [`Self::row_id`].
 	pub id: Uuid,
@@ -175,12 +175,12 @@ impl AnalyticsRollup {
 	}
 }
 
-/// One row per day and scope in `analytics_rollup`, keyed `<date>#<id>`: the
+/// One row per day and scope in `org.beet.net.analyticsRollup`, keyed `<date>:<id>`, a legal record key: the
 /// date first so the table scans in day order and its last row is the latest
 /// day covered, then the deterministic [`row_id`](AnalyticsRollup::row_id).
 #[cfg(feature = "json")]
 impl TableStoreRow for AnalyticsRollup {
-	fn key(&self) -> TableKey { format!("{}#{}", self.date, self.id).into() }
+	fn key(&self) -> TableKey { format!("{}:{}", self.date, self.id).into() }
 }
 
 /// The mutable half of a rollup: the count maps and the session set a row is
@@ -620,7 +620,7 @@ mod test {
 	#[beet_core::test]
 	async fn rows_order_by_day() {
 		let table = Table::<AnalyticsRollup>::new(InMemoryTableStore::new());
-		table.name().xpect_eq("analytics_rollup");
+		table.name().xpect_eq("org.beet.net.analyticsRollup");
 		let later = AnalyticsRollup::new("2026-08-02", AnalyticsScope::Site);
 		let earlier = AnalyticsRollup::new(
 			"2026-08-01",

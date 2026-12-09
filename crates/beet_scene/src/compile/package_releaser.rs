@@ -743,7 +743,7 @@ pub enum NextRelease {
 #[derive(Debug, PartialEq)]
 struct ReleaseContent {
 	/// Every other component, the package's with its version cleared.
-	components: Vec<(Nsid, AtprotoValue)>,
+	components: Vec<(DefId, AtprotoValue)>,
 	/// Each scene by its content keyed record, its metadata and heads.
 	scenes: Vec<(FwdPath, AtUri, Map, Vec<ChangeHash>)>,
 }
@@ -751,8 +751,8 @@ struct ReleaseContent {
 impl ReleaseContent {
 	fn of(body: &EntityBodyRecord) -> Result<Self> {
 		let mut body = body.clone();
-		body.remove(&Provenance::NSID);
-		body.remove(&SourceBranch::NSID);
+		body.remove(&Provenance::DEF);
+		body.remove(&SourceBranch::DEF);
 		body.insert(&Package {
 			version: Version::IMPLICIT,
 			..body.get::<Package>()?
@@ -766,7 +766,7 @@ impl ReleaseContent {
 				(path, scene.record.uri, scene.meta, scene.heads)
 			})
 			.collect();
-		body.remove(&Scenes::NSID);
+		body.remove(&Scenes::DEF);
 		Self {
 			components: body
 				.components()

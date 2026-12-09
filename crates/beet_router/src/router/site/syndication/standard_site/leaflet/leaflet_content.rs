@@ -12,7 +12,7 @@ pub struct LeafletContent {
 
 impl LeafletContent {
 	/// The def a document's `content` names this format by.
-	pub const NSID: Nsid = nsid!("pub.leaflet.content");
+	pub const DEF: DefId = def_id!("pub.leaflet.content");
 }
 
 /// `pub.leaflet.pages.linearDocument`: one page, its blocks top to bottom.
@@ -320,24 +320,24 @@ pub enum LeafletFacetFeature {
 
 impl LeafletFacetFeature {
 	/// The def this feature names in `$type`.
-	pub fn nsid(&self) -> Nsid {
+	pub fn def(&self) -> DefId {
 		match self {
 			Self::Link { .. } => {
-				nsid!("pub.leaflet.richtext.facet#link")
+				def_id!("pub.leaflet.richtext.facet#link")
 			}
-			Self::Bold => nsid!("pub.leaflet.richtext.facet#bold"),
+			Self::Bold => def_id!("pub.leaflet.richtext.facet#bold"),
 			Self::Italic => {
-				nsid!("pub.leaflet.richtext.facet#italic")
+				def_id!("pub.leaflet.richtext.facet#italic")
 			}
-			Self::Code => nsid!("pub.leaflet.richtext.facet#code"),
+			Self::Code => def_id!("pub.leaflet.richtext.facet#code"),
 			Self::Highlight => {
-				nsid!("pub.leaflet.richtext.facet#highlight")
+				def_id!("pub.leaflet.richtext.facet#highlight")
 			}
 			Self::Underline => {
-				nsid!("pub.leaflet.richtext.facet#underline")
+				def_id!("pub.leaflet.richtext.facet#underline")
 			}
 			Self::Strikethrough => {
-				nsid!("pub.leaflet.richtext.facet#strikethrough")
+				def_id!("pub.leaflet.richtext.facet#strikethrough")
 			}
 			Self::Unknown(member) => member.r#type().clone(),
 		}
@@ -347,7 +347,7 @@ impl LeafletFacetFeature {
 /// The feature as written, `$type` first.
 impl From<LeafletFacetFeature> for Value {
 	fn from(feature: LeafletFacetFeature) -> Self {
-		let name = feature.nsid().to_string();
+		let name = feature.def().to_string();
 		match feature {
 			LeafletFacetFeature::Unknown(member) => member.into(),
 			LeafletFacetFeature::Link { uri } => {

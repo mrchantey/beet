@@ -12,7 +12,7 @@
 //! serde never reference an asset type. Assets are an additive feature.
 //!
 //! The serialized document is `{ resources, entities }`, flat at every level:
-//! the resources are a map of type path to value and so is each entity, keyed
+//! the resources are a map of def id to value and so is each entity, keyed
 //! by file key, a reference to an entity being its key (see [`SceneBody`]'s
 //! module for the wire shape). The body is plain data and lives with the
 //! other value types; this module is its way to and from a world.
@@ -24,9 +24,9 @@
 //! `"$type": "org.beet.scene#body"` at its root, which is how any structured
 //! document says it is a scene body. A standard site document carries one
 //! inline as its `content`, the post itself, rendered and parsed by
-//! `beet_ui`'s `SceneBodyLexicon`. Its components are keyed by Rust type path,
-//! not NSID, and published as the saver writes them, a reader keeping the ones
-//! it understands; floats and bytes take the data model's forms at the record
+//! `beet_ui`'s `SceneBodyLexicon`. Its components are keyed by [`DefId`], an
+//! atproto def reference computed from each type ([`DefIds`]), and published
+//! as the saver writes them, a reader keeping the ones it understands; floats and bytes take the data model's forms at the record
 //! boundary (`AtprotoValue`), never in the body.
 //!
 //! It is not the `org.beet.scene` record, which describes one compiled
@@ -36,8 +36,8 @@
 //! # Unregistered components
 //!
 //! A body is read as values and needs no type registry; reflection happens
-//! when it spawns. A component whose type path this binary never registered is
-//! left off its entity and its value held in the entity's
+//! when it spawns. A key naming nothing this binary registered is left off its
+//! entity and its value held in the entity's
 //! [`Unregistered`], which is also how markup's unknown tag or
 //! spread arrives, so the entity and its children survive, `beet check`, which
 //! registers everything, elevates it to an error, and a strict caller refuses
@@ -56,7 +56,7 @@
 //! # Building blocks
 //!
 //! - [`SceneBody`] - The scene as data, the serde form of every format: its
-//!   resources and its entities, each a map of type path to [`Value`], and
+//!   resources and its entities, each a map of def id to [`Value`], and
 //!   [`DynamicTemplate::reflect`], the unregistered rule.
 //! - [`DynamicTemplate`] - A body reflected against the type registry: ordered
 //!   resources and entities, each entity's component slots a resolved value or

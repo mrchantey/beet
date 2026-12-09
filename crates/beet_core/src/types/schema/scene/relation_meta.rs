@@ -37,13 +37,20 @@ impl RelationMeta {
 			.insert(self);
 	}
 
-	/// The semantics registered for the type at `type_path`, if it declared
-	/// any.
+	/// The semantics registered for the type a scene body's `key` names
+	/// ([`DefIds::resolve_key`]), if it declared any.
+	///
+	/// # Errors
+	/// Errors when the registry is malformed, two types naming one def id.
 	pub fn of<'a>(
 		types: &'a TypeRegistry,
-		type_path: &str,
-	) -> Option<&'a Self> {
-		types.get_with_type_path(type_path)?.data::<Self>()
+		def_ids: &DefIds,
+		key: &str,
+	) -> Result<Option<&'a Self>> {
+		def_ids
+			.resolve_key(types, key)?
+			.and_then(|registration| registration.data::<Self>())
+			.xok()
 	}
 }
 
@@ -56,12 +63,16 @@ mod test {
 	fn registers_beside_the_type() {
 		let mut types = TypeRegistry::default();
 		RelationMeta::acyclic().register::<ChildOf>(&mut types);
-		RelationMeta::of(&types, ChildOf::type_path())
+		let def_ids = DefIds::default();
+		RelationMeta::of(&types, &def_ids, DefId::of::<ChildOf>().as_str())
+			.unwrap()
 			.unwrap()
 			.xpect_eq(RelationMeta::acyclic());
 		// an unmarked relation answers nothing, and stays free to cycle
 		types.register::<Name>();
-		RelationMeta::of(&types, Name::type_path()).xpect_none();
+		RelationMeta::of(&types, &def_ids, DefId::of::<Name>().as_str())
+			.unwrap()
+			.xpect_none();
 	}
 
 	/// The hierarchy is marked by the document plugin, so every app rejects a
@@ -70,9 +81,14 @@ mod test {
 	fn the_hierarchy_is_marked_by_default() {
 		let world = DocumentPlugin::world();
 		let types = world.resource::<AppTypeRegistry>().read();
-		RelationMeta::of(&types, ChildOf::type_path())
-			.unwrap()
-			.acyclic
-			.xpect_true();
+		RelationMeta::of(
+			&types,
+			world.resource::<DefIds>(),
+			DefId::of::<ChildOf>().as_str(),
+		)
+		.unwrap()
+		.unwrap()
+		.acyclic
+		.xpect_true();
 	}
 }

@@ -73,8 +73,8 @@ impl VisitCounter {
 	}
 
 	/// [`Self::KEY`] as the key it is.
-	pub fn key() -> Nsid {
-		Nsid::parse(Self::KEY).expect("the visit count key is an nsid")
+	pub fn key() -> DefId {
+		DefId::parse(Self::KEY).expect("the visit count key is a def id")
 	}
 
 	/// The page loads recorded, zero before the first.
@@ -188,9 +188,9 @@ impl VisitCounter {
 }
 
 /// The count one page load committed, keyed by its UTC day and token,
-/// `<date>/<token>`, so the receipts of a day scan together and the oldest
+/// `<date>:<token>`, a legal record key, so the receipts of a day scan together and the oldest
 /// first. The key is the only record of the day and token.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, TypePath)]
 struct VisitReceipt {
 	/// The UTC day the load was recorded.
 	#[serde(skip)]
@@ -205,16 +205,16 @@ struct VisitReceipt {
 impl VisitReceipt {
 	/// The key of the receipt `token` left on `day`.
 	fn key_of(day: Date, token: Uuid) -> TableKey {
-		format!("{day}/{token}").into()
+		format!("{day}:{token}").into()
 	}
 }
 
 impl TableStoreRow for VisitReceipt {
-	fn table_name() -> SmolStr { "visit_receipt".into() }
 	fn key(&self) -> TableKey { Self::key_of(self.day, self.token) }
-	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
-		let (day, token) = key.split_once('/').ok_or_else(|| {
-			bevyhow!("visit receipt `{key}` is not keyed `<date>/<token>`")
+	fn from_row(key: &TableKey, mut row: Row) -> Result<Self> {
+		row.remove("$type");
+		let (day, token) = key.split_once(':').ok_or_else(|| {
+			bevyhow!("visit receipt `{key}` is not keyed `<date>:<token>`")
 		})?;
 		Self {
 			day: Date::parse(day)?,
@@ -277,6 +277,26 @@ mod test {
 			.unwrap()
 			.xpect_eq(3);
 		counter.count().await.unwrap().xpect_eq(3);
+	}
+
+	/// The site's local tables are a [`JsonTableStore`], which counts as
+	/// the in-memory store does.
+	#[beet_core::test]
+	async fn counts_on_a_json_table_store() {
+		let counter = VisitCounter::new(PackageKvStore::new(
+			JsonTableStore::over(BlobStore::temp()).unwrap(),
+		));
+		counter
+			.record_on(today(), Uuid::new_v4())
+			.await
+			.unwrap()
+			.xpect_eq(1);
+		counter
+			.record_on(today(), Uuid::new_v4())
+			.await
+			.unwrap()
+			.xpect_eq(2);
+		counter.count().await.unwrap().xpect_eq(2);
 	}
 
 	/// A record expires a bounded batch of the receipts before yesterday,
@@ -400,7 +420,10 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("not the `u64` asked for");
+			.xpect_contains(format!(
+				"not the `{}` asked for",
+				DefId::of::<u64>()
+			));
 		counter.count().await.unwrap_err();
 		receipts(&counter).await.xpect_empty();
 	}

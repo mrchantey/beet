@@ -19,24 +19,24 @@ reports it.
 	<!-- the vocabulary this document mints, kept by the scene rather than
 	expanded away, so it survives a serde round trip. The schema is what the
 	word means: every write to it is validated before it lands -->
-	<DynamicComponent name="game.Health" schema="u64"/>
+	<DynamicComponent name="com.example.game#health" schema="u64"/>
 	<Sequence {CallOnReady}>
-		<script bx:run {ScriptConfig{read:["bevy_ecs::name::Name","game.Health"],write:["bevy_ecs::name::Name","game.Health"]}}>{
+		<script bx:run {ScriptConfig{read:["org.beet.vnd.bevyecs#name","com.example.game#health"],write:["org.beet.vnd.bevyecs#name","com.example.game#health"]}}>{
 			// muster: each fighter is spawned with a registered rust component,
 			// addressed by its full type path, beside the minted one
-			await world.spawn({ 'bevy_ecs::name::Name': 'ada', 'game.Health': 3 });
-			await world.spawn({ 'bevy_ecs::name::Name': 'bob', 'game.Health': 5 });
-			const cleo = await world.spawn({ 'bevy_ecs::name::Name': 'cleo', 'game.Health': 2 });
+			await world.spawn({ 'org.beet.vnd.bevyecs#name': 'ada', 'com.example.game#health': 3 });
+			await world.spawn({ 'org.beet.vnd.bevyecs#name': 'bob', 'com.example.game#health': 5 });
+			const cleo = await world.spawn({ 'org.beet.vnd.bevyecs#name': 'cleo', 'com.example.game#health': 2 });
 
 			// the spawn resolved to a real entity, so it can be read back at once
-			const health = await world.get(cleo, 'game.Health');
+			const health = await world.get(cleo, 'com.example.game#health');
 			console.log('cleo mustered with ' + health + ' health');
 			}</script>
-		<script bx:run {ScriptConfig{read:["bevy_ecs::name::Name","game.Health"],write:["bevy_ecs::name::Name","game.Health"]}}>{
+		<script bx:run {ScriptConfig{read:["org.beet.vnd.bevyecs#name","com.example.game#health"],write:["org.beet.vnd.bevyecs#name","com.example.game#health"]}}>{
 			// the roll call is named but carries no health, so it is no fighter
 			let report = null;
-			for (const id of await world.entities('bevy_ecs::name::Name')) {
-				if ((await world.get(id, 'bevy_ecs::name::Name')) === 'roll call') {
+			for (const id of await world.entities('org.beet.vnd.bevyecs#name')) {
+				if ((await world.get(id, 'org.beet.vnd.bevyecs#name')) === 'roll call') {
 					report = id;
 				}
 			}
@@ -45,24 +45,24 @@ reports it.
 			// read is of the world as it is now, so the roster is what landed.
 			const roster = [];
 			let weakest = null;
-			for (const id of await world.entities('game.Health')) {
-				await world.insert(id, 'game.Health', (await world.get(id, 'game.Health')) - 1);
-				const name = await world.get(id, 'bevy_ecs::name::Name');
-				const health = await world.get(id, 'game.Health');
+			for (const id of await world.entities('com.example.game#health')) {
+				await world.insert(id, 'com.example.game#health', (await world.get(id, 'com.example.game#health')) - 1);
+				const name = await world.get(id, 'org.beet.vnd.bevyecs#name');
+				const health = await world.get(id, 'com.example.game#health');
 				roster.push(name + ' ' + health);
 				if (weakest === null || health <= weakest.health) {
 					weakest = { id, health, name };
 				}
 			}
-			await world.insert(weakest.id, 'bevy_ecs::name::Name', weakest.name + ' (wounded)');
-			await world.insert(report, 'bevy_ecs::name::Name', 'roll call ' + roster.join(', '));
+			await world.insert(weakest.id, 'org.beet.vnd.bevyecs#name', weakest.name + ' (wounded)');
+			await world.insert(report, 'org.beet.vnd.bevyecs#name', 'roll call ' + roster.join(', '));
 			}</script>
-		<script bx:run {ScriptConfig{read:["bevy_ecs::name::Name","game.Health"],write:["game.Health"]}}>{
+		<script bx:run {ScriptConfig{read:["org.beet.vnd.bevyecs#name","com.example.game#health"],write:["com.example.game#health"]}}>{
 			// this script may read a name but not write one, and the refusal
 			// arrives as an error where the call was made
-			const [named] = await world.entities('bevy_ecs::name::Name');
+			const [named] = await world.entities('org.beet.vnd.bevyecs#name');
 			try {
-				await world.insert(named, 'bevy_ecs::name::Name', 'silenced');
+				await world.insert(named, 'org.beet.vnd.bevyecs#name', 'silenced');
 			} catch (err) {
 				console.log('refused: ' + err.message);
 			}

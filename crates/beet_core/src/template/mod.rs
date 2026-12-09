@@ -18,6 +18,7 @@
 #[cfg(feature = "bevy_asset")]
 mod asset;
 mod build_scope;
+mod entity_build;
 mod entity_map;
 // the parts of a document's schema
 mod fields;
@@ -36,6 +37,7 @@ mod template_plugin;
 #[cfg(feature = "bevy_asset")]
 pub use asset::*;
 pub use build_scope::*;
+pub use entity_build::*;
 pub use entity_map::*;
 pub use fields::*;
 pub use held::*;

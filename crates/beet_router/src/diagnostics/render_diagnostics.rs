@@ -73,6 +73,10 @@ pub enum DiagnosticKind {
 	/// An instance an edit leaves failing, its props refused by the schema as the
 	/// edit left it ([`Edit::diagnostics`](beet_core::prelude::Edit::diagnostics)).
 	FailingUse,
+	/// Two stored types naming one def id, so the binary cannot name either
+	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
+	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
+	MalformedRegistry,
 }
 
 /// Configures the [`DiagnosticSeverity`] of each check `beet check` runs,
@@ -146,6 +150,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::DocMeta => self.doc_meta,
 			DiagnosticKind::MovedEdit => self.moved_edit,
 			DiagnosticKind::FailingUse => self.failing_use,
+			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}
 }

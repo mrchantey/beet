@@ -88,9 +88,14 @@ pub fn DynamicView(
 	schemas: Option<Res<SchemaRegistry>>,
 	/// The reflect fallback a keyed map's entry resolves through.
 	types: Option<Res<AppTypeRegistry>>,
+	def_ids: Option<Res<DefIds>>,
 ) -> impl Bundle {
 	let types = types.as_ref().map(|types| types.read());
-	let resolver = super::resolver(schemas.as_deref(), types.as_deref());
+	let resolver = super::resolver(
+		schemas.as_deref(),
+		types.as_deref(),
+		def_ids.as_deref(),
+	);
 	// the laid-out value is one generation, respawned when a committed schema
 	// edit changes what this schema resolves to (a table gaining a column)
 	let rows = {

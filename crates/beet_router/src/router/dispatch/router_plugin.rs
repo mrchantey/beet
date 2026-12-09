@@ -170,7 +170,7 @@ impl Plugin for RouterPlugin {
 				// navigation-failure error page, both rendered through the layout.
 				.install_types::<(RouteList, NotFoundPage, ErrorPage)>()
 				// per-route metadata, bindable via the reserved ref, eg
-				// `@entity:PageRoot::DocMeta.title`
+				// `@comp:PageRoot/DocMeta.title`
 				.register_type::<DocMeta>()
 				// the no-code render-diagnostics config, patchable from markup
 				// like `PackageConfig`, eg `<RenderDiagnostics unknown_class="Off"/>`
@@ -716,6 +716,13 @@ mod test {
 	use beet_net::prelude::*;
 	#[cfg(feature = "scene")]
 	use beet_scene::prelude::*;
+
+	/// Every type the router registers is named by a def id of its own, so a
+	/// world built from it is a well formed registry.
+	#[beet_core::test]
+	fn names_every_stored_type_apart() {
+		test_ext::def_ids_apart((AsyncPlugin, RouterPlugin)).unwrap();
+	}
 
 	/// REGRESSION: the beet.org box's binary, built without `vault`, warned
 	/// `<Secrets>` unregistered on every load of the site entry, which

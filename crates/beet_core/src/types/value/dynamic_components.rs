@@ -13,8 +13,8 @@ use core::alloc::Layout;
 use core::mem::ManuallyDrop;
 
 /// The runtime component vocabulary this world has minted, mapping each declared
-/// name to its live [`ComponentId`] and the [`ValueSchema`] it was declared
-/// with.
+/// name, a [`DefId`] with a fragment (`com.example.guestbook#visits`), to its
+/// live [`ComponentId`] and the [`ValueSchema`] it was declared with.
 ///
 /// Bevy mints a *distinct* component for every descriptor it is handed, even
 /// identical ones, so the name is the identity and this map is what keeps a
@@ -59,16 +59,19 @@ impl DynamicComponents {
 	/// the existing one if the name is already minted with the same schema.
 	///
 	/// # Errors
-	/// Errors when `name` is already minted with a *different* schema. The name
-	/// is the identity, so two documents disagreeing about what it means is a
-	/// conflict rather than a last-writer-wins: a scene reloading redeclares its
-	/// whole vocabulary, and that redeclaration must be a no-op, not a silent
-	/// change of meaning.
+	/// Errors when `name` is no def id with a fragment, since the name is
+	/// the key a scene stores the component under, and when it is already
+	/// minted with a *different* schema. The name is the identity, so two
+	/// documents disagreeing about what it means is a conflict rather than a
+	/// last-writer-wins: a scene reloading redeclares its whole vocabulary,
+	/// and that redeclaration must be a no-op, not a silent change of
+	/// meaning.
 	pub fn register(
 		world: &mut World,
 		name: &str,
 		schema: ValueSchema,
 	) -> Result<ComponentId> {
+		Self::check_name(name)?;
 		if let Some(declaration) =
 			world.get_resource::<Self>().and_then(|this| {
 				this.by_name.get(name).map(|declaration| {
@@ -108,6 +111,21 @@ also be declared as {schema:?}: a runtime component's name is its identity"
 		this.by_id.insert(id, name.into());
 		Self::adopt_held(world, name, id);
 		id.xok()
+	}
+
+	/// Refuse a name that is no def id with a fragment.
+	fn check_name(name: &str) -> Result {
+		match DefId::parse(name) {
+			Ok(def) if !def.is_main() && !name.ends_with("#main") => Ok(()),
+			Ok(_) => bevybail!(
+				"a runtime component's name is a def id with a fragment, \
+				 ie `com.example.guestbook#visits`, not the bare `{name}`"
+			),
+			Err(err) => bevybail!(
+				"a runtime component's name is a def id with a fragment, \
+				 ie `com.example.guestbook#visits`: {err}"
+			),
+		}
 	}
 
 	/// Move every value a load held under `name` into the component just

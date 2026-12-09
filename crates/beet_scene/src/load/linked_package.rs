@@ -1133,7 +1133,7 @@ mod test {
 		let mut body =
 			EntityBodyRecord::try_from(Value::from(record.value)).unwrap();
 		body.insert_value(
-			nsid!("com.example.plugin#tampered"),
+			def_id!("com.example.plugin#tampered"),
 			value!({ "by": "hand" }).try_into().unwrap(),
 		);
 		let rewritten = public

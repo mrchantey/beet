@@ -48,16 +48,18 @@ impl InstancePrefab {
 	) -> Result<Self> {
 		DynamicTemplate::reflect_document(world, &body, Some(&path))
 			.map_err(|err| bevyhow!("`{path}`: {err}"))?;
-		let (schema, refused) =
-			match SceneMetaHoist::new(world.resource::<AppTypeRegistry>())
-				.schema(&body, &path)
-			{
-				Ok(schema) => (schema, None),
-				Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
-					(None, Some(format!("{path}: {err}").into()))
-				}
-				Err(err) => return Err(bevyhow!("`{path}`: {err}")),
-			};
+		let (schema, refused) = match SceneMetaHoist::new(
+			world.resource::<AppTypeRegistry>(),
+			world.resource::<DefIds>(),
+		)
+		.schema(&body, &path)
+		{
+			Ok(schema) => (schema, None),
+			Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
+				(None, Some(format!("{path}: {err}").into()))
+			}
+			Err(err) => return Err(bevyhow!("`{path}`: {err}")),
+		};
 		Self {
 			package,
 			path,

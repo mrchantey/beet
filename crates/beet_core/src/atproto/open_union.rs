@@ -13,7 +13,7 @@ use crate::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// let member = OpenUnion::new(
-/// 	nsid!("app.bsky.embed.external"),
+/// 	def_id!("app.bsky.embed.external"),
 /// 	value!({ "uri": "https://beetmania.beet.org" }),
 /// )
 /// .unwrap();
@@ -26,7 +26,7 @@ use crate::prelude::*;
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub struct OpenUnion {
 	/// The def the object implements.
-	r#type: Nsid,
+	r#type: DefId,
 	/// Every other field of the object.
 	fields: Map,
 }
@@ -37,7 +37,7 @@ impl OpenUnion {
 
 	/// The member of def `r#type` holding `fields`, an object. A `$type`
 	/// among the fields must name the same def.
-	pub fn new(r#type: Nsid, fields: Value) -> Result<Self> {
+	pub fn new(r#type: DefId, fields: Value) -> Result<Self> {
 		let Value::Map(mut fields) = fields else {
 			bevybail!(
 				"a `{}` union member must be an object, found {}",
@@ -58,12 +58,12 @@ impl OpenUnion {
 
 	/// A serializable `value` as the member of def `r#type`.
 	#[cfg(feature = "serde")]
-	pub fn from_serde<T: Serialize>(r#type: Nsid, value: &T) -> Result<Self> {
+	pub fn from_serde<T: Serialize>(r#type: DefId, value: &T) -> Result<Self> {
 		Self::new(r#type, Value::from_serde(value)?)
 	}
 
 	/// The def the object implements, ie `pub.leaflet.content`.
-	pub fn r#type(&self) -> &Nsid { &self.r#type }
+	pub fn r#type(&self) -> &DefId { &self.r#type }
 
 	/// The object's fields, its `$type` excluded.
 	pub fn fields(&self) -> &Map { &self.fields }
@@ -97,7 +97,7 @@ impl TryFrom<Value> for OpenUnion {
 			.ok_or_else(|| {
 				bevyhow!("a union member must be an object naming its `$type`")
 			})?
-			.xmap(Nsid::parse)?;
+			.xmap(DefId::parse)?;
 		Self::new(r#type, value)
 	}
 }
@@ -131,7 +131,7 @@ mod test {
 			.to_string()
 			.xpect_contains("$type");
 		OpenUnion::new(
-			nsid!("com.example.a"),
+			def_id!("com.example.a"),
 			value!({ "$type": "com.example.b" }),
 		)
 		.unwrap_err()

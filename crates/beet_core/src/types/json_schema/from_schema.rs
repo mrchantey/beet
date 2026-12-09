@@ -46,7 +46,7 @@ impl JsonSchema {
 	///
 	/// # Errors
 	///
-	/// A [`SchemaRef::TypePath`], [`SchemaRef::Document`] or
+	/// A [`SchemaRef::Def`] naming no type written here, a [`SchemaRef::Document`] or
 	/// [`SchemaRef::AtField`] is resolved at runtime against a registry or a
 	/// sibling value and has no JSON Schema equivalent, as is a
 	/// [`SchemaRef::Name`] naming nothing in this schema and a
@@ -141,6 +141,11 @@ impl<'a> Exporter<'a> {
 	fn nested(&mut self, schema: &'a ValueSchema) -> Result<Value> {
 		match schema {
 			ValueSchema::Ref(SchemaRef::Name(name)) => self.def_ref(name),
+			// a recursive type names itself by its def id, the name it
+			// carries
+			ValueSchema::Ref(SchemaRef::Def(def)) => {
+				self.def_ref(&def.as_str().into())
+			}
 			ValueSchema::Ref(schema_ref) => bevybail!(
 				"cannot export {schema_ref} as JSON Schema: it is resolved at runtime"
 			),
@@ -166,7 +171,11 @@ impl<'a> Exporter<'a> {
 			self.defs.insert(name.clone(), value);
 		}
 		let mut reference = Map::default();
-		reference.insert("$ref", Value::str(format!("#/$defs/{name}")));
+		// a def id's `#` is no json pointer's, so it is escaped
+		reference.insert(
+			"$ref",
+			Value::str(format!("#/$defs/{}", name.replace('#', "%23"))),
+		);
 		Value::Map(reference).xok()
 	}
 
@@ -553,7 +562,7 @@ mod test {
 	fn simple_struct_schema() {
 		let schema = schema_of::<SimpleStruct>();
 		string_at(&schema, "type").xpect_eq("object");
-		string_at(&schema, "title").xpect_eq("SimpleStruct");
+		string_at(&schema, "title").xpect_eq("org.beet.core#simpleStruct");
 		string_at(&schema, "properties/name/type").xpect_eq("string");
 		string_at(&schema, "properties/count/type").xpect_eq("integer");
 		string_at(&schema, "properties/enabled/type").xpect_eq("boolean");
@@ -563,19 +572,20 @@ mod test {
 	#[crate::test]
 	fn complex_struct_schema() {
 		let schema = schema_of::<ComplexStruct>();
-		string_at(&schema, "$defs/SimpleEnum/type").xpect_eq("string");
-		at(&schema, "$defs/SimpleEnum/enum")
+		string_at(&schema, "$defs/org.beet.core#simpleEnum/type")
+			.xpect_eq("string");
+		at(&schema, "$defs/org.beet.core#simpleEnum/enum")
 			.as_list()
 			.unwrap()
 			.len()
 			.xpect_eq(3);
-		at(&schema, "$defs/ComplexEnum/oneOf")
+		at(&schema, "$defs/org.beet.core#complexEnum/oneOf")
 			.as_list()
 			.unwrap()
 			.len()
 			.xpect_eq(3);
 		string_at(&schema, "properties/simple_enum/$ref")
-			.xpect_eq("#/$defs/SimpleEnum");
+			.xpect_eq("#/$defs/org.beet.core%23simpleEnum");
 
 		// an optional enum is a null-or-reference union, and the reference is
 		// still the shared definition
@@ -584,19 +594,25 @@ mod test {
 			.unwrap();
 		one_of.len().xpect_eq(2);
 		string_at(&one_of[0], "type").xpect_eq("null");
-		string_at(&one_of[1], "$ref").xpect_eq("#/$defs/ComplexEnum");
+		string_at(&one_of[1], "$ref")
+			.xpect_eq("#/$defs/org.beet.core%23complexEnum");
 		string_at(&schema, "properties/field/type").xpect_eq("boolean");
 	}
 
 	#[crate::test]
 	fn nested_struct_schema() {
 		let schema = schema_of::<WithNested>();
-		string_at(&schema, "$defs/SimpleStruct/type").xpect_eq("object");
-		string_at(&schema, "$defs/SimpleStruct/title").xpect_eq("SimpleStruct");
-		string_at(&schema, "$defs/SimpleStruct/properties/name/type")
-			.xpect_eq("string");
+		string_at(&schema, "$defs/org.beet.core#simpleStruct/type")
+			.xpect_eq("object");
+		string_at(&schema, "$defs/org.beet.core#simpleStruct/title")
+			.xpect_eq("org.beet.core#simpleStruct");
+		string_at(
+			&schema,
+			"$defs/org.beet.core#simpleStruct/properties/name/type",
+		)
+		.xpect_eq("string");
 		string_at(&schema, "properties/inner/$ref")
-			.xpect_eq("#/$defs/SimpleStruct");
+			.xpect_eq("#/$defs/org.beet.core%23simpleStruct");
 		string_at(&schema, "properties/value/type").xpect_eq("integer");
 	}
 
@@ -709,17 +725,23 @@ mod test {
 	#[crate::test]
 	fn a_recursive_type_references_its_own_definition() {
 		#[derive(Reflect)]
-		struct Node {
+		struct TreeNode {
 			label: String,
-			children: Vec<Node>,
+			children: Vec<TreeNode>,
 		}
-		let schema = schema_of::<Node>();
+		let schema = schema_of::<TreeNode>();
 		string_at(&schema, "properties/children/items/$ref")
-			.xpect_eq("#/$defs/Node");
-		string_at(&schema, "$defs/Node/properties/children/items/$ref")
-			.xpect_eq("#/$defs/Node");
-		string_at(&schema, "$defs/Node/properties/label/type")
-			.xpect_eq("string");
+			.xpect_eq("#/$defs/org.beet.core%23treeNode");
+		string_at(
+			&schema,
+			"$defs/org.beet.core#treeNode/properties/children/items/$ref",
+		)
+		.xpect_eq("#/$defs/org.beet.core%23treeNode");
+		string_at(
+			&schema,
+			"$defs/org.beet.core#treeNode/properties/label/type",
+		)
+		.xpect_eq("string");
 	}
 
 	/// Doc comments survive the trip through [`ValueSchema`]: a type's own on the
@@ -742,17 +764,20 @@ mod test {
 		}
 		let schema = schema_of::<Root>();
 		string_at(&schema, "description").xpect_eq(" A documented root.");
-		string_at(&schema, "$defs/Leaf/description")
+		string_at(&schema, "$defs/org.beet.core#leaf/description")
 			.xpect_eq(" A documented leaf.");
-		string_at(&schema, "$defs/Leaf/properties/label/description")
-			.xpect_eq(" The leaf's own label.");
+		string_at(
+			&schema,
+			"$defs/org.beet.core#leaf/properties/label/description",
+		)
+		.xpect_eq(" The leaf's own label.");
 		string_at(&schema, "properties/leaf/description")
 			.xpect_eq(" The leaf this root holds.");
 		string_at(
 			&at(&schema, "properties/leaf/anyOf").as_list().unwrap()[0],
 			"$ref",
 		)
-		.xpect_eq("#/$defs/Leaf");
+		.xpect_eq("#/$defs/org.beet.core%23leaf");
 	}
 
 	/// An entity field is a file key, exported as a non-empty string rather
@@ -760,10 +785,10 @@ mod test {
 	#[crate::test]
 	fn an_entity_field_is_a_file_key() {
 		#[derive(Reflect)]
-		struct Link {
+		struct FileLink {
 			target: Entity,
 		}
-		let schema = schema_of::<Link>();
+		let schema = schema_of::<FileLink>();
 		string_at(&schema, "properties/target/type").xpect_eq("string");
 		at(&schema, "properties/target/minLength")
 			.clone()

@@ -15,8 +15,8 @@ A script adds behavior a scene has no words for, without recompiling anything. I
 A script is not a second kind of file. It is an entity carrying `RunScript`, its program its own text and every descendant's, so it is stored, shared, edited and versioned exactly as any other scene. A javascript document is one such entity with its source as its text. In markup it is HTML's own `<script>` marked `bx:run`, a script run by beet rather than by the browser on load, its body raw text by HTML's own rule and what it may reach a sibling spread:
 
 ```jsx
-<script bx:run {ScriptConfig{read:["guestbook.*"]}}>
-	const [entry] = await world.entities('guestbook.Visits');
+<script bx:run {ScriptConfig{read:["com.example.guestbook#*"]}}>
+	const [entry] = await world.entities('com.example.guestbook#visits');
 </script>
 ```
 
@@ -33,9 +33,9 @@ Every script is an async function body. It receives its `input` and what it retu
 A script runs in QuickJS with nothing of the host to reach for. It has no filesystem, no network and no environment, and it never holds the world. It reaches the world only by asking, one call at a time, over a channel the host serves and can refuse:
 
 ```js
-const found = await world.entities('guestbook.Visits');
-const counter = found.length ? found[0] : await world.spawn({ 'guestbook.Visits': 0 });
-await world.insert(counter, 'guestbook.Visits', (await world.get(counter, 'guestbook.Visits')) + 1);
+const found = await world.entities('com.example.guestbook#visits');
+const counter = found.length ? found[0] : await world.spawn({ 'com.example.guestbook#visits': 0 });
+await world.insert(counter, 'com.example.guestbook#visits', (await world.get(counter, 'com.example.guestbook#visits')) + 1);
 ```
 
 `ScriptConfig` names what a script may read and write, by component name or by pattern, and the bridge enforces it rather than the script. A refused call arrives as an error where the call was made, so the script can catch it and carry on, and `world:false` withholds the world entirely, leaving a script that is provably a pure transform of its input. This is what lets a script be untrusted and useful at the same time, and why a script you did not write gets a shorter list.
@@ -51,7 +51,7 @@ A drawing is the plainest pure transform. A drawing script is a classic script d
 A scene can mint a component type the engine never shipped:
 
 ```jsx
-<DynamicComponent name="guestbook.Visits" schema="u64"/>
+<DynamicComponent name="com.example.guestbook#visits" schema="u64"/>
 ```
 
 The declaration is part of the scene, so a saved and reloaded scene still has the word. The schema is its meaning, so a write of the wrong shape is refused the same way a write outside the grant is, where the call was made.

@@ -279,7 +279,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// The standing tripwire for the derived-state rule: the exact set of
-	/// component type paths a document scene dumps.
+	/// component def ids a document scene dumps.
 	///
 	/// A new type appearing in this snapshot is either genuinely authored
 	/// content or a cache that leaked into the format. The snapshot makes that
@@ -343,8 +343,8 @@ mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains("Disabled")
-			.xpect_contains("Prefab")
+			.xpect_contains(DefId::of::<Disabled>().as_str())
+			.xpect_contains(DefId::of::<Prefab>().as_str())
 			.xnot()
 			.xpect_contains("Held");
 		let mut loaded = new_world();

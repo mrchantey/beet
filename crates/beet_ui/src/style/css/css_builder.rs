@@ -338,11 +338,12 @@ pub enum FormatVariables {
 }
 
 impl FormatVariables {
-	/// Formats variables shortening the full name by five parts:
-	/// - `--io-crates-beet-node-style-material-colors-primary`
+	/// Formats variables shortening the full name by its lexicon's three
+	/// parts:
+	/// - `--org-beet-ui-on-primary`
 	/// becomes
-	/// - `--material-colors-primary`
-	pub fn short() -> Self { Self::Short { skip_parts: 5 } }
+	/// - `--on-primary`
+	pub fn short() -> Self { Self::Short { skip_parts: 3 } }
 
 	/// Widens the formatting rules,
 	/// - Hash: increment min_len
@@ -414,10 +415,11 @@ impl std::fmt::Display for CssKey {
 pub struct CssVariable(String);
 
 impl CssVariable {
+	/// The variable a token is when it names none of its own: its key kebab
+	/// cased, so `org.beet.ui#onPrimary` is `--org-beet-ui-on-primary`.
 	pub fn from_token_key(token_key: &TokenKey) -> Self {
 		use heck::ToKebabCase;
-		let token_key = token_key.to_string().to_kebab_case().replace("/", "-");
-		Self(token_key)
+		Self(token_key.to_string().to_kebab_case())
 	}
 	/// The variable the field at `path` of the typed record `R` is: `--`, its
 	/// NSID and each segment of `path` (a [`FieldPath`] in its dotted
@@ -427,10 +429,9 @@ impl CssVariable {
 	pub fn of_field<R: LexiconDef>(path: &str) -> Self {
 		FieldPath::parse(path)
 			.iter()
-			.fold(
-				R::NSID.as_str().replace(['.', '#'], "-"),
-				|name, segment| format!("{name}-{segment}"),
-			)
+			.fold(R::DEF.as_str().replace(['.', '#'], "-"), |name, segment| {
+				format!("{name}-{segment}")
+			})
 			.xmap(Self)
 	}
 	pub fn as_css_key(&self) -> String { self.to_string() }
@@ -455,7 +456,7 @@ mod tests {
 	/// server and a release wasm name it alike and a short id keeps its width.
 	#[beet_core::test]
 	fn hashed_variables_are_stable() {
-		let variable = CssVariable("--io-crates-beet-ui-primary".into());
+		let variable = CssVariable("--org-beet-ui-primary".into());
 		let full =
 			format!("{:016x}", digest_ext::stable_u64(variable.0.as_bytes()));
 		FormatVariables::Hash { min_len: 16 }
@@ -472,15 +473,16 @@ mod tests {
 	#[derive(LexiconDef)]
 	struct Swatch;
 
-	/// A record whose NSID spells the tail of `Plain`'s full variable name.
+	/// A record whose def id spells the tail of `PlainTint`'s full variable
+	/// name.
 	#[derive(LexiconDef)]
-	#[lexicon_def(nsid = "css.builder.tests")]
+	#[lexicon_def(def = "beet.ui.plain")]
 	struct BuilderTests;
 
 	css_variable!(Claimed, Color, record = Swatch, field = "color");
 	css_variable!(AlsoClaimed, Color, record = Swatch, field = "color");
-	css_variable!(Plain, Color);
-	css_variable!(TakesPlain, Color, record = BuilderTests, field = "plain");
+	css_variable!(PlainTint, Color);
+	css_variable!(TakesPlain, Color, record = BuilderTests, field = "tint");
 
 	/// A sheet declaring each of `tokens` black on `:root`.
 	fn bake(
@@ -510,18 +512,18 @@ mod tests {
 	/// A formatted name equal to a fixed one widens, the fixed one kept.
 	#[beet_core::test]
 	fn formatted_collision_widens_past_fixed() {
-		let full = CssVariable::from_token_key(&TokenKey::of::<Plain>());
-		// the shortening leaving the last four parts, `css-builder-tests-plain`
+		let full = CssVariable::from_token_key(&TokenKey::of::<PlainTint>());
+		// the shortening leaving the last four parts, `beet-ui-plain-tint`
 		let skip_parts = full.0.split('-').count() - 4;
 		let css = bake(
-			CssTokenMap::default().insert(Plain).insert(TakesPlain),
-			vec![Plain.into(), TakesPlain.into()],
+			CssTokenMap::default().insert(PlainTint).insert(TakesPlain),
+			vec![PlainTint.into(), TakesPlain.into()],
 			FormatVariables::Short { skip_parts },
 		)
 		.unwrap();
 		css.xref()
-			.xpect_contains("--css-builder-tests-plain: ")
-			.xpect_contains("--css-css-builder-tests-plain: ");
+			.xpect_contains("--beet-ui-plain-tint: ")
+			.xpect_contains("--org-beet-ui-plain-tint: ");
 	}
 
 	/// Two tokens claiming one fixed name refuse the bake.

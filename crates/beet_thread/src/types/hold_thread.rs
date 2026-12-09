@@ -98,19 +98,24 @@ impl HoldUntil {
 }
 
 /// Refuse a [`HoldThread`] on an entity declaring no [`MountThreadStore`],
-/// checked at the flush, so a mount spread apart from it still counts.
+/// checked once the entity is whole, so a mount spread apart from it, or
+/// built after it, still counts.
 fn refuse_unmounted(mut world: DeferredWorld, cx: HookContext) {
 	let entity = cx.entity;
 	world.commands().queue(move |world: &mut World| {
-		if world.get::<HoldThread>(entity).is_some()
-			&& world.get::<MountThreadStore>(entity).is_none()
-		{
-			world.handle_command_error::<HoldThread>(bevyhow!(
-				"the `HoldThread` on {entity} holds the thread its mount names, \
+		// a build inserting the entity's components one by one checks once
+		// it holds them all
+		EntityBuild::when_whole(world, entity, move |world| {
+			if world.get::<HoldThread>(entity).is_some()
+				&& world.get::<MountThreadStore>(entity).is_none()
+			{
+				world.handle_command_error::<HoldThread>(bevyhow!(
+					"the `HoldThread` on {entity} holds the thread its mount names, \
 				 but {entity} declares no `MountThreadStore`: declare one \
 				 beside it, ie `{{(HoldThread{{..}}, MountThreadStore{{path:\"..\"}})}}`"
-			));
-		}
+				));
+			}
+		});
 	});
 }
 

@@ -27,15 +27,15 @@ use serde::Serialize;
 /// components and an exclude carves one out of an otherwise open grant:
 ///
 /// ```ignore
-/// <script bx:run {ScriptConfig{read:["guestbook.*","Text"], write:["guestbook.*"]}}>
+/// <script bx:run {ScriptConfig{read:["com.example.guestbook#*","Text"], write:["com.example.guestbook#*"]}}>
 ///   ..
 /// </script>
 /// ```
 ///
-/// A rule reaches a component by any of its names (full type path, short path,
-/// or a runtime component's declared name), the last rule reaching it deciding.
-/// So a human writes `"Name"` and the canonical `bevy_ecs::name::Name` still
-/// passes, while an exclude cannot be sidestepped by spelling the same
+/// A rule reaches a component by any of its names (its def id, or a
+/// registered component's short path), the last rule reaching it deciding.
+/// So a human writes `"Name"` and the canonical `org.beet.vnd.bevyecs#name`
+/// still passes, while an exclude cannot be sidestepped by spelling the same
 /// component the other way: the component is tested, never the spelling.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -171,10 +171,18 @@ impl ScriptConfig {
 	/// one a script may never write.
 	pub fn assert_writable(&self, ident: &ComponentIdent) -> Result {
 		// generics are stripped so a carrier is refused under every
-		// instantiation: `Script<Value, Value>` is a `Script`.
-		let short = ident.name.short();
-		let base = short.split('<').next().unwrap_or(short.as_str());
-		if Self::PROTECTED.contains(&base) {
+		// instantiation: `Script<Value, Value>` is a `Script`, and a runtime
+		// component is refused by its def's name
+		let protected = match &ident.short {
+			Some(short) => {
+				let base = short.split('<').next().unwrap_or(short.as_str());
+				Self::PROTECTED.contains(&base)
+			}
+			None => Self::PROTECTED
+				.iter()
+				.any(|name| name.eq_ignore_ascii_case(ident.name.name())),
+		};
+		if protected {
 			bevybail!(
 				"no script may write `{}`: it is what grants the script its reach, \
 so writing it would let a script widen its own",
@@ -201,10 +209,10 @@ so writing it would let a script widen its own",
 	}
 
 	/// Whether `ident` passes `filter`: the last rule matching any of its
-	/// names (full type path, short path, or a runtime component's declared
-	/// name) decides, so the component is tested and never its spelling.
+	/// names (its def id, or a registered component's short path) decides,
+	/// so the component is tested and never its spelling.
 	fn passes(filter: &GlobFilter, ident: &ComponentIdent) -> bool {
-		filter.passes_any([ident.name.as_str(), &ident.name.short()])
+		filter.passes_any(ident.names())
 	}
 }
 
@@ -277,16 +285,18 @@ mod test {
 	}
 
 	/// The config is written the way a human writes it, and a read hands the
-	/// script the canonical path, so a script writing back the key it read must
-	/// be allowed. This is the trap plain string comparison walks into.
+	/// script the canonical def id, so a script writing back the key it read
+	/// must be allowed. This is the trap plain string comparison walks into.
 	#[beet_core::test]
-	fn a_short_path_config_permits_the_canonical_path() {
-		writable(&ScriptConfig::new(["Name"]), "bevy_ecs::name::Name").unwrap();
+	fn a_short_path_config_permits_the_def_id() {
+		writable(&ScriptConfig::new(["Name"]), "org.beet.vnd.bevyecs#name")
+			.unwrap();
 	}
 
 	#[beet_core::test]
-	fn a_full_path_config_permits_the_short_path() {
-		writable(&ScriptConfig::new(["bevy_ecs::name::Name"]), "Name").unwrap();
+	fn a_def_id_config_permits_the_short_path() {
+		writable(&ScriptConfig::new(["org.beet.vnd.bevyecs#name"]), "Name")
+			.unwrap();
 	}
 
 	#[beet_core::test]
@@ -294,14 +304,17 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"guestbook.Visits",
+			"com.example.guestbook#visits",
 			ValueSchema::Any,
 		)
 		.unwrap();
-		ScriptConfig::new(["guestbook.*"])
+		ScriptConfig::new(["com.example.guestbook#*"])
 			.assert_writable(
-				&ComponentIdent::resolve(&mut world, "guestbook.Visits")
-					.unwrap(),
+				&ComponentIdent::resolve(
+					&mut world,
+					"com.example.guestbook#visits",
+				)
+				.unwrap(),
 			)
 			.unwrap();
 	}
@@ -311,20 +324,20 @@ mod test {
 	#[beet_core::test]
 	fn an_exclude_holds_under_either_name() {
 		let config = ScriptConfig {
-			write: GlobFilter::default().with_exclude("*name::Name"),
+			write: GlobFilter::default().with_exclude("*#name"),
 			..default()
 		};
 		writable(&config, "Name")
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("may not write `bevy_ecs::name::Name`");
-		writable(&config, "bevy_ecs::name::Name").unwrap_err();
+			.xpect_contains("may not write `org.beet.vnd.bevyecs#name`");
+		writable(&config, "org.beet.vnd.bevyecs#name").unwrap_err();
 	}
 
 	#[beet_core::test]
 	fn narrowing_writes_keeps_reads() {
-		let config = ScriptConfig::new(["Name", "game.Health"])
-			.with_write(["game.Health"]);
+		let config = ScriptConfig::new(["Name", "com.example.game#health"])
+			.with_write(["com.example.game#health"]);
 		readable(&config, "Name").unwrap();
 		writable(&config, "Name")
 			.unwrap_err()
@@ -393,7 +406,7 @@ mod test {
 		WorldWrite::insert(
 			&mut world,
 			source,
-			Value::type_path(),
+			DefId::of::<Value>().as_str(),
 			Value::from("2"),
 			&ScriptConfig::default(),
 		)
@@ -405,7 +418,7 @@ mod test {
 		WorldWrite::insert(
 			&mut world,
 			text,
-			Value::type_path(),
+			DefId::of::<Value>().as_str(),
 			Value::from("b"),
 			&ScriptConfig::default(),
 		)
@@ -419,10 +432,11 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"ScriptConfig",
+			"com.example.game#scriptConfig",
 			ValueSchema::Any,
 		)
 		.unwrap();
-		writable(&ScriptConfig::default(), "ScriptConfig").unwrap_err();
+		writable(&ScriptConfig::default(), "com.example.game#scriptConfig")
+			.unwrap_err();
 	}
 }

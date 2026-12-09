@@ -155,7 +155,7 @@ mod test {
 		test_ext::edit(&mut world, host, move |scene| {
 			SceneEntities::of_mut(scene)
 				.unwrap()
-				.insert_component(edited, Value::type_path(), "Party")
+				.insert_component(edited, &DefId::of::<Value>(), "Party")
 				.unwrap();
 		});
 		test_ext::settle(&mut world).await;

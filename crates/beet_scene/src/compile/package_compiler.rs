@@ -424,6 +424,7 @@ impl PackageCompiler {
 				let mut names = ExportedNames::default();
 				for (key, export) in SceneMetaHoist::components::<Export>(
 					&registry,
+					self.parsers.def_ids(),
 					entry_source.body(),
 				)? {
 					export
@@ -666,7 +667,7 @@ impl PackageCompiler {
 					);
 				}
 				let mut diagnostics = scenes.edit_diagnostics(
-					&types,
+					&self.parsers,
 					&edits,
 					&scene_refs,
 					&read,
@@ -737,7 +738,11 @@ impl PackageCompiler {
 			if !entry_runtimes.0.is_empty() {
 				package_body.insert(&entry_runtimes)?;
 			}
-			let type_schemas = Self::type_schemas(&types.read(), &documents)?;
+			let type_schemas = Self::type_schemas(
+				&types.read(),
+				self.parsers.def_ids(),
+				&documents,
+			)?;
 			if !type_schemas.0.is_empty() {
 				package_body.insert(&type_schemas)?;
 			}
@@ -802,6 +807,7 @@ impl PackageCompiler {
 		// the dependencies in the order the entry declares them
 		let mut declared = SceneMetaHoist::components::<Dependency>(
 			&parsers.types().read(),
+			parsers.def_ids(),
 			entry_source.body(),
 		)?
 		.into_iter()
@@ -1061,7 +1067,7 @@ impl PackageCompiler {
 					)
 				})?;
 			let mut record = EntityBodyRecord::try_from(found.value)?;
-			record.remove(&Imports::NSID);
+			record.remove(&Imports::DEF);
 			if let Some(mut schema) = record.try_get::<DocumentSchema>()? {
 				for named in schema.schema.documents_mut() {
 					let ValueSchema::Ref(SchemaRef::Document(target)) = named
@@ -1209,15 +1215,16 @@ impl PackageCompiler {
 	/// binary reflects it.
 	fn type_schemas(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		documents: &[Arc<CompiledDocument>],
 	) -> Result<TypeSchemas> {
 		let mut schemas = TypeSchemas::default();
-		for path in documents.iter().flat_map(|document| &document.type_paths) {
-			if let Some(registration) = registry
-				.get_with_type_path(path)
-				.filter(|_| !schemas.0.contains_key(path))
-			{
-				schemas.insert(registration.type_info())?;
+		for def in documents.iter().flat_map(|document| &document.types) {
+			if schemas.0.contains_key(def) {
+				continue;
+			}
+			if let Some(registration) = def_ids.registration(registry, def)? {
+				schemas.insert(def.clone(), registration.type_info())?;
 			}
 		}
 		schemas.xok()
@@ -1855,11 +1862,11 @@ pub(super) mod test {
 			.body()
 			.get::<TypeSchemas>()
 			.unwrap();
-		schemas.0[Route::type_path()].xpect_eq(
+		schemas.0[&Route::DEF].xpect_eq(
 			TypeSchemas::digest(<Route as bevy::reflect::Typed>::type_info())
 				.unwrap(),
 		);
-		schemas.0.contains_key(Package::type_path()).xpect_true();
+		schemas.0.contains_key(&Package::DEF).xpect_true();
 	}
 
 	#[beet_core::test]
@@ -1925,7 +1932,7 @@ pub(super) mod test {
 			.filter_map(|entity| {
 				entity
 					.iter()
-					.find(|(name, _)| name.ends_with("Instance"))
+					.find(|(name, _)| *name == DefId::of::<Instance>().as_str())
 					.and_then(|(_, instance)| {
 						instance.as_map().ok()?.get("document").ok().cloned()
 					})

@@ -68,15 +68,6 @@ pub struct SceneDocument {
 }
 
 impl SceneDocument {
-	/// The registered `ChildOf`, the relation the sync keeps in document order.
-	const CHILD_OF: &'static str = "bevy_ecs::hierarchy::ChildOf";
-	/// The registered `AttributeOf`, the other relation that owns an entity: an
-	/// attribute belongs to its element, so it is never a root.
-	const ATTRIBUTE_OF: &'static str =
-		"beet_core::types::snippet::attribute::AttributeOf";
-	/// The registered `Instance`, a builder an edit rebuilds an instance through.
-	const INSTANCE: &'static str = "beet_core::template::instance::Instance";
-
 	/// Open the scene `prefab` holds on `host`, the entity editing it, as it
 	/// stands before anything ran.
 	///
@@ -158,31 +149,34 @@ impl SceneDocument {
 			scene.synced.clone(),
 		);
 		let app_registry = world.resource::<AppTypeRegistry>().clone();
+		let def_ids = world.resource::<DefIds>().clone();
 		let planned = {
 			let registry = app_registry.read();
-			ScenePlan::new(&registry, &synced, &next).and_then(|plan| {
-				let body = SceneBody::from_value(next.clone())?;
-				let mut prefab = InstancePrefab::new(
-					world,
-					package.clone(),
-					path.clone(),
-					BlobRef::of(
-						&MediaType::Postcard.serialize(&body)?,
-						MediaType::Postcard,
-					)
-					.cid,
-					Arc::new(body),
-				)?;
-				// an entity the edit kept keeps the place it was written
-				if let Some(source) = world
-					.resource::<PrefabCache>()
-					.get(&package, &path, &scene.cid)
-					.and_then(|original| original.source().cloned())
-				{
-					prefab = prefab.with_source(source);
-				}
-				(plan, prefab).xok()
-			})
+			ScenePlan::new(&registry, &def_ids, &synced, &next).and_then(
+				|plan| {
+					let body = SceneBody::from_value(next.clone())?;
+					let mut prefab = InstancePrefab::new(
+						world,
+						package.clone(),
+						path.clone(),
+						BlobRef::of(
+							&MediaType::Postcard.serialize(&body)?,
+							MediaType::Postcard,
+						)
+						.cid,
+						Arc::new(body),
+					)?;
+					// an entity the edit kept keeps the place it was written
+					if let Some(source) = world
+						.resource::<PrefabCache>()
+						.get(&package, &path, &scene.cid)
+						.and_then(|original| original.source().cloned())
+					{
+						prefab = prefab.with_source(source);
+					}
+					(plan, prefab).xok()
+				},
+			)
 		};
 		let (plan, prefab) = match planned {
 			Ok(planned) => planned,
@@ -221,6 +215,7 @@ impl SceneDocument {
 						world,
 						site,
 						&registry,
+						&def_ids,
 						&next,
 						!resources_written,
 					);
@@ -299,9 +294,10 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 			}
 		};
 		scene.writing = true;
-		let types = world.resource::<AppTypeRegistry>().clone();
+		let parsers = DocParsers::of(world);
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
-			let written = linked.0.write_scene(&types, &path, &linked.1).await;
+			let written =
+				linked.0.write_scene(&parsers, &path, &linked.1).await;
 			world
 				.with(move |world: &mut World| {
 					if let Some(mut scene) =
@@ -337,7 +333,7 @@ struct ScenePlan {
 	entities: Vec<EntityPlan>,
 	/// Resource values to write.
 	resources: Vec<Box<dyn PartialReflect>>,
-	/// Resource type paths to remove.
+	/// Resource keys to remove, each a def id or a held name.
 	removed_resources: Vec<SmolStr>,
 }
 
@@ -350,7 +346,7 @@ struct EntityPlan {
 	has_parent: bool,
 	/// Component values to apply, in document order.
 	apply: Vec<Box<dyn PartialReflect>>,
-	/// Component type paths to remove.
+	/// Component keys to remove, each a def id or a held name.
 	remove: Vec<SmolStr>,
 }
 
@@ -358,6 +354,7 @@ impl ScenePlan {
 	/// Diff `next` against `synced`, deserializing every changed value.
 	fn new(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		synced: &Value,
 		next: &Value,
 	) -> Result<Self> {
@@ -365,7 +362,12 @@ impl ScenePlan {
 		let new = SceneEntities::of(next)?;
 		// the whole-document check the walk cannot make: the world would only
 		// discover a cycle by panicking
-		new.assert_acyclic(registry)?;
+		new.assert_acyclic(registry, def_ids)?;
+		let (child_of, attribute_of, instance) = (
+			DefId::of::<ChildOf>(),
+			DefId::of::<AttributeOf>(),
+			DefId::of::<Instance>(),
+		);
 
 		let removed = old
 			.keys()?
@@ -379,12 +381,13 @@ impl ScenePlan {
 		let mut instances = Vec::new();
 		let mut rebuilds_instances = false;
 		// a builder has no component to patch: it ran when the instance was built
-		let builds = |type_path: &str| {
-			DynamicTemplate::registration(registry, type_path).is_some_and(
-				|registration| {
+		let builds = |name: &str| -> Result<bool> {
+			def_ids
+				.resolve_key(registry, name)?
+				.is_some_and(|registration| {
 					registration.data::<ReflectComponent>().is_none()
-				},
-			)
+				})
+				.xok()
 		};
 		for key in new.keys()? {
 			let components = new.components(&key).ok_or_else(|| {
@@ -393,23 +396,22 @@ impl ScenePlan {
 			let previous = old.components(&key);
 			let mut plan = EntityPlan {
 				key: key.clone(),
-				has_parent: components.contains(SceneDocument::CHILD_OF)
-					|| components.contains(SceneDocument::ATTRIBUTE_OF),
+				has_parent: components.contains(child_of.as_str())
+					|| components.contains(attribute_of.as_str()),
 				apply: Vec::new(),
 				remove: Vec::new(),
 			};
-			for (type_path, value) in components.iter() {
-				if previous.and_then(|map| map.0.get(type_path)) == Some(value)
-				{
+			for (name, value) in components.iter() {
+				if previous.and_then(|map| map.0.get(name)) == Some(value) {
 					continue;
 				}
-				rebuilds_instances |= builds(type_path);
+				rebuilds_instances |= builds(name)?;
 				let mut component =
-					deserialize_typed(registry, &keys, type_path, value)
+					deserialize_typed(registry, def_ids, &keys, name, value)
 						.map_err(|err| bevyhow!("entity #{key}: {err}"))?;
 				// an instance already built is rebuilt with its new entry
-				if type_path.as_str() == SceneDocument::INSTANCE
-					&& previous.is_some_and(|map| map.contains(type_path))
+				if name.as_str() == instance.as_str()
+					&& previous.is_some_and(|map| map.contains(name))
 				{
 					let instance = Instance::from_reflect(component.as_ref())
 						.ok_or_else(|| {
@@ -433,11 +435,12 @@ impl ScenePlan {
 				previous
 					.into_iter()
 					.flat_map(|map| map.0.keys())
-					.filter(|type_path| !components.contains(type_path))
+					.filter(|name| !components.contains(name))
 					.cloned(),
 			);
-			rebuilds_instances |=
-				plan.remove.iter().any(|type_path| builds(type_path));
+			for name in &plan.remove {
+				rebuilds_instances |= builds(name)?;
+			}
 			entities.push(plan);
 		}
 		// a reference must name an entity the document holds: the world would
@@ -452,7 +455,7 @@ impl ScenePlan {
 		}
 
 		let (resources, removed_resources) =
-			Self::resource_diff(registry, &keys, synced, next)?;
+			Self::resource_diff(registry, def_ids, &keys, synced, next)?;
 		Self {
 			rebuilds_instances,
 			instances,
@@ -468,6 +471,7 @@ impl ScenePlan {
 	/// The resources to write and to remove.
 	fn resource_diff(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		keys: &EntityKeys,
 		synced: &Value,
 		next: &Value,
@@ -481,16 +485,16 @@ impl ScenePlan {
 		let (old, new) = (resources(synced)?, resources(next)?);
 		let write = new
 			.iter()
-			.filter(|(type_path, value)| old.0.get(*type_path) != Some(value))
-			.map(|(type_path, value)| {
-				deserialize_typed(registry, keys, type_path, value)
-					.map_err(|err| bevyhow!("resource `{type_path}`: {err}"))
+			.filter(|(name, value)| old.0.get(*name) != Some(value))
+			.map(|(name, value)| {
+				deserialize_typed(registry, def_ids, keys, name, value)
+					.map_err(|err| bevyhow!("resource `{name}`: {err}"))
 			})
 			.collect::<Result<Vec<_>>>()?;
 		let remove = old
 			.0
 			.keys()
-			.filter(|type_path| !new.contains(type_path))
+			.filter(|name| !new.contains(name))
 			.cloned()
 			.collect();
 		Ok((write, remove))
@@ -505,6 +509,7 @@ impl ScenePlan {
 		world: &mut World,
 		site: Entity,
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		next: &Value,
 		write_resources: bool,
 	) {
@@ -548,15 +553,15 @@ impl ScenePlan {
 				)
 				.expect("planned against this registry");
 			}
-			for type_path in &plan.remove {
-				match reflect_component(registry, type_path) {
+			for name in &plan.remove {
+				match reflect_component(registry, def_ids, name) {
 					Some(reflect) => {
 						reflect.remove(&mut world.entity_mut(entity));
 					}
 					// a component the load held, dropped from where it is held
 					None => Unregistered::remove_from(
 						&mut world.entity_mut(entity),
-						type_path,
+						name,
 					),
 				}
 			}
@@ -575,18 +580,18 @@ impl ScenePlan {
 				write_resource(world, resource.as_ref(), &mut mapper, registry)
 					.expect("planned against this registry");
 			}
-			for type_path in &self.removed_resources {
-				remove_resource(world, registry, type_path);
+			for name in &self.removed_resources {
+				remove_resource(world, registry, def_ids, name);
 			}
 		}
 		// the document's entity order is child order: each parent's `Children`
 		// follow it, so a reparent lands where the document says and a reboot
 		// from the store reproduces the live order
 		let entities = SceneEntities::of(next).expect("planned");
+		let child_of = DefId::of::<ChildOf>();
 		let mut children_of = HashMap::<EntityKey, Vec<Entity>>::default();
 		for key in entities.keys().expect("planned") {
-			if let Some(parent) = entities.target(&key, SceneDocument::CHILD_OF)
-			{
+			if let Some(parent) = entities.target(&key, &child_of) {
 				children_of
 					.entry(parent)
 					.or_default()
@@ -757,30 +762,39 @@ fn collect_references(
 /// its references as the in-template entities of `keys`.
 fn deserialize_typed(
 	registry: &TypeRegistry,
+	def_ids: &DefIds,
 	keys: &EntityKeys,
 	name: &str,
 	value: &Value,
 ) -> Result<Box<dyn PartialReflect>> {
-	let registration = DynamicTemplate::registration(registry, name)
+	let registration = def_ids
+		.resolve_key(registry, name)?
 		.ok_or_else(|| bevyhow!("`{name}` is not a registered type"))?;
 	keys.deserialize(registration, registry, value)
 }
 
-/// The reflected component `name` names, if any.
+/// The reflected component `name` names, if any: the plan resolved every key
+/// against this registry, so none errors here.
 fn reflect_component<'a>(
 	registry: &'a TypeRegistry,
+	def_ids: &DefIds,
 	name: &str,
 ) -> Option<&'a ReflectComponent> {
-	DynamicTemplate::registration(registry, name)?.data::<ReflectComponent>()
+	def_ids
+		.resolve_key(registry, name)
+		.ok()
+		.flatten()?
+		.data::<ReflectComponent>()
 }
 
-/// Remove the resource registered at `type_path` from the world, if present.
+/// Remove the resource `name` names from the world, if present.
 fn remove_resource(
 	world: &mut World,
 	registry: &TypeRegistry,
-	type_path: &str,
+	def_ids: &DefIds,
+	name: &str,
 ) {
-	let Some(reflect) = reflect_component(registry, type_path) else {
+	let Some(reflect) = reflect_component(registry, def_ids, name) else {
 		return;
 	};
 	let id = reflect.register_component(world);
@@ -808,15 +822,16 @@ mod test {
 
 	#[derive(Debug, Default, Clone, PartialEq, Resource, Reflect)]
 	#[reflect(Resource, Default)]
-	struct Score(u32);
+	struct DocumentScore(u32);
 
 	/// A template invocation a scene holds, its output named by `label`.
 	#[template]
 	fn Badge(label: String) -> impl Bundle { Name::new(label) }
 
-	const HEALTH: &str = "beet_scene::body::scene_document::test::Health";
-	const SCORE: &str = "beet_scene::body::scene_document::test::Score";
-	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+	const HEALTH: DefId = def_id!("org.beet.scene#health");
+	const SCORE: &str = "org.beet.scene#documentScore";
+	const CHILD_OF: DefId = def_id!("org.beet.vnd.bevyecs#childOf");
+	const INSTANCE: DefId = def_id!("org.beet.core#instance");
 
 	/// `section` holding `a` (Health 1) and `b` (Health 2).
 	const CARD: &str = "<section><a {Health(1)}/><b {Health(2)}/></section>";
@@ -835,7 +850,7 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((AsyncPlugin, DocumentPlugin, SceneStorePlugin))
 			.register_type::<Health>()
-			.register_type::<Score>()
+			.register_type::<DocumentScore>()
 			.register_type::<Name>()
 			.install_types::<Badge>();
 		let mut world = core::mem::take(app.world_mut());
@@ -986,7 +1001,7 @@ mod test {
 		let original = world.get::<SceneDocument>(host).unwrap().cid().clone();
 		edit(&mut world, host, |scene| {
 			entities(scene)
-				.insert_component(key(B), HEALTH, 9u64)
+				.insert_component(key(B), &HEALTH, 9u64)
 				.unwrap();
 		})
 		.unwrap();
@@ -1014,14 +1029,14 @@ mod test {
 		let host = open(&mut world, root, "Card.bsx");
 		edit(&mut world, host, |scene| {
 			let mut entities = entities(scene);
-			entities.remove_component(key(A), HEALTH).unwrap();
+			entities.remove_component(key(A), &HEALTH).unwrap();
 			entities
-				.insert_component(key(A), "bevy_ecs::name::Name", "first")
+				.insert_component(key(A), &DefId::of::<Name>(), "first")
 				.unwrap();
 			entities.remove_entity(key(B));
 			entities.insert_entity(
 				key(C),
-				Map::new([(CHILD_OF, key(SECTION).reference())]),
+				Map::new([(CHILD_OF.as_str(), key(SECTION).reference())]),
 			);
 		})
 		.unwrap();
@@ -1049,9 +1064,9 @@ mod test {
 		let before = world.get::<Document>(host).unwrap().0.clone();
 		edit(&mut world, host, |scene| {
 			let mut entities = entities(scene);
-			entities.insert_component(key(B), HEALTH, 9u64).unwrap();
+			entities.insert_component(key(B), &HEALTH, 9u64).unwrap();
 			entities
-				.insert_component(key(A), CHILD_OF, key("0/z.0").reference())
+				.insert_component(key(A), &CHILD_OF, key("0/z.0").reference())
 				.unwrap();
 		})
 		.unwrap_err()
@@ -1083,7 +1098,10 @@ mod test {
 			);
 		})
 		.unwrap();
-		world.resource::<Score>().clone().xpect_eq(Score(3));
+		world
+			.resource::<DocumentScore>()
+			.clone()
+			.xpect_eq(DocumentScore(3));
 	}
 
 	/// An edit applied by plan leaves the world as a reload of the edited
@@ -1094,10 +1112,10 @@ mod test {
 		let host = open(&mut world, root, "Card.bsx");
 		edit(&mut world, host, |scene| {
 			let mut entities = entities(scene);
-			entities.insert_component(key(B), HEALTH, 9u64).unwrap();
+			entities.insert_component(key(B), &HEALTH, 9u64).unwrap();
 			entities.insert_entity(
 				key(C),
-				Map::new([(CHILD_OF, key(SECTION).reference())]),
+				Map::new([(CHILD_OF.as_str(), key(SECTION).reference())]),
 			);
 		})
 		.unwrap();
@@ -1137,7 +1155,7 @@ mod test {
 					.unwrap()
 					.components(key)
 					.is_some_and(|components| {
-						components.0.keys().any(|name| name.ends_with("Badge"))
+						components.0.keys().any(|name| name.ends_with("#badge"))
 					})
 			})
 			.unwrap();
@@ -1148,14 +1166,14 @@ mod test {
 				.unwrap()
 				.0
 				.keys()
-				.find(|name| name.ends_with("Badge"))
-				.unwrap()
-				.clone();
+				.find(|name| name.ends_with("#badge"))
+				.map(|name| DefId::parse(name).unwrap())
+				.unwrap();
 		edit(&mut world, host, move |scene| {
 			entities(scene)
 				.insert_component(
 					badge,
-					badge_path.as_str(),
+					&badge_path,
 					value!({ "label": "two" }),
 				)
 				.unwrap();
@@ -1206,13 +1224,13 @@ mod test {
 				.into_iter()
 				.find(|key| {
 					entities.components(key).is_some_and(|components| {
-						components.contains(SceneDocument::INSTANCE)
+						components.contains(INSTANCE.as_str())
 					})
 				})
 				.unwrap();
 			SceneEntities::of_mut(scene)
 				.unwrap()
-				.component_mut(key, SceneDocument::INSTANCE)
+				.component_mut(key, &INSTANCE)
 				.unwrap()
 				.as_map_mut()
 				.unwrap()
@@ -1240,7 +1258,7 @@ mod test {
 		let host = open(&mut world, root, "Card.bsx");
 		edit(&mut world, host, |scene| {
 			entities(scene)
-				.insert_component(key(B), HEALTH, 9u64)
+				.insert_component(key(B), &HEALTH, 9u64)
 				.unwrap();
 		})
 		.unwrap();

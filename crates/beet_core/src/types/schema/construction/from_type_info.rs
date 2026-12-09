@@ -44,7 +44,7 @@ impl ValueSchema {
 
 /// The recursive walk, tracking named ancestor types so a self-referential
 /// type (eg `SidebarNode { children: Vec<SidebarNode> }`) lowers to a
-/// [`SchemaRef::Name`] by short type path instead of recursing forever.
+/// [`SchemaRef::Def`] by its def id instead of recursing forever.
 #[derive(Default)]
 struct Builder {
 	visiting: Vec<SmolStr>,
@@ -80,9 +80,13 @@ impl Builder {
 		let path = SmolStr::from(type_info.type_path());
 		if named {
 			if self.visiting.contains(&path) {
-				return ValueSchema::Ref(SchemaRef::Name(SmolStr::from(
-					type_info.type_path_table().short_path(),
-				)));
+				return match DefId::computed(type_info.type_path_table(), None)
+				{
+					Ok(Some(def)) => ValueSchema::Ref(SchemaRef::Def(def)),
+					_ => ValueSchema::reference(
+						type_info.type_path_table().short_path(),
+					),
+				};
 			}
 			self.visiting.push(path);
 		}
@@ -136,7 +140,7 @@ impl Builder {
 			.map(|field| self.named_field_schema(field))
 			.collect();
 		StructSchema {
-			name: Some(SmolStr::from(info.type_path_table().short_path())),
+			name: Some(type_name(info.type_path_table())),
 			description,
 			allow_additional: false,
 			fields,
@@ -207,7 +211,7 @@ impl Builder {
 			.map(|field| self.unnamed_field_schema(field))
 			.collect();
 		ValueSchema::Tuple(TupleSchema {
-			name: Some(SmolStr::from(info.type_path_table().short_path())),
+			name: Some(type_name(info.type_path_table())),
 			description,
 			fields,
 		})
@@ -321,7 +325,7 @@ impl Builder {
 			})
 			.collect();
 		ValueSchema::Enum(EnumSchema {
-			name: Some(SmolStr::from(info.type_path_table().short_path())),
+			name: Some(type_name(info.type_path_table())),
 			description,
 			variants,
 		})
@@ -348,6 +352,15 @@ fn declared_schema(type_info: &TypeInfo) -> Option<&ValueSchema> {
 		TypeInfo::TupleStruct(info) => info.get_attribute::<ValueSchema>(),
 		TypeInfo::Enum(info) => info.get_attribute::<ValueSchema>(),
 		_ => None,
+	}
+}
+
+/// The name a named type's schema carries: its def id, else its short path
+/// for a type no def id names.
+fn type_name(table: &bevy::reflect::TypePathTable) -> SmolStr {
+	match DefId::computed(table, None) {
+		Ok(Some(def)) => def.as_str().into(),
+		_ => table.short_path().into(),
 	}
 }
 
@@ -684,7 +697,8 @@ mod test {
 		let ValueSchema::Struct(schema) = ValueSchema::of::<Node>() else {
 			panic!("expected struct schema");
 		};
-		// the recursive `children` list item is a by-name reference, not a cycle
+		// the recursive `children` list item is a reference by def id, not a
+		// cycle
 		let children = schema
 			.fields
 			.iter()
@@ -693,7 +707,7 @@ mod test {
 		let ValueSchema::List(list) = &children.schema else {
 			panic!("expected list schema");
 		};
-		list.item.as_ref().xpect_eq(ValueSchema::reference("Node"));
+		list.item.as_ref().xpect_eq(ValueSchema::type_ref::<Node>());
 	}
 
 	/// A color field, bare or optional, names the color schema, which is the

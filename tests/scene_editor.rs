@@ -321,7 +321,7 @@ async fn an_edit_lands_on_the_live_entities() {
 		.xpect_eq(heading);
 	SceneEntities::of(&document(&mut host))
 		.unwrap()
-		.target(&EntityKey::parse("0/p.0").unwrap(), ChildOf::type_path())
+		.target(&EntityKey::parse("0/p.0").unwrap(), &DefId::of::<ChildOf>())
 		.xpect_eq(Some(EntityKey::parse("0/h1.0").unwrap()));
 
 	host.settle_tasks().await;

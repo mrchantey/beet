@@ -32,7 +32,8 @@ impl DynamicTemplate {
 	/// Reflect `body` against `world`'s type registry into the
 	/// [`DynamicTemplate`] that spawns it.
 	///
-	/// A key resolves as a full type path, else a short one. A key naming a
+	/// A key resolves as a def id, else as a name a binary lacking the type
+	/// held by its short type path ([`DefIds::resolve_key`]). A key naming a
 	/// template is its invocation, a deferred slot expanded when the entity
 	/// builds, and one naming a resource patches the live resource where it
 	/// stands. A component key that resolves as neither is left off its entity
@@ -113,6 +114,9 @@ impl DynamicTemplate {
 			})?
 			.clone();
 		let registry = app_registry.read();
+		let def_ids = world.get_resource::<DefIds>().ok_or_else(|| {
+			bevyhow!("a scene body reflects against `DefIds`, add `CorePlugin`")
+		})?;
 		let (body, excluded) = CfgPrune::new(body).prune(world)?;
 		let keys = EntityKeys::new(body.entities.keys().cloned())
 			.with_excluded(excluded);
@@ -121,7 +125,8 @@ impl DynamicTemplate {
 			.resources
 			.iter()
 			.map(|(name, value)| {
-				Self::registration(&registry, name)
+				def_ids
+					.resolve_key(&registry, name)?
 					.ok_or_else(|| {
 						bevyhow!("resource `{name}` is not a registered type")
 					})
@@ -135,12 +140,13 @@ impl DynamicTemplate {
 			.entities
 			.iter()
 			.map(|(key, body)| {
-				Self::reflect_entity(key, body, &keys, &registry).map_err(
-					|err| match source.and_then(|source| source.position(key)) {
-						Some(position) => bevyhow!("{position}: {err}"),
-						None => bevyhow!("entity `{key}`: {err}"),
-					},
-				)
+				Self::reflect_entity(key, body, &keys, &registry, def_ids)
+					.map_err(|err| {
+						match source.and_then(|source| source.position(key)) {
+							Some(position) => bevyhow!("{position}: {err}"),
+							None => bevyhow!("entity `{key}`: {err}"),
+						}
+					})
 			})
 			.collect::<Result<Vec<_>>>()?;
 
@@ -167,6 +173,7 @@ impl DynamicTemplate {
 		body: &EntityBody,
 		keys: &EntityKeys,
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 	) -> Result<DynamicTemplateEntity> {
 		let mut components = Vec::new();
 		let mut unregistered = Unregistered::default();
@@ -175,7 +182,8 @@ impl DynamicTemplate {
 		for (name, value) in entries {
 			// a type registered as none of the three an entity holds is held
 			// as a name nothing registered
-			let Some(registration) = Self::registration(registry, name)
+			let Some(registration) = def_ids
+				.resolve_key(registry, name)?
 				.filter(|registration| NameKind::of(registration).is_some())
 			else {
 				debug!(
@@ -225,18 +233,6 @@ impl DynamicTemplate {
 			components,
 		}
 		.xok()
-	}
-
-	/// The type a body key names: its full type path, else its short one, so a
-	/// key a lean binary held by the name its markup wrote resolves in a full
-	/// one.
-	pub(crate) fn registration<'a>(
-		registry: &'a TypeRegistry,
-		name: &str,
-	) -> Option<&'a TypeRegistration> {
-		registry.get_with_type_path(name).or_else(|| {
-			reflect_ext::carried_registration_by_name(registry, name)
-		})
 	}
 }
 
@@ -617,7 +613,7 @@ mod test {
 
 	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 	#[reflect(Component, Default)]
-	struct Health(u32);
+	struct ReflectHealth(u32);
 
 	/// A component a lean binary lacks.
 	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
@@ -650,9 +646,9 @@ mod test {
 	/// A resource a body carries.
 	#[derive(Debug, Default, Clone, PartialEq, Resource, Reflect)]
 	#[reflect(Resource, Default)]
-	struct Score(u32);
+	struct ReflectScore(u32);
 
-	/// A template a body invokes: its expansion inserts [`Health`] on the
+	/// A template a body invokes: its expansion inserts [`ReflectHealth`] on the
 	/// entity and spawns a named child, neither of which a save writes.
 	#[derive(Debug, Default, Clone, Reflect)]
 	#[reflect(Default)]
@@ -668,7 +664,7 @@ mod test {
 			cx: &mut bevy::ecs::template::TemplateContext,
 		) -> Result<()> {
 			let root = cx.entity.id();
-			cx.entity.insert(Health(9));
+			cx.entity.insert(ReflectHealth(9));
 			// SAFETY: only used to spawn an unrelated child entity.
 			let world = unsafe { cx.entity.world_mut() };
 			world.spawn((Name::new(self.text.clone()), ChildOf(root)));
@@ -677,11 +673,11 @@ mod test {
 		fn clone_template(&self) -> Self { self.clone() }
 	}
 
-	const HEALTH: &str = "beet_scene::body::scene_reflect::test::Health";
-	const SHIELD: &str = "beet_scene::body::scene_reflect::test::Shield";
-	const LINKS: &str = "beet_scene::body::scene_reflect::test::Links";
+	const HEALTH: &str = "org.beet.scene#reflectHealth";
+	const SHIELD: &str = "org.beet.scene#shield";
+	const LINKS: &str = "org.beet.scene#links";
 
-	/// A world registering `Health`, `Links`, `Score` and the `Badge`
+	/// A world registering `ReflectHealth`, `Links`, `ReflectScore` and the `Badge`
 	/// template, and `Shield` when `full`.
 	fn world(full: bool) -> World {
 		let mut app = App::new();
@@ -690,9 +686,9 @@ mod test {
 		let world = core::mem::take(app.world_mut());
 		{
 			let mut registry = world.resource::<AppTypeRegistry>().write();
-			registry.register::<Health>();
+			registry.register::<ReflectHealth>();
 			registry.register::<Links>();
-			registry.register::<Score>();
+			registry.register::<ReflectScore>();
 			if full {
 				registry.register::<Shield>();
 			}
@@ -718,7 +714,7 @@ mod test {
 	fn shielded() -> MediaBytes {
 		let mut world = world(true);
 		let root = world
-			.spawn((Name::new("root"), children![(Health(3), Shield {
+			.spawn((Name::new("root"), children![(ReflectHealth(3), Shield {
 				strength: 1.3
 			})]))
 			.flush();
@@ -741,9 +737,10 @@ mod test {
 		{
 			let mut source = world(true);
 			let root = source
-				.spawn((Name::new("root"), children![(Health(3), Shield {
-					strength: 1.3
-				})]))
+				.spawn((Name::new("root"), children![(
+					ReflectHealth(3),
+					Shield { strength: 1.3 }
+				)]))
 				.flush();
 			let bytes = save(&mut source, root, media_type.clone());
 
@@ -751,7 +748,10 @@ mod test {
 			let root = load(&mut loaded, &bytes);
 			let child = loaded.entity(root).get::<Children>().unwrap()[0];
 			loaded.get::<Name>(root).unwrap().as_str().xpect_eq("root");
-			loaded.get::<Health>(child).unwrap().xpect_eq(Health(3));
+			loaded
+				.get::<ReflectHealth>(child)
+				.unwrap()
+				.xpect_eq(ReflectHealth(3));
 			loaded
 				.get::<Shield>(child)
 				.unwrap()
@@ -768,24 +768,30 @@ mod test {
 	/// re-saves it byte identical through json and postcard.
 	#[beet_core::test]
 	fn a_snapshot_holds_what_a_template_built() {
-		let badge = "beet_scene::body::scene_reflect::test::Badge";
-		let value = "beet_core::types::value::value::Value";
-		let score = "beet_scene::body::scene_reflect::test::Score";
+		let badge = "org.beet.scene#badge";
+		let value = "org.beet.core#value";
+		let score = "org.beet.scene#reflectScore";
 		let authored = MediaBytes::new_json(format!(
-			r#"{{"$type":"org.beet.scene#body","resources":{{"{score}":4}},"entities":{{"0":{{"{badge}":{{"text":"hi"}},"{LINKS}":{{"first":"1","rest":[],"weight":2}}}},"1":{{"{value}":"text","bevy_ecs::hierarchy::ChildOf":"0"}}}}}}"#
+			r#"{{"$type":"org.beet.scene#body","resources":{{"{score}":4}},"entities":{{"0":{{"{badge}":{{"text":"hi"}},"{LINKS}":{{"first":"1","rest":[],"weight":2}}}},"1":{{"{value}":"text","org.beet.vnd.bevyecs#childOf":"0"}}}}}}"#
 		));
 		// the body's resource is saved beside its entities
 		let save = |world: &mut World, root: Entity, media_type: MediaType| {
 			TemplateSaver::new()
 				.extract_resources()
-				.allow_resource::<Score>()
+				.allow_resource::<ReflectScore>()
 				.save_roots(world, media_type, [root])
 				.unwrap()
 		};
 		// the reference lands on the text child, whatever key it saved under
 		let expect_built = |world: &World, root: Entity| {
-			world.get::<Health>(root).unwrap().xpect_eq(Health(9));
-			world.resource::<Score>().clone().xpect_eq(Score(4));
+			world
+				.get::<ReflectHealth>(root)
+				.unwrap()
+				.xpect_eq(ReflectHealth(9));
+			world
+				.resource::<ReflectScore>()
+				.clone()
+				.xpect_eq(ReflectScore(4));
 			world
 				.entity(root)
 				.get::<Children>()
@@ -805,7 +811,7 @@ mod test {
 			.unwrap()
 			.xref()
 			.xpect_contains(HEALTH)
-			.xpect_contains("bevy_ecs::name::Name")
+			.xpect_contains("org.beet.vnd.bevyecs#name")
 			.xpect_contains(score)
 			.xnot()
 			.xpect_contains(badge);
@@ -851,7 +857,7 @@ mod test {
 		links.get("weight").unwrap().as_u64().unwrap().xpect_eq(7);
 		SceneEntities::entity_value(&scene, 1)
 			.unwrap()
-			.get("bevy_ecs::hierarchy::ChildOf")
+			.get("org.beet.vnd.bevyecs#childOf")
 			.unwrap()
 			.as_str()
 			.unwrap()
@@ -877,7 +883,9 @@ mod test {
 		let mut lean = world(false);
 		let root = load(&mut lean, &original);
 		let child = lean.entity(root).get::<Children>().unwrap()[0];
-		lean.get::<Health>(child).unwrap().xpect_eq(Health(3));
+		lean.get::<ReflectHealth>(child)
+			.unwrap()
+			.xpect_eq(ReflectHealth(3));
 		let held = lean.get::<Unregistered>(child).unwrap();
 		held.keys()
 			.map(SmolStr::as_str)
@@ -921,14 +929,17 @@ mod test {
 		let root = load(
 			&mut world,
 			&MediaBytes::new_json(
-				r#"{"$type":"org.beet.scene#body","entities":{"0":{"Health":4}}}"#,
+				r#"{"$type":"org.beet.scene#body","entities":{"0":{"ReflectHealth":4}}}"#,
 			),
 		);
-		world.get::<Health>(root).unwrap().xpect_eq(Health(4));
+		world
+			.get::<ReflectHealth>(root)
+			.unwrap()
+			.xpect_eq(ReflectHealth(4));
 	}
 
 	/// A registered type whose value does not read is an error naming the
-	/// entity key and the type path, never a skip.
+	/// entity key and the def id, never a skip.
 	#[beet_core::test]
 	fn a_malformed_value_is_an_error() {
 		let mut world = world(false);
@@ -1094,9 +1105,9 @@ mod declaration_test {
 			r#"<Fragment {Meta{title:"Blog"}}/>"#,
 		)
 		.unwrap();
-		body.declare_default("Meta", "order", Value::Uint(3));
+		body.declare_default::<Meta>("order", Value::Uint(3));
 		// an explicitly declared field wins over the default
-		body.declare_default("Meta", "title", Value::str("other"));
+		body.declare_default::<Meta>("title", Value::str("other"));
 		let meta = BodyComponents::get::<Meta>(&body, &registry)
 			.unwrap()
 			.unwrap();
@@ -1104,7 +1115,7 @@ mod declaration_test {
 		meta.title.as_deref().unwrap().xpect_eq("Blog");
 		// an undeclared component stays undeclared
 		let mut none = EntityBody::default();
-		none.declare_default("Meta", "order", Value::Uint(3));
+		none.declare_default::<Meta>("order", Value::Uint(3));
 		BodyComponents::get::<Meta>(&none, &registry)
 			.unwrap()
 			.xpect_none();

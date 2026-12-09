@@ -25,9 +25,9 @@ use bevy::ecs::reflect::ReflectComponent;
 use bevy::ecs::reflect::ReflectResource;
 
 /// Binds this entity's [`Value`] to a field of a reflected resource, by the
-/// resource's name and a field path within it.
+/// resource's [`DefId`] and a field path within it.
 ///
-/// Standalone `(Value::default(), ResourceFieldRef::new("Theme", "contrast"))`
+/// Standalone `(Value::default(), ResourceFieldRef::of::<Theme>("contrast")?)`
 /// mirrors the resource field into the [`Value`]; co-locate a [`FieldRef`] to
 /// also link it to a document field, chaining `resource <-> Value <-> document`.
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect)]
@@ -35,9 +35,9 @@ use bevy::ecs::reflect::ReflectResource;
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResourceFieldRef {
-	/// The target resource, resolved as a tag is, so markup may write it short,
-	/// eg `PackageConfig`.
-	pub resource: ReflectName,
+	/// The target resource's def id, which a lowering resolves from the name
+	/// markup wrote, eg `PackageConfig`.
+	pub resource: DefId,
 	/// The field path within the resource, eg `title` or `style.width`. Empty
 	/// binds the whole resource value.
 	pub field: SmolStr,
@@ -49,12 +49,9 @@ impl NeedsRuntime for ResourceFieldRef {}
 
 impl ResourceFieldRef {
 	/// Bind to `resource`'s `field`.
-	pub fn new(
-		resource: impl Into<ReflectName>,
-		field: impl Into<SmolStr>,
-	) -> Self {
+	pub fn new(resource: DefId, field: impl Into<SmolStr>) -> Self {
 		Self {
-			resource: resource.into(),
+			resource,
 			field: field.into(),
 		}
 	}
@@ -65,12 +62,12 @@ impl ResourceFieldRef {
 	///
 	/// # Errors
 	/// Errors when `field` is not a field path of `T`.
-	pub fn of<T: bevy::reflect::Typed>(
+	pub fn of<T: bevy::reflect::Typed + TypePath>(
 		field: impl Into<SmolStr>,
 	) -> Result<Self> {
 		let field = field.into();
 		reflect_value_ext::validate_field_path(T::type_info(), &field)?;
-		Self::new(ReflectName::of::<T>(), field).xok()
+		Self::new(DefId::of::<T>(), field).xok()
 	}
 
 	/// The `GetPath` access string for the bound field, ie `.field.path` (empty
@@ -102,6 +99,7 @@ pub(crate) fn sync_resource_field_bindings(world: &mut World) {
 	}
 	let registry = world.resource::<AppTypeRegistry>().clone();
 	let registry = registry.read();
+	let def_ids = world.resource::<DefIds>().clone();
 	let this_run = world.change_tick();
 	world.init_resource::<ResourceBindingCache>();
 	world.resource_scope(|world, mut cache: Mut<ResourceBindingCache>| {
@@ -111,6 +109,7 @@ pub(crate) fn sync_resource_field_bindings(world: &mut World) {
 			let Some((reflect_component, component_id)) = resolve_resource(
 				world,
 				&registry,
+				&def_ids,
 				cache.as_mut(),
 				&binding.resource,
 			) else {
@@ -154,20 +153,22 @@ pub(crate) fn sync_resource_field_bindings(world: &mut World) {
 #[derive(Default, Resource, Deref, DerefMut)]
 struct ResourceBindingCache(reflect_value_ext::BindingTickCache);
 
-/// Resolve a resource name to its backing [`ReflectComponent`] (resources are
-/// entity-backed components) and [`ComponentId`], caching the id.
+/// Resolve a resource's def id to its backing [`ReflectComponent`]
+/// (resources are entity-backed components) and [`ComponentId`], caching the
+/// id.
 fn resolve_resource<'a>(
 	world: &World,
 	registry: &'a bevy::reflect::TypeRegistry,
+	def_ids: &DefIds,
 	cache: &mut ResourceBindingCache,
-	resource: &ReflectName,
+	resource: &DefId,
 ) -> Option<(&'a ReflectComponent, ComponentId)> {
-	let registration = resource.carried_registration(registry)?;
+	let registration =
+		reflect_value_ext::registration(world, registry, def_ids, resource)?;
 	// require ReflectResource so a plain component cannot be bound as a resource.
 	registration.data::<ReflectResource>()?;
 	let reflect_component = registration.data::<ReflectComponent>()?;
-	let component_id =
-		cache.component_id(world, resource, registration.type_id())?;
+	let component_id = cache.component_id(world, registration.type_id())?;
 	Some((reflect_component, component_id))
 }
 
@@ -198,7 +199,7 @@ mod test {
 		let entity = world
 			.spawn((
 				Value::default(),
-				ResourceFieldRef::new("Theme", "contrast"),
+				ResourceFieldRef::of::<Theme>("contrast").unwrap(),
 			))
 			.id();
 		world.update_local();
@@ -221,7 +222,7 @@ mod test {
 			ChildOf(doc),
 			Value::default(),
 			FieldRef::new("level"),
-			ResourceFieldRef::new("Theme", "contrast"),
+			ResourceFieldRef::of::<Theme>("contrast").unwrap(),
 		));
 		world.update_local();
 
@@ -237,7 +238,7 @@ mod test {
 			ChildOf(doc),
 			Value::default(),
 			FieldRef::new("level"),
-			ResourceFieldRef::new("Theme", "contrast"),
+			ResourceFieldRef::of::<Theme>("contrast").unwrap(),
 		));
 		// settle the initial document -> resource sync.
 		world.update_local();
@@ -264,7 +265,7 @@ mod test {
 		let entity = world
 			.spawn((
 				Value::default(),
-				ResourceFieldRef::new("Theme", "contrast"),
+				ResourceFieldRef::of::<Theme>("contrast").unwrap(),
 			))
 			.id();
 		// settle the initial resource -> Value sync.
@@ -306,10 +307,13 @@ mod test {
 		let entity = world
 			.spawn((
 				Value::default(),
-				ResourceFieldRef::new("Theme", "contrast"),
+				ResourceFieldRef::of::<Theme>("contrast").unwrap(),
 			))
 			.id();
-		world.spawn((Value::default(), ResourceFieldRef::new("Nope", "field")));
+		world.spawn((
+			Value::default(),
+			ResourceFieldRef::new(def_id!("org.beet.core#nope"), "field"),
+		));
 		world.update_local();
 
 		world

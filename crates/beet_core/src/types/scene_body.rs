@@ -2,18 +2,20 @@
 //!
 //! # Wire shape
 //!
-//! The document is flat at every level: a map of type path to value is a
+//! The document is flat at every level: a map of [`DefId`] to value is a
 //! resource set or an entity, and nothing wraps either. Entities are keyed by
 //! [`EntityKey`] in file order, which is child order, and a reference to an
-//! entity is its key.
+//! entity is its key. Nothing stored carries a Rust type path, so a type
+//! moving module renames nothing; a name the writing binary had no type for
+//! is kept as its source wrote it, ie a tag's short name.
 //!
 //! ```json
 //! {
 //!   "$type": "org.beet.scene#body",
-//!   "resources": { "bevy_time::time::Time": 393933892 },
+//!   "resources": { "org.beet.vnd.bevytime#time": 393933892 },
 //!   "entities": {
-//!     "0": { "bevy_ecs::name::Name": "Bob" },
-//!     "1": { "bevy_ecs::hierarchy::ChildOf": "0" }
+//!     "0": { "org.beet.vnd.bevyecs#name": "Bob" },
+//!     "1": { "org.beet.vnd.bevyecs#childOf": "0" }
 //!   }
 //! }
 //! ```
@@ -28,19 +30,18 @@
 //! type registry: reflection happens on the way to and from a world, in
 //! `beet_scene` (`DynamicTemplate::reflect` and `TemplateBuilder`).
 use crate::prelude::*;
-use bevy::reflect::TypePath;
 use indexmap::IndexMap;
 
 /// A scene as data: its resources and its entities, each an [`EntityBody`] of
-/// type path to [`Value`]. See the [module docs](self) for the wire shape.
+/// [`DefId`] to [`Value`]. See the [module docs](self) for the wire shape.
 ///
 /// The serde form of every scene format (json, postcard, toml), and
-/// `org.beet.scene#body` as an atproto lexicon object ([`NSID`](Self::NSID)).
+/// `org.beet.scene#body` as an atproto lexicon object ([`NSID`](Self::DEF)).
 /// Two bodies are equal when they write the same document, so entity order
 /// counts.
 #[derive(Debug, Default, Clone, Eq)]
 pub struct SceneBody {
-	/// The scene's resources, keyed by type path.
+	/// The scene's resources, keyed by def id.
 	pub resources: EntityBody,
 	/// The scene's entities in file order, which is child order and is never
 	/// sorted.
@@ -103,7 +104,7 @@ struct Wire {
 	entities: IndexMap<EntityKey, EntityBody, FixedHasher>,
 }
 
-/// A `$type` that must name [`SceneBody::NSID`], written as a plain string.
+/// A `$type` that must name [`SceneBody::DEF`], written as a plain string.
 #[derive(Default)]
 struct SceneBodyType;
 
@@ -112,7 +113,7 @@ impl Serialize for SceneBodyType {
 		&self,
 		serializer: S,
 	) -> Result<S::Ok, S::Error> {
-		serializer.serialize_str(SceneBody::NSID.as_str())
+		serializer.serialize_str(SceneBody::DEF.as_str())
 	}
 }
 
@@ -121,12 +122,12 @@ impl<'de> Deserialize<'de> for SceneBodyType {
 		deserializer: D,
 	) -> Result<Self, D::Error> {
 		let named = SmolStr::deserialize(deserializer)?;
-		if named.as_str() == SceneBody::NSID.as_str() {
+		if named.as_str() == SceneBody::DEF.as_str() {
 			Ok(Self)
 		} else {
 			Err(serde::de::Error::custom(format!(
 				"a scene body's `$type` is `{}`, not `{named}`",
-				SceneBody::NSID
+				SceneBody::DEF
 			)))
 		}
 	}
@@ -142,7 +143,7 @@ impl PartialEq for SceneBody {
 impl SceneBody {
 	/// The def a scene body is as an atproto lexicon object, the `$type` a
 	/// structured document carries to say it is one.
-	pub const NSID: Nsid = nsid!("org.beet.scene#body");
+	pub const DEF: DefId = def_id!("org.beet.scene#body");
 
 	/// Whether `value` is a body: an object whose `$type` names one.
 	pub fn is_body(value: &Value) -> bool {
@@ -151,7 +152,7 @@ impl SceneBody {
 			.ok()
 			.and_then(|map| map.get(OpenUnion::TYPE_KEY).ok())
 			.and_then(|r#type| r#type.as_str().ok())
-			.is_some_and(|r#type| r#type == Self::NSID.as_str())
+			.is_some_and(|r#type| r#type == Self::DEF.as_str())
 	}
 
 	/// A body of one entity, the root, holding `components`.
@@ -198,8 +199,7 @@ impl SceneBody {
 	pub fn instances(&self) -> impl Iterator<Item = DocPath> + '_ {
 		self.entities.values().filter_map(|components| {
 			components
-				.get(Instance::type_path())
-				.or_else(|_| components.get("Instance"))
+				.get(components.key_of::<Instance>()?)
 				.ok()?
 				.as_map()
 				.ok()?

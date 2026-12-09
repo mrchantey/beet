@@ -297,6 +297,7 @@ pub mod prelude {
 	pub use crate::cross_log;
 	pub use crate::cross_log_error;
 	pub use crate::cross_log_noline;
+	pub use crate::def_id;
 	#[cfg(feature = "std")]
 	pub use crate::dir;
 	pub use crate::fwd_path;

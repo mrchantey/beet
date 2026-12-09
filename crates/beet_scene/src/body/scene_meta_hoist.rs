@@ -19,11 +19,15 @@ use core::any::TypeId;
 /// never the meta of the scene it was edited from.
 pub struct SceneMetaHoist<'a> {
 	types: &'a AppTypeRegistry,
+	def_ids: &'a DefIds,
 }
 
 impl<'a> SceneMetaHoist<'a> {
-	/// A hoist over the types of `types`.
-	pub fn new(types: &'a AppTypeRegistry) -> Self { Self { types } }
+	/// A hoist over the types of `types`, each keyed by its def id in
+	/// `def_ids`.
+	pub fn new(types: &'a AppTypeRegistry, def_ids: &'a DefIds) -> Self {
+		Self { types, def_ids }
+	}
 
 	/// The scene record of `body`, the document at `path`, every reference in
 	/// it package absolute already: the scene meta and its [`Imports`], with
@@ -70,8 +74,10 @@ impl<'a> SceneMetaHoist<'a> {
 		path: &FwdPath,
 	) -> Result<EntityBodyRecord> {
 		let registry = self.types.read();
+		let def_ids = self.def_ids;
 		let mut world = World::new();
 		world.insert_resource(self.types.clone());
+		world.insert_resource(def_ids.clone());
 		let keys = EntityKeys::new(body.entities.keys().cloned());
 		let entities = body
 			.entities
@@ -85,14 +91,11 @@ impl<'a> SceneMetaHoist<'a> {
 
 		// the hierarchy first, so a meta component's hooks find its parents
 		for (key, entity_body) in &body.entities {
-			let parent = entity_body.iter().find_map(|(name, value)| {
-				DynamicTemplate::registration(&registry, name)
-					.filter(|registration| {
-						registration.type_info().is::<ChildOf>()
-					})
-					.and_then(|_| EntityKey::of_reference(value))
-					.and_then(|parent| entities.get(&parent))
-			});
+			let parent = entity_body
+				.key_of::<ChildOf>()
+				.and_then(|name| entity_body.get(name).ok())
+				.and_then(EntityKey::of_reference)
+				.and_then(|parent| entities.get(&parent));
 			if let Some(parent) = parent {
 				world.entity_mut(entities[key]).insert(ChildOf(*parent));
 			}
@@ -107,7 +110,7 @@ impl<'a> SceneMetaHoist<'a> {
 		for (key, entity_body) in &body.entities {
 			for (name, value) in entity_body.iter() {
 				let Some(registration) =
-					DynamicTemplate::registration(&registry, name)
+					def_ids.resolve_key(&registry, name)?
 				else {
 					continue;
 				};
@@ -149,7 +152,7 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 
 		let meta = world.spawn_empty().id();
-		let held = Self::held(&registry, body);
+		let held = Self::held(body);
 		let read = |key: &EntityKey,
 		            type_id: TypeId|
 		 -> Result<Option<Box<dyn Reflect>>> {
@@ -157,10 +160,10 @@ impl<'a> SceneMetaHoist<'a> {
 				return None.xok();
 			};
 			for (name, value) in entity.iter() {
-				let Some(registration) = DynamicTemplate::registration(
-					&registry, name,
-				)
-				.filter(|registration| registration.type_id() == type_id) else {
+				let Some(registration) = def_ids
+					.resolve_key(&registry, name)?
+					.filter(|registration| registration.type_id() == type_id)
+				else {
 					continue;
 				};
 				return keys
@@ -206,12 +209,12 @@ impl<'a> SceneMetaHoist<'a> {
 	fn imports(&self, body: &SceneBody, path: &FwdPath) -> Result<Imports> {
 		let registry = self.types.read();
 		let keys = EntityKeys::new(body.entities.keys().cloned());
-		let held = Self::held(&registry, body);
+		let held = Self::held(body);
 		let mut imports = Imports::default();
 		for (key, entity) in body.entities.iter() {
 			let kind = match (
-				Self::holds::<LoadRoot>(&registry, entity),
-				Self::holds::<Preload>(&registry, entity),
+				entity.key_of::<LoadRoot>().is_some(),
+				entity.key_of::<Preload>().is_some(),
 			) {
 				(true, true) => ImportKind::Preload,
 				(true, false) => ImportKind::Lazy,
@@ -219,7 +222,7 @@ impl<'a> SceneMetaHoist<'a> {
 			};
 			for (name, value) in entity.iter() {
 				let Some(registration) =
-					DynamicTemplate::registration(&registry, name)
+					self.def_ids.resolve_key(&registry, name)?
 				else {
 					continue;
 				};
@@ -264,35 +267,23 @@ impl<'a> SceneMetaHoist<'a> {
 	/// The key of every entity under a [`Prefab`], a `<template>`, whose
 	/// content renders apart from the document, as a clone per instance, and whose
 	/// rows scope their own reads.
-	pub(crate) fn held(
-		registry: &TypeRegistry,
-		body: &SceneBody,
-	) -> HashSet<EntityKey> {
+	pub(crate) fn held(body: &SceneBody) -> HashSet<EntityKey> {
 		let parents = body
 			.entities
 			.iter()
 			.filter_map(|(key, entity)| {
 				entity
-					.iter()
-					.find_map(|(name, value)| {
-						DynamicTemplate::registration(registry, name)
-							.filter(|registration| {
-								registration.type_info().is::<ChildOf>()
-									|| registration
-										.type_info()
-										.is::<AttributeOf>()
-							})
-							.and_then(|_| EntityKey::of_reference(value))
-					})
+					.key_of::<ChildOf>()
+					.or_else(|| entity.key_of::<AttributeOf>())
+					.and_then(|name| entity.get(name).ok())
+					.and_then(EntityKey::of_reference)
 					.map(|parent| (key.clone(), parent))
 			})
 			.collect::<HashMap<_, _>>();
 		let prefabs = body
 			.entities
 			.iter()
-			.filter(|(_, entity)| {
-				SceneMetaHoist::holds::<Prefab>(registry, entity)
-			})
+			.filter(|(_, entity)| entity.key_of::<Prefab>().is_some())
 			.map(|(key, _)| key.clone())
 			.collect::<HashSet<_>>();
 		body.entities
@@ -318,18 +309,19 @@ impl<'a> SceneMetaHoist<'a> {
 	/// Errors when a `T` does not read as one.
 	pub fn components<T: 'static + Clone>(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		body: &SceneBody,
 	) -> Result<Vec<(EntityKey, T)>> {
 		let keys = EntityKeys::new(body.entities.keys().cloned());
 		let mut found = Vec::new();
 		for (key, entity) in body.entities.iter() {
 			for (name, value) in entity.iter() {
-				let Some(registration) = DynamicTemplate::registration(
-					registry, name,
-				)
-				.filter(|registration| {
-					registration.type_id() == TypeId::of::<T>()
-				}) else {
+				let Some(registration) = def_ids
+					.resolve_key(registry, name)?
+					.filter(|registration| {
+						registration.type_id() == TypeId::of::<T>()
+					})
+				else {
 					continue;
 				};
 				let reflected =
@@ -353,11 +345,12 @@ impl<'a> SceneMetaHoist<'a> {
 	/// Errors when a reference climbs above the package.
 	pub fn instances(
 		registry: &TypeRegistry,
+		def_ids: &DefIds,
 		body: &SceneBody,
 		path: &FwdPath,
 	) -> Result<Vec<BodyInstance>> {
-		let bindings = Self::components::<FieldRef>(registry, body)?;
-		Self::components::<Instance>(registry, body)?
+		let bindings = Self::components::<FieldRef>(registry, def_ids, body)?;
+		Self::components::<Instance>(registry, def_ids, body)?
 			.into_iter()
 			.map(|(key, instance)| {
 				let prefix = format!("{key}/@");
@@ -379,7 +372,7 @@ impl<'a> SceneMetaHoist<'a> {
 	}
 
 	/// The frontmatter of `record`, each component with [`Frontmatter`] type
-	/// data keyed by NSID, which a [`SceneRef`] copies so a lister of a
+	/// data keyed by def id, which a [`SceneRef`] copies so a lister of a
 	/// package's documents fetches no scene.
 	pub fn frontmatter(
 		registry: &TypeRegistry,
@@ -396,18 +389,6 @@ impl<'a> SceneMetaHoist<'a> {
 			meta.insert(nsid.as_str(), Value::from(value.clone()));
 		}
 		meta
-	}
-
-	/// Whether `entity` holds a `T`, by any name a body writes it under.
-	pub fn holds<T: 'static>(
-		registry: &TypeRegistry,
-		entity: &EntityBody,
-	) -> bool {
-		entity.iter().any(|(name, _)| {
-			DynamicTemplate::registration(registry, name).is_some_and(
-				|registration| registration.type_id() == TypeId::of::<T>(),
-			)
-		})
 	}
 
 	/// The components of `entity` as a record of `collection`, each keyed by
@@ -454,7 +435,7 @@ impl<'a> SceneMetaHoist<'a> {
 				reflected.as_partial_reflect(),
 				registry,
 			))?;
-			record.insert_value(def.nsid().clone(), value.try_into()?);
+			record.insert_value(def.def().clone(), value.try_into()?);
 		}
 		record.xok()
 	}

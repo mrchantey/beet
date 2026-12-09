@@ -71,7 +71,8 @@ impl Lowering<'_> {
 		key: &EntityKey,
 		_component: &T,
 	) -> Result {
-		self.entity(key).insert(T::type_path(), Value::map());
+		self.entity(key)
+			.insert(DefId::of::<T>().as_str(), Value::map());
 		Ok(())
 	}
 
@@ -119,14 +120,18 @@ impl Lowering<'_> {
 	}
 
 	/// Lower an uppercase tag: a component, a template or a resource, else a
-	/// name held as nothing registered it.
+	/// name held as nothing registered it. A tag resolves as a body key does
+	/// ([`DefIds::resolve_key`]), so an invocation built from a def id, ie a
+	/// `Layout::of::<T>()`, lowers as its short name would.
 	fn named(&mut self, el: &BsxElement, key: &EntityKey) -> Result {
-		let Some((registration, kind)) =
-			reflect_ext::carried_registration_by_name(self.types, &el.tag)
-				.and_then(|registration| {
-					NameKind::of(registration)
-						.map(|kind| (registration.clone(), kind))
-				})
+		let Some((registration, kind)) = self
+			.parsers
+			.def_ids()
+			.resolve_key(self.types, &el.tag)?
+			.and_then(|registration| {
+				NameKind::of(registration)
+					.map(|kind| (registration.clone(), kind))
+			})
 		else {
 			return self.unregistered(el, key);
 		};
@@ -170,8 +175,8 @@ impl Lowering<'_> {
 			Some(named) => self.values().named_value(named, registration)?,
 			None => self.attributes_value(el, registration)?,
 		};
-		self.entity(key)
-			.insert(registration.type_info().type_path(), value);
+		let name = self.key(registration)?;
+		self.entity(key).insert(name, value);
 		for attr in el.plain_attributes().filter(|attr| !is_prop(attr)) {
 			self.html_attribute(attr, key)?;
 		}
@@ -211,8 +216,8 @@ impl Lowering<'_> {
 				self.attributes_value(el, registration)?
 			}
 		};
-		self.entity(key)
-			.insert(registration.type_info().type_path(), value);
+		let name = self.key(registration)?;
+		self.entity(key).insert(name, value);
 		self.spreads(el, key)
 	}
 
@@ -254,9 +259,11 @@ impl Lowering<'_> {
 		if let Some(holds) = holds {
 			self.hold_children(el, holds, &mut value)?;
 		}
-		self.entity(key).insert(info.type_path(), value);
+		let component =
+			self.parsers.def_ids().of(self.types, info.type_id())?;
+		self.entity(key).insert(component.as_str(), value);
 		if registration.data::<ReflectFromElement>().is_none() {
-			self.field_bindings(el, key)?;
+			self.field_bindings(el, key, component)?;
 		}
 		for (prop, binding) in bound_props {
 			self.prop_binding(key, &prop, &binding)?;
@@ -371,7 +378,12 @@ impl Lowering<'_> {
 	/// components and a [`ReflectFieldRef`] naming the component's field, so
 	/// the two sync both ways. An entity carries one such binding, the first
 	/// owning it.
-	fn field_bindings(&mut self, el: &BsxElement, key: &EntityKey) -> Result {
+	fn field_bindings(
+		&mut self,
+		el: &BsxElement,
+		key: &EntityKey,
+		component: DefId,
+	) -> Result {
 		let Some((attr, binding)) =
 			el.plain_attributes().find_map(|attr| match &attr.value {
 				AttrValue::Expr(ValueExpr::Binding(binding)) => {
@@ -389,7 +401,6 @@ impl Lowering<'_> {
 			);
 		}
 		self.binding(binding, key, None)?;
-		let component = el.tag.rsplit("::").next().unwrap_or(&el.tag);
 		self.insert(key, &ReflectFieldRef::new(component, attr.key.as_str()))
 	}
 

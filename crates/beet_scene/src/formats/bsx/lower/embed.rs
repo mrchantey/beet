@@ -5,7 +5,6 @@ use crate::body::KeySentinels;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::entity::EntityMapper;
-use bevy::reflect::TypePath;
 
 impl Lowering<'_> {
 	/// `embedded` read in its format against the registry this lowers with,
@@ -89,20 +88,25 @@ impl Lowering<'_> {
 		name: &str,
 		value: &Value,
 	) -> Result<Value> {
-		if [ChildOf::type_path(), AttributeOf::type_path()].contains(&name) {
+		if [DefId::of::<ChildOf>(), DefId::of::<AttributeOf>()]
+			.iter()
+			.any(|def| def.as_str() == name)
+		{
 			return match EntityKey::of_reference(value) {
 				Some(source) => graft.key(&source)?.reference().xok(),
 				None => value.clone().xok(),
 			};
 		}
-		let Some((registration, map_entities)) = DynamicTemplate::registration(
-			self.types, name,
-		)
-		.and_then(|registration| {
-			registration
-				.data::<ReflectMapEntities>()
-				.map(|map_entities| (registration, map_entities))
-		}) else {
+		let Some((registration, map_entities)) = self
+			.parsers
+			.def_ids()
+			.resolve_key(self.types, name)?
+			.and_then(|registration| {
+				registration
+					.data::<ReflectMapEntities>()
+					.map(|map_entities| (registration, map_entities))
+			})
+		else {
 			return value.clone().xok();
 		};
 		let keys = EntityKeys::new(graft.body.entities.keys().cloned());

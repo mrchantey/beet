@@ -46,3 +46,23 @@ pub mod prelude {
 	#[cfg(all(feature = "beet_router", not(target_arch = "wasm32")))]
 	pub use crate::wasm::*;
 }
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_scene::prelude::*;
+
+	/// Every type this crate's plugins register is named by a def id of its
+	/// own.
+	#[beet_core::test]
+	fn names_every_stored_type_apart() {
+		test_ext::def_ids_apart((
+			AsyncPlugin,
+			ScenePlugin,
+			DocumentPlugin,
+			InfraPlugin,
+		))
+		.unwrap();
+	}
+}

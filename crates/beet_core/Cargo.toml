@@ -229,7 +229,8 @@ fs = [
 ]
 tokens = [
 	"serde",
-	"dep:beet_core_shared",
+	"beet_core_shared/std",
+	"beet_core_shared/tokens",
 	"dep:syn",
 	"dep:quote",
 	"dep:proc-macro2",
@@ -240,7 +241,8 @@ rsx = ["beet_core_macros/rsx"]
 
 [dependencies]
 beet_core_macros.workspace = true
-beet_core_shared = { workspace = true, optional = true }
+# the def id rule the `LexiconDef` derive and the runtime share
+beet_core_shared = { workspace = true }
 beet_async = { workspace = true, optional = true, default-features = false }
 inventory = { version = "0.3", optional = true }
 # Link-section test registration for bare-metal targets, where `inventory`'s

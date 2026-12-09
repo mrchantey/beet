@@ -200,7 +200,7 @@ impl RoutesDir {
 		within: &FwdPath,
 		meta: &Map,
 	) -> Result<Entity> {
-		let route_meta = match meta.get(RouteMeta::NSID.as_str()) {
+		let route_meta = match meta.get(RouteMeta::DEF.as_str()) {
 			Ok(value) => value.clone().into_serde::<RouteMeta>()?,
 			Err(_) => RouteMeta::default(),
 		}
@@ -218,7 +218,7 @@ impl RoutesDir {
 			RouteHidden,
 		));
 		for (nsid, value) in meta.iter() {
-			let nsid = Nsid::parse(nsid.as_str())?;
+			let nsid = DefId::parse(nsid.as_str())?;
 			// a component this binary does not register is left off, as an
 			// unregistered tag still serves its page
 			let Some(registration) =
@@ -631,7 +631,7 @@ mod test {
 		let title = |path: &str| {
 			linked.package().scenes().0[&FwdPath::new(path).unwrap()]
 				.meta
-				.get(DocMeta::NSID.as_str())
+				.get(DocMeta::DEF.as_str())
 				.ok()
 				.map(|value| value.clone().into_serde::<DocMeta>().unwrap())
 				.and_then(|meta| meta.title)

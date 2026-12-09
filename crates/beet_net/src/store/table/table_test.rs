@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// A row keyed by a string it carries, in a table it names itself.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct NamedRow {
 	/// The row's key.
 	pub key: String,
@@ -31,18 +31,19 @@ impl TableStoreRow for NamedRow {
 }
 
 /// A second table, to prove tables disjoint and batches spanning them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct OtherRow {
 	/// The row's key.
 	pub key: String,
 }
 
 impl TableStoreRow for OtherRow {
+	fn table_name() -> SmolStr { "other_rows".into() }
 	fn key(&self) -> TableKey { self.key.as_str().into() }
 }
 
 /// A row with a secondary index over two of its fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct IndexedRow {
 	/// The row's key.
 	pub key: String,
@@ -52,7 +53,10 @@ pub struct IndexedRow {
 	pub rank: i64,
 }
 
+/// A plain table rather than a collection, so its rows hold any value, a
+/// float beyond the data model's included.
 impl TableStoreRow for IndexedRow {
+	fn table_name() -> SmolStr { "indexed_rows".into() }
 	fn key(&self) -> TableKey { self.key.as_str().into() }
 	fn indexes() -> Vec<TableIndex> {
 		vec![
@@ -63,7 +67,7 @@ impl TableStoreRow for IndexedRow {
 }
 
 /// A record body, a float among its fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct Note {
 	/// The note's text.
 	pub text: String,
@@ -76,7 +80,7 @@ impl AtprotoRecord for Note {
 }
 
 /// A record body naming another collection than its own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 pub struct Mislabeled {
 	#[serde(rename = "$type")]
 	/// The collection it claims.
@@ -771,21 +775,24 @@ async fn atomic_apply(store: &TableStore) {
 /// Two structs of one shape, told apart by their type tag alone.
 #[cfg(feature = "std")]
 mod shapes {
+	use beet_core::prelude::*;
 	use serde::Deserialize;
 	use serde::Serialize;
 	/// A point.
-	#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+	#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
 	pub struct Point {
 		pub x: i64,
 		pub y: i64,
 	}
-	/// A second module's `Point`, its full path the only difference.
+	/// A second module's type of the same shape, its def id the only
+	/// difference.
 	pub mod other {
+		use beet_core::prelude::*;
 		use serde::Deserialize;
 		use serde::Serialize;
 		/// A point of the same shape.
-		#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-		pub struct Point {
+		#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TypePath)]
+		pub struct Spot {
 			pub x: i64,
 			pub y: i64,
 		}
@@ -799,7 +806,7 @@ mod shapes {
 async fn kv(store: &TableStore) {
 	use shapes::Point;
 	let kv = PackageKvStore::new(store.clone());
-	let key = |text: &str| Nsid::parse(text).unwrap();
+	let key = |text: &str| DefId::parse(text).unwrap();
 	let point = key("org.beet.test#point");
 	let count = key("org.beet.test#count");
 
@@ -827,19 +834,19 @@ async fn kv(store: &TableStore) {
 		.unwrap()
 		.xpect_eq(Some(bytes));
 
-	// a type tag is the full path, generics included, never the shape
+	// a type tag is the def id, generics included, never the shape
 	kv.put(&point, &Point { x: 1, y: 2 }).await.unwrap();
 	kv.get::<Point>(&point)
 		.await
 		.unwrap()
 		.xpect_eq(Some(Point { x: 1, y: 2 }));
-	kv.get::<shapes::other::Point>(&point)
+	kv.get::<shapes::other::Spot>(&point)
 		.await
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("org.beet.test#point")
-		.xpect_contains("shapes::Point")
-		.xpect_contains("other::Point");
+		.xpect_contains("org.beet.net#point")
+		.xpect_contains("org.beet.net#spot");
 	kv.get::<Value>(&point).await.unwrap_err();
 	kv.put(&samples, &vec![1u8, 2]).await.unwrap();
 	kv.get::<Vec<u16>>(&samples).await.unwrap_err();
@@ -850,13 +857,13 @@ async fn kv(store: &TableStore) {
 
 	// raw inspection names the tag, and decoding as another type is explicit
 	let entry = kv.get_entry(&point).await.unwrap().unwrap();
-	entry.r#type().clone().xpect_eq(KvEntry::type_of::<Point>());
+	entry.r#type().clone().xpect_eq(DefId::of::<Point>());
 	entry
 		.clone()
 		.into_value()
-		.into_serde::<shapes::other::Point>()
+		.into_serde::<shapes::other::Spot>()
 		.unwrap()
-		.xpect_eq(shapes::other::Point { x: 1, y: 2 });
+		.xpect_eq(shapes::other::Spot { x: 1, y: 2 });
 	kv.get_with_cid::<Point>(&point)
 		.await
 		.unwrap()

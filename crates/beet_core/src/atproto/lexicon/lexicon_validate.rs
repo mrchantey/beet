@@ -22,10 +22,10 @@ impl LexiconSet {
 		value: &Value,
 		path: &mut Vec<SmolStr>,
 	) -> Result {
-		if nsid == StrongRef::NSID.as_str() {
+		if nsid == StrongRef::DEF.as_str() {
 			let mut strong_ref = LexiconSet::default();
 			strong_ref.insert_value_schema(
-				&StrongRef::NSID,
+				&StrongRef::DEF,
 				&StrongRef::wire_schema(),
 			)?;
 			return strong_ref.validate_ref(nsid, value, path);

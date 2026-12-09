@@ -4,10 +4,10 @@ use crate::prelude::*;
 /// version of a record, where the [`AtUri`] alone names whatever sits at that
 /// address now. Goes stale the moment the record is written again.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect, LexiconDef)]
-#[lexicon_def(nsid = "com.atproto.repo.strongRef")]
+#[lexicon_def(def = "com.atproto.repo.strongRef")]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
-#[reflect(LexiconDef, @ValueSchema::reference(StrongRef::NSID))]
+#[reflect(LexiconDef, @ValueSchema::reference(StrongRef::DEF))]
 pub struct StrongRef {
 	/// The record's address.
 	pub uri: AtUri,

@@ -131,7 +131,11 @@ impl MapSchema {
 	) -> Result<Cow<'a, ValueSchema>> {
 		match self {
 			Self::Uniform { value } => Cow::Borrowed(value.as_ref()).xok(),
-			Self::Keyed => resolver.type_schema(key).map_err(|_| {
+			Self::Keyed => match DefId::parse(key) {
+				Ok(def) => resolver.type_schema(&def).ok(),
+				Err(_) => resolver.schema(key).map(Cow::Borrowed),
+			}
+			.ok_or_else(|| {
 				bevyhow!("no schema is registered under the key `{key}`")
 			}),
 		}
@@ -322,9 +326,9 @@ mod test {
 	async fn an_entry_key_falls_back_to_reflection() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct Health(u32);
+		struct BindingHealth(u32);
 		let mut types = bevy_reflect::TypeRegistry::default();
-		types.register::<Health>();
+		types.register::<BindingHealth>();
 		let registry = count_registry();
 		let resolver = SchemaResolver::new(&registry, &types);
 		let map = MapSchema::Keyed;
@@ -335,12 +339,15 @@ mod test {
 		)
 		.xpect_true();
 		matches!(
-			map.entry_schema(resolver, Health::type_path()).unwrap(),
+			map.entry_schema(resolver, DefId::of::<BindingHealth>().as_str())
+				.unwrap(),
 			Cow::Owned(ValueSchema::U64(_))
 		)
 		.xpect_true();
 		let mut wrong = Value::map();
-		wrong.insert(Health::type_path(), "full").unwrap();
+		wrong
+			.insert(DefId::of::<BindingHealth>().as_str(), "full")
+			.unwrap();
 		keyed_map()
 			.assert_valid_in(resolver, "map", &mut wrong)
 			.await

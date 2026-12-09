@@ -17,15 +17,16 @@ pub enum TemplateSource {
 	/// A document of the package the declaration is in, ie
 	/// `templates/Layout.bsx`.
 	Document(DocPath),
-	/// A rust `#[template]` by its type path, a document writing it short, ie
+	/// A rust `#[template]` by its def id, a document writing it short, ie
 	/// `AppShell`, registered with `app.install_types::<AppShell>()`.
+	/// Either resolves as a scene body's key does ([`DefIds::resolve_key`]).
 	Template(ReflectName),
 }
 
 impl TemplateSource {
-	/// The rust template `T`, by its type path.
+	/// The rust template `T`, by its def id.
 	pub fn of<T: BuildTemplate + TypePath>() -> Self {
-		Self::template(ReflectName::of::<T>())
+		Self::template(DefId::of::<T>().as_str())
 	}
 
 	/// The rust template named `template`. Prefer [`of`](Self::of), which
@@ -84,7 +85,7 @@ pub enum LoadedTemplate {
 		/// The scene.
 		prefab: Arc<InstancePrefab>,
 	},
-	/// A rust template by its type path.
+	/// A rust template by its def id or the name a document wrote.
 	Template(ReflectName),
 }
 

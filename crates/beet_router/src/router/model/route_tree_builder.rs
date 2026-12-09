@@ -118,21 +118,21 @@ mod test {
 	fn a_param_conflict_fails_the_build() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct PortNumber {
+		struct TreePortNumber {
 			port: u16,
 		}
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct PortName {
+		struct TreePortName {
 			port: String,
 		}
 		let mut world = World::new();
-		let root = world.spawn(SubtreeParams::new::<PortNumber>()).id();
+		let root = world.spawn(SubtreeParams::new::<TreePortNumber>()).id();
 		world.spawn((
 			ChildOf(root),
 			ActionMeta::of::<(), Request, Response>(),
 			PathPattern::new("serve").unwrap(),
-			RouteParams::new::<PortName>(),
+			RouteParams::new::<TreePortName>(),
 		));
 		world
 			.run_system_once_with::<_, _, Result, _>(RouteTree::rebuild, root)

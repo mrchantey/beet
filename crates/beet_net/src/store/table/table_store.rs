@@ -3,7 +3,6 @@ use alloc::sync::Arc;
 use beet_core::prelude::bevy_ecs::error::ErrorContext;
 use beet_core::prelude::*;
 use core::marker::PhantomData;
-use heck::ToSnakeCase;
 use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -608,26 +607,31 @@ impl<T: TableStoreRow> Table<T> {
 /// Types stored as rows of a [`Table`]: the table they live in, the key each
 /// row is addressed by, the indexes the table keeps, and the conversion to
 /// and from a [`Row`], by default through serde.
-pub trait TableStoreRow: TableContent {
-	/// The table this row type lives in, ie `youtube_likes`: by default the
-	/// snake case of the short type name, generics dropped, so `TableItem<u32>`
-	/// lives in `table_item`.
+pub trait TableStoreRow: TableContent + TypePath {
+	/// The table this row type lives in: by default the row type's collection
+	/// name, its [`DefId`] with the `#` written `.`, generic arguments
+	/// included, so `TableItem<u32>` lives in `org.beet.net.tableItemU32`.
 	fn table_name() -> SmolStr {
-		let name = TypeName::of::<Self>().short();
-		name.split_once('<')
-			.map_or(name.as_str(), |(base, _generics)| base)
-			.to_snake_case()
-			.into()
+		DefId::of::<Self>().collection().as_str().into()
 	}
 	/// The row's primary key.
 	fn key(&self) -> TableKey;
 	/// The secondary indexes the table keeps, none by default.
 	fn indexes() -> Vec<TableIndex> { Vec::new() }
-	/// This value as a row.
-	fn into_row(self) -> Result<Row> { Row::from_serde(&self) }
-	/// The value a row at `key` holds.
-	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
+	/// This value as a row, a record of its table's collection, so carrying
+	/// it as `$type` when the table is one.
+	fn into_row(self) -> Result<Row> {
+		let mut row = Row::from_serde(&self)?;
+		let table = Self::table_name();
+		if Nsid::parse(&table).is_ok() {
+			row.insert("$type", Value::Str(table));
+		}
+		row.xok()
+	}
+	/// The value a row at `key` holds, its `$type` dropped.
+	fn from_row(key: &TableKey, mut row: Row) -> Result<Self> {
 		let _ = key;
+		row.remove("$type");
 		row.into_serde()
 	}
 }
@@ -648,7 +652,7 @@ impl<T> TableContent for T where
 /// cid is the record's.
 impl<T> TableStoreRow for Rkeyed<T>
 where
-	T: TableContent + AtprotoRecord,
+	T: TableContent + TypePath + AtprotoRecord,
 {
 	fn table_name() -> SmolStr { T::COLLECTION.as_str().into() }
 	fn key(&self) -> TableKey { self.rkey().into() }
@@ -666,7 +670,7 @@ where
 /// A row of data with a TID key minted when it is made, so its table scans
 /// in creation order. Some services do not index nested values (DynamoDB),
 /// so a row whose fields must be indexed implements [`TableStoreRow`] itself.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, TypePath)]
 pub struct TableItem<T> {
 	/// The primary key, minted from the clock.
 	pub id: Tid,
@@ -687,6 +691,6 @@ impl<T> TableItem<T> {
 	}
 }
 
-impl<T: TableContent> TableStoreRow for TableItem<T> {
+impl<T: TableContent + TypePath> TableStoreRow for TableItem<T> {
 	fn key(&self) -> TableKey { self.id.into() }
 }

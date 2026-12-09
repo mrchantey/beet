@@ -13,9 +13,9 @@ use crate::prelude::*;
 ///
 /// - [`Name`](Self::Name), the one [`SchemaRegistry`] namespace, which holds
 ///   authored and reflect-derived schemas alike
-/// - [`TypePath`](Self::TypePath), a registered Rust type, resolved through the
-///   by-name registry first so a hand-authored schema can stand in for what
-///   reflection would derive
+/// - [`Def`](Self::Def), a registered Rust type by its [`DefId`], resolved
+///   through the by-name registry first so a hand-authored schema can stand
+///   in for what reflection would derive
 /// - [`Document`](Self::Document), a schema document in this document's own
 ///   package, resolved by **location** in the by-location index
 ///
@@ -65,8 +65,8 @@ pub enum SchemaRef {
 	/// A schema registered under this name in the [`SchemaRegistry`], the one
 	/// by-name namespace.
 	Name(SmolStr),
-	/// A registered Rust type, ie `bevy_color::color::Color`.
-	TypePath(SmolStr),
+	/// A registered Rust type by its def id, ie `org.beet.core#valueSchema`.
+	Def(DefId),
 	/// A schema document in this document's own package, resolved by location.
 	Document(DocPath),
 	/// The schema described by the value at this key of the nearest enclosing
@@ -79,7 +79,7 @@ impl SchemaRef {
 	pub fn as_str(&self) -> SmolStr {
 		match self {
 			Self::Name(name) => name.clone(),
-			Self::TypePath(path) => path.clone(),
+			Self::Def(def) => def.as_str().into(),
 			Self::Document(path) => path.as_str().into(),
 			Self::AtField(key) => key.clone(),
 		}
@@ -92,7 +92,7 @@ impl SchemaRef {
 	pub fn variant_name(&self) -> &'static str {
 		match self {
 			Self::Name(_) => "Name",
-			Self::TypePath(_) => "TypePath",
+			Self::Def(_) => "Def",
 			Self::Document(_) => "Document",
 			Self::AtField(_) => "AtField",
 		}
@@ -103,7 +103,7 @@ impl core::fmt::Display for SchemaRef {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			Self::Name(name) => write!(f, "{name}"),
-			Self::TypePath(path) => write!(f, "type `{path}`"),
+			Self::Def(def) => write!(f, "type `{def}`"),
 			Self::Document(path) => write!(f, "document `{path}`"),
 			Self::AtField(key) => write!(f, "the schema at `{key}`"),
 		}
@@ -116,9 +116,13 @@ impl ValueSchema {
 		Self::Ref(SchemaRef::Name(name.into()))
 	}
 
-	/// The schema of a registered Rust type, resolved at runtime.
+	/// The schema of a registered Rust type by its def id, resolved at
+	/// runtime.
+	///
+	/// # Panics
+	/// Panics when `T` names no def id, see [`DefId::of`].
 	pub fn type_ref<T: TypePath>() -> Self {
-		Self::Ref(SchemaRef::TypePath(SmolStr::new_static(T::type_path())))
+		Self::Ref(SchemaRef::Def(DefId::of::<T>()))
 	}
 
 	/// The schema held by the schema document at `path` of this document's own

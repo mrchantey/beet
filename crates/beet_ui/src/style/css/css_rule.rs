@@ -265,7 +265,7 @@ pub struct CssTokenMap {
 }
 
 impl CssTokenMap {
-	/// Registers a CSS resolver keyed on `T`'s type path.
+	/// Registers a CSS resolver keyed on `T`'s def id.
 	pub fn insert<T: 'static + Send + Sync + TypedTokenKey + AsCssRule>(
 		mut self,
 		token: T,
@@ -497,7 +497,7 @@ mod tests {
 		Bar.xinto::<Token>()
 			.key()
 			.to_string()
-			.xpect_eq("io.crates/beet_ui/style/css/css_rule/tests/Bar");
+			.xpect_eq("org.beet.ui#bar");
 	}
 
 	// the two combinators serialize with their css joiner: a space for

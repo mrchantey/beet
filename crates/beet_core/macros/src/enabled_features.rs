@@ -74,13 +74,7 @@ fn manifest_features() -> Result<(String, Vec<String>), String> {
 /// the features of the same crate it enables: an entry naming another crate's
 /// feature (`beet/web`) or a dependency (`dep:image`) is that crate's.
 fn manifest_graph() -> Result<(String, Vec<(String, Vec<String>)>), String> {
-	let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
-		.map_err(|err| format!("CARGO_MANIFEST_DIR: {err}"))?;
-	let manifest_path = format!("{manifest_dir}/Cargo.toml");
-	let manifest: toml::Table = std::fs::read_to_string(&manifest_path)
-		.map_err(|err| format!("{manifest_path}: {err}"))?
-		.parse()
-		.map_err(|err| format!("{manifest_path}: {err}"))?;
+	let (manifest_path, manifest) = manifest()?;
 	let mut graph = manifest
 		.get("features")
 		.and_then(toml::Value::as_table)
@@ -105,4 +99,61 @@ fn manifest_graph() -> Result<(String, Vec<(String, Vec<String>)>), String> {
 		.unwrap_or_default();
 	graph.sort();
 	Ok((manifest_path, graph))
+}
+
+/// Expands to the calling crate's declared lexicon authority as an
+/// `Option<&'static str>`, its manifest's `[package.metadata.beet] lexicon`.
+pub fn impl_crate_lexicon(input: TokenStream) -> TokenStream {
+	if !input.is_empty() {
+		return syn::Error::new(
+			Span::call_site(),
+			"crate_lexicon!() takes no arguments",
+		)
+		.into_compile_error();
+	}
+	match manifest_lexicon() {
+		Ok((manifest_path, lexicon)) => {
+			let lexicon = match lexicon {
+				Some(lexicon) => {
+					quote! { ::core::option::Option::Some(#lexicon) }
+				}
+				None => quote! { ::core::option::Option::None },
+			};
+			quote! {{
+				// tracks the manifest, so a declared lexicon re-expands
+				const _: &[u8] = include_bytes!(#manifest_path);
+				#lexicon
+			}}
+		}
+		Err(err) => {
+			syn::Error::new(Span::call_site(), err).into_compile_error()
+		}
+	}
+}
+
+/// The calling crate's manifest path and the lexicon authority it declares
+/// under `[package.metadata.beet] lexicon`, the one its types are named
+/// under in place of `org.beet.vnd.<crate>`.
+pub(crate) fn manifest_lexicon() -> Result<(String, Option<String>), String> {
+	let (manifest_path, manifest) = manifest()?;
+	let lexicon = manifest
+		.get("package")
+		.and_then(|package| package.get("metadata"))
+		.and_then(|metadata| metadata.get("beet"))
+		.and_then(|beet| beet.get("lexicon"))
+		.and_then(toml::Value::as_str)
+		.map(ToString::to_string);
+	Ok((manifest_path, lexicon))
+}
+
+/// The calling crate's manifest path and its parsed manifest.
+fn manifest() -> Result<(String, toml::Table), String> {
+	let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
+		.map_err(|err| format!("CARGO_MANIFEST_DIR: {err}"))?;
+	let manifest_path = format!("{manifest_dir}/Cargo.toml");
+	let manifest: toml::Table = std::fs::read_to_string(&manifest_path)
+		.map_err(|err| format!("{manifest_path}: {err}"))?
+		.parse()
+		.map_err(|err| format!("{manifest_path}: {err}"))?;
+	Ok((manifest_path, manifest))
 }

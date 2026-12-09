@@ -310,7 +310,7 @@ mod test {
 	#[beet_core::test]
 	async fn rows_survive_a_package_reload() {
 		let backend = BlobStore::temp();
-		let key = Nsid::parse("org.beet.test#count").unwrap();
+		let key = DefId::parse("org.beet.test#count").unwrap();
 		let mut world = (AsyncPlugin, StorePlugin).into_world();
 		for expected in [1, 2] {
 			let root = driver(&mut world);

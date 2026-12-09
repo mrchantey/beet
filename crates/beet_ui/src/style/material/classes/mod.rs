@@ -349,7 +349,7 @@ mod tests {
 		}
 		colors::token_map()
 			.keys()
-			.filter_map(|key| key.as_str().rsplit('/').next())
+			.map(|key| key.name())
 			.map(|role| role.to_kebab_case())
 			.filter(|role| classes.iter().any(|class| class == role))
 			.collect::<Vec<_>>()

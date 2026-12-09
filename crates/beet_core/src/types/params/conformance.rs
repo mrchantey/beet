@@ -746,17 +746,17 @@ fn nested_structs() {
 #[crate::test]
 fn newtypes_are_transparent() {
 	#[derive(Debug, PartialEq, Reflect)]
-	struct Label(String);
+	struct NewtypeLabel(String);
 	#[derive(Debug, PartialEq, Reflect)]
 	struct Newtypes {
-		label: Label,
-		labels: Vec<Label>,
+		label: NewtypeLabel,
+		labels: Vec<NewtypeLabel>,
 	}
 	parse::<Newtypes>("--label=x --labels=a --labels=b")
 		.unwrap()
 		.xpect_eq(Newtypes {
-			label: Label("x".into()),
-			labels: vec![Label("a".into()), Label("b".into())],
+			label: NewtypeLabel("x".into()),
+			labels: vec![NewtypeLabel("a".into()), NewtypeLabel("b".into())],
 		});
 }
 
@@ -827,7 +827,7 @@ fn value_params() {
 #[crate::test]
 fn apply_over_a_base() {
 	#[derive(Debug, PartialEq, Reflect)]
-	struct Config {
+	struct ApplyConfig {
 		host: String,
 		port: u16,
 		enabled: bool,
@@ -835,7 +835,7 @@ fn apply_over_a_base() {
 		timeout: Duration,
 		limit: Option<u32>,
 	}
-	let mut base = Config {
+	let mut base = ApplyConfig {
 		host: "preset".into(),
 		port: 8080,
 		enabled: true,
@@ -847,7 +847,7 @@ fn apply_over_a_base() {
 		.params
 		.apply(&mut base)
 		.unwrap();
-	base.xpect_eq(Config {
+	base.xpect_eq(ApplyConfig {
 		host: "localhost".into(),
 		port: 8080,
 		enabled: true,

@@ -690,7 +690,7 @@ fn color_scheme_script_emits_scheme_classes() {
 			.xpect_contains("prefers-color-scheme")
 			.xpect_contains("setColorScheme")
 			.xpect_contains("store:preferences:")
-			.xpect_contains(Theme::type_path());
+			.xpect_contains(DefId::of::<Theme>().as_str());
 	});
 }
 

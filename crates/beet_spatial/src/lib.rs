@@ -83,3 +83,23 @@ fn spatial_set_plugin(app: &mut App) {
 	app.configure_sets(Update, TickSet.after(PreTickSet))
 		.configure_sets(Update, PostTickSet.after(TickSet));
 }
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_action::prelude::*;
+	use beet_core::prelude::*;
+
+	/// Every type this crate's plugins register is named by a def id of its
+	/// own.
+	#[beet_core::test]
+	fn names_every_stored_type_apart() {
+		test_ext::def_ids_apart((
+			MinimalPlugins,
+			AsyncPlugin,
+			ActionPlugin,
+			BeetSpatialPlugins,
+		))
+		.unwrap();
+	}
+}

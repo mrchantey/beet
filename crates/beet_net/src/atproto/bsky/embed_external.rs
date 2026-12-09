@@ -12,19 +12,19 @@ pub struct EmbedExternal {
 
 impl EmbedExternal {
 	/// The def a post's `embed` union names this member by.
-	pub const NSID: Nsid = nsid!("app.bsky.embed.external");
+	pub const DEF: DefId = def_id!("app.bsky.embed.external");
 
 	/// The card for `external`.
 	pub fn new(external: External) -> Self { Self { external } }
 
 	/// This card as a member of a post's `embed` union.
 	pub fn into_union(self) -> Result<OpenUnion> {
-		OpenUnion::from_serde(Self::NSID, &self)
+		OpenUnion::from_serde(Self::DEF, &self)
 	}
 
 	/// The card `embed` holds, `None` when it is another kind of embed.
 	pub fn from_union(embed: &OpenUnion) -> Option<Self> {
-		(embed.r#type() == &Self::NSID)
+		(embed.r#type() == &Self::DEF)
 			.then(|| embed.clone().into_serde::<Self>().ok())
 			.flatten()
 	}

@@ -5,12 +5,12 @@ use beet_core::prelude::*;
 /// declaration is spawned.
 ///
 /// ```ignore
-/// <DynamicComponent name="guestbook.Visits" schema="u64"/>
+/// <DynamicComponent name="com.example.guestbook#visits" schema="u64"/>
 /// ```
 ///
 /// Minting vocabulary without recompiling is the point, so this is a component a
 /// scene keeps rather than a template that expands away: a scene that declares
-/// `guestbook.Visits` still declares it after a serde round trip.
+/// `com.example.guestbook#visits` still declares it after a serde round trip.
 ///
 /// The value is a [`Value`], the same thing a document field holds, so a runtime
 /// component carries whatever a document can: a count, a flag, a string, a list,
@@ -94,17 +94,30 @@ mod test {
 		let mut world = World::new();
 		let first = DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::Any,
 		)
 		.unwrap();
 		let second = DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::Any,
 		)
 		.unwrap();
 		first.xpect_eq(second);
+	}
+
+	/// The name is the key a scene stores the component under, so it is a
+	/// def id with a fragment.
+	#[beet_core::test]
+	fn a_name_is_a_def_id() {
+		let mut world = World::new();
+		for name in ["game.Health", "com.example.game"] {
+			DynamicComponents::register(&mut world, name, ValueSchema::Any)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains("a def id with a fragment");
+		}
 	}
 
 	/// The name is the identity, so two declarations disagreeing about what it
@@ -114,18 +127,18 @@ mod test {
 		let mut world = World::new();
 		DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::Any,
 		)
 		.unwrap();
 		DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::U64(default()),
 		)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("`game.Health` is already declared as Any");
+		.xpect_contains("`com.example.game#health` is already declared as Any");
 	}
 
 	#[beet_core::test]
@@ -133,13 +146,13 @@ mod test {
 		let mut world = World::new();
 		let health = DynamicComponents::register(
 			&mut world,
-			"game.Health",
+			"com.example.game#health",
 			ValueSchema::Any,
 		)
 		.unwrap();
 		let mana = DynamicComponents::register(
 			&mut world,
-			"game.Mana",
+			"com.example.game#mana",
 			ValueSchema::Any,
 		)
 		.unwrap();
@@ -149,9 +162,9 @@ mod test {
 	#[beet_core::test]
 	fn a_declaration_mints_its_component() {
 		let mut world = World::new();
-		world.spawn(DynamicComponent::new("game.Health"));
+		world.spawn(DynamicComponent::new("com.example.game#health"));
 		world.flush();
-		DynamicComponents::get(&world, "game.Health")
+		DynamicComponents::get(&world, "com.example.game#health")
 			.is_some()
 			.xpect_true();
 	}
@@ -162,11 +175,12 @@ mod test {
 	fn a_declaration_keeps_its_schema() {
 		let mut world = World::new();
 		world.spawn(
-			DynamicComponent::new("game.Health")
+			DynamicComponent::new("com.example.game#health")
 				.with_schema(ValueSchema::U64(default())),
 		);
 		world.flush();
-		let id = DynamicComponents::get(&world, "game.Health").unwrap();
+		let id =
+			DynamicComponents::get(&world, "com.example.game#health").unwrap();
 		DynamicComponents::schema_of(&world, id)
 			.cloned()
 			.unwrap()
@@ -177,13 +191,17 @@ mod test {
 	/// trip every script value takes.
 	fn round_trip(value: Value) -> Value {
 		let mut world = test_world();
-		DynamicComponents::register(&mut world, "game.Loot", ValueSchema::Any)
-			.unwrap();
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#loot",
+			ValueSchema::Any,
+		)
+		.unwrap();
 		let entity = world.spawn_empty().id();
 		WorldWrite::insert(
 			&mut world,
 			entity,
-			"game.Loot",
+			"com.example.game#loot",
 			value,
 			&ScriptConfig::default(),
 		)
@@ -191,7 +209,7 @@ mod test {
 		WorldRead::get(
 			&mut world,
 			entity,
-			"game.Loot",
+			"com.example.game#loot",
 			&ScriptConfig::default(),
 		)
 		.unwrap()
@@ -232,13 +250,17 @@ mod test {
 	#[beet_core::test]
 	fn cloning_an_entity_clones_the_value() {
 		let mut world = test_world();
-		DynamicComponents::register(&mut world, "game.Loot", ValueSchema::Any)
-			.unwrap();
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#loot",
+			ValueSchema::Any,
+		)
+		.unwrap();
 		let source = world.spawn_empty().id();
 		WorldWrite::insert(
 			&mut world,
 			source,
-			"game.Loot",
+			"com.example.game#loot",
 			value!(["sword"]),
 			&ScriptConfig::default(),
 		)
@@ -247,7 +269,7 @@ mod test {
 		WorldRead::get(
 			&mut world,
 			target,
-			"game.Loot",
+			"com.example.game#loot",
 			&ScriptConfig::default(),
 		)
 		.unwrap()

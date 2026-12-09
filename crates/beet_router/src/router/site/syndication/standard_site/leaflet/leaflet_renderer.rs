@@ -18,14 +18,14 @@ use beet_ui::prelude::*;
 pub struct LeafletRenderer;
 
 impl LexiconRenderer for LeafletRenderer {
-	fn nsid(&self) -> Nsid { LeafletContent::NSID }
+	fn def(&self) -> DefId { LeafletContent::DEF }
 
 	fn render(&mut self, cx: &mut RenderContext) -> Result<OpenUnion> {
 		let (request, root) = (cx.request, cx.entity);
 		let content = cx.world.with_state::<LeafletQuery, _>(|query| {
 			query.content(request, root)
 		})?;
-		OpenUnion::from_serde(LeafletContent::NSID, &content)
+		OpenUnion::from_serde(LeafletContent::DEF, &content)
 	}
 }
 
@@ -890,7 +890,7 @@ mod test {
 			world,
 			root,
 			&RequestParts::get("/blog/post"),
-			&LeafletContent::NSID,
+			&LeafletContent::DEF,
 		)
 	}
 
@@ -1240,7 +1240,7 @@ mod test {
 					Request::get(format!("/{slug}"))
 						.with_param("root", "content"),
 					async |live| {
-						live.render_lexicon(&LeafletContent::NSID).await
+						live.render_lexicon(&LeafletContent::DEF).await
 					},
 				)
 				.await

@@ -28,7 +28,7 @@ impl LeafletParser {
 }
 
 impl LexiconParser for LeafletParser {
-	fn nsid(&self) -> Nsid { self.def.nsid() }
+	fn def(&self) -> DefId { self.def.def() }
 
 	fn parse(&mut self, cx: LexiconParseContext) -> Result {
 		match self.def {
@@ -276,12 +276,12 @@ enum LeafletDef {
 	Iframe,
 }
 
-const TEXT: Nsid = nsid!("pub.leaflet.blocks.text");
-const IMAGE: Nsid = nsid!("pub.leaflet.blocks.image");
-const UNORDERED_LIST: Nsid = nsid!("pub.leaflet.blocks.unorderedList");
-const ORDERED_LIST: Nsid = nsid!("pub.leaflet.blocks.orderedList");
-const UNORDERED_LIST_ITEM: Nsid =
-	nsid!("pub.leaflet.blocks.unorderedList#listItem");
+const TEXT: DefId = def_id!("pub.leaflet.blocks.text");
+const IMAGE: DefId = def_id!("pub.leaflet.blocks.image");
+const UNORDERED_LIST: DefId = def_id!("pub.leaflet.blocks.unorderedList");
+const ORDERED_LIST: DefId = def_id!("pub.leaflet.blocks.orderedList");
+const UNORDERED_LIST_ITEM: DefId =
+	def_id!("pub.leaflet.blocks.unorderedList#listItem");
 
 impl LeafletDef {
 	const ALL: [Self; 14] = [
@@ -301,30 +301,30 @@ impl LeafletDef {
 		Self::Iframe,
 	];
 
-	fn nsid(self) -> Nsid {
+	fn def(self) -> DefId {
 		match self {
-			Self::Content => LeafletContent::NSID,
+			Self::Content => LeafletContent::DEF,
 			Self::LinearDocument => {
-				nsid!("pub.leaflet.pages.linearDocument")
+				def_id!("pub.leaflet.pages.linearDocument")
 			}
 			Self::Text => TEXT,
-			Self::Header => nsid!("pub.leaflet.blocks.header"),
+			Self::Header => def_id!("pub.leaflet.blocks.header"),
 			Self::Blockquote => {
-				nsid!("pub.leaflet.blocks.blockquote")
+				def_id!("pub.leaflet.blocks.blockquote")
 			}
-			Self::Code => nsid!("pub.leaflet.blocks.code"),
+			Self::Code => def_id!("pub.leaflet.blocks.code"),
 			Self::HorizontalRule => {
-				nsid!("pub.leaflet.blocks.horizontalRule")
+				def_id!("pub.leaflet.blocks.horizontalRule")
 			}
 			Self::UnorderedList => UNORDERED_LIST,
 			Self::OrderedList => ORDERED_LIST,
 			Self::UnorderedListItem => UNORDERED_LIST_ITEM,
 			Self::OrderedListItem => {
-				nsid!("pub.leaflet.blocks.orderedList#listItem")
+				def_id!("pub.leaflet.blocks.orderedList#listItem")
 			}
 			Self::Image => IMAGE,
-			Self::Website => nsid!("pub.leaflet.blocks.website"),
-			Self::Iframe => nsid!("pub.leaflet.blocks.iframe"),
+			Self::Website => def_id!("pub.leaflet.blocks.website"),
+			Self::Iframe => def_id!("pub.leaflet.blocks.iframe"),
 		}
 	}
 }
@@ -528,7 +528,7 @@ fn spawn_attribute(
 }
 
 /// How many members of def `nsid` `value` holds, at any depth.
-fn count_members(value: &Value, nsid: &Nsid) -> usize {
+fn count_members(value: &Value, nsid: &DefId) -> usize {
 	match value {
 		Value::Map(map) => {
 			let own = map
@@ -635,7 +635,7 @@ mod test {
 			world,
 			entity,
 			&RequestParts::get("/blog/post"),
-			&LeafletContent::NSID,
+			&LeafletContent::DEF,
 		)
 		.unwrap()
 	}

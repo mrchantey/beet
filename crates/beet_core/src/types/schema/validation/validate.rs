@@ -553,7 +553,7 @@ mod test {
 
 	#[derive(Reflect)]
 	#[allow(dead_code)]
-	struct UserProfile {
+	struct ValidUserProfile {
 		name: String,
 		age: u32,
 		email: Option<String>,
@@ -561,7 +561,7 @@ mod test {
 
 	#[derive(Reflect)]
 	#[allow(dead_code)]
-	enum Status {
+	enum ValidStatus {
 		Active,
 		Banned,
 		Pending(String),
@@ -569,7 +569,7 @@ mod test {
 
 	#[crate::test]
 	async fn validate_struct_missing_field() {
-		let schema = ValueSchema::of::<UserProfile>();
+		let schema = ValueSchema::of::<ValidUserProfile>();
 		let mut value = value!({
 			"name": "Alice",
 		});
@@ -580,7 +580,7 @@ mod test {
 
 	#[crate::test]
 	async fn validate_struct_ok() {
-		let schema = ValueSchema::of::<UserProfile>();
+		let schema = ValueSchema::of::<ValidUserProfile>();
 		let mut value = value!({
 			"name": "Alice",
 			"age": 30u64,
@@ -591,7 +591,7 @@ mod test {
 
 	#[crate::test]
 	async fn validate_struct_wrong_type() {
-		let schema = ValueSchema::of::<UserProfile>();
+		let schema = ValueSchema::of::<ValidUserProfile>();
 		let mut value = value!({
 			"name": "Alice",
 			"age": "thirty",
@@ -619,7 +619,7 @@ mod test {
 
 	#[crate::test]
 	async fn validate_enum_unit() {
-		let schema = ValueSchema::of::<Status>();
+		let schema = ValueSchema::of::<ValidStatus>();
 		let mut value = value!("Active");
 		let errors = schema.validate(&mut value).await;
 		errors.is_empty().xpect_true();
@@ -627,7 +627,7 @@ mod test {
 
 	#[crate::test]
 	async fn validate_enum_unknown_variant() {
-		let schema = ValueSchema::of::<Status>();
+		let schema = ValueSchema::of::<ValidStatus>();
 		let mut value = value!("Nope");
 		let errors = schema.validate(&mut value).await;
 		errors.len().xpect_eq(1);
@@ -638,8 +638,8 @@ mod test {
 	/// bare variant name so reflect deserialization downstream succeeds.
 	#[crate::test]
 	async fn validate_enum_qualified_unit() {
-		let schema = ValueSchema::of::<Status>();
-		let mut value = value!("Status::Active");
+		let schema = ValueSchema::of::<ValidStatus>();
+		let mut value = value!("ValidStatus::Active");
 		schema.validate(&mut value).await.is_empty().xpect_true();
 		value.xpect_eq(value!("Active"));
 	}
@@ -648,7 +648,7 @@ mod test {
 	/// case and is normalized to the variant's own name.
 	#[crate::test]
 	async fn validate_enum_unit_by_case() {
-		let schema = ValueSchema::of::<Status>();
+		let schema = ValueSchema::of::<ValidStatus>();
 		let mut value = value!("active");
 		schema.validate(&mut value).await.is_empty().xpect_true();
 		value.xpect_eq(value!("Active"));
@@ -658,7 +658,7 @@ mod test {
 	async fn optional_field_accepts_null_or_value() {
 		// an `Option<String>` field validates a present string, a null, and an
 		// absent field, but rejects a wrong-typed present value.
-		let schema = ValueSchema::of::<UserProfile>();
+		let schema = ValueSchema::of::<ValidUserProfile>();
 		// present and well typed
 		schema
 			.validate(

@@ -97,7 +97,7 @@ ROUTE TREE  (persistent; RouteTree component lives on the root ancestor)
    │                                   │
 LAYOUT TREE  (ephemeral, detached, rebuilt per request)
   layout root  [PageRoot = self, LayoutContent ──► content]
-   ├─ head … <title>{ @entity:PageRoot::DocMeta.title }</title>   ◄── RouteHead
+   ├─ head … <title>{ @comp:PageRoot/DocMeta.title }</title>   ◄── RouteHead
    └─ body
        ├─ slot child  [Portal ──► content]    (content spliced in here at render)
        └─ RouteSidebar

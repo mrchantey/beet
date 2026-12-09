@@ -165,7 +165,7 @@ mod test {
 		};
 		let union =
 			OpenUnion::try_from(Value::parse_json(text).unwrap()).unwrap();
-		union.r#type().xpect_eq(StoreChange::NSID);
+		union.r#type().xpect_eq(StoreChange::DEF);
 		union
 			.fields()
 			.get("path")
@@ -344,11 +344,7 @@ mod test {
 		};
 		let (listed, read) = (listings(&counting), counting.calls(BlobOp::Get));
 		let edited = linked
-			.write_scene(
-				DocParsers::of(&world).types(),
-				&fwd_path!("Card.bsx"),
-				&body,
-			)
+			.write_scene(&DocParsers::of(&world), &fwd_path!("Card.bsx"), &body)
 			.await
 			.unwrap();
 		listings(&counting).xpect_eq(listed);

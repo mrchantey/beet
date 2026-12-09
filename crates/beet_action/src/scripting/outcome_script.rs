@@ -188,7 +188,7 @@ mod test {
 		run_leaf(
 			&mut world,
 			r#"{
-			const found = await world.entities("bevy_ecs::name::Name");
+			const found = await world.entities("org.beet.vnd.bevyecs#name");
 			await world.spawn({ "Name": "count:" + found.length });
 			}"#,
 		)
@@ -254,7 +254,7 @@ mod test {
 		let mut world = test_world();
 		DynamicComponents::register(
 			&mut world,
-			"game.Refused",
+			"com.example.game#refused",
 			ValueSchema::Any,
 		)
 		.unwrap();
@@ -266,7 +266,7 @@ mod test {
 			try {
 				await world.insert(entry, "Name", "bob");
 			} catch (err) {
-				await world.insert(entry, "game.Refused", err.message);
+				await world.insert(entry, "com.example.game#refused", err.message);
 			}
 			}"#,
 			// everything but the name, so the catch block can still record what
@@ -285,7 +285,7 @@ mod test {
 			.unwrap()
 			.as_str()
 			.xpect_eq("ada");
-		read_value(&mut world, entity, "game.Refused")
+		read_value(&mut world, entity, "com.example.game#refused")
 			.to_string()
 			.xpect_contains("may not write");
 	}
@@ -313,14 +313,18 @@ mod test {
 		.xpect_contains("no script may write");
 	}
 
-	/// A world with `game.Note` to record in and one named entity to work on.
+	/// A world with `com.example.game#note` to record in and one named entity to work on.
 	fn world_with(declarations: [(&str, ValueSchema); 1]) -> (World, Entity) {
 		let mut world = test_world();
 		for (name, schema) in declarations {
 			DynamicComponents::register(&mut world, name, schema).unwrap();
 		}
-		DynamicComponents::register(&mut world, "game.Note", ValueSchema::Any)
-			.unwrap();
+		DynamicComponents::register(
+			&mut world,
+			"com.example.game#note",
+			ValueSchema::Any,
+		)
+		.unwrap();
 		let entity = world.spawn(Name::new("ada")).id();
 		(world, entity)
 	}
@@ -330,46 +334,53 @@ mod test {
 	/// "the host said no".
 	#[beet_core::test]
 	async fn a_declared_schema_rejects_a_non_conforming_value() {
-		let (mut world, entity) =
-			world_with([("game.Health", ValueSchema::U64(default()))]);
+		let (mut world, entity) = world_with([(
+			"com.example.game#health",
+			ValueSchema::U64(default()),
+		)]);
 		run_leaf(
 			&mut world,
 			r#"{
 			const [entry] = await world.entities("Name");
-			await world.insert(entry, "game.Health", 3);
+			await world.insert(entry, "com.example.game#health", 3);
 			try {
-				await world.insert(entry, "game.Health", "three");
+				await world.insert(entry, "com.example.game#health", "three");
 			} catch (err) {
-				await world.insert(entry, "game.Note", err.message);
+				await world.insert(entry, "com.example.game#note", err.message);
 			}
 			}"#,
 		)
 		.await
 		.unwrap();
 		// the rejected value never reached the component's storage
-		read_value(&mut world, entity, "game.Health").xpect_eq(Value::Uint(3));
-		read_value(&mut world, entity, "game.Note")
+		read_value(&mut world, entity, "com.example.game#health")
+			.xpect_eq(Value::Uint(3));
+		read_value(&mut world, entity, "com.example.game#note")
 			.to_string()
-			.xpect_contains("`game.Health` does not accept this value");
+			.xpect_contains(
+				"`com.example.game#health` does not accept this value",
+			);
 	}
 
 	/// The default is genuinely inert: an undeclared component takes whatever a
 	/// document field can hold, exactly as it did before schemas existed.
 	#[beet_core::test]
 	async fn an_any_schema_accepts_everything() {
-		let (mut world, entity) = world_with([("game.Loot", ValueSchema::Any)]);
+		let (mut world, entity) =
+			world_with([("com.example.game#loot", ValueSchema::Any)]);
 		run_leaf(
 			&mut world,
 			r#"{
 			const [entry] = await world.entities("Name");
 			for (const value of [1, "sword", [1, 2], { held: true }, null]) {
-				await world.insert(entry, "game.Loot", value);
+				await world.insert(entry, "com.example.game#loot", value);
 			}
 			}"#,
 		)
 		.await
 		.unwrap();
-		read_value(&mut world, entity, "game.Loot").xpect_eq(Value::Null);
+		read_value(&mut world, entity, "com.example.game#loot")
+			.xpect_eq(Value::Null);
 	}
 
 	/// A schema the world has to resolve before it can decide, which is the
@@ -378,28 +389,32 @@ mod test {
 	#[beet_core::test]
 	async fn validates_against_a_schema_the_world_resolved() {
 		let (mut world, entity) = world_with([(
-			"game.Health",
-			ValueSchema::reference("game.HealthValue"),
+			"com.example.game#health",
+			ValueSchema::reference("com.example.game#healthValue"),
 		)]);
 		let mut registry = SchemaRegistry::default();
-		registry.insert("game.HealthValue", ValueSchema::U64(default()));
+		registry.insert(
+			"com.example.game#healthValue",
+			ValueSchema::U64(default()),
+		);
 		world.insert_resource(registry);
 		run_leaf(
 			&mut world,
 			r#"{
 			const [entry] = await world.entities("Name");
-			await world.insert(entry, "game.Health", 3);
+			await world.insert(entry, "com.example.game#health", 3);
 			try {
-				await world.insert(entry, "game.Health", "three");
+				await world.insert(entry, "com.example.game#health", "three");
 			} catch (err) {
-				await world.insert(entry, "game.Note", err.message);
+				await world.insert(entry, "com.example.game#note", err.message);
 			}
 			}"#,
 		)
 		.await
 		.unwrap();
-		read_value(&mut world, entity, "game.Health").xpect_eq(Value::Uint(3));
-		read_value(&mut world, entity, "game.Note")
+		read_value(&mut world, entity, "com.example.game#health")
+			.xpect_eq(Value::Uint(3));
+		read_value(&mut world, entity, "com.example.game#note")
 			.to_string()
 			.xpect_contains("does not accept this value");
 	}
@@ -408,21 +423,23 @@ mod test {
 	/// is the contract every write to it is checked against.
 	#[beet_core::test]
 	async fn reads_the_declared_schema() {
-		let (mut world, entity) =
-			world_with([("game.Health", ValueSchema::U64(default()))]);
+		let (mut world, entity) = world_with([(
+			"com.example.game#health",
+			ValueSchema::U64(default()),
+		)]);
 		run_leaf(
 			&mut world,
 			r#"{
 			const [entry] = await world.entities("Name");
-			const schema = await world.schema("game.Health");
-			await world.insert(entry, "game.Note", JSON.stringify(schema));
+			const schema = await world.schema("com.example.game#health");
+			await world.insert(entry, "com.example.game#note", JSON.stringify(schema));
 			}"#,
 		)
 		.await
 		.unwrap();
-		read_value(&mut world, entity, "game.Note")
+		read_value(&mut world, entity, "com.example.game#note")
 			.to_string()
-			.xpect_contains("game.Health")
+			.xpect_contains("com.example.game#health")
 			.xpect_contains("U64");
 	}
 
@@ -432,7 +449,7 @@ mod test {
 	#[beet_core::test]
 	async fn round_trips_numbers_through_a_script() {
 		let (mut world, entity) =
-			world_with([("game.Number", ValueSchema::Any)]);
+			world_with([("com.example.game#number", ValueSchema::Any)]);
 		run_leaf(
 			&mut world,
 			r#"{
@@ -440,15 +457,15 @@ mod test {
 			const sent = [0, -1, 1.5, 9007199254740992];
 			const seen = [];
 			for (const value of sent) {
-				await world.insert(entry, "game.Number", value);
-				seen.push(await world.get(entry, "game.Number"));
+				await world.insert(entry, "com.example.game#number", value);
+				seen.push(await world.get(entry, "com.example.game#number"));
 			}
-			await world.insert(entry, "game.Note", { sent, seen });
+			await world.insert(entry, "com.example.game#note", { sent, seen });
 			}"#,
 		)
 		.await
 		.unwrap();
-		let note = read_value(&mut world, entity, "game.Note");
+		let note = read_value(&mut world, entity, "com.example.game#note");
 		let note = note.as_map().unwrap();
 		note.get("seen")
 			.unwrap()
@@ -469,32 +486,34 @@ mod test {
 	/// back and written again land as the identical bytes.
 	#[beet_core::test]
 	async fn round_trips_bytes_through_a_script() {
-		let (mut world, entity) =
-			world_with([("game.Blob", ValueSchema::Bytes(default()))]);
+		let (mut world, entity) = world_with([(
+			"com.example.game#blob",
+			ValueSchema::Bytes(default()),
+		)]);
 		run_leaf(
 			&mut world,
 			r#"{
 			const [entry] = await world.entities("Name");
-			await world.insert(entry, "game.Blob", [1, 2, 3, 255]);
-			const read = await world.get(entry, "game.Blob");
-			await world.insert(entry, "game.Blob", read);
-			await world.insert(entry, "game.Note", read);
+			await world.insert(entry, "com.example.game#blob", [1, 2, 3, 255]);
+			const read = await world.get(entry, "com.example.game#blob");
+			await world.insert(entry, "com.example.game#blob", read);
+			await world.insert(entry, "com.example.game#note", read);
 			}"#,
 		)
 		.await
 		.unwrap();
-		read_value(&mut world, entity, "game.Blob")
+		read_value(&mut world, entity, "com.example.game#blob")
 			.xpect_eq(Value::Bytes(vec![1, 2, 3, 255]));
 		// what the script saw is the number list json can carry, which is what
 		// makes the destination-directed coercion necessary
-		read_value(&mut world, entity, "game.Note").xpect_eq(Value::List(
-			vec![
+		read_value(&mut world, entity, "com.example.game#note").xpect_eq(
+			Value::List(vec![
 				Value::Uint(1),
 				Value::Uint(2),
 				Value::Uint(3),
 				Value::Uint(255),
-			],
-		));
+			]),
+		);
 	}
 
 	/// A withheld global is absent rather than inert: `world: false` is what

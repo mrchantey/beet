@@ -147,7 +147,7 @@ impl SocialCards {
 			.with_resource_type::<ThemeTones>()
 			.with_resource_type::<PackageConfig>()
 			.with_value(ProvenanceValue::new(
-				"CardLayout::SLOT_Y",
+				"slotY",
 				&CardLayout::SLOT_Y.to_le_bytes(),
 			))
 	}
@@ -1492,7 +1492,9 @@ mod test {
 		settle(&mut world).await;
 		ensure(&mut world, cards, &store)
 			.await
-			.xpect_eq(Freshness::Revalued(ThemeTones::type_path().into()));
+			.xpect_eq(Freshness::Revalued(
+				DefId::of::<ThemeTones>().as_str().into(),
+			));
 	}
 
 	/// A page added since the set was derived is a source the document was

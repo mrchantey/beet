@@ -17,7 +17,7 @@ use crate::prelude::*;
 	serde(try_from = "BlobRefWire", into = "BlobRefWire")
 )]
 #[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
-#[reflect(LexiconDef, @ValueSchema::reference(BlobRef::NSID))]
+#[reflect(LexiconDef, @ValueSchema::reference(BlobRef::DEF))]
 pub struct BlobRef {
 	/// The blob's content id, under the raw codec.
 	pub cid: Cid,

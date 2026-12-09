@@ -136,6 +136,7 @@ fn apply_collection_edit(
 	values: Query<&Value>,
 	schemas: Option<Res<SchemaRegistry>>,
 	types: Option<Res<AppTypeRegistry>>,
+	def_ids: Option<Res<DefIds>>,
 	mut docs: DocumentQuery,
 	mut commands: Commands,
 ) -> Result {
@@ -159,8 +160,11 @@ fn apply_collection_edit(
 		}
 		(CollectionEdit::InsertKeyed, Some(key)) => {
 			let types = types.as_ref().map(|types| types.read());
-			let resolver =
-				super::resolver(schemas.as_deref(), types.as_deref());
+			let resolver = super::resolver(
+				schemas.as_deref(),
+				types.as_deref(),
+				def_ids.as_deref(),
+			);
 			let scene =
 				docs.field_value(entity, &whole_document(&button.field))?;
 			ResolvedEdit::Insert(
@@ -260,8 +264,12 @@ fn keyed_zero(
 		resolver.types(),
 		SceneEntities::position(&field.field_path.with_pushed(key)),
 	) {
-		(Ok(entities), Some(types), Some((source, relation))) => entities
-			.candidates(types, relation, source)?
+		(Ok(entities), Some(types), Some(position)) => entities
+			.candidates(
+				types,
+				&resolver.def_ids().cloned().unwrap_or_default(),
+				&position,
+			)?
 			.first()
 			.map(EntityKey::reference),
 		_ => None,

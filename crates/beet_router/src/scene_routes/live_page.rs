@@ -417,16 +417,16 @@ impl LivePage {
 			.xok()
 	}
 
-	/// Render the page as a member of the lexicon def `nsid` through
+	/// Render the page as a member of the lexicon def `def` through
 	/// [`LexiconRenderers::render`], answering this page's request, as
 	/// [`render`](Self::render) does a media type, so a publish step renders a
 	/// record's `content` off the same tree as its `textContent`.
-	pub async fn render_lexicon(&self, nsid: &Nsid) -> Result<OpenUnion> {
-		let (root, request, nsid) =
-			(self.root, self.request.clone(), nsid.clone());
+	pub async fn render_lexicon(&self, def: &DefId) -> Result<OpenUnion> {
+		let (root, request, def) =
+			(self.root, self.request.clone(), def.clone());
 		self.world
 			.with(move |world: &mut World| {
-				LexiconRenderers::render(world, root, &request, &nsid)
+				LexiconRenderers::render(world, root, &request, &def)
 			})
 			.await
 	}
@@ -745,7 +745,7 @@ mod test {
 		for root in ROOTS {
 			get(&mut world, router, post_at(root), MediaType::Json)
 				.await
-				.xpect_contains("DocMeta")
+				.xpect_contains(DefId::of::<DocMeta>().as_str())
 				.xpect_contains("Full Stack Bevy");
 		}
 		get(&mut world, router, at(POST, "content"), MediaType::Json)

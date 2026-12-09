@@ -229,7 +229,7 @@ impl IconSet {
 			.with_resource_type::<ThemeTones>()
 			.with_resource_type::<PackageConfig>()
 			.with_value(ProvenanceValue::new(
-				"IconSet::PNG_SIZES",
+				"pngSizes",
 				&self
 					.png_sizes()
 					.flat_map(u32::to_le_bytes)
@@ -864,7 +864,9 @@ mod test {
 		world.flush();
 		ensure(&mut world, entity, &store)
 			.await
-			.xpect_eq(Freshness::Revalued(ThemeTones::type_path().into()));
+			.xpect_eq(Freshness::Revalued(
+				DefId::of::<ThemeTones>().as_str().into(),
+			));
 	}
 
 	#[beet_core::test]

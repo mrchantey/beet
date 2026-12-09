@@ -99,6 +99,7 @@ impl ValueRebuild {
 pub(in crate::widgets) fn rebuild_value_widgets(
 	schemas: Option<Res<SchemaRegistry>>,
 	types: Option<Res<AppTypeRegistry>>,
+	def_ids: Option<Res<DefIds>>,
 	holders: Populated<
 		(Entity, &ValueRebuild, &Value, Option<&Children>),
 		Changed<Value>,
@@ -107,7 +108,11 @@ pub(in crate::widgets) fn rebuild_value_widgets(
 	mut commands: Commands,
 ) {
 	let types = types.as_ref().map(|types| types.read());
-	let resolver = super::resolver(schemas.as_deref(), types.as_deref());
+	let resolver = super::resolver(
+		schemas.as_deref(),
+		types.as_deref(),
+		def_ids.as_deref(),
+	);
 	for (entity, rebuild, value, children) in holders.iter() {
 		let next = (rebuild.keys)(value);
 		let children = children

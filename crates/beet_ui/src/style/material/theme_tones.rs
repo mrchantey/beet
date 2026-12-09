@@ -98,8 +98,6 @@ impl ThemePalette {
 #[derive(Debug, Clone, PartialEq, Component, Reflect, LexiconDef)]
 #[reflect(opaque)]
 #[reflect(Component, Default, Serialize, Derived, LexiconDef)]
-// a short stable path, since a derived file names its inputs by path
-#[type_path = "beet_ui"]
 pub struct ThemeTones(Vec<(ThemePalette, ThemeRamp)>);
 
 /// One palette's key color and its every tone.
@@ -328,7 +326,7 @@ mod test {
 			.resource::<AppTypeRegistry>()
 			.read()
 			.xmap(|registry| {
-				ReflectLexiconDef::nsid_of(&registry, core::any::TypeId::of::<ThemeTones>())
+				ReflectLexiconDef::def_of(&registry, core::any::TypeId::of::<ThemeTones>())
 			})
 			.unwrap();
 		ThemeTones::tokens()

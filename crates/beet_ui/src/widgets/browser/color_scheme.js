@@ -5,7 +5,7 @@
 // `LocalStorageStore` named `preferences` lays out its files (the key
 // `store:preferences:<path>`, the value base64), so a wasm runtime reads the
 // same document as an ordinary store file:
-// - `scene.json`: the scene body. The `scheme` of the `beet_ui::Theme` an
+// - `scene.json`: the scene body. The `scheme` of the `org.beet.ui#theme` an
 //   entity of it carries pins the scheme, `Light` or `Dark`; absent, the page
 //   follows the OS.
 // - `tones.css`: palette tones a palette editor derived from the theme keys it
@@ -27,7 +27,7 @@
 // Every change, a write in another tab included, dispatches
 // `beet-preferences` on `document`, and a change of the applied scheme, the
 // OS's included, `beet-color-scheme` with the `scheme` as its detail.
-// `LIGHT_SCHEME`, `DARK_SCHEME` and `THEME`, the theme's type path, are
+// `LIGHT_SCHEME`, `DARK_SCHEME` and `THEME`, the theme's def id, are
 // injected by the `ColorSchemeScript` widget.
 (function () {
 	const root = document.documentElement;

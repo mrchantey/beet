@@ -73,7 +73,11 @@ impl PackageLoader {
 	/// ## Errors
 	/// Errors when another process writes there.
 	pub fn writable_pds(source: &BlobStore) -> Result<Pds> {
-		Self::local_emulator(source).locked()?.xmap(Pds::new).xok()
+		let emulator = Self::local_emulator(source);
+		// a process lock is a std filesystem's, so a bare metal build has none
+		#[cfg(feature = "std")]
+		let emulator = emulator.locked()?;
+		Pds::new(emulator).xok()
 	}
 
 	/// The emulator a source directory's compiled form is laid out by.

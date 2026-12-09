@@ -1,1 +1,1 @@
-{"$type":"org.beet.scene#body","resources":{},"entities":{"0":{"bevy_ecs::name::Name":"root"},"1":{"beet_scene::body::scene_reflect::test::Health":3,"beet_scene::body::scene_reflect::test::Shield":{"strength":1.3},"bevy_ecs::hierarchy::ChildOf":"0"}}}
+{"$type":"org.beet.scene#body","resources":{},"entities":{"0":{"org.beet.vnd.bevyecs#name":"root"},"1":{"org.beet.scene#reflectHealth":3,"org.beet.scene#shield":{"strength":1.3},"org.beet.vnd.bevyecs#childOf":"0"}}}

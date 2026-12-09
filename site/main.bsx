@@ -39,7 +39,7 @@ this?" rather than one inferred from the process stage.
 
 ## Analytics, and what outlives it
 
-Every event is a row of the `analytics_event` table in the `events` Dynamo table the moment it happens, written by whichever process saw it, with nothing buffered, so the box and any other writer record at once and nothing is lost when one stops. The nightly job reduces each complete day to `analytics_rollup` rows in the same table, then moves each day older than thirty to the `archive` bucket as one SQLite file, `analytics/events/<date>.db`, before retiring its rows (stamped with the table's `ttl`, so Dynamo deletes them for free). The aggregates are the long history and the archives the raw one; nothing in the `archive` bucket expires.
+Every event is a row of the `org.beet.net.analyticsEvent` table in the `events` Dynamo table the moment it happens, written by whichever process saw it, with nothing buffered, so the box and any other writer record at once and nothing is lost when one stops. The nightly job reduces each complete day to `org.beet.net.analyticsRollup` rows in the same table, then moves each day older than thirty to the `archive` bucket as one SQLite file, `analytics/events/<date>.db`, before retiring its rows (stamped with the table's `ttl`, so Dynamo deletes them for free). The aggregates are the long history and the archives the raw one; nothing in the `archive` bucket expires.
 
 `<Route path="jobs">` hosts that job and the deployed `rollup` lambda is the only
 thing that boots it: the schedule invokes the function, the function's `bootstrap`

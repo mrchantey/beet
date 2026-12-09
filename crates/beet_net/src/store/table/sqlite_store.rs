@@ -666,15 +666,15 @@ mod test {
 		table.put(TableItem::new(7u32)).await.unwrap();
 		store
 			.execute(
-				"ALTER TABLE table_item ADD COLUMN data INTEGER \
+				"ALTER TABLE \"org.beet.net.tableItemU32\" ADD COLUMN data INTEGER \
 				 GENERATED ALWAYS AS (json_extract(json, '$.data')) VIRTUAL; \
-				 CREATE INDEX idx_table_item_data ON table_item (data)",
+				 CREATE INDEX idx_table_item_data ON \"org.beet.net.tableItemU32\" (data)",
 			)
 			.await
 			.unwrap();
 		store
 			.query(
-				"EXPLAIN QUERY PLAN SELECT count(*) FROM table_item \
+				"EXPLAIN QUERY PLAN SELECT count(*) FROM \"org.beet.net.tableItemU32\" \
 				 WHERE data = 7",
 			)
 			.await
@@ -699,13 +699,13 @@ mod test {
 			.unwrap();
 		store
 			.query(
-				"EXPLAIN QUERY PLAN SELECT key FROM indexed_row \
+				"EXPLAIN QUERY PLAN SELECT key FROM \"indexed_rows\" \
 				 ORDER BY json_extract(json, '$.\"rank\"'), key",
 			)
 			.await
 			.unwrap()
 			.xmap(|rows| format!("{rows:?}"))
-			.xpect_contains("indexed_row__by_rank")
+			.xpect_contains("indexed_rows__by_rank")
 			.xnot()
 			.xpect_contains("TEMP B-TREE");
 	}
@@ -722,7 +722,7 @@ mod test {
 			.execute(
 				"CREATE VIEW payloads AS \
 				 SELECT key, json_extract(json, '$.data') AS data \
-				 FROM table_item",
+				 FROM \"org.beet.net.tableItemU32\"",
 			)
 			.await
 			.unwrap();

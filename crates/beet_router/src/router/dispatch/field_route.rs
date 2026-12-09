@@ -64,7 +64,8 @@ pub fn FieldRoute(
 	/// The route path, eg `sign`.
 	#[prop]
 	path: String,
-	/// The document field, dotted for a nested one, eg `entries` or `user.name`.
+	/// The document field, a field path, eg `entries`, `user.name` or
+	/// `rows.[0]`.
 	#[prop]
 	field: String,
 	/// Which document operation to serve, spelled as the [`FieldVerb`] variant,
@@ -80,7 +81,10 @@ pub fn FieldRoute(
 			"`<FieldRoute>` needs both a `path` and a `field`, ie `<FieldRoute path=\"list\" field=\"entries\" verb=\"Read\"/>`"
 		);
 	}
-	let mut field_ref = FieldRef::new(FieldPath::new(field.split('.')));
+	let field = SceneAddress::parse(&field, AddressRoot::Value)?
+		.field()
+		.clone();
+	let mut field_ref = FieldRef::new(field);
 	if list {
 		field_ref = field_ref.with_init(Value::List(Vec::new()));
 	}

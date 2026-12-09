@@ -5,6 +5,7 @@ use crate::body::KeySentinels;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::reflect::TypePath;
+use bevy::reflect::TypeRegistration;
 use bevy::reflect::TypeRegistry;
 
 /// How a document's roots become its first entity.
@@ -127,14 +128,22 @@ impl<'a> Lowering<'a> {
 		}
 	}
 
-	/// Collect every `bx:ref` name, refusing a reserved one and a name two
-	/// elements declare.
+	/// Collect every `bx:ref` name, refusing one that is no identifier, a
+	/// reserved one and a name two elements declare.
 	fn collect_refs(nodes: &[BsxNode], refs: &mut HashSet<SmolStr>) -> Result {
 		for node in nodes {
 			let BsxNode::Element(element) = node else {
 				continue;
 			};
 			if let Some(name) = &element.key {
+				if !Self::is_ref_name(name) {
+					return Err(element.span.locate(bevyhow!(
+						"`bx:ref=\"{name}\"` is no identifier, since a ref is \
+						 a key in an address: a letter then letters, digits \
+						 and `_`, ie `{}`",
+						Self::nearest_ref_name(name)
+					)));
+				}
 				if ReservedRef::parse(name).is_some() {
 					return Err(element.span.locate(bevyhow!(
 						"`bx:ref=\"{name}\"` shadows a reserved ref name, reserved: {:?}",
@@ -153,11 +162,41 @@ impl<'a> Lowering<'a> {
 		Ok(())
 	}
 
+	/// Whether `name` is a `bx:ref` name, `[A-Za-z][A-Za-z0-9_]*`.
+	fn is_ref_name(name: &str) -> bool {
+		name.starts_with(|ch: char| ch.is_ascii_alphabetic())
+			&& name
+				.chars()
+				.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+	}
+
+	/// The `bx:ref` name nearest `name`: each other character as `_`, a
+	/// letter before one starting otherwise.
+	fn nearest_ref_name(name: &str) -> String {
+		let name = name
+			.chars()
+			.map(|ch| match ch.is_ascii_alphanumeric() || ch == '_' {
+				true => ch,
+				false => '_',
+			})
+			.collect::<String>();
+		match name.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+			true => name,
+			false => format!("r{name}"),
+		}
+	}
+
+	/// The key a registered type is written under, its def id.
+	pub fn key(&self, registration: &TypeRegistration) -> Result<SmolStr> {
+		self.parsers.def_ids().key(self.types, registration)
+	}
+
 	/// The literal values of this document, each `$name` resolved against its
 	/// `bx:ref`s.
 	pub fn values(&self) -> LiteralValues<'_> {
 		LiteralValues {
 			types: self.types,
+			def_ids: self.parsers.def_ids(),
 			references: self,
 		}
 	}
@@ -173,7 +212,7 @@ impl LiteralReferences for Lowering<'_> {
 			}
 			Some(ReservedRef::PageRoot | ReservedRef::Router) => bevybail!(
 				"`${name}` is resolved by a binding alone, ie \
-				`@entity:{name}::Type.field`"
+				`@comp:{name}/Type.field`"
 			),
 			None => {
 				if !self.refs.contains(name) {
@@ -232,7 +271,7 @@ impl Lowering<'_> {
 		let mut keys = KeySentinels::default();
 		let component = build(&mut keys);
 		let value = keys.keyed(Value::from_serde(&component)?)?;
-		self.entity(key).insert(T::type_path(), value);
+		self.entity(key).insert(DefId::of::<T>().as_str(), value);
 		Ok(())
 	}
 
@@ -271,7 +310,7 @@ impl Lowering<'_> {
 			None => Self::child_key(node, parent, counts)?,
 		};
 		let mut components = EntityBody::default();
-		components.insert(ChildOf::type_path(), parent.reference());
+		components.insert(DefId::of::<ChildOf>().as_str(), parent.reference());
 		self.push(key.clone(), components, node.span())?;
 		match (node, embedded) {
 			(_, Some(document)) => self.embedded(&document, &key)?,
@@ -355,7 +394,8 @@ impl Lowering<'_> {
 			key = EntityKey::parse(&format!("{owner}/@{name}.{index}"))?;
 		}
 		let mut attribute = EntityBody::default();
-		attribute.insert(AttributeOf::type_path(), owner.reference());
+		attribute
+			.insert(DefId::of::<AttributeOf>().as_str(), owner.reference());
 		for (name, value) in Map::from(components) {
 			attribute.insert(name, value);
 		}
@@ -453,7 +493,7 @@ mod test {
 	/// A verdict whose failing variant carries `()`, the shape of
 	/// beet_action's `Outcome`.
 	#[derive(Reflect, Clone, Debug, Default, PartialEq)]
-	enum Verdict {
+	enum LoweredVerdict {
 		#[default]
 		Pass,
 		Fail(()),
@@ -462,8 +502,8 @@ mod test {
 	/// A leaf holding a verdict, the shape of `EndWith<Outcome>`.
 	#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 	#[reflect(Component, Default)]
-	struct Leaf {
-		value: Verdict,
+	struct LoweredLeaf {
+		value: LoweredVerdict,
 	}
 
 	/// A reference its type's `map_entities` never visits, which would bind to
@@ -516,10 +556,43 @@ mod test {
 		BsxParser::body(&world, r#"<Identified name="a"/>"#)
 			.unwrap()
 			.entities[&EntityKey::ROOT]
-			.get(Identified::type_path())
+			.get(DefId::of::<Identified>().as_str())
 			.unwrap()
 			.clone()
 			.xpect_eq(value!({ "name": "a" }));
+	}
+
+	/// Nothing a body stores names a Rust type path: a registered component,
+	/// a child, an attribute and a binding are each keyed, or name their type,
+	/// by def id.
+	#[cfg(feature = "json")]
+	#[beet_core::test]
+	fn a_body_holds_no_type_path() {
+		let world = (ScenePlugin, DocumentPlugin).into_world();
+		{
+			let mut registry = world.resource::<AppTypeRegistry>().write();
+			registry.register::<Identified>();
+			registry.register::<PackageConfig>();
+		}
+		let body = BsxParser::body(
+			&world,
+			r#"<main class="card"><Identified name="a"/><p>{@res:PackageConfig.title}</p></main>"#,
+		)
+		.unwrap();
+		body.entities
+			.values()
+			.any(|entity| entity.contains_typed::<AttributeOf>())
+			.xpect_true();
+		body.to_bytes(MediaType::Json)
+			.unwrap()
+			.as_utf8()
+			.unwrap()
+			.xref()
+			.xpect_contains(DefId::of::<Identified>().as_str())
+			.xpect_contains(DefId::of::<ChildOf>().as_str())
+			.xpect_contains(DefId::of::<PackageConfig>().as_str())
+			.xnot()
+			.xpect_contains("::");
 	}
 
 	/// An option whose default is a value.
@@ -560,16 +633,16 @@ mod test {
 	/// the leaf's default, a pass.
 	#[beet_core::test]
 	fn an_attribute_spells_a_unit_carrying_variant() {
-		let (mut world, _) = build("<Leaf value=Fail/>");
+		let (mut world, _) = build("<LoweredLeaf value=Fail/>");
 		world
-			.query::<&Leaf>()
+			.query::<&LoweredLeaf>()
 			.single(&world)
 			.unwrap()
 			.value
 			.clone()
-			.xpect_eq(Verdict::Fail(()));
+			.xpect_eq(LoweredVerdict::Fail(()));
 		// a name the enum lacks is refused rather than defaulted
-		try_build("<Leaf value=Fial/>")
+		try_build("<LoweredLeaf value=Fial/>")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`Fial` names no unit variant");
@@ -590,7 +663,7 @@ mod test {
 			registry.register::<Bound>();
 			registry.register::<BoundPair>();
 			registry.register::<RequireCfg>();
-			registry.register::<Leaf>();
+			registry.register::<LoweredLeaf>();
 			registry.register::<Unmapped>();
 			registry.register::<Identified>();
 			registry.register::<Optional>();
@@ -867,7 +940,26 @@ mod test {
 			.xpect_contains("shadows a reserved ref name");
 	}
 
-	/// A body holds what a document says as data: its types by path, its
+	/// A ref is a key in an address, so it is an identifier, the error
+	/// naming the nearest one.
+	#[beet_core::test]
+	fn a_ref_is_an_identifier() {
+		for (name, nearest) in [
+			("my-ref", "my_ref"),
+			("a/b", "a_b"),
+			("2nd", "r2nd"),
+			("_x", "r_x"),
+		] {
+			try_build(&format!(r#"<main bx:ref="{name}"/>"#))
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(format!("`bx:ref=\"{name}\"` is no identifier"))
+				.xpect_contains(format!("ie `{nearest}`"));
+		}
+		try_build(r#"<main bx:ref="slider_2"/>"#).unwrap();
+	}
+
+	/// A body holds what a document says as data: its types by def id, its
 	/// fields as authored and no more, a reference its key.
 	#[beet_core::test]
 	fn lowers_to_data() {
@@ -883,7 +975,7 @@ mod test {
 		.unwrap();
 		let entity = &body.entities[&EntityKey::parse("0/p.0").unwrap()];
 		entity
-			.get(<Bound as bevy::reflect::TypePath>::type_path())
+			.get(DefId::of::<Bound>().as_str())
 			.unwrap()
 			.xpect_eq(Value::str("to"));
 		entity
@@ -901,7 +993,7 @@ mod test {
 	/// The resources of a spread or tag, the one patch over a live one.
 	#[derive(Debug, Default, Resource, Reflect)]
 	#[reflect(Default, Resource)]
-	struct Score {
+	struct LoweredScore {
 		value: i64,
 		kept: i64,
 	}
@@ -915,23 +1007,24 @@ mod test {
 			world
 				.resource::<AppTypeRegistry>()
 				.write()
-				.register::<Score>();
+				.register::<LoweredScore>();
 			world
 		};
-		for markup in
-			["<div {Score{value:42}}/>", "<div><Score value=42/></div>"]
-		{
+		for markup in [
+			"<div {LoweredScore{value:42}}/>",
+			"<div><LoweredScore value=42/></div>",
+		] {
 			let mut live = world();
-			live.insert_resource(Score { value: 1, kept: 2 });
+			live.insert_resource(LoweredScore { value: 1, kept: 2 });
 			let body = BsxParser::body(&live, markup).unwrap();
 			let root = live.spawn_template(body.clone()).unwrap().id();
-			live.resource::<Score>().value.xpect_eq(42);
-			live.resource::<Score>().kept.xpect_eq(2);
-			live.entity(root).get::<Score>().xpect_none();
+			live.resource::<LoweredScore>().value.xpect_eq(42);
+			live.resource::<LoweredScore>().kept.xpect_eq(2);
+			live.entity(root).get::<LoweredScore>().xpect_none();
 
 			let mut absent = world();
 			absent.spawn_template(body).unwrap();
-			absent.resource::<Score>().value.xpect_eq(42);
+			absent.resource::<LoweredScore>().value.xpect_eq(42);
 		}
 	}
 
@@ -984,7 +1077,7 @@ mod test {
 		)
 		.unwrap();
 		body.entities[&EntityKey::ROOT]
-			.get(<Link as bevy::reflect::TypePath>::type_path())
+			.get(DefId::of::<Link>().as_str())
 			.unwrap()
 			.xpect_eq(value!({ "href": "/docs" }));
 		let root = world.spawn_template(body).unwrap().id();
@@ -1048,7 +1141,7 @@ mod test {
 			|key: &str| &body.entities[&EntityKey::parse(key).unwrap()];
 		entity("0/Instance.0").get_typed::<Value>().xpect_err();
 		entity("0/Instance.0")
-			.get(<Instance as bevy::reflect::TypePath>::type_path())
+			.get(DefId::of::<Instance>().as_str())
 			.unwrap()
 			.xpect_eq(value!({
 				"document": "./Card",
@@ -1057,7 +1150,7 @@ mod test {
 		let bound = entity("0/Instance.0/@count");
 		// its sink names the instance, as the key a body holds for an entity
 		bound
-			.get(<FieldRef as bevy::reflect::TypePath>::type_path())
+			.get(DefId::of::<FieldRef>().as_str())
 			.unwrap()
 			.as_map()
 			.unwrap()

@@ -24,7 +24,7 @@ rsx = ["dep:proc-macro2-diagnostics"]
 custom_test_frameworks = []
 
 [dependencies]
-beet_core_shared.workspace = true
+beet_core_shared = { workspace = true, features = ["std", "tokens"] }
 syn.workspace = true
 quote.workspace = true
 proc-macro2.workspace = true

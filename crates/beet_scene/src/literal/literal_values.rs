@@ -31,21 +31,24 @@ impl LiteralReferences for NoReferences {
 pub struct LiteralValues<'a> {
 	/// The types names resolve against.
 	pub types: &'a TypeRegistry,
+	/// The def id each resolved type is keyed by.
+	pub def_ids: &'a DefIds,
 	/// What each `$name` references.
 	pub references: &'a dyn LiteralReferences,
 }
 
 impl<'a> LiteralValues<'a> {
 	/// Resolve against `types`, a `$name` referencing nothing.
-	pub fn new(types: &'a TypeRegistry) -> Self {
+	pub fn new(types: &'a TypeRegistry, def_ids: &'a DefIds) -> Self {
 		Self {
 			types,
+			def_ids,
 			references: &NoReferences,
 		}
 	}
 
 	/// `declarations` as the components of one entity, as markup's spreads on
-	/// it would be: a registered type under its full path in its serde form, a
+	/// it would be: a registered type under its def id in its serde form, a
 	/// name nothing registered as authored.
 	///
 	/// ## Errors
@@ -74,7 +77,7 @@ impl<'a> LiteralValues<'a> {
 			return (named.name.clone(), self.named_to_held(named)).xok();
 		};
 		(
-			SmolStr::new(registration.type_info().type_path()),
+			self.def_ids.key(self.types, registration)?,
 			self.named_value(named, registration)?,
 		)
 			.xok()

@@ -166,7 +166,8 @@ impl DocMeta {
 			name: parsers.metadata_type().as_str().into(),
 			fields: NamedFields::Struct(fields),
 		});
-		LiteralValues::new(&parsers.types().read()).declarations(declaration)
+		LiteralValues::new(&parsers.types().read(), parsers.def_ids())
+			.declarations(declaration)
 	}
 }
 

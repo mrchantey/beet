@@ -140,7 +140,7 @@ mod test {
 				.collect::<String>()
 				.as_str()
 				.xpect_contains(".beet-console-error")
-				.xpect_contains("var(--material-colors-error)");
+				.xpect_contains("var(--error)");
 		});
 	}
 
@@ -157,14 +157,14 @@ mod test {
 			.unwrap();
 		css.as_str()
 			.xpect_contains(".beet-console-panel")
-			.xpect_contains("font-family: var(--material-typography-typeface-mono)")
+			.xpect_contains("font-family: var(--typeface-mono)")
 			.xpect_contains("white-space: pre-wrap")
 			.xpect_contains("word-break: break-word")
 			.xpect_contains("max-height: 70vh")
 			.xpect_contains("overflow-y: auto")
 			.xpect_contains(".beet-console-error")
-			.xpect_contains("color: var(--material-colors-error)")
+			.xpect_contains("color: var(--error)")
 			.xpect_contains(".beet-console-info")
-			.xpect_contains("color: var(--material-colors-primary)");
+			.xpect_contains("color: var(--primary)");
 	}
 }

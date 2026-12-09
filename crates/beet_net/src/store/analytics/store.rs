@@ -3,8 +3,8 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The analytics tables of one [`TableStore`]: raw events in
-/// `analytics_event`, one row each, written as they happen with no buffer,
-/// and their daily aggregates in `analytics_rollup`.
+/// `org.beet.net.analyticsEvent`, one row each, written as they happen with no buffer,
+/// and their daily aggregates in `org.beet.net.analyticsRollup`.
 ///
 /// Every writer writes its own rows, so any number of processes record at
 /// once, a serverless one evicted without notice included, and nothing is

@@ -4,7 +4,6 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
-use bevy::ecs::reflect::AppTypeRegistry;
 
 /// Every scene in reach of one package, by its document's path: this
 /// package's own, and each dependency's its documents name, with the files
@@ -92,13 +91,13 @@ impl SceneSet {
 	/// Errors when a record's props or an instance's reference do not read.
 	pub fn edit_diagnostics(
 		&self,
-		types: &AppTypeRegistry,
+		parsers: &DocParsers,
 		edits: &Edits,
 		scenes: &Scenes,
 		read: &BTreeMap<FwdPath, SceneBody>,
 	) -> Result<BTreeMap<FwdPath, Vec<SmolStr>>> {
 		let schemas = self.schemas()?;
-		let registry = types.read();
+		let registry = parsers.types().read();
 		let resolver = SchemaResolver::new(&schemas, &registry);
 		let mut diagnostics = BTreeMap::<FwdPath, Vec<SmolStr>>::new();
 		for edited in edits.0.keys() {
@@ -107,9 +106,12 @@ impl SceneSet {
 			};
 			let cid = scene.body_cid()?;
 			for (user, body) in read {
-				for instance in
-					SceneMetaHoist::instances(&registry, body, user)?
-				{
+				for instance in SceneMetaHoist::instances(
+					&registry,
+					parsers.def_ids(),
+					body,
+					user,
+				)? {
 					if user != edited && instance.document != *edited {
 						continue;
 					}

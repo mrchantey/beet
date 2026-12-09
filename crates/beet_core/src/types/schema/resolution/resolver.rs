@@ -8,10 +8,12 @@ use bevy_reflect::TypeRegistry;
 ///
 /// [`SchemaRegistry`] is the one by-name namespace, authored and reflect-derived
 /// schemas alike, plus the by-location index a schema document registers into.
-/// Bevy's [`TypeRegistry`] is the reflect fallback a [`SchemaRef::TypePath`]
+/// Bevy's [`TypeRegistry`] is the reflect fallback a [`SchemaRef::Def`]
 /// resolves through, and the only place the schema layer meets reflection: the
 /// by-name registry answers first, so a hand-authored schema registered under a
-/// type path wins over what reflection would derive for it.
+/// def id wins over what reflection would derive for it. A def id resolves
+/// to its type through [`DefIds`], a world's own where
+/// [`with_def_ids`](Self::with_def_ids) gives one.
 ///
 /// Both borrows are optional, so [`SchemaResolver::default`] resolves no name
 /// and every name defers to [`ValueSchema::Any`], exactly as a schema still
@@ -21,6 +23,8 @@ use bevy_reflect::TypeRegistry;
 pub struct SchemaResolver<'a> {
 	schemas: Option<&'a SchemaRegistry>,
 	types: Option<&'a TypeRegistry>,
+	/// The def id of each of `types`, built on demand where absent.
+	def_ids: Option<&'a DefIds>,
 	/// The package a [`SchemaRef::Document`] resolves in, else whichever
 	/// package holds its path alone.
 	package: Option<&'a PackageKey>,
@@ -73,6 +77,7 @@ impl<'a> SchemaResolver<'a> {
 		Self {
 			schemas: Some(schemas),
 			types: Some(types),
+			def_ids: None,
 			package: None,
 			defer_documents: false,
 		}
@@ -104,11 +109,21 @@ impl<'a> SchemaResolver<'a> {
 		self
 	}
 
+	/// Add the def id index of the type registry, which a scene body's keys
+	/// resolve through.
+	pub fn with_def_ids(mut self, def_ids: &'a DefIds) -> Self {
+		self.def_ids = Some(def_ids);
+		self
+	}
+
 	/// The by-name registry, when this resolver has one.
 	pub fn registry(&self) -> Option<&'a SchemaRegistry> { self.schemas }
 
 	/// Bevy's type registry, when this resolver has one.
 	pub fn types(&self) -> Option<&'a TypeRegistry> { self.types }
+
+	/// The def id index of [`types`](Self::types), when this resolver has one.
+	pub fn def_ids(&self) -> Option<&'a DefIds> { self.def_ids }
 
 	/// The schema registered under `name`, following a chain of references to
 	/// the first schema that is not itself a reference.
@@ -143,19 +158,21 @@ impl<'a> SchemaResolver<'a> {
 	/// struct holding it can resolve, so it is bound before the walk descends
 	/// and loads here.
 	///
-	/// A [`TypePath`](SchemaRef::TypePath) resolves through the by-name
+	/// A [`Def`](SchemaRef::Def) resolves through the by-name
 	/// registry here rather than through reflection, because reflection builds
 	/// an owned schema and this hop borrows. The reflect fallback lives at the
 	/// declaration seam ([`ValueSchema::resolve`]), which returns one.
 	pub fn lookup(&self, schema_ref: &SchemaRef) -> SchemaLookup<'a> {
 		match schema_ref {
-			SchemaRef::Name(name) | SchemaRef::TypePath(name) => {
-				match self.schema(name) {
-					Some(schema) => SchemaLookup::Found(schema),
-					None if self.name_cycles(name) => SchemaLookup::Cyclic,
-					None => SchemaLookup::Loading,
-				}
-			}
+			SchemaRef::Name(name) => match self.schema(name) {
+				Some(schema) => SchemaLookup::Found(schema),
+				None if self.name_cycles(name) => SchemaLookup::Cyclic,
+				None => SchemaLookup::Loading,
+			},
+			SchemaRef::Def(def) => match self.schema(def.as_str()) {
+				Some(schema) => SchemaLookup::Found(schema),
+				None => SchemaLookup::Loading,
+			},
 			SchemaRef::Document(path) => match path.fwd_path() {
 				Ok(path) => self.lookup_document(&path, &mut Vec::new()),
 				Err(_) => SchemaLookup::Missing,
@@ -222,19 +239,22 @@ impl<'a> SchemaResolver<'a> {
 		self.lookup_document(path, &mut Vec::new()).found()
 	}
 
-	/// The schema of the registered Rust type at `path`: the by-name registry's,
-	/// borrowed, else the one reflection derives, owned.
-	pub fn type_schema(&self, path: &str) -> Result<Cow<'a, ValueSchema>> {
-		if let Some(schema) = self.schema(path) {
+	/// The schema of the registered Rust type `def` names: the by-name
+	/// registry's, borrowed, else the one reflection derives, owned.
+	pub fn type_schema(&self, def: &DefId) -> Result<Cow<'a, ValueSchema>> {
+		if let Some(schema) = self.schema(def.as_str()) {
 			return Cow::Borrowed(schema).xok();
 		}
-		self.types
-			.and_then(|types| types.get_with_type_path(path))
-			.ok_or_else(|| bevyhow!("type `{path}` is not registered"))?
-			.type_info()
-			.xmap(ValueSchema::from_type_info)
-			.xmap(Cow::<'a, ValueSchema>::Owned)
-			.xok()
+		match (self.types, self.def_ids) {
+			(Some(types), Some(def_ids)) => def_ids.find(types, def)?,
+			(Some(types), None) => DefIds::default().find(types, def)?,
+			(None, _) => None,
+		}
+		.ok_or_else(|| bevyhow!("type `{def}` is not registered"))?
+		.type_info()
+		.xmap(ValueSchema::from_type_info)
+		.xmap(Cow::<'a, ValueSchema>::Owned)
+		.xok()
 	}
 }
 
@@ -247,12 +267,12 @@ impl ValueSchema {
 	/// or a document still loading defers to [`ValueSchema::Any`], and so does
 	/// [`AtField`](SchemaRef::AtField), which only the struct holding it can
 	/// answer. A document missing or cyclic errors, never validating as `Any`,
-	/// and so does an unregistered [`TypePath`](SchemaRef::TypePath), a build
+	/// and so does an unregistered [`Def`](SchemaRef::Def), a build
 	/// mistake rather than a late arrival.
 	pub fn resolve(&self, resolver: SchemaResolver<'_>) -> Result<ValueSchema> {
 		match self {
-			Self::Ref(SchemaRef::TypePath(path)) => {
-				resolver.type_schema(path).map(Cow::into_owned)
+			Self::Ref(SchemaRef::Def(def)) => {
+				resolver.type_schema(def).map(Cow::into_owned)
 			}
 			Self::Ref(schema_ref) => match resolver.lookup(schema_ref) {
 				SchemaLookup::Found(schema) => schema.clone().xok(),
@@ -274,7 +294,7 @@ mod test {
 	use crate::prelude::*;
 
 	#[derive(Reflect)]
-	struct Count(#[allow(dead_code)] u32);
+	struct ResolverCount(#[allow(dead_code)] u32);
 
 	#[crate::test]
 	fn follows_a_reference_chain() {
@@ -305,11 +325,14 @@ mod test {
 	#[crate::test]
 	fn an_authored_schema_wins_over_reflection() {
 		let mut types = bevy_reflect::TypeRegistry::default();
-		types.register::<Count>();
+		types.register::<ResolverCount>();
 		let mut registry = SchemaRegistry::default();
-		registry.insert(Count::type_path(), ValueSchema::of::<i64>());
+		registry.insert(
+			DefId::of::<ResolverCount>().as_str(),
+			ValueSchema::of::<i64>(),
+		);
 		SchemaResolver::new(&registry, &types)
-			.type_schema(Count::type_path())
+			.type_schema(&DefId::of::<ResolverCount>())
 			.unwrap()
 			.into_owned()
 			.xpect_eq(ValueSchema::of::<i64>());
@@ -400,9 +423,9 @@ mod test {
 	#[crate::test]
 	fn an_unregistered_type_errors() {
 		SchemaResolver::default()
-			.type_schema("nope::Nope")
+			.type_schema(&def_id!("org.beet.nope#nope"))
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("nope::Nope");
+			.xpect_contains("org.beet.nope#nope");
 	}
 }

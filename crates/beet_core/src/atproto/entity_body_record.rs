@@ -4,7 +4,7 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
 /// An entity body in the protocol's data model, which is what a beet record
-/// is: components keyed by NSID rather than type path, written flat with the
+/// is: components keyed by [`DefId`] rather than type path, written flat with the
 /// collection as `$type`, every value an [`AtprotoValue`] so floats and bytes
 /// take the data model's forms.
 ///
@@ -27,7 +27,7 @@ use alloc::collections::BTreeMap;
 pub struct EntityBodyRecord {
 	collection: Nsid,
 	/// Sorted, so a body writes the same bytes whatever order it was built in.
-	components: BTreeMap<Nsid, AtprotoValue>,
+	components: BTreeMap<DefId, AtprotoValue>,
 }
 
 impl EntityBodyRecord {
@@ -52,29 +52,29 @@ impl EntityBodyRecord {
 		self
 	}
 
-	/// Every component, by NSID in sorted order.
-	pub fn components(&self) -> impl Iterator<Item = (&Nsid, &AtprotoValue)> {
+	/// Every component, by def id in sorted order.
+	pub fn components(&self) -> impl Iterator<Item = (&DefId, &AtprotoValue)> {
 		self.components.iter()
 	}
 
-	/// Whether a component is keyed `nsid`.
-	pub fn contains(&self, nsid: &Nsid) -> bool {
-		self.components.contains_key(nsid)
+	/// Whether a component is keyed `def`.
+	pub fn contains(&self, def: &DefId) -> bool {
+		self.components.contains_key(def)
 	}
 
-	/// The component keyed `nsid` as stored.
-	pub fn get_value(&self, nsid: &Nsid) -> Option<&AtprotoValue> {
-		self.components.get(nsid)
+	/// The component keyed `def` as stored.
+	pub fn get_value(&self, def: &DefId) -> Option<&AtprotoValue> {
+		self.components.get(def)
 	}
 
-	/// Store `value` under `nsid`, replacing any there.
-	pub fn insert_value(&mut self, nsid: Nsid, value: AtprotoValue) {
-		self.components.insert(nsid, value);
+	/// Store `value` under `def`, replacing any there.
+	pub fn insert_value(&mut self, def: DefId, value: AtprotoValue) {
+		self.components.insert(def, value);
 	}
 
-	/// Remove the component keyed `nsid`, answering it.
-	pub fn remove(&mut self, nsid: &Nsid) -> Option<AtprotoValue> {
-		self.components.remove(nsid)
+	/// Remove the component keyed `def`, answering it.
+	pub fn remove(&mut self, def: &DefId) -> Option<AtprotoValue> {
+		self.components.remove(def)
 	}
 
 	/// The `T` this body holds, an error naming it when absent, so a required
@@ -82,7 +82,7 @@ impl EntityBodyRecord {
 	#[cfg(feature = "serde")]
 	pub fn get<T: LexiconDef + DeserializeOwned>(&self) -> Result<T> {
 		self.try_get::<T>()?.ok_or_else(|| {
-			bevyhow!("`{}` holds no `{}`", self.collection, T::NSID)
+			bevyhow!("`{}` holds no `{}`", self.collection, T::DEF)
 		})
 	}
 
@@ -92,12 +92,12 @@ impl EntityBodyRecord {
 		&self,
 	) -> Result<Option<T>> {
 		self.components
-			.get(&T::NSID)
+			.get(&T::DEF)
 			.map(|value| {
 				value.clone().into_serde::<T>().map_err(|err| {
 					bevyhow!(
 						"`{}` in `{}` does not read: {err}",
-						T::NSID,
+						T::DEF,
 						self.collection
 					)
 				})
@@ -105,15 +105,15 @@ impl EntityBodyRecord {
 			.transpose()
 	}
 
-	/// Store `value` under its NSID, replacing any there.
+	/// Store `value` under its def id, replacing any there.
 	#[cfg(feature = "serde")]
 	pub fn insert<T: LexiconDef + Serialize>(&mut self, value: &T) -> Result {
 		self.components
-			.insert(T::NSID, AtprotoValue::from_serde(value)?);
+			.insert(T::DEF, AtprotoValue::from_serde(value)?);
 		Ok(())
 	}
 
-	/// This body with `value` stored under its NSID.
+	/// This body with `value` stored under its def id.
 	#[cfg(feature = "serde")]
 	pub fn with<T: LexiconDef + Serialize>(
 		mut self,
@@ -132,8 +132,8 @@ impl From<EntityBodyRecord> for AtprotoValue {
 			EntityBodyRecord::TYPE_KEY,
 			Value::Str(body.collection.as_str().into()),
 		);
-		for (nsid, value) in body.components {
-			map.insert(nsid.as_str(), value.into_wire());
+		for (def, value) in body.components {
+			map.insert(def.as_str(), value.into_wire());
 		}
 		// every member was already in the data model
 		AtprotoValue::from_wire(Value::Map(map))
@@ -151,7 +151,7 @@ impl TryFrom<Value> for EntityBodyRecord {
 }
 
 /// A record read back: an object whose `$type` names its collection and whose
-/// every other key is an NSID.
+/// every other key is a def id.
 impl TryFrom<AtprotoValue> for EntityBodyRecord {
 	type Error = BevyError;
 	fn try_from(value: AtprotoValue) -> Result<Self> {
@@ -166,7 +166,7 @@ impl TryFrom<AtprotoValue> for EntityBodyRecord {
 				continue;
 			}
 			components
-				.insert(Nsid::parse(&key)?, AtprotoValue::from_wire(value)?);
+				.insert(DefId::parse(&key)?, AtprotoValue::from_wire(value)?);
 		}
 		let Some(collection) = collection else {
 			bevybail!("an entity body record names its collection in `$type`");
@@ -191,9 +191,9 @@ impl TryFrom<AtprotoValue> for EntityBodyRecord {
 #[cfg(feature = "serde")]
 pub trait EntityCollection: AtprotoRecord + Sized {
 	/// The identity components; the rkey is a function of these alone.
-	const REQUIRED: &'static [Nsid];
+	const REQUIRED: &'static [DefId];
 	/// Declared, not required: what the compiler may put here.
-	const OPTIONAL: &'static [Nsid];
+	const OPTIONAL: &'static [DefId];
 
 	/// The rkey `body` lives at, from its identity components.
 	fn derive_rkey(body: &EntityBodyRecord) -> Result<Rkey>;
@@ -218,7 +218,7 @@ pub trait EntityCollection: AtprotoRecord + Sized {
 			);
 		}
 		if let Some(missing) =
-			Self::REQUIRED.iter().find(|nsid| !body.contains(nsid))
+			Self::REQUIRED.iter().find(|def| !body.contains(def))
 		{
 			bevybail!("a `{}` record is missing `{missing}`", Self::COLLECTION);
 		}
@@ -235,7 +235,7 @@ mod test {
 	fn writes_flat_and_sorted() {
 		let mut body = EntityBodyRecord::new(nsid!("org.beet.entity"));
 		body.insert_value(
-			nsid!("com.example.plugin#zed"),
+			def_id!("com.example.plugin#zed"),
 			value!({ "scale": 0.5 }).try_into().unwrap(),
 		);
 		body.insert(&Provenance {

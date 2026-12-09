@@ -135,7 +135,7 @@ impl ValueSchema {
 		}
 	}
 
-	/// Assert this schema is the one naming `T` by its type path
+	/// Assert this schema is the one naming `T` by its def id
 	/// ([`type_ref`](Self::type_ref)), the identity a token declares.
 	pub fn assert_eq_ty<T: TypePath>(&self) -> Result<&Self> {
 		self.assert_eq(&Self::type_ref::<T>())
@@ -184,7 +184,7 @@ mod test {
 
 	#[derive(Reflect)]
 	#[allow(dead_code)]
-	struct UserProfile {
+	struct FieldUserProfile {
 		name: String,
 		age: u32,
 		email: Option<String>,
@@ -192,7 +192,7 @@ mod test {
 
 	#[crate::test]
 	fn get_field_schema_walks_struct() {
-		let schema = ValueSchema::of::<UserProfile>();
+		let schema = ValueSchema::of::<FieldUserProfile>();
 		matches!(
 			*schema
 				.get_field_schema(&[FieldSegment::key("name")])
@@ -256,22 +256,23 @@ mod test {
 	#[crate::test]
 	fn get_field_schema_follows_a_keyed_map_entry() {
 		let mut registry = SchemaRegistry::default();
-		registry.register_type::<UserProfile>();
+		registry.register_type::<FieldUserProfile>();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let schema = ValueSchema::Map(MapSchema::Keyed);
+		let key = DefId::of::<FieldUserProfile>();
 		schema
 			.get_field_schema_in(resolver, &[
-				FieldSegment::key("UserProfile"),
+				FieldSegment::key(key.as_str()),
 				FieldSegment::key("age"),
 			])
 			.unwrap()
 			.into_owned()
 			.xpect_eq(ValueSchema::of::<u32>());
 		schema
-			.get_field_schema_in(resolver, &[FieldSegment::key("UserProfile")])
+			.get_field_schema_in(resolver, &[FieldSegment::key(key.as_str())])
 			.unwrap()
 			.into_owned()
-			.xpect_eq(ValueSchema::of::<UserProfile>());
+			.xpect_eq(ValueSchema::of::<FieldUserProfile>());
 		// an unregistered key is an error naming it
 		schema
 			.get_field_schema_in(resolver, &[

@@ -6,8 +6,8 @@
 // widgets, so the page decides every class and this script names none.
 (() => {
 	const { DEFAULTS: LOGO_DEFAULTS, PALETTES, PARTS, color, svg } = BeetLogo;
-	const NAME = "bevy_ecs::name::Name";
-	const LOGO = "beet_site::Logo";
+	const NAME = "org.beet.vnd.bevyecs#name";
+	const LOGO = "org.beet.site#logo";
 	// favorites the standalone designer kept, adopted once
 	const LEGACY_FAVORITES = "beet-logo-favorites";
 

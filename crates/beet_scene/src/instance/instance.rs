@@ -1236,10 +1236,10 @@ pub(crate) mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains("PropsDocument")
+			.xpect_contains(DefId::of::<PropsDocument>().as_str())
 			.xpect_contains("\"h2\"")
 			.xnot()
-			.xpect_contains("instance::Instance");
+			.xpect_contains(DefId::of::<Instance>().as_str());
 
 		let mut world = self::world();
 		let body = DocParsers::of(&world).body(&saved).unwrap();

@@ -2,12 +2,12 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// `org.beet.scene#body` ([`SceneBody::NSID`]): a tree as a scene body, and
+/// `org.beet.scene#body` ([`SceneBody::DEF`]): a tree as a scene body, and
 /// one read back onto an entity.
 ///
 /// Rendering saves the tree at the entity through [`TemplateSaver`] with
 /// nothing filtered: every component the saver writes is in the member, keyed
-/// by type path, its keys minted afresh in tree order, and a value the data
+/// by def id, its keys minted afresh in tree order, and a value the data
 /// model cannot hold (an integer past `i64`) is an error here rather than at
 /// the record's write. Parsing spawns the
 /// member through [`TemplateLoader`], its first entity the one parsed onto,
@@ -24,7 +24,7 @@ use beet_scene::prelude::*;
 pub struct SceneBodyLexicon;
 
 impl LexiconRenderer for SceneBodyLexicon {
-	fn nsid(&self) -> Nsid { SceneBody::NSID }
+	fn def(&self) -> DefId { SceneBody::DEF }
 
 	fn render(&mut self, cx: &mut RenderContext) -> Result<OpenUnion> {
 		let (body, _) = TemplateSaver::new().roots_body(
@@ -34,12 +34,12 @@ impl LexiconRenderer for SceneBodyLexicon {
 		)?;
 		let body = body.to_value()?;
 		AtprotoValue::try_from(body.clone())?;
-		OpenUnion::new(SceneBody::NSID, body)
+		OpenUnion::new(SceneBody::DEF, body)
 	}
 }
 
 impl LexiconParser for SceneBodyLexicon {
-	fn nsid(&self) -> Nsid { SceneBody::NSID }
+	fn def(&self) -> DefId { SceneBody::DEF }
 
 	fn parse(&mut self, cx: LexiconParseContext) -> Result {
 		let body =
@@ -128,7 +128,7 @@ fn main() { println!("hello"); }
 			world,
 			entity,
 			&RequestParts::default(),
-			&SceneBody::NSID,
+			&SceneBody::DEF,
 		)
 		.unwrap()
 	}
@@ -169,7 +169,7 @@ fn main() { println!("hello"); }
 		expected.xref().xpect_contains("<h1>Full Stack Bevy</h1>");
 
 		let member = render(&mut source, post);
-		member.r#type().clone().xpect_eq(SceneBody::NSID);
+		member.r#type().clone().xpect_eq(SceneBody::DEF);
 		// the root is the post itself, with no parent
 		let body =
 			SceneBody::from_value(Value::Map(member.fields().clone())).unwrap();
@@ -229,12 +229,12 @@ fn main() { println!("hello"); }
 	#[beet_core::test]
 	fn an_unregistered_component_is_held() {
 		let member = OpenUnion::new(
-			SceneBody::NSID,
+			SceneBody::DEF,
 			value!({
 				"entities": {
 					"0": {
-						"beet_core::types::element::element::Element": "p",
-						"some_plugin::Sparkle": { "amount": 3 }
+						"org.beet.core#element": "p",
+						"com.example.plugin#sparkle": { "amount": 3 }
 					}
 				}
 			}),
@@ -244,14 +244,14 @@ fn main() { println!("hello"); }
 		read.get::<Element>(entity).unwrap().tag().xpect_eq("p");
 		read.get::<Unregistered>(entity)
 			.unwrap()
-			.get("some_plugin::Sparkle")
+			.get("com.example.plugin#sparkle")
 			.unwrap()
 			.clone()
 			.xpect_eq(value!({ "amount": 3 }));
 		read.with_state::<UnregisteredQuery, _>(|query| query.refuse(entity))
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("some_plugin::Sparkle");
+			.xpect_contains("com.example.plugin#sparkle");
 	}
 
 	/// The published shape, so a change to it is reviewed.

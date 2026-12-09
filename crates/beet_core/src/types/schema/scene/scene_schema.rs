@@ -7,7 +7,7 @@ impl ValueSchema {
 
 	/// The schema describing a scene document as data, the [`SceneBody`]
 	/// shape, flat at every level:
-	/// `{ resources: { type path: value }, entities: { key: { type path: value } } }`.
+	/// `{ resources: { def id: value }, entities: { key: { def id: value } } }`.
 	///
 	/// A resource set and an entity are the same kind of map, each value
 	/// described by its key ([`MapSchema::Keyed`]), so an entity is the list of
@@ -52,9 +52,8 @@ mod test {
 	#[allow(dead_code)]
 	struct Health(u32);
 
-	const HEALTH: &str =
-		"beet_core::types::schema::scene::scene_schema::test::Health";
-	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+	const HEALTH: &str = "org.beet.core#health";
+	const CHILD_OF: &str = "org.beet.vnd.bevyecs#childOf";
 
 	fn registry() -> SchemaRegistry {
 		let mut registry = SchemaRegistry::default();
@@ -71,7 +70,7 @@ mod test {
 			(
 				0,
 				Map::new([
-					("bevy_ecs::name::Name", Value::str("root")),
+					("org.beet.vnd.bevyecs#name", Value::str("root")),
 					(HEALTH, Value::Uint(3)),
 				]),
 			),
@@ -100,7 +99,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("Health")
+			.xpect_contains(HEALTH)
 			.xpect_contains("expected u64");
 	}
 

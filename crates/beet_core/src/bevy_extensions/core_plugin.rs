@@ -12,6 +12,9 @@ use crate::prelude::*;
 ///   `<Name("x")>` resolves as a BSX tag and serde round-trips entity names),
 ///   the hierarchy relationship ([`ChildOf`], [`Children`]) and the
 ///   membership one ([`Group`], [`MemberOf`], [`Members`]).
+/// - Inserts [`DefIds`], every stored type's def id, read wherever a world
+///   names a type in a scene body, holding the lexicon authority each
+///   [`CrateRegistration`] declares.
 /// - Marks the bevy clocks [`Derived`](ReflectDerived), the one place a
 ///   foreign type can carry the mark, so no dump site has to remember to deny
 ///   them.
@@ -21,6 +24,12 @@ pub struct CorePlugin;
 impl Plugin for CorePlugin {
 	fn build(&self, app: &mut App) {
 		IsGlobal::init(app.world_mut());
+		// a registration spawned before this plugin is read in here, every
+		// later one by its insert hook
+		if !app.world().contains_resource::<DefIds>() {
+			let def_ids = DefIds::of_world(app.world_mut());
+			app.insert_resource(def_ids);
+		}
 		app.register_type::<Name>()
 			.register_type::<ChildOf>()
 			.register_type::<Children>()

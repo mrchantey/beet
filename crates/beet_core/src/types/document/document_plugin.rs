@@ -34,7 +34,7 @@ pub struct DocumentPlugin;
 impl Plugin for DocumentPlugin {
 	fn build(&self, app: &mut App) {
 		app
-			// a binding's `@entity:` target resolves by ancestry
+			// a binding's `@comp:Name/` target resolves by ancestry
 			.install_types::<CorePlugin>()
 			// Register document types
 			.register_type::<Document>()

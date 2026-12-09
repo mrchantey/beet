@@ -396,6 +396,7 @@ pub struct EnumVariant {
 }
 
 /// A component declaring one field of its document's schema.
+// read by the field fold, which needs serde
 #[cfg_attr(not(feature = "serde"), allow(dead_code))]
 pub(crate) trait DeclaresField {
 	/// The field as the hoist folds it.
@@ -403,6 +404,7 @@ pub(crate) trait DeclaresField {
 }
 
 /// The parts every field component shares.
+// read by the field fold, which needs serde
 #[cfg_attr(not(feature = "serde"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct FieldCommon {
@@ -415,6 +417,7 @@ pub(crate) struct FieldCommon {
 }
 
 /// One field component, read as the hoist folds it.
+// read by the field fold, which needs serde
 #[cfg_attr(not(feature = "serde"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct FieldDecl {
@@ -423,6 +426,7 @@ pub(crate) struct FieldDecl {
 }
 
 /// What a field's component says of its kind.
+// read by the field fold, which needs serde
 #[cfg_attr(not(feature = "serde"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) enum FieldKind {
@@ -480,6 +484,7 @@ macro_rules! field_components {
 #[allow(unused_imports)]
 pub(crate) use field_components;
 
+// read by the field fold, which needs serde
 #[cfg_attr(not(feature = "serde"), allow(dead_code))]
 impl FieldDecl {
 	/// The field `entity` declares, if it holds a field component.

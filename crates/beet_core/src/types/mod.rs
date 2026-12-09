@@ -44,6 +44,8 @@ mod inert;
 pub use inert::*;
 mod entity_key;
 pub use entity_key::*;
+mod scene_address;
+pub use scene_address::*;
 #[cfg(feature = "serde")]
 mod scene_body;
 #[cfg(feature = "serde")]

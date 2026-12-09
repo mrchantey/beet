@@ -882,15 +882,15 @@ mod test {
 			.row_item(&TableSpec::of::<table_test::IndexedRow>(), &row)
 			.unwrap();
 		item["pk"]["S"].as_str().unwrap().xpect_eq("did:plc:abc");
-		item["sk"]["S"].as_str().unwrap().xpect_eq("indexed_row#k");
+		item["sk"]["S"].as_str().unwrap().xpect_eq("indexed_rows#k");
 		item["gsi1pk"]["S"]
 			.as_str()
 			.unwrap()
-			.xpect_eq("did:plc:abc#indexed_row#by_group");
+			.xpect_eq("did:plc:abc#indexed_rows#by_group");
 		item["gsi2pk"]["S"]
 			.as_str()
 			.unwrap()
-			.xpect_eq("did:plc:abc#indexed_row#by_rank");
+			.xpect_eq("did:plc:abc#indexed_rows#by_rank");
 		store.pk().xpect_eq("@");
 		// five indexes overflow the four slots
 		let spec = TableSpec::new("t").with_indexes(
@@ -925,7 +925,7 @@ mod test {
 	#[beet_core::test]
 	fn kv_writes_encode_as_one_transaction() {
 		let store = DynamoStore::new("t", "us-west-2");
-		let key = Nsid::parse("org.beet.home#visitCount").unwrap();
+		let key = DefId::parse("org.beet.home#visitCount").unwrap();
 		let cid = Cid::raw(b"current");
 		let counter = store
 			.transact_item(
@@ -952,7 +952,7 @@ mod test {
 			.xpect_eq(cid.as_str());
 		let receipt = store
 			.transact_item(&TableWrite::Put {
-				table: "visit_receipt".into(),
+				table: "org.beet.router.visitReceipt".into(),
 				row: StoredRow::new(
 					"2026-12-02/token",
 					Row::from_value(value!({ "count": 2 })).unwrap(),

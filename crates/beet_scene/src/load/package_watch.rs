@@ -679,10 +679,10 @@ mod test {
 			.body(&MediaBytes::new_bsx(text))
 			.unwrap();
 		let path = FwdPath::new(path).unwrap();
-		let types = DocParsers::of(world).types().clone();
+		let parsers = DocParsers::of(world);
 		world
 			.run_async_local_then(async move |_| {
-				linked.write_scene(&types, &path, &body).await
+				linked.write_scene(&parsers, &path, &body).await
 			})
 			.await
 			.unwrap();
@@ -1001,11 +1001,11 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>three</i>"))
 			.unwrap();
 		let other = linked.clone();
-		let types = DocParsers::of(&world).types().clone();
+		let parsers = DocParsers::of(&world);
 		world
 			.run_async_local_then(async move |_| {
 				other
-					.write_scene(&types, &fwd_path!("Card.bsx"), &body)
+					.write_scene(&parsers, &fwd_path!("Card.bsx"), &body)
 					.await
 			})
 			.await
@@ -1023,7 +1023,7 @@ mod test {
 			.unwrap();
 		SceneEntities::of_mut(scene)
 			.unwrap()
-			.insert_component(text, Value::type_path(), "two")
+			.insert_component(text, &DefId::of::<Value>(), "two")
 			.unwrap();
 		DocumentSync::settle(&mut world);
 		world.get_mut::<SceneDocument>(host).unwrap().hold_write();

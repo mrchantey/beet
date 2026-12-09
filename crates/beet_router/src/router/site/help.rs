@@ -671,7 +671,7 @@ mod test {
 	/// The flag a step of the `audit` sequence reads.
 	#[derive(Reflect)]
 	#[allow(dead_code)]
-	struct AuditParams {
+	struct HelpAuditParams {
 		/// Repair what the audit finds.
 		fix: bool,
 	}
@@ -722,7 +722,7 @@ mod test {
 
 	/// A strict CLI: a [`CliServer`] over a router with help and a `stack`
 	/// group whose `deploy` takes `--elevated --dry-run`, whose `audit` step
-	/// declares [`AuditParams`] and whose `serve` carries a [`VerboseLogger`].
+	/// declares [`HelpAuditParams`] and whose `serve` carries a [`VerboseLogger`].
 	/// Returns the router.
 	fn spawn_cli(world: &mut World) -> Entity {
 		let audit_step =
@@ -736,7 +736,7 @@ mod test {
 					route::exchange("deploy", Deploy),
 					(PathPartial::new("audit"), ExchangeSequence, children![(
 						audit_step,
-						RouteParams::new::<AuditParams>()
+						RouteParams::new::<HelpAuditParams>()
 					)]),
 					(route::exchange("serve", Command), VerboseLogger),
 				])]
@@ -996,7 +996,7 @@ mod test {
 	async fn help_renders_param_table_with_concrete_type() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct BuildParams {
+		struct TypedBuildParams {
 			out_dir: Option<String>,
 			release: bool,
 		}
@@ -1006,7 +1006,7 @@ mod test {
 				render_action::fixed_func_route("build", || {
 					rsx! { <p>"build"</p> }
 				}),
-				RouteParams::new::<BuildParams>(),
+				RouteParams::new::<TypedBuildParams>(),
 			)]))
 			.flush();
 

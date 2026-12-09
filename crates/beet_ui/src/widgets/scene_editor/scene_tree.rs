@@ -100,8 +100,8 @@ fn rows(scene: &Value) -> Vec<TreeRow> {
 	// as nothing rather than as a hole in the tree
 	let owner = |key: &EntityKey| {
 		entities
-			.target(key, ChildOf::type_path())
-			.or_else(|| entities.target(key, AttributeOf::type_path()))
+			.target(key, &DefId::of::<ChildOf>())
+			.or_else(|| entities.target(key, &DefId::of::<AttributeOf>()))
 			.filter(|owner| entities.contains(owner))
 	};
 	let mut children = HashMap::<Option<EntityKey>, Vec<EntityKey>>::default();
@@ -271,7 +271,10 @@ mod test {
 		test_ext::edit(&mut world, host, |scene| {
 			SceneEntities::of_mut(scene).unwrap().insert_entity(
 				EntityKey::parse("0/p.0/em.0").unwrap(),
-				Map::new([(ChildOf::type_path(), paragraph.reference())]),
+				Map::new([(
+					DefId::of::<ChildOf>().as_str(),
+					paragraph.reference(),
+				)]),
 			);
 		});
 		let frame = test_ext::render_charcell(&mut world);
@@ -322,7 +325,7 @@ mod test {
 		test_ext::edit(&mut world, host, move |scene| {
 			SceneEntities::of_mut(scene)
 				.unwrap()
-				.insert_component(renamed, Name::type_path(), "Heading")
+				.insert_component(renamed, &DefId::of::<Name>(), "Heading")
 				.unwrap();
 		});
 		test_ext::row(&mut world, &paragraph).xpect_eq(paragraph_row);

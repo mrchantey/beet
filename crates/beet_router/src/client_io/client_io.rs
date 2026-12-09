@@ -72,7 +72,7 @@ impl ClientIoBroadcast {
 	/// ## Errors
 	/// Errors when `value` does not serialize to an object.
 	pub fn new<T: LexiconDef + Serialize>(value: &T) -> Result<Self> {
-		OpenUnion::from_serde(T::NSID, value)?.xmap(Self).xok()
+		OpenUnion::from_serde(T::DEF, value)?.xmap(Self).xok()
 	}
 }
 
@@ -271,7 +271,7 @@ mod test {
 		let channel = world.spawn(ClientIo).id();
 		let (client, _) = socket(&mut world, channel);
 		let unknown =
-			OpenUnion::new(nsid!("com.example.ping"), value!({})).unwrap();
+			OpenUnion::new(def_id!("com.example.ping"), value!({})).unwrap();
 		world
 			.entity_mut(client)
 			.trigger_target(MessageRecv(frame(&ClientIoBroadcast(unknown))));
@@ -286,7 +286,7 @@ mod test {
 		let connection = world.spawn(ClientIoConnection).id();
 		let body = BsxParser::body(&world, "<h1>hello</h1>").unwrap();
 		let message = ClientIoBroadcast(
-			OpenUnion::new(SceneBody::NSID, body.to_value().unwrap()).unwrap(),
+			OpenUnion::new(SceneBody::DEF, body.to_value().unwrap()).unwrap(),
 		);
 		world
 			.entity_mut(connection)

@@ -56,7 +56,7 @@ pub struct AtprotoValue(Value);
 
 impl AtprotoValue {
 	/// The def a float crosses into the data model as.
-	pub const FLOAT: Nsid = nsid!("org.beet.core#float");
+	pub const FLOAT: DefId = def_id!("org.beet.core#float");
 
 	/// A value read off the network, already in the data model, refused when
 	/// it breaks a rule: a float or a raw byte string anywhere (no wire form

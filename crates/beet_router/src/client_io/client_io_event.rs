@@ -29,7 +29,7 @@ impl<E> LexiconParser for ClientIoEvent<E>
 where
 	E: EntityTargetEvent + LexiconDef + DeserializeOwned,
 {
-	fn nsid(&self) -> Nsid { E::NSID }
+	fn def(&self) -> DefId { E::DEF }
 
 	fn parse(&mut self, cx: LexiconParseContext) -> Result {
 		let event = Value::Map(cx.member.fields().clone()).into_serde::<E>()?;
@@ -37,7 +37,7 @@ where
 		// the connection itself or a client of the channel
 		let socket =
 			cx.entity.get::<ChildOf>().map(ChildOf::parent).ok_or_else(
-				|| bevyhow!("a `{}` arrived on no socket", E::NSID),
+				|| bevyhow!("a `{}` arrived on no socket", E::DEF),
 			)?;
 		cx.entity.world_scope(|world| {
 			let channel =

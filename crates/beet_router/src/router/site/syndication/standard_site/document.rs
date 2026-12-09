@@ -268,7 +268,7 @@ mod test {
 			text_content: Some("One language.\nOne paradigm.".into()),
 			content: Some(
 				OpenUnion::new(
-					nsid!("pub.leaflet.content"),
+					def_id!("pub.leaflet.content"),
 					value!({ "pages": [] }),
 				)
 				.unwrap(),

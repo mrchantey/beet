@@ -8,13 +8,13 @@ use beet_core::prelude::*;
 /// instance for every parse.
 pub trait LexiconParser: 'static + Send + Sync + Clone + Installer {
 	/// The def this parser reads, ie `pub.leaflet.blocks.text`.
-	fn nsid(&self) -> Nsid;
+	fn def(&self) -> DefId;
 	/// Parse `cx.member` onto `cx.entity`, each nested member through
 	/// [`LexiconParseContext::parse_child`].
 	fn parse(&mut self, cx: LexiconParseContext) -> Result;
 }
 
-/// Every [`LexiconParser`] this world reads, keyed by NSID, the last
+/// Every [`LexiconParser`] this world reads, keyed by def id, the last
 /// registered for a def replacing any before it.
 ///
 /// Initialized empty by [`RenderPlugin`], each parser registered by
@@ -22,14 +22,14 @@ pub trait LexiconParser: 'static + Send + Sync + Clone + Installer {
 /// configured instance per def.
 #[derive(Default, Clone, Resource)]
 pub struct LexiconParsers {
-	parsers: HashMap<Nsid, Arc<dyn ErasedLexiconParser>>,
+	parsers: HashMap<DefId, Arc<dyn ErasedLexiconParser>>,
 }
 
 impl LexiconParsers {
 	/// Register `parser` for its def, replacing any parser registered for it
 	/// before.
 	pub fn register(&mut self, parser: impl LexiconParser) -> &mut Self {
-		self.parsers.insert(parser.nsid(), Arc::new(parser));
+		self.parsers.insert(parser.def(), Arc::new(parser));
 		self
 	}
 
@@ -42,8 +42,8 @@ impl LexiconParsers {
 	}
 
 	/// Every registered def, sorted.
-	pub fn available(&self) -> Vec<Nsid> {
-		let mut available: Vec<Nsid> = self.parsers.keys().cloned().collect();
+	pub fn available(&self) -> Vec<DefId> {
+		let mut available: Vec<DefId> = self.parsers.keys().cloned().collect();
 		available.sort();
 		available
 	}
@@ -83,7 +83,7 @@ impl LexiconParsers {
 	}
 
 	/// The parser reading `nsid`.
-	fn parser(&self, nsid: &Nsid) -> Option<Arc<dyn ErasedLexiconParser>> {
+	fn parser(&self, nsid: &DefId) -> Option<Arc<dyn ErasedLexiconParser>> {
 		self.parsers.get(nsid).cloned()
 	}
 }
@@ -158,7 +158,7 @@ mod test {
 	struct List;
 
 	impl LexiconParser for List {
-		fn nsid(&self) -> Nsid { nsid!("com.example.list") }
+		fn def(&self) -> DefId { def_id!("com.example.list") }
 
 		fn parse(&mut self, mut cx: LexiconParseContext) -> Result {
 			cx.entity.insert(Element::new("ul"));
@@ -181,7 +181,7 @@ mod test {
 	struct Item(&'static str);
 
 	impl LexiconParser for Item {
-		fn nsid(&self) -> Nsid { nsid!("com.example.item") }
+		fn def(&self) -> DefId { def_id!("com.example.item") }
 
 		fn parse(&mut self, cx: LexiconParseContext) -> Result {
 			let text = cx.member.fields().get("text")?.as_str()?.to_string();
@@ -272,10 +272,10 @@ mod test {
 			.xpect_eq("last x\n");
 		// replaced, not registered beside it, and sorted with the built-ins
 		world.resource::<LexiconParsers>().available().xpect_eq(
-			[nsid!("com.example.item")]
+			[def_id!("com.example.item")]
 				.into_iter()
 				// the built-in, installed with the scene serializer
-				.chain(cfg!(feature = "scene").then_some(SceneBody::NSID))
+				.chain(cfg!(feature = "scene").then_some(SceneBody::DEF))
 				.collect::<Vec<_>>(),
 		);
 	}
@@ -295,7 +295,7 @@ mod test {
 			&mut world,
 			entity,
 			&RequestParts::default(),
-			&nsid!("com.example.poll"),
+			&def_id!("com.example.poll"),
 		)
 		.unwrap()
 		.xmap(Value::from)

@@ -572,8 +572,8 @@ fn reactive_children_survive_a_save_and_a_reload() {
 		.as_utf8()
 		.unwrap()
 		.xref()
-		.xpect_contains("ReactiveChildren")
-		.xpect_contains("Prefab")
+		.xpect_contains(DefId::of::<ReactiveChildren>().as_str())
+		.xpect_contains(DefId::of::<Prefab>().as_str())
 		.xpect_contains("template")
 		.xnot()
 		.xpect_contains("Held");
@@ -1230,10 +1230,10 @@ fn binding_comp_attribute_targets_element() {
 fn binding_entity_selector_text() {
 	let mut world = world();
 	register::<Dial>(&mut world);
-	// the text binds the `bx:ref`-named entity's component via `@entity:name::`
+	// the text binds the `bx:ref`-named entity's component via `@comp:name/`
 	let root = spawn_bsx(
 		&mut world,
-		"<div><input bx:ref=\"slider\" {Dial{value:4}}/><span>{@entity:slider::Dial.value}</span></div>",
+		"<div><input bx:ref=\"slider\" {Dial{value:4}}/><span>{@comp:slider/Dial.value}</span></div>",
 	);
 	world.update_local();
 	let children = world
@@ -1279,7 +1279,7 @@ fn binding_comp_document_root() {
 		let root = spawn_bsx(
 			&mut world,
 			&format!(
-				"<section {{Dial{{value:4}}}}><span>{{@entity:{name}::Dial.value}}</span></section>"
+				"<section {{Dial{{value:4}}}}><span>{{@comp:{name}/Dial.value}}</span></section>"
 			),
 		);
 		world.update_local();
@@ -1303,8 +1303,7 @@ fn binding_comp_router_lazy() {
 	let mut world = world();
 	register::<Dial>(&mut world);
 	// build detached: no `Router` ancestor yet, the binding stays silent
-	let input =
-		spawn_bsx(&mut world, "<input value=@entity:Router::Dial.value/>");
+	let input = spawn_bsx(&mut world, "<input value=@comp:Router/Dial.value/>");
 	let router = world.spawn((Router, Dial { value: 5 })).id();
 	world.update_local();
 	world.with_state::<AttributeQuery, _>(|query| {

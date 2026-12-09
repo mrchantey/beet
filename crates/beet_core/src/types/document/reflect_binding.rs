@@ -11,7 +11,7 @@
 //! by default, or another entity (eg an attribute `Value` binding to its
 //! element). A [`BindingTarget::Reserved`] target re-resolves each pass to the
 //! nearest self-or-ancestor carrying the named marker component (the lazy
-//! reserved refs `@entity:PageRoot::`/`@entity:Router::`), staying silent until
+//! reserved refs `@comp:PageRoot/`/`@comp:Router/`), staying silent until
 //! the marker is reachable and forcing a read-back when it first resolves. The
 //! `Value` always stays on the binding entity.
 //!
@@ -33,7 +33,7 @@ use bevy::ecs::component::ComponentId;
 use bevy::ecs::reflect::ReflectComponent;
 
 /// Binds this entity's [`Value`] to a field of a component on the [`BindingTarget`]
-/// entity, by the component's short type path and a field path within it.
+/// entity, by the component's [`DefId`] and a field path within it.
 ///
 /// Co-locate with a [`FieldRef`] (which supplies the [`Value`] and the document
 /// link): `(MyComponent::default(), FieldRef::new("path"), ReflectFieldRef::of::<MyComponent>("value")?)`
@@ -44,9 +44,9 @@ use bevy::ecs::reflect::ReflectComponent;
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ReflectFieldRef {
-	/// The target component, resolved as a tag is, so markup may write it
-	/// short, eg `MyComponent`.
-	pub component: ReflectName,
+	/// The target component's def id, which a lowering resolves from the
+	/// name markup wrote, eg `MyComponent`.
+	pub component: DefId,
 	/// The field path within the component, eg `value` or `style.width`. Empty
 	/// binds the whole component value.
 	pub field: SmolStr,
@@ -61,12 +61,9 @@ impl NeedsRuntime for ReflectFieldRef {}
 
 impl ReflectFieldRef {
 	/// Bind to `component`'s `field` on this entity.
-	pub fn new(
-		component: impl Into<ReflectName>,
-		field: impl Into<SmolStr>,
-	) -> Self {
+	pub fn new(component: DefId, field: impl Into<SmolStr>) -> Self {
 		Self {
-			component: component.into(),
+			component,
 			field: field.into(),
 			target: BindingTarget::This,
 		}
@@ -75,21 +72,19 @@ impl ReflectFieldRef {
 	/// Bind to `T`'s `field` on this entity, naming the component by the type
 	/// rather than by a string a rename would leave behind.
 	///
-	/// The typed counterpart of [`new`](Self::new), and the binding twin of
-	/// `Layout::of::<T>()`: the name is `T`'s [`ReflectName`]. Keep
-	/// [`new`](Self::new) for a name with no type behind it (a `.bsx`-declared
-	/// component, a dynamic selector).
+	/// The typed counterpart of [`new`](Self::new): the name is
+	/// [`DefId::of`] `T`.
 	///
 	/// # Errors
 	/// Errors when `T` declares no such field. A field ref naming a field that
 	/// does not exist is a dead binding that syncs nothing, so it fails where it
 	/// is written rather than going quiet at render.
-	pub fn of<T: bevy::reflect::Typed>(
+	pub fn of<T: bevy::reflect::Typed + TypePath>(
 		field: impl Into<SmolStr>,
 	) -> Result<Self> {
 		let field = field.into();
 		reflect_value_ext::validate_field_path(T::type_info(), &field)?;
-		Self::new(ReflectName::new(T::type_info().type_path()), field).xok()
+		Self::new(DefId::of::<T>(), field).xok()
 	}
 
 	/// Retarget the bound component: an entity, or a lazily resolved
@@ -128,6 +123,7 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 	}
 	let registry = world.resource::<AppTypeRegistry>().clone();
 	let registry = registry.read();
+	let def_ids = world.resource::<DefIds>().clone();
 	let this_run = world.change_tick();
 	world.init_resource::<ComponentBindingCache>();
 	world.resource_scope(|world, mut cache: Mut<ComponentBindingCache>| {
@@ -142,6 +138,7 @@ pub(crate) fn sync_reflect_field_bindings(world: &mut World) {
 			let Some((reflect_component, component_id)) = resolve_component(
 				world,
 				&registry,
+				&def_ids,
 				&mut cache.ticks,
 				&binding.component,
 			) else {
@@ -201,18 +198,19 @@ struct ComponentBindingCache {
 	reserved_targets: HashMap<Entity, Entity>,
 }
 
-/// Resolve a component name to its [`ReflectComponent`] and
+/// Resolve a component's def id to its [`ReflectComponent`] and
 /// [`ComponentId`], caching the id.
 fn resolve_component<'a>(
 	world: &World,
 	registry: &'a bevy::reflect::TypeRegistry,
+	def_ids: &DefIds,
 	cache: &mut reflect_value_ext::BindingTickCache,
-	component: &ReflectName,
+	component: &DefId,
 ) -> Option<(&'a ReflectComponent, ComponentId)> {
-	let registration = component.registration(registry)?;
+	let registration =
+		reflect_value_ext::registration(world, registry, def_ids, component)?;
 	let reflect_component = registration.data::<ReflectComponent>()?;
-	let component_id =
-		cache.component_id(world, component, registration.type_id())?;
+	let component_id = cache.component_id(world, registration.type_id())?;
 	Some((reflect_component, component_id))
 }
 
@@ -243,7 +241,7 @@ mod test {
 		ReflectFieldRef::of::<Dial>("value")
 			.unwrap()
 			.component
-			.xpect_eq(ReflectName::of::<Dial>());
+			.xpect_eq(DefId::of::<Dial>());
 		// the empty path binds the whole component
 		ReflectFieldRef::of::<Dial>("").unwrap();
 		ReflectFieldRef::of::<Dial>("nope")
@@ -402,7 +400,10 @@ mod test {
 			.id();
 		// an entirely unknown component type is also silent.
 		// a name with no type behind it stays stringly, and stays silent
-		world.spawn((Value::default(), ReflectFieldRef::new("Nope", "field")));
+		world.spawn((
+			Value::default(),
+			ReflectFieldRef::new(def_id!("org.beet.core#nope"), "field"),
+		));
 		world.update_local();
 
 		world

@@ -333,7 +333,8 @@ impl ReadLower<'_> {
 		let mut components = EntityBody::default()
 			.with_typed(&Attribute::new(name))?
 			.with_typed(&value)?;
-		components.insert(AttributeOf::type_path(), owner.reference());
+		components
+			.insert(DefId::of::<AttributeOf>().as_str(), owner.reference());
 		self.body.entities.insert(key, components);
 		Ok(())
 	}
@@ -341,7 +342,7 @@ impl ReadLower<'_> {
 	/// The components every child of `parent` carries.
 	fn child_of(parent: &EntityKey) -> EntityBody {
 		let mut components = EntityBody::default();
-		components.insert(ChildOf::type_path(), parent.reference());
+		components.insert(DefId::of::<ChildOf>().as_str(), parent.reference());
 		components
 	}
 

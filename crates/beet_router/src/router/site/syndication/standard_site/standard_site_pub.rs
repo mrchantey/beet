@@ -79,7 +79,7 @@ pub async fn StandardSitePub(
 	///
 	/// [`LexiconRenderers`]: beet_ui::prelude::LexiconRenderers
 	#[field(no_clone, default = StandardSitePub::default_content())]
-	content: Option<Nsid>,
+	content: Option<DefId>,
 	/// The standard site media ingest policy the `content` def's embedded
 	/// media is resolved under.
 	#[field(no_clone)]
@@ -128,7 +128,7 @@ impl StandardSitePub {
 
 	/// The `content` def a declaration names unless it says otherwise:
 	/// `org.beet.scene#body`, the post itself as a beet scene.
-	fn default_content() -> Option<Nsid> { Some(SceneBody::NSID) }
+	fn default_content() -> Option<DefId> { Some(SceneBody::DEF) }
 
 	/// The publication's url: [`PackageConfig::homepage`] joined with the
 	/// declaration's path, its trailing slash trimmed as the lexicon asks.

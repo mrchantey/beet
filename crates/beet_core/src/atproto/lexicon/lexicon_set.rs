@@ -6,7 +6,7 @@ use heck::ToLowerCamelCase;
 
 /// A record type whose lexicon is generated from its components: the kind of
 /// rkey it is stored at and each component its record def names. A beet
-/// record's components are its keys, so its record def names each by NSID
+/// record's components are its keys, so its record def names each by def id
 /// and refers to the component's own def.
 pub trait LexiconRecord: AtprotoRecord {
 	/// The kind of rkey a record is stored at: `tid`, `nsid`, `any` or
@@ -21,8 +21,8 @@ pub trait LexiconRecord: AtprotoRecord {
 /// every record carries it.
 #[derive(Debug, Clone)]
 pub struct LexiconComponent {
-	/// The key the component is stored under, its [`LexiconDef::NSID`].
-	pub nsid: Nsid,
+	/// The key the component is stored under, its [`LexiconDef::DEF`].
+	pub def: DefId,
 	/// The component's type, whose serialized form its def describes.
 	pub type_info: &'static TypeInfo,
 	/// Whether every record carries it: its identity components.
@@ -33,7 +33,7 @@ impl LexiconComponent {
 	/// The component `T`, required or not.
 	pub fn of<T: LexiconDef + Typed>(required: bool) -> Self {
 		Self {
-			nsid: T::NSID,
+			def: T::DEF,
 			type_info: T::type_info(),
 			required,
 		}
@@ -76,28 +76,27 @@ impl LexiconSet {
 	/// The lexicon `id`.
 	pub fn get(&self, id: &str) -> Option<&LexiconDoc> { self.docs.get(id) }
 
-	/// The def `nsid` names: `<id>#<name>`, or a bare `<id>`'s `main`.
-	pub fn def(&self, nsid: &str) -> Option<&LexiconSchema> {
-		let (id, name) =
-			nsid.split_once('#').unwrap_or((nsid, LexiconDoc::MAIN));
+	/// The def `def` names, `<id>#<name>` or a bare `<id>`'s `main`.
+	pub fn def(&self, def: &str) -> Option<&LexiconSchema> {
+		let (id, name) = def.split_once('#').unwrap_or((def, LexiconDoc::MAIN));
 		self.docs.get(id)?.defs.get(name)
 	}
 
-	/// Declare the def `nsid` names as `schema`.
+	/// Declare `def` as `schema`.
 	///
 	/// # Errors
 	/// Errors when the name is declared already as something else, two types
 	/// lowering to one def, ie two structs of one name in one lexicon.
-	pub fn insert(&mut self, nsid: &Nsid, schema: LexiconSchema) -> Result {
-		let id = Nsid::parse(nsid.as_str().split('#').next().unwrap_or(""))?;
-		let name = nsid.fragment().unwrap_or(LexiconDoc::MAIN);
+	pub fn insert(&mut self, def: &DefId, schema: LexiconSchema) -> Result {
+		let id = def.lexicon();
+		let name = def.name();
 		let doc = self
 			.docs
 			.entry(id.as_str().into())
 			.or_insert_with(|| LexiconDoc::new(id));
 		match doc.defs.get(name) {
 			Some(existing) if *existing != schema => bevybail!(
-				"`{nsid}` is declared twice, as two different defs: two types \
+				"`{def}` is declared twice, as two different defs: two types \
 				 of one name lower to it"
 			),
 			_ => {
@@ -107,36 +106,37 @@ impl LexiconSet {
 		Ok(())
 	}
 
-	/// Declare `T`'s def at its [`LexiconDef::NSID`], and every named type it
+	/// Declare `T`'s def at its [`LexiconDef::DEF`], and every named type it
 	/// reaches beside it.
 	pub fn insert_type<T: LexiconDef + Typed>(&mut self) -> Result {
-		self.insert_value_schema(&T::NSID, &ValueSchema::of::<T>())
+		self.insert_value_schema(&T::DEF, &ValueSchema::of::<T>())
 	}
 
-	/// Declare the def `nsid` names as the lexicon form of `schema`, and
-	/// every named type it reaches beside it.
+	/// Declare `def` as the lexicon form of `schema`, and every named type
+	/// it reaches beside it.
 	pub fn insert_value_schema(
 		&mut self,
-		nsid: &Nsid,
+		def: &DefId,
 		schema: &ValueSchema,
 	) -> Result {
-		let def = Lowering::new(self, nsid)?
+		let lowered = Lowering::new(self, def)
 			.def(schema)
-			.map_err(|err| bevyhow!("`{nsid}` has no lexicon form: {err}"))?;
-		self.insert(nsid, def)
+			.map_err(|err| bevyhow!("`{def}` has no lexicon form: {err}"))?;
+		self.insert(def, lowered)
 	}
 
 	/// Declare the record collection `T`: its record def at
-	/// [`AtprotoRecord::COLLECTION`], naming each component by NSID, and each
+	/// [`AtprotoRecord::COLLECTION`]'s main, naming each component by def id,
+	/// and each
 	/// component's own def.
 	pub fn insert_record<T: LexiconRecord>(&mut self) -> Result {
 		let mut object = LexiconObject::default();
 		for component in T::components() {
 			self.insert_value_schema(
-				&component.nsid,
+				&component.def,
 				&ValueSchema::from_type_info(component.type_info),
 			)?;
-			let key = SmolStr::from(component.nsid.as_str());
+			let key = SmolStr::from(component.def.as_str());
 			if component.required {
 				object.required.push(key.clone());
 			}
@@ -144,7 +144,7 @@ impl LexiconSet {
 				.properties
 				.insert(key.clone(), LexiconSchema::reference(key));
 		}
-		self.insert(&T::COLLECTION, LexiconSchema::Record {
+		self.insert(&T::COLLECTION.main(), LexiconSchema::Record {
 			key: T::KEY.into(),
 			record: Box::new(LexiconSchema::Object(object)),
 		})
@@ -190,15 +190,12 @@ struct Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
-	fn new(set: &'a mut LexiconSet, nsid: &Nsid) -> Result<Self> {
+	fn new(set: &'a mut LexiconSet, def: &DefId) -> Self {
 		Self {
 			set,
-			lexicon: Nsid::parse(
-				nsid.as_str().split('#').next().unwrap_or(""),
-			)?,
+			lexicon: def.lexicon(),
 			visiting: Vec::new(),
 		}
-		.xok()
 	}
 
 	/// The def `schema` is declared as, never a `ref`, `union` or
@@ -220,7 +217,7 @@ impl<'a> Lowering<'a> {
 				.xok()
 			}
 			ValueSchema::Ref(SchemaRef::Name(name))
-				if name.as_str() == StrongRef::NSID.as_str() =>
+				if name.as_str() == StrongRef::DEF.as_str() =>
 			{
 				self.def(&StrongRef::wire_schema())
 			}
@@ -344,14 +341,15 @@ impl<'a> Lowering<'a> {
 				schema.name.as_deref().unwrap_or("a tuple")
 			),
 			ValueSchema::Ref(SchemaRef::Name(name)) => {
-				if name.as_str() == BlobRef::NSID.as_str() {
+				if name.as_str() == BlobRef::DEF.as_str() {
 					LexiconSchema::Blob
-				} else if Nsid::parse(name).is_ok() {
-					LexiconSchema::reference(name.clone())
 				} else {
-					// a recursive type, named by its short path
 					LexiconSchema::reference(self.def_name(name))
 				}
+			}
+			// a recursive type, by its own def id
+			ValueSchema::Ref(SchemaRef::Def(def)) => {
+				LexiconSchema::reference(def.as_str())
 			}
 			ValueSchema::Ref(_) => LexiconSchema::Unknown { description: None },
 		};
@@ -370,7 +368,7 @@ impl<'a> Lowering<'a> {
 			self.visiting.push(name.clone());
 			let object = self.object(schema)?;
 			self.visiting.pop();
-			self.set.insert(&Nsid::parse(&nsid)?, object)?;
+			self.set.insert(&DefId::parse(&nsid)?, object)?;
 		}
 		LexiconSchema::reference(nsid).xok()
 	}
@@ -394,10 +392,14 @@ impl<'a> Lowering<'a> {
 		LexiconSchema::Object(object).xok()
 	}
 
-	/// The NSID of the def a type named `name` lowers to in this lexicon,
-	/// ie `org.beet.core#sceneRef`.
+	/// The def a type named `name` lowers to: its own where `name` is a def
+	/// id, a reflected type's name, else an authored name's def in this
+	/// lexicon, ie `org.beet.core#sceneRef`.
 	fn def_name(&self, name: &str) -> String {
-		format!("{}#{}", self.lexicon, name.to_lower_camel_case())
+		match DefId::parse(name) {
+			Ok(def) => def.as_str().to_string(),
+			_ => format!("{}#{}", self.lexicon, name.to_lower_camel_case()),
+		}
 	}
 
 	/// Whether every variant carries a payload, so each is written as an

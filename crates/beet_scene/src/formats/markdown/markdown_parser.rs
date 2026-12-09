@@ -414,7 +414,7 @@ mod test {
 		]);
 		let parent = |key: &str| {
 			body.entities[&EntityKey::parse(key).unwrap()]
-				.get("bevy_ecs::hierarchy::ChildOf")
+				.get("org.beet.vnd.bevyecs#childOf")
 				.unwrap()
 				.clone()
 		};

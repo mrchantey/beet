@@ -1055,7 +1055,7 @@ mod test {
 	fn schema_seeds_untyped_field() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct CountDoc {
+		struct SyncCountDoc {
 			count: i64,
 		}
 
@@ -1063,7 +1063,7 @@ mod test {
 		// an untyped field beneath a schema-bearing document
 		world.spawn((
 			Document::default(),
-			DocumentSchema::of::<CountDoc>(),
+			DocumentSchema::of::<SyncCountDoc>(),
 			children![(Value::default(), FieldRef::new("count"))],
 		));
 		world.update_local();

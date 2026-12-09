@@ -90,7 +90,7 @@ members = [
 beet = { path = "", version = "0.0.9" }
 beet_thread = { path = "crates/beet_thread", version = "0.0.9" }
 beet_core_macros = { path = "crates/beet_core/macros", version = "0.0.9" }
-beet_core_shared = { path = "crates/beet_core/shared", version = "0.0.9" }
+beet_core_shared = { path = "crates/beet_core/shared", version = "0.0.9", default-features = false }
 # no_std by default; std-only consumers add `features = ["std"]`.
 beet_core = { path = "crates/beet_core", version = "0.0.9", default-features = false }
 # vendored bevy_async bridge; no_std by default, std consumers add `features = ["std"]`.

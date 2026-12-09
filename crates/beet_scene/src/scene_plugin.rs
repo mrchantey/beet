@@ -105,3 +105,21 @@ impl Plugin for SceneStorePlugin {
 			.add_systems(PostUpdate, crate::body::write_scene_documents);
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// Every type this crate's plugins register is named by a def id of its
+	/// own.
+	#[beet_core::test]
+	fn names_every_stored_type_apart() {
+		test_ext::def_ids_apart((
+			AsyncPlugin,
+			DocumentPlugin,
+			SceneStorePlugin,
+		))
+		.unwrap();
+	}
+}

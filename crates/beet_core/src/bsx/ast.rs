@@ -243,14 +243,15 @@ impl BsxElement {
 	const SLOT: &'static str = "slot";
 
 	/// Whether the tag resolves by name (a component, template or resource)
-	/// rather than as an HTML element: a capitalized tag, or a path whose
-	/// final segment is capitalized.
+	/// rather than as an HTML element: a capitalized tag, a path whose final
+	/// segment is capitalized, or a def id, whose `#` no HTML tag holds.
 	pub fn is_named(&self) -> bool {
 		self.tag
 			.rsplit("::")
 			.next()
 			.unwrap_or(&self.tag)
 			.starts_with(|ch: char| ch.is_uppercase())
+			|| (self.tag.contains('#') && DefId::parse(&self.tag).is_ok())
 	}
 
 	/// The attributes that are values of the element's own: neither a spread

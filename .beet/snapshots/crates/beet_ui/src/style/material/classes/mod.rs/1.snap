@@ -4,36 +4,36 @@
 }
 
 .error-text {
-  color: var(--material-colors-error);
-  font-family: var(--material-typography-body-small-family);
-  font-size: var(--material-typography-body-small-size);
-  font-weight: var(--material-typography-body-small-weight);
-  letter-spacing: var(--material-typography-body-small-ls);
-  line-height: var(--material-typography-body-small-lh);
+  color: var(--error);
+  font-family: var(--body-small-family);
+  font-size: var(--body-small-size);
+  font-weight: var(--body-small-weight);
+  letter-spacing: var(--body-small-ls);
+  line-height: var(--body-small-lh);
 }
 
 .input {
-  border-bottom-left-radius: var(--material-geometry-shape-extra-small-bl);
-  border-bottom-right-radius: var(--material-geometry-shape-extra-small-br);
-  border-top-left-radius: var(--material-geometry-shape-extra-small-tl);
-  border-top-right-radius: var(--material-geometry-shape-extra-small-tr);
-  color: var(--material-colors-on-surface);
-  font-family: var(--material-typography-body-large-family);
-  font-size: var(--material-typography-body-large-size);
-  font-weight: var(--material-typography-body-large-weight);
-  letter-spacing: var(--material-typography-body-large-ls);
-  line-height: var(--material-typography-body-large-lh);
+  border-bottom-left-radius: var(--shape-extra-small-bl);
+  border-bottom-right-radius: var(--shape-extra-small-br);
+  border-top-left-radius: var(--shape-extra-small-tl);
+  border-top-right-radius: var(--shape-extra-small-tr);
+  color: var(--on-surface);
+  font-family: var(--body-large-family);
+  font-size: var(--body-large-size);
+  font-weight: var(--body-large-weight);
+  letter-spacing: var(--body-large-ls);
+  line-height: var(--body-large-lh);
   padding: 0.5rem 0.5rem 0.5rem 0.5rem;
   width: 15rem;
 }
 
 .input-outlined {
-  border-color: var(--material-colors-outline);
-  border-width: var(--material-geometry-outline-width-thin);
+  border-color: var(--outline);
+  border-width: var(--outline-width-thin);
 }
 
 .input:focus-visible {
-  border-color: var(--material-colors-primary);
+  border-color: var(--primary);
 }
 
 .table-scroll {
@@ -43,10 +43,10 @@
 }
 
 th {
-  border-bottom-width: var(--material-geometry-outline-width-thin);
-  border-color: var(--material-colors-outline);
+  border-bottom-width: var(--outline-width-thin);
+  border-color: var(--outline);
   display: table-cell;
-  font-weight: var(--material-typography-weight-medium);
+  font-weight: var(--weight-medium);
   padding: 0.5rem 0.5rem 0.5rem 0.5rem;
   text-align: left;
 }

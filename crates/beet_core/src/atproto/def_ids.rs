@@ -1,0 +1,479 @@
+//! [`DefIds`]: every stored type's def id and back, computed from its type
+//! path by the rule `beet_core_shared`'s `def_name_ext` holds.
+use crate::prelude::*;
+use alloc::sync::Arc;
+use bevy::platform::sync::RwLock;
+use bevy::reflect::TypeRegistration;
+use bevy::reflect::TypeRegistry;
+use core::any::TypeId;
+
+/// Every stored type's [`DefId`], the only identity anything stored or sent
+/// carries, and the type each names.
+///
+/// A stored type is one a scene can hold, a registered component, resource
+/// or template, or one deriving [`LexiconDef`]. Its def id is its
+/// [`LexiconDef::DEF`] where it derives one, else computed from its
+/// [`TypePath`]: its crate's lexicon, `#`, and its ident lower camel cased
+/// with each type argument's name after it, the module path dropped, so a
+/// type moving module renames nothing stored. A crate declaring an authority
+/// in its manifest (`[package.metadata.beet] lexicon`) is named under it
+/// once its [`CrateRegistration`] is in the world.
+///
+/// Two types naming one def id are a malformed registry, so the index
+/// refuses to build, naming both. It builds when first read and again
+/// whenever the registry has grown since, a clone sharing the build.
+///
+/// [`CorePlugin`] inserts it as a resource, and every [`CrateRegistration`]
+/// spawned into the world enters its authority, so code with a world reads
+/// that one rather than building its own.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// let mut app = App::new();
+/// app.register_type::<Provenance>();
+/// let registry = app.world().resource::<AppTypeRegistry>().read();
+/// let def_ids = DefIds::default();
+/// def_ids
+/// 	.of(&registry, core::any::TypeId::of::<Provenance>())
+/// 	.unwrap()
+/// 	.xpect_eq(Provenance::DEF);
+/// ```
+#[derive(Default, Clone, Resource)]
+pub struct DefIds {
+	/// The lexicon each crate declares, by crate name.
+	authorities: HashMap<SmolStr, SmolStr>,
+	index: Arc<RwLock<DefIdIndex>>,
+}
+
+/// The index as last built, and the registry size it was built over.
+#[derive(Default, Clone)]
+struct DefIdIndex {
+	registered: usize,
+	by_type: HashMap<TypeId, DefId>,
+	by_def: HashMap<DefId, TypeId>,
+}
+
+impl DefIds {
+	/// The index naming the types of `crate_name` under `lexicon`, as its
+	/// manifest declares.
+	pub fn with_authority(
+		mut self,
+		crate_name: impl Into<SmolStr>,
+		lexicon: impl Into<SmolStr>,
+	) -> Self {
+		self.authorities.insert(crate_name.into(), lexicon.into());
+		self
+	}
+
+	/// Name the types of `crate_name` under `lexicon` from now on, the index
+	/// rebuilt on its next read, a clone taken before keeping its own.
+	pub fn insert_authority(
+		&mut self,
+		crate_name: impl Into<SmolStr>,
+		lexicon: impl Into<SmolStr>,
+	) -> &mut Self {
+		self.authorities.insert(crate_name.into(), lexicon.into());
+		self.index = default();
+		self
+	}
+
+	/// Enter the authority a [`CrateRegistration`] declares into the world's
+	/// [`DefIds`], so its types are named under it once it is spawned: the
+	/// registration's insert hook.
+	pub(crate) fn on_registration(mut world: DeferredWorld, cx: HookContext) {
+		let Some((crate_name, lexicon)) = world
+			.get::<CrateRegistration>(cx.entity)
+			.and_then(|registration| {
+				registration.lexicon().map(|lexicon| {
+					(
+						SmolStr::new(registration.crate_name()),
+						SmolStr::new(lexicon),
+					)
+				})
+			})
+		else {
+			return;
+		};
+		if let Some(mut def_ids) = world.get_resource_mut::<DefIds>() {
+			def_ids.insert_authority(crate_name, lexicon);
+		}
+	}
+
+	/// The index of `world`, its authorities read from every
+	/// [`CrateRegistration`] declaring one.
+	pub fn of_world(world: &mut World) -> Self {
+		let mut def_ids = Self::default();
+		let mut query = world.query::<&CrateRegistration>();
+		for registration in query.iter(world) {
+			if let Some(lexicon) = registration.lexicon() {
+				def_ids =
+					def_ids.with_authority(registration.crate_name(), lexicon);
+			}
+		}
+		def_ids
+	}
+
+	/// The def id of the registered type `type_id`.
+	///
+	/// # Errors
+	/// Errors when the type is not stored or names no def id, and when the
+	/// registry is malformed, two types naming one def id.
+	pub fn of(
+		&self,
+		registry: &TypeRegistry,
+		type_id: TypeId,
+	) -> Result<DefId> {
+		self.read(registry, |index| index.by_type.get(&type_id).cloned())?
+			.ok_or_else(|| {
+				let name = registry
+					.get(type_id)
+					.map(|registration| registration.type_info().type_path())
+					.unwrap_or("an unregistered type");
+				bevyhow!("`{name}` is no stored type, so it names no def id")
+			})
+	}
+
+	/// The registration of the type `def` names, `None` when no stored type
+	/// names it.
+	///
+	/// # Errors
+	/// Errors when the registry is malformed, two types naming one def id.
+	pub fn registration<'a>(
+		&self,
+		registry: &'a TypeRegistry,
+		def: &DefId,
+	) -> Result<Option<&'a TypeRegistration>> {
+		self.read(registry, |index| index.by_def.get(def).copied())?
+			.and_then(|type_id| registry.get(type_id))
+			.xok()
+	}
+
+	/// The registration of any registered type `def` names, stored or not, ie
+	/// a field's type a schema names, found by one walk of `registry`, a
+	/// stored type winning over one that is not.
+	///
+	/// # Errors
+	/// Errors when several stored types, or several types none of them
+	/// stored, compute to `def`.
+	pub fn find<'a>(
+		&self,
+		registry: &'a TypeRegistry,
+		def: &DefId,
+	) -> Result<Option<&'a TypeRegistration>> {
+		// a type no def id names is never the one asked for
+		let found = registry
+			.iter()
+			.filter(|registration| {
+				self.def_of(registration).ok().flatten().as_ref() == Some(def)
+			})
+			.collect::<Vec<_>>();
+		let stored = found
+			.iter()
+			.copied()
+			.filter(|registration| Self::is_stored(registration))
+			.collect::<Vec<_>>();
+		match (stored.as_slice(), found.as_slice()) {
+			([one], _) | ([], [one]) => Some(*one).xok(),
+			([], []) => None.xok(),
+			([first, second, ..], _) | ([], [first, second, ..]) => bevybail!(
+				"`{}` and `{}` both name the def id `{def}`",
+				first.type_info().type_path(),
+				second.type_info().type_path()
+			),
+		}
+	}
+
+	/// The registration a scene body's `key` names: a def id through the
+	/// index, else a name as authored, which a binary lacking the type held
+	/// ([`Unregistered`]), by its short type path. `None` when nothing
+	/// registered is named.
+	///
+	/// # Errors
+	/// Errors when the registry is malformed, two types naming one def id.
+	pub fn resolve_key<'a>(
+		&self,
+		registry: &'a TypeRegistry,
+		key: &str,
+	) -> Result<Option<&'a TypeRegistration>> {
+		match DefId::parse(key) {
+			Ok(def) => self.registration(registry, &def),
+			Err(_) => {
+				reflect_ext::carried_registration_by_name(registry, key).xok()
+			}
+		}
+	}
+
+	/// The key `registration` is written under in a scene body, its def id.
+	///
+	/// # Errors
+	/// As [`of`](Self::of).
+	pub fn key(
+		&self,
+		registry: &TypeRegistry,
+		registration: &TypeRegistration,
+	) -> Result<SmolStr> {
+		self.of(registry, registration.type_id())?
+			.as_str()
+			.xmap(SmolStr::new)
+			.xok()
+	}
+
+	/// Every stored type's def id, sorted.
+	///
+	/// # Errors
+	/// Errors when the registry is malformed, two types naming one def id.
+	pub fn all(&self, registry: &TypeRegistry) -> Result<Vec<DefId>> {
+		let mut defs = self.read(registry, |index| {
+			index.by_def.keys().cloned().collect::<Vec<_>>()
+		})?;
+		defs.sort();
+		defs.xok()
+	}
+
+	/// Read the index, built over `registry` first if it has grown since.
+	fn read<O>(
+		&self,
+		registry: &TypeRegistry,
+		func: impl FnOnce(&DefIdIndex) -> O,
+	) -> Result<O> {
+		let registered = registry.iter().count();
+		{
+			let index =
+				self.index.read().unwrap_or_else(|err| err.into_inner());
+			if index.registered == registered {
+				return func(&index).xok();
+			}
+		}
+		let built = self.build(registry, registered)?;
+		let out = func(&built);
+		*self.index.write().unwrap_or_else(|err| err.into_inner()) = built;
+		out.xok()
+	}
+
+	/// The index over every stored type of `registry`, refusing two naming
+	/// one def id.
+	fn build(
+		&self,
+		registry: &TypeRegistry,
+		registered: usize,
+	) -> Result<DefIdIndex> {
+		let mut index = DefIdIndex {
+			registered,
+			..default()
+		};
+		for registration in registry
+			.iter()
+			.filter(|registration| Self::is_stored(registration))
+		{
+			let Some(def) = self.def_of(registration)? else {
+				continue;
+			};
+			let type_id = registration.type_id();
+			if let Some(other) = index.by_def.insert(def.clone(), type_id) {
+				let name = |type_id: TypeId| {
+					registry
+						.get(type_id)
+						.map(|registration| {
+							registration.type_info().type_path()
+						})
+						.unwrap_or_default()
+				};
+				bevybail!(
+					"`{}` and `{}` both name the def id `{def}`, a malformed \
+					 registry: rename one, or name it with \
+					 `#[lexicon_def(def = \"..\")]`",
+					name(other),
+					name(type_id)
+				);
+			}
+			index.by_type.insert(type_id, def);
+		}
+		index.xok()
+	}
+
+	/// Whether a scene can hold the type, so it is named by def id.
+	fn is_stored(registration: &TypeRegistration) -> bool {
+		registration.data::<ReflectComponent>().is_some()
+			|| registration.data::<ReflectResource>().is_some()
+			|| registration.data::<ReflectTemplate>().is_some()
+			|| registration.data::<ReflectLexiconDef>().is_some()
+	}
+
+	/// The def id of `registration`: its [`LexiconDef::DEF`] where it
+	/// derives one, else computed, `None` for a type whose path names no
+	/// crate and is no primitive (an array, a tuple).
+	///
+	/// # Errors
+	/// Errors when the computed text is no def id.
+	pub fn def_of(
+		&self,
+		registration: &TypeRegistration,
+	) -> Result<Option<DefId>> {
+		if let Some(def) = registration.data::<ReflectLexiconDef>() {
+			return Some(def.def().clone()).xok();
+		}
+		let table = registration.type_info().type_path_table();
+		let authority = table
+			.crate_name()
+			.and_then(|crate_name| self.authorities.get(crate_name))
+			.map(SmolStr::as_str);
+		DefId::computed(table, authority)
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use core::any::TypeId;
+
+	#[derive(Component, Reflect)]
+	#[reflect(Component)]
+	struct GroupSteerAgent;
+
+	#[derive(Component, Reflect)]
+	#[reflect(Component)]
+	struct Align<M: 'static + Send + Sync + TypePath> {
+		#[reflect(ignore)]
+		marker: core::marker::PhantomData<M>,
+	}
+
+	mod elsewhere {
+		use crate::prelude::*;
+
+		#[derive(Component, Reflect)]
+		#[reflect(Component)]
+		pub struct GroupSteerAgent;
+	}
+
+	fn registry(
+		func: impl FnOnce(&mut TypeRegistry),
+	) -> bevy::reflect::TypeRegistry {
+		let mut registry = TypeRegistry::default();
+		func(&mut registry);
+		registry
+	}
+
+	use bevy::reflect::TypeRegistry;
+
+	#[crate::test]
+	fn names_by_crate_and_ident() {
+		let registry = registry(|registry| {
+			registry.register::<GroupSteerAgent>();
+		});
+		DefIds::default()
+			.of(&registry, TypeId::of::<GroupSteerAgent>())
+			.unwrap()
+			.as_str()
+			.xpect_eq("org.beet.core#groupSteerAgent");
+	}
+
+	#[crate::test]
+	fn names_generic_arguments() {
+		let registry = registry(|registry| {
+			registry.register::<Align<GroupSteerAgent>>();
+		});
+		DefIds::default()
+			.of(&registry, TypeId::of::<Align<GroupSteerAgent>>())
+			.unwrap()
+			.as_str()
+			.xpect_eq("org.beet.core#alignGroupSteerAgent");
+	}
+
+	#[crate::test]
+	fn names_a_primitive_as_cores() {
+		DefId::of::<u64>()
+			.as_str()
+			.xpect_eq("org.beet.vnd.core#u64");
+		DefId::of::<()>()
+			.as_str()
+			.xpect_eq("org.beet.vnd.core#unit");
+	}
+
+	#[crate::test]
+	fn prefers_a_declared_authority() {
+		let registry = registry(|registry| {
+			registry.register::<GroupSteerAgent>();
+		});
+		DefIds::default()
+			.with_authority("beet_core", "com.example.plugin")
+			.of(&registry, TypeId::of::<GroupSteerAgent>())
+			.unwrap()
+			.as_str()
+			.xpect_eq("com.example.plugin#groupSteerAgent");
+	}
+
+	/// A registration spawned into a world enters its authority into the
+	/// world's index, renaming a type it has already named.
+	#[crate::test]
+	fn a_registration_declares_its_authority() {
+		let mut world = CorePlugin::world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<GroupSteerAgent>();
+		let def_of = |world: &World| {
+			world
+				.resource::<DefIds>()
+				.of(
+					&world.resource::<AppTypeRegistry>().read(),
+					TypeId::of::<GroupSteerAgent>(),
+				)
+				.unwrap()
+		};
+		def_of(&world)
+			.as_str()
+			.xpect_eq("org.beet.core#groupSteerAgent");
+		world.spawn(
+			CrateRegistration::new(
+				"beet_core",
+				Version::parse("0.0.1").unwrap(),
+			)
+			.with_lexicon(Some("com.example.plugin")),
+		);
+		def_of(&world)
+			.as_str()
+			.xpect_eq("com.example.plugin#groupSteerAgent");
+	}
+
+	#[crate::test]
+	fn refuses_two_types_on_one_name() {
+		let registry = registry(|registry| {
+			registry.register::<GroupSteerAgent>();
+			registry.register::<elsewhere::GroupSteerAgent>();
+		});
+		DefIds::default()
+			.of(&registry, TypeId::of::<GroupSteerAgent>())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains(
+				"both name the def id `org.beet.core#groupSteerAgent`",
+			);
+	}
+
+	/// Every type this crate's plugins register is named by a def id of its
+	/// own.
+	#[crate::test]
+	fn names_every_stored_type_apart() {
+		test_ext::def_ids_apart((
+			CorePlugin,
+			AsyncPlugin,
+			TemplatePlugin,
+			DocumentPlugin,
+			CrateCheckPlugin,
+		))
+		.unwrap();
+	}
+
+	#[crate::test]
+	fn reads_back_by_def() {
+		let registry = registry(|registry| {
+			registry.register::<GroupSteerAgent>();
+		});
+		DefIds::default()
+			.registration(&registry, &def_id!("org.beet.core#groupSteerAgent"))
+			.unwrap()
+			.unwrap()
+			.type_id()
+			.xpect_eq(TypeId::of::<GroupSteerAgent>());
+	}
+}

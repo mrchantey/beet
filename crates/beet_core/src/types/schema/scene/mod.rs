@@ -1,7 +1,7 @@
 //! A scene document described at the schema level.
 //!
 //! The scene is the [`SceneBody`] shape (resources plus file-keyed entities,
-//! each a map of component values keyed by type path), and it is an ordinary
+//! each a map of component values keyed by def id), and it is an ordinary
 //! registry entry rather than a widget's special case: each component value is
 //! described by its key ([`MapSchema::Keyed`](crate::prelude::MapSchema)), so
 //! the keystone closure holds for scenes exactly as it does for the

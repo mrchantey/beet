@@ -38,14 +38,16 @@ use beet_core::prelude::*;
 use bevy::reflect::TypeRegistry;
 
 /// The resolver a schema-driven widget generates against: the by-name
-/// registry and bevy's type registry, whichever the world holds.
+/// registry, bevy's type registry and its [`DefIds`], whichever the world
+/// holds.
 ///
-/// Both are optional because a widget may build before [`DocumentPlugin`]
+/// Each is optional because a widget may build before [`DocumentPlugin`]
 /// has initialized the one or in a world without the other; every
 /// indirection then defers exactly as a schema still arriving does.
 pub(in crate::widgets) fn resolver<'a>(
 	schemas: Option<&'a SchemaRegistry>,
 	types: Option<&'a TypeRegistry>,
+	def_ids: Option<&'a DefIds>,
 ) -> SchemaResolver<'a> {
 	let mut resolver = SchemaResolver::default();
 	if let Some(schemas) = schemas {
@@ -53,6 +55,9 @@ pub(in crate::widgets) fn resolver<'a>(
 	}
 	if let Some(types) = types {
 		resolver = resolver.with_types(types);
+	}
+	if let Some(def_ids) = def_ids {
+		resolver = resolver.with_def_ids(def_ids);
 	}
 	resolver
 }

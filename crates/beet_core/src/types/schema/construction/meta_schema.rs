@@ -8,9 +8,9 @@
 //! cannot see through), so the meta-schema is hand-authored, and it describes
 //! the serde encoding rather than the Rust layout: an externally tagged enum,
 //! `"Any"` for a unit variant and `{"Struct": {..}}` for a payload. It is
-//! registered under [`ValueSchema`]'s own type path by every
+//! registered under [`ValueSchema`]'s own def id by every
 //! [`SchemaRegistry`], where it takes precedence over the (useless) reflect
-//! derivation for the same path.
+//! derivation for the same type.
 use crate::prelude::*;
 
 impl ValueSchema {
@@ -56,11 +56,9 @@ impl ValueSchema {
 	}
 }
 
-/// A reference back to the meta-schema, by the full type path that is its
-/// identity in the [`SchemaRegistry`].
-fn meta_ref() -> ValueSchema {
-	ValueSchema::reference(ValueSchema::type_path())
-}
+/// A reference back to the meta-schema, by the def id that is its identity
+/// in the [`SchemaRegistry`].
+fn meta_ref() -> ValueSchema { ValueSchema::type_ref::<ValueSchema>() }
 
 /// The [`SchemaRef`] vocabulary: the ways a schema names another rather than
 /// writing it in place.
@@ -70,7 +68,7 @@ fn meta_ref() -> ValueSchema {
 fn schema_ref_schema() -> ValueSchema {
 	enumeration("SchemaRef", vec![
 		variant("Name", string()),
-		variant("TypePath", string()),
+		variant("Def", string()),
 		variant("Document", string()),
 		variant("AtField", string()),
 	])
@@ -396,7 +394,7 @@ mod test {
 	fn references() -> Vec<SchemaRef> {
 		vec![
 			SchemaRef::Name("TodoItem".into()),
-			SchemaRef::TypePath("bevy_color::color::Color".into()),
+			SchemaRef::Def(def_id!("org.beet.vnd.bevycolor#color")),
 			SchemaRef::Document(fwd_path!("schema/todo.json").into()),
 			SchemaRef::AtField("schema".into()),
 		]
@@ -491,11 +489,9 @@ mod test {
 		let registry = SchemaRegistry::default();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		resolver
-			.schema(ValueSchema::type_path())
+			.schema(DefId::of::<ValueSchema>().as_str())
 			.unwrap()
 			.xpect_eq(ValueSchema::meta());
-		// and by its short name, the authoring sugar
-		resolver.schema("ValueSchema").is_some().xpect_true();
 	}
 
 	/// A malformed schema value is rejected, naming the field that broke it.

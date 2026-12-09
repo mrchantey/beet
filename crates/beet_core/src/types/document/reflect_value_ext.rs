@@ -11,13 +11,15 @@ use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
 use bevy::ecs::reflect::ReflectComponent;
 use bevy::reflect::GetPath;
+use bevy::reflect::TypeRegistration;
+use bevy::reflect::TypeRegistry;
 use core::any::TypeId;
 
-/// Walk a dot-separated field path through `info`, erroring at the first segment
-/// its type does not declare.
+/// Walk a field path through `info`, erroring at the first segment its type
+/// does not declare.
 ///
 /// An empty path binds the whole value, so it always passes. The walk
-/// stops accepting once a segment's type is not a struct (a collection index, an
+/// stops accepting at an index or once a segment's type is not a struct (an
 /// opaque type): what it can check, it checks.
 pub(crate) fn validate_field_path(
 	info: &'static bevy::reflect::TypeInfo,
@@ -25,8 +27,10 @@ pub(crate) fn validate_field_path(
 ) -> Result<()> {
 	use bevy::reflect::TypeInfo;
 	let mut info = info;
-	for segment in field.split('.').filter(|segment| !segment.is_empty()) {
-		let TypeInfo::Struct(struct_info) = info else {
+	for segment in FieldPath::parse(field).iter() {
+		let (TypeInfo::Struct(struct_info), FieldSegment::ObjectKey(segment)) =
+			(info, segment)
+		else {
 			return Ok(());
 		};
 		let Some(named) = struct_info.field(segment) else {
@@ -51,39 +55,55 @@ pub(crate) fn validate_field_path(
 pub(crate) struct BindingTickCache {
 	/// The `world.change_tick()` snapshot of the previous sync pass.
 	pub last_run: Tick,
-	/// Resolved [`ComponentId`] per name.
-	pub ids: HashMap<ReflectName, ComponentId>,
+	/// Resolved [`ComponentId`] per type.
+	pub ids: HashMap<TypeId, ComponentId>,
 }
 
 impl BindingTickCache {
-	/// Get or resolve the [`ComponentId`] for `name`, caching on success.
+	/// Get or resolve the [`ComponentId`] for `type_id`, caching on success.
 	/// `None` until the type has been registered with the world (eg inserted at
 	/// least once), retried next pass.
 	pub fn component_id(
 		&mut self,
 		world: &World,
-		name: &ReflectName,
 		type_id: TypeId,
 	) -> Option<ComponentId> {
-		match self.ids.get(name) {
+		match self.ids.get(&type_id) {
 			Some(component_id) => Some(*component_id),
 			None => {
 				let component_id = world.components().get_id(type_id)?;
-				self.ids.insert(name.clone(), component_id);
+				self.ids.insert(type_id, component_id);
 				Some(component_id)
 			}
 		}
 	}
 }
 
-/// The [`GetPath`] access string for a bound field, ie `.field.path` (empty for
-/// the whole value).
+/// The registration a binding's `def` names, `None` when nothing registered
+/// names it; a malformed registry is raised through the world's error handler.
+pub(crate) fn registration<'a>(
+	world: &World,
+	registry: &'a TypeRegistry,
+	def_ids: &DefIds,
+	def: &DefId,
+) -> Option<&'a TypeRegistration> {
+	def_ids.registration(registry, def).unwrap_or_else(|err| {
+		world.handle_command_error::<DefIds>(err);
+		None
+	})
+}
+
+/// The [`GetPath`] access string for a bound field, its [`FieldPath`] text:
+/// a key as `.key`, an index as `[n]`, so `rows.[0].name` is
+/// `.rows[0].name` (empty for the whole value).
 pub fn field_access(field: &str) -> String {
-	if field.is_empty() {
-		String::new()
-	} else {
-		format!(".{field}")
-	}
+	FieldPath::parse(field)
+		.iter()
+		.map(|segment| match segment {
+			FieldSegment::ObjectKey(key) => format!(".{key}"),
+			FieldSegment::ArrayIndex(index) => format!("[{index}]"),
+		})
+		.collect()
 }
 
 /// Reflect-write the field at `access` of `target`'s component from
@@ -391,5 +411,28 @@ mod test {
 			.unwrap()
 			.map(|reflected| i32::from_reflect(reflected.as_ref()).unwrap())
 			.xpect_eq(Some(7));
+	}
+
+	/// An index reaches a list item through [`GetPath`].
+	#[crate::test]
+	fn an_index_reaches_a_list_item() {
+		#[derive(Reflect)]
+		struct Rows {
+			rows: Vec<Row>,
+		}
+		#[derive(Reflect)]
+		struct Row {
+			name: String,
+		}
+		let access = field_access("rows.[1].name");
+		access.as_str().xpect_eq(".rows[1].name");
+		Rows {
+			rows: vec![Row { name: "a".into() }, Row { name: "b".into() }],
+		}
+		.path::<String>(access.as_str())
+		.unwrap()
+		.as_str()
+		.xpect_eq("b");
+		field_access("").xpect_eq(String::new());
 	}
 }

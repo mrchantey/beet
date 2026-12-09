@@ -48,3 +48,17 @@ impl Plugin for BeetExtraPlugin {
 		app.add_plugins(crate::prelude::InfraExamplesPlugin);
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// Every type this crate's plugins register is named by a def id of its
+	/// own.
+	#[beet_core::test]
+	fn names_every_stored_type_apart() {
+		test_ext::def_ids_apart((MinimalPlugins, AsyncPlugin, BeetExtraPlugin))
+			.unwrap();
+	}
+}

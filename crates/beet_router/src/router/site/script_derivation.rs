@@ -246,10 +246,9 @@ mod test {
 		// a new theme is new tones, read as the freshness is checked
 		world.global_mut().insert(Theme::default());
 		world.flush();
-		ensure(&mut world, entity, &store)
-			.await
-			.unwrap()
-			.xpect_eq(Freshness::Revalued("ThemeTones".into()));
+		ensure(&mut world, entity, &store).await.unwrap().xpect_eq(
+			Freshness::Revalued(DefId::of::<ThemeTones>().as_str().into()),
+		);
 	}
 
 	/// A declaration under a subtree declaring its own theme draws in that

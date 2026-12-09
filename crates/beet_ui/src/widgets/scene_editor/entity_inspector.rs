@@ -168,7 +168,9 @@ fn instance_props(key: EntityKey) -> Snippet {
 			};
 			let field = FieldRef::new(
 				SceneEntities::entity_path(&key)
-					.with_pushed(FieldSegment::key(Instance::type_path()))
+					.with_pushed(FieldSegment::key(
+						DefId::of::<Instance>().as_str(),
+					))
 					.with_pushed(FieldSegment::key("props")),
 			);
 			rsx! {
@@ -186,7 +188,7 @@ fn instance_target(scene: &Value, key: &EntityKey) -> Option<SmolStr> {
 	SceneEntities::of(scene)
 		.ok()?
 		.components(key.clone())?
-		.get(Instance::type_path())
+		.get(DefId::of::<Instance>().as_str())
 		.ok()?
 		.get("document")?
 		.as_str()
@@ -241,7 +243,7 @@ fn add_child(
 	let key = SceneEntities::of(scene)?.mint()?;
 	SceneEntities::of_mut(scene)?.insert_entity(
 		&key,
-		Map::new([(ChildOf::type_path(), parent.reference())]),
+		Map::new([(DefId::of::<ChildOf>().as_str(), parent.reference())]),
 	);
 	Some(key).xok()
 }
@@ -250,12 +252,12 @@ fn add_child(
 /// it sat under for selection.
 fn remove(scene: &mut Value, key: &EntityKey) -> Result<Option<EntityKey>> {
 	let entities = SceneEntities::of(scene)?;
-	let parent = entities.target(key, ChildOf::type_path());
+	let parent = entities.target(key, &DefId::of::<ChildOf>());
 	// an owner is a parent or, for an attribute entity, its element
 	let owner = |key: &EntityKey| {
 		entities
-			.target(key, ChildOf::type_path())
-			.or_else(|| entities.target(key, AttributeOf::type_path()))
+			.target(key, &DefId::of::<ChildOf>())
+			.or_else(|| entities.target(key, &DefId::of::<AttributeOf>()))
 	};
 	let mut removed = vec![key.clone()];
 	let mut frontier = vec![key.clone()];
@@ -283,13 +285,13 @@ mod test {
 	use crate::widgets::schema_ui::test_ext as schema_test_ext;
 	use beet_scene::prelude::Activation;
 
-	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
+	const CHILD_OF: DefId = def_id!("org.beet.vnd.bevyecs#childOf");
 
-	/// The name a control bound to `type_path` of the entity at `key` renders
-	/// under.
-	fn control(key: &EntityKey, type_path: &str) -> String {
+	/// The name a control bound to the component keyed `component` of the
+	/// entity at `key` renders under.
+	fn control(key: &EntityKey, component: &str) -> String {
 		let mut path = SceneEntities::entity_path(key);
-		path.push(FieldSegment::ObjectKey(type_path.into()));
+		path.push(FieldSegment::ObjectKey(component.into()));
 		path.to_string()
 	}
 
@@ -308,14 +310,11 @@ mod test {
 			// the element's tag is a text control, its parent an entity picker
 			.xpect_contains(&format!(
 				"name=\"{}\"",
-				control(
-					&heading,
-					"beet_core::types::element::element::Element"
-				)
+				control(&heading, "org.beet.core#element")
 			))
 			.xpect_contains(&format!(
 				"<select name=\"{}\"",
-				control(&heading, CHILD_OF)
+				control(&heading, CHILD_OF.as_str())
 			))
 			.xpect_contains("Add component");
 		html.xpect_contains("<label>Element<input");
@@ -330,7 +329,7 @@ mod test {
 		test_ext::select(&mut world, &garden);
 		let bound = schema_test_ext::bound(
 			&mut world,
-			&control(&garden, "beet_core::types::value::value::Value"),
+			&control(&garden, "org.beet.core#value"),
 		);
 		world
 			.entity_mut(bound)
@@ -374,14 +373,14 @@ mod test {
 			.into_iter()
 			.find(|key| {
 				entities.components(key.clone()).is_some_and(|components| {
-					components.contains(Instance::type_path())
+					components.contains(DefId::of::<Instance>().as_str())
 				})
 			})
 			.unwrap();
 		test_ext::select(&mut world, &site);
 		test_ext::render_html(&mut world).xpect_contains("Props");
 		let mut path = SceneEntities::entity_path(&site);
-		path.push(FieldSegment::key(Instance::type_path()));
+		path.push(FieldSegment::key(DefId::of::<Instance>().as_str()));
 		path.push(FieldSegment::key("props"));
 		path.push(FieldSegment::key("title"));
 		let bound = schema_test_ext::bound(&mut world, &path.to_string());
@@ -419,7 +418,7 @@ mod test {
 			.entity_mut(picker)
 			.get_mut::<Value>()
 			.unwrap()
-			.set_if_neq(Value::str(Name::type_path()));
+			.set_if_neq(Value::str(DefId::of::<Name>().as_str()));
 		let add = schema_test_ext::collection_add(
 			&mut world,
 			&SceneEntities::entity_path(&paragraph_key).to_string(),
@@ -428,7 +427,8 @@ mod test {
 		world.get::<Name>(paragraph).unwrap().as_str().xpect_eq("");
 		test_ext::render_html(&mut world).xpect_contains("<label>Name<input");
 
-		let remove = test_ext::remove_button(&mut world, Name::type_path());
+		let remove =
+			test_ext::remove_button(&mut world, DefId::of::<Name>().as_str());
 		test_ext::click_world(&mut world, remove);
 		world.get::<Name>(paragraph).xpect_none();
 		test_ext::render_html(&mut world)
@@ -464,7 +464,7 @@ mod test {
 			.xpect_eq(heading);
 		SceneEntities::of(&test_ext::document_of(&mut world, host))
 			.unwrap()
-			.target(&paragraph_key, CHILD_OF)
+			.target(&paragraph_key, &CHILD_OF)
 			.unwrap()
 			.xpect_eq(heading_key);
 		// the heading, now the last child, draws its two children beneath it

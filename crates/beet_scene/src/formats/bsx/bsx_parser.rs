@@ -55,11 +55,12 @@ impl BsxParser {
 	/// the tag unregistered.
 	pub fn invoking(world: &World, name: &str) -> Result<SceneBody> {
 		let parsers = DocParsers::of(world);
-		let registered =
-			DynamicTemplate::registration(&parsers.types().read(), name)
-				.is_some_and(|registration| {
-					registration.data::<ReflectTemplate>().is_some()
-				});
+		let registered = parsers
+			.def_ids()
+			.resolve_key(&parsers.types().read(), name)?
+			.is_some_and(|registration| {
+				registration.data::<ReflectTemplate>().is_some()
+			});
 		if !registered {
 			bevybail!("no template named `{name}` is registered");
 		}

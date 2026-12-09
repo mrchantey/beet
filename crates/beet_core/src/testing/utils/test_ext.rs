@@ -112,3 +112,15 @@ pub fn new_desc(name: &str, file: &'static str) -> TestDesc {
 		browser: false,
 	}
 }
+
+/// Every stored type a world built from `plugins` registers, by def id,
+/// erroring when two name one: a crate's guard that its fullest plugin set
+/// is a well formed registry.
+pub fn def_ids_apart<M>(
+	plugins: impl bevy::app::Plugins<M>,
+) -> Result<Vec<DefId>> {
+	let mut world = plugins.into_world();
+	let def_ids = DefIds::of_world(&mut world);
+	let registry = world.resource::<AppTypeRegistry>().read();
+	def_ids.all(&registry)
+}

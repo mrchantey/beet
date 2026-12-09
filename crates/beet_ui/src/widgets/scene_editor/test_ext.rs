@@ -228,16 +228,16 @@ pub(super) fn component_picker(world: &mut World) -> Entity {
 		.expect("no component picker")
 }
 
-/// The remove button of the component card keyed `type_path`.
-pub(super) fn remove_button(world: &mut World, type_path: &str) -> Entity {
+/// The remove button of the component card keyed `component`.
+pub(super) fn remove_button(world: &mut World, component: &str) -> Entity {
 	world
 		.query::<(Entity, &CollectionButton)>()
 		.iter(world)
 		.find(|(_, button)| {
-			matches!(&button.edit, CollectionEdit::Remove(FieldSegment::ObjectKey(key)) if key == type_path)
+			matches!(&button.edit, CollectionEdit::Remove(FieldSegment::ObjectKey(key)) if key == component)
 		})
 		.map(|(entity, _)| entity)
-		.unwrap_or_else(|| panic!("no remove button for `{type_path}`"))
+		.unwrap_or_else(|| panic!("no remove button for `{component}`"))
 }
 
 /// The inspector header's button for `action`.

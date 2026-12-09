@@ -269,7 +269,7 @@ impl RequestPropsPlugin {
 		let (owner, local) = linked.locate(document)?;
 		let (path, _) = owner.package().scene(&local)?;
 		let record = owner.package().body();
-		if !record.contains(&RequestInputs::NSID) {
+		if !record.contains(&RequestInputs::DEF) {
 			return None.xok();
 		}
 		record

@@ -260,7 +260,7 @@ impl Frontmatter {
 				fields: NamedFields::Struct(fields),
 			})
 		});
-		LiteralValues::new(&parsers.types().read())
+		LiteralValues::new(&parsers.types().read(), parsers.def_ids())
 			.declarations(declarations)
 			.map_err(|error| SourceError::at(error, self.offset))
 	}

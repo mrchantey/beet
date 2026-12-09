@@ -406,7 +406,7 @@ mod test {
 	#[beet_core::test]
 	fn coerces_glob_filter_rules() {
 		#[derive(Reflect, PartialEq, Debug, Default)]
-		struct Discovery {
+		struct RuleDiscovery {
 			filter: GlobFilter,
 		}
 		let rule = |name: &str, pattern: &str| {
@@ -417,8 +417,8 @@ mod test {
 				)]),
 			})
 		};
-		resolve::<Discovery>(DataLiteral::Enum(NamedLiteral {
-			name: "Discovery".into(),
+		resolve::<RuleDiscovery>(DataLiteral::Enum(NamedLiteral {
+			name: "RuleDiscovery".into(),
 			fields: NamedFields::Struct(vec![(
 				"filter".into(),
 				DataLiteral::Enum(NamedLiteral {
@@ -433,7 +433,7 @@ mod test {
 				}),
 			)]),
 		}))
-		.xpect_eq(Discovery {
+		.xpect_eq(RuleDiscovery {
 			filter: GlobFilter::default()
 				.with_exclude("logs/*")
 				.with_include("logs/keep.txt"),
@@ -544,14 +544,14 @@ mod test {
 	#[beet_core::test]
 	fn a_malformed_glob_pattern_names_itself() {
 		#[derive(Reflect, PartialEq, Debug, Default)]
-		struct Exposure {
+		struct MalformedExposure {
 			read: GlobFilter,
 		}
 		let registry = TypeRegistry::default();
 		let mut resolver = |_: &str| Entity::PLACEHOLDER;
 		LiteralReflect::resolve(
 			&DataLiteral::Scalar(Value::Str("[".into())),
-			Exposure::type_info()
+			MalformedExposure::type_info()
 				.as_struct()
 				.unwrap()
 				.field("read")
@@ -589,11 +589,11 @@ mod test {
 	#[beet_core::test]
 	fn coerces_a_json_schema_to_a_value_schema() {
 		#[derive(Reflect, PartialEq, Debug, Default)]
-		struct Declaration {
+		struct JsonDeclaration {
 			schema: ValueSchema,
 		}
 		let source = r#"{"type":"array","items":{"type":"integer"}}"#;
-		resolve::<Declaration>(schema_literal(source))
+		resolve::<JsonDeclaration>(schema_literal(source))
 			.schema
 			.xpect_eq(ValueSchema::from_json(source).unwrap());
 	}
@@ -1002,9 +1002,9 @@ mod test {
 		resolve::<Option<u16>>(DataLiteral::Scalar(Value::str("8080")))
 			.xpect_eq(Some(8080));
 		#[derive(Reflect, PartialEq, Debug)]
-		struct Speed(f32);
-		resolve::<Speed>(DataLiteral::Scalar(Value::str("60")))
-			.xpect_eq(Speed(60.0));
+		struct ParsedSpeed(f32);
+		resolve::<ParsedSpeed>(DataLiteral::Scalar(Value::str("60")))
+			.xpect_eq(ParsedSpeed(60.0));
 		let registry = TypeRegistry::default();
 		let mut resolver = |_: &str| Entity::PLACEHOLDER;
 		LiteralReflect::resolve(
@@ -1165,7 +1165,7 @@ mod test {
 			Store(Entity),
 		}
 		#[derive(Reflect, PartialEq, Debug, Default)]
-		struct Sync {
+		struct BareSync {
 			src: Option<End>,
 			dest: Option<End>,
 		}
@@ -1180,26 +1180,28 @@ mod test {
 			|src: DataLiteral, dest: DataLiteral, resolver: EntityResolver| {
 				LiteralReflect::resolve(
 					&DataLiteral::Enum(NamedLiteral {
-						name: "Sync".into(),
+						name: "BareSync".into(),
 						fields: NamedFields::Struct(vec![
 							("src".into(), src),
 							("dest".into(), dest),
 						]),
 					}),
-					Some(Sync::type_info()),
+					Some(BareSync::type_info()),
 					&registry,
 					resolver,
 				)
 			};
 		let string = |text: &str| DataLiteral::Scalar(Value::str(text));
 		let reference = || DataLiteral::EntityRef("assets".into());
-		let expected = Sync {
+		let expected = BareSync {
 			src: Some(End::Uri(StoreUri::parse("fs:site/assets").unwrap())),
 			dest: Some(End::Store(declared)),
 		};
 		build(string("fs:site/assets"), reference(), &mut resolver)
 			.unwrap()
-			.xmap(|reflected| Sync::from_reflect(reflected.as_ref()).unwrap())
+			.xmap(|reflected| {
+				BareSync::from_reflect(reflected.as_ref()).unwrap()
+			})
 			.xpect_eq(expected);
 		// the variant spelled out is the same value
 		let named = DataLiteral::Enum(NamedLiteral {
@@ -1208,8 +1210,10 @@ mod test {
 		});
 		build(named, reference(), &mut resolver)
 			.unwrap()
-			.xmap(|reflected| Sync::from_reflect(reflected.as_ref()).unwrap())
-			.xpect_eq(Sync {
+			.xmap(|reflected| {
+				BareSync::from_reflect(reflected.as_ref()).unwrap()
+			})
+			.xpect_eq(BareSync {
 				src: Some(End::Store(declared)),
 				dest: Some(End::Store(declared)),
 			});

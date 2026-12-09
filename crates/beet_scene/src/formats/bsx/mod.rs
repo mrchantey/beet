@@ -50,32 +50,37 @@
 //! Each entity of the body is keyed by where it sits (`0/section.0/p.1`, minted as
 //! the `lower` module docs state), so the same markup always keys the same.
 //! `bx:ref="name"` replaces the key with `name`, which `$name` then references
-//! from anywhere in the document, before or after.
+//! from anywhere in the document, before or after. Since a key is part of an
+//! address, a ref name is an identifier, `[A-Za-z][A-Za-z0-9_]*`.
 //!
 //! ## Bindings
 //!
-//! All interpolation is reactive and explicitly source-prefixed:
+//! All interpolation is reactive and explicitly source-prefixed, each
+//! `@source:address` a [`SceneAddress`] relative to its source:
 //!
 //! ```text
-//! binding = "@doc"    ":" fieldpath init?   | "@prop" ":" fieldpath
-//!         | "@doc"    | "@prop"              the whole value
-//!         | "@res"    ":" ShortTypePath "." fieldpath
-//!         | "@comp"   ":" ShortTypePath "." fieldpath
-//!         | "@entity" ":" RefName "::" ShortTypePath "." fieldpath
-//! fieldpath = a field path, eg count or user.name
+//! binding = "@doc"  ":" field init?    | "@prop" ":" field
+//!         | "@doc"  | "@prop"            the whole value
+//!         | "@res"  ":" component [ "." field ]
+//!         | "@comp" ":" [ name "/" ] component [ "." field ]
+//! component = the type as markup names it, ie Slider, or its def id, ie org.beet.ui#theme
+//! field     = a field path, eg count, user.name or rows.[0].name
 //! init      = "=" literal             doc only, eg {@doc:count=0}
 //! ```
 //!
 //! - `@doc:` the nearest ancestor user [`Document`], a [`FieldRef`]; the `=init`
 //!   initializes a missing field
-//! - `@res:` a reflected resource field, a [`ResourceFieldRef`]
-//! - `@comp:` a reflected component field, a [`ReflectFieldRef`] targeting the
+//! - `@res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
+//!   with no field
+//! - `@comp:` a reflected component, a [`ReflectFieldRef`] targeting the
 //!   current entity: the element in attribute position, the text node in text
 //!   position
-//! - `@entity:Name::` retargets a component binding to a `bx:ref` named entity;
-//!   the names `BuildRoot`, `SnippetRoot`, `PageRoot` and `Router` are reserved
-//!   (`ReservedRef`) for well-known entities (the latter two resolved lazily
-//!   each sync pass) and may not be shadowed
+//! - `@comp:Name/Type.field` targets the entity `bx:ref="Name"` names
+//!   instead, ie `@comp:slider/Slider.value`; the names `BuildRoot`,
+//!   `SnippetRoot`, `PageRoot` and `Router` are reserved (`ReservedRef`) for
+//!   well-known entities (the latter two resolved lazily each sync pass) and
+//!   may not be shadowed. A binding never takes a step `>` into the scene an
+//!   instance shows.
 //! - `@prop:` the props of the document it is written in, what the [`Instance`]
 //!   using that document passed (a bound prop chains reactively), in content
 //!   slotted into another document as anywhere else, at a path its fields
@@ -244,8 +249,9 @@
 //! `<Fragment>`, not `<div>`: it carries spreads, directives and children but
 //! emits no element.
 //!
-//! `<Tag/>` resolves a component or template by short type path and spawns its
-//! own entity; `{Spread}` / `{(A, B)}` adds components to the *current* entity.
+//! `<Tag/>` resolves a component or template by short type path, keys it in the
+//! body by its def id ([`DefIds`]), and spawns its own entity; `{Spread}` /
+//! `{(A, B)}` adds components to the *current* entity.
 //! String attributes coerce to the field type (`SmolStr`, `Duration` from
 //! `"30s"`, `Option<T>`, enum unit variants), so a reflect component is usually
 //! authorable without a template. A `<Tag>`'s children land as its direct

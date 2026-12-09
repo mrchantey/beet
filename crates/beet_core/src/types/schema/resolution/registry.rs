@@ -6,9 +6,10 @@
 //! document) beside reflect-derived ones: one namespace, because
 //! an authored schema and a reflect-derived one are the same kind of thing.
 //!
-//! Identity is the **full** key: a Rust type path, an authored name, or the
-//! package path of a schema document that declares no name. A short name is display and authoring sugar, indexed as an
-//! alias; a short name several full keys share is ambiguous, diagnosed where the
+//! Identity is the **full** key: a Rust type's [`DefId`], an authored name,
+//! or the package path of a schema document that declares no name. The short
+//! name of an authored `::` path is authoring sugar, indexed as an alias; a
+//! short name several full keys share is ambiguous, diagnosed where the
 //! collision is created and resolving to nothing rather than to whichever
 //! registered first.
 //!
@@ -26,7 +27,7 @@ use bevy::reflect::Typed;
 /// schema document read out of a store registers into.
 #[derive(Debug, Clone, Resource)]
 pub struct SchemaRegistry {
-	/// Keyed by full identity: a Rust type path or an authored name.
+	/// Keyed by full identity: a Rust type's def id or an authored name.
 	schemas: HashMap<SmolStr, ValueSchema>,
 	/// Short name to every full key ending in it. One key resolves, several are
 	/// a collision.
@@ -79,7 +80,7 @@ impl SchemaRegistry {
 	/// edit, so the by-name entry that wins over reflection makes each text and
 	/// an inspector edits both in a text field. A bevy `Color` is described
 	/// by name, [`ValueSchema::COLOR`], and so are the protocol's two
-	/// references, [`BlobRef`] and [`StrongRef`] by NSID, so their entries
+	/// references, [`BlobRef`] and [`StrongRef`] by def id, so their entries
 	/// are here too.
 	pub fn new() -> Self {
 		let mut registry = Self {
@@ -89,12 +90,18 @@ impl SchemaRegistry {
 			located_aliases: HashMap::default(),
 		};
 		registry
-			.insert(ValueSchema::type_path(), ValueSchema::meta())
+			.insert(DefId::of::<ValueSchema>().as_str(), ValueSchema::meta())
 			.insert(ValueSchema::SCENE, ValueSchema::scene())
-			.insert(Name::type_path(), ValueSchema::String(default()))
-			.insert(Value::type_path(), ValueSchema::String(default()))
-			.insert(BlobRef::NSID.as_str(), BlobRef::wire_schema())
-			.insert(StrongRef::NSID.as_str(), StrongRef::wire_schema());
+			.insert(
+				DefId::of::<Name>().as_str(),
+				ValueSchema::String(default()),
+			)
+			.insert(
+				DefId::of::<Value>().as_str(),
+				ValueSchema::String(default()),
+			)
+			.insert(BlobRef::DEF.as_str(), BlobRef::wire_schema())
+			.insert(StrongRef::DEF.as_str(), StrongRef::wire_schema());
 		#[cfg(feature = "bevy_color")]
 		registry.insert(ValueSchema::COLOR, ValueSchema::color());
 		registry
@@ -128,9 +135,13 @@ impl SchemaRegistry {
 		self
 	}
 
-	/// Register the reflect-derived schema of `T` under its full type path.
+	/// Register the reflect-derived schema of `T` under its [`DefId`], what a
+	/// [`SchemaRef::Def`] names and a scene body keys it by.
+	///
+	/// # Panics
+	/// Panics when `T` names no def id, see [`DefId::of`].
 	pub fn register_type<T: TypePath + Typed>(&mut self) {
-		self.insert(T::type_path(), ValueSchema::of::<T>());
+		self.insert(DefId::of::<T>().as_str(), ValueSchema::of::<T>());
 	}
 
 	/// Register the schema of the schema document at `path`, read with no
@@ -550,9 +561,9 @@ mod test {
 		let mut types = bevy_reflect::TypeRegistry::default();
 		types.register::<Name>();
 		let resolver = SchemaResolver::new(&registry, &types);
-		for path in [Name::type_path(), Value::type_path()] {
+		for def in [DefId::of::<Name>(), DefId::of::<Value>()] {
 			resolver
-				.type_schema(path)
+				.type_schema(&def)
 				.unwrap()
 				.into_owned()
 				.xpect_eq(ValueSchema::String(default()));
@@ -603,13 +614,15 @@ mod test {
 			.xpect_eq(ValueSchema::reference("A"));
 	}
 
-	/// A short name is sugar over the full key, which is the only identity.
+	/// A type registers under its def id, the only identity.
 	#[crate::test]
-	fn a_short_name_aliases_its_full_key() {
+	fn a_type_registers_by_def_id() {
 		let mut registry = SchemaRegistry::default();
 		registry.register_type::<Count>();
-		registry.get(Count::type_path()).is_some().xpect_true();
-		registry.get("Count").is_some().xpect_true();
+		registry
+			.get("org.beet.core#count")
+			.unwrap()
+			.xpect_eq(ValueSchema::of::<Count>());
 	}
 
 	/// A generic key aliases as its reflect short path, every segment shortened.
@@ -665,7 +678,7 @@ mod test {
 			.await
 			.is_empty()
 			.xpect_true();
-		ValueSchema::reference("Count")
+		ValueSchema::type_ref::<Count>()
 			.validate_in(resolver, &mut value!(7u64))
 			.await
 			.is_empty()
@@ -705,7 +718,7 @@ mod test {
 			.xpect_eq(ValueSchema::of::<i64>());
 	}
 
-	/// A self-referential Rust type lowers to a reference by short type path,
+	/// A self-referential Rust type lowers to a reference by its def id,
 	/// so registering it is what lets validation follow the recursion instead of
 	/// deferring one level in.
 	#[crate::test]

@@ -125,7 +125,7 @@ pub struct SceneRef {
 	/// The scene record as it was, what a loader verifies a fetch against.
 	pub record: StrongRef,
 	/// The document's metadata, each frontmatter component of its scene record
-	/// (its title, dates, order) keyed by NSID, copied here so anything listing
+	/// (its title, dates, order) keyed by def id, copied here so anything listing
 	/// a package's documents, a router's pages or a file explorer, reads them
 	/// all with the package record and fetches no scene. Empty for a document
 	/// declaring none.
@@ -150,7 +150,7 @@ pub struct SceneRef {
 #[derive(
 	Debug, Clone, PartialEq, Eq, Reflect, LexiconDef, Serialize, Deserialize,
 )]
-#[lexicon_def(nsid = "org.beet.scene#link")]
+#[lexicon_def(def = "org.beet.scene#link")]
 #[reflect(LexiconDef, Serialize, Deserialize)]
 pub struct SceneLink {
 	/// The scene record's address.
@@ -176,12 +176,12 @@ impl SceneLink {
 
 	/// The link as a member of an open union, its `$type` written.
 	pub fn to_union(&self) -> Result<OpenUnion> {
-		OpenUnion::new(Self::NSID, Value::from_serde(self)?)
+		OpenUnion::new(Self::DEF, Value::from_serde(self)?)
 	}
 
 	/// The link `union` holds, `None` when it is another member.
 	pub fn from_union(union: &OpenUnion) -> Option<Self> {
-		(union.r#type() == &Self::NSID)
+		(union.r#type() == &Self::DEF)
 			.then(|| union.clone().into_serde().ok())
 			.flatten()
 	}

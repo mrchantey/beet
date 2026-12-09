@@ -272,7 +272,7 @@ mod test {
 				.as_utf8()
 				.unwrap()
 				.xref()
-				.xpect_contains("OnEvent")
+				.xpect_contains(DefId::of::<OnEvent>().as_str())
 				.xpect_contains("with_field");
 
 			let mut world = world_ext::ui_world();

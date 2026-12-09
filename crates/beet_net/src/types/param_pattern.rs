@@ -324,7 +324,7 @@ mod test {
 
 	#[derive(Reflect)]
 	#[allow(dead_code)]
-	struct DeployParams {
+	struct PatternDeployParams {
 		elevated: bool,
 		dry_run: bool,
 	}
@@ -339,8 +339,11 @@ mod test {
 	}
 
 	fn deploy() -> ParamsPattern {
-		pattern(&[ParamsDeclaration::new::<DeployParams, DeployParams>()])
-			.unwrap()
+		pattern(&[ParamsDeclaration::new::<
+			PatternDeployParams,
+			PatternDeployParams,
+		>()])
+		.unwrap()
 	}
 
 	fn parts(args: &str) -> RequestParts {
@@ -391,13 +394,15 @@ mod test {
 	fn explains_a_param_error_by_its_declaration() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct ServeParams {
+		struct DeclaredServeParams {
 			#[reflect(@ParamOptions::desc("The port to listen on."))]
 			port: u16,
 		}
-		let pattern =
-			pattern(&[ParamsDeclaration::new::<ServeParams, ServeParams>()])
-				.unwrap();
+		let pattern = pattern(&[ParamsDeclaration::new::<
+			DeclaredServeParams,
+			DeclaredServeParams,
+		>()])
+		.unwrap();
 		pattern.explain(&ParamError::missing("port")).xpect_eq(
 			"missing required param `--port`\n`--port` (u16): The port to listen on.",
 		);
@@ -412,8 +417,8 @@ mod test {
 	#[beet_core::test]
 	fn any_params_refuses_nothing() {
 		let pattern = pattern(&[ParamsDeclaration::new::<
-			DeployParams,
-			(DeployParams, AnyParams),
+			PatternDeployParams,
+			(PatternDeployParams, AnyParams),
 		>()])
 		.unwrap();
 		pattern.takes_any().xpect_true();
@@ -433,14 +438,16 @@ mod test {
 	fn validates_by_level() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct ServeParams {
+		struct LeveledServeParams {
 			#[reflect(@ParamOptions::desc("The port to listen on."))]
 			port: u16,
 			verbose: bool,
 		}
-		let pattern =
-			pattern(&[ParamsDeclaration::new::<ServeParams, ServeParams>()])
-				.unwrap();
+		let pattern = pattern(&[ParamsDeclaration::new::<
+			LeveledServeParams,
+			LeveledServeParams,
+		>()])
+		.unwrap();
 		let refusal =
 			|args: &str, validation| pattern.refusal(&parts(args), validation);
 		use ParamsValidation::*;
@@ -596,7 +603,7 @@ mod test {
 	fn help_and_parse_agree_on_required() {
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct Params {
+		struct RequiredParams {
 			name: String,
 			store: StoreUri,
 			out: Option<String>,
@@ -604,7 +611,7 @@ mod test {
 			verbose: Option<bool>,
 			tags: Vec<String>,
 		}
-		let fields = ParamContract::of::<Params>().unwrap();
+		let fields = ParamContract::of::<RequiredParams>().unwrap();
 		fields
 			.fields()
 			.iter()
@@ -623,7 +630,8 @@ mod test {
 				.map(|other| format!("--{}=memory://m", other.flag()))
 				.collect::<Vec<_>>()
 				.join(" ");
-			let parsed = Request::from_cli_str(&args).parse_params::<Params>();
+			let parsed =
+				Request::from_cli_str(&args).parse_params::<RequiredParams>();
 			match field.is_required() {
 				true => {
 					parsed
@@ -651,13 +659,13 @@ mod test {
 		}
 		#[derive(Reflect)]
 		#[allow(dead_code)]
-		struct Params {
+		struct KindParams {
 			timeout: core::time::Duration,
 			created: Option<Date>,
 			label: String,
 			shape: Option<Shape>,
 		}
-		let contract = ParamContract::of::<Params>().unwrap();
+		let contract = ParamContract::of::<KindParams>().unwrap();
 		let kind = |key: &str| contract.find(key).unwrap().kind();
 		kind("timeout").xpect_eq("a unit-suffixed duration, eg \"30s\"");
 		kind("created").xpect_eq("a `YYYY-MM-DD` date");

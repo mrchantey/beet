@@ -74,8 +74,10 @@ fn fingerprint(scene: &Value, field: &FieldRef) -> SmolStr {
 		.map(|key| entities.label(key))
 		.collect::<Vec<_>>();
 	format!(
-		"{:?}|{labels:?}",
+		"{}|{labels:?}",
 		SceneEntities::position(&field.field_path)
+			.map(|position| position.to_string())
+			.unwrap_or_default()
 	)
 	.into()
 }
@@ -102,9 +104,11 @@ fn picker(
 	// and the world can say what it may do
 	let candidates =
 		match (resolver.types(), SceneEntities::position(&field.field_path)) {
-			(Some(types), Some((source, relation))) => {
-				entities.candidates(types, relation, source)
-			}
+			(Some(types), Some(position)) => entities.candidates(
+				types,
+				&resolver.def_ids().cloned().unwrap_or_default(),
+				&position,
+			),
 			_ => entities.keys(),
 		}
 		.unwrap_or_default();
@@ -208,13 +212,13 @@ mod test {
 	use crate::widgets::schema_ui::test_ext;
 	use beet_core::prelude::*;
 
-	const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
-	const NAME: &str = "bevy_ecs::name::Name";
+	const CHILD_OF: DefId = def_id!("org.beet.vnd.bevyecs#childOf");
+	const NAME: &str = "org.beet.vnd.bevyecs#name";
 
 	/// `root { a, b }` as a scene document, with `b` the entity under edit.
 	fn scene() -> Value {
 		let child = |parent: u32| {
-			Map::new([(CHILD_OF, EntityKey::from(parent).reference())])
+			Map::new([(CHILD_OF.as_str(), EntityKey::from(parent).reference())])
 		};
 		SceneEntities::scene([
 			(0, Map::new([(NAME, "root")])),
@@ -229,7 +233,7 @@ mod test {
 			.unwrap()
 			.insert_component(
 				key,
-				CHILD_OF,
+				&CHILD_OF,
 				EntityKey::from(parent).reference(),
 			)
 			.unwrap();
@@ -243,9 +247,9 @@ mod test {
 				<div>
 					<DynamicForm
 						schema={ValueSchema::Entity(default())}
-						field={FieldRef::new(FieldPath::parse(
-							"entities.2.bevy_ecs::hierarchy::ChildOf"
-						))}
+						field={FieldRef::new(
+							SceneEntities::entity_path(2).with_pushed(CHILD_OF.as_str())
+						)}
 					/>
 				</div>
 			})
@@ -291,12 +295,12 @@ mod test {
 		let scene = test_ext::document_of(&mut world, root);
 		SceneEntities::of(&scene)
 			.unwrap()
-			.target(2, CHILD_OF)
+			.target(2, &CHILD_OF)
 			.unwrap()
 			.xpect_eq(1);
 		SceneEntities::of(&scene)
 			.unwrap()
-			.target(1, CHILD_OF)
+			.target(1, &CHILD_OF)
 			.unwrap()
 			.xpect_eq(0);
 	}

@@ -54,6 +54,7 @@ struct Lowered {
 /// The fold of a document's fields into its [`DocumentSchema`].
 struct FieldFold {
 	types: AppTypeRegistry,
+	def_ids: DefIds,
 	schemas: SchemaRegistry,
 }
 
@@ -92,6 +93,11 @@ impl FieldFold {
 			types: cx
 				.world
 				.get_resource::<AppTypeRegistry>()
+				.cloned()
+				.unwrap_or_default(),
+			def_ids: cx
+				.world
+				.get_resource::<DefIds>()
 				.cloned()
 				.unwrap_or_default(),
 			schemas: cx
@@ -470,22 +476,35 @@ impl FieldFold {
 		}
 	}
 
-	/// The schema a [`SchemaField`]'s `word` names: a `::` path a Rust type,
-	/// any other word a name in the schema registry.
+	/// The schema a [`SchemaField`]'s `word` names: a `::` path or a def id
+	/// a Rust type, referred to by its def id, any other word a name in the
+	/// schema registry.
 	fn named(&self, word: &str, name: &str) -> Result<ValueSchema, String> {
 		if word.is_empty() {
 			return Err(format!("the field `{name}` names no `schema`"));
 		}
-		let found =
-			match word.contains("::") {
-				true => self.types.read().get_with_type_path(word).map(|_| {
-					ValueSchema::Ref(SchemaRef::TypePath(word.into()))
-				}),
-				false => self
-					.schemas
-					.contains(word)
-					.then(|| ValueSchema::reference(word)),
-			};
+		let types = self.types.read();
+		let registration = match (word.contains("::"), DefId::parse(word)) {
+			(true, _) => types.get_with_type_path(word),
+			(false, Ok(def)) => self
+				.def_ids
+				.find(&types, &def)
+				.map_err(|err| err.to_string())?,
+			(false, Err(_)) => None,
+		};
+		let found = match registration {
+			Some(registration) => self
+				.def_ids
+				.def_of(registration)
+				.map_err(|err| err.to_string())?
+				.ok_or_else(|| format!("the schema `{word}` names no def id"))?
+				.xmap(|def| ValueSchema::Ref(SchemaRef::Def(def)))
+				.xsome(),
+			None => self
+				.schemas
+				.contains(word)
+				.then(|| ValueSchema::reference(word)),
+		};
 		found.ok_or_else(|| {
 			let names = self
 				.schemas

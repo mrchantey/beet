@@ -118,7 +118,7 @@ pub struct ListSchema {
 ///
 /// A [`Keyed`](Self::Keyed) map is how a component map is described at the
 /// schema level rather than special-cased in a widget:
-/// `{ "bevy_ecs::name::Name": .., "bevy_ecs::hierarchy::ChildOf": .. }`
+/// `{ "org.beet.vnd.bevyecs#name": .., "org.beet.vnd.bevyecs#childOf": .. }`
 /// validates each value against whatever the [`SchemaRegistry`] holds under its
 /// key, and a form's add-entry key input is a picker over the registry. A key
 /// the registry does not hold is an error

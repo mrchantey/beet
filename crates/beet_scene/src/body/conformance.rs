@@ -71,7 +71,7 @@ fn format_probe() {
 	// the root carries no parent, each child points at file key 0
 	SceneEntities::entity_value(&scene, 0)
 		.unwrap()
-		.get("bevy_ecs::hierarchy::ChildOf")
+		.get("org.beet.vnd.bevyecs#childOf")
 		.xpect_none();
 	// an `Entity`-typed field is a reference, written as its target's key:
 	// bevy's own encoding of one (`Entity::to_bits`, opaque and not
@@ -79,7 +79,7 @@ fn format_probe() {
 	for child in [1, 2] {
 		SceneEntities::entity_value(&scene, child)
 			.unwrap()
-			.get("bevy_ecs::hierarchy::ChildOf")
+			.get("org.beet.vnd.bevyecs#childOf")
 			.unwrap()
 			.as_str()
 			.unwrap()
@@ -87,7 +87,7 @@ fn format_probe() {
 	}
 }
 
-/// A resource set is a map of type path to value with nothing wrapping it,
+/// A resource set is a map of def id to value with nothing wrapping it,
 /// exactly as an entity is.
 #[beet_core::test]
 fn resources_are_flat() {
@@ -109,7 +109,7 @@ fn resources_are_flat() {
 		.unwrap()
 		.get(SceneEntities::RESOURCES)
 		.unwrap()
-		.get(Score::type_path())
+		.get(DefId::of::<Score>().as_str())
 		.unwrap()
 		.as_u64()
 		.unwrap()
@@ -157,7 +157,7 @@ fn added_entity_mints_a_fresh_key() {
 	entity_keys(&text).xpect_eq(vec!["0", "3", "1", "2"]);
 	SceneEntities::entity_value(&parse(&text), 3)
 		.unwrap()
-		.get("bevy_ecs::name::Name")
+		.get("org.beet.vnd.bevyecs#name")
 		.unwrap()
 		.as_str()
 		.unwrap()

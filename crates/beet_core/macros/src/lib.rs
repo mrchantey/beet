@@ -202,6 +202,21 @@ pub fn feature_graph(
 	enabled_features::impl_feature_graph(input.into()).into()
 }
 
+/// Expands to the calling crate's declared lexicon authority, its
+/// manifest's `[package.metadata.beet] lexicon`, as an
+/// `Option<&'static str>`: the authority its types are named under in place
+/// of `org.beet.vnd.<crate>`.
+///
+/// ```ignore
+/// let lexicon: Option<&str> = crate_lexicon!();
+/// ```
+#[proc_macro]
+pub fn crate_lexicon(
+	input: proc_macro::TokenStream,
+) -> proc_macro::TokenStream {
+	enabled_features::impl_crate_lexicon(input.into()).into()
+}
+
 /// JSX-like macro lowering HTML-like markup to an `impl Template<Output = ()>`
 /// built through beet's template substrate (`spawn_template`).
 ///
@@ -447,20 +462,34 @@ pub fn derive_set_with(
 	getset::set_with::impl_set_with(input)
 }
 
-/// Derive `LexiconDef`, a type's name in a record: its NSID, the lexicon its crate
-/// exports under then `#` and the type name camel cased.
+/// Derive `LexiconDef`, a type's name in a record: its def id, computed from
+/// its type path by the rule `beet_core_shared`'s `def_name_ext` holds, the
+/// one the runtime's `DefIds` computes every other stored type's by.
 ///
-/// A `beet_*` crate exports as `org.beet.*`, so `Provenance` in `beet_core`
-/// is `org.beet.core#provenance`; any other crate names its lexicon, and a
-/// bare lexicon's `main` names itself whole:
+/// - **The lexicon** is the crate's: a `beet_*` crate is `org.beet.` and the
+///   rest of its name lowercase with its underscores dropped (`beet_ui` as
+///   `org.beet.ui`, `beet_foo_bar` as `org.beet.foobar`), a crate declaring
+///   `[package.metadata.beet] lexicon` in its manifest that authority, and any
+///   other crate `org.beet.vnd.` and its name the same way
+///   (`org.beet.vnd.bevyecs`).
+/// - **The name** is the type's ident lower camel cased, the module path
+///   dropped so a move renames nothing stored, each generic argument's ident
+///   appended upper camel cased (`Align<GroupSteerAgent>` as
+///   `alignGroupSteerAgent`).
+/// - **The override**, `#[lexicon_def(def = "..")]`, names it verbatim, and
+///   is required where the computed name passes 63 characters. A lexicon's
+///   main def is written bare.
 ///
 /// ```ignore
+/// #[derive(LexiconDef)]
+/// pub struct Provenance;   // in beet_core: org.beet.core#provenance
+///
 /// #[derive(LexiconDef)]
 /// #[lexicon_def(lexicon = "com.example.plugin")]
 /// pub struct Thing;   // com.example.plugin#thing
 ///
 /// #[derive(LexiconDef)]
-/// #[lexicon_def(nsid = "org.beet.scene#body")]
+/// #[lexicon_def(def = "org.beet.scene#body")]
 /// pub struct SceneBody;
 /// ```
 #[proc_macro_derive(LexiconDef, attributes(lexicon_def))]

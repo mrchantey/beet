@@ -111,6 +111,8 @@ pub struct TemplateBuilder<'w> {
 	original_world: &'w World,
 	/// The type registry used to extract items through reflection.
 	type_registry: &'w TypeRegistry,
+	/// The def id each extracted type is keyed by.
+	def_ids: DefIds,
 	/// The file keys every entity and every entity reference is written under.
 	entity_map: TemplateEntityMap,
 	/// Each unregistered component left out, with the number of entities it
@@ -122,12 +124,17 @@ impl<'w> TemplateBuilder<'w> {
 	/// Prepares a builder that extracts entities and components from `world`.
 	///
 	/// `type_registry` provides type information for extraction, usually acquired
-	/// via `world.resource::<AppTypeRegistry>().read()`.
+	/// via `world.resource::<AppTypeRegistry>().read()`. Each type is keyed by
+	/// its def id, through the world's [`DefIds`] where it holds one.
 	pub fn from_world(
 		world: &'w World,
 		type_registry: &'w TypeRegistry,
 	) -> Self {
 		Self {
+			def_ids: world
+				.get_resource::<DefIds>()
+				.cloned()
+				.unwrap_or_default(),
 			body: default(),
 			error: None,
 			extracted_entity_ids: default(),
@@ -401,13 +408,13 @@ impl<'w> TemplateBuilder<'w> {
 					continue;
 				}
 			};
-			let type_path = registration.type_info().type_path();
+			let name = self.def_ids.key(self.type_registry, registration)?;
 			let value = self
 				.component_value(value, registration, reflect_component)
 				.map_err(|err| {
-					bevyhow!("component `{type_path}` on {entity}: {err}")
+					bevyhow!("component `{name}` on {entity}: {err}")
 				})?;
-			resolved.insert(type_path, value);
+			resolved.insert(name, value);
 		}
 		// a resolved component wins the key a held one also names
 		for (name, value) in Map::from(held) {
@@ -534,11 +541,13 @@ impl<'w> TemplateBuilder<'w> {
 				value.as_ref(),
 				registration,
 				self.type_registry,
-			) {
-				Ok(value) => {
-					self.body
-						.resources
-						.insert(registration.type_info().type_path(), value);
+			)
+			.and_then(|value| {
+				(self.def_ids.key(self.type_registry, registration)?, value)
+					.xok()
+			}) {
+				Ok((name, value)) => {
+					self.body.resources.insert(name, value);
 				}
 				Err(error) => {
 					self.error.get_or_insert(error);
@@ -770,7 +779,7 @@ mod test {
 	}
 
 	/// A component is written through its reflected form, a plain value under
-	/// its type path.
+	/// its def id.
 	#[beet_core::test]
 	fn writes_values() {
 		#[derive(Component, Reflect)]
@@ -796,12 +805,12 @@ mod test {
 			.unwrap();
 
 		entity(&body, 0)
-			.get(SomeType::type_path())
+			.get(DefId::of::<SomeType>().as_str())
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::Int(123));
 		body.resources
-			.get(SomeResource::type_path())
+			.get(DefId::of::<SomeResource>().as_str())
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::Int(123));
