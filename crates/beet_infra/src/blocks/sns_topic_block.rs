@@ -19,7 +19,7 @@ use beet_core::prelude::*;
 /// name="beetmash-ses-events" publishers={["ses.amazonaws.com"]}/>`. The name
 /// is stated rather than stack-composed because it is what every reference
 /// resolves and what every existing subscription is attached to; an empty one
-/// composes the ordinary `<app>--<stage>--<label>`.
+/// composes the ordinary `<name>--<stage>--<label>`.
 ///
 /// ## Adopting a hand-made topic
 ///
@@ -47,7 +47,7 @@ use beet_core::prelude::*;
 pub struct SnsTopicBlock {
 	label: SmolStr,
 	/// The topic's name, ie what a consumer's `alarms_topic` or a relay's
-	/// `events_topic` resolves. Empty composes `<app>--<stage>--<label>`.
+	/// `events_topic` resolves. Empty composes `<name>--<stage>--<label>`.
 	#[set_with(into)]
 	name: SmolStr,
 	/// The service principals granted `SNS:Publish`, ie `ses.amazonaws.com`,

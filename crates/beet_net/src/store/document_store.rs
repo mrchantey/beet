@@ -142,7 +142,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// `{ label: String }`, the todo app's authored schema.
+	/// `{ label: String }`, the todo list's authored schema.
 	fn todo_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
 			name: Some("TodoItem".into()),

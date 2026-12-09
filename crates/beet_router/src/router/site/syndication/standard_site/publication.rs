@@ -51,10 +51,10 @@ impl StandardSitePublication {
 	///
 	/// # Errors
 	/// Errors when the homepage is unset or names no origin (see
-	/// [`PackageConfig::absolute_url`]), or when the theme does not resolve.
+	/// [`RuntimeConfig::absolute_url`]), or when the theme does not resolve.
 	pub fn from_declaration(
 		declaration: &StandardSitePub,
-		package: &PackageConfig,
+		package: &RuntimeConfig,
 		tones: &ThemeTones,
 		icon: Option<BlobRef>,
 	) -> Result<Self> {
@@ -102,8 +102,8 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_ui::prelude::*;
 
-	fn package(homepage: &str) -> PackageConfig {
-		PackageConfig {
+	fn package(homepage: &str) -> RuntimeConfig {
+		RuntimeConfig {
 			homepage: Some(Url::coerce(homepage)),
 			..default()
 		}
@@ -164,7 +164,7 @@ mod test {
 	fn requires_a_homepage() {
 		StandardSitePublication::from_declaration(
 			&harvest(),
-			&PackageConfig::default(),
+			&RuntimeConfig::default(),
 			&ThemeTones::default(),
 			None,
 		)

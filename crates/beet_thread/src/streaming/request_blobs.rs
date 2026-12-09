@@ -198,7 +198,7 @@ mod test {
 	const DOG: &[u8] = b"dog";
 
 	/// A person and an agent carrying one file, looking through `read-blob`
-	/// at a store holding `cat.png`: the app, the window and the agent.
+	/// at a store holding `cat.png`: the `App`, the window and the agent.
 	async fn looker() -> (App, Entity, Entity) { reader("cat.png", CAT).await }
 
 	/// A person and an agent carrying one file, reading `path` through

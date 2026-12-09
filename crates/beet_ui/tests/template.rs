@@ -162,10 +162,10 @@ fn missing_required_prop_surfaces_error() {
 // ---- system templates -------------------------------------------------------
 
 #[derive(Resource, Clone)]
-struct AppTitle(String);
+struct SiteTitle(String);
 
 #[template(system)]
-fn AppInfo(config: Res<AppTitle>) -> impl Bundle {
+fn TitleCard(config: Res<SiteTitle>) -> impl Bundle {
 	let title = config.0.clone();
 	rsx! { <article>{title}</article> }
 }
@@ -173,8 +173,8 @@ fn AppInfo(config: Res<AppTitle>) -> impl Bundle {
 #[beet_core::test]
 fn system_template_reads_resource() {
 	let mut world = world();
-	world.insert_resource(AppTitle("beet".into()));
-	let root = world.spawn_template(rsx! { <AppInfo/> }).unwrap().id();
+	world.insert_resource(SiteTitle("beet".into()));
+	let root = world.spawn_template(rsx! { <TitleCard/> }).unwrap().id();
 	world
 		.entity(root)
 		.get::<Element>()
@@ -185,7 +185,7 @@ fn system_template_reads_resource() {
 }
 
 #[template(system)]
-fn Panel(#[prop] role: String, config: Res<AppTitle>) -> impl Bundle {
+fn Panel(#[prop] role: String, config: Res<SiteTitle>) -> impl Bundle {
 	let title = config.0.clone();
 	rsx! { <section class={role}>{title}</section> }
 }
@@ -193,7 +193,7 @@ fn Panel(#[prop] role: String, config: Res<AppTitle>) -> impl Bundle {
 #[beet_core::test]
 fn system_template_mixes_props_and_params() {
 	let mut world = world();
-	world.insert_resource(AppTitle("beet".into()));
+	world.insert_resource(SiteTitle("beet".into()));
 	let root = world
 		.spawn_template(rsx! { <Panel role="main"/> })
 		.unwrap()

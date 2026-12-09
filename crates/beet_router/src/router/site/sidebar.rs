@@ -32,7 +32,7 @@ use beet_ui::prelude::*;
 /// route's [`DocMeta`] title (`$entity:PageRoot/DocMeta.title`) so it differs
 /// per route and stays live. The route's whole [`DocMeta`] is handed to the base
 /// [`Head`] so its social card previews this page, falling back to
-/// [`PackageConfig`](beet_core::prelude::PackageConfig) per field, along with
+/// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) per field, along with
 /// this request's own absolute url as the canonical one (none for a page
 /// whose [`PageStatus`] is an error), and an
 /// [`Unlisted`](RouteVisibility::Unlisted) route's [`RouteMeta`] marks it
@@ -56,7 +56,7 @@ pub fn RouteHead(
 	icon_sets: Query<&IconSet>,
 	cards: SocialCardQuery,
 	standard_site: StandardSiteQuery,
-	pkg: Res<PackageConfig>,
+	pkg: Res<RuntimeConfig>,
 ) -> Result<impl Bundle> {
 	let cx = stack.current();
 	// the route's own metadata, read off the rendered content exactly as the

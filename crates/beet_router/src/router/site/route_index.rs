@@ -102,7 +102,7 @@ pub fn RouteIndex(
 pub const INDEX_LINK: ClassName = ClassName::new_static("index-link");
 
 /// The index's own rules, contributed by [`RouterPlugin`](crate::prelude::RouterPlugin)
-/// through [`RuleSet::extend_rules`] beside the app shell's, so they compose with
+/// through [`RuleSet::extend_rules`] beside the page shell's, so they compose with
 /// the material set and outweigh the bare `a` underline by class specificity.
 pub(crate) fn route_index_rules() -> Vec<Rule> {
 	vec![

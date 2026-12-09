@@ -49,7 +49,7 @@ pub struct Theme {
 	pub neutral_variant: Option<Color>,
 	/// The key color of the error palette.
 	pub error: Option<Color>,
-	/// The app-wide default color scheme for non-web targets.
+	/// The world-wide default color scheme for non-web targets.
 	pub scheme: ColorScheme,
 }
 

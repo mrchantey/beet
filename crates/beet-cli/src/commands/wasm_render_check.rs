@@ -95,7 +95,7 @@ async fn browser_render_boot() {
 	let console = browser.console().await.unwrap();
 	browser.navigate(&url).await.unwrap();
 
-	// the module fetch, adapter probe, app boot and first presented frame
+	// the module fetch, adapter probe, runtime boot and first presented frame
 	let mut log = String::new();
 	let deadline = Instant::now() + Duration::from_secs(180);
 	let (colors, width, height) = loop {

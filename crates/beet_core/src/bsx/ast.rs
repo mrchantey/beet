@@ -492,7 +492,7 @@ pub enum ValueExpr {
 	/// `$entity:name`, referencing a `bx:ref`-named entity.
 	EntityRef(SmolStr),
 	/// A `$scheme:address` reactive binding, eg `$doc:count` or
-	/// `$res:PackageConfig.title`.
+	/// `$res:RuntimeConfig.title`.
 	Binding(BindingExpr),
 }
 

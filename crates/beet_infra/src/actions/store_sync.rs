@@ -205,7 +205,7 @@ mod test {
 			InfraPlugin,
 		)
 			.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		world
 	}
 
@@ -228,14 +228,14 @@ mod test {
 		paths
 	}
 
-	/// The `prod` stack of `app` around `markup`, the sync in it its last
+	/// The `prod` stack named `app` around `markup`, the sync in it its last
 	/// element.
 	fn declared(markup: &str) -> (World, Entity) {
 		let mut world = world();
 		BsxParser::spawn(
 			&mut world,
 			&format!(
-				r#"<Stack app_name="app" stage="prod" {{AwsRegion("eu-west-1")}}>{markup}</Stack>"#
+				r#"<Stack name="app" stage="prod" {{AwsRegion("eu-west-1")}}>{markup}</Stack>"#
 			),
 		)
 		.unwrap();
@@ -418,7 +418,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_bucket_of_another_stack_is_addressed_there() {
 		resolved(
-			r#"<Stack app_name="other" stage="shared" {AwsRegion("ap-southeast-2")}>
+			r#"<Stack name="other" stage="shared" {AwsRegion("ap-southeast-2")}>
 				<S3BucketBlock bx:ref="assets" label="assets" object_versioning=true/>
 			</Stack>
 			<StoreSync src="fs:site/assets" dest={$entity:assets}/>"#,

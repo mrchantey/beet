@@ -42,7 +42,7 @@ fn spawn_bsx_under(
 	entity.id()
 }
 
-/// The [`world`] app activating instances, with the package `documents`
+/// The [`world`] activating instances, with the package `documents`
 /// compile to linked on an entity its instances bind through.
 async fn package(documents: &[(&str, &str)]) -> (World, Entity) {
 	let mut app = world_ext::ui_app();

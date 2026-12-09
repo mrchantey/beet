@@ -24,7 +24,7 @@ impl StalwartSnapshot {
 	) -> [Filter; 3] {
 		[
 			Self::tag_filter("Name", mail_box.data_volume_tag_name()),
-			Self::tag_filter("Project", stack.app_name()),
+			Self::tag_filter("Project", stack.name()),
 			Self::tag_filter("Stage", stack.stage()),
 		]
 	}
@@ -37,7 +37,7 @@ impl StalwartSnapshot {
 	) -> [Filter; 3] {
 		[
 			Self::tag_filter(Self::SOURCE_TAG, mail_box.data_volume_tag_name()),
-			Self::tag_filter("Project", stack.app_name()),
+			Self::tag_filter("Project", stack.name()),
 			Self::tag_filter("Stage", stack.stage()),
 		]
 	}
@@ -90,7 +90,7 @@ impl StalwartSnapshot {
 		let volume_name = mail_box.data_volume_tag_name();
 		vec![
 			("Name", format!("{volume_name}--snapshot")),
-			("Project", stack.app_name().to_string()),
+			("Project", stack.name().to_string()),
 			("Stage", stack.stage().to_string()),
 			(Self::SOURCE_TAG, volume_name.to_string()),
 			(Self::DEPLOY_TAG, deploy_id.to_string()),
@@ -675,7 +675,7 @@ mod tests {
 	async fn creates_a_tagged_snapshot() {
 		let stack = Stack::new("mail-example")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let mail_box = StalwartBlock::new("mail", "mail.example.com");
 		let tags = StalwartSnapshot::tags(
 			&stack,

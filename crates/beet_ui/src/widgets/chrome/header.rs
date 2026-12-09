@@ -5,8 +5,8 @@ use beet_core::prelude::*;
 /// A page `<header>` with a title link to `home_route` (defaults to `/`) and
 /// a `<nav>` slot for navigation links.
 ///
-/// The title defaults to the site name ([`PackageConfig::title`]), bound through
-/// a `$res:PackageConfig.title` [`ResourceFieldRef`] rather than snapshotted, so
+/// The title defaults to the site name ([`RuntimeConfig::title`]), bound through
+/// a `$res:RuntimeConfig.title` [`ResourceFieldRef`] rather than snapshotted, so
 /// it stays live with the resource and never picks up a per-route title. The
 /// `title` slot replaces it inside the link, ie with a logo.
 ///
@@ -16,7 +16,7 @@ use beet_core::prelude::*;
 #[template(system)]
 pub fn Header(
 	#[prop] home_route: String,
-	pkg_config: Res<PackageConfig>,
+	pkg_config: Res<RuntimeConfig>,
 ) -> impl Bundle {
 	let title = pkg_config.title.clone();
 	let home_route = if home_route.is_empty() {
@@ -41,27 +41,27 @@ pub fn Header(
 }
 
 /// The bound text child of the header title link: a [`Value`] seeded with
-/// [`PackageConfig::title`] (so SSR renders it before any sync) plus, under
+/// [`RuntimeConfig::title`] (so SSR renders it before any sync) plus, under
 /// `json`, a [`ResourceFieldRef`] keeping it live with the resource. This is the
-/// Rust counterpart of `{$res:PackageConfig.title}`; without `json` it stays the
+/// Rust counterpart of `{$res:RuntimeConfig.title}`; without `json` it stays the
 /// static seed.
 fn site_title(title: &SmolStr) -> impl Bundle {
 	let value = Value::new(title);
 	#[cfg(feature = "json")]
 	return (
 		value,
-		ResourceFieldRef::new(DefId::of::<PackageConfig>(), "title"),
+		ResourceFieldRef::new(DefId::of::<RuntimeConfig>(), "title"),
 	);
 	#[cfg(not(feature = "json"))]
 	return value;
 }
 
 /// A [`Header`] `nav` link to the package's source repository
-/// ([`PackageConfig::repository`]), labelled by its forge, ie `GitHub`, else
+/// ([`RuntimeConfig::repository`]), labelled by its forge, ie `GitHub`, else
 /// `Source`. Renders nothing when the package names no repository, so a shell
 /// places it unconditionally.
 #[template(system)]
-pub fn RepositoryLink(pkg_config: Res<PackageConfig>) -> impl Bundle {
+pub fn RepositoryLink(pkg_config: Res<RuntimeConfig>) -> impl Bundle {
 	let link = pkg_config.repository.as_ref().map(|repository| {
 		let label = forge_label(repository);
 		rsx! {
@@ -92,7 +92,7 @@ mod test {
 	/// Render `<RepositoryLink/>` against a package naming `repository`.
 	fn render(repository: Option<&str>) -> String {
 		let mut world = world_ext::ui_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			repository: repository.map(Url::coerce),
 			..default()
 		});

@@ -4,8 +4,8 @@ use beet_ui::prelude::*;
 
 fn main() {
 	// CharcellTuiPlugin composes the charcell pipeline, the reactive document
-	// chain, and per-frame repaint, so a live TUI app is just MinimalPlugins +
-	// this plugin.
+	// chain, and per-frame repaint, so a live terminal runtime is just
+	// MinimalPlugins + this plugin.
 	App::new()
 		.add_plugins((MinimalPlugins, CharcellTuiPlugin))
 		.add_systems(Startup, setup)

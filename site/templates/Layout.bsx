@@ -1,6 +1,6 @@
 <!--
 The document layout wrapping every route: the site's whole chrome, its header,
-sidebar and footer, composed on the crate's page shell, `<AppShell>` in its
+sidebar and footer, composed on the crate's page shell, `<PageShell>` in its
 document flow, which owns only the document itself (the route's `<head>`, the
 web head chrome and the body's `page` and color-scheme classes). The layout
 middleware transcludes each route's body into the `<slot/>` inside `<main>`.
@@ -8,7 +8,7 @@ middleware transcludes each route's body into the `<slot/>` inside `<main>`.
 The `head` slot carries the self hosted Inter the brand type names. The icons
 and the web app manifest are not listed here: the shell's head links them from
 the `<IconSet/>` `main.bsx` declares, so the links and the files cannot drift.
-The social card and the brand tint ride `<PackageConfig/>` and the `Theme` the
+The social card and the brand tint ride `<RuntimeConfig/>` and the `Theme` the
 router in `main.bsx` carries instead, since a crawler reads them as meta rather
 than links.
 
@@ -48,7 +48,7 @@ tab follows, never for a move through history. The home page's `visits` island
 shows the count its own load committed, and every other page records without
 showing it. A terminal records at its navigator instead.
 -->
-<AppShell flow=ShellFlow::Document>
+<PageShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
 	<Fragment slot="head">
 		<link rel="preload" href="/assets/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
@@ -75,4 +75,4 @@ showing it. A terminal records at its navigator instead.
 	</div>
 	<Footer/>
 	<VisitRecorder/>
-</AppShell>
+</PageShell>

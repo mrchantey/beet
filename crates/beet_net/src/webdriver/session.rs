@@ -110,7 +110,7 @@ impl BiDiError {
 /// * `pending` is guarded by a `Mutex` because operations are short and
 ///   low contention (only command send / response match).
 /// * The socket pump runs on the `IoTaskPool`'s thread-local executor, so an
-///   app loop must be ticking it: any running beet app qualifies, including
+///   update loop must be ticking it: any running beet runtime qualifies, including
 ///   the test runner's own (async `#[beet_core::test]` bodies need no extra
 ///   `run_io_task_local` wrapper).
 ///

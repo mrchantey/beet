@@ -49,7 +49,7 @@ pub use store::*;
 ///
 /// Inert until an [`AnalyticsConfig`] is spawned (the on-switch): its insertion
 /// resolves the [`AnalyticsStore`] over its package's tables
-/// ([`PackageTableStore`]) onto that same entity, so a plain beet app with
+/// ([`PackageTableStore`]) onto that same entity, so a plain beet runtime with
 /// this plugin still does nothing. Once a config is present, terminal page views and web
 /// beacons persist automatically; the per-request
 /// [`AnalyticsEventKind::Request`] log additionally honors the config (recording

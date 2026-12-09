@@ -3,7 +3,7 @@
 //! ## Architecture
 //!
 //! The default approach is a single state backend, ie a directory or s3 bucket,
-//! with each stack (app-stage pair) having its own state under a flat key,
+//! with each stack (name-stage pair) having its own state under a flat key,
 //! ie `beet--dev--tofu-tfstate` in the bucket [`S3Backend`] names.
 //!
 use crate::prelude::*;
@@ -11,7 +11,7 @@ use crate::terra::TofuVar;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Irreversibly remove the backend, destroying the tofu state for **all applications**.
+/// Irreversibly remove the backend, destroying the tofu state for **every stack**.
 pub async fn dangerously_destroy_backend(backend: &ResolvedBackend) -> Result {
 	match backend {
 		ResolvedBackend::Local(local) => {
@@ -88,7 +88,7 @@ pub async fn init(dir: &AbsPath, vars: &[TofuVar]) -> Result {
 
 /// The `tofu init` invocation, without its vars.
 ///
-/// `-reconfigure` lets the shared per-app work directory re-point at a
+/// `-reconfigure` lets the shared per-name work directory re-point at a
 /// different backend key when switching stages (eg `dev` -> `prod`), which
 /// each own an independent remote state and so need no migration. `-upgrade`
 /// lets the lock file follow a provider bump: every provider is pinned to one

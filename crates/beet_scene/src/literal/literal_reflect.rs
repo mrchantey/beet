@@ -679,7 +679,7 @@ mod test {
 	///
 	/// REGRESSION: without the coercion the `String` patch missed the struct
 	/// field, `from_reflect` fell back to the type's default, and the block
-	/// pointed at the EMPTY label — a deploy that composes `/app/stage/` and
+	/// pointed at the EMPTY label, a deploy that composes `/name/stage/` and
 	/// reads someone else's parameter, silently.
 	#[beet_core::test]
 	fn coerces_string_to_label_ref() {

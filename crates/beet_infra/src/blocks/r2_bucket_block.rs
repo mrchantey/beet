@@ -11,7 +11,7 @@ use beet_net::prelude::*;
 /// together. A cold copy here is the one that does not go with them.
 ///
 /// Authored directly from markup, ie `<R2BucketBlock label="cold-backups"
-/// location="weur"/>`. The `<app>--<stage>--<label>` name composes through the
+/// location="weur"/>`. The `<name>--<stage>--<label>` name composes through the
 /// ancestor [`Stack`] exactly as an S3 bucket's does, so a consumer names it by
 /// label and never by a second composition.
 ///

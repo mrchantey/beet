@@ -62,8 +62,8 @@ impl Attribute {
 	/// The rsx counterpart of a bsx binding attribute: the `rsx!` macro has no
 	/// binding syntax (that vocabulary is parsed from bsx source), so a Rust
 	/// widget binding an attribute spawns the binding component onto the attribute
-	/// entity here, eg `content=$res:PackageConfig.title` becomes
-	/// `Attribute::bundle_with("content", title, ResourceFieldRef::of::<PackageConfig>("title")?)`.
+	/// entity here, eg `content=$res:RuntimeConfig.title` becomes
+	/// `Attribute::bundle_with("content", title, ResourceFieldRef::of::<RuntimeConfig>("title")?)`.
 	pub fn bundle_with(
 		key: impl Into<SmolStr>,
 		value: impl Into<Value>,

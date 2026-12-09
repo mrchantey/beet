@@ -485,11 +485,11 @@ mod test {
 
 	#[crate::test]
 	fn res_binding() {
-		let parsed = binding("$res:PackageConfig.title");
+		let parsed = binding("$res:RuntimeConfig.title");
 		parsed.source.xpect_eq(BindingSource::Res);
 		parsed.address.xpect_eq(
 			SceneAddress::of_component(AddressComponent::Named(
-				"PackageConfig".into(),
+				"RuntimeConfig".into(),
 			))
 			.with_field(FieldPath::new(["title"])),
 		);

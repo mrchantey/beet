@@ -29,7 +29,7 @@ use beet_core::prelude::*;
 ///
 /// ## Deployed
 /// Managed platforms (Fargate behind an ALB, lambda behind a gateway)
-/// terminate TLS in front of the app; their environments are detected
+/// terminate TLS in front of the runtime; their environments are detected
 /// ([`Self::platform_tls_layer`]) and the component goes inert, so the same
 /// entry serves plain http there with zero config. [`enabled`](Self::enabled)
 /// overrides the detection either way, eg off behind a self-managed reverse
@@ -70,7 +70,7 @@ impl Default for Tls {
 impl Tls {
 	/// Whether this config serves TLS here: forced by
 	/// [`enabled`](Self::enabled), otherwise on unless a managed platform
-	/// terminating TLS in front of the app is detected
+	/// terminating TLS in front of the runtime is detected
 	/// ([`Self::platform_tls_layer`]). Deliberately not keyed on the build
 	/// profile: the installed cli is a release build serving local machines,
 	/// while deployment is an environment.
@@ -103,7 +103,7 @@ impl Tls {
 			.await
 	}
 
-	/// Whether a managed platform that terminates TLS in front of the app is
+	/// Whether a managed platform that terminates TLS in front of the runtime is
 	/// detected: lambda (`AWS_LAMBDA_FUNCTION_NAME`) or ECS/Fargate (the
 	/// `ECS_CONTAINER_METADATA_URI*` / `AWS_EXECUTION_ENV` markers). A setup
 	/// fronting its own TLS some other way (a reverse proxy on a VPS) serves

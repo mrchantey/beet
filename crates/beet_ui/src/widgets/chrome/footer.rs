@@ -2,11 +2,11 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// A page `<footer>` displaying the copyright + version from [`PackageConfig`],
+/// A page `<footer>` displaying the copyright + version from [`RuntimeConfig`],
 /// and the launch stage from [`BootstrapConfig`] outside prod.
 #[template(system)]
-pub fn Footer(pkg_config: Res<PackageConfig>) -> impl Bundle {
-	let PackageConfig { title, version, .. } = &*pkg_config;
+pub fn Footer(pkg_config: Res<RuntimeConfig>) -> impl Bundle {
+	let RuntimeConfig { title, version, .. } = &*pkg_config;
 	let bootstrap = BootstrapConfig::get();
 
 	let current_year = Date::today().civil().0;

@@ -17,7 +17,7 @@
 //! diagnostic per violation.
 //!
 //! Each check's severity is configurable through the [`RenderDiagnostics`]
-//! resource (a site patches it like `PackageConfig`). The error-level diagnostics
+//! resource (a site patches it like `RuntimeConfig`). The error-level diagnostics
 //! gate `beet check` and `export-pdf`.
 
 use crate::prelude::*;
@@ -81,7 +81,7 @@ pub enum DiagnosticKind {
 
 /// Configures the [`DiagnosticSeverity`] of each check `beet check` runs,
 /// overridable by a site like
-/// [`PackageConfig`](beet_core::prelude::PackageConfig) (it is a reflected
+/// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) (it is a reflected
 /// resource, patchable from markup).
 ///
 /// Defaults recover the typed-build guarantees: an unknown tag and a broken

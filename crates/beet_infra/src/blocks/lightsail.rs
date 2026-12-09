@@ -80,15 +80,15 @@ pub struct LightsailBlock {
 	/// [`BootstrapConfig::split_channels`]: boot selection (the store, the
 	/// `--server` set) rides the systemd `ExecStart` invocation, ambient service
 	/// config rides the unit's `Environment=` lines. The platform bindings the
-	/// block owns (the bind host, the app port, the deploy identity) are merged in
-	/// at render time.
+	/// block owns (the bind host, the runtime's port, the deploy identity) are
+	/// merged in at render time.
 	#[serde(default)]
 	bootstrap: BootstrapConfig,
 	/// Optional manually-routed domain for HTTPS via Caddy reverse proxy with
 	/// automatic Let's Encrypt certificates: external DNS must point it at the
 	/// instance's public IP. For records this block manages, declare
 	/// [`dns`](Self::with_dns) providers instead; Caddy serves the union. With
-	/// neither, the app's own port is opened for plain HTTP.
+	/// neither, the runtime's own port is opened for plain HTTP.
 	#[set_with(unwrap_option, into)]
 	domain: Option<SmolStr>,
 	/// AWS availability zone. Defaults to the stack's region with suffix 'a', ie `us-west-2a`.
@@ -101,16 +101,16 @@ pub struct LightsailBlock {
 	bundle_id: SmolStr,
 	/// Networking mode, defaults to static IPv4.
 	networking: LightsailNetworking,
-	/// Explicit port the app server listens on. When `None`, resolved from
+	/// Explicit port the runtime's server listens on. When `None`, resolved from
 	/// `--port` / `BEET_PORT` or
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) via
-	/// [`app_port`](Self::app_port). Until infra declaration is wired to the
+	/// [`port`](Self::port). Until infra declaration is wired to the
 	/// served site's state (like SST), this must match the markup `HttpServer{port}`.
 	#[get(skip)]
 	#[set_with(unwrap_option)]
-	app_port: Option<u16>,
+	port: Option<u16>,
 	/// The positional route the unit dispatches on boot, appended after the
-	/// argv channel: `exec /opt/<app>/app --package=.. --server=.. serve`.
+	/// argv channel: `exec /opt/<name>/app --package=.. --server=.. serve`.
 	///
 	/// An entry whose root is a `CliServer` dispatcher selects its command with
 	/// a positional arg, so a deployed site says which of its routes *is* the
@@ -137,7 +137,7 @@ impl Default for LightsailBlock {
 			allow_ssh: false,
 			management_ssh_port: 2222,
 			bootstrap: default(),
-			app_port: None,
+			port: None,
 			exec_route: None,
 			runtime: None,
 		}
@@ -153,7 +153,7 @@ impl LightsailBlock {
 	/// served.
 	///
 	/// One pass is luck. The gate's checks are cheap and a crash-looping or
-	/// half-built app answers some of them some of the time: prod's own first
+	/// half-built runtime answers some of them some of the time: prod's own first
 	/// ten seconds after a deploy have alternated `200` and `500` on the very
 	/// route the gate polls, which a single lucky poll reports as success. Three
 	/// in a row spans two poll intervals, so it costs ten seconds on a healthy
@@ -226,7 +226,7 @@ impl LightsailBlock {
 
 	/// The port the box's own sshd answers on: the
 	/// [`management_ssh_port`](Self::management_ssh_port) once
-	/// [`allow_ssh`](Self::allow_ssh) gives 22 to the app, else 22.
+	/// [`allow_ssh`](Self::allow_ssh) gives 22 to the runtime, else 22.
 	pub fn sshd_port(&self) -> u16 {
 		match self.allow_ssh {
 			true => self.management_ssh_port,
@@ -283,7 +283,7 @@ impl LightsailBlock {
 
 	/// Every hostname Caddy serves: the manual [`domain`](Self::with_domain)
 	/// plus each [`dns`](Self::with_dns) authority. Non-empty means Caddy
-	/// terminates TLS on 80/443 and the app port stays private.
+	/// terminates TLS on 80/443 and the runtime's port stays private.
 	fn caddy_hostnames(&self) -> Vec<&SmolStr> {
 		self.domain
 			.iter()
@@ -303,7 +303,7 @@ impl LightsailBlock {
 			"{hostnames} {{
     reverse_proxy localhost:{}
 }}",
-			self.app_port()
+			self.port()
 		)
 	}
 
@@ -386,22 +386,22 @@ impl LightsailBlock {
 			.render()
 	}
 
-	/// The port the application server listens on: the block's explicit
-	/// [`app_port`](Self::with_app_port) if set, else `--port` /
+	/// The port the runtime's server listens on: the block's explicit
+	/// [`port`](Self::with_port) if set, else `--port` /
 	/// `BEET_PORT`, else
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) (8337). Must
 	/// match the served site's markup port. With a domain Caddy reverse-proxies
 	/// 443 -> this port; without one the instance opens this port publicly.
-	pub fn app_port(&self) -> u16 {
-		beet_net::prelude::resolve_server_port(self.app_port)
+	pub fn port(&self) -> u16 {
+		beet_net::prelude::resolve_server_port(self.port)
 	}
 
-	/// The memory guards for this box: a swapfile, a ceiling on the app's own
-	/// unit, and a per-minute sampler naming the release each reading belongs to.
+	/// The memory guards for this box: a swapfile, a ceiling on the runtime's
+	/// own unit, and a per-minute sampler naming the release each reading belongs to.
 	fn memory_guards(&self, stack: &ResolvedStack) -> MemoryGuards {
-		let app_name = Self::service_name(stack);
-		MemoryGuards::for_ram_mb(app_name.clone(), self.bundle_ram_mb())
-			.with_release_env(format!("/etc/{app_name}/release.env"))
+		let service = Self::service_name(stack);
+		MemoryGuards::for_ram_mb(service.clone(), self.bundle_ram_mb())
+			.with_release_env(format!("/etc/{service}/release.env"))
 	}
 
 	/// The USABLE memory of this block's bundle, in MiB: what the instance
@@ -421,20 +421,20 @@ impl LightsailBlock {
 		}
 	}
 
-	/// The CloudWatch log group the instance forwards its app logs to, the
+	/// The CloudWatch log group the instance forwards its runtime's logs to, the
 	/// single source of truth shared by the cloud-init agent config and
 	/// `WatchTarget::Instance`. Includes the label so distinct blocks in one
 	/// stack do not collide.
 	pub fn log_group(&self, stack: &ResolvedStack) -> String {
-		format!("/{}/{}/{}", stack.app_name(), self.label, stack.stage())
+		format!("/{}/{}/{}", stack.name(), self.label, stack.stage())
 	}
 
 	/// The systemd unit, and the name every path on the box is built from.
-	fn service_name(stack: &ResolvedStack) -> &SmolStr { stack.app_name() }
+	fn service_name(stack: &ResolvedStack) -> &SmolStr { stack.name() }
 
 	/// Build the user data script that provisions the instance: the Caddy
 	/// install, the sshd relocation, the CloudWatch agent, the systemd unit
-	/// that runs the app, and the removal of the preinstalled SSM agent.
+	/// that runs the runtime, and the removal of the preinstalled SSM agent.
 	///
 	/// ## The rebuild rule
 	///
@@ -446,7 +446,7 @@ impl LightsailBlock {
 	/// *is* (a new Caddy, a new blueprint, a new unit definition) and the wrong
 	/// answer for a change to what it *runs*.
 	///
-	/// So APP config is deliberately absent. The release the box runs and its
+	/// So RUNTIME config is deliberately absent. The release the box runs and its
 	/// runtime's blob live in its machine bucket's bootstrap pointer
 	/// ([`RELEASE_POINTER`](Self::RELEASE_POINTER)), and the unit resolves them
 	/// at every start through the fetch/run script pair below. A code-only
@@ -463,7 +463,7 @@ impl LightsailBlock {
 	///
 	/// The box is 1913 MB with no swap, so there is no headroom and no graceful
 	/// degradation: the kernel's only move under pressure is to kill the largest
-	/// process, which is always the app, and on 2026-09-30 it did. Three pieces
+	/// process, which is always the runtime, and on 2026-09-30 it did. Three pieces
 	/// answer that, all machine config and so all costing a rebuild:
 	///
 	/// - a **swapfile**, so a spike degrades into slowness rather than a kill;
@@ -471,7 +471,7 @@ impl LightsailBlock {
 	///   overrun reclaims, then spills into a bounded slice of the swapfile, and
 	///   finally takes THIS unit alone (restarted in `RestartSec`) rather than
 	///   the kernel choosing a victim and possibly taking Caddy or the
-	///   management ssh daemon with it. The ceiling sits well above the app's
+	///   management ssh daemon with it. The ceiling sits well above the runtime's
 	///   honest peak (~560 MB under
 	///   [`ServerLimits`](beet_net::prelude::ServerLimits)) and well below the
 	///   box's total, so it bites only on a real fault, and the swap slice is
@@ -489,9 +489,9 @@ impl LightsailBlock {
 		package_bucket: &str,
 		refs: &MachineRefs,
 	) -> Result<SmolStr> {
-		let app_name = Self::service_name(stack);
+		let service = Self::service_name(stack);
 		let region = stack.aws_region()?;
-		let app_port = self.app_port();
+		let port = self.port();
 		let caddy_store_prefix = Self::CADDY_STORE_PREFIX;
 		let machine_bucket = self.machine_bucket(stack);
 		// the deployed binary's config, with the platform bindings this block owns
@@ -499,7 +499,7 @@ impl LightsailBlock {
 		// absent by design: it is per-deploy, so it rides the release pointer.
 		let runtime = BootstrapConfig {
 			host: Some(core::net::Ipv4Addr::UNSPECIFIED.into()),
-			port: Some(app_port),
+			port: Some(port),
 			ssh_port: self.allow_ssh.then_some(22),
 			// the deployed stage, so the running process reports (and names cloud
 			// resources for) the stage it is actually deployed to.
@@ -532,7 +532,7 @@ impl LightsailBlock {
 			.collect::<String>();
 		// free port 22 for the TUI: comment out any explicit `Port` in the main
 		// sshd config and declare the management port in a drop-in, ordered
-		// before the unit starts so 22 is unbound when the app claims it
+		// before the unit starts so 22 is unbound when the runtime claims it
 		let ssh_setup = if self.allow_ssh {
 			let management_ssh_port = self.management_ssh_port;
 			format!(
@@ -679,9 +679,9 @@ cat > /opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.json <<'CWEOF
       "files": {{
         "collect_list": [
           {{
-            "file_path": "/var/log/{app_name}.log",
+            "file_path": "/var/log/{service}.log",
             "log_group_name": "{log_group}",
-            "log_stream_name": "{app_name}",
+            "log_stream_name": "{service}",
             "timestamp_format": "%Y-%m-%dT%H:%M:%S.%fZ",
             "timezone": "UTC",
             "multi_line_start_pattern": "{{timestamp_format}}"
@@ -748,49 +748,49 @@ cat > /root/.aws/config <<CONF
 region = {region}
 CONF
 {ssh_trust}
-mkdir -p /opt/{app_name} /etc/{app_name}
+mkdir -p /opt/{service} /etc/{service}
 
 # install the release scripts: the unit resolves the current binary at every
 # start, so this box is described without naming a deploy
-cat > /usr/local/bin/{app_name}-fetch <<'FETCH_EOF'
+cat > /usr/local/bin/{service}-fetch <<'FETCH_EOF'
 {fetch_script}
 FETCH_EOF
-cat > /usr/local/bin/{app_name}-run <<'RUN_EOF'
+cat > /usr/local/bin/{service}-run <<'RUN_EOF'
 {run_script}
 RUN_EOF
-chmod +x /usr/local/bin/{app_name}-fetch /usr/local/bin/{app_name}-run
+chmod +x /usr/local/bin/{service}-fetch /usr/local/bin/{service}-run
 {ssh_setup}{memory_setup}
 # The runtime credentials live in a 0600 file, NOT in the unit: a unit is
 # world-readable by convention and `systemctl cat` hands it to any local user.
 # `install -m 600 /dev/null` creates the file private before a byte of it
 # exists, and the redirect below keeps that mode.
-install -m 600 /dev/null /etc/{app_name}.env
-cat > /etc/{app_name}.env <<'ENVEOF'
+install -m 600 /dev/null /etc/{service}.env
+cat > /etc/{service}.env <<'ENVEOF'
 AWS_ACCESS_KEY_ID=__ACCESS_KEY_ID__
 AWS_SECRET_ACCESS_KEY=__ACCESS_KEY_SECRET__
 ENVEOF
-chmod 600 /etc/{app_name}.env
+chmod 600 /etc/{service}.env
 # create systemd service; the credentials arrive through EnvironmentFile
-cat > /etc/systemd/system/{app_name}.service <<'EOF'
+cat > /etc/systemd/system/{service}.service <<'EOF'
 [Unit]
-Description={app_name}
+Description={service}
 After=network.target
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/{app_name}-run
-WorkingDirectory=/opt/{app_name}
+ExecStart=/usr/local/bin/{service}-run
+WorkingDirectory=/opt/{service}
 Restart=always
 RestartSec=3
-{memory_unit_lines}StandardOutput=append:/var/log/{app_name}.log
-StandardError=append:/var/log/{app_name}.log
+{memory_unit_lines}StandardOutput=append:/var/log/{service}.log
+StandardError=append:/var/log/{service}.log
 Environment=RUST_LOG=info
 Environment=AWS_REGION={region}
-EnvironmentFile=/etc/{app_name}.env
+EnvironmentFile=/etc/{service}.env
 {bootstrap_env}__ENV_VARS__[Install]
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable --now {app_name}.service
+systemctl enable --now {service}.service
 {https_setup}{cloudwatch_setup}{ssm_removal}"#
 		);
 
@@ -834,7 +834,7 @@ systemctl enable --now {app_name}.service
 		SshAuthority::interpolate(&script).xmap(SmolStr::from).xok()
 	}
 
-	/// The release fetcher installed at `/usr/local/bin/<app>-fetch`: read the
+	/// The release fetcher installed at `/usr/local/bin/<name>-fetch`: read the
 	/// machine bucket's bootstrap pointer, install the runtime blob it names
 	/// from the package bucket, and the release identity it carries.
 	///
@@ -891,13 +891,13 @@ touch /etc/__APP__/release.env
 		.xok()
 	}
 
-	/// The unit's `ExecStart`, at `/usr/local/bin/<app>-run`: install the
+	/// The unit's `ExecStart`, at `/usr/local/bin/<name>-run`: install the
 	/// current release, load the deploy identity it published, exec it.
 	///
 	/// Resolving the release per start (rather than at provision time) is the
 	/// whole trick: `systemctl restart` is a deploy, and the machine config
 	/// stays constant across every one of them. The `exec` keeps the unit's
-	/// `MainPID` on the app itself, so a caller can read the running process's
+	/// `MainPID` on the runtime itself, so a caller can read the running process's
 	/// own environment to prove which release is serving.
 	fn run_script(&self, stack: &ResolvedStack, exec_args: &str) -> String {
 		Self::render_script(
@@ -925,7 +925,7 @@ exec /opt/__APP__/app__EXEC_ARGS__
 	///    read out of `/proc/<MainPID>/environ`. A binary that downloaded but
 	///    never launched, and a zero-exit `systemctl restart`, both look like
 	///    success without this.
-	/// 2. One request through the app's own port is answered. An `active` unit
+	/// 2. One request through the runtime's own port is answered. An `active` unit
 	///    carrying the right id can still 502 every request.
 	/// 3. `NRestarts` is unchanged across the whole attempt. Under
 	///    `Restart=always` a crash-looping unit always has a live `MainPID`
@@ -934,8 +934,8 @@ exec /opt/__APP__/app__EXEC_ARGS__
 	///    healthy one.
 	///
 	/// The request targets loopback deliberately. With a domain declared the
-	/// firewall opens 80/443 only and Caddy fronts the app port, so the app's
-	/// own port is reachable from the box alone — which is exactly "the app
+	/// firewall opens 80/443 only and Caddy fronts the runtime's port, so that
+	/// port is reachable from the box alone, which is exactly "the runtime
 	/// itself serves", independent of Caddy, DNS and certificate state.
 	///
 	/// The identity is the release's cid, `BEET_PACKAGE_CID`: the launch
@@ -1021,7 +1021,7 @@ restarts() {
 }
 
 serves() {
-	curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:__APP_PORT__/"
+	curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:__PORT__/"
 }
 
 # a replaced box is still running cloud-init, so wait for the unit to exist
@@ -1066,7 +1066,7 @@ for _ in $(seq 1 __ATTEMPTS__); do
 	sleep __POLL__
 done
 
-echo "beet: $unit never served __STREAK__ consecutive requests on port __APP_PORT__ __FAILURE__" >&2
+echo "beet: $unit never served __STREAK__ consecutive requests on port __PORT__ __FAILURE__" >&2
 systemctl status "$unit" --no-pager --lines=40 >&2 || true
 exit 1
 "#,
@@ -1079,7 +1079,7 @@ exit 1
 				("__ATTEMPTS__", &attempts.to_string()),
 				("__STREAK__", &Self::RELEASE_STREAK.to_string()),
 				("__POLL__", &poll_secs.to_string()),
-				("__APP_PORT__", &self.app_port().to_string()),
+				("__PORT__", &self.port().to_string()),
 				(
 					"__TLS_UNIT__",
 					if self.caddy_hostnames().is_empty() {
@@ -1452,15 +1452,15 @@ impl LightsailBlock {
 		};
 		// Port 22 is always open: the management sshd by default, the beet ssh
 		// TUI under `allow_ssh` (management moves to `management_ssh_port`).
-		// With Caddy hostnames TLS terminates on 80/443 and proxies to the app's
-		// internal port; without any the app's own port (`app_port`) is opened
+		// With Caddy hostnames TLS terminates on 80/443 and proxies to the
+		// runtime's internal port; without any its own port (`port`) is opened
 		// directly so the binary is publicly reachable.
 		let mut port_info = vec![tcp_port(22)];
 		if self.allow_ssh {
 			port_info.push(tcp_port(self.management_ssh_port));
 		}
 		if self.caddy_hostnames().is_empty() {
-			port_info.push(tcp_port(self.app_port()));
+			port_info.push(tcp_port(self.port()));
 		} else {
 			port_info.extend([tcp_port(80), tcp_port(443)]);
 		}
@@ -1610,8 +1610,8 @@ mod tests {
 	}
 
 	/// The box survives a spike and leaves a reading behind: a swapfile, a
-	/// ceiling on the app's own unit, and a per-minute sampler whose line is
-	/// forwarded beside the app log.
+	/// ceiling on the runtime's own unit, and a per-minute sampler whose line
+	/// is forwarded beside the runtime's log.
 	///
 	/// On 2026-09-30 prod was OOM-killed with 1913 MB, no swap, no ceiling and
 	/// no sampler, so the kernel picked the victim and the only memory figure
@@ -1626,7 +1626,7 @@ mod tests {
 		// a spike has somewhere to go
 		script.xpect_contains("mkswap /swapfile");
 		script.xpect_contains("/swapfile none swap sw 0 0");
-		// and the app alone is what gives way
+		// and the runtime alone is what gives way
 		script.xpect_contains("MemoryMax=");
 		script.xpect_contains("MemorySwapMax=");
 		// sampled every minute, into its own forwarded stream
@@ -1643,7 +1643,7 @@ mod tests {
 		// removed rather than left for the next boot's `swapon`.
 		script.xpect_contains("setup_memory || echo");
 		script.xpect_contains("rm -f /swapfile");
-		// it is installed BEFORE the unit, so the app has swap and the sampler
+		// it is installed BEFORE the unit, so the runtime has swap and the sampler
 		// from its first second
 		let (swap, unit) = (
 			script.find("mkswap").unwrap(),
@@ -1829,7 +1829,7 @@ mod tests {
 		// a different machine: a new key, and the user data that carries it
 		roll_input(&block.clone().with_allow_ssh(true))
 			.xpect_not_eq(roll_input(&block));
-		roll_input(&block.clone().with_app_port(9001))
+		roll_input(&block.clone().with_port(9001))
 			.xpect_not_eq(roll_input(&block));
 	}
 
@@ -2077,10 +2077,10 @@ mod tests {
 			.xpect_contains("/proc/$pid/environ")
 			.xpect_contains("$(running_env BEET_PACKAGE_CID)")
 			.xpect_contains("unit=beet_infra.service")
-			// the app's own port, on loopback: past Caddy, DNS and certs
+			// the runtime's own port, on loopback: past Caddy, DNS and certs
 			.xpect_contains(&format!(
 				"curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:{}/\"",
-				LightsailBlock::default().app_port()
+				LightsailBlock::default().port()
 			))
 			// a crash loop that answers one lucky request still fails
 			.xpect_contains("systemctl show -p NRestarts --value \"$unit\"")
@@ -2100,7 +2100,7 @@ mod tests {
 	#[beet_core::test]
 	fn release_probes_the_declared_port() {
 		let (stack, _deployment, _dir) = ResolvedStack::default_local();
-		let block = LightsailBlock::default().with_app_port(9001);
+		let block = LightsailBlock::default().with_port(9001);
 		block
 			.release_script(
 				&stack,
@@ -2111,7 +2111,7 @@ mod tests {
 			.as_str()
 			.xpect_contains("http://127.0.0.1:9001/")
 			.xnot()
-			.xpect_contains(&LightsailBlock::default().app_port().to_string());
+			.xpect_contains(&LightsailBlock::default().port().to_string());
 		// the machine config never sees the release script
 		build_user_data(&block)
 			.0
@@ -2222,7 +2222,7 @@ mod tests {
 			.xnot()
 			.xpect_contains("ssm:");
 		// and the boundary a deploy converges carries the same one parameter
-		RuntimeBoundary::new(stack.app_name().clone(), stack.stage().clone())
+		RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
 			.lower(&config)
 			.unwrap()
 			.to_json()
@@ -2454,7 +2454,7 @@ mod tests {
 
 	/// Declared dns providers emit `A` records at the static IP (proxied flag
 	/// preserved), land in the Caddyfile as one site block, and switch the
-	/// firewall to 80/443 in place of the app port.
+	/// firewall to 80/443 in place of the runtime's port.
 	#[cfg(feature = "cloudflare_dns")]
 	#[beet_core::test]
 	fn dns_emits_a_records_and_caddy_hostnames() {
@@ -2580,7 +2580,7 @@ mod tests {
 	/// cloudsmith rpm repo. Caddy publishes no `amzn` packages, but its repo
 	/// script writes an `amzn/2023` baseurl with `skip_if_unavailable=1`, so
 	/// `dnf install -y caddy` exited "No match for argument: caddy" and cloud-init
-	/// carried on: the box booted serving the app on its own port with NOTHING on
+	/// carried on: the box booted serving the runtime on its own port with NOTHING on
 	/// 80/443, and the deploy reported success while every hostname returned a
 	/// Cloudflare 521. The install now writes its own unit and verifies the binary.
 	#[cfg(feature = "cloudflare_dns")]
@@ -2629,7 +2629,7 @@ mod tests {
 	#[beet_core::test]
 	fn writes_the_port_name_the_runtime_reads() {
 		let (script, _dir) =
-			build_user_data(&LightsailBlock::default().with_app_port(9001));
+			build_user_data(&LightsailBlock::default().with_port(9001));
 		script
 			.as_str()
 			.xpect_contains("Environment=BEET_PORT=9001")

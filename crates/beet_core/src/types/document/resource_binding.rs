@@ -1,8 +1,8 @@
 //! Resource-field binding: binds a co-located [`Value`] to a field of a
 //! reflected resource, the resource counterpart of [`ReflectFieldRef`].
 //!
-//! A `{$res:PackageConfig.title}` keeps the binding entity's [`Value`] in step
-//! with `PackageConfig.title`, both ways:
+//! A `{$res:RuntimeConfig.title}` keeps the binding entity's [`Value`] in step
+//! with `RuntimeConfig.title`, both ways:
 //!
 //! - read (`Value` -> resource): when the [`Value`] changes, reflect-write the
 //!   resource field.
@@ -36,7 +36,7 @@ use bevy::ecs::reflect::ReflectResource;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ResourceFieldRef {
 	/// The target resource's def id, which a lowering resolves from the name
-	/// markup wrote, eg `PackageConfig`.
+	/// markup wrote, eg `RuntimeConfig`.
 	pub resource: DefId,
 	/// The field path within the resource, eg `title` or `style.width`. Empty
 	/// binds the whole resource value.

@@ -1,11 +1,11 @@
 //! OSC-52 clipboard writes: set the terminal client's clipboard.
 //!
 //! The live TUI captures the mouse, so the terminal can't open a clicked link
-//! itself, and over SSH the app can't reach the user's machine to open a browser.
-//! Instead a clicked external link is copied to the *client's* clipboard via an
-//! OSC-52 escape, which terminals honor even over SSH. Mirrors the title flush:
-//! an escape written to the surface's [`Terminal`] outside the cell draw, carried
-//! out by [`flush_terminals`](super::flush_terminals).
+//! itself, and over SSH the runtime can't reach the user's machine to open a
+//! browser. Instead a clicked external link is copied to the *client's*
+//! clipboard via an OSC-52 escape, which terminals honor even over SSH. Mirrors
+//! the title flush: an escape written to the surface's [`Terminal`] outside the
+//! cell draw, carried out by [`flush_terminals`](super::flush_terminals).
 
 use super::*;
 use base64::Engine;

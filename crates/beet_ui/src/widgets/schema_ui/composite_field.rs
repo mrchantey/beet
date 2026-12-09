@@ -455,7 +455,7 @@ mod test {
 		test_ext::collection_add(&mut world, "field").xpect_eq(add);
 	}
 
-	/// A list of structs is a control per field per row, so the todo app's rows
+	/// A list of structs is a control per field per row, so the todo scene's rows
 	/// are editable rather than a read-only table.
 	#[beet_core::test]
 	fn a_list_of_structs_recurses_per_row() {

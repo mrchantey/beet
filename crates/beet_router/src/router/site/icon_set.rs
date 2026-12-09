@@ -4,7 +4,7 @@
 //! whole declaration. Each output is a derived file whose provenance is the
 //! source images' digests and the two resources it reads, the theme's
 //! [`ThemeTones`] (the padding and the manifest's colors) and the
-//! [`PackageConfig`] (the manifest's name), so a changed source or a rebrand
+//! [`RuntimeConfig`] (the manifest's name), so a changed source or a rebrand
 //! regenerates the set and an unchanged one costs a hash each. The tones are
 //! the scope's alone, never a page's tone variables, so the icons wear the
 //! published colors whatever a page shows.
@@ -23,7 +23,7 @@
 //! | `icon-512-maskable.png` | the `maskable` purpose, below |
 //! | `icon-{size}.png`, `icon-{size}-background.png` | transparent and light-background variants at 180, 192 and 512, plus 1024 for SVG sources |
 //! | `icon-{size}-dark.png`, `icon-{size}-dark-background.png` | matching dark variants at each size when a dark SVG is declared |
-//! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `PackageConfig` declares and, since a manifest names one color, the light tint `<Head>` reads off the `ThemeTones` its scope resolves for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
+//! | `site.webmanifest` | lists the three png sizes Android reads with their purposes, and carries the name the entry's `RuntimeConfig` declares and, since a manifest names one color, the light tint `<Head>` reads off the `ThemeTones` its scope resolves for its light `theme-color` and its `msapplication-TileColor` (the light scheme `Primary` tone, `ThemeTints`, where both read it) |
 //!
 //! # The links
 //!
@@ -138,7 +138,7 @@ pub async fn IconSet(
 			(
 				ThemeTones::of(world, entity)?.clone(),
 				world
-					.get_resource::<PackageConfig>()
+					.get_resource::<RuntimeConfig>()
 					.cloned()
 					.unwrap_or_default(),
 			)
@@ -227,7 +227,7 @@ impl IconSet {
 		let derivation = Derivation::new(self.path(&Self::DOCUMENT)?)
 			.with_input(Self::file(&self.src)?)
 			.with_resource_type::<ThemeTones>()
-			.with_resource_type::<PackageConfig>()
+			.with_resource_type::<RuntimeConfig>()
 			.with_value(ProvenanceValue::new(
 				"pngSizes",
 				&self
@@ -399,7 +399,7 @@ impl IconSet {
 		&self,
 		store: &BlobStore,
 		tones: &ThemeTones,
-		package: &PackageConfig,
+		package: &RuntimeConfig,
 	) -> Result<EntityBody> {
 		let mut inputs: HashMap<&DocPath, (FwdPath, Vec<u8>)> =
 			HashMap::default();
@@ -541,7 +541,7 @@ impl IconSet {
 	/// them.
 	fn manifest(
 		&self,
-		package: &PackageConfig,
+		package: &RuntimeConfig,
 		tints: &ThemeTints,
 		background: &str,
 	) -> Result<Vec<u8>> {
@@ -743,8 +743,8 @@ mod test {
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
-			.register::<PackageConfig>();
-		world.init_resource::<PackageConfig>();
+			.register::<RuntimeConfig>();
+		world.init_resource::<RuntimeConfig>();
 		world
 	}
 
@@ -911,7 +911,7 @@ mod test {
 		str::from_utf8(&manifest)
 			.unwrap()
 			.xpect_contains("\"purpose\": \"maskable\"")
-			.xpect_contains(&PackageConfig::default().title.to_string());
+			.xpect_contains(&RuntimeConfig::default().title.to_string());
 	}
 
 	#[beet_core::test]

@@ -36,7 +36,7 @@ mod test {
 		let mut app = steer_test_app();
 		let world = app.world_mut();
 		// a target ahead on X, moving away on Z. `GlobalTransform` is set
-		// explicitly, the test app runs no transform propagation.
+		// explicitly, the test `App` runs no transform propagation.
 		let target = world
 			.spawn((
 				GlobalTransform::from(Transform::from_xyz(1., 0., 0.)),

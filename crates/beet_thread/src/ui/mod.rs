@@ -8,7 +8,7 @@
 //! that row's document alone, however long the thread. The view + composer are host-agnostic
 //! ([`ThreadView`] / [`CreatePostForm`]), and a thread whose agent speaks has
 //! its voice bar beside the composer ([`VoiceControls`]); hosting is the server's job, and a thread
-//! scene wraps its routes in `beet_router`'s chrome-free `AppShell`. A page each
+//! scene wraps its routes in `beet_router`'s chrome-free `PageShell`. A page each
 //! surface has its own of, with its own view and composer, is a
 //! [`PrefabPage`], its window a
 //! [`PageWindow`](crate::prelude::PageWindow).

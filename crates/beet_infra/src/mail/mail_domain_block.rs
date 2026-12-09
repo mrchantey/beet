@@ -130,7 +130,7 @@ pub struct MailDomainBlock {
 	/// The stage that OWNS the shared names below, ie the one whose deploy may
 	/// publish them.
 	///
-	/// A stack's resources are named `<app>--<stage>--<label>`, but a mail
+	/// A stack's resources are named `<name>--<stage>--<label>`, but a mail
 	/// name is not: `mail.beetmash.com` and `stalwart.beetmash.com` are the
 	/// real names of real mail, and a second stage deploying the same
 	/// declaration would publish a SECOND record at each of them. Cloudflare

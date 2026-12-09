@@ -7,7 +7,7 @@ The fox alternates its two glb clips: each `<PlayAnimation>` runs until its `<Tr
 -->
 <Scene3d>
 	<RequireCfg cfg="feature:winit"/>
-	<AppWindow/>
+	<MainWindow/>
 	<Camera3d {CameraDistance{width:20., offset:{x:10., y:10., z:15.}}}/>
 	<Lighting3d/>
 	<Ground3d/>

@@ -1,22 +1,22 @@
-//! Async app runner for Bevy.
+//! Async [`App`] runner for Bevy.
 //!
 //! This module provides the [`AsyncRunner`] which allows running a Bevy [`App`]
 //! asynchronously to completion, useful for environments like wasm where
 //! `App::run` returns immediately.
 //!
-//! Two orthogonal concerns compose here: *driving the app* (`app.update()`,
+//! Two orthogonal concerns compose here: *driving the `App`* (`app.update()`,
 //! which runs the [`BeetAsyncSyncPoint`] driver) and *the task executor* (the
-//! pluggable [`AsyncSpawner`]). The runner only drives the app and can itself be
-//! `.await`ed inside any host runtime.
+//! pluggable [`AsyncSpawner`]). The runner only drives the `App` and can itself
+//! be `.await`ed inside any host runtime.
 
 use crate::prelude::*;
 use core::future::Future;
 use core::pin::Pin;
 
-/// Runner for executing Bevy apps asynchronously.
+/// Runner for executing a Bevy [`App`] asynchronously.
 ///
 /// This is particularly useful in wasm environments where `App::run`
-/// returns immediately without actually running the app.
+/// returns immediately without actually running the `App`.
 pub struct AsyncRunner;
 
 /// Progress `world`'s local tasks.
@@ -73,7 +73,7 @@ impl AsyncRunner {
 	/// Consecutive idle frames that bridge an event → `Changed` → spawn latency.
 	pub(crate) const STABLE_IDLE_FRAMES: usize = 8;
 
-	/// Runs an app asynchronously until an [`AppExit`] is triggered.
+	/// Runs an [`App`] asynchronously until an [`AppExit`] is triggered.
 	///
 	/// Drives the whole [`App`] per frame — sub-apps included, eg the render
 	/// extract — unlike the world-level loops below, which run only the main
@@ -98,7 +98,7 @@ impl AsyncRunner {
 		}
 	}
 
-	/// Initialize the app, yielding to the executor while plugins finish rather
+	/// Initialize the `App`, yielding to the executor while plugins finish rather
 	/// than busy-waiting like `App::init`. Load-bearing on wasm: a plugin may
 	/// finish through a detached task on the JS event loop (eg the render
 	/// plugin's async wgpu setup), which only progresses when the main thread
@@ -149,7 +149,7 @@ impl AsyncRunner {
 		yield_to_executor().await;
 	}
 
-	/// Drives the app until it has been idle (no async tasks in flight) for
+	/// Drives the `App` until it has been idle (no async tasks in flight) for
 	/// several consecutive frames, settling pipelines that span multiple frames
 	/// and only spawn a follow-up task after some synchronous frames (eg an
 	/// event marking a component `Changed`, whose system then spawns an async
@@ -192,7 +192,7 @@ impl AsyncRunner {
 	/// Advance `app` one frame and let spawned tasks progress.
 	///
 	/// The [`App`]-level twin of the world loops above, for an async test or
-	/// driver stepping a full app (sub-apps included) rather than a bare world:
+	/// driver stepping a full `App` (sub-apps included) rather than a bare world:
 	/// a task spawned by the frame just run is polled before the next one, so a
 	/// pipeline that crosses frames actually crosses them.
 	pub async fn step(app: &mut App) {
@@ -201,7 +201,7 @@ impl AsyncRunner {
 		yield_to_executor().await;
 	}
 
-	/// Updates the app until `fut` resolves, returning its output.
+	/// Updates the `App` until `fut` resolves, returning its output.
 	///
 	/// Ticks task pools after yielding to ensure spawned local tasks make progress.
 	/// Runs one final update after the future resolves to process any pending commands.

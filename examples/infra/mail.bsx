@@ -118,7 +118,7 @@ route.
 	     region is a decision (an mta near its users and its persistent volume)
 	     and the zone is where every record below lands, so a deploy from any
 	     machine builds the same stack. -->
-	<Stack app_name="mail-example" {(AwsRegion("us-west-2"), CloudflareAccount("0123456789abcdef0123456789abcdef"), CloudflareZone{domain:"example.com", id:"fedcba9876543210fedcba9876543210"})}>
+	<Stack name="mail-example" {(AwsRegion("us-west-2"), CloudflareAccount("0123456789abcdef0123456789abcdef"), CloudflareZone{domain:"example.com", id:"fedcba9876543210fedcba9876543210"})}>
 		<Group bx:ref="deploy_up">
 			<EnsureSecret secret="mail-admin-password"/>
 			<!-- the ssh authority the box trusts instead of any device's key:

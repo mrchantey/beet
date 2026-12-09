@@ -22,7 +22,7 @@ each composer names its author and each window finds the stored thread's actors.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
-	<Router {Layout(Template("AppShell"))}>
+	<Router {Layout(Template("PageShell"))}>
 		<FsStore path="target/group_chat" {JsonTableStore}>
 			<Route path="/" {(PrefabPage, MountThreadStore{path:"group_chat"})}>
 				<template>

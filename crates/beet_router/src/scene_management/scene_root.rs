@@ -205,16 +205,16 @@ mod test {
 	/// branch again, not a patch of stale live state).
 	#[beet_core::test]
 	async fn despawn_scene_removes_markup_resources() {
-		// no pre-inserted `PackageConfig` (unlike `test_world`), so the markup
+		// no pre-inserted `RuntimeConfig` (unlike `test_world`), so the markup
 		// *creates* the resource and owns its lifetime.
 		let mut world = (ScenePlugin, DocumentPlugin).into_world();
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
-			.register::<PackageConfig>();
+			.register::<RuntimeConfig>();
 		let spawn = |world: &mut World| -> Entity {
 			let body =
-				BsxParser::body(world, r#"<PackageConfig title="Owned"/>"#)
+				BsxParser::body(world, r#"<RuntimeConfig title="Owned"/>"#)
 					.unwrap();
 			let root = world.spawn_template(body).unwrap().id();
 			world.entity_mut(root).insert(BeetSceneRoot);
@@ -222,17 +222,17 @@ mod test {
 		};
 		spawn(&mut world);
 		world
-			.resource::<PackageConfig>()
+			.resource::<RuntimeConfig>()
 			.title
 			.as_str()
 			.xpect_eq("Owned");
 		// teardown removes the markup-created resource with the scene
 		BeetSceneRoot::despawn_all(&mut world);
-		world.get_resource::<PackageConfig>().xpect_none();
+		world.get_resource::<RuntimeConfig>().xpect_none();
 		// a rebuild reinserts it fresh from markup
 		spawn(&mut world);
 		world
-			.resource::<PackageConfig>()
+			.resource::<RuntimeConfig>()
 			.title
 			.as_str()
 			.xpect_eq("Owned");
@@ -248,13 +248,13 @@ mod test {
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
-			.register::<PackageConfig>();
+			.register::<RuntimeConfig>();
 		// the host entry declares the resource and owns it, with no `BeetSceneRoot`
-		let body = BsxParser::body(&world, r#"<PackageConfig title="Host"/>"#)
+		let body = BsxParser::body(&world, r#"<RuntimeConfig title="Host"/>"#)
 			.unwrap();
 		let entry = world.spawn_template(body).unwrap().id();
 		world
-			.resource::<PackageConfig>()
+			.resource::<RuntimeConfig>()
 			.title
 			.as_str()
 			.xpect_eq("Host");
@@ -268,7 +268,7 @@ mod test {
 		world.get_entity(scene).is_err().xpect_true();
 		world.get_entity(entry).is_ok().xpect_true();
 		world
-			.resource::<PackageConfig>()
+			.resource::<RuntimeConfig>()
 			.title
 			.as_str()
 			.xpect_eq("Host");

@@ -15,7 +15,7 @@ use beet_net::prelude::*;
 /// expiry on the `ttl` attribute an archived row is stamped with.
 ///
 /// Mirrors [`S3BucketBlock`](crate::prelude::S3BucketBlock): the declaration
-/// carries only its `label`, and the `<app>--<stage>--<label>` name composes at
+/// carries only its `label`, and the `<name>--<stage>--<label>` name composes at
 /// resolution through the ancestor [`Stack`]. The deploy creates the table from
 /// that name, and as a [`StoreBlock`] its erased root is the `dynamo://` uri
 /// of the same name, so the one runtime attach lands a [`DynamoStore`] remotely
@@ -202,7 +202,7 @@ mod test {
 	#[beet_core::test]
 	fn projects_a_dynamo_root() {
 		let mut world = CorePlugin::world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let stack = world
 			.spawn((
 				Stack::new("app").with_stage(StageName::PROD),

@@ -423,13 +423,13 @@ impl IntoIterator for Rule {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum Selector {
 	/// A global predicate, in css this will evaluate to `:root`,
-	/// and in bevy apps will always pass predicates
+	/// and in a Bevy `App` will always pass predicates
 	#[default]
 	Root,
 	/// Only match a specific entity
 	Entity(Entity),
 	/// Selects any element, in css this will evaluate to `*`,
-	/// and in bevy apps will always pass predicates
+	/// and in a Bevy `App` will always pass predicates
 	Any,
 	/// Match any of the rules, ie in css `div, .my-class` (note the comma) in css
 	AnyOf(Vec<Selector>),

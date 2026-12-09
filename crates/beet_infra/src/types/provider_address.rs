@@ -116,12 +116,12 @@ mod test {
 	#[beet_core::test]
 	fn addresses_resolve_by_ancestry() {
 		let mut world = InfraPlugin.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = BsxParser::spawn(&mut world, r#"<Router {AwsRegion("ap-southeast-2")}>
-				<Stack app_name="mail" {(CloudflareAccount("acct"), CloudflareZone{domain:"beetmash.com", id:"zone"})}>
+				<Stack name="mail" {(CloudflareAccount("acct"), CloudflareZone{domain:"beetmash.com", id:"zone"})}>
 					<div/>
 				</Stack>
-				<Stack app_name="other" {AwsRegion("us-west-2")}/>
+				<Stack name="other" {AwsRegion("us-west-2")}/>
 			</Router>"#).unwrap();
 		world.flush();
 		let stacks = world

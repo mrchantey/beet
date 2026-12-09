@@ -355,8 +355,8 @@ impl From<&ParamField> for RouteParam {
 /// (head/sidebar/footer) is the ancestor layout's job, applied by
 /// [`LivePage::respond`], so this widget only owns the route listing. The list is
 /// a bare fragment that inherits the page `Background`, not a `.card-filled`
-/// surface, so the help reads as the conservative app base — the same near-black
-/// page as the regular site — rather than a lighter, tinted card tone.
+/// surface, so the help reads as the conservative page base, the same near-black
+/// page as the regular site, rather than a lighter, tinted card tone.
 #[template]
 pub fn RouteList(
 	entries: Vec<RouteEntry>,
@@ -529,9 +529,9 @@ fn params_table(params: Vec<RouteParam>) -> impl Bundle {
 /// returning its id.
 ///
 /// The `<RouteList>` is wrapped in a [`PageClasses`] root (`PAGE` plus the
-/// resolved color scheme) so a bare render with no host layout — the dev CLI
-/// `--help`, where the entry declares no `Layout` — resolves the scheme's
-/// `Background` base (the conservative app tone) and its foreground, rather than
+/// resolved color scheme) so a bare render with no host layout (the dev CLI
+/// `--help`, where the entry declares no `Layout`) resolves the scheme's
+/// `Background` base (the conservative page tone) and its foreground, rather than
 /// the black-on-black light `:root` fallback. The list inherits that same neutral
 /// `Background` on both the web and the terminal, reading as the regular site's
 /// near-black page rather than a lighter card surface. A site that renders the

@@ -140,7 +140,7 @@ where
 	/// Note that the embedded engine, being in-process and synchronous, holds its
 	/// executor thread for as long as the script runs. [`ScriptLimits`] bound the
 	/// script, not the host's responsiveness: a `while (true) {}` under the
-	/// default budget blocks that thread for ten seconds (on wasm, the whole app).
+	/// default budget blocks that thread for ten seconds (on wasm, the whole runtime).
 	/// Lower [`ScriptLimits::timeout`] where a script is untrusted and latency
 	/// matters, or run it on a host backend, which evaluates elsewhere.
 	///

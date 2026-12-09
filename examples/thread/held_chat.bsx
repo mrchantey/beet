@@ -30,7 +30,7 @@ starts no behavior and draws no composer.
 -->
 <CallOnReady {(TuiServer, HttpServer{default_boot:false}, SshTuiServer{default_boot:false}, SweepDescendants)}>
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
-	<Router {Layout(Template("AppShell"))}>
+	<Router {Layout(Template("PageShell"))}>
 		<FsStore path="target/held_chat" {JsonTableStore}>
 			<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("templates/HeldChat.bsx")})}>
 				<template>

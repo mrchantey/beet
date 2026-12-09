@@ -152,7 +152,7 @@ pub async fn ExportPdf(
 
 	// boot the entry's declared http server on an ephemeral port so the headless
 	// browser fetches real, asset-resolved pages. the boot parks on the server's
-	// `Running` keep-alive, so launch it fire-and-forget (driven by the app loop)
+	// `Running` keep-alive, so launch it fire-and-forget (driven by the runtime loop)
 	// and wait for the bound port.
 	cx.world()
 		.run_async_local(move |world| async move {

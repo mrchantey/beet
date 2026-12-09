@@ -138,7 +138,7 @@ pub fn exclusive_with<C: Component>(
 				false => format!(": {hint}"),
 			};
 			bevybail!(
-				"an app has exactly one `{}`, but entity {other} already carries \
+				"a world has exactly one `{}`, but entity {other} already carries \
 				 one, so entity {entity} cannot{hint}",
 				TypeName::of::<C>().short()
 			)

@@ -58,7 +58,7 @@ impl InputParser {
 ///
 /// Consumed internally by `terminal_input_bridge`,
 /// which translates it into bevy's own input messages. Not an ECS event: the
-/// whole app reads bevy input, not this.
+/// whole world reads bevy input, not this.
 #[derive(Debug, Clone)]
 pub enum TerminalEvent {
 	Key(KeyPress),

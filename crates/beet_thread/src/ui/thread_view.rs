@@ -1062,7 +1062,7 @@ mod test {
 	}
 
 	/// A page-bound view of a fresh thread in the live-TUI render stack: the
-	/// app, the thread entity and the host whose buffer is painted.
+	/// `App`, the thread entity and the host whose buffer is painted.
 	fn live_host() -> (App, Entity, Entity) {
 		let mut app = test_ext::render_app();
 		let thread = app

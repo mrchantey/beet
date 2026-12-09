@@ -71,7 +71,7 @@ use beet_net::prelude::*;
 ///
 /// ## What converges
 ///
-/// - the user, `<app_name>-deploy` ([`DeployCredential::name`]), created when
+/// - the user, `<name>-deploy` ([`DeployCredential::name`]), created when
 ///   absent. Named for the ENTRY rather than for one of its apps, since its
 ///   secrets document holds one `AWS_ACCESS_KEY_ID` however many apps the
 ///   entry deploys, and belongs to that entry alone.
@@ -611,10 +611,10 @@ impl AwsDeployCredential {
 		let mut apps = BTreeMap::<SmolStr, AppPolicies>::new();
 		for (stack, _deployment, config) in rendered.iter() {
 			let app =
-				apps.remove(stack.app_name())
+				apps.remove(stack.name())
 					.unwrap_or_else(|| AppPolicies {
 						deploy: AwsDeployPolicy::new(
-							stack.app_name().clone(),
+							stack.name().clone(),
 							state_bucket.clone(),
 						),
 						boundaries: BTreeMap::new(),
@@ -627,13 +627,13 @@ impl AwsDeployCredential {
 				.remove(stack.stage())
 				.unwrap_or_else(|| {
 					RuntimeBoundary::new(
-						stack.app_name().clone(),
+						stack.name().clone(),
 						stack.stage().clone(),
 					)
 				})
 				.lower(config)?;
 			boundaries.insert(stack.stage().clone(), boundary);
-			apps.insert(stack.app_name().clone(), AppPolicies {
+			apps.insert(stack.name().clone(), AppPolicies {
 				deploy: app.deploy.lower(stack, config)?,
 				boundaries,
 				principals,
@@ -1835,13 +1835,13 @@ mod test {
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
 		let boundary = RuntimeBoundary::new(
-			stack.app_name().clone(),
+			stack.name().clone(),
 			stack.stage().clone(),
 		)
 		.lower(&config)
 		.unwrap();
 		AppPolicies {
-			deploy: AwsDeployPolicy::new(stack.app_name().clone(), "state"),
+			deploy: AwsDeployPolicy::new(stack.name().clone(), "state"),
 			boundaries: BTreeMap::from([(stack.stage().clone(), boundary)]),
 			principals: Vec::new(),
 		}

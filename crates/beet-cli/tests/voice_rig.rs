@@ -292,7 +292,7 @@ struct Call {
 }
 
 impl Call {
-	/// The app holding `shape`'s thread over a store of its own.
+	/// The `App` holding `shape`'s thread over a store of its own.
 	async fn new(shape: Shape) -> Self {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)

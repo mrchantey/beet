@@ -5,7 +5,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use wasm_bindgen::JsCast;
 
-/// An app with the template substrate, the widget set, the DOM sink's
+/// An `App` with the template substrate, the widget set, the DOM sink's
 /// incremental pass and the input path (which composes the form controls and
 /// the focus model).
 pub(super) fn dom_app() -> App {

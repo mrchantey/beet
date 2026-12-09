@@ -204,7 +204,7 @@ mod test {
 	/// Build a router serving `show-image` + `drive` (but deliberately no `speak-text`,
 	/// so a failed capability is exercised as tolerated) beside an agent whose own
 	/// router holds the `RespondMultiModal` tool as `config`, run one `input`
-	/// through it, and return the app plus the image and drive route entities so
+	/// through it, and return the `App` plus the image and drive route entities so
 	/// callers can assert what each recorded.
 	async fn run_response(
 		config: RespondMultiModal,

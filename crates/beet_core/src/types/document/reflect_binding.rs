@@ -481,7 +481,8 @@ mod test {
 		};
 		let entity = world.spawn(binding(marked)).id();
 		// a second binding outlives the first: the sync skips a world with no
-		// bindings at all, so something must keep it running (as a live app does).
+		// bindings at all, so something must keep it running (as a live world
+		// does).
 		world.spawn(binding(marked));
 		world.update_local();
 		let cached = |world: &World| {

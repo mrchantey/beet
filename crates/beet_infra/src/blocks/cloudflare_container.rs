@@ -51,7 +51,7 @@ pub struct CloudflareContainerBlock {
 	/// (the same default `beetmania` declares and `FargateBlock` uses).
 	#[get(skip)]
 	#[set_with(unwrap_option)]
-	app_port: Option<u16>,
+	port: Option<u16>,
 	/// Scale-to-zero idle timeout (eg `5m`): the container sleeps after this.
 	sleep_after: SmolStr,
 	/// Maximum concurrent container instances.
@@ -72,7 +72,7 @@ impl Default for CloudflareContainerBlock {
 		Self {
 			name: "beet-container".into(),
 			bucket: "beet-site".into(),
-			app_port: None,
+			port: None,
 			sleep_after: "5m".into(),
 			max_instances: 3,
 			env_vars: Vec::new(),
@@ -91,11 +91,11 @@ impl CloudflareContainerBlock {
 	}
 
 	/// The resolved port the container exposes and the fronting Worker proxies to:
-	/// the explicit [`app_port`](Self::with_app_port) if set, else `--port` /
+	/// the explicit [`port`](Self::with_port) if set, else `--port` /
 	/// `BEET_PORT`, else
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) (8337).
 	pub fn port(&self) -> u16 {
-		beet_net::prelude::resolve_server_port(self.app_port)
+		beet_net::prelude::resolve_server_port(self.port)
 	}
 
 	/// The deployed binary's argv config, baked into the image `CMD`: the

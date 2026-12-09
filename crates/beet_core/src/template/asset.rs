@@ -152,7 +152,7 @@ impl PendingAssets {
 
 /// Registers [`drain_loaded_assets`] so a deferred asset load (via
 /// [`AssetLoadTemplate`] or [`BuildAssets`]) resolves once the asset finishes
-/// loading. Add to any running app whose templates load assets.
+/// loading. Add to any running world whose templates load assets.
 #[derive(Default)]
 pub struct AssetTemplatePlugin;
 
@@ -235,7 +235,7 @@ mod test {
 		fn extensions(&self) -> &[&str] { &["txt"] }
 	}
 
-	/// An app with an in-memory asset source holding one `hello.txt`.
+	/// An `App` with an in-memory asset source holding one `hello.txt`.
 	fn asset_app() -> App {
 		let dir = Dir::default();
 		dir.insert_asset_text(std::path::Path::new("hello.txt"), "hi");

@@ -11,7 +11,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 
 /// Drop-in replacement for bevy's [`bevy::log::LogPlugin`] that installs beet's
 /// [`PrettyTracing`] subscriber. Prefer this over bevy's `LogPlugin` so every
-/// beet app shares the same compact, cross-platform log format.
+/// beet runtime shares the same compact, cross-platform log format.
 #[derive(Clone)]
 pub struct LogPlugin {
 	/// See [`PrettyTracing::default_level`].
@@ -64,7 +64,7 @@ impl Plugin for LogPlugin {
 ///
 /// Beet's own crates log at [`default_level`](Self::default_level), every
 /// other crate (rustls, hyper, russh, bevy itself) warnings and errors
-/// only: a dependency's `debug` is its authors' diagnostics, not the app's.
+/// only: a dependency's `debug` is its authors' diagnostics, not the runtime's.
 /// Which targets are beet's own is a prefix rule,
 /// [`own_targets`](Self::own_targets), so a downstream crate opts in by name.
 ///
@@ -81,7 +81,7 @@ pub struct PrettyTracing {
 	/// Target prefixes logging at the resolved level, everything else at
 	/// `warn`. Defaults to `beet`, the prefix of every beet crate's module
 	/// path (`beet_core`, `beet_cli`, ..), and the running binary's own crate
-	/// (an example, a downstream app).
+	/// (an example, a downstream runtime).
 	pub own_targets: Vec<String>,
 	/// Extra comma separated directives, folded in last so they win: a bare
 	/// level is the own targets' level, `target=level` any target's.
@@ -445,20 +445,20 @@ mod test {
 		writer.into_string()
 	}
 
-	/// One event per level of interest, for beet's crates, a downstream app's,
-	/// and two dependencies.
+	/// One event per level of interest, for beet's crates, a downstream
+	/// runtime's, and two dependencies.
 	fn emit_levels() {
 		tracing::trace!(target: "beet_net::server", "beet trace");
 		tracing::debug!(target: "beet_infra::deploy", "beet debug");
 		tracing::info!(target: "beet_cli", "cli info");
-		tracing::debug!(target: "my_app::main", "app debug");
+		tracing::debug!(target: "my_app::main", "runtime debug");
 		tracing::debug!(target: "rustls::client::hs", "rustls debug");
 		tracing::info!(target: "russh::client", "dependency info");
 		tracing::debug!(target: "russh::client", "dependency debug");
 		tracing::warn!(target: "hyper_util::client", "hyper warn");
 	}
 
-	/// The tracing of an app named `my_app` logging at `debug`.
+	/// The tracing of a runtime whose crate is `my_app`, logging at `debug`.
 	fn my_app() -> PrettyTracing {
 		PrettyTracing {
 			default_level: tracing::Level::DEBUG,
@@ -467,7 +467,7 @@ mod test {
 		}
 	}
 
-	/// Every beet crate and the app log at the configured level, a dependency
+	/// Every beet crate and the runtime log at the configured level, a dependency
 	/// warnings and errors only (rustls alone logged a dozen debug lines per
 	/// handshake into every deploy).
 	#[crate::test]
@@ -475,7 +475,7 @@ mod test {
 		captured(my_app(), None, emit_levels)
 			.xpect_contains("beet debug")
 			.xpect_contains("cli info")
-			.xpect_contains("app debug")
+			.xpect_contains("runtime debug")
 			.xpect_contains("hyper warn")
 			.xnot()
 			.xpect_contains("beet trace")
@@ -506,7 +506,7 @@ mod test {
 			.xpect_contains("rustls debug");
 	}
 
-	/// The running binary's crate is the app's own: an example, a renamed
+	/// The running binary's crate is the runtime's own: an example, a renamed
 	/// release binary, and not a test binary's hash suffix.
 	#[crate::test]
 	fn names_the_running_crate() {

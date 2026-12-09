@@ -485,7 +485,7 @@ flowchart TB
     global --> agent
     doc --> deploy
     doc --> cfdeploy["entry-deploy · tier 1<br/>deploy one entry's apps at Cloudflare<br/>exactly the groups its declarations ask for"]
-    doc --> other["TF_STATE_PASSPHRASE,<br/>app secrets, third-party api keys"]
+    doc --> other["TF_STATE_PASSPHRASE,<br/>package secrets, third-party api keys"]
 
     agent -->|"deploy --elevated<br/>+ code from the phone"| admin
     phone -.-> admin
@@ -513,7 +513,7 @@ flowchart TB
 | 0a mint | the operator, and the one elevated deploy the value is pasted into | when a deploy needs `--elevated` at Cloudflare | `beet-mint`, holding `Account API Tokens Write` alone: rolled on the dashboard for each elevated deploy | mints any token the account can hold, hence the login |
 | 0b person | the operator and anyone invited, from the terminal and the AWS access portal | each working day | an IAM Identity Center sign in (`beet sso login`, behind the instance's own MFA), kept on tmpfs: `beet-read` in every assigned account freely, `beet-admin` only in the hour after the interactive sign in | read everywhere it is assigned; admin for the hour a human just opened |
 | 0c read | agents, constantly | constantly | `beet-agent`, sealed in the global document, and `beet-agent-read` inside each package's account, which it assumes | metadata disclosure |
-| 1 deploy | the operator and CI | every deploy | `<app_name>-deploy` at AWS, inside the package's own account, and at Cloudflare, both named for the entry and sealed in that entry's own document with what they were converged to grant | its own entry's apps, recoverably |
+| 1 deploy | the operator and CI | every deploy | `<name>-deploy` at AWS, inside the package's own account, and at Cloudflare, both named for the entry and sealed in that entry's own document with what they were converged to grant | its own entry's apps, recoverably |
 | 2 runtime | the servers | continuous | minted by an apply, by a deploy (a runtime key), or by an elevated deploy for an R2 bucket, or written from the entry's document by an apply as a write-only parameter (a `<SecretBlock/>`); parked in the stack's store, and in its sealed export where it has one | its own app's data; for a bucket's token, nothing younger than the bucket's lock |
 | break-glass | the operator, in the console | when 0a is broken | `pete`: password + MFA, no key | full admin, behind a phone and a browser |
 

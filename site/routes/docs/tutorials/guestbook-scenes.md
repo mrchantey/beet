@@ -7,7 +7,7 @@ visibility = "unlisted"
 
 # A guestbook from a scene
 
-In this tutorial we will build a guestbook that people can sign, and serve it over the command line, over HTTP and as a terminal app. By the end you will have a running tool described entirely by one file of markup, with no Rust project anywhere.
+In this tutorial we will build a guestbook that people can sign, and serve it over the command line, over HTTP and on a terminal surface. By the end you will have a running tool described entirely by one file of markup, with no Rust project anywhere.
 
 ## Install the engine
 
@@ -165,7 +165,7 @@ Notice that we did not write a template for that list. `bx:for="entries"` binds 
 
 Notice the comments around each value too. Those are markers saying which field of the book that piece of text came from, so a browser can update one name in place rather than redrawing the page.
 
-## The same tool as a terminal app
+## The same tool on a terminal surface
 
 Stop the server with Ctrl-C. Add a terminal server to the same line:
 
@@ -179,9 +179,9 @@ Run it:
 beet --server=tui
 ```
 
-The guestbook takes over the terminal, heading and entries drawn as a live application. Press Ctrl-C to leave.
+The guestbook takes over the terminal, heading and entries drawn as a live surface. Press Ctrl-C to leave.
 
-Notice which part of the file changed to make that happen: one word, in the list of servers. The routes did not learn that a terminal exists, and the page did not learn to be a terminal app. A server is a way in and out, and the tool behind it is the same tool.
+Notice which part of the file changed to make that happen: one word, in the list of servers. The routes did not learn that a terminal exists, and the page did not learn to be a terminal surface. A server is a way in and out, and the tool behind it is the same tool.
 
 ## Reshape it while it runs
 

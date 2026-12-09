@@ -1,6 +1,6 @@
 //! # Todo - a CRUD CLI backed by a document
 //!
-//! A command-line todo app built on the same routing stack as an HTTP
+//! A command-line todo list built on the same routing stack as an HTTP
 //! server: each subcommand is a route and the arguments map to a
 //! [`Request`]. The `--body` argument is lifted into the request body,
 //! exactly as a JSON payload would be on an HTTP `POST`.

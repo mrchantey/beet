@@ -72,7 +72,7 @@ beet *args:
 # as the AWS deploy pair `secrets.toml` seals, since the machine holds no ambient
 # AWS credential.
 # `--entry=site`: the SITE entry declares its own resources and deploy verbs, so
-# the application that runs on them is the thing that provisions them.
+# the runtime that runs on them is the thing that provisions them.
 # `infra` links the deploy blocks and the IaC verb routes, and `atproto` the
 # social stack's block, which the package lists. The site names no example
 # plugin, so `extra` is never linked. Without them the entry
@@ -605,11 +605,11 @@ _test-site-browser *args:
 	just beet-site site/assets
 	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo" {{ args }} -- --include-ignored --test-threads=1
 
-# The todo app's six cases in an in-process terminal.
+# The todo list's six cases in an in-process terminal.
 test-dynamic-view *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
 
-# The todo app's six cases on both surfaces: build `beet-ui.wasm`, then each in
+# The todo list's six cases on both surfaces: build `beet-ui.wasm`, then each in
 # a terminal and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
 	just build-wasm-ui build-wasm-sw

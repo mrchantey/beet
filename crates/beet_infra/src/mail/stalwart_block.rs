@@ -92,7 +92,7 @@ pub struct StalwartBlock {
 	/// The stage that OWNS the shared names below, ie the one whose deploy may
 	/// publish them.
 	///
-	/// A stack's resources are named `<app>--<stage>--<label>`, but a mail
+	/// A stack's resources are named `<name>--<stage>--<label>`, but a mail
 	/// name is not: `mail.beetmash.com` and `stalwart.beetmash.com` are the
 	/// real names of real mail, and a second stage deploying the same
 	/// declaration would publish a SECOND record at each of them. Cloudflare
@@ -345,7 +345,7 @@ impl StalwartBlock {
 	/// The CloudWatch log group the box's agent forwards both log files to,
 	/// shared with `WatchTarget::Instance` so `watch` tails the same group.
 	pub fn log_group(&self, stack: &ResolvedStack) -> String {
-		format!("/{}/{}/{}", stack.app_name(), self.label, stack.stage())
+		format!("/{}/{}/{}", stack.name(), self.label, stack.stage())
 	}
 
 	/// The glob the agent tails the server's own log through.
@@ -462,7 +462,7 @@ impl StalwartBlock {
 	pub fn ses_smtp_user_note(&self, stack: &ResolvedStack) -> String {
 		format!(
 			"SES relay smtp user for {}, the sending user's access key id",
-			stack.app_name()
+			stack.name()
 		)
 	}
 
@@ -471,7 +471,7 @@ impl StalwartBlock {
 		format!(
 			"SES relay smtp password for {}, derived from the access key by \
 			terraform",
-			stack.app_name()
+			stack.name()
 		)
 	}
 
@@ -2211,7 +2211,7 @@ mod tests {
 		let render = |deployment: &Deployment| {
 			let mut world = InfraPlugin.into_world();
 			world.insert_resource(deployment.clone());
-			world.init_resource::<PackageConfig>();
+			world.init_resource::<RuntimeConfig>();
 			let root = world
 				.spawn(sydney_stack())
 				.with_children(|parent| {
@@ -3195,7 +3195,7 @@ mod tests {
 	fn the_boundary_carries_the_decrypt_grant() {
 		let (stack, _deployment, config) = build_config(&mail_box());
 		let boundary = RuntimeBoundary::new(
-			stack.app_name().clone(),
+			stack.name().clone(),
 			stack.stage().clone(),
 		)
 		.lower(&config)

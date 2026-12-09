@@ -341,10 +341,10 @@ pub(crate) fn attach_document_secrets(
 		.entity(ev.entity)
 		.queue(|mut entity: EntityWorldMut| -> Result {
 			let path = entity.get_or_else::<DocumentSecrets>()?.path.clone();
-			if !entity.world().contains_resource::<PackageConfig>() {
+			if !entity.world().contains_resource::<RuntimeConfig>() {
 				bevybail!(
 					"resolving the secrets document `{path}` needs the \
-					`PackageConfig` resource, which `BootstrapPlugin` inserts"
+					`RuntimeConfig` resource, which `BootstrapPlugin` inserts"
 				);
 			}
 			let (stack, store, seed) = entity
@@ -410,7 +410,7 @@ pub(crate) mod test_support {
 		process_identity();
 		let mut world =
 			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		world
 	}
 
@@ -448,7 +448,7 @@ mod test {
 	fn stack() -> ResolvedStack {
 		Stack::new("beet_infra")
 			.with_stage(StageName::DEV)
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 	}
 
 	/// The whole seam against a document: create refuses a duplicate,
@@ -604,7 +604,7 @@ mod test {
 		let store = memory_secret_store(&stack);
 		let other = Stack::new("beet_infra")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		store
 			.for_scope(&other.secret_scope())
 			.unwrap_err()

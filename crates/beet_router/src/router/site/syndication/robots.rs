@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 /// allows everything and points at the sitemap.
 ///
 /// Declared as `<Robots/>`, or `<Robots disallow="/admin,/tmp"/>` to keep
-/// crawlers out of a subtree. The [`PackageConfig`] is read at dispatch rather
+/// crawlers out of a subtree. The [`RuntimeConfig`] is read at dispatch rather
 /// than at build, so a markup-patched `homepage` is respected.
 ///
 /// Unlisted pages are deliberately absent: a `Disallow` line publishes the very
@@ -28,7 +28,7 @@ pub fn Robots(
 				async move |cx: ActionContext<Request>| -> Result<Response> {
 					let sitemap = cx
 						.caller
-						.with_state::<Res<PackageConfig>, _>(|_, package| {
+						.with_state::<Res<RuntimeConfig>, _>(|_, package| {
 							package.absolute_url("sitemap.xml").ok()
 						})
 						.await?;
@@ -75,7 +75,7 @@ mod test {
 	#[beet_core::test]
 	async fn serves_the_policy() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			homepage: Some("https://beetmania.beet.org".into()),
 			..default()
 		});
@@ -106,7 +106,7 @@ mod test {
 	#[beet_core::test]
 	async fn omits_the_sitemap_without_a_homepage() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world.insert_resource(PackageConfig::default());
+		world.insert_resource(RuntimeConfig::default());
 		let root = world.spawn(Router).flush();
 		world
 			.spawn_template(Snippet::from_bundle((ChildOf(root), rsx! {

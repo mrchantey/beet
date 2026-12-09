@@ -701,9 +701,9 @@ mod test {
 			.xpect_contains("\"u64\"");
 	}
 
-	/// A registered parser wins over the builtin it replaces, the one way an app
-	/// overrides a spelling. Keyed on a local type so the table stays as every
-	/// other test expects it.
+	/// A registered parser wins over the builtin it replaces, the one way a
+	/// runtime overrides a spelling. Keyed on a local type so the table stays
+	/// as every other test expects it.
 	#[crate::test]
 	fn a_registered_parser_is_found() {
 		#[derive(Debug, PartialEq, Reflect)]

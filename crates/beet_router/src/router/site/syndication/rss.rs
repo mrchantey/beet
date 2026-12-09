@@ -18,14 +18,14 @@ use beet_net::prelude::*;
 /// than a standing page, so an undated index drops out on its own.
 ///
 /// # Errors
-/// Dispatch fails when [`PackageConfig::homepage`] is unset, like every
+/// Dispatch fails when [`RuntimeConfig::homepage`] is unset, like every
 /// absolute-url document (see [`Sitemap`]).
 #[template]
 pub fn RssFeed(
-	/// The channel title. Defaults to the [`PackageConfig`] title.
+	/// The channel title. Defaults to the [`RuntimeConfig`] title.
 	#[prop]
 	title: Option<String>,
-	/// The channel description. Defaults to the [`PackageConfig`] description.
+	/// The channel description. Defaults to the [`RuntimeConfig`] description.
 	#[prop]
 	description: Option<String>,
 	/// How many entries the feed carries, newest first.

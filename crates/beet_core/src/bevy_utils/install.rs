@@ -23,7 +23,7 @@
 //! #[derive(Default, Resource)]
 //! struct Count(u32);
 //!
-//! /// Counts every app it is installed on.
+//! /// Counts every `App` it is installed on.
 //! struct Counted;
 //!
 //! impl TypeInstaller for Counted {

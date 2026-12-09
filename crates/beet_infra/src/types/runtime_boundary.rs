@@ -169,7 +169,7 @@ impl RuntimeBoundary {
 		)?;
 		format!(
 			"arn:aws:iam::${{data.aws_caller_identity.current.account_id}}:policy/{}",
-			Self::new(stack.app_name().clone(), stack.stage().clone())
+			Self::new(stack.name().clone(), stack.stage().clone())
 				.policy_name()
 		)
 		.xmap(SmolStr::new)
@@ -484,7 +484,7 @@ mod test {
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
 		let boundary = RuntimeBoundary::new(
-			stack.app_name().clone(),
+			stack.name().clone(),
 			stack.stage().clone(),
 		)
 		.lower(&config)
@@ -493,7 +493,7 @@ mod test {
 		// per stage, since the names it grants are that stage's
 		boundary.policy_name().xpect_eq(format!(
 			"{}--{}--runtime-boundary",
-			stack.app_name(),
+			stack.name(),
 			stack.stage()
 		));
 		boundary
@@ -570,7 +570,7 @@ mod test {
 			let (deployment, _dir) = Deployment::default_local();
 			let mut world = InfraPlugin.into_world();
 			world.insert_resource(deployment);
-			world.init_resource::<PackageConfig>();
+			world.init_resource::<RuntimeConfig>();
 			world.spawn((
 				stack,
 				AwsRegion::new(Stack::TEST_AWS_REGION),
@@ -593,7 +593,7 @@ mod test {
 					.finish()
 					.unwrap();
 			RuntimeBoundary::new(
-				stack.app_name().clone(),
+				stack.name().clone(),
 				stack.stage().clone(),
 			)
 			.lower(&config)
@@ -652,7 +652,7 @@ mod test {
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
 		let document = RuntimeBoundary::new(
-			stack.app_name().clone(),
+			stack.name().clone(),
 			stack.stage().clone(),
 		)
 		.lower(&config)

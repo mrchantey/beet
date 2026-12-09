@@ -208,7 +208,7 @@ mod test {
 	async fn the_sweep_is_scoped_to_the_stacks_own_labels() {
 		let stack = Stack::new("beetmash-mail")
 			.with_stage(StageName::parse("drill").unwrap())
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let store = crate::types::test_support::memory_secret_store(&stack);
 		for label in ["mail-admin-password", "dkim-example-com"] {
 			store
@@ -226,7 +226,7 @@ mod test {
 	async fn the_sweep_removes_the_runtime_key() {
 		let stack = Stack::new("beet-site")
 			.with_stage(StageName::DEV)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let store = crate::types::test_support::memory_secret_store(&stack);
 		let ring = RuntimeKeyValue::mint(RuntimeKey::LABEL).unwrap();
 		store

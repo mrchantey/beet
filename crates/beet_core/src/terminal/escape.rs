@@ -83,7 +83,7 @@ pub const ST: &str = "\x1b\\";
 
 /// OSC-52 clipboard-write introducer (`ESC ] 5 2 ; c ;`), targeting the `c`
 /// (clipboard) selection. Follow with base64-encoded data and [`ST`]. Sets the
-/// *client's* clipboard, so it works over SSH where the app can't reach the
+/// *client's* clipboard, so it works over SSH where the runtime can't reach the
 /// user's machine directly.
 pub const OSC52_CLIPBOARD: &str = "\x1b]52;c;";
 

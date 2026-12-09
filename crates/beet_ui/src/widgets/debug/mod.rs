@@ -1,4 +1,4 @@
-//! Widgets that surface the running app to whoever is working on it, rather
+//! Widgets that surface the running runtime to whoever is working on it, rather
 //! than to its users: [`RenderConsole`], the in-page log panel.
 pub(in crate::widgets) mod render_console;
 

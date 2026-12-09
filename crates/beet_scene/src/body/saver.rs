@@ -18,7 +18,7 @@ use bevy::reflect::TypePath;
 /// # A dump is never a source
 ///
 /// A dump and an authored source are distinct artifact roles and never share a
-/// path. A `.bsx` entry is the authored *original* state of an application and
+/// path. A `.bsx` entry is the authored *original* state of a package and
 /// is never written here; what this produces is either a document the editor
 /// owns (loaded through [`TemplateLoader`], re-saved through its retained
 /// [`TemplateEntityMap`]) or a snapshot of a running world. A caller that writes

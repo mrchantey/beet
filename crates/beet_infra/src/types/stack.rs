@@ -6,7 +6,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// The DECLARATION of a resource scope: which app and which stage the
+/// The DECLARATION of a resource scope: which name and which stage the
 /// resources beneath it belong to, each optional and falling back to this
 /// process's own answer, and the tofu-level state settings. Provider-agnostic:
 /// where the resources land at a provider is an address spread on the stack
@@ -20,11 +20,11 @@ use beet_net::prelude::*;
 #[derive(Debug, Clone, PartialEq, Eq, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct Stack {
-	/// The app identity, else the process [`PackageConfig`]'s. Overriding it is
-	/// for a multi-app entry; an app naming itself twice is exactly the drift
-	/// this composition exists to prevent.
+	/// The stack's name, else the process [`RuntimeConfig`]'s. Overriding it
+	/// is for an entry deploying several names; a package naming itself twice
+	/// is exactly the drift this composition exists to prevent.
 	#[set_with(unwrap_option, into)]
-	app_name: Option<SmolStr>,
+	name: Option<SmolStr>,
 	/// The deployment stage namespacing every resource, else this launch's
 	/// (`--stage=<x>`, else `BEET_STAGE`, else `dev`). A resource not owned by
 	/// any deploy stage declares its own, ie `<Stack stage="shared"/>`.
@@ -45,7 +45,7 @@ pub struct Stack {
 impl Default for Stack {
 	fn default() -> Self {
 		Self {
-			app_name: None,
+			name: None,
 			stage: None,
 			state_passphrase: Some(Self::DEFAULT_STATE_PASSPHRASE.into()),
 		}
@@ -58,22 +58,22 @@ impl Stack {
 	/// (`secrets/set TF_STATE_PASSPHRASE --generate`).
 	pub const DEFAULT_STATE_PASSPHRASE: &'static str = "TF_STATE_PASSPHRASE";
 
-	/// A stack naming `app_name` explicitly, the code counterpart of
-	/// `<Stack app_name=".."/>`.
-	pub fn new(app_name: impl Into<SmolStr>) -> Self {
-		Self::default().with_app_name(app_name)
+	/// A stack naming `name` explicitly, the code counterpart of
+	/// `<Stack name=".."/>`.
+	pub fn new(name: impl Into<SmolStr>) -> Self {
+		Self::default().with_name(name)
 	}
 
 	/// Fill every unset identity field from this process's answer, the ONE
-	/// place a stack consults [`PackageConfig`] or [`BootstrapConfig`]. The
+	/// place a stack consults [`RuntimeConfig`] or [`BootstrapConfig`]. The
 	/// provider addresses are not this declaration's to answer: outside a
 	/// world they stay unset, and [`StackQuery::resolve`] reads them by
 	/// ancestry.
 	///
 	/// Total by construction: `package` is required and its
-	/// [`app_name`](PackageConfig::app_name) always set, so there is no
+	/// [`name`](RuntimeConfig::name) always set, so there is no
 	/// half-resolved outcome and nothing downstream re-asks the question.
-	pub fn resolve(&self, package: &PackageConfig) -> ResolvedStack {
+	pub fn resolve(&self, package: &RuntimeConfig) -> ResolvedStack {
 		self.resolve_at(package, &BootstrapConfig::get().stage)
 	}
 
@@ -82,14 +82,14 @@ impl Stack {
 	/// stage declares ([`RenderStage`]).
 	pub fn resolve_at(
 		&self,
-		package: &PackageConfig,
+		package: &RuntimeConfig,
 		stage: &StageName,
 	) -> ResolvedStack {
 		ResolvedStack {
-			app_name: self
-				.app_name
+			name: self
+				.name
 				.clone()
-				.unwrap_or_else(|| package.app_name().into()),
+				.unwrap_or_else(|| package.name().into()),
 			stage: self.stage.clone().unwrap_or_else(|| stage.clone()),
 			aws_region: None,
 			cloudflare_account: None,
@@ -104,7 +104,7 @@ impl Stack {
 	}
 }
 
-/// A [`Stack`] with its identity answered (the app and stage that turn a
+/// A [`Stack`] with its identity answered (the name and stage that turn a
 /// resource *label* into a resource *name*, ie the `beet-site` + `prod`
 /// behind `beet-site--prod--analytics`) and the provider addresses the
 /// asking entity resolves by ancestry, each answered on demand by name.
@@ -120,7 +120,7 @@ impl Stack {
 /// rather than reaching for one itself.
 #[derive(Debug, Clone, PartialEq, Eq, Get, SetWith)]
 pub struct ResolvedStack {
-	app_name: SmolStr,
+	name: SmolStr,
 	stage: StageName,
 	/// The nearest [`AwsRegion`], see [`aws_region`](Self::aws_region).
 	#[get(skip)]
@@ -140,7 +140,7 @@ pub struct ResolvedStack {
 	/// the declaration names a passphrase; rendered onto this launch's
 	/// [`Deployment`] when the stack's config is seeded.
 	state_encryption: StateEncryption,
-	/// Whether every principal this stack renders wears its app and stage's
+	/// Whether every principal this stack renders wears its name and stage's
 	/// runtime boundary: true wherever a [`BoundedDeploy`] is declared, and
 	/// for a stack resolved outside a world, the safe side.
 	bounded: bool,
@@ -155,7 +155,7 @@ impl ResolvedStack {
 			bevyhow!(
 				"stack `{}--{}` declares no aws region: declare \
 				`{{AwsRegion(\"..\")}}` on the stack or an ancestor",
-				self.app_name,
+				self.name,
 				self.stage
 			)
 		})
@@ -168,7 +168,7 @@ impl ResolvedStack {
 			bevyhow!(
 				"stack `{}--{}` declares no cloudflare account: declare \
 				`{{CloudflareAccount(\"..\")}}` on the stack or an ancestor",
-				self.app_name,
+				self.name,
 				self.stage
 			)
 		})
@@ -184,7 +184,7 @@ impl ResolvedStack {
 				"stack `{}--{}` declares no cloudflare zone: declare \
 				`{{CloudflareZone{{domain:\"..\", id:\"..\"}}}}` on the stack \
 				or an ancestor",
-				self.app_name,
+				self.name,
 				self.stage
 			)
 		})
@@ -205,7 +205,7 @@ impl ResolvedStack {
 				"stack `{}--{}` publishes `{record_name}` but its zone is \
 				`{}`: a record outside the declared zone needs its own \
 				`{{CloudflareZone{{..}}}}` spread",
-				self.app_name,
+				self.name,
 				self.stage,
 				zone.domain
 			);
@@ -219,9 +219,9 @@ impl ResolvedStack {
 	pub fn is_production(&self) -> bool { self.stage == StageName::PROD }
 
 	/// The identifier a resource label composes to in this stack, the single
-	/// definition of the `app--stage--label` convention.
+	/// definition of the `name--stage--label` convention.
 	pub fn resource_ident(&self, label: impl Into<SmolStr>) -> terra::Ident {
-		terra::Ident::new(self.app_name.clone(), self.stage.clone(), label)
+		terra::Ident::new(self.name.clone(), self.stage.clone(), label)
 	}
 
 	/// The provider-facing resource name, ie `beet-site--prod--analytics`.
@@ -234,17 +234,17 @@ impl ResolvedStack {
 	/// `Name` beside them.
 	pub fn tags(&self) -> BTreeMap<SmolStr, SmolStr> {
 		[
-			(SmolStr::from("Project"), self.app_name.clone()),
+			(SmolStr::from("Project"), self.name.clone()),
 			(SmolStr::from("Stage"), self.stage.clone().into()),
 		]
 		.into_iter()
 		.collect()
 	}
 
-	/// The scope this stack's secrets nest under, the app then the stage,
+	/// The scope this stack's secrets nest under, the name then the stage,
 	/// ie `beet-site/prod`: what its [`SecretStore`] composes addresses in.
 	pub fn secret_scope(&self) -> SecretScope {
-		SecretScope::new([self.app_name.as_str(), self.stage.as_str()])
+		SecretScope::new([self.name.as_str(), self.stage.as_str()])
 	}
 
 	/// The parameter store path of `secret` in this stack, ie
@@ -266,7 +266,7 @@ impl ResolvedStack {
 	#[cfg(test)]
 	pub(crate) fn test_local() -> Self {
 		Stack::new("beet_infra")
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region(Stack::TEST_AWS_REGION)
 	}
 }
@@ -303,9 +303,9 @@ impl Stack {
 }
 
 /// Marks an entry whose AWS deploy runs as a scoped credential, so every
-/// principal its stacks render wears its app and stage's runtime boundary,
+/// principal its stacks render wears its name and stage's runtime boundary,
 /// the cap that stops the credential's `iam:*` on its own names granting
-/// more than the app's runtimes need. Required by the AWS deploy credential;
+/// more than the name's runtimes need. Required by the AWS deploy credential;
 /// an entry without one deploys as whoever runs it, an administrator, with
 /// no credential to cap and no converge to create a boundary, so its
 /// principals wear none.
@@ -336,9 +336,10 @@ pub struct StackQuery<'w, 's> {
 	zones: AncestorQuery<'w, 's, &'static CloudflareZone>,
 	children: Query<'w, 's, &'static Children>,
 	stores: Query<'w, 's, &'static BlobStore>,
-	/// The process app identity, which [`BootstrapPlugin`] inserts at build time
-	/// and [`InfraPlugin`] therefore guarantees, so resolution is total.
-	package: Res<'w, PackageConfig>,
+	/// The process's package identity, which [`BootstrapPlugin`] inserts at
+	/// build time and [`InfraPlugin`] therefore guarantees, so resolution is
+	/// total.
+	package: Res<'w, RuntimeConfig>,
 	/// A stage standing in for the launch's for one render.
 	render_stage: Option<Res<'w, RenderStage>>,
 	deployment: Option<Res<'w, Deployment>>,
@@ -449,7 +450,7 @@ impl<'w, 's> StackQuery<'w, 's> {
 					"`{declaration}` is declared beneath the stack `{}--{}`, \
 					where it serves nothing: declare it on the `<Stack>` or an \
 					ancestor, ie `<Stack {{{declaration}}}>`",
-					stack.app_name(),
+					stack.name(),
 					stack.stage()
 				)
 			}
@@ -464,10 +465,10 @@ mod tests {
 	use beet_core::prelude::*;
 	use beet_scene::prelude::*;
 
-	/// A stack resolved against an app that names itself.
+	/// A stack resolved against a package that names itself.
 	fn resolved(stack: Stack) -> ResolvedStack {
-		stack.resolve(&PackageConfig {
-			app_name: "beet-site".into(),
+		stack.resolve(&RuntimeConfig {
+			name: "beet-site".into(),
 			..default()
 		})
 	}
@@ -494,25 +495,25 @@ mod tests {
 			.xpect_eq("beet--shared--assets");
 	}
 
-	/// Every unset field falls back to this process's answer: the app name to
-	/// the [`PackageConfig`], and the stage to the launch (the beet test runner
+	/// Every unset field falls back to this process's answer: the name to
+	/// the [`RuntimeConfig`], and the stage to the launch (the beet test runner
 	/// passes no `--stage`/`BEET_STAGE`, so it is `dev` and not production).
 	#[beet_core::test]
 	fn resolves_the_process_defaults() {
 		let stack = resolved(Stack::default());
-		stack.app_name().as_str().xpect_eq("beet-site");
+		stack.name().as_str().xpect_eq("beet-site");
 		stack.stage().as_str().xpect_eq("dev");
 		stack.is_production().xpect_false();
 	}
 
-	/// An app that declared no name still composes a name rather than an empty
+	/// A package that declared no name still composes a name rather than an empty
 	/// segment, and both meanings of a declaration compose the SAME one, which
 	/// is what makes a generic fallback safe (the live incident it guards was
 	/// two INDEPENDENT derivations, not the fallback itself).
 	#[beet_core::test]
 	fn an_unnamed_app_resolves_the_generic_name() {
 		Stack::default()
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.resource_name("analytics")
 			.xpect_eq("beet-app--dev--analytics");
 	}
@@ -535,7 +536,7 @@ mod tests {
 				.with_stage(StageName::SHARED)
 				.with_state_passphrase(None),
 		);
-		stack.app_name().as_str().xpect_eq("other-app");
+		stack.name().as_str().xpect_eq("other-app");
 		stack.stage().as_str().xpect_eq("shared");
 		stack.state_encryption().xpect_eq(StateEncryption::None);
 	}
@@ -583,9 +584,9 @@ mod tests {
 		BsxParser::spawn(
 			&mut world,
 			r#"<Fragment>
-				<Stack app_name="throwaway" state_passphrase={None}/>
-				<Stack app_name="kept"/>
-				<Stack app_name="other" state_passphrase="OTHER"/>
+				<Stack name="throwaway" state_passphrase={None}/>
+				<Stack name="kept"/>
+				<Stack name="other" state_passphrase="OTHER"/>
 			</Fragment>"#,
 		)
 		.unwrap();
@@ -602,8 +603,8 @@ mod tests {
 			]);
 	}
 
-	/// The storage layer the beet site's stage stack renders: the app and
-	/// analytics buckets, both named through the one composition and in the
+	/// The storage layer the beet site's stage stack renders: the package and
+	/// archive buckets, both named through the one composition and in the
 	/// stack's declared region.
 	///
 	/// These are live resources. A moved name or region replaces them, so the

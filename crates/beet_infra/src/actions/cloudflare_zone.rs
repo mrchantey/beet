@@ -369,7 +369,7 @@ mod test {
 	#[beet_core::test]
 	fn authors_aliases_in_markup() {
 		let mut world = InfraPlugin.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let entity = BsxParser::spawn(
 			&mut world,
 			r#"<CloudflareApexRedirect aliases=["www"]/>"#,

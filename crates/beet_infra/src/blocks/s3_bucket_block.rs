@@ -9,11 +9,11 @@ use beet_net::prelude::*;
 /// names on the same entity (an S3 store remotely, an `FsStore` locally, see
 /// [`ErasedStoreBlock`]).
 ///
-/// Authored directly from markup, ie `<S3BucketBlock label="app"
+/// Authored directly from markup, ie `<S3BucketBlock label="package"
 /// object_versioning=true/>`. The label alone is declared; the
-/// `<app>--<stage>--<label>` name composes at resolution through the ancestor
-/// [`Stack`], so both sides read the same string. The bucket an app is served
-/// from carries the [`PackageStoreBlock`] marker.
+/// `<name>--<stage>--<label>` name composes at resolution through the ancestor
+/// [`Stack`], so both sides read the same string. The bucket a package is
+/// served from carries the [`PackageStoreBlock`] marker.
 #[derive(
 	Debug, Clone, Get, SetWith, Serialize, Deserialize, Component, Reflect,
 )]

@@ -20,7 +20,7 @@ struct ChoiceInput {
 	catchphrase: String,
 }
 
-/// Parse + spawn + reduce a scene, returning the reduced app.
+/// Parse + spawn + reduce a scene, returning the reduced `App`.
 async fn reduce(source: &str) -> App { reduce_in(source, None).await }
 
 /// As [`reduce`], the scene spawned beneath the package `package`, compiled
@@ -95,7 +95,7 @@ fn assert_crate_check_passed(app: &mut App) {
 }
 
 /// Every scene declares the same served shape: a root carrying the local TUI
-/// server (default-booting) plus the two opt-in ones, an `AppShell`-wrapped
+/// server (default-booting) plus the two opt-in ones, a `PageShell`-wrapped
 /// router, one `FixedPage` route, and a `ThreadView` whose `$entity:thread` reference
 /// resolved to the scene's own thread. Asserted per scene, since an unresolved
 /// tag would otherwise reduce to a thread that renders nowhere.

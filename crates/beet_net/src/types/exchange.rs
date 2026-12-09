@@ -19,7 +19,7 @@ use beet_core::prelude::*;
 /// Extension trait for dispatching a request through an entity's
 /// `Action<Request, Response>` slot from an owned [`EntityWorldMut`].
 ///
-/// std-only: it drives the app to completion via `run_async_then`, which needs the
+/// std-only: it drives the world to completion via `run_async_then`, which needs the
 /// std [`AsyncRunner`]. no_std consumers use [`AsyncExchangeExt`] on an
 /// [`AsyncEntity`] instead.
 #[cfg(feature = "std")]

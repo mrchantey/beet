@@ -183,7 +183,7 @@ mod test {
 		aged
 	}
 
-	/// An app over a store.
+	/// An `App` over a store.
 	fn app() -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)

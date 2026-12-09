@@ -166,7 +166,7 @@ impl SecretsExport {
 	) -> Result<SecretsDocument> {
 		let mut document = SecretsDocument::new(media_type);
 		document.origin = Some(SecretsOrigin {
-			app: stack.app_name().clone(),
+			app: stack.name().clone(),
 			stage: stack.stage().clone(),
 			region: store.region(),
 			provider: store.id().into(),

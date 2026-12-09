@@ -214,7 +214,7 @@ pub fn service_unavailable_response() -> Vec<u8> {
 pub fn socket_landing_response(tls: bool) -> Vec<u8> {
 	let detail = match tls {
 		true => {
-			"<p>Certificate accepted for this origin. Return to the app tab; \
+			"<p>Certificate accepted for this origin. Return to the page's tab; \
 			its socket reconnects automatically.</p>\
 			<p>This endpoint speaks WebSocket, connect via <code>wss://</code>.</p>"
 		}

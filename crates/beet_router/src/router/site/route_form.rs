@@ -179,7 +179,7 @@ mod test {
 	}
 
 	/// A surface onto a runtime serving `act` and a `page` holding a form
-	/// over it, answering the app and the surface once its page is bound.
+	/// over it, answering the `App` and the surface once its page is bound.
 	async fn surface() -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins((

@@ -16,7 +16,7 @@
 //!
 //! The database is *content*: it ships with the document as a static asset, so
 //! `<GeoIpDb/>` resolves it out of the nearest ancestor [`BlobStore`] (the
-//! checkout in dev, the app bucket when deployed), exactly the way `<AssetsDir/>`
+//! checkout in dev, the package bucket when deployed), exactly the way `<AssetsDir/>`
 //! resolves the files it serves. The file itself is gitignored and hydrated by
 //! `just site-shared pull`. Use a redistributable database (db-ip Lite or
 //! IP2Location LITE, both CC-licensed) rather than MaxMind GeoLite2, whose
@@ -167,9 +167,9 @@ enum CountrySource {
 }
 
 impl GeoIp {
-	/// Loads the country database at `path` from `assets`, the store the app
-	/// serves its other content from (the checkout in dev, the app bucket when
-	/// deployed).
+	/// Loads the country database at `path` from `assets`, the store the
+	/// runtime serves its other content from (the checkout in dev, the package
+	/// bucket when deployed).
 	///
 	/// A declared-but-missing blob is a `warn!` yielding an empty [`GeoIp`] whose
 	/// lookups return `None`; a blob that is present but unparseable is an error,

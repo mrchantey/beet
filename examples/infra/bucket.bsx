@@ -19,7 +19,7 @@ Live run needs AWS credentials and `tofu`.
      landing it on the process `Deployment` -->
 <Router {(RequestLogger, HelpHandler, StateBackendToggle)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
-	<Stack app_name="bucket-example" {AwsRegion("us-west-2")}>
+	<Stack name="bucket-example" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
 			<TofuApply/>
 		</Group>

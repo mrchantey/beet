@@ -51,7 +51,7 @@ where
 /// All the components used to construct various resource identifiers.
 #[derive(Debug, Clone, Get)]
 pub struct Ident {
-	app_name: SmolStr,
+	name: SmolStr,
 	stage: SmolStr,
 	/// kebab-case identifier for a resource,
 	/// preferred by providers
@@ -68,27 +68,27 @@ pub struct Ident {
 
 impl Ident {
 	pub fn new(
-		app_name: impl Into<SmolStr>,
+		name: impl Into<SmolStr>,
 		stage: impl Into<SmolStr>,
 		label_suffix: impl Into<SmolStr>,
 	) -> Self {
-		let app_name = app_name.into();
+		let name = name.into();
 		let stage = stage.into();
 		let label_suffix = label_suffix.into();
 
-		let label = [&app_name, &stage, &label_suffix]
+		let label = [&name, &stage, &label_suffix]
 			.iter()
 			.map(|part| part.to_snake_case())
 			.collect::<Vec<_>>()
 			.join("__");
-		let primary_identifier = [&app_name, &stage, &label_suffix]
+		let primary_identifier = [&name, &stage, &label_suffix]
 			.iter()
 			.map(|part| part.to_kebab_case())
 			.collect::<Vec<_>>()
 			.join("--")
 			.into();
 		Self {
-			app_name,
+			name,
 			stage,
 			label,
 			primary_identifier,

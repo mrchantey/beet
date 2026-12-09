@@ -39,7 +39,7 @@ launched directly and names its own verb, exactly as its deploy verbs are
 
 That is the identical path the deployed box takes (`app --package=s3://.. serve`),
 and it is why the site's resources and deploy verbs live in `site/main.bsx`: the
-application that runs on them is the thing that declares them (`just beet-deploy`
+runtime that runs on them is the thing that declares them (`just beet-deploy`
 runs `beet --entry=site all/deploy`, the site's package deploy).
 
 What lives here is this WORKSPACE's own shared asset bucket
@@ -64,7 +64,7 @@ addressable, so `--help` still lists it and dispatching a shared verb reports
 the condition that excluded it rather than 404ing.
 
 The shared verbs need the AWS deploy pair, plus `tofu`. That pair is this
-entry's own IAM user, `beet-deploy` (named for its `app_name`), holding the
+entry's own IAM user, `beet-deploy` (named for its `name`), holding the
 managed policy of the `beet` app and nothing else, kept in line with the
 declarations by an elevated deploy (`shared/deploy --elevated`; see
 `crates/beet_infra/README.md`, The AWS deploy credential). Every secret this
@@ -91,7 +91,7 @@ stays, an inert tag in a lean build.
 -->
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
-	<PackageConfig title="Beet" app_name="beet" description="A person-centered OS for homegrown tech"/>
+	<RuntimeConfig title="Beet" name="beet" description="A person-centered OS for homegrown tech"/>
 	<!-- this entry's package is the workspace root, compiled whenever a `beet`
 	     command runs here: beside the workspace's `.gitignore`, which it reads by
 	     default, it holds none of the examples (each a package run by an entry

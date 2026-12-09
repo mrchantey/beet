@@ -146,7 +146,7 @@ pub(crate) async fn wait_for_port() -> Result<u16> {
 }
 
 /// A world able to load and render a package for the `check` and
-/// package-load tests. It mirrors the running app's widget surface:
+/// package-load tests. It mirrors the running runtime's widget surface:
 /// [`BsxDefaultsPlugin`] registers the beet_ui widget templates (`<Button>`/`<Form>`/…)
 /// and the default `bx:` event vocabulary, so a markup entry using live widgets renders
 /// here as it would under `BeetPlugins`. It is added *before* [`RouterPlugin`] so its
@@ -171,7 +171,7 @@ pub(crate) fn clean_site() -> TempDir {
 		(
 			"main.bsx",
 			r#"<Router {Layout(Document("templates/Layout.bsx"))}>
-	<PackageConfig title="Clean Site"/>
+	<RuntimeConfig title="Clean Site"/>
 	<RoutesDir src="routes"/>
 </Router>"#,
 		),
@@ -270,7 +270,7 @@ mod test {
 		(root, router)
 	}
 
-	/// The entry declares its own servers and app routes: loading its entry document
+	/// The entry declares its own servers and routes: loading its entry document
 	/// through the resolved store yields, beside its package declaration, a
 	/// command dispatcher whose `serve` route carries a markup-declared
 	/// `<HttpServer>` over the site's router, plus the routes it names,

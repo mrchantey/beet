@@ -255,7 +255,7 @@ mod tests {
 	fn stack() -> ResolvedStack {
 		Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region("ap-southeast-2")
 	}
 

@@ -13,11 +13,11 @@ use beet_ui::prelude::Reset;
 /// sidebar and footer in its own layout document:
 ///
 /// ```bsx
-/// <AppShell flow=ShellFlow::Document>
+/// <PageShell flow=ShellFlow::Document>
 /// 	<Header>..</Header>
 /// 	<main><slot/></main>
 /// 	<Footer/>
-/// </AppShell>
+/// </PageShell>
 /// ```
 ///
 /// The head is the route's [`RouteHead`] (its title, meta, icons and social
@@ -36,10 +36,10 @@ use beet_ui::prelude::Reset;
 ///
 /// # Flow
 ///
-/// [`ShellFlow::Viewport`], the default, is an app's: the body is a *fixed*
+/// [`ShellFlow::Viewport`], the default, is a tool's: the body is a *fixed*
 /// `100vh` flex column stretching its children to the full width, so a page
 /// pins a composer to the bottom or fills the window with a table, and
-/// [`app_shell_rules`] gives a `<main>` inside it `overflow-y: auto`, so the
+/// [`page_shell_rules`] gives a `<main>` inside it `overflow-y: auto`, so the
 /// content region scrolls rather than the page. A page wanting the scroll
 /// elsewhere (a thread pinning its composer) scrolls that element instead,
 /// and one that authors no `<main>` is clipped to the viewport.
@@ -47,10 +47,10 @@ use beet_ui::prelude::Reset;
 /// the page scrolls.
 ///
 /// Registered by name (see [`RouterPlugin`](crate::prelude::RouterPlugin)), so
-/// an app wraps its routes in it with `<Router {Layout(Template("AppShell"))}>`.
+/// a tool wraps its routes in it with `<Router {Layout(Template("PageShell"))}>`.
 /// Builds inside a layout render (it reads [`RequestContextStack`]).
 #[template(system)]
-pub fn AppShell(
+pub fn PageShell(
 	/// How the body meets the viewport.
 	#[prop(default)]
 	flow: ShellFlow,
@@ -86,11 +86,11 @@ pub fn AppShell(
 		not(target_arch = "wasm32")
 	)))]
 	let client_io = ();
-	// an app's body is the viewport's column, a site's the document's flow
+	// a tool's body is the viewport's column, a site's the document's flow
 	let (body_classes, column) = match flow {
 		ShellFlow::Viewport => {
 			let mut classes = body_classes;
-			classes.insert_class(APP_SHELL);
+			classes.insert_class(PAGE_SHELL);
 			(classes, Some(page_column()))
 		}
 		ShellFlow::Document => (body_classes, None),
@@ -112,11 +112,11 @@ pub fn AppShell(
 	.xok()
 }
 
-/// How an [`AppShell`]'s body meets the viewport.
+/// How an [`PageShell`]'s body meets the viewport.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 #[reflect(Default)]
 pub enum ShellFlow {
-	/// An app's: a fixed viewport-height column whose `<main>` scrolls.
+	/// A tool's: a fixed viewport-height column whose `<main>` scrolls.
 	#[default]
 	Viewport,
 	/// A site's: the body grows with its content and the page scrolls.
@@ -128,7 +128,7 @@ pub enum ShellFlow {
 ///
 /// The shipped `.page` rule expresses the same column, but only once a rule set
 /// is registered ([`MaterialStylePlugin`](beet_ui::prelude::material::MaterialStylePlugin));
-/// declaring it inline keeps a bare app laid out correctly either way. Cascade
+/// declaring it inline keeps a bare page laid out correctly either way. Cascade
 /// styling (`inline_class!`), since `resolve_styles` rebuilds every node's
 /// `LayoutStyle` from the cascade, which would clobber a set component.
 fn page_column() -> impl Bundle {
@@ -161,23 +161,23 @@ fn page_column() -> impl Bundle {
 
 /// The shell's own class, marking a body whose height is the viewport's.
 ///
-/// Scopes [`app_shell_rules`] to this shell: the shipped `.page` is a
+/// Scopes [`page_shell_rules`] to this shell: the shipped `.page` is a
 /// *document-flow* body (`min-height: 100vh`) whose content grows and whose
 /// page-host scrollport scrolls, and giving its `<main>` a scroll region too
 /// would put two scrollbars on every site page.
-pub const APP_SHELL: ClassName = ClassName::new_static("app-shell");
+pub const PAGE_SHELL: ClassName = ClassName::new_static("page-shell");
 
-/// The shell's scroll region: a `<main>` inside an [`AppShell`] scrolls its own
+/// The shell's scroll region: a `<main>` inside an [`PageShell`] scrolls its own
 /// content, since the shell's body cannot grow past the viewport.
 ///
 /// Contributed by [`RouterPlugin`](crate::prelude::RouterPlugin) through
 /// [`RuleSet::extend_rules`], the way the card-stack rules are, so it composes
 /// with the material set and overrides `main` on a tie.
-pub(crate) fn app_shell_rules() -> Vec<Rule> {
+pub(crate) fn page_shell_rules() -> Vec<Rule> {
 	vec![
 		Rule::new()
 			.with_selector(Selector::descendant(
-				Selector::class(APP_SHELL),
+				Selector::class(PAGE_SHELL),
 				Selector::tag("main"),
 			))
 			.with_value(
@@ -240,10 +240,10 @@ mod test {
 	/// `world`.
 	fn render_world(world: &mut World) -> String {
 		render_template(world, rsx! {
-			<AppShell flow=ShellFlow::Document>
+			<PageShell flow=ShellFlow::Document>
 				<meta name="page-launch" slot="head"/>
 				<p>"page body"</p>
-			</AppShell>
+			</PageShell>
 		})
 	}
 
@@ -267,7 +267,7 @@ mod test {
 			.xpect_contains("<meta name=\"page-launch\" />");
 	}
 
-	/// An app's body is the viewport's column, a site's the document's flow.
+	/// A tool's body is the viewport's column, a site's the document's flow.
 	#[beet_core::test]
 	fn the_flow_shapes_the_body() {
 		/// The `<body ..>` open tag of `html`.
@@ -277,13 +277,13 @@ mod test {
 		}
 		let app = render_template(
 			&mut shell_world(request("", MediaType::Html)),
-			rsx! { <AppShell><p>"page body"</p></AppShell> },
+			rsx! { <PageShell><p>"page body"</p></PageShell> },
 		);
-		body_tag(&app).xpect_contains(APP_SHELL.as_selector().as_str());
+		body_tag(&app).xpect_contains(PAGE_SHELL.as_selector().as_str());
 		body_tag(&render(request("", MediaType::Html)))
 			.xpect_contains(classes::PAGE.as_selector().as_str())
 			.xnot()
-			.xpect_contains(APP_SHELL.as_selector().as_str());
+			.xpect_contains(PAGE_SHELL.as_selector().as_str());
 	}
 
 	/// The web-only chrome (`<Stylesheet/>` bakes a `<style>`) is emitted for
@@ -371,9 +371,9 @@ mod test {
 		let html = render_template(
 			&mut shell_world(request("", MediaType::Html)),
 			rsx! {
-				<AppShell flow=ShellFlow::Document>
+				<PageShell flow=ShellFlow::Document>
 					<RouteSidebar home=false/>
-				</AppShell>
+				</PageShell>
 			},
 		);
 		// the nav's open tag ships without an aria-hidden attribute

@@ -430,7 +430,7 @@ impl SshHostQuery<'_, '_> {
 			bevybail!(
 				"<EnsureSshAuthority/> found no box under the stack `{}--{}` \
 				 that trusts an ssh authority: declare one, or remove the step",
-				stack.app_name(),
+				stack.name(),
 				stack.stage()
 			);
 		}

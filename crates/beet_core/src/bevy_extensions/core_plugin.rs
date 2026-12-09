@@ -1,14 +1,14 @@
-//! [`CorePlugin`], the base every beet app builds on.
+//! [`CorePlugin`], the base every beet runtime builds on.
 
 use crate::prelude::*;
 
-/// The base every beet app builds on, so a plugin needing it installs it
+/// The base every beet runtime builds on, so a plugin needing it installs it
 /// first: `app.install_types::<CorePlugin>()`, idempotent.
 ///
 /// - Spawns the global entity ([`World::global`]), the outermost scope every
 ///   [`AncestorQuery`] lineage ends at. A world without it panics on the first
 ///   read, naming this plugin.
-/// - Registers the minimal Bevy types every app shares: [`Name`] (so
+/// - Registers the minimal Bevy types every world shares: [`Name`] (so
 ///   `<Name("x")>` resolves as a BSX tag and serde round-trips entity names),
 ///   the hierarchy relationship ([`ChildOf`], [`Children`]) and the
 ///   membership one ([`Group`], [`MemberOf`], [`Members`]).

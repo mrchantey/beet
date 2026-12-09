@@ -107,7 +107,7 @@ impl EnsureRuntimeKey {
 			 its package through `<RuntimeKey/>`: a box granted it by \
 			 `ReadsSecrets`, a Worker as its `{}` binding. A deploy mints and \
 			 settles it, `runtime-key/roll` pushes a pending key",
-			stack.app_name(),
+			stack.name(),
 			stack.stage(),
 			key.env()
 		)
@@ -215,7 +215,7 @@ impl StackRuntimeKeys<'_, '_> {
 			bevybail!(
 				"{step} found no `<RuntimeKey/>` under the stack `{}--{}`: \
 				 declare one, or remove the step",
-				stack.app_name(),
+				stack.name(),
 				stack.stage()
 			);
 		}

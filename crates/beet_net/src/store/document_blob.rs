@@ -1,8 +1,8 @@
 //! [`DocumentBlob`]: an editable document that lives in a store.
 //!
 //! Item 16's split, embodied. A `.bsx` file is the authored *original* state of
-//! an application and no editor path ever writes one; everything the running
-//! application may rewrite is a [`TypedDocument`] in a store. This is the
+//! a package and no editor path ever writes one; everything the running
+//! runtime may rewrite is a [`TypedDocument`] in a store. This is the
 //! component that names one: it loads the `Document` / `DocumentSchema` pair the
 //! binding layer already syncs onto its own entity, and writes the document back
 //! whenever an edit changes it, so a typed character or a committed schema
@@ -284,7 +284,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// `{ label: String, done: bool }` named for the registry, the todo app's
+	/// `{ label: String, done: bool }` named for the registry, the todo list's
 	/// row schema.
 	fn todo_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
@@ -309,7 +309,7 @@ mod test {
 		})
 	}
 
-	/// A store holding the app's two documents, as the entry ships them. The
+	/// A store holding the todo list's two documents, as the entry ships them. The
 	/// concrete [`InMemoryBlobStore`] so spawning it subscribes its watcher, the way
 	/// a store declared in markup does.
 	async fn todo_store() -> InMemoryBlobStore {
@@ -335,9 +335,9 @@ mod test {
 		inner
 	}
 
-	/// An app under a store: the schema document and the state document, spawned
+	/// An `App` under a store: the schema document and the state document, spawned
 	/// as the entry authors them.
-	async fn todo_app() -> (App, Entity, Entity) {
+	async fn todo_world() -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
 		let store = todo_store().await;
@@ -354,7 +354,7 @@ mod test {
 		(app, schema, data)
 	}
 
-	/// The app's store, for a test writing beside the entity.
+	/// The `App`'s store, for a test writing beside the entity.
 	fn store_of(app: &mut App) -> BlobStore {
 		app.world_mut()
 			.query_once::<&BlobStore>()
@@ -387,7 +387,7 @@ mod test {
 	/// the state document's `List(Ref("TodoItem"))` resolves.
 	#[beet_core::test]
 	async fn a_stored_document_lands_as_a_document() {
-		let (app, schema, data) = todo_app().await;
+		let (app, schema, data) = todo_world().await;
 		app.world()
 			.get::<Document>(data)
 			.unwrap()
@@ -421,7 +421,7 @@ mod test {
 	/// itself is not an edit, so nothing is written until one happens.
 	#[beet_core::test]
 	async fn an_edit_reaches_the_store() {
-		let (mut app, _, data) = todo_app().await;
+		let (mut app, _, data) = todo_world().await;
 		let store = store_of(&mut app);
 
 		app.world_mut().get_mut::<Document>(data).unwrap().0 = value!([
@@ -446,7 +446,7 @@ mod test {
 	/// changed and the document is read again.
 	#[beet_core::test]
 	async fn an_external_write_is_read() {
-		let (mut app, _, data) = todo_app().await;
+		let (mut app, _, data) = todo_world().await;
 		count_loads(&mut app);
 		store_of(&mut app)
 			.insert_document(
@@ -470,7 +470,7 @@ mod test {
 	/// so a write never clobbers the edit that follows it.
 	#[beet_core::test]
 	async fn a_write_back_is_not_read() {
-		let (mut app, _, data) = todo_app().await;
+		let (mut app, _, data) = todo_world().await;
 		count_loads(&mut app);
 		app.world_mut().get_mut::<Document>(data).unwrap().0 =
 			value!([{ "label": "buy milk", "done": true }]);

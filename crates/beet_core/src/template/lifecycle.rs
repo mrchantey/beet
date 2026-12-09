@@ -616,7 +616,7 @@ impl TemplatePending {
 }
 
 /// The system form of [`TemplatePending::sweep_dropped`], registered by the
-/// [`TemplatePlugin`](crate::prelude::TemplatePlugin) so a running app resolves
+/// [`TemplatePlugin`](crate::prelude::TemplatePlugin) so a running world resolves
 /// dropped guards every frame.
 pub(crate) fn sweep_dropped_pending(world: &mut World) {
 	TemplatePending::sweep_dropped(world);
@@ -627,7 +627,7 @@ pub(crate) fn sweep_dropped_pending(world: &mut World) {
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 impl TemplatePending {
 	/// Awaits quiescence of every [`TemplatePending`] set in the world, the
-	/// in-app settle a caller on the async runtime uses (an action rendering
+	/// in-world settle a caller on the async runtime uses (an action rendering
 	/// routes it just built, the live-reload driver).
 	///
 	/// Sweeps dropped guards each pass, so a lost dependency cannot hang it;
@@ -692,10 +692,11 @@ impl TemplatePending {
 	/// dependency still outstanding.
 	///
 	/// The bounded settle a one-shot command uses (`check`, `export-pdf`,
-	/// `export-pdf`): those produce a result and exit, so a dependency that never
-	/// resolves has to fail the command rather than hang it. A long-running app
-	/// (`serve` included) settles through [`Self::settle`] instead, where a slow
-	/// dependency is a stall to wait out, not a failed run.
+	/// `export-pdf`): those produce a result and exit, so a dependency that
+	/// never resolves has to fail the command rather than hang it. A
+	/// long-running runtime (`serve` included) settles through [`Self::settle`]
+	/// instead, where a slow dependency is a stall to wait out, not a failed
+	/// run.
 	///
 	/// The error names every outstanding dependency and its entity, so a wedged
 	/// build reports which dependency wedged.
@@ -744,7 +745,7 @@ impl TemplatePending {
 	/// The world-owning settle: drives the async runtime itself until every
 	/// [`TemplatePending`] set drains, for a build-then-serve driver that owns
 	/// the world (the wasm Worker, a one-shot build) rather than running inside
-	/// the app loop. Warns periodically like [`Self::settle`].
+	/// the runtime's loop. Warns periodically like [`Self::settle`].
 	pub async fn settle_owned(world: &mut World) {
 		let mut last_warn = Instant::now();
 		loop {

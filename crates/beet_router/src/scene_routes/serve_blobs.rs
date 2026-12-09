@@ -171,7 +171,7 @@ async fn list_blobs(
 /// store to `src`), so `<AssetsDir src="examples/wasm/assets" prefix="assets"/>`
 /// serves `examples/wasm/assets/…` at `/assets/…`. `prefix` defaults to `src`.
 ///
-/// One store, no env: the deployed app bucket is a replica of the checkout, so
+/// One store, no env: the deployed package bucket is a replica of the checkout, so
 /// `<AssetsDir src="assets"/>` resolves the same relative path either side of a
 /// deploy.
 #[template]
@@ -321,7 +321,7 @@ mod test {
 
 	/// The real `site/` layout: a store rooted at the entry's dir plus
 	/// `<AssetsDir src="assets"/>` serves a blog image out of `site/assets`, the
-	/// one resolution dev and the deployed app bucket share. Skipped on a
+	/// one resolution dev and the deployed package bucket share. Skipped on a
 	/// checkout without hydrated site assets (a fresh clone before
 	/// `just site-shared pull`).
 	#[beet_core::test]

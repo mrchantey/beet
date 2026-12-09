@@ -211,7 +211,7 @@ pub async fn MtaStsPublish(
 /// happened before this existed.
 ///
 /// The custom domains come off one at a time and the script comes off last,
-/// because the script is per-STACK (`<app>--<stage>--mta-sts`) while the custom
+/// because the script is per-STACK (`<name>--<stage>--mta-sts`) while the custom
 /// domains are per-domain: removing it on the first domain would strip the
 /// policy from every domain still served by it. Deleting a custom domain takes
 /// its zone record and its certificate with it, since the upload created all

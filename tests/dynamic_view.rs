@@ -1,10 +1,10 @@
 //! The acceptance suite for the on-disk `examples/ui/dynamic_view.bsx` todo
-//! app, every case written once and run on both surfaces: booted into an
+//! list, every case written once and run on both surfaces: booted into an
 //! in-process terminal and driven with terminal bytes, and served as the
 //! binary serves it to a real tab, whose page boots the wasm `beet` binary on
 //! the same entry and adopts the served page untouched.
 //!
-//! This is the embodiment gate. Every piece the app is made of is unit-tested
+//! This is the embodiment gate. Every piece the todo list is made of is unit-tested
 //! in its own crate; what only this suite can show is that an *authored*
 //! entry assembles them: a data document read out of a store naming a
 //! schema-only document as its rows' item, a view and a form generated from
@@ -44,13 +44,13 @@ const RUNTIME: &[&str] = &[
 	"runtime/beet-sw/browser/main.js",
 ];
 
-/// The app booted into a terminal tall enough that no case scrolls.
+/// The todo list booted into a terminal tall enough that no case scrolls.
 async fn terminal() -> TuiHost {
 	let store = ExampleStore::seeded(ENTRY_DIR, SEEDED).await;
 	TuiHost::boot(BlobStore::new(store), ENTRY, UVec2::new(120, 260)).await
 }
 
-/// The app served and its page opened, the runtime booting at once and
+/// The todo list served and its page opened, the runtime booting at once and
 /// adopting the served page untouched.
 async fn browser() -> BrowserHost {
 	let paths = [SEEDED, RUNTIME].concat();
@@ -66,14 +66,14 @@ async fn browser() -> BrowserHost {
 /// Every needle a case aims at is derived from this rather than written down,
 /// because the two JSON documents are the example's living state: running the
 /// example rewrites them, so an assertion naming "buy milk" fails on any tree
-/// where someone has used the app.
+/// where someone has used the todo list.
 async fn seeded_label(host: &impl SurfaceHost, row: usize) -> String {
 	Document::new(host.stored(TODOS).await.value)
 		.get_field(&[FieldSegment::index(row), "label".into()])
 		.unwrap()
 }
 
-/// The app boots: the data document is read out of the store, the row schema
+/// The todo list boots: the data document is read out of the store, the row schema
 /// out of the schema document beside it, and the view generated from the pair
 /// paints a column per field and a row per todo.
 async fn boots_and_paints_the_rows(mut host: impl SurfaceHost) {

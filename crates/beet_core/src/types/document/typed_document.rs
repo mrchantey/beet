@@ -3,8 +3,8 @@ use crate::prelude::*;
 
 /// A runtime-editable document as it is stored: `{ "schema": .., "value": .. }`.
 ///
-/// A `.bsx` file is the authored *original* state of an application; anything
-/// the running application may rewrite is a typed document, so it carries its
+/// A `.bsx` file is the authored *original* state of a package; anything
+/// the running runtime may rewrite is a typed document, so it carries its
 /// own schema rather than depending on the binary that opens it to know the
 /// shape. `schema` is an ordinary [`ValueSchema`]: written in place, or naming
 /// one of the ways a [`SchemaRef`] finds one.
@@ -114,7 +114,7 @@ impl TypedDocument {
 	/// Validate the value against its schema, naming `subject` on failure.
 	///
 	/// [`read`](Self::read) runs this, so this is for revalidating a document
-	/// the running application has since edited.
+	/// the running runtime has since edited.
 	pub async fn assert_valid(
 		&mut self,
 		resolver: SchemaResolver<'_>,
@@ -230,7 +230,7 @@ mod test {
 		}"#
 	}
 
-	/// `{ label: String }` authored as data, the schema the todo app edits.
+	/// `{ label: String }` authored as data, the schema the todo list edits.
 	fn todo_schema(fields: Vec<NamedFieldSchema>) -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
 			name: Some("TodoItem".into()),
@@ -411,7 +411,7 @@ mod test {
 			.xpect_eq(ValueSchema::document(fwd_path!("schema.json")));
 	}
 
-	/// The todo app's own shape: the schema document holds the *row* schema and
+	/// The todo list's own shape: the schema document holds the *row* schema and
 	/// the state document only composes it by reference, so a schema edit
 	/// backfills every row while the state document's declaration stays put.
 	#[crate::test]

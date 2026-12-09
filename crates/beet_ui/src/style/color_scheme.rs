@@ -64,7 +64,8 @@ mod test {
 	#[beet_core::test]
 	fn scheme_toggle_reresolves() {
 		// `RealtimeParsePlugin` wires `PostParseTree` into the main loop so
-		// `update_local` re-resolves styles, matching a realtime app's repaint
+		// `update_local` re-resolves styles, matching a realtime runtime's
+		// repaint
 		let mut world = (
 			MaterialStylePlugin::default(),
 			StylePlugin,

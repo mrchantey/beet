@@ -81,7 +81,7 @@ so it can be authored wherever the zone's owner is.
      this stack Cloudflare-only. -->
 <Router {(RequestLogger, HelpHandler, StateBackendToggle)}>
 	<RequireCfg cfg="feature:infra && feature:extra && feature:atproto"/>
-	<PackageConfig title="Custom Domain Handle" app_name="atproto-handles"
+	<RuntimeConfig title="Custom Domain Handle" name="atproto-handles"
 		description="Publish the _atproto records that make a domain you own an atproto handle"/>
 	<!-- the accounts, each declared once and named by `bx:ref` from the block
 	     below. The dids are placeholders in the right shape: replace them with
@@ -94,7 +94,7 @@ so it can be authored wherever the zone's owner is.
 	     the region: nothing is deployed into it, it is the AWS provider config
 	     every stack renders with, declared because a render refuses to guess
 	     one. -->
-	<Stack app_name="atproto-handles" state_passphrase={None} {(AwsRegion("us-west-2"), CloudflareZone{domain:"example.com", id:"0123456789abcdef0123456789abcdef"})}>
+	<Stack name="atproto-handles" state_passphrase={None} {(AwsRegion("us-west-2"), CloudflareZone{domain:"example.com", id:"0123456789abcdef0123456789abcdef"})}>
 		<!-- 💡 what a deploy DOES, as an ordered group rather than a route, and
 		     what a teardown does, authored in the same CONVERGENCE order and run
 		     backwards. This stack owns nothing outside terraform, so its

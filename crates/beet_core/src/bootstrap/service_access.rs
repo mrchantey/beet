@@ -55,7 +55,7 @@ impl ServiceAccess {
 	/// The workspace directory backing the [`Local`](Self::Local) stand-in for
 	/// the resource named `name`, ie `target/stores/beet-site--dev--analytics`.
 	/// Keyed by the composed resource name rather than the bare label, so two
-	/// apps or two stages in one workspace never share a directory, exactly as
+	/// stacks or two stages in one workspace never share a directory, exactly as
 	/// they never share a bucket.
 	///
 	/// # Errors

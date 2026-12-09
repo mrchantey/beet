@@ -15,7 +15,7 @@ mod field_route;
 mod exchange_script;
 // The `Router` dispatch action and the route-building `RouterPlugin` are shared
 // across std and no_std (one `Router` type, one plugin). The single builder that
-// assembles them with the standard middleware and app routes is `Router::with_defaults`
+// assembles them with the standard middleware and opt-in routes is `Router::with_defaults`
 // (in `extra`). The std-only scene/help rendering pipeline stays feature-gated
 // inside these and in the `help`/`sidebar` modules under `site`; the no_std build
 // falls back to a plain-text route listing.

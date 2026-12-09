@@ -2,7 +2,7 @@
 use beet_core::prelude::*;
 
 /// Per-router analytics settings, and the on-switch: spawning it resolves the
-/// store, so a beet app records nothing until one is present.
+/// store, so a beet runtime records nothing until one is present.
 ///
 /// A component on the router entity, authorable from markup as
 /// `<AnalyticsConfig/>`. Terminal page views and web beacons persist once it

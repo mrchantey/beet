@@ -67,7 +67,7 @@ use beet_net::prelude::*;
 /// configuration, since the group that writes its lock also lifts it, over
 /// every bucket in the account. A plain deploy that would change one is
 /// refused before it writes anything. The elevated deploy mints
-/// `<app_name>-elevated`, holding the deploy token's groups and the elevated ones,
+/// `<name>-elevated`, holding the deploy token's groups and the elevated ones,
 /// proves it, runs the deploy with it in `CLOUDFLARE_API_TOKEN`, and deletes it
 /// once the deploy exits, however it exits. It is never sealed, a token a crash
 /// leaves behind is deleted by the next run, and every one lapses within the
@@ -89,7 +89,7 @@ use beet_net::prelude::*;
 ///
 /// ## What converges
 ///
-/// - the token, named `<app_name>-deploy` after the entry
+/// - the token, named `<name>-deploy` after the entry
 ///   ([`DeployCredential::name`]) whose secrets document holds it, created
 ///   unless the account holds exactly one token of that name, active, granting
 ///   exactly what this entry's declarations ask for under the declared terms,
@@ -631,7 +631,7 @@ impl CloudflareDeployCredential {
 			.map(SmolStr::from)
 	}
 
-	/// Mint `<app_name>-elevated` with `mint`: the deploy token's groups and the
+	/// Mint `<name>-elevated` with `mint`: the deploy token's groups and the
 	/// elevated ones, proven, held for one deploy. Answers the report line,
 	/// the variable the deploy runs with, and its deletion, which owns the mint
 	/// token so it runs however the deploy exits; a failed deletion names the

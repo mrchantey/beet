@@ -39,7 +39,7 @@ impl ColorSchemeParams {
 /// The one page-body class resolution every layout shares: a document root is
 /// themed by request, not by host.
 ///
-/// Public so a layout in another crate (eg the chrome-free [`AppShell`]) pins
+/// Public so a layout in another crate (eg the chrome-free [`PageShell`]) pins
 /// the scheme the same way rather than re-deriving it; the site layout, the
 /// help/not-found page and every downstream layout go through this.
 pub struct PageClasses;

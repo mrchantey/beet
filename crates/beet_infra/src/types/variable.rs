@@ -3,7 +3,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 
 /// A variable to be passed to tofu commands, commonly used
-/// for inserting application-specific environment variables in runtimes,
+/// for inserting package-specific environment variables in runtimes,
 /// catching missing variables before deploy.
 ///
 /// Four independent things: where the value comes from

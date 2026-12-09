@@ -378,7 +378,7 @@ mod test {
 		)
 			.into_world();
 		// the site identity `Header` reads; the live pipeline seeds it
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = world.spawn_template(template).unwrap().id();
 		world.entity_mut(root).insert(FlexBuffer::new(width));
 		world.run_schedule(beet_core::prelude::PostParseTree);

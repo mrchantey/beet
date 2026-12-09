@@ -7,9 +7,9 @@ use beet_core::prelude::*;
 ///
 /// A 2 GB box with no swap has no headroom and no graceful degradation: under
 /// pressure the kernel's only move is to kill the largest process, which is
-/// always the app, and nothing records why. That is how `beet.org` went down on
-/// 2026-09-30, and its box was not special — every box block beet deploys to
-/// lands on hardware of the same size with the same defaults.
+/// always the runtime, and nothing records why. That is how `beet.org` went
+/// down on 2026-09-30, and its box was not special: every box block beet
+/// deploys to lands on hardware of the same size with the same defaults.
 ///
 /// Three pieces, which are the three different failures:
 ///
@@ -84,7 +84,7 @@ impl MemoryGuards {
 	/// against the marketing figure is a ceiling above what the box has.
 	///
 	/// `MemoryMax` leaves [`HEADROOM_MB`](Self::HEADROOM_MB) for everything that
-	/// is not the app, `MemoryHigh` sits [`RECLAIM_MB`](Self::RECLAIM_MB) under
+	/// is not the runtime, `MemoryHigh` sits [`RECLAIM_MB`](Self::RECLAIM_MB) under
 	/// it, and both round down to a round hundred so a unit file reads like a
 	/// decision rather than an arithmetic result. The swapfile rounds the box's
 	/// own size up to a whole GiB.
@@ -179,7 +179,7 @@ restarts=$(systemctl show {name} -p NRestarts --value)
 	}
 
 	/// The `user_data` section installing all three pieces, to be run BEFORE the
-	/// unit it caps so the app has swap and a sampler from its first second.
+	/// unit it caps so the runtime has swap and a sampler from its first second.
 	///
 	/// Every piece is independently fail-safe and the whole is wrapped besides
 	/// (see the type docs). Note `set -e` does NOT apply inside a function on
@@ -256,7 +256,7 @@ setup_memory || echo "beet: memory guards and sampler not installed, continuing"
 		format!("/var/log/{}-mem.log", self.name)
 	}
 
-	/// The log stream the samples belong in, beside the app's own.
+	/// The log stream the samples belong in, beside the runtime's own.
 	pub fn log_stream(&self) -> String { format!("{}-mem", self.name) }
 }
 

@@ -28,8 +28,8 @@
 //!
 //! ## The package store
 //!
-//! One store in an app is special: the [`PackageStore`], the canonical store an
-//! entry loads through, holding the entry document, its templates, routes and
+//! One store in a runtime is special: the [`PackageStore`], the canonical store
+//! an entry loads through, holding the entry document, its templates, routes and
 //! assets. A world carries exactly one (the marker errors on a second), and a
 //! consumer reaches it either by ancestry (`AncestorQuery<&BlobStore>`, which
 //! honors any intervening scope) or directly through [`PackageStore::get`]. Every
@@ -151,7 +151,7 @@ impl Plugin for StorePlugin {
 			// ancestor store, kept correct as stores churn above them.
 			.register_type::<DirPath>()
 			.register_type::<BlobPath>()
-			// the package store marker: one canonical store per app, the one an
+			// the package store marker: one canonical store per world, the one an
 			// entry loads through, enforced by its own insert hook.
 			.register_type::<PackageStore>()
 			.add_observer(on_insert_dir_path)
@@ -198,7 +198,7 @@ impl Plugin for StorePlugin {
 				(
 					read_located_schemas
 						.run_if(located_schemas_may_be_readable),
-					// the documents an app edits: read out of the store onto
+					// the documents a package edits: read out of the store onto
 					// their own entities, and written back on every edit.
 					read_document_blobs,
 				),

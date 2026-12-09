@@ -396,7 +396,7 @@ thread_local! {
 /// sync-point driver has `&mut World` published.
 ///
 /// ## Re-entrancy
-/// Ticking is re-entrant by design: a ticked task may drive an app whose sync
+/// Ticking is re-entrant by design: a ticked task may drive an `App` whose sync
 /// point ticks again so its bridged requests can poll while that world is
 /// published (`beet_async::wake_requests_and_wait`). Each world owning its
 /// executor keeps that nesting structural, so natively the tick is a plain
@@ -407,7 +407,7 @@ thread_local! {
 /// executor from inside one of its own polls is refused: each sibling's runner
 /// loop would re-enter it again, growing the stack with the number of in-flight
 /// tasks rather than with any nesting. `MAX_TICK_DEPTH` then backstops genuine
-/// structural nesting (a test driving an app driving a nested runner) against a
+/// structural nesting (a test driving an `App` driving a nested runner) against a
 /// V8 stack overflow: that surfaces inside arbitrary tests as an opaque panic
 /// and, landing in deno's lazy-global machinery, permanently wedges
 /// `globalThis.setTimeout` into a `ReferenceError` that kills every later
@@ -419,7 +419,7 @@ thread_local! {
 /// or killing the frame). Catching drops the panicking task and defers the rest
 /// of the queue to the next tick, mirroring the native catch in
 /// `run_async_task_inner`, and buffers the escape for timeout reports. Hosts
-/// without a JS catch frame (a production browser app) run the loop directly
+/// without a JS catch frame (a production browser runtime) run the loop directly
 /// and keep the trap.
 #[cfg(feature = "std")]
 fn tick_executor(executor: &async_executor::LocalExecutor<'static>) {
@@ -1810,7 +1810,8 @@ pub impl World {
 			.spawn_local(run_async_task(world, func))
 	}
 
-	/// Spawns an async task, drives the app to completion, and returns the output.
+	/// Spawns an async task, drives the world to completion, and returns the
+	/// output.
 	#[cfg(feature = "std")]
 	#[track_caller]
 	fn run_async_then<Func, Fut, Out>(
@@ -1840,7 +1841,8 @@ pub impl World {
 		}
 	}
 
-	/// Spawns a local async task, drives the app to completion, returns the output.
+	/// Spawns a local async task, drives the world to completion, returns the
+	/// output.
 	#[cfg(feature = "std")]
 	#[track_caller]
 	fn run_async_local_then<Func, Fut, Out>(
@@ -1954,7 +1956,8 @@ pub impl EntityWorldMut<'_> {
 		})
 	}
 
-	/// Spawns an async task, drives the app to completion, and returns the output.
+	/// Spawns an async task, drives the world to completion, and returns the
+	/// output.
 	#[cfg(feature = "std")]
 	#[track_caller]
 	fn run_async_then<Func, Fut, Out>(
@@ -1990,7 +1993,8 @@ pub impl EntityWorldMut<'_> {
 		}
 	}
 
-	/// Spawns a local async task, drives the app to completion, returns the output.
+	/// Spawns a local async task, drives the world to completion, returns the
+	/// output.
 	#[cfg(feature = "std")]
 	#[track_caller]
 	fn run_async_local_then<Func, Fut, Out>(

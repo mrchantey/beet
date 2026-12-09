@@ -56,7 +56,7 @@ pub struct AtprotoHandleBlock {
 	/// The stage that OWNS these names, ie the one whose deploy may publish
 	/// them.
 	///
-	/// A stack's resources are named `<app>--<stage>--<label>`, but a handle
+	/// A stack's resources are named `<name>--<stage>--<label>`, but a handle
 	/// record is not: `_atproto.pete.beet.org` is the real name of a real
 	/// identity, and a second stage deploying the same declaration would
 	/// publish a SECOND TXT record at it. Resolvers do not merge those, so the

@@ -146,7 +146,7 @@ impl<Out> Drop for InterruptOnDrop<Out> {
 /// polling the world via [`AsyncRunner`] while waiting for the result.
 ///
 /// std-only: it owns and drives the world itself. The bridge-based
-/// [`AsyncEntityActionExt`] paths instead rely on the running app's update
+/// [`AsyncEntityActionExt`] paths instead rely on the running world's update
 /// loop and resume via the [`CallRx`] waker, so they are no_std-clean.
 #[cfg(feature = "std")]
 async fn call_polling<Input, Out>(

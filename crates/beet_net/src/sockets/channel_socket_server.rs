@@ -189,7 +189,7 @@ mod test {
 
 	/// Echo over the channel transport, the wasm-runnable port of the tungstenite
 	/// `ecs_sockets` test: boot a `ChannelSocketServer` whose accepted sockets echo
-	/// text, connect a client socket, send a message, then drive the app until the
+	/// text, connect a client socket, send a message, then drive `app` until the
 	/// echo lands on the client (a bounded condition via
 	/// [`AsyncRunner::poll_and_update`], not a settle). Runs on native and wasm.
 	#[beet_core::test]
@@ -212,7 +212,7 @@ mod test {
 		let mut socket = client.connect().await.unwrap();
 		socket.send(Message::text("ahoy")).await.unwrap();
 
-		// drive the app until the server echoes the message back to the client
+		// drive `app` until the server echoes the message back to the client
 		let echo = AsyncRunner::poll_and_update(
 			app.world().resource::<AsyncSpawner>().clone(),
 			|| {

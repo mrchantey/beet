@@ -63,7 +63,7 @@ pub struct ErasedStoreBlock {
 	root: StoreUri,
 	/// The local stand-in for the same declaration
 	/// ([`ServiceAccess::local_store_uri`]), keyed by the composed resource
-	/// name so it is exactly as distinct per app and stage as the root.
+	/// name so it is exactly as distinct per name and stage as the root.
 	local: StoreUri,
 	/// See [`StoreBlock::kind`].
 	kind: StoreKind,
@@ -150,10 +150,10 @@ impl ErasedStoreBlock {
 				return Ok(());
 			};
 			let block = entity_ref.get_or_else::<T>()?.clone();
-			if !world.contains_resource::<PackageConfig>() {
+			if !world.contains_resource::<RuntimeConfig>() {
 				bevybail!(
 					"resolving the store declared as `{}` needs the \
-					 `PackageConfig` resource, which `BootstrapPlugin` inserts",
+					 `RuntimeConfig` resource, which `BootstrapPlugin` inserts",
 					block.label()
 				);
 			}
@@ -236,7 +236,7 @@ mod test {
 	/// composes from, and nothing else.
 	fn world() -> World {
 		let mut world = CorePlugin::world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		world
 	}
 
@@ -258,7 +258,7 @@ mod test {
 	#[beet_core::test]
 	fn attaches_a_local_store() {
 		let mut world = InfraPlugin.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let entity = spawn_store(
 			&mut world,
 			StoreUriBlock::new("docs", StoreUri::parse("memory://m").unwrap()),
@@ -279,7 +279,7 @@ mod test {
 	#[beet_core::test]
 	fn attaches_the_declared_kind() {
 		let mut world = InfraPlugin.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let uri = || StoreUri::parse("memory://declared-kind").unwrap();
 		let table = spawn_store(
 			&mut world,

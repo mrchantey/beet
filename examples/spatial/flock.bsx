@@ -7,7 +7,7 @@
 -->
 <Scene2d>
 	<RequireCfg cfg="feature:winit"/>
-	<AppWindow/>
+	<MainWindow/>
 	<Camera2d/>
 	<SpaceScene/>
 	<Flock count=300/>

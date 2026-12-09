@@ -26,7 +26,7 @@ use beet_core::prelude::*;
 pub struct ScenePlugin;
 
 impl ScenePlugin {
-	/// The base formats alone, for a caller with no app.
+	/// The base formats alone, for a caller with no `App`.
 	pub fn parsers() -> DocParsers {
 		let mut parsers = DocParsers::default();
 		Self::register_formats(&mut parsers);

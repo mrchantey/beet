@@ -60,10 +60,10 @@ pub fn SchemaEditor() -> impl Bundle {
 	}
 }
 
-/// Edit mode: a [`SchemaEditor`] behind a closed disclosure, so an app ships the
+/// Edit mode: a [`SchemaEditor`] behind a closed disclosure, so a scene ships the
 /// ability to change its own shape without wearing it.
 ///
-/// Item 11's opt-in, as a component rather than a feature: an app that wants no
+/// Item 11's opt-in, as a component rather than a feature: a scene that wants no
 /// schema editing simply does not author this, and one that does gets the
 /// toggle, the editor and the whole commit path with one tag. The `DocRef`
 /// naming the schema document rides this tag, since the editor resolves it by
@@ -349,9 +349,9 @@ mod test {
 		NamedFieldSchema::new("label", ValueSchema::String(default()))
 	}
 
-	/// The todo app's shape, settled: a state document of rows composing the row
-	/// schema by reference, a schema document holding that row schema, a view
-	/// generated from it, and an editor pointed at it.
+	/// The todo scene's shape, settled: a state document of rows composing the
+	/// row schema by reference, a schema document holding that row schema, a
+	/// view generated from it, and an editor pointed at it.
 	async fn app() -> (World, Entity, Entity) {
 		let mut world = test_ext::form_world();
 		let (schema_doc, data_doc) = spawn_app(&mut world);

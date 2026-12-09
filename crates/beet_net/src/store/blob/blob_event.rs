@@ -168,7 +168,7 @@ pub(crate) fn propagate_blob_store_changes(
 /// `Removed` marks the [`Blob`] `Changed` but never despawns it, deliberately: a
 /// [`Blob`] is a handle to a *path*, not a claim that the object exists, and `get`
 /// / `exists` already model absence. Despawning would destroy the entity (and any
-/// components an app hung beside the handle) on a deletion the object may recover
+/// components a runtime hung beside the handle) on a deletion the object may recover
 /// from moments later, eg an editor that writes by remove-then-create, whose
 /// re-creation then resurrects through the same untouched handle.
 pub(crate) fn propagate_blob_changes(

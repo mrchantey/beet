@@ -36,7 +36,7 @@ beetmania/
   derived/       the blog's standard.site index, written by `social/publish`
 ```
 
-There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the app root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab.
+There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the entry root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab.
 
 ## The served site
 
@@ -56,7 +56,7 @@ The site is the router under the `serve` command:
 - The servers own the route: `HttpServer`, `TuiServer`, `SshTuiServer` and `DomServer` are transport components, and `--server` selects which boot, so the same markup serves every target with no host binary. A server a binary cannot boot (`SshTuiServer` in a lean build, `HttpServer` in the browser) boots nothing there and the entry keeps its shape.
 - `<Router>` is the `beet_router` dispatch component, the servers' child, and a url space of its own: its pages are rooted at `/` however deep the command, and no request reaches a sibling command.
 - `<ServePackage/>` publishes the site's own directory read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`.
-- `<PackageConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
+- `<RuntimeConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html edge-cacheable, purged by every deploy and `sync`), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.
 - `Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body transcludes into the default `<slot/>` of that document, instantiated around it per request. Declared on a child route instead, it nests inside its ancestors', which is how the blog wears `templates/ArticleLayout.bsx`.

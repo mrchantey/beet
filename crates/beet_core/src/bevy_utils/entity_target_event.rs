@@ -390,10 +390,11 @@ mod test {
 		store.get().xpect_eq(entity);
 	}
 
-	/// A target despawned before the trigger applies is dropped, not raised: the
-	/// shape of a server fanning output out over connections another task owns
-	/// the lifetime of. The plain `trigger_target` raises through the app's error
-	/// handler here, which on the default handler is a panic on the world thread.
+	/// A target despawned before the trigger applies is dropped, not raised:
+	/// the shape of a server fanning output out over connections another task
+	/// owns the lifetime of. The plain `trigger_target` raises through the
+	/// world's error handler here, which on the default handler is a panic on
+	/// the world thread.
 	#[crate::test]
 	fn try_trigger_target_tolerates_a_despawned_target() {
 		let mut world = World::new();

@@ -347,7 +347,7 @@ pub(crate) fn render_cells_plain(
 /// [OSC-8 hyperlink](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda),
 /// opened and closed as the active link changes across the run. This stdout
 /// backend emits every link; the live TUI draw filters to external links only
-/// (internal links navigate in-app through its hit-test).
+/// (internal links navigate in-world through its hit-test).
 pub(crate) fn render_cells_ansi(
 	cells: &[Cell],
 	width: usize,

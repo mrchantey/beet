@@ -160,11 +160,11 @@ judge or delete.
 	<!-- `atproto/login <handle>` signs a declared account in,
 	     `atproto/client-key <handle>` mints the confidential client's key -->
 	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoRoutes/></Route>
-	<!-- the app identity: the deploy credentials are named for it
-	     (`beetmania-deploy`), the stacks below name their own apps -->
-	<PackageConfig
+	<!-- the package's identity: the deploy credentials are named for it
+	     (`beetmania-deploy`), the stacks below name their own -->
+	<RuntimeConfig
 		title="Beetmania"
-		app_name="beetmania"
+		name="beetmania"
 		description="Recipes, growing guides and gentle warnings for people who love beets"
 		homepage="https://beetmania.beet.org"/>
 	<!-- every icon size derived from the one source image -->
@@ -231,7 +231,7 @@ judge or delete.
 	<CloudflareDeployCredential/>
 	<!-- the deploy: a lambda running the release its package store serves,
 	     at `beetmania.beet.org` -->
-	<Stack app_name="beetmania">
+	<Stack name="beetmania">
 		<LambdaBlock exec_route="serve">
 			<DnsRecord authority="beetmania.beet.org" proxied=true stage="prod"/>
 		</LambdaBlock>
@@ -275,7 +275,7 @@ judge or delete.
 	     records share nothing with the function but the zone, and only
 	     `--stage=prod` publishes them -->
 	<Route path="social" bx:cfg="feature:atproto">
-		<Stack app_name="beetmania-social">
+		<Stack name="beetmania-social">
 			<Group bx:ref="social_up">
 				<TofuApply/>
 			</Group>

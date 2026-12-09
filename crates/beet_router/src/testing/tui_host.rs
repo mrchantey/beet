@@ -12,7 +12,7 @@ use bevy::input::keyboard::Key;
 /// the binary's `--server=tui` boot is, the world in reach for a case that
 /// inspects it.
 pub struct TuiHost {
-	/// The app the entry runs in.
+	/// The `App` the entry runs in.
 	pub app: App,
 	/// The terminal's page host, carrying its navigator.
 	pub host: Entity,

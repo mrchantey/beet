@@ -569,11 +569,11 @@ mod test {
 		{
 			let mut registry = world.resource::<AppTypeRegistry>().write();
 			registry.register::<Identified>();
-			registry.register::<PackageConfig>();
+			registry.register::<RuntimeConfig>();
 		}
 		let body = BsxParser::body(
 			&world,
-			r#"<main class="card"><Identified name="a"/><p>{$res:PackageConfig.title}</p></main>"#,
+			r#"<main class="card"><Identified name="a"/><p>{$res:RuntimeConfig.title}</p></main>"#,
 		)
 		.unwrap();
 		body.entities
@@ -587,7 +587,7 @@ mod test {
 			.xref()
 			.xpect_contains(DefId::of::<Identified>().as_str())
 			.xpect_contains(DefId::of::<ChildOf>().as_str())
-			.xpect_contains(DefId::of::<PackageConfig>().as_str())
+			.xpect_contains(DefId::of::<RuntimeConfig>().as_str())
 			.xnot()
 			.xpect_contains("::");
 	}
@@ -645,7 +645,7 @@ mod test {
 			.xpect_contains("`Fial` names no unit variant");
 	}
 
-	/// Build `markup` into a world registering `PackageConfig` and [`Bound`],
+	/// Build `markup` into a world registering `RuntimeConfig` and [`Bound`],
 	/// returning the world and the document's root.
 	fn build(markup: &str) -> (World, Entity) { try_build(markup).unwrap() }
 
@@ -656,7 +656,7 @@ mod test {
 		{
 			let registry = world.resource_mut::<AppTypeRegistry>();
 			let mut registry = registry.write();
-			registry.register::<PackageConfig>();
+			registry.register::<RuntimeConfig>();
 			registry.register::<Bound>();
 			registry.register::<BoundPair>();
 			registry.register::<RequireCfg>();
@@ -701,7 +701,7 @@ mod test {
 	#[beet_core::test]
 	fn unregistered_tag_is_inert_and_builds_children() {
 		let (world, root) = build(
-			r#"<NotRegistered name="ada" count=3 on><PackageConfig/></NotRegistered>"#,
+			r#"<NotRegistered name="ada" count=3 on><RuntimeConfig/></NotRegistered>"#,
 		);
 		let inert = root;
 		world
@@ -721,8 +721,8 @@ mod test {
 			.len()
 			.xpect_eq(1);
 		// the same shape a registered tag would build: root, tag, child.
-		entity_count("<NotRegistered><PackageConfig/></NotRegistered>")
-			.xpect_eq(entity_count("<div><PackageConfig/></div>"));
+		entity_count("<NotRegistered><RuntimeConfig/></NotRegistered>")
+			.xpect_eq(entity_count("<div><RuntimeConfig/></div>"));
 	}
 
 	/// A type registered by reflection alone (bevy's `reflect_auto_register`,
@@ -1203,8 +1203,8 @@ mod test {
 		world.entity(item).contains::<Held>().xpect_true();
 	}
 
-	/// A markup-declared `<PackageConfig/>` patches only its named fields over
-	/// [`PackageConfig::default`]: set fields override, unset fields keep the
+	/// A markup-declared `<RuntimeConfig/>` patches only its named fields over
+	/// [`RuntimeConfig::default`]: set fields override, unset fields keep the
 	/// defaults (and the optionals stay `None`).
 	#[beet_core::test]
 	fn markup_patches_over_defaults() {
@@ -1212,21 +1212,21 @@ mod test {
 		world
 			.resource_mut::<AppTypeRegistry>()
 			.write()
-			.register::<PackageConfig>();
+			.register::<RuntimeConfig>();
 		let body =
-			BsxParser::body(&world, r#"<PackageConfig title="Patched"/>"#)
+			BsxParser::body(&world, r#"<RuntimeConfig title="Patched"/>"#)
 				.unwrap();
 		world.spawn_template(body).unwrap();
 
-		let config = world.resource::<PackageConfig>();
+		let config = world.resource::<RuntimeConfig>();
 		// the set field overrides the default
 		config.title.as_str().xpect_eq("Patched");
 		// unset fields keep their defaults
 		config
 			.description
 			.as_str()
-			.xpect_eq("An app built with beet");
-		config.app_name.as_str().xpect_eq("beet-app");
+			.xpect_eq("A package built with beet");
+		config.name.as_str().xpect_eq("beet-app");
 		// version keeps the default since the markup did not set it
 		config.version.as_str().xpect_eq("0.0.1");
 	}

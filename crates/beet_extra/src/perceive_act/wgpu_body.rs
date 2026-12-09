@@ -80,7 +80,7 @@ pub fn WgpuBody(
 	// the visible scene the fox drives in: a look-at camera over a ground plane.
 	rsx! {
 		<Scene3d>
-			<AppWindow/>
+			<MainWindow/>
 			<Camera3dLookAt x=0. y=42. z=60./>
 			<Lighting3d/>
 			<Ground3d/>
@@ -111,7 +111,7 @@ mod test {
 		let body = app.world_mut().spawn(DriveFox).id();
 		app.world_mut().flush();
 
-		// fire the `drive` call the socket would deliver, then tick the app.
+		// fire the `drive` call the socket would deliver, then tick the `App`.
 		app.world_mut()
 			.entity_mut(body)
 			.run_async_local(|body| async move {

@@ -911,7 +911,7 @@ mod test {
 	#[beet_core::test]
 	async fn remove_at_value() {
 		let mut world = AsyncPlugin::world();
-		// seed the actor's local list, as bidi sync would in a running app
+		// seed the actor's local list, as bidi sync would in a running world
 		let actor = world
 			.spawn((
 				FieldRef::new("todos")

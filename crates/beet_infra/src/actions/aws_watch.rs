@@ -12,12 +12,12 @@ pub enum WatchTarget {
 	LogGroup(SmolStr),
 	/// A lambda function's `/aws/lambda/<function>` group, by block label.
 	Lambda(SmolStr),
-	/// A provisioned box's `/<app>/<label>/<stage>` group, by block label: the
+	/// A provisioned box's `/<name>/<label>/<stage>` group, by block label: the
 	/// group its cloud-init CloudWatch agent forwards to. Both box blocks
 	/// compose it identically ([`LightsailBlock::log_group`],
 	/// `StalwartBlock::log_group`).
 	Instance(SmolStr),
-	/// A fargate service's `/ecs/<app>/<stage>` group.
+	/// A fargate service's `/ecs/<name>/<stage>` group.
 	Fargate,
 }
 
@@ -37,10 +37,10 @@ impl WatchTarget {
 					.primary_identifier()
 			),
 			Self::Instance(label) => {
-				format!("/{}/{label}/{}", stack.app_name(), stack.stage())
+				format!("/{}/{label}/{}", stack.name(), stack.stage())
 			}
 			Self::Fargate => {
-				format!("/ecs/{}/{}", stack.app_name(), stack.stage())
+				format!("/ecs/{}/{}", stack.name(), stack.stage())
 			}
 		}
 	}
@@ -105,7 +105,7 @@ pub fn FargateWatch(timeout: Option<Duration>) -> impl Bundle {
 
 /// Tails the CloudWatch logs of a [`WatchTarget`], resolved against the nearest
 /// ancestor [`Stack`] when the tail runs, so a watch verb declares WHAT it
-/// follows and never restates the app identity.
+/// follows and never restates the stack's name.
 ///
 /// Polls CloudWatch Logs `FilterLogEvents` as the launch's own credential, in
 /// the nearest ancestor [`Stack`]'s region, from ten minutes ago,

@@ -501,14 +501,14 @@ mod tests {
 		CloudflareZone::new("beetmash.com", id)
 	}
 
-	/// A world with the plugin, the launch and an app identity: the same seeding
+	/// A world with the plugin, the launch and a package identity: the same seeding
 	/// `RenderScope::test_render_stack` does, for a test that needs SEVERAL
 	/// stack roots rather than one.
 	fn infra_world() -> (World, TempDir) {
 		let (deployment, dir) = Deployment::default_local();
 		let mut world = InfraPlugin.into_world();
 		world.insert_resource(deployment);
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		(world, dir)
 	}
 

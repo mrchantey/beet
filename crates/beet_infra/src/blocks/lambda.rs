@@ -4,7 +4,7 @@ use crate::terra::ResourceDef;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// Opinionated terraform configuration for a standard web application:
+/// Opinionated terraform configuration for a standard web runtime:
 /// - Serverless lambda function with API Gateway v2, running the release its
 ///   stack's package store serves ([`ServedRelease`]): its code a zip of the
 ///   release's runtime ([`code_path`](Self::code_path)), its environment the
@@ -43,7 +43,7 @@ pub struct LambdaBlock {
 	dns: Vec<DnsProvider>,
 	/// Publish an http front end: a function url plus an api gateway routing
 	/// every request to this function, and the [`dns`](Self::dns) domains in
-	/// front of them. On by default, since a lambda usually IS the web app.
+	/// front of them. On by default, since a lambda usually IS the web runtime.
 	///
 	/// `false` for a function only its declared invoker calls, ie the target of a
 	/// [`ScheduledJobBlock`]. The gateway authorizes nothing (`authorization_type`

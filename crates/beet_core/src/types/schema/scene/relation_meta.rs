@@ -75,7 +75,7 @@ mod test {
 			.xpect_none();
 	}
 
-	/// The hierarchy is marked by the document plugin, so every app rejects a
+	/// The hierarchy is marked by the document plugin, so every world rejects a
 	/// cyclic `ChildOf` edit without opting in.
 	#[crate::test]
 	fn the_hierarchy_is_marked_by_default() {

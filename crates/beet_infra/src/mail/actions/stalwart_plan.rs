@@ -839,7 +839,7 @@ mod tests {
 	fn stack() -> ResolvedStack {
 		Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region(crate::bindings::aws::region::AP_SOUTHEAST_2)
 	}
 

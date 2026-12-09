@@ -26,13 +26,13 @@ pub struct Deployment {
 	/// [`StateEncryption`].
 	#[set_with(into)]
 	state_encryption: StateEncryption,
-	/// The opentofu working directory, `target/infra/<app>` when unset (see
+	/// The opentofu working directory, `target/infra/<name>` when unset (see
 	/// [`Self::work_directory`]). A test points it at a temp dir.
 	#[get(skip)]
 	#[set_with(unwrap_option)]
 	work_directory: Option<WsPath>,
 	/// A suffix appended to the state backend key, making the final key
-	/// `app-name--stage--tofu.tfstate`.
+	/// `name--stage--tofu.tfstate`.
 	state_suffix: SmolStr,
 }
 
@@ -50,19 +50,20 @@ impl Default for Deployment {
 
 impl Deployment {
 	/// The opentofu working directory for `stack`, ie `target/infra/beet-site`.
-	/// Per app rather than per stage, since one app's stacks share a checkout.
+	/// Per name rather than per stage, since one name's stacks share a
+	/// checkout.
 	///
 	/// # Errors
-	/// Errors when the app's name is no path within the workspace.
+	/// Errors when the stack's name is no path within the workspace.
 	pub fn work_directory(&self, stack: &ResolvedStack) -> Result<WsPath> {
 		match &self.work_directory {
 			Some(dir) => dir.clone().xok(),
 			None => WsPath::from(fwd_path!("target/infra"))
-				.try_join(stack.app_name()),
+				.try_join(stack.name()),
 		}
 	}
 
-	/// The state backend path for `stack`, ie `my-app--prod--tofu.tfstate`. It
+	/// The state backend path for `stack`, ie `my-package--prod--tofu.tfstate`. It
 	/// composes through the stack's identity, so two stacks sharing this launch
 	/// still write distinct state.
 	///

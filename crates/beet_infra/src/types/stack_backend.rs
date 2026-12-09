@@ -212,7 +212,7 @@ const DEFAULT_STATE_REGION: &str = aws::region::US_EAST_1;
 /// [`resolve`](Self::resolve) derives the bucket from the AWS account and reads
 /// the region off that bucket, so every project one account deploys shares a
 /// state bucket that none of them names, with a key each
-/// (`<app>--<stage>--tofu-tfstate`). The bucket is created on first use with
+/// (`<name>--<stage>--tofu-tfstate`). The bucket is created on first use with
 /// object versioning on, so a machine with credentials and nothing else deploys
 /// without provisioning a backend by hand, and the state it writes has an undo
 /// from the start.

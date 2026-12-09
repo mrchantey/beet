@@ -43,7 +43,7 @@ LLM, `secure` the TLS serving; the page + assets ride the default native router.
 	     device's webcam needs; the agent socket declares the same. -->
 	<HttpServer{host:[0,0,0,0]} {(Tls, CallOnReady)}>
 	<Router>
-		<PackageConfig title="Perceive-act head" description="The robot's browser head"/>
+		<RuntimeConfig title="Perceive-act head" description="The robot's browser head"/>
 		<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 		<RoutesDir src="head/routes"/>
 		<!-- the runtime the pages boot at /runtime, and the workspace assets tree at

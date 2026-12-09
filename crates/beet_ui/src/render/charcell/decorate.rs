@@ -18,7 +18,7 @@ use beet_core::prelude::*;
 /// schedule and threaded through the inline flow onto each glyph's [`Cell`], so
 /// the stdout buffer wraps the run in an OSC-8 sequence. The live TUI does not
 /// emit it (it captures the mouse, so the terminal can't action links); there
-/// clicks route through the app instead.
+/// clicks route through the runtime instead.
 #[derive(Debug, Clone, Component)]
 pub struct Hyperlink(pub SmolStr);
 

@@ -29,7 +29,7 @@ impl SurfaceQuery<'_, '_> {
 	/// The surface entity `entity` is displayed on, or `None` if it sits outside
 	/// any surface.
 	///
-	/// The app path resolves a surface for every interactive element (the live
+	/// The runtime resolves a surface for every interactive element (the live
 	/// page root carries one), so a `None` here is a bare focusable with no page
 	/// tree, which the per-surface input systems treat as belonging to no surface
 	/// (it receives no scoped input).

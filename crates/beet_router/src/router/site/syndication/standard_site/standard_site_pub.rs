@@ -100,7 +100,7 @@ pub async fn StandardSitePub(
 				)?,
 				PdsQuery::resolve(world, entity)?,
 				world
-					.get_resource::<PackageConfig>()
+					.get_resource::<RuntimeConfig>()
 					.cloned()
 					.unwrap_or_default(),
 			)
@@ -130,13 +130,13 @@ impl StandardSitePub {
 	/// `org.beet.scene#body`, the post itself as a beet scene.
 	fn default_content() -> Option<DefId> { Some(SceneBody::DEF) }
 
-	/// The publication's url: [`PackageConfig::homepage`] joined with the
+	/// The publication's url: [`RuntimeConfig::homepage`] joined with the
 	/// declaration's path, its trailing slash trimmed as the lexicon asks.
 	///
 	/// # Errors
 	/// Errors when the homepage is unset or names no origin, see
-	/// [`PackageConfig::absolute_url`].
-	pub fn url(&self, package: &PackageConfig) -> Result<Uri> {
+	/// [`RuntimeConfig::absolute_url`].
+	pub fn url(&self, package: &RuntimeConfig) -> Result<Uri> {
 		package
 			.absolute_url(self.path.as_str())?
 			.to_string()

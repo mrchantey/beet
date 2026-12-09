@@ -126,7 +126,7 @@ macro_rules! test_main {
 		#[cfg(all(test, target_arch = "wasm32"))]
 		#[allow(unused_imports)]
 		use $crate::exports::wasm_bindgen_futures;
-		/// The wasm host contract: the same exported-async-start shape an app
+		/// The wasm host contract: the same exported-async-start shape a runtime
 		/// binary boots through, under the `test_` prefix since the lib under
 		/// test may export a `start` of its own. Hosts (deno.ts, browser.js)
 		/// probe this before `start`; `main` above is a no-op on wasm.

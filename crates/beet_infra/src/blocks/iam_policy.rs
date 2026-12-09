@@ -454,7 +454,7 @@ mod tests {
 	fn refuses_a_sid_stated_twice() {
 		let stack = Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region("us-west-2");
 		IamPolicy::new("us-west-2", "test compute")
 			.read_secrets(&stack, &[SecretRef::new("one")])

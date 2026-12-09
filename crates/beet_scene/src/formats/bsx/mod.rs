@@ -179,7 +179,7 @@
 //! ## Templates and documents
 //!
 //! An uppercase tag resolves by name against the type registry: a component, a
-//! `#[template]`, or a `#[reflect(Resource)]` type (`<PackageConfig title=".."/>`
+//! `#[template]`, or a `#[reflect(Resource)]` type (`<RuntimeConfig title=".."/>`
 //! patches the live resource's named fields, producing no markup). Another
 //! *document* is never a tag: it is an [`Instance`], naming it by a [`DocPath`],
 //! relative to the document it is written in when it starts with `./` or `../`

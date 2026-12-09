@@ -5,7 +5,7 @@
 //! pipeline.
 
 #[cfg(feature = "std")]
-mod app_shell;
+mod page_shell;
 // the article chrome (`<ArticleHeader/>`, `<YouTubeEmbed/>`) a layout places
 // above a post's body. std-only: it renders through the beet_ui widget layer.
 #[cfg(feature = "std")]
@@ -67,7 +67,7 @@ mod wasm;
 mod visits;
 
 #[cfg(feature = "std")]
-pub use app_shell::*;
+pub use page_shell::*;
 #[cfg(feature = "std")]
 pub use article_header::*;
 #[cfg(feature = "std")]

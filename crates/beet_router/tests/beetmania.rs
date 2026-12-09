@@ -14,7 +14,7 @@ const MAIN_BSX: &str = r#"
 <!-- the whole site: middleware as spreads, routes discovered from disk,
 the package resource patched from markup -->
 <Router {(RequestLogger, Layout(Document("templates/Layout.bsx")))}>
-	<PackageConfig title="Beet Test Site" description="markup declared"/>
+	<RuntimeConfig title="Beet Test Site" description="markup declared"/>
 	<RoutesDir src="routes"/>
 	<ServeBlobs prefix="assets" {DirPath("assets")}/>
 </Router>
@@ -135,20 +135,20 @@ async fn entry_components_land_on_root() {
 	world.entity(root).contains::<Router>().xpect_true();
 	world.entity(root).contains::<RequestLogger>().xpect_true();
 	world.entity(root).contains::<Layout>().xpect_true();
-	// the markup `<PackageConfig/>` patched the real resource, the unnamed
+	// the markup `<RuntimeConfig/>` patched the real resource, the unnamed
 	// fields keeping their compile-time values
 	world
-		.resource::<PackageConfig>()
+		.resource::<RuntimeConfig>()
 		.title
 		.as_str()
 		.xpect_eq("Beet Test Site");
 	world
-		.resource::<PackageConfig>()
+		.resource::<RuntimeConfig>()
 		.description
 		.as_str()
 		.xpect_eq("markup declared");
 	world
-		.resource::<PackageConfig>()
+		.resource::<RuntimeConfig>()
 		.version
 		.as_str()
 		.xpect_eq(env!("CARGO_PKG_VERSION"));
@@ -334,7 +334,7 @@ async fn counter_page_renders_its_bindings() {
 	let root = spawn_site(&mut world).await;
 	let html = get(&mut world, root, "counter").await;
 	html.as_str()
-		// the default head binds og:site_name to `PackageConfig.title` (no
+		// the default head binds og:site_name to `RuntimeConfig.title` (no
 		// hand-written tag in the layout), so the markup-declared title surfaces
 		.xpect_contains("property=\"og:site_name\" content=\"Beet Test Site\"")
 		// the Card's `$prop:title` binds the caller's prop into the heading

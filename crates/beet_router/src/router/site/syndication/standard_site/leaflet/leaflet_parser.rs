@@ -579,7 +579,7 @@ mod test {
 	fn world() -> World {
 		let mut app = world_ext::ui_app();
 		app.install((LeafletRenderer, LeafletParser::all()))
-			.insert_resource(PackageConfig {
+			.insert_resource(RuntimeConfig {
 				homepage: Some(
 					Url::parse("https://beetmania.beet.org").unwrap(),
 				),

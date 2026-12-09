@@ -18,7 +18,7 @@ use bevy::winit::WinitUserEvent;
 /// Window lifecycle for the winit render path. `BeetPlugins` boots winit windowless
 /// (`primary_window: None` + `DontExit`), so this:
 /// - keeps the event loop ticking even with no window ([`keep_event_loop_awake`]),
-///   the fix that lets a data-spawned `<AppWindow/>` ever appear and a headless
+///   the fix that lets a data-spawned `<MainWindow/>` ever appear and a headless
 ///   `.bsx` keep running under the render binary,
 /// - forces continuous updates so async asset loads and a no-input scene advance
 ///   even while the window is unfocused (a screenshot harness rarely holds focus),
@@ -41,9 +41,9 @@ pub fn render_window_plugin(app: &mut App) {
 /// Keep the winit event loop ticking even with no window. On Wayland/X11 bevy parks
 /// the loop in `ControlFlow::Wait` in Continuous mode and only wakes it via a
 /// per-window redraw request (`bevy_winit` state.rs), so with `primary_window: None`
-/// and no window yet the app would never tick to build a window-spawning scene (or
+/// and no window yet the runtime would never tick to build a window-spawning scene (or
 /// run a headless server). A background thread pings the event-loop proxy at ~30Hz;
-/// it ends when the loop closes (the send errors), so the app still exits cleanly.
+/// it ends when the loop closes (the send errors), so the runtime still exits cleanly.
 fn keep_event_loop_awake(proxy: Res<EventLoopProxyWrapper>) {
 	let proxy = (**proxy).clone();
 	std::thread::spawn(move || {
@@ -53,7 +53,7 @@ fn keep_event_loop_awake(proxy: Res<EventLoopProxyWrapper>) {
 	});
 }
 
-/// Escape ends the app, the conventional close affordance for a windowed example.
+/// Escape ends the runtime, the conventional close affordance for a windowed example.
 fn exit_on_esc(
 	input: Res<ButtonInput<KeyCode>>,
 	mut exit: MessageWriter<AppExit>,
@@ -63,9 +63,9 @@ fn exit_on_esc(
 	}
 }
 
-/// `DontExit` keeps a windowless app (eg a headless server `.bsx`) alive, so the
+/// `DontExit` keeps a windowless runtime (eg a headless server `.bsx`) alive, so the
 /// all-windows-closed exit is driven here: once a window has existed and none
-/// remain, end the app. `existed` guards the never-had-a-window (server) case.
+/// remain, end the runtime. `existed` guards the never-had-a-window (server) case.
 fn exit_when_all_windows_closed(
 	windows: Query<(), With<Window>>,
 	mut existed: Local<bool>,

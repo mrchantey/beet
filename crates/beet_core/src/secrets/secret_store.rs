@@ -96,7 +96,7 @@ impl SecretStore {
 		.xok()
 	}
 
-	/// The provider's address for `secret`, ie `/app/stage/label` on SSM.
+	/// The provider's address for `secret`, ie `/<name>/<stage>/<label>` on SSM.
 	pub fn address(&self, secret: &SecretRef) -> SmolStr {
 		self.provider.address(secret)
 	}

@@ -141,12 +141,12 @@ pub fn DynamicForm(
 /// kind that found none (`"Bytes"`, an unresolved `"Ref"`).
 ///
 /// The leaf still renders, read-only, so a form keeps its shape with only the
-/// editing missing — the same bargain an unregistered tag strikes. The mark sits
-/// on the bound leaf itself, so one `(&FieldRef, &UneditableField)` query
+/// editing missing, the same bargain an unregistered tag strikes. The mark
+/// sits on the bound leaf itself, so one `(&FieldRef, &UneditableField)` query
 /// answers both which leaves lost their control and where each one binds. That
-/// query is the reason this is the one generated-form type the crate exports:
-/// an app auditing which of its fields it cannot edit reads the mark, while the
-/// machinery that placed it stays inside the widget set.
+/// query is the reason this is the one generated-form type the crate exports: a
+/// runtime auditing which of its fields it cannot edit reads the mark, while
+/// the machinery that placed it stays inside the widget set.
 ///
 /// It carries the *kind*, not the schema. A `#[template]` expands away at build,
 /// so nothing survives it holding the schema this form walked, and a copy here

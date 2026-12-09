@@ -1,7 +1,7 @@
 /**
 Beet web analytics client.
 
-- Analytics as in 'is my app working', not 'what toothpaste does this person use'.
+- Analytics as in 'is my site working', not 'what toothpaste does this person use'.
 - No personal data and no cross-session tracking: a single opaque, session-scoped
   id (cleared when the browser session ends) groups a visit's events.
 - Reports page views (with how long each was viewed), clicks, max scroll depth,

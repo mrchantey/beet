@@ -7,7 +7,7 @@ A planet follows the cursor and a `<SeekAgent2d>` ship steers toward it via the 
 -->
 <Scene2d>
 	<RequireCfg cfg="feature:winit"/>
-	<AppWindow/>
+	<MainWindow/>
 	<Camera2d/>
 	<SpaceScene/>
 	<Sprite2d src="spaceship_pack/planet_6.png" x=200. bx:ref="planet" {FollowCursor2d}/>

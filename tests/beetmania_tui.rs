@@ -14,7 +14,7 @@ use beet::prelude::*;
 mod beetmania;
 use beetmania::build_site;
 
-/// A booted live-TUI site app: the on-disk router + a page host + an in-world
+/// A booted terminal runtime of the site: the on-disk router + a page host + an in-world
 /// navigator, driven through a channel terminal.
 struct SiteHost {
 	app: App,

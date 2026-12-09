@@ -159,7 +159,7 @@ mod test {
 
 	/// Serve a real request/response over the channel transport: spawn a
 	/// `ChannelHttpServer` owning the root with its dispatch host (a mirror handler)
-	/// as its child, start it, then drive the app until the client's request
+	/// as its child, start it, then drive `app` until the client's request
 	/// round-trips. Drives to the bounded response condition (via
 	/// [`AsyncRunner::poll_and_update`]) rather than settling a parked server, so
 	/// it runs on native and wasm alike.
@@ -183,7 +183,7 @@ mod test {
 				Ok(())
 			},
 		);
-		// drive the app until the posted request round-trips to a response
+		// drive `app` until the posted request round-trips to a response
 		let response = AsyncRunner::poll_and_update(
 			app.world().resource::<AsyncSpawner>().clone(),
 			|| {

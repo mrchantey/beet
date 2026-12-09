@@ -1,5 +1,5 @@
 <!--
-A no-code routed app: two scripted routes on a router, served over either a
+A no-code routed package: two scripted routes on a router, served over either a
 one-shot CLI exchange or a long-running HTTP server. The servers own the root and
 the router is their dispatch child; `{CallOnReady}` starts them on load, reading
 `--server` to pick one:

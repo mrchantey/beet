@@ -49,7 +49,7 @@ use heck::ToShoutySnakeCase;
 /// ## Reading it
 ///
 /// **The process config is a process-global singleton, not a resource.** Launch
-/// arguments are a fact about the process, not state an app owns: there is one
+/// arguments are a fact about the process, not state a runtime owns: there is one
 /// argv, it never changes, and it must be readable from places that have no
 /// world at all (a [`Default`] impl, a deploy [`Stack`]'s stage resolution, a
 /// plugin's `build`, the
@@ -177,7 +177,7 @@ impl BootstrapConfig {
 	///
 	/// Most callers want [`get`](Self::get), which memoizes and cannot fail. This
 	/// is what [`BootstrapPlugin`] runs at [`PreStartup`] so a malformed value,
-	/// a [`ParamError`], still stops the app.
+	/// a [`ParamError`], still stops the process.
 	///
 	/// In a browser [`env_ext::args`] yields the location query plus the page's
 	/// bootstrap script ([`to_script`](Self::to_script)), so a served page names
@@ -653,7 +653,7 @@ static BOOTSTRAP: LazyLock<BootstrapConfig> = LazyLock::new(|| {
 
 /// Loads a developer's `.env` into the process environment, validates the
 /// process [`BootstrapConfig`] at [`PreStartup`], and under `std` registers
-/// [`PackageConfig`] and inserts one for the readers that expect it.
+/// [`RuntimeConfig`] and inserts one for the readers that expect it.
 ///
 /// The `.env` load ([`env_ext::load_dotenv`]) runs at build, so it lands
 /// before the first [`BootstrapConfig::get`] freezes the environment and no
@@ -678,19 +678,19 @@ impl Plugin for BootstrapPlugin {
 		// load into (no_std, a browser tab) is the other non-failure
 		env_ext::load_dotenv().ok();
 		app.add_systems(PreStartup, validate_process_config);
-		// `PackageConfig` is std-only (it kebab-cases cloud resource names).
-		// Registered here rather than by a router, so a routerless app can
-		// author `<PackageConfig app_name=".."/>` and a deploy can resolve it.
+		// `RuntimeConfig` is std-only (it kebab-cases cloud resource names).
+		// Registered here rather than by a router, so a routerless runtime can
+		// author `<RuntimeConfig name=".."/>` and a deploy can resolve it.
 		//
 		// Inserted at BUILD time, not from a schedule: a template build (and the
 		// stack resolution under it) can run before the first `PreStartup`, so a
-		// seed system would leave `Res<PackageConfig>` genuinely absent for the
+		// seed system would leave `Res<RuntimeConfig>` genuinely absent for the
 		// readers that need it most. `init_resource` yields to a host that
-		// already supplied a `pkg_config!()`, and a markup `<PackageConfig/>`
+		// already supplied a `pkg_config!()`, and a markup `<RuntimeConfig/>`
 		// patches it afterwards, keeping whatever it does not name.
 		#[cfg(feature = "std")]
-		app.register_type::<PackageConfig>()
-			.init_resource::<PackageConfig>();
+		app.register_type::<RuntimeConfig>()
+			.init_resource::<RuntimeConfig>();
 	}
 }
 

@@ -139,7 +139,7 @@ mod test {
 	/// composes a name from.
 	fn world() -> World {
 		let mut world = CorePlugin::world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		world
 	}
 

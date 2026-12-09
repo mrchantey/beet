@@ -290,11 +290,11 @@ impl AwsDeployPolicy {
 		stack: &ResolvedStack,
 		config: &terra::Config,
 	) -> Result<Self> {
-		if stack.app_name() != &self.app {
+		if stack.name() != &self.app {
 			bevybail!(
 				"stack `{}--{}` is not an app `{}` stack: one policy covers one \
 				app's stages",
-				stack.app_name(),
+				stack.name(),
 				stack.stage(),
 				self.app
 			);
@@ -990,7 +990,7 @@ mod test {
 			parent.spawn(LambdaBlock::default());
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
-		let policy = AwsDeployPolicy::new(stack.app_name().clone(), "state")
+		let policy = AwsDeployPolicy::new(stack.name().clone(), "state")
 			.lower(&stack, &config)
 			.unwrap();
 		// unconditioned until the account says every principal is capped
@@ -1031,7 +1031,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(format!(
 				"arn:aws:iam::*:policy/{}--*--runtime-boundary",
-				stack.app_name()
+				stack.name()
 			));
 		// a capped principal cannot uncap itself, and the cap itself cannot
 		// be rewritten by the policy it caps

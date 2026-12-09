@@ -37,7 +37,7 @@ where
 	let target_sentence = sentences.get(target_entity)?;
 	// the model is read from its store asynchronously; if the user triggers
 	// this action before the load finishes, soft-fail so the sequence stops
-	// without panicking the app.
+	// without panicking the runtime.
 	let Some(mut bert) = berts.get_mut(&bert.clone()) else {
 		log::warn!("Bert asset not yet loaded, ignoring action call");
 		return Ok(Outcome::FAIL);

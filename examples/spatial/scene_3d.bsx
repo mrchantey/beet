@@ -7,7 +7,7 @@ The smallest wgpu scene: a window, a distance-framed camera, lighting and a grou
 -->
 <Scene3d>
 	<RequireCfg cfg="feature:winit"/>
-	<AppWindow/>
+	<MainWindow/>
 	<Camera3d {CameraDistance{width:80., offset:{x:0., y:20., z:40.}}}/>
 	<Lighting3d/>
 	<Ground3d/>

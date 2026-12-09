@@ -295,8 +295,8 @@ impl PackageStoreQuery<'_, '_> {
 					 there"
 				),
 				None => bevyhow!(
-					"no package store declared: mark the store block the app is \
-					 served from, ie `<S3BucketBlock label=\"package\" \
+					"no package store declared: mark the store block the package \
+					 is served from, ie `<S3BucketBlock label=\"package\" \
 					 {{PackageStoreBlock}}/>`"
 				),
 			}
@@ -321,7 +321,7 @@ mod test {
 
 	fn world() -> World {
 		let mut world = InfraPlugin.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		world
 	}
 

@@ -3,7 +3,7 @@
 //! Demonstrates an interactive terminal UI served to SSH clients: a
 //! [`ChannelTerminal`] per connection buffers its output, and
 //! [`CharcellTuiPlugin`] parses its input bytes into bevy [`KeyboardInput`],
-//! which the app reads like any other input source.
+//! which the runtime reads like any other input source.
 //!
 //! - Press `+` or `=` to increment the counter
 //! - Press `-` to decrement

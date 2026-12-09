@@ -2,7 +2,7 @@ use crate::prelude::*;
 
 /// An infrastructure stage's name, ie `dev` or `prod`: lowercase `a-z0-9` and
 /// single dashes, starting with a letter and never ending in a dash, so it
-/// composes into every resource name (`<app>--<stage>--<label>`) as it stands,
+/// composes into every resource name (`<name>--<stage>--<label>`) as it stands,
 /// with no `--` of its own to split on.
 ///
 /// ```

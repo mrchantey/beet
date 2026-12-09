@@ -398,7 +398,7 @@ mod test {
 		let pds = Pds::temp();
 		let publication = StandardSitePublication::from_declaration(
 			&harvest(),
-			&PackageConfig {
+			&RuntimeConfig {
 				homepage: Some(Url::coerce("https://beetmania.beet.org")),
 				..default()
 			},

@@ -41,7 +41,7 @@ pub(super) struct Publishing {
 	/// The store the declaration resolves by ancestry, where its index lives.
 	pub store: BlobStore,
 	/// The site identity every url resolves against.
-	pub package: PackageConfig,
+	pub package: RuntimeConfig,
 	/// The publication's url, its natural key.
 	pub url: Uri,
 	/// The listed dated pages beneath the publication, in route-tree order.
@@ -626,7 +626,7 @@ pub(super) mod test {
 			self.world
 				.get::<StandardSitePub>(self.publication)
 				.unwrap()
-				.url(self.world.resource::<PackageConfig>())
+				.url(self.world.resource::<RuntimeConfig>())
 				.unwrap()
 				.to_string()
 		}

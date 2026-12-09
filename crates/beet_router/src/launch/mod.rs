@@ -4,7 +4,7 @@
 //! Split from the capabilities a binary links, which is the other half and is
 //! the binary's own business. [`entry_build`] is the target-agnostic core
 //! (resolve a store, read its sources, build them into a root); [`LaunchPlugin`]
-//! is the `Startup` system that drives it for a running app, and
+//! is the `Startup` system that drives it for a running runtime, and
 //! [`FetchWorld`] the world a fetch host builds once and drives a request at
 //! a time, and [`PackageRepo`] the repo a runtime booted from records
 //! publishes to the tabs its pages boot. A binary composes this with its

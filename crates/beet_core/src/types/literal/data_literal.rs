@@ -129,7 +129,7 @@ pub enum NamedFields {
 /// reference = "$" scheme ":" address init?       one escape, the scheme saying where
 /// binding = "$doc"  [ ":" field init? ]          eg $doc:count, $doc:count=0, $doc
 ///         | "$prop" [ ":" field ]                eg $prop:title, $prop
-///         | "$res"  ":" component [ "." field ]  eg $res:PackageConfig.title
+///         | "$res"  ":" component [ "." field ]  eg $res:RuntimeConfig.title
 ///         | "$entity" ":" [ name "/" ] component [ "." field ]
 ///                                                eg $entity:Bar.boo, $entity:slider/Slider.value
 ///         | "$entity" ":" [ name "/" ] "@" attribute

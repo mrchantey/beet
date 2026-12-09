@@ -44,7 +44,7 @@ pub impl AppExit {
 		match self {
 			AppExit::Success => Ok(()),
 			AppExit::Error(err) => {
-				bevybail!("Application exited with error: {}", err)
+				bevybail!("the runtime exited with error: {}", err)
 			}
 		}
 	}

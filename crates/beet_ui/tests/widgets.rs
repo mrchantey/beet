@@ -17,21 +17,21 @@ use beet_ui::prelude::*;
 // carries under `bevy_default`
 use beet_ui::prelude::Button;
 
-/// A scene world with a [`PackageConfig`] resource. The document-layout widgets
+/// A scene world with a [`RuntimeConfig`] resource. The document-layout widgets
 /// read this synchronously at template build via `#[template(system)]`.
 /// The widgets, the global palette and the package config a layout reads.
 fn layout_world() -> World {
 	let mut app = world_ext::ui_app();
 	app.add_plugins(material::MaterialStylePlugin);
-	with_package_config(core::mem::take(app.world_mut()))
+	with_runtime_config(core::mem::take(app.world_mut()))
 }
 
 /// `world` with the package config a layout reads.
-fn with_package_config(mut world: World) -> World {
-	world.insert_resource(PackageConfig {
+fn with_runtime_config(mut world: World) -> World {
+	world.insert_resource(RuntimeConfig {
 		title: "Beet UI".into(),
 		description: "test".into(),
-		app_name: "beet_ui".into(),
+		name: "beet_ui".into(),
 		version: "0.0.0".into(),
 		homepage: Some("https://example.test".into()),
 		..default()
@@ -72,7 +72,7 @@ fn head_emits_charset_meta() {
 }
 
 #[beet_core::test]
-fn head_title_defaults_to_package_config() {
+fn head_title_defaults_to_runtime_config() {
 	// the standalone head renders its own `<title>` seeded from the package title.
 	let mut world = layout_world();
 	let root = world.spawn_template(rsx! { <Head/> }).unwrap().id();
@@ -112,8 +112,8 @@ fn head_includes_pwa_meta_beyond_twelve_children() {
 }
 
 #[beet_core::test]
-fn head_emits_single_og_site_name_from_package_config() {
-	// the default head owns og:site_name, bound to `PackageConfig.title`; the
+fn head_emits_single_og_site_name_from_runtime_config() {
+	// the default head owns og:site_name, bound to `RuntimeConfig.title`; the
 	// seeded value renders the title even before any document sync.
 	let mut world = layout_world();
 	let root = world.spawn_template(rsx! { <Head/> }).unwrap().id();
@@ -272,7 +272,7 @@ fn head_tints_with_the_theme() {
 /// invented one.
 #[beet_core::test]
 fn head_without_a_theme_errors() {
-	with_package_config(world_ext::ui_world())
+	with_runtime_config(world_ext::ui_world())
 		.spawn_template(rsx! { <Head/> })
 		.unwrap()
 		.contains::<TemplateError>()
@@ -280,7 +280,7 @@ fn head_without_a_theme_errors() {
 }
 
 #[beet_core::test]
-fn header_renders_title_from_package_config() {
+fn header_renders_title_from_runtime_config() {
 	let mut world = layout_world();
 	let root = world.spawn_template(rsx! { <Header/> }).unwrap().id();
 

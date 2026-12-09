@@ -344,7 +344,7 @@ mod test {
 		use bevy::ecs::system::RunSystemOnce;
 
 		/// A slider over `{ "gap": 50 }` in steps of 10, focused on a live
-		/// app, returning `(app, window, document root, slider)`.
+		/// `App`, returning `(app, window, document root, slider)`.
 		fn focused() -> (App, Entity, Entity, Entity) {
 			let mut app = test_ext::form_app();
 			let root = app

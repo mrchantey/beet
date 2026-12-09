@@ -1,7 +1,7 @@
 //! Shared harness for the widget tests: HTML and charcell renders through the
-//! substrate, the worlds a control needs to run in, and (under `tui`) a live app
-//! with the focus/keyboard/pointer drivers, so an interaction test drives the
-//! same systems the real terminal does.
+//! substrate, the worlds a control needs to run in, and (under `tui`) a live
+//! `App` with the focus/keyboard/pointer drivers, so an interaction test drives
+//! the same systems the real terminal does.
 //!
 //! Generic to the widget set. The helpers that know what a *schema* generated
 //! live in [`schema_ui::test_ext`](super::schema_ui::test_ext), which layers
@@ -74,7 +74,7 @@ pub fn form_world() -> World {
 		.into_world()
 }
 
-/// A live app with the form controls' full driver stack: charcell parsing,
+/// A live `App` with the form controls' full driver stack: charcell parsing,
 /// documents, focus/keyboard and [`FormPlugin`].
 #[cfg(feature = "tui")]
 pub fn form_app() -> App {
@@ -157,7 +157,7 @@ pub fn click_world(world: &mut World, entity: Entity) {
 
 /// Focus the first element with `tag` on a fresh window surface, returning
 /// `(window, entity)`. The per-surface focus path only delivers input to an
-/// element scoped to the window it came from, as the real app is.
+/// element scoped to the window it came from, as the real runtime is.
 #[cfg(feature = "tui")]
 pub fn focus_element(app: &mut App, tag: &str) -> (Entity, Entity) {
 	let entity = element(app, tag);

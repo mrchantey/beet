@@ -36,7 +36,7 @@ pub mod prelude {
 use beet_core::prelude::*;
 use bevy::app::PluginGroupBuilder;
 
-/// Plugins used for most beet ml apps.
+/// The ml action plugins, added by a runtime that embeds or learns.
 #[derive(Default, Clone)]
 pub struct BeetMlPlugins;
 
@@ -47,7 +47,7 @@ impl PluginGroup for BeetMlPlugins {
 			.add(ml_set_plugin)
 			// shares Bevy's WGPU device with Burn when both render (`bevy_default`)
 			// and the wgpu backend (`wgpu`) are present; a no-op otherwise, so it is
-			// always safe to add. Must follow Bevy's render plugins in the final app
+			// always safe to add. Must follow Bevy's render plugins in the final `App`
 			// so its `finish` sees the RenderApp.
 			.add(crate::prelude::SharedBurnWgpuPlugin);
 

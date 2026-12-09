@@ -1,4 +1,4 @@
-//! App-level router features built on the core routing primitives.
+//! Runtime-level router features built on the core routing primitives.
 //!
 //! Unlike the generic middleware and dispatch in [`router`](crate::router),
 //! these are opinionated, ready-made building blocks: the runtime's status and

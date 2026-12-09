@@ -255,7 +255,7 @@ mod tests {
 	fn every_parameter_is_named_once_and_per_domain() {
 		let stack = Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		ComailRelay::secrets("news-example-com")
 			.into_iter()
 			.map(|(secret, _)| stack.secret_path(&secret))
@@ -277,7 +277,7 @@ mod tests {
 	fn a_missing_parameter_names_itself_and_the_enrolment() {
 		let stack = Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let missing = ComailRelay::secrets("news-example-com")
 			.into_iter()
 			.map(|(secret, holds)| {

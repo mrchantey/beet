@@ -51,9 +51,9 @@ pub(crate) fn attach_ssm_secrets(
 	commands
 		.entity(ev.entity)
 		.queue(|mut entity: EntityWorldMut| -> Result {
-			if !entity.world().contains_resource::<PackageConfig>() {
+			if !entity.world().contains_resource::<RuntimeConfig>() {
 				bevybail!(
-					"resolving `<SsmSecrets/>` needs the `PackageConfig` \
+					"resolving `<SsmSecrets/>` needs the `RuntimeConfig` \
 					resource, which `BootstrapPlugin` inserts"
 				);
 			}
@@ -70,9 +70,9 @@ pub(crate) fn attach_ssm_secrets(
 
 /// The [`SecretStore`] over AWS parameter store, scoped to one stack in its
 /// region: every secret a `SecureString` at its [`SecretScope::path`]
-/// (`/app/stage/label`), the note and roll its description
+/// (`/name/stage/label`), the note and roll its description
 /// ([`SecretMeta::description`]), encrypted under the account's `aws/ssm`
-/// key, which authorises account principals through its own key policy so a
+/// key, which authorizes account principals through its own key policy so a
 /// reader needs no `kms:` grant. What `<SsmSecrets/>` (declared or
 /// implicit) attaches.
 ///
@@ -267,7 +267,7 @@ impl SsmSecretStore {
 	}
 
 	/// The label of a parameter under this store's prefix, ie the
-	/// `db-password` of `/app/stage/db-password`.
+	/// `db-password` of `/name/stage/db-password`.
 	fn label_of(&self, name: &str) -> Option<SecretRef> {
 		name.strip_prefix(&format!("{}/", self.scope.prefix()))
 			.filter(|label| !label.is_empty())
@@ -432,7 +432,7 @@ mod test {
 	fn stack() -> ResolvedStack {
 		Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region("ap-southeast-2")
 	}
 
@@ -506,7 +506,7 @@ mod test {
 		// a rescope keeps the region and composes the other stack's names
 		let drill = Stack::new("beetmash")
 			.with_stage(StageName::parse("drill").unwrap())
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		store
 			.for_scope(&drill.secret_scope())
 			.unwrap()

@@ -1,11 +1,11 @@
-//! [`SceneEditor`]: the application editing one scene, outside what it edits,
+//! [`SceneEditor`]: the tool editing one scene, outside what it edits,
 //! and how it is opened on a target.
 use super::style::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// The scene editor: a full screen application made of documents and no part
+/// The scene editor: a full screen tool made of documents and no part
 /// of what it edits. The list of the package's documents ([`DocumentPicker`])
 /// beside the open scene's tree ([`SceneTree`]), the preview, and the
 /// inspector of the selected entity ([`EntityInspector`]).
@@ -84,7 +84,7 @@ pub struct OpenSceneEditor(pub SceneTarget);
 pub struct SceneEditorSync;
 
 impl SceneEditorSync {
-	/// Run the editor's systems now, where an app registers them.
+	/// Run the editor's systems now, where a runtime registers them.
 	pub fn run(world: &mut World) { world.try_run_schedule(Self).ok(); }
 }
 

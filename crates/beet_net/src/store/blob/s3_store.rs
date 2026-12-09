@@ -206,7 +206,7 @@ impl S3Store {
 
 	/// Declare the bucket's objects anonymously readable, so
 	/// [`BlobProvider::public_url`] hands out its url and a static-file route
-	/// redirects to the bucket rather than streaming through the app. Only true
+	/// redirects to the bucket rather than streaming through the runtime. Only true
 	/// when a bucket policy (or an R2 custom domain) actually grants public read.
 	pub fn with_public(mut self, public: bool) -> Self {
 		self.public = public;
@@ -1226,7 +1226,7 @@ mod test {
 	}
 
 	/// The store suite against AWS, in the bucket the root entry's `test`
-	/// stage provisions (`beet --entry=. test/deploy`), as the `beet` app's
+	/// stage provisions (`beet --entry=. test/deploy`), as the `beet` package's
 	/// deploy credential.
 	#[beet_core::test(timeout_ms = 120_000)]
 	#[ignore = "hits remote s3"]

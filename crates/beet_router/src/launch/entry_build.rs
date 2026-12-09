@@ -702,7 +702,7 @@ async fn load_secrets(linked: &LinkedPackage, package_store: &BlobStore) {
 
 /// Load a resolved entry into an owned world and settle it to readiness, so
 /// the documents its instances load land before the caller serves. The
-/// world-owning driver path (the wasm Worker, a one-shot build); an in-app
+/// world-owning driver path (the wasm Worker, a one-shot build); an in-world
 /// caller settles via [`TemplatePending::settle`] instead. Returns the entry
 /// root.
 ///
@@ -1413,7 +1413,7 @@ mod test {
 		};
 		let store = test_package::store(&[
 			("main.bsx", &entry("#006c4f")),
-			("Layout.bsx", "<AppShell><main><slot/></main></AppShell>"),
+			("Layout.bsx", "<PageShell><main><slot/></main></PageShell>"),
 		])
 		.await;
 		let root = load(

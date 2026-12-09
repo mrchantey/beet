@@ -67,9 +67,9 @@ async fn entry_lands_on_root() {
 		.contains::<RequestLogger>()
 		.xpect_true();
 	world.entity(router).contains::<Layout>().xpect_true();
-	// the markup `<PackageConfig/>` patched the live resource
+	// the markup `<RuntimeConfig/>` patched the live resource
 	world
-		.resource::<PackageConfig>()
+		.resource::<RuntimeConfig>()
 		.title
 		.as_str()
 		.xpect_eq("Beetmania");

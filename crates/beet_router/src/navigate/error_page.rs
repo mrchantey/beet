@@ -109,8 +109,8 @@ mod test {
 	use bevy::math::UVec2;
 
 	/// The live-TUI render stack minus the terminal host, matching `page_host`'s
-	/// test app: charcell pipeline, per-frame repaint, document chain, page sync.
-	fn live_app() -> App {
+	/// test world: charcell pipeline, per-frame repaint, document chain, page sync.
+	fn live_world() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -137,7 +137,7 @@ mod test {
 	/// error message both render, and the page keeps the message to be read.
 	#[beet_core::test]
 	fn error_page_paints_message() {
-		let mut app = live_app();
+		let mut app = live_world();
 		let host = app
 			.world_mut()
 			.spawn(PageHost::bundle(UVec2::new(60, 8)))

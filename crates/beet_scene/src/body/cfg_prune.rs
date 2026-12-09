@@ -262,7 +262,7 @@ mod test {
 		{
 			let registry = world.resource_mut::<AppTypeRegistry>();
 			let mut registry = registry.write();
-			registry.register::<PackageConfig>();
+			registry.register::<RuntimeConfig>();
 			registry.register::<CfgExcluded>();
 		}
 		world.spawn(
@@ -323,21 +323,21 @@ mod test {
 	fn an_excluded_branch_runs_no_build_time_effect() {
 		let markup = |condition: &str| {
 			format!(
-				r#"<div bx:cfg="{condition}"><PackageConfig title="Applied"/><span/></div>"#
+				r#"<div bx:cfg="{condition}"><RuntimeConfig title="Applied"/><span/></div>"#
 			)
 		};
 		// met: the branch builds and its resource declaration lands
 		let (world, root) = build(&markup("feature:infra"));
 		child_tags(&world, root).xpect_eq(vec!["div".to_string()]);
 		world
-			.resource::<PackageConfig>()
+			.resource::<RuntimeConfig>()
 			.title
 			.as_str()
 			.xpect_eq("Applied");
 		// unmet: the declaration never applied
 		let (world, root) = build(&markup("feature:lambda"));
 		world
-			.get_resource::<PackageConfig>()
+			.get_resource::<RuntimeConfig>()
 			.map(|config| config.title.to_string())
 			.unwrap_or_default()
 			.xpect_not_eq("Applied");

@@ -8,11 +8,11 @@ use std::collections::BTreeMap;
 /// The person's side of a spoken thread running in this process on the
 /// audio rig (`.agents/skills/audio-rig`, [`AudioRig`]), its agent's native
 /// connection on the rig's virtual microphone and speaker: a mouth speaking
-/// into the microphone by espeak-ng, the app pumped in real time so the
+/// into the microphone by espeak-ng, the `App` pumped in real time so the
 /// [`Probe`] hears both, and a [`CallReport`] of the posts and the speaker
 /// kept under [`AudioRig::out_dir`]'s `voice/`.
 ///
-/// It takes the app holding the thread, whoever built it, so any crate's
+/// It takes the `App` holding the thread, whoever built it, so any crate's
 /// rig test drives its own: a fixed thread started by a request, or a held
 /// one a page sits in.
 pub struct SpokenCall {

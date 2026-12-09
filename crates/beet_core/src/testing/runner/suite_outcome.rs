@@ -253,9 +253,9 @@ mod tests {
 					#[allow(unreachable_code)]
 					Ok::<(), BevyError>(())
 				});
-				// drive this app's own runtime so the task is polled and
+				// drive this `App`'s own runtime so the task is polled and
 				// panics: each world owns its executor, so nothing else will
-				// ever reach a task on an app nobody updates
+				// ever reach a task on an `App` nobody updates
 				AsyncRunner::tick(app.world()).await;
 				// the panic landed while this test is suspended; hang until the
 				// runner times the test out

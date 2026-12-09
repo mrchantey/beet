@@ -108,7 +108,7 @@ impl CrossLog {
 /// The program's actual result, on stdout with no log prefix: a streamed
 /// response body, a rendered answer. Never informational logging, which uses
 /// the `log` crate (`error!`/`warn!`/`info!`/`debug!`) and lands on stderr
-/// through the app's `LogPlugin`.
+/// through the runtime's `LogPlugin`.
 ///
 /// Answers with the write result: a closed stdout is the ordinary end of a
 /// piped program's output, so a streaming caller stops rather than faulting.
@@ -128,7 +128,7 @@ macro_rules! cross_log_noline {
 /// The program's actual result, on stdout with no log prefix: a streamed
 /// response body, a rendered answer. Never informational logging, which uses
 /// the `log` crate (`error!`/`warn!`/`info!`/`debug!`) and lands on stderr
-/// through the app's `LogPlugin`.
+/// through the runtime's `LogPlugin`.
 ///
 /// - **wasm32**: writes to `console.log`
 /// - **native + std**: prints to stdout

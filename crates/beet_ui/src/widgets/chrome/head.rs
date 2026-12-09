@@ -1,7 +1,7 @@
-//! `<head>` widget — sensible default meta tags sourced from [`PackageConfig`].
+//! `<head>` widget, sensible default meta tags sourced from [`RuntimeConfig`].
 //!
 //! Web `<head>` only — non-web targets ignore the produced meta tags during
-//! rendering. The meta values are sourced from [`PackageConfig`] at scene build
+//! rendering. The meta values are sourced from [`RuntimeConfig`] at scene build
 //! time via `#[template(system)]`, so the same widget composition fills correctly
 //! in any binary that initializes the resource (via `pkg_config!()`).
 //!
@@ -10,9 +10,9 @@
 //! Twitter cards, Apple/Android PWA, Microsoft tiles) is baked in; the scene
 //! `rsx!` lowering chunks >12 children into nested tuples, so the old
 //! `SceneList` 12-tuple cap no longer forces them out to the caller. Extra,
-//! app-specific tags still flow in through the default slot.
+//! package-specific tags still flow in through the default slot.
 //!
-//! Values are **site-level** by default, sourced from [`PackageConfig`], with
+//! Values are **site-level** by default, sourced from [`RuntimeConfig`], with
 //! everything a search result or a link preview shows — the description, the
 //! social card, the canonical url, the `article:*` block — overridden by the
 //! page's own [`DocMeta`] and `url` when the caller supplies them, so a shared
@@ -28,23 +28,23 @@
 //! [`ColorSchemeScript`] can point the browser at a scheme the page pins, and the light one
 //! as the `msapplication-TileColor`, which has no media query.
 //!
-//! `og:site_name` is bound to [`PackageConfig::title`] through a
-//! [`ResourceFieldRef`] (the rsx counterpart of a bsx `$res:PackageConfig.title`
+//! `og:site_name` is bound to [`RuntimeConfig::title`] through a
+//! [`ResourceFieldRef`] (the rsx counterpart of a bsx `$res:RuntimeConfig.title`
 //! binding) so the site name stays live with the resource. The bind is gated
 //! behind `json`; a no-serde build degrades to the static title.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// A `<head>` with sensible defaults sourced from [`PackageConfig`].
+/// A `<head>` with sensible defaults sourced from [`RuntimeConfig`].
 ///
 /// Renders charset, title, canonical, viewport (toggle `fixed_scale` for games),
 /// description, version, application-name, the core Open Graph and Twitter-card
 /// tags, the Apple/Android/Microsoft PWA meta block, and a schema.org
-/// [`JsonLd`] description of the page. Extra app-specific tags can be added
+/// [`JsonLd`] description of the page. Extra package-specific tags can be added
 /// through the default slot.
 ///
-/// The social card renders only when the caller, the page or [`PackageConfig`]
-/// names one, so an app that has no card gets the small summary preview rather
+/// The social card renders only when the caller, the page or [`RuntimeConfig`]
+/// names one, so a package that has no card gets the small summary preview rather
 /// than a broken image. The theme color is the [`ThemeTones`] its scope
 /// resolves, an error where none applies.
 #[template(system)]
@@ -60,7 +60,7 @@ pub fn Head(
 	meta: DocMeta,
 	/// This page's absolute url, the `<link rel="canonical">` and `og:url` a
 	/// crawler resolves every relative reference against. Defaults to the
-	/// [`PackageConfig`] homepage, ie the SITE, which is all a standalone
+	/// [`RuntimeConfig`] homepage, ie the SITE, which is all a standalone
 	/// `<Head/>` outside a route can honestly claim.
 	#[prop]
 	url: Option<Url>,
@@ -85,7 +85,7 @@ pub fn Head(
 	#[prop]
 	social_image_alt: Option<String>,
 	entity: Entity,
-	pkg_config: Res<PackageConfig>,
+	pkg_config: Res<RuntimeConfig>,
 	tones: AncestorQuery<&ThemeTones>,
 ) -> Result<impl Bundle> {
 	// every PWA/application value names the site, sourced from the package config.
@@ -175,7 +175,7 @@ pub fn Head(
 			// Open Graph
 			<meta property="og:title" content={&card_title}/>
 			<meta property="og:type" content={og_type}/>
-			// site name stays bound to `PackageConfig.title`, not snapshotted.
+			// site name stays bound to `RuntimeConfig.title`, not snapshotted.
 			<meta property="og:site_name" {site_name_attr(&title)}/>
 			<meta property="og:description" content={&card_description}/>
 			{canonical.as_ref().map(|url| rsx!{ <meta property="og:url" content={url.to_string()}/> })}
@@ -209,16 +209,16 @@ pub fn Head(
 }
 
 /// The `content` block attribute for the `og:site_name` meta: a [`Value`] seeded
-/// with [`PackageConfig::title`] plus, under `json`, a [`ResourceFieldRef`]
+/// with [`RuntimeConfig::title`] plus, under `json`, a [`ResourceFieldRef`]
 /// binding it to that field so the rendered site name tracks the live resource.
 /// Without `json` there is no serde-backed `Value`<->reflect bridge, so it
 /// degrades to the same static snapshot as every sibling meta above.
 ///
 /// Seeding the resource's *own* value (not a per-page title) is load-bearing:
 /// the bind is bidirectional, so a per-page seed would write that page's title
-/// back into the shared `PackageConfig.title`, leaking it across requests.
+/// back into the shared `RuntimeConfig.title`, leaking it across requests.
 ///
-/// The rsx counterpart of a bsx `content=$res:PackageConfig.title` binding; the
+/// The rsx counterpart of a bsx `content=$res:RuntimeConfig.title` binding; the
 /// Rust macro has no `@`-binding syntax, so the bind rides the attribute entity
 /// through [`Attribute::bundle_with`].
 fn site_name_attr(title: &SmolStr) -> impl Bundle {
@@ -227,7 +227,7 @@ fn site_name_attr(title: &SmolStr) -> impl Bundle {
 	return Attribute::bundle_with(
 		"content",
 		value,
-		ResourceFieldRef::new(DefId::of::<PackageConfig>(), "title"),
+		ResourceFieldRef::new(DefId::of::<RuntimeConfig>(), "title"),
 	);
 	#[cfg(not(feature = "json"))]
 	return Attribute::bundle("content", value);

@@ -102,10 +102,10 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// scene's selection
 	#[cfg(feature = "scene")]
 	super::scene_editor::scene_editor_plugin(app);
-	// `Toast` is target-neutral, so its tag registration and expiry timer belong
-	// to the widget set rather than to the one renderer that pops toasts today
-	// (the charcell clipboard). `install_types` is idempotent, so a charcell app
-	// installing it directly still gets exactly one.
+	// `Toast` is target-neutral, so its tag registration and expiry timer
+	// belong to the widget set rather than to the one renderer that pops toasts
+	// today (the charcell clipboard). `install_types` is idempotent, so a
+	// charcell runtime installing it directly still gets exactly one.
 	app.install_types::<ToastPlugin>();
 	// register the `RenderConsole` rules into the global entity's rule set at build time, so
 	// `<Stylesheet>` emits them without coupling a generic widget to the material

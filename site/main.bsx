@@ -30,7 +30,7 @@ command route.
 
 ## One declaration, two meanings
 
-`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<app>--<stage>--events` through the one resolved `Stack`, whose app name comes from this entry's `<PackageConfig/>`, so they cannot disagree.
+`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<name>--<stage>--events` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so they cannot disagree.
 
 A resource belongs to the stack it is authored under and to no other. There is no
 adoption: a declaration outside every `<Stack>` still resolves its runtime name,
@@ -150,7 +150,7 @@ than vanishing. The `<Stack>` and the store declarations stay OUTSIDE that
 fragment on purpose: the running site reaches them, and a `bx:cfg` on the
 stack itself once excluded the analytics store with them, so the served binary
 bound its analytics to nothing and dropped every event without an error
-anywhere. That is what lets the application declare its own
+anywhere. That is what lets the package declare its own
 infrastructure without shipping the deploy machinery.
 
 `<Stack>` is the identity every resource beneath it composes its name from, and it
@@ -179,7 +179,7 @@ value the full apply writes from this entry's `secrets.toml`, and the box reads 
 there at every start, so it is in no rendered config, plan, state or disk.
 
 Cloudflare fronts the box: http hostnames are proxied and edge-cached `A` records
-at the static IP, ssh (and future live apps) ride the DNS-only `app.beet.org` /
+at the static IP, ssh (and future live runtimes) ride the DNS-only `app.beet.org` /
 `app.dev.beet.org` hostnames straight to it. Caddy's Let's Encrypt certificates
 are saved to the machine bucket's `caddy/` prefix and restored on a rebuild, so a replaced box
 serves on the certificate the last one held rather than issuing at boot.
@@ -219,7 +219,7 @@ across every rename. Each account is declared once, as a top-level
 `<AtprotoAccount/>` outside every `bx:cfg`, since both the served site and the
 deploy verbs read them, and they are plain data in every build.
 `<Route path="social">` holds the handles as their own
-`<Stack app_name="beet-social">`, since they share nothing with the site but the
+`<Stack name="beet-social">`, since they share nothing with the site but the
 zone: no compute, no region, one record per account its
 `<AtprotoHandleBlock accounts={[..]}/>` names, and the probe that asks Bluesky's
 own resolver whether each answers with its account's did. `dns_stage="prod"`
@@ -391,11 +391,11 @@ binary serves the records and the comments (`atproto`).
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 	<!-- `atproto/login <handle>` signs a declared account in -->
 	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoRoutes/></Route>
-	<!-- the ONE location app identity lives: the deploy names its resources from
+	<!-- the one place the package's identity lives: the deploy names its resources from
 	     this, and so does the running binary. -->
-	<PackageConfig
+	<RuntimeConfig
 		title="Beet"
-		app_name="beet-site"
+		name="beet-site"
 		description="A person-centered OS for homegrown tech"
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>
@@ -540,7 +540,7 @@ binary serves the records and the comments (`atproto`).
 	     they fall short; the elevated deploy converges them, the aws user as
 	     an administrator bought with the code from the phone and the
 	     Cloudflare token as the MINT token, rolled on the dashboard for the
-	     run and kept nowhere. Built with `atproto` so the social app's policy
+	     run and kept nowhere. Built with `atproto` so the `beet-social` stack's policy
 	     renders too -->
 	<AwsDeployCredential bx:cfg="feature:infra"/>
 	<CloudflareDeployCredential bx:cfg="feature:infra"/>
@@ -571,7 +571,7 @@ binary serves the records and the comments (`atproto`).
 			     deploy); its bootstrap pointer names it, resolved at every start,
 			     so a rollback moves the binary and its scenes together. -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
-			<!-- the `archive` profile: append-only cold data, the inverse of the app
+			<!-- the `archive` profile: append-only cold data, the inverse of the package
 			     bucket by lifecycle. Never touched by a deploy sync, which would prune
 			     it. Analytics owns the `analytics/` prefix: each cold day's events as
 			     one SQLite file, the primary raw history, so nothing here expires. -->
@@ -716,7 +716,7 @@ binary serves the records and the comments (`atproto`).
 	     `atproto` would spawn the tag as nothing and deploy an empty
 	     stack green. -->
 	<Route path="social" bx:cfg="feature:infra && feature:atproto">
-		<Stack app_name="beet-social">
+		<Stack name="beet-social">
 			<!-- a deploy is the apply alone, and the teardown that read
 			     backwards, since this stack owns nothing outside terraform. The
 			     probe is NOT in the tail: a resolver verifies a handle against

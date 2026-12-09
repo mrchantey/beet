@@ -325,7 +325,7 @@ mod test {
 	const ANN: ActorId = actor_id!("ann");
 	const BOB: ActorId = actor_id!("bob");
 
-	/// An app over a table store at `root`.
+	/// An `App` over a table store at `root`.
 	fn app() -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)

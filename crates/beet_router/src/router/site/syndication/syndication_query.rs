@@ -33,7 +33,7 @@ pub(crate) struct SyndicationScope {
 	pub root: FwdPath,
 	/// The site identity: the fallback title and description, and the origin
 	/// every absolute url is joined onto.
-	pub package: PackageConfig,
+	pub package: RuntimeConfig,
 	/// The entity owning this url space's [`RouteTree`], ie where a
 	/// full-content document re-enters dispatch to render a page.
 	pub router: Entity,
@@ -41,7 +41,7 @@ pub(crate) struct SyndicationScope {
 
 impl SyndicationScope {
 	/// A page path as an absolute url, ie
-	/// [`PackageConfig::absolute_url`] against this site's origin.
+	/// [`RuntimeConfig::absolute_url`] against this site's origin.
 	pub fn url(&self, path: &FwdPath) -> Result<Url> {
 		self.package.absolute_url(path.as_str())
 	}
@@ -89,12 +89,12 @@ pub(crate) struct SyndicationQuery<'w, 's> {
 	paths: Query<'w, 's, &'static PathPattern>,
 	metas: Query<'w, 's, &'static DocMeta>,
 	route_metas: Query<'w, 's, &'static RouteMeta>,
-	package: Res<'w, PackageConfig>,
+	package: Res<'w, RuntimeConfig>,
 }
 
 impl SyndicationQuery<'_, '_> {
 	/// The site identity every url resolves against.
-	pub fn package(&self) -> &PackageConfig { &self.package }
+	pub fn package(&self) -> &RuntimeConfig { &self.package }
 
 	/// The scope of the syndication route at `route`.
 	///
@@ -174,11 +174,11 @@ pub(crate) mod test_fixtures {
 	use beet_net::prelude::*;
 	use beet_ui::prelude::*;
 
-	/// A router world whose [`PackageConfig`] names the site the syndication
+	/// A router world whose [`RuntimeConfig`] names the site the syndication
 	/// routes resolve their urls and fall back to their titles from.
 	pub fn syndication_world(homepage: Option<&str>) -> World {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			title: "Beetmania".into(),
 			description: "Recipes, growing guides and gentle warnings for people who love beets".into(),
 			homepage: homepage.map(Url::coerce),

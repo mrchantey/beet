@@ -193,7 +193,7 @@ mod tests {
 	fn the_name_is_the_database_composition() {
 		let stack = Stack::new("beetmash")
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let database = RdsPostgresBlock::new("db");
 		EnsureSecret::new(database.secret())
 			.secret

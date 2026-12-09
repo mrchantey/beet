@@ -13,7 +13,7 @@ use beet_router::prelude::*;
 /// Each verb resolves its stack by ancestry, so this carries no identity of its
 /// own and hosting it is the whole declaration: author it under a `<Stack>` and
 /// that stack has a lifecycle. That separation is the point, because a stage or
-/// app name riding a TEMPLATE prop is absent from any binary that did not link
+/// stack name riding a TEMPLATE prop is absent from any binary that did not link
 /// the template, which is exactly how a `shared` scope can go missing in a lean
 /// build.
 ///

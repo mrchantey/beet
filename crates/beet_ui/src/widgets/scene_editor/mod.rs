@@ -1,4 +1,4 @@
-//! The scene editor: a full screen application editing one scene, outside
+//! The scene editor: a full screen tool editing one scene, outside
 //! what it edits.
 //!
 //! **Edit the scene, never the world.** Every widget here reads and writes

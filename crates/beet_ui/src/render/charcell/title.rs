@@ -85,7 +85,7 @@ mod test {
 		format!("{}{title}{}", escape::OSC_WINDOW_TITLE, escape::BEL)
 	}
 
-	/// A booted charcell-render app driving [`PostParseTree`] each frame.
+	/// A booted charcell-render `App` driving [`PostParseTree`] each frame.
 	fn app() -> App {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, CharcellPlugin, RealtimeParsePlugin));

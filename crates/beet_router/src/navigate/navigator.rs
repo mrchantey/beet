@@ -16,7 +16,7 @@ const DEFAULT_HOME: &str = "about:blank";
 ///
 /// Two independent transports, chosen at construction: a real network fetch for
 /// remote URLs, or an in-world dispatch to a local router entity for browsing the
-/// app's own routes without a socket. The transport decides only *how the request
+/// runtime's own routes without a socket. The transport decides only *how the request
 /// travels*, not what becomes of the result (that fork lives in the render step).
 #[derive(Debug, Clone, Default)]
 pub enum NavigatorTransport {
@@ -232,7 +232,7 @@ impl Navigator {
 	}
 
 	/// An in-world navigator: requests dispatch to the local `router` entity
-	/// (no socket), for browsing the app's own routes. Starts at `home_url`.
+	/// (no socket), for browsing the runtime's own routes. Starts at `home_url`.
 	///
 	/// Accepts terminal media types (no HTML), so a layout's content negotiation
 	/// treats it as the non-web target: the document chrome seeds the dark scheme
@@ -437,7 +437,7 @@ impl Navigator {
 	}
 
 	/// Every in-world navigator, a terminal's or a browser tab's, browsing the
-	/// app's own routes with no socket between.
+	/// runtime's own routes with no socket between.
 	pub fn all_in_world(world: &mut World) -> Vec<Entity> {
 		world.with_state::<Query<(Entity, &Navigator)>, _>(|query| {
 			query
@@ -913,7 +913,7 @@ pub(crate) mod test {
 		use std::sync::Arc;
 		use std::sync::Mutex;
 
-		let (mut app, host) = navigator_app("alpha");
+		let (mut app, host) = navigator_world("alpha");
 		let events = Arc::new(Mutex::new(Vec::<AnalyticsEvent>::new()));
 		let captor = events.clone();
 		app.world_mut().add_observer(move |ev: On<AnalyticsEvent>| {
@@ -954,7 +954,7 @@ pub(crate) mod test {
 	/// (`ssh -t <host> /blog/post-6`) showed `No Action<Request, PageRequest>`.
 	#[beet_core::test]
 	async fn follows_a_redirect_into_history() {
-		let (mut app, host) = navigator_app("beta");
+		let (mut app, host) = navigator_world("beta");
 		drive_until(&mut app, host, "Beta page").await;
 
 		let url = Url::coerce("old-alpha");
@@ -983,7 +983,7 @@ pub(crate) mod test {
 	/// Regression: it showed the raw `no route matched /nowhere` error.
 	#[beet_core::test]
 	async fn opens_an_unknown_url_on_not_found() {
-		let (mut app, host) = navigator_app("nowhere");
+		let (mut app, host) = navigator_world("nowhere");
 		drive_until(&mut app, host, "/nowhere not found.").await;
 	}
 
@@ -997,7 +997,7 @@ pub(crate) mod test {
 	async fn a_stale_load_never_paints() {
 		use bevy::math::UVec2;
 
-		let (mut app, _) = routed_app();
+		let (mut app, _) = routed_world();
 		let (open, gate) = OnceValue::<()>::oneshot();
 		let gate = Store::new(Some(gate));
 		let router = app
@@ -1046,7 +1046,7 @@ pub(crate) mod test {
 	/// a reload reloads.
 	#[beet_core::test]
 	async fn announces_why_each_page_loaded() {
-		let (mut app, host) = navigator_app("alpha");
+		let (mut app, host) = navigator_world("alpha");
 		let causes = Store::new_vec();
 		let captor = causes.clone();
 		app.world_mut().add_observer(move |ev: On<PageLoaded>| {
@@ -1076,7 +1076,7 @@ pub(crate) mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_tab_marks_only_a_navigation_a_page_load() {
-		let (mut app, router) = routed_app();
+		let (mut app, router) = routed_world();
 		let tab = app
 			.world_mut()
 			.spawn((DomHost::bundle(), Navigator::in_world(router, "alpha")))
@@ -1150,9 +1150,9 @@ pub(crate) mod test {
 		panic!("only {} of {count} loads announced", loads.get().len());
 	}
 
-	/// An app over a router serving `alpha` and `beta` pages and an
-	/// `old-alpha` redirect to `alpha`, answering the app and the router.
-	fn routed_app() -> (App, Entity) {
+	/// An `App` over a router serving `alpha` and `beta` pages and an
+	/// `old-alpha` redirect to `alpha`, answering the `App` and the router.
+	fn routed_world() -> (App, Entity) {
 		use beet_ui::prelude::*;
 
 		let mut app = App::new();
@@ -1183,12 +1183,12 @@ pub(crate) mod test {
 		(app, router)
 	}
 
-	/// An app whose in-world navigator opens at `home` over [`routed_app`]'s
-	/// router, answering the app and the navigator's surface.
-	fn navigator_app(home: &str) -> (App, Entity) {
+	/// An `App` whose in-world navigator opens at `home` over [`routed_world`]'s
+	/// router, answering the `App` and the navigator's surface.
+	fn navigator_world(home: &str) -> (App, Entity) {
 		use bevy::math::UVec2;
 
-		let (mut app, router) = routed_app();
+		let (mut app, router) = routed_world();
 		let host = app
 			.world_mut()
 			.spawn((

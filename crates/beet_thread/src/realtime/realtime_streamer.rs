@@ -411,8 +411,8 @@ pub(crate) mod voice_test {
 		}
 	}
 
-	/// An app over `store` holding `chat`, `mock` declared above it,
-	/// answering the app and the chat's root.
+	/// An `App` over `store` holding `chat`, `mock` declared above it,
+	/// answering the `App` and the chat's root.
 	pub async fn spoken(
 		store: &BlobStore,
 		chat: &str,

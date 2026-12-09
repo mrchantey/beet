@@ -2,7 +2,7 @@
 //
 // Installs the `js_runtime` globals a wasm module may import, then boots the
 // module through the same contract every host uses: `init()`, then await the
-// exported `test_start` (a test suite) or `start` (an app binary), recording
+// exported `test_start` (a test suite) or `start` (a runtime binary), recording
 // the exit code on `globalThis.__beet_exit` for a supervisor (eg the
 // `run-wasm` webdriver driver) to poll. The `exit` global remains the
 // error-path escape: a module that aborts mid-run reports through it before

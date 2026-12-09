@@ -2,9 +2,9 @@
 //! value.
 //!
 //! [`PageHarness`] serves any exchange-shaped bundle (a `Router` subtree, a
-//! plain handler) on an OS-assigned port in a background app, opens a headless
-//! [`Browser`] beside it, and [`Deref`]s to it so the whole webdriver surface —
-//! auto-waiting finds, trusted input, async matchers, collectors — runs
+//! plain handler) on an OS-assigned port in a background world, opens a headless
+//! [`Browser`] beside it, and [`Deref`]s to it so the whole webdriver surface
+//! (auto-waiting finds, trusted input, async matchers, collectors) runs
 //! against the served page:
 //!
 //! ```no_run
@@ -26,7 +26,7 @@
 //! # }
 //! ```
 //!
-//! The served app lives on its own thread with the harness baking in
+//! The served world lives on its own thread with the harness baking in
 //! `MinimalPlugins` + [`ServerPlugin`]; `plugins` carries only the extras the
 //! layout needs (eg `RouterPlugin`, a style plugin, an
 //! `|app: &mut App|` closure seeding resources). The listener is pre-bound to
@@ -35,8 +35,8 @@
 //! one test binary and across concurrently running ones.
 //!
 //! A tree that boots its own listener (a no-code entry declaring
-//! `<HttpServer>`) goes through [`PageHarness::serve_app`] instead: the harness
-//! learns the url from the first [`Listening`] the served app records.
+//! `<HttpServer>`) goes through [`PageHarness::serve_world`] instead: the harness
+//! learns the url from the first [`Listening`] the served world records.
 
 use super::*;
 use crate::prelude::*;
@@ -44,26 +44,26 @@ use beet_core::prelude::*;
 use bevy::app::Plugins;
 use core::net::SocketAddr;
 
-/// How long [`PageHarness::serve_app`] waits for the served app's listener,
+/// How long [`PageHarness::serve_world`] waits for the served world's listener,
 /// generous for a debug-build entry that scans its routes before binding.
 const LISTENER_DEADLINE: Duration = Duration::from_secs(30);
 
-/// One served beet app plus one driven browser: serve a bundle, visit it,
+/// One served beet world plus one driven browser: serve a bundle, visit it,
 /// assert on the live page. See the [module docs](self).
 pub struct PageHarness {
 	browser: Browser,
-	/// The served app's base url, `http://127.0.0.1:{port}`.
+	/// The served world's base url, `http://127.0.0.1:{port}`.
 	url: String,
-	/// Flags the served app to write `AppExit` on its next frame.
+	/// Flags the served world to write `AppExit` on its next frame.
 	exit: Store<bool>,
-	/// The served app's thread, joined on [`Self::stop_server`] or
+	/// The served world's thread, joined on [`Self::stop_server`] or
 	/// [`Self::kill`].
 	thread: Option<std::thread::JoinHandle<AppExit>>,
 }
 
 impl PageHarness {
 	/// Serve `host` as the dispatch child of a port-0 [`HttpServer`] in a
-	/// background app, and open a headless browser page (not yet navigated, so
+	/// background world, and open a headless browser page (not yet navigated, so
 	/// collectors can attach first).
 	///
 	/// `plugins` extends the baked-in `MinimalPlugins` + [`ServerPlugin`], eg
@@ -84,10 +84,10 @@ impl PageHarness {
 	) -> Result<Self> {
 		let (mut server, on_spawn) =
 			HttpServer::bind_loopback(HttpServer::start_mini_with_tcp);
-		// leave the process-global loopback port to the app under test: several
+		// leave the process-global loopback port to the world under test: several
 		// harnesses may serve concurrently in one test binary.
 		server.canonical = false;
-		Self::serve_app_with_opts(
+		Self::serve_world_with_opts(
 			move |app| {
 				app.add_plugins(plugins);
 				// the server owns the boot, its dispatch host is the child
@@ -98,20 +98,20 @@ impl PageHarness {
 		.await
 	}
 
-	/// Serve an app of the caller's own making: `setup` runs on the harness
-	/// thread against the baked-in app (`MinimalPlugins` paced + [`ServerPlugin`])
+	/// Serve a world of the caller's own making: `setup` runs on the harness
+	/// thread against the baked-in `App` (`MinimalPlugins` paced + [`ServerPlugin`])
 	/// and boots a listener however it likes; the harness reads the url off the
-	/// first [`Listening`] the app records, awaited before the browser opens.
+	/// first [`Listening`] the world records, awaited before the browser opens.
 	/// The shape behind [`Self::serve`]; reach for it when the served tree boots
 	/// its own server, eg a no-code entry declaring `<HttpServer port=0>`.
-	pub async fn serve_app(
+	pub async fn serve_world(
 		setup: impl 'static + Send + FnOnce(&mut App),
 	) -> Result<Self> {
-		Self::serve_app_with_opts(setup, default()).await
+		Self::serve_world_with_opts(setup, default()).await
 	}
 
-	/// [`Self::serve_app`] with custom browser session options.
-	pub async fn serve_app_with_opts(
+	/// [`Self::serve_world`] with custom browser session options.
+	pub async fn serve_world_with_opts(
 		setup: impl 'static + Send + FnOnce(&mut App),
 		opts: NewSessionOptions,
 	) -> Result<Self> {
@@ -122,7 +122,7 @@ impl PageHarness {
 			move || {
 				let mut app = App::new();
 				app.add_plugins(MinimalPlugins.set(
-					// a paced loop rather than the default spin: the app only relays
+					// a paced loop rather than the default spin: the world only relays
 					// requests, so a millisecond cadence costs latency nobody notices
 					// and spares a test-suite of harnesses burning cores.
 					bevy::app::ScheduleRunnerPlugin::run_loop(
@@ -163,7 +163,7 @@ impl PageHarness {
 		.xok()
 	}
 
-	/// Wait for the served app to record its first [`Listening`]: a pre-bound
+	/// Wait for the served world to record its first [`Listening`]: a pre-bound
 	/// listener answers at once, a tree booting its own server on its `Ready` a
 	/// little later (its whole entry build first).
 	async fn await_listening(
@@ -174,7 +174,7 @@ impl PageHarness {
 				listening
 					.get()
 					.map(Listening)
-					.ok_or_else(|| bevyhow!("the served app has not bound yet"))
+					.ok_or_else(|| bevyhow!("the served world has not bound yet"))
 			},
 			LISTENER_DEADLINE,
 			poll_ext::DEFAULT_INTERVAL,
@@ -194,26 +194,26 @@ impl PageHarness {
 		Ok(harness)
 	}
 
-	/// Navigate the page to `path` on the served app.
+	/// Navigate the page to `path` on the served world.
 	pub async fn goto(&mut self, path: &str) -> Result<()> {
 		let url = self.route_url(path);
 		self.browser.navigate(&url).await
 	}
 
-	/// The served app's base url, eg `http://127.0.0.1:41234`.
+	/// The served world's base url, eg `http://127.0.0.1:41234`.
 	pub fn url(&self) -> &str { &self.url }
 
-	/// The absolute url of `path` on the served app.
+	/// The absolute url of `path` on the served world.
 	pub fn route_url(&self, path: &str) -> String {
 		format!("{}/{}", self.url, path.trim_start_matches('/'))
 	}
 
-	/// Stop the served app and join its thread, the browser left open: the
+	/// Stop the served world and join its thread, the browser left open: the
 	/// origin goes away as it does for a visitor who loses the network, so a
 	/// case can see what the page does offline.
 	///
 	/// ## Errors
-	/// Errors when the served app panicked or exited with an error.
+	/// Errors when the served world panicked or exited with an error.
 	pub fn stop_server(&mut self) -> Result {
 		let Some(thread) = self.thread.take() else {
 			return Ok(());
@@ -221,18 +221,18 @@ impl PageHarness {
 		self.exit.set(true);
 		let app_exit = thread
 			.join()
-			.map_err(|_| bevyhow!("the served app thread panicked"))?;
+			.map_err(|_| bevyhow!("the served world thread panicked"))?;
 		self.exit.remove();
 		match app_exit {
 			AppExit::Success => Ok(()),
 			AppExit::Error(code) => {
-				bevybail!("the served app exited with code {code}")
+				bevybail!("the served world exited with code {code}")
 			}
 		}
 	}
 
-	/// Close the browser (driver process included), stop the served app and
-	/// join its thread. A dropped harness instead leaks the app thread until
+	/// Close the browser (driver process included), stop the served world and
+	/// join its thread. A dropped harness instead leaks the world thread until
 	/// process exit (the browser still dies with its `kill_on_drop` child).
 	pub async fn kill(mut self) -> Result<()> {
 		let served = self.stop_server();
@@ -282,7 +282,7 @@ mod test {
 		page.find("#count").await.xpect_text("1").await;
 
 		page.kill().await.unwrap();
-		// the served app is down: a fresh request is refused
+		// the served world is down: a fresh request is refused
 		Request::get(&url).send().await.xpect_err();
 	}
 

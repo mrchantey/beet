@@ -235,7 +235,7 @@ fn build_and_resolve(
 /// routing the slot content its body left on `entity`.
 ///
 /// A body whose root is itself a slotted expansion (`Chrome`'s
-/// `<AppShell><main><slot/></main></AppShell>`) builds that expansion onto
+/// `<PageShell><main><slot/></main></PageShell>`) builds that expansion onto
 /// `entity`, so its content and the caller's would share one composition
 /// scope and race for the inner expansion's slots. Where that content declares
 /// a default slot of its own, routing it as the template builds, the caller's
@@ -287,10 +287,10 @@ fn root_slot_children(world: &World, root: Entity) -> Vec<Entity> {
 /// same anchoring once an async include settles.
 ///
 /// The root template may build in two ways that strand pre-added slot children:
-/// - a template-invocation root (`<AppShell/>`) whose body lowers to
+/// - a template-invocation root (`<PageShell/>`) whose body lowers to
 ///   `children!`/`Children::spawn` *sets* the root's [`Children`], detaching them
 ///   (Bevy drops the [`ChildOf`] rather than despawning);
-/// - a multi-root document (eg a leading `<!-- comment -->` before `<AppShell>`)
+/// - a multi-root document (eg a leading `<!-- comment -->` before `<PageShell>`)
 ///   builds the content under a tag-less wrapper below the root (one level per
 ///   multi-root layer, which can nest), so a child of the root sits in a
 ///   *different composition scope* than the content's `<slot>`s and never matches.
@@ -301,7 +301,7 @@ fn root_slot_children(world: &World, root: Entity) -> Vec<Entity> {
 /// targets, matching the additive single-root element-root case.
 ///
 /// A root that is an expansion whose authored content carries the layout's
-/// own default slot (a site's `<AppShell><main><slot/></main></AppShell>`)
+/// own default slot (a site's `<PageShell><main><slot/></main></PageShell>`)
 /// routes that content first, so the slot sits in the tree the expansion built
 /// and the content root reaches it. Joined to the expansion instead, the body
 /// would fill its slot beside the content, outside the `<main>` meant for it.
@@ -395,8 +395,8 @@ fn carries_default_slot(
 /// the body inside that element, a sibling of the slot it belongs in.
 ///
 /// An expansion already holding authored slot content is the scope the
-/// content joins first, as one more child of the expansion (`<AppShell><Footer/>
-/// </AppShell>` takes the body beside `<Footer/>`), so the two fill the
+/// content joins first, as one more child of the expansion (`<PageShell><Footer/>
+/// </PageShell>` takes the body beside `<Footer/>`), so the two fill the
 /// layout's default slot together rather than racing for it from two scopes.
 ///
 /// The content anchored, `content`, is never its own content root: a root
