@@ -306,7 +306,7 @@ mod test {
 		if let Some(index) = index {
 			write_index(&store, &index).await;
 		}
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		store
 			.insert(
 				&fwd_path!("HeadLayout.bsx"),
@@ -318,7 +318,7 @@ mod test {
 		let root = spawn_syndication_router_with(
 			&mut world,
 			(store, linked, Layout::document(fwd_path!("HeadLayout.bsx"))),
-			rsx! { <StandardSitePub path="blog" name="The Full Moon Harvest"/> },
+			rsx! { <StandardSitePub path="blog" name="The Beetmania Almanac"/> },
 		);
 		TemplatePending::settle_owned(&mut world).await;
 		(world, root)
@@ -399,7 +399,7 @@ mod test {
 		let publication = StandardSitePublication::from_declaration(
 			&harvest(),
 			&PackageConfig {
-				homepage: Some(Url::coerce("https://beet.org")),
+				homepage: Some(Url::coerce("https://beetmania.beet.org")),
 				..default()
 			},
 			&ThemeTones::default(),
@@ -414,7 +414,7 @@ mod test {
 			.unwrap()
 			.uri;
 		let elsewhere = AtUri::parse(
-			"at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3mw72aaeuj22z",
+			"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3mw72aaeuj22z",
 		)
 		.unwrap();
 		let document = |site: &AtUri, title: &str, path: &str| {
@@ -461,7 +461,7 @@ mod test {
 			.xpect_eq(vec!["/ecs-router", "/full-stack-bevy"]);
 		StandardSiteIndex::from_repo(
 			&pds,
-			&Uri::parse("https://beet.org/docs").unwrap(),
+			&Uri::parse("https://beetmania.beet.org/docs").unwrap(),
 		)
 		.await
 		.unwrap_err()
@@ -475,7 +475,7 @@ mod test {
 	async fn derives_its_index() {
 		let (pds, publication) = public_repo().await;
 		let store = BlobStore::temp();
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let entity =
 			world.spawn((harvest(), pds.clone(), store.clone())).flush();
 		let ensured = store.clone();

@@ -41,7 +41,7 @@
           "$type": "pub.leaflet.pages.linearDocument#block",
           "block": {
             "$type": "pub.leaflet.blocks.website",
-            "src": "https://beet.org/assets/blog/kiama-sea-shanty-club.jpg",
+            "src": "https://beetmania.beet.org/assets/blog/kiama-sea-shanty-club.jpg",
             "title": "Kiama Sea Shanty Club at Folk by the Sea 2023"
           }
         },

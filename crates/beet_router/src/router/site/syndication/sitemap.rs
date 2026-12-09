@@ -107,7 +107,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn lists_public_pages() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let root = spawn_syndication_router(&mut world, rsx! { <Sitemap/> });
 		let response = world
 			.entity_mut(root)

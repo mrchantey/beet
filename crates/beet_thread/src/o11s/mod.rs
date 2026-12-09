@@ -70,7 +70,7 @@
 //!     .with_simple_input("Say hello in exactly 3 words.");
 //!
 //! let response = Request::post(o11s::RequestBody::OPENAI_URL)
-//!     .with_auth_bearer(&key)
+//!     .with_auth_bearer(key.expose())
 //!     .with_json_body(&body)?
 //!     .send()
 //!     .await?

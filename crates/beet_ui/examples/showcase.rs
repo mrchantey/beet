@@ -50,7 +50,7 @@ fn main() {
 			description: "A gallery of beet_ui rules and widgets".into(),
 			app_name: "showcase".into(),
 			version: "0.0.0".into(),
-			homepage: Some("https://beet.org".into()),
+			homepage: Some("https://beetmania.beet.org".into()),
 			..default()
 		})
 		.add_systems(Startup, serve_showcase)

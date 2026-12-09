@@ -396,7 +396,7 @@ mod test {
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn head_previews_the_declared_social_card() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let store = BlobStore::temp();
 		store
 			.insert(
@@ -422,7 +422,7 @@ mod test {
 				.unwrap_str()
 				.await
 		};
-		let card = "https://beet.org/assets/og/blog/ecs-router.png";
+		let card = "https://beetmania.beet.org/assets/og/blog/ecs-router.png";
 		head("blog/ecs-router")
 			.await
 			.xpect_contains(format!(
@@ -437,7 +437,7 @@ mod test {
 			.xpect_contains(r#"<meta property="og:image:alt" content="#)
 			.xpect_contains(r#"<meta name="twitter:image:alt" content="#);
 		head("blog/hidden").await.xpect_contains(
-			r#"content="https://beet.org/assets/og/index.png""#,
+			r#"content="https://beetmania.beet.org/assets/og/index.png""#,
 		);
 	}
 }

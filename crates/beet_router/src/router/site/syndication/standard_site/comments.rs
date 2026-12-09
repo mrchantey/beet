@@ -256,7 +256,7 @@ mod test {
 	fn announcement() -> StrongRef {
 		StrongRef::new(
 			AtUri::parse(
-				"at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj22p",
+				"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22p",
 			)
 			.unwrap(),
 			Cid::parse(
@@ -327,7 +327,7 @@ mod test {
 		let mut index = harvest_index();
 		index.documents[0].bsky_post = Some(announcement());
 		write_index(&store, &index).await;
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		store
 			.insert(
 				&fwd_path!("CommentsLayout.bsx"),
@@ -350,7 +350,7 @@ mod test {
 				app_view,
 			),
 			rsx! {
-				<StandardSitePub path="blog" name="The Full Moon Harvest"/>
+				<StandardSitePub path="blog" name="The Beetmania Almanac"/>
 				<ServerIslands/>
 			},
 		);
@@ -370,7 +370,7 @@ mod test {
 			.await
 	}
 
-	const REPLY_LINK: &str = r#"<a href="https://bsky.app/profile/did:plc:vgxy56shhs3t3b2mu2avizjf/post/3mw72aaeuj22p">Reply on Bluesky</a>"#;
+	const REPLY_LINK: &str = r#"<a href="https://bsky.app/profile/did:plc:7bxw2ljdoqcny4rio7oiqsru/post/3mw72aaeuj22p">Reply on Bluesky</a>"#;
 
 	/// The whole page leaves the island a placeholder, the reply link its
 	/// fallback, reading no reply.
@@ -441,7 +441,7 @@ mod test {
 			.xpect_contains(r#"src="https://cdn.bsky.app/img/avatar/plain/did:plc:2wco2e2ybeg2lwpfx3kqjsuv/alice@jpeg""#)
 			.xpect_contains(r#"<a href="https://bsky.app/profile/did:plc:2wco2e2ybeg2lwpfx3kqjsuv">Alice</a>"#)
 			.xpect_contains(r#"<time datetime="2025-07-12T09:30:00.000Z">12 July 2025</time>"#)
-			.xpect_contains(r#"<a href="https://bsky.app/profile/did:plc:vgxy56shhs3t3b2mu2avizjf">@beet.org</a>"#)
+			.xpect_contains(r#"<a href="https://bsky.app/profile/did:plc:7bxw2ljdoqcny4rio7oiqsru">@beetmania.beet.org</a>"#)
 			.xpect_contains(r#"<a href="https://bevy.org">https://bevy.org</a>"#)
 			// a profile with no display name is named by its handle
 			.xpect_contains(">bob.example.com</a>")

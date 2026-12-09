@@ -74,7 +74,7 @@ mod test {
 	/// keys run past `"9"`, where a sorted map and file order part ways.
 	const POST: &str = r#"# Full Stack Bevy
 
-A paragraph with *emphasis*, `code` and [a link](https://beet.org/docs).
+A paragraph with *emphasis*, `code` and [a link](https://beetmania.beet.org/docs).
 
 ```rust
 fn main() { println!("hello"); }

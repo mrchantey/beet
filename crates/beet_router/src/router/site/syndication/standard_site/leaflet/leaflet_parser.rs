@@ -575,12 +575,12 @@ mod test {
 		}
 	}
 
-	/// A world reading and writing Leaflet, its site at `https://beet.org`.
+	/// A world reading and writing Leaflet, its site at `https://beetmania.beet.org`.
 	fn world() -> World {
 		let mut app = world_ext::ui_app();
 		app.install((LeafletRenderer, LeafletParser::all()))
 			.insert_resource(PackageConfig {
-				homepage: Some(Url::parse("https://beet.org").unwrap()),
+				homepage: Some(Url::parse("https://beetmania.beet.org").unwrap()),
 				..default()
 			});
 		core::mem::take(app.world_mut())
@@ -719,7 +719,7 @@ fn main() { println!("hello"); }
 			"<em>emphasis</em>",
 			"<strong>strong <em>and nested</em></strong>",
 			"<code>code</code>",
-			"<a href=\"https://beet.org/docs\">a link</a>",
+			"<a href=\"https://beetmania.beet.org/docs\">a link</a>",
 			"<code class=\"rust\">",
 			"<hr />",
 		] {

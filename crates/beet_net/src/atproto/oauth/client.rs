@@ -122,7 +122,7 @@ impl OAuthConfidential {
 	/// How long a client assertion is good for.
 	const ASSERTION_LIFETIME: Duration = Duration::from_secs(60);
 
-	/// The client `site` (an https origin, ie `https://beet.org`) serves,
+	/// The client `site` (an https origin, ie `https://beetmania.beet.org`) serves,
 	/// signing with `key`, named in its key set by `key_id`.
 	pub fn new(
 		site: impl AsRef<str>,
@@ -231,7 +231,7 @@ mod test {
 			OAuthConfidential::new("https://beet.example/", "k1", &key);
 		let metadata = OAuthConfidential::metadata(
 			client.site(),
-			"Beet",
+			"Beetmania",
 			"atproto",
 			client.public_keys().unwrap(),
 		);

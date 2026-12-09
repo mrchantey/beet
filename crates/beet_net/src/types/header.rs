@@ -631,9 +631,9 @@ impl Header for UserAgent {
 /// # use beet_net::prelude::*;
 /// # use beet_net::headers;
 /// let mut headers = HeaderMap::new();
-/// headers.set::<headers::Referer>("https://beet.org/docs".to_string());
+/// headers.set::<headers::Referer>("https://beetmania.beet.org/docs".to_string());
 /// let from: String = headers.get::<headers::Referer>().unwrap().unwrap();
-/// assert_eq!(from, "https://beet.org/docs");
+/// assert_eq!(from, "https://beetmania.beet.org/docs");
 /// ```
 pub struct Referer;
 

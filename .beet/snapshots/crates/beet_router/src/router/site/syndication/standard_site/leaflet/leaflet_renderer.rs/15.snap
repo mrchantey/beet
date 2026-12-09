@@ -84,7 +84,7 @@
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
-                    "uri": "https://beet.org/blog/atproto-isnt-malleable-yet"
+                    "uri": "https://beetmania.beet.org/blog/atproto-isnt-malleable-yet"
                   }
                 ],
                 "index": {

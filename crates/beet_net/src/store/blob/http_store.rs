@@ -8,7 +8,7 @@ use bytes::Bytes;
 /// A store published over http, read-only: a site's package store as its
 /// `<ServePackage/>` serves it, read by the browser process the
 /// site's page boots and by a native process pulling the site into a terminal
-/// (`beet --package=https://beet.org/package --server=tui`).
+/// (`beet --package=https://beetmania.beet.org/package --server=tui`).
 ///
 /// Every key is fetched at `{base}/{key}` through [`Request::send`], so an
 /// origin-relative base (`http:package`) resolves against the page's origin in a
@@ -215,13 +215,13 @@ mod test {
 	#[beet_core::test]
 	fn builds_key_urls() {
 		HttpStore::from_uri(
-			&StoreUri::parse("https://beet.org/package").unwrap(),
+			&StoreUri::parse("https://beetmania.beet.org/package").unwrap(),
 		)
 		.unwrap()
 		.with_subdir(fwd_path!("docs"))
 		.url(&fwd_path!("a/b.md"))
 		.to_string()
-		.xpect_eq("https://beet.org/package/docs/a/b.md");
+		.xpect_eq("https://beetmania.beet.org/package/docs/a/b.md");
 		// an origin-relative mount is a rooted path, resolved by the transport
 		HttpStore::from_uri(&StoreUri::parse("http:package").unwrap())
 			.unwrap()
@@ -238,7 +238,7 @@ mod test {
 	/// The store is read-only: a write names the store fork as the way to write.
 	#[beet_core::test]
 	async fn writes_are_refused() {
-		HttpStore::new("https://beet.org/package")
+		HttpStore::new("https://beetmania.beet.org/package")
 			.insert(&fwd_path!("a.txt"), bytes::Bytes::from_static(b"hi"))
 			.await
 			.unwrap_err()

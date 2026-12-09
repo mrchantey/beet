@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
 	<channel>
-		<title>The Full Moon Harvest</title>
-		<link>https://beet.org/blog</link>
-		<description>A person-centered OS for homegrown tech</description>
+		<title>The Beetmania Almanac</title>
+		<link>https://beetmania.beet.org/blog</link>
+		<description>Recipes, growing guides and gentle warnings for people who love beets</description>
 		<item>
 			<title>ECS Router</title>
-			<link>https://beet.org/blog/ecs-router</link>
-			<guid isPermaLink="true">https://beet.org/blog/ecs-router</guid>
+			<link>https://beetmania.beet.org/blog/ecs-router</link>
+			<guid isPermaLink="true">https://beetmania.beet.org/blog/ecs-router</guid>
 			<pubDate>Sat, 09 Aug 2025 00:00:00 GMT</pubDate>
 			<description>all about ECS Router</description>
-			<author>Pete Hayman</author>
+			<author>Beet Lover</author>
 		</item>
 	</channel>
 </rss>

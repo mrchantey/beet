@@ -1301,9 +1301,9 @@ mod test {
 		let mut world =
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(PackageConfig {
-			title: "Beet".into(),
-			description: "A person-centered OS for homegrown tech".into(),
-			homepage: Some(Url::coerce("https://beet.org")),
+			title: "Beetmania".into(),
+			description: "Recipes, growing guides and gentle warnings for people who love beets".into(),
+			homepage: Some(Url::coerce("https://beetmania.beet.org")),
 			..default()
 		});
 		world
@@ -1720,7 +1720,7 @@ mod test {
 		};
 		let (credit, credited) = svg(
 			DocMeta {
-				authors: vec!["Pete Hayman".into()],
+				authors: vec!["Beet Lover".into()],
 				created: Date::parse("2026-11-21").ok(),
 				..default()
 			},
@@ -1730,8 +1730,8 @@ mod test {
 			}),
 		);
 		// the longest usual line holds one line of the narrow column
-		credit.xpect_eq(vec!["PETE HAYMAN · 21 NOVEMBER 2026".to_string()]);
-		let credit = baseline(&credited, "PETE HAYMAN · 21 NOVEMBER 2026");
+		credit.xpect_eq(vec!["BEET LOVER · 21 NOVEMBER 2026".to_string()]);
+		let credit = baseline(&credited, "BEET LOVER · 21 NOVEMBER 2026");
 		let described = baseline(&credited, "about it");
 		(baseline(&credited, "A Post") < credit && credit < described)
 			.xpect_true();
@@ -1808,14 +1808,14 @@ mod test {
 			&DocMeta {
 				title: Some("Beets!".into()),
 				description: Some("about beets".into()),
-				authors: vec!["Pete Hayman".into()],
+				authors: vec!["Beet Lover".into()],
 				created: Date::parse("2025-07-11").ok(),
 				..default()
 			},
 			&default(),
 		)
 		.alt()
-		.xpect_eq("Beets! Pete Hayman, 11 July 2025. about beets.");
+		.xpect_eq("Beets! Beet Lover, 11 July 2025. about beets.");
 	}
 
 	/// A long title wraps to three lines inside the column, the last

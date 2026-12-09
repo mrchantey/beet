@@ -1,13 +1,13 @@
 {
 	"thread": {
 		"post": {
-			"uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj22p",
+			"uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22p",
 			"cid": "bafyreihzukpzbnzrlnlrg4bweuercgc3r5tz6f37e6qr3n34rneslivaza",
 			"author": {
-				"did": "did:plc:vgxy56shhs3t3b2mu2avizjf",
-				"handle": "beet.org",
-				"displayName": "Beet",
-				"avatar": "https://cdn.bsky.app/img/avatar/plain/did:plc:vgxy56shhs3t3b2mu2avizjf/beet@jpeg",
+				"did": "did:plc:7bxw2ljdoqcny4rio7oiqsru",
+				"handle": "beetmania.beet.org",
+				"displayName": "Beetmania",
+				"avatar": "https://cdn.bsky.app/img/avatar/plain/did:plc:7bxw2ljdoqcny4rio7oiqsru/beet@jpeg",
 				"associated": { "chat": { "allowIncoming": "none" } },
 				"labels": [],
 				"createdAt": "2025-06-01T00:00:00.000Z"
@@ -48,10 +48,10 @@
 								"features": [
 									{
 										"$type": "app.bsky.richtext.facet#mention",
-										"did": "did:plc:vgxy56shhs3t3b2mu2avizjf"
+										"did": "did:plc:7bxw2ljdoqcny4rio7oiqsru"
 									}
 								],
-								"index": { "byteEnd": 9, "byteStart": 0 }
+								"index": { "byteEnd": 19, "byteStart": 0 }
 							},
 							{
 								"$type": "app.bsky.richtext.facet",
@@ -61,21 +61,21 @@
 										"uri": "https://bevy.org"
 									}
 								],
-								"index": { "byteEnd": 50, "byteStart": 34 }
+								"index": { "byteEnd": 60, "byteStart": 44 }
 							}
 						],
 						"langs": ["en"],
 						"reply": {
 							"parent": {
 								"cid": "bafyreihzukpzbnzrlnlrg4bweuercgc3r5tz6f37e6qr3n34rneslivaza",
-								"uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj22p"
+								"uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22p"
 							},
 							"root": {
 								"cid": "bafyreihzukpzbnzrlnlrg4bweuercgc3r5tz6f37e6qr3n34rneslivaza",
-								"uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj22p"
+								"uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22p"
 							}
 						},
-						"text": "@beet.org the second reply, about https://bevy.org\nand a second line"
+						"text": "@beetmania.beet.org the second reply, about https://bevy.org\nand a second line"
 					},
 					"bookmarkCount": 0,
 					"replyCount": 1,
@@ -88,12 +88,12 @@
 				"replies": [
 					{
 						"post": {
-							"uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj23c",
+							"uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj23c",
 							"cid": "bafyreihzukpzbnzrlnlrg4bweuercgc3r5tz6f37e6qr3n34rneslivaza",
 							"author": {
-								"did": "did:plc:vgxy56shhs3t3b2mu2avizjf",
-								"handle": "beet.org",
-								"displayName": "Beet",
+								"did": "did:plc:7bxw2ljdoqcny4rio7oiqsru",
+								"handle": "beetmania.beet.org",
+								"displayName": "Beetmania",
 								"labels": []
 							},
 							"record": {

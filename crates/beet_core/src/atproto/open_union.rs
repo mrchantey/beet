@@ -14,11 +14,11 @@ use crate::prelude::*;
 /// # use beet_core::prelude::*;
 /// let member = OpenUnion::new(
 /// 	nsid!("app.bsky.embed.external"),
-/// 	value!({ "uri": "https://beet.org" }),
+/// 	value!({ "uri": "https://beetmania.beet.org" }),
 /// )
 /// .unwrap();
 /// member.r#type().as_str().xpect_eq("app.bsky.embed.external");
-/// member.fields().get("uri").unwrap().as_str().unwrap().xpect_eq("https://beet.org");
+/// member.fields().get("uri").unwrap().as_str().unwrap().xpect_eq("https://beetmania.beet.org");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Reflect)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -108,7 +108,7 @@ mod test {
 
 	#[crate::test]
 	fn round_trips_a_member() {
-		let json = r#"{"$type":"app.bsky.embed.external","external":{"uri":"https://beet.org"}}"#;
+		let json = r#"{"$type":"app.bsky.embed.external","external":{"uri":"https://beetmania.beet.org"}}"#;
 		let member = MediaType::Json
 			.deserialize::<OpenUnion>(json.as_bytes())
 			.unwrap();
@@ -124,7 +124,7 @@ mod test {
 	#[crate::test]
 	fn refuses_a_member_without_a_type() {
 		MediaType::Json
-			.deserialize::<OpenUnion>(br#"{"uri":"https://beet.org"}"#)
+			.deserialize::<OpenUnion>(br#"{"uri":"https://beetmania.beet.org"}"#)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("$type");

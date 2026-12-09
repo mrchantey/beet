@@ -141,7 +141,7 @@ mod test {
 	#[beet_core::test]
 	async fn cuts_segments() {
 		let rich =
-			RichText::new("🤘 #bevy at https://beet.org !", async |_| {
+			RichText::new("🤘 #bevy at https://beetmania.beet.org !", async |_| {
 				bevybail!("no mentions")
 			})
 			.await
@@ -163,7 +163,7 @@ mod test {
 				("🤘 ", false),
 				("#bevy", true),
 				(" at ", false),
-				("https://beet.org", true),
+				("https://beetmania.beet.org", true),
 				(" !", false),
 			]);
 	}
@@ -175,7 +175,7 @@ mod test {
 		let pds = Pds::temp();
 		let post = async || {
 			let rich =
-				RichText::new("🤘 #bevy at https://beet.org", async |_| {
+				RichText::new("🤘 #bevy at https://beetmania.beet.org", async |_| {
 					bevybail!("no mentions")
 				})
 				.await

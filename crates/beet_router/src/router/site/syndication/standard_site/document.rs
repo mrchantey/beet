@@ -193,7 +193,7 @@ mod test {
 	/// The listed pages beneath the fixture site's `blog` route, through the
 	/// walk the syndication routes share.
 	fn blog_pages() -> Vec<SyndicationPage> {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		spawn_syndication_router(&mut world, rsx! {
 			<Route path="blog"><RssFeed/></Route>
 		});
@@ -249,13 +249,13 @@ mod test {
 			route: Entity::PLACEHOLDER,
 		};
 		let author = AtprotoAccount::new(
-			"pete.beet.org",
-			Did::parse("did:plc:hnv7bd4gtxrf7iigjo22qukp").unwrap(),
-			"Pete Hayman",
+			"beetlover.beet.org",
+			Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
+			"Beet Lover",
 		);
 		let post = StrongRef::new(
 			AtUri::parse(
-				"at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj22n",
+				"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22n",
 			)
 			.unwrap(),
 			Cid::parse(

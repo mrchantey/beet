@@ -193,7 +193,7 @@ fn add_strings(table: &mut Table) {
 	// a url is authored as the string it displays as, and the strict
 	// `Url::parse` is what makes a control character in a frontmatter
 	// `image_url` a loud error rather than a url nobody meant.
-	table.add_hinted("a url, eg \"https://beet.org/blog\"", |value: &Value| {
+	table.add_hinted("a url, eg \"https://beetmania.beet.org/blog\"", |value: &Value| {
 		match value {
 			Value::Str(string) => Url::parse(string.as_str()).map(Some),
 			_ => Ok(None),
@@ -202,7 +202,7 @@ fn add_strings(table: &mut Table) {
 	// a uri is held verbatim, so only a malformed one (no scheme, whitespace)
 	// is refused
 	table.add_hinted(
-		"an absolute uri, eg \"https://beet.org\"",
+		"an absolute uri, eg \"https://beetmania.beet.org\"",
 		|value: &Value| match value {
 			Value::Str(string) => Uri::parse(string).map(Some),
 			_ => Ok(None),
@@ -247,7 +247,7 @@ fn add_package_names(table: &mut Table) {
 		.add_parsed::<RuntimeName>("a runtime name, eg \"beet-ui\"")
 		.add_parsed::<Platform>("a platform, eg \"browser\"")
 		.add_parsed::<PackageAddress>(
-			"a package address, eg \"@beet.org/site\"",
+			"a package address, eg \"@beetmania.beet.org/site\"",
 		);
 }
 

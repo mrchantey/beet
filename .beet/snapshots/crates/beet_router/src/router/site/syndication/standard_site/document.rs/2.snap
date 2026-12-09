@@ -2,7 +2,7 @@
   "$type": "site.standard.document",
   "bskyPostRef": {
     "cid": "bafyreihzukpzbnzrlnlrg4bweuercgc3r5tz6f37e6qr3n34rneslivaza",
-    "uri": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/app.bsky.feed.post/3mw72aaeuj22n"
+    "uri": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/app.bsky.feed.post/3mw72aaeuj22n"
   },
   "content": {
     "$type": "pub.leaflet.content",
@@ -10,8 +10,8 @@
   },
   "contributors": [
     {
-      "did": "did:plc:hnv7bd4gtxrf7iigjo22qukp",
-      "displayName": "Pete Hayman",
+      "did": "did:plc:xfhml5eyathkdgloyiresv4d",
+      "displayName": "Beet Lover",
       "role": "author"
     }
   ],
@@ -34,7 +34,7 @@
   },
   "path": "/full-stack-bevy",
   "publishedAt": "2025-07-11T00:00:00.000Z",
-  "site": "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3mw72aaeuj22n",
+  "site": "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3mw72aaeuj22n",
   "tags": [
     "bevy",
     "web"

@@ -259,10 +259,10 @@ mod tests {
 		// inline flow wraps around the link's painted columns as OSC-8.
 		let out = FlexBuffer::render_oneshot(
 			40,
-			rsx! { <p>"See "<a href="https://beet.org">"the docs"</a>"."</p> },
+			rsx! { <p>"See "<a href="https://beetmania.beet.org">"the docs"</a>"."</p> },
 		);
 		out.as_str()
-			.xpect_contains("\x1b]8;;https://beet.org\x1b\\")
+			.xpect_contains("\x1b]8;;https://beetmania.beet.org\x1b\\")
 			.xpect_contains("the docs")
 			.xpect_contains("\x1b]8;;\x1b\\");
 	}

@@ -519,7 +519,7 @@ fn router_binding_resolves_lazily() {
 		.register::<SiteBrand>();
 	let router = world
 		.spawn((Router, SiteBrand {
-			name: "Beet".into(),
+			name: "Beetmania".into(),
 		}))
 		.id();
 	// built detached (the per-request layout pattern): the binding stays silent
@@ -535,5 +535,5 @@ fn router_binding_resolves_lazily() {
 	// attaching beneath the router picks the binding up
 	world.entity_mut(holder).insert(ChildOf(router));
 	world.update_local();
-	text_value(&world, span).xpect_eq(Value::Str("Beet".into()));
+	text_value(&world, span).xpect_eq(Value::Str("Beetmania".into()));
 }

@@ -717,7 +717,7 @@ required-features = ["net", "ui", "ureq", "rustls-tls"]
 [[example]]
 name = "bsx_rsx_match"
 path = "examples/ui/bsx_rsx_match.rs"
-required-features = ["template"]
+required-features = ["template", "bsx"]
 
 [[example]]
 name = "bsx_bindings"

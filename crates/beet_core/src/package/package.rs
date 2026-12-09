@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 /// ```html
 /// <Package name="todos" version="0.1.0">
 /// 	<Export name="." path="widgets/"/>
-/// 	<Dependency package="@beet.org/widgets@0.1"/>
+/// 	<Dependency package="@beetmania.beet.org/widgets@0.1"/>
 /// 	<Import name="." from="widgets"/>
 /// </Package>
 /// ```
@@ -443,10 +443,10 @@ impl ExportedNames {
 /// dependency and a publish a dependency on an unpublished release.
 ///
 /// ```html
-/// <Dependency package="@beet.org/widgets@0.1"/>
+/// <Dependency package="@beetmania.beet.org/widgets@0.1"/>
 /// <Dependency alias="ui" path="../widgets"/>
-/// <Dependency package="@beet.org/widgets@0.1" path="../widgets"/>
-/// <Dependency package="@beet.org/runtimes@0.1" runtime_priority=true/>
+/// <Dependency package="@beetmania.beet.org/widgets@0.1" path="../widgets"/>
+/// <Dependency package="@beetmania.beet.org/runtimes@0.1" runtime_priority=true/>
 /// ```
 #[derive(
 	Debug,

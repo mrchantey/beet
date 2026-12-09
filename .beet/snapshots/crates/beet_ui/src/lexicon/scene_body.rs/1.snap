@@ -50,7 +50,7 @@
     "12": {
       "beet_core::types::snippet::attribute::Attribute": "href",
       "beet_core::types::snippet::attribute::AttributeOf": "11",
-      "beet_core::types::value::value::Value": "https://beet.org/docs"
+      "beet_core::types::value::value::Value": "https://beetmania.beet.org/docs"
     },
     "13": {
       "beet_core::types::value::value::Value": "a link",

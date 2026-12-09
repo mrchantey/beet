@@ -534,5 +534,5 @@ mod test_loopback {
 #[allow(dead_code)]
 fn send_is_send() {
 	fn assert_send(_: impl Send) {}
-	assert_send(Request::get("https://beet.org").send());
+	assert_send(Request::get("https://beetmania.beet.org").send());
 }

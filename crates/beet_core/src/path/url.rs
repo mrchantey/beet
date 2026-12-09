@@ -822,7 +822,7 @@ impl core::fmt::Display for Url {
 }
 
 /// A url's serde form is the string it displays as, so a scene, a frontmatter
-/// block and a json payload all carry `"https://beet.org/blog"` rather than a
+/// block and a json payload all carry `"https://beetmania.beet.org/blog"` rather than a
 /// struct nobody authored.
 #[cfg(feature = "serde")]
 impl serde::Serialize for Url {
@@ -1127,7 +1127,7 @@ mod test {
 	fn tracks_rootedness() {
 		Url::coerce("/blog/post-1").is_rooted().xpect_true();
 		Url::coerce("blog/post-1").is_rooted().xpect_false();
-		Url::coerce("https://beet.org/blog")
+		Url::coerce("https://beetmania.beet.org/blog")
 			.is_rooted()
 			.xpect_true();
 		// ..and it survives the round trip in both directions
@@ -1268,11 +1268,11 @@ mod test {
 			.to_string()
 			.xpect_contains("control character");
 		// `parse_absolute` additionally demands a scheme and a host
-		Url::parse_absolute("https://beet.org/blog")
+		Url::parse_absolute("https://beetmania.beet.org/blog")
 			.unwrap()
 			.is_external()
 			.xpect_true();
-		for relative in ["/blog", "blog", "beet.org/blog"] {
+		for relative in ["/blog", "blog", "beetmania.beet.org/blog"] {
 			Url::parse_absolute(relative)
 				.unwrap_err()
 				.to_string()
@@ -1300,18 +1300,18 @@ mod test {
 	/// replaces, and a relative one merges beside the base's last segment.
 	#[crate::test]
 	fn resolves_references() {
-		let base = Url::coerce("https://beet.org/docs/intro?stale=1");
+		let base = Url::coerce("https://beetmania.beet.org/docs/intro?stale=1");
 		let join = |href: &str| base.join(Url::coerce(href)).to_string();
-		join("next").xpect_eq("https://beet.org/docs/next");
-		join("/blog").xpect_eq("https://beet.org/blog");
-		join("../blog/x").xpect_eq("https://beet.org/blog/x");
-		join("./sibling").xpect_eq("https://beet.org/docs/sibling");
+		join("next").xpect_eq("https://beetmania.beet.org/docs/next");
+		join("/blog").xpect_eq("https://beetmania.beet.org/blog");
+		join("../blog/x").xpect_eq("https://beetmania.beet.org/blog/x");
+		join("./sibling").xpect_eq("https://beetmania.beet.org/docs/sibling");
 		join("https://other.example/x").xpect_eq("https://other.example/x");
 		// the base's query does not leak onto the resolved reference
-		join("next?fresh=1").xpect_eq("https://beet.org/docs/next?fresh=1");
+		join("next?fresh=1").xpect_eq("https://beetmania.beet.org/docs/next?fresh=1");
 		// an empty path keeps the base path, and its query unless replaced
-		join("#top").xpect_eq("https://beet.org/docs/intro?stale=1#top");
-		join("?fresh=1").xpect_eq("https://beet.org/docs/intro?fresh=1");
+		join("#top").xpect_eq("https://beetmania.beet.org/docs/intro?stale=1#top");
+		join("?fresh=1").xpect_eq("https://beetmania.beet.org/docs/intro?fresh=1");
 		// a slashed base is a directory, so a reference resolves inside it
 		Url::coerce("/docs/")
 			.join(Url::coerce("next/"))
@@ -1323,23 +1323,23 @@ mod test {
 	/// `/blog`, while the root and an empty path never carry one.
 	#[crate::test]
 	fn keeps_trailing_slash() {
-		let slashed = Url::coerce("https://beet.org/blog/foo/?q=1");
+		let slashed = Url::coerce("https://beetmania.beet.org/blog/foo/?q=1");
 		slashed.has_trailing_slash().xpect_true();
 		slashed.path().xpect_eq(["blog", "foo"]);
 		slashed
 			.to_string()
-			.xpect_eq("https://beet.org/blog/foo/?q=1");
-		(slashed == Url::coerce("https://beet.org/blog/foo?q=1")).xpect_false();
+			.xpect_eq("https://beetmania.beet.org/blog/foo/?q=1");
+		(slashed == Url::coerce("https://beetmania.beet.org/blog/foo?q=1")).xpect_false();
 		slashed
 			.clone()
 			.with_trailing_slash(false)
 			.to_string()
-			.xpect_eq("https://beet.org/blog/foo?q=1");
+			.xpect_eq("https://beetmania.beet.org/blog/foo?q=1");
 		slashed
 			.push("bar")
 			.to_string()
-			.xpect_eq("https://beet.org/blog/foo/bar?q=1");
-		for unslashed in ["/", "//", "https://beet.org/", "/blog"] {
+			.xpect_eq("https://beetmania.beet.org/blog/foo/bar?q=1");
+		for unslashed in ["/", "//", "https://beetmania.beet.org/", "/blog"] {
 			Url::coerce(unslashed).has_trailing_slash().xpect_false();
 		}
 		Url::default()

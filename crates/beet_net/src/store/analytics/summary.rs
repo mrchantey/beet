@@ -375,8 +375,8 @@ mod test {
 	#[beet_core::test]
 	fn splits_broken_links_from_probes() {
 		let summary = AnalyticsSummary::from_events(&[
-			request("/docs/typo", 404, Some("https://beet.org/docs")),
-			request("/docs/typo", 404, Some("https://beet.org/docs")),
+			request("/docs/typo", 404, Some("https://beetmania.beet.org/docs")),
+			request("/docs/typo", 404, Some("https://beetmania.beet.org/docs")),
 			request("/wp-login.php", 404, None),
 			request("/.env", 404, None),
 			// a served page is neither
@@ -397,7 +397,7 @@ mod test {
 		let events = [
 			page_view("2026-08-01", "/", 12_000),
 			page_view("2026-08-01", "/docs", 45_000),
-			request("/docs/typo", 404, Some("https://beet.org/")),
+			request("/docs/typo", 404, Some("https://beetmania.beet.org/")),
 		];
 		let raw = AnalyticsSummary::from_events(&events);
 		let aggregated = AnalyticsSummary::from_rollups(

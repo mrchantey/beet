@@ -179,8 +179,8 @@ pub(crate) mod test_fixtures {
 	pub fn syndication_world(homepage: Option<&str>) -> World {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(PackageConfig {
-			title: "Beet".into(),
-			description: "A person-centered OS for homegrown tech".into(),
+			title: "Beetmania".into(),
+			description: "Recipes, growing guides and gentle warnings for people who love beets".into(),
 			homepage: homepage.map(Url::coerce),
 			..default()
 		});
@@ -210,7 +210,7 @@ pub(crate) mod test_fixtures {
 		DocMeta {
 			title: Some(title.into()),
 			description: Some(format!("all about {title}")),
-			authors: vec!["Pete Hayman".into()],
+			authors: vec!["Beet Lover".into()],
 			created: Date::parse(created).ok(),
 			..default()
 		}
@@ -236,7 +236,7 @@ pub(crate) mod test_fixtures {
 		let root = world
 			.spawn((Router, router, children![
 				page("", DocMeta {
-					title: Some("Beet".into()),
+					title: Some("Beetmania".into()),
 					..default()
 				}),
 				page("blog", DocMeta {
@@ -301,7 +301,7 @@ pub(crate) mod test_fixtures {
 				Layout::document(fwd_path!("FixtureLayout.bsx")),
 				children![
 					page("", DocMeta {
-						title: Some("Beet".into()),
+						title: Some("Beetmania".into()),
 						..default()
 					}),
 					(

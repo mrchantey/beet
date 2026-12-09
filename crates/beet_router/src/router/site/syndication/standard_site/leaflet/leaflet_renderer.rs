@@ -880,8 +880,8 @@ mod test {
 		world
 	}
 
-	/// A world rendering to Leaflet, its site at `https://beet.org`.
-	fn world() -> World { world_at(Some("https://beet.org")) }
+	/// A world rendering to Leaflet, its site at `https://beetmania.beet.org`.
+	fn world() -> World { world_at(Some("https://beetmania.beet.org")) }
 
 	/// The tree at `root` as Leaflet's content, answering a request for
 	/// `/blog/post`.
@@ -946,7 +946,7 @@ mod test {
 	#[beet_core::test]
 	fn inline_markup_is_facets() {
 		let blocks = render(rsx! {
-			<p>"Grüße "<strong>"bold "<em>"both"</em></strong>" "<code>"code"</code>" "<a href="https://beet.org">"link"</a>"."</p>
+			<p>"Grüße "<strong>"bold "<em>"both"</em></strong>" "<code>"code"</code>" "<a href="https://beetmania.beet.org">"link"</a>"."</p>
 		});
 		let block = blocks.get_index(0).unwrap();
 		block
@@ -958,7 +958,7 @@ mod test {
 				{"index":{"byteStart":13,"byteEnd":17},"features":[{"$type":"pub.leaflet.richtext.facet#italic"}]},
 				{"index":{"byteStart":8,"byteEnd":17},"features":[{"$type":"pub.leaflet.richtext.facet#bold"}]},
 				{"index":{"byteStart":18,"byteEnd":22},"features":[{"$type":"pub.leaflet.richtext.facet#code"}]},
-				{"index":{"byteStart":23,"byteEnd":27},"features":[{"$type":"pub.leaflet.richtext.facet#link","uri":"https://beet.org"}]}
+				{"index":{"byteStart":23,"byteEnd":27},"features":[{"$type":"pub.leaflet.richtext.facet#link","uri":"https://beetmania.beet.org"}]}
 			]"#,
 		));
 	}
@@ -1013,7 +1013,7 @@ mod test {
 			.and_then(|facet| facet.get("features"))
 			.and_then(|features| features.get_index(0))
 			.and_then(|feature| feature.get("uri"))
-			.xpect_eq(Some(&Value::from("https://beet.org/docs")));
+			.xpect_eq(Some(&Value::from("https://beetmania.beet.org/docs")));
 		let mut world = world_at(None);
 		let root = world.spawn(link()).id();
 		leaflet(&mut world, root)
@@ -1106,7 +1106,7 @@ mod test {
 			.map(|(entity, _, _)| entity)
 			.unwrap();
 		let blob = InlineBlob::new(
-			Url::parse("https://beet.org/blog/fetched.png").unwrap(),
+			Url::parse("https://beetmania.beet.org/blog/fetched.png").unwrap(),
 			MediaBytes::new(MediaType::Png, png(1448, 1074)),
 		);
 		world.entity_mut(fetched).insert(blob.clone());
@@ -1115,7 +1115,7 @@ mod test {
 			{"$type": "pub.leaflet.blocks.text", "plaintext": "Before"},
 			{"$type": "pub.leaflet.blocks.image", "image": blob_ref, "alt": "Fetched", "aspectRatio": {"width": 1448, "height": 1074}},
 			{"$type": "pub.leaflet.blocks.text", "plaintext": "after."},
-			{"$type": "pub.leaflet.blocks.website", "src": "https://beet.org/linked.png", "title": "Linked"}
+			{"$type": "pub.leaflet.blocks.website", "src": "https://beetmania.beet.org/linked.png", "title": "Linked"}
 		]));
 	}
 
@@ -1209,7 +1209,7 @@ mod test {
 		not(target_arch = "wasm32")
 	))]
 	async fn blog_post(slug: &'static str) -> String {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		// the posts copied into a package of their own, never compiled where
 		// the site keeps them
 		let blog = BlobStore::new(FsStore::new(

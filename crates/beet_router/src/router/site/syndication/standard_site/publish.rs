@@ -247,7 +247,7 @@ mod test {
 				.await
 				.unwrap();
 		}
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = world
 			.spawn((Router::with_defaults(), store, children![
 				ServeBlobs {
@@ -411,7 +411,7 @@ mod test {
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn links_the_scene_record_of_a_package_page() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = test_package::load_files(&mut world, &[
 			("main.bsx", "<Router><RoutesDir/></Router>"),
 			(
@@ -552,7 +552,7 @@ mod test {
 	/// size, its content's and the budget, never truncated.
 	#[beet_core::test]
 	async fn refuses_a_document_over_the_budget() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = world
 			.spawn((Router::with_defaults(), children![
 				render_action::fixed_func_route("blog/full-stack-bevy", || {

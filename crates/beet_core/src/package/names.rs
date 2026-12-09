@@ -392,8 +392,8 @@ impl ChangeHash {
 /// my-package               a package on this account, its latest release
 /// my-package@0.1           a Cargo requirement, caret
 /// my-package#main          a branch's package record, for development
-/// @beet.org                beet.org's home package, the one its home record names
-/// @beet.org/foo-bar@0.1
+/// @beetmania.beet.org      beetmania.beet.org's home package, the one its home record names
+/// @beetmania.beet.org/foo-bar@0.1
 /// @did:plc:abc/foo-bar
 /// ```
 ///
@@ -403,9 +403,9 @@ impl ChangeHash {
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let address = PackageAddress::parse("@beet.org/foo-bar@0.1").unwrap();
+/// let address = PackageAddress::parse("@beetmania.beet.org/foo-bar@0.1").unwrap();
 /// let parts = address.parts();
-/// parts.account.unwrap().as_str().xpect_eq("beet.org");
+/// parts.account.unwrap().as_str().xpect_eq("beetmania.beet.org");
 /// parts.name.unwrap().as_str().xpect_eq("foo-bar");
 /// parts.requirement.unwrap().to_string().xpect_eq("^0.1");
 /// PackageAddress::parse("my-package#main").unwrap().parts().branch.unwrap()
@@ -498,13 +498,13 @@ mod test {
 			.unwrap()
 			.as_str()
 			.xpect_eq("my-package");
-		parts("@beet.org").name.xpect_none();
+		parts("@beetmania.beet.org").name.xpect_none();
 		parts("@did:plc:abc/foo-bar")
 			.account
 			.unwrap()
 			.as_str()
 			.xpect_eq("did:plc:abc");
-		PackageAddress::parse("@beet.org#main").unwrap_err();
+		PackageAddress::parse("@beetmania.beet.org#main").unwrap_err();
 		PackageAddress::parse("Bad").unwrap_err();
 	}
 }

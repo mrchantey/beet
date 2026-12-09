@@ -185,7 +185,7 @@ mod test {
 			DocMeta {
 				title: Some(title.into()),
 				description: Some(format!("about {title}")),
-				authors: vec!["Pete Hayman".into()],
+				authors: vec!["Beet Lover".into()],
 				created: Date::parse(created).ok(),
 				..default()
 			},
@@ -265,11 +265,11 @@ mod test {
 			),
 			(
 				"blog/1-full-stack-bevy.md",
-				"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"the first one\"\ncreated = \"2025-07-11\"\nauthors = [\"Pete Hayman\"]\n\n[RouteMeta]\nslug = \"full-stack-bevy\"\n+++\n\n# One",
+				"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"the first one\"\ncreated = \"2025-07-11\"\nauthors = [\"Beet Lover\"]\n\n[RouteMeta]\nslug = \"full-stack-bevy\"\n+++\n\n# One",
 			),
 			(
 				"blog/2-ecs-router.md",
-				"+++\ntitle = \"ECS Router\"\ndescription = \"the second one\"\ncreated = \"2025-08-09\"\nauthors = [\"Pete Hayman\"]\n\n[RouteMeta]\nslug = \"ecs-router\"\n+++\n\n# Two",
+				"+++\ntitle = \"ECS Router\"\ndescription = \"the second one\"\ncreated = \"2025-08-09\"\nauthors = [\"Beet Lover\"]\n\n[RouteMeta]\nslug = \"ecs-router\"\n+++\n\n# Two",
 			),
 		])
 		.await;

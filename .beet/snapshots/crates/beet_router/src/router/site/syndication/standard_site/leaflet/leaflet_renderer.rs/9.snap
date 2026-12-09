@@ -24,7 +24,7 @@
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
-                    "uri": "https://beet.org/blog/its-all-been-done-before"
+                    "uri": "https://beetmania.beet.org/blog/its-all-been-done-before"
                   }
                 ],
                 "index": {

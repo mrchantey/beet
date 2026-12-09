@@ -58,7 +58,7 @@ impl DidResolver {
 pub struct DidDocument {
 	/// The did this document describes.
 	pub id: Did,
-	/// The names the account claims, ie `at://pete.beet.org`.
+	/// The names the account claims, ie `at://beetlover.beet.org`.
 	#[serde(default, rename = "alsoKnownAs")]
 	pub also_known_as: Vec<SmolStr>,
 	/// The keys the account names: its `#atproto` signing key, and the
@@ -139,7 +139,7 @@ impl DidDocument {
 			.xmap(DidKey::from_multibase)
 	}
 
-	/// The handle this account claims, ie `pete.beet.org`.
+	/// The handle this account claims, ie `beetlover.beet.org`.
 	pub fn handle(&self) -> Option<&str> {
 		self.also_known_as
 			.iter()
@@ -331,13 +331,13 @@ mod test {
 	#[beet_core::test]
 	fn reads_a_did_document() {
 		let document = json_ext::from_str::<DidDocument>(
-			r##"{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:plc:hnv7bd4gtxrf7iigjo22qukp","alsoKnownAs":["at://pete.beet.org"],"verificationMethod":[],"service":[{"id":"#atproto_pds","type":"AtprotoPersonalDataServer","serviceEndpoint":"https://cordyceps.us-west.host.bsky.network"}]}"##,
+			r##"{"@context":["https://www.w3.org/ns/did/v1"],"id":"did:plc:xfhml5eyathkdgloyiresv4d","alsoKnownAs":["at://beetlover.beet.org"],"verificationMethod":[],"service":[{"id":"#atproto_pds","type":"AtprotoPersonalDataServer","serviceEndpoint":"https://cordyceps.us-west.host.bsky.network"}]}"##,
 		)
 		.unwrap();
 		document
 			.pds_endpoint()
 			.unwrap()
 			.xpect_eq("https://cordyceps.us-west.host.bsky.network");
-		document.handle().xpect_eq(Some("pete.beet.org"));
+		document.handle().xpect_eq(Some("beetlover.beet.org"));
 	}
 }

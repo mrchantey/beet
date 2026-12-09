@@ -34,7 +34,7 @@ pub struct PackageConfig {
 	/// the package record its entry links, the release a deploy picked or
 	/// the `<Package version>` a source launch compiled.
 	pub version: SmolStr,
-	/// The site's origin, ie `https://beet.org`, usually set via
+	/// The site's origin, ie `https://beetmania.beet.org`, usually set via
 	/// `CARGO_PKG_HOMEPAGE` in [`pkg_config!`]. The base every absolute url the
 	/// app publishes is resolved against (see
 	/// [`absolute_url`](Self::absolute_url)).
@@ -79,7 +79,7 @@ impl PackageConfig {
 	pub fn app_name(&self) -> &str { &self.app_name }
 
 	/// A route path as an absolute url under [`homepage`](Self::homepage), eg
-	/// `blog/ecs-router` -> `https://beet.org/blog/ecs-router`.
+	/// `blog/ecs-router` -> `https://beetmania.beet.org/blog/ecs-router`.
 	///
 	/// # Errors
 	/// Errors when `homepage` is unset, or names no origin to resolve against.
@@ -158,15 +158,15 @@ mod test {
 	#[crate::test]
 	fn joins_absolute_urls() {
 		let config = PackageConfig {
-			homepage: Some("https://beet.org/".into()),
+			homepage: Some("https://beetmania.beet.org/".into()),
 			..default()
 		};
 		let url = |path: &str| config.absolute_url(path).unwrap().to_string();
-		url("blog/ecs-router").xpect_eq("https://beet.org/blog/ecs-router");
-		url("/blog/ecs-router").xpect_eq("https://beet.org/blog/ecs-router");
+		url("blog/ecs-router").xpect_eq("https://beetmania.beet.org/blog/ecs-router");
+		url("/blog/ecs-router").xpect_eq("https://beetmania.beet.org/blog/ecs-router");
 		// the root path is the origin itself, with its trailing slash
-		url("").xpect_eq("https://beet.org/");
-		url("/").xpect_eq("https://beet.org/");
+		url("").xpect_eq("https://beetmania.beet.org/");
+		url("/").xpect_eq("https://beetmania.beet.org/");
 		PackageConfig::default()
 			.absolute_url("blog")
 			.unwrap_err()

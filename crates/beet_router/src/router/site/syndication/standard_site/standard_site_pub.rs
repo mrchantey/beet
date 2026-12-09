@@ -10,7 +10,7 @@ use beet_net::prelude::*;
 ///
 /// ```html
 /// <StandardSitePub {AccountRef($beet_org)} path="blog"
-/// 	name="The Full Moon Harvest"/>
+/// 	name="The Beetmania Almanac"/>
 /// ```
 ///
 /// Declared at the root of its [`Router`]'s url space, beside `<Sitemap/>`,

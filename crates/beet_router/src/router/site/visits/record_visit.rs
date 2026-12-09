@@ -408,7 +408,7 @@ mod test {
 			),
 			(
 				load(token, "/", None)
-					.with_header_raw("host", "beet.org")
+					.with_header_raw("host", "beetmania.beet.org")
 					.with_header_raw("origin", "https://elsewhere.example"),
 				StatusCode::FORBIDDEN,
 			),

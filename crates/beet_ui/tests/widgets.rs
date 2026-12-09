@@ -135,7 +135,7 @@ fn head_prefers_doc_metadata() {
 		description: Some("routing as a tree of entities".into()),
 		created: Date::parse("2025-08-09").ok(),
 		updated: Date::parse("2025-09-01").ok(),
-		authors: vec!["Pete Hayman".into()],
+		authors: vec!["Beet Lover".into()],
 		video_url: Some("https://youtu.be/7koepBSRoUI".into()),
 		..default()
 	};
@@ -166,7 +166,7 @@ fn head_prefers_doc_metadata() {
 		.xpect_contains(
 			r#"property="article:modified_time" content="2025-09-01T00:00:00.000Z""#,
 		)
-		.xpect_contains(r#"property="article:author" content="Pete Hayman""#)
+		.xpect_contains(r#"property="article:author" content="Beet Lover""#)
 		// the companion video's poster frame is the social card, with no
 		// `image_url` frontmatter at all
 		.xpect_contains(
@@ -180,7 +180,7 @@ fn head_prefers_doc_metadata() {
 		.xpect_contains(r#""headline":"ECS Router""#)
 		.xpect_contains(r#""datePublished":"2025-08-09T00:00:00.000Z""#)
 		.xpect_contains(r#""dateModified":"2025-09-01T00:00:00.000Z""#)
-		.xpect_contains(r#""author":{"@type":"Person","name":"Pete Hayman"}"#)
+		.xpect_contains(r#""author":{"@type":"Person","name":"Beet Lover"}"#)
 		.xpect_contains(r#""publisher":{"@type":"Organization","name":"Beet UI"}"#)
 		.xnot()
 		.xpect_contains(r#"name="robots""#);

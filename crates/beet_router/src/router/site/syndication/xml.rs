@@ -43,8 +43,8 @@ mod test {
 
 	#[beet_core::test]
 	fn writes_elements() {
-		element(1, "loc", "https://beet.org/a&b")
-			.xpect_eq("\t<loc>https://beet.org/a&amp;b</loc>\n".to_string());
+		element(1, "loc", "https://beetmania.beet.org/a&b")
+			.xpect_eq("\t<loc>https://beetmania.beet.org/a&amp;b</loc>\n".to_string());
 		element_opt(2, "author", None::<&str>).xpect_eq(String::new());
 		element_opt(0, "author", Some("Pete"))
 			.xpect_eq("<author>Pete</author>\n".to_string());

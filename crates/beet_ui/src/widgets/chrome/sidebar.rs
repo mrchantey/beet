@@ -439,7 +439,7 @@ mod test {
 	}
 
 	/// The menu button is responsive on the terminal exactly like the web:
-	/// hidden above the collapse breakpoint (90 columns), shown below it — and
+	/// hidden above the collapse breakpoint (90 columns), shown below it, and
 	/// with the terminal's wide `三` glyph, never the web's svg. Rendered beside a sibling so the wide case distinguishes "hidden"
 	/// from "empty buffer".
 	#[beet_core::test]

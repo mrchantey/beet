@@ -175,10 +175,10 @@ mod test {
 	/// A post view as the AppView serves it: every required key plus the
 	/// optional display name and counters.
 	const POST_VIEW: &str = r#"{
-		"uri": "at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3l3qo2vutsw2b",
+		"uri": "at://did:plc:xfhml5eyathkdgloyiresv4d/app.bsky.feed.post/3l3qo2vutsw2b",
 		"cid": "bafyreihzukpzbnzrlnlrg4bweuercgc3r5tz6f37e6qr3n34rneslivaza",
 		"author": {
-			"did": "did:plc:hnv7bd4gtxrf7iigjo22qukp",
+			"did": "did:plc:xfhml5eyathkdgloyiresv4d",
 			"handle": "alice.bsky.social",
 			"displayName": "Alice",
 			"avatar": "https://cdn.bsky.app/img/avatar/alice.jpg"
@@ -195,7 +195,7 @@ mod test {
 
 	fn uri(rkey: &str) -> AtUri {
 		AtUri::parse(&format!(
-			"at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/{rkey}"
+			"at://did:plc:xfhml5eyathkdgloyiresv4d/app.bsky.feed.post/{rkey}"
 		))
 		.unwrap()
 	}

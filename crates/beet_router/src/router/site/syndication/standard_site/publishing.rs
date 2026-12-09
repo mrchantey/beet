@@ -407,30 +407,30 @@ pub(super) mod test {
 	use std::sync::Arc;
 	use std::sync::Mutex;
 
-	/// The fixture site with its accounts' public repos: `beet` holds the
-	/// publication, `pete` authors every post and reposts its announcements.
+	/// The fixture site with its accounts' public repos: `beetmania` holds the
+	/// publication, `beetlover` authors every post and reposts its announcements.
 	pub struct Site {
 		pub world: World,
 		pub root: Entity,
 		pub publication: Entity,
 		pub store: BlobStore,
-		pub beet: Pds,
-		pub pete: Pds,
+		pub beetmania: Pds,
+		pub beetlover: Pds,
 	}
 
 	/// The social card of the fixture's dated post.
 	const CARD: &str = "assets/og/blog/full-stack-bevy.png";
 
 	impl Site {
-		/// The fixture site: its blog declared a publication of `beet.org`,
+		/// The fixture site: its blog declared a publication of `beetmania.beet.org`,
 		/// pages wearing a head linking their records, an icon set and a
 		/// social card derived into its store.
 		pub async fn new() -> Self {
-			let beet = EmulatorPds::new(
-				Did::parse("did:plc:vgxy56shhs3t3b2mu2avizjf").unwrap(),
+			let beetmania = EmulatorPds::new(
+				Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
 				BlobStore::temp(),
 			);
-			Self::with("https://beet.org", Pds::new(beet)).await
+			Self::with("https://beetmania.beet.org", Pds::new(beetmania)).await
 		}
 
 		/// [`Site::new`] at `homepage`, its publication in `publisher`.
@@ -461,25 +461,25 @@ pub(super) mod test {
 					Layout::document(fwd_path!("HeadLayout.bsx")),
 				),
 				rsx! {
-					<StandardSitePub path="blog" name="The Full Moon Harvest"/>
+					<StandardSitePub path="blog" name="The Beetmania Almanac"/>
 					{IconSet::new(fwd_path!("assets/logo/logo.png"))}
 					<SocialCards font="assets/fonts/Inter.ttf"/>
 					<Redirect path="blog/full-stack" redirect="/blog/full-stack-bevy"/>
 				},
 			);
-			let beet = world
+			let beetmania = world
 				.spawn(AtprotoAccount::new(
-					"beet.org",
+					"beetmania.beet.org",
 					publisher.did().clone(),
-					"Beet",
+					"Beetmania",
 				))
 				.id();
-			let pete = world
+			let beetlover = world
 				.spawn(
 					AtprotoAccount::new(
-						"pete.beet.org",
-						Did::parse("did:plc:hnv7bd4gtxrf7iigjo22qukp").unwrap(),
-						"Pete Hayman",
+						"beetlover.beet.org",
+						Did::parse("did:plc:xfhml5eyathkdgloyiresv4d").unwrap(),
+						"Beet Lover",
 					)
 					.with_auto_repost(true),
 				)
@@ -487,25 +487,25 @@ pub(super) mod test {
 			// the attach lands a network PDS first, which the fixture's
 			// replace
 			world.flush();
-			let pete_pds = Pds::new(EmulatorPds::new(
-				world.get::<AtprotoAccount>(pete).unwrap().did().clone(),
+			let beetlover_pds = Pds::new(EmulatorPds::new(
+				world.get::<AtprotoAccount>(beetlover).unwrap().did().clone(),
 				BlobStore::temp(),
 			));
-			world.entity_mut(beet).insert(publisher.clone());
-			world.entity_mut(pete).insert(pete_pds.clone());
+			world.entity_mut(beetmania).insert(publisher.clone());
+			world.entity_mut(beetlover).insert(beetlover_pds.clone());
 			let publication = world
 				.query_filtered::<Entity, With<StandardSitePub>>()
 				.single(&world)
 				.unwrap();
-			world.entity_mut(publication).insert(AccountRef(beet));
+			world.entity_mut(publication).insert(AccountRef(beetmania));
 			TemplatePending::settle_owned(&mut world).await;
 			Self {
 				world,
 				root,
 				publication,
 				store,
-				beet: publisher,
-				pete: pete_pds,
+				beetmania: publisher,
+				beetlover: beetlover_pds,
 			}
 		}
 
@@ -533,7 +533,7 @@ pub(super) mod test {
 			let projected = Arc::new(Mutex::new(None));
 			let (stash, pds, url) = (
 				projected.clone(),
-				self.beet.clone(),
+				self.beetmania.clone(),
 				Uri::parse(&self.publishing_url()).unwrap(),
 			);
 			let probe =
@@ -585,7 +585,7 @@ pub(super) mod test {
 		pub async fn documents(
 			&self,
 		) -> Vec<RecordEntry<StandardSiteDocument>> {
-			self.beet.list().await.unwrap()
+			self.beetmania.list().await.unwrap()
 		}
 
 		/// The document at `path`.
@@ -608,7 +608,7 @@ pub(super) mod test {
 				StandardSiteDocument::COLLECTION,
 				FeedPost::COLLECTION,
 			] {
-				for entry in self.beet.list_records(&collection).await.unwrap()
+				for entry in self.beetmania.list_records(&collection).await.unwrap()
 				{
 					versions.push(entry.strong_ref());
 				}
@@ -629,7 +629,7 @@ pub(super) mod test {
 		/// The posts announcing the publication's documents.
 		pub async fn posts(&self) -> Vec<RecordEntry<FeedPost>> {
 			let url = self.publishing_url();
-			self.beet
+			self.beetmania
 				.list::<FeedPost>()
 				.await
 				.unwrap()
@@ -648,15 +648,15 @@ pub(super) mod test {
 		pub async fn clean(&self) {
 			let url = Uri::parse(&self.publishing_url()).unwrap();
 			for post in self.posts().await {
-				self.beet
+				self.beetmania
 					.delete_record(&FeedPost::COLLECTION, post.rkey())
 					.await
 					.unwrap();
 			}
 			let records =
-				StandardSiteRecords::read(&self.beet, &url).await.unwrap();
+				StandardSiteRecords::read(&self.beetmania, &url).await.unwrap();
 			for entry in records.documents {
-				self.beet
+				self.beetmania
 					.delete_record(
 						&StandardSiteDocument::COLLECTION,
 						entry.rkey(),
@@ -665,7 +665,7 @@ pub(super) mod test {
 					.unwrap();
 			}
 			if let Some(entry) = records.publication {
-				self.beet
+				self.beetmania
 					.delete_record(
 						&StandardSitePublication::COLLECTION,
 						entry.rkey(),
@@ -693,7 +693,7 @@ pub(super) mod test {
 		let mut site = Site::new().await;
 		site.publish("--only=full-stack-bevy").await.unwrap();
 		let publication = site
-			.beet
+			.beetmania
 			.list::<StandardSitePublication>()
 			.await
 			.unwrap()
@@ -714,7 +714,7 @@ pub(super) mod test {
 		document.contributors[0]
 			.did
 			.as_str()
-			.xpect_eq("did:plc:hnv7bd4gtxrf7iigjo22qukp");
+			.xpect_eq("did:plc:xfhml5eyathkdgloyiresv4d");
 		// the public repo answers the post as a scene body, read with no registry
 		let content = document.content.clone().unwrap();
 		content.r#type().clone().xpect_eq(SceneBody::NSID);
@@ -746,7 +746,7 @@ pub(super) mod test {
 		site.world.entity_mut(site.root).insert(theme.clone());
 		site.world.flush();
 		site.publish("--only=full-stack-bevy").await.unwrap();
-		site.beet
+		site.beetmania
 			.list::<StandardSitePublication>()
 			.await
 			.unwrap()
@@ -789,7 +789,7 @@ pub(super) mod test {
 		let mut site = Site::new().await;
 		site.publish("--only=full-stack-bevy").await.unwrap();
 		let published = site.document("/full-stack-bevy").await;
-		site.beet
+		site.beetmania
 			.put(&Rkeyed::new(
 				published.rkey().clone(),
 				StandardSiteDocument {
@@ -818,7 +818,7 @@ pub(super) mod test {
 		site.publish("--only=full-stack-bevy").await.unwrap();
 		let published = site.document("/full-stack-bevy").await;
 		// published before the rename, at its old path
-		site.beet
+		site.beetmania
 			.put(&Rkeyed::new(
 				published.rkey().clone(),
 				StandardSiteDocument {
@@ -871,11 +871,11 @@ pub(super) mod test {
 	#[beet_core::test]
 	async fn refuses_before_reading_the_repo() {
 		let unreachable = XrpcPds::new(
-			Did::parse("did:plc:vgxy56shhs3t3b2mu2avizjf").unwrap(),
+			Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
 		)
 		.with_endpoint("http://127.0.0.1:9");
 		let mut site =
-			Site::with("https://beet.org", Pds::new(unreachable)).await;
+			Site::with("https://beetmania.beet.org", Pds::new(unreachable)).await;
 		site.publish("--only=wip --dry-run")
 			.await
 			.unwrap_err()
@@ -890,7 +890,7 @@ pub(super) mod test {
 		let mut site = Site::new().await;
 		site.publish("--all").await.unwrap();
 		let published = site.document("/ecs-router").await;
-		site.beet
+		site.beetmania
 			.put(&Rkeyed::new(Tid::now().into(), StandardSiteDocument {
 				path: Some("/gone".into()),
 				..published.value
@@ -951,7 +951,7 @@ pub(super) mod test {
 			.bsky_post_ref
 			.clone()
 			.xpect_eq(Some(post.clone()));
-		let reposts = site.pete.list::<FeedRepost>().await.unwrap();
+		let reposts = site.beetlover.list::<FeedRepost>().await.unwrap();
 		reposts.len().xpect_eq(1);
 		reposts[0].value.subject.clone().xpect_eq(post.clone());
 		str::from_utf8(&site.index().await.unwrap())
@@ -965,7 +965,7 @@ pub(super) mod test {
 		site.versions().await.xpect_eq(versions);
 		site.index().await.xpect_eq(index);
 		// interrupted after the post, before the document took it up
-		site.beet
+		site.beetmania
 			.put(&Rkeyed::new(
 				document.rkey().clone(),
 				StandardSiteDocument {
@@ -982,7 +982,7 @@ pub(super) mod test {
 			.value
 			.bsky_post_ref
 			.xpect_eq(Some(post));
-		site.pete
+		site.beetlover
 			.list::<FeedRepost>()
 			.await
 			.unwrap()
@@ -1066,7 +1066,7 @@ pub(super) mod test {
 		site.index().await.xpect_eq(committed.clone());
 		site.publish("").await.unwrap();
 		let url = Uri::parse(&site.publishing_url()).unwrap();
-		StandardSiteIndex::from_repo(&site.beet, &url)
+		StandardSiteIndex::from_repo(&site.beetmania, &url)
 			.await
 			.unwrap()
 			.xpect_eq(projected);
@@ -1081,7 +1081,7 @@ pub(super) mod test {
 			.await
 			.unwrap();
 		site.versions().await.xpect_empty();
-		site.pete.list::<FeedRepost>().await.unwrap().xpect_empty();
+		site.beetlover.list::<FeedRepost>().await.unwrap().xpect_empty();
 		site.index().await.xpect_none();
 	}
 }

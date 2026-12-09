@@ -10,10 +10,10 @@ use crate::prelude::*;
 ///
 /// ```
 /// # use beet_core::prelude::*;
-/// let did = Did::parse("did:plc:vgxy56shhs3t3b2mu2avizjf").unwrap();
+/// let did = Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap();
 /// did.method().xpect_eq(DidMethod::Plc);
-/// did.identifier().xpect_eq("vgxy56shhs3t3b2mu2avizjf");
-/// Did::parse("beet.org").unwrap_err();
+/// did.identifier().xpect_eq("7bxw2ljdoqcny4rio7oiqsru");
+/// Did::parse("beetmania.beet.org").unwrap_err();
 /// ```
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,

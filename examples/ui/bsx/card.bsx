@@ -1,5 +1,5 @@
 <article class="card">
-	<h1>Beet</h1>
-	<p>A person-centered OS for homegrown tech.</p>
+	<h1>Beetmania</h1>
+	<p>Recipes, growing guides and gentle warnings for people who love beets.</p>
 	<input type="text" name="email" placeholder="you@example.com"/>
 </article>

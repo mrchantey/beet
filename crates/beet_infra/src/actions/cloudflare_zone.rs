@@ -100,7 +100,7 @@ pub async fn CloudflareZoneSetup(
 ]))]
 pub async fn CloudflareApexRedirect(
 	/// Subdomain labels redirected to the zone apex, ie `www` for
-	/// `www.beet.org`.
+	/// `www.beetmania.beet.org`.
 	#[field]
 	aliases: Vec<SmolStr>,
 	cx: ActionContext<Request>,
@@ -343,20 +343,20 @@ mod test {
 	/// Each alias answers a `301` to the same path on the apex, query kept.
 	#[beet_core::test]
 	fn redirects_aliases_to_the_apex() {
-		redirect_rules(&CloudflareZone::new("beet.org", "zone"), &[
+		redirect_rules(&CloudflareZone::new("beetmania.beet.org", "zone"), &[
 			"www".into(),
 			"old".into(),
 		])
 		.xpect_eq(value!({
 			"rules": [{
 				"action": "redirect",
-				"expression": r#"http.host in {"www.beet.org" "old.beet.org"}"#,
-				"description": "apex aliases to beet.org",
+				"expression": r#"http.host in {"www.beetmania.beet.org" "old.beetmania.beet.org"}"#,
+				"description": "apex aliases to beetmania.beet.org",
 				"action_parameters": {
 					"from_value": {
 						"status_code": 301,
 						"target_url": {
-							"expression": r#"concat("https://beet.org", http.request.uri.path)"#,
+							"expression": r#"concat("https://beetmania.beet.org", http.request.uri.path)"#,
 						},
 						"preserve_query_string": true,
 					},
@@ -386,7 +386,7 @@ mod test {
 	/// No aliases converges to no rules, clearing any a deploy published.
 	#[beet_core::test]
 	fn no_aliases_clears_the_redirects() {
-		redirect_rules(&CloudflareZone::new("beet.org", "zone"), &[])
+		redirect_rules(&CloudflareZone::new("beetmania.beet.org", "zone"), &[])
 			.xpect_eq(value!({ "rules": [] }));
 	}
 }

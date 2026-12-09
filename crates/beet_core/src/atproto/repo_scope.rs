@@ -13,7 +13,7 @@ use crate::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// let space = SpaceRef::parse(
-/// 	"at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/todos",
+/// 	"at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package/todos",
 /// )
 /// .unwrap();
 /// space.key.as_str().xpect_eq("todos");
@@ -165,7 +165,7 @@ impl RepoScope {
 mod test {
 	use crate::prelude::*;
 
-	const SPACE: &str = "at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/todos";
+	const SPACE: &str = "at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package/todos";
 
 	#[crate::test]
 	fn round_trips_a_space() {
@@ -176,21 +176,21 @@ mod test {
 	#[crate::test]
 	fn refuses_other_forms() {
 		SpaceRef::parse(
-			"at://did:plc:vgxy56shhs3t3b2mu2avizjf/space/org.beet.space.package/todos",
+			"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/space/org.beet.space.package/todos",
 		)
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("at:space/");
-		SpaceRef::parse("at:space/beet.org/org.beet.space.package/todos")
+		SpaceRef::parse("at:space/beetmania.beet.org/org.beet.space.package/todos")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("not a did");
 		SpaceRef::parse(
-			"at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package",
+			"at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package",
 		)
 		.unwrap_err();
 		SpaceRef::parse(
-			"at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/a b",
+			"at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package/a b",
 		)
 		.unwrap_err()
 		.to_string()

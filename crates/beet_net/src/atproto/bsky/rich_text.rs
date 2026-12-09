@@ -19,12 +19,12 @@ use beet_core::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # async_ext::block_on(async {
-/// let rich = RichText::new("Bevy ECS as the foundation, see https://beet.org", async |_| {
+/// let rich = RichText::new("Bevy ECS as the foundation, see https://beetmania.beet.org", async |_| {
 /// 	bevybail!("no mentions here")
 /// })
 /// .await?;
 /// rich.facets[0].index.byte_start.xpect_eq(32);
-/// rich.facets[0].index.byte_end.xpect_eq(48);
+/// rich.facets[0].index.byte_end.xpect_eq(58);
 /// # Ok::<_, BevyError>(())
 /// # })
 /// # .unwrap();
@@ -201,15 +201,15 @@ mod test {
 	/// accented letter is offset by its encoded width, not its char count.
 	#[beet_core::test]
 	async fn offsets_are_bytes() {
-		let text = "🤘 café https://beet.org, #bevy @pete.beet.org.";
+		let text = "🤘 café https://beetmania.beet.org, #bevy @beetlover.beet.org.";
 		let found = facets(text).await;
 		found.len().xpect_eq(3);
 		let slice = |(start, end, _): &(usize, usize, FacetFeature)| {
 			text[*start..*end].to_string()
 		};
-		slice(&found[0]).xpect_eq("https://beet.org");
+		slice(&found[0]).xpect_eq("https://beetmania.beet.org");
 		slice(&found[1]).xpect_eq("#bevy");
-		slice(&found[2]).xpect_eq("@pete.beet.org");
+		slice(&found[2]).xpect_eq("@beetlover.beet.org");
 		found[0].0.xpect_eq(11);
 		found[1]
 			.2
@@ -227,13 +227,13 @@ mod test {
 		)
 		.await
 		.xpect_eq(vec![]);
-		facets("(see https://beet.org/docs)")
+		facets("(see https://beetmania.beet.org/docs)")
 			.await
 			.into_iter()
 			.map(|(_, _, feature)| feature)
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![FacetFeature::Link {
-				uri: "https://beet.org/docs".into(),
+				uri: "https://beetmania.beet.org/docs".into(),
 			}]);
 	}
 
@@ -242,11 +242,11 @@ mod test {
 	#[beet_core::test]
 	async fn serializes_as_the_lexicon() {
 		let rich =
-			RichText::new("see https://beet.org", async |_| bevybail!("none"))
+			RichText::new("see https://beetmania.beet.org", async |_| bevybail!("none"))
 				.await
 				.unwrap();
 		json_ext::to_string(&rich.facets)
 			.unwrap()
-			.xpect_eq(r#"[{"index":{"byteStart":4,"byteEnd":20},"features":[{"$type":"app.bsky.richtext.facet#link","uri":"https://beet.org"}]}]"#);
+			.xpect_eq(r#"[{"index":{"byteStart":4,"byteEnd":30},"features":[{"$type":"app.bsky.richtext.facet#link","uri":"https://beetmania.beet.org"}]}]"#);
 	}
 }

@@ -30,7 +30,7 @@ use beet_core::prelude::*;
 /// 		.get("TOKEN")
 /// 		.unwrap()
 /// 		.value
-/// 		.as_str()
+/// 		.expose()
 /// 		.xpect_eq("hunter2");
 /// 	Ok::<_, BevyError>(())
 /// })

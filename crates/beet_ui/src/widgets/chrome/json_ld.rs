@@ -103,16 +103,16 @@ mod test {
 	fn describes_an_article() {
 		JsonLd {
 			headline: "ECS Router".into(),
-			url: Some("https://beet.org/blog/ecs-router".into()),
+			url: Some("https://beetmania.beet.org/blog/ecs-router".into()),
 			published: Some("2025-08-09T00:00:00.000Z".into()),
 			modified: Some("2025-09-01T00:00:00.000Z".into()),
-			authors: vec!["Pete Hayman".into()],
-			image: Some("https://beet.org/card.png".into()),
-			publisher: "Beet".into(),
+			authors: vec!["Beet Lover".into()],
+			image: Some("https://beetmania.beet.org/card.png".into()),
+			publisher: "Beetmania".into(),
 		}
 		.to_json()
 		.xpect_eq(
-			r#"{"@context":"https://schema.org","@type":"Article","author":{"@type":"Person","name":"Pete Hayman"},"dateModified":"2025-09-01T00:00:00.000Z","datePublished":"2025-08-09T00:00:00.000Z","headline":"ECS Router","image":"https://beet.org/card.png","publisher":{"@type":"Organization","name":"Beet"},"url":"https://beet.org/blog/ecs-router"}"#,
+			r#"{"@context":"https://schema.org","@type":"Article","author":{"@type":"Person","name":"Beet Lover"},"dateModified":"2025-09-01T00:00:00.000Z","datePublished":"2025-08-09T00:00:00.000Z","headline":"ECS Router","image":"https://beetmania.beet.org/card.png","publisher":{"@type":"Organization","name":"Beetmania"},"url":"https://beetmania.beet.org/blog/ecs-router"}"#,
 		);
 	}
 
@@ -120,15 +120,15 @@ mod test {
 	#[beet_core::test]
 	fn lists_several_authors() {
 		JsonLd {
-			headline: "Beet".into(),
+			headline: "Beetmania".into(),
 			published: Some("2025-08-09T00:00:00.000Z".into()),
-			authors: vec!["Pete Hayman".into(), "Ada Lovelace".into()],
-			publisher: "Beet".into(),
+			authors: vec!["Beet Lover".into(), "Ada Lovelace".into()],
+			publisher: "Beetmania".into(),
 			..default()
 		}
 		.to_json()
 		.xpect_contains(
-			r#""author":[{"@type":"Person","name":"Pete Hayman"},{"@type":"Person","name":"Ada Lovelace"}]"#,
+			r#""author":[{"@type":"Person","name":"Beet Lover"},{"@type":"Person","name":"Ada Lovelace"}]"#,
 		);
 	}
 
@@ -137,13 +137,13 @@ mod test {
 	#[beet_core::test]
 	fn describes_a_page() {
 		JsonLd {
-			headline: "Beet".into(),
-			publisher: "Beet".into(),
+			headline: "Beetmania".into(),
+			publisher: "Beetmania".into(),
 			..default()
 		}
 		.to_json()
 		.xpect_eq(
-			r#"{"@context":"https://schema.org","@type":"WebPage","headline":"Beet","publisher":{"@type":"Organization","name":"Beet"}}"#,
+			r#"{"@context":"https://schema.org","@type":"WebPage","headline":"Beetmania","publisher":{"@type":"Organization","name":"Beetmania"}}"#,
 		);
 	}
 
@@ -153,7 +153,7 @@ mod test {
 	fn escapes_script_terminators() {
 		JsonLd {
 			headline: "</script><img onerror=alert(1)>".into(),
-			publisher: "Beet".into(),
+			publisher: "Beetmania".into(),
 			..default()
 		}
 		.to_json()

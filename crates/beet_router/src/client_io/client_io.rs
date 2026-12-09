@@ -302,9 +302,9 @@ mod test {
 	/// The url a runtime joins a server's channel through.
 	#[beet_core::test]
 	fn joins_through_the_websocket_scheme() {
-		ClientIo::url(&Url::parse("https://beet.org/docs").unwrap())
+		ClientIo::url(&Url::parse("https://beetmania.beet.org/docs").unwrap())
 			.to_string()
-			.xpect_eq("wss://beet.org/__client_io");
+			.xpect_eq("wss://beetmania.beet.org/__client_io");
 		ClientIo::url(&Url::parse("http://127.0.0.1:8337").unwrap())
 			.to_string()
 			.xpect_eq("ws://127.0.0.1:8337/__client_io");

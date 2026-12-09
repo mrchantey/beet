@@ -13,7 +13,7 @@ use beet_ui::prelude::*;
 #[derive(Debug, Clone, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(Serialize, Deserialize)]
 pub struct StandardSitePublication {
-	/// The base url, no trailing slash, ie `https://beet.org/blog`.
+	/// The base url, no trailing slash, ie `https://beetmania.beet.org/blog`.
 	pub url: Uri,
 	/// The publication's name.
 	pub name: SmolStr,
@@ -116,7 +116,7 @@ mod test {
 				labels: vec!["graphic-media".into()],
 				..harvest()
 			},
-			&package("https://beet.org"),
+			&package("https://beetmania.beet.org"),
 			&ThemeTones::default(),
 			Some(BlobRef::of(ICON, MediaType::Png)),
 		)
@@ -152,9 +152,9 @@ mod test {
 			.url
 			.to_string()
 		};
-		url("https://beet.org", "blog").xpect_eq("https://beet.org/blog");
-		url("https://beet.org/", "blog/").xpect_eq("https://beet.org/blog");
-		url("https://beet.org", "").xpect_eq("https://beet.org");
+		url("https://beetmania.beet.org", "blog").xpect_eq("https://beetmania.beet.org/blog");
+		url("https://beetmania.beet.org/", "blog/").xpect_eq("https://beetmania.beet.org/blog");
+		url("https://beetmania.beet.org", "").xpect_eq("https://beetmania.beet.org");
 	}
 
 	#[beet_core::test]

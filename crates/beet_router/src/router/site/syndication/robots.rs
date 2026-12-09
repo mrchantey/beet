@@ -76,7 +76,7 @@ mod test {
 	async fn serves_the_policy() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		world.insert_resource(PackageConfig {
-			homepage: Some("https://beet.org".into()),
+			homepage: Some("https://beetmania.beet.org".into()),
 			..default()
 		});
 		let root = world.spawn(Router).flush();
@@ -96,7 +96,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(MediaType::Text);
 		response.unwrap_str().await.xpect_eq(
-			"User-agent: *\nAllow: /\nDisallow: /admin\n\nSitemap: https://beet.org/sitemap.xml\n"
+			"User-agent: *\nAllow: /\nDisallow: /admin\n\nSitemap: https://beetmania.beet.org/sitemap.xml\n"
 				.to_string(),
 		);
 	}

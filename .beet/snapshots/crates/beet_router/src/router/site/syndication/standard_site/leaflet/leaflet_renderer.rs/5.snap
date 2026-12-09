@@ -46,7 +46,7 @@
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
-                    "uri": "https://beet.org/docs/scenes"
+                    "uri": "https://beetmania.beet.org/docs/scenes"
                   }
                 ],
                 "index": {
@@ -58,7 +58,7 @@
                 "features": [
                   {
                     "$type": "pub.leaflet.richtext.facet#link",
-                    "uri": "https://beet.org/docs/scripts"
+                    "uri": "https://beetmania.beet.org/docs/scripts"
                   }
                 ],
                 "index": {

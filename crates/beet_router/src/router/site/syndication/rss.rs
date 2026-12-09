@@ -10,7 +10,7 @@ use beet_net::prelude::*;
 /// pages beneath it, newest first.
 ///
 /// Declared as `<RssFeed/>`, and scoped by position like every syndication
-/// route, so `<RssFeed title="The Full Moon Harvest"/>` inside
+/// route, so `<RssFeed title="The Beetmania Almanac"/>` inside
 /// `<Route path="blog">` serves at `/blog/rss.xml` and feeds only the posts.
 ///
 /// Only dated pages appear: a feed entry with no publication date is one no
@@ -231,7 +231,7 @@ mod test {
 	/// with the undated home and blog index dropping out on their own.
 	#[beet_core::test]
 	async fn feeds_dated_pages() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let root = spawn_syndication_router(&mut world, rsx! { <RssFeed/> });
 		world
 			.entity_mut(root)
@@ -248,11 +248,11 @@ mod test {
 	/// content namespace declared for bodies that are not there.
 	#[beet_core::test]
 	async fn scopes_and_limits() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let root = spawn_syndication_router(&mut world, rsx! {
 			<Route path="blog">
 				<RssFeed
-					title="The Full Moon Harvest"
+					title="The Beetmania Almanac"
 					limit=1_usize
 					full_content=false/>
 			</Route>

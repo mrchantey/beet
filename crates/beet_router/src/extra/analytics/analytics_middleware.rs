@@ -436,12 +436,12 @@ mod test {
 	async fn records_the_referrer() {
 		let (_, events) = exchange(
 			Request::get("about")
-				.with_header::<header::Referer>("https://beet.org/docs"),
+				.with_header::<header::Referer>("https://beetmania.beet.org/docs"),
 		)
 		.await;
 		match &events[0].data {
 			AnalyticsEventData::Request { referrer, .. } => {
-				referrer.as_deref().xpect_eq(Some("https://beet.org/docs"));
+				referrer.as_deref().xpect_eq(Some("https://beetmania.beet.org/docs"));
 			}
 			_ => panic!("expected a request event"),
 		}
@@ -460,7 +460,7 @@ mod test {
 		// a linked 404: kept, it is a broken link on the site.
 		let (status, events) = exchange(
 			Request::get("docs/typo")
-				.with_header::<header::Referer>("https://beet.org/docs"),
+				.with_header::<header::Referer>("https://beetmania.beet.org/docs"),
 		)
 		.await;
 		status.xpect_eq(StatusCode::NOT_FOUND);
@@ -470,7 +470,7 @@ mod test {
 				status, referrer, ..
 			} => {
 				(*status).xpect_eq(404);
-				referrer.as_deref().xpect_eq(Some("https://beet.org/docs"));
+				referrer.as_deref().xpect_eq(Some("https://beetmania.beet.org/docs"));
 			}
 			_ => panic!("expected a request event"),
 		}
@@ -479,7 +479,7 @@ mod test {
 		for request in [
 			Request::get("about"),
 			Request::get("about")
-				.with_header::<header::Referer>("https://beet.org/docs"),
+				.with_header::<header::Referer>("https://beetmania.beet.org/docs"),
 		] {
 			let (status, events) = exchange(request).await;
 			status.xpect_eq(StatusCode::OK);

@@ -17,7 +17,7 @@ use beet_net::prelude::*;
 /// # use beet_router::prelude::*;
 /// # use beet_net::prelude::*;
 /// let request = Request::post("/_visit")
-/// 	.with_header_raw("host", "beet.org")
+/// 	.with_header_raw("host", "beetmania.beet.org")
 /// 	.with_header_raw("origin", "https://elsewhere.example");
 /// SameOrigin::check(request.parts()).unwrap_err();
 /// ```
@@ -85,7 +85,7 @@ mod test {
 		for passes in [
 			post(&[]),
 			post(&[("sec-fetch-site", "same-origin")]),
-			post(&[("host", "beet.org"), ("origin", "https://beet.org")]),
+			post(&[("host", "beetmania.beet.org"), ("origin", "https://beetmania.beet.org")]),
 			post(&[("origin", "https://elsewhere.example")]),
 		] {
 			SameOrigin::check(passes.parts()).unwrap();
@@ -95,14 +95,14 @@ mod test {
 			post(&[("sec-fetch-site", "same-site")]),
 			post(&[
 				("sec-fetch-site", "none"),
-				("host", "beet.org"),
-				("origin", "https://beet.org"),
+				("host", "beetmania.beet.org"),
+				("origin", "https://beetmania.beet.org"),
 			]),
 			post(&[
-				("host", "beet.org"),
+				("host", "beetmania.beet.org"),
 				("origin", "https://elsewhere.example"),
 			]),
-			post(&[("host", "beet.org"), ("origin", "null")]),
+			post(&[("host", "beetmania.beet.org"), ("origin", "null")]),
 		] {
 			SameOrigin::check(refused.parts())
 				.unwrap_err()

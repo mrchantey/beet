@@ -597,7 +597,7 @@ mod test {
 	/// The layout fixture site's world and router.
 	#[cfg(feature = "compile")]
 	async fn site() -> (World, Entity) {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = spawn_layout_router(&mut world).await;
 		(world, router)
 	}
@@ -717,7 +717,7 @@ mod test {
 		.await
 		.trim()
 		.xpect_eq(
-			"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"all about Full Stack Bevy\"\ncreated = \"2025-07-11\"\nauthors = [\"Pete Hayman\"]\n+++\n\npage",
+			"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"all about Full Stack Bevy\"\ncreated = \"2025-07-11\"\nauthors = [\"Beet Lover\"]\n+++\n\npage",
 		);
 		get(&mut world, router, at(POST, "main"), MediaType::Text)
 			.await
@@ -823,7 +823,7 @@ mod test {
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn every_target_at_every_rung() {
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let store = BlobStore::temp();
 		store
 			.insert(

@@ -310,13 +310,13 @@ mod test {
 	#[beet_core::test]
 	fn addresses_a_blob() {
 		LexiconSource {
-			did: Did::parse("did:plc:vgxy56shhs3t3b2mu2avizjf").unwrap(),
+			did: Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
 			pds: Url::parse("https://pds.example.com").unwrap(),
 		}
 		.blob_url(&Cid::raw(b"hello"))
 		.to_string()
 		.xpect_eq(format!(
-			"https://pds.example.com/xrpc/com.atproto.sync.getBlob?did=did:plc:vgxy56shhs3t3b2mu2avizjf&cid={}",
+			"https://pds.example.com/xrpc/com.atproto.sync.getBlob?did=did:plc:7bxw2ljdoqcny4rio7oiqsru&cid={}",
 			Cid::raw(b"hello").as_str()
 		));
 	}

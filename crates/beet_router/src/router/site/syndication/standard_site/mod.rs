@@ -107,7 +107,7 @@ pub(crate) mod test_fixtures {
 	pub fn harvest() -> StandardSitePub {
 		StandardSitePub {
 			path: fwd_path!("blog"),
-			name: "The Full Moon Harvest".into(),
+			name: "The Beetmania Almanac".into(),
 			description: Some("Monthly news from the beet garden".into()),
 			..default()
 		}
@@ -116,7 +116,7 @@ pub(crate) mod test_fixtures {
 	/// The address the fixture publication was written at.
 	pub fn harvest_uri() -> AtUri {
 		AtUri::parse(
-			"at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3mw72aaeuj22n",
+			"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3mw72aaeuj22n",
 		)
 		.unwrap()
 	}
@@ -135,7 +135,7 @@ pub(crate) mod test_fixtures {
 			documents: vec![StandardSiteIndexDocument {
 				path: "/full-stack-bevy".into(),
 				uri: AtUri::parse(
-					"at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3mw72aaeuj22o",
+					"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3mw72aaeuj22o",
 				)
 				.unwrap(),
 				cid: cid(),

@@ -796,13 +796,13 @@ mod test {
 			fields: NamedFields::Struct(vec![
 				(
 					"authority".into(),
-					DataLiteral::Scalar(Value::Str("beet.org".into())),
+					DataLiteral::Scalar(Value::Str("beetmania.beet.org".into())),
 				),
 				("id".into(), DataLiteral::Scalar(Value::Str("z1".into()))),
 			]),
 		});
 		resolve::<Provider>(complete).xpect_eq(Provider::Zone {
-			authority: "beet.org".into(),
+			authority: "beetmania.beet.org".into(),
 			id: "z1".into(),
 		});
 
@@ -810,7 +810,7 @@ mod test {
 			name: "Zone".into(),
 			fields: NamedFields::Struct(vec![(
 				"authority".into(),
-				DataLiteral::Scalar(Value::Str("beet.org".into())),
+				DataLiteral::Scalar(Value::Str("beetmania.beet.org".into())),
 			)]),
 		});
 		let registry = TypeRegistry::default();

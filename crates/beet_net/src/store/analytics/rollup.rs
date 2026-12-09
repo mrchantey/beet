@@ -468,7 +468,7 @@ mod test {
 			page_view("2026-08-01", "/docs", 1, 45_000),
 			page_view("2026-08-01", "/docs", 2, 5_000),
 			request("2026-08-01", "/docs", 200, None),
-			request("2026-08-01", "/docs/typo", 404, Some("https://beet.org/")),
+			request("2026-08-01", "/docs/typo", 404, Some("https://beetmania.beet.org/")),
 			page_view("2026-08-02", "/", 3, 1_000),
 		]);
 		// 2 days: (site, /, /docs, /docs/typo) then (site, /)
@@ -491,7 +491,7 @@ mod test {
 			AnalyticsScope::Path("/docs/typo".into()),
 		)
 		.broken_links
-		.xpect_eq(vec![("https://beet.org/".into(), 1)]);
+		.xpect_eq(vec![("https://beetmania.beet.org/".into(), 1)]);
 
 		// the site row is the whole day, and its visits DEDUPE the session that
 		// read two paths: per-path distincts do not sum.

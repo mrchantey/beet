@@ -10,7 +10,7 @@
 //! request is sent.
 use crate::prelude::*;
 
-/// Any absolute uri, a publication's `https://beet.org/blog` or a record's
+/// Any absolute uri, a publication's `https://beetmania.beet.org/blog` or a record's
 /// `at://did:plc:../<collection>/<rkey>`, held exactly as written: the
 /// lexicon `uri` string format. See the [module docs](self) for when to reach
 /// for it over a [`Url`].
@@ -21,15 +21,15 @@ use crate::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// let site = Uri::parse(
-/// 	"at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.publication/3mw72aaeuj22n",
+/// 	"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.publication/3mw72aaeuj22n",
 /// )
 /// .unwrap();
 /// site.scheme().xpect_eq("at");
 /// site.at_uri().unwrap().rkey().as_str().xpect_eq("3mw72aaeuj22n");
-/// let blog = Uri::parse("https://beet.org/blog").unwrap();
+/// let blog = Uri::parse("https://beetmania.beet.org/blog").unwrap();
 /// blog.at_uri().xpect_none();
 /// blog.to_url().unwrap().path().xpect_eq(&["blog"]);
-/// Uri::parse("beet.org").unwrap_err();
+/// Uri::parse("beetmania.beet.org").unwrap_err();
 /// ```
 #[derive(
 	Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect, StringPrimitive,
@@ -84,7 +84,7 @@ mod test {
 	fn keeps_its_text() {
 		for text in [
 			"HTTPS://Beet.org/Blog?b=1&a=2",
-			"https://beet.org",
+			"https://beetmania.beet.org",
 			"mailto:a@b.c",
 		] {
 			Uri::parse(text).unwrap().as_str().xpect_eq(text);

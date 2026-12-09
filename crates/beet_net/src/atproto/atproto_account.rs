@@ -6,9 +6,9 @@ use beet_core::prelude::*;
 /// An account whose repo this document reads or writes:
 ///
 /// ```html
-/// <AtprotoAccount bx:ref="beet_org" handle="beet.org"
-/// 	did="did:plc:vgxy56shhs3t3b2mu2avizjf" display_name="Beet"
-/// 	secret="BEET_ORG_OAUTH"/>
+/// <AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org"
+/// 	did="did:plc:7bxw2ljdoqcny4rio7oiqsru" display_name="Beetmania"
+/// 	secret="BEETMANIA_BEET_ORG_OAUTH"/>
 /// ```
 ///
 /// Plain data registered in every build, so a document declaring accounts
@@ -39,7 +39,7 @@ use beet_core::prelude::*;
 #[derive(Debug, Clone, PartialEq, Eq, Get, SetWith, Component, Reflect)]
 #[reflect(Component)]
 pub struct AtprotoAccount {
-	/// The name the account is known by, ie `pete.beet.org`.
+	/// The name the account is known by, ie `beetlover.beet.org`.
 	handle: SmolStr,
 	/// The account's permanent identity.
 	did: Did,

@@ -129,7 +129,7 @@ pub enum StoreUri {
 	},
 	/// A store published over http, read-only.
 	Http {
-		/// The origin it is served from, ie `https://beet.org`; `None` for the
+		/// The origin it is served from, ie `https://beetmania.beet.org`; `None` for the
 		/// page's own origin in a browser, the canonical loopback server
 		/// natively.
 		origin: Option<SmolStr>,
@@ -618,7 +618,7 @@ impl fmt::Display for StoreUri {
 			Self::R2 { name, path_prefix } => {
 				fmt_scoped(f, R2_SCHEME, name, path_prefix, &[])
 			}
-			// an origin carries its own scheme, `https://beet.org`
+			// an origin carries its own scheme, `https://beetmania.beet.org`
 			Self::Http {
 				origin: Some(origin),
 				path_prefix,
@@ -694,8 +694,8 @@ mod test {
 			"http:package",
 			"http:examples/wasm",
 			"http://127.0.0.1:8337/package",
-			"https://beet.org",
-			"https://beet.org/package",
+			"https://beetmania.beet.org",
+			"https://beetmania.beet.org/package",
 			"sqlite:data.db",
 			"sqlite:../index/data.db",
 			"sqlite:/var/lib/beet/data.db",
@@ -754,10 +754,10 @@ mod test {
 				name: "SITE_BUCKET".into(),
 				path_prefix: Some(fwd_path!("p")),
 			});
-		StoreUri::parse("https://beet.org/package")
+		StoreUri::parse("https://beetmania.beet.org/package")
 			.unwrap()
 			.xpect_eq(StoreUri::Http {
-				origin: Some("https://beet.org".into()),
+				origin: Some("https://beetmania.beet.org".into()),
 				path_prefix: Some(fwd_path!("package")),
 			});
 		// the origin-relative spellings all root at the page's own origin
@@ -812,10 +812,10 @@ mod test {
 			.unwrap()
 			.to_string()
 			.xpect_eq("http:examples/wasm");
-		StoreUri::http(&Url::coerce("https://beet.org/package/"))
+		StoreUri::http(&Url::coerce("https://beetmania.beet.org/package/"))
 			.unwrap()
 			.to_string()
-			.xpect_eq("https://beet.org/package");
+			.xpect_eq("https://beetmania.beet.org/package");
 		StoreUri::http(&Url::coerce("/"))
 			.unwrap()
 			.to_string()
@@ -845,8 +845,8 @@ mod test {
 			.xpect_eq((Some("s".into()), Some("p".into())));
 		parts("indexed-db://d").xpect_eq((Some("d".into()), None));
 		parts("r2://B/p").xpect_eq((Some("B".into()), Some("p".into())));
-		parts("https://beet.org/package").xpect_eq((
-			Some("https://beet.org".into()),
+		parts("https://beetmania.beet.org/package").xpect_eq((
+			Some("https://beetmania.beet.org".into()),
 			Some("package".into()),
 		));
 		parts("http:package").xpect_eq((None, Some("package".into())));
@@ -888,7 +888,7 @@ mod test {
 			"indexed-db://d",
 			"r2://B",
 			"http:package",
-			"https://beet.org/package",
+			"https://beetmania.beet.org/package",
 			"sqlite:data.db",
 		] {
 			StoreUri::parse(uri).unwrap().is_self_rooted().xpect_true();
@@ -970,8 +970,8 @@ mod test {
 		nested("local-storage://s/a", "b").xpect_eq("local-storage://s/a/b");
 		nested("r2://B", "v1").xpect_eq("r2://B/v1");
 		nested("http", "package").xpect_eq("http:package");
-		nested("https://beet.org/package", "v1")
-			.xpect_eq("https://beet.org/package/v1");
+		nested("https://beetmania.beet.org/package", "v1")
+			.xpect_eq("https://beetmania.beet.org/package/v1");
 		// a whole store has no prefix to nest under
 		nested("dynamo://t?region=r", "v1").xpect_eq("dynamo://t?region=r");
 		nested("sqlite:data.db", "v1").xpect_eq("sqlite:data.db");

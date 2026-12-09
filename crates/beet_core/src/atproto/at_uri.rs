@@ -13,7 +13,7 @@ use crate::prelude::*;
 /// ```
 /// # use beet_core::prelude::*;
 /// let uri = AtUri::parse(
-/// 	"at://did:plc:hnv7bd4gtxrf7iigjo22qukp/app.bsky.feed.post/3mw72aaeuj22n",
+/// 	"at://did:plc:xfhml5eyathkdgloyiresv4d/app.bsky.feed.post/3mw72aaeuj22n",
 /// )
 /// .unwrap();
 /// uri.collection().as_str().xpect_eq("app.bsky.feed.post");
@@ -171,18 +171,18 @@ impl From<AtUri> for Uri {
 mod test {
 	use crate::prelude::*;
 
-	const URI: &str = "at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3mw72aaeuj22n";
+	const URI: &str = "at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3mw72aaeuj22n";
 
 	#[crate::test]
 	fn round_trips() { AtUri::parse(URI).unwrap().to_string().xpect_eq(URI); }
 
 	#[crate::test]
 	fn round_trips_the_space_form() {
-		let uri = "at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/todos/did:plc:hnv7bd4gtxrf7iigjo22qukp/org.beet.branch/todos:main";
+		let uri = "at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package/todos/did:plc:xfhml5eyathkdgloyiresv4d/org.beet.branch/todos:main";
 		let parsed = AtUri::parse(uri).unwrap();
 		parsed.scope().space_ref().unwrap().xpect_eq(
 			SpaceRef::package(
-				Did::parse("did:plc:vgxy56shhs3t3b2mu2avizjf").unwrap(),
+				Did::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru").unwrap(),
 				"todos",
 			)
 			.unwrap(),
@@ -191,12 +191,12 @@ mod test {
 		parsed
 			.did()
 			.as_str()
-			.xpect_eq("did:plc:hnv7bd4gtxrf7iigjo22qukp");
+			.xpect_eq("did:plc:xfhml5eyathkdgloyiresv4d");
 		parsed.collection().as_str().xpect_eq("org.beet.branch");
 		parsed.to_string().xpect_eq(uri);
 		Uri::parse(uri).unwrap().at_uri().unwrap().xpect_eq(parsed);
 		AtUri::parse(
-			"at:space/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.space.package/todos/org.beet.branch/todos:main",
+			"at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package/todos/org.beet.branch/todos:main",
 		)
 		.unwrap_err()
 		.to_string()
@@ -207,7 +207,7 @@ mod test {
 	#[crate::test]
 	fn refuses_the_alpha_space_form() {
 		AtUri::parse(
-			"at://did:plc:vgxy56shhs3t3b2mu2avizjf/space/org.beet.space.package/todos/did:plc:vgxy56shhs3t3b2mu2avizjf/org.beet.branch/todos:main",
+			"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/space/org.beet.space.package/todos/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.branch/todos:main",
 		)
 		.unwrap_err()
 		.to_string()
@@ -216,17 +216,17 @@ mod test {
 
 	#[crate::test]
 	fn rejects_malformed() {
-		AtUri::parse("did:plc:vgxy56shhs3t3b2mu2avizjf/a.b.c/rkey")
+		AtUri::parse("did:plc:7bxw2ljdoqcny4rio7oiqsru/a.b.c/rkey")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("scheme");
-		AtUri::parse("at://did:plc:vgxy56shhs3t3b2mu2avizjf/a.b.c")
+		AtUri::parse("at://did:plc:7bxw2ljdoqcny4rio7oiqsru/a.b.c")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("record address");
-		AtUri::parse("at://did:plc:vgxy56shhs3t3b2mu2avizjf/a.b.c/rkey/extra")
+		AtUri::parse("at://did:plc:7bxw2ljdoqcny4rio7oiqsru/a.b.c/rkey/extra")
 			.unwrap_err();
-		AtUri::parse("at://beet.org/a.b.c/rkey")
+		AtUri::parse("at://beetmania.beet.org/a.b.c/rkey")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("not a did");

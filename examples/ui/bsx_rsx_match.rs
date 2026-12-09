@@ -4,7 +4,7 @@
 //! and render to byte-identical HTML.
 //!
 //! ```sh
-//! cargo run --example bsx_rsx_match --features template
+//! cargo run --example bsx_rsx_match --features template,bsx
 //! ```
 use beet::prelude::*;
 
@@ -12,16 +12,9 @@ use beet::prelude::*;
 const CARD_BSX: &str = include_str!("bsx/card.bsx");
 
 fn main() {
-	// 1. Build the UI from the `.bsx` file: parse the source into a fresh
-	// container entity, whose first child is the parsed `<article>` root.
+	// 1. Build the UI from the `.bsx` file, its one `<article>` the root.
 	let mut bsx_world = world_ext::ui_world();
-	let container = {
-		let bytes = MediaBytes::new_bsx(CARD_BSX);
-		let mut entity = bsx_world.spawn_empty();
-		ParseContext::new(&mut entity, &bytes).parse().unwrap();
-		entity.id()
-	};
-	let bsx_root = bsx_world.entity(container).get::<Children>().unwrap()[0];
+	let bsx_root = BsxParser::spawn(&mut bsx_world, CARD_BSX).unwrap();
 	let bsx_html = render_html(&mut bsx_world, bsx_root);
 
 	// 2. Build the identical UI from `rsx!`, lowered through the same
@@ -30,8 +23,8 @@ fn main() {
 	let rsx_root = rsx_world
 		.spawn_template(rsx! {
 			<article class="card">
-				<h1>"Beet"</h1>
-				<p>"A person-centered OS for homegrown tech."</p>
+				<h1>"Beetmania"</h1>
+				<p>"Recipes, growing guides and gentle warnings for people who love beets."</p>
 				<input type="text" name="email" placeholder="you@example.com"/>
 			</article>
 		})

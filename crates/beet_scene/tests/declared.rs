@@ -235,8 +235,8 @@ fn load(markup: &str) -> Result<World> {
 #[beet_core::test]
 fn authors_from_markup() {
 	let mut world = load(
-		r#"<AtprotoAccount handle="beet.org" did="did:plc:vgxy56shhs3t3b2mu2avizjf"
-			display_name="Beet" secret="BEET_ORG_OAUTH"/>"#,
+		r#"<AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"
+			display_name="Beetmania" secret="BEETMANIA_BEET_ORG_OAUTH"/>"#,
 	)
 	.unwrap();
 	let (entity, account) = world
@@ -247,11 +247,11 @@ fn authors_from_markup() {
 	account
 		.did()
 		.as_str()
-		.xpect_eq("did:plc:vgxy56shhs3t3b2mu2avizjf");
+		.xpect_eq("did:plc:7bxw2ljdoqcny4rio7oiqsru");
 	account
 		.secret()
 		.clone()
-		.xpect_eq(Some("BEET_ORG_OAUTH".into()));
+		.xpect_eq(Some("BEETMANIA_BEET_ORG_OAUTH".into()));
 	PdsQuery::resolve(&mut world, entity)
 		.unwrap()
 		.id()
@@ -262,7 +262,7 @@ fn authors_from_markup() {
 /// PDS answers for.
 #[beet_core::test]
 fn refuses_a_malformed_did() {
-	load(r#"<AtprotoAccount handle="beet.org" did="beet.org"/>"#)
+	load(r#"<AtprotoAccount handle="beetmania.beet.org" did="beetmania.beet.org"/>"#)
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("not a did");

@@ -328,7 +328,7 @@ mod test {
 				.await
 				.unwrap();
 		}
-		let mut world = syndication_world(Some("https://beet.org"));
+		let mut world = syndication_world(Some("https://beetmania.beet.org"));
 		let router = world
 			.spawn((Router::with_defaults(), store, children![
 				ServeBlobs {
@@ -414,7 +414,7 @@ mod test {
 	#[beet_core::test]
 	async fn the_homepage_host_is_the_sites_own() {
 		let (mut world, router) = site(
-			|| rsx! { <img src="https://beet.org/media/photo.png"/> },
+			|| rsx! { <img src="https://beetmania.beet.org/media/photo.png"/> },
 			(),
 		)
 		.await;

@@ -260,7 +260,7 @@ impl DocMeta {
 	}
 
 	/// The [byline](Self::byline) and the [`created`](Self::created) day, each
-	/// where the page declares it, ie `Pete Hayman` then `11 July 2025`.
+	/// where the page declares it, ie `Beet Lover` then `11 July 2025`.
 	pub fn credits(&self) -> Vec<String> {
 		[
 			self.byline(),
@@ -272,7 +272,7 @@ impl DocMeta {
 	}
 
 	/// The [`credits`](Self::credits) as the one uppercase line set beneath the
-	/// page's title, ie `PETE HAYMAN · 11 JULY 2025`, or `None` when the page
+	/// page's title, ie `BEET LOVER · 11 JULY 2025`, or `None` when the page
 	/// declares neither.
 	///
 	/// An article's header, an index entry and a social card all wear it.
@@ -353,7 +353,7 @@ mod test {
 	#[beet_core::test]
 	fn frontmatter_reads_article_keys() {
 		let meta = parse(
-			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"Pete Hayman\", \"Ada Lovelace\"]\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]",
+			"created = \"2025-07-11\"\nupdated = \"2025-08-01\"\nauthors = [\"Beet Lover\", \"Ada Lovelace\"]\nvideo_url = \"https://youtu.be/7koepBSRoUI\"\ntags = [\"bevy\", \"web\"]\nlabels = [\"graphic-media\"]",
 			MediaType::Toml,
 		);
 		meta.tags
@@ -366,7 +366,7 @@ mod test {
 			.to_string()
 			.xpect_eq("2025-08-01");
 		meta.authors
-			.xpect_eq(vec![SmolStr::new("Pete Hayman"), "Ada Lovelace".into()]);
+			.xpect_eq(vec![SmolStr::new("Beet Lover"), "Ada Lovelace".into()]);
 		meta.video_url
 			.unwrap()
 			.to_string()
@@ -472,12 +472,12 @@ mod test {
 	fn joins_the_credit_line() {
 		let meta = DocMeta {
 			created: Date::parse("2025-07-11").ok(),
-			authors: vec!["Pete Hayman".into(), "Ada Lovelace".into()],
+			authors: vec!["Beet Lover".into(), "Ada Lovelace".into()],
 			..default()
 		};
 		meta.credit_line()
 			.unwrap()
-			.xpect_eq("PETE HAYMAN, ADA LOVELACE · 11 JULY 2025");
+			.xpect_eq("BEET LOVER, ADA LOVELACE · 11 JULY 2025");
 		DocMeta {
 			authors: default(),
 			..meta.clone()
@@ -491,7 +491,7 @@ mod test {
 		}
 		.credit_line()
 		.unwrap()
-		.xpect_eq("PETE HAYMAN, ADA LOVELACE");
+		.xpect_eq("BEET LOVER, ADA LOVELACE");
 		DocMeta::default().credit_line().xpect_none();
 	}
 

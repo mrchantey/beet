@@ -63,13 +63,13 @@ mod test {
 	#[beet_core::test]
 	async fn a_card_round_trips() {
 		let card = EmbedExternal::new(External {
-			uri: "https://beet.org/blog/full-stack-bevy".into(),
+			uri: "https://beetmania.beet.org/blog/full-stack-bevy".into(),
 			title: "Full Stack Bevy".into(),
 			description: "One language across the stack.".into(),
 			thumb: Some(BlobRef::of(b"card", MediaType::Png)),
 			associated_refs: vec![StrongRef::new(
 				AtUri::parse(
-					"at://did:plc:vgxy56shhs3t3b2mu2avizjf/site.standard.document/3mw72aaeuj22n",
+					"at://did:plc:7bxw2ljdoqcny4rio7oiqsru/site.standard.document/3mw72aaeuj22n",
 				)
 				.unwrap(),
 				Cid::parse(
