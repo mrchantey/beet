@@ -687,8 +687,8 @@ fn read_value(world: &World, entity: Entity) -> Value {
 	world.entity(entity).get::<Value>().unwrap().clone()
 }
 
-/// Each use's props are its own, whatever binds them: a literal, a document,
-/// a resource or the props of the use around it.
+/// Each instance's props are its own, whatever binds them: a literal, a document,
+/// a resource or the props of the instance around it.
 #[beet_core::test]
 async fn props_bind_every_source() {
 	let (mut world, package) = package(&[
@@ -714,7 +714,7 @@ async fn props_bind_every_source() {
 		let root = spawn_in(world, package, source).await;
 		(root, render_html(world, root))
 	};
-	// a user scope above the use never reaches its props
+	// a user scope above the instance never reaches its props
 	let (_, html) = render(
 		&mut world,
 		r#"<div bx:scope="user"><Instance document="Card" props={{title:"hi"}}/></div>"#,
@@ -751,7 +751,7 @@ async fn props_bind_every_source() {
 	render_html(&mut world, root).xpect_contains("<section>Bob</section>");
 }
 
-/// A prop never shadows the document a body binding reads, the use site being
+/// A prop never shadows the document a body binding reads, the instance being
 /// no user document.
 #[beet_core::test]
 async fn a_document_binding_skips_the_props() {

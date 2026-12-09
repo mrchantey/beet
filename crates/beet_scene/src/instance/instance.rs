@@ -8,7 +8,7 @@ use bevy::ecs::reflect::AppTypeRegistry;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
-/// One use of a document, on the instance it was built under.
+/// One instance of a document, on the entity it was built under.
 ///
 /// Activating builds the document's scene as the instance's child, cloned
 /// from its [`InstancePrefab`], its references and state its own, and

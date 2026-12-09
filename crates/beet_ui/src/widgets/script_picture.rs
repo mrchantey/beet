@@ -17,7 +17,7 @@ use bevy::ecs::world::DeferredWorld;
 /// 	resources={["ThemeTones"]} alt="The beet logo"/>
 /// ```
 ///
-/// The drawing's `props` are the nearest use site's ([`DocumentPath::Props`]),
+/// The drawing's `props` are the nearest instance's ([`DocumentPath::Props`]),
 /// what its [`Instance`] passed, with each of `overrides` assigned over them
 /// by field path, so a comparison picture overrides one field of the same
 /// value and never needs a second drawing: `overrides={{gap: 0}}`. Each of
@@ -408,7 +408,7 @@ mod test {
 	/// `Draw.blank`, nothing.
 	const SCRIPT: &str = "const Draw = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-size=\"${input.props.size}\" data-at=\"${input.props.stem?.at}\" fill=\"${input.Ink.color}\"/>`, blank: () => '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' };";
 
-	/// A picture under a use site passing `props`, `overrides` assigned over
+	/// A picture under an instance passing `props`, `overrides` assigned over
 	/// them, and the number of pictures shown so far.
 	struct Harness {
 		world: World,

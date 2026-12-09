@@ -16,9 +16,9 @@ use bevy::ecs::world::DeferredWorld;
 /// <InlineSvg src="assets/logo/page/logo-light.svg" class="site-logo"/>
 /// ```
 ///
-/// The use site's attributes are the `<svg>`'s, the file's root attributes
+/// The tag's attributes are the `<svg>`'s, the file's root attributes
 /// filling those it does not set, and the file's own ids (and the `url(#..)`
-/// and `href="#.."` naming them) take a prefix of this instance's, a digest
+/// and `href="#.."` naming them) take a prefix of this expansion's, a digest
 /// of its place in the tree, so two copies on one page never collide and a
 /// tab adopting the served page computes the same ids. A `<style>` the file holds styles the
 /// whole page, as any inline style does.
@@ -49,7 +49,7 @@ struct InlineSvgSource {
 }
 
 /// The markup an [`InlineSvg`] placed, its ids prefixed and its root sized
-/// by the use site's `width` and `height` where it sets them, for a target
+/// by the tag's `width` and `height` where it sets them, for a target
 /// drawing it whole rather than as elements, ie a terminal's raster.
 #[cfg(feature = "tui")]
 #[derive(Debug, Clone, Component)]
@@ -143,7 +143,7 @@ impl InlineSvgSource {
 			&text,
 			&format!("{stem}-{:08x}", Self::position(world, entity) as u32),
 		);
-		// a terminal draws the markup whole, sized as the use site says
+		// a terminal draws the markup whole, sized as the tag says
 		#[cfg(feature = "tui")]
 		let sizes = world.with_state::<AttributeQuery, _>(|attributes| {
 			["width", "height"]
@@ -335,7 +335,7 @@ mod test {
 		(world, root)
 	}
 
-	/// The root takes the use site's size, the rest of the file as written.
+	/// The root takes the tag's size, the rest of the file as written.
 	#[cfg(feature = "tui")]
 	#[beet_core::test]
 	fn sizes_the_root() {
@@ -399,8 +399,8 @@ mod test {
 			.to_string()
 	}
 
-	/// The file's markup is the `<svg>`'s, the use site's attributes winning
-	/// and the file's ids, and what names them, prefixed per instance.
+	/// The file's markup is the `<svg>`'s, the tag's attributes winning
+	/// and the file's ids, and what names them, prefixed per expansion.
 	#[beet_core::test]
 	async fn places_the_file_inline() {
 		let (mut world, root) = build(
@@ -419,7 +419,7 @@ mod test {
 			.xpect_contains(
 				"style=\"fill:var(--org-beet-ui-themeTones-primary-40,#006C4F)\"",
 			);
-		// the use site's width, and the file's for the copy setting none
+		// the tag's width, and the file's for the copy setting none
 		html.matches("width=\"9\"").count().xpect_eq(1);
 		// two copies, two prefixes, each naming its own gradient
 		let ids = html

@@ -164,7 +164,7 @@ impl SchemaRegistry {
 	/// `Reference("TodoItem")` in a document that only composes the row
 	/// schema resolves to it), and editing it by either route is what the
 	/// other route then reads. Re-registering replaces it, which is how a
-	/// changed scene record's schema reaches every use.
+	/// changed scene record's schema reaches every instance.
 	pub fn insert_located_in(
 		&mut self,
 		package: &PackageKey,

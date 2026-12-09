@@ -22,7 +22,7 @@ impl LinkedPackage {
 	/// is written too, keeping the meta of the scene it was edited from, the
 	/// refusal a diagnostic on its edit. Then what one edit can move of the
 	/// package meta runs again over the package's scenes: each load set
-	/// reaching the document follows its imports, and every use of an edited
+	/// reaching the document follows its imports, and every instance of an edited
 	/// document and every instance one makes is checked against the schemas as
 	/// they now stand. The edit is written whatever the check finds, each
 	/// failing instance a diagnostic on its edit ([`Edit::diagnostics`]), logged

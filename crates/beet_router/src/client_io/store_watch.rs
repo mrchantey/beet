@@ -234,7 +234,7 @@ mod test {
 		&[("Card.bsx", "<i>first</i>"), ("Other.bsx", "<b>other</b>")];
 
 	/// A runtime reading its package over http, watching it through the
-	/// channel of the server serving it, reloads the use of a document the
+	/// channel of the server serving it, reloads the instance of a document the
 	/// server's edit changed, nothing else reloading and nothing fetched
 	/// again by hand: one store change reaching a runtime in another world.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]

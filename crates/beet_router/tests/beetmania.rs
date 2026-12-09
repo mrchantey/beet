@@ -87,7 +87,7 @@ async fn spawn_site(world: &mut World) -> Entity {
 	world.insert_resource(pkg_config!());
 	let store = site_store().await;
 	let root = load(world, store, ()).await;
-	// a use the entry makes loads its set asynchronously, so settle before
+	// an instance the entry makes loads its set asynchronously, so settle before
 	// reading the route tree or serving requests
 	AsyncRunner::settle_async_tasks(world).await;
 	root

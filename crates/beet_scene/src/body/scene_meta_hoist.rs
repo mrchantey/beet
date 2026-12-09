@@ -441,7 +441,7 @@ impl<'a> SceneMetaHoist<'a> {
 	}
 }
 
-/// One use of another document a body makes, as its props are checked.
+/// One instance of another document a body makes, as its props are checked.
 #[derive(Debug, Clone)]
 pub struct BodyInstance {
 	/// The instance.

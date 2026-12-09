@@ -79,7 +79,7 @@ impl ElementTraverseQuery<'static, 'static> {
 	}
 
 	/// `entity` then each element-ancestor, walked directly over a `&World` for
-	/// callers outside a system, ie finding the use a document was instanced at.
+	/// callers outside a system, ie finding the instance a document was built under.
 	/// Mirrors [`ancestors_inclusive`](Self::ancestors_inclusive), which needs the
 	/// query's borrowed access, and is loop-safe the same way (stops on the first
 	/// revisited entity).

@@ -881,7 +881,7 @@ mod test {
 		(world, store, root)
 	}
 
-	/// Two uses of [`CARD`].
+	/// Two instances of [`CARD`].
 	async fn two_cards() -> (World, BlobStore, Entity) {
 		load(&[
 			("Card.bsx", CARD),
@@ -910,7 +910,7 @@ mod test {
 	}
 
 	/// The instances of `path`, in tree order.
-	fn uses(world: &mut World, path: &str) -> Vec<Entity> {
+	fn instances(world: &mut World, path: &str) -> Vec<Entity> {
 		world
 			.query::<(Entity, &Activation)>()
 			.iter(world)
@@ -986,10 +986,10 @@ mod test {
 	/// A value edit lands on every live instance in place: the same entities, their
 	/// runtime state kept, each instance recording the edited scene.
 	#[beet_core::test]
-	async fn an_edit_changes_every_live_use_in_place() {
+	async fn an_edit_changes_every_live_instance_in_place() {
 		let (mut world, _, root) = two_cards().await;
 		let host = open(&mut world, root, "Card.bsx");
-		let sites = uses(&mut world, "Card.bsx");
+		let sites = instances(&mut world, "Card.bsx");
 		sites.len().xpect_eq(2);
 		let before = sites
 			.iter()
@@ -1040,7 +1040,7 @@ mod test {
 			);
 		})
 		.unwrap();
-		for site in uses(&mut world, "Card.bsx") {
+		for site in instances(&mut world, "Card.bsx") {
 			let (section, a) =
 				(entity(&world, site, SECTION), entity(&world, site, A));
 			world.get::<Health>(a).xpect_none();
@@ -1078,7 +1078,7 @@ mod test {
 			.0
 			.clone()
 			.xpect_eq(before);
-		for site in uses(&mut world, "Card.bsx") {
+		for site in instances(&mut world, "Card.bsx") {
 			world
 				.get::<Health>(entity(&world, site, B))
 				.unwrap()
@@ -1126,7 +1126,7 @@ mod test {
 			.resource::<PrefabCache>()
 			.get(&package, &fwd_path!("Card.bsx"), &cid)
 			.unwrap();
-		for site in uses(&mut world, "Card.bsx") {
+		for site in instances(&mut world, "Card.bsx") {
 			Activation::reload(&mut world, site, prefab.clone()).unwrap();
 		}
 		world.flush();
@@ -1143,7 +1143,7 @@ mod test {
 		])
 		.await;
 		let host = open(&mut world, root, "Card.bsx");
-		let site = uses(&mut world, "Card.bsx")[0];
+		let site = instances(&mut world, "Card.bsx")[0];
 		let built = world.get::<Activation>(site).unwrap().root;
 		let badge = SceneEntities::of(&world.get::<Document>(host).unwrap().0)
 			.unwrap()
@@ -1212,9 +1212,9 @@ mod test {
 		outline(&world, root)
 			.xpect_eq("<main><section><h2>one</h2></section></main>");
 		let host = open(&mut world, root, "Pair.bsx");
-		let pair = uses(&mut world, "Pair.bsx")[0];
+		let pair = instances(&mut world, "Pair.bsx")[0];
 		let section = entity(&world, pair, SECTION);
-		let card = uses(&mut world, "Card.bsx")[0];
+		let card = instances(&mut world, "Card.bsx")[0];
 		let card_root = world.get::<Activation>(card).unwrap().root;
 		edit(&mut world, host, |scene| {
 			let entities = SceneEntities::of(scene).unwrap();
@@ -1277,7 +1277,7 @@ mod test {
 			.1
 			.xpect_eq(edited.clone());
 		// this runtime's uses sit the reload out
-		let built = uses(&mut world, "Card.bsx")
+		let built = instances(&mut world, "Card.bsx")
 			.iter()
 			.map(|site| world.get::<Activation>(*site).unwrap().root)
 			.collect::<Vec<_>>();
@@ -1287,7 +1287,7 @@ mod test {
 			})
 			.await
 			.unwrap();
-		uses(&mut world, "Card.bsx")
+		instances(&mut world, "Card.bsx")
 			.iter()
 			.map(|site| world.get::<Activation>(*site).unwrap().root)
 			.collect::<Vec<_>>()

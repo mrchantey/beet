@@ -258,7 +258,7 @@ mod test {
 			})
 			.await
 			.unwrap();
-		// every use the entry makes settles, so the site's router serves pages
+		// every instance the entry makes settles, so the site's router serves pages
 		AsyncRunner::settle_async_tasks(world).await;
 		let router = world
 			.run_system_cached_with::<_, Result<Entity>, _, _>(
