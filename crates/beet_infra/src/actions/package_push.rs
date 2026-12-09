@@ -176,7 +176,7 @@ mod test {
 		let mut world =
 			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
 		world
-			.spawn((Stack::new("app"), ExchangeSequence, children![
+			.spawn((Stack::new(stack_name!("app")), ExchangeSequence, children![
 				(
 					StoreUriBlock::new("package", store.clone()),
 					PackageStoreBlock

@@ -104,7 +104,7 @@ impl MailColdProbe {
 				"the export carries no origin, so it is not a stack export"
 			);
 		};
-		if origin.app != *stack.name() || origin.stage != *stack.stage() {
+		if origin.app != stack.name().as_str() || origin.stage != *stack.stage() {
 			bevybail!(
 				"the export came from `{}--{}`, not this stack `{}--{}`",
 				origin.app,
@@ -446,7 +446,7 @@ mod tests {
 	/// An export from another stage, or with no origin, is not this stack's.
 	#[beet_core::test]
 	fn the_export_must_name_this_stack() {
-		let stack = Stack::new("beetmash-mail")
+		let stack = Stack::new(stack_name!("beetmash-mail"))
 			.with_stage(StageName::PROD)
 			.resolve(&RuntimeConfig::default());
 		let mut document = SecretsDocument::default();

@@ -1049,7 +1049,7 @@ mod tests {
 	/// toolchain agrees on, a suffix too long to keep included.
 	#[beet_core::test]
 	fn shortens_long_names_stably() {
-		let stack = Stack::new("a-long-application-name")
+		let stack = Stack::new(stack_name!("a-long-application-name"))
 			.with_stage(StageName::PROD)
 			.resolve(&RuntimeConfig::default());
 		let block = FargateBlock::default();

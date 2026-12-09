@@ -354,7 +354,7 @@ mod test {
 		let mut world = infra_world();
 		let root = world
 			.spawn((
-				Stack::new("app").with_stage(StageName::DEV),
+				Stack::new(stack_name!("app")).with_stage(StageName::DEV),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("secrets.toml")),

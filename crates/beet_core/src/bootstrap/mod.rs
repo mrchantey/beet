@@ -16,6 +16,7 @@ mod ip_address;
 mod package_uri;
 mod server_filter;
 mod service_access;
+mod stack_name;
 mod stage_name;
 mod store_uri;
 pub use bootstrap_config::*;
@@ -24,6 +25,7 @@ pub use ip_address::*;
 pub use package_uri::*;
 pub use server_filter::*;
 pub use service_access::*;
+pub use stack_name::*;
 pub use stage_name::*;
 pub use store_uri::*;
 

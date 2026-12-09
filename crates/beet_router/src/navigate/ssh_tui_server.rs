@@ -465,7 +465,7 @@ mod test {
 	/// The live-navigation stack plus the SSH-TUI per-connection plugin, minus the
 	/// real socket: connections are simulated by triggering [`SshRecv`] on a child
 	/// of an [`SshTuiServer`], exactly as the russh accept loop would.
-	fn ssh_tui_world() -> App {
+	fn ssh_tui_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -668,7 +668,7 @@ mod test {
 	/// connections which never ask for one.
 	#[beet_core::test]
 	async fn boot_installs_the_pty_timeout() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = app.world_mut().spawn(SshTuiServer::default()).flush();
 		app.world_mut().entity_mut(server).run_async_local(
 			|entity| async move {
@@ -699,7 +699,7 @@ mod test {
 	/// every session used to open on a "no route matched /serve" error page.
 	#[beet_core::test]
 	async fn boot_opens_at_the_mounted_url_space() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let root = app
 			.world_mut()
 			.spawn((Router, children![(
@@ -737,7 +737,7 @@ mod test {
 	/// alive forever, one per client that ever connected.
 	#[beet_core::test]
 	async fn closing_a_session_despawns_its_page() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let connection = open_connection(&mut app, server, UVec2::new(40, 8));
 		drive_until(&mut app, connection, "Alpha page").await;
@@ -753,7 +753,7 @@ mod test {
 	/// session leaves behind, which is what filled the long-running server.
 	#[beet_core::test]
 	async fn session_cycles_do_not_grow_the_world() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		expect_no_growth(&mut app, server, "Alpha page").await;
 	}
@@ -770,7 +770,7 @@ mod test {
 	async fn closing_a_session_mid_load_leaves_nothing() {
 		use beet_core::exports::async_channel;
 		let (release, gate) = async_channel::unbounded::<()>();
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = app
 			.world_mut()
 			.spawn((
@@ -813,7 +813,7 @@ mod test {
 	/// navigator bound to it, and the opening route paints into the buffer.
 	#[beet_core::test]
 	async fn pty_request_serves_the_home_page() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let connection = open_connection(&mut app, server, UVec2::new(40, 8));
 		// the surface components landed on the connection entity
@@ -839,7 +839,7 @@ mod test {
 	/// file, ~500 times per 2000-session run.
 	#[beet_core::test]
 	async fn a_session_that_vanishes_before_its_surface_is_not_an_error() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let connection = app
 			.world_mut()
@@ -873,7 +873,7 @@ mod test {
 	/// kitty, so the global-resource detection disabled graphics for every session.
 	#[beet_core::test]
 	async fn pty_terminal_sets_per_session_graphics_support() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let size = UVec2::new(40, 8);
 		let kitty = open_connection_with(&mut app, server, size, "xterm-kitty");
@@ -894,7 +894,7 @@ mod test {
 	/// loaded first or left behind it in history.
 	#[beet_core::test]
 	async fn exec_opens_at_the_named_page() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let start = SshEvent::RequestExec("/beta".into());
 		let connection =
@@ -924,7 +924,7 @@ mod test {
 				"ssh -t <host> /beta\n",
 			),
 		] {
-			let mut app = ssh_tui_world();
+			let mut app = ssh_tui_app();
 			let server = spawn_server(&mut app);
 			let connection = app
 				.world_mut()
@@ -955,7 +955,7 @@ mod test {
 	/// independently: one stays on home while the other moves to a second route.
 	#[beet_core::test]
 	async fn two_sessions_navigate_independently() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let first = open_connection(&mut app, server, UVec2::new(40, 8));
 		let second = open_connection(&mut app, server, UVec2::new(40, 8));
@@ -982,7 +982,7 @@ mod test {
 	/// away, and the one finalized when the session closes.
 	#[beet_core::test]
 	async fn page_views_carry_the_peer_country() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		// the server's router, where a `<GeoIpDb/>` lands its `GeoIp`
 		let router = app.world().entity(server).get::<Children>().unwrap()[0];
@@ -1037,7 +1037,7 @@ mod test {
 	#[cfg(feature = "scene")]
 	#[beet_core::test]
 	async fn bsx_layout_scene_page_renders_once_per_session() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let store = BlobStore::temp();
 		store
 			.insert(
@@ -1093,7 +1093,7 @@ mod test {
 	/// the same leave sequences in-band over the channel ahead of the close.
 	#[beet_core::test]
 	async fn ctrl_c_restores_client_terminal_before_close() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_server(&mut app);
 		let connection = open_connection(&mut app, server, UVec2::new(40, 8));
 		drive_until(&mut app, connection, "Alpha page").await;
@@ -1137,12 +1137,12 @@ mod test {
 	// ================================================================
 	// Multi-tenant INPUT regression coverage.
 	//
-	// The plain `ssh_tui_world` above omits `CharcellTuiPlugin`, so it has no
+	// The plain `ssh_tui_app` above omits `CharcellTuiPlugin`, so it has no
 	// input pipeline (no `pointer_input`, disclosure observers, or
 	// `sync_sidebar_breakpoint`) and its multi-session tests drive navigation
-	// directly. The harness below adds the full live-TUI stack the real
-	// `beet --entry=site serve --server=ssh` runs and drives real SGR mouse bytes across
-	// two concurrent sessions, so cross-session state leaks are actually
+	// directly. The harness below adds the full live-TUI stack the real `beet
+	// --entry=site serve --server=ssh` runs and drives real SGR mouse bytes
+	// across two concurrent sessions, so cross-session state leaks are actually
 	// exercised.
 	// ================================================================
 
@@ -1156,11 +1156,12 @@ mod test {
 		format!("\x1b[<{b};{};{}{m}", col + 1, row + 1).into_bytes()
 	}
 
-	/// The live-TUI stack the real `beet --entry=site serve --server=ssh` runs, including
-	/// the input pipeline the plain [`ssh_tui_world`] omits: [`CharcellTuiPlugin`]
-	/// brings `pointer_input`/`scroll_input`, the disclosure observers, and
-	/// `sync_sidebar_breakpoint`, so concurrent SGR input is exercised.
-	fn ssh_tui_live_world() -> App {
+	/// The live-TUI stack the real `beet --entry=site serve --server=ssh` runs,
+	/// including the input pipeline the plain [`ssh_tui_app`] omits:
+	/// [`CharcellTuiPlugin`] brings `pointer_input`/`scroll_input`, the
+	/// disclosure observers, and `sync_sidebar_breakpoint`, so concurrent SGR
+	/// input is exercised.
+	fn ssh_tui_live_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -1212,7 +1213,7 @@ mod test {
 	/// the plain harness: no input is driven, only the page lifecycle.
 	#[beet_core::test]
 	async fn layout_session_cycles_do_not_grow_the_world() {
-		let mut app = ssh_tui_world();
+		let mut app = ssh_tui_app();
 		let server = spawn_drawer_router(&mut app);
 		expect_no_growth(&mut app, server, "Home page").await;
 	}
@@ -1314,7 +1315,7 @@ mod test {
 	/// disclosure observer), which no prior in-process test exercised.
 	#[beet_core::test]
 	async fn menu_button_toggles_only_its_own_session_sidebar() {
-		let mut app = ssh_tui_live_world();
+		let mut app = ssh_tui_live_app();
 		let server = spawn_drawer_router(&mut app);
 		let session_a = open_connection(&mut app, server, UVec2::new(40, 8));
 		let session_b = open_connection(&mut app, server, UVec2::new(40, 8));
@@ -1354,7 +1355,7 @@ mod test {
 	#[cfg(all(feature = "scene", feature = "scripting"))]
 	#[beet_core::test]
 	async fn counter_increments_only_its_own_session() {
-		let mut app = ssh_tui_live_world();
+		let mut app = ssh_tui_live_app();
 		let store = BlobStore::temp();
 		store
 			.insert(
@@ -1716,7 +1717,7 @@ mod test {
 		/// same boot the deployed exec line takes.
 		fn spawn_stress_server(port: u16) {
 			std::thread::spawn(move || {
-				let mut app = ssh_tui_live_world();
+				let mut app = ssh_tui_live_app();
 				let server = spawn_stress_router(&mut app);
 				app.world_mut().entity_mut(server).run_async_local(
 					move |entity| async move {

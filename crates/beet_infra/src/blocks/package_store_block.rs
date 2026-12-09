@@ -333,7 +333,7 @@ mod test {
 	/// beside them.
 	fn stack_with(world: &mut World, blocks: impl Bundle) -> Entity {
 		let stack = world
-			.spawn((Stack::new("app"), children![
+			.spawn((Stack::new(stack_name!("app")), children![
 				blocks,
 				Name::new("consumer")
 			]))

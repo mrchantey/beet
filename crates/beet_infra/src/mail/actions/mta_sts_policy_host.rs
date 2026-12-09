@@ -211,11 +211,11 @@ pub async fn MtaStsPublish(
 /// happened before this existed.
 ///
 /// The custom domains come off one at a time and the script comes off last,
-/// because the script is per-STACK (`<name>--<stage>--mta-sts`) while the custom
-/// domains are per-domain: removing it on the first domain would strip the
-/// policy from every domain still served by it. Deleting a custom domain takes
-/// its zone record and its certificate with it, since the upload created all
-/// three together.
+/// because the script is per-STACK (`<stack-name>--<stage>--mta-sts`, ie
+/// `beetmania--prod--mta-sts`) while the custom domains are per-domain:
+/// removing it on the first domain would strip the policy from every domain
+/// still served by it. Deleting a custom domain takes its zone record and its
+/// certificate with it, since the upload created all three together.
 ///
 /// A no-op when neither exists: a teardown walks declarations rather than a
 /// ledger of what was created, so every down-action has to succeed against a

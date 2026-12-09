@@ -100,7 +100,8 @@ impl TestDeploy {
 	/// passphrase record to run.
 	pub fn new(name: &str) -> Self {
 		Self {
-			stack: Stack::new(name).with_state_passphrase(None),
+			stack: Stack::new(StackName::parse(name).unwrap())
+				.with_state_passphrase(None),
 			deployment: Deployment::default(),
 		}
 	}

@@ -101,16 +101,18 @@ pub struct LightsailBlock {
 	bundle_id: SmolStr,
 	/// Networking mode, defaults to static IPv4.
 	networking: LightsailNetworking,
-	/// Explicit port the runtime's server listens on. When `None`, resolved from
-	/// `--port` / `BEET_PORT` or
+	/// Explicit port the runtime's server listens on. When `None`, resolved
+	/// from `--port` / `BEET_PORT` or
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) via
-	/// [`port`](Self::port). Until infra declaration is wired to the
-	/// served site's state (like SST), this must match the markup `HttpServer{port}`.
+	/// [`runtime_port`](Self::runtime_port). Until infra declaration is wired
+	/// to the served site's state (like SST), this must match the markup
+	/// `HttpServer{port}`.
 	#[get(skip)]
 	#[set_with(unwrap_option)]
-	port: Option<u16>,
+	runtime_port: Option<u16>,
 	/// The positional route the unit dispatches on boot, appended after the
-	/// argv channel: `exec /opt/<name>/app --package=.. --server=.. serve`.
+	/// argv channel: `exec /opt/<stack-name>/app --package=.. --server=..
+	/// serve`.
 	///
 	/// An entry whose root is a `CliServer` dispatcher selects its command with
 	/// a positional arg, so a deployed site says which of its routes *is* the
@@ -137,7 +139,7 @@ impl Default for LightsailBlock {
 			allow_ssh: false,
 			management_ssh_port: 2222,
 			bootstrap: default(),
-			port: None,
+			runtime_port: None,
 			exec_route: None,
 			runtime: None,
 		}
@@ -303,7 +305,7 @@ impl LightsailBlock {
 			"{hostnames} {{
     reverse_proxy localhost:{}
 }}",
-			self.port()
+			self.runtime_port()
 		)
 	}
 
@@ -387,13 +389,13 @@ impl LightsailBlock {
 	}
 
 	/// The port the runtime's server listens on: the block's explicit
-	/// [`port`](Self::with_port) if set, else `--port` /
+	/// [`runtime_port`](Self::with_runtime_port) if set, else `--port` /
 	/// `BEET_PORT`, else
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) (8337). Must
 	/// match the served site's markup port. With a domain Caddy reverse-proxies
 	/// 443 -> this port; without one the instance opens this port publicly.
-	pub fn port(&self) -> u16 {
-		beet_net::prelude::resolve_server_port(self.port)
+	pub fn runtime_port(&self) -> u16 {
+		beet_net::prelude::resolve_server_port(self.runtime_port)
 	}
 
 	/// The memory guards for this box: a swapfile, a ceiling on the runtime's
@@ -430,7 +432,7 @@ impl LightsailBlock {
 	}
 
 	/// The systemd unit, and the name every path on the box is built from.
-	fn service_name(stack: &ResolvedStack) -> &SmolStr { stack.name() }
+	fn service_name(stack: &ResolvedStack) -> &StackName { stack.name() }
 
 	/// Build the user data script that provisions the instance: the Caddy
 	/// install, the sshd relocation, the CloudWatch agent, the systemd unit
@@ -491,7 +493,7 @@ impl LightsailBlock {
 	) -> Result<SmolStr> {
 		let service = Self::service_name(stack);
 		let region = stack.aws_region()?;
-		let port = self.port();
+		let port = self.runtime_port();
 		let caddy_store_prefix = Self::CADDY_STORE_PREFIX;
 		let machine_bucket = self.machine_bucket(stack);
 		// the deployed binary's config, with the platform bindings this block owns
@@ -834,9 +836,9 @@ systemctl enable --now {service}.service
 		SshAuthority::interpolate(&script).xmap(SmolStr::from).xok()
 	}
 
-	/// The release fetcher installed at `/usr/local/bin/<name>-fetch`: read the
-	/// machine bucket's bootstrap pointer, install the runtime blob it names
-	/// from the package bucket, and the release identity it carries.
+	/// The release fetcher installed at `/usr/local/bin/<stack-name>-fetch`:
+	/// read the machine bucket's bootstrap pointer, install the runtime blob it
+	/// names from the package bucket, and the release identity it carries.
 	///
 	/// A fetch failure is not fatal while a binary is already installed. A
 	/// restart after a crash must not be blocked by a transient S3 error, and
@@ -891,8 +893,8 @@ touch /etc/__APP__/release.env
 		.xok()
 	}
 
-	/// The unit's `ExecStart`, at `/usr/local/bin/<name>-run`: install the
-	/// current release, load the deploy identity it published, exec it.
+	/// The unit's `ExecStart`, at `/usr/local/bin/<stack-name>-run`: install
+	/// the current release, load the deploy identity it published, exec it.
 	///
 	/// Resolving the release per start (rather than at provision time) is the
 	/// whole trick: `systemctl restart` is a deploy, and the machine config
@@ -1021,7 +1023,7 @@ restarts() {
 }
 
 serves() {
-	curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:__PORT__/"
+	curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:__RUNTIME_PORT__/"
 }
 
 # a replaced box is still running cloud-init, so wait for the unit to exist
@@ -1066,7 +1068,7 @@ for _ in $(seq 1 __ATTEMPTS__); do
 	sleep __POLL__
 done
 
-echo "beet: $unit never served __STREAK__ consecutive requests on port __PORT__ __FAILURE__" >&2
+echo "beet: $unit never served __STREAK__ consecutive requests on port __RUNTIME_PORT__ __FAILURE__" >&2
 systemctl status "$unit" --no-pager --lines=40 >&2 || true
 exit 1
 "#,
@@ -1079,7 +1081,7 @@ exit 1
 				("__ATTEMPTS__", &attempts.to_string()),
 				("__STREAK__", &Self::RELEASE_STREAK.to_string()),
 				("__POLL__", &poll_secs.to_string()),
-				("__PORT__", &self.port().to_string()),
+				("__RUNTIME_PORT__", &self.runtime_port().to_string()),
 				(
 					"__TLS_UNIT__",
 					if self.caddy_hostnames().is_empty() {
@@ -1106,7 +1108,7 @@ exit 1
 		tokens
 			.iter()
 			.fold(
-				template.replace("__APP__", Self::service_name(stack)),
+				template.replace("__APP__", Self::service_name(stack).as_str()),
 				|script, (token, value)| script.replace(token, value),
 			)
 			.trim_end()
@@ -1453,14 +1455,14 @@ impl LightsailBlock {
 		// Port 22 is always open: the management sshd by default, the beet ssh
 		// TUI under `allow_ssh` (management moves to `management_ssh_port`).
 		// With Caddy hostnames TLS terminates on 80/443 and proxies to the
-		// runtime's internal port; without any its own port (`port`) is opened
-		// directly so the binary is publicly reachable.
+		// runtime's internal port; without any its own port (`runtime_port`) is
+		// opened directly so the binary is publicly reachable.
 		let mut port_info = vec![tcp_port(22)];
 		if self.allow_ssh {
 			port_info.push(tcp_port(self.management_ssh_port));
 		}
 		if self.caddy_hostnames().is_empty() {
-			port_info.push(tcp_port(self.port()));
+			port_info.push(tcp_port(self.runtime_port()));
 		} else {
 			port_info.extend([tcp_port(80), tcp_port(443)]);
 		}
@@ -1829,7 +1831,7 @@ mod tests {
 		// a different machine: a new key, and the user data that carries it
 		roll_input(&block.clone().with_allow_ssh(true))
 			.xpect_not_eq(roll_input(&block));
-		roll_input(&block.clone().with_port(9001))
+		roll_input(&block.clone().with_runtime_port(9001))
 			.xpect_not_eq(roll_input(&block));
 	}
 
@@ -2080,7 +2082,7 @@ mod tests {
 			// the runtime's own port, on loopback: past Caddy, DNS and certs
 			.xpect_contains(&format!(
 				"curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:{}/\"",
-				LightsailBlock::default().port()
+				LightsailBlock::default().runtime_port()
 			))
 			// a crash loop that answers one lucky request still fails
 			.xpect_contains("systemctl show -p NRestarts --value \"$unit\"")
@@ -2100,7 +2102,7 @@ mod tests {
 	#[beet_core::test]
 	fn release_probes_the_declared_port() {
 		let (stack, _deployment, _dir) = ResolvedStack::default_local();
-		let block = LightsailBlock::default().with_port(9001);
+		let block = LightsailBlock::default().with_runtime_port(9001);
 		block
 			.release_script(
 				&stack,
@@ -2111,7 +2113,7 @@ mod tests {
 			.as_str()
 			.xpect_contains("http://127.0.0.1:9001/")
 			.xnot()
-			.xpect_contains(&LightsailBlock::default().port().to_string());
+			.xpect_contains(&LightsailBlock::default().runtime_port().to_string());
 		// the machine config never sees the release script
 		build_user_data(&block)
 			.0
@@ -2629,7 +2631,7 @@ mod tests {
 	#[beet_core::test]
 	fn writes_the_port_name_the_runtime_reads() {
 		let (script, _dir) =
-			build_user_data(&LightsailBlock::default().with_port(9001));
+			build_user_data(&LightsailBlock::default().with_runtime_port(9001));
 		script
 			.as_str()
 			.xpect_contains("Environment=BEET_PORT=9001")

@@ -152,7 +152,7 @@ impl PendingAssets {
 
 /// Registers [`drain_loaded_assets`] so a deferred asset load (via
 /// [`AssetLoadTemplate`] or [`BuildAssets`]) resolves once the asset finishes
-/// loading. Add to any running world whose templates load assets.
+/// loading. Add to any `App` whose templates load assets.
 #[derive(Default)]
 pub struct AssetTemplatePlugin;
 

@@ -341,7 +341,7 @@ mod tests {
 		let deploy = world.spawn(Group).flush();
 		let destroy = world.spawn(Group).flush();
 		let root = world
-			.spawn((Stack::new("test-app"), CliServer::default(), children![
+			.spawn((Stack::new(stack_name!("test-app")), CliServer::default(), children![
 				Router::with_defaults()
 			]))
 			.flush();

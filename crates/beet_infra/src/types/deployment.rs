@@ -26,8 +26,8 @@ pub struct Deployment {
 	/// [`StateEncryption`].
 	#[set_with(into)]
 	state_encryption: StateEncryption,
-	/// The opentofu working directory, `target/infra/<name>` when unset (see
-	/// [`Self::work_directory`]). A test points it at a temp dir.
+	/// The opentofu working directory, `target/infra/<stack-name>` when unset
+	/// (see [`Self::work_directory`]). A test points it at a temp dir.
 	#[get(skip)]
 	#[set_with(unwrap_option)]
 	work_directory: Option<WsPath>,
@@ -63,9 +63,9 @@ impl Deployment {
 		}
 	}
 
-	/// The state backend path for `stack`, ie `my-package--prod--tofu.tfstate`. It
-	/// composes through the stack's identity, so two stacks sharing this launch
-	/// still write distinct state.
+	/// The state backend path for `stack`, ie `beetmania--prod--tofu.tfstate`.
+	/// It composes through the stack's identity, so two stacks sharing this
+	/// launch still write distinct state.
 	///
 	/// # Errors
 	/// Errors when the stack's name is no file name.

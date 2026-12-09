@@ -108,7 +108,8 @@ fn page_viewport_style() -> impl Bundle {
 	]
 }
 
-/// Marks a world that paints live navigator pages into [`PageHost::bundle`] surfaces.
+/// Marks an `App` that paints live navigator pages into [`PageHost::bundle`]
+/// surfaces.
 ///
 /// Pairs with [`CharcellPlugin`] + [`RealtimeParsePlugin`] (the repaint loop) and
 /// [`NavigatorPlugin`] (which navigates). The page-to-surface binding is direct (a
@@ -387,7 +388,7 @@ mod test {
 
 	/// The live-TUI render stack minus the terminal host: charcell pipeline,
 	/// per-frame repaint, and the document chain.
-	fn live_world() -> App {
+	fn live_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -431,7 +432,7 @@ mod test {
 	/// re-renders it (the previous page is dropped).
 	#[beet_core::test]
 	fn renders_and_re_renders_active_page() {
-		let mut app = live_world();
+		let mut app = live_app();
 		let host = app
 			.world_mut()
 			.spawn(PageHost::bundle(UVec2::new(40, 8)))
@@ -452,7 +453,7 @@ mod test {
 	/// The full live-navigation stack: a router + an in-world navigator + a page
 	/// host. [`RouterPlugin`] brings the charcell/template/async plugins;
 	/// [`NavigatorPlugin`] brings link handling and history shortcuts.
-	fn nav_world() -> App {
+	fn nav_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
@@ -508,7 +509,7 @@ mod test {
 	/// paints it; navigating again repaints with the new route, not the old.
 	#[beet_core::test]
 	async fn navigates_live_pages_in_world() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = app
 			.world_mut()
 			.spawn((Router, children![
@@ -545,7 +546,7 @@ mod test {
 	/// before a page binds answers an error rather than waiting forever.
 	#[beet_core::test]
 	async fn an_opened_surface_waits_for_its_page() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = app
 			.world_mut()
 			.spawn((Router, children![render_action::fixed_func_route(
@@ -596,7 +597,7 @@ mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_browser_surface_resolves_island_placeholders() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = app
 			.world_mut()
 			.spawn((Router, children![
@@ -686,7 +687,7 @@ mod test {
 	/// session navigated). One host clicks through to beta; the other stays on alpha.
 	#[beet_core::test]
 	async fn link_click_navigates_only_its_surface() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = linked_router(&mut app);
 		let first = app
 			.world_mut()
@@ -748,7 +749,7 @@ mod test {
 	/// worked.
 	#[beet_core::test]
 	async fn link_in_layouted_content_navigates() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		app.install_types::<SlotLayout>();
 		let router = app
 			.world_mut()
@@ -790,7 +791,7 @@ mod test {
 	/// fail to parse, and panic the async task).
 	#[beet_core::test]
 	async fn default_home_renders_blank() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		// the navigator is co-located on its page host
 		let host = app
 			.world_mut()
@@ -810,7 +811,7 @@ mod test {
 	/// invariant the SSH TUI server relies on).
 	#[beet_core::test]
 	async fn two_surfaces_render_independently() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = app
 			.world_mut()
 			.spawn((Router, children![
@@ -883,7 +884,7 @@ mod test {
 	/// A page a navigator builds knows its surface, the host it will bind to.
 	#[beet_core::test]
 	async fn a_navigated_build_knows_its_surface() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = prefab_router(&mut app, NOTES);
 		let host = spawn_surface(&mut app, router, "notes");
 		drive_until(&mut app, host, "each surface").await;
@@ -898,7 +899,7 @@ mod test {
 	/// value and its focus, where a `FixedPage` shares one.
 	#[beet_core::test]
 	async fn each_surface_holds_its_own_input() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = prefab_router(&mut app, NOTES);
 		let hosts = [(); 2].map(|_| spawn_surface(&mut app, router, "notes"));
 		for host in hosts {
@@ -925,7 +926,7 @@ mod test {
 	/// A host despawning while its page builds leaves no page behind.
 	#[beet_core::test]
 	async fn a_host_gone_mid_build_leaves_no_page() {
-		let mut app = nav_world();
+		let mut app = nav_app();
 		let router = prefab_router(
 			&mut app,
 			r#"<Route path="slow" {PrefabPage}>
@@ -964,7 +965,7 @@ mod test {
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	fn parse_primitive_paints() {
-		let mut app = live_world();
+		let mut app = live_app();
 		let host = app
 			.world_mut()
 			.spawn(PageHost::bundle(UVec2::new(40, 8)))

@@ -94,27 +94,29 @@ impl DeployCredential {
 
 	/// The key a credential's identity record names the entry owning it
 	/// under, in the record's [`metadata`](SecretRecord::metadata): the
-	/// [`name`](RuntimeConfig::name) of the entry whose converge
+	/// [`package`](RuntimeConfig::package) of the entry whose converge
 	/// sealed it, so a launch of any other entry refuses to deploy as it.
 	pub const ENTRY: &'static str = "entry";
 
-	/// The entry this launch deploys, by its [`RuntimeConfig`]'s name: the
+	/// The entry this launch deploys, by its [`RuntimeConfig`]'s package: the
 	/// one owner of every credential it declares, and the name each carries.
 	pub async fn entry(caller: &AsyncEntity) -> Result<SmolStr> {
 		caller
 			.with_world(|world, _| {
 				world
 					.get_resource::<RuntimeConfig>()
-					.map(|package| SmolStr::from(package.name()))
-					.unwrap_or_else(|| RuntimeConfig::DEFAULT_NAME.into())
+					.map(|config| config.package.clone())
+					.unwrap_or(RuntimeConfig::DEFAULT_PACKAGE)
+					.into()
 			})
 			.await
 	}
 
-	/// The name `entry`'s deploy credential carries at every provider (the
-	/// AWS user, the Cloudflare token): `<name>-deploy`. Named for the
-	/// entry, since a secrets document holding a deploy credential belongs to
-	/// exactly one entry, whose stacks alone it is lowered from.
+	/// The name `entry`'s deploy credential carries at every provider (the AWS
+	/// user, the Cloudflare token): `<package>-deploy` (ie `beetmania-deploy`).
+	/// Named for the entry, since a secrets document holding a deploy
+	/// credential belongs to exactly one entry, whose stacks alone it is
+	/// lowered from.
 	pub fn name(entry: &str) -> String { format!("{entry}-deploy") }
 
 	/// The entry `secret`, a credential's identity record, names as its
@@ -174,7 +176,7 @@ impl DeployCredential {
 			stages.push(prod);
 		}
 		let mut rendered = Vec::new();
-		let mut seen = HashSet::<(SmolStr, StageName)>::default();
+		let mut seen = HashSet::<(StackName, StageName)>::default();
 		for stage in stages {
 			for scope in RenderScope::render_all_at(world, &stage)? {
 				let (stack, deployment, config) = scope.finish()?;
@@ -504,9 +506,9 @@ mod test {
 		let mut world = InfraPlugin.into_world();
 		entry(&mut world)
 			.await
-			.xpect_eq(RuntimeConfig::DEFAULT_NAME);
+			.xpect_eq(RuntimeConfig::DEFAULT_PACKAGE.as_str());
 		world.insert_resource(RuntimeConfig {
-			name: "beetmania".into(),
+			package: package_name!("beetmania"),
 			..default()
 		});
 		DeployCredential::name(&entry(&mut world).await)
@@ -523,9 +525,9 @@ mod test {
 		let mut world = InfraPlugin.into_world();
 		world.insert_resource(deployment);
 		world.init_resource::<RuntimeConfig>();
-		world.spawn((Stack::new("app"), AwsRegion::new("us-west-2")));
+		world.spawn((Stack::new(stack_name!("app")), AwsRegion::new("us-west-2")));
 		world.spawn((
-			Stack::new("assets").with_stage(StageName::SHARED),
+			Stack::new(stack_name!("assets")).with_stage(StageName::SHARED),
 			AwsRegion::new("us-west-2"),
 		));
 		let mut rendered = DeployCredential::render_stages(&mut world)

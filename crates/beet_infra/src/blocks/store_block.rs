@@ -242,7 +242,7 @@ mod test {
 
 	fn spawn_store(world: &mut World, block: impl Bundle) -> Entity {
 		let stack = world
-			.spawn((Stack::new("app").with_stage(StageName::PROD), children![
+			.spawn((Stack::new(stack_name!("app")).with_stage(StageName::PROD), children![
 				block
 			]))
 			.id();

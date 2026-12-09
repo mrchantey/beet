@@ -990,7 +990,7 @@ mod test {
 		let stack = |name: &str| {
 			(
 				PathPartial::new(name),
-				Stack::new(name),
+				Stack::new(StackName::parse(name).unwrap()),
 				AwsRegion::new("us-west-2"),
 			)
 		};
@@ -1227,7 +1227,7 @@ mod test {
 				RouteMatrix::new(["site"], ["deploy"]),
 			);
 			world.insert_resource(RuntimeConfig {
-				name: "beetmania".into(),
+				package: package_name!("beetmania"),
 				..default()
 			});
 			world.spawn(OpenSecrets {

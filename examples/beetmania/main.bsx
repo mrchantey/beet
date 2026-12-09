@@ -164,7 +164,7 @@ judge or delete.
 	     (`beetmania-deploy`), the stacks below name their own -->
 	<RuntimeConfig
 		title="Beetmania"
-		name="beetmania"
+		package="beetmania"
 		description="Recipes, growing guides and gentle warnings for people who love beets"
 		homepage="https://beetmania.beet.org"/>
 	<!-- every icon size derived from the one source image -->

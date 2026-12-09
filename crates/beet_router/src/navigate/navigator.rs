@@ -913,7 +913,7 @@ pub(crate) mod test {
 		use std::sync::Arc;
 		use std::sync::Mutex;
 
-		let (mut app, host) = navigator_world("alpha");
+		let (mut app, host) = navigator_app("alpha");
 		let events = Arc::new(Mutex::new(Vec::<AnalyticsEvent>::new()));
 		let captor = events.clone();
 		app.world_mut().add_observer(move |ev: On<AnalyticsEvent>| {
@@ -954,7 +954,7 @@ pub(crate) mod test {
 	/// (`ssh -t <host> /blog/post-6`) showed `No Action<Request, PageRequest>`.
 	#[beet_core::test]
 	async fn follows_a_redirect_into_history() {
-		let (mut app, host) = navigator_world("beta");
+		let (mut app, host) = navigator_app("beta");
 		drive_until(&mut app, host, "Beta page").await;
 
 		let url = Url::coerce("old-alpha");
@@ -983,7 +983,7 @@ pub(crate) mod test {
 	/// Regression: it showed the raw `no route matched /nowhere` error.
 	#[beet_core::test]
 	async fn opens_an_unknown_url_on_not_found() {
-		let (mut app, host) = navigator_world("nowhere");
+		let (mut app, host) = navigator_app("nowhere");
 		drive_until(&mut app, host, "/nowhere not found.").await;
 	}
 
@@ -997,7 +997,7 @@ pub(crate) mod test {
 	async fn a_stale_load_never_paints() {
 		use bevy::math::UVec2;
 
-		let (mut app, _) = routed_world();
+		let (mut app, _) = routed_app();
 		let (open, gate) = OnceValue::<()>::oneshot();
 		let gate = Store::new(Some(gate));
 		let router = app
@@ -1046,7 +1046,7 @@ pub(crate) mod test {
 	/// a reload reloads.
 	#[beet_core::test]
 	async fn announces_why_each_page_loaded() {
-		let (mut app, host) = navigator_world("alpha");
+		let (mut app, host) = navigator_app("alpha");
 		let causes = Store::new_vec();
 		let captor = causes.clone();
 		app.world_mut().add_observer(move |ev: On<PageLoaded>| {
@@ -1076,7 +1076,7 @@ pub(crate) mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn a_tab_marks_only_a_navigation_a_page_load() {
-		let (mut app, router) = routed_world();
+		let (mut app, router) = routed_app();
 		let tab = app
 			.world_mut()
 			.spawn((DomHost::bundle(), Navigator::in_world(router, "alpha")))
@@ -1152,7 +1152,7 @@ pub(crate) mod test {
 
 	/// An `App` over a router serving `alpha` and `beta` pages and an
 	/// `old-alpha` redirect to `alpha`, answering the `App` and the router.
-	fn routed_world() -> (App, Entity) {
+	fn routed_app() -> (App, Entity) {
 		use beet_ui::prelude::*;
 
 		let mut app = App::new();
@@ -1183,12 +1183,12 @@ pub(crate) mod test {
 		(app, router)
 	}
 
-	/// An `App` whose in-world navigator opens at `home` over [`routed_world`]'s
+	/// An `App` whose in-world navigator opens at `home` over [`routed_app`]'s
 	/// router, answering the `App` and the navigator's surface.
-	fn navigator_world(home: &str) -> (App, Entity) {
+	fn navigator_app(home: &str) -> (App, Entity) {
 		use bevy::math::UVec2;
 
-		let (mut app, router) = routed_world();
+		let (mut app, router) = routed_app();
 		let host = app
 			.world_mut()
 			.spawn((

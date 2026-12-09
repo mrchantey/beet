@@ -130,13 +130,13 @@ pub struct MailDomainBlock {
 	/// The stage that OWNS the shared names below, ie the one whose deploy may
 	/// publish them.
 	///
-	/// A stack's resources are named `<name>--<stage>--<label>`, but a mail
-	/// name is not: `mail.beetmash.com` and `stalwart.beetmash.com` are the
-	/// real names of real mail, and a second stage deploying the same
-	/// declaration would publish a SECOND record at each of them. Cloudflare
-	/// accepts that, and receivers round-robin between the live box and
-	/// whatever the other stage stood up, so an experiment takes production
-	/// mail down without erroring anywhere.
+	/// A stack's resources are named `<stack-name>--<stage>--<label>` (ie
+	/// `beetmania--prod--events`), but a mail name is not: `mail.beetmash.com`
+	/// and `stalwart.beetmash.com` are the real names of real mail, and a
+	/// second stage deploying the same declaration would publish a SECOND
+	/// record at each of them. Cloudflare accepts that, and receivers
+	/// round-robin between the live box and whatever the other stage stood up,
+	/// so an experiment takes production mail down without erroring anywhere.
 	///
 	/// So a stage that is not this one emits its sending identity and its
 	/// infrastructure and touches no record at all. Empty means no guard,
@@ -1253,7 +1253,7 @@ mod tests {
 	/// [`sydney_stack`] deployed to `stage`.
 	fn sydney_stage(stage: &str) -> (Stack, AwsRegion, CloudflareZone) {
 		(
-			Stack::new("beet_infra")
+			Stack::new(stack_name!("beet-infra"))
 				.with_stage(StageName::parse(stage).unwrap()),
 			AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 			CloudflareZone::new("beetmash.com", Stack::TEST_ZONE_ID),

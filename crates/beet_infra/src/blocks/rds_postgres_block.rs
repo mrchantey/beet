@@ -522,7 +522,7 @@ mod tests {
 	/// The Sydney stack every test renders against.
 	fn sydney_stack() -> (Stack, AwsRegion) {
 		(
-			Stack::new("beet_infra"),
+			Stack::new(stack_name!("beet-infra")),
 			AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 		)
 	}

@@ -330,7 +330,7 @@ mod test {
 	#[beet_core::test]
 	fn every_lexicon_resolves_through_a_declared_record() {
 		let records = rendered(
-			Stack::new("social").with_stage(StageName::PROD),
+			Stack::new(stack_name!("social")).with_stage(StageName::PROD),
 			"beetmania.beet.org",
 			|block| block.with_dns_stage(StageName::PROD),
 		);
@@ -371,13 +371,13 @@ mod test {
 		let owned =
 			|block: AtprotoLexiconBlock| block.with_dns_stage(StageName::PROD);
 		rendered(
-			Stack::new("social").with_stage(StageName::DEV),
+			Stack::new(stack_name!("social")).with_stage(StageName::DEV),
 			"beet.org",
 			owned,
 		)
 		.xpect_eq(Vec::new());
 		rendered(
-			Stack::new("social").with_stage(StageName::PROD),
+			Stack::new(stack_name!("social")).with_stage(StageName::PROD),
 			"beet.org",
 			owned,
 		)

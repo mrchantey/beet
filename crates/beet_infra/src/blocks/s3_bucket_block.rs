@@ -11,9 +11,10 @@ use beet_net::prelude::*;
 ///
 /// Authored directly from markup, ie `<S3BucketBlock label="package"
 /// object_versioning=true/>`. The label alone is declared; the
-/// `<name>--<stage>--<label>` name composes at resolution through the ancestor
-/// [`Stack`], so both sides read the same string. The bucket a package is
-/// served from carries the [`PackageStoreBlock`] marker.
+/// `<stack-name>--<stage>--<label>` (ie `beetmania--prod--events`) name
+/// composes at resolution through the ancestor [`Stack`], so both sides read
+/// the same string. The bucket a package is served from carries the
+/// [`PackageStoreBlock`] marker.
 #[derive(
 	Debug, Clone, Get, SetWith, Serialize, Deserialize, Component, Reflect,
 )]
@@ -470,7 +471,7 @@ mod tests {
 		let render = |block: S3BucketBlock| {
 			RenderScope::test_render_stack(
 				(
-					Stack::new("beet-site").with_stage(StageName::PROD),
+					Stack::new(stack_name!("beet-site")).with_stage(StageName::PROD),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {
@@ -545,7 +546,7 @@ mod tests {
 	#[beet_core::test]
 	#[should_panic = "declares no aws region"]
 	fn a_bucket_under_an_unaddressed_stack_is_loud() {
-		RenderScope::test_render_stack(Stack::new("beet_infra"), |parent| {
+		RenderScope::test_render_stack(Stack::new(stack_name!("beet-infra")), |parent| {
 			parent.spawn(S3BucketBlock::new("app"));
 		});
 	}

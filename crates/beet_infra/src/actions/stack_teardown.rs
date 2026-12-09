@@ -206,7 +206,7 @@ mod test {
 	/// could not delete fails the sweep by name.
 	#[beet_core::test]
 	async fn the_sweep_is_scoped_to_the_stacks_own_labels() {
-		let stack = Stack::new("beetmash-mail")
+		let stack = Stack::new(stack_name!("beetmash-mail"))
 			.with_stage(StageName::parse("drill").unwrap())
 			.resolve(&RuntimeConfig::default());
 		let store = crate::types::test_support::memory_secret_store(&stack);
@@ -224,7 +224,7 @@ mod test {
 	/// A runtime key's ring, minted outside terraform, goes with the sweep.
 	#[beet_core::test]
 	async fn the_sweep_removes_the_runtime_key() {
-		let stack = Stack::new("beet-site")
+		let stack = Stack::new(stack_name!("beet-site"))
 			.with_stage(StageName::DEV)
 			.resolve(&RuntimeConfig::default());
 		let store = crate::types::test_support::memory_secret_store(&stack);

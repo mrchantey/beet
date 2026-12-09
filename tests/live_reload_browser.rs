@@ -160,7 +160,7 @@ impl SiteFixture {
 	/// boots on [`Self::port`] and an edit to the entry rebinds it.
 	async fn serve(&self) -> PageHarness {
 		let dir = self.dir.to_string();
-		let mut page = PageHarness::serve_world(move |app| {
+		let mut page = PageHarness::serve_app(move |app| {
 			app.add_plugins(RouterPlugin);
 			app.world_mut().run_async_local(async move |world| {
 				let resolved =

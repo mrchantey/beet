@@ -30,7 +30,7 @@ command route.
 
 ## One declaration, two meanings
 
-`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<name>--<stage>--events` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so they cannot disagree.
+`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<stack-name>--<stage>--events` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so they cannot disagree.
 
 A resource belongs to the stack it is authored under and to no other. There is no
 adoption: a declaration outside every `<Stack>` still resolves its runtime name,
@@ -395,7 +395,7 @@ binary serves the records and the comments (`atproto`).
 	     this, and so does the running binary. -->
 	<RuntimeConfig
 		title="Beet"
-		name="beet-site"
+		package="beet-site"
 		description="A person-centered OS for homegrown tech"
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>

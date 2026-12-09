@@ -62,16 +62,16 @@ use beet_net::prelude::*;
 ///
 /// ## The change the deploy token cannot make
 ///
-/// Some declared types are only REFRESHED by the deploy token, and written by
-/// a group it never holds ([`CloudflareDeployToken::elevated`]): an R2 bucket's
+/// Some declared types are only REFRESHED by the deploy token, and written by a
+/// group it never holds ([`CloudflareDeployToken::elevated`]): an R2 bucket's
 /// configuration, since the group that writes its lock also lifts it, over
-/// every bucket in the account. A plain deploy that would change one is
-/// refused before it writes anything. The elevated deploy mints
-/// `<name>-elevated`, holding the deploy token's groups and the elevated ones,
-/// proves it, runs the deploy with it in `CLOUDFLARE_API_TOKEN`, and deletes it
-/// once the deploy exits, however it exits. It is never sealed, a token a crash
-/// leaves behind is deleted by the next run, and every one lapses within the
-/// hour regardless.
+/// every bucket in the account. A plain deploy that would change one is refused
+/// before it writes anything. The elevated deploy mints `<package>-elevated`
+/// (ie `beetmania-elevated`), holding the deploy token's groups and the
+/// elevated ones, proves it, runs the deploy with it in `CLOUDFLARE_API_TOKEN`,
+/// and deletes it once the deploy exits, however it exits. It is never sealed,
+/// a token a crash leaves behind is deleted by the next run, and every one
+/// lapses within the hour regardless.
 ///
 /// ## Why derived rather than hand-made, and why not an apply
 ///
@@ -89,11 +89,11 @@ use beet_net::prelude::*;
 ///
 /// ## What converges
 ///
-/// - the token, named `<name>-deploy` after the entry
-///   ([`DeployCredential::name`]) whose secrets document holds it, created
-///   unless the account holds exactly one token of that name, active, granting
-///   exactly what this entry's declarations ask for under the declared terms,
-///   and not yet inside its renewal notice.
+/// - the token, named `<package>-deploy` (ie `beetmania-deploy`) after the
+///   entry ([`DeployCredential::name`]) whose secrets document holds it,
+///   created unless the account holds exactly one token of that name, active,
+///   granting exactly what this entry's declarations ask for under the declared
+///   terms, and not yet inside its renewal notice.
 /// - the record, sealed as `CLOUDFLARE_API_TOKEN` in the document's group with
 ///   the token's `expires`, its grants and its owning entry. The value is
 ///   written only after the new token has PROVEN itself with a read the deploy
@@ -631,11 +631,11 @@ impl CloudflareDeployCredential {
 			.map(SmolStr::from)
 	}
 
-	/// Mint `<name>-elevated` with `mint`: the deploy token's groups and the
-	/// elevated ones, proven, held for one deploy. Answers the report line,
-	/// the variable the deploy runs with, and its deletion, which owns the mint
-	/// token so it runs however the deploy exits; a failed deletion names the
-	/// instant the token lapses on its own.
+	/// Mint `<package>-elevated` (ie `beetmania-elevated`) with `mint`: the
+	/// deploy token's groups and the elevated ones, proven, held for one
+	/// deploy. Answers the report line, the variable the deploy runs with, and
+	/// its deletion, which owns the mint token so it runs however the deploy
+	/// exits; a failed deletion names the instant the token lapses on its own.
 	async fn mint_elevated(
 		mint: MintToken,
 		entry: &str,
@@ -1570,7 +1570,7 @@ mod test {
 		use crate::types::test_support::*;
 		let mut world = infra_world();
 		world.spawn((
-			Stack::new("mail").with_stage(StageName::PROD),
+			Stack::new(stack_name!("mail")).with_stage(StageName::PROD),
 			// the default store is the stack's own ssm prefix, which is
 			// regional, so the addresses below need the region declared
 			AwsRegion::new("us-west-2"),

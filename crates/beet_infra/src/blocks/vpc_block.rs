@@ -515,7 +515,7 @@ mod tests {
 	fn build_config(block: &VpcBlock) -> (ResolvedStack, terra::Config) {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("beet_infra"),
+				Stack::new(stack_name!("beet-infra")),
 				AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 			),
 			|parent| {

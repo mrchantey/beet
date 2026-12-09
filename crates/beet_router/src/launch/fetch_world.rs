@@ -10,7 +10,7 @@ use beet_scene::prelude::*;
 /// An entry's world, built once per isolate and driven per request through
 /// the same `entity.exchange(request) -> Response` seam every server uses.
 ///
-/// A fetch host never runs the world's schedule loop: it is handed one request
+/// A fetch host never runs the `App`'s update loop: it is handed one request
 /// at a time and answers each, so the `App` gets a runner that returns at once
 /// ([`FetchRuntimePlugin`]) and the world is driven only while it answers.
 /// The entry loads held [`Inert`], so the servers it declares stay down,

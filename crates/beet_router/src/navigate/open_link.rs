@@ -265,7 +265,7 @@ mod test {
 	/// An `App` with the link plumbing and the document/template substrate, plus
 	/// systems recording the two external-link intents (the test seams over the
 	/// browser launch and the OSC-52 write).
-	fn link_world() -> App {
+	fn link_app() -> App {
 		let mut app = App::new();
 		// AsyncPlugin: the Navigator's on_add queues a home navigation through
 		// queue_async, and the internal-nav branch queues navigate_to.
@@ -413,7 +413,7 @@ mod test {
 	#[beet_core::test]
 	#[ignore = "the open_external_link system launches the real system browser; behavior verified, but it pops a browser tab on every run"]
 	fn local_external_link_opens_browser() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let link = spawn_link(&mut app, None, false, "https://example.com");
 		click(&mut app, link);
 		let opens = &app.world().resource::<ExternalOpens>().0;
@@ -425,7 +425,7 @@ mod test {
 	/// nothing off, the anchor's own default action being the page load.
 	#[beet_core::test]
 	fn a_dom_host_leaves_links_to_the_browser() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let link = spawn_link(&mut app, None, false, "https://example.com");
 		let navigator = app
 			.world_mut()
@@ -446,7 +446,7 @@ mod test {
 	#[cfg(feature = "tui")]
 	#[beet_core::test]
 	fn remote_external_link_copies_to_clipboard() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let link = spawn_link(&mut app, None, true, "https://example.com");
 		click(&mut app, link);
 		// copied to the client, not opened server-side (the URL is canonicalized
@@ -466,7 +466,7 @@ mod test {
 	/// routed to the in-world Navigator instead), even on a remote surface.
 	#[beet_core::test]
 	fn external_link_internal_mode_navigates_in_world() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let link = spawn_link(
 			&mut app,
 			Some(OnOpenLink::Internal),
@@ -492,7 +492,7 @@ mod test {
 	/// navigates the in-world Navigator.
 	#[beet_core::test]
 	fn internal_link_never_hands_off() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let link = spawn_link(&mut app, None, true, "/beta");
 		click(&mut app, link);
 		app.world()
@@ -514,7 +514,7 @@ mod test {
 	#[beet_core::test]
 	#[ignore = "the open_external_link system launches the real system browser; behavior verified, but with no running server the file link opens x.jpg on every run"]
 	fn img_file_link_hands_off_not_navigated() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let img =
 			spawn_media_link(&mut app, "img", false, "/assets/blog/x.jpg");
 		click(&mut app, img);
@@ -528,7 +528,7 @@ mod test {
 	#[cfg(feature = "tui")]
 	#[beet_core::test]
 	fn iframe_external_link_follows_hyperlink() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let iframe = spawn_media_link(
 			&mut app,
 			"iframe",
@@ -545,7 +545,7 @@ mod test {
 	/// a link: clicking it does nothing, so only the alt-text fallback is an anchor.
 	#[beet_core::test]
 	fn kitty_rendered_image_is_not_clickable() {
-		let mut app = link_world();
+		let mut app = link_app();
 		let img =
 			spawn_media_link(&mut app, "img", false, "/assets/blog/x.jpg");
 		app.world_mut().entity_mut(img).insert(KittyImage {

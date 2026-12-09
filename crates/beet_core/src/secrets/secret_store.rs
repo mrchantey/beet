@@ -96,7 +96,8 @@ impl SecretStore {
 		.xok()
 	}
 
-	/// The provider's address for `secret`, ie `/<name>/<stage>/<label>` on SSM.
+	/// The provider's address for `secret`, `/<stack-name>/<stage>/<label>` on
+	/// SSM, ie `/beetmania/prod/ssh-host-key`.
 	pub fn address(&self, secret: &SecretRef) -> SmolStr {
 		self.provider.address(secret)
 	}

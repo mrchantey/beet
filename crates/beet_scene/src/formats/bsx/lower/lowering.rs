@@ -1226,7 +1226,7 @@ mod test {
 			.description
 			.as_str()
 			.xpect_eq("A package built with beet");
-		config.name.as_str().xpect_eq("beet-app");
+		config.package.as_str().xpect_eq("beet-app");
 		// version keeps the default since the markup did not set it
 		config.version.as_str().xpect_eq("0.0.1");
 	}

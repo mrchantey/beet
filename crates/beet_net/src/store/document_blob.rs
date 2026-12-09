@@ -337,7 +337,7 @@ mod test {
 
 	/// An `App` under a store: the schema document and the state document, spawned
 	/// as the entry authors them.
-	async fn todo_world() -> (App, Entity, Entity) {
+	async fn todo_app() -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin, StorePlugin));
 		let store = todo_store().await;
@@ -387,7 +387,7 @@ mod test {
 	/// the state document's `List(Ref("TodoItem"))` resolves.
 	#[beet_core::test]
 	async fn a_stored_document_lands_as_a_document() {
-		let (app, schema, data) = todo_world().await;
+		let (app, schema, data) = todo_app().await;
 		app.world()
 			.get::<Document>(data)
 			.unwrap()
@@ -421,7 +421,7 @@ mod test {
 	/// itself is not an edit, so nothing is written until one happens.
 	#[beet_core::test]
 	async fn an_edit_reaches_the_store() {
-		let (mut app, _, data) = todo_world().await;
+		let (mut app, _, data) = todo_app().await;
 		let store = store_of(&mut app);
 
 		app.world_mut().get_mut::<Document>(data).unwrap().0 = value!([
@@ -446,7 +446,7 @@ mod test {
 	/// changed and the document is read again.
 	#[beet_core::test]
 	async fn an_external_write_is_read() {
-		let (mut app, _, data) = todo_world().await;
+		let (mut app, _, data) = todo_app().await;
 		count_loads(&mut app);
 		store_of(&mut app)
 			.insert_document(
@@ -470,7 +470,7 @@ mod test {
 	/// so a write never clobbers the edit that follows it.
 	#[beet_core::test]
 	async fn a_write_back_is_not_read() {
-		let (mut app, _, data) = todo_world().await;
+		let (mut app, _, data) = todo_app().await;
 		count_loads(&mut app);
 		app.world_mut().get_mut::<Document>(data).unwrap().0 =
 			value!([{ "label": "buy milk", "done": true }]);

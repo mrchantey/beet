@@ -252,7 +252,7 @@ mod test {
 
 		let mut world = test_world();
 		world.insert_resource(RuntimeConfig {
-			name: "beet-site".into(),
+			package: package_name!("beet-site"),
 			..default()
 		});
 		// the plaintext index the launch's `<Secrets/>` load inserts, which
@@ -379,7 +379,7 @@ mod test {
 	fn a_stackless_block_resolves_the_default_stack() {
 		let mut world = test_world();
 		world.insert_resource(RuntimeConfig {
-			name: "bucket-example".into(),
+			package: package_name!("bucket-example"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -395,7 +395,7 @@ mod test {
 			.single(&world)
 			.unwrap()
 			.bucket_name(&Stack::default().resolve(&RuntimeConfig {
-				name: "bucket-example".into(),
+				package: package_name!("bucket-example"),
 				..default()
 			}))
 			.xpect_eq("bucket-example--dev--my-bucket");
@@ -428,7 +428,7 @@ mod test {
 			.single(&world)
 			.unwrap()
 			.bucket_name(
-				&Stack::new("bucket-example")
+				&Stack::new(stack_name!("bucket-example"))
 					.with_stage(StageName::parse("staging").unwrap())
 					.resolve(&RuntimeConfig::default()),
 			)
@@ -457,7 +457,7 @@ mod test {
 	fn one_declaration_names_the_bucket_for_both_sides() {
 		let mut world = test_world();
 		world.insert_resource(RuntimeConfig {
-			name: "beet-site".into(),
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -471,7 +471,7 @@ mod test {
 				<Route path="shared"><Stack stage="shared"/></Route>
 			</Fragment>"#,
 		);
-		let scope = Stack::new("beet-site")
+		let scope = Stack::new(stack_name!("beet-site"))
 			.with_stage(StageName::DEV)
 			.resolve(&RuntimeConfig::default());
 		let expected = scope.resource_name("analytics");
@@ -533,7 +533,7 @@ mod test {
 	fn the_rollup_declares_its_stores_its_timer_and_its_job() {
 		let mut world = test_world();
 		world.insert_resource(RuntimeConfig {
-			name: "beet-site".into(),
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -643,7 +643,7 @@ mod test {
 			outer.find(path).xpect_none();
 		}
 		let stack = Stack::default().resolve(&RuntimeConfig {
-			name: "beet-site".into(),
+			package: package_name!("beet-site"),
 			..default()
 		});
 		world
@@ -745,7 +745,7 @@ mod test {
 	fn shared_stack_prefixes_verbs_and_names_bucket() {
 		let mut world = test_world();
 		world.insert_resource(RuntimeConfig {
-			name: "beet-site".into(),
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -782,7 +782,7 @@ mod test {
 			.single(&world)
 			.unwrap()
 			.bucket_name(
-				&Stack::new("beet-site")
+				&Stack::new(stack_name!("beet-site"))
 					.with_stage(StageName::SHARED)
 					.resolve(&RuntimeConfig::default()),
 			)
@@ -836,7 +836,7 @@ mod test {
 		app.install_types::<SlottedHost>();
 		let world = app.world_mut();
 		world.insert_resource(RuntimeConfig {
-			name: "beetmash".into(),
+			package: package_name!("beetmash"),
 			..default()
 		});
 		let router = router(world);
@@ -871,7 +871,7 @@ mod test {
 	fn a_lightsail_site_bakes_no_release() {
 		let mut world = test_world();
 		world.insert_resource(RuntimeConfig {
-			name: "beet-site".into(),
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);

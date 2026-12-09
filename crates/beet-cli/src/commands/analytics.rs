@@ -26,7 +26,7 @@ use beet::prelude::*;
 #[reflect(Component)]
 pub async fn AnalyticsReport(
 	/// The analytics table store, ie `sqlite:target/stores/analytics.db` or
-	/// `dynamo://my-package--prod--analytics` (a blob uri is the json tables in
+	/// `dynamo://beetmania--prod--analytics` (a blob uri is the json tables in
 	/// it), for a report over a store no entry declares. Absent, the report
 	/// reads its package's tables, local or remote by `--service-access`.
 	#[param]

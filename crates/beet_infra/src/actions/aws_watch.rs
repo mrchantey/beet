@@ -12,12 +12,13 @@ pub enum WatchTarget {
 	LogGroup(SmolStr),
 	/// A lambda function's `/aws/lambda/<function>` group, by block label.
 	Lambda(SmolStr),
-	/// A provisioned box's `/<name>/<label>/<stage>` group, by block label: the
-	/// group its cloud-init CloudWatch agent forwards to. Both box blocks
-	/// compose it identically ([`LightsailBlock::log_group`],
-	/// `StalwartBlock::log_group`).
+	/// A provisioned box's `/<stack-name>/<label>/<stage>` (ie
+	/// `/beetmania/main-lightsail/prod`) group, by block label: the group its
+	/// cloud-init CloudWatch agent forwards to. Both box blocks compose it
+	/// identically ([`LightsailBlock::log_group`], `StalwartBlock::log_group`).
 	Instance(SmolStr),
-	/// A fargate service's `/ecs/<name>/<stage>` group.
+	/// A fargate service's `/ecs/<stack-name>/<stage>` (ie
+	/// `/ecs/beetmania/prod`) group.
 	Fargate,
 }
 

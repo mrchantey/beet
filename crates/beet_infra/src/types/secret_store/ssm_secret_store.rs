@@ -430,7 +430,7 @@ mod test {
 	use std::sync::Mutex;
 
 	fn stack() -> ResolvedStack {
-		Stack::new("beetmash")
+		Stack::new(stack_name!("beetmash"))
 			.with_stage(StageName::PROD)
 			.resolve(&RuntimeConfig::default())
 			.with_aws_region("ap-southeast-2")
@@ -504,7 +504,7 @@ mod test {
 			.xpect_eq("/beetmash/prod/db-password");
 		store.region().unwrap().as_str().xpect_eq("ap-southeast-2");
 		// a rescope keeps the region and composes the other stack's names
-		let drill = Stack::new("beetmash")
+		let drill = Stack::new(stack_name!("beetmash"))
 			.with_stage(StageName::parse("drill").unwrap())
 			.resolve(&RuntimeConfig::default());
 		store

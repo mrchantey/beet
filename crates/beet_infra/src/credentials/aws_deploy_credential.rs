@@ -52,12 +52,14 @@ use beet_net::prelude::*;
 ///
 /// ## The order of operations, which this enforces
 ///
-/// Per app it converges TWO kinds of managed policy: `<app>--<stage>--runtime-boundary`
-/// ([`RuntimeBoundary`], the ceiling on what a deploy may create) and
-/// `<app>--deploy` ([`AwsDeployPolicy`], what the deploy user may do). The
-/// boundary goes first, and the deploy policy carries the conditions that name
-/// it only once every principal the render names already WEARS it, which this
-/// asks the account rather than taking on trust.
+/// Per app it converges TWO kinds of managed policy:
+/// `<stack-name>--<stage>--runtime-boundary`, ie
+/// `beetmania--prod--runtime-boundary` ([`RuntimeBoundary`], the ceiling on
+/// what a deploy may create) and `<stack-name>--deploy`, ie `beetmania--deploy`
+/// ([`AwsDeployPolicy`], what the deploy user may do). The boundary goes first,
+/// and the deploy policy carries the conditions that name it only once every
+/// principal the render names already WEARS it, which this asks the account
+/// rather than taking on trust.
 ///
 /// That is not caution, it is the only order that works: a `StringNotEquals`
 /// deny on `iam:PermissionsBoundary` is true for a principal carrying no
@@ -71,10 +73,11 @@ use beet_net::prelude::*;
 ///
 /// ## What converges
 ///
-/// - the user, `<name>-deploy` ([`DeployCredential::name`]), created when
-///   absent. Named for the ENTRY rather than for one of its apps, since its
-///   secrets document holds one `AWS_ACCESS_KEY_ID` however many apps the
-///   entry deploys, and belongs to that entry alone.
+/// - the user, `<package>-deploy`, ie `beetmania-deploy`
+///   ([`DeployCredential::name`]), created when absent. Named for the ENTRY
+///   rather than for one of its apps, since its secrets document holds one
+///   `AWS_ACCESS_KEY_ID` however many apps the entry deploys, and belongs to
+///   that entry alone.
 /// - one managed policy per app, attached to the user, rewritten only when its
 ///   document changed (managed rather than inline: a user's inline budget is
 ///   2048 characters for ALL of its policies together, which three apps of an
@@ -611,7 +614,7 @@ impl AwsDeployCredential {
 		let mut apps = BTreeMap::<SmolStr, AppPolicies>::new();
 		for (stack, _deployment, config) in rendered.iter() {
 			let app =
-				apps.remove(stack.name())
+				apps.remove(stack.name().as_str())
 					.unwrap_or_else(|| AppPolicies {
 						deploy: AwsDeployPolicy::new(
 							stack.name().clone(),
@@ -633,7 +636,7 @@ impl AwsDeployCredential {
 				})
 				.lower(config)?;
 			boundaries.insert(stack.stage().clone(), boundary);
-			apps.insert(stack.name().clone(), AppPolicies {
+			apps.insert(stack.name().clone().into(), AppPolicies {
 				deploy: app.deploy.lower(stack, config)?,
 				boundaries,
 				principals,
@@ -2066,10 +2069,10 @@ mod test {
 			resource_type: kind.into(),
 			action: action.into(),
 		};
-		let prod = Stack::new("app")
+		let prod = Stack::new(stack_name!("app"))
 			.with_stage(StageName::PROD)
 			.resolve(&default());
-		let dev = Stack::new("app")
+		let dev = Stack::new(stack_name!("app"))
 			.with_stage(StageName::DEV)
 			.resolve(&default());
 		AwsDeployCredential

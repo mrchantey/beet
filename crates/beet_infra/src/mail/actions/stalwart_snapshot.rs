@@ -673,7 +673,7 @@ mod tests {
 	/// every tag in one snapshot tag specification, answering its id.
 	#[beet_core::test]
 	async fn creates_a_tagged_snapshot() {
-		let stack = Stack::new("mail-example")
+		let stack = Stack::new(stack_name!("mail-example"))
 			.with_stage(StageName::PROD)
 			.resolve(&RuntimeConfig::default());
 		let mail_box = StalwartBlock::new("mail", "mail.example.com");

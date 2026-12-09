@@ -1,5 +1,5 @@
 //! Shared harness for the widget tests: HTML and charcell renders through the
-//! substrate, the worlds a control needs to run in, and (under `tui`) a live
+//! substrate, the `App`s a control needs to run in, and (under `tui`) a live
 //! `App` with the focus/keyboard/pointer drivers, so an interaction test drives
 //! the same systems the real terminal does.
 //!

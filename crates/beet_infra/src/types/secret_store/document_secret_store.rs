@@ -427,7 +427,7 @@ pub(crate) mod test_support {
 	) -> Entity {
 		let root = world
 			.spawn((
-				Stack::new("app").with_stage(StageName::PROD),
+				Stack::new(stack_name!("app")).with_stage(StageName::PROD),
 				AwsRegion::new(Stack::TEST_AWS_REGION),
 				BlobStore::temp(),
 				PackageStore,
@@ -446,7 +446,7 @@ mod test {
 	use std::sync::Arc;
 
 	fn stack() -> ResolvedStack {
-		Stack::new("beet_infra")
+		Stack::new(stack_name!("beet-infra"))
 			.with_stage(StageName::DEV)
 			.resolve(&RuntimeConfig::default())
 	}
@@ -602,7 +602,7 @@ mod test {
 	fn serves_one_stack() {
 		let stack = stack();
 		let store = memory_secret_store(&stack);
-		let other = Stack::new("beet_infra")
+		let other = Stack::new(stack_name!("beet-infra"))
 			.with_stage(StageName::PROD)
 			.resolve(&RuntimeConfig::default());
 		store

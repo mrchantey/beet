@@ -19,18 +19,19 @@ pub struct RuntimeConfig {
 	pub title: SmolStr,
 	/// A short description of the package, used for meta tags.
 	pub description: SmolStr,
-	/// The package's name, usually set via `CARGO_PKG_NAME` in
-	/// [`pkg_config!`]. The one place a package's identity lives: a deploy
-	/// names its cloud resources `<name>--<stage>--<label>`, and the running
-	/// binary resolves the same names from the same field, so the two cannot
-	/// drift.
+	/// The package's name, the same as its `<Package name>`, usually set via
+	/// `CARGO_PKG_NAME` in [`pkg_config!`]. The one place a package's identity
+	/// lives: a stack naming none takes it as its [`StackName`], so a deploy
+	/// names its cloud resources `<stack-name>--<stage>--<label>` (ie
+	/// `beetmania--prod--events`), and the running binary resolves the same
+	/// names from the same field, so the two cannot drift.
 	///
-	/// Always set, defaulting to [`Self::DEFAULT_NAME`], so a resource name
+	/// Always set, defaulting to [`Self::DEFAULT_PACKAGE`], so a resource name
 	/// is total: a nameless package gets a generic name rather than an empty
 	/// segment, and BOTH sides fall back identically so they still cannot
 	/// disagree. (The live incident this guards was two INDEPENDENT
 	/// derivations, not the existence of a fallback.)
-	pub name: SmolStr,
+	pub package: PackageName,
 	/// The package version, defaulting to `0.0.1`: a binary's own via
 	/// `CARGO_PKG_VERSION` in [`pkg_config!`], and a launch's the version of
 	/// the package record its entry links, the release a deploy picked or
@@ -62,7 +63,7 @@ impl Default for RuntimeConfig {
 		Self {
 			title: "My Beet Package".into(),
 			description: "A package built with beet".into(),
-			name: Self::DEFAULT_NAME.into(),
+			package: Self::DEFAULT_PACKAGE,
 			version: "0.0.1".into(),
 			homepage: None,
 			repository: None,
@@ -77,10 +78,8 @@ impl RuntimeConfig {
 	/// provisioned resource name that nobody chose it. The value predates
 	/// the field's name and stays, since changing it renames every resource
 	/// provisioned under it.
-	pub const DEFAULT_NAME: &'static str = "beet-app";
-
-	/// The package's name, ie the `beet-site` in `beet-site--prod--analytics`.
-	pub fn name(&self) -> &str { &self.name }
+	pub const DEFAULT_PACKAGE: PackageName =
+		PackageName::from_canonical("beet-app");
 
 	/// A route path as an absolute url under [`homepage`](Self::homepage), eg
 	/// `blog/ecs-router` -> `https://beetmania.beet.org/blog/ecs-router`.
@@ -127,7 +126,24 @@ macro_rules! pkg_config {
 		$crate::prelude::RuntimeConfig {
 			title: env!("CARGO_PKG_NAME").into(),
 			description: env!("CARGO_PKG_DESCRIPTION").into(),
-			name: env!("CARGO_PKG_NAME").into(),
+			// a crate's `_` reads as `-`, ie `beet_core` names `beet-core`,
+			// and a crate whose name breaks the rules is refused as it builds,
+			// so the fallback is never taken
+			package: {
+				const _: () = if !$crate::prelude::PackageName::is_crate_name(
+					env!("CARGO_PKG_NAME"),
+				) {
+					::core::panic!(
+						"this crate's name, `_` read as `-`, names no package: \
+						 lowercase `a-z0-9` and single dashes, starting with a \
+						 letter and ending in a letter or digit"
+					)
+				};
+				$crate::prelude::PackageName::from_crate_name(env!(
+					"CARGO_PKG_NAME"
+				))
+				.unwrap_or($crate::prelude::RuntimeConfig::DEFAULT_PACKAGE)
+			},
 			version: env!("CARGO_PKG_VERSION").into(),
 			// an unset manifest key is no homepage, not an empty url
 			homepage: match env!("CARGO_PKG_HOMEPAGE") {
@@ -152,8 +168,8 @@ mod test {
 	/// The name comes from the cargo package's, the one place a deploy and the
 	/// running binary both read it from.
 	#[crate::test]
-	fn name_from_the_package() {
-		pkg_config!().name().xpect_eq("beet_core");
+	fn package_from_the_crate() {
+		pkg_config!().package.as_str().xpect_eq("beet-core");
 	}
 
 	/// A route path joins onto the homepage with exactly one slash between them,
@@ -197,7 +213,7 @@ mod test {
 			.description
 			.as_str()
 			.xpect_eq("A package built with beet");
-		config.name.as_str().xpect_eq("beet-app");
+		config.package.as_str().xpect_eq("beet-app");
 		config.version.as_str().xpect_eq("0.0.1");
 		config.homepage.xpect_none();
 		config.repository.xpect_none();

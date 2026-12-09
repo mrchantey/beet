@@ -136,7 +136,7 @@ impl MemoryGuards {
 		)
 	}
 
-	/// The sampler installed at `/usr/local/bin/<name>-mem`: one line per
+	/// The sampler installed at `/usr/local/bin/<stack-name>-mem`: one line per
 	/// minute of the unit's resident set, its peak, what the box has left, and
 	/// (where [`with_release_env`](Self::with_release_env) names one) the
 	/// release it is running.

@@ -83,7 +83,7 @@ impl BrowserHost {
 		command: &str,
 		opts: NewSessionOptions,
 	) -> Self {
-		Self::serve_world(store, entry, command, opts, |_| {}).await
+		Self::serve_app(store, entry, command, opts, |_| {}).await
 	}
 
 	/// [`serve`](Self::serve) with `plugins` beside the router, the ones the
@@ -96,7 +96,7 @@ impl BrowserHost {
 		command: &str,
 		plugins: impl 'static + Send + bevy::app::Plugins<M>,
 	) -> Self {
-		Self::serve_world(store, entry, command, default(), move |app| {
+		Self::serve_app(store, entry, command, default(), move |app| {
 			app.add_plugins(plugins);
 		})
 		.await
@@ -104,7 +104,7 @@ impl BrowserHost {
 
 	/// Serve as [`serve`](Self::serve) does, `setup` building on the `App`
 	/// after the router.
-	async fn serve_world(
+	async fn serve_app(
 		store: impl BlobProvider + Component + Clone,
 		entry: &str,
 		command: &str,
@@ -190,7 +190,7 @@ impl BrowserHost {
 		let request = Request::from_cli_str(
 			format!("{command} --server=http --port=0").trim(),
 		);
-		PageHarness::serve_world_with_opts(
+		PageHarness::serve_app_with_opts(
 			move |app| {
 				app.add_plugins(RouterPlugin).add_observer(
 					move |ev: On<EndExchange>| {

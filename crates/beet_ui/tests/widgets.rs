@@ -31,7 +31,7 @@ fn with_runtime_config(mut world: World) -> World {
 	world.insert_resource(RuntimeConfig {
 		title: "Beet UI".into(),
 		description: "test".into(),
-		name: "beet_ui".into(),
+		package: package_name!("beet-ui"),
 		version: "0.0.0".into(),
 		homepage: Some("https://example.test".into()),
 		..default()

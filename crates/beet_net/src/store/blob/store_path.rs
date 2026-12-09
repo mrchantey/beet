@@ -304,7 +304,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// A world whose observers are the store-path resolution pair under test.
-	fn store_world() -> App {
+	fn store_app() -> App {
 		let mut app = App::new();
 		app.add_observer(on_insert_dir_path)
 			.add_observer(on_insert_blob_path)
@@ -323,7 +323,7 @@ mod test {
 	/// ancestor's backing.
 	#[beet_core::test]
 	fn dir_path_scopes_ancestor_store() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let store = BlobStore::temp();
 		let root = app
 			.world_mut()
@@ -340,7 +340,7 @@ mod test {
 	/// A [`BlobPath`] under a store resolves to a [`Blob`] in it.
 	#[beet_core::test]
 	fn blob_path_resolves_blob() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let root = app
 			.world_mut()
 			.spawn((BlobStore::temp(), children![BlobPath(fwd_path!(
@@ -357,7 +357,7 @@ mod test {
 	/// [`on_insert_store`] churn re-resolves descendants.
 	#[beet_core::test]
 	fn resolves_when_store_arrives_later() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let root = app
 			.world_mut()
 			.spawn(children![DirPath(fwd_path!("assets"))])
@@ -381,7 +381,7 @@ mod test {
 	/// store spawned with it or arrived on the entity later.
 	#[beet_core::test]
 	fn blob_path_reads_a_co_located_store() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let with = app
 			.world_mut()
 			.spawn((BlobStore::temp(), BlobPath(fwd_path!("a.md"))))
@@ -402,7 +402,7 @@ mod test {
 	/// resolves through the reparent.
 	#[beet_core::test]
 	fn resolves_when_parented_later() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let child = app.world_mut().spawn(BlobPath(fwd_path!("notes.md"))).id();
 		app.update();
 		app.world().entity(child).get::<Blob>().xpect_none();
@@ -423,7 +423,7 @@ mod test {
 	/// subdirs, proving the cascade (the outer's produced store backs the inner).
 	#[beet_core::test]
 	fn nested_dir_paths_compose() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let root = app
 			.world_mut()
 			.spawn((BlobStore::temp(), children![(
@@ -445,7 +445,7 @@ mod test {
 	/// Removing the backing store drops the scoped store a [`DirPath`] produced.
 	#[beet_core::test]
 	fn remove_store_drops_scoped() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let root = app
 			.world_mut()
 			.spawn((BlobStore::temp(), children![DirPath(fwd_path!("assets"))]))
@@ -461,7 +461,7 @@ mod test {
 	/// Despawning a store subtree does not panic the removal cascade.
 	#[beet_core::test]
 	fn despawn_is_safe() {
-		let mut app = store_world();
+		let mut app = store_app();
 		let root = app
 			.world_mut()
 			.spawn((BlobStore::temp(), children![DirPath(fwd_path!("assets"))]))

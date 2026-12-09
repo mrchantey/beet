@@ -680,7 +680,7 @@ impl Plugin for BootstrapPlugin {
 		app.add_systems(PreStartup, validate_process_config);
 		// `RuntimeConfig` is std-only (it kebab-cases cloud resource names).
 		// Registered here rather than by a router, so a routerless runtime can
-		// author `<RuntimeConfig name=".."/>` and a deploy can resolve it.
+		// author `<RuntimeConfig package=".."/>` and a deploy can resolve it.
 		//
 		// Inserted at BUILD time, not from a schedule: a template build (and the
 		// stack resolution under it) can run before the first `PreStartup`, so a
