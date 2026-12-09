@@ -9,6 +9,7 @@ pub mod cloudflare_api_ext;
 mod cloudflare_zone;
 pub mod cloudwatch_ext;
 mod derive;
+mod ensure_runtime_key;
 mod ensure_secret;
 #[cfg(feature = "aws")]
 mod lifecycle_probe;
@@ -35,6 +36,7 @@ pub use cloudflare::*;
 pub use cloudflare_zone::*;
 pub use cloudwatch_ext::MetricDatum;
 pub use derive::*;
+pub use ensure_runtime_key::*;
 pub use ensure_secret::*;
 #[cfg(feature = "aws")]
 pub use lifecycle_probe::*;

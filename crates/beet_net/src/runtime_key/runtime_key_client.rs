@@ -103,11 +103,8 @@ mod test {
 		let client = RuntimeKeyClient::new(keyring());
 		client.keyring().key_ids().await.unwrap();
 		// rolled, delivered and settled while the client held the old ring
-		let settled = old
-			.push_pending("runtime-key")
-			.unwrap()
-			.deliver()
-			.settle();
+		let settled =
+			old.push_pending("runtime-key").unwrap().deliver().settle();
 		store
 			.overwrite(&secret, settled.to_value().expose(), None, None)
 			.await
@@ -131,6 +128,11 @@ mod test {
 			.unwrap()
 			.status()
 			.xpect_eq(StatusCode::OK);
-		client.keyring().key_ids().await.unwrap().xpect_eq(settled.key_ids());
+		client
+			.keyring()
+			.key_ids()
+			.await
+			.unwrap()
+			.xpect_eq(settled.key_ids());
 	}
 }

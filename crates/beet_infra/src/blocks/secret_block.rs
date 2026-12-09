@@ -2,6 +2,7 @@
 
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// `<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key"
 /// env="BEET_SSH_HOST_KEY"/>`: one secret of the stack that a running
@@ -337,21 +338,54 @@ pub(crate) fn attach_secret_block(
 }
 
 /// The secrets a compute's runtime reads from its stack's secret store, each
-/// a [`SecretBlock`] named by `bx:ref`:
-/// `<LightsailBlock {ReadsSecrets([$ssh_host_key])}/>`. The compute
-/// grants read on exactly those addresses and no other compute in the stack
-/// is granted them, which is why a `<SecretBlock/>` declares no stack-wide
+/// a [`SecretBlock`] or the package's [`RuntimeKey`] named by `bx:ref`:
+/// `<LightsailBlock {ReadsSecrets([$ssh_host_key, $runtime_key])}/>`. The
+/// compute grants read on exactly those addresses and no other compute in
+/// the stack is granted them, which is why neither declares a stack-wide
 /// grant. Lowered by `LightsailBlock`, whose IAM user policy it extends;
 /// another compute refuses it at render until it lowers the grant too.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component, Default)]
 pub struct ReadsSecrets(#[entities] pub Vec<Entity>);
 
+/// One secret a compute reads through its [`ReadsSecrets`].
+#[derive(Debug, Clone)]
+pub enum ReadSecret {
+	/// A record of the deploying entry's secrets document, written by the
+	/// full apply.
+	Block(SecretBlock),
+	/// The package's runtime key, minted by `<EnsureRuntimeKey/>` ahead of
+	/// the apply.
+	RuntimeKey(RuntimeKey),
+}
+
+impl ReadSecret {
+	/// The secret as the stack's store names it, what the compute is
+	/// granted read on.
+	pub fn secret(&self) -> SecretRef {
+		match self {
+			Self::Block(block) => block.secret(),
+			Self::RuntimeKey(key) => SecretRef::new(key.label().clone()),
+		}
+	}
+
+	/// The tofu address of the parameter in `stack`, what the compute boots
+	/// after: a `<SecretBlock/>`'s, and none for a runtime key, which no
+	/// apply writes since `<EnsureRuntimeKey/>` mints it before the first.
+	pub fn parameter_address(&self, stack: &ResolvedStack) -> Option<String> {
+		match self {
+			Self::Block(block) => block.parameter_address(stack).xsome(),
+			Self::RuntimeKey(_) => None,
+		}
+	}
+}
+
 /// The secrets a compute reads, through its [`ReadsSecrets`].
 #[derive(SystemParam)]
 pub struct ReadsSecretsQuery<'w, 's> {
 	reads: Query<'w, 's, &'static ReadsSecrets>,
 	blocks: Query<'w, 's, &'static SecretBlock>,
+	keys: Query<'w, 's, &'static RuntimeKey>,
 	stacks: StackQuery<'w, 's>,
 }
 
@@ -369,12 +403,13 @@ impl ReadsSecretsQuery<'_, '_> {
 		}
 	}
 
-	/// The secrets `compute` reads, each a [`SecretBlock`] under its own
-	/// stack: what it grants read on ([`SecretBlock::secret`]) and depends
-	/// on ([`SecretBlock::parameter_address`]). A target that is no
-	/// `<SecretBlock/>`, or one declared under another stack (whose store
-	/// this compute's grants do not reach), is an error naming the relation.
-	pub fn of(&self, compute: Entity) -> Result<Vec<SecretBlock>> {
+	/// The secrets `compute` reads, each a [`SecretBlock`] or a
+	/// [`RuntimeKey`] under its own stack: what it grants read on
+	/// ([`ReadSecret::secret`]) and boots after
+	/// ([`ReadSecret::parameter_address`]). A target that is neither, or
+	/// one declared under another stack (whose store this compute's grants
+	/// do not reach), is an error naming the relation.
+	pub fn of(&self, compute: Entity) -> Result<Vec<ReadSecret>> {
 		let Ok(reads) = self.reads.get(compute) else {
 			return Vec::new().xok();
 		};
@@ -383,21 +418,24 @@ impl ReadsSecretsQuery<'_, '_> {
 			.0
 			.iter()
 			.map(|target| {
-				let block = self.blocks.get(*target).map_err(|_| {
-					bevyhow!(
-						"`ReadsSecrets` names entity {target}, which is no \
-						`<SecretBlock/>`"
-					)
-				})?;
+				let read =
+					match (self.blocks.get(*target), self.keys.get(*target)) {
+						(Ok(block), _) => ReadSecret::Block(block.clone()),
+						(_, Ok(key)) => ReadSecret::RuntimeKey(key.clone()),
+						_ => bevybail!(
+							"`ReadsSecrets` names entity {target}, which is no \
+						`<SecretBlock/>` or `<RuntimeKey/>`"
+						),
+					};
 				if self.stacks.root(*target).map(|(root, _)| root).ok() != root
 				{
 					bevybail!(
 						"`ReadsSecrets` names the secret `{}`, declared under \
 						another stack: a compute reads its own stack's secrets",
-						block.label()
+						read.secret().label()
 					);
 				}
-				block.clone().xok()
+				read.xok()
 			})
 			.collect()
 	}

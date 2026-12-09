@@ -1238,7 +1238,7 @@ impl LightsailBlock {
 		package_bucket: &str,
 		deployment: &Deployment,
 		access: &AccessGrants,
-		secrets: &[SecretBlock],
+		secrets: &[ReadSecret],
 		config: &mut terra::Config,
 	) -> Result {
 		// The machine bucket: the bootstrap pointer and the certificate store,
@@ -1302,7 +1302,7 @@ impl LightsailBlock {
 						access,
 						&secrets
 							.iter()
-							.map(SecretBlock::secret)
+							.map(ReadSecret::secret)
 							.chain(self.ssh_host(stack).host_secrets())
 							.collect::<Vec<_>>(),
 					)?
@@ -1400,34 +1400,33 @@ impl LightsailBlock {
 
 		// instance with self-provisioning user data
 		let instance_ident = stack.resource_ident(self.build_label("instance"));
-		let mut instance_details = AwsLightsailInstanceDetails {
-			availability_zone: match &self.availability_zone {
-				Some(zone) => zone.clone(),
-				None => format!("{}a", stack.aws_region()?).into(),
-			},
-			blueprint_id: self.blueprint_id.clone(),
-			bundle_id: self.bundle_id.clone(),
-			name: instance_ident.primary_identifier().clone(),
-			key_pair_name: Some(keypair.field_ref("name").into()),
-			user_data: Some(user_data),
-			// the group and the secrets outlive the box on teardown, and
-			// exist before it boots, see above; so does the policy granting
-			// its host key, so a refused policy fails the apply before a
-			// replacement box exists
-			depends_on: Some(
-				[log_group.address(), policy.address()]
-					.into_iter()
-					.chain(
-						secrets
-							.iter()
-							.map(|secret| secret.parameter_address(stack)),
-					)
-					.map(SmolStr::from)
-					.collect(),
-			),
-			tags: Some(stack.tags()),
-			..default()
-		};
+		let mut instance_details =
+			AwsLightsailInstanceDetails {
+				availability_zone: match &self.availability_zone {
+					Some(zone) => zone.clone(),
+					None => format!("{}a", stack.aws_region()?).into(),
+				},
+				blueprint_id: self.blueprint_id.clone(),
+				bundle_id: self.bundle_id.clone(),
+				name: instance_ident.primary_identifier().clone(),
+				key_pair_name: Some(keypair.field_ref("name").into()),
+				user_data: Some(user_data),
+				// the group and the secrets outlive the box on teardown, and
+				// exist before it boots, see above; so does the policy granting
+				// its host key, so a refused policy fails the apply before a
+				// replacement box exists
+				depends_on: Some(
+					[log_group.address(), policy.address()]
+						.into_iter()
+						.chain(secrets.iter().filter_map(|secret| {
+							secret.parameter_address(stack)
+						}))
+						.map(SmolStr::from)
+						.collect(),
+				),
+				tags: Some(stack.tags()),
+				..default()
+			};
 
 		// enable dual-stack for IPv6 networking
 		if matches!(self.networking, LightsailNetworking::Ipv6) {
@@ -1584,6 +1583,7 @@ impl LightsailBlock {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use beet_net::prelude::*;
 
 	/// The rendered cloud-init user-data script for a block, ie the systemd unit
 	/// the instance provisions itself with.
@@ -2232,6 +2232,42 @@ mod tests {
 			.xpect_contains("other-secret");
 	}
 
+	/// A box naming the package's runtime key reads exactly its parameter,
+	/// which `<EnsureRuntimeKey/>` minted ahead of the apply, so the box
+	/// boots after no parameter of the apply's own for it.
+	#[cfg(feature = "deploy")]
+	#[beet_core::test]
+	fn the_box_reads_the_runtime_key() {
+		let (scope, _dir) = RenderScope::test_render(|parent| {
+			parent.spawn(PackageStoreBlock::test_store());
+			let key = parent.spawn(RuntimeKey::default()).id();
+			let group = StackDeployGroup::spawn_test(parent);
+			parent.spawn((EnsureRuntimeKey, MemberOf(group)));
+			parent.spawn((LightsailBlock::default(), ReadsSecrets(vec![key])));
+		});
+		let (stack, _deployment, config) = scope.finish().unwrap();
+		let parameter = format!(
+			"arn:aws:ssm:{}:*:parameter{}",
+			stack.aws_region().unwrap(),
+			stack.secret_path(&SecretRef::new(RuntimeKey::LABEL))
+		);
+		config
+			.resources_of_type("aws_iam_user_policy")
+			.map(|(_, body)| {
+				body.get("policy").unwrap().as_str().unwrap().to_string()
+			})
+			.collect::<String>()
+			.xpect_contains(&parameter)
+			.xnot()
+			.xpect_contains(&format!("{}/*", stack.secret_scope().prefix()));
+		config
+			.resources_of_type("aws_lightsail_instance")
+			.map(|(_, body)| body.get("depends_on").unwrap().to_string())
+			.collect::<String>()
+			.xnot()
+			.xpect_contains(SecretBlock::RESOURCE_TYPE);
+	}
+
 	/// A compute names only `<SecretBlock/>`s of its own stack, and a compute
 	/// that cannot grant a secret refuses one at render rather than booting a
 	/// runtime denied its first read.
@@ -2249,7 +2285,7 @@ mod tests {
 			.finish()
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("no `<SecretBlock/>`");
+			.xpect_contains("no `<SecretBlock/>` or `<RuntimeKey/>`");
 		let (scope, _dir) = RenderScope::test_render(|parent| {
 			parent.spawn(PackageStoreBlock::test_store());
 			let block = SecretBlock::new("ssh-host-key", "BEET_SSH_HOST_KEY");

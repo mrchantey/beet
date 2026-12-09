@@ -847,47 +847,15 @@ mod test {
 	mod http {
 		use super::*;
 
-		/// A local server answering `serve` behind `keyring`'s verify, as
-		/// `<ServeTables/>` stands behind `RequireRuntimeKey`, and a client
-		/// signing with the same key.
-		async fn signed<Fut>(
-			serve: impl 'static + Send + Sync + Clone + Fn(Request) -> Fut,
-		) -> TableWireClient
-		where
-			Fut: 'static + Send + Future<Output = Response>,
-		{
-			let keyring = RuntimeKeyring::memory("runtime-key").unwrap();
-			let verifier = keyring.clone();
-			let url = HttpServer::spawn_test(exchange_ext::handler_async(
-				move |request: Request| {
-					let (verifier, serve) = (verifier.clone(), serve.clone());
-					async move {
-						match verifier.verify(request).await {
-							Ok(request) => serve(request).await,
-							Err(refusal) => refusal.into_response(),
-						}
-					}
-				},
-			))
-			.await;
-			TableWireClient::connect(
-				TableWireTransport::http(&url, RuntimeKeyClient::new(keyring))
-					.unwrap(),
-			)
-			.await
-			.unwrap()
-		}
-
 		/// The suite over a signed local server answering from `provider`.
 		async fn over_http(provider: impl TableProvider + Clone) {
-			let client = signed(move |request: Request| {
+			let client = table_test::signed_client(move |request: Request| {
 				let provider = provider.clone();
 				async move { TableWire::serve(&provider, request).await }
 			})
 			.await;
 			table_test::run(TableStore::new(client)).await;
 		}
-
 
 		#[beet_core::test(timeout_ms = 60_000)]
 		async fn json_memory() {
@@ -954,7 +922,7 @@ mod test {
 		async fn partition_host() {
 			let dir = TempDir::new_ws().unwrap();
 			let host = PartitionHost::new(dir.path().clone());
-			let client = signed(move |request: Request| {
+			let client = table_test::signed_client(move |request: Request| {
 				let host = host.clone();
 				async move { host.serve(request).await }
 			})

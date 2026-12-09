@@ -220,4 +220,29 @@ mod test {
 		store.list().await.unwrap().len().xpect_eq(0);
 		super::sweep_secrets(&store).await.unwrap().xpect_eq(0);
 	}
+
+	/// A runtime key's ring, minted outside terraform, goes with the sweep.
+	#[beet_core::test]
+	async fn the_sweep_removes_the_runtime_key() {
+		let stack = Stack::new("beet-site")
+			.with_stage(StageName::DEV)
+			.resolve(&PackageConfig::default());
+		let store = crate::types::test_support::memory_secret_store(&stack);
+		let ring = RuntimeKeyValue::mint(RuntimeKey::LABEL).unwrap();
+		store
+			.create(
+				&SecretRef::new(RuntimeKey::LABEL),
+				ring.to_value().expose(),
+				None,
+				SecretRoll::Remint,
+			)
+			.await
+			.unwrap();
+		super::sweep_secrets(&store).await.unwrap().xpect_eq(1);
+		store
+			.get(&SecretRef::new(RuntimeKey::LABEL))
+			.await
+			.unwrap()
+			.xpect_none();
+	}
 }

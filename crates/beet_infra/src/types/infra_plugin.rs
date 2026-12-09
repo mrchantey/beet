@@ -261,6 +261,9 @@ impl Plugin for InfraPlugin {
 			.register_type::<crate::prelude::SecretBlock>()
 			.register_type::<crate::prelude::ReadsSecrets>()
 			.add_observer(crate::blocks::attach_secret_block);
+		// the package's runtime key a deployed box reads from the same store
+		#[cfg(not(target_arch = "wasm32"))]
+		app.add_observer(crate::types::attach_runtime_key);
 		// ..and its deploy meaning, the write-only parameter, versioned by its
 		// record in the secrets document the vault layer loads
 		#[cfg(all(feature = "bindings_aws_ssm", feature = "vault"))]
@@ -380,7 +383,18 @@ impl Plugin for InfraPlugin {
 			// that boots a box trusting it, and the session a stack's
 			// `<stack>/ssh` route opens on one of its boxes through it
 			.register_type::<crate::prelude::EnsureSshAuthority>()
-			.register_type::<crate::prelude::SshShell>();
+			.register_type::<crate::prelude::SshShell>()
+			// the package's runtime key, minted and rolled by the deploy before
+			// the apply booting a runtime reading it, and the plain verb
+			// pushing a pending key; a stack declaring one without the step
+			// refuses to render
+			.register_type::<crate::prelude::EnsureRuntimeKey>()
+			.register_type::<crate::prelude::RuntimeKeyRoll>()
+			.add_systems(
+				DeployRender,
+				crate::types::refuse_unminted_runtime_keys
+					.in_set(DeployRenderSet::Render),
+			);
 		// an entry's deploy credentials, declared at its root since its one
 		// secrets document holds one per provider however many stacks it
 		// deploys, each landing its handle for the deploy gate. The AWS one is

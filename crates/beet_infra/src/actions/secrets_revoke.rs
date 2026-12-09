@@ -5,7 +5,6 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_router::prelude::*;
 use core::fmt::Write;
 
 /// `<Route path="secrets/revoke" {SecretsRevoke}/>` — remove a human from a
@@ -242,31 +241,7 @@ impl RevokePlan {
 /// which mints every re-minted secret and re-provisions its consumer.
 async fn run_deploy(caller: &AsyncEntity) -> Result {
 	let deploy = caller
-		.with_state::<(
-			StackQuery,
-			Query<
-				(Entity, &PathPartial, &RunGroup<Request, Response>),
-				With<ExchangeGroup>,
-			>,
-		), _>(|entity, (stacks, routes)| {
-			let declared = stacks.declared(entity)?;
-			routes
-				.iter()
-				.filter(|(entity, _, _)| declared.contains(entity))
-				.find(|(_, path, group)| {
-					!group.reverse
-						&& path.segments.last().is_some_and(|segment| {
-							segment.to_string() == "deploy"
-						})
-				})
-				.map(|(entity, _, _)| entity)
-				.ok_or_else(|| {
-					bevyhow!(
-						"no `deploy` route under this stack to re-mint through: \
-						author `<DeployRoutes deploy={{$up}} destroy={{$down}}/>`"
-					)
-				})
-		})
+		.with_state::<StackDeployGroup, _>(|entity, group| group.route(entity))
 		.await??;
 	info!("running the stack's deploy to re-mint");
 	let response = caller
@@ -288,11 +263,13 @@ async fn run_deploy(caller: &AsyncEntity) -> Result {
 mod tests {
 	use super::*;
 	use crate::types::test_support::*;
+	use beet_router::prelude::*;
 	use beet_scene::prelude::*;
 
-	/// A stack with a document store holding one secret of each roll,
-	/// an entry document listing the process identity and alice in
-	/// `default`, an empty deploy group and the verb routes.
+	/// A stack with a document store holding one secret of each roll and a
+	/// minted runtime key, an entry document listing the process identity
+	/// and alice in `default`, a deploy group minting the runtime key and
+	/// the verb routes.
 	async fn revocable_stack(
 		world: &mut World,
 	) -> (Entity, SecretStore, AgeIdentity, SecretsHandle) {
@@ -305,9 +282,14 @@ mod tests {
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("store.toml")),
-				children![Secrets::default(), Router::with_defaults()],
+				children![
+					Secrets::default(),
+					Router::with_defaults(),
+					RuntimeKey::default()
+				],
 			))
 			.id();
+		world.spawn((EnsureRuntimeKey, ChildOf(root), MemberOf(deploy)));
 		world.flush();
 		let router = world.entity(root).get::<Children>().unwrap()[1];
 		world
@@ -338,6 +320,19 @@ mod tests {
 				.await
 				.unwrap();
 		}
+		// the runtime key a deploy minted
+		store
+			.create(
+				&SecretRef::new(RuntimeKey::LABEL),
+				RuntimeKeyValue::mint(RuntimeKey::LABEL)
+					.unwrap()
+					.to_value()
+					.expose(),
+				None,
+				SecretRoll::Remint,
+			)
+			.await
+			.unwrap();
 		// one parked by hand, with no roll
 		store
 			.overwrite(&SecretRef::new("comail-did"), "did:plc", None, None)
@@ -416,7 +411,8 @@ mod tests {
 
 	/// Refused while the recipient is listed; a dry run then prints the
 	/// whole ledger and changes nothing; the real run re-seals so alice can
-	/// no longer read, deletes the re-mintable secret and runs the deploy.
+	/// no longer read, deletes the re-mintable secrets and runs the deploy,
+	/// which mints the runtime key afresh.
 	#[beet_core::test]
 	async fn revokes_a_recipient() {
 		let mut world = infra_world();
@@ -460,7 +456,8 @@ mod tests {
 			.xpect_contains("remint `mail-admin-password`")
 			.xpect_contains("manual `dkim-example-com`: a new selector")
 			.xpect_contains("manual `comail-did`: no roll declared")
-			.xpect_contains("would roll: 2 replaced, 1 re-minted, 2 manual");
+			.xpect_contains("remint `runtime-key`")
+			.xpect_contains("would roll: 2 replaced, 2 re-minted, 2 manual");
 		// nothing changed
 		entry
 			.read()
@@ -470,7 +467,19 @@ mod tests {
 			.unwrap()
 			.get("TOKEN")
 			.xpect_some();
-		store.list().await.unwrap().len().xpect_eq(5);
+		store.list().await.unwrap().len().xpect_eq(6);
+		let runtime_key = || async {
+			store
+				.get(&SecretRef::new(RuntimeKey::LABEL))
+				.await
+				.unwrap()
+				.map(|value| {
+					RuntimeKeyValue::parse(RuntimeKey::LABEL, &value)
+						.unwrap()
+						.key_ids()
+				})
+		};
+		let minted = runtime_key().await.unwrap();
 
 		// the store here has a `replace`, which needs tofu: dry runs only
 		// for it, so the live run is against the rest
@@ -484,7 +493,9 @@ mod tests {
 		let ledger = revoke(&mut world, root, &args).await.unwrap();
 		ledger
 			.as_str()
-			.xpect_contains("rolled: 0 replaced, 1 re-minted, 2 manual");
+			.xpect_contains("rolled: 0 replaced, 2 re-minted, 2 manual");
+		// the runtime key is cut, and the deploy the revoke ran minted afresh
+		(runtime_key().await.unwrap() != minted).xpect_true();
 		entry
 			.read()
 			.await

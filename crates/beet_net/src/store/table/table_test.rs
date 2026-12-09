@@ -148,6 +148,49 @@ pub async fn wrangler_dev(path: &str) -> TableWireClient {
 	.unwrap()
 }
 
+/// A local server answering `serve` behind a fresh memory keyring's
+/// verify, as `<ServeTables/>` stands behind `RequireRuntimeKey`: its url and
+/// the keyring a client signs with.
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+pub async fn signed_mount<Fut>(
+	serve: impl 'static + Send + Sync + Clone + Fn(Request) -> Fut,
+) -> (String, RuntimeKeyring)
+where
+	Fut: 'static + Send + Future<Output = Response>,
+{
+	let keyring = RuntimeKeyring::memory(RuntimeKey::LABEL).unwrap();
+	let verifier = keyring.clone();
+	let url = HttpServer::spawn_test(exchange_ext::handler_async(
+		move |request: Request| {
+			let (verifier, serve) = (verifier.clone(), serve.clone());
+			async move {
+				match verifier.verify(request).await {
+					Ok(request) => serve(request).await,
+					Err(refusal) => refusal.into_response(),
+				}
+			}
+		},
+	))
+	.await;
+	(url, keyring)
+}
+
+/// A signed client of [`signed_mount`] serving `serve`.
+#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
+pub async fn signed_client<Fut>(
+	serve: impl 'static + Send + Sync + Clone + Fn(Request) -> Fut,
+) -> TableWireClient
+where
+	Fut: 'static + Send + Future<Output = Response>,
+{
+	let (url, keyring) = signed_mount(serve).await;
+	TableWireClient::connect(
+		TableWireTransport::http(&url, RuntimeKeyClient::new(keyring)).unwrap(),
+	)
+	.await
+	.unwrap()
+}
+
 /// Runs the whole suite against `store`, a backend holding any table,
 /// leaving it removed.
 pub async fn run(store: TableStore) {
@@ -914,7 +957,7 @@ async fn kv(store: &TableStore) {
 /// A late SQLite index-creation error rolls back earlier writes, unlike a
 /// precondition failure caught before the batch starts writing.
 #[cfg(feature = "sqlite")]
-pub(crate) async fn sql_errors_roll_back(store: &TableStore) {
+pub async fn sql_errors_roll_back(store: &TableStore) {
 	let rows = store.table::<NamedRow>();
 	rows.put(NamedRow::new("existing", 1)).await.unwrap();
 	let original = rows.get_with_cid("existing").await.unwrap().unwrap();

@@ -22,13 +22,18 @@ use beet_core::prelude::*;
 ///   in-process [`PartitionHost`] keeping each partition as a SQLite file
 ///   under `dir` (by default the workspace's `target/stores/<binding>`), its
 ///   requests to one partition answered one at a time as an object answers
-///   its own: the objects' stand-in, as a local store is a Dynamo table's.
+///   its own: the objects' stand-in, as a local store is a Dynamo table's;
+/// - natively, with remote service access, the same client over http to
+///   [`mount`](Self::mount), the `<ServeTables/>` its Worker serves it under,
+///   each request signed with the package's [`RuntimeKey`] once it resolves,
+///   and without a mount a client refusing every request naming the field.
 ///
 /// Its fallback differs from that of a bucket or a Dynamo table, which any
 /// process can reach and so is a block, the launch's [`ServiceAccess`] picking
-/// the remote or its local form. A Durable Object's storage is reached only
-/// from a Worker, so a native build plainly is not using one: there it falls
-/// back to SQLite files, remote access being refused.
+/// the remote or its local form. A Durable Object's storage is reached
+/// directly only from its Worker, so a native runtime reaches the deployed
+/// objects through the Worker's signed mount, and locally falls back to
+/// SQLite files.
 ///
 /// So a runtime moves between a native host and Cloudflare by where it runs,
 /// and nothing that reads the store knows which. The Worker's deploy renders
@@ -36,7 +41,7 @@ use beet_core::prelude::*;
 /// class beet exports, [`DurableObjectStore::CLASS`].
 ///
 /// ```html
-/// <DurableObjectStore bx:ref="tables" binding="TABLES"/>
+/// <DurableObjectStore bx:ref="tables" binding="TABLES" mount="https://beet.org/tables"/>
 /// ```
 ///
 /// Rows alone: bytes belong in a bucket (`R2WorkersStore`), a Durable Object's
@@ -51,6 +56,11 @@ pub struct DurableObjectStore {
 	/// workspace's `target/stores/<binding>`.
 	#[reflect(default)]
 	dir: Option<AbsPath>,
+	/// The url of the `<ServeTables/>` the Worker serves this store under,
+	/// ie `https://beet.org/tables`: how a native runtime under remote access
+	/// reaches the deployed objects.
+	#[reflect(default)]
+	mount: Option<Url>,
 }
 
 impl Default for DurableObjectStore {
@@ -73,6 +83,7 @@ impl DurableObjectStore {
 		Self {
 			binding: binding.into(),
 			dir: None,
+			mount: None,
 		}
 	}
 
@@ -82,34 +93,89 @@ impl DurableObjectStore {
 		self
 	}
 
-	/// The client of this store where the process runs, resolved once: in a
-	/// Worker the object client; natively by the launch's [`ServiceAccess`],
-	/// local the [`PartitionHost`] and remote refused, a deployed Worker's
-	/// tables being reachable from outside only once a request can be
-	/// authenticated. A build with neither backend refuses every request, so
-	/// a document declaring the store loads in any build, a deploy's included.
-	pub fn client(&self) -> TableWireClient {
+	/// Reach the deployed objects through the `<ServeTables/>` at `mount`
+	/// under remote access.
+	pub fn with_mount(mut self, mount: Url) -> Self {
+		self.mount = Some(mount);
+		self
+	}
+
+	/// The client of this store under `access`, resolved once: in a Worker
+	/// the object client whatever `access`; natively local the
+	/// [`PartitionHost`], and remote `None` when a [`mount`](Self::mount) is
+	/// declared, its signed client ([`remote_client`](Self::remote_client))
+	/// waiting on the package's runtime key, else a client refusing naming
+	/// the field. A build with neither backend refuses every request, so a
+	/// document declaring the store loads in any build, a deploy's included.
+	pub fn client(&self, access: ServiceAccess) -> Option<TableWireClient> {
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
-				Self::object_client(self.binding.clone())
-			} else if #[cfg(feature = "sqlite")] {
-				match BootstrapConfig::get().service_access {
-					ServiceAccess::Local => {
-						let dir = match &self.dir {
-							Some(dir) => dir.clone(),
-							None => match ServiceAccess::local_store_dir(&self.binding) {
-								Ok(dir) => dir.into_abs(),
-								Err(err) => return self.refusing(&err.to_string()),
-							},
-						};
-						TableWireClient::new(PartitionHost::new(dir).transport())
-							.with_capabilities(Self::CAPABILITIES.to_vec())
+				let _ = access;
+				Self::object_client(self.binding.clone()).xsome()
+			} else {
+				match (access, &self.mount) {
+					(ServiceAccess::Local, _) => self.local_client().xsome(),
+					(ServiceAccess::Remote, Some(_)) => None,
+					(ServiceAccess::Remote, None) => {
+						self.refusing(&self.no_mount()).xsome()
 					}
-					ServiceAccess::Remote => self.refusing(
-						"is reachable from outside its Worker only through an \
-						 authenticated mount, which beet does not serve yet",
-					),
 				}
+			}
+		}
+	}
+
+	/// The client of the deployed objects through [`mount`](Self::mount),
+	/// each request signed with `keyring`: how a native runtime under remote
+	/// access reaches them.
+	///
+	/// ## Errors
+	/// Errors naming the field when the declaration has no mount.
+	#[cfg(feature = "std")]
+	pub fn remote_client(
+		&self,
+		keyring: RuntimeKeyring,
+	) -> Result<TableWireClient> {
+		let mount = self
+			.mount
+			.as_ref()
+			.ok_or_else(|| bevyhow!("{}", self.no_mount()))?;
+		TableWireTransport::http(
+			mount.to_string(),
+			RuntimeKeyClient::new(keyring),
+		)?
+		.xmap(TableWireClient::new)
+		.with_capabilities(Self::CAPABILITIES.to_vec())
+		.xok()
+	}
+
+	/// Why a store with no mount refuses under remote access.
+	fn no_mount(&self) -> String {
+		format!(
+			"`DurableObjectStore` `{}` is reached under remote access through \
+			 its Worker's `<ServeTables/>`, and declares no `mount`: set it to \
+			 that mount's url, ie `mount=\"https://beet.org/tables\"`",
+			self.binding
+		)
+	}
+
+	/// The [`PartitionHost`] under [`dir`](Self::dir), else a client
+	/// refusing for want of the `sqlite` feature.
+	#[allow(
+		dead_code,
+		reason = "every build but a Worker's resolves through it"
+	)]
+	fn local_client(&self) -> TableWireClient {
+		cfg_if! {
+			if #[cfg(feature = "sqlite")] {
+				let dir = match &self.dir {
+					Some(dir) => dir.clone(),
+					None => match ServiceAccess::local_store_dir(&self.binding) {
+						Ok(dir) => dir.into_abs(),
+						Err(err) => return self.refusing(&err.to_string()),
+					},
+				};
+				TableWireClient::new(PartitionHost::new(dir).transport())
+					.with_capabilities(Self::CAPABILITIES.to_vec())
 			} else {
 				self.refusing(
 					"runs as Durable Objects in a Worker (a wasm build with \
@@ -138,14 +204,44 @@ impl DurableObjectStore {
 		.with_capabilities(Self::CAPABILITIES.to_vec())
 	}
 
-	/// Land the [`TableStore`] over the client.
+	/// Land the [`TableStore`] over the client under the launch's
+	/// [`ServiceAccess`].
 	fn on_insert(mut world: DeferredWorld, cx: HookContext) {
 		if let Some(store) = world.entity(cx.entity).get::<Self>().cloned() {
+			#[cfg(feature = "std")]
+			let access = BootstrapConfig::get().service_access;
+			#[cfg(not(feature = "std"))]
+			let access = ServiceAccess::Local;
 			world.commands().entity(cx.entity).queue_silenced(
 				move |mut entity: EntityWorldMut| {
-					TableStore::new(store.client()).land(&mut entity)
+					store.land(access, &mut entity)
 				},
 			);
+		}
+	}
+
+	/// Land the [`TableStore`] over [`client`](Self::client) on `entity`.
+	/// The signed client of a mount lands once the package's runtime key
+	/// resolves, whose keyring lands through the command queue too, so the
+	/// declarations' order never matters; a consumer resolving the package's
+	/// tables waits it out.
+	fn land(self, access: ServiceAccess, entity: &mut EntityWorldMut) {
+		match self.client(access) {
+			Some(client) => TableStore::new(client).land(entity),
+			#[cfg(feature = "std")]
+			None => {
+				entity.run_async(async move |entity| -> Result {
+					let client = self
+						.remote_client(RuntimeKey::resolve(&entity).await?)?;
+					entity
+						.with(move |mut entity| {
+							TableStore::new(client).land(&mut entity)
+						})
+						.await
+				});
+			}
+			#[cfg(not(feature = "std"))]
+			None => {}
 		}
 	}
 }
@@ -181,5 +277,91 @@ mod test {
 		fs_ext::exists(dir.path().join("root/lobby.db"))
 			.unwrap()
 			.xpect_true();
+	}
+
+	/// Under remote access a declaration with a mount lands the signed client
+	/// once its package's runtime key lands, whichever lands first, so a
+	/// consumer resolving the package's tables reaches the mount through it.
+	#[cfg(feature = "server")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn lands_its_mount_under_remote_access() {
+		let dir = TempDir::new_ws().unwrap();
+		let host = PartitionHost::new(dir.path().clone());
+		let (url, keyring) =
+			table_test::signed_mount(move |request: Request| {
+				let host = host.clone();
+				async move { host.serve(request).await }
+			})
+			.await;
+		let mut world = (AsyncPlugin, StorePlugin).into_world();
+		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+		// the store lands ahead of the key, which a remote attach lands later
+		let tables = world.spawn((ChildOf(root), PackageTableStore)).id();
+		DurableObjectStore::new("TABLES")
+			.with_mount(Url::parse(&url).unwrap())
+			.land(ServiceAccess::Remote, &mut world.entity_mut(tables));
+		let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
+		world.flush();
+		world.entity_mut(key).insert(keyring);
+		world
+			.entity_mut(tables)
+			.run_async_then(async |entity| -> Result {
+				let rows = PackageTableStore::resolve(&entity)
+					.await?
+					.partition("lobby")?
+					.table::<table_test::NamedRow>();
+				rows.put(table_test::NamedRow::new("k", 1)).await?;
+				rows.get("k").await?.unwrap().value.xpect_eq(1);
+				Ok(())
+			})
+			.await
+			.unwrap();
+	}
+
+	/// Under remote access the declaration reaches its Worker's signed mount:
+	/// its client exchanges with a local signed server standing in for one,
+	/// and a declaration with no mount refuses naming the field.
+	#[cfg(feature = "server")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn reaches_its_mount_signed() {
+		let dir = TempDir::new_ws().unwrap();
+		let host = PartitionHost::new(dir.path().clone());
+		let (url, keyring) =
+			table_test::signed_mount(move |request: Request| {
+				let host = host.clone();
+				async move { host.serve(request).await }
+			})
+			.await;
+		let rows = TableStore::new(
+			DurableObjectStore::new("TABLES")
+				.with_mount(Url::parse(&url).unwrap())
+				.remote_client(keyring)
+				.unwrap(),
+		)
+		.partition("lobby")
+		.unwrap()
+		.table::<table_test::NamedRow>();
+		rows.put(table_test::NamedRow::new("k", 1)).await.unwrap();
+		rows.get("k").await.unwrap().unwrap().value.xpect_eq(1);
+		// another key is refused, typed
+		TableStore::new(
+			DurableObjectStore::new("TABLES")
+				.with_mount(Url::parse(&url).unwrap())
+				.remote_client(RuntimeKeyring::memory("runtime-key").unwrap())
+				.unwrap(),
+		)
+		.partition("lobby")
+		.unwrap()
+		.table::<table_test::NamedRow>()
+		.get("k")
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("runtime key");
+		DurableObjectStore::new("TABLES")
+			.remote_client(RuntimeKeyring::memory("runtime-key").unwrap())
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("declares no `mount`");
 	}
 }

@@ -42,6 +42,11 @@ mod state_encryption;
 // the cli-facing stack verbs, which drive the native tofu `Project`.
 #[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 mod stack_cli;
+// the group a stack's `deploy` verb runs.
+#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
+mod stack_deploy_group;
+// the package's runtime key as a stack reads, grants and mints it.
+mod stack_runtime_key;
 pub use access_grant::*;
 #[cfg(feature = "bindings_aws_common")]
 pub use aws_deploy_policy::*;
@@ -64,6 +69,9 @@ pub use stack::*;
 pub use stack_backend::*;
 #[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 pub use stack_cli::*;
+#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
+pub use stack_deploy_group::*;
+pub(crate) use stack_runtime_key::*;
 pub use state_encryption::*;
 // cargo/zigbuild invocations, hence a child process.
 #[cfg(not(target_arch = "wasm32"))]

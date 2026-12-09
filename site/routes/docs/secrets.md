@@ -421,7 +421,7 @@ Some of a package's routes are for its own runtimes alone: its tables served ove
 
 ```jsx
 <Router>
-	<DurableObjectStore binding="TABLES" {PackageTableStore}>
+	<DurableObjectStore binding="TABLES" mount="https://beet.org/_tables" {PackageTableStore}>
 		<ServeTables prefix="_tables"/>
 	</DurableObjectStore>
 	<Stack>
@@ -436,7 +436,7 @@ Some of a package's routes are for its own runtimes alone: its tables served ove
 </Router>
 ```
 
-Nothing else names it. `<ServeTables/>` refuses any request the key did not sign, and a table client reaching a mount over http signs every request it sends, so the box writing the Worker's tables, and the Worker answering, never see the key in their own code. A request is signed rather than carrying the key: an HTTP message signature over its method, host, path, query and a digest of its body, with the time and a fresh nonce, so a captured request proves nothing a minute later and the key itself never crosses the wire. A refused request is told why and what to fix.
+Nothing else names it. `<ServeTables/>` refuses any request the key did not sign, and a table client reaching a mount over http signs every request it sends: the box reaches the Worker's tables through the store's `mount`, so the box writing them, and the Worker answering, never see the key in their own code. A request is signed rather than carrying the key: an HTTP message signature over its method, host, path, query and a digest of its body, with the time and a fresh nonce, so a captured request proves nothing a minute later and the key itself never crosses the wire. A refused request is told why and what to fix.
 
 `<EnsureRuntimeKey/>` mints the key into the stack's secret store before the apply, the box is granted read on exactly that one secret, and the Worker receives it as a secret binding. Run locally there is nothing to do: a launch reads `BEET_RUNTIME_KEY` from `secrets.toml` if you sealed one, and otherwise makes one up for itself and every process it starts. Two launches started separately need the same record, which `beet secrets/set BEET_RUNTIME_KEY --generate --role=env_var` seals once for both.
 
