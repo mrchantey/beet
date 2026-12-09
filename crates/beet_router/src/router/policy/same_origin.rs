@@ -85,7 +85,10 @@ mod test {
 		for passes in [
 			post(&[]),
 			post(&[("sec-fetch-site", "same-origin")]),
-			post(&[("host", "beetmania.beet.org"), ("origin", "https://beetmania.beet.org")]),
+			post(&[
+				("host", "beetmania.beet.org"),
+				("origin", "https://beetmania.beet.org"),
+			]),
 			post(&[("origin", "https://elsewhere.example")]),
 		] {
 			SameOrigin::check(passes.parts()).unwrap();

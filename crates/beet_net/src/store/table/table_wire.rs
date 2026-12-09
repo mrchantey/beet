@@ -917,6 +917,67 @@ mod test {
 			.await;
 		}
 
+		/// A Worker under `wrangler dev` answers requests arriving together,
+		/// each waiting its turn with the world while another awaits its
+		/// object, rather than the runtime canceling the waiters as hung.
+		#[beet_core::test(timeout_ms = 120_000)]
+		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
+		async fn wrangler_dev_answers_concurrent_requests() {
+			let rows =
+				TableStore::new(table_test::wrangler_dev("tables").await)
+					.partition(format!("concurrent-{}", Tid::now()))
+					.unwrap()
+					.table::<table_test::NamedRow>();
+			(0..8)
+				.map(|index| {
+					let rows = rows.clone();
+					async move { rows.get(format!("absent-{index}").as_str()).await }
+				})
+				.xmap(async_ext::try_join_all)
+				.await
+				.unwrap()
+				.into_iter()
+				.all(|row| row.is_none())
+				.xpect_true();
+		}
+
+		/// Both mounts of a Worker under `wrangler dev` refuse a read or a
+		/// write no runtime of the package signed, naming the declaration it
+		/// was checked against, while a signed client of the same mount is
+		/// answered.
+		#[beet_core::test(timeout_ms = 120_000)]
+		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
+		async fn wrangler_dev_refuses_unsigned() {
+			let partition = format!("unsigned-{}", Tid::now());
+			for mount in ["tables", "r2"] {
+				let store =
+					TableStore::new(table_test::wrangler_dev(mount).await)
+						.partition(&partition)
+						.unwrap();
+				let rows = store.table::<table_test::NamedRow>();
+				rows.put(table_test::NamedRow::new("signed", 1))
+					.await
+					.unwrap();
+				let url = table_test::wrangler_dev_url(&format!(
+					"{mount}/{partition}/tables"
+				));
+				for request in
+					[Request::get(&url), Request::put(&url).with_body("{}")]
+				{
+					let response = request.send().await.unwrap();
+					response.status().xpect_eq(StatusCode::UNAUTHORIZED);
+					RuntimeKeyRefusal::from_response(response)
+						.await
+						.unwrap()
+						.to_string()
+						.xpect_contains("carries no signature")
+						.xpect_contains("env.BEET_RUNTIME_KEY");
+				}
+				rows.get("signed").await.unwrap().unwrap().value.xpect_eq(1);
+				store.store_remove().await.unwrap();
+			}
+		}
+
 		#[cfg(feature = "sqlite")]
 		#[beet_core::test(timeout_ms = 120_000)]
 		async fn partition_host() {

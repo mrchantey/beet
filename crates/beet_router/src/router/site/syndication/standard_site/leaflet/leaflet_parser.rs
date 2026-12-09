@@ -580,7 +580,9 @@ mod test {
 		let mut app = world_ext::ui_app();
 		app.install((LeafletRenderer, LeafletParser::all()))
 			.insert_resource(PackageConfig {
-				homepage: Some(Url::parse("https://beetmania.beet.org").unwrap()),
+				homepage: Some(
+					Url::parse("https://beetmania.beet.org").unwrap(),
+				),
 				..default()
 			});
 		core::mem::take(app.world_mut())

@@ -19,8 +19,9 @@ use bevy::ecs::system::SystemParam;
 /// runs: locally the launch's environment record [`env`](Self::env), else a
 /// ring minted into the process environment, so a local launch needs no
 /// setup; under remote access the stack's secret store by
-/// [`label`](Self::label), which `beet_infra` lands; in a browser none,
-/// since a page's runtime is a visitor's. The rules are `beet_core`'s
+/// [`label`](Self::label), which `beet_infra` lands; in a Worker its secret
+/// binding named [`env`](Self::env), through `WorkerSecretStore`; in a
+/// browser none, since a page's runtime is a visitor's. The rules are `beet_core`'s
 /// `secrets` module docs, "Runtime keys".
 #[derive(Debug, Clone, PartialEq, Eq, Get, SetWith, Component, Reflect)]
 #[reflect(Component, Default)]
@@ -78,9 +79,12 @@ impl RuntimeKey {
 	fn landing(&self) -> Option<RuntimeKeyring> {
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
-				RuntimeKeyring::refusing(
+				RuntimeKeyring::stored(
 					self.label.clone(),
-					"this Worker build reads no secret binding",
+					StoredSecret::new(
+						SecretStore::new(WorkerSecretStore),
+						SecretRef::new(self.env.clone()),
+					),
 				)
 				.xsome()
 			} else {

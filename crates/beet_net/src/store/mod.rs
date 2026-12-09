@@ -125,11 +125,15 @@ pub use store_ref::*;
 #[cfg(feature = "json")]
 pub use table::*;
 // the Worker runtime's ambient env and request conversions, shared by the R2
-// blob store and the Durable Object table store
+// blob store and the Durable Object table store, and its secret bindings
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 mod worker_env;
 #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+mod worker_secret_store;
+#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
 pub use worker_env::*;
+#[cfg(all(target_arch = "wasm32", feature = "cloudflare"))]
+pub use worker_secret_store::*;
 
 use beet_core::prelude::*;
 

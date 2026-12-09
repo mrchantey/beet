@@ -1308,10 +1308,13 @@ mod test {
 		join("./sibling").xpect_eq("https://beetmania.beet.org/docs/sibling");
 		join("https://other.example/x").xpect_eq("https://other.example/x");
 		// the base's query does not leak onto the resolved reference
-		join("next?fresh=1").xpect_eq("https://beetmania.beet.org/docs/next?fresh=1");
+		join("next?fresh=1")
+			.xpect_eq("https://beetmania.beet.org/docs/next?fresh=1");
 		// an empty path keeps the base path, and its query unless replaced
-		join("#top").xpect_eq("https://beetmania.beet.org/docs/intro?stale=1#top");
-		join("?fresh=1").xpect_eq("https://beetmania.beet.org/docs/intro?fresh=1");
+		join("#top")
+			.xpect_eq("https://beetmania.beet.org/docs/intro?stale=1#top");
+		join("?fresh=1")
+			.xpect_eq("https://beetmania.beet.org/docs/intro?fresh=1");
 		// a slashed base is a directory, so a reference resolves inside it
 		Url::coerce("/docs/")
 			.join(Url::coerce("next/"))
@@ -1329,7 +1332,8 @@ mod test {
 		slashed
 			.to_string()
 			.xpect_eq("https://beetmania.beet.org/blog/foo/?q=1");
-		(slashed == Url::coerce("https://beetmania.beet.org/blog/foo?q=1")).xpect_false();
+		(slashed == Url::coerce("https://beetmania.beet.org/blog/foo?q=1"))
+			.xpect_false();
 		slashed
 			.clone()
 			.with_trailing_slash(false)

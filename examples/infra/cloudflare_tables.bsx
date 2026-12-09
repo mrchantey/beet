@@ -10,9 +10,11 @@ as json files under `tables/` of the `ARCHIVE` bucket's binding. `/rollup` runs 
 objects, archiving cold days into the bucket as SQLite files built inside the
 Worker.
 
-Both mounts write without asking who is calling, so this document is for a
-local `wrangler dev` alone: beet has no request authentication to put in front
-of them yet, and a deployed site must not mount them.
+Both mounts are signed: `<ServeTables/>` answers only a request signed with the
+package's `<RuntimeKey/>`, which the Worker reads from its secret binding
+`BEET_RUNTIME_KEY`, and refuses every other naming the declaration, so the
+mounts are fit to deploy. `/rollup` runs the job for any caller, so this
+document stays local; a deploy runs the job from its cron trigger instead.
 
 ## Usage
 
@@ -20,20 +22,26 @@ Build the Worker, put this document in the local site bucket as `main.bsx`, and
 start the dev server with the bindings `examples/infra/cloudflare_workers.bsx`
 deploys (`TABLES` bound to `BeetTableObject` with its `new_sqlite_classes`
 migration, the `SITE` and `ARCHIVE` buckets) and `BEET_PACKAGE=r2://SITE`, which
-boots the bucket as a source directory where a deploy names a release:
+boots the bucket as a source directory where a deploy names a release. The
+runtime key is a ring of one generated in the shell that both starts the Worker
+and runs the tests, so the two hold the same key:
 
     worker-build --release crates/beet-cli -- --no-default-features --features cloudflare,sqlite
     wrangler r2 object put probe-site/main.bsx --file examples/infra/cloudflare_tables.bsx --local
-    wrangler dev --local --port 8787
+    export BEET_RUNTIME_KEY=$(tr -dc 'a-km-zA-HJ-NP-Z2-9' < /dev/urandom | head -c 32)
+    wrangler dev --local --port 8787 --var BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY
 
 Then the table suite through the Worker, the row cases over the bucket
-binding, and the archive built in the Worker:
+binding, an unsigned request refused by both mounts, and the archive built in
+the Worker:
 
     cargo test -p beet_net --features sqlite,server,ureq --lib durable_objects -- --ignored
     cargo test -p beet_net --features sqlite,server,ureq --lib r2_binding -- --ignored
+    cargo test -p beet_net --features sqlite,server,ureq --lib wrangler_dev_refuses_unsigned -- --ignored
     cargo test -p beet_net --features sqlite,server,ureq --lib archives_in_a_worker -- --ignored
 -->
 <Router>
+	<RuntimeKey/>
 	<DurableObjectStore binding="TABLES" {PackageTableStore}>
 		<ServeTables prefix="tables"/>
 	</DurableObjectStore>

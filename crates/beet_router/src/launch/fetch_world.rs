@@ -57,6 +57,10 @@ thread_local! {
 /// fetches concurrently answers them one at a time and builds one world.
 static FETCH_LOCK: async_lock::Mutex<()> = async_lock::Mutex::new(());
 
+/// A request's turn with the per-isolate world, released on drop
+/// ([`FetchWorld::lock`]).
+pub type FetchTurn = async_lock::MutexGuard<'static, ()>;
+
 impl FetchWorld {
 	/// Build `app` and load `resolved` into its world, held [`Inert`] and
 	/// settled, so the documents its uses load have landed before the first
@@ -84,9 +88,13 @@ impl FetchWorld {
 	/// Wait for this isolate's turn with the world: a host holds the guard
 	/// from before it [takes](Self::take) the world until after it
 	/// [puts](Self::put) it back.
-	pub async fn lock() -> async_lock::MutexGuard<'static, ()> {
-		FETCH_LOCK.lock().await
-	}
+	pub async fn lock() -> FetchTurn { FETCH_LOCK.lock().await }
+
+	/// This isolate's turn with the world if no request has it, else `None`:
+	/// for a host that must wait on its own events rather than on another
+	/// request's release, ie a Worker, whose runtime cancels as hung a
+	/// request waiting on nothing of its own.
+	pub fn try_lock() -> Option<FetchTurn> { FETCH_LOCK.try_lock() }
 
 	/// Take the per-isolate world out of its cell, if built. The caller puts
 	/// it back ([`put`](Self::put)) once it has answered, holding the

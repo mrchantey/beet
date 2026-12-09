@@ -124,7 +124,9 @@ mod test {
 	#[crate::test]
 	fn refuses_a_member_without_a_type() {
 		MediaType::Json
-			.deserialize::<OpenUnion>(br#"{"uri":"https://beetmania.beet.org"}"#)
+			.deserialize::<OpenUnion>(
+				br#"{"uri":"https://beetmania.beet.org"}"#,
+			)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("$type");

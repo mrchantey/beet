@@ -796,7 +796,9 @@ mod test {
 			fields: NamedFields::Struct(vec![
 				(
 					"authority".into(),
-					DataLiteral::Scalar(Value::Str("beetmania.beet.org".into())),
+					DataLiteral::Scalar(Value::Str(
+						"beetmania.beet.org".into(),
+					)),
 				),
 				("id".into(), DataLiteral::Scalar(Value::Str("z1".into()))),
 			]),

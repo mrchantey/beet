@@ -162,8 +162,10 @@ mod test {
 			..default()
 		};
 		let url = |path: &str| config.absolute_url(path).unwrap().to_string();
-		url("blog/ecs-router").xpect_eq("https://beetmania.beet.org/blog/ecs-router");
-		url("/blog/ecs-router").xpect_eq("https://beetmania.beet.org/blog/ecs-router");
+		url("blog/ecs-router")
+			.xpect_eq("https://beetmania.beet.org/blog/ecs-router");
+		url("/blog/ecs-router")
+			.xpect_eq("https://beetmania.beet.org/blog/ecs-router");
 		// the root path is the origin itself, with its trailing slash
 		url("").xpect_eq("https://beetmania.beet.org/");
 		url("/").xpect_eq("https://beetmania.beet.org/");

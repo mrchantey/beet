@@ -79,7 +79,7 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	let config = BootstrapConfig::get();
 
 	// one request at a time has the world, so a burst builds it once
-	let _turn = FetchWorld::lock().await;
+	let _turn = turn().await;
 	let mut fetch_world = match FetchWorld::take() {
 		Some(built) => built,
 		None => {
@@ -96,4 +96,17 @@ async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	let response = fetch_world.exchange(request).await;
 	fetch_world.put();
 	WorkerEnv::to_worker_response(response).await
+}
+
+/// This isolate's turn with the world, polled on this request's own timer.
+/// The runtime cancels as hung a request whose context has nothing pending,
+/// which a request parked on the lock while another awaits a bucket or an
+/// object would be: the release wakes it from the other request's context.
+async fn turn() -> FetchTurn {
+	loop {
+		if let Some(guard) = FetchWorld::try_lock() {
+			return guard;
+		}
+		time_ext::sleep_millis(1).await;
+	}
 }

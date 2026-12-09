@@ -1709,7 +1709,9 @@ mod test {
 		.metadata
 		.get(DeployCredential::GRANTS)
 		.cloned()
-		.xpect_eq(Some(SmolStr::from("Zone > DNS Write on beetmania.beet.org")));
+		.xpect_eq(Some(SmolStr::from(
+			"Zone > DNS Write on beetmania.beet.org",
+		)));
 		// a record sealed before records named their owner
 		restate(
 			&held(&|mut record| {
@@ -1793,7 +1795,12 @@ mod test {
 			.to_string()
 			.xpect_contains("at least 28");
 		super::TokenTerms::new(Some(28), &[], minted_at()).unwrap();
-		for cidr in ["beetmania.beet.org", "203.0.113.7/33", "::1/129", "10.0.0.1/"] {
+		for cidr in [
+			"beetmania.beet.org",
+			"203.0.113.7/33",
+			"::1/129",
+			"10.0.0.1/",
+		] {
 			super::TokenTerms::new(Some(90), &[cidr.into()], minted_at())
 				.unwrap_err();
 		}

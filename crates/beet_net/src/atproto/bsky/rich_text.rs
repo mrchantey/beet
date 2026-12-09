@@ -201,7 +201,8 @@ mod test {
 	/// accented letter is offset by its encoded width, not its char count.
 	#[beet_core::test]
 	async fn offsets_are_bytes() {
-		let text = "🤘 café https://beetmania.beet.org, #bevy @beetlover.beet.org.";
+		let text =
+			"🤘 café https://beetmania.beet.org, #bevy @beetlover.beet.org.";
 		let found = facets(text).await;
 		found.len().xpect_eq(3);
 		let slice = |(start, end, _): &(usize, usize, FacetFeature)| {
@@ -242,9 +243,11 @@ mod test {
 	#[beet_core::test]
 	async fn serializes_as_the_lexicon() {
 		let rich =
-			RichText::new("see https://beetmania.beet.org", async |_| bevybail!("none"))
-				.await
-				.unwrap();
+			RichText::new("see https://beetmania.beet.org", async |_| {
+				bevybail!("none")
+			})
+			.await
+			.unwrap();
 		json_ext::to_string(&rich.facets)
 			.unwrap()
 			.xpect_eq(r#"[{"index":{"byteStart":4,"byteEnd":30},"features":[{"$type":"app.bsky.richtext.facet#link","uri":"https://beetmania.beet.org"}]}]"#);

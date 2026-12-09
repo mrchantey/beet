@@ -262,8 +262,10 @@ fn authors_from_markup() {
 /// PDS answers for.
 #[beet_core::test]
 fn refuses_a_malformed_did() {
-	load(r#"<AtprotoAccount handle="beetmania.beet.org" did="beetmania.beet.org"/>"#)
-		.unwrap_err()
-		.to_string()
-		.xpect_contains("not a did");
+	load(
+		r#"<AtprotoAccount handle="beetmania.beet.org" did="beetmania.beet.org"/>"#,
+	)
+	.unwrap_err()
+	.to_string()
+	.xpect_contains("not a did");
 }

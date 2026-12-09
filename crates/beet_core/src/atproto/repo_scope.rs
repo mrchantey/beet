@@ -181,10 +181,12 @@ mod test {
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("at:space/");
-		SpaceRef::parse("at:space/beetmania.beet.org/org.beet.space.package/todos")
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("not a did");
+		SpaceRef::parse(
+			"at:space/beetmania.beet.org/org.beet.space.package/todos",
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("not a did");
 		SpaceRef::parse(
 			"at:space/did:plc:7bxw2ljdoqcny4rio7oiqsru/org.beet.space.package",
 		)

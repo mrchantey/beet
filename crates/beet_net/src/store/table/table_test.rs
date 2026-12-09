@@ -129,14 +129,34 @@ pub fn ordered_keys() -> Vec<&'static str> {
 	keys
 }
 
+/// The url of `path` on a Worker under `wrangler dev`.
+#[cfg(feature = "std")]
+pub fn wrangler_dev_url(path: &str) -> String {
+	format!("http://127.0.0.1:8787/{path}")
+}
+
 /// A client of the `<ServeTables/>` a Worker under `wrangler dev` mounts at
-/// `path` on `127.0.0.1:8787`, signing with this launch's runtime key, which
-/// the Worker is started with (`--var BEET_RUNTIME_KEY:<the record>`).
+/// `path` on `127.0.0.1:8787`, signing with this launch's runtime key record,
+/// which the Worker is started with from the same shell (`--var
+/// BEET_RUNTIME_KEY:$BEET_RUNTIME_KEY`), so both hold one ring.
+///
+/// ## Panics
+/// Panics naming the record when this launch has none, since a key minted
+/// here is one the Worker never holds.
 #[cfg(feature = "std")]
 pub async fn wrangler_dev(path: &str) -> TableWireClient {
+	if env_ext::var(RuntimeKey::ENV).is_err() {
+		panic!(
+			"no `{}` in this launch: set it in the shell that starts the \
+			 Worker and runs the test, drawn from `SecretValue::ALPHABET` \
+			 (`export {0}=$(tr -dc 'a-km-zA-HJ-NP-Z2-9' < /dev/urandom | head \
+			 -c 32)`, then `wrangler dev --var {0}:${0}`)",
+			RuntimeKey::ENV
+		);
+	}
 	TableWireClient::connect(
 		TableWireTransport::http(
-			format!("http://127.0.0.1:8787/{path}"),
+			wrangler_dev_url(path),
 			RuntimeKeyClient::new(RuntimeKeyring::local(
 				RuntimeKey::LABEL,
 				RuntimeKey::ENV,

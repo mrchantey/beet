@@ -193,12 +193,13 @@ fn add_strings(table: &mut Table) {
 	// a url is authored as the string it displays as, and the strict
 	// `Url::parse` is what makes a control character in a frontmatter
 	// `image_url` a loud error rather than a url nobody meant.
-	table.add_hinted("a url, eg \"https://beetmania.beet.org/blog\"", |value: &Value| {
-		match value {
+	table.add_hinted(
+		"a url, eg \"https://beetmania.beet.org/blog\"",
+		|value: &Value| match value {
 			Value::Str(string) => Url::parse(string.as_str()).map(Some),
 			_ => Ok(None),
-		}
-	});
+		},
+	);
 	// a uri is held verbatim, so only a malformed one (no scheme, whitespace)
 	// is refused
 	table.add_hinted(

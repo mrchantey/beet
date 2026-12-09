@@ -140,12 +140,12 @@ mod test {
 	/// The text cuts at each facet, a malformed facet staying plain.
 	#[beet_core::test]
 	async fn cuts_segments() {
-		let rich =
-			RichText::new("🤘 #bevy at https://beetmania.beet.org !", async |_| {
-				bevybail!("no mentions")
-			})
-			.await
-			.unwrap();
+		let rich = RichText::new(
+			"🤘 #bevy at https://beetmania.beet.org !",
+			async |_| bevybail!("no mentions"),
+		)
+		.await
+		.unwrap();
 		let mut post = FeedPost::new(rich, Timestamp::from_millis(1));
 		// mid-codepoint, so never live
 		post.facets.push(Facet {
@@ -174,12 +174,12 @@ mod test {
 	async fn a_post_converges() {
 		let pds = Pds::temp();
 		let post = async || {
-			let rich =
-				RichText::new("🤘 #bevy at https://beetmania.beet.org", async |_| {
-					bevybail!("no mentions")
-				})
-				.await
-				.unwrap();
+			let rich = RichText::new(
+				"🤘 #bevy at https://beetmania.beet.org",
+				async |_| bevybail!("no mentions"),
+			)
+			.await
+			.unwrap();
 			let parent = StrongRef::new(
 				AtUri::parse(
 					"at://did:plc:y2aci3l7tvrs3vuoz6tou2eb/app.bsky.feed.post/3mw5t5lac4k2y",

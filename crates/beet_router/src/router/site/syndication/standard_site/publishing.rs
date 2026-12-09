@@ -488,7 +488,11 @@ pub(super) mod test {
 			// replace
 			world.flush();
 			let beetlover_pds = Pds::new(EmulatorPds::new(
-				world.get::<AtprotoAccount>(beetlover).unwrap().did().clone(),
+				world
+					.get::<AtprotoAccount>(beetlover)
+					.unwrap()
+					.did()
+					.clone(),
 				BlobStore::temp(),
 			));
 			world.entity_mut(beetmania).insert(publisher.clone());
@@ -608,7 +612,8 @@ pub(super) mod test {
 				StandardSiteDocument::COLLECTION,
 				FeedPost::COLLECTION,
 			] {
-				for entry in self.beetmania.list_records(&collection).await.unwrap()
+				for entry in
+					self.beetmania.list_records(&collection).await.unwrap()
 				{
 					versions.push(entry.strong_ref());
 				}
@@ -653,8 +658,9 @@ pub(super) mod test {
 					.await
 					.unwrap();
 			}
-			let records =
-				StandardSiteRecords::read(&self.beetmania, &url).await.unwrap();
+			let records = StandardSiteRecords::read(&self.beetmania, &url)
+				.await
+				.unwrap();
 			for entry in records.documents {
 				self.beetmania
 					.delete_record(
@@ -875,7 +881,8 @@ pub(super) mod test {
 		)
 		.with_endpoint("http://127.0.0.1:9");
 		let mut site =
-			Site::with("https://beetmania.beet.org", Pds::new(unreachable)).await;
+			Site::with("https://beetmania.beet.org", Pds::new(unreachable))
+				.await;
 		site.publish("--only=wip --dry-run")
 			.await
 			.unwrap_err()
@@ -1081,7 +1088,11 @@ pub(super) mod test {
 			.await
 			.unwrap();
 		site.versions().await.xpect_empty();
-		site.beetlover.list::<FeedRepost>().await.unwrap().xpect_empty();
+		site.beetlover
+			.list::<FeedRepost>()
+			.await
+			.unwrap()
+			.xpect_empty();
 		site.index().await.xpect_none();
 	}
 }

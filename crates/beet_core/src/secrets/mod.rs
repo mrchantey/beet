@@ -150,7 +150,9 @@
 //!   side of the verifier's clock and a `nonce` that process has not seen in
 //!   the window. A Worker's isolates share no memory, so exactly-once is the
 //!   channel's idempotency token's job, never the signature's.
-//! - **Where it is read.** A Worker reads the binding named `env`. A native
+//! - **Where it is read.** A Worker reads its secret binding named `env`
+//!   through `beet_net`'s `WorkerSecretStore`, read-only like every
+//!   binding, which a deploy binds and `wrangler dev` takes as `--var`. A native
 //!   runtime under remote access reads `label` from its stack's secret
 //!   store, required, granted to a box through `ReadsSecrets` as a
 //!   `<SecretBlock/>` is; the deployer reads it the same way. Under local

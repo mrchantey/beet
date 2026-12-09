@@ -468,7 +468,12 @@ mod test {
 			page_view("2026-08-01", "/docs", 1, 45_000),
 			page_view("2026-08-01", "/docs", 2, 5_000),
 			request("2026-08-01", "/docs", 200, None),
-			request("2026-08-01", "/docs/typo", 404, Some("https://beetmania.beet.org/")),
+			request(
+				"2026-08-01",
+				"/docs/typo",
+				404,
+				Some("https://beetmania.beet.org/"),
+			),
 			page_view("2026-08-02", "/", 3, 1_000),
 		]);
 		// 2 days: (site, /, /docs, /docs/typo) then (site, /)

@@ -434,14 +434,16 @@ mod test {
 	/// probe when the response is a 404 (see `AnalyticsSummary::broken_links`).
 	#[beet_core::test]
 	async fn records_the_referrer() {
-		let (_, events) = exchange(
-			Request::get("about")
-				.with_header::<header::Referer>("https://beetmania.beet.org/docs"),
-		)
-		.await;
+		let (_, events) =
+			exchange(Request::get("about").with_header::<header::Referer>(
+				"https://beetmania.beet.org/docs",
+			))
+			.await;
 		match &events[0].data {
 			AnalyticsEventData::Request { referrer, .. } => {
-				referrer.as_deref().xpect_eq(Some("https://beetmania.beet.org/docs"));
+				referrer
+					.as_deref()
+					.xpect_eq(Some("https://beetmania.beet.org/docs"));
 			}
 			_ => panic!("expected a request event"),
 		}
@@ -458,11 +460,11 @@ mod test {
 		events.is_empty().xpect_true();
 
 		// a linked 404: kept, it is a broken link on the site.
-		let (status, events) = exchange(
-			Request::get("docs/typo")
-				.with_header::<header::Referer>("https://beetmania.beet.org/docs"),
-		)
-		.await;
+		let (status, events) =
+			exchange(Request::get("docs/typo").with_header::<header::Referer>(
+				"https://beetmania.beet.org/docs",
+			))
+			.await;
 		status.xpect_eq(StatusCode::NOT_FOUND);
 		events.len().xpect_eq(1);
 		match &events[0].data {
@@ -470,7 +472,9 @@ mod test {
 				status, referrer, ..
 			} => {
 				(*status).xpect_eq(404);
-				referrer.as_deref().xpect_eq(Some("https://beetmania.beet.org/docs"));
+				referrer
+					.as_deref()
+					.xpect_eq(Some("https://beetmania.beet.org/docs"));
 			}
 			_ => panic!("expected a request event"),
 		}
@@ -478,8 +482,9 @@ mod test {
 		// a served page is kept whether or not anything linked to it.
 		for request in [
 			Request::get("about"),
-			Request::get("about")
-				.with_header::<header::Referer>("https://beetmania.beet.org/docs"),
+			Request::get("about").with_header::<header::Referer>(
+				"https://beetmania.beet.org/docs",
+			),
 		] {
 			let (status, events) = exchange(request).await;
 			status.xpect_eq(StatusCode::OK);

@@ -152,9 +152,12 @@ mod test {
 			.url
 			.to_string()
 		};
-		url("https://beetmania.beet.org", "blog").xpect_eq("https://beetmania.beet.org/blog");
-		url("https://beetmania.beet.org/", "blog/").xpect_eq("https://beetmania.beet.org/blog");
-		url("https://beetmania.beet.org", "").xpect_eq("https://beetmania.beet.org");
+		url("https://beetmania.beet.org", "blog")
+			.xpect_eq("https://beetmania.beet.org/blog");
+		url("https://beetmania.beet.org/", "blog/")
+			.xpect_eq("https://beetmania.beet.org/blog");
+		url("https://beetmania.beet.org", "")
+			.xpect_eq("https://beetmania.beet.org");
 	}
 
 	#[beet_core::test]
