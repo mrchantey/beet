@@ -484,12 +484,10 @@ mod test {
 			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
-		let boundary = RuntimeBoundary::new(
-			stack.name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap();
+		let boundary =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap();
 		boundary.is_empty().xpect_false();
 		// per stage, since the names it grants are that stage's
 		boundary.policy_name().xpect_eq(format!(
@@ -539,7 +537,8 @@ mod test {
 	fn a_bucket_only_stack_has_no_boundary() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(stack_name!("my-egress")).with_stage(StageName::PROD),
+				Stack::new(stack_name!("my-egress"))
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -593,14 +592,11 @@ mod test {
 					.unwrap()
 					.finish()
 					.unwrap();
-			RuntimeBoundary::new(
-				stack.name().clone(),
-				stack.stage().clone(),
-			)
-			.lower(&config)
-			.unwrap()
-			.to_json()
-			.to_json_string()
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap()
+				.to_json()
+				.to_json_string()
 		};
 		// a stack taking the launch's stage, rendered at prod
 		let from_any_launch = prod(Stack::new(stack_name!("app")));
@@ -608,8 +604,9 @@ mod test {
 			.as_str()
 			.xpect_contains("arn:aws:s3:::app--prod--package");
 		// what a prod launch resolves
-		from_any_launch
-			.xpect_eq(prod(Stack::new(stack_name!("app")).with_stage(StageName::PROD)));
+		from_any_launch.xpect_eq(prod(
+			Stack::new(stack_name!("app")).with_stage(StageName::PROD),
+		));
 	}
 
 	/// The union is a set: two principals of one app routinely read the same
@@ -652,14 +649,12 @@ mod test {
 			));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
-		let document = RuntimeBoundary::new(
-			stack.name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap()
-		.to_json()
-		.to_json_string();
+		let document =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap()
+				.to_json()
+				.to_json_string();
 		document
 			.as_str()
 			.xpect_contains("lambda:InvokeFunction")

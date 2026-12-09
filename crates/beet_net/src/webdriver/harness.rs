@@ -173,10 +173,9 @@ impl PageHarness {
 	) -> Result<Listening> {
 		poll_ext::poll_result_async_with(
 			async || {
-				listening
-					.get()
-					.map(Listening)
-					.ok_or_else(|| bevyhow!("the served `App` has not bound yet"))
+				listening.get().map(Listening).ok_or_else(|| {
+					bevyhow!("the served `App` has not bound yet")
+				})
 			},
 			LISTENER_DEADLINE,
 			poll_ext::DEFAULT_INTERVAL,

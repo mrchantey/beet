@@ -2529,7 +2529,7 @@ mod tests {
 		volume["tags"]["Project"]
 			.as_str()
 			.unwrap()
-			.xpect_eq("beet_infra");
+			.xpect_eq("beet-infra");
 
 		let attachment = resource(&config, "aws_volume_attachment");
 		attachment["device_name"]
@@ -3194,14 +3194,12 @@ mod tests {
 	#[beet_core::test]
 	fn the_boundary_carries_the_decrypt_grant() {
 		let (stack, _deployment, config) = build_config(&mail_box());
-		let boundary = RuntimeBoundary::new(
-			stack.name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap()
-		.to_json()
-		.to_json_string();
+		let boundary =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap()
+				.to_json()
+				.to_json_string();
 		boundary
 			.as_str()
 			.xpect_contains("kms:Decrypt")

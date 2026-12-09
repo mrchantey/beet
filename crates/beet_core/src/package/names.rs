@@ -61,9 +61,7 @@ impl PackageName {
 	/// Whether `text` is a name by these rules, so a literal can be checked
 	/// as the code builds. Every name of this shape shares it: a branch's,
 	/// a runtime's, a stack's and a stage's.
-	pub const fn is_canonical(text: &str) -> bool {
-		Self::check(text, false)
-	}
+	pub const fn is_canonical(text: &str) -> bool { Self::check(text, false) }
 
 	/// Whether a cargo crate's name, its `_` read as `-`, is a name by these
 	/// rules, so `pkg_config!` refuses a crate as it builds.
@@ -132,7 +130,9 @@ impl PackageName {
 macro_rules! package_name {
 	($text:expr) => {{
 		const _: () = if !$crate::prelude::PackageName::is_canonical($text) {
-			::core::panic!("a package name literal breaks the package name rules")
+			::core::panic!(
+				"a package name literal breaks the package name rules"
+			)
 		};
 		$crate::prelude::PackageName::from_canonical($text)
 	}};
@@ -165,10 +165,7 @@ impl BranchName {
 		PackageName::parse(text)
 			.map(|name| Self(name.0))
 			.map_err(|_| {
-				bevyhow!(
-					"`{text}` is no branch name: {}",
-					PackageName::RULES
-				)
+				bevyhow!("`{text}` is no branch name: {}", PackageName::RULES)
 			})
 	}
 }

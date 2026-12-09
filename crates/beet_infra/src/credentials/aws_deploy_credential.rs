@@ -613,16 +613,16 @@ impl AwsDeployCredential {
 		}
 		let mut apps = BTreeMap::<SmolStr, AppPolicies>::new();
 		for (stack, _deployment, config) in rendered.iter() {
-			let app =
-				apps.remove(stack.name().as_str())
-					.unwrap_or_else(|| AppPolicies {
-						deploy: AwsDeployPolicy::new(
-							stack.name().clone(),
-							state_bucket.clone(),
-						),
-						boundaries: BTreeMap::new(),
-						principals: Vec::new(),
-					});
+			let app = apps.remove(stack.name().as_str()).unwrap_or_else(|| {
+				AppPolicies {
+					deploy: AwsDeployPolicy::new(
+						stack.name().clone(),
+						state_bucket.clone(),
+					),
+					boundaries: BTreeMap::new(),
+					principals: Vec::new(),
+				}
+			});
 			let mut principals = app.principals;
 			principals.extend(RuntimeBoundary::principals(config)?);
 			let mut boundaries = app.boundaries;
@@ -1837,12 +1837,10 @@ mod test {
 			parent.spawn(LambdaBlock::default());
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
-		let boundary = RuntimeBoundary::new(
-			stack.name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap();
+		let boundary =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap();
 		AppPolicies {
 			deploy: AwsDeployPolicy::new(stack.name().clone(), "state"),
 			boundaries: BTreeMap::from([(stack.stage().clone(), boundary)]),

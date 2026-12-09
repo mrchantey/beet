@@ -180,9 +180,7 @@ impl DeployCredential {
 		for stage in stages {
 			for scope in RenderScope::render_all_at(world, &stage)? {
 				let (stack, deployment, config) = scope.finish()?;
-				if seen
-					.insert((stack.name().clone(), stack.stage().clone()))
-				{
+				if seen.insert((stack.name().clone(), stack.stage().clone())) {
 					rendered.push((stack, deployment, config));
 				}
 			}
@@ -525,7 +523,10 @@ mod test {
 		let mut world = InfraPlugin.into_world();
 		world.insert_resource(deployment);
 		world.init_resource::<RuntimeConfig>();
-		world.spawn((Stack::new(stack_name!("app")), AwsRegion::new("us-west-2")));
+		world.spawn((
+			Stack::new(stack_name!("app")),
+			AwsRegion::new("us-west-2"),
+		));
 		world.spawn((
 			Stack::new(stack_name!("assets")).with_stage(StageName::SHARED),
 			AwsRegion::new("us-west-2"),
@@ -533,9 +534,7 @@ mod test {
 		let mut rendered = DeployCredential::render_stages(&mut world)
 			.unwrap()
 			.into_iter()
-			.map(|(stack, ..)| {
-				format!("{}--{}", stack.name(), stack.stage())
-			})
+			.map(|(stack, ..)| format!("{}--{}", stack.name(), stack.stage()))
 			.collect::<Vec<_>>();
 		rendered.sort();
 		rendered.xpect_eq(vec![

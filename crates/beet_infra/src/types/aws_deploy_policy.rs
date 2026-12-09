@@ -797,7 +797,8 @@ impl AwsDeployPolicy {
 	pub(crate) fn test_lowered(app: &str, declared: &[&str]) -> Self {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(StackName::parse(app).unwrap()).with_stage(StageName::PROD),
+				Stack::new(StackName::parse(app).unwrap())
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -851,7 +852,8 @@ mod test {
 	fn lowers_a_bucket_stack() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(stack_name!("my-egress")).with_stage(StageName::PROD),
+				Stack::new(stack_name!("my-egress"))
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -888,7 +890,8 @@ mod test {
 	fn the_secret_store_is_granted_without_a_rendered_parameter() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(stack_name!("my-egress")).with_stage(StageName::PROD),
+				Stack::new(stack_name!("my-egress"))
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -976,7 +979,10 @@ mod test {
 			.xnot()
 			.xpect_contains("beet-site--prod--tofu-tfstate");
 		AwsDeployPolicy::new("beet-site", "beet-state-1234")
-			.lower(&Stack::new(stack_name!("other")).resolve(&default()), &config)
+			.lower(
+				&Stack::new(stack_name!("other")).resolve(&default()),
+				&config,
+			)
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("one app's stages");
@@ -1063,7 +1069,8 @@ mod test {
 		let document = |app: &str| {
 			let (scope, _dir) = RenderScope::test_render_stack(
 				(
-					Stack::new(StackName::parse(app).unwrap()).with_stage(StageName::PROD),
+					Stack::new(StackName::parse(app).unwrap())
+						.with_stage(StageName::PROD),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {
@@ -1123,7 +1130,8 @@ mod test {
 	fn irreversible_prod_actions_need_mfa() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(stack_name!("my-egress")).with_stage(StageName::PROD),
+				Stack::new(stack_name!("my-egress"))
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {

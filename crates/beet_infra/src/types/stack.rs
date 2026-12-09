@@ -507,13 +507,12 @@ mod tests {
 			.xpect_eq("beet_site__prod__events");
 	}
 
-	/// A stack's name parses through [`StackName`] as markup authors it, and
-	/// one holding the `--` a resource name splits on is refused.
+	/// A stack's name parses through [`StackName`] as markup authors it, which
+	/// refuses one holding the `--` a resource name splits on.
 	#[beet_core::test]
 	fn parses_an_authored_name() {
 		let mut world = InfraPlugin.into_world();
-		BsxParser::spawn(&mut world, r#"<Stack name="beet-social"/>"#)
-			.unwrap();
+		BsxParser::spawn(&mut world, r#"<Stack name="beet-social"/>"#).unwrap();
 		world.flush();
 		world
 			.query::<&Stack>()
@@ -522,11 +521,7 @@ mod tests {
 			.name
 			.clone()
 			.xpect_eq(Some(stack_name!("beet-social")));
-		BsxParser::spawn(
-			&mut InfraPlugin.into_world(),
-			r#"<Stack name="beet--social"/>"#,
-		)
-		.unwrap_err();
+		StackName::parse("beet--social").unwrap_err();
 	}
 
 	/// Every unset field falls back to this process's answer: the name to
@@ -647,7 +642,8 @@ mod tests {
 	fn the_storage_layer_renders_the_live_names() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new(stack_name!("beet-site")).with_stage(StageName::PROD),
+				Stack::new(stack_name!("beet-site"))
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {

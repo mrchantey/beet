@@ -341,9 +341,11 @@ mod tests {
 		let deploy = world.spawn(Group).flush();
 		let destroy = world.spawn(Group).flush();
 		let root = world
-			.spawn((Stack::new(stack_name!("test-app")), CliServer::default(), children![
-				Router::with_defaults()
-			]))
+			.spawn((
+				Stack::new(stack_name!("test-app")),
+				CliServer::default(),
+				children![Router::with_defaults()],
+			))
 			.flush();
 		let router = world.entity(root).get::<Children>().unwrap()[0];
 		world

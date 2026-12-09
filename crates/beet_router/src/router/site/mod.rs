@@ -67,8 +67,6 @@ mod wasm;
 mod visits;
 
 #[cfg(feature = "std")]
-pub use page_shell::*;
-#[cfg(feature = "std")]
 pub use article_header::*;
 #[cfg(feature = "std")]
 pub use fixi::*;
@@ -80,6 +78,8 @@ pub use icon_set::*;
 pub use layout::*;
 #[cfg(feature = "std")]
 pub use page_classes::*;
+#[cfg(feature = "std")]
+pub use page_shell::*;
 #[cfg(feature = "std")]
 pub use route_form::*;
 #[cfg(feature = "std")]

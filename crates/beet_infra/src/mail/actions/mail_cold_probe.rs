@@ -104,7 +104,8 @@ impl MailColdProbe {
 				"the export carries no origin, so it is not a stack export"
 			);
 		};
-		if origin.app != stack.name().as_str() || origin.stage != *stack.stage() {
+		if origin.app != stack.name().as_str() || origin.stage != *stack.stage()
+		{
 			bevybail!(
 				"the export came from `{}--{}`, not this stack `{}--{}`",
 				origin.app,

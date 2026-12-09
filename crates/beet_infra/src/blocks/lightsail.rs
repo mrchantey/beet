@@ -1632,10 +1632,10 @@ mod tests {
 		script.xpect_contains("MemoryMax=");
 		script.xpect_contains("MemorySwapMax=");
 		// sampled every minute, into its own forwarded stream
-		script.xpect_contains("beet_infra-mem.timer");
+		script.xpect_contains("beet-infra-mem.timer");
 		script.xpect_contains("OnUnitActiveSec=1min");
-		script.xpect_contains("/var/log/beet_infra-mem.log");
-		script.xpect_contains("\"log_stream_name\": \"beet_infra-mem\"");
+		script.xpect_contains("/var/log/beet-infra-mem.log");
+		script.xpect_contains("\"log_stream_name\": \"beet-infra-mem\"");
 		// every sample names the release it belongs to
 		script.xpect_contains("BEET_PACKAGE_CID=");
 		// and none of it can stop the box serving: cloud-init runs under
@@ -1650,7 +1650,7 @@ mod tests {
 		let (swap, unit) = (
 			script.find("mkswap").unwrap(),
 			script
-				.find("systemctl enable --now beet_infra.service")
+				.find("systemctl enable --now beet-infra.service")
 				.unwrap(),
 		);
 		swap.xpect_less_than(unit);
@@ -1672,7 +1672,7 @@ mod tests {
 		script.xnot().xpect_contains("MemoryHigh=");
 		// but it still degrades rather than dying, and still leaves a reading
 		script.xpect_contains("mkswap /swapfile");
-		script.xpect_contains("beet_infra-mem.timer");
+		script.xpect_contains("beet-infra-mem.timer");
 	}
 
 	/// The rendered terraform config json for a block.
@@ -1977,7 +1977,7 @@ mod tests {
 				LightsailBlock::RUNTIME_KEY_VAR
 			))
 			// the launcher exports the pointer's identity into the process
-			.xpect_contains(". /etc/beet_infra/release.env");
+			.xpect_contains(". /etc/beet-infra/release.env");
 	}
 
 	/// Terraform reads `user_data` as a string, so every `${..}` in it is an
@@ -2078,7 +2078,7 @@ mod tests {
 			.xpect_contains(&format!("expect={}", Cid::raw(b"my-release")))
 			.xpect_contains("/proc/$pid/environ")
 			.xpect_contains("$(running_env BEET_PACKAGE_CID)")
-			.xpect_contains("unit=beet_infra.service")
+			.xpect_contains("unit=beet-infra.service")
 			// the runtime's own port, on loopback: past Caddy, DNS and certs
 			.xpect_contains(&format!(
 				"curl -fsS -o /dev/null --max-time 5 \"http://127.0.0.1:{}/\"",
@@ -2113,7 +2113,9 @@ mod tests {
 			.as_str()
 			.xpect_contains("http://127.0.0.1:9001/")
 			.xnot()
-			.xpect_contains(&LightsailBlock::default().runtime_port().to_string());
+			.xpect_contains(
+				&LightsailBlock::default().runtime_port().to_string(),
+			);
 		// the machine config never sees the release script
 		build_user_data(&block)
 			.0
@@ -2660,9 +2662,9 @@ mod tests {
 			.unwrap();
 		script
 			.as_str()
-			.xpect_contains("exec /opt/beet_infra/app --server=http serve")
+			.xpect_contains("exec /opt/beet-infra/app --server=http serve")
 			// the unit runs the launcher, which resolves the release per start
-			.xpect_contains("ExecStart=/usr/local/bin/beet_infra-run")
+			.xpect_contains("ExecStart=/usr/local/bin/beet-infra-run")
 			.xpect_contains("Environment=BEET_STAGE=staging")
 			// the release rides the pointer, never the unit
 			.xnot()
@@ -2686,7 +2688,7 @@ mod tests {
 			)
 			.unwrap()
 			.as_str()
-			.xpect_contains("exec /opt/beet_infra/app --server=http\n");
+			.xpect_contains("exec /opt/beet-infra/app --server=http\n");
 	}
 
 	/// A token that cannot be rendered into a systemd `ExecStart` is a loud error

@@ -471,7 +471,8 @@ mod tests {
 		let render = |block: S3BucketBlock| {
 			RenderScope::test_render_stack(
 				(
-					Stack::new(stack_name!("beet-site")).with_stage(StageName::PROD),
+					Stack::new(stack_name!("beet-site"))
+						.with_stage(StageName::PROD),
 					AwsRegion::new("us-west-2"),
 				),
 				|parent| {
@@ -546,9 +547,12 @@ mod tests {
 	#[beet_core::test]
 	#[should_panic = "declares no aws region"]
 	fn a_bucket_under_an_unaddressed_stack_is_loud() {
-		RenderScope::test_render_stack(Stack::new(stack_name!("beet-infra")), |parent| {
-			parent.spawn(S3BucketBlock::new("app"));
-		});
+		RenderScope::test_render_stack(
+			Stack::new(stack_name!("beet-infra")),
+			|parent| {
+				parent.spawn(S3BucketBlock::new("app"));
+			},
+		);
 	}
 
 	/// The runtime grant defaults to read (deploy publishes, process serves) and

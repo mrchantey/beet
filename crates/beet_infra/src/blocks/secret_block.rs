@@ -641,7 +641,8 @@ mod test {
 	#[cfg(all(feature = "bindings_aws_ssm", feature = "vault"))]
 	#[beet_core::test]
 	fn refuses_a_store_other_than_parameter_store() {
-		let stack = Stack::new(stack_name!("app")).resolve(&RuntimeConfig::default());
+		let stack =
+			Stack::new(stack_name!("app")).resolve(&RuntimeConfig::default());
 		SecretBlock::new("ssh-host-key", "BEET_TEST_ELSEWHERE")
 			.emit(
 				&stack,
