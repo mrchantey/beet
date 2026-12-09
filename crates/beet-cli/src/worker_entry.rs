@@ -56,8 +56,10 @@ async fn fetch(
 /// Copy every string-valued var off the Worker's [`Env`] into the agnostic
 /// environment, so `env_ext::var("BEET_PACKAGE")` answers in a Worker exactly as
 /// it does natively. Every var, not only `BEET_*`: the env is the process's,
-/// and a site's own actions read theirs through the same surface. A binding
-/// (a bucket, a namespace) is an object and is skipped.
+/// and a site's own actions read theirs through the same surface. A secret
+/// binding is a string too and is copied, as a local launch holds its secrets
+/// in its environment; a binding of another kind (a bucket, a namespace) is
+/// an object and is skipped.
 fn seed_env(env: &Env) {
 	let keys = js_sys::Object::keys(env.unchecked_ref::<js_sys::Object>());
 	for key in (0..keys.length()).filter_map(|i| keys.get(i).as_string()) {
