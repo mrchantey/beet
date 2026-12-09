@@ -435,14 +435,17 @@ mod tables {
 			Box::new(self.clone())
 		}
 
-		/// A partition of a PDS is another repo, which is another scope of
-		/// the [`Pds`] rather than a partition of this one: each row call on
-		/// one is refused.
-		fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-			Box::new(RefusedPartition {
-				store: self.describe(),
-				id: id.clone(),
-			})
+		/// Refused: another repo of the same account is another scope of
+		/// its [`Pds`], never a partition of this one.
+		fn partition(
+			&self,
+			id: &PartitionId,
+		) -> Result<Box<dyn TableProvider>> {
+			bevybail!(
+				"`{}` has no partition `{id}`: a repo of the same account is \
+				 another scope of its `Pds` (`Pds::scoped`)",
+				self.describe()
+			)
 		}
 
 		fn supports(&self, _capability: Capability) -> bool { false }
@@ -553,86 +556,6 @@ mod tables {
 				}
 				.xok()
 			})
-		}
-	}
-
-	/// What [`PdsStore::partition`] answers: every row call refused, naming
-	/// the scope to take instead.
-	#[derive(Clone)]
-	struct RefusedPartition {
-		store: String,
-		id: PartitionId,
-	}
-
-	impl RefusedPartition {
-		fn refusal(&self) -> BevyError {
-			bevyhow!(
-				"`{}` has no partition `{}`: a repo of the same account is \
-				 another scope of its `Pds` (`Pds::scoped`)",
-				self.store,
-				self.id
-			)
-		}
-
-		fn refuse<T: 'static + Send>(&self) -> SendBoxedFuture<Result<T>> {
-			let refusal = self.refusal();
-			Box::pin(async move { Err(refusal) })
-		}
-	}
-
-	impl StoreBackend for RefusedPartition {
-		fn id(&self) -> &'static str { PdsStore::ID }
-		fn describe(&self) -> String {
-			format!("{} partition {}", self.store, self.id)
-		}
-		fn region(&self) -> Option<String> { None }
-		fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
-			Box::pin(async { Ok(false) })
-		}
-		fn store_create(&self) -> SendBoxedFuture<Result> { self.refuse() }
-		fn store_remove(&self) -> SendBoxedFuture<Result> { self.refuse() }
-	}
-
-	impl TableProvider for RefusedPartition {
-		fn box_clone_table(&self) -> Box<dyn TableProvider> {
-			Box::new(self.clone())
-		}
-		fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-			Box::new(Self {
-				store: self.store.clone(),
-				id: self.id.join(id),
-			})
-		}
-		fn supports(&self, _capability: Capability) -> bool { false }
-		fn get_row(
-			&self,
-			_table: &TableSpec,
-			_key: &TableKey,
-		) -> SendBoxedFuture<Result<Option<StoredRow>>> {
-			self.refuse()
-		}
-		fn put_row(
-			&self,
-			_table: &TableSpec,
-			_row: StoredRow,
-			_precondition: Precondition,
-		) -> SendBoxedFuture<Result> {
-			self.refuse()
-		}
-		fn remove_row(
-			&self,
-			_table: &TableSpec,
-			_key: &TableKey,
-			_precondition: Precondition,
-		) -> SendBoxedFuture<Result> {
-			self.refuse()
-		}
-		fn scan_rows(
-			&self,
-			_table: &TableSpec,
-			_scan: Scan,
-		) -> SendBoxedFuture<Result<ScanPage>> {
-			self.refuse()
 		}
 	}
 }

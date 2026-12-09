@@ -509,14 +509,14 @@ impl TableProvider for DynamoStore {
 		Box::new(self.clone())
 	}
 
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(DynamoStore {
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		Ok(Box::new(DynamoStore {
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
 			}),
 			..self.clone()
-		})
+		}))
 	}
 
 	fn supports(&self, capability: Capability) -> bool {

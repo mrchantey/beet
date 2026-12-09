@@ -26,6 +26,7 @@ use serde::Serialize;
 /// | `GET /<table>?from=&after=&through=&before=&limit=&reverse&cursor=` | a [`ScanPage`] |
 /// | `POST /_scan_index` `{table, index, scan}` | a [`ScanPage`] |
 /// | `POST /_apply` `{writes}` | `204`, every write or none |
+/// | `POST /_action/<path>` | the partition action's own answer |
 /// | `GET /_capabilities` | the [`Capability`]s supported |
 /// | `GET` / `POST` / `DELETE` `/_store` | exists (`200`/`404`), create, remove |
 ///
@@ -34,6 +35,12 @@ use serde::Serialize;
 /// answers `412` with the [`TableError::Conflict`] as json, an unsupported
 /// capability `501` and a limit `413`, each read back by the client as the
 /// same typed error.
+///
+/// `_action` runs a partition action ([`TableProvider::call`]): its method,
+/// params, headers and body forwarded untouched to the action at `<path>`,
+/// whose answer returns as is. A host answers it
+/// ([`host`](Self::host)), and any other server forwards it to its
+/// provider's `call`, so a store that hosts nothing refuses it `501`.
 pub struct TableWire;
 
 impl TableWire {
@@ -45,6 +52,8 @@ impl TableWire {
 	const CAPABILITIES: &'static str = "_capabilities";
 	/// The reserved segment of the store's lifecycle.
 	const STORE: &'static str = "_store";
+	/// The reserved segment of a partition action.
+	const ACTION: &'static str = "_action";
 
 	/// Answer `request`, its path relative to the mount, from `provider`.
 	/// Never fails: an error is the response that says so.
@@ -65,10 +74,12 @@ impl TableWire {
 		request: Request,
 	) -> Response {
 		match Self::split_partition(path) {
-			Ok((Some(id), path)) => {
-				Self::answer(provider.partition(&id).as_ref(), &path, request)
-					.await
-			}
+			Ok((Some(id), path)) => match provider.partition(&id) {
+				Ok(partition) => {
+					Self::answer(partition.as_ref(), &path, request).await
+				}
+				Err(err) => Self::error_response(err),
+			},
 			Ok((None, path)) => Self::answer(provider, &path, request).await,
 			Err(err) => Self::error_response(err),
 		}
@@ -92,17 +103,90 @@ impl TableWire {
 	}
 
 	/// Answer `request` from `provider`, the partition already chosen and
-	/// `path` the request's path after it.
+	/// `path` the request's path after it, a partition action forwarded to
+	/// the provider's [`call`](TableProvider::call).
 	pub async fn answer(
 		provider: &dyn TableProvider,
 		path: &[SmolStr],
 		request: Request,
 	) -> Response {
 		let method = *request.method();
-		match Self::route(provider, method, path, request).await {
-			Ok(response) => response,
-			Err(err) => Self::error_response(err),
+		let answer = match path {
+			[segment, action @ ..] if segment == Self::ACTION => {
+				provider.call(Self::action_request(request, action)).await
+			}
+			_ => Self::route(provider, method, path, request).await,
+		};
+		answer.unwrap_or_else(Self::error_response)
+	}
+
+	/// Answer `request` as the host of `scope`'s partition, `path` the
+	/// request's path after the partition: a partition action handed to
+	/// `handler` with the scope in its extensions, and everything else from
+	/// the partition's own provider. A host with no handler answers an
+	/// action `501` naming it. The caller answers one request of a partition
+	/// at a time, so no other lands between an action's read and its write.
+	pub async fn host(
+		scope: PartitionScope,
+		handler: Option<&PartitionHandler>,
+		path: &[SmolStr],
+		request: Request,
+	) -> Response {
+		let provider = scope.store().provider();
+		match (path, handler) {
+			([segment, action @ ..], Some(handler))
+				if segment == Self::ACTION =>
+			{
+				let mut request = Self::action_request(request, action);
+				request.extensions.insert(scope.clone());
+				handler
+					.call(request)
+					.await
+					.unwrap_or_else(Self::error_response)
+			}
+			([segment, ..], None) if segment == Self::ACTION => {
+				Response::status_text(
+					StatusCode::NOT_IMPLEMENTED,
+					format!(
+						"`{}` hosts partition actions and has no \
+						 `PartitionHandler` to run them: declare a \
+						 `<PartitionRouter>` beneath its table store",
+						provider.describe()
+					),
+				)
+			}
+			([segment], _)
+				if segment == Self::CAPABILITIES
+					&& *request.method() == HttpMethod::Get =>
+			{
+				Self::capabilities(provider)
+					.into_iter()
+					.chain([Capability::Actions])
+					.collect::<Vec<_>>()
+					.xref()
+					.xmap(Response::with_json)
+					.unwrap_or_else(Self::error_response)
+			}
+			_ => Self::answer(provider, path, request).await,
 		}
+	}
+
+	/// `request` addressed to the partition action at `path`, everything
+	/// else about it untouched.
+	fn action_request(mut request: Request, path: &[SmolStr]) -> Request {
+		request.url_mut().set_path(path.to_vec());
+		request
+	}
+
+	/// What `provider` supports that the wire carries: never
+	/// [`Capability::Sql`], which no request speaks.
+	fn capabilities(provider: &dyn TableProvider) -> Vec<Capability> {
+		Capability::ALL
+			.into_iter()
+			.filter(|capability| {
+				*capability != Capability::Sql && provider.supports(*capability)
+			})
+			.collect()
 	}
 
 	async fn route(
@@ -115,10 +199,7 @@ impl TableWire {
 			Self::precondition(request.request_parts().headers())?;
 		match (method, path) {
 			(HttpMethod::Get, [segment]) if segment == Self::CAPABILITIES => {
-				Capability::ALL
-					.into_iter()
-					.filter(|capability| provider.supports(*capability))
-					.collect::<Vec<_>>()
+				Self::capabilities(provider)
 					.xref()
 					.xmap(Response::with_json)
 			}
@@ -515,6 +596,20 @@ impl TableWireClient {
 		}
 	}
 
+	/// The response as is, unless it is a store's typed refusal of a
+	/// partition action, which is the error it carries.
+	async fn answered(response: Response) -> Result<Response> {
+		if response.status() != StatusCode::NOT_IMPLEMENTED {
+			return Ok(response);
+		}
+		let (parts, body) = response.into_parts();
+		let bytes = body.into_bytes().await?;
+		match json_ext::from_slice::<TableError>(&bytes) {
+			Ok(err) => Err(err.into()),
+			Err(_) => Response::from_parts(parts, bytes).xok(),
+		}
+	}
+
 	/// The response when it succeeded, else the typed error it carries.
 	async fn checked(response: Response) -> Result<Response> {
 		let status = response.status();
@@ -587,8 +682,8 @@ impl TableProvider for TableWireClient {
 		Box::new(self.clone())
 	}
 
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(Self {
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		Ok(Box::new(Self {
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
@@ -596,7 +691,7 @@ impl TableProvider for TableWireClient {
 			// the same server, so the same capabilities
 			capabilities: self.capabilities.clone(),
 			transport: self.transport.clone(),
-		})
+		}))
 	}
 
 	/// The capabilities the server answered, none before they are fetched
@@ -680,6 +775,21 @@ impl TableProvider for TableWireClient {
 				.json::<ScanPage>()
 				.await
 		})
+	}
+
+	/// Sent to `_action` whatever the capabilities, so the server runs or
+	/// refuses it; a refusal is its typed error, any other answer the
+	/// action's own.
+	fn call(&self, mut request: Request) -> SendBoxedFuture<Result<Response>> {
+		let params = core::mem::take(request.params_mut());
+		let mut url = self.url(
+			core::iter::once(SmolStr::from(TableWire::ACTION))
+				.chain(request.path().iter().cloned()),
+		);
+		*url.params_mut() = params;
+		*request.url_mut() = url;
+		let this = self.clone();
+		Box::pin(async move { Self::answered(this.send(request).await?).await })
 	}
 
 	/// Sent whatever the capabilities, so the server refuses or applies it.
@@ -789,9 +899,9 @@ mod test {
 		JsonTableProvider::new(blobs).unwrap()
 	}
 
-	/// The suite through the protocol, answered in process by `provider`.
-	async fn in_process(provider: impl TableProvider + Clone) {
-		let client = TableWireClient::connect(TableWireTransport::new(
+	/// A store speaking the protocol to `provider`, answering in process.
+	async fn in_process(provider: impl TableProvider + Clone) -> TableStore {
+		TableWireClient::connect(TableWireTransport::new(
 			"in-process",
 			move |request| {
 				let provider = provider.clone();
@@ -801,35 +911,57 @@ mod test {
 			},
 		))
 		.await
-		.unwrap();
-		table_test::run(TableStore::new(client)).await;
+		.unwrap()
+		.xmap(TableStore::new)
 	}
 
 	#[beet_core::test]
-	async fn json() { in_process(json_tables(BlobStore::temp())).await }
+	async fn json() {
+		table_test::run(in_process(json_tables(BlobStore::temp())).await).await
+	}
 
 	#[cfg(feature = "sqlite")]
 	#[beet_core::test(timeout_ms = 60_000)]
-	async fn sqlite() { in_process(SqliteStore::memory("wire-sqlite")).await }
+	async fn sqlite() {
+		table_test::run(in_process(SqliteStore::memory("wire-sqlite")).await)
+			.await
+	}
+
+	/// A store that hosts nothing refuses a partition action typed through
+	/// the wire, and lists neither actions nor sql, which no request speaks.
+	#[cfg(feature = "sqlite")]
+	#[beet_core::test]
+	async fn refuses_actions_unhosted() {
+		let store = in_process(SqliteStore::memory("wire-unhosted")).await;
+		store.supports(Capability::Actions).xpect_false();
+		store.supports(Capability::Sql).xpect_false();
+		let err = store
+			.partition("lobby")
+			.unwrap()
+			.call(Request::post("/count"))
+			.await
+			.unwrap_err();
+		matches!(
+			TableError::of(&err),
+			Some(TableError::Unsupported {
+				capability: Capability::Actions,
+				..
+			})
+		)
+		.xpect_true();
+		TableStore::new(InMemoryTableStore::new())
+			.call(Request::post("/count"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("does not support partition actions");
+	}
 
 	/// A key holding a `/`, `#`, `?`, a space and multi-byte text reaches the
 	/// server whole.
 	#[beet_core::test]
 	async fn keys_survive_the_path() {
-		let provider = json_tables(BlobStore::temp());
-		let store = TableStore::new(
-			TableWireClient::connect(TableWireTransport::new(
-				"in-process",
-				move |request| {
-					let provider = provider.clone();
-					Box::pin(async move {
-						TableWire::serve(&provider, request).await.xok()
-					}) as SendBoxedFuture<Result<Response>>
-				},
-			))
-			.await
-			.unwrap(),
-		);
+		let store = in_process(json_tables(BlobStore::temp())).await;
 		let rows = store.table::<table_test::NamedRow>();
 		for key in ["a/b", "c#d", "e?f", "g h", "日本"] {
 			rows.put(table_test::NamedRow::new(key, 1)).await.unwrap();

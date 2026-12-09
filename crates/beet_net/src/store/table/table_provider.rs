@@ -42,7 +42,12 @@ pub trait TableProvider: StoreBackend {
 	/// The partition `id` of this declaration: its own database, isolated
 	/// from this one and every other partition. Nests, so a partition of a
 	/// partition is `parent/child`.
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider>;
+	///
+	/// ## Errors
+	/// Errors where this provider has no partitions: a PDS, whose other
+	/// repos are other scopes, or one partition handed to its own action
+	/// ([`PartitionScope`]).
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>>;
 
 	/// Whether this backend supports `capability`.
 	fn supports(&self, capability: Capability) -> bool;
@@ -115,6 +120,16 @@ pub trait TableProvider: StoreBackend {
 		})
 	}
 
+	/// Run the partition action at `request`'s path in this partition, where
+	/// the partition is hosted, answering what the action answers. Refused
+	/// by a backend that hosts nothing ([`Capability::Actions`]); the net
+	/// crate's README, "Tables", has the rules an action keeps.
+	fn call(&self, request: Request) -> SendBoxedFuture<Result<Response>> {
+		let _ = request;
+		let refusal = TableError::unsupported(self, Capability::Actions);
+		Box::pin(async move { Err(refusal.into()) })
+	}
+
 	/// Whether `event` is of a blob these tables are kept in, which a watcher
 	/// of the blob store around them does not take for content. None for a
 	/// backend keeping no blobs.
@@ -150,11 +165,15 @@ pub enum Capability {
 	Indexes,
 	/// Arbitrary SQL beside the typed surface.
 	Sql,
+	/// [`TableProvider::call`], a partition action run where its partition
+	/// is hosted.
+	Actions,
 }
 
 impl Capability {
 	/// Every capability, for a backend listing what it supports.
-	pub const ALL: [Self; 3] = [Self::AtomicApply, Self::Indexes, Self::Sql];
+	pub const ALL: [Self; 4] =
+		[Self::AtomicApply, Self::Indexes, Self::Sql, Self::Actions];
 }
 
 impl core::fmt::Display for Capability {
@@ -163,6 +182,7 @@ impl core::fmt::Display for Capability {
 			Self::AtomicApply => write!(f, "atomic batches"),
 			Self::Indexes => write!(f, "secondary indexes"),
 			Self::Sql => write!(f, "sql"),
+			Self::Actions => write!(f, "partition actions"),
 		}
 	}
 }

@@ -24,6 +24,8 @@ mod table_archive;
 mod partition_host;
 // one partition's rows over `Request`/`Response`
 mod table_wire;
+// what a partition action is handed, and the seam a host runs it through
+mod partition_scope;
 // partitions as Durable Objects, natively a partition host
 mod durable_object_store;
 // the Worker side: the object client, and the object over its own storage
@@ -59,6 +61,7 @@ pub use package_kv_store::*;
 #[cfg(feature = "sqlite")]
 pub use partition_host::*;
 pub(crate) use partition_rows::*;
+pub use partition_scope::*;
 pub use row::*;
 pub use sql_table::*;
 #[cfg(feature = "sqlite")]

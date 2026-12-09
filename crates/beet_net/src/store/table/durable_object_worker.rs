@@ -55,7 +55,8 @@ impl DurableObjectStore {
 /// `storage.transactionSync`, rolling back every write if any statement fails.
 ///
 /// An object is one partition, the Worker having routed every partition to
-/// its own: [`partition`](TableProvider::partition) answers this one.
+/// its own, so it has no partitions: [`partition`](TableProvider::partition)
+/// refuses.
 #[derive(Clone)]
 pub struct DurableObjectSql {
 	sql: worker::SqlStorage,
@@ -185,11 +186,16 @@ impl TableProvider for DurableObjectSql {
 	fn box_clone_table(&self) -> Box<dyn TableProvider> {
 		Box::new(self.clone())
 	}
-	fn partition(&self, _id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(self.clone())
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		bevybail!(
+			"a Durable Object is one partition and has no partition `{id}`: \
+			 the Worker routes each partition to its own object"
+		)
 	}
+	/// Its object's, but for hosting actions, which the object does.
 	fn supports(&self, capability: Capability) -> bool {
-		DurableObjectStore::CAPABILITIES.contains(&capability)
+		capability != Capability::Actions
+			&& DurableObjectStore::CAPABILITIES.contains(&capability)
 	}
 	fn get_row(
 		&self,
@@ -267,8 +273,9 @@ mod class {
 	use super::*;
 
 	/// The Durable Object class every partition of a [`DurableObjectStore`]
-	/// is: it answers the [`TableWire`] protocol over its own SQLite storage,
-	/// exported from the Worker's wasm under [`DurableObjectStore::CLASS`].
+	/// is: it hosts its partition, answering the [`TableWire`] protocol over
+	/// its own SQLite storage ([`TableWire::host`]), exported from the
+	/// Worker's wasm under [`DurableObjectStore::CLASS`].
 	#[worker::durable_object(fetch)]
 	pub struct BeetTableObject {
 		state: worker::State,
@@ -283,11 +290,14 @@ mod class {
 			&self,
 			req: worker::Request,
 		) -> worker::Result<worker::Response> {
-			let store = DurableObjectSql::new(self.state.storage());
+			let scope = PartitionScope::new(
+				DurableObjectSql::new(self.state.storage()),
+				None,
+			);
 			let response = match WorkerEnv::to_request(req).await {
 				Ok(request) => {
 					let path = request.request_parts().path().clone();
-					TableWire::answer(&store, &path, request).await
+					TableWire::host(scope, None, &path, request).await
 				}
 				Err(err) => Response::status_text(
 					StatusCode::BAD_REQUEST,

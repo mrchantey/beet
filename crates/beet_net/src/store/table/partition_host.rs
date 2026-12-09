@@ -15,6 +15,12 @@ use std::sync::Mutex;
 /// ([`SqliteStore::partition_store`]), so every partition is one exportable
 /// file. [`memory`](Self::memory) holds them in memory instead, for a test.
 ///
+/// It hosts partition actions too: a [`PartitionHandler`] set once
+/// ([`set_handler`](Self::set_handler)) answers each `_action` under its
+/// partition's lock, the action reading the partition's database directly
+/// through its [`PartitionScope`], so a wire request arriving meanwhile waits
+/// for it.
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
@@ -34,6 +40,8 @@ pub struct PartitionHost {
 	root: SqliteStore,
 	/// One lock per activated partition, `None` the declaration's own.
 	locks: Arc<Mutex<HashMap<Option<PartitionId>, Arc<async_lock::Mutex<()>>>>>,
+	/// What runs a partition action, set once.
+	handler: Arc<std::sync::OnceLock<PartitionHandler>>,
 }
 
 impl PartitionHost {
@@ -51,7 +59,23 @@ impl PartitionHost {
 		Self {
 			root,
 			locks: default(),
+			handler: default(),
 		}
+	}
+
+	/// Run this host's partition actions with `handler`.
+	///
+	/// ## Errors
+	/// Errors when a handler is already set: a host runs one entry's
+	/// actions.
+	pub fn set_handler(&self, handler: PartitionHandler) -> Result {
+		self.handler.set(handler).map_err(|_| {
+			bevyhow!(
+				"`{}` already has a `PartitionHandler`: a host runs the \
+				 actions of one `<PartitionRouter>`",
+				self.root.path()
+			)
+		})
 	}
 
 	/// The database of partition `id`, the declaration's own for `None`.
@@ -63,7 +87,8 @@ impl PartitionHost {
 	}
 
 	/// Answer `request` from the partition its path names, after every
-	/// earlier request to that partition is answered.
+	/// earlier request to that partition is answered, a partition action
+	/// included.
 	pub async fn serve(&self, request: Request) -> Response {
 		let (id, path) =
 			match TableWire::split_partition(request.request_parts().path()) {
@@ -83,7 +108,8 @@ impl PartitionHost {
 			.or_default()
 			.clone();
 		let _guard = lock.lock().await;
-		TableWire::answer(&self.database(id.as_ref()), &path, request).await
+		let scope = PartitionScope::new(self.database(id.as_ref()), id);
+		TableWire::host(scope, self.handler.get(), &path, request).await
 	}
 
 	/// The transport answering requests with this host in process.
@@ -109,6 +135,103 @@ impl PartitionHost {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+
+	/// A host whose one action reads `count` through its scope, waits
+	/// `wait_ms`, then writes it plus one with no precondition, answering the
+	/// count it wrote, and a store reaching the host through its wire.
+	async fn counting(name: &str, wait_ms: u64) -> TableStore {
+		let host = PartitionHost::memory(name);
+		host.set_handler(PartitionHandler::new(
+			move |request: Request| async move {
+				let rows = PartitionScope::of(&request)?
+					.store()
+					.table::<table_test::NamedRow>();
+				let count = rows.get("count").await?.map_or(0, |row| row.value);
+				time_ext::sleep_millis(wait_ms).await;
+				rows.put(table_test::NamedRow::new("count", count + 1))
+					.await?;
+				Response::ok_text((count + 1).to_string()).xok()
+			},
+		))
+		.unwrap();
+		TableStore::new(host.client().await.unwrap())
+	}
+
+	/// The count `store` holds.
+	async fn count(store: &TableStore) -> i64 {
+		store
+			.table::<table_test::NamedRow>()
+			.get("count")
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+	}
+
+	/// Two actions reading then writing one partition at once both land,
+	/// with no precondition or retry in the body, on the declaration's own
+	/// partition and on another.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn actions_lose_nothing() {
+		let store = counting("actions-host", 20).await;
+		store.supports(Capability::Actions).xpect_true();
+		store.supports(Capability::Sql).xpect_false();
+		for store in [store.clone(), store.partition("lobby").unwrap()] {
+			let mut answers = Vec::new();
+			for response in async_ext::try_join_all([
+				store.call(Request::post("/count")),
+				store.call(Request::post("/count")),
+			])
+			.await
+			.unwrap()
+			{
+				answers.push(response.text().await.unwrap());
+			}
+			answers.sort();
+			answers.xpect_eq(vec!["1".to_string(), "2".to_string()]);
+			count(&store).await.xpect_eq(2);
+		}
+	}
+
+	/// A wire write sent while an action holds its partition lands after the
+	/// action's write rather than between its read and its write.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn wire_waits_for_an_action() {
+		let store = counting("waiting-host", 200).await;
+		let write = async {
+			time_ext::sleep_millis(50).await;
+			store
+				.table::<table_test::NamedRow>()
+				.put(table_test::NamedRow::new("count", 100))
+				.await
+		};
+		let (action, write) = futures_lite::future::zip(
+			store.call(Request::post("/count")),
+			write,
+		)
+		.await;
+		action.unwrap();
+		write.unwrap();
+		count(&store).await.xpect_eq(100);
+	}
+
+	/// A host with no handler answers an action `501` naming the seam.
+	#[beet_core::test]
+	async fn refuses_without_a_handler() {
+		let response = TableStore::new(
+			PartitionHost::memory("bare-host").client().await.unwrap(),
+		)
+		.call(Request::post("/count"))
+		.await
+		.unwrap();
+		response.status().xpect_eq(StatusCode::NOT_IMPLEMENTED);
+		response
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("`PartitionHandler`")
+			.xpect_contains("`<PartitionRouter>`");
+	}
 
 	/// The suite through the protocol, the host answering in process.
 	#[beet_core::test(timeout_ms = 60_000)]

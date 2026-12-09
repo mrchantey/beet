@@ -140,7 +140,16 @@ impl TableStore {
 	/// The partition `id` of this declaration, its own database.
 	pub fn partition(&self, id: impl AsRef<str>) -> Result<Self> {
 		let id = PartitionId::parse(id.as_ref())?;
-		Self::from_box(self.provider.partition(&id)).xok()
+		Self::from_box(self.provider.partition(&id)?).xok()
+	}
+
+	/// Run the partition action at `request`'s path in this partition, where
+	/// it is hosted, answering what the action answers: the declaration's
+	/// own partition, or another through [`partition`](Self::partition).
+	/// Refused with [`TableError::Unsupported`] by a store that hosts
+	/// nothing ([`TableProvider::call`]).
+	pub async fn call(&self, request: Request) -> Result<Response> {
+		self.provider.call(request).await
 	}
 
 	/// Whether this backend supports `capability`.

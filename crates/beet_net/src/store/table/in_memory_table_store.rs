@@ -99,14 +99,14 @@ impl TableProvider for InMemoryTableStore {
 		Box::new(self.clone())
 	}
 
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(Self {
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		Ok(Box::new(Self {
 			partitions: self.partitions.clone(),
 			partition: Some(match &self.partition {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
 			}),
-		})
+		}))
 	}
 
 	fn supports(&self, capability: Capability) -> bool {

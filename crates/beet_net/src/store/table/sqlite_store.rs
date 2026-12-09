@@ -417,11 +417,15 @@ impl TableProvider for SqliteStore {
 		Box::new(self.clone())
 	}
 
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(self.partition_store(id))
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		Ok(Box::new(self.partition_store(id)))
 	}
 
-	fn supports(&self, _capability: Capability) -> bool { true }
+	/// Everything but hosting actions: a file opened directly runs none,
+	/// its [`PartitionHost`] does.
+	fn supports(&self, capability: Capability) -> bool {
+		capability != Capability::Actions
+	}
 
 	fn get_row(
 		&self,

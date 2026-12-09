@@ -74,9 +74,13 @@ impl DurableObjectStore {
 	/// The object name of the declaration's own partition: never a partition
 	/// id, whose alphabet has no `@`.
 	pub const ROOT: &'static str = "@";
-	/// What every object supports, the same as a SQLite file.
-	pub(crate) const CAPABILITIES: [Capability; 2] =
-		[Capability::AtomicApply, Capability::Indexes];
+	/// What every object supports: a SQLite file's tables, and hosting
+	/// partition actions.
+	pub(crate) const CAPABILITIES: [Capability; 3] = [
+		Capability::AtomicApply,
+		Capability::Indexes,
+		Capability::Actions,
+	];
 
 	/// The store of the namespace `binding`.
 	pub fn new(binding: impl Into<SmolStr>) -> Self {

@@ -270,8 +270,8 @@ impl TableProvider for JsonTableProvider {
 		Box::new(self.clone())
 	}
 
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(Self {
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		Ok(Box::new(Self {
 			blobs: self.blobs.clone(),
 			opened: self.opened.clone(),
 			#[cfg(feature = "std")]
@@ -280,7 +280,7 @@ impl TableProvider for JsonTableProvider {
 				Some(parent) => parent.join(id),
 				None => id.clone(),
 			}),
-		})
+		}))
 	}
 
 	fn supports(&self, capability: Capability) -> bool {

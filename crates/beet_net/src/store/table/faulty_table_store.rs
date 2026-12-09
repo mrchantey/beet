@@ -159,12 +159,12 @@ impl TableProvider for FaultyTableStore {
 	fn box_clone_table(&self) -> Box<dyn TableProvider> {
 		Box::new(self.clone())
 	}
-	fn partition(&self, id: &PartitionId) -> Box<dyn TableProvider> {
-		Box::new(Self {
-			inner: TableStore::from_box(self.inner.provider().partition(id)),
+	fn partition(&self, id: &PartitionId) -> Result<Box<dyn TableProvider>> {
+		Ok(Box::new(Self {
+			inner: TableStore::from_box(self.inner.provider().partition(id)?),
 			faults: self.faults.clone(),
 			calls: self.calls.clone(),
-		})
+		}))
 	}
 	fn supports(&self, capability: Capability) -> bool {
 		self.inner.supports(capability)
