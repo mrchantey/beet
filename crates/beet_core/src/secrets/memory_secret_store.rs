@@ -49,6 +49,13 @@ impl MemorySecretStore {
 	/// The provider id.
 	pub const ID: &'static str = "memory";
 
+	/// The same store holding `value` at `secret`, written at once: a store
+	/// seeded where no await is to hand.
+	pub fn with_value(self, secret: &SecretRef, value: &SecretValue) -> Self {
+		self.write(secret, value.expose().into(), default());
+		self
+	}
+
 	fn write(&self, secret: &SecretRef, value: SmolStr, meta: SecretMeta) {
 		self.values
 			.write()

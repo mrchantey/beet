@@ -368,15 +368,27 @@ mod std_impl {
 		/// remote service, ie a metadata endpoint, an AWS api, an OAuth
 		/// provider. The server runs until the process exits.
 		pub async fn spawn_test(handler: Action<Request, Response>) -> String {
+			Self::spawn_test_world(|app, server| {
+				app.add_plugins((MinimalPlugins, ServerPlugin))
+					.spawn((server, children![handler]));
+			})
+			.await
+		}
+
+		/// [`spawn_test`](Self::spawn_test) with the app built by `build`,
+		/// handed the server and its listener to spawn wherever the test
+		/// needs it, ie beneath a package root with a router beneath it.
+		pub async fn spawn_test_world(
+			build: impl 'static + Send + FnOnce(&mut App, (Self, OnSpawn)),
+		) -> String {
 			let (server, on_spawn) =
 				Self::bind_loopback(Self::start_mini_with_tcp);
 			let url = server.local_url();
 			let port = server.port.unwrap_or_default();
 			std::thread::spawn(move || {
-				App::new()
-					.add_plugins((MinimalPlugins, ServerPlugin))
-					.spawn((server, on_spawn, children![handler]))
-					.run();
+				let mut app = App::new();
+				build(&mut app, (server, on_spawn));
+				app.run();
 			});
 			// listening once a connect is accepted
 			for _ in 0..200 {

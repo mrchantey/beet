@@ -453,12 +453,7 @@ mod test {
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
 	async fn archives_in_a_worker() {
 		let store = AnalyticsStore::new(TableStore::new(
-			TableWireClient::connect(
-				TableWireTransport::http("http://127.0.0.1:8787/tables")
-					.unwrap(),
-			)
-			.await
-			.unwrap(),
+			table_test::wrangler_dev("tables").await,
 		));
 		store.record(page_view(3, "/cold", 1)).await.unwrap();
 		Request::post("http://127.0.0.1:8787/rollup?keep_days=0")

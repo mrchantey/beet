@@ -129,6 +129,25 @@ pub fn ordered_keys() -> Vec<&'static str> {
 	keys
 }
 
+/// A client of the `<ServeTables/>` a Worker under `wrangler dev` mounts at
+/// `path` on `127.0.0.1:8787`, signing with this launch's runtime key, which
+/// the Worker is started with (`--var BEET_RUNTIME_KEY:<the record>`).
+#[cfg(feature = "std")]
+pub async fn wrangler_dev(path: &str) -> TableWireClient {
+	TableWireClient::connect(
+		TableWireTransport::http(
+			format!("http://127.0.0.1:8787/{path}"),
+			RuntimeKeyClient::new(RuntimeKeyring::local(
+				RuntimeKey::LABEL,
+				RuntimeKey::ENV,
+			)),
+		)
+		.unwrap(),
+	)
+	.await
+	.unwrap()
+}
+
 /// Runs the whole suite against `store`, a backend holding any table,
 /// leaving it removed.
 pub async fn run(store: TableStore) {

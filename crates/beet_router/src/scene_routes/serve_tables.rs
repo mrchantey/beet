@@ -310,28 +310,13 @@ mod test {
 	async fn refuses_another_key_and_a_replay() {
 		let (mut world, router, keyring) = mount(memory(), true);
 		let keyring = keyring.unwrap();
-		let store = SecretStore::new(MemorySecretStore::default());
-		let secret = SecretRef::new("runtime-key");
-		let other = RuntimeKeyValue::mint("runtime-key").unwrap();
-		store
-			.create(
-				&secret,
-				other.to_value().expose(),
-				None,
-				SecretRoll::Remint,
-			)
-			.await
-			.unwrap();
-		let stranger = RuntimeKeyring::stored(
-			"runtime-key",
-			StoredSecret::new(store, secret),
-		);
+		let stranger = RuntimeKeyring::memory("runtime-key").unwrap();
 		let response =
 			exchange(&mut world, router, stranger.sign(put()).await.unwrap())
 				.await;
 		match refusal(response).await {
 			RuntimeKeyRefusal::UnknownKey { key_id, .. } => {
-				key_id.xpect_eq(other.key_ids()[0].clone());
+				key_id.xpect_eq(stranger.key_ids().await.unwrap()[0].clone());
 			}
 			refusal => panic!("refused with {refusal:?}"),
 		}
@@ -345,6 +330,47 @@ mod test {
 		let response = exchange(&mut world, router, again()).await;
 		matches!(refusal(response).await, RuntimeKeyRefusal::Replayed { .. })
 			.xpect_true();
+	}
+
+	/// The conformance suite through the mount over a real socket, the
+	/// client and the mount resolving one key, and a client holding another
+	/// refused with its typed error.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn serves_the_suite_over_http() {
+		let url = HttpServer::spawn_test_world(|app, server| {
+			app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin))
+				.spawn((PackageStore::root(BlobStore::temp()), children![
+					RuntimeKey::default().with_env(KEY_ENV),
+					(server, children![(Router, memory(), children![
+						ServeTables {
+							prefix: "tables".into()
+						}
+						.into_snippet_bundle()
+					])]),
+				]));
+		})
+		.await;
+		let client = async |keyring: RuntimeKeyring| {
+			TableWireClient::connect(
+				TableWireTransport::http(
+					format!("{url}/tables"),
+					RuntimeKeyClient::new(keyring),
+				)
+				.unwrap(),
+			)
+			.await
+		};
+		let own = RuntimeKeyring::local(RuntimeKey::LABEL, KEY_ENV);
+		table_test::run(TableStore::new(client(own).await.unwrap())).await;
+		let err = client(RuntimeKeyring::memory("runtime-key").unwrap())
+			.await
+			.unwrap_err();
+		matches!(
+			err.downcast_ref::<RuntimeKeyRefusal>(),
+			Some(RuntimeKeyRefusal::UnknownKey { .. })
+		)
+		.xpect_true();
 	}
 
 	/// A mount whose package declares no key refuses, naming the

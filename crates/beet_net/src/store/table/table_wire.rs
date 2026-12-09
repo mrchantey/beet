@@ -336,9 +336,11 @@ struct ScanIndexBody {
 	scan: IndexScan,
 }
 
-/// Where a [`TableWireClient`]'s requests go: an http server, or a function
-/// answering them in process (a [`PartitionHost`], a Durable Object's stub
-/// fetch).
+/// Where a [`TableWireClient`]'s requests go: an http server, signed by
+/// construction ([`http`](Self::http)), or a function answering them in
+/// process ([`new`](Self::new): a [`PartitionHost`], a Durable Object's stub
+/// fetch), unsigned since nothing outside the process, or outside the
+/// Worker, reaches it.
 #[derive(Clone)]
 pub struct TableWireTransport {
 	/// The mount, its path the prefix every request's path is joined to.
@@ -351,17 +353,22 @@ pub struct TableWireTransport {
 }
 
 impl TableWireTransport {
-	/// Requests to the server mounted at `base`, ie
-	/// `http://127.0.0.1:8337/tables`, sent with [`Request::send`], whose
-	/// future is `Send` where an http client is.
+	/// Requests to the `<ServeTables/>` mounted at `base`, ie
+	/// `http://127.0.0.1:8337/tables`, each signed by `client` with its
+	/// runtime key, so a table client over http is authenticated by
+	/// construction and no call site handles the key.
 	#[cfg(feature = "std")]
-	pub fn http(base: impl AsRef<str>) -> Result<Self> {
+	pub fn http(
+		base: impl AsRef<str>,
+		client: RuntimeKeyClient,
+	) -> Result<Self> {
 		let base = Url::parse(base.as_ref())?;
 		Self {
 			describe: format!("table-wire:{base}").into(),
 			base,
-			send: Arc::new(|request: Request| {
-				Box::pin(async move { request.send().await })
+			send: Arc::new(move |request: Request| {
+				let client = client.clone();
+				Box::pin(async move { client.send(request).await })
 					as SendBoxedFuture<Result<Response>>
 			}),
 		}
@@ -840,21 +847,47 @@ mod test {
 	mod http {
 		use super::*;
 
-		async fn over_http(provider: impl TableProvider + Clone) {
+		/// A local server answering `serve` behind `keyring`'s verify, as
+		/// `<ServeTables/>` stands behind `RequireRuntimeKey`, and a client
+		/// signing with the same key.
+		async fn signed<Fut>(
+			serve: impl 'static + Send + Sync + Clone + Fn(Request) -> Fut,
+		) -> TableWireClient
+		where
+			Fut: 'static + Send + Future<Output = Response>,
+		{
+			let keyring = RuntimeKeyring::memory("runtime-key").unwrap();
+			let verifier = keyring.clone();
 			let url = HttpServer::spawn_test(exchange_ext::handler_async(
 				move |request: Request| {
-					let provider = provider.clone();
-					async move { TableWire::serve(&provider, request).await }
+					let (verifier, serve) = (verifier.clone(), serve.clone());
+					async move {
+						match verifier.verify(request).await {
+							Ok(request) => serve(request).await,
+							Err(refusal) => refusal.into_response(),
+						}
+					}
 				},
 			))
 			.await;
-			let client = TableWireClient::connect(
-				TableWireTransport::http(&url).unwrap(),
+			TableWireClient::connect(
+				TableWireTransport::http(&url, RuntimeKeyClient::new(keyring))
+					.unwrap(),
 			)
 			.await
-			.unwrap();
+			.unwrap()
+		}
+
+		/// The suite over a signed local server answering from `provider`.
+		async fn over_http(provider: impl TableProvider + Clone) {
+			let client = signed(move |request: Request| {
+				let provider = provider.clone();
+				async move { TableWire::serve(&provider, request).await }
+			})
+			.await;
 			table_test::run(TableStore::new(client)).await;
 		}
+
 
 		#[beet_core::test(timeout_ms = 60_000)]
 		async fn json_memory() {
@@ -884,13 +917,10 @@ mod test {
 		#[beet_core::test(timeout_ms = 600_000)]
 		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
 		async fn durable_objects() {
-			let client = TableWireClient::connect(
-				TableWireTransport::http("http://127.0.0.1:8787/tables")
-					.unwrap(),
-			)
-			.await
-			.unwrap();
-			table_test::run(TableStore::new(client)).await;
+			table_test::run(TableStore::new(
+				table_test::wrangler_dev("tables").await,
+			))
+			.await;
 		}
 
 		/// A late SQL error rolls back the whole batch in an object.
@@ -898,15 +928,10 @@ mod test {
 		#[beet_core::test(timeout_ms = 120_000)]
 		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
 		async fn durable_objects_roll_back_sql_errors() {
-			let client = TableWireClient::connect(
-				TableWireTransport::http("http://127.0.0.1:8787/tables")
-					.unwrap(),
-			)
-			.await
-			.unwrap();
-			let store = TableStore::new(client)
-				.partition(format!("rollback-{}", Tid::now()))
-				.unwrap();
+			let store =
+				TableStore::new(table_test::wrangler_dev("tables").await)
+					.partition(format!("rollback-{}", Tid::now()))
+					.unwrap();
 			table_test::sql_errors_roll_back(&store).await;
 			store.store_remove().await.unwrap();
 		}
@@ -918,12 +943,10 @@ mod test {
 		#[beet_core::test(timeout_ms = 600_000)]
 		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
 		async fn r2_binding() {
-			let client = TableWireClient::connect(
-				TableWireTransport::http("http://127.0.0.1:8787/r2").unwrap(),
-			)
-			.await
-			.unwrap();
-			table_test::run_rows(&TableStore::new(client)).await;
+			table_test::run_rows(&TableStore::new(
+				table_test::wrangler_dev("r2").await,
+			))
+			.await;
 		}
 
 		#[cfg(feature = "sqlite")]
@@ -931,18 +954,11 @@ mod test {
 		async fn partition_host() {
 			let dir = TempDir::new_ws().unwrap();
 			let host = PartitionHost::new(dir.path().clone());
-			let url = HttpServer::spawn_test(exchange_ext::handler_async(
-				move |request: Request| {
-					let host = host.clone();
-					async move { host.serve(request).await }
-				},
-			))
+			let client = signed(move |request: Request| {
+				let host = host.clone();
+				async move { host.serve(request).await }
+			})
 			.await;
-			let client = TableWireClient::connect(
-				TableWireTransport::http(&url).unwrap(),
-			)
-			.await
-			.unwrap();
 			table_test::run(TableStore::new(client)).await;
 		}
 	}

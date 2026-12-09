@@ -41,7 +41,7 @@ mod table_store;
 mod conflict_retry;
 #[cfg(feature = "std")]
 mod package_kv_store;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub mod table_test;
 #[cfg(feature = "std")]
 pub use conflict_retry::*;

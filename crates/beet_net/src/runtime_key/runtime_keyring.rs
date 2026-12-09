@@ -152,6 +152,20 @@ impl RuntimeKeyring {
 		)
 	}
 
+	/// A fresh ring held in memory alone, gone with the process: a test's
+	/// key, or one a runtime keeps between its own parts in process.
+	///
+	/// ## Errors
+	/// Errors when the platform has no entropy source.
+	pub fn memory(label: impl Into<SmolStr>) -> Result<Self> {
+		let label = label.into();
+		let secret = SecretRef::new(label.clone());
+		let store = MemorySecretStore::default()
+			.with_value(&secret, &RuntimeKeyValue::mint(&label)?.to_value());
+		Self::stored(label, StoredSecret::new(SecretStore::new(store), secret))
+			.xok()
+	}
+
 	/// No key in this runtime, every use refused with `why`, ie a browser
 	/// tab, which is a visitor's runtime and never the package's.
 	pub fn refusing(
