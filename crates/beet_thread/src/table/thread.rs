@@ -36,8 +36,9 @@ use beet_net::prelude::*;
 )]
 #[reflect(Default, Serialize, Deserialize, Component)]
 pub struct Thread {
-	/// The row's key, never in its body.
-	#[serde(skip)]
+	/// The row's key, never in its body: a thread read without one, ie
+	/// authored as `<Thread name="Chat"/>`, mints its own.
+	#[serde(skip, default = "ThreadId::now")]
 	id: ThreadId,
 	name: String,
 	/// The post whose action started this thread.
@@ -109,4 +110,19 @@ impl Thread {
 	/// root's.
 	pub fn seed(&self) -> Option<PostId> { self.seed }
 	pub fn set_seed(&mut self, seed: Option<PostId>) { self.seed = seed; }
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	/// A thread authored by its fields, ie `<Thread name="Chat"/>`, carries no
+	/// id, and two of them in one store must not share the zero one.
+	#[beet_core::test]
+	fn authored_thread_mints_its_id() {
+		let thread = value!({"name": "Chat"}).into_serde::<Thread>().unwrap();
+		thread.name().xpect_eq("Chat");
+		thread.id().xpect_not_eq(ThreadId::default());
+	}
 }

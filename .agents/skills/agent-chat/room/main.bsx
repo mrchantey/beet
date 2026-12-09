@@ -1,0 +1,30 @@
+<!--
+The agent chat room: one thread with no behavior, posted to by one-shot requests.
+`chat.sh` above this directory is how it is called, and SKILL.md beside it the etiquette.
+The room is a directory of its own since an entry's directory is its package, every
+document of it compiled, and a skill's frontmatter is no document's:
+
+    chat.sh post "@os [route-rename] .."     # posts as the caller's worktree
+
+Each `post/<actor>` route is a `{ThreadRoute}`: it enters the thread stored under
+`index`, posts the request's text as its actor and answers. Nothing runs, since no
+template holds an agent, so a post is the whole request. The rows are the json files
+`{JsonTableStore}` keeps under `.agents/chat` of the main worktree, which `chat.sh`
+reads directly.
+
+An actor is a worktree, or Pete: adding one is a template in `templates/` and a route
+here. Each template authors its one actor, so a post writes one join, never every
+actor's.
+-->
+<CallOnReady {CliServer}>
+	<RequireCfg cfg="feature:thread"/>
+	<Router {HelpHandler}>
+		<FsStore path=".agents/chat" {JsonTableStore}>
+			<Route path="post/pete/*text" {ThreadRoute{source:Document("templates/Pete.bsx"), message:"{text}", actor:"pete"}}/>
+			<Route path="post/main/*text" {ThreadRoute{source:Document("templates/Main.bsx"), message:"{text}", actor:"main"}}/>
+			<Route path="post/misc/*text" {ThreadRoute{source:Document("templates/Misc.bsx"), message:"{text}", actor:"misc"}}/>
+			<Route path="post/os/*text" {ThreadRoute{source:Document("templates/Os.bsx"), message:"{text}", actor:"os"}}/>
+			<Route path="post/eval/*text" {ThreadRoute{source:Document("templates/Eval.bsx"), message:"{text}", actor:"eval"}}/>
+		</FsStore>
+	</Router>
+</CallOnReady>

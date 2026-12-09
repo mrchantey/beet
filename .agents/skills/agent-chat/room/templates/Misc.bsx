@@ -1,0 +1,3 @@
+<Thread {(Sequence, MountThreadStore{path:"index"})}>
+	<CreateActor name="Misc" kind="Agent"/>
+</Thread>
