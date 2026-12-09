@@ -74,11 +74,12 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// Every type this crate's plugins register is named by a def id of its
-	/// own.
+	/// own. The asset plugin is there for the language models' assets.
 	#[beet_core::test]
 	fn names_every_stored_type_apart() {
 		test_ext::def_ids_apart((
 			MinimalPlugins,
+			bevy::asset::AssetPlugin::default(),
 			AsyncPlugin,
 			ActionPlugin,
 			BeetMlPlugins,

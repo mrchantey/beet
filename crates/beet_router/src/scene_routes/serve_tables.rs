@@ -197,23 +197,32 @@ mod test {
 		let (mut world, router, keyring) = mount(memory(), true);
 		let keyring = keyring.unwrap();
 		let now = Timestamp::now();
+		// well past the window either side, so a slow run, whose verify reads
+		// a later clock than `now`, still lands outside it
+		let past_window = RuntimeKeySignature::WINDOW_SECS + 60;
 		let signed = async || keyring.sign(put()).await.unwrap();
 		let cases: Vec<(&str, Request, fn(&RuntimeKeyRefusal) -> bool)> = vec![
 			("unsigned", put(), |refusal| {
 				matches!(refusal, RuntimeKeyRefusal::Unsigned { .. })
 			}),
 			(
-				"created 61 seconds ago",
+				"created two minutes ago",
 				keyring
-					.sign_at(put(), Timestamp::from_secs(now.secs() - 61))
+					.sign_at(
+						put(),
+						Timestamp::from_secs(now.secs() - past_window),
+					)
 					.await
 					.unwrap(),
 				|refusal| matches!(refusal, RuntimeKeyRefusal::Stale { .. }),
 			),
 			(
-				"created 61 seconds ahead",
+				"created two minutes ahead",
 				keyring
-					.sign_at(put(), Timestamp::from_secs(now.secs() + 61))
+					.sign_at(
+						put(),
+						Timestamp::from_secs(now.secs() + past_window),
+					)
 					.await
 					.unwrap(),
 				|refusal| matches!(refusal, RuntimeKeyRefusal::Stale { .. }),
