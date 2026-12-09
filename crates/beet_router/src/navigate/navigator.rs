@@ -76,10 +76,10 @@ pub struct Navigator {
 	transport: NavigatorTransport,
 	/// `true` while a request is in-flight.
 	loading: bool,
-	/// The number of the latest load begun: a load a newer one replaced
-	/// before it bound is dropped, as a browser drops a navigation the next
-	/// one replaced.
-	load: u64,
+	/// The newest page load this navigator began. Only the newest load may
+	/// show its page: one the user navigated away from before it finished
+	/// throws its page away, as a browser abandons a page you click past.
+	newest_load: LoadId,
 	home_url: Url,
 	/// Visited URLs, oldest first.
 	history: VecDeque<Url>,
@@ -140,19 +140,20 @@ fn on_add(mut world: DeferredWorld, cx: HookContext) {
 		});
 }
 
-/// Bind `page`, built for `navigator`'s load numbered `load`, answering
-/// whether it bound: a load a newer one replaced reclaims its page instead,
-/// so a slow page can never paint over the one navigated to after it.
-fn bind_load(
+/// Show `page` on `navigator`'s surface if `load_id`, the load that built
+/// it, is still the navigator's newest, answering whether it was shown.
+/// Otherwise the user has navigated on since, and the page is thrown away
+/// so it never covers the page they asked for last.
+fn show_if_newest(
 	world: &mut World,
 	navigator: Entity,
-	load: u64,
+	load_id: LoadId,
 	page: impl Into<SurfacePage>,
 ) -> bool {
 	let page = page.into();
 	match world
 		.get::<Navigator>(navigator)
-		.is_none_or(|nav| nav.load == load)
+		.is_none_or(|nav| nav.newest_load == load_id)
 	{
 		true => {
 			bind_or_reclaim(world, navigator, page);
@@ -205,7 +206,7 @@ impl Default for Navigator {
 			],
 			transport: NavigatorTransport::Http,
 			loading: false,
-			load: 0,
+			newest_load: LoadId::default(),
 			// home navigated to by on_add
 			history: default(),
 			history_cursor: 0,
@@ -300,11 +301,12 @@ impl Navigator {
 		self.history_cursor = self.history.len() - 1;
 	}
 
-	/// Begin a load, answering its number.
-	fn begin_load(&mut self) -> u64 {
+	/// Begin a page load, making it the newest so any load still in flight
+	/// will throw its page away, and answer its id.
+	fn begin_load(&mut self) -> LoadId {
 		self.loading = true;
-		self.load += 1;
-		self.load
+		self.newest_load = LoadId(self.newest_load.0 + 1);
+		self.newest_load
 	}
 
 	/// Replace the current history entry with `url`, so a followed redirect
@@ -346,7 +348,7 @@ impl Navigator {
 	) -> Result {
 		let url = url.into();
 		// resolve relative url and push history
-		let (load, transport, user_agent, resolved, accepts) = entity
+		let (load_id, transport, user_agent, resolved, accepts) = entity
 			.get_mut(move |mut nav: Mut<Navigator>| {
 				let resolved = nav.resolve(url);
 				nav.push_history(resolved.clone());
@@ -361,7 +363,7 @@ impl Navigator {
 			.await?;
 
 		Self::fetch_and_render(
-			entity, load, transport, user_agent, resolved, accepts, cause,
+			entity, load_id, transport, user_agent, resolved, accepts, cause,
 		)
 		.await
 	}
@@ -384,10 +386,11 @@ impl Navigator {
 			})
 			.await?;
 
-		if let Some((load, transport, user_agent, url, accepts)) = nav_state {
+		if let Some((load_id, transport, user_agent, url, accepts)) = nav_state
+		{
 			Self::fetch_and_render(
 				entity,
-				load,
+				load_id,
 				transport,
 				user_agent,
 				url,
@@ -417,10 +420,11 @@ impl Navigator {
 			})
 			.await?;
 
-		if let Some((load, transport, user_agent, url, accepts)) = nav_state {
+		if let Some((load_id, transport, user_agent, url, accepts)) = nav_state
+		{
 			Self::fetch_and_render(
 				entity,
-				load,
+				load_id,
 				transport,
 				user_agent,
 				url,
@@ -459,7 +463,7 @@ impl Navigator {
 	/// store change its [`ClientIoScript`](crate::prelude::ClientIoScript)
 	/// hears instead).
 	pub async fn reload(entity: AsyncEntity) -> Result {
-		let (load, transport, user_agent, url, accepts) = entity
+		let (load_id, transport, user_agent, url, accepts) = entity
 			.get_mut(|mut nav: Mut<Navigator>| {
 				(
 					nav.begin_load(),
@@ -472,7 +476,7 @@ impl Navigator {
 			.await?;
 		Self::fetch_and_render(
 			entity,
-			load,
+			load_id,
 			transport,
 			user_agent,
 			url,
@@ -485,9 +489,9 @@ impl Navigator {
 	/// Shared fetch → render → clear-loading path used by all navigation
 	/// methods, announcing the load with its `cause` ([`PageLoaded`]).
 	///
-	/// A load another replaced before its page bound ends there, announcing
-	/// nothing: the newer load owns the surface, its history and the
-	/// `loading` flag.
+	/// A load that stopped being the newest before its page was shown ends
+	/// there, its page thrown away and nothing announced: the newer load owns
+	/// the surface, the history entry and the `loading` flag.
 	///
 	/// The transport decides how the request travels (network vs in-world
 	/// router dispatch); both end by binding a living page tree to the navigator's
@@ -495,7 +499,7 @@ impl Navigator {
 	/// is untouched.
 	async fn fetch_and_render(
 		entity: AsyncEntity,
-		load: u64,
+		load_id: LoadId,
 		transport: NavigatorTransport,
 		user_agent: SmolStr,
 		url: Url,
@@ -513,7 +517,7 @@ impl Navigator {
 						world,
 						MediaBytes::new(MediaType::Text, Vec::new()),
 					)?;
-					bind_load(world, navigator, load, page).xok()
+					show_if_newest(world, navigator, load_id, page).xok()
 				})
 				.await?;
 			if !bound {
@@ -536,14 +540,14 @@ impl Navigator {
 					.world()
 					.with(move |world| -> Result<bool> {
 						let page = parse_page(world, bytes)?;
-						bind_load(world, navigator, load, page).xok()
+						show_if_newest(world, navigator, load_id, page).xok()
 					})
 					.await?
 					.then_some(url)
 			}
 			NavigatorTransport::InWorld { router } => {
 				Self::follow_in_world(
-					&entity, load, router, user_agent, url, accepts,
+					&entity, load_id, router, user_agent, url, accepts,
 				)
 				.await?
 			}
@@ -568,14 +572,14 @@ impl Navigator {
 
 	/// Dispatch `url` in-world to the local `router`, keeping the built tree
 	/// and following redirects as a browser does, the history recording where
-	/// they lead. Answers the url of the page bound, or `None` when a newer
-	/// load replaced this one.
+	/// they lead. Answers the url of the page shown, or `None` when the
+	/// navigator began a newer load before this one finished.
 	///
 	/// Each request carries the navigator's host as its [`LiveSurface`], so
 	/// the page knows at its build that a surface will hold it.
 	async fn follow_in_world(
 		entity: &AsyncEntity,
-		load: u64,
+		load_id: LoadId,
 		router: Entity,
 		user_agent: SmolStr,
 		mut url: Url,
@@ -594,11 +598,11 @@ impl Navigator {
 				LiveSurface::insert(&mut request, host);
 			}
 			let location =
-				match Self::build_and_bind(entity, load, router, request)
+				match Self::build_and_bind(entity, load_id, router, request)
 					.await?
 				{
 					Built::Bound => return Some(url).xok(),
-					Built::Replaced => return Ok(None),
+					Built::Stale => return Ok(None),
 					Built::Redirect(location) => location,
 				};
 			let next = url.join(location);
@@ -608,16 +612,17 @@ impl Navigator {
 			}
 			url = next;
 			let current = url.clone();
-			let replaced = entity
+			// a stale load's redirect must not rewrite the newer load's history
+			let stale = entity
 				.get_mut(move |mut nav: Mut<Navigator>| {
-					let replaced = nav.load != load;
-					if !replaced {
+					let stale = nav.newest_load != load_id;
+					if !stale {
 						nav.replace_current(current);
 					}
-					replaced
+					stale
 				})
 				.await?;
-			if replaced {
+			if stale {
 				return Ok(None);
 			}
 		}
@@ -626,7 +631,8 @@ impl Navigator {
 
 	/// Build the page in-world and bind it to this navigator's surface, as a
 	/// world task, answering the `Location` to follow when the url redirects
-	/// instead, or that a newer load replaced `load` before it bound.
+	/// instead, or that the navigator began a newer load before this one's
+	/// page was ready.
 	///
 	/// The build spawns entities across several awaits, and this navigator's
 	/// own task is cancelled if it despawns mid-flight (an ssh client
@@ -634,7 +640,7 @@ impl Navigator {
 	/// the bind, which reclaims the page when its host is gone.
 	async fn build_and_bind(
 		entity: &AsyncEntity,
-		load: u64,
+		load_id: LoadId,
 		router: Entity,
 		request: Request,
 	) -> Result<Built> {
@@ -658,9 +664,11 @@ impl Navigator {
 				{
 					Ok(LiveNavigation::Page(page)) => world
 						.with(move |world| {
-							match bind_load(world, navigator, load, page) {
+							match show_if_newest(
+								world, navigator, load_id, page,
+							) {
 								true => Built::Bound,
-								false => Built::Replaced,
+								false => Built::Stale,
 							}
 						})
 						.await
@@ -801,12 +809,18 @@ impl OpeningRoute {
 	}
 }
 
+/// Identifies one page load a [`Navigator`] began. Ids count up, so the
+/// newest load holds the largest.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct LoadId(u64);
+
 /// Where one in-world build of a load ended.
 enum Built {
-	/// The page bound to the surface.
+	/// The page was shown on the surface.
 	Bound,
-	/// A newer load replaced this one, so its page was reclaimed.
-	Replaced,
+	/// The navigator began a newer load before this one's page was ready,
+	/// so the page was thrown away.
+	Stale,
 	/// The url redirects to this `Location`.
 	Redirect(Url),
 }
@@ -973,15 +987,14 @@ pub(crate) mod test {
 		drive_until(&mut app, host, "/nowhere not found.").await;
 	}
 
-	/// A load another replaced before its page built never binds: the page
-	/// navigated to last stays painted, as a browser drops the navigation the
-	/// next one replaced.
+	/// A page that finishes loading after the user navigated on is thrown
+	/// away: the page navigated to last stays on screen.
 	///
-	/// Regression: the site's terminal suite navigated before its opening page
-	/// built, and the opening page painted over the one navigated to, the url
-	/// reading the page that never showed.
+	/// Regression: the site's terminal suite navigated while its opening page
+	/// was still building, and the opening page then painted over the one
+	/// navigated to, the url still reading the page that never showed.
 	#[beet_core::test]
-	async fn a_replaced_load_never_paints() {
+	async fn a_stale_load_never_paints() {
 		use bevy::math::UVec2;
 
 		let (mut app, _) = routed_app();
