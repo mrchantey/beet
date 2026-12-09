@@ -618,19 +618,28 @@ pub trait TableStoreRow: TableContent + TypePath {
 	fn key(&self) -> TableKey;
 	/// The secondary indexes the table keeps, none by default.
 	fn indexes() -> Vec<TableIndex> { Vec::new() }
-	/// This value as a row, a record of its table's collection, so carrying
-	/// it as `$type` when the table is one.
+	/// This value as a row: when the table is a collection, a record of it
+	/// in the data model, carrying `$type`, its floats `org.beet.core#float`
+	/// objects and its bytes `$bytes`, as [`Rkeyed`] writes one.
 	fn into_row(self) -> Result<Row> {
-		let mut row = Row::from_serde(&self)?;
-		let table = Self::table_name();
-		if Nsid::parse(&table).is_ok() {
-			row.insert("$type", Value::Str(table));
+		match Nsid::parse(&Self::table_name()) {
+			Ok(collection) => AtprotoValue::from_serde(&self)?
+				.into_record(&collection)?
+				.into_wire()
+				.xmap(Row::from_value),
+			Err(_) => Row::from_serde(&self),
 		}
-		row.xok()
 	}
-	/// The value a row at `key` holds, its `$type` dropped.
-	fn from_row(key: &TableKey, mut row: Row) -> Result<Self> {
+	/// The value a row at `key` holds, a record's floats and bytes decoded
+	/// and its `$type` dropped.
+	fn from_row(key: &TableKey, row: Row) -> Result<Self> {
 		let _ = key;
+		let mut row = match row.contains_key("$type") {
+			true => AtprotoValue::from_wire(row.into_json_form())?
+				.xmap(Value::from)
+				.xmap(Row::from_value)?,
+			false => row,
+		};
 		row.remove("$type");
 		row.into_serde()
 	}

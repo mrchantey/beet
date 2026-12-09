@@ -253,6 +253,34 @@ mod test {
 			.xpect_eq(Some(Date::today()));
 	}
 
+	/// A float, ie a page view's device pixel ratio, crosses into the event
+	/// record as the data model's float object and reads back as itself.
+	#[beet_core::test]
+	async fn records_a_float() {
+		let analytics =
+			AnalyticsStore::new(TableStore::new(InMemoryTableStore::new()));
+		let event = AnalyticsEvent::from_beacon(
+			value!({
+				"kind": "page_view",
+				"page_view_id": "0192f8a0-0000-7000-8000-000000000000",
+				"path": "/",
+				"duration_ms": 4200u64,
+				"client": { "device_pixel_ratio": 1.5 }
+			}),
+			None,
+			None,
+			None,
+		)
+		.unwrap();
+		analytics.record(event).await.unwrap();
+		let loaded = analytics.day(Date::today()).await.unwrap();
+		let AnalyticsEventData::PageView { client, .. } = &loaded[0].data
+		else {
+			panic!("a page view");
+		};
+		client.device_pixel_ratio.xpect_eq(Some(1.5));
+	}
+
 	/// A key another writer took is retried with a fresh one, so both
 	/// events land.
 	#[beet_core::test]
