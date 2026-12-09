@@ -881,7 +881,7 @@ mod test {
 			.xpect_eq(relay);
 	}
 
-	/// A nested template instance whose content a pass already routed keeps its
+	/// A nested expansion whose content a pass already routed keeps its
 	/// body's open slots: the enclosing scope's default content skips the
 	/// widget's own unfilled default slot, first in document order, for the
 	/// scope's own, while a relay the scope passed through the widget stays

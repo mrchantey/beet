@@ -1,9 +1,9 @@
-//! [`Instance`]: another document's scene, instantiated at an instance.
+//! [`Instance`]: one document referencing another, whose scene builds under it.
 use crate::prelude::*;
 
 /// Instantiate another document's scene here: the target is loaded through its
-/// parser and built under this entity, the instance, each instance with its own
-/// entities, state and references.
+/// parser and built under this entity, each instance with its own entities,
+/// state and references.
 ///
 /// The instance is the props document the target's `@prop` bindings read
 /// ([`PropsDocument`]), and the children authored under it are its slot

@@ -396,12 +396,14 @@ pub struct EnumVariant {
 }
 
 /// A component declaring one field of its document's schema.
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 pub(crate) trait DeclaresField {
 	/// The field as the hoist folds it.
 	fn decl(&self) -> FieldDecl;
 }
 
 /// The parts every field component shares.
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct FieldCommon {
 	pub name: Option<SmolStr>,
@@ -413,6 +415,7 @@ pub(crate) struct FieldCommon {
 }
 
 /// One field component, read as the hoist folds it.
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) struct FieldDecl {
 	pub common: FieldCommon,
@@ -420,6 +423,7 @@ pub(crate) struct FieldDecl {
 }
 
 /// What a field's component says of its kind.
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 #[derive(Debug, Clone)]
 pub(crate) enum FieldKind {
 	/// A kind its component lowers whole, bounds included.
@@ -476,6 +480,7 @@ macro_rules! field_components {
 #[allow(unused_imports)]
 pub(crate) use field_components;
 
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 impl FieldDecl {
 	/// The field `entity` declares, if it holds a field component.
 	pub fn read(entity: EntityRef) -> Option<Self> {

@@ -383,7 +383,7 @@ impl<B: Bundle> IntoSnippetBundle<SnippetBundleSpreadMarker> for B {
 /// A build-subtree template builds into the entity without firing the root
 /// lifecycle: the surrounding `spawn_template` owns slot resolution and
 /// lifecycle across the whole tree, save the content a body leaves for an
-/// inner instance built onto the same entity, routed as it builds.
+/// inner expansion built onto the same entity, routed as it builds.
 impl<T: BuildTemplate> IntoSnippetBundle<SnippetBuildTemplateMarker> for T {
 	fn into_snippet_bundle(self) -> impl Bundle {
 		OnSpawnClone::new(move |entity| {
