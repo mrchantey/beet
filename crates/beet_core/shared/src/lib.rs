@@ -10,6 +10,7 @@ mod attribute_group;
 #[cfg(feature = "tokens")]
 mod attribute_map;
 pub mod def_name_ext;
+pub mod digest_ext;
 #[cfg(feature = "tokens")]
 mod named_field;
 /// Package configuration extensions for Cargo.toml parsing.

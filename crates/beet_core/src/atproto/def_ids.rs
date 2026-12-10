@@ -15,7 +15,8 @@ use core::any::TypeId;
 /// [`LexiconDef::DEF`] where it derives one, else computed from its
 /// [`TypePath`]: its crate's lexicon, `#`, and its ident lower camel cased
 /// with each type argument's name after it, the module path dropped, so a
-/// type moving module renames nothing stored. A crate declaring an authority
+/// type moving module renames nothing stored, and a name past 63 characters
+/// shortened to its start and a digest (`def_name_ext::def_name`). A crate declaring an authority
 /// in its manifest (`[package.metadata.beet] lexicon`) is named under it
 /// once its [`CrateRegistration`] is in the world.
 ///

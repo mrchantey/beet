@@ -154,6 +154,11 @@ pub async fn poll_result_with<T>(
 mod test {
 	use super::*;
 
+	/// A deadline far past a case's few attempts, since a loaded suite can
+	/// stall a timer for seconds.
+	const PATIENT: Duration = Duration::from_secs(60);
+	const QUICK: Duration = Duration::from_millis(10);
+
 	#[crate::test]
 	async fn breaks_with_a_value_immediately() {
 		let mut attempts = 0;
@@ -169,14 +174,18 @@ mod test {
 	#[crate::test]
 	async fn continues_until_the_condition_holds() {
 		let mut attempts = 0;
-		poll(|| {
-			attempts += 1;
-			match attempts >= 3 {
-				true => ControlFlow::Break(attempts),
-				false => ControlFlow::Continue(()),
-			}
-			.xok()
-		})
+		poll_with(
+			|| {
+				attempts += 1;
+				match attempts >= 3 {
+					true => ControlFlow::Break(attempts),
+					false => ControlFlow::Continue(()),
+				}
+				.xok()
+			},
+			PATIENT,
+			QUICK,
+		)
 		.await
 		.unwrap()
 		.xpect_eq(3);
@@ -213,14 +222,18 @@ mod test {
 	#[crate::test]
 	async fn poll_result_succeeds_once_the_condition_holds() {
 		let mut attempts = 0;
-		poll_result(|| {
-			attempts += 1;
-			if attempts >= 3 {
-				Ok(attempts)
-			} else {
-				Err(bevyhow!("not yet"))
-			}
-		})
+		poll_result_with(
+			|| {
+				attempts += 1;
+				if attempts >= 3 {
+					Ok(attempts)
+				} else {
+					Err(bevyhow!("not yet"))
+				}
+			},
+			PATIENT,
+			QUICK,
+		)
 		.await
 		.unwrap()
 		.xpect_eq(3);

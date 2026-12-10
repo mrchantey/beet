@@ -9,7 +9,9 @@ use core::any::TypeId;
 /// its [`TypePath`]: its crate's lexicon (`org.beet.<crate>` for a `beet_*`
 /// crate, the authority its manifest declares, else `org.beet.vnd.<crate>`),
 /// `#`, and its ident lower camel cased with each generic argument's ident
-/// after it, the module path dropped, `org.beet.core#provenance`. A lexicon's
+/// after it, the module path dropped, `org.beet.core#provenance`, a name past
+/// 63 characters shortened to its start and a digest
+/// (`def_name_ext::def_name`). A lexicon's
 /// main def is written bare, its `main` the type: `org.beet.scene`.
 ///
 /// Derived, never written by hand (`#[derive(LexiconDef)]`, see its docs for the

@@ -1341,6 +1341,7 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
+ "sha2 0.11.0",
  "syn 2.0.117",
 ]
 

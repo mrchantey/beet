@@ -21,15 +21,7 @@ pub fn hex<D: Digest>(bytes: &[u8]) -> String {
 	to_hex(D::digest(bytes).as_slice())
 }
 
-/// A stable short id of `bytes`: the leading eight bytes of their SHA-256,
-/// big endian, the same on every target, toolchain and run. Format it padded,
-/// `format!("{:016x}", ..)`, so its hex keeps its leading zeros.
-pub fn stable_u64(bytes: &[u8]) -> u64 {
-	let digest = sha2::Sha256::digest(bytes);
-	let mut prefix = [0u8; 8];
-	prefix.copy_from_slice(&digest.as_slice()[..8]);
-	u64::from_be_bytes(prefix)
-}
+pub use beet_core_shared::digest_ext::stable_u64;
 
 /// The digest of the file at `path` as lowercase hex, read in chunks so a
 /// multi-gigabyte file is never held whole.

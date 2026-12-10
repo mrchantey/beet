@@ -4,7 +4,8 @@
 //! two never disagree.
 //!
 //! A def id is the crate's lexicon, `#`, and the type's ident lower camel
-//! cased with each type argument's own name after it:
+//! cased with each type argument's own name after it, shortened when that
+//! runs past [`MAX_NAME`]:
 //!
 //! ```
 //! # use beet_core_shared::prelude::*;
@@ -17,6 +18,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
 use heck::ToLowerCamelCase;
+
+/// The longest def name a lexicon allows, ie a name segment of an NSID.
+pub const MAX_NAME: usize = 63;
 
 /// The lexicon a crate's types are named under: `authority` when the crate
 /// declares one, a `beet_*` crate under `org.beet`, any other under
@@ -40,6 +44,10 @@ pub fn crate_lexicon(crate_name: &str, authority: Option<&str>) -> String {
 /// first letter upper cased, in order and recursively, so
 /// `alignGroupSteerAgent`. Every word of the path counts in order, which
 /// names a nested argument, a tuple's items and a const's digits alike.
+///
+/// A name past [`MAX_NAME`] keeps as much of its start as fits beside the
+/// hex of its [`stable_u64`](crate::digest_ext::stable_u64), so a deeply
+/// generic type still reads by its outer types and is told apart by the rest.
 pub fn def_name(short_path: &str) -> String {
 	let mut words = short_path
 		.split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
@@ -53,6 +61,24 @@ pub fn def_name(short_path: &str) -> String {
 			name.push_str(chars.as_str());
 		}
 	}
+	shorten(name)
+}
+
+/// `name` as is when it fits [`MAX_NAME`], otherwise its start and the hex
+/// of its digest.
+fn shorten(mut name: String) -> String {
+	if name.len() <= MAX_NAME {
+		return name;
+	}
+	let hash =
+		format!("{:016x}", crate::digest_ext::stable_u64(name.as_bytes()));
+	// a letter outside ascii is several bytes
+	let mut keep = MAX_NAME - hash.len();
+	while !name.is_char_boundary(keep) {
+		keep -= 1;
+	}
+	name.truncate(keep);
+	name.push_str(&hash);
 	name
 }
 
@@ -101,6 +127,23 @@ mod test {
 		assert_eq!(
 			def_id("beet_action", None, "InsertOn<Velocity>"),
 			"org.beet.action#insertOnVelocity"
+		);
+	}
+
+	#[test]
+	fn shortens_long_names() {
+		let long = "MeshMaterial3d<ExtendedMaterial<StandardMaterial, ForwardDecalMaterialExt>>";
+		let name = def_name(long);
+		assert_eq!(name.len(), MAX_NAME);
+		assert!(
+			name.starts_with("meshMaterial3dExtendedMaterialStandardMaterial")
+		);
+		assert_eq!(name, def_name(long));
+		assert_ne!(
+			name,
+			def_name(
+				"MeshMaterial3d<ExtendedMaterial<StandardMaterial, OtherMaterialExt>>"
+			)
 		);
 	}
 }

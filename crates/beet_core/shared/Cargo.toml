@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 readme = "README.md"
-description = "The def id rule and token parsing helpers shared by beet_core and its procedural macros"
+description = "The def id rule, the stable digest it hashes with and token parsing helpers shared by beet_core and its procedural macros"
 documentation = "https://docs.rs/beet_core_shared"
 homepage.workspace = true
 repository.workspace = true
@@ -20,6 +20,7 @@ tokens = ["dep:syn", "dep:quote", "dep:proc-macro2"]
 
 [dependencies]
 heck.workspace = true
+sha2.workspace = true
 syn = { workspace = true, optional = true }
 quote = { workspace = true, optional = true }
 proc-macro2 = { workspace = true, optional = true }

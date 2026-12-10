@@ -149,8 +149,8 @@ impl DefId {
 	/// `org.beet.vnd.core#unit`, and a reference names its referent.
 	///
 	/// # Panics
-	/// Panics when `T`'s path names no crate or no def name, an array, a
-	/// tuple or a name past 63 characters, which no stored type is.
+	/// Panics when `T`'s path names no crate or no def name, an array or a
+	/// tuple, which no stored type is.
 	pub fn of<T: TypePath + ?Sized>() -> Self {
 		Self::computed(&TypePathTable::of::<T>(), None)
 			.ok()
@@ -163,8 +163,9 @@ impl DefId {
 	/// naming its referent, `None` for any other, an array or a tuple.
 	///
 	/// # Errors
-	/// Errors when the computed text is no def id, a name past 63
-	/// characters.
+	/// Errors when the computed text is no def id, ie a crate's lexicon
+	/// past an NSID's limits. A long def name is shortened
+	/// ([`def_name_ext::def_name`]).
 	pub fn computed(
 		table: &TypePathTable,
 		authority: Option<&str>,
@@ -299,6 +300,21 @@ mod test {
 		DefId::of::<&str>().xpect_eq(DefId::of::<str>());
 		DefId::of::<&String>().xpect_eq(DefId::of::<String>());
 		DefId::of::<&mut u64>().xpect_eq(DefId::of::<u64>());
+	}
+
+	/// A deeply generic type names a def id rather than failing a launch.
+	#[crate::test]
+	fn names_a_long_generic() {
+		type Long = Option<
+			Result<
+				Vec<Option<Result<Duration, SmolStr>>>,
+				Vec<Option<Result<SmolStr, Duration>>>,
+			>,
+		>;
+		DefId::of::<Long>()
+			.name()
+			.len()
+			.xpect_eq(beet_core_shared::def_name_ext::MAX_NAME);
 	}
 
 	#[crate::test]
