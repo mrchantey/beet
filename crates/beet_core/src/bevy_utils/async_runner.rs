@@ -69,6 +69,9 @@ async fn yield_to_executor() {
 }
 
 impl AsyncRunner {
+	/// Consecutive idle frames that bridge an event → `Changed` → spawn latency.
+	pub(crate) const STABLE_IDLE_FRAMES: usize = 8;
+
 	/// Runs an app asynchronously until an [`AppExit`] is triggered.
 	///
 	/// Drives the whole [`App`] per frame — sub-apps included, eg the render
@@ -159,8 +162,6 @@ impl AsyncRunner {
 	/// socket server) keeps it from settling, so it returns at the safety cap
 	/// instead of hanging indefinitely.
 	pub async fn settle_async_tasks(world: &mut World) {
-		// idle frames needed to bridge an event → `Changed` → spawn latency
-		const STABLE_IDLE_FRAMES: usize = 8;
 		// guard against pipelines that never quiesce (eg a live listener)
 		const MAX_FRAMES: usize = 10_000;
 
@@ -177,7 +178,7 @@ impl AsyncRunner {
 			} else {
 				0
 			};
-			if idle >= STABLE_IDLE_FRAMES {
+			if idle >= Self::STABLE_IDLE_FRAMES {
 				return;
 			}
 			yield_to_executor().await;
@@ -200,6 +201,9 @@ impl AsyncRunner {
 	///
 	/// Ticks task pools after yielding to ensure spawned local tasks make progress.
 	/// Runs one final update after the future resolves to process any pending commands.
+	///
+	/// On wasm a wait with nothing happening parks the loop until something is
+	/// woken, at most a frame (see `FrameGap`).
 	pub async fn poll_and_update<F>(
 		spawner: AsyncSpawner,
 		mut update: impl FnMut(),
@@ -209,23 +213,63 @@ impl AsyncRunner {
 		F: Future,
 	{
 		let mut fut = Box::pin(fut);
+		#[cfg(target_arch = "wasm32")]
+		let mut gap = FrameGap::new(spawner.clone());
 		loop {
 			// Update to process the sync point + command queues.
 			update();
 			// Tick task pools BEFORE polling to ensure newly spawned
 			// local tasks are polled in the same tick.
 			tick_spawner(&spawner);
-			if let Some(out) = futures_lite::future::poll_once(&mut fut).await {
+			cfg_if! {
+				if #[cfg(target_arch = "wasm32")] {
+					let polled = gap.poll_once(fut.as_mut()).await;
+				} else {
+					let polled = futures_lite::future::poll_once(&mut fut).await;
+				}
+			}
+			if let Some(out) = polled {
 				// Run one final update to process any commands the async task
 				// produced before completing (e.g. resource modifications).
 				update();
 				return out;
 			}
 			// Yield to let the executor poll other tasks.
-			yield_to_executor().await;
+			cfg_if! {
+				if #[cfg(target_arch = "wasm32")] {
+					gap.wait().await;
+				} else {
+					yield_to_executor().await;
+				}
+			}
 			// Tick again after yielding to progress any tasks that were
 			// waiting on this task to yield.
 			tick_spawner(&spawner);
 		}
+	}
+}
+
+// natively the loop yields to a host that may be a `block_on`, so it polls
+#[cfg(all(test, target_arch = "wasm32"))]
+mod test {
+	use crate::prelude::*;
+
+	/// Counts the updates driven.
+	#[derive(Default, Resource)]
+	struct Updates(usize);
+
+	/// A wait on the host costs a frame rate of updates, not one per turn of
+	/// the event loop.
+	#[crate::test]
+	async fn parks_while_waiting() {
+		let mut app = App::new();
+		app.add_plugins((MinimalPlugins, AsyncPlugin))
+			.init_resource::<Updates>()
+			.add_systems(Update, |mut updates: ResMut<Updates>| updates.0 += 1);
+		app.world_mut()
+			.run_async_local_then(async |_| time_ext::sleep_millis(320).await)
+			.await;
+		// twenty frames, and the few run either side of them
+		app.world().resource::<Updates>().0.xpect_less_than(50);
 	}
 }

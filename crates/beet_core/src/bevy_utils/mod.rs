@@ -50,7 +50,6 @@ mod in_flight;
 // the app runner needs a sleep/yield + task pool, so it is std-only
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 mod async_runner;
-// the headless runner parks a thread on the executors' wakers, so it is native
 mod bevyhow;
 #[cfg(feature = "bevy_keyboard")]
 mod common_systems;
@@ -58,12 +57,16 @@ mod derived;
 mod despawn_after;
 mod entity_target_event;
 mod error_report;
+// the gap between updates where the host is the JS event loop
+#[cfg(all(feature = "bevy_async", feature = "std", target_arch = "wasm32"))]
+mod frame_gap;
 mod global_entity;
 mod group;
 pub mod hook_ext;
 mod install;
 mod required_field;
 mod subtree_trigger;
+// the headless runner parks a thread on the executors' wakers, so it is native
 #[cfg(all(
 	feature = "bevy_async",
 	feature = "std",
@@ -98,6 +101,12 @@ pub use derived::*;
 pub use despawn_after::*;
 pub use entity_target_event::*;
 pub use error_report::*;
+#[cfg(all(
+	feature = "bevy_async",
+	feature = "std",
+	target_arch = "wasm32"
+))]
+pub(crate) use frame_gap::*;
 pub use global_entity::*;
 pub use group::*;
 #[cfg(feature = "bevy_async")]

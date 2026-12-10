@@ -16,6 +16,21 @@ use beet_scene::prelude::*;
 /// The entry loads held [`Inert`], so the servers it declares stay down,
 /// the host being the server. The host keeps it in a [`FetchSlot`].
 ///
+/// ## More than one world
+/// A host may stand several, ie a Worker's and the one its Durable Objects
+/// run their actions in, under these rules:
+/// - **A world is a disposable copy of a release.** Anything two worlds must
+///   agree on lives in a store both reach, never in a world: an
+///   `<InMemoryTableStore/>` declared by the entry is a different store in
+///   each.
+/// - **Every world is the same release and the same plugins.** The one
+///   difference is [`DurableObjectWorld`], whose table stores refuse, since
+///   an action calling its own object would otherwise wait on itself forever.
+/// - **One [`FetchSlot`] per role**, so a request never waits on a world that
+///   is waiting on it.
+/// - **The process is shared**: the env vars and [`BootstrapConfig`] are the
+///   same for every world, so neither can tell one from another.
+///
 // an entry's source loads only where there is a compiler
 #[cfg_attr(feature = "compile", doc = "```")]
 #[cfg_attr(not(feature = "compile"), doc = "```no_run")]

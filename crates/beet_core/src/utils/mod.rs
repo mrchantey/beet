@@ -42,6 +42,9 @@ pub mod json_ext;
 pub mod jsonl_ext;
 /// Float math with no `std`, ported from `libm` as callers need it.
 pub mod math_ext;
+// the timer behind `time_ext::sleep` on wasm
+#[cfg(target_arch = "wasm32")]
+mod timeout;
 mod type_filter;
 // LazyPool is built on async_lock (std-only).
 #[cfg(feature = "rand")]
@@ -122,6 +125,8 @@ pub(crate) use panic_context::*;
 pub use secure_random::*;
 #[cfg(all(feature = "std", feature = "testing"))]
 pub use test_scope::*;
+#[cfg(target_arch = "wasm32")]
+pub use timeout::*;
 pub use timestamp::*;
 pub use tree::*;
 pub use type_filter::*;

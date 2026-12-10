@@ -2235,7 +2235,7 @@ mod tests {
 	/// A box naming the package's runtime key reads exactly its parameter,
 	/// which `<EnsureRuntimeKey/>` minted ahead of the apply, so the box
 	/// boots after no parameter of the apply's own for it.
-	#[cfg(feature = "deploy")]
+	#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 	#[beet_core::test]
 	fn the_box_reads_the_runtime_key() {
 		let (scope, _dir) = RenderScope::test_render(|parent| {

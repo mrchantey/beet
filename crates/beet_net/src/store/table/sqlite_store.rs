@@ -113,7 +113,7 @@ impl SqliteStore {
 	}
 
 	/// Whether this database is held in memory rather than in a file: every
-	/// database on wasm, whose default VFS is memory, and a
+	/// database on wasm, which has no file to hold it, and a
 	/// [`memory`](Self::memory) one anywhere.
 	fn in_memory(&self) -> bool {
 		cfg!(target_arch = "wasm32")
@@ -232,27 +232,23 @@ impl SqliteStore {
 	/// journaling with normal sync: durable across a process crash, and a
 	/// reader never blocks the writer.
 	///
-	/// Both of those are about a real file, so neither happens on wasm, whose
-	/// default VFS holds the database in memory: `path` is a name there rather
-	/// than a location, there is no directory to create, no second process to
-	/// shield and no shared memory to journal through. Registering a durable
-	/// browser VFS (OPFS) is the seam to widen this at.
-	///
-	/// A [`memory`](Self::memory) path opens a database in memory anywhere.
+	/// Both of those are about a real file, so neither happens for a database
+	/// held [`in memory`](Self::in_memory), whose `path` is a name rather than
+	/// a location. That one lives in its connection and goes with it: never
+	/// opened by name, since the wasm VFS keeps a named database after its
+	/// last connection closes, so a removed store would open with its rows
+	/// still in it. Registering a durable browser VFS (OPFS) is the seam to
+	/// widen this at.
 	fn open(path: &AbsPath) -> Result<SharedConnection> {
-		let conn = match path.as_str().starts_with(Self::MEMORY_ROOT) {
+		let conn = match Self::new(path.clone()).in_memory() {
 			true => Connection::open_in_memory()?,
 			false => {
-				#[cfg(not(target_arch = "wasm32"))]
 				if let Some(parent) = path.parent() {
 					fs_ext::create_dir_all(&parent)?;
 				}
 				let conn = Connection::open(path.as_str())?;
-				#[cfg(not(target_arch = "wasm32"))]
-				{
-					conn.pragma_update(None, "journal_mode", "WAL")?;
-					conn.pragma_update(None, "synchronous", "NORMAL")?;
-				}
+				conn.pragma_update(None, "journal_mode", "WAL")?;
+				conn.pragma_update(None, "synchronous", "NORMAL")?;
 				conn
 			}
 		};
@@ -336,10 +332,8 @@ impl StoreBackend for SqliteStore {
 
 	/// Whether the database is there to open.
 	///
-	/// Natively, and under any file-backed VFS, that is a file on disk. The
-	/// default wasm VFS holds the database in memory, where `path` is a name
-	/// rather than a location, so it exists exactly while this process holds a
-	/// connection to it.
+	/// That is a file on disk, or for a database in memory, whose `path` is a
+	/// name rather than a location, this process holding a connection to it.
 	fn store_exists(&self) -> SendBoxedFuture<Result<bool>> {
 		let path = self.path.clone();
 		match self.in_memory() {
@@ -368,9 +362,9 @@ impl StoreBackend for SqliteStore {
 
 	/// Close the pooled connection and delete the file, a
 	/// [`SqliteBlobStore`]'s blobs in it included, with the WAL sidecars a
-	/// crash may have left beside it and every partition's file. Under the wasm memory VFS closing IS
-	/// the delete: the database lives in the connection, and there is no file
-	/// and no sidecar to unlink.
+	/// crash may have left beside it and every partition's file. For a database
+	/// in memory closing IS the delete: it lives in the connection, and there
+	/// is no file and no sidecar to unlink.
 	///
 	/// # Errors
 	/// Fails if the database does not exist.
@@ -591,7 +585,7 @@ mod test {
 	/// A store nothing else shares, and whatever has to outlive it.
 	///
 	/// Natively that is a real database file under a temp dir, kept alive by
-	/// the guard. On wasm the default VFS holds the database in memory, so
+	/// the guard. On wasm every database is held in memory, so
 	/// there is nothing to keep and the name alone makes it distinct — the
 	/// pool is keyed by path, so two tests sharing one would share a
 	/// connection.

@@ -137,7 +137,11 @@ mod test {
 					.store()
 					.table::<table_test::NamedRow>();
 				let count = rows.get("count").await?.map_or(0, |row| row.value);
-				time_ext::sleep_millis(wait_ms).await;
+				// a wasm timer is not `Send`
+				beet_core::exports::SendWrapper::new(Box::pin(
+					time_ext::sleep_millis(wait_ms),
+				))
+				.await;
 				rows.put(table_test::NamedRow::new("count", count + 1))
 					.await?;
 				Response::ok_text((count + 1).to_string()).xok()
@@ -194,7 +198,7 @@ mod test {
 				.put(table_test::NamedRow::new("count", 100))
 				.await
 		};
-		let (action, write) = futures_lite::future::zip(
+		let (action, write) = beet_core::exports::futures_lite::future::zip(
 			store.call(Request::post("/count")),
 			write,
 		)

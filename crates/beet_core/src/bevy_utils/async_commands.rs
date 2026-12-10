@@ -434,35 +434,45 @@ fn tick_executor(executor: &async_executor::LocalExecutor<'static>) {
 	};
 	cfg_if! {
 		if #[cfg(target_arch = "wasm32")] {
-			/// nested tick entries permitted before deferring to a later
-			/// frame; real structural nesting is ≤5
-			const MAX_TICK_DEPTH: usize = 16;
-			let key = executor as *const _ as usize;
-			// already ticking this executor further up the stack: its tasks
-			// are being polled, and re-entering is the chain described above
-			if TICKING.with(|ticking| ticking.borrow().contains(&key)) {
-				return;
-			}
-			let depth = TICK_DEPTH.with(core::cell::Cell::get);
-			if depth >= MAX_TICK_DEPTH {
-				return;
-			}
-			TICK_DEPTH.with(|cell| cell.set(depth + 1));
-			TICKING.with(|ticking| ticking.borrow_mut().push(key));
-			js_runtime::catch_no_abort(|| {
-				burst();
-				Ok(())
-			})
-			.map_err(|()| PanicContext::record_swallowed(None))
-			.ok();
-			TICKING.with(|ticking| {
-				ticking.borrow_mut().pop();
-			});
-			TICK_DEPTH.with(|cell| cell.set(depth));
+			guard_tick(executor, burst);
 		} else {
 			burst();
 		}
 	}
+}
+
+/// Run `tick`, which polls `executor`'s tasks, under the stack guards and the
+/// catch [`tick_executor`] describes, or not at all where they refuse it.
+#[cfg(all(target_arch = "wasm32", feature = "std"))]
+fn guard_tick(
+	executor: &async_executor::LocalExecutor<'static>,
+	tick: impl FnOnce(),
+) {
+	/// nested tick entries permitted before deferring to a later
+	/// frame; real structural nesting is ≤5
+	const MAX_TICK_DEPTH: usize = 16;
+	let key = executor as *const _ as usize;
+	// already ticking this executor further up the stack: its tasks
+	// are being polled, and re-entering is the chain described above
+	if TICKING.with(|ticking| ticking.borrow().contains(&key)) {
+		return;
+	}
+	let depth = TICK_DEPTH.with(core::cell::Cell::get);
+	if depth >= MAX_TICK_DEPTH {
+		return;
+	}
+	TICK_DEPTH.with(|cell| cell.set(depth + 1));
+	TICKING.with(|ticking| ticking.borrow_mut().push(key));
+	js_runtime::catch_no_abort(|| {
+		tick();
+		Ok(())
+	})
+	.map_err(|()| PanicContext::record_swallowed(None))
+	.ok();
+	TICKING.with(|ticking| {
+		ticking.borrow_mut().pop();
+	});
+	TICK_DEPTH.with(|cell| cell.set(depth));
 }
 
 /// Unwrap a bridged closure's output, re-raising a wasm trap the world scope
@@ -531,6 +541,51 @@ impl AsyncSpawner {
 	pub(crate) fn tick(&self) {
 		if let SpawnBackend::World(executor) = &self.0.backend {
 			(executor.tick)();
+		}
+	}
+
+	/// Register `cx` to be woken once this spawner next has a task to run,
+	/// `next_task` holding the registration between calls.
+	///
+	/// Ready when there is no such wake to wait for: a task was already
+	/// waiting, and was polled, or the tasks cannot be watched, ie a custom
+	/// runtime's.
+	#[cfg(all(feature = "std", target_arch = "wasm32"))]
+	pub(crate) fn poll_next_task(
+		&self,
+		next_task: &mut Option<LocalBoxedFuture<'static, ()>>,
+		cx: &mut core::task::Context<'_>,
+	) -> core::task::Poll<()> {
+		use core::task::Poll;
+		let SpawnBackend::World(executor) = &self.0.backend else {
+			return Poll::Ready(());
+		};
+		let Some(executor) = executor.local() else {
+			return Poll::Ready(());
+		};
+		let mut tick = next_task.take().unwrap_or_else(|| {
+			let executor = executor.clone();
+			Box::pin(async move { executor.tick().await })
+		});
+		let mut started = false;
+		let mut polled = None;
+		guard_tick(&executor, || {
+			started = true;
+			polled = Some(tick.as_mut().poll(cx));
+		});
+		match polled {
+			Some(Poll::Pending) => {
+				*next_task = Some(tick);
+				Poll::Pending
+			}
+			Some(Poll::Ready(())) => Poll::Ready(()),
+			None => {
+				// the task it polled trapped, leaving it half polled
+				if started {
+					core::mem::forget(tick);
+				}
+				Poll::Ready(())
+			}
 		}
 	}
 
