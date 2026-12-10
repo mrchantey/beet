@@ -86,7 +86,7 @@ There is no framework tier between SSR and the world: below wasm the page is pla
 
 ## Icons and link previews
 
-`<IconSet src="assets/logo/logo.svg"/>` derives every icon size a browser or a PWA asks for from the one source, and `<SocialCards/>` draws a link preview for every page the sitemap lists. Both are derived files, regenerated only when what they were computed from changes, and `beet check` fails a missing one. The beet logo is the only asset this directory keeps (the harvest post's cover is its largest derived icon); `just beetmania assets` borrows the card font from the workspace's `assets/` (hydrated with `just beet-shared pull`) and derives the rest, and a deploy does the same into the copy it publishes.
+`<IconSet src="assets/logo/logo.svg"/>` derives every icon size a browser or a PWA asks for from the one source, and `<SocialCards/>` draws a link preview for every page the sitemap lists. Both are derived files, regenerated only when what they were computed from changes, and `beet check` warns of a missing or stale one, which the next derive writes. The beet logo is the only asset this directory keeps (the harvest post's cover is its largest derived icon); `just beetmania assets` borrows the card font from the workspace's `assets/` (hydrated with `just beet-shared pull`) and derives the rest, and a deploy does the same into the copy it publishes.
 
 ## The blog, published
 

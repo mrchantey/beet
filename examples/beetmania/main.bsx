@@ -44,10 +44,10 @@ ships no loader (see `templates/Layout.bsx`).
 `assets/logo/logo.svg`, the beet, is the one asset this directory owns.
 `<IconSet/>` derives every icon size from it (the harvest post's cover is its
 largest), `<SocialCards/>` draws a link preview per page in a font borrowed from
-the workspace's `assets/`, and `beet check` fails a derived file that is
-missing. The `assets` verb borrows and derives them into this directory for a
-local serve; the deploy does the same into the copy it publishes, so nothing it
-writes is committed.
+the workspace's `assets/`, and `beet check` warns of a derived file that is
+missing, which the next derive writes. The `assets` verb borrows and derives
+them into this directory for a local serve; the deploy does the same into the
+copy it publishes, so nothing it writes is committed.
 
     just beetmania assets   # borrow the font, derive the icons and cards
 
