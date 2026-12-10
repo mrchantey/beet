@@ -63,6 +63,7 @@
 //!         | "@doc"  | "@prop"            the whole value
 //!         | "@res"  ":" component [ "." field ]
 //!         | "@comp" ":" [ name "/" ] component [ "." field ]
+//!         | "@comp" ":" [ name "/" ] "@" attribute
 //! component = the type as markup names it, ie Slider, or its def id, ie org.beet.ui#theme
 //! field     = a field path, eg count, user.name or rows.[0].name
 //! init      = "=" literal             doc only, eg {@doc:count=0}
@@ -81,6 +82,11 @@
 //!   well-known entities (the latter two resolved lazily each sync pass) and
 //!   may not be shadowed. A binding never takes a step `>` into the scene an
 //!   instance shows.
+//! - `@comp:Name/@fill` binds an attribute, both ways, ie
+//!   `<rect stroke=@comp:bottom/@fill/>` follows the `fill` of
+//!   `<rect bx:ref="bottom" fill="red"/>`, and `@comp:@fill` is the element's
+//!   own. The document writes the attribute, before or after the binding, and
+//!   one it never writes is refused
 //! - `@prop:` the props of the document it is written in, what the [`Instance`]
 //!   using that document passed (a bound prop chains reactively), in content
 //!   slotted into another document as anywhere else, at a path its fields

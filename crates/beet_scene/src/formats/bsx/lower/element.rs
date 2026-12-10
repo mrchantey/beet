@@ -396,7 +396,7 @@ impl Lowering<'_> {
 		};
 		if binding.source == BindingSource::Comp {
 			bevybail!(
-				"`{}=@comp:..` cannot bind a component field to another component field",
+				"`{}=@comp:..` cannot bind a component field to another component's field or an attribute",
 				attr.key,
 			);
 		}

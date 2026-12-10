@@ -50,6 +50,15 @@ impl EntityKey {
 			.filter(|index| *self == Self::minted(*index))
 	}
 
+	/// The element and the name of the attribute this key is, `None` for a key
+	/// markup gives no attribute, ie `0/p.0/@class` is the `class` of `0/p.0`.
+	pub fn as_attribute(&self) -> Option<(Self, SmolStr)> {
+		let (owner, name) = self.0.rsplit_once('/')?;
+		let name = name.strip_prefix('@')?;
+		(!owner.is_empty() && !name.is_empty())
+			.then(|| (Self(owner.into()), name.into()))
+	}
+
 	/// This key as a document writes a reference to its entity.
 	pub fn reference(&self) -> Value { Value::Str(self.0.clone()) }
 

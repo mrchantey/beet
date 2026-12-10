@@ -5,14 +5,6 @@
 //! and this runtime. The web twin is the menu-button wiring in
 //! `widgets/chrome/sidebar.js`; the breakpoint seeding that pairs with it
 //! lives in `widgets::sync_sidebar_breakpoint`.
-//!
-//! Attribute values live on attribute entities (see [`AttributeOf`]), which the
-//! cascade's change filters cannot see, so every mutation here also dirties the
-//! element's [`ElementStateMap`] — the same convention as
-//! `toggle_details_on_click`. Helpers take raw queries rather than
-//! [`ElementQuery`]/`AttributeQuery` so callers can hold `&mut Value` without a
-//! query conflict.
-#[cfg(any(feature = "tui", feature = "scene"))]
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -28,149 +20,43 @@ use beet_core::prelude::*;
 /// root, then down across [`Portal`] boundaries), so one surface's toggle never
 /// reaches another session's tree. Keyboard activation rides along for free:
 /// a focused button's Enter/Space synthesizes the same [`PointerUp`].
-// registered by `CharcellTuiPlugin`, so gated like it (`attr_entity` below
-// stays ungated: `decorate` reads it in every build).
-#[cfg(feature = "tui")]
 pub(crate) fn toggle_aria_controls_on_click(
 	ev: On<PointerUp>,
 	surfaces: SurfaceQuery,
 	tree: RenderTreeQuery,
-	attributes: Query<&Attributes>,
-	attr_keys: Query<&Attribute>,
-	mut values: Query<&mut Value>,
-	mut states: Query<&mut ElementStateMap>,
-	mut commands: Commands,
+	mut attributes: StyledAttributeQuery,
 ) {
 	let control = ev.event_target();
-	let Some(id) =
-		attr_string(&attributes, &attr_keys, &values, control, "aria-controls")
+	let Some(id) = attributes.text(control, "aria-controls").map(SmolStr::new)
 	else {
 		return;
 	};
 	let root = surfaces.render_root(control);
-	let Some(target) =
-		find_by_id(&tree, &attributes, &attr_keys, &values, root, &id)
-	else {
+	let Some(target) = attributes.find_by_id(&tree, root, &id) else {
 		return;
 	};
 	// hidden only when explicitly "true", exactly like the script's `isHidden`
-	let hidden =
-		attr_string(&attributes, &attr_keys, &values, target, "aria-hidden")
-			.is_some_and(|value| value == "true");
-	set_attr_str(
-		&mut commands,
-		&mut values,
-		&mut states,
-		&attributes,
-		&attr_keys,
+	let hidden = attributes.text(target, "aria-hidden") == Some("true");
+	attributes.set(
 		target,
 		"aria-hidden",
 		if hidden { "false" } else { "true" },
 	);
 }
 
-/// The attribute entity with `key` on `entity`, if present.
-pub(crate) fn attr_entity(
-	attributes: &Query<&Attributes>,
-	attr_keys: &Query<&Attribute>,
-	entity: Entity,
-	key: &str,
-) -> Option<Entity> {
-	attributes.get(entity).ok().and_then(|attrs| {
-		attrs.iter().find(|&attr| {
-			attr_keys
-				.get(attr)
-				.is_ok_and(|attr_key| attr_key.as_str() == key)
-		})
-	})
-}
-
-/// The string value of the `key` attribute on `entity`, if present.
-#[cfg(feature = "tui")]
-pub(crate) fn attr_string(
-	attributes: &Query<&Attributes>,
-	attr_keys: &Query<&Attribute>,
-	values: &Query<&mut Value>,
-	entity: Entity,
-	key: &str,
-) -> Option<SmolStr> {
-	attr_entity(attributes, attr_keys, entity, key)
-		.and_then(|attr| values.get(attr).ok())
-		.and_then(|value| value.as_str().ok().map(SmolStr::new))
-}
-
-/// Set the string attribute `key` on `entity`, upserting the attribute entity,
-/// and dirty the element's [`ElementStateMap`] so the cascade re-resolves its
-/// subtree the same frame (attribute values live on attribute entities, which
-/// the cascade's change filters cannot see).
-// read by the tui disclosure and the scene editor's tree, so gated like them
-#[cfg(any(feature = "tui", feature = "scene"))]
-pub(crate) fn set_attr_str(
-	commands: &mut Commands,
-	values: &mut Query<&mut Value>,
-	states: &mut Query<&mut ElementStateMap>,
-	attributes: &Query<&Attributes>,
-	attr_keys: &Query<&Attribute>,
-	entity: Entity,
-	key: &str,
-	value: &str,
-) {
-	match attr_entity(attributes, attr_keys, entity, key) {
-		Some(attr) => {
-			if let Ok(mut current) = values.get_mut(attr) {
-				current.set_if_neq(Value::str(value));
-			}
-		}
-		None => {
-			commands.spawn((
-				AttributeOf::new(entity),
-				Attribute::new(key),
-				Value::str(value),
-			));
-		}
-	}
-	if let Ok(mut map) = states.get_mut(entity) {
-		map.set_changed();
-	} else {
-		commands.entity(entity).insert(ElementStateMap::default());
-	}
-}
-
-/// The entity under `root` (inclusive) carrying an `id` attribute equal to
-/// `id`, in depth-first order, following [`Portal`] references into transcluded
-/// content so a control can reference a target across a transclusion boundary.
-#[cfg(feature = "tui")]
-pub(crate) fn find_by_id(
-	tree: &RenderTreeQuery,
-	attributes: &Query<&Attributes>,
-	attr_keys: &Query<&Attribute>,
-	values: &Query<&mut Value>,
-	root: Entity,
-	id: &str,
-) -> Option<Entity> {
-	tree.iter_descendants_inclusive_depth_first(root)
-		.find(|entity| {
-			attr_string(attributes, attr_keys, values, *entity, "id")
-				.is_some_and(|value| value == id)
-		})
-}
-
-#[cfg(all(test, feature = "tui"))]
+#[cfg(test)]
 mod tests {
 	use super::*;
 
-	/// The string value of `key` on `entity`, via the raw attribute queries.
+	/// The string value of `key` on `entity`.
 	fn attr(
 		world: &mut World,
 		entity: Entity,
 		key: &'static str,
 	) -> Option<SmolStr> {
-		world
-			.with_state::<(Query<&Attributes>, Query<&Attribute>, Query<&mut Value>), _>(
-				move |(attributes, attr_keys, values)| {
-					attr_string(&attributes, &attr_keys, &values, entity, key)
-				},
-			)
+		world.with_state::<StyledAttributeQuery, _>(|attributes| {
+			attributes.text(entity, key).map(SmolStr::new)
+		})
 	}
 
 	/// The entity of the sole element with `tag`.

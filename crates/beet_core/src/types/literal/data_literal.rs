@@ -131,16 +131,19 @@ pub enum NamedFields {
 ///         | "@res"  ":" component [ "." field ]  eg @res:PackageConfig.title
 ///         | "@comp" ":" [ name "/" ] component [ "." field ]
 ///                                                eg @comp:Bar.boo, @comp:slider/Slider.value
+///         | "@comp" ":" [ name "/" ] "@" attribute
+///                                                eg @comp:@fill, @comp:bottom/@fill
 /// field   = a FieldPath, names, data keys and [n]   eg user.name, rows.[0].name
 /// init    = "=" literal                          @doc only
 /// ```
 ///
 /// A bare `@doc` or `@prop` binds the whole value. An `@comp` binds this
-/// entity's component, or with a place the entity a `bx:ref` names, or a
-/// reserved one (`BuildRoot`, `SnippetRoot`, `PageRoot`, `Router`, see
-/// `ReservedRef` in the resolver), ie `@comp:PageRoot/DocMeta.title`. A
-/// component is written as markup names its type, or by its def id with
-/// the fragment, `@comp:org.beet.ui#theme.hue`, and lowers to the def id. A
+/// entity's component or attribute, or with a place that of the entity a
+/// `bx:ref` names, or a reserved one (`BuildRoot`, `SnippetRoot`, `PageRoot`,
+/// `Router`, see `ReservedRef` in the resolver), ie
+/// `@comp:PageRoot/DocMeta.title`. A component is written as markup names its
+/// type, or by its def id with the fragment, `@comp:org.beet.ui#theme.hue`,
+/// and lowers to the def id. An attribute is one the document writes. A
 /// binding never takes a step `>`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingExpr {

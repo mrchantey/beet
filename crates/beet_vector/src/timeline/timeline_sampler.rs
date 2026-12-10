@@ -216,8 +216,13 @@ impl TimelineAddress for SceneAddress {
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
 	) -> Result<TimelineTarget> {
+		if self.attribute().is_some() {
+			return TimelineTarget::Attribute.xok();
+		}
 		let Some(def) = self.def() else {
-			bevybail!("points at no component by its def id");
+			bevybail!(
+				"points at no attribute, and at no component by its def id"
+			);
 		};
 		let Some(registration) = def_ids.registration(registry, def)? else {
 			bevybail!("points at a component nothing registers");
@@ -437,7 +442,6 @@ mod test {
 	use crate::prelude::*;
 	use bevy::math::MismatchedUnitsError;
 	use bevy::math::TryStableInterpolate;
-	use bevy::reflect::TypeRegistry;
 	use core::any::TypeId;
 	use core::f32::consts::FRAC_PI_2;
 	use core::time::Duration;
@@ -502,35 +506,6 @@ mod test {
 		}
 	}
 
-	/// An attribute by name, or a [`Plant`]'s field.
-	#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-	enum TestAddress {
-		Attribute(&'static str),
-		Field(SceneAddress),
-	}
-
-	impl core::fmt::Display for TestAddress {
-		fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-			match self {
-				Self::Attribute(name) => write!(f, "@{name}"),
-				Self::Field(address) => write!(f, "{address}"),
-			}
-		}
-	}
-
-	impl TimelineAddress for TestAddress {
-		fn target(
-			&self,
-			registry: &TypeRegistry,
-			def_ids: &DefIds,
-		) -> Result<TimelineTarget> {
-			match self {
-				Self::Attribute(_) => TimelineTarget::Attribute.xok(),
-				Self::Field(address) => address.target(registry, def_ids),
-			}
-		}
-	}
-
 	fn secs(secs: f32) -> Duration { Duration::from_secs_f32(secs) }
 
 	fn app() -> App {
@@ -540,20 +515,16 @@ mod test {
 	}
 
 	/// The address of `path` within a [`Plant`].
-	fn field(app: &App, path: &str) -> TestAddress {
+	fn field(app: &App, path: &str) -> SceneAddress {
 		let registry = app.world().resource::<AppTypeRegistry>().read();
 		DefIds::default()
 			.of(&registry, TypeId::of::<Plant>())
 			.unwrap()
 			.xmap(SceneAddress::of_component)
 			.with_field(FieldPath::parse(path))
-			.xmap(TestAddress::Field)
 	}
 
-	fn sampler(
-		app: &App,
-		timeline: &Timeline<TestAddress>,
-	) -> Result<TimelineSampler<TestAddress>> {
+	fn sampler(app: &App, timeline: &Timeline) -> Result<TimelineSampler> {
 		TimelineSampler::new(
 			timeline,
 			&app.world().resource::<AppTypeRegistry>().read(),
@@ -563,10 +534,10 @@ mod test {
 
 	/// `address` based on `from` and changed to `to` over a second.
 	fn change(
-		address: &TestAddress,
+		address: &SceneAddress,
 		from: impl Into<TimelineValue>,
 		to: impl Into<TimelineValue>,
-	) -> Timeline<TestAddress> {
+	) -> Timeline {
 		let from = from.into();
 		let mut timeline = Timeline::default();
 		timeline
@@ -723,7 +694,7 @@ mod test {
 
 	#[beet_core::test]
 	fn attributes_follow_their_table() {
-		let address = TestAddress::Attribute("width");
+		let address = SceneAddress::of_attribute("width");
 		let mut timeline = Timeline::default();
 		timeline
 			.insert_base(address.clone(), None)
@@ -751,7 +722,7 @@ mod test {
 	fn reports_every_failure() {
 		let app = app();
 		let mut timeline = Timeline::default();
-		let mut add = |address: TestAddress, from: TimelineValue, to| {
+		let mut add = |address: SceneAddress, from: TimelineValue, to| {
 			timeline
 				.insert_base(address.clone(), from.clone())
 				.push_change(address, Segment::new(from, to))
@@ -763,7 +734,7 @@ mod test {
 			value!({"Percent": 2.}).into(),
 		);
 		add(
-			TestAddress::Attribute("width"),
+			SceneAddress::of_attribute("width"),
 			Value::str("12px").into(),
 			Value::str("50%").into(),
 		);
@@ -773,7 +744,7 @@ mod test {
 			TimelineValue::Angle(90.),
 		);
 		add(
-			TestAddress::Attribute("rotate"),
+			SceneAddress::of_attribute("rotate"),
 			TimelineValue::Angle(0.),
 			TimelineValue::Angle(90.),
 		);
@@ -788,9 +759,9 @@ mod test {
 			Value::from(1.).into(),
 		);
 		add(
-			TestAddress::Field(SceneAddress::of_component(
+			SceneAddress::of_component(
 				DefId::parse("com.example.garden#weed").unwrap(),
-			)),
+			),
 			Value::from(0.).into(),
 			Value::from(1.).into(),
 		);

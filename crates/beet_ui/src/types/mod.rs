@@ -1,6 +1,9 @@
 mod element_query;
 mod element_view;
 mod state;
+// written by the tui disclosure and the scene editor's tree, so gated like them
+#[cfg(any(feature = "tui", feature = "scene"))]
+mod styled_attribute_query;
 // the basic markup-node types moved to `beet_core::types::element`; re-export so
 // `beet_ui::prelude::*` (renderers, widgets, the macro lowering) resolves them.
 pub use beet_core::types::element::*;
@@ -22,4 +25,6 @@ mod range_input;
 pub use range_input::*;
 mod table_grid;
 pub use state::*;
+#[cfg(any(feature = "tui", feature = "scene"))]
+pub(crate) use styled_attribute_query::*;
 pub use table_grid::*;

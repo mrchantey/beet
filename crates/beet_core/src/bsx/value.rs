@@ -104,8 +104,9 @@ pub(crate) fn parse_literal(cursor: &mut Cursor) -> Result<DataLiteral> {
 }
 
 /// Parse an `@source:address init?` binding, the address a [`SceneAddress`]
-/// relative to the source: a component and field on `@comp` (a place
-/// naming a `bx:ref` or reserved entity before a `/`) and `@res`, a field
+/// relative to the source: a component and field, or an attribute, on `@comp`
+/// (a place naming a `bx:ref` or reserved entity before a `/`), a component
+/// and field on `@res`, a field
 /// alone on `@doc` and `@prop`, the whole value when bare.
 pub(crate) fn parse_binding(cursor: &mut Cursor) -> Result<BindingExpr> {
 	cursor.eat("@");
@@ -158,10 +159,13 @@ pub(crate) fn parse_binding(cursor: &mut Cursor) -> Result<BindingExpr> {
 			 reaches into the scene an instance shows"
 		);
 	}
-	if root == AddressRoot::Document && address.component().is_none() {
+	if root == AddressRoot::Document
+		&& address.component().is_none()
+		&& address.attribute().is_none()
+	{
 		bevybail!(
-			"`@comp:{written}` names no component, ie `@comp:Type.field` or \
-			 `@comp:Name/Type.field`"
+			"`@comp:{written}` names no component or attribute, ie \
+			 `@comp:Type.field`, `@comp:Name/Type.field` or `@comp:Name/@fill`"
 		);
 	}
 	// an optional `=literal` initializer, `@doc` only.
@@ -192,7 +196,10 @@ fn take_address<'a>(cursor: &mut Cursor<'a>) -> &'a str {
 			'[' if !index => index = true,
 			']' if index => index = false,
 			ch if ch.is_alphanumeric()
-				|| matches!(ch, '_' | '-' | '.' | '/' | '>' | '#' | ':') => {}
+				|| matches!(
+					ch,
+					'_' | '-' | '.' | '/' | '>' | '#' | ':' | '@'
+				) => {}
 			_ => break,
 		}
 		cursor.bump();
@@ -509,6 +516,17 @@ mod test {
 			.unwrap()
 			.as_str()
 			.xpect_eq("org.beet.ui#theme");
+	}
+
+	#[crate::test]
+	fn comp_binding_to_an_attribute() {
+		binding("@comp:bottom/@stroke-width").address.xpect_eq(
+			SceneAddress::of_attribute("stroke-width")
+				.with_place([EntityKey::parse("bottom").unwrap()]),
+		);
+		address("@comp:@fill").xpect_eq("@fill");
+		// a data key, since a value has no attributes
+		address("@doc:@type").xpect_eq("@type");
 	}
 
 	#[crate::test]

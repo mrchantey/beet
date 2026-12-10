@@ -11,6 +11,7 @@ mod buffer;
 #[cfg(feature = "tui")]
 mod clipboard;
 mod decorate;
+#[cfg(feature = "tui")]
 mod disclosure;
 mod double_buffer;
 mod flex;
@@ -79,8 +80,8 @@ pub use buffer::*;
 #[cfg(feature = "tui")]
 pub use clipboard::*;
 pub use decorate::*;
-// crate-internal: the aria-controls observer + attribute/id helpers, shared
-// with `widgets::sync_sidebar_breakpoint` and `decorate`
+// crate-internal: the aria-controls observer
+#[cfg(feature = "tui")]
 pub(crate) use disclosure::*;
 pub use double_buffer::*;
 pub use flex_buffer::*;

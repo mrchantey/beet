@@ -46,6 +46,16 @@ enum CompTarget {
 	Reserved(SmolStr),
 }
 
+/// An `@comp` binding to an attribute, resolved once every entity of its
+/// document is lowered.
+pub(super) struct AttributeBinding {
+	/// The entity holding the binding.
+	key: EntityKey,
+	/// The element whose attribute it binds.
+	owner: EntityKey,
+	address: SceneAddress,
+}
+
 impl Lowering<'_> {
 	/// Lower `binding` onto the entity keyed `key`, an `@comp` with no
 	/// place binding `element` where given and the entity itself otherwise.
@@ -75,6 +85,13 @@ impl Lowering<'_> {
 			}
 			BindingSource::Comp => {
 				self.seed_value(key)?;
+				if binding.address.attribute().is_some() {
+					return self.bind_attribute(
+						binding,
+						key,
+						element.unwrap_or(key),
+					);
+				}
 				let target = match (binding.address.entity(), element) {
 					(Some(name), _) => self.place(name)?,
 					(None, Some(element)) => {
@@ -132,6 +149,9 @@ impl Lowering<'_> {
 				let field = self.resource_ref(binding)?;
 				self.insert(&key, &field)
 			}
+			BindingSource::Comp if binding.address.attribute().is_some() => {
+				self.bind_attribute(binding, &key, site)
+			}
 			BindingSource::Comp => {
 				let target = match binding.address.entity() {
 					Some(name) => self.place(name)?,
@@ -143,6 +163,77 @@ impl Lowering<'_> {
 				})
 			}
 		}
+	}
+
+	/// Bind the entity keyed `key` to the attribute `binding` names, on
+	/// `this` where it names no place.
+	fn bind_attribute(
+		&mut self,
+		binding: &BindingExpr,
+		key: &EntityKey,
+		this: &EntityKey,
+	) -> Result {
+		let address = binding.address.clone();
+		let owner = match address.entity() {
+			None => this.clone(),
+			Some(name) => match ReservedRef::parse(name.as_str()) {
+				None => name.clone(),
+				Some(ReservedRef::BuildRoot | ReservedRef::SnippetRoot) => {
+					self.root.clone()
+				}
+				Some(ReservedRef::PageRoot | ReservedRef::Router) => bevybail!(
+					"`@comp:{address}` names an attribute of `{name}`, and a \
+					 binding takes one its own document writes"
+				),
+			},
+		};
+		self.attribute_bindings.push(AttributeBinding {
+			key: key.clone(),
+			owner,
+			address,
+		});
+		Ok(())
+	}
+
+	/// Resolve every binding to an attribute, the whole [`Value`] of the
+	/// attribute's own entity.
+	///
+	/// # Errors
+	/// Errors at a binding to an attribute the document never writes, or to
+	/// the one it is the value of.
+	pub fn bind_attributes(&mut self) -> Result {
+		for AttributeBinding {
+			key,
+			owner,
+			address,
+		} in core::mem::take(&mut self.attribute_bindings)
+		{
+			let target = address
+				.attribute()
+				.as_ref()
+				.and_then(|name| self.body.attribute(&owner, name))
+				.ok_or_else(|| {
+					bevyhow!(
+						"`@comp:{address}` names an attribute its document \
+						 never writes, a component's field is `Type.field`"
+					)
+				})
+				.and_then(|target| match target == key {
+					true => Err(bevyhow!(
+						"`@comp:{address}` binds an attribute to itself"
+					)),
+					false => target.xok(),
+				})
+				.map_err(|error| match self.spans.get(&key) {
+					Some(span) => SourceError::at(error, span.start as usize),
+					None => error,
+				})?;
+			self.insert_linked(&key, |keys| {
+				ReflectFieldRef::new(DefId::of::<Value>(), "")
+					.with_target(keys.entity(target))
+			})?;
+		}
+		Ok(())
 	}
 
 	/// The def id of the resource or component an `@res` or `@comp` binding
@@ -223,6 +314,136 @@ impl Lowering<'_> {
 		match self.entity(key).contains_typed::<Value>() {
 			true => Ok(()),
 			false => self.insert(key, &Value::default()),
+		}
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+
+	fn world() -> World { (ScenePlugin, DocumentPlugin).into_world() }
+
+	/// The sole element tagged `tag`.
+	fn element(world: &mut World, tag: &str) -> Entity {
+		world
+			.query::<(Entity, &Element)>()
+			.iter(world)
+			.find(|(_, element)| element.tag() == tag)
+			.map(|(entity, _)| entity)
+			.unwrap()
+	}
+
+	fn attribute(world: &mut World, tag: &str, name: &str) -> Value {
+		let element = element(world, tag);
+		let attribute = Attribute::find(world, element, name).unwrap();
+		world.get::<Value>(attribute).unwrap().clone()
+	}
+
+	/// An attribute is bound wherever its element is written, and followed
+	/// both ways.
+	#[beet_core::test]
+	fn binds_an_attribute_both_ways() {
+		for markup in [
+			r#"<svg><rect bx:ref="bottom" fill="red"/><path stroke=@comp:bottom/@fill/></svg>"#,
+			// written later
+			r#"<svg><path stroke={@comp:bottom/@fill}/><rect bx:ref="bottom" fill="red"/></svg>"#,
+			// by the key markup mints
+			r#"<svg><rect fill="red"/><path stroke=@comp:0/rect.0/@fill/></svg>"#,
+		] {
+			let mut world = world();
+			BsxParser::spawn(&mut world, markup).unwrap();
+			world.update_local();
+			attribute(&mut world, "path", "stroke").xpect_eq(Value::str("red"));
+
+			let rect = element(&mut world, "rect");
+			Attribute::set(&mut world, rect, "fill", "blue");
+			world.update_local();
+			attribute(&mut world, "path", "stroke")
+				.xpect_eq(Value::str("blue"));
+
+			let path = element(&mut world, "path");
+			Attribute::set(&mut world, path, "stroke", "green");
+			world.update_local();
+			attribute(&mut world, "rect", "fill").xpect_eq(Value::str("green"));
+		}
+	}
+
+	/// With no place it is the element's own, and the reserved root's by name.
+	#[beet_core::test]
+	fn binds_an_attribute_of_this_element_and_the_root() {
+		let mut world = world();
+		BsxParser::spawn(
+			&mut world,
+			r#"<svg color="tan"><rect fill="red" stroke=@comp:@fill color=@comp:BuildRoot/@color/></svg>"#,
+		)
+		.unwrap();
+		world.update_local();
+		attribute(&mut world, "rect", "stroke").xpect_eq(Value::str("red"));
+		attribute(&mut world, "rect", "color").xpect_eq(Value::str("tan"));
+	}
+
+	/// Text shows an attribute, one itself bound to a document included.
+	#[beet_core::test]
+	fn text_follows_a_bound_attribute() {
+		let mut world = world();
+		BsxParser::spawn(
+			&mut world,
+			r#"<main {Document({tone:"red"})}><p>{@comp:swatch/@fill}</p><rect bx:ref="swatch" fill=@doc:tone/></main>"#,
+		)
+		.unwrap();
+		world.update_local();
+		world.update_local();
+		let paragraph = element(&mut world, "p");
+		let text = world.get::<Children>(paragraph).unwrap()[0];
+		world
+			.get::<Value>(text)
+			.unwrap()
+			.xpect_eq(Value::str("red"));
+	}
+
+	/// A prop bound to an attribute mirrors its value into the instance.
+	#[beet_core::test]
+	fn binds_a_prop_to_an_attribute() {
+		let body = BsxParser::body(
+			&world(),
+			r#"<main><rect bx:ref="swatch" fill="red"/><Instance document="./Card" props={{tone:@comp:swatch/@fill}}/></main>"#,
+		)
+		.unwrap();
+		body.entities[&EntityKey::parse("0/Instance.0/@tone").unwrap()]
+			.get(DefId::of::<ReflectFieldRef>().as_str())
+			.unwrap()
+			.xpect_eq(value!({
+				"component": "org.beet.core#value",
+				"field": "",
+				"target": { "Entity": "swatch/@fill" }
+			}));
+	}
+
+	#[beet_core::test]
+	fn refuses_an_attribute_never_written() {
+		for (markup, expected) in [
+			(
+				r#"<svg><rect bx:ref="bottom"/><path stroke=@comp:bottom/@fill/></svg>"#,
+				"`@comp:bottom/@fill` names an attribute its document never",
+			),
+			(
+				"<svg><path stroke=@comp:nowhere/@fill/></svg>",
+				"never writes",
+			),
+			// a text node has no attributes
+			(r#"<p class="a">{@comp:@class}</p>"#, "never writes"),
+			("<p class=@comp:@class/>", "to itself"),
+			(
+				"<p class=@comp:PageRoot/@class/>",
+				"its own document writes",
+			),
+		] {
+			BsxParser::spawn(&mut world(), markup)
+				.unwrap_err()
+				.to_string()
+				.xpect_contains(expected);
 		}
 	}
 }

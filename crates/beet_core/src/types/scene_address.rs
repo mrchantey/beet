@@ -1,18 +1,21 @@
-//! [`SceneAddress`]: a pointer below a record, to an entity, a component or a
-//! field, with one parser and one formatter for every surface that points.
+//! [`SceneAddress`]: a pointer below a record, to an entity, an attribute, a
+//! component or a field, with one parser and one formatter for every surface
+//! that points.
 use crate::prelude::*;
 
-/// A pointer below a record: a **place** (entity steps), a **component** and a
-/// **field**, each part present or absent by what is pointed at, and above
-/// them the scene a scoped address names.
+/// A pointer below a record: a **place** (entity steps), then a **component**
+/// and a **field**, or an **attribute**, each part present or absent by what
+/// is pointed at, and above them the scene a scoped address names.
 ///
 /// ```text
 /// address   = [ place "/" ] component [ "." field ]   ; into a component
+///           | [ place "/" ] attribute                  ; an element's attribute
 ///           | place                                    ; an entity
 ///           | field                                    ; into a value the root names
 /// place     = key ( ">" key )*
 /// component = a DefId, its fragment always written ("#main" for a main def),
 ///             or in source the type as markup names it, ie `Slider`
+/// attribute = "@" name                                 ; to the end of the text
 /// field     = segment ( "." segment )*                 ; a name, a data key or "[n]"
 /// scoped    = docpath "#" address
 /// ```
@@ -23,6 +26,12 @@ use crate::prelude::*;
 /// id's `#`, or after a type name. A step `>` enters the document an
 /// `Instance` shows.
 ///
+/// An attribute is named on its element, `bottom/@fill`, whether or not it is
+/// there. Markup keys an attribute's own entity by the same text, so a place
+/// ending in one is the attribute, unless a component of that entity follows.
+/// An attribute written twice is numbered as markup keys it, `@class.1` the
+/// second `class`, see [`SceneBody::attribute`].
+///
 /// ```
 /// # use beet_core::prelude::*;
 /// let text = "routes/index.md#0/Instance.0>0/org.beet.core#value.count";
@@ -31,6 +40,11 @@ use crate::prelude::*;
 /// address.def().unwrap().as_str().xpect_eq("org.beet.core#value");
 /// address.field().to_string().xpect_eq("count");
 /// address.to_string().xpect_eq(text);
+///
+/// let address =
+/// 	SceneAddress::parse("bottom/@fill", AddressRoot::Document).unwrap();
+/// address.entity().unwrap().as_str().xpect_eq("bottom");
+/// address.attribute().as_deref().xpect_eq(Some("fill"));
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Get)]
 pub struct SceneAddress {
@@ -41,6 +55,8 @@ pub struct SceneAddress {
 	place: Vec<EntityKey>,
 	/// The component pointed into, absent for an entity or a value's field.
 	component: Option<AddressComponent>,
+	/// The attribute named on the entity, never beside a component.
+	attribute: Option<SmolStr>,
 	/// The field within the component or value, empty for the whole of it.
 	field: FieldPath,
 }
@@ -66,18 +82,19 @@ pub enum AddressRoot {
 	/// `routes/guide.md#0/ul.0/li.1`.
 	Scene,
 	/// A document's entities, ie `@comp:`: `[place "/"] component ["."
-	/// field]`, the component a def id or a type name, or a place alone
-	/// when the part after the last `/` names neither, ie `0/#text.0`.
+	/// field]`, the component a def id or a type name, an attribute, or a
+	/// place alone when the part after the last `/` names none of them, ie
+	/// `0/#text.0`.
 	Document,
 	/// A document's entities where every component is a def id, what is
 	/// stored of one, ie a timeline's addresses: as [`Self::Scene`] with the
 	/// document already known, so a bare name is a place and never a type.
 	Compiled,
 	/// The world's resources, ie `@res:`: a component and an optional
-	/// field, no place.
+	/// field, no place and no attribute.
 	Resources,
 	/// A value its root already names (a record, props, a request param):
-	/// a field alone.
+	/// a field alone, where `@type` is a data key like any other.
 	Value,
 }
 
@@ -93,15 +110,19 @@ impl SceneAddress {
 				true => Err(reader.refuse("names no field")),
 				false => Self::of_field(reader.field(text)?).xok(),
 			},
-			AddressRoot::Resources => match text.contains('/') {
-				true => Err(reader.refuse(
-					"names a place, and a resource is no entity's, ie \
+			AddressRoot::Resources if text.contains('/') => Err(reader.refuse(
+				"names a place, and a resource is no entity's, ie \
 					 `Type.field`",
-				)),
-				false => reader.component(text, true)?.ok_or_else(|| {
+			)),
+			AddressRoot::Resources if text.starts_with('@') => {
+				Err(reader
+					.refuse("names an attribute, and a resource has none"))
+			}
+			AddressRoot::Resources => {
+				reader.component(text, true)?.ok_or_else(|| {
 					reader.refuse("names no resource, ie `Type.field`")
-				}),
-			},
+				})
+			}
 			AddressRoot::Document => reader.relative(text, true),
 			AddressRoot::Compiled => reader.relative(text, false),
 			AddressRoot::Scene => {
@@ -130,7 +151,16 @@ impl SceneAddress {
 		}
 	}
 
-	/// The address of the entity at the end of `steps`.
+	/// The address of the attribute `name` of this entity.
+	pub fn of_attribute(name: impl Into<SmolStr>) -> Self {
+		Self {
+			attribute: Some(name.into()),
+			..default()
+		}
+	}
+
+	/// The address of the entity at the end of `steps`, the attribute itself
+	/// where that entity is keyed as one, ie `0/p.0/@class`.
 	pub fn of_place<K: Into<EntityKey>>(
 		steps: impl IntoIterator<Item = K>,
 	) -> Self {
@@ -143,6 +173,15 @@ impl SceneAddress {
 		steps: impl IntoIterator<Item = K>,
 	) -> Self {
 		self.place = steps.into_iter().map(Into::into).collect();
+		if self.component.is_none()
+			&& self.attribute.is_none()
+			&& let Some((owner, name)) =
+				self.place.last().and_then(EntityKey::as_attribute)
+		{
+			self.place.pop();
+			self.place.push(owner);
+			self.attribute = Some(name);
+		}
 		self
 	}
 
@@ -159,7 +198,8 @@ impl SceneAddress {
 		self
 	}
 
-	/// The entity the place ends at, `None` for this entity.
+	/// The entity the place ends at, an attribute's element, `None` for this
+	/// entity.
 	pub fn entity(&self) -> Option<&EntityKey> { self.place.last() }
 
 	/// The component's def id, `None` for no component or one named as
@@ -185,10 +225,15 @@ impl core::fmt::Display for SceneAddress {
 			}
 			f.write_str(step.as_str())?;
 		}
+		if !self.place.is_empty()
+			&& (self.component.is_some() || self.attribute.is_some())
+		{
+			f.write_str("/")?;
+		}
+		if let Some(attribute) = &self.attribute {
+			write!(f, "@{attribute}")?;
+		}
 		if let Some(component) = &self.component {
-			if !self.place.is_empty() {
-				f.write_str("/")?;
-			}
 			write!(f, "{component}")?;
 			if !self.field.is_empty() {
 				f.write_str(".")?;
@@ -218,8 +263,11 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-	/// A component address with an optional place, or a place alone, a
-	/// component named as markup names it taken where `named`.
+	const ATTRIBUTE_STEP: &'static str =
+		"steps `>` into an attribute, which shows no document";
+
+	/// A component or an attribute with an optional place, or a place alone,
+	/// a component named as markup names it taken where `named`.
 	fn relative(&self, text: &str, named: bool) -> Result<SceneAddress> {
 		if text.is_empty() {
 			return Err(self.refuse("names nothing"));
@@ -228,14 +276,36 @@ impl Reader<'_> {
 			Some((place, tail)) => (Some(place), tail),
 			None => (None, text),
 		};
-		match self.component(tail, named)? {
-			Some(address) => match place {
-				Some(place) => address.with_place(self.place(place)?),
-				None => address,
-			},
-			None => SceneAddress::of_place(self.place(text)?),
+		let address = match tail.strip_prefix('@') {
+			Some(name) => Some(self.attribute(name)?),
+			None => self.component(tail, named)?,
+		};
+		match (address, place) {
+			(Some(address), Some(place)) => {
+				address.with_place(self.place(place)?)
+			}
+			(Some(address), None) => address,
+			(None, _) => SceneAddress::of_place(self.place(text)?),
 		}
 		.xok()
+	}
+
+	/// The attribute `name`, any name html allows one.
+	fn attribute(&self, name: &str) -> Result<SceneAddress> {
+		if name.is_empty() {
+			return Err(self.refuse("names no attribute, ie `@fill`"));
+		}
+		match name.chars().find(|ch| {
+			ch.is_whitespace()
+				|| ch.is_control()
+				|| matches!(ch, '"' | '\'' | '=' | '>')
+		}) {
+			Some('>') => Err(self.refuse(Self::ATTRIBUTE_STEP)),
+			Some(ch) => Err(self.refuse(format!(
+				"names the attribute `{name}`, which holds `{ch}`"
+			))),
+			None => SceneAddress::of_attribute(name).xok(),
+		}
 	}
 
 	/// The component and field `text` names, `None` when it names no
@@ -284,12 +354,25 @@ impl Reader<'_> {
 
 	/// The steps of a place, each a key, `>` between them.
 	fn place(&self, text: &str) -> Result<Vec<EntityKey>> {
-		text.split('>')
-			.map(|step| match step.is_empty() {
-				true => Err(self.refuse("has an empty place step")),
-				false => EntityKey::parse(step),
+		let steps = text
+			.split('>')
+			.map(|step| match step {
+				"" => Err(self.refuse("has an empty place step")),
+				step if step.starts_with('@') => Err(self.refuse(
+					"has a place starting with an attribute, which follows \
+					 its element, ie `bottom/@fill`",
+				)),
+				step => EntityKey::parse(step),
 			})
-			.collect()
+			.collect::<Result<Vec<_>>>()?;
+		match steps.split_last() {
+			Some((_, above))
+				if above.iter().any(|step| step.as_attribute().is_some()) =>
+			{
+				Err(self.refuse(Self::ATTRIBUTE_STEP))
+			}
+			_ => steps.xok(),
+		}
 	}
 
 	/// A field path, each segment a name, a data key or `[n]`.
@@ -477,6 +560,85 @@ mod test {
 					.with_place([key("leaf")])
 					.with_field(FieldPath::new(["primary"])),
 			);
+	}
+
+	/// Every root taking an attribute, the address built from its key or its
+	/// parts equal to the one parsed.
+	#[crate::test]
+	fn an_attribute() {
+		let scene = |address: SceneAddress, path: &str| {
+			address.with_scene(DocPath::parse(path).unwrap())
+		};
+		for (place, name) in [
+			("bottom", "fill"),
+			("0/svg.0/path.1", "stroke-width"),
+			("bottom", "xlink:href"),
+			("0/p.0", "class.1"),
+		] {
+			let text = format!("{place}/@{name}");
+			let expected =
+				SceneAddress::of_attribute(name).with_place([key(place)]);
+			SceneAddress::of_place([key(&text)]).xpect_eq(expected.clone());
+			for root in [AddressRoot::Document, AddressRoot::Compiled] {
+				round_trip(&text, root).xpect_eq(expected.clone());
+			}
+			round_trip(&format!("main.bsx#{text}"), AddressRoot::Scene)
+				.xpect_eq(scene(expected, "main.bsx"));
+		}
+		for root in [AddressRoot::Document, AddressRoot::Compiled] {
+			round_trip("@fill", root)
+				.xpect_eq(SceneAddress::of_attribute("fill"));
+		}
+		// inside the document an instance shows
+		round_trip("routes/index.md#0/Instance.0>0/@fill", AddressRoot::Scene)
+			.xpect_eq(scene(
+				SceneAddress::of_place([key("0/Instance.0"), key("0/@fill")]),
+				"routes/index.md",
+			))
+			.place()
+			.len()
+			.xpect_eq(2);
+	}
+
+	/// A component of the attribute's own entity keeps it as the place, and a
+	/// value has data keys, never attributes.
+	#[crate::test]
+	fn an_attribute_is_never_beside_a_component() {
+		let text = "0/p.0/@class/org.beet.core#value";
+		let expected = SceneAddress::of_component(def("org.beet.core#value"))
+			.with_place([key("0/p.0/@class")]);
+		for root in [AddressRoot::Document, AddressRoot::Compiled] {
+			round_trip(text, root).xpect_eq(expected.clone());
+		}
+		round_trip(&format!("main.bsx#{text}"), AddressRoot::Scene)
+			.attribute()
+			.is_none()
+			.xpect_true();
+		round_trip("@type", AddressRoot::Value)
+			.xpect_eq(SceneAddress::of_field(FieldPath::new(["@type"])));
+	}
+
+	#[crate::test]
+	fn refuses_a_malformed_attribute() {
+		for (text, expected) in [
+			("@", "names no attribute"),
+			("bottom/@", "names no attribute"),
+			("bottom/@fill>0", "into an attribute"),
+			("bottom/@fill>0/p.0", "into an attribute"),
+			("bottom/@on click", "holds ` `"),
+			("@fill/org.beet.core#value.x", "starting with an attribute"),
+			("0>@fill", "starting with an attribute"),
+		] {
+			for root in [AddressRoot::Document, AddressRoot::Compiled] {
+				err(text, root).xpect_contains(expected);
+			}
+			err(&format!("main.bsx#{text}"), AddressRoot::Scene)
+				.xpect_contains(expected);
+		}
+		err("@fill/Transform.scale", AddressRoot::Document)
+			.xpect_contains("starting with an attribute");
+		err("@fill", AddressRoot::Resources)
+			.xpect_contains("a resource has none");
 	}
 
 	#[crate::test]

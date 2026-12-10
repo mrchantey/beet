@@ -4,7 +4,7 @@
 //! ```json
 //! {
 //! 	"duration": "2s",
-//! 	"base": { "leaf/bevy.transform#transform.scale": { "value": [0, 0, 1] } },
+//! 	"base": { "leaf/org.beet.vnd.bevytransform#transform.scale": { "value": [0, 0, 1] } },
 //! 	"edits": [{ "at": "1s", "edits": [{ "change": { .. } }] }]
 //! }
 //! ```
@@ -233,7 +233,11 @@ mod test {
 				TimelineValue::Value(value!([0., 0.5, 1.])),
 			)
 			.insert_base(turn.clone(), TimelineValue::Angle(30.))
-			.insert_base(address("leaf"), None)
+			.insert_base(address("leaf/@fill"), None)
+			.insert_base(
+				address("@stroke-width"),
+				TimelineValue::Value(1.5.into()),
+			)
 			.push_change(
 				scale,
 				Segment::new(
@@ -296,7 +300,7 @@ mod test {
 		value
 			.field("base")
 			.unwrap()
-			.field("leaf")
+			.field("leaf/@fill")
 			.unwrap()
 			.xpect_eq(Value::str("absent"));
 	}

@@ -114,15 +114,7 @@ pub(super) fn attribute_of(
 	element: Entity,
 	key: &str,
 ) -> Entity {
-	world
-		.get::<Attributes>(element)
-		.into_iter()
-		.flat_map(|attributes| attributes.iter())
-		.find(|attribute| {
-			world
-				.get::<Attribute>(*attribute)
-				.is_some_and(|attribute| attribute.as_str() == key)
-		})
+	Attribute::find(world, element, key)
 		.unwrap_or_else(|| panic!("no `{key}` attribute"))
 }
 

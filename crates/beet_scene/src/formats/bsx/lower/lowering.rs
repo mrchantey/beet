@@ -1,5 +1,6 @@
 //! [`Lowering`]: the walk state, the keys it mints and the nodes that are no
 //! element.
+use super::binding::AttributeBinding;
 use super::binding::ReservedRef;
 use crate::body::KeySentinels;
 use crate::prelude::*;
@@ -33,7 +34,9 @@ pub(super) struct Lowering<'a> {
 	/// Every name a `bx:ref` declares.
 	refs: HashSet<SmolStr>,
 	/// The document's root key, what `BuildRoot` and `SnippetRoot` name.
-	root: EntityKey,
+	pub root: EntityKey,
+	/// Each `@comp` binding to an attribute, which may be written later.
+	pub attribute_bindings: Vec<AttributeBinding>,
 	/// Whether the markup lowers as written, resolving nothing.
 	plain: bool,
 }
@@ -68,6 +71,7 @@ impl<'a> Lowering<'a> {
 			spans: default(),
 			refs,
 			root: EntityKey::ROOT,
+			attribute_bindings: default(),
 			plain: false,
 		};
 		match (root, BsxNode::single_root(&nodes)) {
@@ -97,6 +101,7 @@ impl<'a> Lowering<'a> {
 				lowering.children(&nodes, &EntityKey::ROOT, None)?;
 			}
 		}
+		lowering.bind_attributes()?;
 		lowering.finish().xok()
 	}
 
@@ -113,6 +118,7 @@ impl<'a> Lowering<'a> {
 			spans: default(),
 			refs: default(),
 			root: EntityKey::ROOT,
+			attribute_bindings: default(),
 			plain: true,
 		};
 		lowering.push(EntityKey::ROOT, default(), &default())?;
@@ -385,21 +391,10 @@ impl Lowering<'_> {
 		components: EntityBody,
 		span: &SourceSpan,
 	) -> Result<EntityKey> {
-		let mut key = EntityKey::parse(&format!("{owner}/@{name}"))?;
-		// an attribute written twice, ie `class` once by hand and once by a
-		// directive, is two entities
-		let mut index = 0;
-		while self.body.entities.contains_key(&key) {
-			index += 1;
-			key = EntityKey::parse(&format!("{owner}/@{name}.{index}"))?;
+		let key = self.body.insert_attribute(owner, name, components)?;
+		if let Some(span) = span.get() {
+			self.spans.insert(key.clone(), span.clone());
 		}
-		let mut attribute = EntityBody::default();
-		attribute
-			.insert(DefId::of::<AttributeOf>().as_str(), owner.reference());
-		for (name, value) in Map::from(components) {
-			attribute.insert(name, value);
-		}
-		self.push(key.clone(), attribute, span)?;
 		key.xok()
 	}
 
