@@ -9,7 +9,7 @@
 //! native controls own their text, caret and IME, so the web composes the
 //! [`focus`](super::focus) model without this half.
 //!
-//! Text entry knows nothing about [`Document`](beet_core::prelude::Document)
+//! Text entry knows nothing about [`Record`](beet_core::prelude::Record)
 //! or [`FieldRef`](beet_core::prelude::FieldRef): it only writes
 //! `Changed<Value>` on the focused entity. The bidi sync chain carries that
 //! change into the document.

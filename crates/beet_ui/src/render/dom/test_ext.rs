@@ -13,7 +13,7 @@ pub(super) fn dom_app() -> App {
 	app.add_plugins((
 		MinimalPlugins,
 		TemplatePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		BsxDefaultsPlugin,
 		DomRenderPlugin,
 		DomInputPlugin,
@@ -36,7 +36,7 @@ pub(super) fn build(
 pub(super) fn set_document(app: &mut App, host: Entity, value: Value) {
 	app.world_mut()
 		.entity_mut(host)
-		.insert(Document::new(value));
+		.insert(Record::inline(value));
 }
 
 /// A fresh container in the document body, so selection and focus behave as
@@ -159,8 +159,8 @@ pub(super) fn html_element(
 /// The field at `path` of the document on `host`.
 pub(super) fn field(world: &World, host: Entity, path: &str) -> Value {
 	world
-		.get::<Document>(host)
+		.get::<Record>(host)
 		.expect("the host holds the document")
-		.get_field::<Value>(&FieldPath::parse(path))
+		.read_field::<Value>(&FieldPath::parse(path))
 		.unwrap_or_default()
 }

@@ -20,7 +20,7 @@ async fn main() -> Result {
 	let mut world = AsyncPlugin::world();
 
 	// the host owns the document the actor mutates
-	let host = world.spawn(Document::default()).id();
+	let host = world.spawn(Record::default()).id();
 
 	// the actor drives mutations on the host's `todos` field
 	let actor = world
@@ -70,9 +70,9 @@ async fn main() -> Result {
 fn log_state(label: &str, world: &World, host: Entity) -> Result {
 	let value = world
 		.entity(host)
-		.get::<Document>()
+		.get::<Record>()
 		.ok_or_else(|| bevyhow!("missing Document on host"))?
-		.get_field_ref(&[FieldSegment::key("todos")])?;
+		.field_ref(&[FieldSegment::key("todos")])?;
 	info!("{label}: {value}");
 	Ok(())
 }

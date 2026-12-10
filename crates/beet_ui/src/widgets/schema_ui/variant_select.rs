@@ -85,7 +85,7 @@ impl VariantSelect {
 		&self,
 		entity: Entity,
 		value: &Value,
-		docs: &mut DocumentQuery,
+		docs: &mut RecordQuery,
 	) -> Result {
 		let Ok(chosen) = value.as_str() else {
 			return OK;
@@ -130,7 +130,7 @@ pub(in crate::widgets) fn write_selected_variant(
 		(Entity, &VariantSelect, &Value, Option<&WritePolicy>),
 		(Changed<Value>, Without<WriteHeld>),
 	>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 ) -> Result {
 	for (entity, select, value, policy) in selects.iter() {
 		if policy == Some(&WritePolicy::Action) {

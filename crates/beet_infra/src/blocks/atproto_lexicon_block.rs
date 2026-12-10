@@ -393,8 +393,8 @@ mod test {
 	/// The block authors from markup, its account named by `bx:ref`.
 	#[beet_core::test]
 	fn spawns_by_tag() {
-		let mut world = (AsyncPlugin, ScenePlugin, DocumentPlugin, InfraPlugin)
-			.into_world();
+		let mut world =
+			(AsyncPlugin, ScenePlugin, RecordPlugin, InfraPlugin).into_world();
 		BsxParser::spawn(
 			&mut world,
 			&format!(

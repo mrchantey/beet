@@ -235,7 +235,7 @@ pub(super) fn child_field(
 	segment: impl Into<FieldSegment>,
 ) -> FieldRef {
 	FieldRef {
-		document: field.document.clone(),
+		record: field.record.clone(),
 		field_path: field.field_path.with_pushed(segment),
 		on_missing: default(),
 	}

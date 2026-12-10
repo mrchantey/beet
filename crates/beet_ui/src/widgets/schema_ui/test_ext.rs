@@ -53,7 +53,7 @@ fn build_form_at(
 		})
 		.unwrap()
 		.id();
-	world.entity_mut(root).insert(Document::new(document));
+	world.entity_mut(root).insert(Record::inline(document));
 	settle_world(&mut world);
 	(world, root)
 }
@@ -64,7 +64,7 @@ pub(in crate::widgets) fn document_of(
 	world: &mut World,
 	entity: Entity,
 ) -> Value {
-	world.entity(entity).get::<Document>().unwrap().0.clone()
+	world.entity(entity).get::<Record>().unwrap().value.clone()
 }
 
 /// The generated control bound to `path`, ie the leaf a form emitted for it.

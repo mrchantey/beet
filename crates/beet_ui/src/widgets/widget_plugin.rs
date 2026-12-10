@@ -85,14 +85,14 @@ pub(crate) fn widget_plugin(app: &mut App) {
 	// ...and the value-driven twin, for the controls a schema alone does not
 	// decide: a list's rows, a map's entries, an enum's payload. A generation
 	// of the document's own shape reconciles inside the sync pass, between the
-	// read path and the write-back (see `DocumentSyncSet::Rebuild`).
+	// read path and the write-back (see `RecordSyncSet::Rebuild`).
 	app.add_systems(
-		DocumentSync,
+		RecordSync,
 		super::schema_ui::value_rebuild::rebuild_value_widgets
-			.in_set(DocumentSyncSet::Rebuild),
+			.in_set(RecordSyncSet::Rebuild),
 	);
 	// a schema editor commits every change of the schema document it names
-	// against the state document it sits in, the one transaction an edit rides;
+	// against the data document it sits in, the one transaction an edit rides;
 	// the commit evolves data off a task, so the plugin that registers it
 	// declares the bridge that carries it
 	app.install_types::<AsyncPlugin>()

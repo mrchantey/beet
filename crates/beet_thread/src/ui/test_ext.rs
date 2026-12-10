@@ -25,7 +25,7 @@ pub(crate) fn render_app() -> App {
 	app.add_plugins((
 		MinimalPlugins,
 		TemplatePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		CharcellPlugin,
 		RealtimeParsePlugin,
 		PageHostPlugin,

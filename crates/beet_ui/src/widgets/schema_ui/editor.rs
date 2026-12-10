@@ -12,22 +12,22 @@
 //!
 //! What survives is the **transaction**. A schema edit changes what existing
 //! data must satisfy, so every change of the schema document is committed
-//! against the state document it describes through
+//! against the data document it describes through
 //! [`TypedDocument::commit_schema`], which evolves the pair together or
 //! neither. A refused commit reverts the schema document to what was last
 //! committed, snapping the control that asked back, and lands its reason in
-//! the editor's error line, which is where item 21's "add a default"
-//! conversation happens.
+//! the editor's error line, which is where the author is asked for the
+//! default a new required field needs.
 use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// An editor for a *schema* document: a generated form over the meta-schema,
 /// bound to that document, with the transactional commit behind every edit.
 ///
-/// Name the schema document with a [`DocRef`], exactly as any foreign document
+/// Name the schema document with a [`RecordRef`], exactly as any foreign document
 /// is named; the **data** document the schema describes is the one the editor
 /// is mounted in, and each edit evolves the pair together, backfilling every
-/// existing row (item 21) or refusing and touching neither.
+/// existing row or refusing and touching neither.
 ///
 /// Every schema edit is expressible, because the form is generated from the
 /// meta-schema rather than from a curated set of operations: adding a field is
@@ -41,14 +41,14 @@ use beet_core::prelude::*;
 /// ```rsx
 /// <div {data.bundle()}>
 ///   <Fragment bx:ref="schema" {schema.bundle()}/>
-///   <SchemaEditor {DocRef($schema)}/>
+///   <SchemaEditor {RecordRef($schema)}/>
 /// </div>
 /// ```
 #[template]
 pub fn SchemaEditor() -> impl Bundle {
 	rsx! {
 		<div {SchemaEditorRoot::default()}>
-			// the form binds the schema document through the editor's `DocRef`,
+			// the form binds the schema document through the editor's `RecordRef`,
 			// so the generated controls edit it directly, per their policies
 			<DynamicForm schema={ValueSchema::meta()}/>
 			// the `.error-text` rule directly rather than `ErrorText`, whose
@@ -65,7 +65,7 @@ pub fn SchemaEditor() -> impl Bundle {
 ///
 /// Item 11's opt-in, as a component rather than a feature: a scene that wants no
 /// schema editing simply does not author this, and one that does gets the
-/// toggle, the editor and the whole commit path with one tag. The `DocRef`
+/// toggle, the editor and the whole commit path with one tag. The `RecordRef`
 /// naming the schema document rides this tag, since the editor resolves it by
 /// ancestor walk.
 ///
@@ -76,7 +76,7 @@ pub fn SchemaEditor() -> impl Bundle {
 /// ```rsx
 /// <div {data.bundle()}>
 ///   <Fragment bx:ref="schema" {schema.bundle()}/>
-///   <ToggleSchemaEditor {DocRef($schema)}/>
+///   <ToggleSchemaEditor {RecordRef($schema)}/>
 /// </div>
 /// ```
 #[template]
@@ -113,19 +113,19 @@ pub(in crate::widgets) struct SchemaEditorRoot {
 #[derive(Component)]
 pub(in crate::widgets) struct ErrorLine;
 
-/// System: commit each changed schema document against the state document its
+/// System: commit each changed schema document against the data document its
 /// editor is mounted in, one commit in flight per editor.
 ///
 /// Resolution is structural: the schema document is the one the editor's
-/// [`DocRef`] names, and the state document is the nearest document above the
-/// editor (item 87's three-document resolution, less the draft). A schema
-/// document that has not arrived yet leaves the editor waiting rather than
-/// reporting, since a store read lands frames after the tree is built.
+/// [`RecordRef`] names, and the data document's is the nearest record above
+/// the editor. A schema document that has not arrived yet leaves the editor
+/// waiting rather than reporting, since a store read lands frames after the
+/// tree is built.
 pub(in crate::widgets) fn commit_schema_edits(
 	mut editors: Query<(Entity, &mut SchemaEditorRoot)>,
-	doc_refs: AncestorQuery<&DocRef>,
-	documents: Query<Ref<Document>>,
-	resolver: DocumentResolver,
+	doc_refs: AncestorQuery<&RecordRef>,
+	documents: Query<Ref<Record>>,
+	resolver: RecordResolver,
 	children: Query<&Children>,
 	error_lines: Query<(), With<ErrorLine>>,
 	commands: AsyncCommands,
@@ -134,34 +134,32 @@ pub(in crate::widgets) fn commit_schema_edits(
 		let Ok(editor) = doc_refs.get_entity(root) else {
 			continue;
 		};
-		let schema_doc = doc_refs.get(root)?.document();
+		let schema_doc = doc_refs.get(root)?.record();
 		let Ok(document) = documents.get(schema_doc) else {
 			continue;
 		};
 		// the first sighting is the baseline, not an edit
 		let Some(committed) = &state.committed else {
-			state.committed = Some(document.0.clone());
+			state.committed = Some(document.value.clone());
 			continue;
 		};
 		if state.in_flight
 			|| !(document.is_changed() || state.is_changed())
-			|| document.0 == *committed
+			|| document.value == *committed
 		{
 			continue;
 		}
-		let (base, next) = (committed.clone(), document.0.clone());
+		let (base, next) = (committed.clone(), document.value.clone());
 		state.in_flight = true;
-		// the state document is the one the editor sits in, resolved from
-		// above the editor's own `DocRef` so the walk does not end at the
+		// the data document is the one the editor sits in, resolved from
+		// above the editor's own `RecordRef` so the walk does not end at the
 		// schema document it names
-		let data_doc = resolver.entity_above(editor, &DocumentPath::Ancestor);
+		let data_doc = resolver.entity_above(editor, &RecordPath::Ancestor);
 		let error_line = children
 			.iter_descendants(root)
 			.find(|entity| error_lines.contains(*entity));
-		// off a task, never inline: item 20 makes `OnMissing::Computed` an
-		// async js script, so evolving data is genuinely async, and blocking
-		// the world on it would freeze every other binding and deadlock the
-		// thread the script needs.
+		// off a task, never inline: evolving data is async, and blocking the
+		// world on it would freeze every other binding
 		commands.run(async move |world| {
 			let outcome = commit(&world, data_doc, &base, &next).await;
 			finish(&world, root, schema_doc, error_line, base, next, outcome)
@@ -171,16 +169,15 @@ pub(in crate::widgets) fn commit_schema_edits(
 	OK
 }
 
-/// The commit itself, across two exclusive world hops: read the state document
+/// The commit itself, across two exclusive world hops: read the data document
 /// out, evolve it under `next` against `base`, then write it back and publish
 /// the new schema so every subtree generated from it rebuilds. The schema
 /// document already holds `next`, so only the data moves here.
 ///
 /// The registry is *cloned* into the task rather than borrowed, because no world
 /// borrow may be held across the evolution's awaits. The gap between the hops is
-/// the one window in which a concurrent write to the state document would be
-/// lost; multi-writer arbitration is the workstream item 15 parks, and until it
-/// lands the editor is the only writer of a schema.
+/// the one window in which a concurrent write to the data document would be
+/// lost, so the editor is the only writer of a schema.
 async fn commit(
 	world: &AsyncWorld,
 	data_doc: Entity,
@@ -220,7 +217,7 @@ async fn commit(
 
 	data.commit_schema(
 		SchemaResolver::default().with_schemas(&registry),
-		"the state document",
+		"the data document",
 		&mut declaration,
 		next.clone(),
 	)
@@ -228,10 +225,11 @@ async fn commit(
 
 	world
 		.with(move |world: &mut World| {
-			*world.get_mut::<Document>(data_doc).ok_or_else(|| {
-				bevyhow!("the state document was despawned")
-			})? = Document::new(data.value);
-			// the state document's own declaration moves only when the commit
+			*world
+				.get_mut::<Record>(data_doc)
+				.ok_or_else(|| bevyhow!("the data document was despawned"))? =
+				Record::inline(data.value);
+			// the data document's own declaration moves only when the commit
 			// moved it, ie when it inlined exactly what the schema document held
 			if world
 				.get::<DocumentSchema>(data_doc)
@@ -282,10 +280,9 @@ async fn finish(
 	world
 		.with(move |world: &mut World| -> Result {
 			if !message.is_empty()
-				&& let Some(mut document) =
-					world.get_mut::<Document>(schema_doc)
+				&& let Some(mut document) = world.get_mut::<Record>(schema_doc)
 			{
-				document.set_if_neq(Document::new(committed.clone()));
+				document.set_if_neq(Record::inline(committed.clone()));
 			}
 			if let Some(mut state) = world.get_mut::<SchemaEditorRoot>(root) {
 				state.committed = Some(committed);
@@ -304,7 +301,7 @@ async fn finish(
 /// trace that follows it.
 ///
 /// [`BevyError`]'s `Display` writes the message and then its backtrace, which
-/// is a developer's artifact — a person told to add a default does not need the
+/// is a developer's artifact: a person told to add a default does not need the
 /// crate path and line number of the check that refused them.
 fn commit_message(error: BevyError) -> String {
 	error
@@ -317,15 +314,14 @@ fn commit_message(error: BevyError) -> String {
 
 /// A document's value, or a message naming the role of the entity that has none.
 ///
-/// The loud half of item 27: the editor is mounted in an entity declared to
-/// *be* a document, so one that answers none is an error rather than a
-/// fallback.
+/// The editor is mounted in an entity declared to *be* a record, so one that
+/// answers none is an error rather than a fallback.
 fn document_value(world: &World, entity: Entity, role: &str) -> Result<Value> {
 	world
-		.get::<Document>(entity)
-		.map(|document| document.0.clone())
+		.get::<Record>(entity)
+		.map(|document| document.value.clone())
 		.ok_or_else(|| {
-			bevyhow!("the schema editor\'s {role} entity holds no document")
+			bevyhow!("the schema editor's {role} entity holds no record")
 		})
 }
 
@@ -349,7 +345,7 @@ mod test {
 		NamedFieldSchema::new("label", ValueSchema::String(default()))
 	}
 
-	/// The todo scene's shape, settled: a state document of rows composing the
+	/// The todo scene's shape, settled: a data document of rows composing the
 	/// row schema by reference, a schema document holding that row schema, a
 	/// view generated from it, and an editor pointed at it.
 	async fn app() -> (World, Entity, Entity) {
@@ -382,13 +378,13 @@ mod test {
 						})}
 						field={FieldRef::new("items")}
 					/>
-					<SchemaEditor {DocRef(schema_doc)}/>
+					<SchemaEditor {RecordRef(schema_doc)}/>
 				</div>
 			})
 			.unwrap()
 			.id();
 		world.entity_mut(data_doc).insert((
-			Document::new(value!({ "items": [{ "label": "buy milk" }] })),
+			Record::inline(value!({ "items": [{ "label": "buy milk" }] })),
 			DocumentSchema::new(ValueSchema::Struct(StructSchema {
 				name: None,
 				description: None,
@@ -420,9 +416,9 @@ mod test {
 	async fn edit(world: &mut World, schema_doc: Entity, schema: &ValueSchema) {
 		world
 			.entity_mut(schema_doc)
-			.get_mut::<Document>()
+			.get_mut::<Record>()
 			.unwrap()
-			.0 = Value::from_serde(schema).unwrap();
+			.value = Value::from_serde(schema).unwrap();
 		settle(world).await;
 	}
 
@@ -447,8 +443,8 @@ mod test {
 			.unwrap()
 	}
 
-	/// `label` plus a required bool field with a value for existing rows, ie
-	/// item 3's edit expressed as the schema it produces.
+	/// `label` plus a required bool field with a value for existing rows, the
+	/// difficulty edit expressed as the schema it produces.
 	fn with_difficulty(on_missing: Option<OnMissing>) -> ValueSchema {
 		let mut field = NamedFieldSchema::new(
 			"is_really_difficult",

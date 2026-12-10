@@ -2583,7 +2583,7 @@ pub(super) mod test {
 				"todos/main.bsx",
 				r#"<Instance document="./Counter.bsx"/><Instance document="./Card.bsx" props={{title:"x"}}/>"#,
 			),
-			("todos/Counter.bsx", "<p>{$doc:count=0}</p>"),
+			("todos/Counter.bsx", "<p>{$record:count=0}</p>"),
 			("todos/Card.bsx", CARD),
 			("todos/Static.bsx", "<p>still</p>"),
 		])

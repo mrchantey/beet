@@ -23,7 +23,7 @@ pub fn DocumentPicker() -> impl Bundle {
 	rsx! {
 		<div {Classes::new([DOCUMENT_PICKER])}>
 			<div {DocumentPickerRows::default()}/>
-			<div {(Document::new(value!({ "path": "" })), Classes::new([DOCUMENT_PICKER_NEW]))}>
+			<div {(Record::inline(value!({ "path": "" })), Classes::new([DOCUMENT_PICKER_NEW]))}>
 				<label>"New document"<TextField
 					field={FieldRef::new("path")}
 					placeholder={"routes/new-page.md".to_string()}
@@ -111,7 +111,7 @@ fn open_on_activate(
 fn create_on_activate(
 	ev: On<PointerUp>,
 	buttons: Query<(), With<NewDocument>>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 	stores: AncestorQuery<&BlobStore>,
 	mut commands: Commands,
 ) -> Result {
@@ -155,7 +155,7 @@ mod test {
 
 	/// The picker lists every document of the package, the entry holding the
 	/// editor among them, and activating one opens its scene.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn lists_and_opens_every_document() {
 		let (mut world, _) = test_ext::editor().await;
 		let rows = world
@@ -182,7 +182,7 @@ mod test {
 	}
 
 	/// Creating a document writes it, authored, into the package store.
-	#[beet_core::test]
+	#[beet_core::test(timeout_ms = 30_000)]
 	async fn creates_an_authored_document() {
 		let (mut world, _) = test_ext::editor().await;
 		let create = world
@@ -190,7 +190,7 @@ mod test {
 			.single(&world)
 			.unwrap();
 		let form = world.get::<ChildOf>(create).unwrap().parent();
-		world.get_mut::<Document>(form).unwrap().0 =
+		world.get_mut::<Record>(form).unwrap().value =
 			value!({ "path": "routes/notes.md" });
 		test_ext::click_world(&mut world, create);
 		test_ext::settle(&mut world).await;

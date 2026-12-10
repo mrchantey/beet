@@ -3,7 +3,7 @@
 //! A hand-written cursor over the value surface, beet's own grammar inspired by
 //! bevy's `bsn!`: scalars, named-field structs, lists, and enums (unit, tuple
 //! and struct variants), plus `$scheme:address` references, an entity
-//! (`$entity:name`) or a reactive binding ([`BindingExpr`], ie `$doc:count`).
+//! (`$entity:name`) or a reactive binding ([`BindingExpr`], ie `$record:count`).
 //! Position decides which entry point is called:
 //! [`parse_value_expr`] for attribute-value and text position, [`parse_spread`]
 //! for bare-child position. Both share the literal grammar ([`parse_literal`]).
@@ -37,7 +37,7 @@ impl ValueExpr {
 enum Reference {
 	/// `$entity:name`, the entity a `bx:ref` names.
 	Entity(SmolStr),
-	/// A reactive binding, ie `$doc:count` or `$entity:slider/Slider.value`.
+	/// A reactive binding, ie `$record:count` or `$entity:slider/Slider.value`.
 	Binding(BindingExpr),
 }
 
@@ -110,7 +110,7 @@ pub(crate) fn parse_literal(cursor: &mut Cursor) -> Result<DataLiteral> {
 		}
 		Some('@') => bevybail!(
 			"unexpected `@` in value: a reference is `$scheme:address`, ie \
-			 `$doc:count` or `$entity:name`, and `@` names an attribute in one, \
+			 `$record:count` or `$entity:name`, and `@` names an attribute in one, \
 			 ie `$entity:name/@fill`"
 		),
 		other => bevybail!("unexpected character in value: {other:?}"),
@@ -120,22 +120,22 @@ pub(crate) fn parse_literal(cursor: &mut Cursor) -> Result<DataLiteral> {
 /// Parse a `$scheme:address init?` reference, the address a [`SceneAddress`]
 /// relative to the scheme's root: on `$entity` a bare name or a place alone
 /// names the entity, a component and field or an attribute binds it; a component and field on
-/// `$res`; a field alone on `$doc` and `$prop`, the whole value when bare.
+/// `$res`; a field alone on `$record` and `$prop`, the whole value when bare.
 fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 	cursor.eat("$");
 	let scheme = cursor.take_while(|ch| ch.is_alphanumeric());
 	let (source, root) = match scheme {
-		"doc" => (BindingSource::Doc, AddressRoot::Value),
+		"record" => (BindingSource::Record, AddressRoot::Value),
 		"prop" => (BindingSource::Prop, AddressRoot::Value),
 		"res" => (BindingSource::Res, AddressRoot::Resources),
 		"entity" => (BindingSource::Entity, AddressRoot::Entities),
 		other => bevybail!(
-			"unknown reference scheme `${other}`, expected `entity`, `doc`, \
-			 `prop` or `res`, ie `$entity:name` or `$doc:count`"
+			"unknown reference scheme `${other}`, expected `entity`, `record`, \
+			 `prop` or `res`, ie `$entity:name` or `$record:count`"
 		),
 	};
 	if !cursor.eat(":") {
-		// a bare `$prop` or `$doc` binds the whole value, the empty path, so
+		// a bare `$prop` or `$record` binds the whole value, the empty path, so
 		// what follows it ends the expression
 		let ends = cursor
 			.rest()
@@ -160,7 +160,7 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 		&& !written.contains(['/', '.', '#', '@', '>', '['])
 	{
 		if cursor.peek() == Some('=') {
-			bevybail!("an `=init` is only valid on a `$doc` binding");
+			bevybail!("an `=init` is only valid on a `$record` binding");
 		}
 		return Reference::Entity(written.into()).xok();
 	}
@@ -171,10 +171,10 @@ fn parse_reference(cursor: &mut Cursor) -> Result<Reference> {
 			 reaches into the scene an instance shows"
 		);
 	}
-	// an optional `=literal` initializer, `$doc` only.
+	// an optional `=literal` initializer, `$record` only.
 	let init = if cursor.peek() == Some('=') {
-		if source != BindingSource::Doc {
-			bevybail!("an `=init` is only valid on a `$doc` binding");
+		if source != BindingSource::Record {
+			bevybail!("an `=init` is only valid on a `$record` binding");
 		}
 		cursor.bump();
 		Some(parse_literal(cursor)?)
@@ -465,18 +465,18 @@ mod test {
 
 	#[crate::test]
 	fn doc_binding() {
-		let parsed = binding("$doc:count");
-		parsed.source.xpect_eq(BindingSource::Doc);
+		let parsed = binding("$record:count");
+		parsed.source.xpect_eq(BindingSource::Record);
 		parsed
 			.address
 			.xpect_eq(SceneAddress::of_field(FieldPath::new(["count"])));
 		parsed.init.xpect_eq(None);
-		address("$doc:rows.[0].name").xpect_eq("rows.[0].name");
+		address("$record:rows.[0].name").xpect_eq("rows.[0].name");
 	}
 
 	#[crate::test]
 	fn doc_binding_with_init() {
-		let parsed = binding("$doc:user.name=\"x\"");
+		let parsed = binding("$record:user.name=\"x\"");
 		parsed.address.to_string().xpect_eq("user.name");
 		parsed
 			.init
@@ -530,7 +530,7 @@ mod test {
 		);
 		address("$entity:@fill").xpect_eq("@fill");
 		// a data key, since a value has no attributes
-		address("$doc:@type").xpect_eq("@type");
+		address("$record:@type").xpect_eq("@type");
 	}
 
 	#[crate::test]
@@ -549,7 +549,7 @@ mod test {
 	#[crate::test]
 	fn bare_bindings_read_the_whole_value() {
 		for (input, source) in
-			[("$prop", BindingSource::Prop), ("$doc", BindingSource::Doc)]
+			[("$prop", BindingSource::Prop), ("$record", BindingSource::Record)]
 		{
 			let parsed = binding(input);
 			parsed.source.xpect_eq(source);
@@ -575,13 +575,13 @@ mod test {
 	fn reference_errors() {
 		parse_err("$bogus:x").xpect_contains("unknown reference scheme");
 		parse_err("@doc:x").xpect_contains("a reference is `$scheme:address`");
-		parse_err("$doc count").xpect_contains("expected `:`");
+		parse_err("$record count").xpect_contains("expected `:`");
 		parse_err("$entity:").xpect_contains("names nothing");
-		parse_err("$res:Type.field=1").xpect_contains("only valid on a `$doc`");
-		parse_err("$entity:slider=1").xpect_contains("only valid on a `$doc`");
+		parse_err("$res:Type.field=1").xpect_contains("only valid on a `$record`");
+		parse_err("$entity:slider=1").xpect_contains("only valid on a `$record`");
 		parse_err("$res:a/Type.field").xpect_contains("names a place");
 		parse_err("$entity:card>0/Bar.boo").xpect_contains("takes a step `>`");
-		parse_err("$doc:a..b").xpect_contains("empty field segment");
+		parse_err("$record:a..b").xpect_contains("empty field segment");
 		parse_spread(&mut Cursor::new("(Bar, $entity:slider)"))
 			.unwrap_err()
 			.to_string()

@@ -1,12 +1,12 @@
 use crate::prelude::*;
 use bevy::reflect::Typed;
 
-/// `org.beet.core#documentSchema`: the shape of a [`Document`](super::Document),
+/// `org.beet.core#documentSchema`: the shape of a [`Record`](super::Record),
 /// on the entity holding it and, for a document declaring fields, on its
 /// scene meta, hoisted at compile from its field components
 /// ([`U8Field`], [`GroupField`], ..).
 ///
-/// Paired with a `Document` on the same entity, it lets field writes be
+/// Paired with a `Record` on the same entity, it lets field writes be
 /// type-checked. A field's schema is derived by walking the document schema
 /// with the field's [`FieldPath`]. When absent, writes are untyped.
 ///

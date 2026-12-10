@@ -274,9 +274,13 @@ mod test {
 	/// through the resolved store yields, beside its package declaration, a
 	/// command dispatcher whose `serve` route carries a markup-declared
 	/// `<HttpServer>` over the site's router, plus the routes it names,
-	/// `<Status/>` among them.
+	/// `<Status/>` among them, its pages cacheable at the edge.
+	///
+	/// The one case building the example: a build compiles its directory and
+	/// retires the blobs its own record no longer names, which a concurrent
+	/// one's world may still be reading.
 	#[beet::test]
-	async fn entry_declares_server_and_app_routes() {
+	async fn the_example_entry_serves_its_pages() {
 		let mut world = render_world();
 		let (root, router) = build_example(&mut world).await;
 		// a child of the root dispatches commands, and the markup `<HttpServer>`
@@ -295,16 +299,10 @@ mod test {
 			.unwrap()
 			.find(&["status"])
 			.xpect_some();
-	}
-
-	/// The deployed example sits behind an edge that caches what the origin's
-	/// `Cache-Control` allows, and a sync purges it: a page carries the
-	/// edge-cacheable html policy, never the edge's own default, which a
-	/// purge-free sync once left serving the old pages for hours.
-	#[beet::test]
-	async fn pages_carry_the_edge_cache_policy() {
-		let mut world = render_world();
-		let (_, router) = build_example(&mut world).await;
+		// the deployed example sits behind an edge that caches what the
+		// origin's `Cache-Control` allows, and a sync purges it: a page carries
+		// the edge-cacheable html policy, never the edge's own default, which a
+		// purge-free sync once left serving the old pages for hours
 		world
 			.entity_mut(router)
 			.exchange(

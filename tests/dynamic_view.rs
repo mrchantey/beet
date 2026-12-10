@@ -68,8 +68,10 @@ async fn browser() -> BrowserHost {
 /// example rewrites them, so an assertion naming "buy milk" fails on any tree
 /// where someone has used the todo list.
 async fn seeded_label(host: &impl SurfaceHost, row: usize) -> String {
-	Document::new(host.stored(TODOS).await.value)
-		.get_field(&[FieldSegment::index(row), "label".into()])
+	host.stored(TODOS)
+		.await
+		.value
+		.read_field(&[FieldSegment::index(row), "label".into()])
 		.unwrap()
 }
 
@@ -98,7 +100,7 @@ async fn an_edit_reaches_the_view_and_survives_a_reload<H: SurfaceHost>(
 ) {
 	// what the document held before the edit, so every assertion below
 	// states what the edit changed rather than restating the living document
-	let mut expected = Document::new(host.stored(TODOS).await.value);
+	let mut expected = host.stored(TODOS).await.value;
 	let label = seeded_label(&host, 0).await;
 	let edited = format!("{label} and eggs");
 	host.wait_for(&label).await;
@@ -108,10 +110,10 @@ async fn an_edit_reaches_the_view_and_survives_a_reload<H: SurfaceHost>(
 	host.wait_for(&edited).await;
 	if H::KIND == SurfaceKind::Terminal {
 		*expected
-			.get_field_mut(&[FieldSegment::index(0), "label".into()])
+			.field_ref_mut(&[FieldSegment::index(0), "label".into()])
 			.unwrap() = Value::new(edited.clone());
 	}
-	host.stored(TODOS).await.value.xpect_eq(expected.0);
+	host.stored(TODOS).await.value.xpect_eq(expected);
 	host.reload().await;
 	host.wait_for(&edited).await;
 	host.close().await;

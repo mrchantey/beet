@@ -257,7 +257,7 @@ mod test {
 	/// Build `markup` into a world whose primary registration compiles `infra`
 	/// at `1.2.3`, returning the world and the built root, or the build error.
 	fn try_build(markup: &str) -> Result<(World, Entity)> {
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		world.init_resource::<BsxConditions>();
 		{
 			let registry = world.resource_mut::<AppTypeRegistry>();

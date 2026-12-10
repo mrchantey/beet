@@ -19,7 +19,7 @@ fn setup(mut commands: Commands) {
 	commands.spawn((
 		StdioTerminal::default(),
 		DoubleBuffer::default(),
-		Document::new(value!({ "count": 0i64 })),
+		Record::inline(value!({ "count": 0i64 })),
 		LayoutStyle::flex_row().column_gap(Length::Rem(1.)),
 		children![((
 			LayoutStyle::flex_row(),
@@ -38,7 +38,7 @@ fn setup(mut commands: Commands) {
 
 fn update(
 	terminals: Query<Entity, With<DoubleBuffer>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 ) -> Result {
 	let entity = terminals.single()?;
 	query.with_field(entity, &count_field(), |value| {

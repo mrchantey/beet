@@ -98,12 +98,12 @@ it is missing `#[reflect(Component)]`"
 			.flatten()
 	}
 
-	/// The [`Document`] identifier, which the `get_field`/`set_field` helpers'
-	/// reach is checked against: reading or writing a document field is reading
-	/// or writing the document that holds it, so a config narrowing components
-	/// narrows the helpers with it.
-	pub fn document(world: &mut World) -> Result<Self> {
-		let short = <Document as bevy::reflect::TypePath>::short_type_path();
+	/// The [`Record`] identifier, which the `get_field`/`set_field` helpers'
+	/// reach is checked against: reading or writing a record's field is
+	/// reading or writing the record that holds it, so a config narrowing
+	/// components narrows the helpers with it.
+	pub fn record(world: &mut World) -> Result<Self> {
+		let short = <Record as bevy::reflect::TypePath>::short_type_path();
 		Self::resolve(world, short)
 	}
 

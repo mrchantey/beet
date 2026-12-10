@@ -53,7 +53,7 @@ fn setup(mut commands: Commands) {
 		Navigator::new(Url::coerce(&url)),
 	));
 	// an editable URL bar bound to the document field `url`.
-	commands.spawn((Document::new(value!({ "url": url })), children![
+	commands.spawn((Record::inline(value!({ "url": url })), children![
 		rsx! { <TextField field={FieldRef::new("url")}/> }
 	]));
 }

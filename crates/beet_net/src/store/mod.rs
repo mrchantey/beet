@@ -88,6 +88,10 @@ pub use package_store::*;
 mod package_table_store;
 #[cfg(feature = "json")]
 pub use package_table_store::*;
+#[cfg(feature = "json")]
+mod records;
+#[cfg(feature = "json")]
+pub use records::*;
 
 // the analytics types + emission need only serde (which `std` pulls); the store
 // persistence inside needs `json` (the TableStore surface) and gates itself.
@@ -238,6 +242,7 @@ impl Plugin for StorePlugin {
 		app.register_type::<DurableObjectStore>()
 			// the package's own tables, designated on their declaration
 			.register_type::<PackageTableStore>()
+			.register_type::<Records>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
 			.add_observer(on_insert_json_tables)

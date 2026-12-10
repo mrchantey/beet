@@ -322,8 +322,52 @@ impl DynamicTemplate {
 			);
 		}
 		settle_props(world, root, instance, &built);
+		self.settle_records(world, root, &built);
 		self.forward_attributes(world, &built)?;
 		hold_prefabs(world, &built)
+	}
+
+	/// Settle the inline records this document authors, so each is told from
+	/// one code puts on an entity of it ([`AuthoredRecord`]): a `Record` it
+	/// wrote, its value the default, and the one a [`RecordPath::Ancestor`]
+	/// binding with no [`Record`] in reach makes, which is at home on `root`,
+	/// its own document's, even where it sits as a slot child under another's.
+	/// Every entity of a document with such a binding is at home there, so a
+	/// handler beside the binding writes the record it reads.
+	fn settle_records(
+		&self,
+		world: &mut World,
+		root: Entity,
+		built: &[Entity],
+	) {
+		let mut homed = false;
+		for (template, entity) in self.entities.iter().zip(built.iter()) {
+			let wrote = template.components.iter().any(|slot| {
+				matches!(slot, ComponentSlot::Value(value)
+					if value.represents::<Record>())
+			});
+			let Ok(mut entity) = world.get_entity_mut(*entity) else {
+				continue;
+			};
+			if wrote && let Some(record) = entity.get::<Record>() {
+				let default = RecordDefault(record.value.clone());
+				entity.insert((AuthoredRecord, default));
+			}
+			homed |= entity
+				.get::<FieldRef>()
+				.is_some_and(|field| field.record == RecordPath::Ancestor);
+		}
+		if !homed {
+			return;
+		}
+		for entity in built.iter() {
+			if let Ok(mut entity) = world.get_entity_mut(*entity) {
+				entity.insert(InlineHome(root));
+			}
+		}
+		if let Ok(mut root) = world.get_entity_mut(root) {
+			root.insert(AuthoredRecord);
+		}
 	}
 
 	/// Settle the attributes this document wrote on an entity a template
@@ -393,10 +437,10 @@ impl DynamicTemplate {
 fn instance_of(world: &World, root: Entity) -> Option<Entity> {
 	ElementTraverseQuery::world_ancestors_inclusive(world, root)
 		.skip(1)
-		.find(|entity| world.entity(*entity).contains::<PropsDocument>())
+		.find(|entity| world.entity(*entity).contains::<Props>())
 }
 
-/// Settle every [`DocumentPath::Props`] binding among `built` to `instance`, so
+/// Settle every [`RecordPath::Props`] binding among `built` to `instance`, so
 /// one slotted into another document reads the props of the document that
 /// wrote it.
 ///
@@ -415,10 +459,10 @@ fn settle_props(
 		.copied()
 		.filter(|entity| {
 			world.get_entity(*entity).is_ok_and(|entity| {
-				let field = entity.get::<FieldRef>().map(|it| &it.document);
+				let field = entity.get::<FieldRef>().map(|it| &it.record);
 				let source =
-					entity.get::<SourceFieldRef>().map(|it| &it.document);
-				[field, source].contains(&Some(&DocumentPath::Props))
+					entity.get::<SourceFieldRef>().map(|it| &it.record);
+				[field, source].contains(&Some(&RecordPath::Props))
 			})
 		})
 		.collect::<Vec<_>>();
@@ -430,27 +474,21 @@ fn settle_props(
 			.get_resource::<Activating>()
 			.and_then(|activating| activating.unused.clone())
 			.unwrap_or_else(Value::map);
-		world
-			.spawn((
-				AttributeOf::new(root),
-				Document::new(unused),
-				PropsDocument,
-			))
-			.id()
+		world.spawn((AttributeOf::new(root), Props(unused))).id()
 	});
 	for entity in bound {
 		let mut entity = world.entity_mut(entity);
 		if let Some(field) = entity
 			.get::<FieldRef>()
-			.filter(|field| field.document == DocumentPath::Props)
+			.filter(|field| field.record == RecordPath::Props)
 			.cloned()
 		{
-			entity.insert(field.with_document(DocumentPath::Entity(props)));
+			entity.insert(field.with_record(RecordPath::PropsOf(props)));
 		}
 		if let Some(mut source) = entity.get_mut::<SourceFieldRef>()
-			&& source.document == DocumentPath::Props
+			&& source.record == RecordPath::Props
 		{
-			source.document = DocumentPath::Entity(props);
+			source.record = RecordPath::PropsOf(props);
 		}
 	}
 }

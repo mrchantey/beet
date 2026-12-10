@@ -287,7 +287,7 @@ mod test {
 	#[beet_core::test]
 	fn unescape_html_entities() {
 		let mut app = App::new();
-		app.add_plugins((TemplatePlugin, DocumentPlugin, CharcellPlugin));
+		app.add_plugins((TemplatePlugin, RecordPlugin, CharcellPlugin));
 		let entity = app.world_mut().spawn_empty().id();
 		let bytes = MediaBytes::new_html("<p>a &amp; b</p>");
 		ParseContext::new(&mut app.world_mut().entity_mut(entity), &bytes)

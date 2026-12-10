@@ -316,7 +316,7 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(value!({ "gap": 3 })));
+			.insert(Record::inline(value!({ "gap": 3 })));
 		world.update_local();
 		test_ext::render_world(&mut world, root).xpect_contains("value=\"3\"");
 	}
@@ -327,7 +327,7 @@ mod test {
 		let render = |value: i64| {
 			test_ext::render_charcell(
 				40,
-				Document::new(value!({ "gap": value })),
+				Record::inline(value!({ "gap": value })),
 				rsx! { <div><Slider field={FieldRef::new("gap")}/></div> },
 			)
 		};
@@ -356,7 +356,7 @@ mod test {
 				.id();
 			app.world_mut()
 				.entity_mut(root)
-				.insert(Document::new(value!({ "gap": 50 })));
+				.insert(Record::inline(value!({ "gap": 50 })));
 			app.update();
 			let (window, slider) = test_ext::focus_element(&mut app, "input");
 			(app, window, root, slider)
@@ -364,9 +364,9 @@ mod test {
 
 		fn gap(app: &App, root: Entity) -> Value {
 			app.world()
-				.get::<Document>(root)
+				.get::<Record>(root)
 				.unwrap()
-				.0
+				.value
 				.get("gap")
 				.unwrap()
 				.clone()
@@ -397,7 +397,7 @@ mod test {
 		fn a_press_and_drag_set_the_value() {
 			let mut host = TestHost::sized(bevy::math::UVec2::new(40, 4));
 			host.spawn_content((
-				Document::new(value!({ "gap": 50 })),
+				Record::inline(value!({ "gap": 50 })),
 				rsx! { <div><Slider field={FieldRef::new("gap")} step=10.0/></div> },
 			));
 			host.step();
@@ -418,9 +418,9 @@ mod test {
 			let gap = |host: &TestHost| {
 				host.app
 					.world()
-					.get::<Document>(surface)
+					.get::<Record>(surface)
 					.unwrap()
-					.0
+					.value
 					.get("gap")
 					.unwrap()
 					.clone()

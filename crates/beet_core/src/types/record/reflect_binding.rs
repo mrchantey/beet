@@ -1,7 +1,7 @@
 //! Reflect-field binding: a [`FieldRef`] targeting a field of an arbitrary
 //! component, bidirectionally, the generalization of the `Value`-component bind.
 //!
-//! A `<MyComponent value=$doc:path>` writes the document value into `MyComponent.value`
+//! A `<MyComponent value=$record:path>` writes the document value into `MyComponent.value`
 //! and reads it back. The [`FieldRef`]'s synced [`Value`] is the intermediary: the
 //! document sync keeps `Value` in step with the document, and this layer keeps
 //! `Value` in step with a reflected component field, so the full chain is
@@ -226,7 +226,7 @@ mod test {
 
 	/// A world with the document plugin plus a registered `Dial`.
 	fn world() -> World {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		world
 			.resource_mut::<AppTypeRegistry>()
 			.write()
@@ -253,7 +253,7 @@ mod test {
 	#[crate::test]
 	fn document_writes_component_field() {
 		let mut world = world();
-		let doc = world.spawn(Document::new(value!({ "level": 7i64 }))).id();
+		let doc = world.spawn(Record::inline(value!({ "level": 7i64 }))).id();
 		// bind document `level` -> Dial.value via the co-located FieldRef Value.
 		world.spawn((
 			ChildOf(doc),
@@ -271,7 +271,7 @@ mod test {
 	#[crate::test]
 	fn component_field_writes_back_to_document() {
 		let mut world = world();
-		let doc = world.spawn(Document::new(value!({ "level": 0i64 }))).id();
+		let doc = world.spawn(Record::inline(value!({ "level": 0i64 }))).id();
 		let entity = world
 			.spawn((
 				ChildOf(doc),
@@ -292,9 +292,9 @@ mod test {
 
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<i64>(&[FieldSegment::key("level")])
+			.read_field::<i64>(&[FieldSegment::key("level")])
 			.unwrap()
 			.xpect_eq(42);
 	}

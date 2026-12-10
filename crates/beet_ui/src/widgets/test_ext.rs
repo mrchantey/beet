@@ -34,7 +34,7 @@ pub fn render_world(world: &mut World, root: Entity) -> String {
 
 /// Render a template to plain charcell text in a `width`-column buffer, through
 /// the same parse/measure/paint pipeline the terminal runs. `root_bundle` is
-/// inserted on the built root, ie the [`Document`] its bindings resolve against.
+/// inserted on the built root, ie the [`Record`] its bindings resolve against.
 pub fn render_charcell(
 	width: u32,
 	root_bundle: impl Bundle,
@@ -42,7 +42,7 @@ pub fn render_charcell(
 ) -> String {
 	let mut world = (
 		TemplatePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		FormPlugin,
 		CharcellPlugin,
 		crate::style::material::MaterialStylePlugin::default(),
@@ -65,13 +65,7 @@ pub fn render_charcell(
 /// assert on an attribute mirrored from a synced [`Value`] (`checked`). Settle
 /// it with [`update_local`](WorldMutExt::update_local) before rendering.
 pub fn form_world() -> World {
-	(
-		TemplatePlugin,
-		DocumentPlugin,
-		BsxDefaultsPlugin,
-		FormPlugin,
-	)
-		.into_world()
+	(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin, FormPlugin).into_world()
 }
 
 /// A live `App` with the form controls' full driver stack: charcell parsing,
@@ -84,7 +78,7 @@ pub fn form_app() -> App {
 		bevy::input::InputPlugin,
 		CharcellPlugin,
 		RealtimeParsePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		FocusPlugin,
 		FormPlugin,
 	));

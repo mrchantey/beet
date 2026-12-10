@@ -8,17 +8,12 @@ pub fn ui_world() -> World { core::mem::take(ui_app().world_mut()) }
 
 /// The [`App`] a [`ui_world`] is taken from, for a caller adding its own
 /// templates first (`ui_app().install_types::<Badge>()`): the substrate's
-/// [`TemplatePlugin`], the [`DocumentPlugin`] templates lean on, the built-in
+/// [`TemplatePlugin`], the [`RecordPlugin`] templates lean on, the built-in
 /// doc parsers and doc renderers ([`ParsePlugin`], [`RenderPlugin`]),
 /// the parse plugin bringing (when `bsx` is enabled) the default BSX event
 /// vocabulary ([`BsxDefaultsPlugin`]) so a parsed `bx:onclick` resolves.
 pub fn ui_app() -> App {
 	let mut app = App::new();
-	app.add_plugins((
-		TemplatePlugin,
-		DocumentPlugin,
-		ParsePlugin,
-		RenderPlugin,
-	));
+	app.add_plugins((TemplatePlugin, RecordPlugin, ParsePlugin, RenderPlugin));
 	app
 }

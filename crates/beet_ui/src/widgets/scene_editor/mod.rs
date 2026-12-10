@@ -65,10 +65,7 @@ pub(super) fn scene_editor_plugin(app: &mut App) {
 	// so a control's edit and the widgets reading it agree within a pass, and
 	// in a schedule of their own a route runs once it opened an editor
 	// ([`SceneEditorSync`])
-	.add_systems(
-		DocumentSync,
-		editor_systems().in_set(DocumentSyncSet::Rebuild),
-	)
+	.add_systems(RecordSync, editor_systems().in_set(RecordSyncSet::Rebuild))
 	.add_systems(SceneEditorSync, editor_systems());
 	app.world_mut()
 		.global_mut()

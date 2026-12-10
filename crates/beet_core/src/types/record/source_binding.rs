@@ -1,23 +1,23 @@
 //! One-way document-source binding: mirrors a field of another document into
 //! this entity's [`Value`], the source half of a props binding chain.
 //!
-//! A binding-valued prop (`props={{title:$doc:field}}`) lowers to a binding entity
+//! A binding-valued prop (`props={{title:$record:field}}`) lowers to a binding entity
 //! carrying `(Value, SourceFieldRef, FieldRef)`: this component pulls the
-//! caller's document field into the [`Value`], and the co-located [`FieldRef`]
+//! caller's record field into the [`Value`], and the co-located [`FieldRef`]
 //! syncs the `Value` with the instance's props, so the full chain is
-//! `source field -> Value <-> props.title -> body bindings`. The document sync
+//! `source field -> Value <-> props.title -> body bindings`. The record sync
 //! handles the fan-out from the store to the body.
 //!
-//! Unlike [`FieldRef`] this binding never writes back to the source document,
+//! Unlike [`FieldRef`] this binding never writes back to the source record,
 //! and an entity carries at most one [`FieldRef`], which is what makes the
 //! co-location possible: the `FieldRef` slot stays free for the sink.
 
 use crate::prelude::*;
 use bevy::ecs::component::ComponentId;
 
-/// The entity a binding resolves against, mirroring [`DocumentPath`] naming.
+/// The entity a binding resolves against, mirroring [`RecordPath`] naming.
 ///
-/// Shared by [`SourceFieldRef`] (the document resolution subject) and
+/// Shared by [`SourceFieldRef`] (the record resolution subject) and
 /// [`ReflectFieldRef`](crate::prelude::ReflectFieldRef) (the bound component's
 /// entity).
 #[derive(Debug, Default, Clone, PartialEq, Eq, Reflect, MapEntities)]
@@ -161,7 +161,7 @@ impl LayoutContent {
 }
 
 /// The hop budget [`LayoutContent::terminal`] walks before calling a chain
-/// cyclic. Far above any real nesting: a document layout, a section layout and
+/// cyclic. Far above any real nesting: a record layout, a section layout and
 /// a page is three.
 const MAX_LAYOUT_DEPTH: usize = 32;
 
@@ -203,80 +203,80 @@ pub(crate) fn component_id_by_short_path(
 		})
 }
 
-/// One-way source binding: mirrors a document field into this entity's
+/// One-way source binding: mirrors a record field into this entity's
 /// [`Value`], never writing back.
 ///
 /// The [`document`](Self::document) resolves from the [`subject`](Self::subject)
 /// entity rather than the binding entity, since a props binding entity lives
 /// outside the `ChildOf` hierarchy (related to its template via `AttributeOf`):
-/// the subject is the instance, so [`DocumentPath::Ancestor`]
-/// finds the caller's document (an instance's props are skipped, including the subject
+/// the subject is the instance, so [`RecordPath::Ancestor`]
+/// finds the caller's record (an instance's props are skipped, including the subject
 /// itself).
 #[derive(Debug, Clone, PartialEq, Eq, Component, Reflect, MapEntities)]
 #[reflect(Component, MapEntities)]
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SourceFieldRef {
-	/// The path to the source document, resolved from [`subject`](Self::subject).
+	/// The source record, resolved from [`subject`](Self::subject).
 	#[entities]
-	pub document: DocumentPath,
-	/// The path to the field within the source document.
+	pub record: RecordPath,
+	/// The path to the field within the source record.
 	pub field_path: FieldPath,
-	/// The entity the document resolves from, the binding entity by default.
+	/// The entity the record resolves from, the binding entity by default.
 	#[entities]
 	pub subject: BindingTarget,
 }
 
-/// A prop bound to a document follows it in a live world, one bound to the
-/// props of the document writing it is fixed per instance.
+/// A prop bound to a record follows it in a live world, one bound to the
+/// props of the record writing it is fixed per instance.
 #[cfg(feature = "serde")]
 impl NeedsRuntime for SourceFieldRef {
 	fn boot(&self) -> BootPolicy {
-		match self.document {
-			DocumentPath::Props => BootPolicy::Never,
+		match self.record {
+			RecordPath::Props | RecordPath::PropsOf(_) => BootPolicy::Never,
 			_ => BootPolicy::Immediate,
 		}
 	}
 }
 
 impl SourceFieldRef {
-	/// Mirror the [`DocumentPath::Ancestor`] document's field into this entity's
+	/// Mirror the [`RecordPath::Ancestor`] record's field into this entity's
 	/// [`Value`].
 	pub fn new<M>(field_path: impl IntoFieldPath<M>) -> Self {
 		Self {
-			document: DocumentPath::default(),
+			record: RecordPath::default(),
 			field_path: field_path.into_field_path(),
 			subject: BindingTarget::default(),
 		}
 	}
 
-	/// Resolve the source document from another entity, eg the instance a
+	/// Resolve the source record from another entity, eg the instance a
 	/// prop is passed at.
 	pub fn with_subject(mut self, subject: Entity) -> Self {
 		self.subject = BindingTarget::Entity(subject);
 		self
 	}
 
-	/// Resolve against a specific [`DocumentPath`] instead of the default
-	/// [`DocumentPath::Ancestor`].
-	pub fn with_document(mut self, document: DocumentPath) -> Self {
-		self.document = document;
+	/// Resolve against a specific [`RecordPath`] instead of the default
+	/// [`RecordPath::Ancestor`].
+	pub fn with_record(mut self, record: RecordPath) -> Self {
+		self.record = record;
 		self
 	}
 }
 
-/// Mirror each [`SourceFieldRef`]'s source document field into its co-located
-/// [`Value`], gated on the source document's change tick (plus the initial
+/// Mirror each [`SourceFieldRef`]'s source record field into its co-located
+/// [`Value`], gated on the source record's change tick (plus the initial
 /// sync on insert) and an inequality guard.
 ///
-/// Runs after [`sync_document_to_local`] so a same-pass conflict with the
+/// Runs after [`sync_record_to_local`] so a same-pass conflict with the
 /// co-located [`FieldRef`]'s read path resolves source-wins, and before
-/// [`sync_local_to_document`] so the mirrored value reaches the sink document
-/// within the same pass. A missing document or field is silently skipped.
+/// [`sync_local_to_record`] so the mirrored value reaches the sink record
+/// within the same pass. A missing record or field is silently skipped.
 pub(super) fn sync_source_field_refs(
-	resolver: DocumentResolver,
-	scopes: DocumentScopeQuery,
-	docs: Query<Ref<Document>>,
+	resolver: RecordResolver,
+	scopes: FieldScopeQuery,
+	hosts: Query<HostRef>,
 	mut sources: Populated<(Entity, Ref<SourceFieldRef>, &mut Value)>,
 ) -> Result {
 	for (entity, source, mut value) in sources.iter_mut() {
@@ -288,23 +288,31 @@ pub(super) fn sync_source_field_refs(
 		// an instance's `$prop` source reads the *caller's* props: the subject is the
 		// instance carrying its own, which must not shadow the ones it was
 		// authored under.
-		let doc_entity = match (&source.document, &source.subject) {
-			(DocumentPath::Props, BindingTarget::Entity(_)) => {
-				resolver.entity_above(subject, &source.document)
+		let doc_entity = match (&source.record, &source.subject) {
+			(RecordPath::Props, BindingTarget::Entity(_)) => {
+				resolver.entity_above(subject, &source.record)
 			}
-			_ => resolver.entity(subject, &source.document),
+			_ => resolver.entity(subject, &source.record),
 		};
-		let Ok(doc) = docs.get(doc_entity) else {
+		let Some(host) = hosts
+			.get(doc_entity)
+			.ok()
+			.and_then(|host| host_value(&source.record, host))
+		else {
 			continue;
 		};
 		// only an actually-changed source (or a fresh binding) reads
-		if !doc.is_changed() && !source.is_added() {
+		if !host.is_changed() && !source.is_added() {
 			continue;
 		}
 		// scopes at the subject apply, matching the authored tag site
-		let field_path =
-			scopes.resolved_path(subject, &source.field_path, doc_entity);
-		let Ok(field_val) = doc.get_field_ref(&field_path) else {
+		let field_path = scopes.resolved_path(
+			subject,
+			&source.field_path,
+			&source.record,
+			doc_entity,
+		);
+		let Ok(field_val) = host.field_ref(&field_path) else {
 			continue;
 		};
 		if *value != *field_val {
@@ -320,8 +328,10 @@ mod test {
 
 	#[crate::test]
 	fn mirrors_source_field() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "Alice" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "Alice" })))
+			.id();
 		let binding = world
 			.spawn((
 				ChildOf(doc),
@@ -339,7 +349,7 @@ mod test {
 			.xpect_eq(Value::Str("Alice".into()));
 
 		// a source change re-mirrors
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "name": "Bob" });
 		world.update_local();
 		world
@@ -352,8 +362,10 @@ mod test {
 
 	#[crate::test]
 	fn never_writes_back() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "Alice" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "Alice" })))
+			.id();
 		let binding = world
 			.spawn((
 				ChildOf(doc),
@@ -363,15 +375,15 @@ mod test {
 			.id();
 		world.update_local();
 
-		// a local edit never reaches the source document
+		// a local edit never reaches the source record
 		*world.entity_mut(binding).get_mut::<Value>().unwrap() =
 			Value::Str("local".into());
 		world.update_local();
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field_ref(&[FieldSegment::key("name")])
+			.field_ref(&[FieldSegment::key("name")])
 			.unwrap()
 			.clone()
 			.xpect_eq(Value::Str("Alice".into()));
@@ -379,16 +391,16 @@ mod test {
 
 	#[crate::test]
 	fn subject_resolves_from_props_store() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		// user doc -> instance's props; the binding entity is outside the hierarchy
-		let doc = world.spawn(Document::new(value!({ "name": "Alice" }))).id();
-		let store = world
-			.spawn((ChildOf(doc), Document::default(), PropsDocument))
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "Alice" })))
 			.id();
+		let store = world.spawn((ChildOf(doc), Props::default())).id();
 		let binding = world
 			.spawn((
 				Value::default(),
-				// Ancestor from the store skips the store itself (PropsDocument)
+				// Ancestor from the store skips the store itself (its `Props`)
 				SourceFieldRef::new("name").with_subject(store),
 			))
 			.id();
@@ -405,17 +417,15 @@ mod test {
 	/// The props chain with the body field spawned *before* the binding entity:
 	/// write-back iteration order must not matter, ie the body's freshly added
 	/// Null `Value` (no signal) never clobbers the binding's same-pass write
-	/// (the `sync_local_to_document` added-null guard).
+	/// (the `sync_local_to_record` added-null guard).
 	#[crate::test]
 	fn source_chain_is_iteration_order_independent() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "Alice" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "Alice" })))
+			.id();
 		let store = world
-			.spawn((
-				ChildOf(doc),
-				Document::new(value!({ "title": null })),
-				PropsDocument,
-			))
+			.spawn((ChildOf(doc), Props(value!({ "title": null }))))
 			.id();
 		// body first: its archetype (and write-back iteration slot) precedes
 		// the binding entity's
@@ -423,13 +433,13 @@ mod test {
 			.spawn((
 				ChildOf(store),
 				Value::default(),
-				FieldRef::new("title").with_document(DocumentPath::Props),
+				FieldRef::new("title").with_record(RecordPath::Props),
 			))
 			.id();
 		world.spawn((
 			Value::default(),
 			SourceFieldRef::new("name").with_subject(store),
-			FieldRef::new("title").with_document(DocumentPath::Entity(store)),
+			FieldRef::new("title").with_record(RecordPath::PropsOf(store)),
 		));
 		world.update_local();
 		world.update_local();
@@ -442,33 +452,31 @@ mod test {
 			.xpect_eq(Value::Str("Alice".into()));
 	}
 
-	/// The full props chain at the document level:
+	/// The full props chain at the record level:
 	/// `user doc -> binding Value <-> instance's props -> body field`.
 	#[crate::test]
 	fn source_chains_into_props_store() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "Alice" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "Alice" })))
+			.id();
 		// the bound key is pre-seeded (as `resolve.rs` does), so a freshly added
 		// body Value (Null) never racily seeds it via write-back
 		let store = world
-			.spawn((
-				ChildOf(doc),
-				Document::new(value!({ "title": null })),
-				PropsDocument,
-			))
+			.spawn((ChildOf(doc), Props(value!({ "title": null }))))
 			.id();
 		// the binding entity: source `name` -> Value <-> props `title`
 		world.spawn((
 			Value::default(),
 			SourceFieldRef::new("name").with_subject(store),
-			FieldRef::new("title").with_document(DocumentPath::Entity(store)),
+			FieldRef::new("title").with_record(RecordPath::PropsOf(store)),
 		));
 		// a body field beneath the store reads props `title`
 		let body = world
 			.spawn((
 				ChildOf(store),
 				Value::default(),
-				FieldRef::new("title").with_document(DocumentPath::Props),
+				FieldRef::new("title").with_record(RecordPath::Props),
 			))
 			.id();
 		world.update_local();
@@ -481,8 +489,8 @@ mod test {
 			.clone()
 			.xpect_eq(Value::Str("Alice".into()));
 
-		// reactive: a source document change reaches the body
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		// reactive: a source record change reaches the body
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "name": "Bob" });
 		world.update_local();
 		world.update_local();

@@ -39,7 +39,7 @@ pub enum FieldVerb {
 	RemoveAt,
 }
 
-/// A route over one [`Document`] field, the CRUD counterpart of the scripted
+/// A route over one [`Record`] field, the CRUD counterpart of the scripted
 /// [`ScriptRoute`] and the markup generalization of `examples/todo/todo.rs`:
 ///
 /// ```bsx
@@ -48,8 +48,8 @@ pub enum FieldVerb {
 /// ```
 ///
 /// The field resolves like any other [`FieldRef`], against the nearest ancestor
-/// [`Document`], so sibling routes over the same `field` share one list and the
-/// pages binding `$doc:entries` see every write.
+/// [`Record`], so sibling routes over the same `field` share one list and the
+/// pages binding `$record:entries` see every write.
 ///
 /// Every verb reads and writes that document *directly*, through the
 /// `*DocField` actions rather than their self-bound twins: a route is a

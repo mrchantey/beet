@@ -5,8 +5,8 @@
 //! unregistered name:
 //!
 //! ```text
-//! bx:scope="user"                      {DocumentScope{path:"user"}}
-//! bx:for="entries" bx:key="name"       {(ReactiveChildren{key:"name"}, $doc:entries)},
+//! bx:scope="user"                      {FieldScope{path:"user"}}
+//! bx:for="entries" bx:key="name"       {(ReactiveChildren{key:"name"}, $record:entries)},
 //!                                      the children wrapped in a <template>
 //! bx:style="decls"                     {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                      <script {RunScript}>
@@ -18,7 +18,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 
-/// `bx:scope="user"` is `{DocumentScope{path:"user"}}`: a descendant's
+/// `bx:scope="user"` is `{FieldScope{path:"user"}}`: a descendant's
 /// document binding reads under `user`.
 #[derive(Debug, Default, Clone)]
 pub struct ScopeDirective;
@@ -30,7 +30,7 @@ impl BsxDirective for ScopeDirective {
 
 	fn rewrite(&self, key: &str, element: &mut BsxElement) -> Result {
 		let path = element.take_str_attribute(key)?;
-		element.push_spread(SpreadItem::component("DocumentScope", [(
+		element.push_spread(SpreadItem::component("FieldScope", [(
 			"path",
 			DataLiteral::Scalar(Value::new(path)),
 		)]));
@@ -43,7 +43,7 @@ impl Installer for ScopeDirective {
 }
 
 /// `bx:for="entries" bx:key="name"` is
-/// `{(ReactiveChildren{key:"name"}, $doc:entries)}` with the element's
+/// `{(ReactiveChildren{key:"name"}, $record:entries)}` with the element's
 /// children wrapped in a `<template>`, the item every row clones. A value
 /// starting with `$` is a binding written whole, `bx:for="$prop"` iterating a
 /// list root and `bx:for="$prop:tags"` a field of the props. `bx:key` is
@@ -95,7 +95,7 @@ impl BsxDirective for ForDirective {
 					element.tag
 				),
 			},
-			false => BindingExpr::doc(FieldPath::parse(&field)),
+			false => BindingExpr::record(FieldPath::parse(&field)),
 		};
 		element.push_spread_items([reactive, SpreadItem::Binding(binding)]);
 		let children = core::mem::take(&mut element.children);
@@ -314,17 +314,17 @@ mod test {
 	#[beet_core::test]
 	fn scope_is_a_document_scope() {
 		rewritten(r#"<div bx:scope="user"/>"#)
-			.xpect_eq(parsed(r#"<div {DocumentScope{path:"user"}}/>"#));
+			.xpect_eq(parsed(r#"<div {FieldScope{path:"user"}}/>"#));
 	}
 
 	#[beet_core::test]
 	fn for_wraps_its_children_in_a_template() {
 		rewritten(r#"<ul bx:key="name" bx:for="entries"><li>x</li></ul>"#)
 			.xpect_eq(parsed(
-				r#"<ul {(ReactiveChildren{key:"name"}, $doc:entries)}><template><li>x</li></template></ul>"#,
+				r#"<ul {(ReactiveChildren{key:"name"}, $record:entries)}><template><li>x</li></template></ul>"#,
 			));
 		rewritten(r#"<ul bx:for="entries"><li>x</li></ul>"#).xpect_eq(parsed(
-			r#"<ul {(ReactiveChildren, $doc:entries)}><template><li>x</li></template></ul>"#,
+			r#"<ul {(ReactiveChildren, $record:entries)}><template><li>x</li></template></ul>"#,
 		));
 	}
 
@@ -374,7 +374,7 @@ mod test {
 	fn rewrites_nest() {
 		rewritten(r#"<ul bx:for="items"><li bx:scope="a"/></ul>"#).xpect_eq(
 			parsed(
-				r#"<ul {(ReactiveChildren, $doc:items)}><template><li {DocumentScope{path:"a"}}/></template></ul>"#,
+				r#"<ul {(ReactiveChildren, $record:items)}><template><li {FieldScope{path:"a"}}/></template></ul>"#,
 			),
 		);
 	}

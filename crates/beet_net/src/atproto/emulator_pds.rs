@@ -912,7 +912,14 @@ impl EmulatorPds {
 		let mut released = candidates.into_iter().collect::<Vec<_>>();
 		released.sort();
 		for cid in &released {
-			self.store.remove(&Self::blob_path(cid)).await?;
+			let path = Self::blob_path(cid);
+			// another writer dropping the last reference may have deleted it
+			// first, so a failure is one only where the blob is still here
+			if let Err(err) = self.store.remove(&path).await
+				&& self.store.exists(&path).await?
+			{
+				return Err(err);
+			}
 		}
 		released.xok()
 	}
@@ -1300,6 +1307,31 @@ mod test {
 			exists(&orphan).await.xpect_false();
 			exists(&second).await.xpect_true();
 		}
+	}
+
+	/// Two writers dropping the last references to one blob at once both find
+	/// it unreferenced, and the one finding it deleted already lands all the
+	/// same: two launches compiling one package, whose branch and package
+	/// records name each file.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn a_blob_is_released_by_two_at_once() {
+		// a directory, whose reads and writes yield
+		let dir = TempDir::new().unwrap();
+		let emulator = EmulatorPds::new(
+			Did::parse(EmulatorPds::TEST_DID).unwrap(),
+			BlobStore::new(FsStore::new(dir.path().clone())),
+		);
+		let pds = Pds::new(emulator.clone());
+		let blob = pds.upload_blob("one", MediaType::Png).await.unwrap();
+		let dropped = HashSet::from_iter([blob.cid.clone()]);
+		async_ext::try_join_all([
+			emulator.release(dropped.clone()),
+			emulator.release(dropped),
+		])
+		.await
+		.unwrap();
+		pds.get_blob(&blob.cid).await.unwrap().xpect_none();
 	}
 
 	/// A rewrite looks only for the blobs it newly references: one its

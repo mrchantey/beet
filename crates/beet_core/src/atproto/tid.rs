@@ -30,7 +30,8 @@ impl Tid {
 	/// The length of the written form.
 	pub const LEN: usize = 13;
 	/// The base32-sortable alphabet: ascending byte order is ascending value.
-	const ALPHABET: &'static [u8; 32] = b"234567abcdefghijklmnopqrstuvwxyz";
+	pub(crate) const ALPHABET: &'static [u8; 32] =
+		b"234567abcdefghijklmnopqrstuvwxyz";
 	/// The bits the clock id takes.
 	const CLOCK_BITS: u32 = 10;
 	const CLOCK_MASK: u64 = (1 << Self::CLOCK_BITS) - 1;

@@ -1,4 +1,4 @@
-//! [`SceneDocument`]: a compiled scene as an editable [`Document`] every live
+//! [`SceneDocument`]: a compiled scene as an editable [`Record`] every live
 //! instance of it follows.
 //!
 //! **Edit the scene, never the world.** A scene document is the
@@ -46,10 +46,10 @@ use bevy_reflect::PartialReflect;
 use bevy_reflect::TypeRegistry;
 
 /// The scene of the document at [`path`](Self::path) as an editable
-/// [`Document`] every live instance of it follows, landed by
-/// [`open`](Self::open) beside the [`Document`] and its [`DocumentSchema`]
+/// [`Record`] every live instance of it follows, landed by
+/// [`open`](Self::open) beside the [`Record`] and its [`DocumentSchema`]
 /// ([`ValueSchema::SCENE`]) on the entity editing it. Every edit to the
-/// document reaches each instance in its [`DocumentSync`] pass.
+/// document reaches each instance in its [`RecordSync`] pass.
 #[derive(Component)]
 pub struct SceneDocument {
 	/// The package the document is of, its [`LinkedPackage::key`].
@@ -80,7 +80,7 @@ impl SceneDocument {
 	) -> Result {
 		let value = prefab.body().to_value()?;
 		world.entity_mut(host).insert((
-			Document::new(value.clone()),
+			Record::inline(value.clone()),
 			DocumentSchema::new(ValueSchema::reference(ValueSchema::SCENE)),
 			Self {
 				package: prefab.package().clone(),
@@ -183,13 +183,13 @@ impl SceneDocument {
 			Err(err) => {
 				// refuse the write: the document goes back to the scene as it
 				// stood, so the two never disagree
-				world.get_mut::<Document>(host).unwrap().0 = synced;
+				world.get_mut::<Record>(host).unwrap().value = synced;
 				bevybail!("scene edit refused, document reverted: {err}");
 			}
 		};
 		let prefab = world.resource_mut::<PrefabCache>().insert(prefab);
 		// a document the located index holds follows the edit as its instances
-		// do, so a state document validating against its fields reads them
+		// do, so a data document validating against its fields reads them
 		// at once
 		if world
 			.get_resource::<SchemaRegistry>()
@@ -238,16 +238,15 @@ impl SceneDocument {
 }
 
 /// The system driving every changed scene document onto its live instances, in
-/// the [`DocumentSync`] chain after the field write-back, so an inspector's
+/// the [`RecordSync`] chain after the field write-back, so an inspector's
 /// edit lands in the world in the same pass it lands in the document.
 pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 	let changed = world
-		.query_filtered::<(Entity, &Document, &SceneDocument), Changed<Document>>(
-		)
+		.query_filtered::<(Entity, &Record, &SceneDocument), Changed<Record>>()
 		.iter(world)
 		// the revert of a refused edit is itself a change, already reflected
-		.filter(|(_, document, scene)| scene.changed(&document.0))
-		.map(|(host, document, _)| (host, document.0.clone()))
+		.filter(|(_, document, scene)| scene.changed(&document.value))
+		.map(|(host, document, _)| (host, document.value.clone()))
 		.collect::<Vec<_>>();
 	for (host, next) in changed {
 		SceneDocument::apply(world, host, next)?;
@@ -628,7 +627,7 @@ impl ScenePlan {
 					activation.instance = instance.clone();
 					// the props passed whole, completed again as it reloads
 					activation.defaulted.clear();
-					world.entity_mut(nested).insert(Document::new(
+					world.entity_mut(nested).insert(Props(
 						instance.props.clone().unwrap_or_default(),
 					));
 					Activation::reload(world, nested, prefab)?;
@@ -848,7 +847,7 @@ mod test {
 	/// types registered.
 	async fn load(documents: &[(&str, &str)]) -> (World, BlobStore, Entity) {
 		let mut app = App::new();
-		app.add_plugins((AsyncPlugin, DocumentPlugin, SceneStorePlugin))
+		app.add_plugins((AsyncPlugin, RecordPlugin, SceneStorePlugin))
 			.register_type::<Health>()
 			.register_type::<DocumentScore>()
 			.register_type::<Name>()
@@ -929,7 +928,7 @@ mod test {
 			.unwrap()
 	}
 
-	/// Edit the scene document as an inspector would, through `DocumentQuery`,
+	/// Edit the scene document as an inspector would, through `RecordQuery`,
 	/// then run one sync pass.
 	fn edit(
 		world: &mut World,
@@ -942,9 +941,9 @@ mod test {
 					Entity,
 					Box<dyn FnOnce(&mut Value) + Send + Sync>,
 				)>,
-				 mut query: DocumentQuery| {
+				 mut query: RecordQuery| {
 					let field = FieldRef::new(FieldPath::default())
-						.with_document(DocumentPath::This);
+						.with_record(RecordPath::This);
 					query
 						.with_field(host, &field, |value| func(value))
 						.unwrap();
@@ -1061,7 +1060,7 @@ mod test {
 	async fn an_invalid_edit_is_refused_and_reverted() {
 		let (mut world, _, root) = two_cards().await;
 		let host = open(&mut world, root, "Card.bsx");
-		let before = world.get::<Document>(host).unwrap().0.clone();
+		let before = world.get::<Record>(host).unwrap().value.clone();
 		edit(&mut world, host, |scene| {
 			let mut entities = entities(scene);
 			entities.insert_component(key(B), &HEALTH, 9u64).unwrap();
@@ -1073,9 +1072,9 @@ mod test {
 		.to_string()
 		.xpect_contains("refused");
 		world
-			.get::<Document>(host)
+			.get::<Record>(host)
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(before);
 		for site in instances(&mut world, "Card.bsx") {
@@ -1145,22 +1144,26 @@ mod test {
 		let host = open(&mut world, root, "Card.bsx");
 		let site = instances(&mut world, "Card.bsx")[0];
 		let built = world.get::<Activation>(site).unwrap().root;
-		let badge = SceneEntities::of(&world.get::<Document>(host).unwrap().0)
-			.unwrap()
-			.keys()
-			.unwrap()
-			.into_iter()
-			.find(|key| {
-				SceneEntities::of(&world.get::<Document>(host).unwrap().0)
-					.unwrap()
-					.components(key)
-					.is_some_and(|components| {
-						components.0.keys().any(|name| name.ends_with("#badge"))
-					})
-			})
-			.unwrap();
+		let badge =
+			SceneEntities::of(&world.get::<Record>(host).unwrap().value)
+				.unwrap()
+				.keys()
+				.unwrap()
+				.into_iter()
+				.find(|key| {
+					SceneEntities::of(&world.get::<Record>(host).unwrap().value)
+						.unwrap()
+						.components(key)
+						.is_some_and(|components| {
+							components
+								.0
+								.keys()
+								.any(|name| name.ends_with("#badge"))
+						})
+				})
+				.unwrap();
 		let badge_path =
-			SceneEntities::of(&world.get::<Document>(host).unwrap().0)
+			SceneEntities::of(&world.get::<Record>(host).unwrap().value)
 				.unwrap()
 				.components(&badge)
 				.unwrap()
@@ -1294,7 +1297,7 @@ mod test {
 			.xpect_eq(built);
 		// a second runtime over the same store reloads into the edit
 		let mut other =
-			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
+			(AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		other
 			.resource::<AppTypeRegistry>()
 			.write()

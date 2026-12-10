@@ -276,7 +276,7 @@ fn document(host: &mut TuiHost) -> Value {
 		.query_filtered::<Entity, With<SceneDocument>>()
 		.single(host.app.world())
 		.expect("no scene open");
-	host.app.world().get::<Document>(scene).unwrap().0.clone()
+	host.app.world().get::<Record>(scene).unwrap().value.clone()
 }
 
 /// Every edit lands on the page's own entities in place, never a rebuilt

@@ -1,28 +1,28 @@
-//! Bidirectional document synchronization for field values.
+//! Bidirectional record synchronization for field values.
 //!
 //! This module keeps [`Value`] components in sync with their associated
-//! [`Document`] fields through [`FieldRef`], in both directions:
+//! [`Record`] fields through [`FieldRef`], in both directions:
 //!
-//! - `sync_document_to_local` (document → [`Value`]): the read path.
-//! - `sync_local_to_document` ([`Value`] → document): the symmetric write-back.
+//! - `sync_record_to_local` (record → [`Value`]): the read path.
+//! - `sync_local_to_record` ([`Value`] → record): the symmetric write-back.
 //!
 //! Both directions gate on inequality, so once the two sides agree neither
 //! writes and the loop settles. The read path is chained before the write-back,
-//! so on initial insert the document's real value lands in the seeded [`Value`]
-//! before write-back runs, and a same-pass conflict resolves document-wins.
+//! so on initial insert the record's real value lands in the seeded [`Value`]
+//! before write-back runs, and a same-pass conflict resolves record-wins.
 //!
-//! `Changed<Document>` is whole-document granularity, but the read path needs
-//! per-field granularity: a write to one field dirties the document every other
+//! `Changed<Record>` is whole-record granularity, but the read path needs
+//! per-field granularity: a write to one field dirties the record every other
 //! field is bound to, and clobbering all of them would silently discard an edit
-//! a sibling field was holding. [`SyncedValue`] records what the document last
+//! a sibling field was holding. [`SyncedValue`] records what the record last
 //! held for each field, so the read path can tell a change to *this* field from
 //! a change to its neighbour and only wins the former.
 //!
 //! It also breaks the echo. The read path's own write marks the local [`Value`]
 //! changed, which the write-back would otherwise propagate straight back; once
-//! the document has moved on that echo is a *stale* value overwriting a newer
+//! the record has moved on that echo is a *stale* value overwriting a newer
 //! one, and two fields bound to one list will undo each other's appends. A local
-//! equal to its [`SyncedValue`] is exactly what the document already knows, so
+//! equal to its [`SyncedValue`] is exactly what the record already knows, so
 //! the write-back has nothing to say about it.
 //!
 //! # Architecture
@@ -30,27 +30,27 @@
 //! The synchronization works through a relationship system:
 //!
 //! 1. When a [`FieldRef`] is inserted, an observer creates a [`FieldOf`]
-//!    relationship pointing to the resolved document entity.
+//!    relationship pointing to the resolved record entity.
 //!
-//! 2. The [`Fields`] component on document entities tracks all field
+//! 2. The [`Fields`] component on record entities tracks all field
 //!    references that depend on it.
 //!
-//! 3. When a [`Document`] changes, the `sync_document_to_local` system iterates
+//! 3. When a [`Record`] changes, the `sync_record_to_local` system iterates
 //!    through all related [`FieldRef`] entities and updates their [`Value`].
 //!
-//! 4. When a synced [`Value`] changes, the `sync_local_to_document` system
-//!    writes it back into the resolved document field.
+//! 4. When a synced [`Value`] changes, the `sync_local_to_record` system
+//!    writes it back into the resolved record field.
 //!
 //! # Example
 //!
 //! ```ignore
 //! use beet_core::prelude::*;
 //!
-//! let mut world = DocumentPlugin::world();
+//! let mut world = RecordPlugin::world();
 //!
-//! // Create a document with a value child
+//! // Create a record with a value child
 //! world.spawn((
-//!     Document::new(value!({ "score": 100i64 })),
+//!     Record::inline(value!({ "score": 100i64 })),
 //!     children![(Value::default(), FieldRef::new("score"))],
 //! ));
 //!
@@ -60,88 +60,89 @@
 
 use crate::prelude::*;
 
-/// Tracks every [`FieldRef`] associated with this [`Document`] entity.
+/// Tracks every [`FieldRef`] associated with this [`Record`] entity.
 ///
 /// This component is automatically managed through Bevy's relationship system.
-/// The entity may or may not have been initialized with a [`Document`] -
-/// the relationship is established based on [`DocumentPath`] resolution.
+/// The entity may or may not have been initialized with a [`Record`] -
+/// the relationship is established based on [`RecordPath`] resolution.
 #[derive(Component)]
 #[relationship_target(relationship = FieldOf)]
 pub struct Fields(Vec<Entity>);
 
-/// What the document last held for this field, in either sync direction.
+/// What the record last held for this field, in either sync direction.
 ///
 /// Runtime bookkeeping, deliberately not [`Reflect`](bevy::reflect::Reflect): it
-/// is derived from the document and must not ride a scene round trip. Public
-/// only because it appears in [`sync_document_to_local`]'s signature, which
+/// is derived from the record and must not ride a scene round trip. Public
+/// only because it appears in [`sync_record_to_local`]'s signature, which
 /// external systems order against; nothing outside this module and the
-/// write-back seam ([`DocumentQuery::write_back`]) inserts it.
+/// write-back seam ([`RecordQuery::write_back`]) inserts it.
 ///
-/// Without it the read path cannot distinguish "the document changed *this*
-/// field" from "the document changed *some* field", and a self-bound action's
-/// write is discarded whenever any neighbour dirtied the document in the same
+/// Without it the read path cannot distinguish "the record changed *this*
+/// field" from "the record changed *some* field", and a self-bound action's
+/// write is discarded whenever any neighbour dirtied the record in the same
 /// window.
 #[derive(Component)]
-pub struct SyncedValue(pub(in crate::types::document) Value);
+pub struct SyncedValue(pub(in crate::types::record) Value);
 
-/// Attached to a [`FieldRef`] to track its associated [`Document`] entity.
+/// Attached to a [`FieldRef`] to track its associated [`Record`] entity.
 ///
 /// This relationship is created when a [`FieldRef`] is inserted and allows
-/// the document to find all text fields that depend on it for updates.
+/// the record to find all text fields that depend on it for updates.
 ///
 /// As [`FieldRef`] is immutable, this relationship is only added on insert
 /// and removed when the [`FieldRef`] is removed.
 ///
-/// `allow_self_referential` so a [`FieldRef`] co-located with its [`Document`]
-/// (ie `(Document, FieldRef)` on one entity, as [`BlobStoreList`] does) still
+/// `allow_self_referential` so a [`FieldRef`] co-located with its [`Record`]
+/// (ie `(Record, FieldRef)` on one entity, as [`BlobStoreList`] does) still
 /// links and syncs.
 #[derive(Component)]
 #[relationship(relationship_target = Fields, allow_self_referential)]
 pub struct FieldOf {
-	/// The document entity this field references.
+	/// The entity holding the record or props this field references.
 	#[relationship]
-	pub document: Entity,
+	pub record: Entity,
 }
 
 impl FieldOf {
-	/// The resolved `document` when a field on `subject` may link to it now,
+	/// The resolved `record` when a field on `subject` may link to it now,
 	/// `None` when linking must wait.
 	///
-	/// A self-link only forms when the entity actually owns a [`Document`] (ie a
-	/// co-located `(Document, FieldRef)`, as [`BlobStoreList`] does). A
-	/// self-resolving ref with no document yet (eg [`DocumentPath::This`] with an
+	/// A self-link only forms when the entity actually owns a [`Record`] (ie a
+	/// co-located `(Record, FieldRef)`, as [`BlobStoreList`] does). A
+	/// self-resolving ref with no record yet (eg [`RecordPath::This`] with an
 	/// [`OnMissing::Default`]) defers creation to write-back and must not link
 	/// prematurely, else the read path would clobber its value.
 	///
-	/// Shared by the insert-time [`link_field_to_document`] and the reactive
+	/// Shared by the insert-time [`link_field_to_record`] and the reactive
 	/// [`update_field_bindings`], so both establish the same link.
 	pub(super) fn linkable(
 		subject: Entity,
-		document: Entity,
-		documents: &Query<(), With<Document>>,
+		field: &FieldRef,
+		record: Entity,
+		records: &RecordResolver,
 	) -> Option<Entity> {
-		(document != subject || documents.contains(document))
-			.then_some(document)
+		(record != subject || records.holds(record, &field.record))
+			.then_some(record)
 	}
 }
 
 /// Observer that creates the [`FieldOf`] relationship when a [`FieldRef`] is inserted.
 ///
-/// Resolves the [`DocumentPath`] to find the actual document entity and
-/// establishes the relationship so document changes can efficiently propagate to this field.
-pub(super) fn link_field_to_document(
+/// Resolves the [`RecordPath`] to find the actual record entity and
+/// establishes the relationship so record changes can efficiently propagate to this field.
+pub(super) fn link_field_to_record(
 	ev: On<Insert<FieldRef>>,
 	mut commands: Commands,
 	fields: Query<&FieldRef>,
-	docs: Query<(), With<Document>>,
-	doc_query: DocumentQuery,
+	records: RecordResolver,
 ) -> Result {
 	let field = fields.get(ev.entity)?;
-	let document = doc_query.entity(ev.entity, &field.document);
-	let Some(document) = FieldOf::linkable(ev.entity, document, &docs) else {
+	let record = records.entity(ev.entity, &field.record);
+	let Some(record) = FieldOf::linkable(ev.entity, field, record, &records)
+	else {
 		return Ok(());
 	};
-	commands.entity(ev.entity).insert(FieldOf { document });
+	commands.entity(ev.entity).insert(FieldOf { record });
 	Ok(())
 }
 
@@ -149,9 +150,9 @@ pub(super) fn link_field_to_document(
 /// [`ResolvedFieldPath`] and [`SyncedValue`] when a [`FieldRef`] is removed.
 ///
 /// All three are derived from the binding, so none outlives it. [`SyncedValue`]
-/// in particular records what the document held for *that* field, and a record
+/// in particular records what the record held for *that* field, and a record
 /// of a field nothing points at any more is stale by construction.
-pub(super) fn unlink_field_from_document(
+pub(super) fn unlink_field_from_record(
 	ev: On<Remove<FieldRef>>,
 	mut commands: Commands,
 ) -> Result {
@@ -161,15 +162,17 @@ pub(super) fn unlink_field_from_document(
 	Ok(())
 }
 
-/// Read path: when a [`Document`] changes, update the [`Value`] of every
-/// [`FieldRef`] bound to it, reading the scope-resolved [`ResolvedFieldPath`].
-/// The symmetric counterpart of [`sync_local_to_document`].
+/// Read path: when a [`Record`] or [`Props`] (`Host`) changes, update the
+/// [`Value`] of every [`FieldRef`] bound to it, reading the scope-resolved
+/// [`ResolvedFieldPath`]. The symmetric counterpart of
+/// [`sync_local_to_record`].
 ///
 /// Runs in `PreUpdate` to ensure values are synchronized before user systems run.
-pub(crate) fn sync_document_to_local(
+pub(crate) fn sync_record_to_local<Host: BoundHost>(
 	mut commands: Commands,
-	query: Populated<(&Document, &Fields), Changed<Document>>,
+	query: Populated<(&Host, &Fields), Changed<Host>>,
 	mut text_fields: Query<(
+		&FieldRef,
 		&ResolvedFieldPath,
 		&mut Value,
 		Option<&mut SyncedValue>,
@@ -177,21 +180,26 @@ pub(crate) fn sync_document_to_local(
 ) -> Result {
 	for (doc, doc_fields) in query {
 		for field in doc_fields.iter() {
-			let Ok((resolved, mut text, synced)) = text_fields.get_mut(field)
+			let Ok((field_ref, resolved, mut text, synced)) =
+				text_fields.get_mut(field)
 			else {
 				continue;
 			};
-			// skip if field not yet present (document may be uninitialized)
-			let Ok(field_val) = doc.get_field_ref(&resolved.field_path) else {
+			// the entity's other host is another binding's
+			if !Host::binds(&field_ref.record) {
+				continue;
+			}
+			// skip if field not yet present (record may be uninitialized)
+			let Ok(field_val) = doc.field_ref(&resolved.field_path) else {
 				continue;
 			};
 			match synced {
-				// the document holds what it held at the last sync, so this
-				// `Changed<Document>` belongs to another field. Leave this one
+				// the record holds what it held at the last sync, so this
+				// `Changed<Record>` belongs to another field. Leave this one
 				// alone: it may be carrying an edit write-back has yet to deliver.
 				Some(synced) if synced.0 == *field_val => continue,
 				Some(mut synced) => synced.0 = field_val.clone(),
-				// no record yet, ie a freshly seeded field: the document wins, which
+				// no record yet, ie a freshly seeded field: the record wins, which
 				// is what the read-before-write chaining has always given it.
 				None => {
 					commands
@@ -208,29 +216,33 @@ pub(crate) fn sync_document_to_local(
 	Ok(())
 }
 
-/// Second document → local sync, gated on a rebound field instead of a changed
-/// document.
+/// Second record → local sync, gated on a rebound field instead of a changed
+/// record.
 ///
 /// Rebinding recomputes a field's derived halves — its [`ResolvedFieldPath`]
-/// (a scope change) or its [`FieldOf`] (a [`DocRef`] change or a reparent) —
-/// **without** dirtying any document, so [`sync_document_to_local`]'s `Fields`
+/// (a scope change) or its [`FieldOf`] (a [`RecordRef`] change or a reparent) —
+/// **without** dirtying any record, so [`sync_record_to_local`]'s `Fields`
 /// fan-out never fires for it. This re-syncs those fields, reading each field's
-/// document via [`FieldOf`].
+/// record via [`FieldOf`].
 pub(super) fn sync_rebound_fields(
 	changed: Populated<
-		(&FieldOf, &ResolvedFieldPath, &mut Value),
+		(&FieldRef, &FieldOf, &ResolvedFieldPath, &mut Value),
 		Or<(Changed<ResolvedFieldPath>, Changed<FieldOf>)>,
 	>,
-	docs: Query<&Document>,
+	hosts: Query<HostRef>,
 ) -> Result {
-	for (field_of, resolved, mut value) in changed {
-		let Ok(doc) = docs.get(field_of.document) else {
+	for (field, field_of, resolved, mut value) in changed {
+		let Some(host) = hosts
+			.get(field_of.record)
+			.ok()
+			.and_then(|host| host_value(&field.record, host))
+		else {
 			continue;
 		};
-		if let Ok(field_val) = doc.get_field_ref(&resolved.field_path) {
-			if *value != *field_val {
-				*value = field_val.clone();
-			}
+		if let Ok(field_val) = host.field_ref(&resolved.field_path)
+			&& *value != *field_val
+		{
+			*value = field_val.clone();
 		}
 	}
 	Ok(())
@@ -238,22 +250,22 @@ pub(super) fn sync_rebound_fields(
 
 /// Schema read path: reconcile each field's local [`ValueSchema`] with its
 /// document's [`DocumentSchema`], the schema-side analog of
-/// [`sync_document_to_local`].
+/// [`sync_record_to_local`].
 ///
 /// One-directional and lazy: schemas are effectively static after construction,
 /// so this resolves a field's schema only on first link (`Added<FieldOf>`) or
-/// when the document schema changes, never writing back.
+/// when the record schema changes, never writing back.
 ///
-/// - a field with no local schema is seeded from the document.
+/// - a field with no local schema is seeded from the record.
 /// - a field with a local schema is asserted to match, erroring on mismatch so a
 ///   [`TypedFieldRef`] pointed at a differently-typed field is caught rather than
 ///   silently diverging.
 ///
 /// A document with no [`DocumentSchema`], or a field whose path the schema does
 /// not describe, leaves the field-local schema authoritative, mirroring how a
-/// document with no value defers to the seeded [`Value`].
+/// record with no value defers to the seeded [`Value`].
 /// Run condition gating [`sync_schema`] to frames with a freshly-linked field or
-/// a changed document schema, so it does not iterate every frame.
+/// a changed record schema, so it does not iterate every frame.
 pub(super) fn schema_needs_sync(
 	new_links: Query<(), Added<FieldOf>>,
 	changed_schemas: Query<(), Changed<DocumentSchema>>,
@@ -264,28 +276,36 @@ pub(super) fn schema_needs_sync(
 pub(super) fn sync_schema(
 	mut commands: Commands,
 	registry: Option<Res<SchemaRegistry>>,
-	fields: Query<(Entity, &FieldOf, &ResolvedFieldPath, Option<&ValueSchema>)>,
+	fields: Query<(
+		Entity,
+		&FieldRef,
+		&FieldOf,
+		&ResolvedFieldPath,
+		Option<&ValueSchema>,
+	)>,
 	new_links: Query<(), Added<FieldOf>>,
 	changed_schemas: Query<(), Changed<DocumentSchema>>,
-	schemas: Query<&DocumentSchema>,
+	schemas: Query<(&DocumentSchema, Has<Props>)>,
 ) -> Result {
 	let resolver = match registry.as_deref() {
 		Some(registry) => SchemaResolver::default().with_schemas(registry),
 		None => SchemaResolver::default(),
 	};
-	for (entity, field_of, resolved, local) in fields.iter() {
-		// lazy: skip unless the field just linked or its document schema changed
+	for (entity, field, field_of, resolved, local) in fields.iter() {
+		// lazy: skip unless the field just linked or its record schema changed
 		if !new_links.contains(entity)
-			&& !changed_schemas.contains(field_of.document)
+			&& !changed_schemas.contains(field_of.record)
 		{
 			continue;
 		}
 		// a schema that does not resolve (a schema document still arriving, a
 		// type path no registry in hand knows) leaves the field unseeded
-		let Ok(schema) = schemas
-			.get(field_of.document)
-			.map_err(|_| ())
-			.and_then(|schema| schema.schema.resolve(resolver).map_err(|_| ()))
+		// nor does an instance's, its props', describe a record beside them
+		let Some(schema) = schemas
+			.get(field_of.record)
+			.ok()
+			.filter(|(_, is_instance)| *is_instance == field.record.is_props())
+			.and_then(|(schema, _)| schema.schema.resolve(resolver).ok())
 		else {
 			continue;
 		};
@@ -308,16 +328,16 @@ pub(super) fn sync_schema(
 }
 
 /// Write-back: when a field-bound entity's local [`Value`] changes, propagate it
-/// into the resolved document field. The symmetric counterpart of
-/// [`sync_document_to_local`]; the equality guard on both directions is what
+/// into the resolved record field. The symmetric counterpart of
+/// [`sync_record_to_local`]; the equality guard on both directions is what
 /// breaks the otherwise-infinite sync loop.
 ///
 /// Gated by the control's [`WritePolicy`]: an [`Action`](WritePolicy::Action)
 /// control is written by its action and never here, and a
 /// [`Blur`](WritePolicy::Blur) control is left alone while its write is
 /// [held](WriteHeld), the blur that releases it writing at once through
-/// [`DocumentQuery::write_back`].
-pub(super) fn sync_local_to_document(
+/// [`RecordQuery::write_back`].
+pub(super) fn sync_local_to_record(
 	changed: Populated<
 		(
 			Entity,
@@ -328,19 +348,19 @@ pub(super) fn sync_local_to_document(
 		),
 		(Changed<Value>, Without<WriteHeld>),
 	>,
-	mut docs: DocumentQuery,
+	mut records: RecordQuery,
 ) -> Result {
 	for (entity, field, value, synced, policy) in changed.iter() {
 		// a freshly added Null carries no signal: it must neither clobber a
 		// field another binding wrote this pass, nor race a sibling's deferred
-		// document creation (the write-back is iteration-order independent).
+		// record creation (the write-back is iteration-order independent).
 		if value.is_added() && value.is_null() {
 			continue;
 		}
 		if policy == Some(&WritePolicy::Action) {
 			continue;
 		}
-		docs.write_back(entity, field, &value, synced)?;
+		records.write_back(entity, field, &value, synced)?;
 	}
 	Ok(())
 }
@@ -351,9 +371,9 @@ mod test {
 
 	#[crate::test]
 	fn link_creates_relationship() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
-		let card = world.spawn(Document::new(value!({ "x": "value" }))).id();
+		let card = world.spawn(Record::inline(value!({ "x": "value" }))).id();
 		let text = world
 			.spawn((ChildOf(card), Value::default(), FieldRef::new("x")))
 			.id();
@@ -362,9 +382,9 @@ mod test {
 
 		// FieldOf should point to the card
 		let field_of = world.entity(text).get::<FieldOf>().unwrap();
-		field_of.document.xpect_eq(card);
+		field_of.record.xpect_eq(card);
 
-		// Document entity should have Fields tracking the text entity
+		// Record entity should have Fields tracking the text entity
 		let fields = world.entity(card).get::<Fields>().unwrap();
 		fields
 			.iter()
@@ -373,11 +393,147 @@ mod test {
 			.xpect_true();
 	}
 
+	/// A record landing after the binding beside it resolved elsewhere, as a
+	/// body's components land in key order (`fieldRef` before `record`), is
+	/// the one it binds (regression: a `bx:for` list built no rows).
+	#[crate::test]
+	fn a_record_landing_late_is_bound() {
+		let mut world = RecordPlugin::world();
+		let list = world.spawn((Value::default(), FieldRef::new("x"))).id();
+		world.update_local();
+		world
+			.entity_mut(list)
+			.insert(Record::inline(value!({ "x": "late" })));
+		world.update_local();
+		world
+			.entity(list)
+			.get::<FieldOf>()
+			.unwrap()
+			.record
+			.xpect_eq(list);
+		world
+			.entity(list)
+			.get::<Value>()
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::Str("late".into()));
+	}
+
+	/// A binding with no record in reach writes an inline one onto its home,
+	/// the root of the document that wrote it, never its tree's root.
+	#[crate::test]
+	fn an_inline_record_lands_on_its_home() {
+		let mut world = RecordPlugin::world();
+		let tree = world.spawn_empty().id();
+		let home = world.spawn(ChildOf(tree)).id();
+		let field = world
+			.spawn((
+				ChildOf(home),
+				InlineHome(home),
+				FieldRef::new("count").with_init(0),
+			))
+			.id();
+		world.update_local();
+		world.entity(tree).contains::<Record>().xpect_false();
+		world
+			.entity(home)
+			.get::<Record>()
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!({ "count": 0 }));
+		world
+			.entity(field)
+			.get::<FieldOf>()
+			.unwrap()
+			.record
+			.xpect_eq(home);
+	}
+
+	/// A record a binding made is its own document's: one of a document built
+	/// beneath it later makes its own, as it would had they been built
+	/// together, while a record authored above both is shared.
+	#[crate::test]
+	fn an_implied_record_is_its_documents() {
+		let mut world = RecordPlugin::world();
+		let outer = world.spawn_empty().id();
+		// a document's root and a count bound within it
+		let build = |world: &mut World, init: i64| {
+			let home = world.spawn(ChildOf(outer)).id();
+			world.spawn((
+				ChildOf(home),
+				InlineHome(home),
+				FieldRef::new("count").with_init(init),
+			));
+			home
+		};
+		world.spawn((
+			ChildOf(outer),
+			InlineHome(outer),
+			FieldRef::new("count").with_init(1),
+		));
+		world.update_local();
+		let inner = build(&mut world, 2);
+		world.update_local();
+		for (entity, count) in [(outer, 1), (inner, 2)] {
+			world
+				.get::<Record>(entity)
+				.unwrap()
+				.value
+				.xpect_eq(value!({ "count": count }));
+		}
+		// authored above, it is in reach of both
+		world
+			.entity_mut(outer)
+			.remove::<ImpliedRecord>()
+			.insert(Record::inline(value!({ "count": 7 })));
+		let late = build(&mut world, 3);
+		world.update_local();
+		world.entity(late).contains::<Record>().xpect_false();
+	}
+
+	/// Fields initialized in one pass share the record they create, each
+	/// `=init` its default, so a later write is told from one (regression:
+	/// the last to land replaced the record the others had made).
+	#[crate::test]
+	fn inits_share_the_record_they_create() {
+		let mut world = RecordPlugin::world();
+		let home = world
+			.spawn(children![
+				FieldRef::new("count").with_init(0),
+				FieldRef::new(FieldPath::parse("user.name")).with_init("Ada"),
+			])
+			.id();
+		world.update_local();
+		let both = value!({ "count": 0, "user": { "name": "Ada" } });
+		world
+			.get::<Record>(home)
+			.unwrap()
+			.value
+			.xpect_eq(both.clone());
+		world.get::<RecordDefault>(home).unwrap().0.xpect_eq(both);
+		// one landing later joins the default too
+		world.spawn((ChildOf(home), FieldRef::new("late").with_init(5)));
+		world
+			.get_mut::<Record>(home)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("count")], 2)
+			.unwrap();
+		world.update_local();
+		let record = world.get::<Record>(home).unwrap();
+		record.value.field("late").unwrap().xpect_eq(Value::Int(5));
+		record
+			.value
+			.diff(&world.get::<RecordDefault>(home).unwrap().0)
+			.xpect_eq(Some(value!({ "count": 2 })));
+	}
+
 	#[crate::test]
 	fn unlink_removes_relationship() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
-		let card = world.spawn(Document::new(value!({ "x": "value" }))).id();
+		let card = world.spawn(Record::inline(value!({ "x": "value" }))).id();
 		let text = world
 			.spawn((ChildOf(card), Value::default(), FieldRef::new("x")))
 			.id();
@@ -397,17 +553,17 @@ mod test {
 
 	#[crate::test]
 	fn resolves_root_document_path() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
 		let root = world
-			.spawn(Document::new(value!({ "root_val": "from_root" })))
+			.spawn(Record::inline(value!({ "root_val": "from_root" })))
 			.id();
 		let child = world.spawn(ChildOf(root)).id();
 		let text = world
 			.spawn((
 				ChildOf(child),
 				Value::default(),
-				FieldRef::new("root_val").with_document(DocumentPath::Root),
+				FieldRef::new("root_val").with_record(RecordPath::Root),
 			))
 			.id();
 
@@ -415,7 +571,7 @@ mod test {
 
 		// Should resolve to root, not immediate parent
 		let field_of = world.entity(text).get::<FieldOf>().unwrap();
-		field_of.document.xpect_eq(root);
+		field_of.record.xpect_eq(root);
 
 		// Value should be updated
 		let content = world.entity(text).get::<Value>().unwrap().clone();
@@ -424,15 +580,15 @@ mod test {
 
 	#[crate::test]
 	fn resolves_card_document_path() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
-		// Root document
-		let root = world.spawn(Document::default()).id();
-		// Nested document in the middle
+		// Root record
+		let root = world.spawn(Record::default()).id();
+		// Nested record in the middle
 		let card = world
 			.spawn((
 				ChildOf(root),
-				Document::new(value!({ "card_val": "from_card" })),
+				Record::inline(value!({ "card_val": "from_card" })),
 			))
 			.id();
 		// Nested child
@@ -441,7 +597,7 @@ mod test {
 			.spawn((
 				ChildOf(child),
 				Value::default(),
-				FieldRef::new("card_val"), // Default is DocumentPath::Ancestor
+				FieldRef::new("card_val"), // Default is RecordPath::Ancestor
 			))
 			.id();
 
@@ -449,7 +605,7 @@ mod test {
 
 		// Should resolve to card, not root
 		let field_of = world.entity(text).get::<FieldOf>().unwrap();
-		field_of.document.xpect_eq(card);
+		field_of.record.xpect_eq(card);
 
 		let content = world.entity(text).get::<Value>().unwrap().clone();
 		content.xpect_eq(Value::Str("from_card".into()));
@@ -457,26 +613,22 @@ mod test {
 
 	#[crate::test]
 	fn ancestor_skips_props_document() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "name": "user_doc" })))
+			.spawn(Record::inline(value!({ "name": "user_doc" })))
 			.id();
-		// a props store between the user doc and the field
+		// props between the record and the field
 		let store = world
-			.spawn((
-				ChildOf(doc),
-				Document::new(value!({ "name": "props_doc" })),
-				PropsDocument,
-			))
+			.spawn((ChildOf(doc), Props(value!({ "name": "props_doc" }))))
 			.id();
 		let text = world
 			.spawn((ChildOf(store), Value::default(), FieldRef::new("name")))
 			.id();
 		world.update_local();
 
-		// Ancestor resolution skipped the props store
+		// Ancestor resolution passed the props by
 		let field_of = world.entity(text).get::<FieldOf>().unwrap();
-		field_of.document.xpect_eq(doc);
+		field_of.record.xpect_eq(doc);
 		world
 			.entity(text)
 			.get::<Value>()
@@ -487,29 +639,25 @@ mod test {
 
 	#[crate::test]
 	fn resolves_props_document_path() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "name": "user_doc" })))
+			.spawn(Record::inline(value!({ "name": "user_doc" })))
 			.id();
 		let store = world
-			.spawn((
-				ChildOf(doc),
-				Document::new(value!({ "name": "props_doc" })),
-				PropsDocument,
-			))
+			.spawn((ChildOf(doc), Props(value!({ "name": "props_doc" }))))
 			.id();
 		let text = world
 			.spawn((
 				ChildOf(store),
 				Value::default(),
-				FieldRef::new("name").with_document(DocumentPath::Props),
+				FieldRef::new("name").with_record(RecordPath::Props),
 			))
 			.id();
 		world.update_local();
 
 		// Props resolution targeted the store, not the user doc
 		let field_of = world.entity(text).get::<FieldOf>().unwrap();
-		field_of.document.xpect_eq(store);
+		field_of.record.xpect_eq(store);
 		world
 			.entity(text)
 			.get::<Value>()
@@ -520,30 +668,24 @@ mod test {
 
 	#[crate::test]
 	fn nested_props_documents_do_not_leak() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		// outer store -> inner store: each Props ref resolves its nearest store
-		let outer = world
-			.spawn((Document::new(value!({ "name": "outer" })), PropsDocument))
-			.id();
+		let outer = world.spawn(Props(value!({ "name": "outer" }))).id();
 		let inner = world
-			.spawn((
-				ChildOf(outer),
-				Document::new(value!({ "name": "inner" })),
-				PropsDocument,
-			))
+			.spawn((ChildOf(outer), Props(value!({ "name": "inner" }))))
 			.id();
 		let inner_field = world
 			.spawn((
 				ChildOf(inner),
 				Value::default(),
-				FieldRef::new("name").with_document(DocumentPath::Props),
+				FieldRef::new("name").with_record(RecordPath::Props),
 			))
 			.id();
 		let outer_field = world
 			.spawn((
 				ChildOf(outer),
 				Value::default(),
-				FieldRef::new("name").with_document(DocumentPath::Props),
+				FieldRef::new("name").with_record(RecordPath::Props),
 			))
 			.id();
 		world.update_local();
@@ -564,11 +706,11 @@ mod test {
 
 	#[crate::test]
 	fn resolves_entity_document_path() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
 		// Explicit entity reference
 		let target = world
-			.spawn(Document::new(value!({ "explicit": "target_doc" })))
+			.spawn(Record::inline(value!({ "explicit": "target_doc" })))
 			.id();
 
 		// Unrelated entity with value
@@ -576,14 +718,14 @@ mod test {
 			.spawn((
 				Value::default(),
 				FieldRef::new("explicit")
-					.with_document(DocumentPath::Entity(target)),
+					.with_record(RecordPath::Entity(target)),
 			))
 			.id();
 
 		world.update_local();
 
 		let field_of = world.entity(text).get::<FieldOf>().unwrap();
-		field_of.document.xpect_eq(target);
+		field_of.record.xpect_eq(target);
 
 		let content = world.entity(text).get::<Value>().unwrap().clone();
 		content.xpect_eq(Value::Str("target_doc".into()));
@@ -591,9 +733,9 @@ mod test {
 
 	#[crate::test]
 	fn handles_null_field_value() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
-		world.spawn((Document::new(value!({ "nullable": null })), children![
+		world.spawn((Record::inline(value!({ "nullable": null })), children![
 			(Value::Str("initial".into()), FieldRef::new("nullable"))
 		]));
 
@@ -609,10 +751,10 @@ mod test {
 
 	#[crate::test]
 	fn handles_array_field_value() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
 		world.spawn((
-			Document::new(value!({ "items": [1i64, 2i64, 3i64] })),
+			Record::inline(value!({ "items": [1i64, 2i64, 3i64] })),
 			children![(Value::default(), FieldRef::new("items"))],
 		));
 
@@ -628,9 +770,9 @@ mod test {
 
 	#[crate::test]
 	fn handles_bool_field_value() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 
-		world.spawn((Document::new(value!({ "flag": true })), children![(
+		world.spawn((Record::inline(value!({ "flag": true })), children![(
 			Value::default(),
 			FieldRef::new("flag")
 		)]));
@@ -645,7 +787,7 @@ mod test {
 		synced[0].xpect_eq(Value::Bool(true));
 	}
 
-	/// Read the resolved document field of `field` as seen from `entity`.
+	/// Read the resolved record field of `field` as seen from `entity`.
 	fn read_field(
 		world: &mut World,
 		entity: Entity,
@@ -654,10 +796,10 @@ mod test {
 		world
 			.run_system_cached_with(
 				|In((entity, field)): In<(Entity, FieldRef)>,
-				 mut docs: DocumentQuery| {
-					docs.get(entity, &field.document)
+				 docs: RecordQuery| {
+					docs.get(entity, &field.record)
 						.unwrap()
-						.get_field_ref(&field.field_path)
+						.field_ref(&field.field_path)
 						.unwrap()
 						.clone()
 				},
@@ -673,17 +815,17 @@ mod test {
 
 	#[crate::test]
 	fn value_change_writes_document() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "old" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "name": "old" }))).id();
 		let child = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("name")))
 			.id();
 		world.update_local();
 
-		// read path loaded the document value into the local Value
+		// read path loaded the record value into the local Value
 		read_value(&mut world, child).xpect_eq(Value::Str("old".into()));
 
-		// mutate the local Value, write-back should reach the document
+		// mutate the local Value, write-back should reach the record
 		*world.entity_mut(child).get_mut::<Value>().unwrap() =
 			Value::Str("new".into());
 		world.update_local();
@@ -694,8 +836,8 @@ mod test {
 
 	#[crate::test]
 	fn converges_in_one_pass_no_loop() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "old" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "name": "old" }))).id();
 		let child = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("name")))
 			.id();
@@ -722,34 +864,36 @@ mod test {
 
 	#[crate::test]
 	fn document_wins_same_pass_conflict() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "start" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "start" })))
+			.id();
 		let child = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("name")))
 			.id();
 		world.update_local();
 
 		// mutate both sides to different values in the same pass
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "name": "from_doc" });
 		*world.entity_mut(child).get_mut::<Value>().unwrap() =
 			Value::Str("from_value".into());
 		world.update_local();
 
-		// read-first ordering: the document write wins
+		// read-first ordering: the record write wins
 		read_field(&mut world, child, &FieldRef::new("name"))
 			.xpect_eq(Value::Str("from_doc".into()));
 		read_value(&mut world, child).xpect_eq(Value::Str("from_doc".into()));
 	}
 
-	/// A write to one field dirties the document every other field is bound to.
+	/// A write to one field dirties the record every other field is bound to.
 	/// The neighbour must not lose the edit it is holding, which is what the
-	/// whole-document `Changed` filter used to cost it.
+	/// whole-record `Changed` filter used to cost it.
 	#[crate::test]
 	fn a_neighbours_write_does_not_discard_a_local_edit() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "a": "a0", "b": "b0" })))
+			.spawn(Record::inline(value!({ "a": "a0", "b": "b0" })))
 			.id();
 		let field_a = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("a")))
@@ -759,7 +903,7 @@ mod test {
 			.id();
 		world.update_local();
 
-		// a lands first, leaving the document dirty
+		// a lands first, leaving the record dirty
 		*world.entity_mut(field_a).get_mut::<Value>().unwrap() =
 			Value::Str("a1".into());
 		world.update_local();
@@ -779,8 +923,8 @@ mod test {
 	/// twice in quick succession used to keep only the first entry.
 	#[crate::test]
 	fn successive_writes_all_land() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "list": [] }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "list": [] }))).id();
 		let field = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("list")))
 			.id();
@@ -807,8 +951,8 @@ mod test {
 	/// value it lands *after* the writer's next append and silently undoes it.
 	#[crate::test]
 	fn a_reader_does_not_echo_a_stale_value_over_a_writer() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "list": [] }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "list": [] }))).id();
 		let writer = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("list")))
 			.id();
@@ -839,9 +983,9 @@ mod test {
 	/// than leaving it showing the old one's value.
 	#[crate::test]
 	fn repointing_a_field_loads_the_new_one() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "a": "a0", "b": "b0" })))
+			.spawn(Record::inline(value!({ "a": "a0", "b": "b0" })))
 			.id();
 		let field = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("a")))
@@ -859,13 +1003,13 @@ mod test {
 
 	#[crate::test]
 	fn value_seeds_missing_field() {
-		let mut world = DocumentPlugin::world();
-		// document present but missing the "name" field
-		let doc = world.spawn(Document::new(value!({ "other": 1i64 }))).id();
+		let mut world = RecordPlugin::world();
+		// record present but missing the "name" field
+		let doc = world.spawn(Record::inline(value!({ "other": 1i64 }))).id();
 		let child = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("name")))
 			.id();
-		// settle the seed so the document's changed flag ages out before the edit
+		// settle the seed so the record's changed flag ages out before the edit
 		world.update_local();
 		world.update_local();
 
@@ -879,8 +1023,8 @@ mod test {
 
 	#[crate::test]
 	fn emit_error_missing_field_skipped() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "other": 1i64 }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "other": 1i64 }))).id();
 		let child = world
 			.spawn((
 				ChildOf(doc),
@@ -890,23 +1034,23 @@ mod test {
 			.id();
 		world.update_local();
 
-		// mutating the local Value must not error or touch the document
+		// mutating the local Value must not error or touch the record
 		*world.entity_mut(child).get_mut::<Value>().unwrap() =
 			Value::Str("ignored".into());
 		world.update_local();
 
-		let document = world.entity(doc).get::<Document>().unwrap().0.clone();
-		document.xpect_eq(value!({ "other": 1i64 }));
+		let record = world.entity(doc).get::<Record>().unwrap().value.clone();
+		record.xpect_eq(value!({ "other": 1i64 }));
 	}
 
 	#[crate::test]
 	fn no_document_init_creates() {
-		let mut world = DocumentPlugin::world();
-		// a lone FieldRef child with Init resolving via This, no ancestor Document
+		let mut world = RecordPlugin::world();
+		// a lone FieldRef child with Init resolving via This, no ancestor Record
 		let child = world
 			.spawn((
 				Value::default(),
-				FieldRef::new("name").with_document(DocumentPath::This),
+				FieldRef::new("name").with_record(RecordPath::This),
 			))
 			.id();
 		world.update_local();
@@ -915,24 +1059,24 @@ mod test {
 			Value::Str("created".into());
 		world.update_local();
 
-		// write-back materialized a Document on the resolved entity
-		world.entity(child).contains::<Document>().xpect_true();
+		// write-back materialized a Record on the resolved entity
+		world.entity(child).contains::<Record>().xpect_true();
 		read_field(
 			&mut world,
 			child,
-			&FieldRef::new("name").with_document(DocumentPath::This),
+			&FieldRef::new("name").with_record(RecordPath::This),
 		)
 		.xpect_eq(Value::Str("created".into()));
 	}
 
 	#[crate::test]
 	fn no_document_emit_error_skips() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let child = world
 			.spawn((
 				Value::default(),
 				FieldRef::new("name")
-					.with_document(DocumentPath::This)
+					.with_record(RecordPath::This)
 					.error_on_missing(),
 			))
 			.id();
@@ -942,47 +1086,49 @@ mod test {
 			Value::Str("ignored".into());
 		world.update_local();
 
-		// no Document conjured anywhere
-		world.entity(child).contains::<Document>().xpect_false();
-		world.query_once::<&Document>().is_empty().xpect_true();
+		// no Record conjured anywhere
+		world.entity(child).contains::<Record>().xpect_false();
+		world.query_once::<&Record>().is_empty().xpect_true();
 	}
 
 	#[crate::test]
 	fn bidirectional_round_trip() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "start" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world
+			.spawn(Record::inline(value!({ "name": "start" })))
+			.id();
 		let child = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("name")))
 			.id();
 
-		// document → Value (read path)
+		// record → Value (read path)
 		world.update_local();
 		read_value(&mut world, child).xpect_eq(Value::Str("start".into()));
 
-		// Value → document (write-back)
+		// Value → record (write-back)
 		*world.entity_mut(child).get_mut::<Value>().unwrap() =
 			Value::Str("edited".into());
 		world.update_local();
 		read_field(&mut world, child, &FieldRef::new("name"))
 			.xpect_eq(Value::Str("edited".into()));
 
-		// document → Value again, proving the loop is alive in both directions
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		// record → Value again, proving the loop is alive in both directions
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "name": "reloaded" });
 		world.update_local();
 		read_value(&mut world, child).xpect_eq(Value::Str("reloaded".into()));
 	}
 
-	/// Clearing a bound field reaches the document: a widget that empties its
+	/// Clearing a bound field reaches the record: a widget that empties its
 	/// value writes `null`, it does not silently keep the old one.
 	///
 	/// The write-back's one exception is the *freshly added* null every field is
-	/// seeded with, which carries no signal and must not clobber the document
+	/// seeded with, which carries no signal and must not clobber the record
 	/// before the read path has filled it. A later null is a real edit.
 	#[crate::test]
 	fn clearing_a_field_reaches_the_document() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "old" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "name": "old" }))).id();
 		let child = world
 			.spawn((ChildOf(doc), Value::default(), FieldRef::new("name")))
 			.id();
@@ -991,7 +1137,7 @@ mod test {
 		read_field(&mut world, child, &FieldRef::new("name"))
 			.xpect_eq(Value::Str("old".into()));
 
-		// clearing the local value reaches the document as a real null
+		// clearing the local value reaches the record as a real null
 		*world.entity_mut(child).get_mut::<Value>().unwrap() = Value::Null;
 		world.update_local();
 		read_field(&mut world, child, &FieldRef::new("name"))
@@ -1002,16 +1148,17 @@ mod test {
 		read_value(&mut world, child).xpect_eq(Value::Null);
 	}
 
-	/// Reparenting a bound field under a different document rebinds it. The link
+	/// Reparenting a bound field under a different record rebinds it. The link
 	/// is derived from ancestry, so a stale one is a widget quietly writing its
-	/// edits into the document it used to be under.
+	/// edits into the record it used to be under.
 	#[crate::test]
 	fn reparenting_rebinds_the_document() {
-		let mut world = DocumentPlugin::world();
-		let first =
-			world.spawn(Document::new(value!({ "name": "first" }))).id();
+		let mut world = RecordPlugin::world();
+		let first = world
+			.spawn(Record::inline(value!({ "name": "first" })))
+			.id();
 		let second = world
-			.spawn(Document::new(value!({ "name": "second" })))
+			.spawn(Record::inline(value!({ "name": "second" })))
 			.id();
 		let child = world
 			.spawn((ChildOf(first), Value::default(), FieldRef::new("name")))
@@ -1026,26 +1173,26 @@ mod test {
 			.entity(child)
 			.get::<FieldOf>()
 			.unwrap()
-			.document
+			.record
 			.xpect_eq(second);
 		read_value(&mut world, child).xpect_eq(Value::Str("second".into()));
 
-		// an edit lands in the new document, leaving the old one untouched
+		// an edit lands in the new record, leaving the old one untouched
 		*world.entity_mut(child).get_mut::<Value>().unwrap() =
 			Value::Str("edited".into());
 		world.update_local();
 		world
 			.entity(second)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!({ "name": "edited" }));
 		world
 			.entity(first)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!({ "name": "first" }));
 	}
@@ -1059,16 +1206,16 @@ mod test {
 			count: i64,
 		}
 
-		let mut world = DocumentPlugin::world();
-		// an untyped field beneath a schema-bearing document
+		let mut world = RecordPlugin::world();
+		// an untyped field beneath a schema-bearing record
 		world.spawn((
-			Document::default(),
+			Record::default(),
 			DocumentSchema::of::<SyncCountDoc>(),
 			children![(Value::default(), FieldRef::new("count"))],
 		));
 		world.update_local();
 
-		// sync_schema seeded the field-local ValueSchema from the document schema
+		// sync_schema seeded the field-local ValueSchema from the record schema
 		world
 			.query_once::<&ValueSchema>()
 			.iter()
@@ -1082,9 +1229,9 @@ mod test {
 	/// an `Action` control is never written by the sync at all.
 	#[crate::test]
 	fn the_policy_gates_the_write_back() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "count": 1, "key": "a" })))
+			.spawn(Record::inline(value!({ "count": 1, "key": "a" })))
 			.id();
 		let held = world
 			.spawn((
@@ -1110,9 +1257,9 @@ mod test {
 		world.update_local();
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!({ "count": 1, "key": "a" }));
 
@@ -1120,7 +1267,7 @@ mod test {
 		world.entity_mut(held).remove::<WriteHeld>();
 		world
 			.run_system_once::<_, Result, _>(
-				move |mut docs: DocumentQuery,
+				move |mut docs: RecordQuery,
 				      fields: Query<(
 					&FieldRef,
 					&Value,
@@ -1135,18 +1282,18 @@ mod test {
 			.unwrap();
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!({ "count": 2, "key": "a" }));
 		// ...and the next pass has nothing more to say about it
 		world.update_local();
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!({ "count": 2, "key": "a" }));
 	}

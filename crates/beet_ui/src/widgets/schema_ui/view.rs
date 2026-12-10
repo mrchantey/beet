@@ -83,7 +83,7 @@ pub fn DynamicView(
 	#[prop]
 	vertical_lines: bool,
 	/// The by-name registry a [`SchemaRef::Name`] resolves against;
-	/// absent until [`DocumentPlugin`] has initialized it, which leaves every
+	/// absent until [`RecordPlugin`] has initialized it, which leaves every
 	/// reference unresolved and reads its value raw.
 	schemas: Option<Res<SchemaRegistry>>,
 	/// The reflect fallback a keyed map's entry resolves through.
@@ -110,7 +110,7 @@ pub fn DynamicView(
 	};
 	let source = match schema {
 		Some(schema) => SchemaSource::Authored(schema),
-		None => SchemaSource::Document(field),
+		None => SchemaSource::Record(field),
 	};
 	rsx! {
 		<div>{SchemaRebuild::new(resolver, source, rows).holder(resolver)}</div>
@@ -193,7 +193,7 @@ fn struct_block<'a>(
 		.iter()
 		.map(|named| {
 			let child = FieldRef {
-				document: field.document.clone(),
+				record: field.record.clone(),
 				field_path: field.field_path.with_pushed(named.key.clone()),
 				on_missing: default(),
 			};
@@ -389,7 +389,7 @@ mod test {
 			})
 			.unwrap()
 			.id();
-		world.entity_mut(root).insert(Document::new(document));
+		world.entity_mut(root).insert(Record::inline(document));
 		world.update_local();
 		(world, root)
 	}
@@ -556,9 +556,9 @@ mod test {
 
 		world
 			.entity_mut(root)
-			.get_mut::<Document>()
+			.get_mut::<Record>()
 			.unwrap()
-			.0
+			.value
 			.get_mut("items")
 			.unwrap()
 			.as_list_mut()
@@ -571,7 +571,7 @@ mod test {
 	}
 
 	/// A reference resolves against the registry and lays out the schema it
-	/// names, which is what lets a state document composing
+	/// names, which is what lets a data document composing
 	/// `List(Reference("TodoItem"))` still generate a real table.
 	#[beet_core::test]
 	fn a_reference_resolves_through_the_registry() {
@@ -593,7 +593,7 @@ mod test {
 			})
 			.unwrap()
 			.id();
-		world.entity_mut(root).insert(Document::new(
+		world.entity_mut(root).insert(Record::inline(
 			value!({ "items": [{ "label": "buy milk", "done": false }] }),
 		));
 		world.update_local();
@@ -608,7 +608,7 @@ mod test {
 	fn renders_on_the_terminal() {
 		test_ext::render_charcell(
 			40,
-			Document::new(account()),
+			Record::inline(account()),
 			rsx! { <DynamicView schema={ValueSchema::of::<Account>()}/> },
 		)
 		.xpect_contains("Name: ada")

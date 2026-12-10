@@ -532,9 +532,7 @@ mod test {
 
 	/// A world with the substrate + a `RuleSet` carrying a single `.page` rule,
 	/// and a route tree exposing `/` and `/about`.
-	fn diagnostics_world() -> World {
-		(ScenePlugin, DocumentPlugin).into_world()
-	}
+	fn diagnostics_world() -> World { (ScenePlugin, RecordPlugin).into_world() }
 
 	/// A `RuleSet` with one `.page` class rule, the "known class" fixture.
 	fn rule_set() -> RuleSet {

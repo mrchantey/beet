@@ -104,7 +104,7 @@ pub fn DynamicForm(
 	#[prop]
 	field: FieldRef,
 	/// The by-name registry a [`SchemaRef::Name`] resolves against;
-	/// absent until [`DocumentPlugin`] has initialized it, which defers every
+	/// absent until [`RecordPlugin`] has initialized it, which defers every
 	/// reference to an [`UneditableField`] exactly as an unregistered name does.
 	schemas: Option<Res<SchemaRegistry>>,
 	/// The reflect fallback a keyed map's entry resolves through.
@@ -127,7 +127,7 @@ pub fn DynamicForm(
 	};
 	let source = match schema {
 		Some(schema) => SchemaSource::Authored(schema),
-		None => SchemaSource::Document(field),
+		None => SchemaSource::Record(field),
 	};
 	rsx! {
 		<Form>
@@ -351,7 +351,7 @@ mod test {
 	}
 
 	/// A reference resolves against the registry and dispatches to the schema it
-	/// names, which is what lets a state document compose `Reference("TodoItem")`
+	/// names, which is what lets a data document compose `Reference("TodoItem")`
 	/// and still generate a real form.
 	#[beet_core::test]
 	fn a_reference_resolves_through_the_registry() {
@@ -410,7 +410,7 @@ mod test {
 			})
 			.unwrap()
 			.id();
-		world.entity_mut(root).insert(Document::new(value!({
+		world.entity_mut(root).insert(Record::inline(value!({
 			"name": "ada", "count": 1, "active": false
 		})));
 		world.update_local();
@@ -452,7 +452,7 @@ mod test {
 			})
 			.unwrap()
 			.id();
-		app.world_mut().entity_mut(root).insert(Document::new(
+		app.world_mut().entity_mut(root).insert(Record::inline(
 			value!({ "name": "ada", "count": 7, "active": true }),
 		));
 		app.update();
@@ -485,7 +485,7 @@ mod test {
 			.id();
 		app.world_mut()
 			.entity_mut(root)
-			.insert(Document::new(value!({
+			.insert(Record::inline(value!({
 				"profile": { "name": "", "count": 0, "active": false }
 			})));
 		app.update();
@@ -495,9 +495,9 @@ mod test {
 		test_ext::type_text(&mut app, window, "hi");
 
 		app.world()
-			.get::<Document>(root)
+			.get::<Record>(root)
 			.unwrap()
-			.get_field::<String>(&[
+			.read_field::<String>(&[
 				FieldSegment::key("profile"),
 				FieldSegment::key("name"),
 			])
@@ -601,7 +601,7 @@ mod test {
 	fn a_described_form_in_charcell() {
 		test_ext::render_charcell(
 			60,
-			Document::new(described_document()),
+			Record::inline(described_document()),
 			rsx! {
 				<div><DynamicForm schema={described_schema()}/></div>
 			},

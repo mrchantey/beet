@@ -1,7 +1,7 @@
 //! The controls' side of the [`WritePolicy`]: holding a `Blur` control's
 //! write while it has the focus, and releasing it the moment it loses it.
 //!
-//! The write-back (`sync_local_to_document`) knows nothing of focus; it
+//! The write-back (`sync_local_to_record`) knows nothing of focus; it
 //! leaves a [`WriteHeld`] control alone. The focus model is what marks one:
 //! focusing a [`WritePolicy::Blur`] control holds its write, and the blur
 //! releases it *synchronously*, in the observer of the focus leaving, so on
@@ -53,7 +53,7 @@ pub(super) fn release_write_on_blur(
 		),
 		With<WriteHeld>,
 	>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 	mut commands: Commands,
 ) -> Result {
 	let entity = ev.entity;
@@ -94,12 +94,12 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(value!({ "count": 1 })));
+			.insert(Record::inline(value!({ "count": 1 })));
 		test_ext::settle_world(&mut world);
 		let button = test_ext::element_in(&mut world, "button");
 		let read = seen.clone();
 		world.entity_mut(button).observe(
-			move |ev: On<PointerUp>, mut docs: DocumentQuery| -> Result {
+			move |ev: On<PointerUp>, mut docs: RecordQuery| -> Result {
 				let scene =
 					docs.field_value(ev.event_target(), &FieldRef::default())?;
 				read.set(scene);
@@ -110,7 +110,7 @@ mod test {
 	}
 
 	fn document(world: &mut World, root: Entity) -> Value {
-		world.entity(root).get::<Document>().unwrap().0.clone()
+		world.entity(root).get::<Record>().unwrap().value.clone()
 	}
 
 	/// A focused `Blur` control's edit stays local, and the blur lands it.

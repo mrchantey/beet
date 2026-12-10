@@ -10,7 +10,7 @@ use beet_scene::prelude::*;
 /// and its root.
 pub(crate) fn parse(bytes: &MediaBytes) -> Result<(World, Entity)> {
 	parse_in(
-		(TemplatePlugin, DocumentPlugin, OoxmlPlugin).into_world(),
+		(TemplatePlugin, RecordPlugin, OoxmlPlugin).into_world(),
 		bytes,
 	)
 }

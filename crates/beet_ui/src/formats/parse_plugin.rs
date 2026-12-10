@@ -233,14 +233,14 @@ mod test {
 	fn mdx_embeds_bsx() {
 		let (mut world, entity) = parse(&MediaBytes::new_str(
 			MediaType::Mdx,
-			"# Hi {$doc:name}\n\n<section bx:scope=\"user\" {Name(\"Card\")}><p>a</p></section>",
+			"# Hi {$record:name}\n\n<section bx:scope=\"user\" {Name(\"Card\")}><p>a</p></section>",
 		));
 		let children = world.get::<Children>(entity).unwrap().to_vec();
 		tag(&world, children[0]).xpect_eq("h1");
 		tag(&world, children[1]).xpect_eq("section");
 		world
 			.entity(children[1])
-			.contains::<DocumentScope>()
+			.contains::<FieldScope>()
 			.xpect_true();
 		world.query::<&FieldRef>().iter(&world).count().xpect_eq(1);
 	}
@@ -374,7 +374,7 @@ mod test {
 	fn names_every_stored_type_apart() {
 		beet_core::testing::test_ext::def_ids_apart((
 			AsyncPlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			RealtimeParsePlugin,
 			RenderPlugin,
 			material::MaterialStylePlugin,

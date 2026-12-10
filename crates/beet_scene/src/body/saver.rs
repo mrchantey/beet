@@ -287,9 +287,9 @@ mod test {
 	/// document has grown fields it never had.
 	#[beet_core::test]
 	fn dumped_component_types() {
-		let mut world = <(CorePlugin, ScenePlugin, DocumentPlugin)>::world();
+		let mut world = <(CorePlugin, ScenePlugin, RecordPlugin)>::world();
 		let root = world
-			.spawn((Document::new(value!({ "count": 1 })), children![(
+			.spawn((Record::inline(value!({ "count": 1 })), children![(
 				Value::default(),
 				FieldRef::new("count")
 			)]))

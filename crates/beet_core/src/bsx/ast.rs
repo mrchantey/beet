@@ -333,7 +333,7 @@ impl BsxElement {
 	}
 
 	/// Append a bare spread of `items`: one component as itself, as
-	/// `{Foo}`, anything else a tuple, as `{(Foo, $doc:bar)}`.
+	/// `{Foo}`, anything else a tuple, as `{(Foo, $record:bar)}`.
 	pub fn push_spread_items(
 		&mut self,
 		items: impl IntoIterator<Item = SpreadItem>,
@@ -455,7 +455,7 @@ pub enum AttrValue {
 	/// literal so HTML mode (no value grammar) still accepts string attributes.
 	Str(String),
 	/// A literal or a `$` reference, from `key={..}` or unbraced
-	/// `key=$doc:foo=42`.
+	/// `key=$record:foo=42`.
 	Expr(ValueExpr),
 	/// A bare-position spread `<el {..}>`: one or more components/templates.
 	Spread(SpreadExpr),
@@ -491,7 +491,7 @@ pub enum ValueExpr {
 	Literal(DataLiteral),
 	/// `$entity:name`, referencing a `bx:ref`-named entity.
 	EntityRef(SmolStr),
-	/// A `$scheme:address` reactive binding, eg `$doc:count` or
+	/// A `$scheme:address` reactive binding, eg `$record:count` or
 	/// `$res:RuntimeConfig.title`.
 	Binding(BindingExpr),
 }

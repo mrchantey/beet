@@ -14,7 +14,7 @@
 //! 2. **The linker watches the package record.** A change to the record the
 //!    package was read from reads it again, relinks it, so every
 //!    [`RoutesDir`](https://docs.rs/beet_router) and lister reads the new
-//!    metadata, and reloads every live use of a document whose scene changed,
+//!    metadata, and reloads every live instance of a document whose scene changed,
 //!    or which references a changed plain file (a stylesheet, a data file),
 //!    outermost first, so an instance nested in another goes with it
 //!    ([`Activation::reload`]). A document referenced any other way than by an
@@ -378,7 +378,7 @@ async fn reload_package(
 		}
 	}
 	// a changed document the located index holds loads again, a schema-only
-	// one nothing instantiates among them, so a state document validating
+	// one nothing instantiates among them, so a data document validating
 	// against it follows the change
 	let own = relinked.key();
 	let located = {
@@ -565,7 +565,7 @@ mod test {
 		launch: impl Bundle,
 	) -> (World, Entity) {
 		let mut world =
-			(AsyncPlugin, DocumentPlugin, StorePlugin, SceneStorePlugin)
+			(AsyncPlugin, RecordPlugin, StorePlugin, SceneStorePlugin)
 				.into_world();
 		world
 			.resource::<AppTypeRegistry>()
@@ -1013,7 +1013,7 @@ mod test {
 		// an edit applied to the instance, its write in flight
 		let host = world.spawn(ChildOf(root)).id();
 		SceneDocument::open(&mut world, host, &prefab).unwrap();
-		let scene = &mut world.get_mut::<Document>(host).unwrap().0;
+		let scene = &mut world.get_mut::<Record>(host).unwrap().value;
 		let text = SceneEntities::of(scene)
 			.unwrap()
 			.keys()
@@ -1025,7 +1025,7 @@ mod test {
 			.unwrap()
 			.insert_component(text, &DefId::of::<Value>(), "two")
 			.unwrap();
-		DocumentSync::settle(&mut world);
+		RecordSync::settle(&mut world);
 		world.get_mut::<SceneDocument>(host).unwrap().hold_write();
 		outline(&world, root).xpect_eq("<main><i>two</i></main>");
 
@@ -1101,44 +1101,44 @@ mod test {
 			.xpect_eq(Some("article".to_string()));
 	}
 
-	/// The value of a state document marked [`PersistOnReload`] survives
-	/// its instance's reload, an unmarked one starting over.
+	/// What a viewer set on an inline record survives its instance's
+	/// reload, read back through the [`Records`] above it by its place, and
+	/// the author's changed default reaches a field the viewer never set.
 	#[beet_core::test]
-	async fn a_marked_state_document_survives() {
-		let card = |extra: &str| {
+	async fn an_inline_record_survives_a_reload() {
+		let card = |label: &str, extra: &str| {
 			format!(
-				r#"<section><div {{(PersistOnReload, Document({{count: 0}}))}}/><p {{Document({{count: 0}})}}/>{extra}</section>"#
+				r#"<section><div {{Record{{value: {{count: 0, label: "{label}"}}}}}}/>{extra}</section>"#
 			)
 		};
 		let (mut world, source, _) = load(
 			&[
-				("Card.bsx", &card("")),
+				("Card.bsx", &card("a", "")),
 				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
 			],
-			Launched,
+			(Launched, Records::default(), InMemoryTableStore::new()),
 		)
 		.await;
-		let count = |world: &mut World, tag: &str| {
+		let record = |world: &mut World| {
 			world
-				.query_once::<(&Element, &Document)>()
+				.query_once::<(&Element, &Record)>()
 				.into_iter()
-				.find(|(element, _)| element.tag() == tag)
-				.map(|(_, document)| {
-					document
-						.get_field::<i64>(&FieldPath::parse("count"))
-						.unwrap()
-				})
+				.find(|(element, _)| element.tag() == "div")
+				.map(|(_, record)| record.value.clone())
 				.unwrap()
 		};
-		for mut document in world
-			.query_filtered::<&mut Document, With<Element>>()
+		for mut record in world
+			.query_filtered::<&mut Record, With<Element>>()
 			.iter_mut(&mut world)
 		{
-			document.0 = value!({ "count": 5 });
+			record
+				.value
+				.set_path(&[FieldSegment::key("count")], 5)
+				.unwrap();
 		}
-		edit(&mut world, &source, "Card.bsx", &card("<footer/>")).await;
-		count(&mut world, "div").xpect_eq(5);
-		count(&mut world, "p").xpect_eq(0);
+		settle(&mut world).await;
+		edit(&mut world, &source, "Card.bsx", &card("b", "<footer/>")).await;
+		record(&mut world).xpect_eq(value!({ "count": 5, "label": "b" }));
 	}
 
 	/// A document referencing a changed plain file reloads with it, and one
@@ -1202,7 +1202,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_broken_entry_builds_once_fixed() {
 		let mut world =
-			(AsyncPlugin, DocumentPlugin, StorePlugin, SceneStorePlugin)
+			(AsyncPlugin, RecordPlugin, StorePlugin, SceneStorePlugin)
 				.into_world();
 		let memory = InMemoryBlobStore::new();
 		let source = BlobStore::new(memory.clone());

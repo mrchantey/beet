@@ -58,12 +58,12 @@ async fn SignGuestbook(cx: ActionContext<Entry>) -> Result<String> {
 	let entry = Value::from_serde(&cx.input)?;
 	let book = cx
 		.caller
-		.with_state::<DocumentQuery, _>(move |entity, mut docs| {
-			docs.with_field(entity, &book_field(), move |entries| -> Result {
+		.with_state::<RecordQuery, _>(move |entity, mut records| {
+			records.with_field(entity, &book_field(), move |entries| -> Result {
 				entries.as_list_mut()?.push(entry);
 				Ok(())
 			})??;
-			docs.get(entity, &DocumentPath::Ancestor).map(Clone::clone)
+			records.get(entity, &RecordPath::Ancestor).cloned()
 		})
 		.await??;
 	let store = cx.caller.get_in_ancestors_cloned::<BlobStore>().await?;
@@ -77,9 +77,9 @@ fn book_field() -> FieldRef {
 }
 
 /// Write the whole book back as pretty JSON.
-async fn save_book(store: &BlobStore, book: &Document) -> Result {
+async fn save_book(store: &BlobStore, book: &Value) -> Result {
 	let bytes = MediaType::Json
-		.serialize_with_options(&book.0, SerializeOptions { pretty: true })?;
+		.serialize_with_options(book, SerializeOptions { pretty: true })?;
 	store.insert(&BOOK_PATH, bytes).await?;
 	Ok(())
 }
@@ -138,16 +138,16 @@ async fn build_entry(world: &AsyncWorld) -> Result {
 }
 
 /// The saved book, empty when nothing was ever signed.
-async fn load_book(store: &BlobStore) -> Result<Document> {
+async fn load_book(store: &BlobStore) -> Result<Record> {
 	let path = BOOK_PATH;
 	match store.exists(&path).await? {
 		true => store
 			.get(&path)
 			.await?
 			.xmap(|bytes| MediaType::Json.deserialize::<Value>(&bytes))?
-			.xmap(Document::new)
+			.xmap(Record::inline)
 			.xok(),
-		false => Document::new(value!({ "entries": [] })).xok(),
+		false => Record::inline(value!({ "entries": [] })).xok(),
 	}
 }
 ```
@@ -168,7 +168,7 @@ Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.to
 	<Route path="/" {FixedPage}>
 		<h1>Guestbook</h1>
 		<ul bx:for="entries" bx:key="name">
-			<li>{$doc:name} says {$doc:message}</li>
+			<li>{$record:name} says {$record:message}</li>
 		</ul>
 	</Route>
 </Router>

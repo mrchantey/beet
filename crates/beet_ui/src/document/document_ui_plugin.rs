@@ -1,6 +1,6 @@
 use beet_core::prelude::*;
 
-/// beet_ui's extension of the core [`DocumentPlugin`].
+/// beet_ui's extension of the core [`RecordPlugin`].
 ///
 /// The document machinery itself lives in `beet_core`; this adds the beet_ui
 /// side that cannot, namely the `action`-gated [`common_actions`](super) type
@@ -10,7 +10,7 @@ pub struct DocumentUiPlugin;
 
 impl Plugin for DocumentUiPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<DocumentPlugin>();
+		app.install_types::<RecordPlugin>();
 
 		// Register action types when the action feature is enabled
 		#[cfg(feature = "action")]

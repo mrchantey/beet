@@ -24,7 +24,7 @@
 //! *this* module is reused unchanged.
 
 use super::wire;
-use super::wire::Record;
+use super::wire::MdnsRecord;
 use beet_core::prelude::*;
 use core::net::Ipv4Addr;
 use core::net::SocketAddr;
@@ -204,7 +204,7 @@ fn reconcile_instance(
 				txt: Vec::new(),
 			});
 
-	if let Some(Record::Srv {
+	if let Some(MdnsRecord::Srv {
 		host, port, ttl, ..
 	}) = response.srv_for(instance)
 	{
@@ -216,7 +216,8 @@ fn reconcile_instance(
 	}
 
 	if !next.host.is_empty()
-		&& let Some(Record::A { addr, ttl, .. }) = response.a_for(&next.host)
+		&& let Some(MdnsRecord::A { addr, ttl, .. }) =
+			response.a_for(&next.host)
 	{
 		if *ttl == 0 {
 			goodbye = true;
@@ -224,7 +225,7 @@ fn reconcile_instance(
 		next.addr = Some(*addr);
 	}
 
-	if let Some(Record::Txt { entries, .. }) = response.txt_for(instance) {
+	if let Some(MdnsRecord::Txt { entries, .. }) = response.txt_for(instance) {
 		next.txt = entries.clone();
 	}
 

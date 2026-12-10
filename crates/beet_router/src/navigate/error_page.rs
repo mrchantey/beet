@@ -116,7 +116,7 @@ mod test {
 		app.add_plugins((
 			MinimalPlugins,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			RealtimeParsePlugin,
 			PageHostPlugin,

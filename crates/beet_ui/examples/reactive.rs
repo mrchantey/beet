@@ -5,12 +5,12 @@ use beet_core::prelude::*;
 fn main() -> Result {
 	// a subscriber so the closing `info!("success")` actually prints
 	PrettyTracing::default().init();
-	let mut world = DocumentPlugin::world();
+	let mut world = RecordPlugin::world();
 	let count = TypedFieldRef::<i64>::new("count").with_init(7);
 
 	// the field lives in the entity's document, initialized to the default
 	let entity = world
-		.spawn((Document::default(), children![count.field()]))
+		.spawn((Record::default(), children![count.field()]))
 		.id();
 	world.update_local();
 

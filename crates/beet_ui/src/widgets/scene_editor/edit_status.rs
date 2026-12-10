@@ -176,7 +176,7 @@ mod test {
 		test_ext::settle(&mut world).await;
 		test_ext::settle(&mut world).await;
 		let editor = test_ext::editor_root(&mut world);
-		let host = world.get::<DocRef>(editor).unwrap().document();
+		let host = world.get::<RecordRef>(editor).unwrap().record();
 		world
 			.get::<SceneDocument>(host)
 			.unwrap()

@@ -1200,7 +1200,7 @@ pub(crate) mod test {
 			.bytes();
 		let colors = |options: OfficeReadOptions| {
 			let mut world =
-				(TemplatePlugin, DocumentPlugin, OoxmlPlugin).into_world();
+				(TemplatePlugin, RecordPlugin, OoxmlPlugin).into_world();
 			world
 				.resource_mut::<DocParsers>()
 				.register(WorkbookParser::default().with_options(options));

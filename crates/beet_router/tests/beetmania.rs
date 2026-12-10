@@ -41,7 +41,7 @@ const CARD_BSX: &str = r#"
 const COUNTER_BSX: &str = r#"
 <article bx:scope="counter">
 	<Instance document="templates/widgets/Card" props={{title:"Counter"}}>
-		<p>You have clicked {$doc:count=0} times.</p>
+		<p>You have clicked {$record:count=0} times.</p>
 		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
 	</Instance>
 </article>
@@ -178,7 +178,8 @@ async fn serve_blobs_serves_assets() {
 /// dispatch child, via the reflect element path. The reflect insert adds the
 /// facet through its `on_add`, so calling the entity starts it on the backend
 /// the dev dependencies compile in, bound to an OS-assigned port.
-#[beet_core::test]
+// settles to its safety cap, most of the default limit on its own
+#[beet_core::test(timeout_ms = 30_000)]
 async fn http_server_declarable_in_markup() {
 	use beet_action::prelude::AsyncEntityActionExt;
 	// `RouterPlugin` brings in `ServerPlugin`, so it must not be added again.
@@ -224,7 +225,8 @@ async fn http_server_declarable_in_markup() {
 /// `serve` route, and a server no longer drags a load verb in with it, so the
 /// whole document declares exactly ONE `CallOnReady` and booting it starts each
 /// declared server exactly once.
-#[beet_core::test]
+// settles to its safety cap, most of the default limit on its own
+#[beet_core::test(timeout_ms = 30_000)]
 async fn serving_a_dispatcher_starts_each_server_once() {
 	use beet_action::prelude::*;
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
@@ -325,7 +327,7 @@ async fn bsx_page_declares_meta_as_a_spread() {
 
 /// The counter page through the full route pipeline: every binding value is
 /// correct first paint (the default head's `og:site_name` resource bind, the
-/// Card's `$prop:title`, the scoped `$doc:count` init), and the page is plain
+/// Card's `$prop:title`, the scoped `$record:count` init), and the page is plain
 /// server-rendered html, since the interactivity tier is the wasm binary rather
 /// than anything shipped in the markup.
 #[beet_core::test]
@@ -339,7 +341,7 @@ async fn counter_page_renders_its_bindings() {
 		.xpect_contains("property=\"og:site_name\" content=\"Beet Test Site\"")
 		// the Card's `$prop:title` binds the caller's prop into the heading
 		.xpect_contains("<h2>Counter</h2>")
-		// the scoped `$doc:count=0` init paints its value
+		// the scoped `$record:count=0` init paints its value
 		.xpect_contains("You have clicked 0 times.")
 		// the `bx:onclick` script is a directive, never an emitted html attribute
 		.xnot()

@@ -71,7 +71,7 @@ mod test {
 		App::new().with_plugins((
 			AsyncPlugin,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			RouterPlugin,
 			InfraExamplesPlugin,
 		))

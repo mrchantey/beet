@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use bevy::reflect::Typed;
 
-/// System parameter for reading and writing document fields, the schema-checked
+/// System parameter for reading and writing record fields, the schema-checked
 /// typed surface keyed by [`TypedFieldRef`].
 ///
 /// Two families of methods, by how the field is addressed:
@@ -10,15 +10,15 @@ use bevy::reflect::Typed;
 ///   / [`update_local`](Self::update_local)): the entity *is* the field, ie it
 ///   carries its own [`Value`] and co-located [`ValueSchema`] (as every
 ///   [`TypedFieldRef::field`] bundle does). One archetype lookup, a leaf
-///   type-check, no document traversal. The mutation lands on the local `Value`
-///   and bidi sync mirrors it into the document, exactly as the untyped
+///   type-check, no record traversal. The mutation lands on the local `Value`
+///   and bidi sync mirrors it into the record, exactly as the untyped
 ///   self-bound actions do. No [`TypedFieldRef`] needed, only the entity and `T`.
 ///
 /// - **traversal** ([`get_typed`](Self::get_typed) /
 ///   [`set_typed`](Self::set_typed) / [`update_typed`](Self::update_typed)):
-///   resolve the field's document via [`DocumentQuery`] by [`DocumentPath`] and
+///   resolve the field's record via [`RecordQuery`] by [`RecordPath`] and
 ///   descend by path. Keyed by a [`TypedFieldRef`], for cross-entity refs (eg
-///   `with_document(Root)`) and any subject with no local mirror.
+///   `with_record(Root)`) and any subject with no local mirror.
 ///
 /// [`TypedFieldRef::get`]/`set`/`update` pick the local path when the subject
 /// [`is_local`](Self::is_local) and fall back to traversal otherwise.
@@ -26,7 +26,7 @@ use bevy::reflect::Typed;
 pub struct FieldQuery<'w, 's> {
 	/// Field entities carrying their own value and schema, ie the fast path.
 	local: Query<'w, 's, (&'static mut Value, &'static ValueSchema)>,
-	docs: DocumentQuery<'w, 's>,
+	docs: RecordQuery<'w, 's>,
 }
 
 impl FieldQuery<'_, '_> {
@@ -36,7 +36,7 @@ impl FieldQuery<'_, '_> {
 		self.local.contains(entity)
 	}
 
-	/// Read the field entity's own [`Value`] as `T`, no document traversal.
+	/// Read the field entity's own [`Value`] as `T`, no record traversal.
 	pub fn get_local<T>(&self, entity: Entity) -> Result<T>
 	where
 		T: DeserializeOwned + Typed,
@@ -46,7 +46,7 @@ impl FieldQuery<'_, '_> {
 	}
 
 	/// Write `value` to the field entity's own [`Value`], type-checked against its
-	/// co-located [`ValueSchema`]. Bidi sync mirrors it to the document.
+	/// co-located [`ValueSchema`]. Bidi sync mirrors it to the record.
 	pub fn set_local<T>(&mut self, entity: Entity, value: T) -> Result
 	where
 		T: Serialize + Typed,
@@ -75,7 +75,7 @@ impl FieldQuery<'_, '_> {
 		Ok(())
 	}
 
-	/// Resolve `field`'s document from `subject` and read it as `T`, seeding the
+	/// Resolve `field`'s record from `subject` and read it as `T`, seeding the
 	/// default if missing.
 	pub fn get_typed<T>(
 		&mut self,
@@ -90,8 +90,8 @@ impl FieldQuery<'_, '_> {
 			.into_serde()
 	}
 
-	/// Resolve `field`'s document from `subject` and write `value`, type-checked
-	/// against the document schema.
+	/// Resolve `field`'s record from `subject` and write `value`, type-checked
+	/// against the record schema.
 	pub fn set_typed<T>(
 		&mut self,
 		subject: Entity,
@@ -104,7 +104,7 @@ impl FieldQuery<'_, '_> {
 		self.docs.set_field_typed(subject, field, &value)
 	}
 
-	/// Resolve `field`'s document from `subject` and read, mutate and write it
+	/// Resolve `field`'s record from `subject` and read, mutate and write it
 	/// back as `T` in one step.
 	pub fn update_typed<T>(
 		&mut self,
@@ -131,8 +131,8 @@ mod test {
 
 	#[crate::test]
 	fn typed_seeds_default() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::default()).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::default()).id();
 		let count = TypedFieldRef::<i64>::new("count");
 
 		world
@@ -152,10 +152,10 @@ mod test {
 
 	#[crate::test]
 	fn local_write_rejects_wrong_type() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let count = TypedFieldRef::<i64>::new("count");
 		// the field entity carries an i64 schema via `count.field()`
-		let doc = world.spawn(Document::default()).id();
+		let doc = world.spawn(Record::default()).id();
 		let field = world.spawn((ChildOf(doc), count.field())).id();
 		world.update_local();
 

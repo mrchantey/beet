@@ -102,7 +102,7 @@ mod test {
 			bevy::input::InputPlugin,
 			CharcellPlugin,
 			RealtimeParsePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			FocusPlugin,
 		));
 		app.init_resource::<Activations>();

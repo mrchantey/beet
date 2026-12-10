@@ -79,7 +79,7 @@ mod test {
 	/// cyclic `ChildOf` edit without opting in.
 	#[crate::test]
 	fn the_hierarchy_is_marked_by_default() {
-		let world = DocumentPlugin::world();
+		let world = RecordPlugin::world();
 		let types = world.resource::<AppTypeRegistry>().read();
 		RelationMeta::of(
 			&types,

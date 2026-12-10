@@ -1,10 +1,10 @@
 //! Per-item field-path scoping for [`FieldRef`].
 //!
-//! Adds a third axis to document resolution, orthogonal to document identity
+//! Adds a third axis to record resolution, orthogonal to record identity
 //! ([`FieldOf`]) and the authored path ([`FieldRef::field_path`]): a field-path
 //! *prefix* accumulated from the entity hierarchy.
 //!
-//! A [`DocumentScope`] on an ancestor contributes path segments to every
+//! A [`FieldScope`] on an ancestor contributes path segments to every
 //! descendant [`FieldRef`]. The accumulated prefix is materialized as
 //! [`ResolvedFieldPath`] (the component the sync systems read) by the
 //! [`resolve_field_path`] observer on insert and the
@@ -17,31 +17,31 @@
 use crate::prelude::*;
 
 /// A field-path prefix contributed to every [`FieldRef`] *beneath* this entity
-/// that reads the document the scope was opened on.
+/// that reads the record the scope was opened on.
 ///
 /// Contributes only path segments, never decides which document a [`FieldRef`]
-/// resolves against (that stays [`FieldRef::document`] / [`FieldOf`]). A
-/// binding to any other document is untouched, so an `$prop:name` in a row over
-/// `$doc:items` reads the prop.
+/// resolves against (that stays [`FieldRef::record`] / [`FieldOf`]). A
+/// binding to any other record is untouched, so an `$prop:name` in a row over
+/// `$record:items` reads the prop.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]
-pub struct DocumentScope {
+pub struct FieldScope {
 	/// Segments prepended to descendant field paths.
 	pub path: FieldPath,
 	/// When true, scope collection stops here (this scope is still collected).
 	pub terminate: bool,
-	/// The document the scope is opened on, resolved from this entity.
+	/// The record the scope is opened on, resolved from this entity.
 	#[entities]
-	pub document: DocumentPath,
+	pub record: RecordPath,
 }
 
-/// A stored document is read and written by a live world.
+/// A stored record is read and written by a live world.
 #[cfg(feature = "serde")]
-impl NeedsRuntime for DocumentScope {}
+impl NeedsRuntime for FieldScope {}
 
-impl DocumentScope {
-	/// A scope at `path` of the nearest document.
+impl FieldScope {
+	/// A scope at `path` of the nearest record.
 	pub fn new(path: impl Into<FieldPath>) -> Self {
 		Self {
 			path: path.into(),
@@ -49,22 +49,22 @@ impl DocumentScope {
 		}
 	}
 
-	/// The scope of the list item at `path`, its absolute path in `document`,
+	/// The scope of the list item at `path`, its absolute path in `record`,
 	/// so no scope further out is added to it.
-	pub fn item(path: impl Into<FieldPath>, document: DocumentPath) -> Self {
+	pub fn item(path: impl Into<FieldPath>, record: RecordPath) -> Self {
 		Self {
 			path: path.into(),
 			terminate: true,
-			document,
+			record,
 		}
 	}
 }
 
 /// Derived from [`FieldRef::field_path`] plus the accumulated ancestor
-/// [`DocumentScope`] prefix.
+/// [`FieldScope`] prefix.
 ///
 /// Recomputed reactively; the authored [`FieldRef`] is never mutated. Holds
-/// **only a path** — document identity stays in [`FieldOf`] and `on_missing`
+/// **only a path** — record identity stays in [`FieldOf`] and `on_missing`
 /// stays in [`FieldRef`]. The sync systems consume this component instead of
 /// the authored `field_path`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
@@ -74,34 +74,40 @@ pub struct ResolvedFieldPath {
 	pub field_path: FieldPath,
 }
 
-/// Shared upward resolver for the [`DocumentScope`] prefix.
+/// Shared upward resolver for the [`FieldScope`] prefix.
 ///
 /// A slim [`SystemParam`] reused by both [`update_field_bindings`] and
-/// [`DocumentQuery`] (which holds it as a field), so read and write resolution
-/// share one walk. Splitting it out avoids borrowing all of [`DocumentQuery`]
+/// [`RecordQuery`] (which holds it as a field), so read and write resolution
+/// share one walk. Splitting it out avoids borrowing all of [`RecordQuery`]
 /// (with its [`Commands`]) in the resolve system.
 #[derive(SystemParam)]
-pub struct DocumentScopeQuery<'w, 's> {
+pub struct FieldScopeQuery<'w, 's> {
 	traverse: ElementTraverseQuery<'w, 's>,
-	scopes: Query<'w, 's, &'static DocumentScope>,
-	doc_refs: Query<'w, 's, &'static DocRef>,
-	documents: DocumentResolver<'w, 's>,
+	scopes: Query<'w, 's, &'static FieldScope>,
+	doc_refs: Query<'w, 's, &'static RecordRef>,
+	documents: RecordResolver<'w, 's>,
 }
 
-impl DocumentScopeQuery<'_, '_> {
-	/// Accumulate the prefix of every [`DocumentScope`] opened on `document`,
-	/// walking `subject`'s ancestors inclusive. Outermost scope leads; a
+impl FieldScopeQuery<'_, '_> {
+	/// Accumulate the prefix of every [`FieldScope`] opened on the record or
+	/// props `record` resolved to, `document`, walking `subject`'s ancestors inclusive. Outermost scope leads; a
 	/// `terminate` scope is collected, then the walk stops.
 	///
-	/// The walk ends at the document's entity (its own scope is still
-	/// collected), and at a [`DocRef`] re-rooting the subtree into it, above
+	/// The walk ends at the record's entity (its own scope is still
+	/// collected), and at a [`RecordRef`] re-rooting the subtree into it, above
 	/// which any scope names paths of the host's namespace.
-	pub fn scope_prefix(&self, subject: Entity, document: Entity) -> FieldPath {
+	pub fn scope_prefix(
+		&self,
+		subject: Entity,
+		record: &RecordPath,
+		document: Entity,
+	) -> FieldPath {
 		// innermost -> outermost as we walk up
 		let mut collected: Vec<FieldPath> = Vec::new();
 		for ancestor in self.traverse.ancestors_inclusive(subject) {
 			if let Ok(scope) = self.scopes.get(ancestor)
-				&& self.documents.entity(ancestor, &scope.document) == document
+				&& scope.record.is_props() == record.is_props()
+				&& self.documents.entity(ancestor, &scope.record) == document
 			{
 				collected.push(scope.path.clone());
 				// a terminate scope is collected, then seals off outer scopes
@@ -113,7 +119,7 @@ impl DocumentScopeQuery<'_, '_> {
 				|| self
 					.doc_refs
 					.get(ancestor)
-					.is_ok_and(|doc_ref| doc_ref.document() == document)
+					.is_ok_and(|record_ref| record_ref.record() == document)
 			{
 				break;
 			}
@@ -126,14 +132,15 @@ impl DocumentScopeQuery<'_, '_> {
 			.into()
 	}
 
-	/// `scope_prefix(subject, document)` ++ `authored`.
+	/// `scope_prefix(subject, record, document)` ++ `authored`.
 	pub fn resolved_path(
 		&self,
 		subject: Entity,
 		authored: &FieldPath,
+		record: &RecordPath,
 		document: Entity,
 	) -> FieldPath {
-		let mut path = self.scope_prefix(subject, document);
+		let mut path = self.scope_prefix(subject, record, document);
 		path.extend(authored.iter().cloned());
 		path
 	}
@@ -141,22 +148,26 @@ impl DocumentScopeQuery<'_, '_> {
 
 /// Observer that computes [`ResolvedFieldPath`] when a [`FieldRef`] is inserted.
 ///
-/// Mirrors [`link_field_to_document`](super::link_field_to_document), which
+/// Mirrors [`link_field_to_record`](super::link_field_to_record), which
 /// computes [`FieldOf`] on the same insert. Bundle inserts apply all components
-/// before observers fire, so a child's own [`DocumentScope`] and [`ChildOf`] are
+/// before observers fire, so a child's own [`FieldScope`] and [`ChildOf`] are
 /// present when this runs. Handles every newly-inserted ref, including each
 /// [`ReactiveChildren`] generation.
 pub(super) fn resolve_field_path(
 	ev: On<Insert<FieldRef>>,
 	mut commands: Commands,
 	fields: Query<&FieldRef>,
-	docs: DocumentResolver,
-	resolver: DocumentScopeQuery,
+	docs: RecordResolver,
+	resolver: FieldScopeQuery,
 ) -> Result {
 	let field = fields.get(ev.entity)?;
-	let document = docs.entity(ev.entity, &field.document);
-	let field_path =
-		resolver.resolved_path(ev.entity, &field.field_path, document);
+	let document = docs.entity(ev.entity, &field.record);
+	let field_path = resolver.resolved_path(
+		ev.entity,
+		&field.field_path,
+		&field.record,
+		document,
+	);
 	commands
 		.entity(ev.entity)
 		.insert(ResolvedFieldPath { field_path });
@@ -164,47 +175,58 @@ pub(super) fn resolve_field_path(
 }
 
 /// Run condition gating [`update_field_bindings`] to frames where an ancestor
-/// scope or [`DocRef`] was added, mutated or removed, or an entity reparented,
-/// so the subtree descent does not run on quiet frames.
+/// scope or [`RecordRef`] was added, mutated or removed, a record, props or
+/// an [`InlineHome`] landed, or an entity reparented, so the subtree descent
+/// does not run on quiet frames.
 pub(super) fn field_bindings_need_update(
-	changed_scopes: Query<(), Changed<DocumentScope>>,
-	changed_refs: Query<(), Changed<DocRef>>,
+	changed_scopes: Query<(), Changed<FieldScope>>,
+	changed_refs: Query<(), Changed<RecordRef>>,
+	added_hosts: Query<
+		(),
+		Or<(Added<Record>, Added<Props>, Added<InlineHome>)>,
+	>,
 	reparented: Query<(), Changed<ChildOf>>,
-	removed_scopes: RemovedComponents<DocumentScope>,
-	removed_refs: RemovedComponents<DocRef>,
+	removed_scopes: RemovedComponents<FieldScope>,
+	removed_refs: RemovedComponents<RecordRef>,
 ) -> bool {
 	!changed_scopes.is_empty()
 		|| !changed_refs.is_empty()
+		|| !added_hosts.is_empty()
 		|| !reparented.is_empty()
 		|| !removed_scopes.is_empty()
 		|| !removed_refs.is_empty()
 }
 
 /// System that recomputes both derived halves of a binding — the scoped
-/// [`ResolvedFieldPath`] and the [`FieldOf`] document link — for existing refs
+/// [`ResolvedFieldPath`] and the [`FieldOf`] record link — for existing refs
 /// whose *ancestor* declarations changed, a change the descendant's own change
 /// ticks cannot see.
 ///
-/// For each changed entity (scope or [`DocRef`] add/mutate/removal, or a
-/// reparent), descend its subtree and recompute every [`FieldRef`] found.
-/// Nothing beneath is sealed off: a terminating scope and a [`DocRef`] each
-/// bound one document, and a ref may bind another.
+/// For each changed entity (scope or [`RecordRef`] add/mutate/removal, a
+/// record, props or home landing, or a reparent), descend its subtree and recompute
+/// every [`FieldRef`] found. A record landing after a binding beneath it
+/// resolved elsewhere, as a body's components land in key order, is so found.
+/// Nothing beneath is sealed off: a terminating scope and a [`RecordRef`] each
+/// bound one record, and a ref may bind another.
 /// The descent only *selects* refs; both facts are always produced by the shared
 /// resolvers, and the equality guards absorb redundant recomputes.
 ///
 /// The link half matters as much as the path half: a stale [`FieldOf`] is a
-/// widget quietly writing its edits into the document it used to be under.
+/// widget quietly writing its edits into the record it used to be under.
 pub(super) fn update_field_bindings(
 	mut commands: Commands,
-	changed_scopes: Query<Entity, Changed<DocumentScope>>,
-	changed_refs: Query<Entity, Changed<DocRef>>,
+	changed_scopes: Query<Entity, Changed<FieldScope>>,
+	changed_refs: Query<Entity, Changed<RecordRef>>,
+	added_hosts: Query<
+		Entity,
+		Or<(Added<Record>, Added<Props>, Added<InlineHome>)>,
+	>,
 	reparented: Query<Entity, Changed<ChildOf>>,
-	mut removed_scopes: RemovedComponents<DocumentScope>,
-	mut removed_refs: RemovedComponents<DocRef>,
+	mut removed_scopes: RemovedComponents<FieldScope>,
+	mut removed_refs: RemovedComponents<RecordRef>,
 	children: Query<&Children>,
-	has_document: Query<(), With<Document>>,
-	docs: DocumentResolver,
-	resolver: DocumentScopeQuery,
+	records: RecordResolver,
+	resolver: FieldScopeQuery,
 	has_ref: Query<&FieldRef>,
 	links: Query<&FieldOf>,
 	mut resolved: Query<&mut ResolvedFieldPath>,
@@ -212,29 +234,39 @@ pub(super) fn update_field_bindings(
 	let roots = changed_scopes
 		.iter()
 		.chain(changed_refs.iter())
+		.chain(added_hosts.iter())
 		.chain(reparented.iter())
 		.chain(removed_scopes.read())
 		.chain(removed_refs.read());
+	// a document's entities land together, each in the subtree of the last
+	let mut visited = HashSet::<Entity>::default();
 	for root in roots {
 		let mut stack = vec![root];
 		while let Some(node) = stack.pop() {
+			if !visited.insert(node) {
+				continue;
+			}
 			if let (Ok(field), Ok(mut slot)) =
 				(has_ref.get(node), resolved.get_mut(node))
 			{
-				let document = docs.entity(node, &field.document);
-				let next =
-					resolver.resolved_path(node, &field.field_path, document);
+				let record = records.entity(node, &field.record);
+				let next = resolver.resolved_path(
+					node,
+					&field.field_path,
+					&field.record,
+					record,
+				);
 				// equality guard: only dirty when the path actually changed
 				if slot.field_path != next {
 					slot.field_path = next;
 				}
-				// equality guard: only relink when the document actually changed
-				if let Some(document) =
-					FieldOf::linkable(node, document, &has_document)
-					&& links.get(node).ok().map(|link| link.document)
-						!= Some(document)
+				// equality guard: only relink when the record actually changed
+				if let Some(record) =
+					FieldOf::linkable(node, field, record, &records)
+					&& links.get(node).ok().map(|link| link.record)
+						!= Some(record)
 				{
-					commands.entity(node).insert(FieldOf { document });
+					commands.entity(node).insert(FieldOf { record });
 				}
 			}
 			if let Ok(kids) = children.get(node) {
@@ -266,13 +298,13 @@ mod test {
 
 	#[crate::test]
 	fn scope_prepends_prefix() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "user": { "name": "Alice" } })))
+			.spawn(Record::inline(value!({ "user": { "name": "Alice" } })))
 			.id();
-		// a DocumentScope ancestor scoping descendants into "user"
+		// a FieldScope ancestor scoping descendants into "user"
 		let scope = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["user"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["user"]))))
 			.id();
 		let field = world
 			.spawn((ChildOf(scope), Value::default(), FieldRef::new("name")))
@@ -286,19 +318,19 @@ mod test {
 
 	#[crate::test]
 	fn scopes_compose() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(
+			.spawn(Record::inline(
 				value!({ "user": { "address": { "city": "NYC" } } }),
 			))
 			.id();
 		let outer = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["user"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["user"]))))
 			.id();
 		let inner = world
 			.spawn((
 				ChildOf(outer),
-				DocumentScope::new(FieldPath::new(["address"])),
+				FieldScope::new(FieldPath::new(["address"])),
 			))
 			.id();
 		let field = world
@@ -313,18 +345,15 @@ mod test {
 
 	#[crate::test]
 	fn terminate_seals_outer_scope() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "name": "top" }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "name": "top" }))).id();
 		// an outer scope that would otherwise prefix "outer"
 		let outer = world
-			.spawn((
-				ChildOf(doc),
-				DocumentScope::new(FieldPath::new(["outer"])),
-			))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["outer"]))))
 			.id();
 		// a terminating scope with an empty prefix seals off "outer"
 		let sealed = world
-			.spawn((ChildOf(outer), DocumentScope {
+			.spawn((ChildOf(outer), FieldScope {
 				terminate: true,
 				..default()
 			}))
@@ -341,15 +370,15 @@ mod test {
 
 	#[crate::test]
 	fn scope_change_recomputes() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({
+			.spawn(Record::inline(value!({
 				"a": { "name": "from_a" },
 				"b": { "name": "from_b" }
 			})))
 			.id();
 		let scope = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["a"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["a"]))))
 			.id();
 		let field = world
 			.spawn((ChildOf(scope), Value::default(), FieldRef::new("name")))
@@ -357,10 +386,10 @@ mod test {
 		world.update_local();
 		read_value(&mut world, field).xpect_eq(Value::Str("from_a".into()));
 
-		// mutate the ancestor scope, no document change
+		// mutate the ancestor scope, no record change
 		world
 			.entity_mut(scope)
-			.get_mut::<DocumentScope>()
+			.get_mut::<FieldScope>()
 			.unwrap()
 			.path = FieldPath::new(["b"]);
 		world.update_local();
@@ -373,15 +402,15 @@ mod test {
 
 	#[crate::test]
 	fn scope_removed_recomputes() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({
+			.spawn(Record::inline(value!({
 				"name": "root_name",
 				"a": { "name": "from_a" }
 			})))
 			.id();
 		let scope = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["a"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["a"]))))
 			.id();
 		let field = world
 			.spawn((ChildOf(scope), Value::default(), FieldRef::new("name")))
@@ -390,7 +419,7 @@ mod test {
 		read_value(&mut world, field).xpect_eq(Value::Str("from_a".into()));
 
 		// remove the scope: the ref resolves to the bare path
-		world.entity_mut(scope).remove::<DocumentScope>();
+		world.entity_mut(scope).remove::<FieldScope>();
 		world.update_local();
 
 		resolved_path(&mut world, field).xpect_eq(FieldPath::new(["name"]));
@@ -398,20 +427,17 @@ mod test {
 	}
 
 	/// An attribute entity lives outside the `ChildOf` tree (related to its
-	/// element via [`AttributeOf`]). Its scope prefix and document must still
+	/// element via [`AttributeOf`]). Its scope prefix and record must still
 	/// resolve through the owning element, agreeing with a text binding to the
 	/// same field under the same scope.
 	#[crate::test]
 	fn attribute_binding_scopes_through_its_element() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "counter": { "count": 5i64 } })))
+			.spawn(Record::inline(value!({ "counter": { "count": 5i64 } })))
 			.id();
 		let scope = world
-			.spawn((
-				ChildOf(doc),
-				DocumentScope::new(FieldPath::new(["counter"])),
-			))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["counter"]))))
 			.id();
 		let element = world.spawn((ChildOf(scope), Element::new("div"))).id();
 		// a text binding under the element (in the ChildOf tree)
@@ -432,25 +458,25 @@ mod test {
 		let scoped = FieldPath::new(["counter", "count"]);
 		resolved_path(&mut world, text).xpect_eq(scoped.clone());
 		resolved_path(&mut world, attribute).xpect_eq(scoped);
-		// and reads the surrounding document, not an isolated empty one
+		// and reads the surrounding record, not an isolated empty one
 		read_value(&mut world, text).xpect_eq(Value::Int(5));
 		read_value(&mut world, attribute).xpect_eq(Value::Int(5));
 	}
 
 	#[crate::test]
 	fn reparent_recomputes() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({
+			.spawn(Record::inline(value!({
 				"a": { "name": "from_a" },
 				"b": { "name": "from_b" }
 			})))
 			.id();
 		let scope_a = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["a"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["a"]))))
 			.id();
 		let scope_b = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["b"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["b"]))))
 			.id();
 		let field = world
 			.spawn((ChildOf(scope_a), Value::default(), FieldRef::new("name")))
@@ -469,12 +495,12 @@ mod test {
 
 	#[crate::test]
 	fn write_path_is_scoped() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "user": { "name": "old" } })))
+			.spawn(Record::inline(value!({ "user": { "name": "old" } })))
 			.id();
 		let scope = world
-			.spawn((ChildOf(doc), DocumentScope::new(FieldPath::new(["user"]))))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["user"]))))
 			.id();
 		let field = world
 			.spawn((ChildOf(scope), Value::default(), FieldRef::new("name")))
@@ -486,7 +512,7 @@ mod test {
 		world
 			.run_system_cached_with(
 				|In((subject, field_ref)): In<(Entity, FieldRef)>,
-				 mut docs: DocumentQuery| {
+				 mut docs: RecordQuery| {
 					docs.with_field(subject, &field_ref, |value| {
 						*value = Value::Str("new".into())
 					})
@@ -496,7 +522,7 @@ mod test {
 			)
 			.unwrap();
 
-		let document = world.entity(doc).get::<Document>().unwrap().0.clone();
-		document.xpect_eq(value!({ "user": { "name": "new" } }));
+		let record = world.entity(doc).get::<Record>().unwrap().value.clone();
+		record.xpect_eq(value!({ "user": { "name": "new" } }));
 	}
 }

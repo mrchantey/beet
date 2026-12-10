@@ -852,6 +852,12 @@ required-features = ["router", "json", "fs", "testing", "compile"]
 # booting the site's runtime, every page swept for its loader, the site's own
 # chrome at every width, and its deploy declarations read from its source.
 [[test]]
+name = "records"
+path = "tests/records.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+
+[[test]]
 name = "site"
 path = "tests/site.rs"
 harness = false

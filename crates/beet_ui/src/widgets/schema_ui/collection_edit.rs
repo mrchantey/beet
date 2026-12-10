@@ -137,7 +137,7 @@ fn apply_collection_edit(
 	schemas: Option<Res<SchemaRegistry>>,
 	types: Option<Res<AppTypeRegistry>>,
 	def_ids: Option<Res<DefIds>>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 	mut commands: Commands,
 ) -> Result {
 	// the event bubbles; act only at the button carrying the edit
@@ -242,7 +242,7 @@ fn entry_key(
 /// seeded from.
 fn whole_document(field: &FieldRef) -> FieldRef {
 	FieldRef {
-		document: field.document.clone(),
+		record: field.record.clone(),
 		field_path: FieldPath::default(),
 		on_missing: default(),
 	}
@@ -391,7 +391,7 @@ mod test {
 			value!({ "items": [{ "done": true }] }),
 		);
 		let set = |world: &mut World, items: Value| {
-			world.entity_mut(root).get_mut::<Document>().unwrap().0 =
+			world.entity_mut(root).get_mut::<Record>().unwrap().value =
 				value!({ "items": items });
 		};
 		// one pass: the second row is generated, its leaves not yet synced

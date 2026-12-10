@@ -273,7 +273,7 @@ mod test {
 			MinimalPlugins,
 			AsyncPlugin,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			OpenLinkPlugin,
 		));

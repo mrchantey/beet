@@ -586,8 +586,8 @@ mod test {
 	/// The world an entry's markup builds into: the plugin under test plus the
 	/// document machinery a `.bsx` load runs through.
 	fn spawn(markup: &str) -> World {
-		let mut world = (AsyncPlugin, ScenePlugin, DocumentPlugin, InfraPlugin)
-			.into_world();
+		let mut world =
+			(AsyncPlugin, ScenePlugin, RecordPlugin, InfraPlugin).into_world();
 		BsxParser::spawn(&mut world, markup).unwrap();
 		world.flush();
 		world

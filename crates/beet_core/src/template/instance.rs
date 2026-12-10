@@ -5,8 +5,8 @@ use crate::prelude::*;
 /// parser and built under this entity, each instance with its own entities,
 /// state and references.
 ///
-/// The instance is the props document the target's `$prop` bindings read
-/// ([`PropsDocument`]), and the children authored under it are its slot
+/// The instance holds the props the target's `$prop` bindings read
+/// ([`Props`]), and the children authored under it are its slot
 /// children, moved into the target's `<slot>`s. Activation lives where
 /// documents are read (`beet_scene`), so a binary without it holds the
 /// reference as the data it is.
@@ -16,11 +16,11 @@ use crate::prelude::*;
 /// named fields, a scalar, a list, or one whole binding.
 ///
 /// ```html
-/// <Instance document="./Card.bsx" props={{title:"Intro", count:$doc:count}}>
+/// <Instance document="./Card.bsx" props={{title:"Intro", count:$record:count}}>
 /// 	<p>slotted</p>
 /// </Instance>
 /// <Instance document="./Badge.bsx" props={"beta"}/>
-/// <Instance document="./Tags.bsx" props={$doc:tags}/>
+/// <Instance document="./Tags.bsx" props={$record:tags}/>
 /// ```
 ///
 /// An instance is a builder: activation consumes it, so a snapshot holds what
@@ -38,7 +38,7 @@ use crate::prelude::*;
 	// an instance despawned before the queue applies (a per-request layout
 	// released after its render) takes nothing with it
 	move |entity: &mut EntityCommands| {
-		entity.try_insert((Document::new(props), PropsDocument));
+		entity.try_insert(Props(props));
 	}
 })))]
 pub struct Instance {

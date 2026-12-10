@@ -277,9 +277,9 @@ impl Lowering<'_> {
 	}
 
 	/// The binding valued props of an [`Instance`], each left null (or its
-	/// `=init`) in the element, so the props document holds every key an instance
+	/// `=init`) in the element, so the props hold every key an instance
 	/// passes before its source lands. A binding written whole,
-	/// `props={$doc:tags}`, is the empty path, the whole value.
+	/// `props={$record:tags}`, is the empty path, the whole value.
 	fn take_bound_props(
 		el: &BsxElement,
 	) -> Result<(

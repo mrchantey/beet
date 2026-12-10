@@ -1,7 +1,7 @@
 //! Agnostic reactive chat UI for a [`ThreadRecords`](crate::prelude::ThreadRecords), built on `beet_ui`.
 //!
 //! [`ThreadView`] renders a window's records as a scroll container holding one
-//! row entity a loaded post, each row its own [`Document`] its fields bind to
+//! row entity a loaded post, each row its own [`Record`] its fields bind to
 //! through a [`FieldRef`]. The view draws only what changed since it last
 //! looked ([`ThreadRecords::changed_since`](crate::prelude::ThreadRecords::changed_since)),
 //! so an appended post spawns one row and a growing in-progress body writes

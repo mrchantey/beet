@@ -201,7 +201,7 @@ mod test {
 			AsyncPlugin,
 			BootstrapPlugin,
 			ScenePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			InfraPlugin,
 		)
 			.into_world();

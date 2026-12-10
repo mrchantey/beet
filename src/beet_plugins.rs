@@ -369,7 +369,7 @@ fn release_error_handler(error: BevyError, cx: bevy::ecs::error::ErrorContext) {
 #[cfg(any(feature = "router", feature = "router_render"))]
 fn router_plugin(app: &mut App) {
 	app.install_types::<(
-		DocumentPlugin,
+		RecordPlugin,
 		RouterPlugin,
 		ServerPlugin,
 		NavigatorPlugin,

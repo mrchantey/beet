@@ -521,6 +521,8 @@ test-browser *args:
 	just _test-dynamic-view-browser {{ args }}
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
+	just build-wasm-records
+	just _test-records-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
 
@@ -618,6 +620,20 @@ test-dynamic-view-browser *args:
 _test-dynamic-view-browser *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }} -- --include-ignored
 
+# The records fixture's cases in an in-process terminal: one counter document
+# placed twice, each instance's count an inline record kept by its place.
+test-records *args:
+	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }}
+
+# The records fixture on both surfaces: build its `beet-ui.wasm`, then each case
+# in a terminal and in a tab keeping its records in the browser's storage.
+test-records-browser *args:
+	just build-wasm-records
+	just _test-records-browser {{ args }}
+
+_test-records-browser *args:
+	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
+
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate
 # every feature, which always selects the embedded `quickjs` engine and compiles
@@ -652,6 +668,9 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
 build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui")
+
+# The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
+build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
 
 # beet.org's runtime (`beet-site`): the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build

@@ -198,6 +198,12 @@ impl SceneAddress {
 		self
 	}
 
+	/// This address with no scene, relative to the one it was scoped to.
+	pub fn without_scene(mut self) -> Self {
+		self.scene = None;
+		self
+	}
+
 	/// The entity the place ends at, an attribute's element, `None` for this
 	/// entity.
 	pub fn entity(&self) -> Option<&EntityKey> { self.place.last() }
@@ -448,6 +454,33 @@ mod test {
 
 	fn err(text: &str, root: AddressRoot) -> String {
 		SceneAddress::parse(text, root).unwrap_err().to_string()
+	}
+
+	/// An inserted entity's key, its parent's then `+` and a TID, is a place
+	/// step like any, and a component with no place names a scene's resource.
+	#[crate::test]
+	fn an_inserted_entity_and_a_resource() {
+		round_trip("routes/index.md#0/ul.0/+3lf2a7kq3xc2a", AddressRoot::Scene)
+			.xpect_eq(
+				SceneAddress::of_place([key("0/ul.0/+3lf2a7kq3xc2a")])
+					.with_scene(DocPath::parse("routes/index.md").unwrap()),
+			);
+		round_trip(
+			"routes/index.md#0/ul.0/+3lf2a7kq3xc2a/org.beet.core#value.count",
+			AddressRoot::Scene,
+		)
+		.entity()
+		.unwrap()
+		.clone()
+		.xpect_eq(key("0/ul.0/+3lf2a7kq3xc2a"));
+		let resource =
+			round_trip("main.bsx#org.beet.ui#theme", AddressRoot::Scene);
+		resource.place().len().xpect_eq(0);
+		resource
+			.def()
+			.unwrap()
+			.clone()
+			.xpect_eq(def("org.beet.ui#theme"));
 	}
 
 	#[crate::test]

@@ -70,16 +70,13 @@ impl Plugin for ScenePlugin {
 			.register_type::<SourceFieldRef>()
 			.register_type::<ResourceFieldRef>()
 			.register_type::<ReflectFieldRef>()
-			.register_type::<DocumentScope>()
+			.register_type::<FieldScope>()
 			.register_type::<ReactiveChildren>()
 			.register_type::<Cfg>()
 			.register_type::<CfgExcluded>()
-			// a state document a reload carries across
-			.register_type::<PersistOnReload>()
 			.add_systems(
-				DocumentSync,
-				crate::body::sync_scene_documents
-					.in_set(DocumentSyncSet::Apply),
+				RecordSync,
+				crate::body::sync_scene_documents.in_set(RecordSyncSet::Apply),
 			);
 		Self::register_formats(
 			&mut app.world_mut().get_resource_or_init::<DocParsers>(),
@@ -90,7 +87,8 @@ impl Plugin for ScenePlugin {
 /// Activates the scenes a tree uses: each [`Instance`] bound through the
 /// [`LinkedPackage`] above it, and every instance reloaded as its package changes
 /// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
-/// its package is read from.
+/// its package is read from, and each inline record kept by its place
+/// ([`PlacedRecord`]).
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -102,7 +100,17 @@ impl Plugin for SceneStorePlugin {
 			.init_resource::<PrefabCache>()
 			.add_observer(crate::instance::activate_on_insert)
 			.add_observer(crate::load::load_located_scenes)
-			.add_systems(PostUpdate, crate::body::write_scene_documents);
+			.init_resource::<RecordOrphans>()
+			.init_resource::<RecordWrites>()
+			.add_systems(Update, PlacedRecord::place_added)
+			.add_systems(
+				PostUpdate,
+				(
+					crate::body::write_scene_documents,
+					PlacedRecord::store_changed,
+					RecordOrphans::check.run_if(RecordOrphans::is_waiting),
+				),
+			);
 	}
 }
 
@@ -115,11 +123,7 @@ mod test {
 	/// own.
 	#[beet_core::test]
 	fn names_every_stored_type_apart() {
-		test_ext::def_ids_apart((
-			AsyncPlugin,
-			DocumentPlugin,
-			SceneStorePlugin,
-		))
-		.unwrap();
+		test_ext::def_ids_apart((AsyncPlugin, RecordPlugin, SceneStorePlugin))
+			.unwrap();
 	}
 }

@@ -1,11 +1,11 @@
-//! # Todo - a CRUD CLI backed by a document
+//! # Todo - a CRUD CLI backed by a record
 //!
 //! A command-line todo list built on the same routing stack as an HTTP
 //! server: each subcommand is a route and the arguments map to a
 //! [`Request`]. The `--body` argument is lifted into the request body,
 //! exactly as a JSON payload would be on an HTTP `POST`.
 //!
-//! The todo list lives in the `todos` field of a [`Document`], which is
+//! The todo list lives in the `todos` field of a [`Record`], which is
 //! loaded from `examples/todo/todos.json` and rewritten whenever a command
 //! mutates it.
 //!
@@ -42,19 +42,19 @@ struct Todo {
 
 #[beet::main]
 async fn main() -> Result {
-	// `RouterPlugin` pulls in `DocumentPlugin`, which drives the bidi sync the
+	// `RouterPlugin` pulls in `RecordPlugin`, which drives the bidi sync the
 	// self-bound actions rely on: each route's local `Value` mirrors the shared
 	// `todos` field.
 	let mut world = (AsyncPlugin, RouterPlugin).into_world();
 
-	// load the persisted list, falling back to an empty document
-	let document = load_document().await?;
-	let before = document.0.clone();
+	// load the persisted list, falling back to an empty one
+	let record = load_record().await?;
+	let before = record.value.clone();
 
 	// the `CliServer` negotiates the answer's media type (`--accept`, else
 	// markdown or ANSI) and hands the request down to its router child
 	let root = world
-		.spawn((document, CliServer::default(), children![(
+		.spawn((record, CliServer::default(), children![(
 			Router::with_defaults(),
 			children![create(), read(), update(), delete(), list(),]
 		)]))
@@ -76,9 +76,9 @@ async fn main() -> Result {
 	cross_log!("{}", response.pretty_text().await?);
 
 	// persist only when a command actually changed the list
-	let after = world.entity(root).get::<Document>().unwrap().0.clone();
+	let after = world.entity(root).get::<Record>().unwrap().value.clone();
 	if after != before {
-		save_document(&after).await?;
+		save_list(&after).await?;
 	}
 	// a failed command exits with its status's code, as every beet CLI does
 	if let Err(code) = status.to_exit_code() {
@@ -166,18 +166,18 @@ fn UpdateTodo(
 // ║   Persistence                             ║
 // ╚═══════════════════════════════════════════╝
 
-/// Loads the document from [`TODOS_FILE`], starting fresh when absent.
-async fn load_document() -> Result<Document> {
+/// Loads the record from [`TODOS_FILE`], starting fresh when absent.
+async fn load_record() -> Result<Record> {
 	match fs_ext::read_to_string_async(TODOS_FILE).await {
 		Ok(json) => MediaType::Json
 			.deserialize::<Value>(json.as_bytes())
-			.map(Document::new),
-		Err(_) => Document::new(value!({ "todos": [] })).xok(),
+			.map(Record::inline),
+		Err(_) => Record::inline(value!({ "todos": [] })).xok(),
 	}
 }
 
-/// Writes the document back to [`TODOS_FILE`] as pretty JSON.
-async fn save_document(value: &Value) -> Result {
+/// Writes the list back to [`TODOS_FILE`] as pretty JSON.
+async fn save_list(value: &Value) -> Result {
 	let bytes = MediaType::Json
 		.serialize_with_options(value, SerializeOptions { pretty: true })?;
 	fs_ext::write_async(TODOS_FILE, bytes).await?;

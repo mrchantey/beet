@@ -207,7 +207,7 @@ mod test {
 	async fn despawn_scene_removes_markup_resources() {
 		// no pre-inserted `RuntimeConfig` (unlike `test_world`), so the markup
 		// *creates* the resource and owns its lifetime.
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
@@ -244,7 +244,7 @@ mod test {
 	/// leaving the host entry without the config it declared.
 	#[beet_core::test]
 	async fn despawn_scene_keeps_other_roots_resources() {
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		world
 			.resource::<AppTypeRegistry>()
 			.write()

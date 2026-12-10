@@ -2,19 +2,19 @@ use crate::prelude::*;
 use bevy::ecs::query::Allow;
 use bevy::platform::sync::Arc;
 
-/// Reactive structure: one child per item of a list-typed document field,
+/// Reactive structure: one child per item of a list-typed record field,
 /// reconciled whenever that field's [`Value`] changes. `bx:for` in markup
 /// is sugar for it.
 ///
 /// The companion to [`FieldRef`], which reactively syncs a single [`Value`].
 /// Spawn it beside the ref backing it, `(FieldRef::new("items"),
-/// ReactiveChildren::default())`: the ref links to the document and inserts
+/// ReactiveChildren::default())`: the ref links to the record and inserts
 /// the synced [`Value`], so a `Changed<Value>` on this entity drives the
 /// rebuild.
 ///
 /// Each row is a clone of the item template, a [`Prefab`] child of this
 /// entity, in markup its `<template>` ([`Prefab::clone_under`]), in a
-/// terminating [`DocumentScope`] at its item, so a binding in the template
+/// terminating [`FieldScope`] at its item, so a binding in the template
 /// reads its own item. A row cloned from a `<template>` element is its
 /// content and never a `<template>` itself. Rows are [`Derived`], so a save writes the generator and its
 /// template and never the rows, which the next load regenerates. With a
@@ -118,8 +118,8 @@ impl ReactiveChildren {
 /// perhaps not, ie the inner list of a reordered row: each row names its item
 /// absolutely.
 ///
-/// Runs in [`DocumentSyncSet::Rebuild`]: after
-/// [`sync_document_to_local`](super::sync_document_to_local) writes the
+/// Runs in [`RecordSyncSet::Rebuild`]: after
+/// [`sync_record_to_local`](super::sync_record_to_local) writes the
 /// [`Value`] and marks it `Changed`, so the rebuild reads the current list the
 /// same pass (including the initial generation), and before the write-back, so
 /// a vanished item's children never write into a list that has dropped them.
@@ -139,19 +139,19 @@ pub(super) fn update_reactive_children(
 	reactive_children: Query<(), With<ReactiveChild>>,
 	prefabs: Query<(), (With<Prefab>, Allow<Held>)>,
 	child_keys: Query<&ReactiveChildKey>,
-	child_scopes: Query<&DocumentScope>,
+	child_scopes: Query<&FieldScope>,
 ) -> Result {
 	for (entity, value, field, resolved, reactive, children) in changed.iter() {
-		// the document as a row resolves it, the list's own entity being its
+		// the record as a row resolves it, the list's own entity being its
 		// parent
-		let document = match &field.document {
-			DocumentPath::This => DocumentPath::Entity(entity),
+		let document = match &field.record {
+			RecordPath::This => RecordPath::Entity(entity),
 			document => document.clone(),
 		};
 		// the child's fully-resolved absolute item path, terminating so an inner
 		// FieldRef does not double-count outer scopes
 		let scope_at = |index: usize| {
-			DocumentScope::item(
+			FieldScope::item(
 				resolved.field_path.with_pushed(index),
 				document.clone(),
 			)
@@ -256,9 +256,9 @@ mod test {
 	/// only the vanished key.
 	#[crate::test]
 	fn keyed_reuses_children_across_append_and_remove() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "items": ["a", "b"] })))
+			.spawn(Record::inline(value!({ "items": ["a", "b"] })))
 			.id();
 		let list = world
 			.spawn((
@@ -277,7 +277,7 @@ mod test {
 		generation_1.len().xpect_eq(2);
 
 		// append "c": the two existing rows are reused (same entities), in order
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "items": ["a", "b", "c"] });
 		world.update_local();
 		let generation_2 = reactive_children_of(&mut world, list);
@@ -286,7 +286,7 @@ mod test {
 		generation_2[1].xpect_eq(generation_1[1]);
 
 		// remove "b": only its entity is despawned, "a" and "c" survive
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "items": ["a", "c"] });
 		world.update_local();
 		let generation_3 = reactive_children_of(&mut world, list);
@@ -298,9 +298,9 @@ mod test {
 
 	#[crate::test]
 	fn grows_and_shrinks() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "items": ["a", "b"] })))
+			.spawn(Record::inline(value!({ "items": ["a", "b"] })))
 			.id();
 		let list = world
 			.spawn((
@@ -317,13 +317,13 @@ mod test {
 		child_count(&mut world, list).xpect_eq(2);
 
 		// grow
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "items": ["a", "b", "c"] });
 		world.update_local();
 		child_count(&mut world, list).xpect_eq(3);
 
 		// shrink
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "items": ["a"] });
 		world.update_local();
 		child_count(&mut world, list).xpect_eq(1);
@@ -331,9 +331,9 @@ mod test {
 
 	#[crate::test]
 	fn leaves_static_siblings_untouched() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({ "items": ["a", "b"] })))
+			.spawn(Record::inline(value!({ "items": ["a", "b"] })))
 			.id();
 		let list = world
 			.spawn((
@@ -354,7 +354,7 @@ mod test {
 		// two reactive children, the static sibling is not counted
 		child_count(&mut world, list).xpect_eq(2);
 
-		world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 			value!({ "items": [] });
 		world.update_local();
 		// reactive children despawned, static sibling survives
@@ -364,8 +364,8 @@ mod test {
 
 	#[crate::test]
 	fn rebuilds_only_on_own_value_change() {
-		let mut world = DocumentPlugin::world();
-		let doc = world.spawn(Document::new(value!({ "items": ["a"] }))).id();
+		let mut world = RecordPlugin::world();
+		let doc = world.spawn(Record::inline(value!({ "items": ["a"] }))).id();
 		let list = world
 			.spawn((
 				ChildOf(doc),
@@ -381,8 +381,8 @@ mod test {
 		child_count(&mut world, list).xpect_eq(1);
 		let generation = world.entity(list).get::<Children>().unwrap()[0];
 
-		// an unrelated document changing must not rebuild this list
-		world.spawn(Document::new(value!({ "other": 1i64 })));
+		// an unrelated record changing must not rebuild this list
+		world.spawn(Record::inline(value!({ "other": 1i64 })));
 		world.update_local();
 		// the same child entity survives, ie no despawn-respawn churn
 		world.entities().contains(generation).xpect_true();
@@ -390,7 +390,7 @@ mod test {
 	}
 
 	/// Native events mutating a list field, no DOM and no `BlobStore`: prove the
-	/// full target-agnostic loop of event then document mutation then
+	/// full target-agnostic loop of event then record mutation then
 	/// change-detected rebuild, fully synchronously.
 	#[derive(EntityTargetEvent)]
 	struct PushItem;
@@ -400,7 +400,7 @@ mod test {
 
 	#[crate::test]
 	fn native_event_drives_list() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let items = TypedFieldRef::<Vec<String>>::new("items");
 
 		// observers mutate the field through FieldQuery, no render-target coupling
@@ -421,8 +421,8 @@ mod test {
 				.unwrap();
 		});
 
-		let doc = world.spawn(Document::default()).id();
-		// the child resolves the field through DocumentPath::Ancestor
+		let doc = world.spawn(Record::default()).id();
+		// the child resolves the field through RecordPath::Ancestor
 		let list = world
 			.spawn((
 				ChildOf(doc),
@@ -458,9 +458,9 @@ mod test {
 
 	#[crate::test]
 	fn child_field_resolves_to_item() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let doc = world
-			.spawn(Document::new(value!({
+			.spawn(Record::inline(value!({
 				"items": [{ "name": "Alice" }, { "name": "Bob" }]
 			})))
 			.id();
@@ -486,10 +486,10 @@ mod test {
 
 	#[crate::test]
 	fn nested_list_no_double_count() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		// outer list of groups, each with an inner list of items
 		let doc = world
-			.spawn(Document::new(value!({
+			.spawn(Record::inline(value!({
 				"groups": [
 					{ "items": [{ "name": "a0" }, { "name": "a1" }] },
 					{ "items": [{ "name": "b0" }] }
@@ -533,15 +533,15 @@ mod test {
 	/// rows follow to the new path, so an edit lands in the item it shows.
 	#[crate::test]
 	fn an_inner_list_follows_its_row() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let groups = |ids: [&str; 2]| {
 			let groups = ids
 				.map(|id| value!({ "id": id, "tags": [{ "name": "same" }] }));
 			value!({ "groups": (groups.to_vec()) })
 		};
-		let document = world.spawn(Document::new(groups(["a", "b"]))).id();
+		let record = world.spawn(Record::inline(groups(["a", "b"]))).id();
 		world.spawn((
-			ChildOf(document),
+			ChildOf(record),
 			FieldRef::new("groups"),
 			ReactiveChildren::from_fn(|_, _| {
 				OnSpawn::insert((
@@ -558,7 +558,7 @@ mod test {
 			.with_key(FieldPath::new(["id"])),
 		));
 		for ids in [["a", "b"], ["b", "a"]] {
-			world.get_mut::<Document>(document).unwrap().0 = groups(ids);
+			world.get_mut::<Record>(record).unwrap().value = groups(ids);
 			// a move reaches one level of nesting a frame
 			for _ in 0..4 {
 				world.update_local();

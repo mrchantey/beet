@@ -20,7 +20,7 @@ pub enum DataLiteral {
 	/// Resolved against the one entity model at build time.
 	EntityRef(SmolStr),
 	/// A binding nested inside a literal, ie a binding valued prop of an
-	/// [`Instance`], `props={{title:$doc:title}}`, and nowhere else.
+	/// [`Instance`], `props={{title:$record:title}}`, and nowhere else.
 	Binding(Box<BindingExpr>),
 }
 
@@ -127,7 +127,7 @@ pub enum NamedFields {
 ///
 /// ```text
 /// reference = "$" scheme ":" address init?       one escape, the scheme saying where
-/// binding = "$doc"  [ ":" field init? ]          eg $doc:count, $doc:count=0, $doc
+/// binding = "$record"  [ ":" field init? ]          eg $record:count, $record:count=0, $record
 ///         | "$prop" [ ":" field ]                eg $prop:title, $prop
 ///         | "$res"  ":" component [ "." field ]  eg $res:RuntimeConfig.title
 ///         | "$entity" ":" [ name "/" ] component [ "." field ]
@@ -135,12 +135,12 @@ pub enum NamedFields {
 ///         | "$entity" ":" [ name "/" ] "@" attribute
 ///                                                eg $entity:@fill, $entity:bottom/@fill
 /// field   = a FieldPath, names, data keys and [n]   eg user.name, rows.[0].name
-/// init    = "=" literal                          $doc only
+/// init    = "=" literal                          $record only
 /// ```
 ///
 /// An `$entity` naming a place alone, `$entity:bottom`, is no binding but the
 /// entity itself ([`DataLiteral::EntityRef`]), which never changes once
-/// resolved. A bare `$doc` or `$prop` binds the whole value. An `$entity` binds this
+/// resolved. A bare `$record` or `$prop` binds the whole value. An `$entity` binds this
 /// entity's component or attribute, or with a place that of the entity a
 /// `bx:ref` names, or a reserved one (`BuildRoot`, `SnippetRoot`, `PageRoot`,
 /// `Router`, see `ReservedRef` in the resolver), ie
@@ -154,15 +154,15 @@ pub struct BindingExpr {
 	pub source: BindingSource,
 	/// Where in the source, parsed with the root the source names.
 	pub address: SceneAddress,
-	/// The `=init` initializer literal, `$doc` only.
+	/// The `=init` initializer literal, `$record` only.
 	pub init: Option<DataLiteral>,
 }
 
 impl BindingExpr {
-	/// A `$doc:path` binding without an initializer.
-	pub fn doc<M>(field_path: impl IntoFieldPath<M>) -> Self {
+	/// A `$record:path` binding without an initializer.
+	pub fn record<M>(field_path: impl IntoFieldPath<M>) -> Self {
 		Self {
-			source: BindingSource::Doc,
+			source: BindingSource::Record,
 			address: SceneAddress::of_field(field_path.into_field_path()),
 			init: None,
 		}
@@ -172,8 +172,9 @@ impl BindingExpr {
 /// The scheme of a binding, where it reads from and writes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingSource {
-	/// `$doc:` the nearest ancestor user [`Document`](beet_core::prelude::Document).
-	Doc,
+	/// `$record:` the nearest [`Record`](crate::prelude::Record) in reach, an
+	/// inline one placed on its document's root when none is.
+	Record,
 	/// `$res:` a reflected resource field.
 	Res,
 	/// `$entity:` a reflected component field or an attribute of an entity

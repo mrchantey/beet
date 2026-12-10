@@ -52,7 +52,7 @@ async fn verifies_client() {
 	// sidebar into a drawer, hiding every nav link from hit-testing
 	page.set_viewport(1280, 800).await.unwrap();
 
-	// the counter page's first paint: the `$doc:count=0` init reaches the
+	// the counter page's first paint: the `$record:count=0` init reaches the
 	// served html, and the buttons it declares are there to be found
 	page.navigate(&format!("{base}/docs/design/counter"))
 		.await

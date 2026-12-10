@@ -43,7 +43,7 @@ impl VoiceControls {
 }
 
 /// Build the bar when a [`VoiceControls`] is added, its labels bound through
-/// a [`FieldRef`] to the [`Document`] the bar carries, which
+/// a [`FieldRef`] to the [`Record`] the bar carries, which
 /// [`sync_voice_controls`] writes. One built for a request no surface
 /// holds, or in the `<template>` a [`Prefab`] holds, draws nothing, as the
 /// composer does.
@@ -65,7 +65,7 @@ fn voice_controls_on_add(mut world: DeferredWorld, cx: HookContext) {
 		}
 		let document = VoiceView::default().document();
 		let field = |name: &str| {
-			let value = document.get(name).cloned().unwrap_or_default();
+			let value = document.value.get(name).cloned().unwrap_or_default();
 			(value, FieldRef::new(name))
 		};
 		entity.insert((
@@ -107,7 +107,7 @@ impl VoiceView {
 	}
 
 	/// The bar's document, each label by its field.
-	fn document(&self) -> Document {
+	fn document(&self) -> Record {
 		let voice = match self.state.on() {
 			true => "Voice on",
 			false => "Voice off",
@@ -117,7 +117,7 @@ impl VoiceView {
 			false => "Mic on",
 		};
 		let activity = self.activity.to_string();
-		Document::new(Value::Map(
+		Record::inline(Value::Map(
 			[
 				("voice".into(), Value::new(voice)),
 				("mute".into(), Value::new(mute)),
@@ -154,7 +154,7 @@ impl VoiceView {
 
 /// Write each bar's document from its thread's voice, as it changes.
 pub(super) fn sync_voice_controls(
-	mut controls: Query<(&OfThread, &mut Document), With<VoiceControls>>,
+	mut controls: Query<(&OfThread, &mut Record), With<VoiceControls>>,
 	voice: VoiceQuery,
 ) {
 	for (of_thread, mut document) in controls.iter_mut() {

@@ -413,17 +413,14 @@ mod test {
 	}
 
 	/// The field helpers resolve as a widget's binding does: the write walks up
-	/// to the nearest ancestor document, prefixed by the scope between them, and
+	/// to the nearest record, prefixed by the scope between them, and
 	/// the read that follows sees it.
 	#[beet_core::test]
 	async fn a_field_write_walks_to_the_ancestor_document() {
 		let mut world = test_world();
-		let doc = world.spawn(Document::new(value!({ "counter": {} }))).id();
+		let doc = world.spawn(Record::inline(value!({ "counter": {} }))).id();
 		let scope = world
-			.spawn((
-				ChildOf(doc),
-				DocumentScope::new(FieldPath::new(["counter"])),
-			))
+			.spawn((ChildOf(doc), FieldScope::new(FieldPath::new(["counter"]))))
 			.id();
 		let button = world.spawn(ChildOf(scope)).id();
 		serve(
@@ -437,9 +434,9 @@ mod test {
 		// the scope prefix landed it under `counter`, never on the button
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<i64>(&[
+			.read_field::<i64>(&[
 				FieldSegment::key("counter"),
 				FieldSegment::key("count"),
 			])
@@ -464,7 +461,7 @@ mod test {
 	#[beet_core::test]
 	async fn an_absent_field_replies_with_no_value() {
 		let mut world = test_world();
-		let doc = world.spawn(Document::default()).id();
+		let doc = world.spawn(Record::default()).id();
 		serve(
 			&mut world,
 			&format!(
@@ -475,12 +472,12 @@ mod test {
 		.xpect_eq(WorldReply::Ok { id: 0, value: None });
 	}
 
-	/// The helpers are checked against the [`Document`] component, so a config
+	/// The helpers are checked against the [`Record`] component, so a config
 	/// that does not name it refuses them.
 	#[beet_core::test]
 	async fn a_narrow_config_refuses_a_field_write() {
 		let mut world = test_world();
-		let doc = world.spawn(Document::default()).id();
+		let doc = world.spawn(Record::default()).id();
 		let WorldReply::Err { message, .. } = serve_with(
 			&mut world,
 			&format!(

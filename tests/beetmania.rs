@@ -126,7 +126,7 @@ async fn blog_markdown_route_renders() {
 }
 
 /// The no-code counter page paints its bindings from the committed files: the
-/// Card template's `$prop:title` and the scoped `$doc:count=0` init, with the
+/// Card template's `$prop:title` and the scoped `$record:count=0` init, with the
 /// `bx:click` script staying a directive rather than an emitted attribute. The
 /// Rust counter's web mirror, but authored entirely in `routes/counter.bsx`.
 #[beet::test]
@@ -136,7 +136,7 @@ async fn counter_page_renders_its_bindings() {
 	html.as_str()
 		// the Card template's `$prop:title` binds the caller's prop into the heading
 		.xpect_contains("<h2>Today</h2>")
-		// the scoped `$doc:count=0` init paints its value
+		// the scoped `$record:count=0` init paints its value
 		.xpect_contains("Beets eaten today: 0")
 		.xnot()
 		.xpect_contains("bx:click");

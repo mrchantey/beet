@@ -28,6 +28,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
 - Vector pictures (`Paint`, `SvgValue`, typed shapes (`ShapeView`, `RectShape`, ..) and their derived svg elements, eases as beziers and css, `Timeline` and its sampler): `crates/beet_vector/README.md`
 - Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, package tables, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
+- Records (`Record` and `Props` a binding reads, `$record`, an inline record named by its place, the `Records` seam it is stored through, `RecordId`): `crates/beet_core/src/types/record/record.rs` + `crates/beet_net/src/store/records.rs`
 - Derived files (`Derivation`, `<Derive/>`, a derivation's output dir, so a document names its output before it exists, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`
 - Atproto (records and their primitives, an account's `Pds` scoped to its public repo or a space, a space's syncer, the converge, `<AtprotoAccount/>` and its OAuth login, the live test account): `crates/beet_core/src/atproto/mod.rs` + `crates/beet_net/src/atproto/mod.rs`; the standard.site records: `crates/beet_router/src/router/site/syndication/standard_site/mod.rs`
@@ -76,7 +77,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Fixtures, doctests and examples never use beet's own identity (its slogan, `beet.org`, its accounts and dids), so a rebrand greps clean: the canonical example is `examples/beetmania`, title `Beetmania`, description `Recipes, growing guides and gentle warnings for people who love beets`, homepage `https://beetmania.beet.org`, accounts `beetmania.beet.org` and `beetlover.beet.org`. Only a case that really means beet (`tests/site.rs`, a live test, the `org.beet` lexicon authority) names it.
 - Only test what needs testing (not accessors or builders). No `test` prefix: `adds_numbers`, not `test_adds_numbers`.
 - Matchers chain: `some().long().chain().xpect_contains("foo").xnot().xpect_contains("bar")`. They never replace `.unwrap()`/`.unwrap_err()` when you just want the value.
-- scene tests: `ScenePlugin::world()` (any plugin set's `world()`, ie `<(ScenePlugin, DocumentPlugin)>::world()`), insert required resources, then `world.spawn_template(rsx!{ <div/> }).unwrap()`
+- scene tests: `ScenePlugin::world()` (any plugin set's `world()`, ie `<(ScenePlugin, RecordPlugin)>::world()`), insert required resources, then `world.spawn_template(rsx!{ <div/> }).unwrap()`
 - only test files are logged, `--log-cases` logs each case
 - site docs: `cargo run -p beet-cli -- check site` lints every route after a change under `site/`.
 

@@ -8,7 +8,7 @@ use crate::prelude::*;
 /// ([`Element`], [`Attribute`], ..) so a built page dumps and reloads whole.
 ///
 /// A minimal world built from this plugin can `spawn_template`. Mirrors
-/// [`DocumentPlugin`] in style; the build walker and slot resolution are
+/// [`RecordPlugin`] in style; the build walker and slot resolution are
 /// synchronous over [`EntityWorldMut`]. The one system is the
 /// [`sweep_dropped_pending`] backstop, resolving any [`PendingGuard`] dropped
 /// unresolved so a lost dependency never hangs a load.

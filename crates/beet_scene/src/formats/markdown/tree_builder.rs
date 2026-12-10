@@ -883,7 +883,7 @@ impl<'a> MdTreeBuilder<'a> {
 		Ok(())
 	}
 
-	/// Append an expression leaf, ie `$doc:count`.
+	/// Append an expression leaf, ie `$record:count`.
 	fn push_expr(&mut self, expr: &'a str) -> Result {
 		let range = self.span_of(expr);
 		let value = ValueExpr::parse_within(self.text, range.clone()).map_err(
@@ -1486,7 +1486,7 @@ mod test {
 
 	#[beet_core::test]
 	fn expression_in_paragraph() {
-		let nodes = build_mdx("hello {$doc:name} world");
+		let nodes = build_mdx("hello {$record:name} world");
 		nodes.len().xpect_eq(1);
 		let children = node_children(&nodes[0]);
 		children.len().xpect_eq(3);
@@ -1497,7 +1497,7 @@ mod test {
 
 	#[beet_core::test]
 	fn expression_only() {
-		let nodes = build_mdx("{$doc:greeting}");
+		let nodes = build_mdx("{$record:greeting}");
 		let children = node_children(&nodes[0]);
 		children.len().xpect_eq(1);
 		bound(&children[0]).xpect_eq("greeting");
@@ -1537,7 +1537,7 @@ mod test {
 
 	#[beet_core::test]
 	fn multiple_expressions() {
-		let nodes = build_mdx("{$doc:a} and {$doc:b}");
+		let nodes = build_mdx("{$record:a} and {$record:b}");
 		let children = node_children(&nodes[0]);
 		children.len().xpect_eq(3);
 		bound(&children[0]).xpect_eq("a");

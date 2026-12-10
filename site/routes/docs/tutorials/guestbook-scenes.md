@@ -67,7 +67,7 @@ A guestbook needs a list of entries, a way to add to it and a way to read it bac
 	<Route path="/" {FixedPage}>
 		<h1>Guestbook</h1>
 		<ul bx:for="entries" bx:key="name">
-			<li>{$doc:name} says {$doc:message}</li>
+			<li>{$record:name} says {$record:message}</li>
 		</ul>
 	</Route>
 </Router>
@@ -210,7 +210,7 @@ Now, with the server still running, edit `main.bsx`. Change the heading and add 
 		<h1>Ada's Guestbook</h1>
 		<p>Leave a note.</p>
 		<ul bx:for="entries" bx:key="name">
-			<li>{$doc:name} says {$doc:message}</li>
+			<li>{$record:name} says {$record:message}</li>
 		</ul>
 	</Route>
 ```

@@ -60,7 +60,7 @@ mod test {
 		test_ext::def_ids_apart((
 			AsyncPlugin,
 			ScenePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			InfraPlugin,
 		))
 		.unwrap();

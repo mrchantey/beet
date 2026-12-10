@@ -66,7 +66,7 @@
 //! - [`TypeFilter`] - the rules for which types are extracted.
 //! - [`TemplateEntityMap`] - The file-key to world-entity map a loaded document
 //!   retains, so a re-save writes every entity back under the key it loaded from.
-//! - [`SceneDocument`] - A compiled scene as an editable [`Document`] every
+//! - [`SceneDocument`] - A compiled scene as an editable [`Record`] every
 //!   live instance of it follows per component, written back as the scene.
 //! - [`SceneMetaHoist`] - The scene meta of a body, its record's [`DocumentSchema`],
 //!   [`Imports`] and the rest, which the compiler and an edit both derive.

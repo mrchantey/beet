@@ -73,7 +73,7 @@ pub fn RouteForm(
 	};
 	let schema = ValueSchema::Struct(inputs.schema());
 	rsx! {
-		<div {(Document::new(Value::Map(draft)), RouteSubmission(inputs))}>
+		<div {(Record::inline(Value::Map(draft)), RouteSubmission(inputs))}>
 			<DynamicForm schema=schema>
 				<slot/>
 			</DynamicForm>
@@ -82,7 +82,7 @@ pub fn RouteForm(
 	.xok()
 }
 
-/// Where a [`RouteForm`]'s draft, the [`Document`] beside it, is submitted:
+/// Where a [`RouteForm`]'s draft, the [`Record`] beside it, is submitted:
 /// the route's inputs, which write it as the request.
 #[derive(Debug, Clone, Component)]
 pub struct RouteSubmission(pub RouteInputs);
@@ -106,7 +106,7 @@ impl RouteSubmission {
 	fn submit(
 		ev: On<Submit>,
 		parents: Query<&ChildOf>,
-		submissions: Query<(&RouteSubmission, &Document)>,
+		submissions: Query<(&RouteSubmission, &Record)>,
 		surfaces: SurfaceQuery,
 		navigators: Query<(), With<Navigator>>,
 		mut commands: Commands,
@@ -124,7 +124,7 @@ impl RouteSubmission {
 		else {
 			return Ok(());
 		};
-		let arguments = match &draft.0 {
+		let arguments = match &draft.value {
 			Value::Map(map) => map.clone(),
 			_ => Map::default(),
 		};
@@ -262,7 +262,7 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["count"]);
 		// an edit lands in the draft and runs nothing
-		app.world_mut().get_mut::<Document>(draft).unwrap().0 =
+		app.world_mut().get_mut::<Record>(draft).unwrap().value =
 			value!({ "count": 4 });
 		for _ in 0..5 {
 			app.update();

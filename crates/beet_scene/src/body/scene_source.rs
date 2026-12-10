@@ -219,11 +219,11 @@ mod test {
 			("0/b.0", "<b/>"),
 		]));
 		// what is written by key alone keeps its place
-		written(&MediaBytes::new_bsx("<a><b bx:ref=\"it\"/>{$doc:c}</a>"))
+		written(&MediaBytes::new_bsx("<a><b bx:ref=\"it\"/>{$record:c}</a>"))
 			.xpect_eq(pairs([
-				("0", "<a><b bx:ref=\"it\"/>{$doc:c}</a>"),
+				("0", "<a><b bx:ref=\"it\"/>{$record:c}</a>"),
 				("it", "<b bx:ref=\"it\"/>"),
-				("0/#text.0", "{$doc:c}"),
+				("0/#text.0", "{$record:c}"),
 			]));
 	}
 

@@ -35,7 +35,7 @@ fn main() {
 		.add_plugins((
 			MinimalPlugins,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			material::MaterialStylePlugin,
 			ServerPlugin,
 			|app: &mut App| {

@@ -448,6 +448,62 @@ impl Value {
 		Ok(())
 	}
 
+	/// Lay `over` onto this value as a patch sets it: maps merged by key,
+	/// recursively, and a list, a scalar or a null replaced whole.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let mut value = value!({ "count": 0, "user": { "name": "Ada", "age": 36 } });
+	/// value.merge(value!({ "user": { "age": 37 } }));
+	/// value.xpect_eq(value!({ "count": 0, "user": { "name": "Ada", "age": 37 } }));
+	/// ```
+	pub fn merge(&mut self, over: Value) {
+		match (self, over) {
+			(Value::Map(map), Value::Map(over)) => {
+				for (key, over) in over {
+					match map.get_mut(&key) {
+						Some(value) => value.merge(over),
+						None => {
+							map.insert(key, over);
+						}
+					}
+				}
+			}
+			(this, over) => *this = over,
+		}
+	}
+
+	/// What this value sets over `base`, the patch [`merge`](Self::merge)
+	/// lays back: each map key whose value differs, recursively, and the
+	/// whole value where either side is no map. `None` when the two agree. A
+	/// patch sets and never removes, so a key only `base` holds is kept.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let base = value!({ "count": 0, "user": { "name": "Ada", "age": 36 } });
+	/// let value = value!({ "count": 0, "user": { "name": "Ada", "age": 37 } });
+	/// value.diff(&base).unwrap().xpect_eq(value!({ "user": { "age": 37 } }));
+	/// base.diff(&base).xpect_none();
+	/// ```
+	pub fn diff(&self, base: &Value) -> Option<Value> {
+		match (self, base) {
+			(Value::Map(map), Value::Map(base)) => {
+				let mut set = Map::default();
+				for (key, value) in map.iter() {
+					let changed = match base.get(key).ok() {
+						Some(base) => value.diff(base),
+						None => Some(value.clone()),
+					};
+					if let Some(changed) = changed {
+						set.insert(key.clone(), changed);
+					}
+				}
+				(!set.is_empty()).then(|| Value::Map(set))
+			}
+			(value, base) => (value != base).then(|| value.clone()),
+		}
+	}
+
 	/// Pushes a value onto this list.
 	pub fn push(&mut self, value: impl Into<Value>) -> Result {
 		self.as_list_mut()?.push(value.into()).xok()

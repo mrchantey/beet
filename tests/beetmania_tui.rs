@@ -185,7 +185,7 @@ async fn navigate_to_counter_page() {
 }
 
 /// The no-code `routes/counter.bsx` is interactive in the terminal: clicking
-/// "Ate one" writes the `$doc:count` field, which document-sync fans to the display
+/// "Ate one" writes the `$record:count` field, which document-sync fans to the display
 /// binding, repainting the count.
 #[beet::test]
 async fn counter_clicks_update_count() {

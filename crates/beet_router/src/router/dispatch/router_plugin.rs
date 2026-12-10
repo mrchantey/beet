@@ -155,7 +155,7 @@ impl Plugin for RouterPlugin {
 					// per-request route content is built through the template
 					// substrate (`spawn_template`), which needs the template plugins.
 					TemplatePlugin,
-					DocumentPlugin,
+					RecordPlugin,
 					// a page, a layout or an entry instantiating a document
 					SceneStorePlugin,
 				)>()

@@ -196,7 +196,7 @@ tungstenite = ["std", "server", "dep:async-tungstenite","dep:async-io","dep:bloc
 webdriver = ["tungstenite", "ureq", "json", "dep:async-process", "bevy/keyboard"]
 # the async webdriver matchers (`page.get(..)`, `xpect_text` etc), for consumer
 # test builds: pulls the beet_core matcher/panic machinery
-testing = ["beet_core/testing"]
+testing = ["beet_core/testing", "dep:async-lock"]
 native-tls = [
 	"reqwest?/default",
 	"ureq?/native-tls",

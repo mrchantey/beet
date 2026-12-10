@@ -22,7 +22,7 @@ use crate::prelude::*;
 /// schema editable by the same machinery as the data it describes.
 ///
 /// Landing it on an entity ([`bundle`](Self::bundle)) produces exactly the
-/// [`Document`] / [`DocumentSchema`] pair the binding layer already syncs.
+/// [`Record`] / [`DocumentSchema`] pair the binding layer already syncs.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TypedDocument {
@@ -33,7 +33,7 @@ pub struct TypedDocument {
 }
 
 impl TypedDocument {
-	/// Declare a state document from a schema and its value.
+	/// Declare a data document from a schema and its value.
 	pub fn new(schema: ValueSchema, value: Value) -> Self {
 		Self { schema, value }
 	}
@@ -77,12 +77,13 @@ impl TypedDocument {
 		self.value.clone().into_serde()
 	}
 
-	/// The components a state document lands on an entity as.
+	/// The components a data file lands on an entity as, an inline record
+	/// and its schema.
 	pub fn bundle(self) -> impl Bundle {
-		(Document::new(self.value), DocumentSchema::new(self.schema))
+		(Record::inline(self.value), DocumentSchema::new(self.schema))
 	}
 
-	/// Read a state document from `bytes` in the format their media type names,
+	/// Read a data document from `bytes` in the format their media type names,
 	/// validating it against its own schema.
 	///
 	/// Validating here rather than leaving it to the caller is the read
@@ -125,7 +126,7 @@ impl TypedDocument {
 			.await
 	}
 
-	/// Evolve this state document under a new `schema` for `declaration`, the
+	/// Evolve this data document under a new `schema` for `declaration`, the
 	/// schema document it names.
 	///
 	/// Item 21's commit at document scope: the new schema and every backfill it
@@ -135,7 +136,7 @@ impl TypedDocument {
 	/// schema is a Rust type is refused: a type changes by rebuilding the
 	/// binary, not by an editor.
 	///
-	/// The state document's own declaration is not rewritten, because it names
+	/// The data document's own declaration is not rewritten, because it names
 	/// *where* its schema lives and that does not move when the schema changes.
 	/// The one exception is a document that inlines the very schema being
 	/// committed, which has no separate declaration to point at.
@@ -306,14 +307,14 @@ mod test {
 
 	#[crate::test]
 	async fn value_lands_as_a_document_pair() {
-		let mut world = DocumentPlugin::world();
+		let mut world = RecordPlugin::world();
 		let document = read(SchemaResolver::default(), &todo_document()).await;
 		let entity = world.spawn(document.bundle()).id();
 		world
 			.entity(entity)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field_ref(&[FieldSegment::key("label")])
+			.field_ref(&[FieldSegment::key("label")])
 			.unwrap()
 			.as_str()
 			.unwrap()
@@ -368,8 +369,8 @@ mod test {
 			.xpect_eq(document);
 	}
 
-	/// The acceptance loop of item 3 at the data layer: add a bool field to the
-	/// schema document, and the state document's rows grow the column.
+	/// The schema editor's loop at the data layer: add a bool field to the
+	/// schema document, and the data document's rows grow the column.
 	#[crate::test]
 	async fn a_schema_edit_evolves_both_documents() {
 		let registry = SchemaRegistry::default();
@@ -412,8 +413,8 @@ mod test {
 	}
 
 	/// The todo list's own shape: the schema document holds the *row* schema and
-	/// the state document only composes it by reference, so a schema edit
-	/// backfills every row while the state document's declaration stays put.
+	/// the data document only composes it by reference, so a schema edit
+	/// backfills every row while the data document's declaration stays put.
 	#[crate::test]
 	async fn a_row_schema_edit_backfills_every_row() {
 		let mut registry = SchemaRegistry::default();
@@ -453,7 +454,7 @@ mod test {
 			{ "label": "a", "is_really_difficult": false },
 			{ "label": "b", "is_really_difficult": false },
 		]));
-		// the state document still composes its rows exactly as authored
+		// the data document still composes its rows exactly as authored
 		data.schema.xpect_eq(rows);
 	}
 

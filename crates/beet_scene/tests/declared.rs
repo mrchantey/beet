@@ -237,7 +237,7 @@ fn a_runtime_component_round_trips_a_scene() {
 /// account.
 fn load(markup: &str) -> Result<World> {
 	let mut world =
-		(AsyncPlugin, ScenePlugin, DocumentPlugin, AtprotoPlugin).into_world();
+		(AsyncPlugin, ScenePlugin, RecordPlugin, AtprotoPlugin).into_world();
 	BsxParser::spawn(&mut world, markup)?;
 	world.flush();
 	world.xok()

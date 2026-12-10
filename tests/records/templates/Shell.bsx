@@ -1,0 +1,5 @@
+<!-- the page shell, booting this entry in the tab at once, since its counts
+     are records the runtime keeps -->
+<PageShell>
+	<Wasm package="/package" server="dom" slot="head"/>
+</PageShell>

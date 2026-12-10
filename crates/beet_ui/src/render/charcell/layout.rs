@@ -804,7 +804,7 @@ mod tests {
 		use crate::prelude::*;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -861,7 +861,7 @@ mod tests {
 		use crate::prelude::*;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -931,7 +931,7 @@ mod tests {
 		use crate::prelude::*;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
