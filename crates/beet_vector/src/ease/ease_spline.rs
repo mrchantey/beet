@@ -33,19 +33,18 @@ pub struct EaseKnot {
 	pub value: f32,
 }
 
-/// One cubic bezier of an [`EaseSpline`], between two knots.
-///
-/// Time runs evenly through a piece, its control times fixed at
-/// [`Self::CONTROL_TIMES`], so its shape is its two control values alone.
+/// One cubic bezier of an [`EaseSpline`], between two knots, its controls
+/// exactly the four numbers of a css `cubic-bezier` or a SMIL `keySplines`.
 #[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub struct EasePiece {
 	/// Where the piece begins.
 	pub from: EaseKnot,
 	/// Where the piece ends.
 	pub to: EaseKnot,
-	/// The bezier's two control values, each a share of the way from
-	/// `from`'s value to `to`'s, so `[0, 1/3]` is a quadratic ease in.
-	pub controls: [f32; 2],
+	/// The bezier's two controls, each a share of the way from `from` to
+	/// `to`, `x` in time and `y` in value. An `x` is always within zero to
+	/// one, so the piece has one value at any time.
+	pub controls: [Vec2; 2],
 }
 
 impl EaseSpline {
@@ -96,7 +95,9 @@ impl EaseSpline {
 	/// Whether the spline is a straight line, needing no bezier at all.
 	pub fn is_linear(&self) -> bool {
 		self.pieces.iter().all(EasePiece::is_linear)
-			&& self.knots().all(|knot| (knot.value - knot.time).abs() < 1e-4)
+			&& self
+				.knots()
+				.all(|knot| (knot.value - knot.time).abs() < 1e-4)
 	}
 
 	/// The times `ease` changes formula at.
@@ -136,11 +137,23 @@ impl Curve<f32> for EaseSpline {
 }
 
 impl EasePiece {
-	/// The times of a piece's two controls, as shares of its span. Fixed, so
-	/// time runs evenly through the piece.
-	pub const CONTROL_TIMES: [f32; 2] = [1. / 3., 2. / 3.];
-	/// The controls of a straight line.
-	pub const LINEAR: [f32; 2] = Self::CONTROL_TIMES;
+	/// The controls of a straight line run evenly, whose times a polynomial
+	/// of degree three or less is exact at.
+	pub const LINEAR: [Vec2; 2] = [Vec2::splat(1. / 3.), Vec2::splat(2. / 3.)];
+
+	/// The one piece saying the whole of `ease`, `None` where no one piece
+	/// is within `fit`'s tolerance of it.
+	///
+	/// ```
+	/// # use beet_vector::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// let whole = |ease| EasePiece::of_ease(ease, &EaseFit::free());
+	/// whole(EaseFunction::BackOut).xpect_some();
+	/// whole(EaseFunction::BounceOut).xpect_none();
+	/// ```
+	pub fn of_ease(ease: EaseFunction, fit: &EaseFit) -> Option<Self> {
+		fit.whole(&ease)
+	}
 
 	/// The straight piece between two knots.
 	pub fn linear(from: EaseKnot, to: EaseKnot) -> Self {
@@ -158,21 +171,57 @@ impl EasePiece {
 			true => ((time - self.from.time) / span).clamp(0., 1.),
 			false => 1.,
 		};
-		let rest = 1. - along;
 		let [first, second] = self.controls;
-		let share = 3. * rest * rest * along * first
-			+ 3. * rest * along * along * second
-			+ along * along * along;
+		let share = Self::bezier(
+			Self::solve(along, first.x, second.x),
+			first.y,
+			second.y,
+		);
 		self.from.value + (self.to.value - self.from.value) * share
 	}
 
-	/// Whether the piece is a straight line between its knots.
+	/// Whether the piece is a straight line between its knots, both controls
+	/// lying on it.
 	pub fn is_linear(&self) -> bool {
 		self.from.value == self.to.value
 			|| self
 				.controls
 				.iter()
-				.zip(Self::LINEAR)
-				.all(|(control, linear)| (control - linear).abs() < 1e-4)
+				.all(|control| (control.x - control.y).abs() < 1e-4)
+	}
+
+	/// One coordinate of the bezier from zero to one, at `param`.
+	pub(super) fn bezier(param: f32, first: f32, second: f32) -> f32 {
+		let rest = 1. - param;
+		3. * rest * rest * param * first
+			+ 3. * rest * param * param * second
+			+ param * param * param
+	}
+
+	/// The param at which the bezier's time is `along`, by Newton's method
+	/// held within a shrinking bracket, since the time may stand still.
+	fn solve(along: f32, first: f32, second: f32) -> f32 {
+		let (mut low, mut high, mut param) = (0., 1., along);
+		for _ in 0..32 {
+			let error = Self::bezier(param, first, second) - along;
+			if error.abs() <= f32::EPSILON {
+				break;
+			}
+			match error > 0. {
+				true => high = param,
+				false => low = param,
+			}
+			let rest = 1. - param;
+			let slope = 3. * rest * rest * first
+				+ 6. * rest * param * (second - first)
+				+ 3. * param * param * (1. - second);
+			let next = param - error / slope;
+			// a step leaving the bracket, or no number at all, is halved
+			param = match next > low && next < high {
+				true => next,
+				false => (low + high) / 2.,
+			};
+		}
+		param
 	}
 }

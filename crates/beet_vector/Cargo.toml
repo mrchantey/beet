@@ -2,7 +2,7 @@
 name = "beet_vector"
 version = { workspace = true }
 edition = { workspace = true }
-description = "Curves and timelines for beet"
+description = "Eases, and timelines of values changing over time"
 documentation = "https://docs.rs/beet_vector"
 homepage = { workspace = true }
 repository = { workspace = true }
@@ -16,12 +16,18 @@ harness = false
 [features]
 default = ["std"]
 std = ["beet_core/std"]
+# A timeline stored and sampled, the bridge from a stored value to a reflected
+# type being serde's.
+serde = ["dep:serde", "beet_core/serde", "indexmap/serde"]
 
 [dependencies]
-beet_core = { workspace = true }
+beet_core = { workspace = true, features = ["bevy_color"] }
 # `bevy_curve` puts the curves an ease is fitted from and a segment samples
 # (`Curve`, `EaseFunction`, `Interval`) into the prelude.
 bevy = { workspace = true, features = ["bevy_curve"] }
+# what a timeline changes, in the order it was first changed
+indexmap = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [dev-dependencies]
-beet_core = { workspace = true, features = ["testing"] }
+beet_core = { workspace = true, features = ["testing", "json", "postcard"] }

@@ -34,6 +34,7 @@ impl Retired {
 
 	/// Whether a swap has taken `route`: despawned, or retired and awaiting
 	/// its sweep.
+	#[cfg(feature = "std")]
 	pub(crate) fn taken(world: &World, route: Entity) -> bool {
 		world
 			.get_entity(route)

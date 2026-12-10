@@ -20,10 +20,7 @@ robotics = []
 [dependencies]
 beet_action.workspace = true
 beet_core = { workspace = true, default-features = false, features = ["bevy_async", "rand"] }
-
-# `bevy_curve` puts the curves `procedural_animation` samples (`Curve`,
-# `EasingCurve`, `EaseFunction`, `FunctionCurve`, `Interval`) into the prelude.
-bevy = { workspace = true, features = ["bevy_curve"] }
+bevy.workspace = true
 
 log.workspace = true
 

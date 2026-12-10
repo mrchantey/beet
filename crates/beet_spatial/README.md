@@ -4,6 +4,6 @@ Spatial actions built on [`beet_action`], for moving things around a Bevy world.
 
 - **Movement**: translate, hover, rotate-to-velocity, force integration
 - **Steering**: seek, wander, arrive, align, separate, cohere
-- **Animation**, **procedural animation** and **inverse kinematics**
+- **Animation** and **inverse kinematics**
 
 Pull in `BeetSpatialPlugins` to register the actions and their tick schedule.

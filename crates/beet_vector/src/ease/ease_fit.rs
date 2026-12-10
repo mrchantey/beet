@@ -1,4 +1,5 @@
 use crate::prelude::*;
+use bevy::math::ops;
 
 /// How closely an [`EaseSpline`] is fitted, and what its pieces may do.
 ///
@@ -34,6 +35,9 @@ pub enum ControlBounds {
 	/// Any value, so a piece may overshoot its knots: what css's
 	/// `cubic-bezier` takes.
 	Free,
+	/// Each on the line between the piece's two knots, so a piece is
+	/// straight: what css's `linear()` takes.
+	Straight,
 }
 
 impl Default for EaseFit {
@@ -43,12 +47,25 @@ impl Default for EaseFit {
 impl EaseFit {
 	/// The tolerance of a fit that names none.
 	pub const DEFAULT_TOLERANCE: f32 = 1e-3;
-	/// How many times a span is halved before its piece is kept whatever
-	/// its error, which bounds a curve no bezier approaches, ie one that
-	/// jumps. A vertical tangent, ie `CircularIn`'s end, needs most of them.
-	const MAX_HALVINGS: u32 = 16;
 	/// The samples a piece's error is measured at.
-	const PROBES: usize = 16;
+	const PROBES: usize = 32;
+	/// The samples a candidate piece is solved and compared over.
+	const CANDIDATE_PROBES: usize = 16;
+	/// The halvings that find how far one piece reaches.
+	const REACH_STEPS: usize = 12;
+	/// A span shorter than this is kept whatever its error, which bounds a
+	/// curve no piece approaches, ie one that jumps.
+	const MIN_SPAN: f32 = 1e-6;
+	/// The control times the search for a piece begins at: even, a steep
+	/// end, a steep start, and steep in the middle.
+	const SEARCH_STARTS: [Vec2; 4] = [
+		Vec2::new(0.35, 0.65),
+		Vec2::new(0.6, 0.95),
+		Vec2::new(0.05, 0.4),
+		Vec2::new(0.6, 0.4),
+	];
+	/// The first and last step of that search.
+	const SEARCH_STEPS: (f32, f32) = (0.2, 2e-3);
 	/// The samples across the unit interval a turn is looked for between.
 	const SCAN_STEPS: usize = 128;
 	/// A change in value smaller than this is rounding, never a turn.
@@ -68,6 +85,14 @@ impl EaseFit {
 	pub fn free() -> Self {
 		Self {
 			bounds: ControlBounds::Free,
+			..Self::unit()
+		}
+	}
+
+	/// A fit of [`ControlBounds::Straight`] pieces at the default tolerance.
+	pub fn straight() -> Self {
+		Self {
+			bounds: ControlBounds::Straight,
 			..Self::unit()
 		}
 	}
@@ -105,70 +130,224 @@ impl EaseFit {
 			cuts.sort_by(f32::total_cmp);
 		}
 
-		// 3. fit each span, halving any that sits too far from the curve
-		let mut pieces = Vec::new();
-		for span in cuts.windows(2) {
-			self.fit_span(curve, span[0], span[1], 0, &mut pieces);
-		}
-		pieces
+		// 3. fit each span with the fewest pieces
+		cuts.windows(2)
+			.flat_map(|span| self.fit_span(curve, span[0], span[1]))
+			.collect()
 	}
 
-	/// Fits one piece to `start..end`, or its two halves where one piece
-	/// sits further from the curve than the tolerance.
+	/// The one piece covering all of `curve`, where one is close enough.
+	pub(crate) fn whole(&self, curve: &impl Curve<f32>) -> Option<EasePiece> {
+		let (piece, error) = self.closest(curve, 0., 1.);
+		(error <= self.tolerance).then_some(piece)
+	}
+
+	/// The pieces covering `start..end`, each reaching as far as one within
+	/// the tolerance can.
 	fn fit_span(
+		&self,
+		curve: &impl Curve<f32>,
+		mut start: f32,
+		end: f32,
+	) -> Vec<EasePiece> {
+		let mut pieces = Vec::new();
+		loop {
+			let (piece, error) = self.closest(curve, start, end);
+			if error <= self.tolerance || end - start <= Self::MIN_SPAN {
+				pieces.push(piece);
+				return pieces;
+			}
+			let mut reached = None;
+			let (mut near, mut far) = (start, end);
+			for _ in 0..Self::REACH_STEPS {
+				let middle = (near + far) / 2.;
+				let (piece, error) = self.closest(curve, start, middle);
+				match error <= self.tolerance {
+					true => {
+						near = middle;
+						reached = Some(piece);
+					}
+					false => far = middle,
+				}
+			}
+			// nothing reached is a jump, crossed by the shortest span tried
+			let piece =
+				reached.unwrap_or_else(|| self.closest(curve, start, far).0);
+			start = piece.to.time;
+			pieces.push(piece);
+		}
+	}
+
+	/// The piece over `start..end` sitting closest to `curve`, and how far
+	/// that is.
+	fn closest(
 		&self,
 		curve: &impl Curve<f32>,
 		start: f32,
 		end: f32,
-		halvings: u32,
-		pieces: &mut Vec<EasePiece>,
-	) {
-		let piece = self.piece(curve, start, end);
-		let error = (1..Self::PROBES)
-			.map(|probe| {
-				start + (end - start) * probe as f32 / Self::PROBES as f32
-			})
-			.map(|time| (piece.sample(time) - curve.sample_clamped(time)).abs())
-			.fold(0., f32::max);
-		if error <= self.tolerance || halvings >= Self::MAX_HALVINGS {
-			pieces.push(piece);
-			return;
-		}
-		let middle = (start + end) / 2.;
-		self.fit_span(curve, start, middle, halvings + 1, pieces);
-		self.fit_span(curve, middle, end, halvings + 1, pieces);
-	}
-
-	/// The one cubic through `curve` at `start`, `end` and the two control
-	/// times between, which is `curve` itself wherever that is a cubic.
-	fn piece(&self, curve: &impl Curve<f32>, start: f32, end: f32) -> EasePiece {
+	) -> (EasePiece, f32) {
+		let measured = |piece: EasePiece| {
+			let error = (1..Self::PROBES)
+				.map(|probe| {
+					start + (end - start) * probe as f32 / Self::PROBES as f32
+				})
+				.map(|time| {
+					(piece.sample(time) - curve.sample_clamped(time)).abs()
+				})
+				.fold(0., f32::max);
+			(piece, error)
+		};
 		let knot = |time: f32| EaseKnot {
 			time,
 			value: curve.sample_clamped(time),
 		};
-		let (from, to) = (knot(start), knot(end));
-		let rise = to.value - from.value;
-		if rise.abs() < Self::FLAT {
-			return EasePiece::linear(from, to);
+		let straight = EasePiece::linear(knot(start), knot(end));
+		let rise = straight.to.value - straight.from.value;
+		if self.bounds == ControlBounds::Straight || rise.abs() < Self::FLAT {
+			return measured(straight);
 		}
-		// the share of the rise covered by each control time, then the two
-		// control values a bezier needs to pass through both
-		let [first, second] = EasePiece::CONTROL_TIMES.map(|along| {
-			(knot(start + (end - start) * along).value - from.value) / rise
+
+		// the curve itself wherever that is a cubic
+		let exact = measured(EasePiece {
+			controls: self.exact_controls(|along| {
+				(knot(start + (end - start) * along).value
+					- straight.from.value)
+					/ rise
+			}),
+			..straight
 		});
-		let (first, second) = (9. * first - 1. / 3., 9. * second - 8. / 3.);
-		let controls = [(2. * first - second) / 6., (2. * second - first) / 6.]
-			.map(|control| match self.bounds {
-				ControlBounds::Unit => control.clamp(0., 1.),
-				ControlBounds::Free => control,
+		if exact.1 <= self.tolerance {
+			return exact;
+		}
+		// otherwise free the control times
+		let mut best = exact;
+		for times in Self::SEARCH_STARTS {
+			let controls = self.search_controls(times, |along| {
+				(knot(start + (end - start) * along).value
+					- straight.from.value)
+					/ rise
 			});
-		EasePiece { from, to, controls }
+			let found = measured(EasePiece {
+				controls,
+				..straight
+			});
+			if found.1 < best.1 {
+				best = found;
+			}
+			if best.1 <= self.tolerance {
+				break;
+			}
+		}
+		best
+	}
+
+	/// The controls of the one cubic run evenly through `share`, the share
+	/// of a span's rise at a share of its time, at its ends, a third and two
+	/// thirds.
+	fn exact_controls(&self, share: impl Fn(f32) -> f32) -> [Vec2; 2] {
+		let times = EasePiece::LINEAR.map(|control| control.x);
+		let [first, second] = times.map(share);
+		let (first, second) = (9. * first - 1. / 3., 9. * second - 8. / 3.);
+		[
+			Vec2::new(times[0], self.bound((2. * first - second) / 6.)),
+			Vec2::new(times[1], self.bound((2. * second - first) / 6.)),
+		]
+	}
+
+	/// The controls closest to `share`, stepping the two control times from
+	/// `times` while that helps, the values being solved for at each step.
+	fn search_controls(
+		&self,
+		mut times: Vec2,
+		share: impl Fn(f32) -> f32,
+	) -> [Vec2; 2] {
+		let (mut step, last_step) = Self::SEARCH_STEPS;
+		let (mut best, mut error) = self.solve_values(times, &share);
+		while step > last_step {
+			let improved = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y]
+				.into_iter()
+				.chain([Vec2::ONE, Vec2::NEG_ONE])
+				.chain([Vec2::new(1., -1.), Vec2::new(-1., 1.)])
+				.map(|direction| {
+					(times + direction * step).clamp(Vec2::ZERO, Vec2::ONE)
+				})
+				.filter(|next| *next != times)
+				.map(|next| (next, self.solve_values(next, &share)))
+				.min_by(|(_, left), (_, right)| left.1.total_cmp(&right.1))
+				.filter(|(_, (_, next_error))| *next_error < error);
+			match improved {
+				Some((next, (controls, next_error))) => {
+					(times, best, error) = (next, controls, next_error);
+				}
+				None => step /= 2.,
+			}
+		}
+		best
+	}
+
+	/// The controls at `times` whose values sit closest to `share` by least
+	/// squares, and the furthest they are from it.
+	fn solve_values(
+		&self,
+		times: Vec2,
+		share: impl Fn(f32) -> f32,
+	) -> ([Vec2; 2], f32) {
+		// how much each control weighs at a param, and what is left for both
+		// to make up
+		let probes: [(f32, f32, f32); Self::CANDIDATE_PROBES] =
+			core::array::from_fn(|index| {
+				let param =
+					(index + 1) as f32 / (Self::CANDIDATE_PROBES + 1) as f32;
+				let time = EasePiece::bezier(param, times.x, times.y);
+				let rest = 1. - param;
+				(
+					3. * rest * rest * param,
+					3. * rest * param * param,
+					share(time) - param * param * param,
+				)
+			});
+		let sum = |func: fn(&(f32, f32, f32)) -> f32| {
+			probes.iter().map(func).sum::<f32>()
+		};
+		let first_first = sum(|(first, _, _)| first * first);
+		let first_second = sum(|(first, second, _)| first * second);
+		let second_second = sum(|(_, second, _)| second * second);
+		let first_left = sum(|(first, _, left)| first * left);
+		let second_left = sum(|(_, second, left)| second * left);
+
+		let scale = first_first * second_second - first_second * first_second;
+		let mut first = self.bound(
+			(first_left * second_second - second_left * first_second) / scale,
+		);
+		// each again given the other, as a bound may have moved it
+		let second =
+			self.bound((second_left - first_second * first) / second_second);
+		first = self.bound((first_left - first_second * second) / first_first);
+
+		let error = probes
+			.iter()
+			.map(|(first_weight, second_weight, left)| {
+				(first_weight * first + second_weight * second - left).abs()
+			})
+			.fold(0., f32::max);
+		(
+			[Vec2::new(times.x, first), Vec2::new(times.y, second)],
+			error,
+		)
+	}
+
+	/// A control value held to what this fit's bounds allow.
+	fn bound(&self, control: f32) -> f32 {
+		match self.bounds {
+			ControlBounds::Unit => control.clamp(0., 1.),
+			ControlBounds::Free | ControlBounds::Straight => control,
+		}
 	}
 
 	/// The times within `start..end` at which `curve` turns from rising to
 	/// falling or back.
 	fn turns(curve: &impl Curve<f32>, start: f32, end: f32) -> Vec<f32> {
-		let steps = ((end - start) * Self::SCAN_STEPS as f32).ceil().max(8.);
+		let steps = ops::ceil((end - start) * Self::SCAN_STEPS as f32).max(8.);
 		let time = |step: usize| start + (end - start) * step as f32 / steps;
 		let mut turns = Vec::new();
 		// the direction of the last step that moved, and where it ended
@@ -280,7 +459,7 @@ mod test {
 			.fold(0., f32::max)
 	}
 
-	fn controls(ease: EaseFunction, fit: EaseFit) -> Vec<[f32; 2]> {
+	fn controls(ease: EaseFunction, fit: EaseFit) -> Vec<[Vec2; 2]> {
 		spline(ease, fit)
 			.pieces()
 			.iter()
@@ -299,8 +478,8 @@ mod test {
 		] {
 			let found = controls(ease, EaseFit::unit());
 			found.len().xpect_eq(1);
-			found[0][0].xpect_close_within(first, 1e-4);
-			found[0][1].xpect_close_within(second, 1e-4);
+			found[0][0].y.xpect_close_within(first, 1e-4);
+			found[0][1].y.xpect_close_within(second, 1e-4);
 			max_error(&spline(ease, EaseFit::unit()), ease)
 				.xpect_less_than(1e-5);
 		}
@@ -333,13 +512,13 @@ mod test {
 	fn overshoots_only_where_free() {
 		let free = controls(EaseFunction::BackIn, EaseFit::free());
 		free.len().xpect_eq(1);
-		free[0][1].xpect_less_than(0.);
+		free[0][1].y.xpect_less_than(0.);
 
 		let unit = controls(EaseFunction::BackIn, EaseFit::unit());
 		unit.len().xpect_eq(2);
 		unit.iter()
 			.flatten()
-			.all(|control| (0. ..=1.).contains(control))
+			.all(|control| (0. ..=1.).contains(&control.y))
 			.xpect_true();
 		max_error(
 			&spline(EaseFunction::BackIn, EaseFit::unit()),
@@ -352,7 +531,7 @@ mod test {
 	fn every_ease_is_within_tolerance() {
 		// every ease sitting too far from its spline, so a failure names them
 		let mut strays = Vec::new();
-		for fit in [EaseFit::unit(), EaseFit::free()] {
+		for fit in [EaseFit::unit(), EaseFit::free(), EaseFit::straight()] {
 			for ease in EASES {
 				let spline = spline(ease, fit);
 				let error = max_error(&spline, ease);
@@ -367,6 +546,48 @@ mod test {
 			}
 		}
 		strays.xpect_empty();
+	}
+
+	/// The case for free control times, the pieces each ease took with them
+	/// fixed beside it.
+	#[beet_core::test]
+	fn free_times_need_few_pieces() {
+		for (ease, most) in [
+			// 16
+			(EaseFunction::CircularIn, 1),
+			// 28
+			(EaseFunction::CircularInOut, 2),
+			// 4
+			(EaseFunction::SineInOut, 1),
+			// 6
+			(EaseFunction::SmootherStep, 2),
+			// 8
+			(EaseFunction::QuinticInOut, 4),
+			// 14
+			(EaseFunction::ElasticIn, 8),
+		] {
+			let spline = spline(ease, EaseFit::unit());
+			(ease, spline.pieces().len() <= most).xpect_eq((ease, true));
+			spline
+				.pieces()
+				.iter()
+				.flat_map(|piece| piece.controls)
+				.all(|control| {
+					(Vec2::ZERO.cmple(control) & control.cmple(Vec2::ONE)).all()
+				})
+				.xpect_true();
+		}
+	}
+
+	#[beet_core::test]
+	fn bounds_a_jump() {
+		let jump = FunctionCurve::new(Interval::UNIT, |time: f32| {
+			if time < 0.3 { 0. } else { 1. }
+		});
+		let spline = EaseSpline::fit(&jump, &[], &EaseFit::unit());
+		spline.pieces().len().xpect_less_than(12);
+		spline.sample(0.29).xpect_close_within(0., 1e-3);
+		spline.sample(0.31).xpect_close_within(1., 1e-3);
 	}
 
 	#[beet_core::test]

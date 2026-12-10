@@ -1,6 +1,11 @@
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
+use beet_vector::prelude::EaseFit;
+#[cfg(test)]
+use beet_vector::prelude::EaseKnot;
+use beet_vector::prelude::EasePiece;
+use beet_vector::prelude::EaseSpline;
 
 css_property!(MotionProps, Motion, "duration", "timing-function");
 
@@ -39,43 +44,217 @@ impl AsCssValue for Duration {
 	}
 }
 
+/// An ease css can say, held to [`EaseFit::DEFAULT_TOLERANCE`] of the ease
+/// itself: one bezier as `cubic-bezier()`, steps as `steps()`, and anything
+/// else as the fewest straight lines, `linear()`.
 impl AsCssValue for EaseFunction {
-	#[rustfmt::skip]
 	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			// --- Standard Cubic Beziers ---
-			EaseFunction::Linear => 				"linear".to_string(),
-			EaseFunction::QuadraticIn => 		"cubic-bezier(0.11, 0, 0.5, 0)".to_string(),
-			EaseFunction::QuadraticOut => 	"cubic-bezier(0.5, 1, 0.89, 1)".to_string(),
-			EaseFunction::QuadraticInOut => "cubic-bezier(0.45, 0, 0.55, 1)".to_string(),
-			EaseFunction::CubicIn => 				"cubic-bezier(0.32, 0, 0.67, 0)".to_string(),
-			EaseFunction::CubicOut => 			"cubic-bezier(0.33, 1, 0.68, 1)".to_string(),
-			EaseFunction::CubicInOut => 		"cubic-bezier(0.65, 0, 0.35, 1)".to_string(),
-			EaseFunction::SineIn => 				"cubic-bezier(0.12, 0, 0.39, 0)".to_string(),
-			EaseFunction::SineOut => 				"cubic-bezier(0.61, 1, 0.88, 1)".to_string(),
-			EaseFunction::SineInOut => 			"cubic-bezier(0.37, 0, 0.63, 1)".to_string(),
-			EaseFunction::BackIn => 				"cubic-bezier(0.36, 0, 0.66, -0.56)".to_string(),
-			EaseFunction::BackOut => 				"cubic-bezier(0.34, 1.56, 0.64, 1)".to_string(),
-			EaseFunction::BackInOut => 			"cubic-bezier(0.68, -0.6, 0.32, 1.6)".to_string(),
-			// --- Steps ---
-			EaseFunction::Steps(n, _) => 		format!("steps({}, end)", n),
-			// --- Complex approximations using linear() ---
-			// SmootherStep (Ken Perlin's 6t^5 - 15t^4 + 10t^3)
-			EaseFunction::SmootherStep
-			| EaseFunction::SmootherStepIn
-			| EaseFunction::SmootherStepOut => 	"linear(0, 0.002, 0.015, 0.05, 0.11, 0.21, 0.35, 0.5, 0.65, 0.79, 0.89, 0.95, 0.985, 0.998, 1)".to_string(),
-
-			// Bounce Out: approximating the "hitting the floor" look
-			EaseFunction::BounceOut => 					"linear(0, 0.36, 0.73, 1, 0.81, 1, 0.94, 1, 0.98, 1)".to_string(),
-			// Elastic Out: approximating the springy overshoot
-			EaseFunction::ElasticOut => 				"linear(0, 1.32, 0.87, 1.05, 0.98, 1.01, 1)".to_string(),
-			// Bounce/Elastic In/InOut reverse or extend the above
-			EaseFunction::BounceIn => 					"linear(0, 0.02, 0, 0.06, 0, 0.19, 0, 0.27, 0.64, 1)".to_string(),
-			EaseFunction::ElasticIn => 					"linear(0, -0.01, 0.02, -0.05, 0.13, -0.32, 1)".to_string(),
-			// Fallback for types not explicitly mapped
-			_ => 																"ease-in-out".to_string(),
+		if let EaseFunction::Steps(count, jump) = self {
+			return css_steps(*count, *jump)?.xmap(CssValue::expression).xok();
+		}
+		match EasePiece::of_ease(*self, &EaseFit::free()) {
+			Some(piece) if piece.is_linear() => "linear".to_string(),
+			Some(piece) => {
+				let [first, second] = piece.controls;
+				format!(
+					"cubic-bezier({}, {}, {}, {})",
+					css_number(first.x, 4),
+					css_number(first.y, 4),
+					css_number(second.x, 4),
+					css_number(second.y, 4),
+				)
+			}
+			None => EaseSpline::of_ease(*self, &EaseFit::straight())?
+				.knots()
+				.map(|knot| {
+					let value = css_number(knot.value, 4);
+					// the first and last stop are at the ends unsaid
+					match knot.time > 0. && knot.time < 1. {
+						true => {
+							format!(
+								"{value} {}%",
+								css_number(knot.time * 100., 3)
+							)
+						}
+						false => value,
+					}
+				})
+				.collect::<Vec<_>>()
+				.join(", ")
+				.xmap(|stops| format!("linear({stops})")),
 		}
 		.xmap(CssValue::expression)
 		.xok()
+	}
+}
+
+/// The css of `count` steps jumping at `jump`.
+fn css_steps(count: usize, jump: JumpAt) -> Result<String> {
+	let jump = match (count, jump) {
+		(0, _) => bevybail!("an ease of no steps has no css form"),
+		// css refuses one step with no jump, which holds its start to the end
+		(_, JumpAt::End) | (1, JumpAt::None) => "end",
+		(_, JumpAt::Start) => "start",
+		(_, JumpAt::None) => "jump-none",
+		(_, JumpAt::Both) => "jump-both",
+	};
+	format!("steps({count}, {jump})").xok()
+}
+
+/// `number` to at most `digits` decimal places, with no trailing zeros.
+fn css_number(number: f32, digits: usize) -> String {
+	let text = format!("{number:.digits$}");
+	match text.trim_end_matches('0').trim_end_matches('.') {
+		"-0" => "0".to_string(),
+		text => text.to_string(),
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	fn css(ease: EaseFunction) -> String {
+		ease.as_css_value().unwrap().to_string()
+	}
+
+	/// The numbers of a css function, `name(1, 2 50%)`.
+	fn arguments(css: &str) -> Vec<Vec<f32>> {
+		css.split_once('(')
+			.unwrap()
+			.1
+			.trim_end_matches(')')
+			.split(',')
+			.map(|argument| {
+				argument
+					.split_whitespace()
+					.map(|number| number.trim_end_matches('%').parse().unwrap())
+					.collect()
+			})
+			.collect()
+	}
+
+	/// The eased fraction a browser answers for `css` at `time`.
+	fn sample_css(css: &str, time: f32) -> f32 {
+		if css == "linear" {
+			return time;
+		}
+		let arguments = arguments(css);
+		if css.starts_with("cubic-bezier") {
+			let [x1, y1, x2, y2] =
+				arguments.concat().try_into().expect("four numbers");
+			return EasePiece {
+				controls: [Vec2::new(x1, y1), Vec2::new(x2, y2)],
+				..EasePiece::linear(EaseKnot::default(), EaseKnot {
+					time: 1.,
+					value: 1.,
+				})
+			}
+			.sample(time);
+		}
+		css.starts_with("linear(").xpect_true();
+		let last = arguments.len() - 1;
+		let stops = arguments
+			.iter()
+			.enumerate()
+			.map(|(i, stop)| EaseKnot {
+				value: stop[0],
+				time: stop
+					.get(1)
+					.map(|percent| percent / 100.)
+					.unwrap_or(if i == last { 1. } else { 0. }),
+			})
+			.collect::<Vec<_>>();
+		stops
+			.windows(2)
+			.find(|pair| time <= pair[1].time)
+			.map(|pair| EasePiece::linear(pair[0], pair[1]).sample(time))
+			.unwrap()
+	}
+
+	#[beet_core::test]
+	fn every_ease_is_the_css_it_claims() {
+		let mut strays = Vec::new();
+		for ease in [
+			EaseFunction::Linear,
+			EaseFunction::QuadraticIn,
+			EaseFunction::QuadraticOut,
+			EaseFunction::QuadraticInOut,
+			EaseFunction::CubicIn,
+			EaseFunction::CubicOut,
+			EaseFunction::CubicInOut,
+			EaseFunction::QuarticIn,
+			EaseFunction::QuarticOut,
+			EaseFunction::QuarticInOut,
+			EaseFunction::QuinticIn,
+			EaseFunction::QuinticOut,
+			EaseFunction::QuinticInOut,
+			EaseFunction::SmoothStepIn,
+			EaseFunction::SmoothStepOut,
+			EaseFunction::SmoothStep,
+			EaseFunction::SmootherStepIn,
+			EaseFunction::SmootherStepOut,
+			EaseFunction::SmootherStep,
+			EaseFunction::SineIn,
+			EaseFunction::SineOut,
+			EaseFunction::SineInOut,
+			EaseFunction::CircularIn,
+			EaseFunction::CircularOut,
+			EaseFunction::CircularInOut,
+			EaseFunction::ExponentialIn,
+			EaseFunction::ExponentialOut,
+			EaseFunction::ExponentialInOut,
+			EaseFunction::ElasticIn,
+			EaseFunction::ElasticOut,
+			EaseFunction::ElasticInOut,
+			EaseFunction::BackIn,
+			EaseFunction::BackOut,
+			EaseFunction::BackInOut,
+			EaseFunction::BounceIn,
+			EaseFunction::BounceOut,
+			EaseFunction::BounceInOut,
+			EaseFunction::Elastic(12.),
+		] {
+			let css = css(ease);
+			let error = (0..=1000)
+				.map(|sample| sample as f32 / 1000.)
+				.map(|time| {
+					(sample_css(&css, time) - ease.sample_clamped(time)).abs()
+				})
+				.fold(0., f32::max);
+			// the tolerance, and what rounding its numbers adds
+			if error > EaseFit::DEFAULT_TOLERANCE * 1.5 {
+				strays.push(format!("{ease:?} {error:.5}: {css}"));
+			}
+		}
+		strays.xpect_empty();
+	}
+
+	#[beet_core::test]
+	fn writes_the_shortest_form() {
+		css(EaseFunction::Linear).xpect_eq("linear");
+		css(EaseFunction::CubicIn)
+			.xpect_eq("cubic-bezier(0.3333, 0, 0.6667, 0)");
+		css(EaseFunction::BackOut)
+			.xpect_eq("cubic-bezier(0.3333, 1.5672, 0.6667, 1)");
+		css(EaseFunction::BounceOut).xpect_starts_with("linear(0, ");
+	}
+
+	#[beet_core::test]
+	fn steps_say_where_they_jump() {
+		for (count, jump, expected) in [
+			(4, JumpAt::End, "steps(4, end)"),
+			(4, JumpAt::Start, "steps(4, start)"),
+			(4, JumpAt::None, "steps(4, jump-none)"),
+			(4, JumpAt::Both, "steps(4, jump-both)"),
+			(1, JumpAt::None, "steps(1, end)"),
+		] {
+			css(EaseFunction::Steps(count, jump)).xpect_eq(expected);
+		}
+		EaseFunction::Steps(0, JumpAt::End)
+			.as_css_value()
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no steps");
 	}
 }

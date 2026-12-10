@@ -1,18 +1,29 @@
 # beet_vector
 
-Curves and timelines, a value changing over time, sampled at any instant or written out as the fewest bezier pieces that say the same thing.
+Values changing over time, as data: an ease written as the fewest bezier pieces that say it, and a timeline of changes whose every instant can be computed without running anything.
 
-## What it holds
+## Eases
 
 - **Fractions.** A `Fraction` is a share of a whole, zero for none of it and one for all, ie how far through a segment a time is. It is never clamped by its type, since an eased fraction overshoots on purpose, ie `BackOut`.
-- **Ease splines.** An `EaseSpline` is an ease as cubic bezier pieces, each between two `EaseKnot`, what a format animating by keyframes can carry: a knot per key time and a bezier per interval. `EaseSpline::of_ease` fits one to a bevy `EaseFunction` and `EaseSpline::fit` to any `Curve<f32>` over the unit interval, within the tolerance an `EaseFit` names. Every piece runs time evenly, its control times fixed at a third and two thirds, so a piece is two numbers and a polynomial ease of degree three or less is one exact piece: `QuadraticIn` is the bezier `(1/3, 0, 2/3, 1/3)`. An ease made of several polynomials is exact with a piece each, ie `CubicInOut` in two and `BounceOut` in seven, and anything else is split until it is within the tolerance.
-- **Control bounds.** `ControlBounds::Unit` keeps every control value between a piece's two knots, what SMIL's `keySplines` takes, so an ease that turns around is cut at each turn and a piece never overshoots. `ControlBounds::Free` lets a piece overshoot, what css's `cubic-bezier` takes, so `BackIn` is one piece.
-- **Segments and tracks.** A `Segment` is one eased change of a value, from one value to another over a span of time, and a `Track` the segments changing one value, in the order they start. `Track::sample` answers the value at any time: the track's base before its first segment, the newest segment begun otherwise, held at its end once it is over, so a segment starting while another runs takes over from it. A value is anything bevy can interpolate (`TryStableInterpolate`), so a track of `Vec3`, of `Quat` or of a color samples the same way.
+- **Ease splines.** An `EaseSpline` is an ease as cubic bezier pieces, each between two `EaseKnot`, what a format animating by keyframes can carry: a knot per key time and a bezier per interval. `EaseSpline::of_ease` fits one to a bevy `EaseFunction` and `EaseSpline::fit` to any `Curve<f32>` over the unit interval, with the fewest pieces it finds within the tolerance an `EaseFit` names. `EasePiece::of_ease` answers only where one piece says all of it.
+- **Controls.** A piece's two controls are shares of its time and of its rise, the four numbers of a `cubic-bezier`. A polynomial of degree three or less is exact with its control times at a third and two thirds, `QuadraticIn` the bezier `(1/3, 0, 2/3, 1/3)`, and one made of several is exact with a piece each, ie `CubicInOut` in two. Anything else has its times searched for, so `CircularIn` with its vertical end is one piece.
+- **Control bounds.** `ControlBounds::Unit` keeps every control value between a piece's two knots, what SMIL's `keySplines` takes, so an ease that turns around is cut at each turn. `Free` lets a piece overshoot, what css's `cubic-bezier` takes, so `BackIn` is one piece. `Straight` makes every piece a line, what css's `linear()` takes.
+
+## Timelines
+
+- **Segments and tracks.** A `Segment` is one eased change, from one value to another over a span of time, and a `Track` every change to one address, in the order they start. The value at any time is the track's base before its first segment and the newest segment begun otherwise, held at its end once it is over, so a segment starting while another runs takes over from it. A value is anything bevy can interpolate (`TryStableInterpolate`).
+- **Timelines.** A `Timeline` is each timestamp at which something began and the `TimelineEdit`s beginning then, a change of one value or a play, an entity sounding for a while. Its base holds each changed value as it was before any edit, so it seeks backward as well as forward, and a change with no base is refused. It may outlast its last edit, where a run ended on a wait.
+- **Values.** A `TimelineValue` is a beet `Value` in its type's own serde form, so reading a timeline needs no type registry, or an angle about Z in degrees, since no change between two rotations passes a full turn.
+- **Sampling.** `TimelineSampler` (`serde`) reads each change as the type it changes, found from its address, after which a sample is arithmetic. A value it cannot read, and a change with nothing between its ends, ie pixels to percent, is an error as the sampler is made, every one named with its address, never one at a frame.
+- **Interpolation** is found by `ReflectInterpolate`, declared `#[reflect(Interpolate)]` on a type or registered for a foreign one, as `VectorPlugin` does for bevy's numbers, vectors, rotations and colors. A type with none steps, its value the change's end from its start.
+- **Attributes.** Markup has no types, so what lies between two values of an attribute is decided by what both read as, the table on `AttributeValue`.
+- **Paint.** A `Paint` is nothing, a color, a css variable or a mix of two, its stored form its css text. Colors mix in sRGB as css and SMIL do, and between two variables is a `color-mix`, which follows a theme.
+- **Stored** (`serde`), a `Timeline` of `SceneAddress` goes through any format beet reads, each address its `AddressRoot::Compiled` text and each time unit suffixed, ie `1.2s`.
 
 ## What it never holds
 
-No world and no renderer: a track is a value and sampling it is arithmetic. Nothing here names a scene, an entity or a file format.
+No world and no renderer: a timeline is a value and sampling it is arithmetic. Nothing here names an entity or a file format.
 
-## Building
+## Features
 
-Rust alone. With no features the crate is `no_std`, needing only `beet_core`.
+With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's.

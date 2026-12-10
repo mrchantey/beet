@@ -45,6 +45,7 @@ Cross-platform primitives shared by every other crate.
 | [`beet_scene`](https://docs.rs/beet_scene)      | 🐉      | Document parsing, scene loading, and compilation |
 | [`beet_ui`](https://docs.rs/beet_ui)                    | 🐉      | Entity trees for HTML, the browser DOM, and terminals |
 | [`beet_av`](https://docs.rs/beet_av)            | 🐉      | Audio devices, processing, and codecs |
+| [`beet_vector`](https://docs.rs/beet_vector)            | 🐉      | Eases, and timelines of values changing over time |
 | [`beet_router`](https://docs.rs/beet_router)            | 🐉      | Transport agnostic routing     |
 | [`beet_infra`](https://docs.rs/beet_infra)              | 🐉      | Infrastructure as code, built on OpenTofu            |
 | [`beet_async`](https://docs.rs/beet_async)              | 🐉      | Vendored bevy_async bridge for wasm and exclusive world access |

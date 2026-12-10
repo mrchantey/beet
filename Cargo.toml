@@ -595,9 +595,9 @@ cuda = ["ml", "beet_ml/cuda"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
-# Curves and timelines (beet_vector): an ease as bezier pieces, a value
-# changing over time.
-vector = ["dep:beet_vector"]
+# Eases and timelines (beet_vector): an ease as bezier pieces, values changing
+# over time, what it animates registered by `BeetPlugins`.
+vector = ["dep:beet_vector", "beet_vector/serde"]
 # Audio and video devices and the processing between a device and a wire
 # (beet_av), with its actions, registered by `BeetPlugins`.
 av = ["dep:beet_av", "action", "beet_av/action"]

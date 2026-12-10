@@ -47,7 +47,7 @@ harness = false
 
 [features]
 default = ["std","rsx", "style", "template", "scene"]
-std = []
+std = ["beet_vector?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages and routes them to
 # the focused entity (Tab traversal, Enter activation, text entry into its
@@ -67,7 +67,8 @@ rsx = ["beet_core/rsx"]
 template = ["std", "rsx", "style"]
 # `bevy/bevy_curve` puts the easing curves (`EasingCurve`, `EaseFunction`,
 # `FunctionCurve`, `Interval`) the motion styles animate with into the prelude.
-style = ["json", "dep:material-colors", "beet_core/bevy_color", "bevy/bevy_curve", "dep:heck", "dep:bitflags"]
+# `beet_vector` writes an ease as css and eases a style transition.
+style = ["json", "dep:beet_vector", "dep:material-colors", "beet_core/bevy_color", "bevy/bevy_curve", "dep:heck", "dep:bitflags"]
 serde = ["dep:serde"]
 
 tui = ["style", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:resvg", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
@@ -129,6 +130,8 @@ beet_net.workspace = true
 # the documents it reads, optional so a tree of rust renders with no parser
 beet_scene = { workspace = true, optional = true, features = ["std"] }
 beet_action = { workspace = true, optional = true, features = ["std", "reflect"] }
+# the eases and fractions the motion styles are made of
+beet_vector = { workspace = true, optional = true }
 bevy.workspace = true
 extend.workspace = true
 bytes.workspace = true

@@ -13,6 +13,7 @@
 //! cascade is animation-agnostic.
 use crate::style::*;
 use beet_core::prelude::*;
+use beet_vector::prelude::Fraction;
 
 /// Resolved transition settings for an element, the CSS
 /// `transition-duration`/`transition-timing-function` pair.
@@ -84,9 +85,8 @@ impl VisualTransition {
 			return;
 		}
 		self.timer.tick(delta);
-		let t = EasingCurve::new(0., 1., self.ease)
-			.sample_clamped(self.timer.fraction());
-		self.current = self.from.mix(target, t);
+		let eased = Fraction(self.timer.fraction()).eased(self.ease);
+		self.current = self.from.mix(target, *eased);
 	}
 }
 

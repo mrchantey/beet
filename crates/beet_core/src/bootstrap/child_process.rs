@@ -242,6 +242,8 @@ impl ChildProcess {
 	/// so never argv.
 	pub fn with_bootstrap(mut self, config: &BootstrapConfig) -> Result<Self> {
 		self = self.scrub_beet_env();
+		// with no `std` there is no environment to share
+		#[cfg(feature = "std")]
 		self.envs.extend(env_ext::shared_with_children());
 		self.args.extend(config.to_argv()?);
 		self.xok()

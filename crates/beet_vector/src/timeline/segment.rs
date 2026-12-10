@@ -71,13 +71,19 @@ impl<T> Segment<T> {
 }
 
 impl<T: TryStableInterpolate> Segment<T> {
-	/// The value at `time`: `from` until the segment starts and `to` once
-	/// it is over.
+	/// The value at `time`: `from` itself until the segment starts and `to`
+	/// itself once it is over, whatever its ease rounds to there.
 	///
 	/// # Errors
 	/// Errors where the two values cannot be interpolated, ie lengths of
 	/// different units.
 	pub fn sample(&self, time: Duration) -> Result<T, T::Error> {
+		if time < self.start {
+			return Ok(self.from.clone());
+		}
+		if time >= self.end() {
+			return Ok(self.to.clone());
+		}
 		let eased = self.progress(time).eased(self.ease);
 		self.from.try_interpolate_stable(&self.to, *eased)
 	}
@@ -96,8 +102,14 @@ mod test {
 			.eased(EaseFunction::QuadraticIn);
 		segment.end().xpect_eq(Duration::from_secs(6));
 		segment.sample(Duration::from_secs(1)).unwrap().xpect_eq(0.);
-		segment.sample(Duration::from_secs(4)).unwrap().xpect_close(25.);
-		segment.sample(Duration::from_secs(7)).unwrap().xpect_eq(100.);
+		segment
+			.sample(Duration::from_secs(4))
+			.unwrap()
+			.xpect_close(25.);
+		segment
+			.sample(Duration::from_secs(7))
+			.unwrap()
+			.xpect_eq(100.);
 	}
 
 	#[beet_core::test]
@@ -105,8 +117,21 @@ mod test {
 		let segment = Segment::new(0., 1.)
 			.starting(Duration::from_secs(1))
 			.lasting(Duration::ZERO);
-		segment.sample(Duration::from_millis(999)).unwrap().xpect_eq(0.);
+		segment
+			.sample(Duration::from_millis(999))
+			.unwrap()
+			.xpect_eq(0.);
 		segment.sample(Duration::from_secs(1)).unwrap().xpect_eq(1.);
+	}
+
+	/// Steps of no count never leave zero, so only the segment lands it.
+	#[beet_core::test]
+	fn lands_where_its_ease_does_not() {
+		Segment::new(0., 7.)
+			.eased(EaseFunction::Steps(0, JumpAt::End))
+			.sample(Duration::from_secs(1))
+			.unwrap()
+			.xpect_eq(7.);
 	}
 
 	#[beet_core::test]

@@ -2,7 +2,8 @@ use crate::prelude::*;
 use bevy::math::TryStableInterpolate;
 use core::time::Duration;
 
-/// The segments changing one value, in the order they start.
+/// Every change to one address, pulled out of a [`Timeline`] or gathered as
+/// a run makes them, in the order they start.
 ///
 /// The value at any time is the track's base before its first segment and
 /// the newest segment begun otherwise, held at that segment's end once it
@@ -40,11 +41,25 @@ impl<T> Track<T> {
 	/// Adds `segment` among those already here by when it starts, after any
 	/// starting at the same time, so of two that do the later added wins.
 	pub fn push(&mut self, segment: Segment<T>) -> &mut Self {
-		let index = self
-			.segments
-			.partition_point(|other| other.start <= segment.start);
+		let index = self.begun(segment.start);
 		self.segments.insert(index, segment);
 		self
+	}
+
+	/// Drops every segment that the one active at `before` has replaced, so
+	/// a loop adding segments forever holds only those still in effect. The
+	/// value from `before` on is unchanged, and earlier times no longer
+	/// answer what they did.
+	pub fn prune(&mut self, before: Duration) -> &mut Self {
+		let replaced = self.begun(before).saturating_sub(1);
+		self.segments.drain(..replaced);
+		self
+	}
+
+	/// How many segments have begun by `time`.
+	fn begun(&self, time: Duration) -> usize {
+		self.segments
+			.partition_point(|segment| segment.start <= time)
 	}
 
 	/// When the last change is over, no time at all for an empty track.
@@ -58,8 +73,7 @@ impl<T> Track<T> {
 
 	/// The newest segment begun by `time`, none before the first starts.
 	pub fn active(&self, time: Duration) -> Option<&Segment<T>> {
-		self.segments
-			.partition_point(|segment| segment.start <= time)
+		self.begun(time)
 			.checked_sub(1)
 			.and_then(|index| self.segments.get(index))
 	}
@@ -94,7 +108,9 @@ mod test {
 					.starting(secs(3.)),
 			)
 			// pushed out of order
-			.push(Segment::new(Vec2::ZERO, Vec2::new(4., 0.)).starting(secs(1.)));
+			.push(
+				Segment::new(Vec2::ZERO, Vec2::new(4., 0.)).starting(secs(1.)),
+			);
 		track
 	}
 
@@ -128,11 +144,22 @@ mod test {
 	}
 
 	#[beet_core::test]
+	fn prunes_what_is_replaced() {
+		let mut track = track();
+		// nothing has begun, then one has, then the second replaces it
+		track.prune(secs(0.5)).segments().len().xpect_eq(2);
+		track.prune(secs(1.5)).segments().len().xpect_eq(2);
+		track.prune(secs(3.5)).segments().len().xpect_eq(1);
+		track.sample(secs(3.5)).unwrap().xpect_eq(Vec2::new(4., 2.));
+		// the last is kept however long over, since its end is held
+		track.prune(secs(9.)).segments().len().xpect_eq(1);
+		track.sample(secs(9.)).unwrap().xpect_eq(Vec2::new(4., 4.));
+	}
+
+	#[beet_core::test]
 	fn later_of_two_together_wins() {
 		let mut track = Track::new(0.);
-		track
-			.push(Segment::new(0., 1.))
-			.push(Segment::new(0., 2.));
+		track.push(Segment::new(0., 1.)).push(Segment::new(0., 2.));
 		track.sample(secs(1.)).unwrap().xpect_eq(2.);
 	}
 }

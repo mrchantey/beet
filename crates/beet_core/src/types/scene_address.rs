@@ -69,6 +69,10 @@ pub enum AddressRoot {
 	/// field]`, the component a def id or a type name, or a place alone
 	/// when the part after the last `/` names neither, ie `0/#text.0`.
 	Document,
+	/// A document's entities where every component is a def id, what is
+	/// stored of one, ie a timeline's addresses: as [`Self::Scene`] with the
+	/// document already known, so a bare name is a place and never a type.
+	Compiled,
 	/// The world's resources, ie `@res:`: a component and an optional
 	/// field, no place.
 	Resources,
@@ -99,6 +103,7 @@ impl SceneAddress {
 				}),
 			},
 			AddressRoot::Document => reader.relative(text, true),
+			AddressRoot::Compiled => reader.relative(text, false),
 			AddressRoot::Scene => {
 				let Some((scene, address)) = text.split_once('#') else {
 					return Err(reader.refuse(
@@ -456,6 +461,22 @@ mod test {
 			.field()
 			.is_empty()
 			.xpect_true();
+	}
+
+	/// A key reading as a type name in a document's source is a place in
+	/// what is stored of it.
+	#[crate::test]
+	fn a_compiled_entity() {
+		for text in ["boop", "0/Instance.0", "PageRoot/DocMeta.0"] {
+			round_trip(text, AddressRoot::Compiled)
+				.xpect_eq(SceneAddress::of_place([key(text)]));
+		}
+		round_trip("leaf/org.beet.ui#theme.primary", AddressRoot::Compiled)
+			.xpect_eq(
+				SceneAddress::of_component(def("org.beet.ui#theme"))
+					.with_place([key("leaf")])
+					.with_field(FieldPath::new(["primary"])),
+			);
 	}
 
 	#[crate::test]

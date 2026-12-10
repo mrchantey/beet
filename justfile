@@ -406,7 +406,7 @@ test-core-wasm *args:
 #   `core`, catches std-only code inside a crate (ie `f64::fract`) and fails on
 #   any warning. It compiles the set, and the minimal package (a router serving
 #   json over sockets), so a name gated only on a feature the set happens to
-#   carry still fails. `quickjs`/`scripting` are left out: they compile QuickJS's
+#   carry still fails, then `beet_vector`, which the set leaves out. `quickjs`/`scripting` are left out: they compile QuickJS's
 #   C sources, which need the target's C toolchain, and `beet_esp`'s own
 #   `check-all` builds them. getrandom's `custom` backend is selected as the
 #   firmware selects it, its entropy symbol only needed at link;
@@ -432,6 +432,8 @@ check-embedded:
 	bare_metal="--no-default-features --target thumbv7em-none-eabihf"
 	check cargo check -p beet $bare_metal --features embedded,bevy_color,scene,json,net,action,mdns,rand,router_embedded,sockets,testing_embedded
 	check cargo check -p beet $bare_metal --features embedded,router_embedded,sockets,json
+	check cargo check -p beet_vector $bare_metal
+	check cargo check -p beet_vector $bare_metal --features serde
 	unset RUSTFLAGS
 	check cargo check -p beet_router --no-default-features
 	echo "PASS check-embedded"

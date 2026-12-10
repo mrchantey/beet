@@ -10,7 +10,6 @@ beet_core::test_main!();
 pub mod animation;
 pub mod inverse_kinematics;
 pub mod movement;
-pub mod procedural_animation;
 #[cfg(feature = "robotics")]
 pub mod robotics;
 #[cfg(feature = "bevy_default")]
@@ -28,7 +27,6 @@ pub mod prelude {
 	pub use crate::animation::*;
 	pub use crate::inverse_kinematics::*;
 	pub use crate::movement::*;
-	pub use crate::procedural_animation::*;
 	#[cfg(feature = "robotics")]
 	pub use crate::robotics::*;
 	#[cfg(feature = "bevy_default")]
@@ -65,7 +63,6 @@ impl PluginGroup for BeetSpatialPlugins {
 		let mut builder = PluginGroupBuilder::start::<Self>()
 			.add(spatial_set_plugin)
 			.add(movement_plugin)
-			.add(procedural_animation_plugin)
 			.add(steer_plugin)
 			.add(ik_plugin)
 		/*-*/;
