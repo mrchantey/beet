@@ -6,7 +6,6 @@ mod check;
 mod compile;
 mod edits;
 mod export_pdf;
-mod migrate_def_ids;
 mod package_arg;
 #[cfg(feature = "pdf")]
 pub mod pdf_ext;
@@ -32,7 +31,6 @@ pub use check::*;
 pub use compile::*;
 pub use edits::*;
 pub use export_pdf::*;
-pub use migrate_def_ids::*;
 pub(crate) use package_arg::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
@@ -62,7 +60,6 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<BuildWasmAction>()
 			.register_type::<ExportPdf>()
 			.register_type::<SyncStores>()
-			.register_type::<MigrateDefIds>()
 			.register_type::<CaptureScreenshot>();
 		#[cfg(feature = "qrcode")]
 		app.register_type::<QrCode>();
