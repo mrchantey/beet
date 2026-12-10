@@ -1546,7 +1546,6 @@ dependencies = [
  "beet_net",
  "beet_router",
  "beet_scene",
- "beet_thread",
  "beet_ui",
  "bevy",
  "futures",

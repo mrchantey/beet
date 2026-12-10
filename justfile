@@ -324,11 +324,9 @@ _extra-pkgs-wasm := "beet_spatial beet_ml beet_extra"
 # nightly-only test-runner features that stable cannot compile.
 # `extra` is a `|`-joined list of additional feature names to exclude; the wasm
 # runner passes `cloudflare` (see `_test-pkgs-wasm`).
-# One crate's features are named plainly. Where a crate dev-depends on itself,
-# cargo gives `pkg/feat` to that dependency rather than the crate, so one gated to
-# native (`beet_scene`, `beet_thread`) drops every feature on wasm. Several crates
-# keep the qualified form, since cargo refuses a plain name one of them holds as a
-# `dep:` optional (`beet_net`'s `tokio`).
+# Where a crate dev-depends on itself, cargo gives `pkg/feat` to that dependency
+# rather than the crate, so a self dev-dependency gated to native alone drops every
+# feature on wasm: declare it for every target.
 _core-features pkgs extra="":
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -345,9 +343,6 @@ _core-features pkgs extra="":
 		# themselves contain an `=`.
 		awk -v C=$c '/^\[features\]/{f=1;next} /^\[/{f=0} f && /^[A-Za-z0-9_-]+[[:space:]]*=/{key=$0; sub(/[[:space:]]*=.*/,"",key); print C"/"key}' "$toml"
 	done | grep -vE "$exclude")
-	if [ "$(wc -w <<< "{{ pkgs }}")" -eq 1 ]; then
-		feats=$(sed 's#.*/##' <<< "$feats")
-	fi
 	echo "--features $(paste -sd, - <<< "$feats")"
 
 # Shared native cargo test runner over a space-separated list of crates.

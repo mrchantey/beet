@@ -45,7 +45,9 @@ mod stack_cli;
 // the group a stack's `deploy` verb runs.
 #[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 mod stack_deploy_group;
-// the package's runtime key as a stack reads, grants and mints it.
+// the package's runtime key as a stack reads, grants and mints it, a Worker
+// reading its binding instead.
+#[cfg(not(target_arch = "wasm32"))]
 mod stack_runtime_key;
 pub use access_grant::*;
 #[cfg(feature = "bindings_aws_common")]
@@ -71,6 +73,7 @@ pub use stack_backend::*;
 pub use stack_cli::*;
 #[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 pub use stack_deploy_group::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use stack_runtime_key::*;
 pub use state_encryption::*;
 // cargo/zigbuild invocations, hence a child process.

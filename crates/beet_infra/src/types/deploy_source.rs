@@ -56,14 +56,6 @@ impl core::fmt::Display for DeploySource {
 	}
 }
 
-impl DeploySource {
-	fn unknown(reason: impl Into<SmolStr>) -> Self {
-		Self::Unknown {
-			reason: reason.into(),
-		}
-	}
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 impl DeploySource {
 	/// The source of the checkout holding `dir`, never failing: whatever git
@@ -71,6 +63,12 @@ impl DeploySource {
 	/// checkout still ships.
 	pub async fn read(dir: &AbsPath) -> Self {
 		Self::read_git(dir).await.unwrap_or_else(Self::unknown)
+	}
+
+	fn unknown(reason: impl Into<SmolStr>) -> Self {
+		Self::Unknown {
+			reason: reason.into(),
+		}
 	}
 
 	async fn read_git(dir: &AbsPath) -> Result<Self, SmolStr> {
