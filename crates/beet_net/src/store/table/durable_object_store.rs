@@ -13,16 +13,18 @@ use beet_core::prelude::*;
 /// [`PartitionHost`] answers both the same way. The net crate's README,
 /// "Tables", has the rules a partition action keeps.
 ///
-/// A declaration of several backends, resolved once when it is inserted
-/// ([`client`](Self::client)) into the [`TableStore`] landing beside it, so
-/// nothing forwards one method at a time:
+/// A declaration of several backends, resolved once when it is inserted into
+/// the [`TableStore`] landing beside it, so nothing forwards one method at a
+/// time:
 /// - in a Worker (`wasm32` with `cloudflare`), a [`TableWireClient`] sending
 ///   each request to its partition's object through the namespace `binding`;
 /// - natively, with local service access, the same client over an
 ///   in-process [`PartitionHost`] keeping each partition as a SQLite file
 ///   under `dir` (by default the workspace's `target/stores/<binding>`), its
 ///   requests to one partition answered one at a time as an object answers
-///   its own: the objects' stand-in, as a local store is a Dynamo table's;
+///   its own: the objects' stand-in, as a local store is a Dynamo table's.
+///   Its [`PartitionHandlerCell`] lands beside the table store, for the
+///   `<PartitionRouter>` beneath the declaration to fill;
 /// - natively, with remote service access, the same client over http to
 ///   [`mount`](Self::mount), the `<ServeTables/>` its Worker serves it under,
 ///   each request signed with the package's [`RuntimeKey`] once it resolves,
@@ -104,24 +106,28 @@ impl DurableObjectStore {
 		self
 	}
 
-	/// The client of this store under `access`, resolved once: in a Worker
-	/// the object client whatever `access`; natively local the
-	/// [`PartitionHost`], and remote `None` when a [`mount`](Self::mount) is
-	/// declared, its signed client ([`remote_client`](Self::remote_client))
-	/// waiting on the package's runtime key, else a client refusing naming
-	/// the field. A build with neither backend refuses every request, so a
-	/// document declaring the store loads in any build, a deploy's included.
-	pub fn client(&self, access: ServiceAccess) -> Option<TableWireClient> {
+	/// The client of this store under `access`, resolved once, and natively
+	/// local the cell its [`PartitionHost`] runs its partition actions from:
+	/// in a Worker the object client whatever `access`; natively local the
+	/// host; and remote `None` when a [`mount`](Self::mount) is declared, its
+	/// signed client ([`remote_client`](Self::remote_client)) waiting on the
+	/// package's runtime key, else a client refusing naming the field. A
+	/// build with neither backend refuses every request, so a document
+	/// declaring the store loads in any build, a deploy's included.
+	fn resolve(
+		&self,
+		access: ServiceAccess,
+	) -> Option<(TableWireClient, Option<PartitionHandlerCell>)> {
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
 				let _ = access;
-				Self::object_client(self.binding.clone()).xsome()
+				(Self::object_client(self.binding.clone()), None).xsome()
 			} else {
 				match (access, &self.mount) {
-					(ServiceAccess::Local, _) => self.local_client().xsome(),
+					(ServiceAccess::Local, _) => self.local().xsome(),
 					(ServiceAccess::Remote, Some(_)) => None,
 					(ServiceAccess::Remote, None) => {
-						self.refusing(&self.no_mount()).xsome()
+						(self.refusing(&self.no_mount()), None).xsome()
 					}
 				}
 			}
@@ -162,29 +168,37 @@ impl DurableObjectStore {
 		)
 	}
 
-	/// The [`PartitionHost`] under [`dir`](Self::dir), else a client
-	/// refusing for want of the `sqlite` feature.
+	/// The client of the [`PartitionHost`] under [`dir`](Self::dir) and the
+	/// cell it runs its actions from, else a client refusing for want of the
+	/// `sqlite` feature.
 	#[allow(
 		dead_code,
 		reason = "every build but a Worker's resolves through it"
 	)]
-	fn local_client(&self) -> TableWireClient {
+	fn local(&self) -> (TableWireClient, Option<PartitionHandlerCell>) {
 		cfg_if! {
 			if #[cfg(feature = "sqlite")] {
 				let dir = match &self.dir {
 					Some(dir) => dir.clone(),
 					None => match ServiceAccess::local_store_dir(&self.binding) {
 						Ok(dir) => dir.into_abs(),
-						Err(err) => return self.refusing(&err.to_string()),
+						Err(err) => return (self.refusing(&err.to_string()), None),
 					},
 				};
-				TableWireClient::new(PartitionHost::new(dir).transport())
-					.with_capabilities(Self::CAPABILITIES.to_vec())
+				let host = PartitionHost::new(dir);
+				(
+					TableWireClient::new(host.transport())
+						.with_capabilities(Self::CAPABILITIES.to_vec()),
+					host.handler_cell().clone().xsome(),
+				)
 			} else {
-				self.refusing(
-					"runs as Durable Objects in a Worker (a wasm build with \
-					 `cloudflare`) or as SQLite files natively (the `sqlite` \
-					 feature), and this build has neither",
+				(
+					self.refusing(
+						"runs as Durable Objects in a Worker (a wasm build with \
+						 `cloudflare`) or as SQLite files natively (the `sqlite` \
+						 feature), and this build has neither",
+					),
+					None,
 				)
 			}
 		}
@@ -224,14 +238,20 @@ impl DurableObjectStore {
 		}
 	}
 
-	/// Land the [`TableStore`] over [`client`](Self::client) on `entity`.
-	/// The signed client of a mount lands once the package's runtime key
-	/// resolves, whose keyring lands through the command queue too, so the
-	/// declarations' order never matters; a consumer resolving the package's
-	/// tables waits it out.
+	/// Land the [`TableStore`] over the [resolved](Self::resolve) client on
+	/// `entity`, beside its host's [`PartitionHandlerCell`] for the
+	/// `<PartitionRouter>` beneath it to fill. The signed client of a mount
+	/// lands once the package's runtime key resolves, whose keyring lands
+	/// through the command queue too, so the declarations' order never
+	/// matters; a consumer resolving the package's tables waits it out.
 	fn land(self, access: ServiceAccess, entity: &mut EntityWorldMut) {
-		match self.client(access) {
-			Some(client) => TableStore::new(client).land(entity),
+		match self.resolve(access) {
+			Some((client, cell)) => {
+				if let Some(cell) = cell {
+					entity.insert(cell);
+				}
+				TableStore::new(client).land(entity)
+			}
 			#[cfg(feature = "std")]
 			None => {
 				entity.run_async(async move |entity| -> Result {

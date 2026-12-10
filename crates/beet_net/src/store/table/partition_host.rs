@@ -15,8 +15,9 @@ use std::sync::Mutex;
 /// ([`SqliteStore::partition_store`]), so every partition is one exportable
 /// file. [`memory`](Self::memory) holds them in memory instead, for a test.
 ///
-/// It hosts partition actions too: a [`PartitionHandler`] set once
-/// ([`set_handler`](Self::set_handler)) answers each `_action` under its
+/// It hosts partition actions too: a [`PartitionHandler`] set once in its
+/// [`handler_cell`](Self::handler_cell), natively by the `<PartitionRouter>`
+/// beneath a [`DurableObjectStore`], answers each `_action` under its
 /// partition's lock, the action reading the partition's database directly
 /// through its [`PartitionScope`], so a wire request arriving meanwhile waits
 /// for it.
@@ -41,7 +42,7 @@ pub struct PartitionHost {
 	/// One lock per activated partition, `None` the declaration's own.
 	locks: Arc<Mutex<HashMap<Option<PartitionId>, Arc<async_lock::Mutex<()>>>>>,
 	/// What runs a partition action, set once.
-	handler: Arc<std::sync::OnceLock<PartitionHandler>>,
+	handler: PartitionHandlerCell,
 }
 
 impl PartitionHost {
@@ -63,20 +64,9 @@ impl PartitionHost {
 		}
 	}
 
-	/// Run this host's partition actions with `handler`.
-	///
-	/// ## Errors
-	/// Errors when a handler is already set: a host runs one entry's
-	/// actions.
-	pub fn set_handler(&self, handler: PartitionHandler) -> Result {
-		self.handler.set(handler).map_err(|_| {
-			bevyhow!(
-				"`{}` already has a `PartitionHandler`: a host runs the \
-				 actions of one `<PartitionRouter>`",
-				self.root.path()
-			)
-		})
-	}
+	/// Where this host finds the handler running its partition actions,
+	/// shared with every clone.
+	pub fn handler_cell(&self) -> &PartitionHandlerCell { &self.handler }
 
 	/// The database of partition `id`, the declaration's own for `None`.
 	pub fn database(&self, id: Option<&PartitionId>) -> SqliteStore {
@@ -141,8 +131,8 @@ mod test {
 	/// count it wrote, and a store reaching the host through its wire.
 	async fn counting(name: &str, wait_ms: u64) -> TableStore {
 		let host = PartitionHost::memory(name);
-		host.set_handler(PartitionHandler::new(
-			move |request: Request| async move {
+		host.handler_cell()
+			.set(PartitionHandler::new(move |request: Request| async move {
 				let rows = PartitionScope::of(&request)?
 					.store()
 					.table::<table_test::NamedRow>();
@@ -151,9 +141,8 @@ mod test {
 				rows.put(table_test::NamedRow::new("count", count + 1))
 					.await?;
 				Response::ok_text((count + 1).to_string()).xok()
-			},
-		))
-		.unwrap();
+			}))
+			.unwrap();
 		TableStore::new(host.client().await.unwrap())
 	}
 

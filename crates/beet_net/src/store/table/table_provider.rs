@@ -182,7 +182,11 @@ impl core::fmt::Display for Capability {
 			Self::AtomicApply => write!(f, "atomic batches"),
 			Self::Indexes => write!(f, "secondary indexes"),
 			Self::Sql => write!(f, "sql"),
-			Self::Actions => write!(f, "partition actions"),
+			Self::Actions => write!(
+				f,
+				"partition actions, which run only where a partition is \
+				 hosted: declare the tables a `<DurableObjectStore/>`"
+			),
 		}
 	}
 }

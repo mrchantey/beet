@@ -26,6 +26,10 @@ impl Plugin for RouterPlugin {
 		// the table wire protocol over a mounted route (`<ServeTables
 		// prefix="tables"/>`), the table twin of `ServeBlobs`, gated as its
 		// std-only `scene_routes` module is
+		// a table store's partition actions (`<PartitionRouter>`) and the
+		// call running one (`PartitionCall`)
+		#[cfg(feature = "std")]
+		app.install_types::<PartitionRouter>();
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<ServeTables>()
 			.register_type::<ServeTablesHandler>()

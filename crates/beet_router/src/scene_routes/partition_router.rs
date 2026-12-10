@@ -1,0 +1,512 @@
+//! A table store's partition actions: the url space they are authored in,
+//! and the call running one where its partition is hosted.
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+
+/// The partition actions of the table store declared on its parent: a
+/// [`Router`] whose routes run where the store's partitions are hosted, one
+/// request at a time with that partition's wire, each reading its partition
+/// through its [`PartitionScope`]. A url space of its own that no served
+/// router reaches, so a visitor never calls an action directly: a caller
+/// sends one through the store ([`TableStore::call`]), or from a route with
+/// [`PartitionCall`]. The net crate's README, "Tables", has the rules an
+/// action keeps.
+///
+/// Where the store hosts its partitions in this process (a
+/// [`DurableObjectStore`] natively), the router fills the
+/// [`PartitionHandlerCell`] landing beside it with an exchange into itself,
+/// whichever of the two lands first. A store that hosts nothing refuses every
+/// call with `TableError::Unsupported`, and a path none of the router's
+/// routes matches is refused naming the route to declare.
+///
+/// Everything at or beneath it is a partition action's ([`PartitionActions`]),
+/// so its package tables refuse rather than call the host running it, which
+/// would wait on it.
+///
+/// ```html
+/// <DurableObjectStore binding="TABLES" {PackageTableStore}>
+/// 	<PartitionRouter>
+/// 		<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+/// 	</PartitionRouter>
+/// </DurableObjectStore>
+/// ```
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[require(Router, PartitionActions)]
+#[component(on_add = PartitionRouter::on_add)]
+pub struct PartitionRouter;
+
+impl TypeInstaller for PartitionRouter {
+	fn install(app: &mut App) {
+		app.register_type::<Self>()
+			.register_type::<PartitionActions>()
+			.register_type::<PartitionCall>()
+			.add_observer(Self::on_insert_cell);
+	}
+}
+
+impl PartitionRouter {
+	/// Fill the cell of the store declared on the parent, if it has landed.
+	fn on_add(mut world: DeferredWorld, cx: HookContext) {
+		let Some(store) = world.get::<ChildOf>(cx.entity).map(ChildOf::parent)
+		else {
+			return;
+		};
+		if let Some(cell) = world.get::<PartitionHandlerCell>(store).cloned() {
+			Self::install(&mut world, cx.entity, &cell);
+		}
+	}
+
+	/// Fill a landed cell from the router declared beneath its store.
+	fn on_insert_cell(
+		ev: On<Insert<PartitionHandlerCell>>,
+		mut world: DeferredWorld,
+	) {
+		let store = ev.event_target();
+		let Some(cell) = world.get::<PartitionHandlerCell>(store).cloned()
+		else {
+			return;
+		};
+		let routers = world
+			.get::<Children>(store)
+			.map(|children| {
+				children
+					.iter()
+					.filter(|child| world.entity(*child).contains::<Self>())
+					.collect::<Vec<_>>()
+			})
+			.unwrap_or_default();
+		for router in routers {
+			Self::install(&mut world, router, &cell);
+		}
+	}
+
+	/// Set `cell` to run each action through `router`, raising a second
+	/// router's refusal.
+	fn install(
+		world: &mut DeferredWorld,
+		router: Entity,
+		cell: &PartitionHandlerCell,
+	) {
+		let result = match world.get_resource::<AsyncWorld>() {
+			Some(async_world) => {
+				cell.set(Self::handler(async_world.entity(router)))
+			}
+			None => Err(bevyhow!(
+				"a `<PartitionRouter>` runs its actions through the async \
+				 world: add the `AsyncPlugin`"
+			)),
+		};
+		if let Err(err) = result {
+			world.commands().handle_command_error::<Self>(err);
+		}
+	}
+
+	/// The handler exchanging each action's request into `router`, a path it
+	/// has no route for refused naming the route to declare.
+	fn handler(router: AsyncEntity) -> PartitionHandler {
+		PartitionHandler::new(move |request: Request| {
+			let router = router.clone();
+			async move {
+				router
+					.run_async_local_then(async move |router| {
+						let path = request.path().clone();
+						let routed = router
+							.world()
+							.with_state::<Query<&RouteTree>, _>({
+								let path = path.clone();
+								let router = router.id();
+								move |trees| {
+									trees.get(router).is_ok_and(|tree| {
+										tree.find(&path).is_some()
+									})
+								}
+							})
+							.await;
+						match routed {
+							true => router.exchange(request).await,
+							false => Self::no_route(&path),
+						}
+						.xok()
+					})
+					.await
+			}
+		})
+	}
+
+	/// The refusal of an action at `path` the router has no route for.
+	fn no_route(path: &[SmolStr]) -> Response {
+		let path = path.join("/");
+		Response::status_text(
+			StatusCode::NOT_FOUND,
+			format!(
+				"no partition action at `{path}`: declare `<Route \
+				 path=\"{path}\" {{..}}/>` in the `<PartitionRouter>` beneath \
+				 the table store's declaration"
+			),
+		)
+	}
+}
+
+/// Runs the partition action at `path` where its partition is hosted,
+/// answering what the action answers: the request is forwarded as is, its
+/// method, params, headers and body untouched, to the `<PartitionRouter>`
+/// beneath the package's tables ([`PackageTableStore`]), or beneath the
+/// table store `store` names.
+///
+/// ```html
+/// <Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
+/// ```
+///
+/// ## Errors
+/// Errors when called from within a partition action, which would wait on
+/// itself or on a partition waiting on it, and as the store refuses: a store
+/// that hosts nothing with `TableError::Unsupported`, a host with no
+/// `<PartitionRouter>` or a router without the path naming what to declare.
+#[action]
+#[derive(Debug, Default, Clone, Component, Reflect, MapEntities)]
+#[reflect(Component, Default, MapEntities)]
+pub async fn PartitionCall(
+	/// The action's path in the partition router, ie `analytics/rollup`.
+	#[field(required)]
+	path: String,
+	/// The table store declaration whose partitions run the action, the
+	/// package's tables when absent.
+	#[field]
+	#[entities]
+	store: Option<Entity>,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
+	if PartitionScope::of(&cx.input).is_ok() {
+		bevybail!(
+			"`PartitionCall` to `{path}` from within a partition action, \
+			 which would wait on itself or on a partition waiting on it: run \
+			 the work in that action instead"
+		);
+	}
+	let store = match store {
+		Some(store) => {
+			TableStore::declared(&cx.world(), store, "`PartitionCall`").await?
+		}
+		None => PackageTableStore::resolve(&cx.caller).await?,
+	};
+	let mut request = cx.input;
+	request.url_mut().set_path(
+		path.split('/')
+			.filter(|segment| !segment.is_empty())
+			.map(SmolStr::from)
+			.collect::<Vec<_>>(),
+	);
+	store.call(request).await
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test {
+	use crate::prelude::*;
+	use beet_action::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// The environment record the http mount reads its key from, apart from
+	/// any other test's.
+	#[cfg(feature = "json")]
+	const KEY_ENV: &str = "BEET_TEST_PARTITION_ROUTER_KEY";
+
+	/// A partition action at `path` answering `func`'s response.
+	fn action<Fut>(
+		path: &str,
+		func: impl 'static + Send + Sync + Clone + Fn(ActionContext<Request>) -> Fut,
+	) -> impl Bundle
+	where
+		Fut: 'static + Send + Future<Output = Result<Response>>,
+	{
+		route::new(
+			path,
+			Action::<Request, Response>::new_async(move |cx| func.clone()(cx)),
+		)
+	}
+
+	/// The partition router's actions: `count` reads the count through its
+	/// scope, waits, then writes one more with no precondition, answering
+	/// the count it wrote, and each `nested/..` reaches its own host.
+	fn partition_routes() -> impl Bundle {
+		children![
+			action("count", async |cx| {
+				let rows = PartitionScope::of(&cx.input)?
+					.store()
+					.table::<table_test::NamedRow>();
+				let count = rows.get("count").await?.map_or(0, |row| row.value);
+				time_ext::sleep_millis(20).await;
+				rows.put(table_test::NamedRow::new("count", count + 1))
+					.await?;
+				Response::ok_text((count + 1).to_string()).xok()
+			}),
+			action("nested/own", async |cx| {
+				PackageTableStore::resolve(&cx.caller)
+					.await?
+					.call(Request::post("/count"))
+					.await
+			}),
+			action("nested/other", async |cx| {
+				PackageTableStore::resolve(&cx.caller)
+					.await?
+					.partition("lobby")?
+					.call(Request::post("/count"))
+					.await
+			}),
+			route::new("nested/call", PartitionCall {
+				path: Some("count".into()),
+				..default()
+			}),
+		]
+	}
+
+	/// The caller's router, each route a [`PartitionCall`] to the action of
+	/// its own path, and `missing` to one the partition router lacks.
+	fn caller_routes() -> impl Bundle {
+		let call = |path: &str| {
+			route::new(path, PartitionCall {
+				path: Some(path.into()),
+				..default()
+			})
+		};
+		(Router, children![
+			call("count"),
+			call("nested/own"),
+			call("nested/other"),
+			call("nested/call"),
+			call("missing"),
+		])
+	}
+
+	/// The callers' world and router, and the store their package tables
+	/// reach.
+	struct Callers {
+		world: World,
+		router: Entity,
+	}
+
+	impl Callers {
+		/// A world whose package's tables are `tables`, and whose router
+		/// calls into them.
+		fn new(tables: impl Bundle) -> Self {
+			let mut world = (AsyncPlugin, RouterPlugin).into_world();
+			let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+			world.spawn((ChildOf(root), tables, PackageTableStore));
+			let router = world.spawn((ChildOf(root), caller_routes())).flush();
+			Self { world, router }
+		}
+
+		/// The native host: a `DurableObjectStore` under a temp dir, its
+		/// partition router beneath it.
+		fn native(dir: &TempDir) -> Self {
+			Self::new((
+				DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+				children![(PartitionRouter, partition_routes())],
+			))
+		}
+
+		/// A client of a `<ServeTables/>` on a local http server, the mount
+		/// over a native host with its partition router, each request
+		/// signed with the package's runtime key.
+		#[cfg(feature = "json")]
+		async fn http(dir: &TempDir) -> Self {
+			let dir = dir.path().clone();
+			let url = HttpServer::spawn_test_world(move |app, server| {
+				app.add_plugins((MinimalPlugins, ServerPlugin, RouterPlugin))
+					.spawn((PackageStore::root(BlobStore::temp()), children![
+						RuntimeKey::default().with_env(KEY_ENV),
+						(server, children![(
+							Router,
+							DurableObjectStore::new("TABLES").with_dir(dir),
+							PackageTableStore,
+							children![
+								ServeTables {
+									prefix: "tables".into()
+								}
+								.into_snippet_bundle(),
+								(PartitionRouter, partition_routes()),
+							]
+						)]),
+					]));
+			})
+			.await;
+			let client = TableWireClient::connect(
+				TableWireTransport::http(
+					format!("{url}/tables"),
+					RuntimeKeyClient::new(RuntimeKeyring::local(
+						RuntimeKey::LABEL,
+						KEY_ENV,
+					)),
+				)
+				.unwrap(),
+			)
+			.await
+			.unwrap();
+			Self::new(TableStore::new(client))
+		}
+
+		/// The caller's answer to a post to `path`, its status and text.
+		async fn post(&mut self, path: &str) -> (StatusCode, String) {
+			let response = self
+				.world
+				.entity_mut(self.router)
+				.exchange(Request::post(path))
+				.await;
+			(response.status(), response.text().await.unwrap())
+		}
+
+		/// The answers to two posts to `path` at once, sorted, and the same
+		/// sent straight to partition `lobby` through the package's tables.
+		async fn twice(&mut self, path: &'static str) -> [Vec<String>; 2] {
+			self.world
+				.entity_mut(self.router)
+				.run_async_then(async move |router| -> Result<_> {
+					let answers = async |responses: Vec<Response>| {
+						let mut answers = Vec::new();
+						for response in responses {
+							answers.push(response.text().await?);
+						}
+						answers.sort();
+						answers.xok::<BevyError>()
+					};
+					let routed = async_ext::join_all([
+						router.exchange(Request::post(path)),
+						router.exchange(Request::post(path)),
+					])
+					.await;
+					let lobby = PackageTableStore::resolve(&router)
+						.await?
+						.partition("lobby")?;
+					let direct = async_ext::try_join_all([
+						lobby.call(Request::post(path)),
+						lobby.call(Request::post(path)),
+					])
+					.await?;
+					[answers(routed).await?, answers(direct).await?].xok()
+				})
+				.await
+				.unwrap()
+		}
+	}
+
+	/// The case set every hosting store passes.
+	async fn cases(mut callers: Callers) {
+		// two actions reading then writing one counter lose nothing, with
+		// no precondition or retry in the body
+		let pair = vec!["1".to_string(), "2".to_string()];
+		callers.twice("/count").await.xpect_eq([pair.clone(), pair]);
+		callers
+			.post("/count")
+			.await
+			.xpect_eq((StatusCode::OK, "3".to_string()));
+		// a path the partition router lacks names the route to declare
+		let (status, text) = callers.post("/missing").await;
+		status.xpect_eq(StatusCode::NOT_FOUND);
+		text.xpect_contains("declare `<Route path=\"missing\" {..}/>`")
+			.xpect_contains("`<PartitionRouter>`");
+		// an action reaching its own partition, or another's action, through
+		// the store answers rather than waiting on itself
+		for nested in ["/nested/own", "/nested/other"] {
+			let (status, text) = callers.post(nested).await;
+			status.is_success().xpect_false();
+			text.xpect_contains("runs beneath a `<PartitionRouter>`");
+		}
+		let (status, text) = callers.post("/nested/call").await;
+		status.is_success().xpect_false();
+		text.xpect_contains("from within a partition action");
+	}
+
+	/// Natively, the declaration's own host runs its actions.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn runs_in_a_native_host() {
+		let dir = TempDir::new_ws().unwrap();
+		cases(Callers::native(&dir)).await;
+	}
+
+	/// Through a signed `<ServeTables/>`, which forwards each action to its
+	/// store's host.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn runs_through_a_mount() {
+		let dir = TempDir::new_ws().unwrap();
+		cases(Callers::http(&dir).await).await;
+	}
+
+	/// A store that hosts nothing refuses every call naming the declaration
+	/// that hosts one, the package's tables or a store named by field.
+	#[beet_core::test]
+	async fn refuses_unhosted() {
+		let mut callers =
+			Callers::new(TableStore::new(InMemoryTableStore::new()));
+		let (status, text) = callers.post("/count").await;
+		status.is_success().xpect_false();
+		text.xpect_contains("does not support partition actions")
+			.xpect_contains("`<DurableObjectStore/>`");
+		let store = callers
+			.world
+			.spawn(TableStore::new(InMemoryTableStore::new()))
+			.id();
+		callers
+			.world
+			.spawn((
+				ChildOf(callers.router),
+				route::new("named", PartitionCall {
+					path: Some("count".into()),
+					store: Some(store),
+				}),
+			))
+			.flush();
+		callers
+			.post("/named")
+			.await
+			.1
+			.xpect_contains("`<DurableObjectStore/>`");
+	}
+
+	/// A host whose declaration has no partition router answers naming it.
+	#[beet_core::test]
+	async fn refuses_without_a_router() {
+		let dir = TempDir::new_ws().unwrap();
+		let (status, text) = Callers::new(
+			DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+		)
+		.post("/count")
+		.await;
+		status.xpect_eq(StatusCode::NOT_IMPLEMENTED);
+		text.xpect_contains("declare a `<PartitionRouter>`");
+	}
+
+	/// A router fills its store's cell whichever lands first, the store's
+	/// host or the router.
+	#[beet_core::test]
+	fn installs_in_either_order() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut world = (AsyncPlugin, RouterPlugin).into_world();
+		let store = world
+			.spawn(
+				DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+			)
+			.flush();
+		let cell = world
+			.entity(store)
+			.get::<PartitionHandlerCell>()
+			.unwrap()
+			.clone();
+		cell.get().is_none().xpect_true();
+		world.spawn((ChildOf(store), PartitionRouter));
+		cell.get().is_some().xpect_true();
+	}
+
+	/// A second partition router beneath one store is refused.
+	#[beet_core::test]
+	#[should_panic = "already run the actions of a `<PartitionRouter>`"]
+	fn refuses_a_second_router() {
+		let dir = TempDir::new_ws().unwrap();
+		(AsyncPlugin, RouterPlugin).into_world().spawn((
+			DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+			children![PartitionRouter, PartitionRouter],
+		));
+	}
+}

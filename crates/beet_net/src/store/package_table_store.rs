@@ -105,6 +105,7 @@ pub struct PackageTableStoreQuery<'w, 's> {
 		With<PackageTableStore>,
 	>,
 	unregistered: UnregisteredQuery<'w, 's>,
+	actions: AncestorQuery<'w, 's, (), With<PartitionActions>>,
 }
 
 impl PackageTableStoreQuery<'_, '_> {
@@ -113,8 +114,13 @@ impl PackageTableStoreQuery<'_, '_> {
 	///
 	/// ## Errors
 	/// Errors when `asker` belongs to no package, to a package other than
-	/// the runtime's own, or to one designating no tables or several.
+	/// the runtime's own, or to one designating no tables or several, and
+	/// when it is a partition action's ([`PartitionActions`]), which reads
+	/// its partition through its scope.
 	pub fn find(&self, asker: Entity) -> Result<Option<TableStore>> {
+		if self.actions.contains(asker) {
+			return Err(PartitionActions::refusal(asker));
+		}
 		let root = self.package.root(asker)?;
 		let designations = self
 			.designations

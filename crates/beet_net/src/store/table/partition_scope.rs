@@ -78,8 +78,9 @@ impl FromRequest<Self> for PartitionScope {
 
 /// The seam a host hands its partition actions to: an exchange of a request
 /// carrying its [`PartitionScope`] for the action's response. A
-/// [`PartitionHost`] holds one natively, and a Worker's objects the one its
-/// entry registers; a host with none answers an action `501` naming it.
+/// [`PartitionHost`] holds one natively, set in its
+/// [`PartitionHandlerCell`], and a Worker's objects the one its entry
+/// registers; a host with none answers an action `501` naming it.
 #[derive(Clone)]
 pub struct PartitionHandler(
 	Arc<dyn Fn(Request) -> SendBoxedFuture<Result<Response>> + Send + Sync>,
@@ -99,6 +100,58 @@ impl PartitionHandler {
 	/// Answer `request`, which carries its scope.
 	pub async fn call(&self, request: Request) -> Result<Response> {
 		(self.0)(request).await
+	}
+}
+
+/// Where a host in this process finds the [`PartitionHandler`] running its
+/// partition actions, set once: landed beside the [`TableStore`] of a
+/// declaration hosting its partitions here (a [`DurableObjectStore`]
+/// natively, its [`PartitionHost`]'s cell), and filled by the
+/// `<PartitionRouter>` beneath it. A clone shares the one cell.
+#[derive(Default, Clone, Component)]
+pub struct PartitionHandlerCell(
+	Arc<bevy::platform::sync::OnceLock<PartitionHandler>>,
+);
+
+impl PartitionHandlerCell {
+	/// The handler, `None` until one is set.
+	pub fn get(&self) -> Option<&PartitionHandler> { self.0.get() }
+
+	/// Run this host's partition actions with `handler`.
+	///
+	/// ## Errors
+	/// Errors when a handler is already set: a host runs the actions of one
+	/// `<PartitionRouter>`.
+	pub fn set(&self, handler: PartitionHandler) -> Result {
+		self.0.set(handler).map_err(|_| {
+			bevyhow!(
+				"a table store's partitions already run the actions of a \
+				 `<PartitionRouter>`: declare one beneath its declaration"
+			)
+		})
+	}
+}
+
+/// Marks the root of a table store's partition actions, ie the
+/// `<PartitionRouter>` beneath its declaration. An entity at or beneath it
+/// belongs to an action, which reads its partition through its
+/// [`PartitionScope`], so its package tables refuse rather than answer the
+/// store whose host is running the action and would wait on it
+/// ([`PackageTableStoreQuery`], [`TableStore::nearest`]).
+#[derive(Debug, Default, Clone, Copy, Component, Reflect)]
+#[reflect(Component, Default)]
+pub struct PartitionActions;
+
+impl PartitionActions {
+	/// The refusal of `asker`, beneath a partition router, reaching a store
+	/// by ancestry.
+	pub fn refusal(asker: impl core::fmt::Display) -> BevyError {
+		bevyhow!(
+			"{asker} runs beneath a `<PartitionRouter>`, so it reads its \
+			 partition through its `PartitionScope` (`PartitionScope::of`, or \
+			 the extractor) and never through its table store, whose host is \
+			 running it and would wait on it"
+		)
 	}
 }
 
