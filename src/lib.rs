@@ -52,6 +52,8 @@ pub use beet_spatial as spatial;
 pub use beet_thread as thread;
 #[cfg(feature = "ui")]
 pub use beet_ui as ui;
+#[cfg(feature = "vector")]
+pub use beet_vector as vector;
 #[rustfmt::skip]
 pub mod prelude {
 	#[cfg(feature = "action")]
@@ -88,6 +90,8 @@ pub mod prelude {
 	pub use crate::ui::prelude::Button;
 	#[cfg(feature = "ui")]
 	pub use crate::ui::prelude::*;
+	#[cfg(feature = "vector")]
+	pub use crate::vector::prelude::*;
 	#[cfg(any(
 		feature = "router",
 		feature = "router_render",

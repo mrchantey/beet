@@ -79,6 +79,7 @@ members = [
 	# "crates/beet_flow",
 	"crates/beet_ml",
 	"crates/beet_spatial",
+	"crates/beet_vector",
 
 	## 💡 Beet
 	"crates/beet-cli",
@@ -108,6 +109,8 @@ beet_action = { path = "crates/beet_action", version = "0.0.9", default-features
 
 beet_spatial = { path = "crates/beet_spatial", version = "0.0.9", default-features = false }
 beet_ml = { path = "crates/beet_ml", version = "0.0.9" }
+# no_std by default; std consumers add `features = ["std"]`.
+beet_vector = { path = "crates/beet_vector", version = "0.0.9", default-features = false }
 beet_extra = { path = "crates/beet_extra", version = "0.0.9" }
 
 #💡 local
@@ -305,7 +308,7 @@ default = ["std", "ui"]
 
 # Standard library support (enabled by default). no_std consumers depend on beet
 # with `default-features = false`.
-std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", "beet_spatial?/std", "beet_av?/std"]
+std = ["beet_core/std", "beet_action?/std", "beet_net?/std", "beet_scene?/std", "beet_spatial?/std", "beet_av?/std", "beet_vector?/std"]
 # Minimal no_std build for bare-metal targets (e.g. esp32 firmware): the libm /
 # critical-section shims, no ui/net/action/etc. Capabilities are opt-in.
 embedded = ["beet_core/embedded"]
@@ -592,6 +595,9 @@ cuda = ["ml", "beet_ml/cuda"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
+# Curves and timelines (beet_vector): an ease as bezier pieces, a value
+# changing over time.
+vector = ["dep:beet_vector"]
 # Audio and video devices and the processing between a device and a wire
 # (beet_av), with its actions, registered by `BeetPlugins`.
 av = ["dep:beet_av", "action", "beet_av/action"]
@@ -631,6 +637,7 @@ beet_action = { workspace = true, optional = true }
 beet_ml = { workspace = true, optional = true }
 beet_spatial = { workspace = true, optional = true }
 beet_av = { workspace = true, optional = true }
+beet_vector = { workspace = true, optional = true }
 
 beet_extra = { workspace = true, optional = true }
 
