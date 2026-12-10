@@ -1170,6 +1170,7 @@ dependencies = [
  "beet_spatial",
  "beet_thread",
  "beet_ui",
+ "beet_vector",
  "bevy",
  "console_error_panic_hook",
  "futures",
@@ -1596,6 +1597,14 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "zip 9.8.1",
+]
+
+[[package]]
+name = "beet_vector"
+version = "0.0.9"
+dependencies = [
+ "beet_core",
+ "bevy",
 ]
 
 [[package]]
