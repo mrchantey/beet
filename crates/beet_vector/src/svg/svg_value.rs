@@ -1,13 +1,13 @@
-use crate::attribute::PathData;
-use crate::attribute::Scanner;
-use crate::attribute::TransformList;
 use crate::prelude::*;
+use crate::svg::PathData;
+use crate::svg::Scanner;
+use crate::svg::TransformList;
 use bevy::math::MismatchedUnitsError;
 use bevy::math::StableInterpolate;
 use bevy::math::TryStableInterpolate;
 
-/// The value of an attribute, read once so that what lies between two of
-/// them is arithmetic.
+/// The value of an attribute as svg writes it, read once so that what lies
+/// between two of them is arithmetic.
 ///
 /// Markup has no types, so what lies between is decided by what both ends
 /// read as, the first of these that they do:
@@ -28,7 +28,7 @@ use bevy::math::TryStableInterpolate;
 /// # use beet_vector::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use bevy::math::TryStableInterpolate;
-/// let read = |text| AttributeValue::new(Value::str(text));
+/// let read = |text| SvgValue::new(Value::str(text));
 /// read("rotate(0 5 5)")
 /// 	.try_interpolate_stable(&read("rotate(360 5 5)"), 0.5)
 /// 	.unwrap()
@@ -37,44 +37,44 @@ use bevy::math::TryStableInterpolate;
 /// read("12px").try_interpolate_stable(&read("50%"), 0.5).xpect_err();
 /// ```
 #[derive(Debug, Clone, PartialEq, Get)]
-pub struct AttributeValue {
+pub struct SvgValue {
 	/// The value as markup holds it.
 	value: Value,
 	/// What the value reads as.
 	#[get(skip)]
-	kind: AttributeKind,
+	kind: SvgKind,
 }
 
-/// What an attribute's value reads as.
+/// What an [`SvgValue`] reads as.
 #[derive(Debug, Clone, PartialEq)]
-enum AttributeKind {
+enum SvgKind {
 	Number(f64),
 	Length(f64, SmolStr),
 	Paint(Paint),
 	Transform(TransformList),
 	Path(PathData),
 	Numbers(Vec<f32>),
-	Style(Vec<(SmolStr, AttributeValue)>),
+	Style(Vec<(SmolStr, SvgValue)>),
 	/// Anything else, a word, a sentence or a flag.
 	Text,
 }
 
-impl AttributeValue {
-	/// The attribute value `value` is.
+impl SvgValue {
+	/// Read `value` as svg would.
 	pub fn new(value: impl Into<Value>) -> Self {
 		let value = value.into();
 		Self {
-			kind: AttributeKind::read(&value),
+			kind: SvgKind::read(&value),
 			value,
 		}
 	}
 }
 
-impl From<AttributeValue> for Value {
-	fn from(attribute: AttributeValue) -> Self { attribute.value }
+impl From<SvgValue> for Value {
+	fn from(svg_value: SvgValue) -> Self { svg_value.value }
 }
 
-impl TryStableInterpolate for AttributeValue {
+impl TryStableInterpolate for SvgValue {
 	type Error = MismatchedUnitsError;
 
 	fn try_interpolate_stable(
@@ -96,7 +96,7 @@ impl TryStableInterpolate for AttributeValue {
 	}
 }
 
-impl AttributeKind {
+impl SvgKind {
 	/// The units a number may carry. Any other suffix makes it a word, ie
 	/// `3d`.
 	const UNITS: [&'static str; 20] = [
@@ -157,9 +157,8 @@ impl AttributeKind {
 							|| ch.is_ascii_digit()
 							|| ch == '-' || ch == '_'
 					}) || property.starts_with("--");
-				(is_property && !value.starts_with("//")).then(|| {
-					(property.into(), AttributeValue::new(value.trim()))
-				})
+				(is_property && !value.starts_with("//"))
+					.then(|| (property.into(), SvgValue::new(value.trim())))
 			})
 			.collect::<Option<Vec<_>>>()?;
 		(!declarations.is_empty()).then_some(Self::Style(declarations))
@@ -213,8 +212,8 @@ impl AttributeKind {
 	/// Each declaration of `from` on its way to the same property's in `to`,
 	/// `None` where their properties differ.
 	fn interpolate_style(
-		from: &[(SmolStr, AttributeValue)],
-		to: &[(SmolStr, AttributeValue)],
+		from: &[(SmolStr, SvgValue)],
+		to: &[(SmolStr, SvgValue)],
 		share: f32,
 	) -> Result<Option<Self>, MismatchedUnitsError> {
 		let pairs = from
@@ -277,8 +276,8 @@ mod test {
 		to: impl Into<Value>,
 		share: f32,
 	) -> Option<Value> {
-		AttributeValue::new(from)
-			.try_interpolate_stable(&AttributeValue::new(to), share)
+		SvgValue::new(from)
+			.try_interpolate_stable(&SvgValue::new(to), share)
 			.ok()
 			.map(Value::from)
 	}

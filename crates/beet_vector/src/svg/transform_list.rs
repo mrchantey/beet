@@ -1,5 +1,5 @@
-use crate::attribute::Scanner;
 use crate::prelude::*;
+use crate::svg::Scanner;
 
 /// The functions of a `transform`, in order.
 #[derive(Debug, Clone, PartialEq)]

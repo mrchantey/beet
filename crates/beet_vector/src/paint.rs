@@ -1,6 +1,6 @@
 //! [`Paint`]: what a shape is filled or stroked with.
-use crate::attribute::Scanner;
 use crate::prelude::*;
+use crate::svg::Scanner;
 use bevy::math::StableInterpolate;
 
 /// What a shape is filled or stroked with, written as css writes it.

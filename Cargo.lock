@@ -1567,6 +1567,7 @@ dependencies = [
  "beet_core",
  "beet_net",
  "beet_scene",
+ "beet_vector",
  "bevy",
  "bitflags 2.13.1",
  "blocking",
@@ -1605,6 +1606,8 @@ version = "0.0.9"
 dependencies = [
  "beet_core",
  "bevy",
+ "indexmap",
+ "serde",
 ]
 
 [[package]]

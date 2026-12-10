@@ -1,5 +1,5 @@
-use crate::attribute::Scanner;
 use crate::prelude::*;
+use crate::svg::Scanner;
 
 /// The commands of a path's `d`, each made absolute.
 #[derive(Debug, Clone, PartialEq)]
@@ -159,8 +159,8 @@ impl core::fmt::Display for PathData {
 
 #[cfg(test)]
 mod test {
-	use crate::attribute::PathData;
 	use crate::prelude::*;
+	use crate::svg::PathData;
 
 	fn absolute(text: &str) -> String {
 		PathData::read(text).unwrap().to_string()

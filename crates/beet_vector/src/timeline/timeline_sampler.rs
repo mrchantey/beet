@@ -68,7 +68,7 @@ pub enum SampledValue {
 /// What an address points at, which decides how its values are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimelineTarget {
-	/// An element's attribute, read by the table of [`AttributeValue`].
+	/// An element's attribute, read by the table of [`SvgValue`].
 	Attribute,
 	/// A component, or a field within one, of this type.
 	Field(TypeId),
@@ -273,7 +273,7 @@ fn field_type(info: &'static TypeInfo, path: &FieldPath) -> Result<TypeId> {
 #[derive(Clone)]
 enum TrackValue {
 	Absent,
-	Attribute(AttributeValue),
+	Attribute(SvgValue),
 	/// An angle about Z in degrees.
 	Angle(f32),
 	Field(Arc<dyn Reflect>, Option<ReflectInterpolate>),
@@ -378,7 +378,7 @@ impl<'a> TrackReader<'a> {
 	fn read(&self, value: &TimelineValue) -> Result<TrackValue> {
 		match (value, self.target) {
 			(TimelineValue::Value(value), TimelineTarget::Attribute) => {
-				AttributeValue::new(value.clone())
+				SvgValue::new(value.clone())
 					.xmap(TrackValue::Attribute)
 					.xok()
 			}

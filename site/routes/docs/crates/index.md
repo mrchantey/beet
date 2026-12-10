@@ -29,7 +29,7 @@ The foundations every other crate shares.
 | [beet_router](/docs/crates/beet_router) | 🐉 | Transport-agnostic routing |
 | [beet_infra](/docs/crates/beet_infra) | 🐉 | Infrastructure as code, built on OpenTofu |
 | [beet_av](/docs/crates/beet_av) | 🐉 | Target agnostic audio and video devices, and the processing between a device and a wire |
-| [beet_vector](/docs/crates/beet_vector) | 🐉 | Eases, and timelines of values changing over time |
+| [beet_vector](/docs/crates/beet_vector) | 🐉 | Primitives, eases, timelines and renderers for vector math |
 | [beet_async](/docs/crates/beet_async) | 🐉 | Vendored async-world bridge for wasm and exclusive world access |
 
 ## Agents and behavior

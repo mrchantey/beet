@@ -1,6 +1,11 @@
 # beet_vector
 
-Values changing over time, as data: an ease written as the fewest bezier pieces that say it, and a timeline of changes whose every instant can be computed without running anything.
+Primitives, eases, timelines and renderers for vector math. A paint, a path or a transform is a value, an ease is how one becomes another, and a timeline is every such change, whose every instant can be computed without running anything.
+
+## Primitives
+
+- **Paint.** A `Paint` is nothing, a color, a css variable or a mix of two, its stored form its css text. Colors mix in sRGB as css and SMIL do, and between two variables is a `color-mix`, which follows a theme.
+- **Svg values.** An `SvgValue` is an attribute as svg writes it, ie path data, a transform or a length, read once so that what lies between two of them is arithmetic. Markup has no types, so that is decided by what both read as, the table on `SvgValue`.
 
 ## Eases
 
@@ -16,13 +21,11 @@ Values changing over time, as data: an ease written as the fewest bezier pieces 
 - **Values.** A `TimelineValue` is a beet `Value` in its type's own serde form, so reading a timeline needs no type registry, or an angle about Z in degrees, since no change between two rotations passes a full turn.
 - **Sampling.** `TimelineSampler` (`serde`) reads each change as the type it changes, found from its address, after which a sample is arithmetic. A value it cannot read, and a change with nothing between its ends, ie pixels to percent, is an error as the sampler is made, every one named with its address, never one at a frame.
 - **Interpolation** is found by `ReflectInterpolate`, declared `#[reflect(Interpolate)]` on a type or registered for a foreign one, as `VectorPlugin` does for bevy's numbers, vectors, rotations and colors. A type with none steps, its value the change's end from its start.
-- **Attributes.** Markup has no types, so what lies between two values of an attribute is decided by what both read as, the table on `AttributeValue`.
-- **Paint.** A `Paint` is nothing, a color, a css variable or a mix of two, its stored form its css text. Colors mix in sRGB as css and SMIL do, and between two variables is a `color-mix`, which follows a theme.
 - **Stored** (`serde`), a `Timeline` of `SceneAddress` goes through any format beet reads, each address its `AddressRoot::Compiled` text and each time unit suffixed, ie `1.2s`.
 
 ## What it never holds
 
-No world and no renderer: a timeline is a value and sampling it is arithmetic. Nothing here names an entity or a file format.
+A world. Everything here is a value and everything done with one is arithmetic, so nothing names an entity.
 
 ## Features
 

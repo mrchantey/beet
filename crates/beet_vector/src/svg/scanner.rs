@@ -127,8 +127,8 @@ impl<'a> Scanner<'a> {
 
 #[cfg(test)]
 mod test {
-	use crate::attribute::Scanner;
 	use crate::prelude::*;
+	use crate::svg::Scanner;
 
 	#[beet_core::test]
 	fn reads_numbers() {

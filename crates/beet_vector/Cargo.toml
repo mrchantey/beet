@@ -2,7 +2,7 @@
 name = "beet_vector"
 version = { workspace = true }
 edition = { workspace = true }
-description = "Eases, and timelines of values changing over time"
+description = "Primitives, eases, timelines and renderers for vector math"
 documentation = "https://docs.rs/beet_vector"
 homepage = { workspace = true }
 repository = { workspace = true }

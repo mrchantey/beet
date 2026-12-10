@@ -26,7 +26,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Scene editing (tree, inspector, entity and component pickers): `crates/beet_ui/src/widgets/scene_editor/mod.rs`
 - Rendering (web + charcell): the `beet-rendering` skill
 - Audio and video devices, the voice pipeline, and hearing them on this machine's virtual devices: `crates/beet_av/README.md` + `.agents/skills/audio-rig`
-- Values over time (eases as beziers and css, `Timeline`, its sampler, what lies between two attributes): `crates/beet_vector/README.md`
+- Vector math (`Paint`, `SvgValue`, eases as beziers and css, `Timeline` and its sampler): `crates/beet_vector/README.md`
 - Tables (`TableStore`, `JsonTableStore`, rows, preconditions, partitions, record tables, package tables, the wire, Durable Objects): `crates/beet_net/README.md`, "Tables"
 - Derived files (`Derivation`, `<Derive/>`, a derivation's output dir, so a document names its output before it exists, `beet check`'s stale or missing one): `crates/beet_net/src/store/derivation.rs` + `Provenance`'s module docs
 - Secrets (the age identity, `secrets.toml`, the `vault`/`secrets` verbs, the `SecretStore` seam every secret a process reads or a deploy mints goes through): `crates/beet_core/src/secrets/mod.rs` + `site/routes/docs/secrets.md`
