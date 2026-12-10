@@ -28,7 +28,7 @@ webdriver = ["testing", "http", "beet_net/webdriver", "beet_net/ureq"]
 # patterns, navigation, standalone middleware, server-action client) builds with this off.
 std = [
 	"beet_core/std",
-	# a fetch host's requests answered one at a time (`FetchWorld::lock`)
+	# a fetch host's requests answered one at a time (`FetchSlot`)
 	"dep:async-lock",
 	"beet_action/std",
 	"beet_action/reflect",

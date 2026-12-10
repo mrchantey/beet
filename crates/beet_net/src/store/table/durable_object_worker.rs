@@ -28,8 +28,11 @@ impl DurableObjectStore {
 	async fn fetch(binding: &str, request: Request) -> Result<Response> {
 		let (id, path) =
 			TableWire::split_partition(request.request_parts().path())?;
-		let name =
-			id.map_or_else(|| Self::ROOT.to_string(), |id| id.to_string());
+		let name = id
+			.as_ref()
+			.map_or_else(|| Self::ROOT.to_string(), |id| id.to_string());
+		let mut request = request;
+		DurableObjectAddress::new(binding, id).write(&mut request);
 		// every occurrence forwarded in order, each input untouched
 		let url = Url::new(
 			Scheme::Https,
@@ -47,6 +50,52 @@ impl DurableObjectStore {
 		let request =
 			WorkerEnv::to_worker_request(request, &url.to_string()).await?;
 		WorkerEnv::to_response(stub.fetch_with_request(request).await?).await
+	}
+}
+
+/// The headers carrying a [`DurableObjectAddress`] from the Worker's client
+/// to its object, across the one hop no caller reaches.
+impl DurableObjectAddress {
+	/// The header naming the object's namespace binding.
+	const BINDING: &'static str = "beet-object-binding";
+	/// The header naming the object's partition, absent for the
+	/// declaration's own.
+	const PARTITION: &'static str = "beet-object-partition";
+
+	/// Address `request` to this object, replacing any address it carried.
+	fn write(&self, request: &mut Request) {
+		let headers = request.request_parts_mut().headers_mut();
+		headers.set_raw(Self::BINDING, self.binding().as_str());
+		match self.partition() {
+			Some(partition) => {
+				headers.set_raw(Self::PARTITION, partition.to_string())
+			}
+			None => {
+				headers.remove_raw(Self::PARTITION);
+			}
+		}
+	}
+
+	/// The address `request` carries, removed from its headers so the
+	/// answer sees the request as its caller sent it.
+	fn take(request: &mut Request) -> Result<Self> {
+		let headers = request.request_parts_mut().headers_mut();
+		let binding = headers
+			.remove_raw(Self::BINDING)
+			.and_then(|values| values.into_iter().next())
+			.ok_or_else(|| {
+				bevyhow!(
+					"a request to a Durable Object without `{}`: an object is \
+					 reached through its `DurableObjectStore`",
+					Self::BINDING
+				)
+			})?;
+		let partition = headers
+			.remove_raw(Self::PARTITION)
+			.and_then(|values| values.into_iter().next())
+			.map(|partition| PartitionId::parse(&partition))
+			.transpose()?;
+		Self::new(binding, partition).xok()
 	}
 }
 
@@ -267,6 +316,25 @@ extern "C" {
 	) -> core::result::Result<JsValue, JsValue>;
 }
 
+/// The isolate's handler for its objects' partition actions, which the
+/// Worker's entry registers ([`DurableObjectStore::set_object_handler`]).
+static OBJECT_HANDLER: bevy::platform::sync::OnceLock<PartitionHandler> =
+	bevy::platform::sync::OnceLock::new();
+
+impl DurableObjectStore {
+	/// Run every object's partition actions in this isolate with `handler`,
+	/// set once by the Worker's entry as the isolate starts, ahead of any
+	/// object's first request. An object with none answers an action `501`.
+	///
+	/// ## Errors
+	/// Errors when a handler is already set.
+	pub fn set_object_handler(handler: PartitionHandler) -> Result {
+		OBJECT_HANDLER.set(handler).map_err(|_| {
+			bevyhow!("this isolate's Durable Objects already have a handler")
+		})
+	}
+}
+
 // private, so the class is the Worker's export alone: `wasm_bindgen` exports
 // it by symbol, and its macro's glue never reaches the crate's api
 mod class {
@@ -274,31 +342,41 @@ mod class {
 
 	/// The Durable Object class every partition of a [`DurableObjectStore`]
 	/// is: it hosts its partition, answering the [`TableWire`] protocol over
-	/// its own SQLite storage ([`TableWire::host`]), exported from the
+	/// its own SQLite storage and its partition actions with the isolate's
+	/// [`PartitionHandler`] ([`TableWire::host`]), exported from the
 	/// Worker's wasm under [`DurableObjectStore::CLASS`].
+	///
+	/// One request at a time, wire and action alike: the runtime's input
+	/// gate holds only across storage, and an action awaiting a bucket or
+	/// http would otherwise let another request land between its read and
+	/// its write. Each request sets the ambient [`WorkerEnv`] from the env
+	/// the object was constructed with, so an action reaches the Worker's
+	/// other bindings.
 	#[worker::durable_object(fetch)]
 	pub struct BeetTableObject {
 		state: worker::State,
+		env: worker::Env,
+		/// Held for the whole of each request.
+		lock: async_lock::Mutex<()>,
 	}
 
 	impl worker::DurableObject for BeetTableObject {
-		fn new(state: worker::State, _env: worker::Env) -> Self {
-			Self { state }
+		fn new(state: worker::State, env: worker::Env) -> Self {
+			Self {
+				state,
+				env,
+				lock: default(),
+			}
 		}
 
 		async fn fetch(
 			&self,
 			req: worker::Request,
 		) -> worker::Result<worker::Response> {
-			let scope = PartitionScope::new(
-				DurableObjectSql::new(self.state.storage()),
-				None,
-			);
-			let response = match WorkerEnv::to_request(req).await {
-				Ok(request) => {
-					let path = request.request_parts().path().clone();
-					TableWire::host(scope, None, &path, request).await
-				}
+			let _turn = self.lock.lock().await;
+			WorkerEnv::set(self.env.clone());
+			let response = match self.answer(req).await {
+				Ok(response) => response,
 				Err(err) => Response::status_text(
 					StatusCode::BAD_REQUEST,
 					err.to_string(),
@@ -307,6 +385,23 @@ mod class {
 			WorkerEnv::to_worker_response(response)
 				.await
 				.map_err(|err| worker::Error::RustError(err.to_string()))
+		}
+	}
+
+	impl BeetTableObject {
+		/// Answer `req` as the host of its partition.
+		async fn answer(&self, req: worker::Request) -> Result<Response> {
+			let mut request = WorkerEnv::to_request(req).await?;
+			let address = DurableObjectAddress::take(&mut request)?;
+			let scope = PartitionScope::new(
+				DurableObjectSql::new(self.state.storage()),
+				address.partition().clone(),
+			);
+			request.extensions.insert(address);
+			let path = request.request_parts().path().clone();
+			TableWire::host(scope, OBJECT_HANDLER.get(), &path, request)
+				.await
+				.xok()
 		}
 	}
 }

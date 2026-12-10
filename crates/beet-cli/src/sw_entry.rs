@@ -13,6 +13,9 @@ use crate::prelude::*;
 use beet::prelude::*;
 use wasm_bindgen::JsValue;
 
+/// The worker's world.
+static WORLD: FetchSlot = FetchSlot::new();
+
 /// The service worker's half of the `beet` binary, which the binary exports
 /// as `respond`.
 pub struct ServiceWorkerEntry;
@@ -54,19 +57,16 @@ impl ServiceWorkerEntry {
 	) -> Result<Option<web_sys::Response>> {
 		let request = Request::from_web_sys(&request).await?;
 		// one navigation at a time has the world, so a burst builds it once
-		let _turn = FetchWorld::lock().await;
-		let mut fetch_world = match FetchWorld::take() {
-			Some(mut built) => {
-				built.follow().await;
-				built
-			}
-			None => Self::build().await?,
-		};
+		let mut turn = WORLD.lock().await;
+		if let Some(built) = turn.world() {
+			built.follow().await;
+		}
+		let fetch_world = turn.get_or_build(Self::build).await?;
 		let response = match fetch_world.serves(request.parts()) {
 			true => Some(fetch_world.exchange(request).await),
 			false => None,
 		};
-		fetch_world.put();
+		drop(turn);
 		match (response, warm) {
 			(Some(response), false) => response.into_web_sys().await?.xsome(),
 			_ => None,

@@ -145,15 +145,7 @@ impl TableWire {
 					.unwrap_or_else(Self::error_response)
 			}
 			([segment, ..], None) if segment == Self::ACTION => {
-				Response::status_text(
-					StatusCode::NOT_IMPLEMENTED,
-					format!(
-						"`{}` hosts partition actions and has no \
-						 `PartitionHandler` to run them: declare a \
-						 `<PartitionRouter>` beneath its table store",
-						provider.describe()
-					),
-				)
+				Self::no_handler(&format!("`{}`", provider.describe()))
 			}
 			([segment], _)
 				if segment == Self::CAPABILITIES
@@ -169,6 +161,19 @@ impl TableWire {
 			}
 			_ => Self::answer(provider, path, request).await,
 		}
+	}
+
+	/// The `501` of `host`, which hosts partition actions and has no
+	/// [`PartitionHandler`] to run them.
+	pub(crate) fn no_handler(host: &str) -> Response {
+		Response::status_text(
+			StatusCode::NOT_IMPLEMENTED,
+			format!(
+				"{host} hosts partition actions and has no `PartitionHandler` \
+				 to run them: declare a `<PartitionRouter>` beneath its table \
+				 store"
+			),
+		)
 	}
 
 	/// `request` addressed to the partition action at `path`, everything
@@ -1014,12 +1019,16 @@ mod test {
 		/// partition a Durable Object: a document mounting
 		/// `<DurableObjectStore binding="TABLES"><ServeTables prefix="tables"/></DurableObjectStore>`,
 		/// the Worker built with `worker-build` (`--features cloudflare,sqlite`).
+		/// In a partition of its own, since the suite removes the store it
+		/// is given and `archives_in_a_worker` records in the declaration's.
 		#[beet_core::test(timeout_ms = 600_000)]
 		#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
 		async fn durable_objects() {
-			table_test::run(TableStore::new(
-				table_test::wrangler_dev("tables").await,
-			))
+			table_test::run(
+				TableStore::new(table_test::wrangler_dev("tables").await)
+					.partition(format!("suite-{}", Tid::now()))
+					.unwrap(),
+			)
 			.await;
 		}
 

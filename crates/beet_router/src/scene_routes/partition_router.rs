@@ -14,7 +14,8 @@ use beet_net::prelude::*;
 /// action keeps.
 ///
 /// Where the store hosts its partitions in this process (a
-/// [`DurableObjectStore`] natively), the router fills the
+/// [`DurableObjectStore`] natively, or in the [`DurableObjectWorld`] a
+/// Worker's objects run their actions in), the router fills the
 /// [`PartitionHandlerCell`] landing beside it with an exchange into itself,
 /// whichever of the two lands first. A store that hosts nothing refuses every
 /// call with `TableError::Unsupported`, and a path none of the router's
@@ -43,6 +44,8 @@ impl TypeInstaller for PartitionRouter {
 			.register_type::<PartitionActions>()
 			.register_type::<PartitionCall>()
 			.add_observer(Self::on_insert_cell);
+		#[cfg(any(test, feature = "testing"))]
+		partition_test::install(app);
 	}
 }
 
@@ -204,7 +207,6 @@ pub async fn PartitionCall(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test {
 	use crate::prelude::*;
-	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
@@ -212,55 +214,6 @@ mod test {
 	/// any other test's.
 	#[cfg(feature = "json")]
 	const KEY_ENV: &str = "BEET_TEST_PARTITION_ROUTER_KEY";
-
-	/// A partition action at `path` answering `func`'s response.
-	fn action<Fut>(
-		path: &str,
-		func: impl 'static + Send + Sync + Clone + Fn(ActionContext<Request>) -> Fut,
-	) -> impl Bundle
-	where
-		Fut: 'static + Send + Future<Output = Result<Response>>,
-	{
-		route::new(
-			path,
-			Action::<Request, Response>::new_async(move |cx| func.clone()(cx)),
-		)
-	}
-
-	/// The partition router's actions: `count` reads the count through its
-	/// scope, waits, then writes one more with no precondition, answering
-	/// the count it wrote, and each `nested/..` reaches its own host.
-	fn partition_routes() -> impl Bundle {
-		children![
-			action("count", async |cx| {
-				let rows = PartitionScope::of(&cx.input)?
-					.store()
-					.table::<table_test::NamedRow>();
-				let count = rows.get("count").await?.map_or(0, |row| row.value);
-				time_ext::sleep_millis(20).await;
-				rows.put(table_test::NamedRow::new("count", count + 1))
-					.await?;
-				Response::ok_text((count + 1).to_string()).xok()
-			}),
-			action("nested/own", async |cx| {
-				PackageTableStore::resolve(&cx.caller)
-					.await?
-					.call(Request::post("/count"))
-					.await
-			}),
-			action("nested/other", async |cx| {
-				PackageTableStore::resolve(&cx.caller)
-					.await?
-					.partition("lobby")?
-					.call(Request::post("/count"))
-					.await
-			}),
-			route::new("nested/call", PartitionCall {
-				path: Some("count".into()),
-				..default()
-			}),
-		]
-	}
 
 	/// The caller's router, each route a [`PartitionCall`] to the action of
 	/// its own path, and `missing` to one the partition router lacks.
@@ -285,6 +238,9 @@ mod test {
 	struct Callers {
 		world: World,
 		router: Entity,
+		/// Whether the host's failures reach the caller redacted, as a
+		/// release build answers a remote caller, the report logged there.
+		redacted: bool,
 	}
 
 	impl Callers {
@@ -295,7 +251,34 @@ mod test {
 			let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
 			world.spawn((ChildOf(root), tables, PackageTableStore));
 			let router = world.spawn((ChildOf(root), caller_routes())).flush();
-			Self { world, router }
+			Self {
+				world,
+				router,
+				redacted: false,
+			}
+		}
+
+		/// These callers, the host's failures reaching them redacted.
+		fn redacted(mut self) -> Self {
+			self.redacted = true;
+			self
+		}
+
+		/// Assert a failure's text names `expected`, unless redacted.
+		fn xpect_failure(
+			&self,
+			(status, text): (StatusCode, String),
+			expected: &str,
+		) {
+			status.is_success().xpect_false();
+			match self.redacted {
+				true => {
+					text.xpect_eq("Internal Server Error");
+				}
+				false => {
+					text.xpect_contains(expected);
+				}
+			}
 		}
 
 		/// The native host: a `DurableObjectStore` under a temp dir, its
@@ -303,7 +286,10 @@ mod test {
 		fn native(dir: &TempDir) -> Self {
 			Self::new((
 				DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
-				children![(PartitionRouter, partition_routes())],
+				children![(
+					PartitionRouter,
+					partition_test::partition_routes()
+				)],
 			))
 		}
 
@@ -326,7 +312,10 @@ mod test {
 									prefix: "tables".into()
 								}
 								.into_snippet_bundle(),
-								(PartitionRouter, partition_routes()),
+								(
+									PartitionRouter,
+									partition_test::partition_routes()
+								),
 							]
 						)]),
 					]));
@@ -409,13 +398,12 @@ mod test {
 		// an action reaching its own partition, or another's action, through
 		// the store answers rather than waiting on itself
 		for nested in ["/nested/own", "/nested/other"] {
-			let (status, text) = callers.post(nested).await;
-			status.is_success().xpect_false();
-			text.xpect_contains("runs beneath a `<PartitionRouter>`");
+			let failure = callers.post(nested).await;
+			callers
+				.xpect_failure(failure, "runs beneath a `<PartitionRouter>`");
 		}
-		let (status, text) = callers.post("/nested/call").await;
-		status.is_success().xpect_false();
-		text.xpect_contains("from within a partition action");
+		let failure = callers.post("/nested/call").await;
+		callers.xpect_failure(failure, "from within a partition action");
 	}
 
 	/// Natively, the declaration's own host runs its actions.
@@ -432,6 +420,109 @@ mod test {
 	async fn runs_through_a_mount() {
 		let dir = TempDir::new_ws().unwrap();
 		cases(Callers::http(&dir).await).await;
+	}
+
+	/// In a Worker, each object's actions through a world of the Worker's
+	/// own entry: the fixture under `wrangler dev`, the Worker started from
+	/// the shell running this test (`partition_test::WORKER_ENTRY` has the
+	/// steps). The case set through the signed mount, a release build
+	/// redacting its refusals (each logged by the Worker), then a wire
+	/// write sent to an object during an action, from inside the Worker,
+	/// landing after it.
+	#[beet_core::test(timeout_ms = 300_000)]
+	#[ignore = "needs the fixture under `wrangler dev` on 127.0.0.1:8787"]
+	async fn runs_in_an_object() {
+		cases(
+			Callers::new(TableStore::new(
+				table_test::wrangler_dev("tables").await,
+			))
+			.redacted(),
+		)
+		.await;
+		// a wire write sent during an action lands after it
+		Request::post(table_test::wrangler_dev_url("interleave"))
+			.send()
+			.await
+			.unwrap()
+			.text()
+			.await
+			.unwrap()
+			.xpect_eq("100");
+	}
+
+	/// The world a Worker's objects run their actions in, natively: the
+	/// fixture's declaration lands as the host of its router's actions,
+	/// each answered with the scope the object hands it, while its table
+	/// store refuses naming the scope; another binding has no router.
+	#[cfg(all(feature = "json", feature = "compile"))]
+	#[beet_core::test]
+	async fn runs_in_an_object_world() {
+		let store = BlobStore::temp();
+		store
+			.insert(&fwd_path!("main.bsx"), partition_test::WORKER_ENTRY)
+			.await
+			.unwrap();
+		let mut app = App::new();
+		app.add_plugins((
+			AsyncPlugin,
+			RouterPlugin,
+			FetchRuntimePlugin,
+			DurableObjectWorld,
+		));
+		let mut fetch_world = FetchWorld::build(
+			app,
+			ResolvedEntry::source(store, fwd_path!("main.bsx")),
+		)
+		.await
+		.unwrap();
+		let world = fetch_world.world_mut();
+		let scope = PartitionScope::new(
+			InMemoryTableStore::new(),
+			Some(PartitionId::parse("lobby").unwrap()),
+		);
+		let mut call = async |binding: &str, path: &str| {
+			let mut request = Request::post(path);
+			request.extensions.insert(scope.clone());
+			request
+				.extensions
+				.insert(DurableObjectAddress::new(binding, None));
+			let response =
+				DurableObjectWorld::call(world, request).await.unwrap();
+			(response.status(), response.text().await.unwrap())
+		};
+		call("TABLES", "/count")
+			.await
+			.xpect_eq((StatusCode::OK, "1".to_string()));
+		call("TABLES", "/count")
+			.await
+			.xpect_eq((StatusCode::OK, "2".to_string()));
+		call("TABLES", "/missing")
+			.await
+			.0
+			.xpect_eq(StatusCode::NOT_FOUND);
+		call("TABLES", "/nested/own")
+			.await
+			.1
+			.xpect_contains("runs beneath a `<PartitionRouter>`");
+		call("TABLES", "/nested/call")
+			.await
+			.1
+			.xpect_contains("from within a partition action");
+		let (status, text) = call("OTHER", "/count").await;
+		status.xpect_eq(StatusCode::NOT_IMPLEMENTED);
+		text.xpect_contains("`DurableObjectStore` `OTHER`")
+			.xpect_contains("declare a `<PartitionRouter>`");
+		// the declaration's own table store never reaches an object
+		world
+			.with_state::<Query<&TableStore, With<DurableObjectStore>>, _>(
+				|stores| stores.single().unwrap().clone(),
+			)
+			.table::<table_test::NamedRow>()
+			.get("count")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`PartitionScope`");
 	}
 
 	/// A store that hosts nothing refuses every call naming the declaration

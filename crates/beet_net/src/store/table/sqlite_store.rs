@@ -620,6 +620,12 @@ mod test {
 	}
 
 	#[beet_core::test]
+	async fn removes_a_partition_alone() {
+		let (_dir, store) = temp_store();
+		table_test::removes_a_partition_alone(&TableStore::new(store)).await;
+	}
+
+	#[beet_core::test]
 	async fn sql_errors_roll_back() {
 		let (_dir, store) = temp_store();
 		table_test::sql_errors_roll_back(&TableStore::new(store)).await;

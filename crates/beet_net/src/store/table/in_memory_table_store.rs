@@ -85,10 +85,16 @@ impl StoreBackend for InMemoryTableStore {
 		Box::pin(async { Ok(()) })
 	}
 
+	/// Every partition, or a partition's own and those beneath it.
 	fn store_remove(&self) -> SendBoxedFuture<Result> {
 		let this = self.clone();
 		Box::pin(async move {
-			this.partitions().clear();
+			match &this.partition {
+				None => this.partitions().clear(),
+				Some(removed) => this.partitions().retain(|id, _| {
+					!id.as_ref().is_some_and(|id| id.is_within(removed))
+				}),
+			}
 			Ok(())
 		})
 	}
@@ -222,6 +228,14 @@ mod test {
 	#[beet_core::test]
 	async fn passes_the_suite() {
 		table_test::run(TableStore::new(InMemoryTableStore::new())).await;
+	}
+
+	#[beet_core::test]
+	async fn removes_a_partition_alone() {
+		table_test::removes_a_partition_alone(&TableStore::new(
+			InMemoryTableStore::new(),
+		))
+		.await;
 	}
 
 	#[beet_core::test]

@@ -370,6 +370,13 @@ impl PartitionId {
 
 	/// Each segment, outermost first.
 	pub fn segments(&self) -> impl Iterator<Item = &str> { self.0.split('/') }
+
+	/// Whether this is `ancestor` or a partition beneath it.
+	pub fn is_within(&self, ancestor: &PartitionId) -> bool {
+		self.0
+			.strip_prefix(ancestor.as_str())
+			.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+	}
 }
 
 /// The bounds, direction and page of a [`TableProvider::scan_rows`]. Bounds

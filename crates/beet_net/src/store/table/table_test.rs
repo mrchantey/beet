@@ -981,6 +981,48 @@ async fn kv(store: &TableStore) {
 		.xpect_empty();
 }
 
+/// Removing a partition's store removes that partition and those beneath
+/// it, leaving the declaration's own and every other.
+pub async fn removes_a_partition_alone(store: &TableStore) {
+	let ids = ["lobby", "lobby/inner", "lobbyist", "other"];
+	store
+		.table::<NamedRow>()
+		.put(NamedRow::new("k", 0))
+		.await
+		.unwrap();
+	for id in ids {
+		store
+			.partition(id)
+			.unwrap()
+			.table::<NamedRow>()
+			.put(NamedRow::new("k", 1))
+			.await
+			.unwrap();
+	}
+	store
+		.partition("lobby")
+		.unwrap()
+		.store_remove()
+		.await
+		.unwrap();
+	let held = async |partition: Option<&str>| {
+		match partition {
+			Some(id) => store.partition(id).unwrap(),
+			None => store.clone(),
+		}
+		.table::<NamedRow>()
+		.get("k")
+		.await
+		.unwrap()
+		.is_some()
+	};
+	held(None).await.xpect_true();
+	held(Some("lobby")).await.xpect_false();
+	held(Some("lobby/inner")).await.xpect_false();
+	held(Some("lobbyist")).await.xpect_true();
+	held(Some("other")).await.xpect_true();
+}
+
 /// A late SQLite index-creation error rolls back earlier writes, unlike a
 /// precondition failure caught before the batch starts writing.
 #[cfg(feature = "sqlite")]

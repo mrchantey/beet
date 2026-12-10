@@ -106,18 +106,33 @@ impl DurableObjectStore {
 		self
 	}
 
-	/// The client of this store under `access`, resolved once, and natively
-	/// local the cell its [`PartitionHost`] runs its partition actions from:
-	/// in a Worker the object client whatever `access`; natively local the
-	/// host; and remote `None` when a [`mount`](Self::mount) is declared, its
-	/// signed client ([`remote_client`](Self::remote_client)) waiting on the
-	/// package's runtime key, else a client refusing naming the field. A
-	/// build with neither backend refuses every request, so a document
-	/// declaring the store loads in any build, a deploy's included.
+	/// The client of this store under `access`, resolved once, and the cell
+	/// its host runs its partition actions from where that host is this
+	/// process: in a [`DurableObjectWorld`] a client refusing naming
+	/// [`PartitionScope`] and the cell the objects' actions run from; in a
+	/// Worker the object client whatever `access`; natively local the
+	/// [`PartitionHost`]; and remote `None` when a [`mount`](Self::mount) is
+	/// declared, its signed client ([`remote_client`](Self::remote_client))
+	/// waiting on the package's runtime key, else a client refusing naming
+	/// the field. A build with neither backend refuses every request, so a
+	/// document declaring the store loads in any build, a deploy's included.
 	fn resolve(
 		&self,
 		access: ServiceAccess,
+		object_world: bool,
 	) -> Option<(TableWireClient, Option<PartitionHandlerCell>)> {
+		if object_world {
+			return (
+				self.refusing(
+					"is the host running this partition action, which reads \
+					 its partition through its `PartitionScope` \
+					 (`PartitionScope::of`, or the extractor) and never \
+					 through a stub, which would wait on it",
+				),
+				PartitionHandlerCell::default().xsome(),
+			)
+				.xsome();
+		}
 		cfg_if! {
 			if #[cfg(all(target_arch = "wasm32", feature = "cloudflare"))] {
 				let _ = access;
@@ -205,10 +220,6 @@ impl DurableObjectStore {
 	}
 
 	/// A client refusing every request, saying why.
-	#[allow(
-		dead_code,
-		reason = "every build but a Worker's resolves through it"
-	)]
 	fn refusing(&self, why: &str) -> TableWireClient {
 		let message = format!("`DurableObjectStore` `{}` {why}", self.binding);
 		TableWireClient::new(TableWireTransport::new(
@@ -230,9 +241,10 @@ impl DurableObjectStore {
 			let access = BootstrapConfig::get().service_access;
 			#[cfg(not(feature = "std"))]
 			let access = ServiceAccess::Local;
+			let object_world = world.contains_resource::<DurableObjectWorld>();
 			world.commands().entity(cx.entity).queue_silenced(
 				move |mut entity: EntityWorldMut| {
-					store.land(access, &mut entity)
+					store.land(access, object_world, &mut entity)
 				},
 			);
 		}
@@ -244,8 +256,13 @@ impl DurableObjectStore {
 	/// lands once the package's runtime key resolves, whose keyring lands
 	/// through the command queue too, so the declarations' order never
 	/// matters; a consumer resolving the package's tables waits it out.
-	fn land(self, access: ServiceAccess, entity: &mut EntityWorldMut) {
-		match self.resolve(access) {
+	fn land(
+		self,
+		access: ServiceAccess,
+		object_world: bool,
+		entity: &mut EntityWorldMut,
+	) {
+		match self.resolve(access, object_world) {
 			Some((client, cell)) => {
 				if let Some(cell) = cell {
 					entity.insert(cell);
@@ -266,6 +283,95 @@ impl DurableObjectStore {
 			}
 			#[cfg(not(feature = "std"))]
 			None => {}
+		}
+	}
+}
+
+/// Marks the world a Worker's Durable Objects run their partition actions
+/// in, a `FetchWorld` of the Worker's own entry apart from the Worker's
+/// world: each [`DurableObjectStore`] lands in it as the host of its
+/// objects' actions, its [`PartitionHandlerCell`] filled by the
+/// `<PartitionRouter>` beneath it, and its [`TableStore`] refusing naming
+/// [`PartitionScope`], so an action never reaches its own object, or
+/// another, through a stub.
+#[derive(Debug, Default, Clone, Copy, Resource)]
+pub struct DurableObjectWorld;
+
+impl Plugin for DurableObjectWorld {
+	fn build(&self, app: &mut App) { app.insert_resource(*self); }
+}
+
+impl DurableObjectWorld {
+	/// Run the partition action `request` addresses, its
+	/// [`PartitionScope`] and [`DurableObjectAddress`] among its extensions,
+	/// through the `<PartitionRouter>` beneath the declaration of its
+	/// object's binding, driving `world` until it answers. A binding with no
+	/// router answers `501` naming it, as a host with no handler does.
+	///
+	/// ## Errors
+	/// Errors when the request carries no address, or as the action does.
+	#[cfg(feature = "std")]
+	pub async fn call(world: &mut World, request: Request) -> Result<Response> {
+		let address = request
+			.extensions
+			.get::<DurableObjectAddress>()
+			.cloned()
+			.ok_or_else(|| {
+				bevyhow!(
+					"`{}` reached a Durable Object's world with no \
+					 `DurableObjectAddress`, which the object inserts from the \
+					 Worker's request",
+					request.path_string()
+				)
+			})?;
+		let handler = world
+			.with_state::<Query<(&DurableObjectStore, &PartitionHandlerCell)>, _>(
+				|stores| {
+					stores
+						.iter()
+						.filter(|(store, _)| store.binding == address.binding)
+						.find_map(|(_, cell)| cell.get().cloned())
+				},
+			);
+		match handler {
+			Some(handler) => {
+				world
+					.run_async_then(async move |_| handler.call(request).await)
+					.await
+			}
+			None => TableWire::no_handler(&format!(
+				"`DurableObjectStore` `{}`",
+				address.binding
+			))
+			.xok(),
+		}
+	}
+}
+
+/// The object a request to a [`DurableObjectStore`] reaches, which an object
+/// is never told otherwise: its namespace binding and its partition, `None`
+/// the declaration's own. The Worker's client sends it beside each request,
+/// and the object answering carries it in the request's extensions, so its
+/// partition actions run through the router of its own declaration
+/// ([`DurableObjectWorld::call`]) and its [`PartitionScope`] names its
+/// partition.
+#[derive(Debug, Clone, PartialEq, Eq, Get)]
+pub struct DurableObjectAddress {
+	/// The namespace binding, ie `TABLES`.
+	binding: SmolStr,
+	/// The partition, `None` the declaration's own.
+	partition: Option<PartitionId>,
+}
+
+impl DurableObjectAddress {
+	/// The object of `partition` in the namespace `binding`.
+	pub fn new(
+		binding: impl Into<SmolStr>,
+		partition: Option<PartitionId>,
+	) -> Self {
+		Self {
+			binding: binding.into(),
+			partition,
 		}
 	}
 }
@@ -323,7 +429,7 @@ mod test {
 		let tables = world.spawn((ChildOf(root), PackageTableStore)).id();
 		DurableObjectStore::new("TABLES")
 			.with_mount(Url::parse(&url).unwrap())
-			.land(ServiceAccess::Remote, &mut world.entity_mut(tables));
+			.land(ServiceAccess::Remote, false, &mut world.entity_mut(tables));
 		let key = world.spawn((ChildOf(root), RuntimeKey::default())).id();
 		world.flush();
 		world.entity_mut(key).insert(keyring);

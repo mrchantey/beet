@@ -78,6 +78,9 @@ pub use serve_blobs::*;
 // a table store's partition actions, and the call running one
 mod partition_router;
 pub use partition_router::*;
+// the partition actions every host is tested with, a Worker's included
+#[cfg(any(test, feature = "testing"))]
+pub mod partition_test;
 // the table wire protocol over a mounted route, the table twin of `ServeBlobs`
 #[cfg(feature = "json")]
 mod serve_tables;

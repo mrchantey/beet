@@ -1,5 +1,6 @@
 //! The Cloudflare Worker entry: a wasm `#[event(fetch)]` that serves a
-//! package release from an R2 bucket through the beet render router.
+//! package release from an R2 bucket through the beet render router, and
+//! the handler its Durable Objects run their partition actions with.
 //!
 //! The Worker boots exactly as the native binary does: its process config is
 //! [`BootstrapConfig::get`], read off the environment, which is the Worker's
@@ -13,8 +14,15 @@
 //! new deploy of the vars, so nothing an isolate serves moves under it. What
 //! remains here is genuinely platform-specific, the env seed and the worker
 //! request/response conversion.
+//!
+//! An object's partition actions run in a second world of the same entry
+//! and release, a [`DurableObjectWorld`] in a slot of its own, built on the
+//! isolate's first action and never by a request only the wire answers.
+//! Apart from the Worker's world, so a Worker awaiting its own object in one
+//! isolate never waits on itself.
 
 use crate::prelude::*;
+use beet::exports::SendWrapper;
 use beet::prelude::*;
 use worker::Context;
 use worker::Env;
@@ -24,6 +32,26 @@ use worker::event;
 use worker::js_sys;
 use worker::wasm_bindgen::JsCast;
 
+/// The Worker's world.
+static WORKER_WORLD: FetchSlot = FetchSlot::new();
+
+/// The world its objects run their partition actions in.
+static OBJECT_WORLD: FetchSlot = FetchSlot::new();
+
+/// Register the objects' handler as the isolate starts, ahead of any
+/// object's first request, which may reach an isolate before the Worker's.
+#[event(start)]
+fn start() {
+	console_error_panic_hook::set_once();
+	if let Err(err) =
+		DurableObjectStore::set_object_handler(PartitionHandler::new(
+			|request| SendWrapper::new(object_action(request)),
+		)) {
+		// no world is built yet, so no subscriber carries an `error!`
+		worker::console_error!("{err}");
+	}
+}
+
 /// The Worker `fetch` handler: route an incoming request through the site world.
 #[event(fetch)]
 async fn fetch(
@@ -31,8 +59,6 @@ async fn fetch(
 	env: Env,
 	_ctx: Context,
 ) -> worker::Result<WorkerResponse> {
-	console_error_panic_hook::set_once();
-
 	// the Worker's config is its `vars`: seed them before the first
 	// `BootstrapConfig::get()` memoizes, then stash the env so any binding (an
 	// `R2WorkersStore`'s bucket, a `DurableObjectStore`'s namespace) resolves
@@ -78,36 +104,55 @@ fn seed_env(env: &Env) {
 /// convert the response back.
 async fn handle(req: WorkerRequest) -> Result<WorkerResponse> {
 	let request = WorkerEnv::to_request(req).await?;
-	let config = BootstrapConfig::get();
-
 	// one request at a time has the world, so a burst builds it once
-	let _turn = turn().await;
-	let mut fetch_world = match FetchWorld::take() {
-		Some(built) => built,
-		None => {
-			let resolved = entry_build::resolve_entry(
-				config.package.as_ref(),
-				config.store_fork.as_ref(),
-				config.entry.as_deref(),
-			)
-			.await?
-			.pinned(config.package_cid.as_ref())?;
-			FetchWorld::build(CliApp::new(FetchRuntimePlugin), resolved).await?
-		}
-	};
-	let response = fetch_world.exchange(request).await;
-	fetch_world.put();
+	let mut turn = turn(&WORKER_WORLD).await;
+	let response = turn
+		.get_or_build(async || build(CliApp::new(FetchRuntimePlugin)).await)
+		.await?
+		.exchange(request)
+		.await;
+	drop(turn);
 	WorkerEnv::to_worker_response(response).await
 }
 
-/// This isolate's turn with the world, polled on this request's own timer.
-/// The runtime cancels as hung a request whose context has nothing pending,
+/// Answer an object's partition action through the objects' world, the
+/// object having set the env it was constructed with.
+async fn object_action(request: Request) -> Result<Response> {
+	// an object may be this isolate's first invocation
+	WorkerEnv::with(|env| {
+		seed_env(env);
+		Ok(())
+	})?;
+	let mut turn = turn(&OBJECT_WORLD).await;
+	let fetch_world = turn
+		.get_or_build(async || {
+			build(CliApp::new((FetchRuntimePlugin, DurableObjectWorld))).await
+		})
+		.await?;
+	DurableObjectWorld::call(fetch_world.world_mut(), request).await
+}
+
+/// Build `app` over the release the launch names, pinned to its cid.
+async fn build(app: App) -> Result<FetchWorld> {
+	let config = BootstrapConfig::get();
+	let resolved = entry_build::resolve_entry(
+		config.package.as_ref(),
+		config.store_fork.as_ref(),
+		config.entry.as_deref(),
+	)
+	.await?
+	.pinned(config.package_cid.as_ref())?;
+	FetchWorld::build(app, resolved).await
+}
+
+/// A turn with `slot`'s world, polled on this request's own timer. The
+/// runtime cancels as hung a request whose context has nothing pending,
 /// which a request parked on the lock while another awaits a bucket or an
 /// object would be: the release wakes it from the other request's context.
-async fn turn() -> FetchTurn {
+async fn turn(slot: &FetchSlot) -> FetchTurn<'_> {
 	loop {
-		if let Some(guard) = FetchWorld::try_lock() {
-			return guard;
+		if let Some(turn) = slot.try_lock() {
+			return turn;
 		}
 		time_ext::sleep_millis(1).await;
 	}

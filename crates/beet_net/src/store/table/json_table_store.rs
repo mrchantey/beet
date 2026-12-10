@@ -44,7 +44,8 @@ use bytes::Bytes;
 ///   rows.
 /// - **Its lifecycle is the blob store's**: it is created with it, and
 ///   [`store_remove`](StoreBackend::store_remove) removes the partition files
-///   alone, refused where the blob store holds anything else below `path`.
+///   alone, refused where the blob store holds anything else below `path`,
+///   and a partition's removes its own file and those beneath it.
 #[derive(
 	Debug, Default, Clone, PartialEq, Eq, Get, SetWith, Component, Reflect,
 )]
@@ -237,10 +238,24 @@ impl StoreBackend for JsonTableProvider {
 		self.blobs.store_create()
 	}
 
+	/// Every partition file, refused where the blob store holds anything
+	/// else, or a partition's own file and those beneath it.
 	fn store_remove(&self) -> SendBoxedFuture<Result> {
 		let blobs = self.blobs.clone();
+		let removed = self.partition.clone();
 		Box::pin(async move {
 			let files = blobs.list().await?;
+			if let Some(removed) = removed {
+				for file in files.iter().filter(|file| {
+					file.as_str()
+						.strip_suffix(Self::EXTENSION)
+						.and_then(|name| PartitionId::parse(name).ok())
+						.is_some_and(|id| id.is_within(&removed))
+				}) {
+					blobs.remove(file).await?;
+				}
+				return Ok(());
+			}
 			for file in &files {
 				let partition = match Self::is_partition(file) {
 					true => PartitionRows::parse_json(&blobs.get(file).await?)
@@ -548,6 +563,14 @@ mod test {
 	#[beet_core::test]
 	async fn memory_store() {
 		table_test::run(JsonTableStore::over(BlobStore::temp()).unwrap()).await;
+	}
+
+	#[beet_core::test]
+	async fn removes_a_partition_alone() {
+		table_test::removes_a_partition_alone(
+			&JsonTableStore::over(BlobStore::temp()).unwrap(),
+		)
+		.await;
 	}
 
 	/// A store under a path is created with the blob store holding it, and

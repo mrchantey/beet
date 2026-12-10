@@ -1,11 +1,11 @@
 //! [`FetchWorld`]: an entry's world built once and driven a request at a
 //! time by a host that hands it each fetch, a Cloudflare Worker's isolate or
-//! a browser's service worker.
+//! a browser's service worker, held in a [`FetchSlot`].
 use crate::prelude::*;
+use beet_core::exports::SendWrapper;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_scene::prelude::*;
-use core::cell::RefCell;
 
 /// An entry's world, built once per isolate and driven per request through
 /// the same `entity.exchange(request) -> Response` seam every server uses.
@@ -14,14 +14,11 @@ use core::cell::RefCell;
 /// at a time and answers each, so the app gets a runner that returns at once
 /// ([`FetchRuntimePlugin`]) and the world is driven only while it answers.
 /// The entry loads held [`Inert`], so the servers it declares stay down,
-/// the host being the server.
+/// the host being the server. The host keeps it in a [`FetchSlot`].
 ///
-/// The built world lives in a per-isolate cell ([`take`](Self::take),
-/// [`put`](Self::put)), taken out for an exchange so it can be borrowed
-/// across the await. `World` is `!Send` on wasm and a fetch host is single
-/// threaded, so the cell is a thread local.
-///
-/// ```
+// an entry's source loads only where there is a compiler
+#[cfg_attr(feature = "compile", doc = "```")]
+#[cfg_attr(not(feature = "compile"), doc = "```no_run")]
 /// # use beet_core::prelude::*;
 /// # use beet_net::prelude::*;
 /// # use beet_router::prelude::*;
@@ -48,18 +45,82 @@ pub struct FetchWorld {
 	host: Entity,
 }
 
-thread_local! {
-	/// The per-isolate built world, reused across requests.
-	static FETCH_WORLD: RefCell<Option<FetchWorld>> = const { RefCell::new(None) };
+/// Where a fetch host keeps a [`FetchWorld`] between requests, in a
+/// `static` of its own: the world, built on its first request, behind the
+/// lock a request holds while it has it, so a host handed fetches
+/// concurrently answers them one at a time and builds one world. A host
+/// driving two worlds (a Worker's, and its objects' apart from it) keeps
+/// two slots, so a request holding one never waits on the other.
+///
+/// `World` is `!Send` on wasm and a fetch host is single threaded, so the
+/// world is held in a [`SendWrapper`]: a slot is touched from the thread
+/// that built its world.
+///
+// an entry's source loads only where there is a compiler
+#[cfg_attr(feature = "compile", doc = "```")]
+#[cfg_attr(not(feature = "compile"), doc = "```no_run")]
+/// # use beet_core::prelude::*;
+/// # use beet_net::prelude::*;
+/// # use beet_router::prelude::*;
+/// static SLOT: FetchSlot = FetchSlot::new();
+/// # async_ext::block_on(async {
+/// let mut turn = SLOT.lock().await;
+/// turn.world().is_none().xpect_true();
+/// turn.get_or_build(async || {
+/// 	let store = BlobStore::temp();
+/// 	store.insert(&fwd_path!("main.bsx"), "<Router><Status/></Router>").await?;
+/// 	let mut app = App::new();
+/// 	app.add_plugins((AsyncPlugin, RouterPlugin, FetchRuntimePlugin));
+/// 	FetchWorld::build(app, ResolvedEntry::source(store, fwd_path!("main.bsx"))).await
+/// })
+/// .await?;
+/// turn.world().is_some().xpect_true();
+/// # Ok::<_, BevyError>(())
+/// # })
+/// # .unwrap();
+/// ```
+pub struct FetchSlot(async_lock::Mutex<Option<SendWrapper<FetchWorld>>>);
+
+impl FetchSlot {
+	/// An empty slot, its world built on its first turn.
+	pub const fn new() -> Self { Self(async_lock::Mutex::new(None)) }
+
+	/// Wait for a turn with the slot's world.
+	pub async fn lock(&self) -> FetchTurn<'_> { FetchTurn(self.0.lock().await) }
+
+	/// A turn with the slot's world if no request has it, else `None`: for
+	/// a host that must wait on its own events rather than on another
+	/// request's release, ie a Worker, whose runtime cancels as hung a
+	/// request waiting on nothing of its own.
+	pub fn try_lock(&self) -> Option<FetchTurn<'_>> {
+		self.0.try_lock().map(FetchTurn)
+	}
 }
 
-/// Held while a request has the world out of its cell, so a host handed
-/// fetches concurrently answers them one at a time and builds one world.
-static FETCH_LOCK: async_lock::Mutex<()> = async_lock::Mutex::new(());
+/// A request's turn with a [`FetchSlot`]'s world, released on drop.
+pub struct FetchTurn<'a>(
+	async_lock::MutexGuard<'a, Option<SendWrapper<FetchWorld>>>,
+);
 
-/// A request's turn with the per-isolate world, released on drop
-/// ([`FetchWorld::lock`]).
-pub type FetchTurn = async_lock::MutexGuard<'static, ()>;
+impl FetchTurn<'_> {
+	/// The slot's world, `None` until built.
+	pub fn world(&mut self) -> Option<&mut FetchWorld> {
+		self.0.as_mut().map(|world| &mut **world)
+	}
+
+	/// The slot's world, built with `build` on its first turn. A build that
+	/// fails leaves the slot empty, so the next turn builds again.
+	pub async fn get_or_build(
+		&mut self,
+		build: impl AsyncFnOnce() -> Result<FetchWorld>,
+	) -> Result<&mut FetchWorld> {
+		let world = match self.0.take() {
+			Some(world) => world,
+			None => SendWrapper::new(build().await?),
+		};
+		Ok(&mut **self.0.insert(world))
+	}
+}
 
 impl FetchWorld {
 	/// Build `app` and load `resolved` into its world, held [`Inert`] and
@@ -84,29 +145,6 @@ impl FetchWorld {
 
 	/// The built world.
 	pub fn world_mut(&mut self) -> &mut World { &mut self.world }
-
-	/// Wait for this isolate's turn with the world: a host holds the guard
-	/// from before it [takes](Self::take) the world until after it
-	/// [puts](Self::put) it back.
-	pub async fn lock() -> FetchTurn { FETCH_LOCK.lock().await }
-
-	/// This isolate's turn with the world if no request has it, else `None`:
-	/// for a host that must wait on its own events rather than on another
-	/// request's release, ie a Worker, whose runtime cancels as hung a
-	/// request waiting on nothing of its own.
-	pub fn try_lock() -> Option<FetchTurn> { FETCH_LOCK.try_lock() }
-
-	/// Take the per-isolate world out of its cell, if built. The caller puts
-	/// it back ([`put`](Self::put)) once it has answered, holding the
-	/// [`lock`](Self::lock) throughout.
-	pub fn take() -> Option<Self> {
-		FETCH_WORLD.with(|slot| slot.borrow_mut().take())
-	}
-
-	/// Put a built world back in the per-isolate cell for the next request.
-	pub fn put(self) {
-		FETCH_WORLD.with(|slot| *slot.borrow_mut() = Some(self));
-	}
 
 	/// Whether this world answers `parts`: a read (`GET` or `HEAD`) whose
 	/// route renders a page. Everything else is another's to answer, a

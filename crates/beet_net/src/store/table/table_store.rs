@@ -263,7 +263,8 @@ impl TableStore {
 	pub async fn store_exists(&self) -> Result<bool> {
 		self.provider.store_exists().await
 	}
-	/// Remove the backing store.
+	/// Remove the backing store, or for a [`partition`](Self::partition)'s
+	/// store that partition and those beneath it.
 	pub async fn store_remove(&self) -> Result {
 		self.provider.store_remove().await
 	}
