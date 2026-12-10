@@ -863,7 +863,7 @@ impl LinkedPackageQuery<'_, '_> {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compile"))]
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;

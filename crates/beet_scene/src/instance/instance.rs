@@ -677,7 +677,7 @@ fn fail(world: &mut World, entity: Entity, err: BevyError) {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
 pub(crate) mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;

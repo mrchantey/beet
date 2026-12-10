@@ -219,7 +219,7 @@ impl<'a> CfgPrune<'a> {
 /// names it instead.
 pub(super) type ExcludedKeys = HashMap<EntityKey, SmolStr>;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "bsx"))]
 mod test {
 	use super::CfgPrune;
 	use crate::prelude::*;
