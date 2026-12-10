@@ -11,6 +11,7 @@
 
 use crate::prelude::*;
 use core::future::Future;
+use core::pin::Pin;
 
 /// Runner for executing Bevy apps asynchronously.
 ///
@@ -80,6 +81,7 @@ impl AsyncRunner {
 	pub(crate) async fn run(mut app: App) -> AppExit {
 		app.install_types::<AsyncPlugin>();
 		Self::init_async(&mut app).await;
+		let mut gap = UpdateGap::new(app.world().resource::<AsyncSpawner>());
 		// yield required for wasm to spawn tasks
 		async_ext::yield_now().await;
 		loop {
@@ -91,8 +93,8 @@ impl AsyncRunner {
 			if let Some(exit) = app.should_exit() {
 				return exit;
 			}
-			// 4. yield to the executor before the next update
-			yield_to_executor().await;
+			// 4. wait for the next update
+			gap.next().await;
 		}
 	}
 
@@ -115,6 +117,7 @@ impl AsyncRunner {
 	/// Note that some tasks like http/socket listeners will never complete,
 	/// in which case this will never return.
 	pub async fn flush_async_tasks(world: &mut World) -> Option<AppExit> {
+		let mut gap = UpdateGap::new(world.resource::<AsyncSpawner>());
 		// yield required for wasm to spawn tasks
 		async_ext::yield_now().await;
 
@@ -131,8 +134,8 @@ impl AsyncRunner {
 			if world.resource::<AsyncSpawner>().in_flight() == 0 {
 				return None;
 			}
-			// 5. yield to the executor
-			yield_to_executor().await;
+			// 5. wait for the next update
+			gap.next().await;
 		}
 	}
 
@@ -165,6 +168,7 @@ impl AsyncRunner {
 		// guard against pipelines that never quiesce (eg a live listener)
 		const MAX_FRAMES: usize = 10_000;
 
+		let mut gap = UpdateGap::new(world.resource::<AsyncSpawner>());
 		async_ext::yield_now().await;
 		let mut idle = 0;
 		for _ in 0..MAX_FRAMES {
@@ -181,7 +185,7 @@ impl AsyncRunner {
 			if idle >= Self::STABLE_IDLE_FRAMES {
 				return;
 			}
-			yield_to_executor().await;
+			gap.next().await;
 		}
 	}
 
@@ -203,7 +207,7 @@ impl AsyncRunner {
 	/// Runs one final update after the future resolves to process any pending commands.
 	///
 	/// On wasm a wait with nothing happening parks the loop until something is
-	/// woken, at most a frame (see `FrameGap`).
+	/// woken, at most a frame (see `FrameGap`), as it does in every loop here.
 	pub async fn poll_and_update<F>(
 		spawner: AsyncSpawner,
 		mut update: impl FnMut(),
@@ -213,39 +217,78 @@ impl AsyncRunner {
 		F: Future,
 	{
 		let mut fut = Box::pin(fut);
-		#[cfg(target_arch = "wasm32")]
-		let mut gap = FrameGap::new(spawner.clone());
+		let mut gap = UpdateGap::new(&spawner);
 		loop {
 			// Update to process the sync point + command queues.
 			update();
 			// Tick task pools BEFORE polling to ensure newly spawned
 			// local tasks are polled in the same tick.
 			tick_spawner(&spawner);
-			cfg_if! {
-				if #[cfg(target_arch = "wasm32")] {
-					let polled = gap.poll_once(fut.as_mut()).await;
-				} else {
-					let polled = futures_lite::future::poll_once(&mut fut).await;
-				}
-			}
-			if let Some(out) = polled {
+			if let Some(out) = gap.poll_once(fut.as_mut()).await {
 				// Run one final update to process any commands the async task
 				// produced before completing (e.g. resource modifications).
 				update();
 				return out;
 			}
-			// Yield to let the executor poll other tasks.
-			cfg_if! {
-				if #[cfg(target_arch = "wasm32")] {
-					gap.wait().await;
-				} else {
-					yield_to_executor().await;
-				}
-			}
+			// Wait to let the executor poll other tasks.
+			gap.wait().await;
 			// Tick again after yielding to progress any tasks that were
 			// waiting on this task to yield.
 			tick_spawner(&spawner);
 		}
+	}
+}
+
+/// The wait between one update of a loop and the next: natively a yield to
+/// the host, on wasm a [`FrameGap`].
+struct UpdateGap {
+	#[cfg(target_arch = "wasm32")]
+	gap: FrameGap,
+}
+
+impl UpdateGap {
+	fn new(spawner: &AsyncSpawner) -> Self {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				Self { gap: FrameGap::new(spawner.clone()) }
+			} else {
+				let _ = spawner;
+				Self {}
+			}
+		}
+	}
+
+	/// Polls `fut` once, on wasm watching it for the next wake.
+	async fn poll_once<Fut: Future>(
+		&mut self,
+		fut: Pin<&mut Fut>,
+	) -> Option<Fut::Output> {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				self.gap.poll_once(fut).await
+			} else {
+				futures_lite::future::poll_once(fut).await
+			}
+		}
+	}
+
+	/// Waits until the next update is due.
+	async fn wait(&self) {
+		cfg_if! {
+			if #[cfg(target_arch = "wasm32")] {
+				self.gap.wait().await;
+			} else {
+				yield_to_executor().await;
+			}
+		}
+	}
+
+	/// Waits until the next update is due, for a loop driving no future of its
+	/// own.
+	async fn next(&mut self) {
+		self.poll_once(core::pin::pin!(core::future::pending::<()>()))
+			.await;
+		self.wait().await;
 	}
 }
 
@@ -258,18 +301,61 @@ mod test {
 	#[derive(Default, Resource)]
 	struct Updates(usize);
 
-	/// A wait on the host costs a frame rate of updates, not one per turn of
-	/// the event loop.
-	#[crate::test]
-	async fn parks_while_waiting() {
+	/// An app counting its updates.
+	fn app() -> App {
 		let mut app = App::new();
 		app.add_plugins((MinimalPlugins, AsyncPlugin))
 			.init_resource::<Updates>()
 			.add_systems(Update, |mut updates: ResMut<Updates>| updates.0 += 1);
+		app
+	}
+
+	/// Twenty frames of waiting on the host, and the few updates either side.
+	async fn wait() { time_ext::sleep_millis(320).await; }
+	fn expect_parked(world: &World) {
+		world.resource::<Updates>().0.xpect_less_than(50);
+	}
+
+	/// A wait on the host costs a frame rate of updates, not one per turn of
+	/// the event loop.
+	#[crate::test]
+	async fn parks_while_waiting() {
+		let mut app = app();
 		app.world_mut()
-			.run_async_local_then(async |_| time_ext::sleep_millis(320).await)
+			.run_async_local_then(async |_| wait().await)
 			.await;
-		// twenty frames, and the few run either side of them
-		app.world().resource::<Updates>().0.xpect_less_than(50);
+		expect_parked(app.world());
+	}
+
+	#[crate::test]
+	async fn run_parks_while_waiting() {
+		let mut app = app();
+		let (send, recv) = OnceValue::oneshot();
+		app.world_mut().run_async_local(async move |world| {
+			wait().await;
+			world
+				.with(|world: &mut World| world.resource::<Updates>().0)
+				.await
+				.xmap(|updates| send.signal(updates));
+			world.write_message(AppExit::Success).await;
+		});
+		app.run_async().await.xpect_eq(AppExit::Success);
+		recv.wait().await.xpect_less_than(50);
+	}
+
+	#[crate::test]
+	async fn flush_parks_while_waiting() {
+		let mut app = app();
+		app.world_mut().run_async_local(async |_| wait().await);
+		AsyncRunner::flush_async_tasks(app.world_mut()).await;
+		expect_parked(app.world());
+	}
+
+	#[crate::test]
+	async fn settle_parks_while_waiting() {
+		let mut app = app();
+		app.world_mut().run_async_local(async |_| wait().await);
+		AsyncRunner::settle_async_tasks(app.world_mut()).await;
+		expect_parked(app.world());
 	}
 }

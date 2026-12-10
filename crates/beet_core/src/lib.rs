@@ -89,9 +89,7 @@ pub mod tokens_utils;
 pub mod types;
 pub mod utils;
 
-// The browser/deno bindings are a `std` surface: they use `std` paths, and the
-// channels + `send_wrapper` they build on are `std`-gated deps.
-#[cfg(all(target_arch = "wasm32", feature = "std"))]
+#[cfg(target_arch = "wasm32")]
 pub mod web_utils;
 // Re-export for ergonomic `#[crate::test]` and `#[beet_core::main]` usage
 pub use beet_core_macros::beet_main as main;
@@ -277,7 +275,7 @@ pub mod prelude {
 
 	#[cfg(feature = "std")]
 	pub use crate::pkg_config;
-	#[cfg(all(target_arch = "wasm32", feature = "std"))]
+	#[cfg(target_arch = "wasm32")]
 	pub use crate::web_utils::*;
 	pub use beet_core_macros::*;
 	pub use core::time::Duration;

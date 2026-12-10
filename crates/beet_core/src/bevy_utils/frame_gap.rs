@@ -14,9 +14,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::task::Wake;
 
-/// The gap between the updates of a loop driving a world until a future
-/// resolves: one turn of the event loop while anything is happening, and once
-/// nothing is, parked until the future or one of the world's tasks is woken.
+/// The gap between the updates of a loop driving a world: one turn of the
+/// event loop while anything is happening, and once nothing is, parked until
+/// one of the world's tasks, or the future the loop drives, is woken.
 ///
 /// A turn of the event loop is around a millisecond, so a loop taking one per
 /// update spends all of a wait on the host (a fetch, a bucket read) running a
