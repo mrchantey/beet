@@ -324,6 +324,11 @@ _extra-pkgs-wasm := "beet_spatial beet_ml beet_extra"
 # nightly-only test-runner features that stable cannot compile.
 # `extra` is a `|`-joined list of additional feature names to exclude; the wasm
 # runner passes `cloudflare` (see `_test-pkgs-wasm`).
+# One crate's features are named plainly. Where a crate dev-depends on itself,
+# cargo gives `pkg/feat` to that dependency rather than the crate, so one gated to
+# native (`beet_scene`, `beet_thread`) drops every feature on wasm. Several crates
+# keep the qualified form, since cargo refuses a plain name one of them holds as a
+# `dep:` optional (`beet_net`'s `tokio`).
 _core-features pkgs extra="":
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -339,8 +344,11 @@ _core-features pkgs extra="":
 		# Match only `name = ...` feature lines, skipping comments (`#`) that may
 		# themselves contain an `=`.
 		awk -v C=$c '/^\[features\]/{f=1;next} /^\[/{f=0} f && /^[A-Za-z0-9_-]+[[:space:]]*=/{key=$0; sub(/[[:space:]]*=.*/,"",key); print C"/"key}' "$toml"
-	done | grep -vE "$exclude" | paste -sd, -)
-	echo "--features $feats"
+	done | grep -vE "$exclude")
+	if [ "$(wc -w <<< "{{ pkgs }}")" -eq 1 ]; then
+		feats=$(sed 's#.*/##' <<< "$feats")
+	fi
+	echo "--features $(paste -sd, - <<< "$feats")"
 
 # Shared native cargo test runner over a space-separated list of crates.
 _test-pkgs pkgs *args:
@@ -358,12 +366,16 @@ _test-pkgs pkgs *args:
 # Every other feature is enabled, `testing_embedded` included — its `linkme`
 # slice is cfg'd out on wasm, so the feature is inert there rather than
 # unbuildable.
+# Debug info is stripped as each binary links: `wasm-bindgen` reads the whole
+# module into memory only to drop it, and `beet_extra`'s is 3.8GB of 4.2GB, enough
+# to exhaust a 32GB machine (stripped, it still peaks at 13GB). Function names
+# stay, so a panic still reads.
 _test-pkgs-wasm pkgs *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	feats=$(just _core-features "{{ pkgs }}" "cloudflare|sqlite")
 	crates=$(printf -- "-p %s " {{ pkgs }})
-	cargo test $crates --lib --target wasm32-unknown-unknown $feats {{ args }} -- {{ test-threads }}
+	CARGO_PROFILE_TEST_STRIP=debuginfo cargo test $crates --lib --target wasm32-unknown-unknown $feats {{ args }} -- {{ test-threads }}
 
 # `SqliteStore` on wasm, which the combined run above cannot cover.
 #

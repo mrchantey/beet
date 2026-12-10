@@ -47,15 +47,18 @@ impl Plugin for PerceiveActPlugin {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use beet_net::prelude::*;
-	use beet_net::sockets::SocketServer;
-	use beet_net::sockets::SocketServerPlugin;
-	use beet_scene::prelude::*;
 
 	/// The shared agent boots its socket server once ready: its model mocked,
-	/// its port the OS's, so nothing dials out and nothing collides.
+	/// its port the OS's, so nothing dials out and nothing collides. Native,
+	/// as the only socket server backend is.
+	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn agent_boots_its_socket_server() {
+		use beet_net::prelude::*;
+		use beet_net::sockets::SocketServer;
+		use beet_net::sockets::SocketServerPlugin;
+		use beet_scene::prelude::*;
+
 		let mut app = App::new();
 		// the socket server plugin is the binary's, added beside these by the
 		// facade's `BeetPlugins`

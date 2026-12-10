@@ -1255,7 +1255,11 @@ mod test {
 	/// An applied edit is written as the scene at its path where the package
 	/// is read from: the instances here, already showing it, sit out the reload
 	/// it signals, and a second runtime reading the package reloads.
-	#[beet_core::test]
+	///
+	/// Its budget is wide since on wasm every case shares one thread, and
+	/// the compile and release cases beside it hold that thread for a second
+	/// at a time while this one crosses several frames of async writes.
+	#[beet_core::test(timeout_ms = 20_000)]
 	async fn an_edit_is_written_for_every_runtime() {
 		let (mut world, store, root) = two_cards().await;
 		let host = open(&mut world, root, "Card.bsx");

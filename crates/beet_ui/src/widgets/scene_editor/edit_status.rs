@@ -145,7 +145,10 @@ mod test {
 	/// An edit the editor writes is listed as the user's, and discarding it
 	/// restores what the source compiles to: the open scene reopens on it
 	/// and the live page follows.
-	#[beet_core::test]
+	///
+	/// Its budget is wide since on wasm it shares one thread with every other
+	/// editor case in flight, taking several times as long as it does alone.
+	#[beet_core::test(timeout_ms = 20_000)]
 	async fn discards_the_open_edit() {
 		let (mut world, host) = test_ext::editor().await;
 		let compiled = world.get::<SceneDocument>(host).unwrap().cid().clone();
