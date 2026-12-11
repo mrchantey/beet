@@ -734,18 +734,18 @@ mod test {
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn binds_a_foreign_collection_through_its_lexicon() {
 		let entry = r#"<main>
-	<Collection name="app.bsky.actor.profile" from="public" key="literal:self"/>
-	<p {Record{id:"app.bsky.actor.profile"}}>{$record:displayName="Ada"}</p>
+	<Collection name="com.example.actor.profile" from="public" key="literal:self"/>
+	<p {Record{id:"com.example.actor.profile"}}>{$record:displayName="Ada"}</p>
 </main>"#;
 		let device = Device::default();
 		boot(&[("main.bsx", entry)], &device).await;
 		RaisedErrors::take()
 			.xfmt_debug()
-			.xpect_contains("`app.bsky.actor.profile` is another's");
+			.xpect_contains("`com.example.actor.profile` is another's");
 
 		let mut set = LexiconSet::default();
 		set.insert_collection(
-			&Nsid::parse("app.bsky.actor.profile").unwrap(),
+			&Nsid::parse("com.example.actor.profile").unwrap(),
 			"literal:self",
 			&ValueSchema::Struct(StructSchema {
 				fields: vec![
@@ -761,7 +761,7 @@ mod test {
 		.unwrap();
 		let lexicons = CollectionLexicons::default().with_lexicon(
 			"bafyprofile",
-			set.get("app.bsky.actor.profile").unwrap().clone(),
+			set.get("com.example.actor.profile").unwrap().clone(),
 		);
 		let mut world = try_boot(
 			&[("main.bsx", entry)],

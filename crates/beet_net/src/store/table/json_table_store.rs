@@ -684,10 +684,10 @@ mod test {
 				r#"{
   "bytes": {
     "k": {
-      "score": 0.1,
       "body": {
         "$bytes": "aGk"
-      }
+      },
+      "score": 0.1
     }
   },
   "named_rows": {

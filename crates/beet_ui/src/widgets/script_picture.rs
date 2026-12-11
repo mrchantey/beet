@@ -411,7 +411,7 @@ mod test {
 
 	/// Draws its props' `size` and `stem.height` in the `Ink` color, or, as
 	/// `Draw.blank`, nothing.
-	const SCRIPT: &str = "const Draw = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-size=\"${input.props.size}\" data-at=\"${input.props.stem?.at}\" fill=\"${input.Ink.color}\"/>`, blank: () => '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' };";
+	const SCRIPT: &str = "const Draw = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-size=\"${input.props.size}\" data-height=\"${input.props.stem?.height}\" fill=\"${input.Ink.color}\"/>`, blank: () => '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' };";
 
 	/// A picture under an instance passing `props`, `overrides` assigned over
 	/// them, and the number of pictures shown so far.
@@ -535,10 +535,10 @@ mod test {
 			default(),
 		)
 		.await;
-		harness.svg().xpect_contains("data-at=\"0.5\"");
+		harness.svg().xpect_contains("data-height=\"0.5\"");
 		harness.set_prop("stem.height", 0.8);
 		harness.settle().await;
-		harness.svg().xpect_contains("data-at=\"0.8\"");
+		harness.svg().xpect_contains("data-height=\"0.8\"");
 		harness.shown().xpect_eq(2);
 	}
 
