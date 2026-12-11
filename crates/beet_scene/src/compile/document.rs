@@ -442,23 +442,6 @@ impl CompiledDocument {
 		}
 	}
 
-	/// The paths of the props a binding fills at the instance `site`: each
-	/// binding entity related to it, by the field its [`FieldRef`] writes.
-	fn bound(
-		registry: &TypeRegistry,
-		def_ids: &DefIds,
-		body: &SceneBody,
-		site: &EntityKey,
-	) -> Result<Vec<FieldPath>> {
-		let prefix = format!("{site}/@");
-		SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)?
-			.into_iter()
-			.filter(|(key, _)| key.as_str().starts_with(&prefix))
-			.map(|(_, field)| field.field_path)
-			.collect::<Vec<_>>()
-			.xok()
-	}
-
 	/// Refuse an inline record inside a list's row template, one the row
 	/// authors or one a `$record` binding no record reaches would make: rows
 	/// clone one template and have no place, so it would be no row's own. A

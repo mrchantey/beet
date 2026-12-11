@@ -162,7 +162,8 @@ impl Records {
 
 	/// Every record of `collection`, by key.
 	pub async fn list(&self, collection: &Nsid) -> Result<Vec<(Rkey, Value)>> {
-		let store = self.store(&RecordId::named(collection.clone(), Rkey::SELF))?;
+		let store =
+			self.store(&RecordId::named(collection.clone(), Rkey::SELF))?;
 		let mut records = Vec::new();
 		let mut scan = Scan::default();
 		loop {
@@ -191,9 +192,9 @@ impl Records {
 				"no inline record is stored: nothing designates a \
 				 `UserTableStore`"
 			),
-			Layer::Refused(reason) => bevybail!(
-				"no inline record has a store to live in: {reason}"
-			),
+			Layer::Refused(reason) => {
+				bevybail!("no inline record has a store to live in: {reason}")
+			}
 		};
 		let mut ids = Vec::new();
 		let mut scan = Scan::default();
@@ -300,9 +301,9 @@ impl Records {
 				"the record `{id}` is kept in memory: nothing designates a \
 				 `UserTableStore` for it"
 			),
-			Layer::Refused(reason) => bevybail!(
-				"the record `{id}` has no store to live in: {reason}"
-			),
+			Layer::Refused(reason) => {
+				bevybail!("the record `{id}` has no store to live in: {reason}")
+			}
 		}
 	}
 }
@@ -477,8 +478,10 @@ mod test {
 		let records = records()
 			.with_collection(visits.clone(), Owner::Package)
 			.with_collection(todos.clone(), Owner::User);
-		let todo =
-			RecordId::named(todos.clone(), Rkey::parse("3lf2a7kq3xc2a").unwrap());
+		let todo = RecordId::named(
+			todos.clone(),
+			Rkey::parse("3lf2a7kq3xc2a").unwrap(),
+		);
 		records
 			.put(&todo, value!({ "title": "plant", "done": false }))
 			.await
@@ -531,8 +534,15 @@ mod test {
 		let inside = world.spawn(ChildOf(section)).id();
 		let records = of(&mut world, page).unwrap();
 		records.in_memory(&counter()).xpect_false();
-		records.put(&counter(), value!({ "count": 1 })).await.unwrap();
-		Records::user(user).stored(&counter()).await.unwrap().xpect_some();
+		records
+			.put(&counter(), value!({ "count": 1 }))
+			.await
+			.unwrap();
+		Records::user(user)
+			.stored(&counter())
+			.await
+			.unwrap()
+			.xpect_some();
 		of(&mut world, inside)
 			.unwrap()
 			.put(&counter(), value!({ "count": 2 }))

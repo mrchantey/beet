@@ -548,9 +548,10 @@ mod test {
 
 	#[crate::test]
 	fn bare_bindings_read_the_whole_value() {
-		for (input, source) in
-			[("$prop", BindingSource::Prop), ("$record", BindingSource::Record)]
-		{
+		for (input, source) in [
+			("$prop", BindingSource::Prop),
+			("$record", BindingSource::Record),
+		] {
 			let parsed = binding(input);
 			parsed.source.xpect_eq(source);
 			parsed.address.xpect_eq(SceneAddress::default());
@@ -577,8 +578,10 @@ mod test {
 		parse_err("@doc:x").xpect_contains("a reference is `$scheme:address`");
 		parse_err("$record count").xpect_contains("expected `:`");
 		parse_err("$entity:").xpect_contains("names nothing");
-		parse_err("$res:Type.field=1").xpect_contains("only valid on a `$record`");
-		parse_err("$entity:slider=1").xpect_contains("only valid on a `$record`");
+		parse_err("$res:Type.field=1")
+			.xpect_contains("only valid on a `$record`");
+		parse_err("$entity:slider=1")
+			.xpect_contains("only valid on a `$record`");
 		parse_err("$res:a/Type.field").xpect_contains("names a place");
 		parse_err("$entity:card>0/Bar.boo").xpect_contains("takes a step `>`");
 		parse_err("$record:a..b").xpect_contains("empty field segment");
