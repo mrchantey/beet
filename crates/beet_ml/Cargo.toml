@@ -12,7 +12,7 @@ categories.workspace = true
 
 [features]
 default = ["wgpu"]
-bevy_default = ["bevy/default", "beet_core/bevy_default", "beet_spatial/bevy_default"]
+bevy_default = ["bevy/default", "beet_core/bevy_default", "beet_spatial/bevy_default", "dep:strum"]
 
 # burn backends — exactly one should be active for the host target.
 wgpu = ["burn/wgpu"]
@@ -43,8 +43,7 @@ branches = { version = "0.4", default-features = false, features = ["std"] }
 
 log.workspace = true
 serde.workspace = true
-strum.workspace = true
-strum_macros.workspace = true
+strum = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -3,7 +3,8 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use beet_ui::prelude::*;
+#[cfg(feature = "style")]
+use beet_ui::prelude::CharcellView;
 
 /// Renders a router's pages once, in process, through its own routes and
 /// layouts, as `beet render` does: no server bound, no page held, the same

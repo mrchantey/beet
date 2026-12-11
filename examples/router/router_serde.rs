@@ -1,11 +1,11 @@
 //! # Router Serde Example
 //!
-//! Mirrors [`cli`](./cli.rs), but forks the route world into a scene document
-//! on disk ([`SceneDocument`]). On first run the hand-spawned bundle is the
-//! authored original: it is built, forked to
-//! `examples/router/router_serde.json` and stays live; every later run boots
-//! from that fork instead, so an edit to the file is what runs. Pass `--new` to
-//! discard the fork and re-fork the bundle.
+//! Mirrors [`cli`](./cli.rs), but forks the route world into a scene file on
+//! disk. On first run the hand-spawned bundle is the authored original: it is
+//! built, saved ([`TemplateSaver`]) to `examples/router/router_serde.json` and
+//! stays live; every later run loads that fork instead ([`TemplateLoader`]), so
+//! an edit to the file is what runs. Pass `--new` to discard the fork and
+//! re-fork the bundle.
 //!
 //! Every runtime component — the [`CliServer`] child, the [`router`] bundle, the
 //! middleware and the [`ExchangeScript`] markers — is `Reflect`, so the whole
@@ -85,18 +85,12 @@ fn setup(async_commands: AsyncCommands) {
 		if request.parse_params::<ForkParams>()?.new {
 			store.remove(&path).await.ok();
 		}
-		// the host the scene builds under, and carries the scene document of
+		// the host the scene builds under
 		let host = world.spawn(()).await;
 		if store.exists(&path).await? {
 			let fork = store.get_media(&path).await?;
-			host.with(move |mut host| -> Result {
-				let entity = host.id();
-				host.world_scope(|world| {
-					SceneDocument::load_bytes(world, entity, &fork)
-				})?;
-				OK
-			})
-			.await??;
+			host.with(move |host| TemplateLoader::new_entity(host).load(&fork))
+				.await??;
 		} else {
 			// the bundle stays serializable (`CliServer` root + router child,
 			// both reflect components), so the fork *is* the runtime.
@@ -104,8 +98,13 @@ fn setup(async_commands: AsyncCommands) {
 				.with(move |mut host| -> Result<MediaBytes> {
 					let entity = host.id();
 					host.world_scope(|world| {
-						world.spawn((route_bundle(), ChildOf(entity)));
-						SceneDocument::fork(world, entity, MediaType::Json)
+						let root =
+							world.spawn((route_bundle(), ChildOf(entity))).id();
+						TemplateSaver::new().save_roots(
+							world,
+							MediaType::Json,
+							[root],
+						)
 					})
 				})
 				.await??;

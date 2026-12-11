@@ -206,7 +206,6 @@ prettyplease = "0.2"
 
 #💡 attributes
 strum = { version = "0.28", default-features = false, features = ["derive"] }
-strum_macros = "0.28"
 extend = "1"
 
 #💡 io
