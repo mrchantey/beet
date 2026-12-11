@@ -613,20 +613,20 @@ mod tests {
 			Duration::from_millis(100),
 			Duration::from_secs(10),
 		);
-		let mut it = backoff.iter();
+		let mut delays = backoff.iter();
 
-		let f0 = it.next().unwrap();
+		let f0 = delays.next().unwrap();
 		f0.attempt_index.xpect_eq(0);
 		f0.next_attempt.xpect_eq(Some(Duration::from_millis(100)));
-		let f1 = it.next().unwrap();
+		let f1 = delays.next().unwrap();
 		f1.attempt_index.xpect_eq(1);
 		f1.next_attempt.xpect_eq(Some(Duration::from_millis(200)));
 		// Final attempt yields None to signal "last try, no sleep"
-		let f2 = it.next().unwrap();
+		let f2 = delays.next().unwrap();
 		f2.attempt_index.xpect_eq(2);
 		f2.next_attempt.xpect_none();
 		// Then the iterator is exhausted
-		it.next().xpect_none();
+		delays.next().xpect_none();
 	}
 
 	#[crate::test]
@@ -637,30 +637,30 @@ mod tests {
 			Duration::from_millis(900),
 		);
 		backoff.set_factor(3);
-		let mut it = backoff.iter();
+		let mut delays = backoff.iter();
 
 		// 1st: 500ms
-		let f0 = it.next().unwrap();
+		let f0 = delays.next().unwrap();
 		f0.attempt_index.xpect_eq(0);
 		f0.next_attempt.xpect_eq(Some(Duration::from_millis(500)));
 		// 2nd: 1500ms -> clamped to 900ms
-		let f1 = it.next().unwrap();
+		let f1 = delays.next().unwrap();
 		f1.attempt_index.xpect_eq(1);
 		f1.next_attempt.xpect_eq(Some(Duration::from_millis(900)));
 		// 3rd: would be bigger, still clamped
-		let f2 = it.next().unwrap();
+		let f2 = delays.next().unwrap();
 		f2.attempt_index.xpect_eq(2);
 		f2.next_attempt.xpect_eq(Some(Duration::from_millis(900)));
 		// 4th: still clamped
-		let f3 = it.next().unwrap();
+		let f3 = delays.next().unwrap();
 		f3.attempt_index.xpect_eq(3);
 		f3.next_attempt.xpect_eq(Some(Duration::from_millis(900)));
 		// 5th: final attempt, no sleep
-		let f4 = it.next().unwrap();
+		let f4 = delays.next().unwrap();
 		f4.attempt_index.xpect_eq(4);
 		f4.next_attempt.xpect_eq(None);
 		// Exhausted
-		it.next().xpect_eq(None);
+		delays.next().xpect_eq(None);
 	}
 
 	#[crate::test]
@@ -740,23 +740,23 @@ mod tests {
 			Duration::from_millis(100),
 			Duration::from_secs(10),
 		);
-		let mut it = backoff.iter();
+		let mut delays = backoff.iter();
 
-		let f0 = it.next().unwrap();
+		let f0 = delays.next().unwrap();
 		let d1 = f0.next_attempt.unwrap();
 		// jitter ~ +/- 30% (implementation yields up to ~29% due to integer math)
 		(d1 >= Duration::from_millis(70) && d1 <= Duration::from_millis(130))
 			.xpect_true();
 
-		let f1 = it.next().unwrap();
+		let f1 = delays.next().unwrap();
 		let d2 = f1.next_attempt.unwrap();
 		(d2 >= Duration::from_millis(140) && d2 <= Duration::from_millis(260))
 			.xpect_true();
 
 		// Final attempt: None means no sleep
-		let f2 = it.next().unwrap();
+		let f2 = delays.next().unwrap();
 		f2.next_attempt.xpect_eq(None);
-		it.next().xpect_eq(None);
+		delays.next().xpect_eq(None);
 	}
 
 	#[crate::test]

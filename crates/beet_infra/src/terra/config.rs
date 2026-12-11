@@ -844,21 +844,21 @@ impl Config {
 		if self.variables.contains(&name) {
 			bevybail!("duplicate variable: `{}` already exists", name);
 		}
-		let mut obj = Map::default();
+		let mut map = Map::default();
 		if let Some(var_type) = variable.r#type {
-			obj.insert("type", var_type);
+			map.insert("type", var_type);
 		}
 		if let Some(default) = variable.default {
-			obj.insert("default", default);
+			map.insert("default", default);
 		}
 		if let Some(desc) = variable.description {
-			obj.insert("description", desc);
+			map.insert("description", desc);
 		}
 		if let Some(sensitive) = variable.sensitive {
-			obj.insert("sensitive", sensitive);
+			map.insert("sensitive", sensitive);
 		}
 		if let Some(ephemeral) = variable.ephemeral {
-			obj.insert("ephemeral", ephemeral);
+			map.insert("ephemeral", ephemeral);
 			// raise the floor, keeping a later release already required
 			if ephemeral {
 				self.required_version = self
@@ -867,7 +867,7 @@ impl Config {
 					.max(Some(Self::EPHEMERAL_REQUIRED_VERSION));
 			}
 		}
-		self.variables.insert(name, obj);
+		self.variables.insert(name, map);
 		Ok(())
 	}
 
@@ -880,15 +880,15 @@ impl Config {
 		if self.outputs.contains(&name) {
 			bevybail!("duplicate output: `{}` already exists", name);
 		}
-		let mut obj = Map::default();
-		obj.insert("value", output.value);
+		let mut map = Map::default();
+		map.insert("value", output.value);
 		if let Some(desc) = output.description {
-			obj.insert("description", desc);
+			map.insert("description", desc);
 		}
 		if let Some(sensitive) = output.sensitive {
-			obj.insert("sensitive", sensitive);
+			map.insert("sensitive", sensitive);
 		}
-		self.outputs.insert(name, obj);
+		self.outputs.insert(name, map);
 		Ok(())
 	}
 }

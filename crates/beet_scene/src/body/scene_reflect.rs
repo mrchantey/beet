@@ -976,7 +976,7 @@ mod declaration_test {
 		order: Option<u32>,
 		nested: Nested,
 		created: Option<Date>,
-		at: Option<Timestamp>,
+		seen: Option<Timestamp>,
 	}
 
 	/// A type the test world never registers.
@@ -1042,7 +1042,7 @@ mod declaration_test {
 				.to_string()
 				.xpect_eq("2025-09-06");
 			// ..while an instant takes no string at all
-			get(r#"<Fragment {Meta{at:"2025-09-06"}}/>"#).xpect_err();
+			get(r#"<Fragment {Meta{seen:"2025-09-06"}}/>"#).xpect_err();
 			// a tuple spread names it alongside others
 			get(r#"<Fragment {(Meta{draft: true}, Extra)}/>"#)
 				.unwrap()

@@ -29,7 +29,7 @@ opens back through the newest summary rather than reading every post.
 					<CreateActor name="System" kind="System">
 						<CreatePost text="You are a patient tutor. Ask the user what they want to learn, then teach it in short steps, checking their understanding as you go."/>
 					</CreateActor>
-					<CreateActor name="Agent" kind="Agent" {(ModelStreamer{provider:OpenAi, size:Large}, Compact{template:Document("templates/Compactor.bsx"), at:2000, keep:500})}>
+					<CreateActor name="Agent" kind="Agent" {(ModelStreamer{provider:OpenAi, size:Large}, Compact{template:Document("templates/Compactor.bsx"), threshold:2000, keep:500})}>
 						<Router><ReadPosts/></Router>
 					</CreateActor>
 					<CreateActor name="User" kind="User" {UserInput}/>

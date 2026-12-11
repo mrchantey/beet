@@ -11,7 +11,7 @@ pub struct AudioFrame {
 	pub samples: Vec<f32>,
 	/// When the first sample was captured, for an input, or played, for an
 	/// output's rendered reference.
-	pub at: Instant,
+	pub start: Instant,
 }
 
 /// A sample rate and a channel count.
@@ -52,12 +52,12 @@ impl AudioFormat {
 }
 
 impl AudioFrame {
-	/// A frame of `samples` in `format`, its first sample at `at`.
-	pub fn new(format: AudioFormat, samples: Vec<f32>, at: Instant) -> Self {
+	/// A frame of `samples` in `format`, its first sample at `start`.
+	pub fn new(format: AudioFormat, samples: Vec<f32>, start: Instant) -> Self {
 		Self {
 			format,
 			samples,
-			at,
+			start,
 		}
 	}
 
@@ -72,7 +72,7 @@ impl AudioFrame {
 	}
 
 	/// The instant just past the last sample.
-	pub fn end(&self) -> Instant { self.at + self.duration() }
+	pub fn end(&self) -> Instant { self.start + self.duration() }
 
 	/// The largest absolute sample.
 	pub fn peak(&self) -> f32 { signal_ext::peak(&self.samples) }
@@ -88,7 +88,7 @@ impl AudioFrame {
 			.chunks_exact(channels)
 			.map(|frame| frame.iter().sum::<f32>() / channels as f32)
 			.collect();
-		Self::new(self.format.mono(), samples, self.at)
+		Self::new(self.format.mono(), samples, self.start)
 	}
 
 	/// A mono frame spread to `channels`, each channel the same sample.
@@ -105,7 +105,7 @@ impl AudioFrame {
 		Self::new(
 			AudioFormat::new(mono.format.rate, channels),
 			samples,
-			mono.at,
+			mono.start,
 		)
 	}
 }

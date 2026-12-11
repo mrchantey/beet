@@ -126,7 +126,7 @@ impl DocumentSchema {
 		if bound.iter().any(|bound| path.starts_with(bound)) {
 			return None;
 		}
-		let at = || match path.is_empty() {
+		let subject = || match path.is_empty() {
 			true => "its props".to_string(),
 			false => format!("`{path}`"),
 		};
@@ -151,11 +151,11 @@ impl DocumentSchema {
 					SchemaLookup::Loading => None,
 					SchemaLookup::Missing => Some(format!(
 						"takes {} as {schema_ref}, which is missing",
-						at()
+						subject()
 					)),
 					SchemaLookup::Cyclic => Some(format!(
 						"takes {} as {schema_ref}, which names itself",
-						at()
+						subject()
 					)),
 				}
 			}
@@ -241,9 +241,11 @@ impl DocumentSchema {
 			| (ValueSchema::Map(_), Value::Map(_))
 			| (ValueSchema::Enum(_), Value::Str(_) | Value::Map(_))
 			| (ValueSchema::Tuple(_), Value::List(_)) => None,
-			(schema, value) => {
-				Some(format!("takes {} as {}", at(), schema.mismatch(value)))
-			}
+			(schema, value) => Some(format!(
+				"takes {} as {}",
+				subject(),
+				schema.mismatch(value)
+			)),
 		}
 	}
 

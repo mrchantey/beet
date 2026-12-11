@@ -217,46 +217,46 @@ impl OfficePicture {
 
 	/// The pixel size a PNG, GIF or JPEG's header declares, as CSS px.
 	fn native_size(bytes: &[u8]) -> Option<Vec2> {
-		let be16 = |at: usize| {
+		let be16 = |offset: usize| {
 			bytes
-				.get(at..at + 2)
+				.get(offset..offset + 2)
 				.map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
 		};
 		let size = match bytes {
 			[0x89, b'P', b'N', b'G', ..] => {
-				let be32 = |at: usize| {
-					bytes.get(at..at + 4).map(|quad| {
+				let be32 = |offset: usize| {
+					bytes.get(offset..offset + 4).map(|quad| {
 						u32::from_be_bytes([quad[0], quad[1], quad[2], quad[3]])
 					})
 				};
 				Vec2::new(be32(16)? as f32, be32(20)? as f32)
 			}
 			[b'G', b'I', b'F', ..] => {
-				let le16 = |at: usize| {
+				let le16 = |offset: usize| {
 					bytes
-						.get(at..at + 2)
+						.get(offset..offset + 2)
 						.map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
 				};
 				Vec2::new(le16(6)? as f32, le16(8)? as f32)
 			}
 			[0xFF, 0xD8, ..] => {
 				// walk the segments to the first start of frame
-				let mut at = 2;
+				let mut offset = 2;
 				loop {
-					if *bytes.get(at)? != 0xFF {
+					if *bytes.get(offset)? != 0xFF {
 						return None;
 					}
-					let marker = *bytes.get(at + 1)?;
-					let length = be16(at + 2)? as usize;
+					let marker = *bytes.get(offset + 1)?;
+					let length = be16(offset + 2)? as usize;
 					if matches!(marker, 0xC0..=0xCF)
 						&& !matches!(marker, 0xC4 | 0xC8 | 0xCC)
 					{
 						break Vec2::new(
-							be16(at + 7)? as f32,
-							be16(at + 5)? as f32,
+							be16(offset + 7)? as f32,
+							be16(offset + 5)? as f32,
 						);
 					}
-					at += 2 + length;
+					offset += 2 + length;
 				}
 			}
 			_ => return None,

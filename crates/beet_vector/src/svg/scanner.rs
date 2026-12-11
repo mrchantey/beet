@@ -96,8 +96,9 @@ impl<'a> Scanner<'a> {
 				.take_while(|byte| byte.is_ascii_digit())
 				.count()
 		};
-		let sign =
-			|at: usize| matches!(bytes.get(at), Some(b'+' | b'-')) as usize;
+		let sign = |index: usize| {
+			matches!(bytes.get(index), Some(b'+' | b'-')) as usize
+		};
 		let mut end = sign(0);
 		let whole = digits(end);
 		end += whole;

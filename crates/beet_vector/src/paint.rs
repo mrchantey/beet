@@ -118,13 +118,13 @@ impl Paint {
 		const OPENINGS: [&str; 2] = ["var(", "color-mix("];
 		let mut resolved = String::with_capacity(text.len());
 		let mut rest = text;
-		while let Some(at) = OPENINGS
+		while let Some(index) = OPENINGS
 			.iter()
 			.filter_map(|opening| rest.find(opening))
 			.min()
 		{
-			resolved.push_str(&rest[..at]);
-			rest = &rest[at..];
+			resolved.push_str(&rest[..index]);
+			rest = &rest[index..];
 			// the paint runs to the bracket closing its first
 			let mut depth = 0usize;
 			let end = rest

@@ -701,16 +701,18 @@ impl<'a> Walk<'a> {
 		&mut self,
 		value: &Value,
 		schema: &ValueSchema,
-		at: &str,
+		field_path: &str,
 	) {
 		match (schema, value) {
 			(ValueSchema::Optional(inner), value) => {
-				self.complete_value(value, inner, at)
+				self.complete_value(value, inner, field_path)
 			}
 			(ValueSchema::Struct(schema), Value::Map(map)) => {
 				for field in &schema.fields {
-					let path =
-						format!("{at}.{}", field_name_ext::flag(&field.key));
+					let path = format!(
+						"{field_path}.{}",
+						field_name_ext::flag(&field.key)
+					);
 					match map.0.get(field.key.as_str()) {
 						None if field.required => self.issues.push(
 							ParamIssue::new(&path, ParamProblem::Missing),
@@ -724,7 +726,7 @@ impl<'a> Walk<'a> {
 			}
 			(ValueSchema::List(list), Value::List(items)) => {
 				for item in items {
-					self.complete_value(item, &list.item, at);
+					self.complete_value(item, &list.item, field_path);
 				}
 			}
 			_ => {}

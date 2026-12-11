@@ -65,20 +65,20 @@ impl CaptureWorker {
 	/// Whether the microphone is muted.
 	pub fn muted(&self) -> bool { self.muted }
 
-	/// Mute or open the microphone for audio captured from `at` on, the
+	/// Mute or open the microphone for audio captured from `since` on, the
 	/// instant it was asked, so what was captured before it keeps the state
 	/// it was captured in.
-	pub fn set_muted(&mut self, muted: bool, at: Instant) {
+	pub fn set_muted(&mut self, muted: bool, since: Instant) {
 		if self.muted != muted {
 			self.muted = muted;
-			self.since = Some(at);
+			self.since = Some(since);
 		}
 	}
 
-	/// Whether audio captured at `at` is muted.
-	fn muted_at(&self, at: Instant) -> bool {
+	/// Whether audio captured at `captured` is muted.
+	fn muted_at(&self, captured: Instant) -> bool {
 		match self.since {
-			Some(since) if at < since => !self.muted,
+			Some(since) if captured < since => !self.muted,
 			_ => self.muted,
 		}
 	}
@@ -90,7 +90,7 @@ impl CaptureWorker {
 	/// Errors when resampling or the canceller fails.
 	pub fn render(&mut self, frame: AudioFrame) -> Result {
 		let now = Instant::now();
-		self.render_lead = frame.at.saturating_duration_since(now);
+		self.render_lead = frame.start.saturating_duration_since(now);
 		let frame = self.render.process_frame(frame)?;
 		self.echo.render(&frame.samples)
 	}
@@ -103,7 +103,7 @@ impl CaptureWorker {
 	/// Errors when resampling, the canceller or encoding fails.
 	pub fn capture(&mut self, frame: AudioFrame) -> Result<Vec<OpusPacket>> {
 		if let Some(end) = self.capture_end
-			&& frame.at.saturating_duration_since(end) > GAP_TOLERANCE
+			&& frame.start.saturating_duration_since(end) > GAP_TOLERANCE
 		{
 			self.capture.reset();
 			self.encoder.reset();
@@ -112,13 +112,13 @@ impl CaptureWorker {
 		let frame = self.capture.process_frame(frame)?;
 		// the canceller keeps converging while muted, so opening the
 		// microphone starts from a cancelled echo
-		let age = Instant::now().saturating_duration_since(frame.at);
+		let age = Instant::now().saturating_duration_since(frame.start);
 		self.echo.set_delay(age + self.render_lead)?;
 		let samples = self.echo.capture(&frame.samples)?;
 		// the canceller holds a partial block, so the output trails the input
 		let held = AudioFormat::VOICE.frames_duration(samples.len());
-		let at = frame.end().checked_sub(held).unwrap_or(frame.at);
-		let muted = self.muted_at(at);
+		let start = frame.end().checked_sub(held).unwrap_or(frame.start);
+		let muted = self.muted_at(start);
 		if self.muting != muted {
 			// what was half encoded across the change is dropped
 			self.muting = muted;
@@ -130,12 +130,15 @@ impl CaptureWorker {
 			let mut packets = Vec::new();
 			while self.muted_samples >= OpusPacket::SAMPLES {
 				self.muted_samples -= OpusPacket::SAMPLES;
-				packets.push(self.encoder.silence(at)?);
+				packets.push(self.encoder.silence(start)?);
 			}
 			return packets.xok();
 		}
-		self.encoder
-			.encode(&AudioFrame::new(AudioFormat::VOICE, samples, at))
+		self.encoder.encode(&AudioFrame::new(
+			AudioFormat::VOICE,
+			samples,
+			start,
+		))
 	}
 
 	/// Drain what `output` has rendered and `input` has captured, without

@@ -887,16 +887,16 @@ mod test {
 	fn coerces_list_to_struct_fields() {
 		#[derive(Reflect, PartialEq, Debug)]
 		struct Polygon {
-			at: Vec2,
+			origin: Vec2,
 			points: Vec<Vec2>,
 		}
 		let number = |number| DataLiteral::Scalar(Value::Float(number));
 		let point = |x, y| DataLiteral::List(vec![number(x), number(y)]);
-		let polygon = |at| {
+		let polygon = |origin| {
 			DataLiteral::Enum(NamedLiteral {
 				name: "Polygon".into(),
 				fields: NamedFields::Struct(vec![
-					("at".into(), at),
+					("origin".into(), origin),
 					(
 						"points".into(),
 						DataLiteral::List(vec![point(0., 1.), point(2., 3.)]),
@@ -905,7 +905,7 @@ mod test {
 			})
 		};
 		resolve::<Polygon>(polygon(point(4., 5.))).xpect_eq(Polygon {
-			at: Vec2::new(4., 5.),
+			origin: Vec2::new(4., 5.),
 			points: vec![Vec2::new(0., 1.), Vec2::new(2., 3.)],
 		});
 		resolve_err::<Polygon>(polygon(DataLiteral::List(vec![number(1.)])))

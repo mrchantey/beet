@@ -573,7 +573,7 @@ impl MailDomainBlock {
 			let declared = topics
 				.iter()
 				.filter(|(topic, _)| {
-					scopes.get_entity(*topic).is_ok_and(|it| it == root)
+					scopes.get_entity(*topic).is_ok_and(|scope| scope == root)
 				})
 				.map(|(_, topic)| topic.clone())
 				.collect::<Vec<_>>();
@@ -1352,7 +1352,7 @@ mod tests {
 		let json = build_config(blocks).to_json();
 		let Some(Value::Map(records)) = json
 			.get("resource")
-			.and_then(|it| it.get("cloudflare_dns_record"))
+			.and_then(|scope| scope.get("cloudflare_dns_record"))
 		else {
 			return Vec::new();
 		};

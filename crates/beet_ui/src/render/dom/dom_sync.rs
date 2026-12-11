@@ -197,11 +197,11 @@ fn sync_children(world: &mut World, entity: Entity, target: web_sys::Element) {
 	collect_children(world, &mut renderer, entity, &mut expected);
 	let current = target.child_nodes();
 	for (index, node) in expected.iter().enumerate() {
-		let at = current.item(index as u32);
-		if at.as_ref() == Some(node) {
+		let existing = current.item(index as u32);
+		if existing.as_ref() == Some(node) {
 			continue;
 		}
-		target.insert_before(node, at.as_ref()).ok();
+		target.insert_before(node, existing.as_ref()).ok();
 	}
 	while current.length() as usize > expected.len() {
 		let Some(last) = target.last_child() else {

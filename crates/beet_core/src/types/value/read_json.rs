@@ -30,7 +30,7 @@ impl Value {
 	/// 	.xpect_eq(value!({ "scale": 0.1 }));
 	/// ```
 	pub fn parse_json(text: &str) -> Result<Value> {
-		let mut reader = JsonReader { text, at: 0 };
+		let mut reader = JsonReader { text, offset: 0 };
 		let value = reader.value(0)?;
 		reader.skip_space();
 		match reader.peek() {
@@ -83,7 +83,7 @@ impl JsonError {
 		path: &[FieldSegment],
 		message: impl Into<String>,
 	) -> Option<Self> {
-		JsonReader { text, at: 0 }
+		JsonReader { text, offset: 0 }
 			.locate(path)
 			.ok()
 			.map(|offset| Self::new(text, offset, message))
@@ -93,7 +93,7 @@ impl JsonError {
 /// A position in a JSON text.
 struct JsonReader<'a> {
 	text: &'a str,
-	at: usize,
+	offset: usize,
 }
 
 impl JsonReader<'_> {
@@ -101,23 +101,25 @@ impl JsonReader<'_> {
 	/// the stack: `serde_json`'s own limit.
 	const MAX_DEPTH: usize = 127;
 
-	fn peek(&self) -> Option<u8> { self.text.as_bytes().get(self.at).copied() }
+	fn peek(&self) -> Option<u8> {
+		self.text.as_bytes().get(self.offset).copied()
+	}
 
 	fn next(&mut self) -> Option<u8> {
 		let byte = self.peek()?;
-		self.at += 1;
+		self.offset += 1;
 		Some(byte)
 	}
 
 	fn skip_space(&mut self) {
 		while matches!(self.peek(), Some(b' ' | b'\n' | b'\r' | b'\t')) {
-			self.at += 1;
+			self.offset += 1;
 		}
 	}
 
 	/// The error `message` at this position.
 	fn error(&self, message: &str) -> BevyError {
-		JsonError::new(self.text, self.at, message).into()
+		JsonError::new(self.text, self.offset, message).into()
 	}
 
 	/// The offset of the value `path` leads to from here, stepping over every
@@ -126,11 +128,11 @@ impl JsonReader<'_> {
 	fn locate(&mut self, path: &[FieldSegment]) -> Result<usize> {
 		self.skip_space();
 		let Some((segment, rest)) = path.split_first() else {
-			return self.at.xok();
+			return self.offset.xok();
 		};
 		match (self.peek(), segment) {
 			(Some(b'{'), FieldSegment::ObjectKey(key)) => {
-				self.at += 1;
+				self.offset += 1;
 				loop {
 					self.skip_space();
 					let found = self.string()? == *key;
@@ -146,7 +148,7 @@ impl JsonReader<'_> {
 				}
 			}
 			(Some(b'['), FieldSegment::ArrayIndex(index)) => {
-				self.at += 1;
+				self.offset += 1;
 				for _ in 0..*index {
 					self.value(0)?;
 					self.skip_space();
@@ -160,9 +162,11 @@ impl JsonReader<'_> {
 
 	/// Step past `literal`, else an error naming it.
 	fn expect(&mut self, literal: &str) -> Result {
-		match self.text.as_bytes()[self.at..].starts_with(literal.as_bytes()) {
+		match self.text.as_bytes()[self.offset..]
+			.starts_with(literal.as_bytes())
+		{
 			true => {
-				self.at += literal.len();
+				self.offset += literal.len();
 				Ok(())
 			}
 			false => Err(self.error(&format!("expected `{literal}`"))),
@@ -193,13 +197,13 @@ impl JsonReader<'_> {
 				let mut map = Map::default();
 				self.items(b'}', |reader| {
 					reader.skip_space();
-					let start = reader.at;
+					let start = reader.offset;
 					let key = reader.string()?;
 					reader.skip_space();
 					reader.expect(":")?;
 					let value = reader.value(depth + 1)?;
 					if map.insert(key.clone(), value).is_some() {
-						reader.at = start;
+						reader.offset = start;
 						return Err(reader.error(&format!(
 							"the key `{key}` is named twice"
 						)));
@@ -220,19 +224,19 @@ impl JsonReader<'_> {
 		close: u8,
 		mut item: impl FnMut(&mut Self) -> Result,
 	) -> Result {
-		self.at += 1;
+		self.offset += 1;
 		self.skip_space();
 		if self.peek() == Some(close) {
-			self.at += 1;
+			self.offset += 1;
 			return Ok(());
 		}
 		loop {
 			item(self)?;
 			self.skip_space();
 			match self.peek() {
-				Some(b',') => self.at += 1,
+				Some(b',') => self.offset += 1,
 				Some(byte) if byte == close => {
-					self.at += 1;
+					self.offset += 1;
 					return Ok(());
 				}
 				_ => {
@@ -247,21 +251,21 @@ impl JsonReader<'_> {
 
 	/// Step past any digits, answering how many there were.
 	fn digits(&mut self) -> usize {
-		let start = self.at;
+		let start = self.offset;
 		while matches!(self.peek(), Some(b'0'..=b'9')) {
-			self.at += 1;
+			self.offset += 1;
 		}
-		self.at - start
+		self.offset - start
 	}
 
 	fn number(&mut self) -> Result<Value> {
-		let start = self.at;
+		let start = self.offset;
 		let negative = self.peek() == Some(b'-');
 		if negative {
-			self.at += 1;
+			self.offset += 1;
 		}
 		// the integer accumulates as it is read, `None` once past a `u64`
-		let digits_start = self.at;
+		let digits_start = self.offset;
 		let mut magnitude = Some(0u64);
 		while let Some(byte @ b'0'..=b'9') = self.peek() {
 			magnitude = magnitude
@@ -269,9 +273,9 @@ impl JsonReader<'_> {
 				.and_then(|magnitude| {
 					magnitude.checked_add((byte - b'0') as u64)
 				});
-			self.at += 1;
+			self.offset += 1;
 		}
-		let count = self.at - digits_start;
+		let count = self.offset - digits_start;
 		if count == 0
 			|| (count > 1 && self.text.as_bytes()[digits_start] == b'0')
 		{
@@ -279,17 +283,17 @@ impl JsonReader<'_> {
 		}
 		let mut integer = true;
 		if self.peek() == Some(b'.') {
-			self.at += 1;
+			self.offset += 1;
 			integer = false;
 			if self.digits() == 0 {
 				return Err(self.error("expected a digit after the point"));
 			}
 		}
 		if matches!(self.peek(), Some(b'e' | b'E')) {
-			self.at += 1;
+			self.offset += 1;
 			integer = false;
 			if matches!(self.peek(), Some(b'+' | b'-')) {
-				self.at += 1;
+				self.offset += 1;
 			}
 			if self.digits() == 0 {
 				return Err(self.error("expected an exponent"));
@@ -307,7 +311,7 @@ impl JsonReader<'_> {
 			}
 			_ => {}
 		}
-		match self.text[start..self.at].parse::<f64>() {
+		match self.text[start..self.offset].parse::<f64>() {
 			Ok(float) if float.is_finite() => Value::Float(float).xok(),
 			_ => Err(self.error("number out of range")),
 		}
@@ -315,26 +319,27 @@ impl JsonReader<'_> {
 
 	fn string(&mut self) -> Result<SmolStr> {
 		self.expect("\"")?;
-		let first = self.at;
+		let first = self.offset;
 		let mut out = String::new();
 		loop {
-			let start = self.at;
+			let start = self.offset;
 			// every byte stopped at is ascii, so each slice is whole chars
-			self.at += self.text.as_bytes()[start..]
+			self.offset += self.text.as_bytes()[start..]
 				.iter()
 				.position(|byte| matches!(byte, b'"' | b'\\' | 0x00..=0x1f))
 				.unwrap_or(self.text.len() - start);
 			match self.next() {
 				// no escape, so the text is the string
 				Some(b'"') if start == first => {
-					return SmolStr::from(&self.text[start..self.at - 1]).xok();
+					return SmolStr::from(&self.text[start..self.offset - 1])
+						.xok();
 				}
 				Some(b'"') => {
-					out.push_str(&self.text[start..self.at - 1]);
+					out.push_str(&self.text[start..self.offset - 1]);
 					return SmolStr::from(out).xok();
 				}
 				Some(b'\\') => {
-					out.push_str(&self.text[start..self.at - 1]);
+					out.push_str(&self.text[start..self.offset - 1]);
 					out.push(self.escape()?);
 				}
 				Some(_) => {

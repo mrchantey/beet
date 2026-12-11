@@ -5,7 +5,7 @@
 //! {
 //! 	"duration": "2s",
 //! 	"base": { "leaf/org.beet.vnd.bevytransform#transform.scale": { "value": [0, 0, 1] } },
-//! 	"edits": [{ "at": "1s", "edits": [{ "change": { .. } }] }]
+//! 	"edits": [{ "time": "1s", "edits": [{ "change": { .. } }] }]
 //! }
 //! ```
 use crate::prelude::*;
@@ -40,7 +40,7 @@ enum StoredBase {
 #[derive(Serialize, Deserialize)]
 struct StoredEdits {
 	#[serde(with = "duration_str")]
-	at: Duration,
+	time: Duration,
 	edits: Vec<StoredEdit>,
 }
 
@@ -105,9 +105,9 @@ impl StoredTimeline {
 			edits: timeline
 				.edits()
 				.iter()
-				.map(|(at, edits)| {
+				.map(|(time, edits)| {
 					StoredEdits {
-						at: *at,
+						time: *time,
 						edits: edits
 							.iter()
 							.map(StoredEdit::write)
@@ -132,9 +132,9 @@ impl StoredTimeline {
 			};
 			timeline.insert_base(read_address(&address)?, value);
 		}
-		for StoredEdits { at, edits } in self.edits {
+		for StoredEdits { time, edits } in self.edits {
 			for edit in edits {
-				timeline.push(at, edit.read()?)?;
+				timeline.push(time, edit.read()?)?;
 			}
 		}
 		timeline.extend_to(self.duration);
@@ -292,9 +292,9 @@ mod test {
 			.unwrap()
 			.xpect_eq(Value::str("5.5s"));
 		let edits = value.field("edits").unwrap().as_list().unwrap();
-		edits[0].field("at").unwrap().xpect_eq(Value::str("1.2s"));
+		edits[0].field("time").unwrap().xpect_eq(Value::str("1.2s"));
 		edits[1].xpect_eq(value!({
-			"at": "3s",
+			"time": "3s",
 			"edits": [{"play": {"address": "boop", "duration": "0.25s"}}]
 		}));
 		value
@@ -314,7 +314,7 @@ mod test {
 			value!({
 				"duration": "1s",
 				"base": {},
-				"edits": [{"at": "0s", "edits": [{"change": {
+				"edits": [{"time": "0s", "edits": [{"change": {
 					"address": (address),
 					"from": {"angle": 0.},
 					"to": {"angle": 1.},

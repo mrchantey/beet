@@ -12,7 +12,7 @@ pub struct VideoFrame {
 	/// [`PixelFormat::Jpeg`].
 	pub data: Vec<u8>,
 	/// When it was captured.
-	pub at: Instant,
+	pub captured: Instant,
 }
 
 /// A frame's size and how its pixels are laid out.
@@ -96,7 +96,7 @@ impl PixelFormat {
 }
 
 impl VideoFrame {
-	/// A frame of `data` in `format`, captured at `at`.
+	/// A frame of `data` in `format`, captured at `captured`.
 	///
 	/// ## Errors
 	///
@@ -104,7 +104,7 @@ impl VideoFrame {
 	pub fn new(
 		format: VideoFormat,
 		data: Vec<u8>,
-		at: Instant,
+		captured: Instant,
 	) -> Result<Self> {
 		if let Some(bytes) = format.pixel.bytes_per_pixel() {
 			let expected =
@@ -119,7 +119,12 @@ impl VideoFrame {
 				);
 			}
 		}
-		Self { format, data, at }.xok()
+		Self {
+			format,
+			data,
+			captured,
+		}
+		.xok()
 	}
 
 	/// A frame of an encoded jpeg, its size read from its header.
@@ -127,7 +132,7 @@ impl VideoFrame {
 	/// ## Errors
 	///
 	/// Errors when `data` is not a jpeg with a frame header.
-	pub fn from_jpeg(data: Vec<u8>, at: Instant) -> Result<Self> {
+	pub fn from_jpeg(data: Vec<u8>, captured: Instant) -> Result<Self> {
 		let (width, height) = jpeg_size(&data)?;
 		Self {
 			format: VideoFormat {
@@ -136,7 +141,7 @@ impl VideoFrame {
 				pixel: PixelFormat::Jpeg,
 			},
 			data,
-			at,
+			captured,
 		}
 		.xok()
 	}
@@ -153,7 +158,7 @@ impl VideoFrame {
 				pixel: PixelFormat::Rgb8,
 			},
 			data,
-			at: Instant::now(),
+			captured: Instant::now(),
 		}
 	}
 
@@ -207,7 +212,7 @@ impl VideoFrame {
 						..self.format
 					},
 					data,
-					at: self.at,
+					captured: self.captured,
 				}
 				.xok()
 			}
@@ -226,7 +231,7 @@ impl VideoFrame {
 								pixel: PixelFormat::Rgb8,
 							},
 							image.into_raw(),
-							self.at,
+							self.captured,
 						)
 					} else {
 						bevybail!(

@@ -42,23 +42,17 @@ pub impl Vec3 {
 	}
 	/// Swaps the X and Y components in place.
 	fn swap_xy(&mut self) -> &mut Self {
-		let tmp = self.x;
-		self.x = self.y;
-		self.y = tmp;
+		core::mem::swap(&mut self.x, &mut self.y);
 		self
 	}
 	/// Swaps the X and Z components in place.
 	fn swap_xz(&mut self) -> &mut Self {
-		let tmp = self.x;
-		self.x = self.z;
-		self.z = tmp;
+		core::mem::swap(&mut self.x, &mut self.z);
 		self
 	}
 	/// Swaps the Y and Z components in place.
 	fn swap_yz(&mut self) -> &mut Self {
-		let tmp = self.z;
-		self.z = self.y;
-		self.y = tmp;
+		core::mem::swap(&mut self.z, &mut self.y);
 		self
 	}
 	/// Negates the X component in place.

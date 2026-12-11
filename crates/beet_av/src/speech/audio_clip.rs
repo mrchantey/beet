@@ -114,7 +114,7 @@ impl AudioClip {
 				if #[cfg(feature = "resample")] {
 					let samples = Resampler::new(mono.format.rate, format.rate)?
 						.process_whole(&mono.samples)?;
-					AudioFrame::new(AudioFormat::new(format.rate, 1), samples, mono.at)
+					AudioFrame::new(AudioFormat::new(format.rate, 1), samples, mono.start)
 				} else {
 					bevybail!(
 						"a {} Hz clip plays at {} Hz through beet_av's \
@@ -192,8 +192,8 @@ mod wav {
 				.unwrap_or_default();
 			match id {
 				b"fmt " if body.len() >= 16 => {
-					let read16 = |at: usize| {
-						u16::from_le_bytes([body[at], body[at + 1]])
+					let read16 = |offset: usize| {
+						u16::from_le_bytes([body[offset], body[offset + 1]])
 					};
 					let tag = read16(0);
 					let channels = read16(2);

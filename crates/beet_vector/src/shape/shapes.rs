@@ -238,7 +238,7 @@ impl SvgShape for PathShape {
 	}
 }
 
-/// A line of text set at `at`, an svg `<text>`.
+/// A line of text set at `position`, an svg `<text>`.
 ///
 /// Its optical size is never chosen by the engine, which each chooses by a
 /// different rule, setting one line up to 8% apart.
@@ -250,10 +250,10 @@ pub struct TextShape {
 	/// What is written.
 	pub text: SmolStr,
 	/// Where the line sits, its baseline at y and its anchor at x.
-	pub at: Vec2,
+	pub position: Vec2,
 	/// How tall the letters are, in view units.
 	pub size: f32,
-	/// Which part of the line sits at `at`.
+	/// Which part of the line sits at `position`.
 	pub anchor: TextAnchor,
 	/// The font family, the inherited one where empty.
 	pub font: SmolStr,
@@ -263,7 +263,7 @@ impl Default for TextShape {
 	fn default() -> Self {
 		Self {
 			text: default(),
-			at: Vec2::ZERO,
+			position: Vec2::ZERO,
 			// svg's own, a `medium`
 			size: 16.,
 			anchor: TextAnchor::default(),
@@ -275,8 +275,8 @@ impl Default for TextShape {
 impl SvgShape for TextShape {
 	fn write(&self, element: &mut ShapeElement) {
 		element
-			.set_number("x", self.at.x)
-			.set_number("y", self.at.y)
+			.set_number("x", self.position.x)
+			.set_number("y", self.position.y)
 			.set_number("font-size", self.size);
 		if self.anchor != TextAnchor::Start {
 			element.set("text-anchor", self.anchor.as_str());

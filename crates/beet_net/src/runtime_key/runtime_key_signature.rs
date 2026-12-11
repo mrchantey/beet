@@ -121,7 +121,7 @@ impl RuntimeKeyring {
 		self.sign_at(request, Timestamp::now()).await
 	}
 
-	/// [`sign`](Self::sign) with `created` at `at`, for a caller keeping its
+	/// [`sign`](Self::sign) with `created` at `signed`, for a caller keeping its
 	/// own clock.
 	///
 	/// ## Errors
@@ -129,7 +129,7 @@ impl RuntimeKeyring {
 	pub async fn sign_at(
 		&self,
 		request: Request,
-		at: Timestamp,
+		signed: Timestamp,
 	) -> Result<Request> {
 		let held = self.held().await?;
 		let key = held.signing();
@@ -147,7 +147,7 @@ impl RuntimeKeyring {
 		let nonce = base64::engine::general_purpose::URL_SAFE_NO_PAD
 			.encode(SecureRandom::new()?.bytes::<16>());
 		let signature_params =
-			RuntimeKeySignature::member(key.id(), at.secs(), &nonce)
+			RuntimeKeySignature::member(key.id(), signed.secs(), &nonce)
 				.serialize()?;
 		let base = HttpSignature::request_base(
 			&parts,

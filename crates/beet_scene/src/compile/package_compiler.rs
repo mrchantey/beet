@@ -1194,8 +1194,8 @@ impl PackageCompiler {
 				(key.clone(), Arc::new(dependency.package.body().clone()))
 			})
 			.collect::<BTreeMap<_, _>>();
-		while let Some((at, key, file)) = queue.pop() {
-			if scenes.records.contains_key(&at) {
+		while let Some((hidden_path, key, file)) = queue.pop() {
+			if scenes.records.contains_key(&hidden_path) {
 				continue;
 			}
 			let dependency = &resolved[&key];
@@ -1230,22 +1230,25 @@ impl PackageCompiler {
 						.filter(|target| dependency.package.is_document(target))
 					{
 						Some(target) => {
-							let at = hidden(&key, &target)?;
+							let hidden_path = hidden(&key, &target)?;
 							*named = ValueSchema::Ref(SchemaRef::Document(
-								DocPath::from(at.clone()),
+								DocPath::from(hidden_path.clone()),
 							));
-							queue.push((at, key.clone(), target));
+							queue.push((hidden_path, key.clone(), target));
 						}
 						None => *named = ValueSchema::Any,
 					}
 				}
 				record.insert(&schema)?;
 			}
-			scenes.dependencies.insert(at.clone(), DependencyDocument {
-				file,
-				package: packages[&key].clone(),
-			});
-			scenes.records.insert(at, record);
+			scenes.dependencies.insert(
+				hidden_path.clone(),
+				DependencyDocument {
+					file,
+					package: packages[&key].clone(),
+				},
+			);
+			scenes.records.insert(hidden_path, record);
 		}
 		Ok(())
 	}

@@ -23,32 +23,34 @@ fn jpeg_size(bytes: &[u8]) -> Option<UVec2> {
 	if !bytes.starts_with(&[0xFF, 0xD8]) {
 		return None;
 	}
-	let mut at = 2;
-	while at + 9 <= bytes.len() {
-		if bytes[at] != 0xFF {
+	let mut offset = 2;
+	while offset + 9 <= bytes.len() {
+		if bytes[offset] != 0xFF {
 			return None;
 		}
-		let marker = bytes[at + 1];
+		let marker = bytes[offset + 1];
 		// a fill byte, or a marker standing alone with no length
 		if marker == 0xFF {
-			at += 1;
+			offset += 1;
 			continue;
 		}
 		if matches!(marker, 0x01 | 0xD0..=0xD7) {
-			at += 2;
+			offset += 2;
 			continue;
 		}
 		let length =
-			u16::from_be_bytes([bytes[at + 2], bytes[at + 3]]) as usize;
+			u16::from_be_bytes([bytes[offset + 2], bytes[offset + 3]]) as usize;
 		// every start of frame but the DHT, JPG and DAC markers sharing its range
 		if matches!(marker, 0xC0..=0xCF)
 			&& !matches!(marker, 0xC4 | 0xC8 | 0xCC)
 		{
-			let height = u16::from_be_bytes([bytes[at + 5], bytes[at + 6]]);
-			let width = u16::from_be_bytes([bytes[at + 7], bytes[at + 8]]);
+			let height =
+				u16::from_be_bytes([bytes[offset + 5], bytes[offset + 6]]);
+			let width =
+				u16::from_be_bytes([bytes[offset + 7], bytes[offset + 8]]);
 			return Some(UVec2::new(width as u32, height as u32));
 		}
-		at += 2 + length;
+		offset += 2 + length;
 	}
 	None
 }

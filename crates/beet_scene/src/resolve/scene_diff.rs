@@ -581,7 +581,7 @@ mod test {
 			paths
 		}
 
-		fn at(&mut self, path: &[usize]) -> &mut Node {
+		fn node(&mut self, path: &[usize]) -> &mut Node {
 			path.iter()
 				.fold(self, |node, index| &mut node.children[*index])
 		}
@@ -640,11 +640,11 @@ mod test {
 		let before = page();
 		let mut after = page();
 		after
-			.at(&[0])
+			.node(&[0])
 			.components
 			.insert(TINT, value!({ "hue": 2, "rows": [1, 2] }));
-		after.at(&[2]).components.insert(MARK, value!({ "n": 1 }));
-		after.at(&[1, 0]).components.remove(MARK);
+		after.node(&[2]).components.insert(MARK, value!({ "n": 1 }));
+		after.node(&[1, 0]).components.remove(MARK);
 		let diff = SceneDiff::new(
 			&before.body(value!({ THEME: { "hue": 1 } })),
 			&after.body(value!({ THEME: { "hue": 2 } })),
@@ -665,10 +665,10 @@ mod test {
 		let before = page();
 		let mut after = page();
 		// li.2 moves under the root, p.0 goes, a minted item lands first
-		let moved = after.at(&[1]).children.remove(2);
+		let moved = after.node(&[1]).children.remove(2);
 		after.children.push(moved);
 		after.children.remove(2);
-		after.at(&[1]).children.insert(
+		after.node(&[1]).children.insert(
 			0,
 			Node::new("0/ul.0/+3lf2a7kq3xc2a", value!({ MARK: { "n": 9 } })),
 		);
@@ -684,7 +684,7 @@ mod test {
 	fn reads_a_reorder_as_moves() {
 		let before = page();
 		let mut after = page();
-		after.at(&[1]).children.rotate_left(1);
+		after.node(&[1]).children.rotate_left(1);
 		let diff = diff(&before, &after);
 		described(&diff).xpect_eq(vec![
 			"moved `0/ul.0/li.0` among its siblings".to_string(),
@@ -701,7 +701,7 @@ mod test {
 		let before = page();
 		let mut after = page();
 		after
-			.at(&[0])
+			.node(&[0])
 			.components
 			.insert(TINT, value!({ "hue": 1, "rows": [3] }));
 		let diff = diff(&before, &after);
@@ -716,9 +716,12 @@ mod test {
 	fn reports_what_no_patch_spells() {
 		let before = page();
 		let mut after = page();
-		after.at(&[0]).components.insert(TINT, value!({ "hue": 1 }));
+		after
+			.node(&[0])
+			.components
+			.insert(TINT, value!({ "hue": 1 }));
 		after.children.push(Node::new("0/p.1", value!({})));
-		after.at(&[2]).components.insert("Spinner", value!({}));
+		after.node(&[2]).components.insert("Spinner", value!({}));
 		let reasons = diff(&before, &after)
 			.patches("main.bsx")
 			.unspellable
@@ -753,25 +756,25 @@ mod test {
 		let value = choices.next(100) as i64;
 		match choices.next(7) {
 			0 => {
-				tree.at(&path)
+				tree.node(&path)
 					.components
 					.insert(TINT, value!({ "hue": value, "rows": [value] }));
 			}
 			1 => {
-				tree.at(&path)
+				tree.node(&path)
 					.components
 					.insert(MARK, value!({ "n": value }));
 			}
 			2 => {
-				tree.at(&path).components.remove(MARK);
+				tree.node(&path).components.remove(MARK);
 			}
 			3 if !path.is_empty() => {
 				let (index, parent) = path.split_last().unwrap();
-				tree.at(parent).children.remove(*index);
+				tree.node(parent).children.remove(*index);
 			}
 			4 => {
 				*minted += 1;
-				let node = tree.at(&path);
+				let node = tree.node(&path);
 				let child = Node::new(
 					&format!("{}/+{}", node.key, Tid::from_parts(*minted, 0)),
 					value!({ MARK: { "n": value } }),
@@ -781,19 +784,19 @@ mod test {
 			}
 			// a minted key names its parent, so only an authored one moves
 			5 if !path.is_empty()
-				&& !tree.at(&path).key.as_str().contains("/+") =>
+				&& !tree.node(&path).key.as_str().contains("/+") =>
 			{
 				let (index, parent) = path.split_last().unwrap();
-				let moved = tree.at(parent).children.remove(*index);
+				let moved = tree.node(parent).children.remove(*index);
 				// a new parent outside what moved
 				let targets = tree.paths();
 				let target = targets[choices.next(targets.len())].clone();
-				let node = tree.at(&target);
+				let node = tree.node(&target);
 				let index = choices.next(node.children.len() + 1);
 				node.children.insert(index, moved);
 			}
 			_ => {
-				let node = tree.at(&path);
+				let node = tree.node(&path);
 				if node.children.len() > 1 {
 					let (first, second) = (
 						choices.next(node.children.len()),

@@ -117,7 +117,8 @@ impl Timestamp {
 		}
 		// the offset sign is the last `+` or `-` after the `T`
 		let time_at = text.find('T')?;
-		let sign_at = text.rfind(['+', '-']).filter(|at| *at > time_at)?;
+		let sign_at =
+			text.rfind(['+', '-']).filter(|index| *index > time_at)?;
 		let (hours, minutes) = text[sign_at + 1..].split_once(':')?;
 		let offset = hours.parse::<i64>().ok()? * 3600
 			+ minutes.parse::<i64>().ok()? * 60;

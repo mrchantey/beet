@@ -147,7 +147,7 @@ impl Probe {
 			let start = Instant::now();
 			while start.elapsed() < duration {
 				let frame = probe.next().await.unwrap().unwrap();
-				started.get_or_insert(frame.at);
+				started.get_or_insert(frame.start);
 				samples.extend(frame.samples);
 			}
 			(samples, started.unwrap_or(start))

@@ -1101,7 +1101,7 @@ mod test {
 		again.contains(&"create".to_string()).xpect_true();
 	}
 
-	/// A compacting spoken agent past its `at` compacts before it answers,
+	/// A compacting spoken agent past its `threshold` compacts before it answers,
 	/// tells the person it is reconnecting, and reconnects primed from the
 	/// summary, no summarised post in any item of the new connection.
 	#[beet_core::test]
@@ -1113,7 +1113,7 @@ mod test {
 			&[("Fixed.bsx", crate::types::compact::test::FIXED)],
 			&chat_with(
 				1,
-				r#"(MockPostStreamer, RealtimeStreamer, Compact{template:Document("Fixed.bsx"), at:200, keep:60})"#,
+				r#"(MockPostStreamer, RealtimeStreamer, Compact{template:Document("Fixed.bsx"), threshold:200, keep:60})"#,
 				"",
 			),
 			MockRealtime::with_script([

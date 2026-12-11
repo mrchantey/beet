@@ -575,7 +575,9 @@ impl StalwartBlock {
 				cold_stores
 					.iter()
 					.filter(|(store, _)| {
-						scopes.get_entity(*store).is_ok_and(|it| it == root)
+						scopes
+							.get_entity(*store)
+							.is_ok_and(|scope| scope == root)
 					})
 					.map(|(_, store)| store),
 			);
@@ -584,7 +586,7 @@ impl StalwartBlock {
 			let relayed = domains
 				.iter()
 				.filter(|(domain, _)| {
-					scopes.get_entity(*domain).is_ok_and(|it| it == root)
+					scopes.get_entity(*domain).is_ok_and(|scope| scope == root)
 				})
 				.map(|(domain, block)| {
 					relays

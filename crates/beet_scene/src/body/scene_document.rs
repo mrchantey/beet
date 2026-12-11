@@ -983,12 +983,12 @@ mod test {
 	}
 
 	/// The live entity at `key` in the instance at `site`.
-	fn entity(world: &World, site: Entity, at: &str) -> Entity {
+	fn entity(world: &World, site: Entity, key_path: &str) -> Entity {
 		world
 			.get::<Activation>(site)
 			.unwrap()
 			.keys
-			.world(&key(at))
+			.world(&key(key_path))
 			.unwrap()
 	}
 

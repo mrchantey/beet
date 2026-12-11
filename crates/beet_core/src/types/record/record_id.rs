@@ -22,7 +22,7 @@ pub enum RecordId {
 		scene: DocPath,
 		/// The chain of keys down to it, each after the first entering the
 		/// document an instance shows.
-		at: Vec<EntityKey>,
+		place: Vec<EntityKey>,
 	},
 }
 
@@ -32,9 +32,9 @@ impl RecordId {
 		Self::Named { collection, key }
 	}
 
-	/// The inline record at `at` of `scene`.
-	pub fn inline(scene: DocPath, at: Vec<EntityKey>) -> Self {
-		Self::Inline { scene, at }
+	/// The inline record at `place` in `scene`.
+	pub fn inline(scene: DocPath, place: Vec<EntityKey>) -> Self {
+		Self::Inline { scene, place }
 	}
 
 	/// The record [`Display`](core::fmt::Display) wrote: `collection/key` for
@@ -77,9 +77,9 @@ impl RecordId {
 	pub fn target(&self) -> Option<SceneAddress> {
 		match self {
 			Self::Named { .. } => None,
-			Self::Inline { scene, at } => {
+			Self::Inline { scene, place } => {
 				SceneAddress::of_component(Record::inline_def())
-					.with_place(at.iter().cloned())
+					.with_place(place.iter().cloned())
 					.with_scene(scene.clone())
 					.xsome()
 			}

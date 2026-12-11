@@ -1768,8 +1768,10 @@ impl AwsDeployPolicy {
 	/// A policy document as IAM answers it, its `%XX` escapes decoded.
 	fn decode_document(encoded: &str) -> String {
 		let bytes = encoded.as_bytes();
-		let hex = |at: usize| {
-			bytes.get(at).and_then(|byte| (*byte as char).to_digit(16))
+		let hex = |index: usize| {
+			bytes
+				.get(index)
+				.and_then(|byte| (*byte as char).to_digit(16))
 		};
 		let mut decoded = Vec::with_capacity(bytes.len());
 		let mut index = 0;

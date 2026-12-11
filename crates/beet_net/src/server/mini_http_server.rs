@@ -211,12 +211,12 @@ where
 		let mut total_read = buf.len() - body_start;
 		while total_read < content_length {
 			let want = (content_length - total_read).min(BODY_READ_CHUNK);
-			let at = buf.len();
+			let filled = buf.len();
 			// `truncate` keeps the capacity, so a steady stream re-uses this
 			// grow rather than reallocating per chunk
-			buf.resize(at + want, 0);
-			let read_count = stream.read(&mut buf[at..]).await?;
-			buf.truncate(at + read_count);
+			buf.resize(filled + want, 0);
+			let read_count = stream.read(&mut buf[filled..]).await?;
+			buf.truncate(filled + read_count);
 			if read_count == 0 {
 				break;
 			}

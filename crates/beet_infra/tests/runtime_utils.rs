@@ -240,10 +240,10 @@ pub async fn lifecycle<B: Bundle, S: Bundle>(
 	url: impl Fn(&str) -> String,
 ) {
 	init_logger();
-	let ctx = TestDeploy::new(name);
-	ctx.cleanup(block()).await;
+	let test_deploy = TestDeploy::new(name);
+	test_deploy.cleanup(block()).await;
 	let live = async |marker: &str| {
-		let project = ctx.project(block()).await.unwrap();
+		let project = test_deploy.project(block()).await.unwrap();
 		let address = project.output(output).await.unwrap();
 		verify_live(&url(&address), marker, 40, 10).await.unwrap();
 		address
@@ -252,30 +252,34 @@ pub async fn lifecycle<B: Bundle, S: Bundle>(
 	for (version, marker) in [("1.0.0", MARKER_V1), ("1.1.0", MARKER_V2)] {
 		info!("deploying {version}");
 		package.write(version, marker);
-		ctx.run(block(), deploy(&package.path)).await.unwrap();
-		ctx.verify_served(version).await.unwrap();
+		test_deploy
+			.run(block(), deploy(&package.path))
+			.await
+			.unwrap();
+		test_deploy.verify_served(version).await.unwrap();
 		live(marker).await;
 	}
 
 	info!("rolling back");
-	ctx.verb(block(), Rollback).await.unwrap();
-	ctx.verify_served("1.0.0").await.unwrap();
+	test_deploy.verb(block(), Rollback).await.unwrap();
+	test_deploy.verify_served("1.0.0").await.unwrap();
 	live(MARKER_V1).await;
 
 	info!("rolling forward");
-	ctx.verb(block(), Rollforward).await.unwrap();
-	ctx.verify_served("1.1.0").await.unwrap();
+	test_deploy.verb(block(), Rollforward).await.unwrap();
+	test_deploy.verify_served("1.1.0").await.unwrap();
 	let address = live(MARKER_V2).await;
 
 	info!("destroying");
-	ctx.project(block())
+	test_deploy
+		.project(block())
 		.await
 		.unwrap()
 		.tofu_destroy(false)
 		.await
 		.unwrap();
 	verify_dead(&url(&address), 30, 10, 10).await.unwrap();
-	ctx.cleanup(block()).await;
+	test_deploy.cleanup(block()).await;
 }
 
 /// Tear down whatever a failed lifecycle of `name` left standing, its stack

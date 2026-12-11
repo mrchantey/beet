@@ -340,8 +340,8 @@ pub(crate) fn trait_wrapper_info(
 /// Extract trait bounds from a `dyn Trait` type for use in `impl` position.
 /// Strips the `dyn` keyword, ie `dyn Handler + Send` becomes `Handler + Send`.
 pub(crate) fn trait_bounds_tokens(ty: &Type) -> Option<TokenStream> {
-	if let Type::TraitObject(obj) = ty {
-		let bounds = &obj.bounds;
+	if let Type::TraitObject(trait_object) = ty {
+		let bounds = &trait_object.bounds;
 		Some(quote! { #bounds })
 	} else {
 		None

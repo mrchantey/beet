@@ -167,18 +167,19 @@ impl JsonWriter {
 	/// `uint` in decimal, without the formatting machinery.
 	fn uint(&mut self, mut uint: u64) {
 		let mut digits = [0u8; 20];
-		let mut at = digits.len();
+		let mut start = digits.len();
 		loop {
-			at -= 1;
-			digits[at] = b'0' + (uint % 10) as u8;
+			start -= 1;
+			digits[start] = b'0' + (uint % 10) as u8;
 			uint /= 10;
 			if uint == 0 {
 				break;
 			}
 		}
 		// ascii digits, always utf8
-		self.out
-			.push_str(core::str::from_utf8(&digits[at..]).unwrap_or_default());
+		self.out.push_str(
+			core::str::from_utf8(&digits[start..]).unwrap_or_default(),
+		);
 	}
 
 	/// `text` as a string literal, quotes included.

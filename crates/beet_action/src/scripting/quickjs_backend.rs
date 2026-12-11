@@ -104,7 +104,7 @@ impl BoundedRuntime {
 	/// expects.
 	fn settle<'js>(
 		&self,
-		ctx: &Ctx<'js>,
+		cx: &Ctx<'js>,
 		value: JsValue<'js>,
 	) -> Result<JsValue<'js>> {
 		let Some(promise) = value.as_promise() else {
@@ -112,12 +112,12 @@ impl BoundedRuntime {
 		};
 		loop {
 			if let Some(result) = promise.result::<JsValue>() {
-				return result.catch(ctx).map_err(|err| self.error(err));
+				return result.catch(cx).map_err(|err| self.error(err));
 			}
 			if self.expired() {
 				return Err(self.error("awaiting the returned promise"));
 			}
-			if !ctx.execute_pending_job() {
+			if !cx.execute_pending_job() {
 				return Err(bevyhow!(
 					"quickjs: the returned promise can never settle: the job queue \
 ran dry while it was still pending"
@@ -139,8 +139,8 @@ ran dry while it was still pending"
 		&self,
 		queue: &alloc::rc::Rc<core::cell::RefCell<Vec<String>>>,
 	) -> Result<Pumped> {
-		self.context.with(|ctx| {
-			self.drain_jobs(&ctx)?;
+		self.context.with(|cx| {
+			self.drain_jobs(&cx)?;
 			if self.expired() {
 				return Err(self.error("serving the world bridge"));
 			}
@@ -148,7 +148,7 @@ ran dry while it was still pending"
 			if !calls.is_empty() {
 				return Pumped::Calls(calls).xok();
 			}
-			ctx.globals()
+			cx.globals()
 				.get::<_, Option<String>>("__world_done")
 				.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?
 				.map(Pumped::Done)
@@ -168,12 +168,12 @@ queue ran dry while it was still pending"
 		let reply = json_ext::to_string(reply).map_err(|err| {
 			bevyhow!("quickjs: failed to encode world reply: {err}")
 		})?;
-		self.context.with(|ctx| {
-			ctx.globals()
+		self.context.with(|cx| {
+			cx.globals()
 				.get::<_, Function>("__world_reply")
 				.map_err(|err| bevyhow!("quickjs: world shim: {err}"))?
-				.call::<_, ()>((ctx.json_parse(reply)?,))
-				.catch(&ctx)
+				.call::<_, ()>((cx.json_parse(reply)?,))
+				.catch(&cx)
 				.map_err(|err| self.error(err))
 		})
 	}
@@ -182,8 +182,8 @@ queue ran dry while it was still pending"
 	/// completion, stopping if the deadline passes (a script that endlessly
 	/// re-queues would otherwise spin here forever, each individual job finishing
 	/// too quickly for the interrupt handler to see).
-	fn drain_jobs(&self, ctx: &Ctx) -> Result<()> {
-		while ctx.execute_pending_job() {
+	fn drain_jobs(&self, cx: &Ctx) -> Result<()> {
+		while cx.execute_pending_job() {
 			if self.expired() {
 				return Err(self.error("job queue"));
 			}
@@ -289,31 +289,31 @@ where
 	// settles its promise here and yields the value; a bridged one hands the
 	// promise to the pump and yields `None`, since the pump is what records how
 	// it settled.
-	let settled = bounded.context.with(|ctx| -> Result<Option<String>> {
-		install_prelude(&ctx, &input, config, sink)?;
+	let settled = bounded.context.with(|cx| -> Result<Option<String>> {
+		install_prelude(&cx, &input, config, sink)?;
 		if bridge.is_some() {
-			install_bridge(&ctx, &queue)?;
+			install_bridge(&cx, &queue)?;
 		}
-		let output = ctx
+		let output = cx
 			.eval::<JsValue, _>(source)
-			.catch(&ctx)
+			.catch(&cx)
 			.map_err(|err| bounded.error(err))?;
 		if bridge.is_some() {
-			return ctx
+			return cx
 				.globals()
 				.get::<_, Function>("__world_begin")
 				.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?
 				.call::<_, ()>((output,))
-				.catch(&ctx)
+				.catch(&cx)
 				.map_err(|err| bounded.error(err))
 				.map(|_| None);
 		}
 		// settle the returned promise, then drain what is left, so trailing
 		// microtasks get to run.
-		let output = bounded.settle(&ctx, output)?;
-		bounded.drain_jobs(&ctx)?;
-		ctx.json_stringify(output)
-			.catch(&ctx)
+		let output = bounded.settle(&cx, output)?;
+		bounded.drain_jobs(&cx)?;
+		cx.json_stringify(output)
+			.catch(&cx)
 			.map_err(|err| bounded.error(err))?
 			.map(|output| output.to_string())
 			.transpose()
@@ -335,23 +335,23 @@ where
 /// Bind the host half of the world bridge: the sink the shim sends calls
 /// through, then the pump and the shim that use it.
 fn install_bridge(
-	ctx: &Ctx<'_>,
+	cx: &Ctx<'_>,
 	queue: &Rc<RefCell<Vec<String>>>,
 ) -> Result<()> {
 	let sender = queue.clone();
 	let send = Function::new(
-		ctx.clone(),
+		cx.clone(),
 		MutFn::new(move |json: String| sender.borrow_mut().push(json)),
 	)
 	.map_err(|err| bevyhow!("quickjs: bind world sink: {err}"))?;
-	ctx.globals()
+	cx.globals()
 		.set("__world_send_json", send)
 		.map_err(|err| bevyhow!("quickjs: bind world send: {err}"))?;
-	ctx.eval::<JsValue, _>(WORLD_PUMP)
-		.catch(ctx)
+	cx.eval::<JsValue, _>(WORLD_PUMP)
+		.catch(cx)
 		.map_err(|err| bevyhow!("quickjs: world pump: {err}"))?;
-	ctx.eval::<JsValue, _>(WORLD_SHIM)
-		.catch(ctx)
+	cx.eval::<JsValue, _>(WORLD_SHIM)
+		.catch(cx)
 		.map_err(|err| bevyhow!("quickjs: world shim: {err}"))
 		.map(|_| ())
 }
@@ -402,7 +402,7 @@ async fn drive_bridge(
 /// The engine has no ambient `console` of its own, so withholding it is simply
 /// not installing it: the script reaches for a global that is not there.
 fn install_prelude<Sink>(
-	ctx: &Ctx<'_>,
+	cx: &Ctx<'_>,
 	input: &str,
 	config: &ScriptConfig,
 	sink: Sink,
@@ -410,10 +410,10 @@ fn install_prelude<Sink>(
 where
 	Sink: 'static + FnMut(ConsoleStream, &str),
 {
-	let globals = ctx.globals();
+	let globals = cx.globals();
 	// bind `input` by parsing the JSON encoding into a live value.
 	globals
-		.set("input", ctx.json_parse(input)?)
+		.set("input", cx.json_parse(input)?)
 		.map_err(|err| bevyhow!("quickjs: failed to bind input: {err}"))?;
 	if !config.console {
 		return Ok(());
@@ -424,7 +424,7 @@ where
 	// immediately, so output streams as the script runs.
 	let mut sink = sink;
 	let write = Function::new(
-		ctx.clone(),
+		cx.clone(),
 		MutFn::new(move |stream: i32, msg: String| {
 			let stream = match stream {
 				1 => ConsoleStream::Stderr,
@@ -440,8 +440,8 @@ where
 
 	// install the streaming `console`. It evals to a discarded `Value`, so a
 	// no-value statement never errors.
-	ctx.eval::<JsValue, _>(CONSOLE_PRELUDE)
-		.catch(ctx)
+	cx.eval::<JsValue, _>(CONSOLE_PRELUDE)
+		.catch(cx)
 		.map_err(|err| bevyhow!("quickjs: console prelude: {err}"))
 		.map(|_| ())
 }

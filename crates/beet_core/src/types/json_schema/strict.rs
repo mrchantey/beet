@@ -43,11 +43,11 @@ fn fits_strict_mode(value: &Value) -> bool {
 }
 
 fn sanitize_value_for_strict_mode(value: &mut Value) {
-	let Value::Map(obj) = value else { return };
+	let Value::Map(map) = value else { return };
 
 	// recurse into nested schemas
 	for key in ["properties", "items", "prefixItems", "$defs"] {
-		if let Some(nested) = obj.get_mut(key) {
+		if let Some(nested) = map.get_mut(key) {
 			match nested {
 				Value::Map(map) => {
 					for val in map.values_mut() {
@@ -65,13 +65,13 @@ fn sanitize_value_for_strict_mode(value: &mut Value) {
 	}
 
 	// convert oneOf to anyOf (OpenAI strict mode forbids oneOf)
-	if let Some(one_of) = obj.remove("oneOf") {
-		obj.insert("anyOf", one_of);
+	if let Some(one_of) = map.remove("oneOf") {
+		map.insert("anyOf", one_of);
 	}
 
 	// recurse into anyOf / allOf variants
 	for key in ["anyOf", "allOf"] {
-		if let Some(Value::List(arr)) = obj.get_mut(key) {
+		if let Some(Value::List(arr)) = map.get_mut(key) {
 			for val in arr.iter_mut() {
 				sanitize_value_for_strict_mode(val);
 			}
@@ -79,18 +79,18 @@ fn sanitize_value_for_strict_mode(value: &mut Value) {
 	}
 
 	// ensure all properties are required (OpenAI strict mode requirement)
-	if let Some(Value::Map(props)) = obj.get("properties").ok().cloned() {
+	if let Some(Value::Map(props)) = map.get("properties").ok().cloned() {
 		let all_keys: Vec<Value> =
 			props.keys().map(|k| Value::Str(k.clone())).collect();
 		if !all_keys.is_empty() {
-			obj.insert("required", all_keys);
+			map.insert("required", all_keys);
 		}
 	}
 
 	// add additionalProperties: false to objects without it
-	if obj.get("type").and_then(|t| t.as_str()).ok() == Some("object") {
-		if !obj.contains_key("additionalProperties") {
-			obj.insert("additionalProperties", false);
+	if map.get("type").and_then(|t| t.as_str()).ok() == Some("object") {
+		if !map.contains_key("additionalProperties") {
+			map.insert("additionalProperties", false);
 		}
 	}
 }

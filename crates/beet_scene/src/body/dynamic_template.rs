@@ -459,9 +459,11 @@ fn settle_props(
 		.copied()
 		.filter(|entity| {
 			world.get_entity(*entity).is_ok_and(|entity| {
-				let field = entity.get::<FieldRef>().map(|it| &it.record);
-				let source =
-					entity.get::<SourceFieldRef>().map(|it| &it.record);
+				let field =
+					entity.get::<FieldRef>().map(|field_ref| &field_ref.record);
+				let source = entity
+					.get::<SourceFieldRef>()
+					.map(|field_ref| &field_ref.record);
 				[field, source].contains(&Some(&RecordPath::Props))
 			})
 		})

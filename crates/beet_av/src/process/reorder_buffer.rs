@@ -71,7 +71,7 @@ impl ReorderBuffer {
 			self.next = Some(next.wrapping_add(nearest));
 			return self.pop(now);
 		}
-		let oldest = self.held.values().map(|(_, at)| *at).min()?;
+		let oldest = self.held.values().map(|(_, start)| *start).min()?;
 		if self.held.len() >= self.depth
 			|| now.saturating_duration_since(oldest) >= self.latency
 		{

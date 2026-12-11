@@ -755,7 +755,7 @@ mod test {
 		let text = world
 			.spawn(TextShape {
 				text: "beets".into(),
-				at: Vec2::new(1., 2.),
+				position: Vec2::new(1., 2.),
 				size: 0.5,
 				anchor: TextAnchor::Middle,
 				font: "Inter".into(),

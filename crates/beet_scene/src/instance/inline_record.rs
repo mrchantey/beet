@@ -326,13 +326,13 @@ impl RecordOrphans {
 	/// returned.
 	fn report(world: &mut World, scene: &DocPath, stored: Vec<RecordId>) {
 		for id in stored {
-			let RecordId::Inline { scene: doc, at } = &id else {
+			let RecordId::Inline { scene: doc, place } = &id else {
 				continue;
 			};
 			if doc != scene {
 				continue;
 			}
-			let state = PlaceState::of(world, scene, at);
+			let state = PlaceState::of(world, scene, place);
 			let mut orphans = world.resource_mut::<Self>();
 			let listed = orphans.found.contains(&id);
 			match state {

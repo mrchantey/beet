@@ -1082,8 +1082,8 @@ mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn an_entry_file_roots_its_package() {
-		let tmp = TempDir::new().unwrap();
-		let entry_dir = tmp.path().join("app");
+		let temp = TempDir::new().unwrap();
+		let entry_dir = temp.path().join("app");
 		fs_ext::create_dir_all(&entry_dir).unwrap();
 		fs_ext::write(entry_dir.join("main.bsx"), "<Router/>").unwrap();
 		let resolved =

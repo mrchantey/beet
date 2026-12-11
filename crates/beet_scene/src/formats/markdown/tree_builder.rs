@@ -889,10 +889,10 @@ impl<'a> MdTreeBuilder<'a> {
 		let value = ValueExpr::parse_within(self.text, range.clone()).map_err(
 			|error| {
 				// named whole, at the place within it
-				let (at, error) = SourceError::split(error);
+				let (offset, error) = SourceError::split(error);
 				SourceError::at(
 					bevyhow!("in `{{{expr}}}`: {error}"),
-					at.map_or(range.start, |at| at as usize),
+					offset.map_or(range.start, |offset| offset as usize),
 				)
 			},
 		)?;

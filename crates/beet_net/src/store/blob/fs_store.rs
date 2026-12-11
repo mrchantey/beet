@@ -581,11 +581,11 @@ mod test {
 	#[cfg(not(target_arch = "wasm32"))]
 	#[beet_core::test]
 	async fn rebases_above_its_root() {
-		let tmp = TempDir::new_ws().unwrap();
-		let entry_dir = tmp.join("a/b");
+		let temp = TempDir::new_ws().unwrap();
+		let entry_dir = temp.join("a/b");
 		fs_ext::create_dir_all(&entry_dir).unwrap();
 		fs_ext::write(entry_dir.join("main.bsx"), "<Router/>").unwrap();
-		fs_ext::write(tmp.join("shared.txt"), "shared").unwrap();
+		fs_ext::write(temp.join("shared.txt"), "shared").unwrap();
 		let store = BlobStore::new(FsStore::new(entry_dir));
 		let (rebased, entry_name) =
 			store.rebase_at("main.bsx", "../..").unwrap();

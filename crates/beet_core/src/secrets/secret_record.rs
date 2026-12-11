@@ -114,9 +114,9 @@ impl SecretRecord {
 	/// `now`.
 	pub fn expiry(&self, now: Timestamp) -> SecretExpiry {
 		match self.expires {
-			Some(at) if at <= now => SecretExpiry::Expired { at },
-			Some(at) if at <= now + Self::EXPIRY_NOTICE => {
-				SecretExpiry::Expiring { at }
+			Some(expiry) if expiry <= now => SecretExpiry::Expired { expiry },
+			Some(expiry) if expiry <= now + Self::EXPIRY_NOTICE => {
+				SecretExpiry::Expiring { expiry }
 			}
 			_ => SecretExpiry::Lasting,
 		}
@@ -132,12 +132,12 @@ pub enum SecretExpiry {
 	/// Still authenticating, inside the notice.
 	Expiring {
 		/// When it stops.
-		at: Timestamp,
+		expiry: Timestamp,
 	},
 	/// No longer authenticating.
 	Expired {
 		/// When it stopped.
-		at: Timestamp,
+		expiry: Timestamp,
 	},
 }
 
@@ -215,14 +215,15 @@ impl Secret {
 	pub fn expiry_notice(&self, now: Timestamp) -> Option<String> {
 		let when = match self.record.expiry(now) {
 			SecretExpiry::Lasting => return None,
-			SecretExpiry::Expiring { at } => {
+			SecretExpiry::Expiring { expiry } => {
 				// rounded up, so the last hours of a credential read as a day
-				let days = (at.millis() - now.millis() + Date::MILLIS_PER_DAY
+				let days = (expiry.millis() - now.millis()
+					+ Date::MILLIS_PER_DAY
 					- 1) / Date::MILLIS_PER_DAY;
-				format!("expires {}, in {days} day(s)", Date::from(at))
+				format!("expires {}, in {days} day(s)", Date::from(expiry))
 			}
-			SecretExpiry::Expired { at } => {
-				format!("expired {}", Date::from(at))
+			SecretExpiry::Expired { expiry } => {
+				format!("expired {}", Date::from(expiry))
 			}
 		};
 		// the first line of a roll is the command, the rest its steps

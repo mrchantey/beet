@@ -251,7 +251,7 @@ impl NativeCamera {
 	/// converted to `Rgb8`.
 	fn convert(buffer: nokhwa::Buffer) -> Result<VideoFrame> {
 		let resolution = buffer.resolution();
-		let at = Instant::now();
+		let captured = Instant::now();
 		if buffer.source_frame_format() == FrameFormat::MJPEG {
 			return VideoFrame::new(
 				VideoFormat {
@@ -260,7 +260,7 @@ impl NativeCamera {
 					pixel: PixelFormat::Jpeg,
 				},
 				buffer.buffer().to_vec(),
-				at,
+				captured,
 			);
 		}
 		let image = buffer.decode_image::<RgbFormat>()?;
@@ -271,7 +271,7 @@ impl NativeCamera {
 				pixel: PixelFormat::Rgb8,
 			},
 			image.into_raw(),
-			at,
+			captured,
 		)
 	}
 }

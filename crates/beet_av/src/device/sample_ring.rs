@@ -63,22 +63,22 @@ const SLOTS: usize = 512;
 struct Slot {
 	samples: [f32; SLOT],
 	len: usize,
-	at: Instant,
+	start: Instant,
 	epoch: u32,
 }
 
 impl Slot {
-	fn new(at: Instant, epoch: u32) -> Self {
+	fn new(start: Instant, epoch: u32) -> Self {
 		Self {
 			samples: [0.; SLOT],
 			len: 0,
-			at,
+			start,
 			epoch,
 		}
 	}
 
 	fn into_frame(self, format: AudioFormat) -> AudioFrame {
-		AudioFrame::new(format, self.samples[..self.len].to_vec(), self.at)
+		AudioFrame::new(format, self.samples[..self.len].to_vec(), self.start)
 	}
 }
 
@@ -98,18 +98,18 @@ impl CaptureRing {
 	/// The format of what is pushed.
 	pub fn format(&self) -> AudioFormat { self.format }
 
-	/// Copy interleaved `samples`, the first captured at `at`, into the ring:
+	/// Copy interleaved `samples`, the first captured at `start`, into the ring:
 	/// the device callback's side, which allocates, locks and logs nothing.
 	/// Answers whether all of it fit.
 	pub fn push(
 		&self,
-		at: Instant,
+		start: Instant,
 		samples: impl IntoIterator<Item = f32>,
 	) -> bool {
 		let channels = self.format.channels.max(1) as usize;
 		// whole frames per slot, so no frame straddles two
 		let capacity = SLOT - SLOT % channels;
-		let mut slot = Slot::new(at, 0);
+		let mut slot = Slot::new(start, 0);
 		let mut pushed = 0;
 		let mut fit = true;
 		for sample in samples {
@@ -118,7 +118,8 @@ impl CaptureRing {
 			slot.len += 1;
 			if slot.len == capacity {
 				pushed += slot.len;
-				let next = Slot::new(at + self.format.duration_of(pushed), 0);
+				let next =
+					Slot::new(start + self.format.duration_of(pushed), 0);
 				fit &= self
 					.queue
 					.push(core::mem::replace(&mut slot, next))
@@ -230,12 +231,12 @@ impl PlaybackRing {
 
 	/// Fill `out`, interleaved, with what is queued and silence past it,
 	/// keeping the result as the echo reference: the device callback's
-	/// side, which allocates, locks and logs nothing. `at` is when the first
+	/// side, which allocates, locks and logs nothing. `start` is when the first
 	/// sample reaches the speaker.
 	pub fn render(
 		&self,
 		out: &mut [f32],
-		at: Instant,
+		start: Instant,
 		cursor: &mut RenderCursor,
 	) {
 		let epoch = self.epoch.load(Ordering::Acquire);
@@ -252,7 +253,7 @@ impl PlaybackRing {
 		let mut offset = 0;
 		for chunk in out.chunks(capacity) {
 			let mut slot =
-				Slot::new(at + self.format.duration_of(offset), epoch);
+				Slot::new(start + self.format.duration_of(offset), epoch);
 			slot.samples[..chunk.len()].copy_from_slice(chunk);
 			slot.len = chunk.len();
 			offset += chunk.len();
@@ -363,15 +364,15 @@ mod test {
 	#[beet_core::test]
 	fn captures_whole_frames_per_slot() {
 		let ring = CaptureRing::new(AudioFormat::new(1000, 3));
-		let at = Instant::now();
-		ring.push(at, (0..1200).map(|i| i as f32 / 1200.))
+		let start = Instant::now();
+		ring.push(start, (0..1200).map(|i| i as f32 / 1200.))
 			.xpect_true();
 		let first = ring.pop().unwrap();
 		// 510 is the most samples of whole 3 channel frames a slot holds
 		first.samples.len().xpect_eq(510);
-		first.at.xpect_eq(at);
+		first.start.xpect_eq(start);
 		let second = ring.pop().unwrap();
-		second.at.xpect_eq(at + Duration::from_millis(170));
+		second.start.xpect_eq(start + Duration::from_millis(170));
 		ring.pop().unwrap().samples.len().xpect_eq(180);
 		ring.pop().xpect_none();
 	}

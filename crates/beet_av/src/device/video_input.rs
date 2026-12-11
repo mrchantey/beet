@@ -146,7 +146,7 @@ impl ScriptedVideo {
 	fn play(&mut self) -> VideoFrame {
 		let mut frame = self.frames[self.next % self.frames.len()].clone();
 		self.next += 1;
-		frame.at = Instant::now();
+		frame.captured = Instant::now();
 		frame
 	}
 }

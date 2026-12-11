@@ -141,18 +141,18 @@ impl JsonFuzz {
 	/// means something in JSON.
 	fn corrupt(&mut self, text: &str) -> String {
 		let mut chars = text.chars().collect::<Vec<_>>();
-		let at = self.below(chars.len() + 1);
+		let index = self.below(chars.len() + 1);
 		let alphabet = "{}[]:,\"\\0123456789.eE+-tnfu \u{0}\u{a0}";
 		let char = alphabet
 			.chars()
 			.nth(self.below(alphabet.chars().count()))
 			.unwrap();
-		match (self.below(3), at < chars.len()) {
+		match (self.below(3), index < chars.len()) {
 			(0, true) => {
-				chars.remove(at);
+				chars.remove(index);
 			}
-			(1, true) => chars[at] = char,
-			_ => chars.insert(at, char),
+			(1, true) => chars[index] = char,
+			_ => chars.insert(index, char),
 		}
 		chars.into_iter().collect()
 	}
@@ -394,13 +394,13 @@ fn serde_shapes_cross_alike() {
 		Unit,
 		Newtype(u64),
 		Tuple(u8, u8),
-		Struct { at: i64 },
+		Struct { index: i64 },
 	}
 	#[derive(Debug, PartialEq, Serialize, Deserialize)]
 	#[serde(tag = "type")]
 	enum Internal {
 		Unit,
-		Struct { at: i64, label: String },
+		Struct { index: i64, label: String },
 		Newtype(Newtype2),
 	}
 	#[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -412,7 +412,7 @@ fn serde_shapes_cross_alike() {
 	enum Adjacent {
 		Unit,
 		Newtype(i32),
-		Struct { at: u8 },
+		Struct { index: u8 },
 	}
 	#[derive(Debug, PartialEq, Serialize, Deserialize)]
 	#[serde(untagged)]
@@ -463,14 +463,14 @@ fn serde_shapes_cross_alike() {
 		External::Unit,
 		External::Newtype(u64::MAX),
 		External::Tuple(1, 2),
-		External::Struct { at: i64::MIN },
+		External::Struct { index: i64::MIN },
 	] {
 		cross(value);
 	}
 	for value in [
 		Internal::Unit,
 		Internal::Struct {
-			at: -1,
+			index: -1,
 			label: "l".into(),
 		},
 		Internal::Newtype(Newtype2 { inner: 2.5 }),
@@ -478,7 +478,7 @@ fn serde_shapes_cross_alike() {
 		cross(value);
 	}
 	for value in [Adjacent::Unit, Adjacent::Newtype(-9), Adjacent::Struct {
-		at: 3,
+		index: 3,
 	}] {
 		cross(value);
 	}
@@ -498,7 +498,7 @@ fn serde_shapes_cross_alike() {
 	cross(FlattenedTag {
 		id: 1,
 		tagged: Internal::Struct {
-			at: 4,
+			index: 4,
 			label: "x".into(),
 		},
 	});

@@ -233,8 +233,8 @@ impl InlineSvgSource {
 fn prefix_ids(svg: &str, prefix: &str) -> String {
 	let ids = svg
 		.match_indices(" id=\"")
-		.filter_map(|(at, open)| {
-			let start = at + open.len();
+		.filter_map(|(index, open)| {
+			let start = index + open.len();
 			svg[start..].find('"').map(|len| &svg[start..start + len])
 		})
 		.collect::<HashSet<_>>();
@@ -375,7 +375,9 @@ mod test {
 		// two copies, two prefixes, each naming its own gradient
 		let ids = html
 			.match_indices(" id=\"dot-")
-			.map(|(at, _)| html[at..].split('"').nth(1).unwrap().to_string())
+			.map(|(index, _)| {
+				html[index..].split('"').nth(1).unwrap().to_string()
+			})
 			.collect::<Vec<_>>();
 		ids.len().xpect_eq(4);
 		ids.iter().collect::<HashSet<_>>().len().xpect_eq(4);

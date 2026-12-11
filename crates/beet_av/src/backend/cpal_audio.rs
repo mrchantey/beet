@@ -196,9 +196,9 @@ where
 					.checked_duration_since(timestamp.capture)
 					.unwrap_or_default();
 				let now = Instant::now();
-				let at = now.checked_sub(age).unwrap_or(now);
+				let start = now.checked_sub(age).unwrap_or(now);
 				ring.push(
-					at,
+					start,
 					data.iter().map(|sample| f32::from_sample(*sample)),
 				);
 			},
@@ -236,13 +236,13 @@ where
 					.playback
 					.checked_duration_since(timestamp.callback)
 					.unwrap_or_default();
-				let at = Instant::now() + lead;
+				let start = Instant::now() + lead;
 				let mut offset = 0;
 				for out in data.chunks_mut(chunk) {
 					let scratch = &mut scratch[..out.len()];
 					ring.render(
 						scratch,
-						at + format.duration_of(offset),
+						start + format.duration_of(offset),
 						&mut cursor,
 					);
 					for (out, sample) in out.iter_mut().zip(scratch.iter()) {

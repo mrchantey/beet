@@ -260,17 +260,21 @@ impl CloudflareDeployCredential {
 			None,
 		);
 		match held.map(|held| held.record.expiry(now)) {
-			Some(SecretExpiry::Expired { at }) => status.stale.push(format!(
-				"{}: the sealed token stopped authenticating at {}",
-				self.id(),
-				at.format_iso8601_secs()
-			)),
-			Some(SecretExpiry::Expiring { at }) => status.due.push(format!(
-				"{}: the sealed token stops authenticating at {}, so the next \
+			Some(SecretExpiry::Expired { expiry }) => {
+				status.stale.push(format!(
+					"{}: the sealed token stopped authenticating at {}",
+					self.id(),
+					expiry.format_iso8601_secs()
+				))
+			}
+			Some(SecretExpiry::Expiring { expiry }) => {
+				status.due.push(format!(
+					"{}: the sealed token stops authenticating at {}, so the next \
 				elevated deploy renews it",
-				self.id(),
-				at.format_iso8601_secs()
-			)),
+					self.id(),
+					expiry.format_iso8601_secs()
+				))
+			}
 			_ => {}
 		}
 		status.xok()
@@ -672,7 +676,7 @@ impl CloudflareDeployCredential {
 		);
 		let lapses = terms
 			.expires_on
-			.map(|at| at.format_iso8601_secs())
+			.map(|expiry| expiry.format_iso8601_secs())
 			.unwrap_or_default();
 		let cleanup: SendBoxedFuture<Result<String>> = Box::pin(async move {
 			match mint.delete_token(&account, &id).await {
@@ -1418,8 +1422,8 @@ impl TokenTerms {
 	fn kept_by(&self, held: &HeldToken, now: Timestamp) -> bool {
 		let lasts = match (self.expires_on, held.expires_on) {
 			(None, None) => true,
-			(Some(latest), Some(at)) => {
-				at > now + SecretRecord::EXPIRY_NOTICE && at <= latest
+			(Some(latest), Some(expiry)) => {
+				expiry > now + SecretRecord::EXPIRY_NOTICE && expiry <= latest
 			}
 			_ => false,
 		};
@@ -1429,7 +1433,7 @@ impl TokenTerms {
 	/// How long a token expiring at `expires_on` lasts, for a report line.
 	fn lifetime(expires_on: Option<Timestamp>) -> String {
 		match expires_on {
-			Some(at) => format!("expires {}", Date::from(at)),
+			Some(expiry) => format!("expires {}", Date::from(expiry)),
 			None => "lasts until rolled".into(),
 		}
 	}

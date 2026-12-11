@@ -69,7 +69,7 @@ impl SigV4 {
 		self
 	}
 
-	/// `request` signed as `credentials` at `at`: its `x-amz-date`, the
+	/// `request` signed as `credentials` at `signed`: its `x-amz-date`, the
 	/// session token where the credential carries one, the payload hash
 	/// header where the service wants it, and the `authorization` over every
 	/// header it already carries, its body and the host its url names.
@@ -77,7 +77,7 @@ impl SigV4 {
 		&self,
 		request: Request,
 		credentials: &AwsCredentials,
-		at: Timestamp,
+		signed: Timestamp,
 	) -> Result<Request> {
 		// the redirect policy rides the request, not its parts
 		let redirects = request.redirects;
@@ -112,7 +112,7 @@ impl SigV4 {
 				payload_hash,
 			},
 			credentials,
-			at,
+			signed,
 		);
 		for (name, value) in signed.headers() {
 			parts.headers.remove_raw(name);
@@ -148,9 +148,9 @@ impl SigV4 {
 		&self,
 		request: &WireRequest,
 		credentials: &AwsCredentials,
-		at: Timestamp,
+		signed: Timestamp,
 	) -> SignedHeaders {
-		let amz_date = Self::amz_date(at);
+		let amz_date = Self::amz_date(signed);
 		let date = &amz_date[..8];
 		let mut added = SignedHeaders {
 			amz_date: amz_date.clone(),
@@ -330,10 +330,10 @@ impl SigV4 {
 		trimmed
 	}
 
-	/// `at` in the basic format the date header and the scope use,
+	/// `signed` in the basic format the date header and the scope use,
 	/// `20150830T123600Z`.
-	fn amz_date(at: Timestamp) -> String {
-		at.format_iso8601_secs().replace(['-', ':'], "")
+	fn amz_date(signed: Timestamp) -> String {
+		signed.format_iso8601_secs().replace(['-', ':'], "")
 	}
 }
 
@@ -438,8 +438,10 @@ pub(crate) fn percent_decode(text: &str) -> String {
 	let mut out = Vec::with_capacity(bytes.len());
 	let mut index = 0;
 	while index < bytes.len() {
-		let hex = |at: usize| {
-			bytes.get(at).and_then(|byte| (*byte as char).to_digit(16))
+		let hex = |signed: usize| {
+			bytes
+				.get(signed)
+				.and_then(|byte| (*byte as char).to_digit(16))
 		};
 		match (bytes[index], hex(index + 1), hex(index + 2)) {
 			(b'%', Some(high), Some(low)) => {
@@ -614,7 +616,7 @@ mod test {
 					.lines()
 					.find_map(|line| line.strip_prefix("x-amz-date:"))
 					.unwrap();
-				let at = Timestamp::parse_iso8601(&format!(
+				let signed = Timestamp::parse_iso8601(&format!(
 					"{}-{}-{}T{}:{}:{}Z",
 					&date[0..4],
 					&date[4..6],
@@ -633,7 +635,11 @@ mod test {
 					Some([_, _, region, service, ..]) => (*region, *service),
 					_ => ("us-east-1", "service"),
 				};
-				return (SigV4::new(region, service), suite_credentials(), at);
+				return (
+					SigV4::new(region, service),
+					suite_credentials(),
+					signed,
+				);
 			};
 			let mut signer = SigV4::new(
 				context["region"].as_str().unwrap(),
@@ -653,11 +659,11 @@ mod test {
 			if let Ok(token) = credentials["token"].as_str() {
 				creds = creds.with_session_token(token);
 			}
-			let at = Timestamp::parse_iso8601(
+			let signed = Timestamp::parse_iso8601(
 				context["timestamp"].as_str().unwrap(),
 			)
 			.unwrap();
-			(signer, creds, at)
+			(signer, creds, signed)
 		}
 
 		/// The `Authorization` the signed request carries.
@@ -710,10 +716,10 @@ mod test {
 	#[beet_core::test]
 	fn passes_the_suite() {
 		for case in suite() {
-			let (signer, credentials, at) = case.signer();
+			let (signer, credentials, signed) = case.signer();
 			let wire = case.wire();
 			let added = SignedHeaders {
-				amz_date: SigV4::amz_date(at),
+				amz_date: SigV4::amz_date(signed),
 				security_token: credentials
 					.session_token()
 					.map(ToString::to_string),
@@ -727,7 +733,7 @@ mod test {
 				signer.canonical_request(&wire, &added.headers());
 			(case.name, canonical.as_str())
 				.xpect_eq((case.name, case.canonical.trim_end()));
-			let signed = signer.sign_wire(&wire, &credentials, at);
+			let signed = signer.sign_wire(&wire, &credentials, signed);
 			if let Some(string_to_sign) = case.string_to_sign {
 				let hash = string_to_sign.lines().last().unwrap();
 				(case.name, digest_ext::hex::<Sha256>(canonical.as_bytes()))

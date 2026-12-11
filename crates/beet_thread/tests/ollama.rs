@@ -177,7 +177,7 @@ async fn compaction_refresh_on_a_local_model() {
 		app.world_mut(),
 		r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>
 	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {(MockPostStreamer{custom_response:"noted"}, Compact{template:Document("Compactor.bsx"), at:80, keep:20})}/>
+	<CreateActor name="Coach" kind="Agent" {(MockPostStreamer{custom_response:"noted"}, Compact{template:Document("Compactor.bsx"), threshold:80, keep:20})}/>
 </Thread>"#,
 	)
 	.unwrap();

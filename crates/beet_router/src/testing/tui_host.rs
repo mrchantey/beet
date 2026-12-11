@@ -437,12 +437,12 @@ impl SurfaceHost for TuiHost {
 		let (col, row) = self.cell_of_nth(label, nth);
 		let (col, row) = (col as usize, row as usize);
 		let cells = self.cells();
-		let at = |row: usize, col: usize| {
+		let glyph = |row: usize, col: usize| {
 			cells.get(row).and_then(|line| line.get(col)).copied()
 		};
 		let find = |from: usize, corner: char| {
 			(from..cells.len())
-				.find(|&row| at(row, col) == Some(corner))
+				.find(|&row| glyph(row, col) == Some(corner))
 				.unwrap_or_else(|| {
 					panic!(
 						"no {corner:?} below occurrence {nth} of {label:?} at \
@@ -454,7 +454,7 @@ impl SurfaceHost for TuiHost {
 		let top = find(row + 1, '\u{250c}');
 		let bottom = find(top + 1, '\u{2514}');
 		let right = (col + 1..cells[top].len())
-			.find(|&col| at(top, col) == Some('\u{2510}'))
+			.find(|&col| glyph(top, col) == Some('\u{2510}'))
 			.unwrap();
 		self.click(((col + right) / 2) as u32, ((top + bottom) / 2) as u32);
 		self.settle(4);

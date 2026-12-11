@@ -442,20 +442,20 @@ fn export_attributes(
 	reg: &mut Registry,
 ) -> Result<Option<Container>> {
 	let mut target_attrs = Vec::new();
-	for (an, at) in attrs {
-		let field_type = match (&at.nested_type, &at.r#type) {
+	for (name, attr) in attrs {
+		let field_type = match (&attr.nested_type, &attr.r#type) {
 			// plugin-framework structural attribute: a full nested attribute map
 			(Some(nested), _) => {
-				export_nested_type(parent_fqn, an, nested, reg)?
+				export_nested_type(parent_fqn, name, nested, reg)?
 			}
 			(None, Some(AttributeType(value))) => {
-				cty_field_type(parent_fqn, an, value, reg)?
+				cty_field_type(parent_fqn, name, value, reg)?
 			}
 			(None, None) => {
-				bevybail!("attribute `{parent_fqn}.{an}` has no type");
+				bevybail!("attribute `{parent_fqn}.{name}` has no type");
 			}
 		};
-		let attr_fmt = match (at.optional, at.computed) {
+		let attr_fmt = match (attr.optional, attr.computed) {
 			(Some(opt), _) if opt => {
 				FieldType::Option(Box::new(field_type.clone()))
 			}
@@ -466,13 +466,13 @@ fn export_attributes(
 		};
 
 		let metadata = super::ir::FieldMetadata {
-			required: at.required.unwrap_or(false),
-			optional: at.optional.unwrap_or(false),
-			computed: at.computed.unwrap_or(false),
-			sensitive: at.sensitive.unwrap_or(false),
+			required: attr.required.unwrap_or(false),
+			optional: attr.optional.unwrap_or(false),
+			computed: attr.computed.unwrap_or(false),
+			sensitive: attr.sensitive.unwrap_or(false),
 		};
 		target_attrs.push(Field::with_metadata(
-			sanitize_field_name(an),
+			sanitize_field_name(name),
 			attr_fmt,
 			metadata,
 		));

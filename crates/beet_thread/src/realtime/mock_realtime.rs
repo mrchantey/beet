@@ -473,9 +473,9 @@ impl MockLink {
 			})
 			.collect::<Vec<_>>();
 		// the transcript of what it answers lands once it has begun
-		let at = queued.len().min(2);
+		let index = queued.len().min(2);
 		queued.splice(
-			at..at,
+			index..index,
 			self.late
 				.drain(..)
 				.map(|event| MockQueued::event(None, event)),

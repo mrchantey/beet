@@ -315,12 +315,16 @@ pub(super) fn typed(value: Value, target: Target) -> Result<Value, String> {
 	typed_at(value, target, target.path)
 }
 
-/// [`typed`] at the dotted `at`, the path its errors name.
-fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
+/// [`typed`] at the dotted `field_path`, the path its errors name.
+fn typed_at(
+	value: Value,
+	target: Target,
+	field_path: &str,
+) -> Result<Value, String> {
 	if value.is_null() {
 		return match target.nullable() {
 			true => Ok(Value::Null),
-			false => Err(format!("`{at}` is not nullable")),
+			false => Err(format!("`{field_path}` is not nullable")),
 		};
 	}
 	let target = target.unwrap();
@@ -328,10 +332,13 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 		match parser.parse(&value) {
 			Ok(Some(_)) => return Ok(value),
 			Ok(None) => {}
-			Err(err) => return Err(at_path(at, target.path, reason(err))),
+			Err(err) => {
+				return Err(at_path(field_path, target.path, reason(err)));
+			}
 		}
 	}
-	let mismatch = |expected: &str| Err(at_path(at, target.path, expected));
+	let mismatch =
+		|expected: &str| Err(at_path(field_path, target.path, expected));
 	match (target.schema, value) {
 		(ValueSchema::Any | ValueSchema::Ref(_), value) => Ok(value),
 		(ValueSchema::Bool(_), value @ Value::Bool(_)) => Ok(value),
@@ -359,22 +366,26 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 		(ValueSchema::F64(_), Value::Int(int)) => Ok(Value::Float(int as f64)),
 		(ValueSchema::F64(_), _) => mismatch("expected a number"),
 		(ValueSchema::Enum(schema), Value::Str(name)) => {
-			unit_variant(schema, &name, at)
+			unit_variant(schema, &name, field_path)
 		}
 		(ValueSchema::Enum(schema), Value::Map(map)) if map.len() == 1 => {
 			let (name, payload) = map.0.into_iter().next().unwrap();
 			let Some(variant) =
 				schema.variants.iter().find(|variant| variant.name == name)
 			else {
-				return Err(format!("`{name}` names no variant of `{at}`"));
+				return Err(format!(
+					"`{name}` names no variant of `{field_path}`"
+				));
 			};
 			let Some(payload_schema) = &variant.payload else {
-				return Err(format!("`{name}` of `{at}` carries no payload"));
+				return Err(format!(
+					"`{name}` of `{field_path}` carries no payload"
+				));
 			};
 			let payload = typed_at(
 				payload,
 				target.with(payload_schema, None),
-				&format!("{at}.{name}"),
+				&format!("{field_path}.{name}"),
 			)?;
 			Ok(Value::Map([(name, payload)].into_iter().collect()))
 		}
@@ -391,10 +402,13 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 						out.insert(key, value);
 						continue;
 					}
-					return Err(format!("`{at}` has no field `{key}`"));
+					return Err(format!("`{field_path}` has no field `{key}`"));
 				};
 				let info = struct_field_info(target.info, &field.key);
-				let path = format!("{at}.{}", field_name_ext::flag(&field.key));
+				let path = format!(
+					"{field_path}.{}",
+					field_name_ext::flag(&field.key)
+				);
 				let value =
 					typed_at(value, target.with(&field.schema, info), &path)?;
 				out.insert(field.key.clone(), value);
@@ -413,7 +427,7 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 			});
 			let mut out = Map::default();
 			for (key, value) in map.0 {
-				let path = format!("{at}.{key}");
+				let path = format!("{field_path}.{key}");
 				let value =
 					typed_at(value, target.with(value_schema, info), &path)?;
 				out.insert(key, value);
@@ -429,7 +443,9 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 			});
 			items
 				.into_iter()
-				.map(|item| typed_at(item, target.with(&list.item, info), at))
+				.map(|item| {
+					typed_at(item, target.with(&list.item, info), field_path)
+				})
 				.collect::<Result<Vec<_>, _>>()
 				.map(Value::List)
 		}
@@ -441,7 +457,7 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 				.into_iter()
 				.zip(tuple.fields.iter())
 				.map(|(item, field)| {
-					typed_at(item, target.with(&field.schema, None), at)
+					typed_at(item, target.with(&field.schema, None), field_path)
 				})
 				.collect::<Result<Vec<_>, _>>()
 				.map(Value::List)
@@ -457,11 +473,11 @@ fn typed_at(value: Value, target: Target, at: &str) -> Result<Value, String> {
 	}
 }
 
-/// A problem found at `at`, beneath the occurrence's own `path` or at it.
-fn at_path(at: &str, path: &str, message: impl Into<String>) -> String {
-	match at == path {
+/// A problem found at `field_path`, beneath the occurrence's own `path` or at it.
+fn at_path(field_path: &str, path: &str, message: impl Into<String>) -> String {
+	match field_path == path {
 		true => message.into(),
-		false => format!("at `{at}`: {}", message.into()),
+		false => format!("at `{field_path}`: {}", message.into()),
 	}
 }
 

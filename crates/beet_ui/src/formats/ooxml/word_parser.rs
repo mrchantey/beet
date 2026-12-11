@@ -335,9 +335,9 @@ impl WordStyles {
 		for id in own.keys() {
 			// a cycle of bases ends at the styles already walked
 			let mut walked = Vec::<&SmolStr>::new();
-			let mut at = Some(id);
+			let mut style_id = Some(id);
 			while let Some(current) =
-				at.filter(|current| !walked.contains(current))
+				style_id.filter(|current| !walked.contains(current))
 			{
 				walked.push(current);
 				let Some((size, base)) = own.get(current) else {
@@ -347,7 +347,7 @@ impl WordStyles {
 					styles.sizes.insert(id.clone(), *size);
 					break;
 				}
-				at = base.as_ref();
+				style_id = base.as_ref();
 			}
 		}
 		styles

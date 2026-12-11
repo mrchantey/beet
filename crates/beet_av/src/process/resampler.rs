@@ -131,8 +131,8 @@ impl Resampler {
 		let format = AudioFormat::new(self.to, 1);
 		// what is out is the newest input less what is still held
 		let held = self.delay() + format.frames_duration(samples.len());
-		let at = end.checked_sub(held).unwrap_or(end);
-		AudioFrame::new(format, samples, at).xok()
+		let start = end.checked_sub(held).unwrap_or(end);
+		AudioFrame::new(format, samples, start).xok()
 	}
 
 	/// How far the output trails the input: what is held for the next

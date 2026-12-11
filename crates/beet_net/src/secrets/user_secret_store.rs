@@ -29,7 +29,7 @@ use beet_core::prelude::*;
 pub struct UserSecretStore {
 	/// The directory and identity, `None` for this user's own, found on
 	/// each use.
-	at: Option<UserSecretDir>,
+	location: Option<UserSecretDir>,
 }
 
 /// Where a [`UserSecretStore`] keeps its secrets, and who opens them.
@@ -60,7 +60,7 @@ impl UserSecretStore {
 	/// The store at `dir`, sealed to `identity`'s recipients, ie a test's.
 	pub fn new(dir: AbsPath, identity: AgeIdentityFile) -> Self {
 		Self {
-			at: Some(UserSecretDir { dir, identity }),
+			location: Some(UserSecretDir { dir, identity }),
 		}
 	}
 
@@ -74,16 +74,16 @@ impl UserSecretStore {
 
 	/// The directory holding the secrets.
 	fn dir(&self) -> Result<AbsPath> {
-		match &self.at {
-			Some(at) => at.dir.clone().xok(),
+		match &self.location {
+			Some(location) => location.dir.clone().xok(),
 			None => AbsPath::new(fs_ext::data_dir()?.join(Self::DIR))?.xok(),
 		}
 	}
 
 	/// The identity each secret is sealed to.
 	fn identity(&self) -> Result<AgeIdentityFile> {
-		match &self.at {
-			Some(at) => at.identity.clone().xok(),
+		match &self.location {
+			Some(location) => location.identity.clone().xok(),
 			None => AgeIdentityFile::require(),
 		}
 	}

@@ -532,7 +532,7 @@ mod tests {
 		let Some(Value::Map(resources)) = config
 			.to_json()
 			.get("resource")
-			.and_then(|it| it.get(resource_type))
+			.and_then(|resources| resources.get(resource_type))
 			.cloned()
 		else {
 			return default();
@@ -715,7 +715,7 @@ mod tests {
 					subnet["assign_ipv6_address_on_creation"]
 						.as_bool()
 						.ok()
-						.map(|it| it.to_string())
+						.map(|assigns| assigns.to_string())
 						.unwrap_or("-".into()),
 				)
 			})

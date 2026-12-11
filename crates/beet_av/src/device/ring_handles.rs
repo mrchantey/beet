@@ -73,9 +73,9 @@ impl AudioOutput {
 impl ScriptedInput {
 	/// Push interleaved `samples` as one capture, timed to follow the last.
 	pub fn push(&mut self, samples: &[f32]) -> &mut Self {
-		let at = self.next.unwrap_or_else(Instant::now);
-		self.ring.push(at, samples.iter().copied());
-		self.next = Some(at + self.ring.format().duration_of(samples.len()));
+		let start = self.next.unwrap_or_else(Instant::now);
+		self.ring.push(start, samples.iter().copied());
+		self.next = Some(start + self.ring.format().duration_of(samples.len()));
 		self
 	}
 
@@ -142,10 +142,10 @@ impl ScriptedOutput {
 	pub fn render(&mut self, frames: usize) -> AudioFrame {
 		let format = self.ring.format();
 		let mut out = vec![0.; frames * format.channels as usize];
-		let at = Instant::now();
-		self.ring.render(&mut out, at, &mut self.cursor);
+		let start = Instant::now();
+		self.ring.render(&mut out, start, &mut self.cursor);
 		self.heard.extend_from_slice(&out);
-		AudioFrame::new(format, out, at)
+		AudioFrame::new(format, out, start)
 	}
 
 	/// Render `duration` of audio, as [`Self::render`] does.

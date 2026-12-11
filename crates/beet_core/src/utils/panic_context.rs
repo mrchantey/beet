@@ -70,7 +70,7 @@ static ESCAPED: std::sync::Mutex<Vec<Escape>> =
 ))]
 struct Escape {
 	/// When it fired.
-	at: Instant,
+	fired: Instant,
 	/// What faulted.
 	fault: FaultBody,
 	/// The test whose code it fired in, `None` outside every test.
@@ -289,7 +289,7 @@ impl PanicContext {
 				// would re-enter this hook and deadlock (panic, on a single
 				// threaded target) on the lock it is still holding
 				let entry = Escape {
-					at: Instant::now(),
+					fired: Instant::now(),
 					fault,
 					#[cfg(feature = "testing")]
 					scope: TestScope::current(),
@@ -333,7 +333,7 @@ impl PanicContext {
 	/// timeout report's window.
 	#[cfg(any(feature = "testing", feature = "testing_embedded"))]
 	pub fn escaped_since(start: Instant) -> Vec<FaultBody> {
-		Self::escapes(|escape| escape.at >= start)
+		Self::escapes(|escape| escape.fired >= start)
 	}
 
 	/// The unexpected escapes fired in `scope`, which fail its test.
@@ -347,7 +347,7 @@ impl PanicContext {
 	#[cfg(feature = "testing")]
 	pub fn unattributed_since(start: Instant) -> Vec<FaultBody> {
 		Self::escapes(|escape| {
-			!escape.expected && escape.scope.is_none() && escape.at >= start
+			!escape.expected && escape.scope.is_none() && escape.fired >= start
 		})
 	}
 

@@ -116,8 +116,8 @@ impl ReachableFirst {
 	fn winner(&self, host: &str, addrs: &[SocketAddr]) -> Option<SocketAddr> {
 		let winners =
 			self.winners.lock().unwrap_or_else(|err| err.into_inner());
-		if let Some((addr, at)) = winners.get(host)
-			&& at.elapsed() < Self::WINNER_TTL
+		if let Some((addr, won)) = winners.get(host)
+			&& won.elapsed() < Self::WINNER_TTL
 			&& addrs.contains(addr)
 		{
 			return Some(*addr);

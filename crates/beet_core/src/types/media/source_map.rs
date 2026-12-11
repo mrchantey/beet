@@ -183,11 +183,13 @@ impl SourcePosition {
 impl core::fmt::Display for SourcePosition {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match (&self.path, &self.line_col) {
-			(Some(path), Some(at)) => {
-				write!(f, "{path}:{}:{}", at.line, at.col + 1)
+			(Some(path), Some(position)) => {
+				write!(f, "{path}:{}:{}", position.line, position.col + 1)
 			}
 			(Some(path), None) => write!(f, "{path}"),
-			(None, Some(at)) => write!(f, "{}:{}", at.line, at.col + 1),
+			(None, Some(position)) => {
+				write!(f, "{}:{}", position.line, position.col + 1)
+			}
 			(None, None) => Ok(()),
 		}
 	}

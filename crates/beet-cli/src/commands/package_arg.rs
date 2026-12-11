@@ -329,9 +329,9 @@ mod test {
 		file.entry().unwrap().as_str().xpect_eq("main.bsx");
 		file.package_store.watch_dir().xpect_eq(Some(entry_path()));
 		// a non-`main.bsx` entry name is still discovered (the search spans entry_build::ENTRY_NAMES)
-		let tmp = TempDir::new().unwrap();
-		fs_ext::write(tmp.path().join("main.json"), "{}").unwrap();
-		entry_build::resolve_entry_path(None, None, tmp.path().as_str())
+		let temp = TempDir::new().unwrap();
+		fs_ext::write(temp.path().join("main.json"), "{}").unwrap();
+		entry_build::resolve_entry_path(None, None, temp.path().as_str())
 			.await
 			.unwrap()
 			.entry()

@@ -7,7 +7,7 @@ pub struct OpusEncoder {
 	/// samples waiting on a whole packet
 	pending: Vec<f32>,
 	/// when the first pending sample was captured
-	at: Option<Instant>,
+	start: Option<Instant>,
 }
 
 /// Decodes 20 ms Opus packets into 48 kHz mono, concealing a lost one.
@@ -21,7 +21,7 @@ pub struct OpusPacket {
 	/// The Opus payload.
 	pub data: Vec<u8>,
 	/// When its first sample was captured.
-	pub at: Instant,
+	pub start: Instant,
 }
 
 /// The largest packet Opus can make.
@@ -48,7 +48,7 @@ impl OpusEncoder {
 				opus::Application::Voip,
 			)?,
 			pending: Vec::with_capacity(OpusPacket::SAMPLES),
-			at: None,
+			start: None,
 		}
 		.xok()
 	}
@@ -66,14 +66,15 @@ impl OpusEncoder {
 		let mut packets = Vec::new();
 		for (i, sample) in frame.samples.iter().enumerate() {
 			if self.pending.is_empty() {
-				self.at = Some(frame.at + frame.format.frames_duration(i));
+				self.start =
+					Some(frame.start + frame.format.frames_duration(i));
 			}
 			self.pending.push(*sample);
 			if self.pending.len() == OpusPacket::SAMPLES {
-				let at = self.at.take().unwrap_or(frame.at);
+				let start = self.start.take().unwrap_or(frame.start);
 				packets.push(OpusPacket {
 					data: self.encode_pending()?,
-					at,
+					start,
 				});
 			}
 		}
@@ -86,19 +87,19 @@ impl OpusEncoder {
 	/// ## Errors
 	///
 	/// Errors when encoding fails.
-	pub fn silence(&mut self, at: Instant) -> Result<OpusPacket> {
+	pub fn silence(&mut self, start: Instant) -> Result<OpusPacket> {
 		let mut data = vec![0; MAX_PACKET];
 		let len = self
 			.inner
 			.encode_float(&[0.; OpusPacket::SAMPLES], &mut data)?;
 		data.truncate(len);
-		OpusPacket { data, at }.xok()
+		OpusPacket { data, start }.xok()
 	}
 
 	/// Drop what is pending, as after a gap or a mute.
 	pub fn reset(&mut self) {
 		self.pending.clear();
-		self.at = None;
+		self.start = None;
 	}
 
 	fn encode_pending(&mut self) -> Result<Vec<u8>> {

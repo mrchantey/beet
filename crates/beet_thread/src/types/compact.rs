@@ -6,7 +6,7 @@ use beet_net::prelude::*;
 use beet_router::prelude::*;
 use std::sync::Arc;
 
-/// On an agent: its context compacts once it grows past `at` tokens, its
+/// On an agent: its context compacts once it grows past `threshold` tokens, its
 /// manners as [`InterruptOnPost`] is. The agent never summarises itself:
 /// another thread does, built from `template` for one compaction, run as a
 /// function and despawned, its model named there and never assumed to be the
@@ -33,11 +33,11 @@ use std::sync::Arc;
 /// - **Refresh.** Its newest compaction, if stale, is refreshed: one call
 ///   told the summary and what changed under it since, however old the
 ///   posts and however many changed.
-/// - **Compact.** Past `at` tokens ([`ThreadRecords::context_tokens`]), the
+/// - **Compact.** Past `threshold` tokens ([`ThreadRecords::context_tokens`]), the
 ///   posts older than the newest `keep` tokens are folded in, no more than
 ///   `step` tokens a call, each call a stored compaction so a crash resumes.
 ///   The boundary never falls between a call and its output or on a post in
-///   progress. Past `at` while stale, the first call does both.
+///   progress. Past `threshold` while stale, the first call does both.
 ///
 /// Each answer is a `compaction` post ([`Compaction`]) authored by the
 /// agent, its subject the last post it covers, its [`ResponseMeta`] the
@@ -58,10 +58,10 @@ pub struct Compact {
 	/// compacting model is always named.
 	pub template: TemplateSource,
 	/// The input tokens past which the context compacts.
-	pub at: u64,
+	pub threshold: u64,
 	/// The newest tokens left verbatim.
 	pub keep: u64,
-	/// The most tokens of posts one compaction is given, by default `at`:
+	/// The most tokens of posts one compaction is given, by default `threshold`:
 	/// set lower for a compacting model with a smaller context.
 	pub step: Option<u64>,
 	/// Whether each compaction folds into the last or reads everything.
@@ -108,7 +108,7 @@ impl Default for Compact {
 	fn default() -> Self {
 		Self {
 			template: TemplateSource::template(""),
-			at: 100_000,
+			threshold: 100_000,
 			keep: 20_000,
 			step: None,
 			method: default(),
@@ -153,7 +153,7 @@ impl Compact {
 	}
 
 	/// The most tokens one compaction is given.
-	fn step(&self) -> u64 { self.step.unwrap_or(self.at).max(1) }
+	fn step(&self) -> u64 { self.step.unwrap_or(self.threshold).max(1) }
 
 	/// Refresh or compact the context of the agent at `caller` before its
 	/// next model call, as its [`Compact`] asks, if it carries one,
@@ -216,7 +216,7 @@ struct CompactPlan {
 
 impl CompactPlan {
 	/// The plan of `reader`'s context in `records` as `compact` asks: a
-	/// refresh when its newest compaction is stale, a compaction past `at`,
+	/// refresh when its newest compaction is stale, a compaction past `threshold`,
 	/// else nothing.
 	fn new(
 		compact: &Compact,
@@ -266,7 +266,7 @@ impl CompactPlan {
 			read: records.read_through(),
 			actors: records.actors().to_vec(),
 		};
-		if tokens <= compact.at {
+		if tokens <= compact.threshold {
 			return stale.then_some(plan).map(|plan| plan.refreshing(records));
 		}
 		// the posts read verbatim, oldest first
@@ -370,18 +370,18 @@ impl CompactPlan {
 		let mut end = end?;
 		loop {
 			let held = &posts[..=end];
-			let cut = held.iter().enumerate().find_map(|(at, post)| {
+			let cut = held.iter().enumerate().find_map(|(threshold, post)| {
 				let open_call = post.kind() == &PostKind::ToolCall
 					&& !held.iter().any(|output| {
 						output.kind() == &PostKind::ToolOutput
 							&& output.subject() == Some(post.id())
 					});
-				(post.in_progress() || open_call).then_some(at)
+				(post.in_progress() || open_call).then_some(threshold)
 			});
 			match cut {
 				None => return Some(end),
 				Some(0) => return None,
-				Some(at) => end = at - 1,
+				Some(threshold) => end = threshold - 1,
 			}
 		}
 	}
@@ -1192,13 +1192,13 @@ pub(crate) mod test {
 			.collect()
 	}
 
-	/// Past `at`, the posts older than the newest `keep` tokens fold into one
+	/// Past `threshold`, the posts older than the newest `keep` tokens fold into one
 	/// compaction by the agent, its context then the seed, the summary's note
 	/// and the posts after it, and its meta the compactor's.
 	#[beet_core::test]
 	async fn compacts_past_at() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Echo.bsx"), at:200, keep:60}"#,
+			r#"Compact{template:Document("Echo.bsx"), threshold:200, keep:60}"#,
 		)
 		.await;
 		chat.said(posts(0..12));
@@ -1293,7 +1293,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn a_span_past_step_is_taken_in_steps() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Echo.bsx"), at:200, keep:60, step:50}"#,
+			r#"Compact{template:Document("Echo.bsx"), threshold:200, keep:60, step:50}"#,
 		)
 		.await;
 		chat.said(posts(0..12));
@@ -1313,7 +1313,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn full_reads_everything_again() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Echo.bsx"), at:200, keep:60, method:Full}"#,
+			r#"Compact{template:Document("Echo.bsx"), threshold:200, keep:60, method:Full}"#,
 		)
 		.await;
 		chat.said(posts(0..12));
@@ -1336,7 +1336,7 @@ pub(crate) mod test {
 	async fn the_seed_is_kept_or_compacted() {
 		for (seed, inside) in [("Keep", false), ("Compact", true)] {
 			let mut chat = Chat::new(&format!(
-				r#"Compact{{template:Document("Echo.bsx"), at:200, keep:60, seed:{seed}}}"#
+				r#"Compact{{template:Document("Echo.bsx"), threshold:200, keep:60, seed:{seed}}}"#
 			))
 			.await;
 			chat.said(posts(0..12));
@@ -1356,7 +1356,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn backfill_says_where_it_starts() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Echo.bsx"), at:200, keep:60, backfill:40}"#,
+			r#"Compact{template:Document("Echo.bsx"), threshold:200, keep:60, backfill:40}"#,
 		)
 		.await;
 		chat.said(posts(0..12));
@@ -1388,9 +1388,9 @@ pub(crate) mod test {
 			.to_string()
 			.xpect_contains("names no template");
 		for (compact, error) in [
-			("Compact{at:10}", "names no template"),
+			("Compact{threshold:10}", "names no template"),
 			(
-				r#"Compact{template:Document("Missing.bsx"), at:10, keep:0}"#,
+				r#"Compact{template:Document("Missing.bsx"), threshold:10, keep:0}"#,
 				"Missing.bsx",
 			),
 		] {
@@ -1472,7 +1472,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn a_change_under_a_summary_is_refreshed_before_the_next_call() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Scrub.bsx"), at:200, keep:60}"#,
+			r#"Compact{template:Document("Scrub.bsx"), threshold:200, keep:60}"#,
 		)
 		.await;
 		let (original, deleted) = facts_compacted(&mut chat).await;
@@ -1522,7 +1522,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn a_failed_refresh_answers_nothing() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Failing.bsx"), at:100000}"#,
+			r#"Compact{template:Document("Failing.bsx"), threshold:100000}"#,
 		)
 		.await;
 		let original = chat.say(&ANN, "ORIGINAL-FACT");
@@ -1545,7 +1545,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn an_interrupted_compaction_leaves_the_old_one() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Held.bsx"), at:200, keep:60}"#,
+			r#"Compact{template:Document("Held.bsx"), threshold:200, keep:60}"#,
 		)
 		.await;
 		let first = chat.say(&ANN, "first");
@@ -1574,7 +1574,7 @@ pub(crate) mod test {
 	#[beet_core::test]
 	async fn what_lands_while_one_runs_is_not_lost() {
 		let mut chat = Chat::new(
-			r#"Compact{template:Document("Held.bsx"), at:200, keep:60}"#,
+			r#"Compact{template:Document("Held.bsx"), threshold:200, keep:60}"#,
 		)
 		.await;
 		let original = chat.say(&ANN, "ORIGINAL-FACT");
@@ -1606,8 +1606,8 @@ pub(crate) mod test {
 		let mentor = actor_id!("mentor");
 		let mut chat = Chat::of(r#"<Thread {(Sequence, MountThreadStore{path:"chat"})}>
 	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Fixed.bsx"), at:200, keep:60})}/>
-	<CreateActor name="Mentor" kind="Agent" {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Echo.bsx"), at:100000})}/>
+	<CreateActor name="Coach" kind="Agent" {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Fixed.bsx"), threshold:200, keep:60})}/>
+	<CreateActor name="Mentor" kind="Agent" {(MockPostStreamer{custom_response:"ok"}, Compact{template:Document("Echo.bsx"), threshold:100000})}/>
 </Thread>"#)
 		.await;
 		chat.said(posts(0..12));
@@ -1637,7 +1637,7 @@ pub(crate) mod test {
 			r#"<Thread {{(Sequence, MountThreadStore{{path:"chat"}})}}>
 	<CreateActor name="System" kind="System"><CreatePost text="SEED-RULE"/></CreateActor>
 	<CreateActor name="Ann" kind="User"/>
-	<CreateActor name="Coach" kind="Agent" {{(MockPostStreamer{{custom_response:"ok"}}, Compact{{template:Document("{template}"), at:200, keep:60}})}}/>
+	<CreateActor name="Coach" kind="Agent" {{(MockPostStreamer{{custom_response:"ok"}}, Compact{{template:Document("{template}"), threshold:200, keep:60}})}}/>
 </Thread>"#
 		)
 	}
@@ -1729,7 +1729,7 @@ pub(crate) mod test {
 		for seed in 0..12u64 {
 			let mut shapes = Shapes(seed);
 			let compact = format!(
-				r#"Compact{{template:Document("Scrub.bsx"), at:{}, keep:{}, {} seed:{}}}"#,
+				r#"Compact{{template:Document("Scrub.bsx"), threshold:{}, keep:{}, {} seed:{}}}"#,
 				100 + shapes.next(300),
 				shapes.next(150),
 				match shapes.next(2) {

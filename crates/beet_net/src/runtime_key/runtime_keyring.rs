@@ -246,7 +246,7 @@ impl RuntimeKeyring {
 		now: i64,
 	) -> bool {
 		let mut seen = self.seen.lock().unwrap_or_else(|err| err.into_inner());
-		seen.retain(|_, at| now - *at <= RuntimeKeySignature::WINDOW_SECS);
+		seen.retain(|_, seen| now - *seen <= RuntimeKeySignature::WINDOW_SECS);
 		seen.insert(nonce.into(), created).is_none()
 	}
 

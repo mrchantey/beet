@@ -175,17 +175,17 @@ impl CallReport {
 	/// How long a silence ends a reply.
 	pub const CUT: Duration = Duration::from_millis(1500);
 
-	/// How long after `at`, when the person began speaking over the reply,
+	/// How long after `interrupted`, when the person began speaking over the reply,
 	/// the speaker fell silent and stayed so for [`Self::CUT`], longer than
 	/// any pause between a reply's sentences.
 	pub fn silenced_after(
 		&self,
 		heard: &Probe,
-		at: Instant,
+		interrupted: Instant,
 	) -> Option<Duration> {
 		let format = AudioFormat::new(heard.rate, 1);
-		let from =
-			format.frames_in(at.saturating_duration_since(heard.started));
+		let from = format
+			.frames_in(interrupted.saturating_duration_since(heard.started));
 		let window = format.frames_in(Duration::from_millis(20));
 		let quiet = |start: usize| {
 			heard.speaker[start..(start + window).min(heard.speaker.len())]
@@ -216,11 +216,11 @@ impl CallReport {
 		AudioFormat::new(heard.rate, 1).frames_duration(began)
 	}
 
-	/// How long the speaker stayed silent from `at`.
-	pub fn quiet_for(&self, heard: &Probe, at: Instant) -> Duration {
+	/// How long the speaker stayed silent from `since`.
+	pub fn quiet_for(&self, heard: &Probe, since: Instant) -> Duration {
 		let format = AudioFormat::new(heard.rate, 1);
 		let from =
-			format.frames_in(at.saturating_duration_since(heard.started));
+			format.frames_in(since.saturating_duration_since(heard.started));
 		let window = format.frames_in(Duration::from_millis(20));
 		heard.speaker[from.min(heard.speaker.len())..]
 			.chunks(window)

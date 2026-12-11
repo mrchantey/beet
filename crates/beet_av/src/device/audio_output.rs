@@ -99,7 +99,7 @@ impl AudioOutput {
 			let rest = AudioFrame::new(
 				frame.format,
 				frame.samples[offset..].to_vec(),
-				frame.at,
+				frame.start,
 			);
 			offset += self.write(&rest)?;
 		}

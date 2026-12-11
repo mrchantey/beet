@@ -288,7 +288,9 @@ impl VoiceService {
 			VoiceCommand::Received { seq, data } => {
 				self.playout.push(seq, data)?
 			}
-			VoiceCommand::Mute(muted, at) => self.worker.set_muted(muted, at),
+			VoiceCommand::Mute(muted, since) => {
+				self.worker.set_muted(muted, since)
+			}
 			VoiceCommand::BeginResponse => self.silenced = false,
 			VoiceCommand::Silence => {
 				self.silenced = true;

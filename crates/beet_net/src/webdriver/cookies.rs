@@ -275,14 +275,14 @@ mod test {
 	/// first, never both unscoped.
 	#[beet_core::test]
 	fn scopes_a_repeated_name_by_path() {
-		let at = |path: &str, value: &str| Cookie {
+		let cookie = |path: &str, value: &str| Cookie {
 			path: path.into(),
 			..Cookie::new("JSESSIONID", value, "example.com")
 		};
 		let cookies: Cookies = [
-			at("/", "root"),
-			at("/learn/api", "api"),
-			at("/webapps/other", "other"),
+			cookie("/", "root"),
+			cookie("/learn/api", "api"),
+			cookie("/webapps/other", "other"),
 		]
 		.into_iter()
 		.collect();
@@ -302,13 +302,13 @@ mod test {
 			.xpect_eq("JSESSIONID=root");
 		// a prefix match must land on a boundary: `/learn/apix` is not under
 		// `/learn/api`
-		at("/learn/api", "api")
+		cookie("/learn/api", "api")
 			.matches_path("/learn/apix")
 			.xpect_false();
-		at("/learn/api", "api")
+		cookie("/learn/api", "api")
 			.matches_path("/learn/api")
 			.xpect_true();
-		at("/learn/api/", "api")
+		cookie("/learn/api/", "api")
 			.matches_path("/learn/api/v1")
 			.xpect_true();
 		// apply scopes from the request itself, so a site-wide set is safe

@@ -77,11 +77,11 @@ impl Arena {
 		func: impl FnOnce(&T) -> R,
 	) -> R {
 		let objects = self.objects.lock().unwrap();
-		let obj = objects
+		let object = objects
 			.get(&handle.id)
 			.and_then(|entry| entry.object.downcast_ref::<T>())
 			.expect(PANIC_MSG);
-		func(obj)
+		func(object)
 	}
 
 	/// Executes a function with a mutable reference to the object in this arena instance.
@@ -95,11 +95,11 @@ impl Arena {
 		func: impl FnOnce(&mut T) -> R,
 	) -> R {
 		let mut objects = self.objects.lock().unwrap();
-		let obj = objects
+		let object = objects
 			.get_mut(&handle.id)
 			.and_then(|entry| entry.object.downcast_mut::<T>())
 			.expect(PANIC_MSG);
-		func(obj)
+		func(object)
 	}
 
 	/// Returns a clone of a cloneable object stored in this arena instance.
