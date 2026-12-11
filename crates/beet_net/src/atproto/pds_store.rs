@@ -448,7 +448,74 @@ mod tables {
 			)
 		}
 
-		fn supports(&self, _capability: Capability) -> bool { false }
+		/// A batch alone, the repo's `applyWrites`.
+		fn supports(&self, capability: Capability) -> bool {
+			capability == Capability::AtomicApply
+		}
+
+		/// Every precondition checked, then the batch applied as one
+		/// `applyWrites`, which takes no precondition of its own per record:
+		/// correct for one writer, racing a second.
+		fn apply(&self, writes: Vec<TableWrite>) -> SendBoxedFuture<Result> {
+			let pds = self.pds.clone();
+			Box::pin(async move {
+				let mut batch = Vec::with_capacity(writes.len());
+				for write in writes {
+					let collection = Self::table_collection(write.table())?;
+					let rkey = Rkey::parse(write.key().as_str())?;
+					let found = pds
+						.get_record(&collection, &rkey)
+						.await?
+						.map(|entry| entry.cid);
+					let (precondition, table) = match &write {
+						TableWrite::Put {
+							precondition,
+							table,
+							..
+						}
+						| TableWrite::Remove {
+							precondition,
+							table,
+							..
+						} => (precondition, table),
+					};
+					TableError::check(
+						precondition,
+						&table.name,
+						write.key(),
+						found.as_ref(),
+					)?;
+					match (write, found) {
+						(TableWrite::Put { row, .. }, found) => {
+							let record = Rkeyed::new(
+								rkey,
+								AtprotoValue::try_from(
+									row.into_row().into_value(),
+								)?,
+							);
+							batch.push(match found {
+								Some(_) => {
+									RecordWrite::Update { collection, record }
+								}
+								None => {
+									RecordWrite::Create { collection, record }
+								}
+							});
+						}
+						(TableWrite::Remove { .. }, Some(_)) => {
+							batch
+								.push(RecordWrite::Delete { collection, rkey });
+						}
+						// already gone
+						(TableWrite::Remove { .. }, None) => {}
+					}
+				}
+				if !batch.is_empty() {
+					pds.apply_writes(batch).await?;
+				}
+				Ok(())
+			})
+		}
 
 		fn get_row(
 			&self,

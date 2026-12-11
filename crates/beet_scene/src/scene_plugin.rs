@@ -122,6 +122,8 @@ impl Plugin for SceneStorePlugin {
 					RecordOrphans::check.run_if(RecordOrphans::is_waiting),
 				),
 			);
+		#[cfg(feature = "json")]
+		app.register_type::<crate::load::PackageSpaceStore>();
 	}
 }
 

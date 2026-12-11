@@ -109,7 +109,7 @@ impl TableStore {
 
 	/// Land this as the entity's table store. An entity has one, so another
 	/// backend's already there is an error naming both, never replaced.
-	pub(crate) fn land(self, entity: &mut EntityWorldMut) {
+	pub fn land(self, entity: &mut EntityWorldMut) {
 		if let Some(existing) = entity.get::<TableStore>()
 			&& existing.provider.id() != self.provider.id()
 		{

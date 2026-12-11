@@ -834,6 +834,48 @@ mod test {
 		records.list(&todos()).await.unwrap().xpect_empty();
 	}
 
+	/// A user's layer kept in their own repo in a package's space, as a
+	/// launch keeps it ([`PdsStore`]'s table half): a patch row, a seed
+	/// copied with its mark and a named record are each a record there.
+	#[cfg(feature = "dag_cbor")]
+	#[beet_core::test]
+	async fn keeps_a_layer_in_a_repo() {
+		let space = Pds::temp().package_space("todos").unwrap();
+		space.create_space().await.unwrap();
+		let store = TableStore::new(PdsStore::new(
+			space.clone(),
+			PackageName::parse("todos").unwrap(),
+			PackageVariant::Branch(BranchName::MAIN),
+		));
+		let records = seeded(&store, "plant");
+		records
+			.put(&counter(), value!({ "count": 3 }))
+			.await
+			.unwrap();
+		records
+			.put(&todo("3lf2a7kq3xd3b"), value!({ "title": "water" }))
+			.await
+			.unwrap();
+		records
+			.get(&counter(), value!({ "count": 0 }))
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "count": 3 }));
+		records.list(&todos()).await.unwrap().len().xpect_eq(2);
+		for (collection, count) in [
+			(Records::PATCH, 1),
+			(SeededMark::COLLECTION, 1),
+			(todos(), 2),
+		] {
+			space
+				.list_records(&collection)
+				.await
+				.unwrap()
+				.len()
+				.xpect_eq(count);
+		}
+	}
+
 	/// A first write removing a seed record copies the others alone.
 	#[beet_core::test]
 	async fn a_first_remove_copies_the_rest() {

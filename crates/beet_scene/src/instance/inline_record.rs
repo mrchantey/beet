@@ -706,6 +706,40 @@ pub(super) mod test {
 		device.stored().await.xpect_eq(vec![FIRST.to_string()]);
 	}
 
+	/// A package keeping its users' records in its space repo
+	/// ([`PackageSpaceStore`]) writes a user's set as a record there.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn keeps_a_users_records_in_the_package_space() {
+		let mut world = try_boot(
+			&[
+				("Counter.bsx", COUNTER),
+				(
+					"main.bsx",
+					r#"<PackageSpaceStore {UserTableStore}/><main><Instance document="./Counter"/></main>"#,
+				),
+			],
+			// the package a launch roots, which its designation is found by
+			PackageFiles::new(BlobStore::temp()),
+		)
+		.await
+		.unwrap();
+		let id = counts(&mut world).remove(0).0;
+		set_count(&mut world, &id, 3).await;
+		let pds = world.query_once::<&LinkedPackage>()[0]
+			.loader()
+			.pds()
+			.clone();
+		pds.list_records(&Records::PATCH)
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|entry| {
+				Value::from(entry.value).field("target").unwrap().clone()
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![Value::str(&id)]);
+	}
+
 	/// An entry whose one root is an instance holds two activations, the
 	/// entry's on the launch root and the instance's beneath it, so a reload
 	/// finds the entry, and the instance's inline record is named by its

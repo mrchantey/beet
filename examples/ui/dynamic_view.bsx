@@ -39,10 +39,10 @@ they bind, whenever it arrives, and follow it when the document its rows name
 is edited.
 
 `todos.json` is the author's, never written by a user: a user's edit is a
-record laid over it, kept in the user tables the entry declares, a json file
-under `dynamic_view/user` beside the seed, so deleting that directory is the
-reset. A browser keeps them in its own store in front of the published one,
-across reloads. An edit to `TodoItem.bsx` is a scene edit, kept in front of
+record laid over it, kept as atproto keeps a record, in the user's own repo
+in the package's space. Run from this directory that repo is the local
+account's, under `.beet/pds/` beside the compiled package, and a browser keeps
+its own copy in its store in front of the published one, across reloads. An edit to `TodoItem.bsx` is a scene edit, kept in front of
 its source until discarded.
 -->
 <!-- the package, and the browser runtimes it ships under `runtime/`
@@ -66,9 +66,8 @@ its source until discarded.
 		     holds, or a returning editor's, is served as it is shown; its script
 		     is `/runtime/beet-sw/browser/worker.js` -->
 		<ServiceWorker runtime="beet-sw" package="/package" entry="dynamic_view.bsx"/>
-		<!-- the user's records, a json file over the package store: in the
-		     example's directory natively, in the browser's own store in a tab -->
-		<JsonTableStore path="dynamic_view/user" {UserTableStore}/>
+		<!-- the user's records, in their own repo in the package's space -->
+		<PackageSpaceStore {UserTableStore}/>
 		<Route path="/" {FixedPage}>
 			<SeedFile path="dynamic_view/todos.json">
 				<main>

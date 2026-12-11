@@ -12,9 +12,9 @@
 //! under rows that stay as they were.
 //!
 //! The store is an in-memory copy of the example ([`ExampleStore`]). A
-//! terminal runs over it, so its user tables are written there; a browser
-//! writes its own store in front of it, and a reload proves an edit through
-//! it.
+//! terminal runs over it, so its user's records are written to the package's
+//! space repo there; a browser writes its own store in front of it, and a
+//! reload proves an edit through it.
 //!
 //! ```sh
 //! cargo test --test dynamic_view --features "router style json fs http_server tui tui_server scene testing webdriver compile"
@@ -92,7 +92,7 @@ async fn boots_and_paints_the_rows(mut host: impl SurfaceHost) {
 
 /// Editing a row through the generated form reaches the view bound to the
 /// same field, and a reload reads it back: the edit is the user's, a record
-/// laid over the seed in the entry's user tables, and the seed is left as it
+/// laid over the seed in the user's repo, and the seed is left as it
 /// was on either surface.
 async fn an_edit_reaches_the_view_and_survives_a_reload<H: SurfaceHost>(
 	mut host: H,

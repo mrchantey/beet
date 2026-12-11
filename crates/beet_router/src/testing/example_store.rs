@@ -5,7 +5,7 @@ use beet_net::prelude::*;
 
 /// The stores an acceptance suite boots an on-disk example from.
 ///
-/// An example that writes (its user tables, a schema commit's seed, a scene
+/// An example that writes (its user's records, a schema commit's seed, a scene
 /// editor's edit into the compiled form) writes beside its sources, so a suite over its
 /// on-disk directory would read what a real session left behind and rewrite
 /// it. [`seeded`](Self::seeded) copies the entry and the documents it names
