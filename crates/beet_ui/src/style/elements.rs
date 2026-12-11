@@ -21,7 +21,7 @@ use crate::style::FontWeight;
 use crate::style::Length;
 use crate::style::Spacing;
 use crate::style::WhiteSpace;
-use crate::style::common_props::*;
+use crate::style::*;
 use beet_core::prelude::*;
 
 /// CSS's `gray`, a browser's color for a rule, readable on either scheme.

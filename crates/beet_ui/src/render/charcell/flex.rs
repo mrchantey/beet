@@ -1544,8 +1544,7 @@ mod tests {
 
 	/// The `<section>` flex row every case lays its items out in.
 	fn row_rule() -> Rule {
-		Rule::tag("section")
-			.with_value(common_props::DisplayProp, Display::Flex)
+		Rule::tag("section").with_value(style::DisplayProp, Display::Flex)
 	}
 
 	/// The widths of a `width`-cell flex row's `<nav>` and `<article>`, styled
@@ -1565,7 +1564,7 @@ mod tests {
 	}
 
 	fn basis(tag: &str, rem: f32) -> Rule {
-		Rule::tag(tag).with_value(common_props::FlexBasisProp, Length::Rem(rem))
+		Rule::tag(tag).with_value(style::FlexBasisProp, Length::Rem(rem))
 	}
 
 	#[beet_core::test]
@@ -1585,8 +1584,7 @@ mod tests {
 
 	#[beet_core::test]
 	fn zero_shrink_holds_its_basis() {
-		let nav =
-			basis("nav", 30.).with_value(common_props::FlexShrinkProp, 0_f32);
+		let nav = basis("nav", 30.).with_value(style::FlexShrinkProp, 0_f32);
 		pair_widths(40, nav, basis("article", 20.), "Nav").xpect_eq((30, 10));
 	}
 
@@ -1594,7 +1592,7 @@ mod tests {
 	#[beet_core::test]
 	fn grow_shares_free_space_from_basis() {
 		let grow = |tag: &str, factor: f32| {
-			basis(tag, 10.).with_value(common_props::FlexGrowProp, factor)
+			basis(tag, 10.).with_value(style::FlexGrowProp, factor)
 		};
 		pair_widths(40, grow("nav", 1.), grow("article", 3.), "Nav")
 			.xpect_eq((15, 25));
@@ -1611,8 +1609,8 @@ mod tests {
 		let word = "Supercalifragilistic";
 		pair_widths(30, Rule::tag("nav"), basis("article", 20.), word)
 			.xpect_eq((20, 10));
-		let clipped = Rule::tag("nav")
-			.with_value(common_props::OverflowXProp, Overflow::Hidden);
+		let clipped =
+			Rule::tag("nav").with_value(style::OverflowXProp, Overflow::Hidden);
 		pair_widths(30, clipped, basis("article", 20.), word)
 			.xpect_eq((15, 15));
 	}
@@ -1621,9 +1619,8 @@ mod tests {
 	/// the dropped cell to the first rather than leaving the line short.
 	#[beet_core::test]
 	fn grow_rounding_conserves_the_line() {
-		let grow = |tag: &str| {
-			Rule::tag(tag).with_value(common_props::FlexGrowProp, 1_f32)
-		};
+		let grow =
+			|tag: &str| Rule::tag(tag).with_value(style::FlexGrowProp, 1_f32);
 		let rects = rects(
 			UVec2::new(10, 4),
 			vec![row_rule(), grow("nav"), grow("article"), grow("aside")],
@@ -1643,14 +1640,11 @@ mod tests {
 			UVec2::new(20, 12),
 			vec![
 				Rule::tag("section")
-					.with_value(common_props::DisplayProp, Display::Flex)
-					.with_value(
-						common_props::FlexDirectionProp,
-						Direction::Vertical,
-					)
-					.with_value(common_props::Height, Length::Rem(6.)),
+					.with_value(style::DisplayProp, Display::Flex)
+					.with_value(style::FlexDirectionProp, Direction::Vertical)
+					.with_value(style::Height, Length::Rem(6.)),
 				Rule::tag("nav")
-					.with_value(common_props::OverflowYProp, Overflow::Hidden),
+					.with_value(style::OverflowYProp, Overflow::Hidden),
 			],
 			// the root fills the buffer, so the sized column sits beneath it
 			rsx! {
@@ -1673,12 +1667,9 @@ mod tests {
 			UVec2::new(40, 12),
 			vec![
 				Rule::tag("section")
-					.with_value(common_props::DisplayProp, Display::Flex)
-					.with_value(
-						common_props::FlexDirectionProp,
-						Direction::Vertical,
-					)
-					.with_value(common_props::FlexBasisProp, Length::Rem(8.)),
+					.with_value(style::DisplayProp, Display::Flex)
+					.with_value(style::FlexDirectionProp, Direction::Vertical)
+					.with_value(style::FlexBasisProp, Length::Rem(8.)),
 			],
 			rsx! { <div><section>"Text"</section></div> },
 		);
@@ -1695,18 +1686,12 @@ mod tests {
 			UVec2::new(40, 12),
 			vec![
 				Rule::tag("section")
-					.with_value(common_props::DisplayProp, Display::Flex)
+					.with_value(style::DisplayProp, Display::Flex)
+					.with_value(style::FlexDirectionProp, Direction::Vertical)
+					.with_value(style::AlignItemsProp, AlignItems::Stretch)
+					.with_value(style::FlexBasisProp, Length::Rem(8.))
 					.with_value(
-						common_props::FlexDirectionProp,
-						Direction::Vertical,
-					)
-					.with_value(
-						common_props::AlignItemsProp,
-						AlignItems::Stretch,
-					)
-					.with_value(common_props::FlexBasisProp, Length::Rem(8.))
-					.with_value(
-						common_props::BackgroundColor,
+						style::BackgroundColor,
 						Color::srgb(0.2, 0.2, 0.5),
 					),
 			],

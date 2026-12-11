@@ -1084,11 +1084,11 @@ mod test {
 	#[cfg(feature = "tui")]
 	use crate::input::ScrollPosition;
 	#[cfg(feature = "tui")]
+	use crate::style;
+	#[cfg(feature = "tui")]
 	use crate::style::Length;
 	#[cfg(feature = "tui")]
 	use crate::style::Overflow;
-	#[cfg(feature = "tui")]
-	use crate::style::common_props;
 	#[cfg(feature = "tui")]
 	use bevy::math::IVec2;
 
@@ -1256,8 +1256,8 @@ mod test {
 	#[cfg(feature = "tui")]
 	fn scroll_port(class: &str, height: f32) -> Rule {
 		Rule::class(class)
-			.with_value(common_props::Height, Length::Rem(height))
-			.with_value(common_props::OverflowYProp, Overflow::Scroll)
+			.with_value(style::Height, Length::Rem(height))
+			.with_value(style::OverflowYProp, Overflow::Scroll)
 	}
 
 	/// The `<img>`'s laid-out rect, for driving a scroll to a known edge of it.

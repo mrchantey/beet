@@ -255,7 +255,7 @@ mod tests {
 	/// CSS map covering both the material tokens and the common props the
 	/// component rules reference.
 	fn css_map() -> CssTokenMap {
-		default_token_map().with_extend(common_props::token_map())
+		default_token_map().with_extend(crate::style::properties::token_map())
 	}
 
 	#[beet_core::test]
@@ -390,8 +390,8 @@ mod tests {
 				&RuleSet::new(Rule::new()).with_rules(vec![
 					main_content_basis(),
 					Rule::class("fixed")
-						.with_value(common_props::FlexGrowProp, 1_f32)
-						.with_value(common_props::FlexShrinkProp, 0_f32),
+						.with_value(style::FlexGrowProp, 1_f32)
+						.with_value(style::FlexShrinkProp, 0_f32),
 				]),
 			)
 			.unwrap();
@@ -479,7 +479,7 @@ mod tests {
 		let heading = world.spawn(rsx! { <h1/> }).id();
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let foreground = query
-				.resolve(heading, common_props::ForegroundColor, &mut default())
+				.resolve(heading, style::ForegroundColor, &mut default())
 				.unwrap();
 			let primary = query
 				.resolve(heading, colors::Primary, &mut default())
@@ -551,7 +551,7 @@ mod tests {
 		let img = world.spawn(rsx! { <img src="foo.png"/> }).id();
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let foreground = query
-				.resolve(img, common_props::ForegroundColor, &mut default())
+				.resolve(img, style::ForegroundColor, &mut default())
 				.unwrap();
 			let primary =
 				query.resolve(img, colors::Primary, &mut default()).unwrap();
@@ -569,7 +569,7 @@ mod tests {
 			.id();
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let foreground = query
-				.resolve(entity, common_props::ForegroundColor, &mut default())
+				.resolve(entity, style::ForegroundColor, &mut default())
 				.unwrap();
 			let error = query
 				.resolve(entity, colors::Error, &mut default())

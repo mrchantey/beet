@@ -389,7 +389,7 @@ mod test {
 						Selector::tag("input"),
 						Selector::state(ElementState::Focused),
 					]))
-					.with_value(common_props::BorderColorProp, ring),
+					.with_value(style::BorderColorProp, ring),
 			]);
 		let input = app
 			.world_mut()

@@ -516,13 +516,13 @@ mod test {
 			.extend_rules(vec![
 				// the rail: a full-width container that paints a background
 				Rule::class("rail").with_value(
-					common_props::BackgroundColor,
+					style::BackgroundColor,
 					Color::srgb(0.1, 0.1, 0.1),
 				),
 				// the link: a full-width block child with no background of its own,
 				// so the rail's fill shows through its empty cells
 				Rule::class("link")
-					.with_value(common_props::DisplayProp, Display::Block),
+					.with_value(style::DisplayProp, Display::Block),
 			]);
 		host.spawn_content(rsx! {
 			<div class="rail"><a class="link" href="/x">"hi"</a></div>
@@ -621,7 +621,7 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("row")
-					.with_value(common_props::DisplayProp, Display::Block),
+					.with_value(style::DisplayProp, Display::Block),
 			]);
 		let row = host
 			.app
@@ -728,8 +728,8 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("scroller")
-					.with_value(common_props::Height, Length::Rem(3.))
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Height, Length::Rem(3.))
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 			]);
 		let content = host
 			.app
@@ -771,8 +771,8 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("scroller")
-					.with_value(common_props::Height, Length::Rem(3.))
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Height, Length::Rem(3.))
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 			]);
 		let scroller = host
 			.app
@@ -863,8 +863,8 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("page")
-					.with_value(common_props::Height, Length::Rem(4.))
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Height, Length::Rem(4.))
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 			]);
 		let body: String = (0..30)
 			.map(|i| format!("r{i}"))
@@ -918,10 +918,10 @@ mod test {
 			.extend_rules(vec![
 				// a page scrollport that can move on both axes
 				Rule::class("page")
-					.with_value(common_props::Width, Length::Rem(10.))
-					.with_value(common_props::Height, Length::Rem(3.))
-					.with_value(common_props::OverflowXProp, Overflow::Scroll)
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Width, Length::Rem(10.))
+					.with_value(style::Height, Length::Rem(3.))
+					.with_value(style::OverflowXProp, Overflow::Scroll)
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 			]);
 		// long unbroken rows, so the page overflows on both axes.
 		let row: String =
@@ -1017,7 +1017,7 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::new().with_selector(Selector::tag("a")).with_value(
-					common_props::TransitionDurationProp,
+					style::TransitionDurationProp,
 					Duration::from_secs(60),
 				),
 			]);
@@ -1130,13 +1130,13 @@ mod test {
 			.extend_rules(vec![
 				// the outer page: short, scrollable, its content overflows.
 				Rule::class("outer")
-					.with_value(common_props::Height, Length::Rem(4.))
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Height, Length::Rem(4.))
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 				// the inner box: tall enough to hold its content, also a scroll
 				// container, but its own content fits so it can't scroll.
 				Rule::class("inner")
-					.with_value(common_props::Height, Length::Rem(20.))
-					.with_value(common_props::OverflowYProp, Overflow::Auto),
+					.with_value(style::Height, Length::Rem(20.))
+					.with_value(style::OverflowYProp, Overflow::Auto),
 			]);
 		let content = host
 			.app
@@ -1180,8 +1180,8 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("wide")
-					.with_value(common_props::Width, Length::Rem(8.))
-					.with_value(common_props::OverflowXProp, Overflow::Scroll),
+					.with_value(style::Width, Length::Rem(8.))
+					.with_value(style::OverflowXProp, Overflow::Scroll),
 			]);
 		let wide: String =
 			('a'..='z').chain('A'..='Z').cycle().take(80).collect();
@@ -1305,16 +1305,16 @@ mod test {
 					.with_selector(
 						Selector::tag("button").merge_any(Selector::tag("a")),
 					)
-					.with_value(common_props::DisplayProp, Display::Block),
+					.with_value(style::DisplayProp, Display::Block),
 				// the focus ring: a border growing the focused button a row each side
 				Rule::new()
 					.with_selector(Selector::AllOf(vec![
 						Selector::tag("button"),
 						Selector::state(ElementState::Focused),
 					]))
-					.with_value(common_props::OutlineWidth, Length::Rem(1.))
+					.with_value(style::OutlineWidth, Length::Rem(1.))
 					.with_value(
-						common_props::BorderColorProp,
+						style::BorderColorProp,
 						Color::srgb(1., 1., 1.),
 					),
 			]);

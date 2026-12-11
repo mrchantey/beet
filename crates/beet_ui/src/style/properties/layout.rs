@@ -1,5 +1,187 @@
+//! Layout: display, size, spacing, flex and grid, alignment and overflow,
+//! resolved for the terminal as [`LayoutStyle`].
+use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
+
+css_property!(Height, Length, TokenInheritance::NotInherited, "height");
+
+css_property!(
+	MinHeight,
+	Length,
+	TokenInheritance::NotInherited,
+	"min-height"
+);
+
+css_property!(
+	MaxHeight,
+	Length,
+	TokenInheritance::NotInherited,
+	"max-height"
+);
+
+css_property!(Width, Length, TokenInheritance::NotInherited, "width");
+
+css_property!(
+	MinWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"min-width"
+);
+
+css_property!(
+	MaxWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"max-width"
+);
+
+css_property!(Padding, Spacing, TokenInheritance::NotInherited, "padding");
+
+css_property!(GapProp, Length, TokenInheritance::NotInherited, "gap");
+
+// The flex factors: a unitless `f32`, as CSS `<number>`. Absent, an item grows
+// by 0 and shrinks by 1, the CSS initial values.
+css_property!(
+	FlexGrowProp,
+	f32,
+	TokenInheritance::NotInherited,
+	"flex-grow"
+);
+
+css_property!(
+	FlexShrinkProp,
+	f32,
+	TokenInheritance::NotInherited,
+	"flex-shrink"
+);
+
+// The size a flex item starts from before growing or shrinking; absent is
+// `auto`, its `width` or content size.
+css_property!(
+	FlexBasisProp,
+	Length,
+	TokenInheritance::NotInherited,
+	"flex-basis"
+);
+
+css_property!(FlexOrderProp, i32, TokenInheritance::NotInherited, "order");
+
+canonical_property!(
+	AlignSelfProp,
+	AlignSelf,
+	TokenInheritance::NotInherited,
+	"align-self"
+);
+
+canonical_property!(
+	DisplayProp,
+	Display,
+	TokenInheritance::NotInherited,
+	"display"
+);
+
+canonical_property!(
+	BreakAfterProp,
+	BreakAfter,
+	TokenInheritance::NotInherited,
+	"break-after"
+);
+
+// overflow-x/-y share the `Overflow` value type, so neither can be the single
+// canonical token for it; author rules with `with_value(OverflowXProp, ..)`.
+css_property!(
+	OverflowXProp,
+	Overflow,
+	TokenInheritance::NotInherited,
+	"overflow-x"
+);
+
+css_property!(
+	OverflowYProp,
+	Overflow,
+	TokenInheritance::NotInherited,
+	"overflow-y"
+);
+
+css_property!(
+	MarginProp,
+	Spacing,
+	TokenInheritance::NotInherited,
+	"margin"
+);
+
+canonical_property!(
+	GridTemplateColumnsProp,
+	GridColumns,
+	TokenInheritance::NotInherited,
+	"grid-template-columns"
+);
+
+canonical_property!(
+	GridAutoRowsProp,
+	GridRows,
+	TokenInheritance::NotInherited,
+	"grid-auto-rows"
+);
+
+canonical_property!(
+	JustifyContentProp,
+	JustifyContent,
+	TokenInheritance::NotInherited,
+	"justify-content"
+);
+
+canonical_property!(
+	AlignItemsProp,
+	AlignItems,
+	TokenInheritance::NotInherited,
+	"align-items"
+);
+
+canonical_property!(
+	AlignContentProp,
+	AlignContent,
+	TokenInheritance::NotInherited,
+	"align-content"
+);
+
+canonical_property!(
+	FlexDirectionProp,
+	Direction,
+	TokenInheritance::NotInherited,
+	"flex-direction"
+);
+
+canonical_property!(
+	FlexWrapProp,
+	FlexWrap,
+	TokenInheritance::NotInherited,
+	"flex-wrap"
+);
+
+css_property!(
+	RowGapProp,
+	Length,
+	TokenInheritance::NotInherited,
+	"row-gap"
+);
+
+css_property!(
+	ColumnGapProp,
+	Length,
+	TokenInheritance::NotInherited,
+	"column-gap"
+);
+
+// how an absolutely placed box, or a shape, aligns across its containing
+// block, beside `align-self` down it
+css_property!(
+	JustifySelfProp,
+	AlignSelf,
+	TokenInheritance::NotInherited,
+	"justify-self"
+);
 
 /// Display algorithm for a node.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
@@ -169,244 +351,6 @@ impl AsCssValue for Overflow {
 	}
 }
 
-/// CSS `position`: how a box is placed relative to normal flow.
-///
-/// `Static` (default) is normal flow. `Relative` lays out in flow then offsets
-/// by the insets. `Absolute`/`Fixed` are removed from flow and placed against a
-/// containing block (the nearest positioned ancestor / the viewport). `Sticky`
-/// lays out in flow then clamps within its scroll container.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum Position {
-	/// Normal flow, insets ignored.
-	#[default]
-	Static,
-	/// Normal flow, then offset by the insets; the flow slot is preserved.
-	Relative,
-	/// Out of flow, placed against the nearest positioned ancestor's padding box.
-	Absolute,
-	/// Out of flow, placed against the viewport.
-	Fixed,
-	/// Normal flow, then clamped within the nearest scroll container's scrollport.
-	Sticky,
-}
-
-impl Position {
-	/// Whether the box is removed from its parent's normal flow.
-	pub fn is_out_of_flow(&self) -> bool {
-		matches!(self, Self::Absolute | Self::Fixed)
-	}
-
-	/// Whether the box establishes a containing block for absolute descendants.
-	pub fn is_positioned(&self) -> bool { !matches!(self, Self::Static) }
-}
-
-impl AsCssValue for Position {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Static => "static",
-			Self::Relative => "relative",
-			Self::Absolute => "absolute",
-			Self::Fixed => "fixed",
-			Self::Sticky => "sticky",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// CSS `position-try-fallbacks`: what an out-of-flow box does when the
-/// placement its insets give it overflows the scroll port it is shown in.
-///
-/// `None` (default) leaves it where the insets put it. `FlipBlock` tries the
-/// insets mirrored across the block axis (a `top` becoming the same `bottom`),
-/// keeping the first placement that fits, else the one with more room; the
-/// charcell layout then caps the box to that room, so a dropdown never opens
-/// off the screen and a scrolling one scrolls its rows instead.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum PositionTry {
-	/// The insets are final.
-	#[default]
-	None,
-	/// Mirror `top`/`bottom` when the box would overflow its port.
-	FlipBlock,
-}
-
-impl AsCssValue for PositionTry {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::None => "none",
-			Self::FlipBlock => "flip-block",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// Resolved positioning for a node: its [`Position`] and the four inset
-/// (`top`/`right`/`bottom`/`left`) lengths, each `None` for CSS `auto`.
-///
-/// A dedicated component (rather than fields on [`LayoutStyle`]) keeps the common
-/// layout style small; only positioned elements carry one. The charcell layout
-/// pass reads it to place the box.
-#[derive(Debug, Default, Clone, Copy, PartialEq, SetWith, Component)]
-pub struct PositionStyle {
-	pub position: Position,
-	/// `[top, right, bottom, left]`, `None` for `auto`.
-	pub inset: [Option<Length>; 4],
-	/// CSS `z-index`: stacking order within the parent stacking context. `None`
-	/// is `auto` (does not form a stacking context on its own).
-	pub z_index: Option<i32>,
-	/// CSS `position-try-fallbacks`: the placement to try when the insets
-	/// overflow the box's scroll port.
-	pub try_fallbacks: PositionTry,
-}
-
-impl PositionStyle {
-	pub const TOP: usize = 0;
-	pub const RIGHT: usize = 1;
-	pub const BOTTOM: usize = 2;
-	pub const LEFT: usize = 3;
-
-	pub fn top(&self) -> Option<Length> { self.inset[Self::TOP] }
-	pub fn right(&self) -> Option<Length> { self.inset[Self::RIGHT] }
-	pub fn bottom(&self) -> Option<Length> { self.inset[Self::BOTTOM] }
-	pub fn left(&self) -> Option<Length> { self.inset[Self::LEFT] }
-
-	/// Whether this style places the box anywhere but normal static flow.
-	pub fn is_positioned(&self) -> bool { self.position.is_positioned() }
-
-	/// Whether the box hangs from its `bottom` inset, growing upward: only a
-	/// `bottom` with no `top` anchors that way (with both it stretches, with
-	/// neither it sits at the block start).
-	pub fn hangs_from_bottom(&self) -> bool {
-		self.top().is_none() && self.bottom().is_some()
-	}
-
-	/// The insets mirrored across the block axis, `top` and `bottom` swapped:
-	/// the placement [`PositionTry::FlipBlock`] tries.
-	pub fn flipped_block(mut self) -> Self {
-		self.inset.swap(Self::TOP, Self::BOTTOM);
-		self
-	}
-}
-
-/// CSS `scrollbar-width`: the thickness of a scroll container's scrollbar.
-///
-/// `Auto` is the normal bar, `Thin` a lighter one (same 1-cell gutter, lighter
-/// glyph in the terminal), `None` removes the bar and its reserved gutter.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum ScrollbarWidth {
-	/// The default scrollbar.
-	#[default]
-	Auto,
-	/// A thinner scrollbar (lighter glyph), same reserved gutter.
-	Thin,
-	/// No scrollbar and no reserved gutter; content uses the full width.
-	None,
-}
-
-impl ScrollbarWidth {
-	/// Whether a gutter/bar is reserved at all (`None` reserves nothing).
-	pub fn reserves_gutter(&self) -> bool { !matches!(self, Self::None) }
-}
-
-impl AsCssValue for ScrollbarWidth {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Auto => "auto",
-			Self::Thin => "thin",
-			Self::None => "none",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// CSS `scrollbar-color`: the thumb and track colors of a scrollbar.
-#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct ScrollbarColor {
-	/// The draggable thumb color.
-	pub thumb: Color,
-	/// The track (groove) color.
-	pub track: Color,
-}
-
-impl AsCssValue for ScrollbarColor {
-	fn as_css_value(&self) -> Result<CssValue> {
-		// CSS `scrollbar-color: <thumb> <track>`
-		format!(
-			"{} {}",
-			self.thumb.as_css_value()?.to_string(),
-			self.track.as_css_value()?.to_string()
-		)
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// Resolved scrollbar styling for a scroll container: thumb/track colors and
-/// the width keyword. A renderer-agnostic value (the charcell scrollbar paint
-/// reads it, the native renderer would too); only the glyph choice is
-/// charcell-specific.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Component)]
-pub struct ScrollbarStyle {
-	/// `None` keeps the renderer's default thumb color.
-	pub thumb: Option<Color>,
-	/// `None` keeps the renderer's default track color.
-	pub track: Option<Color>,
-	pub width: ScrollbarWidth,
-}
-
-/// Mouse cursor shown over a node, mapping to CSS `cursor`. Web-only; the
-/// terminal has no pointer cursor so the charcell cascade ignores it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum Cursor {
-	/// Browser default for the element.
-	#[default]
-	Auto,
-	/// The hand pointer, signalling an interactive control.
-	Pointer,
-}
-
-impl AsCssValue for Cursor {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Auto => "auto",
-			Self::Pointer => "pointer",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// A CSS `transform`. Only the rotation beet needs today is modelled; the
-/// terminal has no transform, so the charcell cascade ignores the property.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum Transform {
-	/// No transform applied.
-	#[default]
-	None,
-	/// Clockwise rotation in degrees about the box center.
-	Rotate(f32),
-}
-
-impl AsCssValue for Transform {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::None => "none".to_string(),
-			Self::Rotate(degrees) => format!("rotate({degrees}deg)"),
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
 /// Fragmentation break forced after a box, mapping to CSS `break-after`.
 ///
 /// Only meaningful for paginated media (print); the `@media print` rule that
@@ -426,119 +370,6 @@ impl AsCssValue for BreakAfter {
 		match self {
 			Self::Auto => "auto",
 			Self::Page => "page",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// How whitespace and line breaks inside a node are handled during text flow.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum WhiteSpace {
-	/// Collapse runs of whitespace and wrap lines at the content width.
-	#[default]
-	Normal,
-	/// Preserve whitespace and newlines verbatim, breaking only on `\n`.
-	Pre,
-	/// Preserve whitespace and newlines but still wrap at the content width,
-	/// mapping to CSS `white-space: pre-wrap`. The idiom for a console/log panel
-	/// that keeps its own line breaks yet reflows long lines.
-	PreWrap,
-}
-
-impl AsCssValue for WhiteSpace {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Normal => "normal",
-			Self::Pre => "pre",
-			Self::PreWrap => "pre-wrap",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// How a word that overflows its line box is broken, mapping to CSS `word-break`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum WordBreak {
-	/// Break only at normal word boundaries.
-	#[default]
-	Normal,
-	/// Break an otherwise unbreakable word to avoid overflow (eg a long URL in a
-	/// console line).
-	BreakWord,
-	/// Break between any two characters.
-	BreakAll,
-}
-
-impl AsCssValue for WordBreak {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Normal => "normal",
-			Self::BreakWord => "break-word",
-			Self::BreakAll => "break-all",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// Whether a word too long for its line may break mid-word, mapping to CSS
-/// `overflow-wrap`. Inherited, so a page sets it once for all its prose.
-///
-/// Unlike [`WordBreak::BreakWord`], `BreakWord` here leaves intrinsic sizing
-/// alone: a long code chip in a paragraph wraps, while the same chip in a table
-/// cell keeps the cell at its width so the table scrolls rather than shattering
-/// its identifiers.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum OverflowWrap {
-	/// Break only at normal word boundaries.
-	#[default]
-	Normal,
-	/// Break an unbreakable word only when it would overflow its line, without
-	/// counting the break toward min-content sizing.
-	BreakWord,
-	/// As `BreakWord`, but the break also counts toward min-content sizing.
-	Anywhere,
-}
-
-impl AsCssValue for OverflowWrap {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Normal => "normal",
-			Self::BreakWord => "break-word",
-			Self::Anywhere => "anywhere",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// Marker style for list items, mapping to CSS `list-style-type`.
-///
-/// Inherited (like CSS), so setting `None` on an ancestor (eg a `<nav>`) strips
-/// markers from every descendant list item. The charcell decorator reads the
-/// resolved value to decide whether a `<li>` gets a bullet/number.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum ListStyle {
-	/// Marker chosen from the list kind (`<ul>` bullet, `<ol>` number).
-	#[default]
-	Auto,
-	/// No marker, mapping to CSS `list-style-type: none`.
-	None,
-}
-
-impl AsCssValue for ListStyle {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			// `Auto` keeps the browser's per-tag default (disc/decimal); only the
-			// `None` opt-out needs serializing.
-			Self::Auto => "revert",
-			Self::None => "none",
 		}
 		.xmap(CssValue::expression)
 		.xok()
@@ -903,6 +734,7 @@ pub enum AlignContent {
 	SpaceAround,
 	Stretch,
 }
+
 impl AsCssValue for AlignContent {
 	fn as_css_value(&self) -> Result<CssValue> {
 		match self {
@@ -925,6 +757,7 @@ pub enum FlexWrap {
 	NoWrap,
 	Wrap,
 }
+
 impl AsCssValue for FlexWrap {
 	fn as_css_value(&self) -> Result<CssValue> {
 		match self {
@@ -987,4 +820,37 @@ impl AsCssValue for Spacing {
 			.xmap(CssValue::expression)
 			.xok()
 	}
+}
+
+/// The css of each property this module declares.
+pub(crate) fn token_map() -> CssTokenMap {
+	CssTokenMap::default()
+		.insert(Height)
+		.insert(MinHeight)
+		.insert(MaxHeight)
+		.insert(Width)
+		.insert(MinWidth)
+		.insert(MaxWidth)
+		.insert(Padding)
+		.insert(GapProp)
+		.insert(MarginProp)
+		.insert(FlexGrowProp)
+		.insert(FlexShrinkProp)
+		.insert(FlexBasisProp)
+		.insert(FlexOrderProp)
+		.insert(AlignItemsProp)
+		.insert(AlignSelfProp)
+		.insert(AlignContentProp)
+		.insert(JustifyContentProp)
+		.insert(FlexDirectionProp)
+		.insert(FlexWrapProp)
+		.insert(ColumnGapProp)
+		.insert(RowGapProp)
+		.insert(DisplayProp)
+		.insert(GridTemplateColumnsProp)
+		.insert(GridAutoRowsProp)
+		.insert(OverflowXProp)
+		.insert(OverflowYProp)
+		.insert(BreakAfterProp)
+		.insert(JustifySelfProp)
 }

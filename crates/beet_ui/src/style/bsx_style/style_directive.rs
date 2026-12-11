@@ -84,7 +84,7 @@ impl Declarations {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::style::common_props;
+	use crate::style;
 	use crate::style::material::MaterialStylePlugin;
 	use crate::style::*;
 	use beet_core::prelude::*;
@@ -137,13 +137,13 @@ mod test {
 		let (world, element) = inline_style_world(
 			r#"<div bx:style="display=Flex flex-direction=Vertical align-items=Center max-width=Rem(40.0)"/>"#,
 		);
-		declared(&world, element, common_props::DisplayProp)
+		declared(&world, element, style::DisplayProp)
 			.xpect_eq(style::Display::Flex);
-		declared(&world, element, common_props::FlexDirectionProp)
+		declared(&world, element, style::FlexDirectionProp)
 			.xpect_eq(style::Direction::Vertical);
-		declared(&world, element, common_props::AlignItemsProp)
+		declared(&world, element, style::AlignItemsProp)
 			.xpect_eq(style::AlignItems::Center);
-		declared(&world, element, common_props::MaxWidth)
+		declared(&world, element, style::MaxWidth)
 			.xpect_eq(style::Length::Rem(40.0));
 		world.entity(element).contains::<Classes>().xpect_false();
 		world
@@ -165,7 +165,7 @@ mod test {
 			"<div bx:style=\"display=Flex max-width=Rem(40.0)\">inner</div>",
 		);
 		let div = world.entity(root).get::<Children>().unwrap()[0];
-		declared(&world, div, common_props::MaxWidth)
+		declared(&world, div, style::MaxWidth)
 			.xpect_eq(style::Length::Rem(40.0));
 	}
 
@@ -180,9 +180,9 @@ mod test {
 			 <div bx:style=\"max-width=Rem(20.0)\">b</div>",
 		);
 		let kids = world.entity(root).get::<Children>().unwrap();
-		declared(&world, kids[0], common_props::MaxWidth)
+		declared(&world, kids[0], style::MaxWidth)
 			.xpect_eq(style::Length::Rem(10.0));
-		declared(&world, kids[1], common_props::MaxWidth)
+		declared(&world, kids[1], style::MaxWidth)
 			.xpect_eq(style::Length::Rem(20.0));
 	}
 
@@ -237,7 +237,7 @@ mod test {
 	#[beet_core::test]
 	fn binds_a_token_in_a_paint() {
 		let style = InlineStyle::parse("fill=$token:Primary").unwrap();
-		match style.get(&common_props::FillProp.into()).unwrap() {
+		match style.get(&style::FillProp.into()).unwrap() {
 			TokenValue::Value(value) => value.into_typed::<Paint>().unwrap(),
 			TokenValue::Token(_) => panic!("a paint holds its token"),
 		}
@@ -264,25 +264,20 @@ mod test {
 			.get_mut::<RuleSet>()
 			.unwrap()
 			.insert_rule(
-				Rule::tag("div").with_origin(RuleOrigin::Direct).with_value(
-					common_props::MaxWidth,
-					style::Length::Rem(30.0),
-				),
+				Rule::tag("div")
+					.with_origin(RuleOrigin::Direct)
+					.with_value(style::MaxWidth, style::Length::Rem(30.0)),
 			);
 		let resolve = |world: &mut World| {
 			world.with_state::<RuleSetQuery, _>(|rules| {
-				rules.resolve(
-					div,
-					common_props::MaxWidth,
-					&mut CascadeMemo::default(),
-				)
+				rules.resolve(div, style::MaxWidth, &mut CascadeMemo::default())
 			})
 		};
 		resolve(&mut world).xpect_eq(Some(style::Length::Rem(20.0)));
 		world
 			.get_mut::<InlineStyle>(div)
 			.unwrap()
-			.insert_value(common_props::MaxWidth, style::Length::Rem(25.0))
+			.insert_value(style::MaxWidth, style::Length::Rem(25.0))
 			.unwrap();
 		resolve(&mut world).xpect_eq(Some(style::Length::Rem(25.0)));
 	}
@@ -305,7 +300,7 @@ mod test {
 		let mut loaded = MaterialStylePlugin::world();
 		let element = TemplateLoader::new(&mut loaded).load(&bytes).unwrap()[0];
 		loaded.flush();
-		declared(&loaded, element, common_props::MaxWidth)
+		declared(&loaded, element, style::MaxWidth)
 			.xpect_eq(style::Length::Rem(12.0));
 	}
 }

@@ -240,9 +240,9 @@ mod tests {
 		let mut world = CharcellPlugin::world();
 		let mut rules = vec![
 			Rule::class("container")
-				.with_value(common_props::Height, Length::Rem(2.))
-				.with_value(common_props::OverflowXProp, overflow)
-				.with_value(common_props::OverflowYProp, overflow),
+				.with_value(style::Height, Length::Rem(2.))
+				.with_value(style::OverflowXProp, overflow)
+				.with_value(style::OverflowYProp, overflow),
 		];
 		rules.extend(extra);
 		world
@@ -302,7 +302,7 @@ mod tests {
 	fn overflow_hidden_keeps_border() {
 		let out = overflow_frame(Overflow::Hidden, vec![
 			Rule::class("container")
-				.with_value(common_props::OutlineWidth, Length::Px(1.)),
+				.with_value(style::OutlineWidth, Length::Px(1.)),
 		]);
 		// the top border (and its corners) survive the clip at the padding box
 		out.as_str().xpect_contains("┌").xpect_contains("┐");

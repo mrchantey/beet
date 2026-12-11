@@ -215,10 +215,10 @@ mod test {
 	/// A rule placing a class absolutely at the top-left with a given z-index.
 	fn abs_at(class: &str, z: i32) -> Rule {
 		Rule::class(class)
-			.with_value(common_props::PositionProp, Position::Absolute)
-			.with_value(common_props::InsetTop, Length::Rem(0.))
-			.with_value(common_props::InsetLeft, Length::Rem(0.))
-			.with_value(common_props::ZIndexProp, z)
+			.with_value(style::PositionProp, Position::Absolute)
+			.with_value(style::InsetTop, Length::Rem(0.))
+			.with_value(style::InsetLeft, Length::Rem(0.))
+			.with_value(style::ZIndexProp, z)
 	}
 
 	/// Two overlapping absolute boxes: the higher `z-index` wins the shared cell.
@@ -268,13 +268,13 @@ mod test {
 			UVec2::new(8, 4),
 			vec![
 				Rule::class("parent")
-					.with_value(common_props::PositionProp, Position::Relative)
-					.with_value(common_props::BackgroundColor, bg),
+					.with_value(style::PositionProp, Position::Relative)
+					.with_value(style::BackgroundColor, bg),
 				Rule::class("behind")
-					.with_value(common_props::PositionProp, Position::Absolute)
-					.with_value(common_props::InsetTop, Length::Rem(0.))
-					.with_value(common_props::InsetLeft, Length::Rem(0.))
-					.with_value(common_props::ZIndexProp, -1),
+					.with_value(style::PositionProp, Position::Absolute)
+					.with_value(style::InsetTop, Length::Rem(0.))
+					.with_value(style::InsetLeft, Length::Rem(0.))
+					.with_value(style::ZIndexProp, -1),
 			],
 			rsx! {
 				<div class="parent">
@@ -304,13 +304,13 @@ mod test {
 				// the select control: positioned (the panel's containing block) with
 				// no z-index of its own
 				Rule::class("control")
-					.with_value(common_props::PositionProp, Position::Relative),
+					.with_value(style::PositionProp, Position::Relative),
 				// the open panel, overhanging its control onto the next control's row
 				Rule::class("panel")
-					.with_value(common_props::PositionProp, Position::Absolute)
-					.with_value(common_props::InsetTop, Length::Rem(1.))
-					.with_value(common_props::InsetLeft, Length::Rem(0.))
-					.with_value(common_props::ZIndexProp, 1000),
+					.with_value(style::PositionProp, Position::Absolute)
+					.with_value(style::InsetTop, Length::Rem(1.))
+					.with_value(style::InsetLeft, Length::Rem(0.))
+					.with_value(style::ZIndexProp, 1000),
 			],
 			rsx! {
 				<div>
@@ -342,8 +342,8 @@ mod test {
 				// a relative box pulled back over the in-flow sibling via a negative
 				// top inset, with auto z-index (no explicit z).
 				Rule::class("over")
-					.with_value(common_props::PositionProp, Position::Relative)
-					.with_value(common_props::InsetTop, Length::Rem(-1.)),
+					.with_value(style::PositionProp, Position::Relative)
+					.with_value(style::InsetTop, Length::Rem(-1.)),
 			],
 			rsx! {
 				<div>

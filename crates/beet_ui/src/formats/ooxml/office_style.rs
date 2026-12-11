@@ -3,10 +3,9 @@
 //! registered as typed inline rules, a theme slot read as its token, and a
 //! writer's looks resolved through the cascade's pure resolve.
 use crate::prelude::*;
+use crate::style::BackgroundColor;
 use crate::style::FontStyle;
 use crate::style::FontWeight;
-use crate::style::common_props::BackgroundColor;
-use crate::style::common_props::*;
 use crate::style::material::colors;
 use crate::style::*;
 use beet_core::prelude::*;
@@ -898,7 +897,6 @@ impl OfficeStyleSheet {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::style::common_props::*;
 	use crate::style::material::*;
 	use crate::style::*;
 	use beet_core::prelude::*;

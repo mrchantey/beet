@@ -33,7 +33,7 @@ pub fn color_primary() -> Rule {
 pub fn hidden() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(HIDDEN))
-		.with_value(common_props::DisplayProp, Display::None)
+		.with_value(style::DisplayProp, Display::None)
 }
 
 /// Hides an element when printing (`@media print { display: none }`).
@@ -43,7 +43,7 @@ pub fn print_hidden() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(PRINT_HIDDEN))
 		.with_media(MediaQuery::Print)
-		.with_value(common_props::DisplayProp, Display::None)
+		.with_value(style::DisplayProp, Display::None)
 }
 
 /// Forces a page break after the element when printing
@@ -52,7 +52,7 @@ pub fn page_break() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(PAGE_BREAK))
 		.with_media(MediaQuery::Print)
-		.with_value(common_props::BreakAfterProp, BreakAfter::Page)
+		.with_value(style::BreakAfterProp, BreakAfter::Page)
 }
 
 /// Hides an element on the terminal alone: a `Terminal`-gated `display: none`
@@ -63,7 +63,7 @@ pub fn terminal_hidden() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TERMINAL_HIDDEN))
 		.with_media(MediaQuery::Terminal)
-		.with_value(common_props::DisplayProp, Display::None)
+		.with_value(style::DisplayProp, Display::None)
 }
 
 /// An [`Icon`](crate::prelude::Icon) on the web: a flex box, so its svg
@@ -73,7 +73,7 @@ pub fn icon() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ICON))
 		.with_media(MediaQuery::Screen)
-		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_value(style::DisplayProp, Display::Flex)
 }
 
 /// The default half of the [`TERMINAL_ONLY`] pair: hidden everywhere. The
@@ -81,7 +81,7 @@ pub fn icon() -> Rule {
 pub fn terminal_only_hidden() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TERMINAL_ONLY))
-		.with_value(common_props::DisplayProp, Display::None)
+		.with_value(style::DisplayProp, Display::None)
 }
 
 /// The terminal half of the [`TERMINAL_ONLY`] pair: a `Terminal`-gated rule
@@ -92,7 +92,7 @@ pub fn terminal_only_shown() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TERMINAL_ONLY))
 		.with_media(MediaQuery::Terminal)
-		.with_value(common_props::DisplayProp, Display::Inline)
+		.with_value(style::DisplayProp, Display::Inline)
 }
 
 /// Zeroes transition/animation duration when the user prefers reduced motion
@@ -101,8 +101,8 @@ pub fn reduced_motion() -> Rule {
 	Rule::new()
 		.with_selector(Selector::Any)
 		.with_media(MediaQuery::ReducedMotion)
-		.with_value(common_props::TransitionDurationProp, Duration::ZERO)
-		.with_value(common_props::AnimationDurationProp, Duration::ZERO)
+		.with_value(style::TransitionDurationProp, Duration::ZERO)
+		.with_value(style::AnimationDurationProp, Duration::ZERO)
 }
 
 // ── Interaction ─────────────────────────────────────────────────────────────
@@ -141,7 +141,7 @@ fn hovered(selector: Selector) -> Selector {
 pub fn interactive_transition() -> Rule {
 	Rule::new()
 		.with_selector(interactive())
-		.with_token(common_props::TransitionDurationProp,motion::Short4).unwrap()
+		.with_token(style::TransitionDurationProp,motion::Short4).unwrap()
 }
 
 /// Terminal companion of [`interactive_transition`] for the `<img>`/`<iframe>`
@@ -150,7 +150,7 @@ pub fn interactive_fallback_transition() -> Rule {
 	Rule::new()
 		.with_selector(interactive_fallback())
 		.with_media(MediaQuery::Terminal)
-		.with_token(common_props::TransitionDurationProp,motion::Short4).unwrap()
+		.with_token(style::TransitionDurationProp,motion::Short4).unwrap()
 }
 
 /// Hover affordance - a slight whole-element dim on `button:hover`/`a:hover`,
@@ -160,7 +160,7 @@ pub fn interactive_fallback_transition() -> Rule {
 pub fn hover_dim() -> Rule {
 	Rule::new()
 		.with_selector(hovered(interactive()))
-		.with_value(common_props::OpacityProp, 0.8_f32)
+		.with_value(style::OpacityProp, 0.8_f32)
 }
 
 /// Terminal companion of [`hover_dim`] for the `<img>`/`<iframe>` link
@@ -169,7 +169,7 @@ pub fn hover_dim_fallback() -> Rule {
 	Rule::new()
 		.with_selector(hovered(interactive_fallback()))
 		.with_media(MediaQuery::Terminal)
-		.with_value(common_props::OpacityProp, 0.8_f32)
+		.with_value(style::OpacityProp, 0.8_f32)
 }
 
 /// The container-less interactives that need a hover *fill* (the opacity dim is
@@ -202,7 +202,7 @@ fn container_less_hover() -> Selector {
 pub fn hover_state_layer() -> Rule {
 	Rule::new()
 		.with_selector(container_less_hover())
-		.with_token(common_props::BackgroundColor, colors::HoverSurface).unwrap()
+		.with_token(style::BackgroundColor, colors::HoverSurface).unwrap()
 }
 
 /// Binds the light scheme's [`HoverSurface`](colors::HoverSurface) to a raised
@@ -224,6 +224,6 @@ pub fn disabled_state() -> Rule {
 	let disabled = Selector::state(ElementState::Disabled);
 	Rule::new()
 		.with_selector(disabled.clone().merge_any(hovered(disabled)))
-		.with_value(common_props::OpacityProp, 0.38_f32)
-		.with_value(common_props::CursorProp, Cursor::Auto)
+		.with_value(style::OpacityProp, 0.38_f32)
+		.with_value(style::CursorProp, Cursor::Auto)
 }

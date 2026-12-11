@@ -1,10 +1,9 @@
 use crate::prelude::*;
 use crate::style::AlignSelf;
+use crate::style::BackgroundColor;
 use crate::style::FlexBox;
 use crate::style::LayoutStyle;
 use crate::style::VisualStyle;
-use crate::style::common_props::BackgroundColor;
-use crate::style::common_props::*;
 use crate::style::*;
 use beet_core::prelude::*;
 
@@ -665,10 +664,12 @@ mod test {
 			.global_mut()
 			.get_mut::<RuleSet>()
 			.unwrap()
-			.insert_rule(Rule::tag("p").with_value(
-				common_props::ForegroundColor,
-				Color::srgb(1., 0., 0.),
-			));
+			.insert_rule(
+				Rule::tag("p").with_value(
+					style::ForegroundColor,
+					Color::srgb(1., 0., 0.),
+				),
+			);
 		world.get_mut::<Opacity>(tweened).unwrap().0 = 0.5;
 		world.run_schedule(PostParseTree);
 		(visual(&world, tweened) != tweened_before).xpect_true();

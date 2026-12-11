@@ -52,21 +52,15 @@ impl Toast {
 /// snackbars.
 fn toast_style() -> impl Bundle {
 	inline_class![
-		(common_props::PositionProp, Position::Fixed),
-		(common_props::InsetBottom, Length::Rem(1.)),
-		(common_props::InsetRight, Length::Rem(1.)),
-		(common_props::ZIndexProp, 1100),
-		Declaration::token(
-			common_props::BackgroundColor,
-			colors::InverseSurface
-		),
-		Declaration::token(
-			common_props::ForegroundColor,
-			colors::InverseOnSurface
-		),
+		(style::PositionProp, Position::Fixed),
+		(style::InsetBottom, Length::Rem(1.)),
+		(style::InsetRight, Length::Rem(1.)),
+		(style::ZIndexProp, 1100),
+		Declaration::token(style::BackgroundColor, colors::InverseSurface),
+		Declaration::token(style::ForegroundColor, colors::InverseOnSurface),
 		Declaration::token(ShapeProps, geometry::ShapeExtraSmall),
 		Declaration::token(TypographyProps, typography::BodyMedium),
-		(common_props::Padding, Spacing {
+		(style::Padding, Spacing {
 			top: Length::Rem(0.5),
 			bottom: Length::Rem(0.5),
 			left: Length::Rem(1.),

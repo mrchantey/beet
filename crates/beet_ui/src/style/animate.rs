@@ -145,19 +145,19 @@ mod test {
 			.extend_rules(vec![
 				Rule::class("box")
 					.with_value(
-						common_props::TransitionDurationProp,
+						style::TransitionDurationProp,
 						Duration::from_secs(1),
 					)
 					.with_value(
-						common_props::TransitionEaseProp,
+						style::TransitionEaseProp,
 						EaseFunction::Linear,
 					),
 				Rule::class("a").with_value(
-					common_props::ForegroundColor,
+					style::ForegroundColor,
 					Color::srgb(0., 0., 0.),
 				),
 				Rule::class("b").with_value(
-					common_props::ForegroundColor,
+					style::ForegroundColor,
 					Color::srgb(1., 1., 1.),
 				),
 			]);

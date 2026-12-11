@@ -1,17 +1,138 @@
-//! Cross-platform visual styling for terminal and char-cell renderers.
-//!
-//! [`VisualStyle`] is the single styling type used by the char-cell renderer
-//! and the ANSI escape bridge. Colors are always [bevy `Color`](Color)s; a
-//! foreground alpha of `<= 0.5` applies the terminal `dim` attribute. This
-//! module also adds the beet_ui-specific [`AsCssValue`]/[`AsCssValues`]
-//! implementations for the style sub-types.
-use crate::style::AsCssValue;
-use crate::style::CssValue;
+//! How an element shows: its visibility, cursor, scrollbars and opacity,
+//! and [`VisualStyle`], the colors and text treatment the terminal paints a
+//! cell with. Its colors are always [bevy `Color`](Color)s, a foreground
+//! alpha of `<= 0.5` applying the terminal `dim` attribute.
+use crate::prelude::*;
 use crate::style::FontWeight;
-use crate::style::Length;
+use crate::style::*;
 use beet_core::prelude::*;
 use core::fmt;
 use core::fmt::Write;
+
+canonical_property!(VisibilityProp, Visibility, "visibility");
+
+canonical_property!(
+	CursorProp,
+	Cursor,
+	TokenInheritance::NotInherited,
+	"cursor"
+);
+
+// Whole-element opacity, driving the interactive hover/active dim. A unitless
+// `f32` in `[0,1]`; the charcell target approximates it by blending colors
+// toward the element surface (see `VisualStyle::apply_opacity`). Inherited so a
+// hovered element's dim reaches the glyphs it wraps in child elements (eg the
+// menu button's `<span>` hamburger) — a char grid can't composite a subtree the
+// way web `opacity` does. The web is unaffected: it keeps its native `opacity`
+// composite from the serialized `:hover` rule.
+// We may need to revisit this in the future with bevy native ui etc
+css_property!(OpacityProp, f32, TokenInheritance::Inherited, "opacity");
+
+canonical_property!(
+	ScrollbarWidthProp,
+	ScrollbarWidth,
+	TokenInheritance::NotInherited,
+	"scrollbar-width"
+);
+
+canonical_property!(
+	ScrollbarColorProp,
+	ScrollbarColor,
+	TokenInheritance::NotInherited,
+	"scrollbar-color"
+);
+
+/// CSS `scrollbar-width`: the thickness of a scroll container's scrollbar.
+///
+/// `Auto` is the normal bar, `Thin` a lighter one (same 1-cell gutter, lighter
+/// glyph in the terminal), `None` removes the bar and its reserved gutter.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum ScrollbarWidth {
+	/// The default scrollbar.
+	#[default]
+	Auto,
+	/// A thinner scrollbar (lighter glyph), same reserved gutter.
+	Thin,
+	/// No scrollbar and no reserved gutter; content uses the full width.
+	None,
+}
+
+impl ScrollbarWidth {
+	/// Whether a gutter/bar is reserved at all (`None` reserves nothing).
+	pub fn reserves_gutter(&self) -> bool { !matches!(self, Self::None) }
+}
+
+impl AsCssValue for ScrollbarWidth {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::Auto => "auto",
+			Self::Thin => "thin",
+			Self::None => "none",
+		}
+		.xmap(CssValue::expression)
+		.xok()
+	}
+}
+
+/// CSS `scrollbar-color`: the thumb and track colors of a scrollbar.
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct ScrollbarColor {
+	/// The draggable thumb color.
+	pub thumb: Color,
+	/// The track (groove) color.
+	pub track: Color,
+}
+
+impl AsCssValue for ScrollbarColor {
+	fn as_css_value(&self) -> Result<CssValue> {
+		// CSS `scrollbar-color: <thumb> <track>`
+		format!(
+			"{} {}",
+			self.thumb.as_css_value()?.to_string(),
+			self.track.as_css_value()?.to_string()
+		)
+		.xmap(CssValue::expression)
+		.xok()
+	}
+}
+
+/// Resolved scrollbar styling for a scroll container: thumb/track colors and
+/// the width keyword. A renderer-agnostic value (the charcell scrollbar paint
+/// reads it, the native renderer would too); only the glyph choice is
+/// charcell-specific.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Component)]
+pub struct ScrollbarStyle {
+	/// `None` keeps the renderer's default thumb color.
+	pub thumb: Option<Color>,
+	/// `None` keeps the renderer's default track color.
+	pub track: Option<Color>,
+	pub width: ScrollbarWidth,
+}
+
+/// Mouse cursor shown over a node, mapping to CSS `cursor`. Web-only; the
+/// terminal has no pointer cursor so the charcell cascade ignores it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum Cursor {
+	/// Browser default for the element.
+	#[default]
+	Auto,
+	/// The hand pointer, signalling an interactive control.
+	Pointer,
+}
+
+impl AsCssValue for Cursor {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::Auto => "auto",
+			Self::Pointer => "pointer",
+		}
+		.xmap(CssValue::expression)
+		.xok()
+	}
+}
 
 // Manual rather than derived so `default()` matches [`VisualStyle::DEFAULT`]: the
 // derived `Default` would give `font_size` the `Length` default (`0px`) instead
@@ -288,138 +409,6 @@ impl VisualStyle {
 	}
 }
 
-/// Text alignment within a cell's content area.
-#[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum TextAlign {
-	/// Align to the left edge.
-	#[default]
-	Left,
-	/// Center within the content area.
-	Center,
-	/// Align to the right edge.
-	Right,
-}
-
-/// Which decoration lines a run of text carries.
-#[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct DecorationLine {
-	/// Draw a line below the text.
-	pub underline: bool,
-	/// Draw a line above the text.
-	pub overline: bool,
-	/// Draw a line through the text.
-	pub line_through: bool,
-}
-
-impl DecorationLine {
-	/// No decoration lines.
-	pub const DEFAULT: Self = Self {
-		underline: false,
-		overline: false,
-		line_through: false,
-	};
-
-	/// Underline only.
-	pub fn underline() -> Self {
-		Self {
-			underline: true,
-			overline: false,
-			line_through: false,
-		}
-	}
-	/// Overline only.
-	pub fn overline() -> Self {
-		Self {
-			underline: false,
-			overline: true,
-			line_through: false,
-		}
-	}
-	/// Strikethrough only.
-	pub fn line_through() -> Self {
-		Self {
-			line_through: true,
-			underline: false,
-			overline: false,
-		}
-	}
-}
-
-/// The style of a decoration line. Terminal support is limited, so all
-/// variants render as a plain line.
-#[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum DecorationStyle {
-	/// A single solid line.
-	#[default]
-	Solid,
-	/// A wavy line.
-	Wavy,
-	/// A double line.
-	Double,
-	/// A dashed line.
-	Dash,
-}
-
-/// Slant of a run of text, mapping to the CSS `font-style` property.
-#[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum FontStyle {
-	/// Upright text.
-	#[default]
-	Normal,
-	/// Italic (slanted) text.
-	Italic,
-}
-
-impl AsCssValue for FontStyle {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Normal => "normal",
-			Self::Italic => "italic",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-/// Terminal blink attribute. No CSS equivalent; renders only in terminals.
-#[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
-)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum BlinkStyle {
-	/// No blinking.
-	#[default]
-	None,
-	/// Slowly blinking text.
-	Blink,
-	/// Rapidly blinking text.
-	RapidBlink,
-}
-
-impl AsCssValue for BlinkStyle {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::None => "none",
-			Self::Blink => "blink",
-			Self::RapidBlink => "rapid-blink",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
 /// Whether a run of text is visible, mapping to the CSS `visibility` property.
 #[derive(
 	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
@@ -444,62 +433,33 @@ impl AsCssValue for Visibility {
 	}
 }
 
-impl TextAlign {
-	/// This alignment as svg's `text-anchor` writes it, which anchors a line
-	/// of text at a point: the left its start, the center its middle and the
-	/// right its end.
-	pub fn as_text_anchor(&self) -> &'static str {
-		match self {
-			Self::Left => "start",
-			Self::Center => "middle",
-			Self::Right => "end",
-		}
+/// How much of an element shows, zero to one, its fill and outline together,
+/// its `opacity` declaration. A group's applies to all of it at once.
+#[derive(
+	Debug, Clone, Copy, PartialEq, Deref, DerefMut, Component, Reflect,
+)]
+#[reflect(Component, Default)]
+#[require(InlineStyle)]
+#[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
+pub struct Opacity(pub f32);
+
+impl Default for Opacity {
+	fn default() -> Self { Self(1.) }
+}
+
+impl TypedInlineStyle for Opacity {
+	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
+		vec![Self::declaration(OpacityProp, &Some(self.0))?].xok()
 	}
 }
 
-impl AsCssValue for TextAlign {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Left => "left",
-			Self::Center => "center",
-			Self::Right => "right",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
-}
-
-impl AsCssValue for DecorationLine {
-	fn as_css_value(&self) -> Result<CssValue> {
-		let mut parts = Vec::new();
-		if self.underline {
-			parts.push("underline");
-		}
-		if self.overline {
-			parts.push("overline");
-		}
-		if self.line_through {
-			parts.push("line-through");
-		}
-		if parts.is_empty() {
-			return "none".xmap(CssValue::expression).xok();
-		}
-		let value = parts.join(" ");
-		value.xmap(CssValue::expression).xok()
-	}
-}
-
-impl AsCssValue for DecorationStyle {
-	fn as_css_value(&self) -> Result<CssValue> {
-		match self {
-			Self::Solid => "solid",
-			Self::Wavy => "wavy",
-			Self::Double => "double",
-			Self::Dash => "dashed",
-		}
-		.xmap(CssValue::expression)
-		.xok()
-	}
+/// The css of each property this module declares.
+pub(crate) fn token_map() -> CssTokenMap {
+	CssTokenMap::default()
+		.insert(ScrollbarWidthProp)
+		.insert(ScrollbarColorProp)
+		.insert(CursorProp)
+		.insert(OpacityProp)
 }
 
 #[cfg(test)]

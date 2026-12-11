@@ -377,10 +377,10 @@ mod test {
 	use crate::prelude::*;
 	use beet_ui::style::Fill;
 	use beet_ui::style::Paint;
-	use beet_ui::style::common_props::*;
 	use beet_ui::style::material::ThemeTones;
 	use beet_ui::style::material::colors;
 	use beet_ui::style::material::typography;
+	use beet_ui::style::*;
 
 	fn paint(text: &str) -> Paint { Paint::parse(text).unwrap() }
 

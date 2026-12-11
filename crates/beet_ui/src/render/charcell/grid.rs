@@ -158,7 +158,7 @@ mod test {
 	}
 
 	fn grid_rule() -> Rule {
-		Rule::class("grid").with_value(common_props::DisplayProp, Display::Grid)
+		Rule::class("grid").with_value(style::DisplayProp, Display::Grid)
 	}
 
 	/// Children flow row-major into the default 12 columns: a 24-wide grid
@@ -265,10 +265,10 @@ mod test {
 	fn adjustable_columns_and_square_rows() {
 		let (world, spans) = grid_world(
 			UVec2::new(20, 12),
-			vec![grid_rule().with_value(
-				common_props::GridTemplateColumnsProp,
-				GridColumns(4),
-			)],
+			vec![
+				grid_rule()
+					.with_value(style::GridTemplateColumnsProp, GridColumns(4)),
+			],
 			5,
 		);
 		// 20 / 4 = 5-wide tracks, square rows: 5 / 2 = 2 tall
@@ -286,12 +286,9 @@ mod test {
 			UVec2::new(20, 12),
 			vec![
 				grid_rule()
+					.with_value(style::GridTemplateColumnsProp, GridColumns(2))
 					.with_value(
-						common_props::GridTemplateColumnsProp,
-						GridColumns(2),
-					)
-					.with_value(
-						common_props::GridAutoRowsProp,
+						style::GridAutoRowsProp,
 						GridRows::Length(Length::Rem(3.)),
 					),
 			],
@@ -308,12 +305,9 @@ mod test {
 			UVec2::new(21, 14),
 			vec![
 				grid_rule()
-					.with_value(
-						common_props::GridTemplateColumnsProp,
-						GridColumns(2),
-					)
-					.with_value(common_props::ColumnGapProp, Length::Rem(1.))
-					.with_value(common_props::RowGapProp, Length::Rem(1.)),
+					.with_value(style::GridTemplateColumnsProp, GridColumns(2))
+					.with_value(style::ColumnGapProp, Length::Rem(1.))
+					.with_value(style::RowGapProp, Length::Rem(1.)),
 			],
 			3,
 		);
@@ -330,10 +324,10 @@ mod test {
 	fn paints_children_in_track_cells() {
 		let (mut world, _) = grid_world(
 			UVec2::new(12, 4),
-			vec![grid_rule().with_value(
-				common_props::GridTemplateColumnsProp,
-				GridColumns(3),
-			)],
+			vec![
+				grid_rule()
+					.with_value(style::GridTemplateColumnsProp, GridColumns(3)),
+			],
 			3,
 		);
 		let buffer = world

@@ -9,7 +9,7 @@ impl Plugin for CssPlugin {
 	fn build(&self, app: &mut App) {
 		app.world_mut()
 			.get_resource_or_init::<CssTokenMap>()
-			.extend(common_props::token_map());
+			.extend(crate::style::properties::token_map());
 		// a one-off rule a reader computed, carried through a scene body
 		app.register_type::<InlineRule>();
 		// an element's own declarations, read by the cascade above every rule
@@ -484,7 +484,7 @@ impl core::fmt::Display for CssVariable {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::style::common_props;
+	use crate::style;
 	use crate::style::material::*;
 
 	/// A hashed variable is the stable digest's hex, padded, so a release
@@ -592,7 +592,7 @@ mod tests {
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
 				.insert(tones::Primary20)
-				.insert(common_props::ForegroundColor),
+				.insert(style::ForegroundColor),
 		);
 
 		let root = world
@@ -605,10 +605,7 @@ mod tests {
 				.with_rule(
 					Rule::new()
 						.with_selector(Selector::class("color-primary"))
-						.with_token(
-							common_props::ForegroundColor,
-							colors::OnPrimary,
-						)
+						.with_token(style::ForegroundColor, colors::OnPrimary)
 						.unwrap(),
 				),))
 			.id();
@@ -671,11 +668,10 @@ mod tests {
 	fn layers_and_marks_origins() {
 		let mut world = CorePlugin::world();
 		world.insert_resource(
-			CssTokenMap::default().insert(common_props::ForegroundColor),
+			CssTokenMap::default().insert(style::ForegroundColor),
 		);
-		let color = |rule: Rule| {
-			rule.with_value(common_props::ForegroundColor, Color::BLACK)
-		};
+		let color =
+			|rule: Rule| rule.with_value(style::ForegroundColor, Color::BLACK);
 		let root = world
 			.global_mut()
 			.insert((RuleSet::default().with_rules([
@@ -712,12 +708,12 @@ mod tests {
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
 				.insert(tones::Primary20)
-				.insert(common_props::ForegroundColor),
+				.insert(style::ForegroundColor),
 		);
 		let rule = |class: &str| {
 			Rule::new()
 				.with_selector(Selector::class(class))
-				.with_token(common_props::ForegroundColor, colors::OnPrimary)
+				.with_token(style::ForegroundColor, colors::OnPrimary)
 				.unwrap()
 		};
 		let root = world

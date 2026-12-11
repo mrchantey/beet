@@ -8,8 +8,8 @@ use crate::style::BoxStyle;
 use crate::style::Display;
 use crate::style::LayoutStyle;
 use crate::style::ListStyle;
+use crate::style::ListStyleProp;
 use crate::style::VisualStyle;
-use crate::style::common_props::ListStyleProp;
 use beet_core::prelude::*;
 
 /// An OSC-8 hyperlink target attached to an `<a>` or `<img>` element.

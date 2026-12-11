@@ -1,6 +1,64 @@
+//! An element's box: lengths, borders, outlines, corner shapes and
+//! elevation, resolved for the terminal as [`BoxStyle`].
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
+
+canonical_property!(
+	ElevationProp,
+	Elevation,
+	TokenInheritance::NotInherited,
+	"box-shadow"
+);
+
+css_property!(
+	OutlineWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"border-width"
+);
+
+css_property!(
+	OutlineOffset,
+	Length,
+	TokenInheritance::NotInherited,
+	"outline-offset"
+);
+
+css_property!(
+	BorderColorProp,
+	Color,
+	TokenInheritance::NotInherited,
+	"border-color"
+);
+
+css_property!(
+	BorderTopWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"border-top-width"
+);
+
+css_property!(
+	BorderRightWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"border-right-width"
+);
+
+css_property!(
+	BorderBottomWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"border-bottom-width"
+);
+
+css_property!(
+	BorderLeftWidth,
+	Length,
+	TokenInheritance::NotInherited,
+	"border-left-width"
+);
 
 /// Border and spacing styles for a node's box model.
 ///
@@ -70,16 +128,19 @@ impl AsCssValue for f32 {
 		CssValue::expression(self.to_string()).xok()
 	}
 }
+
 impl AsCssValue for u16 {
 	fn as_css_value(&self) -> Result<CssValue> {
 		CssValue::expression(self.to_string()).xok()
 	}
 }
+
 impl AsCssValue for u32 {
 	fn as_css_value(&self) -> Result<CssValue> {
 		CssValue::expression(self.to_string()).xok()
 	}
 }
+
 impl AsCssValue for i32 {
 	fn as_css_value(&self) -> Result<CssValue> {
 		CssValue::expression(self.to_string()).xok()
@@ -263,4 +324,17 @@ pub enum ShapeEdge {
 	End,
 	Start,
 	Bottom,
+}
+
+/// The css of each property this module declares.
+pub(crate) fn token_map() -> CssTokenMap {
+	CssTokenMap::default()
+		.insert(ElevationProp)
+		.insert(OutlineWidth)
+		.insert(OutlineOffset)
+		.insert(BorderColorProp)
+		.insert(BorderTopWidth)
+		.insert(BorderRightWidth)
+		.insert(BorderBottomWidth)
+		.insert(BorderLeftWidth)
 }

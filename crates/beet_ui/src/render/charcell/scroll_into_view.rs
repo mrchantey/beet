@@ -122,7 +122,6 @@ mod test {
 	use super::*;
 	use crate::render::charcell::test_host::TestHost;
 	use crate::style::Overflow;
-	use crate::style::*;
 	use bevy::math::UVec2;
 
 	/// A viewport-height scrollport holding `count` one-row fields, each
@@ -136,7 +135,7 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("form")
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 			]);
 		host.spawn_content(rsx! {
 			<div class="form">

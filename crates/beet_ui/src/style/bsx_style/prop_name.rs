@@ -1,8 +1,7 @@
-//! Markup-friendly names for the [`common_props`](crate::style::common_props)
-//! property tokens and the Material design tokens.
+//! Markup-friendly names for the style property tokens and the Material design tokens.
 //!
 //! The typed Rust API names a declaration by its token type
-//! (`common_props::DisplayProp`) and its value by the Rust enum form
+//! (`style::DisplayProp`) and its value by the Rust enum form
 //! (`Display::Flex`). Markup has no types: a `<Rule>` keys each declaration by a
 //! kebab-case property name (`display`, `column-gap`) and parses the value
 //! through the BSX value grammar. [`PropResolver::name_map`] bridges the two,
@@ -10,13 +9,13 @@
 //! into the same [`TokenValue`] the typed `with_value` produces. A `$token:Name` binding names a design token by
 //! [`DesignTokens`](crate::style::material::DesignTokens).
 use crate::prelude::*;
-use crate::style::common_props::*;
-// disambiguate the common_props tokens from bevy's same-named `FontSize` /
+use crate::style::*;
+// disambiguate the property tokens from bevy's same-named `FontSize` /
 // `BackgroundColor`, which `beet_core::prelude` re-exports under `bevy_default`;
 // an explicit import shadows both globs (the compiler's suggested fix).
+use crate::style::BackgroundColor;
+use crate::style::FontSize;
 use crate::style::ShapeProps;
-use crate::style::common_props::BackgroundColor;
-use crate::style::common_props::FontSize;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::reflect::FromReflect;
@@ -107,7 +106,7 @@ where
 
 impl PropResolver {
 	/// Maps a kebab-case CSS property name to the [`PropResolver`] for its
-	/// [`common_props`](crate::style::common_props) token. The keys mirror the
+	/// style property token. The keys mirror the
 	/// property strings the `css_property!` declarations emit, so a `<Rule>`
 	/// attribute reads like the CSS it produces.
 	pub fn name_map() -> HashMap<SmolStr, PropResolver> {

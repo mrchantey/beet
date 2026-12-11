@@ -1225,9 +1225,9 @@ mod tests {
 			UVec2::new(20, 8),
 			vec![
 				Rule::class("rel")
-					.with_value(common_props::PositionProp, Position::Relative)
-					.with_value(common_props::InsetLeft, Length::Rem(2.))
-					.with_value(common_props::InsetTop, Length::Rem(1.)),
+					.with_value(style::PositionProp, Position::Relative)
+					.with_value(style::InsetLeft, Length::Rem(2.))
+					.with_value(style::InsetTop, Length::Rem(1.)),
 			],
 			rsx! {
 				<div>
@@ -1253,12 +1253,12 @@ mod tests {
 			UVec2::new(20, 8),
 			vec![
 				Rule::class("anchor")
-					.with_value(common_props::PositionProp, Position::Relative)
-					.with_value(common_props::Height, Length::Rem(5.)),
+					.with_value(style::PositionProp, Position::Relative)
+					.with_value(style::Height, Length::Rem(5.)),
 				Rule::class("abs")
-					.with_value(common_props::PositionProp, Position::Absolute)
-					.with_value(common_props::InsetTop, Length::Rem(0.))
-					.with_value(common_props::InsetRight, Length::Rem(0.)),
+					.with_value(style::PositionProp, Position::Absolute)
+					.with_value(style::InsetTop, Length::Rem(0.))
+					.with_value(style::InsetRight, Length::Rem(0.)),
 			],
 			rsx! {
 				<div class="anchor">
@@ -1282,9 +1282,9 @@ mod tests {
 			UVec2::new(20, 6),
 			vec![
 				Rule::class("fix")
-					.with_value(common_props::PositionProp, Position::Fixed)
-					.with_value(common_props::InsetBottom, Length::Rem(0.))
-					.with_value(common_props::InsetLeft, Length::Rem(0.)),
+					.with_value(style::PositionProp, Position::Fixed)
+					.with_value(style::InsetBottom, Length::Rem(0.))
+					.with_value(style::InsetLeft, Length::Rem(0.)),
 			],
 			rsx! {
 				<div>
@@ -1332,15 +1332,12 @@ mod tests {
 		let rules = || {
 			vec![
 				Rule::class("anchor")
-					.with_value(common_props::PositionProp, Position::Relative),
+					.with_value(style::PositionProp, Position::Relative),
 				Rule::class("panel")
-					.with_value(common_props::PositionProp, Position::Absolute)
-					.with_value(common_props::InsetTop, Length::Percent(100.))
-					.with_value(common_props::InsetLeft, Length::Rem(0.))
-					.with_value(
-						common_props::PositionTryProp,
-						PositionTry::FlipBlock,
-					),
+					.with_value(style::PositionProp, Position::Absolute)
+					.with_value(style::InsetTop, Length::Percent(100.))
+					.with_value(style::InsetLeft, Length::Rem(0.))
+					.with_value(style::PositionTryProp, PositionTry::FlipBlock),
 			]
 		};
 		// a one-row anchor `fillers` rows down, a panel of `rows` hanging from it
@@ -1388,11 +1385,11 @@ mod tests {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("scroller")
-					.with_value(common_props::Height, Length::Rem(4.))
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Height, Length::Rem(4.))
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 				Rule::class("stick")
-					.with_value(common_props::PositionProp, Position::Sticky)
-					.with_value(common_props::InsetTop, Length::Rem(0.)),
+					.with_value(style::PositionProp, Position::Sticky)
+					.with_value(style::InsetTop, Length::Rem(0.)),
 			]);
 		world.spawn((
 			Buffer::new(UVec2::new(16, 8)).into_double_buffer(),
@@ -1437,7 +1434,7 @@ mod tests {
 	/// example at a non-tty's half height).
 	#[beet_core::test]
 	fn short_box_keeps_horizontal_padding() {
-		use crate::style::common_props::Padding;
+		use crate::style::Padding;
 		let frame =
 			Buffer::render_oneshot_plain_sized(UVec2::new(20, 4), rsx! {
 				<div {inline_class![(Padding, Spacing::all(Length::Rem(2.)))]}>

@@ -335,7 +335,7 @@ fn string_value(value: &AttrValue, key: &str) -> Result<SmolStr> {
 #[cfg(test)]
 mod test {
 	use super::*;
-	use crate::style::common_props;
+	use crate::style;
 	use crate::style::material::MaterialStylePlugin;
 	use crate::style::material::typography;
 
@@ -437,13 +437,13 @@ mod test {
 			.clone()
 			.xpect_eq(Selector::class("design-row"));
 		// representative declarations equal the typed `with_value` forms
-		rule.get_typed::<style::Display>(&common_props::DisplayProp.into())
+		rule.get_typed::<style::Display>(&style::DisplayProp.into())
 			.unwrap()
 			.xpect_eq(style::Display::Flex);
-		rule.get_typed::<style::Length>(&common_props::ColumnGapProp.into())
+		rule.get_typed::<style::Length>(&style::ColumnGapProp.into())
 			.unwrap()
 			.xpect_eq(style::Length::Rem(1.0));
-		rule.get_typed::<style::Length>(&common_props::RowGapProp.into())
+		rule.get_typed::<style::Length>(&style::RowGapProp.into())
 			.unwrap()
 			.xpect_eq(style::Length::Rem(1.0));
 	}
@@ -455,13 +455,13 @@ mod test {
 		let rule = rule_from(
 			r#"<Rule class="item" flex-grow=1 flex-shrink=0.5 flex-basis=Rem(10.0)/>"#,
 		);
-		rule.get_typed::<f32>(&common_props::FlexGrowProp.into())
+		rule.get_typed::<f32>(&style::FlexGrowProp.into())
 			.unwrap()
 			.xpect_eq(1.);
-		rule.get_typed::<f32>(&common_props::FlexShrinkProp.into())
+		rule.get_typed::<f32>(&style::FlexShrinkProp.into())
 			.unwrap()
 			.xpect_eq(0.5);
-		rule.get_typed::<style::Length>(&common_props::FlexBasisProp.into())
+		rule.get_typed::<style::Length>(&style::FlexBasisProp.into())
 			.unwrap()
 			.xpect_eq(style::Length::Rem(10.0));
 	}
@@ -505,7 +505,7 @@ mod test {
 		]));
 		// the declaration is a token-to-token binding to the Primary role
 		matches!(
-			rule.get(&common_props::BackgroundColor.into()),
+			rule.get(&style::BackgroundColor.into()),
 			Ok(Some(TokenValue::Token(_)))
 		)
 		.xpect_true();
@@ -518,7 +518,7 @@ mod test {
 		let rule = rule_from(
 			r#"<Rule class="mono" font-family="$token:TypefaceMono"/>"#,
 		);
-		rule.get(&common_props::FontFamilyProp.into())
+		rule.get(&style::FontFamilyProp.into())
 			.unwrap()
 			.unwrap()
 			.clone()

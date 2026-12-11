@@ -13,7 +13,7 @@
 //! bespoke per-renderer wiring.
 
 use crate::prelude::*;
-use crate::style::common_props::ForegroundColor;
+use crate::style::ForegroundColor;
 use crate::style::syntax::tokens as t;
 use beet_core::prelude::*;
 
@@ -224,7 +224,7 @@ fn hl_rule(name: &str, token: impl Into<Token>) -> Rule {
 mod test {
 	use crate::prelude::*;
 	use crate::style::StylePlugin;
-	use crate::style::common_props::ForegroundColor;
+	use crate::style::ForegroundColor;
 	use crate::style::material::MaterialStylePlugin;
 	use crate::style::material::classes;
 	use beet_core::prelude::*;

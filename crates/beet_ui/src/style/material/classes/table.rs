@@ -33,9 +33,9 @@ pub const TABLE_VERTICAL_BORDERS: ClassName =
 pub fn table_scroll() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TABLE_SCROLL))
-		.with_value(common_props::DisplayProp, Display::Block)
-		.with_value(common_props::OverflowXProp, Overflow::Auto)
-		.with_value(common_props::MarginProp, Spacing {
+		.with_value(style::DisplayProp, Display::Block)
+		.with_value(style::OverflowXProp, Overflow::Auto)
+		.with_value(style::MarginProp, Spacing {
 			bottom: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
@@ -50,10 +50,10 @@ pub fn table_scroll() -> Rule {
 pub fn table() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("table").merge_any(Selector::class(TABLE)))
-		.with_value(common_props::DisplayProp, Display::Table)
-		.with_token(common_props::ForegroundColor,colors::OnSurface).unwrap()
+		.with_value(style::DisplayProp, Display::Table)
+		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(TypographyProps,typography::BodyMedium).unwrap()
-		.with_value(common_props::Width, Length::Percent(100.))
+		.with_value(style::Width, Length::Percent(100.))
 }
 
 /// The marker rule for [`TABLE_VERTICAL_BORDERS`]: the dividers themselves are
@@ -69,20 +69,20 @@ pub fn table_vertical_borders() -> Rule {
 pub fn table_th() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("th"))
-		.with_value(common_props::DisplayProp, Display::TableCell)
-		.with_token(common_props::FontWeightProp,typography::WeightMedium).unwrap()
-		.with_token(common_props::BorderColorProp,colors::Outline).unwrap()
-		.with_token(common_props::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
-		.with_value(common_props::TextAlignProp, TextAlign::Left)
-		.with_value(common_props::Padding, Spacing::all(Length::Rem(0.5)))
+		.with_value(style::DisplayProp, Display::TableCell)
+		.with_token(style::FontWeightProp,typography::WeightMedium).unwrap()
+		.with_token(style::BorderColorProp,colors::Outline).unwrap()
+		.with_token(style::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
+		.with_value(style::TextAlignProp, TextAlign::Left)
+		.with_value(style::Padding, Spacing::all(Length::Rem(0.5)))
 }
 
 /// Body cells - padded, with a faint divider rule below each row.
 pub fn table_td() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("td"))
-		.with_value(common_props::DisplayProp, Display::TableCell)
-		.with_token(common_props::BorderColorProp,colors::OutlineVariant).unwrap()
-		.with_token(common_props::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
-		.with_value(common_props::Padding, Spacing::all(Length::Rem(0.5)))
+		.with_value(style::DisplayProp, Display::TableCell)
+		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
+		.with_value(style::Padding, Spacing::all(Length::Rem(0.5)))
 }

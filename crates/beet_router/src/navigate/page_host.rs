@@ -95,16 +95,10 @@ impl PageHost {
 /// The viewport-filling `overflow: auto` scroll container style for the page slot.
 fn page_viewport_style() -> impl Bundle {
 	inline_class![
-		(style::common_props::OverflowXProp, style::Overflow::Auto),
-		(style::common_props::OverflowYProp, style::Overflow::Auto),
-		(
-			style::common_props::Width,
-			style::Length::ViewportWidth(100.)
-		),
-		(
-			style::common_props::Height,
-			style::Length::ViewportHeight(100.)
-		),
+		(style::OverflowXProp, style::Overflow::Auto),
+		(style::OverflowYProp, style::Overflow::Auto),
+		(style::Width, style::Length::ViewportWidth(100.)),
+		(style::Height, style::Length::ViewportHeight(100.)),
 	]
 }
 

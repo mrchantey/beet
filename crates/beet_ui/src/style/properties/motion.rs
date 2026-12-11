@@ -1,6 +1,60 @@
+//! Motion: transforms, transitions and animation timing.
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
+
+canonical_property!(
+	TransformProp,
+	Transform,
+	TokenInheritance::NotInherited,
+	"transform"
+);
+
+css_property!(
+	TransitionDurationProp,
+	Duration,
+	TokenInheritance::NotInherited,
+	"transition-duration"
+);
+
+// Easing for style transitions; pairs with `TransitionDurationProp` to drive
+// the charcell `VisualTransition` (see `style::animate`).
+css_property!(
+	TransitionEaseProp,
+	EaseFunction,
+	TokenInheritance::NotInherited,
+	"transition-timing-function"
+);
+
+css_property!(
+	AnimationDurationProp,
+	Duration,
+	TokenInheritance::NotInherited,
+	"animation-duration"
+);
+
+/// A CSS `transform`. Only the rotation beet needs today is modelled; the
+/// terminal has no transform, so the charcell cascade ignores the property.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum Transform {
+	/// No transform applied.
+	#[default]
+	None,
+	/// Clockwise rotation in degrees about the box center.
+	Rotate(f32),
+}
+
+impl AsCssValue for Transform {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::None => "none".to_string(),
+			Self::Rotate(degrees) => format!("rotate({degrees}deg)"),
+		}
+		.xmap(CssValue::expression)
+		.xok()
+	}
+}
 
 css_property!(MotionProps, Motion, "duration", "timing-function");
 
@@ -103,6 +157,15 @@ fn css_number(number: f32, digits: usize) -> String {
 		"-0" => "0".to_string(),
 		text => text.to_string(),
 	}
+}
+
+/// The css of each property this module declares.
+pub(crate) fn token_map() -> CssTokenMap {
+	CssTokenMap::default()
+		.insert(TransitionDurationProp)
+		.insert(TransitionEaseProp)
+		.insert(AnimationDurationProp)
+		.insert(TransformProp)
 }
 
 #[cfg(test)]

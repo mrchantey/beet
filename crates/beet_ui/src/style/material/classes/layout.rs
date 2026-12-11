@@ -34,19 +34,19 @@ pub const APP_BAR_HEIGHT_REM: f32 = 3.5;
 pub fn app_bar() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(APP_BAR))
-		.with_token(common_props::BackgroundColor,colors::SurfaceContainer).unwrap()
-		.with_token(common_props::ForegroundColor,colors::OnSurface).unwrap()
-		.with_token(common_props::ElevationProp,geometry::Elevation0).unwrap()
-		.with_token(common_props::BorderColorProp,colors::OutlineVariant).unwrap()
-		.with_token(common_props::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::BackgroundColor,colors::SurfaceContainer).unwrap()
+		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::ElevationProp,geometry::Elevation0).unwrap()
+		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::BorderBottomWidth,geometry::OutlineWidthThin).unwrap()
 		// title and nav sit side by side, spread across the bar
-		.with_value(common_props::DisplayProp, Display::Flex)
-		.with_value(common_props::AlignItemsProp, AlignItems::Center)
-		.with_value(common_props::JustifyContentProp, JustifyContent::SpaceBetween)
-		.with_value(common_props::ColumnGapProp, Length::Rem(1.0))
+		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::AlignItemsProp, AlignItems::Center)
+		.with_value(style::JustifyContentProp, JustifyContent::SpaceBetween)
+		.with_value(style::ColumnGapProp, Length::Rem(1.0))
 		// padded on web and print; the terminal trims this to a single compact
 		// line via `app_bar_terminal`.
-		.with_value(common_props::Padding, Spacing {
+		.with_value(style::Padding, Spacing {
 			top: Length::Rem(0.75),
 			bottom: Length::Rem(0.75),
 			left: Length::Rem(1.5),
@@ -60,7 +60,7 @@ pub fn app_bar_terminal() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Terminal)
 		.with_selector(Selector::class(APP_BAR))
-		.with_value(common_props::Padding, Spacing {
+		.with_value(style::Padding, Spacing {
 			left: Length::Rem(1.0),
 			..Spacing::DEFAULT
 		})
@@ -77,9 +77,9 @@ pub fn app_bar_web() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(APP_BAR))
-		.with_value(common_props::FlexWrapProp, FlexWrap::Wrap)
-		.with_value(common_props::MinHeight, Length::Rem(APP_BAR_HEIGHT_REM))
-		.with_value(common_props::Padding, Spacing {
+		.with_value(style::FlexWrapProp, FlexWrap::Wrap)
+		.with_value(style::MinHeight, Length::Rem(APP_BAR_HEIGHT_REM))
+		.with_value(style::Padding, Spacing {
 			left: Length::Rem(1.5),
 			right: Length::Rem(1.5),
 			..Spacing::DEFAULT
@@ -94,7 +94,7 @@ pub fn app_bar_nav_hidden() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::MaxWidth(APP_BAR_NAV_BREAKPOINT_PX))
 		.with_selector(Selector::class(APP_BAR_NAV))
-		.with_value(common_props::DisplayProp, Display::None)
+		.with_value(style::DisplayProp, Display::None)
 }
 
 /// App bar navigation - a flex row so its links are spaced rather than running
@@ -103,9 +103,9 @@ pub fn app_bar_nav_hidden() -> Rule {
 pub fn app_bar_nav() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(APP_BAR_NAV))
-		.with_value(common_props::DisplayProp, Display::Flex)
-		.with_value(common_props::AlignItemsProp, AlignItems::Center)
-		.with_value(common_props::ColumnGapProp, Length::Rem(1.0))
+		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::AlignItemsProp, AlignItems::Center)
+		.with_value(style::ColumnGapProp, Length::Rem(1.0))
 }
 
 /// Web app bar navigation - drops the column gap, since the nav buttons carry
@@ -116,7 +116,7 @@ pub fn app_bar_nav_web() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(APP_BAR_NAV))
-		.with_value(common_props::ColumnGapProp, Length::Rem(0.))
+		.with_value(style::ColumnGapProp, Length::Rem(0.))
 }
 
 /// App bar nav link - a step up from the default button label ([`LabelLarge`],
@@ -131,7 +131,7 @@ pub fn app_bar_nav_link() -> Rule {
 			Selector::class(APP_BAR_NAV),
 			Selector::class(super::BTN),
 		))
-		.with_token(common_props::FontSize, typography::FontSizeBodyLarge).unwrap()
+		.with_token(style::FontSize, typography::FontSizeBodyLarge).unwrap()
 }
 
 /// App bar leading cluster - a flex row so a leading control (the menu button)
@@ -140,9 +140,9 @@ pub fn app_bar_nav_link() -> Rule {
 pub fn app_bar_leading() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(APP_BAR_LEADING))
-		.with_value(common_props::DisplayProp, Display::Flex)
-		.with_value(common_props::AlignItemsProp, AlignItems::Center)
-		.with_value(common_props::ColumnGapProp, Length::Rem(1.0))
+		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::AlignItemsProp, AlignItems::Center)
+		.with_value(style::ColumnGapProp, Length::Rem(1.0))
 }
 
 /// App bar title link - the brand wordmark worn at title scale. The bar is not
@@ -157,14 +157,14 @@ pub fn app_bar_leading() -> Rule {
 pub fn app_bar_title() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class("app-bar-title"))
-		.with_token(common_props::FontFamilyProp,typography::TypefaceBrand).unwrap()
-		.with_token(common_props::FontWeightProp,typography::WeightHeavy).unwrap()
+		.with_token(style::FontFamilyProp,typography::TypefaceBrand).unwrap()
+		.with_token(style::FontWeightProp,typography::WeightHeavy).unwrap()
 		// the terminal scales the brand to fullwidth off `font-size` (the charcell
 		// renderer scales by the longhand, not a composite token).
-		.with_token(common_props::FontSize,typography::FontSizeTitleLarge).unwrap()
-		.with_token(common_props::LineHeight,typography::LineHeightTitleLarge).unwrap()
-		.with_token(common_props::Tracking,typography::LetterSpacingTitleLarge).unwrap()
-		.with_token(common_props::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::FontSize,typography::FontSizeTitleLarge).unwrap()
+		.with_token(style::LineHeight,typography::LineHeightTitleLarge).unwrap()
+		.with_token(style::Tracking,typography::LetterSpacingTitleLarge).unwrap()
+		.with_token(style::ForegroundColor,colors::Primary).unwrap()
 		.with_canonical(DecorationLine::DEFAULT)
 }
 
@@ -178,15 +178,15 @@ pub fn app_bar_title() -> Rule {
 pub fn footer() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("footer"))
-		.with_token(common_props::BackgroundColor,colors::SurfaceContainer).unwrap()
-		.with_token(common_props::ForegroundColor,colors::OnSurfaceVariant).unwrap()
-		.with_token(common_props::BorderColorProp,colors::OutlineVariant).unwrap()
-		.with_token(common_props::BorderTopWidth,geometry::OutlineWidthThin).unwrap()
-		.with_value(common_props::DisplayProp, Display::Flex)
-		.with_value(common_props::FlexWrapProp, FlexWrap::Wrap)
-		.with_value(common_props::AlignItemsProp, AlignItems::Center)
-		.with_value(common_props::ColumnGapProp, Length::Rem(1.0))
-		.with_value(common_props::Padding, Spacing {
+		.with_token(style::BackgroundColor,colors::SurfaceContainer).unwrap()
+		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::BorderTopWidth,geometry::OutlineWidthThin).unwrap()
+		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::FlexWrapProp, FlexWrap::Wrap)
+		.with_value(style::AlignItemsProp, AlignItems::Center)
+		.with_value(style::ColumnGapProp, Length::Rem(1.0))
+		.with_value(style::Padding, Spacing {
 			left: Length::Rem(1.),
 			right: Length::Rem(1.),
 			..Spacing::DEFAULT
@@ -198,15 +198,15 @@ pub fn footer() -> Rule {
 pub fn footer_side() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(FOOTER_SIDE))
-		.with_value(common_props::FlexGrowProp, 1_f32)
+		.with_value(style::FlexGrowProp, 1_f32)
 }
 
 /// App bar in scrolled state - adds elevation shadow.
 pub fn app_bar_scrolled() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(APP_BAR_SCROLLED))
-		.with_token(common_props::BackgroundColor,colors::SurfaceContainer).unwrap()
-		.with_token(common_props::ElevationProp,geometry::Elevation2).unwrap()
+		.with_token(style::BackgroundColor,colors::SurfaceContainer).unwrap()
+		.with_token(style::ElevationProp,geometry::Elevation2).unwrap()
 }
 
 /// Container - the body's sidebar + main row.
@@ -219,23 +219,23 @@ pub fn app_bar_scrolled() -> Rule {
 pub fn container() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CONTAINER))
-		.with_token(common_props::ForegroundColor,colors::OnSurface).unwrap()
-		.with_value(common_props::DisplayProp, Display::Flex)
+		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_value(style::DisplayProp, Display::Flex)
 		// stretch the sidebar to the row height so its right divider runs the
 		// full height of the content, not just its own entries.
-		.with_value(common_props::AlignItemsProp, AlignItems::Stretch)
-		.with_value(common_props::PositionProp, Position::Relative)
+		.with_value(style::AlignItemsProp, AlignItems::Stretch)
+		.with_value(style::PositionProp, Position::Relative)
 }
 
 /// Grid container - the default 12 columns of square tracks with a one-cell
-/// gap. Adjust per usage with [`common_props::GridTemplateColumnsProp`] /
-/// [`common_props::GridAutoRowsProp`] rules.
+/// gap. Adjust per usage with [`style::GridTemplateColumnsProp`] /
+/// [`style::GridAutoRowsProp`] rules.
 pub fn grid() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(GRID))
-		.with_value(common_props::DisplayProp, Display::Grid)
-		.with_value(common_props::ColumnGapProp, Length::Rem(1.0))
-		.with_value(common_props::RowGapProp, Length::Rem(1.0))
+		.with_value(style::DisplayProp, Display::Grid)
+		.with_value(style::ColumnGapProp, Length::Rem(1.0))
+		.with_value(style::RowGapProp, Length::Rem(1.0))
 }
 
 /// The readable measure the main content column is capped at.
@@ -257,12 +257,12 @@ const MAIN_PADDING_REM: f32 = 1.;
 pub fn main_content() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("main"))
-		.with_value(common_props::FlexGrowProp, 1_f32)
-		.with_value(common_props::MinWidth, Length::Px(0.))
-		.with_value(common_props::DisplayProp, Display::Flex)
-		.with_value(common_props::FlexDirectionProp, Direction::Vertical)
-		.with_value(common_props::AlignItemsProp, AlignItems::Center)
-		.with_value(common_props::Padding, Spacing::all(Length::Rem(MAIN_PADDING_REM)))
+		.with_value(style::FlexGrowProp, 1_f32)
+		.with_value(style::MinWidth, Length::Px(0.))
+		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::AlignItemsProp, AlignItems::Center)
+		.with_value(style::Padding, Spacing::all(Length::Rem(MAIN_PADDING_REM)))
 }
 
 /// Main column basis - in the [`container`] row `<main>` starts from its full
@@ -277,7 +277,7 @@ pub fn main_content() -> Rule {
 pub fn main_content_basis() -> Rule {
 	Rule::new()
 		.with_selector(Selector::child(Selector::class(CONTAINER), Selector::tag("main")))
-		.with_value(common_props::FlexBasisProp, Length::Rem(MAIN_MEASURE_REM + 2. * MAIN_PADDING_REM))
+		.with_value(style::FlexBasisProp, Length::Rem(MAIN_MEASURE_REM + 2. * MAIN_PADDING_REM))
 }
 
 /// Cap each direct child of `<main>` at [`MAIN_MEASURE_REM`] so page content
@@ -287,8 +287,8 @@ pub fn main_content_basis() -> Rule {
 pub fn main_content_measure() -> Rule {
 	Rule::new()
 		.with_selector(Selector::child(Selector::tag("main"), Selector::Any))
-		.with_value(common_props::Width, Length::Percent(100.))
-		.with_value(common_props::MaxWidth, Length::Rem(MAIN_MEASURE_REM))
+		.with_value(style::Width, Length::Percent(100.))
+		.with_value(style::MaxWidth, Length::Rem(MAIN_MEASURE_REM))
 }
 
 /// Page - the full page background and foreground, with a comfortable large body
@@ -309,10 +309,10 @@ pub fn main_content_measure() -> Rule {
 pub fn page() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(PAGE))
-		.with_token(common_props::BackgroundColor,colors::Background).unwrap()
-		.with_token(common_props::ForegroundColor,colors::OnBackground).unwrap()
+		.with_token(style::BackgroundColor,colors::Background).unwrap()
+		.with_token(style::ForegroundColor,colors::OnBackground).unwrap()
 		.with_token(TypographyProps,typography::BodyLarge).unwrap()
-		.with_token(common_props::FontFamilyProp,typography::TypefacePlain).unwrap()
+		.with_token(style::FontFamilyProp,typography::TypefacePlain).unwrap()
 		.with_canonical(OverflowWrap::BreakWord)
 }
 
@@ -325,13 +325,13 @@ pub fn page() -> Rule {
 pub fn page_fill_viewport() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(PAGE))
-		.with_value(common_props::DisplayProp, Display::Flex)
-		.with_value(common_props::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::FlexDirectionProp, Direction::Vertical)
 		// stretch the header/content/footer to the full width (the web's flex
 		// default; charcell's flex defaults to `start`, so a column would otherwise
 		// shrink each row to its content and the app-bar divider wouldn't span).
-		.with_value(common_props::AlignItemsProp, AlignItems::Stretch)
-		.with_value(common_props::MinHeight, Length::ViewportHeight(100.))
+		.with_value(style::AlignItemsProp, AlignItems::Stretch)
+		.with_value(style::MinHeight, Length::ViewportHeight(100.))
 }
 
 /// The sidebar + main row grows to fill the space above the footer inside the
@@ -339,5 +339,5 @@ pub fn page_fill_viewport() -> Rule {
 pub fn container_grow() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CONTAINER))
-		.with_value(common_props::FlexGrowProp, 1_f32)
+		.with_value(style::FlexGrowProp, 1_f32)
 }

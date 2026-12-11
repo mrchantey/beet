@@ -4,10 +4,9 @@
 //! body class with no re-render; the terminal build paints the same roles as
 //! hex resolved through the cascade for the figure.
 use crate::prelude::*;
-#[cfg(any(feature = "tui", test))]
-use crate::style::common_props::*;
 use crate::style::material::geometry::*;
 use crate::style::material::typography::*;
+#[cfg(any(feature = "tui", test))]
 use crate::style::*;
 use beet_core::prelude::*;
 use mermaid_rs_renderer::LayoutConfig;

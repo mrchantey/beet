@@ -113,18 +113,12 @@ fn thread_view_on_add(mut world: DeferredWorld, cx: HookContext) {
 /// on overflow, and spaces messages apart.
 fn transcript_style() -> OnSpawn {
 	inline_class![
-		(style::common_props::DisplayProp, style::Display::Flex),
-		(
-			style::common_props::FlexDirectionProp,
-			style::Direction::Vertical
-		),
-		(style::common_props::FlexGrowProp, 1_f32),
-		(style::common_props::OverflowYProp, style::Overflow::Auto),
-		(style::common_props::RowGapProp, style::Length::Rem(1.)),
-		(
-			style::common_props::Padding,
-			style::Spacing::all(style::Length::Rem(1.))
-		),
+		(style::DisplayProp, style::Display::Flex),
+		(style::FlexDirectionProp, style::Direction::Vertical),
+		(style::FlexGrowProp, 1_f32),
+		(style::OverflowYProp, style::Overflow::Auto),
+		(style::RowGapProp, style::Length::Rem(1.)),
+		(style::Padding, style::Spacing::all(style::Length::Rem(1.))),
 	]
 }
 
@@ -215,11 +209,8 @@ fn post_row(record: &Record) -> OnSpawn {
 /// A log post: a dim, centered rule, ie an actor joining.
 fn divider_style() -> OnSpawn {
 	inline_class![
-		(style::common_props::TextAlignProp, style::TextAlign::Center),
-		Declaration::token(
-			style::common_props::ForegroundColor,
-			colors::Outline
-		),
+		(style::TextAlignProp, style::TextAlign::Center),
+		Declaration::token(style::ForegroundColor, colors::Outline),
 	]
 }
 
@@ -229,37 +220,25 @@ fn divider_style() -> OnSpawn {
 fn message_block(kind: &str) -> OnSpawn {
 	match kind {
 		"user" => inline_class![
-			(style::common_props::BorderLeftWidth, style::Length::Rem(1.)),
-			Declaration::token(
-				style::common_props::BorderColorProp,
-				colors::Primary
-			),
-			(style::common_props::Padding, block_padding()),
+			(style::BorderLeftWidth, style::Length::Rem(1.)),
+			Declaration::token(style::BorderColorProp, colors::Primary),
+			(style::Padding, block_padding()),
 		],
 		"error" => inline_class![
-			(style::common_props::BorderLeftWidth, style::Length::Rem(1.)),
-			Declaration::token(
-				style::common_props::BorderColorProp,
-				colors::Error
-			),
-			(style::common_props::Padding, block_padding()),
+			(style::BorderLeftWidth, style::Length::Rem(1.)),
+			Declaration::token(style::BorderColorProp, colors::Error),
+			(style::Padding, block_padding()),
 		],
 		"system" | "developer" => inline_class![
-			(style::common_props::BorderLeftWidth, style::Length::Rem(1.)),
-			Declaration::token(
-				style::common_props::BorderColorProp,
-				colors::Outline
-			),
-			(style::common_props::Padding, block_padding()),
+			(style::BorderLeftWidth, style::Length::Rem(1.)),
+			Declaration::token(style::BorderColorProp, colors::Outline),
+			(style::Padding, block_padding()),
 		],
 		// agent and any unknown role
 		_ => inline_class![
-			(style::common_props::BorderLeftWidth, style::Length::Rem(1.)),
-			Declaration::token(
-				style::common_props::BorderColorProp,
-				colors::Tertiary
-			),
-			(style::common_props::Padding, block_padding()),
+			(style::BorderLeftWidth, style::Length::Rem(1.)),
+			Declaration::token(style::BorderColorProp, colors::Tertiary),
+			(style::Padding, block_padding()),
 		],
 	}
 }
@@ -277,32 +256,20 @@ fn block_padding() -> style::Spacing {
 fn author_label(kind: &str) -> OnSpawn {
 	match kind {
 		"user" => inline_class![
-			(style::common_props::FontWeightProp, style::FontWeight::Bold),
-			Declaration::token(
-				style::common_props::ForegroundColor,
-				colors::Primary
-			),
+			(style::FontWeightProp, style::FontWeight::Bold),
+			Declaration::token(style::ForegroundColor, colors::Primary),
 		],
 		"error" => inline_class![
-			(style::common_props::FontWeightProp, style::FontWeight::Bold),
-			Declaration::token(
-				style::common_props::ForegroundColor,
-				colors::Error
-			),
+			(style::FontWeightProp, style::FontWeight::Bold),
+			Declaration::token(style::ForegroundColor, colors::Error),
 		],
 		"system" | "developer" => inline_class![
-			(style::common_props::FontWeightProp, style::FontWeight::Bold),
-			Declaration::token(
-				style::common_props::ForegroundColor,
-				colors::Outline
-			),
+			(style::FontWeightProp, style::FontWeight::Bold),
+			Declaration::token(style::ForegroundColor, colors::Outline),
 		],
 		_ => inline_class![
-			(style::common_props::FontWeightProp, style::FontWeight::Bold),
-			Declaration::token(
-				style::common_props::ForegroundColor,
-				colors::Tertiary
-			),
+			(style::FontWeightProp, style::FontWeight::Bold),
+			Declaration::token(style::ForegroundColor, colors::Tertiary),
 		],
 	}
 }
@@ -310,18 +277,9 @@ fn author_label(kind: &str) -> OnSpawn {
 /// The message body: wraps long lines and preserves authored newlines.
 fn body_text() -> impl Bundle {
 	inline_class![
-		(
-			style::common_props::WhiteSpaceProp,
-			style::WhiteSpace::PreWrap
-		),
-		(
-			style::common_props::WordBreakProp,
-			style::WordBreak::BreakWord
-		),
-		Declaration::token(
-			style::common_props::ForegroundColor,
-			colors::OnSurface
-		),
+		(style::WhiteSpaceProp, style::WhiteSpace::PreWrap),
+		(style::WordBreakProp, style::WordBreak::BreakWord),
+		Declaration::token(style::ForegroundColor, colors::OnSurface),
 	]
 }
 
@@ -528,21 +486,15 @@ fn row_controls(edit: bool) -> impl Bundle {
 /// A row's controls: a gapped row of small buttons.
 fn controls_style() -> OnSpawn {
 	inline_class![
-		(style::common_props::DisplayProp, style::Display::Flex),
-		(
-			style::common_props::FlexDirectionProp,
-			style::Direction::Horizontal
-		),
-		(style::common_props::ColumnGapProp, style::Length::Rem(1.)),
+		(style::DisplayProp, style::Display::Flex),
+		(style::FlexDirectionProp, style::Direction::Horizontal),
+		(style::ColumnGapProp, style::Length::Rem(1.)),
 	]
 }
 
 /// A row's control: dim until focused, beside the post it changes.
 fn control_style() -> OnSpawn {
-	inline_class![Declaration::token(
-		style::common_props::ForegroundColor,
-		colors::Outline
-	),]
+	inline_class![Declaration::token(style::ForegroundColor, colors::Outline),]
 }
 
 /// Place `row` among `view`'s children before its successor `next`, else

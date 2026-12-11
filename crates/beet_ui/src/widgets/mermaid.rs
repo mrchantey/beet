@@ -12,7 +12,7 @@
 
 use crate::prelude::*;
 use crate::style::DiagramRender;
-use crate::style::common_props::DiagramRenderProp;
+use crate::style::DiagramRenderProp;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -142,7 +142,7 @@ fn declare_render(entity: &mut EntityWorldMut, form: DiagramRender) -> Result {
 #[cfg(all(test, feature = "markdown"))]
 mod test {
 	use super::*;
-	use crate::style::common_props::DiagramRenderProp;
+	use crate::style::DiagramRenderProp;
 	#[cfg(feature = "scene")]
 	use beet_scene::prelude::*;
 

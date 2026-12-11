@@ -78,15 +78,15 @@ pub(crate) fn console_rules() -> Vec<Rule> {
 fn console_panel() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CONSOLE_PANEL))
-		.with_token(common_props::FontFamilyProp, typography::TypefaceMono).unwrap()
-		.with_token(common_props::BackgroundColor, colors::SurfaceContainer).unwrap()
-		.with_token(common_props::ForegroundColor, colors::OnSurface).unwrap()
+		.with_token(style::FontFamilyProp, typography::TypefaceMono).unwrap()
+		.with_token(style::BackgroundColor, colors::SurfaceContainer).unwrap()
+		.with_token(style::ForegroundColor, colors::OnSurface).unwrap()
 		.with_token(ShapeProps, geometry::ShapeSmall).unwrap()
-		.with_value(common_props::FontSize, Length::Rem(0.85))
-		.with_value(common_props::LineHeight, Length::Rem(1.5))
-		.with_value(common_props::Padding, Spacing::all(Length::Rem(1.)))
-		.with_value(common_props::MaxHeight, Length::ViewportHeight(70.))
-		.with_value(common_props::OverflowYProp, Overflow::Auto)
+		.with_value(style::FontSize, Length::Rem(0.85))
+		.with_value(style::LineHeight, Length::Rem(1.5))
+		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
+		.with_value(style::MaxHeight, Length::ViewportHeight(70.))
+		.with_value(style::OverflowYProp, Overflow::Auto)
 		.with_canonical(WhiteSpace::PreWrap)
 		.with_canonical(WordBreak::BreakWord)
 }
@@ -117,7 +117,7 @@ fn console_info() -> Rule {
 fn console_level(class: ClassName, color: impl Into<Token>) -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(class))
-		.with_token(common_props::ForegroundColor, color).unwrap()
+		.with_token(style::ForegroundColor, color).unwrap()
 }
 
 #[cfg(test)]
@@ -151,7 +151,7 @@ mod test {
 		let css = CssBuilder::default()
 			.with_format_variables(FormatVariables::short())
 			.build(
-				&default_token_map().with_extend(common_props::token_map()),
+				&default_token_map().with_extend(crate::style::properties::token_map()),
 				&RuleSet::new(Rule::new()).with_rules(console_rules()),
 			)
 			.unwrap();

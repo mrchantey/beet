@@ -342,50 +342,32 @@ impl StopThread<'_, '_> {
 /// transcript by a top border.
 fn form_style() -> OnSpawn {
 	inline_class![
-		(style::common_props::DisplayProp, style::Display::Flex),
-		(
-			style::common_props::FlexDirectionProp,
-			style::Direction::Horizontal
-		),
-		(
-			style::common_props::AlignItemsProp,
-			style::AlignItems::Stretch
-		),
-		(style::common_props::ColumnGapProp, style::Length::Rem(1.)),
-		(style::common_props::BorderTopWidth, style::Length::Rem(1.)),
-		Declaration::token(
-			style::common_props::BorderColorProp,
-			colors::OutlineVariant
-		),
+		(style::DisplayProp, style::Display::Flex),
+		(style::FlexDirectionProp, style::Direction::Horizontal),
+		(style::AlignItemsProp, style::AlignItems::Stretch),
+		(style::ColumnGapProp, style::Length::Rem(1.)),
+		(style::BorderTopWidth, style::Length::Rem(1.)),
+		Declaration::token(style::BorderColorProp, colors::OutlineVariant),
 	]
 }
 
 /// The message input: grows to fill the row, on the raised surface tint.
 fn input_style() -> OnSpawn {
 	inline_class![
-		(style::common_props::FlexGrowProp, 1_f32),
+		(style::FlexGrowProp, 1_f32),
 		Declaration::token(
-			style::common_props::BackgroundColor,
+			style::BackgroundColor,
 			colors::SurfaceContainerHigh
 		),
-		Declaration::token(
-			style::common_props::ForegroundColor,
-			colors::OnSurface
-		),
+		Declaration::token(style::ForegroundColor, colors::OnSurface),
 	]
 }
 
 /// A composer's button, and the voice bar's: bold on the primary tint.
 pub(super) fn button_style() -> OnSpawn {
 	inline_class![
-		(style::common_props::FontWeightProp, style::FontWeight::Bold),
-		Declaration::token(
-			style::common_props::BackgroundColor,
-			colors::Primary
-		),
-		Declaration::token(
-			style::common_props::ForegroundColor,
-			colors::OnPrimary
-		),
+		(style::FontWeightProp, style::FontWeight::Bold),
+		Declaration::token(style::BackgroundColor, colors::Primary),
+		Declaration::token(style::ForegroundColor, colors::OnPrimary),
 	]
 }

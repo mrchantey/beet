@@ -3,7 +3,7 @@
 use crate::prelude::*;
 use beet_ui::style::AlignSelf;
 use beet_ui::style::Length;
-use beet_ui::style::common_props::*;
+use beet_ui::style::*;
 use bevy::shape::Aabb2d;
 
 /// Where a shape sits in its view, read from the cascade as an absolutely
@@ -135,10 +135,10 @@ impl ShapePlacement {
 mod test {
 	use super::super::test_ext::*;
 	use crate::prelude::*;
-	use beet_ui::style::AlignSelf;
-	use beet_ui::style::Length;
-	use beet_ui::style::common_props;
-	use beet_ui::style::common_props::*;
+	use beet_ui::style;
+	use beet_ui::style::*;
+	// a shape's own transform, not the css value of the same name
+	use bevy::prelude::Transform;
 
 	/// An inline style declaring `top` and `left`, where given.
 	fn insets(top: Option<Length>, left: Option<Length>) -> InlineStyle {
@@ -193,11 +193,8 @@ mod test {
 			.unwrap()
 			.insert_rule(
 				Rule::class("centered")
-					.with_value(common_props::AlignSelfProp, AlignSelf::Center)
-					.with_value(
-						common_props::JustifySelfProp,
-						AlignSelf::Center,
-					),
+					.with_value(style::AlignSelfProp, AlignSelf::Center)
+					.with_value(style::JustifySelfProp, AlignSelf::Center),
 			);
 		let (view, circle) =
 			placed_circle(&mut world, Classes::new(["centered"]));
@@ -252,7 +249,7 @@ mod test {
 						Selector::class("petal"),
 						Selector::state(ElementState::Hovered),
 					]))
-					.with_value(common_props::InsetTop, Length::Px(0.)),
+					.with_value(style::InsetTop, Length::Px(0.)),
 			);
 		let (view, circle) = placed_circle(&mut world, Classes::new(["petal"]));
 		raster(&mut world, view).xnot().xpect_contains("transform=");

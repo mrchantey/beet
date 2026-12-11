@@ -432,8 +432,8 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("scroller")
-					.with_value(common_props::Height, Length::Rem(6.))
-					.with_value(common_props::OverflowYProp, Overflow::Scroll),
+					.with_value(style::Height, Length::Rem(6.))
+					.with_value(style::OverflowYProp, Overflow::Scroll),
 			]);
 		let body: String = (0..30)
 			.map(|i| format!("r{i}"))
@@ -499,8 +499,8 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("wide")
-					.with_value(common_props::Width, Length::Rem(8.))
-					.with_value(common_props::OverflowXProp, Overflow::Scroll),
+					.with_value(style::Width, Length::Rem(8.))
+					.with_value(style::OverflowXProp, Overflow::Scroll),
 			]);
 		// content wider than the 40-cell buffer, so it overflows horizontally.
 		let wide: String =

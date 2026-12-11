@@ -590,9 +590,9 @@ fn sync_shapes<T: SvgShape>(
 mod test {
 	use super::super::test_ext::*;
 	use crate::prelude::*;
+	use beet_ui::style;
 	use beet_ui::style::Fill;
 	use beet_ui::style::Paint;
-	use beet_ui::style::common_props;
 
 	#[beet_core::test]
 	fn writes_its_element_as_it_is_inserted() {
@@ -623,7 +623,7 @@ mod test {
 			.entity(rect)
 			.get::<InlineStyle>()
 			.unwrap()
-			.get(&common_props::FillProp.into())
+			.get(&style::FillProp.into())
 			.xpect_some();
 	}
 

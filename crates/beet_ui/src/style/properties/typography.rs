@@ -1,7 +1,27 @@
+//! Type: the typeface, weight, size, line height, tracking and style a
+//! text is set in, singly or as one [`Typography`].
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
+
+canonical_property!(FontStyleProp, FontStyle, "font-style");
+
+css_property!(Font, Typography, "font-family");
+
+// Just the `font-family`, set independently of the full [`Typography`] (eg
+// pointing only the family at the monospace typeface). [`Typeface`] resolves to
+// the same comma-joined family list, so a rule may also point this at a typeface
+// ref token like `typography::TypefaceMono`.
+css_property!(FontFamilyProp, Typeface, "font-family");
+
+css_property!(FontSize, Length, "font-size");
+
+canonical_property!(FontWeightProp, FontWeight, "font-weight");
+
+css_property!(LineHeight, Length, "line-height");
+
+css_property!(Tracking, Length, "letter-spacing");
 
 css_property!(
 	TypographyProps,
@@ -150,4 +170,40 @@ impl AsCssValues for Typography {
 		]
 		.xok()
 	}
+}
+
+/// Slant of a run of text, mapping to the CSS `font-style` property.
+#[derive(
+	Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect,
+)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum FontStyle {
+	/// Upright text.
+	#[default]
+	Normal,
+	/// Italic (slanted) text.
+	Italic,
+}
+
+impl AsCssValue for FontStyle {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::Normal => "normal",
+			Self::Italic => "italic",
+		}
+		.xmap(CssValue::expression)
+		.xok()
+	}
+}
+
+/// The css of each property this module declares.
+pub(crate) fn token_map() -> CssTokenMap {
+	CssTokenMap::default()
+		.insert(Font)
+		.insert(FontFamilyProp)
+		.insert(FontSize)
+		.insert(FontWeightProp)
+		.insert(LineHeight)
+		.insert(Tracking)
+		.insert(FontStyleProp)
 }

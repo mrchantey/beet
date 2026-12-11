@@ -547,10 +547,10 @@ mod test {
 	fn scroller_rules(overflow_x: Overflow, overflow_y: Overflow) -> Vec<Rule> {
 		vec![
 			Rule::class("scroller")
-				.with_value(common_props::Width, Length::Rem(8.))
-				.with_value(common_props::Height, Length::Rem(3.))
-				.with_value(common_props::OverflowXProp, overflow_x)
-				.with_value(common_props::OverflowYProp, overflow_y),
+				.with_value(style::Width, Length::Rem(8.))
+				.with_value(style::Height, Length::Rem(3.))
+				.with_value(style::OverflowXProp, overflow_x)
+				.with_value(style::OverflowYProp, overflow_y),
 		]
 	}
 
@@ -609,9 +609,9 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("scroller")
-					.with_value(common_props::Width, Length::Rem(6.))
-					.with_value(common_props::Height, Length::Rem(3.))
-					.with_value(common_props::OverflowXProp, Overflow::Scroll),
+					.with_value(style::Width, Length::Rem(6.))
+					.with_value(style::Height, Length::Rem(3.))
+					.with_value(style::OverflowXProp, Overflow::Scroll),
 			]);
 		let root = world
 			.spawn((
@@ -650,36 +650,35 @@ mod test {
 	/// covering it; a container whose content fits reserves nothing.
 	#[beet_core::test]
 	fn horizontal_bar_adds_a_row_below_auto_height_content() {
-		let render =
-			|body: &str| {
-				let mut world = CharcellPlugin::world();
-				world
-					.global_mut()
-					.get_or_init::<RuleSet>()
-					.extend_rules(vec![Rule::class("scroller").with_value(
-						common_props::OverflowXProp,
-						Overflow::Auto,
-					)]);
-				let body = body.to_string();
-				let root = world
-					.spawn((
-						Buffer::new(UVec2::new(10, 6)).into_double_buffer(),
-						rsx! {
-							<div>
-								<div class="scroller"><pre>{body}</pre></div>
-								<p>"after"</p>
-							</div>
-						},
-					))
-					.id();
-				world.run_schedule(PostParseTree);
-				world
-					.entity_mut(root)
-					.take::<DoubleBuffer>()
-					.unwrap()
-					.into_buffer()
-					.render_plain()
-			};
+		let render = |body: &str| {
+			let mut world = CharcellPlugin::world();
+			world
+				.global_mut()
+				.get_or_init::<RuleSet>()
+				.extend_rules(vec![
+					Rule::class("scroller")
+						.with_value(style::OverflowXProp, Overflow::Auto),
+				]);
+			let body = body.to_string();
+			let root = world
+				.spawn((
+					Buffer::new(UVec2::new(10, 6)).into_double_buffer(),
+					rsx! {
+						<div>
+							<div class="scroller"><pre>{body}</pre></div>
+							<p>"after"</p>
+						</div>
+					},
+				))
+				.id();
+			world.run_schedule(PostParseTree);
+			world
+				.entity_mut(root)
+				.take::<DoubleBuffer>()
+				.unwrap()
+				.into_buffer()
+				.render_plain()
+		};
 		// wide: both content rows show, then the bar, then the next block
 		let wide = render("ABCDEFGHIJKLMNOP\nQRSTUVWXYZ012345");
 		let rows: Vec<&str> = wide.lines().map(str::trim_end).collect();
@@ -707,7 +706,7 @@ mod test {
 		let track = Color::srgb(0.1, 0.1, 0.1);
 		let mut rules = scroller_rules(Overflow::Visible, Overflow::Scroll);
 		rules.push(Rule::class("scroller").with_value(
-			common_props::ScrollbarColorProp,
+			style::ScrollbarColorProp,
 			ScrollbarColor { thumb, track },
 		));
 		let buffer = scroll_buffer(UVec2::new(12, 8), rules, 10, IVec2::ZERO);
@@ -724,10 +723,10 @@ mod test {
 	#[beet_core::test]
 	fn scrollbar_width_none_removes_gutter() {
 		let mut rules = scroller_rules(Overflow::Visible, Overflow::Scroll);
-		rules.push(Rule::class("scroller").with_value(
-			common_props::ScrollbarWidthProp,
-			ScrollbarWidth::None,
-		));
+		rules.push(
+			Rule::class("scroller")
+				.with_value(style::ScrollbarWidthProp, ScrollbarWidth::None),
+		);
 		let buffer = scroll_buffer(UVec2::new(12, 8), rules, 10, IVec2::ZERO);
 		// no bar glyph anywhere
 		let has_bar = buffer

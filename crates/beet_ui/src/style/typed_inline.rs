@@ -7,7 +7,6 @@
 //! # use beet_core::prelude::*;
 //! # use beet_ui::prelude::*;
 //! # use beet_ui::style::*;
-//! # use beet_ui::style::common_props::*;
 //! let mut world = StylePlugin::world();
 //! let entity = world.spawn(Fill::new(Paint::parse("#006C4F").unwrap())).id();
 //! world
@@ -18,7 +17,6 @@
 //! 	.xpect_some();
 //! ```
 use crate::prelude::*;
-use crate::style::common_props::*;
 use crate::style::*;
 use beet_core::prelude::*;
 use bevy::ecs::component::Mutable;
@@ -39,6 +37,24 @@ use bevy::ecs::world::DeferredWorld;
 pub trait TypedInlineStyle: Component<Mutability = Mutable> + Sized {
 	/// Each field's token and its value, `None` where unset.
 	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>>;
+
+	/// `token` declared as `value` where it is set, one of
+	/// [`Self::declarations`].
+	fn declaration<T>(
+		token: T,
+		value: &Option<T::Value>,
+	) -> Result<(Token, Option<TokenValue>)>
+	where
+		T: TypedToken + Into<Token>,
+		T::Value: Clone + bevy::reflect::Typed + Serialize,
+	{
+		let value = value
+			.clone()
+			.map(TypedValue::new)
+			.transpose()?
+			.map(TokenValue::from);
+		(token.into(), value).xok()
+	}
 
 	/// Writes these declarations into `style`, changing it only where they
 	/// differ, so an untouched element never re-resolves.
@@ -139,132 +155,9 @@ fn sync_typed_inline<T: TypedInlineStyle>(
 	Ok(())
 }
 
-/// How the inside of an element is painted, its `fill` declarations. A shape
-/// declaring no fill is black, as in svg.
-#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
-#[require(InlineStyle)]
-#[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
-pub struct Fill {
-	/// What the inside is painted with, `fill`.
-	pub paint: Option<Paint>,
-	/// How much of the paint shows, zero to one, `fill-opacity`.
-	pub opacity: Option<f32>,
-	/// Which parts of a shape crossing itself are inside, `fill-rule`.
-	pub rule: Option<FillRule>,
-}
-
-impl Fill {
-	/// A fill of `paint`.
-	pub fn new(paint: impl Into<Paint>) -> Self {
-		Self {
-			paint: Some(paint.into()),
-			..default()
-		}
-	}
-}
-
-impl TypedInlineStyle for Fill {
-	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
-		vec![
-			declaration(FillProp, &self.paint)?,
-			declaration(FillOpacityProp, &self.opacity)?,
-			declaration(FillRuleProp, &self.rule)?,
-		]
-		.xok()
-	}
-}
-
-/// How the outline of an element is painted, its `stroke` declarations. A
-/// shape declaring no stroke has no outline, as in svg.
-#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
-#[require(InlineStyle)]
-#[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
-pub struct Stroke {
-	/// What the outline is painted with, `stroke`.
-	pub paint: Option<Paint>,
-	/// How wide the outline is, in view units, `stroke-width`.
-	pub width: Option<f32>,
-	/// How an open end is drawn, `stroke-linecap`.
-	pub cap: Option<StrokeCap>,
-	/// How a corner is drawn, `stroke-linejoin`.
-	pub join: Option<StrokeJoin>,
-	/// The lengths of each dash and gap in turn, `stroke-dasharray`.
-	pub dash: Option<DashArray>,
-	/// How far into the dashes the outline starts, `stroke-dashoffset`.
-	pub dash_offset: Option<f32>,
-	/// How much of the paint shows, zero to one, `stroke-opacity`.
-	pub opacity: Option<f32>,
-}
-
-impl Stroke {
-	/// An outline of `paint`, `width` wide.
-	pub fn new(paint: impl Into<Paint>, width: f32) -> Self {
-		Self {
-			paint: Some(paint.into()),
-			width: Some(width),
-			..default()
-		}
-	}
-}
-
-impl TypedInlineStyle for Stroke {
-	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
-		vec![
-			declaration(StrokeProp, &self.paint)?,
-			declaration(StrokeWidthProp, &self.width)?,
-			declaration(StrokeCapProp, &self.cap)?,
-			declaration(StrokeJoinProp, &self.join)?,
-			declaration(StrokeDashProp, &self.dash)?,
-			declaration(StrokeDashOffsetProp, &self.dash_offset)?,
-			declaration(StrokeOpacityProp, &self.opacity)?,
-		]
-		.xok()
-	}
-}
-
-/// How much of an element shows, zero to one, its fill and outline together,
-/// its `opacity` declaration. A group's applies to all of it at once.
-#[derive(
-	Debug, Clone, Copy, PartialEq, Deref, DerefMut, Component, Reflect,
-)]
-#[reflect(Component, Default)]
-#[require(InlineStyle)]
-#[component(on_insert = Self::declare_hook, on_remove = Self::retract_hook)]
-pub struct Opacity(pub f32);
-
-impl Default for Opacity {
-	fn default() -> Self { Self(1.) }
-}
-
-impl TypedInlineStyle for Opacity {
-	fn declarations(&self) -> Result<Vec<(Token, Option<TokenValue>)>> {
-		vec![declaration(OpacityProp, &Some(self.0))?].xok()
-	}
-}
-
-/// `token` declared as `value` where it is set.
-fn declaration<T>(
-	token: T,
-	value: &Option<T::Value>,
-) -> Result<(Token, Option<TokenValue>)>
-where
-	T: TypedToken + Into<Token>,
-	T::Value: Clone + bevy::reflect::Typed + Serialize,
-{
-	let value = value
-		.clone()
-		.map(TypedValue::new)
-		.transpose()?
-		.map(TokenValue::from);
-	(token.into(), value).xok()
-}
-
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::style::common_props::*;
 	use crate::style::*;
 	use beet_core::prelude::*;
 

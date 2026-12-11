@@ -3,13 +3,13 @@
 //!
 //! - [`rule_markup`]: the `<Rule>` tag, a named [`Rule`](crate::token::Rule)
 //!   declared at runtime;
-//! - [`inline_style`]: the text of an [`InlineStyle`](crate::prelude::InlineStyle),
-//!   what `bx:style` rewrites to;
+//! - [`style_directive`]: the text of an
+//!   [`InlineStyle`](crate::prelude::InlineStyle), what `bx:style` rewrites to;
 //! - [`prop_name`]: the kebab-property name map bridging markup strings to
-//!   the typed [`common_props`](crate::style::common_props) tokens.
-mod inline_style;
+//!   the typed property tokens.
 mod prop_name;
 mod rule_markup;
+mod style_directive;
 pub use prop_name::*;
 pub use rule_markup::DeclaredRule;
 pub(crate) use rule_markup::*;
