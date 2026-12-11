@@ -33,15 +33,29 @@ impl WorldBridge {
 		call.execute(self).await
 	}
 
-	/// Serve one call and encode its reply as a protocol line.
+	/// Serve one call as the shim sent it.
 	///
-	/// The transport-facing form: every out-of-process backend carries replies
-	/// as JSON lines, so the encoding belongs here rather than once per backend.
+	/// Every backend receives a call as a [`Value`], so the parse belongs here
+	/// rather than once per backend. A call whose arguments do not parse is
+	/// answered with its refusal, see [`WorldCall::parse`].
 	///
 	/// # Errors
-	/// Errors only when the reply cannot be encoded.
-	pub async fn serve_line(&self, call: WorldCall) -> Result<String> {
-		json_ext::to_string(&self.serve(call).await)
+	/// Errors when the call carries no `id`.
+	pub async fn serve_value(&self, call: Value) -> Result<WorldReply> {
+		match WorldCall::parse(call)? {
+			Ok(call) => self.serve(call).await,
+			Err(refused) => refused,
+		}
+		.xok()
+	}
+
+	/// [`serve_value`](Self::serve_value), its reply encoded as a protocol
+	/// line, the form every out-of-process backend carries.
+	///
+	/// # Errors
+	/// Errors when the call carries no `id` or the reply cannot be encoded.
+	pub async fn serve_line(&self, call: Value) -> Result<String> {
+		json_ext::to_string(&self.serve_value(call).await?)
 			.map_err(|err| bevyhow!("failed to encode world reply: {err}"))
 	}
 }
@@ -70,7 +84,7 @@ mod test {
 		world
 			.run_async_then(|world| async move {
 				WorldBridge::new(world, ScriptConfig::default())
-					.serve_line(WorldCall {
+					.serve_line(Value::from_serde(WorldCall {
 						id: 0,
 						op: WorldOp::Spawn {
 							components: {
@@ -79,7 +93,7 @@ mod test {
 								components
 							},
 						},
-					})
+					})?)
 					.await
 			})
 			.await

@@ -16,9 +16,11 @@ use serde::Serialize;
 /// { "id": 3, "op": "insert", "entity": "42v1", "component": "Name", "value": "ada" }
 /// ```
 ///
-/// The shapes are deliberately loose: a component is named by a string, a
-/// component's value is an arbitrary [`Value`]. Which values a particular
-/// component accepts is that component's business, not the wire's.
+/// Each argument is typed, an entity, a component, an NSID or a field path,
+/// while a value is an arbitrary [`Value`]: which values a particular component
+/// accepts is that component's business, not the wire's. A call whose
+/// arguments do not parse still rejects its own promise, see
+/// [`WorldCall::parse`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldCall {
 	/// Correlates this call with its [`WorldReply`]. Assigned by the shim,
@@ -36,8 +38,9 @@ pub enum WorldOp {
 	/// `await world.get(entity, component)`, replying with the component's
 	/// [`Value`] form, or with no value when the entity does not carry it.
 	Get {
-		/// The entity, in [`entity_id`](super::entity_id) form.
-		entity: String,
+		/// The entity, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
 		/// The component, as the script named it.
 		component: ReflectName,
 	},
@@ -59,8 +62,9 @@ pub enum WorldOp {
 	},
 	/// `await world.insert(entity, component, value)`, replying with no value.
 	Insert {
-		/// The entity, in [`entity_id`](super::entity_id) form.
-		entity: String,
+		/// The entity, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
 		/// The component, as the script named it.
 		component: ReflectName,
 		/// The component's value.
@@ -68,34 +72,36 @@ pub enum WorldOp {
 	},
 	/// `await world.remove(entity, component)`, replying with no value.
 	Remove {
-		/// The entity, in [`entity_id`](super::entity_id) form.
-		entity: String,
+		/// The entity, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
 		/// The component, as the script named it.
 		component: ReflectName,
 	},
 	/// `await world.despawn(entity)`, replying with no value.
 	Despawn {
-		/// The entity, in [`entity_id`](super::entity_id) form.
-		entity: String,
+		/// The entity, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
 	},
 	/// `await world.get_field(entity, path)`, replying with the document field's
 	/// [`Value`], or with no value when the document or field is absent.
 	GetField {
 		/// The entity the binding resolves from, in [`entity_id`] form.
-		///
-		/// [`entity_id`]: super::entity_id
-		entity: String,
-		/// The dotted field path, eg `count` or `user.name`.
-		path: String,
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The field, dotted on the wire, eg `count` or `user.name`.
+		#[serde(with = "dotted")]
+		path: FieldPath,
 	},
 	/// `await world.set_field(entity, path, value)`, replying with no value.
 	SetField {
 		/// The entity the binding resolves from, in [`entity_id`] form.
-		///
-		/// [`entity_id`]: super::entity_id
-		entity: String,
-		/// The dotted field path, eg `count` or `user.name`.
-		path: String,
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The field, dotted on the wire, eg `count` or `user.name`.
+		#[serde(with = "dotted")]
+		path: FieldPath,
 		/// The value to write.
 		value: Value,
 	},
@@ -104,11 +110,10 @@ pub enum WorldOp {
 	/// asking, under the package declaring it.
 	CreateRecord {
 		/// The subject, in [`entity_id`] form.
-		///
-		/// [`entity_id`]: super::entity_id
-		entity: String,
-		/// The collection's NSID, eg `org.beet.beetmania.todo`.
-		collection: String,
+		#[serde(with = "entity_id")]
+		entity: Entity,
+		/// The collection, eg `org.beet.beetmania.todo`.
+		collection: Nsid,
 		/// What the record holds over its fields' defaults.
 		value: Value,
 	},
@@ -116,9 +121,8 @@ pub enum WorldOp {
 	/// record `entity` is bound to deleted.
 	DeleteRecord {
 		/// The record's entity or one under it, in [`entity_id`] form.
-		///
-		/// [`entity_id`]: super::entity_id
-		entity: String,
+		#[serde(with = "entity_id")]
+		entity: Entity,
 	},
 }
 
@@ -155,29 +159,55 @@ pub enum WorldReply {
 
 impl WorldReply {
 	/// The reply for a call that produced `value`, or failed.
-	///
-	/// A failure carries the error's first line only. A [`BevyError`] renders
-	/// its host-side location and backtrace after the message, and none of that
-	/// means anything inside the sandbox: the script is about to see this as an
-	/// `Error` it may print or answer with. Every message the bridge raises is
-	/// one line by construction.
 	fn new(id: u64, result: Result<Option<Value>>) -> Self {
 		match result {
 			Ok(value) => Self::Ok { id, value },
-			Err(err) => Self::Err {
-				id,
-				message: err
-					.to_string()
-					.lines()
-					.next()
-					.unwrap_or_default()
-					.to_string(),
-			},
+			Err(err) => Self::err(id, err),
+		}
+	}
+
+	/// The reply rejecting call `id` with `err`.
+	///
+	/// Carries the error's first line only. A [`BevyError`] renders its
+	/// host-side location and backtrace after the message, and none of that
+	/// means anything inside the sandbox: the script is about to see this as an
+	/// `Error` it may print or answer with. Every message the bridge raises is
+	/// one line by construction.
+	pub fn err(id: u64, err: impl core::fmt::Display) -> Self {
+		Self::Err {
+			id,
+			message: err
+				.to_string()
+				.lines()
+				.next()
+				.unwrap_or_default()
+				.to_string(),
 		}
 	}
 }
 
 impl WorldCall {
+	/// Read a call as the shim sent it, or the reply refusing it.
+	///
+	/// The shim sends whatever the script passed, so a call whose `id` reads
+	/// but whose arguments do not, an entity that is no entity id or a
+	/// collection that is no NSID, is the script's mistake: it is answered with
+	/// the [`WorldReply::Err`] rejecting its own promise, catchable where it
+	/// was made, never a failure of the run.
+	///
+	/// # Errors
+	/// Errors when the call carries no `id`, which only a broken shim sends,
+	/// since there is no promise to reject.
+	pub fn parse(call: Value) -> Result<Result<Self, WorldReply>> {
+		let id = call
+			.get("id")
+			.ok_or_else(|| bevyhow!("world call carries no `id`: {call}"))?
+			.as_u64()?;
+		Self::deserialize(ValueDeserializer::new(call))
+			.map_err(|err| WorldReply::err(id, err))
+			.xok()
+	}
+
 	/// Perform this call through `bridge`.
 	///
 	/// Infallible by construction: a failure is a [`WorldReply::Err`] the script
@@ -202,7 +232,6 @@ impl WorldOp {
 		let config = bridge.config().clone();
 		match self {
 			Self::Get { entity, component } => {
-				let entity = entity_id::decode(&entity)?;
 				world
 					.with(move |world| {
 						WorldRead::get(world, entity, &component, &config)
@@ -244,7 +273,6 @@ impl WorldOp {
 				component,
 				mut value,
 			} => {
-				let entity = entity_id::decode(&entity)?;
 				Self::check(&world, &config, &component, &mut value).await?;
 				world
 					.with(move |world| {
@@ -255,27 +283,20 @@ impl WorldOp {
 					.await
 					.map(|_| None)
 			}
-			Self::Remove { entity, component } => {
-				let entity = entity_id::decode(&entity)?;
-				world
-					.with(move |world| {
-						WorldWrite::remove(world, entity, &component, &config)
-					})
-					.await
-					.map(|_| None)
-			}
-			Self::Despawn { entity } => {
-				let entity = entity_id::decode(&entity)?;
-				world
-					.with(move |world| WorldWrite::despawn(world, entity))
-					.await
-					.map(|_| None)
-			}
+			Self::Remove { entity, component } => world
+				.with(move |world| {
+					WorldWrite::remove(world, entity, &component, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::Despawn { entity } => world
+				.with(move |world| WorldWrite::despawn(world, entity))
+				.await
+				.map(|_| None),
 			Self::GetField { entity, path } => {
-				let entity = entity_id::decode(&entity)?;
 				world
 					.with(move |world| {
-						WorldRead::get_field(world, entity, &path, &config)
+						WorldRead::get_field(world, entity, path, &config)
 					})
 					.await
 			}
@@ -283,45 +304,30 @@ impl WorldOp {
 				entity,
 				path,
 				value,
-			} => {
-				let entity = entity_id::decode(&entity)?;
-				world
-					.with(move |world| {
-						WorldWrite::set_field(
-							world, entity, &path, value, &config,
-						)
-					})
-					.await
-					.map(|_| None)
-			}
+			} => world
+				.with(move |world| {
+					WorldWrite::set_field(world, entity, path, value, &config)
+				})
+				.await
+				.map(|_| None),
 			Self::CreateRecord {
 				entity,
 				collection,
 				value,
-			} => {
-				let entity = entity_id::decode(&entity)?;
-				world
-					.with(move |world| {
-						WorldWrite::create_record(
-							world,
-							entity,
-							&collection,
-							value,
-							&config,
-						)
-					})
-					.await
-					.map(|_| None)
-			}
-			Self::DeleteRecord { entity } => {
-				let entity = entity_id::decode(&entity)?;
-				world
-					.with(move |world| {
-						WorldWrite::delete_record(world, entity, &config)
-					})
-					.await
-					.map(|_| None)
-			}
+			} => world
+				.with(move |world| {
+					WorldWrite::create_record(
+						world, entity, collection, value, &config,
+					)
+				})
+				.await
+				.map(|_| None),
+			Self::DeleteRecord { entity } => world
+				.with(move |world| {
+					WorldWrite::delete_record(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
 		}
 	}
 
@@ -352,6 +358,25 @@ impl WorldOp {
 			return Ok(());
 		};
 		WorldWrite::validate(&schema, ident, value).await
+	}
+}
+
+/// A [`FieldPath`] in the dotted form a script writes, `user.name`.
+mod dotted {
+	use beet_core::prelude::*;
+	use serde::Deserialize;
+
+	pub fn serialize<S: serde::Serializer>(
+		path: &FieldPath,
+		serializer: S,
+	) -> core::result::Result<S::Ok, S::Error> {
+		serializer.collect_str(path)
+	}
+
+	pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> core::result::Result<FieldPath, D::Error> {
+		SmolStr::deserialize(deserializer).map(|path| FieldPath::parse(&path))
 	}
 }
 
@@ -461,6 +486,26 @@ mod test {
 		message.xpect_contains("is not an entity id");
 	}
 
+	/// An argument that does not parse is the script's mistake, refused under
+	/// the call's id like any other failure rather than failing the run.
+	#[beet_core::test]
+	async fn a_malformed_argument_replies_with_the_calls_id() {
+		let mut world = test_world();
+		let entity = world.spawn_empty().id();
+		let WorldReply::Err { id, message } = serve(
+			&mut world,
+			&format!(
+				r#"{{"id":5,"op":"create_record","entity":"{entity}","collection":"todo","value":{{}}}}"#
+			),
+		)
+		.await
+		else {
+			panic!("a collection that is no NSID should not have succeeded");
+		};
+		id.xpect_eq(5);
+		message.xpect_contains("todo");
+	}
+
 	/// The field helpers resolve as a widget's binding does: the write walks up
 	/// to the nearest record, prefixed by the scope between them, and
 	/// the read that follows sees it.
@@ -550,7 +595,7 @@ mod test {
 		json_ext::to_string(&WorldCall {
 			id: 1,
 			op: WorldOp::Remove {
-				entity: "42v1".to_string(),
+				entity: entity_id::decode("42v1").unwrap(),
 				component: ReflectName::new("Name"),
 			},
 		})

@@ -28,13 +28,12 @@ impl WorldWrite {
 	pub fn set_field(
 		world: &mut World,
 		subject: Entity,
-		path: &str,
+		path: FieldPath,
 		value: Value,
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		let field =
-			FieldRef::new(FieldPath::parse(path)).with_init(value.clone());
+		let field = FieldRef::new(path).with_init(value.clone());
 		world.with_state::<RecordQuery, _>(|mut docs| {
 			docs.with_field(subject, &field, |slot| *slot = value)
 		})
@@ -45,17 +44,15 @@ impl WorldWrite {
 	/// [`CreateRecord`] the runtime keeping the package's collections answers.
 	///
 	/// # Errors
-	/// Errors when the config excludes [`Record`], `collection` is no NSID or
-	/// the subject is gone.
+	/// Errors when the config excludes [`Record`] or the subject is gone.
 	pub fn create_record(
 		world: &mut World,
 		subject: Entity,
-		collection: &str,
+		collection: Nsid,
 		value: Value,
 		config: &ScriptConfig,
 	) -> Result {
 		config.assert_writable(&ComponentIdent::record(world)?)?;
-		let collection = Nsid::parse(collection)?;
 		Self::entity_mut(world, subject)?.trigger(|entity| CreateRecord {
 			entity,
 			collection,

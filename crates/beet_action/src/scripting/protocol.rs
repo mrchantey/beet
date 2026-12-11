@@ -76,8 +76,10 @@ pub enum ScriptEvent {
 	/// carrying the same id travels back. Only a world-bridged request can
 	/// produce these.
 	World {
-		/// What the script asked of the world.
-		call: WorldCall,
+		/// What the script asked of the world, a [`WorldCall`] once
+		/// [parsed](WorldCall::parse): left a [`Value`] here so a call whose
+		/// arguments do not parse is still answered under its id.
+		call: Value,
 	},
 	/// The script's completion value, the last event of a successful run.
 	///
@@ -215,7 +217,7 @@ pub(crate) enum Received {
 	/// traffic that is not ours at all.
 	Continue,
 	/// A world call, blocking the script until its reply travels back.
-	Call(WorldCall),
+	Call(Value),
 	/// The terminal event: the completion value, or the failure.
 	Done(Result<Option<Value>>),
 }
@@ -341,12 +343,7 @@ mod test {
 				line: "oops".to_string(),
 			},
 			ScriptEvent::World {
-				call: WorldCall {
-					id: 2,
-					op: WorldOp::Despawn {
-						entity: "42v1".to_string(),
-					},
-				},
+				call: value!({ "id": 2, "op": "despawn", "entity": "42v1" }),
 			},
 			ScriptEvent::Output {
 				value: Some(value!(42)),
@@ -412,12 +409,13 @@ mod test {
 		.unwrap()
 		.xpect_eq(r#"{"event":"console","stream":"stdout","line":"hi"}"#);
 		ScriptEvent::World {
-			call: WorldCall {
+			call: Value::from_serde(WorldCall {
 				id: 0,
 				op: WorldOp::Entities {
 					component: ReflectName::new("Name"),
 				},
-			},
+			})
+			.unwrap(),
 		}
 		.to_line()
 		.unwrap()

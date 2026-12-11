@@ -22,8 +22,8 @@ pub(crate) fn test_world() -> World {
 	world
 }
 
-/// Serve one call line against `world`, the shape every bridged operation
-/// takes.
+/// Serve one call line against `world` as a backend does, parsed then
+/// executed.
 ///
 /// Spawned as a task rather than polled inline: the bridge resolves at a sync
 /// point, which drives the executor's tasks, not this one.
@@ -37,12 +37,13 @@ pub(crate) async fn serve_with(
 	call: &str,
 	config: ScriptConfig,
 ) -> WorldReply {
-	let call = json_ext::from_str::<WorldCall>(call).unwrap();
+	let call = Value::parse_json(call).unwrap();
 	world
 		.run_async_then(move |world| async move {
-			WorldBridge::new(world, config).serve(call).await
+			WorldBridge::new(world, config).serve_value(call).await
 		})
 		.await
+		.unwrap()
 }
 
 /// The entities a scene would consider its own.

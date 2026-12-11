@@ -12,7 +12,6 @@ use crate::prelude::ConsoleStream;
 use crate::prelude::ScriptConfig;
 use crate::prelude::ScriptLimits;
 use crate::prelude::WorldBridge;
-use crate::prelude::WorldCall;
 use crate::prelude::WorldReply;
 use crate::scripting::dynamic::WORLD_SHIM;
 use alloc::rc::Rc;
@@ -380,16 +379,14 @@ async fn drive_bridge(
 			}
 			Pumped::Calls(calls) => {
 				for call in calls {
-					let call = json_ext::from_str::<WorldCall>(&call)
-						// the shim is the only writer, so this can only be a bug
-						// in the wire types, and it has no id to correlate.
-						.map_err(|err| {
-							bevyhow!(
-								"quickjs: malformed world call `{call}`: {err}"
-							)
-						})?;
-					let reply = bridge.serve(call).await;
-					bounded.answer(&reply)?;
+					// the shim is the only writer, so a line that is no JSON can
+					// only be a bug in it, with no id to correlate.
+					let call = Value::parse_json(&call).map_err(|err| {
+						bevyhow!(
+							"quickjs: malformed world call `{call}`: {err}"
+						)
+					})?;
+					bounded.answer(&bridge.serve_value(call).await?)?;
 				}
 			}
 		}

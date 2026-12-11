@@ -5,6 +5,9 @@
 //! loses precision past 2^53, so a round trip through JSON would silently hand
 //! back a different entity. A script treats the string as a token to pass back,
 //! which is exactly what it is.
+//!
+//! [`serialize`] and [`deserialize`] carry the same form for a typed field,
+//! `#[serde(with = "entity_id")] entity: Entity`.
 use beet_core::prelude::*;
 use bevy::ecs::entity::EntityGeneration;
 use bevy::ecs::entity::EntityIndex;
@@ -30,6 +33,26 @@ pub fn decode(id: &str) -> Result<Entity> {
 		.map(EntityGeneration::from_bits)
 		.map_err(|_| malformed())?;
 	Entity::from_index_and_generation(index, generation).xok()
+}
+
+/// Serialize `entity` in its [`encode`] form.
+pub fn serialize<S: serde::Serializer>(
+	entity: &Entity,
+	serializer: S,
+) -> core::result::Result<S::Ok, S::Error> {
+	serializer.serialize_str(&encode(*entity))
+}
+
+/// Deserialize the entity a [`decode`] form names.
+pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+	deserializer: D,
+) -> core::result::Result<Entity, D::Error> {
+	let id = <SmolStr as serde::Deserialize>::deserialize(deserializer)?;
+	decode(&id).map_err(|err| {
+		serde::de::Error::custom(
+			err.to_string().lines().next().unwrap_or_default(),
+		)
+	})
 }
 
 #[cfg(test)]

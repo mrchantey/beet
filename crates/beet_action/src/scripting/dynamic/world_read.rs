@@ -27,13 +27,13 @@ impl WorldRead {
 	pub fn get_field(
 		world: &mut World,
 		subject: Entity,
-		path: &str,
+		path: FieldPath,
 		config: &ScriptConfig,
 	) -> Result<Option<Value>> {
 		config.assert_readable(&ComponentIdent::record(world)?)?;
 		// `error_on_missing` so an absent field answers `undefined` rather than
 		// the seed a default policy would hand back, matching `get`.
-		let field = FieldRef::new(FieldPath::parse(path)).error_on_missing();
+		let field = FieldRef::new(path).error_on_missing();
 		world
 			.with_state::<RecordQuery, _>(|mut docs| {
 				docs.field_value(subject, &field)
