@@ -8,7 +8,7 @@ use beet_net::prelude::*;
 /// Every patch an author keeps on one branch, read from the package's space
 /// by the document each targets (design items 146 and 155): what the scene
 /// editor wrote there, laid over each scene the branch compiled to as it
-/// loads, and frozen into a release.
+/// loads, and resolved into a release's scenes.
 ///
 /// A branch's package record names the scenes its sources compile to, so a
 /// document's [shown](Self::shown) scene is its compiled scene with these
@@ -34,7 +34,7 @@ impl StoredPatch {
 		Self { record, patch }
 	}
 
-	/// The change resolve lays over its document's body.
+	/// The patch resolve lays over its document's body.
 	///
 	/// ## Errors
 	/// Errors as [`ScenePatch::new`] refuses the target, ie one entering the
@@ -142,7 +142,7 @@ mod test {
 	fn hue(branch: &str, hue: u32) -> PatchRecord {
 		PatchRecord::parse(
 			"main.bsx#org.beet.ui#theme",
-			PatchKind::Set(value!({ "hue": hue })),
+			PatchOp::Set(value!({ "hue": hue })),
 		)
 		.unwrap()
 		.with_branch(BranchName::parse(branch).unwrap())

@@ -1,9 +1,8 @@
-//! [`PatchRecord`]: `org.beet.patch`, a stored change to a scene a release
-//! froze.
+//! [`PatchRecord`]: `org.beet.patch`, one stored edit to a compiled scene.
 use crate::prelude::*;
 
 /// `org.beet.patch`: at this [`target`](Self::target), make this
-/// [`change`](Self::change). One collection held once per layer, an author's
+/// [`op`](Self::op). One collection held once per layer, an author's
 /// branch in the package's space among them, each record keyed by the
 /// digest of its target ([`rkey`](Self::rkey)), so any device computes the
 /// same key for the same target and a layer holds one patch per target.
@@ -20,7 +19,7 @@ use crate::prelude::*;
 /// # use beet_core::prelude::*;
 /// let patch = PatchRecord::parse(
 /// 	"main.bsx#router/org.beet.ui#theme",
-/// 	PatchKind::Set(value!({ "hue": 300 })),
+/// 	PatchOp::Set(value!({ "hue": 300 })),
 /// )
 /// .unwrap()
 /// .with_branch(BranchName::MAIN);
@@ -35,7 +34,7 @@ use crate::prelude::*;
 #[derive(Debug, Clone, PartialEq, Get, Serialize, Deserialize)]
 #[serde(try_from = "PatchWire", into = "PatchWire")]
 pub struct PatchRecord {
-	/// The scoped address the change is made at: a document, `#`, then a
+	/// The scoped address the op is made at: a document, `#`, then a
 	/// place, a component or both, a component with no place naming one of
 	/// the scene's resources.
 	target: SceneAddress,
@@ -47,14 +46,14 @@ pub struct PatchRecord {
 	/// of its own, absent in every other layer.
 	branch: Option<BranchName>,
 	/// What the patch does at its target.
-	change: PatchKind,
+	op: PatchOp,
 }
 
-/// What a patch does at its target, in the order resolve applies them
+/// What a patch does at its target, its op, in the order resolve applies them
 /// within one layer: inserts, moves, then sets and component removes, then
 /// entity removes.
 #[derive(Debug, Clone, PartialEq)]
-pub enum PatchKind {
+pub enum PatchOp {
 	/// Merge into the component the target names by struct field and map
 	/// key, replacing an enum, a list or a scalar whole; a component the
 	/// entity lacks is added, completed over its type's default as it spawns.
@@ -84,23 +83,23 @@ impl AtprotoRecord for PatchRecord {
 }
 
 impl PatchRecord {
-	/// A patch making `change` at `target`, in a layer holding no branches,
+	/// A patch making `op` at `target`, in a layer holding no branches,
 	/// made against no scene record.
-	pub fn new(target: SceneAddress, change: PatchKind) -> Self {
+	pub fn new(target: SceneAddress, op: PatchOp) -> Self {
 		Self {
 			target,
 			made_against: None,
 			branch: None,
-			change,
+			op,
 		}
 	}
 
-	/// A patch making `change` at the scoped address `target`.
+	/// A patch making `op` at the scoped address `target`.
 	///
 	/// ## Errors
 	/// Errors when `target` is no scoped address.
-	pub fn parse(target: &str, change: PatchKind) -> Result<Self> {
-		Self::new(SceneAddress::parse(target, AddressRoot::Scene)?, change)
+	pub fn parse(target: &str, op: PatchOp) -> Result<Self> {
+		Self::new(SceneAddress::parse(target, AddressRoot::Scene)?, op)
 			.xok()
 	}
 
@@ -132,7 +131,7 @@ impl PatchRecord {
 	/// The patch `value` holds, read at `rkey`, its `$type` ignored.
 	///
 	/// ## Errors
-	/// Errors when `value` is no patch, making none or two changes, and when
+	/// Errors when `value` is no patch, making none or two ops, and when
 	/// its target is not the one `rkey` keys, a digest collision never
 	/// silent.
 	pub fn read(rkey: &Rkey, value: Value) -> Result<Self> {
@@ -151,14 +150,14 @@ impl PatchRecord {
 		patch.xok()
 	}
 
-	/// The change written as the record writes it, ie `{ "set": { "hue": 300
+	/// The op written as the record writes it, ie `{ "set": { "hue": 300
 	/// } }`, for a person reading it.
-	pub fn change_value(&self) -> Value {
+	pub fn op_value(&self) -> Value {
 		let mut value = Value::from_serde(&PatchWire::of(
 			&self.target,
 			&None,
 			&None,
-			&self.change,
+			&self.op,
 		))
 		.unwrap_or_default();
 		if let Value::Map(map) = &mut value {
@@ -169,7 +168,7 @@ impl PatchRecord {
 
 	/// The lexicon form of the record: its target and branch as strings,
 	/// the scene it was made against by strong ref, and each of the four
-	/// changes optional.
+	/// ops optional.
 	pub fn value_schema() -> ValueSchema {
 		let field = |key: &str, schema: ValueSchema, description: &str| {
 			NamedFieldSchema::new(key, schema)
@@ -188,13 +187,13 @@ impl PatchRecord {
 		};
 		object(
 			"PatchRecord",
-			"A change to a scene a release froze, keyed by the digest of its \
-			 target, making exactly one of set, remove, insert and move.",
+			"One edit to a compiled scene, keyed by the digest of its target, \
+			 making exactly one of set, remove, insert and move.",
 			vec![
 				field(
 					"target",
 					ValueSchema::String(default()),
-					"The scoped address the change is made at.",
+					"The scoped address the op is made at.",
 				),
 				field(
 					"madeAgainst",
@@ -299,7 +298,7 @@ impl PatchWire {
 		target: &SceneAddress,
 		made_against: &Option<StrongRef>,
 		branch: &Option<BranchName>,
-		change: &PatchKind,
+		op: &PatchOp,
 	) -> Self {
 		let mut wire = Self {
 			target: target.to_string().into(),
@@ -310,13 +309,13 @@ impl PatchWire {
 			insert: None,
 			r#move: None,
 		};
-		match change.clone() {
-			PatchKind::Set(value) => wire.set = Some(value),
-			PatchKind::Remove => wire.remove = Some(RemoveWire {}),
-			PatchKind::Insert { after, components } => {
+		match op.clone() {
+			PatchOp::Set(value) => wire.set = Some(value),
+			PatchOp::Remove => wire.remove = Some(RemoveWire {}),
+			PatchOp::Insert { after, components } => {
 				wire.insert = Some(InsertWire { after, components })
 			}
-			PatchKind::Move { parent, after } => {
+			PatchOp::Move { parent, after } => {
 				wire.r#move = Some(MoveWire { parent, after })
 			}
 		}
@@ -330,7 +329,7 @@ impl From<PatchRecord> for PatchWire {
 			&patch.target,
 			&patch.made_against,
 			&patch.branch,
-			&patch.change,
+			&patch.op,
 		)
 	}
 }
@@ -340,26 +339,26 @@ impl TryFrom<PatchWire> for PatchRecord {
 
 	fn try_from(wire: PatchWire) -> Result<Self> {
 		let target = SceneAddress::parse(&wire.target, AddressRoot::Scene)?;
-		let mut changes = [
-			wire.set.map(PatchKind::Set),
-			wire.remove.map(|_| PatchKind::Remove),
-			wire.insert.map(|insert| PatchKind::Insert {
+		let mut ops = [
+			wire.set.map(PatchOp::Set),
+			wire.remove.map(|_| PatchOp::Remove),
+			wire.insert.map(|insert| PatchOp::Insert {
 				after: insert.after,
 				components: insert.components,
 			}),
-			wire.r#move.map(|r#move| PatchKind::Move {
+			wire.r#move.map(|r#move| PatchOp::Move {
 				parent: r#move.parent,
 				after: r#move.after,
 			}),
 		]
 		.into_iter()
 		.flatten();
-		match (changes.next(), changes.next()) {
-			(Some(change), None) => Self {
+		match (ops.next(), ops.next()) {
+			(Some(op), None) => Self {
 				target,
 				made_against: wire.made_against,
 				branch: wire.branch,
-				change,
+				op,
 			}
 			.xok(),
 			(None, _) => bevybail!(
@@ -397,7 +396,7 @@ mod test {
 	#[crate::test]
 	fn keys_by_target_and_branch() {
 		let patch =
-			PatchRecord::parse("main.bsx#0/p.0", PatchKind::Remove).unwrap();
+			PatchRecord::parse("main.bsx#0/p.0", PatchOp::Remove).unwrap();
 		let authored = patch.clone().with_branch(BranchName::MAIN);
 		patch.rkey().xpect_eq(Rkey::digest("main.bsx#0/p.0"));
 		authored

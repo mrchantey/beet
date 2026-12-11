@@ -108,7 +108,7 @@ impl LinkedPackage {
 			// one saying the same keeps the scene it was made against
 			if held.is_some_and(|held| {
 				held.patch().target() == patch.target()
-					&& held.patch().change() == patch.change()
+					&& held.patch().op() == patch.op()
 			}) {
 				continue;
 			}
@@ -253,7 +253,7 @@ impl LinkedPackage {
 	) -> Result<Vec<PatchReport>> {
 		let PackageVariant::Branch(branch) = self.package().variant() else {
 			bevybail!(
-				"`{}` is a release, which froze its patches",
+				"`{}` is a release, its patches already resolved into its scenes",
 				self.package().record().uri
 			);
 		};
@@ -329,7 +329,7 @@ impl PatchReport {
 }
 
 impl core::fmt::Display for PatchReport {
-	/// The target, the change as the record writes it, the status and both
+	/// The target, the op as the record writes it, the status and both
 	/// scenes by body cid, ie `main.bsx#0/p.0/org.beet.core#text {"set":
 	/// "Hi"} applied, made against bafk.., resolved against bafk..`.
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -338,7 +338,7 @@ impl core::fmt::Display for PatchReport {
 			f,
 			"{} {}",
 			patch.target(),
-			patch.change_value().to_json_string()
+			patch.op_value().to_json_string()
 		)?;
 		match &self.status {
 			Ok(PatchStatus::Applied) => write!(f, " applied")?,
@@ -413,7 +413,7 @@ impl BranchRecordEdit {
 
 	/// Derive again everything the record derives from its scenes, with
 	/// `patches` laid over them, as a compile derives it: each patched
-	/// scene as a release freezes it, written beside it, the load sets
+	/// scene resolved and written beside it, the load sets
 	/// reaching `touched`, the package meta, `touched`'s frontmatter, and
 	/// what the patches raise, replacing what earlier patches raised and
 	/// keeping the compile's own warnings. Each warning is logged.
@@ -455,11 +455,11 @@ impl BranchRecordEdit {
 			PatchedScenes::resolve(parsers, &self.pds, patches, &compiled)?;
 		patched.apply_to(&mut set);
 
-		// each patched scene as a release freezes it, written beside it
-		let mut frozen = patched.write(&self.pds).await?;
+		// each patched scene resolved, written beside it
+		let mut resolved = patched.write(&self.pds).await?;
 		let mut scenes = scenes;
 		for (path, scene) in scenes.0.iter_mut() {
-			scene.patched = frozen.remove(path);
+			scene.patched = resolved.remove(path);
 		}
 		if let (Some(scene), Some(record)) =
 			(scenes.0.get_mut(touched), set.records.get(touched))
@@ -1078,11 +1078,11 @@ mod test {
 		}
 	}
 
-	/// Each of the four changes an editor makes is written as its own
+	/// Each of the four ops an editor makes is written as its own
 	/// patch, and the patches resolve to the edit, a resource set among
 	/// them, the document showing it under a cid of its own.
 	#[beet_core::test]
-	async fn writes_each_change_as_a_patch() {
+	async fn writes_each_op_as_a_patch() {
 		let todos = Todos::new(&[(
 			"main.bsx",
 			"<main><p>one</p><ul><li>a</li><li>b</li></ul><b>gone</b></main>",
@@ -1140,11 +1140,11 @@ mod test {
 		let report = todos.report().await;
 		let kinds = report
 			.iter()
-			.map(|report| match report.stored.patch().change() {
-				PatchKind::Set(_) => "set",
-				PatchKind::Remove => "remove",
-				PatchKind::Insert { .. } => "insert",
-				PatchKind::Move { .. } => "move",
+			.map(|report| match report.stored.patch().op() {
+				PatchOp::Set(_) => "set",
+				PatchOp::Remove => "remove",
+				PatchOp::Insert { .. } => "insert",
+				PatchOp::Move { .. } => "move",
 			})
 			.collect::<BTreeSet<_>>();
 		kinds.xpect_eq(
@@ -1237,9 +1237,9 @@ mod test {
 		for patch in [
 			PatchRecord::parse(
 				&format!("main.bsx#{text}/{def}"),
-				PatchKind::Set(Value::str("two")),
+				PatchOp::Set(Value::str("two")),
 			),
-			PatchRecord::parse(&format!("main.bsx#{text}"), PatchKind::Remove),
+			PatchRecord::parse(&format!("main.bsx#{text}"), PatchOp::Remove),
 		] {
 			let patch = patch
 				.unwrap()
@@ -1323,8 +1323,8 @@ mod test {
 			.iter()
 			.filter(|report| {
 				matches!(
-					report.stored.patch().change(),
-					PatchKind::Insert { .. }
+					report.stored.patch().op(),
+					PatchOp::Insert { .. }
 				) && ScenePatch::is_inserted(
 					report.stored.patch().target().entity().unwrap(),
 				)
@@ -1348,11 +1348,11 @@ mod test {
 			.xpect_true();
 	}
 
-	/// A release freezes each document as its branch's patches resolve it,
+	/// A release holds each document as its branch's patches resolve it,
 	/// its scene record naming the compiled scene and each patch, the
 	/// patches staying on the branch, and releasing again changes nothing.
 	#[beet_core::test]
-	async fn a_release_freezes_the_patched_scene() {
+	async fn a_release_holds_the_resolved_scene() {
 		let todos =
 			Todos::new(&[("main.bsx", "<main><p>one</p><b>x</b></main>")])
 				.await;

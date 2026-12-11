@@ -395,7 +395,7 @@ pub struct LoadedPackage {
 	/// The body whole, the package meta every plugin hoisted beside these.
 	body: EntityBodyRecord,
 	/// A branch's patches, laid over its scenes as they load, none for a
-	/// release, which froze them.
+	/// release, whose scenes are already resolved.
 	patches: Arc<BranchPatches>,
 }
 

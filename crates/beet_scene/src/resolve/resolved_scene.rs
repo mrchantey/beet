@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 /// let body = SceneBody::root(EntityBody::default());
 /// let hue = ScenePatch::parse(
 /// 	"main.bsx#org.beet.ui#theme",
-/// 	PatchKind::Set(value!({ "hue": 300 })),
+/// 	PatchOp::Set(value!({ "hue": 300 })),
 /// )
 /// .unwrap();
 /// let resolved = ResolvedScene::resolve(body, &[vec![hue]], default());
@@ -142,17 +142,17 @@ impl ResolvedScene {
 
 	/// Where `patch` falls in its layer's order.
 	fn order_of(patch: &ScenePatch) -> (u8, usize) {
-		match patch.kind() {
-			PatchKind::Insert { .. } => (
+		match patch.op() {
+			PatchOp::Insert { .. } => (
 				0,
 				patch
 					.target()
 					.entity()
 					.map_or(0, ScenePatch::inserted_depth),
 			),
-			PatchKind::Move { .. } => (1, 0),
-			PatchKind::Remove if patch.def().is_none() => (3, 0),
-			PatchKind::Set(_) | PatchKind::Remove => (2, 0),
+			PatchOp::Move { .. } => (1, 0),
+			PatchOp::Remove if patch.def().is_none() => (3, 0),
+			PatchOp::Set(_) | PatchOp::Remove => (2, 0),
 		}
 	}
 
@@ -204,27 +204,27 @@ impl Resolve<'_> {
 		patch: &ScenePatch,
 	) -> PatchStatus {
 		let entity = patch.target().entity().cloned();
-		let status = match (patch.kind(), patch.def()) {
-			(PatchKind::Set(value), Some(def)) => {
+		let status = match (patch.op(), patch.def()) {
+			(PatchOp::Set(value), Some(def)) => {
 				self.set(entity.as_ref(), def, patch.target(), value)
 			}
-			(PatchKind::Remove, Some(def)) => {
+			(PatchOp::Remove, Some(def)) => {
 				self.remove_component(entity.as_ref(), def)
 			}
-			(PatchKind::Remove, None) => {
+			(PatchOp::Remove, None) => {
 				self.remove_entity(entity.as_ref().expect("checked on build"))
 			}
-			(PatchKind::Insert { after, components }, _) => self.insert(
+			(PatchOp::Insert { after, components }, _) => self.insert(
 				entity.as_ref().expect("checked on build"),
 				after.as_ref(),
 				components,
 			),
-			(PatchKind::Move { parent, after }, _) => self.r#move(
+			(PatchOp::Move { parent, after }, _) => self.r#move(
 				entity.as_ref().expect("checked on build"),
 				parent.as_ref(),
 				after.as_ref(),
 			),
-			(PatchKind::Set(_), None) => {
+			(PatchOp::Set(_), None) => {
 				unreachable!("a set names a component, checked on build")
 			}
 		};
@@ -238,8 +238,8 @@ impl Resolve<'_> {
 				layer,
 				index,
 				entity,
-				set: match patch.kind() {
-					PatchKind::Set(_) => patch.def().cloned(),
+				set: match patch.op() {
+					PatchOp::Set(_) => patch.def().cloned(),
 					_ => None,
 				},
 			});
@@ -705,12 +705,12 @@ mod test {
 		body
 	}
 
-	fn patch(target: &str, kind: PatchKind) -> ScenePatch {
-		ScenePatch::parse(&format!("routes/index.md#{target}"), kind).unwrap()
+	fn patch(target: &str, op: PatchOp) -> ScenePatch {
+		ScenePatch::parse(&format!("routes/index.md#{target}"), op).unwrap()
 	}
 
 	fn set(target: &str, value: Value) -> ScenePatch {
-		patch(target, PatchKind::Set(value))
+		patch(target, PatchOp::Set(value))
 	}
 
 	fn resolve(body: SceneBody, layers: &[Vec<ScenePatch>]) -> ResolvedScene {
@@ -779,8 +779,8 @@ mod test {
 	#[beet_core::test]
 	fn removes_a_component_and_an_entity_with_its_subtree() {
 		let resolved = resolve(list(&["0/ul.0/li.0", "0/ul.0/li.1"]), &[vec![
-			patch(&format!("0/ul.0/li.0/{TINT}"), PatchKind::Remove),
-			patch("0/ul.0/li.1", PatchKind::Remove),
+			patch(&format!("0/ul.0/li.0/{TINT}"), PatchOp::Remove),
+			patch("0/ul.0/li.1", PatchOp::Remove),
 		]]);
 		resolved.unapplied().count().xpect_eq(0);
 		resolved.body().entities[&key("0/ul.0/li.0")]
@@ -789,7 +789,7 @@ mod test {
 		keys(&resolved).xpect_eq(vec!["0", "0/ul.0", "0/ul.0/li.0"]);
 		resolve(list(&["0/ul.0/li.0"]), &[vec![patch(
 			"0/ul.0",
-			PatchKind::Remove,
+			PatchOp::Remove,
 		)]])
 		.xmap(|resolved| keys(&resolved).len())
 		.xpect_eq(1);
@@ -799,7 +799,7 @@ mod test {
 	fn inserts_after_a_sibling_and_first() {
 		let items = ["0/ul.0/li.0", "0/ul.0/li.1"];
 		let insert = |after: Option<&str>| {
-			resolve(list(&items), &[vec![patch(INSERTED, PatchKind::Insert {
+			resolve(list(&items), &[vec![patch(INSERTED, PatchOp::Insert {
 				after: after.map(key),
 				components: default(),
 			})]])
@@ -827,7 +827,7 @@ mod test {
 			.insert(key("0/ul.0/li.0/b.0"), child("0/ul.0/li.0", value!({})));
 		body.entities.insert(key("0/p.0"), child("0", value!({})));
 		let resolved =
-			resolve(body, &[vec![patch("0/ul.0/li.0", PatchKind::Move {
+			resolve(body, &[vec![patch("0/ul.0/li.0", PatchOp::Move {
 				parent: Some(key("0/p.0")),
 				after: None,
 			})]]);
@@ -842,7 +842,7 @@ mod test {
 		// a reorder keeps the parent
 		resolve(list(&["0/ul.0/li.0", "0/ul.0/li.1"]), &[vec![patch(
 			"0/ul.0/li.0",
-			PatchKind::Move {
+			PatchOp::Move {
 				parent: None,
 				after: Some(key("0/ul.0/li.1")),
 			},
@@ -851,7 +851,7 @@ mod test {
 		.xpect_eq("0/ul.0/li.1 0/ul.0/li.0");
 		resolve(list(&["0/ul.0/li.0"]), &[vec![patch(
 			"0/ul.0",
-			PatchKind::Move {
+			PatchOp::Move {
 				parent: Some(key("0/ul.0/li.0")),
 				after: None,
 			},
@@ -868,7 +868,7 @@ mod test {
 	fn two_patches_on_one_entity_in_layer_order() {
 		let resolved = resolve(list(&["0/ul.0/li.0"]), &[vec![
 			set(&format!("{INSERTED}/{TINT}"), value!({ "hue": 4 })),
-			patch(INSERTED, PatchKind::Insert {
+			patch(INSERTED, PatchOp::Insert {
 				after: None,
 				components: default(),
 			}),
@@ -877,7 +877,7 @@ mod test {
 		tint(&resolved, INSERTED).xpect_eq(value!({ "hue": 4 }));
 
 		let resolved = resolve(list(&["0/ul.0/li.0"]), &[vec![
-			patch("0/ul.0/li.0", PatchKind::Remove),
+			patch("0/ul.0/li.0", PatchOp::Remove),
 			set(&format!("0/ul.0/li.0/{TINT}"), value!({ "hue": 4 })),
 		]]);
 		resolved.statuses()[0]
@@ -889,7 +889,7 @@ mod test {
 	/// be an inserted one, so the insert keeps its place beside it.
 	#[beet_core::test]
 	fn an_insert_survives_a_release_adding_a_sibling() {
-		let insert = vec![patch(INSERTED, PatchKind::Insert {
+		let insert = vec![patch(INSERTED, PatchOp::Insert {
 			after: Some(key("0/ul.0/li.1")),
 			components: default(),
 		})];
@@ -911,12 +911,12 @@ mod test {
 		let layers = vec![
 			vec![
 				set(&tint_at("0/ul.0/li.1"), value!({ "hue": 7 })),
-				patch(INSERTED, PatchKind::Insert {
+				patch(INSERTED, PatchOp::Insert {
 					after: Some(key("0/ul.0/li.9")),
 					components: default(),
 				}),
 			],
-			vec![patch(&tint_at("0/ul.0/li.0"), PatchKind::Remove)],
+			vec![patch(&tint_at("0/ul.0/li.0"), PatchOp::Remove)],
 			vec![set(
 				&tint_at("0/ul.0/li.0"),
 				value!({ "shade": 3, "hue": 2 }),
@@ -954,21 +954,21 @@ mod test {
 		let tint_at = format!("0/ul.0/li.0/{TINT}");
 		let resolved = resolve(list(&["0/ul.0/li.0"]), &[
 			vec![set(&tint_at, value!({ "hue": 4 }))],
-			vec![patch("0/ul.0", PatchKind::Remove)],
+			vec![patch("0/ul.0", PatchOp::Remove)],
 		]);
 		resolved.statuses()[0][0]
 			.clone()
 			.xpect_eq(PatchStatus::Shadowed);
 		resolve(list(&["0/ul.0/li.0"]), &[
 			vec![set(&tint_at, value!({ "hue": 4 }))],
-			vec![patch(&tint_at, PatchKind::Remove)],
+			vec![patch(&tint_at, PatchOp::Remove)],
 		])
 		.statuses()[0][0]
 			.clone()
 			.xpect_eq(PatchStatus::Shadowed);
 		// a later set over an earlier remove adds it again from its default
 		resolve(list(&["0/ul.0/li.0"]), &[
-			vec![patch(&tint_at, PatchKind::Remove)],
+			vec![patch(&tint_at, PatchOp::Remove)],
 			vec![set(&tint_at, value!({ "hue": 4 }))],
 		])
 		.xmap(|resolved| tint(&resolved, "0/ul.0/li.0"))
@@ -984,7 +984,7 @@ mod test {
 			.insert(THEME, value!({ "hue": 10, "tones": { "primary": 1 } }));
 		let resolved = resolve(body, &[vec![
 			set(THEME, value!({ "tones": { "accent": 2 } })),
-			patch("org.beet.ui#themeTones", PatchKind::Remove),
+			patch("org.beet.ui#themeTones", PatchOp::Remove),
 		]]);
 		resolved
 			.body()
@@ -1010,7 +1010,7 @@ mod test {
 			.insert("org.beet.core#value", value!({ "count": 1, "step": 2 }));
 		resolve(body, &[vec![patch(
 			"0/org.beet.core#value",
-			PatchKind::Set(value!({ "count": 5 })),
+			PatchOp::Set(value!({ "count": 5 })),
 		)]])
 		.body()
 		.entities[&EntityKey::ROOT]

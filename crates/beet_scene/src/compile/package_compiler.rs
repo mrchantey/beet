@@ -749,7 +749,7 @@ impl PackageCompiler {
 					writer.upload(bytes, blob.mime_type.clone()).await?;
 				}
 			}
-			let mut frozen = patched.write(&space).await?;
+			let mut written = patched.write(&space).await?;
 			let mut scene_refs = Scenes::default();
 			for document in &documents {
 				let record = writer.write_scene(document).await?;
@@ -760,7 +760,7 @@ impl PackageCompiler {
 						.frontmatter(&registry, &document.path)
 						.unwrap_or_else(|| document.metadata(&registry)),
 					heads: default(),
-					patched: frozen.remove(&document.path),
+					patched: written.remove(&document.path),
 				});
 			}
 			// what the package ships, its crates known, and what its entry

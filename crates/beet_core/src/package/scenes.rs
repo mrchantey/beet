@@ -138,8 +138,8 @@ pub struct SceneRef {
 	pub heads: Vec<ChangeHash>,
 	/// On a branch, the scene its patches resolve [`record`](Self::record)
 	/// to, its [`Provenance`] naming that scene and each patch: what a
-	/// release freezes in the document's place. Absent where nothing patches
-	/// the document, and on a release, which froze it.
+	/// release holds in the document's place. Absent where nothing patches
+	/// the document, and on a release, whose scenes are already resolved.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub patched: Option<StrongRef>,
 }
@@ -203,9 +203,10 @@ impl SceneRef {
 		Cid::parse(self.record.uri.rkey().as_str())
 	}
 
-	/// The document as a release freezes it: its [`patched`](Self::patched)
-	/// scene in its place where its branch patches it.
-	pub fn frozen(self) -> Self {
+	/// The document resolved, as a release holds it: its
+	/// [`patched`](Self::patched) scene in its place where its branch patches
+	/// it.
+	pub fn resolved(self) -> Self {
 		match self.patched {
 			Some(patched) => Self {
 				record: patched,
@@ -218,14 +219,14 @@ impl SceneRef {
 }
 
 impl LoadSets {
-	/// These load sets as `frozen` repoints the documents of `scenes`: each
-	/// scene a patched document froze to joins every set naming the scene it
+	/// These load sets as [`SceneRef::resolved`] repoints the documents of
+	/// `scenes`: each scene a patched document resolves to joins every set naming the scene it
 	/// was compiled to, which stays only where an unpatched document still
 	/// shows it.
 	///
 	/// ## Errors
 	/// Errors when a record's rkey is no cid.
-	pub fn frozen(mut self, scenes: &Scenes) -> Result<Self> {
+	pub fn resolved(mut self, scenes: &Scenes) -> Result<Self> {
 		let mut patched = Vec::new();
 		let mut kept = Vec::new();
 		for scene in scenes.0.values() {

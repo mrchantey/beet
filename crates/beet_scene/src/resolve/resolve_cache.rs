@@ -112,7 +112,7 @@ mod test {
 	fn hue(hue: u32) -> ScenePatch {
 		ScenePatch::parse(
 			"main.bsx#org.beet.ui#theme",
-			PatchKind::Set(value!({ "hue": hue })),
+			PatchOp::Set(value!({ "hue": hue })),
 		)
 		.unwrap()
 	}

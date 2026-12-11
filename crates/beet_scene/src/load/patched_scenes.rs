@@ -19,10 +19,10 @@ pub(crate) struct PatchedScenes {
 	pub records: BTreeMap<FwdPath, EntityBodyRecord>,
 	/// Each patched document's resolved body.
 	pub bodies: BTreeMap<FwdPath, SceneBody>,
-	/// Each patched document's scene as a release freezes it: the resolved
-	/// body's blob and its record, its [`Provenance`] naming the compiled
+	/// Each patched document's resolved scene, as a release holds it: the
+	/// resolved body's blob and its record, its [`Provenance`] naming the compiled
 	/// scene and each patch laid over it.
-	frozen: BTreeMap<FwdPath, (Vec<u8>, EntityBodyRecord)>,
+	resolved: BTreeMap<FwdPath, (Vec<u8>, EntityBodyRecord)>,
 	/// What the patches raised: each moved or orphaned patch, and a hoist
 	/// refusing what they leave.
 	pub warnings: Vec<CompileWarning>,
@@ -124,9 +124,9 @@ impl PatchedScenes {
 			// the same meta over the resolved body's own blob, naming what
 			// it was resolved from
 			let blob = MediaType::Postcard.serialize(resolved.body())?;
-			let mut frozen = hoisted.clone();
-			frozen.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
-			frozen.insert(&Provenance::new(
+			let mut scene = hoisted.clone();
+			scene.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
+			scene.insert(&Provenance::new(
 				core::iter::once(scene_of(space, record)?)
 					.chain(
 						applying
@@ -135,14 +135,14 @@ impl PatchedScenes {
 					)
 					.map(ProvenanceSource::Record),
 			))?;
-			out.frozen.insert(path.clone(), (blob, frozen));
+			out.resolved.insert(path.clone(), (blob, scene));
 			out.records.insert(path.clone(), hoisted);
 			out.bodies.insert(path.clone(), resolved.body().clone());
 		}
 		out.xok()
 	}
 
-	/// Write each patched document's scene as a release freezes it into
+	/// Write each patched document's resolved scene into
 	/// `space`, its body's blob and its record keyed by that blob's cid,
 	/// where no record holds that content yet: a scene is keyed by its
 	/// content, so writing it again writes nothing. Answers each by path.
@@ -154,7 +154,7 @@ impl PatchedScenes {
 		space: &Pds,
 	) -> Result<BTreeMap<FwdPath, StrongRef>> {
 		let mut written = BTreeMap::new();
-		for (path, (blob, record)) in &self.frozen {
+		for (path, (blob, record)) in &self.resolved {
 			let rkey = Rkey::parse(record.get::<BlobRef>()?.cid.as_str())?;
 			let existing = space.get::<SceneRecord>(&rkey).await?;
 			let scene = match existing {

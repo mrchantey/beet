@@ -266,7 +266,7 @@ impl PackageDiff {
 						entity: Some(entity),
 						..
 					} => position(&old, entity),
-					SceneChange::Added { entity, .. }
+					SceneChange::Inserted { entity, .. }
 					| SceneChange::Moved { entity, .. }
 					| SceneChange::ComponentAdded {
 						entity: Some(entity),

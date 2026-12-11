@@ -30,7 +30,7 @@
 //!   [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`],
-//!   and [`PatchRecord`], a stored change to a scene
+//!   and [`PatchRecord`], one stored edit to a scene
 //! - [`PackageIgnore`], what an entry's package listing leaves out, and
 //!   [`DerivedDirs`], the directories its derivations write into
 //!   ([`DerivedOutput`]), which every listing holds however the

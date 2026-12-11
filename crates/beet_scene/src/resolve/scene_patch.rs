@@ -1,7 +1,7 @@
 //! [`ScenePatch`]: one patch to a scene, what resolve lays over a body.
 use beet_core::prelude::*;
 
-/// One patch rooted at a scene, making one change at its
+/// One patch rooted at a scene, making one op at its
 /// [`target`](Self::target): set fields of a component, remove a component
 /// or an entity, insert an entity or move one (design item 151). Never a
 /// patch of the whole scene: a scene has as many as it has patched targets,
@@ -25,11 +25,11 @@ use beet_core::prelude::*;
 /// # use beet_scene::prelude::*;
 /// let patch = ScenePatch::parse(
 /// 	"main.bsx#router/org.beet.ui#theme",
-/// 	PatchKind::Set(value!({ "hue": 300 })),
+/// 	PatchOp::Set(value!({ "hue": 300 })),
 /// )
 /// .unwrap();
 /// patch.target().entity().unwrap().as_str().xpect_eq("router");
-/// ScenePatch::parse("main.bsx#router", PatchKind::Set(value!({})))
+/// ScenePatch::parse("main.bsx#router", PatchOp::Set(value!({})))
 /// 	.unwrap_err()
 /// 	.to_string()
 /// 	.xpect_contains("sets no component");
@@ -40,7 +40,7 @@ pub struct ScenePatch {
 	/// What the patch is made at, scoped to its scene.
 	target: SceneAddress,
 	/// What it does there.
-	kind: PatchKind,
+	op: PatchOp,
 	/// The content id of its wire form.
 	cid: Cid,
 }
@@ -50,33 +50,33 @@ impl ScenePatch {
 	/// parent's key.
 	const INSERTED: &'static str = "/+";
 
-	/// A patch of `kind` at the scoped address `target`, ie
+	/// A patch making `op` at the scoped address `target`, ie
 	/// `main.bsx#router/org.beet.ui#theme`.
 	///
 	/// ## Errors
 	/// Errors as [`SceneAddress::parse`] and [`new`](Self::new) do.
-	pub fn parse(target: &str, kind: PatchKind) -> Result<Self> {
-		Self::new(SceneAddress::parse(target, AddressRoot::Scene)?, kind)
+	pub fn parse(target: &str, op: PatchOp) -> Result<Self> {
+		Self::new(SceneAddress::parse(target, AddressRoot::Scene)?, op)
 	}
 
-	/// A patch of `kind` at `target`.
+	/// A patch making `op` at `target`.
 	///
 	/// ## Errors
 	/// Errors naming the target when it is unscoped, enters an instance's
-	/// document, names a field by index, or does not suit `kind`: a set
+	/// document, names a field by index, or does not suit `op`: a set
 	/// names a component, a remove no field, an insert or move a place
 	/// alone, an insert's place a parent's key, `/+` and a [`Tid`].
-	pub fn new(target: SceneAddress, kind: PatchKind) -> Result<Self> {
-		Self::check(&target, &kind)
+	pub fn new(target: SceneAddress, op: PatchOp) -> Result<Self> {
+		Self::check(&target, &op)
 			.map_err(|reason| bevyhow!("the patch at `{target}` {reason}"))?;
 		let cid =
-			Value::from_serde(&PatchRecord::new(target.clone(), kind.clone()))?
+			Value::from_serde(&PatchRecord::new(target.clone(), op.clone()))?
 				.dag_cbor_cid()?;
-		Self { target, kind, cid }.xok()
+		Self { target, op, cid }.xok()
 	}
 
-	/// Why `kind` cannot be made at `target`, if it cannot.
-	fn check(target: &SceneAddress, kind: &PatchKind) -> Result<(), String> {
+	/// Why `op` cannot be made at `target`, if it cannot.
+	fn check(target: &SceneAddress, op: &PatchOp) -> Result<(), String> {
 		if target.scene().is_none() {
 			return Err(
 				"names no scene, ie `main.bsx#0/org.beet.ui#theme`".into()
@@ -102,22 +102,22 @@ impl ScenePatch {
 		}
 		let place_alone =
 			target.component().is_none() && target.field().is_empty();
-		match kind {
-			PatchKind::Set(_) if target.component().is_none() => {
+		match op {
+			PatchOp::Set(_) if target.component().is_none() => {
 				Err("sets no component, ie `main.bsx#0/org.beet.ui#theme`"
 					.into())
 			}
-			PatchKind::Remove if !target.field().is_empty() => {
+			PatchOp::Remove if !target.field().is_empty() => {
 				Err("removes a field, where a remove takes a component or an \
 				 entity and a field is set"
 					.into())
 			}
-			PatchKind::Insert { .. } | PatchKind::Move { .. }
+			PatchOp::Insert { .. } | PatchOp::Move { .. }
 				if !place_alone || target.entity().is_none() =>
 			{
 				Err("inserts or moves no place alone".into())
 			}
-			PatchKind::Insert { .. } => {
+			PatchOp::Insert { .. } => {
 				match target.entity().and_then(Self::inserted_parent) {
 					Some(_) => Ok(()),
 					None => Err(format!(
@@ -174,7 +174,7 @@ impl ScenePatch {
 
 impl From<ScenePatch> for PatchRecord {
 	fn from(patch: ScenePatch) -> Self {
-		PatchRecord::new(patch.target, patch.kind)
+		PatchRecord::new(patch.target, patch.op)
 	}
 }
 
@@ -182,7 +182,7 @@ impl TryFrom<PatchRecord> for ScenePatch {
 	type Error = BevyError;
 
 	fn try_from(record: PatchRecord) -> Result<Self> {
-		Self::new(record.target().clone(), record.change().clone())
+		Self::new(record.target().clone(), record.op().clone())
 	}
 }
 
@@ -191,35 +191,35 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	fn err(target: &str, kind: PatchKind) -> String {
-		ScenePatch::parse(target, kind).unwrap_err().to_string()
+	fn err(target: &str, op: PatchOp) -> String {
+		ScenePatch::parse(target, op).unwrap_err().to_string()
 	}
 
 	#[beet_core::test]
-	fn refuses_what_its_kind_cannot_make() {
+	fn refuses_an_op_its_target_cannot_take() {
 		let theme = "main.bsx#router/org.beet.ui#theme";
 		err(
 			"main.bsx#0/Instance.0>0/org.beet.core#value",
-			PatchKind::Set(value!({})),
+			PatchOp::Set(value!({})),
 		)
 		.xpect_contains("instance at `0/Instance.0`");
-		err("main.bsx#0/org.beet.ui#theme.rows.[0]", PatchKind::Remove)
+		err("main.bsx#0/org.beet.ui#theme.rows.[0]", PatchOp::Remove)
 			.xpect_contains("set whole");
-		err("main.bsx#0/org.beet.ui#theme.hue", PatchKind::Remove)
+		err("main.bsx#0/org.beet.ui#theme.hue", PatchOp::Remove)
 			.xpect_contains("removes a field");
-		err(theme, PatchKind::Move {
+		err(theme, PatchOp::Move {
 			parent: None,
 			after: None,
 		})
 		.xpect_contains("no place alone");
-		err("main.bsx#0/ul.0/li.3", PatchKind::Insert {
+		err("main.bsx#0/ul.0/li.3", PatchOp::Insert {
 			after: None,
 			components: default(),
 		})
 		.xpect_contains("no device mints");
 		ScenePatch::parse(
 			"main.bsx#0/ul.0/+3lf2a7kq3xc2a",
-			PatchKind::Insert {
+			PatchOp::Insert {
 				after: None,
 				components: default(),
 			},
@@ -229,7 +229,7 @@ mod test {
 
 	#[beet_core::test]
 	fn wire_round_trips_and_refuses_none_or_two() {
-		let patch = ScenePatch::parse("main.bsx#0/ul.0", PatchKind::Move {
+		let patch = ScenePatch::parse("main.bsx#0/ul.0", PatchOp::Move {
 			parent: Some(EntityKey::ROOT),
 			after: Some(EntityKey::parse("0/p.0").unwrap()),
 		})
@@ -257,7 +257,7 @@ mod test {
 		let set = |hue: u32| {
 			ScenePatch::parse(
 				"main.bsx#org.beet.ui#theme",
-				PatchKind::Set(value!({ "hue": hue })),
+				PatchOp::Set(value!({ "hue": hue })),
 			)
 			.unwrap()
 			.cid()

@@ -43,7 +43,7 @@ pub struct SceneDiff {
 pub enum SceneChange {
 	/// An entity only the second body holds, its components as it holds
 	/// them, `ChildOf` among them.
-	Added {
+	Inserted {
 		/// Its key.
 		entity: EntityKey,
 		/// Its parent, `None` for a root.
@@ -127,7 +127,7 @@ impl SceneDiff {
 					key.clone(),
 					new.preceding(key, |sibling| !moved.contains(sibling)),
 				);
-				changes.push(SceneChange::Added {
+				changes.push(SceneChange::Inserted {
 					entity: key.clone(),
 					parent: new.parent(key),
 					after: new.preceding(key, |_| true),
@@ -299,7 +299,7 @@ impl SceneDiff {
 			SceneChange::ComponentAdded { entity, key, value } => {
 				ScenePatch::parse(
 					&target(entity, key)?,
-					PatchKind::Set(value.clone()),
+					PatchOp::Set(value.clone()),
 				)?
 			}
 			SceneChange::ComponentChanged {
@@ -315,11 +315,11 @@ impl SceneDiff {
 				}
 				ScenePatch::parse(
 					&target(entity, key)?,
-					PatchKind::Set(after.clone()),
+					PatchOp::Set(after.clone()),
 				)?
 			}
 			SceneChange::ComponentRemoved { entity, key } => {
-				ScenePatch::parse(&target(entity, key)?, PatchKind::Remove)?
+				ScenePatch::parse(&target(entity, key)?, PatchOp::Remove)?
 			}
 			SceneChange::Removed { parent, .. }
 				if parent
@@ -330,9 +330,9 @@ impl SceneDiff {
 			}
 			SceneChange::Removed { entity, .. } => ScenePatch::parse(
 				&format!("{scene}#{entity}"),
-				PatchKind::Remove,
+				PatchOp::Remove,
 			)?,
-			SceneChange::Added {
+			SceneChange::Inserted {
 				entity,
 				parent,
 				components,
@@ -350,7 +350,7 @@ impl SceneDiff {
 				components.remove(DefId::of::<ChildOf>().as_str());
 				ScenePatch::parse(
 					&format!("{scene}#{entity}"),
-					PatchKind::Insert {
+					PatchOp::Insert {
 						after: self.anchors.get(entity).cloned().flatten(),
 						components,
 					},
@@ -370,7 +370,7 @@ impl SceneDiff {
 				};
 				ScenePatch::parse(
 					&format!("{scene}#{entity}"),
-					PatchKind::Move {
+					PatchOp::Move {
 						parent,
 						after: after.clone(),
 					},
@@ -533,7 +533,7 @@ impl core::fmt::Display for SceneChange {
 			None => "among the resources".to_string(),
 		};
 		match self {
-			Self::Added { entity, .. } => write!(f, "added `{entity}`"),
+			Self::Inserted { entity, .. } => write!(f, "inserted `{entity}`"),
 			Self::Removed { entity, .. } => write!(f, "removed `{entity}`"),
 			Self::Moved {
 				entity,
@@ -727,7 +727,7 @@ mod test {
 			Node::new("0/ul.0/+3lf2a7kq3xc2a", value!({ MARK: { "n": 9 } })),
 		);
 		described(&diff(&before, &after)).xpect_eq(vec![
-			"added `0/ul.0/+3lf2a7kq3xc2a`".to_string(),
+			"inserted `0/ul.0/+3lf2a7kq3xc2a`".to_string(),
 			"moved `0/ul.0/li.2` under `0`".into(),
 			"removed `0/p.0`".into(),
 		]);

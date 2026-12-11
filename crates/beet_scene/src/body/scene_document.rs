@@ -408,7 +408,7 @@ impl Changes {
 		let mut changes = Self::default();
 		for change in diff.changes() {
 			match change {
-				SceneChange::Added { entity, .. } => {
+				SceneChange::Inserted { entity, .. } => {
 					changes.added.insert(entity.clone());
 				}
 				SceneChange::Removed { entity, .. } => {

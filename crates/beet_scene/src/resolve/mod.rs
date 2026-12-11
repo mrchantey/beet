@@ -1,8 +1,8 @@
 //! Resolve: a scene's patches laid over its body as data, before anything
 //! spawns (design items 134 and 151).
 //!
-//! A release freezes a scene, and everything changed since is a patch laid
-//! over it, never a write to it. Resolve is that laying over, a pure
+//! A scene record is never rewritten: every edit since its compile is a
+//! patch laid over it. Resolve is that laying over, a pure
 //! transform: a [`SceneBody`] and its [`ScenePatch`]s, layer by layer,
 //! become a [`ResolvedScene`], the body spawned in its place, beside a
 //! [`PatchStatus`] for every patch. Nothing is read from a store and

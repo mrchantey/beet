@@ -14,10 +14,11 @@
 //!   ([`SceneRef::patched`]);
 //! - a **release** ([`ReleaseRecord`], `<package>:<version>`) is a package
 //!   record frozen under its version, its body copied whole with each scene
-//!   as its patches resolve it, created and never rewritten, the newest with
+//!   resolved ([`SceneRef::resolved`]), created and never rewritten, the newest with
 //!   no prerelease also copied to `latest`;
 //! - a **patch record** ([`PatchRecord`], keyed by its branch and target) is
-//!   one change an editor made to a document's scene, which every compile of
+//!   one edit an editor made to a document's scene, one op at one target
+//!   ([`PatchOp`]), which every compile of
 //!   its branch lays over the scene its source compiles to until it is
 //!   discarded ([`BranchPatches`]);
 //! - a **scene record** ([`SceneRecord`], keyed by its body's cid) is one

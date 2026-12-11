@@ -7,9 +7,9 @@ use beet_net::prelude::*;
 /// The two verbs after a compile. *Release* freezes a package record under its
 /// version in the package's space: its body copied whole into a
 /// [`ReleaseRecord`], created and never put, so a version cannot be
-/// rewritten, each document its branch patches frozen as its patches
-/// resolve it ([`SceneRef::patched`]), the patches staying on the branch. *Publish* copies a release from the space to the account's
-/// public repo byte for byte, with every scene it names and every blob, so
+/// rewritten, each document its branch patches resolved
+/// ([`SceneRef::resolved`]), the patches staying on the branch. *Publish*
+/// copies a release from the space to the account's public repo byte for byte, with every scene it names and every blob, so
 /// the copy's cid is the space's and the two are known to agree by comparing
 /// cids. A release never published stays private.
 ///
@@ -258,13 +258,13 @@ impl PackageReleaser {
 			let load_sets = body
 				.try_get::<LoadSets>()?
 				.unwrap_or_default()
-				.frozen(&scenes)?;
+				.resolved(&scenes)?;
 			body.insert(&load_sets)?;
 			body.insert(&Scenes(
 				scenes
 					.0
 					.into_iter()
-					.map(|(path, scene)| (path, scene.frozen()))
+					.map(|(path, scene)| (path, scene.resolved()))
 					.collect(),
 			))?;
 		}

@@ -44,6 +44,7 @@ Situational cheatsheets, read before touching the subsystem:
 
 - American spelling in code and prose: `color`, `favorite`, `behavior`.
 - A name says what its value is, never a bare preposition or stand-in (`at`, `it`, `obj`, `ctx`): a time names its event (`captured`, `since`, `expiry`), a place the word the codebase already uses (`place`, `position`, `offset`); common short forms are fine (`val`, `res`, `idx`, `tmp`, `cx`, `i` in a loop).
+- A verb enum says which way it faces: an instruction is an `Op`, imperative (`PatchOp::Insert`), an observation a `Change` or `Event`, the same verb past tense (`SceneChange::Inserted`); a protocol's own verbs stay at its edge (`RecordWrite::Delete`), and beet removes, never deletes.
 - "app" never names a beet binary, package or product: a binary is a runtime, a package a package (`site/routes/docs/glossary.md`). Bevy's `App` keeps its name wherever it is the value, `fn todo_app() -> App`, "an `App` over a store" in a doc: name a function for what it returns, never `_world` for an `App`.
 - Order trait bounds and function parameters lowest to highest specificity: `'static + Send + Sync + Debug + Default + Clone + Reflect + Component`, `fn foo(world: World, entity: Entity, value: Value)`.
 - prefer method chaining over if statements, but dont use `.for_each(..)`: `for child in children.iter().filter(..)` is correct.

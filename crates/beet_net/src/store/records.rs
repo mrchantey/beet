@@ -656,7 +656,7 @@ impl Records {
 				let body = match id.target() {
 					Some(target) => Value::from_serde(&PatchRecord::new(
 						target,
-						PatchKind::Set(value),
+						PatchOp::Set(value),
 					))?,
 					None => value,
 				};
@@ -677,8 +677,8 @@ impl Records {
 	/// What an inline record's patch set over its default, refusing a patch
 	/// making any other change.
 	fn inline_set(patch: PatchRecord) -> Result<Value> {
-		match patch.change() {
-			PatchKind::Set(value) => value.clone().xok(),
+		match patch.op() {
+			PatchOp::Set(value) => value.clone().xok(),
 			_ => bevybail!(
 				"the inline record `{}` is a patch setting no fields",
 				patch.target()
