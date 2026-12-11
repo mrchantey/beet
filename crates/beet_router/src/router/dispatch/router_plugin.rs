@@ -33,7 +33,12 @@ impl Plugin for RouterPlugin {
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.install_types::<ServeTables>()
 			.register_type::<ServeTablesHandler>()
-			.register_type::<RequireRuntimeKey>();
+			.register_type::<RequireRuntimeKey>()
+			// a partition moved between table stores and proved moved
+			.register_type::<CopyTables>()
+			.register_type::<VerifyTables>()
+			.register_type::<VerifyStores>()
+			.register_type::<ExportTables>();
 		app.install_types::<(
 			ActionPlugin,
 			AsyncPlugin,

@@ -357,7 +357,7 @@ site_images = ["json", "beet_router?/site_images"]
 geoip = ["beet_net?/geoip"]
 # The `SqliteStore` backend (`sqlite:<path>`), every target (`sqlite-wasm-rs`
 # on wasm).
-sqlite = ["net", "beet_net?/sqlite"]
+sqlite = ["net", "beet_net?/sqlite", "beet_router?/sqlite"]
 postcard = ["serde", "beet_core/postcard", "beet_net?/postcard", "beet_ui?/postcard"]
 # Plaintext (de)serialization for `MediaType::Text`.
 serde_plain = ["serde", "beet_core/serde_plain"]

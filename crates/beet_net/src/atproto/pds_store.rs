@@ -518,6 +518,17 @@ mod tables {
 			})
 		}
 
+		/// Refused: a repo's tables are its collections, which the [`Pds`]
+		/// seam lists none of.
+		fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+			let refusal = bevyhow!(
+				"{} cannot list its collections: name the tables, ie \
+				 `TableCopy::with_tables`",
+				self.describe()
+			);
+			Box::pin(async move { Err(refusal) })
+		}
+
 		fn scan_rows(
 			&self,
 			table: &TableSpec,

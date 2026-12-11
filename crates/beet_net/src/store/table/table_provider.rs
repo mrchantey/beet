@@ -78,6 +78,10 @@ pub trait TableProvider: StoreBackend {
 		precondition: Precondition,
 	) -> SendBoxedFuture<Result>;
 
+	/// The tables of this partition holding at least one row, by name,
+	/// sorted: what a copy of a whole partition reads ([`TableCopy`]).
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>>;
+
 	/// One page of `table`'s rows in key order within `scan`'s bounds, and
 	/// the cursor of the next page if there is one.
 	fn scan_rows(

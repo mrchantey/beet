@@ -28,6 +28,7 @@ use serde::Serialize;
 /// | `POST /_apply` `{writes}` | `204`, every write or none |
 /// | `POST /_action/<path>` | the partition action's own answer |
 /// | `GET /_capabilities` | the [`Capability`]s supported |
+/// | `GET /_tables` | the tables holding a row, by name |
 /// | `GET` / `POST` / `DELETE` `/_store` | exists (`200`/`404`), create, remove |
 ///
 /// Rows alone: a mount of bytes is `<ServeBlobs/>`. A write's precondition
@@ -39,7 +40,8 @@ use serde::Serialize;
 /// `_action` runs a partition action ([`TableProvider::call`]): its method,
 /// params, headers and body forwarded untouched to the action at `<path>`,
 /// whose answer returns as is. A host answers it
-/// ([`host`](Self::host)), and any other server forwards it to its
+/// ([`host`](Self::host)) with its [`PartitionHandler`], `501` naming the
+/// seam when it has none, and any other server forwards it to its
 /// provider's `call`, so a store that hosts nothing refuses it `501`.
 pub struct TableWire;
 
@@ -50,6 +52,8 @@ impl TableWire {
 	const SCAN_INDEX: &'static str = "_scan_index";
 	/// The reserved segment of the capability listing.
 	const CAPABILITIES: &'static str = "_capabilities";
+	/// The reserved segment of the table listing.
+	const TABLES: &'static str = "_tables";
 	/// The reserved segment of the store's lifecycle.
 	const STORE: &'static str = "_store";
 	/// The reserved segment of a partition action.
@@ -207,6 +211,9 @@ impl TableWire {
 				Self::capabilities(provider)
 					.xref()
 					.xmap(Response::with_json)
+			}
+			(HttpMethod::Get, [segment]) if segment == Self::TABLES => {
+				provider.tables().await?.xref().xmap(Response::with_json)
 			}
 			(_, [segment]) if segment == Self::STORE => match method {
 				HttpMethod::Get => match provider.store_exists().await? {
@@ -761,6 +768,19 @@ impl TableProvider for TableWireClient {
 			let request =
 				Self::with_precondition(Request::delete(url), &precondition);
 			Self::checked(this.send(request).await?).await.map(drop)
+		})
+	}
+
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			Self::checked(
+				this.send(Request::get(this.url([TableWire::TABLES])))
+					.await?,
+			)
+			.await?
+			.json::<Vec<SmolStr>>()
+			.await
 		})
 	}
 

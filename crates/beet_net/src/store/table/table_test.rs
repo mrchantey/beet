@@ -234,6 +234,7 @@ pub async fn run_rows(store: &TableStore) {
 	concurrent_writes(&store).await;
 	scans(&store).await;
 	partitions(&store).await;
+	tables(&store).await;
 	records(&store).await;
 	atomic_apply(&store).await;
 	indexes(&store).await;
@@ -570,6 +571,30 @@ async fn scans(store: &TableStore) {
 		rows.remove(key).await.unwrap();
 	}
 	rows.list().await.unwrap().xpect_empty();
+}
+
+/// A partition lists the tables holding a row, sorted, an emptied one
+/// dropped.
+async fn tables(store: &TableStore) {
+	let listed = store.partition("listed").unwrap();
+	listed.tables().await.unwrap().xpect_empty();
+	let named = listed.table::<NamedRow>();
+	let other = listed.table::<OtherRow>();
+	named.put(NamedRow::new("k", 1)).await.unwrap();
+	other.put(OtherRow { key: "o".into() }).await.unwrap();
+	listed
+		.tables()
+		.await
+		.unwrap()
+		.xpect_eq(vec![SmolStr::from("named_rows"), "other_rows".into()]);
+	other.remove("o").await.unwrap();
+	listed
+		.tables()
+		.await
+		.unwrap()
+		.xpect_eq(vec![SmolStr::from("named_rows")]);
+	named.remove("k").await.unwrap();
+	listed.tables().await.unwrap().xpect_empty();
 }
 
 async fn partitions(store: &TableStore) {

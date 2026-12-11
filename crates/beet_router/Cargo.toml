@@ -63,6 +63,9 @@ cloudflare = ["std", "beet_net/cloudflare"]
 # The S3-backed store: lets a deployed binary serve its routes from a
 # bucket-backed `BlobStore`.
 aws = ["std", "beet_net/aws"]
+# SQLite-backed tables: the `tables/export` verb writing a partition to one
+# SQLite file, which refuses without it.
+sqlite = ["std", "beet_net/sqlite"]
 # The entry's `<Secrets>` declarations loaded into the process environment
 # before the entry builds (the prescan's half of `beet_net/vault`), so every
 # declaration constructed in the build walk finds its credentials set.

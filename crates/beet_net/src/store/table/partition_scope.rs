@@ -245,6 +245,10 @@ impl TableProvider for ScopedPartition {
 		self.inner.remove_row(table, key, precondition)
 	}
 
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		self.inner.tables()
+	}
+
 	fn scan_rows(
 		&self,
 		table: &TableSpec,

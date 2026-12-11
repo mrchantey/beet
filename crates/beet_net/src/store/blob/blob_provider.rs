@@ -7,7 +7,7 @@ use bytes::Bytes;
 /// that is the etag S3 reports for a single-part object, so a local file and
 /// a stored object compare by the same number and a mirror
 /// ([`BlobSync`](crate::prelude::BlobSync)) skips what already matches.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlobStat {
 	/// The object's size in bytes.
 	pub size: u64,

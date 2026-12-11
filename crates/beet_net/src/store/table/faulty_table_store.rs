@@ -35,6 +35,9 @@ pub struct FaultyTableStore {
 	faults: Arc<[AtomicU8; TableOp::COUNT]>,
 	/// How many times each operation was called, failed or not.
 	calls: Arc<[AtomicUsize; TableOp::COUNT]>,
+	/// How many calls of each operation its fault spares, counted from its
+	/// first call.
+	spared: Arc<[AtomicUsize; TableOp::COUNT]>,
 	/// What a read or a batch passes through, see
 	/// [`hold`](FaultyTableStore::hold).
 	gate: Arc<async_lock::RwLock<()>>,
@@ -95,6 +98,7 @@ impl FaultyTableStore {
 			inner: TableStore::new(inner),
 			faults: default(),
 			calls: default(),
+			spared: default(),
 			gate: default(),
 		}
 	}
@@ -105,11 +109,25 @@ impl FaultyTableStore {
 		self
 	}
 
+	/// Serve the first `calls` calls of `op`, then fail it with `fault`: for
+	/// a test interrupting a caller part way.
+	pub fn with_fault_after(
+		self,
+		op: TableOp,
+		calls: usize,
+		fault: TableFault,
+	) -> Self {
+		self.set_fault(op, Some(fault));
+		self.spared[op as usize].store(calls, Ordering::SeqCst);
+		self
+	}
+
 	/// Fail `op` with `fault` from now on, `None` to serve it again, in
 	/// every clone.
 	pub fn set_fault(&self, op: TableOp, fault: Option<TableFault>) {
 		self.faults[op as usize]
 			.store(TableFault::code(fault), Ordering::SeqCst);
+		self.spared[op as usize].store(0, Ordering::SeqCst);
 	}
 
 	/// Keep every [`TableOp::Get`] and [`TableOp::Apply`] waiting until the
@@ -130,7 +148,10 @@ impl FaultyTableStore {
 	/// Count a call of `op`, answering its failure, if it has one, as a
 	/// conflict at `key` of `table` or the backend unreachable.
 	fn call(&self, op: TableOp, table: &str, key: &str) -> Option<BevyError> {
-		self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+		let called = self.calls[op as usize].fetch_add(1, Ordering::SeqCst);
+		if called < self.spared[op as usize].load(Ordering::SeqCst) {
+			return None;
+		}
 		let code = self.faults[op as usize].load(Ordering::SeqCst);
 		Some(match TableFault::from_code(code)? {
 			TableFault::Unavailable => {
@@ -178,6 +199,7 @@ impl TableProvider for FaultyTableStore {
 			inner: TableStore::from_box(self.inner.provider().partition(id)?),
 			faults: self.faults.clone(),
 			calls: self.calls.clone(),
+			spared: self.spared.clone(),
 			gate: self.gate.clone(),
 		}))
 	}
@@ -223,6 +245,13 @@ impl TableProvider for FaultyTableStore {
 			None => self.inner.provider().remove_row(table, key, precondition),
 		}
 	}
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		match self.call(TableOp::Scan, "", "") {
+			Some(err) => fail(err),
+			None => self.inner.provider().tables(),
+		}
+	}
+
 	fn scan_rows(
 		&self,
 		table: &TableSpec,

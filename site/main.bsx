@@ -532,6 +532,13 @@ binary serves the records and the comments (`atproto`).
 	     summary` reads exactly what the served site wrote, locally or
 	     (`--service-access=remote`) deployed, with no binding of its own. -->
 	<AnalyticsReport/>
+	<!-- a partition of this package's tables copied to or from another store,
+	     compared with one and exported whole, ie the analytics moved between
+	     backends and the deletion gate's evidence: each side a `--from`/`--to`
+	     store uri, the package's tables where absent -->
+	<CopyTables/>
+	<VerifyTables/>
+	<ExportTables/>
 	<!-- the same job by hand, through the same tables -->
 	<Route path="analytics/rollup" {PartitionCall{path: "analytics/rollup"}}/>
 	<!-- the deploy credentials this entry deploys with, one per provider,

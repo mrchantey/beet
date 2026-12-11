@@ -135,6 +135,31 @@ impl SqlTable {
 		format!("json_extract(json, '${path}')").xok()
 	}
 
+	/// The tables `sql` holds a row in, sorted: every SQLite table named as
+	/// a table store names one ([`new`](Self::new)), which leaves out
+	/// SQLite's own, a blob store's `blobs` and a host's internals.
+	pub fn names(sql: &dyn SqlEngine) -> Result<Vec<SmolStr>> {
+		let mut names = Vec::new();
+		for row in sql.query(
+			"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+			&[],
+		)? {
+			let Some(SqlArg::Text(name)) = row.into_iter().next() else {
+				continue;
+			};
+			let Ok(table) = Self::new(&TableSpec::new(name.as_str())) else {
+				continue;
+			};
+			let held = sql
+				.query(&format!("SELECT 1 FROM {} LIMIT 1", table.ident), &[
+				])?;
+			if !held.is_empty() {
+				names.push(name.into());
+			}
+		}
+		names.xok()
+	}
+
 	/// Whether the table exists yet.
 	pub fn exists(&self, sql: &dyn SqlEngine) -> Result<bool> {
 		sql.query(

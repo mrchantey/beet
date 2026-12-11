@@ -26,6 +26,12 @@ mod partition_host;
 mod table_wire;
 // what a partition action is handed, and the seam a host runs it through
 mod partition_scope;
+// a partition copied between any two table stores, compared row for row, or
+// exported whole to one SQLite file
+mod table_copy;
+#[cfg(feature = "sqlite")]
+mod table_export;
+mod table_verify;
 // partitions as Durable Objects, natively a partition host
 mod durable_object_store;
 // the Worker side: the object client, and the object over its own storage
@@ -68,7 +74,11 @@ pub use sql_table::*;
 pub use sqlite_store::*;
 #[cfg(feature = "sqlite")]
 pub use table_archive::*;
+pub use table_copy::*;
+#[cfg(feature = "sqlite")]
+pub use table_export::*;
 pub use table_index::*;
 pub use table_provider::*;
 pub use table_store::*;
+pub use table_verify::*;
 pub use table_wire::*;

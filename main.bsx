@@ -119,6 +119,10 @@ stays, an inert tag in a lean build.
 	<ExportPdf/>
 	<CaptureScreenshot/>
 	<SyncStores/>
+	<VerifyStores/>
+	<CopyTables/>
+	<VerifyTables/>
+	<ExportTables/>
 	<!-- the workspace's credentials, loaded into the process environment by
 	     the launch before this entry activates; unconditional so its package
 	     record carries it (a lean build keeps it as an inert tag) -->

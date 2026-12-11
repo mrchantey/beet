@@ -130,17 +130,7 @@ impl TableArchive {
 
 	/// Every row of the table within the bounds in `store`.
 	async fn scan_all(&self, store: &TableStore) -> Result<Vec<StoredRow>> {
-		let mut scan = self.scan.clone();
-		let mut rows = Vec::new();
-		loop {
-			let page = store.scan(&self.table, scan.clone()).await?;
-			rows.extend(page.rows);
-			match page.cursor {
-				Some(cursor) => scan.cursor = Some(cursor),
-				None => break,
-			}
-		}
-		rows.xok()
+		store.scan_all(self.table.clone(), self.scan.clone()).await
 	}
 
 	/// The database holding `rows`, built in memory, verified row for row

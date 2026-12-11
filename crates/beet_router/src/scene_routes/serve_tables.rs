@@ -23,6 +23,11 @@ const TABLE_PATH_PARAM: &str = "table_path";
 /// http, and refuses any other naming the fix. A visitor never reaches it;
 /// their writes go through the package's routes.
 ///
+/// A partition action (`_action`, [`TableStore::call`]) is forwarded to its
+/// store's `call` behind the same signature, so a runtime holding the key
+/// reaches the actions of a deployed Worker's objects from outside, and a
+/// store that hosts nothing refuses it `501`.
+///
 /// It serves everything, exactly as stored: a row is never filtered for who
 /// asks, so a thread's partitions answer with what its people edited away or
 /// deleted, which only a thread's own readers leave out (`beet_thread`'s
@@ -205,6 +210,11 @@ mod test {
 			("unsigned", put(), |refusal| {
 				matches!(refusal, RuntimeKeyRefusal::Unsigned { .. })
 			}),
+			(
+				"an unsigned partition action",
+				request(HttpMethod::Post, "/tables/_action/count"),
+				|refusal| matches!(refusal, RuntimeKeyRefusal::Unsigned { .. }),
+			),
 			(
 				"created two minutes ago",
 				keyring

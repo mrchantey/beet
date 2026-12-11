@@ -171,7 +171,7 @@ impl TableStore {
 		self.provider.holds_blob(event)
 	}
 
-	/// Where this store lives, ie `dynamo:beet-site--prod--analytics
+	/// Where this store lives, ie `dynamo:beetmania--prod--analytics
 	/// (us-west-2)`, for any error naming it.
 	pub fn describe(&self) -> String { self.provider.describe() }
 
@@ -207,6 +207,29 @@ impl TableStore {
 		self.provider
 			.remove_row(&table.into(), &key.into(), precondition)
 			.await
+	}
+
+	/// The tables of this partition holding at least one row, sorted.
+	pub async fn tables(&self) -> Result<Vec<SmolStr>> {
+		self.provider.tables().await
+	}
+
+	/// Every row of `table` within `scan`'s bounds, read a page at a time.
+	pub async fn scan_all(
+		&self,
+		table: impl Into<TableSpec>,
+		mut scan: Scan,
+	) -> Result<Vec<StoredRow>> {
+		let table = table.into();
+		let mut rows = Vec::new();
+		loop {
+			let page = self.scan(table.clone(), scan.clone()).await?;
+			rows.extend(page.rows);
+			match page.cursor {
+				Some(cursor) => scan.cursor = Some(cursor),
+				None => return rows.xok(),
+			}
+		}
 	}
 
 	/// One page of `table`.

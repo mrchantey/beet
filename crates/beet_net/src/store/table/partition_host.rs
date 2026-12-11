@@ -20,7 +20,7 @@ use std::sync::Mutex;
 /// beneath a [`DurableObjectStore`], answers each `_action` under its
 /// partition's lock, the action reading the partition's database directly
 /// through its [`PartitionScope`], so a wire request arriving meanwhile waits
-/// for it.
+/// for it. A host with no handler answers an action `501` naming the seam.
 ///
 /// ```
 /// # use beet_core::prelude::*;

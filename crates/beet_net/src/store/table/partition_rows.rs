@@ -14,6 +14,15 @@ pub(crate) struct PartitionRows(
 impl PartitionRows {
 	pub(crate) fn is_empty(&self) -> bool { self.0.is_empty() }
 
+	/// The tables holding a row, sorted: an emptied table is dropped.
+	pub(crate) fn tables(&self) -> Vec<SmolStr> {
+		self.0
+			.iter()
+			.filter(|(_, rows)| !rows.is_empty())
+			.map(|(name, _)| name.clone())
+			.collect()
+	}
+
 	/// The rows of `table`, in key order.
 	fn rows(
 		&self,

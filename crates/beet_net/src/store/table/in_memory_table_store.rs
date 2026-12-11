@@ -155,6 +155,11 @@ impl TableProvider for InMemoryTableStore {
 		}])
 	}
 
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		let tables = self.read(|rows| rows.tables().xok());
+		Box::pin(async move { tables })
+	}
+
 	fn scan_rows(
 		&self,
 		table: &TableSpec,

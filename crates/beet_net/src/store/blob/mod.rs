@@ -8,6 +8,8 @@ mod blob_provider;
 mod blob_store;
 // the store-agnostic mirror, over the provider trait's `list_stats`.
 mod blob_sync;
+// two blob stores compared object for object, read only
+mod blob_verify;
 mod in_memory_blob_store;
 // a local store forked off an upstream one: pure composition, so it rides the
 // core.
@@ -21,6 +23,7 @@ pub use blob_event::*;
 pub use blob_provider::*;
 pub use blob_store::*;
 pub use blob_sync::*;
+pub use blob_verify::*;
 #[cfg(any(test, feature = "testing"))]
 pub use counting_blob_store::*;
 pub use in_memory_blob_store::*;

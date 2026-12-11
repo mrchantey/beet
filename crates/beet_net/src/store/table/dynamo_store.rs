@@ -609,6 +609,49 @@ impl TableProvider for DynamoStore {
 
 	/// A `Query` of the partition's `<table>#` range, bounds as a `BETWEEN`
 	/// over the sort key and the excluded ends dropped client side.
+	/// One `Query` a table: the first live row at or after the sort key past
+	/// the last table found, whose name `$`, following `#`, ends.
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		let this = self.clone();
+		Box::pin(async move {
+			let mut tables = Vec::<SmolStr>::new();
+			loop {
+				let mut values = value!({":pk": {"S": this.pk()}});
+				let condition = match tables.last() {
+					Some(table) => {
+						values.insert(
+							":low",
+							value!({"S": format!("{table}$")}),
+						)?;
+						"pk = :pk AND sk >= :low"
+					}
+					None => "pk = :pk",
+				};
+				let (items, _) = this
+					.query(
+						value!({
+							"KeyConditionExpression": condition,
+							"ExpressionAttributeValues": values,
+							"ConsistentRead": true
+						}),
+						Some(1),
+						|item| !Self::is_expired(item),
+					)
+					.await?;
+				let Some(sk) = items
+					.first()
+					.and_then(|item| Self::string_attr(item, "sk"))
+				else {
+					return tables.xok();
+				};
+				let Some((table, _)) = sk.split_once('#') else {
+					bevybail!("dynamo item `{sk}` is not a row");
+				};
+				tables.push(table.into());
+			}
+		})
+	}
+
 	fn scan_rows(
 		&self,
 		table: &TableSpec,
@@ -628,6 +671,10 @@ impl TableProvider for DynamoStore {
 				Bound::Included(key) | Bound::Excluded(key) => sk(key),
 				Bound::Unbounded => format!("{}$", table.name),
 			};
+			// an empty range, which `BETWEEN` refuses rather than answers
+			if low > high {
+				return ScanPage::from_sorted(Vec::new(), &scan).xok();
+			}
 			let mut values = value!({":pk": {"S": this.pk()}});
 			values.insert(":low", value!({"S": low}))?;
 			values.insert(":high", value!({"S": high}))?;

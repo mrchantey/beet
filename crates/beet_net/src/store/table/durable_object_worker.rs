@@ -53,52 +53,6 @@ impl DurableObjectStore {
 	}
 }
 
-/// The headers carrying a [`DurableObjectAddress`] from the Worker's client
-/// to its object, across the one hop no caller reaches.
-impl DurableObjectAddress {
-	/// The header naming the object's namespace binding.
-	const BINDING: &'static str = "beet-object-binding";
-	/// The header naming the object's partition, absent for the
-	/// declaration's own.
-	const PARTITION: &'static str = "beet-object-partition";
-
-	/// Address `request` to this object, replacing any address it carried.
-	fn write(&self, request: &mut Request) {
-		let headers = request.request_parts_mut().headers_mut();
-		headers.set_raw(Self::BINDING, self.binding().as_str());
-		match self.partition() {
-			Some(partition) => {
-				headers.set_raw(Self::PARTITION, partition.to_string())
-			}
-			None => {
-				headers.remove_raw(Self::PARTITION);
-			}
-		}
-	}
-
-	/// The address `request` carries, removed from its headers so the
-	/// answer sees the request as its caller sent it.
-	fn take(request: &mut Request) -> Result<Self> {
-		let headers = request.request_parts_mut().headers_mut();
-		let binding = headers
-			.remove_raw(Self::BINDING)
-			.and_then(|values| values.into_iter().next())
-			.ok_or_else(|| {
-				bevyhow!(
-					"a request to a Durable Object without `{}`: an object is \
-					 reached through its `DurableObjectStore`",
-					Self::BINDING
-				)
-			})?;
-		let partition = headers
-			.remove_raw(Self::PARTITION)
-			.and_then(|values| values.into_iter().next())
-			.map(|partition| PartitionId::parse(&partition))
-			.transpose()?;
-		Self::new(binding, partition).xok()
-	}
-}
-
 /// One Durable Object's own SQLite storage as a partition: [`SqlTable`]'s
 /// schema and semantics run through the object's `SqlStorage`. Batches use
 /// `storage.transactionSync`, rolling back every write if any statement fails.
@@ -278,6 +232,9 @@ impl TableProvider for DurableObjectSql {
 			SqlTable::new(&table)?.remove(this, &key, &precondition)
 		})
 	}
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		self.run(|this| SqlTable::names(this))
+	}
 	fn scan_rows(
 		&self,
 		table: &TableSpec,
@@ -344,7 +301,10 @@ mod class {
 	/// is: it hosts its partition, answering the [`TableWire`] protocol over
 	/// its own SQLite storage and its partition actions with the isolate's
 	/// [`PartitionHandler`] ([`TableWire::host`]), exported from the
-	/// Worker's wasm under [`DurableObjectStore::CLASS`].
+	/// Worker's wasm under [`DurableObjectStore::CLASS`]. It learns its
+	/// binding and partition only from the [`DurableObjectAddress`] the
+	/// Worker's client sends beside each request, refusing a request with
+	/// none.
 	///
 	/// One request at a time, wire and action alike: the runtime's input
 	/// gate holds only across storage, and an action awaiting a bucket or

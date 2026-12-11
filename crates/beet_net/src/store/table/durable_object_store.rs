@@ -28,7 +28,10 @@ use beet_core::prelude::*;
 /// - natively, with remote service access, the same client over http to
 ///   [`mount`](Self::mount), the `<ServeTables/>` its Worker serves it under,
 ///   each request signed with the package's [`RuntimeKey`] once it resolves,
-///   and without a mount a client refusing every request naming the field.
+///   and without a mount a client refusing every request naming the field;
+/// - in a [`DurableObjectWorld`], the world a Worker's objects run their
+///   actions in, a client refusing every request naming [`PartitionScope`],
+///   beside the [`PartitionHandlerCell`] the `<PartitionRouter>` fills.
 ///
 /// Its fallback differs from that of a bucket or a Dynamo table, which any
 /// process can reach and so is a block, the launch's [`ServiceAccess`] picking
@@ -374,6 +377,62 @@ impl DurableObjectAddress {
 			partition,
 		}
 	}
+
+	/// The header naming the object's namespace binding.
+	const BINDING: &'static str = "beet-object-binding";
+	/// The header naming the object's partition, absent for the
+	/// declaration's own.
+	const PARTITION: &'static str = "beet-object-partition";
+
+	/// Address `request` to this object in the headers the Worker's client
+	/// sends across the one hop no caller reaches, replacing any address it
+	/// carried.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "cloudflare")),
+		allow(dead_code)
+	)]
+	pub(crate) fn write(&self, request: &mut Request) {
+		let headers = request.request_parts_mut().headers_mut();
+		headers.set_raw(Self::BINDING, self.binding.as_str());
+		match &self.partition {
+			Some(partition) => {
+				headers.set_raw(Self::PARTITION, partition.to_string())
+			}
+			None => {
+				headers.remove_raw(Self::PARTITION);
+			}
+		}
+	}
+
+	/// The address `request` carries, removed from its headers so the
+	/// answer sees the request as its caller sent it.
+	///
+	/// ## Errors
+	/// Errors when `request` names no binding, so it was not sent by a
+	/// [`DurableObjectStore`], or its partition does not parse.
+	#[cfg_attr(
+		not(all(target_arch = "wasm32", feature = "cloudflare")),
+		allow(dead_code)
+	)]
+	pub(crate) fn take(request: &mut Request) -> Result<Self> {
+		let headers = request.request_parts_mut().headers_mut();
+		let binding = headers
+			.remove_raw(Self::BINDING)
+			.and_then(|values| values.into_iter().next())
+			.ok_or_else(|| {
+				bevyhow!(
+					"a request to a Durable Object without `{}`: an object is \
+					 reached through its `DurableObjectStore`",
+					Self::BINDING
+				)
+			})?;
+		let partition = headers
+			.remove_raw(Self::PARTITION)
+			.and_then(|values| values.into_iter().next())
+			.map(|partition| PartitionId::parse(&partition))
+			.transpose()?;
+		Self::new(binding, partition).xok()
+	}
 }
 
 #[cfg(all(test, feature = "sqlite", not(target_arch = "wasm32")))]
@@ -493,5 +552,36 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("declares no `mount`");
+	}
+
+	/// The address crosses to the object in two headers the object strips,
+	/// and a request carrying none is refused, as is a world's action.
+	#[beet_core::test]
+	async fn addresses_its_object() {
+		let mut request = Request::post("/count");
+		let address = DurableObjectAddress::new(
+			"TABLES",
+			PartitionId::parse("lobby").ok(),
+		);
+		address.write(&mut request);
+		DurableObjectAddress::take(&mut request)
+			.unwrap()
+			.xpect_eq(address);
+		request.headers().is_empty().xpect_true();
+		// the declaration's own partition sends no partition header
+		DurableObjectAddress::new("TABLES", None).write(&mut request);
+		DurableObjectAddress::take(&mut request)
+			.unwrap()
+			.partition()
+			.xpect_none();
+		DurableObjectAddress::take(&mut request)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("through its `DurableObjectStore`");
+		DurableObjectWorld::call(&mut World::new(), Request::post("/count"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no `DurableObjectAddress`");
 	}
 }

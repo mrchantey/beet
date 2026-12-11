@@ -456,6 +456,10 @@ impl TableProvider for SqliteStore {
 		})
 	}
 
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		self.run(|conn| SqlTable::names(conn))
+	}
+
 	fn scan_rows(
 		&self,
 		table: &TableSpec,

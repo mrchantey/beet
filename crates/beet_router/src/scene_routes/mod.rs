@@ -90,3 +90,9 @@ pub mod partition_test;
 mod serve_tables;
 #[cfg(feature = "json")]
 pub use serve_tables::*;
+// the verbs copying a partition between table stores, comparing two, and
+// exporting one to a file
+#[cfg(feature = "json")]
+mod table_verbs;
+#[cfg(feature = "json")]
+pub use table_verbs::*;

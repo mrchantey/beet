@@ -347,6 +347,11 @@ impl TableProvider for JsonTableProvider {
 		}])
 	}
 
+	fn tables(&self) -> SendBoxedFuture<Result<Vec<SmolStr>>> {
+		let this = self.clone();
+		Box::pin(async move { this.read().await?.0.tables().xok() })
+	}
+
 	fn scan_rows(
 		&self,
 		table: &TableSpec,
