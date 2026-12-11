@@ -25,7 +25,7 @@ use bevy::math::IRect;
 use bevy::math::IVec2;
 use bevy::math::UVec2;
 use bevy::math::Vec2;
-use std::sync::LazyLock;
+use bevy::platform::sync::LazyLock;
 
 /// How the charcell renderer scales a run of text, selected from its resolved
 /// [`font-size`](VisualStyle::font_size).

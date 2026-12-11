@@ -10,8 +10,8 @@ use crate::style::CssValue;
 use crate::style::FontWeight;
 use crate::style::Length;
 use beet_core::prelude::*;
-use std::io;
-use std::io::Write;
+use core::fmt;
+use core::fmt::Write;
 
 // Manual rather than derived so `default()` matches [`VisualStyle::DEFAULT`]: the
 // derived `Default` would give `font_size` the `Length` default (`0px`) instead
@@ -188,9 +188,9 @@ impl VisualStyle {
 	/// state conflicts (eg `\x1b[22m` clears both bold and faint simultaneously).
 	pub fn write_style(
 		&self,
-		w: &mut impl Write,
+		w: &mut (impl Write + ?Sized),
 		prev: Option<&VisualStyle>,
-	) -> io::Result<()> {
+	) -> fmt::Result {
 		let is_dim = self.dim_foreground();
 		let prev_dim = prev.map_or(false, |p| p.dim_foreground());
 		let text_changed = prev.map_or(true, |p| {
@@ -205,7 +205,7 @@ impl VisualStyle {
 		// scratch. This avoids the complexity of SGR-off codes interacting
 		// (eg BOLD_FAINT_OFF).
 		let effective_prev: Option<&VisualStyle> = if text_changed {
-			w.write_all(escape::RESET.as_bytes())?;
+			w.write_str(escape::RESET)?;
 			None // after RESET, all attributes are cleared
 		} else {
 			prev
@@ -214,13 +214,13 @@ impl VisualStyle {
 		if self.foreground != effective_prev.and_then(|p| p.foreground) {
 			match self.foreground {
 				Some(color) => escape::foreground(w, color)?,
-				None => w.write_all(escape::RESET_FG.as_bytes())?,
+				None => w.write_str(escape::RESET_FG)?,
 			}
 		}
 		if self.background != effective_prev.and_then(|p| p.background) {
 			match self.background {
 				Some(color) => escape::background(w, color)?,
-				None => w.write_all(escape::RESET_BG.as_bytes())?,
+				None => w.write_str(escape::RESET_BG)?,
 			}
 		}
 
@@ -228,34 +228,32 @@ impl VisualStyle {
 		// RESET already cleared all attributes, so we re-apply only what is active.
 		if text_changed {
 			if is_dim {
-				w.write_all(escape::FAINT.as_bytes())?;
+				w.write_str(escape::FAINT)?;
 			}
 			if self.font_weight.is_bold() {
-				w.write_all(escape::BOLD.as_bytes())?;
+				w.write_str(escape::BOLD)?;
 			}
 			if self.font_style == FontStyle::Italic {
-				w.write_all(escape::ITALIC.as_bytes())?;
+				w.write_str(escape::ITALIC)?;
 			}
 			match self.blink {
 				BlinkStyle::None => {}
-				BlinkStyle::Blink => w.write_all(escape::BLINK.as_bytes())?,
-				BlinkStyle::RapidBlink => {
-					w.write_all(escape::RAPID_BLINK.as_bytes())?
-				}
+				BlinkStyle::Blink => w.write_str(escape::BLINK)?,
+				BlinkStyle::RapidBlink => w.write_str(escape::RAPID_BLINK)?,
 			}
 			if self.visibility == Visibility::Hidden {
-				w.write_all(escape::HIDDEN.as_bytes())?;
+				w.write_str(escape::HIDDEN)?;
 			}
 			// Decoration lines: re-apply after reset; absence is the cleared state.
 			let dl = self.decoration_line;
 			if dl.underline {
-				w.write_all(escape::UNDERLINE.as_bytes())?;
+				w.write_str(escape::UNDERLINE)?;
 			}
 			if dl.overline {
-				w.write_all(escape::OVERLINE.as_bytes())?;
+				w.write_str(escape::OVERLINE)?;
 			}
 			if dl.line_through {
-				w.write_all(escape::CROSSED_OUT.as_bytes())?;
+				w.write_str(escape::CROSSED_OUT)?;
 			}
 		}
 
@@ -477,11 +475,10 @@ mod tests {
 			..default()
 		};
 		let style_without = VisualStyle::default();
-		let mut buf: Vec<u8> = Vec::new();
+		let mut out = String::new();
 		style_without
-			.write_style(&mut buf, Some(&style_with))
+			.write_style(&mut out, Some(&style_with))
 			.unwrap();
-		let out = String::from_utf8(buf).unwrap();
 		out.as_str().xpect_contains("\x1b[0m");
 		out.xnot().xpect_contains("\x1b[4m");
 	}

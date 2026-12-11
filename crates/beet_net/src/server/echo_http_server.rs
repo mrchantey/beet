@@ -125,7 +125,7 @@ fn sse_response(req: &Request) -> Response {
 		.and_then(|val| val.parse().ok())
 		.unwrap_or(3);
 
-	let stream = futures::stream::iter((0..count).map(|idx| {
+	let stream = futures_lite::stream::iter((0..count).map(|idx| {
 		let data = MediaType::Json.serialize(&SseTestEvent {
 			index: idx,
 			msg: "hello".into(),
@@ -150,7 +150,7 @@ fn stream_response(req: &Request) -> Response {
 		.and_then(|val| val.parse().ok())
 		.unwrap_or(3);
 
-	let stream = futures::stream::iter((0..count).map(|idx| {
+	let stream = futures_lite::stream::iter((0..count).map(|idx| {
 		let line = value!({"index": (idx), "data": "stream-chunk"});
 		Ok(Bytes::from(format!("{}\n", line.to_json_string())))
 	}));

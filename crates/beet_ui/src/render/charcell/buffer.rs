@@ -353,7 +353,7 @@ pub(crate) fn render_cells_ansi(
 	width: usize,
 	height: usize,
 ) -> String {
-	let mut out: Vec<u8> = Vec::with_capacity(cells.len() * 8);
+	let mut out = String::with_capacity(cells.len() * 8);
 	let mut prev_style: Option<VisualStyle> = None;
 	let mut prev_link: Option<SmolStr> = None;
 
@@ -376,23 +376,23 @@ pub(crate) fn render_cells_ansi(
 			if cell.symbol.is_some() {
 				cell.style
 					.write_style(&mut out, prev_style.as_ref())
-					// writing to vec<u8>, cannot fail
+					// writing to a string, cannot fail
 					.ok();
-				out.extend_from_slice(cell.symbol_str().as_bytes());
+				out.push_str(cell.symbol_str());
 				prev_style = Some(cell.style.clone());
 			} else {
 				if prev_style.is_some() {
-					out.extend_from_slice(escape::RESET.as_bytes());
+					out.push_str(escape::RESET);
 					prev_style = None;
 				}
-				out.push(b' ');
+				out.push(' ');
 			}
 		}
 		// reset at the end of each row so an active background (eg an app bar
 		// fill reaching the edge) can't bleed across the newline via the
 		// terminal's back-color-erase.
 		if prev_style.is_some() {
-			out.extend_from_slice(escape::RESET.as_bytes());
+			out.push_str(escape::RESET);
 			prev_style = None;
 		}
 		if prev_link.is_some() {
@@ -400,19 +400,19 @@ pub(crate) fn render_cells_ansi(
 			prev_link = None;
 		}
 		if y + 1 < height {
-			out.push(b'\n');
+			out.push('\n');
 		}
 	}
-	String::from_utf8_lossy(&out).into_owned()
+	out
 }
 
 /// Write an OSC-8 hyperlink sequence: opening with `url`, or closing for `None`.
-fn write_osc8(out: &mut Vec<u8>, url: Option<&str>) {
-	out.extend_from_slice(escape::OSC8_LINK.as_bytes());
+fn write_osc8(out: &mut String, url: Option<&str>) {
+	out.push_str(escape::OSC8_LINK);
 	if let Some(url) = url {
-		out.extend_from_slice(url.as_bytes());
+		out.push_str(url);
 	}
-	out.extend_from_slice(escape::ST.as_bytes());
+	out.push_str(escape::ST);
 }
 
 /// A single terminal cell with text and styling.

@@ -142,7 +142,7 @@ fn thumb(
 	}
 	let track = track_len as f32;
 	let len = (track * scrollport as f32 / content as f32)
-		.round()
+		.xmap(ops::round)
 		.max(1.)
 		.min(track) as u32;
 	let max_offset = content.saturating_sub(scrollport).max(1) as f32;
@@ -150,7 +150,7 @@ fn thumb(
 	// the thumb travels the leftover track (track_len - len), pinned to the
 	// bottom/right at full scroll so the end is reachable.
 	let travel = track_len.saturating_sub(len) as f32;
-	let start = (progress * travel).round() as u32;
+	let start = (progress * travel).xmap(ops::round) as u32;
 	Some((start.min(track_len - len), len))
 }
 

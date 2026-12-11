@@ -155,7 +155,7 @@ async fn into_response(res: web_sys::Response) -> Result<Response> {
 	} else {
 		// body is stream
 		use bytes::Bytes;
-		use futures::stream;
+		use futures_lite::stream;
 		use js_sys::Uint8Array;
 		use wasm_bindgen::prelude::*;
 		use wasm_bindgen_futures::JsFuture;

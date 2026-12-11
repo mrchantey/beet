@@ -6,7 +6,7 @@ use bytes::Bytes;
 use eventsource_stream::Event;
 use eventsource_stream::EventStream;
 use eventsource_stream::Eventsource;
-use futures::Stream;
+use futures_lite::Stream;
 use send_wrapper::SendWrapper;
 use std::pin::Pin;
 use std::task::Context;
@@ -225,7 +225,7 @@ mod sse_builder_test {
 
 	#[beet_core::test]
 	async fn formats_event_stream() {
-		let response = Response::sse(futures::stream::iter(
+		let response = Response::sse(futures_lite::stream::iter(
 			(0..2).map(|index| Ok(SseBody::message(Tick { index }))),
 		));
 

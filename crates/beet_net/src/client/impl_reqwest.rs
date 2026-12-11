@@ -49,16 +49,11 @@ fn into_request(request: Request) -> Result<reqwest::Request> {
 			http_req.try_into().map_err(BevyError::from)
 		}
 		Body::Stream(stream) => {
-			use futures::TryStreamExt;
 			use reqwest::Body as ReqwestBody;
 
-			let reqwest_body =
-				ReqwestBody::wrap_stream(stream.map_err(|err| {
-					std::io::Error::new(
-						std::io::ErrorKind::Other,
-						format!("{}", err),
-					)
-				}));
+			let reqwest_body = ReqwestBody::wrap_stream(stream.map(|res| {
+				res.map_err(|err| std::io::Error::other(err.to_string()))
+			}));
 
 			// Build the method
 			let method: http::Method = (*parts.method()).into();
@@ -114,8 +109,7 @@ async fn into_response(res: reqwest::Response) -> Result<Response> {
 	let body = if is_bytes {
 		Body::Bytes(res.bytes().await?.into())
 	} else {
-		use futures::TryStreamExt;
-		Body::stream(res.bytes_stream().map_err(BevyError::from))
+		Body::stream(res.bytes_stream().map(|res| res.map_err(BevyError::from)))
 	};
 
 	Ok(Response::from_parts(parts, bytes::Bytes::new()).with_body(body))

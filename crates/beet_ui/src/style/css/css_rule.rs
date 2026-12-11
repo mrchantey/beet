@@ -1,8 +1,8 @@
 use crate::prelude::*;
 use crate::style::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::reflect::Typed;
-use std::sync::Arc;
 
 /// A resolved CSS rule: a predicate (selector) paired with a set of
 /// property/value declarations, ready to be serialized to CSS text.

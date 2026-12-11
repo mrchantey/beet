@@ -160,7 +160,6 @@ tracing = { version = "0.1", default-features = false, features = ["attributes"]
 pretty_env_logger = "0.5"
 
 #💡 async
-futures = "0.3"
 # no_std core stream/future traits, used by no_std-capable wire types.
 futures-core = { version = "0.3", default-features = false, features = ["alloc"] }
 futures-lite = { version = "2", default-features = false, features = ["alloc"] }
@@ -652,7 +651,6 @@ uuid = { workspace = true, features = ["std", "js"] }
 beet = { path = "." }
 serde.workspace = true
 async-executor.workspace = true
-futures.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet = { path = ".", features = ["fs", "json"] }

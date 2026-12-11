@@ -2,13 +2,12 @@
 //!
 //! - [`escape`] - raw ANSI/VT100 escape sequences
 //! - [`term_style`] - real terminal colors via [`TermStyle`](term_style::TermStyle)
-//! - [`terminal_ext`] - cursor, screen, and terminal-size control
+//! - [`terminal_ext`] - terminal size, and cursor and screen control
 
 pub mod escape;
 pub mod term_style;
-// Cursor/screen/size control writes to stdout via crossterm/libc, so it is
-// std-only; `escape` (raw sequences) and `term_style` (color) stay no_std.
-#[cfg(feature = "std")]
+// the size is on every target, the cursor and screen control writing to stdout
+// is std-only inside the module
 pub mod terminal_ext;
 
 pub use term_style::*;

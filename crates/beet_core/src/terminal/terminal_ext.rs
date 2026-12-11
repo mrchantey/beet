@@ -1,8 +1,12 @@
-//! Unix terminal utilities
+//! Terminal utilities: the size on every target, the stdout and tty control
+//! behind `std`.
 #[allow(unused)]
 use crate::prelude::*;
+#[cfg(feature = "std")]
 use std::io::Write;
+#[cfg(feature = "std")]
 use std::io::stdout;
+#[cfg(feature = "std")]
 #[allow(unused)]
 use std::path::Path;
 
@@ -11,13 +15,13 @@ use std::path::Path;
 /// The live TUI renders its frames here rather than to `stdout`, leaving
 /// `stdout`/`stderr` free for logging (see [`redirect_std_to_file`]). Input is
 /// already read from `/dev/tty` for the same separation.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
 pub fn tty_writer() -> std::io::Result<std::fs::File> {
 	std::fs::OpenOptions::new().write(true).open("/dev/tty")
 }
 
 /// wasm has no controlling terminal; callers fall back to `stdout`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "std", target_arch = "wasm32"))]
 pub fn tty_writer() -> std::io::Result<std::fs::File> {
 	Err(std::io::Error::new(
 		std::io::ErrorKind::Unsupported,
@@ -32,7 +36,11 @@ pub fn tty_writer() -> std::io::Result<std::fs::File> {
 /// to fd 1/2: tracing logs, stray `println!`/`eprintln!`, and panic messages
 /// (whose default hook writes to `stderr`). The live TUI uses this with a
 /// `/dev/tty` frame writer so diagnostics never corrupt the alternate screen.
-#[cfg(all(not(target_arch = "wasm32"), feature = "crossterm"))]
+#[cfg(all(
+	feature = "std",
+	not(target_arch = "wasm32"),
+	feature = "crossterm"
+))]
 pub fn redirect_std_to_file(path: impl AsRef<Path>) -> Result {
 	use std::os::unix::io::AsRawFd;
 	let path = path.as_ref();
@@ -57,12 +65,13 @@ pub fn redirect_std_to_file(path: impl AsRef<Path>) -> Result {
 }
 
 /// wasm cannot redirect file descriptors; callers fall back to `stdout`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "std", target_arch = "wasm32"))]
 pub fn redirect_std_to_file(_path: impl AsRef<Path>) -> Result {
 	bevybail!("redirecting std is not supported on wasm")
 }
 
 /// Adds this handler to both the panic and ctrl+c hooks
+#[cfg(feature = "std")]
 pub fn on_force_exit(
 	func: impl 'static + Send + Sync + Clone + Fn(),
 ) -> Result {
@@ -89,6 +98,7 @@ pub fn on_force_exit(
 /// # use beet_core::prelude::*;
 /// terminal_ext::show_cursor();
 /// ```
+#[cfg(feature = "std")]
 pub fn show_cursor() {
 	let mut stdout = stdout();
 	stdout.write_all(b"\x1B[?25h").unwrap();
@@ -100,6 +110,7 @@ pub fn show_cursor() {
 /// # use beet_core::prelude::*;
 /// terminal_ext::hide_cursor();
 /// ```
+#[cfg(feature = "std")]
 pub fn hide_cursor() {
 	let mut stdout = stdout();
 	stdout.write_all(b"\x1B[?25l").unwrap();
@@ -113,6 +124,7 @@ pub fn hide_cursor() {
 /// # use beet_core::prelude::*;
 /// terminal_ext::reset_cursor();
 /// ```
+#[cfg(feature = "std")]
 pub fn reset_cursor() { move_to(0, 0).ok(); }
 
 /// Clears the terminal screen and moves the cursor to the home position.
@@ -127,6 +139,7 @@ pub fn reset_cursor() { move_to(0, 0).ok(); }
 /// # Errors
 ///
 /// Returns an error if the write or flush operations fail.
+#[cfg(feature = "std")]
 pub fn clear() -> std::io::Result<()> {
 	let mut stdout = stdout();
 	stdout.write_all(b"\x1B[2J")?;
@@ -152,6 +165,7 @@ pub fn clear() -> std::io::Result<()> {
 /// # Errors
 ///
 /// Returns an error if the write or flush operations fail.
+#[cfg(feature = "std")]
 pub fn move_to(x: u16, y: u16) -> std::io::Result<()> {
 	let mut stdout = stdout();
 	stdout.write_all(format!("\x1B[{};{}H", y + 1, x + 1).as_bytes())?;
@@ -159,7 +173,8 @@ pub fn move_to(x: u16, y: u16) -> std::io::Result<()> {
 	Ok(())
 }
 
-/// Returns the terminal size, defaulting to 80,24 if it could not be determined.
+/// Returns the terminal size, defaulting to 80,24 if it could not be determined,
+/// as on wasm or without std.
 ///
 /// On unix only the tty ioctl is asked: crossterm's `size` falls back to
 /// running `tput` twice when there is no controlling terminal (an agent, a

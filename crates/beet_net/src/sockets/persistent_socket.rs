@@ -179,9 +179,9 @@ mod test {
 		// Real time passes before the redial (the damping sleep), so the
 		// frame-capped `update_until` would burn out first.
 		app.world_mut().entity_mut(client).insert(Socket::new(
-			futures::stream::once(async {
-				Err::<Message, _>(bevyhow!("peer dropped"))
-			}),
+			futures_lite::stream::once(Err::<Message, _>(bevyhow!(
+				"peer dropped"
+			))),
 			NoopWriter,
 		));
 		app_ext::update_until_timeout(

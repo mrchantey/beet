@@ -6,11 +6,6 @@ use crate::prelude::sockets::Message;
 use crate::prelude::sockets::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
-use futures::channel::mpsc;
-use futures::channel::oneshot;
-use futures::future::BoxFuture;
-use futures::future::FutureExt;
-use futures::future::ready;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::BinaryType;
@@ -31,7 +26,7 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 	ws.set_binary_type(BinaryType::Arraybuffer);
 
 	// Stream of inbound messages
-	let (tx, rx) = mpsc::unbounded::<Result<Message>>();
+	let (tx, rx) = async_channel::unbounded::<Result<Message>>();
 
 	// onmessage: forward as Message::Text or Message::Binary
 	let tx_msg = tx.clone();
@@ -44,7 +39,7 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 				match data.dyn_into::<js_sys::ArrayBuffer>() {
 					Ok(b) => b,
 					Err(_) => {
-						let _ = tx_msg.unbounded_send(Err(bevyhow!(
+						let _ = tx_msg.try_send(Err(bevyhow!(
 							"Failed to read ArrayBuffer message"
 						)));
 						return;
@@ -57,7 +52,7 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 				match data.dyn_into::<js_sys::Uint8Array>() {
 					Ok(a) => a,
 					Err(_) => {
-						let _ = tx_msg.unbounded_send(Err(bevyhow!(
+						let _ = tx_msg.try_send(Err(bevyhow!(
 							"Failed to read Uint8Array message"
 						)));
 						return;
@@ -70,7 +65,7 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 				data.js_typeof()
 			))
 		};
-		let _ = tx_msg.unbounded_send(res);
+		let _ = tx_msg.try_send(res);
 	}) as Box<dyn FnMut(MessageEvent)>);
 	ws.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
 
@@ -80,7 +75,8 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 	// hang that left a browser head dead after an agent restart (the native path
 	// returns Err here, so it redials). All three handlers share this slot; whichever
 	// fires first while it is still pending settles the connect.
-	let (open_tx, open_rx) = oneshot::channel::<Result<()>>();
+	// a oneshot: a bounded channel of one, sent at most once
+	let (open_tx, open_rx) = async_channel::bounded::<Result<()>>(1);
 	let open_slot = Rc::new(RefCell::new(Some(open_tx)));
 
 	// onerror: fail a still-pending connect, and surface an error into the stream
@@ -88,9 +84,9 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 	let open_err = open_slot.clone();
 	let on_error = Closure::wrap(Box::new(move |_e: Event| {
 		if let Some(open) = open_err.borrow_mut().take() {
-			let _ = open.send(Err(bevyhow!("WebSocket connect failed")));
+			let _ = open.try_send(Err(bevyhow!("WebSocket connect failed")));
 		}
-		let _ = tx_err.unbounded_send(Err(bevyhow!("WebSocket error event")));
+		let _ = tx_err.try_send(Err(bevyhow!("WebSocket error event")));
 	}) as Box<dyn FnMut(Event)>);
 	ws.set_onerror(Some(on_error.as_ref().unchecked_ref()));
 
@@ -100,17 +96,17 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 	let open_close = open_slot.clone();
 	let on_close = Closure::wrap(Box::new(move |e: CloseEvent| {
 		if let Some(open) = open_close.borrow_mut().take() {
-			let _ = open.send(Err(bevyhow!(
+			let _ = open.try_send(Err(bevyhow!(
 				"WebSocket closed before open (code {})",
 				e.code()
 			)));
 		}
-		let _ = tx_close.unbounded_send(Ok(Message::Close(Some(CloseFrame {
+		let _ = tx_close.try_send(Ok(Message::Close(Some(CloseFrame {
 			code: e.code(),
 			reason: e.reason(),
 		}))));
 		// then mark channel as closed
-		tx_close.close_channel();
+		tx_close.close();
 	}) as Box<dyn FnMut(CloseEvent)>);
 	ws.set_onclose(Some(on_close.as_ref().unchecked_ref()));
 
@@ -118,7 +114,7 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 	let open_ok = open_slot.clone();
 	let on_open = Closure::wrap(Box::new(move |_e: Event| {
 		if let Some(open) = open_ok.borrow_mut().take() {
-			let _ = open.send(Ok(()));
+			let _ = open.try_send(Ok(()));
 		}
 	}) as Box<dyn FnMut(Event)>);
 	ws.set_onopen(Some(on_open.as_ref().unchecked_ref()));
@@ -126,6 +122,7 @@ pub(crate) async fn connect_wasm(url: &Url) -> Result<Socket> {
 	// Await the open-or-fail outcome; a failed dial returns Err so the caller redials
 	// with backoff instead of hanging on a dead socket.
 	open_rx
+		.recv()
 		.await
 		.map_err(|_| bevyhow!("WebSocket connect channel dropped"))??;
 
@@ -168,7 +165,7 @@ impl Drop for WasmSocketWriter {
 }
 
 impl SocketWriter for WasmSocketWriter {
-	fn send_boxed(&mut self, msg: Message) -> BoxFuture<'static, Result<()>> {
+	fn send_boxed(&mut self, msg: Message) -> SendBoxedFuture<Result<()>> {
 		let res = match msg {
 			Message::Text(s) => self.ws.send_with_str(&s).map_jserr(),
 			Message::Binary(b) => {
@@ -184,12 +181,12 @@ impl SocketWriter for WasmSocketWriter {
 				None => self.ws.close().map_jserr(),
 			},
 		};
-		ready(res).boxed()
+		Box::pin(core::future::ready(res))
 	}
 	fn close_boxed(
 		&mut self,
 		close: Option<CloseFrame>,
-	) -> BoxFuture<'static, Result<()>> {
+	) -> SendBoxedFuture<Result<()>> {
 		let res = match close {
 			Some(CloseFrame { code, reason }) => self
 				.ws
@@ -199,6 +196,6 @@ impl SocketWriter for WasmSocketWriter {
 		};
 		// if not yet dropped maybe user wants to listen for an ack,
 		// so dont remove_listeners
-		ready(res).boxed()
+		Box::pin(core::future::ready(res))
 	}
 }

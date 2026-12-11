@@ -2,9 +2,9 @@
 //! their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
+use beet_core::prelude::*;
 use crate::style::*;
 use crate::style::material::*;
-use beet_core::prelude::Duration;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
 pub const COLOR_PRIMARY: ClassName = ClassName::new_static("color-primary");

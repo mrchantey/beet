@@ -12,7 +12,7 @@
 //! let body: Body = "Hello, world!".into();
 //!
 //! // Create from a stream
-//! let stream = futures::stream::once(async { Ok(bytes::Bytes::from("data")) });
+//! let stream = beet_core::exports::futures_lite::stream::once(Ok(bytes::Bytes::from("data")));
 //! let body = Body::stream(stream);
 //! ```
 
@@ -342,7 +342,7 @@ mod test {
 
 	#[beet_core::test]
 	async fn into_text_stream_from_stream() {
-		let byte_stream = futures::stream::iter(vec![
+		let byte_stream = futures_lite::stream::iter(vec![
 			Ok(Bytes::from("hello ")),
 			Ok(Bytes::from("world")),
 		]);
@@ -357,7 +357,7 @@ mod test {
 	#[beet_core::test]
 	async fn into_text_stream_multibyte_split() {
 		// '€' = [0xE2, 0x82, 0xAC], split across two chunks
-		let byte_stream = futures::stream::iter(vec![
+		let byte_stream = futures_lite::stream::iter(vec![
 			Ok(Bytes::from_static(&[b'a', 0xE2])),
 			Ok(Bytes::from_static(&[0x82, 0xAC, b'b'])),
 		]);

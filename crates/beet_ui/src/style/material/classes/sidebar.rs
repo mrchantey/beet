@@ -1,9 +1,11 @@
 //! Sidebar and disclosure (`<details>`) classes and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
+use beet_core::prelude::*;
+// the css transform, not bevy's component
+use crate::style::Transform;
 use crate::style::*;
 use crate::style::material::*;
-use beet_core::prelude::Duration;
 
 /// Viewport width (px) at or below which the sidebar collapses behind the
 /// [`MENU_BUTTON`] toggle, on both targets: the width-gated rules here are

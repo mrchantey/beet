@@ -400,8 +400,8 @@ impl From<CssVariable> for CssKey {
 	fn from(var: CssVariable) -> Self { Self::Variable(var) }
 }
 
-impl std::fmt::Display for CssKey {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for CssKey {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			CssKey::Variable(var) => var.as_css_key().fmt(f),
 			CssKey::Property(prop) => prop.fmt(f),
@@ -440,8 +440,8 @@ impl CssVariable {
 		Self(format!("{}-{}", self.0, suffix.into()))
 	}
 }
-impl std::fmt::Display for CssVariable {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for CssVariable {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		write!(f, "--{}", self.0)
 	}
 }

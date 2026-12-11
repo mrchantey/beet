@@ -604,12 +604,12 @@ mod test {
 					let second = second.clone();
 					Response::ok()
 						.with_body(Body::stream(
-							futures::stream::iter(0..2).map(move |index| {
-								match index {
+							futures_lite::stream::iter(0..2).map(
+								move |index| match index {
 									0 => Ok(Bytes::from_static(b"one")),
 									_ => second(),
-								}
-							}),
+								},
+							),
 						))
 						.xok()
 				},

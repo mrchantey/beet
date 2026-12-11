@@ -392,7 +392,7 @@ fn input_marker(view: &ElementView) -> Option<SmolStr> {
 	if let Some(range) = RangeInput::of(view) {
 		let thumb = (range.fraction(view.value)
 			* (SLIDER_TRACK_CELLS - 1) as f64)
-			.round() as usize;
+			.xmap(math_ext::round) as usize;
 		return (0..SLIDER_TRACK_CELLS)
 			.map(|cell| match cell.cmp(&thumb) {
 				core::cmp::Ordering::Less => '━',

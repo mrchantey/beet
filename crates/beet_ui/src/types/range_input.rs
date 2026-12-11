@@ -81,10 +81,11 @@ impl RangeInput {
 	pub fn snap(&self, number: f64) -> f64 {
 		let snapped = match self.step {
 			Some(step) => {
-				let steps = ((number - self.min) / step).round();
+				let steps = ((number - self.min) / step).xmap(math_ext::round);
 				let decimals = Self::decimals(step);
-				let scale = 10f64.powi(decimals as i32);
-				((self.min + steps * step) * scale).round() / scale
+				let scale = math_ext::powi(10., decimals as i32);
+				((self.min + steps * step) * scale).xmap(math_ext::round)
+					/ scale
 			}
 			None => number,
 		};
@@ -98,11 +99,15 @@ impl RangeInput {
 	/// the value differs.
 	pub fn write(&self, mut value: Mut<Value>, number: f64) {
 		let next = match &*value {
-			Value::Int(_) => Value::Int(number.round() as i64),
-			Value::Uint(_) => Value::Uint(number.round().max(0.) as u64),
+			Value::Int(_) => Value::Int(number.xmap(math_ext::round) as i64),
+			Value::Uint(_) => {
+				Value::Uint(number.xmap(math_ext::round).max(0.) as u64)
+			}
 			Value::Float(_) => Value::Float(number),
 			Value::Str(_) => Value::str(number.to_string()),
-			_ if self.is_integral() => Value::Int(number.round() as i64),
+			_ if self.is_integral() => {
+				Value::Int(number.xmap(math_ext::round) as i64)
+			}
 			_ => Value::Float(number),
 		};
 		value.set_if_neq(next);
@@ -112,7 +117,7 @@ impl RangeInput {
 	fn is_integral(&self) -> bool {
 		[self.min, self.max, self.step.unwrap_or(0.5)]
 			.iter()
-			.all(|number| number.fract() == 0.)
+			.all(|number| math_ext::fract(*number) == 0.)
 	}
 
 	/// The number `value` holds, reading a string as a browser reads its

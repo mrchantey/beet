@@ -53,7 +53,7 @@ use reqwest as _;
 #[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 mod impl_ureq;
 // the fetch transport rides `std`: its response stream goes through the
-// std-gated `futures` channel and `send_wrapper`.
+// std-gated `futures-lite` streams and `send_wrapper`.
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 mod impl_web_sys;
 #[cfg(feature = "std")]

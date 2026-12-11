@@ -609,8 +609,7 @@ mod test {
 	#[cfg(feature = "std")]
 	#[beet_core::test]
 	fn encode_rejects_streaming_body() {
-		let stream =
-			futures::stream::once(async { Ok(bytes::Bytes::from("x")) });
+		let stream = futures_lite::stream::once(Ok(bytes::Bytes::from("x")));
 		let mut request = Request::post("http://localhost/api");
 		request.body = Body::stream(stream);
 		encode_request(&request, Default::default()).xpect_err();

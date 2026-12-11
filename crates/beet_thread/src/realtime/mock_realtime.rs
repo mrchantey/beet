@@ -616,7 +616,7 @@ impl RealtimeLink for MockLink {
 					}
 					// nothing to play until a client event or an unmute
 					None if !self.plan() => {
-						futures::future::pending::<()>().await;
+						core::future::pending::<()>().await;
 					}
 					None => {}
 				}

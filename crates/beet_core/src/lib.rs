@@ -77,10 +77,8 @@ pub mod secrets;
 pub mod template;
 #[cfg(feature = "vault")]
 pub mod vault;
-// `term_style` (colors) is no_std and feeds the test logger, so the embedded
-// test runner needs `terminal` too; the io/tty control parts stay std-gated
-// inside the module.
-#[cfg(any(feature = "std", feature = "testing_embedded"))]
+// the escape sequences and `term_style` (colors) are no_std, so every build has
+// them; the io/tty control parts stay std-gated inside the module.
 pub mod terminal;
 #[cfg(any(feature = "testing", feature = "testing_embedded"))]
 pub mod testing;
@@ -194,7 +192,6 @@ pub mod prelude {
 	pub use crate::secrets::*;
 	pub use crate::subtree_template;
 	pub use crate::template::*;
-	#[cfg(any(feature = "std", feature = "testing_embedded"))]
 	pub use crate::terminal::*;
 	#[cfg(any(feature = "testing", feature = "testing_embedded"))]
 	pub use crate::testing::*;

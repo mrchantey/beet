@@ -4,9 +4,9 @@
 //! plus [`foreground_term`]/[`background_term`], which write the 16-color,
 //! 256-color and 24-bit sequences for a [`TermColor`](super::term_style::TermColor)
 //! used by [`TermStyle`](super::term_style::TermStyle).
-// The raw sequence constants below are no_std; the `Write`-based emitters are
-// std-only (they target stdout via `std::io::Write`). no_std color output goes
-// through `TermColor::foreground_sgr`/`background_sgr` instead.
+// The raw sequence constants and the 24-bit color writers are no_std; the
+// `io::Write` emitters are std-only, targeting stdout. no_std palette color output
+// goes through `TermColor::foreground_sgr`/`background_sgr`.
 #[cfg(feature = "std")]
 use crate::prelude::*;
 #[cfg(feature = "std")]
@@ -193,18 +193,28 @@ pub fn cursor_left(w: &mut impl Write, n: u32) -> io::Result<()> {
 
 // ── 24-bit color ─────────────────────────────────────────────────────────────
 
-/// Write a 24-bit foreground color from a bevy [`Color`].
-#[cfg(feature = "std")]
-pub fn foreground(w: &mut impl Write, color: Color) -> io::Result<()> {
-	let c = color.to_srgba().to_u8_array();
-	write!(w, "\x1b[38;2;{};{};{}m", c[0], c[1], c[2])
+/// Write a 24-bit foreground color from a bevy [`Color`](bevy::color::Color).
+/// A [`core::fmt::Write`] so it builds without std, ie into a `String`.
+#[cfg(feature = "bevy_color")]
+pub fn foreground(
+	w: &mut (impl core::fmt::Write + ?Sized),
+	color: bevy::color::Color,
+) -> core::fmt::Result {
+	use bevy::color::ColorToPacked;
+	let [red, green, blue, _] = color.to_srgba().to_u8_array();
+	write!(w, "\x1b[38;2;{red};{green};{blue}m")
 }
 
-/// Write a 24-bit background color from a bevy [`Color`].
-#[cfg(feature = "std")]
-pub fn background(w: &mut impl Write, color: Color) -> io::Result<()> {
-	let c = color.to_srgba().to_u8_array();
-	write!(w, "\x1b[48;2;{};{};{}m", c[0], c[1], c[2])
+/// Write a 24-bit background color from a bevy [`Color`](bevy::color::Color).
+/// A [`core::fmt::Write`] so it builds without std, ie into a `String`.
+#[cfg(feature = "bevy_color")]
+pub fn background(
+	w: &mut (impl core::fmt::Write + ?Sized),
+	color: bevy::color::Color,
+) -> core::fmt::Result {
+	use bevy::color::ColorToPacked;
+	let [red, green, blue, _] = color.to_srgba().to_u8_array();
+	write!(w, "\x1b[48;2;{red};{green};{blue}m")
 }
 
 // ── Terminal palette color ───────────────────────────────────────────────────

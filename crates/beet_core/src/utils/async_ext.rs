@@ -1,8 +1,9 @@
 //! Async utilities and future helpers.
 //!
 //! Most helpers here are runtime drivers (`block_on`, `spawn`, `timeout`, the
-//! shared `tokio` runtime) and are std-only. The no_std-capable pieces — the
-//! boxed-future aliases and [`try_join_all`] — are ungated.
+//! shared `tokio` runtime) and are std-only. The no_std-capable pieces, the
+//! boxed-future aliases and the combinators ([`try_join_all`], [`join3`],
+//! [`select`], ..), are ungated.
 
 use crate::prelude::*;
 use core::pin::Pin;
@@ -19,8 +20,7 @@ pub async fn yield_forever<T>() -> T { core::future::pending().await }
 /// outputs in iteration order once all succeed, or short-circuiting on the
 /// first [`Err`].
 ///
-/// A no_std drop-in for `futures::future::try_join_all`, backed only by
-/// `alloc` + `core`.
+/// Backed only by `alloc` + `core`, so no_std.
 pub async fn try_join_all<Fut, T, E>(
 	futures: impl IntoIterator<Item = Fut>,
 ) -> Result<Vec<T>, E>
@@ -51,6 +51,45 @@ where
 				.iter_mut()
 				.map(|r| r.take().unwrap())
 				.collect()))
+		} else {
+			Poll::Pending
+		}
+	})
+	.await
+}
+
+/// Polls three futures concurrently, resolving to all three outputs once each
+/// completes. For two, [`futures_lite::future::zip`]. no_std.
+pub async fn join3<A: Future, B: Future, C: Future>(
+	first: A,
+	second: B,
+	third: C,
+) -> (A::Output, B::Output, C::Output) {
+	use futures_lite::future::zip;
+	let ((first, second), third) = zip(zip(first, second), third).await;
+	(first, second, third)
+}
+
+/// Polls two futures concurrently, resolving with the output of whichever
+/// completes first alongside the unfinished other, so a caller may keep
+/// polling it. Ties go to `left`. no_std.
+pub async fn select<A, B>(
+	left: A,
+	right: B,
+) -> Either<(A::Output, B), (B::Output, A)>
+where
+	A: Future + Unpin,
+	B: Future + Unpin,
+{
+	let mut pair = Some((left, right));
+	core::future::poll_fn(move |cx| {
+		let (left, right) = pair.as_mut().expect("polled after completion");
+		if let Poll::Ready(out) = Pin::new(left).poll(cx) {
+			let (_, right) = pair.take().unwrap();
+			Poll::Ready(Either::Left((out, right)))
+		} else if let Poll::Ready(out) = Pin::new(right).poll(cx) {
+			let (left, _) = pair.take().unwrap();
+			Poll::Ready(Either::Right((out, left)))
 		} else {
 			Poll::Pending
 		}
@@ -125,8 +164,7 @@ where
 /// Polls a collection of futures concurrently, resolving to their outputs in
 /// iteration order once all complete.
 ///
-/// A no_std drop-in for `futures::future::join_all`, backed only by
-/// `alloc` + `core`.
+/// Backed only by `alloc` + `core`, so no_std.
 pub async fn join_all<Fut, T>(futures: impl IntoIterator<Item = Fut>) -> Vec<T>
 where
 	Fut: Future<Output = T>,
@@ -298,7 +336,7 @@ pub fn yield_now() -> futures_lite::future::YieldNow {
 /// pends to completion. no_std has no executor; reach for [`try_block_on`] there.
 #[cfg(feature = "std")]
 pub fn block_on<F: Future>(fut: F) -> F::Output {
-	futures::executor::block_on(fut)
+	futures_lite::future::block_on(fut)
 }
 
 /// Drives an *immediately-ready* future to completion by polling once with a
@@ -533,6 +571,22 @@ mod test {
 		async_ext::join_all_until_err(&mut futures)
 			.await
 			.xpect_none();
+	}
+
+	/// The winner's output comes back with the loser still unfinished, so it
+	/// can be polled on to completion.
+	#[crate::test]
+	async fn select_returns_the_loser() {
+		let (sender, receiver) = OnceValue::<u32>::oneshot();
+		let Either::Right((winner, loser)) =
+			async_ext::select(Box::pin(receiver.wait()), Box::pin(async { 1 }))
+				.await
+		else {
+			panic!("the ready future wins");
+		};
+		winner.xpect_eq(1);
+		sender.signal(2);
+		loser.await.xpect_eq(2);
 	}
 
 	/// A future that never finishes, so the timer is the only one ready: a

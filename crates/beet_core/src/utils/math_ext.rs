@@ -9,6 +9,7 @@
 //! # use beet_core::prelude::*;
 //! math_ext::round(2.5).xpect_eq(3.);
 //! math_ext::fract(-1.25).xpect_eq(-0.25);
+//! math_ext::floor(-1.25).xpect_eq(-2.);
 //! ```
 
 /// The sign bit of an `f64`.
@@ -50,6 +51,34 @@ pub fn round(x: f64) -> f64 {
 /// The fractional part of `x`, its sign kept, ie `f64::fract`.
 pub fn fract(x: f64) -> f64 { x - trunc(x) }
 
+/// The largest integer at or below `x`, ie `f64::floor`.
+pub fn floor(x: f64) -> f64 {
+	let truncated = trunc(x);
+	// a negative fraction truncates up, toward zero
+	if truncated > x {
+		truncated - 1.
+	} else {
+		truncated
+	}
+}
+
+/// `x` raised to the integer power `exponent` by repeated squaring, ie
+/// `f64::powi`, exact where every partial product is, as for a power of ten
+/// up to `1e22`.
+pub fn powi(x: f64, exponent: i32) -> f64 {
+	let mut base = x;
+	let mut remaining = exponent.unsigned_abs();
+	let mut result = 1.;
+	while remaining > 0 {
+		if remaining & 1 == 1 {
+			result *= base;
+		}
+		base *= base;
+		remaining >>= 1;
+	}
+	if exponent < 0 { 1. / result } else { result }
+}
+
 #[cfg(test)]
 mod test {
 	use super::*;
@@ -82,8 +111,19 @@ mod test {
 			trunc(x).to_bits().xpect_eq(x.trunc().to_bits());
 			round(x).to_bits().xpect_eq(x.round().to_bits());
 			fract(x).to_bits().xpect_eq(x.fract().to_bits());
+			floor(x).to_bits().xpect_eq(x.floor().to_bits());
 		}
 		trunc(f64::NAN).is_nan().xpect_true();
 		round(f64::NAN).is_nan().xpect_true();
+		floor(f64::NAN).is_nan().xpect_true();
+	}
+
+	#[crate::test]
+	fn powi_agrees_with_std() {
+		for exponent in -22..=22 {
+			powi(10., exponent).xpect_eq(10f64.powi(exponent));
+		}
+		powi(2., 0).xpect_eq(1.);
+		powi(-3., 3).xpect_eq(-27.);
 	}
 }

@@ -108,7 +108,8 @@ mod test {
 				.await
 				.unwrap()
 		};
-		let (code, page) = futures::join!(receiver.wait(&state), browser);
+		let (code, page) =
+			futures_lite::future::zip(receiver.wait(&state), browser).await;
 		code.unwrap().code.as_str().xpect_eq("abc");
 		page.xpect_contains("close this tab");
 	}

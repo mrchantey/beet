@@ -44,7 +44,6 @@ impl EchoSocketServer {
 mod tests {
 	use super::*;
 	use crate::sockets::Message;
-	use futures::StreamExt;
 
 	#[beet_core::test]
 	async fn echo_text() {

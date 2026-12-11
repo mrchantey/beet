@@ -4,8 +4,6 @@ use crate::prelude::*;
 use crate::realtime::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use futures::future;
-use futures::future::Either;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -791,7 +789,7 @@ impl RealtimeCall {
 			let next = {
 				let command = core::pin::pin!(commands.recv());
 				let event = core::pin::pin!(connection.recv());
-				match future::select(command, event).await {
+				match async_ext::select(command, event).await {
 					Either::Left((command, _)) => Either::Left(command),
 					Either::Right((event, _)) => Either::Right(event),
 				}

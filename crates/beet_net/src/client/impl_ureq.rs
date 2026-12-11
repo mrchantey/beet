@@ -276,7 +276,7 @@ fn into_response(res: http::Response<ureq::Body>) -> Result<Response> {
 /// Creates a streaming body from a ureq body reader.
 /// Spawns blocking reads on a thread pool and sends chunks through a channel.
 fn create_streaming_body(ureq_body: ureq::Body) -> Body {
-	use futures::stream;
+	use futures_lite::stream;
 
 	let (sender, receiver) = async_channel::bounded::<Result<Bytes>>(16);
 

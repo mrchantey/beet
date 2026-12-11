@@ -398,7 +398,7 @@ test-core-wasm *args:
 
 # The facade feature set `beet_esp` builds for the ESP32-S3 must keep every beet
 # crate std-free. A host build links std regardless, so a feature that drags in a
-# `std` (ie a non-weak `beet_ui/..` forward reaching the std-only `beet_ui`) only
+# `std` (ie a non-weak `beet_ui/..` forward reaching `beet_ui`'s `std`) only
 # fails on bare metal. Two checks, neither needing the esp toolchain:
 # - resolving the target graph names a beet crate's `std` turned on (proc macros
 #   run on the host, so their std is excluded);
@@ -406,7 +406,8 @@ test-core-wasm *args:
 #   `core`, catches std-only code inside a crate (ie `f64::fract`) and fails on
 #   any warning. It compiles the set, and the minimal package (a router serving
 #   json over sockets), so a name gated only on a feature the set happens to
-#   carry still fails, then `beet_vector`, which the set leaves out. `quickjs`/`scripting` are left out: they compile QuickJS's
+#   carry still fails, then `beet_vector`, `beet_ui`'s style and `beet_net`
+#   alone, which the set leaves out or unifies features for. `quickjs`/`scripting` are left out: they compile QuickJS's
 #   C sources, which need the target's C toolchain, and `beet_esp`'s own
 #   `check-all` builds them. getrandom's `custom` backend is selected as the
 #   firmware selects it, its entropy symbol only needed at link;
@@ -434,6 +435,8 @@ check-embedded:
 	check cargo check -p beet $bare_metal --features embedded,router_embedded,sockets,json
 	check cargo check -p beet_vector $bare_metal
 	check cargo check -p beet_vector $bare_metal --features serde
+	check cargo check -p beet_ui $bare_metal --features style
+	check cargo check -p beet_net $bare_metal --features sockets
 	unset RUSTFLAGS
 	check cargo check -p beet_router --no-default-features
 	echo "PASS check-embedded"

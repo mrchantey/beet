@@ -335,8 +335,8 @@ impl AxisBar {
 		}
 		let thumb_pos =
 			(along - grab - self.track_start).clamp(0, travel as i32);
-		((thumb_pos as f32 / travel as f32) * self.max_offset as f32).round()
-			as i32
+		((thumb_pos as f32 / travel as f32) * self.max_offset as f32)
+			.xmap(ops::round) as i32
 	}
 }
 

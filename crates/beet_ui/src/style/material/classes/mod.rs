@@ -18,6 +18,7 @@
 use crate::prelude::*;
 use crate::style::material::typography as type_tokens;
 use crate::style::*;
+use beet_core::prelude::*;
 
 pub mod buttons;
 pub mod color_scheme;
@@ -250,7 +251,6 @@ pub fn all_rules() -> Vec<Rule> {
 mod tests {
 	use super::*;
 	use crate::style::material::*;
-	use beet_core::prelude::*;
 
 	/// CSS map covering both the material tokens and the common props the
 	/// component rules reference.

@@ -55,8 +55,8 @@ impl CssValue {
 	}
 }
 
-impl std::fmt::Display for CssValue {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for CssValue {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			CssValue::Variable(var) => var.as_css_value().fmt(f),
 			CssValue::Expression(expr) => expr.fmt(f),
@@ -101,16 +101,16 @@ impl AsCssValue for Color {
 		if alpha == 1.0 {
 			format!(
 				"rgb({}, {}, {})",
-				(this.red * 255.0).round() as u8,
-				(this.green * 255.0).round() as u8,
-				(this.blue * 255.0).round() as u8,
+				(this.red * 255.0).xmap(ops::round) as u8,
+				(this.green * 255.0).xmap(ops::round) as u8,
+				(this.blue * 255.0).xmap(ops::round) as u8,
 			)
 		} else {
 			format!(
 				"rgba({}, {}, {}, {})",
-				(this.red * 255.0).round() as u8,
-				(this.green * 255.0).round() as u8,
-				(this.blue * 255.0).round() as u8,
+				(this.red * 255.0).xmap(ops::round) as u8,
+				(this.green * 255.0).xmap(ops::round) as u8,
+				(this.blue * 255.0).xmap(ops::round) as u8,
 				alpha
 			)
 		}

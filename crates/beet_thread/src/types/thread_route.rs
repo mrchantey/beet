@@ -672,7 +672,11 @@ mod test {
 						.await;
 					response
 				};
-				futures::join!(router.exchange(Request::get("hold")), second)
+				futures_lite::future::zip(
+					router.exchange(Request::get("hold")),
+					second,
+				)
+				.await
 			})
 			.await;
 		first.status().xpect_eq(StatusCode::OK);
@@ -708,7 +712,7 @@ mod test {
 					}
 				};
 				let request = router.exchange(Request::get("hold"));
-				futures::future::select(
+				async_ext::select(
 					core::pin::pin!(request),
 					core::pin::pin!(live),
 				)

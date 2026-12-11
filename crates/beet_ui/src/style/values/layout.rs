@@ -90,7 +90,8 @@ impl GridRows {
 		match self {
 			Self::Square => (column_width / 2).max(1),
 			Self::Length(length) => {
-				length.into_rem(viewport.as_vec2()).round().max(1.) as u32
+				length.into_rem(viewport.as_vec2()).xmap(ops::round).max(1.)
+					as u32
 			}
 		}
 	}
@@ -775,7 +776,7 @@ impl FlexBox {
 /// Round a gap [`Length`] to whole terminal cells (1rem ≈ 1 cell), matching how
 /// [`Spacing`] insets convert in the charcell box model.
 fn gap_cells(gap: Length, viewport: UVec2) -> u32 {
-	gap.into_rem(viewport.as_vec2()).round().max(0.) as u32
+	gap.into_rem(viewport.as_vec2()).xmap(ops::round).max(0.) as u32
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Reflect)]
@@ -957,10 +958,10 @@ impl Spacing {
 	/// Create a URect where the min represents left and top,
 	/// and the max represents right and bottom
 	pub fn rem_urect(&self, viewport: Vec2) -> URect {
-		let left = self.left.into_rem(viewport).round() as u32;
-		let right = self.right.into_rem(viewport).round() as u32;
-		let top = self.top.into_rem(viewport).round() as u32;
-		let bottom = self.bottom.into_rem(viewport).round() as u32;
+		let left = self.left.into_rem(viewport).xmap(ops::round) as u32;
+		let right = self.right.into_rem(viewport).xmap(ops::round) as u32;
+		let top = self.top.into_rem(viewport).xmap(ops::round) as u32;
+		let bottom = self.bottom.into_rem(viewport).xmap(ops::round) as u32;
 
 		URect {
 			min: UVec2::new(left, top),

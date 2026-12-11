@@ -469,8 +469,7 @@ pub struct CloseFrame {
 #[cfg(any(feature = "tungstenite", target_arch = "wasm32"))]
 mod tests {
 	use super::*;
-	use futures::StreamExt;
-	use futures::stream;
+	use futures_lite::stream;
 
 	#[derive(Default, Clone, Copy)]
 	struct DummyWriter {

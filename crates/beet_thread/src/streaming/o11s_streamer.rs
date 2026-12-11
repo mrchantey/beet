@@ -5,7 +5,7 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use futures::Stream;
+use futures_lite::Stream;
 
 use std::pin::Pin;
 use std::task::Context;
@@ -214,7 +214,7 @@ impl PostStreamer for O11sStreamer {
 				trace!("Received full response body: {:#?}", res_body);
 				// coherse a oneshot into a 'completed' sse event
 				let res_partial = o11s_mapper::response_to_partial(res_body)?;
-				Box::pin(futures::stream::once(async move { Ok(res_partial) }))
+				Box::pin(futures_lite::stream::once(Ok(res_partial)))
 			};
 			PostStream::new(
 				self.model.provider_slug.clone(),
@@ -405,14 +405,16 @@ mod test {
 				retry: None,
 			})
 		};
-		let mut stream = O11sSseStream::new(futures::stream::iter([event(
-			r#"{"type":"error","error":{"message":"Invalid schema for function 'eval__rows'","type":"invalid_request_error"}}"#,
-		)]));
-		async_ext::block_on(futures::StreamExt::next(&mut stream))
+		let mut stream = O11sSseStream::new(futures_lite::stream::iter([
+			event(
+				r#"{"type":"error","error":{"message":"Invalid schema for function 'eval__rows'","type":"invalid_request_error"}}"#,
+			),
+		]));
+		async_ext::block_on(stream.next())
 			.unwrap()
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("Invalid schema for function 'eval__rows'");
-		async_ext::block_on(futures::StreamExt::next(&mut stream)).xpect_none();
+		async_ext::block_on(stream.next()).xpect_none();
 	}
 }

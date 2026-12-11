@@ -51,7 +51,7 @@ pub use fs_blob_watchers::*;
 #[cfg(feature = "std")]
 pub use fs_store::*;
 // the browser stores ride the `std` store surface (`BlobEventBus`, the
-// send_wrapper/futures bridge, and the base64 blob encoding).
+// send_wrapper/async-channel bridge, and the base64 blob encoding).
 #[cfg(all(target_arch = "wasm32", feature = "std"))]
 mod indexed_db_store;
 #[cfg(all(target_arch = "wasm32", feature = "std"))]

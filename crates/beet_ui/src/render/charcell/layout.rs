@@ -318,7 +318,7 @@ pub(crate) fn inline_layout_rects(
 	for child in node.flow_child_nodes(query) {
 		let size = child.intrinsic_size();
 		if !current_row.is_empty() && current_row_width + size.x > max_width {
-			rows.push(std::mem::take(&mut current_row));
+			rows.push(core::mem::take(&mut current_row));
 			current_row_width = 0;
 		}
 		current_row_width += size.x;

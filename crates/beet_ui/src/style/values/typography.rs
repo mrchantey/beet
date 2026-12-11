@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
-use std::sync::LazyLock;
+use bevy::platform::sync::LazyLock;
 
 css_property!(
 	TypographyProps,

@@ -2,7 +2,7 @@
 //! [`Socket::effect`](super::Socket) writer-feed: the sync `MessageSend` observer
 //! pushes, the async writer task drains in FIFO order.
 //!
-//! `futures-channel`'s `mpsc` and `async-channel` are both std-only, so the
+//! `async-channel` is std-only, so the
 //! agnostic socket core carries its own tiny channel here. It stays engine- and
 //! target-agnostic (esp specifics use `embassy_sync` in the downstream transport,
 //! never this). The [`Receiver`] ends (`recv` returns `None`) once the channel is

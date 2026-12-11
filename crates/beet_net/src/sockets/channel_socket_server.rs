@@ -10,8 +10,6 @@ use async_channel::Receiver;
 use async_channel::Sender;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-use futures::FutureExt;
-use futures::future::BoxFuture;
 
 /// A self-contained WebSocket server that accepts connections delivered over a
 /// channel rather than a socket, adopting each as a child [`Socket`] dispatched
@@ -127,25 +125,23 @@ struct ChannelSocketWriter {
 }
 
 impl SocketWriter for ChannelSocketWriter {
-	fn send_boxed(&mut self, msg: Message) -> BoxFuture<'static, Result<()>> {
+	fn send_boxed(&mut self, msg: Message) -> SendBoxedFuture<Result<()>> {
 		let tx = self.tx.clone();
-		async move {
+		Box::pin(async move {
 			tx.send(msg).await.ok();
 			Ok(())
-		}
-		.boxed()
+		})
 	}
 	fn close_boxed(
 		&mut self,
 		close: Option<CloseFrame>,
-	) -> BoxFuture<'static, Result<()>> {
+	) -> SendBoxedFuture<Result<()>> {
 		let tx = self.tx.clone();
-		async move {
+		Box::pin(async move {
 			tx.send(Message::Close(close)).await.ok();
 			tx.close();
 			Ok(())
-		}
-		.boxed()
+		})
 	}
 }
 

@@ -47,7 +47,9 @@ harness = false
 
 [features]
 default = ["std","rsx", "style", "template", "scene"]
-std = ["beet_vector?/std"]
+# Without it the style system (values, tokens, rules and the cascade) and the
+# charcell renderer build for bare metal, held by `just check-embedded`.
+std = ["beet_core/std", "beet_core/toml", "beet_net/std", "beet_vector?/std"]
 # Backend-agnostic keyboard input: the keyboard half of the focus model
 # (`input/keyboard.rs`) reads bevy `KeyboardInput` messages and routes them to
 # the focused entity (Tab traversal, Enter activation, text entry into its
@@ -121,9 +123,10 @@ mermaid_svg = ["mermaid", "dep:mermaid-rs-renderer"]
 [dependencies]
 # `serde` is unconditional: beet_core's `document` module (the `Document`/
 # `FieldRef`/`DocumentSync` binding layer beet_ui's own `document` module extends)
-# is serde-gated there, and beet_ui's core is document-driven. `toml` reads and
-# writes a frontmatter block, as beet_core's own YAML subset does.
-beet_core = { workspace = true, features = ["std", "serde", "toml"] }
+# is serde-gated there, and beet_ui's core is document-driven. `std` adds `toml`,
+# which reads and writes a frontmatter block as beet_core's own YAML subset does,
+# its ordered maps needing std.
+beet_core = { workspace = true, features = ["serde"] }
 # unconditional for `RequestParts`: every render answers a request, so the
 # no_std wire types are part of the render surface; `net` adds the std half.
 beet_net.workspace = true
@@ -164,7 +167,10 @@ thiserror.workspace = true
 # atproto lexicons' limits do
 unicode-segmentation = "1"
 variadics_please.workspace = true
-material-colors = {version = "0.4.2", optional = true }
+# always `libm` and never `std`: the crate refuses both at once, so a `std`
+# enabled by beet_ui would break any build where another crate unified `libm`.
+# `std` only swaps its float math and a map type.
+material-colors = { version = "0.4.2", default-features = false, features = ["libm"], optional = true }
 # unicode box-drawing text for mermaid diagrams, every family the crate lays
 # out (flowchart, sequence, class, state, ER, pie, gantt, git, ..), reflowable
 # to a column budget.

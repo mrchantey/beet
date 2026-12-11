@@ -297,7 +297,7 @@ pub(super) fn word_wrap(text: &str, max_w: u32, space: char) -> Vec<String> {
 				current.push(space);
 				current.push_str(word);
 			} else {
-				lines.push(std::mem::take(&mut current));
+				lines.push(core::mem::take(&mut current));
 				current = word.to_string();
 			}
 		}

@@ -398,14 +398,14 @@ impl HeldThread {
 				}
 				Ok::<_, BevyError>(())
 			};
-			match futures::future::select(
+			match async_ext::select(
 				core::pin::pin!(time_ext::sleep(linger)),
 				core::pin::pin!(attended_again),
 			)
 			.await
 			{
-				futures::future::Either::Left(_) => return Ok(()),
-				futures::future::Either::Right((attended, _)) => attended?,
+				Either::Left(_) => return Ok(()),
+				Either::Right((attended, _)) => attended?,
 			}
 		}
 	}
@@ -1052,11 +1052,12 @@ mod test {
 		let second = spawn_window(&mut app, router);
 		app.world_mut()
 			.run_async_local_then(async move |world: AsyncWorld| -> Result {
-				let (first, second, _) = futures::join!(
+				let (first, second, _) = async_ext::join3(
 					join(&world, route, first, request("seeded", "rust")),
 					join(&world, route, second, request("seeded", "rust")),
 					release_slow_seeds(&world, gate, calls.clone()),
-				);
+				)
+				.await;
 				first?;
 				second
 			})
@@ -1091,11 +1092,12 @@ mod test {
 						.await;
 					release_slow_seeds(&world, gate, calls.clone()).await
 				};
-				let (first, second, _) = futures::join!(
+				let (first, second, _) = async_ext::join3(
 					join(&world, route, first, request("seeded", "rust")),
 					join(&world, route, second, request("seeded", "rust")),
 					leave,
-				);
+				)
+				.await;
 				first?;
 				second
 			})
@@ -1401,11 +1403,12 @@ mod test {
 							.await?;
 					ThreadJoins::join(&world, window, resolved, None).await
 				};
-				let (ann, bob, _) = futures::join!(
+				let (ann, bob, _) = async_ext::join3(
 					join(ann),
 					join(bob),
 					release_slow_seeds(&world, gate, calls),
-				);
+				)
+				.await;
 				ann?;
 				bob
 			})

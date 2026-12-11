@@ -57,7 +57,7 @@ bevy.workspace = true
 heck.workspace = true
 async-openai = { version = "0.41", optional=true, default-features=false, features=["chat-completion-types"] }
 serde.workspace = true
-futures.workspace = true
+futures-lite.workspace = true
 thiserror.workspace = true
 async-lock.workspace = true
 async-channel.workspace = true

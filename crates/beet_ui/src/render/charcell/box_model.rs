@@ -493,11 +493,12 @@ fn explicit_cells(
 	viewport: Vec2,
 	containing: Option<u32>,
 ) -> Option<u32> {
-	let cells =
-		|fraction: f32, extent: f32| (fraction * extent).round().max(0.);
+	let cells = |fraction: f32, extent: f32| {
+		(fraction * extent).xmap(ops::round).max(0.)
+	};
 	match length {
 		Length::Px(_) | Length::Rem(_) => {
-			Some(length.into_rem(viewport).round().max(0.) as u32)
+			Some(length.into_rem(viewport).xmap(ops::round).max(0.) as u32)
 		}
 		// percent is relative to the containing block, resolved in the layout pass
 		Length::Percent(percent) => {
@@ -572,7 +573,7 @@ pub(super) fn inset_cells(
 		Length::ViewportMin(percent) => percent / 100. * vp.min_element(),
 		Length::ViewportMax(percent) => percent / 100. * vp.max_element(),
 	};
-	let cells = raw.round() as i32;
+	let cells = raw.xmap(ops::round) as i32;
 	if x_axis { cells * 2 } else { cells }
 }
 

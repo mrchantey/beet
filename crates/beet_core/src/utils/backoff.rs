@@ -280,7 +280,7 @@ impl Backoff {
 	/// ```no_run
 	/// # async fn demo() {
 	/// # use beet_core::utils::Backoff;
-	/// # use futures::StreamExt;
+	/// # use beet_core::prelude::StreamExt;
 	///
 	/// let backoff = Backoff::default();
 	/// let mut stream = backoff.stream();
@@ -569,7 +569,7 @@ impl BackoffStream {
 }
 
 #[cfg(feature = "std")]
-impl futures::Stream for BackoffStream {
+impl futures_lite::Stream for BackoffStream {
 	type Item = BackoffFrame;
 
 	fn poll_next(

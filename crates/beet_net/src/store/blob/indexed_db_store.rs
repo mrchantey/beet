@@ -80,14 +80,15 @@ fn factory() -> Result<web_sys::IdbFactory> {
 /// closures are held across the await (never forgotten) and detached before
 /// they drop.
 async fn await_idb_request(req: web_sys::IdbRequest) -> Result<JsValue> {
-	let (sender, receiver) = futures::channel::oneshot::channel();
+	// a oneshot: a bounded channel of one, sent at most once
+	let (sender, receiver) = async_channel::bounded(1);
 	let sender = std::rc::Rc::new(std::cell::RefCell::new(Some(sender)));
 	let onsuccess = Closure::from_func({
 		let req = req.clone();
 		let sender = sender.clone();
 		move |_: web_sys::Event| {
 			if let Some(tx) = sender.borrow_mut().take() {
-				let _ = tx.send(req.result());
+				let _ = tx.try_send(req.result());
 			}
 		}
 	});
@@ -97,13 +98,14 @@ async fn await_idb_request(req: web_sys::IdbRequest) -> Result<JsValue> {
 			// swallow the event so it does not reach the global handler
 			ev.prevent_default();
 			if let Some(tx) = sender.borrow_mut().take() {
-				let _ = tx.send(Err("idb request failed".into()));
+				let _ = tx.try_send(Err("idb request failed".into()));
 			}
 		}
 	});
 	req.set_onsuccess(Some(onsuccess.as_ref().unchecked_ref()));
 	req.set_onerror(Some(onerror.as_ref().unchecked_ref()));
 	let result = receiver
+		.recv()
 		.await
 		.map_err(|e| bevyhow!("idb request cancelled: {e}"));
 	req.set_onsuccess(None);

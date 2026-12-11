@@ -342,7 +342,7 @@ pub(crate) mod page_test {
 			.filter(char::is_ascii_alphanumeric)
 			.collect::<String>();
 		let voice = match voice {
-			true => "<VoiceControls {OfThread($window)}/>",
+			true => "<VoiceControls {OfThread($entity:window)}/>",
 			false => "",
 		};
 		format!(
@@ -356,7 +356,7 @@ pub(crate) mod page_test {
 </Route>"#
 		)
 		.replace("bx:ref=\"window\"", &format!("bx:ref=\"{name}\""))
-		.replace("$window", &format!("${name}"))
+		.replace("$entity:window", &format!("$entity:{name}"))
 	}
 
 	/// A page route holding `template` until it has been unattended for

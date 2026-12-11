@@ -11,7 +11,7 @@ use async_openai::types::chat::CreateChatCompletionStreamResponse;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
-use futures::Stream;
+use futures_lite::Stream;
 use std::pin::Pin;
 use std::task::Context;
 use std::task::Poll;
@@ -242,7 +242,7 @@ impl PostStreamer for CompletionsStreamer {
 					response.json::<CreateChatCompletionResponse>().await?;
 				trace!("Received full completions response: {:#?}", res);
 				let partial = completions_mapper::response_to_partial(res)?;
-				Box::pin(futures::stream::once(async move { Ok(partial) }))
+				Box::pin(futures_lite::stream::once(Ok(partial)))
 			};
 
 			PostStream::new(

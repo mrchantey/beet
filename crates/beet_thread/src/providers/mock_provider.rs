@@ -9,8 +9,6 @@
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-
-use futures::StreamExt;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -404,8 +402,8 @@ impl MockPostStreamer {
 		let done =
 			Self::text_partial(response_id, text, PostStatus::Completed, input);
 		let stream: ResPartialStream =
-			Box::pin(futures::stream::once(async move { Ok(held) }).chain(
-				futures::stream::once(async move {
+			Box::pin(futures_lite::stream::once(Ok(held)).chain(
+				futures_lite::stream::once_future(async move {
 					gate.wait().await;
 					Ok(done)
 				}),
@@ -464,7 +462,7 @@ impl MockPostStreamer {
 	) -> Result<PostStream> {
 		let partial = Self::response(response_id, input, posts);
 		let stream: ResPartialStream =
-			Box::pin(futures::stream::once(async move { Ok(partial) }));
+			Box::pin(futures_lite::stream::once(Ok(partial)));
 		PostStream::new("mock", "mock-model", agent_id, thread_id, stream).xok()
 	}
 }

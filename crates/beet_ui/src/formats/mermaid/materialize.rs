@@ -58,7 +58,7 @@ impl DiagramForm {
 	/// Whether `self` and `other` are the same form, whatever width the text
 	/// was fitted to.
 	fn same_form(&self, other: &Self) -> bool {
-		std::mem::discriminant(self) == std::mem::discriminant(other)
+		core::mem::discriminant(self) == core::mem::discriminant(other)
 	}
 }
 
@@ -206,7 +206,7 @@ pub(super) fn spawn_error(
 	commands: &mut Commands,
 	figure: Entity,
 	source: &str,
-	err: impl std::fmt::Display,
+	err: impl core::fmt::Display,
 ) {
 	warn!("mermaid diagram failed to render: {err}\n{source}");
 	commands.spawn((

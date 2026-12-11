@@ -2,7 +2,7 @@ use crate::prelude::*;
 #[cfg(feature = "action")]
 use beet_action::prelude::*;
 use beet_core::prelude::*;
-use futures::Stream;
+use futures_lite::Stream;
 
 use std::pin::Pin;
 use std::task::Context;

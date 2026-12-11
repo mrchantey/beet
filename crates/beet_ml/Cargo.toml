@@ -41,7 +41,6 @@ tokenizers = { version = "0.23", default-features = false, features = ["unstable
 # `branches::abort` through `std::process::abort` instead.
 branches = { version = "0.4", default-features = false, features = ["std"] }
 
-futures.workspace = true
 log.workspace = true
 serde.workspace = true
 strum.workspace = true

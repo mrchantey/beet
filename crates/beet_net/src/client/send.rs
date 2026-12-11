@@ -434,7 +434,7 @@ mod test_request {
 		let req2 = Request::get("https://example.com").send();
 		let req3 = Request::get("https://example.com").send();
 
-		let (res1, res2, res3) = futures::join!(req1, req2, req3);
+		let (res1, res2, res3) = async_ext::join3(req1, req2, req3).await;
 
 		res1.unwrap().status().xpect_eq(StatusCode::OK);
 		res2.unwrap().status().xpect_eq(StatusCode::OK);

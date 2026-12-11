@@ -449,6 +449,8 @@ impl Terminal {
 		// where the terminal cursor lands after the previous write, accounting
 		// for wide glyphs advancing two columns.
 		let mut cursor: Option<UVec2> = None;
+		// one buffer reused for each cell's SGR changes
+		let mut sgr = String::new();
 		let mut last_style: Option<VisualStyle> = None;
 
 		for (pos, cell) in cells {
@@ -463,8 +465,9 @@ impl Terminal {
 			cursor = Some(UVec2::new(pos.x + cell.cell_width() as u32, pos.y));
 
 			// Write only the SGR changes since the last written cell.
-			cell.style
-				.write_style(&mut self.writer, last_style.as_ref())?;
+			sgr.clear();
+			cell.style.write_style(&mut sgr, last_style.as_ref())?;
+			self.writer.write_all(sgr.as_bytes())?;
 			last_style = Some(cell.style.clone());
 
 			self.writer.write_all(cell.symbol_str().as_bytes())?;

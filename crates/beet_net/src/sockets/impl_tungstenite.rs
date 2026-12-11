@@ -4,6 +4,7 @@ use crate::prelude::sockets::*;
 use crate::prelude::stream_sniff;
 use async_io::Async;
 use async_lock::Mutex;
+use async_tungstenite::WebSocketSender;
 use async_tungstenite::accept_async;
 use async_tungstenite::client_async;
 use async_tungstenite::tungstenite::Error as TungError;
@@ -14,11 +15,8 @@ use beet_core::prelude::Scheme;
 use beet_core::prelude::Url;
 use beet_core::prelude::*;
 use bytes::Bytes;
-use futures::FutureExt;
-use futures::SinkExt;
-use futures::StreamExt;
-use futures::future::BoxFuture;
-
+use futures_lite::AsyncRead;
+use futures_lite::AsyncWrite;
 use std::net::TcpListener;
 use std::net::TcpStream;
 use std::net::ToSocketAddrs;
@@ -33,11 +31,32 @@ use futures_rustls::TlsConnector as RustlsConnector;
 #[cfg(feature = "rustls-tls")]
 use futures_rustls::rustls;
 
-type DynTungSink =
-	dyn futures::Sink<TungMessage, Error = TungError> + Send + Unpin;
+type DynTungSink = dyn TungSend;
 
-type DynTungStream =
-	dyn futures::Stream<Item = Result<TungMessage, TungError>> + Send + Unpin;
+type DynTungStream = dyn futures_lite::Stream<Item = Result<TungMessage, TungError>>
+	+ Send
+	+ Unpin;
+
+/// The sending half of a split websocket, erased over its transport.
+pub(crate) trait TungSend: Send {
+	/// Send `msg` and flush it.
+	fn send(
+		&mut self,
+		msg: TungMessage,
+	) -> LifetimeSendBoxedFuture<'_, Result<(), TungError>>;
+}
+
+impl<S> TungSend for WebSocketSender<S>
+where
+	S: 'static + Send + Unpin + AsyncRead + AsyncWrite,
+{
+	fn send(
+		&mut self,
+		msg: TungMessage,
+	) -> LifetimeSendBoxedFuture<'_, Result<(), TungError>> {
+		Box::pin(WebSocketSender::send(self, msg))
+	}
+}
 
 /// Connect to a WebSocket endpoint using async-tungstenite and return a cross-platform `Socket`.
 ///
@@ -81,7 +100,7 @@ pub(crate) async fn connect_tungstenite(url: &Url) -> Result<Socket> {
 
 	// Perform WebSocket handshake (with TLS if wss://)
 	let (sink_boxed, stream_boxed): (
-		Pin<Box<DynTungSink>>,
+		Box<DynTungSink>,
 		Pin<Box<DynTungStream>>,
 	) = match url.scheme() {
 		Scheme::Ws => {
@@ -90,7 +109,7 @@ pub(crate) async fn connect_tungstenite(url: &Url) -> Result<Socket> {
 					.await
 					.map_err(|e| bevyhow!("WebSocket connect failed: {}", e))?;
 			let (sink, stream) = ws_stream.split();
-			(Box::pin(sink), Box::pin(stream))
+			(Box::new(sink), Box::pin(stream))
 		}
 		Scheme::Wss => {
 			#[cfg(feature = "native-tls")]
@@ -107,7 +126,7 @@ pub(crate) async fn connect_tungstenite(url: &Url) -> Result<Socket> {
 							bevyhow!("WebSocket connect failed: {}", e)
 						})?;
 				let (sink, stream) = ws_stream.split();
-				(Box::pin(sink), Box::pin(stream))
+				(Box::new(sink), Box::pin(stream))
 			}
 			#[cfg(all(feature = "rustls-tls", not(feature = "native-tls")))]
 			{
@@ -176,7 +195,7 @@ pub(crate) async fn rustls_connect(
 	stream: Async<TcpStream>,
 	host: &str,
 	config: rustls::ClientConfig,
-) -> Result<(Pin<Box<DynTungSink>>, Pin<Box<DynTungStream>>)> {
+) -> Result<(Box<DynTungSink>, Pin<Box<DynTungStream>>)> {
 	let connector = RustlsConnector::from(Arc::new(config));
 	let server_name = rustls::pki_types::ServerName::try_from(host.to_owned())
 		.map_err(|e| bevyhow!("Invalid server name '{}': {}", host, e))?;
@@ -188,7 +207,7 @@ pub(crate) async fn rustls_connect(
 		.await
 		.map_err(|e| bevyhow!("WebSocket connect failed: {}", e))?;
 	let (sink, stream) = ws_stream.split();
-	Ok((Box::pin(sink), Box::pin(stream)))
+	Ok((Box::new(sink), Box::pin(stream)))
 }
 
 impl SocketServer {
@@ -340,7 +359,7 @@ async fn handle_connection(
 /// how the exception lands.
 async fn serve_socket<S>(server: AsyncEntity, stream: S, tls: bool) -> Result
 where
-	S: 'static + Send + Unpin + futures::AsyncRead + futures::AsyncWrite,
+	S: 'static + Send + Unpin + AsyncRead + AsyncWrite,
 {
 	use crate::prelude::stream_sniff::SecureProtocol;
 	let (protocol, replay) = SecureProtocol::sniff(stream).await?;
@@ -378,13 +397,13 @@ pub(crate) fn socket_from_ws_stream<S>(
 	ws_stream: async_tungstenite::WebSocketStream<S>,
 ) -> Socket
 where
-	S: 'static + Send + Unpin + futures::AsyncRead + futures::AsyncWrite,
+	S: 'static + Send + Unpin + AsyncRead + AsyncWrite,
 {
 	let (sink, stream) = ws_stream.split();
 	let (sink_boxed, stream_boxed): (
-		Pin<Box<DynTungSink>>,
+		Box<DynTungSink>,
 		Pin<Box<DynTungStream>>,
-	) = (Box::pin(sink), Box::pin(stream));
+	) = (Box::new(sink), Box::pin(stream));
 
 	let reader = stream_boxed.map(|res| match res {
 		Ok(msg) => Ok(from_tung_msg(msg)),
@@ -402,7 +421,7 @@ where
 /// handshake, the same-port counterpart to the side-port [`accept_async`].
 pub(crate) async fn socket_from_upgraded<S>(stream: S) -> Socket
 where
-	S: 'static + Send + Unpin + futures::AsyncRead + futures::AsyncWrite,
+	S: 'static + Send + Unpin + AsyncRead + AsyncWrite,
 {
 	use async_tungstenite::WebSocketStream;
 	use async_tungstenite::tungstenite::protocol::Role;
@@ -413,14 +432,14 @@ where
 
 #[derive(Clone)]
 struct TungWriter {
-	sink: Arc<Mutex<Pin<Box<DynTungSink>>>>,
+	sink: Arc<Mutex<Box<DynTungSink>>>,
 }
 
 impl SocketWriter for TungWriter {
-	fn send_boxed(&mut self, msg: Message) -> BoxFuture<'static, Result<()>> {
+	fn send_boxed(&mut self, msg: Message) -> SendBoxedFuture<Result<()>> {
 		let tmsg = to_tung_msg(msg);
 		let sink = self.sink.clone();
-		async move {
+		Box::pin(async move {
 			let mut guard = sink.lock().await;
 			match guard.send(tmsg).await {
 				Ok(_) => Ok(()),
@@ -431,46 +450,29 @@ impl SocketWriter for TungWriter {
 				}
 				Err(err) => Err(bevyhow!("WebSocket send failed: {}", err)),
 			}
-		}
-		.boxed()
+		})
 	}
 	fn close_boxed(
 		&mut self,
 		close: Option<CloseFrame>,
-	) -> BoxFuture<'static, Result> {
+	) -> SendBoxedFuture<Result> {
 		let sink = self.sink.clone();
-		async move {
-			let mut guard = sink.lock().await;
-
-			if let Some(cf) = close {
-				let frame = TungCloseFrame {
-					code: close_code_from_u16(cf.code),
-					reason: cf.reason.into(),
-				};
-				match guard.send(TungMessage::Close(Some(frame))).await {
-					Ok(_) => {}
-					Err(
-						TungError::ConnectionClosed | TungError::AlreadyClosed,
-					) => {
-						// do not even log a failed close message due to already closed
-					}
-					Err(e) => {
-						bevybail!("WebSocket close send failed: {}", e);
-					}
-				}
-			}
-			match guard.close().await {
-				Ok(_) => {}
-				Err(TungError::ConnectionClosed | TungError::AlreadyClosed) => {
+		Box::pin(async move {
+			let frame = close.map(|cf| TungCloseFrame {
+				code: close_code_from_u16(cf.code),
+				reason: cf.reason.into(),
+			});
+			// tungstenite answers a close message by starting the closing
+			// handshake and flushing it
+			match sink.lock().await.send(TungMessage::Close(frame)).await {
+				Ok(_)
+				| Err(TungError::ConnectionClosed | TungError::AlreadyClosed) => {
 					// do not even log a failed close message due to already closed
+					Ok(())
 				}
-				Err(e) => {
-					bevybail!("WebSocket close failed: {}", e);
-				}
+				Err(err) => bevybail!("WebSocket close failed: {}", err),
 			}
-			Ok(())
-		}
-		.boxed()
+		})
 	}
 }
 
@@ -568,7 +570,7 @@ mod tests {
 		use super::Message;
 		use crate::sockets::Socket;
 		use crate::sockets::echo_socket_server::EchoSocketServer;
-		use futures::StreamExt;
+		use beet_core::prelude::*;
 
 		#[beet_core::test]
 		async fn echo_local() {
@@ -664,8 +666,6 @@ mod tests {
 		use async_tungstenite::accept_async;
 		use async_tungstenite::tungstenite::Message as TungMessage;
 		use beet_core::prelude::*;
-		use futures::SinkExt;
-		use futures::StreamExt;
 		use futures_rustls::TlsAcceptor;
 		use futures_rustls::rustls;
 		use std::net::TcpStream;
@@ -775,7 +775,7 @@ mod tests {
 
 			let tcp = Async::<TcpStream>::connect(addr).await.unwrap();
 			let (mut sink, mut stream): (
-				Pin<Box<DynTungSink>>,
+				Box<DynTungSink>,
 				Pin<Box<DynTungStream>>,
 			) = rustls_connect(&url, tcp, "localhost", client_config)
 				.await

@@ -34,7 +34,7 @@ std = [
 	"bevy_reflect_documentation",
 	"dep:async-channel",
 	"dep:async-lock",
-	"dep:futures",
+	"dep:futures-lite",
 	"dep:send_wrapper",
 	# the `Uuid` type (table/analytics row keys); ids are *created* through
 	# beet_core's `uuid_ext`, whose clock works on every target.
@@ -61,10 +61,9 @@ action = ["dep:beet_action"]
 # The no_std-capable WebSocket socket core: the `Socket` client, `Message`, the
 # events, `common_handlers`, the `ws_ext` frame codec and `set_socket_client`.
 # Rides `action` (the async ECS effect), plus `sha1`/`base64` for the handshake
-# `Sec-WebSocket-Accept` and `futures-channel` for the agnostic writer-feed
-# channel. `std` turns it on; a bare-metal client (esp) enables it directly. The
-# tungstenite/web-sys transports and the server/channel backends ride their own
-# features on top of it.
+# `Sec-WebSocket-Accept`. `std` turns it on; a bare-metal client (esp) enables
+# it directly. The tungstenite/web-sys transports and the server/channel
+# backends ride their own features on top of it.
 sockets = ["action", "dep:sha1", "dep:base64"]
 # Tables ride `json`: rows are canonical json, hashed through `dag_cbor`, keyed
 # by default by a TID `rand` mints. Their wire is signed, hence `http_signature`.
@@ -256,7 +255,10 @@ webrtc = [
 # as an asset from an in-memory buffer; `default-features = false` drops its mmap
 # backend.
 maxminddb = { version = "0.30", default-features = false, optional = true }
-beet_core = { workspace = true, default-features = false, features = ["bevy_async"] }
+# `serde` always: a package's files (`ExportedNames`) and a request's typed
+# params (`reflect_value_ext`) are beet_core's serde-gated package and value
+# layers, which build without std
+beet_core = { workspace = true, default-features = false, features = ["bevy_async", "serde"] }
 # only needed for the std action/exchange integration
 beet_action = { workspace = true, default-features = false, optional = true }
 
@@ -285,9 +287,9 @@ bytes.workspace = true
 # async (no_std core stream trait)
 futures-core.workspace = true
 # async (std-only)
+futures-lite = { workspace = true, optional = true }
 async-channel = { workspace = true, optional = true }
 async-lock = { workspace = true, optional = true }
-futures = { workspace = true, optional = true }
 
 # serde
 base64 = { workspace = true, optional = true }
@@ -336,7 +338,6 @@ ureq = { version = "3.1", default-features = false, optional = true }
 # drags in a whole executor — `async-std-runtime` pulled async-std) are needed.
 async-tungstenite = { version = "0.35", optional = true, default-features = false, features = [
 "handshake",
-"futures-03-sink"
 ] }
 blocking = { workspace = true, optional = true }
 async-native-tls = { version = "0.6", optional = true }
@@ -349,7 +350,6 @@ rustls-pki-types = { version = "1", optional = true, features = ["std"] }
 
 #💡 server
 async-io = { workspace = true, optional = true }
-futures-lite = { workspace = true, optional = true }
 #💡 ssh
 russh = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["net", "sync", "io-util", "time", "macros"] }

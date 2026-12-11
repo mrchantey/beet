@@ -83,13 +83,14 @@ std = [
 	"tracing/std",
 	"serde?/std",
 	"futures-lite/race",
+	# `async_ext::block_on` and the `AsyncRead`/`AsyncWrite` traits
+	"futures-lite/std",
 	# the async bridge is std-independent, but every std build wants it
 	"bevy_async",
 	"beet_async?/std",
 	"dep:send_wrapper",
 	"dep:async-lock",
 	"dep:pathdiff",
-	"dep:futures",
 	"dep:async-channel",
 	"dep:async-executor",
 	"dep:async-io",
@@ -349,7 +350,6 @@ uuid = { workspace = true, optional = true, features = ["v4", "v7", "js"] }
 ## utils
 thiserror.workspace = true
 extend.workspace = true
-futures = { workspace = true, optional = true }
 # every world's own tickable executor (`AsyncSpawner`), and the `#[beet::main]`
 # driver's local executor
 async-executor = { workspace = true, optional = true }

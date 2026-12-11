@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bytes::Bytes;
-use futures::ready;
+use futures_lite::ready;
 use http_body_util::BodyExt;
 use http_body_util::Full;
 use http_body_util::StreamBody;
@@ -155,7 +155,11 @@ async fn serve_connection<S>(
 	guard: ServerGuard,
 ) -> Result
 where
-	S: 'static + Send + Unpin + futures::AsyncRead + futures::AsyncWrite,
+	S: 'static
+		+ Send
+		+ Unpin
+		+ futures_lite::AsyncRead
+		+ futures_lite::AsyncWrite,
 {
 	let io = BevyIo::new(stream);
 	// pass an AsyncEntity to the service_fn
@@ -324,7 +328,7 @@ impl<S> BevyIo<S> {
 
 impl<S> hyper::rt::Read for BevyIo<S>
 where
-	S: futures::AsyncRead + Unpin,
+	S: futures_lite::AsyncRead + Unpin,
 {
 	fn poll_read(
 		mut self: Pin<&mut Self>,
@@ -346,7 +350,7 @@ where
 
 impl<S> hyper::rt::Write for BevyIo<S>
 where
-	S: futures::AsyncWrite + Unpin,
+	S: futures_lite::AsyncWrite + Unpin,
 {
 	fn poll_write(
 		mut self: Pin<&mut Self>,
@@ -386,7 +390,7 @@ impl<S> HyperIo<S> {
 }
 
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
-impl<S> futures::AsyncRead for HyperIo<S>
+impl<S> futures_lite::AsyncRead for HyperIo<S>
 where
 	S: hyper::rt::Read + Unpin,
 {
@@ -402,7 +406,7 @@ where
 }
 
 #[cfg(all(feature = "tungstenite", not(target_arch = "wasm32")))]
-impl<S> futures::AsyncWrite for HyperIo<S>
+impl<S> futures_lite::AsyncWrite for HyperIo<S>
 where
 	S: hyper::rt::Write + Unpin,
 {
@@ -559,7 +563,7 @@ mod test {
 				.add_plugins((MinimalPlugins, ServerPlugin))
 				.spawn((server, children![exchange_ext::handler(move |req| {
 					// Server adds 100ms delay per chunk
-					let delayed_stream = futures::stream::unfold(
+					let delayed_stream = futures_lite::stream::unfold(
 						req.take().body,
 						|mut body| async move {
 							match body.next().await {
@@ -583,7 +587,7 @@ mod test {
 
 		// Create timestamped stream that starts after request is sent
 		let timestamped_stream =
-			futures::stream::unfold(0usize, move |count| async move {
+			futures_lite::stream::unfold(0usize, move |count| async move {
 				if count >= 3 {
 					return None;
 				}

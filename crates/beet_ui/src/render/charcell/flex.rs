@@ -226,7 +226,7 @@ impl FlexItem {
 		child: &CharcellNodeData,
 		frame: &FlexFrame,
 	) {
-		if std::mem::take(&mut self.auto_min) {
+		if core::mem::take(&mut self.auto_min) {
 			self.main.min = self.automatic_min(child, frame);
 		}
 	}
@@ -888,7 +888,7 @@ fn form_lines(
 				> container_main;
 
 		if overflows {
-			lines.push(std::mem::take(&mut current));
+			lines.push(core::mem::take(&mut current));
 			main_used = 0;
 		} else {
 			main_used = main_used.saturating_add(gap_cost);
@@ -1073,14 +1073,14 @@ fn resolve_flexible_lengths(items: &[FlexMain], space: u32) -> Vec<u32> {
 /// each takes its floor, then the cells the floors dropped go to the largest
 /// fractional parts, the earlier item first on a tie.
 fn round_conserving(sizes: &[f64]) -> Vec<u32> {
-	let total = sizes.iter().sum::<f64>().round() as u64;
+	let total = sizes.iter().sum::<f64>().xmap(math_ext::round) as u64;
 	let mut cells = sizes
 		.iter()
-		.map(|size| size.floor() as u32)
+		.map(|size| math_ext::floor(*size) as u32)
 		.collect::<Vec<_>>();
 	let dropped =
 		total.saturating_sub(cells.iter().map(|cell| *cell as u64).sum());
-	let fraction = |idx: usize| sizes[idx] - sizes[idx].floor();
+	let fraction = |idx: usize| sizes[idx] - sizes[idx].xmap(math_ext::floor);
 	let mut order = (0..sizes.len()).collect::<Vec<_>>();
 	order.sort_by(|a, b| fraction(*b).total_cmp(&fraction(*a)));
 	for idx in order.into_iter().take(dropped as usize) {

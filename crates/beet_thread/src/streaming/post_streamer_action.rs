@@ -2,8 +2,6 @@ use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use core::pin::pin;
-use futures::future;
-use futures::future::Either;
 
 /// [`PostStreamer::take_turn`]'s body.
 pub(super) async fn take_turn<T>(cx: ActionContext<T>) -> Result<Outcome>
@@ -20,7 +18,7 @@ where
 	let (turn, interrupted) = TurnGuard::begin(caller.clone()).await?;
 	let interrupted = async move {
 		match holds {
-			true => future::pending().await,
+			true => core::future::pending().await,
 			false => interrupted.await,
 		}
 	};
@@ -33,7 +31,7 @@ where
 	let interrupted = pin!(interrupted);
 	// the losing future drops with the match, the stream and its tool calls
 	// with it
-	let interrupted = match future::select(streamed, interrupted).await {
+	let interrupted = match async_ext::select(streamed, interrupted).await {
 		Either::Left((Ok(interrupted), _)) => interrupted,
 		Either::Left((Err(err), _)) => {
 			push_error_post(&caller, err).await?;

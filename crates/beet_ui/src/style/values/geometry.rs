@@ -137,8 +137,8 @@ impl Length {
 	}
 }
 
-impl std::fmt::Display for Length {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for Length {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			Self::Px(value) => write!(f, "{}px", value),
 			Self::Rem(value) => write!(f, "{}rem", value),

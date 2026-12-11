@@ -11,9 +11,9 @@ use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
+use core::hash::BuildHasher;
 use mermaid_rs_renderer::LayoutConfig;
 use mermaid_rs_renderer::Theme;
-use std::hash::BuildHasher;
 use std::sync::Arc;
 
 /// Rendered svg by source and resolved theme, so a page built again (a live
