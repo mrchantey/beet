@@ -17,6 +17,8 @@ examples/beetmania/assets/logo/*
 # the browser runtimes built into a package, `runtime/<name>/<platform>/`
 # (`just build-wasm-*`), build outputs a package's `<Runtime>` declares
 examples/*/runtime/
+# the dynamic_view example's user tables, the records laid over its seed
+examples/ui/dynamic_view/user/
 tests/*/runtime/
 site/runtime/
 # a source directory's compiled form, every launch's and `beet compile`'s

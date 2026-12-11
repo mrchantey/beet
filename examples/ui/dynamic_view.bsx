@@ -11,7 +11,7 @@ the served page node for node (`just test-dynamic-view-browser`).
 
 Nothing here knows what a todo is. `dynamic_view/TodoItem.bsx` is a
 schema-only document whose fields are the row's shape, `dynamic_view/todos.json`
-is the data document holding the rows and naming that document as their item,
+is the seed holding the rows and naming that document as their item,
 and every widget on the page is generated from the document it is bound to:
 
 The page is three sections, because they are three different jobs: reading the
@@ -31,19 +31,19 @@ just changed. Every field holds a value, its default or its kind's zero, so
 the rows already written stay valid and read `false` for the new field, and
 nothing is backfilled.
 
-Naming which document is which is the whole wiring. `<DocumentBlob>` is a
-document that lives in the store (here the entry's own directory), the data
-document the subtree everything else sits in. The widgets name no schema at
-all: a document is the authority on the shape of its own value, so they read
-it from the document they bind, whenever it arrives, and follow it when the
-document its rows name is edited.
+Naming which document is which is the whole wiring. `<SeedFile>` is a seed
+that lives in the store (here the entry's own directory), the subtree
+everything else sits in. The widgets name no schema at all: a document is the
+authority on the shape of its own value, so they read it from the document
+they bind, whenever it arrives, and follow it when the document its rows name
+is edited.
 
-`todos.json` is the *living* state, not the authored original: editing in the
-terminal rewrites it, so `git diff examples/ui/dynamic_view` is the record of
-what the session changed and `git checkout` is the reset. An edit to
-`TodoItem.bsx` is a scene edit, kept in front of its source until discarded.
-A browser writes its edits into its own store instead, where they shadow the
-published files across reloads.
+`todos.json` is the author's, never written by a user: a user's edit is a
+record laid over it, kept in the user tables the entry declares, a json file
+under `dynamic_view/user` beside the seed, so deleting that directory is the
+reset. A browser keeps them in its own store in front of the published one,
+across reloads. An edit to `TodoItem.bsx` is a scene edit, kept in front of
+its source until discarded.
 -->
 <!-- the package, and the browser runtimes it ships under `runtime/`
      (`just build-wasm-ui build-wasm-sw` builds them there) -->
@@ -66,8 +66,11 @@ published files across reloads.
 		     holds, or a returning editor's, is served as it is shown; its script
 		     is `/runtime/beet-sw/browser/worker.js` -->
 		<ServiceWorker runtime="beet-sw" package="/package" entry="dynamic_view.bsx"/>
+		<!-- the user's records, a json file over the package store: in the
+		     example's directory natively, in the browser's own store in a tab -->
+		<JsonTableStore path="dynamic_view/user" {UserTableStore}/>
 		<Route path="/" {FixedPage}>
-			<DocumentBlob path="dynamic_view/todos.json">
+			<SeedFile path="dynamic_view/todos.json">
 				<main>
 					<h1>Todos</h1>
 					<section>
@@ -89,7 +92,7 @@ published files across reloads.
 						<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
 					</footer>
 				</main>
-			</DocumentBlob>
+			</SeedFile>
 		</Route>
 		<!-- the scene editor, on the document its url names -->
 		<Route path="edit" {SceneEditorPage}>

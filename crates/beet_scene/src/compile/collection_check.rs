@@ -1,0 +1,136 @@
+//! The compile's check of the [`Collections`] a package declares.
+use super::*;
+use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bytes::Bytes;
+
+impl PackageCompiler {
+	/// Refuse a collection declared outside the entry, a name outside the
+	/// package's authority and a seed its collection's fields refuse.
+	///
+	/// A name is checked against each `<AtprotoAccount handle>` the entry
+	/// declares, its handle reversed: under one of them or refused, and with
+	/// none declared a warning that publishing will check it.
+	pub(super) async fn check_collections(
+		documents: &[Arc<CompiledDocument>],
+		entry: &FwdPath,
+		seeds: &BTreeMap<FwdPath, Bytes>,
+	) -> Result {
+		let mut collections = Collections::default();
+		for document in documents {
+			let Some(declared) = document.record.try_get::<Collections>()?
+			else {
+				continue;
+			};
+			if document.path != *entry {
+				bevybail!(
+					"`{}` declares the collection `{}`: a collection is \
+					 declared in the entry, `{entry}`, alone",
+					document.path,
+					declared.0[0].name
+				);
+			}
+			collections = declared;
+		}
+		if collections.0.is_empty() {
+			return OK;
+		}
+		let entry_document = documents
+			.iter()
+			.find(|document| document.path == *entry)
+			.expect("the entry is a document");
+		let authorities = Self::authorities(entry_document)?;
+		for decl in collections.0.iter().filter(|decl| decl.from.is_none()) {
+			Self::check_authority(decl, &authorities)?;
+			let (Some(seed), Some(fields)) = (&decl.seed, &decl.fields) else {
+				continue;
+			};
+			let path = seed.resolve(entry)?;
+			let bytes = seeds.get(&path).cloned().ok_or_else(|| {
+				bevyhow!(
+					"the collection `{}` is seeded from `{path}`, no file of \
+					 its package",
+					decl.name
+				)
+			})?;
+			Self::check_seed(decl, fields, &path, bytes).await?;
+		}
+		OK
+	}
+
+	/// The authority each account the entry declares names, its handle
+	/// reversed.
+	fn authorities(entry: &CompiledDocument) -> Result<Vec<String>> {
+		let body = MediaType::Postcard.deserialize::<SceneBody>(&entry.blob)?;
+		let account = DefId::of::<AtprotoAccount>();
+		body.entities
+			.values()
+			.filter_map(|entity| entity.get(account.as_str()).ok())
+			.filter_map(|account| account.get("handle").cloned())
+			.filter_map(|handle| handle.as_str().ok().map(str::to_string))
+			.map(|handle| handle.split('.').rev().collect::<Vec<_>>().join("."))
+			.collect::<Vec<_>>()
+			.xok()
+	}
+
+	/// Refuse `decl`'s name outside each of `authorities`, warning where
+	/// none is declared.
+	fn check_authority(
+		decl: &CollectionDecl,
+		authorities: &[String],
+	) -> Result {
+		let name = decl.name.as_str();
+		if authorities.is_empty() {
+			warn!(
+				"the collection `{name}` is named under no declared account: \
+				 publishing checks it is under the publisher's handle"
+			);
+			return OK;
+		}
+		match authorities
+			.iter()
+			.any(|authority| name.starts_with(&format!("{authority}.")))
+		{
+			true => OK,
+			false => bevybail!(
+				"the collection `{name}` is outside the package's authority: \
+				 name it under {}",
+				authorities
+					.iter()
+					.map(|authority| format!("`{authority}`"))
+					.collect::<Vec<_>>()
+					.join(" or ")
+			),
+		}
+	}
+
+	/// Refuse a seed that is no map of record key to record, or holding a
+	/// record the collection's fields refuse.
+	async fn check_seed(
+		decl: &CollectionDecl,
+		fields: &ValueSchema,
+		path: &FwdPath,
+		bytes: Bytes,
+	) -> Result {
+		let media = path.media_type().unwrap_or(MediaType::Json);
+		let value = MediaBytes::new(media, bytes).deserialize::<Value>()?;
+		let seed = Seed::new("", value).map_err(|err| {
+			bevyhow!("the seed `{path}` of `{}`: {err}", decl.name)
+		})?;
+		for (key, record) in seed.records() {
+			decl.check_key(key)?;
+			let mut record = record.clone();
+			let errors = fields.validate(&mut record).await;
+			if let Some(error) = errors.first() {
+				bevybail!(
+					"the seed `{path}` of `{}` holds `{key}`, which its \
+					 fields refuse: {error}",
+					decl.name
+				);
+			}
+		}
+		OK
+	}
+}

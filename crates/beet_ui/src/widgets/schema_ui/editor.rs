@@ -12,14 +12,16 @@
 //!
 //! What survives is the **transaction**. A schema edit changes what existing
 //! data must satisfy, so every change of the schema document is committed
-//! against the data document it describes through
-//! [`TypedDocument::commit_schema`], which evolves the pair together or
+//! against the seed it describes through
+//! [`SeedDocument::commit_schema`], which evolves the pair together or
 //! neither. A refused commit reverts the schema document to what was last
 //! committed, snapping the control that asked back, and lands its reason in
 //! the editor's error line, which is where the author is asked for the
 //! default a new required field needs.
 use crate::prelude::*;
 use beet_core::prelude::*;
+#[cfg(feature = "json")]
+use beet_net::prelude::*;
 
 /// An editor for a *schema* document: a generated form over the meta-schema,
 /// bound to that document, with the transactional commit behind every edit.
@@ -113,11 +115,11 @@ pub(in crate::widgets) struct SchemaEditorRoot {
 #[derive(Component)]
 pub(in crate::widgets) struct ErrorLine;
 
-/// System: commit each changed schema document against the data document its
+/// System: commit each changed schema document against the seed its
 /// editor is mounted in, one commit in flight per editor.
 ///
 /// Resolution is structural: the schema document is the one the editor's
-/// [`RecordRef`] names, and the data document's is the nearest record above
+/// [`RecordRef`] names, and the seed's is the nearest record above
 /// the editor. A schema document that has not arrived yet leaves the editor
 /// waiting rather than reporting, since a store read lands frames after the
 /// tree is built.
@@ -151,17 +153,17 @@ pub(in crate::widgets) fn commit_schema_edits(
 		}
 		let (base, next) = (committed.clone(), document.value.clone());
 		state.in_flight = true;
-		// the data document is the one the editor sits in, resolved from
+		// the seed is the one the editor sits in, resolved from
 		// above the editor's own `RecordRef` so the walk does not end at the
 		// schema document it names
-		let data_doc = resolver.entity_above(editor, &RecordPath::Ancestor);
+		let seed = resolver.entity_above(editor, &RecordPath::Ancestor);
 		let error_line = children
 			.iter_descendants(root)
 			.find(|entity| error_lines.contains(*entity));
 		// off a task, never inline: evolving data is async, and blocking the
 		// world on it would freeze every other binding
 		commands.run(async move |world| {
-			let outcome = commit(&world, data_doc, &base, &next).await;
+			let outcome = commit(&world, seed, &base, &next).await;
 			finish(&world, root, schema_doc, error_line, base, next, outcome)
 				.await
 		});
@@ -169,18 +171,20 @@ pub(in crate::widgets) fn commit_schema_edits(
 	OK
 }
 
-/// The commit itself, across two exclusive world hops: read the data document
-/// out, evolve it under `next` against `base`, then write it back and publish
-/// the new schema so every subtree generated from it rebuilds. The schema
-/// document already holds `next`, so only the data moves here.
+/// The commit itself, across two exclusive world hops: read the seed out,
+/// evolve it under `next` against `base`, then land it and publish the new
+/// schema so every subtree generated from it rebuilds. The schema document
+/// already holds `next`, so only the seed moves here: its file, the author's,
+/// is written with the commit ([`SeedFile::commit`]), and what its user set
+/// over it is evolved with it, staying in their layer.
 ///
 /// The registry is *cloned* into the task rather than borrowed, because no world
 /// borrow may be held across the evolution's awaits. The gap between the hops is
-/// the one window in which a concurrent write to the data document would be
-/// lost, so the editor is the only writer of a schema.
+/// the one window in which a concurrent write to the seed would be lost, so the
+/// editor is the only writer of a schema.
 async fn commit(
 	world: &AsyncWorld,
-	data_doc: Entity,
+	seed: Entity,
 	base: &Value,
 	next: &Value,
 ) -> Result {
@@ -189,14 +193,12 @@ async fn commit(
 	let next = next.clone().into_serde::<ValueSchema>()?;
 	// a schema document is a `ValueSchema` stored as data, so its own arm is
 	// the meta-schema by definition
-	let mut declaration = TypedDocument::new(
-		ValueSchema::type_ref::<ValueSchema>(),
-		base.clone(),
-	);
-	let (registry, mut data) = world
+	let declaration =
+		SeedDocument::new(ValueSchema::type_ref::<ValueSchema>(), base.clone());
+	let (registry, mut current, default) = world
 		.with(move |world: &mut World| {
-			let Some(data_schema) = world
-				.get::<DocumentSchema>(data_doc)
+			let Some(schema) = world
+				.get::<DocumentSchema>(seed)
 				.map(|schema| schema.schema.clone())
 			else {
 				bevybail!(
@@ -204,46 +206,69 @@ async fn commit(
 					schema, so a schema edit has no data to evolve"
 				);
 			};
+			let default = world.get::<RecordDefault>(seed).map(|default| {
+				SeedDocument::new(schema.clone(), default.0.clone())
+			});
 			(
 				world.resource::<SchemaRegistry>().clone(),
-				TypedDocument::new(
-					data_schema,
-					document_value(world, data_doc, "host")?,
-				),
+				SeedDocument::new(schema, document_value(world, seed, "host")?),
+				default,
 			)
 				.xok()
 		})
 		.await?;
 
-	data.commit_schema(
-		SchemaResolver::default().with_schemas(&registry),
-		"the data document",
-		&mut declaration,
-		next.clone(),
-	)
-	.await?;
+	// the record as its user holds it and the seed it is laid over evolve
+	// together, so neither lands without the other
+	let resolver = SchemaResolver::default().with_schemas(&registry);
+	current
+		.commit_schema(
+			resolver,
+			"the seed",
+			&mut declaration.clone(),
+			next.clone(),
+		)
+		.await?;
+	let default = match default {
+		Some(mut default) => {
+			default
+				.commit_schema(
+					resolver,
+					"the seed",
+					&mut declaration.clone(),
+					next.clone(),
+				)
+				.await?;
+			Some(default.value)
+		}
+		None => None,
+	};
 
 	world
 		.with(move |world: &mut World| {
-			*world
-				.get_mut::<Record>(data_doc)
-				.ok_or_else(|| bevyhow!("the data document was despawned"))? =
-				Record::inline(data.value);
-			// the data document's own declaration moves only when the commit
-			// moved it, ie when it inlined exactly what the schema document held
+			// the value alone: the record keeps the name it is stored under
+			world
+				.get_mut::<Record>(seed)
+				.ok_or_else(|| bevyhow!("the seed was despawned"))?
+				.value = current.value;
+			if let Some(default) = default {
+				world.entity_mut(seed).insert(RecordDefault(default));
+			}
+			// the seed's own declaration moves only when the commit moved it,
+			// ie when it inlined exactly what the schema document held
 			if world
-				.get::<DocumentSchema>(data_doc)
+				.get::<DocumentSchema>(seed)
 				.map(|schema| &schema.schema)
-				!= Some(&data.schema)
+				!= Some(&current.schema)
 			{
 				world
-					.entity_mut(data_doc)
-					.insert(DocumentSchema::new(data.schema.clone()));
+					.entity_mut(seed)
+					.insert(DocumentSchema::new(current.schema.clone()));
 			}
 			// the publication `commit_schema` evolved the data against, now made
 			// real, so a `Reference` to this schema resolves to what was committed
 			let mut registry = world.resource_mut::<SchemaRegistry>();
-			match &data.schema {
+			match &current.schema {
 				ValueSchema::Ref(SchemaRef::Document(path)) => {
 					registry.insert_located(path.fwd_path()?, next)
 				}
@@ -255,7 +280,18 @@ async fn commit(
 			}
 			OK
 		})
+		.await?;
+	// a seed read from its file is written with the commit, its author's
+	#[cfg(feature = "json")]
+	if world
+		.with(move |world: &mut World| {
+			world.entity(seed).contains::<SeedFile>()
+		})
 		.await
+	{
+		SeedFile::commit(world.entity(seed)).await?;
+	}
+	OK
 }
 
 /// Settle a commit: an accepted `next` becomes what the editor measures the
@@ -345,7 +381,7 @@ mod test {
 		NamedFieldSchema::new("label", ValueSchema::String(default()))
 	}
 
-	/// The todo scene's shape, settled: a data document of rows composing the
+	/// The todo scene's shape, settled: a seed of rows composing the
 	/// row schema by reference, a schema document holding that row schema, a
 	/// view generated from it, and an editor pointed at it.
 	async fn app() -> (World, Entity, Entity) {
@@ -363,7 +399,7 @@ mod test {
 			.insert("TodoItem", todo_schema(vec![label()]));
 		let schema_doc = world
 			.spawn(
-				TypedDocument::schema_document(&todo_schema(vec![label()]))
+				SeedDocument::schema_document(&todo_schema(vec![label()]))
 					.unwrap()
 					.bundle(),
 			)
@@ -425,7 +461,7 @@ mod test {
 	/// The [`ValueSchema`] a schema document holds, read back the way any
 	/// consumer does.
 	fn schema_of(world: &mut World, entity: Entity) -> ValueSchema {
-		TypedDocument::new(
+		SeedDocument::new(
 			ValueSchema::type_ref::<ValueSchema>(),
 			test_ext::document_of(world, entity),
 		)

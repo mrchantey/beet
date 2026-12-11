@@ -12,7 +12,7 @@
 //! A [`DirPath`] resolves against the nearest *ancestor* store (exclusive of
 //! self): it produces a store on its own entity, so resolving inclusively would
 //! re-scope its own output. A [`BlobPath`] resolves inclusively, so a file
-//! declared beside its store (`<DocumentBlob path=".." {FsStore{..}}>`) reads
+//! declared beside its store (`<SeedFile path=".." {FsStore{..}}>`) reads
 //! from it. A change-detection pair keeps the produced components
 //! correct as [`BlobStore`]s are inserted/removed above them: [`on_insert_store`]
 //! re-resolves descendants when an ancestor store appears, and [`on_remove_store`]
@@ -59,10 +59,10 @@ pub struct BlobPath(pub FwdPath);
 
 impl BlobPath {
 	/// The `on_insert` hook body for a component declaring a file `path`
-	/// (`<DocumentBlob path="todos.json"/>`): derive this blob onto its entity,
+	/// (`<SeedFile path="todos.json"/>`): derive this blob onto its entity,
 	/// so the component reads through a [`Blob`] like any other [`BlobPath`].
 	///
-	/// `#[component(on_insert = hook_ext::component_hook(|doc: &DocumentBlob| BlobPath::derive(&doc.path)))]`
+	/// `#[component(on_insert = hook_ext::component_hook(|seed: &SeedFile| BlobPath::derive(&seed.path)))]`
 	pub fn derive(path: &FwdPath) -> impl FnOnce(&mut EntityCommands) + use<> {
 		let path = path.clone();
 		move |entity| {

@@ -10,7 +10,7 @@
 //! Which record it is, its [`RecordId`]:
 //!
 //! - A **named record** belongs to a collection under a record key,
-//!   `org.beet.site.visits/self`.
+//!   `org.beet.beetmania.visits/self`.
 //! - An **inline record** belongs to no collection and is named by its place in
 //!   the scene, `routes/index.md#0/Instance.0>0/org.beet.core#value`: what an
 //!   `$record:field=init` binding with no record in reach creates on its
@@ -79,6 +79,8 @@ impl Record {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(@ValueSchema::unit_enum("Owner", ["user", "package"]))]
 pub enum Owner {
 	/// The user's, the person the runtime serves, each keeping their own:
 	/// what an inline record is.
@@ -452,10 +454,11 @@ pub struct InlineHome(#[entities] pub Entity);
 pub struct ImpliedRecord;
 
 /// Marks an entity whose inline [`Record`] is its scene's: one a document
-/// authored there, or the root its bindings are at home on ([`InlineHome`]).
-/// What tells it from a record code put on an entity that has a place, ie a
-/// template's own or the one a data document is read into. Settled as the
-/// document builds, never authored nor saved.
+/// authored there, the root its bindings are at home on ([`InlineHome`]), or
+/// the one a seed is read into, its seed the default. What tells it from a
+/// record code put on an entity that has a place, ie a template's own.
+/// Settled as the document builds or its seed lands, never authored nor
+/// saved.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component)]
 pub struct AuthoredRecord;
 

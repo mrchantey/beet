@@ -150,6 +150,33 @@ impl LexiconSet {
 		})
 	}
 
+	/// Declare the record collection `collection`, keyed by `key` (a
+	/// lexicon's key kind, `any`, `tid` or `literal:self`), its record the
+	/// object `fields` lowers to: a package's declared collection
+	/// ([`Collections::lexicons`]).
+	///
+	/// # Errors
+	/// Errors when `fields` is no struct, or a field has no lexicon form.
+	pub fn insert_collection(
+		&mut self,
+		collection: &Nsid,
+		key: &str,
+		fields: &ValueSchema,
+	) -> Result {
+		let def = collection.main();
+		let ValueSchema::Struct(fields) = fields else {
+			bevybail!("the record of `{collection}` is no object");
+		};
+		let record =
+			Lowering::new(self, &def).object(fields).map_err(|err| {
+				bevyhow!("`{collection}` has no lexicon form: {err}")
+			})?;
+		self.insert(&def, LexiconSchema::Record {
+			key: key.into(),
+			record: Box::new(record),
+		})
+	}
+
 	/// The set with every NSID under the authority `from` moved under `to`,
 	/// `org.beet` to `org.beet.beetmania`, each id, ref and record key: the
 	/// same lexicons published under another authority, ie a rehearsal's.

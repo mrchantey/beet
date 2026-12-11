@@ -5,9 +5,16 @@ use crate::prelude::*;
 /// place in a scene (see [`Record`]'s module docs). The author is never part
 /// of it, as atproto puts an author in the address a record is read through
 /// (a public repo's did, a space's member path) and never in the value.
+///
+/// Written and stored as its name ([`parse`](Self::parse)), so markup binds a
+/// named record as `{Record{id:"org.beet.beetmania.todo/self"}}`, or
+/// `{Record{id:"org.beet.beetmania.visits"}}` for its `self` record.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Reflect)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "SmolStr", into = "SmolStr"))]
+#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
 pub enum RecordId {
-	/// A record of a collection, `org.beet.site.visits/self`.
+	/// A record of a collection, `org.beet.beetmania.visits/self`.
 	Named {
 		/// The collection.
 		collection: Nsid,
@@ -38,8 +45,8 @@ impl RecordId {
 	}
 
 	/// The record [`Display`](core::fmt::Display) wrote: `collection/key` for
-	/// a named one, a scoped address ending in [`Record::inline_def`] for an
-	/// inline one.
+	/// a named one, a bare collection its `self` record, a scoped address
+	/// ending in [`Record::inline_def`] for an inline one.
 	///
 	/// ## Errors
 	/// Errors when `text` is neither.
@@ -60,13 +67,17 @@ impl RecordId {
 			})?;
 			return Self::inline(scene, address.place().clone()).xok();
 		}
-		let (collection, key) = text.split_once('/').ok_or_else(|| {
+		let (collection, key) = match text.split_once('/') {
+			Some((collection, key)) => (collection, Rkey::parse(key)?),
+			None => (text, Rkey::SELF),
+		};
+		let collection = Nsid::parse(collection).map_err(|err| {
 			bevyhow!(
-				"`{text}` names no record, ie `org.beet.site.visits/self` or \
-				 `routes/index.md#0/org.beet.core#value`"
+				"`{text}` names no record, ie `org.beet.beetmania.visits/self` or \
+				 `routes/index.md#0/org.beet.core#value`: {err}"
 			)
 		})?;
-		Self::named(Nsid::parse(collection)?, Rkey::parse(key)?).xok()
+		Self::named(collection, key).xok()
 	}
 
 	/// Whether it names a record of no collection.
@@ -87,6 +98,15 @@ impl RecordId {
 	}
 }
 
+impl TryFrom<SmolStr> for RecordId {
+	type Error = BevyError;
+	fn try_from(text: SmolStr) -> Result<Self> { Self::parse(&text) }
+}
+
+impl From<RecordId> for SmolStr {
+	fn from(id: RecordId) -> Self { id.to_string().into() }
+}
+
 impl core::fmt::Display for RecordId {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
@@ -104,7 +124,7 @@ mod test {
 	#[crate::test]
 	fn round_trips_through_its_name() {
 		for text in [
-			"org.beet.site.visits/self",
+			"org.beet.beetmania.visits/self",
 			"routes/index.md#0/Instance.0>0/org.beet.core#value",
 			"main.bsx#kept>0/org.beet.core#value",
 		] {
@@ -129,9 +149,15 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("names no inline record");
-		RecordId::parse("org.beet.site.visits")
+		RecordId::parse("visits")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("names no record");
+		RecordId::parse("org.beet.beetmania.visits")
+			.unwrap()
+			.xpect_eq(RecordId::named(
+				Nsid::parse("org.beet.beetmania.visits").unwrap(),
+				Rkey::SELF,
+			));
 	}
 }

@@ -74,10 +74,10 @@ pub trait SurfaceHost {
 	async fn wait_for_tags(&mut self, tag: &str, count: usize);
 	/// The element holding the keyboard focus.
 	async fn focused(&mut self) -> Self::Focus;
-	/// The document at `path` as the published store holds it: the store a
-	/// terminal runs over, which its edits write, or the one a browser's
-	/// page is served from, which its edits never reach.
-	async fn stored(&self, path: &str) -> TypedDocument;
+	/// The seed at `path` as the published store holds it: the store a
+	/// terminal runs over, or the one a browser's page is served from, which
+	/// its edits never reach.
+	async fn stored(&self, path: &str) -> SeedDocument;
 	/// Allow every fault saying `needle` the surface reported, for a case
 	/// whose steps pass through a state that warns, which
 	/// [`close`](Self::close) then does not refuse on. A terminal reports

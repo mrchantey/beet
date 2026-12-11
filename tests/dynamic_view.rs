@@ -6,14 +6,15 @@
 //!
 //! This is the embodiment gate. Every piece the todo list is made of is unit-tested
 //! in its own crate; what only this suite can show is that an *authored*
-//! entry assembles them: a data document read out of a store naming a
+//! entry assembles them: a seed read out of a store naming a
 //! schema-only document as its rows' item, a view and a form generated from
 //! what those documents declare, and the scene editor growing the row schema
 //! under rows that stay as they were.
 //!
 //! The store is an in-memory copy of the example ([`ExampleStore`]). A
-//! terminal runs over it, so its edits write it; a browser writes its own
-//! store in front of it, and a reload proves an edit through it.
+//! terminal runs over it, so its user tables are written there; a browser
+//! writes its own store in front of it, and a reload proves an edit through
+//! it.
 //!
 //! ```sh
 //! cargo test --test dynamic_view --features "router style json fs http_server tui tui_server scene testing webdriver compile"
@@ -28,7 +29,7 @@ use bevy::input::keyboard::Key;
 const ENTRY_DIR: &str = "examples/ui";
 /// The entry document within it.
 const ENTRY: &str = "dynamic_view.bsx";
-/// The data document, as the entry names it.
+/// The seed, as the entry names it.
 const TODOS: &str = "dynamic_view/todos.json";
 /// The schema-only document the rows name as their item.
 const ITEM: &str = "dynamic_view/TodoItem.bsx";
@@ -61,12 +62,10 @@ async fn browser() -> BrowserHost {
 	host
 }
 
-/// The `row`th todo's label, read out of the published document.
+/// The `row`th todo's label, read out of the seed.
 ///
 /// Every needle a case aims at is derived from this rather than written down,
-/// because the two JSON documents are the example's living state: running the
-/// example rewrites them, so an assertion naming "buy milk" fails on any tree
-/// where someone has used the todo list.
+/// so an author's edit of the seed changes no case.
 async fn seeded_label(host: &impl SurfaceHost, row: usize) -> String {
 	host.stored(TODOS)
 		.await
@@ -75,7 +74,7 @@ async fn seeded_label(host: &impl SurfaceHost, row: usize) -> String {
 		.unwrap()
 }
 
-/// The todo list boots: the data document is read out of the store, the row schema
+/// The todo list boots: the seed is read out of the store, the row schema
 /// out of the schema document beside it, and the view generated from the pair
 /// paints a column per field and a row per todo.
 async fn boots_and_paints_the_rows(mut host: impl SurfaceHost) {
@@ -92,15 +91,13 @@ async fn boots_and_paints_the_rows(mut host: impl SurfaceHost) {
 }
 
 /// Editing a row through the generated form reaches the view bound to the
-/// same field and the store the surface writes, and a reload reads it back:
-/// a terminal writes the published document, a browser its own store in
-/// front of it, the published one left as it was.
+/// same field, and a reload reads it back: the edit is the user's, a record
+/// laid over the seed in the entry's user tables, and the seed is left as it
+/// was on either surface.
 async fn an_edit_reaches_the_view_and_survives_a_reload<H: SurfaceHost>(
 	mut host: H,
 ) {
-	// what the document held before the edit, so every assertion below
-	// states what the edit changed rather than restating the living document
-	let mut expected = host.stored(TODOS).await.value;
+	let seeded = host.stored(TODOS).await.value;
 	let label = seeded_label(&host, 0).await;
 	let edited = format!("{label} and eggs");
 	host.wait_for(&label).await;
@@ -108,14 +105,9 @@ async fn an_edit_reaches_the_view_and_survives_a_reload<H: SurfaceHost>(
 	host.type_text(" and eggs").await;
 	// the read-only view is bound to the same field, so it reflows
 	host.wait_for(&edited).await;
-	if H::KIND == SurfaceKind::Terminal {
-		*expected
-			.field_ref_mut(&[FieldSegment::index(0), "label".into()])
-			.unwrap() = Value::new(edited.clone());
-	}
-	host.stored(TODOS).await.value.xpect_eq(expected);
 	host.reload().await;
 	host.wait_for(&edited).await;
+	host.stored(TODOS).await.value.xpect_eq(seeded);
 	host.close().await;
 }
 
@@ -203,8 +195,8 @@ async fn adding_a_field_grows_the_table_and_survives_a_reload<
 >(
 	mut host: H,
 ) {
-	// the living rows, so the survival assertion below says "unchanged"
-	// rather than restating a document the example rewrites
+	// the seeded rows, so the survival assertion below says "unchanged"
+	// rather than restating the seed
 	let rows = host.stored(TODOS).await.value;
 	let (first, second) =
 		(seeded_label(&host, 0).await, seeded_label(&host, 1).await);
@@ -232,9 +224,7 @@ async fn adding_a_field_grows_the_table_and_survives_a_reload<
 	// ...and every row survived it, untouched in the store
 	host.wait_for(&first).await;
 	host.wait_for(&second).await;
-	if H::KIND == SurfaceKind::Terminal {
-		host.stored(TODOS).await.value.xpect_eq(rows);
-	}
+	host.stored(TODOS).await.value.xpect_eq(rows);
 	host.reload().await;
 	host.wait_for("Difficult").await;
 	host.allow_faults("so it keeps the meta of the scene it was edited from");

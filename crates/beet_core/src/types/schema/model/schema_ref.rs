@@ -33,7 +33,7 @@ use crate::prelude::*;
 /// # use beet_core::prelude::*;
 /// // `{ "schema": .., "value": .. }`: the value is whatever the sibling says
 /// let pair = ValueSchema::Struct(StructSchema {
-///     name: Some("TypedDocument".into()),
+///     name: Some("SeedDocument".into()),
 ///     description: None,
 ///     allow_additional: false,
 ///     fields: vec![

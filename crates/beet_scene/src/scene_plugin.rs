@@ -87,8 +87,9 @@ impl Plugin for ScenePlugin {
 /// Activates the scenes a tree uses: each [`Instance`] bound through the
 /// [`LinkedPackage`] above it, and every instance reloaded as its package changes
 /// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
-/// its package is read from, and each inline record kept by its place
-/// ([`LayeredRecord`]).
+/// its package is read from, each inline record kept by its place
+/// ([`LayeredRecord`]), and each named record and collection list kept by
+/// collection and key ([`CollectionRows`]).
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -102,7 +103,17 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::load::load_located_scenes)
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()
-			.add_systems(Update, LayeredRecord::place_added)
+			.register_type::<CollectionRows>()
+			.add_observer(CollectionRows::create)
+			.add_observer(CollectionRows::delete)
+			.add_systems(
+				Update,
+				(
+					LayeredRecord::place_added,
+					crate::instance::NamedRecords::place_added,
+					CollectionRows::list_added,
+				),
+			)
 			.add_systems(
 				PostUpdate,
 				(

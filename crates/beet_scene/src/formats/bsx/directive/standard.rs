@@ -8,6 +8,9 @@
 //! bx:scope="user"                      {FieldScope{path:"user"}}
 //! bx:for="entries" bx:key="name"       {(ReactiveChildren{key:"name"}, $record:entries)},
 //!                                      the children wrapped in a <template>
+//! bx:for="$collection:org.beet.beetmania.todo"
+//!                                      {CollectionRows{collection:"org.beet.beetmania.todo"}},
+//!                                      the children wrapped in a <template>
 //! bx:style="decls"                     {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                      <script {RunScript}>
 //! <script bx:event="click">            <script {OnEvent{event:"click"}}>
@@ -48,12 +51,28 @@ impl Installer for ScopeDirective {
 /// starting with `$` is a binding written whole, `bx:for="$prop"` iterating a
 /// list root and `bx:for="$prop:tags"` a field of the props. `bx:key` is
 /// optional and means nothing without `bx:for`.
+///
+/// `bx:for="$collection:org.beet.beetmania.todo"` lists a collection the entry
+/// declares, `{CollectionRows{collection:"org.beet.beetmania.todo"}}`, each row
+/// its own record keyed by its record key, so it takes no `bx:key`.
 #[derive(Debug, Default, Clone)]
 pub struct ForDirective;
 
 impl ForDirective {
 	const FOR: &'static str = "bx:for";
 	const KEY: &'static str = "bx:key";
+	const COLLECTION: &'static str = "$collection:";
+
+	/// The children of `element` wrapped in the `<template>` each row clones.
+	fn wrap_children(element: &mut BsxElement) {
+		let children = core::mem::take(&mut element.children);
+		element.self_closing = false;
+		element.children = vec![BsxNode::Element(BsxElement::new(
+			"template",
+			Vec::new(),
+			children,
+		))];
+	}
 }
 
 impl BsxDirective for ForDirective {
@@ -73,6 +92,29 @@ impl BsxDirective for ForDirective {
 			);
 		}
 		let field = element.take_str_attribute(Self::FOR)?;
+		if let Some(collection) = field.strip_prefix(Self::COLLECTION) {
+			if element.take_attribute(Self::KEY).is_some() {
+				bevybail!(
+					"`{}` on `<{}>` lists a collection, whose rows are keyed \
+					 by their record key: drop `{}`",
+					Self::FOR,
+					element.tag,
+					Self::KEY
+				);
+			}
+			Nsid::parse(collection).map_err(|err| {
+				bevyhow!(
+					"`{}=\"{field}\"` names no collection: {err}",
+					Self::FOR
+				)
+			})?;
+			element.push_spread(SpreadItem::component("CollectionRows", [(
+				"collection",
+				DataLiteral::Scalar(Value::new(collection)),
+			)]));
+			Self::wrap_children(element);
+			return Ok(());
+		}
 		let reactive = match element.take_attribute(Self::KEY) {
 			Some(AttrValue::Str(key)) => SpreadItem::component(
 				"ReactiveChildren",
@@ -98,13 +140,7 @@ impl BsxDirective for ForDirective {
 			false => BindingExpr::record(FieldPath::parse(&field)),
 		};
 		element.push_spread_items([reactive, SpreadItem::Binding(binding)]);
-		let children = core::mem::take(&mut element.children);
-		element.self_closing = false;
-		element.children = vec![BsxNode::Element(BsxElement::new(
-			"template",
-			Vec::new(),
-			children,
-		))];
+		Self::wrap_children(element);
 		Ok(())
 	}
 }

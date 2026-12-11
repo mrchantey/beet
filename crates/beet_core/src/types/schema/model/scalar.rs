@@ -444,6 +444,26 @@ impl StringSchema {
 }
 
 impl ValueSchema {
+	/// An enum of unit variants named as they are written, the schema a type
+	/// serialized under other names declares, ie with
+	/// `#[reflect(@ValueSchema::unit_enum("Owner", ["user", "package"]))]`.
+	pub fn unit_enum<'a>(
+		name: &str,
+		variants: impl IntoIterator<Item = &'a str>,
+	) -> Self {
+		Self::Enum(EnumSchema {
+			name: Some(name.into()),
+			description: None,
+			variants: variants
+				.into_iter()
+				.map(|variant| VariantSchema {
+					name: variant.into(),
+					payload: None,
+				})
+				.collect(),
+		})
+	}
+
 	/// A string of `format`, the schema a type serialized as one declares
 	/// with `#[reflect(@ValueSchema::string_format(StringFormat::Did))]`.
 	pub fn string_format(format: StringFormat) -> Self {

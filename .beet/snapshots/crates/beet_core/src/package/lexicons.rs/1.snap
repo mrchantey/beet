@@ -8,6 +8,10 @@
             "ref": "org.beet.core#branch",
             "type": "ref"
           },
+          "org.beet.core#collections": {
+            "ref": "org.beet.core#collections",
+            "type": "ref"
+          },
           "org.beet.core#dependencies": {
             "ref": "org.beet.core#dependencies",
             "type": "ref"
@@ -72,6 +76,60 @@
         "name"
       ],
       "type": "object"
+    },
+    "collectionDecl": {
+      "nullable": [
+        "from",
+        "fields",
+        "seed"
+      ],
+      "properties": {
+        "fields": {
+          "type": "unknown"
+        },
+        "from": {
+          "knownValues": [
+            "home",
+            "public"
+          ],
+          "type": "string"
+        },
+        "grants": {
+          "ref": "org.beet.core#grants",
+          "type": "ref"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "format": "nsid",
+          "type": "string"
+        },
+        "owner": {
+          "knownValues": [
+            "user",
+            "package"
+          ],
+          "type": "string"
+        },
+        "seed": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "owner",
+        "key",
+        "grants"
+      ],
+      "type": "object"
+    },
+    "collections": {
+      "items": {
+        "ref": "org.beet.core#collectionDecl",
+        "type": "ref"
+      },
+      "type": "array"
     },
     "compileWarnings": {
       "items": {
@@ -211,6 +269,34 @@
       "properties": {},
       "type": "object"
     },
+    "fieldGrants": {
+      "nullable": [
+        "set",
+        "increment",
+        "decrement"
+      ],
+      "properties": {
+        "decrement": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "increment": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "set": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "files": {
       "description": "A map of string keys to blobs.",
       "properties": {},
@@ -225,6 +311,39 @@
       },
       "required": [
         "value"
+      ],
+      "type": "object"
+    },
+    "grants": {
+      "properties": {
+        "create": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "delete": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fields": {
+          "description": "A map of string keys to `org.beet.core#fieldGrants`.",
+          "type": "unknown"
+        },
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "read",
+        "create",
+        "delete",
+        "fields"
       ],
       "type": "object"
     },
@@ -626,6 +745,10 @@
             "ref": "org.beet.core#branch",
             "type": "ref"
           },
+          "org.beet.core#collections": {
+            "ref": "org.beet.core#collections",
+            "type": "ref"
+          },
           "org.beet.core#compileWarnings": {
             "ref": "org.beet.core#compileWarnings",
             "type": "ref"
@@ -724,6 +847,10 @@
         "properties": {
           "org.beet.core#branch": {
             "ref": "org.beet.core#branch",
+            "type": "ref"
+          },
+          "org.beet.core#collections": {
+            "ref": "org.beet.core#collections",
             "type": "ref"
           },
           "org.beet.core#compileWarnings": {
@@ -855,6 +982,10 @@
         "properties": {
           "org.beet.core#blobRef": {
             "ref": "org.beet.core#blobRef",
+            "type": "ref"
+          },
+          "org.beet.core#collections": {
+            "ref": "org.beet.core#collections",
             "type": "ref"
           },
           "org.beet.core#dependencies": {

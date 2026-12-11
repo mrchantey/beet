@@ -189,7 +189,7 @@ impl SceneDocument {
 		};
 		let prefab = world.resource_mut::<PrefabCache>().insert(prefab);
 		// a document the located index holds follows the edit as its instances
-		// do, so a data document validating against its fields reads them
+		// do, so a seed validating against its fields reads them
 		// at once
 		if world
 			.get_resource::<SchemaRegistry>()

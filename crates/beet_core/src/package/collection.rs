@@ -1,0 +1,583 @@
+//! [`Collection`]: named state a package declares in its entry, hoisted as
+//! [`Collections`] onto its scene, branch, package and release records.
+use super::field_fold::FieldFold;
+use crate::prelude::*;
+use alloc::collections::BTreeMap;
+
+/// A collection the package declares, in its entry and nowhere else: a
+/// record of it is addressed by the collection and a record key alone,
+/// `org.beet.beetmania.todo/3lf2kq7abcd2x`, so any scene reaches the same record
+/// by naming the same two things. Its field children are the record's
+/// schema, a struct of named fields, and a record is bound with
+/// `{Record{id:"org.beet.beetmania.todo/self"}}` and its fields with
+/// `$record:field`, or the collection listed with `bx:for`, each row its own
+/// record.
+///
+/// ```html
+/// <Collection name="org.beet.beetmania.todo" key="tid" seed="seeds/todos.json">
+/// 	<StringField name="title"/>
+/// 	<BoolField name="done"/>
+/// </Collection>
+/// <Collection name="org.beet.beetmania.visits" owner="package" read="anyone">
+/// 	<CounterField name="count" increment="anyone"/>
+/// </Collection>
+/// <Collection name="app.bsky.actor.profile" from="public"/>
+/// ```
+///
+/// - `name` is under the package's authority, the domain of its
+///   `<AtprotoAccount>` reversed, unless `from` is given.
+/// - `owner` is `user` by default, each user keeping their own records, or
+///   `package`, one shared copy its server writes.
+/// - `from`, `home` or `public`, names a collection another package or app
+///   defined, its fields read from its published lexicon, so it takes no
+///   field children.
+/// - `key` is the lexicon's record key kind, `any` by default, `tid` or
+///   `literal:self`.
+/// - `seed` is a file of the package holding the collection's first records
+///   ([`CollectionDecl::seed`]).
+/// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
+///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
+///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants
+///   is `nobody`'s, and a `user` collection takes none.
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component, Default, SceneMeta)]
+pub struct Collection {
+	/// The collection name.
+	pub name: SmolStr,
+	/// Whose records they are.
+	#[reflect(default)]
+	pub owner: Owner,
+	/// Where a collection another package or app defined lives.
+	pub from: Option<CollectionSource>,
+	/// The record key kind, `any` where unwritten.
+	pub key: Option<SmolStr>,
+	/// A file of the package holding the first records.
+	pub seed: Option<DocPath>,
+	/// Who may read its records.
+	pub read: Option<SmolStr>,
+	/// Who may create one.
+	pub create: Option<SmolStr>,
+	/// Who may delete one.
+	pub delete: Option<SmolStr>,
+	/// Who may set a field, each field's own `set` where it writes one.
+	pub set: Option<SmolStr>,
+}
+
+impl SceneMeta for Collection {
+	fn apply(cx: &mut SceneMetaContext) -> Result {
+		if cx.is_held() {
+			return Err(cx.error(
+				"a `<Collection>` is declared in the entry, never in a \
+				 `<template>`",
+			));
+		}
+		let declared = cx.get::<Self>()?.clone();
+		let decl = Self::decl(cx, declared)?;
+		let error = cx
+			.error(format!("the collection `{}` is declared twice", decl.name));
+		let mut collections = cx.meta_mut::<Collections>();
+		match collections.get(&decl.name) {
+			Some(_) => Err(error),
+			None => {
+				collections.0.push(decl);
+				Ok(())
+			}
+		}
+	}
+}
+
+impl Collection {
+	/// The declaration `declared` hoists as, its fields folded from the
+	/// entity being applied.
+	fn decl(
+		cx: &SceneMetaContext,
+		declared: Collection,
+	) -> Result<CollectionDecl> {
+		let error = |message: String| cx.error(message);
+		let name = Nsid::parse(&declared.name).map_err(|err| {
+			error(format!("the collection name `{}` {err}", declared.name))
+		})?;
+		let key = declared
+			.key
+			.as_deref()
+			.map(RecordKeyKind::parse)
+			.transpose()
+			.map_err(|err| error(err.to_string()))?
+			.unwrap_or_default();
+		let fields = FieldFold::collection(cx, cx.entity)?;
+		match (&declared.from, &fields) {
+			(Some(from), Some(_)) => {
+				return Err(error(format!(
+					"the collection `{name}` is `from=\"{from}\"`, its fields \
+					 its published lexicon's, so it declares none"
+				)));
+			}
+			(None, None) => {
+				return Err(error(format!(
+					"the collection `{name}` declares no fields: add field \
+					 children, or `from` for one another package defined"
+				)));
+			}
+			_ => {}
+		}
+		if declared.seed.is_some() && declared.from.is_some() {
+			return Err(error(format!(
+				"the collection `{name}` is another's, and seeds nothing"
+			)));
+		}
+		let mut grants = Grants::declared(cx, &declared)?;
+		if declared.owner == Owner::User && !grants.is_empty() {
+			return Err(error(format!(
+				"the collection `{name}` is its user's, who holds every verb \
+				 with no one else's data touched, so it takes no grant"
+			)));
+		}
+		CollectionDecl {
+			name,
+			owner: declared.owner,
+			from: declared.from,
+			key,
+			grants: grants.closed(),
+			fields,
+			seed: declared.seed,
+		}
+		.xok()
+	}
+}
+
+/// `org.beet.core#collections`, the collections a package declares, hoisted
+/// from its entry onto the branch and package records and frozen in each
+/// release, so what a package can ever read or write is known from its
+/// record before any of its code runs.
+#[derive(
+	Debug,
+	Default,
+	Clone,
+	PartialEq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
+pub struct Collections(pub Vec<CollectionDecl>);
+
+impl Collections {
+	/// The declaration of `name`.
+	pub fn get(&self, name: &Nsid) -> Option<&CollectionDecl> {
+		self.0.iter().find(|decl| decl.name == *name)
+	}
+
+	/// Each declared collection's lexicon, generated from its fields, those
+	/// another package defined left to their own publisher.
+	///
+	/// ## Errors
+	/// Errors when a field has no lexicon form.
+	pub fn lexicons(&self) -> Result<LexiconSet> {
+		let mut set = LexiconSet::default();
+		for decl in &self.0 {
+			if let Some(fields) = &decl.fields {
+				set.insert_collection(
+					&decl.name,
+					&decl.key.to_string(),
+					fields,
+				)?;
+			}
+		}
+		set.xok()
+	}
+}
+
+/// One declared collection, as its package record holds it.
+#[derive(Debug, Clone, PartialEq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize)]
+pub struct CollectionDecl {
+	/// The collection name, never a fragment.
+	pub name: Nsid,
+	/// Whose its records are.
+	pub owner: Owner,
+	/// Where a collection another package or app defined lives.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub from: Option<CollectionSource>,
+	/// The record key kind.
+	pub key: RecordKeyKind,
+	/// Who holds each verb, stored and not yet enforced.
+	pub grants: Grants,
+	/// The record's schema, `None` where `from` names its lexicon.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub fields: Option<ValueSchema>,
+	/// A file of the package holding the collection's first records, a map
+	/// of record key to record, each checked against the fields at compile:
+	/// read through while a layer holds no record of the collection and no
+	/// mark that it was seeded, copied with the mark on the first write in
+	/// one apply, and never read there again.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub seed: Option<DocPath>,
+}
+
+impl CollectionDecl {
+	/// The value a record of it holds before anything is written, each
+	/// field's default, `None` for a collection another defined until its
+	/// lexicon is read.
+	pub fn default_value(&self) -> Option<Value> {
+		self.fields.as_ref().map(ValueSchema::default_value)
+	}
+
+	/// The key a created record takes: `self` where the kind is literal,
+	/// else a TID minted on the device.
+	pub fn mint_key(&self) -> Rkey {
+		match &self.key {
+			RecordKeyKind::Literal(key) => key.clone(),
+			RecordKeyKind::Any | RecordKeyKind::Tid => Tid::now().into(),
+		}
+	}
+
+	/// Refuse `key` where the collection's key kind does not admit it.
+	///
+	/// ## Errors
+	/// Errors naming the kind.
+	pub fn check_key(&self, key: &Rkey) -> Result {
+		let admitted = match &self.key {
+			RecordKeyKind::Any => true,
+			RecordKeyKind::Tid => Tid::parse(key.as_str()).is_ok(),
+			RecordKeyKind::Literal(literal) => key == literal,
+		};
+		match admitted {
+			true => OK,
+			false => bevybail!(
+				"`{key}` is no key of `{}`, whose records are keyed `{}`",
+				self.name,
+				self.key
+			),
+		}
+	}
+}
+
+/// Where a collection another package or app defined lives.
+#[derive(
+	Debug, Clone, Copy, PartialEq, Eq, Reflect, Serialize, Deserialize,
+)]
+#[reflect(
+	Serialize,
+	Deserialize,
+	@ValueSchema::unit_enum("CollectionSource", ["home", "public"])
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CollectionSource {
+	/// The user's home's space, read by grant.
+	Home,
+	/// The user's public repo, read by anyone and written by grant.
+	Public,
+}
+
+impl core::fmt::Display for CollectionSource {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Home => write!(f, "home"),
+			Self::Public => write!(f, "public"),
+		}
+	}
+}
+
+/// A lexicon's record key kinds, spelled as a lexicon spells them.
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
+)]
+#[reflect(Serialize, Deserialize, @ValueSchema::String(default()))]
+#[serde(try_from = "SmolStr", into = "SmolStr")]
+pub enum RecordKeyKind {
+	/// Any legal record key.
+	#[default]
+	Any,
+	/// A TID, minted on the device.
+	Tid,
+	/// The one key, ie `self`.
+	Literal(Rkey),
+}
+
+impl RecordKeyKind {
+	/// `any`, `tid` or `literal:<key>`.
+	///
+	/// ## Errors
+	/// Errors on any other spelling.
+	pub fn parse(text: &str) -> Result<Self> {
+		match text {
+			"any" => Self::Any.xok(),
+			"tid" => Self::Tid.xok(),
+			text => match text.strip_prefix("literal:") {
+				Some(key) => Self::Literal(Rkey::parse(key)?).xok(),
+				None => bevybail!(
+					"`{text}` is no record key kind: `any`, `tid` or \
+					 `literal:self`"
+				),
+			},
+		}
+	}
+}
+
+impl core::fmt::Display for RecordKeyKind {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Any => write!(f, "any"),
+			Self::Tid => write!(f, "tid"),
+			Self::Literal(key) => write!(f, "literal:{key}"),
+		}
+	}
+}
+
+impl TryFrom<SmolStr> for RecordKeyKind {
+	type Error = BevyError;
+	fn try_from(text: SmolStr) -> Result<Self> { Self::parse(&text) }
+}
+
+impl From<RecordKeyKind> for SmolStr {
+	fn from(kind: RecordKeyKind) -> Self { kind.to_string().into() }
+}
+
+/// Each verb's grantees, stored and enforced by the package's server. A verb
+/// nobody granted is [`Grantee::Nobody`]'s, so a forgotten attribute is closed
+/// rather than open: the package's own process holds every verb, as the
+/// collection's single writer, and a grant extends that to others.
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
+)]
+#[reflect(Serialize, Deserialize)]
+pub struct Grants {
+	/// Who may read a record.
+	pub read: Vec<Grantee>,
+	/// Who may create one.
+	pub create: Vec<Grantee>,
+	/// Who may delete one.
+	pub delete: Vec<Grantee>,
+	/// The field verbs by field path, a field inheriting the collection's
+	/// `set` unless it says otherwise.
+	pub fields: BTreeMap<SmolStr, FieldGrants>,
+}
+
+/// One field's verbs.
+#[derive(
+	Debug, Default, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize,
+)]
+#[reflect(Serialize, Deserialize)]
+pub struct FieldGrants {
+	/// Who may set it, `None` for a counter, which takes no `set`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub set: Option<Vec<Grantee>>,
+	/// Who may add to a counter.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub increment: Option<Vec<Grantee>>,
+	/// Who may take from a counter.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub decrement: Option<Vec<Grantee>>,
+}
+
+impl Grants {
+	/// The grants `declared` and its fields write, unwritten verbs empty.
+	fn declared(cx: &SceneMetaContext, declared: &Collection) -> Result<Self> {
+		let parse = |text: &Option<SmolStr>, at: Entity| {
+			text.as_deref()
+				.map(Grantee::parse_list)
+				.transpose()
+				.map_err(|err| cx.error_at(at, err))
+		};
+		let entity = cx.entity;
+		let mut grants = Self {
+			read: parse(&declared.read, entity)?.unwrap_or_default(),
+			create: parse(&declared.create, entity)?.unwrap_or_default(),
+			delete: parse(&declared.delete, entity)?.unwrap_or_default(),
+			fields: default(),
+		};
+		let set = parse(&declared.set, entity)?;
+		for (field, path) in FieldFold::named_fields(cx, entity, "") {
+			let Some(decl) = FieldDecl::read(cx.world.entity(field)) else {
+				continue;
+			};
+			let field_grants = match &decl.common.counter {
+				Some(counter) => FieldGrants {
+					set: None,
+					increment: parse(&counter.increment, field)?
+						.unwrap_or_default()
+						.xsome(),
+					decrement: parse(&counter.decrement, field)?
+						.unwrap_or_default()
+						.xsome(),
+				},
+				None => FieldGrants {
+					set: parse(&decl.common.set, field)?
+						.or_else(|| set.clone())
+						.unwrap_or_default()
+						.xsome(),
+					..default()
+				},
+			};
+			grants.fields.insert(path, field_grants);
+		}
+		grants.xok()
+	}
+
+	/// Every verb, the collection's and each field's.
+	fn verbs_mut(&mut self) -> impl Iterator<Item = &mut Vec<Grantee>> {
+		[&mut self.read, &mut self.create, &mut self.delete]
+			.into_iter()
+			.chain(self.fields.values_mut().flat_map(|field| {
+				[&mut field.set, &mut field.increment, &mut field.decrement]
+					.into_iter()
+					.flatten()
+			}))
+	}
+
+	/// Whether no verb is granted to anyone.
+	fn is_empty(&mut self) -> bool {
+		self.verbs_mut().all(|verb| verb.is_empty())
+	}
+
+	/// These grants with every ungranted verb `nobody`'s.
+	fn closed(mut self) -> Self {
+		for verb in self.verbs_mut().filter(|verb| verb.is_empty()) {
+			verb.push(Grantee::Nobody);
+		}
+		self
+	}
+}
+
+/// One holder of a verb, written comma separated in markup: `anyone`,
+/// `signed-in`, `members`, `author`, `role:<name>`, `nobody` or
+/// `action:<route path>`.
+#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[reflect(Serialize, Deserialize, @ValueSchema::String(default()))]
+#[serde(try_from = "SmolStr", into = "SmolStr")]
+pub enum Grantee {
+	/// Anyone at all.
+	Anyone,
+	/// Anyone signed in.
+	SignedIn,
+	/// A member of the package's space.
+	Members,
+	/// The record's creator, stamped by the package's server at create.
+	Author,
+	/// A role, parsed and refused at enforcement until roles exist.
+	Role(SmolStr),
+	/// No one but the package's own process.
+	Nobody,
+	/// A route of the entry, by path, whose handler alone holds the verb.
+	Action(FwdPath),
+}
+
+impl Grantee {
+	/// A comma separated list of grantees, each spelled as [`Self::parse`]
+	/// reads it.
+	///
+	/// ## Errors
+	/// Errors on an empty list or a grantee that does not parse.
+	pub fn parse_list(text: &str) -> Result<Vec<Self>> {
+		let grantees = text
+			.split(',')
+			.map(str::trim)
+			.filter(|grantee| !grantee.is_empty())
+			.map(Self::parse)
+			.collect::<Result<Vec<_>>>()?;
+		match grantees.is_empty() {
+			true => bevybail!("`{text}` grants no one: write `nobody`"),
+			false => grantees.xok(),
+		}
+	}
+
+	/// One grantee.
+	///
+	/// ## Errors
+	/// Errors on a spelling no grantee has.
+	pub fn parse(text: &str) -> Result<Self> {
+		match text {
+			"anyone" => Self::Anyone,
+			"signed-in" => Self::SignedIn,
+			"members" => Self::Members,
+			"author" => Self::Author,
+			"nobody" => Self::Nobody,
+			text => match text.split_once(':') {
+				Some(("role", role)) if !role.is_empty() => {
+					Self::Role(role.into())
+				}
+				Some(("action", path)) => Self::Action(FwdPath::new(path)?),
+				_ => bevybail!(
+					"`{text}` is no grantee: `anyone`, `signed-in`, \
+					 `members`, `author`, `role:<name>`, `nobody` or \
+					 `action:<route path>`"
+				),
+			},
+		}
+		.xok()
+	}
+}
+
+impl core::fmt::Display for Grantee {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Anyone => write!(f, "anyone"),
+			Self::SignedIn => write!(f, "signed-in"),
+			Self::Members => write!(f, "members"),
+			Self::Author => write!(f, "author"),
+			Self::Role(role) => write!(f, "role:{role}"),
+			Self::Nobody => write!(f, "nobody"),
+			Self::Action(path) => write!(f, "action:{path}"),
+		}
+	}
+}
+
+impl TryFrom<SmolStr> for Grantee {
+	type Error = BevyError;
+	fn try_from(text: SmolStr) -> Result<Self> { Self::parse(&text) }
+}
+
+impl From<Grantee> for SmolStr {
+	fn from(grantee: Grantee) -> Self { grantee.to_string().into() }
+}
+
+/// `org.beet.core.seeded`, a seed's mark in a layer, keyed by the seeded
+/// collection's name: once written, the seed is never read there again, so
+/// a collection whose every record was deleted stays empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeededMark {
+	/// The content id of the seed file copied.
+	pub seed: SmolStr,
+}
+
+impl SeededMark {
+	/// The collection every mark is a record of.
+	pub const COLLECTION: Nsid = nsid!("org.beet.core.seeded");
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	#[crate::test]
+	fn parses_grantees() {
+		Grantee::parse_list("members, role:mod, action:scores/submit")
+			.unwrap()
+			.xpect_eq(vec![
+				Grantee::Members,
+				Grantee::Role("mod".into()),
+				Grantee::Action(fwd_path!("scores/submit")),
+			]);
+		Grantee::parse("everyone")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("no grantee");
+		Grantee::parse_list(" , ")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("grants no one");
+	}
+
+	#[crate::test]
+	fn parses_key_kinds() {
+		for text in ["any", "tid", "literal:self"] {
+			RecordKeyKind::parse(text)
+				.unwrap()
+				.to_string()
+				.xpect_eq(text);
+		}
+		RecordKeyKind::parse("uuid").unwrap_err();
+	}
+}

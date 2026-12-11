@@ -441,6 +441,7 @@ impl PackageReleaser {
 					)
 					.await?;
 			}
+			Self::converge_lexicons(&public, &body, &mut writes).await?;
 			let value = entry.value.clone();
 			// created and never put, as in the space
 			if let Some(published) = public
@@ -486,6 +487,43 @@ impl PackageReleaser {
 			}
 			.xok()
 		})
+	}
+
+	/// Converge the lexicon of each collection the release declares into
+	/// `public`, one `com.atproto.lexicon.schema` record at its id, so a
+	/// stranger reading a record of it resolves its `$type`. A collection
+	/// another package defined is its publisher's, and touched nowhere here.
+	async fn converge_lexicons(
+		public: &Pds,
+		body: &EntityBodyRecord,
+		writes: &mut ConvergeReport,
+	) -> Result {
+		let lexicons = body
+			.try_get::<Collections>()?
+			.unwrap_or_default()
+			.lexicons()?;
+		let wanted = lexicons
+			.docs()
+			.map(LexiconDoc::rkeyed)
+			.collect::<Result<Vec<_>>>()?;
+		if wanted.is_empty() {
+			return OK;
+		}
+		let ids = wanted
+			.iter()
+			.map(|doc| doc.id.clone())
+			.collect::<HashSet<_>>();
+		let report = public
+			.converge(
+				wanted,
+				&Converge::default()
+					.with_scope(move |doc: &LexiconDoc| ids.contains(&doc.id)),
+			)
+			.await?;
+		writes.created.extend(report.created);
+		writes.updated.extend(report.updated);
+		writes.unchanged.extend(report.unchanged);
+		OK
 	}
 
 	/// The record at `strong_ref` in `repo`, refused when missing or when its
@@ -1304,7 +1342,7 @@ mod test {
 	/// Every record a compile, a release and a publish as home write, in the
 	/// package's space and its account's public repo, reads by beet's own
 	/// lexicons: each component an export, a runtime, a path dependency, a
-	/// schema, an import or a load set reaches.
+	/// schema, an import, a load set or a collection reaches.
 	#[beet_core::test]
 	async fn every_record_reads_by_beets_lexicons() {
 		let source = source(&[
@@ -1316,6 +1354,11 @@ mod test {
 	<Export name="." path="pages/Card.bsx"/>
 </Package>
 <main {Route{path:"/"}}>
+	<Collection name="org.beet.beetmania.visit" owner="package" key="tid" read="anyone" create="signed-in">
+		<StringField name="page" set="action:visits/create"/>
+		<CounterField name="count" increment="anyone"/>
+	</Collection>
+	<Collection name="app.bsky.actor.profile" from="public"/>
 	<Instance document="./pages/Card" props={{title:"One"}}/>
 	<Instance document="pages/About.bsx" {LoadRoot}/>
 </main>"#,

@@ -83,7 +83,9 @@
 //!   user sets over the default is stored by the record's place, read back on
 //!   the next build (a reload, a restart); in a
 //!   list's row template, which has no place, one no record reaches is
-//!   refused at compile
+//!   refused at compile. A `{Record{id:"<collection>/<key>"}}` names a record
+//!   of a collection the entry declares (`<Collection>`), a bare collection
+//!   its `self` record, and a row of `bx:for="$collection:<name>"` its own
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
 //! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the
@@ -148,6 +150,9 @@
 //!                                    with the children wrapped in a <template>,
 //!                                    a value starting `$` the binding itself
 //!                                    (bx:for="$prop" iterates a list root)
+//! bx:for="$collection:org.beet.beetmania.todo"
+//!                                    {CollectionRows{collection:"org.beet.beetmania.todo"}},
+//!                                    each row its own record of the collection
 //! bx:style="decls"                   {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                    <script {RunScript}>
 //! <script bx:event="click">          <script {OnEvent{event:"click"}}>

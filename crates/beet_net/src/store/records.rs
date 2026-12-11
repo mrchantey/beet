@@ -25,6 +25,12 @@ use serde::Serialize;
 /// ([`Rkey::digest`]), its body `{ target, set }`: what the user set over the
 /// default its scene declares.
 ///
+/// A seeded collection ([`CollectionDecl::seed`]) reads its seed's records
+/// through while a layer holds none of its own and no mark that it was
+/// seeded, so nothing is written by a read; the first write copies every
+/// seed record it does not itself write and the mark ([`SeededMark`]) in the
+/// same apply, and from then on the seed is never read there again.
+///
 /// ```html
 /// <LocalStorageStore store_name="user" {(JsonTableStore, UserTableStore)}/>
 /// <Router>..</Router>
@@ -35,8 +41,51 @@ pub struct Records {
 	user: Layer,
 	/// The package's records.
 	package: Layer,
-	/// Who owns each named collection, as its declaration says.
-	collections: HashMap<Nsid, Owner>,
+	/// Each named collection's owner and seed, as its declaration says.
+	collections: HashMap<Nsid, Declared>,
+}
+
+/// What [`Records`] knows of one declared collection.
+#[derive(Debug, Clone)]
+struct Declared {
+	owner: Owner,
+	seed: Option<Seed>,
+}
+
+/// A collection's first records, read from its seed file: read through
+/// until a layer's first write copies them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seed {
+	/// Each record by key, in key order.
+	records: Vec<(Rkey, Value)>,
+	/// The seed file's content id, the mark's proof of what was copied.
+	cid: SmolStr,
+}
+
+impl Seed {
+	/// The seed `value` holds, a map of record key to record, from the file
+	/// whose content id is `cid`.
+	///
+	/// ## Errors
+	/// Errors when `value` is no map, or a key no record key.
+	pub fn new(cid: impl Into<SmolStr>, value: Value) -> Result<Self> {
+		let Value::Map(map) = value else {
+			bevybail!("a seed is a map of record key to record");
+		};
+		let mut records = map
+			.into_iter()
+			.map(|(key, record)| Rkey::parse(&key).map(|key| (key, record)))
+			.collect::<Result<Vec<_>>>()?;
+		records.sort_by(|(a, _), (b, _)| a.cmp(b));
+		Self {
+			records,
+			cid: cid.into(),
+		}
+		.xok()
+	}
+
+	/// Each record by key.
+	pub fn records(&self) -> &[(Rkey, Value)] { &self.records }
 }
 
 /// Where one [`Owner`]'s records live.
@@ -79,8 +128,23 @@ impl Records {
 
 	/// These records with the named `collection` declared `owner`'s.
 	pub fn with_collection(mut self, collection: Nsid, owner: Owner) -> Self {
-		self.collections.insert(collection, owner);
+		self.collections
+			.insert(collection, Declared { owner, seed: None });
 		self
+	}
+
+	/// These records with the declared `collection` seeded by `seed`.
+	///
+	/// ## Errors
+	/// Errors when nothing declares the collection.
+	pub fn with_seed(mut self, collection: &Nsid, seed: Seed) -> Result<Self> {
+		self.collections
+			.get_mut(collection)
+			.ok_or_else(|| {
+				bevyhow!("`{collection}` is seeded, and nothing declares it")
+			})?
+			.seed = Some(seed);
+		self.xok()
 	}
 
 	/// Whether `other` keeps the user's records in this very store.
@@ -96,14 +160,16 @@ impl Records {
 	pub fn owner(&self, id: &RecordId) -> Result<Owner> {
 		match id {
 			RecordId::Inline { .. } => Owner::User.xok(),
-			RecordId::Named { collection, .. } => {
-				self.collections.get(collection).copied().ok_or_else(|| {
+			RecordId::Named { collection, .. } => self
+				.collections
+				.get(collection)
+				.map(|declared| declared.owner)
+				.ok_or_else(|| {
 					bevyhow!(
 						"the record `{id}` is of `{collection}`, a collection \
 						 nothing declares"
 					)
-				})
-			}
+				}),
 		}
 	}
 
@@ -119,8 +185,18 @@ impl Records {
 	/// record itself.
 	pub async fn stored(&self, id: &RecordId) -> Result<Option<Value>> {
 		let (table, key) = Self::row(id);
-		let Some(row) = self.store(id)?.get(table.as_str(), key).await? else {
-			return Ok(None);
+		let Some(row) =
+			self.store(id)?.get(table.as_str(), key.clone()).await?
+		else {
+			return match self.reading_seed(&table).await? {
+				Some(seed) => seed
+					.records
+					.iter()
+					.find(|(seeded, _)| *seeded == key)
+					.map(|(_, record)| record.clone())
+					.xok(),
+				None => Ok(None),
+			};
 		};
 		let value =
 			AtprotoValue::from_wire(row.into_row().into_json_form())?.decode();
@@ -179,9 +255,58 @@ impl Records {
 			}
 			match page.cursor {
 				Some(cursor) => scan.cursor = Some(cursor),
-				None => return records.xok(),
+				None => break,
 			}
 		}
+		if records.is_empty()
+			&& let Some(seed) = self.reading_seed(collection).await?
+		{
+			return seed.records.clone().xok();
+		}
+		records.xok()
+	}
+
+	/// The seed of `collection` where its layer still reads it through:
+	/// declared, the layer holding no record of the collection and no mark.
+	async fn reading_seed(&self, collection: &Nsid) -> Result<Option<&Seed>> {
+		let Some(seed) = self
+			.collections
+			.get(collection)
+			.and_then(|declared| declared.seed.as_ref())
+		else {
+			return Ok(None);
+		};
+		let store =
+			self.store(&RecordId::named(collection.clone(), Rkey::SELF))?;
+		match Self::is_seeded(store, collection).await? {
+			true => Ok(None),
+			false => Ok(Some(seed)),
+		}
+	}
+
+	/// Whether `store` holds a record of `collection` or its seed's mark, so
+	/// the seed is never read there.
+	async fn is_seeded(store: &TableStore, collection: &Nsid) -> Result<bool> {
+		if store
+			.get(SeededMark::COLLECTION.as_str(), Self::mark_key(collection)?)
+			.await?
+			.is_some()
+		{
+			return Ok(true);
+		}
+		let first = store
+			.scan(collection.as_str(), Scan {
+				limit: Some(1),
+				..default()
+			})
+			.await?;
+		Ok(!first.rows.is_empty())
+	}
+
+	/// The key of `collection`'s mark, its name, an NSID being a legal
+	/// record key.
+	fn mark_key(collection: &Nsid) -> Result<Rkey> {
+		Rkey::parse(collection.as_str())
 	}
 
 	/// Every inline record stored in the user's layer, by its name.
@@ -237,7 +362,71 @@ impl Records {
 			}
 			table_writes.push(Self::table_write(write)?);
 		}
-		self.store(&first)?.apply(table_writes).await
+		let store = self.store(&first)?;
+		let written = table_writes
+			.iter()
+			.map(|write| {
+				(
+					write.table().name.clone(),
+					SmolStr::from(write.key().as_str()),
+				)
+			})
+			.collect::<Vec<_>>();
+		table_writes.extend(self.seed_writes(store, &written).await?);
+		store.apply(table_writes).await
+	}
+
+	/// The writes copying each seed whose collection `written` writes for
+	/// the first time in `store`: every seed record it does not itself
+	/// write, and the mark.
+	async fn seed_writes(
+		&self,
+		store: &TableStore,
+		written: &[(SmolStr, SmolStr)],
+	) -> Result<Vec<TableWrite>> {
+		let mut writes = Vec::new();
+		let tables = written
+			.iter()
+			.map(|(table, _)| table.clone())
+			.collect::<BTreeSet<_>>();
+		for table in tables {
+			let Ok(collection) = Nsid::parse(&table) else {
+				continue;
+			};
+			let Some(seed) = self
+				.collections
+				.get(&collection)
+				.and_then(|declared| declared.seed.as_ref())
+			else {
+				continue;
+			};
+			if Self::is_seeded(store, &collection).await? {
+				continue;
+			}
+			for (key, record) in seed.records.iter().filter(|(key, _)| {
+				!written.iter().any(|(written_table, written_key)| {
+					*written_table == table && written_key == key.as_str()
+				})
+			}) {
+				writes.push(Self::table_write(LayerWrite::Put(
+					RecordId::named(collection.clone(), key.clone()),
+					record.clone(),
+				))?);
+			}
+			let mark =
+				AtprotoValue::try_from(Value::from_serde(&SeededMark {
+					seed: seed.cid.clone(),
+				})?)?
+				.into_record(&SeededMark::COLLECTION)?
+				.into_wire()
+				.xmap(Row::from_value)?;
+			writes.push(TableWrite::Put {
+				table: SeededMark::COLLECTION.as_str().into(),
+				row: StoredRow::new(Self::mark_key(&collection)?, mark)?,
+				precondition: Precondition::Any,
+			});
+		}
+		writes.xok()
 	}
 
 	/// The table and key `id` is a row at.
@@ -473,8 +662,8 @@ mod test {
 	/// by name.
 	#[beet_core::test]
 	async fn routes_a_named_record_by_owner() {
-		let visits = Nsid::parse("org.beet.site.visits").unwrap();
-		let todos = Nsid::parse("org.beet.todos.item").unwrap();
+		let visits = Nsid::parse("org.beet.beetmania.visits").unwrap();
+		let todos = Nsid::parse("org.beet.beetmania.todo").unwrap();
 		let records = records()
 			.with_collection(visits.clone(), Owner::Package)
 			.with_collection(todos.clone(), Owner::User);
@@ -495,7 +684,7 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("org.beet.site.visits/self")
+			.xpect_contains("org.beet.beetmania.visits/self")
 			.xpect_contains("no store");
 		records
 			.put(
@@ -554,15 +743,124 @@ mod test {
 			.unwrap()
 			.xpect_eq(value!({ "count": 2 }));
 
-		let visits = Nsid::parse("org.beet.site.visits").unwrap();
+		let visits = Nsid::parse("org.beet.beetmania.visits").unwrap();
 		records
 			.with_collection(visits.clone(), Owner::Package)
 			.get(&RecordId::named(visits, Rkey::SELF), value!({}))
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("org.beet.site.visits/self")
+			.xpect_contains("org.beet.beetmania.visits/self")
 			.xpect_contains("`PackageTableStore`");
+	}
+
+	fn todos() -> Nsid { Nsid::parse("org.beet.beetmania.todo").unwrap() }
+
+	fn seed(title: &str) -> Seed {
+		Seed::new(
+			"bafyseed",
+			value!({ "3lf2a7kq3xc2a": { "title": title, "done": false } }),
+		)
+		.unwrap()
+	}
+
+	fn seeded(store: &TableStore, title: &str) -> Records {
+		Records::user(store.clone())
+			.with_collection(todos(), Owner::User)
+			.with_seed(&todos(), seed(title))
+			.unwrap()
+	}
+
+	fn todo(key: &str) -> RecordId {
+		RecordId::named(todos(), Rkey::parse(key).unwrap())
+	}
+
+	/// A seed is read through before any write, writing nothing; the first
+	/// write copies it once with the mark, after which an author's changed
+	/// seed reaches a layer never written and not one written, and a
+	/// collection emptied stays empty.
+	#[beet_core::test]
+	async fn reads_a_seed_through_until_the_first_write() {
+		let (written, never) = (tables(), tables());
+		let records = seeded(&written, "plant");
+		records.list(&todos()).await.unwrap().len().xpect_eq(1);
+		records
+			.stored(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "plant", "done": false })));
+		written
+			.scan("org.beet.beetmania.todo", default())
+			.await
+			.unwrap()
+			.rows
+			.xpect_empty();
+
+		records
+			.put(
+				&todo("3lf2a7kq3xd3b"),
+				value!({ "title": "water", "done": false }),
+			)
+			.await
+			.unwrap();
+		written
+			.get(
+				"org.beet.core.seeded",
+				Rkey::parse("org.beet.beetmania.todo").unwrap(),
+			)
+			.await
+			.unwrap()
+			.xpect_some();
+		records.list(&todos()).await.unwrap().len().xpect_eq(2);
+
+		// the author renames the seed's todo
+		seeded(&written, "harvest")
+			.stored(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "plant", "done": false })));
+		seeded(&never, "harvest")
+			.stored(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.xpect_eq(Some(value!({ "title": "harvest", "done": false })));
+
+		for (key, _) in records.list(&todos()).await.unwrap() {
+			records
+				.remove(&RecordId::named(todos(), key))
+				.await
+				.unwrap();
+		}
+		records.list(&todos()).await.unwrap().xpect_empty();
+	}
+
+	/// A first write removing a seed record copies the others alone.
+	#[beet_core::test]
+	async fn a_first_remove_copies_the_rest() {
+		let store = tables();
+		let records = Records::user(store.clone())
+			.with_collection(todos(), Owner::User)
+			.with_seed(
+				&todos(),
+				Seed::new(
+					"bafyseed",
+					value!({
+						"3lf2a7kq3xc2a": { "title": "plant" },
+						"3lf2a7kq3xd3b": { "title": "water" }
+					}),
+				)
+				.unwrap(),
+			)
+			.unwrap();
+		records.remove(&todo("3lf2a7kq3xc2a")).await.unwrap();
+		records
+			.list(&todos())
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|(key, _)| key.to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec!["3lf2a7kq3xd3b".to_string()]);
 	}
 
 	/// A package designating its own tables alone keeps its users' records

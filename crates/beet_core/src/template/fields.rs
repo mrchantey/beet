@@ -36,6 +36,21 @@
 //! a field reads that value, so a new field never strands what was written
 //! before it. `required` says an instance must pass the field, checked against what
 //! the instance wrote, and never against stored data.
+//!
+//! ## In a collection
+//!
+//! A [`Collection`]'s named fields are its record's schema, and each takes
+//! the grant saying who may set it, its collection's `set` where unwritten. A
+//! [`CounterField`] is set by no one, its grants `increment` and `decrement`,
+//! so a count is only ever moved. A grant anywhere else is refused.
+//!
+//! ```html
+//! <Collection name="org.beet.beetmania.recipe" owner="package" set="author">
+//! 	<StringField name="title"/>
+//! 	<StringField name="note" set="members"/>
+//! 	<CounterField name="likes" increment="signed-in"/>
+//! </Collection>
+//! ```
 use crate::prelude::*;
 
 /// The parts every field component shares, then its kind's own.
@@ -64,6 +79,9 @@ macro_rules! field_component {
 			pub nullable: bool,
 			/// When a control's edit of it lands.
 			pub write: Option<WritePolicy>,
+			/// Who may set it, in a [`Collection`], its collection's `set`
+			/// where unwritten; refused anywhere else.
+			pub set: Option<SmolStr>,
 			$($(#[$field_meta])* pub $field: $ty,)*
 		}
 
@@ -79,6 +97,8 @@ macro_rules! field_component {
 					required: self.required,
 					nullable: self.nullable,
 					write: self.write,
+					set: self.set.clone(),
+					counter: None,
 				}
 			}
 		}
@@ -191,6 +211,39 @@ number_field! {
 	/// A number with a fraction.
 	F64Field: f64 => |field: &F64Field| {
 		ValueSchema::F64(F64Schema::bounded(field.min, field.max, field.step))
+	}
+}
+
+field_component! {
+	/// A counter, a whole number a [`Collection`]'s record changes by
+	/// `increment` and `decrement` alone, so two concurrent changes both hold
+	/// where two sets would lose one. It takes no `set`, and an ungranted
+	/// verb is `nobody`'s.
+	CounterField {
+		/// The value an instance omitting it reads, 0 where unwritten.
+		default: Option<i64>,
+		/// Who may add to it.
+		increment: Option<SmolStr>,
+		/// Who may take from it.
+		decrement: Option<SmolStr>,
+	}
+}
+
+impl DeclaresField for CounterField {
+	fn decl(&self) -> FieldDecl {
+		FieldDecl {
+			common: FieldCommon {
+				counter: Some(CounterGrants {
+					increment: self.increment.clone(),
+					decrement: self.decrement.clone(),
+				}),
+				..self.common()
+			},
+			kind: FieldKind::Scalar {
+				schema: ValueSchema::I64(default()),
+				default: self.default.map(Value::from),
+			},
+		}
 	}
 }
 
@@ -414,6 +467,19 @@ pub(crate) struct FieldCommon {
 	pub required: bool,
 	pub nullable: bool,
 	pub write: Option<WritePolicy>,
+	/// Who may set it, in a collection.
+	pub set: Option<SmolStr>,
+	/// A [`CounterField`]'s own verbs, `None` for any other field.
+	pub counter: Option<CounterGrants>,
+}
+
+/// A [`CounterField`]'s verbs as authored.
+// read by the field fold, which needs serde
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
+#[derive(Debug, Clone)]
+pub(crate) struct CounterGrants {
+	pub increment: Option<SmolStr>,
+	pub decrement: Option<SmolStr>,
 }
 
 /// One field component, read as the hoist folds it.
@@ -468,6 +534,7 @@ macro_rules! field_components {
 			I16Field,
 			I32Field,
 			I64Field,
+			CounterField,
 			F64Field,
 			StringField,
 			BoolField,

@@ -274,7 +274,7 @@ mod test {
 			max_items: None,
 			unique: false,
 		});
-		let document = TypedDocument::new(
+		let document = SeedDocument::new(
 			rows,
 			value!([{ "label": "milk" }, { "label": "eggs" }]),
 		);

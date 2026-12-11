@@ -15,7 +15,7 @@
 //!    package was read from reads it again, relinks it, so every
 //!    [`RoutesDir`](https://docs.rs/beet_router) and lister reads the new
 //!    metadata, and reloads every live instance of a document whose scene changed,
-//!    or which references a changed plain file (a stylesheet, a data file),
+//!    or which references a changed plain file (a stylesheet, a seed),
 //!    outermost first, so an instance nested in another goes with it
 //!    ([`Activation::reload`]). A document referenced any other way than by an
 //!    [`Instance`] (a layout) is read through its prefab by whatever uses it,
@@ -378,7 +378,7 @@ async fn reload_package(
 		}
 	}
 	// a changed document the located index holds loads again, a schema-only
-	// one nothing instantiates among them, so a data document validating
+	// one nothing instantiates among them, so a seed validating
 	// against it follows the change
 	let own = relinked.key();
 	let located = {

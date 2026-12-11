@@ -155,6 +155,82 @@ pub enum LexiconSchema {
 	},
 }
 
+impl LexiconDoc {
+	/// The schema of the record this lexicon's `main` declares, its fields
+	/// read back from the protocol's types: what a collection another
+	/// package or app defined holds. A reference within this lexicon is
+	/// followed, one beyond it, a union and an `unknown` holding any value.
+	///
+	/// ## Errors
+	/// Errors when `main` declares no record.
+	pub fn record_schema(&self) -> Result<ValueSchema> {
+		match self.defs.get(Self::MAIN) {
+			Some(LexiconSchema::Record { record, .. }) => {
+				self.value_schema(record, 0).xok()
+			}
+			_ => bevybail!("the lexicon `{}` declares no record", self.id),
+		}
+	}
+
+	/// `schema` as a [`ValueSchema`], `depth` bounding the references
+	/// followed so a recursive def terminates.
+	fn value_schema(
+		&self,
+		schema: &LexiconSchema,
+		depth: usize,
+	) -> ValueSchema {
+		match schema {
+			LexiconSchema::Object(object) => {
+				ValueSchema::Struct(StructSchema {
+					name: None,
+					description: object.description.clone(),
+					allow_additional: true,
+					fields: object
+						.properties
+						.iter()
+						.map(|(key, property)| {
+							let mut schema = self.value_schema(property, depth);
+							if object.nullable.contains(key) {
+								schema =
+									ValueSchema::Optional(Box::new(schema));
+							}
+							let field =
+								NamedFieldSchema::new(key.clone(), schema);
+							match object.required.contains(key) {
+								true => field,
+								false => field.optional(),
+							}
+						})
+						.collect(),
+				})
+			}
+			LexiconSchema::Null => ValueSchema::Null,
+			LexiconSchema::Boolean => ValueSchema::Bool(default()),
+			LexiconSchema::Integer { minimum, maximum } => {
+				ValueSchema::I64(I64Schema::bounded(*minimum, *maximum, None))
+			}
+			LexiconSchema::String { .. } => ValueSchema::String(default()),
+			LexiconSchema::Bytes => ValueSchema::Bytes(default()),
+			LexiconSchema::Array { items } => ValueSchema::List(ListSchema {
+				item: Box::new(self.value_schema(items, depth)),
+				..default()
+			}),
+			LexiconSchema::Ref { r#ref } if depth < 16 => {
+				let local = r#ref.strip_prefix('#').or_else(|| {
+					r#ref
+						.strip_prefix(self.id.as_str())
+						.and_then(|rest| rest.strip_prefix('#'))
+				});
+				match local.and_then(|name| self.defs.get(name)) {
+					Some(def) => self.value_schema(def, depth + 1),
+					None => ValueSchema::Any,
+				}
+			}
+			_ => ValueSchema::Any,
+		}
+	}
+}
+
 impl LexiconSchema {
 	/// The most characters a space type's `title` may hold.
 	pub const SPACE_TITLE_MAX: usize = 64;

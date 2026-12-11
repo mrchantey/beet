@@ -1,5 +1,5 @@
-//! [`LayeredRecord`]: an inline record named by its place in the scene and
-//! kept through [`Records`] under that name.
+//! [`LayeredRecord`]: a record kept through [`Records`], an inline one
+//! named by its place in the scene.
 use super::scene_target::PlaceState;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -18,8 +18,11 @@ use beet_net::prelude::*;
 /// An edit outlives the page it was made on ([`RecordWrites`]).
 ///
 /// A [`Record`] its scene did not author, one with no place and one whose
-/// user's records are kept in memory stay on their entity, gone with it, and
-/// a seed's is its file's to keep ([`DocumentBlob`]).
+/// user's records are kept in memory stay on their entity, gone with it.
+///
+/// A named record ([`RecordId::Named`]) is kept the same way, what is stored
+/// being the whole record rather than what was set over its default, since
+/// it is a record of its collection anyone reads (`NamedRecords`).
 #[derive(Debug, Component)]
 pub struct LayeredRecord {
 	/// The layers it is kept in.
@@ -36,12 +39,30 @@ impl LayeredRecord {
 	/// stored before it, what the user set meanwhile kept over what is read.
 	pub fn is_loaded(&self) -> bool { self.loaded }
 
+	/// A named record kept in `records`, its stored value not read yet.
+	pub(super) fn named(records: Records) -> Self {
+		Self {
+			records,
+			loaded: false,
+			stored: None,
+		}
+	}
+
+	/// What `record` stores over `default`: an inline record what was set
+	/// over it, a named one the whole record.
+	fn written(record: &Record, default: &Value) -> Option<Value> {
+		match record.id {
+			Some(RecordId::Named { .. }) => Some(record.value.clone()),
+			_ => record.value.diff(default),
+		}
+	}
+
 	/// Place every inline record a scene authored that landed since the last
 	/// run, the build that made it having recorded its key map by now.
 	pub(crate) fn place_added(
 		added: Populated<
 			(Entity, &Record),
-			(Added<Record>, With<AuthoredRecord>, Without<DocumentBlob>),
+			(Added<Record>, With<AuthoredRecord>),
 		>,
 		mut commands: Commands,
 	) {
@@ -101,7 +122,7 @@ impl LayeredRecord {
 
 	/// Lay `stored` over the default, and over both what the user set since
 	/// the record was built.
-	fn load(
+	pub(super) fn load(
 		world: &mut World,
 		entity: Entity,
 		id: &RecordId,
@@ -121,17 +142,22 @@ impl LayeredRecord {
 			.unwrap_or_default()
 			.0;
 		let mut entity = world.entity_mut(entity);
+		let mut written = stored;
 		if let Some(mut record) = entity.get_mut::<Record>() {
 			let set = record.value.diff(&default);
 			let mut value = default;
-			for over in stored.iter().cloned().chain(set) {
+			for over in written.iter().cloned().chain(set) {
 				value.merge(over);
 			}
 			record.value = value;
+			// a named record stores itself whole, so reading one is no write
+			if !id.is_inline() {
+				written = Some(record.value.clone());
+			}
 		}
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
-			layered.stored = stored;
+			layered.stored = written;
 		}
 	}
 
@@ -148,7 +174,7 @@ impl LayeredRecord {
 			let Some(id) = record.id.clone() else {
 				continue;
 			};
-			let set = record.value.diff(&default.0);
+			let set = Self::written(record, &default.0);
 			if !layered.loaded || set == layered.stored {
 				continue;
 			}
@@ -354,7 +380,7 @@ impl RecordOrphans {
 }
 
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
-mod test {
+pub(super) mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
@@ -364,7 +390,7 @@ mod test {
 
 	/// A user's device, their records kept across boots.
 	#[derive(Clone, Default)]
-	struct Device(InMemoryTableStore);
+	pub(in crate::instance) struct Device(pub InMemoryTableStore);
 
 	impl Device {
 		/// Every inline record stored on the device.
@@ -383,7 +409,7 @@ mod test {
 
 	/// `documents` booted as [`unsettled`] boots them, then settled until
 	/// every record has loaded.
-	async fn try_boot(
+	pub(in crate::instance) async fn try_boot(
 		documents: &[(&str, &str)],
 		launch: impl Bundle,
 	) -> Result<World> {
@@ -394,13 +420,18 @@ mod test {
 
 	/// `documents` compiled and their entry, `main.bsx`, booted onto a root
 	/// carrying `launch`, nothing run since.
-	async fn unsettled(
+	pub(in crate::instance) async fn unsettled(
 		documents: &[(&str, &str)],
 		launch: impl Bundle,
 	) -> Result<World> {
-		let mut world =
-			(AsyncPlugin, RecordPlugin, StorePlugin, SceneStorePlugin)
-				.into_world();
+		let mut world = (
+			AsyncPlugin,
+			RecordPlugin,
+			StorePlugin,
+			SceneStorePlugin,
+			AtprotoPlugin,
+		)
+			.into_world();
 		RaisedErrors::record(&mut world);
 		let source = BlobStore::temp();
 		for (path, text) in documents {
@@ -427,13 +458,16 @@ mod test {
 	}
 
 	/// `documents` booted on `device`.
-	async fn boot(documents: &[(&str, &str)], device: &Device) -> World {
+	pub(in crate::instance) async fn boot(
+		documents: &[(&str, &str)],
+		device: &Device,
+	) -> World {
 		try_boot(documents, (UserTableStore, device.0.clone()))
 			.await
 			.unwrap()
 	}
 
-	async fn settle(world: &mut World) {
+	pub(in crate::instance) async fn settle(world: &mut World) {
 		for _ in 0..4 {
 			AsyncRunner::settle_async_tasks(world).await;
 			world.update_local();
@@ -670,6 +704,37 @@ mod test {
 			.collect::<Vec<_>>()
 			.xpect_eq(vec![value!({ "count": 5 })]);
 		device.stored().await.xpect_eq(vec![FIRST.to_string()]);
+	}
+
+	/// An entry whose one root is an instance holds two activations, the
+	/// entry's on the launch root and the instance's beneath it, so a reload
+	/// finds the entry, and the instance's inline record is named by its
+	/// place in the entry and read back across a restart.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_entry_rooted_in_an_instance_activates_twice() {
+		const PLACED: &str = "main.bsx#0>0/org.beet.core#value";
+		let device = Device::default();
+		let documents = [
+			("Counter.bsx", COUNTER),
+			("main.bsx", r#"<Instance document="./Counter"/>"#),
+		];
+		let mut world = boot(&documents, &device).await;
+		let mut activations = world
+			.query_once::<&Activation>()
+			.into_iter()
+			.map(|activation| (activation.path.to_string(), activation.entry))
+			.collect::<Vec<_>>();
+		activations.sort();
+		activations.xpect_eq(vec![
+			("Counter.bsx".to_string(), false),
+			("main.bsx".to_string(), true),
+		]);
+		counts(&mut world).xpect_eq(vec![(PLACED.into(), 0)]);
+		set_count(&mut world, PLACED, 4).await;
+		device.stored().await.xpect_eq(vec![PLACED.to_string()]);
+
+		let mut world = boot(&documents, &device).await;
+		counts(&mut world).xpect_eq(vec![(PLACED.into(), 4)]);
 	}
 
 	/// An instance with a record of its own keeps it from the content passed

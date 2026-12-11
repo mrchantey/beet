@@ -40,8 +40,7 @@ impl Plugin for TemplatePlugin {
 			// than by a renderer, so a page forked into a scene keeps its
 			// elements and attributes whichever binary dumps it
 			.register_type::<Element>()
-			// a text node, and the whole of a plain text or foreign data
-			// document
+			// a text node, and the whole of a plain text or foreign document
 			.register_type::<Value>()
 			// a script, and the event a `bx:on<event>` handler answers
 			.register_type::<RunScript>()
@@ -84,6 +83,8 @@ impl Plugin for TemplatePlugin {
 			.register_type::<PackageIgnore>()
 			.register_type::<DerivedDir>()
 			.register_type::<DerivedDirs>()
+			.register_type::<Collection>()
+			.register_type::<Collections>()
 			.register_type::<MissingDerivedFiles>()
 			.register_type::<CompileWarnings>()
 			.register_type::<CompileWarning>()

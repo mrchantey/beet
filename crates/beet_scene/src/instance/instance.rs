@@ -59,6 +59,8 @@ pub struct Activation {
 	/// An entry's launch: the components its root carried before the entry
 	/// built onto it, which a reload stands a fresh root up with.
 	pub(crate) launch: Vec<ComponentId>,
+	/// Whether this is the entry's, its site the root its launch spawned.
+	pub(crate) entry: bool,
 }
 
 /// What a page activated per request keeps of its scene, on its root: the
@@ -166,6 +168,7 @@ impl Activation {
 					author,
 					defaulted: default(),
 					launch: default(),
+					entry: false,
 				});
 				return root.xok();
 			}
@@ -178,6 +181,7 @@ impl Activation {
 		Self::build(world, site, root, instance, prefab, author, Recorded {
 			defaulted,
 			launch: default(),
+			entry: false,
 		})?;
 		root.xok()
 	}
@@ -289,6 +293,11 @@ impl Activation {
 	/// than on a child, so the root a launch hands back is the entry's, and,
 	/// an instance of no other document, it takes no props and no slots.
 	///
+	/// An entry whose one root is itself an [`Instance`] builds onto a child
+	/// of `root` instead, so the entry's activation and the instance's are
+	/// two, each on an entity of its own, and what the instance builds is
+	/// placed by the instance's key in the entry, as a nested one is.
+	///
 	/// ## Errors
 	/// Errors when the document does not build.
 	pub fn activate_entry(
@@ -298,8 +307,18 @@ impl Activation {
 	) -> Result {
 		let instance = Instance::new(prefab.path());
 		let launch = world.entity(root).archetype().components().to_vec();
-		Self::build(world, root, root, instance, prefab, None, Recorded {
+		let target = match prefab
+			.body()
+			.entities
+			.get(&EntityKey::ROOT)
+			.is_some_and(|body| body.key_of::<Instance>().is_some())
+		{
+			true => world.spawn(ChildOf(root)).id(),
+			false => root,
+		};
+		Self::build(world, root, target, instance, prefab, None, Recorded {
 			launch,
+			entry: true,
 			..default()
 		})
 	}
@@ -318,7 +337,7 @@ impl Activation {
 		root: Entity,
 		prefab: &InstancePrefab,
 	) -> Result {
-		let keys = Self::build_scoped(world, root, root, prefab)?;
+		let keys = Self::build_scoped(world, root, root, prefab, true)?;
 		world.entity_mut(root).insert(TransientScene {
 			path: prefab.path().clone(),
 			keys,
@@ -349,8 +368,10 @@ impl Activation {
 			author,
 			defaulted: recorded.defaulted,
 			launch: recorded.launch,
+			entry: recorded.entry,
 		});
-		let keys = Self::build_scoped(world, site, root, prefab)?;
+		let unused = site == root || recorded.entry;
+		let keys = Self::build_scoped(world, site, root, prefab, unused)?;
 		if let Some(mut activation) = world.get_mut::<Activation>(site) {
 			activation.keys = keys;
 		}
@@ -412,18 +433,18 @@ impl Activation {
 	}
 
 	/// Build `prefab` onto `root` with `site` the author of every instance within,
-	/// answering its key map.
+	/// answering its key map. `unused` says no instance passes it props, an
+	/// entry or a page, so it completes from none.
 	fn build_scoped(
 		world: &mut World,
 		site: Entity,
 		root: Entity,
 		prefab: &InstancePrefab,
+		unused: bool,
 	) -> Result<TemplateEntityMap> {
 		// pruned to this binary as it links
 		let template = prefab.reflect(world)?;
-		// only a document no instance passes props to completes from none: an
-		// entry or a page builds onto the root it is used at
-		let unused = match site == root {
+		let unused = match unused {
 			true => Self::unused_props(world, prefab),
 			false => None,
 		};
@@ -465,6 +486,8 @@ impl Activation {
 struct Recorded {
 	defaulted: Vec<FieldPath>,
 	launch: Vec<ComponentId>,
+	/// Whether it is the entry's.
+	entry: bool,
 }
 
 /// A document activated as a build of its own: an instance whose clone is the
@@ -1177,7 +1200,7 @@ pub(crate) mod test {
 		);
 	}
 
-	/// A data document naming a schema-only document as its schema validates
+	/// A seed naming a schema-only document as its schema validates
 	/// against that document's fields, though nothing instantiates it: its
 	/// scene's set loads, landing its schema in the by-location index.
 	#[beet_core::test]

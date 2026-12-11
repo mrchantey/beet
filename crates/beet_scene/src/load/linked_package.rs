@@ -775,12 +775,12 @@ impl LinkedPackage {
 	}
 }
 
-/// Observer: load the set of each document a data document names as its
+/// Observer: load the set of each document a seed names as its
 /// schema ([`SchemaRef::Document`]) where the linked package above names it
 /// and its record has not landed, so its [`DocumentSchema`] reaches the
 /// by-location index as any landed scene's do: a schema-only document no instance
-/// instantiates is still a shape a data document validates against. The
-/// load parks on the data document's [`TemplatePending`] from the moment its
+/// instantiates is still a shape a seed validates against. The
+/// load parks on the seed's [`TemplatePending`] from the moment its
 /// schema lands until every one has, so a surface paints it resolved, as a
 /// server rendered it.
 pub(crate) fn load_located_scenes(

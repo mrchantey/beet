@@ -5,8 +5,8 @@ use beet_net::prelude::*;
 
 /// The stores an acceptance suite boots an on-disk example from.
 ///
-/// An example that writes (a `<DocumentBlob>`'s state, a scene editor's edit
-/// into the compiled form) writes beside its sources, so a suite over its
+/// An example that writes (its user tables, a schema commit's seed, a scene
+/// editor's edit into the compiled form) writes beside its sources, so a suite over its
 /// on-disk directory would read what a real session left behind and rewrite
 /// it. [`seeded`](Self::seeded) copies the entry and the documents it names
 /// into memory instead, keeping every case a first boot over the authored
@@ -40,7 +40,7 @@ impl ExampleStore {
 	/// the data names, by name or by document, defers to a wildcard, while a
 	/// schema document's own declaration resolves through the intrinsic
 	/// meta-schema.
-	pub async fn document(store: &BlobStore, path: &str) -> TypedDocument {
+	pub async fn document(store: &BlobStore, path: &str) -> SeedDocument {
 		let registry = SchemaRegistry::default();
 		store
 			.get_document(

@@ -741,7 +741,7 @@ impl SurfaceHost for BrowserHost {
 		.to_string()
 	}
 
-	async fn stored(&self, path: &str) -> TypedDocument {
+	async fn stored(&self, path: &str) -> SeedDocument {
 		ExampleStore::document(&self.store, path).await
 	}
 

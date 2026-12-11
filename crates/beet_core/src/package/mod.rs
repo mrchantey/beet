@@ -36,6 +36,9 @@
 //!   workspace's `.gitignore` leaves them out,
 //!   and the [`MissingDerivedFiles`] a compile found named but not made yet,
 //!   and the [`CompileWarnings`] it compiled anyway
+//! - [`Collection`], named state the entry declares, hoisted as
+//!   [`Collections`] with each collection's [`Grants`], its seed and its
+//!   lexicon
 //! - [`Home`], an account's home package by name
 //! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the
 //!   pointer a standard site document carries to its post's scene record
@@ -46,6 +49,8 @@
 // registry name a package in every build; what a record is made of needs it
 #[cfg(feature = "serde")]
 mod branch;
+#[cfg(feature = "serde")]
+mod collection;
 #[cfg(feature = "serde")]
 mod compile_warnings;
 #[cfg(feature = "serde")]
@@ -74,6 +79,8 @@ mod scenes;
 mod type_schemas;
 #[cfg(feature = "serde")]
 pub use branch::*;
+#[cfg(feature = "serde")]
+pub use collection::*;
 #[cfg(feature = "serde")]
 pub use compile_warnings::*;
 #[cfg(feature = "serde")]

@@ -557,7 +557,7 @@ impl SurfaceHost for TuiHost {
 			.expect("nothing focused on the page shown")
 	}
 
-	async fn stored(&self, path: &str) -> TypedDocument {
+	async fn stored(&self, path: &str) -> SeedDocument {
 		ExampleStore::document(&self.store, path).await
 	}
 

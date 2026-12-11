@@ -9,7 +9,7 @@ use crate::prelude::*;
 /// it targets wherever that entity lives in the tree, so a form nested anywhere
 /// edits a record it is not under: the schema editor binding the record a
 /// schema document is read into, or a row's detail form binding that row's
-/// slice of a data document's.
+/// slice of a seed's.
 ///
 /// It is the only markup-authorable way to name a foreign record; the
 /// [`RecordPath::Entity`] it resolves to is resolution's output, never an

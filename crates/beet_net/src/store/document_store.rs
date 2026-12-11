@@ -1,7 +1,7 @@
 //! Documents through a [`BlobStore`], and the by-*location* half of schema
 //! resolution.
 //!
-//! A data document may name its schema by pointing at another document
+//! A seed may name its schema by pointing at another document
 //! ([`SchemaRef::Document`]), resolved in the naming document's own package
 //! ([`PackageFilesQuery`]). The index that answers such a
 //! reference is [`SchemaRegistry`]'s by-location one, which sits beside the
@@ -11,17 +11,17 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 impl BlobStore {
-	/// Read the [`TypedDocument`] at `path`, validating it against its own
-	/// schema exactly as [`TypedDocument::read`] does and naming `path` on
+	/// Read the [`SeedDocument`] at `path`, validating it against its own
+	/// schema exactly as [`SeedDocument::read`] does and naming `path` on
 	/// failure.
 	pub async fn get_document(
 		&self,
 		resolver: SchemaResolver<'_>,
 		path: &FwdPath,
-	) -> Result<TypedDocument> {
+	) -> Result<SeedDocument> {
 		let bytes =
 			MediaBytes::new(document_media_type(path), self.get(path).await?);
-		TypedDocument::read(resolver, path.as_str(), &bytes).await
+		SeedDocument::read(resolver, path.as_str(), &bytes).await
 	}
 
 	/// Write `document` to `path`, in the byte-deterministic form a reopen
@@ -29,7 +29,7 @@ impl BlobStore {
 	pub async fn insert_document(
 		&self,
 		path: &FwdPath,
-		document: &TypedDocument,
+		document: &SeedDocument,
 	) -> Result {
 		let (_, bytes) = document.to_bytes(document_media_type(path))?.take();
 		self.insert(path, bytes).await
@@ -156,20 +156,20 @@ mod test {
 	}
 
 	/// A store holding `schema.json` (the schema document) and `todos.json`
-	/// (the data document naming it by location).
+	/// (the seed naming it by location).
 	async fn todo_store() -> BlobStore {
 		let store = BlobStore::temp();
 		store
 			.insert_document(
 				&fwd_path!("schema.json"),
-				&TypedDocument::schema_document(&todo_schema()).unwrap(),
+				&SeedDocument::schema_document(&todo_schema()).unwrap(),
 			)
 			.await
 			.unwrap();
 		store
 			.insert_document(
 				&fwd_path!("todos.json"),
-				&TypedDocument::new(
+				&SeedDocument::new(
 					ValueSchema::document(fwd_path!("schema.json")),
 					value!({ "label": "buy milk" }),
 				),
@@ -194,7 +194,7 @@ mod test {
 	}
 
 	/// While the schema document is read the arm defers to a wildcard; after
-	/// it is, the data document validates against the schema it named.
+	/// it is, the seed validates against the schema it named.
 	#[beet_core::test]
 	async fn a_located_schema_resolves_after_it_arrives() {
 		let mut registry = SchemaRegistry::default();

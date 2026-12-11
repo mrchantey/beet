@@ -1,0 +1,782 @@
+//! Named records: a [`Record`] of a collection its package declares
+//! ([`Collections`]), kept through [`Records`] by collection and key, and
+//! [`CollectionRows`], a collection listed one row per record.
+use super::inline_record::LayeredRecord;
+use crate::prelude::*;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bevy::ecs::query::Allow;
+
+/// A collection listed one row per record, each row a clone of its
+/// `<template>` holding its own named [`Record`], so a binding in the row
+/// reads and writes that record: `bx:for="$collection:org.beet.beetmania.todo"`.
+/// Rows are [`Derived`], listed again as the element is built and after a
+/// [`CreateRecord`] or a [`DeleteRecord`], in record key order, so a
+/// collection keyed by TID lists oldest first.
+///
+/// ```html
+/// <ul bx:for="$collection:org.beet.beetmania.todo">
+/// 	<li>{$record:title}</li>
+/// </ul>
+/// ```
+#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+#[reflect(Component)]
+pub struct CollectionRows {
+	/// The collection listed, which the entry declares.
+	pub collection: Nsid,
+}
+
+/// The record key of a [`CollectionRows`] row.
+#[derive(Debug, Clone, PartialEq, Eq, Component)]
+pub struct CollectionRow(pub Rkey);
+
+/// Create a record of the collection a [`CollectionRows`] lists, its key
+/// minted on the device as the collection's key kind says, and list it.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct CreateRecord {
+	/// The [`CollectionRows`] entity.
+	pub entity: Entity,
+	/// What the record holds over its fields' defaults.
+	pub value: Value,
+}
+
+/// Delete the record a [`CollectionRows`] row holds, and its row.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct DeleteRecord {
+	/// The row's entity.
+	pub entity: Entity,
+}
+
+/// The collections an entity's package declares, resolved onto the records
+/// it reads and writes: each collection's owner and seed.
+struct PackageCollections {
+	records: Records,
+	collections: Collections,
+}
+
+/// The records a package keeps for its users where it designates no table
+/// store: in memory, lost with the process, as an inline record kept on its
+/// entity is.
+#[derive(Debug, Clone, Resource)]
+struct MemoryRecords(TableStore);
+
+impl Default for MemoryRecords {
+	fn default() -> Self { Self(TableStore::new(InMemoryTableStore::new())) }
+}
+
+/// Each seed read, by the content id of its file.
+#[derive(Debug, Default, Clone, Resource)]
+struct SeedCache(HashMap<SmolStr, Seed>);
+
+impl PackageCollections {
+	/// The collections `entity`'s package declares and the records it reads
+	/// and writes, in memory where nothing designates a store for them.
+	///
+	/// ## Errors
+	/// Errors when no package is linked above it, or a seed does not read.
+	async fn of(entity: &AsyncEntity) -> Result<Self> {
+		let (records, linked) = entity
+			.with_state::<(RecordsQuery, LinkedPackageQuery), _>(
+				|entity, (records, linked)| {
+					(records.of(entity), linked.get(entity))
+				},
+			)
+			.await?;
+		let linked = linked?;
+		let records = match records {
+			Some(records) => records,
+			None => entity
+				.world()
+				.with(|world: &mut World| {
+					world.get_resource_or_init::<MemoryRecords>().0.clone()
+				})
+				.await
+				.xmap(Records::user),
+		};
+		let collections = linked
+			.package()
+			.body()
+			.try_get::<Collections>()?
+			.unwrap_or_default();
+		let mut records =
+			collections.0.iter().fold(records, |records, decl| {
+				records.with_collection(decl.name.clone(), decl.owner)
+			});
+		for decl in &collections.0 {
+			if let Some(seed) = &decl.seed {
+				let seed = Self::seed(entity, &linked, seed).await?;
+				records = records.with_seed(&decl.name, seed)?;
+			}
+		}
+		Self {
+			records,
+			collections,
+		}
+		.xok()
+	}
+
+	/// The seed at `path` of `linked`, read once per content id.
+	async fn seed(
+		entity: &AsyncEntity,
+		linked: &LinkedPackage,
+		path: &DocPath,
+	) -> Result<Seed> {
+		let path = path.resolve(linked.package().entry())?;
+		let cid = linked
+			.package()
+			.files()
+			.0
+			.get(&path)
+			.ok_or_else(|| {
+				bevyhow!("the seed `{path}` is no file of its package")
+			})?
+			.cid
+			.to_string()
+			.xmap(SmolStr::from);
+		let world = entity.world();
+		let cached = world
+			.with({
+				let cid = cid.clone();
+				move |world: &mut World| {
+					world
+						.get_resource_or_init::<SeedCache>()
+						.0
+						.get(&cid)
+						.cloned()
+				}
+			})
+			.await;
+		if let Some(seed) = cached {
+			return seed.xok();
+		}
+		let bytes = linked.store().get(&path).await?;
+		let media = path.media_type().unwrap_or(MediaType::Json);
+		let seed = Seed::new(
+			cid.clone(),
+			MediaBytes::new(media, bytes).deserialize::<Value>()?,
+		)?;
+		world
+			.with({
+				let seed = seed.clone();
+				move |world: &mut World| {
+					world
+						.get_resource_or_init::<SeedCache>()
+						.0
+						.insert(cid, seed);
+				}
+			})
+			.await;
+		seed.xok()
+	}
+
+	/// The declaration of `collection`, refused by name where nothing
+	/// declares it.
+	fn decl(&self, collection: &Nsid) -> Result<&CollectionDecl> {
+		self.collections.get(collection).ok_or_else(|| {
+			bevyhow!(
+				"`{collection}` is a collection the package's entry does not \
+				 declare: add a `<Collection name=\"{collection}\">`"
+			)
+		})
+	}
+
+	/// The value a record of `decl` holds before anything is written: its
+	/// fields' defaults, or a collection another defined its lexicon's.
+	async fn default_value(
+		entity: &AsyncEntity,
+		decl: &CollectionDecl,
+	) -> Result<Value> {
+		if let Some(default) = decl.default_value() {
+			return default.xok();
+		}
+		let lexicons = entity
+			.world()
+			.with(|world: &mut World| {
+				world.get_resource_or_init::<CollectionLexicons>().clone()
+			})
+			.await;
+		lexicons
+			.record_schema(&decl.name)
+			.await?
+			.default_value()
+			.xok()
+	}
+}
+
+/// Places each named [`Record`] that lands: completed from its collection's
+/// defaults, laid over what is stored of it, and kept through [`Records`]
+/// as it is edited ([`LayeredRecord`]).
+pub(crate) struct NamedRecords;
+
+impl NamedRecords {
+	/// Place every named record that landed since the last run.
+	pub(crate) fn place_added(
+		added: Populated<
+			(Entity, &Record),
+			(Added<Record>, Without<LayeredRecord>),
+		>,
+		mut commands: Commands,
+	) {
+		for (entity, id) in
+			added
+				.iter()
+				.filter_map(|(entity, record)| match &record.id {
+					Some(id @ RecordId::Named { .. }) => {
+						Some((entity, id.clone()))
+					}
+					_ => None,
+				}) {
+			commands.queue(move |world: &mut World| {
+				let Ok(mut entity) = world.get_entity_mut(entity) else {
+					return;
+				};
+				entity.run_async_local(
+					async move |entity: AsyncEntity| -> Result {
+						Self::place(&entity, id).await
+					},
+				);
+			});
+		}
+	}
+
+	/// Resolve the record `id` on `entity` and land it.
+	async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
+		let RecordId::Named { collection, key } = &id else {
+			return OK;
+		};
+		let resolved = PackageCollections::of(entity).await?;
+		let decl = resolved.decl(collection)?;
+		decl.check_key(key)?;
+		let default = PackageCollections::default_value(entity, decl).await?;
+		let records = resolved.records;
+		let stored = records.stored(&id).await?;
+		entity
+			.with_world(move |world, entity| {
+				Self::land(world, entity, id, records, default, stored)
+			})
+			.await
+	}
+
+	/// Lay `stored` over `default` on `entity`'s record, and keep it through
+	/// `records` from now on.
+	fn land(
+		world: &mut World,
+		entity: Entity,
+		id: RecordId,
+		records: Records,
+		default: Value,
+		stored: Option<Value>,
+	) {
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			return;
+		};
+		// a record built holding nothing holds its default, no edit of it
+		if let Some(mut record) = entity_mut.get_mut::<Record>()
+			&& record.value.is_null()
+		{
+			record.bypass_change_detection().value = default.clone();
+		}
+		entity_mut
+			.insert((RecordDefault(default), LayeredRecord::named(records)));
+		LayeredRecord::load(world, entity, &id, stored);
+	}
+}
+
+impl CollectionRows {
+	/// List every [`CollectionRows`] that landed since the last run.
+	pub(crate) fn list_added(
+		added: Populated<Entity, Added<CollectionRows>>,
+		mut commands: Commands,
+	) {
+		for entity in added.iter() {
+			commands.queue(move |world: &mut World| Self::list(world, entity));
+		}
+	}
+
+	/// List the collection `entity` holds again, reconciling its rows.
+	fn list(world: &mut World, entity: Entity) {
+		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+			return;
+		};
+		entity_mut.run_async_local(
+			async move |entity: AsyncEntity| -> Result {
+				let collection = entity
+					.get(|rows: &CollectionRows| rows.collection.clone())
+					.await?;
+				let resolved = PackageCollections::of(&entity).await?;
+				let decl = resolved.decl(&collection)?;
+				let default =
+					PackageCollections::default_value(&entity, decl).await?;
+				let listed = resolved.records.list(&collection).await?;
+				entity
+					.with_world(move |world, entity| {
+						Self::reconcile(
+							world,
+							entity,
+							&collection,
+							default,
+							listed,
+						)
+					})
+					.await?
+			},
+		);
+	}
+
+	/// Keep the rows whose key is still listed, despawn the rest, and clone
+	/// a row for each key new to the list, its record its default laid under
+	/// what is listed.
+	fn reconcile(
+		world: &mut World,
+		entity: Entity,
+		collection: &Nsid,
+		default: Value,
+		listed: Vec<(Rkey, Value)>,
+	) -> Result {
+		let children = world
+			.get::<Children>(entity)
+			.map(|children| children.iter().collect::<Vec<_>>())
+			.unwrap_or_default();
+		let prefab = world
+			.query_filtered::<(), (With<Prefab>, Allow<Held>)>()
+			.xmap(|mut prefabs| {
+				children
+					.iter()
+					.copied()
+					.find(|child| prefabs.get(world, *child).is_ok())
+			})
+			.ok_or_else(|| {
+				bevyhow!(
+					"the list of `{collection}` holds no `<template>` for its \
+					 rows"
+				)
+			})?;
+		let existing = children
+			.iter()
+			.filter_map(|child| {
+				world
+					.get::<CollectionRow>(*child)
+					.map(|row| (row.0.clone(), *child))
+			})
+			.collect::<Vec<_>>();
+		for (key, row) in &existing {
+			if !listed.iter().any(|(listed, _)| listed == key) {
+				world.entity_mut(*row).despawn();
+			}
+		}
+		for (key, value) in listed {
+			if existing.iter().any(|(existing, _)| *existing == key) {
+				continue;
+			}
+			let mut record = default.clone();
+			record.merge(value);
+			Prefab::clone_content_under(
+				world,
+				prefab,
+				entity,
+				(ReactiveChild, Derived, CollectionRow(key.clone()), Record {
+					id: Some(RecordId::named(collection.clone(), key)),
+					value: record,
+				}),
+			)?;
+		}
+		OK
+	}
+
+	/// Create the record a [`CreateRecord`] asks for, then list again.
+	pub(crate) fn create(ev: On<CreateRecord>, mut commands: Commands) {
+		let (entity, value) = (ev.entity, ev.value.clone());
+		commands.queue(move |world: &mut World| {
+			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+				return;
+			};
+			entity_mut.run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let collection = entity
+						.get(|rows: &CollectionRows| rows.collection.clone())
+						.await?;
+					let resolved = PackageCollections::of(&entity).await?;
+					let decl = resolved.decl(&collection)?;
+					let mut record =
+						PackageCollections::default_value(&entity, decl)
+							.await?;
+					record.merge(value);
+					let id =
+						RecordId::named(collection.clone(), decl.mint_key());
+					resolved.records.put(&id, record).await?;
+					entity
+						.with_world(|world, entity| Self::list(world, entity))
+						.await
+				},
+			);
+		});
+	}
+
+	/// Delete the record a [`DeleteRecord`]'s row holds, then list again.
+	pub(crate) fn delete(ev: On<DeleteRecord>, mut commands: Commands) {
+		let row = ev.entity;
+		commands.queue(move |world: &mut World| {
+			let Some(id) = world
+				.get::<Record>(row)
+				.and_then(|record| record.id.clone())
+			else {
+				return;
+			};
+			let Some(list) = world.get::<ChildOf>(row).map(ChildOf::parent)
+			else {
+				return;
+			};
+			world.entity_mut(row).run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let resolved = PackageCollections::of(&entity).await?;
+					resolved.records.remove(&id).await?;
+					entity
+						.world()
+						.with(move |world: &mut World| Self::list(world, list))
+						.await;
+					OK
+				},
+			);
+		});
+	}
+}
+
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
+mod test {
+	use super::super::inline_record::test::*;
+	use crate::prelude::*;
+	use beet_core::prelude::*;
+	use beet_net::prelude::*;
+
+	/// The todos collection declared, seeded and listed.
+	const ENTRY: &str = r#"<main>
+	<Collection name="org.beet.beetmania.todo" key="tid" seed="seeds/todos.json">
+		<StringField name="title"/>
+		<BoolField name="done"/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+</main>"#;
+
+	/// The one todo every user starts with.
+	const PLANT: &str = "3lf2a7kq3xc2a";
+
+	fn documents(seed: &str) -> [(&'static str, String); 2] {
+		[
+			("main.bsx", ENTRY.to_string()),
+			(
+				"seeds/todos.json",
+				format!(
+					r#"{{"{PLANT}": {{"title": "{seed}", "done": false}}}}"#
+				),
+			),
+		]
+	}
+
+	async fn boot_todos(seed: &str, device: &Device) -> World {
+		let documents = documents(seed);
+		let documents = documents
+			.iter()
+			.map(|(path, text)| (*path, text.as_str()))
+			.collect::<Vec<_>>();
+		boot(&documents, device).await
+	}
+
+	/// Each row's key and record, in key order.
+	fn rows(world: &mut World) -> Vec<(String, Value)> {
+		let mut rows = world
+			.query_once::<(&CollectionRow, &Record)>()
+			.into_iter()
+			.map(|(row, record)| (row.0.to_string(), record.value.clone()))
+			.collect::<Vec<_>>();
+		rows.sort_by(|(a, _), (b, _)| a.cmp(b));
+		rows
+	}
+
+	fn list(world: &mut World) -> Entity {
+		world.query_once::<(Entity, &CollectionRows)>()[0].0
+	}
+
+	/// Every todo stored on the device, by key.
+	async fn stored(device: &Device) -> Vec<String> {
+		TableStore::new(device.0.clone())
+			.scan("org.beet.beetmania.todo", default())
+			.await
+			.unwrap()
+			.rows
+			.into_iter()
+			.map(|row| row.into_parts().0.to_string())
+			.collect()
+	}
+
+	/// The seed shows before any write and nothing is stored by it; a
+	/// created todo copies it once, a tick is stored, and both are listed
+	/// across a reload.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn todos_are_created_ticked_and_listed_across_a_reload() {
+		let device = Device::default();
+		let mut world = boot_todos("plant", &device).await;
+		rows(&mut world).xpect_eq(vec![(
+			PLANT.into(),
+			value!({ "title": "plant", "done": false }),
+		)]);
+		stored(&device).await.xpect_empty();
+
+		let list = list(&mut world);
+		world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			value: value!({ "title": "water" }),
+		});
+		settle(&mut world).await;
+		let listed = rows(&mut world);
+		listed.len().xpect_eq(2);
+		listed[1]
+			.1
+			.clone()
+			.xpect_eq(value!({ "title": "water", "done": false }));
+		stored(&device).await.len().xpect_eq(2);
+
+		// tick the seed's todo
+		let plant = world
+			.query_once::<(Entity, &CollectionRow)>()
+			.into_iter()
+			.find(|(_, row)| row.0.as_str() == PLANT)
+			.unwrap()
+			.0;
+		world
+			.get_mut::<Record>(plant)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("done")], true)
+			.unwrap();
+		settle(&mut world).await;
+
+		let mut world = boot_todos("plant", &device).await;
+		let listed = rows(&mut world);
+		listed[0]
+			.1
+			.clone()
+			.xpect_eq(value!({ "title": "plant", "done": true }));
+		listed[1]
+			.1
+			.clone()
+			.xpect_eq(value!({ "title": "water", "done": false }));
+	}
+
+	/// An author's changed seed reaches a device never written and not one
+	/// written, and a collection emptied stays empty.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_changed_seed_reaches_who_never_wrote() {
+		let (written, never) = (Device::default(), Device::default());
+		let mut world = boot_todos("plant", &written).await;
+		let row = world.query_once::<(Entity, &CollectionRow)>()[0].0;
+		world
+			.entity_mut(row)
+			.trigger(|entity| DeleteRecord { entity });
+		settle(&mut world).await;
+		rows(&mut world).xpect_empty();
+
+		let mut world = boot_todos("harvest", &written).await;
+		rows(&mut world).xpect_empty();
+		let mut world = boot_todos("harvest", &never).await;
+		rows(&mut world)[0]
+			.1
+			.clone()
+			.xpect_eq(value!({ "title": "harvest", "done": false }));
+	}
+
+	/// A named record bound by its id completes from its collection's
+	/// defaults, a counter of the package's refused by name where its
+	/// package designates no tables.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn binds_a_named_record() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.settings">
+		<StringField name="motto" default="beets"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.settings"}}>{$record:motto}</p>
+</main>"#;
+		let device = Device::default();
+		let mut world = boot(&[("main.bsx", entry)], &device).await;
+		world
+			.query_once::<&Record>()
+			.into_iter()
+			.find(|record| {
+				record.id
+					== Some(
+						RecordId::parse("org.beet.beetmania.settings").unwrap(),
+					)
+			})
+			.unwrap()
+			.value
+			.clone()
+			.xpect_eq(value!({ "motto": "beets" }));
+
+		let shared = r#"<main>
+	<Collection name="org.beet.beetmania.visits" owner="package">
+		<CounterField name="count" increment="anyone"/>
+	</Collection>
+	<p {Record{id:"org.beet.beetmania.visits"}}>{$record:count}</p>
+</main>"#;
+		boot(&[("main.bsx", shared)], &device).await;
+		RaisedErrors::take()
+			.xfmt_debug()
+			.xpect_contains("org.beet.beetmania.visits/self")
+			.xpect_contains("`PackageTableStore`");
+	}
+
+	/// The compile error `entry` and `documents` beside it refuse with,
+	/// `None` where they compile.
+	async fn refused(
+		entry: &str,
+		documents: &[(&str, &str)],
+	) -> Option<String> {
+		let documents = [&[("main.bsx", entry)][..], documents].concat();
+		try_boot(&documents, ())
+			.await
+			.err()
+			.map(|err| err.to_string())
+	}
+
+	/// What a declaration refuses at compile.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn refuses_a_bad_declaration() {
+		let todos = r#"<Collection name="org.beet.beetmania.todo"><StringField name="title"/></Collection>"#;
+		refused(
+			&format!(r#"<main><Instance document="./Other"/></main>"#),
+			&[("Other.bsx", &format!("<main>{todos}</main>"))],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("declared in the entry");
+		refused(&format!("<main>{todos}{todos}</main>"), &[])
+			.await
+			.unwrap()
+			.xpect_contains("declared twice");
+		refused(
+			r#"<main><Collection name="app.bsky.actor.profile" from="public"><StringField name="title"/></Collection></main>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("declares none");
+		refused(
+			r#"<main><Collection name="org.beet.beetmania.todo" read="anyone"><StringField name="title"/></Collection></main>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("takes no grant");
+		refused(
+			r#"<main><Collection name="org.beet.beetmania.visits" owner="package"><CounterField name="count" set="anyone"/></Collection></main>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("takes no `set`");
+		refused(
+			r#"<main><AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"/>
+				<Collection name="org.beet.beetlover.todo"><StringField name="title"/></Collection></main>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("outside the package's authority")
+		.xpect_contains("`org.beet.beetmania`");
+		refused(
+			r#"<main><Collection name="org.beet.beetmania.todo" seed="seeds/todos.json"><BoolField name="done"/></Collection></main>"#,
+			&[("seeds/todos.json", r#"{"3lf2a7kq3xc2a": {"done": "yes"}}"#)],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("which its fields refuse");
+	}
+
+	/// Grants are parsed and stored on the package record, an ungranted verb
+	/// read back as `nobody`.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn stores_the_grants() {
+		let entry = r#"<main><AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"/>
+	<Collection name="org.beet.beetmania.chat.post" owner="package"
+		read="members" create="members, action:chat/post" set="author">
+		<StringField name="text"/>
+		<CounterField name="likes" increment="signed-in"/>
+	</Collection>
+</main>"#;
+		let world = try_boot(&[("main.bsx", entry)], ()).await.unwrap();
+		let mut world = world;
+		let linked = world.query_once::<&LinkedPackage>()[0].clone();
+		let collections = linked.package().body().get::<Collections>().unwrap();
+		let grants = &collections.0[0].grants;
+		grants.read.clone().xpect_eq(vec![Grantee::Members]);
+		grants.create.clone().xpect_eq(vec![
+			Grantee::Members,
+			Grantee::Action(fwd_path!("chat/post")),
+		]);
+		grants.delete.clone().xpect_eq(vec![Grantee::Nobody]);
+		grants.fields["text"]
+			.set
+			.clone()
+			.xpect_eq(Some(vec![Grantee::Author]));
+		grants.fields["likes"].clone().xpect_eq(FieldGrants {
+			set: None,
+			increment: Some(vec![Grantee::SignedIn]),
+			decrement: Some(vec![Grantee::Nobody]),
+		});
+		collections
+			.lexicons()
+			.unwrap()
+			.def("org.beet.beetmania.chat.post")
+			.xpect_some();
+	}
+
+	/// A collection another app defined is bound through its fetched
+	/// lexicon, and refused by name without one.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn binds_a_foreign_collection_through_its_lexicon() {
+		let entry = r#"<main>
+	<Collection name="app.bsky.actor.profile" from="public" key="literal:self"/>
+	<p {Record{id:"app.bsky.actor.profile"}}>{$record:displayName="Ada"}</p>
+</main>"#;
+		let device = Device::default();
+		boot(&[("main.bsx", entry)], &device).await;
+		RaisedErrors::take()
+			.xfmt_debug()
+			.xpect_contains("`app.bsky.actor.profile` is another's");
+
+		let mut set = LexiconSet::default();
+		set.insert_collection(
+			&Nsid::parse("app.bsky.actor.profile").unwrap(),
+			"literal:self",
+			&ValueSchema::Struct(StructSchema {
+				fields: vec![
+					NamedFieldSchema::new(
+						"displayName",
+						ValueSchema::String(default()),
+					)
+					.optional(),
+				],
+				..default()
+			}),
+		)
+		.unwrap();
+		let lexicons = CollectionLexicons::default().with_lexicon(
+			"bafyprofile",
+			set.get("app.bsky.actor.profile").unwrap().clone(),
+		);
+		let mut world = try_boot(
+			&[("main.bsx", entry)],
+			(UserTableStore, device.0.clone()),
+		)
+		.await
+		.unwrap();
+		world.insert_resource(lexicons);
+		// placed before the lexicon was given: placed again
+		RaisedErrors::take();
+		let record = world.query_once::<(Entity, &Record)>()[0].0;
+		let id = world.get::<Record>(record).unwrap().clone();
+		world.entity_mut(record).remove::<Record>().insert(id);
+		settle(&mut world).await;
+		RaisedErrors::take().xpect_empty();
+		world.query_once::<&LayeredRecord>().len().xpect_eq(1);
+	}
+}

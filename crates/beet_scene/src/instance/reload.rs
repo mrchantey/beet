@@ -38,7 +38,7 @@ impl Activation {
 		else {
 			bevybail!("{site} records no activation to reload");
 		};
-		match activation.root == site {
+		match activation.entry {
 			true => Self::reload_entry(world, site, activation, prefab),
 			false => Self::reload_use(world, site, activation, prefab),
 		}

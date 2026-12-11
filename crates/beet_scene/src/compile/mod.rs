@@ -112,6 +112,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(doc)]
 use beet_net::prelude::*;
+mod collection_check;
 mod derived_files;
 mod document;
 mod git_ignore;

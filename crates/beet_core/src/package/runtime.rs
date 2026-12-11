@@ -288,17 +288,10 @@ impl Platform {
 	/// The schema of how it is written, one name per variant, which its
 	/// reflected variant names are not.
 	fn wire_schema() -> ValueSchema {
-		ValueSchema::Enum(EnumSchema {
-			name: Some("Platform".into()),
-			description: None,
-			variants: Self::ALL
-				.iter()
-				.map(|platform| VariantSchema {
-					name: platform.as_str().into(),
-					payload: None,
-				})
-				.collect(),
-		})
+		ValueSchema::unit_enum(
+			"Platform",
+			Self::ALL.iter().map(|platform| platform.as_str()),
+		)
 	}
 
 	/// How it is written, the name of its directory under a runtime's.

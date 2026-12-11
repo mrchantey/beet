@@ -1,10 +1,10 @@
-//! [`TypedDocument`]: the self-describing on-disk form of an editable document.
+//! [`SeedDocument`]: the self-describing file form of a seed or a schema
+//! document.
 use crate::prelude::*;
 
-/// A runtime-editable document as it is stored: `{ "schema": .., "value": .. }`.
+/// A seed as its file holds it: `{ "schema": .., "value": .. }`.
 ///
-/// A `.bsx` file is the authored *original* state of a package; anything
-/// the running runtime may rewrite is a typed document, so it carries its
+/// A seed is its author's, holding a record's first value, so it carries its
 /// own schema rather than depending on the binary that opens it to know the
 /// shape. `schema` is an ordinary [`ValueSchema`]: written in place, or naming
 /// one of the ways a [`SchemaRef`] finds one.
@@ -12,11 +12,11 @@ use crate::prelude::*;
 /// The shape is not hardcoded, it is *described*
 /// ([`describing_schema`](Self::describing_schema)): `value` is declared by
 /// [`SchemaRef::AtField`] to be whatever its `schema` sibling says, which is the
-/// same dependent arm that types an [`OnMissing::Default`]. So a typed document
+/// same dependent arm that types an [`OnMissing::Default`]. So a seed
 /// validates through the ordinary walk rather than through a reader that knows
 /// about this one shape.
 ///
-/// A **schema** document is one of these too, holding a [`ValueSchema`] as its
+/// A **schema document** shares the form, holding a [`ValueSchema`] as its
 /// value and naming the meta-schema as its schema
 /// ([`schema_document`](Self::schema_document)). That closure is what makes the
 /// schema editable by the same machinery as the data it describes.
@@ -25,20 +25,20 @@ use crate::prelude::*;
 /// [`Record`] / [`DocumentSchema`] pair the binding layer already syncs.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct TypedDocument {
+pub struct SeedDocument {
 	/// How to resolve the schema the value must satisfy.
 	pub schema: ValueSchema,
 	/// The document's value.
 	pub value: Value,
 }
 
-impl TypedDocument {
-	/// Declare a data document from a schema and its value.
+impl SeedDocument {
+	/// A seed of `value` under `schema`.
 	pub fn new(schema: ValueSchema, value: Value) -> Self {
 		Self { schema, value }
 	}
 
-	/// The schema of a typed document itself, `{ schema, value }` written in the
+	/// The schema of a seed itself, `{ schema, value }` written in the
 	/// schema language rather than assumed by a reader.
 	///
 	/// `value` is [`SchemaRef::AtField`] over `schema`, so validating a map
@@ -46,7 +46,7 @@ impl TypedDocument {
 	/// self-describing pair stops being a special case of the format.
 	pub fn describing_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
-			name: Some("TypedDocument".into()),
+			name: Some("SeedDocument".into()),
 			description: None,
 			allow_additional: false,
 			fields: vec![
@@ -71,19 +71,25 @@ impl TypedDocument {
 		.xok()
 	}
 
+	/// Whether this is a schema document, its own declared schema the
+	/// meta-schema.
+	pub fn is_schema_document(&self) -> bool {
+		self.schema == ValueSchema::type_ref::<ValueSchema>()
+	}
+
 	/// The [`ValueSchema`] this schema document holds.
 	#[cfg(feature = "serde")]
 	pub fn to_schema(&self) -> Result<ValueSchema> {
 		self.value.clone().into_serde()
 	}
 
-	/// The components a data file lands on an entity as, an inline record
-	/// and its schema.
+	/// The components a seed lands on an entity as, an inline record and its
+	/// schema.
 	pub fn bundle(self) -> impl Bundle {
 		(Record::inline(self.value), DocumentSchema::new(self.schema))
 	}
 
-	/// Read a data document from `bytes` in the format their media type names,
+	/// Read a seed from `bytes` in the format their media type names,
 	/// validating it against its own schema.
 	///
 	/// Validating here rather than leaving it to the caller is the read
@@ -126,17 +132,17 @@ impl TypedDocument {
 			.await
 	}
 
-	/// Evolve this data document under a new `schema` for `declaration`, the
-	/// schema document it names.
+	/// Evolve this seed under a new `schema` for `declaration`, the schema
+	/// document it names.
 	///
-	/// Item 21's commit at document scope: the new schema and every backfill it
-	/// resolves apply together or not at all, so a rejected commit leaves both
-	/// documents byte-identical to what they were. The new schema is validated
+	/// The new schema and every backfill it resolves apply together or not at
+	/// all, so a rejected commit leaves both documents byte-identical to what
+	/// they were. The new schema is validated
 	/// against the meta-schema before any data is touched, and a document whose
 	/// schema is a Rust type is refused: a type changes by rebuilding the
 	/// binary, not by an editor.
 	///
-	/// The data document's own declaration is not rewritten, because it names
+	/// The seed's own declaration is not rewritten, because it names
 	/// *where* its schema lives and that does not move when the schema changes.
 	/// The one exception is a document that inlines the very schema being
 	/// committed, which has no separate declaration to point at.
@@ -205,8 +211,8 @@ mod test {
 	async fn read(
 		resolver: SchemaResolver<'_>,
 		bytes: &MediaBytes,
-	) -> TypedDocument {
-		TypedDocument::read(resolver, "todos.json", bytes)
+	) -> SeedDocument {
+		SeedDocument::read(resolver, "todos.json", bytes)
 			.await
 			.unwrap()
 	}
@@ -264,7 +270,7 @@ mod test {
 	/// read, naming both the document and the field.
 	#[crate::test]
 	async fn read_rejects_a_diverged_document() {
-		TypedDocument::read(
+		SeedDocument::read(
 			SchemaResolver::default(),
 			"todos.json",
 			&MediaBytes::new_json(
@@ -321,16 +327,16 @@ mod test {
 			.xpect_eq("buy milk");
 	}
 
-	/// The pair is described, not assumed: a whole typed document validates
-	/// against `TypedDocument::describing_schema`, whose `value` field is typed
-	/// by its `schema` sibling. Item 19's shape is now a derivation of the
+	/// The pair is described, not assumed: a whole seed validates
+	/// against `SeedDocument::describing_schema`, whose `value` field is typed
+	/// by its `schema` sibling, so the pair is a derivation of the
 	/// schema language rather than an axiom of the reader.
 	#[crate::test]
 	async fn the_pair_is_expressible_in_the_schema_language() {
 		let registry = SchemaRegistry::default();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let mut document = todo_document().deserialize::<Value>().unwrap();
-		TypedDocument::describing_schema()
+		SeedDocument::describing_schema()
 			.assert_valid_in(resolver, "todos.json", &mut document)
 			.await
 			.unwrap();
@@ -342,7 +348,7 @@ mod test {
 		)
 		.deserialize::<Value>()
 		.unwrap();
-		TypedDocument::describing_schema()
+		SeedDocument::describing_schema()
 			.assert_valid_in(resolver, "todos.json", &mut diverged)
 			.await
 			.unwrap_err()
@@ -357,7 +363,7 @@ mod test {
 		let registry = SchemaRegistry::default();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let schema = todo_schema(vec![label()]);
-		let mut document = TypedDocument::schema_document(&schema).unwrap();
+		let mut document = SeedDocument::schema_document(&schema).unwrap();
 		document
 			.assert_valid(resolver, "schema.json")
 			.await
@@ -370,15 +376,14 @@ mod test {
 	}
 
 	/// The schema editor's loop at the data layer: add a bool field to the
-	/// schema document, and the data document's rows grow the column.
+	/// schema document, and the seed's rows grow the column.
 	#[crate::test]
 	async fn a_schema_edit_evolves_both_documents() {
 		let registry = SchemaRegistry::default();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let mut declaration =
-			TypedDocument::schema_document(&todo_schema(vec![label()]))
-				.unwrap();
-		let mut data = TypedDocument::new(
+			SeedDocument::schema_document(&todo_schema(vec![label()])).unwrap();
+		let mut data = SeedDocument::new(
 			ValueSchema::document(fwd_path!("schema.json")),
 			value!({ "label": "buy milk" }),
 		);
@@ -413,23 +418,22 @@ mod test {
 	}
 
 	/// The todo list's own shape: the schema document holds the *row* schema and
-	/// the data document only composes it by reference, so a schema edit
-	/// backfills every row while the data document's declaration stays put.
+	/// the seed only composes it by reference, so a schema edit
+	/// backfills every row while the seed's declaration stays put.
 	#[crate::test]
 	async fn a_row_schema_edit_backfills_every_row() {
 		let mut registry = SchemaRegistry::default();
 		registry.insert("TodoItem", todo_schema(vec![label()]));
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let mut declaration =
-			TypedDocument::schema_document(&todo_schema(vec![label()]))
-				.unwrap();
+			SeedDocument::schema_document(&todo_schema(vec![label()])).unwrap();
 		let rows = ValueSchema::List(ListSchema {
 			item: Box::new(ValueSchema::reference("TodoItem")),
 			min_items: None,
 			max_items: None,
 			unique: false,
 		});
-		let mut data = TypedDocument::new(
+		let mut data = SeedDocument::new(
 			rows.clone(),
 			value!([{ "label": "a" }, { "label": "b" }]),
 		);
@@ -454,7 +458,7 @@ mod test {
 			{ "label": "a", "is_really_difficult": false },
 			{ "label": "b", "is_really_difficult": false },
 		]));
-		// the data document still composes its rows exactly as authored
+		// the seed still composes its rows exactly as authored
 		data.schema.xpect_eq(rows);
 	}
 
@@ -465,9 +469,9 @@ mod test {
 		let registry = SchemaRegistry::default();
 		let resolver = SchemaResolver::default().with_schemas(&registry);
 		let before = todo_schema(vec![label()]);
-		let mut declaration = TypedDocument::schema_document(&before).unwrap();
+		let mut declaration = SeedDocument::schema_document(&before).unwrap();
 		let mut data =
-			TypedDocument::new(before.clone(), value!({ "label": "buy milk" }));
+			SeedDocument::new(before.clone(), value!({ "label": "buy milk" }));
 		let (declaration_before, data_before) =
 			(declaration.clone(), data.clone());
 
@@ -497,8 +501,8 @@ mod test {
 	#[crate::test]
 	async fn a_type_backed_document_refuses_to_evolve() {
 		let mut declaration =
-			TypedDocument::schema_document(&ValueSchema::Any).unwrap();
-		TypedDocument::new(ValueSchema::type_ref::<i64>(), value!(7))
+			SeedDocument::schema_document(&ValueSchema::Any).unwrap();
+		SeedDocument::new(ValueSchema::type_ref::<i64>(), value!(7))
 			.commit_schema(
 				SchemaResolver::default(),
 				"count.json",

@@ -655,6 +655,21 @@ impl PackageCompiler {
 				.find(|document| document.path == entry_path)
 				.map(|document| document.record.clone())
 				.expect("the entry is a document");
+			// each seed's bytes, read once for the check
+			let mut seeds = BTreeMap::new();
+			for decl in
+				entry_record.try_get::<Collections>()?.unwrap_or_default().0
+			{
+				let Some(seed) = &decl.seed else {
+					continue;
+				};
+				let path = seed.resolve(&entry_path)?;
+				if let Some(blob) = source.files.0.get(&path) {
+					let bytes = source.read_file(&path, blob).await?;
+					seeds.insert(path, bytes);
+				}
+			}
+			Self::check_collections(&documents, &entry_path, &seeds).await?;
 
 			// the writes, each only where its content moved
 			let space = self.pds.package_space(package.name.as_str())?;
@@ -765,6 +780,7 @@ impl PackageCompiler {
 				None,
 			)?;
 			Self::copy::<DerivedDirs>(&declarations, &mut branch_body, None)?;
+			Self::copy::<Collections>(&declarations, &mut branch_body, None)?;
 			let branch_ref = writer.write::<BranchRecord>(branch_body).await?;
 
 			let mut package_body = package_meta
@@ -783,6 +799,7 @@ impl PackageCompiler {
 			}
 			Self::copy::<Exports>(&declarations, &mut package_body, None)?;
 			Self::copy::<DerivedDirs>(&declarations, &mut package_body, None)?;
+			Self::copy::<Collections>(&declarations, &mut package_body, None)?;
 			if !missing.0.is_empty() {
 				package_body.insert(&missing)?;
 			}

@@ -37,12 +37,25 @@ impl LexiconResolver {
 	/// Errors when the authority names no account, its public repo holds no
 	/// such lexicon, or the one it holds names another id.
 	pub async fn resolve(&self, nsid: &Nsid) -> Result<(Did, LexiconDoc)> {
+		let (did, entry) = self.resolve_entry(nsid).await?;
+		(did, entry.value).xok()
+	}
+
+	/// The lexicon record `nsid` names, with the cid it was read at, and the
+	/// account publishing it.
+	///
+	/// # Errors
+	/// Errors as [`resolve`](Self::resolve) does.
+	pub async fn resolve_entry(
+		&self,
+		nsid: &Nsid,
+	) -> Result<(Did, RecordEntry<LexiconDoc>)> {
 		let did = self.account(nsid).await?;
 		let id = nsid.as_str().split('#').next().unwrap_or_default();
 		let pds = Pds::new(
 			XrpcPds::new(did.clone()).with_resolver(self.dids.clone()),
 		);
-		let doc = pds
+		let entry = pds
 			.get::<LexiconDoc>(&Rkey::parse(id)?)
 			.await?
 			.ok_or_else(|| {
@@ -51,15 +64,14 @@ impl LexiconResolver {
 					 `{}` record `{id}`",
 					LexiconDoc::COLLECTION
 				)
-			})?
-			.value;
-		if doc.id.as_str() != id {
+			})?;
+		if entry.value.id.as_str() != id {
 			bevybail!(
 				"`{nsid}` does not resolve: {did}'s record `{id}` declares the \
 				 lexicon `{}`",
-				doc.id
+				entry.value.id
 			);
 		}
-		(did, doc).xok()
+		(did, entry).xok()
 	}
 }

@@ -86,7 +86,7 @@ A document declares its schema as fields, each an entity of its own that renders
 <Instance document="widgets/Card.bsx" props={{title:"Intro"}}/>
 ```
 
-A document of fields alone is a shape, which another document's field or a data document names by path, so the shared part of a larger schema is a file. Since a field is an entity, editing a document's schema in the scene editor is a scene edit like any other, and every instance follows, one the new schema refuses showing why in its place. The full grammar is the BSX authoring rules, the scene crate's `bsx` module docs.
+A document of fields alone is a shape, which another document's field or a seed names by path, so the shared part of a larger schema is a file. Since a field is an entity, editing a document's schema in the scene editor is a scene edit like any other, and every instance follows, one the new schema refuses showing why in its place. The full grammar is the BSX authoring rules, the scene crate's `bsx` module docs.
 
 ## Records
 
@@ -99,6 +99,17 @@ What a running scene writes is a record, never its document. A binding `{$record
 ```
 
 A package designating a `UserTableStore` keeps what its user sets over each default there, read back on the next build of the scene, so a count survives a reload, a restart and the user's next visit, while an author's changed default still reaches every field nobody set. Nothing is written by a read. The designation sits on the store's own declaration and is found per package, so it never stands above the tree it serves. A package designating none keeps its users' records in memory, and a subtree designating its own over memory, `{(InMemoryTableStore, UserTableStore)}`, keeps state that lives and dies with the session.
+
+A record anyone reads by name is a record of a collection the entry declares, addressed by the collection and a key, so any scene reaches it by naming the same two. Its fields are the record's schema, and `{Record{id:"org.beet.beetmania.settings"}}` binds its `self` record, completed from those fields' defaults, while `bx:for="$collection:<name>"` lists the collection, each row its own record, a create minting its key. A collection's seed is a file of its first records: read through until a layer holds a record of it, copied into the layer whole with the first write, and never read there again, so an author's changed seed reaches a user who never wrote and none who did, and a user who removed every record keeps none.
+
+```html
+<!-- main.bsx: each user's todos, seeded with one -->
+<Collection name="org.beet.beetmania.todo" key="tid" seed="seeds/todos.json">
+	<StringField name="title"/>
+	<BoolField name="done"/>
+</Collection>
+<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+```
 
 ## Scenes all the way down
 

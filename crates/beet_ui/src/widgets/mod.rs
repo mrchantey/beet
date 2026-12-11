@@ -36,7 +36,7 @@
 //! [`DynamicView`] the read side of the same walk, and [`SchemaEditor`] edits
 //! the *schema* itself — a `DynamicForm` over the meta-schema, bound to the
 //! schema document and committing every change through
-//! [`TypedDocument::commit_schema`](beet_core::prelude::TypedDocument).
+//! [`SeedDocument::commit_schema`](beet_core::prelude::SeedDocument).
 //! [`ToggleSchemaEditor`] is the last of those behind a closed disclosure, which
 //! is how a scene opts into editing its own shape.
 //!

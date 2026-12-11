@@ -240,7 +240,14 @@ fn add_atproto(table: &mut Table) {
 fn add_package_names(table: &mut Table) {
 	table
 		.add_parsed::<DocPath>("a document path, eg \"./Card.bsx\"")
-		.add_parsed::<EntityKey>("an entity key, eg \"0/ul.0/li.1\"");
+		.add_parsed::<EntityKey>("an entity key, eg \"0/ul.0/li.1\"")
+		.add_hinted(
+			"a record, eg \"org.beet.beetmania.todo/self\"",
+			|value: &Value| match value {
+				Value::Str(string) => RecordId::parse(string).map(Some),
+				_ => Ok(None),
+			},
+		);
 	#[cfg(feature = "serde")]
 	table
 		.add_parsed::<PackageName>("a package name, eg \"todos\"")

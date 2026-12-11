@@ -111,15 +111,19 @@ pub use user_table_store::*;
 mod records;
 #[cfg(feature = "json")]
 pub use records::*;
+#[cfg(feature = "json")]
+mod collection_lexicons;
+#[cfg(feature = "json")]
+pub use collection_lexicons::*;
 
 // the analytics types + emission need only serde (which `std` pulls); the store
 // persistence inside needs `json` (the TableStore surface) and gates itself.
 #[cfg(feature = "std")]
 mod analytics;
 #[cfg(feature = "json")]
-mod document_blob;
-#[cfg(feature = "json")]
 mod document_store;
+#[cfg(feature = "json")]
+mod seed_file;
 // a file computed from declared sources, regenerated when stale: the store
 // side of `Provenance`, its producer an action.
 #[cfg(feature = "std")]
@@ -142,9 +146,9 @@ pub use analytics::*;
 #[cfg(feature = "std")]
 pub use derivation::*;
 #[cfg(feature = "json")]
-pub use document_blob::*;
-#[cfg(feature = "json")]
 pub(crate) use document_store::*;
+#[cfg(feature = "json")]
+pub use seed_file::*;
 #[cfg(feature = "std")]
 pub use store_provider::*;
 #[cfg(feature = "std")]
@@ -219,7 +223,7 @@ impl Plugin for StorePlugin {
 		// schema by path has that schema read out of its own store.
 		#[cfg(feature = "json")]
 		app.init_resource::<SchemaRegistry>()
-			.register_type::<DocumentBlob>()
+			.register_type::<SeedFile>()
 			.add_systems(
 				PreUpdate,
 				(
@@ -227,10 +231,10 @@ impl Plugin for StorePlugin {
 						.run_if(located_schemas_may_be_readable),
 					// the documents a package edits: read out of the store onto
 					// their own entities, and written back on every edit.
-					read_document_blobs,
+					read_seed_files,
 				),
 			)
-			.add_systems(PostUpdate, write_document_blobs);
+			.add_systems(PostUpdate, write_seed_files);
 
 		// wasm localStorage watcher lifecycle (NonSend, owns the JS closure)
 		#[cfg(all(target_arch = "wasm32", feature = "std"))]
