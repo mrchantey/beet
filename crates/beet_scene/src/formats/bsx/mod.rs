@@ -86,6 +86,8 @@
 //!   refused at compile. A `{Record{id:"<collection>/<key>"}}` names a record
 //!   of a collection the entry declares (`<Collection>`), a bare collection
 //!   its `self` record, and a row of `bx:for="$collection:<name>"` its own
+//!   record, which an event script deletes with `target.delete_record()` as
+//!   `target.create_record(collection, value)` creates one
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
 //! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the

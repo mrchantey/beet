@@ -1,0 +1,13 @@
+<!-- a user's todos, a collection of their own records listed one row per
+     record, the seed's one todo shown until the first write copies it -->
+<main>
+	<h1>Todos</h1>
+	<ul bx:for="$collection:org.beet.beetmania.todo">
+		<li>
+			<p>{$record:title} done {$record:done}</p>
+			<button bx:onclick="target.with_field('done', done => !done)">Tick {$record:title}</button>
+			<button bx:onclick="target.delete_record()">Remove {$record:title}</button>
+		</li>
+	</ul>
+	<button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add water</button>
+</main>

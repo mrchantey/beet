@@ -10,6 +10,7 @@ mod record_plugin;
 mod record_query;
 mod record_ref;
 mod record_sync;
+mod record_verbs;
 #[cfg(feature = "serde")]
 mod reflect_binding;
 #[cfg(feature = "serde")]
@@ -30,6 +31,7 @@ pub use record_plugin::*;
 pub use record_query::*;
 pub use record_ref::*;
 pub use record_sync::*;
+pub use record_verbs::*;
 #[cfg(feature = "serde")]
 pub use reflect_binding::*;
 #[cfg(feature = "serde")]

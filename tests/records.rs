@@ -1,6 +1,7 @@
 //! The acceptance suite for records, over the `tests/records` fixture: one
 //! counter document placed twice on a page, each instance holding an inline
-//! record of its own, named by its place and kept on the user's device in the
+//! record of its own, named by its place, and a user's todos, a seeded
+//! collection of named records, each kept on the user's device in the
 //! `UserTableStore` the package designates. Every case runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
@@ -20,8 +21,16 @@ const ENTRY_DIR: &str = "tests/records";
 const ENTRY: &str = "main.bsx";
 /// What a store must hold: the entry and its documents; the browser's also
 /// the runtime its page boots.
-const SEEDED: &[&str] =
-	&[ENTRY, "counters.bsx", "Counter.bsx", "templates/Shell.bsx"];
+const SEEDED: &[&str] = &[
+	ENTRY,
+	"counters.bsx",
+	"Counter.bsx",
+	"todos.bsx",
+	"seeds/todos.json",
+	"templates/Shell.bsx",
+];
+/// The user's records, every table in one file of the device's store.
+const STORED: &str = ".records/@root.json";
 /// The runtime a browser's page boots, as `just build-wasm-records` builds it
 /// into the fixture.
 const RUNTIME: &[&str] = &[
@@ -61,7 +70,46 @@ async fn two_counters_hold_two_counts(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
-on_every_surface!(two_counters_hold_two_counts);
+/// The todos page, its seed's one todo shown.
+async fn todos(host: &mut impl SurfaceHost) {
+	host.goto("/todos").await;
+	host.wait_for("plant done false").await;
+}
+
+/// The user's todos are created, ticked and listed across a reload, the
+/// seed's todo copied once by the first write.
+async fn todos_are_created_ticked_and_listed(mut host: impl SurfaceHost) {
+	todos(&mut host).await;
+	host.click_text("Add water").await;
+	host.wait_for("water done false").await;
+	host.click_text("Tick plant").await;
+	host.wait_for("plant done true").await;
+	host.reload().await;
+	host.wait_for("plant done true").await;
+	host.wait_for("water done false").await;
+	host.count_text("plant done").await.xpect_eq(1);
+	host.close().await;
+}
+
+/// A collection its user emptied stays empty across a reload and a later
+/// write: the seed is never read again once copied.
+async fn an_emptied_collection_stays_empty(mut host: impl SurfaceHost) {
+	todos(&mut host).await;
+	host.click_text("Remove plant").await;
+	host.wait_for_absence("plant done").await;
+	host.reload().await;
+	host.wait_for("Add water").await;
+	host.click_text("Add water").await;
+	host.wait_for("water done false").await;
+	host.shows("plant done").await.xpect_false();
+	host.close().await;
+}
+
+on_every_surface!(
+	two_counters_hold_two_counts,
+	todos_are_created_ticked_and_listed,
+	an_emptied_collection_stays_empty,
+);
 
 /// What only a terminal shows: the world holding the records.
 mod terminal_only {
@@ -86,10 +134,43 @@ mod terminal_only {
 			"counters.bsx#0/Instance.1>0/org.beet.core#value".to_string(),
 		]);
 		host.store
-			.exists(&fwd_path!(".records/@root.json"))
+			.exists(&fwd_path!(STORED))
 			.await
 			.unwrap()
 			.xpect_false();
+		host.close().await;
+	}
+
+	/// The seed is shown with nothing stored, and the first write stores
+	/// the seed's todo beside the new one, with the mark that it was copied.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn the_first_write_copies_the_seed_once() {
+		let mut host = terminal().await;
+		todos(&mut host).await;
+		host.store
+			.exists(&fwd_path!(STORED))
+			.await
+			.unwrap()
+			.xpect_false();
+		host.click_text("Add water").await;
+		host.wait_for("water done false").await;
+		let stored = host
+			.store
+			.get(&fwd_path!(STORED))
+			.await
+			.unwrap()
+			.xmap(|bytes| Value::parse_json(&String::from_utf8_lossy(&bytes)))
+			.unwrap();
+		stored["org.beet.beetmania.todo"]
+			.as_map()
+			.unwrap()
+			.len()
+			.xpect_eq(2);
+		stored["org.beet.core.seeded"]
+			.as_map()
+			.unwrap()
+			.contains_key("org.beet.beetmania.todo")
+			.xpect_true();
 		host.close().await;
 	}
 }

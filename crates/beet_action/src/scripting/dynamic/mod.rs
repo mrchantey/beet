@@ -50,6 +50,15 @@
 //! lose an update, and the answer there is a narrower named operation, not a
 //! closure.
 //!
+//! A collection's verbs are the record helpers' siblings:
+//! `target.create_record(collection, value)` creates a record of a collection
+//! the subject's package declares, and `target.delete_record()` deletes the
+//! named record the subject is bound to, a listed row's for a button inside
+//! it. Each triggers its event ([`CreateRecord`](beet_core::prelude::CreateRecord),
+//! [`DeleteRecord`](beet_core::prelude::DeleteRecord)) for the runtime keeping
+//! the package's collections, checked against `Record` as the field helpers
+//! are.
+//!
 //! ## Vocabulary
 //!
 //! [`DynamicComponent`] mints a component type with no rust definition behind

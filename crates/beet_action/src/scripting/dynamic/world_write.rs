@@ -40,6 +40,47 @@ impl WorldWrite {
 		})
 	}
 
+	/// Create a record of `collection`, `value` over its fields' defaults,
+	/// asked by `subject`, any entity under the package declaring it: a
+	/// [`CreateRecord`] the runtime keeping the package's collections answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`], `collection` is no NSID or
+	/// the subject is gone.
+	pub fn create_record(
+		world: &mut World,
+		subject: Entity,
+		collection: &str,
+		value: Value,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		let collection = Nsid::parse(collection)?;
+		Self::entity_mut(world, subject)?.trigger(|entity| CreateRecord {
+			entity,
+			collection,
+			value,
+		});
+		Ok(())
+	}
+
+	/// Delete the named record `subject` is bound to, its own or its nearest
+	/// ancestor's: a [`DeleteRecord`] the runtime keeping the package's
+	/// collections answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn delete_record(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| DeleteRecord { entity });
+		Ok(())
+	}
+
 	/// Insert or replace `ident` on `entity`.
 	///
 	/// A runtime component takes the [`Value`] as it stands, so anything the

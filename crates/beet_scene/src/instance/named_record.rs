@@ -1,6 +1,7 @@
 //! Named records: a [`Record`] of a collection its package declares
-//! ([`Collections`]), kept through [`Records`] by collection and key, and
-//! [`CollectionRows`], a collection listed one row per record.
+//! ([`Collections`]), kept through [`Records`] by collection and key,
+//! [`CollectionRows`], a collection listed one row per record, and the
+//! answers to [`CreateRecord`] and [`DeleteRecord`].
 use super::inline_record::LayeredRecord;
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -11,13 +12,17 @@ use bevy::ecs::query::Allow;
 /// `<template>` holding its own named [`Record`], so a binding in the row
 /// reads and writes that record: `bx:for="$collection:org.beet.beetmania.todo"`.
 /// Rows are [`Derived`], listed again as the element is built and after a
-/// [`CreateRecord`] or a [`DeleteRecord`], in record key order, so a
-/// collection keyed by TID lists oldest first.
+/// [`CreateRecord`] or a [`DeleteRecord`] of its collection, in record key
+/// order, so a collection keyed by TID lists oldest first.
 ///
 /// ```html
 /// <ul bx:for="$collection:org.beet.beetmania.todo">
-/// 	<li>{$record:title}</li>
+/// 	<li>
+/// 		{$record:title}
+/// 		<button bx:onclick="target.delete_record()">Remove</button>
+/// 	</li>
 /// </ul>
+/// <button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'water'})">Add</button>
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
@@ -29,23 +34,6 @@ pub struct CollectionRows {
 /// The record key of a [`CollectionRows`] row.
 #[derive(Debug, Clone, PartialEq, Eq, Component)]
 pub struct CollectionRow(pub Rkey);
-
-/// Create a record of the collection a [`CollectionRows`] lists, its key
-/// minted on the device as the collection's key kind says, and list it.
-#[derive(Debug, Clone, EntityEvent)]
-pub struct CreateRecord {
-	/// The [`CollectionRows`] entity.
-	pub entity: Entity,
-	/// What the record holds over its fields' defaults.
-	pub value: Value,
-}
-
-/// Delete the record a [`CollectionRows`] row holds, and its row.
-#[derive(Debug, Clone, EntityEvent)]
-pub struct DeleteRecord {
-	/// The row's entity.
-	pub entity: Entity,
-}
 
 /// The collections an entity's package declares, resolved onto the records
 /// it reads and writes: each collection's owner and seed.
@@ -383,18 +371,33 @@ impl CollectionRows {
 		OK
 	}
 
-	/// Create the record a [`CreateRecord`] asks for, then list again.
+	/// List again every [`CollectionRows`] of `collection`.
+	fn list_all(world: &mut World, collection: &Nsid) {
+		let lists = world
+			.query_once::<(Entity, &CollectionRows)>()
+			.into_iter()
+			.filter(|(_, rows)| rows.collection == *collection)
+			.map(|(entity, _)| entity)
+			.collect::<Vec<_>>();
+		for list in lists {
+			Self::list(world, list);
+		}
+	}
+
+	/// Create the record a [`CreateRecord`] asks for, then list its
+	/// collection again.
 	pub(crate) fn create(ev: On<CreateRecord>, mut commands: Commands) {
-		let (entity, value) = (ev.entity, ev.value.clone());
+		let CreateRecord {
+			entity,
+			collection,
+			value,
+		} = ev.event().clone();
 		commands.queue(move |world: &mut World| {
 			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 				return;
 			};
 			entity_mut.run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let collection = entity
-						.get(|rows: &CollectionRows| rows.collection.clone())
-						.await?;
 					let resolved = PackageCollections::of(&entity).await?;
 					let decl = resolved.decl(&collection)?;
 					let mut record =
@@ -405,39 +408,55 @@ impl CollectionRows {
 						RecordId::named(collection.clone(), decl.mint_key());
 					resolved.records.put(&id, record).await?;
 					entity
-						.with_world(|world, entity| Self::list(world, entity))
-						.await
-				},
-			);
-		});
-	}
-
-	/// Delete the record a [`DeleteRecord`]'s row holds, then list again.
-	pub(crate) fn delete(ev: On<DeleteRecord>, mut commands: Commands) {
-		let row = ev.entity;
-		commands.queue(move |world: &mut World| {
-			let Some(id) = world
-				.get::<Record>(row)
-				.and_then(|record| record.id.clone())
-			else {
-				return;
-			};
-			let Some(list) = world.get::<ChildOf>(row).map(ChildOf::parent)
-			else {
-				return;
-			};
-			world.entity_mut(row).run_async_local(
-				async move |entity: AsyncEntity| -> Result {
-					let resolved = PackageCollections::of(&entity).await?;
-					resolved.records.remove(&id).await?;
-					entity
 						.world()
-						.with(move |world: &mut World| Self::list(world, list))
+						.with(move |world: &mut World| {
+							Self::list_all(world, &collection)
+						})
 						.await;
 					OK
 				},
 			);
 		});
+	}
+
+	/// Delete the named record a [`DeleteRecord`] reaches, then list its
+	/// collection again, which despawns its row.
+	pub(crate) fn delete(
+		ev: On<DeleteRecord>,
+		records: AncestorQuery<&Record>,
+		mut commands: Commands,
+	) -> Result {
+		let id = records.get(ev.entity)?.id.clone();
+		let Some(id @ RecordId::Named { .. }) = id else {
+			bevybail!(
+				"entity {} is bound to no named record, the only kind \
+				 `delete_record` removes",
+				ev.entity
+			);
+		};
+		let entity = ev.entity;
+		commands.queue(move |world: &mut World| {
+			let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
+				return;
+			};
+			entity_mut.run_async_local(
+				async move |entity: AsyncEntity| -> Result {
+					let resolved = PackageCollections::of(&entity).await?;
+					resolved.records.remove(&id).await?;
+					let RecordId::Named { collection, .. } = id else {
+						return OK;
+					};
+					entity
+						.world()
+						.with(move |world: &mut World| {
+							Self::list_all(world, &collection)
+						})
+						.await;
+					OK
+				},
+			);
+		});
+		OK
 	}
 }
 
@@ -456,6 +475,9 @@ mod test {
 	</Collection>
 	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
 </main>"#;
+
+	/// The todos collection.
+	const TODO: &str = "org.beet.beetmania.todo";
 
 	/// The one todo every user starts with.
 	const PLANT: &str = "3lf2a7kq3xc2a";
@@ -499,7 +521,7 @@ mod test {
 	/// Every todo stored on the device, by key.
 	async fn stored(device: &Device) -> Vec<String> {
 		TableStore::new(device.0.clone())
-			.scan("org.beet.beetmania.todo", default())
+			.scan(TODO, default())
 			.await
 			.unwrap()
 			.rows
@@ -524,6 +546,7 @@ mod test {
 		let list = list(&mut world);
 		world.entity_mut(list).trigger(|entity| CreateRecord {
 			entity,
+			collection: Nsid::parse(TODO).unwrap(),
 			value: value!({ "title": "water" }),
 		});
 		settle(&mut world).await;

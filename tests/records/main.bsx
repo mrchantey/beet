@@ -1,6 +1,7 @@
 <!--
 The records acceptance fixture: one counter document placed twice on a page,
-each instance holding its own inline record, kept on the user's device in the
+each instance holding its own inline record, and a user's todos, a seeded
+collection of named records, all kept on the user's device in the
 `UserTableStore` the package designates.
 
 The user's table store is the device's: the browser's storage in a tab, where
@@ -11,6 +12,10 @@ over the same store reads back what the last one wrote.
 <Package name="records" version="0.1.0">
 	<Runtime name="beet-ui" platform="browser" features={["web_ui"]}/>
 </Package>
+<Collection name="org.beet.beetmania.todo" key="tid" seed="seeds/todos.json">
+	<StringField name="title"/>
+	<BoolField name="done"/>
+</Collection>
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:tui || feature:web"/>
 	<LocalStorageStore store_name="records" {(JsonTableStore{path:".records"}, UserTableStore)}/>
@@ -18,5 +23,6 @@ over the same store reads back what the last one wrote.
 		<ServePackage/>
 		<ServeRuntimes/>
 		<Route path="/" {ScenePage{document:"counters.bsx"}}/>
+		<Route path="todos" {ScenePage{document:"todos.bsx"}}/>
 	</Router>
 </CallOnReady>

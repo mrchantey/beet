@@ -100,7 +100,7 @@ What a running scene writes is a record, never its document. A binding `{$record
 
 A package designating a `UserTableStore` keeps what its user sets over each default there, read back on the next build of the scene, so a count survives a reload, a restart and the user's next visit, while an author's changed default still reaches every field nobody set. Nothing is written by a read. The designation sits on the store's own declaration and is found per package, so it never stands above the tree it serves. A package designating none keeps its users' records in memory, and a subtree designating its own over memory, `{(InMemoryTableStore, UserTableStore)}`, keeps state that lives and dies with the session. `<PackageSpaceStore {UserTableStore}/>` keeps them as atproto keeps a record, in the user's own repo in the package's space: a source directory's `.beet/pds/` for the account running it, and a browser's own copy of that in front of it.
 
-A record anyone reads by name is a record of a collection the entry declares, addressed by the collection and a key, so any scene reaches it by naming the same two. Its fields are the record's schema, and `{Record{id:"org.beet.beetmania.settings"}}` binds its `self` record, completed from those fields' defaults, while `bx:for="$collection:<name>"` lists the collection, each row its own record, a create minting its key. A collection's seed is a file of its first records: read through until a layer holds a record of it, copied into the layer whole with the first write, and never read there again, so an author's changed seed reaches a user who never wrote and none who did, and a user who removed every record keeps none.
+A record anyone reads by name is a record of a collection the entry declares, addressed by the collection and a key, so any scene reaches it by naming the same two. Its fields are the record's schema, and `{Record{id:"org.beet.beetmania.settings"}}` binds its `self` record, completed from those fields' defaults, while `bx:for="$collection:<name>"` lists the collection, each row its own record. A collection's verbs are an event script's, `target.create_record(collection, value)` creating a record over the fields' defaults, its key minted on the device, and `target.delete_record()` deleting the record the element is bound to, a row's for a button inside it, each listing the collection again. A collection's seed is a file of its first records: read through until a layer holds a record of it, copied into the layer whole with the first write, and never read there again, so an author's changed seed reaches a user who never wrote and none who did, and a user who removed every record keeps none.
 
 ```html
 <!-- main.bsx: each user's todos, seeded with one -->
@@ -108,7 +108,14 @@ A record anyone reads by name is a record of a collection the entry declares, ad
 	<StringField name="title"/>
 	<BoolField name="done"/>
 </Collection>
-<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+<ul bx:for="$collection:org.beet.beetmania.todo">
+	<li>
+		{$record:title}
+		<button bx:onclick="target.with_field('done', done => !done)">Done</button>
+		<button bx:onclick="target.delete_record()">Remove</button>
+	</li>
+</ul>
+<button bx:onclick="target.create_record('org.beet.beetmania.todo', {title: 'Plant beets'})">Add</button>
 ```
 
 ## Scenes all the way down

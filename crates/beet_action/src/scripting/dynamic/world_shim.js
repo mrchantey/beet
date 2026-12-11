@@ -70,6 +70,15 @@
 				value: json(value),
 			}),
 		with_field: (entity, path, func) => update_field(entity, path, func),
+		create_record: (entity, collection, value) =>
+			call({
+				op: "create_record",
+				entity: id(entity),
+				collection,
+				value: json(value) || {},
+			}),
+		delete_record: (entity) =>
+			call({ op: "delete_record", entity: id(entity) }),
 		entity: (entity) => handle(entity),
 	};
 
@@ -88,5 +97,8 @@
 		set_field: (path, value) =>
 			globalThis.world.set_field(entity, path, value),
 		with_field: (path, func) => update_field(entity, path, func),
+		create_record: (collection, value) =>
+			globalThis.world.create_record(entity, collection, value),
+		delete_record: () => globalThis.world.delete_record(entity),
 	});
 })();

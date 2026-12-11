@@ -99,6 +99,27 @@ pub enum WorldOp {
 		/// The value to write.
 		value: Value,
 	},
+	/// `await world.create_record(entity, collection, value)`, replying with
+	/// no value: a record of `collection` created, `entity` the subject
+	/// asking, under the package declaring it.
+	CreateRecord {
+		/// The subject, in [`entity_id`] form.
+		///
+		/// [`entity_id`]: super::entity_id
+		entity: String,
+		/// The collection's NSID, eg `org.beet.beetmania.todo`.
+		collection: String,
+		/// What the record holds over its fields' defaults.
+		value: Value,
+	},
+	/// `await world.delete_record(entity)`, replying with no value: the named
+	/// record `entity` is bound to deleted.
+	DeleteRecord {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		///
+		/// [`entity_id`]: super::entity_id
+		entity: String,
+	},
 }
 
 /// The host's answer to one [`WorldCall`].
@@ -269,6 +290,34 @@ impl WorldOp {
 						WorldWrite::set_field(
 							world, entity, &path, value, &config,
 						)
+					})
+					.await
+					.map(|_| None)
+			}
+			Self::CreateRecord {
+				entity,
+				collection,
+				value,
+			} => {
+				let entity = entity_id::decode(&entity)?;
+				world
+					.with(move |world| {
+						WorldWrite::create_record(
+							world,
+							entity,
+							&collection,
+							value,
+							&config,
+						)
+					})
+					.await
+					.map(|_| None)
+			}
+			Self::DeleteRecord { entity } => {
+				let entity = entity_id::decode(&entity)?;
+				world
+					.with(move |world| {
+						WorldWrite::delete_record(world, entity, &config)
 					})
 					.await
 					.map(|_| None)
