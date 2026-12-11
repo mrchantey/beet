@@ -1,5 +1,7 @@
 //! [`PackageLoader`]: one package's record read from a scoped [`Pds`] and
 //! verified, and its scenes fetched by cid through a [`BlobCache`].
+use crate::prelude::*;
+use alloc::sync::Arc;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bytes::Bytes;
@@ -132,8 +134,9 @@ impl PackageLoader {
 		)
 	}
 
-	/// Read the package `name` at its `variant`: the package record of a branch, or a
-	/// release, `latest` checked against the version it names.
+	/// Read the package `name` at its `variant`: the package record of a
+	/// branch with the patches its author keeps on it ([`BranchPatches`]), or
+	/// a release, `latest` checked against the version it names.
 	///
 	/// ## Errors
 	/// Errors when the repo holds no such record, when a record does not hash
@@ -155,7 +158,13 @@ impl PackageLoader {
 			}
 			PackageVariant::Latest => self.read_latest(name).await?,
 		};
-		LoadedPackage::new(record, variant.clone(), body)
+		let patches = match variant {
+			PackageVariant::Branch(branch) => {
+				BranchPatches::read(&self.pds, branch).await?
+			}
+			_ => default(),
+		};
+		LoadedPackage::new(record, variant.clone(), body, patches)
 	}
 
 	/// The loader of the dependency `key` and its package, read from the pin
@@ -385,6 +394,9 @@ pub struct LoadedPackage {
 	files: Files,
 	/// The body whole, the package meta every plugin hoisted beside these.
 	body: EntityBodyRecord,
+	/// A branch's patches, laid over its scenes as they load, none for a
+	/// release, which froze them.
+	patches: Arc<BranchPatches>,
 }
 
 impl LoadedPackage {
@@ -392,6 +404,7 @@ impl LoadedPackage {
 		record: StrongRef,
 		variant: PackageVariant,
 		body: EntityBodyRecord,
+		patches: BranchPatches,
 	) -> Result<Self> {
 		let package = body.get::<Package>().map_err(|err| {
 			bevyhow!("`{}` is no package record: {err}", record.uri)
@@ -414,9 +427,14 @@ impl LoadedPackage {
 			package,
 			entry,
 			body,
+			patches: Arc::new(patches),
 		}
 		.xok()
 	}
+
+	/// The patches laid over this branch's scenes as they load, none for a
+	/// release.
+	pub fn patches(&self) -> &BranchPatches { &self.patches }
 
 	/// The record read.
 	pub fn record(&self) -> &StrongRef { &self.record }
@@ -473,8 +491,10 @@ impl LoadedPackage {
 			.map_err(|err| bevyhow!("`{}`: {err}", self.package.name))
 	}
 
-	/// The document `document` names and its scene's body cid, its extension
-	/// completed where it was left off.
+	/// The document `document` names and the content id of the scene it
+	/// shows, its extension completed where it was left off: its compiled
+	/// body's cid, or where a branch patches it that body with the patches
+	/// laid over it ([`BranchPatches::shown`]).
 	///
 	/// ## Errors
 	/// Errors when it names no document of the package, or names two by
@@ -500,9 +520,8 @@ impl LoadedPackage {
 		};
 		match found.as_slice() {
 			[path] => {
-				let scene = &self.scenes.0[path];
-				(path.clone(), Cid::parse(scene.record.uri.rkey().as_str())?)
-					.xok()
+				let body = self.scenes.0[path].body_cid()?;
+				(path.clone(), self.patches.shown(path, &body)).xok()
 			}
 			[] => {
 				bevybail!("no document at `{path}` in `{}`", self.package.name)

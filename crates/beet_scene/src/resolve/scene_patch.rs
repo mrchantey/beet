@@ -6,8 +6,8 @@ use beet_core::prelude::*;
 /// or an entity, insert an entity or move one (design item 151). Never a
 /// patch of the whole scene: a scene has as many as it has patched targets,
 /// one per target per layer. A patch record's content, held in memory and
-/// read from no record, so [`ResolvedScene::resolve`] is a pure transform
-/// over a body.
+/// read from a [`PatchRecord`] (`try_from`), so [`ResolvedScene::resolve`]
+/// is a pure transform over a body.
 ///
 /// The target is scoped (`document#address`) and below its document reaches
 /// one body: a place of one step at most, since a patch entering the
@@ -15,9 +15,10 @@ use beet_core::prelude::*;
 /// names struct fields and map keys alone, since a list is set whole.
 ///
 /// Its [`cid`](Self::cid) is its wire form's, `{ target, set }` or one of
-/// `remove`, `insert` and `move` in place of `set`, the record's own shape
-/// less what only a record carries, so a resolve is keyed by what its
-/// patches say.
+/// `remove`, `insert` and `move` in place of `set`: a [`PatchRecord`] less
+/// what only a record carries (the scene it was made against, its branch),
+/// so a resolve is keyed by what its patches say and a patch written again
+/// against a later scene, saying the same, resolves from the cache.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -34,7 +35,7 @@ use beet_core::prelude::*;
 /// 	.xpect_contains("sets no component");
 /// ```
 #[derive(Debug, Clone, PartialEq, Get, Serialize, Deserialize)]
-#[serde(try_from = "PatchWire", into = "PatchWire")]
+#[serde(try_from = "PatchRecord", into = "PatchRecord")]
 pub struct ScenePatch {
 	/// What the patch is made at, scoped to its scene.
 	target: SceneAddress,
@@ -42,35 +43,6 @@ pub struct ScenePatch {
 	kind: PatchKind,
 	/// The content id of its wire form.
 	cid: Cid,
-}
-
-/// What a [`ScenePatch`] does at its target, in the order resolve applies
-/// them within one layer: inserts, moves, then sets and component removes,
-/// then entity removes.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PatchKind {
-	/// Merge into the component the target names by struct field and map
-	/// key, replacing an enum, a list or a scalar whole; a component the
-	/// entity lacks is added, completed over its type's default as it spawns.
-	Set(Value),
-	/// Remove the component the target names, or with a place alone the
-	/// entity and its subtree.
-	Remove,
-	/// Add an entity at a place no release mints, its parent's key, `/`, `+`
-	/// and a device-minted [`Tid`], ie `0/ul.0/+3lf2a7kq3xc2a`.
-	Insert {
-		/// The sibling it follows, first among its siblings when `None`.
-		after: Option<EntityKey>,
-		/// Its components by def id, an entity body.
-		components: EntityBody,
-	},
-	/// Give a place a new parent and the sibling it follows.
-	Move {
-		/// The new parent, the current one when `None`.
-		parent: Option<EntityKey>,
-		/// The sibling it follows, first among its siblings when `None`.
-		after: Option<EntityKey>,
-	},
 }
 
 impl ScenePatch {
@@ -97,8 +69,9 @@ impl ScenePatch {
 	pub fn new(target: SceneAddress, kind: PatchKind) -> Result<Self> {
 		Self::check(&target, &kind)
 			.map_err(|reason| bevyhow!("the patch at `{target}` {reason}"))?;
-		let cid = Value::from_serde(&PatchWire::of(&target, &kind))?
-			.dag_cbor_cid()?;
+		let cid =
+			Value::from_serde(&PatchRecord::new(target.clone(), kind.clone()))?
+				.dag_cbor_cid()?;
 		Self { target, kind, cid }.xok()
 	}
 
@@ -158,6 +131,29 @@ impl ScenePatch {
 		}
 	}
 
+	/// The key an entity a person adds under `parent` takes: its parent's
+	/// key, `/+` and a [`Tid`] minted on this device, which no release
+	/// mints, so an insert never lands on an authored entity.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// # use beet_scene::prelude::*;
+	/// ScenePatch::insert_key(&EntityKey::ROOT)
+	/// 	.as_str()
+	/// 	.starts_with("0/+")
+	/// 	.xpect_true();
+	/// ```
+	pub fn insert_key(parent: &EntityKey) -> EntityKey {
+		EntityKey::parse(&format!("{parent}{}{}", Self::INSERTED, Tid::now()))
+			.expect("a parent's key, `/+` and a tid is a key")
+	}
+
+	/// Whether `key` is one an insert mints, a parent's key, `/+` and a
+	/// [`Tid`].
+	pub fn is_inserted(key: &EntityKey) -> bool {
+		Self::inserted_parent(key).is_some()
+	}
+
 	/// The parent of the entity an insert keys `key`, `None` when `key` is
 	/// no parent's key, `/+` and a [`Tid`].
 	pub(super) fn inserted_parent(key: &EntityKey) -> Option<EntityKey> {
@@ -176,97 +172,17 @@ impl ScenePatch {
 	pub fn def(&self) -> Option<&DefId> { self.target.def() }
 }
 
-/// The wire form, the patch record's shape less what only a record carries:
-/// exactly one of `set`, `remove`, `insert` and `move` beside the target.
-#[derive(Serialize, Deserialize)]
-struct PatchWire {
-	target: SmolStr,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	set: Option<Value>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	remove: Option<RemoveWire>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	insert: Option<InsertWire>,
-	#[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
-	r#move: Option<MoveWire>,
-}
-
-/// A remove names nothing beyond its target, so it is the empty object.
-#[derive(Serialize, Deserialize)]
-struct RemoveWire {}
-
-#[derive(Serialize, Deserialize)]
-struct InsertWire {
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	after: Option<EntityKey>,
-	components: EntityBody,
-}
-
-#[derive(Serialize, Deserialize)]
-struct MoveWire {
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	parent: Option<EntityKey>,
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	after: Option<EntityKey>,
-}
-
-impl PatchWire {
-	fn of(target: &SceneAddress, kind: &PatchKind) -> Self {
-		let mut wire = Self {
-			target: target.to_string().into(),
-			set: None,
-			remove: None,
-			insert: None,
-			r#move: None,
-		};
-		match kind.clone() {
-			PatchKind::Set(value) => wire.set = Some(value),
-			PatchKind::Remove => wire.remove = Some(RemoveWire {}),
-			PatchKind::Insert { after, components } => {
-				wire.insert = Some(InsertWire { after, components })
-			}
-			PatchKind::Move { parent, after } => {
-				wire.r#move = Some(MoveWire { parent, after })
-			}
-		}
-		wire
+impl From<ScenePatch> for PatchRecord {
+	fn from(patch: ScenePatch) -> Self {
+		PatchRecord::new(patch.target, patch.kind)
 	}
 }
 
-impl From<ScenePatch> for PatchWire {
-	fn from(patch: ScenePatch) -> Self { Self::of(&patch.target, &patch.kind) }
-}
-
-impl TryFrom<PatchWire> for ScenePatch {
+impl TryFrom<PatchRecord> for ScenePatch {
 	type Error = BevyError;
 
-	fn try_from(wire: PatchWire) -> Result<Self> {
-		let target = SceneAddress::parse(&wire.target, AddressRoot::Scene)?;
-		let mut kinds = [
-			wire.set.map(PatchKind::Set),
-			wire.remove.map(|_| PatchKind::Remove),
-			wire.insert.map(|insert| PatchKind::Insert {
-				after: insert.after,
-				components: insert.components,
-			}),
-			wire.r#move.map(|r#move| PatchKind::Move {
-				parent: r#move.parent,
-				after: r#move.after,
-			}),
-		]
-		.into_iter()
-		.flatten();
-		match (kinds.next(), kinds.next()) {
-			(Some(kind), None) => Self::new(target, kind),
-			(None, _) => bevybail!(
-				"the patch at `{target}` makes none of set, remove, insert \
-				 and move"
-			),
-			(Some(_), Some(_)) => bevybail!(
-				"the patch at `{target}` makes more than one of set, remove, \
-				 insert and move"
-			),
-		}
+	fn try_from(record: PatchRecord) -> Result<Self> {
+		Self::new(record.target().clone(), record.change().clone())
 	}
 }
 

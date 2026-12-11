@@ -107,9 +107,9 @@ impl CheckReport {
 	/// binary that registers everything, is where the typo it might be surfaces
 	/// as an error. It closes on the derived files the document declares, each
 	/// missing or stale one a diagnostic, on the files of an output dir
-	/// its package names before they are made, and on the edits its package
-	/// keeps in front of a source that changed under them, which a narrowed
-	/// pass skips since no page edit changes them, and on the binary's
+	/// its package names before they are made, and on what its package's
+	/// compile warns of, ie a patch whose source changed under it, which a
+	/// narrowed pass skips since no page edit changes them, and on the binary's
 	/// registry, two stored types naming one def id an error.
 	pub async fn check_routes(
 		world: &AsyncWorld,
@@ -318,13 +318,12 @@ async fn derived_file_diagnostics(
 	diagnostics.xok()
 }
 
-/// A [`MovedEdit`](DiagnosticKind::MovedEdit) for every edit the package
-/// linked at `root` keeps in front of a source that changed under it, a
-/// [`FailingUse`](DiagnosticKind::FailingUse) for every instance an edit leaves
-/// failing, a [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile)
-/// for every file of an output dir its compile found named but not made
-/// yet, and a [`CompileWarning`](DiagnosticKind::CompileWarning) for each
-/// warning its compile recorded.
+/// A diagnostic for each warning the compile of the package linked at
+/// `root` recorded, of the kind it is ([`DiagnosticKind::from`]), ie a
+/// [`MovedPatch`](DiagnosticKind::MovedPatch) for every patch whose source
+/// changed under it, and a
+/// [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile) for every file
+/// of an output dir its compile found named but not made yet.
 fn package_diagnostics(
 	world: &mut World,
 	root: Entity,
@@ -336,25 +335,25 @@ fn package_diagnostics(
 	let Some(linked) = world.get::<LinkedPackage>(root) else {
 		return Ok(Vec::new());
 	};
-	let (moved, failing, missing, compile) = (
-		config.severity(DiagnosticKind::MovedEdit),
-		config.severity(DiagnosticKind::FailingUse),
-		config.severity(DiagnosticKind::MissingDerivedFile),
-		config.severity(DiagnosticKind::CompileWarning),
-	);
 	let mut diagnostics = Vec::new();
-	if compile != DiagnosticSeverity::Off
-		&& let Some(warnings) =
-			linked.package().body().try_get::<CompileWarnings>()?
+	for warning in linked
+		.package()
+		.body()
+		.try_get::<CompileWarnings>()?
+		.unwrap_or_default()
+		.0
 	{
-		diagnostics.extend(warnings.0.iter().map(|warning| {
-			Diagnostic::new(
-				DiagnosticKind::CompileWarning,
-				compile,
+		let kind = DiagnosticKind::from(&warning);
+		match config.severity(kind) {
+			DiagnosticSeverity::Off => {}
+			severity => diagnostics.push(Diagnostic::new(
+				kind,
+				severity,
 				warning.to_string(),
-			)
-		}));
+			)),
+		}
 	}
+	let missing = config.severity(DiagnosticKind::MissingDerivedFile);
 	if missing != DiagnosticSeverity::Off
 		&& let Some(files) =
 			linked.package().body().try_get::<MissingDerivedFiles>()?
@@ -366,25 +365,6 @@ fn package_diagnostics(
 				message,
 			)
 		}));
-	}
-	for (path, edit) in linked.edits()?.0 {
-		if moved != DiagnosticSeverity::Off && edit.source_moved()? {
-			let edited = &linked.package().scenes().0[&path];
-			diagnostics.push(Diagnostic::new(
-				DiagnosticKind::MovedEdit,
-				moved,
-				edit.moved(&path, edited)?,
-			));
-		}
-		if failing != DiagnosticSeverity::Off {
-			for message in edit.diagnostics {
-				diagnostics.push(Diagnostic::new(
-					DiagnosticKind::FailingUse,
-					failing,
-					message.to_string(),
-				));
-			}
-		}
 	}
 	diagnostics.xok()
 }
@@ -1029,52 +1009,41 @@ mod test {
 			]);
 	}
 
-	/// An edit kept in front of a document whose source then changed is
-	/// reported, a warning naming the document and both scenes, until it is
-	/// discarded.
+	/// The package linked at `root` with `text` written as the scene of
+	/// `path`: the patches an edit made as text needs over its compiled
+	/// scene, then the package reloaded.
 	#[cfg(feature = "compile")]
-	#[beet_core::test]
-	async fn reports_an_edit_whose_source_moved() {
-		let mut world = check_world();
-		let store = test_package::store(&[
-			("Card.bsx", "<i>one</i>"),
-			(
-				"main.bsx",
-				r#"<Router><Route path="card" {FixedPage}><Instance document="./Card"/></Route></Router>"#,
-			),
-		])
-		.await;
-		let root = test_package::load(&mut world, &store).await;
+	async fn edit_scene(
+		world: &mut World,
+		root: Entity,
+		path: &str,
+		text: &str,
+	) {
 		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let body = DocParsers::of(&world)
-			.body(&MediaBytes::new_bsx("<i>two</i>"))
-			.unwrap();
-		let card = fwd_path!("Card.bsx");
-		let parsers = DocParsers::of(&world);
+		let parsers = DocParsers::of(world);
+		let body = parsers.body(&MediaBytes::new_bsx(text)).unwrap();
+		let path = FwdPath::new(path).unwrap();
 		world
-			.run_async_local_then(async move |_| {
-				linked
-					.write_scene(&parsers, &fwd_path!("Card.bsx"), &body)
-					.await
+			.run_async_local_then(async move |world| {
+				linked.write_patches(&parsers, &path, &body).await?;
+				LinkedPackage::reload(&world, root, true).await
 			})
 			.await
 			.unwrap();
-		let moved = |report: &CheckReport| {
-			report
-				.diagnostics
-				.iter()
-				.filter(|diagnostic| {
-					diagnostic.kind == DiagnosticKind::MovedEdit
-				})
-				.map(|diagnostic| {
-					(diagnostic.severity, diagnostic.message.clone())
-				})
-				.collect::<Vec<_>>()
-		};
-		moved(&check(&mut world, root).await).xpect_empty();
+	}
 
+	/// Write `text` at `path` in `store`, then reload the package linked at
+	/// `root`.
+	#[cfg(feature = "compile")]
+	async fn edit_source(
+		world: &mut World,
+		store: &BlobStore,
+		root: Entity,
+		path: &str,
+		text: &str,
+	) {
 		store
-			.insert(&card, "<i>three</i>".to_string())
+			.insert(&FwdPath::new(path).unwrap(), text.to_string())
 			.await
 			.unwrap();
 		world
@@ -1083,14 +1052,101 @@ mod test {
 			})
 			.await
 			.unwrap();
-		let report = check(&mut world, root).await;
-		let moved = moved(&report);
+	}
+
+	/// Each diagnostic of `kind` in `report`, its severity and message.
+	fn of_kind(
+		report: &CheckReport,
+		kind: DiagnosticKind,
+	) -> Vec<(DiagnosticSeverity, String)> {
+		report
+			.diagnostics
+			.iter()
+			.filter(|diagnostic| diagnostic.kind == kind)
+			.map(|diagnostic| (diagnostic.severity, diagnostic.message.clone()))
+			.collect()
+	}
+
+	/// The card package, its card instanced by the `card` route.
+	#[cfg(feature = "compile")]
+	async fn card_package(
+		world: &mut World,
+		card: &str,
+		instance: &str,
+	) -> (BlobStore, Entity) {
+		let store = test_package::store(&[
+			("Card.bsx", card),
+			(
+				"main.bsx",
+				&format!(
+					r#"<Router><Route path="card" {{FixedPage}}>{instance}</Route></Router>"#
+				),
+			),
+		])
+		.await;
+		let root = test_package::load(world, &store).await;
+		(store, root)
+	}
+
+	/// A patch whose document's source then changed is reported, a warning
+	/// naming the patch and both scenes, until it is discarded.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn reports_a_patch_whose_source_moved() {
+		let mut world = check_world();
+		let (store, root) = card_package(
+			&mut world,
+			"<i>one</i>",
+			r#"<Instance document="./Card"/>"#,
+		)
+		.await;
+		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
+		of_kind(&check(&mut world, root).await, DiagnosticKind::MovedPatch)
+			.xpect_empty();
+
+		edit_source(&mut world, &store, root, "Card.bsx", "<i>three</i>").await;
+		let moved =
+			of_kind(&check(&mut world, root).await, DiagnosticKind::MovedPatch);
 		moved.len().xpect_eq(1);
 		moved[0].0.xpect_eq(DiagnosticSeverity::Warn);
 		moved[0]
 			.1
 			.as_str()
-			.xpect_contains("`Card.bsx` changed under the edit");
+			.xpect_contains("the source changed under the patch at `Card.bsx#");
+	}
+
+	/// A patch whose target its source no longer has is reported as
+	/// orphaned, and no longer once the target returns.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn reports_an_orphaned_patch() {
+		let mut world = check_world();
+		let (store, root) = card_package(
+			&mut world,
+			"<i>one</i>",
+			r#"<Instance document="./Card"/>"#,
+		)
+		.await;
+		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
+		edit_source(&mut world, &store, root, "Card.bsx", "<i/>").await;
+		let orphaned = of_kind(
+			&check(&mut world, root).await,
+			DiagnosticKind::OrphanedPatch,
+		);
+		orphaned.len().xpect_eq(1);
+		orphaned[0].0.xpect_eq(DiagnosticSeverity::Warn);
+		orphaned[0]
+			.1
+			.as_str()
+			.xpect_contains("is orphaned")
+			.xpect_contains("applies again once its target returns");
+
+		edit_source(&mut world, &store, root, "Card.bsx", "<i>one</i>").await;
+		of_kind(
+			&check(&mut world, root).await,
+			DiagnosticKind::OrphanedPatch,
+		)
+		.xpect_empty();
 	}
 
 	/// A file of a derivation's output dir, named before the first
@@ -1172,47 +1228,33 @@ mod test {
 			.xpect_contains("beet build-runtimes");
 	}
 
-	/// An instance an edit leaves failing is reported, a warning naming the instance,
-	/// the field and the edit.
+	/// An instance a branch's patches leave failing is reported, a warning
+	/// naming the instance and the field.
 	#[cfg(feature = "compile")]
 	#[beet_core::test]
-	async fn reports_an_instance_an_edit_leaves_failing() {
+	async fn reports_an_instance_patches_leave_failing() {
 		let mut world = check_world();
-		let store = test_package::store(&[
-			("Card.bsx", r#"<StringField name="title"/><i>{$prop:title}</i>"#),
-			(
-				"main.bsx",
-				r#"<Router><Route path="card" {FixedPage}><Instance document="./Card" props={{title:"one"}}/></Route></Router>"#,
-			),
-		])
+		let (_store, root) = card_package(
+			&mut world,
+			r#"<StringField name="title"/><i>{$prop:title}</i>"#,
+			r#"<Instance document="./Card" props={{title:"one"}}/>"#,
+		)
 		.await;
-		let root = test_package::load(&mut world, &store).await;
-		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let body = DocParsers::of(&world)
-			.body(&MediaBytes::new_bsx(
-				r#"<BoolField name="title"/><i>{$prop:title}</i>"#,
-			))
-			.unwrap();
-		let parsers = DocParsers::of(&world);
-		world
-			.run_async_local_then(async move |world| {
-				linked
-					.write_scene(&parsers, &fwd_path!("Card.bsx"), &body)
-					.await?;
-				LinkedPackage::reload(&world, root, true).await
-			})
-			.await
-			.unwrap();
-		let failing = check(&mut world, root)
-			.await
-			.diagnostics
-			.into_iter()
-			.filter(|diagnostic| diagnostic.kind == DiagnosticKind::FailingUse)
-			.collect::<Vec<_>>();
+		edit_scene(
+			&mut world,
+			root,
+			"Card.bsx",
+			r#"<BoolField name="title"/><i>{$prop:title}</i>"#,
+		)
+		.await;
+		let failing = of_kind(
+			&check(&mut world, root).await,
+			DiagnosticKind::FailingInstance,
+		);
 		failing.len().xpect_eq(1);
-		failing[0].severity.xpect_eq(DiagnosticSeverity::Warn);
+		failing[0].0.xpect_eq(DiagnosticSeverity::Warn);
 		failing[0]
-			.message
+			.1
 			.as_str()
 			.xpect_contains("main.bsx at")
 			.xpect_contains("Card.bsx takes `title` as a `bool`, not a string");

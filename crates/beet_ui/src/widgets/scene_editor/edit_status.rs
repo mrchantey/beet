@@ -1,5 +1,5 @@
-//! [`SceneEditStatus`]: whether the open scene is an edit kept in front of
-//! its source, and the control discarding it.
+//! [`SceneEditStatus`]: whether the open scene is patched over its source,
+//! and the control discarding its patches.
 use super::SceneQuery;
 use super::style::*;
 use crate::prelude::Button;
@@ -7,12 +7,13 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// Says whether the open scene is the user's edit, kept in front of its
-/// document's source by every compile ([`Edits`]), and whether the source
-/// has changed under it since, with each instance the edit leaves failing, beside
-/// a button discarding the edit: the package then shows what the source
-/// compiles to, and every instance of it reloads. Empty while the open scene is
-/// the compiled one.
+/// Says whether the open scene is the user's edit, its branch's patches laid
+/// over its document's source by every compile ([`BranchPatches`]), and
+/// whether the source has changed under them since, with what else the
+/// compile warns of them, ie an orphaned patch or an instance they leave
+/// failing, beside a button discarding the patches: the package then shows
+/// what the source compiles to, and every instance of it reloads. Empty
+/// while the open scene is unpatched.
 #[template]
 pub fn SceneEditStatus() -> impl Bundle {
 	rsx! { <div {(EditStatusHolder::default(), Classes::new([SCENE_EDIT_STATUS]))}/> }
@@ -24,23 +25,71 @@ pub(super) struct EditStatusHolder {
 	shown: Option<EditShown>,
 }
 
-/// What a [`SceneEditStatus`] shows of an edited scene.
+/// What a [`SceneEditStatus`] shows of a patched scene.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EditShown {
 	path: FwdPath,
-	/// Whether the source changed under the edit.
+	/// Whether the source changed under a patch.
 	moved: bool,
-	/// Each instance the edit leaves failing.
-	failing: Vec<SmolStr>,
+	/// Every other warning of the patches, as text.
+	warnings: Vec<SmolStr>,
 }
 
-/// The [`SceneEditStatus`] button discarding the open scene's edit.
+impl EditShown {
+	/// What `package` holds of the patches to `path`, `None` when it has
+	/// none.
+	fn of(package: &LoadedPackage, path: &FwdPath) -> Result<Option<Self>> {
+		let targets = package
+			.patches()
+			.of(path)
+			.iter()
+			.map(|stored| stored.patch().target().to_string())
+			.collect::<HashSet<_>>();
+		if targets.is_empty() {
+			return Ok(None);
+		}
+		let mut shown = Self {
+			path: path.clone(),
+			moved: false,
+			warnings: default(),
+		};
+		for warning in package
+			.body()
+			.try_get::<CompileWarnings>()?
+			.unwrap_or_default()
+			.0
+		{
+			match &warning {
+				CompileWarning::MovedPatch { target, .. }
+					if targets.contains(target.as_str()) =>
+				{
+					shown.moved = true;
+				}
+				CompileWarning::OrphanedPatch { target, .. }
+					if targets.contains(target.as_str()) =>
+				{
+					shown.warnings.push(warning.to_string().into());
+				}
+				CompileWarning::FailingInstance { document, .. }
+				| CompileWarning::UnhoistedPatches { document, .. }
+					if document == path =>
+				{
+					shown.warnings.push(warning.to_string().into());
+				}
+				_ => {}
+			}
+		}
+		Some(shown).xok()
+	}
+}
+
+/// The [`SceneEditStatus`] button discarding the open scene's patches.
 #[derive(Debug, Default, Clone, Copy, Component)]
 #[component(on_add = hook_ext::observe(discard_on_activate))]
 pub struct DiscardEdit;
 
 /// System: rebuild each status as its editor's open scene, or its package's
-/// edits, change.
+/// patches, change.
 pub(super) fn rebuild_edit_statuses(
 	mut holders: Query<(Entity, &mut EditStatusHolder, Option<&Children>)>,
 	scene: SceneQuery,
@@ -55,19 +104,9 @@ pub(super) fn rebuild_edit_statuses(
 				.and_then(|host| scenes.get(host).ok()),
 			linked.get(holder_entity),
 		) {
-			(Some(scene), Ok(linked)) => linked
-				.edits()?
-				.0
-				.get(scene.path())
-				.map(|edit| -> Result<EditShown> {
-					EditShown {
-						path: scene.path().clone(),
-						moved: edit.source_moved()?,
-						failing: edit.diagnostics.clone(),
-					}
-					.xok()
-				})
-				.transpose()?,
+			(Some(scene), Ok(linked)) => {
+				EditShown::of(linked.package(), scene.path())?
+			}
 			_ => None,
 		};
 		if holder.shown == wanted {
@@ -92,10 +131,10 @@ pub(super) fn rebuild_edit_statuses(
 						"Discard edit"
 					</Button>
 				});
-			for failing in shown.failing.iter().cloned() {
+			for warning in shown.warnings.iter().cloned() {
 				commands
 					.spawn(ChildOf(holder_entity))
-					.insert_template(rsx! { <p>{failing.to_string()}</p> });
+					.insert_template(rsx! { <p>{warning.to_string()}</p> });
 			}
 		}
 		holder.shown = wanted;
@@ -103,9 +142,9 @@ pub(super) fn rebuild_edit_statuses(
 	Ok(())
 }
 
-/// Observer: the discard button discards its editor's open scene's edit,
-/// then follows the change as a store change, so the scene reopens as its
-/// source compiles and every instance of it reloads.
+/// Observer: the discard button discards every patch to its editor's open
+/// scene, then follows the change as a store change, so the scene reopens
+/// as its source compiles and every instance of it reloads.
 fn discard_on_activate(
 	ev: On<PointerUp>,
 	buttons: Query<(), With<DiscardEdit>>,
@@ -124,7 +163,9 @@ fn discard_on_activate(
 	let path = scenes.get(host)?.path().clone();
 	let linked = linked.get(button)?;
 	commands.queue_async_local(async move |world: AsyncWorld| -> Result {
-		linked.discard_edit(&path).await?;
+		let parsers =
+			world.with(|world: &mut World| DocParsers::of(world)).await;
+		linked.discard_patches(&parsers, path.as_str()).await?;
 		world
 			.with(move |world: &mut World| {
 				if world.get_entity(button).is_ok() {

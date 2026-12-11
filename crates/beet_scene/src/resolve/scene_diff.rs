@@ -380,6 +380,60 @@ impl SceneDiff {
 		Ok(Some(patch))
 	}
 
+	/// `after` with each entity `before` lacks keyed as an insert keys one,
+	/// its parent's key, `/+` and a fresh [`Tid`], where it holds a key a
+	/// release could mint: an edit made as text, whose added entities a
+	/// parser keyed by their structure, spelled as patches can spell it.
+	/// A parent is keyed before its children, so a child takes its parent's
+	/// new key, and every `ChildOf` and `AttributeOf` naming a rekeyed
+	/// entity follows it. File order is kept.
+	pub fn insert_keys(before: &SceneBody, after: SceneBody) -> SceneBody {
+		let relations = [DefId::of::<ChildOf>(), DefId::of::<AttributeOf>()];
+		let parent_of = |components: &EntityBody| {
+			relations.iter().find_map(|relation| {
+				components
+					.get(relation.as_str())
+					.ok()
+					.and_then(EntityKey::of_reference)
+			})
+		};
+		let mut renamed = HashMap::<EntityKey, EntityKey>::default();
+		// file order puts a parent before its children
+		for (key, components) in &after.entities {
+			if before.entities.contains_key(key) || ScenePatch::is_inserted(key)
+			{
+				continue;
+			}
+			let Some(parent) = parent_of(components) else {
+				continue;
+			};
+			let parent = renamed.get(&parent).cloned().unwrap_or(parent);
+			renamed.insert(key.clone(), ScenePatch::insert_key(&parent));
+		}
+		if renamed.is_empty() {
+			return after;
+		}
+		let entities = after
+			.entities
+			.into_iter()
+			.map(|(key, mut components)| {
+				for relation in &relations {
+					if let Ok(target) = components.get(relation.as_str())
+						&& let Some(target) = EntityKey::of_reference(target)
+						&& let Some(next) = renamed.get(&target)
+					{
+						components.insert(relation.as_str(), next.reference());
+					}
+				}
+				(renamed.get(&key).cloned().unwrap_or(key), components)
+			})
+			.collect();
+		SceneBody {
+			resources: after.resources,
+			entities,
+		}
+	}
+
 	/// The first field `after` drops that `before` holds, where both are
 	/// maps, so a set merging by key would keep it.
 	fn unset(before: &Value, after: &Value) -> Option<String> {

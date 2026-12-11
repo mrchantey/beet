@@ -206,6 +206,32 @@ impl StoreBackend for StoreFork {
 	}
 }
 
+impl StoreFork {
+	/// The upstream's object at `path` and the version a local copy of its
+	/// bytes would have, `None` where the upstream holds none.
+	async fn upstream_versioned(
+		&self,
+		path: &FwdPath,
+	) -> Result<Option<(Bytes, BlobVersion)>> {
+		let exists = self
+			.read_upstream(|store| store.exists(path), async |_, _| OK)
+			.await?;
+		if !exists {
+			return Ok(None);
+		}
+		let bytes = self
+			.read_upstream(
+				|store| store.get(path),
+				async |cache, bytes: &Bytes| {
+					cache.insert(path, bytes.clone()).await
+				},
+			)
+			.await?;
+		let version = BlobVersion::of(&bytes);
+		Some((bytes, version)).xok()
+	}
+}
+
 impl BlobProvider for StoreFork {
 	fn box_clone(&self) -> Box<dyn BlobProvider> { Box::new(self.clone()) }
 
@@ -367,6 +393,83 @@ impl BlobProvider for StoreFork {
 		})
 	}
 
+	/// Conditional writes land local, so a fork has them where its local
+	/// half does.
+	fn conditional_writes(&self) -> bool { self.local.conditional_writes() }
+
+	/// The local copy with its version, else the upstream's object at the
+	/// version a local copy of its bytes would have ([`BlobVersion::of`]),
+	/// so a swap on what the fork read is checked against what it shows.
+	fn get_versioned(
+		&self,
+		path: &FwdPath,
+	) -> SendBoxedFuture<Result<Option<(Bytes, BlobVersion)>>> {
+		let fork = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if let Some(found) = fork.local.get_versioned(&path).await? {
+				return Ok(Some(found));
+			}
+			fork.upstream_versioned(&path).await
+		})
+	}
+
+	/// `condition` checked against what the fork shows, then the write lands
+	/// local: on the local copy's version where there is one, else as a
+	/// create, so a concurrent local write still conflicts.
+	fn insert_if(
+		&self,
+		path: &FwdPath,
+		body: Bytes,
+		condition: BlobCondition,
+	) -> SendBoxedFuture<Result<BlobVersion>> {
+		let fork = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			let version = match fork.local.exists(&path).await? {
+				true => fork.local.insert_if(&path, body, condition).await?,
+				false => {
+					let found = fork.upstream_versioned(&path).await?;
+					BlobConflict::check(
+						&condition,
+						&path,
+						found.as_ref().map(|(_, version)| version),
+					)?;
+					fork.local
+						.insert_if(&path, body, BlobCondition::Absent)
+						.await?
+				}
+			};
+			fork.mark_written().await;
+			version.xok()
+		})
+	}
+
+	/// The local copy removed when `condition` holds of it; a key only the
+	/// upstream holds has no local copy, so as [`remove`](Self::remove) it is
+	/// left, once `condition` holds of the upstream's.
+	fn remove_if(
+		&self,
+		path: &FwdPath,
+		condition: BlobCondition,
+	) -> SendBoxedFuture<Result> {
+		let fork = self.clone();
+		let path = path.clone();
+		Box::pin(async move {
+			if !fork.local.exists(&path).await? {
+				let found = fork.upstream_versioned(&path).await?;
+				return BlobConflict::check(
+					&condition,
+					&path,
+					found.as_ref().map(|(_, version)| version),
+				);
+			}
+			fork.local.remove_if(&path, condition).await?;
+			fork.mark_written().await;
+			OK
+		})
+	}
+
 	fn public_url(
 		&self,
 		path: &FwdPath,
@@ -464,6 +567,62 @@ mod test {
 			.await
 			.unwrap()
 			.xpect_true();
+	}
+
+	/// A conditional write is checked against what the fork shows: an
+	/// upstream-only key swaps on its bytes' version and lands local, a create
+	/// over it conflicts, and a stale version conflicts.
+	#[beet_core::test]
+	async fn writes_conditionally_over_what_it_shows() {
+		let (fork, local, upstream) = fork().await;
+		fork.conditional_writes().xpect_true();
+		let path = fwd_path!("upstream.txt");
+		let (_, version) = fork.get_versioned(&path).await.unwrap().unwrap();
+		version.clone().xpect_eq(BlobVersion::of(b"upstream"));
+		fork.insert_if(
+			&path,
+			Bytes::from_static(b"one"),
+			BlobCondition::Absent,
+		)
+		.await
+		.unwrap_err()
+		.downcast_ref::<BlobConflict>()
+		.xpect_some();
+		let written = fork
+			.insert_if(
+				&path,
+				Bytes::from_static(b"one"),
+				BlobCondition::Matches(version.clone()),
+			)
+			.await
+			.unwrap();
+		local
+			.get(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Bytes::from_static(b"one"));
+		upstream
+			.get(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Bytes::from_static(b"upstream"));
+		// the stale version no longer holds, the written one does
+		fork.insert_if(
+			&path,
+			Bytes::from_static(b"two"),
+			BlobCondition::Matches(version),
+		)
+		.await
+		.unwrap_err()
+		.downcast_ref::<BlobConflict>()
+		.xpect_some();
+		fork.remove_if(&path, BlobCondition::Matches(written))
+			.await
+			.unwrap();
+		fork.get(&path)
+			.await
+			.unwrap()
+			.xpect_eq(Bytes::from_static(b"upstream"));
 	}
 
 	/// A listing is the union, each key once, and a subdir scopes both halves.

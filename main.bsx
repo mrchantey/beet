@@ -27,8 +27,8 @@ answers `did you mean --release?` rather than building a debug module.
     beet verify examples/beetmania --release=0.1.0   # does this commit reproduce that release?
     beet diff examples/beetmania --before=0.1.0 --bodies   # what changed since that release, by line
     beet build-runtimes examples/beetmania  # build the runtimes it declares into its runtime/
-    beet edits/list examples/ui            # the edits an editor kept in front of its sources
-    beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and one discarded
+    beet edits/list examples/ui            # the patches an editor laid over its sources
+    beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and a document's discarded
     just build-wasm-min                    # the smallest browser runtime (examples/wasm/runtime/beet-min)
     just build-wasm-full                   # ..and the kitchen sink (examples/wasm/runtime/beet-full)
 

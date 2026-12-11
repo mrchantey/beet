@@ -12,12 +12,13 @@ use bevy::ecs::reflect::AppTypeRegistry;
 /// binding its port or a layout joining its middleware, which a held copy must
 /// never do. No saver dumps it: it is the runtime's copy of a scene, never
 /// content.
+#[derive(Clone)]
 pub struct InstancePrefab {
 	/// The package the document is of, its [`LinkedPackage::key`].
 	package: PackageKey,
 	/// The document's path in its package, its extension written.
 	path: FwdPath,
-	/// The cid of the scene body, the content it shows.
+	/// The content id of the scene it holds, the content it shows.
 	cid: Cid,
 	body: Arc<SceneBody>,
 	/// The document as it was read, where its sources are at hand, so what an
@@ -85,8 +86,19 @@ impl InstancePrefab {
 	/// The document's path in its package.
 	pub fn path(&self) -> &FwdPath { &self.path }
 
-	/// The cid of its scene body.
+	/// The content id of the scene it holds, what its instances show:
+	/// [`LoadedPackage::scene`]'s.
 	pub fn cid(&self) -> &Cid { &self.cid }
+
+	/// This prefab held under `cid`, the content id the same scene is shown
+	/// under: an editor's edit once its patches are written, which names it
+	/// by its scene and its patches rather than its bytes.
+	pub fn shown_as(&self, cid: Cid) -> Self {
+		Self {
+			cid,
+			..self.clone()
+		}
+	}
 
 	/// What one instance builds, pruned to this binary: each branch whose
 	/// [`Cfg`] is unmet tombstoned ([`CfgExcluded`]).

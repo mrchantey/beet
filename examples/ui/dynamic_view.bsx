@@ -42,8 +42,8 @@ is edited.
 record laid over it, kept as atproto keeps a record, in the user's own repo
 in the package's space. Run from this directory that repo is the local
 account's, under `.beet/pds/` beside the compiled package, and a browser keeps
-its own copy in its store in front of the published one, across reloads. An edit to `TodoItem.bsx` is a scene edit, kept in front of
-its source until discarded.
+its own copy in its store in front of the published one, across reloads. An edit to `TodoItem.bsx` is a scene edit, patches laid
+over its source until discarded.
 -->
 <!-- the package, and the browser runtimes it ships under `runtime/`
      (`just build-wasm-ui build-wasm-sw` builds them there) -->

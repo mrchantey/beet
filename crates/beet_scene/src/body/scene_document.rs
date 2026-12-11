@@ -17,11 +17,12 @@
 //! ([`Activation::reload`]).
 //!
 //! An applied edit is the document's scene at a new content id: held as a
-//! prefab, recorded on every instance it was applied to, and written as the scene
-//! at its path into the store the runtime writes to
-//! ([`LinkedPackage::write_scene`]), so every other runtime reading the
-//! package reloads it while the instances here, already showing it, sit out the
-//! reload their own write signals.
+//! prefab, recorded on every instance it was applied to, and written as the
+//! patches it needs over the scene its source compiles to, patch records on
+//! the branch in the store the runtime writes to
+//! ([`LinkedPackage::write_patches`]), so every other runtime reading the
+//! package reloads it while the instances here, already showing it, sit out
+//! the reload their own write signals.
 //!
 //! Order rides the document. A `Value` map keeps insertion order, so the
 //! document's `entities` are in file order, which is child order; the sync
@@ -237,6 +238,37 @@ impl SceneDocument {
 	}
 }
 
+impl SceneDocument {
+	/// Name the scene `edited` by `shown`, the content id its written patches
+	/// give it ([`LinkedPackage::write_patches`]), where no edit has moved it
+	/// since: the document, its prefab and each live instance showing it, so
+	/// the reload its write signals finds them already showing it.
+	fn shown_as(world: &mut World, host: Entity, edited: &Cid, shown: Cid) {
+		let Some(scene) = world.get::<Self>(host) else {
+			return;
+		};
+		if &scene.cid != edited || scene.unwritten {
+			return;
+		}
+		let (package, path) = (scene.package.clone(), scene.path.clone());
+		let held = world
+			.get_resource::<PrefabCache>()
+			.and_then(|cache| cache.get(&package, &path, edited));
+		if let Some(prefab) = held {
+			world
+				.resource_mut::<PrefabCache>()
+				.insert(prefab.shown_as(shown.clone()));
+		}
+		let mut activations = world.query::<&mut Activation>();
+		for mut activation in activations.iter_mut(world).filter(|activation| {
+			activation.is_of(&package, &path) && &activation.cid == edited
+		}) {
+			activation.cid = shown.clone();
+		}
+		world.get_mut::<Self>(host).unwrap().cid = shown;
+	}
+}
+
 /// The system driving every changed scene document onto its live instances, in
 /// the [`RecordSync`] chain after the field write-back, so an inspector's
 /// edit lands in the world in the same pass it lands in the document.
@@ -254,12 +286,13 @@ pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 	OK
 }
 
-/// System: write each scene document holding an applied edit as its scene,
-/// into the package linked above it ([`LinkedPackage::write_scene`]), one
-/// write in flight per document, so a burst of keystrokes is a write or two
-/// and never one per key. Each write is followed as a store change is
-/// ([`PackageWatchPlugin::changed_above`]), so the package relinks and lists
-/// the edit, the instances already showing it sitting the reload out.
+/// System: write each scene document holding an applied edit as the patches
+/// it needs over its scene, into the package linked above it
+/// ([`LinkedPackage::write_patches`]), one write in flight per document, so
+/// a burst of keystrokes is a write or two and never one per key. Each write
+/// is followed as a store change is ([`PackageWatchPlugin::changed_above`]),
+/// so the package relinks and reads the patches, the instances already
+/// showing them sitting the reload out.
 pub(crate) fn write_scene_documents(world: &mut World) {
 	let due = world
 		.query::<(Entity, &SceneDocument)>()
@@ -293,10 +326,12 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 			}
 		};
 		scene.writing = true;
+		let edited = scene.cid.clone();
 		let parsers = DocParsers::of(world);
 		world.run_async_local(async move |world: AsyncWorld| -> Result {
 			let written =
-				linked.0.write_scene(&parsers, &path, &linked.1).await;
+				linked.0.write_patches(&parsers, &path, &linked.1).await;
+			let shown = written.as_ref().ok().cloned();
 			world
 				.with(move |world: &mut World| {
 					if let Some(mut scene) =
@@ -304,7 +339,10 @@ pub(crate) fn write_scene_documents(world: &mut World) {
 					{
 						scene.writing = false;
 					}
-					// relinked, so the package lists the edit
+					if let Some(shown) = shown {
+						SceneDocument::shown_as(world, host, &edited, shown);
+					}
+					// relinked, so the package lists the patches
 					if world.get_entity(host).is_ok() {
 						PackageWatchPlugin::changed_above(world, host);
 					}
@@ -1316,9 +1354,10 @@ mod test {
 			.xpect_not_eq(card_root);
 	}
 
-	/// An applied edit is written as the scene at its path where the package
-	/// is read from: the instances here, already showing it, sit out the reload
-	/// it signals, and a second runtime reading the package reloads.
+	/// An applied edit is written as patches over the scene at its path
+	/// where the package is read from: the instances here, already showing
+	/// it, sit out the reload it signals, and a second runtime reading the
+	/// package reloads.
 	///
 	/// Its budget is wide since on wasm every case shares one thread, and
 	/// the compile and release cases beside it hold that thread for a second
@@ -1333,13 +1372,23 @@ mod test {
 				.unwrap();
 		})
 		.unwrap();
-		let edited = world.get::<SceneDocument>(host).unwrap().cid().clone();
 		for _ in 0..8 {
 			world.update_local();
 			AsyncRunner::settle_async_tasks(&mut world).await;
 		}
-		// the package record names the edit, and this runtime followed its
-		// own write to it
+		// the document is named as its written patches name it, and this
+		// runtime followed its own write to them
+		let edited = world.get::<SceneDocument>(host).unwrap().cid().clone();
+		edited.xpect_not_eq(
+			world
+				.get::<LinkedPackage>(root)
+				.unwrap()
+				.package()
+				.scenes()
+				.0[&fwd_path!("Card.bsx")]
+				.body_cid()
+				.unwrap(),
+		);
 		let relinked = world.get::<LinkedPackage>(root).unwrap().clone();
 		relinked
 			.package()

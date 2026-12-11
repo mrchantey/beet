@@ -7,7 +7,8 @@ use beet_net::prelude::*;
 /// The two verbs after a compile. *Release* freezes a package record under its
 /// version in the package's space: its body copied whole into a
 /// [`ReleaseRecord`], created and never put, so a version cannot be
-/// rewritten. *Publish* copies a release from the space to the account's
+/// rewritten, each document its branch patches frozen as its patches
+/// resolve it ([`SceneRef::patched`]), the patches staying on the branch. *Publish* copies a release from the space to the account's
 /// public repo byte for byte, with every scene it names and every blob, so
 /// the copy's cid is the space's and the two are known to agree by comparing
 /// cids. A release never published stays private.
@@ -130,8 +131,9 @@ impl PackageReleaser {
 
 	/// Release the package record `package_record` names at the version a
 	/// deploy picks for it, its declared version a floor. Where its content
-	/// (its files, scenes and declarations, not when it compiled or its
-	/// version) is the newest release's, that release: the space's
+	/// (its files, its scenes as its patches resolve them and its
+	/// declarations, not when it compiled or its version) is the newest
+	/// release's, that release: the space's
 	/// unchanged, else the public repo's, already published. Else a new
 	/// release, at its declared version where that is newer than every
 	/// release, else the newest's next patch. So a changed package releases
@@ -247,6 +249,25 @@ impl PackageReleaser {
 		.await?;
 		let mut body = EntityBodyRecord::try_from(entry.value)?;
 		let package = body.get::<Package>()?;
+
+		// each document as its branch's patches resolve it, the patches
+		// staying on the branch
+		if let Some(scenes) = body.try_get::<Scenes>()?
+			&& scenes.0.values().any(|scene| scene.patched.is_some())
+		{
+			let load_sets = body
+				.try_get::<LoadSets>()?
+				.unwrap_or_default()
+				.frozen(&scenes)?;
+			body.insert(&load_sets)?;
+			body.insert(&Scenes(
+				scenes
+					.0
+					.into_iter()
+					.map(|(path, scene)| (path, scene.frozen()))
+					.collect(),
+			))?;
+		}
 
 		// path dependencies first, each pinned to its release, and every
 		// dependency a release

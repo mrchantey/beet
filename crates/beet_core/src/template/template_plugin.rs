@@ -94,7 +94,6 @@ impl Plugin for TemplatePlugin {
 			.register_type::<DocumentSchema>()
 			.register_type::<Scenes>()
 			.register_type::<LoadSets>()
-			.register_type::<Edits>()
 			.register_type::<TypeSchemas>();
 	}
 }

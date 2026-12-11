@@ -203,8 +203,8 @@ impl LinkedPackage {
 		})
 	}
 
-	/// The record read again, linked as this one is, `None` when it has not
-	/// moved since it was read.
+	/// The record read again, linked as this one is, `None` when neither it
+	/// nor its branch's patches moved since it was read.
 	///
 	/// ## Errors
 	/// Errors as [`PackageLoader::read`] does.
@@ -213,7 +213,9 @@ impl LinkedPackage {
 			.loader
 			.read(&self.package.package().name, self.package.variant())
 			.await?;
-		if package.record().cid == self.package.record().cid {
+		if package.record().cid == self.package.record().cid
+			&& package.patches() == self.package.patches()
+		{
 			return Ok(None);
 		}
 		let mut relinked = Self::link(self.loader.clone(), package).await?;
@@ -590,7 +592,8 @@ impl LinkedPackage {
 				})
 				.await?;
 		}
-		// each scene by every package and path naming it, and which are held
+		// each scene by every package and path naming it, what each shows,
+		// and which are held
 		let graph = self.graph();
 		let scenes = set
 			.scenes
@@ -598,8 +601,8 @@ impl LinkedPackage {
 			.map(|cid| {
 				let holders = graph
 					.iter()
-					.map(|linked| (linked.key(), linked.paths_of(cid)))
-					.filter(|(_, paths)| !paths.is_empty())
+					.map(|linked| (linked.key(), linked.shown_of(cid)))
+					.filter(|(_, shown)| !shown.is_empty())
 					.collect::<Vec<_>>();
 				(cid.clone(), holders)
 			})
@@ -611,10 +614,12 @@ impl LinkedPackage {
 					let cache = world.get_resource_or_init::<PrefabCache>();
 					scenes
 						.iter()
-						.filter(|(cid, holders)| {
-							holders.iter().all(|(key, paths)| {
-								paths.iter().all(|path| {
-									cache.get(key, path, cid).is_some()
+						.filter(|(_, holders)| {
+							holders.iter().all(|(key, shown)| {
+								shown.iter().all(|shown| {
+									cache
+										.get(key, &shown.path, &shown.cid)
+										.is_some()
 								})
 							})
 						})
@@ -674,7 +679,8 @@ impl LinkedPackage {
 				.iter()
 				.flat_map(|(_, holders, _)| holders)
 				.filter(|(key, _)| key == &own)
-				.flat_map(|(_, paths)| paths)
+				.flat_map(|(_, shown)| shown)
+				.map(|shown| &shown.path)
 			{
 				match files.resolve(&DocPath::from(path))?.get_media().await {
 					Ok(bytes) => sources.push((path.clone(), bytes)),
@@ -727,17 +733,36 @@ impl LinkedPackage {
 					let body = MediaType::Postcard
 						.deserialize::<SceneBody>(&bytes)
 						.map_err(|err| {
-							bevyhow!("`{}`: {err}", holders[0].1[0])
+							bevyhow!("`{}`: {err}", holders[0].1[0].path)
 						})?;
 					let body = Arc::new(body);
-					for (key, paths) in holders {
-						for path in paths {
+					for (key, shown) in holders {
+						for ShownScene {
+							path,
+							cid: shown,
+							layer,
+						} in shown
+						{
+							// a branch's patches laid over the scene it
+							// compiled to, resolved once per input
+							let body = match layer.is_empty() {
+								true => body.clone(),
+								false => ResolveCache::resolve_in(
+									world,
+									&cid,
+									&body,
+									&[layer],
+								)
+								.body()
+								.clone()
+								.xmap(Arc::new),
+							};
 							let mut prefab = InstancePrefab::new(
 								world,
 								key.clone(),
 								path.clone(),
-								cid.clone(),
-								body.clone(),
+								shown,
+								body,
 							)?;
 							if key == own
 								&& let Some(source) = sources.remove(&path)
@@ -761,8 +786,8 @@ impl LinkedPackage {
 	}
 
 	/// Every document of this package whose scene is the body `cid`, one in
-	/// the usual case.
-	fn paths_of(&self, cid: &Cid) -> Vec<FwdPath> {
+	/// the usual case, with what each shows over it.
+	fn shown_of(&self, cid: &Cid) -> Vec<ShownScene> {
 		self.package
 			.scenes()
 			.0
@@ -770,9 +795,26 @@ impl LinkedPackage {
 			.filter(|(_, scene)| {
 				scene.record.uri.rkey().as_str() == cid.as_str()
 			})
-			.map(|(path, _)| path.clone())
+			.map(|(path, _)| {
+				let layer = self.package.patches().layer(path);
+				ShownScene {
+					path: path.clone(),
+					cid: ResolveCache::shown(cid, &[layer.clone()]),
+					layer,
+				}
+			})
 			.collect()
 	}
+}
+
+/// One document a fetched body is the scene of: its path, what it shows
+/// and the patches laid over the body to show it.
+#[derive(Debug, Clone)]
+struct ShownScene {
+	path: FwdPath,
+	/// The content id of what it shows, [`LoadedPackage::scene`]'s.
+	cid: Cid,
+	layer: Vec<ScenePatch>,
 }
 
 /// Observer: load the set of each document a seed names as its

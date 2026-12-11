@@ -42,6 +42,61 @@ pub enum CompileWarning {
 		/// Why the write failed.
 		reason: SmolStr,
 	},
+	/// A patch the author keeps on the branch made against a scene its
+	/// document no longer compiles to: the source changed under it, and it
+	/// stays laid over the new scene until discarded.
+	MovedPatch {
+		/// The patch's target, its scoped address.
+		target: SmolStr,
+		/// The body cid of the scene it was made against.
+		made_against: Cid,
+		/// The body cid of the scene its document compiles to now.
+		compiled: Cid,
+	},
+	/// A patch resolve could not lay over its scene as written, its target
+	/// gone from the scene its document compiles to: kept on the branch,
+	/// applying again once the target returns.
+	OrphanedPatch {
+		/// The patch's target, its scoped address.
+		target: SmolStr,
+		/// What the scene no longer has.
+		orphan: SmolStr,
+		/// The body cid of the scene it is resolved against, `None` where
+		/// its document is gone.
+		compiled: Option<Cid>,
+	},
+	/// A patched document whose meta the hoist refuses as its patches leave
+	/// it, ie a field read before it is declared: the package keeps the meta
+	/// its source compiles to.
+	UnhoistedPatches {
+		/// The patched document.
+		document: FwdPath,
+		/// Why the hoist refused.
+		reason: SmolStr,
+	},
+	/// An instance the schemas refuse as a branch's patches leave them, of a
+	/// patched document or made by one, written whatever the check finds,
+	/// since renaming a field and its instances takes several patches.
+	FailingInstance {
+		/// The patched document.
+		document: FwdPath,
+		/// The refusal, naming the instance and its field.
+		message: SmolStr,
+	},
+}
+
+impl CompileWarning {
+	/// Whether a branch's patches raised this warning, so the next derivation
+	/// over them replaces it.
+	pub fn is_of_patches(&self) -> bool {
+		matches!(
+			self,
+			Self::MovedPatch { .. }
+				| Self::OrphanedPatch { .. }
+				| Self::UnhoistedPatches { .. }
+				| Self::FailingInstance { .. }
+		)
+	}
 }
 
 impl core::fmt::Display for CompileWarning {
@@ -65,6 +120,37 @@ impl core::fmt::Display for CompileWarning {
 				 not write them ({reason}): a clone resolves its dependencies \
 				 again"
 			),
+			Self::MovedPatch {
+				target,
+				made_against,
+				compiled,
+			} => write!(
+				f,
+				"the source changed under the patch at `{target}`: it was \
+				 made against {made_against}, its document now compiles to \
+				 {compiled}; discard it to take the source (`beet \
+				 edits/discard`)"
+			),
+			Self::OrphanedPatch {
+				target,
+				orphan,
+				compiled,
+			} => {
+				write!(f, "the patch at `{target}` is orphaned, {orphan}")?;
+				if let Some(compiled) = compiled {
+					write!(f, " in {compiled}")?;
+				}
+				write!(
+					f,
+					": it is kept, and applies again once its target returns"
+				)
+			}
+			Self::UnhoistedPatches { document, reason } => write!(
+				f,
+				"{document}: {reason}, so the package keeps the meta its \
+				 source compiles to"
+			),
+			Self::FailingInstance { message, .. } => write!(f, "{message}"),
 		}
 	}
 }

@@ -76,21 +76,37 @@ pub enum DiagnosticKind {
 	UnwrittenDerivedFile,
 	/// A page's [`DocMeta`] breaking the [`DocMetaRules`].
 	DocMeta,
-	/// An edit kept in front of a document whose source changed under it
-	/// since ([`Edit::source_moved`](beet_core::prelude::Edit::source_moved)),
-	/// until the edit is discarded.
-	MovedEdit,
-	/// An instance an edit leaves failing, its props refused by the schema as the
-	/// edit left it ([`Edit::diagnostics`](beet_core::prelude::Edit::diagnostics)).
-	FailingUse,
-	/// What the package's compile could not do and recorded on its package
-	/// record ([`CompileWarnings`](beet_core::prelude::CompileWarnings)): a
-	/// runtime declared but never built, dependency pins it could not write.
+	/// A branch's patch whose document's source changed under it since it
+	/// was made, until the patch is discarded
+	/// ([`CompileWarning::MovedPatch`](beet_core::prelude::CompileWarning::MovedPatch)).
+	MovedPatch,
+	/// A branch's patch whose target is gone from its scene, kept until the
+	/// target returns
+	/// ([`CompileWarning::OrphanedPatch`](beet_core::prelude::CompileWarning::OrphanedPatch)).
+	OrphanedPatch,
+	/// An instance a branch's patches leave failing, its props refused by the
+	/// schema as the patches left it
+	/// ([`CompileWarning::FailingInstance`](beet_core::prelude::CompileWarning::FailingInstance)).
+	FailingInstance,
+	/// Anything else the package's compile could not do and recorded on its
+	/// package record ([`CompileWarnings`](beet_core::prelude::CompileWarnings)):
+	/// a runtime declared but never built, dependency pins it could not write.
 	CompileWarning,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
 	MalformedRegistry,
+}
+
+impl From<&CompileWarning> for DiagnosticKind {
+	fn from(warning: &CompileWarning) -> Self {
+		match warning {
+			CompileWarning::MovedPatch { .. } => Self::MovedPatch,
+			CompileWarning::OrphanedPatch { .. } => Self::OrphanedPatch,
+			CompileWarning::FailingInstance { .. } => Self::FailingInstance,
+			_ => Self::CompileWarning,
+		}
+	}
 }
 
 /// Configures the [`DiagnosticSeverity`] of each check `beet check` runs,
@@ -130,10 +146,12 @@ pub struct RenderDiagnostics {
 	pub unwritten_derived_file: DiagnosticSeverity,
 	/// A page's metadata breaking the rules. Default [`Error`](DiagnosticSeverity::Error).
 	pub doc_meta: DiagnosticSeverity,
-	/// An edit whose source moved under it. Default [`Warn`](DiagnosticSeverity::Warn).
-	pub moved_edit: DiagnosticSeverity,
-	/// An instance an edit leaves failing. Default [`Warn`](DiagnosticSeverity::Warn).
-	pub failing_use: DiagnosticSeverity,
+	/// A patch whose source moved under it. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub moved_patch: DiagnosticSeverity,
+	/// A patch whose target is gone. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub orphaned_patch: DiagnosticSeverity,
+	/// An instance a branch's patches leave failing. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub failing_instance: DiagnosticSeverity,
 	/// What the package's compile could not do. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub compile_warning: DiagnosticSeverity,
 }
@@ -148,8 +166,9 @@ impl Default for RenderDiagnostics {
 			stale_derived_file: DiagnosticSeverity::Warn,
 			unwritten_derived_file: DiagnosticSeverity::Warn,
 			doc_meta: DiagnosticSeverity::Error,
-			moved_edit: DiagnosticSeverity::Warn,
-			failing_use: DiagnosticSeverity::Warn,
+			moved_patch: DiagnosticSeverity::Warn,
+			orphaned_patch: DiagnosticSeverity::Warn,
+			failing_instance: DiagnosticSeverity::Warn,
 			compile_warning: DiagnosticSeverity::Warn,
 		}
 	}
@@ -166,8 +185,9 @@ impl RenderDiagnostics {
 			DiagnosticKind::StaleDerivedFile => self.stale_derived_file,
 			DiagnosticKind::UnwrittenDerivedFile => self.unwritten_derived_file,
 			DiagnosticKind::DocMeta => self.doc_meta,
-			DiagnosticKind::MovedEdit => self.moved_edit,
-			DiagnosticKind::FailingUse => self.failing_use,
+			DiagnosticKind::MovedPatch => self.moved_patch,
+			DiagnosticKind::OrphanedPatch => self.orphaned_patch,
+			DiagnosticKind::FailingInstance => self.failing_instance,
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}

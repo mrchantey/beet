@@ -13,7 +13,7 @@ impl LexiconSet {
 	/// `org.beet.beetmania.*`.
 	///
 	/// Each record collection of design item 86 with every component it
-	/// names, the scene body a standard site document's `content` carries
+	/// names, [`PatchRecord`]'s, the scene body a standard site document's `content` carries
 	/// inline and the [`SceneLink`] its `links` carries, the float every
 	/// record writes a float as, and the package space type,
 	/// `org.beet.space.package`, which defines no schema.
@@ -25,6 +25,11 @@ impl LexiconSet {
 		set.insert_record::<SceneRecord>()?;
 		set.insert_record::<EntityRecord>()?;
 		set.insert_record::<HomeRecord>()?;
+		set.insert_collection(
+			&PatchRecord::COLLECTION,
+			"any",
+			&PatchRecord::value_schema(),
+		)?;
 		set.insert(&SceneBody::DEF, Self::scene_body())?;
 		set.insert_type::<SceneLink>()?;
 		set.insert(&AtprotoValue::FLOAT, Self::float())?;
@@ -37,6 +42,7 @@ impl LexiconSet {
 				ReleaseRecord::COLLECTION,
 				SceneRecord::COLLECTION,
 				EntityRecord::COLLECTION,
+				PatchRecord::COLLECTION,
 			],
 		})?;
 		let authority = domain.split('.').rev().collect::<Vec<_>>().join(".");

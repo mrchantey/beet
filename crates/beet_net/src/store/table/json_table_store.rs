@@ -879,9 +879,8 @@ mod test {
 	/// A blob store with no conditional writes is refused, naming the fix.
 	#[beet_core::test]
 	fn refuses_a_store_without_conditional_writes() {
-		JsonTableStore::over(BlobStore::new(StoreFork::new(
-			BlobStore::temp(),
-			BlobStore::temp(),
+		JsonTableStore::over(BlobStore::new(HttpStore::new(
+			"https://beetmania.beet.org/package",
 		)))
 		.unwrap_err()
 		.to_string()

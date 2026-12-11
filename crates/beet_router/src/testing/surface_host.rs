@@ -94,8 +94,8 @@ pub enum SurfaceKind {
 	/// A terminal over the store it was booted from: an edit writes the
 	/// published store, and a click lands on the text under it.
 	Terminal,
-	/// A browser tab: an edit writes the tab's own fork in front of the
-	/// published store, and a click lands on an element.
+	/// A browser tab: an edit writes its patches into the tab's own fork of
+	/// the published store, and a click lands on an element.
 	Browser,
 }
 

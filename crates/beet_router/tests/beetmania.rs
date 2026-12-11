@@ -407,10 +407,11 @@ async fn sidebar_excludes_foreign_host_command_tree() {
 	}
 }
 
-/// An entry instantiating a whole server carries its boot: the document's
-/// `CliServer` owns a `<Router/>` dispatch child and declares `{CallOnReady}`,
-/// built under the entry root, so the load verb rides the document and the load
-/// path finds it. The binary injects no verb of its own.
+/// An entry instantiating a whole server carries its boot: the instanced
+/// document's `CliServer` owns a `<Router/>` dispatch child and declares
+/// `{CallOnReady}`, built under the entry's instance, so the load verb rides
+/// the document and the load path finds it. The binary injects no verb of its
+/// own.
 ///
 /// The root is built [`Inert`]: the assertion is that the
 /// machinery *arrived*, and a real boot here would dispatch the test runner's own
@@ -436,9 +437,11 @@ async fn an_instance_carries_boot() {
 	let root = load(&mut world, store, Inert).await;
 	// the document loads as an async pending dependency, so settle first
 	AsyncRunner::settle_async_tasks(&mut world).await;
-	// the CliServer is the document's root, carrying the load verb, with the
-	// Router as its dispatch child.
-	let server = world.get::<Activation>(root).unwrap().root;
+	// the entry's root is its instance, whose own activation's root is the
+	// CliServer, carrying the load verb, with the Router as its dispatch
+	// child.
+	let instance = world.get::<Activation>(root).unwrap().root;
+	let server = world.get::<Activation>(instance).unwrap().root;
 	world.entity(server).contains::<CliServer>().xpect_true();
 	world.entity(server).contains::<CallOnReady>().xpect_true();
 	world

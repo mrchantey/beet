@@ -11,9 +11,9 @@
 //! own harness; what only this suite can show is that an *authored* entry
 //! assembles them: the editor opened from the page's edit button, the point
 //! and edit gesture and its url, every control editing the page's scene with
-//! the live page following in place, the edit written as the scene at its
-//! path and kept until discarded, and a document the editor creates serving
-//! as a route.
+//! the live page following in place, the edit written as patches over the
+//! scene at its path and kept until discarded, and a document the editor
+//! creates serving as a route.
 //!
 //! The store is an in-memory copy of the example ([`ExampleStore`]): a
 //! terminal writes its edits into the copy's compiled form, a browser into
@@ -281,9 +281,9 @@ fn document(host: &mut TuiHost) -> Value {
 
 /// Every edit lands on the page's own entities in place, never a rebuilt
 /// copy: the heading's text entity retyped, a `Name` on the heading, the
-/// paragraph's `ChildOf` the heading, and the edit written as the scene at
-/// its path, the package record naming it once the writes in flight have
-/// landed.
+/// paragraph's `ChildOf` the heading, and the edit written as patches over
+/// the scene at its path, the package showing it once the writes in flight
+/// have landed.
 #[beet_core::test(timeout_ms = 120_000)]
 async fn an_edit_lands_on_the_live_entities() {
 	let mut host = terminal().await;
@@ -348,11 +348,11 @@ async fn an_edit_lands_on_the_live_entities() {
 		.1
 		.xpect_eq(edited);
 	written
-		.edits()
-		.unwrap()
-		.0
-		.contains_key(&FwdPath::new(SCENE).unwrap())
-		.xpect_true();
+		.package()
+		.patches()
+		.of(&FwdPath::new(SCENE).unwrap())
+		.is_empty()
+		.xpect_false();
 }
 
 /// A child added through the inspector is selected as it lands, a row of

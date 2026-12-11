@@ -1,6 +1,6 @@
 //! What a compiled scene carries and what its package record says of it:
-//! [`Imports`], the scene meta beside [`DocumentSchema`]; [`Scenes`], [`LoadSets`] and
-//! [`Edits`], the package meta; and the instance's [`LoadRoot`] and
+//! [`Imports`], the scene meta beside [`DocumentSchema`]; [`Scenes`] and
+//! [`LoadSets`], the package meta; and the instance's [`LoadRoot`] and
 //! [`Preload`].
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
@@ -136,6 +136,12 @@ pub struct SceneRef {
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	#[reflect(@OnMissing::Zero)]
 	pub heads: Vec<ChangeHash>,
+	/// On a branch, the scene its patches resolve [`record`](Self::record)
+	/// to, its [`Provenance`] naming that scene and each patch: what a
+	/// release freezes in the document's place. Absent where nothing patches
+	/// the document, and on a release, which froze it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub patched: Option<StrongRef>,
 }
 
 /// `org.beet.scene#link`: one exact scene record, the member of a standard
@@ -196,6 +202,61 @@ impl SceneRef {
 	pub fn body_cid(&self) -> Result<Cid> {
 		Cid::parse(self.record.uri.rkey().as_str())
 	}
+
+	/// The document as a release freezes it: its [`patched`](Self::patched)
+	/// scene in its place where its branch patches it.
+	pub fn frozen(self) -> Self {
+		match self.patched {
+			Some(patched) => Self {
+				record: patched,
+				patched: None,
+				..self
+			},
+			None => self,
+		}
+	}
+}
+
+impl LoadSets {
+	/// These load sets as `frozen` repoints the documents of `scenes`: each
+	/// scene a patched document froze to joins every set naming the scene it
+	/// was compiled to, which stays only where an unpatched document still
+	/// shows it.
+	///
+	/// ## Errors
+	/// Errors when a record's rkey is no cid.
+	pub fn frozen(mut self, scenes: &Scenes) -> Result<Self> {
+		let mut patched = Vec::new();
+		let mut kept = Vec::new();
+		for scene in scenes.0.values() {
+			match &scene.patched {
+				Some(resolved) => patched.push((
+					scene.body_cid()?,
+					Cid::parse(resolved.uri.rkey().as_str())?,
+				)),
+				None => kept.push(scene.body_cid()?),
+			}
+		}
+		for set in self.0.values_mut() {
+			let mut next = Vec::with_capacity(set.scenes.len());
+			for cid in &set.scenes {
+				if !patched.iter().any(|(compiled, _)| compiled == cid)
+					|| kept.contains(cid)
+				{
+					next.push(cid.clone());
+				}
+				for (_, resolved) in
+					patched.iter().filter(|(compiled, _)| compiled == cid)
+				{
+					if !next.contains(resolved) {
+						next.push(resolved.clone());
+					}
+				}
+			}
+			set.scenes = next;
+		}
+		self.xok()
+	}
 }
 
 /// `org.beet.core#loadSets`, on a package record: per document, everything
@@ -239,70 +300,4 @@ pub struct LoadSet {
 	#[reflect(@OnMissing::Zero)]
 	#[reflect(default)]
 	pub boot: BootPolicy,
-}
-
-/// `org.beet.core#edits`, on a package record: each document whose scene is
-/// an edit the user kept in front of its source, by path. An edit is the
-/// user's version, so a compile keeps it in [`Scenes`] and [`LoadSets`]
-/// whatever changed in the source, and records here what the source compiles
-/// to now, which discarding the edit restores.
-#[derive(
-	Debug,
-	Default,
-	Clone,
-	PartialEq,
-	Eq,
-	Component,
-	Reflect,
-	LexiconDef,
-	Serialize,
-	Deserialize,
-)]
-#[reflect(Component, Default, LexiconDef, Serialize, Deserialize)]
-pub struct Edits(pub BTreeMap<FwdPath, Edit>);
-
-/// One kept edit of [`Edits`].
-#[derive(Debug, Clone, PartialEq, Eq, Reflect, Serialize, Deserialize)]
-#[reflect(Serialize, Deserialize)]
-pub struct Edit {
-	/// The compiled scene the edit was first made from.
-	pub edited_from: StrongRef,
-	/// The scene the document's source compiles to now.
-	pub compiled: SceneRef,
-	/// Each instance the edit leaves failing, its own or another document's of
-	/// it, naming the instance, the field and the edit's cid: written whatever the
-	/// check finds, since renaming a field and its instances takes several edits.
-	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	#[reflect(@OnMissing::Zero)]
-	pub diagnostics: Vec<SmolStr>,
-}
-
-impl Edit {
-	/// Whether the source changed under the edit since it was made, so the
-	/// edit no longer shadows the scene it was made from.
-	///
-	/// ## Errors
-	/// Errors when either record's rkey is no cid.
-	pub fn source_moved(&self) -> Result<bool> {
-		(Cid::parse(self.edited_from.uri.rkey().as_str())?
-			!= self.compiled.body_cid()?)
-		.xok()
-	}
-
-	/// What is said of an edit whose source moved under it, `edited` the
-	/// edit's own scene: the document, the edit and what its source compiles
-	/// to now.
-	///
-	/// ## Errors
-	/// Errors when a record's rkey is no cid.
-	pub fn moved(&self, path: &FwdPath, edited: &SceneRef) -> Result<String> {
-		format!(
-			"`{path}` changed under the edit kept in front of it: the edit is \
-			 {}, its source now compiles to {}; discard the edit to take the \
-			 source (`beet edits/discard`)",
-			edited.body_cid()?,
-			self.compiled.body_cid()?,
-		)
-		.xok()
-	}
 }

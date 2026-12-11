@@ -9,11 +9,17 @@
 //!   working files, rewritten by every edit;
 //! - a **package record** ([`PackageRecord`], the same rkey) is that branch
 //!   compiled, its scenes and the package meta, stale once the branch moves
-//!   past the [`SourceBranch`] it names, each scene an editor wrote kept in
-//!   front of its source ([`Edits`]);
+//!   past the [`SourceBranch`] it names, each scene its source compiles to
+//!   beside the scene the branch's patches resolve it to
+//!   ([`SceneRef::patched`]);
 //! - a **release** ([`ReleaseRecord`], `<package>:<version>`) is a package
-//!   record frozen under its version, its body copied whole, created and never
-//!   rewritten, the newest with no prerelease also copied to `latest`;
+//!   record frozen under its version, its body copied whole with each scene
+//!   as its patches resolve it, created and never rewritten, the newest with
+//!   no prerelease also copied to `latest`;
+//! - a **patch record** ([`PatchRecord`], keyed by its branch and target) is
+//!   one change an editor made to a document's scene, which every compile of
+//!   its branch lays over the scene its source compiles to until it is
+//!   discarded ([`BranchPatches`]);
 //! - a **scene record** ([`SceneRecord`], keyed by its body's cid) is one
 //!   document compiled, shared by every branch and release whose document did
 //!   not change, its meta hoisted from its body ([`SceneMetaHoist`]), its
@@ -67,12 +73,13 @@
 //! dependency's in declaration order, a
 //! [`runtime_priority`](Dependency::runtime_priority) dependency first; a
 //! platform whose every runtime is known to fall short refuses the compile,
-//! and one the compile cannot expand is taken unverified. A kept edit
-//! is checked too, its failing instances diagnostics on the edit rather than a
-//! refusal, since the edit is the user's version ([`Edit::diagnostics`]).
-//! What the compile could not do without refusing (a runtime declared and
-//! never built, pins it could not write) lands on the package record as
-//! [`CompileWarnings`], which `beet check` reports.
+//! and one the compile cannot expand is taken unverified. A patched scene
+//! is checked too, an instance its patches leave failing a warning rather
+//! than a refusal, since the patches are the user's version. What the
+//! compile could not do without refusing (a runtime declared and never
+//! built, pins it could not write, a patch whose source moved or whose
+//! target is gone) lands on the package record as [`CompileWarnings`],
+//! which `beet check` reports.
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a
 //! package record in the package's space, so a release may stay private, at

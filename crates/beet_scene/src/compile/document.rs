@@ -46,6 +46,14 @@ impl CompiledDocument {
 			.expect("a compiled document's record holds its blob")
 	}
 
+	/// The scene body its blob holds.
+	///
+	/// ## Errors
+	/// Errors when the blob is no scene body.
+	pub fn body(&self) -> Result<SceneBody> {
+		MediaType::Postcard.deserialize::<SceneBody>(&self.blob)
+	}
+
 	/// The document's metadata, every frontmatter component of its record
 	/// keyed by def id, which its [`SceneRef`] carries so a lister of the
 	/// package's documents fetches no scene.

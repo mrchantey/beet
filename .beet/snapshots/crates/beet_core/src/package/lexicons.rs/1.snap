@@ -137,7 +137,7 @@
     },
     "compileWarnings": {
       "items": {
-        "description": "One key naming the variant, one of `UnbuiltRuntime`, `UnwrittenPins`, holding its payload.",
+        "description": "One key naming the variant, one of `UnbuiltRuntime`, `UnwrittenPins`, `MovedPatch`, `OrphanedPatch`, `UnhoistedPatches`, `FailingInstance`, holding its payload.",
         "type": "unknown"
       },
       "type": "array"
@@ -216,34 +216,6 @@
         "secs",
         "nanos"
       ],
-      "type": "object"
-    },
-    "edit": {
-      "properties": {
-        "compiled": {
-          "ref": "org.beet.core#sceneRef",
-          "type": "ref"
-        },
-        "diagnostics": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "edited_from": {
-          "ref": "com.atproto.repo.strongRef",
-          "type": "ref"
-        }
-      },
-      "required": [
-        "edited_from",
-        "compiled"
-      ],
-      "type": "object"
-    },
-    "edits": {
-      "description": "A map of string keys to `org.beet.core#edit`.",
-      "properties": {},
       "type": "object"
     },
     "entryDocument": {
@@ -609,6 +581,9 @@
       "type": "object"
     },
     "sceneRef": {
+      "nullable": [
+        "patched"
+      ],
       "properties": {
         "heads": {
           "items": {
@@ -618,6 +593,10 @@
         },
         "meta": {
           "type": "unknown"
+        },
+        "patched": {
+          "ref": "com.atproto.repo.strongRef",
+          "type": "ref"
         },
         "record": {
           "ref": "com.atproto.repo.strongRef",
@@ -765,10 +744,6 @@
             "ref": "org.beet.core#derivedDirs",
             "type": "ref"
           },
-          "org.beet.core#edits": {
-            "ref": "org.beet.core#edits",
-            "type": "ref"
-          },
           "org.beet.core#entryDocument": {
             "ref": "org.beet.core#entryDocument",
             "type": "ref"
@@ -849,6 +824,78 @@
       "key": "any",
       "record": {
         "properties": {
+          "branch": {
+            "type": "string"
+          },
+          "insert": {
+            "ref": "org.beet.patch#patchInsert",
+            "type": "ref"
+          },
+          "madeAgainst": {
+            "ref": "com.atproto.repo.strongRef",
+            "type": "ref"
+          },
+          "move": {
+            "ref": "org.beet.patch#patchMove",
+            "type": "ref"
+          },
+          "remove": {
+            "ref": "org.beet.patch#patchRemove",
+            "type": "ref"
+          },
+          "set": {
+            "type": "unknown"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "type": "object"
+      },
+      "type": "record"
+    },
+    "patchInsert": {
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "components": {
+          "type": "unknown"
+        }
+      },
+      "required": [
+        "components"
+      ],
+      "type": "object"
+    },
+    "patchMove": {
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "patchRemove": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  "id": "org.beet.patch",
+  "lexicon": 1
+}
+{
+  "defs": {
+    "main": {
+      "key": "any",
+      "record": {
+        "properties": {
           "org.beet.core#branch": {
             "ref": "org.beet.core#branch",
             "type": "ref"
@@ -867,10 +914,6 @@
           },
           "org.beet.core#derivedDirs": {
             "ref": "org.beet.core#derivedDirs",
-            "type": "ref"
-          },
-          "org.beet.core#edits": {
-            "ref": "org.beet.core#edits",
             "type": "ref"
           },
           "org.beet.core#entryDocument": {
@@ -1056,7 +1099,8 @@
         "org.beet.package",
         "org.beet.release",
         "org.beet.scene",
-        "org.beet.entity"
+        "org.beet.entity",
+        "org.beet.patch"
       ],
       "key": "any",
       "title": "Beet package",

@@ -1,163 +1,167 @@
-//! [`LinkedPackage::write_scene`] and [`LinkedPackage::discard_edit`]: an
-//! edited scene written where its package is read from, kept in front of its
-//! source until discarded.
+//! [`LinkedPackage::write_patches`] and [`LinkedPackage::discard_patches`]:
+//! an edited scene written as the patches it needs over the scene its
+//! source compiles to, kept on the branch until discarded, and
+//! [`LinkedPackage::patch_report`], what each makes of its scene.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 use bevy::ecs::reflect::AppTypeRegistry;
 
 impl LinkedPackage {
-	/// Write `body`, the document at `path` as edited, as that document's
-	/// scene into the repo this package was read from, which is the store the
-	/// runtime writes to: a source launch's compiled form or a browser's local
-	/// store. The edit is the user's version, listed in the package record's
-	/// [`Edits`] so every later compile keeps it in front of its source until
-	/// it is discarded ([`discard_edit`](Self::discard_edit)).
+	/// Write `edited`, the document at `path` as edited, as the patches it
+	/// needs over the scene its source compiles to (design items 146 and
+	/// 155): patch records on this branch in the package's space, each made
+	/// against that scene, the source never written. Every patch the edit
+	/// spells is put where it says something new, every one it no longer
+	/// spells that applied is deleted, and one that did not apply (orphaned
+	/// or shadowed) is kept untouched, so a patch is never dropped by an
+	/// edit that could not see it. An entity the edit adds is keyed as no
+	/// release mints, its parent's key, `/+` and a [`Tid`]
+	/// ([`ScenePatch::insert_key`]), as the scene editor keys one; one
+	/// under any other key, an edit made as text, is keyed so as it is
+	/// written ([`SceneDiff::insert_keys`]).
 	///
-	/// The scene record's meta is the edited body's own, derived again by the
-	/// hoist the compiler runs ([`SceneMetaHoist`]) over `parsers`' types, so an edit to
-	/// a field is an edit to the document's [`DocumentSchema`], with its
-	/// [`Provenance`] naming the scene it was edited from. An edit passing
-	/// through a state the hoist refuses, ie a field added before it is named,
-	/// is written too, keeping the meta of the scene it was edited from, the
-	/// refusal a diagnostic on its edit. Then what one edit can move of the
-	/// package meta runs again over the package's scenes: each load set
-	/// reaching the document follows its imports, and every instance of an edited
-	/// document and every instance one makes is checked against the schemas as
-	/// they now stand. The edit is written whatever the check finds, each
-	/// failing instance a diagnostic on its edit ([`Edit::diagnostics`]), logged
-	/// here. The package record is written only if no other write moves it
-	/// between its read and this write. Answers the edited scene's body cid.
+	/// Then everything the package record derives from its scenes is derived
+	/// again over the patched scenes, as a compile derives it: the load sets
+	/// reaching the document, the package meta, the document's frontmatter
+	/// and what the patches raise ([`CompileWarning`]), each instance they
+	/// leave failing among them, written whatever the check finds. The
+	/// record is written only if no other write moves it between its read
+	/// and this write. Answers the content id the document now shows
+	/// ([`LoadedPackage::scene`]).
 	///
-	/// Every runtime reading the package hears the record change as any store
+	/// Every runtime reading the package hears the change as any store
 	/// change, and reloads the instances not already showing the edit.
 	///
 	/// ## Errors
-	/// Errors for a release, which is never rewritten, when `path` is no
-	/// document of the package, and when another write moves the package
-	/// record between its read and this write ([`RecordConflict`]).
-	pub async fn write_scene(
+	/// Errors for a release, which is never patched in place, when `path` is
+	/// no document of the package, when the edit makes a change no patch
+	/// spells (ie an entity keyed as a release mints), and when another
+	/// write moves the package record between its read and this write
+	/// ([`RecordConflict`]).
+	pub async fn write_patches(
 		&self,
 		parsers: &DocParsers,
 		path: &FwdPath,
-		body: &SceneBody,
+		edited: &SceneBody,
 	) -> Result<Cid> {
 		let mut record = BranchRecordEdit::read(self).await?;
-		let shown = record.scene(path)?;
-		let pds = self.loader().pds();
-
-		// the scene, keyed by its content, its meta its own, or the meta it
-		// was edited from where the edit's own is refused
-		let (mut scene, refused) =
-			match SceneMetaHoist::new(parsers.types(), parsers.def_ids())
-				.record(body, path)
-			{
-				Ok(scene) => (scene, None),
-				Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
-					let shown = pds
-						.get::<SceneRecord>(shown.record.uri.rkey())
-						.await?
-						.ok_or_else(|| {
-							bevyhow!(
-								"`{}` holds no scene record",
-								shown.record.uri
-							)
-						})?
-						.value
-						.into_body();
-					(shown, Some(err))
-				}
-				Err(err) => return Err(err),
-			};
-		let meta = SceneMetaHoist::frontmatter(&parsers.types().read(), &scene);
-		let bytes = MediaType::Postcard.serialize(body)?;
-		let blob = pds
-			.upload_blob(bytes::Bytes::from(bytes), MediaType::Postcard)
-			.await?;
-		scene.insert(&blob)?;
-		scene.insert(&Provenance::new([ProvenanceSource::Record(
-			shown.record.clone(),
-		)]))?;
-		let written = pds
-			.put(&Rkeyed::new(
-				Rkey::parse(blob.cid.as_str())?,
-				SceneRecord::accept(scene.clone())?,
-			))
-			.await?;
-
-		// listed as an edit, made from the compiled scene where this is the
-		// first, and repointed
-		let mut edits = record.edits()?;
-		edits.0.entry(path.clone()).or_insert_with(|| Edit {
-			edited_from: shown.record.clone(),
-			compiled: shown.clone(),
-			diagnostics: default(),
-		});
-		record.repoint(path, SceneRef {
-			record: written,
-			meta,
-			heads: shown.heads.clone(),
-		})?;
-
-		// what one edit moves of the package meta: the load sets, and all a
-		// package meta derives, as a compile derives it
-		let mut set = record.scene_set(path, scene).await?;
-		record.relink_load_sets(&set, path)?;
-		let derived =
-			record.derive_package_meta(parsers.types(), &mut set, self);
+		let compiled = record.scene(path)?;
 		let scenes = record.body.get::<Scenes>()?;
-		let reads = set
-			.edit_readers(&edits)
-			.into_iter()
-			.map(|document| {
-				let scenes = &scenes;
-				async move {
-					let body = self.scene_body(scenes, &document).await?;
-					Ok::<_, BevyError>((document, body))
-				}
+		let body = self.scene_body(&scenes, path).await?;
+		let pds = self.loader().pds();
+		let mut patches = BranchPatches::read(pds, &record.branch).await?;
+		let held = patches.of(path).to_vec();
+
+		// which held patches applied over the compiled scene: those the edit
+		// saw, and may rewrite or delete
+		let applying = held
+			.iter()
+			.filter_map(|stored| {
+				stored.scene_patch().ok().map(|patch| (stored, patch))
 			})
 			.collect::<Vec<_>>();
-		let read = async_ext::try_join_all_bounded(
-			BlobStore::GET_ALL_CONCURRENCY,
-			reads,
-		)
-		.await?
-		.into_iter()
-		.collect::<alloc::collections::BTreeMap<_, _>>();
-		let mut diagnostics =
-			set.edit_diagnostics(parsers, &edits, &scenes, &read)?;
-		if let Err(err) = derived {
-			diagnostics.entry(path.clone()).or_default().push(
-				format!(
-					"{path}: {err}, so the package keeps the meta it had \
-					 before the edit"
-				)
-				.into(),
+		let applied = {
+			let registry = parsers.types().read();
+			let schemas = SchemaRegistry::default();
+			let layer =
+				applying.iter().map(|(_, patch)| patch.clone()).collect();
+			let resolved = ResolvedScene::resolve(
+				body.clone(),
+				&[layer],
+				SchemaResolver::new(&schemas, &registry),
+			);
+			applying
+				.iter()
+				.zip(resolved.statuses()[0].iter())
+				.filter(|(_, status)| **status == PatchStatus::Applied)
+				.map(|((stored, _), _)| stored.record().uri.rkey().clone())
+				.collect::<HashSet<_>>()
+		};
+
+		// the patches the edit spells over the compiled scene, an entity it
+		// adds keyed as an insert keys one
+		let edited = SceneDiff::insert_keys(&body, edited.clone());
+		let diff = SceneDiff::new(&body, &edited).patches(path.as_str());
+		if !diff.unspellable.is_empty() {
+			bevybail!(
+				"`{path}` holds changes no patch spells: {}",
+				diff.unspellable
+					.iter()
+					.map(|(change, reason)| format!("{change} ({reason})"))
+					.collect::<Vec<_>>()
+					.join("; ")
 			);
 		}
-		if let Some(refused) = refused {
-			diagnostics.entry(path.clone()).or_default().insert(
-				0,
-				format!(
-					"{path}: {refused}, so it keeps the meta of the scene it \
-					 was edited from"
-				)
-				.into(),
+		// each write, beside the patch it puts, `None` for a delete
+		let mut writes = Vec::<(RecordWrite, Option<PatchRecord>)>::new();
+		let mut spelled = HashSet::<Rkey>::default();
+		for patch in diff.patches {
+			let patch = PatchRecord::from(patch)
+				.with_made_against(compiled.record.clone())
+				.with_branch(record.branch.clone());
+			let rkey = patch.rkey();
+			spelled.insert(rkey.clone());
+			let held =
+				held.iter().find(|held| held.record().uri.rkey() == &rkey);
+			// one saying the same keeps the scene it was made against
+			if held.is_some_and(|held| {
+				held.patch().target() == patch.target()
+					&& held.patch().change() == patch.change()
+			}) {
+				continue;
+			}
+			let record = Rkeyed::new(
+				rkey,
+				AtprotoValue::try_from(Value::from_serde(&patch)?)?,
 			);
+			let collection = PatchRecord::COLLECTION;
+			let write = match held {
+				Some(_) => RecordWrite::Update { collection, record },
+				None => RecordWrite::Create { collection, record },
+			};
+			writes.push((write, Some(patch)));
 		}
-		for (edited, edit) in edits.0.iter_mut() {
-			edit.diagnostics = diagnostics.remove(edited).unwrap_or_default();
-			for diagnostic in &edit.diagnostics {
-				warn!("{diagnostic}");
+		for rkey in applied.iter().filter(|rkey| !spelled.contains(*rkey)) {
+			let write = RecordWrite::Delete {
+				collection: PatchRecord::COLLECTION,
+				rkey: rkey.clone(),
+			};
+			writes.push((write, None));
+		}
+		let wrote = !writes.is_empty();
+		// applied, then kept in the patches read, so they are listed once
+		for chunk in writes.chunks(Pds::MAX_WRITES) {
+			let written = pds
+				.apply_writes(
+					chunk.iter().map(|(write, _)| write.clone()).collect(),
+				)
+				.await?;
+			for (version, (write, patch)) in written.into_iter().zip(chunk) {
+				match (version, patch) {
+					(Some(version), Some(patch)) => patches
+						.insert(StoredPatch::new(version, patch.clone()))?,
+					_ => patches.remove(write.rkey()),
+				}
 			}
 		}
-		record.set_edits(edits)?;
-		record.write().await?;
-		debug!("`{path}` written as {} in {}", blob.cid, pds.describe());
-		blob.cid.xok()
+
+		if wrote {
+			record.derive(self, parsers, &patches, path).await?;
+			record.write().await?;
+		}
+		let shown = patches.shown(path, &compiled.body_cid()?);
+		debug!(
+			"`{path}` written as {} patches, shown as {shown}, in {}",
+			patches.of(path).len(),
+			pds.describe()
+		);
+		shown.xok()
 	}
 
-	/// The scene body `scenes` shows at `path`, fetched through the loader.
+	/// The scene body `scenes` names at `path`, the scene its source
+	/// compiles to, fetched through the loader.
 	async fn scene_body(
 		&self,
 		scenes: &Scenes,
@@ -174,43 +178,186 @@ impl LinkedPackage {
 			.map_err(|err| bevyhow!("`{path}`: {err}"))
 	}
 
-	/// Discard the edit kept at `path`, restoring the scene its source
-	/// compiles to, the one [`Edits`] records: the package record is
-	/// repointed and the edit unlisted, written only if no other write moves
-	/// it between its read and this write. Answers the restored scene's body
-	/// cid.
+	/// Discard the patches at `target`: a scoped address discards the one
+	/// patch there, a document's path every patch of that document, so it
+	/// shows the scene its source compiles to again. Then everything the
+	/// package record derives from its scenes is derived again, as a write
+	/// does. Answers how many patches were discarded.
 	///
 	/// ## Errors
-	/// Errors for a release, when `path` holds no edit, and when another
+	/// Errors for a release, when `target` names no patch, and when another
 	/// write moves the package record between its read and this write
 	/// ([`RecordConflict`]).
-	pub async fn discard_edit(&self, path: &FwdPath) -> Result<Cid> {
+	pub async fn discard_patches(
+		&self,
+		parsers: &DocParsers,
+		target: &str,
+	) -> Result<usize> {
 		let mut record = BranchRecordEdit::read(self).await?;
-		let mut edits = record.edits()?;
-		let Some(edit) = edits.0.remove(path) else {
-			bevybail!("`{path}` holds no edit to discard");
+		let pds = self.loader().pds();
+		let patches = BranchPatches::read(pds, &record.branch).await?;
+		let (document, discarded) = match target.contains('#') {
+			true => {
+				let target = SceneAddress::parse(target, AddressRoot::Scene)?;
+				let document = BranchPatches::document_of(&target)?;
+				let discarded = patches
+					.of(&document)
+					.iter()
+					.filter(|stored| stored.patch().target() == &target)
+					.cloned()
+					.collect::<Vec<_>>();
+				(document, discarded)
+			}
+			false => {
+				let document = FwdPath::new(target)?;
+				(document.clone(), patches.of(&document).to_vec())
+			}
 		};
-		let restored = edit.compiled.body_cid()?;
-		record.repoint(path, edit.compiled)?;
-		record.set_edits(edits)?;
+		if discarded.is_empty() {
+			bevybail!("`{target}` holds no patch to discard");
+		}
+		let writes = discarded
+			.iter()
+			.map(|stored| RecordWrite::Delete {
+				collection: PatchRecord::COLLECTION,
+				rkey: stored.record().uri.rkey().clone(),
+			})
+			.collect::<Vec<_>>();
+		for chunk in writes.chunks(Pds::MAX_WRITES) {
+			pds.apply_writes(chunk.to_vec()).await?;
+		}
+		let mut patches = patches;
+		for stored in &discarded {
+			patches.remove(stored.record().uri.rkey());
+		}
+		record.derive(self, parsers, &patches, &document).await?;
 		record.write().await?;
 		debug!(
-			"the edit to `{path}` discarded, {restored} restored in {}",
-			self.loader().pds().describe()
+			"{} patches to `{document}` discarded in {}",
+			discarded.len(),
+			pds.describe()
 		);
-		restored.xok()
+		discarded.len().xok()
 	}
 
-	/// The edits kept in front of this package's sources.
+	/// What each patch this branch keeps makes of the scene its document
+	/// compiles to now, by document and key: its status, or why resolve
+	/// leaves it to the document an instance shows.
 	///
 	/// ## Errors
-	/// Errors when the package record's edits do not read.
-	pub fn edits(&self) -> Result<Edits> {
-		self.package()
-			.body()
-			.try_get::<Edits>()?
-			.unwrap_or_default()
-			.xok()
+	/// Errors for a release, which keeps no patches, and when a scene does
+	/// not fetch.
+	pub async fn patch_report(
+		&self,
+		types: &AppTypeRegistry,
+	) -> Result<Vec<PatchReport>> {
+		let PackageVariant::Branch(branch) = self.package().variant() else {
+			bevybail!(
+				"`{}` is a release, which froze its patches",
+				self.package().record().uri
+			);
+		};
+		let patches = BranchPatches::read(self.loader().pds(), branch).await?;
+		let scenes = self.package().scenes();
+		let registry = types.read();
+		let schemas = SchemaRegistry::default();
+		let resolver = SchemaResolver::new(&schemas, &registry);
+		let mut reports = Vec::new();
+		for (path, stored) in patches.documents() {
+			let Some(scene) = scenes.0.get(path) else {
+				reports.extend(stored.iter().map(|stored| PatchReport {
+					document: path.clone(),
+					stored: stored.clone(),
+					status: Err(
+						format!("the document `{path}` is gone").into(),
+					),
+					resolved_against: None,
+				}));
+				continue;
+			};
+			let body = self.scene_body(scenes, path).await?;
+			let applying = stored
+				.iter()
+				.filter_map(|stored| stored.scene_patch().ok())
+				.collect::<Vec<_>>();
+			let resolved = ResolvedScene::resolve(body, &[applying], resolver);
+			let mut statuses = resolved.statuses()[0].iter();
+			for stored in stored {
+				let status = match stored.scene_patch() {
+					Ok(_) => Ok(statuses
+						.next()
+						.cloned()
+						.unwrap_or(PatchStatus::Applied)),
+					Err(err) => Err(err.to_string().into()),
+				};
+				reports.push(PatchReport {
+					document: path.clone(),
+					stored: stored.clone(),
+					status,
+					resolved_against: Some(scene.record.clone()),
+				});
+			}
+		}
+		reports.xok()
+	}
+}
+
+/// One patch a branch keeps, as [`LinkedPackage::patch_report`] finds it.
+#[derive(Debug, Clone)]
+pub struct PatchReport {
+	/// The document it patches.
+	pub document: FwdPath,
+	/// The record as read.
+	pub stored: StoredPatch,
+	/// What resolve made of it, or why it resolves with the document an
+	/// instance shows, or why it has no scene to resolve over.
+	pub status: Result<PatchStatus, SmolStr>,
+	/// The scene its document compiles to now, which it is resolved
+	/// against, `None` where the document is gone.
+	pub resolved_against: Option<StrongRef>,
+}
+
+impl PatchReport {
+	/// Whether the source changed under it: the scene it was made against
+	/// is not the one its document compiles to now.
+	pub fn moved(&self) -> bool {
+		match (self.stored.patch().made_against(), &self.resolved_against) {
+			(Some(made), Some(now)) => made.uri.rkey() != now.uri.rkey(),
+			_ => false,
+		}
+	}
+}
+
+impl core::fmt::Display for PatchReport {
+	/// The target, the change as the record writes it, the status and both
+	/// scenes by body cid, ie `main.bsx#0/p.0/org.beet.core#text {"set":
+	/// "Hi"} applied, made against bafk.., resolved against bafk..`.
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		let patch = self.stored.patch();
+		write!(
+			f,
+			"{} {}",
+			patch.target(),
+			patch.change_value().to_json_string()
+		)?;
+		match &self.status {
+			Ok(PatchStatus::Applied) => write!(f, " applied")?,
+			Ok(PatchStatus::Shadowed) => write!(f, " shadowed")?,
+			Ok(PatchStatus::Orphaned(orphan)) => {
+				write!(f, " orphaned, {orphan}")?
+			}
+			Err(reason) => write!(f, " unresolved, {reason}")?,
+		}
+		if let Some(made) = patch.made_against() {
+			write!(f, ", made against {}", made.uri.rkey())?;
+		}
+		if let Some(now) = &self.resolved_against {
+			write!(f, ", resolved against {}", now.uri.rkey())?;
+		}
+		if self.moved() {
+			write!(f, ", the source changed under it")?;
+		}
+		Ok(())
 	}
 }
 
@@ -219,6 +366,8 @@ impl LinkedPackage {
 struct BranchRecordEdit {
 	pds: Pds,
 	rkey: Rkey,
+	/// The branch the record is of, which its patches name.
+	branch: BranchName,
 	/// The cid read, the write's precondition.
 	read: Cid,
 	body: EntityBodyRecord,
@@ -230,12 +379,13 @@ impl BranchRecordEdit {
 	async fn read(linked: &LinkedPackage) -> Result<Self> {
 		let package = linked.package();
 		let name = &package.package().name;
-		if !matches!(package.variant(), PackageVariant::Branch(_)) {
+		let PackageVariant::Branch(branch) = package.variant() else {
 			bevybail!(
-				"`{}` is a release, which is never rewritten: edit its branch",
+				"`{}` is a release, which is never patched in place: edit \
+				 its branch",
 				package.record().uri
 			);
-		}
+		};
 		let pds = linked.loader().pds().clone();
 		let rkey = package.variant().rkey(name);
 		let record = pds
@@ -245,13 +395,14 @@ impl BranchRecordEdit {
 		Self {
 			pds,
 			rkey,
+			branch: branch.clone(),
 			read: record.cid.clone(),
 			body: record.value.into_body(),
 		}
 		.xok()
 	}
 
-	/// The scene the record shows at `path`.
+	/// The scene the record names at `path`, what its source compiles to.
 	fn scene(&self, path: &FwdPath) -> Result<SceneRef> {
 		self.body
 			.get::<Scenes>()?
@@ -260,58 +411,118 @@ impl BranchRecordEdit {
 			.ok_or_else(|| bevyhow!("`{path}` is no document of the package"))
 	}
 
-	/// The record's edits.
-	fn edits(&self) -> Result<Edits> {
-		self.body.try_get::<Edits>()?.unwrap_or_default().xok()
-	}
-
-	/// Replace the record's edits, dropping the component once none is left.
-	fn set_edits(&mut self, edits: Edits) -> Result {
-		match edits.0.is_empty() {
-			true => {
-				self.body.remove(&Edits::DEF);
+	/// Derive again everything the record derives from its scenes, with
+	/// `patches` laid over them, as a compile derives it: each patched
+	/// scene as a release freezes it, written beside it, the load sets
+	/// reaching `touched`, the package meta, `touched`'s frontmatter, and
+	/// what the patches raise, replacing what earlier patches raised and
+	/// keeping the compile's own warnings. Each warning is logged.
+	async fn derive(
+		&mut self,
+		linked: &LinkedPackage,
+		parsers: &DocParsers,
+		patches: &BranchPatches,
+		touched: &FwdPath,
+	) -> Result {
+		let scenes = self.body.get::<Scenes>()?;
+		let mut set = self.scene_set().await?;
+		let patched_paths = patches
+			.documents()
+			.map(|(path, _)| path.clone())
+			.filter(|path| scenes.0.contains_key(path))
+			.collect::<Vec<_>>();
+		// the compiled scene of every patched document and every reader
+		let readers = set.patched_readers(&patched_paths);
+		let mut bodies = BTreeMap::new();
+		for path in patched_paths.iter().chain(readers.iter()) {
+			if !bodies.contains_key(path) {
+				bodies.insert(
+					path.clone(),
+					linked.scene_body(&scenes, path).await?,
+				);
 			}
-			false => self.body.insert(&edits)?,
 		}
-		Ok(())
-	}
+		let compiled = patched_paths
+			.iter()
+			.map(|path| {
+				(
+					path.clone(),
+					(set.records[path].clone(), bodies[path].clone()),
+				)
+			})
+			.collect::<BTreeMap<_, _>>();
+		let patched =
+			PatchedScenes::resolve(parsers, &self.pds, patches, &compiled)?;
+		patched.apply_to(&mut set);
 
-	/// Show `scene` at `path`, every load set naming the scene shown before
-	/// naming it instead.
-	fn repoint(&mut self, path: &FwdPath, scene: SceneRef) -> Result {
-		let mut scenes = self.body.get::<Scenes>()?;
-		let previous = scenes
-			.0
-			.insert(path.clone(), scene.clone())
-			.ok_or_else(|| bevyhow!("`{path}` is no document of the package"))?
-			.body_cid()?;
-		let next = scene.body_cid()?;
-		let mut load_sets =
-			self.body.try_get::<LoadSets>()?.unwrap_or_default();
-		for set in load_sets.0.values_mut() {
-			for cid in set.scenes.iter_mut().filter(|cid| **cid == previous) {
-				*cid = next.clone();
-			}
+		// each patched scene as a release freezes it, written beside it
+		let mut frozen = patched.write(&self.pds).await?;
+		let mut scenes = scenes;
+		for (path, scene) in scenes.0.iter_mut() {
+			scene.patched = frozen.remove(path);
+		}
+		if let (Some(scene), Some(record)) =
+			(scenes.0.get_mut(touched), set.records.get(touched))
+		{
+			scene.meta =
+				SceneMetaHoist::frontmatter(&parsers.types().read(), record);
 		}
 		self.body.insert(&scenes)?;
-		self.body.insert(&load_sets)?;
+		self.relink_load_sets(&set, touched)?;
+		let derived =
+			self.derive_package_meta(parsers.types(), &mut set, linked);
+
+		// what the patches raise, each failing instance among them
+		let read = readers
+			.into_iter()
+			.map(|path| {
+				let body = patched
+					.bodies
+					.get(&path)
+					.cloned()
+					.unwrap_or_else(|| bodies[&path].clone());
+				(path, body)
+			})
+			.collect::<BTreeMap<_, _>>();
+		let mut warnings = patched.warnings;
+		warnings.extend(set.patch_diagnostics(
+			parsers,
+			&patched_paths,
+			&read,
+		)?);
+		if let Err(err) = derived {
+			warnings.push(CompileWarning::UnhoistedPatches {
+				document: touched.clone(),
+				reason: err.to_string().into(),
+			});
+		}
+		PatchedScenes::log(&warnings);
+		let mut kept = self
+			.body
+			.try_get::<CompileWarnings>()?
+			.unwrap_or_default()
+			.0
+			.into_iter()
+			.filter(|warning| !warning.is_of_patches())
+			.collect::<Vec<_>>();
+		kept.extend(warnings);
+		match kept.is_empty() {
+			true => {
+				self.body.remove(&CompileWarnings::DEF);
+			}
+			false => self.body.insert(&CompileWarnings(kept))?,
+		}
 		Ok(())
 	}
 
-	/// Every scene record the record shows, `scene` in place of the one at
-	/// `path`, with the package's files.
-	async fn scene_set(
-		&self,
-		path: &FwdPath,
-		scene: EntityBodyRecord,
-	) -> Result<SceneSet> {
-		// every other record in parallel, a round trip as a load set's is
+	/// Every scene record the record names, with the package's files.
+	async fn scene_set(&self) -> Result<SceneSet> {
+		// every record in parallel, a round trip as a load set's is
 		let reads = self
 			.body
 			.get::<Scenes>()?
 			.0
 			.into_iter()
-			.filter(|(document, _)| document != path)
 			.map(|(document, scene_ref)| {
 				let pds = self.pds.clone();
 				async move {
@@ -328,14 +539,13 @@ impl BranchRecordEdit {
 				}
 			})
 			.collect::<Vec<_>>();
-		let mut records = async_ext::try_join_all_bounded(
+		let records = async_ext::try_join_all_bounded(
 			BlobStore::GET_ALL_CONCURRENCY,
 			reads,
 		)
 		.await?
 		.into_iter()
-		.collect::<alloc::collections::BTreeMap<_, _>>();
-		records.insert(path.clone(), scene);
+		.collect::<BTreeMap<_, _>>();
 		SceneSet {
 			records,
 			files: self.body.try_get::<Files>()?.unwrap_or_default(),
@@ -346,7 +556,7 @@ impl BranchRecordEdit {
 	}
 
 	/// Follow each load set reaching the document at `path` through its
-	/// imports as they now stand, keeping what this package's scenes do not
+	/// imports as its patches leave them, keeping what this package's scenes do not
 	/// name (a dependency's), which only a compile resolves.
 	fn relink_load_sets(&mut self, set: &SceneSet, path: &FwdPath) -> Result {
 		let scenes = self.body.get::<Scenes>()?;
@@ -383,8 +593,8 @@ impl BranchRecordEdit {
 		Ok(())
 	}
 
-	/// Derive every [`PackageMeta`] again over `set`, the scenes as the edit
-	/// leaves them, each dependency's document in reach read through
+	/// Derive every [`PackageMeta`] again over `set`, the scenes as the
+	/// patches leave them, each dependency's document in reach read through
 	/// `linked`, replacing what the record held: what a compile derives, so
 	/// an edit moves it as a compile would. The record is untouched where a
 	/// derivation refuses.
@@ -460,9 +670,9 @@ mod test {
 	use beet_net::prelude::*;
 
 	/// An edit written through a fork of a published package lands in the
-	/// fork's local half, and a fresh fork over the same halves reads the
-	/// edited package back in front of the published one, which is
-	/// untouched: a browser's edits surviving its reload.
+	/// fork's local half as patches, and a fresh fork over the same halves
+	/// reads them back over the published scene, which is untouched: a
+	/// browser's edits surviving its reload.
 	#[beet_core::test]
 	async fn an_edit_through_a_fork_reads_back() {
 		let world = (AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
@@ -508,7 +718,11 @@ mod test {
 			.body(&MediaBytes::new_bsx("<i>two</i>"))
 			.unwrap();
 		let edited = linked
-			.write_scene(&DocParsers::of(&world), &fwd_path!("Card.bsx"), &body)
+			.write_patches(
+				&DocParsers::of(&world),
+				&fwd_path!("Card.bsx"),
+				&body,
+			)
 			.await
 			.unwrap();
 		edited.xpect_not_eq(original.clone());
@@ -530,8 +744,8 @@ mod test {
 
 	/// An edit in a browser's fork is kept across a source change on the
 	/// server: the server's compile moves the published package, and the
-	/// tab's compile of the fork keeps the edit in front of it, saying the
-	/// source moved.
+	/// tab's compile of the fork lays the edit's patches over it, saying the
+	/// source moved under them.
 	#[beet_core::test]
 	async fn an_edit_through_a_fork_survives_an_upstream_compile() {
 		let world = (AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
@@ -572,7 +786,7 @@ mod test {
 		let body = parsers.body(&MediaBytes::new_bsx("<i>two</i>")).unwrap();
 		let edited = open(fork())
 			.await
-			.write_scene(&parsers, &card, &body)
+			.write_patches(&parsers, &card, &body)
 			.await
 			.unwrap();
 
@@ -593,18 +807,25 @@ mod test {
 			.await
 			.unwrap();
 		let tab = open(fork()).await;
-		tab.package()
-			.scene(&DocPath::from(card.clone()))
-			.unwrap()
-			.1
-			.xpect_eq(edited);
-		let edits = tab.edits().unwrap();
-		edits.0[&card].source_moved().unwrap().xpect_true();
-		edits.0[&card]
-			.compiled
+		tab.package().scenes().0[&card]
 			.body_cid()
 			.unwrap()
-			.xpect_eq(published);
+			.xpect_eq(published.clone());
+		let shown =
+			tab.package().scene(&DocPath::from(card.clone())).unwrap().1;
+		shown.xpect_not_eq(edited);
+		shown.xpect_not_eq(published.clone());
+		tab.package()
+			.body()
+			.get::<CompileWarnings>()
+			.unwrap()
+			.0
+			.iter()
+			.any(|warning| {
+				matches!(warning, CompileWarning::MovedPatch { compiled, .. }
+					if *compiled == published)
+			})
+			.xpect_true();
 	}
 
 	/// An edit moves what a package meta derives, as a compile would: a page
@@ -674,7 +895,7 @@ mod test {
 			.unwrap();
 		open()
 			.await
-			.write_scene(&parsers, &fwd_path!("page.bsx"), &body)
+			.write_patches(&parsers, &fwd_path!("page.bsx"), &body)
 			.await
 			.unwrap();
 		inputs(&open().await)
@@ -686,5 +907,511 @@ mod test {
 			.map(|field| field.key.as_str().to_string())
 			.collect::<Vec<_>>()
 			.xpect_eq(vec!["title".to_string()]);
+	}
+
+	/// A package compiled from `documents` in a source store, and a way to
+	/// open its main branch as it now stands.
+	struct Todos {
+		world: World,
+		source: BlobStore,
+		compiler: PackageCompiler,
+		name: PackageName,
+	}
+
+	impl Todos {
+		async fn new(documents: &[(&str, &str)]) -> Self {
+			let world =
+				(AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
+			let source = BlobStore::temp();
+			for (path, text) in documents {
+				source
+					.insert(&FwdPath::new(*path).unwrap(), text.to_string())
+					.await
+					.unwrap();
+			}
+			let compiler = PackageCompiler::new(
+				DocParsers::of(&world).clone(),
+				PackageLoader::local_pds(&source),
+			);
+			let name = compiler
+				.compile(&source, &fwd_path!("main.bsx"))
+				.await
+				.unwrap()
+				.package
+				.name;
+			Self {
+				world,
+				source,
+				compiler,
+				name,
+			}
+		}
+
+		fn parsers(&self) -> DocParsers { DocParsers::of(&self.world).clone() }
+
+		fn space(&self) -> Pds {
+			PackageLoader::local_pds(&self.source)
+				.package_space(self.name.as_str())
+				.unwrap()
+		}
+
+		async fn open(&self) -> LinkedPackage {
+			LinkedPackage::open(
+				PackageLoader::new(self.space()),
+				&self.name,
+				&PackageVariant::Branch(BranchName::MAIN),
+			)
+			.await
+			.unwrap()
+		}
+
+		/// Write `text` at `path` and compile again.
+		async fn compile(&self, path: &str, text: &str) {
+			self.source
+				.insert(&FwdPath::new(path).unwrap(), text.to_string())
+				.await
+				.unwrap();
+			self.compiler
+				.compile(&self.source, &fwd_path!("main.bsx"))
+				.await
+				.unwrap();
+		}
+
+		/// The scene `path` compiles to.
+		async fn compiled(&self, path: &str) -> SceneBody {
+			let path = FwdPath::new(path).unwrap();
+			self.open()
+				.await
+				.scene_body(
+					&self.open().await.package().scenes().clone(),
+					&path,
+				)
+				.await
+				.unwrap()
+		}
+
+		/// The scene `path` shows, its branch's patches laid over it.
+		async fn shown(&self, path: &str) -> SceneBody {
+			let compiled = self.compiled(path).await;
+			let layer = self
+				.open()
+				.await
+				.package()
+				.patches()
+				.layer(&FwdPath::new(path).unwrap());
+			ResolvedScene::resolve(compiled, &[layer], default())
+				.body()
+				.clone()
+		}
+
+		async fn write(&self, path: &str, body: &SceneBody) -> Cid {
+			self.open()
+				.await
+				.write_patches(
+					&self.parsers(),
+					&FwdPath::new(path).unwrap(),
+					body,
+				)
+				.await
+				.unwrap()
+		}
+
+		async fn report(&self) -> Vec<PatchReport> {
+			self.open()
+				.await
+				.patch_report(self.parsers().types())
+				.await
+				.unwrap()
+		}
+
+		async fn warnings(&self) -> Vec<String> {
+			self.open()
+				.await
+				.package()
+				.body()
+				.try_get::<CompileWarnings>()
+				.unwrap()
+				.unwrap_or_default()
+				.0
+				.iter()
+				.map(ToString::to_string)
+				.collect()
+		}
+
+		/// Release the branch as its record stands.
+		async fn release(&self) -> ReleaseReport {
+			let record = self
+				.space()
+				.get_record(
+					&PackageRecord::COLLECTION,
+					&PackageVariant::Branch(BranchName::MAIN).rkey(&self.name),
+				)
+				.await
+				.unwrap()
+				.unwrap()
+				.strong_ref();
+			PackageReleaser::new(PackageLoader::local_pds(&self.source))
+				.release(&record)
+				.await
+				.unwrap()
+		}
+	}
+
+	/// The key of the entity holding `text`.
+	fn text_key(body: &SceneBody, text: &str) -> EntityKey {
+		body.entities
+			.iter()
+			.find(|(_, components)| {
+				components.values().any(|value| value == &Value::str(text))
+			})
+			.map(|(key, _)| key.clone())
+			.unwrap()
+	}
+
+	/// Replace the text `from` with `to` in `body`.
+	fn set_text(body: &mut SceneBody, from: &str, to: &str) {
+		let key = text_key(body, from);
+		for value in body.entities[&key].values_mut() {
+			if value == &Value::str(from) {
+				*value = Value::str(to);
+			}
+		}
+	}
+
+	/// Each of the four changes an editor makes is written as its own
+	/// patch, and the patches resolve to the edit, a resource set among
+	/// them, the document showing it under a cid of its own.
+	#[beet_core::test]
+	async fn writes_each_change_as_a_patch() {
+		let todos = Todos::new(&[(
+			"main.bsx",
+			"<main><p>one</p><ul><li>a</li><li>b</li></ul><b>gone</b></main>",
+		)])
+		.await;
+		let compiled = todos.compiled("main.bsx").await;
+		let mut edited = compiled.clone();
+		let child_of = DefId::of::<ChildOf>();
+		let parent = |key: &EntityKey| {
+			compiled.entities[key]
+				.get(child_of.as_str())
+				.ok()
+				.and_then(EntityKey::of_reference)
+				.unwrap()
+		};
+		// set: the paragraph's text
+		set_text(&mut edited, "one", "two");
+		// remove: the bold element and its text
+		let gone = parent(&text_key(&compiled, "gone"));
+		edited.entities.shift_remove(&text_key(&compiled, "gone"));
+		edited.entities.shift_remove(&gone);
+		// move: the second item before the first
+		let (a, b) = (
+			parent(&text_key(&compiled, "a")),
+			parent(&text_key(&compiled, "b")),
+		);
+		let index_a = edited.entities.get_index_of(&a).unwrap();
+		let index_b = edited.entities.get_index_of(&b).unwrap();
+		edited.entities.move_index(index_b, index_a);
+		// insert: an entity under the list
+		let list = parent(&a);
+		edited.entities.insert(
+			ScenePatch::insert_key(&list),
+			EntityBody::from(Map::new([(child_of.as_str(), list.reference())])),
+		);
+		// a resource set with no place
+		edited
+			.resources
+			.insert("org.beet.test#score", Value::from(3u64));
+
+		let shown = todos.write("main.bsx", &edited).await;
+		shown.xpect_not_eq(
+			todos.open().await.package().scenes().0[&fwd_path!("main.bsx")]
+				.body_cid()
+				.unwrap(),
+		);
+		todos
+			.open()
+			.await
+			.package()
+			.scene(&DocPath::parse("main.bsx").unwrap())
+			.unwrap()
+			.1
+			.xpect_eq(shown.clone());
+		let report = todos.report().await;
+		let kinds = report
+			.iter()
+			.map(|report| match report.stored.patch().change() {
+				PatchKind::Set(_) => "set",
+				PatchKind::Remove => "remove",
+				PatchKind::Insert { .. } => "insert",
+				PatchKind::Move { .. } => "move",
+			})
+			.collect::<BTreeSet<_>>();
+		kinds.xpect_eq(
+			["insert", "move", "remove", "set"].into_iter().collect(),
+		);
+		report
+			.iter()
+			.all(|report| report.status == Ok(PatchStatus::Applied))
+			.xpect_true();
+		SceneDiff::new(&todos.shown("main.bsx").await, &edited)
+			.is_empty()
+			.xpect_true();
+		// writing the same edit again writes nothing
+		let space = todos.space();
+		let before = space.latest_commit().await.unwrap();
+		todos.write("main.bsx", &edited).await.xpect_eq(shown);
+		space.latest_commit().await.unwrap().xpect_eq(before);
+	}
+
+	/// A patch whose entity a source change removes is orphaned, kept and
+	/// warned of, and applies again once a later source restores it; a
+	/// later write of another change keeps it, as it could not see it.
+	#[beet_core::test]
+	async fn an_orphan_is_kept_until_its_target_returns() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p><b>x</b></main>")])
+				.await;
+		let mut edited = todos.compiled("main.bsx").await;
+		set_text(&mut edited, "one", "two");
+		todos.write("main.bsx", &edited).await;
+
+		todos.compile("main.bsx", "<main><b>x</b></main>").await;
+		todos
+			.warnings()
+			.await
+			.join("\n")
+			.xpect_contains("is orphaned, the entity");
+		let report = todos.report().await;
+		report.len().xpect_eq(1);
+		matches!(
+			report[0].status,
+			Ok(PatchStatus::Orphaned(Orphan::Entity(_)))
+		)
+		.xpect_true();
+		report[0]
+			.to_string()
+			.xpect_contains("orphaned")
+			.xpect_contains("made against")
+			.xpect_contains("resolved against")
+			.xpect_contains("the source changed under it");
+
+		// an edit the orphan was invisible to keeps it
+		let mut edited = todos.compiled("main.bsx").await;
+		set_text(&mut edited, "x", "y");
+		todos.write("main.bsx", &edited).await;
+		todos.report().await.len().xpect_eq(2);
+
+		todos
+			.compile("main.bsx", "<main><p>three</p><b>x</b></main>")
+			.await;
+		todos
+			.warnings()
+			.await
+			.join("\n")
+			.xnot()
+			.xpect_contains("orphaned");
+		let shown = todos.shown("main.bsx").await;
+		text_key(&shown, "two");
+		text_key(&shown, "y");
+	}
+
+	/// A set under an entity its own layer removes is shadowed: listed by
+	/// the report, never warned of.
+	#[beet_core::test]
+	async fn a_shadowed_patch_is_listed_not_warned() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
+		let compiled = todos.compiled("main.bsx").await;
+		let text = text_key(&compiled, "one");
+		let space = todos.space();
+		let scene = todos.open().await.package().scenes().0
+			[&fwd_path!("main.bsx")]
+			.record
+			.clone();
+		let def = compiled.entities[&text]
+			.iter()
+			.find(|(_, value)| *value == &Value::str("one"))
+			.map(|(key, _)| key.clone())
+			.unwrap();
+		for patch in [
+			PatchRecord::parse(
+				&format!("main.bsx#{text}/{def}"),
+				PatchKind::Set(Value::str("two")),
+			),
+			PatchRecord::parse(&format!("main.bsx#{text}"), PatchKind::Remove),
+		] {
+			let patch = patch
+				.unwrap()
+				.with_made_against(scene.clone())
+				.with_branch(BranchName::MAIN);
+			space
+				.put_record(
+					&PatchRecord::COLLECTION,
+					Rkeyed::new(
+						patch.rkey(),
+						AtprotoValue::try_from(
+							Value::from_serde(&patch).unwrap(),
+						)
+						.unwrap(),
+					),
+				)
+				.await
+				.unwrap();
+		}
+		todos.compile("main.bsx", "<main><p>one</p></main>").await;
+		let mut statuses = todos
+			.report()
+			.await
+			.into_iter()
+			.map(|report| report.status.unwrap())
+			.collect::<Vec<_>>();
+		statuses.sort_by_key(|status| format!("{status:?}"));
+		statuses.xpect_eq(vec![PatchStatus::Applied, PatchStatus::Shadowed]);
+		todos.warnings().await.xpect_empty();
+	}
+
+	/// A discard by target removes that patch alone, one by path every
+	/// patch of the document, which then shows what its source compiles to.
+	#[beet_core::test]
+	async fn discards_by_target_or_document() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p><b>x</b></main>")])
+				.await;
+		let compiled = todos.compiled("main.bsx").await;
+		let mut edited = compiled.clone();
+		for text in ["one", "x"] {
+			set_text(&mut edited, text, &format!("{text}!"));
+		}
+		todos.write("main.bsx", &edited).await;
+		let target =
+			todos.report().await[0].stored.patch().target().to_string();
+		let discard = async |target: &str| {
+			todos
+				.open()
+				.await
+				.discard_patches(&todos.parsers(), target)
+				.await
+		};
+		discard(&target).await.unwrap().xpect_eq(1);
+		todos.report().await.len().xpect_eq(1);
+		discard("main.bsx").await.unwrap().xpect_eq(1);
+		discard("main.bsx")
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("holds no patch");
+		SceneDiff::new(&todos.shown("main.bsx").await, &compiled)
+			.is_empty()
+			.xpect_true();
+	}
+
+	/// An edit made as text, its added entity keyed by its structure, is
+	/// written as an insert keyed as a device mints one, which survives the
+	/// author adding a sibling under the next authored key.
+	#[beet_core::test]
+	async fn an_edit_made_as_text_inserts() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
+		let body = todos
+			.parsers()
+			.body(&MediaBytes::new_bsx("<main><p>one</p><p>two</p></main>"))
+			.unwrap();
+		todos.write("main.bsx", &body).await;
+		let report = todos.report().await;
+		report
+			.iter()
+			.filter(|report| {
+				matches!(
+					report.stored.patch().change(),
+					PatchKind::Insert { .. }
+				) && ScenePatch::is_inserted(
+					report.stored.patch().target().entity().unwrap(),
+				)
+			})
+			.count()
+			.xpect_eq(2);
+		text_key(&todos.shown("main.bsx").await, "two");
+		// the author's next compile adds a sibling under the next authored
+		// key, which never takes the insert's
+		todos
+			.compile("main.bsx", "<main><p>one</p><p>three</p></main>")
+			.await;
+		let shown = todos.shown("main.bsx").await;
+		text_key(&shown, "two");
+		text_key(&shown, "three");
+		todos
+			.report()
+			.await
+			.iter()
+			.all(|report| report.status == Ok(PatchStatus::Applied))
+			.xpect_true();
+	}
+
+	/// A release freezes each document as its branch's patches resolve it,
+	/// its scene record naming the compiled scene and each patch, the
+	/// patches staying on the branch, and releasing again changes nothing.
+	#[beet_core::test]
+	async fn a_release_freezes_the_patched_scene() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p><b>x</b></main>")])
+				.await;
+		let path = fwd_path!("main.bsx");
+		let mut edited = todos.compiled("main.bsx").await;
+		set_text(&mut edited, "one", "two");
+		set_text(&mut edited, "x", "y");
+		todos.write("main.bsx", &edited).await;
+
+		let first = todos.release().await;
+		let space = todos.space();
+		let release = space
+			.get::<ReleaseRecord>(first.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value;
+		let scenes = release.body().get::<Scenes>().unwrap();
+		let scene = &scenes.0[&path];
+		scene.patched.xpect_none();
+		// the released scene is the edit
+		SceneDiff::new(
+			&todos.open().await.scene_body(&scenes, &path).await.unwrap(),
+			&edited,
+		)
+		.is_empty()
+		.xpect_true();
+		// its provenance names the compiled scene, then each patch
+		let compiled = todos.open().await.package().scenes().0[&path].clone();
+		compiled
+			.patched
+			.clone()
+			.xpect_eq(Some(scene.record.clone()));
+		let sources = space
+			.get::<SceneRecord>(scene.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.body()
+			.get::<Provenance>()
+			.unwrap()
+			.sources;
+		sources.len().xpect_eq(3);
+		sources[0]
+			.clone()
+			.xpect_eq(ProvenanceSource::Record(compiled.record));
+		sources[1..]
+			.iter()
+			.all(|source| {
+				matches!(
+					source,
+					ProvenanceSource::Record(record)
+						if record.uri.collection() == &PatchRecord::COLLECTION
+				)
+			})
+			.xpect_true();
+		// the patches stay on the branch
+		todos.report().await.len().xpect_eq(2);
+		todos.release().await.is_noop().xpect_true();
 	}
 }

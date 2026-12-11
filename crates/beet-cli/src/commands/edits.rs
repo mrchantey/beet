@@ -1,13 +1,15 @@
-//! `edits/list` and `edits/discard`: the edits kept in front of a package's
-//! sources.
+//! `edits/list` and `edits/discard`: the patches a branch lays over a
+//! package's sources.
 use crate::commands::CompileRun;
 use beet::prelude::*;
 
-/// Lists the edits kept in front of a package's sources ([`Edits`]): each
-/// document whose scene an editor wrote, which every compile keeps until it
-/// is discarded, and whether its source has changed under it since. The
-/// package is compiled first, as a launch compiles it, into the entry
-/// directory's `.beet/pds/`:
+/// Lists the patches a package's branch lays over its sources
+/// ([`LinkedPackage::patch_report`]): each edit an editor wrote, which every
+/// compile lays over its document's scene until it is discarded, by its
+/// target and change, whether it applied, is shadowed or is orphaned, and
+/// the scene it was made against beside the one it resolves against, so a
+/// source that changed under it says so. The package is compiled first, as a
+/// launch compiles it, into the entry directory's `.beet/pds/`:
 ///
 /// ```sh
 /// beet edits/list examples/ui/scene_editor.bsx
@@ -18,69 +20,81 @@ use beet::prelude::*;
 pub async fn EditsList(cx: ActionContext<RequestParts>) -> Result<String> {
 	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
 	let linked = PackageEdits::open(&cx, &entry).await?;
-	let edits = linked.edits()?;
-	if edits.0.is_empty() {
+	let types = cx
+		.world()
+		.with(|world: &mut World| world.resource::<AppTypeRegistry>().clone())
+		.await;
+	let reports = linked.patch_report(&types).await?;
+	if reports.is_empty() {
 		return format!(
 			"`{}` keeps no edits\n",
 			linked.package().package().name
 		)
 		.xok();
 	}
-	let mut out = String::new();
-	for (path, edit) in &edits.0 {
-		let edited = &linked.package().scenes().0[path];
-		match edit.source_moved()? {
-			true => out.push_str(&edit.moved(path, edited)?),
-			false => out.push_str(&format!(
-				"`{path}` is the edit {}, its source unchanged",
-				edited.body_cid()?
-			)),
-		}
-		out.push('\n');
-	}
-	out.xok()
+	reports
+		.iter()
+		.map(|report| format!("{report}\n"))
+		.collect::<String>()
+		.xok()
 }
 
-/// Discards the edit kept in front of a document, restoring the scene its
-/// source compiles to ([`LinkedPackage::discard_edit`]). The document is a
-/// path in the package store, its package the nearest above it, and a
-/// runtime following the package reloads the document's instances:
+/// Discards the patches at a target, restoring what the source compiles to
+/// ([`LinkedPackage::discard_patches`]): a document's path discards every
+/// patch of it, a patch's target as `edits/list` prints it the one patch
+/// there. The document is a path in the package store, its package the
+/// nearest above it, and a runtime following the package reloads the
+/// document's instances:
 ///
 /// ```sh
 /// beet edits/discard examples/ui/scene_editor/scene.bsx
 /// ```
-#[action(route = "edits/discard/*document")]
+#[action(route = "edits/discard/*target")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn EditsDiscard(cx: ActionContext<RequestParts>) -> Result<String> {
-	let document = FwdPath::new(crate::commands::path_arg(
-		&cx.input, "document", "document",
-	)?)?;
+	let target = crate::commands::path_arg(&cx.input, "target", "target")?;
+	let (document, scope) = match target.split_once('#') {
+		Some((document, scope)) => (document, Some(scope)),
+		None => (target.as_str(), None),
+	};
+	let document = FwdPath::new(document)?;
 	let (source, parsers) = cx
 		.world()
 		.with(|world: &mut World| -> Result<_> {
 			(PackageStore::get(world)?, DocParsers::of(world)).xok()
 		})
 		.await?;
-	let entry =
-		PackageCompiler::new(parsers, PackageLoader::local_pds(&source))
-			.entry_above(&source, &document)
-			.await?;
+	let entry = PackageCompiler::new(
+		parsers.clone(),
+		PackageLoader::local_pds(&source),
+	)
+	.entry_above(&source, &document)
+	.await?;
 	let linked = PackageEdits::open(&cx, &entry).await?;
 	let path = entry
 		.parent()
 		.and_then(|dir| document.strip_prefix(&dir))
 		.unwrap_or(document);
-	if !linked.edits()?.0.contains_key(&path) {
+	// the target relative to the package
+	let target = match scope {
+		Some(scope) => format!("{path}#{scope}"),
+		None => path.to_string(),
+	};
+	let held = linked.package().patches().of(&path).iter().any(|stored| {
+		scope.is_none() || stored.patch().target().to_string() == target
+	});
+	if !held {
 		return Err(HttpError::bad_request(format!(
-			"`{path}` holds no edit to discard, `beet edits/list` lists them"
+			"`{target}` holds no edit to discard, `beet edits/list` lists them"
 		))
 		.into());
 	}
-	let restored = linked.discard_edit(&path).await?;
-	format!(
-		"discarded the edit to `{path}`, its source's scene {restored} restored\n"
-	)
+	let count = linked.discard_patches(&parsers, &target).await?;
+	format!("discarded {count} {} at `{target}`\n", match count {
+		1 => "patch",
+		_ => "patches",
+	})
 	.xok()
 }
 
@@ -90,7 +104,8 @@ struct PackageEdits;
 impl PackageEdits {
 	/// The package entered at `entry` in the package store, compiled as a
 	/// launch compiles it, into its own directory's `.beet/pds/` where a
-	/// runtime writes its edits, which the compile keeps, then linked.
+	/// runtime writes its patches, which the compile lays over its scenes,
+	/// then linked.
 	async fn open(
 		cx: &ActionContext<RequestParts>,
 		entry: &FwdPath,
@@ -131,13 +146,14 @@ mod test {
 	}
 
 	/// The edit verbs over a package store holding the package `card/`, its
-	/// card edited: list it, list its source moving under it, discard it.
+	/// card edited: list its patches, list its source moving under them,
+	/// discard one by target, then the rest by document.
 	#[beet::test]
 	async fn lists_and_discards_an_edit() {
 		let mut world = crate::commands::render_world();
 		let source = BlobStore::temp();
 		for (path, text) in [
-			("card/Card.bsx", "<i>one</i>"),
+			("card/Card.bsx", "<i>one</i><b>x</b>"),
 			(
 				"card/main.bsx",
 				r#"<main><Instance document="./Card"/></main>"#,
@@ -171,27 +187,53 @@ mod test {
 			.await
 			.unwrap();
 		let body = DocParsers::of(&world)
-			.body(&MediaBytes::new_bsx("<i>two</i>"))
+			.body(&MediaBytes::new_bsx("<i>two</i><b>y</b>"))
 			.unwrap();
-		let edited = linked
-			.write_scene(&DocParsers::of(&world), &fwd_path!("Card.bsx"), &body)
+		linked
+			.write_patches(
+				&DocParsers::of(&world),
+				&fwd_path!("Card.bsx"),
+				&body,
+			)
 			.await
 			.unwrap();
-		run(&mut world, host, "edits/list card")
-			.await
-			.xpect_contains(&format!("`Card.bsx` is the edit {edited}"))
-			.xpect_contains("its source unchanged");
+		let listed = run(&mut world, host, "edits/list card").await;
+		listed.lines().count().xpect_eq(2);
+		listed
+			.clone()
+			.xpect_contains(r#"{"set":"two"} applied"#)
+			.xpect_contains(r#"{"set":"y"} applied"#)
+			.xnot()
+			.xpect_contains("the source changed under it");
 
 		source
-			.insert(&fwd_path!("card/Card.bsx"), "<i>three</i>".to_string())
+			.insert(
+				&fwd_path!("card/Card.bsx"),
+				"<i>three</i><b>x</b>".to_string(),
+			)
 			.await
 			.unwrap();
 		run(&mut world, host, "edits/list card")
 			.await
-			.xpect_contains("`Card.bsx` changed under the edit");
+			.xpect_contains("the source changed under it");
+		// one patch by its target, as the list prints it
+		let target = listed
+			.lines()
+			.find(|line| line.contains(r#"{"set":"y"}"#))
+			.and_then(|line| line.split_once(' '))
+			.map(|(target, _)| target.to_string())
+			.unwrap();
+		run(&mut world, host, &format!("edits/discard card/{target}"))
+			.await
+			.xpect_contains("discarded 1 patch at `Card.bsx#");
+		run(&mut world, host, "edits/list card")
+			.await
+			.lines()
+			.count()
+			.xpect_eq(1);
 		run(&mut world, host, "edits/discard card/Card.bsx")
 			.await
-			.xpect_contains("discarded the edit to `Card.bsx`");
+			.xpect_contains("discarded 1 patch at `Card.bsx`");
 		run(&mut world, host, "edits/list card")
 			.await
 			.xpect_contains("keeps no edits");

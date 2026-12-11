@@ -3,8 +3,9 @@
 //!
 //! A runtime is given a scoped [`Pds`](beet_net::prelude::Pds) and a package
 //! name and nothing else. [`PackageLoader`] reads the package record of a
-//! branch from the package's space, or a release from the public repo, the
-//! same code for both, and verifies it; [`LinkedPackage`] lands it on the
+//! branch from the package's space with the patches its author keeps on it,
+//! or a release from the public repo, the same code for both, and verifies
+//! it; [`LinkedPackage`] lands it on the
 //! tree's root, and every [`Instance`] beneath binds to its scene by path
 //! through the record's [`Scenes`]. A load set is fetched in one round trip,
 //! its requirement checked before any body is, through a [`BlobCache`] that
@@ -27,6 +28,7 @@ mod package_loader;
 #[cfg(feature = "json")]
 mod package_space_store;
 mod package_watch;
+mod patched_scenes;
 mod scene_edits;
 mod scene_set;
 pub use linked_package::*;
@@ -34,4 +36,6 @@ pub use package_loader::*;
 #[cfg(feature = "json")]
 pub use package_space_store::*;
 pub use package_watch::*;
+pub(crate) use patched_scenes::*;
+pub use scene_edits::*;
 pub(crate) use scene_set::*;

@@ -26,10 +26,11 @@
 //!   ..) (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
 //! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
-//!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`], [`Edits`] and
+//!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`] and
 //!   [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
-//!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`]
+//!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`],
+//!   and [`PatchRecord`], a stored change to a scene
 //! - [`PackageIgnore`], what an entry's package listing leaves out, and
 //!   [`DerivedDirs`], the directories its derivations write into
 //!   ([`DerivedOutput`]), which every listing holds however the
@@ -68,6 +69,8 @@ mod package;
 #[cfg(feature = "serde")]
 mod package_ignore;
 #[cfg(feature = "serde")]
+mod patch;
+#[cfg(feature = "serde")]
 mod records;
 #[cfg(feature = "serde")]
 mod runtime;
@@ -92,6 +95,8 @@ pub use names::*;
 pub use package::*;
 #[cfg(feature = "serde")]
 pub use package_ignore::*;
+#[cfg(feature = "serde")]
+pub use patch::*;
 #[cfg(feature = "serde")]
 pub use records::*;
 #[cfg(feature = "serde")]

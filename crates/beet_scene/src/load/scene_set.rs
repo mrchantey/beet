@@ -61,13 +61,14 @@ impl SceneSet {
 		.xok()
 	}
 
-	/// The documents whose bodies [`edit_diagnostics`](Self::edit_diagnostics)
-	/// reads for `edits`: each edited document and each document using one.
-	pub fn edit_readers(&self, edits: &Edits) -> Vec<FwdPath> {
+	/// The documents whose bodies [`patch_diagnostics`](Self::patch_diagnostics)
+	/// reads for the `patched` documents: each patched document and each
+	/// document making an instance of one.
+	pub fn patched_readers(&self, patched: &[FwdPath]) -> Vec<FwdPath> {
 		self.records
 			.keys()
 			.filter(|path| {
-				edits.0.keys().any(|edited| {
+				patched.iter().any(|edited| {
 					*path == edited
 						|| self.imports(path).is_ok_and(|imports| {
 							imports
@@ -81,30 +82,26 @@ impl SceneSet {
 			.collect()
 	}
 
-	/// What each kept edit leaves failing: every instance of the edited document
-	/// and every instance it makes, checked against the schemas as they now
-	/// stand, each failure naming the instance, the field and the edit's cid, and
-	/// an instance cycle the edits make. `read` holds the body of each of
-	/// [`edit_readers`](Self::edit_readers) as the package shows it.
+	/// What a branch's patches leave failing: every instance of a patched
+	/// document and every instance one makes, checked against the schemas as
+	/// the patches leave them, each failure naming the instance, the field
+	/// and the patched document, and an instance cycle the patches make.
+	/// `read` holds the body of each of [`patched_readers`](Self::patched_readers)
+	/// as the package shows it, patched where it is.
 	///
 	/// ## Errors
 	/// Errors when a record's props or an instance's reference do not read.
-	pub fn edit_diagnostics(
+	pub fn patch_diagnostics(
 		&self,
 		parsers: &DocParsers,
-		edits: &Edits,
-		scenes: &Scenes,
+		patched: &[FwdPath],
 		read: &BTreeMap<FwdPath, SceneBody>,
-	) -> Result<BTreeMap<FwdPath, Vec<SmolStr>>> {
+	) -> Result<Vec<CompileWarning>> {
 		let schemas = self.schemas()?;
 		let registry = parsers.types().read();
 		let resolver = SchemaResolver::new(&schemas, &registry);
-		let mut diagnostics = BTreeMap::<FwdPath, Vec<SmolStr>>::new();
-		for edited in edits.0.keys() {
-			let Some(scene) = scenes.0.get(edited) else {
-				continue;
-			};
-			let cid = scene.body_cid()?;
+		let mut warnings = Vec::new();
+		for edited in patched {
 			for (user, body) in read {
 				for instance in SceneMetaHoist::instances(
 					&registry,
@@ -118,27 +115,28 @@ impl SceneSet {
 					if let Err(message) =
 						self.check_instance(resolver, &instance)?
 					{
-						diagnostics.entry(edited.clone()).or_default().push(
-							format!(
-								"{user} at `{}`: {message}, under the edit to \
-								 `{edited}` ({cid})",
+						warnings.push(CompileWarning::FailingInstance {
+							document: edited.clone(),
+							message: format!(
+								"{user} at `{}`: {message}, under the patches \
+								 to `{edited}`",
 								instance.key
 							)
 							.into(),
-						);
+						});
 					}
 				}
 			}
 		}
 		if let Err(err) = self.check_cycles() {
-			for edited in edits.0.keys() {
-				diagnostics
-					.entry(edited.clone())
-					.or_default()
-					.push(err.to_string().into());
+			for edited in patched {
+				warnings.push(CompileWarning::FailingInstance {
+					document: edited.clone(),
+					message: err.to_string().into(),
+				});
 			}
 		}
-		diagnostics.xok()
+		warnings.xok()
 	}
 
 	/// The scene meta `T` of the document at `path`.

@@ -444,18 +444,20 @@ async fn reload_package(
 		.await
 }
 
-/// Every path whose scene or blob differs between `old` and `new`, added and
-/// removed ones among them.
+/// Every path whose scene, what it shows or blob differs between `old` and
+/// `new`, added and removed ones among them.
 fn changed_paths(
 	old: &LoadedPackage,
 	new: &LoadedPackage,
 ) -> BTreeSet<FwdPath> {
 	let scene_cid = |package: &LoadedPackage, path: &FwdPath| {
-		package
-			.scenes()
-			.0
-			.get(path)
-			.map(|scene| scene.record.cid.clone())
+		package.scenes().0.get(path).map(|scene| {
+			let shown = scene
+				.body_cid()
+				.map(|body| package.patches().shown(path, &body))
+				.ok();
+			(scene.record.cid.clone(), shown)
+		})
 	};
 	let blob_cid = |package: &LoadedPackage, path: &FwdPath| {
 		package.files().0.get(path).map(|blob| blob.cid.clone())
@@ -666,8 +668,24 @@ mod test {
 			.collect()
 	}
 
-	/// Write `text` as the scene of `path`, an edit as the scene editor
-	/// writes one, then settle.
+	/// What the package record linked at `root` warns of, each as text.
+	fn warnings(world: &World, root: Entity) -> Vec<String> {
+		world
+			.get::<LinkedPackage>(root)
+			.unwrap()
+			.package()
+			.body()
+			.try_get::<CompileWarnings>()
+			.unwrap()
+			.unwrap_or_default()
+			.0
+			.iter()
+			.map(ToString::to_string)
+			.collect()
+	}
+
+	/// Write `text` as the scene of `path`, the patches an edit made as
+	/// text needs over its compiled scene, then settle.
 	async fn edit_scene(
 		world: &mut World,
 		root: Entity,
@@ -682,16 +700,17 @@ mod test {
 		let parsers = DocParsers::of(world);
 		world
 			.run_async_local_then(async move |_| {
-				linked.write_scene(&parsers, &path, &body).await
+				linked.write_patches(&parsers, &path, &body).await
 			})
 			.await
 			.unwrap();
 		settle(world).await;
 	}
 
-	/// An edit is the user's version, kept in front of its source by every
-	/// compile: of another document, and of its own source, which then says
-	/// that the source moved under it naming both scenes.
+	/// An edit is the user's version, its patches laid over every compile:
+	/// of another document, and of its own source, which then says that the
+	/// source moved under each patch, naming both scenes. The patched
+	/// document resolves again only when its scene moves.
 	#[beet_core::test]
 	async fn an_edit_is_kept_across_compiles() {
 		let (mut world, source, root) = load(
@@ -706,28 +725,41 @@ mod test {
 			Launched,
 		)
 		.await;
+		let resolves =
+			|world: &World| world.resource::<ResolveCache>().resolves();
 		edit_scene(&mut world, root, "Card.bsx", "<i>two</i>").await;
 		outline(&world, root).xpect_eq("<main><i>two</i><b></b></main>");
+		resolves(&world).xpect_eq(1);
 		edit(&mut world, &source, "Other.bsx", "<u/>").await;
 		outline(&world, root).xpect_eq("<main><i>two</i><u></u></main>");
+		resolves(&world).xpect_eq(1);
 		let card = fwd_path!("Card.bsx");
-		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		linked.edits().unwrap().0[&card]
-			.source_moved()
+		let made_against = world
+			.get::<LinkedPackage>(root)
 			.unwrap()
-			.xpect_false();
+			.package()
+			.scenes()
+			.0[&card]
+			.body_cid()
+			.unwrap();
+		warnings(&world, root).xpect_empty();
 
 		edit(&mut world, &source, "Card.bsx", "<i>three</i>").await;
 		outline(&world, root).xpect_eq("<main><i>two</i><u></u></main>");
-		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let edits = linked.edits().unwrap();
-		let edit = &edits.0[&card];
-		edit.source_moved().unwrap().xpect_true();
-		let edited = &linked.package().scenes().0[&card];
-		edit.moved(&card, edited)
+		resolves(&world).xpect_eq(2);
+		let compiled = world
+			.get::<LinkedPackage>(root)
 			.unwrap()
-			.xpect_contains(edited.body_cid().unwrap().as_str())
-			.xpect_contains(edit.compiled.body_cid().unwrap().as_str());
+			.package()
+			.scenes()
+			.0[&card]
+			.body_cid()
+			.unwrap();
+		warnings(&world, root)
+			.join("\n")
+			.xpect_contains("the source changed under the patch at `Card.bsx#")
+			.xpect_contains(made_against.as_str())
+			.xpect_contains(compiled.as_str());
 	}
 
 	/// A schema-only document nothing instantiates follows its edit: a state
@@ -810,11 +842,10 @@ mod test {
 		located(&world).xpect_eq(Some(before));
 		// an instance refuses until the fields fold again
 		outline(&world, root).xpect_contains("<pre>");
-		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&item]
-			.diagnostics[0]
+		warnings(&world, root)[0]
 			.as_str()
 			.xpect_contains("a root field and named fields")
-			.xpect_contains("keeps the meta of the scene it was edited from");
+			.xpect_contains("keeps the meta its source compiles to");
 		edit_scene(
 			&mut world,
 			root,
@@ -827,17 +858,14 @@ mod test {
 			panic!("a struct root");
 		};
 		schema.fields.len().xpect_eq(2);
-		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&item]
-			.diagnostics
-			.is_empty()
-			.xpect_true();
+		warnings(&world, root).xpect_empty();
 	}
 
-	/// An edit to a field is an edit to the schema: the scene record's
-	/// `Props` follows, a passing instance reloads under the new default, and an
-	/// instance the new schema refuses renders the refusal in its place and is a
-	/// diagnostic on the edit naming the instance, the field and the edit's cid,
-	/// which a compile keeping the edit raises again.
+	/// An edit to a field is an edit to the schema: the shown scene's
+	/// schema follows, a passing instance reloads under the new default, and
+	/// an instance the new schema refuses renders the refusal in its place
+	/// and is a warning naming the instance, the field and the patched
+	/// document, which a compile laying the patches over raises again.
 	#[beet_core::test]
 	async fn an_edited_field_is_the_schema() {
 		let (mut world, source, root) = load(
@@ -884,10 +912,7 @@ mod test {
 			.on_missing
 			.clone()
 			.xpect_eq(Some(OnMissing::Default(Value::str("two"))));
-		world.get::<LinkedPackage>(root).unwrap().edits().unwrap().0[&card]
-			.diagnostics
-			.is_empty()
-			.xpect_true();
+		warnings(&world, root).xpect_empty();
 
 		edit_scene(
 			&mut world,
@@ -899,38 +924,26 @@ mod test {
 		outline(&world, root).xpect_eq(
 			"<main><i>2</i><pre>Card.bsx takes `title` as a `u8`, not a string</pre></main>",
 		);
-		let edits = world.get::<LinkedPackage>(root).unwrap().edits().unwrap();
-		let edited = world
-			.get::<LinkedPackage>(root)
-			.unwrap()
-			.package()
-			.scenes()
-			.0[&card]
-			.body_cid()
-			.unwrap();
-		edits.0[&card].diagnostics[0]
+		warnings(&world, root)[0]
 			.as_str()
 			.xpect_contains("main.bsx at")
 			.xpect_contains("Card.bsx takes `title` as a `u8`, not a string")
-			.xpect_contains(edited.as_str());
+			.xpect_contains("under the patches to `Card.bsx`");
 
-		// a compile keeping the edit raises it again, never refusing, the
-		// entry reloading onto a fresh root
+		// a compile laying the patches over raises it again, never
+		// refusing, the entry reloading onto a fresh root
 		edit(&mut world, &source, "main.bsx", r#"<main><Instance document="./Card"/><Instance document="./Card" props={{title:"mine"}}/><b/></main>"#).await;
-		world
-			.query_filtered::<&LinkedPackage, With<Launched>>()
-			.single(&world)
-			.unwrap()
-			.edits()
-			.unwrap()
-			.0[&card]
-			.diagnostics
-			.len()
+		let root = self::root(&mut world);
+		warnings(&world, root)
+			.iter()
+			.filter(|warning| warning.contains("takes `title` as a `u8`"))
+			.count()
 			.xpect_eq(1);
 	}
 
-	/// A launch from source keeps the edit the last process wrote, and a
-	/// discard restores what the source compiles to, its instances reloading.
+	/// A launch from source keeps the patches the last process wrote, and a
+	/// discard restores what the source compiles to, its instances
+	/// reloading.
 	#[beet_core::test]
 	async fn an_edit_survives_a_restart_until_discarded() {
 		let memory = InMemoryBlobStore::new();
@@ -955,12 +968,14 @@ mod test {
 		let (mut world, root) = launch_over(memory, Launched).await;
 		outline(&world, root).xpect_eq("<main><i>two</i></main>");
 		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		let restored = world
+		let parsers = DocParsers::of(&world);
+		world
 			.run_async_local_then(async move |_| {
-				linked.discard_edit(&fwd_path!("Card.bsx")).await
+				linked.discard_patches(&parsers, "Card.bsx").await
 			})
 			.await
-			.unwrap();
+			.unwrap()
+			.xpect_eq(1);
 		world
 			.run_async_local_then(async move |world| {
 				LinkedPackage::reload(&world, root, false).await
@@ -970,13 +985,14 @@ mod test {
 		settle(&mut world).await;
 		outline(&world, root).xpect_eq("<main><i>three</i></main>");
 		let linked = world.get::<LinkedPackage>(root).unwrap().clone();
-		linked.edits().unwrap().0.is_empty().xpect_true();
+		linked.package().patches().is_empty().xpect_true();
+		let card = fwd_path!("Card.bsx");
 		linked
 			.package()
-			.scene(&DocPath::from(fwd_path!("Card.bsx")))
+			.scene(&DocPath::from(card.clone()))
 			.unwrap()
 			.1
-			.xpect_eq(restored);
+			.xpect_eq(linked.package().scenes().0[&card].body_cid().unwrap());
 	}
 
 	/// An instance whose document an editor is still writing sits a reload out,
@@ -1005,7 +1021,7 @@ mod test {
 		world
 			.run_async_local_then(async move |_| {
 				other
-					.write_scene(&parsers, &fwd_path!("Card.bsx"), &body)
+					.write_patches(&parsers, &fwd_path!("Card.bsx"), &body)
 					.await
 			})
 			.await

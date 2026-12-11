@@ -2,8 +2,6 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemParam;
-use serde::Deserialize;
-use serde::Serialize;
 
 /// The one way a record is read and written: the layers an entity's records
 /// live in, resolved for it ([`Records::of`], [`RecordsQuery`]), taking a
@@ -20,10 +18,9 @@ use serde::Serialize;
 /// shared state kept by one process would be lost to every other.
 ///
 /// A table is a collection's name and a row's key its record key, so a
-/// record table's checks hold, and an inline record is a row of
-/// `org.beet.patch` keyed by the digest of its scoped address
-/// ([`Rkey::digest`]), its body `{ target, set }`: what the user set over the
-/// default its scene declares.
+/// record table's checks hold, and an inline record is a [`PatchRecord`]
+/// keyed by the digest of its scoped address, its body `{ target, set }`:
+/// what the user set over the default its scene declares.
 ///
 /// A read answers a value or a [`RecordFailure`], never folding one into the
 /// other: `None` is a layer that answered it holds nothing, and a layer that
@@ -112,9 +109,6 @@ enum Layer {
 }
 
 impl Records {
-	/// The collection an inline record is stored in, a patch over its scene.
-	pub const PATCH: Nsid = nsid!("org.beet.patch");
-
 	/// The records `subject` reads and writes, `None` where its package
 	/// designates no table store for any.
 	pub async fn of(subject: &AsyncEntity) -> Result<Option<Self>> {
@@ -274,7 +268,7 @@ impl Records {
 	fn decode(id: &RecordId, row: Value) -> Result<Value> {
 		let value = AtprotoValue::from_wire(row)?.decode();
 		match id.target() {
-			Some(target) => PatchRow::read(&target, value)?.set,
+			Some(_) => Self::inline_set(PatchRecord::read(&key, value)?)?,
 			None => {
 				let mut value = value;
 				if let Value::Map(map) = &mut value {
@@ -522,7 +516,9 @@ impl Records {
 		let mut ids = Vec::new();
 		let mut scan = Scan::default();
 		loop {
-			let page = store.scan(Self::PATCH.as_str(), scan.clone()).await?;
+			let page = store
+				.scan(PatchRecord::COLLECTION.as_str(), scan.clone())
+				.await?;
 			for row in page.rows {
 				let target = row
 					.into_row()
@@ -640,9 +636,10 @@ impl Records {
 			RecordId::Named { collection, key } => {
 				(collection.clone(), key.clone())
 			}
-			RecordId::Inline { .. } => {
-				(Self::PATCH, Rkey::digest(&id.to_string()))
-			}
+			RecordId::Inline { .. } => (
+				PatchRecord::COLLECTION,
+				PatchRecord::rkey_of(&id.target().unwrap_or_default(), &None),
+			),
 		}
 	}
 
@@ -657,11 +654,10 @@ impl Records {
 			},
 			LayerWrite::Put(id, value) => {
 				let body = match id.target() {
-					Some(target) => PatchRow {
-						target: target.to_string().into(),
-						set: value,
-					}
-					.into_value(),
+					Some(target) => Value::from_serde(&PatchRecord::new(
+						target,
+						PatchKind::Set(value),
+					))?,
 					None => value,
 				};
 				let row = AtprotoValue::try_from(body)?
@@ -676,6 +672,18 @@ impl Records {
 			}
 		}
 		.xok()
+	}
+
+	/// What an inline record's patch set over its default, refusing a patch
+	/// making any other change.
+	fn inline_set(patch: PatchRecord) -> Result<Value> {
+		match patch.change() {
+			PatchKind::Set(value) => value.clone().xok(),
+			_ => bevybail!(
+				"the inline record `{}` is a patch setting no fields",
+				patch.target()
+			),
+		}
 	}
 
 	/// The layer `owner`'s records live in.
@@ -732,42 +740,6 @@ impl LayerWrite {
 		match self {
 			Self::Put(id, _) | Self::Remove(id) => id,
 		}
-	}
-}
-
-/// An inline record as stored, a row of `org.beet.patch`: the least of a
-/// patch record, its target and the fields set over the default its scene
-/// declares.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct PatchRow {
-	/// The scoped address, the key being its digest.
-	target: SmolStr,
-	/// What was set over the default.
-	set: Value,
-}
-
-impl PatchRow {
-	/// The row's body.
-	fn into_value(self) -> Value {
-		value!({ "target": self.target.as_str(), "set": self.set })
-	}
-
-	/// The row stored for `target`, refusing one keyed alike that names
-	/// another, a digest collision never silent.
-	fn read(target: &SceneAddress, value: Value) -> Result<Self> {
-		let mut value = value;
-		if let Value::Map(map) = &mut value {
-			map.remove("$type");
-		}
-		let row = value.into_serde::<Self>()?;
-		let target = target.to_string();
-		if row.target != target {
-			bevybail!(
-				"the inline records `{target}` and `{}` share one key",
-				row.target
-			);
-		}
-		row.xok()
 	}
 }
 

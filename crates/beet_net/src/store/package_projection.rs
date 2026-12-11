@@ -407,6 +407,7 @@ mod test {
 			record: scene,
 			meta: default(),
 			heads: default(),
+			patched: None,
 		});
 		let branch = Branch::new(name.clone(), BranchName::MAIN);
 		let package = EntityBodyRecord::new(PackageRecord::COLLECTION)

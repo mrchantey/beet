@@ -72,6 +72,33 @@ pub enum Orphan {
 	Cycle(EntityKey),
 }
 
+impl core::fmt::Display for Orphan {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self {
+			Self::Entity(key) => write!(f, "the entity `{key}` is gone"),
+			Self::Component(def) => {
+				write!(f, "the component `{def}` it removes is gone")
+			}
+			Self::Fields(fields) => write!(
+				f,
+				"its type no longer has {}, the rest applied",
+				fields
+					.iter()
+					.map(|field| format!("`{field}`"))
+					.collect::<Vec<_>>()
+					.join(", ")
+			),
+			Self::Sibling(key) => write!(
+				f,
+				"the sibling `{key}` it follows is gone, so it is placed last"
+			),
+			Self::Cycle(key) => {
+				write!(f, "its new parent `{key}` is the entity or under it")
+			}
+		}
+	}
+}
+
 impl ResolvedScene {
 	/// Lay `layers` over `body`, later layers winning, each patch's schema
 	/// read through `resolver`.

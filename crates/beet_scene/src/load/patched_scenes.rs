@@ -1,0 +1,223 @@
+//! [`PatchedScenes`]: what a branch's patches make of the scenes its sources
+//! compile to, which a compile, an editor's write and a release each derive
+//! the package meta from.
+use crate::prelude::*;
+use alloc::collections::BTreeMap;
+use beet_core::prelude::*;
+use beet_net::prelude::*;
+use bevy_reflect::TypeRegistry;
+
+/// Each patched document of a branch resolved and hoisted again, and what
+/// resolve found of each patch (design item 155). The package record names
+/// the scenes the sources compile to, and everything else it derives (the
+/// load sets, the package meta, each scene's frontmatter) is derived from
+/// these, so what a runtime reads off the record agrees with what it shows.
+#[derive(Debug, Default)]
+pub(crate) struct PatchedScenes {
+	/// Each patched document's record, its meta hoisted from the resolved
+	/// body and its blob the compiled one, which a load fetches and resolves.
+	pub records: BTreeMap<FwdPath, EntityBodyRecord>,
+	/// Each patched document's resolved body.
+	pub bodies: BTreeMap<FwdPath, SceneBody>,
+	/// Each patched document's scene as a release freezes it: the resolved
+	/// body's blob and its record, its [`Provenance`] naming the compiled
+	/// scene and each patch laid over it.
+	frozen: BTreeMap<FwdPath, (Vec<u8>, EntityBodyRecord)>,
+	/// What the patches raised: each moved or orphaned patch, and a hoist
+	/// refusing what they leave.
+	pub warnings: Vec<CompileWarning>,
+}
+
+/// The compiled scene record `record` is in `space`, keyed by the blob it
+/// names: the source of what its patches resolve it to.
+fn scene_of(space: &Pds, record: &EntityBodyRecord) -> Result<StrongRef> {
+	let rkey = Rkey::parse(record.get::<BlobRef>()?.cid.as_str())?;
+	let value =
+		AtprotoValue::from(SceneRecord::accept(record.clone())?.into_body());
+	StrongRef::new(space.uri(&SceneRecord::COLLECTION, &rkey), value.cid())
+		.xok()
+}
+
+impl PatchedScenes {
+	/// Resolve each document `patches` patches over its compiled record and
+	/// body in `compiled`, which holds every patched document of the package
+	/// in `space`.
+	/// A patch of a document `compiled` lacks is orphaned, its document gone,
+	/// as its entity would be.
+	///
+	/// ## Errors
+	/// Errors when a compiled record names no blob or does not read.
+	pub fn resolve(
+		parsers: &DocParsers,
+		space: &Pds,
+		patches: &BranchPatches,
+		compiled: &BTreeMap<FwdPath, (EntityBodyRecord, SceneBody)>,
+	) -> Result<Self> {
+		let registry = parsers.types().read();
+		let schemas = SchemaRegistry::default();
+		let resolver = SchemaResolver::new(&schemas, &registry);
+		let hoist = SceneMetaHoist::new(parsers.types(), parsers.def_ids());
+		let mut out = Self::default();
+		for (path, stored) in patches.documents() {
+			let Some((record, body)) = compiled.get(path) else {
+				for stored in stored {
+					out.warnings.push(CompileWarning::OrphanedPatch {
+						target: stored.patch().target().to_string().into(),
+						orphan: format!("the document `{path}` is gone").into(),
+						compiled: None,
+					});
+				}
+				continue;
+			};
+			let compiled_cid = record.get::<BlobRef>()?.cid;
+			// a patch entering an instance resolves with its document
+			let applying = stored
+				.iter()
+				.filter_map(|stored| {
+					stored.scene_patch().ok().map(|patch| (stored, patch))
+				})
+				.collect::<Vec<_>>();
+			let layer = applying
+				.iter()
+				.map(|(_, patch)| patch.clone())
+				.collect::<Vec<_>>();
+			let resolved =
+				ResolvedScene::resolve(body.clone(), &[layer], resolver);
+			for ((stored, _), status) in
+				applying.iter().zip(resolved.statuses()[0].iter())
+			{
+				let target = SmolStr::from(stored.patch().target().to_string());
+				if let Some(made_against) = stored.patch().made_against()
+					&& made_against.uri.rkey().as_str() != compiled_cid.as_str()
+				{
+					out.warnings.push(CompileWarning::MovedPatch {
+						target: target.clone(),
+						made_against: Cid::parse(
+							made_against.uri.rkey().as_str(),
+						)?,
+						compiled: compiled_cid.clone(),
+					});
+				}
+				if let PatchStatus::Orphaned(orphan) = status {
+					out.warnings.push(CompileWarning::OrphanedPatch {
+						target,
+						orphan: orphan.to_string().into(),
+						compiled: Some(compiled_cid.clone()),
+					});
+				}
+			}
+			// the meta the resolved body hoists, over the blob a load fetches
+			let hoisted = match hoist.record(resolved.body(), path) {
+				Ok(mut hoisted) => {
+					hoisted.insert(&record.get::<BlobRef>()?)?;
+					hoisted
+				}
+				Err(err) if err.downcast_ref::<SceneMetaError>().is_some() => {
+					out.warnings.push(CompileWarning::UnhoistedPatches {
+						document: path.clone(),
+						reason: err.to_string().into(),
+					});
+					record.clone()
+				}
+				Err(err) => return Err(err),
+			};
+			// the same meta over the resolved body's own blob, naming what
+			// it was resolved from
+			let blob = MediaType::Postcard.serialize(resolved.body())?;
+			let mut frozen = hoisted.clone();
+			frozen.insert(&BlobRef::of(&blob, MediaType::Postcard))?;
+			frozen.insert(&Provenance::new(
+				core::iter::once(scene_of(space, record)?)
+					.chain(
+						applying
+							.iter()
+							.map(|(stored, _)| stored.record().clone()),
+					)
+					.map(ProvenanceSource::Record),
+			))?;
+			out.frozen.insert(path.clone(), (blob, frozen));
+			out.records.insert(path.clone(), hoisted);
+			out.bodies.insert(path.clone(), resolved.body().clone());
+		}
+		out.xok()
+	}
+
+	/// Write each patched document's scene as a release freezes it into
+	/// `space`, its body's blob and its record keyed by that blob's cid,
+	/// where no record holds that content yet: a scene is keyed by its
+	/// content, so writing it again writes nothing. Answers each by path.
+	///
+	/// ## Errors
+	/// Errors when a write fails.
+	pub async fn write(
+		&self,
+		space: &Pds,
+	) -> Result<BTreeMap<FwdPath, StrongRef>> {
+		let mut written = BTreeMap::new();
+		for (path, (blob, record)) in &self.frozen {
+			let rkey = Rkey::parse(record.get::<BlobRef>()?.cid.as_str())?;
+			let existing = space.get::<SceneRecord>(&rkey).await?;
+			let scene = match existing {
+				Some(existing) => existing.strong_ref(),
+				None => {
+					space
+						.upload_blob(
+							bytes::Bytes::from(blob.clone()),
+							MediaType::Postcard,
+						)
+						.await?;
+					let value = AtprotoValue::from(
+						SceneRecord::accept(record.clone())?.into_body(),
+					);
+					match space
+						.put_record_if(
+							&SceneRecord::COLLECTION,
+							Rkeyed::new(rkey.clone(), value),
+							Precondition::Absent,
+						)
+						.await
+					{
+						Ok(scene) => scene,
+						Err(err) if RecordConflict::of(&err).is_some() => space
+							.get::<SceneRecord>(&rkey)
+							.await?
+							.ok_or(err)?
+							.strong_ref(),
+						Err(err) => return Err(err),
+					}
+				}
+			};
+			written.insert(path.clone(), scene);
+		}
+		written.xok()
+	}
+
+	/// Whether no document is patched.
+	pub fn is_empty(&self) -> bool { self.records.is_empty() }
+
+	/// Lay each patched record over `set`, its compiled one replaced.
+	pub fn apply_to(&self, set: &mut SceneSet) {
+		for (path, record) in &self.records {
+			set.records.insert(path.clone(), record.clone());
+		}
+	}
+
+	/// The frontmatter of the document at `path` as its patches leave it,
+	/// `None` where nothing patches it.
+	pub fn frontmatter(
+		&self,
+		registry: &TypeRegistry,
+		path: &FwdPath,
+	) -> Option<Map> {
+		self.records
+			.get(path)
+			.map(|record| SceneMetaHoist::frontmatter(registry, record))
+	}
+
+	/// Log each warning, as a compile logs what it compiled anyway.
+	pub fn log(warnings: &[CompileWarning]) {
+		for warning in warnings {
+			warn!("{warning}");
+		}
+	}
+}

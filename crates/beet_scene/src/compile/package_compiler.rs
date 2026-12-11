@@ -31,12 +31,14 @@ use bytes::Bytes;
 /// each keeping the time it was first written. Compiling twice writes nothing
 /// the second time.
 ///
-/// An edit is kept: a document whose scene an editor wrote
-/// ([`LinkedPackage::write_scene`]) is listed in the package record's
-/// [`Edits`], and every compile keeps that scene in front of what the source
-/// compiles to, recording the latter beside it, and warns once the source
-/// has changed under it, until the edit is discarded
-/// ([`LinkedPackage::discard_edit`]).
+/// An edit is kept: what an editor wrote is patch records on the branch
+/// ([`LinkedPackage::write_patches`]), never a write to a source or a
+/// scene, so a compile writes the scenes its sources compile to and derives
+/// everything else on the package record (the load sets, the package meta,
+/// each scene's frontmatter) from those scenes with the branch's patches
+/// laid over them. What the patches raise (a patch the source moved under,
+/// an orphaned one, an instance they leave failing) is a [`CompileWarning`],
+/// until the patch is discarded ([`LinkedPackage::discard_patches`]).
 ///
 /// Nothing is lowered that did not change either: a compiler and its clones
 /// hold each document they compiled by its source's content, so compiling
@@ -632,7 +634,57 @@ impl PackageCompiler {
 			.await?;
 			scenes.check_props(&types.read(), &documents)?;
 			scenes.check_cycles()?;
-			let mut load_sets = scenes.load_sets(&document_paths)?;
+			// the branch's patches laid over the scenes its sources compile
+			// to, everything the record derives below derived from them
+			let space = self.pds.package_space(package.name.as_str())?;
+			let patched = {
+				let patches = BranchPatches::read(&space, &self.branch).await?;
+				let mut compiled = BTreeMap::new();
+				for document in documents
+					.iter()
+					.filter(|document| !patches.of(&document.path).is_empty())
+				{
+					compiled.insert(
+						document.path.clone(),
+						(document.record.clone(), document.body()?),
+					);
+				}
+				PatchedScenes::resolve(
+					&self.parsers,
+					&space,
+					&patches,
+					&compiled,
+				)?
+			};
+			if !patched.is_empty() {
+				let paths = patched.records.keys().cloned().collect::<Vec<_>>();
+				patched.apply_to(&mut scenes);
+				let mut read = BTreeMap::new();
+				for path in scenes.patched_readers(&paths) {
+					let body = match patched.bodies.get(&path) {
+						Some(body) => body.clone(),
+						None => documents
+							.iter()
+							.find(|document| document.path == path)
+							.map(|document| document.body())
+							.transpose()?
+							.unwrap_or_default(),
+					};
+					read.insert(path, body);
+				}
+				let mut raised = patched.warnings.clone();
+				raised.extend(scenes.patch_diagnostics(
+					&self.parsers,
+					&paths,
+					&read,
+				)?);
+				PatchedScenes::log(&raised);
+				warnings.extend(raised);
+			} else {
+				PatchedScenes::log(&patched.warnings);
+				warnings.extend(patched.warnings.clone());
+			}
+			let load_sets = scenes.load_sets(&document_paths)?;
 			let package_meta = {
 				let registry = types.read();
 				let mut world = World::new();
@@ -682,8 +734,7 @@ impl PackageCompiler {
 			.await?;
 
 			// the writes, each only where its content moved
-			let space = self.pds.package_space(package.name.as_str())?;
-			let mut writer = SpaceWriter::open(space).await?;
+			let mut writer = SpaceWriter::open(space.clone()).await?;
 			let branch = Branch::new(package.name.clone(), self.branch.clone());
 			let existing_files = writer
 				.existing::<BranchRecord>(&branch.rkey())
@@ -698,66 +749,19 @@ impl PackageCompiler {
 					writer.upload(bytes, blob.mime_type.clone()).await?;
 				}
 			}
+			let mut frozen = patched.write(&space).await?;
 			let mut scene_refs = Scenes::default();
 			for document in &documents {
 				let record = writer.write_scene(document).await?;
+				let registry = types.read();
 				scene_refs.0.insert(document.path.clone(), SceneRef {
 					record,
-					meta: document.metadata(&types.read()),
+					meta: patched
+						.frontmatter(&registry, &document.path)
+						.unwrap_or_else(|| document.metadata(&registry)),
 					heads: default(),
+					patched: frozen.remove(&document.path),
 				});
-			}
-			// an edit the user kept stays in front of what its source compiled to
-			let previous =
-				writer.existing::<PackageRecord>(&branch.rkey()).await?;
-			let mut edits =
-				Self::keep_edits(previous.as_ref(), &mut scene_refs)?;
-			if !edits.0.is_empty() {
-				// each edit's own meta: its imports move the load sets, and
-				// what it leaves failing is a diagnostic, never a refusal
-				let space = self.pds.package_space(package.name.as_str())?;
-				for path in edits.0.keys() {
-					let rkey = scene_refs.0[path].record.uri.rkey().clone();
-					let record = space
-						.get::<SceneRecord>(&rkey)
-						.await?
-						.ok_or_else(|| {
-							bevyhow!(
-								"the edit to `{path}` holds no scene record"
-							)
-						})?;
-					scenes
-						.records
-						.insert(path.clone(), record.value.into_body());
-				}
-				load_sets = scenes.load_sets(&document_paths)?;
-				let mut read = BTreeMap::new();
-				for path in scenes.edit_readers(&edits) {
-					let cid = scene_refs.0[&path].body_cid()?;
-					let bytes =
-						space.get_blob(&cid).await?.ok_or_else(|| {
-							bevyhow!(
-								"the scene of `{path}` is not in its space"
-							)
-						})?;
-					read.insert(
-						path,
-						MediaType::Postcard.deserialize::<SceneBody>(&bytes)?,
-					);
-				}
-				let mut diagnostics = scenes.edit_diagnostics(
-					&self.parsers,
-					&edits,
-					&scene_refs,
-					&read,
-				)?;
-				for (path, edit) in edits.0.iter_mut() {
-					edit.diagnostics =
-						diagnostics.remove(path).unwrap_or_default();
-					for diagnostic in &edit.diagnostics {
-						warn!("{diagnostic}");
-					}
-				}
 			}
 			// what the package ships, its crates known, and what its entry
 			// runs on per platform
@@ -804,9 +808,6 @@ impl PackageCompiler {
 			if !dependencies.0.is_empty() {
 				package_body.insert(&dependencies)?;
 			}
-			if !edits.0.is_empty() {
-				package_body.insert(&edits)?;
-			}
 			Self::copy::<Exports>(&declarations, &mut package_body, None)?;
 			Self::copy::<DerivedDirs>(&declarations, &mut package_body, None)?;
 			Self::copy::<Collections>(&declarations, &mut package_body, None)?;
@@ -838,11 +839,6 @@ impl PackageCompiler {
 			}
 			let package_ref =
 				writer.write::<PackageRecord>(package_body).await?;
-			for (path, edit) in &edits.0 {
-				if edit.source_moved()? {
-					warn!("{}", edit.moved(path, &scene_refs.0[path])?);
-				}
-			}
 
 			writer
 				.report(
@@ -1297,41 +1293,6 @@ impl PackageCompiler {
 			.with_cache(cache)
 			.with_directory(self.directory.clone())
 			.xok()
-	}
-
-	/// Keep each edit the `previous` package record lists in front of this
-	/// compile: its scene stays in `scenes`, and the scene its document
-	/// compiled to now is recorded as the edit's `compiled`, which a discard
-	/// restores. An edit whose document is gone goes with it.
-	fn keep_edits(
-		previous: Option<&PackageRecord>,
-		scenes: &mut Scenes,
-	) -> Result<Edits> {
-		let Some(previous) = previous else {
-			return Edits::default().xok();
-		};
-		let (Some(edits), Some(shown)) = (
-			previous.body().try_get::<Edits>()?,
-			previous.body().try_get::<Scenes>()?,
-		) else {
-			return Edits::default().xok();
-		};
-		let mut kept = Edits::default();
-		for (path, edit) in edits.0 {
-			let (Some(compiled), Some(edited)) =
-				(scenes.0.get(&path).cloned(), shown.0.get(&path).cloned())
-			else {
-				warn!("the edit to `{path}` is dropped: it is no document now");
-				continue;
-			};
-			scenes.0.insert(path.clone(), edited);
-			kept.0.insert(path, Edit {
-				diagnostics: default(),
-				edited_from: edit.edited_from,
-				compiled,
-			});
-		}
-		kept.xok()
 	}
 
 	/// Compile every document of `source`, the package entered at `entry`,

@@ -227,7 +227,7 @@ async fn adding_a_field_grows_the_table_and_survives_a_reload<
 	host.stored(TODOS).await.value.xpect_eq(rows);
 	host.reload().await;
 	host.wait_for("Difficult").await;
-	host.allow_faults("so it keeps the meta of the scene it was edited from");
+	host.allow_faults("so the package keeps the meta its source compiles to");
 	host.close().await;
 }
 

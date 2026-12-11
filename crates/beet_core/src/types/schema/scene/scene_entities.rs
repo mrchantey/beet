@@ -117,19 +117,6 @@ impl<'a> SceneEntities<'a> {
 			.collect()
 	}
 
-	/// The key a new entity takes: minted above every minted key the scene
-	/// holds, so it collides with none.
-	pub fn mint(&self) -> Result<EntityKey> {
-		self.keys()?
-			.iter()
-			.filter_map(EntityKey::index)
-			.max()
-			.map(|index| index.saturating_add(1))
-			.unwrap_or_default()
-			.xmap(EntityKey::minted)
-			.xok()
-	}
-
 	/// The file keys of the entities whose `relation` targets `parent`, in
 	/// document order: for `ChildOf`, the `Children` the document describes.
 	pub fn related(
@@ -471,7 +458,6 @@ mod test {
 		let entities = SceneEntities::of(&scene).unwrap();
 		entities.assert_acyclic(&types(), &default()).unwrap();
 		entities.keys().unwrap().xpect_eq(vec![0, 1, 2]);
-		entities.mint().unwrap().xpect_eq(3);
 		entities.target(2, &CHILD_OF).unwrap().xpect_eq(1);
 		entities.target(0, &CHILD_OF).xpect_none();
 	}

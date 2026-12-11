@@ -28,14 +28,14 @@ A document the editor creates under `scene_editor/pages/` is a page of the
 `<RoutesDir>` there: the package compiles again, the route serves, and the
 shell's sidebar lists it beside `about`.
 
-An edit is the user's version, written as the scene at its path where the
-package is read from: the terminal writes this directory's compiled form
-(`.beet/pds/`) and the browser its own local store. Every compile keeps it in
-front of the scene's source, a restart and a reload included, and says so
-when the source changes under it, until it is discarded: the editor's
-"Discard edit" above the tree, or `beet edits/discard
-examples/ui/scene_editor/scene.bsx` (`beet edits/list examples/ui` lists
-them).
+An edit is the user's version, written as patches over the scene its
+document's source compiles to, where the package is read from: the terminal
+writes this directory's compiled form (`.beet/pds/`) and the browser its own
+local store. Every compile lays them over the scene's source, a restart and
+a reload included, and says so when the source changes under one, until
+they are discarded: the editor's "Discard edit" above the tree, or `beet
+edits/discard examples/ui/scene_editor/scene.bsx` (`beet edits/list
+examples/ui` lists them).
 
 The editor's url names what it opens, `/edit?document=..&entity=..`, so a
 reload, Back and a shared link reopen it.

@@ -8,6 +8,7 @@ use crate::widgets::schema_ui::field_layout::empty_note;
 use crate::widgets::schema_ui::value_rebuild::RebuildKey;
 use crate::widgets::schema_ui::value_rebuild::ValueRebuild;
 use beet_core::prelude::*;
+use beet_scene::prelude::*;
 
 /// The entity the scene's [`SceneSelection`] names, as a form over the keyed
 /// map it is ([`MapSchema::Keyed`]) at its document path.
@@ -234,13 +235,13 @@ fn apply_inspector_action(
 	OK
 }
 
-/// Add an entity under `parent`, keyed above every key the scene holds, and
-/// answer its key for selection.
+/// Add an entity under `parent`, keyed as an insert keys one, no release
+/// minting it, and answer its key for selection.
 fn add_child(
 	scene: &mut Value,
 	parent: &EntityKey,
 ) -> Result<Option<EntityKey>> {
-	let key = SceneEntities::of(scene)?.mint()?;
+	let key = ScenePatch::insert_key(parent);
 	SceneEntities::of_mut(scene)?.insert_entity(
 		&key,
 		Map::new([(DefId::of::<ChildOf>().as_str(), parent.reference())]),
@@ -474,8 +475,9 @@ mod test {
 			.xpect_contains("  └ #0/p.0 p");
 	}
 
-	/// The header's structural edits: a child is added under the selection
-	/// and selected, and a removal takes the subtree and selects the parent.
+	/// The header's structural edits: a child is added under the selection,
+	/// keyed as an insert so a patch spells it, and selected, and a removal
+	/// takes the subtree and selects the parent.
 	#[beet_core::test]
 	async fn a_child_is_added_and_a_subtree_removed() {
 		let (mut world, host) = test_ext::editor().await;
@@ -490,7 +492,10 @@ mod test {
 			.0
 			.clone()
 			.unwrap();
-		child_key.xpect_not_eq(paragraph_key.clone());
+		ScenePatch::is_inserted(&child_key).xpect_true();
+		child_key
+			.to_string()
+			.xpect_starts_with(&format!("{paragraph_key}/+"));
 		let paragraph = test_ext::live(&mut world, &paragraph_key);
 		let child = test_ext::live(&mut world, &child_key);
 		world

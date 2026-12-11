@@ -30,17 +30,24 @@
 //! change between them, and the patches of one layer spelling those a patch
 //! can, so resolving the first body with them gives the second.
 //!
+//! An author's patches live on their branch in the package's space
+//! ([`BranchPatches`]): a branch's package record names the scenes its
+//! sources compile to, and each document shows its scene with the branch's
+//! patches laid over it as it loads.
+//!
 //! A scene's resources are changed as its entities are, the target naming a
 //! component with no place, ie `main.bsx#org.beet.ui#theme` (design item
 //! 153).
 #[cfg(doc)]
 use beet_core::prelude::*;
 
+mod branch_patches;
 mod resolve_cache;
 mod resolved_scene;
 mod scene_diff;
 mod scene_patch;
 
+pub use branch_patches::*;
 pub use resolve_cache::*;
 pub use resolved_scene::*;
 pub use scene_diff::*;

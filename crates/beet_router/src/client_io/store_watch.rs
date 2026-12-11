@@ -303,11 +303,11 @@ mod test {
 	}
 
 	/// A browser's edits: a runtime reading a served package through a fork
-	/// of it writes an edited scene into the fork's local half, the scene and
-	/// the package record alone, reading only the records the edit touches
-	/// from the server, never walking the package, and a fresh fork over the
-	/// same halves reads the edit back in front of the published package,
-	/// which the server holds as it was.
+	/// of it writes an edit's patches into the fork's local half, beside the
+	/// scene they resolve to and the package record, reading only the
+	/// records the edit touches from the server, never walking the package,
+	/// and a fresh fork over the same halves reads the edit back laid over
+	/// the published package, which the server holds as it was.
 	#[cfg(all(feature = "compile", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 60_000)]
 	async fn an_edit_through_a_served_fork_reads_back() {
@@ -333,8 +333,9 @@ mod test {
 		.unwrap()
 		.expect("the served package holds its compiled form");
 		let original = linked.package().scene(&card).unwrap().1;
-		// a walk of the package is a listing, and an edit reads only the
-		// records it touches, so fewer objects than the package holds
+		// a walk of the package is a listing, and an edit lists only the
+		// branch's patches and reads only the records it touches, so fewer
+		// objects than the package holds
 		let objects = upstream.list().await.unwrap().len();
 		let listings = |counting: &CountingBlobStore| {
 			[BlobOp::List, BlobOp::ListDir, BlobOp::ListStats]
@@ -344,13 +345,18 @@ mod test {
 		};
 		let (listed, read) = (listings(&counting), counting.calls(BlobOp::Get));
 		let edited = linked
-			.write_scene(&DocParsers::of(&world), &fwd_path!("Card.bsx"), &body)
+			.write_patches(
+				&DocParsers::of(&world),
+				&fwd_path!("Card.bsx"),
+				&body,
+			)
 			.await
 			.unwrap();
-		listings(&counting).xpect_eq(listed);
+		listings(&counting).xpect_eq(listed + 1);
 		(counting.calls(BlobOp::Get) - read < objects).xpect_true();
 		// the edit's cost is its own scene's, whatever the package weighs:
-		// one scene record and its blob, beside the repo's bookkeeping
+		// its patch, and the scene record it resolves to and its blob,
+		// beside the repo's bookkeeping
 		let written = local.list().await.unwrap();
 		let count = |part: &str| {
 			written
@@ -358,6 +364,7 @@ mod test {
 				.filter(|key| key.as_str().contains(part))
 				.count()
 		};
+		count("/records/org.beet.patch/").xpect_eq(1);
 		count("/records/org.beet.scene/").xpect_eq(1);
 		count("/blobs/").xpect_eq(1);
 		edited.xpect_not_eq(original.clone());
