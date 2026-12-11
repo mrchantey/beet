@@ -132,7 +132,8 @@ impl PluginGroup for BeetPlugins {
 		{
 			builder = builder.add(beet_av::prelude::AvPlugin);
 		}
-		// how each value a timeline changes is interpolated
+		// the typed shapes, and how each value a timeline changes is
+		// interpolated
 		#[cfg(feature = "vector")]
 		{
 			builder = builder.add(beet_vector::prelude::VectorPlugin);

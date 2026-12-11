@@ -185,6 +185,22 @@ fn named_shape(
 			info.type_path_table().short_path().into(),
 			NamedFields::Tuple(items.clone()),
 		),
+		// a struct read from its fields in order, as serde reads one from a
+		// sequence, ie a `Vec2` from `[1, 2]`
+		(DataLiteral::List(items), TypeInfo::Struct(info))
+			if items.len() == info.field_len() =>
+		{
+			(
+				info.type_path_table().short_path().into(),
+				NamedFields::Struct(
+					info.field_names()
+						.iter()
+						.zip(items)
+						.map(|(name, item)| ((*name).into(), item.clone()))
+						.collect(),
+				),
+			)
+		}
 		(DataLiteral::Struct(fields), TypeInfo::TupleStruct(info))
 			if fields.is_empty() =>
 		{
@@ -861,6 +877,39 @@ mod test {
 			host: [0, 0, 0, 0],
 			ports: vec![8337],
 		});
+	}
+
+	/// REGRESSION: `min={[0, 1]}` against a `Vec2` panicked inside
+	/// `bevy_reflect`, a list being built for a struct. A list fills a
+	/// struct's fields in order, as serde reads one from a sequence, and a
+	/// list of another length is refused.
+	#[beet_core::test]
+	fn coerces_list_to_struct_fields() {
+		#[derive(Reflect, PartialEq, Debug)]
+		struct Polygon {
+			at: Vec2,
+			points: Vec<Vec2>,
+		}
+		let number = |number| DataLiteral::Scalar(Value::Float(number));
+		let point = |x, y| DataLiteral::List(vec![number(x), number(y)]);
+		let polygon = |at| {
+			DataLiteral::Enum(NamedLiteral {
+				name: "Polygon".into(),
+				fields: NamedFields::Struct(vec![
+					("at".into(), at),
+					(
+						"points".into(),
+						DataLiteral::List(vec![point(0., 1.), point(2., 3.)]),
+					),
+				]),
+			})
+		};
+		resolve::<Polygon>(polygon(point(4., 5.))).xpect_eq(Polygon {
+			at: Vec2::new(4., 5.),
+			points: vec![Vec2::new(0., 1.), Vec2::new(2., 3.)],
+		});
+		resolve_err::<Polygon>(polygon(DataLiteral::List(vec![number(1.)])))
+			.xpect_contains("`Vec2` is no list");
 	}
 
 	/// A generic marker whose registered short path keeps its argument

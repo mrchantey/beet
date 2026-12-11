@@ -7,13 +7,19 @@ use bevy::ecs::system::SystemState;
 use wasm_bindgen::JsCast;
 
 /// Runs the DOM sink's incremental pass each frame, after the document sync
-/// chain, so a painted tree follows its world.
+/// chain and after the typed shapes write their elements, so a painted tree
+/// follows its world the frame it changes.
 #[derive(Default)]
 pub struct DomRenderPlugin;
 
 impl Plugin for DomRenderPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_systems(PostUpdate, sync_dom.in_set(DomRenderSet));
+		#[cfg(feature = "style")]
+		app.configure_sets(
+			PostUpdate,
+			DomRenderSet.after(beet_vector::prelude::ShapeSyncSet),
+		);
 	}
 }
 

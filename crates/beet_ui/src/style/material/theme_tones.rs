@@ -10,6 +10,7 @@
 //! script (a logo drawn in the brand), which names the tones as its input.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
+use beet_vector::prelude::Paint;
 use crate::style::CssVariable;
 use crate::style::material::themes;
 use crate::style::material::themes::MaterialColorExt;
@@ -172,37 +173,27 @@ impl ThemeTones {
 		CssVariable::of_field::<Self>(&format!("{}.[{tone}]", palette.name()))
 	}
 
-	/// `text` with each tone's `var(<variable>, <fallback>)` replaced by that
-	/// tone's hex, ie an svg drawn in variable fills for a target that reads no
-	/// css variable (a raster). A variable naming no palette tone takes its
-	/// fallback, as css would where none is declared.
+	/// `text` with each tone's `var(<variable>, <fallback>)`, and each
+	/// `color-mix(..)` of them, written as hex, ie an svg drawn in variable
+	/// fills for a target that reads no css variable (a raster). A variable
+	/// naming no palette tone takes its fallback, as css would where none is
+	/// declared ([`Paint::resolve_text`]).
 	pub fn resolve_variables(&self, text: &str) -> String {
+		Paint::resolve_text(text, &|name| self.variable_color(name))
+	}
+
+	/// The tone the css variable `name` holds, ie
+	/// `--org-beet-ui-themeTones-primary-40`, `None` for a name naming no
+	/// palette tone.
+	fn variable_color(&self, name: &str) -> Option<Srgba> {
 		// every tone's variable is the record's name, a palette and a tone
-		let open = format!("var({}-", CssVariable::of_field::<Self>(""));
-		let mut resolved = String::with_capacity(text.len());
-		let mut rest = text;
-		while let Some(at) = rest.find(&open) {
-			resolved.push_str(&rest[..at]);
-			let body = &rest[at + open.len()..];
-			let Some(close) = body.find(')') else {
-				resolved.push_str(&rest[at..]);
-				return resolved;
-			};
-			let (name, fallback) = body[..close]
-				.split_once(',')
-				.map(|(name, fallback)| (name.trim(), fallback.trim()))
-				.unwrap_or((body[..close].trim(), ""));
-			let tone = name.rsplit_once('-').and_then(|(palette, tone)| {
-				(ThemePalette::from_name(palette)?, tone.parse::<u8>().ok()?).xsome()
-			});
-			match tone {
-				Some((palette, tone)) => resolved.push_str(&self.tone(palette, tone).to_srgba().to_hex()),
-				None => resolved.push_str(fallback),
-			}
-			rest = &body[close + 1..];
-		}
-		resolved.push_str(rest);
-		resolved
+		let (palette, tone) = name
+			.strip_prefix(&CssVariable::of_field::<Self>("").to_string())?
+			.strip_prefix('-')?
+			.rsplit_once('-')?;
+		self.tone(ThemePalette::from_name(palette)?, tone.parse().ok()?)
+			.to_srgba()
+			.xsome()
 	}
 
 	/// The key color seeding `palette`: the theme's own where it sets one,
@@ -347,7 +338,7 @@ mod test {
 		tones
 			.resolve_variables("a:var(--org-beet-ui-themeTones-primary-43,#000); b:var(--org-beet-ui-themeTones-neutral_light-94, #111); c:var(--org-beet-ui-themeTones-sky-4,#222) d")
 			.xpect_eq(format!(
-				"a:{}; b:{}; c:#222 d",
+				"a:{}; b:{}; c:#222222 d",
 				hex(ThemePalette::Primary, 43),
 				hex(ThemePalette::NeutralLight, 94)
 			));

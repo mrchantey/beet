@@ -23,10 +23,11 @@ use bevy::ecs::world::DeferredWorld;
 /// tab adopting the served page computes the same ids. A `<style>` the file holds styles the
 /// whole page, as any inline style does.
 ///
-/// On a terminal the `<svg>` shows the same bytes rasterised through the
-/// kitty path, each tone's `var(..)` resolved from the tones its scope
-/// resolves ([`ThemeTones::resolve_variables`]), so one file means one thing
-/// on both surfaces.
+/// On a terminal the `<svg>` shows as a raster of the markup it places,
+/// through the kitty path every inline `<svg>` takes, each tone's `var(..)`
+/// resolved from the tones its scope resolves
+/// ([`ThemeTones::resolve_variables`]), so one file means one thing on both
+/// surfaces.
 ///
 /// The svg is often derived, a drawing in variable fills a
 /// `ScriptDerivation` writes, and a reference into the directory a
@@ -47,13 +48,6 @@ pub fn InlineSvg(
 struct InlineSvgSource {
 	src: Option<DocPath>,
 }
-
-/// The markup an [`InlineSvg`] placed, its ids prefixed and its root sized
-/// by the tag's `width` and `height` where it sets them, for a target
-/// drawing it whole rather than as elements, ie a terminal's raster.
-#[cfg(feature = "tui")]
-#[derive(Debug, Clone, Component)]
-pub(crate) struct InlineSvgMarkup(pub(crate) String);
 
 impl InlineSvgSource {
 	/// Read the file off a task, holding the build root this was built under
@@ -143,26 +137,11 @@ impl InlineSvgSource {
 			&text,
 			&format!("{stem}-{:08x}", Self::position(world, entity) as u32),
 		);
-		// a terminal draws the markup whole, sized as the tag says
-		#[cfg(feature = "tui")]
-		let sizes = {
-			let element = ElementWorldMut::new(world.entity_mut(entity));
-			["width", "height"]
-				.into_iter()
-				.filter_map(|key| {
-					element.attribute(key).map(|value| (key, value.to_string()))
-				})
-				.collect::<Vec<_>>()
-		};
 		TemplateLoader::new(world)
 			.with_entity(entity)
 			.load(&MediaBytes::new_html(&markup))?;
 		Self::hoist(world, entity)
 			.map_err(|err| bevyhow!("`{src}` is not an svg: {err}"))?;
-		#[cfg(feature = "tui")]
-		world
-			.entity_mut(entity)
-			.insert(InlineSvgMarkup(sized(&markup, &sizes)));
 		Ok(())
 	}
 
@@ -249,27 +228,6 @@ impl InlineSvgSource {
 	}
 }
 
-/// `svg` with its root's `sizes`, each `(attribute, value)`, in place of
-/// its own.
-#[cfg(feature = "tui")]
-fn sized(svg: &str, sizes: &[(&str, String)]) -> String {
-	let Some(open) = svg.find("<svg") else {
-		return svg.to_string();
-	};
-	let close = svg[open..].find('>').map_or(svg.len(), |at| open + at);
-	let mut root = svg[open..close].to_string();
-	for (key, value) in sizes {
-		let needle = format!(" {key}=\"");
-		if let Some(at) = root.find(&needle)
-			&& let Some(len) = root[at + needle.len()..].find('"')
-		{
-			root.replace_range(at..at + needle.len() + len + 1, "");
-		}
-		root.insert_str(4, &format!(" {key}=\"{value}\""));
-	}
-	format!("{}{root}{}", &svg[..open], &svg[close..])
-}
-
 /// `svg` with each of its own ids, and the `url(#..)` and `href="#.."`
 /// naming one, prefixed `prefix-`.
 fn prefix_ids(svg: &str, prefix: &str) -> String {
@@ -339,17 +297,6 @@ mod test {
 		(world, root)
 	}
 
-	/// The root takes the tag's size, the rest of the file as written.
-	#[cfg(feature = "tui")]
-	#[beet_core::test]
-	fn sizes_the_root() {
-		sized(
-			r#"<?xml?><svg viewBox="0 0 2 2" width="9"><rect width="1"/></svg>"#,
-			&[("width", "4".into()), ("height", "5".into())],
-		)
-		.xpect_eq(r#"<?xml?><svg height="5" width="4" viewBox="0 0 2 2"><rect width="1"/></svg>"#);
-	}
-
 	/// A graphics terminal shows the `<svg>` as a raster of its markup, each
 	/// tone variable resolved from its scope.
 	#[cfg(feature = "tui")]
@@ -368,7 +315,7 @@ mod test {
 		)
 		.unwrap();
 		let store = store(&[("art/dot.svg", SVG)]).await;
-		host.spawn_content(store);
+		host.spawn_content((store, ThemeTones::default()));
 		let host_id = host.host;
 		host.app
 			.world_mut()
@@ -382,15 +329,15 @@ mod test {
 			.to_srgba()
 			.to_hex();
 		let world = host.app.world_mut();
-		let markup = world
-			.query::<&InlineSvgMarkup>()
+		world
+			.query::<&crate::render::charcell::SvgRaster>()
 			.single(world)
 			.unwrap()
 			.0
-			.clone();
-		ThemeTones::default()
-			.resolve_variables(&markup)
-			.xpect_contains(format!("fill:{tone}"));
+			.clone()
+			.xpect_contains(format!("fill:{tone}"))
+			// the tag's size, as the web shows it
+			.xpect_contains(r#"width="12""#);
 	}
 
 	/// The error the build of an `<InlineSvg>` failed with.

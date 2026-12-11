@@ -128,6 +128,17 @@ impl ElementMut<'_, '_, '_> {
 		key: impl Into<SmolStr>,
 		value: impl Into<Value>,
 	) -> &mut Self {
+		self.set_attribute_with(key, value, ())
+	}
+
+	/// Set the attribute `key` to `value`, adding it with `extra` where
+	/// absent, ie [`Derived`] for an attribute something else writes.
+	pub fn set_attribute_with(
+		&mut self,
+		key: impl Into<SmolStr>,
+		value: impl Into<Value>,
+		extra: impl 'static + Send + Bundle,
+	) -> &mut Self {
 		let (key, value) = (key.into(), value.into());
 		match self
 			.query
@@ -142,7 +153,8 @@ impl ElementMut<'_, '_, '_> {
 				let element = self.entity;
 				self.query.commands.queue(move |world: &mut World| {
 					if let Ok(entity) = world.get_entity_mut(element) {
-						ElementWorldMut::new(entity).set_attribute(key, value);
+						ElementWorldMut::new(entity)
+							.set_attribute_with(key, value, extra);
 					}
 				});
 			}
@@ -214,6 +226,17 @@ impl<'w> ElementWorldMut<'w> {
 		key: impl Into<SmolStr>,
 		value: impl Into<Value>,
 	) -> &mut Self {
+		self.set_attribute_with(key, value, ())
+	}
+
+	/// Set the attribute `key` to `value`, adding it with `extra` where
+	/// absent, ie [`Derived`] for an attribute something else writes.
+	pub fn set_attribute_with(
+		&mut self,
+		key: impl Into<SmolStr>,
+		value: impl Into<Value>,
+		extra: impl Bundle,
+	) -> &mut Self {
 		let (key, value) = (key.into(), value.into());
 		let existing = self.find(&key);
 		let element = self.0.id();
@@ -228,6 +251,7 @@ impl<'w> ElementWorldMut<'w> {
 					AttributeOf::new(element),
 					Attribute::new(key),
 					value,
+					extra,
 				));
 			}
 		});
