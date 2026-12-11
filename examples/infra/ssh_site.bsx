@@ -21,7 +21,7 @@ engine.
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
-	<Stack app_name="ssh-site" {AwsRegion("us-west-2")}>
+	<Stack name="ssh-site" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
 			<FargateBlock exec_route="serve" allow_ssh=true/>
 			<!-- the public repo every release is published into -->

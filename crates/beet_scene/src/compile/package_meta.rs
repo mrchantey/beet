@@ -333,7 +333,7 @@ mod test {
 	async fn uses_that_pass() {
 		for main in [
 			r#"<Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
-			r#"<Instance document="widgets/Card.bsx" props={{title:$doc:name}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={{title:$record:name}}/>"#,
 		] {
 			compile(
 				&source(&[

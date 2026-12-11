@@ -178,23 +178,6 @@ impl Secrets {
 	/// no identity to open it with or it opens no group. Each variable set
 	/// rolls back into the file ([`EnvSource`]).
 	pub fn load_env_vars_from(dir: &Path) -> Result<usize> {
-		Self::load_env_vars_where(dir, |_| true)
-	}
-
-	/// Load the one `EnvVar` record `name` of the `secrets.<format>` in
-	/// `dir`, as [`load_env_vars_from`](Self::load_env_vars_from) loads
-	/// them all, answering whether it landed: how a test reads a credential
-	/// another entry's document keeps, and rolls it back there.
-	pub fn load_env_var_from(dir: &Path, name: &str) -> Result<bool> {
-		Self::load_env_vars_where(dir, |record| record == name)?
-			.xmap(|count| count == 1)
-			.xok()
-	}
-
-	fn load_env_vars_where(
-		dir: &Path,
-		filter: impl Fn(&str) -> bool,
-	) -> Result<usize> {
 		let Some(path) = Self::find_in_dir(dir)? else {
 			return 0.xok();
 		};
@@ -213,7 +196,7 @@ impl Secrets {
 				document.record_count()
 			);
 		};
-		let mut opened = document.open(&identities)?;
+		let opened = document.open(&identities)?;
 		if opened.opened.is_empty() && !document.groups.is_empty() {
 			bevybail!(
 				"this identity opens no group of `{file}` (locked: {}; pending a \
@@ -223,7 +206,6 @@ impl Secrets {
 				document.record_count()
 			);
 		}
-		opened.secrets.retain(|name, _| filter(name));
 		let names = opened.set_env_vars()?;
 		let count = names.len();
 		EnvSecretStore::loaded_from(

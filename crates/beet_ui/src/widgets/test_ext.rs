@@ -1,7 +1,7 @@
 //! Shared harness for the widget tests: HTML and charcell renders through the
-//! substrate, the worlds a control needs to run in, and (under `tui`) a live app
-//! with the focus/keyboard/pointer drivers, so an interaction test drives the
-//! same systems the real terminal does.
+//! substrate, the `App`s a control needs to run in, and (under `tui`) a live
+//! `App` with the focus/keyboard/pointer drivers, so an interaction test drives
+//! the same systems the real terminal does.
 //!
 //! Generic to the widget set. The helpers that know what a *schema* generated
 //! live in [`schema_ui::test_ext`](super::schema_ui::test_ext), which layers
@@ -34,7 +34,7 @@ pub fn render_world(world: &mut World, root: Entity) -> String {
 
 /// Render a template to plain charcell text in a `width`-column buffer, through
 /// the same parse/measure/paint pipeline the terminal runs. `root_bundle` is
-/// inserted on the built root, ie the [`Document`] its bindings resolve against.
+/// inserted on the built root, ie the [`Record`] its bindings resolve against.
 pub fn render_charcell(
 	width: u32,
 	root_bundle: impl Bundle,
@@ -42,7 +42,7 @@ pub fn render_charcell(
 ) -> String {
 	let mut world = (
 		TemplatePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		FormPlugin,
 		CharcellPlugin,
 		crate::style::material::MaterialStylePlugin::default(),
@@ -65,16 +65,10 @@ pub fn render_charcell(
 /// assert on an attribute mirrored from a synced [`Value`] (`checked`). Settle
 /// it with [`update_local`](WorldMutExt::update_local) before rendering.
 pub fn form_world() -> World {
-	(
-		TemplatePlugin,
-		DocumentPlugin,
-		BsxDefaultsPlugin,
-		FormPlugin,
-	)
-		.into_world()
+	(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin, FormPlugin).into_world()
 }
 
-/// A live app with the form controls' full driver stack: charcell parsing,
+/// A live `App` with the form controls' full driver stack: charcell parsing,
 /// documents, focus/keyboard and [`FormPlugin`].
 #[cfg(feature = "tui")]
 pub fn form_app() -> App {
@@ -84,7 +78,7 @@ pub fn form_app() -> App {
 		bevy::input::InputPlugin,
 		CharcellPlugin,
 		RealtimeParsePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		FocusPlugin,
 		FormPlugin,
 	));
@@ -157,7 +151,7 @@ pub fn click_world(world: &mut World, entity: Entity) {
 
 /// Focus the first element with `tag` on a fresh window surface, returning
 /// `(window, entity)`. The per-surface focus path only delivers input to an
-/// element scoped to the window it came from, as the real app is.
+/// element scoped to the window it came from, as the real runtime is.
 #[cfg(feature = "tui")]
 pub fn focus_element(app: &mut App, tag: &str) -> (Entity, Entity) {
 	let entity = element(app, tag);

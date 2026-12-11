@@ -116,7 +116,7 @@ mod tests {
 		let mut world = infra_world();
 		let root = world
 			.spawn((
-				Stack::new("app").with_stage(StageName::DEV),
+				Stack::new(stack_name!("app")).with_stage(StageName::DEV),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("secrets.toml")),
@@ -191,9 +191,9 @@ mod tests {
 	#[cfg(feature = "rds_postgres_block")]
 	#[beet_core::test]
 	fn the_name_is_the_database_composition() {
-		let stack = Stack::new("beetmash")
+		let stack = Stack::new(stack_name!("beetmash"))
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let database = RdsPostgresBlock::new("db");
 		EnsureSecret::new(database.secret())
 			.secret

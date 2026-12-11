@@ -1,10 +1,10 @@
-//! Link behavior: internal links navigate in-app, external links open per
+//! Link behavior: internal links navigate in-world, external links open per
 //! [`OnOpenLink`].
 //!
 //! A clicked `<a>`'s href is classified internal (a relative/same-origin path)
 //! vs external (an absolute URL to another origin, see [`Url::is_external`]).
-//! Internal links always navigate the in-app [`Navigator`]. External links follow
-//! [`OnOpenLink`]: `External` (default) hands the link off outside the app,
+//! Internal links always navigate the in-world [`Navigator`]. External links follow
+//! [`OnOpenLink`]: `External` (default) hands the link off outside the runtime,
 //! `Internal` points the `Navigator` at the external URL (the in-terminal
 //! mini-browser).
 //!
@@ -23,7 +23,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_ui::prelude::*;
 
-/// How the app opens an external link (an absolute URL to another origin).
+/// How the runtime opens an external link (an absolute URL to another origin).
 ///
 /// A config component on the live host or the [`Navigator`]; the host-level
 /// default applies to every external link. (A per-`<a>` override is a future
@@ -35,7 +35,7 @@ pub enum OnOpenLink {
 	/// Open the link in a live (system) browser, the default.
 	#[default]
 	External,
-	/// Open the link in this application (the in-terminal mini-browser): point the
+	/// Open the link in this runtime (the in-terminal mini-browser): point the
 	/// [`Navigator`] at the external URL.
 	Internal,
 }
@@ -73,7 +73,7 @@ impl Plugin for OpenLinkPlugin {
 ///
 /// Internal links navigate the [`Navigator`]; external links follow the host's
 /// [`OnOpenLink`] (`Internal`: navigate the `Navigator` at the external URL;
-/// `External`, the default: hand off outside the app). The hand-off is chosen by
+/// `External`, the default: hand off outside the runtime). The hand-off is chosen by
 /// the surface's terminal: a remote (SSH) surface (a
 /// [`ChannelTerminal`](beet_ui::prelude::ChannelTerminal)) can't reach the user's
 /// browser, so the URL is copied to the *client's* clipboard via
@@ -143,11 +143,11 @@ fn on_link_click(
 	let on_open = on_open.copied().unwrap_or_default();
 
 	// a link to a static file (a path with a file extension, eg an image's src)
-	// is not an in-app route: hand it off like an external link rather than
+	// is not an in-world route: hand it off like an external link rather than
 	// navigating the router to a path that has no page.
 	let is_file = url.file_extension().is_some();
-	// internal, or external rendered in-app, both navigate the Navigator; a
-	// static file is never navigated in-app.
+	// internal, or external rendered in-world, both navigate the Navigator; a
+	// static file is never navigated in-world.
 	if !is_file && (!url.is_external() || on_open == OnOpenLink::Internal) {
 		commands
 			.entity(navigator)
@@ -167,7 +167,7 @@ fn on_link_click(
 		return Ok(());
 	}
 
-	// hand off outside the app (an external link, or a static file). An
+	// hand off outside the runtime (an external link, or a static file). An
 	// authority-less file link (`/assets/x.jpg`) is rewritten to the running
 	// server's loopback origin so the opened/copied URL is absolute and fetchable;
 	// an already-absolute URL is left untouched. (On wasm a relative URL resolves
@@ -187,7 +187,7 @@ fn on_link_click(
 		url
 	};
 
-	// external + OnOpenLink::External: hand off outside the app.
+	// external + OnOpenLink::External: hand off outside the runtime.
 	#[cfg(feature = "tui")]
 	if remote.contains(navigator) {
 		// remote (SSH): copy to the client's clipboard (a server-side browser
@@ -262,7 +262,7 @@ mod test {
 	#[derive(Resource, Default)]
 	struct ClipboardCopies(Vec<SmolStr>);
 
-	/// An app with the link plumbing and the document/template substrate, plus
+	/// An `App` with the link plumbing and the document/template substrate, plus
 	/// systems recording the two external-link intents (the test seams over the
 	/// browser launch and the OSC-52 write).
 	fn link_app() -> App {
@@ -273,7 +273,7 @@ mod test {
 			MinimalPlugins,
 			AsyncPlugin,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			OpenLinkPlugin,
 		));
@@ -307,7 +307,7 @@ mod test {
 	/// plus an `<a href>` page tree bound to that surface via [`RenderSurface`],
 	/// returning the `<a>` element entity. A `remote` surface also carries a
 	/// [`ChannelTerminal`](beet_ui::prelude::ChannelTerminal), the SSH marker the
-	/// handler keys off. Mirrors the real app: the click handler resolves the
+	/// handler keys off. Mirrors the real runtime: the click handler resolves the
 	/// navigator from the link's surface.
 	// `remote` only routes under the terminal renderer, so a non-tui build never
 	// reads it.
@@ -463,9 +463,9 @@ mod test {
 	}
 
 	/// Under `OnOpenLink::Internal`, an external link does NOT hand off (it is
-	/// routed to the in-app Navigator instead), even on a remote surface.
+	/// routed to the in-world Navigator instead), even on a remote surface.
 	#[beet_core::test]
-	fn external_link_internal_mode_navigates_in_app() {
+	fn external_link_internal_mode_navigates_in_world() {
 		let mut app = link_app();
 		let link = spawn_link(
 			&mut app,
@@ -489,7 +489,7 @@ mod test {
 	}
 
 	/// An internal (relative) link never hands off regardless of surface; it
-	/// navigates the in-app Navigator.
+	/// navigates the in-world Navigator.
 	#[beet_core::test]
 	fn internal_link_never_hands_off() {
 		let mut app = link_app();
@@ -509,7 +509,7 @@ mod test {
 	}
 
 	/// An `<img>` whose collapsed hyperlink is a static file (`/assets/…`) is not
-	/// an in-app route: clicking it hands off (here, the local browser-open intent)
+	/// an in-world route: clicking it hands off (here, the local browser-open intent)
 	/// rather than navigating the router to a path with no page.
 	#[beet_core::test]
 	#[ignore = "the open_external_link system launches the real system browser; behavior verified, but with no running server the file link opens x.jpg on every run"]

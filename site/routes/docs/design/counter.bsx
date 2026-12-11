@@ -4,7 +4,7 @@
 		A reactive counter with no rust: each button runs a two-line event script that mutates a document field, and the count reads it back.
 	</p>
 	<div bx:scope="counter" bx:style="max-width=Rem(20.0)">
-		<p>You have clicked {$doc:count=0} times.</p>
+		<p>You have clicked {$record:count=0} times.</p>
 		<div class="design-row">
 			<button class="btn btn-filled" bx:onclick="target.with_field('count', count => count + 1)">More</button>
 			<button class="btn btn-tonal" bx:onclick="target.with_field('count', count => count - 1)">Less</button>

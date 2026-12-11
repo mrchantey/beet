@@ -63,7 +63,7 @@ Competing in Robocup Junior
 
 Studying [Interactive Media](https://youtu.be/B2I_v4tGxww) at UNSW
 ![Birdcage Clock](/assets/@pete/birdcage-clock.jpg)
-![Birdcage Clock Greybox](/assets/@pete/birdcage-clock-greybox.jpg)
+![Birdcage Clock Greybox](/assets/@pete/birdcage-clock-greybox.png)
 
 ### Van life
 

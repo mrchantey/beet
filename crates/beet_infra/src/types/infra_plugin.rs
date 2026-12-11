@@ -72,8 +72,8 @@ impl Plugin for InfraPlugin {
 		app.register_type::<crate::types::Variable>()
 			.register_type::<crate::types::VariableSource>();
 
-		// the blocks a beet *application* declares (the bucket it is served from,
-		// the stores it records to), so `<S3BucketBlock label="app"/>` and
+		// the blocks a beet *package* declares (the bucket it is served from,
+		// the stores it records to), so `<S3BucketBlock label="package"/>` and
 		// `<DynamoTableBlock label="events"/>` spawn by tag in any build
 		// carrying their default-on binding features: a bucket for bytes, a
 		// table for rows.
@@ -586,8 +586,8 @@ mod test {
 	/// The world an entry's markup builds into: the plugin under test plus the
 	/// document machinery a `.bsx` load runs through.
 	fn spawn(markup: &str) -> World {
-		let mut world = (AsyncPlugin, ScenePlugin, DocumentPlugin, InfraPlugin)
-			.into_world();
+		let mut world =
+			(AsyncPlugin, ScenePlugin, RecordPlugin, InfraPlugin).into_world();
 		BsxParser::spawn(&mut world, markup).unwrap();
 		world.flush();
 		world

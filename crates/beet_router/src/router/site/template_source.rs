@@ -10,7 +10,7 @@ use std::sync::Arc;
 ///
 /// ```bsx
 /// <Router {Layout(Document("templates/Layout.bsx"))}/>
-/// <Router {Layout(Template("AppShell"))}/>
+/// <Router {Layout(Template("PageShell"))}/>
 /// ```
 #[derive(Debug, Clone, PartialEq, Reflect)]
 pub enum TemplateSource {
@@ -18,7 +18,7 @@ pub enum TemplateSource {
 	/// `templates/Layout.bsx`.
 	Document(DocPath),
 	/// A rust `#[template]` by its def id, a document writing it short, ie
-	/// `AppShell`, registered with `app.install_types::<AppShell>()`.
+	/// `PageShell`, registered with `app.install_types::<PageShell>()`.
 	/// Either resolves as a scene body's key does ([`DefIds::resolve_key`]).
 	Template(ReflectName),
 }

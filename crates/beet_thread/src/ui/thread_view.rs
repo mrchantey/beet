@@ -1,6 +1,6 @@
 //! The reactive transcript widget: a window's [`ThreadRecords`] rendered as a
 //! scrollable list of posts, one row entity a loaded post, each its own
-//! [`Document`].
+//! [`Record`].
 
 use crate::prelude::*;
 use beet_core::prelude::*;
@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 /// A reactive view of a window, rendering its [`ThreadRecords`] as a scrollable
 /// list of posts: one row entity a loaded post, in [`PostId`] order, each
-/// carrying its own [`Document`] `{author, kind, status, text}` that the row's
+/// carrying its own [`Record`] `{author, kind, status, text}` that the row's
 /// fields bind to by ancestry. A change writes the documents of the posts that
 /// changed and nothing else ([`ThreadRecords::changed_since`]), so streaming a
 /// token costs one document however long the thread is, and a row keeps its
@@ -163,13 +163,13 @@ impl Default for ThreadScroll {
 /// `{author, label, kind, status, text}`, `label` the author line, which
 /// says when the post was `edited`, and `kind` the row's display role
 /// ([`row_kind`]).
-fn row_document(view: &AuthoredPost, edited: bool) -> Document {
+fn row_document(view: &AuthoredPost, edited: bool) -> Record {
 	let status = view.post.status().as_str();
 	let label = match edited && !view.post.is_deleted() {
 		true => format!("{} (edited)", view.actor.name()),
 		false => view.actor.name().to_string(),
 	};
-	Document::new(Value::Map(
+	Record::inline(Value::Map(
 		[
 			("author".into(), Value::new(view.actor.name())),
 			("label".into(), Value::new(label)),
@@ -187,9 +187,10 @@ fn row_document(view: &AuthoredPost, edited: bool) -> Document {
 /// row's own document, so streamed text re-syncs in place. Styling is keyed
 /// on the row's `kind` (`system`/`user`/`agent`/`error`), which a post never
 /// changes, so each speaker reads distinctly.
-fn post_row(document: &Document) -> OnSpawn {
+fn post_row(record: &Record) -> OnSpawn {
 	let field = |name: &str| {
-		document
+		record
+			.value
 			.get(name)
 			.and_then(|value| value.as_str().ok())
 			.unwrap_or_default()
@@ -373,12 +374,12 @@ pub(crate) struct ThreadRowsDraw<'w, 's> {
 		),
 		With<ThreadView>,
 	>,
-	documents: Query<'w, 's, &'static mut Document, With<ThreadRow>>,
+	documents: Query<'w, 's, &'static mut Record, With<ThreadRow>>,
 }
 
 impl ThreadRowsDraw<'_, '_> {
 	/// Draw what changed in the window of `view`, if it is a view, since it
-	/// last looked: a changed post's row has its [`Document`] written from
+	/// last looked: a changed post's row has its [`Record`] written from
 	/// the post as shown, a new post gets a row in [`PostId`] order, and
 	/// nothing else is touched; an `edited` or `deleted` log gets none, the
 	/// post it names showing the change. A row the view's composer may
@@ -840,6 +841,7 @@ mod test {
 				.authored_posts()
 				.map(|view| {
 					super::row_document(&view, false)
+						.value
 						.get(field)
 						.unwrap()
 						.as_str()
@@ -873,7 +875,7 @@ mod test {
 	fn draws_appended_posts() {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins).install_types::<(
-			DocumentPlugin,
+			RecordPlugin,
 			ThreadPlugin,
 			ThreadUiPlugin,
 		)>();
@@ -902,7 +904,7 @@ mod test {
 	fn draws_appended_posts_through_template() {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins).install_types::<(
-			DocumentPlugin,
+			RecordPlugin,
 			ThreadPlugin,
 			ThreadUiPlugin,
 		)>();
@@ -982,7 +984,7 @@ mod test {
 	fn a_token_writes_one_document() {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins).install_types::<(
-			DocumentPlugin,
+			RecordPlugin,
 			ThreadPlugin,
 			ThreadUiPlugin,
 		)>();
@@ -1027,7 +1029,7 @@ mod test {
 		// the tick each row's document last changed at, before the token
 		let ticks = |app: &mut App| {
 			app.world_mut()
-				.query_filtered::<(Entity, Ref<Document>), With<ThreadRow>>()
+				.query_filtered::<(Entity, Ref<Record>), With<ThreadRow>>()
 				.iter(app.world())
 				.map(|(entity, document)| (entity, document.last_changed()))
 				.collect::<HashMap<_, _>>()
@@ -1052,8 +1054,9 @@ mod test {
 		app.update();
 		row(&app, streaming.id()).xpect_eq(streamed_row);
 		app.world()
-			.get::<Document>(streamed_row)
+			.get::<Record>(streamed_row)
 			.unwrap()
+			.value
 			.get("status")
 			.unwrap()
 			.as_str()
@@ -1062,7 +1065,7 @@ mod test {
 	}
 
 	/// A page-bound view of a fresh thread in the live-TUI render stack: the
-	/// app, the thread entity and the host whose buffer is painted.
+	/// `App`, the thread entity and the host whose buffer is painted.
 	fn live_host() -> (App, Entity, Entity) {
 		let mut app = test_ext::render_app();
 		let thread = app

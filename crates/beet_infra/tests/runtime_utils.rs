@@ -95,12 +95,13 @@ pub struct TestDeploy {
 }
 
 impl TestDeploy {
-	/// A first deploy of `app_name`, pinned to the region the live tests use.
+	/// A first deploy of `name`, pinned to the region the live tests use.
 	/// A throwaway stack, so its state is plaintext: the test needs no
 	/// passphrase record to run.
-	pub fn new(app_name: &str) -> Self {
+	pub fn new(name: &str) -> Self {
 		Self {
-			stack: Stack::new(app_name).with_state_passphrase(None),
+			stack: Stack::new(StackName::parse(name).unwrap())
+				.with_state_passphrase(None),
 			deployment: Deployment::default(),
 		}
 	}
@@ -117,7 +118,7 @@ impl TestDeploy {
 	/// The composed identity, ie what a name resolves against outside a world.
 	pub fn resolved(&self) -> ResolvedStack {
 		self.stack
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region(Self::AWS_REGION)
 	}
 
@@ -173,7 +174,7 @@ impl TestDeploy {
 	pub async fn project(&self, block: impl Bundle) -> Result<terra::Project> {
 		let mut world = InfraPlugin.into_world();
 		world.insert_resource(self.deployment.clone());
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = world
 			.spawn(self.root())
 			.with_children(|parent| {
@@ -231,7 +232,7 @@ pub fn package_store_block() -> impl Bundle {
 /// verbs, each verified live at `url` (read off the stack's output `output`),
 /// then destroyed. `deploy` is the steps after the push, `block` the compute.
 pub async fn lifecycle<B: Bundle, S: Bundle>(
-	app: &str,
+	name: &str,
 	package: &TestPackage,
 	block: impl Fn() -> B,
 	deploy: impl Fn(&WsPath) -> S,
@@ -239,7 +240,7 @@ pub async fn lifecycle<B: Bundle, S: Bundle>(
 	url: impl Fn(&str) -> String,
 ) {
 	init_logger();
-	let ctx = TestDeploy::new(app);
+	let ctx = TestDeploy::new(name);
 	ctx.cleanup(block()).await;
 	let live = async |marker: &str| {
 		let project = ctx.project(block()).await.unwrap();
@@ -277,11 +278,11 @@ pub async fn lifecycle<B: Bundle, S: Bundle>(
 	ctx.cleanup(block()).await;
 }
 
-/// Tear down whatever a failed lifecycle of `app` left standing, its stack
+/// Tear down whatever a failed lifecycle of `name` left standing, its stack
 /// and its package store.
-pub async fn teardown(app: &str, block: impl Bundle) {
+pub async fn teardown(name: &str, block: impl Bundle) {
 	init_logger();
-	TestDeploy::new(app).cleanup(block).await;
+	TestDeploy::new(name).cleanup(block).await;
 }
 
 /// Verify the deployed endpoint returns the expected version marker.

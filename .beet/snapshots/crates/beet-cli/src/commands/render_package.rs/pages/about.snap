@@ -1,0 +1,16 @@
+  三 Ｂｅｅｔｍａｎｉａ                      Recipes     Guides     Almanac
+────────────────────────────────────────────────────────────────────────────────
+
+     Ａｂｏｕｔ　Ｂｅｅｔｍａｎｉａ
+
+     Beetmania is a fan site with no code: every page is a markup file,
+     served by beet. How it works, from the entrypoint down:
+
+     1. The files: the three things every beet site needs.
+     2. Routing: how files become pages.
+     3. Layouts: the document template wrapping every page.
+     4. Styling: named rules and one-off inline styles.
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

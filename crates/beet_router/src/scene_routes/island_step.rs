@@ -6,8 +6,10 @@
 //! http page handler asks for placeholders when it negotiated html, as does
 //! a browser tab's navigator, whose page adopts that html; the island route
 //! ([`ServerIslands`]) names the one island it answers, which becomes the
-//! render root; and every other caller (a terminal surface, a scoped render,
-//! a non-html response) resolves every island inline.
+//! render root; a scoped render whose request carries [`IslandFallbacks`]
+//! shows each island's fallback and fetches nothing, `beet render`'s review
+//! render; and every other caller (a terminal surface, a scoped render, a
+//! non-html response) resolves every island inline.
 //!
 //! An island's content builds inside its page's [`RequestContext`], so a
 //! widget in it reads the page off [`RequestContextStack`] as a layout widget
@@ -32,12 +34,30 @@ use beet_ui::style::CssTokenMap;
 use beet_ui::style::FormatVariables;
 use beet_ui::style::StyleQuery;
 
+/// Marks a request whose page shows each [`ServerIsland`]'s fallback in
+/// place of its content, so nothing live is fetched and the render is the
+/// same offline and on every machine: a review's render.
+///
+/// Rides [`Request::extensions`] and nothing else, never a header or a param,
+/// since which islands resolve is the caller's: a scoped render
+/// ([`LivePage::scoped`]) reads it, the http page handler never sees it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct IslandFallbacks;
+
+impl IslandFallbacks {
+	/// Mark `request` to show each island's fallback.
+	pub fn insert(request: &mut Request) { request.extensions.insert(Self); }
+}
+
 /// Which of a page's server islands its preparation resolves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IslandScope {
 	/// Every island's content inline, the default for anything not cached at
-	/// the edge as html.
+	/// the edge as html, or its fallback where the request carries
+	/// [`IslandFallbacks`].
 	Inline,
+	/// Every island's fallback inline, its content never built.
+	Fallbacks,
 	/// Every island a placeholder, its content never built: the http page
 	/// handler's html, and a browser tab's live surface, which adopts it.
 	Placeholders,
@@ -66,6 +86,15 @@ pub(crate) struct ResolvedIslands {
 }
 
 impl IslandScope {
+	/// This scope for a request carrying `extensions`: [`Inline`](Self::Inline)
+	/// shows fallbacks where it carries [`IslandFallbacks`].
+	pub(crate) fn for_extensions(self, extensions: &Extensions) -> Self {
+		match (self, extensions.get::<IslandFallbacks>()) {
+			(Self::Inline, Some(_)) => Self::Fallbacks,
+			(scope, _) => scope,
+		}
+	}
+
 	/// Resolve the islands of the tree at `rendered` in `cx`, the page's
 	/// request context. A failure takes back whatever the step spawned.
 	pub(crate) async fn resolve(
@@ -143,6 +172,13 @@ impl IslandScope {
 				let content =
 					Self::spawn_content(world, entity, &island, cx, resolved)?;
 				vec![(entity, content)].xok()
+			}
+			Self::Fallbacks => {
+				for (entity, island) in islands {
+					Self::clear(world, entity);
+					Self::spawn_fallback(world, entity, &island, cx, resolved)?;
+				}
+				Vec::new().xok()
 			}
 			Self::Inline => islands
 				.into_iter()
@@ -266,6 +302,25 @@ impl IslandScope {
 			island.content.build(&mut world.entity_mut(content))
 		})?;
 		content.xok()
+	}
+
+	/// Spawn under `entity` the island's fallback alone, built inside the
+	/// page's request context, as nothing replaces it.
+	fn spawn_fallback(
+		world: &mut World,
+		entity: Entity,
+		island: &ServerIsland,
+		cx: &RequestContext,
+		resolved: &mut ResolvedIslands,
+	) -> Result {
+		if island.fallback.is_empty() {
+			return Ok(());
+		}
+		let fallback = world.spawn((IslandResolution, ChildOf(entity))).id();
+		resolved.spawned.push(fallback);
+		RequestContextStack::scoped(world, cx.clone(), |world| {
+			island.fallback.build(&mut world.entity_mut(fallback))
+		})
 	}
 
 	/// Spawn under `entity` the placeholder: a `<beet-island>` naming the

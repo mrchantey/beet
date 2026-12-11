@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 /// production entirely.
 ///
 /// # Errors
-/// Dispatch fails when [`PackageConfig::homepage`] is unset. A `<loc>` is
+/// Dispatch fails when [`RuntimeConfig::homepage`] is unset. A `<loc>` is
 /// resolved against nothing, so a relative one is not a degraded sitemap but an
 /// invalid one.
 #[template]
@@ -139,6 +139,6 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("PackageConfig.homepage");
+			.xpect_contains("RuntimeConfig.homepage");
 	}
 }

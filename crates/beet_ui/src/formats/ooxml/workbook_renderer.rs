@@ -791,7 +791,7 @@ mod test {
 		let (mut world, root) = parse_in(
 			(
 				TemplatePlugin,
-				DocumentPlugin,
+				RecordPlugin,
 				OoxmlPlugin,
 				MaterialStylePlugin,
 			)
@@ -852,7 +852,7 @@ mod test {
 	fn writes_a_page_of_tables() {
 		let page = |markdown: &str| {
 			parse_in(
-				(TemplatePlugin, DocumentPlugin, OoxmlPlugin).into_world(),
+				(TemplatePlugin, RecordPlugin, OoxmlPlugin).into_world(),
 				&MediaBytes::new(
 					MediaType::Markdown,
 					markdown.as_bytes().to_vec(),

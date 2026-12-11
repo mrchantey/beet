@@ -2,7 +2,7 @@
 //! loaded tree run itself, and exit unless something kept it alive.
 //!
 //! All of that is plugin composition shared with every other beet binary,
-//! and the app body is [`CliApp`]. What is left here is the target
+//! and the `App` is [`CliApp`]. What is left here is the target
 //! entrypoints: native `main`, the wasm exported [`start`], and in a service
 //! worker's build the exported [`respond`].
 use beet::prelude::*;
@@ -18,7 +18,7 @@ fn main() -> AppExit { CliApp::new(LaunchPlugin).run() }
 #[cfg(target_arch = "wasm32")]
 fn main() { console_error_panic_hook::set_once(); }
 
-/// The wasm start fn, exported for the host to await: the same app body as
+/// The wasm start fn, exported for the host to await: the same `App` as
 /// native, driven by `run_async` (native `run()` would busy-wait the JS event
 /// loop), resolving to the process exit code. The deno runner (`deno.ts`)
 /// awaits it and `Deno.exit`s with the code; the browser's `<Wasm>` loader
@@ -35,7 +35,7 @@ pub async fn start() -> i32 {
 	console_error_panic_hook::set_once();
 	// the wasm render runner branches on the WebGPU grant, which only an awaited
 	// probe can answer (`navigator.gpu` may exist yet grant no adapter), so
-	// resolve it before the app and its plugins are built.
+	// resolve it before the `App` and its plugins are built.
 	#[cfg(feature = "winit")]
 	js_runtime::probe_webgpu().await;
 	CliApp::new(LaunchPlugin).run_async().await.exit_code()

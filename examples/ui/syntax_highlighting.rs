@@ -8,7 +8,7 @@
 use beet::prelude::*;
 
 fn main() {
-	// 1. Configure an app with `CharcellPlugin`, which pulls in `StylePlugin`
+	// 1. Configure an `App` with `CharcellPlugin`, which pulls in `StylePlugin`
 	// (the `SyntaxHighlighting` resource and `apply_syntax_highlighting`) plus
 	// the charcell decorate + layout/paint pipeline, all in `PostParseTree`.
 	let mut app = App::new();

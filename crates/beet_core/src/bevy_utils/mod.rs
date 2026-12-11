@@ -7,7 +7,7 @@
 //!
 //! - [`AsyncCommands`] - Execute commands from async contexts
 //! - [`AsyncTask`] - A spawned task, cancelled on drop
-//! - [`AsyncRunner`] - Run apps asynchronously to completion
+//! - [`AsyncRunner`] - Run an [`App`] asynchronously to completion
 //! - [`WakeRunnerPlugin`] - The headless runner, polling woken tasks between frames
 //!
 //! # Entity Utilities
@@ -30,7 +30,7 @@
 //! - [`BevyhowError`] - Error type for use with Bevy's error handling
 //! - [`ErrorReport`] - An error as it is finally reported, with its cause
 //! - [`LogPlugin`] - Drop-in replacement for bevy's `LogPlugin` using [`PrettyTracing`]
-//! - [`PrettyTracing`] - Enhanced tracing output for Bevy apps
+//! - [`PrettyTracing`] - Enhanced tracing output for a runtime
 //!
 //! # Macros
 //!
@@ -47,7 +47,7 @@ mod async_commands;
 mod async_task;
 #[cfg(feature = "bevy_async")]
 mod in_flight;
-// the app runner needs a sleep/yield + task pool, so it is std-only
+// the `App` runner needs a sleep/yield + task pool, so it is std-only
 #[cfg(all(feature = "bevy_async", feature = "std"))]
 mod async_runner;
 mod bevyhow;

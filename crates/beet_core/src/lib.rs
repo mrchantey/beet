@@ -124,7 +124,7 @@ macro_rules! test_main {
 		#[cfg(all(test, target_arch = "wasm32"))]
 		#[allow(unused_imports)]
 		use $crate::exports::wasm_bindgen_futures;
-		/// The wasm host contract: the same exported-async-start shape an app
+		/// The wasm host contract: the same exported-async-start shape a runtime
 		/// binary boots through, under the `test_` prefix since the lib under
 		/// test may export a `start` of its own. Hosts (deno.ts, browser.js)
 		/// probe this before `start`; `main` above is a no-op on wasm.
@@ -297,8 +297,10 @@ pub mod prelude {
 	pub use crate::dir;
 	pub use crate::fwd_path;
 	pub use crate::nsid;
+	pub use crate::package_name;
 	pub use crate::path_segment;
 	pub use crate::rkey;
+	pub use crate::stack_name;
 	#[cfg(feature = "rand")]
 	pub use rand::RngExt;
 }

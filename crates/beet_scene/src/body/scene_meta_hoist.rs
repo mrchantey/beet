@@ -264,12 +264,10 @@ impl<'a> SceneMetaHoist<'a> {
 		}
 	}
 
-	/// The key of every entity under a [`Prefab`], a `<template>`, whose
-	/// content renders apart from the document, as a clone per instance, and whose
-	/// rows scope their own reads.
-	pub(crate) fn held(body: &SceneBody) -> HashSet<EntityKey> {
-		let parents = body
-			.entities
+	/// Each entity's parent by key, its [`ChildOf`] or the [`AttributeOf`]
+	/// owner of an attribute.
+	pub(crate) fn parents(body: &SceneBody) -> HashMap<EntityKey, EntityKey> {
+		body.entities
 			.iter()
 			.filter_map(|(key, entity)| {
 				entity
@@ -279,7 +277,14 @@ impl<'a> SceneMetaHoist<'a> {
 					.and_then(EntityKey::of_reference)
 					.map(|parent| (key.clone(), parent))
 			})
-			.collect::<HashMap<_, _>>();
+			.collect()
+	}
+
+	/// The key of every entity under a [`Prefab`], a `<template>`, whose
+	/// content renders apart from the document, as a clone per instance, and whose
+	/// rows scope their own reads.
+	pub(crate) fn held(body: &SceneBody) -> HashSet<EntityKey> {
+		let parents = Self::parents(body);
 		let prefabs = body
 			.entities
 			.iter()

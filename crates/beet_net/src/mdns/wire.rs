@@ -59,11 +59,11 @@ pub const MDNS_ENDPOINT: SocketAddr =
 /// A single resource record parsed from an mDNS response.
 ///
 /// Only the four browse-relevant record types are decoded; everything else is
-/// surfaced as [`Record::Other`] so the answer count still lines up while
+/// surfaced as [`MdnsRecord::Other`] so the answer count still lines up while
 /// scanning. Names are owned [`SmolStr`]s (decompressed); the byte budget is
 /// tiny (a handful of records per packet).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Record {
+pub enum MdnsRecord {
 	/// `PTR <service_type> -> <instance>`: an instance of the queried service.
 	Ptr {
 		/// The queried service type, e.g. `_http._tcp.local`.
@@ -119,7 +119,7 @@ pub enum Record {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MdnsResponse {
 	/// All decoded records, answer + additional sections in order.
-	pub records: Vec<Record>,
+	pub records: Vec<MdnsRecord>,
 }
 
 impl MdnsResponse {
@@ -129,7 +129,7 @@ impl MdnsResponse {
 		service_type: &'a str,
 	) -> impl Iterator<Item = &'a str> {
 		self.records.iter().filter_map(move |rec| match rec {
-			Record::Ptr { name, instance }
+			MdnsRecord::Ptr { name, instance }
 				if name.eq_ignore_ascii_case(service_type) =>
 			{
 				Some(instance.as_str())
@@ -139,23 +139,23 @@ impl MdnsResponse {
 	}
 
 	/// Find the `SRV` record for `instance`, if present.
-	pub fn srv_for<'a>(&'a self, instance: &str) -> Option<&'a Record> {
+	pub fn srv_for<'a>(&'a self, instance: &str) -> Option<&'a MdnsRecord> {
 		self.records.iter().find(|rec| {
-			matches!(rec, Record::Srv { name, .. } if name.eq_ignore_ascii_case(instance))
+			matches!(rec, MdnsRecord::Srv { name, .. } if name.eq_ignore_ascii_case(instance))
 		})
 	}
 
 	/// Find the first `A` record for `host`, if present.
-	pub fn a_for<'a>(&'a self, host: &str) -> Option<&'a Record> {
+	pub fn a_for<'a>(&'a self, host: &str) -> Option<&'a MdnsRecord> {
 		self.records.iter().find(|rec| {
-			matches!(rec, Record::A { name, .. } if name.eq_ignore_ascii_case(host))
+			matches!(rec, MdnsRecord::A { name, .. } if name.eq_ignore_ascii_case(host))
 		})
 	}
 
 	/// Find the `TXT` record for `instance`, if present.
-	pub fn txt_for<'a>(&'a self, instance: &str) -> Option<&'a Record> {
+	pub fn txt_for<'a>(&'a self, instance: &str) -> Option<&'a MdnsRecord> {
 		self.records.iter().find(|rec| {
-			matches!(rec, Record::Txt { name, .. } if name.eq_ignore_ascii_case(instance))
+			matches!(rec, MdnsRecord::Txt { name, .. } if name.eq_ignore_ascii_case(instance))
 		})
 	}
 }
@@ -181,7 +181,7 @@ pub fn build_ptr_query(buf: &mut [u8], service_type: &str) -> Option<usize> {
 }
 
 impl MdnsResponse {
-	/// Parse an mDNS response packet into its [`Record`]s.
+	/// Parse an mDNS response packet into its records.
 	///
 	/// Returns `None` if the header is malformed; an empty/non-response packet
 	/// yields an empty record list. Tolerates compression pointers in names and
@@ -376,8 +376,8 @@ impl<'a> Reader<'a> {
 	}
 
 	/// Read one resource record (name, type, class, ttl, rdata) and decode it
-	/// into a [`Record`].
-	fn read_record(&mut self) -> Option<Record> {
+	/// into a [`MdnsRecord`].
+	fn read_record(&mut self) -> Option<MdnsRecord> {
 		let name = self.read_name()?;
 		let rtype = self.u16()?;
 		let _class = self.u16()?;
@@ -392,14 +392,14 @@ impl<'a> Reader<'a> {
 		let record = match rtype {
 			TYPE_PTR => {
 				let instance = self.read_name()?;
-				Record::Ptr { name, instance }
+				MdnsRecord::Ptr { name, instance }
 			}
 			TYPE_SRV => {
 				let _priority = self.u16()?;
 				let _weight = self.u16()?;
 				let port = self.u16()?;
 				let host = self.read_name()?;
-				Record::Srv {
+				MdnsRecord::Srv {
 					name,
 					host,
 					port,
@@ -408,13 +408,13 @@ impl<'a> Reader<'a> {
 			}
 			TYPE_A => {
 				if rdlen != 4 {
-					Record::Other { name, rtype, ttl }
+					MdnsRecord::Other { name, rtype, ttl }
 				} else {
 					let a = self.u8()?;
 					let b = self.u8()?;
 					let c = self.u8()?;
 					let d = self.u8()?;
-					Record::A {
+					MdnsRecord::A {
 						name,
 						addr: Ipv4Addr::new(a, b, c, d),
 						ttl,
@@ -433,9 +433,9 @@ impl<'a> Reader<'a> {
 					entries.push(SmolStr::new(String::from_utf8_lossy(bytes)));
 					self.pos = start + len;
 				}
-				Record::Txt { name, entries }
+				MdnsRecord::Txt { name, entries }
 			}
-			_ => Record::Other { name, rtype, ttl },
+			_ => MdnsRecord::Other { name, rtype, ttl },
 		};
 
 		// Always resume at the declared end of rdata, regardless of how much of
@@ -561,7 +561,7 @@ mod test {
 
 		// SRV -> host + port
 		match resp.srv_for("My Device._http._tcp.local").unwrap() {
-			Record::Srv { host, port, .. } => {
+			MdnsRecord::Srv { host, port, .. } => {
 				host.as_str().xpect_eq("my-device.local");
 				(*port).xpect_eq(8337);
 			}
@@ -570,7 +570,7 @@ mod test {
 
 		// A -> ipv4
 		match resp.a_for("my-device.local").unwrap() {
-			Record::A { addr, .. } => {
+			MdnsRecord::A { addr, .. } => {
 				(*addr).xpect_eq(Ipv4Addr::new(192, 168, 1, 42));
 			}
 			other => panic!("expected A, got {other:?}"),
@@ -590,7 +590,7 @@ mod test {
 		);
 		let resp = MdnsResponse::parse(&pkt).unwrap();
 		match resp.txt_for("My Device._http._tcp.local").unwrap() {
-			Record::Txt { entries, .. } => {
+			MdnsRecord::Txt { entries, .. } => {
 				entries.clone().xpect_eq(vec![
 					SmolStr::new("path=/"),
 					SmolStr::new("v=1"),
@@ -613,7 +613,7 @@ mod test {
 		);
 		let resp = MdnsResponse::parse(&pkt).unwrap();
 		match resp.srv_for("My Device._http._tcp.local").unwrap() {
-			Record::Srv { ttl, .. } => {
+			MdnsRecord::Srv { ttl, .. } => {
 				(*ttl).xpect_eq(0);
 			}
 			other => panic!("expected SRV, got {other:?}"),
@@ -666,14 +666,14 @@ mod test {
 
 		let resp = MdnsResponse::parse(&buf).unwrap();
 		match resp.srv_for("inst.local").unwrap() {
-			Record::Srv { host, port, .. } => {
+			MdnsRecord::Srv { host, port, .. } => {
 				host.as_str().xpect_eq("host.local");
 				(*port).xpect_eq(9999);
 			}
 			other => panic!("expected SRV, got {other:?}"),
 		}
 		match resp.a_for("host.local").unwrap() {
-			Record::A { addr, .. } => {
+			MdnsRecord::A { addr, .. } => {
 				(*addr).xpect_eq(Ipv4Addr::new(1, 2, 3, 4));
 			}
 			other => panic!("expected A, got {other:?}"),

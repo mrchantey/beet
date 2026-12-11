@@ -277,7 +277,7 @@ impl PanicContext {
 	/// Appends an escaped fault to the suite-wide buffer.
 	///
 	/// No-op until [`Self::init`] has installed the test hook, so a production
-	/// app with panicking tasks never grows the buffer, and outside a test
+	/// runtime with panicking tasks never grows the buffer, and outside a test
 	/// build, which has no runner to read it.
 	fn buffer_escaped(fault: FaultBody) {
 		if INITIALIZED.get().is_none() {

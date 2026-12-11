@@ -3,7 +3,7 @@
 //! Core rewrites `bx:on<event>` to a `<script {OnEvent}>` child and knows no
 //! concrete event, and no way to evaluate a script, so neither bevy picking nor a JS
 //! engine enters it. This plugin runs the `click` handlers, so every
-//! `bx:onclick="await target.set_field('count', 1)"` works. An app that wants
+//! `bx:onclick="await target.set_field('count', 1)"` works. A runtime that wants
 //! another trigger adds its own observer beside this one.
 use crate::prelude::*;
 use beet_core::prelude::*;

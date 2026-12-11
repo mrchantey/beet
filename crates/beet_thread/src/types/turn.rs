@@ -414,7 +414,7 @@ mod test {
 
 	fn call_wait() -> MockTurn { MockTurn::call("wait", value!({})).unwrap() }
 
-	/// An app over `root`, its threads reduced and its behavior called,
+	/// An `App` over `root`, its threads reduced and its behavior called,
 	/// answering the root and whether the call has resolved.
 	fn run(root: impl Bundle) -> (App, Entity, Store<bool>) {
 		let mut app = App::new();

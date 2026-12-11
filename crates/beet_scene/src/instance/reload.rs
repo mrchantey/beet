@@ -1,34 +1,19 @@
-//! [`Activation::reload`] and [`PersistOnReload`]: an instance stood up again on its
-//! document's changed scene.
+//! [`Activation::reload`]: an instance stood up again on its document's
+//! changed scene.
 use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::ecs::template::Template;
 use bevy::ecs::template::TemplateContext;
 
-/// Carries a state document across its instance's reload: on the entity holding a
-/// [`Document`], its value is collected by the entity's key before the clone
-/// is despawned and set on the entity of the same key after the new one is
-/// built, winning over a binding's `=init`. A key the new scene lacks drops
-/// its value.
-///
-/// A state document a file backs needs no mark, since it reloads from its
-/// file. A `bx:ref` names the entity it sits on, so it is the anchor that
-/// keeps a key when the markup around it moves.
-///
-/// ```html
-/// <div {(Document({draft: ""}), PersistOnReload)}>..</div>
-/// ```
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
-#[reflect(Component, Default)]
-pub struct PersistOnReload;
-
 impl Activation {
 	/// Stand the instance at `site` up again from `prefab`, the changed scene of
 	/// the document it shows: what it built is despawned and `prefab` built
 	/// under the same instance through the template lifecycle, so its slots
-	/// take the authored content again and its [`Ready`] fires again, the
-	/// state marked [`PersistOnReload`] carried across by key.
+	/// take the authored content again and its [`Ready`] fires again. Each
+	/// inline record it builds is read back through [`Records`] by its place
+	/// ([`LayeredRecord`]), so what its user set survives it as it survives a
+	/// restart; one kept in memory starts from its default again.
 	///
 	/// A reload replaces the instance's subtree and nothing else: anything the
 	/// scene did outside it, a resource written, an entity spawned elsewhere,
@@ -53,77 +38,16 @@ impl Activation {
 		else {
 			bevybail!("{site} records no activation to reload");
 		};
-		let persisted = Self::persisted(world, &activation);
-		let site = match activation.root == site {
-			true => Self::reload_entry(world, site, activation, prefab)?,
-			false => Self::reload_use(world, site, activation, prefab)?,
-		};
-		Self::restore(world, site, persisted);
-		site.xok()
+		match activation.root == site {
+			true => Self::reload_entry(world, site, activation, prefab),
+			false => Self::reload_use(world, site, activation, prefab),
+		}
 	}
 
 	/// Whether this activation shows `cid` already, so a change naming it
 	/// asks nothing of it: how an instance the scene editor changed in place sits
 	/// out the reload its own write signals.
 	pub fn shows(&self, cid: &Cid) -> bool { &self.cid == cid }
-
-	/// The value of every state document marked [`PersistOnReload`] the instance
-	/// built, by its entity's key.
-	fn persisted(
-		world: &mut World,
-		activation: &Activation,
-	) -> Vec<(EntityKey, Value)> {
-		world
-			.entity_mut(activation.root)
-			.iter_descendants_inclusive()
-			.into_iter()
-			.filter(|entity| {
-				world.entity(*entity).contains::<PersistOnReload>()
-			})
-			.filter_map(|entity| {
-				let document = world.get::<Document>(entity)?.0.clone();
-				match activation.keys.get_file_key(entity) {
-					Some(key) => (key.clone(), document).xsome(),
-					None => {
-						debug!(
-							"`{}`: a persisted document {entity} its scene \
-							 did not build is not carried",
-							activation.path
-						);
-						None
-					}
-				}
-			})
-			.collect()
-	}
-
-	/// Set each persisted value on the entity of its key in the instance now at
-	/// `site`.
-	fn restore(
-		world: &mut World,
-		site: Entity,
-		persisted: Vec<(EntityKey, Value)>,
-	) {
-		let Some(activation) = world.get::<Activation>(site) else {
-			return;
-		};
-		let found = persisted
-			.into_iter()
-			.map(|(key, value)| (activation.keys.world(&key), key, value))
-			.collect::<Vec<_>>();
-		let path = activation.path.clone();
-		for (entity, key, value) in found {
-			match entity.and_then(|entity| world.get_entity_mut(entity).ok()) {
-				Some(mut entity) => {
-					entity.insert(Document(value));
-				}
-				None => debug!(
-					"`{path}` no longer has `{key}`, so its persisted state \
-					 is dropped"
-				),
-			}
-		}
-	}
 
 	/// Despawn what an instance built and build `prefab` under the same instance,
 	/// the content its slots took from the instance's author ([`Slotted`]) set
@@ -152,14 +76,14 @@ impl Activation {
 			root.despawn();
 		}
 		// a default the old scene filled is the new one's to fill
-		if let Some(mut document) = world.get_mut::<Document>(site) {
+		if let Some(mut props) = world.get_mut::<Props>(site) {
 			for path in &activation.defaulted {
 				match path.split_last() {
 					// an omitted root is omitted again
-					None => document.0 = Value::Null,
+					None => props.0 = Value::Null,
 					Some((FieldSegment::ObjectKey(key), parent)) => {
 						if let Some(Value::Map(map)) =
-							document.0.get_path_mut(parent)
+							props.0.get_path_mut(parent)
 						{
 							map.remove(key);
 						}

@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// previous page's dwell (emitting its page-view event) and start tracking the
 /// new one. Called by the [`Navigator`] after it binds a page.
 ///
-/// A no-op for network browsing (only the app's own in-world routes are its page
+/// A no-op for network browsing (only the runtime's own in-world routes are its page
 /// views) and without an analytics observer listening.
 pub(crate) async fn record_page_view(
 	entity: &AsyncEntity,

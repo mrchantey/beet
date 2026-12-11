@@ -29,8 +29,8 @@ where
 	}
 
 	/// The terraform address of this resource, in the format
-	/// `resource_type.label_name` ie `aws_s3_bucket.my_app__dev__app`. The form
-	/// `tofu apply -target` takes, see [`Config::add_layer_resource`].
+	/// `resource_type.label_name` ie `aws_s3_bucket.beetmania__prod__package`.
+	/// The form `tofu apply -target` takes, see [`Config::add_layer_resource`].
 	pub fn address(&self) -> String {
 		format!("{}.{}", self.resource.resource_type(), self.ident.label)
 	}
@@ -51,8 +51,8 @@ where
 /// All the components used to construct various resource identifiers.
 #[derive(Debug, Clone, Get)]
 pub struct Ident {
-	app_name: SmolStr,
-	stage: SmolStr,
+	name: StackName,
+	stage: StageName,
 	/// kebab-case identifier for a resource,
 	/// preferred by providers
 	/// ie:
@@ -68,27 +68,25 @@ pub struct Ident {
 
 impl Ident {
 	pub fn new(
-		app_name: impl Into<SmolStr>,
-		stage: impl Into<SmolStr>,
+		name: StackName,
+		stage: StageName,
 		label_suffix: impl Into<SmolStr>,
 	) -> Self {
-		let app_name = app_name.into();
-		let stage = stage.into();
 		let label_suffix = label_suffix.into();
-
-		let label = [&app_name, &stage, &label_suffix]
+		let parts = [name.as_str(), stage.as_str(), label_suffix.as_str()];
+		let label = parts
 			.iter()
 			.map(|part| part.to_snake_case())
 			.collect::<Vec<_>>()
 			.join("__");
-		let primary_identifier = [&app_name, &stage, &label_suffix]
+		let primary_identifier = parts
 			.iter()
 			.map(|part| part.to_kebab_case())
 			.collect::<Vec<_>>()
 			.join("--")
 			.into();
 		Self {
-			app_name,
+			name,
 			stage,
 			label,
 			primary_identifier,

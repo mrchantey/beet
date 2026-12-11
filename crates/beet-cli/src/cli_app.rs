@@ -1,7 +1,7 @@
-//! [`CliApp`]: the one app body every launch of the `beet` binary runs.
+//! [`CliApp`]: the one `App` every launch of the `beet` binary runs.
 use beet::prelude::*;
 
-/// The `beet` binary's app, whatever drives it: the trusted defaults
+/// The `beet` binary's `App`, whatever drives it: the trusted defaults
 /// ([`BeetPlugins`]), what only this binary supplies (its dev commands, its
 /// own compiled feature surface, the windowed render path's window
 /// lifecycle), and the driver a launch names.
@@ -13,7 +13,7 @@ use beet::prelude::*;
 pub struct CliApp;
 
 impl CliApp {
-	/// The app every launch of this binary builds, driven by `driver`.
+	/// The `App` every launch of this binary builds, driven by `driver`.
 	pub fn new<M>(driver: impl beet::exports::bevy::app::Plugins<M>) -> App {
 		let mut app = App::new();
 		app.add_plugins((BeetPlugins, cli_plugins, driver));

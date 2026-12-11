@@ -102,7 +102,7 @@ mod test {
 				.id();
 			world
 				.entity_mut(root)
-				.insert(Document::new(value!({ "done": done })));
+				.insert(Record::inline(value!({ "done": done })));
 			// settle the doc sync
 			world.update_local();
 			test_ext::render_world(&mut world, root)
@@ -143,15 +143,15 @@ mod test {
 			.id();
 		app.world_mut()
 			.entity_mut(root)
-			.insert(Document::new(value!({ "done": false })));
+			.insert(Record::inline(value!({ "done": false })));
 		app.update();
 
 		let (window, input) = test_ext::focus_element(&mut app, "input");
 		let done = |app: &App| {
 			app.world()
-				.get::<Document>(root)
+				.get::<Record>(root)
 				.unwrap()
-				.get_field::<bool>(&[FieldSegment::key("done")])
+				.read_field::<bool>(&[FieldSegment::key("done")])
 				.unwrap()
 		};
 		// a click checks it

@@ -166,7 +166,7 @@ impl SecretsExport {
 	) -> Result<SecretsDocument> {
 		let mut document = SecretsDocument::new(media_type);
 		document.origin = Some(SecretsOrigin {
-			app: stack.app_name().clone(),
+			app: stack.name().clone().into(),
 			stage: stack.stage().clone(),
 			region: store.region(),
 			provider: store.id().into(),
@@ -293,7 +293,7 @@ pub(crate) mod tests {
 		let export = world.spawn_empty().id();
 		let root = world
 			.spawn((
-				Stack::new("mail").with_stage(StageName::PROD),
+				Stack::new(stack_name!("mail")).with_stage(StageName::PROD),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("store.toml")),
@@ -505,7 +505,7 @@ pub(crate) mod tests {
 		let mut world = infra_world();
 		let root = world
 			.spawn((
-				Stack::new("mail").with_stage(StageName::DEV),
+				Stack::new(stack_name!("mail")).with_stage(StageName::DEV),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("store.toml")),

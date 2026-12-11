@@ -18,24 +18,24 @@ impl WorldRead {
 	/// when neither the document nor the field is there.
 	///
 	/// Resolved exactly as a widget's binding is: the nearest ancestor
-	/// [`Document`], with any [`DocumentScope`] between them prefixed onto
+	/// [`Record`], with any [`FieldScope`] between them prefixed onto
 	/// `path`. So a script reads the field its own markup names, without ever
 	/// naming a document.
 	///
 	/// # Errors
-	/// Errors when the config excludes [`Document`].
+	/// Errors when the config excludes [`Record`].
 	pub fn get_field(
 		world: &mut World,
 		subject: Entity,
 		path: &str,
 		config: &ScriptConfig,
 	) -> Result<Option<Value>> {
-		config.assert_readable(&ComponentIdent::document(world)?)?;
+		config.assert_readable(&ComponentIdent::record(world)?)?;
 		// `error_on_missing` so an absent field answers `undefined` rather than
 		// the seed a default policy would hand back, matching `get`.
 		let field = FieldRef::new(FieldPath::parse(path)).error_on_missing();
 		world
-			.with_state::<DocumentQuery, _>(|mut docs| {
+			.with_state::<RecordQuery, _>(|mut docs| {
 				docs.field_value(subject, &field)
 			})
 			.ok()

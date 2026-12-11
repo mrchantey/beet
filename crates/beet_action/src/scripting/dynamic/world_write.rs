@@ -17,13 +17,13 @@ impl WorldWrite {
 	/// Write `value` at `path` in the document `subject` is bound to.
 	///
 	/// The write twin of [`WorldRead::get_field`]: the same ancestor-document
-	/// walk and the same [`DocumentScope`] prefix, so the document sync fans the
+	/// walk and the same [`FieldScope`] prefix, so the document sync fans the
 	/// change out to every widget bound to that field. A document or field that
 	/// is not there yet is created, which is what makes a first click on a
 	/// freshly loaded page land.
 	///
 	/// # Errors
-	/// Errors when the config excludes [`Document`], or when the path names a
+	/// Errors when the config excludes [`Record`], or when the path names a
 	/// field the document's shape cannot hold.
 	pub fn set_field(
 		world: &mut World,
@@ -32,10 +32,10 @@ impl WorldWrite {
 		value: Value,
 		config: &ScriptConfig,
 	) -> Result {
-		config.assert_writable(&ComponentIdent::document(world)?)?;
+		config.assert_writable(&ComponentIdent::record(world)?)?;
 		let field =
 			FieldRef::new(FieldPath::parse(path)).with_init(value.clone());
-		world.with_state::<DocumentQuery, _>(|mut docs| {
+		world.with_state::<RecordQuery, _>(|mut docs| {
 			docs.with_field(subject, &field, |slot| *slot = value)
 		})
 	}

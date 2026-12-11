@@ -129,14 +129,14 @@ async fn serve_ssh_tui(
 	Ok(())
 }
 
-/// Per-connection behavior for the [`SshTuiServer`], added once by the app: spins
+/// Per-connection behavior for the [`SshTuiServer`], added once by the runtime: spins
 /// up a surface per connection, drains each surface's frame to its client, and
 /// closes a session on ctrl+c.
 ///
 /// The server component boots the listener; this plugin provides
 /// the connection lifecycle, mirroring how [`TuiServer`] pairs with the live
 /// plugins ([`CharcellTuiPlugin`], [`NavigatorPlugin`], [`PageHostPlugin`]), which
-/// an SSH-TUI app must also add.
+/// an SSH-TUI runtime must also add.
 #[derive(Default)]
 pub struct SshTuiPlugin;
 
@@ -591,7 +591,7 @@ mod test {
 	/// Drive `app` for `frames`, yielding to the host between each.
 	///
 	/// The boot call a caller makes never resolves (a long-running server parks
-	/// it), so a boot test drives the app instead of awaiting. It yields for the
+	/// it), so a boot test drives the `App` instead of awaiting. It yields for the
 	/// same reason [`drive_until`] does: a bridged request deferred by the tick
 	/// depth cap only runs on a later frame.
 	async fn drive_frames(app: &mut App, frames: usize) {
@@ -601,7 +601,7 @@ mod test {
 		}
 	}
 
-	/// Drive the app until `connection`'s frame contains `needle`.
+	/// Drive the `App` until `connection`'s frame contains `needle`.
 	///
 	/// Yields to the host between frames rather than spinning: a bridged
 	/// request skipped by `tick_bridge_executor`'s depth cap (which a loaded
@@ -834,7 +834,7 @@ mod test {
 	/// despawns it the moment the client's channel closes, which a port scanner
 	/// (or anyone who ctrl-c's a slow first paint) does inside one frame; the
 	/// deferred surface insert then applied to a despawned entity and raised
-	/// through the app's error handler, ie a panic on the server's world thread,
+	/// through the world's error handler, ie a panic on the server's world thread,
 	/// once per vanished client. Found by the stress harness at the bottom of this
 	/// file, ~500 times per 2000-session run.
 	#[beet_core::test]
@@ -1140,9 +1140,9 @@ mod test {
 	// The plain `ssh_tui_app` above omits `CharcellTuiPlugin`, so it has no
 	// input pipeline (no `pointer_input`, disclosure observers, or
 	// `sync_sidebar_breakpoint`) and its multi-session tests drive navigation
-	// directly. The harness below adds the full live-TUI stack the real
-	// `beet --entry=site serve --server=ssh` runs and drives real SGR mouse bytes across
-	// two concurrent sessions, so cross-session state leaks are actually
+	// directly. The harness below adds the full live-TUI stack the real `beet
+	// --entry=site serve --server=ssh` runs and drives real SGR mouse bytes
+	// across two concurrent sessions, so cross-session state leaks are actually
 	// exercised.
 	// ================================================================
 
@@ -1156,10 +1156,11 @@ mod test {
 		format!("\x1b[<{b};{};{}{m}", col + 1, row + 1).into_bytes()
 	}
 
-	/// The live-TUI stack the real `beet --entry=site serve --server=ssh` runs, including
-	/// the input pipeline the plain [`ssh_tui_app`] omits: [`CharcellTuiPlugin`]
-	/// brings `pointer_input`/`scroll_input`, the disclosure observers, and
-	/// `sync_sidebar_breakpoint`, so concurrent SGR input is exercised.
+	/// The live-TUI stack the real `beet --entry=site serve --server=ssh` runs,
+	/// including the input pipeline the plain [`ssh_tui_app`] omits:
+	/// [`CharcellTuiPlugin`] brings `pointer_input`/`scroll_input`, the
+	/// disclosure observers, and `sync_sidebar_breakpoint`, so concurrent SGR
+	/// input is exercised.
 	fn ssh_tui_live_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
@@ -1289,7 +1290,7 @@ mod test {
 	}
 
 	/// Drive an SGR left-click (hover, press, release) at `cell` on `surface`'s
-	/// channel, stepping the app after each so the input pipeline consumes it.
+	/// channel, stepping the `App` after each so the input pipeline consumes it.
 	fn click_at(app: &mut App, surface: Entity, cell: IVec2) {
 		let (col, row) = (cell.x as u32, cell.y as u32);
 		for seq in [
@@ -1349,7 +1350,7 @@ mod test {
 	/// deploy's multi-tenant check asserting independent per-session counts.
 	/// Driven through the full input pipeline (SGR bytes, hit-test, then the
 	/// `bx:onclick` script's own round trips through the world bridge) over the
-	/// real shared-content Portal structure: the `bx:scope`/`$doc:count` reactive
+	/// real shared-content Portal structure: the `bx:scope`/`$record:count` reactive
 	/// document is parsed fresh per session, so each binds its own.
 	#[cfg(all(feature = "scene", feature = "scripting"))]
 	#[beet_core::test]
@@ -1359,7 +1360,7 @@ mod test {
 		store
 			.insert(
 				&fwd_path!("counter.bsx"),
-				r#"<article bx:scope="counter"><p>You have clicked {$doc:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#
+				r#"<article bx:scope="counter"><p>You have clicked {$record:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#
 					.to_string(),
 			)
 			.await
@@ -1684,7 +1685,7 @@ mod test {
 			}
 
 			driver.stats.set(stats);
-			// the run is done, so let the client thread's app exit.
+			// the run is done, so let the client thread's `App` exit.
 			if stats.finished >= STRESS_SESSIONS {
 				commands.write_message(AppExit::Success);
 			}

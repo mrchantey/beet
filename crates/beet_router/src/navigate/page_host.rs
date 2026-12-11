@@ -108,7 +108,8 @@ fn page_viewport_style() -> impl Bundle {
 	]
 }
 
-/// Marks an app that paints live navigator pages into [`PageHost::bundle`] surfaces.
+/// Marks an `App` that paints live navigator pages into [`PageHost::bundle`]
+/// surfaces.
 ///
 /// Pairs with [`CharcellPlugin`] + [`RealtimeParsePlugin`] (the repaint loop) and
 /// [`NavigatorPlugin`] (which navigates). The page-to-surface binding is direct (a
@@ -392,7 +393,7 @@ mod test {
 		app.add_plugins((
 			MinimalPlugins,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			RealtimeParsePlugin,
 			PageHostPlugin,
@@ -472,7 +473,7 @@ mod test {
 			.run_async_local(move |entity| Navigator::navigate_to(entity, url));
 	}
 
-	/// Drive the app until the host frame contains `needle`, returning the frame.
+	/// Drive the `App` until the host frame contains `needle`, returning the frame.
 	///
 	/// Yields to the host between frames rather than spinning: a bridged
 	/// request skipped by `tick_bridge_executor`'s depth cap (which a loaded

@@ -373,7 +373,7 @@ mod test {
 			),
 		] {
 			let mut world =
-				(TemplatePlugin, DocumentPlugin, ParsePlugin).into_world();
+				(TemplatePlugin, RecordPlugin, ParsePlugin).into_world();
 			let root = world.spawn_empty().id();
 			ParseContext::new(
 				&mut world.entity_mut(root),

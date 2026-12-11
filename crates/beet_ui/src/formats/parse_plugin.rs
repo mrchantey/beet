@@ -16,8 +16,8 @@
 //! schedule order. A request/response server or a one-shot render must not
 //! repaint every frame: doing so re-scans every parsed tree still resident in
 //! the world on every tick, so latency climbs as routes accumulate their cached
-//! trees. Only a realtime app driven by the main loop wants per-frame repaint,
-//! and it opts in with [`RealtimeParsePlugin`].
+//! trees. Only a realtime runtime driven by the main loop wants per-frame
+//! repaint, and it opts in with [`RealtimeParsePlugin`].
 use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "scene")]
@@ -27,12 +27,12 @@ use beet_scene::prelude::*;
 /// on-demand runs.
 ///
 /// Does not add the schedule to the main schedule order, see the module docs.
-/// Realtime apps add [`RealtimeParsePlugin`] for per-frame repaint.
+/// A realtime runtime adds [`RealtimeParsePlugin`] for per-frame repaint.
 #[derive(Default)]
 pub struct ParsePlugin;
 
 impl ParsePlugin {
-	/// The base formats, declaring [`DocMeta`], for a caller with no app, ie a
+	/// The base formats, declaring [`DocMeta`], for a caller with no `App`, ie a
 	/// test reading frontmatter.
 	#[cfg(feature = "scene")]
 	pub fn parsers() -> DocParsers {
@@ -67,7 +67,7 @@ impl Plugin for ParsePlugin {
 	}
 }
 
-/// Opt-in plugin for realtime apps driven by the main loop: runs the
+/// Opt-in plugin for a realtime runtime driven by the main loop: runs the
 /// [`PostParseTree`] pipeline after every [`Update`] so style changes and
 /// document mutations repaint each frame.
 ///
@@ -109,7 +109,7 @@ mod test {
 		in_main_order(&app).xpect_false();
 	}
 
-	/// Realtime apps opt into per-frame repaint.
+	/// A realtime runtime opts into per-frame repaint.
 	#[beet_core::test]
 	fn realtime_plugin_runs_after_update() {
 		let mut app = App::new();
@@ -233,14 +233,14 @@ mod test {
 	fn mdx_embeds_bsx() {
 		let (mut world, entity) = parse(&MediaBytes::new_str(
 			MediaType::Mdx,
-			"# Hi {$doc:name}\n\n<section bx:scope=\"user\" {Name(\"Card\")}><p>a</p></section>",
+			"# Hi {$record:name}\n\n<section bx:scope=\"user\" {Name(\"Card\")}><p>a</p></section>",
 		));
 		let children = world.get::<Children>(entity).unwrap().to_vec();
 		tag(&world, children[0]).xpect_eq("h1");
 		tag(&world, children[1]).xpect_eq("section");
 		world
 			.entity(children[1])
-			.contains::<DocumentScope>()
+			.contains::<FieldScope>()
 			.xpect_true();
 		world.query::<&FieldRef>().iter(&world).count().xpect_eq(1);
 	}
@@ -374,7 +374,7 @@ mod test {
 	fn names_every_stored_type_apart() {
 		beet_core::testing::test_ext::def_ids_apart((
 			AsyncPlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			RealtimeParsePlugin,
 			RenderPlugin,
 			material::MaterialStylePlugin,

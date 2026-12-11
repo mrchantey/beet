@@ -1,0 +1,5 @@
+<main>
+	<h1>Counters</h1>
+	<Instance document="Counter.bsx" props={{label:"beets"}}/>
+	<Instance document="Counter.bsx" props={{label:"carrots"}}/>
+</main>

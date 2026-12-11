@@ -30,7 +30,7 @@ fn editor_world() -> World {
 	(
 		CorePlugin,
 		TemplatePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		BsxDefaultsPlugin,
 		FormPlugin,
 		CharcellPlugin,
@@ -117,7 +117,7 @@ async fn editor_of(
 		.entity_mut(editor)
 		.insert(SceneTarget::document(PAGE_PATH));
 	settle(&mut world).await;
-	let host = world.get::<DocRef>(editor).unwrap().document();
+	let host = world.get::<RecordRef>(editor).unwrap().record();
 	(world, host)
 }
 
@@ -141,7 +141,7 @@ pub(super) async fn settle(world: &mut World) {
 /// The key of the page's entity `tag`, or its text node where `tag` is
 /// quoted.
 pub(super) fn key(world: &World, host: Entity, label: &str) -> EntityKey {
-	let scene = &world.get::<Document>(host).unwrap().0;
+	let scene = &world.get::<Record>(host).unwrap().value;
 	let entities = SceneEntities::of(scene).unwrap();
 	entities
 		.keys()
@@ -259,6 +259,6 @@ pub(super) fn edit(
 	host: Entity,
 	func: impl FnOnce(&mut Value),
 ) {
-	func(&mut world.get_mut::<Document>(host).unwrap().0);
+	func(&mut world.get_mut::<Record>(host).unwrap().value);
 	settle_world(world);
 }

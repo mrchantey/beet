@@ -797,14 +797,14 @@ mod tests {
 	/// stretch` filling the container, not just the content), `min-height: 100vh`
 	/// plus the container's `flex-grow` pins the footer to the bottom row, and the
 	/// container's row stretches the sidebar to full height so its right divider
-	/// runs the whole rail. Regression for the terminal app rendering
+	/// runs the whole rail. Regression for the terminal surface rendering
 	/// content-sized: a short header, a content-height sidebar border.
 	#[beet_core::test]
 	fn page_chrome_fills_viewport() {
 		use crate::prelude::*;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -861,7 +861,7 @@ mod tests {
 		use crate::prelude::*;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -931,7 +931,7 @@ mod tests {
 		use crate::prelude::*;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)

@@ -18,8 +18,8 @@ use beet_core::prelude::*;
 ///
 /// `login` signs the declared account in through its client (public unless
 /// the account names a `client`) and writes the session to the account's
-/// `secret` through its store, into its record when the launch loaded it
-/// from a document; a store that refuses (a first login, whose record the
+/// `secret` through its [`SessionStore`], this machine's per-user store for
+/// `session_store="User"`; a store that refuses (a first login, whose record the
 /// environment never held) has it answered instead, to seal with
 /// `beet secrets/set <secret> --role=env_var`.
 ///
@@ -57,8 +57,12 @@ pub fn AtprotoClientRoutes() -> impl Bundle {
 #[action(route = "login/:account")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn AtprotoLogin(cx: ActionContext<Request>) -> Result<Response> {
-	let account = account_param(&cx.input)?;
+pub async fn AtprotoLogin(
+	/// The declared account, by handle or did, ie `beetmania.beet.org`.
+	#[param]
+	account: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
 	let declared = DeclaredAccount::of(&cx.caller, &account).await?;
 	let Some(secret) = declared.secret.clone() else {
 		bevybail!(
@@ -72,7 +76,7 @@ pub async fn AtprotoLogin(cx: ActionContext<Request>) -> Result<Response> {
 	};
 	let session = login.login(cx.caller.world()).await?.to_secret()?;
 	match declared
-		.store
+		.session_store
 		.overwrite(
 			&SecretRef::new(secret.clone()),
 			&session,
@@ -83,14 +87,14 @@ pub async fn AtprotoLogin(cx: ActionContext<Request>) -> Result<Response> {
 	{
 		Ok(()) => Response::ok_text(format!(
 			"signed in {account}, the session kept in {}",
-			declared.store.describe()
+			declared.session_store.describe()
 		))
 		.xok(),
 		Err(err) => {
 			warn!(
 				"{} would not keep the session ({err}), so it is printed: \
 				 seal it with `beet secrets/set {secret} --role=env_var`",
-				declared.store.describe()
+				declared.session_store.describe()
 			);
 			Response::ok_text(session).xok()
 		}
@@ -106,8 +110,12 @@ pub async fn AtprotoLogin(cx: ActionContext<Request>) -> Result<Response> {
 #[action(route = "client-key/:account")]
 #[derive(Component, Reflect)]
 #[reflect(Component)]
-pub async fn AtprotoClientKey(cx: ActionContext<Request>) -> Result<Response> {
-	let account = account_param(&cx.input)?;
+pub async fn AtprotoClientKey(
+	/// The declared account, by handle or did, ie `beetmania.beet.org`.
+	#[param]
+	account: SmolStr,
+	cx: ActionContext<Request>,
+) -> Result<Response> {
 	let declared = DeclaredAccount::of(&cx.caller, &account).await?;
 	let Some(client_key) = declared.client_key.clone() else {
 		bevybail!(
@@ -234,17 +242,29 @@ struct DeclaredAccount {
 	secret: Option<SmolStr>,
 	site: Option<SmolStr>,
 	client_key: Option<SmolStr>,
+	/// The store the client key is read from: the nearest.
 	store: SecretStore,
+	/// The store the session is kept in, see [`SessionStore`].
+	#[cfg_attr(
+		not(all(feature = "server", not(target_arch = "wasm32"))),
+		expect(dead_code)
+	)]
+	session_store: SecretStore,
 }
 
 impl DeclaredAccount {
-	fn new(account: &AtprotoAccount, store: SecretStore) -> Self {
+	fn new(
+		accounts: &AtprotoAccountQuery,
+		entity: Entity,
+		account: &AtprotoAccount,
+	) -> Self {
 		Self {
 			display_name: account.display_name().clone(),
 			secret: account.secret().clone(),
 			site: account.client().clone(),
 			client_key: account.client_key().clone(),
-			store,
+			store: accounts.store(entity),
+			session_store: accounts.session_store(entity, account),
 		}
 	}
 
@@ -287,20 +307,6 @@ async fn package_store(caller: &AsyncEntity) -> Result<BlobStore> {
 		.await?
 }
 
-/// The account a verb names, ie `atproto/login beetmania.beet.org`.
-fn account_param(request: &Request) -> Result<SmolStr> {
-	request
-		.get_param("account")
-		.map(str::trim)
-		.filter(|account| !account.is_empty())
-		.map(SmolStr::new)
-		.ok_or_else(|| {
-			bevyhow!(
-				"an account is required, ie `atproto/login beetmania.beet.org`"
-			)
-		})
-}
-
 impl DeclaredAccount {
 	/// The declared account known by `account`.
 	async fn of(
@@ -312,7 +318,7 @@ impl DeclaredAccount {
 			.world()
 			.with_state::<AtprotoAccountQuery, _>(move |accounts| {
 				let (entity, declared) = accounts.by_handle(&account)?;
-				DeclaredAccount::new(declared, accounts.store(entity)).xok()
+				DeclaredAccount::new(&accounts, entity, declared).xok()
 			})
 			.await
 	}
@@ -340,7 +346,7 @@ impl DeclaredAccount {
 						 confidential clients: a site serves one"
 					);
 				}
-				DeclaredAccount::new(first, accounts.store(entity)).xok()
+				DeclaredAccount::new(&accounts, entity, first).xok()
 			})
 			.await
 	}
@@ -366,7 +372,7 @@ mod test {
 				entity
 					.call::<Request, Response>(
 						Request::get("/")
-							.with_param("account", "a.example.com"),
+							.with_capture("account", "a.example.com"),
 					)
 					.await
 			})

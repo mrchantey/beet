@@ -14,7 +14,7 @@ mod commands;
 #[cfg(all(not(target_arch = "wasm32"), feature = "winit"))]
 mod render;
 
-// the one app body every launch of the binary runs
+// the one `App` every launch of the binary runs
 mod cli_app;
 
 // the Cloudflare Worker entry: a wasm `#[event(fetch)]` that loads the entry from

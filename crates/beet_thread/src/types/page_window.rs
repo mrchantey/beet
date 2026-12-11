@@ -390,7 +390,7 @@ pub(crate) mod page_test {
 		)
 	}
 
-	/// The served stack over the page routes, with no page open: the app,
+	/// The served stack over the page routes, with no page open: the `App`,
 	/// its router and the store holding the templates and threads.
 	pub async fn pages() -> (App, Entity, BlobStore) {
 		let routes = [

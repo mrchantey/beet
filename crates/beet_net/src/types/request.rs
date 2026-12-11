@@ -408,6 +408,16 @@ impl Request {
 		self
 	}
 
+	/// Captures `path` under `name`, as a route's `:name` or `*name`
+	/// pattern does when it matches: how a test calls a verb the way the
+	/// router does.
+	pub fn with_capture(mut self, name: &str, path: &str) -> Self {
+		let mut captures = self.parts.captures().clone();
+		captures.push(name, path.split('/').map(SmolStr::new));
+		self.parts.set_captures(captures);
+		self
+	}
+
 	/// Appends the bare `key`, a flag.
 	pub fn with_flag(mut self, key: &str) -> Self {
 		self.parts.insert_flag(key);

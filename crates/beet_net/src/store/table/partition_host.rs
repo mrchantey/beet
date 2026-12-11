@@ -125,11 +125,20 @@ impl PartitionHost {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bevy::tasks::futures_lite::future;
 
-	/// A host whose one action reads `count` through its scope, waits
-	/// `wait_ms`, then writes it plus one with no precondition, answering the
+	/// Give way to whatever else is running `count` times: a wait a handler
+	/// may hold on every target, a browser's timer not being [`Send`].
+	async fn turns(count: usize) {
+		for _ in 0..count {
+			async_ext::yield_now().await;
+		}
+	}
+
+	/// A host whose one action reads `count` through its scope, waits `wait`
+	/// [`turns`], then writes it plus one with no precondition, answering the
 	/// count it wrote, and a store reaching the host through its wire.
-	async fn counting(name: &str, wait_ms: u64) -> TableStore {
+	async fn counting(name: &str, wait: usize) -> TableStore {
 		let host = PartitionHost::memory(name);
 		host.handler_cell()
 			.set(PartitionHandler::new(move |request: Request| async move {
@@ -137,11 +146,7 @@ mod test {
 					.store()
 					.table::<table_test::NamedRow>();
 				let count = rows.get("count").await?.map_or(0, |row| row.value);
-				// a wasm timer is not `Send`
-				beet_core::exports::SendWrapper::new(Box::pin(
-					time_ext::sleep_millis(wait_ms),
-				))
-				.await;
+				turns(wait).await;
 				rows.put(table_test::NamedRow::new("count", count + 1))
 					.await?;
 				Response::ok_text((count + 1).to_string()).xok()
@@ -192,17 +197,14 @@ mod test {
 	async fn wire_waits_for_an_action() {
 		let store = counting("waiting-host", 200).await;
 		let write = async {
-			time_ext::sleep_millis(50).await;
+			turns(50).await;
 			store
 				.table::<table_test::NamedRow>()
 				.put(table_test::NamedRow::new("count", 100))
 				.await
 		};
-		let (action, write) = beet_core::exports::futures_lite::future::zip(
-			store.call(Request::post("/count")),
-			write,
-		)
-		.await;
+		let (action, write) =
+			future::zip(store.call(Request::post("/count")), write).await;
 		action.unwrap();
 		write.unwrap();
 		count(&store).await.xpect_eq(100);

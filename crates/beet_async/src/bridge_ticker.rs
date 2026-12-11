@@ -10,9 +10,9 @@
 //!
 //! ## Why the hook resolves per world
 //!
-//! Ticking is re-entrant by design: a ticked task may drive another app, whose
-//! sync point ticks again so *its* bridged requests can poll while *its* world
-//! is published. That nesting is structural and shallow.
+//! Ticking is re-entrant by design: a ticked task may drive another `App`,
+//! whose sync point ticks again so *its* bridged requests can poll while *its*
+//! world is published. That nesting is structural and shallow.
 //!
 //! Resolving the executor from the world being driven is what keeps it that
 //! way. One executor shared across every world would have each nesting level

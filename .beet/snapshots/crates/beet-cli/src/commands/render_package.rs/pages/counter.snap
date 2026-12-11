@@ -1,0 +1,20 @@
+  三 Ｂｅｅｔｍａｎｉａ                      Recipes     Guides     Almanac
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｔｈｅ　ｂｅｅｔ　ｃｏｕｎｔｅｒ
+
+     Count the beets you eat today, and check the moderation guide before
+     the number gets silly. This page composes the site's own Card.bsx and
+     changes a document field from a one-line event script, no rust
+     required.
+
+
+       Ｔｏｄａｙ
+
+       Beets eaten today: 0
+
+         Ate one     Put one back
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

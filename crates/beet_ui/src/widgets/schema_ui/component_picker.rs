@@ -149,7 +149,7 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(SceneEntities::scene([(
+			.insert(Record::inline(SceneEntities::scene([(
 				0,
 				Map::new([(NAME, "a")]),
 			)])));

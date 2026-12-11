@@ -55,9 +55,9 @@ impl ArgvPassthrough {
 /// `Startup`: resolve the package store and load the entry, all on the async
 /// runtime so the compile, the record reads and every fetch go through the
 /// one store and PDS without ever blocking the runtime (which is
-/// single-threaded on wasm). The app loop drives the task; its build fires
+/// single-threaded on wasm). The runtime loop drives the task; its build fires
 /// `Ready` on the root, where the `CallOnReady` verb fans the process request
-/// out to the entry's servers. The app then stays alive until something
+/// out to the entry's servers. The process then stays alive until something
 /// writes `AppExit`, so nothing is held by hand here. A failed resolve or load
 /// logs and exits with an error rather than panicking. Target-agnostic: every
 /// runtime loads the same way, differing only in how

@@ -34,11 +34,11 @@
 //! `world.get_field`/`world.set_field` (and the `world.entity(id)` forms) address
 //! a *document field* rather than a component, resolving the way a widget's
 //! binding does: the subject entity's nearest ancestor
-//! [`Document`](beet_core::prelude::Document), prefixed by any
-//! [`DocumentScope`](beet_core::prelude::DocumentScope) between them. So a
+//! [`Record`](beet_core::prelude::Record), prefixed by any
+//! [`FieldScope`](beet_core::prelude::FieldScope) between them. So a
 //! `bx:on<event>` script writes the field its own markup names without ever naming
 //! a document, and the change fans out to every widget bound to it. Reach is
-//! checked against `Document` itself, so a config narrowing components narrows
+//! checked against `Record` itself, so a config narrowing components narrows
 //! the helpers with it.
 //!
 //! `with_field(path, func)` is the pair composed: read, apply `func`, write

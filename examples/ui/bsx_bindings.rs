@@ -1,7 +1,7 @@
-//! Proves the document-binding path: a `.bsx` file whose text holds `$doc:field`
-//! bindings is loaded under a [`Document`], and each binding resolves to the
+//! Proves the document-binding path: a `.bsx` file whose text holds `$record:field`
+//! bindings is loaded under a [`Record`], and each binding resolves to the
 //! document's live value. `bx:scope="user"` prefixes the descendant fields, so
-//! `$doc:name` reads `user.name`; `$doc:unread=0` seeds a default when the field
+//! `$record:name` reads `user.name`; `$record:unread=0` seeds a default when the field
 //! is absent. This is the same reactive substrate the website uses.
 //!
 //! ```sh
@@ -16,12 +16,12 @@ fn main() {
 	let mut world = world_ext::ui_world();
 
 	// 1. A document holds the state the markup binds to. `unread` is omitted so
-	// the `$doc:unread=0` binding seeds its default.
+	// the `$record:unread=0` binding seeds its default.
 	let doc = world
-		.spawn(Document::new(value!({ "user": { "name": "Ada" } })))
+		.spawn(Record::inline(value!({ "user": { "name": "Ada" } })))
 		.id();
 
-	// 2. Load the `.bsx` under the document, so its `$doc:field` bindings link
+	// 2. Load the `.bsx` under the document, so its `$record:field` bindings link
 	// to the document before the tree is built.
 	let container = {
 		let bytes = MediaBytes::new_bsx(GREETING_BSX);
@@ -49,9 +49,9 @@ fn main() {
 	// 5. The seed wrote `user.unread = 0` back into the document.
 	let seeded = world
 		.entity(doc)
-		.get::<Document>()
+		.get::<Record>()
 		.unwrap()
-		.get_field::<i64>(&[
+		.read_field::<i64>(&[
 			FieldSegment::key("user"),
 			FieldSegment::key("unread"),
 		])

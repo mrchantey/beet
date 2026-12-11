@@ -1,7 +1,7 @@
 //! Documents through a [`BlobStore`], and the by-*location* half of schema
 //! resolution.
 //!
-//! A state document may name its schema by pointing at another document
+//! A data document may name its schema by pointing at another document
 //! ([`SchemaRef::Document`]), resolved in the naming document's own package
 //! ([`PackageFilesQuery`]). The index that answers such a
 //! reference is [`SchemaRegistry`]'s by-location one, which sits beside the
@@ -54,7 +54,7 @@ pub(crate) fn located_schemas_may_be_readable(
 /// Read the schema document each [`SchemaRef::Document`] names out of the
 /// naming document's own package, into [`SchemaRegistry`]'s by-location index.
 ///
-/// Lazy by decision, as `DocRef` resolution is: a document legitimately arrives
+/// Lazy by decision, as `RecordRef` resolution is: a document legitimately arrives
 /// before the store that answers it, so finding no ancestor store is not an
 /// error, it leaves the arm loading until one arrives. Once the schema lands,
 /// the read backstop tightens the invariant on the document that named it. A
@@ -142,7 +142,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// `{ label: String }`, the todo app's authored schema.
+	/// `{ label: String }`, the todo list's authored schema.
 	fn todo_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
 			name: Some("TodoItem".into()),
@@ -156,7 +156,7 @@ mod test {
 	}
 
 	/// A store holding `schema.json` (the schema document) and `todos.json`
-	/// (the state document naming it by location).
+	/// (the data document naming it by location).
 	async fn todo_store() -> BlobStore {
 		let store = BlobStore::temp();
 		store
@@ -194,7 +194,7 @@ mod test {
 	}
 
 	/// While the schema document is read the arm defers to a wildcard; after
-	/// it is, the state document validates against the schema it named.
+	/// it is, the data document validates against the schema it named.
 	#[beet_core::test]
 	async fn a_located_schema_resolves_after_it_arrives() {
 		let mut registry = SchemaRegistry::default();

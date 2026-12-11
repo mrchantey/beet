@@ -5,10 +5,10 @@ use crate::prelude::*;
 use bevy::ecs::schedule::SingleThreadedExecutor;
 use bevy::time::TimePlugin;
 
-/// Builds the test app for the given owned tests.
+/// Builds the test `App` for the given owned tests.
 ///
 /// std-shaped: `MinimalPlugins`' run-once-and-exit plus [`AppExitPlugin`]'s
-/// `process::exit`. The bare-metal build assembles its own app + runner +
+/// `process::exit`. The bare-metal build assembles its own `App` + runner +
 /// `AppExit`-to-semihosting consumer instead, reusing [`TestPlugin`] and
 /// [`tests_bundle`].
 #[cfg(feature = "testing")]
@@ -33,7 +33,7 @@ unsafe extern "C" {
 ///
 /// On wasm this is a no-op: `main` runs during module `init()`, and a wasm
 /// suite instead boots through the exported [`test_start`], the same
-/// awaited-async-start contract an app binary uses, so tests can await real
+/// awaited-async-start contract a runtime binary uses, so tests can await real
 /// timers, fetches and `postMessage` while the host holds the page open.
 #[cfg(feature = "testing")]
 pub fn test_main() {
@@ -43,7 +43,7 @@ pub fn test_main() {
 
 /// The wasm suite entry, emitted as an exported async `test_start` by the
 /// `test_main!` macro and awaited by the host (deno.ts, browser.js) exactly
-/// like an app binary's `start`: run the suite via [`App::run_async`], return
+/// like a runtime binary's `start`: run the suite via [`App::run_async`], return
 /// the exit code. The `test_` prefix avoids colliding with a `start` the lib
 /// under test may itself export.
 #[cfg(all(feature = "testing", target_arch = "wasm32"))]
@@ -77,7 +77,7 @@ pub fn libtest_runner(tests: &[&test::TestDescAndFn]) {
 
 /// Bevy plugin that sets up the test runner infrastructure.
 ///
-/// Public for hosts that assemble their own test app, ie a bare-metal
+/// Public for hosts that assemble their own test `App`, ie a bare-metal
 /// `testing_embedded` binary spawning a [`TestRunnerConfig`] beside a
 /// [`tests_bundle`] of its `linkme`-registered cases.
 #[derive(Default)]

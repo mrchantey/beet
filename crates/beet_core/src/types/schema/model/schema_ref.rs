@@ -25,7 +25,7 @@ use crate::prelude::*;
 ///
 /// [`AtField`](Self::AtField) says "my schema is the one described at this key",
 /// naming a field of the nearest enclosing struct value, exactly as
-/// [`DocumentPath::Ancestor`] names the nearest enclosing document. It is what
+/// [`RecordPath::Ancestor`] names the nearest enclosing document. It is what
 /// lets a self-describing pair be written in the schema language rather than
 /// hardcoded:
 ///

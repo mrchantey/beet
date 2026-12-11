@@ -154,6 +154,9 @@ struct Pushed {
 }
 
 impl MockPds {
+	/// The secret a test's session is kept in.
+	pub const SESSION: SecretRef = SecretRef::new_static("ATPROTO");
+
 	/// A mock hosting `did`, listening.
 	pub async fn spawn(did: Did) -> Self {
 		let mut accounts = HashMap::default();
@@ -326,10 +329,26 @@ impl MockPds {
 	/// [`pds`](Self::pds)'s provider itself, for a caller that needs the
 	/// `XrpcPds`.
 	pub fn xrpc(&self, session: &AtprotoSession) -> XrpcPds {
+		self.xrpc_in(session, SecretStore::new(MemorySecretStore::default()))
+	}
+
+	/// An `XrpcPds` of the account `session` signs in, through the mock,
+	/// its dids resolved by the mock, its session kept in a memory store
+	/// the test can read.
+	pub fn pds(&self, session: &AtprotoSession) -> (Pds, SecretStore) {
 		let store = SecretStore::new(MemorySecretStore::default());
-		let secret = SecretRef::new("ATPROTO");
+		(Pds::new(self.xrpc_in(session, store.clone())), store)
+	}
+
+	/// An `XrpcPds` of the account `session` signs in, its session written
+	/// to `store` as [`SESSION`](Self::SESSION) and read and rotated there.
+	pub fn xrpc_in(
+		&self,
+		session: &AtprotoSession,
+		store: SecretStore,
+	) -> XrpcPds {
 		async_ext::block_on(store.overwrite(
-			&secret,
+			&Self::SESSION,
 			&session.to_secret().unwrap(),
 			None,
 			None,
@@ -340,36 +359,8 @@ impl MockPds {
 			.with_resolver(self.resolver())
 			.with_auth(Some(AtprotoOAuth::new(
 				session.did.clone(),
-				StoredSecret::new(store, secret),
+				StoredSecret::new(store, Self::SESSION),
 			)))
-	}
-
-	/// An `XrpcPds` of the account `session` signs in, through the mock,
-	/// its dids resolved by the mock, its session kept in a memory store
-	/// the test can read.
-	pub fn pds(&self, session: &AtprotoSession) -> (Pds, SecretStore) {
-		let store = SecretStore::new(MemorySecretStore::default());
-		let secret = SecretRef::new("ATPROTO");
-		async_ext::block_on(store.overwrite(
-			&secret,
-			&session.to_secret().unwrap(),
-			None,
-			None,
-		))
-		.unwrap();
-		let auth = AtprotoOAuth::new(
-			session.did.clone(),
-			StoredSecret::new(store.clone(), secret),
-		);
-		(
-			Pds::new(
-				XrpcPds::new(session.did.clone())
-					.with_endpoint(&self.url)
-					.with_resolver(self.resolver())
-					.with_auth(Some(auth)),
-			),
-			store,
-		)
 	}
 }
 
@@ -1954,7 +1945,7 @@ mod test {
 		let kept = AtprotoSession::parse(
 			"ATPROTO",
 			&store
-				.get(&SecretRef::new("ATPROTO"))
+				.get(&MockPds::SESSION)
 				.await
 				.unwrap()
 				.unwrap()
@@ -1964,6 +1955,61 @@ mod test {
 		(kept.tokens().refresh_token() != Some(spent.as_str())).xpect_true();
 		mock.refresh_is_live(kept.tokens().refresh_token().unwrap())
 			.xpect_true();
+	}
+
+	/// A refresh rotates the session into this machine's per-user store,
+	/// and the source directory beside it is left as it was.
+	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn persists_a_refresh_outside_the_source() {
+		let source = TempDir::new().unwrap();
+		fs_ext::write(source.join("secrets.toml"), "# no sessions").unwrap();
+		let before = ReadDir::files(&*source).unwrap();
+		let (user_dir, user) = UserSecretStore::temp();
+		let store = SecretStore::new(user);
+		let mock = MockPds::spawn(did()).await;
+		let session = mock.login().await;
+		let pds = Pds::new(mock.xrpc_in(&session, store.clone()));
+		mock.expire_tokens();
+		pds.put_record(&collection(), note("a")).await.unwrap();
+		mock.seen().refreshes.xpect_eq(1);
+		let kept = store.get(&MockPds::SESSION).await.unwrap().unwrap();
+		AtprotoSession::parse("ATPROTO", kept.expose())
+			.unwrap()
+			.xpect_not_eq(session);
+		fs_ext::exists(user_dir.join("ATPROTO.age"))
+			.unwrap()
+			.xpect_true();
+		ReadDir::files(&*source).unwrap().xpect_eq(before);
+		fs_ext::read_to_string(source.join("secrets.toml"))
+			.unwrap()
+			.xpect_eq("# no sessions");
+	}
+
+	/// Two holders of one session in one per-user store, each holding a
+	/// copy the PDS has expired: one redeems the refresh token under the
+	/// store's lock, the other reads its rotation rather than redeeming the
+	/// spent token, and both write.
+	#[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	async fn two_holders_redeem_once() {
+		let (_user_dir, user) = UserSecretStore::temp();
+		let store = SecretStore::new(user);
+		let mock = MockPds::spawn(did()).await;
+		let session = mock.login().await;
+		let first = Pds::new(mock.xrpc_in(&session, store.clone()));
+		let second = Pds::new(mock.xrpc_in(&session, store.clone()));
+		first.put_record(&collection(), note("a")).await.unwrap();
+		second.put_record(&collection(), note("b")).await.unwrap();
+		mock.expire_tokens();
+		let (one, two) = futures_lite::future::zip(
+			first.put_record(&collection(), note("c")),
+			second.put_record(&collection(), note("d")),
+		)
+		.await;
+		one.unwrap();
+		two.unwrap();
+		mock.seen().refreshes.xpect_eq(1);
 	}
 
 	/// A rotated nonce is answered with the new one, and the call retried.

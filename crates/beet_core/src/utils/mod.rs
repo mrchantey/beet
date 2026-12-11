@@ -23,6 +23,8 @@ mod cli_args;
 /// Coalescing trigger for async write deduplication.
 mod coalescing_trigger;
 pub mod cross_log;
+/// Two sequences compared: the items they share in order, and a unified diff.
+pub mod diff_ext;
 pub mod digest_ext;
 /// Display formatting utilities.
 pub mod display_ext;

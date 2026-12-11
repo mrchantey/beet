@@ -115,6 +115,7 @@ mod test {
 		positions
 	}
 
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn a_built_entity_answers_where_it_was_written() {
 		positions(
@@ -129,6 +130,7 @@ mod test {
 	}
 
 	/// What a directive wrote stands where its host does.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn what_a_directive_wrote_answers_for_its_host() {
 		positions(
@@ -193,6 +195,7 @@ mod test {
 	}
 
 	/// Markup, as written from its opening to its close.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn markup_spans() {
 		for media_type in [MediaType::Bsx, MediaType::Html] {
@@ -219,11 +222,11 @@ mod test {
 			("0/b.0", "<b/>"),
 		]));
 		// what is written by key alone keeps its place
-		written(&MediaBytes::new_bsx("<a><b bx:ref=\"it\"/>{$doc:c}</a>"))
+		written(&MediaBytes::new_bsx("<a><b bx:ref=\"it\"/>{$record:c}</a>"))
 			.xpect_eq(pairs([
-				("0", "<a><b bx:ref=\"it\"/>{$doc:c}</a>"),
+				("0", "<a><b bx:ref=\"it\"/>{$record:c}</a>"),
 				("it", "<b bx:ref=\"it\"/>"),
-				("0/#text.0", "{$doc:c}"),
+				("0/#text.0", "{$record:c}"),
 			]));
 	}
 
@@ -277,6 +280,7 @@ mod test {
 	}
 
 	/// A body is what its document says, wherever it says it.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn whitespace_changes_no_body() {
 		let read = |markup: &str| {
@@ -305,6 +309,7 @@ mod test {
 
 	/// A document that does not parse or lower says where, in every format
 	/// that knows.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn an_error_names_its_place() {
 		// a value the grammar refuses, at the character it stopped at
@@ -382,6 +387,7 @@ mod test {
 	}
 
 	/// A value its type refuses names the entity it was written on.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn a_reflection_error_names_its_place() {
 		let world = ScenePlugin::world();

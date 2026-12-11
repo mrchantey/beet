@@ -69,9 +69,9 @@ pub fn ChatSentenceAgent(
 /// Action: on each user sentence, match the agent's prompt [`Sentence`] against its
 /// descendant candidate [`Sentence`]s and log the winner to the terminal. The
 /// runtime form of `hello_ml_chat`'s chooser; soft-fails while the [`Bert`] model
-/// streams in so an early keypress does not panic the app. The model is loaded
-/// eagerly (not deferred-gated like the load path) because the action is
-/// user-triggered, so the soft-fail covers a keypress before the asset settles.
+/// streams in so an early keypress does not panic the runtime. The model is
+/// loaded eagerly (not deferred-gated like the load path) because the action
+/// is user-triggered, so the soft-fail covers a keypress before the asset settles.
 fn chat_nearest_sentence(
 	cx: In<ActionContext>,
 	mut berts: ResMut<Assets<Bert>>,

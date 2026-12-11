@@ -350,7 +350,7 @@ mod test {
 
 	/// A minimal router bundle for the navigation tests: the [`Router`] dispatch
 	/// action plus the [`NavigateHandler`] middleware under test, and nothing
-	/// else. Unlike [`Router::with_defaults`], it wires no opinionated app routes, so
+	/// else. Unlike [`Router::with_defaults`], it wires no opinionated routes, so
 	/// the sibling/first-child ordering these tests assert is not perturbed.
 	fn nav_router() -> impl Bundle { (Router, NavigateHandler::default()) }
 

@@ -102,7 +102,7 @@ impl BrowserHost {
 		.await
 	}
 
-	/// Serve as [`serve`](Self::serve) does, `setup` building on the app
+	/// Serve as [`serve`](Self::serve) does, `setup` building on the `App`
 	/// after the router.
 	async fn serve_app(
 		store: impl BlobProvider + Component + Clone,

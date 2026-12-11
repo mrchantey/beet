@@ -1,9 +1,11 @@
 use crate::prelude::*;
 
-/// An infrastructure stage's name, ie `dev` or `prod`: lowercase `a-z0-9` and
-/// single dashes, starting with a letter and never ending in a dash, so it
-/// composes into every resource name (`<app>--<stage>--<label>`) as it stands,
-/// with no `--` of its own to split on.
+/// An infrastructure stage's name, ie `dev` or `prod`, under a
+/// [`PackageName`]'s rules: lowercase `a-z0-9` and single dashes, starting
+/// with a letter and never ending in a dash, so it composes into every
+/// resource name (`<stack-name>--<stage>--<label>`, ie
+/// `beetmania--prod--events`) as it stands, with no `--` of its own to split
+/// on.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -30,18 +32,13 @@ impl StageName {
 	/// The stage of what every other stage shares, ie a shared assets bucket.
 	pub const SHARED: Self = Self(SmolStr::new_inline("shared"));
 
-	/// Parse a stage name, refusing anything but lowercase letters, digits and
-	/// single dashes, starting with a letter and ending in no dash.
+	/// Parse a stage name under a [`PackageName`]'s rules.
 	pub fn parse(text: &str) -> Result<Self> {
-		match PackageName::is_canonical(text)
-			&& !text.contains("--")
-			&& !text.ends_with('-')
-		{
+		match PackageName::is_canonical(text) {
 			true => Self(SmolStr::new(text)).xok(),
-			false => bevybail!(
-				"`{text}` is no stage name: lowercase `a-z0-9` and single \
-				 dashes, starting with a letter"
-			),
+			false => {
+				bevybail!("`{text}` is no stage name: {}", PackageName::RULES)
+			}
 		}
 	}
 

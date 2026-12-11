@@ -4,8 +4,8 @@ use beet_ui::prelude::*;
 
 fn main() {
 	// CharcellTuiPlugin composes the charcell pipeline, the reactive document
-	// chain, and per-frame repaint, so a live TUI app is just MinimalPlugins +
-	// this plugin.
+	// chain, and per-frame repaint, so a live terminal runtime is just
+	// MinimalPlugins + this plugin.
 	App::new()
 		.add_plugins((MinimalPlugins, CharcellTuiPlugin))
 		.add_systems(Startup, setup)
@@ -19,7 +19,7 @@ fn setup(mut commands: Commands) {
 	commands.spawn((
 		StdioTerminal::default(),
 		DoubleBuffer::default(),
-		Document::new(value!({ "count": 0i64 })),
+		Record::inline(value!({ "count": 0i64 })),
 		LayoutStyle::flex_row().column_gap(Length::Rem(1.)),
 		children![((
 			LayoutStyle::flex_row(),
@@ -38,7 +38,7 @@ fn setup(mut commands: Commands) {
 
 fn update(
 	terminals: Query<Entity, With<DoubleBuffer>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 ) -> Result {
 	let entity = terminals.single()?;
 	query.with_field(entity, &count_field(), |value| {

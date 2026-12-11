@@ -30,7 +30,7 @@ command route.
 
 ## One declaration, two meanings
 
-`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<app>--<stage>--events` through the one resolved `Stack`, whose app name comes from this entry's `<PackageConfig/>`, so they cannot disagree.
+`<DynamoTableBlock label="events" {PackageTableStore}/>` is declared once under the stage `<Stack>`. The deploy provisions it into that stack, and the runtime attaches a table store for it, which the spread designates as this package's tables: every consumer in the package resolves them relative to itself (the analytics config, the report, the rollup job), from whichever branch of the tree it sits on, since the declaration builds in every binary. Both sides compose `<stack-name>--<stage>--events` through the one resolved `Stack`, whose name comes from this entry's `<RuntimeConfig/>`, so they cannot disagree.
 
 A resource belongs to the stack it is authored under and to no other. There is no
 adoption: a declaration outside every `<Stack>` still resolves its runtime name,
@@ -150,7 +150,7 @@ than vanishing. The `<Stack>` and the store declarations stay OUTSIDE that
 fragment on purpose: the running site reaches them, and a `bx:cfg` on the
 stack itself once excluded the analytics store with them, so the served binary
 bound its analytics to nothing and dropped every event without an error
-anywhere. That is what lets the application declare its own
+anywhere. That is what lets the package declare its own
 infrastructure without shipping the deploy machinery.
 
 `<Stack>` is the identity every resource beneath it composes its name from, and it
@@ -179,7 +179,7 @@ value the full apply writes from this entry's `secrets.toml`, and the box reads 
 there at every start, so it is in no rendered config, plan, state or disk.
 
 Cloudflare fronts the box: http hostnames are proxied and edge-cached `A` records
-at the static IP, ssh (and future live apps) ride the DNS-only `app.beet.org` /
+at the static IP, ssh (and future live runtimes) ride the DNS-only `app.beet.org` /
 `app.dev.beet.org` hostnames straight to it. Caddy's Let's Encrypt certificates
 are saved to the machine bucket's `caddy/` prefix and restored on a rebuild, so a replaced box
 serves on the certificate the last one held rather than issuing at boot.
@@ -219,7 +219,7 @@ across every rename. Each account is declared once, as a top-level
 `<AtprotoAccount/>` outside every `bx:cfg`, since both the served site and the
 deploy verbs read them, and they are plain data in every build.
 `<Route path="social">` holds the handles as their own
-`<Stack app_name="beet-social">`, since they share nothing with the site but the
+`<Stack name="beet-social">`, since they share nothing with the site but the
 zone: no compute, no region, one record per account its
 `<AtprotoHandleBlock accounts={[..]}/>` names, and the probe that asks Bluesky's
 own resolver whether each answers with its account's did. `dns_stage="prod"`
@@ -342,19 +342,21 @@ graphemes refuses the run before anything is written, and `beet check site`
 flags it first.
 
 The verb writes through the accounts' atproto OAuth sessions (`BEET_ORG_OAUTH`,
-`PETE_BEET_ORG_OAUTH`, `env_var` records in the `agents` group of this entry's
-`secrets.toml`), each a session of the confidential client this site serves at
-`https://beet.org/oauth/client-metadata.json` (`<AtprotoClientRoutes/>`), whose
-key is `BEET_ORG_CLIENT_KEY` beside them and whose public half is the committed
-`atproto/client-keys.json`. Set up once, the site deployed between:
+`PETE_BEET_ORG_OAUTH`, kept in this machine's per-user store outside every
+checkout, `session_store="User"`), each a session of the confidential client
+this site serves at `https://beet.org/oauth/client-metadata.json`
+(`<AtprotoClientRoutes/>`), whose key is `BEET_ORG_CLIENT_KEY`, an `env_var`
+record in the `agents` group of this entry's `secrets.toml`, and whose public
+half is the committed `atproto/client-keys.json`. Set up once, the site
+deployed between, then each machine signs in once:
 
     just beet-site atproto/client-key beet.org | just beet-site secrets/set BEET_ORG_CLIENT_KEY --group=agents --role=env_var
     just beet-deploy --stage=prod
-    just beet-site atproto/login beet.org | just beet-site secrets/set BEET_ORG_OAUTH --group=agents --role=env_var
-    just beet-site atproto/login pete.beet.org | just beet-site secrets/set PETE_BEET_ORG_OAUTH --group=agents --role=env_var
+    just beet-site atproto/login beet.org
+    just beet-site atproto/login pete.beet.org
 
-Each refresh rolls the rotated session back into its record, so a later
-publish never signs in again, and renders
+Each refresh writes the rotated session back to the per-user store under its
+lock, so a later publish from any worktree never signs in again, and renders
 each document off its post's page with the features every binary carrying
 `atproto` has, so the `site-social` recipe needs no extra one; the deployed
 binary serves the records and the comments (`atproto`).
@@ -391,11 +393,11 @@ binary serves the records and the comments (`atproto`).
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 	<!-- `atproto/login <handle>` signs a declared account in -->
 	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoRoutes/></Route>
-	<!-- the ONE location app identity lives: the deploy names its resources from
+	<!-- the one place the package's identity lives: the deploy names its resources from
 	     this, and so does the running binary. -->
-	<PackageConfig
+	<RuntimeConfig
 		title="Beet"
-		app_name="beet-site"
+		package="beet-site"
 		description="A person-centered OS for homegrown tech"
 		homepage="https://beet.org"
 		repository="https://github.com/mrchantey/beet"/>
@@ -421,18 +423,19 @@ binary serves the records and the comments (`atproto`).
 	     block, the publication). Plain data, outside every `bx:cfg`: the
 	     served site and the deploy verbs both read them, and a build without
 	     `atproto` keeps them as inert declarations. `secret` names the
-	     `secrets.toml` record holding each account's atproto OAuth session,
-	     read only by the `social/publish` verb and made by `atproto/login`
-	     through the confidential client this site serves (`client`, its key
-	     in `BEET_ORG_CLIENT_KEY`); `pete.beet.org` reposts every
+	     secret holding each account's atproto OAuth session, kept in this
+	     machine's per-user store (`session_store="User"`), read only by the
+	     `social/publish` verb and made by `atproto/login` through the
+	     confidential client this site serves (`client`, its key in
+	     `BEET_ORG_CLIENT_KEY`); `pete.beet.org` reposts every
 	     announcement it authored. -->
 	<AtprotoAccount bx:ref="beet_org" handle="beet.org"
 		did="did:plc:vgxy56shhs3t3b2mu2avizjf" display_name="Beet"
-		secret="BEET_ORG_OAUTH"
+		secret="BEET_ORG_OAUTH" session_store="User"
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
 	<AtprotoAccount bx:ref="pete" handle="pete.beet.org"
 		did="did:plc:hnv7bd4gtxrf7iigjo22qukp" display_name="Pete Hayman"
-		secret="PETE_BEET_ORG_OAUTH" auto_repost=true
+		secret="PETE_BEET_ORG_OAUTH" session_store="User" auto_repost=true
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
 	<!-- the ssh terminal presents the host key `$entity:ssh_host_key` declares: the
 	     launch's `secrets.toml` record locally, the stack's secret store on
@@ -540,7 +543,7 @@ binary serves the records and the comments (`atproto`).
 	     they fall short; the elevated deploy converges them, the aws user as
 	     an administrator bought with the code from the phone and the
 	     Cloudflare token as the MINT token, rolled on the dashboard for the
-	     run and kept nowhere. Built with `atproto` so the social app's policy
+	     run and kept nowhere. Built with `atproto` so the `beet-social` stack's policy
 	     renders too -->
 	<AwsDeployCredential bx:cfg="feature:infra"/>
 	<CloudflareDeployCredential bx:cfg="feature:infra"/>
@@ -571,7 +574,7 @@ binary serves the records and the comments (`atproto`).
 			     deploy); its bootstrap pointer names it, resolved at every start,
 			     so a rollback moves the binary and its scenes together. -->
 			<S3BucketBlock label="package" {PackageStoreBlock}/>
-			<!-- the `archive` profile: append-only cold data, the inverse of the app
+			<!-- the `archive` profile: append-only cold data, the inverse of the package
 			     bucket by lifecycle. Never touched by a deploy sync, which would prune
 			     it. Analytics owns the `analytics/` prefix: each cold day's events as
 			     one SQLite file, the primary raw history, so nothing here expires. -->
@@ -716,7 +719,7 @@ binary serves the records and the comments (`atproto`).
 	     `atproto` would spawn the tag as nothing and deploy an empty
 	     stack green. -->
 	<Route path="social" bx:cfg="feature:infra && feature:atproto">
-		<Stack app_name="beet-social">
+		<Stack name="beet-social">
 			<!-- a deploy is the apply alone, and the teardown that read
 			     backwards, since this stack owns nothing outside terraform. The
 			     probe is NOT in the tail: a resolver verifies a handle against

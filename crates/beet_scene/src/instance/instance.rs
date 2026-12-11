@@ -13,7 +13,7 @@ use bevy::ecs::template::TemplateContext;
 /// Activating builds the document's scene as the instance's child, cloned
 /// from its [`InstancePrefab`], its references and state its own, and
 /// consumes the [`Instance`], a builder a save writes nothing of. The instance
-/// stays the props document the clone's `$prop` bindings read, the props, a
+/// keeps the props the clone's `$prop` bindings read ([`Props`]), a
 /// [`RequestProps`] there first resolving the request the instance is built for
 /// over them, completed against the document's [`DocumentSchema`]: an omitted
 /// root taking its default, each absent field its own, the whole validated,
@@ -59,6 +59,19 @@ pub struct Activation {
 	/// An entry's launch: the components its root carried before the entry
 	/// built onto it, which a reload stands a fresh root up with.
 	pub(crate) launch: Vec<ComponentId>,
+}
+
+/// What a page activated per request keeps of its scene, on its root: the
+/// document and its key map, so an entity it built has a place
+/// ([`SceneTarget::place`]). Unlike an [`Activation`], nothing reloads it: it
+/// goes with the root after the request's render, and a surface keeping the
+/// page live keeps it.
+#[derive(Debug, Component)]
+pub struct TransientScene {
+	/// The document's path in its package.
+	pub path: FwdPath,
+	/// The document's entities by key.
+	pub keys: TemplateEntityMap,
 }
 
 /// The instance whose document is being built, so an instance within it knows where
@@ -112,7 +125,7 @@ impl Activation {
 		Self::refuse_cycle(world, prefab, author)?;
 		let passed = match (
 			&instance.props,
-			world.entity_mut(site).take::<Document>().map(|doc| doc.0),
+			world.entity_mut(site).take::<Props>().map(|props| props.0),
 		) {
 			// nothing passed and nothing bound since
 			(None, Some(Value::Null) | None) => None,
@@ -135,10 +148,9 @@ impl Activation {
 				// the instance renders its refusal in its place, keeping what it
 				// passed, so a rebuild once its target takes it reads it again
 				error!("{message}");
-				world.entity_mut(site).insert((
-					Document::new(passed.unwrap_or_default()),
-					PropsDocument,
-				));
+				world
+					.entity_mut(site)
+					.insert(Props(passed.unwrap_or_default()));
 				world
 					.entity_mut(root)
 					.insert((Element::new("pre"), children![Value::str(
@@ -159,7 +171,7 @@ impl Activation {
 			}
 		};
 		let mut entity = world.entity_mut(site);
-		entity.insert((Document::new(value), PropsDocument));
+		entity.insert(Props(value));
 		if let Some(schema) = prefab.schema() {
 			entity.insert(schema.clone());
 		}
@@ -293,10 +305,11 @@ impl Activation {
 	}
 
 	/// Build `prefab` onto `root` as a transient use, a page answering one
-	/// request on a render only surface: its root components land on `root`,
-	/// the request's detached root, and nothing is recorded, since the clone is
-	/// despawned with `root` after its render and a reload never finds it, so a
-	/// reload mid request finishes on the scene it began with.
+	/// request: its root components land on `root`, the request's detached
+	/// root, and no [`Activation`] is recorded, since the clone is despawned
+	/// with `root` after its render and a reload never finds it, so a reload
+	/// mid request finishes on the scene it began with. Its key map is kept
+	/// ([`TransientScene`]), so what it built has a place.
 	///
 	/// ## Errors
 	/// Errors when the document does not build.
@@ -305,7 +318,12 @@ impl Activation {
 		root: Entity,
 		prefab: &InstancePrefab,
 	) -> Result {
-		Self::build_scoped(world, root, root, prefab).map(|_| ())
+		let keys = Self::build_scoped(world, root, root, prefab)?;
+		world.entity_mut(root).insert(TransientScene {
+			path: prefab.path().clone(),
+			keys,
+		});
+		OK
 	}
 
 	/// Record the activation on `site` and build `prefab` onto `root`, the
@@ -659,7 +677,7 @@ fn fail(world: &mut World, entity: Entity, err: BevyError) {
 	}
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "compile", feature = "bsx"))]
 pub(crate) mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
@@ -667,7 +685,7 @@ pub(crate) mod test {
 
 	/// A world activating instances.
 	fn world() -> World {
-		(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world()
+		(AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world()
 	}
 
 	/// Compile `documents`, `main.bsx` among them, and build the entry onto a
@@ -793,16 +811,16 @@ pub(crate) mod test {
 			),
 			(
 				"main.bsx",
-				r#"<main {Document({name: "Ada"})}><Instance document="./Card.bsx" props={{title:$doc:name}}/></main>"#,
+				r#"<main {Record{value: {name: "Ada"}}}><Instance document="./Card.bsx" props={{title:$record:name}}/></main>"#,
 			),
 		])
 		.await;
 		settle(&mut world).await;
 		outline(&world, root).xpect_eq("<main><h2>Ada</h2><i>plain</i></main>");
 		world
-			.get_mut::<Document>(root)
+			.get_mut::<Record>(root)
 			.unwrap()
-			.0
+			.value
 			.as_map_mut()
 			.unwrap()
 			.insert("name", "Grace");
@@ -980,6 +998,26 @@ pub(crate) mod test {
 		outline(&world, root).xpect_eq("<main><div><i></i></div></main>");
 	}
 
+	/// A tag naming a type registered but no scene's to hold is held as one
+	/// nothing registered is (regression: `bevy/reflect_auto_register`
+	/// registers a template whose plugin is absent, and its compile failed).
+	#[beet_core::test]
+	async fn compiles_a_tag_of_an_unstored_type() {
+		#[derive(Reflect)]
+		struct UninstalledTag;
+		let mut world = world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<UninstalledTag>();
+		let root = spawn(&mut world, &[(
+			"main.bsx",
+			"<main><UninstalledTag/><p/></main>",
+		)])
+		.await;
+		outline(&world, root).xpect_eq("<main><p></p></main>");
+	}
+
 	/// An instance in a list's item is the item's to clone, and activates in
 	/// each row.
 	#[beet_core::test]
@@ -989,7 +1027,7 @@ pub(crate) mod test {
 			("Item.bsx", "<li/>"),
 			(
 				"main.bsx",
-				r#"<ul {Document({items: [1, 2]})} bx:for="items"><Instance document="./Item"/></ul>"#,
+				r#"<ul {Record{value: {items: [1, 2]}}} bx:for="items"><Instance document="./Item"/></ul>"#,
 			),
 		])
 		.await;
@@ -1006,7 +1044,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"main.bsx",
-				r#"<ul {Document({items: [1, 2]})} bx:for="items"><Instance document="./Card" props={{title:"card"}}><b>row</b></Instance></ul>"#,
+				r#"<ul {Record{value: {items: [1, 2]}}} bx:for="items"><Instance document="./Card" props={{title:"card"}}><b>row</b></Instance></ul>"#,
 			),
 		])
 		.await;
@@ -1027,11 +1065,11 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"List.bsx",
-				r#"<StringField name="name"/><ul {Document({items: [{name:"a"}, {name:"b"}]})} bx:for="items"><li>{$prop:name}{$doc:name}<Instance document="./Card" props={{title:$doc:name}}>{$prop:name}</Instance></li></ul>"#,
+				r#"<StringField name="name"/><ul {Record{value: {items: [{name:"a"}, {name:"b"}]}}} bx:for="items"><li>{$prop:name}{$record:name}<Instance document="./Card" props={{title:$record:name}}>{$prop:name}</Instance></li></ul>"#,
 			),
 			(
 				"Props.bsx",
-				r#"<ListField name="items"><AnyField/></ListField><ol {Document({name:"doc"})} {(ReactiveChildren, $prop:items)}><template><li>{$prop:name}{$doc:name}</li></template></ol>"#,
+				r#"<ListField name="items"><AnyField/></ListField><ol {Record{value: {name:"doc"}}} {(ReactiveChildren, $prop:items)}><template><li>{$prop:name}{$record:name}</li></template></ol>"#,
 			),
 			(
 				"main.bsx",
@@ -1094,14 +1132,14 @@ pub(crate) mod test {
 			("widgets/Tags.bsx", TAGS),
 			(
 				"main.bsx",
-				r#"<main {Document({tags: ["a"]})}><Instance document="widgets/Tags.bsx" props={$doc:tags}/></main>"#,
+				r#"<main {Record{value: {tags: ["a"]}}}><Instance document="widgets/Tags.bsx" props={$record:tags}/></main>"#,
 			),
 		])
 		.await;
 		settle(&mut world).await;
 		outline(&world, root)
 			.xpect_contains("</template><li>a</li></ul></main>");
-		world.get_mut::<Document>(root).unwrap().0 =
+		world.get_mut::<Record>(root).unwrap().value =
 			value!({ "tags": ["a", "b"] });
 		world.update_local();
 		world.update_local();
@@ -1139,7 +1177,7 @@ pub(crate) mod test {
 		);
 	}
 
-	/// A state document naming a schema-only document as its schema validates
+	/// A data document naming a schema-only document as its schema validates
 	/// against that document's fields, though nothing instantiates it: its
 	/// scene's set loads, landing its schema in the by-location index.
 	#[beet_core::test]
@@ -1236,7 +1274,7 @@ pub(crate) mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains(DefId::of::<PropsDocument>().as_str())
+			.xpect_contains(DefId::of::<Props>().as_str())
 			.xpect_contains("\"h2\"")
 			.xnot()
 			.xpect_contains(DefId::of::<Instance>().as_str());
@@ -1248,11 +1286,8 @@ pub(crate) mod test {
 		settle(&mut world).await;
 		outline(&world, root).xpect_eq(expected);
 		// the binding, not only the value it last read
-		for mut document in world
-			.query_filtered::<&mut Document, With<PropsDocument>>()
-			.iter_mut(&mut world)
-		{
-			let props = document.0.as_map_mut().unwrap();
+		for mut props in world.query::<&mut Props>().iter_mut(&mut world) {
+			let props = props.0.as_map_mut().unwrap();
 			if props.contains("name") {
 				props.insert("name", "Grace");
 			}

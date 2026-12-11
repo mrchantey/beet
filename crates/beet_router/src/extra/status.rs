@@ -12,7 +12,7 @@ use beet_ui::prelude::*;
 /// serves, and autoscaling may track its `active_sessions`.
 ///
 /// Opted into where it is declared, like any other route, so a runtime
-/// serves only what its entry names. Reads the [`PackageConfig`] resource.
+/// serves only what its entry names. Reads the [`RuntimeConfig`] resource.
 ///
 /// ```bsx
 /// <Status/>
@@ -89,7 +89,7 @@ impl StatusReport {
 /// so a bare world (no `TimePlugin`, nothing served yet) still answers.
 #[derive(bevy::ecs::system::SystemParam)]
 struct StatusReportParams<'w, 's> {
-	config: Option<Res<'w, PackageConfig>>,
+	config: Option<Res<'w, RuntimeConfig>>,
 	time: Option<Res<'w, Time>>,
 	servers: Query<'w, 's, &'static ExchangeStats>,
 	#[cfg(feature = "tui")]
@@ -98,14 +98,14 @@ struct StatusReportParams<'w, 's> {
 
 impl StatusReportParams<'_, '_> {
 	fn report(&self) -> Result<StatusReport> {
-		let PackageConfig {
+		let RuntimeConfig {
 			title,
 			description,
 			version,
 			..
 		} =
 			self.config.as_deref().cloned().ok_or_else(|| {
-				bevyhow!("`<Status/>` reads a `PackageConfig`")
+				bevyhow!("`<Status/>` reads a `RuntimeConfig`")
 			})?;
 		#[cfg(feature = "tui")]
 		let active_sessions = self.sessions.iter().count();

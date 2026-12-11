@@ -158,9 +158,9 @@ pub(super) const FOCUSABLE_TAGS: &[&str] =
 /// keyboard half (Tab traversal, Enter activation and text entry into the
 /// focused [`Value`]).
 ///
-/// Backend-agnostic: whoever assembles the app adds this alongside the renderer
-/// plugins. The input systems run in `Update`, after each backend's input
-/// collection has buffered its keys and [`PointerDown`]s.
+/// Backend-agnostic: whoever assembles the runtime adds this alongside the
+/// renderer plugins. The input systems run in `Update`, after each backend's
+/// input collection has buffered its keys and [`PointerDown`]s.
 #[derive(Default)]
 pub struct FocusPlugin;
 

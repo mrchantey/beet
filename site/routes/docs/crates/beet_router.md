@@ -7,7 +7,7 @@ visibility = "unlisted"
 
 # beet_router
 
-`beet_router` is the semantic layer between an application and the interfaces it speaks through. A router is an entity hierarchy: each route is a child carrying a path pattern and an [`Action`]. A request arrives, whatever its transport, and is matched against the tree and dispatched to the action that fits.
+`beet_router` is the semantic layer between a package's routes and the surfaces it speaks through. A router is an entity hierarchy: each route is a child carrying a path pattern and an [`Action`]. A request arrives, whatever its transport, and is matched against the tree and dispatched to the action that fits.
 
 Because the routes know nothing about where a request came from, one set of routes serves a command line, an HTTP server and an interactive prompt at the same time. An entry declares every IO layer it can speak through (`CliServer`, `HttpServer`, `ReplServer`, ...) and `--server` picks which of them act; the routes do not change.
 
@@ -22,7 +22,7 @@ fn setup(mut commands: Commands) {
 			..default()
 		}),
 		CallOnReady::on_spawn(),
-		// the dispatch host is a child: route lookup plus the built-in app
+		// the dispatch host is a child: route lookup plus the built-in
 		// routes, wrapping the user routes declared as its own children
 		children![(Router::with_defaults(), children![
 			route::exchange("", Action::<(), &str>::new_pure(|_| "hello world")),

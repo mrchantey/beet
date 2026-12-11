@@ -1,4 +1,5 @@
-//! The live-TUI server entry: boots a navigable terminal app on a router entity.
+//! The live-TUI server entry: boots a navigable terminal surface on a router
+//! entity.
 
 use crate::prelude::*;
 use beet_action::prelude::*;
@@ -8,20 +9,20 @@ use beet_ui::prelude::*;
 
 /// A live-TUI server adding a facet to its entity's [`RunningSet`] with its
 /// router as a child: the facet whose `--server` selects `"tui"` boots the
-/// navigable terminal app. The interactive sibling of the one-shot [`CliServer`].
+/// navigable terminal surface. The interactive sibling of the one-shot [`CliServer`].
 ///
 /// A long-running server: it never resolves the parked call, so the entity's
 /// [`Running<Response>`](beet_action::prelude::Running) parks the process up. The
 /// facet wires the live host: a [`StdioTerminal`] paired with a [`PageHost::bundle`]
 /// buffer, plus an in-world [`Navigator`] pointed at this router, started at the
 /// request path (`-- docs/design/form`, default home `/`). A
-/// `--color-scheme=light|dark` argument seeds the app-wide [`Theme::scheme`], the
-/// session's scheme on every page (layouts consult it). The app then runs
+/// `--color-scheme=light|dark` argument seeds the world-wide [`Theme::scheme`], the
+/// session's scheme on every page (layouts consult it). The surface then runs
 /// persistently, repainting reactively as navigation and input change the page;
 /// the `CharcellTuiPlugin` loop drives it and Ctrl+c exits. On the shutdown
 /// signal it despawns that host, so the terminal does not outlive the run.
 ///
-/// Reusable: any app gets a live TUI by adding the live plugins
+/// Reusable: any runtime gets a live TUI by adding the live plugins
 /// ([`CharcellTuiPlugin`], [`NavigatorPlugin`], [`PageHostPlugin`]) and spreading
 /// this on its server root, then booting it.
 #[derive(Component, Reflect)]
@@ -64,7 +65,7 @@ impl TuiServer {
 	}
 }
 
-/// Boot the live terminal app, hold it open, and despawn it once the shutdown
+/// Boot the live terminal surface, hold it open, and despawn it once the shutdown
 /// signal resolves, so its terminal and navigator do not leak past a reload, an
 /// interrupt or a despawn.
 ///

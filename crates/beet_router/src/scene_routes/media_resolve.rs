@@ -116,7 +116,7 @@ impl MediaResolve {
 		let homepage = world
 			.with(|world: &mut World| {
 				world
-					.get_resource::<PackageConfig>()
+					.get_resource::<RuntimeConfig>()
 					.and_then(|package| package.homepage.clone())
 			})
 			.await;

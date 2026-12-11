@@ -141,7 +141,8 @@ impl DocumentSource {
 
 /// A place in a document as a person reads one, `routes/index.md:3:5`: its
 /// path where it has one, and its line and column where they are known.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+/// Serialized as that string, the form an editor and a terminal link read.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Reflect)]
 pub struct SourcePosition {
 	/// The document's path in its package.
 	pub path: Option<FwdPath>,
@@ -189,6 +190,16 @@ impl core::fmt::Display for SourcePosition {
 			(None, Some(at)) => write!(f, "{}:{}", at.line, at.col + 1),
 			(None, None) => Ok(()),
 		}
+	}
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for SourcePosition {
+	fn serialize<S: serde::Serializer>(
+		&self,
+		serializer: S,
+	) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(self)
 	}
 }
 

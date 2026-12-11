@@ -17,7 +17,7 @@ use bevy::ecs::world::DeferredWorld;
 /// 	resources={["ThemeTones"]} alt="The beet logo"/>
 /// ```
 ///
-/// The drawing's `props` are the nearest instance's ([`DocumentPath::Props`]),
+/// The drawing's `props` are the nearest instance's ([`RecordPath::Props`]),
 /// what its [`Instance`] passed, with each of `overrides` assigned over them
 /// by field path, so a comparison picture overrides one field of the same
 /// value and never needs a second drawing: `overrides={{gap: 0}}`. Each of
@@ -165,10 +165,10 @@ impl ScriptPicture {
 			.get::<Self>(entity)
 			.cloned()
 			.ok_or_else(|| bevyhow!("the picture {entity:?} is gone"))?;
-		let document = Self::props_document(world, entity);
+		let instance = Self::props_entity(world, entity);
 		let mut props = world
-			.get::<Document>(document)
-			.map(|document| document.0.clone())
+			.get::<Props>(instance)
+			.map(|props| props.0.clone())
 			.unwrap_or_else(|| Value::Map(default()));
 		for (path, value) in picture.overrides.iter() {
 			props.set_path(
@@ -186,9 +186,9 @@ impl ScriptPicture {
 	}
 
 	/// The entity holding the props `entity` draws.
-	fn props_document(world: &mut World, entity: Entity) -> Entity {
-		world.with_state::<DocumentResolver, _>(|resolver| {
-			resolver.entity(entity, &DocumentPath::Props)
+	fn props_entity(world: &mut World, entity: Entity) -> Entity {
+		world.with_state::<RecordResolver, _>(|resolver| {
+			resolver.entity(entity, &RecordPath::Props)
 		})
 	}
 
@@ -357,8 +357,8 @@ impl ScriptPicture {
 			}
 			return true;
 		}
-		let document = Self::props_document(world, entity);
-		if changed(world.entity(document).get_change_ticks::<Document>()) {
+		let instance = Self::props_entity(world, entity);
+		if changed(world.entity(instance).get_change_ticks::<Props>()) {
 			return true;
 		}
 		world
@@ -429,8 +429,8 @@ mod test {
 				.insert(&fwd_path!("scripts/draw.js"), SCRIPT)
 				.await
 				.unwrap();
-			let mut world = (TemplatePlugin, DocumentPlugin, BsxDefaultsPlugin)
-				.into_world();
+			let mut world =
+				(TemplatePlugin, RecordPlugin, BsxDefaultsPlugin).into_world();
 			{
 				let registry = world.resource::<AppTypeRegistry>().clone();
 				let mut registry = registry.write();
@@ -456,9 +456,7 @@ mod test {
 					}
 				},
 			);
-			let site = world
-				.spawn((store, Document::new(props), PropsDocument))
-				.id();
+			let site = world.spawn((store, Props(props))).id();
 			let picture = world
 				.spawn((ChildOf(site), ScriptPicture {
 					src: DocPath::parse("scripts/draw.js").unwrap(),
@@ -501,7 +499,7 @@ mod test {
 		/// Assign `value` to the props at `path`.
 		fn set_prop(&mut self, path: &str, value: impl Into<Value>) {
 			self.world
-				.get_mut::<Document>(self.site)
+				.get_mut::<Props>(self.site)
 				.unwrap()
 				.0
 				.set_path(&FieldPath::parse(path).into_inner(), value)
@@ -630,23 +628,20 @@ mod test {
 			.world_mut()
 			.entity_mut(host.host)
 			.insert(KittyGraphicsSupport { enabled: true });
-		host.spawn_content((
-			store,
-			Document::new(value!({ "size": 10 })),
-			PropsDocument,
-			children![ScriptPicture {
+		host.spawn_content((store, Props(value!({ "size": 10 })), children![
+			ScriptPicture {
 				src: DocPath::parse("scripts/draw.js").unwrap(),
 				call: "Draw.svg".into(),
 				resources: default(),
 				overrides: default(),
 				alt: "a drawing".into(),
-			}],
-		));
+			}
+		]));
 		// an svg rasterises at 2x
 		host.rasterizes_at(20).await.xpect_true();
 		host.app
 			.world_mut()
-			.get_mut::<Document>(host.host)
+			.get_mut::<Props>(host.host)
 			.unwrap()
 			.0
 			.set_path(&FieldPath::parse("size").into_inner(), 30)

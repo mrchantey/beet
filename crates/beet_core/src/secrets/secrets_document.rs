@@ -108,7 +108,7 @@ impl SecretsGroup {
 /// records were read out of.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretsOrigin {
-	/// The stack's app name.
+	/// The stack's name.
 	pub app: SmolStr,
 	/// The stack's stage.
 	pub stage: StageName,

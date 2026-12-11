@@ -16,7 +16,7 @@ name = "beet"
 path = "src/main.rs"
 
 [features]
-default = ["net", "scene", "tui", "ssh", "thread", "pdf", "vault", "client_io"]
+default = ["net", "scene", "tui", "ssh", "thread", "pdf", "webdriver", "vault", "client_io"]
 # `--watch`'s channel to the pages and runtimes a server serves
 # (`<ClientIoRoute/>`), so a page reloads, and a runtime in the tab follows,
 # an edit on the server. In the default native set; a binary serving no
@@ -25,6 +25,9 @@ client_io = ["beet/client_io"]
 # Documents instantiated in one another, the entry's `<Instance document=".."/>`.
 # Every runtime carries it, so an entry can say so (`feature:scene`).
 scene = ["beet/scene"]
+# `diff --png`: each changed page captured in a headless browser before and
+# after, and the delta of the two decoded and written as a png.
+webdriver = ["dep:image"]
 # The `qrcode` command, writing a QR code png. Off by default, kept for a share
 # link or a package address printed for a phone to scan.
 qrcode = ["dep:qrcode", "dep:image"]
@@ -314,6 +317,8 @@ beet = { workspace = true, features = [
 lopdf = { version = "0.44", optional = true, default-features = false }
 qrcode = { workspace = true, optional = true, features = ["image"] }
 image = { workspace = true, optional = true, features = ["png"] }
+# the data a command answers beside the page showing it (`beet schema`)
+serde.workspace = true
 
 # the wasm target's extra deps. The portable render router rides every wasm build
 # (both the standalone `beet` binary and the Cloudflare Worker): `beet/router` is

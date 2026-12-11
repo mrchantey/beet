@@ -1,7 +1,6 @@
 //! `secrets/get`: one value, printed.
 
 use super::DocumentParams;
-use super::name_param;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -17,10 +16,12 @@ use beet_core::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsGet(
+	/// The record, ie `OPENAI_API_KEY`.
+	#[param]
+	name: String,
 	document: Params<DocumentParams>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let name = name_param(&cx.input)?;
 	let handle = document.resolve(&cx.caller).await?;
 	let document = handle.read().await?;
 	let opened = document.open(&AgeIdentityFile::require()?)?;
@@ -52,13 +53,13 @@ mod test {
 		fixture
 			.call_str(
 				SecretsGet,
-				Request::get("/").with_param("name", "OPENAI_API_KEY"),
+				Request::get("/").with_capture("name", "OPENAI_API_KEY"),
 			)
 			.await
 			.unwrap()
 			.xpect_eq("sk-test");
 		fixture
-			.call(SecretsGet, Request::get("/").with_param("name", "NOPE"))
+			.call(SecretsGet, Request::get("/").with_capture("name", "NOPE"))
 			.await
 			.unwrap_err()
 			.to_string()
@@ -68,6 +69,6 @@ mod test {
 			.await
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("secrets/get OPENAI_API_KEY");
+			.xpect_contains("missing required param `--name`");
 	}
 }

@@ -122,7 +122,7 @@ mermaid_svg = ["mermaid", "dep:mermaid-rs-renderer"]
 
 [dependencies]
 # `serde` is unconditional: beet_core's `document` module (the `Document`/
-# `FieldRef`/`DocumentSync` binding layer beet_ui's own `document` module extends)
+# `FieldRef`/`RecordSync` binding layer beet_ui's own `document` module extends)
 # is serde-gated there, and beet_ui's core is document-driven. `std` adds `toml`,
 # which reads and writes a frontmatter block as beet_core's own YAML subset does,
 # its ordered maps needing std.

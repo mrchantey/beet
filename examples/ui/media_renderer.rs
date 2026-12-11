@@ -24,9 +24,10 @@ fn main() {
 	ParseContext::new(&mut entity, &md_bytes).parse().unwrap();
 
 	// 2. Get the requested media type
-	let media_type = CliArgs::parse_env()
-		.params
-		.get_multikey(["media-type", "t"])
+	let params = CliArgs::parse_env().params;
+	let media_type = params
+		.get("media-type")
+		.or_else(|| params.get("t"))
 		.map(|val| val.parse().unwrap())
 		.unwrap_or(MediaType::AnsiTerm);
 

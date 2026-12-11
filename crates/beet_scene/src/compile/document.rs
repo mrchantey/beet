@@ -18,8 +18,8 @@ pub(super) struct CompiledDocument {
 	pub source: DocumentSource,
 	/// The scene body's blob, postcard bytes of the resolved body.
 	pub blob: Vec<u8>,
-	/// The record over that blob, scene meta and all. Its provenance is set
-	/// as it is written.
+	/// The record over that blob, scene meta and all, written as it stands:
+	/// a compiled scene carries no [`Provenance`].
 	pub record: EntityBodyRecord,
 	/// Every [`Instance`] the document makes, for the props check.
 	pub instances: Vec<BodyInstance>,
@@ -351,6 +351,8 @@ impl CompiledDocument {
 		for instance in instances.iter_mut() {
 			instance.bound = bound.remove(&instance.key).unwrap_or_default();
 		}
+		Self::refuse_row_records(&registry, def_ids, &body)
+			.map_err(|(key, err)| located(&key, err))?;
 		let reads = Self::reads(&registry, def_ids, &body)?;
 		let field_documents = SceneMetaHoist::components::<DocumentField>(
 			&registry, def_ids, &body,
@@ -440,6 +442,76 @@ impl CompiledDocument {
 		}
 	}
 
+	/// Refuse an inline record inside a list's row template, one the row
+	/// authors or one a `$record` binding no record reaches would make: rows
+	/// clone one template and have no place, so it would be no row's own. A
+	/// row of a list bound with `$record` is its item, and a `Record` declared
+	/// above the list reaches it.
+	fn refuse_row_records(
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+		body: &SceneBody,
+	) -> core::result::Result<(), (EntityKey, BevyError)> {
+		let at_root = |err: BevyError| (EntityKey::ROOT, err);
+		let held = SceneMetaHoist::held(body);
+		let parents = SceneMetaHoist::parents(body);
+		let records =
+			SceneMetaHoist::components::<Record>(registry, def_ids, body)
+				.map_err(at_root)?
+				.into_iter()
+				.collect::<HashMap<_, _>>();
+		let fields =
+			SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)
+				.map_err(at_root)?;
+		let lists = fields
+			.iter()
+			.filter(|(key, _)| {
+				body.entities[key].key_of::<ReactiveChildren>().is_some()
+			})
+			.map(|(key, field)| (key.clone(), field.record.clone()))
+			.collect::<HashMap<_, _>>();
+		let above = |key: &EntityKey| {
+			core::iter::successors(parents.get(key), |key| parents.get(*key))
+		};
+		let authored = records
+			.iter()
+			.filter(|(key, record)| {
+				record.is_inline()
+					&& held.contains(*key)
+					&& above(key).any(|key| lists.contains_key(key))
+			})
+			.map(|(key, _)| key);
+		let bound = fields
+			.iter()
+			.filter(|(key, field)| {
+				field.record == RecordPath::Ancestor && held.contains(key)
+			})
+			.filter(|(key, _)| {
+				above(key)
+					.find(|key| {
+						records.contains_key(*key) || lists.contains_key(*key)
+					})
+					.is_some_and(|key| {
+						!records.contains_key(key)
+							&& lists[key] != RecordPath::Ancestor
+							&& !above(key).any(|key| records.contains_key(key))
+					})
+			})
+			.map(|(key, _)| key);
+		match authored.chain(bound).min() {
+			Some(key) => Err((
+				key.clone(),
+				bevyhow!(
+					"this is an inline record in a list's row, and rows clone \
+					 one template so none has a place: keep the row's state in \
+					 the list's record, ie `bx:for=\"items\"`, each row its \
+					 item"
+				),
+			)),
+			None => Ok(()),
+		}
+	}
+
 	/// Every `$prop` read of `body` outside a `<template>`, by the key of the
 	/// entity reading it.
 	fn reads(
@@ -451,13 +523,13 @@ impl CompiledDocument {
 		let fields =
 			SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)?
 				.into_iter()
-				.filter(|(_, field)| field.document == DocumentPath::Props)
+				.filter(|(_, field)| field.record == RecordPath::Props)
 				.map(|(key, field)| (key, field.field_path));
 		let sources = SceneMetaHoist::components::<SourceFieldRef>(
 			registry, def_ids, body,
 		)?
 		.into_iter()
-		.filter(|(_, source)| source.document == DocumentPath::Props)
+		.filter(|(_, source)| source.record == RecordPath::Props)
 		.map(|(key, source)| (key, source.field_path));
 		fields
 			.chain(sources)
@@ -467,7 +539,8 @@ impl CompiledDocument {
 	}
 
 	/// The def id of every component and resource `body` holds that
-	/// `registry` registers.
+	/// `registry` registers as a stored type, a name resolving to a type no
+	/// scene holds naming none.
 	fn types(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
@@ -479,8 +552,11 @@ impl CompiledDocument {
 			.iter()
 			.chain(body.entities.values().flat_map(|entity| entity.iter()))
 		{
-			if let Some(registration) = def_ids.resolve_key(registry, name)? {
-				types.insert(def_ids.of(registry, registration.type_id())?);
+			if let Some(registration) = def_ids.resolve_key(registry, name)?
+				&& let Some(def) =
+					def_ids.try_of(registry, registration.type_id())?
+			{
+				types.insert(def);
 			}
 		}
 		types.xok()
@@ -564,5 +640,44 @@ impl CompiledDocument {
 			}
 		}
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use core::any::TypeId;
+
+	#[derive(Component, Reflect, Serialize)]
+	#[reflect(Component)]
+	struct Stored;
+
+	/// Registered as plain reflect, as `bevy/reflect_auto_register`
+	/// registers a template without the data `install_types` adds.
+	#[derive(Reflect)]
+	struct PlainReflect;
+
+	/// A name resolving to a type registered without its stored data is
+	/// skipped rather than refusing the compile for its missing def id.
+	#[beet_core::test]
+	fn skips_a_type_registered_as_plain_reflect() {
+		let mut registry = TypeRegistry::default();
+		registry.register::<Stored>();
+		registry.register::<PlainReflect>();
+		let def_ids = DefIds::default();
+		// held by the name a source wrote, as a template's tag is
+		let mut resources = EntityBody::default().with_typed(&Stored).unwrap();
+		resources.insert("PlainReflect", Value::Null);
+		let body = SceneBody {
+			resources,
+			entities: default(),
+		};
+		CompiledDocument::types(&registry, &def_ids, &body)
+			.unwrap()
+			.into_iter()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				def_ids.of(&registry, TypeId::of::<Stored>()).unwrap(),
+			]);
 	}
 }

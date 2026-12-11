@@ -13,7 +13,7 @@ use beet_core::prelude::*;
 use beet_core::testing;
 
 /// A spawn-capable template world (the minimal substrate + document plugins).
-fn world() -> World { (TemplatePlugin, DocumentPlugin).into_world() }
+fn world() -> World { (TemplatePlugin, RecordPlugin).into_world() }
 
 /// Names of an entity's children, in order.
 fn child_values(world: &World, entity: Entity) -> Vec<Value> {

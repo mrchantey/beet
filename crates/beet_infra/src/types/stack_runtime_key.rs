@@ -13,7 +13,6 @@ use beet_net::prelude::*;
 /// step that mints it. A local launch's keyring is `beet_net`'s to land, and
 /// a Worker reads its binding. Deferred through the command queue like every
 /// attach, so the stack's store declaration has landed when it resolves.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn attach_runtime_key(
 	ev: On<Insert<RuntimeKey>>,
 	mut commands: Commands,
@@ -36,7 +35,6 @@ pub(crate) fn attach_runtime_key(
 
 /// The keyring of `key` in its stack's `store`, absence naming the step
 /// that mints it.
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn stored_keyring(
 	key: &RuntimeKey,
 	store: SecretStore,
@@ -54,7 +52,7 @@ pub(crate) fn stored_keyring(
 /// stack declaring a `<RuntimeKey/>` whose deploy group has no
 /// `<EnsureRuntimeKey/>` ahead of its first `<TofuApply/>` refuses to render,
 /// since its runtimes would boot reading a ring nothing minted.
-#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
+#[cfg(feature = "deploy")]
 pub(crate) fn refuse_unminted_runtime_keys(
 	mut scopes: AncestorQuery<&mut RenderScope>,
 	keys: Query<(Entity, &RuntimeKey)>,

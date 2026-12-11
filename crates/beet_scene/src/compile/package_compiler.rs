@@ -25,10 +25,11 @@ use bytes::Bytes;
 /// [`PackageMeta`] runs.
 ///
 /// Nothing is rewritten that did not change: a scene is keyed by its
-/// content, so an unchanged document keeps its record, and the branch and
-/// package records are written only when their content moved, each keeping
-/// the time it was first written. Compiling twice writes nothing the second
-/// time.
+/// content and carries no time, so an unchanged document keeps its record and
+/// one commit compiles to the same scene records on every machine, and the
+/// branch and package records are written only when their content moved,
+/// each keeping the time it was first written. Compiling twice writes nothing
+/// the second time.
 ///
 /// An edit is kept: a document whose scene an editor wrote
 /// ([`LinkedPackage::write_scene`]) is listed in the package record's
@@ -119,6 +120,10 @@ impl PackageCompiler {
 	/// The top level directories a package's file listing never holds beside
 	/// its hidden paths: a cargo build.
 	const EXCLUDED: &'static [&'static str] = &["target"];
+	/// The committed pins of a package's dependencies, beside its entry:
+	/// each release a version requirement resolved to, so a clone links
+	/// what the commit linked. Never a file of the package.
+	pub const PINS: FwdPath = fwd_path!("derived/dependencies.json");
 
 	/// A compiler reading documents through `parsers`, whose types are the
 	/// compiling binary's, and writing into `pds`, each package
@@ -363,6 +368,11 @@ impl PackageCompiler {
 					.filter_map(Secrets::within_store)
 					.map(|path| SmolStr::from(format!("/{path}"))),
 			);
+			// the committed pins are the compile's to read and write, never
+			// a file of the package
+			let pins_path =
+				entry_path.parent().unwrap_or_default().join(&Self::PINS);
+			ignore.paths.push(format!("/{pins_path}").into());
 			// a declared runtime's build is a file of the package however the
 			// workspace ignores it, so what serves or runs it is verified
 			let runtimes = declarations
@@ -386,6 +396,25 @@ impl PackageCompiler {
 				derived.files(),
 			)
 			.await?;
+			// a declared runtime with no build is compiled without it, and
+			// said so
+			let mut warnings = runtimes
+				.0
+				.iter()
+				.filter_map(|runtime| {
+					let missing = runtime
+						.files()
+						.into_iter()
+						.filter(|path| !source.files.0.contains_key(path))
+						.collect::<Vec<_>>();
+					(!missing.is_empty()).then(|| {
+						CompileWarning::UnbuiltRuntime {
+							runtime: runtime.clone(),
+							missing,
+						}
+					})
+				})
+				.collect::<Vec<_>>();
 			let entry_blob = source
 				.files
 				.0
@@ -453,6 +482,15 @@ impl PackageCompiler {
 				.transpose()?
 				.flatten()
 				.unwrap_or_default();
+			// the committed pins are read before the space's
+			let committed = Self::read_pins(&source.store, &pins_path).await?;
+			let previous = Dependencies(
+				previous
+					.0
+					.into_iter()
+					.chain(committed.clone().unwrap_or_default().0)
+					.collect(),
+			);
 			let mut dependency_reports = Vec::new();
 			let mut resolved =
 				BTreeMap::<PackageName, DependencyPackage>::new();
@@ -499,6 +537,22 @@ impl PackageCompiler {
 					dependency_reports.push(report);
 				}
 				resolved.insert(key.clone(), opened);
+			}
+			// each release a requirement resolved to, committed beside the
+			// entry where it moved, a source that will not take the write
+			// warned of
+			if let Err(err) = Self::write_pins(
+				&source.store,
+				&pins_path,
+				committed.as_ref(),
+				&dependencies,
+			)
+			.await
+			{
+				warnings.push(CompileWarning::UnwrittenPins {
+					path: pins_path.clone(),
+					reason: err.to_string().into(),
+				});
 			}
 
 			// every name a reference may take: own files and the derivations'
@@ -748,6 +802,13 @@ impl PackageCompiler {
 			}
 			Self::copy::<RequireCfg>(&entry_record, &mut package_body, None)?;
 			Self::copy::<EntrySecrets>(&entry_record, &mut package_body, None)?;
+			if !warnings.is_empty() {
+				package_body.insert(&CompileWarnings(warnings))?;
+			}
+			let source_commit = Self::source_commit(&source.store).await;
+			if let Some(commit) = &source_commit {
+				package_body.insert(commit)?;
+			}
 			let package_ref =
 				writer.write::<PackageRecord>(package_body).await?;
 			for (path, edit) in &edits.0 {
@@ -762,10 +823,99 @@ impl PackageCompiler {
 					self.branch.clone(),
 					branch_ref,
 					package_ref,
+					source_commit,
+					source.ignored,
 					dependency_reports,
 				)
 				.xok()
 		})
+	}
+
+	/// The pins committed at `path` in `store`, `None` where none are.
+	async fn read_pins(
+		store: &BlobStore,
+		path: &FwdPath,
+	) -> Result<Option<Dependencies>> {
+		if !store.exists(path).await? {
+			return Ok(None);
+		}
+		MediaType::Json
+			.deserialize::<EntityBody>(&store.get(path).await?)?
+			.get_typed::<Dependencies>()
+			.map_err(|err| bevyhow!("the pins `{path}` do not read: {err}"))?
+			.xsome()
+			.xok()
+	}
+
+	/// Write the pins of `dependencies` at `path` where they moved from
+	/// `committed`: each dependency resolved to a release, so a branch's
+	/// pin, which moves with every compile of it, and a path's never churn
+	/// the file. None left removes it.
+	async fn write_pins(
+		store: &BlobStore,
+		path: &FwdPath,
+		committed: Option<&Dependencies>,
+		dependencies: &Dependencies,
+	) -> Result {
+		let pins = Dependencies(
+			dependencies
+				.0
+				.iter()
+				.filter(|(_, dependency)| {
+					dependency.path.is_none()
+						&& dependency.resolved.as_ref().is_some_and(|pin| {
+							pin.record.uri.collection()
+								== &ReleaseRecord::COLLECTION
+						})
+				})
+				.map(|(key, dependency)| (key.clone(), dependency.clone()))
+				.collect(),
+		);
+		match (committed, pins.0.is_empty()) {
+			(Some(committed), _) if committed == &pins => Ok(()),
+			(None, true) => Ok(()),
+			(Some(_), true) => store.remove(path).await,
+			(_, false) => {
+				// each pin's address as the source it was resolved from
+				let sources = pins.0.iter().filter_map(|(key, dependency)| {
+					dependency.package.as_ref().map(|address| {
+						ProvenanceSource::Value(ProvenanceValue::new(
+							key.as_str(),
+							address.to_string().as_bytes(),
+						))
+					})
+				});
+				let body = EntityBody::default()
+					.with_typed(&Provenance::new(sources))?
+					.with_typed(&pins)?;
+				let mut json = MediaType::Json
+					.serialize_with_options(&body, SerializeOptions {
+						pretty: true,
+					})?;
+				json.push(b'\n');
+				store.insert(path, json).await
+			}
+		}
+	}
+
+	/// The commit the package's directory is checked out at, where it is
+	/// on this machine's filesystem and git answers; `None` anywhere else,
+	/// the reason logged, since a package works with no version control.
+	async fn source_commit(store: &BlobStore) -> Option<SourceCommit> {
+		cfg_if! {
+			if #[cfg(not(target_arch = "wasm32"))] {
+				let dir = store.local_path(&FwdPath::default())?;
+				git_ext::source_commit(&dir)
+					.await
+					.map_err(|reason| {
+						debug!("compiling `{dir}` from no commit: {reason}")
+					})
+					.ok()
+			} else {
+				let _ = store;
+				None
+			}
+		}
 	}
 
 	/// The package's declared runtimes, each with its crates expanded
@@ -1305,6 +1455,9 @@ struct PackageSource {
 	files: Files,
 	/// The declared runtimes' builds, files that are never documents.
 	runtimes: BTreeSet<FwdPath>,
+	/// The files packaged though the ignores leave them out, a declared
+	/// runtime's build and what a derivation made, sorted.
+	ignored: Vec<FwdPath>,
 }
 
 impl PackageSource {
@@ -1379,8 +1532,10 @@ impl PackageSource {
 				files.0.insert(path, BlobRef::of(&bytes, media_type));
 			}
 		}
+		let mut ignored = Vec::new();
 		for path in runtimes.iter().chain(&derived) {
 			if !files.0.contains_key(path) && store.exists(path).await? {
+				ignored.push(path.clone());
 				let bytes = store.get(path).await?;
 				files.0.insert(
 					path.clone(),
@@ -1391,10 +1546,12 @@ impl PackageSource {
 				);
 			}
 		}
+		ignored.sort();
 		Self {
 			store,
 			files,
 			runtimes: runtimes.into_iter().collect(),
+			ignored,
 		}
 		.xok()
 	}
@@ -2583,7 +2740,7 @@ pub(super) mod test {
 				"todos/main.bsx",
 				r#"<Instance document="./Counter.bsx"/><Instance document="./Card.bsx" props={{title:"x"}}/>"#,
 			),
-			("todos/Counter.bsx", "<p>{$doc:count=0}</p>"),
+			("todos/Counter.bsx", "<p>{$record:count=0}</p>"),
 			("todos/Card.bsx", CARD),
 			("todos/Static.bsx", "<p>still</p>"),
 		])
@@ -2667,5 +2824,196 @@ pub(super) mod test {
 		.xpect_contains(
 			"an instance cycle: `A.bsx` instantiates `B.bsx` instantiates `A.bsx`",
 		);
+	}
+
+	/// The content of `todos`' `main` as compiled into the `.beet/pds/` of
+	/// `store` from `source`.
+	async fn content_compiled_into(
+		source: &BlobStore,
+		store: &BlobStore,
+	) -> PackageContent {
+		let pds = PackageLoader::local_pds(store);
+		let report =
+			PackageCompiler::new(DocParsers::of(&world()), pds.clone())
+				.compile(source, &fwd_path!("todos/main.bsx"))
+				.await
+				.unwrap();
+		pds.package_space("todos")
+			.unwrap()
+			.get_record(
+				&PackageRecord::COLLECTION,
+				report.package_record.uri.rkey(),
+			)
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.xmap(EntityBodyRecord::try_from)
+			.unwrap()
+			.xmap(|body| PackageContent::of(&body))
+			.unwrap()
+	}
+
+	/// One commit compiles to one content in any space, at any instant: a
+	/// compiled scene carries no time, so every scene record's cid agrees.
+	#[beet_core::test]
+	async fn one_commit_compiles_to_one_content() {
+		let source = todos().await;
+		let first = content_compiled_into(&source, &BlobStore::temp()).await;
+		time_ext::sleep_millis(5).await;
+		content_compiled_into(&source, &BlobStore::temp())
+			.await
+			.differences(&first)
+			.xpect_empty();
+		let report = compile(&source).await.unwrap();
+		scene(&source, &report, "widgets/Card.bsx")
+			.await
+			.body()
+			.contains(&Provenance::DEF)
+			.xpect_false();
+	}
+
+	/// The package record keeps its first compile's `created` as its content
+	/// moves, and one changed document moves its file, exactly one scene and
+	/// the load sets naming that scene's record.
+	#[beet_core::test]
+	async fn keeps_its_created_as_a_document_changes() {
+		let source = todos().await;
+		compile(&source).await.unwrap();
+		let before = package_record(&source, "todos:main").await;
+		source
+			.insert(
+				&fwd_path!("todos/widgets/Card.bsx"),
+				format!("{CARD}<footer/>"),
+			)
+			.await
+			.unwrap();
+		compile(&source).await.unwrap();
+		let after = package_record(&source, "todos:main").await;
+		let created = |record: &PackageRecord| {
+			record.body().get::<Provenance>().unwrap().created
+		};
+		created(&after).xpect_eq(created(&before));
+		PackageContent::of(before.body())
+			.unwrap()
+			.differences(&PackageContent::of(after.body()).unwrap())
+			.into_iter()
+			.map(|difference| match difference {
+				ContentDifference::File { path, .. } => format!("file {path}"),
+				ContentDifference::Scene { path, .. } => {
+					format!("scene {path}")
+				}
+				ContentDifference::LoadSet { path, .. } => {
+					format!("load set {path}")
+				}
+				ContentDifference::Component(def) => format!("component {def}"),
+			})
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"file widgets/Card.bsx".to_string(),
+				"scene widgets/Card.bsx".to_string(),
+				// the page instancing the card takes its scene whole
+				"load set main.bsx".to_string(),
+				"load set widgets/Card.bsx".to_string(),
+			]);
+	}
+
+	/// A runtime declared with no build compiles, warned of on the package
+	/// record with each file it lacks.
+	#[beet_core::test]
+	async fn warns_of_a_runtime_never_built() {
+		let (_, package) = compile_registered(&[(
+			"todos/main.bsx",
+			&format!(
+				r#"<Package name="todos" version="0.1.0">{}</Package>"#,
+				runtime("web", "web_ui")
+			),
+		)])
+		.await
+		.unwrap();
+		let warnings = package.body().get::<CompileWarnings>().unwrap();
+		warnings.0.len().xpect_eq(1);
+		warnings.0[0]
+			.to_string()
+			.xpect_contains("`web` for `browser` is declared but not built")
+			.xpect_contains("runtime/web/browser/main.wasm");
+	}
+
+	/// A compile names the commit its sources are at where git answers,
+	/// marks a tree holding changes dirty, and compiles with none outside a
+	/// repository.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[beet_core::test]
+	async fn records_the_commit_it_compiled() {
+		let dir = TempDir::new().unwrap();
+		let git = |args: &[&str]| {
+			ChildProcess::new("git")
+				.with_args(
+					[
+						"-c",
+						"user.name=beet",
+						"-c",
+						"user.email=beet@example.com",
+					]
+					.into_iter()
+					.chain(["-c", "commit.gpgsign=false"])
+					.chain(args.iter().copied()),
+				)
+				.with_cwd((*dir).clone())
+				.run_stdout()
+				.unwrap()
+				.trim()
+				.to_string()
+		};
+		let source = BlobStore::new(FsStore::new((*dir).clone()));
+		source
+			.insert(&fwd_path!("todos/main.bsx"), MAIN)
+			.await
+			.unwrap();
+		source
+			.insert(&fwd_path!("todos/widgets/Card.bsx"), CARD)
+			.await
+			.unwrap();
+		source
+			.insert(
+				&fwd_path!("todos/pages/About.bsx"),
+				r#"<p {Route{path:"/about"}}>about</p>"#,
+			)
+			.await
+			.unwrap();
+		source
+			.insert(&fwd_path!(".gitignore"), ".beet/\n")
+			.await
+			.unwrap();
+		compile(&source).await.unwrap().source_commit.xpect_none();
+
+		git(&["init", "-q"]);
+		git(&["add", "."]);
+		git(&["commit", "-q", "--no-verify", "-m", "todos"]);
+		let commit = SourceCommit {
+			commit: git(&["rev-parse", "HEAD"]).into(),
+			dirty: false,
+		};
+		compile(&source)
+			.await
+			.unwrap()
+			.source_commit
+			.xpect_eq(Some(commit.clone()));
+		package_record(&source, "todos:main")
+			.await
+			.body()
+			.get::<SourceCommit>()
+			.unwrap()
+			.xpect_eq(commit.clone());
+		source
+			.insert(&fwd_path!("todos/pages/About.bsx"), "<p>moved</p>")
+			.await
+			.unwrap();
+		compile(&source).await.unwrap().source_commit.xpect_eq(Some(
+			SourceCommit {
+				dirty: true,
+				..commit
+			},
+		));
 	}
 }

@@ -522,7 +522,7 @@ pub(crate) mod held_test {
 	use beet_router::prelude::*;
 	use beet_scene::prelude::*;
 
-	/// An app over a store holding each of `templates` by name, its router
+	/// An `App` over a store holding each of `templates` by name, its router
 	/// built from `routes` with the store on it.
 	pub async fn url_space(
 		templates: &[(&str, &str)],

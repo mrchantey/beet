@@ -14,21 +14,21 @@
 /// binary with ml compiled in but not used pays (and risks) nothing.
 ///
 /// Inert unless both `bevy_default` (Bevy's render stack) and `wgpu` (Burn's wgpu
-/// backend) are enabled: a headless Burn app, or a non-wgpu backend, needs neither
+/// backend) are enabled: a headless Burn runtime, or a non-wgpu backend, needs neither
 /// and the plugin is a no-op there.
 #[derive(Default)]
 pub struct SharedBurnWgpuPlugin;
 
 // the shared-device slot, read by `default_device` (`backend.rs`) on the wgpu
 // backend. Lives under `wgpu` alone (not `bevy_default`) so a wgpu-but-headless
-// build still compiles the getter — it just stays `None`.
+// build still compiles the getter, it just stays `None`.
 #[cfg(feature = "wgpu")]
 static SHARED_DEVICE: std::sync::OnceLock<burn::tensor::Device> =
 	std::sync::OnceLock::new();
 
 /// The WGPU device shared from Bevy by [`SharedBurnWgpuPlugin`], initialising
 /// Burn on it on first call, or `None` when no Bevy device has been shared (a
-/// headless Burn app, where Burn makes its own).
+/// headless Burn runtime, where Burn makes its own).
 #[cfg(feature = "wgpu")]
 pub(crate) fn shared_burn_wgpu_device() -> Option<burn::tensor::Device> {
 	if let Some(device) = SHARED_DEVICE.get() {
@@ -119,8 +119,9 @@ mod share {
 	}
 }
 
-// inert when sharing is not meaningful (a headless Burn app, or a non-wgpu
-// backend): the plugin type still exists so an app can always add it unconditionally.
+// inert when sharing is not meaningful (a headless Burn runtime, or a non-wgpu
+// backend): the plugin type still exists so a runtime can always add it
+// unconditionally.
 #[cfg(not(all(feature = "bevy_default", feature = "wgpu")))]
 use beet_core::prelude::App;
 #[cfg(not(all(feature = "bevy_default", feature = "wgpu")))]

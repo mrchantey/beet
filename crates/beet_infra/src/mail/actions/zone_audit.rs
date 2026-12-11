@@ -501,14 +501,14 @@ mod tests {
 		CloudflareZone::new("beetmash.com", id)
 	}
 
-	/// A world with the plugin, the launch and an app identity: the same seeding
+	/// A world with the plugin, the launch and a package identity: the same seeding
 	/// `RenderScope::test_render_stack` does, for a test that needs SEVERAL
 	/// stack roots rather than one.
 	fn infra_world() -> (World, TempDir) {
 		let (deployment, dir) = Deployment::default_local();
 		let mut world = InfraPlugin.into_world();
 		world.insert_resource(deployment);
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		(world, dir)
 	}
 
@@ -518,13 +518,13 @@ mod tests {
 	fn two_stacks(news_zone: &str) -> (World, Entity, TempDir) {
 		let (mut world, dir) = infra_world();
 		world.spawn((
-			Stack::new("beetmash-mail"),
+			Stack::new(stack_name!("beetmash-mail")),
 			AwsRegion::new(Stack::TEST_AWS_REGION),
 			zone("zone1"),
 			children![(staging(), SesRelay::default())],
 		));
 		world.spawn((
-			Stack::new("beetmash-news"),
+			Stack::new(stack_name!("beetmash-news")),
 			AwsRegion::new(Stack::TEST_AWS_REGION),
 			zone(news_zone),
 			children![(news(), SesRelay::default())],
@@ -602,7 +602,7 @@ mod tests {
 		let (mut world, _dir) = infra_world();
 		let mail = world
 			.spawn((
-				Stack::new("beetmash-mail"),
+				Stack::new(stack_name!("beetmash-mail")),
 				AwsRegion::new(Stack::TEST_AWS_REGION),
 				zone("zone1"),
 				children![(staging(), SesRelay::default())],
@@ -611,7 +611,7 @@ mod tests {
 		// the audit sits UNDER the mail stack, the deploy-tail shape
 		let audit = world.spawn((ChildOf(mail), ZoneAudit::default())).id();
 		world.spawn((
-			Stack::new("beetmash-news"),
+			Stack::new(stack_name!("beetmash-news")),
 			AwsRegion::new(Stack::TEST_AWS_REGION),
 			zone("zone1"),
 			children![(news(), SesRelay::default())],

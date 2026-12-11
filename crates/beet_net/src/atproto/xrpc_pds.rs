@@ -108,44 +108,49 @@ impl XrpcPds {
 	/// The test org's did, stored rather than resolved so a test needs no
 	/// lookup to decide whether to run.
 	pub const TEST_ORG_DID: &'static str = "did:plc:7bxw2ljdoqcny4rio7oiqsru";
-	/// The env var holding the test org's atproto OAuth session.
+	/// The secret holding the test org's atproto OAuth session.
 	pub const TEST_ORG_SECRET: &'static str = "BEETMANIA_BEET_ORG_OAUTH";
-	/// The directory, from the workspace root, whose secrets document keeps
-	/// the test org's session: the example's own, so the example and the
-	/// live tests share one session and each rotation is rolled back there.
-	pub const TEST_ORG_DOCUMENT: &'static str = "examples/beetmania";
 
-	/// The test org's writable repo, its session loaded (under `vault`)
-	/// from [`TEST_ORG_DOCUMENT`](Self::TEST_ORG_DOCUMENT) unless the
-	/// environment holds it, or `None` after a warning naming the missing
-	/// secret, so a live write test skips on a checkout without it.
+	/// The test org's writable repo, its session read from this machine's
+	/// per-user store (`UserSecretStore`, where the example's
+	/// `atproto/login beetmania.beet.org` keeps it) unless the environment
+	/// holds it (a runner's), or `None` after a warning naming the missing
+	/// secret, so a live write test skips on a machine never signed in.
 	pub fn test_org() -> Option<Pds> {
-		#[cfg(feature = "vault")]
-		if env_ext::var(Self::TEST_ORG_SECRET).is_err()
-			&& let Some(root) = Secrets::nearest_dir()
-			&& let Err(err) = Secrets::load_env_var_from(
-				&root.join(Self::TEST_ORG_DOCUMENT),
-				Self::TEST_ORG_SECRET,
-			) {
-			warn!("the test org's session did not load: {err}");
-		}
-		if env_ext::var(Self::TEST_ORG_SECRET).is_err() {
+		let secret = SecretRef::new(Self::TEST_ORG_SECRET);
+		let store = match env_ext::var(Self::TEST_ORG_SECRET).is_ok() {
+			true => SecretStore::new(EnvSecretStore).xsome(),
+			false => Self::user_session(&secret),
+		};
+		let Some(store) = store else {
 			warn!(
-				"skipping a live atproto write: {} not set, see the `atproto` \
+				"skipping a live atproto write: {} is in neither this \
+				 machine's user store nor the environment, see the `atproto` \
 				 module docs for the test org",
 				Self::TEST_ORG_SECRET
 			);
 			return None;
-		}
+		};
 		let did = Did::parse(Self::TEST_ORG_DID).ok()?;
-		let auth = AtprotoOAuth::new(
-			did.clone(),
-			StoredSecret::new(
-				SecretStore::new(EnvSecretStore),
-				SecretRef::new(Self::TEST_ORG_SECRET),
-			),
-		);
+		let auth =
+			AtprotoOAuth::new(did.clone(), StoredSecret::new(store, secret));
 		Pds::new(Self::new(did).with_auth(Some(auth))).xsome()
+	}
+
+	/// This machine's per-user store where it keeps `secret`.
+	fn user_session(secret: &SecretRef) -> Option<SecretStore> {
+		cfg_if! {
+			if #[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))] {
+				let store = UserSecretStore::default();
+				store
+					.contains(secret)
+					.unwrap_or(false)
+					.then(|| SecretStore::new(store))
+			} else {
+				let _ = secret;
+				None
+			}
+		}
 	}
 
 	/// Write with `auth`; `None` keeps the repo read only.

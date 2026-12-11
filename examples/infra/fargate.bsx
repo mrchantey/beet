@@ -25,7 +25,7 @@ and a container engine.
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
-	<Stack app_name="fargate" {AwsRegion("us-west-2")}>
+	<Stack name="fargate" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
 			<FargateBlock exec_route="serve"/>
 			<!-- the public repo every release is published into -->

@@ -9,9 +9,10 @@ use std::fmt::Debug;
 /// to all others.
 ///
 /// ## Warning
-/// This handle must be manually removed from the Arena by calling [`Store::remove`].
-/// In short-lived contexts (e.g., tests) leaking is usually harmless, but in
-/// long-running applications you should remove it when the value is no longer needed.
+/// This handle must be manually removed from the Arena by calling
+/// [`Store::remove`]. In short-lived contexts (e.g., tests) leaking is usually
+/// harmless, but in a long-running runtime you should remove it when the value
+/// is no longer needed.
 ///
 /// ## Examples
 /// Basic usage:
@@ -21,7 +22,7 @@ use std::fmt::Debug;
 /// assert_eq!(number_store.get(), 10);
 /// number_store.set(11);
 /// assert_eq!(number_store.get(), 11);
-/// // Clean up in long-running apps
+/// // Clean up in a long-running runtime
 /// number_store.remove();
 /// ```
 ///
@@ -122,7 +123,7 @@ impl<T: 'static + Send> Store<T> {
 	///
 	/// ## Warning
 	/// This is the only way to release the allocation backing this store. Consider
-	/// calling it when the value is no longer needed in long-running applications.
+	/// calling it when the value is no longer needed in a long-running runtime.
 	///
 	/// ## Panics
 	/// Panics if the object has already been manually removed.

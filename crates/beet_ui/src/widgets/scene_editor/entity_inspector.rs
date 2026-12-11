@@ -211,7 +211,7 @@ fn apply_inspector_action(
 	actions: Query<&InspectorAction>,
 	scene: SceneQuery,
 	mut selections: Query<&mut SceneSelection>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 ) -> Result {
 	// the event bubbles; act only at the button itself
 	let target = ev.event_target();

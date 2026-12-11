@@ -35,7 +35,7 @@ fn main() {
 		.add_plugins((
 			MinimalPlugins,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			material::MaterialStylePlugin,
 			ServerPlugin,
 			|app: &mut App| {
@@ -45,10 +45,10 @@ fn main() {
 				});
 			},
 		))
-		.insert_resource(PackageConfig {
+		.insert_resource(RuntimeConfig {
 			title: "Beet UI Showcase".into(),
 			description: "A gallery of beet_ui rules and widgets".into(),
-			app_name: "showcase".into(),
+			package: package_name!("showcase"),
 			version: "0.0.0".into(),
 			homepage: Some("https://beetmania.beet.org".into()),
 			..default()

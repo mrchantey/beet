@@ -591,7 +591,7 @@ mod test {
 		let seen = Store::new(Value::Null);
 		let read = seen.clone();
 		app.world_mut().entity_mut(button).observe(
-			move |ev: On<PointerUp>, mut docs: DocumentQuery| -> Result {
+			move |ev: On<PointerUp>, mut docs: RecordQuery| -> Result {
 				read.set(
 					docs.field_value(ev.event_target(), &FieldRef::default())?,
 				);

@@ -246,6 +246,7 @@ impl LivePage {
 	) -> Result<Self> {
 		let (route, page, parts, extensions) =
 			Self::build(router, node, request).await?;
+		let islands = islands.for_extensions(&extensions);
 		Self::prepare_with(page, &route, parts, extensions, islands).await
 	}
 
@@ -415,6 +416,18 @@ impl LivePage {
 			})
 			.await?
 			.xok()
+	}
+
+	/// Paint the page into its charcell cells, as wide as its request asks
+	/// ([`CharcellParams`]), the cells a charcell render prints.
+	#[cfg(feature = "style")]
+	pub async fn paint(&self) -> Result<FlexBuffer> {
+		let (root, request) = (self.root, self.request.clone());
+		self.world
+			.with(move |world: &mut World| {
+				CharcellParams::paint(world, root, &request)
+			})
+			.await
 	}
 
 	/// Render the page as a member of the lexicon def `def` through

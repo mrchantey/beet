@@ -427,7 +427,7 @@ mod tests {
 
 	fn run_tests(tests: Vec<TestDescAndFn>) {
 		let mut app = App::new().with_plugins((
-			// ensure app exits even with update loop
+			// ensure the `App` exits even with an update loop
 			MinimalPlugins,
 			TestPlugin,
 		));

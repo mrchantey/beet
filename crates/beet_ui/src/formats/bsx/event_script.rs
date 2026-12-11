@@ -10,7 +10,7 @@ use beet_core::prelude::*;
 /// `target` is the event-target entity, bound as an ordinary lexical `const`:
 /// `world.entity(id)` is the JS face of an [`AsyncEntity`], so
 /// `target.get_field`/`set_field`/`with_field` resolve through the same
-/// ancestor-document walk and [`DocumentScope`] prefix a display binding reads
+/// ancestor-document walk and [`FieldScope`] prefix a display binding reads
 /// through, which is what stops a handler ever naming a document.
 ///
 /// The prelude makes the composed source a block, so the authored body has to
@@ -108,9 +108,9 @@ mod test {
 	fn count(world: &World, doc: Entity, path: &str) -> i64 {
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<i64>(&FieldPath::parse(path))
+			.read_field::<i64>(&FieldPath::parse(path))
 			.unwrap()
 	}
 
@@ -120,7 +120,7 @@ mod test {
 	#[beet_core::test]
 	async fn click_increments_a_document_field() {
 		let mut world = world_ext::ui_world();
-		let doc = world.spawn(Document::new(value!({ "count": 0 }))).id();
+		let doc = world.spawn(Record::inline(value!({ "count": 0 }))).id();
 		let button = click_target(
 			&mut world,
 			doc,
@@ -138,7 +138,7 @@ mod test {
 	async fn an_inert_click_runs_nothing() {
 		let mut world = world_ext::ui_world();
 		let doc = world
-			.spawn((Inert, Document::new(value!({ "count": 0 }))))
+			.spawn((Inert, Record::inline(value!({ "count": 0 }))))
 			.id();
 		let button = click_target(
 			&mut world,
@@ -155,7 +155,7 @@ mod test {
 	async fn with_field_edits_a_map_in_place() {
 		let mut world = world_ext::ui_world();
 		let doc = world
-			.spawn(Document::new(
+			.spawn(Record::inline(
 				value!({ "user": { "name": "ada", "age": 36 } }),
 			))
 			.id();
@@ -165,12 +165,12 @@ mod test {
 			r#"<button bx:onclick="target.with_field('user', user => { user.name = 'ada lovelace' })">rename</button>"#,
 		);
 		click(&mut world, button).await;
-		let doc = world.entity(doc).get::<Document>().unwrap();
-		doc.get_field::<String>(&FieldPath::parse("user.name"))
+		let doc = world.entity(doc).get::<Record>().unwrap();
+		doc.read_field::<String>(&FieldPath::parse("user.name"))
 			.unwrap()
 			.xpect_eq("ada lovelace");
 		// the untouched sibling survived, so the write was an edit not a replace
-		doc.get_field::<i64>(&FieldPath::parse("user.age"))
+		doc.read_field::<i64>(&FieldPath::parse("user.age"))
 			.unwrap()
 			.xpect_eq(36);
 	}
@@ -180,7 +180,7 @@ mod test {
 	#[beet_core::test]
 	async fn a_scope_prefixes_the_written_field() {
 		let mut world = world_ext::ui_world();
-		let doc = world.spawn(Document::default()).id();
+		let doc = world.spawn(Record::default()).id();
 		let button = click_target(
 			&mut world,
 			doc,
@@ -200,7 +200,7 @@ mod test {
 	async fn a_multi_statement_script_runs_as_a_body() {
 		let mut world = world_ext::ui_world();
 		let doc = world
-			.spawn(Document::new(value!({ "status": "pending" })))
+			.spawn(Record::inline(value!({ "status": "pending" })))
 			.id();
 		let button = click_target(
 			&mut world,
@@ -213,17 +213,17 @@ mod test {
 		click(&mut world, button).await;
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<String>(&FieldPath::parse("status"))
+			.read_field::<String>(&FieldPath::parse("status"))
 			.unwrap()
 			.xpect_eq("done");
 		click(&mut world, button).await;
 		world
 			.entity(doc)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<String>(&FieldPath::parse("status"))
+			.read_field::<String>(&FieldPath::parse("status"))
 			.unwrap()
 			.xpect_eq("pending");
 	}
@@ -233,7 +233,7 @@ mod test {
 	#[beet_core::test]
 	fn a_handler_renders_as_nothing() {
 		let mut world = world_ext::ui_world();
-		let doc = world.spawn(Document::default()).id();
+		let doc = world.spawn(Record::default()).id();
 		let button = click_target(
 			&mut world,
 			doc,
@@ -263,7 +263,7 @@ mod test {
 			r#"<button bx:onclick="target.with_field('count', count => count + 1)">+</button>"#,
 		] {
 			let mut world = world_ext::ui_world();
-			let doc = world.spawn(Document::new(value!({ "count": 0 }))).id();
+			let doc = world.spawn(Record::inline(value!({ "count": 0 }))).id();
 			let button = click_target(&mut world, doc, markup);
 			let bytes = TemplateSaver::new()
 				.save_roots(&mut world, MediaType::Json, [button])
@@ -276,7 +276,7 @@ mod test {
 				.xpect_contains("with_field");
 
 			let mut world = world_ext::ui_world();
-			let doc = world.spawn(Document::new(value!({ "count": 0 }))).id();
+			let doc = world.spawn(Record::inline(value!({ "count": 0 }))).id();
 			let button = TemplateLoader::new(&mut world)
 				.with_entity(doc)
 				.load(&bytes)

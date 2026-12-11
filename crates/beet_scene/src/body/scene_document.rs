@@ -1,4 +1,4 @@
-//! [`SceneDocument`]: a compiled scene as an editable [`Document`] every live
+//! [`SceneDocument`]: a compiled scene as an editable [`Record`] every live
 //! instance of it follows.
 //!
 //! **Edit the scene, never the world.** A scene document is the
@@ -46,10 +46,10 @@ use bevy_reflect::PartialReflect;
 use bevy_reflect::TypeRegistry;
 
 /// The scene of the document at [`path`](Self::path) as an editable
-/// [`Document`] every live instance of it follows, landed by
-/// [`open`](Self::open) beside the [`Document`] and its [`DocumentSchema`]
+/// [`Record`] every live instance of it follows, landed by
+/// [`open`](Self::open) beside the [`Record`] and its [`DocumentSchema`]
 /// ([`ValueSchema::SCENE`]) on the entity editing it. Every edit to the
-/// document reaches each instance in its [`DocumentSync`] pass.
+/// document reaches each instance in its [`RecordSync`] pass.
 #[derive(Component)]
 pub struct SceneDocument {
 	/// The package the document is of, its [`LinkedPackage::key`].
@@ -80,7 +80,7 @@ impl SceneDocument {
 	) -> Result {
 		let value = prefab.body().to_value()?;
 		world.entity_mut(host).insert((
-			Document::new(value.clone()),
+			Record::inline(value.clone()),
 			DocumentSchema::new(ValueSchema::reference(ValueSchema::SCENE)),
 			Self {
 				package: prefab.package().clone(),
@@ -183,13 +183,13 @@ impl SceneDocument {
 			Err(err) => {
 				// refuse the write: the document goes back to the scene as it
 				// stood, so the two never disagree
-				world.get_mut::<Document>(host).unwrap().0 = synced;
+				world.get_mut::<Record>(host).unwrap().value = synced;
 				bevybail!("scene edit refused, document reverted: {err}");
 			}
 		};
 		let prefab = world.resource_mut::<PrefabCache>().insert(prefab);
 		// a document the located index holds follows the edit as its instances
-		// do, so a state document validating against its fields reads them
+		// do, so a data document validating against its fields reads them
 		// at once
 		if world
 			.get_resource::<SchemaRegistry>()
@@ -238,16 +238,15 @@ impl SceneDocument {
 }
 
 /// The system driving every changed scene document onto its live instances, in
-/// the [`DocumentSync`] chain after the field write-back, so an inspector's
+/// the [`RecordSync`] chain after the field write-back, so an inspector's
 /// edit lands in the world in the same pass it lands in the document.
 pub(crate) fn sync_scene_documents(world: &mut World) -> Result {
 	let changed = world
-		.query_filtered::<(Entity, &Document, &SceneDocument), Changed<Document>>(
-		)
+		.query_filtered::<(Entity, &Record, &SceneDocument), Changed<Record>>()
 		.iter(world)
 		// the revert of a refused edit is itself a change, already reflected
-		.filter(|(_, document, scene)| scene.changed(&document.0))
-		.map(|(host, document, _)| (host, document.0.clone()))
+		.filter(|(_, document, scene)| scene.changed(&document.value))
+		.map(|(host, document, _)| (host, document.value.clone()))
 		.collect::<Vec<_>>();
 	for (host, next) in changed {
 		SceneDocument::apply(world, host, next)?;
@@ -350,31 +349,111 @@ struct EntityPlan {
 	remove: Vec<SmolStr>,
 }
 
+/// A [`SceneDiff`] as a plan reads it: per entity, `None` the resources,
+/// the components to write and those to remove, `ChildOf` among them where
+/// an entity changed parent.
+#[derive(Default)]
+struct Changes {
+	/// The components to write.
+	apply: HashMap<Option<EntityKey>, HashSet<SmolStr>>,
+	/// The components to remove.
+	remove: HashMap<Option<EntityKey>, Vec<SmolStr>>,
+	/// The entities only the next scene holds, every component written.
+	added: HashSet<EntityKey>,
+	/// The entities only the scene as it stood holds.
+	removed_entities: Vec<EntityKey>,
+}
+
+impl Changes {
+	fn of(diff: &SceneDiff) -> Self {
+		let child_of = SmolStr::new(DefId::of::<ChildOf>().as_str());
+		let mut changes = Self::default();
+		for change in diff.changes() {
+			match change {
+				SceneChange::Added { entity, .. } => {
+					changes.added.insert(entity.clone());
+				}
+				SceneChange::Removed { entity, .. } => {
+					changes.removed_entities.push(entity.clone());
+				}
+				SceneChange::Moved {
+					entity,
+					parent: Some(Some(_)),
+					..
+				} => {
+					changes.write(Some(entity.clone()), child_of.clone());
+				}
+				SceneChange::Moved {
+					entity,
+					parent: Some(None),
+					..
+				} => {
+					changes
+						.remove
+						.entry(Some(entity.clone()))
+						.or_default()
+						.push(child_of.clone());
+				}
+				SceneChange::Moved { .. } => {}
+				SceneChange::ComponentAdded { entity, key, .. }
+				| SceneChange::ComponentChanged { entity, key, .. } => {
+					changes.write(entity.clone(), key.clone());
+				}
+				SceneChange::ComponentRemoved { entity, key } => {
+					changes
+						.remove
+						.entry(entity.clone())
+						.or_default()
+						.push(key.clone());
+				}
+			}
+		}
+		changes
+	}
+
+	fn write(&mut self, entity: Option<EntityKey>, key: SmolStr) {
+		self.apply.entry(entity).or_default().insert(key);
+	}
+
+	/// Whether `entity`'s component `name` is written.
+	fn applies(&self, entity: &Option<EntityKey>, name: &str) -> bool {
+		entity
+			.as_ref()
+			.is_some_and(|entity| self.added.contains(entity))
+			|| self
+				.apply
+				.get(entity)
+				.is_some_and(|names| names.contains(name))
+	}
+
+	/// The components removed from `entity`.
+	fn removed(&self, entity: &Option<EntityKey>) -> &[SmolStr] {
+		self.remove
+			.get(entity)
+			.map(Vec::as_slice)
+			.unwrap_or_default()
+	}
+}
+
 impl ScenePlan {
-	/// Diff `next` against `synced`, deserializing every changed value.
+	/// Diff `next` against `synced` ([`SceneDiff`]), deserializing every
+	/// changed value.
 	fn new(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
 		synced: &Value,
 		next: &Value,
 	) -> Result<Self> {
-		let old = SceneEntities::of(synced)?;
 		let new = SceneEntities::of(next)?;
 		// the whole-document check the walk cannot make: the world would only
 		// discover a cycle by panicking
 		new.assert_acyclic(registry, def_ids)?;
-		let (child_of, attribute_of, instance) = (
-			DefId::of::<ChildOf>(),
-			DefId::of::<AttributeOf>(),
-			DefId::of::<Instance>(),
+		let diff = SceneDiff::new(
+			&SceneBody::from_value(synced.clone())?,
+			&SceneBody::from_value(next.clone())?,
 		);
-
-		let removed = old
-			.keys()?
-			.into_iter()
-			.filter(|key| !new.contains(key))
-			.collect();
-
+		let changes = Changes::of(&diff);
+		let instance = DefId::of::<Instance>();
 		let keys = EntityKeys::new(new.keys()?);
 		let mut references = Vec::new();
 		let mut entities = Vec::new();
@@ -393,25 +472,26 @@ impl ScenePlan {
 			let components = new.components(&key).ok_or_else(|| {
 				bevyhow!("entity #{key} is not a component map")
 			})?;
-			let previous = old.components(&key);
+			let entity = Some(key.clone());
 			let mut plan = EntityPlan {
 				key: key.clone(),
-				has_parent: components.contains(child_of.as_str())
-					|| components.contains(attribute_of.as_str()),
+				has_parent: components
+					.contains(DefId::of::<ChildOf>().as_str())
+					|| components.contains(DefId::of::<AttributeOf>().as_str()),
 				apply: Vec::new(),
-				remove: Vec::new(),
+				remove: changes.removed(&entity).to_vec(),
 			};
-			for (name, value) in components.iter() {
-				if previous.and_then(|map| map.0.get(name)) == Some(value) {
-					continue;
-				}
+			for (name, value) in components
+				.iter()
+				.filter(|(name, _)| changes.applies(&entity, name))
+			{
 				rebuilds_instances |= builds(name)?;
 				let mut component =
 					deserialize_typed(registry, def_ids, &keys, name, value)
 						.map_err(|err| bevyhow!("entity #{key}: {err}"))?;
 				// an instance already built is rebuilt with its new entry
 				if name.as_str() == instance.as_str()
-					&& previous.is_some_and(|map| map.contains(name))
+					&& !changes.added.contains(&key)
 				{
 					let instance = Instance::from_reflect(component.as_ref())
 						.ok_or_else(|| {
@@ -431,13 +511,6 @@ impl ScenePlan {
 				);
 				plan.apply.push(component);
 			}
-			plan.remove.extend(
-				previous
-					.into_iter()
-					.flat_map(|map| map.0.keys())
-					.filter(|name| !components.contains(name))
-					.cloned(),
-			);
 			for name in &plan.remove {
 				rebuilds_instances |= builds(name)?;
 			}
@@ -453,14 +526,14 @@ impl ScenePlan {
 				);
 			}
 		}
-
-		let (resources, removed_resources) =
-			Self::resource_diff(registry, def_ids, &keys, synced, next)?;
+		let resources =
+			Self::resources(registry, def_ids, &keys, next, &changes)?;
+		let removed_resources = changes.removed(&None).to_vec();
 		Self {
 			rebuilds_instances,
 			instances,
 			keys,
-			removed,
+			removed: changes.removed_entities,
 			entities,
 			resources,
 			removed_resources,
@@ -468,36 +541,26 @@ impl ScenePlan {
 		.xok()
 	}
 
-	/// The resources to write and to remove.
-	fn resource_diff(
+	/// The resources `changes` writes, deserialized.
+	fn resources(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
 		keys: &EntityKeys,
-		synced: &Value,
 		next: &Value,
-	) -> Result<(Vec<Box<dyn PartialReflect>>, Vec<SmolStr>)> {
-		let resources = |scene: &Value| -> Result<Map> {
-			match scene.get(SceneEntities::RESOURCES) {
-				Some(resources) => resources.as_map()?.clone().xok(),
-				None => Map::default().xok(),
-			}
+		changes: &Changes,
+	) -> Result<Vec<Box<dyn PartialReflect>>> {
+		let Some(resources) = next.get(SceneEntities::RESOURCES) else {
+			return Ok(Vec::new());
 		};
-		let (old, new) = (resources(synced)?, resources(next)?);
-		let write = new
+		resources
+			.as_map()?
 			.iter()
-			.filter(|(name, value)| old.0.get(*name) != Some(value))
+			.filter(|(name, _)| changes.applies(&None, name))
 			.map(|(name, value)| {
 				deserialize_typed(registry, def_ids, keys, name, value)
 					.map_err(|err| bevyhow!("resource `{name}`: {err}"))
 			})
-			.collect::<Result<Vec<_>>>()?;
-		let remove = old
-			.0
-			.keys()
-			.filter(|name| !new.contains(name))
-			.cloned()
-			.collect();
-		Ok((write, remove))
+			.collect()
 	}
 
 	/// Apply the plan to the instance at `site`, through its activation's key map,
@@ -628,7 +691,7 @@ impl ScenePlan {
 					activation.instance = instance.clone();
 					// the props passed whole, completed again as it reloads
 					activation.defaulted.clear();
-					world.entity_mut(nested).insert(Document::new(
+					world.entity_mut(nested).insert(Props(
 						instance.props.clone().unwrap_or_default(),
 					));
 					Activation::reload(world, nested, prefab)?;
@@ -848,7 +911,7 @@ mod test {
 	/// types registered.
 	async fn load(documents: &[(&str, &str)]) -> (World, BlobStore, Entity) {
 		let mut app = App::new();
-		app.add_plugins((AsyncPlugin, DocumentPlugin, SceneStorePlugin))
+		app.add_plugins((AsyncPlugin, RecordPlugin, SceneStorePlugin))
 			.register_type::<Health>()
 			.register_type::<DocumentScore>()
 			.register_type::<Name>()
@@ -929,7 +992,7 @@ mod test {
 			.unwrap()
 	}
 
-	/// Edit the scene document as an inspector would, through `DocumentQuery`,
+	/// Edit the scene document as an inspector would, through `RecordQuery`,
 	/// then run one sync pass.
 	fn edit(
 		world: &mut World,
@@ -942,9 +1005,9 @@ mod test {
 					Entity,
 					Box<dyn FnOnce(&mut Value) + Send + Sync>,
 				)>,
-				 mut query: DocumentQuery| {
+				 mut query: RecordQuery| {
 					let field = FieldRef::new(FieldPath::default())
-						.with_document(DocumentPath::This);
+						.with_record(RecordPath::This);
 					query
 						.with_field(host, &field, |value| func(value))
 						.unwrap();
@@ -1061,7 +1124,7 @@ mod test {
 	async fn an_invalid_edit_is_refused_and_reverted() {
 		let (mut world, _, root) = two_cards().await;
 		let host = open(&mut world, root, "Card.bsx");
-		let before = world.get::<Document>(host).unwrap().0.clone();
+		let before = world.get::<Record>(host).unwrap().value.clone();
 		edit(&mut world, host, |scene| {
 			let mut entities = entities(scene);
 			entities.insert_component(key(B), &HEALTH, 9u64).unwrap();
@@ -1073,9 +1136,9 @@ mod test {
 		.to_string()
 		.xpect_contains("refused");
 		world
-			.get::<Document>(host)
+			.get::<Record>(host)
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(before);
 		for site in instances(&mut world, "Card.bsx") {
@@ -1145,22 +1208,26 @@ mod test {
 		let host = open(&mut world, root, "Card.bsx");
 		let site = instances(&mut world, "Card.bsx")[0];
 		let built = world.get::<Activation>(site).unwrap().root;
-		let badge = SceneEntities::of(&world.get::<Document>(host).unwrap().0)
-			.unwrap()
-			.keys()
-			.unwrap()
-			.into_iter()
-			.find(|key| {
-				SceneEntities::of(&world.get::<Document>(host).unwrap().0)
-					.unwrap()
-					.components(key)
-					.is_some_and(|components| {
-						components.0.keys().any(|name| name.ends_with("#badge"))
-					})
-			})
-			.unwrap();
+		let badge =
+			SceneEntities::of(&world.get::<Record>(host).unwrap().value)
+				.unwrap()
+				.keys()
+				.unwrap()
+				.into_iter()
+				.find(|key| {
+					SceneEntities::of(&world.get::<Record>(host).unwrap().value)
+						.unwrap()
+						.components(key)
+						.is_some_and(|components| {
+							components
+								.0
+								.keys()
+								.any(|name| name.ends_with("#badge"))
+						})
+				})
+				.unwrap();
 		let badge_path =
-			SceneEntities::of(&world.get::<Document>(host).unwrap().0)
+			SceneEntities::of(&world.get::<Record>(host).unwrap().value)
 				.unwrap()
 				.components(&badge)
 				.unwrap()
@@ -1252,7 +1319,11 @@ mod test {
 	/// An applied edit is written as the scene at its path where the package
 	/// is read from: the instances here, already showing it, sit out the reload
 	/// it signals, and a second runtime reading the package reloads.
-	#[beet_core::test]
+	///
+	/// Its budget is wide since on wasm every case shares one thread, and
+	/// the compile and release cases beside it hold that thread for a second
+	/// at a time while this one crosses several frames of async writes.
+	#[beet_core::test(timeout_ms = 20_000)]
 	async fn an_edit_is_written_for_every_runtime() {
 		let (mut world, store, root) = two_cards().await;
 		let host = open(&mut world, root, "Card.bsx");
@@ -1294,7 +1365,7 @@ mod test {
 			.xpect_eq(built);
 		// a second runtime over the same store reloads into the edit
 		let mut other =
-			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
+			(AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		other
 			.resource::<AppTypeRegistry>()
 			.write()

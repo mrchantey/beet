@@ -53,7 +53,7 @@ pub struct ParamPin {
 /// for a reflected declaration, the type it reads into.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamField {
-	/// The key (a field name, item 312's grammar), schema, whether required,
+	/// The key (a field name, snake case), schema, whether required,
 	/// its default and description.
 	field: NamedFieldSchema,
 	/// Where the param lands in the resolved value: `[key]`, or the path
@@ -760,7 +760,7 @@ mod test {
 			.xpect_eq(vec!["name", "inner"]);
 	}
 
-	/// A field name outside item 312's grammar refuses at declaration.
+	/// A field name that is not snake case refuses at declaration.
 	#[crate::test]
 	fn refuses_an_invalid_name() {
 		#[derive(Reflect)]

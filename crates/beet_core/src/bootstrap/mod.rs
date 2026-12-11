@@ -5,7 +5,7 @@
 //! [`BootstrapConfig::get`]. The rest of this module is either the grammar one
 //! of its fields parses into ([`StoreUri`] and its [`PackageUri`], [`ServerFilter`],
 //! [`ServiceAccess`], [`StageName`], [`IpAddress`]),
-//! or [`PackageConfig`], the resource describing *this build* rather than
+//! or [`RuntimeConfig`], the resource describing *this build* rather than
 //! *this launch* (the package's identity, usually from
 //! [`pkg_config!`](crate::pkg_config)). [`OperatorPrompt`] is how the process
 //! asks the person who launched it for anything, and whether one is there.
@@ -16,6 +16,7 @@ mod ip_address;
 mod package_uri;
 mod server_filter;
 mod service_access;
+mod stack_name;
 mod stage_name;
 mod store_uri;
 pub use bootstrap_config::*;
@@ -24,6 +25,7 @@ pub use ip_address::*;
 pub use package_uri::*;
 pub use server_filter::*;
 pub use service_access::*;
+pub use stack_name::*;
 pub use stage_name::*;
 pub use store_uri::*;
 
@@ -34,6 +36,6 @@ mod operator_prompt;
 pub use operator_prompt::*;
 // `heck` casing and the workspace path helpers are std-only.
 #[cfg(feature = "std")]
-mod package_config;
+mod runtime_config;
 #[cfg(feature = "std")]
-pub use package_config::*;
+pub use runtime_config::*;

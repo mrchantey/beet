@@ -452,9 +452,9 @@ mod tests {
 	/// where AWS rejects it only after the rest of the stack has changed.
 	#[beet_core::test]
 	fn refuses_a_sid_stated_twice() {
-		let stack = Stack::new("beetmash")
+		let stack = Stack::new(stack_name!("beetmash"))
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default())
+			.resolve(&RuntimeConfig::default())
 			.with_aws_region("us-west-2");
 		IamPolicy::new("us-west-2", "test compute")
 			.read_secrets(&stack, &[SecretRef::new("one")])

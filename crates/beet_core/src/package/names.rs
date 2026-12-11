@@ -2,14 +2,17 @@
 //! address; its [`Version`] is beet's one semver type.
 use crate::prelude::*;
 
-/// A package's name: lowercase `a-z0-9` and dashes, starting with a letter,
-/// never a dot, so it is a url segment, an rkey prefix and a space key as it
-/// stands. No name is reserved.
+/// A package's name: lowercase `a-z0-9` and single dashes, starting with a
+/// letter and never ending in a dash, so it is a url segment, an rkey prefix,
+/// a space key and the first part of a resource name
+/// (`<stack-name>--<stage>--<label>`, ie `beetmania--prod--events`) as it
+/// stands, with no `--` of its own to split on. No name is reserved.
 ///
 /// ```
 /// # use beet_core::prelude::*;
 /// PackageName::parse("todo-list").unwrap();
 /// PackageName::parse("Todo").unwrap_err();
+/// PackageName::parse("todo--list").unwrap_err();
 /// PackageName::from_dir_name("My Site 2").as_str().xpect_eq("my-site-2");
 /// ```
 #[derive(
@@ -21,32 +24,71 @@ use crate::prelude::*;
 pub struct PackageName(SmolStr);
 
 impl PackageName {
-	/// Parse a name, refusing any but lowercase letters, digits and dashes
-	/// starting with a letter.
+	/// The rules every name of this shape holds, for an error to cite.
+	pub const RULES: &'static str = "lowercase `a-z0-9` and single dashes, \
+		starting with a letter and ending in a letter or digit";
+
+	/// Parse a name, refusing any but lowercase letters, digits and single
+	/// dashes, starting with a letter and ending in no dash.
 	pub fn parse(text: &str) -> Result<Self> {
 		match Self::is_canonical(text) {
 			true => Self(SmolStr::new(text)).xok(),
-			false => bevybail!(
-				"`{text}` is no package name: lowercase `a-z0-9` and dashes, \
-				 starting with a letter"
-			),
+			false => bevybail!("`{text}` is no package name: {}", Self::RULES),
 		}
 	}
 
+	/// The package a cargo crate names, its `_` read as `-`, so
+	/// `CARGO_PKG_NAME` (`beet_core`) names the package `beet-core`.
+	///
+	/// # Errors
+	/// Errors when the name, so read, breaks the rules.
+	pub fn from_crate_name(name: &str) -> Result<Self> {
+		Self::parse(&name.replace('_', "-")).map_err(|_| {
+			bevyhow!(
+				"the crate `{name}` names no package: its name, `_` read as \
+				 `-`, must be {}",
+				Self::RULES
+			)
+		})
+	}
+
+	/// A name already known to be one, ie a literal checked as the code
+	/// builds by [`package_name!`](crate::package_name).
+	pub const fn from_canonical(text: &'static str) -> Self {
+		Self(SmolStr::new_static(text))
+	}
+
 	/// Whether `text` is a name by these rules, so a literal can be checked
-	/// as the code builds.
-	pub const fn is_canonical(text: &str) -> bool {
+	/// as the code builds. Every name of this shape shares it: a branch's,
+	/// a runtime's, a stack's and a stage's.
+	pub const fn is_canonical(text: &str) -> bool { Self::check(text, false) }
+
+	/// Whether a cargo crate's name, its `_` read as `-`, is a name by these
+	/// rules, so `pkg_config!` refuses a crate as it builds.
+	pub const fn is_crate_name(text: &str) -> bool { Self::check(text, true) }
+
+	/// Whether `byte` is a dash, `_` counting when `underscore_is_dash`.
+	const fn is_dash(byte: u8, underscore_is_dash: bool) -> bool {
+		byte == b'-' || (underscore_is_dash && byte == b'_')
+	}
+
+	/// The rules, `_` read as `-` when `underscore_is_dash`.
+	const fn check(text: &str, underscore_is_dash: bool) -> bool {
 		let bytes = text.as_bytes();
-		if bytes.is_empty() || !bytes[0].is_ascii_lowercase() {
+		if bytes.is_empty()
+			|| !bytes[0].is_ascii_lowercase()
+			|| Self::is_dash(bytes[bytes.len() - 1], underscore_is_dash)
+		{
 			return false;
 		}
 		let mut i = 0;
 		while i < bytes.len() {
 			let byte = bytes[i];
-			if !(byte.is_ascii_lowercase()
+			let valid = byte.is_ascii_lowercase()
 				|| byte.is_ascii_digit()
-				|| byte == b'-')
-			{
+				|| (Self::is_dash(byte, underscore_is_dash)
+					&& !Self::is_dash(bytes[i - 1], underscore_is_dash));
+			if !valid {
 				return false;
 			}
 			i += 1;
@@ -55,7 +97,8 @@ impl PackageName {
 	}
 
 	/// The name an implicit package takes from its directory: lowercased,
-	/// every run of other characters a dash, `package` when nothing is left.
+	/// every run of other characters one dash, its leading digits and both
+	/// ends' dashes trimmed, `package` when nothing is left.
 	pub fn from_dir_name(dir: &str) -> Self {
 		let mut name = String::new();
 		for char in dir.chars().map(|char| char.to_ascii_lowercase()) {
@@ -75,6 +118,24 @@ impl PackageName {
 			false => Self(SmolStr::new(name)),
 		}
 	}
+}
+
+/// A [`PackageName`] literal, checked as the code builds.
+///
+/// ```
+/// # use beet_core::prelude::*;
+/// package_name!("beetmania").as_str().xpect_eq("beetmania");
+/// ```
+#[macro_export]
+macro_rules! package_name {
+	($text:expr) => {{
+		const _: () = if !$crate::prelude::PackageName::is_canonical($text) {
+			::core::panic!(
+				"a package name literal breaks the package name rules"
+			)
+		};
+		$crate::prelude::PackageName::from_canonical($text)
+	}};
 }
 
 /// A branch's name, the rules of a [`PackageName`], so it never starts with a
@@ -104,10 +165,7 @@ impl BranchName {
 		PackageName::parse(text)
 			.map(|name| Self(name.0))
 			.map_err(|_| {
-				bevyhow!(
-					"`{text}` is no branch name: lowercase `a-z0-9` and \
-					 dashes, starting with a letter"
-				)
+				bevyhow!("`{text}` is no branch name: {}", PackageName::RULES)
 			})
 	}
 }
@@ -145,7 +203,7 @@ impl FromLit for RuntimeName {
 		const {
 			assert!(
 				PackageName::is_canonical(L::TEXT),
-				"a runtime name literal is lowercase `a-z0-9` and dashes, starting with a letter"
+				"a runtime name literal is lowercase `a-z0-9` and single dashes, starting with a letter and ending in a letter or digit"
 			)
 		};
 		RuntimeName::from_canonical(L::TEXT)
@@ -506,5 +564,40 @@ mod test {
 			.xpect_eq("did:plc:abc");
 		PackageAddress::parse("@beetmania.beet.org#main").unwrap_err();
 		PackageAddress::parse("Bad").unwrap_err();
+	}
+
+	/// A name never holds the `--` a resource name splits on, nor ends in a
+	/// dash.
+	#[crate::test]
+	fn refuses_double_and_trailing_dashes() {
+		PackageName::parse("beet-site").unwrap();
+		PackageName::parse("beet--site").unwrap_err();
+		PackageName::parse("beet-").unwrap_err();
+		PackageName::parse("-beet").unwrap_err();
+		RuntimeName::parse("beet-site--server").unwrap_err();
+		BranchName::parse("fix--it").unwrap_err();
+	}
+
+	/// A directory name becomes a valid package name, its runs of other
+	/// characters one dash and its ends trimmed.
+	#[crate::test]
+	fn names_a_directory() {
+		let name = |dir: &str| PackageName::from_dir_name(dir).to_string();
+		name("--My  Site--2--").xpect_eq("my-site-2");
+		name("a__b").xpect_eq("a-b");
+		name("12 -- ").xpect_eq("package");
+		name("").xpect_eq("package");
+	}
+
+	#[crate::test]
+	fn reads_a_crate_name() {
+		PackageName::from_crate_name("beet_core")
+			.unwrap()
+			.as_str()
+			.xpect_eq("beet-core");
+		PackageName::from_crate_name("beet__core")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("the crate `beet__core` names no package");
 	}
 }

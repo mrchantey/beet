@@ -9,7 +9,7 @@ use beet_core::prelude::*;
 pub(crate) fn beet_extra_bevy_default_plugin(app: &mut App) {
 	// `ActionPlugin` may already be present (the router stack adds it via
 	// `install_types` on the CLI render path), so add it idempotently rather than
-	// panic on the double-add when this group composes with a router-bearing app.
+	// panic on the double-add when this group composes with a router-bearing runtime.
 	app.install_types::<ActionPlugin>()
 		.add_plugins((
 			// the render templates and the asset deferral their loads ride

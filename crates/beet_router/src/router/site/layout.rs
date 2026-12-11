@@ -73,8 +73,8 @@ use beet_net::prelude::*;
 /// # use beet_core::prelude::*;
 /// # use beet_ui::prelude::*;
 /// #[template]
-/// fn PageShell() -> impl Bundle { rsx! { <html><body><slot/></body></html> } }
-/// let bundle = (Router, Layout::of::<PageShell>());
+/// fn BareShell() -> impl Bundle { rsx! { <html><body><slot/></body></html> } }
+/// let bundle = (Router, Layout::of::<BareShell>());
 /// ```
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
@@ -272,7 +272,7 @@ mod test {
 
 	/// A document layout with a `<meta charset>` head; the content fills `<main>`.
 	#[template]
-	fn PageShell() -> impl Bundle {
+	fn BareShell() -> impl Bundle {
 		rsx! {
 			<html>
 				<head><meta charset="utf-8"/></head>
@@ -287,7 +287,7 @@ mod test {
 	#[template]
 	fn ChromeShell() -> impl Bundle {
 		rsx! {
-			<AppShell flow=ShellFlow::Document>
+			<PageShell flow=ShellFlow::Document>
 				<slot name="head" slot="head"/>
 				<slot name="header">
 					<Header>
@@ -306,7 +306,7 @@ mod test {
 				<slot name="footer">
 					<Footer/>
 				</slot>
-			</AppShell>
+			</PageShell>
 		}
 	}
 
@@ -320,13 +320,13 @@ mod test {
 	/// `#[template]` layout needs to be nameable from a [`Layout`] declaration.
 	fn router_world() -> World {
 		let mut app = App::new().with_plugins((AsyncPlugin, RouterPlugin));
-		app.install_types::<(PageShell, ChromeShell, NavLayout, LateLayout)>();
+		app.install_types::<(BareShell, ChromeShell, NavLayout, LateLayout)>();
 		#[cfg(feature = "json")]
 		app.install_types::<MetaLayout>();
 		core::mem::take(app.world_mut())
 	}
 
-	/// A router in the [`PageShell`] layout serving `post.md`, holding
+	/// A router in the [`BareShell`] layout serving `post.md`, holding
 	/// `content`, at `post`.
 	#[cfg(feature = "compile")]
 	async fn post_root(world: &mut World, content: &str) -> Entity {
@@ -337,7 +337,7 @@ mod test {
 				store,
 				linked,
 				Router,
-				Layout::of::<PageShell>(),
+				Layout::of::<BareShell>(),
 				children![route::new(
 					"post",
 					ScenePage::new(fwd_path!("post.md"))
@@ -358,7 +358,7 @@ mod test {
 	}
 
 	/// The plain document shell as a `.bsx` document, the no-code counterpart of
-	/// [`PageShell`].
+	/// [`BareShell`].
 	const LAYOUT_BSX: &str = "<html><head><meta charset=\"utf-8\"/></head><body><main><slot/></main></body></html>";
 
 	/// Request `path`, negotiating HTML, and return the rendered body.
@@ -390,7 +390,7 @@ mod test {
 	#[beet_core::test]
 	async fn wraps_route_in_a_rust_template() {
 		let mut world = router_world();
-		let root = layout_root(&mut world, Layout::of::<PageShell>());
+		let root = layout_root(&mut world, Layout::of::<BareShell>());
 		get(&mut world, root, "")
 			.await
 			.as_str()
@@ -494,7 +494,7 @@ mod test {
 		// the shared fixed content must not be despawned with the layout; each
 		// request must render identically (the despawn-hazard regression).
 		let mut world = router_world();
-		let root = layout_root(&mut world, Layout::of::<PageShell>());
+		let root = layout_root(&mut world, Layout::of::<BareShell>());
 		let first = get(&mut world, root, "").await;
 		let second = get(&mut world, root, "").await;
 		second.as_str().xpect_contains("<p>page body</p>");
@@ -508,7 +508,7 @@ mod test {
 		}
 		let mut world = router_world();
 		let root = world
-			.spawn((Router, Layout::of::<PageShell>(), children![
+			.spawn((Router, Layout::of::<BareShell>(), children![
 				render_action::async_route("", page)
 			]))
 			.flush();
@@ -590,7 +590,7 @@ mod test {
 	#[beet_core::test]
 	async fn chrome_template_routes_body_into_main() {
 		let mut world = router_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = document_root(&mut world, "<ChromeShell/>").await;
 
 		let html = get(&mut world, root, "").await;
@@ -611,7 +611,7 @@ mod test {
 		let mut world = router_world();
 		let root = document_root(
 			&mut world,
-			"<AppShell flow=ShellFlow::Document><header>chrome</header><div><main><slot/></main></div><footer>foot</footer></AppShell>",
+			"<PageShell flow=ShellFlow::Document><header>chrome</header><div><main><slot/></main></div><footer>foot</footer></PageShell>",
 		)
 		.await;
 		let html = get(&mut world, root, "").await;
@@ -643,7 +643,7 @@ mod test {
 	#[beet_core::test]
 	async fn chrome_template_slotted_idiom_routes_body_and_slots() {
 		let mut world = router_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = document_root(&mut world, SLOTTED_LAYOUT_BSX).await;
 
 		let html = get(&mut world, root, "").await;
@@ -670,7 +670,7 @@ mod test {
 	#[beet_core::test]
 	async fn chrome_template_nested_multiroot_routes_body_into_main() {
 		let mut world = router_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = document_root(&mut world, SLOTTED_LAYOUT_BSX).await;
 		// the web lands the body inside <main>, not leaked up into the <head>.
 		assert_within_main(&get(&mut world, root, "").await, "page body");
@@ -698,8 +698,8 @@ mod test {
 	#[beet_core::test]
 	async fn unslotted_chrome_lands_in_the_body() {
 		for source in [
-			"<AppShell flow=ShellFlow::Document><Header><MenuButton slot=\"leading\"/></Header><main><slot/></main><aside data-chrome/></AppShell>",
-			"<!-- layout -->\n<AppShell flow=ShellFlow::Document>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<Header><MenuButton slot=\"leading\"/></Header>\n\t<main><slot/></main>\n\t<aside data-chrome/>\n</AppShell>",
+			"<PageShell flow=ShellFlow::Document><Header><MenuButton slot=\"leading\"/></Header><main><slot/></main><aside data-chrome/></PageShell>",
+			"<!-- layout -->\n<PageShell flow=ShellFlow::Document>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<Header><MenuButton slot=\"leading\"/></Header>\n\t<main><slot/></main>\n\t<aside data-chrome/>\n</PageShell>",
 		] {
 			let mut world = router_world();
 			let root = document_root(&mut world, source).await;
@@ -944,13 +944,13 @@ mod test {
 	/// The sticky-title regression: through the real `wrap_content` pipeline
 	/// (per-request layout + transcluded content + fresh `LayoutContent`), each
 	/// route renders its *own* `<title>` (not the previous request's), the visible
-	/// header stays the site title, and the shared `PackageConfig.title` is never
+	/// header stays the site title, and the shared `RuntimeConfig.title` is never
 	/// polluted by a per-route title write-back.
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	async fn route_title_differs_per_request_and_header_stays_site_title() {
 		let mut world = router_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			title: "SiteName".into(),
 			..default()
 		});
@@ -986,7 +986,7 @@ mod test {
 
 		// the shared resource was never overwritten by a per-route title.
 		world
-			.resource::<PackageConfig>()
+			.resource::<RuntimeConfig>()
 			.title
 			.as_str()
 			.xpect_eq("SiteName");
@@ -998,7 +998,7 @@ mod test {
 	#[beet_core::test]
 	async fn error_page_claims_no_canonical() {
 		let mut world = router_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			homepage: Some("https://example.test".into()),
 			..default()
 		});
@@ -1049,7 +1049,7 @@ mod test {
 	#[beet_core::test]
 	async fn nested_layout_seeds_the_route_title() {
 		let mut world = router_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let store = meta_layout_store(&mut world).await;
 		let root = world
 			.spawn((store, Router, Layout::of::<MetaLayout>(), children![(

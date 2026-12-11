@@ -126,7 +126,7 @@ const _wasm = await init().catch((err: any) => {
 });
 
 // A test module exports `test_start` (the `test_main!` macro), the same
-// awaited-async-start contract as an app's `start` under a collision-proof
+// awaited-async-start contract as a runtime's `start` under a collision-proof
 // name: await the suite, exit with its verdict.
 if (typeof bindgen.test_start === "function") {
 	Deno.exit((await bindgen.test_start()) ?? 0);

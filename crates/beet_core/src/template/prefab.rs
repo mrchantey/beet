@@ -73,7 +73,7 @@ impl Prefab {
 	///
 	/// `root_bundle` is inserted on the clone's root before anything is cloned,
 	/// so every hook the clone runs already sees it, ie a row's
-	/// [`DocumentScope`]. Derived state ([`ReflectDerived`]) is never cloned,
+	/// [`FieldScope`]. Derived state ([`ReflectDerived`]) is never cloned,
 	/// since a clone recomputes its own, and a [`Derived`] entity under the
 	/// prefab (the rows a nested [`ReactiveChildren`] generated) is left out,
 	/// since the clone generates its own.

@@ -29,7 +29,7 @@ pub(crate) use filter_tests::*;
 mod logger;
 pub(self) use logger::*;
 /// Extensions for the test runner configuration. std-only test scaffolding
-/// (`run`/`run_all` in an isolated app, CLI-string config) used by beet's own
+/// (`run`/`run_all` in an isolated `App`, CLI-string config) used by beet's own
 /// tests.
 #[cfg(all(test, feature = "std"))]
 pub(crate) mod test_runner_ext;

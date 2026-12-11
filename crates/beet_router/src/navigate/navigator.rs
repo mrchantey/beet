@@ -16,7 +16,7 @@ const DEFAULT_HOME: &str = "about:blank";
 ///
 /// Two independent transports, chosen at construction: a real network fetch for
 /// remote URLs, or an in-world dispatch to a local router entity for browsing the
-/// app's own routes without a socket. The transport decides only *how the request
+/// runtime's own routes without a socket. The transport decides only *how the request
 /// travels*, not what becomes of the result (that fork lives in the render step).
 #[derive(Debug, Clone, Default)]
 pub enum NavigatorTransport {
@@ -232,7 +232,7 @@ impl Navigator {
 	}
 
 	/// An in-world navigator: requests dispatch to the local `router` entity
-	/// (no socket), for browsing the app's own routes. Starts at `home_url`.
+	/// (no socket), for browsing the runtime's own routes. Starts at `home_url`.
 	///
 	/// Accepts terminal media types (no HTML), so a layout's content negotiation
 	/// treats it as the non-web target: the document chrome seeds the dark scheme
@@ -437,7 +437,7 @@ impl Navigator {
 	}
 
 	/// Every in-world navigator, a terminal's or a browser tab's, browsing the
-	/// app's own routes with no socket between.
+	/// runtime's own routes with no socket between.
 	pub fn all_in_world(world: &mut World) -> Vec<Entity> {
 		world.with_state::<Query<(Entity, &Navigator)>, _>(|query| {
 			query
@@ -1150,8 +1150,8 @@ pub(crate) mod test {
 		panic!("only {} of {count} loads announced", loads.get().len());
 	}
 
-	/// An app over a router serving `alpha` and `beta` pages and an
-	/// `old-alpha` redirect to `alpha`, answering the app and the router.
+	/// An `App` over a router serving `alpha` and `beta` pages and an
+	/// `old-alpha` redirect to `alpha`, answering the `App` and the router.
 	fn routed_app() -> (App, Entity) {
 		use beet_ui::prelude::*;
 
@@ -1183,8 +1183,8 @@ pub(crate) mod test {
 		(app, router)
 	}
 
-	/// An app whose in-world navigator opens at `home` over [`routed_app`]'s
-	/// router, answering the app and the navigator's surface.
+	/// An `App` whose in-world navigator opens at `home` over [`routed_app`]'s
+	/// router, answering the `App` and the navigator's surface.
 	fn navigator_app(home: &str) -> (App, Entity) {
 		use bevy::math::UVec2;
 

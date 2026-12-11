@@ -1,11 +1,11 @@
-//! [`SceneEditor`]: the application editing one scene, outside what it edits,
+//! [`SceneEditor`]: the tool editing one scene, outside what it edits,
 //! and how it is opened on a target.
 use super::style::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
-/// The scene editor: a full screen application made of documents and no part
+/// The scene editor: a full screen tool made of documents and no part
 /// of what it edits. The list of the package's documents ([`DocumentPicker`])
 /// beside the open scene's tree ([`SceneTree`]), the preview, and the
 /// inspector of the selected entity ([`EntityInspector`]).
@@ -52,7 +52,7 @@ pub fn SceneEditor() -> impl Bundle {
 }
 
 /// Marks a [`SceneEditor`]'s root: where its route lands the
-/// [`SceneTarget`] it opens, and the [`DocRef`] its widgets address the open
+/// [`SceneTarget`] it opens, and the [`RecordRef`] its widgets address the open
 /// scene through. Removing the target closes the scene.
 #[derive(Debug, Default, Clone, Copy, Component)]
 #[component(on_add = hook_ext::observe(close_on_remove))]
@@ -84,7 +84,7 @@ pub struct OpenSceneEditor(pub SceneTarget);
 pub struct SceneEditorSync;
 
 impl SceneEditorSync {
-	/// Run the editor's systems now, where an app registers them.
+	/// Run the editor's systems now, where a runtime registers them.
 	pub fn run(world: &mut World) { world.try_run_schedule(Self).ok(); }
 }
 
@@ -126,12 +126,12 @@ fn close_on_remove(
 		}
 		if world.get_entity(editor).is_ok() {
 			let empty = world
-				.spawn((ChildOf(editor), Derived, Document::new(Value::Null)))
+				.spawn((ChildOf(editor), Derived, Record::inline(Value::Null)))
 				.id();
 			world
 				.entity_mut(editor)
 				.remove::<ScenePreviewOf>()
-				.insert(DocRef(empty));
+				.insert(RecordRef(empty));
 		}
 	});
 }
@@ -219,8 +219,8 @@ impl SceneEditorRoot {
 		// the empty document a closed editor's widgets were bound to, where
 		// the closed preview's host was not that
 		if let Some(empty) = world
-			.get::<DocRef>(editor)
-			.map(DocRef::document)
+			.get::<RecordRef>(editor)
+			.map(RecordRef::record)
 			.and_then(|host| world.get_entity_mut(host).ok())
 			.filter(|host| !host.contains::<SceneDocument>())
 		{
@@ -236,7 +236,7 @@ impl SceneEditorRoot {
 		world
 			.entity_mut(host)
 			.insert(SceneSelection(target.entity.clone()));
-		world.entity_mut(editor).insert(DocRef(host));
+		world.entity_mut(editor).insert(RecordRef(host));
 		let (site, fresh) = match live_instance(world, editor, &prefab) {
 			Some(site) => (site, false),
 			None => {
@@ -397,11 +397,11 @@ pub(super) fn follow_package_reload(
 /// an edit from outside the editor) clears, so the inspector never binds a
 /// form to an entity that is not there.
 pub(super) fn clear_stale_selections(
-	mut hosts: Populated<(&Document, &mut SceneSelection), Changed<Document>>,
+	mut hosts: Populated<(&Record, &mut SceneSelection), Changed<Record>>,
 ) {
 	for (document, mut selection) in hosts.iter_mut() {
 		let stale = selection.0.as_ref().is_some_and(|key| {
-			!SceneEntities::of(&document.0)
+			!SceneEntities::of(&document.value)
 				.is_ok_and(|entities| entities.contains(key))
 		});
 		if stale {
@@ -410,7 +410,7 @@ pub(super) fn clear_stale_selections(
 	}
 }
 
-/// The scene an editor widget edits: the host its editor's [`DocRef`] names.
+/// The scene an editor widget edits: the host its editor's [`RecordRef`] names.
 ///
 /// Shared by the tree, the inspector and the preview, which are all editor
 /// ui under one [`SceneEditorRoot`] and address the scene through it rather
@@ -419,7 +419,7 @@ pub(super) fn clear_stale_selections(
 /// queried beside it, since a widget that writes it holds it mutably.
 #[derive(SystemParam)]
 pub(super) struct SceneQuery<'w, 's> {
-	editors: AncestorQuery<'w, 's, &'static DocRef, With<SceneEditorRoot>>,
+	editors: AncestorQuery<'w, 's, &'static RecordRef, With<SceneEditorRoot>>,
 }
 
 impl SceneQuery<'_, '_> {
@@ -428,7 +428,7 @@ impl SceneQuery<'_, '_> {
 		self.editors
 			.get(widget)
 			.ok()
-			.map(|doc_ref| doc_ref.document())
+			.map(|doc_ref| doc_ref.record())
 	}
 }
 
@@ -543,11 +543,11 @@ mod test {
 		world.entity_mut(editor).remove::<SceneTarget>();
 		test_ext::settle(&mut world).await;
 		world.get_entity(host).is_err().xpect_true();
-		let empty = world.get::<DocRef>(editor).unwrap().document();
+		let empty = world.get::<RecordRef>(editor).unwrap().record();
 		world
-			.get::<Document>(empty)
+			.get::<Record>(empty)
 			.unwrap()
-			.0
+			.value
 			.xpect_eq(Value::Null);
 		world.get::<ScenePreviewOf>(editor).xpect_none();
 		test_ext::render_charcell(&mut world)
@@ -586,9 +586,9 @@ mod test {
 		});
 		test_ext::settle(&mut world).await;
 		world
-			.get::<DocRef>(editor)
+			.get::<RecordRef>(editor)
 			.unwrap()
-			.document()
+			.record()
 			.xpect_eq(host);
 		world
 			.get::<SceneSelection>(host)

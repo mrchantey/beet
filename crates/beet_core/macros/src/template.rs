@@ -99,7 +99,7 @@ fn parse_system(item: ItemFn) -> syn::Result<TokenStream> {
 			props.push(PropArg::parse(pt, "prop")?);
 		} else if is_entity_param(pt) {
 			// the entity being built, so the body can read self/ancestor context
-			// (`<AppShell/>` reading its scope's theme by ancestry).
+			// (`<PageShell/>` reading its scope's theme by ancestry).
 			entity_pat = Some(PropArg::param_pat_ident(pt, "template")?);
 		} else {
 			let ty = &pt.ty;

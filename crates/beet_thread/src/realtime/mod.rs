@@ -293,11 +293,11 @@ mod realtime_session;
 pub use realtime_session::*;
 #[cfg(feature = "action")]
 mod realtime_streamer;
-#[cfg(feature = "rig")]
+#[cfg(all(feature = "rig", not(target_arch = "wasm32")))]
 mod spoken_call;
 #[cfg(feature = "action")]
 pub use realtime_streamer::*;
-#[cfg(feature = "rig")]
+#[cfg(all(feature = "rig", not(target_arch = "wasm32")))]
 pub use spoken_call::*;
 #[cfg(feature = "action")]
 mod voice_state;

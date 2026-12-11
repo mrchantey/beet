@@ -1,9 +1,9 @@
 //! [`DocumentBlob`]: an editable document that lives in a store.
 //!
 //! Item 16's split, embodied. A `.bsx` file is the authored *original* state of
-//! an application and no editor path ever writes one; everything the running
-//! application may rewrite is a [`TypedDocument`] in a store. This is the
-//! component that names one: it loads the `Document` / `DocumentSchema` pair the
+//! a package and no editor path ever writes one; everything the running
+//! runtime may rewrite is a [`TypedDocument`] in a store. This is the
+//! component that names one: it loads the `Record` / `DocumentSchema` pair the
 //! binding layer already syncs onto its own entity, and writes the document back
 //! whenever an edit changes it, so a typed character or a committed schema
 //! survives the process.
@@ -31,7 +31,7 @@ use bevy::platform::sync::Mutex;
 ///
 /// A **schema** document (one whose declared schema is the meta-schema) also
 /// registers into the [`SchemaRegistry`] by location as it lands, under the name
-/// it declares for itself. That is what lets a state document composing only the
+/// it declares for itself. That is what lets a data document composing only the
 /// row schema (`List(Ref(Name("TodoItem")))`) resolve it without knowing where it
 /// is stored, and it is the same [`SchemaRegistry::insert_located`] entry point
 /// [`read_located_schemas`](super::read_located_schemas) uses, so the two ways a
@@ -216,7 +216,7 @@ pub(crate) fn write_document_blobs(
 	mut async_commands: AsyncCommands,
 	edited: Populated<
 		(Entity, &DocumentBlob, &Blob),
-		(With<DocumentBlobLoaded>, Changed<Document>),
+		(With<DocumentBlobLoaded>, Changed<Record>),
 	>,
 	just_loaded: Query<(), Added<DocumentBlobLoaded>>,
 ) {
@@ -254,11 +254,11 @@ async fn write_document_blob(
 	let document = entity
 		.with(move |entity| -> Result<TypedDocument> {
 			let value = entity
-				.get::<Document>()
+				.get::<Record>()
 				.ok_or_else(|| {
 					bevyhow!("`{subject}` holds no document to write")
 				})?
-				.0
+				.value
 				.clone();
 			let schema = entity
 				.get::<DocumentSchema>()
@@ -284,7 +284,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// `{ label: String, done: bool }` named for the registry, the todo app's
+	/// `{ label: String, done: bool }` named for the registry, the todo list's
 	/// row schema.
 	fn todo_schema() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
@@ -298,8 +298,8 @@ mod test {
 		})
 	}
 
-	/// The list of rows the state document composes by reference, the entry's own
-	/// shape: the schema document holds the row, the state document the list.
+	/// The list of rows the data document composes by reference, the entry's own
+	/// shape: the schema document holds the row, the data document the list.
 	fn rows_schema() -> ValueSchema {
 		ValueSchema::List(ListSchema {
 			item: Box::new(ValueSchema::reference("TodoItem")),
@@ -309,7 +309,7 @@ mod test {
 		})
 	}
 
-	/// A store holding the app's two documents, as the entry ships them. The
+	/// A store holding the todo list's two documents, as the entry ships them. The
 	/// concrete [`InMemoryBlobStore`] so spawning it subscribes its watcher, the way
 	/// a store declared in markup does.
 	async fn todo_store() -> InMemoryBlobStore {
@@ -335,7 +335,7 @@ mod test {
 		inner
 	}
 
-	/// An app under a store: the schema document and the state document, spawned
+	/// An `App` under a store: the schema document and the data document, spawned
 	/// as the entry authors them.
 	async fn todo_app() -> (App, Entity, Entity) {
 		let mut app = App::new();
@@ -354,7 +354,7 @@ mod test {
 		(app, schema, data)
 	}
 
-	/// The app's store, for a test writing beside the entity.
+	/// The `App`'s store, for a test writing beside the entity.
 	fn store_of(app: &mut App) -> BlobStore {
 		app.world_mut()
 			.query_once::<&BlobStore>()
@@ -384,14 +384,14 @@ mod test {
 
 	/// Both documents land as the pair every binding resolves against, and the
 	/// schema document joins the one namespace under the name it declares, so
-	/// the state document's `List(Ref("TodoItem"))` resolves.
+	/// the data document's `List(Ref("TodoItem"))` resolves.
 	#[beet_core::test]
 	async fn a_stored_document_lands_as_a_document() {
 		let (app, schema, data) = todo_app().await;
 		app.world()
-			.get::<Document>(data)
+			.get::<Record>(data)
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!([{ "label": "buy milk", "done": false }]));
 		app.world()
@@ -401,9 +401,9 @@ mod test {
 			.clone()
 			.xpect_eq(rows_schema());
 		app.world()
-			.get::<Document>(schema)
+			.get::<Record>(schema)
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.into_serde::<ValueSchema>()
 			.unwrap()
@@ -424,7 +424,7 @@ mod test {
 		let (mut app, _, data) = todo_app().await;
 		let store = store_of(&mut app);
 
-		app.world_mut().get_mut::<Document>(data).unwrap().0 = value!([
+		app.world_mut().get_mut::<Record>(data).unwrap().value = value!([
 			{ "label": "buy milk", "done": true },
 			{ "label": "walk dog", "done": false },
 		]);
@@ -458,9 +458,9 @@ mod test {
 		app.update_async().await;
 		app.world().resource::<Loads>().0.xpect_eq(1);
 		app.world()
-			.get::<Document>(data)
+			.get::<Record>(data)
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!([]));
 	}
@@ -472,7 +472,7 @@ mod test {
 	async fn a_write_back_is_not_read() {
 		let (mut app, _, data) = todo_app().await;
 		count_loads(&mut app);
-		app.world_mut().get_mut::<Document>(data).unwrap().0 =
+		app.world_mut().get_mut::<Record>(data).unwrap().value =
 			value!([{ "label": "buy milk", "done": true }]);
 		app.update_async().await;
 		app.world().resource::<Loads>().0.xpect_eq(0);

@@ -14,15 +14,15 @@
 //!   renders where no post-parse pass runs (a BSX page on the string sink).
 //!   A brace in BSX text opens an expression, so a `{Decision}` node needs
 //!   `src` or a fence.
-//! - Per page or app: `bx:style="diagram-render=Text"` on the page root, or a
+//! - Per page or package: `bx:style="diagram-render=Text"` on the page root, or a
 //!   `<Rule>`; the paint roles the same way (`diagram-node-fill=$token:..`).
 //!
 //! ## Modes
 //!
 //! The form a diagram takes is the `diagram-render` cascade property
-//! ([`DiagramRender`]): `Auto`, `Svg` or `Text`. Inherited, so it is set per app
-//! (a `<Rule>`), per page (`bx:style="diagram-render=Text"` on the page root) or
-//! per diagram (a fence's `form`, ```` ```mermaid form=text ````).
+//! ([`DiagramRender`]): `Auto`, `Svg` or `Text`. Inherited, so it is set per
+//! package (a `<Rule>`), per page (`bx:style="diagram-render=Text"` on the page
+//! root) or per diagram (a fence's `form`, ```` ```mermaid form=text ````).
 //!
 //! - `Text` is unicode box-drawing art through `mermaid-text` on every sink,
 //!   every family it lays out (flowchart, sequence, class, state, ER, pie,

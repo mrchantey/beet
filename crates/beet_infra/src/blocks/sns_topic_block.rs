@@ -19,7 +19,8 @@ use beet_core::prelude::*;
 /// name="beetmash-ses-events" publishers={["ses.amazonaws.com"]}/>`. The name
 /// is stated rather than stack-composed because it is what every reference
 /// resolves and what every existing subscription is attached to; an empty one
-/// composes the ordinary `<app>--<stage>--<label>`.
+/// composes the ordinary `<stack-name>--<stage>--<label>` (ie
+/// `beetmania--prod--events`).
 ///
 /// ## Adopting a hand-made topic
 ///
@@ -47,7 +48,8 @@ use beet_core::prelude::*;
 pub struct SnsTopicBlock {
 	label: SmolStr,
 	/// The topic's name, ie what a consumer's `alarms_topic` or a relay's
-	/// `events_topic` resolves. Empty composes `<app>--<stage>--<label>`.
+	/// `events_topic` resolves. Empty composes `<stack-name>--<stage>--<label>`
+	/// (ie `beetmania--prod--events`).
 	#[set_with(into)]
 	name: SmolStr,
 	/// The service principals granted `SNS:Publish`, ie `ses.amazonaws.com`,
@@ -238,7 +240,7 @@ mod tests {
 	fn build_config(block: &SnsTopicBlock) -> (ResolvedStack, Value) {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("beet_infra"),
+				Stack::new(stack_name!("beet-infra")),
 				AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 			),
 			|parent| {

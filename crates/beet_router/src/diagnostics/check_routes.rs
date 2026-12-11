@@ -321,9 +321,10 @@ async fn derived_file_diagnostics(
 /// A [`MovedEdit`](DiagnosticKind::MovedEdit) for every edit the package
 /// linked at `root` keeps in front of a source that changed under it, a
 /// [`FailingUse`](DiagnosticKind::FailingUse) for every instance an edit leaves
-/// failing, and a [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile)
+/// failing, a [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile)
 /// for every file of an output dir its compile found named but not made
-/// yet.
+/// yet, and a [`CompileWarning`](DiagnosticKind::CompileWarning) for each
+/// warning its compile recorded.
 fn package_diagnostics(
 	world: &mut World,
 	root: Entity,
@@ -335,12 +336,25 @@ fn package_diagnostics(
 	let Some(linked) = world.get::<LinkedPackage>(root) else {
 		return Ok(Vec::new());
 	};
-	let (moved, failing, missing) = (
+	let (moved, failing, missing, compile) = (
 		config.severity(DiagnosticKind::MovedEdit),
 		config.severity(DiagnosticKind::FailingUse),
 		config.severity(DiagnosticKind::MissingDerivedFile),
+		config.severity(DiagnosticKind::CompileWarning),
 	);
 	let mut diagnostics = Vec::new();
+	if compile != DiagnosticSeverity::Off
+		&& let Some(warnings) =
+			linked.package().body().try_get::<CompileWarnings>()?
+	{
+		diagnostics.extend(warnings.0.iter().map(|warning| {
+			Diagnostic::new(
+				DiagnosticKind::CompileWarning,
+				compile,
+				warning.to_string(),
+			)
+		}));
+	}
 	if missing != DiagnosticSeverity::Off
 		&& let Some(files) =
 			linked.package().body().try_get::<MissingDerivedFiles>()?
@@ -1127,6 +1141,35 @@ mod test {
 			.await
 			.unwrap();
 		check(&mut world, root).await.xmap(unmade).xpect_empty();
+	}
+
+	/// A runtime the package declares and never built is a warning naming
+	/// the verb that builds it.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn reports_a_runtime_never_built() {
+		let mut world = check_world();
+		let store = test_package::store(&[(
+			"main.bsx",
+			r#"<Package name="beetmania" version="0.1.0"><Runtime name="web" platform="browser"/></Package><Router/>"#,
+		)])
+		.await;
+		let root = test_package::load(&mut world, &store).await;
+		let warnings = check(&mut world, root)
+			.await
+			.diagnostics
+			.into_iter()
+			.filter(|diagnostic| {
+				diagnostic.kind == DiagnosticKind::CompileWarning
+			})
+			.collect::<Vec<_>>();
+		warnings.len().xpect_eq(1);
+		warnings[0].severity.xpect_eq(DiagnosticSeverity::Warn);
+		warnings[0]
+			.message
+			.as_str()
+			.xpect_contains("`web` for `browser` is declared but not built")
+			.xpect_contains("beet build-runtimes");
 	}
 
 	/// An instance an edit leaves failing is reported, a warning naming the instance,

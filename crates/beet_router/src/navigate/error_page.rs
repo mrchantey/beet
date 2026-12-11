@@ -108,14 +108,15 @@ mod test {
 	use super::*;
 	use bevy::math::UVec2;
 
-	/// The live-TUI render stack minus the terminal host, matching `page_host`'s
-	/// test app: charcell pipeline, per-frame repaint, document chain, page sync.
+	/// The live-TUI render stack minus the terminal host, matching
+	/// `page_host`'s test `App`: charcell pipeline, per-frame repaint, document
+	/// chain, page sync.
 	fn live_app() -> App {
 		let mut app = App::new();
 		app.add_plugins((
 			MinimalPlugins,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			RealtimeParsePlugin,
 			PageHostPlugin,

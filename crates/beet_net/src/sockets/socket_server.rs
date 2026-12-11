@@ -506,7 +506,7 @@ mod real_listener_tests {
 			app.run();
 		});
 
-		// poll the store until the app signals completion
+		// poll the store until the world signals completion
 		for _ in 0..100 {
 			time_ext::sleep_millis(50).await;
 			if store.get() {

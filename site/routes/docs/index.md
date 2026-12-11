@@ -33,7 +33,7 @@ A person tweaking a value in a scene today can reach for a script tomorrow and a
 
 A runtime does nothing by default and assumes nothing about what you are making, and everything it stands on is a swappable stack.
 
-- **Surfaces.** The same scene renders to the DOM, to a terminal grid, to html, markdown and plaintext, and drives a windowed Bevy app. A binary lacking a capability leaves those components inert rather than failing.
+- **Surfaces.** The same scene renders to the DOM, to a terminal grid, to html, markdown and plaintext, and drives a windowed Bevy `App`. A binary lacking a capability leaves those components inert rather than failing.
 - **Domains.** The same capabilities serve web sites, games, robots, infra deploys and agent harnesses, since each is a scene of actions.
 - **The stack.** The http server, the renderer, the blob store and the filesystem are interfaces with more than one implementation and none privileged, so a server runs on wasm and a terminal ui runs over ssh. Keep what you love and swap out the rest, in the spirit of Bevy's plugins and atproto's credible exit.
 

@@ -63,15 +63,6 @@ pub async fn PackagePush(
 		})
 		.await;
 
-	// the checkout this deploy runs from, best effort: a push from outside a
-	// git checkout says why and ships anyway
-	match DeploySource::read(&AbsPath::workspace_root()).await {
-		source @ DeploySource::Unknown { .. } => {
-			warn!("pushing from an {source}")
-		}
-		source => info!("pushing from {source}"),
-	}
-
 	// compile into the package's own compiled form
 	let source = BlobStore::new(FsStore::new(package.into_abs()));
 	let entry = FwdPath::new(entry.as_deref().unwrap_or_default())?;
@@ -83,6 +74,15 @@ pub async fn PackagePush(
 		.compile(&source, &entry)
 		.await?;
 	info!("{compiled}");
+	// the commit the package record names, best effort: a push from outside
+	// a git checkout ships anyway
+	match &compiled.source_commit {
+		Some(commit) if commit.dirty => {
+			warn!("pushing uncommitted changes over {commit}")
+		}
+		Some(commit) => info!("pushing {commit}"),
+		None => warn!("pushing from no git commit"),
+	}
 	PackagePush::refuse_prerelease(&compiled.package)?;
 
 	// release in the space at the version picked, then publish into the
@@ -176,13 +176,17 @@ mod test {
 		let mut world =
 			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
 		world
-			.spawn((Stack::new("app"), ExchangeSequence, children![
-				(
-					StoreUriBlock::new("package", store.clone()),
-					PackageStoreBlock
-				),
-				PackagePush::new(site.clone()),
-			]))
+			.spawn((
+				Stack::new(stack_name!("app")),
+				ExchangeSequence,
+				children![
+					(
+						StoreUriBlock::new("package", store.clone()),
+						PackageStoreBlock
+					),
+					PackagePush::new(site.clone()),
+				],
+			))
 			.call::<Request, Outcome<Request, Response>>(Request::get(""))
 			.await?;
 		world

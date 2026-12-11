@@ -1,8 +1,8 @@
 //! In-process test harness for the live charcell TUI.
 //!
-//! Drives a [`CharcellTuiPlugin`] app through a [`ChannelTerminal`] instead of a
-//! real tty: input bytes are pushed with [`send_input`], the painted frame is
-//! snapshotted with [`frame_plain`], and the raw output stream with
+//! Drives a [`CharcellTuiPlugin`] `App` through a [`ChannelTerminal`] instead
+//! of a real tty: input bytes are pushed with [`send_input`], the painted frame
+//! is snapshotted with [`frame_plain`], and the raw output stream with
 //! [`frame_ansi`]. This is the deterministic, CI-friendly verification path
 //! reused by every interaction task (08-13). See `context.md` "Verification
 //! recipe".
@@ -16,7 +16,7 @@ use crate::input::RenderSurface;
 use beet_core::prelude::*;
 use bevy::math::UVec2;
 
-/// A booted live TUI app plus the host entity carrying its terminal and buffer.
+/// A booted live TUI `App` plus the host entity carrying its terminal and buffer.
 ///
 /// Build one with [`TestHost::new`], spawn content under [`host`](Self::host),
 /// then drive it with [`send_input`](Self::send_input) / [`step`](Self::step)
@@ -36,10 +36,11 @@ impl TestHost {
 	/// for multi-line content.
 	pub const DEFAULT_SIZE: UVec2 = UVec2::new(40, 12);
 
-	/// Boot a [`CharcellTuiPlugin`] app at [`DEFAULT_SIZE`](Self::DEFAULT_SIZE).
+	/// Boot a [`CharcellTuiPlugin`] `App` at
+	/// [`DEFAULT_SIZE`](Self::DEFAULT_SIZE).
 	pub fn new() -> Self { Self::sized(Self::DEFAULT_SIZE) }
 
-	/// Boot a [`CharcellTuiPlugin`] app with a `size`-cell host buffer and a
+	/// Boot a [`CharcellTuiPlugin`] `App` with a `size`-cell host buffer and a
 	/// paired [`ChannelTerminal`] + [`Terminal`] for in-process IO.
 	pub fn sized(size: UVec2) -> Self {
 		let mut app = App::new();

@@ -11,6 +11,7 @@ pub mod formats;
 mod instance;
 mod literal;
 mod load;
+mod resolve;
 mod scene_plugin;
 
 /// Exports the most commonly used items.
@@ -22,5 +23,6 @@ pub mod prelude {
 	pub use crate::instance::*;
 	pub use crate::literal::*;
 	pub use crate::load::*;
+	pub use crate::resolve::*;
 	pub use crate::scene_plugin::*;
 }

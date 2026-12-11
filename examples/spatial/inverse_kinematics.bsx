@@ -7,7 +7,7 @@ A robot arm glb with `{IkSpawner}` solves its joints toward the keyboard-movable
 -->
 <Scene3d>
 	<RequireCfg cfg="feature:winit"/>
-	<AppWindow/>
+	<MainWindow/>
 	<Camera3dLookAt x=0. y=7. z=7./>
 	<Lighting3d/>
 	<Ground3d/>

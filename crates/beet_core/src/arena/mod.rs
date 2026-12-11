@@ -11,8 +11,8 @@
 //!
 //! # Warning
 //!
-//! Arena handles must be manually removed when no longer needed in long-running
-//! applications. In short-lived contexts like tests, leaking is usually harmless.
+//! Arena handles must be manually removed when no longer needed in a long-running
+//! runtime. In short-lived contexts like tests, leaking is usually harmless.
 
 mod arena;
 mod store;

@@ -92,13 +92,13 @@ pub struct StalwartBlock {
 	/// The stage that OWNS the shared names below, ie the one whose deploy may
 	/// publish them.
 	///
-	/// A stack's resources are named `<app>--<stage>--<label>`, but a mail
-	/// name is not: `mail.beetmash.com` and `stalwart.beetmash.com` are the
-	/// real names of real mail, and a second stage deploying the same
-	/// declaration would publish a SECOND record at each of them. Cloudflare
-	/// accepts that, and receivers round-robin between the live box and
-	/// whatever the other stage stood up, so an experiment takes production
-	/// mail down without erroring anywhere.
+	/// A stack's resources are named `<stack-name>--<stage>--<label>` (ie
+	/// `beetmania--prod--events`), but a mail name is not: `mail.beetmash.com`
+	/// and `stalwart.beetmash.com` are the real names of real mail, and a
+	/// second stage deploying the same declaration would publish a SECOND
+	/// record at each of them. Cloudflare accepts that, and receivers
+	/// round-robin between the live box and whatever the other stage stood up,
+	/// so an experiment takes production mail down without erroring anywhere.
 	///
 	/// So a stage that is not this one emits its SES identity and its
 	/// infrastructure and touches no record at all. Empty means no guard,
@@ -345,7 +345,7 @@ impl StalwartBlock {
 	/// The CloudWatch log group the box's agent forwards both log files to,
 	/// shared with `WatchTarget::Instance` so `watch` tails the same group.
 	pub fn log_group(&self, stack: &ResolvedStack) -> String {
-		format!("/{}/{}/{}", stack.app_name(), self.label, stack.stage())
+		format!("/{}/{}/{}", stack.name(), self.label, stack.stage())
 	}
 
 	/// The glob the agent tails the server's own log through.
@@ -462,7 +462,7 @@ impl StalwartBlock {
 	pub fn ses_smtp_user_note(&self, stack: &ResolvedStack) -> String {
 		format!(
 			"SES relay smtp user for {}, the sending user's access key id",
-			stack.app_name()
+			stack.name()
 		)
 	}
 
@@ -471,7 +471,7 @@ impl StalwartBlock {
 		format!(
 			"SES relay smtp password for {}, derived from the access key by \
 			terraform",
-			stack.app_name()
+			stack.name()
 		)
 	}
 
@@ -2042,7 +2042,7 @@ mod tests {
 		stage: &str,
 	) -> (Stack, AwsRegion, CloudflareZone, CloudflareAccount) {
 		(
-			Stack::new("beet_infra")
+			Stack::new(stack_name!("beet-infra"))
 				.with_stage(StageName::parse(stage).unwrap()),
 			AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 			CloudflareZone::new("beetmash.com", Stack::TEST_ZONE_ID),
@@ -2211,7 +2211,7 @@ mod tests {
 		let render = |deployment: &Deployment| {
 			let mut world = InfraPlugin.into_world();
 			world.insert_resource(deployment.clone());
-			world.init_resource::<PackageConfig>();
+			world.init_resource::<RuntimeConfig>();
 			let root = world
 				.spawn(sydney_stack())
 				.with_children(|parent| {
@@ -2529,7 +2529,7 @@ mod tests {
 		volume["tags"]["Project"]
 			.as_str()
 			.unwrap()
-			.xpect_eq("beet_infra");
+			.xpect_eq("beet-infra");
 
 		let attachment = resource(&config, "aws_volume_attachment");
 		attachment["device_name"]
@@ -3194,14 +3194,12 @@ mod tests {
 	#[beet_core::test]
 	fn the_boundary_carries_the_decrypt_grant() {
 		let (stack, _deployment, config) = build_config(&mail_box());
-		let boundary = RuntimeBoundary::new(
-			stack.app_name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap()
-		.to_json()
-		.to_json_string();
+		let boundary =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap()
+				.to_json()
+				.to_json_string();
 		boundary
 			.as_str()
 			.xpect_contains("kms:Decrypt")

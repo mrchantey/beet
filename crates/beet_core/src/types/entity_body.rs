@@ -134,7 +134,7 @@ impl EntityBody {
 			];
 			#[cfg(feature = "serde")]
 			content.extend([
-				DefId::of::<DocumentScope>(),
+				DefId::of::<FieldScope>(),
 				DefId::of::<FieldRef>(),
 				DefId::of::<ReactiveChildren>(),
 				DefId::of::<ReflectFieldRef>(),

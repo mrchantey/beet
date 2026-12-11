@@ -86,7 +86,7 @@ impl Project {
 				"project `{}--{}` was built without a secret store: resolve it \
 				through `Project::resolve` (which reads the stack's declaration) \
 				rather than `RenderScope::project`",
-				self.stack.app_name(),
+				self.stack.name(),
 				self.stack.stage()
 			)
 		})
@@ -275,7 +275,7 @@ impl Project {
 	/// config, its lockfile and the deploy's scratch files live.
 	///
 	/// # Errors
-	/// Errors when the app's name is no path within the workspace.
+	/// Errors when the stack's name is no path within the workspace.
 	pub fn work_dir(&self) -> Result<AbsPath> {
 		self.deployment
 			.work_directory(&self.stack)?
@@ -547,7 +547,7 @@ impl Project {
 	/// which matters because the operator is told to remove that once the
 	/// fleet is done and the straggler is exactly the stack that crashed.
 	pub async fn roll_state(&self, retiring: Option<&str>) -> Result<String> {
-		let name = format!("{}--{}", self.stack.app_name(), self.stack.stage());
+		let name = format!("{}--{}", self.stack.name(), self.stack.stage());
 		let current = self.deployment.state_encryption().clone();
 		let StateEncryption::Passphrase { env_var, .. } = &current else {
 			bevybail!("`{name}` has state encryption off: nothing to roll");

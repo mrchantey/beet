@@ -41,7 +41,7 @@ use bevy::reflect::TypeRegistry;
 /// registry, bevy's type registry and its [`DefIds`], whichever the world
 /// holds.
 ///
-/// Each is optional because a widget may build before [`DocumentPlugin`]
+/// Each is optional because a widget may build before [`RecordPlugin`]
 /// has initialized the one or in a world without the other; every
 /// indirection then defers exactly as a schema still arriving does.
 pub(in crate::widgets) fn resolver<'a>(

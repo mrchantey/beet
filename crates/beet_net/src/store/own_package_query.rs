@@ -22,24 +22,34 @@ impl OwnPackageQuery<'_, '_> {
 	/// Errors when `entity` belongs to no package, or to a package other than
 	/// the runtime's own.
 	pub fn root(&self, entity: Entity) -> Result<Entity> {
-		let files = self.files.get(entity).map_err(|_| {
-			bevyhow!(
-				"{entity} belongs to no package: an entry load roots its \
-				 package"
-			)
-		})?;
-		let root = files
-			.root()
-			.ok_or_else(|| bevyhow!("{entity}'s package files have no root"))?;
+		let root = self.package_root(entity)?;
 		match self.drivers.contains(root) {
 			true => root.xok(),
 			false => bevybail!(
 				"{entity} belongs to the package rooted at {root} ({}), not \
 				 the one this runtime runs: only the runtime's own package \
 				 reaches what it declares",
-				files.describe()
+				self.files.get(entity)?.describe()
 			),
 		}
+	}
+
+	/// The root of the package `entity` belongs to, the runtime's own or any
+	/// other.
+	///
+	/// ## Errors
+	/// Errors when `entity` belongs to no package.
+	pub fn package_root(&self, entity: Entity) -> Result<Entity> {
+		self.files
+			.get(entity)
+			.map_err(|_| {
+				bevyhow!(
+					"{entity} belongs to no package: an entry load roots its \
+					 package"
+				)
+			})?
+			.root()
+			.ok_or_else(|| bevyhow!("{entity}'s package files have no root"))
 	}
 
 	/// Whether `entity` belongs to the runtime's own package rooted at

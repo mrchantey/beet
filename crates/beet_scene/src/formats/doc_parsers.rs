@@ -5,8 +5,8 @@
 //!
 //! What a parser reads is a scene document: a document compiled into a scene,
 //! strictly upstream of it and never written back from a running world. The
-//! distinction from a state document, the [`Document`] a widget binds to, is
-//! stated once, in the `document` module docs.
+//! distinction from a [`Record`], the value a widget binds to, is stated
+//! once, in the `record` module docs.
 //!
 //! A parser touches no world: bytes in, scene body out, with where each entity
 //! of it was written beside it ([`SourceMap`]), and everything after

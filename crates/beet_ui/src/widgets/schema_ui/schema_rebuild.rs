@@ -27,7 +27,7 @@ pub(in crate::widgets) enum SchemaSource {
 	Authored(ValueSchema),
 	/// The schema the bound document declares at `field`, absent until the
 	/// document arrives.
-	Document(FieldRef),
+	Record(FieldRef),
 }
 
 impl SchemaSource {
@@ -36,7 +36,7 @@ impl SchemaSource {
 	fn authored(&self) -> Option<&ValueSchema> {
 		match self {
 			Self::Authored(schema) => Some(schema),
-			Self::Document(_) => None,
+			Self::Record(_) => None,
 		}
 	}
 }
@@ -145,7 +145,7 @@ pub(in crate::widgets) fn rebuild_schema_widgets(
 	registry: Option<Res<SchemaRegistry>>,
 	types: Option<Res<AppTypeRegistry>>,
 	def_ids: Option<Res<DefIds>>,
-	documents: DocumentQuery,
+	documents: RecordQuery,
 	mut holders: Populated<(Entity, &mut SchemaRebuild, Option<&Children>)>,
 	mut commands: Commands,
 ) {
@@ -160,7 +160,7 @@ pub(in crate::widgets) fn rebuild_schema_widgets(
 		// its own, and may arrive, change or be committed long after this holder
 		let schema = match &rebuild.source {
 			SchemaSource::Authored(schema) => Some(schema.clone()),
-			SchemaSource::Document(field) => {
+			SchemaSource::Record(field) => {
 				documents.field_schema(entity, field)
 			}
 		};
@@ -330,7 +330,7 @@ mod test {
 			.insert("TodoItem", item(vec![label.clone()]));
 		let root = world
 			.spawn((
-				Document::new(value!([{ "label": "buy milk" }])),
+				Record::inline(value!([{ "label": "buy milk" }])),
 				DocumentSchema::new(ValueSchema::List(ListSchema {
 					item: Box::new(ValueSchema::reference("TodoItem")),
 					min_items: None,
@@ -373,7 +373,7 @@ mod test {
 			.xpect_contains("name");
 
 		world.entity_mut(root).insert((
-			Document::new(value!({ "name": "buy milk" })),
+			Record::inline(value!({ "name": "buy milk" })),
 			DocumentSchema::of::<RebuildProfile>(),
 		));
 		test_ext::settle_world(&mut world);

@@ -430,7 +430,7 @@ impl SshHostQuery<'_, '_> {
 			bevybail!(
 				"<EnsureSshAuthority/> found no box under the stack `{}--{}` \
 				 that trusts an ssh authority: declare one, or remove the step",
-				stack.app_name(),
+				stack.name(),
 				stack.stage()
 			);
 		}
@@ -483,7 +483,7 @@ mod tests {
 		let mut world = infra_world();
 		let root = world
 			.spawn((
-				Stack::new("app").with_stage(StageName::DEV),
+				Stack::new(stack_name!("app")).with_stage(StageName::DEV),
 				BlobStore::temp(),
 				PackageStore,
 				DocumentSecrets::new(fwd_path!("secrets.toml")),

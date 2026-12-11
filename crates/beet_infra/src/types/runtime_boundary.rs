@@ -8,18 +8,19 @@ use beet_core::prelude::*;
 /// may do) and [`IamPolicy`] (what one running process may do): the
 /// **permissions boundary**, a managed policy attached to a principal AS its
 /// boundary, capping what that principal can ever do whatever its own policies
-/// say. One per app and STAGE, named `<app>--<stage>--runtime-boundary`.
+/// say. One per app and STAGE, named `<stack-name>--<stage>--runtime-boundary`
+/// (ie `beetmania--prod--runtime-boundary`).
 ///
 /// ## What it is for
 ///
 /// The AWS deploy credential holds `iam:*` on its own app's names, which bounds
 /// what it can REACH but not what it can GRANT: three calls create
-/// `role/<app>--prod--x`, attach the AWS-managed `AdministratorAccess` to it
-/// (the resource `iam:AttachRolePolicy` checks is the role, which is in scope)
-/// and pass it to a compute the same policy may create. The boundary closes
-/// that, because the effective permissions of a boundaried principal are the
-/// INTERSECTION of its own policies and the boundary, and this one grants no
-/// `iam:` action at all.
+/// `role/<stack-name>--prod--x`, attach the AWS-managed `AdministratorAccess`
+/// to it (the resource `iam:AttachRolePolicy` checks is the role, which is in
+/// scope) and pass it to a compute the same policy may create. The boundary
+/// closes that, because the effective permissions of a boundaried principal are
+/// the INTERSECTION of its own policies and the boundary, and this one grants
+/// no `iam:` action at all.
 ///
 /// ## What it holds, and why it is derived rather than written
 ///
@@ -169,7 +170,7 @@ impl RuntimeBoundary {
 		)?;
 		format!(
 			"arn:aws:iam::${{data.aws_caller_identity.current.account_id}}:policy/{}",
-			Self::new(stack.app_name().clone(), stack.stage().clone())
+			Self::new(stack.name().clone(), stack.stage().clone())
 				.policy_name()
 		)
 		.xmap(SmolStr::new)
@@ -483,17 +484,15 @@ mod test {
 			parent.spawn(S3BucketBlock::new("app").with_accept_data_loss(true));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
-		let boundary = RuntimeBoundary::new(
-			stack.app_name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap();
+		let boundary =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap();
 		boundary.is_empty().xpect_false();
 		// per stage, since the names it grants are that stage's
 		boundary.policy_name().xpect_eq(format!(
 			"{}--{}--runtime-boundary",
-			stack.app_name(),
+			stack.name(),
 			stack.stage()
 		));
 		boundary
@@ -538,7 +537,8 @@ mod test {
 	fn a_bucket_only_stack_has_no_boundary() {
 		let (scope, _dir) = RenderScope::test_render_stack(
 			(
-				Stack::new("my-egress").with_stage(StageName::PROD),
+				Stack::new(stack_name!("my-egress"))
+					.with_stage(StageName::PROD),
 				AwsRegion::new("us-west-2"),
 			),
 			|parent| {
@@ -570,7 +570,7 @@ mod test {
 			let (deployment, _dir) = Deployment::default_local();
 			let mut world = InfraPlugin.into_world();
 			world.insert_resource(deployment);
-			world.init_resource::<PackageConfig>();
+			world.init_resource::<RuntimeConfig>();
 			world.spawn((
 				stack,
 				AwsRegion::new(Stack::TEST_AWS_REGION),
@@ -592,23 +592,21 @@ mod test {
 					.unwrap()
 					.finish()
 					.unwrap();
-			RuntimeBoundary::new(
-				stack.app_name().clone(),
-				stack.stage().clone(),
-			)
-			.lower(&config)
-			.unwrap()
-			.to_json()
-			.to_json_string()
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap()
+				.to_json()
+				.to_json_string()
 		};
 		// a stack taking the launch's stage, rendered at prod
-		let from_any_launch = prod(Stack::new("app"));
+		let from_any_launch = prod(Stack::new(stack_name!("app")));
 		from_any_launch
 			.as_str()
 			.xpect_contains("arn:aws:s3:::app--prod--package");
 		// what a prod launch resolves
-		from_any_launch
-			.xpect_eq(prod(Stack::new("app").with_stage(StageName::PROD)));
+		from_any_launch.xpect_eq(prod(
+			Stack::new(stack_name!("app")).with_stage(StageName::PROD),
+		));
 	}
 
 	/// The union is a set: two principals of one app routinely read the same
@@ -651,14 +649,12 @@ mod test {
 			));
 		});
 		let (stack, _deployment, config) = scope.finish().unwrap();
-		let document = RuntimeBoundary::new(
-			stack.app_name().clone(),
-			stack.stage().clone(),
-		)
-		.lower(&config)
-		.unwrap()
-		.to_json()
-		.to_json_string();
+		let document =
+			RuntimeBoundary::new(stack.name().clone(), stack.stage().clone())
+				.lower(&config)
+				.unwrap()
+				.to_json()
+				.to_json_string();
 		document
 			.as_str()
 			.xpect_contains("lambda:InvokeFunction")

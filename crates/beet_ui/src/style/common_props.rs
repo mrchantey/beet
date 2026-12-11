@@ -177,7 +177,7 @@ css_property!(TransitionEaseProp, EaseFunction, TokenInheritance::NotInherited, 
 css_property!(OpacityProp, f32, TokenInheritance::Inherited, "opacity");
 css_property!(AnimationDurationProp, Duration, TokenInheritance::NotInherited, "animation-duration");
 // The form a diagram takes (see `DiagramRender`), read by the diagram pass
-// rather than a layout engine. Inherited so an app rule or a page root sets it
+// rather than a layout engine. Inherited so a package rule or a page root sets it
 // for every diagram below; serialized as a custom property, inert in the
 // stylesheet and readable from JS.
 canonical_property!(DiagramRenderProp, DiagramRender, TokenInheritance::Inherited, "--diagram-render");

@@ -95,7 +95,7 @@ pub struct FargateBlock {
 	#[serde(default)]
 	#[set_with(skip)]
 	dns: Vec<DnsProvider>,
-	/// Port the application listens on inside the container.
+	/// Port the runtime listens on inside the container.
 	container_port: u16,
 	/// Port the SSH server listens on inside the container, forwarded by the
 	/// NLB's port-22 listener. Defaults to 22 so `ssh <host>` needs no `-p`; the
@@ -196,7 +196,7 @@ impl FargateBlock {
 	fn short_name(&self, stack: &ResolvedStack, suffix: &str) -> SmolStr {
 		let full = format!(
 			"{}--{}--{}--{}",
-			stack.app_name(),
+			stack.name(),
 			stack.stage(),
 			self.label,
 			suffix
@@ -302,7 +302,7 @@ impl FargateBlock {
 		config: &mut terra::Config,
 	) -> Result {
 		let region = stack.aws_region()?;
-		let app_name = stack.app_name();
+		let name = stack.name();
 		let stage = stack.stage();
 
 		// declare terraform variables for env_vars
@@ -317,7 +317,7 @@ impl FargateBlock {
 		let log_group = terra::ResourceDef::new_secondary(
 			stack.resource_ident(self.build_label("logs")),
 			AwsCloudwatchLogGroupDetails {
-				name: Some(format!("/ecs/{}/{}", app_name, stage).into()),
+				name: Some(format!("/ecs/{}/{}", name, stage).into()),
 				retention_in_days: Some(30),
 				..default()
 			},
@@ -1049,9 +1049,9 @@ mod tests {
 	/// toolchain agrees on, a suffix too long to keep included.
 	#[beet_core::test]
 	fn shortens_long_names_stably() {
-		let stack = Stack::new("a-long-application-name")
+		let stack = Stack::new(stack_name!("a-long-application-name"))
 			.with_stage(StageName::PROD)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let block = FargateBlock::default();
 		let digest = digest_ext::hex::<sha2::Sha256>(
 			b"a-long-application-name--prod--main-fargate--lb",
@@ -1369,7 +1369,7 @@ mod tests {
 				r#"\"name\":\"BEET_SERVICE_ACCESS\",\"value\":\"remote\""#,
 			)
 			// entry-store selection rides argv (the image CMD), never env, and the
-			// one app bucket is the only store there is: no second bucket name
+			// one package bucket is the only store there is: no second bucket name
 			// reaches the container.
 			.xnot()
 			.xpect_contains("BEET_PACKAGE")

@@ -1,7 +1,6 @@
 //! `secrets/rm`: one record removed, its group re-sealed.
 
 use super::DocumentParams;
-use super::name_param;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -17,10 +16,12 @@ use beet_core::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsRm(
+	/// The record, ie `OPENAI_API_KEY`.
+	#[param]
+	name: String,
 	document: Params<DocumentParams>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let name = name_param(&cx.input)?;
 	let handle = document.resolve(&cx.caller).await?;
 	let mut document = handle.read().await?;
 	let (group, _) = document.remove(&AgeIdentityFile::require()?, &name)?;
@@ -45,7 +46,7 @@ mod test {
 		fixture.set("A", "1", default()).await;
 		fixture.set("B", "2", default()).await;
 		fixture
-			.call_str(SecretsRm, Request::get("/").with_param("name", "A"))
+			.call_str(SecretsRm, Request::get("/").with_capture("name", "A"))
 			.await
 			.unwrap()
 			.xpect_contains("removed `A` from group `default`")
@@ -61,7 +62,7 @@ mod test {
 			.expose()
 			.xpect_eq("2");
 		fixture
-			.call(SecretsRm, Request::get("/").with_param("name", "A"))
+			.call(SecretsRm, Request::get("/").with_capture("name", "A"))
 			.await
 			.unwrap_err()
 			.to_string()

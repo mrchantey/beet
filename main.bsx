@@ -21,7 +21,11 @@ answers `did you mean --release?` rather than building a debug module.
     cargo install --path crates/beet-cli --all-features   # then, from anywhere in the workspace:
     beet run-wasm <module.wasm>            # run a wasm test module
     beet check examples/beetmania           # lint a package's routes
+    beet render examples/beetmania --route=/recipes/borscht   # one page, rendered once
+    beet schema Theme                      # a type's fields, kinds and defaults
     beet compile examples/beetmania         # compile it into ./.beet/pds
+    beet verify examples/beetmania --release=0.1.0   # does this commit reproduce that release?
+    beet diff examples/beetmania --before=0.1.0 --bodies   # what changed since that release, by line
     beet build-runtimes examples/beetmania  # build the runtimes it declares into its runtime/
     beet edits/list examples/ui            # the edits an editor kept in front of its sources
     beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and one discarded
@@ -39,7 +43,7 @@ launched directly and names its own verb, exactly as its deploy verbs are
 
 That is the identical path the deployed box takes (`app --package=s3://.. serve`),
 and it is why the site's resources and deploy verbs live in `site/main.bsx`: the
-application that runs on them is the thing that declares them (`just beet-deploy`
+runtime that runs on them is the thing that declares them (`just beet-deploy`
 runs `beet --entry=site all/deploy`, the site's package deploy).
 
 What lives here is this WORKSPACE's own shared asset bucket
@@ -64,7 +68,7 @@ addressable, so `--help` still lists it and dispatching a shared verb reports
 the condition that excluded it rather than 404ing.
 
 The shared verbs need the AWS deploy pair, plus `tofu`. That pair is this
-entry's own IAM user, `beet-deploy` (named for its `app_name`), holding the
+entry's own IAM user, `beet-deploy` (named for its `package`), holding the
 managed policy of the `beet` app and nothing else, kept in line with the
 declarations by an elevated deploy (`shared/deploy --elevated`; see
 `crates/beet_infra/README.md`, The AWS deploy credential). Every secret this
@@ -91,7 +95,7 @@ stays, an inert tag in a lean build.
 -->
 <CliServer always=true {CallOnReady}>
 <Router {HelpHandler}>
-	<PackageConfig title="Beet" app_name="beet" description="A person-centered OS for homegrown tech"/>
+	<RuntimeConfig title="Beet" package="beet" description="A person-centered OS for homegrown tech"/>
 	<!-- this entry's package is the workspace root, compiled whenever a `beet`
 	     command runs here: beside the workspace's `.gitignore`, which it reads by
 	     default, it holds none of the examples (each a package run by an entry
@@ -102,9 +106,13 @@ stays, an inert tag in a lean build.
 	<BuildWasm/>
 	<BuildRuntimes/>
 	<Check/>
+	<RenderPackage/>
+	<Schema/>
 	<Compile/>
 	<Release/>
 	<Publish/>
+	<Verify/>
+	<Diff/>
 	<EditsList/>
 	<EditsDiscard/>
 	<AnalyticsReport/>

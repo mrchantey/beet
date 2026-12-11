@@ -166,7 +166,7 @@ impl ColorInput {
 		&self,
 		entity: Entity,
 		value: &Value,
-		docs: &mut DocumentQuery,
+		docs: &mut RecordQuery,
 	) -> Result {
 		let Some(mut picked) = Self::parse(value) else {
 			return OK;
@@ -199,7 +199,7 @@ pub(in crate::widgets) fn write_color_input(
 		(Entity, &ColorInput, &Value, Option<&WritePolicy>),
 		(Changed<Value>, Without<WriteHeld>),
 	>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 ) -> Result {
 	for (entity, input, value, policy) in inputs.iter() {
 		if policy == Some(&WritePolicy::Action) {
@@ -220,7 +220,7 @@ pub(in crate::widgets) fn follow_color_input(
 		(Entity, &mut ColorInput, &mut Value),
 		Without<WriteHeld>,
 	>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 ) {
 	for (entity, mut input, mut value) in inputs.iter_mut() {
 		let Ok(field) = docs.field_value(entity, &input.field) else {
@@ -253,15 +253,15 @@ mod test {
 	/// The field's value as stored, a `Color`.
 	fn stored(color: Color) -> Value { Value::from_serde(color).unwrap() }
 
-	fn document(color: Color) -> Document {
-		Document::new(value!({ "primary": stored(color) }))
+	fn record(color: Color) -> Record {
+		Record::inline(value!({ "primary": stored(color) }))
 	}
 
 	fn primary(world: &World, root: Entity) -> Value {
 		world
-			.get::<Document>(root)
+			.get::<Record>(root)
 			.unwrap()
-			.0
+			.value
 			.get("primary")
 			.unwrap()
 			.clone()
@@ -279,7 +279,7 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(document(Color::srgb_u8(0, 108, 79)));
+			.insert(record(Color::srgb_u8(0, 108, 79)));
 		test_ext::settle_world(&mut world);
 		test_ext::render_world(&mut world, root)
 			.xpect_contains("type=\"color\"")
@@ -301,7 +301,7 @@ mod test {
 			})
 			.unwrap()
 			.id();
-		world.entity_mut(root).insert(document(hsla));
+		world.entity_mut(root).insert(record(hsla));
 		test_ext::settle_world(&mut world);
 		let picker = test_ext::elements_in(&mut world, "input")[0];
 		let shown = world.get::<Value>(picker).unwrap().clone();
@@ -331,7 +331,7 @@ mod test {
 	fn paints_a_swatch_and_its_hex() {
 		test_ext::render_charcell(
 			40,
-			document(Color::srgb_u8(0, 108, 79)),
+			record(Color::srgb_u8(0, 108, 79)),
 			rsx! { <div><ColorField field={FieldRef::new("primary")}/></div> },
 		)
 		.xpect_contains("██")
@@ -354,7 +354,7 @@ mod test {
 			.id();
 		app.world_mut()
 			.entity_mut(root)
-			.insert(document(Color::srgb_u8(0, 108, 79)));
+			.insert(record(Color::srgb_u8(0, 108, 79)));
 		test_ext::settle(&mut app);
 		let (window, _) = test_ext::focus_element(&mut app, "input");
 		test_ext::type_text(&mut app, window, "f");

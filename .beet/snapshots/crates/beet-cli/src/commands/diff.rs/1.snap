@@ -1,0 +1,9 @@
+sources differs from fs:<before>: 6 difference(s)
+file main.bsx: <cid> -> <cid>
+file routes/recipes/borscht.md: <cid> -> <cid>
+scene main.bsx: <cid> -> <cid>
+main.bsx:192:3: changed `org.beet.ui#theme` on `0/CliServer.0/Router.0/Route.2/Router.0`
+scene routes/recipes/borscht.md: <cid> -> <cid>
+routes/recipes/borscht.md:9:3: changed `org.beet.core#value` on `0/h1.0/#text.0`
+load set main.bsx: <cid> -> <cid>
+load set routes/recipes/borscht.md: <cid> -> <cid>

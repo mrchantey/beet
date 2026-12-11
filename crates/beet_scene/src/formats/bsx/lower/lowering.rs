@@ -565,15 +565,15 @@ mod test {
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	fn a_body_holds_no_type_path() {
-		let world = (ScenePlugin, DocumentPlugin).into_world();
+		let world = (ScenePlugin, RecordPlugin).into_world();
 		{
 			let mut registry = world.resource::<AppTypeRegistry>().write();
 			registry.register::<Identified>();
-			registry.register::<PackageConfig>();
+			registry.register::<RuntimeConfig>();
 		}
 		let body = BsxParser::body(
 			&world,
-			r#"<main class="card"><Identified name="a"/><p>{$res:PackageConfig.title}</p></main>"#,
+			r#"<main class="card"><Identified name="a"/><p>{$res:RuntimeConfig.title}</p></main>"#,
 		)
 		.unwrap();
 		body.entities
@@ -587,7 +587,7 @@ mod test {
 			.xref()
 			.xpect_contains(DefId::of::<Identified>().as_str())
 			.xpect_contains(DefId::of::<ChildOf>().as_str())
-			.xpect_contains(DefId::of::<PackageConfig>().as_str())
+			.xpect_contains(DefId::of::<RuntimeConfig>().as_str())
 			.xnot()
 			.xpect_contains("::");
 	}
@@ -645,18 +645,18 @@ mod test {
 			.xpect_contains("`Fial` names no unit variant");
 	}
 
-	/// Build `markup` into a world registering `PackageConfig` and [`Bound`],
+	/// Build `markup` into a world registering `RuntimeConfig` and [`Bound`],
 	/// returning the world and the document's root.
 	fn build(markup: &str) -> (World, Entity) { try_build(markup).unwrap() }
 
 	/// Build `markup`, returning the world and the built root, or the build
 	/// error.
 	fn try_build(markup: &str) -> Result<(World, Entity)> {
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		{
 			let registry = world.resource_mut::<AppTypeRegistry>();
 			let mut registry = registry.write();
-			registry.register::<PackageConfig>();
+			registry.register::<RuntimeConfig>();
 			registry.register::<Bound>();
 			registry.register::<BoundPair>();
 			registry.register::<RequireCfg>();
@@ -701,7 +701,7 @@ mod test {
 	#[beet_core::test]
 	fn unregistered_tag_is_inert_and_builds_children() {
 		let (world, root) = build(
-			r#"<NotRegistered name="ada" count=3 on><PackageConfig/></NotRegistered>"#,
+			r#"<NotRegistered name="ada" count=3 on><RuntimeConfig/></NotRegistered>"#,
 		);
 		let inert = root;
 		world
@@ -721,8 +721,8 @@ mod test {
 			.len()
 			.xpect_eq(1);
 		// the same shape a registered tag would build: root, tag, child.
-		entity_count("<NotRegistered><PackageConfig/></NotRegistered>")
-			.xpect_eq(entity_count("<div><PackageConfig/></div>"));
+		entity_count("<NotRegistered><RuntimeConfig/></NotRegistered>")
+			.xpect_eq(entity_count("<div><RuntimeConfig/></div>"));
 	}
 
 	/// A type registered by reflection alone (bevy's `reflect_auto_register`,
@@ -735,7 +735,7 @@ mod test {
 		struct ReflectOnly {
 			name: String,
 		}
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		world
 			.resource::<AppTypeRegistry>()
 			.write()
@@ -875,7 +875,7 @@ mod test {
 	#[beet_core::test]
 	fn mints_keys_from_structure() {
 		keys(
-			r#"<main class="a"><p>one</p><p>two</p>{$doc:three}<!-- c --></main>"#,
+			r#"<main class="a"><p>one</p><p>two</p>{$record:three}<!-- c --></main>"#,
 		)
 		.xpect_eq(vec![
 			"0",
@@ -960,7 +960,7 @@ mod test {
 	/// fields as authored and no more, a reference its key.
 	#[beet_core::test]
 	fn lowers_to_data() {
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		world
 			.resource_mut::<AppTypeRegistry>()
 			.write()
@@ -1065,7 +1065,7 @@ mod test {
 	#[beet_core::test]
 	fn a_template_is_its_invocation() {
 		let mut app = App::new();
-		app.add_plugins((ScenePlugin, DocumentPlugin))
+		app.add_plugins((ScenePlugin, RecordPlugin))
 			.install_types::<Link>();
 		let world = app.world_mut();
 		let body = BsxParser::body(
@@ -1116,9 +1116,9 @@ mod test {
 	#[beet_core::test]
 	fn a_bound_template_prop_is_refused() {
 		let mut app = App::new();
-		app.add_plugins((ScenePlugin, DocumentPlugin))
+		app.add_plugins((ScenePlugin, RecordPlugin))
 			.install_types::<Link>();
-		BsxParser::body(app.world(), "<Link href=$doc:url/>")
+		BsxParser::body(app.world(), "<Link href=$record:url/>")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("a template prop takes a literal");
@@ -1128,10 +1128,10 @@ mod test {
 	/// related to the instance, the prop seeded until its source lands.
 	#[beet_core::test]
 	fn an_instance_is_a_reference() {
-		let world = (ScenePlugin, DocumentPlugin).into_world();
+		let world = (ScenePlugin, RecordPlugin).into_world();
 		let body = BsxParser::body(
 			&world,
-			r#"<main><Instance document="./Card" props={{title:"Intro", count:$doc:count=3}}><p/></Instance></main>"#,
+			r#"<main><Instance document="./Card" props={{title:"Intro", count:$record:count=3}}><p/></Instance></main>"#,
 		)
 		.unwrap();
 		let entity =
@@ -1151,9 +1151,9 @@ mod test {
 			.unwrap()
 			.as_map()
 			.unwrap()
-			.get("document")
+			.get("record")
 			.unwrap()
-			.xpect_eq(value!({ "Entity": "0/Instance.0" }));
+			.xpect_eq(value!({ "PropsOf": "0/Instance.0" }));
 		bound.contains_typed::<SourceFieldRef>().xpect_true();
 		// its children are its slot children
 		entity("0/Instance.0/p.0")
@@ -1174,7 +1174,7 @@ mod test {
 	/// wherever the component holding it is.
 	#[beet_core::test]
 	fn paths_resolve_as_a_body_reflects() {
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		let body = BsxParser::body(&world, r#"<Instance document="../Card"/>"#)
 			.unwrap();
 		let template = DynamicTemplate::reflect_at(
@@ -1203,30 +1203,30 @@ mod test {
 		world.entity(item).contains::<Held>().xpect_true();
 	}
 
-	/// A markup-declared `<PackageConfig/>` patches only its named fields over
-	/// [`PackageConfig::default`]: set fields override, unset fields keep the
+	/// A markup-declared `<RuntimeConfig/>` patches only its named fields over
+	/// [`RuntimeConfig::default`]: set fields override, unset fields keep the
 	/// defaults (and the optionals stay `None`).
 	#[beet_core::test]
 	fn markup_patches_over_defaults() {
-		let mut world = (ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (ScenePlugin, RecordPlugin).into_world();
 		world
 			.resource_mut::<AppTypeRegistry>()
 			.write()
-			.register::<PackageConfig>();
+			.register::<RuntimeConfig>();
 		let body =
-			BsxParser::body(&world, r#"<PackageConfig title="Patched"/>"#)
+			BsxParser::body(&world, r#"<RuntimeConfig title="Patched"/>"#)
 				.unwrap();
 		world.spawn_template(body).unwrap();
 
-		let config = world.resource::<PackageConfig>();
+		let config = world.resource::<RuntimeConfig>();
 		// the set field overrides the default
 		config.title.as_str().xpect_eq("Patched");
 		// unset fields keep their defaults
 		config
 			.description
 			.as_str()
-			.xpect_eq("An app built with beet");
-		config.app_name.as_str().xpect_eq("beet-app");
+			.xpect_eq("A package built with beet");
+		config.package.as_str().xpect_eq("beet-app");
 		// version keeps the default since the markup did not set it
 		config.version.as_str().xpect_eq("0.0.1");
 	}
@@ -1239,7 +1239,7 @@ mod group_test {
 
 	/// Build `markup` into a world that registers the membership types.
 	fn build(markup: &str) -> (World, Entity) {
-		let mut world = (CorePlugin, ScenePlugin, DocumentPlugin).into_world();
+		let mut world = (CorePlugin, ScenePlugin, RecordPlugin).into_world();
 		let body = BsxParser::body(&world, markup).unwrap();
 		let root = world.spawn_template(body).unwrap().id();
 		world.flush();
@@ -1285,7 +1285,7 @@ mod group_test {
 	#[beet_core::test]
 	fn a_template_prop_names_the_referenced_entity() {
 		let mut app = App::new();
-		app.add_plugins((CorePlugin, ScenePlugin, DocumentPlugin))
+		app.add_plugins((CorePlugin, ScenePlugin, RecordPlugin))
 			.install_types::<JoinsGroup>();
 		let mut world = core::mem::take(app.world_mut());
 		let body = BsxParser::body(

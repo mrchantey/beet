@@ -232,7 +232,7 @@ fn write_container_dockerfile(
 	block: &CloudflareContainerBlock,
 	served: &ServedRelease,
 ) -> Result {
-	let port = block.port();
+	let port = block.runtime_port();
 	// the port is driven by the served site's markup `HttpServer{port}` (the
 	// binary loads it from R2 at boot), so the container only needs to EXPOSE it.
 	// A real JSON array, so the encoding is correct by construction.
@@ -260,7 +260,7 @@ fn write_container_worker_js(
 	dir: &AbsPath,
 	block: &CloudflareContainerBlock,
 ) -> Result {
-	let port = block.port();
+	let port = block.runtime_port();
 	let sleep_after = block.sleep_after();
 	// non-secret env as literals, rendered from the block's env-channel
 	// `BootstrapConfig` and JSON-escaped through serde rather than hand-written.

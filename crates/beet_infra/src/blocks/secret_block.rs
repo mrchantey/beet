@@ -576,7 +576,7 @@ mod test {
 		body["tags"]["Project"]
 			.as_str()
 			.unwrap()
-			.xpect_eq(stack.app_name().as_str());
+			.xpect_eq(stack.name().as_str());
 		body["tags"]["Stage"]
 			.as_str()
 			.unwrap()
@@ -641,7 +641,8 @@ mod test {
 	#[cfg(all(feature = "bindings_aws_ssm", feature = "vault"))]
 	#[beet_core::test]
 	fn refuses_a_store_other_than_parameter_store() {
-		let stack = Stack::new("app").resolve(&PackageConfig::default());
+		let stack =
+			Stack::new(stack_name!("app")).resolve(&RuntimeConfig::default());
 		SecretBlock::new("ssh-host-key", "BEET_TEST_ELSEWHERE")
 			.emit(
 				&stack,
@@ -817,9 +818,9 @@ mod test {
 		const CANARY: &str = "write-only-canary-value";
 		let (url, calls) = fake_ssm(CANARY);
 		let block = SecretBlock::new("ssh-host-key", "BEET_TEST_TOFU_KEY");
-		let stack = Stack::new("app")
+		let stack = Stack::new(stack_name!("app"))
 			.with_stage(StageName::DEV)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let dir = TempDir::new().unwrap();
 		let write = |version: i64| {
 			let mut config = terra::Config::default();

@@ -5,7 +5,7 @@ use bevy::ecs::resource::IS_RESOURCE;
 
 /// A world with the async bridge installed, every [`RunScript`] a leaf as
 /// the action plugin makes it, and a type registry holding [`Name`], the one
-/// component every bridge test writes through, and [`Document`], which the
+/// component every bridge test writes through, and [`Record`], which the
 /// field helpers check their reach against.
 ///
 /// Async because every operation is served through a [`WorldBridge`], which
@@ -17,7 +17,7 @@ pub(crate) fn test_world() -> World {
 		let registry = world.resource::<AppTypeRegistry>();
 		let mut registry = registry.write();
 		registry.register::<Name>();
-		registry.register::<Document>();
+		registry.register::<Record>();
 	}
 	world
 }

@@ -286,9 +286,9 @@ mod test {
 		);
 		*world
 			.entity_mut(root)
-			.get_mut::<Document>()
+			.get_mut::<Record>()
 			.unwrap()
-			.0
+			.value
 			.get_mut("field")
 			.unwrap()
 			.get_mut("schema")
@@ -318,9 +318,9 @@ mod test {
 		let dependent = test_ext::bound(&mut world, "field.value");
 		*world
 			.entity_mut(root)
-			.get_mut::<Document>()
+			.get_mut::<Record>()
 			.unwrap()
-			.0
+			.value
 			.get_mut("field")
 			.unwrap()
 			.get_mut("schema")

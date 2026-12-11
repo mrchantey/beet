@@ -49,18 +49,3 @@ impl DocumentParams {
 		SecretsHandle::resolve(caller, self.document.as_deref()).await
 	}
 }
-
-/// The `:name` segment of `get/:name`, `set/:name` and `rm/:name`.
-pub(crate) fn name_param(request: &Request) -> Result<SmolStr> {
-	request
-		.get_param("name")
-		.map(str::trim)
-		.filter(|name| !name.is_empty())
-		.map(SmolStr::new)
-		.ok_or_else(|| {
-			bevyhow!(
-				"a record name is required, ie `secrets/{} OPENAI_API_KEY`",
-				request.path().last().map(SmolStr::as_str).unwrap_or("get")
-			)
-		})
-}

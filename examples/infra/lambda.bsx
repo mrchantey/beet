@@ -21,7 +21,7 @@ borrows and derives are in the tree it releases.
 A one-shot `CliServer` root whose `CallOnReady` fires the CLI request on load, with
 the `Router` as its dispatch child. A `CliServer` refuses a flag the verb does
 not take, so `destroy --froce` asks `did you mean --force?` rather than running.
-`<Stack app_name="lambda">` is the resource identity every block and verb beneath
+`<Stack name="lambda">` is the resource identity every block and verb beneath
 it resolves by ancestry, and
 `<DeployRoutes deploy=.. destroy=../>` adds the standard IaC verb routes
 (deploy/destroy/validate/plan/apply/...) to it.
@@ -38,7 +38,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu`,
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
-	<Stack app_name="lambda" {AwsRegion("us-west-2")}>
+	<Stack name="lambda" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
 			<LambdaBlock exec_route="serve"/>
 			<!-- the public repo every release is published into -->

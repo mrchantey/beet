@@ -167,7 +167,7 @@ impl LiteralParser {
 	}
 
 	/// Teach every authoring seam how `T` is spelled, replacing any parser `T`
-	/// already had (including a builtin, so an app may override one).
+	/// already had (including a builtin, so a runtime may override one).
 	pub fn register<T: 'static>(parser: Self) {
 		Self::table()
 			.write()

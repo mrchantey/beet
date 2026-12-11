@@ -1,5 +1,5 @@
 //! The served chat surface, end to end: a thread scene's view and composer
-//! wrapped in the shipped [`AppShell`], booted into the live-TUI stack and
+//! wrapped in the shipped [`PageShell`], booted into the live-TUI stack and
 //! driven with terminal bytes.
 //!
 //! What only this suite can show is that the pieces assemble: the rows
@@ -34,7 +34,7 @@ mod test {
 	use beet_ui::prelude::ScrollPosition;
 	use bevy::math::UVec2;
 
-	/// An app + surface serving `page`, settled so the composer's store-backed
+	/// An `App` + surface serving `page`, settled so the composer's store-backed
 	/// template registration has landed. Returns `(app, surface)`.
 	async fn serve(size: UVec2, page: impl Bundle) -> (App, Entity) {
 		let mut app = thread_app();

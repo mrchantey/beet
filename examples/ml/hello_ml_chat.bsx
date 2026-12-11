@@ -7,7 +7,7 @@ A terminal chat where each typed sentence is bert-matched against the child `<Se
 -->
 <Scene2d>
 	<RequireCfg cfg="feature:ml"/>
-	<AppWindow/>
+	<MainWindow/>
 	<Camera2d/>
 	<UiTerminal input=true/>
 	<ChatSentenceAgent>

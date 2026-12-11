@@ -40,7 +40,7 @@ moment the entry loads) and the router is its dispatch child.
 <HttpServer {CallOnReady}>
 <!-- the theme covers what the router serves, its pages among them -->
 <Router {Theme{color:"#00cc99"}}>
-	<PackageConfig title="Beet Wasm" description="A headless beet program running in the browser"/>
+	<RuntimeConfig title="Beet Wasm" description="A headless beet program running in the browser"/>
 	<!-- the whole document tracks the scheme: surface bg + on-surface text, bound to
 	     the material role tokens so ?color-scheme=dark recolors the page, not just
 	     the console panel. -->

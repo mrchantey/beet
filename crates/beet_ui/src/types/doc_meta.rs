@@ -5,7 +5,7 @@
 //! whichever scan read the document (see
 //! [`EntityBody::declarations`](beet_core::prelude::EntityBody::declarations)). Its
 //! `title`/`description` override the
-//! [`PackageConfig`](beet_core::prelude::PackageConfig) defaults in the document
+//! [`RuntimeConfig`](beet_core::prelude::RuntimeConfig) defaults in the document
 //! [`Head`](crate::prelude::Head), and its `created` and `authors` are read by
 //! the entry a generated index renders for it. Where the document serves and
 //! how it is listed is [`RouteMeta`](crate::prelude::RouteMeta)'s.
@@ -104,7 +104,7 @@ pub struct DocMeta {
 /// whose reasons are the module docs' metadata rules.
 ///
 /// A reflected resource, so a site declares its vocabulary in markup like
-/// [`PackageConfig`](beet_core::prelude::PackageConfig), ie
+/// [`RuntimeConfig`](beet_core::prelude::RuntimeConfig), ie
 /// `<DocMetaRules tags={["ecs", "web"]}/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Resource, Reflect)]
 #[reflect(Resource, Default)]

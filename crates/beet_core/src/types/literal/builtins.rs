@@ -186,7 +186,7 @@ fn add_strings(table: &mut Table) {
 		// segments as readily as from one string
 		.add_path(|string| SmolPath::new(string).xok())
 		.add_path(|string| FwdPath::new(string))
-		// a field path in its dotted spelling, so `{DocumentScope{path:"user"}}`
+		// a field path in its dotted spelling, so `{FieldScope{path:"user"}}`
 		// and `bx:key="user.id"` author one
 		.add_str(|string| FieldPath::parse(string));
 
@@ -701,9 +701,9 @@ mod test {
 			.xpect_contains("\"u64\"");
 	}
 
-	/// A registered parser wins over the builtin it replaces, the one way an app
-	/// overrides a spelling. Keyed on a local type so the table stays as every
-	/// other test expects it.
+	/// A registered parser wins over the builtin it replaces, the one way a
+	/// runtime overrides a spelling. Keyed on a local type so the table stays
+	/// as every other test expects it.
 	#[crate::test]
 	fn a_registered_parser_is_found() {
 		#[derive(Debug, PartialEq, Reflect)]

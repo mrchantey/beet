@@ -1,4 +1,4 @@
-org.beet.core#document
 org.beet.core#fieldRef
+org.beet.core#record
 org.beet.core#value
 org.beet.vnd.bevyecs#childOf

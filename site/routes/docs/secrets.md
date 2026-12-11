@@ -177,15 +177,17 @@ set `DEMO_PASSPHRASE` in group `default` of `secrets` (secrets.toml) (1 recipien
 
 Thirty-two unambiguous alphanumerics from the platform's entropy source, sealed and never printed. This is how beet's own `TF_STATE_PASSPHRASE` was born.
 
-Some are minted by signing in. An atproto account's credential is an OAuth session, never an app password, which reaches no space: `beet atproto/login <handle>` signs the declared `<AtprotoAccount/>` in and prints its session, piped straight into `secrets/set` under the name its `secret` attribute gives:
+Some are minted by signing in, and kept outside the document altogether. An atproto account's credential is an OAuth session, never an app password, which reaches no space, and its refresh token is single use: a copy in a committed document would dirty every commit as it rotates, and each worktree's copy would be spent by another's refresh. So an `<AtprotoAccount/>` declaring `session_store="User"` keeps its session in this machine's per-user store, one file per secret under `~/.local/share/beet/secrets/`, sealed to your own identity:
 
 ```sh
-beet atproto/login beetmania.beet.org | beet secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var
+beet atproto/login beetmania.beet.org
 ```
 
-That pipe is for the first login only: once the record exists and the launch loads it, a later `atproto/login` writes the new session straight into it.
+```text
+signed in beetmania.beet.org, the session kept in user (/home/you/.local/share/beet/secrets)
+```
 
-A session's refresh token is single use, so each refresh writes the rotated session back through the store it was read from. A session the launch loaded from this document is rolled back into its record, re-sealed in its group with its role, note and roll kept, so the document always holds the live session and the next run picks it up; keep exactly one copy, since a second is spent by the first refresh of either. A session set by hand in the process environment has nowhere to roll back to and lasts the process that refreshed it.
+Each machine signs in once. Each refresh writes the rotated session back under a lock on that store, so two processes, in any worktree, never redeem one token: the second reads the first's rotation. The document keeps what never rotates, ie the confidential client's key. An account without `session_store="User"` reads its session through the nearest store, ie a deployed stack's parameter or a test's memory store, and a session set by hand in the process environment lasts the process that refreshed it.
 
 ## Use it, with no `.env`
 
@@ -485,7 +487,7 @@ flowchart TB
     global --> agent
     doc --> deploy
     doc --> cfdeploy["entry-deploy · tier 1<br/>deploy one entry's apps at Cloudflare<br/>exactly the groups its declarations ask for"]
-    doc --> other["TF_STATE_PASSPHRASE,<br/>app secrets, third-party api keys"]
+    doc --> other["TF_STATE_PASSPHRASE,<br/>package secrets, third-party api keys"]
 
     agent -->|"deploy --elevated<br/>+ code from the phone"| admin
     phone -.-> admin
@@ -513,7 +515,7 @@ flowchart TB
 | 0a mint | the operator, and the one elevated deploy the value is pasted into | when a deploy needs `--elevated` at Cloudflare | `beet-mint`, holding `Account API Tokens Write` alone: rolled on the dashboard for each elevated deploy | mints any token the account can hold, hence the login |
 | 0b person | the operator and anyone invited, from the terminal and the AWS access portal | each working day | an IAM Identity Center sign in (`beet sso login`, behind the instance's own MFA), kept on tmpfs: `beet-read` in every assigned account freely, `beet-admin` only in the hour after the interactive sign in | read everywhere it is assigned; admin for the hour a human just opened |
 | 0c read | agents, constantly | constantly | `beet-agent`, sealed in the global document, and `beet-agent-read` inside each package's account, which it assumes | metadata disclosure |
-| 1 deploy | the operator and CI | every deploy | `<app_name>-deploy` at AWS, inside the package's own account, and at Cloudflare, both named for the entry and sealed in that entry's own document with what they were converged to grant | its own entry's apps, recoverably |
+| 1 deploy | the operator and CI | every deploy | `<package>-deploy` (ie `beetmania-deploy`) at AWS, inside the package's own account, and at Cloudflare, both named for the entry and sealed in that entry's own document with what they were converged to grant | its own entry's apps, recoverably |
 | 2 runtime | the servers | continuous | minted by an apply, by a deploy (a runtime key), or by an elevated deploy for an R2 bucket, or written from the entry's document by an apply as a write-only parameter (a `<SecretBlock/>`); parked in the stack's store, and in its sealed export where it has one | its own app's data; for a bucket's token, nothing younger than the bucket's lock |
 | break-glass | the operator, in the console | when 0a is broken | `pete`: password + MFA, no key | full admin, behind a phone and a browser |
 

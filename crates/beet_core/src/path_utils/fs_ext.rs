@@ -63,6 +63,16 @@ pub fn config_dir() -> Result<PathBuf> {
 	}
 }
 
+/// The user's data directory: `XDG_DATA_HOME` when set, else
+/// `~/.local/share` under [`home_dir`]. What lives here is the user's own and
+/// shared by every checkout, ie a signed in session.
+pub fn data_dir() -> Result<PathBuf> {
+	match env_ext::var("XDG_DATA_HOME") {
+		Ok(dir) if !dir.is_empty() => PathBuf::from(dir.as_str()).xok(),
+		_ => home_dir().map(|home| home.join(".local/share")),
+	}
+}
+
 /// The user's cache directory: `XDG_CACHE_HOME` when set, else `~/.cache`
 /// under [`home_dir`]. What lives here is derived and may be deleted.
 pub fn cache_dir() -> Result<PathBuf> {

@@ -64,22 +64,132 @@ impl PackageParams {
 				.await?
 			}
 		};
-		let root = entry_build::load_entry(
-			&caller.world(),
-			&resolved,
-			BlobCache::local(),
-			Inert,
-		)
-		.await?;
+		Self::load_resolved(&caller.world(), &resolved).await
+	}
+
+	/// Load `resolved` onto `world` inert, as [`load`](Self::load) does once
+	/// it has resolved the package, returning its root.
+	pub(crate) async fn load_resolved(
+		world: &AsyncWorld,
+		resolved: &ResolvedEntry,
+	) -> Result<Entity> {
+		let root =
+			entry_build::load_entry(world, resolved, BlobCache::local(), Inert)
+				.await?;
 		// a document the entry uses loads its set as the tree builds; wait for
 		// every one so the whole tree exists before the caller renders or
 		// exports the package.
-		TemplatePending::settle_before(
-			caller.world(),
-			ONE_SHOT_SETTLE_DEADLINE,
-		)
-		.await?;
+		TemplatePending::settle_before(world, ONE_SHOT_SETTLE_DEADLINE).await?;
 		Ok(root)
+	}
+}
+
+/// The http server a loaded package declares, booted on an ephemeral port
+/// so a headless browser fetches its real, asset-resolved pages, as
+/// `export-pdf` and `diff --png` do.
+pub(crate) struct PackageServer {
+	world: AsyncWorld,
+	/// The package's root.
+	root: Entity,
+	/// Where the server answers, `http://127.0.0.1:<port>`.
+	pub url: String,
+}
+
+impl PackageServer {
+	/// How long a booted server has to bind.
+	const BIND_DEADLINE: Duration = Duration::from_secs(5);
+
+	/// Boot the server of the package loaded at `root`, the [`HttpServer`] at
+	/// or above the router serving its pages, called directly with
+	/// `--server=http --port=0` rather than through the entry, whose answer
+	/// would end the process, and answered once its listener binds.
+	///
+	/// ## Errors
+	/// Errors where the package has no router or no http server above it,
+	/// or the server does not bind.
+	pub async fn boot(world: &AsyncWorld, root: Entity) -> Result<Self> {
+		let server = world
+			.with(move |world: &mut World| -> Result<Entity> {
+				let router = world
+					.run_system_cached_with::<_, Result<Entity>, _, _>(
+						find_router,
+						root,
+					)??;
+				world.with_state::<AncestorQuery<&HttpServer>, _>(|servers| {
+					servers.get_entity(router)
+				})
+			})
+			.await?;
+		// the call parks on the server's `Running` keep-alive, so it runs
+		// detached, ended by `stop`
+		world
+			.run_async_local(move |world| async move {
+				match world
+					.entity(server)
+					.call::<Request, Response>(Request::from_cli_str(
+						"--server=http --port=0",
+					))
+					.await
+				{
+					Err(err) if !ControlFlowError::is_interrupted(&err) => {
+						Err(err)
+					}
+					_ => Ok(()),
+				}
+			})
+			.await;
+		let url = Self::bound_url(world, root).await?;
+		Self {
+			world: world.clone(),
+			root,
+			url,
+		}
+		.xok()
+	}
+
+	/// The url of the listener bound under `root`, polled until it binds.
+	async fn bound_url(world: &AsyncWorld, root: Entity) -> Result<String> {
+		let started = Instant::now();
+		loop {
+			let bound = world
+				.with(move |world: &mut World| {
+					world.run_system_cached_with(Self::listening, root)
+				})
+				.await?;
+			match bound {
+				Ok(url) => return Ok(url),
+				Err(err) if started.elapsed() >= Self::BIND_DEADLINE => {
+					return Err(err);
+				}
+				Err(_) => time_ext::sleep(Duration::from_millis(25)).await,
+			}
+		}
+	}
+
+	/// The url of the listener bound under `root`.
+	fn listening(
+		In(root): In<Entity>,
+		children: Query<&Children>,
+		listening: Query<&Listening>,
+	) -> Result<String> {
+		children
+			.iter_descendants(root)
+			.find_map(|entity| listening.get(entity).ok())
+			.map(Listening::local_url)
+			.ok_or_else(|| bevyhow!("the package's http server has not bound"))
+	}
+
+	/// Stop the server: removing a parked `Running` fires its teardown
+	/// observer, which drops the listener.
+	pub async fn stop(self) {
+		let root = self.root;
+		self.world
+			.with(move |world: &mut World| {
+				world
+					.entity_mut(root)
+					.remove_recursive::<Children, Running<Response>>();
+			})
+			.await;
 	}
 }
 
@@ -133,9 +243,8 @@ pub(crate) fn path_arg(
 }
 
 /// Wait for the process [`CanonicalPort`] to register, ie the freshly booted
-/// canonical http server's bound port. Shared by the commands that boot a
-/// server on an ephemeral port and then drive it (`export-pdf`, the
-/// browser-hosted `run-wasm`).
+/// canonical http server's bound port, for the browser-hosted `run-wasm`; a
+/// loaded package's own server is [`PackageServer`].
 pub(crate) async fn wait_for_port() -> Result<u16> {
 	poll_ext::poll_result_with(
 		CanonicalPort::get,
@@ -146,7 +255,7 @@ pub(crate) async fn wait_for_port() -> Result<u16> {
 }
 
 /// A world able to load and render a package for the `check` and
-/// package-load tests. It mirrors the running app's widget surface:
+/// package-load tests. It mirrors the running runtime's widget surface:
 /// [`BsxDefaultsPlugin`] registers the beet_ui widget templates (`<Button>`/`<Form>`/…)
 /// and the default `bx:` event vocabulary, so a markup entry using live widgets renders
 /// here as it would under `BeetPlugins`. It is added *before* [`RouterPlugin`] so its
@@ -171,7 +280,7 @@ pub(crate) fn clean_site() -> TempDir {
 		(
 			"main.bsx",
 			r#"<Router {Layout(Document("templates/Layout.bsx"))}>
-	<PackageConfig title="Clean Site"/>
+	<RuntimeConfig title="Clean Site"/>
 	<RoutesDir src="routes"/>
 </Router>"#,
 		),
@@ -270,13 +379,17 @@ mod test {
 		(root, router)
 	}
 
-	/// The entry declares its own servers and app routes: loading its entry document
+	/// The entry declares its own servers and routes: loading its entry document
 	/// through the resolved store yields, beside its package declaration, a
 	/// command dispatcher whose `serve` route carries a markup-declared
 	/// `<HttpServer>` over the site's router, plus the routes it names,
-	/// `<Status/>` among them.
+	/// `<Status/>` among them, its pages cacheable at the edge.
+	///
+	/// The one case building the example: a build compiles its directory and
+	/// retires the blobs its own record no longer names, which a concurrent
+	/// one's world may still be reading.
 	#[beet::test]
-	async fn entry_declares_server_and_app_routes() {
+	async fn the_example_entry_serves_its_pages() {
 		let mut world = render_world();
 		let (root, router) = build_example(&mut world).await;
 		// a child of the root dispatches commands, and the markup `<HttpServer>`
@@ -295,16 +408,10 @@ mod test {
 			.unwrap()
 			.find(&["status"])
 			.xpect_some();
-	}
-
-	/// The deployed example sits behind an edge that caches what the origin's
-	/// `Cache-Control` allows, and a sync purges it: a page carries the
-	/// edge-cacheable html policy, never the edge's own default, which a
-	/// purge-free sync once left serving the old pages for hours.
-	#[beet::test]
-	async fn pages_carry_the_edge_cache_policy() {
-		let mut world = render_world();
-		let (_, router) = build_example(&mut world).await;
+		// the deployed example sits behind an edge that caches what the
+		// origin's `Cache-Control` allows, and a sync purges it: a page carries
+		// the edge-cacheable html policy, never the edge's own default, which a
+		// purge-free sync once left serving the old pages for hours
 		world
 			.entity_mut(router)
 			.exchange(

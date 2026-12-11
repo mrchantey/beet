@@ -25,11 +25,13 @@
 //!   (requires `json`; reads need a transport, wasm's fetch or `ureq`/`reqwest`)
 //! - [`StoreFork`]: a local store forked off an upstream one, the fork a
 //!   process keeps of a package store it reads but does not own
+//! - [`PackageProjection`]: a compiled package read as text, by path,
+//!   read-only (requires `json` and `postcard`)
 //!
 //! ## The package store
 //!
-//! One store in an app is special: the [`PackageStore`], the canonical store an
-//! entry loads through, holding the entry document, its templates, routes and
+//! One store in a runtime is special: the [`PackageStore`], the canonical store
+//! an entry loads through, holding the entry document, its templates, routes and
 //! assets. A world carries exactly one (the marker errors on a second), and a
 //! consumer reaches it either by ancestry (`AncestorQuery<&BlobStore>`, which
 //! honors any intervening scope) or directly through [`PackageStore::get`]. Every
@@ -37,9 +39,10 @@
 //! [`StoreRef`], or scoped out of an ancestor by a [`DirPath`].
 //!
 //! The rows a package writes as it runs live apart from it, in the table
-//! store its declaration designates `PackageTableStore`, which a consumer
-//! resolves relative to itself (`PackageTableStoreQuery`), only ever within
-//! the runtime's own package.
+//! store its declaration designates `PackageTableStore`, and its users'
+//! records in the one it designates `UserTableStore`, each resolved relative
+//! to the entity asking (`DesignatedTablesQuery`), only ever within the
+//! runtime's own package.
 //!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
@@ -82,12 +85,32 @@ pub use own_package_query::*;
 pub use package_files::*;
 pub use package_store::*;
 
-// the tables a package keeps its runtime rows in, resolved relative to the
-// entity that asks.
+// a compiled package read as text, by path, for an agent and a review: its
+// records json, its scene bodies postcard.
+#[cfg(all(feature = "json", feature = "postcard"))]
+mod package_projection;
+#[cfg(all(feature = "json", feature = "postcard"))]
+pub use package_projection::*;
+
+// the tables a package keeps its runtime rows and its users' records in,
+// each designated on its declaration and resolved relative to the entity that
+// asks.
 #[cfg(feature = "json")]
 mod package_table_store;
 #[cfg(feature = "json")]
 pub use package_table_store::*;
+#[cfg(feature = "json")]
+mod table_designation;
+#[cfg(feature = "json")]
+pub use table_designation::*;
+#[cfg(feature = "json")]
+mod user_table_store;
+#[cfg(feature = "json")]
+pub use user_table_store::*;
+#[cfg(feature = "json")]
+mod records;
+#[cfg(feature = "json")]
+pub use records::*;
 
 // the analytics types + emission need only serde (which `std` pulls); the store
 // persistence inside needs `json` (the TableStore surface) and gates itself.
@@ -103,6 +126,10 @@ mod document_store;
 mod derivation;
 #[cfg(feature = "std")]
 mod store_ref;
+// the git checkout a source directory is in, natively: the commit a compile
+// records.
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+pub mod git_ext;
 // the uri -> concrete component seam every store construction goes through.
 #[cfg(feature = "std")]
 mod store_provider;
@@ -151,7 +178,7 @@ impl Plugin for StorePlugin {
 			// ancestor store, kept correct as stores churn above them.
 			.register_type::<DirPath>()
 			.register_type::<BlobPath>()
-			// the package store marker: one canonical store per app, the one an
+			// the package store marker: one canonical store per world, the one an
 			// entry loads through, enforced by its own insert hook.
 			.register_type::<PackageStore>()
 			.add_observer(on_insert_dir_path)
@@ -198,7 +225,7 @@ impl Plugin for StorePlugin {
 				(
 					read_located_schemas
 						.run_if(located_schemas_may_be_readable),
-					// the documents an app edits: read out of the store onto
+					// the documents a package edits: read out of the store onto
 					// their own entities, and written back on every edit.
 					read_document_blobs,
 				),
@@ -236,8 +263,10 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
-			// the package's own tables, designated on their declaration
+			// the package's own tables and its users', each designated on
+			// its declaration
 			.register_type::<PackageTableStore>()
+			.register_type::<UserTableStore>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
 			.add_observer(on_insert_json_tables)

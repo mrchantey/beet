@@ -1,5 +1,5 @@
 <!--
-The scene editor's document shell: the chrome-free <AppShell> with the page's
+The scene editor's document shell: the chrome-free <PageShell> with the page's
 browser launch in its head. <Wasm/> boots this same entry in the tab, on the
 browser runtime the package declares (read through the `/package` store the
 entry publishes), under `--server=dom`, on intent, the policy the entry's
@@ -9,9 +9,9 @@ the page loads nothing. <ServiceWorkerScript/> registers the
 entry's service worker, so a returning editor is served the page their own
 store shows, their edits already in it.
 -->
-<AppShell>
+<PageShell>
 	<Wasm package="/package" server="dom" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 	<RouteSidebar/>
 	<slot/>
-</AppShell>
+</PageShell>

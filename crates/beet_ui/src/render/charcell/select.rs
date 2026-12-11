@@ -419,7 +419,7 @@ mod test {
 	use bevy::math::UVec2;
 
 	/// A host showing `content`, stepped once so it is painted. Material rules
-	/// style the control and position the dropdown, exactly as a real app
+	/// style the control and position the dropdown, exactly as a real runtime
 	/// composes them.
 	fn host_showing(content: impl Bundle) -> TestHost {
 		let mut host = TestHost::sized(UVec2::new(30, 14));

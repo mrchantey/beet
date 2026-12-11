@@ -92,7 +92,7 @@ impl ValueRebuild {
 /// changed: reuse each child whose key survived, build each key that is new,
 /// despawn each child whose key vanished, and order them as the value asks.
 ///
-/// Runs in [`DocumentSyncSet::Rebuild`], so a vanished key's children are gone
+/// Runs in [`RecordSyncSet::Rebuild`], so a vanished key's children are gone
 /// before the write-back of the pass that read the change: a list row's
 /// freshly seeded leaves would otherwise seed the row back into the shorter
 /// list as a partial object.
@@ -199,7 +199,7 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(value!({ "items": ["a"] })));
+			.insert(Record::inline(value!({ "items": ["a"] })));
 		world.update_local();
 		world.update_local();
 		(world, root)
@@ -212,7 +212,7 @@ mod test {
 
 	/// Replace the whole list and settle.
 	fn set_items(world: &mut World, root: Entity, items: Value) {
-		world.entity_mut(root).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(root).get_mut::<Record>().unwrap().value =
 			value!({ "items": items });
 		world.update_local();
 		world.update_local();
@@ -291,11 +291,11 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(value!({ "names": ["a", "b"] })));
+			.insert(Record::inline(value!({ "names": ["a", "b"] })));
 		world.update_local();
 		world.update_local();
 		let before = spans(&mut world);
-		world.entity_mut(root).get_mut::<Document>().unwrap().0 =
+		world.entity_mut(root).get_mut::<Record>().unwrap().value =
 			value!({ "names": ["b", "c", "a"] });
 		world.update_local();
 		world.update_local();

@@ -1,0 +1,91 @@
+  三 Ｂｅｅｔｍａｎｉａ                      Recipes     Guides     Almanac
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｔｈｅ　Ｇｒｅａｔ　Ｂｅｅｔ　Ｈａｒｖｅｓｔ
+
+     BEETMANIA, BEET LOVER · 14 MARCH 2025
+
+     The autumn harvest is in. Three rows, three varieties, and one
+     wheelbarrow that will never be the same color again.
+
+     Ｔｈｅ　ｐａｔｃｈ　ｔｈｉｓ　ｙｅａｒ
+
+     We sowed in late spring, thinned twice and watered more than we meant
+     to. The Detroit Dark Reds did what they always do, the Chioggias came
+     up candy-striped, and the golden beets sulked until the last
+     fortnight, then caught up. The growing guide has the details.
+
+     The thinnings went into salads all summer, which is the best argument
+     for sowing too thickly.
+
+     Ｗｈａｔ　ｗｅｎｔ　ｗｒｏｎｇ
+
+     A dry week in January split a handful of roots. They still roasted
+     fine.
+
+     Ｔｈｅ　ｔａｌｌｙ
+
+     We kept count of the harvest the same way the site keeps count of
+     beets eaten:
+
+
+     /// beets pulled per row, from the harvest notebook
+     const HARVEST: [(&str, u32); 3] = [
+         ("Detroit Dark Red", 42),
+         ("Chioggia", 35),
+         ("Golden", 28),
+     ];
+
+
+     Ｗｈａｔ　ｈａｐｐｅｎｓ　ｔｏ　ｔｈｅｍ
+
+     The roots, in order:
+
+     1. roast a tray for the week
+     2. pickle what the tray cannot hold
+     3. give the rest to the neighbours, who have stopped answering the
+     door
+
+     What we would do differently:
+
+     • sow the golden beets a fortnight earlier
+     • mulch before the dry spell, not after
+     • buy a second wheelbarrow
+
+     Ａ　ｗｏｒｄ　ｆｒｏｍ　ｔｈｅ　ｐａｔｃｈ
+
+  ┃
+  ┃  A beet is a vegetable that has made its peace with being purple.
+  ┃
+
+     Ｏｕｒ　ｍａｓｃｏｔ
+
+     [image]: The Beetmania beet, leaves and all
+
+     Ｔｈｅ　ｙｉｅｌｄｓ
+
+
+       variety             roots    heaviest
+
+     ─────────────────────────────────────────
+
+       Detroit Dark Red    42       410 g
+
+     ─────────────────────────────────────────
+
+       Chioggia            35       320 g
+
+     ─────────────────────────────────────────
+
+       Golden              28       280 g
+
+     ─────────────────────────────────────────
+
+     Next spring the Chioggias get a second row: they won the taste test by
+     a stripe.
+
+     Reply on Bluesky
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

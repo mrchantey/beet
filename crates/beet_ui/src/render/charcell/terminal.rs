@@ -81,7 +81,7 @@ impl StdioTerminal {
 		}
 		// best-effort: a process needs only one restore hook, so a second terminal
 		// (eg several spawned across headless tests) reuses the first rather than
-		// panicking. The real single-terminal app registers cleanly.
+		// panicking. The real single-terminal runtime registers cleanly.
 		if let Err(err) = stdio.register_restore_hook() {
 			warn!("terminal restore hook not registered: {err}");
 		}
@@ -90,7 +90,7 @@ impl StdioTerminal {
 
 		// when a log file is configured, render frames to /dev/tty and redirect
 		// stdout/stderr to the file; if /dev/tty or the redirect is unavailable
-		// (eg a sandbox), fall back to stdout so the app still runs.
+		// (eg a sandbox), fall back to stdout so the runtime still runs.
 		let writer: Box<dyn 'static + Send + Sync + Write> = stdio
 			.log_file
 			.clone()
@@ -435,8 +435,8 @@ impl Terminal {
 	/// A single [`escape::RESET`] is emitted at the end of the frame.
 	///
 	/// OSC-8 hyperlinks are deliberately not emitted here: the live TUI captures
-	/// the mouse, so the terminal forwards clicks to the app rather than opening
-	/// links itself. Links are routed through the app instead (see
+	/// the mouse, so the terminal forwards clicks to the runtime rather than
+	/// opening links itself. Links are routed through the runtime instead (see
 	/// `on_link_click`), and OSC-8 stays a stdout-only affordance (see
 	/// [`render_cells_ansi`](super::render_cells_ansi)).
 	///
@@ -605,9 +605,9 @@ mod test {
 		out.xnot().xpect_contains("\u{1b}[1;2H");
 	}
 
-	/// The live TUI does not emit OSC-8 hyperlinks (it captures the mouse, so the
-	/// terminal can't action them); links route through the app instead. OSC-8
-	/// stays a stdout-only affordance.
+	/// The live TUI does not emit OSC-8 hyperlinks (it captures the mouse, so
+	/// the terminal can't action them); links route through the runtime
+	/// instead. OSC-8 stays a stdout-only affordance.
 	#[beet_core::test]
 	fn live_tui_emits_no_osc8() {
 		let mut host = TestHost::new();

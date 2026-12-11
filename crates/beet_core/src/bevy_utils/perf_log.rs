@@ -1,9 +1,9 @@
-//! Periodic in-process performance reporting, for a long-running beet app.
+//! Periodic in-process performance reporting, for a long-running beet runtime.
 //!
 //! A host's own metrics (ECS/CloudWatch CPU and memory, a `top` reading) say how
 //! busy a process is but never why: the schedule loop and the world are opaque
 //! from outside. This reports the two numbers that are not, on an interval, into
-//! the app's normal log stream: how long a tick takes and how many entities
+//! the runtime's normal log stream: how long a tick takes and how many entities
 //! exist. A tick that slows and a count that only climbs are the two shapes a
 //! server-side ECS regression takes, and neither is visible to the host until it
 //! shows up as spend.
@@ -68,7 +68,7 @@ impl core::fmt::Display for PerfReport {
 ///
 /// The measurement is always on (a frame-time and entity-count sample per tick,
 /// cheap enough to leave in a release build); the *reporting* waits for a
-/// [`PerfLog`], so an app without one logs nothing.
+/// [`PerfLog`], so a runtime without one logs nothing.
 #[derive(Default)]
 pub struct PerfLogPlugin;
 

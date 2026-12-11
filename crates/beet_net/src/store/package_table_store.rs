@@ -1,7 +1,6 @@
 //! [`PackageTableStore`]: the tables a package keeps its runtime rows in.
 use crate::prelude::*;
 use beet_core::prelude::*;
-use bevy::ecs::system::SystemParam;
 
 /// Designates the [`TableStore`] declared on this entity as its package's
 /// tables: the rows the package writes as it runs, ie its analytics and its
@@ -72,6 +71,16 @@ impl PackageTableStore {
 	}
 }
 
+impl TableDesignation for PackageTableStore {
+	type Declared = ();
+	const RUNTIME_ONLY: bool = true;
+	const TABLES: &'static str = "the package tables";
+	const EXAMPLE: &'static str = "`<DynamoTableBlock label=\"events\" \
+	                               {PackageTableStore}/>` or `<FsStore \
+	                               path=\"..\" {(JsonTableStore, \
+	                               PackageTableStore)}/>`";
+}
+
 /// Resolves the [`PackageTableStore`] of the package an entity belongs to:
 /// the root of the nearest [`PackageFiles`] at or above it, which must be the
 /// runtime's own package, the one rooted beside the [`PackageStore`].
@@ -95,108 +104,8 @@ impl PackageTableStore {
 /// 	.with_state::<PackageTableStoreQuery, _>(|query| query.get(stranger))
 /// 	.unwrap_err();
 /// ```
-#[derive(SystemParam)]
-pub struct PackageTableStoreQuery<'w, 's> {
-	package: OwnPackageQuery<'w, 's>,
-	designations: Query<
-		'w,
-		's,
-		(Entity, Option<&'static TableStore>),
-		With<PackageTableStore>,
-	>,
-	unregistered: UnregisteredQuery<'w, 's>,
-	actions: AncestorQuery<'w, 's, (), With<PartitionActions>>,
-}
-
-impl PackageTableStoreQuery<'_, '_> {
-	/// The package tables of `asker`, `None` while its package's one
-	/// designation has yet to attach its table store.
-	///
-	/// ## Errors
-	/// Errors when `asker` belongs to no package, to a package other than
-	/// the runtime's own, or to one designating no tables or several, and
-	/// when it is a partition action's ([`PartitionActions`]), which reads
-	/// its partition through its scope.
-	pub fn find(&self, asker: Entity) -> Result<Option<TableStore>> {
-		self.designation(asker)?.1.cloned().xok()
-	}
-
-	/// The declaration designated as the package tables of `asker`, the
-	/// entity a table store's `<PartitionRouter>` is declared beneath,
-	/// whether or not its table store has attached.
-	///
-	/// ## Errors
-	/// Errors as [`find`](Self::find) does.
-	pub fn declaration(&self, asker: Entity) -> Result<Entity> {
-		self.designation(asker)?.0.xok()
-	}
-
-	/// The one designation in the package of `asker`, refused as
-	/// [`find`](Self::find) documents.
-	fn designation(
-		&self,
-		asker: Entity,
-	) -> Result<(Entity, Option<&TableStore>)> {
-		if self.actions.contains(asker) {
-			return Err(PartitionActions::refusal(asker));
-		}
-		let root = self.package.root(asker)?;
-		let designations = self
-			.designations
-			.iter()
-			.filter(|(entity, _)| self.package.is_in(*entity, root))
-			.collect::<Vec<_>>();
-		match designations.as_slice() {
-			[designation] => (*designation).xok(),
-			[] => bevybail!(
-				"{asker} needs its package's tables and its package declares \
-				 none: spread `PackageTableStore` on a table store \
-				 declaration, ie `<DynamoTableBlock label=\"events\" \
-				 {{PackageTableStore}}/>` or `<FsStore path=\"..\" \
-				 {{(JsonTableStore, PackageTableStore)}}/>`"
-			),
-			many => bevybail!(
-				"{asker}'s package declares {} package table stores, at {}: \
-				 designate one",
-				many.len(),
-				many.iter()
-					.map(|(entity, _)| entity.to_string())
-					.collect::<Vec<_>>()
-					.join(", ")
-			),
-		}
-	}
-
-	/// The package tables of `asker`.
-	///
-	/// ## Errors
-	/// Errors as [`find`](Self::find) does, and when the designation has no
-	/// table store, naming what it holds unregistered.
-	pub fn get(&self, asker: Entity) -> Result<TableStore> {
-		let (entity, store) = self.designation(asker)?;
-		if let Some(store) = store {
-			return store.clone().xok();
-		}
-		match self.unregistered.names(entity).as_slice() {
-			[] => bevybail!(
-				"the package tables {asker} needs, designated at {entity}, \
-				 never attached a table store: give the designation a table \
-				 store declaration, ie `<DynamoTableBlock label=\"events\" \
-				 {{PackageTableStore}}/>`"
-			),
-			names => bevybail!(
-				"the package tables {asker} needs, designated at {entity}, \
-				 never attached a table store: this binary does not register \
-				 its declaration ({}), so build it with the feature that does",
-				names
-					.iter()
-					.map(|name| format!("`{name}`"))
-					.collect::<Vec<_>>()
-					.join(", ")
-			),
-		}
-	}
-}
+pub type PackageTableStoreQuery<'w, 's> =
+	DesignatedTablesQuery<'w, 's, PackageTableStore>;
 
 #[cfg(test)]
 mod test {
@@ -296,7 +205,7 @@ mod test {
 		resolve(&mut world, asker)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("declares 2 package table stores");
+			.xpect_contains("designates 2 `PackageTableStore` table stores");
 	}
 
 	/// A designation whose declaration this binary does not register names

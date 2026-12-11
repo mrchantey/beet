@@ -22,7 +22,7 @@ pub trait SurfaceHost {
 	/// surface.
 	const KIND: SurfaceKind;
 
-	/// Navigate to `path` on the app, waiting for its page.
+	/// Navigate to `path` on the runtime, waiting for its page.
 	async fn goto(&mut self, path: &str);
 	/// Load the current page again as the next session would: a browser's
 	/// page load, a terminal's process booted again over the same store, so
@@ -30,7 +30,7 @@ pub trait SurfaceHost {
 	async fn reload(&mut self);
 	/// Step back through the history.
 	async fn back(&mut self);
-	/// The current address within the app, its path and query.
+	/// The current address within the runtime, its path and query.
 	async fn location(&mut self) -> String;
 	/// Click the first element showing `text`.
 	async fn click_text(&mut self, text: &str);
@@ -83,7 +83,7 @@ pub trait SurfaceHost {
 	/// [`close`](Self::close) then does not refuse on. A terminal reports
 	/// none.
 	fn allow_faults(&mut self, _needle: &str) {}
-	/// Close the surface and the app behind it, failing on anything it
+	/// Close the surface and the runtime behind it, failing on anything it
 	/// reported going wrong.
 	async fn close(self);
 }

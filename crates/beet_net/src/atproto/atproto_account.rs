@@ -17,16 +17,23 @@ use beet_core::prelude::*;
 /// entity, an `XrpcPds` whose PDS is resolved from the did on first use, so
 /// declaring an account costs nothing until something reads its repo.
 ///
+/// A person's session lives in this machine's per-user store, outside every
+/// checkout, since its refresh token is single use:
+///
+/// ```html
+/// <AtprotoAccount handle="beetmania.beet.org"
+/// 	did="did:plc:7bxw2ljdoqcny4rio7oiqsru" secret="BEETMANIA_BEET_ORG_OAUTH"
+/// 	session_store="User"/>
+/// ```
+///
 /// The did is the identity and the handle the name it is known by; a handle
 /// can move, so every address written names the did. `secret` names the
 /// secret holding the account's atproto OAuth session (`AtprotoSession`),
 /// whose `kind` is the credential it holds: `oauth_public`, a person's login,
-/// or `oauth_confidential`, an unattended deploy's. It is read through the
-/// nearest ancestor [`SecretStore`], else the launch's environment (a
-/// `secrets.toml` record with `role = "env_var"`), and each rotated session
-/// is written back through the same store, the environment rolling it into
-/// the record it loaded. Without one the public repo reads and every write,
-/// and every space read, refuses.
+/// or `oauth_confidential`, an unattended deploy's. `session_store` picks the
+/// [`SessionStore`] it is read through, and each rotated session is written
+/// back through the same store. Without one the public repo reads and every
+/// write, and every space read, refuses.
 ///
 /// `client` makes the account's logins a confidential client's: the https
 /// origin of the site serving its metadata (`<AtprotoClientRoutes/>`), whose
@@ -50,6 +57,9 @@ pub struct AtprotoAccount {
 	#[set_with(unwrap_option, into)]
 	#[reflect(default)]
 	secret: Option<SmolStr>,
+	/// The store the session is read from and rotated into.
+	#[reflect(default)]
+	session_store: SessionStore,
 	/// The https origin of the site serving the account's confidential
 	/// client, `None` for a public client's logins.
 	#[set_with(unwrap_option, into)]
@@ -77,11 +87,29 @@ impl AtprotoAccount {
 			did,
 			display_name: display_name.into(),
 			secret: None,
+			session_store: default(),
 			client: None,
 			client_key: None,
 			auto_repost: false,
 		}
 	}
+}
+
+/// Where an [`AtprotoAccount`]'s session is read and rotated, chosen where
+/// its secret is declared.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub enum SessionStore {
+	/// The nearest ancestor [`SecretStore`], else the launch's environment
+	/// (a `secrets.toml` record with `role = "env_var"`, each rotation
+	/// rolled into the record it was loaded from): a deployed stack's
+	/// parameter, a test's memory store.
+	#[default]
+	Nearest,
+	/// This machine's per-user store (`UserSecretStore`), outside every
+	/// checkout, so each machine signs in once and no worktree holds a
+	/// spent copy; the nearest store in a build without one, ie a browser.
+	User,
 }
 
 /// The declared accounts, by what other declarations know them by.
@@ -131,6 +159,27 @@ impl AtprotoAccountQuery<'_, '_> {
 			.unwrap_or_else(|_| SecretStore::new(EnvSecretStore))
 	}
 
+	/// The store `account`, declared on `entity`, keeps its session in, see
+	/// [`SessionStore`].
+	pub fn session_store(
+		&self,
+		entity: Entity,
+		account: &AtprotoAccount,
+	) -> SecretStore {
+		match account.session_store() {
+			SessionStore::Nearest => self.store(entity),
+			SessionStore::User => {
+				cfg_if! {
+					if #[cfg(all(feature = "vault", feature = "fs", not(target_arch = "wasm32")))] {
+						SecretStore::new(crate::prelude::UserSecretStore::default())
+					} else {
+						self.store(entity)
+					}
+				}
+			}
+		}
+	}
+
 	/// The one account whose `display_name` is `name`, ie a page's author as
 	/// a document contributor. None or several is an error listing the
 	/// declared names, since a guess would credit the wrong person.
@@ -177,7 +226,7 @@ pub(super) fn attach_account(
 		AtprotoOAuth::new(
 			account.did().clone(),
 			StoredSecret::new(
-				accounts.store(ev.entity),
+				accounts.session_store(ev.entity, account),
 				SecretRef::new(secret.clone()),
 			),
 		)

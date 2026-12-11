@@ -48,8 +48,8 @@ impl CallOnReady {
 	/// Call this entity's action with the process request on spawn, as the load
 	/// path would on [`Ready`].
 	///
-	/// The code counterpart of the markup load path, for an app that spawns its
-	/// server directly instead of loading a document:
+	/// The code counterpart of the markup load path, for a runtime that spawns
+	/// its server directly instead of loading a document:
 	///
 	/// ```ignore
 	/// world.spawn((
@@ -96,7 +96,7 @@ impl CallOnReady {
 	/// one-shot resolves, streams, and exits.
 	///
 	/// A failed call is the process's result too: it is reported once and
-	/// exits nonzero rather than raising into the app's error handler, since
+	/// exits nonzero rather than raising into the world's error handler, since
 	/// there is no caller above a load to hear it (see [`Self::report_failure`]).
 	///
 	/// EVERY path below reaches an [`AppExit`], a panic included. A load's
@@ -404,7 +404,7 @@ mod test {
 	}
 
 	/// The code boot: `CallOnReady::on_spawn` calls a hand-spawned server exactly
-	/// as a loaded scene's verb would, so a `main.rs` app needs no template.
+	/// as a loaded scene's verb would, so a `main.rs` runtime needs no template.
 	#[beet_core::test]
 	#[cfg(feature = "http")]
 	async fn on_spawn_resolves_and_exits() {

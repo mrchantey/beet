@@ -1,6 +1,6 @@
 //! Generate commonly used types.
 //! Codegen relies on open-tofu installation and takes tens of seconds.
-//! Many applications require only a handful of common infra resources,
+//! Most packages require only a handful of common infra resources,
 //! so we commit these types to the repository.
 //!
 //! Reproducible: each provider is pinned to its exact

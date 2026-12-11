@@ -237,7 +237,7 @@ fn a_runtime_component_round_trips_a_scene() {
 /// account.
 fn load(markup: &str) -> Result<World> {
 	let mut world =
-		(AsyncPlugin, ScenePlugin, DocumentPlugin, AtprotoPlugin).into_world();
+		(AsyncPlugin, ScenePlugin, RecordPlugin, AtprotoPlugin).into_world();
 	BsxParser::spawn(&mut world, markup)?;
 	world.flush();
 	world.xok()
@@ -248,7 +248,8 @@ fn load(markup: &str) -> Result<World> {
 fn authors_from_markup() {
 	let mut world = load(
 		r#"<AtprotoAccount handle="beetmania.beet.org" did="did:plc:7bxw2ljdoqcny4rio7oiqsru"
-			display_name="Beetmania" secret="BEETMANIA_BEET_ORG_OAUTH"/>"#,
+			display_name="Beetmania" secret="BEETMANIA_BEET_ORG_OAUTH"
+			session_store="User"/>"#,
 	)
 	.unwrap();
 	let (entity, account) = world
@@ -264,6 +265,7 @@ fn authors_from_markup() {
 		.secret()
 		.clone()
 		.xpect_eq(Some("BEETMANIA_BEET_ORG_OAUTH".into()));
+	account.session_store().xpect_eq(SessionStore::User);
 	PdsQuery::resolve(&mut world, entity)
 		.unwrap()
 		.id()

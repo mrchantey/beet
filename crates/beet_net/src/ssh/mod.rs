@@ -1,6 +1,6 @@
 //! SSH client and server implementations.
 //!
-//! Provides cross-platform SSH support for Bevy applications.
+//! Provides cross-platform SSH support for beet runtimes.
 //!
 //! - **Server**: [`SshServer`] accepts incoming connections. Each connection
 //!   spawns a child entity with [`SshPeerInfo`] and bidirectional

@@ -835,7 +835,7 @@ mod test {
 			.xok()
 	}
 
-	/// [`enter`], answering the app and the entered window.
+	/// [`enter`], answering the `App` and the entered window.
 	async fn entered(
 		store: &BlobStore,
 		mount: MountThreadStore,

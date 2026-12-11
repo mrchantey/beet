@@ -983,14 +983,14 @@ mod test {
 		let mut world = (AsyncPlugin, RouterPlugin, InfraPlugin).into_world();
 		let (deployment, dir) = Deployment::default_local();
 		world.insert_resource(deployment);
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		for credential in credentials {
 			world.spawn(DeployCredential::new(credential));
 		}
 		let stack = |name: &str| {
 			(
 				PathPartial::new(name),
-				Stack::new(name),
+				Stack::new(StackName::parse(name).unwrap()),
 				AwsRegion::new("us-west-2"),
 			)
 		};
@@ -1226,8 +1226,8 @@ mod test {
 				[Counted::sealed(&[], Store::default())],
 				RouteMatrix::new(["site"], ["deploy"]),
 			);
-			world.insert_resource(PackageConfig {
-				app_name: "beetmania".into(),
+			world.insert_resource(RuntimeConfig {
+				package: package_name!("beetmania"),
 				..default()
 			});
 			world.spawn(OpenSecrets {

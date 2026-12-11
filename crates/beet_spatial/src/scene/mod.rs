@@ -15,7 +15,7 @@ pub use templates::*;
 pub(crate) fn scene_plugin(app: &mut App) {
 	app.install_types::<(
 		AssetTemplatePlugin,
-		AppWindow,
+		MainWindow,
 		Scene3d,
 		Scene2d,
 		WorldScene,

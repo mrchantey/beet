@@ -8,6 +8,7 @@
 mod backend;
 mod box_model;
 mod buffer;
+mod charcell_view;
 #[cfg(feature = "tui")]
 mod clipboard;
 mod decorate;
@@ -77,6 +78,7 @@ mod title;
 
 pub use backend::*;
 pub use buffer::*;
+pub use charcell_view::*;
 #[cfg(feature = "tui")]
 pub use clipboard::*;
 pub use decorate::*;

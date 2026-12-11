@@ -25,7 +25,7 @@
 //!   hoisted from a document's field components ([`U8Field`], [`GroupField`],
 //!   ..) (and [`RequireCfg`]'s union), and the instance
 //!   site's [`LoadRoot`] and [`Preload`]
-//! - the package meta, [`Branch`], [`SourceBranch`], [`EntryDocument`],
+//! - the package meta, [`Branch`], [`SourceBranch`], [`SourceCommit`], [`EntryDocument`],
 //!   [`Files`], [`Scenes`], [`LoadSets`], [`EntryRuntimes`], [`Edits`] and
 //!   [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
@@ -34,7 +34,8 @@
 //!   [`DerivedDirs`], the directories its derivations write into
 //!   ([`DerivedOutput`]), which every listing holds however the
 //!   workspace's `.gitignore` leaves them out,
-//!   and the [`MissingDerivedFiles`] a compile found named but not made yet
+//!   and the [`MissingDerivedFiles`] a compile found named but not made yet,
+//!   and the [`CompileWarnings`] it compiled anyway
 //! - [`Home`], an account's home package by name
 //! - beet's own lexicons, [`LexiconSet::beet`], and [`SceneLink`], the
 //!   pointer a standard site document carries to its post's scene record
@@ -45,6 +46,8 @@
 // registry name a package in every build; what a record is made of needs it
 #[cfg(feature = "serde")]
 mod branch;
+#[cfg(feature = "serde")]
+mod compile_warnings;
 #[cfg(feature = "serde")]
 mod derived_dirs;
 #[cfg(feature = "serde")]
@@ -71,6 +74,8 @@ mod scenes;
 mod type_schemas;
 #[cfg(feature = "serde")]
 pub use branch::*;
+#[cfg(feature = "serde")]
+pub use compile_warnings::*;
 #[cfg(feature = "serde")]
 pub use derived_dirs::*;
 #[cfg(feature = "serde")]

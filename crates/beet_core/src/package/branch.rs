@@ -1,5 +1,5 @@
 //! The identity of a branch and what a branch holds: [`Branch`],
-//! [`SourceBranch`], [`EntryDocument`] and [`Files`].
+//! [`SourceBranch`], [`SourceCommit`], [`EntryDocument`] and [`Files`].
 use crate::prelude::*;
 use alloc::collections::BTreeMap;
 
@@ -58,6 +58,43 @@ pub struct SourceBranch(pub StrongRef);
 impl SourceBranch {
 	/// Whether the branch record at `current` is not the one compiled.
 	pub fn is_stale(&self, current: &Cid) -> bool { &self.0.cid != current }
+}
+
+/// `org.beet.core#sourceCommit`, on a package record and kept by its
+/// releases: the git commit its sources were compiled from, where git
+/// answered. Absent where it did not (a browser's compile, a directory in no
+/// repository), since a package works with no version control present.
+/// `dirty` says the working tree held changes the commit does not, so the
+/// commit alone does not reproduce the record.
+#[derive(
+	Debug,
+	Clone,
+	PartialEq,
+	Eq,
+	Component,
+	Reflect,
+	LexiconDef,
+	Serialize,
+	Deserialize,
+)]
+#[reflect(Component, LexiconDef, Serialize, Deserialize)]
+pub struct SourceCommit {
+	/// The checked out commit, `git rev-parse HEAD`.
+	pub commit: SmolStr,
+	/// Whether the tree held uncommitted changes, tracked or untracked and
+	/// not ignored.
+	pub dirty: bool,
+}
+
+/// `<commit>`, `-dirty` appended for a dirty tree, as `git describe` writes
+/// it.
+impl core::fmt::Display for SourceCommit {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		match self.dirty {
+			true => write!(f, "{}-dirty", self.commit),
+			false => write!(f, "{}", self.commit),
+		}
+	}
 }
 
 /// `org.beet.core#entryDocument`, on a branch record, a package record and a

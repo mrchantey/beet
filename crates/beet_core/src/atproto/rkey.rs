@@ -59,6 +59,41 @@ impl Rkey {
 		Ok(())
 	}
 
+	/// The length of a [`digest`](Self::digest), twice a [`Tid`]'s so the two
+	/// kinds of key never look alike.
+	pub const DIGEST_LEN: usize = 26;
+
+	/// The key of a record keyed by what it targets: the first 26 characters
+	/// of the base32-sortable sha-256 of `text`, 130 bits, so any device
+	/// computes the same key for the same target and a target of any length
+	/// fits the charset. The target itself is carried in the record's body,
+	/// where a read checks it, since two targets on one key are refused rather
+	/// than silent.
+	///
+	/// ```
+	/// # use beet_core::prelude::*;
+	/// let key = Rkey::digest("routes/index.md#0/org.beet.core#value");
+	/// key.as_str().len().xpect_eq(Rkey::DIGEST_LEN);
+	/// key.xpect_eq(Rkey::digest("routes/index.md#0/org.beet.core#value"));
+	/// ```
+	pub fn digest(text: &str) -> Self {
+		use sha2::Digest;
+		let digest = sha2::Sha256::digest(text.as_bytes());
+		// five bits at a time, most significant first, as a TID is written
+		let mut key = String::with_capacity(Self::DIGEST_LEN);
+		let mut bits = 0u32;
+		let mut held = 0u32;
+		for byte in digest.iter() {
+			bits = (bits << 8) | u32::from(*byte);
+			held += 8;
+			while held >= 5 && key.len() < Self::DIGEST_LEN {
+				held -= 5;
+				key.push(Tid::ALPHABET[((bits >> held) & 31) as usize] as char);
+			}
+		}
+		Self(key.into())
+	}
+
 	/// An rkey from text [`check`](Self::check) passed, see [`rkey!`].
 	#[doc(hidden)]
 	pub const fn from_canonical(text: &'static str) -> Self {
@@ -110,5 +145,28 @@ mod test {
 			.xpect_contains("outside `A-Za-z0-9._:~-`");
 		Rkey::parse(&"a".repeat(513)).unwrap_err();
 		Rkey::parse("nsid:app.bsky.feed.post~1").unwrap();
+	}
+
+	/// A digest is a legal key in the TID alphabet, stable for its text and
+	/// apart for another's.
+	#[crate::test]
+	fn digests_a_target() {
+		let target = "routes/index.md#0/Instance.0>0/org.beet.core#value";
+		let key = Rkey::digest(target);
+		Rkey::parse(key.as_str()).unwrap().xpect_eq(key.clone());
+		key.as_str()
+			.bytes()
+			.all(|byte| Tid::ALPHABET.contains(&byte))
+			.xpect_true();
+		key.clone().xpect_eq(Rkey::digest(target));
+		(key == Rkey::digest(
+			"routes/index.md#0/Instance.1>0/org.beet.core#value",
+		))
+		.xpect_false();
+		// long targets fit, the key never grows
+		Rkey::digest(&"0/".repeat(400))
+			.as_str()
+			.len()
+			.xpect_eq(Rkey::DIGEST_LEN);
 	}
 }

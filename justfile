@@ -72,7 +72,7 @@ beet *args:
 # as the AWS deploy pair `secrets.toml` seals, since the machine holds no ambient
 # AWS credential.
 # `--entry=site`: the SITE entry declares its own resources and deploy verbs, so
-# the application that runs on them is the thing that provisions them.
+# the runtime that runs on them is the thing that provisions them.
 # `infra` links the deploy blocks and the IaC verb routes, and `atproto` the
 # social stack's block, which the package lists. The site names no example
 # plugin, so `extra` is never linked. Without them the entry
@@ -324,6 +324,9 @@ _extra-pkgs-wasm := "beet_spatial beet_ml beet_extra"
 # nightly-only test-runner features that stable cannot compile.
 # `extra` is a `|`-joined list of additional feature names to exclude; the wasm
 # runner passes `cloudflare` (see `_test-pkgs-wasm`).
+# Where a crate dev-depends on itself, cargo gives `pkg/feat` to that dependency
+# rather than the crate, so a self dev-dependency gated to native alone drops every
+# feature on wasm: declare it for every target.
 _core-features pkgs extra="":
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -339,8 +342,8 @@ _core-features pkgs extra="":
 		# Match only `name = ...` feature lines, skipping comments (`#`) that may
 		# themselves contain an `=`.
 		awk -v C=$c '/^\[features\]/{f=1;next} /^\[/{f=0} f && /^[A-Za-z0-9_-]+[[:space:]]*=/{key=$0; sub(/[[:space:]]*=.*/,"",key); print C"/"key}' "$toml"
-	done | grep -vE "$exclude" | paste -sd, -)
-	echo "--features $feats"
+	done | grep -vE "$exclude")
+	echo "--features $(paste -sd, - <<< "$feats")"
 
 # Shared native cargo test runner over a space-separated list of crates.
 _test-pkgs pkgs *args:
@@ -358,12 +361,16 @@ _test-pkgs pkgs *args:
 # Every other feature is enabled, `testing_embedded` included — its `linkme`
 # slice is cfg'd out on wasm, so the feature is inert there rather than
 # unbuildable.
+# Debug info is stripped as each binary links: `wasm-bindgen` reads the whole
+# module into memory only to drop it, and `beet_extra`'s is 3.8GB of 4.2GB, enough
+# to exhaust a 32GB machine (stripped, it still peaks at 13GB). Function names
+# stay, so a panic still reads.
 _test-pkgs-wasm pkgs *args:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	feats=$(just _core-features "{{ pkgs }}" "cloudflare|sqlite")
 	crates=$(printf -- "-p %s " {{ pkgs }})
-	cargo test $crates --lib --target wasm32-unknown-unknown $feats {{ args }} -- {{ test-threads }}
+	CARGO_PROFILE_TEST_STRIP=debuginfo cargo test $crates --lib --target wasm32-unknown-unknown $feats {{ args }} -- {{ test-threads }}
 
 # `SqliteStore` on wasm, which the combined run above cannot cover.
 #
@@ -380,8 +387,8 @@ _test-pkgs-wasm pkgs *args:
 # up, skipped with a note naming its secret when it is absent:
 # the converge, then the whole standard.site publish sequence.
 test-atproto-live *args:
-	cargo test -p beet_net --lib --features atproto,vault,ureq,rustls-tls {{ args }} -- --include-ignored --include '*live_test*'
-	cargo test -p beet_router --lib --features atproto,vault,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
+	cargo test -p beet_net --lib --features atproto,vault,fs,ureq,rustls-tls {{ args }} -- --include-ignored --include '*live_test*'
+	cargo test -p beet_router --lib --features atproto,vault,beet_net/fs,beet_net/rustls-tls {{ args }} -- --include-ignored --include '*publishes_to_a_live_repo*'
 
 test-wasm-sqlite *args:
 	cargo test -p beet_net --lib --target wasm32-unknown-unknown \
@@ -524,6 +531,8 @@ test-browser *args:
 	just _test-dynamic-view-browser {{ args }}
 	just _test-live-reload-browser {{ args }}
 	just _test-island-browser {{ args }}
+	just build-wasm-records
+	just _test-records-browser {{ args }}
 	just build-wasm-site
 	just _test-site-browser {{ args }}
 
@@ -608,11 +617,11 @@ _test-site-browser *args:
 	just beet-site site/assets
 	cargo test --test site --features "{{ _surface-features }} markdown quickjs bindings_aws_dynamo" {{ args }} -- --include-ignored --test-threads=1
 
-# The todo app's six cases in an in-process terminal.
+# The todo list's six cases in an in-process terminal.
 test-dynamic-view *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }}
 
-# The todo app's six cases on both surfaces: build `beet-ui.wasm`, then each in
+# The todo list's six cases on both surfaces: build `beet-ui.wasm`, then each in
 # a terminal and in a real tab, the tab's adopting the served page untouched.
 test-dynamic-view-browser *args:
 	just build-wasm-ui build-wasm-sw
@@ -620,6 +629,20 @@ test-dynamic-view-browser *args:
 
 _test-dynamic-view-browser *args:
 	cargo test --test dynamic_view --features "{{ _surface-features }}" {{ args }} -- --include-ignored
+
+# The records fixture's cases in an in-process terminal: one counter document
+# placed twice, each instance's count an inline record kept by its place.
+test-records *args:
+	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }}
+
+# The records fixture on both surfaces: build its `beet-ui.wasm`, then each case
+# in a terminal and in a tab keeping its records in the browser's storage.
+test-records-browser *args:
+	just build-wasm-records
+	just _test-records-browser {{ args }}
+
+_test-records-browser *args:
+	cargo test --test records --features "{{ _surface-features }} quickjs" {{ args }} -- --include-ignored
 
 # The `Script` backends are mutually exclusive at compile time, so the browser
 # fallback needs its own invocation: `test-core`/`test-core-wasm` enumerate
@@ -655,6 +678,9 @@ build-wasm-min: (build-runtimes "examples/wasm" "--name=beet-min")
 # backend, with no JavaScript engine compiled in; see the `web_ui` comment in
 # crates/beet-cli/Cargo.toml.
 build-wasm-ui: (build-runtimes "examples/ui/scene_editor.bsx" "--name=beet-ui") (build-runtimes "examples/beetmania" "--name=beet-ui")
+
+# The records acceptance fixture's runtime, `beet-ui` built into `tests/records`.
+build-wasm-records: (build-runtimes "tests/records" "--name=beet-ui")
 
 # beet.org's runtime (`beet-site`): the editor middle with the embedded
 # JavaScript engine, so the site's scripts run in the one engine its build

@@ -189,11 +189,11 @@ async fn run_russh_server_inner(
 	let tokio_listener = tokio::net::TcpListener::from_std(listener)
 		.expect("failed to convert listener to tokio");
 
-	let mut app = BeetSshApp {
+	let mut server = BeetSshServer {
 		new_conn_tx,
 		credentials,
 	};
-	if let Err(err) = app.run_on_socket(config, &tokio_listener).await {
+	if let Err(err) = server.run_on_socket(config, &tokio_listener).await {
 		error!("SSH server error: {:?}", err);
 	}
 }
@@ -246,14 +246,14 @@ pub(crate) fn parse_host_key(value: &str) -> Result<PrivateKey> {
 	.xok()
 }
 
-/// Per-app state shared across connection handlers.
+/// Per-server state shared across connection handlers.
 #[derive(Clone)]
-struct BeetSshApp {
+struct BeetSshServer {
 	new_conn_tx: async_channel::Sender<NewConnectionInfo>,
 	credentials: Option<SshCredentials>,
 }
 
-impl RusshServer for BeetSshApp {
+impl RusshServer for BeetSshServer {
 	type Handler = BeetSshHandler;
 
 	fn new_client(

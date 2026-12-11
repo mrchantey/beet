@@ -74,7 +74,7 @@ impl MarkdownParser {
 
 	/// Read mdx: markdown whose text holds `{..}` expressions, as BSX text
 	/// does, a heading's no attribute block and `$` no math, since a `$`
-	/// starts a reference, ie `{$doc:a} and {$doc:b}`.
+	/// starts a reference, ie `{$record:a} and {$record:b}`.
 	pub fn mdx() -> Self {
 		Self {
 			media_type: MediaType::Mdx,

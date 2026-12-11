@@ -6,7 +6,7 @@
 //!   frame later. Correct for a UI binding, where the local `Value` is what an
 //!   input widget writes and the mirror is the whole point.
 //! - **`*Typed`** ([`ReadFieldTyped`], [`PushFieldTyped`], ..): generic over the
-//!   payload and backed by [`DocumentQuery`], so a write is schema-checked and
+//!   payload and backed by [`RecordQuery`], so a write is schema-checked and
 //!   lands in the document immediately. BSX has no syntax for a type argument,
 //!   so these are Rust-only.
 //! - **`*DocField`** ([`ReadDocField`], [`PushDocField`], ..): the same
@@ -148,7 +148,7 @@ pub fn SetField(
 #[reflect(Component)]
 pub fn SetFieldTyped<T>(
 	cx: In<ActionContext<T>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<()>
 where
@@ -167,7 +167,7 @@ where
 #[reflect(Component)]
 pub fn SetDocField(
 	cx: In<ActionContext<Value>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<Value> {
 	let entity = cx.id();
@@ -216,7 +216,7 @@ impl PushField {
 #[reflect(Component)]
 pub fn PushFieldTyped<T>(
 	cx: In<ActionContext<T>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result
 where
@@ -237,7 +237,7 @@ where
 #[reflect(Component)]
 pub fn PushDocField(
 	cx: In<ActionContext<Value>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<Value> {
 	let entity = cx.id();
@@ -261,7 +261,7 @@ pub fn PushDocField(
 #[reflect(Component)]
 pub fn InsertAtField<T>(
 	cx: In<ActionContext<(usize, T)>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result
 where
@@ -305,7 +305,7 @@ pub fn RemoveAtField(
 #[reflect(Component)]
 pub fn RemoveAtDocField(
 	cx: In<ActionContext<usize>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<Option<Value>> {
 	let entity = cx.id();
@@ -361,7 +361,7 @@ pub fn SetAtField(
 #[reflect(Component)]
 pub fn SetAtDocField(
 	cx: In<ActionContext<(usize, Value)>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<Value> {
 	let entity = cx.id();
@@ -409,7 +409,7 @@ pub fn ReadAtField(
 #[reflect(Component)]
 pub fn ReadAtDocField(
 	cx: In<ActionContext<usize>>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<Value> {
 	let entity = cx.id();
@@ -445,15 +445,15 @@ pub fn ReadField(
 #[reflect(Component)]
 pub fn ReadFieldTyped<T>(
 	cx: In<ActionContext>,
-	mut query: DocumentQuery,
+	query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<T>
 where
 	T: 'static + Send + Sync + DeserializeOwned + Typed,
 {
 	let field = fields.get(cx.id())?;
-	let doc = query.get(cx.id(), &field.document)?;
-	doc.get_field::<T>(&field.field_path)?.xok()
+	let doc = query.get(cx.id(), &field.record)?;
+	doc.read_field::<T>(&field.field_path)?.xok()
 }
 
 /// An action that retrieves a field value from the document.
@@ -466,7 +466,7 @@ where
 #[reflect(Component)]
 pub fn ReadDocField(
 	cx: In<ActionContext>,
-	mut query: DocumentQuery,
+	mut query: RecordQuery,
 	fields: Query<&FieldRef>,
 ) -> Result<Value> {
 	let entity = cx.id();
@@ -630,9 +630,9 @@ mod test {
 
 		world
 			.entity(entity)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<String>(&[FieldSegment::key("message")])
+			.read_field::<String>(&[FieldSegment::key("message")])
 			.unwrap()
 			.xpect_eq("Hello");
 	}
@@ -643,7 +643,7 @@ mod test {
 		let field = FieldRef::new("status");
 		let entity = world
 			.spawn((
-				Document::new(value!({ "status": "pending" })),
+				Record::inline(value!({ "status": "pending" })),
 				field,
 				SetFieldTyped::<String>::default(),
 			))
@@ -657,9 +657,9 @@ mod test {
 
 		world
 			.entity(entity)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field::<String>(&[FieldSegment::key("status")])
+			.read_field::<String>(&[FieldSegment::key("status")])
 			.unwrap()
 			.xpect_eq("complete");
 	}
@@ -686,7 +686,7 @@ mod test {
 		let field = FieldRef::new("data");
 		world
 			.spawn((
-				Document::new(value!({ "data": 42i64 })),
+				Record::inline(value!({ "data": 42i64 })),
 				field,
 				ReadFieldTyped::<i64>::default(),
 			))
@@ -702,7 +702,7 @@ mod test {
 		let field = FieldRef::new(vec!["user", "name"]);
 		let entity = world
 			.spawn((
-				Document::new(value!({ "user": { "name": "Alice" } })),
+				Record::inline(value!({ "user": { "name": "Alice" } })),
 				field,
 				ReadFieldTyped::<String>::default(),
 			))
@@ -763,9 +763,9 @@ mod test {
 	fn host_list(world: &World, host: Entity) -> Value {
 		world
 			.entity(host)
-			.get::<Document>()
+			.get::<Record>()
 			.unwrap()
-			.get_field_ref(&[FieldSegment::key("todos")])
+			.field_ref(&[FieldSegment::key("todos")])
 			.unwrap()
 			.clone()
 	}
@@ -816,7 +816,7 @@ mod test {
 	#[beet_core::test]
 	async fn push_appends() {
 		let mut world = AsyncPlugin::world();
-		let host = world.spawn(Document::default()).id();
+		let host = world.spawn(Record::default()).id();
 		let actor = world
 			.spawn((
 				ChildOf(host),
@@ -837,7 +837,7 @@ mod test {
 	#[beet_core::test]
 	async fn push_and_insert() {
 		let mut world = AsyncPlugin::world();
-		let host = world.spawn(Document::default()).id();
+		let host = world.spawn(Record::default()).id();
 		let push = world
 			.spawn((
 				ChildOf(host),
@@ -872,7 +872,7 @@ mod test {
 	#[beet_core::test]
 	async fn doc_field_write_is_visible_to_the_next_read() {
 		let mut world = AsyncPlugin::world();
-		let host = world.spawn(Document::default()).id();
+		let host = world.spawn(Record::default()).id();
 		let push = world
 			.spawn((ChildOf(host), todos_field(), PushDocField))
 			.id();
@@ -899,7 +899,7 @@ mod test {
 	#[beet_core::test]
 	async fn read_doc_field_falls_back_to_the_seed() {
 		let mut world = AsyncPlugin::world();
-		let host = world.spawn(Document::default()).id();
+		let host = world.spawn(Record::default()).id();
 		world
 			.spawn((ChildOf(host), todos_field(), ReadDocField))
 			.call::<(), Value>(())
@@ -911,7 +911,7 @@ mod test {
 	#[beet_core::test]
 	async fn remove_at_value() {
 		let mut world = AsyncPlugin::world();
-		// seed the actor's local list, as bidi sync would in a running app
+		// seed the actor's local list, as bidi sync would in a running world
 		let actor = world
 			.spawn((
 				FieldRef::new("todos")
@@ -967,7 +967,7 @@ mod test {
 
 		let mut world = AsyncPlugin::world();
 		let host = world
-			.spawn((Document::default(), DocumentSchema::of::<TodoDoc>()))
+			.spawn((Record::default(), DocumentSchema::of::<TodoDoc>()))
 			.id();
 		let actor = world
 			.spawn((
@@ -995,7 +995,7 @@ mod test {
 
 		let mut world = AsyncPlugin::world();
 		let host = world
-			.spawn((Document::default(), DocumentSchema::of::<CountDoc>()))
+			.spawn((Record::default(), DocumentSchema::of::<CountDoc>()))
 			.id();
 		let actor = world
 			.spawn((

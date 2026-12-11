@@ -18,7 +18,7 @@ use core::time::Duration;
 /// store call landing on the `blocking` pool, is woken microseconds later and
 /// then waits for the next frame, so each sequential `.await` costs a whole
 /// frame however fast its work was. Here the gap is a `block_on` parked on
-/// the executors' wakers: a woken task is polled at once, and an idle app
+/// the executors' wakers: a woken task is polled at once, and an idle `App`
 /// still sleeps to the frame.
 ///
 /// A poll that computes for longer than the frame still holds the loop for
@@ -66,7 +66,7 @@ impl Plugin for WakeRunnerPlugin {
 				app.finish();
 				app.cleanup();
 			}
-			// an app without `AsyncPlugin` runs an empty executor, harmlessly
+			// an `App` without `AsyncPlugin` runs an empty executor, harmlessly
 			let spawner = app
 				.world()
 				.get_resource::<AsyncSpawner>()
@@ -98,8 +98,8 @@ mod test {
 
 	const FRAME: Duration = Duration::from_millis(30);
 
-	/// Runs `fut` as a task on an app under the wake runner, exits the app
-	/// when it ends, and returns the updates run: the app is moved into the
+	/// Runs `fut` as a task on an `App` under the wake runner, exits the `App`
+	/// when it ends, and returns the updates run: the `App` is moved into the
 	/// runner, so the count lives outside it.
 	fn run(fut: impl 'static + Send + Future<Output = ()>) -> u32 {
 		let frames = Arc::new(AtomicU32::new(0));
@@ -138,7 +138,7 @@ mod test {
 		(frames < 10).xpect_true();
 	}
 
-	/// An idle app does not spin: a task sleeping three frames is answered
+	/// An idle `App` does not spin: a task sleeping three frames is answered
 	/// after a handful of updates, not thousands.
 	///
 	/// No lower bound: the gap runs this thread's executors, which in a test

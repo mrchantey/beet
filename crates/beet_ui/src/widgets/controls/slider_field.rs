@@ -73,7 +73,7 @@ mod test {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(value!({ "count": 3 })));
+			.insert(Record::inline(value!({ "count": 3 })));
 		world.update_local();
 		test_ext::render_world(&mut world, root)
 			.xpect_contains("type=\"range\"")
@@ -84,9 +84,9 @@ mod test {
 			Value::Int(7);
 		test_ext::settle_world(&mut world);
 		world
-			.get::<Document>(root)
+			.get::<Record>(root)
 			.unwrap()
-			.0
+			.value
 			.clone()
 			.xpect_eq(value!({ "count": 7 }));
 		world

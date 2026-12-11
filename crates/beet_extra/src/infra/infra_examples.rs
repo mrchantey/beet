@@ -65,13 +65,13 @@ mod test {
 
 	fn test_world() -> World { core::mem::take(test_app().world_mut()) }
 
-	/// The app a [`test_world`] is taken from, for a test adding its own
+	/// The `App` a [`test_world`] is taken from, for a test adding its own
 	/// templates first.
 	fn test_app() -> App {
 		App::new().with_plugins((
 			AsyncPlugin,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			RouterPlugin,
 			InfraExamplesPlugin,
 		))
@@ -151,7 +151,7 @@ mod test {
 		)
 		.unwrap();
 		let mut world = test_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let router = router(&mut world);
 		spawn_markup(&mut world, router, &source);
 		for action in [
@@ -205,7 +205,7 @@ mod test {
 			)
 			.unwrap();
 			let mut world = test_world();
-			world.init_resource::<PackageConfig>();
+			world.init_resource::<RuntimeConfig>();
 			let router = router(&mut world);
 			spawn_markup(&mut world, router, &source);
 			RenderScope::render_all(&mut world)
@@ -251,8 +251,8 @@ mod test {
 		unsafe { env_ext::set_var("BEET_SSH_HOST_KEY", &record) }.unwrap();
 
 		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("beet-site"),
 			..default()
 		});
 		// the plaintext index the launch's `<Secrets/>` load inserts, which
@@ -378,8 +378,8 @@ mod test {
 	#[beet_core::test]
 	fn a_stackless_block_resolves_the_default_stack() {
 		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "bucket-example".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("bucket-example"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -394,8 +394,8 @@ mod test {
 			.query::<&S3BucketBlock>()
 			.single(&world)
 			.unwrap()
-			.bucket_name(&Stack::default().resolve(&PackageConfig {
-				app_name: "bucket-example".into(),
+			.bucket_name(&Stack::default().resolve(&RuntimeConfig {
+				package: package_name!("bucket-example"),
 				..default()
 			}))
 			.xpect_eq("bucket-example--dev--my-bucket");
@@ -417,7 +417,7 @@ mod test {
 		spawn_markup(
 			&mut world,
 			router,
-			r#"<Stack app_name="bucket-example" stage="staging">
+			r#"<Stack name="bucket-example" stage="staging">
 				<Route path="run" {ExchangeSequence}>
 					<S3BucketBlock label="my-bucket"/>
 				</Route>
@@ -428,9 +428,9 @@ mod test {
 			.single(&world)
 			.unwrap()
 			.bucket_name(
-				&Stack::new("bucket-example")
+				&Stack::new(stack_name!("bucket-example"))
 					.with_stage(StageName::parse("staging").unwrap())
-					.resolve(&PackageConfig::default()),
+					.resolve(&RuntimeConfig::default()),
 			)
 			.xpect_eq("bucket-example--staging--my-bucket");
 	}
@@ -447,7 +447,7 @@ mod test {
 	/// misplaced declaration away from provisioning into the wrong stack.
 	///
 	/// REGRESSION: the two sides used to derive the name independently, and
-	/// `site/main.bsx` declared no app name, so the runtime fell back to the
+	/// `site/main.bsx` declared no package name, so the runtime fell back to the
 	/// kebab-cased title and wrote to `beet--<stage>--analytics`, a store the
 	/// deploy never creates. Every event on the live site failed with a DynamoDB
 	/// `ResourceNotFoundException` while the site served perfectly and the
@@ -456,8 +456,8 @@ mod test {
 	#[beet_core::test]
 	fn one_declaration_names_the_bucket_for_both_sides() {
 		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -471,9 +471,9 @@ mod test {
 				<Route path="shared"><Stack stage="shared"/></Route>
 			</Fragment>"#,
 		);
-		let scope = Stack::new("beet-site")
+		let scope = Stack::new(stack_name!("beet-site"))
 			.with_stage(StageName::DEV)
-			.resolve(&PackageConfig::default());
+			.resolve(&RuntimeConfig::default());
 		let expected = scope.resource_name("analytics");
 
 		/// The tofu json a stack builds.
@@ -489,7 +489,7 @@ mod test {
 				(
 					entity,
 					stack
-						.resolve(&PackageConfig::default())
+						.resolve(&RuntimeConfig::default())
 						.stage()
 						.to_string(),
 				)
@@ -532,8 +532,8 @@ mod test {
 	#[beet_core::test]
 	fn the_rollup_declares_its_stores_its_timer_and_its_job() {
 		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -642,8 +642,8 @@ mod test {
 		] {
 			outer.find(path).xpect_none();
 		}
-		let stack = Stack::default().resolve(&PackageConfig {
-			app_name: "beet-site".into(),
+		let stack = Stack::default().resolve(&RuntimeConfig {
+			package: package_name!("beet-site"),
 			..default()
 		});
 		world
@@ -734,8 +734,8 @@ mod test {
 
 	/// The `shared`-stage stack, the shape the site entry declares: its verb
 	/// routes nest under the `shared/` prefix, the assets bucket resolves the
-	/// shared stack by ancestry (`beet-site--shared--assets`), and the app name
-	/// comes from the app's own `<PackageConfig/>` rather than a prop.
+	/// shared stack by ancestry (`beet-site--shared--assets`), and the stack's
+	/// name comes from the package's own `<RuntimeConfig/>` rather than a prop.
 	///
 	/// The stage rides the `<Stack>` COMPONENT, registered in every native
 	/// build, so a binary that linked no deploy templates still reads `shared`
@@ -744,8 +744,8 @@ mod test {
 	#[beet_core::test]
 	fn shared_stack_prefixes_verbs_and_names_bucket() {
 		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);
@@ -782,9 +782,9 @@ mod test {
 			.single(&world)
 			.unwrap()
 			.bucket_name(
-				&Stack::new("beet-site")
+				&Stack::new(stack_name!("beet-site"))
 					.with_stage(StageName::SHARED)
-					.resolve(&PackageConfig::default()),
+					.resolve(&RuntimeConfig::default()),
 			)
 			.xpect_eq("beet-site--shared--assets");
 		attached_local_dir(&mut world).xpect_eq(
@@ -835,8 +835,8 @@ mod test {
 		let mut app = test_app();
 		app.install_types::<SlottedHost>();
 		let world = app.world_mut();
-		world.insert_resource(PackageConfig {
-			app_name: "beetmash".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("beetmash"),
 			..default()
 		});
 		let router = router(world);
@@ -870,8 +870,8 @@ mod test {
 	#[beet_core::test]
 	fn a_lightsail_site_bakes_no_release() {
 		let mut world = test_world();
-		world.insert_resource(PackageConfig {
-			app_name: "beet-site".into(),
+		world.insert_resource(RuntimeConfig {
+			package: package_name!("beet-site"),
 			..default()
 		});
 		let router = router(&mut world);

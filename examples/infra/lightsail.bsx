@@ -27,7 +27,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler)}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
-	<Stack app_name="lightsail" {AwsRegion("us-west-2")}>
+	<Stack name="lightsail" {AwsRegion("us-west-2")}>
 		<Group bx:ref="deploy_up">
 			<LightsailBlock exec_route="serve"/>
 			<!-- the public repo every release is published into -->

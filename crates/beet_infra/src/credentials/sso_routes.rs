@@ -206,6 +206,9 @@ impl SsoStatus {
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SsoInvite(
+	/// The person's email, ie `pete@example.com`.
+	#[param]
+	email: String,
 	/// The person's given name, else the email's local part.
 	#[param]
 	given: Option<String>,
@@ -214,17 +217,9 @@ pub async fn SsoInvite(
 	family: Option<String>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let email = cx
-		.input
-		.get_param("email")
-		.map(str::trim)
-		.filter(|email| email.contains('@'))
-		.map(SmolStr::new)
-		.ok_or_else(|| {
-			bevyhow!(
-				"an invite names an email, ie `sso/invite pete@example.com`"
-			)
-		})?;
+	if !email.contains('@') {
+		bevybail!("an invite names an email, ie `sso/invite pete@example.com`");
+	}
 	let (center, region) = IdentityCenter::require(&cx.caller).await?;
 	let session = AdminSession::acquire(AdminSession::DEFAULT_SECS).await?;
 	let admin =

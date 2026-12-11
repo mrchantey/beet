@@ -1009,6 +1009,7 @@ mod declaration_test {
 
 	/// A root spread reads without spawning, whether the document lowered
 	/// against the types or against none.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn reads_root_spreads() {
 		let world = world();
@@ -1069,6 +1070,7 @@ mod declaration_test {
 		}
 	}
 
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn inserts_every_declaration() {
 		let mut world = world();
@@ -1096,6 +1098,7 @@ mod declaration_test {
 
 	/// A filename-implied default fills a field the document left out, and never
 	/// invents a declaration the document never made.
+	#[cfg(feature = "bsx")]
 	#[beet_core::test]
 	fn declare_default_fills_undeclared_fields() {
 		let world = world();

@@ -1,0 +1,674 @@
+use crate::prelude::*;
+use bevy::reflect::Typed;
+
+/// Read-only resolver of a [`RecordPath`] to the entity owning (or destined
+/// to own) the record or props.
+///
+/// Split from [`RecordQuery`] so syncs holding their own [`Record`] access
+/// (eg [`sync_source_field_refs`](super::sync_source_field_refs)) can resolve
+/// paths without conflicting borrows.
+#[derive(SystemParam)]
+pub struct RecordResolver<'w, 's> {
+	traverse: ElementTraverseQuery<'w, 's>,
+	/// whether each record is an [`ImpliedRecord`]
+	records: Query<'w, 's, Has<ImpliedRecord>, With<Record>>,
+	props: Query<'w, 's, (), With<Props>>,
+	record_refs: Query<'w, 's, &'static RecordRef>,
+	homes: Query<'w, 's, &'static InlineHome>,
+}
+
+impl RecordResolver<'_, '_> {
+	/// Resolve a [`RecordPath`] to the actual entity that owns the record.
+	pub fn entity(&self, subject: Entity, path: &RecordPath) -> Entity {
+		match path {
+			RecordPath::Root => self.traverse.root(subject),
+			// nearest ancestor record, an instance's props being no record and
+			// another document's implied one not ours. A `RecordRef` ends the
+			// walk at the record it targets, and wins over a `Record` on the
+			// same entity: the redirect is deliberate, the storage incidental.
+			RecordPath::Ancestor => {
+				let home = self
+					.traverse
+					.ancestors_inclusive(subject)
+					.find_map(|entity| self.homes.get(entity).ok())
+					.map(|home| home.0);
+				self.traverse
+					.ancestors_inclusive(subject)
+					.find_map(|entity| match self.record_refs.get(entity) {
+						Ok(record_ref) => Some(record_ref.record()),
+						Err(_) => self
+							.records
+							.get(entity)
+							.is_ok_and(|implied| {
+								!implied
+									|| home.is_none_or(|home| home == entity)
+							})
+							.then_some(entity),
+					})
+					.or(home)
+					.unwrap_or_else(|| self.traverse.root(subject))
+			}
+			// nearest instance above, ie what its [`Instance`] passed
+			RecordPath::Props => self
+				.traverse
+				.ancestors_inclusive(subject)
+				.find(|entity| self.props.contains(*entity))
+				.unwrap_or_else(|| self.traverse.root(subject)),
+			RecordPath::PropsOf(entity) | RecordPath::Entity(entity) => *entity,
+			RecordPath::This => subject,
+		}
+	}
+
+	/// Whether `entity` holds what a binding to `path` is to, its [`Props`] or
+	/// its [`Record`].
+	pub(super) fn holds(&self, entity: Entity, path: &RecordPath) -> bool {
+		match path.is_props() {
+			true => self.props.contains(entity),
+			false => self.records.contains(entity),
+		}
+	}
+
+	/// Resolve a [`RecordPath`] starting *above* `subject` (its parent), for
+	/// tag-site bindings whose subject entity carries the template's own
+	/// props. A parentless subject resolves from itself.
+	pub fn entity_above(&self, subject: Entity, path: &RecordPath) -> Entity {
+		self.traverse
+			.parent(subject)
+			.unwrap_or(subject)
+			.xmap(|start| self.entity(start, path))
+	}
+}
+
+/// System parameter for working with records and props.
+///
+/// Provides convenient methods for accessing and modifying the value a
+/// [`FieldRef`] binds, with automatic entity resolution based on
+/// [`RecordPath`].
+#[derive(SystemParam)]
+pub struct RecordQuery<'w, 's> {
+	resolver: RecordResolver<'w, 's>,
+	records: Query<'w, 's, &'static mut Record>,
+	props: Query<'w, 's, &'static mut Props>,
+	/// Each record's default, which an `=init` joins as it lands.
+	defaults: Query<'w, 's, &'static mut RecordDefault>,
+	schemas: Query<'w, 's, &'static DocumentSchema>,
+	/// Entities a [`RecordRef`] declared to *be* a record, so a write to one
+	/// that answered none fails naming the relation instead of creating a
+	/// stray record there.
+	declared: Query<'w, 's, (), With<RecordConsumers>>,
+	/// Shared upward resolver for the [`FieldScope`] prefix, so reads and
+	/// writes scope through the same walk.
+	scopes: FieldScopeQuery<'w, 's>,
+	/// The one by-name and by-location schema namespace, so a record naming
+	/// its shape indirectly type-checks a write like an inline one.
+	schema_registry: Option<Res<'w, SchemaRegistry>>,
+	commands: Commands<'w, 's>,
+}
+
+impl<'w, 's> RecordQuery<'w, 's> {
+	/// Resolve a [`RecordPath`] to the actual entity that owns the record.
+	pub fn entity(&self, subject: Entity, path: &RecordPath) -> Entity {
+		self.resolver.entity(subject, path)
+	}
+
+	/// The value of the record or props at `path` from `entity`.
+	pub fn get(&self, entity: Entity, path: &RecordPath) -> Result<&Value> {
+		self.value(self.entity(entity, path), path)
+	}
+
+	/// The value of the record or props at `path` from `subject`, mutably.
+	pub fn get_mut(
+		&mut self,
+		subject: Entity,
+		path: &RecordPath,
+	) -> Result<Mut<'_, Value>> {
+		let entity = self.entity(subject, path);
+		self.value_mut(entity, path)
+	}
+
+	/// The entity `field` of `subject` binds, and the path of the field there,
+	/// every [`FieldScope`] between them applied.
+	fn resolve(
+		&self,
+		subject: Entity,
+		field: &FieldRef,
+	) -> (Entity, FieldPath) {
+		let entity = self.entity(subject, &field.record);
+		let path = self.scopes.resolved_path(
+			subject,
+			&field.field_path,
+			&field.record,
+			entity,
+		);
+		(entity, path)
+	}
+
+	/// The value of the record or props on `entity`, whichever `path` names.
+	fn value(&self, entity: Entity, path: &RecordPath) -> Result<&Value> {
+		match path.is_props() {
+			true => self.props.get(entity)?.value(),
+			false => self.records.get(entity)?.value(),
+		}
+		.xok()
+	}
+
+	/// The value of the record or props on `entity`, whichever `path` names,
+	/// mutably, its change marking the component holding it.
+	fn value_mut(
+		&mut self,
+		entity: Entity,
+		path: &RecordPath,
+	) -> Result<Mut<'_, Value>> {
+		match path.is_props() {
+			true => self
+				.props
+				.get_mut(entity)?
+				.map_unchanged(|props| &mut props.0),
+			false => self
+				.records
+				.get_mut(entity)?
+				.map_unchanged(|record| &mut record.value),
+		}
+		.xok()
+	}
+
+	/// The schema `entity` declares for what a binding to `path` is to: its
+	/// props' where it is an instance, whatever record it also holds, and its
+	/// record's otherwise.
+	fn schema(
+		&self,
+		entity: Entity,
+		path: &RecordPath,
+	) -> Option<&DocumentSchema> {
+		(path.is_props() == self.props.contains(entity))
+			.then(|| self.schemas.get(entity).ok())
+			.flatten()
+	}
+
+	/// Clone a field's [`Value`] out of its record, the read twin of
+	/// [`Self::with_field`]: same record resolution, same scope prefix, same
+	/// [`FieldRef::on_missing`] policy, but the record is never touched so a
+	/// read cannot dirty it.
+	///
+	/// A record or field that does not exist answers with the
+	/// [`OnMissing::Default`] seed, ie `[]` for a list field, without writing
+	/// it back.
+	pub fn field_value(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+	) -> Result<Value> {
+		let (record_entity, field_path) = self.resolve(subject, field);
+		match self
+			.value(record_entity, &field.record)
+			.ok()
+			.and_then(|doc| doc.field_ref(&field_path).ok())
+		{
+			Some(value) => value.clone().xok(),
+			None => match &field.on_missing {
+				OnMissing::Default(value) => value.clone().xok(),
+				// a sync read runs no script, holds no schema for a zero, and
+				// an error policy is an error
+				OnMissing::Error
+				| OnMissing::Zero
+				| OnMissing::Computed { .. } => Err(RecordError::ObjectKeyNotFound {
+					key: format!("{field_path}"),
+					path: field_path,
+				}
+				.into()),
+			},
+		}
+	}
+
+	/// Execute a function with a mutable reference to a field.
+	///
+	/// If the record or field doesn't exist and [`FieldRef::on_missing`] is set to initialize,
+	/// they will be initialized with the specified value. Otherwise an error is returned.
+	pub fn with_field<Out>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+		func: impl FnOnce(&mut Value) -> Out,
+	) -> Result<Out> {
+		// resolve the scope prefix fresh, so writes are reactive by construction
+		let (record_entity, field_path) = self.resolve(subject, field);
+
+		// an init is the record's default, never what was written over it
+		if let OnMissing::Default(init_value) = &field.on_missing
+			&& !field.record.is_props()
+			&& self
+				.value(record_entity, &field.record)
+				.is_ok_and(|value| value.field_ref(&field_path).is_err())
+			&& let Ok(mut default) = self.defaults.get_mut(record_entity)
+		{
+			default.0.init_field(&field_path, init_value).ok();
+		}
+
+		if let Ok(mut doc) = self.value_mut(record_entity, &field.record) {
+			let value = if let Ok(value) = doc.field_ref_mut(&field_path) {
+				value
+			} else if let OnMissing::Default(init_value) = &field.on_missing {
+				doc.init_field(&field_path, init_value)?
+			} else {
+				return Err(RecordError::ObjectKeyNotFound {
+					path: field_path.clone(),
+					key: format!("{:?}", field_path),
+				}
+				.into());
+			};
+			Ok(func(value))
+		} else if field.record.is_props() {
+			bevybail!(
+				"entity {record_entity} holds no `Props`, so the prop \
+				 {field_path} has nowhere to be written"
+			)
+		} else if self.declared.contains(record_entity) {
+			// a `RecordRef` names a record that must already exist; creating one
+			// here would silently answer the widget with an empty record while
+			// the real one sits elsewhere.
+			bevybail!(
+				"`RecordRef` targets entity {record_entity}, which has no `Record`. \
+				 Give the targeted entity a record, or point the relation at \
+				 the entity that carries one.\nWriting field {}",
+				field_path
+			)
+		} else if let OnMissing::Default(init_value) = &field.on_missing {
+			// create an inline record and run the method with it
+			let mut record = Record::default();
+			record.init_field(&field_path, init_value)?;
+			let default = RecordDefault(record.value.clone());
+			let out = func(record.field_ref_mut(&field_path)?);
+			// a tree released before the queue applies (a per-request layout
+			// once rendered) takes the record with it, and one another field
+			// created in the same pass is joined rather than replaced
+			self.commands.entity(record_entity).queue_silenced(
+				move |mut entity: EntityWorldMut| {
+					if let Some(mut existing) = entity.get_mut::<Record>() {
+						existing.value.merge(record.value);
+						if let Some(mut existing) =
+							entity.get_mut::<RecordDefault>()
+						{
+							existing.0.merge(default.0);
+						}
+					} else {
+						entity.insert((record, default, ImpliedRecord));
+					}
+				},
+			);
+			Ok(out)
+		} else {
+			Err(RecordError::ObjectKeyNotFound {
+				path: field_path.clone(),
+				key: format!("{:?}", field_path),
+			}
+			.into())
+		}
+	}
+
+	/// Land a bound entity's local `value` in the field it binds, unless the
+	/// record already holds it: the write-back for one entity, the body
+	/// `sync_local_to_record` runs per changed local and what a released
+	/// [`WritePolicy::Blur`] edit runs at once, before whatever took the focus
+	/// reads the record.
+	///
+	/// `synced` is the entity's [`SyncedValue`]: a local equal to it is the read
+	/// path's own write echoing back, which propagated would push a stale value
+	/// over whatever the record has since gained. A field the record lacks
+	/// is created per [`FieldRef::on_missing`], and a record that does not
+	/// exist only when the ref initializes on missing.
+	pub fn write_back(
+		&mut self,
+		entity: Entity,
+		field: &FieldRef,
+		value: &Value,
+		synced: Option<&SyncedValue>,
+	) -> Result {
+		if synced.is_some_and(|synced| synced.0 == *value) {
+			return OK;
+		}
+		let (record_entity, field_path) = self.resolve(entity, field);
+		// equality guard + policy, computed while the read borrow is live;
+		// the guard reads the scope-resolved path, the write scopes internally
+		let should_write = match self.value(record_entity, &field.record) {
+			Ok(doc) => match doc.field_ref(&field_path) {
+				// field exists: write only when the value differs
+				Ok(field_val) => *field_val != *value,
+				// field missing: create it unless the ref opts out
+				Err(_) => !matches!(field.on_missing, OnMissing::Error),
+			},
+			// no record: create one only when the ref initializes on missing,
+			// props being an instance's to create
+			Err(_) => {
+				!field.record.is_props()
+					&& matches!(field.on_missing, OnMissing::Default(_))
+			}
+		};
+		if should_write {
+			let new = value.clone();
+			self.with_field(entity, field, move |slot| *slot = new)?;
+			// record what the record now holds, so the next read path can tell
+			// this write apart from a neighbour's; tolerant, since a released
+			// `Blur` write may be the last act of a despawning control
+			self.commands
+				.entity(entity)
+				.try_insert(super::record_sync::SyncedValue(value.clone()));
+		}
+		OK
+	}
+
+	/// The schema the record declares at `field`, or `None` when it declares
+	/// none, cannot resolve it yet, or does not describe that path.
+	///
+	/// The read twin of [`assert_field_type`](Self::assert_field_type), for a
+	/// widget generated *from* a schema: the record is the one authority on
+	/// the shape of its own value, so a widget that names no schema reads the
+	/// one it is bound to rather than restating it. `None` is the ordinary
+	/// still-arriving case, not a failure.
+	pub fn field_schema(
+		&self,
+		subject: Entity,
+		field: &FieldRef,
+	) -> Option<ValueSchema> {
+		let (record_entity, field_path) = self.resolve(subject, field);
+		let resolver = self.resolver();
+		let schema = self
+			.schema(record_entity, &field.record)?
+			.schema
+			.resolve(resolver)
+			.ok()?;
+		schema
+			.get_field_schema_in(resolver, &field_path)
+			.ok()
+			.map(|schema| schema.into_owned())
+	}
+
+	/// The resolver a record schema resolves its indirections through.
+	fn resolver(&self) -> SchemaResolver<'_> {
+		match &self.schema_registry {
+			Some(registry) => SchemaResolver::default().with_schemas(registry),
+			None => SchemaResolver::default(),
+		}
+	}
+
+	/// Type-check a write of `T` against the document's [`DocumentSchema`].
+	///
+	/// Passes silently when the record has no schema.
+	fn assert_field_type<T: Typed>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+	) -> Result {
+		// schema paths are authored against the resolved (absolute) path
+		let (record_entity, field_path) = self.resolve(subject, field);
+		if let Some(schema) = self.schema(record_entity, &field.record) {
+			schema.assert_field_type::<T>(self.resolver(), &field_path)?;
+		}
+		Ok(())
+	}
+
+	/// Type-check a list-item write of `T` against the record's
+	/// [`DocumentSchema`]. Passes silently when the document has no schema.
+	fn assert_list_item_type<T: Typed>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+	) -> Result {
+		// schema paths are authored against the resolved (absolute) path
+		let (record_entity, field_path) = self.resolve(subject, field);
+		if let Some(schema) = self.schema(record_entity, &field.record) {
+			schema.assert_list_item_type::<T>(self.resolver(), &field_path)?;
+		}
+		Ok(())
+	}
+
+	/// Set a field to a typed value, type-checked against the record schema.
+	pub fn set_field_typed<T>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+		value: &T,
+	) -> Result
+	where
+		T: Serialize + Typed,
+	{
+		self.assert_field_type::<T>(subject, field)?;
+		let new_value = Value::from_serde(value)?;
+		self.with_field(subject, field, move |slot| *slot = new_value)
+	}
+
+	/// Append a typed value to a list field, type-checked against the record
+	/// schema. Coerces a missing or null field into an empty list first.
+	pub fn push_field<T>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+		value: &T,
+	) -> Result
+	where
+		T: Serialize + Typed,
+	{
+		self.assert_list_item_type::<T>(subject, field)?;
+		let value = Value::from_serde(value)?;
+		self.with_field(subject, field, move |slot| -> Result {
+			slot.as_list_mut_or_init()?.push(value);
+			Ok(())
+		})?
+	}
+
+	/// Insert a typed value at an index of a list field, clamping out-of-range
+	/// indices to the list length. Type-checked against the record schema and
+	/// coerces a missing or null field into an empty list first.
+	pub fn insert_at_field<T>(
+		&mut self,
+		subject: Entity,
+		field: &FieldRef,
+		index: usize,
+		value: &T,
+	) -> Result
+	where
+		T: Serialize + Typed,
+	{
+		self.assert_list_item_type::<T>(subject, field)?;
+		let value = Value::from_serde(value)?;
+		self.with_field(subject, field, move |slot| -> Result {
+			let list = slot.as_list_mut_or_init()?;
+			let index = index.min(list.len());
+			list.insert(index, value);
+			Ok(())
+		})?
+	}
+}
+
+
+#[cfg(all(test, feature = "json"))]
+mod test {
+	use super::*;
+
+	/// A field written where no record exists yet creates one, and an
+	/// entity released before that lands (a per-request layout once
+	/// rendered) takes it with it rather than failing the queue.
+	#[crate::test]
+	fn a_released_entity_takes_its_new_record() {
+		let mut world = World::new();
+		let entity = world.spawn_empty().id();
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>,
+				 mut commands: Commands,
+				 mut docs: RecordQuery| {
+					commands.entity(entity).despawn();
+					docs.with_field(
+						entity,
+						&FieldRef::new("open").with_init(false),
+						|_| {},
+					)
+					.unwrap();
+				},
+				entity,
+			)
+			.unwrap();
+		world.get_entity(entity).is_err().xpect_true();
+	}
+
+	#[crate::test]
+	fn record_query_get_and_get_mut() {
+		let mut world = World::new();
+		let entity =
+			world.spawn(Record::inline(value!({ "value": 42i64 }))).id();
+
+		// Test get
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, query: RecordQuery| {
+					let doc = query.get(entity, &RecordPath::Ancestor).unwrap();
+					doc.field_ref(&[FieldSegment::key("value")])
+						.unwrap()
+						.as_i64()
+						.unwrap()
+						.xpect_eq(42);
+				},
+				entity,
+			)
+			.unwrap();
+
+		// Test get_mut
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, mut query: RecordQuery| {
+					let mut doc =
+						query.get_mut(entity, &RecordPath::Ancestor).unwrap();
+					let val = doc
+						.field_ref_mut(&[FieldSegment::key("value")])
+						.unwrap();
+					*val = Value::Int(100);
+				},
+				entity,
+			)
+			.unwrap();
+
+		// Verify mutation
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, query: RecordQuery| {
+					let doc = query.get(entity, &RecordPath::Ancestor).unwrap();
+					doc.read_field::<i64>(&[FieldSegment::key("value")])
+						.unwrap()
+						.xpect_eq(100);
+				},
+				entity,
+			)
+			.unwrap();
+	}
+
+	#[crate::test]
+	fn record_query_with_field() {
+		let mut world = World::new();
+		let entity =
+			world.spawn(Record::inline(value!({ "count": 5i64 }))).id();
+
+		let field = FieldRef::new("count");
+
+		world
+			.run_system_cached_with(
+				|In((entity, field)): In<(Entity, FieldRef)>,
+				 mut query: RecordQuery| {
+					query
+						.with_field(entity, &field, |value| {
+							let current = value.as_i64().unwrap();
+							*value = Value::Int(current + 1);
+						})
+						.unwrap();
+				},
+				(entity, field.clone()),
+			)
+			.unwrap();
+
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, query: RecordQuery| {
+					let doc = query.get(entity, &RecordPath::Ancestor).unwrap();
+					doc.read_field::<i64>(&[FieldSegment::key("count")])
+						.unwrap()
+						.xpect_eq(6);
+				},
+				entity,
+			)
+			.unwrap();
+	}
+
+	#[crate::test]
+	fn record_query_with_field_initializes() {
+		let mut world = World::new();
+		let entity = world.spawn_empty().id();
+
+		let field = FieldRef::new("new_field");
+
+		world
+			.run_system_cached_with(
+				|In((entity, field)): In<(Entity, FieldRef)>,
+				 mut query: RecordQuery| {
+					query
+						.with_field(entity, &field, |value| {
+							*value = Value::Str("created".into());
+						})
+						.unwrap();
+				},
+				(entity, field.clone()),
+			)
+			.unwrap();
+
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, query: RecordQuery| {
+					let doc = query.get(entity, &RecordPath::Ancestor).unwrap();
+					doc.read_field::<String>(&[FieldSegment::key("new_field")])
+						.unwrap()
+						.xpect_eq("created");
+				},
+				entity,
+			)
+			.unwrap();
+	}
+
+	#[crate::test]
+	fn record_query_resolve_card() {
+		let mut world = World::new();
+		let card = world
+			.spawn(Record::inline(value!({ "card_data": "test" })))
+			.id();
+		let child = world.spawn(ChildOf(card)).id();
+
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, query: RecordQuery| {
+					let doc = query.get(entity, &RecordPath::Ancestor).unwrap();
+					doc.read_field::<String>(&[FieldSegment::key("card_data")])
+						.unwrap()
+						.xpect_eq("test");
+				},
+				child,
+			)
+			.unwrap();
+	}
+
+	#[crate::test]
+	fn record_query_resolve_root() {
+		let mut world = World::new();
+		let root = world
+			.spawn(Record::inline(value!({ "root_data": "root_test" })))
+			.id();
+		let child = world.spawn(ChildOf(root)).id();
+
+		world
+			.run_system_cached_with(
+				|In(entity): In<Entity>, query: RecordQuery| {
+					let doc = query.get(entity, &RecordPath::Root).unwrap();
+					doc.read_field::<String>(&[FieldSegment::key("root_data")])
+						.unwrap()
+						.xpect_eq("root_test");
+				},
+				child,
+			)
+			.unwrap();
+	}
+}

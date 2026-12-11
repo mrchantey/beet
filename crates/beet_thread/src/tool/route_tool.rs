@@ -313,7 +313,7 @@ mod test {
 
 	/// A router of the four verbs, a thread beneath it whose agent plays
 	/// `script` holding a [`RouteTool`] for all but `eval/secret`, returning the
-	/// app and the agent.
+	/// `App` and the agent.
 	fn setup(script: &str) -> (App, Entity, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)

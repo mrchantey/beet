@@ -21,7 +21,8 @@ pub impl App {
 		self.should_exit()
 	}
 
-	/// Runs the app in a loop without breaks, useful for nested apps in wasm.
+	/// Runs the `App` in a loop without breaks, useful for a nested `App` in
+	/// wasm.
 	fn run_loop(&mut self) -> AppExit {
 		self.init();
 		loop {
@@ -32,13 +33,14 @@ pub impl App {
 		}
 	}
 
-	/// Runs the app asynchronously, useful for wasm where `App::run` returns immediately.
+	/// Runs the `App` asynchronously, useful for wasm where `App::run` returns
+	/// immediately.
 	#[cfg(all(feature = "bevy_async", feature = "std"))]
 	fn run_async(&mut self) -> impl 'static + Future<Output = AppExit> {
 		AsyncRunner::run(core::mem::take(self))
 	}
 
-	/// Drives the app until it settles, ticking the task pools between updates.
+	/// Drives the `App` until it settles, ticking the task pools between updates.
 	/// Unlike [`run_async`](Self::run_async) it returns once the work settles
 	/// rather than looping to [`AppExit`].
 	///
@@ -69,7 +71,7 @@ pub impl App {
 	{
 		self.await_io_task(IoTaskPool::get().spawn_local(fut)).await
 	}
-	/// Awaits an IO task, updating the app while waiting.
+	/// Awaits an IO task, updating the `App` while waiting.
 	#[cfg(feature = "std")]
 	async fn await_io_task<O>(&mut self, task: Task<O>) -> O {
 		self.install_types::<TaskPoolPlugin>();
@@ -80,13 +82,13 @@ pub impl App {
 			self.update();
 			crate::time_ext::sleep_millis(10).await;
 		}
-		// only await task when its ready, app must update
+		// only await task when it's ready, the `App` must update
 		// to poll futures
 		task.await
 	}
 
 	/// Waits for every plugin to be ready, then finishes and cleans them up,
-	/// so the app is fully built before its first update.
+	/// so the `App` is fully built before its first update.
 	// from bevy_app https://github.com/bevyengine/bevy/blob/a1f4e56610c090b44f8b4a8f3eb56aeda5eb9669/crates/bevy_app/src/app.rs#L1392
 	fn init(&mut self) -> &mut Self {
 		while self.plugins_state() == PluginsState::Adding {

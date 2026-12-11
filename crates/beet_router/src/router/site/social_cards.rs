@@ -55,7 +55,7 @@
 //! declaration computes a value per card from what the card draws off the
 //! world (the page's title, credit line, description and media url), and
 //! names the two resources the frame is drawn from, the theme's [`ThemeTones`]
-//! and the [`PackageConfig`] (the site title, description and homepage),
+//! and the [`RuntimeConfig`] (the site title, description and homepage),
 //! read as the set's freshness is checked, so a page declared in code or a
 //! rebrand regenerates the set like an edited file ([`ProvenanceValue`]). A page added is a value the document was not
 //! computed from and a page removed one it no longer declares, so both
@@ -145,7 +145,7 @@ impl SocialCards {
 		Derivation::new(Self::DIR.join(&Self::DOCUMENT))
 			.with_input(self.font.clone())
 			.with_resource_type::<ThemeTones>()
-			.with_resource_type::<PackageConfig>()
+			.with_resource_type::<RuntimeConfig>()
 			.with_value(ProvenanceValue::new(
 				"slotY",
 				&CardLayout::SLOT_Y.to_le_bytes(),
@@ -289,7 +289,7 @@ struct CardText {
 
 impl CardText {
 	/// The words on the card of a page declaring `meta` in the site `package`.
-	fn new(meta: &DocMeta, package: &PackageConfig) -> Self {
+	fn new(meta: &DocMeta, package: &RuntimeConfig) -> Self {
 		Self {
 			title: meta
 				.title
@@ -465,7 +465,7 @@ struct CardSet {
 	/// The tones the frame is drawn in.
 	tones: ThemeTones,
 	/// The site title, the homepage and the fallback description.
-	package: PackageConfig,
+	package: RuntimeConfig,
 }
 
 /// One page a card is drawn for.
@@ -499,7 +499,7 @@ impl CardSet {
 			logo: logo?,
 			tones: ThemeTones::of(world, cards)?.clone(),
 			package: world
-				.get_resource::<PackageConfig>()
+				.get_resource::<RuntimeConfig>()
 				.cloned()
 				.unwrap_or_default(),
 		}
@@ -1058,7 +1058,7 @@ impl Card {
 	/// `page`'s card, its text wrapped to the column `media` leaves it.
 	fn new(
 		font: &CardFont,
-		package: &PackageConfig,
+		package: &RuntimeConfig,
 		page: &CardPage,
 		media: Option<CardMedia>,
 	) -> Result<Self> {
@@ -1295,12 +1295,12 @@ mod test {
 		)
 	}
 
-	/// A world whose `PackageConfig` names the site, running a frame at a
+	/// A world whose `RuntimeConfig` names the site, running a frame at a
 	/// time.
 	fn world() -> World {
 		let mut world =
 			(MinimalPlugins, AsyncPlugin, RouterPlugin).into_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			title: "Beetmania".into(),
 			description: "Recipes, growing guides and gentle warnings for people who love beets".into(),
 			homepage: Some(Url::coerce("https://beetmania.beet.org")),
@@ -1704,7 +1704,7 @@ mod test {
 				source: None,
 			};
 			let card =
-				Card::new(&font, &PackageConfig::default(), &page, media)
+				Card::new(&font, &RuntimeConfig::default(), &page, media)
 					.unwrap();
 			(card.credit.clone(), card.svg(&font, &palette, false))
 		};
@@ -1780,7 +1780,7 @@ mod test {
 			});
 			let has_media = media.is_some();
 			let card =
-				Card::new(&font, &PackageConfig::default(), &page, media)
+				Card::new(&font, &RuntimeConfig::default(), &page, media)
 					.unwrap();
 			let above = CardLayout::credit(has_media).end(
 				CardLayout::title(has_media).end(

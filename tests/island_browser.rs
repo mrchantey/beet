@@ -58,12 +58,12 @@ const ENTRY: &str = r#"<Package name="islands" version="0.1.0">
 
 /// The document shell: the tab boots at once, registers the worker and
 /// records each page load.
-const SHELL: &str = r#"<AppShell>
+const SHELL: &str = r#"<PageShell>
 	<Wasm package="/package" server="dom" slot="head"/>
 	<ServiceWorkerScript slot="head"/>
 	<slot/>
 	<VisitRecorder/>
-</AppShell>"#;
+</PageShell>"#;
 
 /// The runtimes the page boots, the tab's and its service worker's, as
 /// `just build-wasm-ui build-wasm-sw` builds them into the example.
@@ -80,7 +80,7 @@ const FORK_MARK: &str = "beet:fork:http:package";
 
 /// [`SHELL`] holding each page-load record in the tab until the case calls
 /// `releaseVisit()`, so it reads the page while the count is on its way.
-const HELD_SHELL: &str = r#"<AppShell>
+const HELD_SHELL: &str = r#"<PageShell>
 	<script slot="head">
 		const send = window.fetch.bind(window);
 		const held = new Promise((release) => globalThis.releaseVisit = release);
@@ -91,7 +91,7 @@ const HELD_SHELL: &str = r#"<AppShell>
 	<Wasm package="/package" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
-</AppShell>"#;
+</PageShell>"#;
 
 /// The entry served beside a tab opened on nothing yet.
 async fn serve() -> BrowserHost { serve_with(SHELL, default()).await }

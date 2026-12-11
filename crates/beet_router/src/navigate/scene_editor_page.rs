@@ -223,7 +223,7 @@ mod test {
 			.get::<SceneTarget>(editor)
 			.unwrap()
 			.xpect_eq(target.clone());
-		let host = world.get::<DocRef>(editor).unwrap().document();
+		let host = world.get::<RecordRef>(editor).unwrap().record();
 		world
 			.get::<SceneSelection>(host)
 			.unwrap()
@@ -232,9 +232,9 @@ mod test {
 
 		get(&mut world, root, "/edit?document=page.bsx&entity=0/h1.0").await;
 		world
-			.get::<DocRef>(editor)
+			.get::<RecordRef>(editor)
 			.unwrap()
-			.document()
+			.record()
 			.xpect_eq(host);
 
 		get(&mut world, root, "/edit").await;
@@ -242,7 +242,7 @@ mod test {
 		world.get_entity(host).is_err().xpect_true();
 		world
 			.get::<SceneDocument>(
-				world.get::<DocRef>(editor).unwrap().document(),
+				world.get::<RecordRef>(editor).unwrap().record(),
 			)
 			.xpect_none();
 	}
@@ -255,7 +255,7 @@ mod test {
 		let (mut world, root) = load().await;
 		get(&mut world, root, "/edit?document=page.bsx").await;
 		let editor = editor(&mut world);
-		let host = world.get::<DocRef>(editor).unwrap().document();
+		let host = world.get::<RecordRef>(editor).unwrap().record();
 		world
 			.run_async_then(async move |world| {
 				CheckReport::check_routes(&world, root).await
@@ -269,9 +269,9 @@ mod test {
 			.document
 			.xpect_eq(fwd_path!("page.bsx"));
 		world
-			.get::<DocRef>(editor)
+			.get::<RecordRef>(editor)
 			.unwrap()
-			.document()
+			.record()
 			.xpect_eq(host);
 	}
 

@@ -264,7 +264,7 @@ static WEBGPU: OnceLock<bool> = OnceLock::new();
 /// probing `navigator.gpu`'s *presence* is not enough, since a browser may
 /// define the API yet resolve `requestAdapter()` to `null` (eg Chrome on a
 /// host without WebGPU support). A wasm render entry awaits this once before
-/// building its app, which then reads the cached answer synchronously.
+/// building its `App`, which then reads the cached answer synchronously.
 pub async fn probe_webgpu() -> bool {
 	let granted = request_webgpu_adapter().await;
 	*WEBGPU.get_or_init(|| granted)

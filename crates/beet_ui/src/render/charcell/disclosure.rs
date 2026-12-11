@@ -76,7 +76,7 @@ mod tests {
 	/// A world with the template substrate (which materializes rsx attributes
 	/// as attribute entities) and the disclosure observer installed.
 	fn world() -> World {
-		let mut world = (TemplatePlugin, DocumentPlugin).into_world();
+		let mut world = (TemplatePlugin, RecordPlugin).into_world();
 		world.add_observer(toggle_aria_controls_on_click);
 		world
 	}

@@ -12,7 +12,7 @@ use bevy::ecs::component::Mutable;
 #[allow(unused)]
 use bevy::ecs::schedule::common_conditions;
 
-/// The single plugin a live, interactive terminal app adds.
+/// The single plugin a live, interactive terminal runtime adds.
 ///
 /// Composes the charcell render pipeline ([`CharcellPlugin`]) with per-frame
 /// repaint ([`RealtimeParsePlugin`]) and the reactive document chain
@@ -20,7 +20,7 @@ use bevy::ecs::schedule::common_conditions;
 /// [`Terminal`]), so input routes per surface and many can coexist (one per SSH
 /// session). The terminal lifecycle (input read, render, flush, restore) ships
 /// with [`CharcellPlugin`] under the `tui` feature, so this is purely the
-/// live-app composition.
+/// live-runtime composition.
 ///
 /// Later tasks layer the input bridge (terminal bytes to bevy input) and the
 /// hit-test (cursor to [`Pointer`] events) onto this plugin.
@@ -155,7 +155,7 @@ impl Plugin for CharcellPlugin {
 
 		// Terminal output: render the diffed buffer, overlay kitty rasters,
 		// flush, restore on exit. Input is bridged to bevy by
-		// `CharcellTuiPlugin` (the live app), not here.
+		// `CharcellTuiPlugin` (the live runtime), not here.
 		// `KittyGraphicsSupport` is a per-surface component (each terminal detects
 		// its own client's capability), not a global resource; the terminal hosts
 		// insert it (a `StdioTerminal` from the env, an SSH session from its pty).
@@ -212,9 +212,9 @@ impl Plugin for CharcellPlugin {
 			);
 
 		// transient toasts (the clipboard-copy confirmation `flush_clipboard`
-		// pops) plus their self-despawn timer. The widget set installs this too;
-		// repeated here (idempotently) so a charcell app that runs without the
-		// widget set can still copy and expire the toast.
+		// pops) plus their self-despawn timer. The widget set installs this
+		// too; repeated here (idempotently) so a charcell runtime that runs
+		// without the widget set can still copy and expire the toast.
 		#[cfg(all(feature = "tui", feature = "template"))]
 		app.install_types::<crate::prelude::ToastPlugin>();
 	}

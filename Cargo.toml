@@ -118,7 +118,7 @@ beet_extra = { path = "crates/beet_extra", version = "0.0.9" }
 # esp32 firmware) can depend on a bare bevy. They are re-enabled for normal
 # builds via `beet_core/std`, which every std beet crate pulls transitively.
 bevy = { version = "0.20", default-features = false, features = [
-	# for most oneshot apps multi-threaded coldstart is much slower than
+	# for most oneshot runtimes multi-threaded coldstart is much slower than
 	# any potential performance gain, even more prominent for linear pipelines
 	# "multi_threaded",
 	# doesnt seem accurate, lists despawn location as spawn location
@@ -329,7 +329,7 @@ http_server = ["net", "action","router", "beet_net/server", "beet_router?/http"]
 # reloading what changed. The browser's half rides `web`.
 client_io = ["http_server", "tungstenite", "beet_router?/client_io"]
 # `beet_ui/net` lets the live TUI fetch remote `<img>` rasters (kitty
-# graphics); the host app supplies the HTTP transport (eg `ureq` + a TLS).
+# graphics); the host runtime supplies the HTTP transport (eg `ureq` + a TLS).
 tui_server = ["tui","router", "markdown", "beet_router?/tui", "beet_ui?/net"]
 
 # 💡 Core
@@ -408,7 +408,7 @@ winit = ["bevy_default", "beet_core/bevy_window"]
 # guards every `webgpu` cfg behind `target_arch = "wasm32"`).
 webgpu = ["bevy/webgpu"]
 bevy_reflect_documentation = ["beet_core/bevy_reflect_documentation", "beet_action?/reflect", "beet_net?/bevy_reflect_documentation"]
-# Off by default: a oneshot runtime cold starts far slower multithreaded, an app
+# Off by default: a oneshot runtime cold starts far slower multithreaded, an `App`
 # of no plugins in 611µs against 52µs single threaded, minimal plugins 1.28ms
 # against 122µs, default plugins 2.86ms against 307µs.
 bevy_multithreaded = ["beet_core/bevy_multithreaded", "beet_net?/bevy_multithreaded"]
@@ -545,7 +545,7 @@ ui = ["dep:beet_ui", "net", "vector", "beet_thread?/ui"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. std-only, so it stays opt-in.
 template = ["ui", "beet_ui?/template"]
-style = ["ui", "beet_ui?/style"]
+style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).
 keyboard = ["ui", "beet_ui?/keyboard"]
 tui = ["ui", "beet_ui?/tui"]
@@ -829,7 +829,7 @@ harness = false
 required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "scene", "testing", "webdriver", "compile"]
 
 # the embodiment gate on both surfaces: the on-disk `examples/ui/dynamic_view.bsx`
-# todo app, its schema and data documents and the schema-edit loop, each case
+# todo list, its schema and data documents and the schema-edit loop, each case
 # run in a terminal and in a real tab. The browser half is a smoketest built and
 # run by `just test-dynamic-view-browser`.
 [[test]]
@@ -849,6 +849,12 @@ required-features = ["router", "json", "fs", "testing", "compile"]
 # beet.org on both surfaces: the counter counting in a terminal and in a tab
 # booting the site's runtime, every page swept for its loader, the site's own
 # chrome at every width, and its deploy declarations read from its source.
+[[test]]
+name = "records"
+path = "tests/records.rs"
+harness = false
+required-features = ["router", "style", "json", "fs", "http_server", "tui", "tui_server", "quickjs", "scene", "testing", "webdriver", "compile"]
+
 [[test]]
 name = "site"
 path = "tests/site.rs"

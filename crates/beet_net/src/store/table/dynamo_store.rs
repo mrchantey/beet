@@ -823,7 +823,7 @@ mod test {
 	use super::*;
 
 	/// The table suite against AWS, in the one table the root entry's `test`
-	/// stage provisions (`beet --entry=. test/deploy`), as the `beet` app's
+	/// stage provisions (`beet --entry=. test/deploy`), as the `beet` package's
 	/// deploy credential.
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "hits remote dynamo"]

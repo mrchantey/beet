@@ -8,7 +8,7 @@
 //! `async-io`:
 //!
 //! - [`wire`]: pure mDNS wire helpers — build a `PTR` query, parse a response
-//!   into [`Record`]s. No sockets, no world, `no_std`, always compiled with the
+//!   into [`MdnsRecord`] values. No sockets, no world, `no_std`, always compiled with the
 //!   `mdns` feature.
 //! - [`browser`]: the agnostic service **browser** engine — a bytes-and-world
 //!   ECS layer that turns inbound datagrams into one entity per discovered
@@ -21,8 +21,8 @@
 //! that bridges datagrams into [`UdpPacket`].
 
 pub mod wire;
+pub use wire::MdnsRecord;
 pub use wire::MdnsResponse;
-pub use wire::Record;
 
 mod browser;
 pub use browser::*;

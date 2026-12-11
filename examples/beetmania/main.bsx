@@ -44,10 +44,10 @@ ships no loader (see `templates/Layout.bsx`).
 `assets/logo/logo.svg`, the beet, is the one asset this directory owns.
 `<IconSet/>` derives every icon size from it (the harvest post's cover is its
 largest), `<SocialCards/>` draws a link preview per page in a font borrowed from
-the workspace's `assets/`, and `beet check` fails a derived file that is
-missing. The `assets` verb borrows and derives them into this directory for a
-local serve; the deploy does the same into the copy it publishes, so nothing it
-writes is committed.
+the workspace's `assets/`, and `beet check` warns of a derived file that is
+missing, which the next derive writes. The `assets` verb borrows and derives
+them into this directory for a local serve; the deploy does the same into the
+copy it publishes, so nothing it writes is committed.
 
     just beetmania assets   # borrow the font, derive the icons and cards
 
@@ -102,27 +102,29 @@ first (`--prune-lexicons` deletes one beet no longer generates), and
 
 The publisher writes through the atproto OAuth session in
 `BEETMANIA_BEET_ORG_OAUTH` and the contributor through `BEETLOVER_BEET_ORG_OAUTH`,
-both `env_var` records in the `agents` group of this entry's own `secrets.toml`,
-loaded by the top-level `<Secrets/>` below. Both are sessions of the
+both kept in this machine's per-user store (`session_store="User"`), outside
+every checkout, since a refresh token is single use. Both are sessions of the
 confidential client this site serves (`<AtprotoClientRoutes/>`), whose key
-is `BEETMANIA_CLIENT_KEY` beside them and whose public half is the committed
-`atproto/client-keys.json`. Set up once, the site deployed between:
+is `BEETMANIA_CLIENT_KEY`, an `env_var` record in the `agents` group of this
+entry's own `secrets.toml`, and whose public half is the committed
+`atproto/client-keys.json`. Set up once, the site deployed between, then
+each machine signs in once:
 
     just beetmania atproto/client-key beetmania.beet.org | just beetmania secrets/set BEETMANIA_CLIENT_KEY --group=agents --role=env_var
     just beetmania deploy --stage=prod
     just beetmania atproto/login beetmania.beet.org   # paste the address the consent lands on
     just beetmania atproto/login beetlover.beet.org
 
-Each refresh rolls the rotated session back into its record, so the
-document always holds the live one; the live atproto tests read the
-publisher's from here too, never a copy.
+Each refresh writes the rotated session back to the per-user store under
+its lock, so every worktree on the machine shares the live one; the live
+atproto tests read the publisher's from there too, never a copy.
 
 ## The secrets
 
 This entry owns its `secrets.toml`, beside this file: a secrets document
 holding a deploy credential belongs to exactly one entry, so the example's
 credentials are its own and reach none of the site's resources. It holds the
-two atproto OAuth sessions, `TF_STATE_PASSPHRASE` for both stacks' state, and the deploy
+atproto OAuth client key, `TF_STATE_PASSPHRASE` for both stacks' state, and the deploy
 credentials an elevated deploy seals (`beetmania-deploy` at AWS and at
 Cloudflare). The `secrets` verbs address it:
 
@@ -160,11 +162,11 @@ judge or delete.
 	<!-- `atproto/login <handle>` signs a declared account in,
 	     `atproto/client-key <handle>` mints the confidential client's key -->
 	<Route path="atproto" bx:cfg="feature:atproto"><AtprotoRoutes/></Route>
-	<!-- the app identity: the deploy credentials are named for it
-	     (`beetmania-deploy`), the stacks below name their own apps -->
-	<PackageConfig
+	<!-- the package's identity: the deploy credentials are named for it
+	     (`beetmania-deploy`), the stacks below name their own -->
+	<RuntimeConfig
 		title="Beetmania"
-		app_name="beetmania"
+		package="beetmania"
 		description="Recipes, growing guides and gentle warnings for people who love beets"
 		homepage="https://beetmania.beet.org"/>
 	<!-- every icon size derived from the one source image -->
@@ -175,14 +177,15 @@ judge or delete.
 	     reposts and replies: each handle, did and display name written
 	     literally (see the README's "Test accounts"). Both sign in
 	     through the one confidential client this site serves, its key in
-	     `BEETMANIA_CLIENT_KEY` -->
+	     `BEETMANIA_CLIENT_KEY`, and keep their sessions in this machine's
+	     per-user store, outside every checkout -->
 	<AtprotoAccount bx:ref="beetmania" handle="beetmania.beet.org"
 		did="did:plc:7bxw2ljdoqcny4rio7oiqsru" display_name="Beetmania"
-		secret="BEETMANIA_BEET_ORG_OAUTH"
+		secret="BEETMANIA_BEET_ORG_OAUTH" session_store="User"
 		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
 	<AtprotoAccount bx:ref="beetlover" handle="beetlover.beet.org"
 		did="did:plc:xfhml5eyathkdgloyiresv4d" display_name="Beet Lover"
-		secret="BEETLOVER_BEET_ORG_OAUTH" auto_repost=true
+		secret="BEETLOVER_BEET_ORG_OAUTH" session_store="User" auto_repost=true
 		client="https://beetmania.beet.org" client_key="BEETMANIA_CLIENT_KEY"/>
 	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer)}>
 		<!-- the theme covers every page the router serves -->
@@ -231,7 +234,7 @@ judge or delete.
 	<CloudflareDeployCredential/>
 	<!-- the deploy: a lambda running the release its package store serves,
 	     at `beetmania.beet.org` -->
-	<Stack app_name="beetmania">
+	<Stack name="beetmania">
 		<LambdaBlock exec_route="serve">
 			<DnsRecord authority="beetmania.beet.org" proxied=true stage="prod"/>
 		</LambdaBlock>
@@ -275,7 +278,7 @@ judge or delete.
 	     records share nothing with the function but the zone, and only
 	     `--stage=prod` publishes them -->
 	<Route path="social" bx:cfg="feature:atproto">
-		<Stack app_name="beetmania-social">
+		<Stack name="beetmania-social">
 			<Group bx:ref="social_up">
 				<TofuApply/>
 			</Group>

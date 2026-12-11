@@ -294,9 +294,9 @@ pub fn main_content_measure() -> Rule {
 /// Page - the full page background and foreground, with a comfortable large body
 /// type as the default reading size.
 ///
-/// Points at the conservative `Background` role (the app base tone) rather than a
+/// Points at the conservative `Background` role (the base tone) rather than a
 /// `Surface`, so the page paints the same neutral base on both the web and the
-/// terminal — a card or app bar layered on top is what reads as a distinct
+/// terminal: a card or app bar layered on top is what reads as a distinct
 /// surface.
 ///
 /// `overflow-wrap: break-word` (inherited) wraps a word wider than a phone

@@ -305,7 +305,7 @@ impl HttpServer {
 ///
 /// Skips a host already despawned (eg a serialization spawn). Errors propagate to
 /// the driver, so a listener that never opens (a port already bound) fails the
-/// parked call rather than raising into the app's error handler.
+/// parked call rather than raising into the world's error handler.
 async fn serve_http(
 	entity: AsyncEntity,
 	backend: Option<HttpServerBackend>,
@@ -375,7 +375,7 @@ mod std_impl {
 			.await
 		}
 
-		/// [`spawn_test`](Self::spawn_test) with the app built by `build`,
+		/// [`spawn_test`](Self::spawn_test) with the world built by `build`,
 		/// handed the server and its listener to spawn wherever the test
 		/// needs it, ie beneath a package root with a router beneath it.
 		pub async fn spawn_test_world(

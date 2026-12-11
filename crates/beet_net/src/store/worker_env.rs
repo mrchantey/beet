@@ -21,7 +21,7 @@ pub struct WorkerEnv;
 impl WorkerEnv {
 	/// Stash the invocation's [`worker::Env`] for every binding resolved
 	/// during it. Call at the top of each handler, before building or driving
-	/// the app.
+	/// the world.
 	pub fn set(env: worker::Env) {
 		WORKER_ENV.with(|slot| *slot.borrow_mut() = Some(env));
 	}

@@ -419,7 +419,7 @@ mod test {
 	/// written by the deck writer.
 	fn talk() -> Vec<u8> {
 		let mut world =
-			(TemplatePlugin, DocumentPlugin, OoxmlPlugin).into_world();
+			(TemplatePlugin, RecordPlugin, OoxmlPlugin).into_world();
 		let root = world.spawn_empty().id();
 		ParseContext::new(
 			&mut world.entity_mut(root),

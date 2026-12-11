@@ -31,9 +31,9 @@ pub use element::*;
 pub mod snippet;
 pub use snippet::*;
 #[cfg(feature = "serde")]
-mod document;
+mod record;
 #[cfg(feature = "serde")]
-pub use document::*;
+pub use record::*;
 mod entity_body;
 pub use entity_body::*;
 mod run_script;

@@ -50,6 +50,9 @@ pub enum BlobStoreProvider {
 	/// PDS.
 	#[cfg(feature = "dag_cbor")]
 	Pds(PdsStore),
+	/// `projection:<package uri>`, a package read as text by path.
+	#[cfg(all(feature = "json", feature = "postcard"))]
+	Projection(PackageProjection),
 }
 
 /// Apply `$body` to every variant's store, the one match `insert` and
@@ -73,6 +76,8 @@ macro_rules! each_store {
 			BlobStoreProvider::Sqlite($store) => $body,
 			#[cfg(feature = "dag_cbor")]
 			BlobStoreProvider::Pds($store) => $body,
+			#[cfg(all(feature = "json", feature = "postcard"))]
+			BlobStoreProvider::Projection($store) => $body,
 		}
 	};
 }
@@ -160,6 +165,15 @@ impl BlobStoreProvider {
 			StoreUri::Atproto(_) => bevybail!(
 				"store `{uri}` is a package on a PDS (enable the `dag_cbor` \
 				 feature)"
+			),
+			#[cfg(all(feature = "json", feature = "postcard"))]
+			StoreUri::Projection(package) => {
+				Self::Projection(PackageProjection::from_uri(package)?)
+			}
+			#[cfg(not(all(feature = "json", feature = "postcard")))]
+			StoreUri::Projection(_) => bevybail!(
+				"store `{uri}` is a package read as json (enable the `json` \
+				 and `postcard` features)"
 			),
 		}
 		.xok()

@@ -166,7 +166,7 @@ fn service_worker() -> ServiceWorker {
 /// Serve `page` at `/`, the runtimes `linked`, the package a runtime is
 /// built into, serves at `/runtime`, read from its records, and the
 /// workspace's `examples/` on a pre-bound port-0 `HttpServer` in a background
-/// app (its own thread, mirroring `run_wasm_browser`'s server shape),
+/// `App` (its own thread, mirroring `run_wasm_browser`'s server shape),
 /// returning the bound port.
 /// The page is the root route, so a launch booting a `DomServer` lands where
 /// the served entry's own page would; the server is not the process's
@@ -209,7 +209,7 @@ pub(crate) async fn serve_wasm_page(
 			)]));
 		app.run();
 	});
-	// the pre-bound listener accepts once its app thread is up
+	// the pre-bound listener accepts once its server thread is up
 	poll_ext::poll_result_async_with(
 		async || {
 			std::net::TcpStream::connect(("127.0.0.1", port))

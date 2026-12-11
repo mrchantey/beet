@@ -465,8 +465,7 @@ mod test {
 	/// untouched: a browser's edits surviving its reload.
 	#[beet_core::test]
 	async fn an_edit_through_a_fork_reads_back() {
-		let world =
-			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
+		let world = (AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		let upstream = BlobStore::temp();
 		for (path, text) in [
 			("Card.bsx", "<i>one</i>"),
@@ -535,8 +534,7 @@ mod test {
 	/// source moved.
 	#[beet_core::test]
 	async fn an_edit_through_a_fork_survives_an_upstream_compile() {
-		let world =
-			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
+		let world = (AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		let parsers = DocParsers::of(&world).clone();
 		let upstream = BlobStore::temp();
 		for (path, text) in [
@@ -615,7 +613,7 @@ mod test {
 	async fn an_edit_moves_the_package_meta() {
 		let world = (
 			AsyncPlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			SceneStorePlugin,
 			|app: &mut App| {
 				app.register_type::<RequestProps>()

@@ -44,7 +44,8 @@ fn fetch_and_render(async_commands: AsyncCommands) {
 
 		let output_type = args
 			.params
-			.get_multikey(["media-type", "t"])
+			.get("media-type")
+			.or_else(|| args.params.get("t"))
 			.map(|val| val.parse().unwrap())
 			.unwrap_or(MediaType::AnsiTerm);
 

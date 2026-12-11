@@ -8,7 +8,7 @@ use beet_core::prelude::*;
 /// that relate themselves to it with a [`DatabaseRef`].
 ///
 /// One instance, many tenants. A database here is a logical database and a role
-/// inside it, so a second application is a second tenant rather than a second
+/// inside it, so a second package is a second tenant rather than a second
 /// $19 a month; the instance is sized for the sum of them and grown when that
 /// stops being true.
 ///
@@ -44,7 +44,7 @@ pub struct RdsPostgresBlock {
 	max_storage: i64,
 	/// The logical database created with the instance, ie the first tenant.
 	database: SmolStr,
-	/// The master role. Not an application's role: tenants get their own.
+	/// The master role. Not a package's role: tenants get their own.
 	username: SmolStr,
 	/// Override where the master password is stored, which otherwise composes
 	/// from the stack. `EnsureSecret` creates it and the deploy reads
@@ -196,7 +196,7 @@ impl RdsPostgresBlock {
 			.unwrap_or_else(|| stack.secret_path(&self.secret()))
 	}
 
-	/// Names for RDS, which does not take the usual `app--stage--label`: an
+	/// Names for RDS, which does not take the usual `name--stage--label`: an
 	/// instance identifier may not contain two consecutive hyphens, so the
 	/// separator collapses to one. Applied to the subnet group too, so the two
 	/// read as one instance in the console rather than as two conventions.
@@ -522,7 +522,7 @@ mod tests {
 	/// The Sydney stack every test renders against.
 	fn sydney_stack() -> (Stack, AwsRegion) {
 		(
-			Stack::new("beet_infra"),
+			Stack::new(stack_name!("beet-infra")),
 			AwsRegion::new(aws::region::AP_SOUTHEAST_2),
 		)
 	}
@@ -610,12 +610,12 @@ mod tests {
 	}
 
 	/// An RDS identifier may not contain two consecutive hyphens, which is
-	/// exactly what `app--stage--label` is. The failure is at apply, twenty
+	/// exactly what `name--stage--label` is. The failure is at apply, twenty
 	/// minutes in, so it is worth pinning the collapsed form here.
 	#[beet_core::test]
 	fn rds_names_collapse_the_double_hyphen() {
 		let (stack, config) = build_config(&database());
-		// the ordinary convention, for comparison: `app--stage--label`
+		// the ordinary convention, for comparison: `name--stage--label`
 		stack
 			.resource_name("db--db")
 			.as_str()

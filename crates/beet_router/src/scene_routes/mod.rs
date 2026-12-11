@@ -27,7 +27,11 @@ mod live_page;
 pub use live_page::*;
 // each server island on a page resolved as its preparation's caller asks
 mod island_step;
+pub use island_step::IslandFallbacks;
 pub(crate) use island_step::*;
+// a router's pages rendered once, in process, as a review reads them
+mod page_render;
+pub use page_render::*;
 // a package document served as a page, its scene activated per request
 mod scene_page;
 pub use scene_page::*;

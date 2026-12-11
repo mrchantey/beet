@@ -36,7 +36,7 @@ beetmania/
   derived/       the blog's standard.site index, written by `social/publish`
 ```
 
-There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the app root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab.
+There is no `main.rs`. The `beet` binary discovers `main.bsx`, roots the package store at this directory, compiles it as a package (its pages among its documents), and activates `main.bsx` as the entry root. The root `<CliServer>` then dispatches the command line into its router: `serve` boots the servers, `--server=http` the HTTP listener, `--server=tui` the live terminal, `--server=dom` the page in a browser tab.
 
 ## The served site
 
@@ -56,7 +56,7 @@ The site is the router under the `serve` command:
 - The servers own the route: `HttpServer`, `TuiServer`, `SshTuiServer` and `DomServer` are transport components, and `--server` selects which boot, so the same markup serves every target with no host binary. A server a binary cannot boot (`SshTuiServer` in a lean build, `HttpServer` in the browser) boots nothing there and the entry keeps its shape.
 - `<Router>` is the `beet_router` dispatch component, the servers' child, and a url space of its own: its pages are rooted at `/` however deep the command, and no request reaches a sibling command.
 - `<ServePackage/>` publishes the site's own directory read-only at `/package`, the store the browser process reads this entry through; `<ServeRuntimes>` serves the runtime the `<Package>` declares at `/runtime`, the page's `beet-ui`, built into `runtime/beet-ui/browser/`.
-- `<PackageConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
+- `<RuntimeConfig/>`, beside the commands, is a resource declaration: a capitalized tag naming a `#[reflect(Resource)]` type patches the live resource's named fields (here the site title, description and homepage), leaving the rest, eg the version, which is the package record's, untouched. It produces no markup.
 - The `{(..)}` spread stacks middleware components onto the router entity, exactly as a Rust `world.spawn((Router, RequestLogger, ..))` would: request logging, the cache policy (html edge-cacheable, purged by every deploy and `sync`), `--help`, terminal link navigation, and the layout.
 - `<Instance document="templates/Styles.bsx"/>` builds another document in place, named by its path: the site's style rules.
 - `Layout(Document("templates/Layout.bsx"))` is render middleware: every page's body transcludes into the default `<slot/>` of that document, instantiated around it per request. Declared on a child route instead, it nests inside its ancestors', which is how the blog wears `templates/ArticleLayout.bsx`.
@@ -68,7 +68,7 @@ The site is the router under the `serve` command:
 
 All interpolation is reactive and source-prefixed with `@` (the canonical grammar reference is the `beet_scene::formats::bsx` module doc). The site uses two of the sources:
 
-- `$doc:` document state: the beet counter binds `{$doc:count=0}` and the buttons mutate it from a one-line event script, `bx:onclick="target.with_field('count', count => count + 1)"`.
+- `$record:` document state: the beet counter binds `{$record:count=0}` and the buttons mutate it from a one-line event script, `bx:onclick="target.with_field('count', count => count + 1)"`.
 - `$prop:` document props: `Card.bsx` declares a `title` field (`<StringField name="title" required/>`) and binds its heading to `{$prop:title}`, filled by the instance's `props={{title:"Today"}}` and checked against the field at compile.
 
 HTML responses render with the bindings settled, while live targets (the terminal today) keep syncing them continuously.
@@ -79,14 +79,14 @@ The same site renders on the web (a full HTML document), in the terminal (charce
 
 `routes/counter.bsx` is a single no-code page that runs on every target, unchanged:
 
-- **Terminal (in-process):** `beet serve --server=tui` drives the same `$doc:count` and event scripts natively through the document sync, the count repainting in charcell on each click.
+- **Terminal (in-process):** `beet serve --server=tui` drives the same `$record:count` and event scripts natively through the document sync, the count repainting in charcell on each click.
 - **Web (the browser runtime):** `beet serve --server=http` serves the page as its first paint, and the `<Wasm route="serve"/>` in `templates/Layout.bsx` boots the wasm `beet` binary on this same entry, read through `/package`, dispatching `serve` under `--server=dom` and opening at the page's own url. The tab then runs the page's world: a click reaches the button's entity through the DOM binding, its `bx:onclick` script runs in the sandboxed iframe backend, and the bound count repaints in place with no network round-trip. Until it boots, the served page is inert.
 
 There is no framework tier between SSR and the world: below wasm the page is plain HTML and CSS, and above it the browser is one more beet runtime, launched by the page.
 
 ## Icons and link previews
 
-`<IconSet src="assets/logo/logo.svg"/>` derives every icon size a browser or a PWA asks for from the one source, and `<SocialCards/>` draws a link preview for every page the sitemap lists. Both are derived files, regenerated only when what they were computed from changes, and `beet check` fails a missing one. The beet logo is the only asset this directory keeps (the harvest post's cover is its largest derived icon); `just beetmania assets` borrows the card font from the workspace's `assets/` (hydrated with `just beet-shared pull`) and derives the rest, and a deploy does the same into the copy it publishes.
+`<IconSet src="assets/logo/logo.svg"/>` derives every icon size a browser or a PWA asks for from the one source, and `<SocialCards/>` draws a link preview for every page the sitemap lists. Both are derived files, regenerated only when what they were computed from changes, and `beet check` warns of a missing or stale one, which the next derive writes. The beet logo is the only asset this directory keeps (the harvest post's cover is its largest derived icon); `just beetmania assets` borrows the card font from the workspace's `assets/` (hydrated with `just beet-shared pull`) and derives the rest, and a deploy does the same into the copy it publishes.
 
 ## The blog, published
 
@@ -101,7 +101,7 @@ Two Bluesky accounts exist for this example, both made-up characters, their hand
 | Beetmania | a test org: publishes the standard.site documents and announces each post | `beetmania.beet.org` | `test-beetmania.bsky.social` | `did:plc:7bxw2ljdoqcny4rio7oiqsru` |
 | Beet Lover | a test user: reposts the announcements it is credited on and replies, the comments under each post | `beetlover.beet.org` | `test-beetlover.bsky.social` | `did:plc:xfhml5eyathkdgloyiresv4d` |
 
-Each `beet.org` handle is a `_atproto` TXT record the `social` stack publishes (`just beetmania social deploy --stage=prod`), claimed once in the account's settings (Handle, "I have my own domain"); `just beetmania social probe --stage=prod` checks both. Their atproto OAuth sessions are `BEETMANIA_BEET_ORG_OAUTH` and `BEETLOVER_BEET_ORG_OAUTH` in the `agents` group of this example's own `secrets.toml` (see [The secrets](#the-secrets)), each made by `just beetmania atproto/login <handle>` through the confidential client this site serves at `https://beetmania.beet.org/oauth/client-metadata.json`, its key `BEETMANIA_CLIENT_KEY` beside them and its public half the committed `atproto/client-keys.json` (`just beetmania atproto/client-key beetmania.beet.org` mints both, once). A confidential client's session lasts as long as it is refreshed within 180 days, and every refresh rolls the rotated session back into its record, so a publish never signs in again. The live tests read the publisher's session from this document too: there is exactly one copy, since a refresh token is single instance.
+Each `beet.org` handle is a `_atproto` TXT record the `social` stack publishes (`just beetmania social deploy --stage=prod`), claimed once in the account's settings (Handle, "I have my own domain"); `just beetmania social probe --stage=prod` checks both. Their atproto OAuth sessions are `BEETMANIA_BEET_ORG_OAUTH` and `BEETLOVER_BEET_ORG_OAUTH`, kept in this machine's per-user store (`session_store="User"` on each `<AtprotoAccount/>`, one age file per secret under `~/.local/share/beet/secrets/`, sealed to your own identity), never in a checkout: a refresh token is single use, so a committed copy would dirty every commit and each worktree's copy would be spent by another's refresh. Each machine signs each account in once with `just beetmania atproto/login <handle>`, through the confidential client this site serves at `https://beetmania.beet.org/oauth/client-metadata.json`, its key `BEETMANIA_CLIENT_KEY` in the `agents` group of this example's own `secrets.toml` (see [The secrets](#the-secrets)) and its public half the committed `atproto/client-keys.json` (`just beetmania atproto/client-key beetmania.beet.org` mints both, once). A confidential client's session lasts as long as it is refreshed within 180 days, and every refresh writes the rotated session back to the per-user store under its lock, so a publish from any worktree never signs in again. The live tests read the publisher's session from the same store: there is exactly one copy per machine.
 
 Beetmania is also beet's live test account: `just test-atproto-live` writes to it, only records it deletes again under its own collection and an `https://example.com` publication, so this site's publication is never touched.
 
@@ -120,4 +120,4 @@ A first deploy, or one after the declarations change what a deploy credential ne
 
 ## The secrets
 
-A package owns its secrets document: this example's is `secrets.toml` beside `main.bsx`, which the entry's `<Secrets/>` loads and its `secrets` verbs address (`just beetmania secrets/check`, `secrets/ls`, `secrets/set`). Its `default` group holds `TF_STATE_PASSPHRASE`, the encryption of both stacks' state, and the deploy credentials an elevated deploy seals; its `agents` group the two atproto OAuth sessions. A secrets document holding a deploy credential belongs to exactly one entry, so nothing the example holds reaches the site's resources, and a launch of another entry against this document is refused.
+A package owns its secrets document: this example's is `secrets.toml` beside `main.bsx`, which the entry's `<Secrets/>` loads and its `secrets` verbs address (`just beetmania secrets/check`, `secrets/ls`, `secrets/set`). Its `default` group holds `TF_STATE_PASSPHRASE`, the encryption of both stacks' state, and the deploy credentials an elevated deploy seals; its `agents` group the atproto OAuth client key (the sessions live outside every checkout, see [Test accounts](#test-accounts)). A secrets document holding a deploy credential belongs to exactly one entry, so nothing the example holds reaches the site's resources, and a launch of another entry against this document is refused.

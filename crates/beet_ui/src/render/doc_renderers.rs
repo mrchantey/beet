@@ -121,7 +121,7 @@ impl DocRenderers {
 	/// Settle every tree before a one-shot render: sync the bindings built
 	/// with it and bake any rule registered after its `<Stylesheet/>`.
 	pub fn settle(world: &mut World) {
-		DocumentSync::settle(world);
+		RecordSync::settle(world);
 		#[cfg(feature = "template")]
 		crate::widgets::settle_stylesheets(world);
 	}
@@ -177,8 +177,8 @@ impl DocRenderers {
 }
 
 /// Registers the built-in doc renderers: html, xml, markdown, plain text,
-/// and with their features ansi (`style`) and the serialized scene
-/// (`scene`), and the lexicon registries ([`LexiconRenderers`],
+/// and with their features ansi and plain charcell (`style`) and the
+/// serialized scene (`scene`), and the lexicon registries ([`LexiconRenderers`],
 /// [`LexiconParsers`]), holding `org.beet.scene#body` (`scene`).
 #[derive(Default)]
 pub struct RenderPlugin;
@@ -192,7 +192,7 @@ impl Plugin for RenderPlugin {
 			MarkdownRenderer::default(),
 		));
 		#[cfg(feature = "style")]
-		app.install(AnsiTermRenderer::default());
+		app.install((AnsiTermRenderer::default(), CharcellRenderer));
 		// the lexicon registries, filled by each lexicon's installer
 		app.init_resource::<LexiconRenderers>()
 			.init_resource::<LexiconParsers>()

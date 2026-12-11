@@ -2,7 +2,7 @@
 //!
 //! Translates the [`InputParser`]'s [`TerminalEvent`]s into bevy's own input
 //! messages ([`KeyboardInput`], [`MouseButtonInput`], [`CursorMoved`],
-//! [`MouseWheel`]) so the whole app and the future native renderer consume one
+//! [`MouseWheel`]) so the whole world and the future native renderer consume one
 //! unified input path with zero terminal awareness. The terminal host entity
 //! doubles as the `window` surface on every emitted event.
 //!
@@ -293,14 +293,14 @@ pub(crate) fn resize_stdio_buffers(
 /// `window`): a terminal ctrl+c arrives as a Control press bracketing a `C` press
 /// on the same window. The raw-mode terminal never receives an OS `SIGINT` (the
 /// kernel delivers ctrl+c as a `0x03` byte instead), so this is the only thing
-/// that exits a raw-mode app.
+/// that exits a raw-mode runtime.
 ///
 /// The surface is identified *positively* by [`StdioTerminal`]: only the local
 /// terminal exits the process. An SSH session ([`ChannelTerminal`]) handles its
 /// ctrl+c as a per-session close (`close_session_on_ctrl_c`), never a global
 /// [`AppExit`] that would tear down every other session. A [`StdioTerminal`] that
 /// opts out via [`ctrl_c_exit`](StdioTerminal::ctrl_c_exit)`= false` is also left
-/// alone, so an app can handle ctrl+c itself.
+/// alone, so a runtime can handle ctrl+c itself.
 ///
 /// The positive match is load-bearing: every SSH client sends a closing ctrl+c,
 /// and that keypress and the session despawn race within a frame. A negative
@@ -495,7 +495,8 @@ mod test {
 		host.messages::<AppExit>().is_empty().xpect_true();
 	}
 
-	/// Minimal app running just [`exit_on_ctrl_c`], plus a ctrl+c from `window`.
+	/// Minimal `App` running just [`exit_on_ctrl_c`], plus a ctrl+c from
+	/// `window`.
 	fn ctrl_c_from(window: impl FnOnce(&mut World) -> Entity) -> App {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)

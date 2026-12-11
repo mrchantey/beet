@@ -14,7 +14,7 @@ use beet_net::prelude::*;
 /// route, so one inside `<Route path="docs">` indexes the docs alone.
 ///
 /// # Errors
-/// Dispatch fails when [`PackageConfig::homepage`] is unset, like every
+/// Dispatch fails when [`RuntimeConfig::homepage`] is unset, like every
 /// absolute-url document (see [`Sitemap`]).
 #[template]
 pub fn SearchIndex() -> impl Bundle {

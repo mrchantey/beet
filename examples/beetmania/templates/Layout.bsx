@@ -1,6 +1,6 @@
 <!--
 The document layout wrapping every route: the site's chrome, its header, nav
-rail and footer, composed on the crate's page shell, `<AppShell>` in its
+rail and footer, composed on the crate's page shell, `<PageShell>` in its
 document flow, which owns only the document itself (the route's head and the
 body's `page` + color-scheme class). The layout middleware transcludes each
 route's body into the `<slot/>` inside `<main>`, and the `nav` links name this
@@ -14,7 +14,7 @@ page's world runs in the tab and its event scripts (`routes/counter.bsx`) run
 on click. A page holding nothing a live world runs, the guides, the recipes
 and the posts, ships no loader at all.
 -->
-<AppShell flow=ShellFlow::Document>
+<PageShell flow=ShellFlow::Document>
 	<Wasm package="/package" server="dom" route="serve" slot="head"/>
 	<Header>
 		<MenuButton slot="leading"/>
@@ -31,4 +31,4 @@ and the posts, ships no loader at all.
 		</main>
 	</div>
 	<Footer/>
-</AppShell>
+</PageShell>

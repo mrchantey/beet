@@ -330,7 +330,7 @@ impl Url {
 	///
 	/// A bare path (`/about`, `next`) is internal; `https://other.example/x` is
 	/// external. The classification a link handler uses to decide whether to
-	/// navigate in-app or leave it.
+	/// navigate in-world or leave it.
 	pub fn is_external(&self) -> bool { self.authority.is_some() }
 
 	/// Set whether the path is rooted.
@@ -390,10 +390,10 @@ impl Url {
 	/// (`/about`, `/blog/post-6`).
 	///
 	/// The link handler keys off this: a link to a served file is handed off /
-	/// opened rather than navigating the in-app router to a path that has no page
-	/// route. An extension is a final `.` with a non-empty alphanumeric stem and
-	/// suffix, so a dotted route segment without a real suffix is not mistaken for
-	/// a file.
+	/// opened rather than navigating the in-world router to a path that has no
+	/// page route. An extension is a final `.` with a non-empty alphanumeric
+	/// stem and suffix, so a dotted route segment without a real suffix is not
+	/// mistaken for a file.
 	pub fn file_extension(&self) -> Option<&str> {
 		self.last_segment()
 			.and_then(|segment| segment.rsplit_once('.'))

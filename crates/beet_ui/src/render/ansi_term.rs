@@ -1,12 +1,13 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
+use beet_net::prelude::*;
 
 /// Renders an entity tree to styled ANSI terminal output via the
 /// [`charcell`](crate::render::charcell) layout engine.
 ///
-/// The tree is painted into an auto-growing [`FlexBuffer`] — block elements
+/// The tree is painted into an auto-growing [`FlexBuffer`]: block elements
 /// stack with a blank-row gap, inline elements flow and wrap at the terminal
-/// width, list bullets / quote bars / rules / image alt text arrive as
+/// width or the request's `--cols` ([`CharcellParams`]), list bullets / quote bars / rules / image alt text arrive as
 /// [`Marker`] generated content, and `<a>`/`<img>` links emit
 /// [OSC-8 hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda).
 ///
@@ -49,27 +50,16 @@ impl AnsiTermRenderer {
 		self
 	}
 
-	/// Paint the tree rooted at `entity` into a [`FlexBuffer`] and return the
-	/// assembled ANSI string (clear + prefix + body).
+	/// Paint the tree rooted at `entity` as wide as `request` asks
+	/// ([`CharcellParams`]) and return the assembled ANSI string (clear +
+	/// prefix + body).
 	fn render_to_string(
 		&self,
 		entity: Entity,
 		world: &mut World,
+		request: &RequestParts,
 	) -> Result<String> {
-		let width = terminal_ext::size().x.max(1);
-		world.entity_mut(entity).insert(FlexBuffer::new(width));
-
-		// styles were resolved when the tree was parsed; re-run the post-parse
-		// pipeline to decorate and paint the freshly-inserted flex buffer. A
-		// no-op when the world has no `CharcellPlugin` (structure stays unstyled).
-		let _ = world.try_run_schedule(PostParseTree);
-
-		let body = world
-			.entity_mut(entity)
-			.take::<FlexBuffer>()
-			.unwrap()
-			.render();
-
+		let body = CharcellParams::paint(world, entity, request)?.render();
 		let mut out = String::new();
 		if self.clear_on_render {
 			out.push_str(escape::CLEAR_ALL);
@@ -88,7 +78,7 @@ impl DocRenderer for AnsiTermRenderer {
 		cx: &mut RenderContext,
 	) -> Result<MediaBytes, RenderError> {
 		cx.check_accepts(&[MediaType::AnsiTerm, MediaType::Text])?;
-		let output = self.render_to_string(cx.entity, cx.world)?;
+		let output = self.render_to_string(cx.entity, cx.world, cx.request)?;
 		MediaBytes::new_string(MediaType::AnsiTerm, output).xok()
 	}
 }
@@ -102,7 +92,6 @@ impl Installer for AnsiTermRenderer {
 #[cfg(feature = "markdown")]
 mod test {
 	use super::*;
-	use beet_net::prelude::*;
 	#[cfg(feature = "scene")]
 	use beet_scene::prelude::*;
 
@@ -287,7 +276,7 @@ mod test {
 	#[beet_core::test]
 	fn unescape_html_entities() {
 		let mut app = App::new();
-		app.add_plugins((TemplatePlugin, DocumentPlugin, CharcellPlugin));
+		app.add_plugins((TemplatePlugin, RecordPlugin, CharcellPlugin));
 		let entity = app.world_mut().spawn_empty().id();
 		let bytes = MediaBytes::new_html("<p>a &amp; b</p>");
 		ParseContext::new(&mut app.world_mut().entity_mut(entity), &bytes)

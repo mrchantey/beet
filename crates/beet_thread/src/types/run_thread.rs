@@ -285,7 +285,7 @@ mod test {
 		}
 	}
 
-	/// Call `entity` as `In -> Outcome` and pump the app until it settles.
+	/// Call `entity` as `In -> Outcome` and pump the `App` until it settles.
 	fn call<In: 'static + Send + Sync + Default>(
 		app: &mut App,
 		entity: Entity,
@@ -317,7 +317,7 @@ mod test {
 	/// duplicate. Regression for the deferred mount: a flush ahead of the entry
 	/// would write the thread it is about to leave for the stored one, growing
 	/// the store to two threads on the second run.
-	// runs a full app twice; the async flushes can exceed the 5s default under
+	// runs a full `App` twice; the async flushes can exceed the 5s default under
 	// parallel test load.
 	#[beet_core::test(timeout_ms = 30000)]
 	async fn reload_continues_without_duplicating() {

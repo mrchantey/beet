@@ -56,12 +56,12 @@ pub struct AtprotoHandleBlock {
 	/// The stage that OWNS these names, ie the one whose deploy may publish
 	/// them.
 	///
-	/// A stack's resources are named `<app>--<stage>--<label>`, but a handle
-	/// record is not: `_atproto.pete.beet.org` is the real name of a real
-	/// identity, and a second stage deploying the same declaration would
-	/// publish a SECOND TXT record at it. Resolvers do not merge those, so the
-	/// handle stops resolving deterministically and the account's name breaks
-	/// for everybody.
+	/// A stack's resources are named `<stack-name>--<stage>--<label>` (ie
+	/// `beetmania--prod--events`), but a handle record is not:
+	/// `_atproto.pete.beet.org` is the real name of a real identity, and a
+	/// second stage deploying the same declaration would publish a SECOND TXT
+	/// record at it. Resolvers do not merge those, so the handle stops
+	/// resolving deterministically and the account's name breaks for everybody.
 	///
 	/// So a stage that is not this one publishes nothing. Empty means no guard,
 	/// which is right for a domain no other stage deploys.
@@ -398,7 +398,7 @@ mod test {
 	/// The first error a render collected.
 	fn render_err(accounts: &[(&str, &str)]) -> String {
 		let (scope, _dir) =
-			render(Stack::new("atproto"), accounts, |block| block);
+			render(Stack::new(stack_name!("atproto")), accounts, |block| block);
 		scope.finish().unwrap_err().to_string()
 	}
 
@@ -407,7 +407,7 @@ mod test {
 	/// record that exists and means nothing.
 	#[beet_core::test]
 	fn a_handle_is_one_txt_record() {
-		records(Stack::new("atproto"), &[
+		records(Stack::new(stack_name!("atproto")), &[
 			("alice.example.com", ALICE),
 			("bob.example.com", BOB),
 		])
@@ -425,7 +425,7 @@ mod test {
 	#[beet_core::test]
 	fn the_apex_handle_is_the_domain() {
 		let rendered = rendered(
-			Stack::new("atproto"),
+			Stack::new(stack_name!("atproto")),
 			&[("example.com", COMPANY), ("pete.example.com", ALICE)],
 			|block| block,
 		);
@@ -454,14 +454,14 @@ mod test {
 		let owned =
 			|block: AtprotoHandleBlock| block.with_dns_stage(StageName::PROD);
 		rendered(
-			Stack::new("atproto").with_stage(StageName::PROD),
+			Stack::new(stack_name!("atproto")).with_stage(StageName::PROD),
 			&accounts,
 			owned,
 		)
 		.len()
 		.xpect_eq(1);
 		rendered(
-			Stack::new("atproto")
+			Stack::new(stack_name!("atproto"))
 				.with_stage(StageName::parse("drill").unwrap()),
 			&accounts,
 			owned,
@@ -494,8 +494,8 @@ mod test {
 	/// rather than a construction test.
 	#[beet_core::test]
 	fn spawns_by_tag() {
-		let mut world = (AsyncPlugin, ScenePlugin, DocumentPlugin, InfraPlugin)
-			.into_world();
+		let mut world =
+			(AsyncPlugin, ScenePlugin, RecordPlugin, InfraPlugin).into_world();
 		BsxParser::spawn(
 			&mut world,
 			&format!(

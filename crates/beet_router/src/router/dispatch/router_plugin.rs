@@ -37,9 +37,9 @@ impl Plugin for RouterPlugin {
 		app.install_types::<(
 			ActionPlugin,
 			AsyncPlugin,
-			// the `PackageConfig` a layout binds through
-			// `$res:PackageConfig.title`: registered and seeded there, so a
-			// routerless app can author one too.
+			// the `RuntimeConfig` a layout binds through
+			// `$res:RuntimeConfig.title`: registered and seeded there, so a
+			// routerless runtime can author one too.
 			BootstrapPlugin,
 		)>()
 		.add_observer(insert_action_path)
@@ -82,7 +82,7 @@ impl Plugin for RouterPlugin {
 		// no_std-core reflect registrations: these types are shared across std
 		// and no_std and reflection works on bare metal, so register them
 		// unconditionally to keep scene-loading reflection available on no_std.
-		// `register_type` initialises the `AppTypeRegistry` if the app has not
+		// `register_type` initialises the `AppTypeRegistry` if the `App` has not
 		// added one, so this is safe without an explicit registry.
 		app.register_type::<InterruptOnRun>()
 			.register_type::<InterruptOnEnd>()
@@ -118,7 +118,7 @@ impl Plugin for RouterPlugin {
 		{
 			// the global palette and the material rule set every layout, help
 			// page and card draws in, installed first so the router's own rules
-			// (the card stack's, the app shell's) extend it and win a tie
+			// (the card stack's, the page shell's) extend it and win a tie
 			app.install_types::<material::MaterialStylePlugin>();
 			app
 				// every beet_net registration: the store types + the store-path
@@ -155,7 +155,7 @@ impl Plugin for RouterPlugin {
 					// per-request route content is built through the template
 					// substrate (`spawn_template`), which needs the template plugins.
 					TemplatePlugin,
-					DocumentPlugin,
+					RecordPlugin,
 					// a page, a layout or an entry instantiating a document
 					SceneStorePlugin,
 				)>()
@@ -177,7 +177,7 @@ impl Plugin for RouterPlugin {
 				// `$entity:PageRoot/DocMeta.title`
 				.register_type::<DocMeta>()
 				// the no-code render-diagnostics config, patchable from markup
-				// like `PackageConfig`, eg `<RenderDiagnostics unknown_class="Off"/>`
+				// like `RuntimeConfig`, eg `<RenderDiagnostics unknown_class="Off"/>`
 				.register_type::<RenderDiagnostics>()
 				// the no-code site surface: markup-resolved router components
 				// (a `Layout` spread) and the by-name
@@ -202,11 +202,11 @@ impl Plugin for RouterPlugin {
 					// rendered from the page's own `DocMeta`
 					ArticleHeader,
 					YouTubeEmbed,
-					// the page shell a layout wraps its pages in, an app's as it
-					// stands (`<Router {Layout(Template("AppShell"))}>`) and a
+					// the page shell a layout wraps its pages in, a tool's as it
+					// stands (`<Router {Layout(Template("PageShell"))}>`) and a
 					// site's under its own chrome
-					// (`<AppShell flow=ShellFlow::Document>`)
-					AppShell,
+					// (`<PageShell flow=ShellFlow::Document>`)
+					PageShell,
 					// the machine-readable faces of a site, each an opt-in static
 					// route scoped by where it is declared
 					Robots,
@@ -298,14 +298,14 @@ impl Plugin for RouterPlugin {
 			// the channel between a server and its clients
 			#[cfg(feature = "client_io")]
 			app.install_types::<ClientIoPlugin>();
-			// the site widgets' own rules (the app shell's scroll region, the
+			// the site widgets' own rules (the page shell's scroll region, the
 			// index heading link), extending the global entity's rule set the way
 			// the card-stack rules do, so they compose with the material set and
 			// override the bare tag rules on a tie.
 			app.world_mut()
 				.global_mut()
 				.get_or_init::<RuleSet>()
-				.extend_rules(app_shell_rules())
+				.extend_rules(page_shell_rules())
 				.extend_rules(route_index_rules());
 			// the browser's server, declarable beside the others
 			// (`<CallOnReady {(HttpServer, TuiServer, DomServer, ..)}>`) on every
@@ -314,7 +314,7 @@ impl Plugin for RouterPlugin {
 			app.register_type::<DomServer>();
 			// the live-TUI server, declarable in a router markup spread
 			// (`<Router {(TuiServer, ..)}>`); its `on_add` hook boots the
-			// terminal app when the start walk selects `tui`.
+			// terminal surface when the start walk selects `tui`.
 			#[cfg(feature = "tui")]
 			app.register_type::<TuiServer>().install((
 				SubtreeParams::declare_on::<

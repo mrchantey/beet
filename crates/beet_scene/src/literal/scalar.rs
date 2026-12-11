@@ -107,7 +107,7 @@ pub(super) fn scalar_to_reflect(
 	// coercing has no way to become one: the `String` fallthrough below would
 	// miss in `from_reflect` and leave the target's DEFAULT in place, so the
 	// authoring mistake would read as a working declaration. Naming the type is
-	// also what keeps registration honest: an app whose registry names no
+	// also what keeps registration honest: a runtime whose registry names no
 	// parser for the type fails here rather than silently defaulting the field.
 	if let (Value::Str(string), Some(info)) = (value, field_info)
 		&& matches!(

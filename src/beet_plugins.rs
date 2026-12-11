@@ -1,7 +1,7 @@
 use crate::prelude::*;
 use bevy::app::PluginGroupBuilder;
 
-/// The default plugin set for a *Beet* application, the trusted way to get sensible
+/// The default plugin set for a beet runtime, the trusted way to get sensible
 /// defaults. It selects the runner (a real winit window with the `winit` feature,
 /// the winit-less browser render runner on wasm, else the headless 30Hz
 /// [`WakeRunnerPlugin`]), installs beet's tracing [`LogPlugin`] and the async/exit runtime, and
@@ -220,10 +220,10 @@ fn headless_render_runner() -> PluginGroupBuilder {
 /// awaited wasm `start`), while the schedule loop alone would strip the render
 /// stack the compiled features expect. So: the full render/asset
 /// `DefaultPlugins` minus `WinitPlugin`, driven by the awaited `run_async` loop
-/// like every wasm beet app.
+/// like every wasm beet runtime.
 ///
-/// GPU through WebGPU when the host granted an adapter — the wasm entry awaits
-/// [`js_runtime::probe_webgpu`] once before building the app, and this reads
+/// GPU through WebGPU when the host granted an adapter: the wasm entry awaits
+/// [`js_runtime::probe_webgpu`] once before building the `App`, and this reads
 /// the cached answer. Otherwise GPU-less like [`headless_render_runner`]:
 /// WebGL2 can never back this boot, since its adapter only exists on a
 /// canvas-backed surface and beet boots windowless. On the WebGPU boot a
@@ -282,7 +282,7 @@ fn asset_plugin() -> AssetPlugin {
 	}
 }
 
-/// The configured bevy `DefaultPlugins` for a windowed beet app: skip asset meta
+/// The configured bevy `DefaultPlugins` for a windowed beet runtime: skip asset meta
 /// lookups (beet sites ship no `.meta` sidecars) and disable bevy's `LogPlugin` so
 /// beet's tracing one replaces it.
 ///
@@ -369,7 +369,7 @@ fn release_error_handler(error: BevyError, cx: bevy::ecs::error::ErrorContext) {
 #[cfg(any(feature = "router", feature = "router_render"))]
 fn router_plugin(app: &mut App) {
 	app.install_types::<(
-		DocumentPlugin,
+		RecordPlugin,
 		RouterPlugin,
 		ServerPlugin,
 		NavigatorPlugin,

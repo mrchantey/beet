@@ -372,13 +372,13 @@ mod test {
 	) -> String {
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
 			.into_world();
 		// the site identity `Header` reads; the live pipeline seeds it
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = world.spawn_template(template).unwrap().id();
 		world.entity_mut(root).insert(FlexBuffer::new(width));
 		world.run_schedule(beet_core::prelude::PostParseTree);
@@ -401,7 +401,7 @@ mod test {
 	fn render_sidebar_cells(width: u32, nodes: Vec<SidebarNode>) -> FlexBuffer {
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -493,7 +493,7 @@ mod test {
 	#[beet_core::test]
 	fn seeds_sidebar_across_breakpoint() {
 		use bevy::math::UVec2;
-		let mut world = (TemplatePlugin, DocumentPlugin).into_world();
+		let mut world = (TemplatePlugin, RecordPlugin).into_world();
 		let system = world.register_system(sync_sidebar_breakpoint);
 		let surface = world
 			.spawn((
@@ -568,7 +568,7 @@ mod test {
 		let width = 40u32;
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -741,7 +741,7 @@ mod test {
 	) -> Option<bevy::prelude::Color> {
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)
@@ -798,7 +798,7 @@ mod test {
 	) -> (Option<bevy::prelude::Color>, Option<bevy::prelude::Color>) {
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)

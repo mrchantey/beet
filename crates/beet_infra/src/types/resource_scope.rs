@@ -349,7 +349,7 @@ impl RenderScope {
 		let (deployment, dir) = Deployment::default_local();
 		let mut world = InfraPlugin.into_world();
 		world.insert_resource(deployment);
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let root = world.spawn(stack).with_children(func).id();
 		let scope = Self::render(&mut world, root).unwrap();
 		(scope, dir)

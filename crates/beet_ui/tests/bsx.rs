@@ -42,7 +42,7 @@ fn spawn_bsx_under(
 	entity.id()
 }
 
-/// The [`world`] app activating instances, with the package `documents`
+/// The [`world`] activating instances, with the package `documents`
 /// compile to linked on an entity its instances bind through.
 async fn package(documents: &[(&str, &str)]) -> (World, Entity) {
 	let mut app = world_ext::ui_app();
@@ -227,14 +227,14 @@ fn enum_literal_infers_variant() {
 		});
 }
 
-// ---- $doc bindings -----------------------------------------------------------
+// ---- $record bindings -----------------------------------------------------------
 
 #[beet_core::test]
 fn field_ref_binds_document() {
 	let mut world = world();
-	let doc = world.spawn(Document::new(value!({ "count": 7 }))).id();
+	let doc = world.spawn(Record::inline(value!({ "count": 7 }))).id();
 	let root =
-		spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count}</span>");
+		spawn_bsx_under(&mut world, Some(doc), "<span>{$record:count}</span>");
 	world.update_local();
 	// the text child holds a FieldRef bound to `count`, synced to 7.
 	let text = world.entity(root).get::<Children>().unwrap()[0];
@@ -251,16 +251,19 @@ fn field_ref_binds_document() {
 #[beet_core::test]
 fn field_ref_init_seeds_when_missing() {
 	let mut world = world();
-	let doc = world.spawn(Document::new(value!({}))).id();
-	let _root =
-		spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count=5}</span>");
+	let doc = world.spawn(Record::inline(value!({}))).id();
+	let _root = spawn_bsx_under(
+		&mut world,
+		Some(doc),
+		"<span>{$record:count=5}</span>",
+	);
 	world.update_local();
 	world.update_local();
 	world
 		.entity(doc)
-		.get::<Document>()
+		.get::<Record>()
 		.unwrap()
-		.get_field::<i64>(&[FieldSegment::key("count")])
+		.read_field::<i64>(&[FieldSegment::key("count")])
 		.unwrap()
 		.xpect_eq(5);
 }
@@ -482,15 +485,15 @@ fn qualified_transform_tag_disambiguates() {
 fn scope_prefixes_descendant_fields() {
 	let mut world = world();
 	let doc = world
-		.spawn(Document::new(value!({ "user": { "name": "Alice" } })))
+		.spawn(Record::inline(value!({ "user": { "name": "Alice" } })))
 		.id();
 	let root = spawn_bsx_under(
 		&mut world,
 		Some(doc),
-		"<div bx:scope=\"user\"><span>{$doc:name}</span></div>",
+		"<div bx:scope=\"user\"><span>{$record:name}</span></div>",
 	);
 	world.update_local();
-	world.entity(root).contains::<DocumentScope>().xpect_true();
+	world.entity(root).contains::<FieldScope>().xpect_true();
 	let span = world.entity(root).get::<Children>().unwrap()[0];
 	let text = world.entity(span).get::<Children>().unwrap()[0];
 	world
@@ -508,7 +511,7 @@ fn scope_prefixes_descendant_fields() {
 fn reactive_children_per_item() {
 	let mut world = world();
 	let doc = world
-		.spawn(Document::new(value!({ "items": ["a", "b", "c"] })))
+		.spawn(Record::inline(value!({ "items": ["a", "b", "c"] })))
 		.id();
 	let list = spawn_bsx_under(
 		&mut world,
@@ -549,7 +552,7 @@ fn reactive_children_survive_a_save_and_a_reload() {
 	};
 	let mut world = world();
 	let doc = world
-		.spawn(Document::new(value!({ "items": ["a", "b"] })))
+		.spawn(Record::inline(value!({ "items": ["a", "b"] })))
 		.id();
 	let list = spawn_bsx_under(
 		&mut world,
@@ -573,7 +576,7 @@ fn reactive_children_survive_a_save_and_a_reload() {
 
 	let mut world = self::world();
 	let doc = world
-		.spawn(Document::new(value!({ "items": ["a", "b", "c"] })))
+		.spawn(Record::inline(value!({ "items": ["a", "b", "c"] })))
 		.id();
 	let list = TemplateLoader::new(&mut world)
 		.with_entity(doc)
@@ -600,12 +603,12 @@ fn reactive_rows(world: &World, list: Entity) -> Vec<Entity> {
 #[beet_core::test]
 fn a_keyed_list_reuses_its_rows_authored_or_sugared() {
 	for markup in [
-		r#"<ul {(ReactiveChildren{key:"name"}, $doc:entries)}><template><li>{$doc:name}</li></template></ul>"#,
-		r#"<ul bx:for="entries" bx:key="name"><li>{$doc:name}</li></ul>"#,
+		r#"<ul {(ReactiveChildren{key:"name"}, $record:entries)}><template><li>{$record:name}</li></template></ul>"#,
+		r#"<ul bx:for="entries" bx:key="name"><li>{$record:name}</li></ul>"#,
 	] {
 		let mut world = world();
 		let doc = world
-			.spawn(Document::new(value!({
+			.spawn(Record::inline(value!({
 				"entries": [{ "name": "ada" }, { "name": "bob" }]
 			})))
 			.id();
@@ -615,9 +618,9 @@ fn a_keyed_list_reuses_its_rows_authored_or_sugared() {
 		before.len().xpect_eq(2);
 		world
 			.entity_mut(doc)
-			.get_mut::<Document>()
+			.get_mut::<Record>()
 			.unwrap()
-			.0
+			.value
 			.get_mut("entries")
 			.unwrap()
 			.as_list_mut()
@@ -702,7 +705,7 @@ async fn props_bind_every_source() {
 	});
 	world
 		.entity_mut(package)
-		.insert(Document::new(value!({ "name": "Alice" })));
+		.insert(Record::inline(value!({ "name": "Alice" })));
 	let render = async |world: &mut World, source: &str| {
 		let root = spawn_in(world, package, source).await;
 		(root, render_html(world, root))
@@ -733,11 +736,11 @@ async fn props_bind_every_source() {
 	render_html(&mut world, root).xpect_contains("<section>9</section>");
 	let (root, html) = render(
 		&mut world,
-		r#"<Instance document="Card" props={{title:$doc:name}}/>"#,
+		r#"<Instance document="Card" props={{title:$record:name}}/>"#,
 	)
 	.await;
 	html.xpect_contains("<section>Alice</section>");
-	world.get_mut::<Document>(package).unwrap().0 = value!({ "name": "Bob" });
+	world.get_mut::<Record>(package).unwrap().value = value!({ "name": "Bob" });
 	for _ in 0..3 {
 		world.update_local();
 	}
@@ -745,17 +748,17 @@ async fn props_bind_every_source() {
 }
 
 /// A prop never shadows the document a body binding reads, the instance being
-/// no user document.
+/// no record.
 #[beet_core::test]
 async fn a_document_binding_skips_the_props() {
 	let (mut world, package) = package(&[(
 		"Card.bsx",
-		r#"<StringField name="name"/><section>{$doc:name}</section>"#,
+		r#"<StringField name="name"/><section>{$record:name}</section>"#,
 	)])
 	.await;
 	world
 		.entity_mut(package)
-		.insert(Document::new(value!({ "name": "Alice" })));
+		.insert(Record::inline(value!({ "name": "Alice" })));
 	let root = spawn_in(
 		&mut world,
 		package,
@@ -813,7 +816,7 @@ async fn click(world: &mut World, entity: Entity) {
 #[beet_core::test]
 async fn click_runs_its_script() {
 	let mut world = world();
-	let doc = world.spawn(Document::new(value!({ "count": 0 }))).id();
+	let doc = world.spawn(Record::inline(value!({ "count": 0 }))).id();
 	let button = spawn_bsx_under(
 		&mut world,
 		Some(doc),
@@ -826,9 +829,9 @@ async fn click_runs_its_script() {
 	click(&mut world, button).await;
 	world
 		.entity(doc)
-		.get::<Document>()
+		.get::<Record>()
 		.unwrap()
-		.get_field::<i64>(&[FieldSegment::key("count")])
+		.read_field::<i64>(&[FieldSegment::key("count")])
 		.unwrap()
 		.xpect_eq(1);
 }
@@ -845,15 +848,15 @@ async fn scoped_counter_page() {
 	let mut world = world();
 	let root = spawn_bsx(
 		&mut world,
-		r#"<article bx:scope="counter"><p>clicked {$doc:count=0} times</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
+		r#"<article bx:scope="counter"><p>clicked {$record:count=0} times</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
 	);
 	// settle the init -> document chain
 	world.update_local();
 	world.update_local();
 
 	// the scoped init created the nested field, preserving the init value
-	let (_, doc) = world.query::<(Entity, &Document)>().single(&world).unwrap();
-	doc.get_field::<u64>(&[
+	let (_, doc) = world.query::<(Entity, &Record)>().single(&world).unwrap();
+	doc.read_field::<u64>(&[
 		FieldSegment::key("counter"),
 		FieldSegment::key("count"),
 	])
@@ -882,16 +885,12 @@ async fn scoped_counter_page() {
 	world.update_local();
 
 	// the scoped field incremented, and the display binding refreshes to match
-	let doc = world
-		.query::<(Entity, &Document)>()
-		.single(&world)
-		.unwrap()
-		.0;
+	let doc = world.query::<(Entity, &Record)>().single(&world).unwrap().0;
 	world
 		.entity(doc)
-		.get::<Document>()
+		.get::<Record>()
 		.unwrap()
-		.get_field::<i64>(&[
+		.read_field::<i64>(&[
 			FieldSegment::key("counter"),
 			FieldSegment::key("count"),
 		])
@@ -907,7 +906,7 @@ async fn scoped_counter_page() {
 #[cfg(all(feature = "tui", feature = "scripting"))]
 const COUNTER_BSX: &str = r#"<article bx:scope="counter">
 	<Instance document="widgets/Card.bsx" props={{title:"Counter"}}>
-		<p>You have clicked {$doc:count=0} times.</p>
+		<p>You have clicked {$record:count=0} times.</p>
 		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
 		<button bx:onclick="target.with_field('count', count => count - 1)">Less</button>
 	</Instance>
@@ -956,7 +955,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 		.parse()
 		.unwrap();
 
-	// step until the scoped `$doc:count=0` init reaches the rendered frame.
+	// step until the scoped `$record:count=0` init reaches the rendered frame.
 	let frame = step_until(&mut app, host, "clicked 0 times").await;
 	frame.xpect_contains("Counter");
 
@@ -1056,16 +1055,16 @@ fn read_i64(world: &World, entity: Entity) -> i64 {
 #[beet_core::test]
 fn binding_doc_text() {
 	let mut world = world();
-	let doc = world.spawn(Document::new(value!({ "count": 7 }))).id();
+	let doc = world.spawn(Record::inline(value!({ "count": 7 }))).id();
 	let root =
-		spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count}</span>");
+		spawn_bsx_under(&mut world, Some(doc), "<span>{$record:count}</span>");
 	world.update_local();
 	let text = world.entity(root).get::<Children>().unwrap()[0];
 	world.entity(text).contains::<FieldRef>().xpect_true();
 	read_i64(&world, text).xpect_eq(7);
 
 	// reactive: a document change reaches the text
-	world.entity_mut(doc).get_mut::<Document>().unwrap().0 =
+	world.entity_mut(doc).get_mut::<Record>().unwrap().value =
 		value!({ "count": 8 });
 	world.update_local();
 	read_i64(&world, text).xpect_eq(8);
@@ -1074,15 +1073,15 @@ fn binding_doc_text() {
 #[beet_core::test]
 fn binding_doc_init_seeds_when_missing() {
 	let mut world = world();
-	let doc = world.spawn(Document::new(value!({}))).id();
-	spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count=5}</span>");
+	let doc = world.spawn(Record::inline(value!({}))).id();
+	spawn_bsx_under(&mut world, Some(doc), "<span>{$record:count=5}</span>");
 	world.update_local();
 	world.update_local();
 	world
 		.entity(doc)
-		.get::<Document>()
+		.get::<Record>()
 		.unwrap()
-		.get_field::<i64>(&[FieldSegment::key("count")])
+		.read_field::<i64>(&[FieldSegment::key("count")])
 		.unwrap()
 		.xpect_eq(5);
 }
@@ -1090,9 +1089,9 @@ fn binding_doc_init_seeds_when_missing() {
 #[beet_core::test]
 fn binding_doc_attribute_lowers_field_ref() {
 	let mut world = world();
-	let doc = world.spawn(Document::new(value!({ "name": "Ada" }))).id();
+	let doc = world.spawn(Record::inline(value!({ "name": "Ada" }))).id();
 	let root =
-		spawn_bsx_under(&mut world, Some(doc), "<input value=$doc:name/>");
+		spawn_bsx_under(&mut world, Some(doc), "<input value=$record:name/>");
 	// the attribute entity carries the FieldRef, exactly the `#` lowering
 	let attr = world
 		.entity(root)
@@ -1198,7 +1197,7 @@ fn resource_tag_children_error() {
 fn resource_tag_binding_attr_error() {
 	let mut world = world();
 	register::<SiteMeta>(&mut world);
-	build_error(&mut world, "<SiteMeta title=$doc:name/>")
+	build_error(&mut world, "<SiteMeta title=$record:name/>")
 		.xpect_contains("cannot declare a resource field");
 }
 
@@ -1332,9 +1331,9 @@ fn binding_comp_router_lazy() {
 fn component_tag_binding_doc() {
 	let mut world = world();
 	register::<Dial>(&mut world);
-	let doc = world.spawn(Document::new(value!({ "level": 7i64 }))).id();
+	let doc = world.spawn(Record::inline(value!({ "level": 7i64 }))).id();
 	let slider =
-		spawn_bsx_under(&mut world, Some(doc), "<Dial value=$doc:level/>");
+		spawn_bsx_under(&mut world, Some(doc), "<Dial value=$record:level/>");
 	world.update_local();
 	world.update_local();
 	world
@@ -1350,9 +1349,9 @@ fn component_tag_binding_doc() {
 	world.update_local();
 	world
 		.entity(doc)
-		.get::<Document>()
+		.get::<Record>()
 		.unwrap()
-		.get_field::<i64>(&[FieldSegment::key("level")])
+		.read_field::<i64>(&[FieldSegment::key("level")])
 		.unwrap()
 		.xpect_eq(42);
 }

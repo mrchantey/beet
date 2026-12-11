@@ -19,13 +19,13 @@ use beet_ui::prelude::SurfaceQuery;
 use beet_ui::prelude::TerminalConfig;
 use bevy::math::UVec2;
 
-/// An app with the live-TUI render stack, the thread plugins and their ui.
+/// An `App` with the live-TUI render stack, the thread plugins and their ui.
 pub(crate) fn render_app() -> App {
 	let mut app = App::new();
 	app.add_plugins((
 		MinimalPlugins,
 		TemplatePlugin,
-		DocumentPlugin,
+		RecordPlugin,
 		CharcellPlugin,
 		RealtimeParsePlugin,
 		PageHostPlugin,
@@ -116,7 +116,7 @@ pub(crate) fn surface_frame(app: &mut App, surface: Entity) -> String {
 		.unwrap_or_default()
 }
 
-/// Drive the app until `surface`'s frame contains `needle`, returning it.
+/// Drive the `App` until `surface`'s frame contains `needle`, returning it.
 pub(crate) fn drive_until(
 	app: &mut App,
 	surface: Entity,
@@ -134,7 +134,7 @@ pub(crate) fn drive_until(
 	);
 }
 
-/// Navigate `surface` to `url`, driving the app until the navigation lands,
+/// Navigate `surface` to `url`, driving the `App` until the navigation lands,
 /// so the next frame renders the new page.
 ///
 /// [`Navigator::navigate_to`] is async, and [`drive_until`] cannot be the wait:
@@ -151,7 +151,7 @@ pub(crate) async fn navigate(app: &mut App, surface: Entity, url: &str) {
 		.unwrap();
 }
 
-/// Reload the page `surface` shows, driving the app until it lands.
+/// Reload the page `surface` shows, driving the `App` until it lands.
 pub(crate) async fn reload(app: &mut App, surface: Entity) {
 	app.world_mut()
 		.entity_mut(surface)
@@ -161,7 +161,7 @@ pub(crate) async fn reload(app: &mut App, surface: Entity) {
 }
 
 /// Open a surface onto `router` at `url`, as [`open_surface`], driving the
-/// app until its first page is bound ([`PageHost::bound_page`]), panicking
+/// `App` until its first page is bound ([`PageHost::bound_page`]), panicking
 /// with the [`NavigationError`] of a page that failed to load.
 pub(crate) async fn open_page(
 	app: &mut App,
@@ -205,13 +205,13 @@ pub(crate) fn submit_on(app: &mut App, form: Entity, text: &str) {
 }
 
 /// A router serving `page` as its one persistent route, wrapped in the
-/// [`AppShell`], the shape every thread example declares. `page` is the
+/// [`PageShell`], the shape every thread example declares. `page` is the
 /// route's `children!` bundle, so its members are the page's own top-level
 /// nodes (a view and a composer, as siblings), never nested under a wrapper.
 /// Returns the router entity, which surfaces browse.
 pub(crate) fn spawn_router(app: &mut App, page: impl Bundle) -> Entity {
 	app.world_mut()
-		.spawn((Router, Layout::of::<AppShell>(), children![(
+		.spawn((Router, Layout::of::<PageShell>(), children![(
 			route::new("", FixedPage),
 			page
 		)]))

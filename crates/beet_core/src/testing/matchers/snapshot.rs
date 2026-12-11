@@ -26,7 +26,11 @@
 //! # Storage
 //!
 //! Snapshots are stored in `.beet/snapshots/<source_file>/<index>.snap`,
-//! where index is the position of the snapshot call in the source file.
+//! where index is the position of the snapshot call in the source file, or
+//! `<name>.snap` for one named ([`MatcherSnapshot::xpect_snapshot_as`]), so a
+//! sweep snapshots each of many values from one call. A snapshot directory
+//! whose source file is gone is an orphan ([`Snapshots::orphans`]), which the
+//! workspace's own suite fails.
 
 use crate::prelude::*;
 use core::panic::Location;
@@ -79,6 +83,73 @@ where
 			}
 		}
 		self
+	}
+
+	/// Compares the value to the snapshot `name`, ie `pages/recipes/borscht`,
+	/// saving it if the `--snap` flag is used, so a sweep snapshots each of
+	/// many values from one call.
+	///
+	/// # Panics
+	///
+	/// As [`xpect_snapshot`](MatcherSnapshot::xpect_snapshot) does, and where
+	/// no snapshot `name` is saved.
+	#[track_caller]
+	fn xpect_snapshot_as(&self, name: &str) -> &Self {
+		let received = self.to_comp_string();
+		match parse_named_snapshot(&received, Location::caller(), name) {
+			Ok(Some(expected)) => {
+				panic_ext::assert_diff(&expected, received.into_maybe_not());
+			}
+			Ok(None) => {}
+			Err(err) => {
+				panic_ext::panic_str(err.to_string());
+			}
+		}
+		self
+	}
+}
+
+/// The workspace's snapshots, `.beet/snapshots/`, as a whole.
+pub struct Snapshots;
+
+impl Snapshots {
+	/// The directory every snapshot of `root` is kept under.
+	const DIR: &str = ".beet/snapshots";
+
+	/// Each source path under `root` that snapshots are kept for but that no
+	/// longer exists, ie a test file deleted or moved, sorted: the source of
+	/// a snapshot is the leading segments of its path down to the first
+	/// naming a file, `crates/foo/src/lib.rs` of
+	/// `crates/foo/src/lib.rs/1.snap`.
+	///
+	/// ## Errors
+	/// Errors where the snapshot directory does not read.
+	pub fn orphans(root: &AbsPath) -> Result<Vec<String>> {
+		let dir = root.join(Self::DIR);
+		if !fs_ext::exists(&dir)? {
+			return Ok(Vec::new());
+		}
+		ReadDir::files_recursive(&dir)?
+			.into_iter()
+			.filter_map(|file| {
+				let relative = file.strip_prefix(&dir).ok()?;
+				let segments = relative
+					.iter()
+					.map(|segment| segment.to_string_lossy().to_string())
+					.collect::<Vec<_>>();
+				// the snapshot file itself never names the source
+				let end = segments[..segments.len().saturating_sub(1)]
+					.iter()
+					.position(|segment| segment.contains('.'))?;
+				segments[..=end].join("/").xsome()
+			})
+			.collect::<BTreeSet<_>>()
+			.into_iter()
+			.filter(|source| {
+				!fs_ext::exists(root.join(source)).unwrap_or(false)
+			})
+			.collect::<Vec<_>>()
+			.xok()
 	}
 }
 
@@ -314,6 +385,40 @@ fn parse_snapshot(
 	}
 }
 
+/// As [`parse_snapshot`], for the snapshot `name` of the caller's file.
+fn parse_named_snapshot(
+	received: &str,
+	caller_loc: &Location,
+	name: &str,
+) -> Result<Option<String>> {
+	let file_path = WsPath::new(caller_loc.file())?;
+	let snap_file =
+		SnapMap::snapshot_path(&file_path).join(format!("{name}.snap"));
+	match SnapMode::parse() {
+		SnapMode::Save => {
+			fs_ext::write(&snap_file, received)?;
+			crate::cross_log!("Snapshot saved: {snap_file}");
+			Ok(None)
+		}
+		SnapMode::Show => {
+			crate::cross_log!(
+				"Snapshot:\n{}",
+				fs_ext::read_to_string(&snap_file)?
+			);
+			Ok(None)
+		}
+		SnapMode::Test => fs_ext::read_to_string(&snap_file)
+			.map_err(|_| {
+				bevyhow!(
+					"no snapshot `{name}` of {file_path} at {snap_file}: run \
+					 `cargo test -- --snap` to save it"
+				)
+			})?
+			.xsome()
+			.xok(),
+	}
+}
+
 /// Trait for types that can be converted to strings for snapshot comparison.
 pub(crate) trait StringComp<M> {
 	/// Converts this value to a string for comparison.
@@ -419,6 +524,33 @@ mod test {
 		"first".xpect_snapshot();
 		"second".xpect_snapshot();
 		"third".xpect_snapshot();
+	}
+
+	/// A snapshot directory whose source is gone is an orphan, and one whose
+	/// source stands is not.
+	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
+	#[crate::test]
+	fn flags_a_snapshot_whose_source_is_gone() {
+		let root = TempDir::new_ws().unwrap();
+		for file in [
+			".beet/snapshots/src/gone.rs/1.snap",
+			".beet/snapshots/src/gone.rs/pages/index.snap",
+			".beet/snapshots/src/here.rs/1.snap",
+			"src/here.rs",
+		] {
+			fs_ext::write(root.path().join(file), "").unwrap();
+		}
+		Snapshots::orphans(root.path())
+			.unwrap()
+			.xpect_eq(vec!["src/gone.rs".to_string()]);
+	}
+
+	/// No snapshot in the workspace outlives its source.
+	#[crate::test]
+	fn no_snapshot_outlives_its_source() {
+		Snapshots::orphans(&AbsPath::workspace_root())
+			.unwrap()
+			.xpect_empty();
 	}
 
 	#[cfg(feature = "tokens")]

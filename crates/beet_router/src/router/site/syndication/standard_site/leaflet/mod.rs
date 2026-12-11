@@ -49,9 +49,9 @@
 //!
 //! A record is read far from the site, so every link is absolute: a relative
 //! `href` or `src` resolves against the page's url, the site's homepage
-//! ([`PackageConfig::absolute_url`]) over the path of the request the render
+//! ([`RuntimeConfig::absolute_url`]) over the path of the request the render
 //! answers. A relative link with no homepage declared is an error naming
-//! `PackageConfig.homepage`, as the sitemap and the feeds refuse one.
+//! `RuntimeConfig.homepage`, as the sitemap and the feeds refuse one.
 //!
 //! # What degrades, and to what
 //!

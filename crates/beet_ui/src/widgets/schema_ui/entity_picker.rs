@@ -46,7 +46,7 @@ pub(super) fn entity_field(
 	// the holder binds the whole document, since the candidates are every
 	// entity the scene holds, not the field
 	let scene_field = FieldRef {
-		document: field.document.clone(),
+		record: field.record.clone(),
 		field_path: FieldPath::default(),
 		on_missing: default(),
 	};
@@ -146,7 +146,7 @@ impl EntityPicker {
 		&self,
 		entity: Entity,
 		value: &Value,
-		docs: &mut DocumentQuery,
+		docs: &mut RecordQuery,
 	) -> Result {
 		let Some(key) = EntityKey::of_reference(value) else {
 			return OK;
@@ -172,7 +172,7 @@ impl EntityPicker {
 /// showing the pick.
 pub(in crate::widgets) fn follow_picked_entity(
 	mut pickers: Query<(Entity, &EntityPicker, &mut Value), Without<WriteHeld>>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 ) {
 	for (entity, picker, mut value) in pickers.iter_mut() {
 		let Some(key) = docs
@@ -195,7 +195,7 @@ pub(in crate::widgets) fn write_picked_entity(
 		(Entity, &EntityPicker, &Value, Option<&WritePolicy>),
 		(Changed<Value>, Without<WriteHeld>),
 	>,
-	mut docs: DocumentQuery,
+	mut docs: RecordQuery,
 ) -> Result {
 	for (entity, picker, value, policy) in pickers.iter() {
 		if policy == Some(&WritePolicy::Action) {
@@ -229,14 +229,12 @@ mod test {
 
 	/// Point entity `key`'s `ChildOf` at `parent` from outside the picker.
 	fn reparent(world: &mut World, root: Entity, key: u32, parent: u32) {
-		SceneEntities::of_mut(&mut world.get_mut::<Document>(root).unwrap().0)
-			.unwrap()
-			.insert_component(
-				key,
-				&CHILD_OF,
-				EntityKey::from(parent).reference(),
-			)
-			.unwrap();
+		SceneEntities::of_mut(
+			&mut world.get_mut::<Record>(root).unwrap().value,
+		)
+		.unwrap()
+		.insert_component(key, &CHILD_OF, EntityKey::from(parent).reference())
+		.unwrap();
 	}
 
 	/// A form over entity `2`'s `ChildOf`, the reparent control.
@@ -255,7 +253,7 @@ mod test {
 			})
 			.unwrap()
 			.id();
-		world.entity_mut(root).insert(Document::new(scene()));
+		world.entity_mut(root).insert(Record::inline(scene()));
 		test_ext::settle_world(&mut world);
 		(world, root)
 	}
@@ -311,9 +309,11 @@ mod test {
 	#[beet_core::test]
 	fn follows_the_document() {
 		let (mut world, root) = build();
-		SceneEntities::of_mut(&mut world.get_mut::<Document>(root).unwrap().0)
-			.unwrap()
-			.insert_entity(3, Map::new([(NAME, "c")]));
+		SceneEntities::of_mut(
+			&mut world.get_mut::<Record>(root).unwrap().value,
+		)
+		.unwrap()
+		.insert_entity(3, Map::new([(NAME, "c")]));
 		reparent(&mut world, root, 2, 1);
 		test_ext::settle_world(&mut world);
 		test_ext::render_world(&mut world, root)

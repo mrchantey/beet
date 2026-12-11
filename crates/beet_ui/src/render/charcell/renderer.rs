@@ -115,7 +115,7 @@ mod tests {
 
 	#[beet_core::test]
 	fn non_visual_tags_skipped_with_material() {
-		// a Rust app composing CharcellPlugin (which brings StylePlugin) plus
+		// a Rust runtime composing CharcellPlugin (which brings StylePlugin) plus
 		// MaterialStylePlugin, whose rule set replaces the one StylePlugin seeds.
 		// The user-agent `non_visual_rule` must survive that replace so
 		// <head>/<style> resolve to display:none and never paint into the terminal.

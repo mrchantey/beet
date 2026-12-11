@@ -53,7 +53,7 @@ pub struct TickSet;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
 pub struct PostTickSet;
 
-/// Plugins used for most beet spatial apps.
+/// The spatial action plugins, added by a runtime that moves things.
 #[derive(Default, Clone)]
 pub struct BeetSpatialPlugins;
 

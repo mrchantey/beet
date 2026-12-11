@@ -2761,12 +2761,12 @@ mod test {
 		match themed {
 			true => (
 				TemplatePlugin,
-				DocumentPlugin,
+				RecordPlugin,
 				OoxmlPlugin,
 				MaterialStylePlugin,
 			)
 				.into_world(),
-			false => (TemplatePlugin, DocumentPlugin, OoxmlPlugin).into_world(),
+			false => (TemplatePlugin, RecordPlugin, OoxmlPlugin).into_world(),
 		}
 	}
 

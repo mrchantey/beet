@@ -117,7 +117,7 @@ mod test {
 	#[beet_core::test]
 	fn declares_the_package_store() {
 		let mut world = InfraPlugin.into_world();
-		world.init_resource::<PackageConfig>();
+		world.init_resource::<RuntimeConfig>();
 		let block = world
 			.spawn(
 				CloudflareWorkerBlock::new("hello")

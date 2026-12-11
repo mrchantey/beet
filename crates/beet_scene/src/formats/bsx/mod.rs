@@ -64,18 +64,26 @@
 //!
 //! ```text
 //! entity  = "$entity" ":" name         the entity, ie {GoTo($entity:state2)}
-//! binding = "$doc"  ":" field init?    | "$prop" ":" field
-//!         | "$doc"  | "$prop"            the whole value
+//! binding = "$record" ":" field init?  | "$prop" ":" field
+//!         | "$record" | "$prop"          the whole value
 //!         | "$res"  ":" component [ "." field ]
 //!         | "$entity" ":" [ name "/" ] component [ "." field ]
 //!         | "$entity" ":" [ name "/" ] "@" attribute
 //! component = the type as markup names it, ie Slider, or its def id, ie org.beet.ui#theme
 //! field     = a field path, eg count, user.name or rows.[0].name
-//! init      = "=" literal             doc only, eg {$doc:count=0}
+//! init      = "=" literal             record only, eg {$record:count=0}
 //! ```
 //!
-//! - `$doc:` the nearest ancestor user [`Document`], a [`FieldRef`]; the `=init`
-//!   initializes a missing field
+//! - `$record:` the nearest [`Record`], a [`FieldRef`], the `=init` the
+//!   field's default. With none in reach it is an inline record on the root
+//!   of the document the binding is written in, so two instances of one
+//!   document hold two, and a slot child's is its author's. One made so is in
+//!   reach of its own document alone, an authored `{Record}` of every
+//!   document beneath it. Where a `UserTableStore` is designated what its
+//!   user sets over the default is stored by the record's place, read back on
+//!   the next build (a reload, a restart); in a
+//!   list's row template, which has no place, one no record reaches is
+//!   refused at compile
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
 //! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the
@@ -95,11 +103,11 @@
 //! - `$prop:` the props of the document it is written in, what the [`Instance`]
 //!   using that document passed (a bound prop chains reactively), in content
 //!   slotted into another document as anywhere else, at a path its fields
-//!   declare; a bare `$prop` reads them whole, and a bare `$doc` the whole
-//!   nearest document
+//!   declare; a bare `$prop` reads them whole, and a bare `$record` the whole
+//!   nearest record
 //!
 //! Bindings work in attribute position (`value=$res:Theme.contrast`), text
-//! position (`{$doc:name}`), and as spread-tuple items
+//! position (`{$record:name}`), and as spread-tuple items
 //! (`{(Slider{value:3}, $entity:Slider.value)}`), pairing a component insert with
 //! a binding on the same entity.
 //!
@@ -119,8 +127,8 @@
 //! emits for the browser. An event handler is `<script bx:event="click">`, a
 //! child of the element it answers for, which the plugin owning the event
 //! runs with the event target bound to `target`: no mirror is lowered onto the
-//! host, the script writing the real document through the same
-//! ancestor-document walk a display binding reads through.
+//! host, the script writing the real record through the same walk a display
+//! binding reads through.
 //!
 //! ## Directives
 //!
@@ -135,8 +143,8 @@
 //! ```text
 //! bx:ref="name"                      the entity's key
 //! bx:cfg="feature:infra"             {Cfg{cfg:"feature:infra"}}
-//! bx:scope="user"                    {DocumentScope{path:"user"}}
-//! bx:for="entries" bx:key="name"     {(ReactiveChildren{key:"name"}, $doc:entries)}
+//! bx:scope="user"                    {FieldScope{path:"user"}}
+//! bx:for="entries" bx:key="name"     {(ReactiveChildren{key:"name"}, $record:entries)}
 //!                                    with the children wrapped in a <template>,
 //!                                    a value starting `$` the binding itself
 //!                                    (bx:for="$prop" iterates a list root)
@@ -156,17 +164,17 @@
 //! use beet_core::prelude::*;
 //! use beet_scene::prelude::*;
 //!
-//! let mut world = (ScenePlugin, DocumentPlugin).into_world();
+//! let mut world = (ScenePlugin, RecordPlugin).into_world();
 //! let section = BsxParser::spawn(
 //!     &mut world,
-//!     r#"<section bx:scope="user"><p>{$doc:name="Ada"}</p><button bx:onclick="target.with_field('clicks', clicks => clicks + 1)">+</button></section>"#,
+//!     r#"<section bx:scope="user"><p>{$record:name="Ada"}</p><button bx:onclick="target.with_field('clicks', clicks => clicks + 1)">+</button></section>"#,
 //! )
 //! .unwrap();
 //! world.update_local();
 //!
-//! // the `bx:scope` directive is a `DocumentScope`, so the text binding
+//! // the `bx:scope` directive is a `FieldScope`, so the text binding
 //! // resolves `user.name`, initialized from the binding's `=init`
-//! assert!(world.entity(section).contains::<DocumentScope>());
+//! assert!(world.entity(section).contains::<FieldScope>());
 //! let paragraph = world.entity(section).get::<Children>().unwrap()[0];
 //! let text = world.entity(paragraph).get::<Children>().unwrap()[0];
 //! assert!(world.entity(text).contains::<FieldRef>());
@@ -179,7 +187,7 @@
 //! ## Templates and documents
 //!
 //! An uppercase tag resolves by name against the type registry: a component, a
-//! `#[template]`, or a `#[reflect(Resource)]` type (`<PackageConfig title=".."/>`
+//! `#[template]`, or a `#[reflect(Resource)]` type (`<RuntimeConfig title=".."/>`
 //! patches the live resource's named fields, producing no markup). Another
 //! *document* is never a tag: it is an [`Instance`], naming it by a [`DocPath`],
 //! relative to the document it is written in when it starts with `./` or `../`
@@ -209,7 +217,7 @@
 //! it means to change, and `required` alone makes an instance pass the field.
 //!
 //! `props` is one value of any shape, an object, a scalar, a list or one whole
-//! binding (`props={$doc:tags}`), completed from the defaults (an omitted root
+//! binding (`props={$record:tags}`), completed from the defaults (an omitted root
 //! its own, every absent field its own) and checked against the target's
 //! schema at compile, and again as it activates, where an instance the schema refuses
 //! renders the refusal in its place. A document declaring no field takes no

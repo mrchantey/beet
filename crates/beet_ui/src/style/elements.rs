@@ -257,7 +257,7 @@ mod test {
 	fn hidden_attribute_removes_from_layout() {
 		let mut world = (
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CharcellPlugin,
 			crate::style::material::MaterialStylePlugin::default(),
 		)

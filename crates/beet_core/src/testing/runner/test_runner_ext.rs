@@ -3,12 +3,12 @@ use crate::testing::runner::*;
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
 
-/// Run a single test in an isolated Bevy app, returning the outcome
+/// Run a single test in an isolated Bevy `App`, returning the outcome
 pub async fn run(args: Option<&str>, test: TestDescAndFn) -> TestOutcome {
 	run_all(args, vec![test]).await.pop().unwrap()
 }
 
-/// Run `tests` as one suite in an isolated Bevy app, returning their outcomes
+/// Run `tests` as one suite in an isolated Bevy `App`, returning their outcomes
 /// in the order they landed.
 pub async fn run_all(
 	args: Option<&str>,

@@ -22,7 +22,9 @@ use core::any::TypeId;
 ///
 /// Two types naming one def id are a malformed registry, so the index
 /// refuses to build, naming both. It builds when first read and again
-/// whenever the registry has grown since, a clone sharing the build.
+/// whenever the registry has grown since, by a type or by a type's data (a
+/// [`ReflectTemplate`] landing on a type registered without one makes it a
+/// stored type), a clone sharing the build.
 ///
 /// [`CorePlugin`] inserts it as a resource, and every [`CrateRegistration`]
 /// spawned into the world enters its authority, so code with a world reads
@@ -49,6 +51,7 @@ pub struct DefIds {
 /// The index as last built, and the registry size it was built over.
 #[derive(Default, Clone)]
 struct DefIdIndex {
+	/// Every registered type and every type data registered, counted.
 	registered: usize,
 	by_type: HashMap<TypeId, DefId>,
 	by_def: HashMap<DefId, TypeId>,
@@ -132,6 +135,19 @@ impl DefIds {
 					.unwrap_or("an unregistered type");
 				bevyhow!("`{name}` is no stored type, so it names no def id")
 			})
+	}
+
+	/// The def id of the registered type `type_id`, `None` when it is no
+	/// stored type, ie a reflected value a scene never holds as a component.
+	///
+	/// # Errors
+	/// Errors when the registry is malformed, two types naming one def id.
+	pub fn try_of(
+		&self,
+		registry: &TypeRegistry,
+		type_id: TypeId,
+	) -> Result<Option<DefId>> {
+		self.read(registry, |index| index.by_type.get(&type_id).cloned())
 	}
 
 	/// The registration of the type `def` names, `None` when no stored type
@@ -237,7 +253,7 @@ impl DefIds {
 		registry: &TypeRegistry,
 		func: impl FnOnce(&DefIdIndex) -> O,
 	) -> Result<O> {
-		let registered = registry.iter().count();
+		let registered = Self::size(registry);
 		{
 			let index =
 				self.index.read().unwrap_or_else(|err| err.into_inner());
@@ -292,7 +308,18 @@ impl DefIds {
 		index.xok()
 	}
 
-	/// Whether a scene can hold the type, so it is named by def id.
+	/// How much `registry` holds, every type and every type data, so a type
+	/// gaining the data that makes it stored grows it.
+	fn size(registry: &TypeRegistry) -> usize {
+		registry
+			.iter()
+			.map(|registration| 1 + registration.len())
+			.sum()
+	}
+
+	/// Whether a scene can hold the type, so it is named by def id: a
+	/// type registered without component, resource, template or lexicon
+	/// data (ie auto-registered as plain reflect) is not.
 	fn is_stored(registration: &TypeRegistration) -> bool {
 		registration.data::<ReflectComponent>().is_some()
 			|| registration.data::<ReflectResource>().is_some()
@@ -459,10 +486,30 @@ mod test {
 			CorePlugin,
 			AsyncPlugin,
 			TemplatePlugin,
-			DocumentPlugin,
+			RecordPlugin,
 			CrateCheckPlugin,
 		))
 		.unwrap();
+	}
+
+	/// A type becoming stored after the index was built, its type data
+	/// landing on a registration that had none, is named on the next read
+	/// (regression: a template's `ReflectTemplate` registered late was no
+	/// stored type).
+	#[crate::test]
+	fn names_a_type_stored_late() {
+		#[derive(Component, Reflect)]
+		struct Late;
+		let mut registry = registry(|registry| {
+			registry.register::<Late>();
+		});
+		let def_ids = DefIds::default();
+		def_ids.of(&registry, TypeId::of::<Late>()).unwrap_err();
+		registry.register_type_data::<Late, ReflectComponent>();
+		def_ids
+			.of(&registry, TypeId::of::<Late>())
+			.unwrap()
+			.xpect_eq(def_id!("org.beet.core#late"));
 	}
 
 	#[crate::test]

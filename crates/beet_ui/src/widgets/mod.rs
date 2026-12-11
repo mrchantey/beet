@@ -12,7 +12,7 @@
 //! [`schema_ui`] the ones a schema generates, [`scene_editor`] the ones that
 //! edit the scene a page is, [`chrome`] the page frame, [`browser`] the
 //! web-target `<style>`/`<script>` emitters, [`debug`] the ones that
-//! surface the running app to whoever is working on it, and, with
+//! surface the running runtime to whoever is working on it, and, with
 //! `scripting`, `ScriptPicture` the picture a drawing script draws, and
 //! `InlineSvg` an svg of the package placed inline. Everything is
 //! re-exported flat, so an author names a widget, not its domain.
@@ -38,7 +38,7 @@
 //! schema document and committing every change through
 //! [`TypedDocument::commit_schema`](beet_core::prelude::TypedDocument).
 //! [`ToggleSchemaEditor`] is the last of those behind a closed disclosure, which
-//! is how an app opts into editing its own shape.
+//! is how a scene opts into editing its own shape.
 //!
 //! A form or view that names no schema takes the one its document declares, so
 //! a document read out of a store describes its own widgets.

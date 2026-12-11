@@ -35,6 +35,9 @@ pub struct FaultyTableStore {
 	faults: Arc<[AtomicU8; TableOp::COUNT]>,
 	/// How many times each operation was called, failed or not.
 	calls: Arc<[AtomicUsize; TableOp::COUNT]>,
+	/// What a read or a batch passes through, see
+	/// [`hold`](FaultyTableStore::hold).
+	gate: Arc<async_lock::RwLock<()>>,
 }
 
 /// An operation of a [`TableProvider`] a [`FaultyTableStore`] can fail.
@@ -92,6 +95,7 @@ impl FaultyTableStore {
 			inner: TableStore::new(inner),
 			faults: default(),
 			calls: default(),
+			gate: default(),
 		}
 	}
 
@@ -106,6 +110,16 @@ impl FaultyTableStore {
 	pub fn set_fault(&self, op: TableOp, fault: Option<TableFault>) {
 		self.faults[op as usize]
 			.store(TableFault::code(fault), Ordering::SeqCst);
+	}
+
+	/// Keep every [`TableOp::Get`] and [`TableOp::Apply`] waiting until the
+	/// guard drops, in every clone: for a test acting while a read or a write
+	/// is in flight.
+	///
+	/// # Panics
+	/// Panics while one is already in flight.
+	pub fn hold(&self) -> async_lock::RwLockWriteGuardArc<()> {
+		self.gate.try_write_arc().expect("the store is in use")
 	}
 
 	/// How many times `op` was called, failed or not.
@@ -164,6 +178,7 @@ impl TableProvider for FaultyTableStore {
 			inner: TableStore::from_box(self.inner.provider().partition(id)?),
 			faults: self.faults.clone(),
 			calls: self.calls.clone(),
+			gate: self.gate.clone(),
 		}))
 	}
 	fn supports(&self, capability: Capability) -> bool {
@@ -176,7 +191,14 @@ impl TableProvider for FaultyTableStore {
 	) -> SendBoxedFuture<Result<Option<StoredRow>>> {
 		match self.call(TableOp::Get, &table.name, key) {
 			Some(err) => fail(err),
-			None => self.inner.provider().get_row(table, key),
+			None => {
+				let (this, table, key) =
+					(self.clone(), table.clone(), key.clone());
+				Box::pin(async move {
+					this.gate.read().await;
+					this.inner.provider().get_row(&table, &key).await
+				})
+			}
 		}
 	}
 	fn put_row(
@@ -218,7 +240,13 @@ impl TableProvider for FaultyTableStore {
 			.unwrap_or_default();
 		match self.call(TableOp::Apply, &table, &key) {
 			Some(err) => fail(err),
-			None => self.inner.provider().apply(writes),
+			None => {
+				let this = self.clone();
+				Box::pin(async move {
+					this.gate.read().await;
+					this.inner.provider().apply(writes).await
+				})
+			}
 		}
 	}
 	fn expire_rows(

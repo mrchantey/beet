@@ -1,0 +1,46 @@
+  三 Ｂｅｅｔｍａｎｉａ                      Recipes     Guides     Almanac
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｒｏｕｔｉｎｇ
+
+     <RoutesDir src="routes"/> serves one route per page under its
+     directory, mirroring the file tree:
+
+
+       file                         route
+
+     ─────────────────────────────────────────────────
+
+       routes/index.md              /
+
+     ─────────────────────────────────────────────────
+
+       routes/recipes/index.md      /recipes
+
+     ─────────────────────────────────────────────────
+
+       routes/recipes/borscht.md    /recipes/borscht
+
+     ─────────────────────────────────────────────────
+
+       routes/counter.bsx           /counter
+
+     ─────────────────────────────────────────────────
+
+     Markdown, HTML and BSX files all compile to scenes the same way, so a
+     page can be prose, markup, or a mix. The compiler copies every page's
+     frontmatter onto the package record, which is how the sidebar knows
+     every page's title and order without visiting it:
+
+
+     +++
+     title = "Routing"
+
+     [RouteMeta]
+     order = 1
+     +++
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

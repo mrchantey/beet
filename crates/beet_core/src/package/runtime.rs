@@ -455,7 +455,8 @@ pub enum BootPolicy {
 	/// The loader is injected on the first click or toggle of an element
 	/// marked for it: a page static until someone reaches for edit mode.
 	Intent,
-	/// The loader is in the page and runs as it parses: an app.
+	/// The loader is in the page and runs as it parses: a page that is a
+	/// runtime from the first paint.
 	Immediate,
 }
 

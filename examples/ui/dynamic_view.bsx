@@ -1,5 +1,5 @@
 <!--
-A todo app with nothing todo-specific in it. Run it through the one binary:
+A todo list with nothing todo-specific in it. Run it through the one binary:
 
     beet --entry=examples/ui/dynamic_view.bsx                # the terminal, and the site
     beet --entry=examples/ui/dynamic_view.bsx --server=http  # the site alone

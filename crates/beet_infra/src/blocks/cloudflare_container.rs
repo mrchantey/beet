@@ -44,14 +44,15 @@ pub struct CloudflareContainerBlock {
 	name: SmolStr,
 	/// R2 bucket the container reads the release from (created on deploy).
 	bucket: SmolStr,
-	/// Explicit port the container exposes and the fronting Worker proxies to. When
-	/// `None`, resolved from `--port` / `BEET_PORT` or
+	/// Explicit port the container exposes and the fronting Worker proxies to.
+	/// When `None`, resolved from `--port` / `BEET_PORT` or
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) (8337) via
-	/// [`port`](Self::port). Must match the served site's markup `HttpServer{port}`
-	/// (the same default `beetmania` declares and `FargateBlock` uses).
+	/// [`runtime_port`](Self::runtime_port). Must match the served site's
+	/// markup `HttpServer{port}` (the same default `beetmania` declares and
+	/// `FargateBlock` uses).
 	#[get(skip)]
 	#[set_with(unwrap_option)]
-	app_port: Option<u16>,
+	runtime_port: Option<u16>,
 	/// Scale-to-zero idle timeout (eg `5m`): the container sleeps after this.
 	sleep_after: SmolStr,
 	/// Maximum concurrent container instances.
@@ -72,7 +73,7 @@ impl Default for CloudflareContainerBlock {
 		Self {
 			name: "beet-container".into(),
 			bucket: "beet-site".into(),
-			app_port: None,
+			runtime_port: None,
 			sleep_after: "5m".into(),
 			max_instances: 3,
 			env_vars: Vec::new(),
@@ -90,12 +91,12 @@ impl CloudflareContainerBlock {
 		}
 	}
 
-	/// The resolved port the container exposes and the fronting Worker proxies to:
-	/// the explicit [`app_port`](Self::with_app_port) if set, else `--port` /
-	/// `BEET_PORT`, else
+	/// The resolved port the container exposes and the fronting Worker proxies
+	/// to: the explicit [`runtime_port`](Self::with_runtime_port) if set, else
+	/// `--port` / `BEET_PORT`, else
 	/// [`DEFAULT_HTTP_PORT`](beet_net::prelude::DEFAULT_HTTP_PORT) (8337).
-	pub fn port(&self) -> u16 {
-		beet_net::prelude::resolve_server_port(self.app_port)
+	pub fn runtime_port(&self) -> u16 {
+		beet_net::prelude::resolve_server_port(self.runtime_port)
 	}
 
 	/// The deployed binary's argv config, baked into the image `CMD`: the

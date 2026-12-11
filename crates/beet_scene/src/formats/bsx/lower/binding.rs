@@ -66,7 +66,7 @@ impl Lowering<'_> {
 		element: Option<&EntityKey>,
 	) -> Result {
 		match binding.source {
-			BindingSource::Doc => {
+			BindingSource::Record => {
 				let mut field = FieldRef::new(binding.address.field().clone());
 				if let Some(init) = &binding.init {
 					field = field.with_init(LiteralValues::plain(init)?);
@@ -76,7 +76,7 @@ impl Lowering<'_> {
 			BindingSource::Prop => self.insert(
 				key,
 				&FieldRef::new(binding.address.field().clone())
-					.with_document(DocumentPath::Props),
+					.with_record(RecordPath::Props),
 			),
 			BindingSource::Res => {
 				self.seed_value(key)?;
@@ -108,7 +108,7 @@ impl Lowering<'_> {
 	}
 
 	/// Lower a binding valued prop of the instance keyed `site`: an entity
-	/// related to it mirroring the source into the props document's field
+	/// related to it mirroring the source into the props' field
 	/// `prop`, the whole document for an empty one, so it never renders and
 	/// despawns with the instance.
 	pub fn prop_binding(
@@ -129,19 +129,19 @@ impl Lowering<'_> {
 		};
 		self.insert_linked(&key, |keys| {
 			FieldRef::new(field.clone())
-				.with_document(DocumentPath::Entity(keys.entity(site.clone())))
+				.with_record(RecordPath::PropsOf(keys.entity(site.clone())))
 		})?;
 		// the source resolves from the instance, the binding entity being
 		// outside the hierarchy; an `$entity` is a component beside the instance
 		match binding.source {
-			BindingSource::Doc | BindingSource::Prop => {
+			BindingSource::Record | BindingSource::Prop => {
 				let document = match binding.source {
-					BindingSource::Prop => DocumentPath::Props,
-					_ => DocumentPath::Ancestor,
+					BindingSource::Prop => RecordPath::Props,
+					_ => RecordPath::Ancestor,
 				};
 				self.insert_linked(&key, |keys| {
 					SourceFieldRef::new(binding.address.field().clone())
-						.with_document(document)
+						.with_record(document)
 						.with_subject(keys.entity(site.clone()))
 				})
 			}
@@ -323,7 +323,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	fn world() -> World { (ScenePlugin, DocumentPlugin).into_world() }
+	fn world() -> World { (ScenePlugin, RecordPlugin).into_world() }
 
 	/// The sole element tagged `tag`.
 	fn element(world: &mut World, tag: &str) -> Entity {
@@ -394,7 +394,7 @@ mod test {
 		let mut world = world();
 		BsxParser::spawn(
 			&mut world,
-			r#"<main {Document({tone:"red"})}><p>{$entity:swatch/@fill}</p><rect bx:ref="swatch" fill=$doc:tone/></main>"#,
+			r#"<main {Record{value: {tone:"red"}}}><p>{$entity:swatch/@fill}</p><rect bx:ref="swatch" fill=$record:tone/></main>"#,
 		)
 		.unwrap();
 		world.update_local();

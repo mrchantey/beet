@@ -55,6 +55,182 @@ impl SceneTarget {
 				})
 			})
 	}
+
+	/// The place of `entity`, a scoped address with no component: the scene
+	/// a launch or a route activated (the entry, a layout, a page), then the
+	/// chain of keys down to `entity`, each after the first entering the
+	/// document an instance shows. A slot child is placed in the scene that
+	/// wrote it, never through the instance it sits under, and a list's row
+	/// has no place, its rows cloning one template.
+	///
+	/// ```text
+	/// routes/index.md#0/Instance.0>0
+	/// ```
+	///
+	/// ## Errors
+	/// Errors when no scene built `entity`.
+	pub fn place(world: &World, entity: Entity) -> Result<SceneAddress> {
+		let Some(mut scene) = BuiltScene::holding(world, entity) else {
+			bevybail!("no scene built {entity}, so it has no place");
+		};
+		let mut steps = vec![scene.key];
+		while let Some(author) = scene.author {
+			let Some(next) = BuiltScene::at(world, author, scene.site) else {
+				bevybail!(
+					"{} was built in `{}` under {author}, which records no \
+					 scene keying it",
+					scene.site,
+					scene.path
+				);
+			};
+			steps.insert(0, next.key.clone());
+			scene = next;
+		}
+		SceneAddress::of_place(steps)
+			.with_scene(DocPath::from(scene.path))
+			.xok()
+	}
+}
+
+/// What the scenes running now say of a place, the inverse of
+/// [`SceneTarget::place`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlaceState {
+	/// A scene running has it.
+	Present,
+	/// The scene it starts in runs, and has it no longer.
+	Missing,
+	/// No scene running answers: the one it starts in is not, or an instance
+	/// on the way has yet to load the document it shows.
+	Unknown,
+}
+
+impl PlaceState {
+	/// The state of the place `steps` reach from the scene of `document`,
+	/// present where any copy running of it has it.
+	pub fn of(world: &World, document: &DocPath, steps: &[EntityKey]) -> Self {
+		let activated = world.try_query::<&Activation>().into_iter().flat_map(
+			|mut query| {
+				query
+					.iter(world)
+					.filter(|activation| activation.author.is_none())
+					.map(|activation| (&activation.path, &activation.keys))
+					.collect::<Vec<_>>()
+			},
+		);
+		let pages = world.try_query::<&TransientScene>().into_iter().flat_map(
+			|mut query| {
+				query
+					.iter(world)
+					.map(|scene| (&scene.path, &scene.keys))
+					.collect::<Vec<_>>()
+			},
+		);
+		let states = activated
+			.chain(pages)
+			.filter(|(path, _)| DocPath::from(*path) == *document)
+			.map(|(_, keys)| Self::within(world, keys, steps))
+			.collect::<Vec<_>>();
+		match states.as_slice() {
+			[] => Self::Unknown,
+			states if states.contains(&Self::Present) => Self::Present,
+			states if states.contains(&Self::Unknown) => Self::Unknown,
+			_ => Self::Missing,
+		}
+	}
+
+	/// The state of `steps` from the scene keyed by `keys`.
+	fn within(
+		world: &World,
+		keys: &TemplateEntityMap,
+		steps: &[EntityKey],
+	) -> Self {
+		let [step, rest @ ..] = steps else {
+			return Self::Present;
+		};
+		let Some(entity) = keys.world(step) else {
+			return Self::Missing;
+		};
+		if rest.is_empty() {
+			return Self::Present;
+		}
+		match world.get::<Activation>(entity) {
+			Some(activation) => Self::within(world, &activation.keys, rest),
+			None => Self::Unknown,
+		}
+	}
+}
+
+/// One step of a place: a scene, the entity it keys and the instance it was
+/// activated at.
+struct BuiltScene {
+	/// The document whose scene it is.
+	path: FwdPath,
+	/// The entity's key in it.
+	key: EntityKey,
+	/// Where the scene was activated, its [`Activation`] or
+	/// [`TransientScene`] on it.
+	site: Entity,
+	/// The instance of the document that authored this one, `None` for a
+	/// scene a launch or a route activated.
+	author: Option<Entity>,
+}
+
+impl BuiltScene {
+	/// The scene whose key map holds `entity`, an activation's or a page's.
+	fn holding(world: &World, entity: Entity) -> Option<Self> {
+		let activated =
+			world
+				.try_query::<(Entity, &Activation)>()
+				.and_then(|mut query| {
+					query.iter(world).find_map(|(site, activation)| {
+						Self::of_activation(site, activation, entity)
+					})
+				});
+		activated.or_else(|| {
+			world
+				.try_query::<(Entity, &TransientScene)>()?
+				.iter(world)
+				.find_map(|(site, scene)| {
+					scene.keys.get_file_key(entity).map(|key| Self {
+						path: scene.path.clone(),
+						key: key.clone(),
+						site,
+						author: None,
+					})
+				})
+		})
+	}
+
+	/// The scene activated at `site`, keying `entity`.
+	fn at(world: &World, site: Entity, entity: Entity) -> Option<Self> {
+		let site_ref = world.get_entity(site).ok()?;
+		if let Some(activation) = site_ref.get::<Activation>() {
+			return Self::of_activation(site, activation, entity);
+		}
+		let scene = site_ref.get::<TransientScene>()?;
+		Self {
+			path: scene.path.clone(),
+			key: scene.keys.get_file_key(entity)?.clone(),
+			site,
+			author: None,
+		}
+		.xsome()
+	}
+
+	fn of_activation(
+		site: Entity,
+		activation: &Activation,
+		entity: Entity,
+	) -> Option<Self> {
+		Self {
+			path: activation.path.clone(),
+			key: activation.keys.get_file_key(entity)?.clone(),
+			site,
+			author: activation.author,
+		}
+		.xsome()
+	}
 }
 
 #[cfg(all(test, feature = "compile", feature = "bsx"))]
@@ -65,7 +241,7 @@ mod test {
 
 	async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
 		let mut world =
-			(AsyncPlugin, DocumentPlugin, SceneStorePlugin).into_world();
+			(AsyncPlugin, RecordPlugin, SceneStorePlugin).into_world();
 		let store = BlobStore::temp();
 		for (path, text) in documents {
 			store
@@ -113,7 +289,7 @@ mod test {
 			("Layout.bsx", "<article><nav/><slot/></article>"),
 			(
 				"main.bsx",
-				r#"<main><Instance document="./Layout"><p>page</p></Instance><ul {Document({items: [1, 2]})} bx:for="items"><li/></ul></main>"#,
+				r#"<main><Instance document="./Layout"><p>page</p></Instance><ul {Record{value: {items: [1, 2]}}} bx:for="items"><li/></ul></main>"#,
 			),
 		])
 		.await;

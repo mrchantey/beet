@@ -99,7 +99,7 @@ fn setup(async_commands: AsyncCommands) {
 			.await??;
 		} else {
 			// the bundle stays serializable (`CliServer` root + router child,
-			// both reflect components), so the fork *is* the app.
+			// both reflect components), so the fork *is* the runtime.
 			let fork = host
 				.with(move |mut host| -> Result<MediaBytes> {
 					let entity = host.id();

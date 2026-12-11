@@ -31,7 +31,7 @@ fn main_bsx(port: u16, primary: &str) -> String {
 	format!(
 		r#"<CallOnReady {{HttpServer{{port:{port}, canonical:false}}}}>
 <Router {{(Layout(Document("templates/Layout.bsx")), Theme{{color:"{primary}", primary:"{primary}"}})}}>
-	<PackageConfig title="Live"/>
+	<RuntimeConfig title="Live"/>
 	<Instance document="templates/Styles.bsx"/>
 	<ClientIoRoute/>
 	<RoutesDir src="routes"/>
@@ -44,7 +44,7 @@ fn main_bsx(port: u16, primary: &str) -> String {
 /// the channel script) around the page body, with a marked footer.
 fn layout_bsx(footer: &str) -> String {
 	format!(
-		r#"<AppShell flow=ShellFlow::Document><main><slot/></main><footer><p>{footer}</p></footer></AppShell>"#
+		r#"<PageShell flow=ShellFlow::Document><main><slot/></main><footer><p>{footer}</p></footer></PageShell>"#
 	)
 }
 
@@ -83,11 +83,11 @@ fn runtime_bsx(port: u16) -> String {
 }
 
 /// The runtime fixture's document shell, recording each page load.
-const SHELL_BSX: &str = r#"<AppShell>
+const SHELL_BSX: &str = r#"<PageShell>
 	<Wasm package="/package" server="dom" slot="head"/>
 	<slot/>
 	<VisitRecorder/>
-</AppShell>"#;
+</PageShell>"#;
 
 /// How many page-load records this document has sent.
 async fn records_sent(page: &Page) -> usize {

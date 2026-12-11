@@ -27,6 +27,13 @@ impl SecretRef {
 			label: label.into(),
 		}
 	}
+
+	/// The secret labelled `label`, in a const.
+	pub const fn new_static(label: &'static str) -> Self {
+		Self {
+			label: SmolStr::new_static(label),
+		}
+	}
 }
 
 impl fmt::Display for SecretRef {
@@ -36,7 +43,7 @@ impl fmt::Display for SecretRef {
 }
 
 /// What a [`SecretStore`] is scoped to, as path segments: `beetmash/prod` for
-/// a stack, the app then the stage. A handle is scoped exactly as a blob
+/// a stack, its name then its stage. A handle is scoped exactly as a blob
 /// store is scoped to a bucket and prefix, and another scope of the same
 /// provider is [`SecretStore::for_scope`] away.
 ///

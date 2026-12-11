@@ -45,7 +45,7 @@ struct LeafletQuery<'w, 's> {
 	inline_blobs: Query<'w, 's, &'static InlineBlob>,
 	metas: Query<'w, 's, &'static DocMeta>,
 	unknowns: Query<'w, 's, &'static UnknownLexicon>,
-	package: Option<Res<'w, PackageConfig>>,
+	package: Option<Res<'w, RuntimeConfig>>,
 	unregistered: UnregisteredQuery<'w, 's>,
 	#[cfg(feature = "mermaid")]
 	diagrams: Query<'w, 's, &'static MermaidDiagram>,
@@ -138,14 +138,14 @@ impl LeafletQuery<'_, '_> {
 	/// link resolves against: the site's homepage over the request's path.
 	///
 	/// # Errors
-	/// Errors naming `PackageConfig.homepage` when it is unset, since a
+	/// Errors naming `RuntimeConfig.homepage` when it is unset, since a
 	/// record is read far from the site and a relative link there is broken.
 	fn page_url(&self, request: &RequestParts) -> Result<Url> {
 		let path = request.path_string();
 		match self.package.as_deref() {
 			Some(package) => package.absolute_url(&path),
 			// no package declared is no homepage declared
-			None => PackageConfig::default().absolute_url(&path),
+			None => RuntimeConfig::default().absolute_url(&path),
 		}
 	}
 
@@ -867,7 +867,7 @@ mod test {
 	/// A world rendering to Leaflet, its site at `homepage`.
 	fn world_at(homepage: Option<&str>) -> World {
 		let mut world = world_ext::ui_world();
-		world.insert_resource(PackageConfig {
+		world.insert_resource(RuntimeConfig {
 			homepage: homepage.map(|homepage| Url::parse(homepage).unwrap()),
 			..default()
 		});
@@ -1016,7 +1016,7 @@ mod test {
 		leaflet(&mut world, root)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("PackageConfig.homepage");
+			.xpect_contains("RuntimeConfig.homepage");
 	}
 
 	#[beet_core::test]

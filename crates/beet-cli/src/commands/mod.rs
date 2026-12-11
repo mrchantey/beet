@@ -3,7 +3,10 @@
 mod analytics;
 mod build_runtimes;
 mod check;
-mod compile;
+pub(crate) mod compile;
+mod diff;
+#[cfg(feature = "webdriver")]
+mod diff_png;
 mod edits;
 mod export_pdf;
 mod package_arg;
@@ -11,8 +14,10 @@ mod package_arg;
 pub mod pdf_ext;
 #[cfg(feature = "qrcode")]
 mod qrcode;
+mod render_package;
 mod run_wasm;
 mod run_wasm_browser;
+mod schema;
 mod screenshot;
 mod store_sync;
 // the committed page-driving browser checks and what they share: the
@@ -29,12 +34,15 @@ pub use analytics::*;
 pub use build_runtimes::*;
 pub use check::*;
 pub use compile::*;
+pub use diff::*;
 pub use edits::*;
 pub use export_pdf::*;
 pub(crate) use package_arg::*;
 #[cfg(feature = "qrcode")]
 pub use qrcode::*;
+pub use render_package::*;
 pub use run_wasm::*;
+pub use schema::*;
 pub use screenshot::*;
 pub use store_sync::*;
 
@@ -50,9 +58,13 @@ impl Plugin for CliCommandsPlugin {
 		app.register_type::<AnalyticsReport>()
 			.register_type::<BuildRuntimes>()
 			.register_type::<Check>()
+			.register_type::<RenderPackage>()
+			.register_type::<Schema>()
 			.register_type::<Compile>()
 			.register_type::<Release>()
 			.register_type::<Publish>()
+			.register_type::<Verify>()
+			.register_type::<Diff>()
 			.register_type::<EditsList>()
 			.register_type::<EditsDiscard>()
 			.register_type::<RunWasm>()

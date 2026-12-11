@@ -3,7 +3,7 @@
 //!
 //! Values bind through the [`document`](crate::document) module — an input
 //! attached to a [`FieldRef`] reads/writes its value via the resolved
-//! [`Document`] entity, regardless of target. This replaces the legacy
+//! [`Record`] entity, regardless of target. This replaces the legacy
 //! `FormData → DynamicStruct` web-only path.
 //!
 //! Variants are mapped one-to-one onto a class name (e.g. `Filled →
@@ -46,7 +46,7 @@ impl TextFieldVariant {
 
 /// A styled `<input>` text field. Optionally binds to a document field via
 /// `field`; when set, the [`FieldRef`] component attaches to the input and it
-/// syncs with the resolved [`Document`](beet_core::prelude::Document).
+/// syncs with the resolved [`Record`](beet_core::prelude::Record).
 ///
 /// `name` and `placeholder` are optional — when unset their attributes are
 /// omitted rather than rendered empty. `sensitive` renders a masked
@@ -172,7 +172,7 @@ pub fn Select(
 }
 
 /// A `<form>` element. Inputs inside the form bind to the form's parent
-/// [`Document`](beet_core::prelude::Document) via [`FieldRef`]; the optional
+/// [`Record`](beet_core::prelude::Record) via [`FieldRef`]; the optional
 /// `field` prop attaches a [`FieldRef`] to the form itself (eg the document
 /// root the nested inputs resolve against). The legacy WASM
 /// `FormData → DynamicStruct` path is gone.
@@ -272,7 +272,7 @@ impl Plugin for FormPlugin {
 /// its authored `value` attribute where it has one, as a browser's default
 /// value, so the terminal paints what the web shows.
 ///
-/// A control bound by `name` alone (not a [`FieldRef`]/[`Document`]) has no
+/// A control bound by `name` alone (not a [`FieldRef`]/[`Record`]) has no
 /// `Value` for [`write_focus_input`](crate::prelude::write_focus_input) to edit
 /// without this. A [`Checkbox`] never reaches here: it requires its own
 /// `Value::Bool(false)`, since its resting state is a boolean, not text.
@@ -550,16 +550,16 @@ mod test {
 			.id();
 		app.world_mut()
 			.entity_mut(root)
-			.insert(Document::new(value!({ "name": "" })));
+			.insert(Record::inline(value!({ "name": "" })));
 		app.update();
 
 		let (window, _) = test_ext::focus_element(&mut app, "input");
 		test_ext::type_text(&mut app, window, "hi");
 		// the document's `name` field now holds the typed text.
 		app.world()
-			.get::<Document>(root)
+			.get::<Record>(root)
 			.unwrap()
-			.get_field::<String>(&[FieldSegment::key("name")])
+			.read_field::<String>(&[FieldSegment::key("name")])
 			.unwrap()
 			.xpect_eq("hi".to_string());
 	}
@@ -699,7 +699,7 @@ mod conformance {
 	) -> (World, Entity) {
 		let mut world = world_ext::ui_world();
 		let root = world.spawn_template(template).unwrap().id();
-		world.entity_mut(root).insert(Document::new(document));
+		world.entity_mut(root).insert(Record::inline(document));
 		world.update_local();
 		(world, root)
 	}
@@ -755,7 +755,7 @@ mod conformance {
 
 	/// The document on `entity`.
 	fn document(world: &mut World, entity: Entity) -> Value {
-		world.entity(entity).get::<Document>().unwrap().0.clone()
+		world.entity(entity).get::<Record>().unwrap().value.clone()
 	}
 
 	/// One field entity per editable leaf, the binding contract a schema-driven
@@ -783,7 +783,7 @@ mod conformance {
 			form(),
 		);
 		world
-			.query_once::<(Entity, &Document)>()
+			.query_once::<(Entity, &Record)>()
 			.into_iter()
 			.map(|(entity, _)| entity)
 			.collect::<Vec<_>>()
@@ -830,18 +830,18 @@ mod conformance {
 		}));
 	}
 
-	/// A [`DocRef`] retargets a whole form at a document it is not nested under,
+	/// A [`RecordRef`] retargets a whole form at a document it is not nested under,
 	/// which is how an editor form binds the document it edits from anywhere in
 	/// the tree. The host document it sits inside is never touched.
 	#[beet_core::test]
 	fn a_doc_ref_form_edits_the_targeted_document() {
 		let mut world = world_ext::ui_world();
 		let foreign = world
-			.spawn(Document::new(value!({ "label": "foreign" })))
+			.spawn(Record::inline(value!({ "label": "foreign" })))
 			.id();
 		let root = world
 			.spawn_template(rsx! {
-				<Form {DocRef(foreign)}>
+				<Form {RecordRef(foreign)}>
 					<TextField field={FieldRef::new("label")}/>
 				</Form>
 			})
@@ -849,7 +849,7 @@ mod conformance {
 			.id();
 		world
 			.entity_mut(root)
-			.insert(Document::new(value!({ "label": "host" })));
+			.insert(Record::inline(value!({ "label": "host" })));
 		world.update_local();
 
 		// the control read the targeted document, not the one it is nested under

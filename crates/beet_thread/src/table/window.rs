@@ -213,7 +213,7 @@ mod test {
 	use beet_core::prelude::*;
 	use beet_net::prelude::*;
 
-	/// An app over a store, `windows` spawned beneath it.
+	/// An `App` over a store, `windows` spawned beneath it.
 	fn app() -> (App, Entity) {
 		let mut app = App::new();
 		app.add_plugins(MinimalPlugins)
