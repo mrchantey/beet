@@ -18,7 +18,7 @@ use beet_core::prelude::*;
 /// instance outright until somebody turns it off on purpose.
 ///
 /// Authored directly from markup, ie
-/// `<RdsPostgresBlock bx:ref="db" label="db" database="mail" {VpcRef($net)}/>`:
+/// `<RdsPostgresBlock bx:ref="db" label="db" database="mail" {VpcRef($entity:net)}/>`:
 /// the network it lives in rides a [`VpcRef`] relation (its PRIVATE subnets,
 /// always: an instance in the public ones is one security-group edit from the
 /// internet), and each consumer admits itself by relating a [`DatabaseRef`] to
@@ -484,7 +484,7 @@ impl RdsPostgresBlock {
 
 /// The database a block consumes: the source half of the [`DatabaseConsumers`]
 /// relationship, on the consumer's entity, targeting a declaration carrying an
-/// [`RdsPostgresBlock`]. Authored in markup as `{DatabaseRef($db)}` beside an
+/// [`RdsPostgresBlock`]. Authored in markup as `{DatabaseRef($entity:db)}` beside an
 /// `<RdsPostgresBlock bx:ref="db"/>`.
 ///
 /// The counterpart of [`VpcRef`]: the consumer's render system reads the block

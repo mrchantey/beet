@@ -22,8 +22,8 @@ use beet_ui::prelude::*;
 ///
 /// Host-agnostic content bound to a window with an [`OfThread`]
 /// relationship, as the composer is:
-/// `<VoiceControls {OfThread($thread)}/>`, or
-/// `<VoiceControls actor="ann" {OfThread($thread)}/>` to flip voice as `ann`.
+/// `<VoiceControls {OfThread($entity:thread)}/>`, or
+/// `<VoiceControls actor="ann" {OfThread($entity:thread)}/>` to flip voice as `ann`.
 /// A page rendered once, ie an http `GET`, which nobody speaks into, draws
 /// none.
 #[derive(Debug, Default, Clone, Component, Reflect)]

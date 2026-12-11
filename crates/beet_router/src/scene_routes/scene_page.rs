@@ -116,7 +116,7 @@ mod test {
 		let root = test_package::load_files(&mut world, &[
 			(
 				"Card.bsx",
-				"<StringField name=\"title\"/><h2>{@prop:title}</h2>",
+				"<StringField name=\"title\"/><h2>{$prop:title}</h2>",
 			),
 			(
 				"Layout.bsx",

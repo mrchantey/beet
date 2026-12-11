@@ -8,7 +8,7 @@ use beet_net::prelude::*;
 
 
 
-/// `<MtaStsPolicyHost up={$attach_up} down={$attach_down}/>` — the Cloudflare
+/// `<MtaStsPolicyHost up={$entity:attach_up} down={$entity:attach_down}/>` — the Cloudflare
 /// Worker serving every mail domain's MTA-STS policy, declared as a thing the
 /// stack HAS rather than as a step some verb does.
 ///

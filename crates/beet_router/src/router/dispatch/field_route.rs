@@ -49,7 +49,7 @@ pub enum FieldVerb {
 ///
 /// The field resolves like any other [`FieldRef`], against the nearest ancestor
 /// [`Document`], so sibling routes over the same `field` share one list and the
-/// pages binding `@doc:entries` see every write.
+/// pages binding `$doc:entries` see every write.
 ///
 /// Every verb reads and writes that document *directly*, through the
 /// `*DocField` actions rather than their self-bound twins: a route is a

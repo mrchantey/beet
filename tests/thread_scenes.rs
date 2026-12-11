@@ -96,7 +96,7 @@ fn assert_crate_check_passed(app: &mut App) {
 
 /// Every scene declares the same served shape: a root carrying the local TUI
 /// server (default-booting) plus the two opt-in ones, an `AppShell`-wrapped
-/// router, one `FixedPage` route, and a `ThreadView` whose `$thread` reference
+/// router, one `FixedPage` route, and a `ThreadView` whose `$entity:thread` reference
 /// resolved to the scene's own thread. Asserted per scene, since an unresolved
 /// tag would otherwise reduce to a thread that renders nowhere.
 fn assert_served_shape(app: &mut App) {
@@ -129,7 +129,7 @@ fn assert_served_shape(app: &mut App) {
 		.query_filtered_once::<Entity, With<FixedPage>>()
 		.len()
 		.xpect_eq(1);
-	// the view's `$thread` reference resolved to the scene's thread
+	// the view's `$entity:thread` reference resolved to the scene's thread
 	let thread = world
 		.query_filtered_once::<Entity, With<Thread>>()
 		.into_iter()

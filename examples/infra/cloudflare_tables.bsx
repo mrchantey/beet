@@ -48,5 +48,5 @@ the Worker:
 	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {JsonTableStore{path:"tables"}}>
 		<ServeTables prefix="r2"/>
 	</R2WorkersStore>
-	<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+	<Route path="rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 </Router>

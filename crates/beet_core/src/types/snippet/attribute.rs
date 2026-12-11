@@ -1,9 +1,10 @@
-//! The [`Attribute`] markup node, the block-attribute helpers the `rsx!` /
-//! `#[template]` lowerings reach for, and an element's attributes by name.
+//! The [`Attribute`] markup node and the block-attribute helpers the `rsx!` /
+//! `#[template]` lowerings reach for. An element's attributes are read and
+//! written by name from the element's side, [`ElementQuery`] and
+//! [`ElementQueryMut`].
 use crate::prelude::*;
 #[cfg(feature = "tokens")]
 use beet_core_macros::ToTokens;
-use bevy::ecs::system::SystemParam;
 
 /// A single attribute on an [`Element`], stored as its own entity related to the
 /// element via [`AttributeOf`]. The attribute's value lives in the required
@@ -37,56 +38,6 @@ impl Attribute {
 	/// Whether the key names an event handler (`on*`).
 	pub fn is_event(&self) -> bool { self.0.starts_with("on") }
 
-	/// The entity of `element`'s attribute `name`, the first of that name.
-	pub fn find(world: &World, element: Entity, name: &str) -> Option<Entity> {
-		world.get::<Attributes>(element)?.iter().find(|attribute| {
-			world
-				.get::<Self>(*attribute)
-				.is_some_and(|key| key.as_str() == name)
-		})
-	}
-
-	/// Set `element`'s attribute `name` to `value`, adding it where absent and
-	/// marking nothing changed where it is already `value`. An element no
-	/// longer there is left so.
-	///
-	/// ```
-	/// # use beet_core::prelude::*;
-	/// let mut world = World::new();
-	/// let rect = world.spawn(Element::new("rect")).id();
-	/// Attribute::find(&world, rect, "fill").xpect_none();
-	/// Attribute::set(&mut world, rect, "fill", "red");
-	/// Attribute::set(&mut world, rect, "fill", "blue");
-	/// world.get::<Attributes>(rect).unwrap().len().xpect_eq(1);
-	/// let fill = Attribute::find(&world, rect, "fill").unwrap();
-	/// world.get::<Value>(fill).unwrap().xpect_eq(Value::str("blue"));
-	/// ```
-	pub fn set(
-		world: &mut World,
-		element: Entity,
-		name: impl Into<SmolStr>,
-		value: impl Into<Value>,
-	) {
-		let (name, value) = (name.into(), value.into());
-		if world.get_entity(element).is_err() {
-			return;
-		}
-		match Self::find(world, element, &name) {
-			Some(existing) => {
-				if let Some(mut current) = world.get_mut::<Value>(existing) {
-					current.set_if_neq(value);
-				}
-			}
-			None => {
-				world.spawn((
-					AttributeOf::new(element),
-					Self::new(name),
-					value,
-				));
-			}
-		}
-	}
-
 	/// Build a single markup attribute as a [`Bundle`], for use as an `rsx!`
 	/// block attribute: `<a {Attribute::bundle("href", url)}/>`. Attributes
 	/// accumulate, so this sits alongside the element's literal attributes rather
@@ -109,9 +60,9 @@ impl Attribute {
 	/// A block attribute whose entity carries `extra` alongside its [`Value`].
 	///
 	/// The rsx counterpart of a bsx binding attribute: the `rsx!` macro has no
-	/// `@`-binding syntax (that vocabulary is parsed from bsx source), so a Rust
+	/// binding syntax (that vocabulary is parsed from bsx source), so a Rust
 	/// widget binding an attribute spawns the binding component onto the attribute
-	/// entity here, eg `content=@res:PackageConfig.title` becomes
+	/// entity here, eg `content=$res:PackageConfig.title` becomes
 	/// `Attribute::bundle_with("content", title, ResourceFieldRef::of::<PackageConfig>("title")?)`.
 	pub fn bundle_with(
 		key: impl Into<SmolStr>,
@@ -190,151 +141,3 @@ impl AttributeOf {
 #[reflect(Component)]
 #[relationship_target(relationship = AttributeOf,linked_spawn)]
 pub struct Attributes(Vec<Entity>);
-
-/// A [`SystemParam`] for reading an element's attributes by entity.
-#[derive(SystemParam)]
-pub struct AttributeQuery<'w, 's> {
-	nodes: Query<'w, 's, (Entity, &'static Attributes)>,
-	attributes: Query<'w, 's, (Entity, &'static Attribute, &'static Value)>,
-}
-
-impl AttributeQuery<'_, '_> {
-	/// All `(entity, attribute, value)` tuples on the given element node.
-	pub fn all(&self, node: Entity) -> Vec<(Entity, &Attribute, &Value)> {
-		self.nodes.get(node).ok().map_or(vec![], |(_, attrs)| {
-			attrs
-				.iter()
-				.filter_map(|attr| self.attributes.get(attr).ok())
-				.collect()
-		})
-	}
-
-	/// The `(entity, value)` of the attribute with `key`, if present.
-	pub fn find(&self, node: Entity, key: &str) -> Option<(Entity, &Value)> {
-		self.all(node)
-			.into_iter()
-			.find_map(|(entity, attribute, value)| {
-				if **attribute == key {
-					Some((entity, value))
-				} else {
-					None
-				}
-			})
-	}
-
-	/// The element's event attributes (keys starting with `on`).
-	pub fn events(&self, node: Entity) -> Vec<(Entity, &Attribute, &Value)> {
-		self.all(node)
-			.into_iter()
-			.filter(|(_, key, _)| key.is_event())
-			.collect()
-	}
-}
-
-/// An [`AttributeQuery`] that writes.
-#[derive(SystemParam)]
-pub struct AttributeQueryMut<'w, 's> {
-	nodes: Query<'w, 's, &'static Attributes>,
-	attributes: Query<'w, 's, (&'static Attribute, &'static mut Value)>,
-	commands: Commands<'w, 's>,
-}
-
-impl AttributeQueryMut<'_, '_> {
-	/// The `(entity, value)` of the attribute with `key`, if present.
-	pub fn find(&self, node: Entity, key: &str) -> Option<(Entity, &Value)> {
-		self.nodes.get(node).ok()?.iter().find_map(|entity| {
-			self.attributes
-				.get(entity)
-				.ok()
-				.filter(|(attribute, _)| attribute.as_str() == key)
-				.map(|(_, value)| (entity, value))
-		})
-	}
-
-	/// [`Attribute::set`], at once for one present and as a command for one
-	/// absent.
-	pub fn set(
-		&mut self,
-		node: Entity,
-		key: impl Into<SmolStr>,
-		value: impl Into<Value>,
-	) {
-		let (key, value) = (key.into(), value.into());
-		let existing = self.find(node, &key).map(|(entity, _)| entity);
-		match existing.and_then(|entity| self.attributes.get_mut(entity).ok()) {
-			Some((_, mut current)) => {
-				current.set_if_neq(value);
-			}
-			None => self.commands.queue(move |world: &mut World| {
-				Attribute::set(world, node, key, value)
-			}),
-		}
-	}
-
-	/// Remove the attribute with `key`, answering whether there was one.
-	pub fn remove(&mut self, node: Entity, key: &str) -> bool {
-		let existing = self.find(node, key).map(|(entity, _)| entity);
-		if let Some(entity) = existing {
-			self.commands.entity(entity).try_despawn();
-		}
-		existing.is_some()
-	}
-}
-
-#[cfg(test)]
-mod test {
-	use crate::prelude::*;
-
-	/// An absent attribute is added once however many writes find it absent,
-	/// one present is written in place, and one removed is absent again.
-	#[crate::test]
-	fn writes_by_name() {
-		let mut world = World::new();
-		let rect = world.spawn(Element::new("rect")).id();
-		let read = |world: &mut World| {
-			world.with_state::<AttributeQuery, _>(|attributes| {
-				attributes
-					.all(rect)
-					.into_iter()
-					.map(|(entity, _, value)| (entity, value.clone()))
-					.collect::<Vec<_>>()
-			})
-		};
-		world.with_state::<AttributeQueryMut, _>(|mut attributes| {
-			attributes.find(rect, "fill").is_none().xpect_true();
-			attributes.set(rect, "fill", "red");
-			attributes.set(rect, "fill", "green");
-		});
-		world.flush();
-		let written = read(&mut world);
-		written.len().xpect_eq(1);
-		written[0].1.xpect_eq(Value::str("green"));
-
-		world.with_state::<AttributeQueryMut, _>(|mut attributes| {
-			attributes.set(rect, "fill", "blue");
-			attributes
-				.find(rect, "fill")
-				.unwrap()
-				.1
-				.xpect_eq(Value::str("blue"));
-		});
-		read(&mut world)[0].0.xpect_eq(written[0].0);
-
-		world.with_state::<AttributeQueryMut, _>(|mut attributes| {
-			attributes.remove(rect, "stroke").xpect_false();
-			attributes.remove(rect, "fill").xpect_true();
-		});
-		world.flush();
-		read(&mut world).len().xpect_eq(0);
-	}
-
-	/// A write to an element despawned meanwhile adds nothing.
-	#[crate::test]
-	fn a_write_tolerates_a_despawned_element() {
-		let mut world = World::new();
-		let rect = world.spawn(Element::new("rect")).id();
-		world.despawn(rect);
-		Attribute::set(&mut world, rect, "fill", "red");
-		world.query_once::<&Attribute>().len().xpect_eq(0);
-	}
-}

@@ -219,11 +219,11 @@ mod test {
 			("0/b.0", "<b/>"),
 		]));
 		// what is written by key alone keeps its place
-		written(&MediaBytes::new_bsx("<a><b bx:ref=\"it\"/>{@doc:c}</a>"))
+		written(&MediaBytes::new_bsx("<a><b bx:ref=\"it\"/>{$doc:c}</a>"))
 			.xpect_eq(pairs([
-				("0", "<a><b bx:ref=\"it\"/>{@doc:c}</a>"),
+				("0", "<a><b bx:ref=\"it\"/>{$doc:c}</a>"),
 				("it", "<b bx:ref=\"it\"/>"),
-				("0/#text.0", "{@doc:c}"),
+				("0/#text.0", "{$doc:c}"),
 			]));
 	}
 
@@ -308,8 +308,8 @@ mod test {
 	#[beet_core::test]
 	fn an_error_names_its_place() {
 		// a value the grammar refuses, at the character it stopped at
-		refused("a.bsx", MediaBytes::new_bsx("<main>\n\t{@nope:x}\n</main>"))
-			.xpect_starts_with("a.bsx:2:8: unknown binding source `@nope`");
+		refused("a.bsx", MediaBytes::new_bsx("<main>\n\t{$nope:x}\n</main>"))
+			.xpect_starts_with("a.bsx:2:8: unknown reference scheme `$nope`");
 		// an element its lowering refuses
 		refused("a.bsx", MediaBytes::new_bsx("<main>\n\t<Slot/></main>"))
 			.xpect_starts_with("a.bsx:2:2: `<Slot>`");
@@ -339,9 +339,9 @@ mod test {
 	fn a_markdown_error_names_its_place_in_the_file() {
 		refused(
 			"a.mdx",
-			MediaBytes::new_str(MediaType::Mdx, "# Hi\n\nsome {@nope:x} prose"),
+			MediaBytes::new_str(MediaType::Mdx, "# Hi\n\nsome {$nope:x} prose"),
 		)
-		.xpect_starts_with("a.mdx:3:12: in `{@nope:x}`");
+		.xpect_starts_with("a.mdx:3:12: in `{$nope:x}`");
 		// in embedded markup, its directives included
 		refused(
 			"a.md",
@@ -354,10 +354,10 @@ mod test {
 		refused(
 			"a.md",
 			MediaBytes::new_markdown(
-				"# Hi\n\n```application/vnd.beet.bsx render\n<a>\n{@nope:x}</a>\n```",
+				"# Hi\n\n```application/vnd.beet.bsx render\n<a>\n{$nope:x}</a>\n```",
 			),
 		)
-		.xpect_starts_with("a.md:5:7: unknown binding source");
+		.xpect_starts_with("a.md:5:7: unknown reference scheme");
 		// in the frontmatter
 		refused(
 			"a.md",

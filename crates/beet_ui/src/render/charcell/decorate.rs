@@ -172,7 +172,7 @@ pub(crate) fn apply_disclosure(
 	mut commands: Commands,
 	elements: Query<(Entity, &Element)>,
 	class_q: Query<&Classes>,
-	attributes: AttributeQuery,
+	attributes: ElementQuery,
 	children: Query<&Children>,
 	mut layouts: Query<&mut LayoutStyle>,
 ) {
@@ -184,7 +184,9 @@ pub(crate) fn apply_disclosure(
 			class_set.contains_name(&classes::SIDEBAR_GROUP)
 		});
 		// its presence, like HTML
-		let open = attributes.find(details, "open").is_some();
+		let open = attributes
+			.get(details)
+			.is_ok_and(|details| details.attribute("open").is_some());
 		let Ok(kids) = children.get(details) else {
 			continue;
 		};
@@ -221,7 +223,7 @@ pub(crate) fn toggle_details_on_click(
 	ev: On<crate::prelude::PointerUp>,
 	elements: Query<(Entity, &Element)>,
 	parents: Query<&ChildOf>,
-	mut attributes: StyledAttributeQuery,
+	mut attributes: ElementQueryMut,
 ) {
 	let summary = ev.event_target();
 	if !elements
@@ -242,7 +244,9 @@ pub(crate) fn toggle_details_on_click(
 	let Some(details) = nearest_details(summary, &elements, &parents) else {
 		return;
 	};
-	attributes.toggle(details, "open");
+	if let Ok(mut details) = attributes.get_mut(details) {
+		details.toggle_attribute("open");
+	}
 }
 
 /// Whether the path from `start` up to `summary` passes through an `<a>`, ie the

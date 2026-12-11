@@ -1,14 +1,23 @@
-use beet_core::prelude::*;
+//! The interactive states of an element, ie hovered or focused.
+use crate::prelude::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Reflect)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+/// An interactive state of an element, what a `:hover`-like selector matches.
 pub enum ElementState {
+	/// A pointer is over it.
 	Hovered,
+	/// It holds the focus.
 	Focused,
+	/// A pointer is pressing it.
 	Pressed,
+	/// It is being dragged.
 	Dragged,
+	/// It takes no input.
 	Disabled,
+	/// It is selected.
 	Selected,
+	/// A state named by its user.
 	Custom(SmolStr),
 }
 

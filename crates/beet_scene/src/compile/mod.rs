@@ -45,7 +45,7 @@
 //! The package meta checks what one document cannot: every instance's props
 //! complete against its target's [`DocumentSchema`] (a schema named by document
 //! resolving, none naming itself through required fields alone), every
-//! `@prop` read is declared, and no document instantiates itself. Each load
+//! `$prop` read is declared, and no document instantiates itself. Each load
 //! set carries its members' requirements ([`LoadSet::requires`]) and the
 //! eagerest runtime they need in a tab ([`LoadSet::boot`], hoisted from each
 //! scene's [`RuntimeNeed`]).

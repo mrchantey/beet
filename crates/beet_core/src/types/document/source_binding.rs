@@ -1,7 +1,7 @@
 //! One-way document-source binding: mirrors a field of another document into
 //! this entity's [`Value`], the source half of a props binding chain.
 //!
-//! A binding-valued prop (`props={{title:@doc:field}}`) lowers to a binding entity
+//! A binding-valued prop (`props={{title:$doc:field}}`) lowers to a binding entity
 //! carrying `(Value, SourceFieldRef, FieldRef)`: this component pulls the
 //! caller's document field into the [`Value`], and the co-located [`FieldRef`]
 //! syncs the `Value` with the instance's props, so the full chain is
@@ -31,8 +31,8 @@ pub enum BindingTarget {
 	/// A lazily resolved target: the nearest self-or-ancestor entity carrying
 	/// the component named by this short type path, re-resolved each sync pass.
 	///
-	/// Produced by the lazy reserved BSX places (`@comp:PageRoot/`,
-	/// `@comp:Router/`), whose marker entities may not exist or be attached at
+	/// Produced by the lazy reserved BSX places (`$entity:PageRoot/`,
+	/// `$entity:Router/`), whose marker entities may not exist or be attached at
 	/// build time. Unresolvable targets are silently skipped until the marker
 	/// appears in the ancestry.
 	Reserved(SmolStr),
@@ -64,7 +64,7 @@ impl BindingTarget {
 	/// transcluded route content, installed by the router's layout wrap) resolves
 	/// to that content instead ([`LayoutContent::terminal`], so nested layouts
 	/// resolve to the page rather than to each other), letting a layout-head
-	/// `@comp:PageRoot/` binding read the route's `DocMeta` across the
+	/// `$entity:PageRoot/` binding read the route's `DocMeta` across the
 	/// transclusion boundary. A self-referential render root has no such link and
 	/// resolves to itself, as before.
 	pub fn resolve(
@@ -98,7 +98,7 @@ impl BindingTarget {
 }
 
 /// On a render-root entity: a one-directional link to the per-request route
-/// content it transcludes, the seam a layout-head `@comp:PageRoot/` binding
+/// content it transcludes, the seam a layout-head `$entity:PageRoot/` binding
 /// follows to reach the route's metadata.
 ///
 /// This is the **beet_core-side** transclusion edge, and the only one the
@@ -285,7 +285,7 @@ pub(super) fn sync_source_field_refs(
 		let Some(subject) = source.subject.fixed(entity) else {
 			continue;
 		};
-		// an instance's `@prop` source reads the *caller's* props: the subject is the
+		// an instance's `$prop` source reads the *caller's* props: the subject is the
 		// instance carrying its own, which must not shadow the ones it was
 		// authored under.
 		let doc_entity = match (&source.document, &source.subject) {

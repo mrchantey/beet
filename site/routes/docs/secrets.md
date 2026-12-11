@@ -383,14 +383,14 @@ Everything a deploy mints (a relay credential, a bucket token, a mailbox passwor
 
 ```jsx
 <Route path="secrets/export" {ExchangeSequence}>
-	<SecretsExport document={$mail_secrets}/>
-	<SecretsExport document={$mail_cold} dated=true/>
+	<SecretsExport document={$entity:mail_secrets}/>
+	<SecretsExport document={$entity:mail_cold} dated=true/>
 </Route>
 <Route path="secrets/restore" {SecretsRestore}/>
 <Route path="secrets/revoke" {SecretsRevoke}/>
 ..
 <Secrets bx:ref="mail_secrets" label="mail-prod" path="infra/secrets/mail--prod.toml"/>
-<Secrets bx:ref="mail_cold" label="mail-cold" path="secrets/export.toml" {StoreRef($cold_backups)}/>
+<Secrets bx:ref="mail_cold" label="mail-cold" path="secrets/export.toml" {StoreRef($entity:cold_backups)}/>
 ```
 
 The first is a committed file, overwritten only when a secret changed, so git holds the history; the second is a dated series in a bucket at another vendor. An export's records are named by label (`dkim-example-com`) with the provider's `address`, the `note` the mint wrote and its `roll` (`replace:<resource>` for what an apply derives, `remint` for what a create-if-missing step mints, `manual:<how>` for what only a hand rolls), so `beet secrets/ls --document=mail-prod` reads as a ledger of what the stack holds and how each rolls.
@@ -400,10 +400,10 @@ The first is a committed file, overwritten only when a secret changed, so git ho
 **Write-only.** A record the *deployed* process needs, rather than the deployer, must never ride the box's own config: `user_data`, a task definition, the tofu state, a plan and every rendered `main.tf.json` are readable by more than the box. Declare it under the stack instead, and name it from both the consumer and the compute that runs it:
 
 ```jsx
-<Route path="serve" {(HttpServer, SshTuiServer, SshHostKeyRef($ssh_host_key))}>..</Route>
+<Route path="serve" {(HttpServer, SshTuiServer, SshHostKeyRef($entity:ssh_host_key))}>..</Route>
 <Stack>
 	<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY"/>
-	<LightsailBlock allow_ssh=true {ReadsSecrets([$ssh_host_key])}/>
+	<LightsailBlock allow_ssh=true {ReadsSecrets([$entity:ssh_host_key])}/>
 </Stack>
 ```
 
@@ -426,7 +426,7 @@ Some of a package's routes are for its own runtimes alone: its tables served ove
 	</DurableObjectStore>
 	<Stack>
 		<RuntimeKey bx:ref="runtime_key"/>
-		<LightsailBlock {ReadsSecrets([$runtime_key])}/>
+		<LightsailBlock {ReadsSecrets([$entity:runtime_key])}/>
 		<Group bx:ref="up">
 			<EnsureRuntimeKey/>
 			<TofuApply/>

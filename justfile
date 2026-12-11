@@ -461,8 +461,8 @@ test-acceptance *args:
 	set -euo pipefail
 	suites=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[]
 		| select(.name == "beet") | .targets[]
-		| select(.kind == ["test"] and (.["required-features"] | index("webdriver") | not))
-		| "\(.name) \(.["required-features"] | join(","))"')
+		| select(.kind == ["test"] and ((.["required-features"] // []) | index("webdriver") | not))
+		| "\(.name) \((.["required-features"] // []) | join(","))"')
 	while read -r name features; do
 		cargo test --test "$name" --features "$features" {{ args }} || exit 1
 	done <<<"$suites"

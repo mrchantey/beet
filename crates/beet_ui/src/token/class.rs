@@ -5,98 +5,8 @@ use bevy::ecs::world::DeferredWorld;
 #[cfg(feature = "serde")]
 use bevy::reflect::Typed;
 
-/// A class name assigned to an element entity.
-///
-/// In addition to the `class` attribute, classes may be stored directly on an
-/// element via the [`Classes`] component, allowing for efficient and ergonomic
-/// runtime class addition and removal.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum ClassName {
-	/// An arbitrary string for a class name.
-	String(SmolStr),
-	/// A one-off rule's class, a hash of what the rule declares, so equal
-	/// declarations share one class and the name is stable across builds.
-	Inline(u64),
-}
-
-impl ClassName {
-	/// A `const`-constructible class name from a static string, for declaring
-	/// the shared class-name vocabulary as constants.
-	pub const fn new_static(name: &'static str) -> Self {
-		Self::String(SmolStr::new_static(name))
-	}
-
-	pub fn string(name: impl Into<SmolStr>) -> Self {
-		Self::String(name.into())
-	}
-
-	/// An inline class keyed on a one-off rule's declaration `source`, so a
-	/// server and a wasm built from different sources mint the same name: a
-	/// one-off rule is a pure function of what it declares
-	/// ([`digest_ext::stable_u64`]).
-	pub fn from_inline_source(source: &str) -> Self {
-		Self::Inline(digest_ext::stable_u64(source.as_bytes()))
-	}
-
-	/// The string used when matching against [`Selector::Class`],
-	/// the class name does not have a `.` prefix.
-	pub fn as_selector(&self) -> SmolStr {
-		match self {
-			Self::String(s) => s.clone(),
-			Self::Inline(hash) => format!("inline-{hash:016x}").into(),
-		}
-	}
-}
-
-impl core::fmt::Display for ClassName {
-	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-		self.as_selector().fmt(f)
-	}
-}
-
-/// Anything that converts into a [`SmolStr`] (`&str`, `String`, `SmolStr`, …)
-/// is a class name. [`ClassName`] itself converts via the reflexive blanket, so
-/// both flow through `impl Into<ClassName>` APIs like [`Classes::new`].
-impl<S: Into<SmolStr>> From<S> for ClassName {
-	fn from(value: S) -> Self { Self::String(value.into()) }
-}
-
-/// Classes assigned to an element entity, checked alongside the `class`
-/// attribute by [`ElementView::contains_class`].
-#[derive(Default, Clone, Component, Deref, DerefMut)]
-pub struct Classes(HashSet<ClassName>);
-
-impl Classes {
-	pub fn new(classes: impl IntoIterator<Item: Into<ClassName>>) -> Self {
-		Self(classes.into_iter().map(Into::into).collect())
-	}
-
-	pub fn insert_class(&mut self, class: ClassName) -> &mut Self {
-		self.0.insert(class);
-		self
-	}
-
-	/// `true` if any contained class matches the given selector string.
-	pub fn contains_selector(&self, class: &str) -> bool {
-		self.0.iter().any(|c| c.as_selector() == class)
-	}
-
-	/// `true` if this set contains the given [`ClassName`]. Prefer this over
-	/// [`Self::contains_selector`] when asserting against the shared class-name
-	/// constants, keeping widget output and style rules in lockstep.
-	pub fn contains_name(&self, class: &ClassName) -> bool {
-		self.0.contains(class)
-	}
-}
-
-impl FromIterator<ClassName> for Classes {
-	fn from_iter<I: IntoIterator<Item = ClassName>>(iter: I) -> Self {
-		Self(iter.into_iter().collect())
-	}
-}
-
 /// Converts a `(Token, Value)` pair into a declaration for use with
-/// [`ClassName::inline_class`].
+/// [`InlineRule::on_spawn`].
 pub trait IntoDeclaration {
 	fn into_declaration(self) -> (TokenKey, TokenValue);
 }
@@ -137,27 +47,6 @@ impl Declaration {
 	{
 		let key = Into::<Token>::into(prop).key().clone();
 		Declaration(key, TokenValue::token(value))
-	}
-}
-impl ClassName {
-	/// Register a one-off rule declaring `declarations`, returning an
-	/// [`OnSpawn`] effect that adds its class to the entity and registers the
-	/// rule (only once) in the global [`RuleSet`]. The class is keyed on the
-	/// declarations as an [`InlineRule`]'s is, so equal declarations share one.
-	///
-	/// [`OnSpawn`] is a [`BundleEffect`], so it works as a block attribute in both
-	/// the bundle `rsx!` and the scene `rsx!` lowerings (scenes lift it via
-	/// [`IntoScene`](crate::prelude::IntoScene)). This pattern is somewhat analogous
-	/// to Component Scoped Styles as seen in frameworks like Astro.
-	pub fn inline_class(
-		declarations: impl IntoIterator<Item = (TokenKey, TokenValue)>,
-	) -> OnSpawn {
-		let inline = InlineRule::new(RuleOrigin::Author, declarations);
-		let class = inline.class();
-		let rule = inline.rule();
-		OnSpawn::new(move |entity| {
-			register_inline_rule(entity, class, rule.clone())
-		})
 	}
 }
 /// Register a one-off `rule` keyed on `class` into the element's nearest
@@ -219,6 +108,26 @@ pub struct InlineRule {
 }
 
 impl InlineRule {
+	/// Register a one-off rule declaring `declarations`, returning an
+	/// [`OnSpawn`] effect that adds its class to the entity and registers the
+	/// rule (only once) in the global [`RuleSet`]. The class is keyed on the
+	/// declarations as an [`InlineRule`]'s is, so equal declarations share one.
+	///
+	/// [`OnSpawn`] is a [`BundleEffect`], so it works as a block attribute in both
+	/// the bundle `rsx!` and the scene `rsx!` lowerings (scenes lift it via
+	/// [`IntoScene`](crate::prelude::IntoScene)). This pattern is somewhat analogous
+	/// to Component Scoped Styles as seen in frameworks like Astro.
+	pub fn on_spawn(
+		declarations: impl IntoIterator<Item = (TokenKey, TokenValue)>,
+	) -> OnSpawn {
+		let inline = InlineRule::new(RuleOrigin::Author, declarations);
+		let class = inline.class();
+		let rule = inline.rule();
+		OnSpawn::new(move |entity| {
+			register_inline_rule(entity, class, rule.clone())
+		})
+	}
+
 	/// A one-off rule declaring `declarations` in `origin`.
 	pub fn new(
 		origin: RuleOrigin,
@@ -288,7 +197,7 @@ impl InlineRule {
 #[macro_export]
 macro_rules! inline_class {
 	[$($decl:expr),* $(,)?] => {
-		$crate::prelude::ClassName::inline_class([
+		$crate::prelude::InlineRule::on_spawn([
 			$($crate::prelude::IntoDeclaration::into_declaration($decl)),*
 		])
 	};

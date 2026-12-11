@@ -6,7 +6,7 @@
 //!
 //! ```text
 //! bx:scope="user"                      {DocumentScope{path:"user"}}
-//! bx:for="entries" bx:key="name"       {(ReactiveChildren{key:"name"}, @doc:entries)},
+//! bx:for="entries" bx:key="name"       {(ReactiveChildren{key:"name"}, $doc:entries)},
 //!                                      the children wrapped in a <template>
 //! bx:style="decls"                     {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                      <script {RunScript}>
@@ -43,10 +43,10 @@ impl Installer for ScopeDirective {
 }
 
 /// `bx:for="entries" bx:key="name"` is
-/// `{(ReactiveChildren{key:"name"}, @doc:entries)}` with the element's
+/// `{(ReactiveChildren{key:"name"}, $doc:entries)}` with the element's
 /// children wrapped in a `<template>`, the item every row clones. A value
-/// starting with `@` is a binding written whole, `bx:for="@prop"` iterating a
-/// list root and `bx:for="@prop:tags"` a field of the props. `bx:key` is
+/// starting with `$` is a binding written whole, `bx:for="$prop"` iterating a
+/// list root and `bx:for="$prop:tags"` a field of the props. `bx:key` is
 /// optional and means nothing without `bx:for`.
 #[derive(Debug, Default, Clone)]
 pub struct ForDirective;
@@ -86,11 +86,11 @@ impl BsxDirective for ForDirective {
 			),
 			None => SpreadItem::component("ReactiveChildren", []),
 		};
-		let binding = match field.starts_with('@') {
+		let binding = match field.starts_with('$') {
 			true => match ValueExpr::parse_str(&field)? {
 				ValueExpr::Binding(binding) => binding,
 				_ => bevybail!(
-					"`{}=\"{field}\"` on `<{}>` is no binding, ie `@prop`",
+					"`{}=\"{field}\"` on `<{}>` is no binding, ie `$prop`",
 					Self::FOR,
 					element.tag
 				),
@@ -113,7 +113,7 @@ impl Installer for ForDirective {
 	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
 }
 
-/// `bx:ref="name"` is the entity's key: the name `$name` references it by, and
+/// `bx:ref="name"` is the entity's key: the name `$entity:name` references it by, and
 /// the anchor that survives the markup moving.
 #[derive(Debug, Default, Clone)]
 pub struct RefDirective;
@@ -321,10 +321,10 @@ mod test {
 	fn for_wraps_its_children_in_a_template() {
 		rewritten(r#"<ul bx:key="name" bx:for="entries"><li>x</li></ul>"#)
 			.xpect_eq(parsed(
-				r#"<ul {(ReactiveChildren{key:"name"}, @doc:entries)}><template><li>x</li></template></ul>"#,
+				r#"<ul {(ReactiveChildren{key:"name"}, $doc:entries)}><template><li>x</li></template></ul>"#,
 			));
 		rewritten(r#"<ul bx:for="entries"><li>x</li></ul>"#).xpect_eq(parsed(
-			r#"<ul {(ReactiveChildren, @doc:entries)}><template><li>x</li></template></ul>"#,
+			r#"<ul {(ReactiveChildren, $doc:entries)}><template><li>x</li></template></ul>"#,
 		));
 	}
 
@@ -374,7 +374,7 @@ mod test {
 	fn rewrites_nest() {
 		rewritten(r#"<ul bx:for="items"><li bx:scope="a"/></ul>"#).xpect_eq(
 			parsed(
-				r#"<ul {(ReactiveChildren, @doc:items)}><template><li {DocumentScope{path:"a"}}/></template></ul>"#,
+				r#"<ul {(ReactiveChildren, $doc:items)}><template><li {DocumentScope{path:"a"}}/></template></ul>"#,
 			),
 		);
 	}

@@ -13,7 +13,7 @@ process runs until Ctrl+C.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("AppShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($thread)}/>
+			<ThreadView {OfThread($entity:thread)}/>
 		</Route>
 		<Repeat {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>

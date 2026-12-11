@@ -170,7 +170,7 @@ impl Plugin for InfraPlugin {
 			);
 
 		// the recurring timer and the relation naming the lambda it invokes, ie
-		// `<ScheduledJobBlock {InvokeTarget($rollup)}
+		// `<ScheduledJobBlock {InvokeTarget($entity:rollup)}
 		// schedule="cron(0 3 * * ? *)" path="analytics/rollup"/>`.
 		#[cfg(feature = "scheduled_job_block")]
 		app.register_type::<crate::prelude::ScheduledJobBlock>()
@@ -183,12 +183,12 @@ impl Plugin for InfraPlugin {
 			);
 
 		// the atproto handles a domain publishes, read off the accounts it
-		// names (`<AtprotoHandleBlock domain="beet.org" accounts={[$beet_org,
+		// names (`<AtprotoHandleBlock domain="beet.org" accounts={[$entity:beet_org,
 		// $pete]}/>`), the accounts themselves, and the post-apply probe asking
 		// the network whether each resolves. Definitions, so every target: a
 		// wasm consumer authors the stack it cannot apply.
 		// The lexicons a domain names the publisher of, likewise
-		// (`<AtprotoLexiconBlock domain="beet.org" account={$beet_org}/>`),
+		// (`<AtprotoLexiconBlock domain="beet.org" account={$entity:beet_org}/>`),
 		// with the step publishing them and the probe resolving each.
 		#[cfg(feature = "atproto")]
 		app.install_types::<beet_net::prelude::AtprotoPlugin>()
@@ -212,7 +212,7 @@ impl Plugin for InfraPlugin {
 			);
 
 		// the network and the database, spawned by tag (`<VpcBlock bx:ref="net"
-		// label="net"/>`, `<RdsPostgresBlock label="db" {VpcRef($net)}/>`) in
+		// label="net"/>`, `<RdsPostgresBlock label="db" {VpcRef($entity:net)}/>`) in
 		// any build carrying them, and the relations their consumers name them
 		// through.
 		#[cfg(feature = "vpc_block")]
@@ -503,7 +503,7 @@ impl Plugin for InfraPlugin {
 		// releasing them (`<NativeRuntime/>`, `<WasmRuntime/>`), its derived
 		// files (`<Derive/>`), the push compiling, releasing and publishing it
 		// into the package store (`<PackagePush/>`), and the one sync between
-		// any two stores (`<StoreSync src=".." dest={$bucket}/>`). Plain fs
+		// any two stores (`<StoreSync src=".." dest={$entity:bucket}/>`). Plain fs
 		// and `BlobStore` work, so none needs a cloud backend.
 		#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
 		app.register_type::<crate::prelude::NativeRuntime>()
@@ -616,7 +616,7 @@ mod test {
 					mta_sts={{mode:Enforce}}/>
 				<StalwartBlock label="mail" hostname="mail.beetmash.com"
 					blob_bucket="mail-blobs"
-					{VpcRef($net)}/>
+					{VpcRef($entity:net)}/>
 				<VpcBlock bx:ref="net" label="net"/>
 			</Fragment>"#,
 		);
@@ -740,7 +740,7 @@ mod test {
 	fn the_schedule_and_its_lambda_spawn_by_tag() {
 		let mut world = spawn(
 			r#"<Fragment>
-				<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup)}
+				<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup)}
 					schedule="cron(0 3 * * ? *)" path="analytics/rollup"/>
 				<LambdaBlock bx:ref="rollup" label="rollup"/>
 			</Fragment>"#,
@@ -795,7 +795,7 @@ mod test {
 		let mut world = spawn(
 			r#"<Fragment>
 				<FsStore bx:ref="store" path="store"/>
-				<StoreSync src="fs:~/.claude/projects" dest={$store} delete=true filter={{exclude:["*/blobs/*"]}}/>
+				<StoreSync src="fs:~/.claude/projects" dest={$entity:store} delete=true filter={{exclude:["*/blobs/*"]}}/>
 			</Fragment>"#,
 		);
 		let store = world.query_filtered_once::<Entity, With<FsStore>>()[0];
@@ -830,7 +830,7 @@ mod test {
 				<MailRestoreDrill source_domain="beetmash.com" mailbox="probe"
 					source_snapshot="Cold"/>
 				<Secrets bx:ref="cold_export" label="mail-cold" path="secrets/export.toml"/>
-				<SecretsExport document={$cold_export} dated=true/>
+				<SecretsExport document={$entity:cold_export} dated=true/>
 				<MailColdProbe max_age="12h"/>
 			</Fragment>"#,
 		);

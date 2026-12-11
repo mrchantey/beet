@@ -38,7 +38,7 @@ impl Plugin for RouterPlugin {
 			ActionPlugin,
 			AsyncPlugin,
 			// the `PackageConfig` a layout binds through
-			// `@res:PackageConfig.title`: registered and seeded there, so a
+			// `$res:PackageConfig.title`: registered and seeded there, so a
 			// routerless app can author one too.
 			BootstrapPlugin,
 		)>()
@@ -174,7 +174,7 @@ impl Plugin for RouterPlugin {
 				// navigation-failure error page, both rendered through the layout.
 				.install_types::<(RouteList, NotFoundPage, ErrorPage)>()
 				// per-route metadata, bindable via the reserved ref, eg
-				// `@comp:PageRoot/DocMeta.title`
+				// `$entity:PageRoot/DocMeta.title`
 				.register_type::<DocMeta>()
 				// the no-code render-diagnostics config, patchable from markup
 				// like `PackageConfig`, eg `<RenderDiagnostics unknown_class="Off"/>`

@@ -727,7 +727,7 @@ impl NodeVisitor for DomPainter<'_> {
 			Some(node) => {
 				let element = node.unchecked_into::<web_sys::Element>();
 				self.adopt_attributes(&element, &view);
-				if is_value_element(view.tag()) {
+				if view.element.displays_value() {
 					self.adopt_value(cx.entity, &element);
 				}
 				// a textarea's served child is its value, never surplus

@@ -5,8 +5,8 @@
 //! A document's whole tree of fields is hoisted at compile into its
 //! [`DocumentSchema`], one root [`ValueSchema`]: named top-level fields fold
 //! into a struct in declaration order, and one unnamed top-level field is the
-//! root itself, of any kind. The body reads the value with `@prop:name`, or
-//! whole with a bare `@prop`.
+//! root itself, of any kind. The body reads the value with `$prop:name`, or
+//! whole with a bare `$prop`.
 //!
 //! The component is the kind, so a field's attributes are only the ones its
 //! kind takes, typed as it is: a [`U8Field`]'s `max` is a `u8`.

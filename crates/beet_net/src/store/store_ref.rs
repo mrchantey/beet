@@ -14,11 +14,11 @@ use beet_core::prelude::*;
 ///
 /// A resource is declared once, as its provider block, and every consumer names
 /// that declaration rather than a backend or a resource name. Spawn it beside the
-/// consumer marker so the relationship machinery remaps its `$name` reference:
+/// consumer marker so the relationship machinery remaps its `$entity:name` reference:
 ///
 /// ```html
 /// <SqliteStore bx:ref="index" path="data.db"/>
-/// <Route path="senders" {(SqlSelect{sql:".."}, StoreRef($index))}/>
+/// <Route path="senders" {(SqlSelect{sql:".."}, StoreRef($entity:index))}/>
 /// ```
 ///
 /// `allow_self_referential` so a consumer co-located with its store on one

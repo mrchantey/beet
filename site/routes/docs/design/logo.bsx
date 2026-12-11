@@ -76,15 +76,15 @@ live with the route; the `<style>` holds only what a `<Rule>` cannot express.
 	<Rule class="logo-favorite-thumbnail" width=Rem(2.5) height=Rem(2.5) />
 	<Rule class="logo-changed"
 	      width=Percent(100.0)
-	      font-family="@token:TypefaceMono"
-	      font-size="@token:FontSizeBodySmall" />
+	      font-family="$token:TypefaceMono"
+	      font-size="$token:FontSizeBodySmall" />
 	<Rule class="logo-stage"
 	      flex-grow=3.0
 	      flex-basis=Rem(16.0)
 	      min-width=Rem(0.0)
 	      position=Sticky
 	      top=Rem(1.0)
-	      border-radius="@token:ShapeMedium" />
+	      border-radius="$token:ShapeMedium" />
 	<Rule class="logo-stage" media="max-width: 960px" position=Static />
 	<Rule class="logo-preview"
 	      display=Flex

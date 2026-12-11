@@ -13,7 +13,7 @@ complete and the terminal holds it until Ctrl+C.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh && feature:extra"/>
 	<Router {Layout(Template("AppShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($thread)}/>
+			<ThreadView {OfThread($entity:thread)}/>
 		</Route>
 		<RepeatTimes total_times=2 {RunThread}>
 			<Thread bx:ref="thread" {Sequence}>

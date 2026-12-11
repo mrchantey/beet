@@ -18,8 +18,7 @@ pub enum BsxNode {
 	Element(BsxElement),
 	/// Literal prose between tags.
 	Text(Spanned<String>),
-	/// A `{..}` block in text position: a literal, an `@` binding, or a `$`
-	/// reference.
+	/// A `{..}` block in text position: a literal or a `$` reference.
 	Expr(Spanned<ValueExpr>),
 	/// `<!-- .. -->`.
 	Comment(Spanned<String>),
@@ -334,7 +333,7 @@ impl BsxElement {
 	}
 
 	/// Append a bare spread of `items`: one component as itself, as
-	/// `{Foo}`, anything else a tuple, as `{(Foo, @doc:bar)}`.
+	/// `{Foo}`, anything else a tuple, as `{(Foo, $doc:bar)}`.
 	pub fn push_spread_items(
 		&mut self,
 		items: impl IntoIterator<Item = SpreadItem>,
@@ -436,7 +435,7 @@ impl BsxAttribute {
 		self
 	}
 
-	/// Whether the value is an `@` binding.
+	/// Whether the value is a binding.
 	pub fn is_binding(&self) -> bool {
 		matches!(self.value, AttrValue::Expr(ValueExpr::Binding(_)))
 	}
@@ -455,8 +454,8 @@ pub enum AttrValue {
 	/// A quoted string literal, ie `class="card"`. Kept distinct from a braced
 	/// literal so HTML mode (no value grammar) still accepts string attributes.
 	Str(String),
-	/// A literal, `@` binding, or `$` reference, from `key={..}` or unbraced
-	/// `key=@doc:foo=42`.
+	/// A literal or a `$` reference, from `key={..}` or unbraced
+	/// `key=$doc:foo=42`.
 	Expr(ValueExpr),
 	/// A bare-position spread `<el {..}>`: one or more components/templates.
 	Spread(SpreadExpr),
@@ -477,7 +476,7 @@ impl AttrValue {
 				DataLiteral::EntityRef(name.clone()).xok()
 			}
 			Self::Expr(ValueExpr::Binding(_)) => {
-				bevybail!("an `@` binding is not a component patch value")
+				bevybail!("a binding is not a component patch value")
 			}
 			Self::Spread(_) => bevybail!("a spread is not an attribute value"),
 		}
@@ -490,10 +489,10 @@ pub enum ValueExpr {
 	/// An inline literal (scalar, struct, list, enum), resolved against the
 	/// target's type.
 	Literal(DataLiteral),
-	/// `$name`, referencing a `bx:ref`-named entity.
+	/// `$entity:name`, referencing a `bx:ref`-named entity.
 	EntityRef(SmolStr),
-	/// An `@source:path` reactive binding, eg `@doc:count` or
-	/// `@res:PackageConfig.title`.
+	/// A `$scheme:address` reactive binding, eg `$doc:count` or
+	/// `$res:PackageConfig.title`.
 	Binding(BindingExpr),
 }
 
@@ -504,17 +503,17 @@ pub enum SpreadExpr {
 	/// `{MyComponent}`.
 	Named(NamedLiteral),
 	/// A tuple of components/templates and bindings, eg
-	/// `{(Bar{boo:"bazz"}, @comp:Bar.boo)}`.
+	/// `{(Bar{boo:"bazz"}, $entity:Bar.boo)}`.
 	Tuple(Vec<SpreadItem>),
 }
 
-/// One item of a tuple spread: a named component/template or an `@` binding
+/// One item of a tuple spread: a named component/template or a binding
 /// applied to the same entity.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpreadItem {
 	/// A named component/template, eg `Bar{boo:"bazz"}`.
 	Named(NamedLiteral),
-	/// An `@` binding, eg `@comp:Bar.boo`.
+	/// A binding, eg `$entity:Bar.boo`.
 	Binding(BindingExpr),
 }
 

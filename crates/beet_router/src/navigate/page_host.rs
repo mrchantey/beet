@@ -628,12 +628,9 @@ mod test {
 			)
 			.single(app.world())
 			.unwrap();
-		app.world_mut()
-			.with_state::<AttributeQuery, _>(|attributes| {
-				attributes
-					.find(wrapper, "fx-action")
-					.map(|(_, value)| value.to_string())
-			})
+		ElementWorldMut::new(app.world_mut().entity_mut(wrapper))
+			.attribute("fx-action")
+			.map(|value| value.to_string())
 			.xpect_eq(Some("/_server-islands/blog/post/visits".to_string()));
 		app.world_mut()
 			.query::<&Value>()

@@ -15,7 +15,7 @@
 //!   A brace in BSX text opens an expression, so a `{Decision}` node needs
 //!   `src` or a fence.
 //! - Per page or app: `bx:style="diagram-render=Text"` on the page root, or a
-//!   `<Rule>`; the paint roles the same way (`diagram-node-fill=@token:..`).
+//!   `<Rule>`; the paint roles the same way (`diagram-node-fill=$token:..`).
 //!
 //! ## Modes
 //!
@@ -90,7 +90,7 @@
 //! Font sizes, the corner radius (`ShapeCornerSmall`) and stroke width
 //! (`OutlineWidthThin`) are numbers the crate lays out with, resolved for the
 //! figure in px (`theme.rs`). A page or a rule re-paints with
-//! `bx:style="diagram-node-fill=@token:TertiaryContainer"`. On the web the
+//! `bx:style="diagram-node-fill=$token:TertiaryContainer"`. On the web the
 //! svg carries `var(--diagram-node-fill)` (a custom property survives the
 //! stylesheet builder's variable renaming, a token variable does not), so the
 //! picture follows the `.light-scheme`/`.dark-scheme` class with no

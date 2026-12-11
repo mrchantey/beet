@@ -23,7 +23,7 @@ use beet_net::prelude::*;
 /// [`InvokeTarget`], ie
 /// ```html
 /// <LambdaBlock bx:ref="rollup" label="rollup"/>
-/// <ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup)}
+/// <ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup)}
 ///   schedule="cron(0 3 * * ? *)" path="analytics/rollup"/>
 /// ```
 #[derive(
@@ -60,7 +60,7 @@ impl Default for ScheduledJobBlock {
 
 /// The lambda a schedule invokes: the source half of the [`Invokers`]
 /// relationship, on the [`ScheduledJobBlock`] entity, targeting a declaration
-/// carrying a [`LambdaBlock`]. Authored in markup as `{InvokeTarget($rollup)}`
+/// carrying a [`LambdaBlock`]. Authored in markup as `{InvokeTarget($entity:rollup)}`
 /// beside a `<LambdaBlock bx:ref="rollup" http=false/>`.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component)]

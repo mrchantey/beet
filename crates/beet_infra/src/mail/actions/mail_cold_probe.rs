@@ -118,7 +118,7 @@ impl MailColdProbe {
 }
 
 /// The `<Secrets>` declaration targeting the stack's cold bucket
-/// (`{StoreRef($cold_backups)}`), which the dated exports are written
+/// (`{StoreRef($entity:cold_backups)}`), which the dated exports are written
 /// beside: its path names the series dir and format.
 #[derive(SystemParam)]
 struct ColdExportQuery<'w, 's> {
@@ -276,7 +276,7 @@ pub async fn MailColdProbe(
 		bevybail!(
 			"no `<Secrets>` targets the cold bucket, so no export is written \
 			into it: declare `<Secrets label=\"mail-cold\" path=\"secrets/export.toml\" \
-			{{StoreRef($cold_backups)}}/>` and `<SecretsExport document={{$mail_cold}} \
+			{{StoreRef($entity:cold_backups)}}/>` and `<SecretsExport document={{$entity:mail_cold}} \
 			dated=true/>`"
 		);
 	};

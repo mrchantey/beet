@@ -1367,7 +1367,7 @@ mod test {
 				r#"<StringField name="title"/>
 <U32Field name="count" default={3}/>
 <RequireCfg cfg="feature:web"/>
-<section><h2>{@prop:title}</h2></section>"#,
+<section><h2>{$prop:title}</h2></section>"#,
 			),
 			(
 				"todos/pages/About.bsx",

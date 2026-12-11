@@ -4,7 +4,6 @@
 //! Slot content is supplied as `<tr>` rows; the head/foot slots wrap their
 //! content in `<thead>`/`<tfoot>` automatically.
 use crate::style::material::classes;
-use crate::token::Classes;
 use beet_core::prelude::*;
 
 /// A styled `<table>` with semantic head/body/foot sections, wrapped in the

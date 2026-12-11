@@ -165,7 +165,7 @@ impl Plugin for StorePlugin {
 			.add_observer(propagate_blob_changes);
 
 		// the consumer -> declared-store relationship, so markup binds a
-		// consumer to a declaration (`{StoreRef($index)}`), the fs store,
+		// consumer to a declaration (`{StoreRef($entity:index)}`), the fs store,
 		// and the reactive substrate's global event bus and its drain.
 		#[cfg(feature = "std")]
 		app.register_type::<FsStore>()

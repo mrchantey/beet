@@ -6,7 +6,7 @@ use beet_core::prelude::*;
 /// a `<nav>` slot for navigation links.
 ///
 /// The title defaults to the site name ([`PackageConfig::title`]), bound through
-/// a `@res:PackageConfig.title` [`ResourceFieldRef`] rather than snapshotted, so
+/// a `$res:PackageConfig.title` [`ResourceFieldRef`] rather than snapshotted, so
 /// it stays live with the resource and never picks up a per-route title. The
 /// `title` slot replaces it inside the link, ie with a logo.
 ///
@@ -43,7 +43,7 @@ pub fn Header(
 /// The bound text child of the header title link: a [`Value`] seeded with
 /// [`PackageConfig::title`] (so SSR renders it before any sync) plus, under
 /// `json`, a [`ResourceFieldRef`] keeping it live with the resource. This is the
-/// Rust counterpart of `{@res:PackageConfig.title}`; without `json` it stays the
+/// Rust counterpart of `{$res:PackageConfig.title}`; without `json` it stays the
 /// static seed.
 fn site_title(title: &SmolStr) -> impl Bundle {
 	let value = Value::new(title);

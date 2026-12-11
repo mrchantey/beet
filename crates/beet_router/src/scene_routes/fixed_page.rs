@@ -14,13 +14,13 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <Route path="/" {FixedPage}>
-///     <ThreadView {OfThread($thread)}/>
+///     <ThreadView {OfThread($entity:thread)}/>
 /// </Route>
 /// ```
 ///
 /// Persistence is what makes such a page *reactive*: a system writing into the
 /// live tree (a thread projection, a document sync) is seen by the next render,
-/// and a `$thread`-style entity reference resolves once at entry build rather
+/// and a `$entity:thread`-style entity reference resolves once at entry build rather
 /// than per request. An ancestor layout still wraps it per request, transcluding
 /// the fixed tree by reference (see [`Layout`]).
 ///

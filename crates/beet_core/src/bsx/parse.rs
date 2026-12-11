@@ -465,7 +465,7 @@ fn parse_attributes(
 	Ok(attributes)
 }
 
-/// Parse a single `key`, `key="value"`, or (BSX) `key={..}` / `key=@doc:foo`.
+/// Parse a single `key`, `key="value"`, or (BSX) `key={..}` / `key=$doc:foo`.
 fn parse_attribute(
 	cursor: &mut Cursor,
 	config: &BsxParseConfig,
@@ -504,7 +504,7 @@ fn parse_attribute(
 		Some('{') if config.is_bsx() => {
 			AttrValue::Expr(take_braced(cursor)?.read(parse_value_expr)?)
 		}
-		// unbraced value grammar, BSX only: `value=@doc:foo=42`, `align=Center`.
+		// unbraced value grammar, BSX only: `value=$doc:foo=42`, `align=Center`.
 		// Always an expression, so an html string, ie `charset=utf-8`, is
 		// refused whole rather than read in part: quote it.
 		_ if config.is_bsx() => {
@@ -600,7 +600,7 @@ pub(super) fn is_attr_key_char(ch: char) -> bool {
 }
 
 /// Take an unbraced attribute value, ended by whitespace, `>` or `/>`, so an
-/// address's `/` reads on, ie `value=@comp:slider/Slider.value/>`.
+/// address's `/` reads on, ie `value=$entity:slider/Slider.value/>`.
 fn take_unbraced_value(cursor: &mut Cursor) {
 	while let Some(ch) = cursor.peek() {
 		if ch.is_whitespace() || ch == '>' || cursor.starts_with("/>") {
@@ -681,7 +681,7 @@ mod test {
 	#[crate::test]
 	fn text_block_expr() {
 		let nodes = BsxNode::parse_document(
-			"<p>{@doc:count}</p>",
+			"<p>{$doc:count}</p>",
 			&BsxParseConfig::bsx(),
 		)
 		.unwrap();

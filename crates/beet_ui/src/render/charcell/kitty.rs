@@ -29,6 +29,7 @@
 
 #[cfg(feature = "tui")]
 use super::*;
+#[cfg(feature = "tui")]
 use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "tui")]

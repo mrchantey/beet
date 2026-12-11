@@ -1219,13 +1219,10 @@ mod test {
 
 	/// The string value of attribute `key` on element `entity`, if present.
 	fn attr(app: &mut App, entity: Entity, key: &str) -> Option<String> {
-		app.world_mut()
-			.with_state::<AttributeQuery, _>(|attributes| {
-				attributes
-					.find(entity, key)
-					.and_then(|(_, value)| value.as_str().ok())
-					.map(String::from)
-			})
+		ElementWorldMut::new(app.world_mut().entity_mut(entity))
+			.attribute(key)
+			.and_then(|value| value.as_str().ok())
+			.map(String::from)
 	}
 
 	/// The sole element with `tag` whose owning render surface is `surface`,
@@ -1352,7 +1349,7 @@ mod test {
 	/// deploy's multi-tenant check asserting independent per-session counts.
 	/// Driven through the full input pipeline (SGR bytes, hit-test, then the
 	/// `bx:onclick` script's own round trips through the world bridge) over the
-	/// real shared-content Portal structure: the `bx:scope`/`@doc:count` reactive
+	/// real shared-content Portal structure: the `bx:scope`/`$doc:count` reactive
 	/// document is parsed fresh per session, so each binds its own.
 	#[cfg(all(feature = "scene", feature = "scripting"))]
 	#[beet_core::test]
@@ -1362,7 +1359,7 @@ mod test {
 		store
 			.insert(
 				&fwd_path!("counter.bsx"),
-				r#"<article bx:scope="counter"><p>You have clicked {@doc:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#
+				r#"<article bx:scope="counter"><p>You have clicked {$doc:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#
 					.to_string(),
 			)
 			.await

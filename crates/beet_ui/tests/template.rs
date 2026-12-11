@@ -77,30 +77,24 @@ fn default_and_option_props() {
 	let mut world = world();
 	// omitted props fall back: `kind` -> "tag", `label` -> None (empty child).
 	let root = world.spawn_template(rsx! { <Tag/> }).unwrap().id();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(root, "class")
-			.unwrap()
-			.1
-			.as_str()
-			.unwrap()
-			.xpect_eq("tag");
-	});
+	ElementWorldMut::new(world.entity_mut(root))
+		.attribute("class")
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("tag");
 
 	// supplied props flow through.
 	let root = world
 		.spawn_template(rsx! { <Tag kind="x" label="hi"/> })
 		.unwrap()
 		.id();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(root, "class")
-			.unwrap()
-			.1
-			.as_str()
-			.unwrap()
-			.xpect_eq("x");
-	});
+	ElementWorldMut::new(world.entity_mut(root))
+		.attribute("class")
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("x");
 	descendant_values(&world, root)
 		.contains(&"hi".to_string())
 		.xpect_true();
@@ -135,15 +129,12 @@ fn required_prop_supplied_resolves() {
 		.unwrap()
 		.tag()
 		.xpect_eq("span");
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(root, "class")
-			.unwrap()
-			.1
-			.as_str()
-			.unwrap()
-			.xpect_eq("error");
-	});
+	ElementWorldMut::new(world.entity_mut(root))
+		.attribute("class")
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("error");
 }
 
 #[beet_core::test]
@@ -207,15 +198,12 @@ fn system_template_mixes_props_and_params() {
 		.spawn_template(rsx! { <Panel role="main"/> })
 		.unwrap()
 		.id();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(root, "class")
-			.unwrap()
-			.1
-			.as_str()
-			.unwrap()
-			.xpect_eq("main");
-	});
+	ElementWorldMut::new(world.entity_mut(root))
+		.attribute("class")
+		.unwrap()
+		.as_str()
+		.unwrap()
+		.xpect_eq("main");
 	descendant_values(&world, root).xpect_eq(vec!["beet".to_string()]);
 }
 

@@ -580,7 +580,7 @@ mod test {
 			),
 			(
 				"routes/index.bsx",
-				r#"<article bx:scope="counter"><p>You have clicked {@doc:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
+				r#"<article bx:scope="counter"><p>You have clicked {$doc:count=0} times.</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
 			),
 		] {
 			store

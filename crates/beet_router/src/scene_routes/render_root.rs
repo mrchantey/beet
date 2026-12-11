@@ -174,11 +174,13 @@ mod test {
 			query.resolve(rendered, Some(RenderRoot::Main))
 		});
 		world
-			.with_state::<AttributeQuery, _>(|attributes| {
-				attributes
-					.all(main)
+			.with_state::<ElementQuery, _>(|elements| {
+				elements
+					.get(main)
+					.unwrap()
+					.attributes
 					.iter()
-					.map(|(_, _, value)| value.to_string())
+					.map(|attr| attr.value.to_string())
 					.collect::<Vec<_>>()
 			})
 			.xpect_eq(vec!["shallow".to_string()]);

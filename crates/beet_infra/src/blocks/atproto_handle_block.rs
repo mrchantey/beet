@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 /// ```html
 /// <AtprotoAccount bx:ref="beet_org" handle="beet.org" did="did:plc:.." display_name="Beet"/>
 /// <AtprotoAccount bx:ref="pete" handle="pete.beet.org" did="did:plc:.." display_name="Pete"/>
-/// <AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$beet_org, $pete]}/>
+/// <AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$entity:beet_org, $entity:pete]}/>
 /// ```
 ///
 /// One TXT record per account, `_atproto.<name>.<domain>` holding
@@ -503,7 +503,7 @@ mod test {
 					<AtprotoAccount bx:ref="company" handle="example.com" did="{COMPANY}"/>
 					<AtprotoAccount bx:ref="alice" handle="alice.example.com" did="{ALICE}"/>
 					<AtprotoHandleBlock domain="example.com" dns_stage="prod"
-						accounts={{[$company, $alice]}}/>
+						accounts={{[$entity:company, $entity:alice]}}/>
 					<AtprotoHandleProbe/>
 				</Fragment>"#
 			),

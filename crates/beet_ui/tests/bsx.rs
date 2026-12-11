@@ -1,5 +1,5 @@
 //! Tests for the BSX parser, its lowering to a scene body and the body's spawn:
-//! literals with type-inferred reflect, `@` bindings, `$` references, spreads,
+//! literals with type-inferred reflect, `$` references and bindings, spreads,
 //! `bx:` directives, slots, and events, asserted on the spawned tree. A `.bsx`
 //! snippet must spawn the same tree the equivalent `rsx!` builds.
 beet_core::test_main!();
@@ -143,22 +143,15 @@ fn nested_elements() {
 fn attributes_become_attribute_entities() {
 	let mut world = world();
 	let root = spawn_bsx(&mut world, "<div class=\"card\" id=\"main\"/>");
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(root, "class")
-			.unwrap()
-			.1
-			.as_str()
-			.unwrap()
-			.xpect_eq("card");
-		query
-			.find(root, "id")
-			.unwrap()
-			.1
-			.as_str()
-			.unwrap()
-			.xpect_eq("main");
-	});
+	let element = ElementWorldMut::new(world.entity_mut(root));
+	element
+		.attribute("class")
+		.unwrap()
+		.xpect_eq(Value::str("card"));
+	element
+		.attribute("id")
+		.unwrap()
+		.xpect_eq(Value::str("main"));
 }
 
 #[beet_core::test]
@@ -234,14 +227,14 @@ fn enum_literal_infers_variant() {
 		});
 }
 
-// ---- @doc bindings -----------------------------------------------------------
+// ---- $doc bindings -----------------------------------------------------------
 
 #[beet_core::test]
 fn field_ref_binds_document() {
 	let mut world = world();
 	let doc = world.spawn(Document::new(value!({ "count": 7 }))).id();
 	let root =
-		spawn_bsx_under(&mut world, Some(doc), "<span>{@doc:count}</span>");
+		spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count}</span>");
 	world.update_local();
 	// the text child holds a FieldRef bound to `count`, synced to 7.
 	let text = world.entity(root).get::<Children>().unwrap()[0];
@@ -260,7 +253,7 @@ fn field_ref_init_seeds_when_missing() {
 	let mut world = world();
 	let doc = world.spawn(Document::new(value!({}))).id();
 	let _root =
-		spawn_bsx_under(&mut world, Some(doc), "<span>{@doc:count=5}</span>");
+		spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count=5}</span>");
 	world.update_local();
 	world.update_local();
 	world
@@ -278,10 +271,10 @@ fn field_ref_init_seeds_when_missing() {
 fn entity_ref_resolves_forward() {
 	let mut world = world();
 	register::<Linked>(&mut world);
-	// `$target` is used before the `bx:ref="target"` entity is built.
+	// `$entity:target` is used before the `bx:ref="target"` entity is built.
 	let root = spawn_bsx(
 		&mut world,
-		"<div><a {Linked{to:$target}}/><b bx:ref=\"target\"/></div>",
+		"<div><a {Linked{to:$entity:target}}/><b bx:ref=\"target\"/></div>",
 	);
 	let children = world
 		.entity(root)
@@ -327,7 +320,7 @@ enum Aim {
 }
 
 /// A `{EnumType::Variant($ref)}` spread resolves the ref into the real variant,
-/// eg `{SteerTarget::Entity($cheese)}`, so markup can target an enum variant
+/// eg `{SteerTarget::Entity($entity:cheese)}`, so markup can target an enum variant
 /// directly (replacing the `SteerTargetEntity` on-insert adapter).
 #[beet_core::test]
 fn enum_variant_resolves_entity_ref() {
@@ -335,7 +328,7 @@ fn enum_variant_resolves_entity_ref() {
 	register::<Aim>(&mut world);
 	let root = spawn_bsx(
 		&mut world,
-		"<div><a {Aim::At($target)}/><b bx:ref=\"target\"/></div>",
+		"<div><a {Aim::At($entity:target)}/><b bx:ref=\"target\"/></div>",
 	);
 	let children = world
 		.entity(root)
@@ -362,14 +355,14 @@ impl Default for Bound {
 }
 
 /// A `{TupleStruct($ref)}` spread resolves the ref directly into the field, eg
-/// `{ActionOf($fox)}`, no newtype wrapper needed.
+/// `{ActionOf($entity:fox)}`, no newtype wrapper needed.
 #[beet_core::test]
 fn tuple_struct_resolves_entity_ref() {
 	let mut world = world();
 	register::<Bound>(&mut world);
 	let root = spawn_bsx(
 		&mut world,
-		"<div><a {Bound($target)}/><b bx:ref=\"target\"/></div>",
+		"<div><a {Bound($entity:target)}/><b bx:ref=\"target\"/></div>",
 	);
 	let children = world
 		.entity(root)
@@ -494,7 +487,7 @@ fn scope_prefixes_descendant_fields() {
 	let root = spawn_bsx_under(
 		&mut world,
 		Some(doc),
-		"<div bx:scope=\"user\"><span>{@doc:name}</span></div>",
+		"<div bx:scope=\"user\"><span>{$doc:name}</span></div>",
 	);
 	world.update_local();
 	world.entity(root).contains::<DocumentScope>().xpect_true();
@@ -607,8 +600,8 @@ fn reactive_rows(world: &World, list: Entity) -> Vec<Entity> {
 #[beet_core::test]
 fn a_keyed_list_reuses_its_rows_authored_or_sugared() {
 	for markup in [
-		r#"<ul {(ReactiveChildren{key:"name"}, @doc:entries)}><template><li>{@doc:name}</li></template></ul>"#,
-		r#"<ul bx:for="entries" bx:key="name"><li>{@doc:name}</li></ul>"#,
+		r#"<ul {(ReactiveChildren{key:"name"}, $doc:entries)}><template><li>{$doc:name}</li></template></ul>"#,
+		r#"<ul bx:for="entries" bx:key="name"><li>{$doc:name}</li></ul>"#,
 	] {
 		let mut world = world();
 		let doc = world
@@ -694,11 +687,11 @@ async fn props_bind_every_source() {
 	let (mut world, package) = package(&[
 		(
 			"Card.bsx",
-			r#"<AnyField name="title"/><section>{@prop:title}</section>"#,
+			r#"<AnyField name="title"/><section>{$prop:title}</section>"#,
 		),
 		(
 			"Outer.bsx",
-			r#"<AnyField name="title"/><div><Instance document="./Card" props={{title:@prop:title}}/></div>"#,
+			r#"<AnyField name="title"/><div><Instance document="./Card" props={{title:$prop:title}}/></div>"#,
 		),
 	])
 	.await;
@@ -729,7 +722,7 @@ async fn props_bind_every_source() {
 	html.xpect_contains("<section>hello</section>");
 	let (root, html) = render(
 		&mut world,
-		r#"<Instance document="Card" props={{title:@res:Theme.contrast}}/>"#,
+		r#"<Instance document="Card" props={{title:$res:Theme.contrast}}/>"#,
 	)
 	.await;
 	html.xpect_contains("<section>5</section>");
@@ -740,7 +733,7 @@ async fn props_bind_every_source() {
 	render_html(&mut world, root).xpect_contains("<section>9</section>");
 	let (root, html) = render(
 		&mut world,
-		r#"<Instance document="Card" props={{title:@doc:name}}/>"#,
+		r#"<Instance document="Card" props={{title:$doc:name}}/>"#,
 	)
 	.await;
 	html.xpect_contains("<section>Alice</section>");
@@ -757,7 +750,7 @@ async fn props_bind_every_source() {
 async fn a_document_binding_skips_the_props() {
 	let (mut world, package) = package(&[(
 		"Card.bsx",
-		r#"<StringField name="name"/><section>{@doc:name}</section>"#,
+		r#"<StringField name="name"/><section>{$doc:name}</section>"#,
 	)])
 	.await;
 	world
@@ -852,7 +845,7 @@ async fn scoped_counter_page() {
 	let mut world = world();
 	let root = spawn_bsx(
 		&mut world,
-		r#"<article bx:scope="counter"><p>clicked {@doc:count=0} times</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
+		r#"<article bx:scope="counter"><p>clicked {$doc:count=0} times</p><button bx:onclick="target.with_field('count', count => count + 1)">More</button></article>"#,
 	);
 	// settle the init -> document chain
 	world.update_local();
@@ -914,7 +907,7 @@ async fn scoped_counter_page() {
 #[cfg(all(feature = "tui", feature = "scripting"))]
 const COUNTER_BSX: &str = r#"<article bx:scope="counter">
 	<Instance document="widgets/Card.bsx" props={{title:"Counter"}}>
-		<p>You have clicked {@doc:count=0} times.</p>
+		<p>You have clicked {$doc:count=0} times.</p>
 		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
 		<button bx:onclick="target.with_field('count', count => count - 1)">Less</button>
 	</Instance>
@@ -938,7 +931,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 	store
 		.insert(
 			&fwd_path!("widgets/Card.bsx"),
-			r#"<StringField name="title"/><section><h2>{@prop:title}</h2><slot/></section>"#,
+			r#"<StringField name="title"/><section><h2>{$prop:title}</h2><slot/></section>"#,
 		)
 		.await
 		.unwrap();
@@ -963,7 +956,7 @@ async fn counter_bsx_repaints_in_live_tui() {
 		.parse()
 		.unwrap();
 
-	// step until the scoped `@doc:count=0` init reaches the rendered frame.
+	// step until the scoped `$doc:count=0` init reaches the rendered frame.
 	let frame = step_until(&mut app, host, "clicked 0 times").await;
 	frame.xpect_contains("Counter");
 
@@ -1033,7 +1026,7 @@ async fn step_until(app: &mut App, host: Entity, needle: &str) -> String {
 	panic!("frame never contained {needle:?}:\n{}", frame(app));
 }
 
-// ---- @ bindings ---------------------------------------------------------------
+// ---- $ bindings ---------------------------------------------------------------
 
 #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
 #[reflect(Component, Default)]
@@ -1065,7 +1058,7 @@ fn binding_doc_text() {
 	let mut world = world();
 	let doc = world.spawn(Document::new(value!({ "count": 7 }))).id();
 	let root =
-		spawn_bsx_under(&mut world, Some(doc), "<span>{@doc:count}</span>");
+		spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count}</span>");
 	world.update_local();
 	let text = world.entity(root).get::<Children>().unwrap()[0];
 	world.entity(text).contains::<FieldRef>().xpect_true();
@@ -1082,7 +1075,7 @@ fn binding_doc_text() {
 fn binding_doc_init_seeds_when_missing() {
 	let mut world = world();
 	let doc = world.spawn(Document::new(value!({}))).id();
-	spawn_bsx_under(&mut world, Some(doc), "<span>{@doc:count=5}</span>");
+	spawn_bsx_under(&mut world, Some(doc), "<span>{$doc:count=5}</span>");
 	world.update_local();
 	world.update_local();
 	world
@@ -1099,7 +1092,7 @@ fn binding_doc_attribute_lowers_field_ref() {
 	let mut world = world();
 	let doc = world.spawn(Document::new(value!({ "name": "Ada" }))).id();
 	let root =
-		spawn_bsx_under(&mut world, Some(doc), "<input value=@doc:name/>");
+		spawn_bsx_under(&mut world, Some(doc), "<input value=$doc:name/>");
 	// the attribute entity carries the FieldRef, exactly the `#` lowering
 	let attr = world
 		.entity(root)
@@ -1120,7 +1113,7 @@ fn binding_doc_attribute_lowers_field_ref() {
 #[beet_core::test]
 fn binding_res_text() {
 	let mut world = theme_world();
-	let root = spawn_bsx(&mut world, "<span>{@res:Theme.contrast}</span>");
+	let root = spawn_bsx(&mut world, "<span>{$res:Theme.contrast}</span>");
 	world.update_local();
 	let text = world.entity(root).get::<Children>().unwrap()[0];
 	read_i64(&world, text).xpect_eq(5);
@@ -1134,7 +1127,7 @@ fn binding_res_text() {
 #[beet_core::test]
 fn binding_res_attribute_renders() {
 	let mut world = theme_world();
-	let root = spawn_bsx(&mut world, "<input value=@res:Theme.contrast/>");
+	let root = spawn_bsx(&mut world, "<input value=$res:Theme.contrast/>");
 	world.update_local();
 	render_html(&mut world, root).xpect_contains("value=\"5\"");
 
@@ -1205,7 +1198,7 @@ fn resource_tag_children_error() {
 fn resource_tag_binding_attr_error() {
 	let mut world = world();
 	register::<SiteMeta>(&mut world);
-	build_error(&mut world, "<SiteMeta title=@doc:name/>")
+	build_error(&mut world, "<SiteMeta title=$doc:name/>")
 		.xpect_contains("cannot declare a resource field");
 }
 
@@ -1215,7 +1208,7 @@ fn binding_comp_attribute_targets_element() {
 	register::<Dial>(&mut world);
 	let root = spawn_bsx(
 		&mut world,
-		"<input value=@comp:Dial.value {Dial{value:2}}/>",
+		"<input value=$entity:Dial.value {Dial{value:2}}/>",
 	);
 	world.update_local();
 	render_html(&mut world, root).xpect_contains("value=\"2\"");
@@ -1230,10 +1223,10 @@ fn binding_comp_attribute_targets_element() {
 fn binding_entity_selector_text() {
 	let mut world = world();
 	register::<Dial>(&mut world);
-	// the text binds the `bx:ref`-named entity's component via `@comp:name/`
+	// the text binds the `bx:ref`-named entity's component via `$entity:name/`
 	let root = spawn_bsx(
 		&mut world,
-		"<div><input bx:ref=\"slider\" {Dial{value:4}}/><span>{@comp:slider/Dial.value}</span></div>",
+		"<div><input bx:ref=\"slider\" {Dial{value:4}}/><span>{$entity:slider/Dial.value}</span></div>",
 	);
 	world.update_local();
 	let children = world
@@ -1257,8 +1250,10 @@ fn binding_comp_spread_tuple() {
 	let mut world = world();
 	register::<Dial>(&mut world);
 	// the tuple pairs the component insert with its binding, same entity
-	let root =
-		spawn_bsx(&mut world, "<entity {(Dial{value:3}, @comp:Dial.value)}/>");
+	let root = spawn_bsx(
+		&mut world,
+		"<entity {(Dial{value:3}, $entity:Dial.value)}/>",
+	);
 	world.update_local();
 	world.entity(root).get::<Dial>().unwrap().value.xpect_eq(3);
 	read_i64(&world, root).xpect_eq(3);
@@ -1279,7 +1274,7 @@ fn binding_comp_document_root() {
 		let root = spawn_bsx(
 			&mut world,
 			&format!(
-				"<section {{Dial{{value:4}}}}><span>{{@comp:{name}/Dial.value}}</span></section>"
+				"<section {{Dial{{value:4}}}}><span>{{$entity:{name}/Dial.value}}</span></section>"
 			),
 		);
 		world.update_local();
@@ -1303,42 +1298,34 @@ fn binding_comp_router_lazy() {
 	let mut world = world();
 	register::<Dial>(&mut world);
 	// build detached: no `Router` ancestor yet, the binding stays silent
-	let input = spawn_bsx(&mut world, "<input value=@comp:Router/Dial.value/>");
+	let input =
+		spawn_bsx(&mut world, "<input value=$entity:Router/Dial.value/>");
 	let router = world.spawn((Router, Dial { value: 5 })).id();
 	world.update_local();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(input, "value")
-			.unwrap()
-			.1
-			.clone()
-			.xpect_eq(Value::Null);
-	});
+	ElementWorldMut::new(world.entity_mut(input))
+		.attribute("value")
+		.unwrap()
+		.clone()
+		.xpect_eq(Value::Null);
 
 	// attaching beneath the router picks the binding up, even though the
 	// bound component last changed before the marker was reachable
 	world.entity_mut(input).insert(ChildOf(router));
 	world.update_local();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(input, "value")
-			.unwrap()
-			.1
-			.clone()
-			.xpect_eq(Value::Int(5));
-	});
+	ElementWorldMut::new(world.entity_mut(input))
+		.attribute("value")
+		.unwrap()
+		.clone()
+		.xpect_eq(Value::Int(5));
 
 	// reactive: a component edit on the router reaches the attribute
 	world.entity_mut(router).get_mut::<Dial>().unwrap().value = 7;
 	world.update_local();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(input, "value")
-			.unwrap()
-			.1
-			.clone()
-			.xpect_eq(Value::Int(7));
-	});
+	ElementWorldMut::new(world.entity_mut(input))
+		.attribute("value")
+		.unwrap()
+		.clone()
+		.xpect_eq(Value::Int(7));
 }
 
 #[beet_core::test]
@@ -1347,7 +1334,7 @@ fn component_tag_binding_doc() {
 	register::<Dial>(&mut world);
 	let doc = world.spawn(Document::new(value!({ "level": 7i64 }))).id();
 	let slider =
-		spawn_bsx_under(&mut world, Some(doc), "<Dial value=@doc:level/>");
+		spawn_bsx_under(&mut world, Some(doc), "<Dial value=$doc:level/>");
 	world.update_local();
 	world.update_local();
 	world
@@ -1374,7 +1361,7 @@ fn component_tag_binding_doc() {
 fn component_tag_binding_res() {
 	let mut world = theme_world();
 	register::<Dial>(&mut world);
-	let slider = spawn_bsx(&mut world, "<Dial value=@res:Theme.contrast/>");
+	let slider = spawn_bsx(&mut world, "<Dial value=$res:Theme.contrast/>");
 	world.update_local();
 	world.update_local();
 	world
@@ -1587,13 +1574,13 @@ fn tag_literal_component_with_children() {
 
 #[beet_core::test]
 fn tag_literal_resolves_entity_ref() {
-	// a tag-position literal resolves a `$name` into an `Entity` field, the
-	// `<GoTo($target)/>` state-machine shape.
+	// a tag-position literal resolves a `$entity:name` into an `Entity` field, the
+	// `<GoTo($entity:target)/>` state-machine shape.
 	let mut world = world();
 	register::<Bound>(&mut world);
 	let root = spawn_bsx(
 		&mut world,
-		"<div><Bound($target)/><b bx:ref=\"target\"/></div>",
+		"<div><Bound($entity:target)/><b bx:ref=\"target\"/></div>",
 	);
 	let children = world
 		.entity(root)

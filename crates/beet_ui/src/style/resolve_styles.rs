@@ -113,6 +113,13 @@ pub(crate) fn resolve_styles(
 		&AttributeOf,
 		Or<(Changed<AttributeOf>, Changed<Attribute>)>,
 	>,
+	// as does a new value of one a rule reads, ie `aria-hidden` toggled,
+	// while a bound value no rule reads, ie a slider's, re-resolves nothing
+	values: Query<(&AttributeOf, &Attribute, Ref<Value>), Changed<Value>>,
+	// and one removed, ie `open` toggled off, which leaves its element's
+	// attributes changed, or removes them with the last
+	removed: Query<Entity, (With<Element>, Changed<Attributes>)>,
+	mut emptied: RemovedComponents<Attributes>,
 	ancestors: Query<&ChildOf>,
 	// content transcluded by reference has no `ChildOf` edge to the layout, so the
 	// traversal follows holders to re-resolve referenced content under the layout's
@@ -129,9 +136,26 @@ pub(crate) fn resolve_styles(
 	)>,
 	mut transitions: Query<Option<&mut TransitionStyle>>,
 ) -> Result {
+	// an added attribute is seeded above, so only a value written in place
+	// is weighed, against the attributes the rules read, collected once
+	let mut written = values.iter().filter(|(_, _, value)| !value.is_added());
+	let written = match written.next() {
+		Some(first) => {
+			let read = cascade.rules().read_attributes();
+			core::iter::once(first)
+				.chain(written)
+				.filter(|(_, key, _)| read.contains(key.as_str()))
+				.map(|(owner, _, _)| owner.get())
+				.collect::<Vec<_>>()
+		}
+		None => Vec::new(),
+	};
 	let mut roots = query
 		.iter()
 		.chain(attributes.iter().map(|attribute| attribute.get()))
+		.chain(written)
+		.chain(removed.iter())
+		.chain(emptied.read())
 		.map(|entity| ancestors.root_ancestor(entity))
 		.collect::<HashSet<_>>();
 	// a resized surface seeds the traversal (its whole tree, portals included,
@@ -621,5 +645,37 @@ mod test {
 		));
 		world.run_schedule(PostParseTree);
 		(display(&world) == Display::None).xpect_true();
+		// and one removed re-resolves it too
+		ElementWorldMut::new(world.entity_mut(paragraph))
+			.remove_attribute("hidden");
+		world.run_schedule(PostParseTree);
+		(display(&world) == Display::None).xpect_false();
+	}
+
+	/// A new value of an attribute a rule reads re-resolves its element, ie
+	/// `[type="checkbox"]`, written in place.
+	#[beet_core::test]
+	fn resolves_a_changed_attribute_value() {
+		let mut world = StylePlugin.into_world();
+		world.spawn((
+			rsx! { <div><input type="text"/></div> },
+			FlexBuffer::new(40),
+		));
+		let input = world
+			.query::<(Entity, &Element)>()
+			.iter(&world)
+			.find(|(_, element)| element.tag() == "input")
+			.unwrap()
+			.0;
+		world.run_schedule(PostParseTree);
+		let display = |world: &World| {
+			world.entity(input).get::<LayoutStyle>().unwrap().display
+		};
+		let before = display(&world);
+		(before == Display::Inline).xpect_false();
+		ElementWorldMut::new(world.entity_mut(input))
+			.set_attribute("type", "checkbox");
+		world.run_schedule(PostParseTree);
+		(display(&world) == Display::Inline).xpect_true();
 	}
 }

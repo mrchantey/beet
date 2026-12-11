@@ -145,16 +145,15 @@ impl InlineSvgSource {
 		);
 		// a terminal draws the markup whole, sized as the tag says
 		#[cfg(feature = "tui")]
-		let sizes = world.with_state::<AttributeQuery, _>(|attributes| {
+		let sizes = {
+			let element = ElementWorldMut::new(world.entity_mut(entity));
 			["width", "height"]
 				.into_iter()
 				.filter_map(|key| {
-					attributes
-						.find(entity, key)
-						.map(|(_, value)| (key, value.to_string()))
+					element.attribute(key).map(|value| (key, value.to_string()))
 				})
 				.collect::<Vec<_>>()
-		});
+		};
 		TemplateLoader::new(world)
 			.with_entity(entity)
 			.load(&MediaBytes::new_html(&markup))?;
@@ -211,12 +210,17 @@ impl InlineSvgSource {
 					.is_some_and(|el| el.tag() == "svg")
 			})
 			.ok_or_else(|| bevyhow!("it has no `<svg>` root"))?;
-		let set = world.with_state::<AttributeQuery, _>(|attributes| {
-			attributes
-				.all(entity)
-				.into_iter()
-				.map(|(_, attribute, _)| attribute.clone())
-				.collect::<Vec<_>>()
+		let set = world.with_state::<ElementQuery, _>(|elements| {
+			elements
+				.get(entity)
+				.map(|element| {
+					element
+						.attributes
+						.iter()
+						.map(|attr| attr.attribute.clone())
+						.collect::<Vec<_>>()
+				})
+				.unwrap_or_default()
 		});
 		let file_attributes = world
 			.get::<Attributes>(file_root)

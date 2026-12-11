@@ -11,14 +11,14 @@ Style is semantic classes and design tokens, never raw CSS, so a page renders th
 
 ## Named rules
 
-`templates/Styles.bsx` is a list of `<Rule>` declarations, instantiated once from `main.bsx` via `<Instance document="templates/Styles.bsx"/>`. Each rule is the markup analogue of a typed Rust rule: the selector comes from `class`/`tag`/`state`, every other attribute is a declaration in BSX enum form, and a `"@token:Role"` value binds to a Material color token.
+`templates/Styles.bsx` is a list of `<Rule>` declarations, instantiated once from `main.bsx` via `<Instance document="templates/Styles.bsx"/>`. Each rule is the markup analogue of a typed Rust rule: the selector comes from `class`/`tag`/`state`, every other attribute is a declaration in BSX enum form, and a `"$token:Role"` value binds to a Material color token.
 
 ```html
 <Rule class={["swatch", "primary"]}
       width=Rem(8.0)
       height=Rem(3.0)
-      background-color="@token:Primary"
-      color="@token:OnPrimary" />
+      background-color="$token:Primary"
+      color="$token:OnPrimary" />
 ```
 
 That rule colors these boxes beet red from the theme's `Primary` token, so they track the brand color and the active color scheme on both targets:

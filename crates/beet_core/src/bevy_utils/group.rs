@@ -92,7 +92,7 @@ impl Group {
 
 /// Enrolls this entity in a [`Group`], appending it to that group's [`Members`].
 ///
-/// Written at the tag as a spread, `{MemberOf($deploy)}`, so a member says which
+/// Written at the tag as a spread, `{MemberOf($entity:deploy)}`, so a member says which
 /// group it joins where it is authored. Refs are explicit: nothing resolves by
 /// field-name matching or by ambient lookup.
 #[derive(Debug, Clone, Copy, Deref, Component, Reflect)]

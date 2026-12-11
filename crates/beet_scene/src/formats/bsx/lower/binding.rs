@@ -1,4 +1,4 @@
-//! `@` bindings: each to the sync components of its source.
+//! Bindings: each to the sync components of its source.
 use super::lowering::*;
 use crate::body::KeySentinels;
 use crate::literal::*;
@@ -38,7 +38,7 @@ impl ReservedRef {
 	}
 }
 
-/// What an `@comp` binding binds, an entity of the body by key.
+/// What an `$entity` binding binds, an entity of the body by key.
 #[derive(Debug, Clone, PartialEq)]
 enum CompTarget {
 	This,
@@ -46,7 +46,7 @@ enum CompTarget {
 	Reserved(SmolStr),
 }
 
-/// An `@comp` binding to an attribute, resolved once every entity of its
+/// An `$entity` binding to an attribute, resolved once every entity of its
 /// document is lowered.
 pub(super) struct AttributeBinding {
 	/// The entity holding the binding.
@@ -57,7 +57,7 @@ pub(super) struct AttributeBinding {
 }
 
 impl Lowering<'_> {
-	/// Lower `binding` onto the entity keyed `key`, an `@comp` with no
+	/// Lower `binding` onto the entity keyed `key`, an `$entity` with no
 	/// place binding `element` where given and the entity itself otherwise.
 	pub fn binding(
 		&mut self,
@@ -83,7 +83,7 @@ impl Lowering<'_> {
 				let field = self.resource_ref(binding)?;
 				self.insert(key, &field)
 			}
-			BindingSource::Comp => {
+			BindingSource::Entity => {
 				self.seed_value(key)?;
 				if binding.address.attribute().is_some() {
 					return self.bind_attribute(
@@ -132,7 +132,7 @@ impl Lowering<'_> {
 				.with_document(DocumentPath::Entity(keys.entity(site.clone())))
 		})?;
 		// the source resolves from the instance, the binding entity being
-		// outside the hierarchy; an `@comp` is a component beside the instance
+		// outside the hierarchy; an `$entity` is a component beside the instance
 		match binding.source {
 			BindingSource::Doc | BindingSource::Prop => {
 				let document = match binding.source {
@@ -149,10 +149,10 @@ impl Lowering<'_> {
 				let field = self.resource_ref(binding)?;
 				self.insert(&key, &field)
 			}
-			BindingSource::Comp if binding.address.attribute().is_some() => {
+			BindingSource::Entity if binding.address.attribute().is_some() => {
 				self.bind_attribute(binding, &key, site)
 			}
-			BindingSource::Comp => {
+			BindingSource::Entity => {
 				let target = match binding.address.entity() {
 					Some(name) => self.place(name)?,
 					None => CompTarget::Entity(site.clone()),
@@ -182,7 +182,7 @@ impl Lowering<'_> {
 					self.root.clone()
 				}
 				Some(ReservedRef::PageRoot | ReservedRef::Router) => bevybail!(
-					"`@comp:{address}` names an attribute of `{name}`, and a \
+					"`$entity:{address}` names an attribute of `{name}`, and a \
 					 binding takes one its own document writes"
 				),
 			},
@@ -214,13 +214,13 @@ impl Lowering<'_> {
 				.and_then(|name| self.body.attribute(&owner, name))
 				.ok_or_else(|| {
 					bevyhow!(
-						"`@comp:{address}` names an attribute its document \
+						"`$entity:{address}` names an attribute its document \
 						 never writes, a component's field is `Type.field`"
 					)
 				})
 				.and_then(|target| match target == key {
 					true => Err(bevyhow!(
-						"`@comp:{address}` binds an attribute to itself"
+						"`$entity:{address}` binds an attribute to itself"
 					)),
 					false => target.xok(),
 				})
@@ -236,7 +236,7 @@ impl Lowering<'_> {
 		Ok(())
 	}
 
-	/// The def id of the resource or component an `@res` or `@comp` binding
+	/// The def id of the resource or component an `$res` or `$entity` binding
 	/// names, which its parse requires. A binding is resolved as it lowers,
 	/// so a type this binary does not register is refused here rather than
 	/// syncing nothing.
@@ -269,7 +269,7 @@ impl Lowering<'_> {
 		}
 	}
 
-	/// The resource field an `@res` binding names.
+	/// The resource field an `$res` binding names.
 	fn resource_ref(&self, binding: &BindingExpr) -> Result<ResourceFieldRef> {
 		ResourceFieldRef::new(
 			self.bound_type(binding)?,
@@ -278,7 +278,7 @@ impl Lowering<'_> {
 		.xok()
 	}
 
-	/// The `component` field an `@comp` binding names, on `target`.
+	/// The `component` field an `$entity` binding names, on `target`.
 	fn component_ref(
 		binding: &BindingExpr,
 		component: DefId,
@@ -297,7 +297,7 @@ impl Lowering<'_> {
 		field
 	}
 
-	/// What an `@comp:name/` place targets: the entity `name` keys, or a
+	/// What an `$entity:name/` place targets: the entity `name` keys, or a
 	/// reserved one the sync pass resolves.
 	fn place(&self, name: &EntityKey) -> Result<CompTarget> {
 		match ReservedRef::parse(name.as_str()) {
@@ -337,8 +337,10 @@ mod test {
 
 	fn attribute(world: &mut World, tag: &str, name: &str) -> Value {
 		let element = element(world, tag);
-		let attribute = Attribute::find(world, element, name).unwrap();
-		world.get::<Value>(attribute).unwrap().clone()
+		ElementWorldMut::new(world.entity_mut(element))
+			.attribute(name)
+			.unwrap()
+			.clone()
 	}
 
 	/// An attribute is bound wherever its element is written, and followed
@@ -346,11 +348,11 @@ mod test {
 	#[beet_core::test]
 	fn binds_an_attribute_both_ways() {
 		for markup in [
-			r#"<svg><rect bx:ref="bottom" fill="red"/><path stroke=@comp:bottom/@fill/></svg>"#,
+			r#"<svg><rect bx:ref="bottom" fill="red"/><path stroke=$entity:bottom/@fill/></svg>"#,
 			// written later
-			r#"<svg><path stroke={@comp:bottom/@fill}/><rect bx:ref="bottom" fill="red"/></svg>"#,
+			r#"<svg><path stroke={$entity:bottom/@fill}/><rect bx:ref="bottom" fill="red"/></svg>"#,
 			// by the key markup mints
-			r#"<svg><rect fill="red"/><path stroke=@comp:0/rect.0/@fill/></svg>"#,
+			r#"<svg><rect fill="red"/><path stroke=$entity:0/rect.0/@fill/></svg>"#,
 		] {
 			let mut world = world();
 			BsxParser::spawn(&mut world, markup).unwrap();
@@ -358,13 +360,15 @@ mod test {
 			attribute(&mut world, "path", "stroke").xpect_eq(Value::str("red"));
 
 			let rect = element(&mut world, "rect");
-			Attribute::set(&mut world, rect, "fill", "blue");
+			ElementWorldMut::new(world.entity_mut(rect))
+				.set_attribute("fill", "blue");
 			world.update_local();
 			attribute(&mut world, "path", "stroke")
 				.xpect_eq(Value::str("blue"));
 
 			let path = element(&mut world, "path");
-			Attribute::set(&mut world, path, "stroke", "green");
+			ElementWorldMut::new(world.entity_mut(path))
+				.set_attribute("stroke", "green");
 			world.update_local();
 			attribute(&mut world, "rect", "fill").xpect_eq(Value::str("green"));
 		}
@@ -376,7 +380,7 @@ mod test {
 		let mut world = world();
 		BsxParser::spawn(
 			&mut world,
-			r#"<svg color="tan"><rect fill="red" stroke=@comp:@fill color=@comp:BuildRoot/@color/></svg>"#,
+			r#"<svg color="tan"><rect fill="red" stroke=$entity:@fill color=$entity:BuildRoot/@color/></svg>"#,
 		)
 		.unwrap();
 		world.update_local();
@@ -390,7 +394,7 @@ mod test {
 		let mut world = world();
 		BsxParser::spawn(
 			&mut world,
-			r#"<main {Document({tone:"red"})}><p>{@comp:swatch/@fill}</p><rect bx:ref="swatch" fill=@doc:tone/></main>"#,
+			r#"<main {Document({tone:"red"})}><p>{$entity:swatch/@fill}</p><rect bx:ref="swatch" fill=$doc:tone/></main>"#,
 		)
 		.unwrap();
 		world.update_local();
@@ -408,7 +412,7 @@ mod test {
 	fn binds_a_prop_to_an_attribute() {
 		let body = BsxParser::body(
 			&world(),
-			r#"<main><rect bx:ref="swatch" fill="red"/><Instance document="./Card" props={{tone:@comp:swatch/@fill}}/></main>"#,
+			r#"<main><rect bx:ref="swatch" fill="red"/><Instance document="./Card" props={{tone:$entity:swatch/@fill}}/></main>"#,
 		)
 		.unwrap();
 		body.entities[&EntityKey::parse("0/Instance.0/@tone").unwrap()]
@@ -425,18 +429,18 @@ mod test {
 	fn refuses_an_attribute_never_written() {
 		for (markup, expected) in [
 			(
-				r#"<svg><rect bx:ref="bottom"/><path stroke=@comp:bottom/@fill/></svg>"#,
-				"`@comp:bottom/@fill` names an attribute its document never",
+				r#"<svg><rect bx:ref="bottom"/><path stroke=$entity:bottom/@fill/></svg>"#,
+				"`$entity:bottom/@fill` names an attribute its document never",
 			),
 			(
-				"<svg><path stroke=@comp:nowhere/@fill/></svg>",
+				"<svg><path stroke=$entity:nowhere/@fill/></svg>",
 				"never writes",
 			),
 			// a text node has no attributes
-			(r#"<p class="a">{@comp:@class}</p>"#, "never writes"),
-			("<p class=@comp:@class/>", "to itself"),
+			(r#"<p class="a">{$entity:@class}</p>"#, "never writes"),
+			("<p class=$entity:@class/>", "to itself"),
 			(
-				"<p class=@comp:PageRoot/@class/>",
+				"<p class=$entity:PageRoot/@class/>",
 				"its own document writes",
 			),
 		] {

@@ -188,10 +188,9 @@ fn spawn_inline_svg(
 /// `viewBox`, and pin its natural width as the one-off rule
 /// `bx:style="max-width=Px(..)"` would declare.
 fn make_responsive(world: &mut World, root: Entity, width: f32) -> Result {
+	let mut svg = ElementWorldMut::new(world.entity_mut(root));
 	for key in ["width", "height"] {
-		if let Some(attribute) = Attribute::find(world, root, key) {
-			world.despawn(attribute);
-		}
+		svg.remove_attribute(key);
 	}
 	let class =
 		ClassName::from_inline_source(&format!("max-width=Px({width})"));

@@ -10,7 +10,7 @@ use beet_ui::prelude::*;
 /// then one standard site document per listed dated page in scope.
 ///
 /// ```html
-/// <Route path="publish" {(ExchangeSequence, PublicationRef($harvest))}>
+/// <Route path="publish" {(ExchangeSequence, PublicationRef($entity:harvest))}>
 /// 	<StandardSitePublish/>
 /// 	<StandardSiteAnnounce/>
 /// 	<StandardSiteIndexWrite/>

@@ -5,7 +5,6 @@
 //! CSS re-themes for free. tui/native have no CSS engine, so [`ColorScheme`] is
 //! the runtime handle: set it on an ancestor element and the style plugin
 //! mirrors it onto [`Classes`], re-running the cascade.
-use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// The active color scheme on an element, the typed counterpart to the

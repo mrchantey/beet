@@ -41,7 +41,7 @@ use std::collections::BTreeMap;
 ///
 /// ```rsx
 /// <Thread bx:ref="thread" {Sequence}>..</Thread>
-/// <ThreadView {OfThread($thread)}/>
+/// <ThreadView {OfThread($entity:thread)}/>
 /// ```
 ///
 /// A page each surface has its own of, and so its own view, scroll and
@@ -1110,8 +1110,8 @@ mod test {
 			.unwrap_or_default()
 	}
 
-	/// The declarative binding the scenes rely on: an `{(ThreadView, OfThread($thread))}`
-	/// spread resolves its `$thread` reference to the `bx:ref="thread"` Thread entity
+	/// The declarative binding the scenes rely on: an `{(ThreadView, OfThread($entity:thread))}`
+	/// spread resolves its `$entity:thread` reference to the `bx:ref="thread"` Thread entity
 	/// (the relationship machinery remaps it), so the view renders the thread a sibling
 	/// subtree declares, with no Rust glue. The thread then names the view through its
 	/// `ThreadItems`.
@@ -1123,7 +1123,7 @@ mod test {
 		let source = r#"
 <Fragment>
 	<Thread bx:ref="thread" {Sequence}/>
-	<ThreadView {OfThread($thread)}/>
+	<ThreadView {OfThread($entity:thread)}/>
 </Fragment>
 "#;
 		BsxParser::spawn(app.world_mut(), source).unwrap();
@@ -1139,7 +1139,7 @@ mod test {
 			.query_filtered::<(Entity, &OfThread), With<ThreadView>>()
 			.single(app.world())
 			.unwrap();
-		// the `$thread` placeholder remapped to the real Thread entity ...
+		// the `$entity:thread` placeholder remapped to the real Thread entity ...
 		of_thread.thread().xpect_eq(thread);
 		// ... and the thread names the view back through its `ThreadItems`.
 		app.world()

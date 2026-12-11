@@ -235,9 +235,8 @@ impl MediaSource {
 /// collects from.
 #[derive(SystemParam)]
 struct MediaSourceQuery<'w, 's> {
-	elements: Query<'w, 's, &'static Element>,
+	elements: ElementQuery<'w, 's>,
 	tree: RenderTreeQuery<'w, 's>,
-	attributes: AttributeQuery<'w, 's>,
 	metas: Query<'w, 's, &'static DocMeta>,
 }
 
@@ -255,14 +254,14 @@ impl MediaSourceQuery<'_, '_> {
 			let Ok(element) = self.elements.get(entity) else {
 				continue;
 			};
-			for (attribute, key, value) in self.attributes.all(entity) {
-				if !Self::is_image_source(element.tag(), key) {
+			for attr in &element.attributes {
+				if !Self::is_image_source(element.tag(), attr.attribute) {
 					continue;
 				}
-				let Ok(text) = value.as_str() else {
+				let Ok(text) = attr.value.as_str() else {
 					continue;
 				};
-				sources.push((attribute, page_url.join(Url::parse(text)?)));
+				sources.push((attr.entity, page_url.join(Url::parse(text)?)));
 			}
 		}
 		if let Some(cover) = self

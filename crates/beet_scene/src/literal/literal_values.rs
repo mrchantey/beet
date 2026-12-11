@@ -9,19 +9,21 @@ use bevy::reflect::TypeInfo;
 use bevy::reflect::TypeRegistration;
 use bevy::reflect::TypeRegistry;
 
-/// Resolves the `$name` a literal references to the key of the entity it
+/// Resolves the `$entity:name` a literal references to the key of the entity it
 /// names, which only a format with entities of its own can answer.
 pub trait LiteralReferences {
-	/// The key `$name` references.
+	/// The key `$entity:name` references.
 	fn reference(&self, name: &str) -> Result<EntityKey>;
 }
 
-/// A source naming no entities, so any `$name` in it is an error.
+/// A source naming no entities, so any `$entity:name` in it is an error.
 pub struct NoReferences;
 
 impl LiteralReferences for NoReferences {
 	fn reference(&self, name: &str) -> Result<EntityKey> {
-		bevybail!("`${name}` references an entity, and nothing here names one")
+		bevybail!(
+			"`$entity:{name}` references an entity, and nothing here names one"
+		)
 	}
 }
 
@@ -33,12 +35,12 @@ pub struct LiteralValues<'a> {
 	pub types: &'a TypeRegistry,
 	/// The def id each resolved type is keyed by.
 	pub def_ids: &'a DefIds,
-	/// What each `$name` references.
+	/// What each `$entity:name` references.
 	pub references: &'a dyn LiteralReferences,
 }
 
 impl<'a> LiteralValues<'a> {
-	/// Resolve against `types`, a `$name` referencing nothing.
+	/// Resolve against `types`, a `$entity:name` referencing nothing.
 	pub fn new(types: &'a TypeRegistry, def_ids: &'a DefIds) -> Self {
 		Self {
 			types,
@@ -141,7 +143,7 @@ impl<'a> LiteralValues<'a> {
 		}
 	}
 
-	/// Resolve each `$name` to an entity standing for its key.
+	/// Resolve each `$entity:name` to an entity standing for its key.
 	pub(crate) fn resolver<'b>(
 		&'b self,
 		keys: &'b mut KeySentinels,
@@ -212,7 +214,7 @@ impl<'a> LiteralValues<'a> {
 				.references
 				.reference(name)
 				.map(|key| key.reference())
-				.unwrap_or_else(|_| Value::str(format!("${name}"))),
+				.unwrap_or_else(|_| Value::str(format!("$entity:{name}"))),
 			DataLiteral::Binding(_) => Value::Null,
 		}
 	}
@@ -271,11 +273,11 @@ impl<'a> LiteralValues<'a> {
 			}
 			DataLiteral::EntityRef(_) => {
 				bevybail!(
-					"`$name` entity references are not a plain text value"
+					"`$entity:name` references are not a plain text value"
 				)
 			}
 			DataLiteral::Binding(_) => {
-				bevybail!("an `@` binding inside a literal is no plain value")
+				bevybail!("a binding inside a literal is no plain value")
 			}
 		}
 	}

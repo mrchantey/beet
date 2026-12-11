@@ -781,7 +781,7 @@ mod test {
 			&[
 				(
 					"Item.bsx",
-					r#"<StringField name="label"/><i>{@prop:label}</i>"#,
+					r#"<StringField name="label"/><i>{$prop:label}</i>"#,
 				),
 				(
 					"main.bsx",
@@ -804,7 +804,7 @@ mod test {
 			&mut world,
 			root,
 			"Item.bsx",
-			r#"<StringField name="label"/><BoolField/><i>{@prop:label}</i>"#,
+			r#"<StringField name="label"/><BoolField/><i>{$prop:label}</i>"#,
 		)
 		.await;
 		located(&world).xpect_eq(Some(before));
@@ -819,7 +819,7 @@ mod test {
 			&mut world,
 			root,
 			"Item.bsx",
-			r#"<StringField name="label"/><BoolField name="done"/><i>{@prop:label}</i>"#,
+			r#"<StringField name="label"/><BoolField name="done"/><i>{$prop:label}</i>"#,
 		)
 		.await;
 		outline(&world, root).xpect_eq("<main><i>x</i></main>");
@@ -844,7 +844,7 @@ mod test {
 			&[
 				(
 					"Card.bsx",
-					r#"<StringField name="title" default="one"/><i>{@prop:title}</i>"#,
+					r#"<StringField name="title" default="one"/><i>{$prop:title}</i>"#,
 				),
 				(
 					"main.bsx",
@@ -859,7 +859,7 @@ mod test {
 			&mut world,
 			root,
 			"Card.bsx",
-			r#"<StringField name="title" default="two"/><i>{@prop:title}</i>"#,
+			r#"<StringField name="title" default="two"/><i>{$prop:title}</i>"#,
 		)
 		.await;
 		outline(&world, root).xpect_eq("<main><i>two</i><i>mine</i></main>");
@@ -893,7 +893,7 @@ mod test {
 			&mut world,
 			root,
 			"Card.bsx",
-			r#"<U8Field name="title" default={2}/><i>{@prop:title}</i>"#,
+			r#"<U8Field name="title" default={2}/><i>{$prop:title}</i>"#,
 		)
 		.await;
 		outline(&world, root).xpect_eq(

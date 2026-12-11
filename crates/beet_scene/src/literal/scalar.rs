@@ -90,7 +90,7 @@ pub(super) fn scalar_to_reflect(
 		(value, field_info)
 	{
 		// an enum holding a value or an entity takes the value bare, as a
-		// `$name` is taken (`entity_ref_to_reflect`)
+		// `$entity:name` is taken (`entity_ref_to_reflect`)
 		if let Some((variant, type_id)) = valued_variant(enum_info)
 			&& enum_info.variant(string.as_str()).is_none()
 			&& let Some(inner) = LiteralParser::parse_type(type_id, value)?

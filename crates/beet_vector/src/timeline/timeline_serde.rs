@@ -332,7 +332,7 @@ mod test {
 	fn refuses_an_address_meaning_nothing_stored() {
 		for (text, root, expected) in [
 			("main.bsx#leaf", AddressRoot::Scene, "names a document"),
-			("leaf/Plant.turn", AddressRoot::Document, "holds def ids"),
+			("leaf/Plant.turn", AddressRoot::Entities, "holds def ids"),
 		] {
 			let mut timeline = Timeline::default();
 			timeline

@@ -13,7 +13,7 @@ use bevy::ecs::template::TemplateContext;
 /// Activating builds the document's scene as the instance's child, cloned
 /// from its [`InstancePrefab`], its references and state its own, and
 /// consumes the [`Instance`], a builder a save writes nothing of. The instance
-/// stays the props document the clone's `@prop` bindings read, the props, a
+/// stays the props document the clone's `$prop` bindings read, the props, a
 /// [`RequestProps`] there first resolving the request the instance is built for
 /// over them, completed against the document's [`DocumentSchema`]: an omitted
 /// root taking its default, each absent field its own, the whole validated,
@@ -66,7 +66,7 @@ pub struct Activation {
 /// of its own.
 ///
 /// It also holds what a document nothing instantiates reads, its props
-/// completed from no value, which its `@prop` bindings bind to.
+/// completed from no value, which its `$prop` bindings bind to.
 #[derive(Clone, Resource)]
 pub(crate) struct Activating {
 	/// The instance of the document being built.
@@ -731,7 +731,7 @@ pub(crate) mod test {
 		}
 	}
 
-	const CARD: &str = "<!-- a card --><StringField name=\"title\" nullable default={null}/><section><h2>{@prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";
+	const CARD: &str = "<!-- a card --><StringField name=\"title\" nullable default={null}/><section><h2>{$prop:title}</h2><slot/><footer><slot name=\"foot\">none</slot></footer></section>";
 
 	#[beet_core::test]
 	async fn props_and_slots() {
@@ -789,11 +789,11 @@ pub(crate) mod test {
 		let root = spawn(&mut world, &[
 			(
 				"Card.bsx",
-				r#"<StringField name="title"/><StringField name="kind" default="plain"/><h2>{@prop:title}</h2><i>{@prop:kind}</i>"#,
+				r#"<StringField name="title"/><StringField name="kind" default="plain"/><h2>{$prop:title}</h2><i>{$prop:kind}</i>"#,
 			),
 			(
 				"main.bsx",
-				r#"<main {Document({name: "Ada"})}><Instance document="./Card.bsx" props={{title:@doc:name}}/></main>"#,
+				r#"<main {Document({name: "Ada"})}><Instance document="./Card.bsx" props={{title:$doc:name}}/></main>"#,
 			),
 		])
 		.await;
@@ -822,7 +822,7 @@ pub(crate) mod test {
 			("widgets/Card.bsx", CARD),
 			(
 				"widgets/Pair.bsx",
-				r#"<StringField name="left"/><StringField name="title"/><div><Instance document="./Card" props={{title:@prop:left}}><em>{@prop:title}</em><Instance document="./Card" props={{title:@prop:title}}><i>{@prop:left}</i></Instance></Instance><slot/></div>"#,
+				r#"<StringField name="left"/><StringField name="title"/><div><Instance document="./Card" props={{title:$prop:left}}><em>{$prop:title}</em><Instance document="./Card" props={{title:$prop:title}}><i>{$prop:left}</i></Instance></Instance><slot/></div>"#,
 			),
 			(
 				"main.bsx",
@@ -1027,11 +1027,11 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"List.bsx",
-				r#"<StringField name="name"/><ul {Document({items: [{name:"a"}, {name:"b"}]})} bx:for="items"><li>{@prop:name}{@doc:name}<Instance document="./Card" props={{title:@doc:name}}>{@prop:name}</Instance></li></ul>"#,
+				r#"<StringField name="name"/><ul {Document({items: [{name:"a"}, {name:"b"}]})} bx:for="items"><li>{$prop:name}{$doc:name}<Instance document="./Card" props={{title:$doc:name}}>{$prop:name}</Instance></li></ul>"#,
 			),
 			(
 				"Props.bsx",
-				r#"<ListField name="items"><AnyField/></ListField><ol {Document({name:"doc"})} {(ReactiveChildren, @prop:items)}><template><li>{@prop:name}{@doc:name}</li></template></ol>"#,
+				r#"<ListField name="items"><AnyField/></ListField><ol {Document({name:"doc"})} {(ReactiveChildren, $prop:items)}><template><li>{$prop:name}{$doc:name}</li></template></ol>"#,
 			),
 			(
 				"main.bsx",
@@ -1052,11 +1052,11 @@ pub(crate) mod test {
 	}
 
 	const BADGE: &str = r#"<StringField default="new" description="The badge's text"/>
-<span>{@prop}</span>"#;
+<span>{$prop}</span>"#;
 	const TAGS: &str = r#"<ListField description="The tags, in order">
 	<StringField/>
 </ListField>
-<ul bx:for="@prop"><li>{@prop}</li></ul>"#;
+<ul bx:for="$prop"><li>{$prop}</li></ul>"#;
 
 	/// A scalar root reads whole, its default where an instance passes nothing, and
 	/// a list root's rows each read their item.
@@ -1094,7 +1094,7 @@ pub(crate) mod test {
 			("widgets/Tags.bsx", TAGS),
 			(
 				"main.bsx",
-				r#"<main {Document({tags: ["a"]})}><Instance document="widgets/Tags.bsx" props={@doc:tags}/></main>"#,
+				r#"<main {Document({tags: ["a"]})}><Instance document="widgets/Tags.bsx" props={$doc:tags}/></main>"#,
 			),
 		])
 		.await;
@@ -1121,7 +1121,7 @@ pub(crate) mod test {
 <U32Field name="count" default={3}/>
 <GroupField name="stem"><F64Field name="at" default={0.5}/></GroupField>
 <StringField name="note" nullable default="none"/>
-<p>{@prop:title} {@prop:count} {@prop:stem.at} {@prop:note}</p>"#,
+<p>{$prop:title} {$prop:count} {$prop:stem.at} {$prop:note}</p>"#,
 			),
 			(
 				"main.bsx",
@@ -1198,7 +1198,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"main.bsx",
-				r#"<main><StringField name="who" default="Ada"/><h1>{@prop:who}</h1><Instance document="./Card" props={{title:@prop:who}}><em>{@prop:who}</em></Instance></main>"#,
+				r#"<main><StringField name="who" default="Ada"/><h1>{$prop:who}</h1><Instance document="./Card" props={{title:$prop:who}}><em>{$prop:who}</em></Instance></main>"#,
 			),
 		])
 		.await;
@@ -1217,7 +1217,7 @@ pub(crate) mod test {
 			("Card.bsx", CARD),
 			(
 				"Pair.bsx",
-				r#"<StringField name="name"/><Instance document="./Card" props={{title:"card"}}><em>{@prop:name}</em></Instance>"#,
+				r#"<StringField name="name"/><Instance document="./Card" props={{title:"card"}}><em>{$prop:name}</em></Instance>"#,
 			),
 			(
 				"main.bsx",

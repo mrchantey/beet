@@ -1701,7 +1701,7 @@ pub(super) mod test {
 	const CARD: &str = r#"<StringField name="title"/>
 <U32Field name="count" default={3}/>
 <RequireCfg cfg="feature:web"/>
-<section><h2>{@prop:title}</h2></section>"#;
+<section><h2>{$prop:title}</h2></section>"#;
 
 	async fn todos() -> BlobStore {
 		source(&[
@@ -2583,7 +2583,7 @@ pub(super) mod test {
 				"todos/main.bsx",
 				r#"<Instance document="./Counter.bsx"/><Instance document="./Card.bsx" props={{title:"x"}}/>"#,
 			),
-			("todos/Counter.bsx", "<p>{@doc:count=0}</p>"),
+			("todos/Counter.bsx", "<p>{$doc:count=0}</p>"),
 			("todos/Card.bsx", CARD),
 			("todos/Static.bsx", "<p>still</p>"),
 		])

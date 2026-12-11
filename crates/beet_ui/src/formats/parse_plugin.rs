@@ -233,7 +233,7 @@ mod test {
 	fn mdx_embeds_bsx() {
 		let (mut world, entity) = parse(&MediaBytes::new_str(
 			MediaType::Mdx,
-			"# Hi {@doc:name}\n\n<section bx:scope=\"user\" {Name(\"Card\")}><p>a</p></section>",
+			"# Hi {$doc:name}\n\n<section bx:scope=\"user\" {Name(\"Card\")}><p>a</p></section>",
 		));
 		let children = world.get::<Children>(entity).unwrap().to_vec();
 		tag(&world, children[0]).xpect_eq("h1");

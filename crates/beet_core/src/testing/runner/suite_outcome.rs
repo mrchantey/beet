@@ -140,7 +140,7 @@ pub(crate) fn trigger_timeouts(
 	time: Res<Time>,
 	stalls: Res<RunnerStalls>,
 	configs: Query<&TestRunnerConfig>,
-	mut query: Populated<
+	mut query: Query<
 		(
 			Entity,
 			&mut Test,
@@ -151,6 +151,8 @@ pub(crate) fn trigger_timeouts(
 		Without<TestOutcome>,
 	>,
 ) -> Result {
+	// another test's hold is time this one never had the thread
+	let frame = stalls.take_frame();
 	for (entity, mut test, running, parent, test_params) in query.iter_mut() {
 		let config = configs.get(parent.0)?;
 		// Check per-test timeout first, then fall back to suite timeout
@@ -164,7 +166,8 @@ pub(crate) fn trigger_timeouts(
 			config.timeout()
 		};
 
-		test.tick(time.delta());
+		let share = frame.own_share(test.name.as_slice(), time.delta());
+		test.tick(share);
 		let elapsed = test.elapsed();
 		if elapsed >= timeout {
 			// a hang is the usual symptom of a panic that escaped every catch
@@ -314,6 +317,40 @@ mod tests {
 		stalls.len().xpect_eq(1);
 		stalls[0].test.xref().xpect_eq(stalling_name);
 		stalls[0].held.xpect_greater_or_equal_to(hold);
+	}
+
+	/// Another test's holds on the thread are not charged to a starved test,
+	/// though their sum is past its timeout.
+	#[crate::test]
+	async fn runner_stalls_skip_the_starved_clock() {
+		let stalling = test_ext::new_auto(|| {
+			register_test(TestCaseParams::new().with_timeout_ms(5000), async {
+				for _ in 0..4 {
+					let start = Instant::now();
+					while start.elapsed()
+						< RunnerStalls::THRESHOLD + Duration::from_millis(50)
+					{
+					}
+					// next frame
+					time_ext::sleep_millis(1).await;
+				}
+				Ok::<(), String>(())
+			});
+			Ok(())
+		});
+		let starved = test_ext::new_auto(|| {
+			register_test(TestCaseParams::new(), async {
+				time_ext::sleep_millis(1000).await;
+				Ok::<(), String>(())
+			});
+			Ok(())
+		});
+		test_runner_ext::run_all(
+			Some("--timeout-ms=600 --test-threads=2"),
+			vec![stalling, starved],
+		)
+		.await
+		.xpect_eq(vec![TestOutcome::Pass, TestOutcome::Pass]);
 	}
 
 	#[crate::test]

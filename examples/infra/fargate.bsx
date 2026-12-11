@@ -48,7 +48,7 @@ and a container engine.
 			<StackTeardown/>
 			<TofuDestroy/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<!-- a release of what changed, the deploy without its storage layer -->
 		<Route path="sync" {ExchangeSequence}>
 			<NativeRuntime package="examples/beetmania"/>

@@ -33,7 +33,7 @@ const LAYOUT_BSX: &str = r#"
 const CARD_BSX: &str = r#"
 <StringField name="title" required description="The card's heading"/>
 <section class="card-filled">
-	<h2>{@prop:title}</h2>
+	<h2>{$prop:title}</h2>
 	<slot/>
 </section>
 "#;
@@ -41,7 +41,7 @@ const CARD_BSX: &str = r#"
 const COUNTER_BSX: &str = r#"
 <article bx:scope="counter">
 	<Instance document="templates/widgets/Card" props={{title:"Counter"}}>
-		<p>You have clicked {@doc:count=0} times.</p>
+		<p>You have clicked {$doc:count=0} times.</p>
 		<button bx:onclick="target.with_field('count', count => count + 1)">More</button>
 	</Instance>
 </article>
@@ -323,9 +323,9 @@ async fn bsx_page_declares_meta_as_a_spread() {
 		.xpect_contains(">The Spread<");
 }
 
-/// The counter page through the full route pipeline: every `@` binding value is
+/// The counter page through the full route pipeline: every binding value is
 /// correct first paint (the default head's `og:site_name` resource bind, the
-/// Card's `@prop:title`, the scoped `@doc:count` init), and the page is plain
+/// Card's `$prop:title`, the scoped `$doc:count` init), and the page is plain
 /// server-rendered html, since the interactivity tier is the wasm binary rather
 /// than anything shipped in the markup.
 #[beet_core::test]
@@ -337,9 +337,9 @@ async fn counter_page_renders_its_bindings() {
 		// the default head binds og:site_name to `PackageConfig.title` (no
 		// hand-written tag in the layout), so the markup-declared title surfaces
 		.xpect_contains("property=\"og:site_name\" content=\"Beet Test Site\"")
-		// the Card's `@prop:title` binds the caller's prop into the heading
+		// the Card's `$prop:title` binds the caller's prop into the heading
 		.xpect_contains("<h2>Counter</h2>")
-		// the scoped `@doc:count=0` init paints its value
+		// the scoped `$doc:count=0` init paints its value
 		.xpect_contains("You have clicked 0 times.")
 		// the `bx:onclick` script is a directive, never an emitted html attribute
 		.xnot()
@@ -473,7 +473,7 @@ fn text_value(world: &World, entity: Entity) -> Value {
 	world.entity(text).get::<Value>().unwrap().clone()
 }
 
-/// `@comp:PageRoot/` resolves to the nearest render-root ancestor, the
+/// `$entity:PageRoot/` resolves to the nearest render-root ancestor, the
 /// in-content replacement for the Rust `RouteHead` meta lookup.
 #[beet_core::test]
 fn render_root_binding_reads_doc_meta() {
@@ -489,7 +489,7 @@ fn render_root_binding_reads_doc_meta() {
 	let span = spawn_bsx_under(
 		&mut world,
 		route,
-		"<span>{@comp:PageRoot/DocMeta.title}</span>",
+		"<span>{$entity:PageRoot/DocMeta.title}</span>",
 	);
 	world.update_local();
 	text_value(&world, span).xpect_eq(Value::Str("The Title".into()));
@@ -508,7 +508,7 @@ struct SiteBrand {
 	name: String,
 }
 
-/// `@comp:Router/` resolves to the nearest router ancestor, lazily: content
+/// `$entity:Router/` resolves to the nearest router ancestor, lazily: content
 /// built detached stays silent until it attaches beneath the router.
 #[beet_core::test]
 fn router_binding_resolves_lazily() {
@@ -527,7 +527,7 @@ fn router_binding_resolves_lazily() {
 	let span = spawn_bsx_under(
 		&mut world,
 		holder,
-		"<span>{@comp:Router/SiteBrand.name}</span>",
+		"<span>{$entity:Router/SiteBrand.name}</span>",
 	);
 	world.update_local();
 	text_value(&world, span).xpect_eq(Value::Null);

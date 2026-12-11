@@ -114,7 +114,7 @@ fn sync_value(world: &mut World, entity: Entity) {
 				}
 			}
 		}
-		Some(element) if is_value_element(element.tag()) => {
+		Some(element) if element.displays_value() => {
 			DomRenderer::set_control_value(node, value);
 		}
 		Some(_) => {}
@@ -422,9 +422,8 @@ mod test {
 			.unwrap();
 		node.set_attribute("open", "").unwrap();
 		// the world edits a stated attribute
-		let id = attribute_of(app.world(), details, "id");
-		*app.world_mut().get_mut::<Value>(id).unwrap() =
-			Value::str("inspector");
+		ElementWorldMut::new(app.world_mut().entity_mut(details))
+			.set_attribute("id", "inspector");
 		app.update();
 		node.has_attribute("open").xpect_true();
 		node.get_attribute("id")
@@ -438,7 +437,8 @@ mod test {
 			.xpect_eq(Some("open-editor".to_string()));
 		node.has_attribute("open").xpect_true();
 		// a stated attribute leaving takes only itself
-		app.world_mut().entity_mut(id).despawn();
+		ElementWorldMut::new(app.world_mut().entity_mut(details))
+			.remove_attribute("id");
 		app.update();
 		node.has_attribute("id").xpect_false();
 		node.has_attribute("open").xpect_true();

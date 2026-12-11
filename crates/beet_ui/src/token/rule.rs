@@ -663,6 +663,38 @@ impl Selector {
 	/// ([`Child`](Self::Child)/[`Descendant`](Self::Descendant)) and so needs
 	/// ancestor context to match. Lets the cascade skip building the ancestor
 	/// chain for the common combinator-free rule set.
+	/// Add each attribute matching reads to `keys`, so a change to its value
+	/// may change the match: an attribute selector's own key, and `class` for
+	/// a class selector.
+	pub fn read_attributes(&self, keys: &mut HashSet<SmolStr>) {
+		match self {
+			Selector::Attribute { key, .. } => {
+				keys.insert(key.clone());
+			}
+			Selector::Class(_) => {
+				keys.insert("class".into());
+			}
+			Selector::AnyOf(parts) | Selector::AllOf(parts) => {
+				for part in parts {
+					part.read_attributes(keys);
+				}
+			}
+			Selector::Not(inner) => inner.read_attributes(keys),
+			Selector::Descendant {
+				ancestor,
+				descendant,
+			} => {
+				ancestor.read_attributes(keys);
+				descendant.read_attributes(keys);
+			}
+			Selector::Child { parent, child } => {
+				parent.read_attributes(keys);
+				child.read_attributes(keys);
+			}
+			_ => {}
+		}
+	}
+
 	pub fn is_combinator_deep(&self) -> bool {
 		match self {
 			Selector::Child { .. } | Selector::Descendant { .. } => true,

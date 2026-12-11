@@ -268,7 +268,7 @@ impl core::fmt::Display for AnalyticsRollupReport {
 /// field name. A run is idempotent, see [`AnalyticsRollupRun`].
 ///
 /// ```html
-/// <Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+/// <Route path="rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 /// ```
 #[action]
 #[derive(Default, Component, Reflect, MapEntities)]
@@ -447,7 +447,7 @@ mod test {
 	/// `<DurableObjectStore binding="TABLES" {PackageTableStore}><ServeTables
 	/// prefix="tables"/></DurableObjectStore>`, `<R2WorkersStore
 	/// bx:ref="archive" binding="ARCHIVE"/>` and `<Route path="rollup"
-	/// {AnalyticsRollupJob{archive: $archive}}/>`.
+	/// {AnalyticsRollupJob{archive: $entity:archive}}/>`.
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]

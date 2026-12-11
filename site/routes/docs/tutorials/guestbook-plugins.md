@@ -168,7 +168,7 @@ Copy your `main.bsx` from the previous lesson into this crate, next to `Cargo.to
 	<Route path="/" {FixedPage}>
 		<h1>Guestbook</h1>
 		<ul bx:for="entries" bx:key="name">
-			<li>{@doc:name} says {@doc:message}</li>
+			<li>{$doc:name} says {$doc:message}</li>
 		</ul>
 	</Route>
 </Router>

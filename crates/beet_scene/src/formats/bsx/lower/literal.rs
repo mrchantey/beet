@@ -4,7 +4,7 @@ use beet_core::prelude::*;
 
 impl Lowering<'_> {
 	/// A tag's literal attributes as the fields of the component it names. A
-	/// spread and an `@` binding are not fields, each applying to the entity
+	/// spread and a binding are not fields, each applying to the entity
 	/// through its own machinery.
 	pub fn attributes_to_held(&self, el: &BsxElement) -> Value {
 		el.plain_attributes()

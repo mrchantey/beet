@@ -36,8 +36,8 @@ use bevy::input::keyboard::KeyboardInput;
 ///
 /// Host-agnostic content bound to a window with an [`OfThread`] relationship.
 /// From markup the two spread together onto one entity:
-/// `<CreatePostForm {OfThread($thread)}/>`, or
-/// `<CreatePostForm actor="ann" {OfThread($thread)}/>` to post as `ann`.
+/// `<CreatePostForm {OfThread($entity:thread)}/>`, or
+/// `<CreatePostForm actor="ann" {OfThread($entity:thread)}/>` to post as `ann`.
 ///
 /// A page each surface has its own of, and so its own composer, is a
 /// [`PrefabPage`]; a page rendered once,

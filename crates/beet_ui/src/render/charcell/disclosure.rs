@@ -24,24 +24,27 @@ pub(crate) fn toggle_aria_controls_on_click(
 	ev: On<PointerUp>,
 	surfaces: SurfaceQuery,
 	tree: RenderTreeQuery,
-	mut attributes: StyledAttributeQuery,
+	mut elements: ElementQueryMut,
 ) {
 	let control = ev.event_target();
-	let Some(id) = attributes.text(control, "aria-controls").map(SmolStr::new)
+	let Some(id) = elements
+		.get(control)
+		.ok()
+		.and_then(|control| control.attribute_str("aria-controls"))
+		.map(SmolStr::new)
 	else {
 		return;
 	};
 	let root = surfaces.render_root(control);
-	let Some(target) = attributes.find_by_id(&tree, root, &id) else {
+	let Some(mut target) = tree
+		.find_by_id(root, &id, &elements)
+		.and_then(|target| elements.get_mut(target).ok())
+	else {
 		return;
 	};
 	// hidden only when explicitly "true", exactly like the script's `isHidden`
-	let hidden = attributes.text(target, "aria-hidden") == Some("true");
-	attributes.set(
-		target,
-		"aria-hidden",
-		if hidden { "false" } else { "true" },
-	);
+	let hidden = target.attribute_str("aria-hidden") == Some("true");
+	target.set_attribute("aria-hidden", if hidden { "false" } else { "true" });
 }
 
 #[cfg(test)]
@@ -54,9 +57,10 @@ mod tests {
 		entity: Entity,
 		key: &'static str,
 	) -> Option<SmolStr> {
-		world.with_state::<StyledAttributeQuery, _>(|attributes| {
-			attributes.text(entity, key).map(SmolStr::new)
-		})
+		ElementWorldMut::new(world.entity_mut(entity))
+			.attribute(key)
+			.and_then(|value| value.as_str().ok())
+			.map(SmolStr::new)
 	}
 
 	/// The entity of the sole element with `tag`.

@@ -160,12 +160,12 @@ stays, an inert tag in a lean build.
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+			<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 			<Route path="push" {ExchangeSequence}>
-				<StoreSync src="fs:assets" dest={$assets}/>
+				<StoreSync src="fs:assets" dest={$entity:assets}/>
 			</Route>
 			<Route path="pull" {ExchangeSequence}>
-				<StoreSync src={$assets} dest="fs:assets" anonymous=true/>
+				<StoreSync src={$entity:assets} dest="fs:assets" anonymous=true/>
 			</Route>
 		</Stack>
 	</Route>
@@ -186,7 +186,7 @@ stays, an inert tag in a lean build.
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$test_up} destroy={$test_down}/>
+			<DeployRoutes deploy={$entity:test_up} destroy={$entity:test_down}/>
 		</Stack>
 	</Route>
 </Router>

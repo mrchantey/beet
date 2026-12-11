@@ -34,7 +34,7 @@ pub struct DocumentPlugin;
 impl Plugin for DocumentPlugin {
 	fn build(&self, app: &mut App) {
 		app
-			// a binding's `@comp:Name/` target resolves by ancestry
+			// a binding's `$entity:Name/` target resolves by ancestry
 			.install_types::<CorePlugin>()
 			// Register document types
 			.register_type::<Document>()
@@ -83,7 +83,7 @@ impl Plugin for DocumentPlugin {
 		// resource field, the generalization of the `Value`-component bind. They
 		// run after the document drives `Value` so the read direction lands first.
 		// Resources sync before components so a co-located pair (eg
-		// `<MyComponent value=@res:Type.field>`) seeds outside-in: the resource
+		// `<MyComponent value=$res:Type.field>`) seeds outside-in: the resource
 		// fills the `Value`, which the component sync then propagates.
 		#[cfg(feature = "serde")]
 		let reflect_sync =

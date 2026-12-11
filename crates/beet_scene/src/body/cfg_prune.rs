@@ -214,7 +214,7 @@ impl<'a> CfgPrune<'a> {
 /// The keys an exclusion took with it, each to the condition that excluded it.
 /// A reference to one binds to an entity nothing builds, the one SILENT outcome
 /// of exclusion: the site's analytics store was once declared under an
-/// excluded `<Stack>`, so the served binary bound its `$analytics` reference to
+/// excluded `<Stack>`, so the served binary bound its `$entity:analytics` reference to
 /// nothing and dropped every event with no error anywhere. The reflection
 /// names it instead.
 pub(super) type ExcludedKeys = HashMap<EntityKey, SmolStr>;
@@ -225,7 +225,7 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 
-	/// An exclusion reports the keys it took with it, so a `$name` that
+	/// An exclusion reports the keys it took with it, so a `$entity:name` that
 	/// reaches for one can be named rather than silently binding to nothing.
 	#[beet_core::test]
 	fn prune_records_the_keys_it_excludes() {

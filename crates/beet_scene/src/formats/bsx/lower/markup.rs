@@ -76,12 +76,10 @@ mod test {
 			.unwrap()
 			.tag()
 			.xpect_eq("t:root");
-		world.with_state::<AttributeQuery, _>(|query| {
-			query
-				.find(element, "a")
-				.map(|(_, value)| value.clone())
-				.xpect_eq(Some(Value::str("1 & 2")));
-		});
+		ElementWorldMut::new(world.entity_mut(element))
+			.attribute("a")
+			.cloned()
+			.xpect_eq(Some(Value::str("1 & 2")));
 		let inner = world.entity(element).get::<Children>().unwrap().to_vec();
 		// an uppercase tag is an element like any other
 		world

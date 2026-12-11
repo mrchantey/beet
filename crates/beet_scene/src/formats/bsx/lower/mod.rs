@@ -14,8 +14,8 @@
 //! | a `#[template]` tag or spread | its invocation, expanded when the body spawns; an attribute beyond its props an attribute entity, which the root element it builds takes |
 //! | a resource tag or spread | its fields on the entity, which patch the live resource as the body spawns |
 //! | a name nothing registered | an entry keyed by the name as written, which the spawn holds in [`Unregistered`] |
-//! | an `@` binding | the sync components of its source |
-//! | `$name` | the key of the entity `bx:ref="name"` names |
+//! | a binding | the sync components of its source |
+//! | `$entity:name` | the key of the entity `bx:ref="name"` names |
 //! | `bx:cfg` | [`Cfg`], answered when the body spawns |
 //! | a fence that renders | that document's body, its root standing where the fence does |
 //!

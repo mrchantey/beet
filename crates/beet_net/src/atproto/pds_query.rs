@@ -3,7 +3,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// Names an account declared elsewhere in the document, so an entity outside
-/// the account's subtree reaches its [`Pds`]: `{AccountRef($beet_org)}`
+/// the account's subtree reaches its [`Pds`]: `{AccountRef($entity:beet_org)}`
 /// beside an `<AtprotoAccount bx:ref="beet_org" ../>`.
 #[derive(
 	Debug, Clone, Copy, PartialEq, Eq, Component, Reflect, MapEntities,
@@ -50,7 +50,7 @@ impl PdsQuery<'_, '_> {
 		}
 		bevybail!(
 			"entity {entity} has no PDS: declare it under an \
-			 `<AtprotoAccount/>`, or name one with `{{AccountRef($account)}}`"
+			 `<AtprotoAccount/>`, or name one with `{{AccountRef($entity:account)}}`"
 		)
 	}
 }

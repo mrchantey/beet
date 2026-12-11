@@ -28,7 +28,7 @@ use beet_net::prelude::*;
 /// ```html
 /// <DurableObjectStore binding="TABLES" {PackageTableStore}>
 /// 	<PartitionRouter>
-/// 		<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+/// 		<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 /// 	</PartitionRouter>
 /// </DurableObjectStore>
 /// ```

@@ -75,7 +75,7 @@ reload, Back and a shared link reopen it.
 			     the `terminal-only`/`terminal-hidden` utilities: the terminal's
 			     bindings are the page's own and the browser's are the browser's,
 			     and the page says so because nothing else can. -->
-			<footer class="text-body-small" bx:style="color=@token:OnSurfaceVariant">
+			<footer class="text-body-small" bx:style="color=$token:OnSurfaceVariant">
 				<span class="terminal-only">Tab moves · Enter activates · ↑↓ scrolls · Ctrl+C quits</span>
 				<span class="terminal-hidden">Tab moves · Enter activates · ↑↓ scrolls · edits stay in this browser</span>
 			</footer>

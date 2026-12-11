@@ -18,7 +18,9 @@
 //!     fold --> route["a route serving the document declares them"]
 //! ```
 use crate::prelude::*;
+#[cfg(feature = "serde")]
 use alloc::collections::BTreeMap;
+#[cfg(feature = "serde")]
 use alloc::collections::BTreeSet;
 use beet_core::prelude::*;
 

@@ -162,7 +162,7 @@ pub(crate) fn sync_sidebar_breakpoint(
 	surfaces: Query<(Entity, &MediaViewport), With<DoubleBuffer>>,
 	added_elements: Query<(), Added<Element>>,
 	tree: RenderTreeQuery,
-	mut attributes: StyledAttributeQuery,
+	mut elements: ElementQueryMut,
 ) {
 	let fresh_elements = !added_elements.is_empty();
 	for (surface, viewport) in surfaces.iter() {
@@ -177,18 +177,19 @@ pub(crate) fn sync_sidebar_breakpoint(
 		if !crossed && !fresh_elements {
 			continue;
 		}
-		let Some(sidebar) = attributes.find_by_id(&tree, surface, "sidebar")
+		let Some(mut sidebar) = tree
+			.find_by_id(surface, "sidebar", &elements)
+			.and_then(|sidebar| elements.get_mut(sidebar).ok())
 		else {
 			continue;
 		};
 		// a crossing re-seeds unconditionally (collapsing/restoring even a
 		// manually toggled rail, like the script); a fresh page only seeds a
 		// rail that carries no attribute yet.
-		if !crossed && attributes.contains(sidebar, "aria-hidden") {
+		if !crossed && sidebar.contains_attribute("aria-hidden") {
 			continue;
 		}
-		attributes.set(
-			sidebar,
+		sidebar.set_attribute(
 			"aria-hidden",
 			if narrow { "true" } else { "false" },
 		);
@@ -458,9 +459,10 @@ mod test {
 	#[cfg(feature = "tui")]
 	fn nav_hidden(world: &mut World) -> Option<SmolStr> {
 		let nav = nav_entity(world);
-		world.with_state::<StyledAttributeQuery, _>(|attributes| {
-			attributes.text(nav, "aria-hidden").map(SmolStr::new)
-		})
+		ElementWorldMut::new(world.entity_mut(nav))
+			.attribute("aria-hidden")
+			.and_then(|value| value.as_str().ok())
+			.map(SmolStr::new)
 	}
 
 	/// Overwrite the seeded `aria-hidden` on the sole `<nav>`, simulating the
@@ -468,7 +470,8 @@ mod test {
 	#[cfg(feature = "tui")]
 	fn set_nav_hidden(world: &mut World, value: &'static str) {
 		let nav = nav_entity(world);
-		Attribute::set(world, nav, "aria-hidden", value);
+		ElementWorldMut::new(world.entity_mut(nav))
+			.set_attribute("aria-hidden", value);
 	}
 
 	/// [`sync_sidebar_breakpoint`] mirrors `sidebar.js`: seed on first sight,

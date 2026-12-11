@@ -629,7 +629,7 @@ mod test {
 		for (path, text) in [
 			(
 				"Card.bsx",
-				r#"<StringField name="title"/><h2>{@prop:title}</h2>"#,
+				r#"<StringField name="title"/><h2>{$prop:title}</h2>"#,
 			),
 			(
 				"page.bsx",

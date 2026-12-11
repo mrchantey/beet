@@ -21,7 +21,7 @@ If you are arriving here fresh, put this in a file called `main.bsx` in an empty
 	<Route path="/" {FixedPage}>
 		<h1>Guestbook</h1>
 		<ul bx:for="entries" bx:key="name">
-			<li>{@doc:name} says {@doc:message}</li>
+			<li>{$doc:name} says {$doc:message}</li>
 		</ul>
 	</Route>
 </Router>

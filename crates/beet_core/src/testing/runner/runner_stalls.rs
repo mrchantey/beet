@@ -3,8 +3,9 @@
 //! Every test runs on the runner world's thread, async tests interleaved as
 //! local tasks, so a test that blocks in one poll (CPU bound work never taken
 //! off the executor, a blocking call) starves every other test in flight.
-//! The test that then times out is usually the starved one rather than the
-//! one stalling, so a timeout's report names every stall in its window.
+//! A test's timeout clock is charged only its own share of each frame: the
+//! frame's delta less the time other tests held the thread in it. A timeout
+//! that still lands names every stall in its window.
 use crate::prelude::*;
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
@@ -22,15 +23,36 @@ pub(crate) struct RunnerStall {
 	pub held: Duration,
 }
 
-/// The suite's log of [`RunnerStall`]s, shared with the test futures that
-/// record into it.
+/// The suite's log of [`RunnerStall`]s and each test's hold this frame,
+/// shared with the test futures that record into it.
 #[derive(Debug, Default, Clone, Resource)]
-pub(crate) struct RunnerStalls(Arc<Mutex<Vec<(Instant, RunnerStall)>>>);
+pub(crate) struct RunnerStalls(Arc<Mutex<StallLog>>);
+
+#[derive(Debug, Default)]
+struct StallLog {
+	/// Holds past [`RunnerStalls::THRESHOLD`], by when they ended.
+	stalls: Vec<(Instant, RunnerStall)>,
+	/// Every hold since the last [`RunnerStalls::take_frame`], by test.
+	frame: HashMap<String, Duration>,
+}
+
+/// Each test's hold on the thread over one runner frame.
+#[derive(Debug, Default)]
+pub(crate) struct FrameHolds {
+	holds: HashMap<String, Duration>,
+	total: Duration,
+}
+
+impl FrameHolds {
+	/// `delta` less the time tests other than `test` held the thread.
+	pub fn own_share(&self, test: &str, delta: Duration) -> Duration {
+		let own = self.holds.get(test).copied().unwrap_or_default();
+		delta.saturating_sub(self.total.saturating_sub(own))
+	}
+}
 
 impl RunnerStalls {
-	/// The shortest hold logged: the most one runner frame adds to a test's
-	/// timeout clock, since bevy's `Time` clamps a frame's delta there, so a
-	/// longer stall is time the clock never sees.
+	/// The shortest hold logged as a [`RunnerStall`].
 	pub const THRESHOLD: Duration = Duration::from_millis(250);
 
 	/// Run `func` as `test`, logging it when it holds the thread past
@@ -58,6 +80,7 @@ impl RunnerStalls {
 			.0
 			.lock()
 			.unwrap()
+			.stalls
 			.iter()
 			.filter(|(end, _)| *end >= start)
 		{
@@ -70,9 +93,18 @@ impl RunnerStalls {
 		held
 	}
 
+	/// Every test's hold since the last call, clearing them.
+	pub fn take_frame(&self) -> FrameHolds {
+		let holds = core::mem::take(&mut self.0.lock().unwrap().frame);
+		let total = holds.values().sum();
+		FrameHolds { holds, total }
+	}
+
 	fn record(&self, test: &str, held: Duration) {
+		let mut log = self.0.lock().unwrap();
+		*log.frame.entry(test.to_string()).or_default() += held;
 		if held >= Self::THRESHOLD {
-			self.0.lock().unwrap().push((Instant::now(), RunnerStall {
+			log.stalls.push((Instant::now(), RunnerStall {
 				test: test.to_string(),
 				held,
 			}));

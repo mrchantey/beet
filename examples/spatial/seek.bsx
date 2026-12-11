@@ -1,7 +1,7 @@
 <!--
 # Seek - 2d Steering
 
-A planet follows the cursor and a `<SeekAgent2d>` ship steers toward it via the `{SteerTarget::Entity($planet)}` reference.
+A planet follows the cursor and a `<SeekAgent2d>` ship steers toward it via the `{SteerTarget::Entity($entity:planet)}` reference.
 
     beet --entry=examples/spatial/seek.bsx
 -->
@@ -11,5 +11,5 @@ A planet follows the cursor and a `<SeekAgent2d>` ship steers toward it via the 
 	<Camera2d/>
 	<SpaceScene/>
 	<Sprite2d src="spaceship_pack/planet_6.png" x=200. bx:ref="planet" {FollowCursor2d}/>
-	<SeekAgent2d src="spaceship_pack/ship_2.png" {SteerTarget::Entity($planet)}/>
+	<SeekAgent2d src="spaceship_pack/ship_2.png" {SteerTarget::Entity($entity:planet)}/>
 </Scene2d>

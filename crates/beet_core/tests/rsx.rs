@@ -45,10 +45,10 @@ fn element_with_string_attribute() {
 		.spawn_template(rsx! { <div class="card"/> })
 		.unwrap()
 		.id();
-	world.with_state::<AttributeQuery, _>(|query| {
-		let (_, value) = query.find(root, "class").unwrap();
-		value.clone().xpect_eq(Value::new("card"));
-	});
+	ElementWorldMut::new(world.entity_mut(root))
+		.attribute("class")
+		.unwrap()
+		.xpect_eq(Value::new("card"));
 }
 
 #[beet_core::test]
@@ -59,15 +59,12 @@ fn element_with_expr_attribute() {
 		.spawn_template(rsx! { <div bang=bang/> })
 		.unwrap()
 		.id();
-	world.with_state::<AttributeQuery, _>(|query| {
-		query
-			.find(root, "bang")
-			.unwrap()
-			.1
-			.as_i64()
-			.unwrap()
-			.xpect_eq(3);
-	});
+	ElementWorldMut::new(world.entity_mut(root))
+		.attribute("bang")
+		.unwrap()
+		.as_i64()
+		.unwrap()
+		.xpect_eq(3);
 }
 
 #[beet_core::test]

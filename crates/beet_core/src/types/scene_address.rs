@@ -42,7 +42,7 @@ use crate::prelude::*;
 /// address.to_string().xpect_eq(text);
 ///
 /// let address =
-/// 	SceneAddress::parse("bottom/@fill", AddressRoot::Document).unwrap();
+/// 	SceneAddress::parse("bottom/@fill", AddressRoot::Entities).unwrap();
 /// address.entity().unwrap().as_str().xpect_eq("bottom");
 /// address.attribute().as_deref().xpect_eq(Some("fill"));
 /// ```
@@ -81,16 +81,16 @@ pub enum AddressRoot {
 	/// so a place alone is told by the absence of one, ie
 	/// `routes/guide.md#0/ul.0/li.1`.
 	Scene,
-	/// A document's entities, ie `@comp:`: `[place "/"] component ["."
+	/// A document's entities, ie `$entity:`: `[place "/"] component ["."
 	/// field]`, the component a def id or a type name, an attribute, or a
 	/// place alone when the part after the last `/` names none of them, ie
 	/// `0/#text.0`.
-	Document,
+	Entities,
 	/// A document's entities where every component is a def id, what is
 	/// stored of one, ie a timeline's addresses: as [`Self::Scene`] with the
 	/// document already known, so a bare name is a place and never a type.
 	Compiled,
-	/// The world's resources, ie `@res:`: a component and an optional
+	/// The world's resources, ie `$res:`: a component and an optional
 	/// field, no place and no attribute.
 	Resources,
 	/// A value its root already names (a record, props, a request param):
@@ -123,7 +123,7 @@ impl SceneAddress {
 					reader.refuse("names no resource, ie `Type.field`")
 				})
 			}
-			AddressRoot::Document => reader.relative(text, true),
+			AddressRoot::Entities => reader.relative(text, true),
 			AddressRoot::Compiled => reader.relative(text, false),
 			AddressRoot::Scene => {
 				let Some((scene, address)) = text.split_once('#') else {
@@ -529,14 +529,14 @@ mod test {
 
 	#[crate::test]
 	fn a_named_entitys_component() {
-		round_trip("PageRoot/DocMeta.title", AddressRoot::Document).xpect_eq(
+		round_trip("PageRoot/DocMeta.title", AddressRoot::Entities).xpect_eq(
 			SceneAddress::of_component(AddressComponent::Named(
 				"DocMeta".into(),
 			))
 			.with_place([key("PageRoot")])
 			.with_field(FieldPath::new(["title"])),
 		);
-		round_trip("Slider.value", AddressRoot::Document)
+		round_trip("Slider.value", AddressRoot::Entities)
 			.place()
 			.is_empty()
 			.xpect_true();
@@ -579,13 +579,13 @@ mod test {
 			let expected =
 				SceneAddress::of_attribute(name).with_place([key(place)]);
 			SceneAddress::of_place([key(&text)]).xpect_eq(expected.clone());
-			for root in [AddressRoot::Document, AddressRoot::Compiled] {
+			for root in [AddressRoot::Entities, AddressRoot::Compiled] {
 				round_trip(&text, root).xpect_eq(expected.clone());
 			}
 			round_trip(&format!("main.bsx#{text}"), AddressRoot::Scene)
 				.xpect_eq(scene(expected, "main.bsx"));
 		}
-		for root in [AddressRoot::Document, AddressRoot::Compiled] {
+		for root in [AddressRoot::Entities, AddressRoot::Compiled] {
 			round_trip("@fill", root)
 				.xpect_eq(SceneAddress::of_attribute("fill"));
 		}
@@ -607,7 +607,7 @@ mod test {
 		let text = "0/p.0/@class/org.beet.core#value";
 		let expected = SceneAddress::of_component(def("org.beet.core#value"))
 			.with_place([key("0/p.0/@class")]);
-		for root in [AddressRoot::Document, AddressRoot::Compiled] {
+		for root in [AddressRoot::Entities, AddressRoot::Compiled] {
 			round_trip(text, root).xpect_eq(expected.clone());
 		}
 		round_trip(&format!("main.bsx#{text}"), AddressRoot::Scene)
@@ -629,13 +629,13 @@ mod test {
 			("@fill/org.beet.core#value.x", "starting with an attribute"),
 			("0>@fill", "starting with an attribute"),
 		] {
-			for root in [AddressRoot::Document, AddressRoot::Compiled] {
+			for root in [AddressRoot::Entities, AddressRoot::Compiled] {
 				err(text, root).xpect_contains(expected);
 			}
 			err(&format!("main.bsx#{text}"), AddressRoot::Scene)
 				.xpect_contains(expected);
 		}
-		err("@fill/Transform.scale", AddressRoot::Document)
+		err("@fill/Transform.scale", AddressRoot::Entities)
 			.xpect_contains("starting with an attribute");
 		err("@fill", AddressRoot::Resources)
 			.xpect_contains("a resource has none");
@@ -645,7 +645,7 @@ mod test {
 	fn a_main_def_writes_its_fragment() {
 		let address = SceneAddress::parse(
 			"org.beet.scene#main.title",
-			AddressRoot::Document,
+			AddressRoot::Entities,
 		)
 		.unwrap();
 		address.def().unwrap().as_str().xpect_eq("org.beet.scene");
@@ -662,10 +662,10 @@ mod test {
 		err("a/b", AddressRoot::Value).xpect_contains("holds `/`");
 		err("x/Theme.hue", AddressRoot::Resources)
 			.xpect_contains("names a place");
-		err("0>/Foo", AddressRoot::Document).xpect_contains("empty place step");
+		err("0>/Foo", AddressRoot::Entities).xpect_contains("empty place step");
 		err("main.bsx#0/org.beet.ui#", AddressRoot::Scene)
 			.xpect_contains("names the component `org.beet.ui#`");
-		err("Bad-Type.x", AddressRoot::Document).xpect_contains("no type name");
+		err("Bad-Type.x", AddressRoot::Entities).xpect_contains("no type name");
 		err("routes/index.md", AddressRoot::Scene)
 			.xpect_contains("no document");
 		err("routes/index.md#", AddressRoot::Scene)

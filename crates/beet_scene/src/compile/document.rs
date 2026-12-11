@@ -23,7 +23,7 @@ pub(super) struct CompiledDocument {
 	pub record: EntityBodyRecord,
 	/// Every [`Instance`] the document makes, for the props check.
 	pub instances: Vec<BodyInstance>,
-	/// Every `@prop` read outside a `<template>`, whose rows read their item,
+	/// Every `$prop` read outside a `<template>`, whose rows read their item,
 	/// by the key of the entity reading it, for the check that the document
 	/// declares what its body reads.
 	pub reads: Vec<(EntityKey, FieldPath)>,
@@ -440,7 +440,7 @@ impl CompiledDocument {
 		}
 	}
 
-	/// Every `@prop` read of `body` outside a `<template>`, by the key of the
+	/// Every `$prop` read of `body` outside a `<template>`, by the key of the
 	/// entity reading it.
 	fn reads(
 		registry: &TypeRegistry,
