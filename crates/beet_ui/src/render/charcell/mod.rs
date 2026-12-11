@@ -63,6 +63,8 @@ mod select;
 pub use select::*;
 mod stacking;
 pub(self) use stacking::*;
+mod svg_markup;
+pub use svg_markup::*;
 mod table;
 pub(self) use table::*;
 #[cfg(feature = "tui")]

@@ -54,9 +54,10 @@ pub enum RuleOrigin {
 	/// A stylesheet's rule: a theme's, a `<Rule>`'s, an `inline_class!`'s.
 	#[default]
 	Author,
-	/// A look an element carries directly, as an HTML `style` attribute does,
-	/// ie a direct look a document reader found on it. Serialized with
-	/// `!important` so the browser ranks it as the cascade does.
+	/// A look an element carries directly, as an HTML `style` attribute does:
+	/// the rule a page's sheet writes an [`InlineStyle`] as, which the
+	/// cascade itself reads from the element above every rule. Serialized
+	/// with `!important` so the browser ranks it as the cascade does.
 	Direct,
 }
 

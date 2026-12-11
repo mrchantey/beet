@@ -23,10 +23,10 @@
 //! enum form (`Flex`, `Rem(1.0)`), parsed identically to the typed
 //! `Rule::with_value`. A `"$token:Name"` value is a token-to-token binding
 //! (`Rule::with_token`) to a color role, a typography ref or a shape
-//! ([`design_token_map`]), the markup form of `color_scheme_rules`.
+//! ([`DesignTokens`]), the markup form of `color_scheme_rules`.
 use crate::prelude::*;
 use crate::style::PropResolver;
-use crate::style::design_token_map;
+use crate::style::material::DesignTokens;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
@@ -109,46 +109,55 @@ fn parse_rule(el: &BsxElement) -> Result<Rule> {
 	apply_declarations(rule, "<Rule>", declarations)
 }
 
-/// Apply a sequence of `(kebab-prop-name, value)` declarations onto `rule`, the
-/// shared body of both [`parse_rule`] (the `<Rule>` tag) and the `bx:style`
-/// directive. Each prop name resolves through [`PropResolver::name_map`] and its value is
-/// either a `"$token:Name"` token-to-token binding ([`Rule::with_token`]) or a
-/// literal parsed against the property's value type ([`Rule::insert`]), keeping
-/// the two markup surfaces in lockstep with the typed `Rule::with_value` API.
+/// Apply a sequence of `(kebab-prop-name, value)` declarations onto `rule`,
+/// each read by [`parse_declarations`], keeping the `<Rule>` tag in lockstep
+/// with the typed `Rule::with_value` API.
 ///
-/// `context` names the caller for error messages, eg `<Rule>` or `bx:style`.
+/// `context` names the caller for error messages, eg `<Rule>`.
 pub(crate) fn apply_declarations<'a>(
 	mut rule: Rule,
 	context: &str,
 	declarations: impl IntoIterator<Item = (&'a str, &'a AttrValue)>,
 ) -> Result<Rule> {
-	let prop_names = PropResolver::name_map();
-	let token_names = design_token_map();
-	for (key, value) in declarations {
-		let resolver = prop_names.get(key).ok_or_else(|| {
-			bevyhow!("`{context}`: `{key}` is not a known style property")
-		})?;
-		rule = match token_binding(value) {
-			// `"$token:Name"`: a token-to-token binding, not a literal value.
-			Some(name) => {
-				let token =
-					token_names.get(name).cloned().ok_or_else(|| {
-						bevyhow!(
-							"`{context}`: `$token:{name}` is not a known design token"
-						)
-					})?;
-				rule.with_token(resolver.token.clone(), token)?
-			}
-			// otherwise a literal value parsed against the property's value type.
-			None => {
-				let value =
-					resolver.parse(&attr_literal(context, key, value)?)?;
-				rule.insert(resolver.token.clone(), value)?;
-				rule
-			}
-		};
+	for (token, value) in parse_declarations(context, declarations)? {
+		rule.insert(token, value)?;
 	}
 	Ok(rule)
+}
+
+/// Each `(kebab-prop-name, value)` declaration as its property token and
+/// value, the shared body of the `<Rule>` tag and an inline style's text.
+/// Each prop name resolves through [`PropResolver::name_map`] and its value is
+/// either a `"$token:Name"` binding to a design token ([`PropResolver::bind`])
+/// or a literal parsed against the property's value type.
+///
+/// `context` names the caller for error messages, eg `<Rule>` or `bx:style`.
+pub(crate) fn parse_declarations<'a>(
+	context: &str,
+	declarations: impl IntoIterator<Item = (&'a str, &'a AttrValue)>,
+) -> Result<Vec<(Token, TokenValue)>> {
+	let prop_names = PropResolver::name_map();
+	declarations
+		.into_iter()
+		.map(|(key, value)| {
+			let resolver = prop_names.get(key).ok_or_else(|| {
+				bevyhow!("`{context}`: `{key}` is not a known style property")
+			})?;
+			let value = match token_binding(value) {
+				Some(name) => {
+					let token =
+						DesignTokens::get(name).cloned().ok_or_else(|| {
+							bevyhow!(
+								"`{context}`: `$token:{name}` is not a known design token"
+							)
+						})?;
+					resolver.bind(token)?
+				}
+				None => resolver.parse(&attr_literal(context, key, value)?)?,
+			};
+			(resolver.token.clone(), value).xok()
+		})
+		.collect()
 }
 
 /// The selector attributes, which name the rule's target rather than a
@@ -283,7 +292,7 @@ fn token_binding(value: &AttrValue) -> Option<&str> {
 		))) => text.as_str(),
 		_ => return None,
 	};
-	text.strip_prefix("$token:")
+	text.strip_prefix(Paint::TOKEN_PREFIX)
 }
 
 /// The literal of a declaration attribute, for parsing against the property's

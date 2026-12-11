@@ -1,5 +1,6 @@
 pub use class::*;
 pub use color_scheme::*;
+pub use inline_style::*;
 pub use rule::*;
 pub use rule_set::*;
 pub use token::*;
@@ -10,6 +11,7 @@ mod class;
 mod color_scheme;
 #[cfg(feature = "serde")]
 mod from_tokens;
+mod inline_style;
 mod rule;
 mod rule_set;
 mod token;

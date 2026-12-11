@@ -5,14 +5,10 @@
 //! (`common_props::DisplayProp`) and its value by the Rust enum form
 //! (`Display::Flex`). Markup has no types: a `<Rule>` keys each declaration by a
 //! kebab-case property name (`display`, `column-gap`) and parses the value
-//! through the BSX value grammar. These maps bridge the two:
-//!
-//! - [`PropResolver::name_map`]: a kebab property name -> a [`PropResolver`] that parses a
-//!   [`DataLiteral`] into the same [`TokenValue`] the typed `with_value` produces;
-//! - [`design_token_map`]: a Material design token name, a color role
-//!   (`Primary`), a typography ref (`TypefaceMono`) or a shape (`ShapeMedium`),
-//!   -> its token, for the
-//!   `$token:Name` token-to-token binding form.
+//! through the BSX value grammar. [`PropResolver::name_map`] bridges the two,
+//! a kebab property name to a [`PropResolver`] that parses a [`DataLiteral`]
+//! into the same [`TokenValue`] the typed `with_value` produces. A `$token:Name` binding names a design token by
+//! [`DesignTokens`](crate::style::material::DesignTokens).
 use crate::prelude::*;
 use crate::style::common_props::*;
 // disambiguate the common_props tokens from bevy's same-named `FontSize` /
@@ -21,9 +17,6 @@ use crate::style::common_props::*;
 use crate::style::ShapeProps;
 use crate::style::common_props::BackgroundColor;
 use crate::style::common_props::FontSize;
-use crate::style::material::colors;
-use crate::style::material::geometry;
-use crate::style::material::typography;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::reflect::FromReflect;
@@ -40,12 +33,21 @@ pub struct PropResolver {
 	pub token: Token,
 	/// Parse a literal value into the token's typed [`TokenValue`].
 	parse: fn(&DataLiteral) -> Result<TokenValue>,
+	/// Bind the property to a design token, `$token:Name`.
+	bind: fn(Token) -> Result<TokenValue>,
 }
 
 impl PropResolver {
 	/// Parse `literal` into this property's [`TokenValue`].
 	pub fn parse(&self, literal: &DataLiteral) -> Result<TokenValue> {
 		(self.parse)(literal)
+	}
+
+	/// This property bound to the design token `token`: the token itself,
+	/// or for a [`Paint`] the paint of it, since a paint holds any color
+	/// token as one of its values.
+	pub fn bind(&self, token: Token) -> Result<TokenValue> {
+		(self.bind)(token)
 	}
 }
 
@@ -60,6 +62,19 @@ where
 	PropResolver {
 		token: T::default().into(),
 		parse: parse_value::<T::Value>,
+		bind: |token| TokenValue::Token(token).xok(),
+	}
+}
+
+/// A [`PropResolver`] for the [`Paint`] property `T`, a token bound as the
+/// paint of it.
+fn paint_prop<T>() -> PropResolver
+where
+	T: 'static + TypedToken<Value = Paint> + Into<Token> + Default,
+{
+	PropResolver {
+		bind: |token| TokenValue::value(Paint::Token(token)),
+		..prop::<T>()
 	}
 }
 
@@ -169,85 +184,21 @@ impl PropResolver {
 				prop::<DiagramClusterOutlineProp>(),
 			),
 			("diagram-font", prop::<DiagramFontProp>()),
+			("fill", paint_prop::<FillProp>()),
+			("fill-opacity", prop::<FillOpacityProp>()),
+			("fill-rule", prop::<FillRuleProp>()),
+			("stroke", paint_prop::<StrokeProp>()),
+			("stroke-width", prop::<StrokeWidthProp>()),
+			("stroke-linecap", prop::<StrokeCapProp>()),
+			("stroke-linejoin", prop::<StrokeJoinProp>()),
+			("stroke-dasharray", prop::<StrokeDashProp>()),
+			("stroke-dashoffset", prop::<StrokeDashOffsetProp>()),
+			("stroke-opacity", prop::<StrokeOpacityProp>()),
+			("text-anchor", prop::<TextAnchorProp>()),
+			("justify-self", prop::<JustifySelfProp>()),
 		]
 		.into_iter()
 		.map(|(name, resolver)| (SmolStr::new_static(name), resolver))
 		.collect()
 	}
-}
-/// Maps a Material design token name to its token, the target of a `<Rule>`
-/// `$token:Name` binding: a color role (`Primary`, `OnSurface`), a typography
-/// ref (`TypefaceMono`, `FontSizeLabelMedium`, `WeightBold`) or a shape
-/// (`ShapeMedium`). The names match the token idents of
-/// [`material::colors`](crate::style::material::colors),
-/// [`material::typography`](crate::style::material::typography) and
-/// [`material::geometry`](crate::style::material::geometry).
-pub(crate) fn design_token_map() -> HashMap<SmolStr, Token> {
-	use colors::*;
-	use geometry::*;
-	use typography::*;
-	[
-		("Primary", Primary.into()),
-		("OnPrimary", OnPrimary.into()),
-		("PrimaryContainer", PrimaryContainer.into()),
-		("OnPrimaryContainer", OnPrimaryContainer.into()),
-		("InversePrimary", InversePrimary.into()),
-		("Secondary", Secondary.into()),
-		("OnSecondary", OnSecondary.into()),
-		("SecondaryContainer", SecondaryContainer.into()),
-		("OnSecondaryContainer", OnSecondaryContainer.into()),
-		("Tertiary", Tertiary.into()),
-		("OnTertiary", OnTertiary.into()),
-		("TertiaryContainer", TertiaryContainer.into()),
-		("OnTertiaryContainer", OnTertiaryContainer.into()),
-		("Error", Error.into()),
-		("OnError", OnError.into()),
-		("ErrorContainer", ErrorContainer.into()),
-		("OnErrorContainer", OnErrorContainer.into()),
-		("Surface", Surface.into()),
-		("SurfaceDim", SurfaceDim.into()),
-		("SurfaceBright", SurfaceBright.into()),
-		("SurfaceContainerLowest", SurfaceContainerLowest.into()),
-		("SurfaceContainerLow", SurfaceContainerLow.into()),
-		("SurfaceContainer", SurfaceContainer.into()),
-		("SurfaceContainerHigh", SurfaceContainerHigh.into()),
-		("SurfaceContainerHighest", SurfaceContainerHighest.into()),
-		("OnSurface", OnSurface.into()),
-		("OnSurfaceVariant", OnSurfaceVariant.into()),
-		("SurfaceVariant", SurfaceVariant.into()),
-		("InverseSurface", InverseSurface.into()),
-		("InverseOnSurface", InverseOnSurface.into()),
-		("Outline", Outline.into()),
-		("OutlineVariant", OutlineVariant.into()),
-		("Background", Background.into()),
-		("OnBackground", OnBackground.into()),
-		("Shadow", Shadow.into()),
-		("Scrim", Scrim.into()),
-		("TypefaceBrand", TypefaceBrand.into()),
-		("TypefacePlain", TypefacePlain.into()),
-		("TypefaceMono", TypefaceMono.into()),
-		("WeightRegular", WeightRegular.into()),
-		("WeightMedium", WeightMedium.into()),
-		("WeightBold", WeightBold.into()),
-		("WeightHeavy", WeightHeavy.into()),
-		("FontSizeTitleLarge", FontSizeTitleLarge.into()),
-		("FontSizeTitleMedium", FontSizeTitleMedium.into()),
-		("FontSizeTitleSmall", FontSizeTitleSmall.into()),
-		("FontSizeBodyLarge", FontSizeBodyLarge.into()),
-		("FontSizeBodyMedium", FontSizeBodyMedium.into()),
-		("FontSizeBodySmall", FontSizeBodySmall.into()),
-		("FontSizeLabelLarge", FontSizeLabelLarge.into()),
-		("FontSizeLabelMedium", FontSizeLabelMedium.into()),
-		("FontSizeLabelSmall", FontSizeLabelSmall.into()),
-		("ShapeNone", ShapeNone.into()),
-		("ShapeExtraSmall", ShapeExtraSmall.into()),
-		("ShapeSmall", ShapeSmall.into()),
-		("ShapeMedium", ShapeMedium.into()),
-		("ShapeLarge", ShapeLarge.into()),
-		("ShapeExtraLarge", ShapeExtraLarge.into()),
-		("ShapeFull", ShapeFull.into()),
-	]
-	.into_iter()
-	.map(|(name, token)| (SmolStr::new_static(name), token))
-	.collect()
 }

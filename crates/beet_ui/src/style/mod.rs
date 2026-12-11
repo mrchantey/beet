@@ -52,6 +52,26 @@
 //! is one rule rather than a script, and the web serializes it as an
 //! `@scope (.dark-scheme) to (.light-scheme)` block.
 //!
+//! # An element's own declarations
+//!
+//! An [`InlineStyle`](crate::prelude::InlineStyle) holds an element's own
+//! parsed declarations, as an html `style` attribute does: the cascade reads
+//! it above every rule of every origin with no selector to match, so
+//! changing it re-resolves that element and what inherits from it alone.
+//! `bx:style="fill=$token:Primary"` writes one, the ooxml reader's direct
+//! formatting lands in one, and a typed inline style ([`Fill`], [`Stroke`],
+//! [`Opacity`]) is a component whose set fields are declarations in it, what
+//! an inspector edits and a tween addresses ([`TypedInlineStyle`]).
+//!
+//! Each target writes it its own way. The web keeps css classes: a page's
+//! sheet mints one class per distinct inline style among the elements it
+//! renders, in the `Direct` origin, which the html writer and the DOM both
+//! add, so identical declarations share one and no `style` attribute is
+//! written, while the live DOM sets a changed one's CSSOM properties rather
+//! than minting a class per frame. The terminal resolves it with every rule,
+//! and a raster, which reads no css, gets each svg element's looks written
+//! in ([`SvgRasterMarkup`](crate::prelude::SvgRasterMarkup)).
+//!
 //! # Variable names
 //!
 //! The web sheet names each token's variable by its
@@ -89,6 +109,7 @@ mod style_plugin;
 mod style_query;
 #[cfg(all(feature = "syntax_highlighting", not(target_arch = "wasm32")))]
 pub mod syntax;
+mod typed_inline;
 mod values;
 pub use animate::*;
 #[cfg(feature = "scene")]
@@ -99,4 +120,5 @@ pub(crate) use elements::*;
 pub use resolve_styles::*;
 pub use style_plugin::*;
 pub use style_query::*;
+pub use typed_inline::*;
 pub use values::*;

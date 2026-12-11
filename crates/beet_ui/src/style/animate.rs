@@ -13,7 +13,6 @@
 //! cascade is animation-agnostic.
 use crate::style::*;
 use beet_core::prelude::*;
-use beet_vector::prelude::Fraction;
 
 /// Resolved transition settings for an element, the CSS
 /// `transition-duration`/`transition-timing-function` pair.

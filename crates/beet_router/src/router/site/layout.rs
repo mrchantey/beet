@@ -263,6 +263,7 @@ mod test {
 	use beet_net::prelude::*;
 	#[cfg(feature = "compile")]
 	use beet_scene::prelude::*;
+	#[cfg(feature = "compile")]
 	use beet_ui::prelude::DocMeta;
 	// the chrome widgets, named rather than glob-imported: `beet_net` has a
 	// `Header` trait too.
@@ -359,6 +360,7 @@ mod test {
 
 	/// The plain document shell as a `.bsx` document, the no-code counterpart of
 	/// [`BareShell`].
+	#[cfg(feature = "compile")]
 	const LAYOUT_BSX: &str = "<html><head><meta charset=\"utf-8\"/></head><body><main><slot/></main></body></html>";
 
 	/// Request `path`, negotiating HTML, and return the rendered body.
@@ -621,6 +623,7 @@ mod test {
 
 	/// The body must land inside the layout's `<main>` rather than above the
 	/// header or up in the non-visual `<head>`.
+	#[cfg(feature = "compile")]
 	fn assert_within_main(html: &str, body: &str) {
 		let main_open = html.find("<main").unwrap();
 		let main_close = html.find("</main>").unwrap();
@@ -637,6 +640,7 @@ mod test {
 	/// the slotted children fill their named slots, all in one resolution pass.
 	/// Regression for the body leaking into the head widget's default `<slot/>` (or
 	/// going unconsumed) when a nested widget exposed a competing default slot.
+	#[cfg(feature = "compile")]
 	const SLOTTED_LAYOUT_BSX: &str = "<!-- layout -->\n<ChromeShell>\n\t<meta slot=\"head\" name=\"x-custom\"/>\n\t<div slot=\"sidebar\">\"custom rail\"</div>\n</ChromeShell>";
 
 	#[cfg(feature = "compile")]
@@ -861,6 +865,7 @@ mod test {
 	}
 
 	/// A route whose rendered content carries the given frontmatter title.
+	#[cfg(feature = "compile")]
 	fn meta_route(path: &str, title: &str) -> impl Bundle {
 		let meta = DocMeta {
 			title: Some(title.into()),

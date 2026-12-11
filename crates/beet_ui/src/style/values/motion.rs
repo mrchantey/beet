@@ -1,11 +1,6 @@
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
-use beet_vector::prelude::EaseFit;
-#[cfg(test)]
-use beet_vector::prelude::EaseKnot;
-use beet_vector::prelude::EasePiece;
-use beet_vector::prelude::EaseSpline;
 
 css_property!(MotionProps, Motion, "duration", "timing-function");
 

@@ -291,8 +291,8 @@ impl ReadLower<'_> {
 		let key = Self::child_key(&element.tag, parent, counts)?;
 		let mut components =
 			Self::child_of(parent).with_typed(&Element::new(element.tag))?;
-		if let Some(rule) = element.look.rule(self.options, self.theme)? {
-			components.insert_typed(&rule)?;
+		if let Some(style) = element.look.style(self.options, self.theme)? {
+			style.insert_into(&mut components)?;
 		}
 		self.body.entities.insert(key.clone(), components);
 		for (name, value) in element.attributes {

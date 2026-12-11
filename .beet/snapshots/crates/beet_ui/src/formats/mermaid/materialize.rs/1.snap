@@ -1,4 +1,4 @@
-<figure class="diagram inline-01ce2ce776ca8f9b"><pre class="diagram-text">┌───────┐     ┌───────┐     ┌───────┐
+<figure class="diagram inline-f8a546b295cf6a48"><pre class="diagram-text">┌───────┐     ┌───────┐     ┌───────┐
 │ Parse │────▸│ Style │────▸│ Paint │
 └───────┘     └───────┘     └───────┘
 </pre></figure>

@@ -4,7 +4,6 @@ use bevy::math::ops;
 /// How closely an [`EaseSpline`] is fitted, and what its pieces may do.
 ///
 /// ```
-/// # use beet_vector::prelude::*;
 /// # use beet_core::prelude::*;
 /// // one piece where a piece may overshoot, cut at the turn where it may not
 /// let pieces = |fit| {
@@ -467,7 +466,7 @@ mod test {
 			.collect()
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn cubics_are_one_exact_piece() {
 		for (ease, [first, second]) in [
 			(EaseFunction::QuadraticIn, [0., 1. / 3.]),
@@ -485,7 +484,7 @@ mod test {
 		}
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn linear_needs_no_bezier() {
 		spline(EaseFunction::Linear, EaseFit::unit())
 			.is_linear()
@@ -495,7 +494,7 @@ mod test {
 			.xpect_false();
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn cuts_at_each_formula() {
 		let two = spline(EaseFunction::CubicInOut, EaseFit::unit());
 		two.pieces().len().xpect_eq(2);
@@ -508,7 +507,7 @@ mod test {
 		max_error(&bounce, EaseFunction::BounceOut).xpect_less_than(1e-4);
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn overshoots_only_where_free() {
 		let free = controls(EaseFunction::BackIn, EaseFit::free());
 		free.len().xpect_eq(1);
@@ -527,7 +526,7 @@ mod test {
 		.xpect_less_than(1e-4);
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn every_ease_is_within_tolerance() {
 		// every ease sitting too far from its spline, so a failure names them
 		let mut strays = Vec::new();
@@ -550,7 +549,7 @@ mod test {
 
 	/// The case for free control times, the pieces each ease took with them
 	/// fixed beside it.
-	#[beet_core::test]
+	#[crate::test]
 	fn free_times_need_few_pieces() {
 		for (ease, most) in [
 			// 16
@@ -579,7 +578,7 @@ mod test {
 		}
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn bounds_a_jump() {
 		let jump = FunctionCurve::new(Interval::UNIT, |time: f32| {
 			if time < 0.3 { 0. } else { 1. }
@@ -590,7 +589,7 @@ mod test {
 		spline.sample(0.31).xpect_close_within(1., 1e-3);
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn refuses_steps() {
 		EaseSpline::of_ease(
 			EaseFunction::Steps(4, JumpAt::End),

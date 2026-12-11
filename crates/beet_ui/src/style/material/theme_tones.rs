@@ -10,7 +10,7 @@
 //! script (a logo drawn in the brand), which names the tones as its input.
 #![cfg_attr(rustfmt, rustfmt_skip)]
 use crate::prelude::*;
-use beet_vector::prelude::Paint;
+use crate::style::Paint;
 use crate::style::CssVariable;
 use crate::style::material::themes;
 use crate::style::material::themes::MaterialColorExt;
@@ -185,7 +185,7 @@ impl ThemeTones {
 	/// The tone the css variable `name` holds, ie
 	/// `--org-beet-ui-themeTones-primary-40`, `None` for a name naming no
 	/// palette tone.
-	fn variable_color(&self, name: &str) -> Option<Srgba> {
+	pub(crate) fn variable_color(&self, name: &str) -> Option<Srgba> {
 		// every tone's variable is the record's name, a palette and a tone
 		let (palette, tone) = name
 			.strip_prefix(&CssVariable::of_field::<Self>("").to_string())?

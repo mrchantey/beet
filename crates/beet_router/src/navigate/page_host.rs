@@ -542,6 +542,67 @@ mod test {
 			.xpect_contains("Alpha page");
 	}
 
+	/// A page reads the `:root` of the router it was served by, so a theme
+	/// on the router colors a host spawned outside it, as the live terminal's
+	/// is under its server.
+	///
+	/// REGRESSION: an inherited token walked past the host to the root of its
+	/// server, whose `:root` is the global theme's, so a router's went unread.
+	#[beet_core::test]
+	async fn a_page_reads_its_routers_theme() {
+		let mut app = nav_app();
+		let router = app
+			.world_mut()
+			.spawn((
+				Router,
+				Theme {
+					color: Color::srgb_u8(0x9c, 0x1f, 0x4a),
+					..default()
+				},
+				children![render_action::fixed_func_route(
+					"alpha",
+					|| rsx! { <p>"Alpha page"</p> }
+				)],
+			))
+			.flush();
+		// the server the live terminal's host is a child of
+		let server = app.world_mut().spawn_empty().id();
+		let host = app
+			.world_mut()
+			.spawn((
+				PageHost::bundle(UVec2::new(40, 8)),
+				Navigator::in_world(router, "alpha"),
+				ChildOf(server),
+			))
+			.id();
+		drive_until(&mut app, host, "Alpha page").await;
+		let world = app.world_mut();
+		let paragraph = world
+			.query::<(Entity, &Element)>()
+			.iter(world)
+			.find(|(_, element)| element.tag() == "p")
+			.unwrap()
+			.0;
+		// the `:root` tones, a scheme's own riding its class
+		let tone = |world: &World, scope: Entity| {
+			ThemeTones::of(world, scope)
+				.unwrap()
+				.resolve(ColorScheme::Light, material::colors::Primary)
+				.unwrap()
+		};
+		let themed = tone(world, router);
+		(themed != tone(world, world.global().id())).xpect_true();
+		world
+			.with_state::<RuleSetQuery, _>(|rules| {
+				rules.resolve(
+					paragraph,
+					material::colors::Primary,
+					&mut CascadeMemo::default(),
+				)
+			})
+			.xpect_eq(Some(themed));
+	}
+
 	/// An opened surface answers its first page once bound, and one despawned
 	/// before a page binds answers an error rather than waiting forever.
 	#[beet_core::test]

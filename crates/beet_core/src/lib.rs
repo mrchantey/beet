@@ -64,6 +64,8 @@ pub mod bootstrap;
 #[cfg(feature = "bsx")]
 mod bsx;
 mod crate_check;
+#[cfg(feature = "bevy_curve")]
+mod ease;
 pub mod extensions;
 #[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 pub mod fs;
@@ -182,6 +184,8 @@ pub mod prelude {
 	pub use crate::cfg_if;
 	pub use crate::crate_check::*;
 	pub use crate::crate_registration;
+	#[cfg(feature = "bevy_curve")]
+	pub use crate::ease::*;
 	pub use crate::extensions::*;
 	#[cfg(all(feature = "fs", not(target_arch = "wasm32")))]
 	pub use crate::fs::*;

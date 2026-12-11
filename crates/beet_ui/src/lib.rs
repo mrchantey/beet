@@ -49,6 +49,8 @@ pub mod prelude {
 	#[cfg(feature = "style")]
 	pub use crate::style::FontStyle;
 	#[cfg(feature = "style")]
+	pub use crate::style::Paint;
+	#[cfg(feature = "style")]
 	pub use crate::style::ResolveStylesSet;
 	#[cfg(feature = "style")]
 	pub use crate::style::StylePlugin;

@@ -8,7 +8,21 @@ pub struct StylePlugin;
 impl Plugin for StylePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(TokenPlugin, ParsePlugin, CssPlugin)>()
-			.register_type::<ColorScheme>();
+			.register_type::<ColorScheme>()
+			.register_type::<Paint>()
+			.add_plugins((
+				TypedInlineStylePlugin::<Fill>::default(),
+				TypedInlineStylePlugin::<Stroke>::default(),
+				TypedInlineStylePlugin::<Opacity>::default(),
+			));
+		// a paint is authored as its text, `{Fill{paint: "$token:Primary"}}`
+		LiteralParser::register::<Paint>(
+			LiteralParser::new(|value: &Value| match value {
+				Value::Str(text) => Paint::parse(text).map(Some),
+				_ => Ok(None),
+			})
+			.with_hint("a paint, ie `#006C4F` or `$token:Primary`"),
+		);
 
 		// mirror the typed scheme handle onto classes before the cascade runs,
 		// so a runtime scheme switch re-themes on non-web targets.

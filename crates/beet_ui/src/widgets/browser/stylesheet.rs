@@ -9,10 +9,16 @@
 //! the file lands) reaches the sheet through [`refresh_stylesheets`], and a
 //! sheet spawned while no rule set changed reuses the last bake of its scope
 //! ([`StylesheetBakes`]), so a page per request does not rebuild the sheet.
+//!
+//! The sheet also bakes each distinct inline style of its page
+//! ([`StyleQuery::inline_rules`]), again before a one-shot render
+//! ([`settle_stylesheets`]) where one changed since. A live page leaves them
+//! be, its DOM setting each element's own properties as they change.
+use crate::prelude::InlineStyle;
 use crate::prelude::RuleSet;
+use crate::prelude::Selector;
 use crate::style::CssBuilder;
 use crate::style::CssTokenMap;
-use crate::style::FormatVariables;
 use crate::style::StyleQuery;
 use beet_core::prelude::*;
 
@@ -43,18 +49,10 @@ pub struct BakedStylesheet {
 	minify: bool,
 }
 
-impl BakedStylesheet {
-	/// The builder a sheet bakes with.
-	pub(crate) fn builder(minify: bool) -> CssBuilder {
-		CssBuilder::default()
-			.with_minify(minify)
-			.with_format_variables(FormatVariables::short())
-	}
-}
-
 /// The css each scope's sheet last baked, keyed by its layers
-/// ([`StyleQuery::layers`]) and `minify`, so a sheet spawned under rule sets
-/// unchanged since reuses it rather than re-baking the whole sheet.
+/// ([`StyleQuery::layers`]), its page's inline styles and `minify`, so a
+/// sheet spawned under rule sets unchanged since reuses it rather than
+/// re-baking the whole sheet.
 ///
 /// Present only where [`refresh_stylesheets`] is scheduled, which empties it
 /// on the same `Changed<RuleSet>` (or [`CssTokenMap`] change) that re-bakes
@@ -62,7 +60,7 @@ impl BakedStylesheet {
 /// re-baked with the rest and a cached bake cannot go stale.
 #[derive(Default, Resource)]
 pub(crate) struct StylesheetBakes {
-	css: HashMap<(Vec<Entity>, bool), String>,
+	css: HashMap<(Vec<Entity>, Vec<SmolStr>, bool), String>,
 	/// Bakes run, so a test can count them.
 	#[cfg(test)]
 	count: usize,
@@ -80,7 +78,15 @@ impl StylesheetBakes {
 		let Some(bakes) = bakes else {
 			return Self::build(style, entity, minify).unwrap_or_default();
 		};
-		let key = (style.layers(entity), minify);
+		let inline = style
+			.inline_rules(entity)
+			.iter()
+			.filter_map(|rule| match rule.selector() {
+				Selector::Class(class) => Some(class.clone()),
+				_ => None,
+			})
+			.collect();
+		let key = (style.layers(entity), inline, minify);
 		if let Some(css) = bakes.css.get(&key) {
 			return css.clone();
 		}
@@ -103,7 +109,7 @@ impl StylesheetBakes {
 		minify: bool,
 	) -> Option<String> {
 		style
-			.build_css(entity, &BakedStylesheet::builder(minify))
+			.build_css(entity, &CssBuilder::page(minify))
 			.map_err(|err| error!("Stylesheet: failed to build css: {err}"))
 			.ok()
 	}
@@ -116,14 +122,45 @@ impl StylesheetBakes {
 pub(crate) fn refresh_stylesheets(
 	changed: Query<(), Changed<RuleSet>>,
 	css_map: Res<CssTokenMap>,
-	mut bakes: Option<ResMut<StylesheetBakes>>,
-	// the style query reads every `Value`, the bake lands after it
-	mut params: ParamSet<(StyleQuery, Query<&mut Value>)>,
+	bakes: Option<ResMut<StylesheetBakes>>,
+	params: ParamSet<(StyleQuery, Query<&mut Value>)>,
 	sheets: Query<(Entity, &BakedStylesheet, &Children)>,
 ) {
 	if changed.is_empty() && !css_map.is_changed() {
 		return;
 	}
+	rebake(bakes, params, sheets);
+}
+
+/// [`refresh_stylesheets`], also re-baking where an [`InlineStyle`] changed
+/// or went since this last ran: the one-shot render's, whose page is built
+/// between frames.
+fn refresh_page_stylesheets(
+	changed: Query<(), Changed<RuleSet>>,
+	restyled: Query<(), Changed<InlineStyle>>,
+	mut unstyled: RemovedComponents<InlineStyle>,
+	css_map: Res<CssTokenMap>,
+	bakes: Option<ResMut<StylesheetBakes>>,
+	params: ParamSet<(StyleQuery, Query<&mut Value>)>,
+	sheets: Query<(Entity, &BakedStylesheet, &Children)>,
+) {
+	if changed.is_empty()
+		&& restyled.is_empty()
+		&& unstyled.read().next().is_none()
+		&& !css_map.is_changed()
+	{
+		return;
+	}
+	rebake(bakes, params, sheets);
+}
+
+/// Bake every [`BakedStylesheet`] again, emptying the cache first.
+fn rebake(
+	mut bakes: Option<ResMut<StylesheetBakes>>,
+	// the style query reads every `Value`, the bake lands after it
+	mut params: ParamSet<(StyleQuery, Query<&mut Value>)>,
+	sheets: Query<(Entity, &BakedStylesheet, &Children)>,
+) {
 	// every cached bake predates the change, and sheets of one scope share
 	// the fresh one
 	if let Some(bakes) = bakes.as_mut() {
@@ -160,7 +197,7 @@ pub(crate) fn settle_stylesheets(world: &mut World) {
 	{
 		return;
 	}
-	if let Err(err) = world.run_system_cached(refresh_stylesheets) {
+	if let Err(err) = world.run_system_cached(refresh_page_stylesheets) {
 		world.handle_command_error::<BakedStylesheet>(err.into());
 	}
 }

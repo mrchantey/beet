@@ -178,13 +178,11 @@ pub fn ServiceWorkerScript(workers: Query<&ServiceWorker>) -> Result<Snippet> {
 	rsx! { <script>{body}</script> }.any_snippet().xok()
 }
 
-#[cfg(test)]
+// every case serves a compiled runtime
+#[cfg(all(test, feature = "compile"))]
 mod test {
 	use super::*;
-	// read by the cases gated on `compile`
-	#[allow(unused_imports)]
 	use crate::prelude::*;
-	#[cfg(feature = "compile")]
 	use crate::router::site::serve_runtimes::test::served_runtimes;
 	use beet_ui::prelude::*;
 
@@ -204,7 +202,6 @@ mod test {
 	/// the cid its package record holds for the wasm, with the launch and the fork's edited state the
 	/// worker reads, never cached and scoped to every page; the files it
 	/// names are cached for good.
-	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn serves_the_script_beside_its_runtime() {
 		let (mut world, router, _) = served_runtimes(&[
@@ -251,7 +248,6 @@ mod test {
 	}
 
 	/// A package holding no build answers the script with a `404`.
-	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn refuses_the_script_without_a_build() {
 		let (mut world, router, _) = served_runtimes(&[]).await;
@@ -266,7 +262,6 @@ mod test {
 	/// A page registers the worker only where its entry serves one, scoped
 	/// to every page and only in a secure context, and turns the preload
 	/// off on its fork's first write.
-	#[cfg(feature = "compile")]
 	#[beet_core::test]
 	async fn registers_only_a_served_worker() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();

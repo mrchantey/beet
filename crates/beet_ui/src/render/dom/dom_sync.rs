@@ -2,13 +2,15 @@
 //! patched into the nodes it is bound to.
 use super::*;
 use crate::prelude::*;
+#[cfg(feature = "style")]
+use crate::style::*;
 use beet_core::prelude::*;
 use bevy::ecs::system::SystemState;
 use wasm_bindgen::JsCast;
 
-/// Runs the DOM sink's incremental pass each frame, after the document sync
-/// chain and after the typed shapes write their elements, so a painted tree
-/// follows its world the frame it changes.
+/// Runs the DOM sink's incremental pass each frame in [`DomRenderSet`], after
+/// the document sync chain, so a painted tree follows its world the frame it
+/// changes. Whatever derives elements orders itself before the set.
 #[derive(Default)]
 pub struct DomRenderPlugin;
 
@@ -16,9 +18,9 @@ impl Plugin for DomRenderPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_systems(PostUpdate, sync_dom.in_set(DomRenderSet));
 		#[cfg(feature = "style")]
-		app.configure_sets(
+		app.add_systems(
 			PostUpdate,
-			DomRenderSet.after(beet_vector::prelude::ShapeSyncSet),
+			sync_inline_styles.after(sync_dom).in_set(DomRenderSet),
 		);
 	}
 }
@@ -161,8 +163,8 @@ fn sync_attribute(world: &mut World, entity: Entity) {
 	}
 }
 
-/// An element's merged `class`: its `Classes` and its `class` attribute, or
-/// none.
+/// An element's merged `class`: its `Classes`, its `class` attribute and its
+/// inline style's class, or none.
 fn sync_classes(world: &mut World, entity: Entity) {
 	let Some(element) = world
 		.get::<DomNode>(entity)
@@ -171,11 +173,18 @@ fn sync_classes(world: &mut World, entity: Entity) {
 	else {
 		return;
 	};
+	let inline = world
+		.get::<InlineStyle>(entity)
+		.filter(|style| !style.is_empty())
+		.map(InlineStyle::class);
 	let class = world.with_state::<ElementQuery, _>(|elements| {
-		elements
-			.get(entity)
-			.ok()
-			.and_then(|view| view.class_attribute())
+		InlineStyle::class_attribute(
+			elements
+				.get(entity)
+				.ok()
+				.and_then(|view| view.class_attribute()),
+			inline.as_ref(),
+		)
 	});
 	match class {
 		Some(class) => {
@@ -185,6 +194,131 @@ fn sync_classes(world: &mut World, entity: Entity) {
 			element.remove_attribute("class").ok();
 		}
 	}
+}
+
+/// The [`InlineStyle`] changes since the last pass.
+#[cfg(feature = "style")]
+#[derive(SystemParam)]
+struct InlineStyleChanges<'w, 's> {
+	restyled: Query<'w, 's, Entity, (Changed<InlineStyle>, With<DomNode>)>,
+	unstyled: RemovedComponents<'w, 's, InlineStyle>,
+	rule_sets: Query<'w, 's, (), Changed<RuleSet>>,
+	css_map: Res<'w, CssTokenMap>,
+}
+
+/// The CSSOM properties [`sync_inline_styles`] set, and the variable names it
+/// writes them with.
+#[cfg(feature = "style")]
+#[derive(Default)]
+struct InlineProperties {
+	/// The properties last set on each element, so one its style no longer
+	/// declares is removed.
+	applied: HashMap<Entity, Vec<String>>,
+	/// The name each variable takes in the page's sheet, per scope
+	/// ([`StyleQuery::layers`]), forgotten when a rule set changes.
+	names: HashMap<Vec<Entity>, HashMap<CssVariable, CssVariable>>,
+}
+
+/// System: set a changed [`InlineStyle`] as its element's CSSOM properties,
+/// important as the sheet writes the minted class's rule, so a style
+/// changing every frame (a tween) never waits on a sheet re-bake. A style
+/// gone takes its properties with it.
+#[cfg(feature = "style")]
+fn sync_inline_styles(
+	world: &mut World,
+	state: &mut SystemState<InlineStyleChanges>,
+	mut properties: Local<InlineProperties>,
+) -> Result {
+	// a world without the style system has no inline style to set
+	let Ok(mut changes) = state.get_mut(world) else {
+		return Ok(());
+	};
+	let restyled: Vec<Entity> = changes.restyled.iter().collect();
+	let unstyled: Vec<Entity> = changes.unstyled.read().collect();
+	if !changes.rule_sets.is_empty() || changes.css_map.is_changed() {
+		properties.names.clear();
+	}
+	for entity in unstyled {
+		let applied = properties.applied.remove(&entity).unwrap_or_default();
+		if let Some(style) = css_style_of(world, entity) {
+			for property in applied {
+				style.remove_property(&property).ok();
+			}
+		}
+		sync_classes(world, entity);
+	}
+	for entity in restyled {
+		let Some(style) = css_style_of(world, entity) else {
+			continue;
+		};
+		let declarations = world
+			.get::<InlineStyle>(entity)
+			.filter(|style| !style.is_empty())
+			.map(|style| {
+				CssRule::from_rule(
+					world.resource::<CssTokenMap>(),
+					&style.rule(),
+				)
+			})
+			.transpose()?
+			.map(CssRule::into_declarations)
+			.unwrap_or_default();
+		let names =
+			world.with_state::<StyleQuery, _>(|query| -> Result<_> {
+				let layers = query.layers(entity);
+				match properties.names.get(&layers) {
+					Some(names) => names.clone().xok(),
+					None => query
+						.variable_names(entity, &CssBuilder::page(false))?
+						.xtap(|names| {
+							properties.names.insert(layers, names.clone());
+						})
+						.xok(),
+				}
+			})?;
+		let applied: Vec<String> = declarations
+			.iter()
+			.map(|(key, value)| {
+				let property = key.format(&names);
+				style
+					.set_property_with_priority(
+						&property,
+						&value.format(&names),
+						"important",
+					)
+					.ok();
+				property
+			})
+			.collect();
+		for stale in properties
+			.applied
+			.insert(entity, applied.clone())
+			.unwrap_or_default()
+			.into_iter()
+			.filter(|property| !applied.contains(property))
+		{
+			style.remove_property(&stale).ok();
+		}
+		sync_classes(world, entity);
+	}
+	Ok(())
+}
+
+/// The CSSOM declaration of `entity`'s painted element, html or svg.
+#[cfg(feature = "style")]
+fn css_style_of(
+	world: &World,
+	entity: Entity,
+) -> Option<web_sys::CssStyleDeclaration> {
+	let element = world.get::<DomNode>(entity)?.element()?;
+	element
+		.dyn_ref::<web_sys::HtmlElement>()
+		.map(web_sys::HtmlElement::style)
+		.or_else(|| {
+			element
+				.dyn_ref::<web_sys::SvgElement>()
+				.map(web_sys::SvgElement::style)
+		})
 }
 
 /// Reconcile `target`'s DOM children against the entities `entity` holds: a
@@ -307,6 +441,43 @@ mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
 	use wasm_bindgen::JsCast;
+
+	/// A changed inline style is set as its element's important properties,
+	/// its tokens as the page's sheet names them, a property it no longer
+	/// declares leaves, and a style gone takes its properties and class with
+	/// it.
+	#[cfg(feature = "style")]
+	#[beet_core::test(browser)]
+	fn an_inline_style_sets_its_properties() {
+		let mut app = dom_app();
+		app.add_plugins((material::MaterialStylePlugin, StylePlugin));
+		let host = build(&mut app, rsx! { <p>"beets"</p> });
+		paint(&mut app, host);
+		let para = element(app.world_mut(), "p");
+		let restyle = |app: &mut App, source: &str| {
+			app.world_mut()
+				.entity_mut(para)
+				.insert(InlineStyle::parse(source).unwrap());
+			app.update();
+		};
+		restyle(&mut app, "opacity=0.5 fill=\"#ff0000\"");
+		let element = html_element(app.world(), para);
+		let style = element.style();
+		style.get_property_value("opacity").unwrap().xpect_eq("0.5");
+		style.get_property_priority("opacity").xpect_eq("important");
+		element.class_name().xpect_starts_with("inline-");
+		// a token reads the variable by the name the page's sheet gives it
+		restyle(&mut app, "fill=$token:Primary");
+		style.get_property_value("opacity").unwrap().xpect_eq("");
+		style
+			.get_property_value("fill")
+			.unwrap()
+			.xpect_eq("var(--primary)");
+		app.world_mut().entity_mut(para).remove::<InlineStyle>();
+		app.update();
+		style.get_property_value("fill").unwrap().xpect_eq("");
+		element.class_name().xpect_eq("");
+	}
 
 	/// A changed value patches its text node in place: the same node, new
 	/// data.

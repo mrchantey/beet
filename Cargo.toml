@@ -101,7 +101,7 @@ beet_infra = { path = "crates/beet_infra", version = "0.0.9" }
 # no_std by default (the `types/` wire types); std-only consumers add
 # `features = ["std", "serde", "fs", "http"]`.
 beet_net = { path = "crates/beet_net", version = "0.0.9", default-features = false }
-beet_ui = { path = "crates/beet_ui", version = "0.0.9" }
+beet_ui = { path = "crates/beet_ui", version = "0.0.9", default-features = false }
 # no_std by default; std consumers add `features = ["std"]`.
 beet_scene = { path = "crates/beet_scene", version = "0.0.9", default-features = false }
 beet_router = { path = "crates/beet_router", version = "0.0.9" }
@@ -538,9 +538,8 @@ quickjs = ["scripting", "beet_action/quickjs","beet_router?/quickjs","beet_ui?/q
 # turning on `ui` also lights up beet_thread's chat UI (`ThreadView`,
 # `CreatePostForm`, `ThreadUiPlugin`) when `thread` is present. `net` because
 # every render answers a request (`RequestParts`), which beet_ui always depends
-# on. `vector` because a page draws with typed shapes, which beet_ui already
-# compiles for its eases.
-ui = ["dep:beet_ui", "net", "vector", "beet_thread?/ui"]
+# on.
+ui = ["dep:beet_ui", "net", "beet_thread?/ui"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. std-only, so it stays opt-in.
 template = ["ui", "beet_ui?/template"]
@@ -594,10 +593,10 @@ cuda = ["ml", "beet_ml/cuda"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
-# Typed shapes, eases and timelines (beet_vector): shapes as svg elements, an
-# ease as bezier pieces, values changing over time, the shapes and what they
-# animate registered by `BeetPlugins`.
-vector = ["dep:beet_vector", "beet_vector/serde"]
+# Timelines and typed shapes (beet_vector): values changing over time, and
+# shapes as svg elements styled and placed by the style system, registered by
+# `BeetPlugins`.
+vector = ["ui", "dep:beet_vector", "beet_vector/serde", "beet_vector/ui"]
 # Audio and video devices and the processing between a device and a wire
 # (beet_av), with its actions, registered by `BeetPlugins`.
 av = ["dep:beet_av", "action", "beet_av/action"]
@@ -627,7 +626,7 @@ beet_infra = { workspace = true, optional = true }
 beet_scene = { workspace = true, optional = true }
 beet_thread = { workspace = true, optional = true }
 beet_net = { workspace = true, optional = true }
-beet_ui = { workspace = true, optional = true }
+beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene"] }
 # Declared explicitly (not via `workspace = true`) so the facade can set
 # `default-features = false`: no_std consumers (`router_embedded`) get the no_std
 # core; the std `router` feature re-adds `beet_router/std` (+ markdown + http).

@@ -5,13 +5,18 @@ use beet_core::prelude::*;
 
 /// System parameter building CSS from the [`RuleSet`] an entity resolves:
 /// its scope's layers flattened ([`RuleSet::flatten`]), so a page under a
-/// themed subtree bakes that subtree's tones and rules.
+/// themed subtree bakes that subtree's tones and rules, and the rule of each
+/// distinct [`InlineStyle`] in its tree ([`Self::inline_rules`]).
 #[derive(SystemParam, Get)]
 pub struct StyleQuery<'w, 's> {
 	#[get(skip)]
 	rule_sets: AncestorQuery<'w, 's, &'static RuleSet>,
 	css_map: Res<'w, CssTokenMap>,
 	elements: ElementQuery<'w, 's>,
+	#[get(skip)]
+	tree: RenderTreeQuery<'w, 's>,
+	#[get(skip)]
+	inline_styles: Query<'w, 's, &'static InlineStyle>,
 }
 
 impl StyleQuery<'_, '_> {
@@ -40,13 +45,46 @@ impl StyleQuery<'_, '_> {
 		RuleSet::flatten(&layers)
 	}
 
-	/// Builds a CSS string from the rule set `entity` resolves.
+	/// The rule of each distinct [`InlineStyle`] in the tree `entity` is
+	/// part of, in document order, each selecting the class the html writer
+	/// adds to the elements carrying it ([`InlineStyle::class`]).
+	pub fn inline_rules(&self, entity: Entity) -> Vec<Rule> {
+		let root = self
+			.tree
+			.iter_ancestors_inclusive(entity)
+			.last()
+			.unwrap_or(entity);
+		let mut classes = HashSet::<ClassName>::default();
+		self.tree
+			.iter_descendants_inclusive_depth_first(root)
+			.filter_map(|node| self.inline_styles.get(node).ok())
+			.filter(|style| !style.is_empty() && classes.insert(style.class()))
+			.map(InlineStyle::rule)
+			.collect()
+	}
+
+	/// The rule set `entity` resolves with its tree's inline rules after
+	/// every other, what its page's sheet bakes.
+	pub fn page_rule_set(&self, entity: Entity) -> Cow<'_, RuleSet> {
+		let inline = self.inline_rules(entity);
+		if inline.is_empty() {
+			return self.rule_set(entity);
+		}
+		let mut rule_set = self.rule_set(entity).into_owned();
+		for rule in inline {
+			rule_set.try_insert_inline(rule);
+		}
+		Cow::Owned(rule_set)
+	}
+
+	/// Builds a CSS string from the rule set `entity` resolves and its
+	/// tree's inline rules ([`Self::page_rule_set`]).
 	pub fn build_css(
 		&self,
 		entity: Entity,
 		builder: &CssBuilder,
 	) -> Result<String> {
-		builder.build(&self.css_map, &self.rule_set(entity))
+		builder.build(&self.css_map, &self.page_rule_set(entity))
 	}
 
 	/// The name each variable takes in the sheet `builder` builds from the
@@ -56,7 +94,7 @@ impl StyleQuery<'_, '_> {
 		entity: Entity,
 		builder: &CssBuilder,
 	) -> Result<HashMap<CssVariable, CssVariable>> {
-		builder.variable_names(&self.css_map, &self.rule_set(entity))
+		builder.variable_names(&self.css_map, &self.page_rule_set(entity))
 	}
 
 	/// The CSS of only the rules selecting one of `classes`: the sheet a
@@ -69,8 +107,10 @@ impl StyleQuery<'_, '_> {
 		builder: &CssBuilder,
 		classes: &HashSet<SmolStr>,
 	) -> Result<String> {
-		builder.build_where(&self.css_map, &self.rule_set(entity), |rule| {
-			rule.selector().any_class(|class| classes.contains(class))
-		})
+		builder.build_where(
+			&self.css_map,
+			&self.page_rule_set(entity),
+			|rule| rule.selector().any_class(|class| classes.contains(class)),
+		)
 	}
 }

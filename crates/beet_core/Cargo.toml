@@ -149,6 +149,9 @@ bevy_window = ["bevy/bevy_window", "dep:raw-window-handle"]
 bevy_reflect_documentation = ["bevy/reflect_documentation"]
 bevy_multithreaded = ["bevy/multi_threaded"]
 bevy_color = ["bevy/bevy_color"]
+# Motion math, a `Fraction` and an ease as bezier pieces (`EaseSpline`), on
+# bevy's curves and eases.
+bevy_curve = ["bevy/bevy_curve"]
 # Additive asset support for the template substrate: an asset path resolves to a
 # `Handle` at build time and defers `Ready` until the asset finishes
 # loading. The no_std core stays asset-free; removing this leaves a fully

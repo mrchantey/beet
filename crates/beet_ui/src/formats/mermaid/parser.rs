@@ -1,7 +1,6 @@
 //! [`MermaidParser`], a mermaid document as the figure that draws it.
 use crate::prelude::*;
 use crate::style::DiagramRender;
-use crate::style::InlineStyle;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 
@@ -55,7 +54,7 @@ impl DocParser for MermaidParser {
 			.with_typed(&Element::new("figure"))?
 			.with_typed(&MermaidDiagram::new(bytes.as_utf8()?))?;
 		if let Some(form) = self.fence.form {
-			figure.insert_typed(&InlineStyle::new(form.declaration()))?;
+			figure.insert_typed(&InlineStyle::parse(&form.declaration())?)?;
 		}
 		ParsedDocument::from(SceneBody::root(figure)).xok()
 	}

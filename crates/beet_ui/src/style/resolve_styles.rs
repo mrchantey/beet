@@ -106,6 +106,10 @@ pub(crate) fn resolve_styles(
 	// so this fires on a real resize or first sight, not on paint's per-frame
 	// buffer writes.
 	resized: Query<Entity, Changed<MediaViewport>>,
+	// an element's own declarations re-resolve it and what inherits from it,
+	// never its whole tree, so a tween restyles one element each frame
+	restyled: Query<Entity, Changed<InlineStyle>>,
+	mut unstyled: RemovedComponents<InlineStyle>,
 	// an attribute selector (`[hidden]`) reads an element's attributes, so an
 	// attribute added after the element first resolved re-resolves it, ie a
 	// card deck hiding the cards a render does not show
@@ -190,10 +194,21 @@ pub(crate) fn resolve_styles(
 	// itself, which Bevy's default filters leave out of every style query,
 	// as they do an authored `Disabled` one, and nothing renders
 	let mut queue = roots
-		.into_iter()
-		.map(|root| tree.resolve(root))
+		.iter()
+		.map(|root| tree.resolve(*root))
 		.filter(|root| styles.contains(*root))
 		.collect::<Vec<_>>();
+	// a restyled element under no tree already queued is its own seed
+	queue.extend(
+		restyled
+			.iter()
+			.chain(unstyled.read())
+			.filter(|entity| {
+				!roots.contains(&ancestors.root_ancestor(*entity))
+					&& styles.contains(*entity)
+			})
+			.collect::<HashSet<_>>(),
+	);
 	while !queue.is_empty() {
 		for entity in queue.drain(..).collect::<Vec<_>>() {
 			let computed = cascade.resolve(entity, &mut memo)?;
@@ -374,6 +389,9 @@ fn resolve_layout(
 	let align_self = query
 		.resolve(entity, AlignSelfProp, memo)
 		.unwrap_or_default();
+	let justify_self = query
+		.resolve(entity, JustifySelfProp, memo)
+		.unwrap_or_default();
 	let direction = query
 		.resolve(entity, FlexDirectionProp, memo)
 		.unwrap_or_default();
@@ -428,6 +446,7 @@ fn resolve_layout(
 		flex_basis,
 		flex_order,
 		align_self,
+		justify_self,
 		overflow_x,
 		overflow_y,
 	}
@@ -438,6 +457,7 @@ fn resolve_layout(
 			flex_basis: None,
 			flex_order: LayoutStyle::DEFAULT.flex_order,
 			align_self: AlignSelf::Auto,
+			justify_self: AlignSelf::Auto,
 			..layout
 		},
 		_ => layout,
@@ -615,6 +635,44 @@ mod test {
 			.entity(terminal)
 			.contains::<VisualStyle>()
 			.xpect_true();
+	}
+
+	/// A tweened typed inline style re-resolves its own element alone: a
+	/// rule added since, which no resolve watches, reaches it and not its
+	/// sibling.
+	#[beet_core::test]
+	fn a_tweened_field_re_resolves_its_element_alone() {
+		let mut world = StylePlugin.into_world();
+		world.spawn((
+			rsx! { <div><p>"a"</p><p>"b"</p></div> },
+			FlexBuffer::new(40),
+		));
+		let paragraphs = world
+			.query::<(Entity, &Element)>()
+			.iter(&world)
+			.filter(|(_, element)| element.tag() == "p")
+			.map(|(entity, _)| entity)
+			.collect::<Vec<_>>();
+		let (tweened, sibling) = (paragraphs[0], paragraphs[1]);
+		world.entity_mut(tweened).insert(Opacity(1.));
+		world.run_schedule(PostParseTree);
+		let visual = |world: &World, entity: Entity| {
+			world.entity(entity).get::<VisualStyle>().unwrap().clone()
+		};
+		let (tweened_before, sibling_before) =
+			(visual(&world, tweened), visual(&world, sibling));
+		world
+			.global_mut()
+			.get_mut::<RuleSet>()
+			.unwrap()
+			.insert_rule(Rule::tag("p").with_value(
+				common_props::ForegroundColor,
+				Color::srgb(1., 0., 0.),
+			));
+		world.get_mut::<Opacity>(tweened).unwrap().0 = 0.5;
+		world.run_schedule(PostParseTree);
+		(visual(&world, tweened) != tweened_before).xpect_true();
+		visual(&world, sibling).xpect_eq(sibling_before);
 	}
 
 	/// An attribute added after its element first resolved re-resolves it,

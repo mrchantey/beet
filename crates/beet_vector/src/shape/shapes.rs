@@ -1,12 +1,20 @@
-//! The typed shapes, each a component authored under its own tag and lowered
-//! to the svg element it is most like.
+//! The typed shapes, each a component authored under its own tag, geometry
+//! about its own origin lowered to the svg element it is most like.
 //!
 //! ```html
-//! <ShapeView min={[0, 0]} size={[10, 10]}>
-//! 	<CircleShape center={[5, 5]} radius=4 {Fill{paint: "#006C4F"}}/>
+//! <ShapeView size={[10, 10]}>
+//! 	<CircleShape radius=4 {Fill{paint: "#006C4F"}}/>
 //! </ShapeView>
 //! ```
 use crate::prelude::*;
+use bevy::shape::Aabb2d;
+use bevy::shape::Bounded2d;
+use bevy::shape::Circle;
+use bevy::shape::Ellipse;
+use bevy::shape::Polygon;
+use bevy::shape::Polyline2d;
+use bevy::shape::Rectangle;
+use bevy::shape::Segment2d;
 
 /// Installs each shape by type, `app.install_types::<RectShape>()`.
 macro_rules! install_shapes {
@@ -30,46 +38,69 @@ install_shapes!(
 	TextShape,
 );
 
-/// A picture of shapes, an svg `<svg>` showing the part of its plane from
-/// `min`, `size` across, as its `viewBox`.
+/// One whole picture, an svg `<svg>` showing `size` of its plane as its
+/// `viewBox`, an ordinary layout box sized and placed by the style system
+/// as a div is.
 ///
-/// Coordinates are svg's, y down, and a positive rotation is clockwise.
-/// Shapes are painted in document order, the last on top.
+/// The view centers on its origin, as a bevy 2D camera does, so a shape at
+/// translation zero sits in its middle, unless `min` puts its top left
+/// corner elsewhere. Coordinates are svg's, y down, a positive rotation
+/// clockwise, and shapes are painted in document order, the last on top.
+///
+/// A length is a unit of the plane, so the page's spacing in pixels is
+/// reset rather than inherited, its text set as a standalone picture's is
+/// whatever page it sits in, and a rule on a shape still sets its own. Its
+/// optical size is never chosen by the engine, which each chooses by a
+/// different rule, setting one line up to 8% apart.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("svg"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct ShapeView {
-	/// The top left corner of what is shown.
-	pub min: Vec2,
 	/// How much of the plane is shown, one by one by default.
 	pub size: Vec2,
+	/// The top left corner of what is shown, `-size / 2` where unset.
+	pub min: Option<Vec2>,
 }
 
 impl Default for ShapeView {
 	fn default() -> Self {
 		Self {
-			min: Vec2::ZERO,
 			size: Vec2::ONE,
+			min: None,
 		}
+	}
+}
+
+impl ShapeView {
+	/// The part of the plane shown, its top left corner and size.
+	pub fn view(&self) -> Rect {
+		let min = self.min.unwrap_or(-self.size / 2.);
+		Rect::from_corners(min, min + self.size)
 	}
 }
 
 impl SvgShape for ShapeView {
 	fn write(&self, element: &mut ShapeElement) {
+		let view = self.view();
 		element
 			.set("xmlns", "http://www.w3.org/2000/svg")
 			.set_numbers("viewBox", [
-				self.min.x,
-				self.min.y,
-				self.size.x,
-				self.size.y,
-			]);
+				view.min.x,
+				view.min.y,
+				view.width(),
+				view.height(),
+			])
+			.set(
+				"style",
+				"font-optical-sizing:none;letter-spacing:normal;word-spacing:normal",
+			);
 	}
 }
 
 /// Shapes moved, painted and faded together, an svg `<g>`, its
-/// [`Transform`] and paint applying to all of them.
+/// [`Transform`] and paint applying to all of them. Placed, it moves as one
+/// by the union of its children's bounds.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("g"), ShapeWriter = ShapeWriter::of::<Self>())]
@@ -80,145 +111,210 @@ impl SvgShape for GroupShape {
 	fn write(&self, _element: &mut ShapeElement) {}
 }
 
-/// A rectangle from `min`, `size` across, its corners rounded by `round`,
-/// an svg `<rect>`.
+/// A rectangle about its origin, `half_size` to each side, its corners
+/// rounded by `round`, an svg `<rect>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("rect"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct RectShape {
-	/// The top left corner.
-	pub min: Vec2,
-	/// The width and height.
-	pub size: Vec2,
+	/// Half the width and height.
+	pub half_size: Vec2,
 	/// The radius each corner is rounded by, sharp at zero.
 	pub round: f32,
+}
+
+impl From<&RectShape> for Rectangle {
+	fn from(shape: &RectShape) -> Self {
+		Rectangle {
+			half_size: shape.half_size,
+		}
+	}
 }
 
 impl SvgShape for RectShape {
 	fn write(&self, element: &mut ShapeElement) {
 		element
-			.set_number("x", self.min.x)
-			.set_number("y", self.min.y)
-			.set_number("width", self.size.x)
-			.set_number("height", self.size.y);
+			.set_number("x", -self.half_size.x)
+			.set_number("y", -self.half_size.y)
+			.set_number("width", self.half_size.x * 2.)
+			.set_number("height", self.half_size.y * 2.);
 		if self.round > 0. {
 			element.set_number("rx", self.round);
 		}
 	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		Rectangle::from(self).xmap(origin_bounds)
+	}
 }
 
-/// A circle about `center`, an svg `<circle>`.
+/// A circle about its origin, an svg `<circle>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("circle"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct CircleShape {
-	/// The middle.
-	pub center: Vec2,
-	/// How far the edge is from the middle.
+	/// How far the edge is from the origin.
 	pub radius: f32,
+}
+
+impl From<&CircleShape> for Circle {
+	fn from(shape: &CircleShape) -> Self {
+		Circle {
+			radius: shape.radius,
+		}
+	}
 }
 
 impl SvgShape for CircleShape {
 	fn write(&self, element: &mut ShapeElement) {
-		element
-			.set_number("cx", self.center.x)
-			.set_number("cy", self.center.y)
-			.set_number("r", self.radius);
+		element.set_number("r", self.radius);
+	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		Circle::from(self).xmap(origin_bounds)
 	}
 }
 
-/// An ellipse about `center`, an svg `<ellipse>`.
+/// An ellipse about its origin, `half_size` across and down, an svg
+/// `<ellipse>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("ellipse"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct EllipseShape {
-	/// The middle.
-	pub center: Vec2,
-	/// How far the edge is from the middle across and down.
-	pub radii: Vec2,
+	/// How far the edge is from the origin across and down.
+	pub half_size: Vec2,
+}
+
+impl From<&EllipseShape> for Ellipse {
+	fn from(shape: &EllipseShape) -> Self {
+		Ellipse {
+			half_size: shape.half_size,
+		}
+	}
 }
 
 impl SvgShape for EllipseShape {
 	fn write(&self, element: &mut ShapeElement) {
 		element
-			.set_number("cx", self.center.x)
-			.set_number("cy", self.center.y)
-			.set_number("rx", self.radii.x)
-			.set_number("ry", self.radii.y);
+			.set_number("rx", self.half_size.x)
+			.set_number("ry", self.half_size.y);
+	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		Ellipse::from(self).xmap(origin_bounds)
 	}
 }
 
-/// A straight line, an svg `<line>`, seen only where it has a [`Stroke`].
+/// A straight line between its two `vertices`, an svg `<line>`, seen only
+/// where it is stroked.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("line"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct LineShape {
-	/// Where the line starts.
-	pub from: Vec2,
-	/// Where the line ends.
-	pub to: Vec2,
+	/// Where the line starts and ends.
+	pub vertices: [Vec2; 2],
+}
+
+impl From<&LineShape> for Segment2d {
+	fn from(shape: &LineShape) -> Self {
+		Segment2d {
+			vertices: shape.vertices,
+		}
+	}
 }
 
 impl SvgShape for LineShape {
 	fn write(&self, element: &mut ShapeElement) {
+		let [from, to] = self.vertices;
 		element
-			.set_number("x1", self.from.x)
-			.set_number("y1", self.from.y)
-			.set_number("x2", self.to.x)
-			.set_number("y2", self.to.y);
+			.set_number("x1", from.x)
+			.set_number("y1", from.y)
+			.set_number("x2", to.x)
+			.set_number("y2", to.y);
+	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		Segment2d::from(self).xmap(origin_bounds)
 	}
 }
 
-/// Straight lines through `points` in turn, left open, an svg `<polyline>`.
+/// Straight lines through `vertices` in turn, left open, an svg
+/// `<polyline>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("polyline"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct PolylineShape {
 	/// Each point the line passes through.
-	pub points: Vec<Vec2>,
+	pub vertices: Vec<Vec2>,
+}
+
+impl From<&PolylineShape> for Polyline2d {
+	fn from(shape: &PolylineShape) -> Self {
+		Polyline2d {
+			vertices: shape.vertices.clone(),
+		}
+	}
 }
 
 impl SvgShape for PolylineShape {
 	fn write(&self, element: &mut ShapeElement) {
-		element.set_numbers(
-			"points",
-			self.points.iter().flat_map(|point| [point.x, point.y]),
-		);
+		element.set_points("points", &self.vertices);
+	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		(!self.vertices.is_empty())
+			.then(|| Polyline2d::from(self).xmap(origin_bounds))
+			.flatten()
 	}
 }
 
-/// A closed shape through `points`, an svg `<polygon>`, or a `<path>` where
-/// `round` cuts each corner with a quadratic curve, never past half an edge.
+/// A closed shape through `vertices`, an svg `<polygon>`, or a `<path>`
+/// where `round` cuts each corner with a quadratic curve, never past half an
+/// edge.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("polygon"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct PolygonShape {
 	/// Each corner in turn.
-	pub points: Vec<Vec2>,
+	pub vertices: Vec<Vec2>,
 	/// How far along each edge a corner is cut, sharp at zero.
 	pub round: f32,
+}
+
+impl From<&PolygonShape> for Polygon {
+	fn from(shape: &PolygonShape) -> Self {
+		Polygon {
+			vertices: shape.vertices.clone(),
+		}
+	}
 }
 
 impl SvgShape for PolygonShape {
 	fn write(&self, element: &mut ShapeElement) {
 		match self.round > 0. {
 			true => {
-				let data = PathData::rounded_polygon(&self.points, self.round);
+				let data =
+					PathData::rounded_polygon(&self.vertices, self.round);
 				element.set_tag("path").set("d", data.to_string());
 			}
 			false => {
-				element.set_tag("polygon").set_numbers(
-					"points",
-					self.points.iter().flat_map(|point| [point.x, point.y]),
-				);
+				element
+					.set_tag("polygon")
+					.set_points("points", &self.vertices);
 			}
 		}
+	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		(!self.vertices.is_empty())
+			.then(|| Polygon::from(self).xmap(origin_bounds))
+			.flatten()
 	}
 }
 
@@ -236,80 +332,200 @@ impl SvgShape for PathShape {
 	fn write(&self, element: &mut ShapeElement) {
 		element.set("d", self.data.to_string());
 	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		let points = self.data.points();
+		(!points.is_empty())
+			.then(|| Aabb2d::from_point_cloud(Isometry2d::IDENTITY, &points))
+	}
 }
 
-/// A line of text set at `position`, an svg `<text>`.
+/// A line of text, its baseline through its origin, an svg `<text>`.
 ///
-/// Its optical size is never chosen by the engine, which each chooses by a
-/// different rule, setting one line up to 8% apart.
-#[derive(Debug, Clone, PartialEq, Component, Reflect)]
+/// Its size, font and anchor are the cascade's, `font-size`, `font-family`,
+/// `font-weight` and `text-anchor`, as any element's are, its spacing
+/// [`ShapeView`]'s. With no font to measure it by, its bounds are its origin.
+#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Element = Element::new("text"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct TextShape {
 	/// What is written.
 	pub text: SmolStr,
-	/// Where the line sits, its baseline at y and its anchor at x.
-	pub position: Vec2,
-	/// How tall the letters are, in view units.
-	pub size: f32,
-	/// Which part of the line sits at `position`.
-	pub anchor: TextAnchor,
-	/// The font family, the inherited one where empty.
-	pub font: SmolStr,
-}
-
-impl Default for TextShape {
-	fn default() -> Self {
-		Self {
-			text: default(),
-			position: Vec2::ZERO,
-			// svg's own, a `medium`
-			size: 16.,
-			anchor: TextAnchor::default(),
-			font: default(),
-		}
-	}
 }
 
 impl SvgShape for TextShape {
 	fn write(&self, element: &mut ShapeElement) {
-		element
-			.set_number("x", self.position.x)
-			.set_number("y", self.position.y)
-			.set_number("font-size", self.size);
-		if self.anchor != TextAnchor::Start {
-			element.set("text-anchor", self.anchor.as_str());
-		}
-		if !self.font.is_empty() {
-			element.set("font-family", self.font.clone());
-		}
-		element
-			.declare("font-optical-sizing", "none")
-			.set_text(self.text.clone());
+		element.set_text(self.text.clone());
+	}
+
+	fn bounds(&self) -> Option<Aabb2d> {
+		Aabb2d::new(Vec2::ZERO, Vec2::ZERO).xsome()
 	}
 }
 
-/// Which part of a line of text sits at its point, svg's `text-anchor`.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
-#[reflect(Default)]
-pub enum TextAnchor {
-	/// The line starts there.
-	#[default]
-	Start,
-	/// The line is centered there.
-	Middle,
-	/// The line ends there.
-	End,
+/// A primitive's bounds about its own origin, unturned.
+fn origin_bounds(primitive: impl Bounded2d) -> Option<Aabb2d> {
+	primitive.aabb_2d(Isometry2d::IDENTITY).xsome()
 }
 
-impl TextAnchor {
-	/// The anchor as svg writes it.
-	pub fn as_str(&self) -> &'static str {
-		match self {
-			Self::Start => "start",
-			Self::Middle => "middle",
-			Self::End => "end",
+#[cfg(test)]
+mod test {
+	use super::super::test_ext::*;
+	use crate::prelude::*;
+	use beet_ui::style::Fill;
+	use beet_ui::style::Paint;
+	use beet_ui::style::common_props::*;
+	use beet_ui::style::material::ThemeTones;
+	use beet_ui::style::material::colors;
+	use beet_ui::style::material::typography;
+
+	fn paint(text: &str) -> Paint { Paint::parse(text).unwrap() }
+
+	/// Adds `rule` to the world's rules.
+	fn insert_rule(world: &mut World, rule: Rule) {
+		world
+			.global_mut()
+			.get_mut::<RuleSet>()
+			.unwrap()
+			.insert_rule(rule);
+	}
+
+	/// A view holding one circle spread with `bundle`, answering both.
+	fn circle_in_view(
+		world: &mut World,
+		bundle: impl Bundle,
+	) -> (Entity, Entity) {
+		let view = world.spawn(ShapeView::default()).id();
+		let circle = world
+			.spawn((CircleShape { radius: 1. }, bundle, ChildOf(view)))
+			.id();
+		(view, circle)
+	}
+
+	/// A rule and a class reach a shape as they reach a div: the web's sheet
+	/// selects it, and the terminal's raster holds what they resolve to.
+	#[beet_core::test]
+	fn a_rule_and_a_class_fill_a_shape() {
+		let mut world = world();
+		insert_rule(
+			&mut world,
+			Rule::tag("circle").with_value(FillProp, paint("#FF0000")),
+		);
+		insert_rule(
+			&mut world,
+			Rule::class("leaf").with_value(FillProp, paint("#00FF00")),
+		);
+		let (view, _) = circle_in_view(&mut world, ());
+		world.spawn((
+			CircleShape { radius: 2. },
+			Classes::new(["leaf"]),
+			ChildOf(view),
+		));
+		let (html, css) = web(&mut world, view);
+		html.xpect_contains("<circle r=\"2\" class=\"leaf\">");
+		css.xpect_contains("circle {\n  fill: #FF0000;")
+			.xpect_contains(".leaf {\n  fill: #00FF00;");
+		raster(&mut world, view)
+			.xpect_contains("<circle r=\"1\" fill=\"#FF0000\"/>")
+			.xpect_contains("<circle r=\"2\" fill=\"#00FF00\"/>");
+	}
+
+	/// A raster sets its text in the face of the page it sits in, as the
+	/// web's inline svg inherits it, its size the text's own.
+	#[beet_core::test]
+	fn a_raster_takes_the_page_face() {
+		let mut world = world();
+		insert_rule(
+			&mut world,
+			Rule::class("page")
+				.with_token(FontFamilyProp, typography::TypefaceMono)
+				.unwrap(),
+		);
+		let page = world
+			.spawn((Element::new("div"), Classes::new(["page"])))
+			.id();
+		let view = world.spawn((ShapeView::default(), ChildOf(page))).id();
+		world.spawn((
+			TextShape {
+				text: "beets".into(),
+			},
+			ChildOf(view),
+		));
+		let raster = raster(&mut world, view);
+		let root = raster.split('>').next().unwrap();
+		root.xpect_contains(
+			"font-family=\"&quot;SFMono-Regular&quot;, ui-monospace",
+		)
+		.xnot()
+		.xpect_contains("font-size");
+		raster.xpect_contains("<text>beets</text>");
+	}
+
+	/// A token fill follows the color scheme on both targets: the web reads
+	/// the variable each scheme declares, the terminal the tone each scheme
+	/// resolves.
+	#[beet_core::test]
+	fn a_token_fill_follows_the_scheme() {
+		let mut world = world();
+		let fill = || Fill::new(paint("$token:Primary"));
+		let (light, _) = circle_in_view(&mut world, fill());
+		world.entity_mut(light).insert(ColorScheme::Light);
+		let (dark, _) = circle_in_view(&mut world, fill());
+		world.entity_mut(dark).insert(ColorScheme::Dark);
+		let (_, css) = web(&mut world, light);
+		// each scheme declares the variable
+		css.matches("  --primary: var(")
+			.count()
+			.xpect_greater_than(1);
+		css.xpect_contains("fill: var(--primary) !important;");
+		for (view, scheme) in
+			[(light, ColorScheme::Light), (dark, ColorScheme::Dark)]
+		{
+			let tone = ThemeTones::of(&world, view)
+				.unwrap()
+				.resolve(scheme, colors::Primary)
+				.unwrap()
+				.to_srgba();
+			raster(&mut world, view)
+				.xpect_contains(format!("fill=\"{}\"", Paint::Color(tone)));
 		}
+		(raster(&mut world, light) != raster(&mut world, dark)).xpect_true();
+	}
+
+	/// A `Fill` is the element's own declaration, outranking every rule on
+	/// both targets.
+	#[beet_core::test]
+	fn a_fill_outranks_a_rule() {
+		let mut world = world();
+		insert_rule(
+			&mut world,
+			Rule::tag("circle").with_value(FillProp, paint("#FF0000")),
+		);
+		let (view, circle) =
+			circle_in_view(&mut world, Fill::new(paint("#00FF00")));
+		let class = world.entity(circle).get::<InlineStyle>().unwrap().class();
+		let (html, css) = web(&mut world, view);
+		html.xpect_contains(format!(
+			"<circle r=\"1\" class=\"{}\">",
+			class.as_selector()
+		));
+		css.xpect_contains(format!(
+			".{} {{\n  fill: #00FF00 !important;",
+			class.as_selector()
+		));
+		raster(&mut world, view).xpect_contains("fill=\"#00FF00\"");
+	}
+
+	/// A tweened field draws again.
+	#[beet_core::test]
+	fn a_changed_fill_draws_again() {
+		let mut world = world();
+		let (view, circle) =
+			circle_in_view(&mut world, Fill::new(paint("#00FF00")));
+		raster(&mut world, view).xpect_contains("fill=\"#00FF00\"");
+		world.get_mut::<Fill>(circle).unwrap().paint = Some(paint("#0000FF"));
+		world.update_local();
+		raster(&mut world, view).xpect_contains("fill=\"#0000FF\"");
 	}
 }

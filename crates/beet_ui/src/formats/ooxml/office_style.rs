@@ -25,8 +25,8 @@ pub struct OfficeReadOptions {
 /// Where a reader registers the looks a file formats directly.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum DirectFormatting {
-	/// In the [`Direct`](RuleOrigin::Direct) origin, outranking every author
-	/// rule as an HTML `style` attribute does.
+	/// In the element's own [`InlineStyle`], outranking every rule as an
+	/// HTML `style` attribute does.
 	#[default]
 	Override,
 	/// In the [`Author`](RuleOrigin::Author) origin at class specificity, so
@@ -34,6 +34,34 @@ pub enum DirectFormatting {
 	Cascade,
 	/// Not read: the theme alone styles the document.
 	Drop,
+}
+
+/// A [`DirectLook`] as the cascade holds it, by its [`DirectFormatting`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum DirectStyle {
+	/// The element's own declarations, outranking every rule.
+	Inline(InlineStyle),
+	/// A class rule, which a more specific author rule outranks.
+	Rule(InlineRule),
+}
+
+impl DirectStyle {
+	/// Adds this to the components of an element a reader lowers.
+	pub fn insert_into(&self, components: &mut EntityBody) -> Result {
+		match self {
+			Self::Inline(style) => components.insert_typed(style)?,
+			Self::Rule(rule) => components.insert_typed(rule)?,
+		};
+		Ok(())
+	}
+
+	/// Inserts this on `entity`.
+	pub fn insert(self, entity: &mut EntityWorldMut) {
+		match self {
+			Self::Inline(style) => entity.insert(style),
+			Self::Rule(rule) => entity.insert(rule),
+		};
+	}
 }
 
 /// How a reader reads a color named by its theme's slot.
@@ -501,22 +529,29 @@ impl DirectLook {
 	/// Whether the file says nothing of this element's look.
 	pub fn is_empty(&self) -> bool { *self == Self::default() }
 
-	/// This look as an [`InlineRule`] in the origin `options` names, `None`
+	/// This look as the cascade holds it where `options` places it, `None`
 	/// for `Drop` and for an empty look.
-	pub fn rule(
+	pub fn style(
 		&self,
 		options: &OfficeReadOptions,
 		theme: &OfficeTheme,
-	) -> Result<Option<InlineRule>> {
-		let origin = match options.direct_formatting() {
-			DirectFormatting::Override => RuleOrigin::Direct,
-			DirectFormatting::Cascade => RuleOrigin::Author,
-			DirectFormatting::Drop => return Ok(None),
-		};
+	) -> Result<Option<DirectStyle>> {
 		let declarations = self.declarations(options, theme)?;
-		(!declarations.is_empty())
-			.then(|| InlineRule::new(origin, declarations))
-			.xok()
+		if declarations.is_empty() {
+			return Ok(None);
+		}
+		match options.direct_formatting() {
+			DirectFormatting::Override => InlineStyle {
+				declarations: Declarations(declarations.into_iter().collect()),
+			}
+			.xmap(DirectStyle::Inline)
+			.xsome(),
+			DirectFormatting::Cascade => {
+				DirectStyle::Rule(InlineRule::new(declarations)).xsome()
+			}
+			DirectFormatting::Drop => None,
+		}
+		.xok()
 	}
 
 	/// The declarations this look makes.
@@ -914,14 +949,14 @@ mod test {
 		let (mut world, root) =
 			themed(rsx! { <div><span>"red"</span><em>"plain"</em></div> });
 		let span = tagged(&mut world, "span");
-		let rule = DirectLook {
+		DirectLook {
 			color: Some(OfficeColor::Rgb(Color::srgb(1., 0., 0.))),
 			..default()
 		}
-		.rule(&OfficeReadOptions::default(), &OfficeTheme::default())
+		.style(&OfficeReadOptions::default(), &OfficeTheme::default())
 		.unwrap()
-		.unwrap();
-		world.entity_mut(span).insert(rule);
+		.unwrap()
+		.insert(&mut world.entity_mut(span));
 		let em = tagged(&mut world, "em");
 		let sheet =
 			OfficeStyleSheet::resolve(&mut world, root, screen()).unwrap();
@@ -1004,8 +1039,8 @@ mod test {
 					.with_value(ForegroundColor, Color::srgb(0., 0., 1.)),
 			);
 			let para = tagged(&mut world, "p");
-			if let Some(rule) = look.rule(&options, &theme).unwrap() {
-				world.entity_mut(para).insert(rule);
+			if let Some(style) = look.style(&options, &theme).unwrap() {
+				style.insert(&mut world.entity_mut(para));
 			}
 			world.with_state::<RuleSetQuery, _>(|query| {
 				let memo = &mut CascadeMemo::for_media(screen());

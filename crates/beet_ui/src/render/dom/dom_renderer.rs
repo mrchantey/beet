@@ -114,8 +114,10 @@ impl DomRenderer {
 		frame: Frame,
 	) -> (Vec<web_sys::Node>, Adoption) {
 		let bound = world.query::<&DomNode>();
+		let inline_classes = InlineStyle::classes(world);
 		let mut walker = SystemState::<NodeWalker>::new(world);
 		let mut painter = DomPainter::new(&self.target, world, &bound, frame);
+		painter.inline_classes = inline_classes;
 		walker
 			.get(world)
 			.expect("infallible node query")
@@ -264,6 +266,9 @@ struct DomPainter<'w> {
 	/// The value of the `<select>` being painted fresh, for the `<option>`
 	/// it names; an adopted select's served options already carry theirs.
 	select_value: Option<String>,
+	/// The class each element carrying an [`InlineStyle`] wears, as the
+	/// string sink writes it.
+	inline_classes: HashMap<Entity, ClassName>,
 }
 
 impl<'w> DomPainter<'w> {
@@ -286,6 +291,7 @@ impl<'w> DomPainter<'w> {
 			edits: default(),
 			adoption: default(),
 			select_value: None,
+			inline_classes: default(),
 		}
 	}
 
@@ -482,10 +488,24 @@ impl<'w> DomPainter<'w> {
 
 	/// The merged `class`, last as the string sink writes it, so the two
 	/// serialize their attributes in one order.
-	fn apply_class(&self, element: &web_sys::Element, view: &ElementView) {
-		if let Some(class) = view.class_attribute() {
+	fn apply_class(
+		&self,
+		entity: Entity,
+		element: &web_sys::Element,
+		view: &ElementView,
+	) {
+		if let Some(class) = self.class_of(entity, view) {
 			element.set_attribute("class", &class).ok();
 		}
+	}
+
+	/// `entity`'s `class` attribute as the string sink writes it, its inline
+	/// style's class last.
+	fn class_of(&self, entity: Entity, view: &ElementView) -> Option<String> {
+		InlineStyle::class_attribute(
+			view.class_attribute(),
+			self.inline_classes.get(&entity),
+		)
 	}
 
 	/// A control's value in markup, as the string sink writes it (see
@@ -523,6 +543,7 @@ impl<'w> DomPainter<'w> {
 	/// `class` compared whole. Its attribute entities bind to it either way.
 	fn adopt_attributes(
 		&mut self,
+		entity: Entity,
 		element: &web_sys::Element,
 		view: &ElementView,
 	) {
@@ -538,7 +559,7 @@ impl<'w> DomPainter<'w> {
 			}
 		}
 		self.bind_attributes(element, view);
-		let class = view.class_attribute();
+		let class = self.class_of(entity, view);
 		let served = element.get_attribute("class");
 		if served != class {
 			self.patched(
@@ -711,7 +732,7 @@ impl NodeVisitor for DomPainter<'_> {
 			"html" => return,
 			"body" => {
 				let target = self.target.clone();
-				self.adopt_attributes(&target, &view);
+				self.adopt_attributes(cx.entity, &target, &view);
 				self.bind(cx.entity, DomNode::document(target));
 				return;
 			}
@@ -726,7 +747,7 @@ impl NodeVisitor for DomPainter<'_> {
 		let element = match adopted {
 			Some(node) => {
 				let element = node.unchecked_into::<web_sys::Element>();
-				self.adopt_attributes(&element, &view);
+				self.adopt_attributes(cx.entity, &element, &view);
 				if view.element.displays_value() {
 					self.adopt_value(cx.entity, &element);
 				}
@@ -742,7 +763,7 @@ impl NodeVisitor for DomPainter<'_> {
 					self.create_element(view.tag(), namespace.as_deref());
 				self.apply_attributes(&element, &view);
 				self.apply_value(&element, &view);
-				self.apply_class(&element, &view);
+				self.apply_class(cx.entity, &element, &view);
 				self.place(&element);
 				self.frames.push(Frame::painting(element.clone()));
 				element
@@ -796,7 +817,9 @@ mod test {
 		let host = build(app, rsx! {
 			<main class="page" {Classes::new(["note"])}>
 				<h1 id="title">"Garden & <friends>"</h1>
-				<p data-kind="note">"Every "<em>"entity"</em>" is a scene"</p>
+				<p data-kind="note" {InlineStyle::parse("opacity=0.5").unwrap()}>
+					"Every "<em>"entity"</em>" is a scene"
+				</p>
 				<TextField field={FieldRef::new("name")} placeholder="who"/>
 				<Select field={FieldRef::new("bed")}>
 					<option value="carrots">"Carrots"</option>
@@ -822,7 +845,8 @@ mod test {
 	}
 
 	/// The parity probe: what the DOM sink paints serializes exactly as the
-	/// string sink writes, through attributes in order, merged classes,
+	/// string sink writes, through attributes in order, merged classes (an
+	/// inline style's among them),
 	/// escaped text, a control's value, a checkbox's `checked` and a select's
 	/// marked option.
 	#[beet_core::test(browser)]

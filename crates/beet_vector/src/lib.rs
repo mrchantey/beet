@@ -5,9 +5,7 @@ extern crate alloc;
 
 beet_core::test_main!();
 
-mod ease;
-mod fraction;
-mod paint;
+#[cfg(feature = "ui")]
 mod shape;
 mod svg;
 mod timeline;
@@ -15,13 +13,13 @@ mod vector_plugin;
 
 /// The beet_vector prelude.
 pub mod prelude {
-	pub use crate::ease::*;
-	pub use crate::fraction::*;
-	pub use crate::paint::*;
+	#[cfg(feature = "ui")]
 	pub use crate::shape::*;
 	pub use crate::svg::PathData;
 	pub use crate::svg::SvgValue;
 	pub use crate::timeline::*;
 	pub use crate::vector_plugin::*;
 	pub(crate) use beet_core::prelude::*;
+	#[cfg(feature = "ui")]
+	pub(crate) use beet_ui::prelude::*;
 }

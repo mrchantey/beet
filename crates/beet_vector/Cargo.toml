@@ -2,7 +2,7 @@
 name = "beet_vector"
 version = { workspace = true }
 edition = { workspace = true }
-description = "Primitives, eases, timelines and renderers for vector math"
+description = "Timelines, typed shapes and animated svg"
 documentation = "https://docs.rs/beet_vector"
 homepage = { workspace = true }
 repository = { workspace = true }
@@ -15,19 +15,25 @@ harness = false
 
 [features]
 default = ["std"]
-std = ["beet_core/std"]
+std = ["beet_core/std", "beet_ui?/std"]
 # A timeline stored and sampled, the bridge from a stored value to a reflected
 # type being serde's.
 serde = ["dep:serde", "beet_core/serde", "indexmap/serde"]
+# Typed shapes, styled and placed by `beet_ui`'s style system, and paints
+# between two attribute values.
+ui = ["dep:beet_ui", "beet_ui/style"]
 
 [dependencies]
-beet_core = { workspace = true, features = ["bevy_color"] }
-# `bevy_curve` puts the curves an ease is fitted from and a segment samples
-# (`Curve`, `EaseFunction`, `Interval`) into the prelude.
-bevy = { workspace = true, features = ["bevy_curve"] }
+# `bevy_curve` brings the fractions and eases a segment samples, and the
+# curves an ease is fitted from (`Curve`, `EaseFunction`, `Interval`).
+beet_core = { workspace = true, features = ["bevy_color", "bevy_curve"] }
+beet_ui = { workspace = true, optional = true }
+bevy = { workspace = true }
 # what a timeline changes, in the order it was first changed
 indexmap = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
 beet_core = { workspace = true, features = ["testing", "json", "postcard"] }
+# the request a shape test renders its page for
+beet_net = { workspace = true }

@@ -171,9 +171,10 @@ mod test {
 	/// rule the svg's `var(--diagram-node-fill)` then reads.
 	#[beet_core::test]
 	fn a_page_repaints_its_diagrams() {
-		let (_, rule) =
-			inline_style_rule("diagram-node-fill=$token:TertiaryContainer")
-				.unwrap();
+		let rule =
+			InlineStyle::parse("diagram-node-fill=$token:TertiaryContainer")
+				.unwrap()
+				.rule();
 		CssRule::from_rule(&common_props::token_map(), &rule)
 			.unwrap()
 			.into_declarations()

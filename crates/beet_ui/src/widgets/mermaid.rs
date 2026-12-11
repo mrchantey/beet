@@ -12,7 +12,7 @@
 
 use crate::prelude::*;
 use crate::style::DiagramRender;
-use crate::style::inline_style_rule;
+use crate::style::common_props::DiagramRenderProp;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
@@ -131,11 +131,12 @@ fn materialize(
 }
 
 /// Declare `form` on `entity` exactly as `bx:style="diagram-render=.."`
-/// would: the content-keyed inline class and its one-off rule, the one a
-/// fence's `form` and the directive declare too.
+/// would, in its [`InlineStyle`], as a fence's `form` does too.
 fn declare_render(entity: &mut EntityWorldMut, form: DiagramRender) -> Result {
-	let (class, rule) = inline_style_rule(&form.declaration())?;
-	register_inline_rule(entity, class, rule)
+	let mut style = entity.get::<InlineStyle>().cloned().unwrap_or_default();
+	style.insert_value(DiagramRenderProp, form)?;
+	entity.insert(style);
+	Ok(())
 }
 
 #[cfg(all(test, feature = "markdown"))]

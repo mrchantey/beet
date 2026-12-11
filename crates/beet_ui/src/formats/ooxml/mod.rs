@@ -213,14 +213,13 @@
 //! ## Reading
 //!
 //! - **Direct looks.** What a file formats directly and no element says, ie
-//!   a color, a fill, a size or an alignment, a reader declares as an
-//!   [`InlineRule`](crate::prelude::InlineRule) on the element, the typed
-//!   twin of what `bx:style` declares, keyed by its declarations so equal
-//!   looks share one class, which a document carries as data and registers
-//!   once it lands in a world. The
-//!   rule sits in the cascade's `Direct` origin, which outranks every author
-//!   rule as an HTML `style` attribute does, so the terminal, the web's
-//!   stylesheet and a writer all see the file's look.
+//!   a color, a fill, a size or an alignment, a reader declares in the
+//!   element's own [`InlineStyle`](crate::prelude::InlineStyle), as
+//!   `bx:style` does, which outranks every rule as an HTML `style` attribute
+//!   does, so the terminal, the web's stylesheet and a writer all see the
+//!   file's look. Read to cascade ([`DirectFormatting::Cascade`]) it is an
+//!   [`InlineRule`](crate::prelude::InlineRule) instead, a class rule a more
+//!   specific theme rule outranks.
 //! - **Theme colors.** A color a file names by its theme's slot (Word's
 //!   `w:themeColor`, a workbook's `theme` index, DrawingML's `a:schemeClr`)
 //!   reads as the token the slot maps to, so a document takes the world's

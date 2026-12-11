@@ -35,7 +35,7 @@ impl Installer for XmlRenderer {
 /// processing instruction as itself. An entity with no element, ie a parse
 /// root or a fragment, is written through, its children in place, and a [`Portal`] as the tree it transcludes.
 #[derive(SystemParam)]
-pub(crate) struct XmlWriter<'w, 's> {
+pub struct XmlWriter<'w, 's> {
 	nodes: Query<'w, 's, BsxNode<'static>>,
 	attributes: Query<'w, 's, (&'static Attribute, Option<&'static Value>)>,
 	tree: RenderTreeQuery<'w, 's>,
@@ -54,12 +54,28 @@ type BsxNode<'a> = (
 impl XmlWriter<'_, '_> {
 	/// `entity` and its subtree as XML.
 	pub fn write(&self, entity: Entity) -> String {
+		self.write_with(entity, &|_| Vec::new())
+	}
+
+	/// [`Self::write`], each element also given the attributes `extra`
+	/// answers for it, which replace its own of the same name, ie the looks
+	/// a raster reads from the cascade.
+	pub fn write_with(
+		&self,
+		entity: Entity,
+		extra: &dyn Fn(Entity) -> Vec<(SmolStr, String)>,
+	) -> String {
 		let mut out = String::new();
-		self.write_node(entity, &mut out);
+		self.write_node(entity, extra, &mut out);
 		out
 	}
 
-	fn write_node(&self, entity: Entity, out: &mut String) {
+	fn write_node(
+		&self,
+		entity: Entity,
+		extra: &dyn Fn(Entity) -> Vec<(SmolStr, String)>,
+		out: &mut String,
+	) {
 		let entity = self.tree.resolve(entity);
 		let Ok((
 			element,
@@ -96,9 +112,14 @@ impl XmlWriter<'_, '_> {
 		match (element, value) {
 			(Some(element), _) => {
 				self.open(element.tag(), out);
+				let extra_attributes = extra(entity);
 				for attribute in attributes.iter().flat_map(|list| list.iter())
 				{
-					if let Ok((key, value)) = self.attributes.get(attribute) {
+					if let Ok((key, value)) = self.attributes.get(attribute)
+						&& !extra_attributes
+							.iter()
+							.any(|(extra, _)| extra.as_str() == key.as_str())
+					{
 						let value = value
 							.filter(|value| !value.is_null())
 							.map(ToString::to_string)
@@ -106,14 +127,17 @@ impl XmlWriter<'_, '_> {
 						Self::write_attribute(key, &value, out);
 					}
 				}
-				self.close_children(element.tag(), entity, out);
+				for (key, value) in &extra_attributes {
+					Self::write_attribute(key, value, out);
+				}
+				self.close_children(element.tag(), entity, extra, out);
 			}
 			(None, Some(value)) => {
 				out.push_str(&html_ext::escape_xml_text(&value.to_string()))
 			}
 			(None, None) => {
 				for child in self.tree.children(entity) {
-					self.write_node(child, out);
+					self.write_node(child, extra, out);
 				}
 			}
 		}
@@ -126,11 +150,17 @@ impl XmlWriter<'_, '_> {
 
 	/// Writes `entity`'s children after an open tag's attributes and closes
 	/// it, an element that wrote nothing as `<name/>`.
-	fn close_children(&self, name: &str, entity: Entity, out: &mut String) {
+	fn close_children(
+		&self,
+		name: &str,
+		entity: Entity,
+		extra: &dyn Fn(Entity) -> Vec<(SmolStr, String)>,
+		out: &mut String,
+	) {
 		out.push('>');
 		let start = out.len();
 		for child in self.tree.children(entity) {
-			self.write_node(child, out);
+			self.write_node(child, extra, out);
 		}
 		match out.len() == start {
 			true => {

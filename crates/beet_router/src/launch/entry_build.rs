@@ -858,6 +858,7 @@ mod test {
 	use super::*;
 
 	/// Load `resolved` into `world` inert, through a cache of its own.
+	#[cfg(feature = "compile")]
 	async fn load(
 		world: &mut World,
 		resolved: ResolvedEntry,

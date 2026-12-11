@@ -299,6 +299,9 @@ pub fn main_content_measure() -> Rule {
 /// terminal: a card or app bar layered on top is what reads as a distinct
 /// surface.
 ///
+/// The family mirrors the composite as a longhand, read by the terminal's
+/// svg rasters, which set their text in the page's face as the web does.
+///
 /// `overflow-wrap: break-word` (inherited) wraps a word wider than a phone
 /// screen, ie a long path in inline code, that would otherwise push the page
 /// wider than the viewport; a `<pre>` never wraps, a table scrolls instead (see
@@ -309,6 +312,7 @@ pub fn page() -> Rule {
 		.with_token(common_props::BackgroundColor,colors::Background).unwrap()
 		.with_token(common_props::ForegroundColor,colors::OnBackground).unwrap()
 		.with_token(TypographyProps,typography::BodyLarge).unwrap()
+		.with_token(common_props::FontFamilyProp,typography::TypefacePlain).unwrap()
 		.with_canonical(OverflowWrap::BreakWord)
 }
 

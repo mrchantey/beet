@@ -154,7 +154,7 @@ beet_action = { workspace = true, default-features = false }
 # `serde`, since a route's request params and package files are serialized
 beet_net = { workspace = true, default-features = false, features = ["action", "serde"] }
 # std-only: the template/render pipeline backing template routes, media, help, sidebar.
-beet_ui = { workspace = true, optional = true, features = ["action", "template"] }
+beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene", "action"] }
 # the documents a page, a layout or an entry is and instantiates
 beet_scene = { workspace = true, optional = true }
 bevy.workspace = true

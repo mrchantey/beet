@@ -567,7 +567,12 @@ pub struct LayoutStyle {
 	/// shrinking, `None` for `auto` (its `width`/`height`, else its content).
 	#[set_with(unwrap_option)]
 	pub flex_basis: Option<Length>,
+	/// CSS `align-self`: where this box sits down its line, or down its
+	/// containing block when out of flow, a shape against its view.
 	pub align_self: AlignSelf,
+	/// CSS `justify-self`: where an out of flow box sits across its
+	/// containing block, a shape against its view.
+	pub justify_self: AlignSelf,
 	/// Horizontal overflow handling, mapping to CSS `overflow-x`.
 	pub overflow_x: Overflow,
 	/// Vertical overflow handling, mapping to CSS `overflow-y`.
@@ -589,6 +594,7 @@ impl LayoutStyle {
 		flex_shrink: 1.,
 		flex_basis: None,
 		align_self: AlignSelf::Auto,
+		justify_self: AlignSelf::Auto,
 		overflow_x: Overflow::Visible,
 		overflow_y: Overflow::Visible,
 	};
@@ -831,7 +837,9 @@ impl AsCssValue for AlignItems {
 	}
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Reflect)]
+/// Where a box sits along one axis of its line, or of its containing block
+/// when out of flow, CSS's `align-self` and `justify-self`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum AlignSelf {
 	#[default]

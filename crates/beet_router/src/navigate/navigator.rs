@@ -66,6 +66,11 @@ pub struct PageLoaded {
 /// forward entries and appends the new URL.  [`Navigator::back`] and
 /// [`Navigator::forward`] move through that stack without making new
 /// requests unless the cursor actually moves.
+///
+/// An in-world navigator's entity reads through the router it browses, a
+/// [`ScopeAnchor`] to it unless it has one, so what applies to the pages it
+/// shows, ie a theme, applies to the surface showing them wherever it is
+/// spawned.
 #[derive(Debug, Clone, Component)]
 #[component(on_add = on_add)]
 pub struct Navigator {
@@ -98,6 +103,18 @@ pub struct Navigator {
 }
 
 fn on_add(mut world: DeferredWorld, cx: HookContext) {
+	if let NavigatorTransport::InWorld { router } = world
+		.entity(cx.entity)
+		.get::<Navigator>()
+		.unwrap()
+		.transport
+		&& !world.entity(cx.entity).contains::<ScopeAnchor>()
+	{
+		world
+			.commands()
+			.entity(cx.entity)
+			.insert(ScopeAnchor(router));
+	}
 	world
 		.commands()
 		.entity(cx.entity)

@@ -127,18 +127,19 @@ async fn start_tui(
 	// together by `render_terminal`), a child of the server so it goes with it
 	// (as an ssh session's surface goes with its connection). Spawned with a
 	// "Loading…" placeholder and *without* the navigator yet, so the first frames
-	// paint loading rather than a blank screen. `--color-scheme` pins the scheme
-	// of the theme the server's scope declares.
+	// paint loading rather than a blank screen. It reads through the router it
+	// browses, as the navigator would anchor it, so the loading page already
+	// wears the router's theme, and `--color-scheme` pins that theme's scheme.
 	let server = entity.id();
 	let host = entity
 		.world()
 		.with(move |world: &mut World| -> Result<Entity> {
 			if let Some(scheme) = scheme {
-				AncestorQuery::world_entity::<Theme>(world, server)
+				AncestorQuery::world_entity::<Theme>(world, router)
 					.and_then(|scope| world.get_mut::<Theme>(scope))
 					.ok_or_else(|| {
 						bevyhow!(
-							"`--color-scheme` pins the theme of the server's scope, and none applies: `MaterialStylePlugin` installs the global one"
+							"`--color-scheme` pins the theme of the router's scope, and none applies: `MaterialStylePlugin` installs the global one"
 						)
 					})?
 					.scheme = scheme;
@@ -147,6 +148,7 @@ async fn start_tui(
 				.spawn((
 					StdioTerminal::default(),
 					PageHost::bundle(terminal_ext::size()),
+					ScopeAnchor(router),
 					ChildOf(server),
 				))
 				.id();

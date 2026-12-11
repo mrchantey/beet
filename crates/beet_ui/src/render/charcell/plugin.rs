@@ -160,14 +160,15 @@ impl Plugin for CharcellPlugin {
 		// its own client's capability), not a global resource; the terminal hosts
 		// insert it (a `StdioTerminal` from the env, an SSH session from its pty).
 		// an inline svg's raster, beside the `<img>`s' and before the cascade
-		// for the same reason, after the shapes write their elements
+		// for the same reason, in a set whatever derives an svg's elements
+		// orders before
 		#[cfg(feature = "tui")]
 		app.add_systems(
 			PostParseTree,
 			attach_svgs
 				.run_if(svgs_may_have_changed)
+				.in_set(SvgRasterSet)
 				.after(attach_kitty_images)
-				.after(beet_vector::prelude::ShapeSyncSet)
 				.before(render_image_errors),
 		);
 		#[cfg(feature = "tui")]

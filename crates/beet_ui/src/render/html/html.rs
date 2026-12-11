@@ -33,6 +33,9 @@ pub struct HtmlRenderer {
 	/// The value of the `<select>` being written, so the `<option>` it names
 	/// is marked `selected`.
 	select_value: Option<String>,
+	/// The class each element carrying an [`InlineStyle`] wears, which the
+	/// page's sheet declares its declarations under.
+	inline_classes: HashMap<Entity, ClassName>,
 }
 
 /// Indentation style for pretty-printing.
@@ -73,6 +76,7 @@ impl HtmlRenderer {
 				html_ext::RAW_TEXT_ELEMENTS,
 			),
 			in_raw_text_element: false,
+			inline_classes: default(),
 			select_value: None,
 		}
 	}
@@ -252,8 +256,12 @@ impl NodeVisitor for HtmlRenderer {
 
 		// the `Classes` component merged with any `class` attribute into one
 		// deterministic `class="…"`, so widget-emitted semantic classes reach the
-		// rendered HTML (and the stylesheet that targets them)
-		if let Some(class) = view.class_attribute() {
+		// rendered HTML (and the stylesheet that targets them), and last the
+		// class the sheet declares the element's own style under
+		if let Some(class) = InlineStyle::class_attribute(
+			view.class_attribute(),
+			self.inline_classes.get(&cx.entity),
+		) {
 			self.write_attribute("class", Some(&class));
 		}
 
@@ -331,6 +339,7 @@ impl DocRenderer for HtmlRenderer {
 		cx: &mut RenderContext,
 	) -> Result<MediaBytes, RenderError> {
 		cx.check_accepts(&[MediaType::Html])?;
+		self.inline_classes = InlineStyle::classes(cx.world);
 		cx.walk(self);
 		MediaBytes::new_string(
 			MediaType::Html,
@@ -584,31 +593,5 @@ mod test {
 
 		render_with(&mut world, root, HtmlRenderer::new().with_escape_html())
 			.xpect_contains("href=\"a&amp;b\"");
-	}
-
-	/// Typed shapes are inline svg on the web, beside raw svg in either
-	/// direction, a paint between two theme variables a `color-mix` the page
-	/// resolves as its theme changes.
-	#[cfg(feature = "scene")]
-	#[beet_core::test]
-	fn writes_typed_shapes_inline() {
-		let mut world = world_ext::ui_app()
-			.add_plugins(beet_vector::prelude::VectorPlugin)
-			.world_mut()
-			.xmap(core::mem::take);
-		let body = BsxParser::body(
-			&world,
-			r#"<ShapeView min={[0, 0]} size={[10, 10]}>
-	<GroupShape {(Pivot([5, 5]), Transform{scale: [0.5, 0.5, 1]})}>
-		<CircleShape center={[5, 5]} radius=4
-			{Fill{paint: "color-mix(in srgb, var(--org-beet-ui-themeTones-primary-40), var(--org-beet-ui-themeTones-tertiary-80) 25%)"}}/>
-		<rect x="1" y="1" width="2" height="2" fill="red"/>
-	</GroupShape>
-</ShapeView>
-<svg viewBox="0 0 4 4"><PathShape data="M0 0L4 4" {Stroke{width: 0.5}}/></svg>"#,
-		)
-		.unwrap();
-		let root = world.spawn_template(body).unwrap().id();
-		render_with(&mut world, root, HtmlRenderer::new()).xpect_snapshot();
 	}
 }

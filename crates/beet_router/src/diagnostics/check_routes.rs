@@ -99,8 +99,8 @@ impl CheckReport {
 	/// A route is checked when its path is fully static and its method is `GET`,
 	/// so the scan covers exactly the pages a site serves at a fixed address. The [`RenderDiagnostics`] config is read from the world (defaulting
 	/// when absent); the [`RuleSet`] is re-read per route *after* its build, so a
-	/// `bx:style`/`inline_class!` rule a route registers at build time is matched
-	/// rather than flagged unknown.
+	/// an `inline_class!` rule a route registers at build time is matched rather
+	/// than flagged unknown.
 	///
 	/// The pass opens on `root`'s own structure: an unresolvable tag or spread
 	/// loads held in an [`Unregistered`] in every binary, so this, run by a
@@ -472,9 +472,9 @@ async fn build_and_scan(
 		Ok(PageRequest(content)) => {
 			world
 				.with(move |world: &mut World| {
-					// re-read the rule set *after* the build, so a `bx:style`/inline
-					// rule this route registered is present and not flagged unknown,
-					// every layer of the page's scope as its stylesheet bakes them.
+					// re-read the rule set *after* the build, so an inline rule this
+					// route registered is present and not flagged unknown, every
+					// layer of the page's scope as its stylesheet bakes them.
 					let rule_set = world
 						.run_system_cached_with(
 							|In(content): In<Entity>, style: StyleQuery| {

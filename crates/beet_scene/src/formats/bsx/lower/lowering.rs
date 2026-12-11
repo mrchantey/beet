@@ -794,6 +794,37 @@ mod test {
 		try_build(r#"<RequireCfg cfg="feature:ml" bx:ref="one"/>"#).unwrap();
 	}
 
+	/// A component tag's `class` and `id` naming no field are its element's
+	/// attributes, so a selector finds `<PolygonShape class="part">` as it
+	/// finds `<div class="part">`.
+	///
+	/// REGRESSION: `class` was refused as no field of the component.
+	#[beet_core::test]
+	fn a_component_takes_a_class_and_an_id() {
+		let (world, root) =
+			build(r#"<RequireCfg cfg="feature:ml" class="part" id="first"/>"#);
+		world
+			.entity(root)
+			.get::<RequireCfg>()
+			.unwrap()
+			.xpect_eq(RequireCfg::new("feature:ml"));
+		let mut attributes = world
+			.entity(root)
+			.get::<Attributes>()
+			.unwrap()
+			.iter()
+			.map(|entity| {
+				format!(
+					"{}={}",
+					world.get::<Attribute>(entity).unwrap().as_str(),
+					world.get::<Value>(entity).unwrap()
+				)
+			})
+			.collect::<Vec<_>>();
+		attributes.sort();
+		attributes.xpect_eq(vec!["class=part", "id=first"]);
+	}
+
 	/// A `$entity:name` reference into a formerly-gated region resolves to the real
 	/// inert entity, not a never-built placeholder.
 	#[beet_core::test]

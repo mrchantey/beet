@@ -444,6 +444,19 @@ impl AsCssValue for Visibility {
 	}
 }
 
+impl TextAlign {
+	/// This alignment as svg's `text-anchor` writes it, which anchors a line
+	/// of text at a point: the left its start, the center its middle and the
+	/// right its end.
+	pub fn as_text_anchor(&self) -> &'static str {
+		match self {
+			Self::Left => "start",
+			Self::Center => "middle",
+			Self::Right => "end",
+		}
+	}
+}
+
 impl AsCssValue for TextAlign {
 	fn as_css_value(&self) -> Result<CssValue> {
 		match self {

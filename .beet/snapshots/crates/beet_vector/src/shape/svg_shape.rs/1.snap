@@ -1,11 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -2 10 20">
-<g style="fill:var(--leaf, #006C4F);opacity:0.5">
-<rect x="1" y="2" width="3" height="4" rx="0.5">
-<circle cx="1" cy="2" r="3">
-<ellipse cx="1" cy="2" rx="3" ry="4">
-<line x1="0" y1="0" x2="1" y2="1" style="stroke:#000000;stroke-width:0.1;stroke-linecap:round;stroke-linejoin:bevel;stroke-dasharray:0.2 0.1;stroke-dashoffset:0.05;stroke-opacity:0.8">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -10 10 20" style="font-optical-sizing:none;letter-spacing:normal;word-spacing:normal">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -2 10 20" style="font-optical-sizing:none;letter-spacing:normal;word-spacing:normal">
+<g>
+<rect x="-1.5" y="-2" width="3" height="4" rx="0.5">
+<circle r="3">
+<ellipse rx="3" ry="4">
+<line x1="0" y1="0" x2="1" y2="1">
 <polyline points="0 0 4 0 2 3">
-<polygon points="0 0 4 0 2 3" style="fill:color-mix(in srgb, var(--leaf), var(--root) 25%);fill-opacity:0.5;fill-rule:evenodd">
-<path d="M0.2773501 0.41602516Q0 0 0.5 0L3.5 0Q4 0 3.7226498 0.41602516L2.2773502 2.5839748Q2 3 1.7226499 2.5839748Z" transform="translate(4 0) scale(0.5) translate(-4 0)">
+<polygon points="0 0 4 0 2 3">
+<path d="M0.2773501 0.41602516Q0 0 0.5 0L3.5 0Q4 0 3.7226498 0.41602516L2.2773502 2.5839748Q2 3 1.7226499 2.5839748Z" transform="scale(0.5)">
 <path d="M0 0L1 1H3Z">
-<text x="0" y="0" font-size="16" style="font-optical-sizing:none">
+<text>beets

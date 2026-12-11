@@ -2,10 +2,10 @@
 use crate::prelude::*;
 
 /// Registers this crate's types, the typed shapes keeping their elements in
-/// sync, and how bevy's own are interpolated ([`ReflectInterpolate`]): `f32`,
-/// the float vectors and lists of points, rotations, [`Color`] and every
-/// color space bevy interpolates alone. The others, ie `Hsla`, interpolate
-/// only as a [`Color`].
+/// sync (`ui`), and how bevy's own are interpolated ([`ReflectInterpolate`]):
+/// `f32`, the float vectors and lists of points, rotations, [`Color`] and
+/// every color space bevy interpolates alone, and `beet_ui`'s `Paint`
+/// (`ui`). The others, ie `Hsla`, interpolate only as a [`Color`].
 #[derive(Default)]
 pub struct VectorPlugin;
 
@@ -35,14 +35,11 @@ impl Plugin for VectorPlugin {
 			Okhsla,
 			Xyza,
 		);
-		Self::register_text(
-			"a paint, ie `#006C4F` or `var(--name)`",
-			Paint::parse,
-		);
 		Self::register_text("path data, ie `M0 0L1 1Z`", PathData::parse);
-		app.register_type::<Fraction>()
-			.register_type::<Paint>()
-			.register_type::<PathData>()
+		app.register_type::<Fraction>().register_type::<PathData>();
+		#[cfg(feature = "ui")]
+		app.install_types::<StylePlugin>()
+			.register_type_data::<Paint, ReflectInterpolate>()
 			.install_types::<(
 				ShapeView,
 				GroupShape,
@@ -60,7 +57,7 @@ impl Plugin for VectorPlugin {
 
 impl VectorPlugin {
 	/// Teaches every authoring seam that `T` is written as text, read by
-	/// `parse`, ie a fill authored `paint="var(--leaf)"`.
+	/// `parse`, ie a path authored `data="M0 0L1 1Z"`.
 	fn register_text<T: 'static + Send + Sync + PartialReflect>(
 		hint: &'static str,
 		parse: fn(&str) -> Result<T>,

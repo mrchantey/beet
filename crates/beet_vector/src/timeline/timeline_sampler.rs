@@ -463,6 +463,7 @@ mod test {
 		oklaba: Oklaba,
 		okhsla: Okhsla,
 		xyza: Xyza,
+		#[cfg(feature = "ui")]
 		paint: Paint,
 		count: u32,
 		name: String,
@@ -603,6 +604,7 @@ mod test {
 		quarter("xyza", Xyza::xyz(0., 0., 0.), Xyza::xyz(4., 0., 0.))
 			.x
 			.xpect_close(1.);
+		#[cfg(feature = "ui")]
 		quarter(
 			"paint",
 			Paint::parse("#000000").unwrap(),

@@ -1,287 +1,294 @@
-//! [`InlineStyle`]: a one-off style rule for one element, the markup twin of
-//! the Rust `inline_class!` macro and what `bx:style` rewrites to.
-//!
-//! Its value is space-separated `prop=value` pairs in the BSX enum-value
-//! grammar, reusing the `<Rule>` declaration surface ([`apply_declarations`]):
+//! The text form of an [`InlineStyle`]'s declarations, what `bx:style`
+//! rewrites to:
 //!
 //! ```html
 //! <div bx:style="display=Flex flex-direction=Column align-items=Center
 //!                max-width=Rem(40.0) margin-inline=Auto" />
 //! ```
 //!
-//! It lowers to the same runtime as `inline_class!` ([`register_inline_rule`]):
-//! a one-off [`Rule`] keyed on the minted class is inserted into the [`RuleSet`]
-//! and the class is added to the element's [`Classes`]. The class is a
-//! [`ClassName::Inline`] hashed from the declarations' source.
+//! Its value is space-separated `prop=value` pairs in the BSX enum-value
+//! grammar, through the same declaration surface as `<Rule>`
+//! ([`parse_declarations`]), so a value parses identically to the typed
+//! `Rule::with_value`.
 use crate::prelude::*;
-use crate::style::apply_declarations;
+use crate::style::parse_declarations;
+use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
-use bevy::ecs::lifecycle::HookContext;
-use bevy::ecs::world::DeferredWorld;
-
-/// A one-off style rule for its element: `bx:style="display=Flex"` is
-/// `{InlineStyle{declarations:"display=Flex"}}`.
-///
-/// Inserting it registers its rule in the [`RuleSet`], keyed on a class
-/// derived from the declarations ([`inline_style_rule`]), so identical
-/// declarations share one class and one rule, and adds that class to the
-/// element's [`Classes`]. Plain data, so a save keeps it and a load registers
-/// its rule again; a binary without it holds the name as unregistered.
-#[derive(
-	Debug, Default, Clone, PartialEq, Eq, Component, Reflect, Serialize,
-)]
-#[reflect(Component, Default)]
-#[component(on_insert = InlineStyle::on_insert())]
-pub struct InlineStyle {
-	/// The `prop=value ..` declarations, ie `display=Flex max-width=Rem(40.0)`.
-	pub declarations: SmolStr,
-}
 
 impl InlineStyle {
-	/// A one-off rule of `declarations`.
-	pub fn new(declarations: impl Into<SmolStr>) -> Self {
+	/// The inline style `source` declares, ie `display=Flex`.
+	///
+	/// # Errors
+	/// Errors on an unknown property or a value its type refuses.
+	pub fn parse(source: &str) -> Result<Self> {
 		Self {
-			declarations: declarations.into(),
+			declarations: Declarations::parse(source)?,
 		}
-	}
-
-	fn on_insert() -> impl FnOnce(DeferredWorld, HookContext) {
-		|mut world, cx| {
-			let Some(declarations) = world
-				.get::<Self>(cx.entity)
-				.map(|style| style.declarations.clone())
-			else {
-				return;
-			};
-			let (class, rule) = match inline_style_rule(&declarations) {
-				Ok(parsed) => parsed,
-				Err(err) => {
-					world.commands().handle_command_error::<Self>(err);
-					return;
-				}
-			};
-			// the rule lands synchronously where it can, as a `<Rule>`'s does:
-			// a stylesheet baked later in the same build reads the rule set
-			// before any command flush
-			if let Some(mut rules) = RuleSet::scope_mut(&mut world, cx.entity)
-				&& !rules.has_inline(rule.selector())
-			{
-				rules.try_insert_inline(rule.clone());
-			}
-			world.commands().entity(cx.entity).queue(
-				move |mut entity: EntityWorldMut| {
-					register_inline_rule(&mut entity, class, rule)
-				},
-			);
-		}
+		.xok()
 	}
 }
 
-/// The one-off [`Rule`] an [`InlineStyle`]'s `source` declares and the class
-/// that keys it, for any pass that makes a declaration on an element's behalf
-/// (a `<Mermaid form>`) to register through [`register_inline_rule`] exactly as
-/// the component would, so identical declarations share one class and one
-/// rule.
-pub(crate) fn inline_style_rule(source: &str) -> Result<(ClassName, Rule)> {
-	let class = ClassName::from_inline_source(source);
-	let rule = parse_inline_style(class.clone(), source)?;
-	Ok((class, rule))
-}
+impl Declarations {
+	/// The declarations `source` writes, ie `display=Flex max-width=Rem(40.0)`.
+	///
+	/// # Errors
+	/// Errors on an unknown property or a value its type refuses.
+	pub fn parse(source: &str) -> Result<Self> {
+		let pairs = Self::pairs(source)?;
+		let borrowed = pairs.iter().map(|(key, value)| (key.as_str(), value));
+		parse_declarations("bx:style", borrowed)?
+			.into_iter()
+			.map(|(token, value)| (token.key().clone(), value))
+			.collect::<BTreeMap<_, _>>()
+			.xmap(Self)
+			.xok()
+	}
 
-/// Build the one-off [`Rule`] of a `bx:style` directive: seed it with the
-/// element's inline-class selector, then apply each `prop=value` declaration
-/// through the shared [`apply_declarations`] helper (the same path `<Rule>`
-/// uses), so a value parses identically to the typed `Rule::with_value`.
-fn parse_inline_style(class: ClassName, source: &str) -> Result<Rule> {
-	let rule = Rule::new().with_selector(Selector::Class(class.as_selector()));
-	let declarations = parse_declaration_pairs(source)?;
-	let borrowed = declarations
-		.iter()
-		.map(|(key, value)| (key.as_str(), value));
-	apply_declarations(rule, "bx:style", borrowed)
-}
+	/// Teaches every authoring seam that declarations are written as text,
+	/// `{InlineStyle{declarations:"display=Flex"}}`.
+	pub(crate) fn register_text() {
+		LiteralParser::register::<Self>(
+			LiteralParser::new(|value: &Value| match value {
+				Value::Str(text) => Self::parse(text).map(Some),
+				_ => Ok(None),
+			})
+			.with_hint("declarations, ie `display=Flex max-width=Rem(40.0)`"),
+		);
+	}
 
-/// Split a `bx:style` value into `(kebab-prop-name, value)` pairs, parsing each
-/// value through the BSX value grammar ([`ValueExpr::parse_str`]) so `Flex` /
-/// `Rem(40.0)` reflect exactly as in the typed API. A `"$token:Name"` binding is
-/// kept as a string for [`apply_declarations`] to recognise.
-fn parse_declaration_pairs(source: &str) -> Result<Vec<(SmolStr, AttrValue)>> {
-	source
-		.split_whitespace()
-		.map(|pair| {
-			let (key, raw) = pair.split_once('=').ok_or_else(|| {
-				bevyhow!(
-					"`bx:style`: `{pair}` must be a `prop=value` pair, \
-					 ie `display=Flex`"
-				)
-			})?;
-			// a `$token:Name` binding stays a string; everything else is a value
-			// expression resolved against the property's type downstream.
-			let value = match raw.strip_prefix("$token:") {
-				Some(_) => AttrValue::Str(raw.into()),
-				None => AttrValue::Expr(ValueExpr::parse_str(raw)?),
-			};
-			Ok((SmolStr::from(key), value))
-		})
-		.collect()
+	/// Split `source` into `(kebab-prop-name, value)` pairs, parsing each
+	/// value through the BSX value grammar ([`ValueExpr::parse_str`]) so
+	/// `Flex` and `Rem(40.0)` reflect exactly as in the typed API. A
+	/// `"$token:Name"` binding is kept as a string for
+	/// [`parse_declarations`] to recognise.
+	fn pairs(source: &str) -> Result<Vec<(SmolStr, AttrValue)>> {
+		source
+			.split_whitespace()
+			.map(|pair| {
+				let (key, raw) = pair.split_once('=').ok_or_else(|| {
+					bevyhow!(
+						"`bx:style`: `{pair}` must be a `prop=value` pair, \
+						 ie `display=Flex`"
+					)
+				})?;
+				let value = match raw.strip_prefix(Paint::TOKEN_PREFIX) {
+					Some(_) => AttrValue::Str(raw.into()),
+					None => AttrValue::Expr(ValueExpr::parse_str(raw)?),
+				};
+				Ok((SmolStr::from(key), value))
+			})
+			.collect()
+	}
 }
 
 #[cfg(test)]
 mod test {
-	use super::inline_style_rule;
 	use crate::prelude::*;
 	use crate::style::common_props;
 	use crate::style::material::MaterialStylePlugin;
+	use crate::style::*;
 	use beet_core::prelude::*;
 	use beet_scene::prelude::*;
 
-	/// Spawn `markup` (a single element carrying `bx:style`) into a Material world
-	/// and return the built element entity plus the live [`RuleSet`].
+	/// Spawn `markup` (a single element carrying `bx:style`) into a Material
+	/// world, answering the built element.
 	fn inline_style_world(markup: &str) -> (World, Entity) {
-		let mut world = MaterialStylePlugin::world();
+		let mut world =
+			(MaterialStylePlugin::default(), StylePlugin).into_world();
 		let body = BsxParser::body(&world, markup).unwrap();
 		let element = world.spawn_template(body).unwrap().id();
 		world.flush();
 		(world, element)
 	}
 
-	#[beet_core::test]
-	fn lowers_to_inline_class_and_rule() {
-		let (world, element) = inline_style_world(
-			r#"<div bx:style="display=Flex flex-direction=Vertical align-items=Center max-width=Rem(40.0)"/>"#,
-		);
-		// the element gained a source-derived inline class.
-		let classes = world.entity(element).get::<Classes>().unwrap();
-		let class = classes.iter().next().unwrap();
-		matches!(class, ClassName::Inline(_)).xpect_true();
-		let selector = Selector::Class(class.as_selector());
-
-		// a matching one-off rule landed in the RuleSet with the parsed
-		// declarations, identical to what `inline_class!` would register.
-		let rule = world
-			.global()
-			.get::<RuleSet>()
-			.unwrap()
-			.rules()
-			.find(|rule| rule.selector() == &selector)
-			.unwrap();
-		rule.get_typed::<style::Display>(&common_props::DisplayProp.into())
-			.unwrap()
-			.xpect_eq(style::Display::Flex);
-		rule.get_typed::<style::Direction>(
-			&common_props::FlexDirectionProp.into(),
-		)
-		.unwrap()
-		.xpect_eq(style::Direction::Vertical);
-		rule.get_typed::<style::AlignItems>(
-			&common_props::AlignItemsProp.into(),
-		)
-		.unwrap()
-		.xpect_eq(style::AlignItems::Center);
-		rule.get_typed::<style::Length>(&common_props::MaxWidth.into())
-			.unwrap()
-			.xpect_eq(style::Length::Rem(40.0));
+	/// The value `element`'s own style declares for `token`.
+	fn declared<T>(world: &World, element: Entity, token: T) -> T::Value
+	where
+		T: TypedToken + Into<Token>,
+		T::Value: bevy::reflect::Typed + serde::de::DeserializeOwned,
+	{
+		let style = world.entity(element).get::<InlineStyle>().unwrap();
+		match style.get(&token.into()).unwrap() {
+			TokenValue::Value(value) => value.into_typed::<T::Value>().unwrap(),
+			TokenValue::Token(token) => panic!("a token, {token}"),
+		}
 	}
 
-	/// A `bx:style` directive on a block element embedded in **markdown** lowers
-	/// the same as in `.bsx`: the element gains a source-derived inline class and
-	/// a matching one-off rule lands in the `RuleSet`. Regression for the markdown
-	/// path silently dropping the directive (the hero stayed unstyled on the
-	/// landing page), the `.md`/`.bsx` parity gap the A8 rehearsal surfaced.
+	/// Spawn `markdown` under a fresh root, answering the root.
 	#[cfg(feature = "markdown")]
-	#[beet_core::test]
-	fn markdown_bx_style_lowers_to_inline_class() {
+	fn markdown_world(markdown: &str) -> (World, Entity) {
 		let mut world =
 			(ParsePlugin, MaterialStylePlugin::default()).into_world();
 		let root = world.spawn_empty().id();
-		let bytes = MediaBytes::new_markdown(
-			"<div bx:style=\"display=Flex max-width=Rem(40.0)\">inner</div>",
-		);
-		ParseContext::new(&mut world.entity_mut(root), &bytes)
-			.parse()
-			.unwrap();
+		ParseContext::new(
+			&mut world.entity_mut(root),
+			&MediaBytes::new_markdown(markdown),
+		)
+		.parse()
+		.unwrap();
 		world.flush();
-		// the embedded div gained a source-derived inline class.
-		let div = world.entity(root).get::<Children>().unwrap()[0];
-		let classes = world.entity(div).get::<Classes>().unwrap();
-		let class = classes.iter().next().unwrap();
-		matches!(class, ClassName::Inline(_)).xpect_true();
-		// and its declarations landed in the live RuleSet.
-		let selector = Selector::Class(class.as_selector());
+		(world, root)
+	}
+
+	/// The declarations are stored on the element, parsed, and mint no class
+	/// or rule.
+	#[beet_core::test]
+	fn stores_parsed_declarations() {
+		let (world, element) = inline_style_world(
+			r#"<div bx:style="display=Flex flex-direction=Vertical align-items=Center max-width=Rem(40.0)"/>"#,
+		);
+		declared(&world, element, common_props::DisplayProp)
+			.xpect_eq(style::Display::Flex);
+		declared(&world, element, common_props::FlexDirectionProp)
+			.xpect_eq(style::Direction::Vertical);
+		declared(&world, element, common_props::AlignItemsProp)
+			.xpect_eq(style::AlignItems::Center);
+		declared(&world, element, common_props::MaxWidth)
+			.xpect_eq(style::Length::Rem(40.0));
+		world.entity(element).contains::<Classes>().xpect_false();
 		world
 			.global()
 			.get::<RuleSet>()
 			.unwrap()
 			.rules()
-			.find(|rule| rule.selector() == &selector)
-			.unwrap()
-			.get_typed::<style::Length>(&common_props::MaxWidth.into())
-			.unwrap()
+			.any(|rule| *rule.origin() == RuleOrigin::Direct)
+			.xpect_false();
+	}
+
+	/// A `bx:style` directive on a block element embedded in **markdown**
+	/// lowers as in `.bsx`. Regression for the markdown path silently
+	/// dropping the directive (the hero stayed unstyled on the landing page).
+	#[cfg(feature = "markdown")]
+	#[beet_core::test]
+	fn lowers_in_markdown() {
+		let (world, root) = markdown_world(
+			"<div bx:style=\"display=Flex max-width=Rem(40.0)\">inner</div>",
+		);
+		let div = world.entity(root).get::<Children>().unwrap()[0];
+		declared(&world, div, common_props::MaxWidth)
 			.xpect_eq(style::Length::Rem(40.0));
 	}
 
-	/// Two distinct `bx:style` directives embedded in **markdown** mint distinct
-	/// inline classes and both rules land. Regression for the span collision: a
-	/// markdown fragment's span is relative to its own HTML block, so the two
-	/// directives shared one span-derived class and the second rule was dropped
-	/// by `try_insert_inline` (the `docs/design/grid` showcase lost its third
-	/// grid's column/row template).
+	/// Two distinct directives embedded in **markdown** each keep their own.
+	/// Regression for the span collision, where a markdown fragment's span is
+	/// relative to its own html block and the second directive was dropped.
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
-	fn markdown_distinct_bx_styles_get_distinct_classes() {
-		let mut world =
-			(ParsePlugin, MaterialStylePlugin::default()).into_world();
-		let root = world.spawn_empty().id();
-		// two HTML blocks, each a `bx:style` div with a different declaration.
-		let bytes = MediaBytes::new_markdown(
+	fn keeps_two_apart_in_markdown() {
+		let (world, root) = markdown_world(
 			"<div bx:style=\"max-width=Rem(10.0)\">a</div>\n\n\
 			 <div bx:style=\"max-width=Rem(20.0)\">b</div>",
 		);
-		ParseContext::new(&mut world.entity_mut(root), &bytes)
-			.parse()
-			.unwrap();
-		world.flush();
-		// each div carries its own distinct inline class.
 		let kids = world.entity(root).get::<Children>().unwrap();
-		let class_of = |entity: Entity| {
+		declared(&world, kids[0], common_props::MaxWidth)
+			.xpect_eq(style::Length::Rem(10.0));
+		declared(&world, kids[1], common_props::MaxWidth)
+			.xpect_eq(style::Length::Rem(20.0));
+	}
+
+	/// Two elements declaring alike each store their declarations and share
+	/// one class the page's sheet mints once, and the terminal resolves both
+	/// alike.
+	#[cfg(feature = "template")]
+	#[beet_core::test]
+	fn two_alike_share_one_class() {
+		let (mut world, root) = inline_style_world(
+			r#"<div><p bx:style="max-width=Rem(20.0)"/><p bx:style="max-width=Rem(20.0)"/></div>"#,
+		);
+		let paragraphs = world.entity(root).get::<Children>().unwrap().to_vec();
+		let class = |world: &World, entity: Entity| {
+			world.entity(entity).get::<InlineStyle>().unwrap().class()
+		};
+		let shared = class(&world, paragraphs[0]);
+		class(&world, paragraphs[1]).xpect_eq(shared.clone());
+		crate::widgets::test_ext::render_world(&mut world, root)
+			.matches(&format!("class=\"{}\"", shared.as_selector()))
+			.count()
+			.xpect_eq(2);
+		world
+			.with_state::<StyleQuery, _>(|style| {
+				style.build_css(root, &CssBuilder::page(false))
+			})
+			.unwrap()
+			.matches(&format!(".{} ", shared.as_selector()))
+			.count()
+			.xpect_eq(1);
+		world.entity_mut(root).insert(FlexBuffer::new(40));
+		world.run_schedule(PostParseTree);
+		for paragraph in paragraphs {
 			world
-				.entity(entity)
-				.get::<Classes>()
+				.entity(paragraph)
+				.get::<BoxStyle>()
 				.unwrap()
-				.iter()
-				.next()
-				.unwrap()
-				.clone()
-		};
-		let first = class_of(kids[0]);
-		let second = class_of(kids[1]);
-		first.clone().xpect_not_eq(second.clone());
-		// and both one-off rules landed (the second was previously clobbered).
-		let rule_set = world.global().get::<RuleSet>().unwrap();
-		let width_of = |class: ClassName| {
-			rule_set
-				.rules()
-				.find(|rule| {
-					rule.selector() == &Selector::Class(class.as_selector())
-				})
-				.unwrap()
-				.get_typed::<style::Length>(&common_props::MaxWidth.into())
-				.unwrap()
-		};
-		width_of(first).xpect_eq(style::Length::Rem(10.0));
-		width_of(second).xpect_eq(style::Length::Rem(20.0));
+				.max_width
+				.xpect_eq(Some(style::Length::Rem(20.0)));
+		}
 	}
 
 	#[beet_core::test]
 	fn unknown_prop_errors() {
-		inline_style_rule("not-a-prop=Flex")
+		InlineStyle::parse("not-a-prop=Flex")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("not a known style property");
 	}
 
+	/// A paint binds a design token as the paint of it.
+	#[beet_core::test]
+	fn binds_a_token_in_a_paint() {
+		let style = InlineStyle::parse("fill=$token:Primary").unwrap();
+		match style.get(&common_props::FillProp.into()).unwrap() {
+			TokenValue::Value(value) => value.into_typed::<Paint>().unwrap(),
+			TokenValue::Token(_) => panic!("a paint holds its token"),
+		}
+		.to_string()
+		.xpect_eq("$token:Primary");
+	}
+
+	/// An element's own declaration outranks every rule, a direct one
+	/// included, and a change to it re-resolves the element.
+	#[beet_core::test]
+	fn outranks_every_rule() {
+		let (mut world, _) = inline_style_world(
+			r#"<Fragment>
+	<Rule tag="div" max-width=Rem(10.0)/>
+	<div bx:style="max-width=Rem(20.0)"/>
+</Fragment>"#,
+		);
+		let div = world
+			.query_filtered::<Entity, With<InlineStyle>>()
+			.single(&world)
+			.unwrap();
+		world
+			.global_mut()
+			.get_mut::<RuleSet>()
+			.unwrap()
+			.insert_rule(
+				Rule::tag("div").with_origin(RuleOrigin::Direct).with_value(
+					common_props::MaxWidth,
+					style::Length::Rem(30.0),
+				),
+			);
+		let resolve = |world: &mut World| {
+			world.with_state::<RuleSetQuery, _>(|rules| {
+				rules.resolve(
+					div,
+					common_props::MaxWidth,
+					&mut CascadeMemo::default(),
+				)
+			})
+		};
+		resolve(&mut world).xpect_eq(Some(style::Length::Rem(20.0)));
+		world
+			.get_mut::<InlineStyle>(div)
+			.unwrap()
+			.insert_value(common_props::MaxWidth, style::Length::Rem(25.0))
+			.unwrap();
+		resolve(&mut world).xpect_eq(Some(style::Length::Rem(25.0)));
+	}
+
 	/// The component is plain data, so a saved element keeps it and a load
-	/// registers its rule and class again.
+	/// holds the same declarations.
 	#[cfg(feature = "json")]
 	#[beet_core::test]
 	fn survives_a_save_and_a_load() {
@@ -294,29 +301,11 @@ mod test {
 			.as_utf8()
 			.unwrap()
 			.xref()
-			.xpect_contains(DefId::of::<super::InlineStyle>().as_str());
+			.xpect_contains(DefId::of::<InlineStyle>().as_str());
 		let mut loaded = MaterialStylePlugin::world();
 		let element = TemplateLoader::new(&mut loaded).load(&bytes).unwrap()[0];
 		loaded.flush();
-		let class = loaded
-			.entity(element)
-			.get::<Classes>()
-			.unwrap()
-			.iter()
-			.next()
-			.unwrap()
-			.clone();
-		loaded
-			.global()
-			.get::<RuleSet>()
-			.unwrap()
-			.rules()
-			.find(|rule| {
-				rule.selector() == &Selector::Class(class.as_selector())
-			})
-			.unwrap()
-			.get_typed::<style::Length>(&common_props::MaxWidth.into())
-			.unwrap()
+		declared(&loaded, element, common_props::MaxWidth)
 			.xpect_eq(style::Length::Rem(12.0));
 	}
 }

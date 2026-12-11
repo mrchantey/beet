@@ -3,6 +3,7 @@ use crate::svg::PathData;
 use crate::svg::Scanner;
 use crate::svg::TransformList;
 use bevy::math::MismatchedUnitsError;
+#[cfg(feature = "ui")]
 use bevy::math::StableInterpolate;
 use bevy::math::TryStableInterpolate;
 
@@ -16,7 +17,7 @@ use bevy::math::TryStableInterpolate;
 /// | --- | --- |
 /// | numbers, or numeric text | the number |
 /// | numbers in the same unit, ie `12px` | the number, its unit kept |
-/// | paints, ie `#006C4F`, `none`, `var(..)` | as [`Paint`] |
+/// | paints, ie `#006C4F`, `none`, `var(..)`, with the `ui` feature | as `Paint` |
 /// | the same transform functions in the same order | each argument |
 /// | path data with the same commands once made absolute, arc flags equal | each coordinate |
 /// | lists of as many numbers, ie `points`, `viewBox` | each number |
@@ -50,6 +51,7 @@ pub struct SvgValue {
 enum SvgKind {
 	Number(f64),
 	Length(f64, SmolStr),
+	#[cfg(feature = "ui")]
 	Paint(Paint),
 	Transform(TransformList),
 	Path(PathData),
@@ -116,7 +118,7 @@ impl SvgKind {
 
 	fn read_text(text: &str) -> Self {
 		Self::read_number(text)
-			.or_else(|| Paint::read(text).map(Self::Paint))
+			.or_else(|| Self::read_paint(text))
 			.or_else(|| TransformList::read(text).map(Self::Transform))
 			.or_else(|| PathData::read(text).map(Self::Path))
 			.or_else(|| {
@@ -126,6 +128,17 @@ impl SvgKind {
 			})
 			.or_else(|| Self::read_style(text))
 			.unwrap_or(Self::Text)
+	}
+
+	/// A paint, which without the `ui` feature is a word.
+	fn read_paint(_text: &str) -> Option<Self> {
+		cfg_if! {
+			if #[cfg(feature = "ui")] {
+				Paint::read(_text).map(Self::Paint)
+			} else {
+				None
+			}
+		}
 	}
 
 	/// One number and its unit, if any.
@@ -180,6 +193,7 @@ impl SvgKind {
 			{
 				Some(Self::Length(lerp(*from, *to), unit.clone()))
 			}
+			#[cfg(feature = "ui")]
 			(Self::Paint(from), Self::Paint(to)) => {
 				Some(Self::Paint(from.interpolate_stable(to, share)))
 			}
@@ -201,8 +215,10 @@ impl SvgKind {
 			(Self::Style(from), Self::Style(to)) => {
 				Self::interpolate_style(from, to, share)?
 			}
+			(Self::Text, Self::Text) => None,
 			// `none` is a word as well as a paint, ie a `display`
-			(Self::Text | Self::Paint(Paint::None), Self::Text)
+			#[cfg(feature = "ui")]
+			(Self::Paint(Paint::None), Self::Text)
 			| (Self::Text, Self::Paint(Paint::None)) => None,
 			_ => return Err(MismatchedUnitsError),
 		}
@@ -246,6 +262,7 @@ impl SvgKind {
 			Self::Length(number, unit) => {
 				Value::str(format!("{}{unit}", *number as f32))
 			}
+			#[cfg(feature = "ui")]
 			Self::Paint(paint) => Value::str(paint.to_string()),
 			Self::Transform(transform) => Value::str(transform.to_string()),
 			Self::Path(path) => Value::str(path.to_string()),
@@ -301,6 +318,7 @@ mod test {
 		quarters(&[("0px", "10px", "2.5px"), ("0%", "100%", "25%")]);
 	}
 
+	#[cfg(feature = "ui")]
 	#[beet_core::test]
 	fn paints() {
 		quarters(&[
@@ -311,8 +329,15 @@ mod test {
 				"color-mix(in srgb, var(--leaf), #CCCCCC 25%)",
 			),
 			("none", "#CCCCCC", "#CCCCCC"),
+			// a paint among declarations
+			("fill:#000000", "fill:#CCCCCC", "fill:#333333"),
 		]);
 	}
+
+	/// Without the `ui` feature two paints are words, and step.
+	#[cfg(not(feature = "ui"))]
+	#[beet_core::test]
+	fn paints_step() { quarters(&[("#000000", "#CCCCCC", "#CCCCCC")]); }
 
 	#[beet_core::test]
 	fn transforms() {
@@ -366,9 +391,9 @@ mod test {
 	fn styles() {
 		quarters(&[
 			(
-				"fill: #000000; width: 0px",
-				"width:4px;fill:#CCCCCC;",
-				"fill:#333333;width:1px",
+				"opacity: 0; width: 0px",
+				"width:4px;opacity:1;",
+				"opacity:0.25;width:1px",
 			),
 			// a word among them steps alone
 			(

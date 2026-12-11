@@ -1,16 +1,26 @@
 //! [`Paint`]: what a shape is filled or stroked with.
 use crate::prelude::*;
-use crate::svg::Scanner;
+use crate::style::AsCssValue;
+use crate::style::CssValue;
+use crate::style::CssVariable;
+use crate::style::material::DesignTokens;
+use beet_core::prelude::*;
 use bevy::math::StableInterpolate;
 
-/// What a shape is filled or stroked with, written as css writes it.
+/// What a shape is filled or stroked with, the value of the `fill` and
+/// `stroke` properties.
 ///
-/// Colors mix in sRGB, as both SMIL and css `color-mix(in srgb, ..)` do. A
-/// variable's color is unknown until it is shown, so halfway to or from one
-/// is a [`Self::Mix`] of the two, which follows a theme as it changes.
+/// A design token ([`Self::Token`]) follows the theme in scope, so an author
+/// never spells a css variable: the sheet names each one. Colors mix in sRGB,
+/// as both SMIL and css `color-mix(in srgb, ..)` do. A token's color is
+/// unknown until it is shown, so halfway to or from one is a [`Self::Mix`] of
+/// the two, which the web writes as a `color-mix` following a live theme.
+///
+/// Its text is css's, a token written `$token:Name` as markup binds one:
 ///
 /// ```
-/// # use beet_vector::prelude::*;
+/// # use beet_ui::prelude::*;
+/// # use beet_ui::style::*;
 /// # use beet_core::prelude::*;
 /// # use bevy::math::StableInterpolate;
 /// let paint = |text| Paint::parse(text).unwrap();
@@ -18,22 +28,25 @@ use bevy::math::StableInterpolate;
 /// 	.interpolate_stable(&paint("#FFFFFF"), 0.2)
 /// 	.to_string()
 /// 	.xpect_eq("#333333");
-/// paint("var(--leaf)")
-/// 	.interpolate_stable(&paint("var(--root)"), 0.25)
+/// paint("$token:Primary")
+/// 	.interpolate_stable(&paint("$token:Secondary"), 0.25)
 /// 	.to_string()
-/// 	.xpect_eq("color-mix(in srgb, var(--leaf), var(--root) 25%)");
+/// 	.xpect_eq("color-mix(in srgb, $token:Primary, $token:Secondary 25%)");
 /// ```
 #[derive(Debug, Default, Clone, PartialEq, Reflect)]
 #[reflect(opaque)]
-#[reflect(Debug, Default, Clone, PartialEq, Interpolate)]
-#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+#[reflect(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Paint {
 	/// Nothing is painted.
 	#[default]
 	None,
 	/// One color, its text the nearest of 255 levels in each channel.
 	Color(Srgba),
-	/// The color a css variable holds where this is shown.
+	/// The color a design token resolves to where this is shown, ie
+	/// `$token:Primary`.
+	Token(Token),
+	/// The color a css variable holds where this is shown, as markup that
+	/// already spells one writes it, ie a raw svg's `fill="var(--leaf)"`.
 	Variable {
 		/// The variable's name, its leading `--` included.
 		name: SmolStr,
@@ -52,49 +65,54 @@ pub enum Paint {
 }
 
 impl Paint {
-	/// The paint `text` writes: `none`, a hex color, `rgb(..)`, `var(..)` or
-	/// `color-mix(in srgb, ..)`.
+	/// What a design token's text begins with, `$token:Primary`.
+	pub const TOKEN_PREFIX: &str = "$token:";
+
+	/// The paint `text` writes: `none`, a hex color, `rgb(..)`, a design
+	/// token `$token:Name`, `var(..)` or `color-mix(in srgb, ..)`.
 	///
 	/// # Errors
 	/// Errors naming `text` where it is none of them.
 	pub fn parse(text: &str) -> Result<Self> {
 		Self::read(text.trim()).ok_or_else(|| {
 			bevyhow!(
-				"`{text}` is no paint, ie `none`, `#006C4F`, `var(--name)` or \
-				 `color-mix(in srgb, #006C4F, var(--name) 25%)`"
+				"`{text}` is no paint, ie `none`, `#006C4F`, `$token:Primary` \
+				 or `color-mix(in srgb, #006C4F, $token:Primary 25%)`"
 			)
 		})
 	}
 
-	/// This paint with every variable replaced by the color `variable`
-	/// answers for its name, else by its fallback, and every mix of two
-	/// colors mixed, so a renderer reading no css can paint it. `None` where
-	/// a variable has neither.
+	/// This paint with every token and variable replaced by the color
+	/// `token` or `variable` answers for it, a variable's fallback where it
+	/// answers none, and every mix of two colors mixed, so a renderer
+	/// reading no css can paint it. `None` where one resolves to nothing.
 	///
 	/// ```
-	/// # use beet_vector::prelude::*;
+	/// # use beet_ui::style::*;
 	/// # use beet_core::prelude::*;
 	/// let leaf = |name: &str| (name == "--leaf").then(|| Srgba::hex("#006C4F").unwrap());
 	/// Paint::parse("color-mix(in srgb, var(--leaf), var(--root, #FFFFFF) 50%)")
 	/// 	.unwrap()
-	/// 	.resolve(&leaf)
+	/// 	.resolve(&|_| None, &leaf)
 	/// 	.unwrap()
 	/// 	.to_string()
 	/// 	.xpect_eq("#80B6A7");
-	/// Paint::parse("var(--root)").unwrap().resolve(&leaf).xpect_none();
+	/// Paint::parse("var(--root)").unwrap().resolve(&|_| None, &leaf).xpect_none();
 	/// ```
 	pub fn resolve(
 		&self,
+		token: &impl Fn(&Token) -> Option<Srgba>,
 		variable: &impl Fn(&str) -> Option<Srgba>,
 	) -> Option<Self> {
 		match self {
 			Self::None | Self::Color(_) => Some(self.clone()),
+			Self::Token(held) => token(held).map(Self::Color),
 			Self::Variable { name, fallback } => variable(name)
 				.map(Self::Color)
-				.or_else(|| fallback.as_ref()?.resolve(variable)),
+				.or_else(|| fallback.as_ref()?.resolve(token, variable)),
 			Self::Mix { from, to, share } => from
-				.resolve(variable)?
-				.interpolate_stable(&to.resolve(variable)?, **share)
+				.resolve(token, variable)?
+				.interpolate_stable(&to.resolve(token, variable)?, **share)
 				.xsome(),
 		}
 	}
@@ -105,7 +123,7 @@ impl Paint {
 	/// is left as it is.
 	///
 	/// ```
-	/// # use beet_vector::prelude::*;
+	/// # use beet_ui::style::*;
 	/// # use beet_core::prelude::*;
 	/// let leaf = |name: &str| (name == "--leaf").then(|| Srgba::hex("#006C4F").unwrap());
 	/// Paint::resolve_text("fill:var(--leaf);stroke:var(--root)", &leaf)
@@ -139,7 +157,8 @@ impl Paint {
 				})
 				.map_or(rest.len(), |(index, _)| index + 1);
 			let written = &rest[..end];
-			match Self::read(written).and_then(|paint| paint.resolve(variable))
+			match Self::read(written)
+				.and_then(|paint| paint.resolve(&|_| None, variable))
 			{
 				Some(paint) => resolved.push_str(&paint.to_string()),
 				None => resolved.push_str(written),
@@ -151,9 +170,19 @@ impl Paint {
 	}
 
 	/// The paint `text` writes, `None` where it writes none.
-	pub(crate) fn read(text: &str) -> Option<Self> {
+	pub fn read(text: &str) -> Option<Self> {
 		if text == "none" {
 			return Some(Self::None);
+		}
+		if let Some(name) = text.strip_prefix(Self::TOKEN_PREFIX) {
+			return DesignTokens::get(name)
+				.or_else(|| {
+					DesignTokens::map()
+						.values()
+						.find(|token| token.key().as_str() == name)
+				})
+				.cloned()
+				.map(Self::Token);
 		}
 		if let Some(digits) = text.strip_prefix('#') {
 			return digits
@@ -184,7 +213,7 @@ impl Paint {
 				})
 			}
 			"color-mix" => {
-				let parts = Scanner::split(inner, ',');
+				let parts = Self::split(inner);
 				let [space, from, to] = parts.as_slice() else {
 					return None;
 				};
@@ -207,20 +236,20 @@ impl Paint {
 	/// The channels of an `rgb(..)`, each of 255 or a percentage, and an
 	/// optional alpha of one or a percentage.
 	fn read_rgb(inner: &str) -> Option<Self> {
-		let mut scanner = Scanner::new(inner);
-		let mut channels = Vec::new();
-		while !scanner.is_done() {
-			let whole = if channels.len() == 3 { 1. } else { 255. };
-			let number = scanner.number()?;
-			let share = match scanner.eat('%') {
-				true => number / 100.,
-				false => number / whole,
-			};
-			channels.push(share.clamp(0., 1.));
-			scanner.skip_separator();
-			scanner.eat('/');
-			scanner.skip_space();
-		}
+		let channels = inner
+			.split(|ch: char| ch == ',' || ch == '/' || ch.is_whitespace())
+			.filter(|part| !part.is_empty())
+			.enumerate()
+			.map(|(index, part)| {
+				let whole = if index == 3 { 1. } else { 255. };
+				match part.strip_suffix('%') {
+					Some(percent) => percent.parse::<f32>().ok()? / 100.,
+					None => part.parse::<f32>().ok()? / whole,
+				}
+				.clamp(0., 1.)
+				.xsome()
+			})
+			.collect::<Option<Vec<_>>>()?;
 		match channels.as_slice() {
 			[red, green, blue] => Srgba::rgb(*red, *green, *blue),
 			[red, green, blue, alpha] => {
@@ -230,6 +259,21 @@ impl Paint {
 		}
 		.xmap(Self::Color)
 		.xsome()
+	}
+
+	/// The parts of `text` between each comma outside any brackets, trimmed.
+	fn split(text: &str) -> Vec<&str> {
+		let mut depth = 0usize;
+		text.split(|ch: char| {
+			match ch {
+				'(' => depth += 1,
+				')' => depth = depth.saturating_sub(1),
+				_ => {}
+			}
+			ch == ',' && depth == 0
+		})
+		.map(str::trim)
+		.collect()
 	}
 
 	/// Two colors mixed in sRGB, each weighed by its alpha as css does, and
@@ -252,8 +296,8 @@ impl Paint {
 	}
 }
 
-/// Two colors mix, overshooting as an ease does. Anything with a variable in
-/// it is a [`Paint::Mix`], held within its two ends since css can say no
+/// Two colors mix, overshooting as an ease does. Anything with a token or a
+/// variable in it is a [`Paint::Mix`], held within its two ends since css can say no
 /// more. Between [`Paint::None`] and a paint there is nothing, so that is
 /// the second from the start.
 impl StableInterpolate for Paint {
@@ -288,6 +332,10 @@ impl core::fmt::Display for Paint {
 		match self {
 			Self::None => f.write_str("none"),
 			Self::Color(color) => f.write_str(&color.to_hex()),
+			Self::Token(token) => match DesignTokens::name_of(token) {
+				Some(name) => write!(f, "{}{name}", Self::TOKEN_PREFIX),
+				None => write!(f, "{}{}", Self::TOKEN_PREFIX, token.key()),
+			},
 			Self::Variable {
 				name,
 				fallback: None,
@@ -307,8 +355,36 @@ impl core::fmt::Display for Paint {
 	}
 }
 
-/// A paint is its css text wherever it is stored.
-#[cfg(feature = "serde")]
+/// The css a stylesheet writes, each token the variable the sheet names it
+/// by.
+impl AsCssValue for Paint {
+	fn as_css_value(&self) -> Result<CssValue> {
+		match self {
+			Self::Token(token) => {
+				CssValue::Variable(CssVariable::from_token_key(token.key()))
+			}
+			Self::Mix { from, to, share } => CssValue::Concat(vec![
+				CssValue::expression("color-mix(in srgb, "),
+				from.as_css_value()?,
+				CssValue::expression(", "),
+				to.as_css_value()?,
+				CssValue::expression(format!(" {}%)", **share * 100.)),
+			]),
+			Self::Variable {
+				name,
+				fallback: Some(fallback),
+			} => CssValue::Concat(vec![
+				CssValue::expression(format!("var({name}, ")),
+				fallback.as_css_value()?,
+				CssValue::expression(")"),
+			]),
+			_ => CssValue::expression(self.to_string()),
+		}
+		.xok()
+	}
+}
+
+/// A paint is its text wherever it is stored.
 impl serde::Serialize for Paint {
 	fn serialize<S: serde::Serializer>(
 		&self,
@@ -318,7 +394,6 @@ impl serde::Serialize for Paint {
 	}
 }
 
-#[cfg(feature = "serde")]
 impl<'de> serde::Deserialize<'de> for Paint {
 	fn deserialize<D: serde::Deserializer<'de>>(
 		deserializer: D,
@@ -331,6 +406,9 @@ impl<'de> serde::Deserialize<'de> for Paint {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use crate::style::material::DesignTokens;
+	use crate::style::*;
+	use beet_core::prelude::*;
 	use bevy::math::StableInterpolate;
 
 	fn paint(text: &str) -> Paint { Paint::parse(text).unwrap() }
@@ -352,6 +430,8 @@ mod test {
 			"var(--leaf, var(--root, none))",
 			"color-mix(in srgb, var(--leaf), #006C4F 25%)",
 			"color-mix(in srgb, color-mix(in srgb, var(--a, #000000), var(--b) 10%), var(--c) 25%)",
+			"$token:Primary",
+			"color-mix(in srgb, $token:Primary, #006C4F 25%)",
 		] {
 			paint(text).to_string().xpect_eq(text);
 		}
@@ -387,6 +467,7 @@ mod test {
 			"color-mix(in oklch, #000, #FFF 10%)",
 			"color-mix(in srgb, #000, #FFF 110%)",
 			"url(#leaf)",
+			"$token:NoSuchToken",
 		] {
 			Paint::parse(text)
 				.unwrap_err()
@@ -418,5 +499,28 @@ mod test {
 	fn none_steps() {
 		between("none", "#006C4F", 0.).xpect_eq("#006C4F");
 		between("#006C4F", "none", 0.1).xpect_eq("none");
+	}
+
+	#[beet_core::test]
+	fn reads_a_token_by_its_key() {
+		paint("$token:org.beet.ui#primary")
+			.to_string()
+			.xpect_eq("$token:Primary");
+	}
+
+	#[beet_core::test]
+	fn resolves_a_token() {
+		let primary = |token: &Token| {
+			(token == DesignTokens::get("Primary").unwrap())
+				.then(|| Srgba::hex("#006C4F").unwrap())
+		};
+		paint("color-mix(in srgb, $token:Primary, #FFFFFF 50%)")
+			.resolve(&primary, &|_| None)
+			.unwrap()
+			.to_string()
+			.xpect_eq("#80B6A7");
+		paint("$token:Secondary")
+			.resolve(&primary, &|_| None)
+			.xpect_none();
 	}
 }

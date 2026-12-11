@@ -52,7 +52,7 @@ beet_core = { workspace = true, features = ["std", "serde","bevy_reflect_documen
 beet_av = { workspace = true, optional = true, features = ["std", "resample"] }
 beet_router = { workspace = true, features = ["json"] }
 beet_action = { workspace = true, optional = true, features = ["std", "reflect", "json"] }
-beet_ui = { workspace = true, optional = true, features = ["tui", "template", "json"] }
+beet_ui = { workspace = true, optional = true, features = ["std", "rsx", "style", "template", "scene", "tui", "json"] }
 bevy.workspace = true
 heck.workspace = true
 async-openai = { version = "0.41", optional=true, default-features=false, features=["chat-completion-types"] }

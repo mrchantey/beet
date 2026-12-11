@@ -303,10 +303,10 @@ impl Installer for OnEventDirective {
 	fn install(self, app: &mut App) { BsxDirectives::register_on(app, self); }
 }
 
-/// `bx:style="decls"` is `{InlineStyle{declarations:"decls"}}`: a one-off
-/// style rule for this element, its class derived from the declarations.
-/// `InlineStyle` lives where the style types do (`beet_ui`), so a binary
-/// without it holds the name as unregistered.
+/// `bx:style="decls"` is `{InlineStyle{declarations:"decls"}}`: the
+/// element's own declarations, stored on it and outranking every rule, as an
+/// html `style` attribute's do. `InlineStyle` lives where the style types do
+/// (`beet_ui`), so a binary without it holds the name as unregistered.
 #[derive(Debug, Default, Clone)]
 pub struct StyleDirective;
 

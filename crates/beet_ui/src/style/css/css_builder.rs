@@ -12,14 +12,19 @@ impl Plugin for CssPlugin {
 			.extend(common_props::token_map());
 		// a one-off rule a reader computed, carried through a scene body
 		app.register_type::<InlineRule>();
+		// an element's own declarations, read by the cascade above every rule
+		app.register_type::<InlineStyle>()
+			.register_type::<Declarations>();
 		// markup, and what it writes of a style: the `<Rule>` tag declares a
 		// named rule into the `RuleSet` at build time, the no-code analogue of a
-		// typed `Rule` in Rust, and `bx:style` rewrites to an `InlineStyle`, a
-		// one-off rule and its inline class, that of the `inline_class!` macro.
+		// typed `Rule` in Rust, and `bx:style` rewrites to an `InlineStyle`,
+		// its declarations authored as text.
 		#[cfg(feature = "scene")]
-		app.install_types::<beet_scene::prelude::ScenePlugin>()
-			.register_type::<DeclaredRule>()
-			.register_type::<InlineStyle>();
+		{
+			app.install_types::<beet_scene::prelude::ScenePlugin>()
+				.register_type::<DeclaredRule>();
+			Declarations::register_text();
+		}
 	}
 }
 
@@ -50,6 +55,15 @@ impl Default for CssBuilder {
 }
 
 impl CssBuilder {
+	/// The builder a page's sheet bakes with, its variables
+	/// [short](FormatVariables::short), so whatever writes css into a page
+	/// apart from its sheet names each variable as the sheet does.
+	pub fn page(minify: bool) -> Self {
+		Self::default()
+			.with_minify(minify)
+			.with_format_variables(FormatVariables::short())
+	}
+
 	/// The stylesheet of every rule in `rule_set`, its `:root` default first.
 	pub fn build(
 		&self,
@@ -269,14 +283,26 @@ impl CssBuilder {
 			}
 			CssKey::Property(prop) => prop.to_string(),
 		};
-		let value = match value {
-			CssValue::Variable(var) => {
-				Self::format_var(names, declared, var)?.as_css_value()
-			}
-			CssValue::Expression(expr) => expr.clone(),
-		};
-
+		let value = Self::format_value(names, declared, value)?;
 		format!("{}: {};", key, value).xok()
+	}
+
+	/// `value` as the sheet writes it, each variable by the name it takes.
+	fn format_value(
+		names: VariableNames,
+		declared: &mut HashMap<CssVariable, CssVariable>,
+		value: &CssValue,
+	) -> Result<String, CollisionFound> {
+		match value {
+			CssValue::Variable(var) => {
+				Self::format_var(names, declared, var)?.as_css_value().xok()
+			}
+			CssValue::Expression(expr) => expr.clone().xok(),
+			CssValue::Concat(values) => values
+				.iter()
+				.map(|value| Self::format_value(names, declared, value))
+				.collect::<Result<String, _>>(),
+		}
 	}
 
 	fn format_var(
@@ -382,7 +408,7 @@ impl FormatVariables {
 	}
 }
 
-/// The right hand side of a css declaration
+/// The left hand side of a css declaration
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CssKey {
 	/// A variable, ie `--color-primary`
@@ -394,6 +420,15 @@ pub enum CssKey {
 impl CssKey {
 	pub fn static_property(name: &'static str) -> Self {
 		Self::Property(SmolStr::new_static(name))
+	}
+
+	/// The key as a sheet writes it, a variable by the name `names` gives
+	/// its full name, else by its full name.
+	pub fn format(&self, names: &HashMap<CssVariable, CssVariable>) -> String {
+		match self {
+			CssKey::Variable(var) => names.get(var).unwrap_or(var).as_css_key(),
+			CssKey::Property(prop) => prop.to_string(),
+		}
 	}
 }
 impl From<CssVariable> for CssKey {

@@ -10,6 +10,8 @@ pub enum CssValue {
 	Variable(CssVariable),
 	/// A raw expression, ie `rgb(0,0,0)`
 	Expression(String),
+	/// Values written one after another, ie a `color-mix` of two variables.
+	Concat(Vec<CssValue>),
 }
 
 impl CssValue {
@@ -55,11 +57,34 @@ impl CssValue {
 	}
 }
 
+impl CssValue {
+	/// The value as a sheet writes it, each variable by the name `names`
+	/// gives its full name ([`CssBuilder::variable_names`]), else by its full
+	/// name.
+	pub fn format(&self, names: &HashMap<CssVariable, CssVariable>) -> String {
+		match self {
+			CssValue::Variable(var) => {
+				names.get(var).unwrap_or(var).as_css_value()
+			}
+			CssValue::Expression(expr) => expr.clone(),
+			CssValue::Concat(values) => {
+				values.iter().map(|value| value.format(names)).collect()
+			}
+		}
+	}
+}
+
 impl core::fmt::Display for CssValue {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {
 			CssValue::Variable(var) => var.as_css_value().fmt(f),
 			CssValue::Expression(expr) => expr.fmt(f),
+			CssValue::Concat(values) => {
+				for value in values {
+					value.fmt(f)?;
+				}
+				Ok(())
+			}
 		}
 	}
 }

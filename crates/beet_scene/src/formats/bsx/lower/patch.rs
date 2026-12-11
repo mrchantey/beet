@@ -76,13 +76,15 @@ impl Lowering<'_> {
 		})
 	}
 
-	/// Refuse an attribute naming no field of a struct component or resource.
+	/// Refuse an attribute naming no field of a struct component or resource,
+	/// beyond the `allowed` keys the caller lowers elsewhere.
 	///
 	/// A template forwards the attributes beyond its props, but a component
 	/// or a resource has nowhere to forward one.
 	pub fn assert_attributes_are_fields(
 		el: &BsxElement,
 		info: &TypeInfo,
+		allowed: &[&str],
 	) -> Result {
 		let TypeInfo::Struct(info) = info else {
 			return Ok(());
@@ -90,6 +92,7 @@ impl Lowering<'_> {
 		let unknown = el
 			.plain_attributes()
 			.filter(|attr| !attr.is_binding())
+			.filter(|attr| !allowed.contains(&attr.key.as_str()))
 			.filter(|attr| info.field(&attr.key).is_none())
 			.map(|attr| format!("`{}`", attr.key))
 			.collect::<Vec<_>>();

@@ -83,9 +83,10 @@ pub(crate) fn register_inline_rule(
 	Ok(())
 }
 
-/// A one-off [`Rule`] for its element: the typed twin of `InlineStyle`, what
-/// a reader declares a look it computed with, ie a Word run's direct
-/// formatting.
+/// A one-off author [`Rule`] for its element at class specificity, so a more
+/// specific rule outranks it, unlike an [`InlineStyle`] which outranks every
+/// rule: what a reader declares a look it computed with where a theme may
+/// override it, ie a Word run's direct formatting read to cascade.
 ///
 /// Its class is a hash of what it declares ([`class`](Self::class)), so equal
 /// looks share one class and one rule and unequal ones never meet. Inserting
@@ -101,8 +102,6 @@ pub(crate) fn register_inline_rule(
 )]
 #[component(on_insert = InlineRule::on_insert())]
 pub struct InlineRule {
-	/// Where the rule ranks in the cascade.
-	origin: RuleOrigin,
 	/// What the rule declares.
 	declarations: Vec<(TokenKey, TokenValue)>,
 }
@@ -120,7 +119,7 @@ impl InlineRule {
 	pub fn on_spawn(
 		declarations: impl IntoIterator<Item = (TokenKey, TokenValue)>,
 	) -> OnSpawn {
-		let inline = InlineRule::new(RuleOrigin::Author, declarations);
+		let inline = InlineRule::new(declarations);
 		let class = inline.class();
 		let rule = inline.rule();
 		OnSpawn::new(move |entity| {
@@ -128,19 +127,16 @@ impl InlineRule {
 		})
 	}
 
-	/// A one-off rule declaring `declarations` in `origin`.
+	/// A one-off rule declaring `declarations`.
 	pub fn new(
-		origin: RuleOrigin,
 		declarations: impl IntoIterator<Item = (TokenKey, TokenValue)>,
 	) -> Self {
 		Self {
-			origin,
 			declarations: declarations.into_iter().collect(),
 		}
 	}
 
-	/// The class the rule keys on, a hash of its origin and its declarations
-	/// in any order.
+	/// The class the rule keys on, a hash of its declarations in any order.
 	pub fn class(&self) -> ClassName {
 		let mut declarations = self
 			.declarations
@@ -149,8 +145,7 @@ impl InlineRule {
 			.collect::<Vec<_>>();
 		declarations.sort();
 		ClassName::from_inline_source(&format!(
-			"rule:{:?};{}",
-			self.origin,
+			"rule:{}",
 			declarations.join(";")
 		))
 	}
@@ -159,7 +154,6 @@ impl InlineRule {
 	pub fn rule(&self) -> Rule {
 		Rule::new()
 			.with_selector(Selector::Class(self.class().as_selector()))
-			.with_origin(self.origin)
 			.with_extend(self.declarations.iter().cloned())
 	}
 

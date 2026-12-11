@@ -156,6 +156,47 @@ impl PathData {
 		Some(Self(commands))
 	}
 
+	/// Every point the path names, each end and control point, whose bounds
+	/// hold the whole path, a curve never leaving its control points' hull.
+	/// An arc names its end alone, so one bulging past both ends is
+	/// undercounted.
+	///
+	/// ```
+	/// # use beet_vector::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// PathData::parse("M1 2h3v4Q0 0 1 1Z")
+	/// 	.unwrap()
+	/// 	.points()
+	/// 	.xpect_eq(vec![
+	/// 		Vec2::new(1., 2.),
+	/// 		Vec2::new(4., 2.),
+	/// 		Vec2::new(4., 6.),
+	/// 		Vec2::new(0., 0.),
+	/// 		Vec2::new(1., 1.),
+	/// 	]);
+	/// ```
+	pub fn points(&self) -> Vec<Vec2> {
+		let mut pen = Vec2::ZERO;
+		let mut points = Vec::new();
+		for command in &self.0 {
+			let named = match (command.letter, command.arguments.as_slice()) {
+				('Z', _) => Vec::new(),
+				('H', [x]) => vec![Vec2::new(*x, pen.y)],
+				('V', [y]) => vec![Vec2::new(pen.x, *y)],
+				('A', [.., x, y]) => vec![Vec2::new(*x, *y)],
+				(_, arguments) => arguments
+					.chunks_exact(2)
+					.map(|point| Vec2::new(point[0], point[1]))
+					.collect(),
+			};
+			if let Some(last) = named.last() {
+				pen = *last;
+			}
+			points.extend(named);
+		}
+		points
+	}
+
 	/// The path at `share` of the way to `other`, coordinate by coordinate,
 	/// `None` where their commands or their arcs' flags differ.
 	pub(crate) fn interpolate(&self, other: &Self, share: f32) -> Option<Self> {

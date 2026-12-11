@@ -1,18 +1,11 @@
 # beet_vector
 
-Primitives, eases, timelines and renderers for vector math. A paint, a path or a transform is a value, an ease is how one becomes another, and a timeline is every such change, whose every instant can be computed without running anything.
+Timelines, typed shapes and the svg they write. A path or a transform is a value, a timeline is every change to such values, whose every instant can be computed without running anything, and a shape is geometry styled and placed by `beet_ui`'s style system. A fraction and an ease written as bezier pieces live in `beet_core`, and a `Paint` in `beet_ui`'s style values.
 
 ## Primitives
 
-- **Paint.** A `Paint` is nothing, a color, a css variable or a mix of two, its stored form its css text. Colors mix in sRGB as css and SMIL do, and between two variables is a `color-mix`, which follows a theme.
-- **Svg values.** An `SvgValue` is an attribute as svg writes it, ie path data, a transform or a length, read once so that what lies between two of them is arithmetic. Markup has no types, so that is decided by what both read as, the table on `SvgValue`.
-
-## Eases
-
-- **Fractions.** A `Fraction` is a share of a whole, zero for none of it and one for all, ie how far through a segment a time is. It is never clamped by its type, since an eased fraction overshoots on purpose, ie `BackOut`.
-- **Ease splines.** An `EaseSpline` is an ease as cubic bezier pieces, each between two `EaseKnot`, what a format animating by keyframes can carry: a knot per key time and a bezier per interval. `EaseSpline::of_ease` fits one to a bevy `EaseFunction` and `EaseSpline::fit` to any `Curve<f32>` over the unit interval, with the fewest pieces it finds within the tolerance an `EaseFit` names. `EasePiece::of_ease` answers only where one piece says all of it.
-- **Controls.** A piece's two controls are shares of its time and of its rise, the four numbers of a `cubic-bezier`. A polynomial of degree three or less is exact with its control times at a third and two thirds, `QuadraticIn` the bezier `(1/3, 0, 2/3, 1/3)`, and one made of several is exact with a piece each, ie `CubicInOut` in two. Anything else has its times searched for, so `CircularIn` with its vertical end is one piece.
-- **Control bounds.** `ControlBounds::Unit` keeps every control value between a piece's two knots, what SMIL's `keySplines` takes, so an ease that turns around is cut at each turn. `Free` lets a piece overshoot, what css's `cubic-bezier` takes, so `BackIn` is one piece. `Straight` makes every piece a line, what css's `linear()` takes.
+- **Svg values.** An `SvgValue` is an attribute as svg writes it, ie path data, a transform, a length or a paint (`ui`), read once so that what lies between two of them is arithmetic. Markup has no types, so that is decided by what both read as, the table on `SvgValue`.
+- **Path data.** `PathData` is a path's commands each made absolute, so two drawn with the same commands morph coordinate by coordinate, and `PathData::points` every point it names, whose bounds hold it.
 
 ## Timelines
 
@@ -25,11 +18,15 @@ Primitives, eases, timelines and renderers for vector math. A paint, a path or a
 
 ## Shapes
 
-- **Typed shapes.** `ShapeView` is an `<svg>` showing the part of its plane from `min`, `size` across, and `GroupShape`, `RectShape`, `CircleShape`, `EllipseShape`, `LineShape`, `PolylineShape`, `PolygonShape`, `PathShape` and `TextShape` are the shapes within it, each a component authored under its own tag and lowered to the svg element it is most like. A `PolygonShape` whose `round` is above zero cuts each corner with a quadratic curve, never past half an edge, and is a `<path>`. Raw svg mixes with them either way, a `<rect>` in a `ShapeView` or a `CircleShape` in an `<svg>`.
-- **Shared.** Spread beside any shape, bevy's `Transform`, `Pivot`, `Fill`, `Stroke` and `Opacity`. A shape with no `Fill` is black and one with no `Stroke` has none, as in svg. A `Transform` is drawn `translate(translation + pivot) rotate(angle) scale(scale) translate(-pivot)`, Z translation and Z scale ignored, and a rotation off the Z axis is an error naming the entity.
+Shapes are the `ui` feature, a picture living in geometry, transforms and a hierarchy rather than a document's flow.
+
+- **Typed shapes.** `ShapeView` is one whole picture, an `<svg>` showing `size` of its plane, an ordinary layout box sized as a div is. `GroupShape`, `RectShape { half_size, round }`, `CircleShape { radius }`, `EllipseShape { half_size }`, `LineShape { vertices }`, `PolylineShape { vertices }`, `PolygonShape { vertices, round }`, `PathShape { data }` and `TextShape { text }` are the shapes within it, each a component authored under its own tag (`<CircleShape radius=2/>`) and lowered to the svg element it is most like. A `PolygonShape` whose `round` is above zero cuts each corner with a quadratic curve, never past half an edge, and is a `<path>`. Raw svg mixes with them either way.
+- **The origin is the pivot.** A shape is geometry about its own origin, converting to its `bevy::shape` primitive so `Bounded2d` answers its bounds, and it scales and turns about that origin, so a part growing from its tip is authored with its tip at the origin and placed by translation. A view centers on its origin, as a bevy 2D camera does, unless `min` puts its corner elsewhere.
+- **Transforms.** A shape's `Transform` is written after its placement, as css's `transform` applies after layout: `translate(placed + translation)`, then `rotate(angle) scale(scale)` where the turn is about Z, else the `matrix` of its projection, the top left 2×2 of the rotation times the scale with no perspective, so a turn about Y squashes a shape to a line at a quarter turn and mirrors it past one. Z translation and Z scale are ignored.
 - **Coordinates** are svg's, y down, a positive rotation clockwise, painted in document order.
-- **The component is the truth.** A shape requires its `Element` and its `ShapeWriter`, and every attribute it writes is an entity marked `Derived`, rewritten only where its value changes, as the shape or a shared component is inserted, changed or removed. A paint is written in `style`, since a variable is no presentation attribute's value, and text always declares `font-optical-sizing:none`.
-- **Text forms.** `Paint` and `PathData` are authored as the text css and svg write them, through their `LiteralParser` entries, so `{Fill{paint: "var(--leaf)"}}` and `<PathShape data="M0 0L1 1Z"/>` build. `Paint::resolve_text` writes every variable and mix in a text as hex, for a raster that reads no css.
+- **Styled as a div is.** A shape's looks are the style system's: `fill`, `stroke` and the rest are declared beside every other property, so rules, classes, `$token:` bindings and color schemes reach a shape as they reach a div, and `Fill`, `Stroke` and `Opacity` are typed inline styles declaring theirs in the element's `InlineStyle`. A shape declaring no fill is black and one declaring no stroke has none, as in svg. Text reads its size, font and anchor from the cascade, and a `ShapeView` resets the page's pixel spacing and never lets the engine choose an optical size, a length in it being a unit of its plane. A shape tag takes `class` and `id` as a div does, `<PolygonShape class="logo-part">`.
+- **Placed as an absolute box is** (`ShapePlacement`). Every shape is out of flow, placed against its nearest view by the insets `top`, `right`, `bottom` and `left`, a `Px` one view unit and a `Percent` of the view, and by `justify-self` and `align-self`. A placement translates the shape's untransformed bounds, so a tweened scale or spin never moves it, and a group moves as one by the union of its children's bounds. It is resolved through the cascade as the shape is written, into its `transform`, so both targets draw the same, and on the terminal, whose cascade is live, a placement under a state follows it.
+- **The component is the truth.** A shape requires its `Element` and its `ShapeWriter`, and every attribute it writes is an entity marked `Derived`, rewritten only where its value changes, as the shape, its `Transform` or what places it changes. `ShapeBounds` holds where it was last placed, for a group's bounds and an editor's selection. Its sync runs in `ShapeSyncSet`, ordered before the terminal rasterizes an svg and the live DOM patches.
 
 A downstream shape implements `SvgShape`, requires its element and `ShapeWriter::of::<Self>()`, hooks `ShapeWriter::on_change` on insert, and installs by type with `SvgShape::install_shape`.
 
@@ -39,4 +36,4 @@ A world, outside the shapes. Everything else here is a value and everything done
 
 ## Features
 
-With none the crate is `no_std` and needs only `beet_core`, shapes included. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's.
+With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's, and `ui` the shapes and paints between two attribute values, on `beet_ui`'s style. The umbrella crate's `vector` feature implies `ui`.

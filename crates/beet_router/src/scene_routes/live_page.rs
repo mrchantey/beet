@@ -605,6 +605,7 @@ mod test {
 	use beet_ui::prelude::*;
 
 	/// The path of the fixture's article, which wears both layouts.
+	#[cfg(feature = "compile")]
 	const POST: &str = "/blog/full-stack-bevy";
 
 	/// The layout fixture site's world and router.
@@ -621,9 +622,11 @@ mod test {
 	}
 
 	/// Each root a render can take, `None` the whole page.
+	#[cfg(feature = "compile")]
 	const ROOTS: [Option<&str>; 3] = [None, Some("main"), Some("content")];
 
 	/// The fixture's article at `root`, the whole page for none.
+	#[cfg(feature = "compile")]
 	fn post_at(root: Option<&str>) -> Request {
 		match root {
 			Some(root) => rooted(POST, root),
@@ -648,6 +651,7 @@ mod test {
 
 	/// The body `request` renders as `media_type` through the scope, as a
 	/// direct caller holding the live tree renders it.
+	#[cfg(feature = "compile")]
 	async fn scoped(
 		world: &mut World,
 		router: Entity,
@@ -668,6 +672,7 @@ mod test {
 
 	/// How many entities the world holds, so a released page shows as none
 	/// left behind.
+	#[cfg(feature = "compile")]
 	fn entities(world: &mut World) -> usize {
 		world.query::<Entity>().iter(world).count()
 	}

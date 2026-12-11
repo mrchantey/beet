@@ -1,14 +1,18 @@
 mod color_role;
 mod diagram;
+mod fill_stroke;
 mod geometry;
 mod layout;
 mod motion;
+mod paint;
 mod typography;
 mod visual;
 pub use color_role::*;
 pub use diagram::*;
+pub use fill_stroke::*;
 pub use geometry::*;
 pub use layout::*;
 pub use motion::*;
+pub use paint::*;
 pub use typography::*;
 pub use visual::*;

@@ -407,6 +407,8 @@ pub struct RuleSetQuery<'w, 's> {
 	// the medium each surface declares, found the same way
 	mediums: Query<'w, 's, &'static Medium>,
 	element_query: ElementQuery<'w, 's>,
+	// an element's own declarations, ranked above every rule
+	inline_styles: Query<'w, 's, &'static InlineStyle>,
 }
 
 impl RuleSetQuery<'_, '_> {
@@ -462,8 +464,11 @@ impl RuleSetQuery<'_, '_> {
 		// a transcluded entity (the target of a [`Portal`]) inherits from
 		// the holder that renders it in place, not from its `ChildOf`
 		// spawn location, so the cascade (eg the color scheme) crosses
-		// the transclusion boundary.
+		// the transclusion boundary. A surface is its page's window, the
+		// walk ending there so its `:root` is the surface's scope, never
+		// that of whatever it is spawned under, ie a server.
 		if token.is_inherited()
+			&& !self.viewports.contains(entity)
 			&& let Some(ancestor) = self.tree.visual_parent(entity)
 		{
 			self.resolve_untyped(ancestor, token, memo)
@@ -700,9 +705,10 @@ impl RuleSetQuery<'_, '_> {
 		self.follow(entity, value, memo)
 	}
 
-	/// The winning declaration of `token` among the rules matching `entity`'s
-	/// nearest element in its layers, the `:root` defaults aside, `None` when
-	/// none declares it or `entity` is under no element.
+	/// The winning declaration of `token` for `entity`'s nearest element:
+	/// its own [`InlineStyle`]'s, else that of the rules matching it in its
+	/// layers, the `:root` defaults aside, `None` when none declares it or
+	/// `entity` is under no element.
 	pub fn cascade<'a>(
 		&'a self,
 		entity: Entity,
@@ -712,10 +718,12 @@ impl RuleSetQuery<'_, '_> {
 		// fast path: once an entity's nearest element and that element's matched
 		// rules are cached, skip the `get_in_ancestors` walk and `ElementView`
 		// build entirely (the common case across an entity's ~30 properties).
-		if let Some(element) = memo.nearest_element.get(&entity)
-			&& let Some(matched) = memo.matched_rules.get(element)
+		if let Some(element) = memo.nearest_element.get(&entity).copied()
+			&& let Some(matched) = memo.matched_rules.get(&element)
 		{
-			return self.cascade_in(matched, token);
+			return self
+				.inline_declaration(element, token)
+				.or_else(|| self.cascade_in(matched, token));
 		}
 		// cold path: resolve the nearest ancestor element (handling text and
 		// fragment nodes) and the rules matching it, caching both.
@@ -750,7 +758,17 @@ impl RuleSetQuery<'_, '_> {
 				.collect();
 			memo.matched_rules.insert(el.entity, matched);
 		}
-		self.cascade_in(&memo.matched_rules[&el.entity], token)
+		self.inline_declaration(el.entity, token)
+			.or_else(|| self.cascade_in(&memo.matched_rules[&el.entity], token))
+	}
+
+	/// The declaration of `token` in `element`'s own [`InlineStyle`].
+	fn inline_declaration(
+		&self,
+		element: Entity,
+		token: &Token,
+	) -> Option<&TokenValue> {
+		self.inline_styles.get(element).ok()?.get(token)
 	}
 }
 

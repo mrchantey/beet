@@ -9,7 +9,6 @@ use crate::prelude::*;
 /// piece, and one made of several is exact with a piece each:
 ///
 /// ```
-/// # use beet_vector::prelude::*;
 /// # use beet_core::prelude::*;
 /// let spline =
 /// 	EaseSpline::of_ease(EaseFunction::CubicInOut, &EaseFit::default()).unwrap();
@@ -145,7 +144,6 @@ impl EasePiece {
 	/// is within `fit`'s tolerance of it.
 	///
 	/// ```
-	/// # use beet_vector::prelude::*;
 	/// # use beet_core::prelude::*;
 	/// let whole = |ease| EasePiece::of_ease(ease, &EaseFit::free());
 	/// whole(EaseFunction::BackOut).xpect_some();
