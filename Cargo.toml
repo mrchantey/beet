@@ -546,7 +546,7 @@ ui = ["dep:beet_ui", "net", "vector", "beet_thread?/ui"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. std-only, so it stays opt-in.
 template = ["ui", "beet_ui?/template"]
-style = ["ui", "beet_ui?/style"]
+style = ["ui", "beet_ui?/style", "beet_router?/style"]
 # Backend-agnostic keyboard input routed to the focused entity (`FocusPlugin`).
 keyboard = ["ui", "beet_ui?/keyboard"]
 tui = ["ui", "beet_ui?/tui"]

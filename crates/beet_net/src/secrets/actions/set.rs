@@ -1,7 +1,6 @@
 //! `secrets/set`: one record written, its group re-sealed.
 
 use super::DocumentParams;
-use super::name_param;
 use crate::prelude::*;
 use beet_core::prelude::*;
 
@@ -28,6 +27,9 @@ use beet_core::prelude::*;
 #[derive(Component, Reflect)]
 #[reflect(Component)]
 pub async fn SecretsSet(
+	/// The record, ie `OPENAI_API_KEY`.
+	#[param]
+	name: String,
 	document: Params<DocumentParams>,
 	/// The value. Absent and without `--from-env` or `--generate`, it is
 	/// read from stdin: a prompt without echo on a terminal, else the piped
@@ -83,7 +85,6 @@ pub async fn SecretsSet(
 	expires: Option<String>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
-	let name = name_param(&cx.input)?;
 	let handle = document.resolve(&cx.caller).await?;
 	let mut document = handle.read_or_new().await?;
 	let identity = AgeIdentityFile::require()?;
@@ -277,7 +278,7 @@ mod test {
 					--roll=manual:platform.openai.com/api-keys \
 					--expires=2027-01-05",
 				)
-				.with_param("name", "OPENAI_API_KEY"),
+				.with_capture("name", "OPENAI_API_KEY"),
 			)
 			.await
 			.unwrap()
@@ -287,7 +288,7 @@ mod test {
 			.call_str(
 				SecretsSet,
 				Request::from_cli_str("--value=cf-test --group=agents")
-					.with_param("name", "CF_API_TOKEN"),
+					.with_capture("name", "CF_API_TOKEN"),
 			)
 			.await
 			.unwrap()
@@ -317,7 +318,7 @@ mod test {
 			.call_str(
 				SecretsSet,
 				Request::from_cli_str("--value=sk-test --group=agents")
-					.with_param("name", "OPENAI_API_KEY"),
+					.with_capture("name", "OPENAI_API_KEY"),
 			)
 			.await
 			.unwrap()
@@ -337,7 +338,7 @@ mod test {
 			.call(
 				SecretsSet,
 				Request::from_cli_str("--value=x --role=admin")
-					.with_param("name", "X"),
+					.with_capture("name", "X"),
 			)
 			.await
 			.unwrap_err()
@@ -347,7 +348,7 @@ mod test {
 			.call(
 				SecretsSet,
 				Request::from_cli_str("--value=x --roll=weekly")
-					.with_param("name", "X"),
+					.with_capture("name", "X"),
 			)
 			.await
 			.unwrap_err()
@@ -357,7 +358,7 @@ mod test {
 			.call(
 				SecretsSet,
 				Request::from_cli_str("--value=x --expires=soon")
-					.with_param("name", "X"),
+					.with_capture("name", "X"),
 			)
 			.await
 			.unwrap_err()
@@ -402,7 +403,7 @@ mod test {
 				.call_str(
 					SecretsSet,
 					Request::from_cli_str(args)
-						.with_param("name", "CLOUDFLARE_API_TOKEN"),
+						.with_capture("name", "CLOUDFLARE_API_TOKEN"),
 				)
 				.await
 				.unwrap();
@@ -433,7 +434,7 @@ mod test {
 				.call_str(
 					SecretsSet,
 					Request::from_cli_str(args)
-						.with_param("name", "OPENAI_API_KEY"),
+						.with_capture("name", "OPENAI_API_KEY"),
 				)
 				.await
 				.unwrap();
@@ -490,7 +491,7 @@ mod test {
 				Request::from_cli_str(
 					"--copy=TF_STATE_PASSPHRASE --role=env_var",
 				)
-				.with_param("name", "TF_STATE_PASSPHRASE_OLD"),
+				.with_capture("name", "TF_STATE_PASSPHRASE_OLD"),
 			)
 			.await
 			.unwrap()
@@ -510,7 +511,7 @@ mod test {
 		fixture
 			.call(
 				SecretsSet,
-				Request::from_cli_str("--copy=NOPE").with_param("name", "X"),
+				Request::from_cli_str("--copy=NOPE").with_capture("name", "X"),
 			)
 			.await
 			.unwrap_err()
@@ -527,7 +528,7 @@ mod test {
 			.call_str(
 				SecretsSet,
 				Request::from_cli_str("--generate --role=env_var")
-					.with_param("name", "TF_STATE_PASSPHRASE"),
+					.with_capture("name", "TF_STATE_PASSPHRASE"),
 			)
 			.await
 			.unwrap()
@@ -551,7 +552,7 @@ mod test {
 			.call_str(
 				SecretsSet,
 				Request::from_cli_str("--generate --length=20")
-					.with_param("name", "SHORT"),
+					.with_capture("name", "SHORT"),
 			)
 			.await
 			.unwrap();
@@ -570,7 +571,7 @@ mod test {
 			.call(
 				SecretsSet,
 				Request::from_cli_str("--generate --length=8")
-					.with_param("name", "X"),
+					.with_capture("name", "X"),
 			)
 			.await
 			.unwrap_err()
@@ -580,7 +581,7 @@ mod test {
 			.call(
 				SecretsSet,
 				Request::from_cli_str("--generate --value=x")
-					.with_param("name", "X"),
+					.with_capture("name", "X"),
 			)
 			.await
 			.unwrap_err()
@@ -602,7 +603,7 @@ mod test {
 			.call_str(
 				SecretsSet,
 				Request::from_cli_str("--from-env")
-					.with_param("name", "BEET_TEST_SET_FROM_ENV"),
+					.with_capture("name", "BEET_TEST_SET_FROM_ENV"),
 			)
 			.await
 			.unwrap()
@@ -621,7 +622,7 @@ mod test {
 			.call(
 				SecretsSet,
 				Request::from_cli_str("--from-env")
-					.with_param("name", "BEET_TEST_SET_UNSET"),
+					.with_capture("name", "BEET_TEST_SET_UNSET"),
 			)
 			.await
 			.unwrap_err()

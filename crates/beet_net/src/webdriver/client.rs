@@ -362,6 +362,8 @@ impl ClientProcess {
 				LogLevel::Error => "SEVERE",
 				LogLevel::Off => "OFF",
 			}))
+			// the driver's banner and log are a log, never the answer
+			.stdout(std::io::stderr())
 			.kill_on_drop(true)
 			.spawn()?
 			.xok()
@@ -378,6 +380,8 @@ impl ClientProcess {
 				LogLevel::Error => "error",
 				LogLevel::Off => "fatal",
 			}))
+			// the driver's banner and log are a log, never the answer
+			.stdout(std::io::stderr())
 			.kill_on_drop(true)
 			.spawn()?
 			.xok()

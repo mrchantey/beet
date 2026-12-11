@@ -191,6 +191,17 @@ impl ValueReflect {
 								Self::build(&Value::Null, field_info)?,
 							)
 						}
+						// a flattened group no param set, ie one of only
+						// optional fields, builds from nothing
+						None if matches!(field_info, TypeInfo::Struct(_)) => {
+							dynamic.insert_boxed(
+								field.name(),
+								Self::build(
+									&Value::Map(default()),
+									field_info,
+								)?,
+							)
+						}
 						None => {}
 					}
 				}

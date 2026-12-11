@@ -28,7 +28,17 @@ use beet_ui::prelude::*;
 /// The severity of a render [`Diagnostic`], also the per-check configuration in
 /// [`RenderDiagnostics`]: a check set to [`Off`](Self::Off) emits nothing.
 #[derive(
-	Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect, PartialOrd, Ord,
+	Debug,
+	Default,
+	Clone,
+	Copy,
+	PartialEq,
+	Eq,
+	Hash,
+	Reflect,
+	PartialOrd,
+	Ord,
+	Serialize,
 )]
 pub enum DiagnosticSeverity {
 	/// The check is disabled and emits no diagnostic.
@@ -42,7 +52,7 @@ pub enum DiagnosticSeverity {
 
 /// Which check produced a [`Diagnostic`], so a consumer can group or re-route
 /// by kind independent of the configured [`DiagnosticSeverity`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect, Serialize)]
 pub enum DiagnosticKind {
 	/// A tag, a spread or a scene body's key resolving to no
 	/// component/resource/template/tag-resolver ([`Unregistered`]), incl a
@@ -73,6 +83,10 @@ pub enum DiagnosticKind {
 	/// An instance an edit leaves failing, its props refused by the schema as the
 	/// edit left it ([`Edit::diagnostics`](beet_core::prelude::Edit::diagnostics)).
 	FailingUse,
+	/// What the package's compile could not do and recorded on its package
+	/// record ([`CompileWarnings`](beet_core::prelude::CompileWarnings)): a
+	/// runtime declared but never built, dependency pins it could not write.
+	CompileWarning,
 	/// Two stored types naming one def id, so the binary cannot name either
 	/// in a scene body ([`DefIds`](beet_core::prelude::DefIds)). Always an
 	/// [`Error`](DiagnosticSeverity::Error), since no site can serve around it.
@@ -97,7 +111,8 @@ pub enum DiagnosticKind {
 /// since it would fail to syndicate. An edit whose source moved under it is
 /// a warning, since the edit is the user's choice and still serves, and so is
 /// an instance an edit leaves failing, which renders its refusal in its place while
-/// a rename of a field and its instances is under way.
+/// a rename of a field and its instances is under way. What a compile could
+/// not do is a warning: the package serves, short of what the warning names.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -119,6 +134,8 @@ pub struct RenderDiagnostics {
 	pub moved_edit: DiagnosticSeverity,
 	/// An instance an edit leaves failing. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub failing_use: DiagnosticSeverity,
+	/// What the package's compile could not do. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub compile_warning: DiagnosticSeverity,
 }
 
 impl Default for RenderDiagnostics {
@@ -133,6 +150,7 @@ impl Default for RenderDiagnostics {
 			doc_meta: DiagnosticSeverity::Error,
 			moved_edit: DiagnosticSeverity::Warn,
 			failing_use: DiagnosticSeverity::Warn,
+			compile_warning: DiagnosticSeverity::Warn,
 		}
 	}
 }
@@ -150,6 +168,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::DocMeta => self.doc_meta,
 			DiagnosticKind::MovedEdit => self.moved_edit,
 			DiagnosticKind::FailingUse => self.failing_use,
+			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}
 	}
@@ -159,7 +178,14 @@ impl RenderDiagnostics {
 /// resolved [`DiagnosticSeverity`], a human message, where it was written when its
 /// document's format says, and the originating route path when known (the
 /// entry-point drivers set it per route).
-#[derive(Debug, Clone, Get)]
+///
+/// Serialized as `beet check --accept=application/json` answers each one,
+/// its position the `path:line:col` a person reads:
+///
+/// ```json
+/// {"kind":"BrokenHref","severity":"Error","message":"..","position":"routes/index.md:3:5","route":"recipes"}
+/// ```
+#[derive(Debug, Clone, Get, Reflect, Serialize)]
 pub struct Diagnostic {
 	/// The check that produced this diagnostic.
 	pub kind: DiagnosticKind,
@@ -228,23 +254,23 @@ impl Diagnostic {
 	/// Log this diagnostic through the cross-platform `log` facade at the level
 	/// matching its [`DiagnosticSeverity`].
 	pub fn log(&self) {
-		let route = self
-			.route
-			.as_ref()
-			.map(|path| format!(" [{}]", path.with_leading_slash()))
-			.unwrap_or_default();
-		let message = match &self.position {
-			Some(position) => format!("{position}: {}", self.message),
-			None => self.message.clone(),
-		};
 		match self.severity {
-			DiagnosticSeverity::Error => {
-				error!("render-diagnostic{route}: {message}")
-			}
-			DiagnosticSeverity::Warn => {
-				warn!("render-diagnostic{route}: {message}")
-			}
+			DiagnosticSeverity::Error => error!("render-diagnostic {self}"),
+			DiagnosticSeverity::Warn => warn!("render-diagnostic {self}"),
 			DiagnosticSeverity::Off => {}
+		}
+	}
+}
+
+/// `[/route] path:line:col: message`, less whatever is unknown.
+impl core::fmt::Display for Diagnostic {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		if let Some(route) = &self.route {
+			write!(f, "[{}] ", route.with_leading_slash())?;
+		}
+		match &self.position {
+			Some(position) => write!(f, "{position}: {}", self.message),
+			None => write!(f, "{}", self.message),
 		}
 	}
 }

@@ -166,8 +166,8 @@ impl PackageReleaser {
 			return self.create(frozen, version).await.map(NextRelease::Space);
 		};
 		let newest_version = Self::version_of(&newest);
-		if ReleaseContent::of(&frozen.body)?
-			== ReleaseContent::of(&EntityBodyRecord::try_from(
+		if PackageContent::of(&frozen.body)?
+			== PackageContent::of(&EntityBodyRecord::try_from(
 				newest.value.clone(),
 			)?)? {
 			return match in_space {
@@ -734,48 +734,6 @@ pub enum NextRelease {
 	/// The public repo's newest release, whose content this already is, so
 	/// there is nothing to release or publish.
 	Published(StrongRef),
-}
-
-/// What two compiles of the same sources agree on: a package or release
-/// body with what records when and from which records it compiled set
-/// aside ([`Provenance`], [`SourceBranch`], each scene record's cid), and
-/// its version.
-#[derive(Debug, PartialEq)]
-struct ReleaseContent {
-	/// Every other component, the package's with its version cleared.
-	components: Vec<(DefId, AtprotoValue)>,
-	/// Each scene by its content keyed record, its metadata and heads.
-	scenes: Vec<(FwdPath, AtUri, Map, Vec<ChangeHash>)>,
-}
-
-impl ReleaseContent {
-	fn of(body: &EntityBodyRecord) -> Result<Self> {
-		let mut body = body.clone();
-		body.remove(&Provenance::DEF);
-		body.remove(&SourceBranch::DEF);
-		body.insert(&Package {
-			version: Version::IMPLICIT,
-			..body.get::<Package>()?
-		})?;
-		let scenes = body
-			.try_get::<Scenes>()?
-			.unwrap_or_default()
-			.0
-			.into_iter()
-			.map(|(path, scene)| {
-				(path, scene.record.uri, scene.meta, scene.heads)
-			})
-			.collect();
-		body.remove(&Scenes::DEF);
-		Self {
-			components: body
-				.components()
-				.map(|(nsid, value)| (nsid.clone(), value.clone()))
-				.collect(),
-			scenes,
-		}
-		.xok()
-	}
 }
 
 /// What one [`PackageReleaser::release`] or [`PackageReleaser::publish`]

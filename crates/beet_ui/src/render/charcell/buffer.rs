@@ -307,7 +307,7 @@ impl AsBuffer for Buffer {
 
 /// Exclusive end column for a row: one past its last [significant](Cell::is_significant)
 /// cell, so trailing blank padding is dropped while background fills are kept.
-fn row_render_end(cells: &[Cell], width: usize, y: usize) -> usize {
+pub(super) fn row_render_end(cells: &[Cell], width: usize, y: usize) -> usize {
 	let row = &cells[y * width..y * width + width];
 	row.iter()
 		.rposition(Cell::is_significant)

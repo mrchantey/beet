@@ -742,6 +742,32 @@ fn nested_structs() {
 		.xpect_contains("missing required param `--database`");
 }
 
+/// A flattened group of only optional fields no param sets reads as each
+/// field absent, as does one nested, rather than failing the whole read.
+#[crate::test]
+fn unset_optional_groups() {
+	#[derive(Debug, PartialEq, Reflect)]
+	struct Width {
+		cols: Option<u32>,
+	}
+	#[derive(Debug, PartialEq, Reflect)]
+	struct Render {
+		root: Option<String>,
+		#[reflect(@ParamOptions::flatten())]
+		width: Width,
+		nested: Width,
+	}
+	parse::<Render>("").unwrap().xpect_eq(Render {
+		root: None,
+		width: Width { cols: None },
+		nested: Width { cols: None },
+	});
+	parse::<Render>("--cols=80")
+		.unwrap()
+		.width
+		.xpect_eq(Width { cols: Some(80) });
+}
+
 /// A single-field newtype is transparent, alone or as a list item.
 #[crate::test]
 fn newtypes_are_transparent() {

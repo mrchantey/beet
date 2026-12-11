@@ -96,6 +96,16 @@ impl FlexBuffer {
 		)
 	}
 
+	/// The painted rows as a review compares them, trailing blank rows
+	/// trimmed.
+	pub fn view(&self) -> CharcellView {
+		CharcellView::from_cells(
+			&self.cells,
+			self.width as usize,
+			self.render_height() as usize,
+		)
+	}
+
 	/// Render to a string with ANSI styling and OSC-8 hyperlinks, trimming
 	/// trailing blank rows and per-row trailing blank padding.
 	pub fn render(&self) -> String {

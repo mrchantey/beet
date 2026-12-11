@@ -11,11 +11,12 @@ use beet_core::prelude::*;
 /// - **Refresh.** An access token inside its refresh window is refreshed
 ///   before the call, and one the PDS refuses as expired or invalid is
 ///   refreshed and the call retried. Refresh tokens are single use, so a
-///   lock keeps two calls from redeeming one, and each rotated session is
-///   written back through the [`SecretStore`] it was read from
-///   ([`SecretStore::overwrite`]): the launch's environment rolls it into
-///   the record of the document it loaded the session from, a stack's
-///   store into its parameter. A store that refuses (a session set by
+///   refresh holds the store's [`lock`](SecretStore::lock), reads the stored
+///   session again and takes one another process already rotated, and each
+///   rotated session is written back through the [`SecretStore`] it was
+///   read from ([`SecretStore::overwrite`]): this machine's per-user store,
+///   the record of the document the launch's environment loaded it from,
+///   a stack's parameter. A store that refuses (a session set by
 ///   hand in the process environment) keeps the rotation in this process
 ///   alone, warning once: its login is spent when the process ends.
 /// - **Nonces.** The PDS's DPoP nonce is kept apart from the authorization
@@ -90,16 +91,38 @@ impl AtprotoOAuth {
 		};
 		let now = (self.clock)();
 		let session = match force || !session.tokens().is_fresh(now) {
-			true => {
-				let refreshed =
-					session.refresh(&self.server_nonce, now).await?;
-				self.persist(&refreshed).await;
-				refreshed
-			}
+			true => self.refresh(session, now).await?,
 			false => session,
 		};
 		*slot = Some(session.clone());
 		session.xok()
+	}
+
+	/// Refresh `held` under the store's lock, so across processes one holder
+	/// redeems a refresh token: the stored session is read again first, and
+	/// one another holder already rotated is taken rather than redeeming
+	/// the spent token, refreshed only where it is itself stale.
+	async fn refresh(
+		&self,
+		held: AtprotoSession,
+		now: Timestamp,
+	) -> Result<AtprotoSession> {
+		let _lock = self.secret.store().lock(self.secret.secret()).await?;
+		let session = match self.read_session().await {
+			Ok(stored)
+				if stored.tokens().refresh_token()
+					!= held.tokens().refresh_token() =>
+			{
+				if stored.tokens().is_fresh(now) {
+					return stored.xok();
+				}
+				stored
+			}
+			_ => held,
+		};
+		let refreshed = session.refresh(&self.server_nonce, now).await?;
+		self.persist(&refreshed).await;
+		refreshed.xok()
 	}
 
 	/// The session the secret holds, refused when it is for another account.

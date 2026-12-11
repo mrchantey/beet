@@ -317,7 +317,9 @@ impl DefIds {
 			.sum()
 	}
 
-	/// Whether a scene can hold the type, so it is named by def id.
+	/// Whether a scene can hold the type, so it is named by def id: a
+	/// type registered without component, resource, template or lexicon
+	/// data (ie auto-registered as plain reflect) is not.
 	fn is_stored(registration: &TypeRegistration) -> bool {
 		registration.data::<ReflectComponent>().is_some()
 			|| registration.data::<ReflectResource>().is_some()

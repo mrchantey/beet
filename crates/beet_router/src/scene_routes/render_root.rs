@@ -75,6 +75,10 @@ pub struct RenderParams {
 	/// `=yaml` leads a markdown render with its root's frontmatter.
 	#[reflect(@ParamOptions::flatten())]
 	pub markdown: MarkdownParams,
+	/// The charcell targets' own params, flattened: `--cols=80` lays a
+	/// terminal or plain charcell render out at that width.
+	#[reflect(@ParamOptions::flatten())]
+	pub charcell: CharcellParams,
 }
 
 impl RenderParams {

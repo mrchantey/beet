@@ -10,8 +10,12 @@
 //!   the nearest declaration winning, as for a `BlobStore`). Providers:
 //!   [`EnvSecretStore`] (the launch's environment, read-only but for rolling
 //!   a record a document load set back into it, [`EnvSource`]) and
-//!   [`MemorySecretStore`] (writable, gone with the process) here, AWS
-//!   parameter store and a secrets document as a stack's store in `beet_infra`
+//!   [`MemorySecretStore`] (writable, gone with the process) here, this
+//!   machine's per-user store outside every checkout (`UserSecretStore`,
+//!   where a session that rotates on use lives) in `beet_net`, AWS
+//!   parameter store and a secrets document as a stack's store in
+//!   `beet_infra`. [`SecretStore::lock`] holds a secret across processes,
+//!   so a credential that rotates on use is redeemed by one holder at a time
 //! - [`StoredSecret`]: one secret a process reads, a store and its key,
 //!   landed by a declaration and named by a consumer's relation
 //! - [`SecretValue`]: a value read through the seam, opaque but for its one

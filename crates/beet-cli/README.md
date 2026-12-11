@@ -23,13 +23,17 @@ site (eg `examples/beetmania`) declares its own servers and commands in markup, 
 |------------|-------------|
 | `run-wasm` | Cargo runner for `wasm32-unknown-unknown` targets |
 | `build-wasm` | Build a wasm module and its bindings |
-| `check` | Lint a no-code site's routes |
-| `compile` | Compile a package's branch into its scene records and package record, in the package's space under its own directory's `.beet/pds/`, where a launch of it compiles too (`--branch`; the launch's `--package` selects the package store) |
+| `check` | Lint a no-code site's routes, answering its diagnostics (`path:line:col`) as a page, or a JSON list with `--accept=application/json`, exiting nonzero on an error |
+| `render/*package` | Render a package's page in one shot, no server: `--route` one page to stdout, else every public page into `--out`, as `--accept` negotiates (`text/vnd.beet.charcell` plain glyphs, `text/markdown`, `text/html`, ...), `--cols` the charcell width, `--island-fallbacks` each server island's fallback |
+| `schema/:name` | Describe a component, resource or template by short name or def id: its fields, their kinds, defaults and docs, as a page or JSON |
+| `compile` | Compile a package's branch into its scene records and package record, in the package's space under its own directory's `.beet/pds/`, where a launch of it compiles too (`--branch`; the launch's `--package` selects the package store); the package record names the git commit compiled, and the release pins are kept in `derived/dependencies.json`, committed |
 | `release` | Compile, then freeze the package record as a release at its version in the package's space, never rewritten (`--branch`) |
 | `publish` | Release, then copy the release byte for byte to the account's public repo with its scenes and blobs (`--branch`, `--as-home` for the home record, `--dry-run`) |
+| `verify` | Compile a package's branch afresh into memory and compare it with a release (`--release=<version or cid>`, `--branch`): every file, scene and component by cid, the records' times, sources and versions set aside, listing the files packaged though ignored; differences exit non-zero |
+| `diff` | What changed between two versions of a package (`--before`, `--after`, each a release by version or cid, or the store uri of another copy of the package store, `--after` the sources as they stand when absent): each file, scene and load set by path with its cid on each side, then each other component, with `--bodies` each changed scene's entities and components at the line their source writes them, with `--view` every public page of both painted as plain charcell at `--cols` and compared per route (a unified text diff and the rows restyled), and with `--png` (the `webdriver` feature) each changed route captured in a browser before and after with their delta, under `--out`; differences exit non-zero, under `--view` a changed route |
 | `edits/list`, `edits/discard` | The edits an editor kept in front of a package's sources, listed with whether each source changed under it since, and one discarded by document path, restoring what its source compiles to; both compile first as a launch does, into the entry directory's `.beet/pds/` |
 | `export-pdf` | Render a route to PDF |
-| `store-sync` | Sync one store into another, any two store uris |
+| `store-sync` | Sync one store into another, any two store uris; `projection:<package uri>` reads a compiled package as text by path (`PackageProjection`), so a mirror of it is a checkout to grep and diff |
 | `qrcode` | Write a QR code png (`qrcode` feature, off by default) |
 | `vault/*` | The age identity (`keygen`, `backup`, `restore-identity`) and any age file by path (`encrypt`, `decrypt`, `rekey`); `vault` feature |
 | `secrets/*` | The entry's secrets document (`ls`, `get`, `set`, `rm`, `rekey`, `check`, `exec`); `vault` feature, see [Secrets](https://beet.org/docs/secrets) |
@@ -40,6 +44,9 @@ cargo install --path crates/beet-cli
 
 beet run-wasm <module.wasm>               # eg the wasm test runner
 cd examples/beetmania && beet serve --server=http
+beet render examples/beetmania --route=/recipes/borscht --accept=text/vnd.beet.charcell --cols=80
+beet check examples/beetmania --accept=application/json
+beet schema Theme
 ```
 
 ## Entries

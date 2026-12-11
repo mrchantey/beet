@@ -168,6 +168,10 @@ pub enum MediaType {
 	/// `text/ansi-term`, plaintext annotated with
 	/// Ansi escape sequences for pretty terminal output
 	AnsiTerm,
+	/// `text/vnd.beet.charcell`, plain text laid out as a terminal paints
+	/// it, each row a line, with no escape sequences: the deterministic,
+	/// diffable render of a page
+	Charcell,
 	/// An unrecognized media type, which must not be an exact
 	/// match for the content type of any other variant
 	Other(SmolStr),
@@ -242,6 +246,7 @@ impl MediaType {
 	const SQL: &'static str = "application/sql";
 	const GRAPHQL: &'static str = "application/graphql";
 	const ANSI_TERM: &'static str = "text/ansi-term";
+	const CHARCELL: &'static str = "text/vnd.beet.charcell";
 
 	/// Parse a list of media types from an `Accept` header string, which may
 	/// contain multiple comma-separated media types with optional parameters.
@@ -336,6 +341,7 @@ impl MediaType {
 			val if val.contains(Self::SQL) => MediaType::Sql,
 			val if val.contains(Self::GRAPHQL) => MediaType::GraphQl,
 			val if val.contains(Self::ANSI_TERM) => MediaType::AnsiTerm,
+			val if val.contains(Self::CHARCELL) => MediaType::Charcell,
 			other => MediaType::Other(other.into()),
 		}
 	}
@@ -434,7 +440,7 @@ impl MediaType {
 	/// Returns the file extension for this media type, if known.
 	pub fn extension(&self) -> Option<&'static str> {
 		match self {
-			MediaType::Text => Some("txt"),
+			MediaType::Text | MediaType::Charcell => Some("txt"),
 			MediaType::Html => Some("html"),
 			MediaType::Css => Some("css"),
 			MediaType::Javascript => Some("js"),
@@ -586,6 +592,7 @@ impl MediaType {
 			MediaType::Sql => Self::SQL,
 			MediaType::GraphQl => Self::GRAPHQL,
 			MediaType::AnsiTerm => Self::ANSI_TERM,
+			MediaType::Charcell => Self::CHARCELL,
 			MediaType::Other(val) => val.as_str(),
 		}
 	}
@@ -668,6 +675,7 @@ impl MediaType {
 				| MediaType::Cpp
 				| MediaType::Java
 				| MediaType::AnsiTerm
+				| MediaType::Charcell
 		)
 	}
 
@@ -953,6 +961,7 @@ mod test {
 			MediaType::Protobuf,
 			MediaType::MultipartMixed,
 			MediaType::AnsiTerm,
+			MediaType::Charcell,
 		];
 		for media_type in types {
 			MediaType::from_content_type(media_type.as_str())

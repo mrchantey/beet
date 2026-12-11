@@ -12,8 +12,6 @@ mod cloudflare_access;
 // no bindings behind it: the input is declared type names and the
 // `CloudflareAccess` each action declares, so it is ungated.
 mod cloudflare_deploy_token;
-// the source tree a deploy was built from.
-mod deploy_source;
 mod deployment;
 mod infra_plugin;
 // a bucket's per-prefix retention, shared by every provider's bucket block.
@@ -54,7 +52,6 @@ pub use access_grant::*;
 pub use aws_deploy_policy::*;
 pub use cloudflare_access::*;
 pub use cloudflare_deploy_token::*;
-pub use deploy_source::*;
 pub use deployment::*;
 pub use identity_center::*;
 pub use infra_plugin::*;

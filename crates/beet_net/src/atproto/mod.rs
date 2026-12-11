@@ -70,22 +70,23 @@
 //! (its README's "Test accounts" lists it beside the test user). A live test
 //! only ever writes records it deletes again, under its own collection or
 //! publication url, so the org's own publication is never touched. Its
-//! atproto OAuth session is the example's own, `BEETMANIA_BEET_ORG_OAUTH` in
-//! the `agents` group of `examples/beetmania/secrets.toml`, made once by
-//! signing in from the example (whose entry declares the account):
+//! atproto OAuth session is the example's own, `BEETMANIA_BEET_ORG_OAUTH`,
+//! kept in this machine's per-user store (`UserSecretStore`, outside every
+//! checkout) by signing in once from the example, whose entry declares the
+//! account with `session_store="User"`:
 //!
 //! ```sh
-//! just beetmania atproto/login beetmania.beet.org | just beetmania secrets/set BEETMANIA_BEET_ORG_OAUTH --group=agents --role=env_var --note="atproto OAuth session for beetmania.beet.org, the test org" --roll="manual:beet atproto/login beetmania.beet.org"
+//! just beetmania atproto/login beetmania.beet.org
 //! ```
 //!
-//! A refresh token is single use, so there is one copy: every run that
-//! refreshes it, the example's or a live test's, rolls the rotated session
-//! back into that record (`EnvSecretStore`'s `EnvSource`), and a second copy
-//! elsewhere would be spent by the first refresh of either.
+//! A refresh token is single use, so there is one copy per machine: every
+//! run that refreshes it, the example's or a live test's, in any worktree,
+//! redeems it under the store's lock and writes the rotated session back
+//! there.
 //!
-//! A live write test reads it through `XrpcPds::test_org`, which loads that
-//! one record and answers `None` with a note naming the secret when it is
-//! absent, so a fresh checkout passes without it.
+//! A live write test reads it through `XrpcPds::test_org`, which answers
+//! `None` with a note naming the secret when it is absent, so a machine
+//! never signed in passes without it.
 mod atproto_account;
 mod atproto_plugin;
 mod blob_cache;

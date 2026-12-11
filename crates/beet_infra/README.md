@@ -70,7 +70,7 @@ What a compute runs is the release its stack's package store serves, `ServedRele
 
 A compute is authored as its block, `<LambdaBlock exec_route="serve"/>`, `<FargateBlock allow_ssh=true/>`, `<LightsailBlock bundle_id="small_3_0" allow_ssh=true/>`, and boots http, plus the ssh terminal where it allows ssh, unless its bootstrap names its servers, binding every declaration remotely. Its hostnames are `<DnsRecord authority="example.org" proxied=true stage="prod"/>` children, records in the stack's `CloudflareZone`, each published by the one stage it names (every stage where it names none), so a `dev` deploy never takes a production name and no Rust names a hostname; the render and `<LightsailRelease/>` read them through `DnsRecords`, after the block's own `DnsProvider`s.
 
-The push reports the checkout it runs from, `DeploySource`: the commit, its `git describe --always --dirty` and a digest of any uncommitted changes, or why it is unknown, since a deploy from outside a git checkout still ships. The release itself names its sources byte for byte.
+The push reports the commit the compile recorded on the package record (`SourceCommit`, its `dirty` flag marking changes the commit does not hold), warning where there is none, since a deploy from outside a git checkout still ships. The release itself names its sources byte for byte.
 
 Blocks are immutable components (reinsertion is the only mutation path). `ErasedBlock` is the data projection of any block (its label and runtime label), derived by a generic `on_insert` hook so it can never go stale, removed with its block, and one per entity: a second block type on the same entity raises a clobber error rather than silently retagging it, mirroring `beet_action`'s one-action-per-entity rule.
 

@@ -349,31 +349,111 @@ struct EntityPlan {
 	remove: Vec<SmolStr>,
 }
 
+/// A [`SceneDiff`] as a plan reads it: per entity, `None` the resources,
+/// the components to write and those to remove, `ChildOf` among them where
+/// an entity changed parent.
+#[derive(Default)]
+struct Changes {
+	/// The components to write.
+	apply: HashMap<Option<EntityKey>, HashSet<SmolStr>>,
+	/// The components to remove.
+	remove: HashMap<Option<EntityKey>, Vec<SmolStr>>,
+	/// The entities only the next scene holds, every component written.
+	added: HashSet<EntityKey>,
+	/// The entities only the scene as it stood holds.
+	removed_entities: Vec<EntityKey>,
+}
+
+impl Changes {
+	fn of(diff: &SceneDiff) -> Self {
+		let child_of = SmolStr::new(DefId::of::<ChildOf>().as_str());
+		let mut changes = Self::default();
+		for change in diff.changes() {
+			match change {
+				SceneChange::Added { entity, .. } => {
+					changes.added.insert(entity.clone());
+				}
+				SceneChange::Removed { entity, .. } => {
+					changes.removed_entities.push(entity.clone());
+				}
+				SceneChange::Moved {
+					entity,
+					parent: Some(Some(_)),
+					..
+				} => {
+					changes.write(Some(entity.clone()), child_of.clone());
+				}
+				SceneChange::Moved {
+					entity,
+					parent: Some(None),
+					..
+				} => {
+					changes
+						.remove
+						.entry(Some(entity.clone()))
+						.or_default()
+						.push(child_of.clone());
+				}
+				SceneChange::Moved { .. } => {}
+				SceneChange::ComponentAdded { entity, key, .. }
+				| SceneChange::ComponentChanged { entity, key, .. } => {
+					changes.write(entity.clone(), key.clone());
+				}
+				SceneChange::ComponentRemoved { entity, key } => {
+					changes
+						.remove
+						.entry(entity.clone())
+						.or_default()
+						.push(key.clone());
+				}
+			}
+		}
+		changes
+	}
+
+	fn write(&mut self, entity: Option<EntityKey>, key: SmolStr) {
+		self.apply.entry(entity).or_default().insert(key);
+	}
+
+	/// Whether `entity`'s component `name` is written.
+	fn applies(&self, entity: &Option<EntityKey>, name: &str) -> bool {
+		entity
+			.as_ref()
+			.is_some_and(|entity| self.added.contains(entity))
+			|| self
+				.apply
+				.get(entity)
+				.is_some_and(|names| names.contains(name))
+	}
+
+	/// The components removed from `entity`.
+	fn removed(&self, entity: &Option<EntityKey>) -> &[SmolStr] {
+		self.remove
+			.get(entity)
+			.map(Vec::as_slice)
+			.unwrap_or_default()
+	}
+}
+
 impl ScenePlan {
-	/// Diff `next` against `synced`, deserializing every changed value.
+	/// Diff `next` against `synced` ([`SceneDiff`]), deserializing every
+	/// changed value.
 	fn new(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
 		synced: &Value,
 		next: &Value,
 	) -> Result<Self> {
-		let old = SceneEntities::of(synced)?;
 		let new = SceneEntities::of(next)?;
 		// the whole-document check the walk cannot make: the world would only
 		// discover a cycle by panicking
 		new.assert_acyclic(registry, def_ids)?;
-		let (child_of, attribute_of, instance) = (
-			DefId::of::<ChildOf>(),
-			DefId::of::<AttributeOf>(),
-			DefId::of::<Instance>(),
+		let diff = SceneDiff::new(
+			&SceneBody::from_value(synced.clone())?,
+			&SceneBody::from_value(next.clone())?,
 		);
-
-		let removed = old
-			.keys()?
-			.into_iter()
-			.filter(|key| !new.contains(key))
-			.collect();
-
+		let changes = Changes::of(&diff);
+		let instance = DefId::of::<Instance>();
 		let keys = EntityKeys::new(new.keys()?);
 		let mut references = Vec::new();
 		let mut entities = Vec::new();
@@ -392,25 +472,26 @@ impl ScenePlan {
 			let components = new.components(&key).ok_or_else(|| {
 				bevyhow!("entity #{key} is not a component map")
 			})?;
-			let previous = old.components(&key);
+			let entity = Some(key.clone());
 			let mut plan = EntityPlan {
 				key: key.clone(),
-				has_parent: components.contains(child_of.as_str())
-					|| components.contains(attribute_of.as_str()),
+				has_parent: components
+					.contains(DefId::of::<ChildOf>().as_str())
+					|| components.contains(DefId::of::<AttributeOf>().as_str()),
 				apply: Vec::new(),
-				remove: Vec::new(),
+				remove: changes.removed(&entity).to_vec(),
 			};
-			for (name, value) in components.iter() {
-				if previous.and_then(|map| map.0.get(name)) == Some(value) {
-					continue;
-				}
+			for (name, value) in components
+				.iter()
+				.filter(|(name, _)| changes.applies(&entity, name))
+			{
 				rebuilds_instances |= builds(name)?;
 				let mut component =
 					deserialize_typed(registry, def_ids, &keys, name, value)
 						.map_err(|err| bevyhow!("entity #{key}: {err}"))?;
 				// an instance already built is rebuilt with its new entry
 				if name.as_str() == instance.as_str()
-					&& previous.is_some_and(|map| map.contains(name))
+					&& !changes.added.contains(&key)
 				{
 					let instance = Instance::from_reflect(component.as_ref())
 						.ok_or_else(|| {
@@ -430,13 +511,6 @@ impl ScenePlan {
 				);
 				plan.apply.push(component);
 			}
-			plan.remove.extend(
-				previous
-					.into_iter()
-					.flat_map(|map| map.0.keys())
-					.filter(|name| !components.contains(name))
-					.cloned(),
-			);
 			for name in &plan.remove {
 				rebuilds_instances |= builds(name)?;
 			}
@@ -452,14 +526,14 @@ impl ScenePlan {
 				);
 			}
 		}
-
-		let (resources, removed_resources) =
-			Self::resource_diff(registry, def_ids, &keys, synced, next)?;
+		let resources =
+			Self::resources(registry, def_ids, &keys, next, &changes)?;
+		let removed_resources = changes.removed(&None).to_vec();
 		Self {
 			rebuilds_instances,
 			instances,
 			keys,
-			removed,
+			removed: changes.removed_entities,
 			entities,
 			resources,
 			removed_resources,
@@ -467,36 +541,26 @@ impl ScenePlan {
 		.xok()
 	}
 
-	/// The resources to write and to remove.
-	fn resource_diff(
+	/// The resources `changes` writes, deserialized.
+	fn resources(
 		registry: &TypeRegistry,
 		def_ids: &DefIds,
 		keys: &EntityKeys,
-		synced: &Value,
 		next: &Value,
-	) -> Result<(Vec<Box<dyn PartialReflect>>, Vec<SmolStr>)> {
-		let resources = |scene: &Value| -> Result<Map> {
-			match scene.get(SceneEntities::RESOURCES) {
-				Some(resources) => resources.as_map()?.clone().xok(),
-				None => Map::default().xok(),
-			}
+		changes: &Changes,
+	) -> Result<Vec<Box<dyn PartialReflect>>> {
+		let Some(resources) = next.get(SceneEntities::RESOURCES) else {
+			return Ok(Vec::new());
 		};
-		let (old, new) = (resources(synced)?, resources(next)?);
-		let write = new
+		resources
+			.as_map()?
 			.iter()
-			.filter(|(name, value)| old.0.get(*name) != Some(value))
+			.filter(|(name, _)| changes.applies(&None, name))
 			.map(|(name, value)| {
 				deserialize_typed(registry, def_ids, keys, name, value)
 					.map_err(|err| bevyhow!("resource `{name}`: {err}"))
 			})
-			.collect::<Result<Vec<_>>>()?;
-		let remove = old
-			.0
-			.keys()
-			.filter(|name| !new.contains(name))
-			.cloned()
-			.collect();
-		Ok((write, remove))
+			.collect()
 	}
 
 	/// Apply the plan to the instance at `site`, through its activation's key map,

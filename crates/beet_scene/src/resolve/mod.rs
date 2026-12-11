@@ -26,6 +26,10 @@
 //! the scene no longer has what it names, and either applies again once its
 //! target returns.
 //!
+//! [`SceneDiff`] is the other direction: two bodies compared by key, every
+//! change between them, and the patches of one layer spelling those a patch
+//! can, so resolving the first body with them gives the second.
+//!
 //! A scene's resources are changed as its entities are, the target naming a
 //! component with no place, ie `main.bsx#org.beet.ui#theme` (design item
 //! 153).
@@ -34,8 +38,10 @@ use beet_core::prelude::*;
 
 mod resolve_cache;
 mod resolved_scene;
+mod scene_diff;
 mod scene_patch;
 
 pub use resolve_cache::*;
 pub use resolved_scene::*;
+pub use scene_diff::*;
 pub use scene_patch::*;

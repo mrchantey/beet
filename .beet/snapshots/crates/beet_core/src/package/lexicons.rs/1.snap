@@ -73,6 +73,13 @@
       ],
       "type": "object"
     },
+    "compileWarnings": {
+      "items": {
+        "description": "One key naming the variant, one of `UnbuiltRuntime`, `UnwrittenPins`, holding its payload.",
+        "type": "unknown"
+      },
+      "type": "array"
+    },
     "dependencies": {
       "description": "A map of string keys to `org.beet.core#dependency`.",
       "properties": {},
@@ -536,6 +543,21 @@
       ],
       "type": "object"
     },
+    "sourceCommit": {
+      "properties": {
+        "commit": {
+          "type": "string"
+        },
+        "dirty": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commit",
+        "dirty"
+      ],
+      "type": "object"
+    },
     "typeSchemas": {
       "description": "A map of string keys to strings.",
       "properties": {},
@@ -604,6 +626,10 @@
             "ref": "org.beet.core#branch",
             "type": "ref"
           },
+          "org.beet.core#compileWarnings": {
+            "ref": "org.beet.core#compileWarnings",
+            "type": "ref"
+          },
           "org.beet.core#dependencies": {
             "ref": "org.beet.core#dependencies",
             "type": "ref"
@@ -666,6 +692,10 @@
           },
           "org.beet.core#sourceBranch": {
             "ref": "org.beet.core#sourceBranch",
+            "type": "ref"
+          },
+          "org.beet.core#sourceCommit": {
+            "ref": "org.beet.core#sourceCommit",
             "type": "ref"
           },
           "org.beet.core#typeSchemas": {
@@ -696,6 +726,10 @@
             "ref": "org.beet.core#branch",
             "type": "ref"
           },
+          "org.beet.core#compileWarnings": {
+            "ref": "org.beet.core#compileWarnings",
+            "type": "ref"
+          },
           "org.beet.core#dependencies": {
             "ref": "org.beet.core#dependencies",
             "type": "ref"
@@ -758,6 +792,10 @@
           },
           "org.beet.core#sourceBranch": {
             "ref": "org.beet.core#sourceBranch",
+            "type": "ref"
+          },
+          "org.beet.core#sourceCommit": {
+            "ref": "org.beet.core#sourceCommit",
             "type": "ref"
           },
           "org.beet.core#typeSchemas": {
@@ -865,7 +903,6 @@
           }
         },
         "required": [
-          "org.beet.core#provenance",
           "org.beet.core#blobRef"
         ],
         "type": "object"

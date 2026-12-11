@@ -1,0 +1,53 @@
+  三 Ｂｅｅｔｍａｎｉａ                      Recipes     Guides     Almanac
+────────────────────────────────────────────────────────────────────────────────
+
+                  Ｔｈｅ　ｈｏｍｅ　ｏｆ　ｔｈｅ　ｈｕｍｂｌｅ
+                                    ｂｅｅｔ
+
+
+                        Ｒｅｃｉｐｅｓ，　ｇｒｏｗｉｎｇ
+                        ｇｕｉｄｅｓ　ａｎｄ　ａ　ｆｅｗ
+                    ｇｅｎｔｌｅ　ｗａｒｎｉｎｇｓ，　ｆｏｒ
+                   ｅｖｅｒｙｏｎｅ　ｗｈｏ　ｈａｓ　ｅｖｅｒ
+                      ｓｔａｉｎｅｄ　ａ　ｃｈｏｐｐｉｎｇ
+                           ｂｏａｒｄ　ｐｕｒｐｌｅ．
+
+
+                               Browse the recipes
+     Ａｒｏｕｎｄ　ｔｈｅ　ｐａｔｃｈ
+
+
+       Ｒｅｃｉｐｅｓ       Ｇｒｏｗｉｎｇ       Ｍｏｄｅｒａｔｉ
+                                                 ｏｎ
+       Roasted,             Beets are
+       pickled, blended     forgiving. The       Yes, there is
+       or souped: the       growing guide        such a thing as
+       recipes start        covers sowing,       too many beets.
+       simple and stay      thinning and         Read how not to
+       that way.            when to pull         eat too many
+                            them.                before the pink
+                                                 surprise.
+
+
+
+       Ｔｈｅ               Ｔｈｅ               Ｎｏ　ｃｏｄｅ
+       ｔａｌｌｙ           ａｌｍａｎａｃ
+                                                 This whole site
+       Keep count of        News from the        is markup files,
+       today's beets on     patch in the         served by beet.
+       the tally, on        almanac, also        See how it is
+       the web or in        published to         built.
+       your terminal.       Bluesky by
+                            @beetmania.beet.
+                            org.
+
+     Beetmania renders as a full HTML document on the web and as charcell
+     in the terminal, from the same files. Run it yourself:
+
+
+     cd examples/beetmania && beet serve --server=http
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

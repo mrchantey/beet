@@ -266,6 +266,30 @@ impl SecretStore {
 	) -> Result<Vec<SecretRef>> {
 		self.provider.delete(secrets.to_vec()).await
 	}
+
+	/// Hold `secret` against every other holder of this store, in any
+	/// process, until the answer drops: how a credential that rotates on
+	/// use is read again, redeemed and written back by one holder at a
+	/// time. A store whose writes cannot race holds nothing.
+	pub async fn lock(&self, secret: &SecretRef) -> Result<SecretLock> {
+		self.provider.lock(secret.clone()).await
+	}
+}
+
+/// A hold on one secret from [`SecretStore::lock`], released as it drops.
+pub struct SecretLock(
+	#[allow(dead_code, reason = "held for its drop")]
+	Option<Box<dyn core::any::Any + Send + Sync>>,
+);
+
+impl SecretLock {
+	/// A hold on nothing, for a store whose writes cannot race.
+	pub fn none() -> Self { Self(None) }
+
+	/// A hold kept by `hold`, released as it drops.
+	pub fn new(hold: impl 'static + Send + Sync) -> Self {
+		Self(Some(Box::new(hold)))
+	}
 }
 
 /// A secret store backend scoped to one [`SecretScope`], see
@@ -369,6 +393,13 @@ pub trait SecretStoreProvider: 'static + Send + Sync {
 		&self,
 		secrets: Vec<SecretRef>,
 	) -> SendBoxedFuture<Result<Vec<SecretRef>>>;
+
+	/// See [`SecretStore::lock`]: a hold on nothing by default, which a
+	/// store two processes write overrides.
+	fn lock(&self, secret: SecretRef) -> SendBoxedFuture<Result<SecretLock>> {
+		let _ = secret;
+		Box::pin(async { SecretLock::none().xok() })
+	}
 }
 
 /// What a store knows about one secret without handing over its value.

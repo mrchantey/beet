@@ -17,7 +17,12 @@
 //! - a **scene record** ([`SceneRecord`], keyed by its body's cid) is one
 //!   document compiled, shared by every branch and release whose document did
 //!   not change, its meta hoisted from its body ([`SceneMetaHoist`]), its
-//!   schema ([`DocumentSchema`]) from the field components among it.
+//!   schema ([`DocumentSchema`]) from the field components among it. A
+//!   compiled scene carries no time, so one commit compiles to the same
+//!   scene records on every machine; the package and release records keep
+//!   their `created` ([`Provenance`]) and name the git commit compiled
+//!   ([`SourceCommit`], marked dirty where the package's directory held
+//!   changes).
 //!
 //! A package uses another through a [`Dependency`], by address, by path or
 //! both, and names its documents through the dependency's prefix, only by a
@@ -27,7 +32,10 @@
 //! package's space where it holds a credential, `#branch` to a branch's
 //! package record, a path to the package compiled beside it. A pinned release
 //! is re-read every compile, refused naming both cids where it was rewritten,
-//! and moved only by an explicit update, while a branch, whose earlier record
+//! and moved only by an explicit update, the release pins committed beside
+//! the entry in `derived/dependencies.json` ([`PackageCompiler::PINS`]), so a
+//! fresh clone compiles against what its author's did and the compile
+//! rewrites the file only where a pin moves; a branch, whose earlier record
 //! no repo keeps, is pinned again each compile. A runtime reads every pin
 //! verified ([`PackageLoader::dependency`]), so a branch moved since the
 //! compile is refused rather than run beside what the compile read of it.
@@ -62,6 +70,9 @@
 //! and one the compile cannot expand is taken unverified. A kept edit
 //! is checked too, its failing instances diagnostics on the edit rather than a
 //! refusal, since the edit is the user's version ([`Edit::diagnostics`]).
+//! What the compile could not do without refusing (a runtime declared and
+//! never built, pins it could not write) lands on the package record as
+//! [`CompileWarnings`], which `beet check` reports.
 //!
 //! Two verbs follow a compile ([`PackageReleaser`]). *Release* freezes a
 //! package record in the package's space, so a release may stay private, at
@@ -72,12 +83,15 @@
 //! every scene and blob it names, so the copy's cid is the space's and the two
 //! agree exactly when their cids do; asked to, it also writes the account's
 //! [`HomeRecord`]. A release refuses a `#branch` dependency and a publish a
-//! dependency on a release that is not itself published.
+//! dependency on a release that is not itself published. A release is
+//! verified by compiling its commit afresh and comparing the content
+//! ([`PackageContent`]), every file, scene and component by cid with the
+//! records' own times, sources and versions set aside.
 //!
 //! [`PackageCompiler`] writes into the package's space under a source
 //! directory's `.beet/pds/`, the layout [`EmulatorPds`] keeps, so a source
 //! directory's compiled form reads exactly as a hosted one does. `beet
-//! compile`, `beet release` and `beet publish` are the verbs.
+//! compile`, `beet release`, `beet publish` and `beet verify` are the verbs.
 //!
 //! ```mermaid
 //! flowchart TD
@@ -102,6 +116,7 @@ mod derived_files;
 mod document;
 mod git_ignore;
 mod package_compiler;
+mod package_content;
 mod package_meta;
 mod package_releaser;
 mod package_resolver;
@@ -110,6 +125,7 @@ use derived_files::*;
 use document::*;
 use git_ignore::*;
 pub use package_compiler::*;
+pub use package_content::*;
 pub use package_releaser::*;
 #[cfg(all(test, feature = "bsx"))]
 pub(crate) use package_resolver::test as dependency_fixtures;

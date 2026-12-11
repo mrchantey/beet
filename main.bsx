@@ -21,7 +21,11 @@ answers `did you mean --release?` rather than building a debug module.
     cargo install --path crates/beet-cli --all-features   # then, from anywhere in the workspace:
     beet run-wasm <module.wasm>            # run a wasm test module
     beet check examples/beetmania           # lint a package's routes
+    beet render examples/beetmania --route=/recipes/borscht   # one page, rendered once
+    beet schema Theme                      # a type's fields, kinds and defaults
     beet compile examples/beetmania         # compile it into ./.beet/pds
+    beet verify examples/beetmania --release=0.1.0   # does this commit reproduce that release?
+    beet diff examples/beetmania --before=0.1.0 --bodies   # what changed since that release, by line
     beet build-runtimes examples/beetmania  # build the runtimes it declares into its runtime/
     beet edits/list examples/ui            # the edits an editor kept in front of its sources
     beet edits/discard examples/ui/scene_editor/scene.bsx   # ..and one discarded
@@ -102,9 +106,13 @@ stays, an inert tag in a lean build.
 	<BuildWasm/>
 	<BuildRuntimes/>
 	<Check/>
+	<RenderPackage/>
+	<Schema/>
 	<Compile/>
 	<Release/>
 	<Publish/>
+	<Verify/>
+	<Diff/>
 	<EditsList/>
 	<EditsDiscard/>
 	<AnalyticsReport/>

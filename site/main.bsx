@@ -342,19 +342,21 @@ graphemes refuses the run before anything is written, and `beet check site`
 flags it first.
 
 The verb writes through the accounts' atproto OAuth sessions (`BEET_ORG_OAUTH`,
-`PETE_BEET_ORG_OAUTH`, `env_var` records in the `agents` group of this entry's
-`secrets.toml`), each a session of the confidential client this site serves at
-`https://beet.org/oauth/client-metadata.json` (`<AtprotoClientRoutes/>`), whose
-key is `BEET_ORG_CLIENT_KEY` beside them and whose public half is the committed
-`atproto/client-keys.json`. Set up once, the site deployed between:
+`PETE_BEET_ORG_OAUTH`, kept in this machine's per-user store outside every
+checkout, `session_store="User"`), each a session of the confidential client
+this site serves at `https://beet.org/oauth/client-metadata.json`
+(`<AtprotoClientRoutes/>`), whose key is `BEET_ORG_CLIENT_KEY`, an `env_var`
+record in the `agents` group of this entry's `secrets.toml`, and whose public
+half is the committed `atproto/client-keys.json`. Set up once, the site
+deployed between, then each machine signs in once:
 
     just beet-site atproto/client-key beet.org | just beet-site secrets/set BEET_ORG_CLIENT_KEY --group=agents --role=env_var
     just beet-deploy --stage=prod
-    just beet-site atproto/login beet.org | just beet-site secrets/set BEET_ORG_OAUTH --group=agents --role=env_var
-    just beet-site atproto/login pete.beet.org | just beet-site secrets/set PETE_BEET_ORG_OAUTH --group=agents --role=env_var
+    just beet-site atproto/login beet.org
+    just beet-site atproto/login pete.beet.org
 
-Each refresh rolls the rotated session back into its record, so a later
-publish never signs in again, and renders
+Each refresh writes the rotated session back to the per-user store under its
+lock, so a later publish from any worktree never signs in again, and renders
 each document off its post's page with the features every binary carrying
 `atproto` has, so the `site-social` recipe needs no extra one; the deployed
 binary serves the records and the comments (`atproto`).
@@ -421,18 +423,19 @@ binary serves the records and the comments (`atproto`).
 	     block, the publication). Plain data, outside every `bx:cfg`: the
 	     served site and the deploy verbs both read them, and a build without
 	     `atproto` keeps them as inert declarations. `secret` names the
-	     `secrets.toml` record holding each account's atproto OAuth session,
-	     read only by the `social/publish` verb and made by `atproto/login`
-	     through the confidential client this site serves (`client`, its key
-	     in `BEET_ORG_CLIENT_KEY`); `pete.beet.org` reposts every
+	     secret holding each account's atproto OAuth session, kept in this
+	     machine's per-user store (`session_store="User"`), read only by the
+	     `social/publish` verb and made by `atproto/login` through the
+	     confidential client this site serves (`client`, its key in
+	     `BEET_ORG_CLIENT_KEY`); `pete.beet.org` reposts every
 	     announcement it authored. -->
 	<AtprotoAccount bx:ref="beet_org" handle="beet.org"
 		did="did:plc:vgxy56shhs3t3b2mu2avizjf" display_name="Beet"
-		secret="BEET_ORG_OAUTH"
+		secret="BEET_ORG_OAUTH" session_store="User"
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
 	<AtprotoAccount bx:ref="pete" handle="pete.beet.org"
 		did="did:plc:hnv7bd4gtxrf7iigjo22qukp" display_name="Pete Hayman"
-		secret="PETE_BEET_ORG_OAUTH" auto_repost=true
+		secret="PETE_BEET_ORG_OAUTH" session_store="User" auto_repost=true
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
 	<!-- the ssh terminal presents the host key `$entity:ssh_host_key` declares: the
 	     launch's `secrets.toml` record locally, the stack's secret store on

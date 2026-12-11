@@ -21,7 +21,9 @@
 //!
 //! [`RenderPlugin`] registers the built-in renderers: [`HtmlRenderer`],
 //! [`XmlRenderer`], [`MarkdownRenderer`], [`PlainTextRenderer`], and with
-//! their features [`AnsiTermRenderer`] (`style`) and the serialized scene of
+//! their features [`AnsiTermRenderer`] and [`CharcellRenderer`] (`style`),
+//! both laid out at the request's `--cols` ([`CharcellParams`]), and the
+//! serialized scene of
 //! [`TemplateRenderer`] (`scene`, json and postcard).
 //!
 //! # Registering a renderer
@@ -118,3 +120,5 @@ pub use markdown::*;
 mod ansi_term;
 #[cfg(feature = "style")]
 pub use ansi_term::*;
+mod charcell_renderer;
+pub use charcell_renderer::*;

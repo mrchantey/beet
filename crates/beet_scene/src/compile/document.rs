@@ -18,8 +18,8 @@ pub(super) struct CompiledDocument {
 	pub source: DocumentSource,
 	/// The scene body's blob, postcard bytes of the resolved body.
 	pub blob: Vec<u8>,
-	/// The record over that blob, scene meta and all. Its provenance is set
-	/// as it is written.
+	/// The record over that blob, scene meta and all, written as it stands:
+	/// a compiled scene carries no [`Provenance`].
 	pub record: EntityBodyRecord,
 	/// Every [`Instance`] the document makes, for the props check.
 	pub instances: Vec<BodyInstance>,
@@ -640,5 +640,44 @@ impl CompiledDocument {
 			}
 		}
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use core::any::TypeId;
+
+	#[derive(Component, Reflect, Serialize)]
+	#[reflect(Component)]
+	struct Stored;
+
+	/// Registered as plain reflect, as `bevy/reflect_auto_register`
+	/// registers a template without the data `install_types` adds.
+	#[derive(Reflect)]
+	struct PlainReflect;
+
+	/// A name resolving to a type registered without its stored data is
+	/// skipped rather than refusing the compile for its missing def id.
+	#[beet_core::test]
+	fn skips_a_type_registered_as_plain_reflect() {
+		let mut registry = TypeRegistry::default();
+		registry.register::<Stored>();
+		registry.register::<PlainReflect>();
+		let def_ids = DefIds::default();
+		// held by the name a source wrote, as a template's tag is
+		let mut resources = EntityBody::default().with_typed(&Stored).unwrap();
+		resources.insert("PlainReflect", Value::Null);
+		let body = SceneBody {
+			resources,
+			entities: default(),
+		};
+		CompiledDocument::types(&registry, &def_ids, &body)
+			.unwrap()
+			.into_iter()
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				def_ids.of(&registry, TypeId::of::<Stored>()).unwrap(),
+			]);
 	}
 }

@@ -3,15 +3,23 @@ use beet::prelude::*;
 
 /// Lints a package's routes: compiles the package and activates its entry,
 /// held inert so its servers stay down, then runs the render-diagnostics pass
-/// over every static route, printing a summary and exiting NON-ZERO if any
-/// error-level diagnostic fired.
+/// over every static route, answering every diagnostic it found and exiting
+/// NON-ZERO if any is an error.
 ///
 /// This is the no-code "type-checker": it recovers the guarantees a markup entry
-/// loses without a compiler — an unknown `<Tag/>`, a broken internal `href`, an
-/// unknown class — and gates CI on them.
+/// loses without a compiler, an unknown `<Tag/>`, a broken internal `href`, an
+/// unknown class, and gates CI on them.
+///
+/// The report is the answer, on stdout in the format the request accepts
+/// ([`DataPage`]): markdown piped, a terminal's ANSI, and with
+/// `--accept=application/json` the list of [`Diagnostic`]s, each `{ kind,
+/// severity, message, position, route }`, an empty list for a clean package.
+/// Each is logged to stderr as well, so a terminal shows them as they are
+/// found.
 ///
 /// ```sh
-/// beet check examples/beetmania   # exit 0 if clean, non-zero on an error
+/// beet check examples/beetmania                           # exit 0 if clean, non-zero on an error
+/// beet check examples/beetmania --accept=application/json # the diagnostics as data
 /// ```
 #[action(route = "check/*package")]
 #[derive(Component, Reflect)]
@@ -19,27 +27,44 @@ use beet::prelude::*;
 pub async fn Check(
 	package_params: Params<PackageParams>,
 	cx: ActionContext<RequestParts>,
-) -> Result<Response> {
+) -> Result<DataPage<Vec<Diagnostic>>> {
 	let root = package_params
 		.load(&cx.caller, &package_arg(&cx.input)?)
 		.await?;
 	let report = CheckReport::check_routes(&cx.world(), root).await?;
-
-	// surface every diagnostic loudly through the log facade, then summarize.
 	report.log();
+	// an error-level diagnostic fails the command (non-zero exit); a clean
+	// run, or warnings only, succeeds
+	let status = match report.has_errors() {
+		true => StatusCode::INTERNAL_SERVER_ERROR,
+		false => StatusCode::OK,
+	};
+	let scene = summary(&report);
+	DataPage::new(&cx.caller, scene, report.diagnostics)
+		.await?
+		.with_status(status)
+		.xok()
+}
+
+/// The report as a person reads it: a count, then each diagnostic on a line
+/// of its own.
+fn summary(report: &CheckReport) -> impl Bundle {
 	let summary = format!(
-		"checked {} routes: {} error(s), {} warning(s)\n",
+		"checked {} routes: {} error(s), {} warning(s)",
 		report.checked.len(),
 		report.error_count(),
 		report.warn_count(),
 	);
-
-	// an error-level diagnostic fails the command (non-zero exit); a clean run (or
-	// warnings only) succeeds.
-	if report.has_errors() {
-		Response::status_text(StatusCode::INTERNAL_SERVER_ERROR, summary).xok()
-	} else {
-		Response::ok_text(summary).xok()
+	let lines = report
+		.diagnostics
+		.iter()
+		.map(|diagnostic| rsx! { <li>{diagnostic.to_string()}</li> })
+		.collect::<Vec<_>>();
+	rsx! {
+		<>
+			<p>{summary}</p>
+			<ul>{lines}</ul>
+		</>
 	}
 }
 
@@ -76,6 +101,58 @@ mod test {
 			.as_str()
 			.xpect_contains("checked")
 			.xpect_contains("0 error(s)");
+	}
+
+	/// `check` of `site` answering JSON: its status and its diagnostics.
+	async fn check_json(site: &TempDir) -> (StatusCode, Value) {
+		let args = CliArgs::parse(&format!("check {}", site.path()));
+		let mut world = crate::commands::render_world();
+		let host = world.spawn((Router, children![Check])).id();
+		let response = world
+			.entity_mut(host)
+			.call::<Request, Response>(
+				Request::from_cli_args(args)
+					.with_header::<header::Accept>(vec![MediaType::Json]),
+			)
+			.await
+			.unwrap();
+		let status = response.status();
+		let json = response.text().await.unwrap();
+		(status, Value::parse_json(&json).unwrap())
+	}
+
+	/// A clean package answers an empty list as JSON, and exits 0.
+	#[beet::test]
+	async fn answers_a_clean_package_as_an_empty_list() {
+		let (status, diagnostics) =
+			check_json(&crate::commands::clean_site()).await;
+		status.is_success().xpect_true();
+		diagnostics.xpect_eq(Value::List(default()));
+	}
+
+	/// A broken internal href answers as JSON on stdout, naming where it was
+	/// written, and fails the command.
+	#[beet::test]
+	async fn answers_a_broken_href_as_json() {
+		let site = crate::commands::clean_site();
+		fs_ext::write(
+			site.path().join("routes/about.md"),
+			"+++\ntitle = \"About\"\n+++\n\n# About\n\nSee [nowhere](/nowhere).",
+		)
+		.unwrap();
+		let (status, diagnostics) = check_json(&site).await;
+		status.is_success().xpect_false();
+		let diagnostic = diagnostics.as_list().unwrap()[0].as_map().unwrap();
+		diagnostic
+			.get("kind")
+			.unwrap()
+			.xpect_eq(Value::str("BrokenHref"));
+		diagnostic
+			.get("position")
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.xpect_starts_with("routes/about.md:7:");
 	}
 
 	/// A no-code site uses the beet_ui widgets (`<Form>`/`<Header>`/`<Sidebar>`/…) as live

@@ -56,6 +56,9 @@ use core::str::FromStr;
 ///    space's branch, read through `PdsStore` and booted by the loader, with
 ///    `?pds=<store uri>` naming an emulated PDS laid out in another store. A
 ///    package is a whole store: there is no key prefix within it.
+/// 10. `projection:<package uri>`: the same package compiled, read as text
+///    by path (`PackageProjection`): its package record, each file and each
+///    scene as json. Read only, and a whole store.
 ///
 /// ## Example
 ///
@@ -143,6 +146,8 @@ pub enum StoreUri {
 	},
 	/// A package on a PDS, a whole store with no key prefix.
 	Atproto(PackageUri),
+	/// A package on a PDS read as text by path, read only, a whole store.
+	Projection(PackageUri),
 }
 
 impl Default for StoreUri {
@@ -158,11 +163,17 @@ const INDEXED_DB_SCHEME: &str = "indexed-db";
 const R2_SCHEME: &str = "r2";
 const HTTP_SCHEME: &str = "http";
 const HTTPS_SCHEME: &str = "https";
+/// The prefix of a projection, before the package uri it projects.
+const PROJECTION_PREFIX: &str = "projection:";
 
 impl StoreUri {
 	/// Parse a store uri, erroring with the supported list on an unknown kind.
 	pub fn parse(value: &str) -> Result<Self> {
 		let value = value.trim();
+		// before the scoped kinds, since `projection:at://` holds one
+		if let Some(package) = value.strip_prefix(PROJECTION_PREFIX) {
+			return PackageUri::parse(package)?.xmap(Self::Projection).xok();
+		}
 		// before the scoped kinds, since `at://` reads as one
 		if PackageUri::is_package_uri(value) {
 			return PackageUri::parse(value)?.xmap(Self::Atproto).xok();
@@ -214,7 +225,8 @@ impl StoreUri {
 				indexed-db://<db>[/<path_prefix>] (wasm), \
 				r2://<binding>[/<path_prefix>] (cloudflare worker), \
 				http://<host>[/<path_prefix>], https://.., http:<path_prefix>, \
-				sqlite:<path>, at://<did>/<name>, at:space/<did>/<type>/<name>"
+				sqlite:<path>, at://<did>/<name>, at:space/<did>/<type>/<name>, \
+				projection:<package uri>"
 			),
 		}
 		.xok()
@@ -348,7 +360,9 @@ impl StoreUri {
 			| Self::R2 { name, .. } => Some(name.as_str()),
 			Self::Http { origin, .. } => origin.as_deref(),
 			Self::Sqlite { path } => Some(path.as_str()),
-			Self::Atproto(package) => Some(package.name.as_str()),
+			Self::Atproto(package) | Self::Projection(package) => {
+				Some(package.name.as_str())
+			}
 		}
 	}
 
@@ -366,9 +380,10 @@ impl StoreUri {
 			| Self::R2 { path_prefix, .. }
 			| Self::Http { path_prefix, .. } => path_prefix.as_deref(),
 			// a table, a database file or a package is a whole store
-			Self::Dynamo { .. } | Self::Sqlite { .. } | Self::Atproto(_) => {
-				None
-			}
+			Self::Dynamo { .. }
+			| Self::Sqlite { .. }
+			| Self::Atproto(_)
+			| Self::Projection(_) => None,
 		}
 	}
 
@@ -386,7 +401,8 @@ impl StoreUri {
 			Self::Fs { .. }
 			| Self::Dynamo { .. }
 			| Self::Sqlite { .. }
-			| Self::Atproto(_) => None,
+			| Self::Atproto(_)
+			| Self::Projection(_) => None,
 		}
 	}
 
@@ -402,7 +418,9 @@ impl StoreUri {
 	pub fn is_remote(&self) -> bool {
 		match self {
 			Self::Http { .. } => true,
-			Self::Atproto(package) => package.pds.is_none(),
+			Self::Atproto(package) | Self::Projection(package) => {
+				package.pds.is_none()
+			}
 			_ => false,
 		}
 	}
@@ -486,9 +504,10 @@ impl StoreUri {
 				origin: origin.clone(),
 				path_prefix: nest(path_prefix),
 			},
-			Self::Dynamo { .. } | Self::Sqlite { .. } | Self::Atproto(_) => {
-				self.clone()
-			}
+			Self::Dynamo { .. }
+			| Self::Sqlite { .. }
+			| Self::Atproto(_)
+			| Self::Projection(_) => self.clone(),
 		}
 	}
 
@@ -515,6 +534,9 @@ impl StoreUri {
 				path: under_dir(path),
 			},
 			Self::Atproto(package) => Self::Atproto(package.rooted_at(dir)),
+			Self::Projection(package) => {
+				Self::Projection(package.rooted_at(dir))
+			}
 			other => other.clone(),
 		}
 	}
@@ -635,6 +657,9 @@ impl fmt::Display for StoreUri {
 			},
 			Self::Sqlite { path } => write!(f, "sqlite:{path}"),
 			Self::Atproto(package) => write!(f, "{package}"),
+			Self::Projection(package) => {
+				write!(f, "{PROJECTION_PREFIX}{package}")
+			}
 		}
 	}
 }

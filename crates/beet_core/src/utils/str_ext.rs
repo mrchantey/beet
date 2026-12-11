@@ -66,3 +66,21 @@ pub fn closest<'a>(
 		.min_by_key(|(distance, _)| *distance)
 		.map(|(_, candidate)| candidate)
 }
+
+/// A doc comment as reflection holds it, ie `" One line.\n Two."`, as its
+/// author wrote it: the one space each `///` line keeps after the slashes
+/// removed, and the whole trimmed, so a markdown render reads it as prose.
+///
+/// ```rust
+/// # use beet_core::prelude::*;
+/// str_ext::doc_comment(" A theme.\n\n Its `color`\n   indented.\n")
+/// 	.xpect_eq("A theme.\n\nIts `color`\n  indented.");
+/// ```
+pub fn doc_comment(docs: &str) -> alloc::string::String {
+	docs.lines()
+		.map(|line| line.strip_prefix(' ').unwrap_or(line))
+		.collect::<Vec<_>>()
+		.join("\n")
+		.trim()
+		.into()
+}

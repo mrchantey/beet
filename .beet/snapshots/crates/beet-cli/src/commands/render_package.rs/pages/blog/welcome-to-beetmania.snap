@@ -1,0 +1,24 @@
+  三 Ｂｅｅｔｍａｎｉａ                      Recipes     Guides     Almanac
+────────────────────────────────────────────────────────────────────────────────
+
+     Ｗｅｌｃｏｍｅ　ｔｏ　Ｂｅｅｔｍａｎｉａ
+
+     BEETMANIA · 11 JUNE 2026
+
+     Ｗｅｌｃｏｍｅ　ｔｏ　Ｂｅｅｔｍａｎｉａ
+
+     The first post, served straight from
+     routes/blog/3-welcome-to-beetmania.md. There will be recipes, there
+     will be growing tips, and there will be the occasional reminder that
+     enough beets is a number.
+
+     The almanac falls out of the file tree for free: this page lives under
+     blog/, so the sidebar grows a blog branch, and its slug drops the
+     number its filename sorts by, so the route is
+     /blog/welcome-to-beetmania.
+
+     Reply on Bluesky
+
+
+────────────────────────────────────────────────────────────────────────────────
+                       © Beetmania 2026                     v0.0.1 | stage=dev

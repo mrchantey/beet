@@ -92,6 +92,85 @@ pub async fn Publish(
 	format!("{compiled}\n{released}{published}").xok()
 }
 
+/// Compiles a package's branch afresh, into a space in memory, and compares
+/// it with a release of it in the package's space ([`PackageContent`]): each
+/// file and scene whose cid differs, and each component, names what the
+/// sources no longer reproduce. A compile records no time in a scene, so a
+/// commit reproduces its release on any machine; the package and release
+/// records' own times, sources and versions are set aside. `--release` is a
+/// version or the release record's cid. The files the release holds though
+/// the package's ignore rules leave them out (a runtime's build, what a
+/// derivation made) are listed too, since a checkout of the commit lacks
+/// them. Differences exit non-zero:
+///
+/// ```sh
+/// beet verify site --release=0.1.4
+/// beet verify examples/beetmania --release=bafyrei..
+/// ```
+#[action(route = "verify/*package")]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
+pub async fn Verify(
+	/// The release compared, its version or its record's cid.
+	#[param]
+	release: String,
+	/// The branch compiled, `main` when absent.
+	#[param]
+	branch: Option<BranchName>,
+	cx: ActionContext<RequestParts>,
+) -> Result<Response> {
+	let entry = FwdPath::new(crate::commands::package_arg(&cx.input)?)?;
+	let source = cx.world().with(PackageStore::get).await?;
+	let run = CompileRun::in_memory(&cx, source, &entry, branch).await?;
+	let compiled = run.compile().await?;
+	let name = compiled.package.name.clone();
+	let fresh = run.package_record(&compiled).await?;
+	let released = CompileRun::release_of(
+		&PackageLoader::local_pds(&run.root).package_space(name.as_str())?,
+		&name,
+		&release,
+	)
+	.await?;
+	let differences = PackageContent::of(&EntityBodyRecord::try_from(
+		released.value.clone(),
+	)?)?
+	.differences(&PackageContent::of(&EntityBodyRecord::try_from(
+		fresh.value,
+	)?)?);
+
+	// the verdict, each difference, then what a checkout lacks
+	let mut lines = vec![match differences.is_empty() {
+		true => {
+			format!("{} reproduces {}", compiled.package.name, released.uri)
+		}
+		false => format!(
+			"{} does not reproduce {}: {} difference(s)",
+			compiled.package.name,
+			released.uri,
+			differences.len()
+		),
+	}];
+	lines.extend(
+		differences
+			.iter()
+			.map(|difference| format!("- {difference}")),
+	);
+	if !compiled.ignored.is_empty() {
+		lines.push(
+			"packaged though ignored, so a checkout of the commit lacks them:"
+				.into(),
+		);
+		lines.extend(compiled.ignored.iter().map(|path| format!("- {path}")));
+	}
+	let status = match differences.is_empty() {
+		true => StatusCode::OK,
+		false => StatusCode::INTERNAL_SERVER_ERROR,
+	};
+	Response::ok_text(lines.join("\n") + "\n")
+		.with_status(status)
+		.xok()
+}
+
 /// One package the verbs over a compiled form act on: its entry resolved
 /// in the package store, its own directory, the `.beet/pds/` there that a
 /// launch of it compiles into too, held as its one writer, and a compiler of
@@ -130,24 +209,48 @@ impl CompileRun {
 		branch: Option<BranchName>,
 		dry_run: bool,
 	) -> Result<Self> {
-		let (source, parsers, registration) = cx
+		Self::with_pds(cx, path, branch, |root| {
+			let pds = PackageLoader::writable_pds(root)?;
+			match dry_run {
+				true => pds.dry(),
+				false => pds,
+			}
+			.xok()
+		})
+		.await
+	}
+
+	/// The package whose entry `path` names, compiled into the [`Pds`]
+	/// `pds` answers for the package's directory.
+	pub(crate) async fn with_pds(
+		cx: &ActionContext<RequestParts>,
+		path: &FwdPath,
+		branch: Option<BranchName>,
+		pds: impl FnOnce(&BlobStore) -> Result<Pds>,
+	) -> Result<Self> {
+		let source = cx.world().with(PackageStore::get).await?;
+		Self::with_source(cx, source, path, branch, pds).await
+	}
+
+	/// The package whose entry `path` names in `source`, another copy of the
+	/// sources than the package store's, compiled into the [`Pds`] `pds`
+	/// answers for the package's directory.
+	pub(crate) async fn with_source(
+		cx: &ActionContext<RequestParts>,
+		source: BlobStore,
+		path: &FwdPath,
+		branch: Option<BranchName>,
+		pds: impl FnOnce(&BlobStore) -> Result<Pds>,
+	) -> Result<Self> {
+		let (parsers, registration) = cx
 			.world()
-			.with(|world: &mut World| -> Result<_> {
-				(
-					PackageStore::get(world)?,
-					DocParsers::of(world),
-					CrateRegistration::primary(world),
-				)
-					.xok()
+			.with(|world: &mut World| {
+				(DocParsers::of(world), CrateRegistration::primary(world))
 			})
-			.await?;
+			.await;
 		let entry = PackageCompiler::entry_in(&parsers, &source, path).await?;
 		let (root, entry) = PackageCompiler::package_root(&source, &entry);
-		let pds = PackageLoader::writable_pds(&root)?;
-		let pds = match dry_run {
-			true => pds.dry(),
-			false => pds,
-		};
+		let pds = pds(&root)?;
 		let compiler = PackageCompiler::new(parsers, pds.clone())
 			.with_directory(PdsDirectory::network_or_offline())
 			.with_registration(registration);
@@ -164,9 +267,67 @@ impl CompileRun {
 		.xok()
 	}
 
+	/// The package whose entry `path` names in `source`, compiled afresh
+	/// into a space in memory, so nothing of the package's own is reused.
+	pub(crate) async fn in_memory(
+		cx: &ActionContext<RequestParts>,
+		source: BlobStore,
+		path: &FwdPath,
+		branch: Option<BranchName>,
+	) -> Result<Self> {
+		Self::with_source(cx, source, path, branch, |_| {
+			EmulatorPds::new(
+				Did::parse(PackageLoader::LOCAL_DID)?,
+				BlobStore::temp(),
+			)
+			.xmap(Pds::new)
+			.xok()
+		})
+		.await
+	}
+
 	/// Compile the package.
 	pub(crate) async fn compile(&self) -> Result<CompileReport> {
 		self.compiler.compile(&self.root, &self.entry).await
+	}
+
+	/// The package record `compiled` wrote, read back from its space.
+	pub(crate) async fn package_record(
+		&self,
+		compiled: &CompileReport,
+	) -> Result<RecordEntry> {
+		self.pds
+			.package_space(compiled.package.name.as_str())?
+			.get_record(
+				&PackageRecord::COLLECTION,
+				compiled.package_record.uri.rkey(),
+			)
+			.await?
+			.ok_or_else(|| bevyhow!("the compile wrote no package record"))
+	}
+
+	/// The release of `package` in `space` that `release` names, a version
+	/// or the record's cid.
+	pub(crate) async fn release_of(
+		space: &Pds,
+		package: &PackageName,
+		release: &str,
+	) -> Result<RecordEntry> {
+		let releases = space.list_records(&ReleaseRecord::COLLECTION).await?;
+		let found = match Cid::parse(release) {
+			Ok(cid) => releases.into_iter().find(|entry| entry.cid == cid),
+			Err(_) => {
+				let rkey = Rkey::parse(&format!("{package}:{release}"))?;
+				releases.into_iter().find(|entry| entry.uri.rkey() == &rkey)
+			}
+		};
+		found.ok_or_else(|| {
+			bevyhow!(
+				"{} holds no release `{release}` of `{package}`: `beet \
+				 release` makes one",
+				space.describe()
+			)
+		})
 	}
 
 	/// A releaser over its compiled form, reading other accounts as a
@@ -178,26 +339,40 @@ impl CompileRun {
 }
 
 #[cfg(test)]
-mod test {
+pub(crate) mod test {
 	use super::*;
 
-	/// A world serving the three verbs over a clean copy of the site, and
-	/// the host to call them on.
-	fn site_world() -> (World, Entity, TempDir) {
-		let mut world = crate::commands::render_world();
+	/// A world serving the verbs over a clean copy of the site, and the
+	/// host to call them on.
+	pub(crate) fn site_world() -> (World, Entity, TempDir) {
 		let site = crate::commands::clean_site();
-		world.spawn((
-			BlobStore::new(FsStore::new(AbsPath::new(site.path()).unwrap())),
-			PackageStore,
-		));
-		let host = world
-			.spawn((Router, children![Compile, Release, Publish]))
-			.id();
+		let (world, host) = package_world(site.path());
 		(world, host, site)
 	}
 
-	/// Run `args` on `host`, answering the text.
-	async fn run(world: &mut World, host: Entity, args: &str) -> String {
+	/// A world whose package store is the directory `dir`, and the host
+	/// serving the package verbs on it.
+	pub(crate) fn package_world(dir: &AbsPath) -> (World, Entity) {
+		let mut world = crate::commands::render_world();
+		world.spawn((BlobStore::new(FsStore::new(dir.clone())), PackageStore));
+		let host = world
+			.spawn((Router, children![
+				Compile,
+				Release,
+				Publish,
+				Verify,
+				crate::commands::Diff
+			]))
+			.id();
+		(world, host)
+	}
+
+	/// Run `args` on `host`, answering the response.
+	pub(crate) async fn call(
+		world: &mut World,
+		host: Entity,
+		args: &str,
+	) -> Response {
 		world
 			.entity_mut(host)
 			.call::<Request, Response>(
@@ -206,8 +381,15 @@ mod test {
 			)
 			.await
 			.unwrap()
-			.unwrap_str()
-			.await
+	}
+
+	/// Run `args` on `host`, answering the text of a success.
+	pub(crate) async fn run(
+		world: &mut World,
+		host: Entity,
+		args: &str,
+	) -> String {
+		call(world, host, args).await.unwrap_str().await
 	}
 
 	/// The verb compiles a package into the package store's PDS, and a
@@ -249,5 +431,51 @@ mod test {
 			.xpect_contains("created")
 			.xnot()
 			.xpect_contains("updated");
+	}
+
+	/// `verify` passes an unchanged release, listing the build it packages
+	/// though the package ignores it, then fails a one byte change naming
+	/// the file and scene it moved.
+	#[beet::test]
+	async fn verifies_a_release() {
+		let (mut world, host, site) = site_world();
+		let path = |path: &str| site.path().join(path);
+		let main = fs_ext::read_to_string(path("main.bsx")).unwrap();
+		fs_ext::write(
+			path("main.bsx"),
+			format!(
+				r#"<Package name="clean" version="0.1.0"><Runtime name="web" platform="browser"/></Package>
+<PackageIgnore paths={{["runtime/"]}}/>
+{main}"#
+			),
+		)
+		.unwrap();
+		fs_ext::write(path("runtime/web/browser/main.wasm"), "module").unwrap();
+		fs_ext::write(path("runtime/web/browser/main.js"), "export default 1")
+			.unwrap();
+		run(&mut world, host, "release .")
+			.await
+			.xpect_contains("clean:0.1.0");
+		run(&mut world, host, "verify . --release=0.1.0")
+			.await
+			.xpect_contains("clean reproduces")
+			.xpect_contains("- runtime/web/browser/main.wasm");
+
+		fs_ext::write(
+			path("routes/about.md"),
+			"+++\ntitle = \"About\"\n+++\n\n# Abouts",
+		)
+		.unwrap();
+		let response = call(&mut world, host, "verify . --release=0.1.0").await;
+		response
+			.status()
+			.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+		response
+			.text()
+			.await
+			.unwrap()
+			.xpect_contains("does not reproduce")
+			.xpect_contains("- file routes/about.md: ")
+			.xpect_contains("- scene routes/about.md: ");
 	}
 }

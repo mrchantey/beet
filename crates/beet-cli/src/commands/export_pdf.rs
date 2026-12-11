@@ -10,7 +10,7 @@ use beet::prelude::*;
 ///
 /// Builds and validates the package, boots its declared `HttpServer` on an
 /// ephemeral port, then prints each public page
-/// ([`ActionNode::is_public_page`], the sitemap's rule). `--width`/`--height` set the page size (in
+/// ([`RouteTree::public_pages`], the sitemap's rule). `--width`/`--height` set the page size (in
 /// `--unit`s: `mm` default, or `px`), `--zoom` scales the content, `--page-ranges`
 /// limits each route's pages (ie `--page-ranges=1` for a single page),
 /// `--include`/`--exclude` glob-filter the routes, and `--search-params` rides every
@@ -122,7 +122,11 @@ pub async fn ExportPdf(
 	let is_prod = BootstrapConfig::get().is_prod();
 	let paths = cx
 		.world()
-		.with(move |world: &mut World| public_pages(world, root, is_prod))
+		.with(move |world: &mut World| -> Result<_> {
+			RouteTree::of(world, root)?
+				.public_pages(world, is_prod)
+				.xok()
+		})
 		.await?
 		.into_iter()
 		.filter(|path| filter.passes(path.as_str()))
@@ -131,59 +135,17 @@ pub async fn ExportPdf(
 		bevybail!("no pages matched, nothing to export");
 	}
 
-	// what the entry's own load would have called for the site: the nearest
-	// `CallOnReady` at or above the router serving it, else the root.
-	let host = cx
-		.world()
-		.with(move |world: &mut World| -> Result<Entity> {
-			let router = world
-				.run_system_cached_with::<_, Result<Entity>, _, _>(
-					find_router,
-					root,
-				)??;
-			world
-				.with_state::<AncestorQuery<&CallOnReady>, _>(|armed| {
-					armed.get_entity(router)
-				})
-				.unwrap_or(root)
-				.xok()
-		})
-		.await?;
-
-	// boot the entry's declared http server on an ephemeral port so the headless
-	// browser fetches real, asset-resolved pages. the boot parks on the server's
-	// `Running` keep-alive, so launch it fire-and-forget (driven by the runtime loop)
-	// and wait for the bound port.
-	cx.world()
-		.run_async_local(move |world| async move {
-			CallOnReady::call(
-				world.entity(host),
-				Request::from_cli_str("--server=http --port=0"),
-			)
-			.await?;
-			Ok(())
-		})
-		.await;
-	let port = super::wait_for_port().await?;
-
+	let server = PackageServer::boot(&cx.world(), root).await?;
 	// the query rides every request verbatim, eg `?color-scheme=dark`.
 	let query = search_params
 		.as_deref()
 		.filter(|search| !search.is_empty())
 		.map(|search| format!("?{search}"))
 		.unwrap_or_default();
-	let base = format!("http://127.0.0.1:{port}");
-	let pages = export_pages(&paths, &base, &query, viewport, &options).await?;
-
-	// stop the servers: removing a parked `Running` fires its teardown observer,
-	// which drops the listener. Servers are child entities under the root.
-	cx.world()
-		.with(move |world: &mut World| {
-			world
-				.entity_mut(root)
-				.remove_recursive::<Children, Running<Response>>();
-		})
-		.await;
+	let pages =
+		export_pages(&paths, &server.url, &query, viewport, &options).await;
+	server.stop().await;
+	let pages = pages?;
 
 	// `--separate` writes one file per route to a dir; the default merges into one
 	// file (which needs the `pdf` feature), named for the package.
@@ -203,28 +165,6 @@ pub async fn ExportPdf(
 		write_concat(pages, &output).await?
 	};
 	Response::ok_text(format!("exported {count} pages to {output}\n")).xok()
-}
-
-/// The paths of the public pages under `root`, in route-tree order: the
-/// pages a sitemap lists and dispatch serves in a process of this stage
-/// ([`ActionNode::is_public_page`]).
-fn public_pages(
-	world: &World,
-	root: Entity,
-	is_prod: bool,
-) -> Result<Vec<FwdPath>> {
-	RouteTree::of(world, root)?
-		.flatten_nodes()
-		.into_iter()
-		.filter(|node| {
-			node.is_public_page(
-				world.entity(node.entity).get::<RouteMeta>(),
-				is_prod,
-			)
-		})
-		.map(|node| node.path.annotated_path().clone())
-		.collect::<Vec<_>>()
-		.xok()
 }
 
 /// Drives one headless browser session over `paths`, returning each route paired

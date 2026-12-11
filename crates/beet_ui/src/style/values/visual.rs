@@ -169,6 +169,33 @@ impl VisualStyle {
 	}
 
 	/// Whether this style would emit no escape codes.
+	/// What a terminal paints of this style in words, ie
+	/// `fg #9C1F4A bold`, `plain` where it paints nothing.
+	pub fn summary(&self) -> String {
+		let hex = |color: &Color| color.to_srgba().to_hex();
+		[
+			self.foreground.map(|color| format!("fg {}", hex(&color))),
+			self.background.map(|color| format!("bg {}", hex(&color))),
+			self.font_weight.is_bold().then(|| "bold".into()),
+			(self.font_style == FontStyle::Italic).then(|| "italic".into()),
+			self.decoration_line.underline.then(|| "underline".into()),
+			self.decoration_line.overline.then(|| "overline".into()),
+			self.decoration_line
+				.line_through
+				.then(|| "line-through".into()),
+			(self.blink != BlinkStyle::None).then(|| "blink".into()),
+			(self.visibility == Visibility::Hidden).then(|| "hidden".into()),
+		]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<String>>()
+		.join(" ")
+		.xmap(|summary| match summary.is_empty() {
+			true => "plain".into(),
+			false => summary,
+		})
+	}
+
 	pub fn is_plain(&self) -> bool {
 		self.foreground.is_none()
 			&& self.background.is_none()

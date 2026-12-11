@@ -25,6 +25,8 @@
 //!   (requires `json`; reads need a transport, wasm's fetch or `ureq`/`reqwest`)
 //! - [`StoreFork`]: a local store forked off an upstream one, the fork a
 //!   process keeps of a package store it reads but does not own
+//! - [`PackageProjection`]: a compiled package read as text, by path,
+//!   read-only (requires `json` and `postcard`)
 //!
 //! ## The package store
 //!
@@ -83,6 +85,13 @@ pub use own_package_query::*;
 pub use package_files::*;
 pub use package_store::*;
 
+// a compiled package read as text, by path, for an agent and a review: its
+// records json, its scene bodies postcard.
+#[cfg(all(feature = "json", feature = "postcard"))]
+mod package_projection;
+#[cfg(all(feature = "json", feature = "postcard"))]
+pub use package_projection::*;
+
 // the tables a package keeps its runtime rows and its users' records in,
 // each designated on its declaration and resolved relative to the entity that
 // asks.
@@ -117,6 +126,10 @@ mod document_store;
 mod derivation;
 #[cfg(feature = "std")]
 mod store_ref;
+// the git checkout a source directory is in, natively: the commit a compile
+// records.
+#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+pub mod git_ext;
 // the uri -> concrete component seam every store construction goes through.
 #[cfg(feature = "std")]
 mod store_provider;

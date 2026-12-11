@@ -1191,6 +1191,7 @@ dependencies = [
  "image",
  "lopdf",
  "qrcode",
+ "serde",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

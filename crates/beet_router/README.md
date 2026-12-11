@@ -189,11 +189,12 @@ From rust both are closures, `<ServerIsland name="visits" content={|| rsx!{ <Vis
 
 It is never a route of its own. Its address is its page's path under a reserved prefix, then its name: `/_server-islands/blog/ecs-router/comments`, the home page's `/_server-islands/visits`. One `<ServerIslands/>` at the router root, beside `<Sitemap/>`, answers every island: it builds the addressed page as its own route does and renders the island alone. A glob with no `PageRoute`, so no listing ever walks it.
 
-One declaration, three renders, chosen by the caller of `LivePage::prepare` and never by a param:
+One declaration, four renders, chosen by the caller of `LivePage::prepare` and never by a param:
 
 - **Placeholder.** The http page handler's html: a `<beet-island name="<name>">` custom element around the fallback (so it sits inside a paragraph as well as a block) carrying the island's [fixi](https://github.com/bigskysoftware/fixi) attributes, and the page ending with the island script once. fixi fetches the island with `Accept: text/html` as it binds the placeholder, and the swap lands only when the response's `beet-island` header names it. The content never builds, so nothing live is cached with the page. A page carrying an island under a router with no `<ServerIslands/>` fails here.
 - **Island.** The island route's answer: the island built inside its page's request context, so a widget in it reads the page as a layout widget does, its async content awaited, led by a `<style>` of the rules its own subtree selects so a swap is styled on a process that never built it. Content any part of which failed to build (a `TemplateError`, a failed read included) answers an error, so the placeholder keeps its fallback rather than swapping in an empty island.
 - **Inline.** Every other render, a live surface, a scoped render or any non-html response, builds every island in place like any other content.
+- **Fallback.** A render whose request carries the `IslandFallbacks` extension, which no transport can carry: each island's fallback built in place and its content never, so an offline render (`beet render --island-fallbacks`) reads no live source.
 
 The island route's response carries the island's own `CacheHeaders`, `no-store` when it has none, never the page's or the router's. Island content carrying a `<script>`, which a swap leaves inert, two islands sharing a name on one page, and an island nested in another are errors.
 

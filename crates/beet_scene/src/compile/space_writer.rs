@@ -16,12 +16,18 @@ pub struct CompileReport {
 	pub branch_record: StrongRef,
 	/// The package record as it stands.
 	pub package_record: StrongRef,
+	/// The commit the sources were compiled from, where git answered.
+	pub source_commit: Option<SourceCommit>,
 	/// The records created or rewritten.
 	pub written: Vec<StrongRef>,
 	/// The records already holding what this compile would write.
 	pub unchanged: Vec<StrongRef>,
 	/// The blobs uploaded.
 	pub uploaded: Vec<Cid>,
+	/// The files packaged though the package's ignore rules leave them out,
+	/// a declared runtime's build and what a derivation made: what a
+	/// checkout of the commit does not hold.
+	pub ignored: Vec<FwdPath>,
 	/// Each path dependency's own compile.
 	pub dependencies: Vec<CompileReport>,
 }
@@ -101,10 +107,9 @@ impl SpaceWriter {
 	}
 
 	/// The scene record of `document`, written with its body's blob where no
-	/// record holds that content yet; one that does keeps the time it was
-	/// first compiled. A scene is keyed by its content, so one another compile
-	/// wrote between this one's read and its write is this scene, and
-	/// unchanged rather than a conflict.
+	/// record holds that content yet. A scene is keyed by its content and
+	/// carries no time, so one another compile wrote between this one's read
+	/// and its write is this scene, and unchanged rather than a conflict.
 	pub async fn write_scene(
 		&mut self,
 		document: &CompiledDocument,
@@ -116,11 +121,26 @@ impl SpaceWriter {
 		}
 		self.upload(Bytes::from(document.blob.clone()), blob.mime_type)
 			.await?;
-		match self.write::<SceneRecord>(document.record.clone()).await {
+		let value = AtprotoValue::from(
+			SceneRecord::accept(document.record.clone())?.into_body(),
+		);
+		match self
+			.space
+			.put_record_if(
+				&SceneRecord::COLLECTION,
+				Rkeyed::new(rkey.clone(), value),
+				Precondition::Absent,
+			)
+			.await
+		{
+			Ok(written) => {
+				self.written.push(written.clone());
+				written.xok()
+			}
 			Err(err) if RecordConflict::of(&err).is_some() => {
 				self.existing_scene(&rkey).await?.ok_or(err)
 			}
-			written => written,
+			Err(err) => Err(err),
 		}
 	}
 
@@ -143,7 +163,8 @@ impl SpaceWriter {
 
 	/// Write `body` as a `T` at the rkey it derives, its [`Provenance`] the
 	/// one already there where a record is, so a body whose content did not
-	/// move is the same record, and left alone.
+	/// move is the same record, and left alone: the package record's
+	/// `created` is its first compile's.
 	pub async fn write<T: EntityCollection>(
 		&mut self,
 		mut body: EntityBodyRecord,
@@ -193,6 +214,8 @@ impl SpaceWriter {
 		branch: BranchName,
 		branch_record: StrongRef,
 		package_record: StrongRef,
+		source_commit: Option<SourceCommit>,
+		ignored: Vec<FwdPath>,
 		dependencies: Vec<CompileReport>,
 	) -> CompileReport {
 		CompileReport {
@@ -200,9 +223,11 @@ impl SpaceWriter {
 			branch,
 			branch_record,
 			package_record,
+			source_commit,
 			written: self.written,
 			unchanged: self.unchanged,
 			uploaded: self.uploaded,
+			ignored,
 			dependencies,
 		}
 	}

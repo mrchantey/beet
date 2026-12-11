@@ -27,6 +27,13 @@ impl SecretRef {
 			label: label.into(),
 		}
 	}
+
+	/// The secret labelled `label`, in a const.
+	pub const fn new_static(label: &'static str) -> Self {
+		Self {
+			label: SmolStr::new_static(label),
+		}
+	}
 }
 
 impl fmt::Display for SecretRef {

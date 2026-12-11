@@ -1007,4 +1007,77 @@ pub(crate) mod test {
 			.await
 			.unwrap();
 	}
+
+	/// The version of Bob's widgets `account`'s `todos` links.
+	async fn pinned_version(account: &Account) -> String {
+		account
+			.package_record("todos")
+			.await
+			.body()
+			.get::<Dependencies>()
+			.unwrap()
+			.0[&PackageName::parse("widgets").unwrap()]
+			.resolved
+			.clone()
+			.unwrap()
+			.version
+			.to_string()
+	}
+
+	/// The pins are committed beside the entry, so a clone compiling into a
+	/// fresh space links the release the commit linked though a newer one
+	/// matches, and `--update` resolves again, rewriting them.
+	#[beet_core::test]
+	async fn a_clone_links_the_committed_pin() {
+		let (alice, bob) = (Account::alice(), Account::bob());
+		publish_widgets(&bob, "1.0.0").await;
+		alice
+			.write(&[(
+				"todos/main.bsx",
+				&todos(
+					r#"<Dependency package="@bob.test/widgets@1"/>"#,
+					"<p/>",
+				),
+			)])
+			.await
+			.compile("todos/main.bsx", &directory(&[&alice, &bob]))
+			.await
+			.unwrap();
+		let pins = async |account: &Account| {
+			account
+				.source
+				.get(&fwd_path!("todos/derived/dependencies.json"))
+				.await
+				.unwrap()
+				.to_vec()
+				.xmap(String::from_utf8)
+				.unwrap()
+		};
+		pins(&alice).await.xpect_contains("widgets:1.0.0");
+
+		// the same sources over a fresh repo, once Bob released again
+		publish_widgets(&bob, "1.1.0").await;
+		let clone = Account {
+			source: alice.source.clone(),
+			..Account::alice()
+		};
+		let directory = directory(&[&clone, &bob]);
+		clone
+			.compile("todos/main.bsx", &directory)
+			.await
+			.unwrap()
+			.package_record
+			.uri
+			.to_string()
+			.xpect_contains("todos:main");
+		pinned_version(&clone).await.xpect_eq("1.0.0");
+		clone
+			.compiler(&directory)
+			.with_update(true)
+			.compile(&clone.source, &fwd_path!("todos/main.bsx"))
+			.await
+			.unwrap();
+		pinned_version(&clone).await.xpect_eq("1.1.0");
+		pins(&clone).await.xpect_contains("widgets:1.1.0");
+	}
 }
