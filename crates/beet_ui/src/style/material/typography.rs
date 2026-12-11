@@ -1,8 +1,8 @@
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use crate::style::*;
-use crate::style::FontWeight;
 
 
 // ── Typeface ref tokens ───────────────────────────────────────────────────────

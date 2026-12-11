@@ -9,6 +9,7 @@
 use crate::prelude::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
+use bevy::prelude::*;
 // `AnimationPlayer`/`AnimationTransitions` ride in on the bevy prelude glob above;
 // `RepeatAnimation` does not, so it is named explicitly (as `PlayAnimation` does).
 use bevy::animation::RepeatAnimation;

@@ -103,21 +103,22 @@ mod color_scheme;
 mod css;
 mod elements;
 pub mod material;
-pub(crate) mod properties;
+pub mod properties;
 mod resolve_styles;
 mod style_plugin;
 mod style_query;
 #[cfg(all(feature = "syntax_highlighting", not(target_arch = "wasm32")))]
 pub mod syntax;
 mod typed_inline;
+mod values;
 pub use animate::*;
 #[cfg(feature = "scene")]
 pub use bsx_style::*;
 pub(crate) use color_scheme::*;
 pub use css::*;
 pub(crate) use elements::*;
-pub use properties::*;
 pub use resolve_styles::*;
 pub use style_plugin::*;
 pub use style_query::*;
 pub use typed_inline::*;
+pub use values::*;

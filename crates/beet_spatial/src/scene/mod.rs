@@ -6,6 +6,7 @@ mod character_drive;
 pub use character_drive::*;
 mod templates;
 use beet_core::prelude::*;
+use bevy::prelude::*;
 pub use templates::*;
 
 /// Registers the render templates, the [`CharacterDrive`] body and its

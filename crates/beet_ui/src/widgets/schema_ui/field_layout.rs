@@ -107,9 +107,15 @@ fn hinted(hint: Option<String>, field: Snippet) -> Snippet {
 /// The field-plus-help column: tight, so the help sits against its control.
 fn hint_column() -> impl Bundle {
 	inline_class![
-		(style::DisplayProp, style::Display::Flex),
-		(style::FlexDirectionProp, style::Direction::Vertical),
-		(style::AlignItemsProp, style::AlignItems::Stretch),
+		(style::properties::DisplayProp, style::Display::Flex),
+		(
+			style::properties::FlexDirectionProp,
+			style::Direction::Vertical
+		),
+		(
+			style::properties::AlignItemsProp,
+			style::AlignItems::Stretch
+		),
 	]
 }
 
@@ -118,11 +124,11 @@ fn hint_column() -> impl Bundle {
 fn hint_style() -> impl Bundle {
 	inline_class![
 		Declaration::token(
-			style::ForegroundColor,
+			style::properties::ForegroundColor,
 			style::material::colors::OnSurfaceVariant
 		),
 		Declaration::token(
-			style::FontSize,
+			style::properties::FontSize,
 			style::material::typography::FontSizeBodySmall
 		),
 	]
@@ -162,22 +168,22 @@ pub(super) fn group<M>(
 /// A group's box: as narrow as its container allows, since a fieldset is
 /// min-content wide by default, which overflows a narrow screen.
 fn group_style() -> impl Bundle {
-	inline_class![(style::MinWidth, style::Length::Rem(0.))]
+	inline_class![(style::properties::MinWidth, style::Length::Rem(0.))]
 }
 
 /// A group's legend reads as a label, at body size and the heading's weight.
 fn group_title_style() -> impl Bundle {
 	inline_class![
 		Declaration::token(
-			style::FontSize,
+			style::properties::FontSize,
 			style::material::typography::FontSizeBodyLarge
 		),
 		Declaration::token(
-			style::LineHeight,
+			style::properties::LineHeight,
 			style::material::typography::LineHeightBodyLarge
 		),
 		Declaration::token(
-			style::FontWeightProp,
+			style::properties::FontWeightProp,
 			style::material::typography::WeightMedium
 		),
 	]
@@ -198,10 +204,10 @@ pub(in crate::widgets) fn empty_note(text: impl Into<String>) -> Snippet {
 fn empty_note_style() -> impl Bundle {
 	inline_class![
 		Declaration::token(
-			style::ForegroundColor,
+			style::properties::ForegroundColor,
 			style::material::colors::OnSurfaceVariant
 		),
-		(style::FontStyleProp, style::FontStyle::Italic),
+		(style::properties::FontStyleProp, style::FontStyle::Italic),
 	]
 }
 

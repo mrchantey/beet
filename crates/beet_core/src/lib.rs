@@ -262,7 +262,36 @@ pub mod prelude {
 	#[cfg(all(target_arch = "wasm32", feature = "std"))]
 	pub use crate::js_runtime;
 
-	pub use bevy::prelude::*;
+	// bevy's headless preludes, not `bevy::prelude`, whose render, text and
+	// ui items (`Display`, `AlignItems`, `BackgroundColor`, `FontSize`, ..)
+	// arrive whenever any crate enables those bevy features, colliding with
+	// beet's own style types; a crate drawing with bevy's renderer imports
+	// `bevy::prelude::*` itself.
+	pub use bevy::app::prelude::*;
+	#[cfg(feature = "bevy_asset")]
+	pub use bevy::asset::prelude::*;
+	#[cfg(feature = "bevy_color")]
+	pub use bevy::color::prelude::*;
+	#[cfg(feature = "bevy_curve")]
+	pub use bevy::curve::prelude::*;
+	pub use bevy::ecs::prelude::*;
+	pub use bevy::input::prelude::*;
+	#[cfg(feature = "std")]
+	pub use bevy::log::prelude::*;
+	pub use bevy::math::prelude::*;
+	pub use bevy::platform::prelude::*;
+	pub use bevy::prelude::Deref;
+	pub use bevy::prelude::DerefMut;
+	pub use bevy::prelude::MinimalPlugins;
+	pub use bevy::reflect::prelude::*;
+	pub use bevy::shape::prelude::*;
+	pub use bevy::time::prelude::*;
+	pub use bevy::transform::prelude::*;
+	pub use bevy::utils::prelude::*;
+	#[cfg(feature = "bevy_window")]
+	pub use bevy::window::prelude::*;
+	#[cfg(feature = "bevy_world_serialization")]
+	pub use bevy::world_serialization::prelude::*;
 	// no_std-capable integer-power helpers (`.squared()`/`.cubed()`); the
 	// `ops` module (cross-platform `sin`/`cos`/…) already arrives via
 	// `bevy::prelude`.

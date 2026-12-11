@@ -133,10 +133,10 @@ mod test {
 			.world_mut()
 			.global_mut()
 			.get_or_init::<RuleSet>()
-			.extend_rules(vec![
-				Rule::class("form")
-					.with_value(style::OverflowYProp, Overflow::Scroll),
-			]);
+			.extend_rules(vec![Rule::class("form").with_value(
+				style::properties::OverflowYProp,
+				Overflow::Scroll,
+			)]);
 		host.spawn_content(rsx! {
 			<div class="form">
 				{(0..count)

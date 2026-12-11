@@ -994,9 +994,7 @@ impl BlobProvider for S3Store {
 					.await?;
 					().xok()
 				}
-				false => {
-					Err(BlobStore::not_found(&key))
-				}
+				false => Err(BlobStore::not_found(&key)),
 			}
 		})
 	}

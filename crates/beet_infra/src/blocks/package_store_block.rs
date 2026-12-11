@@ -135,7 +135,9 @@ impl PackageStoreDecl {
 				StackQuery,
 				AncestorQuery<&WranglerDev>,
 			), _>(
-				move |caller, (access, entities, stacks, wrangler_dev)| -> Result<_> {
+				move |caller,
+				      (access, entities, stacks, wrangler_dev)|
+				      -> Result<_> {
 					let Ok(access) = access.get(entity) else {
 						return Ok(None);
 					};

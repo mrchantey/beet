@@ -8,14 +8,13 @@
 //! the global rule set at build and emitted into the page by the `<Stylesheet>` in
 //! its `<head>`.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
 use crate::style::material::*;
 use beet_core::prelude::*;
 // `Display`/`Overflow` also live in bevy's prelude (glob'd via `beet_core` under the
 // render stack); pin them to the style tokens used below, as in `scrollbar.rs`/`elements.rs`.
-use crate::style::Display;
-use crate::style::Overflow;
 
 /// Emits the `#beet-console` panel and the `<script>` that wraps `console.*` to
 /// append a styled line per call (see `render_console.js`). The panel is the
@@ -78,15 +77,15 @@ pub(crate) fn console_rules() -> Vec<Rule> {
 fn console_panel() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CONSOLE_PANEL))
-		.with_token(style::FontFamilyProp, typography::TypefaceMono).unwrap()
-		.with_token(style::BackgroundColor, colors::SurfaceContainer).unwrap()
-		.with_token(style::ForegroundColor, colors::OnSurface).unwrap()
+		.with_token(style::properties::FontFamilyProp, typography::TypefaceMono).unwrap()
+		.with_token(style::properties::BackgroundColor, colors::SurfaceContainer).unwrap()
+		.with_token(style::properties::ForegroundColor, colors::OnSurface).unwrap()
 		.with_token(ShapeProps, geometry::ShapeSmall).unwrap()
-		.with_value(style::FontSize, Length::Rem(0.85))
-		.with_value(style::LineHeight, Length::Rem(1.5))
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
-		.with_value(style::MaxHeight, Length::ViewportHeight(70.))
-		.with_value(style::OverflowYProp, Overflow::Auto)
+		.with_value(style::properties::FontSize, Length::Rem(0.85))
+		.with_value(style::properties::LineHeight, Length::Rem(1.5))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
+		.with_value(style::properties::MaxHeight, Length::ViewportHeight(70.))
+		.with_value(style::properties::OverflowYProp, Overflow::Auto)
 		.with_canonical(WhiteSpace::PreWrap)
 		.with_canonical(WordBreak::BreakWord)
 }
@@ -117,7 +116,7 @@ fn console_info() -> Rule {
 fn console_level(class: ClassName, color: impl Into<Token>) -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(class))
-		.with_token(style::ForegroundColor, color).unwrap()
+		.with_token(style::properties::ForegroundColor, color).unwrap()
 }
 
 #[cfg(test)]

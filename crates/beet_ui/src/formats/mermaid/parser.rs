@@ -67,7 +67,7 @@ impl Installer for MermaidParser {
 #[cfg(all(test, feature = "markdown"))]
 pub(super) mod test {
 	use super::*;
-	use crate::style::DiagramRenderProp;
+	use crate::style::properties::DiagramRenderProp;
 
 	const FLOWCHART: &str = "```mermaid\ngraph LR; A[Start] --> B[End]\n```";
 

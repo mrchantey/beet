@@ -54,7 +54,10 @@ impl R2LocalStore {
 		Url::split_path(Self::API)
 			.into_iter()
 			.chain(["r2".into(), "buckets".into()])
-			.fold(origin.clone().with_path(Vec::new()).with_rooted(true), Url::push)
+			.fold(
+				origin.clone().with_path(Vec::new()).with_rooted(true),
+				Url::push,
+			)
 	}
 
 	/// The url of this bucket's objects.
@@ -101,9 +104,10 @@ impl R2LocalStore {
 				.json::<Envelope<Vec<ExplorerObject>>>()
 				.await?;
 			for object in page.result.unwrap_or_default() {
-				let key = object.key.strip_prefix(&prefix).ok_or_else(|| {
-					bevyhow!("listed `{}` outside `{prefix}`", object.key)
-				})?;
+				let key =
+					object.key.strip_prefix(&prefix).ok_or_else(|| {
+						bevyhow!("listed `{}` outside `{prefix}`", object.key)
+					})?;
 				objects.push((FwdPath::new(key)?, object.stat()));
 			}
 			cursor = page.result_info.and_then(|info| info.cursor);
@@ -248,7 +252,12 @@ impl BlobProvider for R2LocalStore {
 	fn insert(&self, path: &FwdPath, body: Bytes) -> SendBoxedFuture<Result> {
 		let url = self.object_url(path);
 		Box::pin(async move {
-			Request::put(url).with_body(body).send().await?.into_result().await?;
+			Request::put(url)
+				.with_body(body)
+				.send()
+				.await?
+				.into_result()
+				.await?;
 			Ok(())
 		})
 	}

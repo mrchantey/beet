@@ -215,13 +215,19 @@ fn toggle_mute(
 /// The bar: a horizontal row of controls, gapped, above the composer.
 fn bar_style() -> OnSpawn {
 	inline_class![
-		(style::DisplayProp, style::Display::Flex),
-		(style::FlexDirectionProp, style::Direction::Horizontal),
-		(style::ColumnGapProp, style::Length::Rem(1.)),
+		(style::properties::DisplayProp, style::Display::Flex),
+		(
+			style::properties::FlexDirectionProp,
+			style::Direction::Horizontal
+		),
+		(style::properties::ColumnGapProp, style::Length::Rem(1.)),
 	]
 }
 
 /// A meter: dim, beside the toggles.
 fn meter_style() -> OnSpawn {
-	inline_class![Declaration::token(style::ForegroundColor, colors::Outline),]
+	inline_class![Declaration::token(
+		style::properties::ForegroundColor,
+		colors::Outline
+	),]
 }

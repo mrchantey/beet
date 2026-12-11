@@ -11,7 +11,7 @@ pub(crate) fn token_map() -> CssTokenMap {
 		.with_extend(layout::token_map())
 		.with_extend(motion::token_map())
 		.with_extend(position::token_map())
-		.with_extend(svg::looks_token_map())
+		.with_extend(svg::token_map())
 		.with_extend(text::token_map())
 		.with_extend(typography::token_map())
 		.with_extend(visual::token_map())

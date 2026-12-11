@@ -1,11 +1,11 @@
 use beet_core::prelude::*;
 use beet_ui::prelude::*;
-use beet_ui::style::BackgroundColor;
 use beet_ui::style::FontWeight;
-use beet_ui::style::FontWeightProp;
-use beet_ui::style::ForegroundColor;
 use beet_ui::style::TextAlign;
-use beet_ui::style::TextAlignProp;
+use beet_ui::style::properties::BackgroundColor;
+use beet_ui::style::properties::FontWeightProp;
+use beet_ui::style::properties::ForegroundColor;
+use beet_ui::style::properties::TextAlignProp;
 
 fn main() {
 	App::new()

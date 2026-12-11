@@ -1,5 +1,6 @@
 //! Button classes and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use crate::style::*;
@@ -46,8 +47,8 @@ pub fn button_base() -> Rule {
 		.with_selector(Selector::tag("button").merge_any(Selector::class(BTN)))
 		.with_token(TypographyProps,typography::LabelLarge).unwrap()
 		.with_token(ShapeProps,geometry::ShapeSmall).unwrap()
-		.with_value(style::Padding, button_padding())
-		.with_value(style::CursorProp, Cursor::Pointer)
+		.with_value(style::properties::Padding, button_padding())
+		.with_value(style::properties::CursorProp, Cursor::Pointer)
 		.with_canonical(DecorationLine::DEFAULT)
 }
 
@@ -66,9 +67,9 @@ fn button_contained(
 ) -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(class))
-		.with_token(style::BackgroundColor, color).unwrap()
-		.with_token(style::ForegroundColor, on_color).unwrap()
-		.with_token(style::ElevationProp, elevation).unwrap()
+		.with_token(style::properties::BackgroundColor, color).unwrap()
+		.with_token(style::properties::ForegroundColor, on_color).unwrap()
+		.with_token(style::properties::ElevationProp, elevation).unwrap()
 }
 
 /// Filled button - the primary action button with high emphasis.
@@ -82,10 +83,10 @@ pub fn button_filled() -> Rule {
 pub fn button_outlined() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(BTN_OUTLINED))
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
-		.with_token(style::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::OutlineWidth,geometry::OutlineWidthThin).unwrap()
-		.with_token(style::ElevationProp,geometry::Elevation0).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation0).unwrap()
 }
 
 /// Text button - lowest emphasis, no container, regular surface-foreground text
@@ -93,7 +94,7 @@ pub fn button_outlined() -> Rule {
 pub fn button_text() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(BTN_TEXT))
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 }
 
 /// Focused button - a primary-colored outline, the button's half of the focus
@@ -109,8 +110,8 @@ pub fn button_focus() -> Rule {
 			Selector::tag("button").merge_any(Selector::class(BTN)),
 			Selector::state(ElementState::Focused),
 		]))
-		.with_token(style::BorderColorProp,colors::Primary).unwrap()
-		.with_token(style::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Primary).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// Tonal button - medium emphasis with secondary container color.
@@ -144,7 +145,7 @@ pub fn button_icon() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(BTN_ICON))
 		.with_token(ShapeProps,geometry::ShapeFull).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(0.4)))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(0.4)))
 }
 
 /// A container-less icon button (text or outlined) draws its glyph in
@@ -156,5 +157,5 @@ pub fn button_icon_standard() -> Rule {
 	};
 	Rule::new()
 		.with_selector(icon(BTN_TEXT).merge_any(icon(BTN_OUTLINED)))
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 }

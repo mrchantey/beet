@@ -1,12 +1,11 @@
 #![cfg_attr(rustfmt, rustfmt_skip)]
 //! The diagram classes and the rules that style them, colocated with the
 //! passes that emit them.
+use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style;
 // explicit imports shadow the bevy_ui twins `beet_core::prelude` re-exports
 // under `bevy_default`
-use crate::style::Display;
-use crate::style::Overflow;
 use beet_core::prelude::*;
 use crate::style::material::*;
 use crate::style::*;
@@ -43,19 +42,19 @@ pub(crate) fn diagram_rules() -> Vec<Rule> {
 /// the web and by resolved hex on a terminal.
 pub(crate) fn diagram_paint_defaults() -> Rule {
 	Rule::new()
-		.with_token(style::DiagramSurfaceProp, diagram_surface()).unwrap()
-		.with_token(style::DiagramNodeFillProp, colors::PrimaryContainer).unwrap()
-		.with_token(style::DiagramNodeTextProp, colors::OnPrimaryContainer).unwrap()
-		.with_token(style::DiagramOutlineProp, colors::Outline).unwrap()
-		.with_token(style::DiagramLineProp, colors::OnSurfaceVariant).unwrap()
-		.with_token(style::DiagramTextProp, colors::OnSurface).unwrap()
-		.with_token(style::DiagramSecondaryFillProp, colors::SecondaryContainer).unwrap()
-		.with_token(style::DiagramTertiaryFillProp, colors::TertiaryContainer).unwrap()
-		.with_token(style::DiagramTertiaryTextProp, colors::OnTertiaryContainer).unwrap()
-		.with_token(style::DiagramClusterFillProp, colors::SurfaceContainer).unwrap()
-		.with_token(style::DiagramClusterOutlineProp, colors::OutlineVariant).unwrap()
-		.with_token(style::DiagramFontProp, typography::TypefacePlain).unwrap()
-		.with_value(style::DiagramRampProp, material_ramp())
+		.with_token(style::properties::DiagramSurfaceProp, diagram_surface()).unwrap()
+		.with_token(style::properties::DiagramNodeFillProp, colors::PrimaryContainer).unwrap()
+		.with_token(style::properties::DiagramNodeTextProp, colors::OnPrimaryContainer).unwrap()
+		.with_token(style::properties::DiagramOutlineProp, colors::Outline).unwrap()
+		.with_token(style::properties::DiagramLineProp, colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::DiagramTextProp, colors::OnSurface).unwrap()
+		.with_token(style::properties::DiagramSecondaryFillProp, colors::SecondaryContainer).unwrap()
+		.with_token(style::properties::DiagramTertiaryFillProp, colors::TertiaryContainer).unwrap()
+		.with_token(style::properties::DiagramTertiaryTextProp, colors::OnTertiaryContainer).unwrap()
+		.with_token(style::properties::DiagramClusterFillProp, colors::SurfaceContainer).unwrap()
+		.with_token(style::properties::DiagramClusterOutlineProp, colors::OutlineVariant).unwrap()
+		.with_token(style::properties::DiagramFontProp, typography::TypefacePlain).unwrap()
+		.with_value(style::properties::DiagramRampProp, material_ramp())
 }
 
 /// The tonal ramp behind pie slices and git branches, `(fill, on)` pairs across
@@ -94,16 +93,16 @@ fn diagram_figure() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(DIAGRAM))
 		.with_canonical(Display::Block)
-		.with_token(style::BackgroundColor, diagram_surface()).unwrap()
-		.with_token(style::ForegroundColor, colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor, diagram_surface()).unwrap()
+		.with_token(style::properties::ForegroundColor, colors::OnSurface).unwrap()
 		.with_token(ShapeProps, geometry::ShapeSmall).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
-		.with_value(style::MarginProp, Spacing {
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
+		.with_value(style::properties::MarginProp, Spacing {
 			bottom: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
-		.with_value(style::MaxWidth, Length::Percent(100.))
-		.with_value(style::OverflowXProp, Overflow::Auto)
+		.with_value(style::properties::MaxWidth, Length::Percent(100.))
+		.with_value(style::properties::OverflowXProp, Overflow::Auto)
 }
 
 /// `.diagram > svg` - a block filling the figure's width; the root keeps its
@@ -113,7 +112,7 @@ fn diagram_svg() -> Rule {
 	Rule::new()
 		.with_selector(Selector::child(Selector::class(DIAGRAM), Selector::tag("svg")))
 		.with_canonical(Display::Block)
-		.with_value(style::Width, Length::Percent(100.))
+		.with_value(style::properties::Width, Length::Percent(100.))
 }
 
 /// `.diagram-text` - mono, whitespace preserved and never wrapped; the figure
@@ -121,10 +120,10 @@ fn diagram_svg() -> Rule {
 fn diagram_text() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(DIAGRAM_TEXT))
-		.with_token(style::FontFamilyProp, typography::TypefaceMono).unwrap()
+		.with_token(style::properties::FontFamilyProp, typography::TypefaceMono).unwrap()
 		.with_canonical(WhiteSpace::Pre)
-		.with_value(style::Padding, Spacing::DEFAULT)
-		.with_value(style::MarginProp, Spacing::DEFAULT)
+		.with_value(style::properties::Padding, Spacing::DEFAULT)
+		.with_value(style::properties::MarginProp, Spacing::DEFAULT)
 }
 
 #[cfg(test)]

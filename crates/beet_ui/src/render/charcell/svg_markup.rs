@@ -1,5 +1,6 @@
 //! [`SvgRasterMarkup`], an `<svg>` written as a rasterizer reads it.
 use crate::prelude::*;
+use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
 

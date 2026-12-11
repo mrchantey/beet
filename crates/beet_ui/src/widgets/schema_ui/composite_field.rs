@@ -226,9 +226,15 @@ fn list_row(
 /// full-width band.
 fn row_card() -> impl Bundle {
 	(Classes::new([classes::CARD_OUTLINED]), inline_class![
-		(style::DisplayProp, style::Display::Flex),
-		(style::FlexDirectionProp, style::Direction::Vertical),
-		(style::AlignItemsProp, style::AlignItems::Stretch),
+		(style::properties::DisplayProp, style::Display::Flex),
+		(
+			style::properties::FlexDirectionProp,
+			style::Direction::Vertical
+		),
+		(
+			style::properties::AlignItemsProp,
+			style::AlignItems::Stretch
+		),
 	])
 }
 

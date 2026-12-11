@@ -188,9 +188,7 @@ impl BlobProvider for LocalStorageStore {
 					Self::local_storage().remove_item(&key).map_jserr()?;
 					().xok()
 				}
-				false => {
-					Err(BlobStore::not_found(&key))
-				}
+				false => Err(BlobStore::not_found(&key)),
 			}
 		})
 	}

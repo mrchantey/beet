@@ -361,7 +361,6 @@ mod test {
 	use super::*;
 	use crate::prelude::*;
 	use crate::render::charcell::test_host::TestHost;
-	use crate::style::Overflow;
 	use crate::style::*;
 
 	/// An SGR mouse sequence: button `b` at 1-indexed cell `(col+1, row+1)`,
@@ -432,8 +431,11 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("scroller")
-					.with_value(style::Height, Length::Rem(6.))
-					.with_value(style::OverflowYProp, Overflow::Scroll),
+					.with_value(style::properties::Height, Length::Rem(6.))
+					.with_value(
+						style::properties::OverflowYProp,
+						Overflow::Scroll,
+					),
 			]);
 		let body: String = (0..30)
 			.map(|i| format!("r{i}"))
@@ -499,8 +501,11 @@ mod test {
 			.get_or_init::<RuleSet>()
 			.extend_rules(vec![
 				Rule::class("wide")
-					.with_value(style::Width, Length::Rem(8.))
-					.with_value(style::OverflowXProp, Overflow::Scroll),
+					.with_value(style::properties::Width, Length::Rem(8.))
+					.with_value(
+						style::properties::OverflowXProp,
+						Overflow::Scroll,
+					),
 			]);
 		// content wider than the 40-cell buffer, so it overflows horizontally.
 		let wide: String =

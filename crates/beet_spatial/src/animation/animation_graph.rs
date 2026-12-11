@@ -1,4 +1,5 @@
 use beet_core::prelude::*;
+use bevy::prelude::*;
 
 /// Maps a clip asset path to its node index in the host entity's
 /// [`AnimationGraph`], recorded when the graph is built so an action resolves its

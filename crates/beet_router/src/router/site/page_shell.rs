@@ -133,14 +133,26 @@ pub enum ShellFlow {
 /// `LayoutStyle` from the cascade, which would clobber a set component.
 fn page_column() -> impl Bundle {
 	inline_class![
-		(style::DisplayProp, style::Display::Flex),
-		(style::FlexDirectionProp, style::Direction::Vertical),
+		(style::properties::DisplayProp, style::Display::Flex),
+		(
+			style::properties::FlexDirectionProp,
+			style::Direction::Vertical
+		),
 		// stretch children across the full width, so a table and a footer row
 		// (and its top-border separator) span the terminal
-		(style::AlignItemsProp, style::AlignItems::Stretch),
-		(style::Height, style::Length::ViewportHeight(100.)),
-		Declaration::token(style::BackgroundColor, colors::Surface),
-		Declaration::token(style::ForegroundColor, colors::OnSurface),
+		(
+			style::properties::AlignItemsProp,
+			style::AlignItems::Stretch
+		),
+		(
+			style::properties::Height,
+			style::Length::ViewportHeight(100.)
+		),
+		Declaration::token(style::properties::BackgroundColor, colors::Surface),
+		Declaration::token(
+			style::properties::ForegroundColor,
+			colors::OnSurface
+		),
 	]
 }
 
@@ -165,7 +177,10 @@ pub(crate) fn page_shell_rules() -> Vec<Rule> {
 				Selector::class(PAGE_SHELL),
 				Selector::tag("main"),
 			))
-			.with_value(style::OverflowYProp, style::Overflow::Auto),
+			.with_value(
+				style::properties::OverflowYProp,
+				style::Overflow::Auto,
+			),
 	]
 }
 

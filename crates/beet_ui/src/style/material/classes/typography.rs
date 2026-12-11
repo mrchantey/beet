@@ -1,9 +1,9 @@
 //! Typography classes, prose element overrides and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use crate::style::*;
-use crate::style::Display;
 use crate::style::material::*;
 
 // ── Typography scale ────────────────────────────────────────────────────────────
@@ -52,7 +52,7 @@ pub fn text_display_large() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_DISPLAY_LARGE))
 		.with_token(TypographyProps,typography::DisplayLarge).unwrap()
-		.with_token(style::FontSize,typography::FontSizeDisplayLarge).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeDisplayLarge).unwrap()
 }
 
 /// Display medium - medium hero text.
@@ -60,7 +60,7 @@ pub fn text_display_medium() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_DISPLAY_MEDIUM))
 		.with_token(TypographyProps,typography::DisplayMedium).unwrap()
-		.with_token(style::FontSize,typography::FontSizeDisplayMedium).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeDisplayMedium).unwrap()
 }
 
 /// Display small - small hero text.
@@ -68,7 +68,7 @@ pub fn text_display_small() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_DISPLAY_SMALL))
 		.with_token(TypographyProps,typography::DisplaySmall).unwrap()
-		.with_token(style::FontSize,typography::FontSizeDisplaySmall).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeDisplaySmall).unwrap()
 }
 
 /// Headline large - large section heading.
@@ -76,7 +76,7 @@ pub fn text_headline_large() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_HEADLINE_LARGE))
 		.with_token(TypographyProps,typography::HeadlineLarge).unwrap()
-		.with_token(style::FontSize,typography::FontSizeHeadlineLarge).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeHeadlineLarge).unwrap()
 }
 
 /// Headline medium - medium section heading.
@@ -84,7 +84,7 @@ pub fn text_headline_medium() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_HEADLINE_MEDIUM))
 		.with_token(TypographyProps,typography::HeadlineMedium).unwrap()
-		.with_token(style::FontSize,typography::FontSizeHeadlineMedium).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeHeadlineMedium).unwrap()
 }
 
 /// Headline small - small section heading.
@@ -92,7 +92,7 @@ pub fn text_headline_small() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_HEADLINE_SMALL))
 		.with_token(TypographyProps,typography::HeadlineSmall).unwrap()
-		.with_token(style::FontSize,typography::FontSizeHeadlineSmall).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeHeadlineSmall).unwrap()
 }
 
 /// Title large - large title text.
@@ -100,7 +100,7 @@ pub fn text_title_large() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_TITLE_LARGE))
 		.with_token(TypographyProps,typography::TitleLarge).unwrap()
-		.with_token(style::FontSize,typography::FontSizeTitleLarge).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeTitleLarge).unwrap()
 }
 
 /// Title medium - medium title text.
@@ -108,7 +108,7 @@ pub fn text_title_medium() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_TITLE_MEDIUM))
 		.with_token(TypographyProps,typography::TitleMedium).unwrap()
-		.with_token(style::FontSize,typography::FontSizeTitleMedium).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeTitleMedium).unwrap()
 }
 
 /// Title small - small title text.
@@ -116,7 +116,7 @@ pub fn text_title_small() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_TITLE_SMALL))
 		.with_token(TypographyProps,typography::TitleSmall).unwrap()
-		.with_token(style::FontSize,typography::FontSizeTitleSmall).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeTitleSmall).unwrap()
 }
 
 /// Body large - large body text.
@@ -124,7 +124,7 @@ pub fn text_body_large() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_BODY_LARGE))
 		.with_token(TypographyProps,typography::BodyLarge).unwrap()
-		.with_token(style::FontSize,typography::FontSizeBodyLarge).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeBodyLarge).unwrap()
 }
 
 /// Body medium - medium body text (default).
@@ -132,7 +132,7 @@ pub fn text_body_medium() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_BODY_MEDIUM))
 		.with_token(TypographyProps,typography::BodyMedium).unwrap()
-		.with_token(style::FontSize,typography::FontSizeBodyMedium).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeBodyMedium).unwrap()
 }
 
 /// Body small - small body text.
@@ -140,7 +140,7 @@ pub fn text_body_small() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_BODY_SMALL))
 		.with_token(TypographyProps,typography::BodySmall).unwrap()
-		.with_token(style::FontSize,typography::FontSizeBodySmall).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeBodySmall).unwrap()
 }
 
 /// Label large - large label text.
@@ -148,7 +148,7 @@ pub fn text_label_large() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_LABEL_LARGE))
 		.with_token(TypographyProps,typography::LabelLarge).unwrap()
-		.with_token(style::FontSize,typography::FontSizeLabelLarge).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeLabelLarge).unwrap()
 }
 
 /// Label medium - medium label text.
@@ -156,7 +156,7 @@ pub fn text_label_medium() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_LABEL_MEDIUM))
 		.with_token(TypographyProps,typography::LabelMedium).unwrap()
-		.with_token(style::FontSize,typography::FontSizeLabelMedium).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeLabelMedium).unwrap()
 }
 
 /// Label small - small label text.
@@ -164,7 +164,7 @@ pub fn text_label_small() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(TEXT_LABEL_SMALL))
 		.with_token(TypographyProps,typography::LabelSmall).unwrap()
-		.with_token(style::FontSize,typography::FontSizeLabelSmall).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeLabelSmall).unwrap()
 }
 
 // ── Brand type rules ────────────────────────────────────────────────────────────
@@ -183,9 +183,9 @@ pub fn text_wordmark() -> Rule {
 		// the longhands mirror the composite so the terminal wears the treatment
 		// too: the charcell renderer reads `font-size` and `font-weight`, never a
 		// composite token.
-		.with_token(style::FontSize,typography::FontSizeWordmark).unwrap()
-		.with_token(style::FontWeightProp,typography::WeightHeavy).unwrap()
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeWordmark).unwrap()
+		.with_token(style::properties::FontWeightProp,typography::WeightHeavy).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 		.with_canonical(DecorationLine::DEFAULT)
 }
 
@@ -197,9 +197,9 @@ pub fn text_eyebrow() -> Rule {
 		.with_selector(Selector::class(TEXT_EYEBROW))
 		.with_token(TypographyProps,typography::Eyebrow).unwrap()
 		// see `text_wordmark`: the longhands carry the treatment to the terminal
-		.with_token(style::FontSize,typography::FontSizeLabelMedium).unwrap()
-		.with_token(style::FontWeightProp,typography::WeightBold).unwrap()
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::FontSize,typography::FontSizeLabelMedium).unwrap()
+		.with_token(style::properties::FontWeightProp,typography::WeightBold).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 }
 
 // ── Prose element overrides ───────────────────────────────────────────────────
@@ -218,7 +218,7 @@ pub fn prose_block_gap() -> Rule {
 		"p", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote",
 		"pre", "hr", "iframe",
 	])
-		.with_value(style::MarginProp, Spacing {
+		.with_value(style::properties::MarginProp, Spacing {
 			bottom: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
@@ -237,7 +237,7 @@ pub fn summary_prose() -> Rule {
 pub fn link_prose() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("a"))
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 		.with_canonical(DecorationLine::underline())
 }
 
@@ -251,7 +251,7 @@ pub fn link_fallback_prose() -> Rule {
 			Selector::tag("iframe"),
 		]))
 		.with_media(MediaQuery::Terminal)
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 }
 
 /// Highlighted `<mark>` text - the primary container, the solid counterpart of
@@ -260,8 +260,8 @@ pub fn link_fallback_prose() -> Rule {
 pub fn mark_prose() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("mark"))
-		.with_token(style::BackgroundColor,colors::PrimaryContainer).unwrap()
-		.with_token(style::ForegroundColor,colors::OnPrimaryContainer).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::PrimaryContainer).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnPrimaryContainer).unwrap()
 }
 
 /// Inline `<code>` - filled chip readable against the page surface, with a
@@ -276,11 +276,11 @@ pub fn code_prose() -> Rule {
 		// --theme(--default-mono-font-family, ..)` is a Tailwind build-time
 		// function: served verbatim it is invalid CSS, so the browser drops the
 		// declaration and code falls back to the page font.
-		.with_token(style::FontFamilyProp,typography::TypefaceMono).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
+		.with_token(style::properties::FontFamilyProp,typography::TypefaceMono).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::Padding, Spacing {
 			top: Length::Rem(0.1),
 			bottom: Length::Rem(0.1),
 			left: Length::Rem(0.3),
@@ -295,11 +295,11 @@ pub fn pre_prose() -> Rule {
 		.with_selector(Selector::tag("pre"))
 		// mono ref token: see `code_prose` (the preflight mono declaration is
 		// invalid CSS in the browser, so it must be set here).
-		.with_token(style::FontFamilyProp,typography::TypefaceMono).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
+		.with_token(style::properties::FontFamilyProp,typography::TypefaceMono).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
 		.with_token(ShapeProps,geometry::ShapeSmall).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
 }
 
 /// The `<code>` inside a block `<pre>` - drops the [`code_prose`] chip inset,
@@ -308,7 +308,7 @@ pub fn pre_prose() -> Rule {
 pub fn pre_code_prose() -> Rule {
 	Rule::new()
 		.with_selector(Selector::child(Selector::tag("pre"), Selector::tag("code")))
-		.with_value(style::Padding, Spacing::DEFAULT)
+		.with_value(style::properties::Padding, Spacing::DEFAULT)
 }
 
 /// A thematic break `<hr>` in the outline variant, the theme's color for a
@@ -316,7 +316,7 @@ pub fn pre_code_prose() -> Rule {
 pub fn hr_prose() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("hr"))
-		.with_token(style::ForegroundColor,colors::OutlineVariant).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OutlineVariant).unwrap()
 }
 
 /// Block `<blockquote>` - a flat tonal callout with an italic body and a primary
@@ -326,12 +326,12 @@ pub fn hr_prose() -> Rule {
 pub fn blockquote_prose() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("blockquote"))
-		.with_token(style::BackgroundColor,colors::SurfaceContainer).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
-		.with_token(style::BorderColorProp,colors::Primary).unwrap()
-		.with_token(style::BorderLeftWidth,geometry::OutlineWidthThick).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainer).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Primary).unwrap()
+		.with_token(style::properties::BorderLeftWidth,geometry::OutlineWidthThick).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
 }
 
 /// Terminal-only heading color - every heading level renders in the theme's
@@ -340,7 +340,7 @@ pub fn blockquote_prose() -> Rule {
 pub fn terminal_headings() -> Rule {
 	Rule::tags(&["h1", "h2", "h3", "h4", "h5", "h6"])
 		.with_media(MediaQuery::Terminal)
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 }
 
 /// Prose heading steps - maps `<h1>`..`<h6>` onto the type scale (headline then
@@ -369,9 +369,9 @@ pub fn heading_sizes() -> Vec<Rule> {
 /// weight its scale step runs at.
 fn heading_step(tag: &str, size: impl Into<Token>, line_height: impl Into<Token>, weight: impl Into<Token>) -> Rule {
 	Rule::tags(&[tag])
-		.with_token(style::FontSize, size).unwrap()
-		.with_token(style::LineHeight, line_height).unwrap()
-		.with_token(style::FontWeightProp, weight).unwrap()
+		.with_token(style::properties::FontSize, size).unwrap()
+		.with_token(style::properties::LineHeight, line_height).unwrap()
+		.with_token(style::properties::FontWeightProp, weight).unwrap()
 }
 
 // ── Generic text utility rules ──────────────────────────────────────────────────
@@ -380,12 +380,12 @@ fn heading_step(tag: &str, size: impl Into<Token>, line_height: impl Into<Token>
 pub fn text_align(class: ClassName, align: TextAlign) -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(class))
-		.with_value(style::TextAlignProp, align)
+		.with_value(style::properties::TextAlignProp, align)
 }
 
 /// A font-size utility rule for `class`.
 pub fn text_size(class: ClassName, size: impl Into<Token>) -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(class))
-		.with_token(style::FontSize, size).unwrap()
+		.with_token(style::properties::FontSize, size).unwrap()
 }

@@ -1,6 +1,6 @@
 use crate::prelude::*;
 use crate::style::DiagramRender;
-use crate::style::DiagramRenderProp;
+use crate::style::properties::DiagramRenderProp;
 use beet_core::prelude::*;
 
 /// Whether this build renders the svg form: the `mermaid_svg` feature, native
@@ -510,7 +510,7 @@ mod raster_test {
 	#[beet_core::test]
 	async fn raster_keeps_its_natural_size() {
 		use crate::style::Length;
-		use crate::style::Width;
+		use crate::style::properties::Width;
 
 		// tall enough that no scroll port shrinks the wide picture's measure
 		let mut host = page_host(
@@ -558,13 +558,13 @@ mod raster_test {
 	#[beet_core::test]
 	async fn column_figure_hugs_its_raster() {
 		use crate::style::AlignItems;
-		use crate::style::AlignItemsProp;
 		use crate::style::Direction;
 		use crate::style::Display;
-		use crate::style::DisplayProp;
-		use crate::style::FlexDirectionProp;
 		use crate::style::Length;
-		use crate::style::Width;
+		use crate::style::properties::AlignItemsProp;
+		use crate::style::properties::DisplayProp;
+		use crate::style::properties::FlexDirectionProp;
+		use crate::style::properties::Width;
 
 		let mut host = TestHost::sized(UVec2::new(80, 80));
 		host.app.install_types::<AsyncPlugin>();

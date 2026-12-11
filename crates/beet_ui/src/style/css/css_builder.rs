@@ -486,6 +486,7 @@ mod tests {
 	use super::*;
 	use crate::style;
 	use crate::style::material::*;
+	use crate::style::properties::*;
 
 	/// A hashed variable is the stable digest's hex, padded, so a release
 	/// server and a release wasm name it alike and a short id keeps its width.
@@ -592,7 +593,7 @@ mod tests {
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
 				.insert(tones::Primary20)
-				.insert(style::ForegroundColor),
+				.insert(style::properties::ForegroundColor),
 		);
 
 		let root = world
@@ -605,7 +606,10 @@ mod tests {
 				.with_rule(
 					Rule::new()
 						.with_selector(Selector::class("color-primary"))
-						.with_token(style::ForegroundColor, colors::OnPrimary)
+						.with_token(
+							style::properties::ForegroundColor,
+							colors::OnPrimary,
+						)
 						.unwrap(),
 				),))
 			.id();
@@ -668,10 +672,11 @@ mod tests {
 	fn layers_and_marks_origins() {
 		let mut world = CorePlugin::world();
 		world.insert_resource(
-			CssTokenMap::default().insert(style::ForegroundColor),
+			CssTokenMap::default().insert(style::properties::ForegroundColor),
 		);
-		let color =
-			|rule: Rule| rule.with_value(style::ForegroundColor, Color::BLACK);
+		let color = |rule: Rule| {
+			rule.with_value(style::properties::ForegroundColor, Color::BLACK)
+		};
 		let root = world
 			.global_mut()
 			.insert((RuleSet::default().with_rules([
@@ -708,12 +713,15 @@ mod tests {
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
 				.insert(tones::Primary20)
-				.insert(style::ForegroundColor),
+				.insert(style::properties::ForegroundColor),
 		);
 		let rule = |class: &str| {
 			Rule::new()
 				.with_selector(Selector::class(class))
-				.with_token(style::ForegroundColor, colors::OnPrimary)
+				.with_token(
+					style::properties::ForegroundColor,
+					colors::OnPrimary,
+				)
 				.unwrap()
 		};
 		let root = world

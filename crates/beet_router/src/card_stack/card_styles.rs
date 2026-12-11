@@ -73,10 +73,10 @@ pub(crate) fn card_rules() -> Vec<Rule> {
 fn card() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CardDeck::CARD))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::AlignItemsProp, AlignItems::Stretch)
-		.with_value(style::Padding, Spacing::all(Length::Rem(2.0)))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Stretch)
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(2.0)))
 }
 
 /// On the web, a card fills at least the viewport height, the deck's full-screen
@@ -85,7 +85,7 @@ fn card_fill_viewport() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(CardDeck::CARD))
-		.with_value(style::MinHeight, Length::ViewportHeight(100.))
+		.with_value(style::properties::MinHeight, Length::ViewportHeight(100.))
 }
 
 /// Centered card body (title cards) - grows to fill the card and centers its
@@ -93,12 +93,12 @@ fn card_fill_viewport() -> Rule {
 fn card_center() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CardDeck::CARD_CENTER))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::FlexGrowProp, 1_f32)
-		.with_value(style::JustifyContentProp, JustifyContent::Center)
-		.with_value(style::AlignItemsProp, AlignItems::Center)
-		.with_value(style::TextAlignProp, TextAlign::Center)
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::JustifyContentProp, JustifyContent::Center)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::TextAlignProp, TextAlign::Center)
 }
 
 /// Content card body - a flex column filling the card: the heading band on top,
@@ -106,16 +106,16 @@ fn card_center() -> Rule {
 fn card_content() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CardDeck::CARD_CONTENT))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::FlexGrowProp, 1_f32)
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::FlexGrowProp, 1_f32)
 }
 
 /// Card heading band - the heading row, holding its natural height (no growth).
 fn card_heading() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CardDeck::CARD_HEADING))
-		.with_value(style::FlexGrowProp, 0_f32)
+		.with_value(style::properties::FlexGrowProp, 0_f32)
 }
 
 /// Card column row - a flex row growing to fill the height beneath the heading,
@@ -123,10 +123,10 @@ fn card_heading() -> Rule {
 fn card_columns() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CardDeck::CARD_COLUMNS))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Horizontal)
-		.with_value(style::FlexGrowProp, 1_f32)
-		.with_value(style::ColumnGapProp, Length::Rem(2.0))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::ColumnGapProp, Length::Rem(2.0))
 }
 
 /// Card column - shares the row width evenly with its siblings; a single column
@@ -136,5 +136,5 @@ fn card_columns() -> Rule {
 fn card_column() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CardDeck::CARD_COLUMN))
-		.with_value(style::FlexGrowProp, 1_f32)
+		.with_value(style::properties::FlexGrowProp, 1_f32)
 }

@@ -196,7 +196,7 @@ fn make_responsive(world: &mut World, root: Entity, width: f32) -> Result {
 		ClassName::from_inline_source(&format!("max-width=Px({width})"));
 	let rule = Rule::new()
 		.with_selector(Selector::Class(class.as_selector()))
-		.with_value(style::MaxWidth, Length::Px(width));
+		.with_value(style::properties::MaxWidth, Length::Px(width));
 	register_inline_rule(&mut world.entity_mut(root), class, rule)
 }
 
@@ -205,7 +205,7 @@ mod test {
 	use super::*;
 	use crate::formats::mermaid::parser::test::parse_md;
 	use crate::style::DiagramRender;
-	use crate::style::DiagramRenderProp;
+	use crate::style::properties::DiagramRenderProp;
 	use beet_net::prelude::*;
 
 	const FLOWCHART: &str =

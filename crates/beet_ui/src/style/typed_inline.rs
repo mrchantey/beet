@@ -158,6 +158,7 @@ fn sync_typed_inline<T: TypedInlineStyle>(
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
+	use crate::style::properties::*;
 	use crate::style::*;
 	use beet_core::prelude::*;
 

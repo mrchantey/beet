@@ -226,7 +226,6 @@ fn paint_node(
 #[cfg(test)]
 mod tests {
 	use crate::prelude::*;
-	use crate::style::Overflow;
 	use crate::style::*;
 	use beet_core::prelude::*;
 	use bevy::math::UVec2;
@@ -240,9 +239,9 @@ mod tests {
 		let mut world = CharcellPlugin::world();
 		let mut rules = vec![
 			Rule::class("container")
-				.with_value(style::Height, Length::Rem(2.))
-				.with_value(style::OverflowXProp, overflow)
-				.with_value(style::OverflowYProp, overflow),
+				.with_value(style::properties::Height, Length::Rem(2.))
+				.with_value(style::properties::OverflowXProp, overflow)
+				.with_value(style::properties::OverflowYProp, overflow),
 		];
 		rules.extend(extra);
 		world
@@ -302,7 +301,7 @@ mod tests {
 	fn overflow_hidden_keeps_border() {
 		let out = overflow_frame(Overflow::Hidden, vec![
 			Rule::class("container")
-				.with_value(style::OutlineWidth, Length::Px(1.)),
+				.with_value(style::properties::OutlineWidth, Length::Px(1.)),
 		]);
 		// the top border (and its corners) survive the clip at the padding box
 		out.as_str().xpect_contains("┌").xpect_contains("┐");

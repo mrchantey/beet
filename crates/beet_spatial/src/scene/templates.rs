@@ -3,6 +3,7 @@
 //! Registered by [`BeetSpatialPlugins`](crate::prelude::BeetSpatialPlugins).
 use beet_core::prelude::*;
 use bevy::light::CascadeShadowConfigBuilder;
+use bevy::prelude::*;
 use bevy::world_serialization::WorldAsset;
 use bevy::world_serialization::WorldAssetRoot;
 use std::f32::consts::PI;

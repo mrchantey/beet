@@ -175,7 +175,10 @@ mod test {
 	async fn push(site: &WsPath, store: &StoreUri) -> Result<ServedRelease> {
 		push_into(
 			site,
-			(StoreUriBlock::new("package", store.clone()), PackageStoreBlock),
+			(
+				StoreUriBlock::new("package", store.clone()),
+				PackageStoreBlock,
+			),
 			(),
 		)
 		.await
@@ -284,11 +287,7 @@ mod test {
 	#[beet_core::test]
 	async fn publishes_into_a_local_bucket() {
 		let (dir, site) = package("1.0.0", "hi");
-		let bucket = dir
-			.path()
-			.file_name()
-			.unwrap()
-			.to_string();
+		let bucket = dir.path().file_name().unwrap().to_string();
 		let bucket_dir = WranglerDev::bucket_dir(&bucket).unwrap();
 		let served = push_into(
 			&site,

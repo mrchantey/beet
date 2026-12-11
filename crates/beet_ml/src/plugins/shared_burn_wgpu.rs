@@ -140,6 +140,7 @@ impl Plugin for SharedBurnWgpuPlugin {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use bevy::prelude::*;
 	use burn::tensor::Tensor;
 
 	/// Captures the device Bevy's renderer created and runs a Burn tensor op

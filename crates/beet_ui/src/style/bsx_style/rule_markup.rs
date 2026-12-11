@@ -437,13 +437,17 @@ mod test {
 			.clone()
 			.xpect_eq(Selector::class("design-row"));
 		// representative declarations equal the typed `with_value` forms
-		rule.get_typed::<style::Display>(&style::DisplayProp.into())
-			.unwrap()
-			.xpect_eq(style::Display::Flex);
-		rule.get_typed::<style::Length>(&style::ColumnGapProp.into())
-			.unwrap()
-			.xpect_eq(style::Length::Rem(1.0));
-		rule.get_typed::<style::Length>(&style::RowGapProp.into())
+		rule.get_typed::<style::Display>(
+			&style::properties::DisplayProp.into(),
+		)
+		.unwrap()
+		.xpect_eq(style::Display::Flex);
+		rule.get_typed::<style::Length>(
+			&style::properties::ColumnGapProp.into(),
+		)
+		.unwrap()
+		.xpect_eq(style::Length::Rem(1.0));
+		rule.get_typed::<style::Length>(&style::properties::RowGapProp.into())
 			.unwrap()
 			.xpect_eq(style::Length::Rem(1.0));
 	}
@@ -455,15 +459,17 @@ mod test {
 		let rule = rule_from(
 			r#"<Rule class="item" flex-grow=1 flex-shrink=0.5 flex-basis=Rem(10.0)/>"#,
 		);
-		rule.get_typed::<f32>(&style::FlexGrowProp.into())
+		rule.get_typed::<f32>(&style::properties::FlexGrowProp.into())
 			.unwrap()
 			.xpect_eq(1.);
-		rule.get_typed::<f32>(&style::FlexShrinkProp.into())
+		rule.get_typed::<f32>(&style::properties::FlexShrinkProp.into())
 			.unwrap()
 			.xpect_eq(0.5);
-		rule.get_typed::<style::Length>(&style::FlexBasisProp.into())
-			.unwrap()
-			.xpect_eq(style::Length::Rem(10.0));
+		rule.get_typed::<style::Length>(
+			&style::properties::FlexBasisProp.into(),
+		)
+		.unwrap()
+		.xpect_eq(style::Length::Rem(10.0));
 	}
 
 	// the width forms all resolve to `MaxWidth`; keywords stay themselves
@@ -505,7 +511,7 @@ mod test {
 		]));
 		// the declaration is a token-to-token binding to the Primary role
 		matches!(
-			rule.get(&style::BackgroundColor.into()),
+			rule.get(&style::properties::BackgroundColor.into()),
 			Ok(Some(TokenValue::Token(_)))
 		)
 		.xpect_true();
@@ -518,7 +524,7 @@ mod test {
 		let rule = rule_from(
 			r#"<Rule class="mono" font-family="$token:TypefaceMono"/>"#,
 		);
-		rule.get(&style::FontFamilyProp.into())
+		rule.get(&style::properties::FontFamilyProp.into())
 			.unwrap()
 			.unwrap()
 			.clone()

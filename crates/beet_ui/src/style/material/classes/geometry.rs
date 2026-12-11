@@ -1,5 +1,6 @@
 //! Card, shape and elevation classes and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
 use crate::style::material::*;
@@ -33,11 +34,11 @@ pub const ELEVATION_5: ClassName = ClassName::new_static("elevation-5");
 pub fn card_filled() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CARD_FILLED))
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(ShapeProps,geometry::ShapeMedium).unwrap()
-		.with_token(style::ElevationProp,geometry::Elevation0).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
+		.with_token(style::properties::ElevationProp,geometry::Elevation0).unwrap()
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
 }
 
 /// Elevated card - container with shadow elevation.
@@ -46,11 +47,11 @@ pub fn card_filled() -> Rule {
 pub fn card_elevated() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CARD_ELEVATED))
-		.with_token(style::BackgroundColor,colors::SurfaceContainerLow).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerLow).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(ShapeProps,geometry::ShapeMedium).unwrap()
-		.with_token(style::ElevationProp,geometry::Elevation1).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
+		.with_token(style::properties::ElevationProp,geometry::Elevation1).unwrap()
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
 }
 
 /// Outlined card - container with visible border.
@@ -59,13 +60,13 @@ pub fn card_elevated() -> Rule {
 pub fn card_outlined() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CARD_OUTLINED))
-		.with_token(style::BackgroundColor,colors::Surface).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::Surface).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(ShapeProps,geometry::ShapeMedium).unwrap()
-		.with_token(style::ElevationProp,geometry::Elevation0).unwrap()
-		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
-		.with_token(style::OutlineWidth,geometry::OutlineWidthThin).unwrap()
-		.with_value(style::Padding, Spacing::all(Length::Rem(1.)))
+		.with_token(style::properties::ElevationProp,geometry::Elevation0).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(1.)))
 }
 
 // ── Shape utility classes ─────────────────────────────────────────────────────
@@ -125,40 +126,40 @@ pub fn shape_full() -> Rule {
 pub fn elevation_0() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ELEVATION_0))
-		.with_token(style::ElevationProp,geometry::Elevation0).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation0).unwrap()
 }
 
 /// Level 1 elevation shadow.
 pub fn elevation_1() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ELEVATION_1))
-		.with_token(style::ElevationProp,geometry::Elevation1).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation1).unwrap()
 }
 
 /// Level 2 elevation shadow.
 pub fn elevation_2() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ELEVATION_2))
-		.with_token(style::ElevationProp,geometry::Elevation2).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation2).unwrap()
 }
 
 /// Level 3 elevation shadow.
 pub fn elevation_3() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ELEVATION_3))
-		.with_token(style::ElevationProp,geometry::Elevation3).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation3).unwrap()
 }
 
 /// Level 4 elevation shadow.
 pub fn elevation_4() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ELEVATION_4))
-		.with_token(style::ElevationProp,geometry::Elevation4).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation4).unwrap()
 }
 
 /// Level 5 elevation shadow.
 pub fn elevation_5() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ELEVATION_5))
-		.with_token(style::ElevationProp,geometry::Elevation5).unwrap()
+		.with_token(style::properties::ElevationProp,geometry::Elevation5).unwrap()
 }

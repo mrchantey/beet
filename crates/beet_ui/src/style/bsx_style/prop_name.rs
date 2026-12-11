@@ -1,7 +1,7 @@
 //! Markup-friendly names for the style property tokens and the Material design tokens.
 //!
 //! The typed Rust API names a declaration by its token type
-//! (`style::DisplayProp`) and its value by the Rust enum form
+//! (`style::properties::DisplayProp`) and its value by the Rust enum form
 //! (`Display::Flex`). Markup has no types: a `<Rule>` keys each declaration by a
 //! kebab-case property name (`display`, `column-gap`) and parses the value
 //! through the BSX value grammar. [`PropResolver::name_map`] bridges the two,
@@ -9,13 +9,14 @@
 //! into the same [`TokenValue`] the typed `with_value` produces. A `$token:Name` binding names a design token by
 //! [`DesignTokens`](crate::style::material::DesignTokens).
 use crate::prelude::*;
+use crate::style::properties::*;
 use crate::style::*;
 // disambiguate the property tokens from bevy's same-named `FontSize` /
 // `BackgroundColor`, which `beet_core::prelude` re-exports under `bevy_default`;
 // an explicit import shadows both globs (the compiler's suggested fix).
-use crate::style::BackgroundColor;
-use crate::style::FontSize;
-use crate::style::ShapeProps;
+use crate::style::properties::BackgroundColor;
+use crate::style::properties::FontSize;
+use crate::style::properties::ShapeProps;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::reflect::FromReflect;

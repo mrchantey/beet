@@ -2,6 +2,7 @@ use super::*;
 use beet_action::prelude::*;
 use beet_core::prelude::*;
 use bevy::animation::RepeatAnimation;
+use bevy::prelude::*;
 use core::time::Duration;
 
 pub(super) const DEFAULT_ANIMATION_TRANSITION: Duration =
@@ -115,6 +116,7 @@ mod test {
 	use beet_action::prelude::*;
 	use beet_core::prelude::*;
 	use bevy::animation::AnimationEvent;
+	use bevy::prelude::*;
 
 	#[derive(Clone, AnimationEvent)]
 	struct MyEvent(u32);

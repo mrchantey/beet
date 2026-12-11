@@ -1,6 +1,4 @@
-//! Color properties: an element's foreground and background, a material
-//! color role pairing the two, and the colors a browser draws its own
-//! controls and surfaces in.
+//! Color properties: an element's foreground and background, a material color role pairing the two, and the colors a browser draws its own controls in.
 use crate::prelude::*;
 use crate::style::*;
 use beet_core::prelude::*;
@@ -23,31 +21,6 @@ css_property!(AccentColorProp, Color, "accent-color");
 css_property!(ColorSchemeProp, ColorScheme, "color-scheme");
 
 css_property!(ColorRoleProps, ColorRole, "background-color", "color");
-
-/// A background and foreground token pair, ie a material `*Container` and
-/// its `On*Container`.
-#[derive(Debug, Clone, PartialEq, Reflect)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ColorRole {
-	pub background: Token,
-	pub foreground: Token,
-}
-
-impl AsCssValues for ColorRole {
-	fn suffixes() -> Vec<CssKey> {
-		vec![CssKey::static_property("bg"), CssKey::static_property("fg")]
-	}
-
-	fn as_css_values(&self) -> Result<Vec<CssValue>> {
-		vec![
-			CssVariable::from_token_key(self.background.key())
-				.xinto::<CssValue>(),
-			CssVariable::from_token_key(self.foreground.key())
-				.xinto::<CssValue>(),
-		]
-		.xok()
-	}
-}
 
 /// The css of each property this module declares.
 pub(crate) fn token_map() -> CssTokenMap {

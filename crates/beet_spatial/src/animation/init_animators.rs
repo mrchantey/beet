@@ -1,4 +1,5 @@
 use beet_core::prelude::*;
+use bevy::prelude::*;
 
 /// Copies the [`AnimationGraphHandle`] (and adds [`AnimationTransitions`]) from
 /// the model root onto each newly loaded [`AnimationPlayer`].

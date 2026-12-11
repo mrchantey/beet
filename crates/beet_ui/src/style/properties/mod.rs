@@ -1,8 +1,8 @@
-//! The style properties, one module per domain, each declaring its
-//! properties beside the values they take and the style it resolves to: the
-//! property tokens a rule declares (`Width`, `FillProp`), their value types
-//! (`Length`, `Paint`) and, where the terminal reads a domain whole, its
-//! resolved component (`LayoutStyle`).
+//! The style properties a rule declares (`Width`, `FillProp`), one module
+//! per domain, reached by this module's name since the set is beet's own
+//! choice of css: `style::properties::FontSize`, or
+//! `use beet_ui::style::properties::*` to opt into all of them. The values
+//! they take live in [`style`](crate::style) itself.
 //!
 //! Inheritance mirrors css: layout and box properties (padding, margin,
 //! width and height, borders, shadow, gap, outline, display, flex, transform)

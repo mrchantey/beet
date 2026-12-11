@@ -113,7 +113,6 @@ pub(super) fn grid_layout_rects(
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::style::Display;
 	use crate::style::*;
 	use beet_core::prelude::*;
 	use bevy::math::IRect;
@@ -158,7 +157,8 @@ mod test {
 	}
 
 	fn grid_rule() -> Rule {
-		Rule::class("grid").with_value(style::DisplayProp, Display::Grid)
+		Rule::class("grid")
+			.with_value(style::properties::DisplayProp, Display::Grid)
 	}
 
 	/// Children flow row-major into the default 12 columns: a 24-wide grid
@@ -265,10 +265,10 @@ mod test {
 	fn adjustable_columns_and_square_rows() {
 		let (world, spans) = grid_world(
 			UVec2::new(20, 12),
-			vec![
-				grid_rule()
-					.with_value(style::GridTemplateColumnsProp, GridColumns(4)),
-			],
+			vec![grid_rule().with_value(
+				style::properties::GridTemplateColumnsProp,
+				GridColumns(4),
+			)],
 			5,
 		);
 		// 20 / 4 = 5-wide tracks, square rows: 5 / 2 = 2 tall
@@ -286,9 +286,12 @@ mod test {
 			UVec2::new(20, 12),
 			vec![
 				grid_rule()
-					.with_value(style::GridTemplateColumnsProp, GridColumns(2))
 					.with_value(
-						style::GridAutoRowsProp,
+						style::properties::GridTemplateColumnsProp,
+						GridColumns(2),
+					)
+					.with_value(
+						style::properties::GridAutoRowsProp,
 						GridRows::Length(Length::Rem(3.)),
 					),
 			],
@@ -305,9 +308,15 @@ mod test {
 			UVec2::new(21, 14),
 			vec![
 				grid_rule()
-					.with_value(style::GridTemplateColumnsProp, GridColumns(2))
-					.with_value(style::ColumnGapProp, Length::Rem(1.))
-					.with_value(style::RowGapProp, Length::Rem(1.)),
+					.with_value(
+						style::properties::GridTemplateColumnsProp,
+						GridColumns(2),
+					)
+					.with_value(
+						style::properties::ColumnGapProp,
+						Length::Rem(1.),
+					)
+					.with_value(style::properties::RowGapProp, Length::Rem(1.)),
 			],
 			3,
 		);
@@ -324,10 +333,10 @@ mod test {
 	fn paints_children_in_track_cells() {
 		let (mut world, _) = grid_world(
 			UVec2::new(12, 4),
-			vec![
-				grid_rule()
-					.with_value(style::GridTemplateColumnsProp, GridColumns(3)),
-			],
+			vec![grid_rule().with_value(
+				style::properties::GridTemplateColumnsProp,
+				GridColumns(3),
+			)],
 			3,
 		);
 		let buffer = world

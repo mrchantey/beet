@@ -1,10 +1,10 @@
 //! The scene editor's classes and their rules, colocated with the widgets that
 //! emit them and registered into the global [`RuleSet`] at build.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use crate::style::*;
 use crate::style::material::*;
-use crate::style::Display;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
 
@@ -80,11 +80,11 @@ pub(super) fn scene_editor_rules() -> Vec<Rule> {
 fn scene_editor() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Horizontal)
-		.with_value(style::AlignItemsProp, AlignItems::Stretch)
-		.with_value(style::ColumnGapProp, Length::Rem(1.))
-		.with_value(style::RowGapProp, Length::Rem(1.))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Stretch)
+		.with_value(style::properties::ColumnGapProp, Length::Rem(1.))
+		.with_value(style::properties::RowGapProp, Length::Rem(1.))
 }
 
 /// Below the breakpoint the columns stack: a narrow terminal or phone has no
@@ -93,7 +93,7 @@ fn scene_editor_stacked() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::MaxWidth(STACK_BREAKPOINT_PX))
 		.with_selector(Selector::class(SCENE_EDITOR))
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
 }
 
 /// The tree's column: a fixed rail on the web, on a low surface so the
@@ -102,11 +102,11 @@ fn scene_editor_stacked() -> Rule {
 fn scene_editor_tree() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_TREE))
-		.with_value(style::Width, Length::Rem(20.))
-		.with_value(style::MinWidth, Length::Rem(14.))
-		.with_token(style::BackgroundColor, colors::SurfaceContainerLow).unwrap()
+		.with_value(style::properties::Width, Length::Rem(20.))
+		.with_value(style::properties::MinWidth, Length::Rem(14.))
+		.with_token(style::properties::BackgroundColor, colors::SurfaceContainerLow).unwrap()
 		.with_token(ShapeProps, geometry::ShapeSmall).unwrap()
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(0.5),
 			right: Length::Rem(0.5),
 			..Spacing::DEFAULT
@@ -119,8 +119,8 @@ fn scene_editor_tree_terminal() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Terminal)
 		.with_selector(Selector::class(SCENE_EDITOR_TREE))
-		.with_value(style::Width, Length::Rem(42.))
-		.with_value(style::MinWidth, Length::Rem(28.))
+		.with_value(style::properties::Width, Length::Rem(42.))
+		.with_value(style::properties::MinWidth, Length::Rem(28.))
 }
 
 /// The terminal's picker rail, in cells: wide enough for a document's path.
@@ -128,16 +128,16 @@ fn scene_editor_picker_terminal() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Terminal)
 		.with_selector(Selector::class(SCENE_EDITOR_PICKER))
-		.with_value(style::Width, Length::Rem(28.))
-		.with_value(style::MinWidth, Length::Rem(20.))
+		.with_value(style::properties::Width, Length::Rem(28.))
+		.with_value(style::properties::MinWidth, Length::Rem(20.))
 }
 
 /// The picker's column: a narrow rail of the package's documents.
 fn scene_editor_picker() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_PICKER))
-		.with_value(style::Width, Length::Rem(16.))
-		.with_value(style::MinWidth, Length::Rem(12.))
+		.with_value(style::properties::Width, Length::Rem(16.))
+		.with_value(style::properties::MinWidth, Length::Rem(12.))
 }
 
 /// The preview's column: as wide as the inspector, the running tree shown
@@ -145,27 +145,27 @@ fn scene_editor_picker() -> Rule {
 fn scene_editor_preview() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_PREVIEW))
-		.with_value(style::FlexGrowProp, 1_f32)
-		.with_value(style::MinWidth, Length::Px(0.))
-		.with_token(style::BackgroundColor, colors::SurfaceContainerLowest).unwrap()
+		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::MinWidth, Length::Px(0.))
+		.with_token(style::properties::BackgroundColor, colors::SurfaceContainerLowest).unwrap()
 }
 
 /// The picker: its rows, then a line apart, the new document control.
 fn document_picker() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(DOCUMENT_PICKER))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::RowGapProp, Length::Rem(1.))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::RowGapProp, Length::Rem(1.))
 }
 
 /// The new document control: its labelled field above its button.
 fn document_picker_new() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(DOCUMENT_PICKER_NEW))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::AlignItemsProp, AlignItems::Start)
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Start)
 }
 
 /// The tree, the preview and the inspector: each a block holding what it
@@ -177,24 +177,24 @@ fn scene_editor_panes() -> Rule {
 			Selector::class(SCENE_PREVIEW),
 			Selector::class(SCENE_INSPECTOR),
 		]))
-		.with_value(style::DisplayProp, Display::Block)
+		.with_value(style::properties::DisplayProp, Display::Block)
 }
 
 /// A picker row, a tree row's look.
 fn document_picker_row() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(DOCUMENT_PICKER_ROW))
-		.with_value(style::DisplayProp, Display::Block)
-		.with_value(style::CursorProp, Cursor::Pointer)
-		.with_token(style::ForegroundColor, colors::OnSurfaceVariant).unwrap()
+		.with_value(style::properties::DisplayProp, Display::Block)
+		.with_value(style::properties::CursorProp, Cursor::Pointer)
+		.with_token(style::properties::ForegroundColor, colors::OnSurfaceVariant).unwrap()
 }
 
 /// The inspector's column takes the rest of the frame.
 fn scene_editor_inspector() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDITOR_INSPECTOR))
-		.with_value(style::FlexGrowProp, 1_f32)
-		.with_value(style::MinWidth, Length::Px(0.))
+		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::MinWidth, Length::Px(0.))
 }
 
 /// A tree row: a full-width block so the whole row is the click target, the
@@ -202,11 +202,11 @@ fn scene_editor_inspector() -> Rule {
 fn scene_tree_row() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_TREE_ROW))
-		.with_value(style::DisplayProp, Display::Block)
-		.with_value(style::CursorProp, Cursor::Pointer)
-		.with_token(style::ForegroundColor, colors::OnSurfaceVariant).unwrap()
+		.with_value(style::properties::DisplayProp, Display::Block)
+		.with_value(style::properties::CursorProp, Cursor::Pointer)
+		.with_token(style::properties::ForegroundColor, colors::OnSurfaceVariant).unwrap()
 		.with_token(ShapeProps, geometry::ShapeExtraSmall).unwrap()
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(0.5),
 			right: Length::Rem(0.5),
 			..Spacing::DEFAULT
@@ -227,8 +227,8 @@ fn scene_tree_row_active() -> Rule {
 			active(ElementState::Focused),
 			active(ElementState::Hovered),
 		]))
-		.with_token(style::ForegroundColor, colors::OnSurface).unwrap()
-		.with_token(style::BackgroundColor, colors::SurfaceContainerHigh).unwrap()
+		.with_token(style::properties::ForegroundColor, colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor, colors::SurfaceContainerHigh).unwrap()
 }
 
 /// The selected row: primary ink on a raised surface, the same treatment the
@@ -240,16 +240,16 @@ fn scene_tree_row_selected() -> Rule {
 			Selector::class(SCENE_TREE_ROW),
 			Selector::attribute("aria-selected", Some("true".into())),
 		]))
-		.with_token(style::ForegroundColor, colors::Primary).unwrap()
-		.with_token(style::BackgroundColor, colors::SurfaceContainerHighest).unwrap()
-		.with_token(style::FontWeightProp, typography::WeightMedium).unwrap()
+		.with_token(style::properties::ForegroundColor, colors::Primary).unwrap()
+		.with_token(style::properties::BackgroundColor, colors::SurfaceContainerHighest).unwrap()
+		.with_token(style::properties::FontWeightProp, typography::WeightMedium).unwrap()
 }
 
 /// The guide glyphs: faint, so the labels read first.
 fn scene_tree_guides() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_TREE_GUIDES))
-		.with_token(style::ForegroundColor, colors::Outline).unwrap()
+		.with_token(style::properties::ForegroundColor, colors::Outline).unwrap()
 }
 
 /// The inspector's header: the title over the row of structural edits, with
@@ -257,11 +257,11 @@ fn scene_tree_guides() -> Rule {
 fn scene_inspector_header() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_INSPECTOR_HEADER))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::AlignItemsProp, AlignItems::Start)
-		.with_value(style::RowGapProp, Length::Rem(0.5))
-		.with_value(style::MarginProp, Spacing {
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Start)
+		.with_value(style::properties::RowGapProp, Length::Rem(0.5))
+		.with_value(style::properties::MarginProp, Spacing {
 			bottom: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
@@ -271,10 +271,10 @@ fn scene_inspector_header() -> Rule {
 fn scene_inspector_actions() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_INSPECTOR_ACTIONS))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Horizontal)
-		.with_value(style::AlignItemsProp, AlignItems::Center)
-		.with_value(style::ColumnGapProp, Length::Px(0.))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Horizontal)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::ColumnGapProp, Length::Px(0.))
 }
 
 /// The selected entity's title, at the weight of a group heading.
@@ -289,7 +289,7 @@ fn scene_inspector_title() -> Rule {
 fn scene_edit_status() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SCENE_EDIT_STATUS))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::AlignItemsProp, AlignItems::Start)
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Start)
 }

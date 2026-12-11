@@ -12,15 +12,12 @@
 //! by [`StylePlugin`] so they are present when [`resolve_styles`] runs in the
 //! [`PostParseTree`] schedule.
 
+use crate::style::properties::*;
 use crate::prelude::*;
-use crate::style::Cursor;
 use crate::style::Display;
-use crate::style::FontStyle;
 use crate::style::ListStyle;
-use crate::style::FontWeight;
 use crate::style::Length;
 use crate::style::Spacing;
-use crate::style::WhiteSpace;
 use crate::style::*;
 use beet_core::prelude::*;
 

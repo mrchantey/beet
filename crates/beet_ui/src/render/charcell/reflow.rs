@@ -106,8 +106,8 @@ fn fit_text_diagrams<B: Component + AsBuffer>(
 mod test {
 	use super::*;
 	use crate::style::Length;
-	use crate::style::Padding;
 	use crate::style::Spacing;
+	use crate::style::properties::Padding;
 	#[cfg(feature = "scene")]
 	use beet_scene::prelude::*;
 

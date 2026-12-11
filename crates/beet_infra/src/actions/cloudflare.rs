@@ -209,7 +209,9 @@ pub async fn CloudflareContainerDeployAction(
 
 /// The release the stack's package store serves, refused where it serves
 /// none: a Cloudflare deploy declares its [`PackagePush`] first.
-pub(crate) async fn served_or_err(cx: &ActionContext<Request>) -> Result<ServedRelease> {
+pub(crate) async fn served_or_err(
+	cx: &ActionContext<Request>,
+) -> Result<ServedRelease> {
 	ServedRelease::ensure(&cx.caller).await?.ok_or_else(|| {
 		bevyhow!(
 			"the stack's package store serves no release to deploy: declare a \

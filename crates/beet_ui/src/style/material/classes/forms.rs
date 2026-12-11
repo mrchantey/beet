@@ -1,13 +1,9 @@
 //! Form-control classes and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use crate::style::*;
-use crate::style::AlignItems;
-use crate::style::AlignSelf;
-use crate::style::Display;
-use crate::style::FontStyle;
-use crate::style::Overflow;
 use crate::style::material::*;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
@@ -46,10 +42,10 @@ pub const ERROR_BOX: ClassName = ClassName::new_static("error-box");
 pub fn form_layout() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("form"))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::AlignItemsProp, AlignItems::Stretch)
-		.with_value(style::RowGapProp, Length::Rem(1.0))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Stretch)
+		.with_value(style::properties::RowGapProp, Length::Rem(1.0))
 }
 
 /// Field `<label>` - the key sitting just above its control, medium weight so
@@ -65,11 +61,11 @@ pub fn form_layout() -> Rule {
 pub fn label_field() -> Rule {
 	Rule::new()
 		.with_selector(Selector::tag("label"))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::FlexDirectionProp, Direction::Vertical)
-		.with_value(style::AlignItemsProp, AlignItems::Start)
-		.with_token(style::FontWeightProp,typography::WeightMedium).unwrap()
-		.with_value(style::MarginProp, Spacing {
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::FlexDirectionProp, Direction::Vertical)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Start)
+		.with_token(style::properties::FontWeightProp,typography::WeightMedium).unwrap()
+		.with_value(style::properties::MarginProp, Spacing {
 			bottom: Length::Rem(0.25),
 			..Spacing::DEFAULT
 		})
@@ -89,7 +85,7 @@ pub fn form_button() -> Rule {
 			Selector::tag("form"),
 			Selector::tag("button"),
 		))
-		.with_value(style::AlignSelfProp, AlignSelf::Start)
+		.with_value(style::properties::AlignSelfProp, AlignSelf::Start)
 }
 
 /// Shared baseline for `.input` text fields and text areas. A fixed `15rem`
@@ -99,11 +95,11 @@ pub fn form_button() -> Rule {
 pub fn input_base() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(INPUT))
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(TypographyProps,typography::BodyLarge).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
-		.with_value(style::Width, Length::Rem(15.))
-		.with_value(style::Padding, Spacing::all(Length::Rem(0.5)))
+		.with_value(style::properties::Width, Length::Rem(15.))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(0.5)))
 }
 
 /// Terminal controls - trims the vertical padding so a text field or a select is
@@ -120,7 +116,7 @@ pub fn control_terminal() -> Rule {
 		.with_selector(
 			Selector::class(INPUT).merge_any(Selector::class(SELECT)),
 		)
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(0.5),
 			right: Length::Rem(0.5),
 			..Spacing::DEFAULT
@@ -131,22 +127,22 @@ pub fn control_terminal() -> Rule {
 pub fn input_outlined() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(INPUT_OUTLINED))
-		.with_token(style::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// Filled input - shaded container, no border.
 pub fn input_filled() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(INPUT_FILLED))
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
 }
 
 /// Text input - lowest emphasis, underline only (no container).
 pub fn input_text() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(INPUT_TEXT))
-		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::OutlineVariant).unwrap()
 }
 
 /// Focused input - primary-colored border. Compound selector `.input:focus`.
@@ -156,7 +152,7 @@ pub fn input_focus() -> Rule {
 			Selector::class(INPUT),
 			Selector::state(ElementState::Focused),
 		]))
-		.with_token(style::BorderColorProp,colors::Primary).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Primary).unwrap()
 }
 
 /// Checkbox control. The browser draws its own native box, and the terminal
@@ -165,7 +161,7 @@ pub fn input_focus() -> Rule {
 pub fn checkbox_base() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(CHECKBOX))
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 }
 
 /// The browser's checkbox at Material's 18px box rather than its own 13px.
@@ -174,8 +170,8 @@ pub fn checkbox_size_screen() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(CHECKBOX))
-		.with_value(style::Width, Length::Rem(1.125))
-		.with_value(style::Height, Length::Rem(1.125))
+		.with_value(style::properties::Width, Length::Rem(1.125))
+		.with_value(style::properties::Height, Length::Rem(1.125))
 }
 
 /// Focused checkbox - primary-colored. The marker *is* the control on the
@@ -186,7 +182,7 @@ pub fn checkbox_focus() -> Rule {
 			Selector::class(CHECKBOX),
 			Selector::state(ElementState::Focused),
 		]))
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 }
 
 /// Slider control. The browser's track and thumb are painted in the theme
@@ -195,7 +191,7 @@ pub fn checkbox_focus() -> Rule {
 pub fn slider_base() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SLIDER))
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 }
 
 /// Focused slider - the track marker in primary, the terminal's focus ring.
@@ -205,16 +201,16 @@ pub fn slider_focus() -> Rule {
 			Selector::class(SLIDER),
 			Selector::state(ElementState::Focused),
 		]))
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
 }
 
 /// A generated ranged number's row: the slider, then its typed field.
 pub fn slider_field() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SLIDER_FIELD))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::AlignItemsProp, AlignItems::Center)
-		.with_value(style::ColumnGapProp, Length::Rem(1.))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::ColumnGapProp, Length::Rem(1.))
 }
 
 /// The typed field beside a slider, sized to a number rather than to prose.
@@ -224,8 +220,8 @@ pub fn slider_field_number() -> Rule {
 			Selector::class(SLIDER_FIELD),
 			Selector::class(INPUT),
 		))
-		.with_value(style::Width, Length::Rem(7.))
-		.with_value(style::FlexShrinkProp, 0_f32)
+		.with_value(style::properties::Width, Length::Rem(7.))
+		.with_value(style::properties::FlexShrinkProp, 0_f32)
 }
 
 /// The slider of a slider field grows into the row's room from a narrow
@@ -239,9 +235,9 @@ pub fn slider_field_slider_screen() -> Rule {
 			Selector::class(SLIDER_FIELD),
 			Selector::class(SLIDER),
 		))
-		.with_value(style::Width, Length::Rem(6.))
-		.with_value(style::FlexGrowProp, 1_f32)
-		.with_value(style::MinWidth, Length::Px(0.))
+		.with_value(style::properties::Width, Length::Rem(6.))
+		.with_value(style::properties::FlexGrowProp, 1_f32)
+		.with_value(style::properties::MinWidth, Length::Px(0.))
 }
 
 /// A color field's row: its picker, and on the terminal the swatch beside
@@ -249,9 +245,9 @@ pub fn slider_field_slider_screen() -> Rule {
 pub fn color_field() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(COLOR_FIELD))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::AlignItemsProp, AlignItems::Center)
-		.with_value(style::ColumnGapProp, Length::Rem(0.5))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::ColumnGapProp, Length::Rem(0.5))
 }
 
 /// The browser's color picker as a square swatch, its frame and corners
@@ -261,15 +257,15 @@ pub fn color_swatch_screen() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(COLOR_SWATCH))
-		.with_value(style::Width, Length::Rem(2.5))
-		.with_value(style::Height, Length::Rem(2.5))
+		.with_value(style::properties::Width, Length::Rem(2.5))
+		.with_value(style::properties::Height, Length::Rem(2.5))
 }
 
 /// The hex beside a color swatch, sized to a hex rather than to prose.
 pub fn color_hex() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(COLOR_HEX))
-		.with_value(style::Width, Length::Rem(9.))
+		.with_value(style::properties::Width, Length::Rem(9.))
 }
 
 /// Shared baseline for `.select` elements, matching the `.input` width so a
@@ -278,34 +274,34 @@ pub fn color_hex() -> Rule {
 pub fn select_base() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT))
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(TypographyProps,typography::BodyLarge).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
-		.with_value(style::Width, Length::Rem(15.))
-		.with_value(style::Padding, Spacing::all(Length::Rem(0.5)))
-		.with_value(style::PositionProp, Position::Relative)
+		.with_value(style::properties::Width, Length::Rem(15.))
+		.with_value(style::properties::Padding, Spacing::all(Length::Rem(0.5)))
+		.with_value(style::properties::PositionProp, Position::Relative)
 }
 
 /// Outlined select - visible border, transparent fill.
 pub fn select_outlined() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_OUTLINED))
-		.with_token(style::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// Filled select - shaded container, no border.
 pub fn select_filled() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_FILLED))
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHighest).unwrap()
 }
 
 /// Text select - lowest emphasis.
 pub fn select_text() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_TEXT))
-		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::OutlineVariant).unwrap()
 }
 
 /// Focused select - primary-colored border. Compound selector `.select:focus`.
@@ -315,7 +311,7 @@ pub fn select_focus() -> Rule {
 			Selector::class(SELECT),
 			Selector::state(ElementState::Focused),
 		]))
-		.with_token(style::BorderColorProp,colors::Primary).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Primary).unwrap()
 }
 
 /// The open select's floating option panel: absolutely positioned just below
@@ -330,24 +326,24 @@ pub fn select_focus() -> Rule {
 pub fn select_dropdown() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_DROPDOWN))
-		.with_value(style::PositionProp, Position::Absolute)
-		.with_value(style::InsetTop, Length::Percent(100.))
-		.with_value(style::InsetLeft, Length::Rem(0.))
-		.with_value(style::InsetRight, Length::Rem(0.))
-		.with_value(style::ZIndexProp, 1000)
-		.with_value(style::PositionTryProp, PositionTry::FlipBlock)
-		.with_value(style::OverflowYProp, Overflow::Auto)
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
-		.with_token(style::BorderColorProp,colors::Outline).unwrap()
-		.with_token(style::OutlineWidth,geometry::OutlineWidthThin).unwrap()
+		.with_value(style::properties::PositionProp, Position::Absolute)
+		.with_value(style::properties::InsetTop, Length::Percent(100.))
+		.with_value(style::properties::InsetLeft, Length::Rem(0.))
+		.with_value(style::properties::InsetRight, Length::Rem(0.))
+		.with_value(style::properties::ZIndexProp, 1000)
+		.with_value(style::properties::PositionTryProp, PositionTry::FlipBlock)
+		.with_value(style::properties::OverflowYProp, Overflow::Auto)
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
+		.with_token(style::properties::BorderColorProp,colors::Outline).unwrap()
+		.with_token(style::properties::OutlineWidth,geometry::OutlineWidthThin).unwrap()
 }
 
 /// A `.select-dropdown` row.
 pub fn select_option() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_OPTION))
-		.with_value(style::DisplayProp, Display::Block)
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::DisplayProp, Display::Block)
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(1.),
 			right: Length::Rem(1.),
 			..Spacing::DEFAULT
@@ -378,17 +374,17 @@ pub fn select_option_active() -> Rule {
 pub fn select_filter() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SELECT_FILTER))
-		.with_value(style::DisplayProp, Display::Block)
-		.with_value(style::PositionProp, Position::Sticky)
-		.with_value(style::InsetTop, Length::Rem(0.))
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::DisplayProp, Display::Block)
+		.with_value(style::properties::PositionProp, Position::Sticky)
+		.with_value(style::properties::InsetTop, Length::Rem(0.))
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(1.),
 			right: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
-		.with_value(style::FontStyleProp, FontStyle::Italic)
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_value(style::properties::FontStyleProp, FontStyle::Italic)
 }
 
 /// The currently selected dropdown row, bold so it reads at a glance.
@@ -398,14 +394,14 @@ pub fn select_option_selected() -> Rule {
 			Selector::class(SELECT_OPTION),
 			Selector::state(ElementState::Selected),
 		]))
-		.with_token(style::FontWeightProp,typography::WeightBold).unwrap()
+		.with_token(style::properties::FontWeightProp,typography::WeightBold).unwrap()
 }
 
 /// Error message text, ie validation feedback below an input.
 pub fn error_text() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ERROR_TEXT))
-		.with_token(style::ForegroundColor,colors::Error).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Error).unwrap()
 		.with_token(TypographyProps,typography::BodySmall).unwrap()
 }
 
@@ -415,7 +411,7 @@ pub fn error_text() -> Rule {
 pub fn error_box() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(ERROR_BOX))
-		.with_token(style::BackgroundColor,colors::Error).unwrap()
-		.with_token(style::ForegroundColor,colors::OnError).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::Error).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnError).unwrap()
 		.with_token(TypographyProps,typography::BodySmall).unwrap()
 }

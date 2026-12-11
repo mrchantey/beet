@@ -623,7 +623,7 @@ mod test {
 			.entity(rect)
 			.get::<InlineStyle>()
 			.unwrap()
-			.get(&style::FillProp.into())
+			.get(&style::properties::FillProp.into())
 			.xpect_some();
 	}
 

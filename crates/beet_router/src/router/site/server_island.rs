@@ -287,7 +287,7 @@ mod test {
 	use beet_scene::prelude::*;
 	use beet_ui::prelude::*;
 	use beet_ui::style::Length;
-	use beet_ui::style::MaxWidth;
+	use beet_ui::style::properties::MaxWidth;
 	use std::sync::Arc;
 	use std::sync::atomic::AtomicUsize;
 	use std::sync::atomic::Ordering;

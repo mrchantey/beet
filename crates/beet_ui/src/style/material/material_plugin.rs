@@ -281,8 +281,6 @@ pub(crate) fn scheme_independent_declarations() -> Rule {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::style::FontWeight;
-	use crate::style::Display;
 
 	#[beet_core::test]
 	fn material_rule_set() {
@@ -483,25 +481,26 @@ mod tests {
 
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let memo = &mut default();
-			let primary =
-				query.resolve(link, style::ForegroundColor, memo).unwrap();
+			let primary = query
+				.resolve(link, style::properties::ForegroundColor, memo)
+				.unwrap();
 			for entity in [poster, bar] {
 				query
-					.resolve(entity, style::FontWeightProp, memo)
+					.resolve(entity, style::properties::FontWeightProp, memo)
 					.unwrap()
 					.xpect_eq(FontWeight::Absolute(900));
 				query
-					.resolve(entity, style::ForegroundColor, memo)
+					.resolve(entity, style::properties::ForegroundColor, memo)
 					.unwrap()
 					.xpect_eq(primary);
 			}
 			// the poster sets at display scale, the bar at title scale
 			query
-				.resolve(poster, style::FontSize, memo)
+				.resolve(poster, style::properties::FontSize, memo)
 				.unwrap()
 				.xpect_eq(Length::Rem(3.5625));
 			query
-				.resolve(bar, style::FontSize, memo)
+				.resolve(bar, style::properties::FontSize, memo)
 				.unwrap()
 				.xpect_eq(Length::Rem(1.375));
 		});
@@ -624,7 +623,7 @@ mod tests {
 		world.global_mut().get_or_init::<RuleSet>().insert_rule(
 			Rule::class("probe")
 				.with_scheme(ColorScheme::Dark)
-				.with_value(style::FontSize, Length::Rem(3.)),
+				.with_value(style::properties::FontSize, Length::Rem(3.)),
 		);
 		let probe = |world: &mut World, parent: Option<Entity>| {
 			let mut entity =
@@ -648,8 +647,13 @@ mod tests {
 		let in_light = probe(&mut world, Some(light));
 		let bare = probe(&mut world, None);
 		world.with_state::<RuleSetQuery, _>(|query| {
-			let size =
-				|entity| query.resolve(entity, style::FontSize, &mut default());
+			let size = |entity| {
+				query.resolve(
+					entity,
+					style::properties::FontSize,
+					&mut default(),
+				)
+			};
 			size(in_dark).xpect_eq(Some(Length::Rem(3.)));
 			(size(in_light) != Some(Length::Rem(3.))).xpect_true();
 			(size(bare) != Some(Length::Rem(3.))).xpect_true();
@@ -667,7 +671,10 @@ mod tests {
 				&RuleSet::new(Rule::new()).with_rules(vec![
 					Rule::class("probe")
 						.with_scheme(ColorScheme::Light)
-						.with_value(style::DisplayProp, Display::None),
+						.with_value(
+							style::properties::DisplayProp,
+							Display::None,
+						),
 				]),
 			)
 			.unwrap()
@@ -765,7 +772,10 @@ mod tests {
 		let mut world = MaterialStylePlugin::world();
 		world.global_mut().get_or_init::<RuleSet>().insert_rule(
 			Rule::tag("p")
-				.with_token(style::ForegroundColor, tones::Primary40)
+				.with_token(
+					style::properties::ForegroundColor,
+					tones::Primary40,
+				)
 				.unwrap(),
 		);
 		// a `<section>` carrying `theme`, and the `<p>` it holds
@@ -790,7 +800,11 @@ mod tests {
 			world
 				.with_state::<RuleSetQuery, _>(|query| {
 					query
-						.resolve(para, style::ForegroundColor, &mut default())
+						.resolve(
+							para,
+							style::properties::ForegroundColor,
+							&mut default(),
+						)
 						.unwrap()
 				})
 				.xpect_eq(tone(&theme, tones::Primary40));

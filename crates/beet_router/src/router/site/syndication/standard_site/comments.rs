@@ -8,7 +8,7 @@ use beet_ui::prelude::*;
 #[cfg(feature = "atproto")]
 use beet_ui::style::WhiteSpace;
 #[cfg(feature = "atproto")]
-use beet_ui::style::WhiteSpaceProp;
+use beet_ui::style::properties::WhiteSpaceProp;
 
 /// The replies to the page's announcement, each with its author, avatar, time
 /// and text, nested as the thread nests, oldest first, then a

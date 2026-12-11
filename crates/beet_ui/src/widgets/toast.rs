@@ -7,6 +7,7 @@
 //! after [`Toast::DURATION`].
 use crate::prelude::*;
 use crate::style::material::*;
+use crate::style::properties::*;
 use crate::style::*;
 use beet_core::prelude::*;
 
@@ -52,15 +53,21 @@ impl Toast {
 /// snackbars.
 fn toast_style() -> impl Bundle {
 	inline_class![
-		(style::PositionProp, Position::Fixed),
-		(style::InsetBottom, Length::Rem(1.)),
-		(style::InsetRight, Length::Rem(1.)),
-		(style::ZIndexProp, 1100),
-		Declaration::token(style::BackgroundColor, colors::InverseSurface),
-		Declaration::token(style::ForegroundColor, colors::InverseOnSurface),
+		(style::properties::PositionProp, Position::Fixed),
+		(style::properties::InsetBottom, Length::Rem(1.)),
+		(style::properties::InsetRight, Length::Rem(1.)),
+		(style::properties::ZIndexProp, 1100),
+		Declaration::token(
+			style::properties::BackgroundColor,
+			colors::InverseSurface
+		),
+		Declaration::token(
+			style::properties::ForegroundColor,
+			colors::InverseOnSurface
+		),
 		Declaration::token(ShapeProps, geometry::ShapeExtraSmall),
 		Declaration::token(TypographyProps, typography::BodyMedium),
-		(style::Padding, Spacing {
+		(style::properties::Padding, Spacing {
 			top: Length::Rem(0.5),
 			bottom: Length::Rem(0.5),
 			left: Length::Rem(1.),

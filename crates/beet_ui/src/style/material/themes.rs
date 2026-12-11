@@ -114,8 +114,8 @@ pub(crate) fn dark_scheme() -> Rule {
 pub(crate) fn native_controls(scheme: ColorScheme) -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(scheme.class()))
-		.with_value(style::ColorSchemeProp, scheme)
-		.with_token(style::AccentColorProp, colors::Primary).unwrap()
+		.with_value(style::properties::ColorSchemeProp, scheme)
+		.with_token(style::properties::AccentColorProp, colors::Primary).unwrap()
 }
 
 /// The fixed accent roles, the same tones in both schemes: a fill that keeps

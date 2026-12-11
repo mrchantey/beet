@@ -193,8 +193,14 @@ mod test {
 			.unwrap()
 			.insert_rule(
 				Rule::class("centered")
-					.with_value(style::AlignSelfProp, AlignSelf::Center)
-					.with_value(style::JustifySelfProp, AlignSelf::Center),
+					.with_value(
+						style::properties::AlignSelfProp,
+						AlignSelf::Center,
+					)
+					.with_value(
+						style::properties::JustifySelfProp,
+						AlignSelf::Center,
+					),
 			);
 		let (view, circle) =
 			placed_circle(&mut world, Classes::new(["centered"]));
@@ -249,7 +255,7 @@ mod test {
 						Selector::class("petal"),
 						Selector::state(ElementState::Hovered),
 					]))
-					.with_value(style::InsetTop, Length::Px(0.)),
+					.with_value(style::properties::InsetTop, Length::Px(0.)),
 			);
 		let (view, circle) = placed_circle(&mut world, Classes::new(["petal"]));
 		raster(&mut world, view).xnot().xpect_contains("transform=");

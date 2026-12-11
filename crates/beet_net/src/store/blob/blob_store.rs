@@ -51,8 +51,11 @@ impl BlobStore {
 	/// naming its key, so a served route tells an absent file from a broken
 	/// store whatever the backend.
 	pub fn not_found(key: impl core::fmt::Display) -> BevyError {
-		HttpError::new(StatusCode::NOT_FOUND, format!("object not found: {key}"))
-			.into()
+		HttpError::new(
+			StatusCode::NOT_FOUND,
+			format!("object not found: {key}"),
+		)
+		.into()
 	}
 
 	/// The erased store a [`StoreUri`] names, for a caller with no entity to

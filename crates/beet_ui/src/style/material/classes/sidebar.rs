@@ -1,13 +1,10 @@
 //! Sidebar and disclosure (`<details>`) classes and their Material Design 3 rules.
 #![cfg_attr(rustfmt, rustfmt_skip)]
+use crate::style::properties::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 // the css transform, not bevy's component
 use crate::style::Transform;
-use crate::style::AlignItems;
-use crate::style::Display;
-use crate::style::JustifyContent;
-use crate::style::Overflow;
 use crate::style::*;
 use crate::style::material::*;
 
@@ -58,8 +55,8 @@ pub fn sidebar_summary() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_SUMMARY))
 		.with_canonical(ListStyle::None)
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
 }
 
 /// Sidebar branch label/link - grows to fill its `<summary>` row so its padded
@@ -68,7 +65,7 @@ pub fn sidebar_summary() -> Rule {
 pub fn sidebar_branch() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_BRANCH))
-		.with_value(style::FlexGrowProp, 1_f32)
+		.with_value(style::properties::FlexGrowProp, 1_f32)
 }
 
 /// Sidebar disclosure caret - faint, sitting at the right edge of its summary,
@@ -81,10 +78,10 @@ pub fn sidebar_branch() -> Rule {
 pub fn sidebar_caret() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_CARET))
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
-		.with_value(style::FontSize, Length::Rem(1.5))
-		.with_value(style::TransitionDurationProp, Duration::from_millis(150))
+		.with_value(style::properties::FontSize, Length::Rem(1.5))
+		.with_value(style::properties::TransitionDurationProp, Duration::from_millis(150))
 }
 
 /// Web caret - a square toggle button as tall as its row, the glyph centered,
@@ -94,11 +91,11 @@ pub fn sidebar_caret_web() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(SIDEBAR_CARET))
-		.with_value(style::DisplayProp, Display::Flex)
-		.with_value(style::AlignItemsProp, AlignItems::Center)
-		.with_value(style::JustifyContentProp, JustifyContent::Center)
-		.with_value(style::Width, Length::Rem(2.))
-		.with_value(style::Height, Length::Rem(2.))
+		.with_value(style::properties::DisplayProp, Display::Flex)
+		.with_value(style::properties::AlignItemsProp, AlignItems::Center)
+		.with_value(style::properties::JustifyContentProp, JustifyContent::Center)
+		.with_value(style::properties::Width, Length::Rem(2.))
+		.with_value(style::properties::Height, Length::Rem(2.))
 }
 
 /// The caret's right glyph - hidden on every target but a terminal's collapsed
@@ -106,7 +103,7 @@ pub fn sidebar_caret_web() -> Rule {
 pub fn sidebar_caret_closed() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_CARET_CLOSED))
-		.with_value(style::DisplayProp, Display::None)
+		.with_value(style::properties::DisplayProp, Display::None)
 }
 
 /// The caret of a terminal's collapsed group - the right glyph shown and the
@@ -126,11 +123,11 @@ pub fn sidebar_caret_collapsed_terminal() -> [Rule; 2] {
 		Rule::new()
 			.with_media(MediaQuery::Terminal)
 			.with_selector(collapsed(SIDEBAR_CARET_OPEN))
-			.with_value(style::DisplayProp, Display::None),
+			.with_value(style::properties::DisplayProp, Display::None),
 		Rule::new()
 			.with_media(MediaQuery::Terminal)
 			.with_selector(collapsed(SIDEBAR_CARET_CLOSED))
-			.with_value(style::DisplayProp, Display::Inline),
+			.with_value(style::properties::DisplayProp, Display::Inline),
 	]
 }
 
@@ -148,7 +145,7 @@ pub fn sidebar_caret_collapsed() -> Rule {
 			]),
 			Selector::class(SIDEBAR_CARET),
 		))
-		.with_value(style::TransformProp, Transform::Rotate(-90.))
+		.with_value(style::properties::TransformProp, Transform::Rotate(-90.))
 }
 
 /// Sidebar `<ul>`, the root list and each group's - drops the prose list's
@@ -157,7 +154,7 @@ pub fn sidebar_caret_collapsed() -> Rule {
 pub fn sidebar_list() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_LIST))
-		.with_value(style::MarginProp, Spacing::DEFAULT)
+		.with_value(style::properties::MarginProp, Spacing::DEFAULT)
 }
 
 /// Sidebar nav container - a left rail divided from the main column by a
@@ -165,12 +162,12 @@ pub fn sidebar_list() -> Rule {
 pub fn sidebar() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR))
-		.with_token(style::BackgroundColor,colors::SurfaceContainerLow).unwrap()
-		.with_token(style::ForegroundColor,colors::OnSurface).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerLow).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurface).unwrap()
 		.with_token(TypographyProps,typography::TitleMedium).unwrap()
-		.with_token(style::BorderColorProp,colors::OutlineVariant).unwrap()
-		.with_token(style::BorderRightWidth,geometry::OutlineWidthThin).unwrap()
-		.with_value(style::Padding, Spacing {
+		.with_token(style::properties::BorderColorProp,colors::OutlineVariant).unwrap()
+		.with_token(style::properties::BorderRightWidth,geometry::OutlineWidthThin).unwrap()
+		.with_value(style::properties::Padding, Spacing {
 			right: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
@@ -187,10 +184,10 @@ pub fn sidebar_web() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Screen)
 		.with_selector(Selector::class(SIDEBAR))
-		.with_value(style::Width, Length::Rem(22.))
-		.with_value(style::MinWidth, Length::Rem(16.))
-		.with_value(style::MaxWidth, Length::Rem(22.))
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::Width, Length::Rem(22.))
+		.with_value(style::properties::MinWidth, Length::Rem(16.))
+		.with_value(style::properties::MaxWidth, Length::Rem(22.))
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(0.5),
 			right: Length::Rem(1.),
 			top: Length::Rem(0.5),
@@ -207,8 +204,8 @@ pub fn sidebar_terminal() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Terminal)
 		.with_selector(Selector::class(SIDEBAR))
-		.with_value(style::Width, Length::Rem(20.))
-		.with_value(style::FlexShrinkProp, 0_f32)
+		.with_value(style::properties::Width, Length::Rem(20.))
+		.with_value(style::properties::FlexShrinkProp, 0_f32)
 }
 
 /// Narrow-viewport drawer - at or below [`SIDEBAR_BREAKPOINT_PX`] the rail
@@ -231,14 +228,14 @@ pub fn sidebar_overlay() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::MaxWidth(SIDEBAR_BREAKPOINT_PX))
 		.with_selector(Selector::class(SIDEBAR))
-		.with_token(style::ElevationProp, geometry::Elevation1).unwrap()
-		.with_value(style::PositionProp, Position::Absolute)
-		.with_value(style::InsetTop, Length::Px(0.))
-		.with_value(style::InsetBottom, Length::Px(0.))
-		.with_value(style::InsetLeft, Length::Px(0.))
-		.with_value(style::MaxWidth, Length::Percent(100.))
-		.with_value(style::OverflowYProp, Overflow::Auto)
-		.with_value(style::ZIndexProp, 100)
+		.with_token(style::properties::ElevationProp, geometry::Elevation1).unwrap()
+		.with_value(style::properties::PositionProp, Position::Absolute)
+		.with_value(style::properties::InsetTop, Length::Px(0.))
+		.with_value(style::properties::InsetBottom, Length::Px(0.))
+		.with_value(style::properties::InsetLeft, Length::Px(0.))
+		.with_value(style::properties::MaxWidth, Length::Percent(100.))
+		.with_value(style::properties::OverflowYProp, Overflow::Auto)
+		.with_value(style::properties::ZIndexProp, 100)
 }
 
 /// Responsive sidebar collapse - at or below [`SIDEBAR_BREAKPOINT_PX`] the
@@ -256,7 +253,7 @@ pub fn sidebar_hidden() -> Rule {
 			Selector::class(SIDEBAR),
 			Selector::not(Selector::attribute("aria-hidden", Some("false".into()))),
 		]))
-		.with_value(style::DisplayProp, Display::None)
+		.with_value(style::properties::DisplayProp, Display::None)
 }
 
 /// Menu button - hidden by default on every target; the wide-viewport sidebar
@@ -269,9 +266,9 @@ pub fn menu_button() -> Rule {
 	// title's height and never taller than the app bar's other content.
 	Rule::new()
 		.with_selector(Selector::class(MENU_BUTTON))
-		.with_value(style::DisplayProp, Display::None)
-		.with_token(style::LineHeight, typography::LineHeightTitleLarge).unwrap()
-		.with_value(style::Padding, Spacing::DEFAULT)
+		.with_value(style::properties::DisplayProp, Display::None)
+		.with_token(style::properties::LineHeight, typography::LineHeightTitleLarge).unwrap()
+		.with_value(style::properties::Padding, Spacing::DEFAULT)
 }
 
 /// Menu button on narrow viewports - shown at or below
@@ -281,7 +278,7 @@ pub fn menu_button_visible() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::MaxWidth(SIDEBAR_BREAKPOINT_PX))
 		.with_selector(Selector::class(MENU_BUTTON))
-		.with_value(style::DisplayProp, Display::Flex)
+		.with_value(style::properties::DisplayProp, Display::Flex)
 }
 
 /// Sidebar link - an undecorated link in the faint surface-variant foreground,
@@ -291,18 +288,18 @@ pub fn menu_button_visible() -> Rule {
 pub fn sidebar_link() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_LINK))
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
 		// a base background matching the rail (invisible at rest), so the hover
 		// highlight eases opaque->opaque like the active row, rather than snapping
 		// in from an unset color the transition can't interpolate through.
-		.with_token(style::BackgroundColor,colors::SurfaceContainerLow).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerLow).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
 		.with_canonical(DecorationLine::DEFAULT)
 		// full-width block so the whole row is the click/hover target (the
 		// hit-test resolves the row's rect, not just the painted text) and the
 		// hover state layer fills the rail.
-		.with_value(style::DisplayProp, Display::Block)
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::DisplayProp, Display::Block)
+		.with_value(style::properties::Padding, Spacing {
 			top: Length::Rem(0.25),
 			bottom: Length::Rem(0.25),
 			left: Length::Rem(0.5),
@@ -318,7 +315,7 @@ pub fn sidebar_link_terminal() -> Rule {
 	Rule::new()
 		.with_media(MediaQuery::Terminal)
 		.with_selector(Selector::class(SIDEBAR_LINK).merge_any(Selector::class(SIDEBAR_LABEL)))
-		.with_value(style::Padding, Spacing::DEFAULT)
+		.with_value(style::properties::Padding, Spacing::DEFAULT)
 }
 
 /// The current page in the sidebar - primary text on a raised surface, matching
@@ -327,9 +324,9 @@ pub fn sidebar_link_terminal() -> Rule {
 pub fn sidebar_active() -> Rule {
 	Rule::new()
 		.with_selector(Selector::attribute("aria-current", Some("page".into())))
-		.with_token(style::ForegroundColor,colors::Primary).unwrap()
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
-		.with_token(style::FontWeightProp,typography::WeightMedium).unwrap()
+		.with_token(style::properties::ForegroundColor,colors::Primary).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
+		.with_token(style::properties::FontWeightProp,typography::WeightMedium).unwrap()
 		.with_token(ShapeProps,geometry::ShapeExtraSmall).unwrap()
 }
 
@@ -349,7 +346,7 @@ pub fn sidebar_active_hover() -> Rule {
 			Selector::attribute("aria-current", Some("page".into())),
 			Selector::state(ElementState::Hovered),
 		]))
-		.with_token(style::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
+		.with_token(style::properties::BackgroundColor,colors::SurfaceContainerHigh).unwrap()
 }
 
 /// Nested sidebar item - indented under its parent group. Each nesting level's
@@ -358,7 +355,7 @@ pub fn sidebar_active_hover() -> Rule {
 pub fn sidebar_item() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_ITEM))
-		.with_value(style::Padding, Spacing {
+		.with_value(style::properties::Padding, Spacing {
 			left: Length::Rem(1.),
 			..Spacing::DEFAULT
 		})
@@ -371,10 +368,10 @@ pub fn sidebar_item() -> Rule {
 pub fn sidebar_label() -> Rule {
 	Rule::new()
 		.with_selector(Selector::class(SIDEBAR_LABEL))
-		.with_token(style::ForegroundColor,colors::OnSurfaceVariant).unwrap()
-		.with_token(style::FontWeightProp,typography::WeightMedium).unwrap()
-		.with_value(style::DisplayProp, Display::Block)
-		.with_value(style::Padding, Spacing {
+		.with_token(style::properties::ForegroundColor,colors::OnSurfaceVariant).unwrap()
+		.with_token(style::properties::FontWeightProp,typography::WeightMedium).unwrap()
+		.with_value(style::properties::DisplayProp, Display::Block)
+		.with_value(style::properties::Padding, Spacing {
 			top: Length::Rem(0.25),
 			bottom: Length::Rem(0.25),
 			left: Length::Rem(0.5),

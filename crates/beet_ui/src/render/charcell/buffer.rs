@@ -504,8 +504,6 @@ impl Cell {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::style::FontStyle;
-	use crate::style::FontWeight;
 	use crate::style::*;
 
 	/// Render a bundle to a 40×5 buffer and return the trimmed plain string.

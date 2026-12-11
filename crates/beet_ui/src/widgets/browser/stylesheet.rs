@@ -207,8 +207,8 @@ mod test {
 	use super::*;
 	use crate::prelude::*;
 	use crate::style::Length;
-	use crate::style::MaxWidth;
 	use crate::style::material::MaterialStylePlugin;
+	use crate::style::properties::MaxWidth;
 
 	fn style_world() -> World {
 		(TemplatePlugin, MaterialStylePlugin, StylePlugin).into_world()

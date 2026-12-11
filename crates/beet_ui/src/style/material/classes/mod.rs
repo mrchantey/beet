@@ -390,8 +390,8 @@ mod tests {
 				&RuleSet::new(Rule::new()).with_rules(vec![
 					main_content_basis(),
 					Rule::class("fixed")
-						.with_value(style::FlexGrowProp, 1_f32)
-						.with_value(style::FlexShrinkProp, 0_f32),
+						.with_value(style::properties::FlexGrowProp, 1_f32)
+						.with_value(style::properties::FlexShrinkProp, 0_f32),
 				]),
 			)
 			.unwrap();
@@ -479,7 +479,11 @@ mod tests {
 		let heading = world.spawn(rsx! { <h1/> }).id();
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let foreground = query
-				.resolve(heading, style::ForegroundColor, &mut default())
+				.resolve(
+					heading,
+					style::properties::ForegroundColor,
+					&mut default(),
+				)
 				.unwrap();
 			let primary = query
 				.resolve(heading, colors::Primary, &mut default())
@@ -551,7 +555,11 @@ mod tests {
 		let img = world.spawn(rsx! { <img src="foo.png"/> }).id();
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let foreground = query
-				.resolve(img, style::ForegroundColor, &mut default())
+				.resolve(
+					img,
+					style::properties::ForegroundColor,
+					&mut default(),
+				)
 				.unwrap();
 			let primary =
 				query.resolve(img, colors::Primary, &mut default()).unwrap();
@@ -569,7 +577,11 @@ mod tests {
 			.id();
 		world.with_state::<RuleSetQuery, _>(|query| {
 			let foreground = query
-				.resolve(entity, style::ForegroundColor, &mut default())
+				.resolve(
+					entity,
+					style::properties::ForegroundColor,
+					&mut default(),
+				)
 				.unwrap();
 			let error = query
 				.resolve(entity, colors::Error, &mut default())
