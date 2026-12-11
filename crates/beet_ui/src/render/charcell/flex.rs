@@ -1231,6 +1231,7 @@ mod tests {
 	use super::*;
 	use crate::prelude::*;
 	use crate::style::*;
+	use crate::style::Overflow;
 
 	fn render(bundle: impl Bundle) -> String {
 		Buffer::render_oneshot_sized(UVec2::new(40, 20), bundle)

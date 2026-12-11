@@ -4,6 +4,10 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 // the css transform, not bevy's component
 use crate::style::Transform;
+use crate::style::AlignItems;
+use crate::style::Display;
+use crate::style::JustifyContent;
+use crate::style::Overflow;
 use crate::style::*;
 use crate::style::material::*;
 

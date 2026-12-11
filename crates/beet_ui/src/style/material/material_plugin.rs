@@ -282,6 +282,7 @@ pub(crate) fn scheme_independent_declarations() -> Rule {
 mod tests {
 	use super::*;
 	use crate::style::FontWeight;
+	use crate::style::Display;
 
 	#[beet_core::test]
 	fn material_rule_set() {

@@ -568,6 +568,7 @@ fn resolve_box(
 mod test {
 	use crate::prelude::*;
 	use crate::style::material::MaterialStylePlugin;
+	use crate::style::Display;
 	use crate::style::*;
 	use beet_core::prelude::*;
 

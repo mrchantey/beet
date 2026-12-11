@@ -251,6 +251,7 @@ fn prefix_ids(svg: &str, prefix: &str) -> String {
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::prelude::Button;
 
 	const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" width="9">
 	<defs><linearGradient id="fade"/></defs>

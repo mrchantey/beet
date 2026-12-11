@@ -898,6 +898,8 @@ impl OfficeStyleSheet {
 mod test {
 	use crate::prelude::*;
 	use crate::style::material::*;
+	use crate::style::FontStyle;
+	use crate::style::FontWeight;
 	use crate::style::*;
 	use beet_core::prelude::*;
 

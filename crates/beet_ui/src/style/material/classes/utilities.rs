@@ -4,6 +4,7 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use crate::style::*;
+use crate::style::Display;
 use crate::style::material::*;
 
 // ── Class names ─────────────────────────────────────────────────────────────────

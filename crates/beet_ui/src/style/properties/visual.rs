@@ -4,6 +4,7 @@
 //! alpha of `<= 0.5` applying the terminal `dim` attribute.
 use crate::prelude::*;
 use crate::style::FontWeight;
+use crate::style::FontStyle;
 use crate::style::*;
 use beet_core::prelude::*;
 use core::fmt;

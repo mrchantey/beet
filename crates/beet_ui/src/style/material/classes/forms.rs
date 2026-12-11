@@ -3,6 +3,11 @@
 use crate::prelude::*;
 use beet_core::prelude::*;
 use crate::style::*;
+use crate::style::AlignItems;
+use crate::style::AlignSelf;
+use crate::style::Display;
+use crate::style::FontStyle;
+use crate::style::Overflow;
 use crate::style::material::*;
 
 // ── Class names ─────────────────────────────────────────────────────────────────
