@@ -6,9 +6,7 @@ partition of `TABLES` a Durable Object of the one class the Worker exports
 (`BeetTableObject`), owning that partition's SQLite storage. Two mounts answer
 the table wire protocol, a route reading and writing partitioned tables from
 outside the Worker: `/tables` over the objects, `/r2` over a `JsonTableStore`, rows
-as json files under `tables/` of the `ARCHIVE` bucket's binding. `/rollup` runs the analytics job against the
-objects, archiving cold days into the bucket as SQLite files built inside the
-Worker.
+as json files under `tables/` of the `ARCHIVE` bucket's binding. `/rollup` runs the analytics job as a partition action, inside the object holding the events, archiving cold days into the bucket as SQLite files built there.
 
 Both mounts are signed: `<ServeTables/>` answers only a request signed with the
 package's `<RuntimeKey/>`, which the Worker reads from its secret binding
@@ -44,9 +42,12 @@ the Worker:
 	<RuntimeKey/>
 	<DurableObjectStore binding="TABLES" {PackageTableStore}>
 		<ServeTables prefix="tables"/>
+		<PartitionRouter>
+			<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+		</PartitionRouter>
 	</DurableObjectStore>
 	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {JsonTableStore{path:"tables"}}>
 		<ServeTables prefix="r2"/>
 	</R2WorkersStore>
-	<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+	<Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
 </Router>

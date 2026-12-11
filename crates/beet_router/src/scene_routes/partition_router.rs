@@ -23,7 +23,9 @@ use beet_net::prelude::*;
 ///
 /// Everything at or beneath it is a partition action's ([`PartitionActions`]),
 /// so its package tables refuse rather than call the host running it, which
-/// would wait on it.
+/// would wait on it. Its url space is strict ([`RejectUnknownParams`]): a
+/// [`PartitionCall`] forwards every param its own route does not declare, so
+/// the action's route is where a misspelt one is refused.
 ///
 /// ```html
 /// <DurableObjectStore binding="TABLES" {PackageTableStore}>
@@ -34,7 +36,7 @@ use beet_net::prelude::*;
 /// ```
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(Router, PartitionActions)]
+#[require(Router, PartitionActions, RejectUnknownParams)]
 #[component(on_add = PartitionRouter::on_add)]
 pub struct PartitionRouter;
 
@@ -153,10 +155,12 @@ impl PartitionRouter {
 }
 
 /// Runs the partition action at `path` where its partition is hosted,
-/// answering what the action answers: the request is forwarded as is, its
-/// method, params, headers and body untouched, to the `<PartitionRouter>`
-/// beneath the package's tables ([`PackageTableStore`]), or beneath the
-/// table store `store` names.
+/// answering what the action answers: the request is forwarded to the
+/// `<PartitionRouter>` beneath the package's tables ([`PackageTableStore`]),
+/// or beneath the table store `store` names, its method, headers and body
+/// untouched and its params those its own route does not declare. It takes
+/// any param, leaving the action's strict url space to refuse one the action
+/// does not take, so `--help` marks it as forwarding.
 ///
 /// ```html
 /// <Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
@@ -179,6 +183,7 @@ pub async fn PartitionCall(
 	#[field]
 	#[entities]
 	store: Option<Entity>,
+	any: AnyParams,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
 	if PartitionScope::of(&cx.input).is_ok() {
@@ -194,7 +199,12 @@ pub async fn PartitionCall(
 		}
 		None => PackageTableStore::resolve(&cx.caller).await?,
 	};
+	let pattern = cx
+		.caller
+		.with_state::<ParamsQuery, _>(|entity, query| query.of(entity))
+		.await??;
 	let mut request = cx.input;
+	*request.url_mut().params_mut() = any.undeclared(&pattern);
 	request.url_mut().set_path(
 		path.split('/')
 			.filter(|segment| !segment.is_empty())
@@ -230,6 +240,7 @@ mod test {
 			call("nested/other"),
 			call("nested/call"),
 			call("missing"),
+			call("analytics/rollup"),
 		])
 	}
 
@@ -246,9 +257,14 @@ mod test {
 	impl Callers {
 		/// A world whose package's tables are `tables`, and whose router
 		/// calls into them.
-		fn new(tables: impl Bundle) -> Self {
+		fn new(tables: impl Bundle) -> Self { Self::build(|_| tables) }
+
+		/// A world whose package's tables are what `tables` spawns into it,
+		/// and whose router calls into them.
+		fn build<B: Bundle>(tables: impl FnOnce(&mut World) -> B) -> Self {
 			let mut world = (AsyncPlugin, RouterPlugin).into_world();
 			let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
+			let tables = tables(&mut world);
 			world.spawn((ChildOf(root), tables, PackageTableStore));
 			let router = world.spawn((ChildOf(root), caller_routes())).flush();
 			Self {
@@ -338,11 +354,13 @@ mod test {
 
 		/// The caller's answer to a post to `path`, its status and text.
 		async fn post(&mut self, path: &str) -> (StatusCode, String) {
-			let response = self
-				.world
-				.entity_mut(self.router)
-				.exchange(Request::post(path))
-				.await;
+			self.send(Request::post(path)).await
+		}
+
+		/// The caller's answer to `request`, its status and text.
+		async fn send(&mut self, request: Request) -> (StatusCode, String) {
+			let response =
+				self.world.entity_mut(self.router).exchange(request).await;
 			(response.status(), response.text().await.unwrap())
 		}
 
@@ -599,5 +617,180 @@ mod test {
 			DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
 			children![PartitionRouter, PartitionRouter],
 		));
+	}
+
+	/// The analytics rollup as a partition action of a native host: its
+	/// tables the host's own partition, its archive a bucket of its own,
+	/// and the same events recorded in a plain store for a run outside any
+	/// host to compare against.
+	#[cfg(feature = "json")]
+	struct Rollup {
+		callers: Callers,
+		/// The host's partition, reached through its wire.
+		hosted: AnalyticsStore,
+		/// The same events, rolled up directly.
+		reference: AnalyticsStore,
+		archive: BlobStore,
+	}
+
+	#[cfg(feature = "json")]
+	impl Rollup {
+		/// A host under `dir` holding a page view of `/cold` 40 days ago,
+		/// `/warm` yesterday and `/today` today.
+		async fn new(dir: &TempDir) -> Self {
+			let dir = dir.path().clone();
+			let mut archive = None;
+			let mut callers = Callers::build(|world| {
+				let entity = world.spawn(InMemoryBlobStore::new()).flush();
+				archive = Some(entity);
+				(DurableObjectStore::new("TABLES").with_dir(dir), children![
+					(PartitionRouter, children![route::new(
+						"analytics/rollup",
+						AnalyticsRollupJob {
+							archive: Some(entity),
+						}
+					)])
+				])
+			});
+			let world = &mut callers.world;
+			let archive = world
+				.entity(archive.unwrap())
+				.get::<BlobStore>()
+				.unwrap()
+				.clone();
+			let hosted = world
+				.query_filtered::<&TableStore, With<DurableObjectStore>>()
+				.single(world)
+				.unwrap()
+				.clone()
+				.xmap(AnalyticsStore::new);
+			let reference =
+				AnalyticsStore::new(TableStore::new(InMemoryTableStore::new()));
+			for (days, path, session) in
+				[(40, "/cold", 1), (1, "/warm", 2), (0, "/today", 3)]
+			{
+				let event = analytics_test::page_view(days, path, session);
+				hosted.record(event.clone()).await.unwrap();
+				reference.record(event).await.unwrap();
+			}
+			Self {
+				callers,
+				hosted,
+				reference,
+				archive,
+			}
+		}
+
+		/// Every aggregate `store` holds, in key order.
+		async fn rollups(store: &AnalyticsStore) -> Vec<AnalyticsRollup> {
+			let mut rows = store.rollups().get_all().await.unwrap();
+			rows.sort_by_key(|row| row.key());
+			rows
+		}
+	}
+
+	/// The rollup runs in its host's partition through a `PartitionCall`,
+	/// its aggregates identical to a run outside any host, its cold day
+	/// archived, and a rerun finding nothing due.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn rolls_up_in_its_partition() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut rollup = Rollup::new(&dir).await;
+		let (status, text) = rollup.callers.post("/analytics/rollup").await;
+		status.xpect_eq(StatusCode::OK);
+		text.xpect_contains("2 days from 2 raw events")
+			.xpect_contains("archived:   1 days, 1 events");
+		AnalyticsRollupRun::new(
+			rollup.reference.clone(),
+			Some(BlobStore::temp()),
+		)
+		.call()
+		.await
+		.unwrap();
+		Rollup::rollups(&rollup.hosted)
+			.await
+			.xpect_eq(Rollup::rollups(&rollup.reference).await);
+		let cold = Date::today().add_days(-40);
+		rollup
+			.archive
+			.exists(&AnalyticsRollupRun::archive_path(cold))
+			.await
+			.unwrap()
+			.xpect_true();
+		rollup.hosted.day(cold).await.unwrap().xpect_empty();
+		rollup
+			.callers
+			.post("/analytics/rollup")
+			.await
+			.1
+			.xpect_contains("0 days from 0 raw events")
+			.xpect_contains("archived:   0 days, 0 events");
+	}
+
+	/// Two runs at once over one host write each aggregate once and each
+	/// archive once: the second waits for the first, then finds nothing
+	/// due.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn runs_one_rollup_at_a_time() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut rollup = Rollup::new(&dir).await;
+		let mut answers = rollup
+			.callers
+			.world
+			.entity_mut(rollup.callers.router)
+			.run_async_then(async move |router| -> Result<Vec<String>> {
+				let mut answers = Vec::new();
+				for response in async_ext::join_all([
+					router.exchange(Request::post("/analytics/rollup")),
+					router.exchange(Request::post("/analytics/rollup")),
+				])
+				.await
+				{
+					answers.push(response.into_result().await?.text().await?);
+				}
+				answers.xok()
+			})
+			.await
+			.unwrap();
+		answers.sort();
+		answers[0]
+			.as_str()
+			.xpect_contains("0 days from 0 raw events")
+			.xpect_contains("archived:   0 days, 0 events");
+		answers[1]
+			.as_str()
+			.xpect_contains("2 days from 2 raw events")
+			.xpect_contains("archived:   1 days, 1 events");
+	}
+
+	/// Through a strict url space, as a CLI calls it: the call forwards the
+	/// params its own route does not declare, and the action's strict url
+	/// space refuses one the job does not take.
+	#[cfg(feature = "json")]
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn forwards_the_jobs_params() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut rollup = Rollup::new(&dir).await;
+		let router = rollup.callers.router;
+		rollup
+			.callers
+			.world
+			.entity_mut(router)
+			.insert(RejectUnknownParams);
+		let cli = |args: &str| Request::from_cli_args(CliArgs::parse(args));
+		let (status, text) = rollup
+			.callers
+			.send(cli("analytics rollup --keep-dayz=0"))
+			.await;
+		status.xpect_eq(StatusCode::BAD_REQUEST);
+		text.xpect_contains("keep-dayz").xpect_contains("keep-days");
+		let (status, text) = rollup
+			.callers
+			.send(cli("analytics rollup --keep-days=0"))
+			.await;
+		status.xpect_eq(StatusCode::OK);
+		text.xpect_contains("archived:   2 days, 2 events");
 	}
 }

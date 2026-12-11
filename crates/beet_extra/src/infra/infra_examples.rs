@@ -522,8 +522,9 @@ mod test {
 	}
 
 	/// The analytics rollup stack the site entry declares end to end: the
-	/// events table, the archive bucket, the invoke-only function, and the
-	/// timer that drives it, plus the job naming its two stores.
+	/// events table with the job in its partition router, the archive bucket,
+	/// the invoke-only function, and the timer that drives it, plus the call
+	/// its route makes.
 	///
 	/// The deploy has to RENDER, not just spawn: an unpointed schedule and a
 	/// hostname on a gateway-less function are both render-time failures, and a
@@ -542,11 +543,15 @@ mod test {
 			r#"<Fragment>
 				<Route path="jobs" {HttpServer}>
 					<Router>
-						<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+						<Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
 					</Router>
 				</Route>
 				<Stack>
-					<DynamoTableBlock label="events" {PackageTableStore}/>
+					<DynamoTableBlock label="events" {PackageTableStore}>
+						<PartitionRouter>
+							<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+						</PartitionRouter>
+					</DynamoTableBlock>
 					<S3BucketBlock bx:ref="archive" label="archive" runtime_write=true object_versioning=true/>
 					<!-- the package store the job boots from, deploy-versioned like
 					     every served store: the job dispatches a route of the same
@@ -583,8 +588,9 @@ mod test {
 			.http()
 			.xpect_false();
 
-		// the job names its archive as its own field, and its tables are the
-		// package's designated ones, each the declaration whose name the
+		// the job names its archive as its own field, and runs in the
+		// partition of the package's designated tables, beneath whose
+		// declaration its router sits, each the declaration whose name the
 		// deploy provisions
 		let (job, archive) = world
 			.query::<(Entity, &AnalyticsRollupJob)>()
@@ -595,21 +601,47 @@ mod test {
 			.query_filtered::<Entity, With<PackageTableStore>>()
 			.single(&world)
 			.unwrap();
+		let partition_router =
+			world.entity(job).get::<ChildOf>().unwrap().parent();
 		world
-			.entity(job)
-			.contains::<AnalyticsRollupJob>()
-			.xpect_true();
-		// the job's `Router` is its own url space, rooted at `/`: the schedule's
-		// `path="rollup"` resolves inside it, and the enclosing space — the one a
-		// served site dispatches into — cannot reach it at any path.
-		let jobs_router = world.entity(job).get::<ChildOf>().unwrap().parent();
+			.entity(partition_router)
+			.get::<ChildOf>()
+			.unwrap()
+			.parent()
+			.xpect_eq(events);
+		RouteTree::of(&world, partition_router)
+			.unwrap()
+			.find(&["analytics", "rollup"])
+			.xpect_some();
+		// the call's `Router` is its own url space, rooted at `/`: the
+		// schedule's `path="rollup"` resolves inside it, and the enclosing
+		// space, the one a served site dispatches into, reaches neither it
+		// nor the job at any path
+		let call = world
+			.query_filtered::<Entity, With<PartitionCall>>()
+			.single(&world)
+			.unwrap();
+		world
+			.entity(call)
+			.get::<PartitionCall>()
+			.unwrap()
+			.path
+			.as_deref()
+			.xpect_eq(Some("analytics/rollup"));
+		let jobs_router = world.entity(call).get::<ChildOf>().unwrap().parent();
 		RouteTree::of(&world, jobs_router)
 			.unwrap()
 			.find(&["rollup"])
 			.xpect_some();
 		let outer = RouteTree::of(&world, router).unwrap();
-		outer.find(&["rollup"]).xpect_none();
-		outer.find(&["jobs", "rollup"]).xpect_none();
+		for path in [
+			&["rollup"][..],
+			&["jobs", "rollup"],
+			&["analytics", "rollup"],
+			&["site", "analytics", "rollup"],
+		] {
+			outer.find(path).xpect_none();
+		}
 		let stack = Stack::default().resolve(&PackageConfig {
 			app_name: "beet-site".into(),
 			..default()

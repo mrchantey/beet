@@ -260,16 +260,28 @@ impl core::fmt::Display for AnalyticsRollupReport {
 	}
 }
 
-/// Rolls up each complete day of analytics and archives the cold ones.
+/// Rolls up each complete day of analytics and archives the cold ones, as a
+/// partition action: authored in the `<PartitionRouter>` beneath its
+/// package's table store's declaration and called through that store, so a
+/// run holds its partition from its first read to its last write and two
+/// runs never interleave.
 ///
-/// The tables are its package's ([`PackageTableStore`]), the ones every
-/// `AnalyticsConfig` of the package records to, and the bucket cold days are
-/// archived to is named by its one field, so a missing one is an error by
-/// field name. A run is idempotent, see [`AnalyticsRollupRun`].
+/// Its tables are the partition it runs in, read through its
+/// [`PartitionScope`], and the bucket cold days are archived to is named by
+/// its one field, so a missing one is an error by field name. A run is
+/// idempotent, see [`AnalyticsRollupRun`].
 ///
 /// ```html
-/// <Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+/// <DurableObjectStore binding="TABLES" {PackageTableStore}>
+/// 	<PartitionRouter>
+/// 		<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+/// 	</PartitionRouter>
+/// </DurableObjectStore>
 /// ```
+///
+/// ## Errors
+/// Errors when called other than as a partition action, naming the
+/// declaration, and as the run errors.
 #[action]
 #[derive(Default, Component, Reflect, MapEntities)]
 #[reflect(Component, Default, MapEntities)]
@@ -286,9 +298,10 @@ pub async fn AnalyticsRollupJob(
 	keep_days: Option<u32>,
 	cx: ActionContext<Request>,
 ) -> Result<Response> {
+	let tables = PartitionScope::of(&cx.input)?.store().clone();
 	let world = cx.caller.world().clone();
 	let report = AnalyticsRollupRun::new(
-		AnalyticsStore::new(PackageTableStore::resolve(&cx.caller).await?),
+		AnalyticsStore::new(tables),
 		Some(StoreRef::resolve::<BlobStore>(&world, archive).await?),
 	)
 	.with_full(full)
@@ -305,18 +318,7 @@ mod test {
 	#[cfg(feature = "sqlite")]
 	use beet_action::prelude::*;
 
-	const DAY_MS: u64 = 86_400_000;
-
-	fn page_view(days: u64, path: &str, session: u128) -> AnalyticsEvent {
-		AnalyticsEvent::new(path, AnalyticsEventData::PageView {
-			duration_ms: 12_000,
-			referrer: None,
-			title: None,
-			client: default(),
-		})
-		.with_session(Some(Uuid::from_u128(session)))
-		.with_timestamp(Timestamp::now() - Duration::from_millis(days * DAY_MS))
-	}
+	use analytics_test::page_view;
 
 	async fn recorded(events: &[AnalyticsEvent]) -> AnalyticsStore {
 		recorded_in(TableStore::new(InMemoryTableStore::new()), events).await
@@ -441,13 +443,13 @@ mod test {
 		kv.get::<u64>(&visits).await.unwrap().xpect_eq(Some(7));
 	}
 
-	/// The job runs in a Worker under `wrangler dev`, its events in Durable
-	/// Objects and its archive built in the Worker's own SQLite (`sqlite-wasm-rs`
-	/// in workerd's memory) and written to R2: a document mounting
-	/// `<DurableObjectStore binding="TABLES" {PackageTableStore}><ServeTables
-	/// prefix="tables"/></DurableObjectStore>`, `<R2WorkersStore
-	/// bx:ref="archive" binding="ARCHIVE"/>` and `<Route path="rollup"
-	/// {AnalyticsRollupJob{archive: $archive}}/>`.
+	/// The job runs in a Worker under `wrangler dev` as a partition action,
+	/// inside the Durable Object holding its events, its archive built as a
+	/// SQLite file in the object's memory (`sqlite-wasm-rs`) and written to
+	/// R2 through the Worker's binding:
+	/// `examples/infra/cloudflare_tables.bsx`, whose `/rollup` is a
+	/// `PartitionCall` to the job in the `<PartitionRouter>` beneath the
+	/// objects' declaration.
 	#[cfg(all(feature = "ureq", not(target_arch = "wasm32")))]
 	#[beet_core::test(timeout_ms = 600_000)]
 	#[ignore = "needs a Worker under wrangler dev on 127.0.0.1:8787"]
@@ -527,38 +529,41 @@ mod test {
 		summary.visits.xpect_eq(3);
 	}
 
-	/// The job resolves its package's tables and its archive field, and
-	/// reports.
+	/// The job reads the partition its scope hands it and archives to its
+	/// field's bucket, and refuses a request carrying no scope, naming the
+	/// declaration.
 	#[cfg(feature = "sqlite")]
 	#[beet_core::test]
-	async fn job_runs_on_its_package_tables() {
+	async fn job_runs_in_its_scope() {
 		let mut world =
 			(AsyncPlugin, StorePlugin, analytics_plugin).into_world();
-		let root = world.spawn(PackageStore::root(BlobStore::temp())).id();
-		let analytics = world
-			.spawn((
-				ChildOf(root),
-				InMemoryTableStore::new(),
-				PackageTableStore,
-			))
-			.flush();
 		let archive = world.spawn(InMemoryBlobStore::new()).flush();
-		let store = AnalyticsStore::new(
-			world.entity(analytics).get::<TableStore>().unwrap().clone(),
-		);
-		store.record(page_view(1, "/a", 1)).await.unwrap();
+		let tables = InMemoryTableStore::new();
+		let store = AnalyticsStore::new(TableStore::new(tables.clone()));
+		store.record(page_view(40, "/a", 1)).await.unwrap();
 		let job = world
-			.spawn((ChildOf(root), AnalyticsRollupJob {
+			.spawn(AnalyticsRollupJob {
 				archive: Some(archive),
-			}))
+			})
 			.flush();
+		let mut request = Request::post("analytics/rollup");
+		request.extensions.insert(PartitionScope::new(tables, None));
 		world
 			.entity_mut(job)
-			.call::<Request, Response>(Request::new(HttpMethod::Post, "rollup"))
+			.call::<Request, Response>(request)
 			.await
 			.unwrap()
 			.unwrap_str()
 			.await
-			.xpect_contains("1 days from 1 raw events");
+			.xpect_contains("1 days from 1 raw events")
+			.xpect_contains("archived:   1 days, 1 events");
+		world
+			.entity_mut(job)
+			.call::<Request, Response>(Request::post("analytics/rollup"))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`PartitionScope`")
+			.xpect_contains("`<PartitionRouter>`");
 	}
 }

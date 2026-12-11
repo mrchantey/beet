@@ -5,9 +5,9 @@
 //! transport, each event a row of the `org.beet.net.analyticsEvent` table in the
 //! package's own tables ([`PackageTableStore`]) the moment it happens
 //! ([`AnalyticsStore`]). The
-//! nightly [`AnalyticsRollupJob`] reduces each complete day to
-//! `org.beet.net.analyticsRollup` rows and archives cold days to a bucket as SQLite files
-//! ([`TableArchive`]). Its [`AnalyticsEventKind`]
+//! nightly [`AnalyticsRollupJob`], a partition action run where those tables
+//! are hosted, reduces each complete day to `org.beet.net.analyticsRollup` rows
+//! and archives cold days to a bucket as SQLite files ([`TableArchive`]). Its [`AnalyticsEventKind`]
 //! discriminates the [`AnalyticsEventData`] payload: a `Request` is the raw
 //! server traffic log, a `PageView` a viewed page with a dwell duration, and the
 //! client also reports `Click` / `Scroll` / `Error` interactions.
@@ -31,6 +31,8 @@ mod summary;
 pub use summary::*;
 pub mod analytics_ext;
 // events and rollups are table rows, the table surface riding `json`.
+#[cfg(all(feature = "json", any(test, feature = "testing")))]
+pub mod analytics_test;
 #[cfg(feature = "json")]
 mod rollup_job;
 #[cfg(feature = "json")]
@@ -60,8 +62,8 @@ pub use store::*;
 pub fn analytics_plugin(app: &mut App) {
 	app.register_type::<AnalyticsConfig>()
 		.register_type::<GeoIpDb>()
-		// the nightly job over its package's tables, naming its archive as
-		// its own field, so `<Route path="rollup"
+		// the nightly job, a partition action naming its archive as its own
+		// field, so `<Route path="analytics/rollup"
 		// {AnalyticsRollupJob{archive: $archive}}/>` authors from markup
 		.register_type::<AnalyticsRollupJob>()
 		.add_observer(GeoIpDb::load_on_add)

@@ -41,16 +41,19 @@ this?" rather than one inferred from the process stage.
 
 Every event is a row of the `org.beet.net.analyticsEvent` table in the `events` Dynamo table the moment it happens, written by whichever process saw it, with nothing buffered, so the box and any other writer record at once and nothing is lost when one stops. The nightly job reduces each complete day to `org.beet.net.analyticsRollup` rows in the same table, then moves each day older than thirty to the `archive` bucket as one SQLite file, `analytics/events/<date>.db`, before retiring its rows (stamped with the table's `ttl`, so Dynamo deletes them for free). The aggregates are the long history and the archives the raw one; nothing in the `archive` bucket expires.
 
-`<Route path="jobs">` hosts that job and the deployed `rollup` lambda is the only
+The job is a partition action, `analytics/rollup` in the `<PartitionRouter>` beneath the tables' declaration: it runs where the tables' partition is hosted, holding it from its first read to its last write, so two runs never interleave. Every caller is a `PartitionCall` sending it a request through the tables. Dynamo hosts no partition, so while the tables are a `<DynamoTableBlock>` every call is refused, naming `<DurableObjectStore/>`, the declaration that hosts one.
+
+`<Route path="jobs">` calls that job and the deployed `rollup` lambda is the only
 thing that boots it: the schedule invokes the function, the function's `bootstrap`
 loads THIS document out of the package store and dispatches `rollup` into the `jobs`
 router. The function publishes no url, no gateway and no hostname, so a sweep
 that rolls up and archives the analytics is reachable by nothing but its timer, and
-the site's own router is a different url space entirely.
+the site's own router is a different url space entirely. `analytics rollup` calls it by hand, its params (`--full`, `--keep-days`) forwarded to the job.
 
     beet --entry=site jobs                        # the job host, over http
     beet --entry=site analytics summary           # the aggregates + the raws after them, from the store the site writes to
     beet --entry=site --stage=prod --service-access=remote analytics summary   # the same config, deployed
+    beet --entry=site analytics rollup --full     # rebuild every day, archived ones included
 
 ## The served site
 
@@ -513,10 +516,12 @@ binary serves the records and the comments (`atproto`).
 	</Route>
 	<!-- the nightly job host: its own url space and its own process. The rollup
 	     lambda is the only thing that ever boots this verb, so compaction is
-	     unreachable from the served site even though both live in this file. -->
+	     unreachable from the served site even though both live in this file.
+	     The job itself is a partition action beneath the tables, see "Analytics,
+	     and what outlives it" above. -->
 	<Route path="jobs" {HttpServer}>
 		<Router>
-			<Route path="rollup" {AnalyticsRollupJob{archive: $archive}}/>
+			<Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
 		</Router>
 	</Route>
 	<!-- the report reads this package's tables, the ones the serving
@@ -524,6 +529,8 @@ binary serves the records and the comments (`atproto`).
 	     summary` reads exactly what the served site wrote, locally or
 	     (`--service-access=remote`) deployed, with no binding of its own. -->
 	<AnalyticsReport/>
+	<!-- the same job by hand, through the same tables -->
+	<Route path="analytics/rollup" {PartitionCall{path: "analytics/rollup"}}/>
 	<!-- the deploy credentials this entry deploys with, one per provider,
 	     `beet-site-deploy` at each, sealed in this entry's own document:
 	     declared once outside every `<Stack>`, since a document holds one of
@@ -551,8 +558,13 @@ binary serves the records and the comments (`atproto`).
 			<!-- the analytics database: raw events and their daily aggregates,
 			     each event a row written as it happens, in Dynamo's single-table
 			     layout. Granted to the box that records and the job that rolls up
-			     and archives, the two computes of this stack. -->
-			<DynamoTableBlock label="events" {PackageTableStore}/>
+			     and archives, the two computes of this stack. Its partition router
+			     holds the job, refused while the tables host no partition. -->
+			<DynamoTableBlock label="events" {PackageTableStore}>
+				<PartitionRouter>
+					<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+				</PartitionRouter>
+			</DynamoTableBlock>
 			<!-- the PACKAGE STORE, the public repo every release of the site is
 			     published into, records and blobs by cid. The box does not bake
 			     the release into its `user_data` (that would rebuild it every
