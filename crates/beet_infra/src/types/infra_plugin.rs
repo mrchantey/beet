@@ -32,7 +32,8 @@ impl Plugin for InfraPlugin {
 		app.register_type::<crate::prelude::AwsRegion>()
 			.register_type::<crate::prelude::IdentityCenter>()
 			.register_type::<crate::prelude::CloudflareAccount>()
-			.register_type::<crate::prelude::CloudflareZone>();
+			.register_type::<crate::prelude::CloudflareZone>()
+			.register_type::<crate::prelude::WranglerDev>();
 
 		// the deploy render schedule: every declaration lands before any render
 		// reads the grant pool. Target-agnostic like the definitions, so a wasm
@@ -349,7 +350,8 @@ impl Plugin for InfraPlugin {
 			.register_type::<crate::prelude::CloudflareDestroy>()
 			.register_type::<crate::prelude::CloudflareWorkerBuildAction>()
 			.register_type::<crate::prelude::CloudflareWorkerDeployAction>()
-			.register_type::<crate::prelude::CloudflareContainerDeployAction>();
+			.register_type::<crate::prelude::CloudflareContainerDeployAction>()
+			.register_type::<crate::prelude::WranglerDevServe>();
 
 		// the tofu apply action + its layer settings (`<TofuApply layer="storage"/>`),
 		// and the zone edge setup/purge (the whole `actions` module is gated on

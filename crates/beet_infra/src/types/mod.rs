@@ -47,6 +47,8 @@ mod stack_deploy_group;
 // reading its binding instead.
 #[cfg(not(target_arch = "wasm32"))]
 mod stack_runtime_key;
+// a verb's Cloudflare steps run against a local `wrangler dev`.
+mod wrangler_dev;
 pub use access_grant::*;
 #[cfg(feature = "bindings_aws_common")]
 pub use aws_deploy_policy::*;
@@ -73,6 +75,7 @@ pub use stack_deploy_group::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use stack_runtime_key::*;
 pub use state_encryption::*;
+pub use wrangler_dev::*;
 // cargo/zigbuild invocations, hence a child process.
 #[cfg(not(target_arch = "wasm32"))]
 mod cargo_build;

@@ -47,6 +47,14 @@ impl BlobStore {
 	/// A new, empty [`InMemoryBlobStore`], for a test or scratch work.
 	pub fn temp() -> BlobStore { BlobStore::new(InMemoryBlobStore::new()) }
 
+	/// The error a backend answers for a read of an absent object, a `404`
+	/// naming its key, so a served route tells an absent file from a broken
+	/// store whatever the backend.
+	pub fn not_found(key: impl core::fmt::Display) -> BevyError {
+		HttpError::new(StatusCode::NOT_FOUND, format!("object not found: {key}"))
+			.into()
+	}
+
 	/// The erased store a [`StoreUri`] names, for a caller with no entity to
 	/// land the concrete component on (entry resolution, a prune). See
 	/// [`BlobStoreProvider::from_uri`], the one seam this rides.

@@ -112,21 +112,30 @@ impl PackageStoreDecl {
 			.unwrap_or_default()
 	}
 
-	/// The store as this deploy reaches it. Its own uri where a deploy can
-	/// dial it, ie an `s3://` bucket. A declaration carrying a
+	/// The store as `caller`'s deploy reaches it. Its own uri where a deploy
+	/// can dial it, ie an `s3://` bucket. A declaration carrying a
 	/// [`CloudflareAccess`] over a bucket is an R2 bucket its computes read
 	/// through a binding or a pair of their own, so the deploy reaches it
-	/// over R2's S3 api as the deploy token's pair, at the stack's account.
+	/// over R2's S3 api as the deploy token's pair, at the stack's account,
+	/// or under a [`WranglerDev`] as the local bucket's directory.
 	///
 	/// ## Errors
 	/// Errors when the store has no backend in this build, and for an R2
 	/// bucket when the stack declares no account or the token derives no
 	/// pair.
-	pub async fn reach(&self, world: &AsyncWorld) -> Result<PackageStoreReach> {
+	pub async fn reach(
+		&self,
+		caller: &AsyncEntity,
+	) -> Result<PackageStoreReach> {
 		let entity = self.entity;
-		let r2 = world
-			.with_state::<(Query<&CloudflareAccess>, Query<EntityRef>, StackQuery), _>(
-				move |(access, entities, stacks)| -> Result<_> {
+		let r2 = caller
+			.with_state::<(
+				Query<&CloudflareAccess>,
+				Query<EntityRef>,
+				StackQuery,
+				AncestorQuery<&WranglerDev>,
+			), _>(
+				move |caller, (access, entities, stacks, wrangler_dev)| -> Result<_> {
 					let Ok(access) = access.get(entity) else {
 						return Ok(None);
 					};
@@ -134,16 +143,24 @@ impl PackageStoreDecl {
 					else {
 						return Ok(None);
 					};
+					if wrangler_dev.get(caller).is_ok() {
+						return R2Reach::Local(bucket).xsome().xok();
+					}
 					let account =
 						stacks.resolve(entity).cloudflare_account()?.clone();
-					(access.clone(), account, bucket).xsome().xok()
+					R2Reach::Remote(access.clone(), account, bucket)
+						.xsome()
+						.xok()
 				},
 			)
-			.await?;
+			.await??;
 		let store = match r2 {
 			None => BlobStore::from_uri(self.root())?,
+			Some(R2Reach::Local(bucket)) => {
+				BlobStore::new(FsStore::new(WranglerDev::bucket_dir(&bucket)?))
+			}
 			#[cfg(all(feature = "deploy", not(target_arch = "wasm32")))]
-			Some((access, account, bucket)) => {
+			Some(R2Reach::Remote(access, account, bucket)) => {
 				let (access_key, secret_key) =
 					access.r2_credentials(account.id()).await?;
 				BlobStore::new(
@@ -153,13 +170,21 @@ impl PackageStoreDecl {
 				)
 			}
 			#[cfg(not(all(feature = "deploy", not(target_arch = "wasm32"))))]
-			Some((_, _, bucket)) => bevybail!(
+			Some(R2Reach::Remote(_, _, bucket)) => bevybail!(
 				"the package store `{bucket}` is an R2 bucket, which only a \
 				 deploy build reaches"
 			),
 		};
 		PackageStoreReach::new(self.root().clone(), store).xok()
 	}
+}
+
+/// How a deploy reaches an R2 package store.
+enum R2Reach {
+	/// The local bucket of a `wrangler dev`, by its name.
+	Local(SmolStr),
+	/// R2's S3 api, as the deploy token's pair at the account.
+	Remote(CloudflareAccess, CloudflareAccount, SmolStr),
 }
 
 /// A package store as a deploy reaches it: the uri its computes boot from,

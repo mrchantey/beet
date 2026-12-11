@@ -364,7 +364,7 @@ impl BlobProvider for IndexedDbStore {
 			let req = store.get(&JsValue::from_str(&key)).map_jserr()?;
 			let value = await_idb_request(req).await?;
 			if value.is_undefined() || value.is_null() {
-				bevybail!("Object not found: {}", key);
+				return Err(BlobStore::not_found(&key));
 			}
 			Bytes::from(Uint8Array::new(&value).to_vec()).xok()
 		}))
@@ -386,7 +386,7 @@ impl BlobProvider for IndexedDbStore {
 			let req = store.get(&JsValue::from_str(&key)).map_jserr()?;
 			let value = await_idb_request(req).await?;
 			if value.is_undefined() || value.is_null() {
-				bevybail!("Object not found: {}", path);
+				return Err(BlobStore::not_found(&path));
 			}
 			let tx = db
 				.transaction_with_str_and_mode(

@@ -55,7 +55,7 @@ pub async fn PackagePush(
 			package_stores.get(entity)
 		})
 		.await??;
-	let reach = decl.reach(&cx.world()).await?;
+	let reach = decl.reach(&cx.caller).await?;
 	let (parsers, registration) = cx
 		.world()
 		.with(|world: &mut World| {
@@ -173,19 +173,29 @@ mod test {
 
 	/// Run the push of `site` into the stack's memory package store.
 	async fn push(site: &WsPath, store: &StoreUri) -> Result<ServedRelease> {
+		push_into(
+			site,
+			(StoreUriBlock::new("package", store.clone()), PackageStoreBlock),
+			(),
+		)
+		.await
+	}
+
+	/// Run the push of `site` into `package_store`, the stack carrying
+	/// `scope`.
+	async fn push_into(
+		site: &WsPath,
+		package_store: impl Bundle,
+		scope: impl Bundle,
+	) -> Result<ServedRelease> {
 		let mut world =
 			(AsyncPlugin, BootstrapPlugin, InfraPlugin).into_world();
 		world
 			.spawn((
 				Stack::new(stack_name!("app")),
 				ExchangeSequence,
-				children![
-					(
-						StoreUriBlock::new("package", store.clone()),
-						PackageStoreBlock
-					),
-					PackagePush::new(site.clone()),
-				],
+				scope,
+				children![package_store, PackagePush::new(site.clone())],
 			))
 			.call::<Request, Outcome<Request, Response>>(Request::get(""))
 			.await?;
@@ -265,5 +275,35 @@ mod test {
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("is a prerelease");
+	}
+
+	/// Beneath a `WranglerDev` an R2 package store is the local bucket's
+	/// directory, reached with no account or token, while the release still
+	/// names the binding the Worker reads it through.
+	#[cfg(feature = "cloudflare_block")]
+	#[beet_core::test]
+	async fn publishes_into_a_local_bucket() {
+		let (dir, site) = package("1.0.0", "hi");
+		let bucket = dir
+			.path()
+			.file_name()
+			.unwrap()
+			.to_string();
+		let bucket_dir = WranglerDev::bucket_dir(&bucket).unwrap();
+		let served = push_into(
+			&site,
+			CloudflareWorkerBlock::new("hello").with_bucket(bucket.as_str()),
+			WranglerDev,
+		)
+		.await;
+		let empty = fs_ext::is_dir_empty(&bucket_dir);
+		fs_ext::remove(&bucket_dir).ok();
+		served
+			.unwrap()
+			.reach()
+			.uri()
+			.to_string()
+			.xpect_eq("r2://SITE_BUCKET");
+		empty.unwrap().xpect_false();
 	}
 }

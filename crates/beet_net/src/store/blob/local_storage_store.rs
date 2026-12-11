@@ -173,7 +173,7 @@ impl BlobProvider for LocalStorageStore {
 						.map_err(|err| bevyhow!("{err}"))?;
 					Bytes::from(bytes).xok()
 				}
-				None => bevybail!("Object not found: {}", key),
+				None => Err(BlobStore::not_found(&key)),
 			}
 		})
 	}
@@ -189,7 +189,7 @@ impl BlobProvider for LocalStorageStore {
 					().xok()
 				}
 				false => {
-					bevybail!("Object not found: {}", key)
+					Err(BlobStore::not_found(&key))
 				}
 			}
 		})

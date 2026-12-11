@@ -14,10 +14,10 @@ The resources are the Worker, the R2 bucket holding the release, and the Durable
 Object namespace `TABLES` every partition of a `<DurableObjectStore
 binding="TABLES"/>` the site declares lives in: one object per partition, the
 class the Worker exports, bound with its `new_sqlite_classes` migration because
-the deploy route declares the store. `examples/infra/cloudflare_tables.bsx` is a
+the document declares the store. `examples/infra/cloudflare_tables.bsx` is a
 document mounting those tables, for a local `wrangler dev`. The bucket is one
-declaration: `<CloudflareWorkerBlock>` is the stack's package store, the
-account's public repo. `deploy` creates it (`<CloudflareBucketEnsure/>`),
+declaration every verb shares: `<CloudflareWorkerBlock>` is the stack's package
+store, the account's public repo. `deploy` creates it (`<CloudflareBucketEnsure/>`),
 publishes the package's release into it (`<PackagePush/>`, over R2's S3 api as
 the pair the deploy token derives, skipping every blob the bucket holds), then
 deploys the Worker with that release in its `vars`, read through the binding and
@@ -28,9 +28,17 @@ before an upload; `deploy` builds it again and uploads what it just built, never
 an earlier build. The site's page boots `beet-ui.wasm` in the browser, so the
 deploy builds that first (`<WasmRuntime/>`).
 
+`local` is the same deploy under a local `wrangler dev` (`{WranglerDev}`), with
+no account and no token: the push publishes into a directory standing for the
+bucket (`target/wrangler-dev/beet-hello-site`), and `<WranglerDevServe/>` builds
+the Worker, starts the dev server with the release pinned in its `vars`, loads
+the directory into the dev server's bucket and serves until it exits, on
+`http://localhost:8787` or the port `--port` names.
+
 ## Usage
 
     beet --entry=examples/infra/cloudflare_workers.bsx build
+    beet --entry=examples/infra/cloudflare_workers.bsx local
     beet --entry=examples/infra/cloudflare_workers.bsx deploy
     beet --entry=examples/infra/cloudflare_workers.bsx destroy
 
@@ -38,14 +46,19 @@ A one-shot `CliServer` root (no long-running server) with the `Router` as its ch
 its `CallOnReady` fires the CLI request on load and the matching verb runs, and
 the `CliServer` refuses a flag the verb does not take. Each verb is a
 child-sequenced `<Route path=".." {ExchangeSequence}>`: its config block and actions are direct
-children of the route and the sequence runs them in order.
+children of the route and the sequence runs them in order, the package store
+declared once above them.
+
+While `local` serves, the release's pages answer through the Worker:
+
+    cargo test -p beet_extra --lib serves_beetmania_under_wrangler_dev -- --ignored
 
 Live deploy needs `CLOUDFLARE_API_TOKEN` in the entry's `secrets.toml` and the
 account declared on the root (`{CloudflareAccount("..")}`, a placeholder below),
 plus `wrangler` and `worker-build`. No R2 pair is held anywhere: the Worker
 reads its bucket through the native binding, and the push and the teardown's
-empty derive their S3 credentials from the same token. `build` needs neither (a
-local compile).
+empty derive their S3 credentials from the same token. `build` and `local` need
+neither, only the two tools.
 
 The token a package's document holds is lowered from what its DEPLOYED entry declares
 (`<CloudflareDeployCredential/>`), so it carries no account-level Workers group: a live run
@@ -55,14 +68,15 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 <CliServer {CallOnReady}>
 <Router {(RequestLogger, HelpHandler, CloudflareAccount("0123456789abcdef0123456789abcdef"))}>
 	<RequireCfg cfg="feature:infra && feature:extra"/>
+	<!-- the Worker and its bucket, the package store every verb reads -->
+	<CloudflareWorkerBlock name="beet-hello-worker" bucket="beet-hello-site"/>
+	<!-- the table namespace, its partitions Durable Objects -->
+	<DurableObjectStore binding="TABLES"/>
 	<!-- compile the wasm Worker to inspect it; artifacts land in `target/worker/` -->
 	<Route path="build" {ExchangeSequence}>
 		<CloudflareWorkerBuildAction/>
 	</Route>
 	<Route path="deploy" {ExchangeSequence}>
-		<CloudflareWorkerBlock name="beet-hello-worker" bucket="beet-hello-site"/>
-		<!-- the table namespace, its partitions Durable Objects -->
-		<DurableObjectStore binding="TABLES"/>
 		<CloudflareBucketEnsure/>
 		<!-- the wasm runtime the site's pages boot, built by this verb rather
 		     than borrowed: into the package's `runtime/`, which the push ships -->
@@ -71,6 +85,12 @@ deploy`). Each action's `CloudflareAccess` names the groups its calls need.
 		<CloudflareWorkerDeployAction/>
 		<!-- the Cloudflare rollout is instant, so tail briefly then exit -->
 		<CloudflareWatch name="beet-hello-worker" timeout="10s"/>
+	</Route>
+	<!-- the deploy under a local `wrangler dev`, serving until it exits -->
+	<Route path="local" {(ExchangeSequence, WranglerDev)}>
+		<WasmRuntime package="examples/beetmania"/>
+		<PackagePush package="examples/beetmania"/>
+		<WranglerDevServe/>
 	</Route>
 	<Route path="destroy" {ExchangeSequence}>
 		<!-- empties the whole bucket before deleting it -->

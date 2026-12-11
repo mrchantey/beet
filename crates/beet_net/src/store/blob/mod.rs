@@ -35,6 +35,11 @@ pub use store_path::*;
 mod http_store;
 #[cfg(all(feature = "std", feature = "json"))]
 pub use http_store::*;
+// a local `wrangler dev`'s R2 bucket, through its json explorer api.
+#[cfg(all(feature = "std", feature = "json"))]
+mod r2_local_store;
+#[cfg(all(feature = "std", feature = "json"))]
+pub use r2_local_store::*;
 // one sync between any two stores, by uri or by declaration.
 #[cfg(feature = "std")]
 mod store_sync;

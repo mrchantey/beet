@@ -138,11 +138,11 @@ mod test {
 			.unwrap()
 	}
 
-	/// The Worker example declares its package store on the Worker block
-	/// itself, root `r2://<binding>`, so the release the deploy bakes into the
-	/// wrangler `vars` is read through the binding wrangler bound, with no
-	/// binding name in Rust; the push and the Worker deploy find it from
-	/// either step.
+	/// The Worker example declares its package store once, on the Worker
+	/// block above its verbs, root `r2://<binding>`, so the release the deploy
+	/// and the local serve bake into the wrangler `vars` is read through the
+	/// binding wrangler bound, with no binding name in Rust; every push and
+	/// both Worker steps find it.
 	#[beet_core::test]
 	fn the_worker_example_declares_its_package_store() {
 		let source = fs_ext::read_to_string(
@@ -154,16 +154,16 @@ mod test {
 		world.init_resource::<RuntimeConfig>();
 		let router = router(&mut world);
 		spawn_markup(&mut world, router, &source);
-		for action in [
-			world
-				.query_filtered::<Entity, With<CloudflareWorkerDeployAction>>()
-				.single(&world)
-				.unwrap(),
-			world
-				.query_filtered::<Entity, With<PackagePush>>()
-				.single(&world)
-				.unwrap(),
-		] {
+		let actions = world
+			.query_filtered::<Entity, Or<(
+				With<CloudflareWorkerDeployAction>,
+				With<WranglerDevServe>,
+				With<PackagePush>,
+			)>>()
+			.iter(&world)
+			.collect::<Vec<_>>();
+		actions.len().xpect_eq(4);
+		for action in actions {
 			world
 				.with_state::<PackageStoreQuery, _>(|package_stores| {
 					package_stores.get(action).map(|decl| decl.root().clone())
@@ -172,6 +172,43 @@ mod test {
 				.to_string()
 				.xpect_eq("r2://SITE_BUCKET");
 		}
+	}
+
+	/// The Worker example's `local` verb serves beetmania's published release
+	/// through the Worker under `wrangler dev`: its pages render, the browser
+	/// runtime the release ships is served, and a missing file is a `404`.
+	/// Run while `beet --entry=examples/infra/cloudflare_workers.bsx local`
+	/// serves.
+	///
+	/// REGRESSION: a miss through the Worker's R2 binding was a plain error,
+	/// so the package mount answered it `500`.
+	#[ignore = "needs the example's `local` verb serving on 8787"]
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn serves_beetmania_under_wrangler_dev() {
+		let origin = format!("http://localhost:{}", WranglerDevServe::PORT);
+		for (path, expected) in [
+			("/", "Beetmania"),
+			("/guides/growing", "Beetmania"),
+			("/runtime/beet-ui/browser/main.js", "wasm"),
+		] {
+			Request::get(format!("{origin}{path}"))
+				.send()
+				.await
+				.unwrap()
+				.into_result()
+				.await
+				.unwrap()
+				.text()
+				.await
+				.unwrap()
+				.xpect_contains(expected);
+		}
+		Request::get(format!("{origin}/package/no/such.js"))
+			.send()
+			.await
+			.unwrap()
+			.status()
+			.xpect_eq(StatusCode::NOT_FOUND);
 	}
 
 	/// Every infra example renders its whole config offline, ie each block

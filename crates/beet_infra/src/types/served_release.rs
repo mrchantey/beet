@@ -143,7 +143,7 @@ impl ServedRelease {
 		if let Some(served) = decl.served() {
 			return served.clone().xsome().xok();
 		}
-		let reach = decl.reach(&caller.world()).await?;
+		let reach = decl.reach(caller).await?;
 		let served = Self::read(&reach).await?;
 		match &served {
 			Some(served) => {

@@ -121,27 +121,25 @@ async fn cloudflare_account(
 		.await?
 }
 
-/// Find a sibling component of type `T` by walking the action's parent's children
-/// (the same pattern [`BuildDockerImage`] uses for its block + artifact).
-async fn sibling<T: Component + Clone>(
+/// The stack's package store declaration as a `T`, ie the
+/// [`CloudflareWorkerBlock`] a Worker deploy uploads: the block is the
+/// package store, so a step finds it wherever the stack declares it, beside
+/// the step or above several verbs sharing it.
+pub(crate) async fn package_store_block<T: Component + Clone>(
 	cx: &ActionContext<Request>,
 ) -> Result<T> {
 	cx.caller
-		.with_state::<(Query<&Children>, Query<&ChildOf>, Query<&T>), _>(
-			|entity, (children_q, child_of_q, comp_q)| -> Result<T> {
-				let parent = child_of_q
-					.get(entity)
-					.map(|child_of| child_of.parent())
-					.map_err(|_| bevyhow!("deploy action has no parent"))?;
-				let children = children_q
-					.get(parent)
-					.map_err(|_| bevyhow!("parent has no children"))?;
-				children
-					.iter()
-					.find_map(|child| comp_q.get(child).ok().cloned())
-					.ok_or_else(|| {
-						bevyhow!("no sibling {} found", TypeName::of::<T>())
-					})
+		.with_state::<(PackageStoreQuery, Query<&T>), _>(
+			|entity, (package_stores, blocks)| -> Result<T> {
+				let decl = package_stores.get(entity)?;
+				blocks.get(decl.entity()).cloned().map_err(|_| {
+					bevyhow!(
+						"the package store `{}` is no `{}`: declare the \
+						 package store as one",
+						decl.root(),
+						TypeName::of::<T>().short()
+					)
+				})
 			},
 		)
 		.await?
@@ -149,7 +147,7 @@ async fn sibling<T: Component + Clone>(
 
 // ───────────────────────────── container deploy ────────────────────────────
 
-/// Deploy the release the sibling [`CloudflareContainerBlock`] serves to
+/// Deploy the release the stack's [`CloudflareContainerBlock`] serves to
 /// Cloudflare Containers: its `linux-x64` runtime baked into the image, booting
 /// the release pinned to its cid. Writes the project (Dockerfile, worker shim,
 /// `wrangler.jsonc`), then `wrangler deploy`, which
@@ -176,7 +174,7 @@ pub async fn CloudflareContainerDeployAction(
 	cx: ActionContext<Request>,
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
-	let block = sibling::<CloudflareContainerBlock>(&cx).await?;
+	let block = package_store_block::<CloudflareContainerBlock>(&cx).await?;
 	let served = served_or_err(&cx).await?;
 	let (_, binary) = served
 		.runtime_bytes(Platform::LinuxX64, runtime.as_ref())
@@ -211,7 +209,7 @@ pub async fn CloudflareContainerDeployAction(
 
 /// The release the stack's package store serves, refused where it serves
 /// none: a Cloudflare deploy declares its [`PackagePush`] first.
-async fn served_or_err(cx: &ActionContext<Request>) -> Result<ServedRelease> {
+pub(crate) async fn served_or_err(cx: &ActionContext<Request>) -> Result<ServedRelease> {
 	ServedRelease::ensure(&cx.caller).await?.ok_or_else(|| {
 		bevyhow!(
 			"the stack's package store serves no release to deploy: declare a \
@@ -425,7 +423,7 @@ pub async fn CloudflareWorkerBuildAction(
 /// deployable artifacts into [`WORKER_BUILD_DIR`], returning the wasm size in
 /// bytes. `worker-build` wraps wasm-bindgen + wasm-opt and emits `index.js` +
 /// `index_bg.wasm` under `<crate>/build/`.
-async fn build_worker_artifacts() -> Result<u64> {
+pub(crate) async fn build_worker_artifacts() -> Result<u64> {
 	let cli_dir = AbsPath::new_workspace_rel("crates/beet-cli")?;
 	let cli_arg = cli_dir.to_string();
 	info!("building wasm worker (worker-build --release)");
@@ -473,7 +471,7 @@ fn fmt_bytes(bytes: u64) -> String {
 /// stack's package store serves: build the artifacts, write `wrangler.jsonc`
 /// pointing `main` at them plus the R2 binding and the release in its `vars`,
 /// then `wrangler deploy` (an upload of what was just built, no further
-/// compile). Reads the sibling [`CloudflareWorkerBlock`],
+/// compile). Reads the stack's [`CloudflareWorkerBlock`],
 /// and runs after the [`PackagePush`] publishing the release, so a new
 /// release is a new deploy of its vars, as a function's environment is.
 ///
@@ -497,7 +495,7 @@ pub async fn CloudflareWorkerDeployAction(
 ) -> Result<Outcome<Request, Response>> {
 	let access = CloudflareAccess::resolve(&cx.caller).await?;
 	let start = Instant::now();
-	let block = sibling::<CloudflareWorkerBlock>(&cx).await?;
+	let block = package_store_block::<CloudflareWorkerBlock>(&cx).await?;
 	let served = served_or_err(&cx).await?;
 	build_worker_artifacts().await?;
 	let dir = wrangler_ext::project_dir(block.name())?;
@@ -523,7 +521,7 @@ pub async fn CloudflareWorkerDeployAction(
 /// package store serves pinned to its cid ([`PackageStoreQuery::bootstrap`]),
 /// read through the binding the block names, under the names the runtime
 /// parses; then the block's own, resolved against the request.
-async fn worker_vars(
+pub(crate) async fn worker_vars(
 	cx: &ActionContext<Request>,
 	block: &CloudflareWorkerBlock,
 ) -> Result<BTreeMap<SmolStr, SmolStr>> {
@@ -546,7 +544,7 @@ async fn worker_vars(
 /// The namespace binding of every [`DurableObjectStore`] the document
 /// declares, each bound to the one object class the Worker exports: the
 /// declaration is the store, so the deploy reads it rather than repeating it.
-async fn table_object_bindings(
+pub(crate) async fn table_object_bindings(
 	cx: &ActionContext<Request>,
 ) -> Result<Vec<SmolStr>> {
 	let mut bindings = cx
@@ -565,7 +563,7 @@ async fn table_object_bindings(
 }
 
 /// Write [`worker_wrangler_json`] into the wrangler project directory.
-fn write_worker_wrangler(
+pub(crate) fn write_worker_wrangler(
 	dir: &AbsPath,
 	block: &CloudflareWorkerBlock,
 	vars: &BTreeMap<SmolStr, SmolStr>,
@@ -706,8 +704,8 @@ impl CloudflareWatch {
 }
 
 /// Tears down a Cloudflare deploy: deletes the Worker (and any container app +
-/// image), then empties and deletes its R2 bucket. Reads the sibling block
-/// (container or worker) for the names; mandatory for the teardown gate.
+/// image), then empties and deletes its R2 bucket, by the names it is declared
+/// with; mandatory for the teardown gate.
 ///
 /// `wrangler delete <worker>`, empty the bucket (deleting *every* object), then
 /// `wrangler r2 bucket delete <bucket>`. Missing resources are treated as

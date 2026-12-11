@@ -254,15 +254,6 @@ impl S3Store {
 		}
 	}
 
-	/// The 404 a missing `key` answers, naming it.
-	fn not_found(key: &str) -> BevyError {
-		HttpError::new(
-			StatusCode::NOT_FOUND,
-			format!("object not found: {key}"),
-		)
-		.into()
-	}
-
 	/// `PutObject` of `body` to `key`, in this store's storage class.
 	async fn put_object(&self, key: &str, body: Bytes) -> Result {
 		let request =
@@ -424,7 +415,7 @@ impl S3Store {
 					return ().xok();
 				}
 				Err(err) if AwsError::is(&err, &["NoSuchKey", "NotFound"]) => {
-					return Err(Self::not_found(key));
+					return Err(BlobStore::not_found(key));
 				}
 				Err(err) => return Err(err),
 			};
@@ -956,7 +947,7 @@ impl BlobProvider for S3Store {
 			{
 				Ok(response) => response.body.into_bytes().await,
 				Err(err) if AwsError::is(&err, &["NoSuchKey", "NotFound"]) => {
-					Err(Self::not_found(&key))
+					Err(BlobStore::not_found(&key))
 				}
 				Err(err) => Err(err),
 			}
@@ -1004,7 +995,7 @@ impl BlobProvider for S3Store {
 					().xok()
 				}
 				false => {
-					bevybail!("Object not found: {}", key)
+					Err(BlobStore::not_found(&key))
 				}
 			}
 		})

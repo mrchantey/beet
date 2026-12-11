@@ -100,6 +100,13 @@ impl ChildHandle {
 			.map_err(|err| bevyhow!("child process failed: {err}"))
 	}
 
+	/// The child's exit status if it has exited, `None` while it runs.
+	pub fn try_status(&mut self) -> Result<Option<std::process::ExitStatus>> {
+		self.inner
+			.try_status()
+			.map_err(|err| bevyhow!("child process failed: {err}"))
+	}
+
 	/// Let the child outlive this handle, ie a desktop opener (`xdg-open`)
 	/// that hands a url to the browser and must not die with the process
 	/// that asked. The child is still reaped when it exits.

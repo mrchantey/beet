@@ -193,7 +193,7 @@ impl BlobProvider for R2WorkersStore {
 				.get(&key)
 				.execute()
 				.await?
-				.ok_or_else(|| bevyhow!("Object not found: {key}"))?;
+				.ok_or_else(|| BlobStore::not_found(&key))?;
 			let body = object
 				.body()
 				.ok_or_else(|| bevyhow!("Object has no body: {key}"))?;

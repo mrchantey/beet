@@ -110,13 +110,6 @@ impl SqliteBlobStore {
 			.unwrap_or_default()
 	}
 
-	/// A 404 for a missing blob, matching every other backend so a served
-	/// route distinguishes an absent object from a broken store.
-	fn not_found(key: &str) -> BevyError {
-		HttpError::new(StatusCode::NOT_FOUND, format!("blob `{key}` not found"))
-			.into()
-	}
-
 	/// The blob at `key` with its digest, `None` where there is none.
 	fn versioned_blob(
 		conn: &Connection,
@@ -247,7 +240,7 @@ impl BlobProvider for SqliteBlobStore {
 			)
 			.optional()?
 			.map(Bytes::from)
-			.ok_or_else(|| Self::not_found(&key))
+			.ok_or_else(|| BlobStore::not_found(&key))
 		})
 	}
 
@@ -271,7 +264,7 @@ impl BlobProvider for SqliteBlobStore {
 			match conn
 				.execute("DELETE FROM blobs WHERE path = ?1", params![key])?
 			{
-				0 => Err(Self::not_found(&key)),
+				0 => Err(BlobStore::not_found(&key)),
 				_ => Ok(()),
 			}
 		})
