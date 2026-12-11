@@ -23,9 +23,11 @@ use beet_net::prelude::*;
 ///
 /// Everything at or beneath it is a partition action's ([`PartitionActions`]),
 /// so its package tables refuse rather than call the host running it, which
-/// would wait on it. Its url space is strict ([`RejectUnknownParams`]): a
-/// [`PartitionCall`] forwards every param its own route does not declare, so
-/// the action's route is where a misspelt one is refused.
+/// would wait on it. Its url space is lenient, as a site's is: a request
+/// keeps every param it carries, an action reading those it declares, so one
+/// forwarded from a link (`?utm_source=..`) reaches the action. A strict
+/// caller, a command line, has its [`PartitionCall`] refuse a misspelt one
+/// before it forwards.
 ///
 /// ```html
 /// <DurableObjectStore binding="TABLES" {PackageTableStore}>
@@ -36,7 +38,7 @@ use beet_net::prelude::*;
 /// ```
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(Router, PartitionActions, RejectUnknownParams)]
+#[require(Router, PartitionActions)]
 #[component(on_add = PartitionRouter::on_add)]
 pub struct PartitionRouter;
 
@@ -159,8 +161,9 @@ impl PartitionRouter {
 /// `<PartitionRouter>` beneath the package's tables ([`PackageTableStore`]),
 /// or beneath the table store `store` names, its method, headers and body
 /// untouched and its params those its own route does not declare. It takes
-/// any param, leaving the action's strict url space to refuse one the action
-/// does not take, so `--help` marks it as forwarding.
+/// any param, so `--help` marks it as forwarding, and in a strict url space
+/// ([`RejectUnknownParams`]) refuses one the action's route does not take, as
+/// the caller's world declares it, before forwarding.
 ///
 /// ```html
 /// <Route path="rollup" {PartitionCall{path: "analytics/rollup"}}/>
@@ -193,6 +196,7 @@ pub async fn PartitionCall(
 			 the work in that action instead"
 		);
 	}
+	let declaration = store;
 	let store = match store {
 		Some(store) => {
 			TableStore::declared(&cx.world(), store, "`PartitionCall`").await?
@@ -203,15 +207,79 @@ pub async fn PartitionCall(
 		.caller
 		.with_state::<ParamsQuery, _>(|entity, query| query.of(entity))
 		.await??;
+	let path = path
+		.split('/')
+		.filter(|segment| !segment.is_empty())
+		.map(SmolStr::from)
+		.collect::<Vec<_>>();
 	let mut request = cx.input;
 	*request.url_mut().params_mut() = any.undeclared(&pattern);
-	request.url_mut().set_path(
-		path.split('/')
-			.filter(|segment| !segment.is_empty())
-			.map(SmolStr::from)
-			.collect::<Vec<_>>(),
-	);
+	request.url_mut().set_path(path.clone());
+	let parts = request.request_parts().clone();
+	if let Some(refusal) = cx
+		.caller
+		.with_state::<PartitionCallQuery, _>(move |caller, query| {
+			query.refusal(caller, declaration, &path, &parts)
+		})
+		.await?
+	{
+		return refusal.xmap(Response::from).xok();
+	}
 	store.call(request).await
+}
+
+/// What a [`PartitionCall`] checks before it forwards: the action's route as
+/// the caller's world declares it, in the `<PartitionRouter>` beneath the
+/// store's declaration.
+#[derive(SystemParam)]
+struct PartitionCallQuery<'w, 's> {
+	packages: PackageTableStoreQuery<'w, 's>,
+	routers: AncestorQuery<'w, 's, (), With<Router>>,
+	strict: RejectUnknownParamsQuery<'w, 's>,
+	children: Query<'w, 's, &'static Children>,
+	partition_routers: Query<'w, 's, &'static RouteTree, With<PartitionRouter>>,
+}
+
+impl PartitionCallQuery<'_, '_> {
+	/// The `400` refusing a param the action at `path` does not take, when
+	/// `caller`'s own url space is strict ([`RejectUnknownParams`]), so a
+	/// command line refuses a misspelt flag while a link's `?utm_source`
+	/// reaches the action. `None` where the caller's url space is lenient,
+	/// or its world declares no such route beneath `declaration` (the
+	/// package's tables when absent), leaving the host to answer.
+	fn refusal(
+		&self,
+		caller: Entity,
+		declaration: Option<Entity>,
+		path: &[SmolStr],
+		parts: &RequestParts,
+	) -> Option<HttpError> {
+		if !self
+			.routers
+			.get_entity(caller)
+			.is_ok_and(|router| self.strict.governs(router))
+		{
+			return None;
+		}
+		let declaration = declaration
+			.map_or_else(|| self.packages.declaration(caller), Ok)
+			.ok()?;
+		let node = self
+			.children
+			.get(declaration)
+			.into_iter()
+			.flatten()
+			.filter_map(|child| self.partition_routers.get(*child).ok())
+			.find_map(|tree| tree.find(path))?;
+		let refusal = node.params.refusal(parts, ParamsValidation::Strict)?;
+		HttpError::bad_request(format!(
+			"{refusal}\nchecked against the partition action `{}`, the \
+			 `<Route path=\"{0}\">` in the `<PartitionRouter>` beneath the \
+			 table store's declaration\n",
+			path.join("/")
+		))
+		.xsome()
+	}
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -765,12 +833,13 @@ mod test {
 			.xpect_contains("archived:   1 days, 1 events");
 	}
 
-	/// Through a strict url space, as a CLI calls it: the call forwards the
-	/// params its own route does not declare, and the action's strict url
-	/// space refuses one the job does not take.
+	/// A caller's url space decides how its params are checked: a strict
+	/// one, as a CLI calls it, refuses a param the job does not take before
+	/// anything runs, and a lenient one, as a site calls it, forwards it
+	/// beside the params the job reads.
 	#[cfg(feature = "json")]
 	#[beet_core::test(timeout_ms = 60_000)]
-	async fn forwards_the_jobs_params() {
+	async fn checks_params_as_its_caller_does() {
 		let dir = TempDir::new_ws().unwrap();
 		let mut rollup = Rollup::new(&dir).await;
 		let router = rollup.callers.router;
@@ -785,12 +854,63 @@ mod test {
 			.send(cli("analytics rollup --keep-dayz=0"))
 			.await;
 		status.xpect_eq(StatusCode::BAD_REQUEST);
-		text.xpect_contains("keep-dayz").xpect_contains("keep-days");
+		text.xpect_contains("keep-dayz")
+			.xpect_contains("keep-days")
+			.xpect_contains("partition action `analytics/rollup`");
+		// refused before the call, the cold day still raw
+		let cold = Date::today().add_days(-40);
+		rollup
+			.hosted
+			.day(cold)
+			.await
+			.unwrap()
+			.is_empty()
+			.xpect_false();
+		rollup
+			.callers
+			.world
+			.entity_mut(router)
+			.remove::<RejectUnknownParams>();
 		let (status, text) = rollup
 			.callers
-			.send(cli("analytics rollup --keep-days=0"))
+			.post("/analytics/rollup?utm_source=feed&keep-days=0")
 			.await;
 		status.xpect_eq(StatusCode::OK);
 		text.xpect_contains("archived:   2 days, 2 events");
+	}
+
+	/// Answers the params its request holds.
+	#[action]
+	#[derive(Default, Clone, Component, Reflect)]
+	#[reflect(Component)]
+	async fn EchoParams(any: AnyParams) -> Result<Response> {
+		any.to_argv().join(" ").xmap(Response::ok_text).xok()
+	}
+
+	/// An action reads a param no route on its way declares, ie a link's
+	/// `?utm_source`, through a lenient caller.
+	#[beet_core::test(timeout_ms = 60_000)]
+	async fn forwards_undeclared_params() {
+		let dir = TempDir::new_ws().unwrap();
+		let mut callers = Callers::new((
+			DurableObjectStore::new("TABLES").with_dir(dir.path().clone()),
+			children![(PartitionRouter, children![route::exchange(
+				"echo", EchoParams
+			)])],
+		));
+		callers
+			.world
+			.spawn((
+				ChildOf(callers.router),
+				route::new("echo", PartitionCall {
+					path: Some("echo".into()),
+					..default()
+				}),
+			))
+			.flush();
+		callers
+			.post("/echo?utm_source=feed")
+			.await
+			.xpect_eq((StatusCode::OK, "--utm_source=feed".to_string()));
 	}
 }

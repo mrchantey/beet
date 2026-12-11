@@ -118,6 +118,25 @@ impl PackageTableStoreQuery<'_, '_> {
 	/// when it is a partition action's ([`PartitionActions`]), which reads
 	/// its partition through its scope.
 	pub fn find(&self, asker: Entity) -> Result<Option<TableStore>> {
+		self.designation(asker)?.1.cloned().xok()
+	}
+
+	/// The declaration designated as the package tables of `asker`, the
+	/// entity a table store's `<PartitionRouter>` is declared beneath,
+	/// whether or not its table store has attached.
+	///
+	/// ## Errors
+	/// Errors as [`find`](Self::find) does.
+	pub fn declaration(&self, asker: Entity) -> Result<Entity> {
+		self.designation(asker)?.0.xok()
+	}
+
+	/// The one designation in the package of `asker`, refused as
+	/// [`find`](Self::find) documents.
+	fn designation(
+		&self,
+		asker: Entity,
+	) -> Result<(Entity, Option<&TableStore>)> {
 		if self.actions.contains(asker) {
 			return Err(PartitionActions::refusal(asker));
 		}
@@ -128,7 +147,7 @@ impl PackageTableStoreQuery<'_, '_> {
 			.filter(|(entity, _)| self.package.is_in(*entity, root))
 			.collect::<Vec<_>>();
 		match designations.as_slice() {
-			[(_, store)] => store.cloned().xok(),
+			[designation] => (*designation).xok(),
 			[] => bevybail!(
 				"{asker} needs its package's tables and its package declares \
 				 none: spread `PackageTableStore` on a table store \
@@ -154,15 +173,10 @@ impl PackageTableStoreQuery<'_, '_> {
 	/// Errors as [`find`](Self::find) does, and when the designation has no
 	/// table store, naming what it holds unregistered.
 	pub fn get(&self, asker: Entity) -> Result<TableStore> {
-		if let Some(store) = self.find(asker)? {
-			return store.xok();
+		let (entity, store) = self.designation(asker)?;
+		if let Some(store) = store {
+			return store.clone().xok();
 		}
-		let root = self.package.root(asker)?;
-		let (entity, _) = self
-			.designations
-			.iter()
-			.find(|(entity, _)| self.package.is_in(*entity, root))
-			.ok_or_else(|| bevyhow!("{asker}'s package tables vanished"))?;
 		match self.unregistered.names(entity).as_slice() {
 			[] => bevybail!(
 				"the package tables {asker} needs, designated at {entity}, \
