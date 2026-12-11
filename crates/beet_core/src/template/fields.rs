@@ -16,7 +16,7 @@
 //! <U32Field name="count" min={1} max={12} default={3}/>
 //! <EnumField name="tone" variants={["plain", "loud"]}/>
 //! <GroupField name="stem" label="Stem">
-//! 	<F64Field name="at" min={0} max={1} step={0.01} default={0.55}/>
+//! 	<F64Field name="height" min={0} max={1} step={0.01} default={0.55}/>
 //! </GroupField>
 //! <ListField name="tags">
 //! 	<StringField/>

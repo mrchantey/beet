@@ -559,11 +559,11 @@ mod test {
 					"type": "object",
 					"title": "Stem",
 					"description": "The upright stroke.",
-					"required": ["at"],
+					"required": ["height"],
 					"properties": {
-						"at": {
+						"height": {
 							"type": "number",
-							"description": "Where it stands, left to right.",
+							"description": "How tall it stands.",
 							"minimum": 0,
 							"maximum": 1,
 							"multipleOf": 0.25
@@ -578,7 +578,7 @@ mod test {
 
 	/// The document [`described_schema`] edits.
 	fn described_document() -> Value {
-		value!({ "name": "beet", "stem": { "at": 0.5 } })
+		value!({ "name": "beet", "stem": { "height": 0.5 } })
 	}
 
 	#[beet_core::test]
@@ -591,7 +591,7 @@ mod test {
 					.xpect_contains("<legend")
 					.xpect_contains(">Stem</legend>")
 					.xpect_contains("The upright stroke.")
-					.xpect_contains("Where it stands, left to right.")
+					.xpect_contains("How tall it stands.")
 					.xpect_contains("type=\"range\"");
 			})
 			.xpect_snapshot();
@@ -611,7 +611,7 @@ mod test {
 				.clone()
 				.xpect_contains("Stem")
 				.xpect_contains("The upright stroke.")
-				.xpect_contains("Where it stands, left to right.")
+				.xpect_contains("How tall it stands.")
 				.xpect_contains("Shown under the mark.");
 		})
 		.xpect_snapshot();

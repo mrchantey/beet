@@ -265,7 +265,7 @@ impl DocumentSchema {
 mod test {
 	use crate::prelude::*;
 
-	/// `{ title: string = "untitled", stem: { at: f64 = 0.5 }, tags: [string] }`
+	/// `{ title: string = "untitled", stem: { height: f64 = 0.5 }, tags: [string] }`
 	fn card() -> DocumentSchema {
 		DocumentSchema::new(ValueSchema::Struct(StructSchema {
 			name: None,
@@ -283,7 +283,7 @@ mod test {
 						allow_additional: false,
 						fields: vec![
 							NamedFieldSchema::new(
-								"at",
+								"height",
 								ValueSchema::F64(default()),
 							)
 							.optional()
@@ -316,7 +316,7 @@ mod test {
 			.unwrap();
 		completion.value.xpect_eq(value!({
 			"title": "untitled",
-			"stem": { "at": 0.5 },
+			"stem": { "height": 0.5 },
 			"tags": []
 		}));
 		completion.filled.len().xpect_eq(5);
@@ -329,7 +329,7 @@ mod test {
 			.unwrap()
 			.value
 			.xpect_eq(
-				value!({ "title": "x", "stem": { "at": 0.5 }, "tags": [] }),
+				value!({ "title": "x", "stem": { "height": 0.5 }, "tags": [] }),
 			);
 	}
 

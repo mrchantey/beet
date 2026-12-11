@@ -1157,9 +1157,9 @@ pub(crate) mod test {
 				"widgets/Card.bsx",
 				r#"<StringField name="title" default="untitled"/>
 <U32Field name="count" default={3}/>
-<GroupField name="stem"><F64Field name="at" default={0.5}/></GroupField>
+<GroupField name="stem"><F64Field name="height" default={0.5}/></GroupField>
 <StringField name="note" nullable default="none"/>
-<p>{$prop:title} {$prop:count} {$prop:stem.at} {$prop:note}</p>"#,
+<p>{$prop:title} {$prop:count} {$prop:stem.height} {$prop:note}</p>"#,
 			),
 			(
 				"main.bsx",

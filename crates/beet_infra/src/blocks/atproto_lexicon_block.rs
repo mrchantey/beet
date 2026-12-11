@@ -160,7 +160,7 @@ impl AtprotoLexiconBlock {
 				continue;
 			};
 			let stack = stacks.resolve(entity);
-			let (_deployment, config) = scope.ctx();
+			let (_deployment, config) = scope.cx();
 			if let Err(err) = block
 				.publisher(&accounts)
 				.and_then(|account| block.emit(&stack, config, account.did()))

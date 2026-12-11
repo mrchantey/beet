@@ -399,7 +399,7 @@ mod test {
 	use beet_core::prelude::*;
 
 	/// A day's epoch milliseconds, `hour` into the UTC day.
-	fn at(date: &str, hour: u64) -> u64 {
+	fn epoch_millis(date: &str, hour: u64) -> u64 {
 		(Date::parse(date).unwrap().timestamp().secs() as u64 + hour * 3600)
 			* 1000
 	}
@@ -414,7 +414,9 @@ mod test {
 		let mut event = AnalyticsEvent::new(path, data)
 			.with_client_kind(ClientKind::Web)
 			.with_session(Some(Uuid::from_u128(session)))
-			.with_timestamp(Timestamp::from_millis(at(date, 12) as i64));
+			.with_timestamp(Timestamp::from_millis(
+				epoch_millis(date, 12) as i64
+			));
 		event.country = Some("AU".into());
 		event
 	}

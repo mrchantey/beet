@@ -660,7 +660,7 @@ mod test {
 	<F64Field name="round" min={0} max={0.2} step={0.005} default={0.04} description="Corner rounding radius"/>
 </GroupField>
 <GroupField name="stem" label="Stem">
-	<F64Field name="at" min={0} max={1} step={0.01} default={0.55} description="Where the stem grows from, 0 to 1 down the right beet's outer edge"/>
+	<F64Field name="height" min={0} max={1} step={0.01} default={0.55} description="How tall the stem grows, 0 to 1"/>
 	<F64Field name="depth" min={-0.3} max={0.6} step={0.005} description="How far inside the beet's edge the stem's two sides converge"/>
 	<I16Field name="angle" min={-90} max={90} step={1} default={30} description="Rotation from square to the edge in degrees, positive turning upward"/>
 	<U16Field name="spread" max={120} step={1} default={50} description="Angle between the stem's two sides, in degrees"/>

@@ -48,15 +48,15 @@ impl ParamContract {
 				field.flag().into(),
 				field.field(),
 				field.leaf(),
-				Self::at(base, field.target()),
-				Self::at(value, field.target()),
+				Self::lookup(base, field.target()),
+				Self::lookup(value, field.target()),
 			);
 		}
 		params
 	}
 
 	/// The value at `path` of `map`.
-	fn at<'m>(map: &'m Map, path: &[SmolStr]) -> Option<&'m Value> {
+	fn lookup<'m>(map: &'m Map, path: &[SmolStr]) -> Option<&'m Value> {
 		let (first, rest) = path.split_first()?;
 		let mut current = map.0.get(first.as_str())?;
 		for segment in rest {

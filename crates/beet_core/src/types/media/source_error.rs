@@ -21,7 +21,7 @@ impl core::fmt::Debug for SourceError {
 impl SourceError {
 	/// `error` at `offset`, unless it already knows where it is: the innermost
 	/// place is the nearest.
-	pub fn at(error: BevyError, offset: usize) -> BevyError {
+	pub fn located(error: BevyError, offset: usize) -> BevyError {
 		match error.downcast_ref::<Self>() {
 			Some(_) => error,
 			None => Self {
@@ -41,7 +41,7 @@ impl SourceError {
 				error: inner.error,
 			}
 			.into(),
-			None => Self::at(error, offset),
+			None => Self::located(error, offset),
 		}
 	}
 
@@ -61,8 +61,8 @@ mod test {
 	/// The innermost place wins, and a slice's counts from its own start.
 	#[crate::test]
 	fn the_innermost_place_wins() {
-		let error = SourceError::at(bevyhow!("nope"), 4);
-		let error = SourceError::at(error, 9);
+		let error = SourceError::located(bevyhow!("nope"), 4);
+		let error = SourceError::located(error, 9);
 		let (offset, error) =
 			SourceError::split(SourceError::within(error, 10));
 		offset.xpect_eq(Some(14));

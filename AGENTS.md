@@ -43,6 +43,7 @@ Situational cheatsheets, read before touching the subsystem:
 ## Conventions
 
 - American spelling in code and prose: `color`, `favorite`, `behavior`.
+- A name says what its value is, never a bare preposition or stand-in (`at`, `it`, `obj`, `ctx`): a time names its event (`captured`, `since`, `expiry`), a place the word the codebase already uses (`place`, `position`, `offset`); common short forms are fine (`val`, `res`, `idx`, `tmp`, `cx`, `i` in a loop).
 - "app" never names a beet binary, package or product: a binary is a runtime, a package a package (`site/routes/docs/glossary.md`). Bevy's `App` keeps its name wherever it is the value, `fn todo_app() -> App`, "an `App` over a store" in a doc: name a function for what it returns, never `_world` for an `App`.
 - Order trait bounds and function parameters lowest to highest specificity: `'static + Send + Sync + Debug + Default + Clone + Reflect + Component`, `fn foo(world: World, entity: Entity, value: Value)`.
 - prefer method chaining over if statements, but dont use `.for_each(..)`: `for child in children.iter().filter(..)` is correct.

@@ -51,7 +51,7 @@ impl MediaType {
 		self.deserialize::<T>(bytes).map_err(|error| {
 			match self.error_place::<T>(bytes) {
 				Some((offset, message)) => {
-					SourceError::at(bevyhow!("{message}"), offset)
+					SourceError::located(bevyhow!("{message}"), offset)
 				}
 				None => error,
 			}

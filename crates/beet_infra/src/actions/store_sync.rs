@@ -162,7 +162,7 @@ impl StoreSync {
 					// the stack as this query sees it rather than as the
 					// declaration landed, so a render at another stage names that
 					// stage's store
-					let block = block.at(&stacks.resolve(target))?;
+					let block = block.reproject(&stacks.resolve(target))?;
 					Some((
 						block.root().clone(),
 						*block.storage_class(),

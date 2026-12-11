@@ -75,7 +75,8 @@ impl SceneTarget {
 		};
 		let mut steps = vec![scene.key];
 		while let Some(author) = scene.author {
-			let Some(next) = BuiltScene::at(world, author, scene.site) else {
+			let Some(next) = BuiltScene::of_site(world, author, scene.site)
+			else {
 				bevybail!(
 					"{} was built in `{}` under {author}, which records no \
 					 scene keying it",
@@ -203,7 +204,7 @@ impl BuiltScene {
 	}
 
 	/// The scene activated at `site`, keying `entity`.
-	fn at(world: &World, site: Entity, entity: Entity) -> Option<Self> {
+	fn of_site(world: &World, site: Entity, entity: Entity) -> Option<Self> {
 		let site_ref = world.get_entity(site).ok()?;
 		if let Some(activation) = site_ref.get::<Activation>() {
 			return Self::of_activation(site, activation, entity);

@@ -263,7 +263,7 @@ impl<'a> Walk<'a> {
 					ParamIssue::new(&flag_path, ParamProblem::Invalid {
 						reason,
 					})
-					.at(position, entry.to_cli_token()),
+					.with_occurrence(position, entry.to_cli_token()),
 				);
 			}
 		};
@@ -276,7 +276,8 @@ impl<'a> Walk<'a> {
 			_ => entry.to_cli_token(),
 		};
 		let issue = |problem| {
-			ParamIssue::new(&flag_path, problem).at(position, written.clone())
+			ParamIssue::new(&flag_path, problem)
+				.with_occurrence(position, written.clone())
 		};
 		let invalid = |reason: String| issue(ParamProblem::Invalid { reason });
 		if self.captured.iter().any(|key| key == field.key()) {
@@ -330,7 +331,7 @@ impl<'a> Walk<'a> {
 		};
 		self.issues.push(
 			ParamIssue::new(&written, ParamProblem::Invalid { reason })
-				.at(position, entry.to_cli_token()),
+				.with_occurrence(position, entry.to_cli_token()),
 		);
 	}
 

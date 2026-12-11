@@ -639,9 +639,9 @@ mod test {
 				"type": "object",
 				"properties": {
 					"label": { "type": "string" },
-					"at": { "$ref": "#/$defs/Point" }
+					"position": { "$ref": "#/$defs/Point" }
 				},
-				"required": ["label", "at"],
+				"required": ["label", "position"],
 				"$defs": {
 					"Point": {
 						"type": "object",
@@ -675,7 +675,7 @@ mod test {
 
 		let parsed = Value::parse_json(&args).unwrap();
 		parsed["label"].as_str().unwrap().xpect_eq("");
-		parsed["at"]["x"].as_i64().unwrap().xpect_eq(0);
-		parsed["at"]["y"].as_i64().unwrap().xpect_eq(0);
+		parsed["position"]["x"].as_i64().unwrap().xpect_eq(0);
+		parsed["position"]["y"].as_i64().unwrap().xpect_eq(0);
 	}
 }

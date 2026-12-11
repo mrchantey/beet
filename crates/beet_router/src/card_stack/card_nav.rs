@@ -306,7 +306,7 @@ mod test {
 	use beet_net::prelude::*;
 
 	/// A position on the route at `path`, `/` separated.
-	fn at(path: &str, card: usize) -> CardPosition {
+	fn position(path: &str, card: usize) -> CardPosition {
 		CardPosition {
 			path: path
 				.split('/')
@@ -321,7 +321,9 @@ mod test {
 	fn stack(routes: &[(&str, usize)]) -> Vec<CardPosition> {
 		routes
 			.iter()
-			.flat_map(|(path, count)| (0..*count).map(|card| at(path, card)))
+			.flat_map(|(path, count)| {
+				(0..*count).map(|card| position(path, card))
+			})
 			.collect()
 	}
 
@@ -338,18 +340,20 @@ mod test {
 	#[beet_core::test]
 	fn steps_cards_within_and_across_routes() {
 		let deck = stack(&[("", 1), ("talk", 3), ("outro", 1)]);
-		step(&deck, at("", 0), CardNav::Next).xpect_eq("/talk");
-		step(&deck, at("talk", 0), CardNav::Next).xpect_eq("/talk?card=1");
-		step(&deck, at("talk", 2), CardNav::Next).xpect_eq("/outro");
-		step(&deck, at("outro", 0), CardNav::Prev).xpect_eq("/talk?card=2");
-		step(&deck, at("talk", 0), CardNav::Prev).xpect_eq("/");
+		step(&deck, position("", 0), CardNav::Next).xpect_eq("/talk");
+		step(&deck, position("talk", 0), CardNav::Next)
+			.xpect_eq("/talk?card=1");
+		step(&deck, position("talk", 2), CardNav::Next).xpect_eq("/outro");
+		step(&deck, position("outro", 0), CardNav::Prev)
+			.xpect_eq("/talk?card=2");
+		step(&deck, position("talk", 0), CardNav::Prev).xpect_eq("/");
 		// the ends clamp, a stack does not loop
-		step(&deck, at("", 0), CardNav::Prev).xpect_eq("/");
-		step(&deck, at("outro", 0), CardNav::Next).xpect_eq("/outro");
-		step(&deck, at("talk", 1), CardNav::First).xpect_eq("/");
-		step(&deck, at("talk", 1), CardNav::Last).xpect_eq("/outro");
+		step(&deck, position("", 0), CardNav::Prev).xpect_eq("/");
+		step(&deck, position("outro", 0), CardNav::Next).xpect_eq("/outro");
+		step(&deck, position("talk", 1), CardNav::First).xpect_eq("/");
+		step(&deck, position("talk", 1), CardNav::Last).xpect_eq("/outro");
 		// a card past its route's last steps from the route's last
-		step(&deck, at("talk", 9), CardNav::Next).xpect_eq("/outro");
+		step(&deck, position("talk", 9), CardNav::Next).xpect_eq("/outro");
 	}
 
 	/// `--slide=N` counts cards across routes, clamped to the last.
@@ -363,9 +367,9 @@ mod test {
 		nth(99).xpect_eq("/outro");
 		// a url naming a slide is that card
 		CardPosition::of_url(&deck, &Url::coerce("/?slide=2"))
-			.xpect_eq(at("talk", 1));
+			.xpect_eq(position("talk", 1));
 		CardPosition::of_url(&deck, &Url::coerce("/talk?card=1"))
-			.xpect_eq(at("talk", 1));
+			.xpect_eq(position("talk", 1));
 	}
 
 	/// The stack's routes are its page routes in reading order, the home

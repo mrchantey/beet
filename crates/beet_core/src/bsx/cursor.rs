@@ -49,7 +49,7 @@ impl<'a> Cursor<'a> {
 
 	/// `result`, its error at this offset unless it knows a nearer place.
 	pub fn locate<T>(&self, result: Result<T>) -> Result<T> {
-		result.map_err(|error| SourceError::at(error, self.offset))
+		result.map_err(|error| SourceError::located(error, self.offset))
 	}
 
 	/// The current byte offset into the source.

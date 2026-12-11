@@ -1056,7 +1056,7 @@ impl BlobProvider for S3Store {
 			match this.send(request).await {
 				Ok(response) => Self::version_of(&response, &key),
 				Err(err) if Self::is_conflict(&err) => {
-					Err(BlobConflict::at(&path))
+					Err(BlobConflict::error(&path))
 				}
 				Err(err) => Err(err),
 			}
@@ -1077,7 +1077,7 @@ impl BlobProvider for S3Store {
 		Box::pin(async move {
 			if condition == BlobCondition::Absent {
 				return match this.exists(&path).await? {
-					true => Err(BlobConflict::at(&path)),
+					true => Err(BlobConflict::error(&path)),
 					false => Ok(()),
 				};
 			}
@@ -1095,7 +1095,7 @@ impl BlobProvider for S3Store {
 								"NotFound",
 							])) =>
 				{
-					Err(BlobConflict::at(&path))
+					Err(BlobConflict::error(&path))
 				}
 				Err(err) => Err(err),
 			}

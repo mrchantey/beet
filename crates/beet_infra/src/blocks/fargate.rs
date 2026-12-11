@@ -281,7 +281,7 @@ impl FargateBlock {
 				.ok()
 				.flatten()
 				.and_then(|decl| decl.served().clone());
-			let (_, config) = scope.ctx();
+			let (_, config) = scope.cx();
 			if let Err(err) = reads.refuse(entity).and_then(|()| {
 				block.emit(&stack, served.as_ref(), &access, config)
 			}) {

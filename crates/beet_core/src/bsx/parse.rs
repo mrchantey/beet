@@ -318,7 +318,7 @@ fn parse_element(
 	let (tag, tag_literal) = parse_tag_literal(cursor, tag, config)?;
 	if config.is_bsx() {
 		refuse_reserved_tag(&tag)
-			.map_err(|error| SourceError::at(error, start))?;
+			.map_err(|error| SourceError::located(error, start))?;
 	}
 	let attributes = parse_attributes(cursor, config)?;
 	cursor.skip_ws();
@@ -373,7 +373,7 @@ fn parse_element(
 		cursor.skip_ws();
 		cursor.eat(">");
 	} else if config.is_xml() {
-		return Err(SourceError::at(
+		return Err(SourceError::located(
 			bevyhow!("`<{tag}>` is never closed"),
 			start,
 		));
@@ -577,7 +577,7 @@ pub(super) fn take_braced<'a>(cursor: &mut Cursor<'a>) -> Result<Cursor<'a>> {
 			_ => {}
 		}
 	}
-	Err(SourceError::at(
+	Err(SourceError::located(
 		bevyhow!("unterminated `{{..}}` block"),
 		open,
 	))

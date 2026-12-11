@@ -696,29 +696,29 @@ mod test {
 		#[derive(Reflect)]
 		struct Stem {
 			#[reflect(@NumberBounds::range(0., 1.).with_step(0.25))]
-			at: f64,
+			height: f64,
 		}
 		let external = parse(
-			r#"{ "type": "object", "required": ["at"], "properties": {
-				"at": { "type": "number", "minimum": 0, "maximum": 1, "multipleOf": 0.25 }
+			r#"{ "type": "object", "required": ["height"], "properties": {
+				"height": { "type": "number", "minimum": 0, "maximum": 1, "multipleOf": 0.25 }
 			} }"#,
 		)
 		.unwrap();
 		let authored = parse(
-			r#"{ "at": { "type": "f64", "required": true, "minimum": 0, "maximum": 1, "multipleOf": 0.25 } }"#,
+			r#"{ "height": { "type": "f64", "required": true, "minimum": 0, "maximum": 1, "multipleOf": 0.25 } }"#,
 		)
 		.unwrap();
 		let reflected = ValueSchema::of::<Stem>();
 		let bounds = NumberBounds::range(0., 1.).with_step(0.25);
 		for schema in [&external, &authored, &reflected] {
-			NumberBounds::of(&field(schema, "at").schema)
+			NumberBounds::of(&field(schema, "height").schema)
 				.unwrap()
 				.xpect_eq(bounds);
 		}
-		field(&external, "at")
+		field(&external, "height")
 			.schema
 			.clone()
-			.xpect_eq(field(&reflected, "at").schema.clone());
+			.xpect_eq(field(&reflected, "height").schema.clone());
 	}
 
 	#[crate::test]
@@ -774,7 +774,7 @@ mod test {
 					"type": "object",
 					"title": "Stem",
 					"description": "The upright.",
-					"properties": { "at": { "type": "number" } }
+					"properties": { "height": { "type": "number" } }
 				}
 			}
 		}"#,
@@ -1039,11 +1039,11 @@ mod test {
 	#[crate::test]
 	fn a_required_object_field_in_the_shorthand() {
 		let schema = parse(
-			r#"{ "stem": { "type": "object", "required": true, "properties": { "at": "f64" } } }"#,
+			r#"{ "stem": { "type": "object", "required": true, "properties": { "height": "f64" } } }"#,
 		)
 		.unwrap();
 		let stem = field(&schema, "stem");
 		stem.required.xpect_true();
-		field(&stem.schema, "at").required.xpect_false();
+		field(&stem.schema, "height").required.xpect_false();
 	}
 }

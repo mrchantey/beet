@@ -178,7 +178,7 @@ impl ParamsPattern {
 	}
 
 	/// The declared param the request `key` names at its root, ie `stem` for
-	/// `stem.at`: by its name, flag spelling or short alias.
+	/// `stem.height`: by its name, flag spelling or short alias.
 	pub fn find(&self, key: &str) -> Option<&ParamField> {
 		let root = key.split('.').next().unwrap_or_default();
 		self.params().find(|field| field.matches(root))

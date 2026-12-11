@@ -127,8 +127,18 @@ mod test {
 			field_name_ext::is_valid(name).xpect_true();
 		}
 		for name in [
-			"", "stemAt", "_stem", "stem_", "stem__at", "2nd", "stem-at",
-			"stem.at", "a[0]", "a:", "a b", "é",
+			"",
+			"stemAt",
+			"_stem",
+			"stem_",
+			"stem__at",
+			"2nd",
+			"stem-at",
+			"stem.height",
+			"a[0]",
+			"a:",
+			"a b",
+			"é",
 		] {
 			field_name_ext::is_valid(name).xpect_false();
 		}

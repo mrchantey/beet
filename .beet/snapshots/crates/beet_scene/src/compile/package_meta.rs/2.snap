@@ -268,10 +268,10 @@
               "allow_additional": false,
               "fields": [
                 {
-                  "key": "at",
+                  "key": "height",
                   "required": false,
                   "label": null,
-                  "description": "Where the stem grows from, 0 to 1 down the right beet's outer edge",
+                  "description": "How tall the stem grows, 0 to 1",
                   "on_missing": {
                     "Default": 0.55
                   },

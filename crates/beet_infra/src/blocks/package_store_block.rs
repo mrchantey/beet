@@ -276,7 +276,7 @@ impl PackageStoreQuery<'_, '_> {
 			label: erased.label.clone(),
 			// the stack as this query sees it rather than as the declaration
 			// landed, so a render at another stage names that stage's store
-			store: store.at(&self.stacks.resolve(marker))?,
+			store: store.reproject(&self.stacks.resolve(marker))?,
 			served: served.cloned(),
 		})
 		.xok()

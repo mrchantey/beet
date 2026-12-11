@@ -15,11 +15,11 @@ use crate::prelude::*;
 /// #[derive(Reflect)]
 /// struct Stem {
 /// 	#[reflect(@NumberBounds::range(0., 1.).with_step(0.05))]
-/// 	at: f64,
+/// 	height: f64,
 /// }
 /// let schema = ValueSchema::of::<Stem>();
-/// let at = schema.get_field_schema(&[FieldSegment::key("at")]).unwrap();
-/// NumberBounds::of(&at)
+/// let height = schema.get_field_schema(&[FieldSegment::key("height")]).unwrap();
+/// NumberBounds::of(&height)
 /// 	.unwrap()
 /// 	.xpect_eq(NumberBounds::range(0., 1.).with_step(0.05));
 /// ```

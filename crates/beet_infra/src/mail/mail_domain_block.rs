@@ -585,7 +585,7 @@ impl MailDomainBlock {
 				Err(err) => scope.error(err),
 				Ok(relay) => {
 					let stack = stacks.resolve(entity);
-					let (_, config) = scope.ctx();
+					let (_, config) = scope.cx();
 					if let Err(err) =
 						block.emit(&stack, config, &relay, &declared)
 					{

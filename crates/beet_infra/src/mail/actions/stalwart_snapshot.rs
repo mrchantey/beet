@@ -217,7 +217,7 @@ impl Ebs {
 		self.pages("DescribeVolumes", Self::filter_params(filters))
 			.await?
 			.iter()
-			.flat_map(|page| page.at("volumeSet").into_iter())
+			.flat_map(|page| page.descendant("volumeSet").into_iter())
 			.flat_map(|set| set.children_named("item"))
 			.filter_map(|item| {
 				item.text_at("volumeId").map(ToString::to_string)
@@ -241,7 +241,7 @@ impl Ebs {
 	fn parse_snapshots(pages: &[BsxElement]) -> Vec<Snapshot> {
 		pages
 			.iter()
-			.flat_map(|page| page.at("snapshotSet").into_iter())
+			.flat_map(|page| page.descendant("snapshotSet").into_iter())
 			.flat_map(|set| set.children_named("item"))
 			.filter_map(Snapshot::parse)
 			.collect()

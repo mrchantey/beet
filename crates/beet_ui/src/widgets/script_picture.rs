@@ -44,7 +44,7 @@ pub struct ScriptPicture {
 	/// The resources the script is handed, each by a short or full type path.
 	#[reflect(default)]
 	pub resources: Vec<ReflectName>,
-	/// Values assigned over the props by dotted field path, ie `stem.at`.
+	/// Values assigned over the props by dotted field path, ie `stem.height`.
 	#[reflect(default)]
 	pub overrides: Map,
 	/// The picture's alternative text.
@@ -409,7 +409,7 @@ mod test {
 		color: SmolStr,
 	}
 
-	/// Draws its props' `size` and `stem.at` in the `Ink` color, or, as
+	/// Draws its props' `size` and `stem.height` in the `Ink` color, or, as
 	/// `Draw.blank`, nothing.
 	const SCRIPT: &str = "const Draw = { svg: (input) => `<svg xmlns=\"http://www.w3.org/2000/svg\" data-size=\"${input.props.size}\" data-at=\"${input.props.stem?.at}\" fill=\"${input.Ink.color}\"/>`, blank: () => '<svg xmlns=\"http://www.w3.org/2000/svg\"/>' };";
 
@@ -531,12 +531,12 @@ mod test {
 	#[beet_core::test]
 	async fn redraws_a_nested_props_change() {
 		let mut harness = Harness::new(
-			value!({ "size": 2, "stem": { "at": 0.5 } }),
+			value!({ "size": 2, "stem": { "height": 0.5 } }),
 			default(),
 		)
 		.await;
 		harness.svg().xpect_contains("data-at=\"0.5\"");
-		harness.set_prop("stem.at", 0.8);
+		harness.set_prop("stem.height", 0.8);
 		harness.settle().await;
 		harness.svg().xpect_contains("data-at=\"0.8\"");
 		harness.shown().xpect_eq(2);

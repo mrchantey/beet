@@ -103,7 +103,11 @@ impl ParamIssue {
 
 	/// This issue at the occurrence `position` (1-based) written as
 	/// `written`.
-	pub fn at(mut self, position: usize, written: impl Into<SmolStr>) -> Self {
+	pub fn with_occurrence(
+		mut self,
+		position: usize,
+		written: impl Into<SmolStr>,
+	) -> Self {
 		self.occurrence = Some((position, written.into()));
 		self
 	}
@@ -111,7 +115,7 @@ impl ParamIssue {
 	/// The dotted path in its flag spelling, ie `stem.stroke-width`.
 	pub fn path(&self) -> &str { &self.path }
 
-	/// The root param of the path, ie `stem` of `stem.at`.
+	/// The root param of the path, ie `stem` of `stem.height`.
 	pub fn root(&self) -> &str {
 		self.path.split('.').next().unwrap_or_default()
 	}

@@ -182,7 +182,7 @@ impl ValueSchema {
 mod test {
 	use crate::prelude::*;
 
-	/// `{ title: string, stem: { at: f64 = 0.5 }, tags: [string] }`, `title`
+	/// `{ title: string, stem: { height: f64 = 0.5 }, tags: [string] }`, `title`
 	/// required.
 	fn card() -> ValueSchema {
 		ValueSchema::Struct(StructSchema {
@@ -199,7 +199,7 @@ mod test {
 						allow_additional: false,
 						fields: vec![
 							NamedFieldSchema::new(
-								"at",
+								"height",
 								ValueSchema::F64(default()),
 							)
 							.optional()
@@ -233,7 +233,7 @@ mod test {
 			&mut value,
 			&mut filled,
 		);
-		value.xpect_eq(value!({ "stem": { "at": 0.5 }, "tags": [] }));
+		value.xpect_eq(value!({ "stem": { "height": 0.5 }, "tags": [] }));
 		filled.len().xpect_eq(3);
 	}
 
@@ -243,7 +243,7 @@ mod test {
 		let mut value = Value::map();
 		card().fill_all_in(SchemaResolver::default(), &mut value, &mut vec![]);
 		value.xpect_eq(
-			value!({ "title": "", "stem": { "at": 0.5 }, "tags": [] }),
+			value!({ "title": "", "stem": { "height": 0.5 }, "tags": [] }),
 		);
 	}
 }

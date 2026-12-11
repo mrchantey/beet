@@ -192,7 +192,7 @@ impl ScheduledJobBlock {
 				Err(err) => scope.error(err),
 				Ok(lambda) => {
 					let stack = stacks.resolve(entity);
-					let (_deployment, config) = scope.ctx();
+					let (_deployment, config) = scope.cx();
 					if let Err(err) = block.emit(&stack, config, lambda) {
 						scope.error(bevyhow!(
 							"ScheduledJobBlock '{}': {err}",

@@ -25,7 +25,7 @@ impl DeError {
 	}
 
 	/// This error, raised inside `segment`.
-	fn at(mut self, segment: FieldSegment) -> Self {
+	fn within(mut self, segment: FieldSegment) -> Self {
 		self.reversed_path.push(segment);
 		self
 	}
@@ -250,7 +250,7 @@ impl<'de, 'a> de::SeqAccess<'de> for SeqAccess<'a> {
 			Some(value) => seed
 				.deserialize(ValueDeserializer::nested(value, self.references))
 				.map(Some)
-				.map_err(|err| err.at(FieldSegment::index(index))),
+				.map_err(|err| err.within(FieldSegment::index(index))),
 			None => Ok(None),
 		}
 	}
@@ -276,7 +276,7 @@ impl<'de, 'a> de::MapAccess<'de> for MapAccess<'a> {
 				self.key = Some(key.clone());
 				seed.deserialize(MapKeyDeserializer(key.clone()))
 					.map(Some)
-					.map_err(|err| err.at(FieldSegment::key(key)))
+					.map_err(|err| err.within(FieldSegment::key(key)))
 			}
 			None => Ok(None),
 		}
@@ -291,7 +291,7 @@ impl<'de, 'a> de::MapAccess<'de> for MapAccess<'a> {
 			.ok_or_else(|| DeError::new("next_value called before next_key"))?;
 		seed.deserialize(ValueDeserializer::nested(value, self.references))
 			.map_err(|err| match self.key.take() {
-				Some(key) => err.at(FieldSegment::key(key)),
+				Some(key) => err.within(FieldSegment::key(key)),
 				None => err,
 			})
 	}
@@ -425,7 +425,7 @@ impl<'de, 'a> de::VariantAccess<'de> for VariantAccess<'a> {
 			self.require_payload()?,
 			references,
 		))
-		.map_err(|err| err.at(FieldSegment::key(variant)))
+		.map_err(|err| err.within(FieldSegment::key(variant)))
 	}
 	fn tuple_variant<V: de::Visitor<'de>>(
 		self,
@@ -444,7 +444,7 @@ impl<'de, 'a> de::VariantAccess<'de> for VariantAccess<'a> {
 				other.kind()
 			))),
 		}
-		.map_err(|err| err.at(FieldSegment::key(variant)))
+		.map_err(|err| err.within(FieldSegment::key(variant)))
 	}
 	fn struct_variant<V: de::Visitor<'de>>(
 		self,
@@ -464,7 +464,7 @@ impl<'de, 'a> de::VariantAccess<'de> for VariantAccess<'a> {
 				other.kind()
 			))),
 		}
-		.map_err(|err| err.at(FieldSegment::key(variant)))
+		.map_err(|err| err.within(FieldSegment::key(variant)))
 	}
 }
 impl VariantAccess<'_> {

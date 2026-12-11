@@ -31,7 +31,7 @@ impl LexiconSet {
 			return strong_ref.validate_ref(nsid, value, path);
 		}
 		let schema = self.def(nsid).ok_or_else(|| {
-			bevyhow!("{}: `{nsid}` names no def", Self::at(path))
+			bevyhow!("{}: `{nsid}` names no def", Self::location(path))
 		})?;
 		self.validate_schema(schema, value, path)
 	}
@@ -45,7 +45,7 @@ impl LexiconSet {
 		let refuse = |path: &Vec<SmolStr>, expected: &str| -> Result {
 			bevybail!(
 				"{}: expected {expected}, found {}",
-				Self::at(path),
+				Self::location(path),
 				value.kind()
 			)
 		};
@@ -70,7 +70,7 @@ impl LexiconSet {
 				{
 					bevybail!(
 						"{}: {number} is outside {minimum:?} to {maximum:?}",
-						Self::at(path)
+						Self::location(path)
 					);
 				}
 				Ok(())
@@ -80,7 +80,7 @@ impl LexiconSet {
 					Some(format) => format.check(text).map_err(|err| {
 						bevyhow!(
 							"{}: `{text}` is no `{format}`: {err}",
-							Self::at(path)
+							Self::location(path)
 						)
 					}),
 					None => Ok(()),
@@ -126,7 +126,7 @@ impl LexiconSet {
 				} else if *closed {
 					bevybail!(
 						"{}: `{member}` is no member of the closed union",
-						Self::at(path)
+						Self::location(path)
 					)
 				} else {
 					Ok(())
@@ -136,7 +136,10 @@ impl LexiconSet {
 			(LexiconSchema::Unknown { .. }, Value::Map(_)) => Ok(()),
 			(LexiconSchema::Unknown { .. }, _) => refuse(path, "an object"),
 			(LexiconSchema::Space { .. }, _) => {
-				bevybail!("{}: a space type describes no value", Self::at(path))
+				bevybail!(
+					"{}: a space type describes no value",
+					Self::location(path)
+				)
 			}
 		}
 	}
@@ -152,7 +155,10 @@ impl LexiconSet {
 		if let Some(missing) =
 			object.required.iter().find(|key| !map.contains(key))
 		{
-			bevybail!("{}: missing the required `{missing}`", Self::at(path));
+			bevybail!(
+				"{}: missing the required `{missing}`",
+				Self::location(path)
+			);
 		}
 		for (key, schema) in &object.properties {
 			let Ok(value) = map.get(key.as_str()) else {
@@ -163,7 +169,7 @@ impl LexiconSet {
 				if !object.nullable.contains(key) {
 					bevybail!(
 						"{}: null, which is not nullable",
-						Self::at(path)
+						Self::location(path)
 					);
 				}
 			} else {
@@ -179,13 +185,16 @@ impl LexiconSet {
 		if map.get("$type").ok().and_then(|kind| kind.as_str().ok())
 			!= Some(BlobRef::TYPE)
 		{
-			bevybail!("{}: a blob writes `$type: blob`", Self::at(path));
+			bevybail!("{}: a blob writes `$type: blob`", Self::location(path));
 		}
 		match map.get("ref") {
 			Ok(Value::Map(link)) => {
 				Self::link(link, path)?;
 			}
-			_ => bevybail!("{}: a blob's `ref` is a `$link`", Self::at(path)),
+			_ => bevybail!(
+				"{}: a blob's `ref` is a `$link`",
+				Self::location(path)
+			),
 		}
 		if map
 			.get("mimeType")
@@ -196,7 +205,7 @@ impl LexiconSet {
 		{
 			bevybail!(
 				"{}: a blob carries its `mimeType` and `size`",
-				Self::at(path)
+				Self::location(path)
 			);
 		}
 		Ok(())
@@ -207,7 +216,7 @@ impl LexiconSet {
 		map.get("$link")
 			.ok()
 			.and_then(|link| link.as_str().ok())
-			.ok_or_else(|| bevyhow!("{}: no `$link`", Self::at(path)))
+			.ok_or_else(|| bevyhow!("{}: no `$link`", Self::location(path)))
 			.and_then(Cid::parse)
 	}
 
@@ -221,5 +230,7 @@ impl LexiconSet {
 	}
 
 	/// Where a refusal is, ie `at org.beet.package / org.beet.core#scenes`.
-	fn at(path: &[SmolStr]) -> String { format!("at {}", path.join(" / ")) }
+	fn location(path: &[SmolStr]) -> String {
+		format!("at {}", path.join(" / "))
+	}
 }

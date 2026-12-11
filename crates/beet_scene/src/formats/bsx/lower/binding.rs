@@ -225,7 +225,9 @@ impl Lowering<'_> {
 					false => target.xok(),
 				})
 				.map_err(|error| match self.spans.get(&key) {
-					Some(span) => SourceError::at(error, span.start as usize),
+					Some(span) => {
+						SourceError::located(error, span.start as usize)
+					}
 					None => error,
 				})?;
 			self.insert_linked(&key, |keys| {

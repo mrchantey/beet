@@ -55,7 +55,7 @@ pub trait StoreBlock: Block {
 ///
 /// Both are resolved against the stack as the declaration LANDED, ie at the
 /// launch's stage; a render at another stage ([`RenderStage`]) reads the
-/// projection [`at`](Self::at) the stack it renders instead.
+/// projection [`reproject`](Self::reproject) makes against the stack it renders instead.
 #[derive(Debug, Clone, Get, Component)]
 #[component(immutable)]
 pub struct ErasedStoreBlock {
@@ -71,7 +71,7 @@ pub struct ErasedStoreBlock {
 	recoverable: bool,
 	/// See [`StoreBlock::storage_class`].
 	storage_class: Option<S3StorageClass>,
-	/// The declaration this projects, for [`at`](Self::at).
+	/// The declaration this projects, for [`reproject`](Self::reproject).
 	#[get(skip)]
 	declared: Reproject,
 }
@@ -115,7 +115,7 @@ impl ErasedStoreBlock {
 	/// stage's store. A credential converged from a `dev` launch lowers what
 	/// `prod` declares, and a root read as it landed named the dev bucket in
 	/// prod's boundary.
-	pub fn at(&self, stack: &ResolvedStack) -> Result<Self> {
+	pub fn reproject(&self, stack: &ResolvedStack) -> Result<Self> {
 		(self.declared.0)(stack)
 	}
 

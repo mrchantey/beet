@@ -252,7 +252,7 @@ impl LambdaBlock {
 				}
 			};
 			let access = scope.access();
-			let (deployment, config) = scope.ctx();
+			let (deployment, config) = scope.cx();
 			if let Err(err) = deployment
 				.work_directory(&stack)
 				.and_then(|dir| block.code(&dir.into_abs(), served.as_ref()))

@@ -182,7 +182,7 @@ impl Frontmatter {
 				.map_err(|error| SourceError::within(error, offset))?,
 		};
 		let Value::Map(map) = Self::normalize(value) else {
-			return Err(SourceError::at(
+			return Err(SourceError::located(
 				bevyhow!("a frontmatter block is a map of keys"),
 				offset,
 			));
@@ -262,7 +262,7 @@ impl Frontmatter {
 		});
 		LiteralValues::new(&parsers.types().read(), parsers.def_ids())
 			.declarations(declarations)
-			.map_err(|error| SourceError::at(error, self.offset))
+			.map_err(|error| SourceError::located(error, self.offset))
 	}
 
 	/// The block declaring every frontmatter component `entity` carries, in

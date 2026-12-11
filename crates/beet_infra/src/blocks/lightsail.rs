@@ -1213,7 +1213,7 @@ impl LightsailBlock {
 			};
 			let access = scope.access();
 			let stack = stacks.resolve(entity);
-			let (deployment, config) = scope.ctx();
+			let (deployment, config) = scope.cx();
 			if let Err(err) = reads.of(entity).and_then(|secrets| {
 				block.emit(
 					&stack,

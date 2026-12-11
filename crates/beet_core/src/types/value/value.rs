@@ -972,7 +972,7 @@ mod test {
 	fn set_path_assigns_through_missing_parents() {
 		let mut value = value!({ "gap": 1, "stem": null });
 		value
-			.set_path(&FieldPath::parse("stem.at").into_inner(), 0.5)
+			.set_path(&FieldPath::parse("stem.height").into_inner(), 0.5)
 			.unwrap();
 		value
 			.set_path(&FieldPath::parse("gap").into_inner(), 0)
@@ -982,7 +982,7 @@ mod test {
 			.unwrap();
 		value.xpect_eq(value!({
 			"gap": 0,
-			"stem": { "at": 0.5 },
+			"stem": { "height": 0.5 },
 			"leaf": { "color": { "tone": 40 } }
 		}));
 	}

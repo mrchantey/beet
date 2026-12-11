@@ -51,14 +51,14 @@ fn fixture() -> ParamContract {
 		param(field(
 			"stem",
 			object(vec![
-				field("at", ValueSchema::F64(default()))
+				field("height", ValueSchema::F64(default()))
 					.with_on_missing(OnMissing::Default(value!(0.5))),
 				field("width", ValueSchema::U64(default()))
 					.optional()
 					.with_on_missing(OnMissing::Default(value!(2))),
 			]),
 		))
-		.with_default(value!({ "at": 0.5, "width": 2 })),
+		.with_default(value!({ "height": 0.5, "width": 2 })),
 		param(
 			field(
 				"frame",
@@ -256,30 +256,33 @@ fn enums() {
 fn dotted_paths() {
 	// 28 to 36
 	expect(
-		"--stem.at=0.8",
-		value!({ "stem": { "at": 0.8, "width": 2 } }),
+		"--stem.height=0.8",
+		value!({ "stem": { "height": 0.8, "width": 2 } }),
 	);
 	expect(
-		r#"--stem.at=0.8 --stem='{"width":4}'"#,
-		value!({ "stem": { "at": 0.5, "width": 4 } }),
+		r#"--stem.height=0.8 --stem='{"width":4}'"#,
+		value!({ "stem": { "height": 0.5, "width": 4 } }),
 	);
 	expect(
-		r#"--stem='{"width":4}' --stem.at=0.8"#,
-		value!({ "stem": { "at": 0.8, "width": 4 } }),
+		r#"--stem='{"width":4}' --stem.height=0.8"#,
+		value!({ "stem": { "height": 0.8, "width": 4 } }),
 	);
 	expect("--stem.width=4 --stem.width:=", value!({}));
-	expect("--stem.at=0.8 --stem.at:=", value!({}));
+	expect("--stem.height=0.8 --stem.height:=", value!({}));
 	refuse("--stem.bogus=1", "`stem` has no field `bogus`");
 	refuse("--stem.wdith=1", "did you mean `width`?");
 	refuse(
-		"--stem.at.x=1",
-		"`stem.at` is a number and has no field `x`",
+		"--stem.height.x=1",
+		"`stem.height` is a number and has no field `x`",
 	);
 	refuse(
 		"--stem=0.8",
 		"pass `stem` as a JSON object, or set its fields",
 	);
-	refuse(r#"--stem='{"at":"x"}'"#, "at `stem.at`: expected a number");
+	refuse(
+		r#"--stem='{"height":"x"}'"#,
+		"at `stem.height`: expected a number",
+	);
 }
 
 #[crate::test]
@@ -355,8 +358,8 @@ fn query_decoding() {
 	query("name=a%2Bb").xpect_eq(changed(value!({ "name": "a+b" })));
 	query("name=%C3%A9").xpect_eq(changed(value!({ "name": "é" })));
 	query("verbose").xpect_eq(changed(value!({ "verbose": true })));
-	query("stem.at=0.8&stem=%7B%22width%22:4%7D")
-		.xpect_eq(changed(value!({ "stem": { "at": 0.5, "width": 4 } })));
+	query("stem.height=0.8&stem=%7B%22width%22:4%7D")
+		.xpect_eq(changed(value!({ "stem": { "height": 0.5, "width": 4 } })));
 }
 
 /// Every occurrence is checked, and every problem reported in occurrence
@@ -405,12 +408,14 @@ fn root_inputs() {
 		fixture().struct_schema().xmap(ValueSchema::Struct),
 	))
 	.unwrap()]);
-	let logo =
-		resolve_params(&logo, &RequestParams::parse_query("logo.stem.at=0.8"))
-			.unwrap();
+	let logo = resolve_params(
+		&logo,
+		&RequestParams::parse_query("logo.stem.height=0.8"),
+	)
+	.unwrap();
 	logo["logo"]["stem"]
 		.clone()
-		.xpect_eq(value!({ "at": 0.8, "width": 2 }));
+		.xpect_eq(value!({ "height": 0.8, "width": 2 }));
 	logo["logo"]["name"].clone().xpect_eq(value!("beet"));
 }
 
@@ -432,9 +437,9 @@ fn round_trips() {
 		changed(value!({
 			"count": 4,
 			"tags": ["b"],
-			"stem": { "at": 0.8, "width": 2 },
+			"stem": { "height": 0.8, "width": 2 },
 		})),
-		"count=4&tags=b&stem.at=0.8",
+		"count=4&tags=b&stem.height=0.8",
 	);
 	round_trip(
 		changed(value!({ "tags": [], "frame": null })),
@@ -458,17 +463,17 @@ fn round_trips() {
 		"stem",
 		ValueSchema::Struct(StructSchema {
 			fields: vec![
-				NamedFieldSchema::new("at", ValueSchema::F64(default()))
+				NamedFieldSchema::new("height", ValueSchema::F64(default()))
 					.optional(),
 			],
 			..default()
 		}),
 	))
 	.unwrap()
-	.with_default(value!({ "at": 0.5 }))]);
+	.with_default(value!({ "height": 0.5 }))]);
 	let lacking = value!({ "stem": {} }).as_map().unwrap().clone();
-	stem.encode(&lacking).to_query().xpect_eq("stem.at:=");
-	resolve_params(&stem, &RequestParams::parse_query("stem.at:="))
+	stem.encode(&lacking).to_query().xpect_eq("stem.height:=");
+	resolve_params(&stem, &RequestParams::parse_query("stem.height:="))
 		.unwrap()
 		.xpect_eq(lacking);
 	round_trip(changed(value!({ "name": "a&b=c#d" })), "name=a%26b%3Dc%23d");
@@ -519,7 +524,7 @@ fn captures() {
 		.xpect_contains("`id` is captured from the path");
 }
 
-/// The fixture pinning `mode` at its root and `stem.at` beneath an input.
+/// The fixture pinning `mode` at its root and `stem.height` beneath an input.
 fn pinned() -> ParamContract {
 	let mut contract = fixture();
 	contract = ParamContract::new(
@@ -530,7 +535,7 @@ fn pinned() -> ParamContract {
 			.cloned(),
 	)
 	.with_pin(["mode"], "Dark")
-	.with_pin(["stem", "at"], 0.9);
+	.with_pin(["stem", "height"], 0.9);
 	contract
 }
 
@@ -543,21 +548,21 @@ fn pins() {
 		.get("stem")
 		.unwrap()
 		.clone()
-		.xpect_eq(value!({ "at": 0.9, "width": 4 }));
+		.xpect_eq(value!({ "height": 0.9, "width": 4 }));
 	// at a pin, beneath it, or above it, never unknown
 	contract.declares("mode").xpect_true();
 	resolve_in(&contract, "--mode=Light")
 		.unwrap_err()
 		.to_string()
 		.xpect_contains("`--mode` is pinned");
-	resolve_in(&contract, "--stem.at=0.1")
+	resolve_in(&contract, "--stem.height=0.1")
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("`--stem.at` is pinned");
-	resolve_in(&contract, r#"--stem={"at":0.1}"#)
+		.xpect_contains("`--stem.height` is pinned");
+	resolve_in(&contract, r#"--stem={"height":0.1}"#)
 		.unwrap_err()
 		.to_string()
-		.xpect_contains("`--stem` would overwrite `--stem.at`");
+		.xpect_contains("`--stem` would overwrite `--stem.height`");
 	// a link never writes what the contract pins
 	contract
 		.encode(&resolved)

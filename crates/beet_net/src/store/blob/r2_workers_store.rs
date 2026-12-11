@@ -262,7 +262,7 @@ impl BlobProvider for R2WorkersStore {
 			};
 			match put.execute().await? {
 				Some(object) => BlobVersion::new(object.etag()).xok(),
-				None => Err(BlobConflict::at(&path)),
+				None => Err(BlobConflict::error(&path)),
 			}
 		}))
 	}

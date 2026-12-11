@@ -113,7 +113,7 @@ pub struct BlobConflict {
 
 impl BlobConflict {
 	/// The conflict at `path`, as a [`BevyError`].
-	pub fn at(path: &FwdPath) -> BevyError {
+	pub fn error(path: &FwdPath) -> BevyError {
 		Self { path: path.clone() }.into()
 	}
 
@@ -125,7 +125,7 @@ impl BlobConflict {
 	) -> Result {
 		match condition.holds(found) {
 			true => Ok(()),
-			false => Err(Self::at(path)),
+			false => Err(Self::error(path)),
 		}
 	}
 }

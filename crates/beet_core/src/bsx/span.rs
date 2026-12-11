@@ -39,7 +39,7 @@ impl SourceSpan {
 	/// `error` at the start of this range, where it is known.
 	pub fn locate(&self, error: BevyError) -> BevyError {
 		match &self.0 {
-			Some(span) => SourceError::at(error, span.start as usize),
+			Some(span) => SourceError::located(error, span.start as usize),
 			None => error,
 		}
 	}

@@ -754,7 +754,7 @@ pub struct OpeningRoute(pub Url);
 impl OpeningRoute {
 	/// An opening route at `path`, ie `docs/form` or `/docs/form`: a page in the
 	/// server's url space, so it is rooted however it was spelled.
-	pub fn at(path: impl AsRef<str>) -> Self {
+	pub fn new(path: impl AsRef<str>) -> Self {
 		Self(Url::coerce(path).with_rooted(true))
 	}
 
@@ -790,7 +790,7 @@ impl OpeningRoute {
 	/// reaches the first page as it would a later request.
 	pub fn from_parts(parts: &RequestParts, mounted: bool) -> Result<Self> {
 		let mut opening = match ServerParams::from_parts(parts)?.path {
-			Some(path) => Self::at(path),
+			Some(path) => Self::new(path),
 			None if mounted => Self(Url::ROOT),
 			None => Self(Url::ROOT.with_path(parts.path().clone())),
 		};

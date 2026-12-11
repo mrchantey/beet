@@ -183,7 +183,7 @@ impl BsxElement {
 	}
 
 	/// The element at the `/` separated `path` of local names below this one.
-	pub fn at(&self, path: &str) -> Option<&BsxElement> {
+	pub fn descendant(&self, path: &str) -> Option<&BsxElement> {
 		path.split('/')
 			.filter(|name| !name.is_empty())
 			.try_fold(self, |element, name| element.child(name))
@@ -199,10 +199,10 @@ impl BsxElement {
 			})
 	}
 
-	/// The trimmed text of the element at `path` (see [`at`](Self::at)), empty
+	/// The trimmed text of the element at `path` (see [`descendant`](Self::descendant)), empty
 	/// for an empty element, ie a field's value in a protocol answer.
 	pub fn text_at(&self, path: &str) -> Option<&str> {
-		self.at(path).map(|element| {
+		self.descendant(path).map(|element| {
 			element
 				.children
 				.iter()

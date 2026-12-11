@@ -207,7 +207,7 @@ impl RenderScope {
 	/// into. The stack a block renders against is its own
 	/// ([`StackQuery::resolve`] of the block's entity, so a block carrying an
 	/// address spread renders with it), not the root's held here.
-	pub fn ctx(&mut self) -> (&Deployment, &mut terra::Config) {
+	pub fn cx(&mut self) -> (&Deployment, &mut terra::Config) {
 		(&self.deployment, &mut self.config)
 	}
 
@@ -277,7 +277,7 @@ pub fn render<T: EmitBlock>(
 			continue;
 		};
 		let stack = stacks.resolve(entity);
-		let (deployment, config) = scope.ctx();
+		let (deployment, config) = scope.cx();
 		if let Err(err) = block.emit(&stack, deployment, config) {
 			let err = bevyhow!(
 				"{} '{}': {err}",

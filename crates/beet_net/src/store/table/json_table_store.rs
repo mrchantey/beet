@@ -650,7 +650,7 @@ mod test {
 					"k",
 					Row::from_value(value!({
 						"body": (Value::Bytes(b"hi".to_vec())),
-						"at": 0.1
+						"score": 0.1
 					}))
 					.unwrap(),
 				)
@@ -684,7 +684,7 @@ mod test {
 				r#"{
   "bytes": {
     "k": {
-      "at": 0.1,
+      "score": 0.1,
       "body": {
         "$bytes": "aGk"
       }

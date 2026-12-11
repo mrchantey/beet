@@ -890,7 +890,7 @@ impl<'a> MdTreeBuilder<'a> {
 			|error| {
 				// named whole, at the place within it
 				let (offset, error) = SourceError::split(error);
-				SourceError::at(
+				SourceError::located(
 					bevyhow!("in `{{{expr}}}`: {error}"),
 					offset.map_or(range.start, |offset| offset as usize),
 				)

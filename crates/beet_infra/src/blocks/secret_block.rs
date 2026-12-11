@@ -215,7 +215,7 @@ impl SecretBlock {
 				continue;
 			};
 			let stack = stacks.resolve(entity);
-			let (_, config) = scope.ctx();
+			let (_, config) = scope.cx();
 			if let Err(err) = stacks.secret_store(entity).and_then(|store| {
 				block.emit(
 					&stack,

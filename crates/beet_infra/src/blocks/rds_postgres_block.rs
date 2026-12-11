@@ -323,7 +323,7 @@ impl RdsPostgresBlock {
 				Err(err) => scope.error(err),
 				Ok(vpc) => {
 					let stack = stacks.resolve(entity);
-					let (_deployment, config) = scope.ctx();
+					let (_deployment, config) = scope.cx();
 					if let Err(err) = block.emit(&stack, config, vpc) {
 						scope.error(bevyhow!(
 							"RdsPostgresBlock '{}': {err}",

@@ -530,7 +530,7 @@ mod test {
 	}
 
 	/// The value at a `/` separated path of map keys.
-	fn at<'a>(value: &'a Value, path: &str) -> &'a Value {
+	fn lookup<'a>(value: &'a Value, path: &str) -> &'a Value {
 		path.split('/').fold(value, |value, key| {
 			value
 				.get(key)
@@ -540,7 +540,7 @@ mod test {
 
 	/// The string at a `/` separated path of map keys.
 	fn string_at(value: &Value, path: &str) -> String {
-		at(value, path).as_str().unwrap().to_string()
+		lookup(value, path).as_str().unwrap().to_string()
 	}
 
 	fn schema_of<T: Typed>() -> JsonSchema { JsonSchema::new::<T>().unwrap() }
@@ -550,7 +550,7 @@ mod test {
 		// a plain string field gains a runtime `enum` constraint at a top-level property.
 		let mut schema = schema_of::<SimpleStruct>();
 		schema.set_field_enum("name", ["red", "green"].map(SmolStr::from));
-		at(&schema, "properties/name/enum")
+		lookup(&schema, "properties/name/enum")
 			.clone()
 			.xpect_eq(Value::List(vec![
 				Value::str("red"),
@@ -566,7 +566,11 @@ mod test {
 		string_at(&schema, "properties/name/type").xpect_eq("string");
 		string_at(&schema, "properties/count/type").xpect_eq("integer");
 		string_at(&schema, "properties/enabled/type").xpect_eq("boolean");
-		at(&schema, "required").as_list().unwrap().len().xpect_eq(3);
+		lookup(&schema, "required")
+			.as_list()
+			.unwrap()
+			.len()
+			.xpect_eq(3);
 	}
 
 	#[crate::test]
@@ -574,12 +578,12 @@ mod test {
 		let schema = schema_of::<ComplexStruct>();
 		string_at(&schema, "$defs/org.beet.core#simpleEnum/type")
 			.xpect_eq("string");
-		at(&schema, "$defs/org.beet.core#simpleEnum/enum")
+		lookup(&schema, "$defs/org.beet.core#simpleEnum/enum")
 			.as_list()
 			.unwrap()
 			.len()
 			.xpect_eq(3);
-		at(&schema, "$defs/org.beet.core#complexEnum/oneOf")
+		lookup(&schema, "$defs/org.beet.core#complexEnum/oneOf")
 			.as_list()
 			.unwrap()
 			.len()
@@ -589,7 +593,7 @@ mod test {
 
 		// an optional enum is a null-or-reference union, and the reference is
 		// still the shared definition
-		let one_of = at(&schema, "properties/complex_enum/oneOf")
+		let one_of = lookup(&schema, "properties/complex_enum/oneOf")
 			.as_list()
 			.unwrap();
 		one_of.len().xpect_eq(2);
@@ -619,10 +623,10 @@ mod test {
 	#[crate::test]
 	fn optional_fields_not_required() {
 		let schema = schema_of::<WithOptional>();
-		let required = at(&schema, "required").as_list().unwrap();
+		let required = lookup(&schema, "required").as_list().unwrap();
 		required.len().xpect_eq(1);
 		required[0].as_str().unwrap().xpect_eq("required_field");
-		at(&schema, "properties/optional_field")
+		lookup(&schema, "properties/optional_field")
 			.get("oneOf")
 			.is_some()
 			.xpect_true();
@@ -640,7 +644,7 @@ mod test {
 	fn simple_enum_schema() {
 		let schema = schema_of::<SimpleEnum>();
 		string_at(&schema, "type").xpect_eq("string");
-		at(&schema, "enum")
+		lookup(&schema, "enum")
 			.as_list()
 			.unwrap()
 			.iter()
@@ -654,7 +658,7 @@ mod test {
 	#[crate::test]
 	fn complex_enum_schema() {
 		let schema = schema_of::<ComplexEnum>();
-		let one_of = at(&schema, "oneOf").as_list().unwrap();
+		let one_of = lookup(&schema, "oneOf").as_list().unwrap();
 		one_of.len().xpect_eq(3);
 		string_at(&one_of[0], "const").xpect_eq("Unit");
 		// every member typed, which a provider requires of each `anyOf`
@@ -676,12 +680,14 @@ mod test {
 	fn tuple_struct_schema() {
 		let schema = schema_of::<TupleStruct>();
 		string_at(&schema, "type").xpect_eq("array");
-		at(&schema, "prefixItems")
+		lookup(&schema, "prefixItems")
 			.as_list()
 			.unwrap()
 			.len()
 			.xpect_eq(2);
-		at(&schema, "items").clone().xpect_eq(Value::Bool(false));
+		lookup(&schema, "items")
+			.clone()
+			.xpect_eq(Value::Bool(false));
 	}
 
 	#[crate::test]
@@ -774,7 +780,7 @@ mod test {
 		string_at(&schema, "properties/leaf/description")
 			.xpect_eq(" The leaf this root holds.");
 		string_at(
-			&at(&schema, "properties/leaf/anyOf").as_list().unwrap()[0],
+			&lookup(&schema, "properties/leaf/anyOf").as_list().unwrap()[0],
 			"$ref",
 		)
 		.xpect_eq("#/$defs/org.beet.core%23leaf");
@@ -790,7 +796,7 @@ mod test {
 		}
 		let schema = schema_of::<FileLink>();
 		string_at(&schema, "properties/target/type").xpect_eq("string");
-		at(&schema, "properties/target/minLength")
+		lookup(&schema, "properties/target/minLength")
 			.clone()
 			.xpect_eq(Value::Uint(1));
 	}
@@ -832,7 +838,9 @@ mod test {
 				})],
 			}))
 			.unwrap();
-		at(&rejects, "maximum").clone().xpect_eq(Value::Uint(10));
+		lookup(&rejects, "maximum")
+			.clone()
+			.xpect_eq(Value::Uint(10));
 
 		let coerces =
 			JsonSchema::try_from_schema(&ValueSchema::U64(U64Schema {
@@ -855,7 +863,7 @@ mod test {
 			.unwrap();
 		string_at(&schema, "type").xpect_eq("array");
 		string_at(&schema, "items/type").xpect_eq("integer");
-		at(&schema, "maxItems").clone().xpect_eq(Value::Uint(4));
+		lookup(&schema, "maxItems").clone().xpect_eq(Value::Uint(4));
 	}
 
 	/// A field whose commit policy assigns a value states it as the `default`
@@ -874,10 +882,12 @@ mod test {
 			],
 		});
 		let schema = JsonSchema::try_from_schema(&schema).unwrap();
-		at(&schema, "properties/tries/default")
+		lookup(&schema, "properties/tries/default")
 			.clone()
 			.xpect_eq(Value::Uint(3));
-		at(&schema, "properties/name").get("default").xpect_none();
+		lookup(&schema, "properties/name")
+			.get("default")
+			.xpect_none();
 	}
 
 	/// A reference resolved at runtime has no JSON Schema equivalent, and export

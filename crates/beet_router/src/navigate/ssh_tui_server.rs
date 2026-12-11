@@ -316,7 +316,7 @@ fn start_session(
 	let path = command.trim().to_owned();
 	let url = match path.as_str() {
 		"" => opening.0.clone(),
-		path => OpeningRoute::at(path).0,
+		path => OpeningRoute::new(path).0,
 	};
 	commands.entity(connection).queue_silenced(
 		move |mut entity: EntityWorldMut| {

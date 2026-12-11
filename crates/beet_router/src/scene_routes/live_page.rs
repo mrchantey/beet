@@ -616,7 +616,7 @@ mod test {
 	}
 
 	/// `path` under `root`, ie `?root=main`.
-	fn at(path: &str, root: &str) -> Request {
+	fn rooted(path: &str, root: &str) -> Request {
 		Request::get(path).with_param("root", root)
 	}
 
@@ -626,7 +626,7 @@ mod test {
 	/// The fixture's article at `root`, the whole page for none.
 	fn post_at(root: Option<&str>) -> Request {
 		match root {
-			Some(root) => at(POST, root),
+			Some(root) => rooted(POST, root),
 			None => Request::get(POST),
 		}
 	}
@@ -685,7 +685,7 @@ mod test {
 			.xpect_contains("<nav>Home</nav>")
 			.xpect_contains("<h1>Full Stack Bevy</h1>")
 			.xpect_contains("<p>page</p>");
-		get(&mut world, router, at(POST, "main"), MediaType::Html)
+		get(&mut world, router, rooted(POST, "main"), MediaType::Html)
 			.await
 			.xpect_starts_with("<main>")
 			.xpect_contains("<h1>Full Stack Bevy</h1>")
@@ -696,7 +696,7 @@ mod test {
 			.xpect_contains("<style>")
 			.xnot()
 			.xpect_contains("<nav>");
-		get(&mut world, router, at(POST, "content"), MediaType::Html)
+		get(&mut world, router, rooted(POST, "content"), MediaType::Html)
 			.await
 			.xpect_eq("<p>page</p>");
 	}
@@ -709,22 +709,32 @@ mod test {
 	#[beet_core::test]
 	async fn text_formats_at_each_root() {
 		let (mut world, router) = site().await;
-		get(&mut world, router, at(POST, "main"), MediaType::Markdown)
-			.await
-			.xpect_contains("# Full Stack Bevy")
-			.xpect_contains("page")
-			.xnot()
-			.xpect_contains("Home")
-			.xnot()
-			.xpect_contains("Bye");
-		get(&mut world, router, at(POST, "content"), MediaType::Markdown)
-			.await
-			.trim()
-			.xpect_eq("page");
 		get(
 			&mut world,
 			router,
-			at(POST, "content").with_param("frontmatter", "toml"),
+			rooted(POST, "main"),
+			MediaType::Markdown,
+		)
+		.await
+		.xpect_contains("# Full Stack Bevy")
+		.xpect_contains("page")
+		.xnot()
+		.xpect_contains("Home")
+		.xnot()
+		.xpect_contains("Bye");
+		get(
+			&mut world,
+			router,
+			rooted(POST, "content"),
+			MediaType::Markdown,
+		)
+		.await
+		.trim()
+		.xpect_eq("page");
+		get(
+			&mut world,
+			router,
+			rooted(POST, "content").with_param("frontmatter", "toml"),
 			MediaType::Markdown,
 		)
 		.await
@@ -732,20 +742,25 @@ mod test {
 		.xpect_eq(
 			"+++\ntitle = \"Full Stack Bevy\"\ndescription = \"all about Full Stack Bevy\"\ncreated = \"2025-07-11\"\nauthors = [\"Beet Lover\"]\n+++\n\npage",
 		);
-		get(&mut world, router, at(POST, "main"), MediaType::Text)
+		get(&mut world, router, rooted(POST, "main"), MediaType::Text)
 			.await
 			.xpect_starts_with("Full Stack Bevy\n")
 			.xpect_ends_with("page\n")
 			.xnot()
 			.xpect_contains("Home");
-		get(&mut world, router, at(POST, "content"), MediaType::Text)
+		get(&mut world, router, rooted(POST, "content"), MediaType::Text)
 			.await
 			.xpect_eq("page\n");
-		get(&mut world, router, at(POST, "content"), MediaType::AnsiTerm)
-			.await
-			.xpect_contains("page")
-			.xnot()
-			.xpect_contains("Full Stack Bevy");
+		get(
+			&mut world,
+			router,
+			rooted(POST, "content"),
+			MediaType::AnsiTerm,
+		)
+		.await
+		.xpect_contains("page")
+		.xnot()
+		.xpect_contains("Full Stack Bevy");
 	}
 
 	/// A scene response is rooted at the cascade's root, the route's
@@ -761,7 +776,7 @@ mod test {
 				.xpect_contains(DefId::of::<DocMeta>().as_str())
 				.xpect_contains("Full Stack Bevy");
 		}
-		get(&mut world, router, at(POST, "content"), MediaType::Json)
+		get(&mut world, router, rooted(POST, "content"), MediaType::Json)
 			.await
 			.xnot()
 			.xpect_contains("\"h1\"");
@@ -799,7 +814,7 @@ mod test {
 				.run_async_then(async move |world| {
 					LivePage::scoped(
 						&world.entity(router),
-						at(path, "main"),
+						rooted(path, "main"),
 						async |live| {
 							let root = live.root();
 							world
@@ -823,9 +838,14 @@ mod test {
 			root_meta.unwrap().title.xpect_eq(Some("Rungs".into()));
 		}
 		// two `<main>`s: the shallowest wins
-		get(&mut world, router, at("/mains", "main"), MediaType::Text)
-			.await
-			.xpect_eq("shallow\n");
+		get(
+			&mut world,
+			router,
+			rooted("/mains", "main"),
+			MediaType::Text,
+		)
+		.await
+		.xpect_eq("shallow\n");
 	}
 
 	/// Every built-in target renders each rung of the `main` cascade and the
@@ -889,7 +909,7 @@ mod test {
 			("/plain", "content"),
 		] {
 			for target in targets.clone() {
-				get(&mut world, router, at(path, root), target.clone())
+				get(&mut world, router, rooted(path, root), target.clone())
 					.await
 					.xpect_contains("page")
 					.xnot()
@@ -951,7 +971,7 @@ mod test {
 			.run_async_then(async move |world| {
 				LivePage::scoped(
 					&world.entity(router),
-					at(POST, "main"),
+					rooted(POST, "main"),
 					async |live| {
 						(
 							live.render(&MediaType::Html).await?.to_string(),
@@ -968,12 +988,17 @@ mod test {
 			.unwrap();
 		html.clone().xpect_starts_with("<main>");
 		markdown.clone().xpect_contains("# Full Stack Bevy");
-		get(&mut world, router, at(POST, "main"), MediaType::Html)
+		get(&mut world, router, rooted(POST, "main"), MediaType::Html)
 			.await
 			.xpect_eq(html);
-		get(&mut world, router, at(POST, "main"), MediaType::Markdown)
-			.await
-			.xpect_eq(markdown);
+		get(
+			&mut world,
+			router,
+			rooted(POST, "main"),
+			MediaType::Markdown,
+		)
+		.await
+		.xpect_eq(markdown);
 	}
 
 	/// The scope releases the page whether its closure succeeds or fails, and
@@ -987,7 +1012,7 @@ mod test {
 		get(&mut world, router, Request::get(POST), MediaType::Html).await;
 		scoped(&mut world, router, Request::get(POST), MediaType::Html).await;
 		let baseline = entities(&mut world);
-		scoped(&mut world, router, at(POST, "main"), MediaType::Html).await;
+		scoped(&mut world, router, rooted(POST, "main"), MediaType::Html).await;
 		entities(&mut world).xpect_eq(baseline);
 		world
 			.run_async_then(async move |world| {
@@ -1005,7 +1030,7 @@ mod test {
 			.to_string()
 			.xpect_contains("the caller failed");
 		entities(&mut world).xpect_eq(baseline);
-		get(&mut world, router, at(POST, "content"), MediaType::Html).await;
+		get(&mut world, router, rooted(POST, "content"), MediaType::Html).await;
 		entities(&mut world).xpect_eq(baseline);
 	}
 
@@ -1049,7 +1074,7 @@ mod test {
 		get(
 			&mut world,
 			router,
-			at(POST, "content"),
+			rooted(POST, "content"),
 			MediaType::other("text/vnd.shout"),
 		)
 		.await

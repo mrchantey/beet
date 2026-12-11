@@ -35,7 +35,7 @@ pub enum ParamInput {
 }
 
 /// One named input as the caller wrote it: a key, dotted for a path into a
-/// param (`stem.at`), and what followed it.
+/// param (`stem.height`), and what followed it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ParamEntry {
 	/// The key exactly as written: no case folding, no kebab or snake rewrite.
@@ -53,7 +53,7 @@ impl ParamEntry {
 		}
 	}
 
-	/// This occurrence as a CLI token, ie `--stem.at=0.8`, a single character
+	/// This occurrence as a CLI token, ie `--stem.height=0.8`, a single character
 	/// key with one dash.
 	pub fn to_cli_token(&self) -> String {
 		let dashes = match self.key.chars().count() {
@@ -69,7 +69,7 @@ impl ParamEntry {
 		}
 	}
 
-	/// This occurrence as one encoded query pair, ie `stem.at=0.8`.
+	/// This occurrence as one encoded query pair, ie `stem.height=0.8`.
 	pub fn to_query_pair(&self) -> String {
 		let key = percent::encode(&self.key, percent::PARAM_KEY_SAFE);
 		match &self.input {
@@ -484,13 +484,13 @@ mod test {
 		let params = RequestParams::new()
 			.with("v", ParamInput::Bare)
 			.with(RequestParams::NESTED_ARGS, ParamInput::Text("a".into()))
-			.with("stem.at", ParamInput::Text("0.8".into()))
+			.with("stem.height", ParamInput::Text("0.8".into()))
 			.with("tags", ParamInput::Json("[]".into()))
 			.with("label", ParamInput::Remove)
 			.with(RequestParams::NESTED_ARGS, ParamInput::Text("--b".into()));
 		params.to_argv().xpect_eq(vec![
 			"-v".to_string(),
-			"--stem.at=0.8".into(),
+			"--stem.height=0.8".into(),
 			"--tags:=[]".into(),
 			"--label:=".into(),
 			"--".into(),

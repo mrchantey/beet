@@ -27,7 +27,7 @@ use beet_core::prelude::*;
 /// - **Pins**: a pinned path keeps the value the inline props give and is no
 ///   input; the request setting it, beneath it or above it is refused.
 /// - **`key`**: the root's request name, a parent segment for an object root
-///   (`--logo.stem.at=0.8`) and required for a scalar or list root, which
+///   (`--logo.stem.height=0.8`) and required for a scalar or list root, which
 ///   reads as one param (`--count=4`, `?tags=a&tags=b`).
 /// - **`body`**: a typed JSON body supplies the whole root, the occurrences
 ///   then overriding it.
@@ -65,7 +65,7 @@ pub struct RequestProps {
 	)]
 	pub except: Vec<SmolStr>,
 	/// The paths fixed to the inline props' values, dotted for a nested
-	/// field, ie `stem.at`.
+	/// field, ie `stem.height`.
 	#[reflect(default)]
 	#[cfg_attr(
 		feature = "serde",
@@ -522,7 +522,7 @@ mod test {
 					"stem",
 					ValueSchema::Struct(StructSchema {
 						fields: vec![
-							field("at", ValueSchema::F64(default()))
+							field("height", ValueSchema::F64(default()))
 								.with_on_missing(OnMissing::Default(value!(
 									0.5
 								))),
@@ -547,7 +547,7 @@ mod test {
 	}
 
 	fn inline() -> Value {
-		value!({ "mode": "light", "stem": { "at": 0.7, "width": 3 } })
+		value!({ "mode": "light", "stem": { "height": 0.7, "width": 3 } })
 	}
 
 	/// `props` resolving the CLI `args` over `inline`.
@@ -585,12 +585,12 @@ mod test {
 
 	#[beet_core::test]
 	fn resolves_over_the_inline_props() {
-		resolve(default(), "--stem.at=0.8 --tags=a --tags=b")
+		resolve(default(), "--stem.height=0.8 --tags=a --tags=b")
 			.unwrap()
 			.unwrap()
 			.xpect_eq(value!({
 				"mode": "light",
-				"stem": { "at": 0.8, "width": 3 },
+				"stem": { "height": 0.8, "width": 3 },
 				"tags": ["a", "b"]
 			}));
 		// a removal reverts to the document's default, not the inline value
@@ -645,7 +645,7 @@ mod test {
 	#[beet_core::test]
 	fn pins_keep_the_inline_value() {
 		let props = RequestProps {
-			pin: vec!["mode".into(), "stem.at".into()],
+			pin: vec!["mode".into(), "stem.height".into()],
 			..default()
 		};
 		resolve(props.clone(), "--stem.width=9")
@@ -653,17 +653,17 @@ mod test {
 			.unwrap()
 			.xpect_eq(value!({
 				"mode": "light",
-				"stem": { "at": 0.7, "width": 9 },
+				"stem": { "height": 0.7, "width": 9 },
 				"tags": []
 			}));
 		resolve(props.clone(), "--mode=dark")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("`--mode` is pinned");
-		resolve(props.clone(), "--stem.at=0.1")
+		resolve(props.clone(), "--stem.height=0.1")
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("`--stem.at` is pinned");
+			.xpect_contains("`--stem.height` is pinned");
 		// a pinned nested field is no input
 		let contract = props
 			.contract(default(), &schema(), Some(&inline()))
@@ -694,14 +694,14 @@ mod test {
 				key: Some("logo".into()),
 				..default()
 			},
-			"--logo.stem.at=0.8",
+			"--logo.stem.height=0.8",
 		)
 		.unwrap()
 		.unwrap()
 		.get("stem")
 		.unwrap()
 		.clone()
-		.xpect_eq(value!({ "at": 0.8, "width": 3 }));
+		.xpect_eq(value!({ "height": 0.8, "width": 3 }));
 	}
 
 	#[beet_core::test]
@@ -760,7 +760,7 @@ mod test {
 			.unwrap()
 			.xpect_eq(value!({
 				"mode": "dark",
-				"stem": { "at": 0.5, "width": 0 },
+				"stem": { "height": 0.5, "width": 0 },
 				"tags": ["a", "b"]
 			}));
 	}
