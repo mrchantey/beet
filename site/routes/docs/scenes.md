@@ -93,12 +93,12 @@ A document of fields alone is a shape, which another document's field or a data 
 What a running scene writes is a record, never its document. A binding `{$record:count=0}` reads and writes the nearest record, and with none in reach it is an inline record on the root of the document it is written in, `=0` its default. An inline record made so belongs to that document alone, so content passed into an instance's slot never writes the instance's, and a `{Record}` written on an element is what every document beneath it shares. An inline record is named by its place, the document a launch or a route activated and the chain of instances down to it, `routes/index.md#0/Instance.0>0/org.beet.core#value`, so two instances of one counter hold two counts and a paragraph added above them renames neither. A `bx:ref` names an entity wherever it moves, so wrapping or moving it keeps its record, and a record whose place a restructure removed is reported and kept, applying again if the place returns.
 
 ```html
-<!-- main.bsx: the viewer's records kept in the browser's storage -->
-<LocalStorageStore bx:ref="mine" store_name="mine" {JsonTableStore}/>
-<Router {Records{mine: $mine}}>..</Router>
+<!-- main.bsx: the user's records kept in the browser's storage -->
+<LocalStorageStore store_name="user" {(JsonTableStore, UserTableStore)}/>
+<Router>..</Router>
 ```
 
-A scope declaring `Records` keeps what a viewer sets over each default in the table store it names, read back on the next build of the scene, so a count survives a reload, a restart and the viewer's next visit, while an author's changed default still reaches every field nobody set. Nothing is written by a read. A scope declaring none keeps its records in memory, and a subtree declaring its own over memory, `{(Records, InMemoryTableStore)}`, keeps state that lives and dies with the session.
+A package designating a `UserTableStore` keeps what its user sets over each default there, read back on the next build of the scene, so a count survives a reload, a restart and the user's next visit, while an author's changed default still reaches every field nobody set. Nothing is written by a read. The designation sits on the store's own declaration and is found per package, so it never stands above the tree it serves. A package designating none keeps its users' records in memory, and a subtree designating its own over memory, `{(InMemoryTableStore, UserTableStore)}`, keeps state that lives and dies with the session.
 
 ## Scenes all the way down
 

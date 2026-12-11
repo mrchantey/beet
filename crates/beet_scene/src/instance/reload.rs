@@ -12,8 +12,8 @@ impl Activation {
 	/// under the same instance through the template lifecycle, so its slots
 	/// take the authored content again and its [`Ready`] fires again. Each
 	/// inline record it builds is read back through [`Records`] by its place
-	/// ([`PlacedRecord`]), so what a viewer set survives it as it survives a
-	/// restart; one under no [`Records`] starts from its default again.
+	/// ([`LayeredRecord`]), so what its user set survives it as it survives a
+	/// restart; one kept in memory starts from its default again.
 	///
 	/// A reload replaces the instance's subtree and nothing else: anything the
 	/// scene did outside it, a resource written, an entity spawned elsewhere,

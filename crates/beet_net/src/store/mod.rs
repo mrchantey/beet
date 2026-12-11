@@ -37,9 +37,10 @@
 //! [`StoreRef`], or scoped out of an ancestor by a [`DirPath`].
 //!
 //! The rows a package writes as it runs live apart from it, in the table
-//! store its declaration designates `PackageTableStore`, which a consumer
-//! resolves relative to itself (`PackageTableStoreQuery`), only ever within
-//! the runtime's own package.
+//! store its declaration designates `PackageTableStore`, and its users'
+//! records in the one it designates `UserTableStore`, each resolved relative
+//! to the entity asking (`DesignatedTablesQuery`), only ever within the
+//! runtime's own package.
 //!
 //! Use [`StorePlugin`] to register store types for world serialization.
 //! Concrete store types (like [`FsStore`], [`S3Store`]) are Components whose
@@ -82,12 +83,21 @@ pub use own_package_query::*;
 pub use package_files::*;
 pub use package_store::*;
 
-// the tables a package keeps its runtime rows in, resolved relative to the
-// entity that asks.
+// the tables a package keeps its runtime rows and its users' records in,
+// each designated on its declaration and resolved relative to the entity that
+// asks.
 #[cfg(feature = "json")]
 mod package_table_store;
 #[cfg(feature = "json")]
 pub use package_table_store::*;
+#[cfg(feature = "json")]
+mod table_designation;
+#[cfg(feature = "json")]
+pub use table_designation::*;
+#[cfg(feature = "json")]
+mod user_table_store;
+#[cfg(feature = "json")]
+pub use user_table_store::*;
 #[cfg(feature = "json")]
 mod records;
 #[cfg(feature = "json")]
@@ -240,9 +250,10 @@ impl Plugin for StorePlugin {
 		// scene declares `<DurableObjectStore binding="TABLES"/>`
 		#[cfg(feature = "json")]
 		app.register_type::<DurableObjectStore>()
-			// the package's own tables, designated on their declaration
+			// the package's own tables and its users', each designated on
+			// its declaration
 			.register_type::<PackageTableStore>()
-			.register_type::<Records>()
+			.register_type::<UserTableStore>()
 			// tables over the nearest blob store, following it as it churns
 			.register_type::<JsonTableStore>()
 			.add_observer(on_insert_json_tables)

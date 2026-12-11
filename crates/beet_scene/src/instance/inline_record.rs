@@ -1,30 +1,29 @@
-//! [`PlacedRecord`]: an inline record kept through [`Records`] under the name
-//! its place in the scene gives it.
+//! [`LayeredRecord`]: an inline record named by its place in the scene and
+//! kept through [`Records`] under that name.
 use super::scene_target::PlaceState;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// An inline [`Record`] placed in its scene ([`SceneTarget::place`]) under a
-/// scope declaring [`Records`], so it is stored under its place's name and
-/// read back on the next build of the scene: a reload, a restart, another
-/// session of the same viewer.
+/// An inline [`Record`] its scene authored ([`AuthoredRecord`]) is named by
+/// its place ([`SceneTarget::place`], [`RecordId::Inline`]) as it lands, and
+/// where its user's records are stored ([`Records`]) this lays it over what
+/// is stored under that name, so it is read back on the next build of the
+/// scene: a reload, a restart, another session of the same user.
 ///
-/// What is stored is what the viewer set over the default its scene declares
+/// What is stored is what the user set over the default its scene declares
 /// ([`RecordDefault`], a binding's `=init` or a spread's value), so an
 /// author's changed default reaches every field nobody wrote and none that
 /// was, and a record nobody wrote stores nothing, however often it is read.
 /// An edit outlives the page it was made on ([`RecordWrites`]).
 ///
-/// A [`Record`] its scene did not author ([`AuthoredRecord`]), one with no
-/// place and one under no [`Records`] stay in memory, gone with their entity,
-/// and a data document's is its file's to keep ([`DocumentBlob`]).
+/// A [`Record`] its scene did not author, one with no place and one whose
+/// user's records are kept in memory stay on their entity, gone with it, and
+/// a seed's is its file's to keep ([`DocumentBlob`]).
 #[derive(Debug, Component)]
-pub struct PlacedRecord {
-	/// The record's name.
-	id: RecordId,
+pub struct LayeredRecord {
 	/// The layers it is kept in.
-	layers: RecordLayers,
+	records: Records,
 	/// Whether what is stored has been laid over the default.
 	loaded: bool,
 	/// What was last read or sent to be stored, so a change equal to it
@@ -32,12 +31,9 @@ pub struct PlacedRecord {
 	stored: Option<Value>,
 }
 
-impl PlacedRecord {
-	/// The record's name.
-	pub fn id(&self) -> &RecordId { &self.id }
-
+impl LayeredRecord {
 	/// Whether the stored value has been read over the default. Nothing is
-	/// stored before it, what a viewer set meanwhile kept over what is read.
+	/// stored before it, what the user set meanwhile kept over what is read.
 	pub fn is_loaded(&self) -> bool { self.loaded }
 
 	/// Place every inline record a scene authored that landed since the last
@@ -55,8 +51,8 @@ impl PlacedRecord {
 		}
 	}
 
-	/// Name the inline record on `entity` by its place and read what is
-	/// stored over its default, where a [`Records`] keeps it.
+	/// Name the inline record on `entity` by its place, and read what is
+	/// stored over its default where its user's records are stored.
 	fn place(world: &mut World, entity: Entity) {
 		if world.get_entity(entity).is_err() {
 			return;
@@ -67,43 +63,57 @@ impl PlacedRecord {
 		let Some(scene) = place.scene().clone() else {
 			return;
 		};
-		let Some(layers) =
-			world.with_state::<RecordsQuery, _>(|query| query.layers(entity))
+		let id = RecordId::inline(scene.clone(), place.place().clone());
+		// naming it is no edit, so nothing bound to it syncs again
+		match world.get_mut::<Record>(entity) {
+			Some(mut record) => {
+				record.bypass_change_detection().id = Some(id.clone())
+			}
+			None => return,
+		}
+		let Some(records) =
+			world.with_state::<RecordsQuery, _>(|query| query.of(entity))
 		else {
 			return;
 		};
-		let id = RecordId::inline(scene.clone(), place.place().clone());
+		if records.in_memory(&id) {
+			return;
+		}
 		world
 			.resource_mut::<RecordOrphans>()
-			.recheck(scene, &layers);
+			.recheck(scene, &records);
 		world.entity_mut(entity).insert(Self {
-			id: id.clone(),
-			layers: layers.clone(),
+			records: records.clone(),
 			loaded: false,
 			stored: None,
 		});
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| -> Result {
-				let stored = layers.stored(&id).await?;
+				let stored = records.stored(&id).await?;
 				entity
 					.with_world(move |world, entity| {
-						Self::load(world, entity, stored)
+						Self::load(world, entity, &id, stored)
 					})
 					.await
 			},
 		);
 	}
 
-	/// Lay `stored` over the default, and over both what the viewer set
-	/// since the record was built.
-	fn load(world: &mut World, entity: Entity, stored: Option<Value>) {
-		let Some(placed) = world.get::<Self>(entity) else {
+	/// Lay `stored` over the default, and over both what the user set since
+	/// the record was built.
+	fn load(
+		world: &mut World,
+		entity: Entity,
+		id: &RecordId,
+		stored: Option<Value>,
+	) {
+		let Some(layered) = world.get::<Self>(entity) else {
 			return;
 		};
 		// a write still on its way is newer than what the store answered
 		let stored = world
 			.resource::<RecordWrites>()
-			.latest(&placed.id, &placed.layers)
+			.latest(id, &layered.records)
 			.unwrap_or(stored);
 		let default = world
 			.get::<RecordDefault>(entity)
@@ -119,13 +129,13 @@ impl PlacedRecord {
 			}
 			record.value = value;
 		}
-		if let Some(mut placed) = entity.get_mut::<Self>() {
-			placed.loaded = true;
-			placed.stored = stored;
+		if let Some(mut layered) = entity.get_mut::<Self>() {
+			layered.loaded = true;
+			layered.stored = stored;
 		}
 	}
 
-	/// Store what each changed placed record now sets over its default, or
+	/// Store what each changed layered record now sets over its default, or
 	/// remove it once it sets nothing.
 	pub(crate) fn store_changed(
 		mut changed: Populated<
@@ -134,15 +144,18 @@ impl PlacedRecord {
 		>,
 		mut commands: Commands,
 	) {
-		for (record, default, mut placed) in changed.iter_mut() {
+		for (record, default, mut layered) in changed.iter_mut() {
+			let Some(id) = record.id.clone() else {
+				continue;
+			};
 			let set = record.value.diff(&default.0);
-			if !placed.loaded || set == placed.stored {
+			if !layered.loaded || set == layered.stored {
 				continue;
 			}
-			placed.stored = set.clone();
-			let (id, layers) = (placed.id.clone(), placed.layers.clone());
+			layered.stored = set.clone();
+			let records = layered.records.clone();
 			commands.queue(move |world: &mut World| {
-				RecordWrites::send(world, id, layers, set)
+				RecordWrites::send(world, id, records, set)
 			});
 		}
 	}
@@ -151,7 +164,7 @@ impl PlacedRecord {
 /// The inline records on their way to their stores, one write in flight per
 /// record and the latest behind it, so a burst of edits ends on the last, and
 /// none of them an entity's, so an edit outlives the page it was made on and
-/// a page built again meanwhile reads it ([`PlacedRecord`]).
+/// a page built again meanwhile reads it ([`LayeredRecord`]).
 #[derive(Debug, Default, Resource)]
 pub struct RecordWrites(Vec<RecordWriting>);
 
@@ -159,7 +172,7 @@ pub struct RecordWrites(Vec<RecordWriting>);
 #[derive(Debug)]
 struct RecordWriting {
 	id: RecordId,
-	layers: RecordLayers,
+	records: Records,
 	/// What the record sets over its default, `None` to remove it.
 	set: Option<Value>,
 	/// Whether `set` has yet to be sent.
@@ -170,11 +183,11 @@ impl RecordWrites {
 	fn find(
 		&mut self,
 		id: &RecordId,
-		layers: &RecordLayers,
+		records: &Records,
 	) -> Option<&mut RecordWriting> {
 		self.0
 			.iter_mut()
-			.find(|write| write.id == *id && write.layers.same_mine(layers))
+			.find(|write| write.id == *id && write.records.same_user(records))
 	}
 
 	/// What the record `id` will hold once every write has landed, `None`
@@ -182,11 +195,11 @@ impl RecordWrites {
 	fn latest(
 		&self,
 		id: &RecordId,
-		layers: &RecordLayers,
+		records: &Records,
 	) -> Option<Option<Value>> {
 		self.0
 			.iter()
-			.find(|write| write.id == *id && write.layers.same_mine(layers))
+			.find(|write| write.id == *id && write.records.same_user(records))
 			.map(|write| write.set.clone())
 	}
 
@@ -194,26 +207,26 @@ impl RecordWrites {
 	fn send(
 		world: &mut World,
 		id: RecordId,
-		layers: RecordLayers,
+		records: Records,
 		set: Option<Value>,
 	) {
 		let mut writes = world.resource_mut::<Self>();
-		if let Some(write) = writes.find(&id, &layers) {
+		if let Some(write) = writes.find(&id, &records) {
 			write.set = set;
 			write.waiting = true;
 			return;
 		}
 		writes.0.push(RecordWriting {
 			id: id.clone(),
-			layers: layers.clone(),
+			records: records.clone(),
 			set,
 			waiting: true,
 		});
 		world.run_async_local(async move |world: AsyncWorld| {
-			while let Some(set) = Self::next(&world, &id, &layers).await {
+			while let Some(set) = Self::next(&world, &id, &records).await {
 				let stored = match set {
-					Some(set) => layers.put(&id, set).await,
-					None => layers.remove(&id).await,
+					Some(set) => records.put(&id, set).await,
+					None => records.remove(&id).await,
 				};
 				if let Err(err) = stored {
 					world
@@ -231,18 +244,18 @@ impl RecordWrites {
 	async fn next(
 		world: &AsyncWorld,
 		id: &RecordId,
-		layers: &RecordLayers,
+		records: &Records,
 	) -> Option<Option<Value>> {
-		let (id, layers) = (id.clone(), layers.clone());
+		let (id, records) = (id.clone(), records.clone());
 		world
 			.with(move |world: &mut World| {
 				let mut writes = world.resource_mut::<Self>();
-				let write = writes.find(&id, &layers)?;
+				let write = writes.find(&id, &records)?;
 				if core::mem::take(&mut write.waiting) {
 					return Some(write.set.clone());
 				}
 				writes.0.retain(|write| {
-					write.id != id || !write.layers.same_mine(&layers)
+					write.id != id || !write.records.same_user(&records)
 				});
 				None
 			})
@@ -264,21 +277,21 @@ pub struct RecordOrphans {
 	found: Vec<RecordId>,
 	/// The scenes with records placed since the last check, and the layers
 	/// keeping them.
-	unchecked: Vec<(DocPath, RecordLayers)>,
+	unchecked: Vec<(DocPath, Records)>,
 }
 
 impl RecordOrphans {
 	/// Every orphan of the scenes checked so far.
 	pub fn found(&self) -> &[RecordId] { &self.found }
 
-	/// Check what `layers` store of `scene` once the placements have landed.
-	fn recheck(&mut self, scene: DocPath, layers: &RecordLayers) {
+	/// Check what `records` store of `scene` once the placements have landed.
+	fn recheck(&mut self, scene: DocPath, records: &Records) {
 		if !self
 			.unchecked
 			.iter()
-			.any(|(doc, other)| *doc == scene && other.same_mine(layers))
+			.any(|(doc, other)| *doc == scene && other.same_user(records))
 		{
-			self.unchecked.push((scene, layers.clone()));
+			self.unchecked.push((scene, records.clone()));
 		}
 	}
 
@@ -290,12 +303,12 @@ impl RecordOrphans {
 	/// Check each scene with records placed since the last run against what
 	/// its layer stores.
 	pub(crate) fn check(world: &mut World) {
-		for (scene, layers) in
+		for (scene, records) in
 			core::mem::take(&mut world.resource_mut::<Self>().unchecked)
 		{
 			world.run_async_local(async move |world: AsyncWorld| -> Result {
 				// a layer with no store was refused as its record was read
-				let Ok(stored) = layers.list_inline().await else {
+				let Ok(stored) = records.list_inline().await else {
 					return OK;
 				};
 				world
@@ -319,7 +332,7 @@ impl RecordOrphans {
 			if doc != scene {
 				continue;
 			}
-			let state = PlaceState::of(world, scene, at.place());
+			let state = PlaceState::of(world, scene, at);
 			let mut orphans = world.resource_mut::<Self>();
 			let listed = orphans.found.contains(&id);
 			match state {
@@ -349,14 +362,14 @@ mod test {
 	/// A counter, its count an inline record on its root.
 	const COUNTER: &str = "<p>{$record:count=0}</p>";
 
-	/// A visitor's device, its records of mine kept across boots.
+	/// A user's device, their records kept across boots.
 	#[derive(Clone, Default)]
 	struct Device(InMemoryTableStore);
 
 	impl Device {
 		/// Every inline record stored on the device.
 		async fn stored(&self) -> Vec<String> {
-			let mut ids = RecordLayers::mine(TableStore::new(self.0.clone()))
+			let mut ids = Records::user(TableStore::new(self.0.clone()))
 				.list_inline()
 				.await
 				.unwrap()
@@ -415,7 +428,7 @@ mod test {
 
 	/// `documents` booted on `device`.
 	async fn boot(documents: &[(&str, &str)], device: &Device) -> World {
-		try_boot(documents, (Records::default(), device.0.clone()))
+		try_boot(documents, (UserTableStore, device.0.clone()))
 			.await
 			.unwrap()
 	}
@@ -427,14 +440,14 @@ mod test {
 		}
 	}
 
-	/// Each placed record's name and count, by name.
+	/// Each layered record's name and count, by name.
 	fn counts(world: &mut World) -> Vec<(String, i64)> {
 		let mut counts = world
-			.query_once::<(&PlacedRecord, &Record)>()
+			.query_once::<(&LayeredRecord, &Record)>()
 			.into_iter()
-			.map(|(placed, record)| {
+			.map(|(_, record)| {
 				(
-					placed.id().to_string(),
+					record.id.as_ref().unwrap().to_string(),
 					record
 						.read_field::<i64>(&FieldPath::parse("count"))
 						.unwrap(),
@@ -445,14 +458,21 @@ mod test {
 		counts
 	}
 
-	/// Set the count of the record named `id`, as a viewer's click does.
-	async fn set_count(world: &mut World, id: &str, count: i64) {
-		let entity = world
-			.query_once::<(Entity, &PlacedRecord)>()
+	/// The entity of the layered record named `id`.
+	fn layered(world: &mut World, id: &str) -> Entity {
+		world
+			.query_once::<(Entity, &LayeredRecord, &Record)>()
 			.into_iter()
-			.find(|(_, placed)| placed.id().to_string() == id)
-			.map(|(entity, _)| entity)
-			.unwrap();
+			.find(|(_, _, record)| {
+				record.id.as_ref().unwrap().to_string() == id
+			})
+			.map(|(entity, ..)| entity)
+			.unwrap()
+	}
+
+	/// Set the count of the record named `id`, as a user's click does.
+	async fn set_count(world: &mut World, id: &str, count: i64) {
+		let entity = layered(world, id);
 		world
 			.get_mut::<Record>(entity)
 			.unwrap()
@@ -481,7 +501,7 @@ mod test {
 
 	/// One document placed twice holds two records, named by the chain of
 	/// instances down to it, each surviving a restart, and nothing is
-	/// stored until a viewer writes.
+	/// stored until its user writes.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn two_instances_hold_two_records() {
 		let device = Device::default();
@@ -577,7 +597,7 @@ mod test {
 			.xpect_true();
 	}
 
-	/// An author's changed default reaches a viewer who never wrote the
+	/// An author's changed default reaches a user who never wrote the
 	/// field and not one who did.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_changed_default_reaches_who_never_wrote() {
@@ -700,19 +720,25 @@ mod test {
 		shown(&mut world, ["b", "i"]).xpect_eq(["1", "4"].map(String::from));
 	}
 
-	/// A `Records` with no table store beside it refuses an inline record
-	/// by name, and a scope declaring none keeps its records in memory.
+	/// A `UserTableStore` that never attached a store refuses an inline
+	/// record by name, and with none designated the record is named by its
+	/// place all the same and kept in memory.
 	#[beet_core::test]
-	async fn no_store_for_mine_is_refused() {
+	async fn an_unattached_user_store_is_refused() {
 		let documents = [("main.bsx", COUNTER)];
-		try_boot(&documents, Records::default()).await.unwrap();
+		try_boot(&documents, UserTableStore).await.unwrap();
 		RaisedErrors::take()
 			.xfmt_debug()
 			.xpect_contains("main.bsx#0/org.beet.core#value")
-			.xpect_contains("keeps no store for mine");
+			.xpect_contains("never attached a table store");
 		let mut world = try_boot(&documents, ()).await.unwrap();
-		world.query_once::<&PlacedRecord>().len().xpect_eq(0);
-		world.query_once::<&Record>().len().xpect_eq(1);
+		world.query_once::<&LayeredRecord>().len().xpect_eq(0);
+		world
+			.query_once::<&Record>()
+			.into_iter()
+			.map(|record| record.id.clone())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![Some(RecordId::parse(ROOT).unwrap())]);
 	}
 
 	/// A `$record` binding in a list's row template no record reaches is
@@ -755,23 +781,13 @@ mod test {
 
 	/// What is stored for the one placed record of `device`.
 	async fn stored_value(device: &Device, id: &str) -> Option<Value> {
-		RecordLayers::mine(TableStore::new(device.0.clone()))
-			.stored(&RecordId::parse_inline(id).unwrap())
+		Records::user(TableStore::new(device.0.clone()))
+			.stored(&RecordId::parse(id).unwrap())
 			.await
 			.unwrap()
 	}
 
 	const ROOT: &str = "main.bsx#0/org.beet.core#value";
-
-	/// The entity of the record named `id`.
-	fn placed(world: &mut World, id: &str) -> Entity {
-		world
-			.query_once::<(Entity, &PlacedRecord)>()
-			.into_iter()
-			.find(|(_, placed)| placed.id().to_string() == id)
-			.map(|(entity, _)| entity)
-			.unwrap()
-	}
 
 	/// Every binding's `=init` is the record's default, one landing after the
 	/// record loaded too, so a read stores nothing and an edit its own field
@@ -787,7 +803,7 @@ mod test {
 			&device,
 		)
 		.await;
-		let root = placed(&mut world, ROOT);
+		let root = layered(&mut world, ROOT);
 		world.spawn((
 			ChildOf(root),
 			InlineHome(root),
@@ -807,14 +823,14 @@ mod test {
 			.xpect_eq(Some(value!({ "count": 2 })));
 	}
 
-	/// An edit made before the stored value has been read is the viewer's
+	/// An edit made before the stored value has been read is the user's
 	/// latest word, kept over it and stored.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn an_edit_before_the_load_is_kept() {
 		let device = Device::default();
-		RecordLayers::mine(TableStore::new(device.0.clone()))
+		Records::user(TableStore::new(device.0.clone()))
 			.put(
-				&RecordId::parse_inline(ROOT).unwrap(),
+				&RecordId::parse(ROOT).unwrap(),
 				value!({ "count": 3, "other": 4 }),
 			)
 			.await
@@ -826,16 +842,16 @@ mod test {
 				"main.bsx",
 				"<main>{$record:count=0}{$record:other=1}</main>",
 			)],
-			(Records::default(), TableStore::new(slow.clone())),
+			(UserTableStore, TableStore::new(slow.clone())),
 		)
 		.await
 		.unwrap();
 		for _ in 0..3 {
 			world.update_local();
 		}
-		let root = placed(&mut world, ROOT);
+		let root = layered(&mut world, ROOT);
 		world
-			.get::<PlacedRecord>(root)
+			.get::<LayeredRecord>(root)
 			.unwrap()
 			.is_loaded()
 			.xpect_false();
@@ -868,11 +884,11 @@ mod test {
 		let slow = FaultyTableStore::new(device.0.clone());
 		let mut world = try_boot(
 			&[("main.bsx", COUNTER)],
-			(Records::default(), TableStore::new(slow.clone())),
+			(UserTableStore, TableStore::new(slow.clone())),
 		)
 		.await
 		.unwrap();
-		let root = placed(&mut world, ROOT);
+		let root = layered(&mut world, ROOT);
 		let held = slow.hold();
 		for count in 1..=5 {
 			world
@@ -894,8 +910,8 @@ mod test {
 	}
 
 	/// A record no scene authored is no inline record of it, though the
-	/// entity code put it on has a place: a data document's, which its file
-	/// keeps, or a template's own.
+	/// entity code put it on has a place: a seed's, which its file keeps, or
+	/// a template's own.
 	#[beet_core::test(timeout_ms = 30_000)]
 	async fn a_record_code_built_is_not_stored() {
 		let device = Device::default();
@@ -914,7 +930,7 @@ mod test {
 		settle(&mut world).await;
 		world
 			.entity(entity)
-			.contains::<PlacedRecord>()
+			.contains::<LayeredRecord>()
 			.xpect_false();
 	}
 }

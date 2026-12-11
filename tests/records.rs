@@ -1,7 +1,7 @@
 //! The acceptance suite for records, over the `tests/records` fixture: one
 //! counter document placed twice on a page, each instance holding an inline
-//! record of its own, named by its place and kept on the viewer's device by
-//! the `Records` the router declares. Every case runs on both surfaces: booted
+//! record of its own, named by its place and kept on the user's device in the
+//! `UserTableStore` the package designates. Every case runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
 //! tab, whose runtime keeps the records in the browser's storage.
@@ -45,7 +45,7 @@ async fn browser() -> BrowserHost {
 }
 
 /// One document placed twice holds two counts, each surviving a reload,
-/// the next session of the same viewer.
+/// the next session of the same user.
 async fn two_counters_hold_two_counts(mut host: impl SurfaceHost) {
 	host.wait_for("beets counted 0").await;
 	host.wait_for("carrots counted 0").await;
@@ -68,7 +68,7 @@ mod terminal_only {
 	use super::*;
 
 	/// Each count is named by its place in the page the route activated,
-	/// and nothing is stored until a viewer writes.
+	/// and nothing is stored until its user writes.
 	#[beet_core::test(timeout_ms = 120_000)]
 	async fn each_count_is_named_by_its_place() {
 		let mut host = terminal().await;
@@ -76,9 +76,9 @@ mod terminal_only {
 		let mut ids = host
 			.app
 			.world_mut()
-			.query_once::<&PlacedRecord>()
+			.query_once::<(&Record, &LayeredRecord)>()
 			.iter()
-			.map(|placed| placed.id().to_string())
+			.map(|(record, _)| record.id.as_ref().unwrap().to_string())
 			.collect::<Vec<_>>();
 		ids.sort();
 		ids.xpect_eq(vec![

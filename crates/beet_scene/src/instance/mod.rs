@@ -5,7 +5,7 @@ mod prefab_cache;
 mod reload;
 mod scene_target;
 
-pub use inline_record::PlacedRecord;
+pub use inline_record::LayeredRecord;
 pub use inline_record::RecordOrphans;
 pub use inline_record::RecordWrites;
 pub(crate) use instance::Activating;

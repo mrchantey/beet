@@ -38,6 +38,7 @@ impl Plugin for RecordPlugin {
 			.install_types::<CorePlugin>()
 			// Register record types
 			.register_type::<Record>()
+			.register_type::<RecordId>()
 			.register_type::<Props>()
 			.register_type::<RecordRef>()
 			.register_type::<RecordConsumers>()

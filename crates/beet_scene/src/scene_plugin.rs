@@ -88,7 +88,7 @@ impl Plugin for ScenePlugin {
 /// [`LinkedPackage`] above it, and every instance reloaded as its package changes
 /// ([`PackageWatchPlugin`]), a scene a [`SceneDocument`] edits written where
 /// its package is read from, and each inline record kept by its place
-/// ([`PlacedRecord`]).
+/// ([`LayeredRecord`]).
 #[derive(Default)]
 pub struct SceneStorePlugin;
 
@@ -102,12 +102,12 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::load::load_located_scenes)
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()
-			.add_systems(Update, PlacedRecord::place_added)
+			.add_systems(Update, LayeredRecord::place_added)
 			.add_systems(
 				PostUpdate,
 				(
 					crate::body::write_scene_documents,
-					PlacedRecord::store_changed,
+					LayeredRecord::store_changed,
 					RecordOrphans::check.run_if(RecordOrphans::is_waiting),
 				),
 			);

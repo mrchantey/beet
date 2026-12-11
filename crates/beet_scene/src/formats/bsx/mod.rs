@@ -79,9 +79,9 @@
 //!   of the document the binding is written in, so two instances of one
 //!   document hold two, and a slot child's is its author's. One made so is in
 //!   reach of its own document alone, an authored `{Record}` of every
-//!   document beneath it. Under a scope
-//!   declaring `Records` what a viewer sets over the default is stored by the
-//!   record's place, read back on the next build (a reload, a restart); in a
+//!   document beneath it. Where a `UserTableStore` is designated what its
+//!   user sets over the default is stored by the record's place, read back on
+//!   the next build (a reload, a restart); in a
 //!   list's row template, which has no place, one no record reaches is
 //!   refused at compile
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it

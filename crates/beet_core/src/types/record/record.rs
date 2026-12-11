@@ -1,14 +1,16 @@
 //! [`Record`] and [`Props`], the two values a [`FieldRef`] binds.
 //!
-//! A document is a source file a scene compiles from: `.bsx`, markdown, a
-//! structured file carrying a scene body ([`DocParser`]). It is strictly
-//! upstream of its scene, edited as its source and recompiled, and nothing is
-//! ever written back into it from a running world.
+//! A document is its author's, structured data named by its path and written
+//! by hand or through an editor: a scene document (`.bsx`, markdown, a
+//! structured file carrying a scene body, [`DocParser`]) is strictly upstream
+//! of its scene, edited as its source and recompiled.
 //!
-//! What a running world writes is a **record**, a value with a schema:
+//! What a running world writes for its user is a **record**, a value with a
+//! schema laid over the defaults its documents declare, never a document.
+//! Which record it is, its [`RecordId`]:
 //!
 //! - A **named record** belongs to a collection under a record key,
-//!   `org.beet.site.visits/self`, authored as `{Record{collection: ..}}`.
+//!   `org.beet.site.visits/self`.
 //! - An **inline record** belongs to no collection and is named by its place in
 //!   the scene, `routes/index.md#0/Instance.0>0/org.beet.core#value`: what an
 //!   `$record:field=init` binding with no record in reach creates on its
@@ -28,16 +30,11 @@ use crate::prelude::*;
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct Record {
-	/// The collection, `None` for an inline record.
-	pub collection: Option<Nsid>,
-	/// A named record's key, `self` when absent.
-	pub key: Option<Rkey>,
+	/// Which record it is, `None` for an inline record not placed in a
+	/// scene, which stays in memory with its entity.
+	pub id: Option<RecordId>,
 	/// What the record holds, the default and then what was written.
 	pub value: Value,
-	/// The account that created it, stamped beside the value by the
-	/// package's server, never a field a caller writes. `None` for an inline
-	/// record, a record of mine and anything read before a server stamps it.
-	pub author: Option<Did>,
 }
 
 impl Record {
@@ -45,7 +42,7 @@ impl Record {
 	/// own: [`Value`]'s own def id.
 	pub fn inline_def() -> DefId { DefId::of::<Value>() }
 
-	/// An inline record holding `value`.
+	/// An inline record holding `value`, named once its scene places it.
 	pub fn inline(value: impl Into<Value>) -> Self {
 		Self {
 			value: value.into(),
@@ -54,10 +51,9 @@ impl Record {
 	}
 
 	/// The record keyed `key` of `collection`, holding no value yet.
-	pub fn named(collection: Nsid, key: Option<Rkey>) -> Self {
+	pub fn named(collection: Nsid, key: Rkey) -> Self {
 		Self {
-			collection: Some(collection),
-			key,
+			id: Some(RecordId::named(collection, key)),
 			..default()
 		}
 	}
@@ -72,20 +68,23 @@ impl Record {
 		Value::from_serde(value).map(Self::inline)
 	}
 
-	/// Whether it belongs to no collection.
-	pub fn is_inline(&self) -> bool { self.collection.is_none() }
+	/// Whether it belongs to no collection, placed or not.
+	pub fn is_inline(&self) -> bool {
+		self.id.as_ref().is_none_or(RecordId::is_inline)
+	}
 }
 
-/// Whose records a collection holds, which decides the layer a record is
+/// Who a collection's records belong to, which decides the layer a record is
 /// read from and written to behind `Records`, `beet_net`'s seam.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-pub enum Whose {
-	/// Each viewer's own, kept by their device: what an inline record is.
+pub enum Owner {
+	/// The user's, the person the runtime serves, each keeping their own:
+	/// what an inline record is.
 	#[default]
-	Mine,
-	/// The package's, shared by every viewer and kept in its tables.
+	User,
+	/// The package's, shared by every user and kept in its tables.
 	Package,
 }
 
@@ -462,7 +461,7 @@ pub struct AuthoredRecord;
 
 /// What a [`Record`] on this entity holds where nobody wrote: the value its
 /// scene authored, and each binding's `=init` as it lands, however late. What
-/// a viewer set is the record's [`diff`](Value::diff) over it. Derived, never
+/// its user set is the record's [`diff`](Value::diff) over it. Derived, never
 /// authored nor saved.
 #[derive(Debug, Default, Clone, PartialEq, Component)]
 pub struct RecordDefault(pub Value);

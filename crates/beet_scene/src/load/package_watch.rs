@@ -1101,9 +1101,9 @@ mod test {
 			.xpect_eq(Some("article".to_string()));
 	}
 
-	/// What a viewer set on an inline record survives its instance's
-	/// reload, read back through the [`Records`] above it by its place, and
-	/// the author's changed default reaches a field the viewer never set.
+	/// What a user set on an inline record survives its instance's reload,
+	/// read back through [`Records`] by its place, and the author's changed
+	/// default reaches a field the user never set.
 	#[beet_core::test]
 	async fn an_inline_record_survives_a_reload() {
 		let card = |label: &str, extra: &str| {
@@ -1116,7 +1116,7 @@ mod test {
 				("Card.bsx", &card("a", "")),
 				("main.bsx", r#"<main><Instance document="./Card"/></main>"#),
 			],
-			(Launched, Records::default(), InMemoryTableStore::new()),
+			(Launched, UserTableStore, InMemoryTableStore::new()),
 		)
 		.await;
 		let record = |world: &mut World| {
