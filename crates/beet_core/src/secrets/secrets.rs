@@ -27,7 +27,7 @@ use std::path::PathBuf;
 /// document with no identity on the machine is one warning and nothing
 /// loaded, never an error: a cloud box's package store never carries one, and a
 /// contributor without it still builds. A declaration naming another store
-/// (`{StoreRef($cold)}`) is an export target the verbs read and write, never
+/// (`{StoreRef($entity:cold)}`) is an export target the verbs read and write, never
 /// loaded into an environment.
 ///
 /// The loads themselves live beside the store I/O in `beet_net`.

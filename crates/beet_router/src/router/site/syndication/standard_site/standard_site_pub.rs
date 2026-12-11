@@ -9,7 +9,7 @@ use beet_net::prelude::*;
 /// each record went.
 ///
 /// ```html
-/// <StandardSitePub {AccountRef($beet_org)} path="blog"
+/// <StandardSitePub {AccountRef($entity:beet_org)} path="blog"
 /// 	name="The Beetmania Almanac"/>
 /// ```
 ///
@@ -18,7 +18,7 @@ use beet_net::prelude::*;
 /// are the listed dated pages beneath [`path`](Self::path), the set an
 /// `<RssFeed/>` declared there carries, so the declaration names no posts.
 /// The account is the [`Pds`] the entity resolves through [`PdsQuery`]: an
-/// `{AccountRef($account)}` spread, or an `<AtprotoAccount/>` ancestor.
+/// `{AccountRef($entity:account)}` spread, or an `<AtprotoAccount/>` ancestor.
 ///
 /// The declaration is its own producing action: its [`Derivation`] is the
 /// [`StandardSiteIndex`] at [`index`](Self::index), written by `publish`
@@ -187,7 +187,7 @@ impl TypeInstaller for StandardSitePub {
 
 /// Names a [`StandardSitePub`] declared elsewhere in the document, so a
 /// publish step outside the served router reaches it:
-/// `{PublicationRef($harvest)}` beside a
+/// `{PublicationRef($entity:harvest)}` beside a
 /// `<StandardSitePub bx:ref="harvest" ../>`, on the step or an ancestor.
 #[derive(
 	Debug, Clone, Copy, PartialEq, Eq, Component, Reflect, MapEntities,

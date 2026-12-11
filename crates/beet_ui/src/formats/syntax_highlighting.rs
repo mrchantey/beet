@@ -17,7 +17,6 @@
 //!
 //! Only enabled with the `syntax_highlighting` feature.
 
-use crate::prelude::*;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::platform::sync::OnceLock;
@@ -573,6 +572,7 @@ mod test {
 	#[cfg(feature = "markdown")]
 	#[beet_core::test]
 	fn syntax_highlighting_replaces_text_with_spans() {
+		use crate::prelude::*;
 		use beet_scene::prelude::*;
 		let mut app = App::new();
 		app.add_plugins(StylePlugin);

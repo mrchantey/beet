@@ -49,10 +49,20 @@ impl Element {
 		"span", "strong", "sub", "sup", "time", "u", "var",
 	];
 
+	/// Form-control tags whose own [`Value`] is their displayed content, ie
+	/// the text an `<input>` holds. Every other element's own [`Value`] is
+	/// binding state, never rendered as text.
+	pub const VALUE_ELEMENTS: &[&str] = &["input", "textarea", "select"];
+
 	/// Construct an element with the given tag name.
 	pub fn new(name: impl Into<SmolStr>) -> Self { Self(name.into()) }
 	/// The tag name of this element, ie `div`, `span`, `p`.
 	pub fn tag(&self) -> &str { &self.0 }
+	/// Whether this element displays its own [`Value`], one of
+	/// [`Self::VALUE_ELEMENTS`].
+	pub fn displays_value(&self) -> bool {
+		Self::VALUE_ELEMENTS.contains(&self.tag())
+	}
 	/// Bundle this element with inner text, using [`OnSpawn`] to avoid
 	/// clobbering other children.
 	pub fn with_inner_text(self, text: &str) -> impl Bundle {

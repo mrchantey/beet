@@ -1,9 +1,10 @@
-//! The [`Attribute`] markup node and the block-attribute helpers the
-//! `rsx!` / `#[template]` lowerings reach for.
+//! The [`Attribute`] markup node and the block-attribute helpers the `rsx!` /
+//! `#[template]` lowerings reach for. An element's attributes are read and
+//! written by name from the element's side, [`ElementQuery`] and
+//! [`ElementQueryMut`].
 use crate::prelude::*;
 #[cfg(feature = "tokens")]
 use beet_core_macros::ToTokens;
-use bevy::ecs::system::SystemParam;
 
 /// A single attribute on an [`Element`], stored as its own entity related to the
 /// element via [`AttributeOf`]. The attribute's value lives in the required
@@ -59,9 +60,9 @@ impl Attribute {
 	/// A block attribute whose entity carries `extra` alongside its [`Value`].
 	///
 	/// The rsx counterpart of a bsx binding attribute: the `rsx!` macro has no
-	/// `@`-binding syntax (that vocabulary is parsed from bsx source), so a Rust
+	/// binding syntax (that vocabulary is parsed from bsx source), so a Rust
 	/// widget binding an attribute spawns the binding component onto the attribute
-	/// entity here, eg `content=@res:PackageConfig.title` becomes
+	/// entity here, eg `content=$res:PackageConfig.title` becomes
 	/// `Attribute::bundle_with("content", title, ResourceFieldRef::of::<PackageConfig>("title")?)`.
 	pub fn bundle_with(
 		key: impl Into<SmolStr>,
@@ -140,43 +141,3 @@ impl AttributeOf {
 #[reflect(Component)]
 #[relationship_target(relationship = AttributeOf,linked_spawn)]
 pub struct Attributes(Vec<Entity>);
-
-/// A [`SystemParam`] for reading an element's attributes by entity.
-#[derive(SystemParam)]
-pub struct AttributeQuery<'w, 's> {
-	nodes: Query<'w, 's, (Entity, &'static Attributes)>,
-	attributes: Query<'w, 's, (Entity, &'static Attribute, &'static Value)>,
-}
-
-impl AttributeQuery<'_, '_> {
-	/// All `(entity, attribute, value)` tuples on the given element node.
-	pub fn all(&self, node: Entity) -> Vec<(Entity, &Attribute, &Value)> {
-		self.nodes.get(node).ok().map_or(vec![], |(_, attrs)| {
-			attrs
-				.iter()
-				.filter_map(|attr| self.attributes.get(attr).ok())
-				.collect()
-		})
-	}
-
-	/// The `(entity, value)` of the attribute with `key`, if present.
-	pub fn find(&self, node: Entity, key: &str) -> Option<(Entity, &Value)> {
-		self.all(node)
-			.into_iter()
-			.find_map(|(entity, attribute, value)| {
-				if **attribute == key {
-					Some((entity, value))
-				} else {
-					None
-				}
-			})
-	}
-
-	/// The element's event attributes (keys starting with `on`).
-	pub fn events(&self, node: Entity) -> Vec<(Entity, &Attribute, &Value)> {
-		self.all(node)
-			.into_iter()
-			.filter(|(_, key, _)| key.is_event())
-			.collect()
-	}
-}

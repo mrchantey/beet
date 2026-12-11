@@ -23,8 +23,8 @@
 //!
 //! Lowercase tags are HTML [`Element`]s; attributes become attribute child
 //! entities; text becomes a [`Value`]. A braced `{..}` block is the value
-//! grammar: a `{literal}` lowers to a [`Value`], an `{@source:path}` binding to
-//! its reactive sync components. `<script>` and `<style>` read their body as
+//! grammar: a `{literal}` lowers to a [`Value`], a `{$scheme:address}` binding
+//! to its reactive sync components. `<script>` and `<style>` read their body as
 //! raw text, HTML's own rule. An uppercase tag or a spread nothing is
 //! registered under is not an error:
 //! it is held with its value in the entity's [`Unregistered`] and, for
@@ -49,47 +49,58 @@
 //! document (several roots, text beside an element) is a bare root holding them.
 //! Each entity of the body is keyed by where it sits (`0/section.0/p.1`, minted as
 //! the `lower` module docs state), so the same markup always keys the same.
-//! `bx:ref="name"` replaces the key with `name`, which `$name` then references
-//! from anywhere in the document, before or after. Since a key is part of an
-//! address, a ref name is an identifier, `[A-Za-z][A-Za-z0-9_]*`.
+//! `bx:ref="name"` replaces the key with `name`, which `$entity:name` then
+//! references from anywhere in the document, before or after. Since a key is
+//! part of an address, a ref name is an identifier, `[A-Za-z][A-Za-z0-9_]*`.
 //!
-//! ## Bindings
+//! ## References
 //!
-//! All interpolation is reactive and explicitly source-prefixed, each
-//! `@source:address` a [`SceneAddress`] relative to its source:
+//! A reference has one escape, `$`, then a scheme saying where to look and an
+//! address saying what, a [`SceneAddress`] relative to the scheme, as a url
+//! is a scheme then a path. `@` marks an attribute within an address, as
+//! markup keys one (`bottom/@fill`). An address ending at an entity names it,
+//! once, since an entity never changes; one ending at a value binds it, all
+//! interpolation being reactive:
 //!
 //! ```text
-//! binding = "@doc"  ":" field init?    | "@prop" ":" field
-//!         | "@doc"  | "@prop"            the whole value
-//!         | "@res"  ":" component [ "." field ]
-//!         | "@comp" ":" [ name "/" ] component [ "." field ]
+//! entity  = "$entity" ":" name         the entity, ie {GoTo($entity:state2)}
+//! binding = "$doc"  ":" field init?    | "$prop" ":" field
+//!         | "$doc"  | "$prop"            the whole value
+//!         | "$res"  ":" component [ "." field ]
+//!         | "$entity" ":" [ name "/" ] component [ "." field ]
+//!         | "$entity" ":" [ name "/" ] "@" attribute
 //! component = the type as markup names it, ie Slider, or its def id, ie org.beet.ui#theme
 //! field     = a field path, eg count, user.name or rows.[0].name
-//! init      = "=" literal             doc only, eg {@doc:count=0}
+//! init      = "=" literal             doc only, eg {$doc:count=0}
 //! ```
 //!
-//! - `@doc:` the nearest ancestor user [`Document`], a [`FieldRef`]; the `=init`
+//! - `$doc:` the nearest ancestor user [`Document`], a [`FieldRef`]; the `=init`
 //!   initializes a missing field
-//! - `@res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
+//! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
-//! - `@comp:` a reflected component, a [`ReflectFieldRef`] targeting the
+//! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the
 //!   current entity: the element in attribute position, the text node in text
 //!   position
-//! - `@comp:Name/Type.field` targets the entity `bx:ref="Name"` names
-//!   instead, ie `@comp:slider/Slider.value`; the names `BuildRoot`,
+//! - `$entity:Name/Type.field` targets the entity `bx:ref="Name"` names
+//!   instead, ie `$entity:slider/Slider.value`; the names `BuildRoot`,
 //!   `SnippetRoot`, `PageRoot` and `Router` are reserved (`ReservedRef`) for
 //!   well-known entities (the latter two resolved lazily each sync pass) and
 //!   may not be shadowed. A binding never takes a step `>` into the scene an
 //!   instance shows.
-//! - `@prop:` the props of the document it is written in, what the [`Instance`]
+//! - `$entity:Name/@fill` binds an attribute, both ways, ie
+//!   `<rect stroke=$entity:bottom/@fill/>` follows the `fill` of
+//!   `<rect bx:ref="bottom" fill="red"/>`, and `$entity:@fill` is the element's
+//!   own. The document writes the attribute, before or after the binding, and
+//!   one it never writes is refused
+//! - `$prop:` the props of the document it is written in, what the [`Instance`]
 //!   using that document passed (a bound prop chains reactively), in content
 //!   slotted into another document as anywhere else, at a path its fields
-//!   declare; a bare `@prop` reads them whole, and a bare `@doc` the whole
+//!   declare; a bare `$prop` reads them whole, and a bare `$doc` the whole
 //!   nearest document
 //!
-//! Bindings work in attribute position (`value=@res:Theme.contrast`), text
-//! position (`{@doc:name}`), and as spread-tuple items
-//! (`{(Slider{value:3}, @comp:Slider.value)}`), pairing a component insert with
+//! Bindings work in attribute position (`value=$res:Theme.contrast`), text
+//! position (`{$doc:name}`), and as spread-tuple items
+//! (`{(Slider{value:3}, $entity:Slider.value)}`), pairing a component insert with
 //! a binding on the same entity.
 //!
 //! ## HTML's words and beet's
@@ -125,10 +136,10 @@
 //! bx:ref="name"                      the entity's key
 //! bx:cfg="feature:infra"             {Cfg{cfg:"feature:infra"}}
 //! bx:scope="user"                    {DocumentScope{path:"user"}}
-//! bx:for="entries" bx:key="name"     {(ReactiveChildren{key:"name"}, @doc:entries)}
+//! bx:for="entries" bx:key="name"     {(ReactiveChildren{key:"name"}, $doc:entries)}
 //!                                    with the children wrapped in a <template>,
-//!                                    a value starting `@` the binding itself
-//!                                    (bx:for="@prop" iterates a list root)
+//!                                    a value starting `$` the binding itself
+//!                                    (bx:for="$prop" iterates a list root)
 //! bx:style="decls"                   {InlineStyle{declarations:"decls"}}
 //! <script bx:run>                    <script {RunScript}>
 //! <script bx:event="click">          <script {OnEvent{event:"click"}}>
@@ -148,7 +159,7 @@
 //! let mut world = (ScenePlugin, DocumentPlugin).into_world();
 //! let section = BsxParser::spawn(
 //!     &mut world,
-//!     r#"<section bx:scope="user"><p>{@doc:name="Ada"}</p><button bx:onclick="target.with_field('clicks', clicks => clicks + 1)">+</button></section>"#,
+//!     r#"<section bx:scope="user"><p>{$doc:name="Ada"}</p><button bx:onclick="target.with_field('clicks', clicks => clicks + 1)">+</button></section>"#,
 //! )
 //! .unwrap();
 //! world.update_local();
@@ -179,7 +190,7 @@
 //! <!-- widgets/Card.bsx -->
 //! <StringField name="title" default="Untitled" description="The heading"/>
 //! <U32Field name="count" min={1} max={12} default={3}/>
-//! <section><h2>{@prop:title}</h2><slot/></section>
+//! <section><h2>{$prop:title}</h2><slot/></section>
 //!
 //! <!-- a page -->
 //! <Instance document="widgets/Card.bsx" props={{title:"Intro"}}><p>hi</p></Instance>
@@ -198,13 +209,13 @@
 //! it means to change, and `required` alone makes an instance pass the field.
 //!
 //! `props` is one value of any shape, an object, a scalar, a list or one whole
-//! binding (`props={@doc:tags}`), completed from the defaults (an omitted root
+//! binding (`props={$doc:tags}`), completed from the defaults (an omitted root
 //! its own, every absent field its own) and checked against the target's
 //! schema at compile, and again as it activates, where an instance the schema refuses
 //! renders the refusal in its place. A document declaring no field takes no
-//! props. The body reads `@prop:title`, or the whole input with a bare `@prop`,
+//! props. The body reads `$prop:title`, or the whole input with a bare `$prop`,
 //! and a path the schema does not declare refuses the compile; a row of a list
-//! reads its item, so a list root's rows are `bx:for="@prop"` reading `@prop`.
+//! reads its item, so a list root's rows are `bx:for="$prop"` reading `$prop`.
 //! A document instantiating itself, however indirectly, is refused; recursion
 //! over data is a list's. Activation is the `instance` module's.
 //!

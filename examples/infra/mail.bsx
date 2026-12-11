@@ -142,14 +142,14 @@ route.
 			     document below and sealed to the humans listed in the entry's
 			     own `secrets.toml`: the DKIM key is the one thing no redeploy
 			     can re-mint. `beet secrets/restore` is the inverse. -->
-			<SecretsExport document={$secrets_export} bx:cfg="feature:vault"/>
+			<SecretsExport document={$entity:secrets_export} bx:cfg="feature:vault"/>
 		</Group>
 		<Group bx:ref="deploy_down">
 			<StackTeardown/>
 			<TofuDestroy/>
 			<Group bx:ref="attach_down"/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<!-- a shell on the box, or `--command=..`, through the same authority -->
 		<Route path="ssh" {SshShell}/>
 		<Secrets bx:ref="secrets_export" label="mail-export"
@@ -191,11 +191,11 @@ route.
 		     the reset joins the teardown group and the two cannot drift. AWS
 		     refuses to release an address while a PTR is set, so without the
 		     down half this stack could not be destroyed at all. -->
-		<EipReverseRecord up={$attach_up} down={$attach_down}/>
+		<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>
 
 		<StalwartBlock label="mail" hostname="mail.example.com"
 			blob_bucket="mail-blobs" backup_bucket="archive"
-			{VpcRef($net)}/>
+			{VpcRef($entity:net)}/>
 
 		<!-- the domain people have mailboxes on. `postmaster@` and `abuse@` are the
 		     two addresses an outside party actually tries when something is wrong,

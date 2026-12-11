@@ -4,7 +4,7 @@ from `main.bsx` so they land in the `RuleSet` before any page renders; rule
 insertion is keyed by selector, so a rebuild just overwrites. Each `<Rule>` is
 the no-code analogue of a typed `Rule`: the selector comes from `class`/`tag`/
 `state`, every other attribute is a `display`/`column-gap`/... declaration in
-BSX enum form (`Flex`, `Rem(1.0)`), and a `@token:Role` value binds to a Material
+BSX enum form (`Flex`, `Rem(1.0)`), and a `$token:Role` value binds to a Material
 color token.
 -->
 <!-- design_row_rule: lay cards/widget variants out side by side, wrapping and
@@ -27,5 +27,5 @@ color token.
 <Rule class={["swatch", "primary"]}
       width=Rem(8.0)
       height=Rem(3.0)
-      background-color="@token:Primary"
-      color="@token:OnPrimary" />
+      background-color="$token:Primary"
+      color="$token:OnPrimary" />

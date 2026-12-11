@@ -30,7 +30,6 @@ pub(crate) enum PictureSource {
 #[derive(SystemParam)]
 pub(crate) struct PictureQuery<'w, 's> {
 	elements: ElementQuery<'w, 's>,
-	attributes: AttributeQuery<'w, 's>,
 	blobs: Query<'w, 's, &'static InlineBlob>,
 }
 
@@ -71,10 +70,9 @@ impl PictureQuery<'_, '_> {
 						})
 						.unwrap_or(0.)
 				};
-				let source = self
-					.attributes
-					.find(*entity, "src")
-					.and_then(|(attribute, _)| self.blobs.get(attribute).ok())
+				let source = view
+					.attribute("src")
+					.and_then(|src| self.blobs.get(src.entity).ok())
 					.map(|blob| PictureSource::Embedded(blob.bytes.clone()))
 					.unwrap_or_else(|| {
 						PictureSource::of(&view.attribute_string("src"))

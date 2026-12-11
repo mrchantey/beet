@@ -8,8 +8,8 @@ use beet_net::prelude::*;
 /// Marker for a route that runs a [`Group`], forward or reversed:
 ///
 /// ```bsx
-/// <Route path="deploy" {(ExchangeGroup, RunGroup{group: $up})}/>
-/// <Route path="destroy" {(ExchangeGroup{force_param:"force"}, RunGroup{group: $down, reverse: true})}/>
+/// <Route path="deploy" {(ExchangeGroup, RunGroup{group: $entity:up})}/>
+/// <Route path="destroy" {(ExchangeGroup{force_param:"force"}, RunGroup{group: $entity:down, reverse: true})}/>
 /// ```
 ///
 /// The sibling of [`ExchangeSequence`], and the same shell: route dispatch

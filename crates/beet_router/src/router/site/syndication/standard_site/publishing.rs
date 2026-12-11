@@ -108,7 +108,7 @@ impl Publishing {
 					.map_err(|_| {
 						bevyhow!(
 							"publish step {step} names no publication: spread \
-							 `{{PublicationRef($publication)}}` on it or an \
+							 `{{PublicationRef($entity:publication)}}` on it or an \
 							 ancestor"
 						)
 					})?;

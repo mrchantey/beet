@@ -76,7 +76,7 @@ simulator address it sends to is always permitted.
 			<TofuDestroy/>
 			<Group bx:ref="attach_down"/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<!-- a shell on the box, or `--command=..`, through the same authority -->
 		<Route path="ssh" {SshShell}/>
 
@@ -93,11 +93,11 @@ simulator address it sends to is always permitted.
 		     the reset joins the teardown group and the two cannot drift. AWS
 		     refuses to release an address while a PTR is set, so without the
 		     down half this stack could not be destroyed at all. -->
-		<EipReverseRecord up={$attach_up} down={$attach_down}/>
+		<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>
 
 		<StalwartBlock label="mail" hostname="mail.example.com"
 			blob_bucket="mail-blobs" backup_bucket="archive"
-			{VpcRef($net)}/>
+			{VpcRef($entity:net)}/>
 
 		<!-- the whole delta. `{SesRelay}` on the domain relays this one; put it
 		     on the `<Stack>` above and every domain under it inherits, which is

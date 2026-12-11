@@ -1,5 +1,4 @@
 //! [`DomNode`]: the binding from an entity to the node it paints as.
-use crate::prelude::*;
 use beet_core::exports::SendWrapper;
 use beet_core::prelude::*;
 use bevy::ecs::lifecycle::HookContext;

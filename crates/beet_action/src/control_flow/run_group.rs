@@ -22,7 +22,7 @@ use bevy::ecs::system::SystemParam;
 ///     <RemoveTheStore/>   // converges first, so it tears down last
 ///     <RemoveTheThing/>
 /// </Group>
-/// <Route path="destroy" {RunGroup{group: $down, reverse: true}}/>
+/// <Route path="destroy" {RunGroup{group: $entity:down, reverse: true}}/>
 /// ```
 ///
 /// Returns the first [`Outcome::Fail`] immediately, or [`Outcome::Pass`] with

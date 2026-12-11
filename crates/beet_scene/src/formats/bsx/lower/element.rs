@@ -99,7 +99,7 @@ impl Lowering<'_> {
 	}
 
 	/// Lower one HTML attribute of the entity keyed `owner` as an entity of
-	/// its own, an `@comp` binding in it binding the owner.
+	/// its own, an `$entity` binding in it binding the owner.
 	fn html_attribute(
 		&mut self,
 		attr: &BsxAttribute,
@@ -165,7 +165,7 @@ impl Lowering<'_> {
 			.find(|attr| attr.is_binding())
 		{
 			bevybail!(
-				"`<{} {}=@..>`: a template prop takes a literal, a binding \
+				"`<{} {}=$..>`: a template prop takes a literal, a binding \
 				has nothing to sync with",
 				el.tag,
 				bound.key
@@ -201,7 +201,7 @@ impl Lowering<'_> {
 		if let Some(attr) = el.plain_attributes().find(|attr| attr.is_binding())
 		{
 			bevybail!(
-				"`<{} {}=@..>`: an `@` binding cannot declare a resource field, use a literal",
+				"`<{} {}=$..>`: a binding cannot declare a resource field, use a literal",
 				el.tag,
 				attr.key
 			);
@@ -279,7 +279,7 @@ impl Lowering<'_> {
 	/// The binding valued props of an [`Instance`], each left null (or its
 	/// `=init`) in the element, so the props document holds every key an instance
 	/// passes before its source lands. A binding written whole,
-	/// `props={@doc:tags}`, is the empty path, the whole value.
+	/// `props={$doc:tags}`, is the empty path, the whole value.
 	fn take_bound_props(
 		el: &BsxElement,
 	) -> Result<(
@@ -394,9 +394,9 @@ impl Lowering<'_> {
 		else {
 			return Ok(());
 		};
-		if binding.source == BindingSource::Comp {
+		if binding.source == BindingSource::Entity {
 			bevybail!(
-				"`{}=@comp:..` cannot bind a component field to another component field",
+				"`{}=$entity:..` cannot bind a component field to another component's field or an attribute",
 				attr.key,
 			);
 		}

@@ -31,7 +31,7 @@ use beet_net::prelude::*;
 ///   contributor without the identity), `label` in the stack's secret store
 ///   when deployed, where absence is an error naming the deploy that writes
 ///   it. A consumer names this entity by relation, ie
-///   `{SshHostKeyRef($ssh_host_key)}`.
+///   `{SshHostKeyRef($entity:ssh_host_key)}`.
 ///
 /// So the value is in no rendered config: not a box's `user_data`, not
 /// `main.tf.json`, not a plan, not the tofu state, and not a file on the box.
@@ -339,7 +339,7 @@ pub(crate) fn attach_secret_block(
 
 /// The secrets a compute's runtime reads from its stack's secret store, each
 /// a [`SecretBlock`] or the package's [`RuntimeKey`] named by `bx:ref`:
-/// `<LightsailBlock {ReadsSecrets([$ssh_host_key, $runtime_key])}/>`. The
+/// `<LightsailBlock {ReadsSecrets([$entity:ssh_host_key, $entity:runtime_key])}/>`. The
 /// compute grants read on exactly those addresses and no other compute in
 /// the stack is granted them, which is why neither declares a stack-wide
 /// grant. Lowered by `LightsailBlock`, whose IAM user policy it extends;

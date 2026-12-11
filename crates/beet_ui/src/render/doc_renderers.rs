@@ -98,7 +98,7 @@ impl DocRenderers {
 	/// renderer its `Accept` negotiates to (see [`negotiate`](Self::negotiate)).
 	///
 	/// Settles the tree first: a one-shot render (a request, a publish step)
-	/// happens between frames, so the `@` bindings built with the tree have not
+	/// happens between frames, so the bindings built with the tree have not
 	/// synced and a rule registered after the page's `<Stylesheet/>` baked has
 	/// not reached it.
 	pub fn render(
@@ -118,7 +118,7 @@ impl DocRenderers {
 		renderer.render_as(world, entity, request, media_type)
 	}
 
-	/// Settle every tree before a one-shot render: sync the `@` bindings built
+	/// Settle every tree before a one-shot render: sync the bindings built
 	/// with it and bake any rule registered after its `<Stylesheet/>`.
 	pub fn settle(world: &mut World) {
 		DocumentSync::settle(world);

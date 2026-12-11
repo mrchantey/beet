@@ -19,14 +19,24 @@ Primitives, eases, timelines and renderers for vector math. A paint, a path or a
 - **Segments and tracks.** A `Segment` is one eased change, from one value to another over a span of time, and a `Track` every change to one address, in the order they start. The value at any time is the track's base before its first segment and the newest segment begun otherwise, held at its end once it is over, so a segment starting while another runs takes over from it. A value is anything bevy can interpolate (`TryStableInterpolate`).
 - **Timelines.** A `Timeline` is each timestamp at which something began and the `TimelineEdit`s beginning then, a change of one value or a play, an entity sounding for a while. Its base holds each changed value as it was before any edit, so it seeks backward as well as forward, and a change with no base is refused. It may outlast its last edit, where a run ended on a wait.
 - **Values.** A `TimelineValue` is a beet `Value` in its type's own serde form, so reading a timeline needs no type registry, or an angle about Z in degrees, since no change between two rotations passes a full turn.
-- **Sampling.** `TimelineSampler` (`serde`) reads each change as the type it changes, found from its address, after which a sample is arithmetic. A value it cannot read, and a change with nothing between its ends, ie pixels to percent, is an error as the sampler is made, every one named with its address, never one at a frame.
+- **Sampling.** `TimelineSampler` (`serde`) reads each change as what it changes, found from its address, a component's field by its type (`leaf/org.beet.vnd.bevytransform#transform.scale`) and an attribute by the table on `SvgValue` (`leaf/@fill`), after which a sample is arithmetic. A value it cannot read, and a change with nothing between its ends, ie pixels to percent, is an error as the sampler is made, every one named with its address, never one at a frame.
 - **Interpolation** is found by `ReflectInterpolate`, declared `#[reflect(Interpolate)]` on a type or registered for a foreign one, as `VectorPlugin` does for bevy's numbers, vectors, rotations and colors. A type with none steps, its value the change's end from its start.
 - **Stored** (`serde`), a `Timeline` of `SceneAddress` goes through any format beet reads, each address its `AddressRoot::Compiled` text and each time unit suffixed, ie `1.2s`.
 
+## Shapes
+
+- **Typed shapes.** `ShapeView` is an `<svg>` showing the part of its plane from `min`, `size` across, and `GroupShape`, `RectShape`, `CircleShape`, `EllipseShape`, `LineShape`, `PolylineShape`, `PolygonShape`, `PathShape` and `TextShape` are the shapes within it, each a component authored under its own tag and lowered to the svg element it is most like. A `PolygonShape` whose `round` is above zero cuts each corner with a quadratic curve, never past half an edge, and is a `<path>`. Raw svg mixes with them either way, a `<rect>` in a `ShapeView` or a `CircleShape` in an `<svg>`.
+- **Shared.** Spread beside any shape, bevy's `Transform`, `Pivot`, `Fill`, `Stroke` and `Opacity`. A shape with no `Fill` is black and one with no `Stroke` has none, as in svg. A `Transform` is drawn `translate(translation + pivot) rotate(angle) scale(scale) translate(-pivot)`, Z translation and Z scale ignored, and a rotation off the Z axis is an error naming the entity.
+- **Coordinates** are svg's, y down, a positive rotation clockwise, painted in document order.
+- **The component is the truth.** A shape requires its `Element` and its `ShapeWriter`, and every attribute it writes is an entity marked `Derived`, rewritten only where its value changes, as the shape or a shared component is inserted, changed or removed. A paint is written in `style`, since a variable is no presentation attribute's value, and text always declares `font-optical-sizing:none`.
+- **Text forms.** `Paint` and `PathData` are authored as the text css and svg write them, through their `LiteralParser` entries, so `{Fill{paint: "var(--leaf)"}}` and `<PathShape data="M0 0L1 1Z"/>` build. `Paint::resolve_text` writes every variable and mix in a text as hex, for a raster that reads no css.
+
+A downstream shape implements `SvgShape`, requires its element and `ShapeWriter::of::<Self>()`, hooks `ShapeWriter::on_change` on insert, and installs by type with `SvgShape::install_shape`.
+
 ## What it never holds
 
-A world. Everything here is a value and everything done with one is arithmetic, so nothing names an entity.
+A world, outside the shapes. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
 
 ## Features
 
-With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's.
+With none the crate is `no_std` and needs only `beet_core`, shapes included. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's.

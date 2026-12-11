@@ -73,13 +73,15 @@ impl MarkdownParser {
 	pub fn new() -> Self { Self::default() }
 
 	/// Read mdx: markdown whose text holds `{..}` expressions, as BSX text
-	/// does, a heading's no attribute block.
+	/// does, a heading's no attribute block and `$` no math, since a `$`
+	/// starts a reference, ie `{$doc:a} and {$doc:b}`.
 	pub fn mdx() -> Self {
 		Self {
 			media_type: MediaType::Mdx,
 			config: MarkdownParseConfig {
 				options: MarkdownParseConfig::default_cmark_options()
-					- Options::ENABLE_HEADING_ATTRIBUTES,
+					- Options::ENABLE_HEADING_ATTRIBUTES
+					- Options::ENABLE_MATH,
 				..default()
 			},
 			fragment: BsxFragmentConfig {
@@ -400,7 +402,7 @@ mod test {
 	#[beet_core::test]
 	fn a_rendered_fence_is_its_document() {
 		let body = body(
-			"# Hi\n\n```application/vnd.beet.bsx render\n<main {Holds($there)}><i bx:ref=\"there\"/><b/></main>\n```\n\nafter",
+			"# Hi\n\n```application/vnd.beet.bsx render\n<main {Holds($entity:there)}><i bx:ref=\"there\"/><b/></main>\n```\n\nafter",
 		);
 		keys(&body).xpect_eq(vec![
 			"0",
@@ -438,7 +440,7 @@ mod test {
 		let root = world.spawn_empty().id();
 		parse_md(
 			&mut world.entity_mut(root),
-			"```application/vnd.beet.bsx render\n<main {Holds($there)}><i bx:ref=\"there\"/></main>\n```",
+			"```application/vnd.beet.bsx render\n<main {Holds($entity:there)}><i bx:ref=\"there\"/></main>\n```",
 		);
 		let main = world.get::<Children>(root).unwrap()[0];
 		let there = world.get::<Children>(main).unwrap()[0];
@@ -494,7 +496,7 @@ mod test {
 	fn a_malformed_fence_refuses_its_page() {
 		ScenePlugin::parsers()
 			.body(&MediaBytes::new_markdown(
-				"```application/vnd.beet.bsx render\n<a>{@nope:x}</a>\n```",
+				"```application/vnd.beet.bsx render\n<a>{$nope:x}</a>\n```",
 			))
 			.xpect_err();
 	}

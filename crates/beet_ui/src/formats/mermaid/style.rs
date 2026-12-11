@@ -34,7 +34,7 @@ pub(crate) fn diagram_rules() -> Vec<Rule> {
 }
 
 /// The material defaults of every [`DiagramPaint`] role, declared on `:root`
-/// so a page root's `bx:style="diagram-node-fill=@token:TertiaryContainer"`
+/// so a page root's `bx:style="diagram-node-fill=$token:TertiaryContainer"`
 /// still wins for the diagrams below it (an inherited value beats nothing, a
 /// `.diagram` declaration would beat the page), and again on each scheme
 /// class ([`diagram_rules`]): a redirect resolves where it is declared, as a
@@ -172,7 +172,7 @@ mod test {
 	#[beet_core::test]
 	fn a_page_repaints_its_diagrams() {
 		let (_, rule) =
-			inline_style_rule("diagram-node-fill=@token:TertiaryContainer")
+			inline_style_rule("diagram-node-fill=$token:TertiaryContainer")
 				.unwrap();
 		CssRule::from_rule(&common_props::token_map(), &rule)
 			.unwrap()

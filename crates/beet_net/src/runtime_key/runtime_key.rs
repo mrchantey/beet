@@ -120,7 +120,7 @@ impl RuntimeKey {
 
 /// The [`RuntimeKey`] a consumer signs or verifies with, when it is not its
 /// package's one: the source half of the [`RuntimeKeyConsumers`]
-/// relationship, on the consumer, authored `{RuntimeKeyRef($key)}` beside a
+/// relationship, on the consumer, authored `{RuntimeKeyRef($entity:key)}` beside a
 /// `<RuntimeKey bx:ref="key" label=".."/>`. A narrower trust is a second
 /// declaration named this way.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
@@ -183,7 +183,7 @@ impl RuntimeKeyQuery<'_, '_> {
 			),
 			many => bevybail!(
 				"{asker}'s package declares {} runtime keys ({}): name one by \
-				 relation, `{{RuntimeKeyRef($key)}}`",
+				 relation, `{{RuntimeKeyRef($entity:key)}}`",
 				many.len(),
 				many.iter()
 					.map(|(entity, key, _)| format!(

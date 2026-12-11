@@ -14,7 +14,7 @@ terminal holds it until Ctrl+C.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("AppShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($thread)}/>
+			<ThreadView {OfThread($entity:thread)}/>
 		</Route>
 		<RepeatWhileFunctionCallOutput {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, FsStore{path:"target/examples/coding_agent"})}>

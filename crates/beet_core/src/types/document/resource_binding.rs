@@ -1,7 +1,7 @@
 //! Resource-field binding: binds a co-located [`Value`] to a field of a
 //! reflected resource, the resource counterpart of [`ReflectFieldRef`].
 //!
-//! A `{@res:PackageConfig.title}` keeps the binding entity's [`Value`] in step
+//! A `{$res:PackageConfig.title}` keeps the binding entity's [`Value`] in step
 //! with `PackageConfig.title`, both ways:
 //!
 //! - read (`Value` -> resource): when the [`Value`] changes, reflect-write the

@@ -4,7 +4,7 @@ use beet_core::prelude::*;
 use beet_net::prelude::*;
 use beet_router::prelude::*;
 
-/// `<DeployRoutes deploy={$up} destroy={$down}/>` — the standard IaC verb routes
+/// `<DeployRoutes deploy={$entity:up} destroy={$entity:down}/>` — the standard IaC verb routes
 /// as children: the two lifecycle verbs that run this stack's own groups
 /// (`deploy` forward, `destroy` in reverse), the raw tofu lifecycle
 /// (validate/plan/apply/show/list) and the release a stage serves moved
@@ -29,7 +29,7 @@ use beet_router::prelude::*;
 ///     <StackTeardown/>
 ///     <TofuDestroy/>
 /// </Group>
-/// <DeployRoutes deploy={$up} destroy={$down}/>
+/// <DeployRoutes deploy={$entity:up} destroy={$entity:down}/>
 /// ```
 ///
 /// Both lifecycle verbs pass through the [`DeployGate`]: each runs plainly as

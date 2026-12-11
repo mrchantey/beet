@@ -29,7 +29,7 @@ use beet_ui::prelude::*;
 
 /// The document [`Head`] with a per-route `<title>` and url: the base [`Head`]
 /// omits its own `<title>` and this widget owns the single one, bound to the
-/// route's [`DocMeta`] title (`@comp:PageRoot/DocMeta.title`) so it differs
+/// route's [`DocMeta`] title (`$entity:PageRoot/DocMeta.title`) so it differs
 /// per route and stays live. The route's whole [`DocMeta`] is handed to the base
 /// [`Head`] so its social card previews this page, falling back to
 /// [`PackageConfig`](beet_core::prelude::PackageConfig) per field, along with
@@ -127,7 +127,7 @@ fn icon_links(icon_set: &IconSet) -> Result<impl Bundle> {
 
 /// The bound text child of the route `<title>`: a [`Value`] seeded with the
 /// resolved title (so SSR renders it before any sync) plus, under `json`, a
-/// [`ReflectFieldRef`] resolving `@comp:PageRoot/DocMeta.title` — the
+/// [`ReflectFieldRef`] resolving `$entity:PageRoot/DocMeta.title` — the
 /// nearest render-root ancestor, hopping the layout's [`LayoutContent`] into the
 /// transcluded route content. Re-resolved each sync pass and each request, so the
 /// title tracks the current route. Without `json` it stays the static seed.

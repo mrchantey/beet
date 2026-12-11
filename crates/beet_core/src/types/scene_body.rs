@@ -211,10 +211,110 @@ impl SceneBody {
 		})
 	}
 
+	/// Add the attribute `name` to the entity keyed `owner`, `components`
+	/// beside its relation, answering the key it took: `owner/@name`, or
+	/// `owner/@name.1` for the second of one name, ie a `class` written by
+	/// hand and another by a directive.
+	pub fn insert_attribute(
+		&mut self,
+		owner: &EntityKey,
+		name: &str,
+		components: EntityBody,
+	) -> Result<EntityKey> {
+		let mut key = EntityKey::parse(&format!("{owner}/@{name}"))?;
+		let mut index = 0;
+		while self.entities.contains_key(&key) {
+			index += 1;
+			key = EntityKey::parse(&format!("{owner}/@{name}.{index}"))?;
+		}
+		let mut attribute = EntityBody::default();
+		attribute
+			.insert(DefId::of::<AttributeOf>().as_str(), owner.reference());
+		for (name, value) in Map::from(components) {
+			attribute.insert(name, value);
+		}
+		self.entities.insert(key.clone(), attribute);
+		key.xok()
+	}
+
+	/// The key of the attribute a [`SceneAddress`] names `name` on the entity
+	/// keyed `owner`: the first of that name, else the one keyed by it, so
+	/// `class.1` is the second `class` unless an attribute is so named.
+	pub fn attribute(
+		&self,
+		owner: &EntityKey,
+		name: &str,
+	) -> Option<EntityKey> {
+		let reads = |components: &EntityBody, expected: &str| {
+			components
+				.key_of::<Attribute>()
+				.and_then(|key| components.get(key).ok()?.as_str().ok())
+				.is_some_and(|name| name == expected)
+		};
+		let is_owned = |components: &EntityBody| {
+			components
+				.key_of::<AttributeOf>()
+				.and_then(|key| components.get(key).ok())
+				.and_then(EntityKey::of_reference)
+				.is_some_and(|key| key == *owner)
+		};
+		self.entities
+			.iter()
+			.find(|(_, components)| {
+				reads(components, name) && is_owned(components)
+			})
+			.map(|(key, _)| key.clone())
+			.or_else(|| {
+				EntityKey::parse(&format!("{owner}/@{name}")).ok().filter(
+					|key| {
+						self.entities.get(key).is_some_and(|components| {
+							components.contains_typed::<Attribute>()
+						})
+					},
+				)
+			})
+	}
+
 	/// Read a body from the [`Value`] a document holds it as.
 	pub fn from_value(value: Value) -> Result<Self> { value.into_serde() }
 
 	/// This body as a [`Value`], its entities in file order: what a document
 	/// holds, and what a record carries inline.
 	pub fn to_value(&self) -> Result<Value> { Value::from_serde(self) }
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+
+	/// An attribute is named by its name, a second of one name by the number
+	/// its key takes, and a name that spells such a number comes first.
+	#[crate::test]
+	fn names_attributes() {
+		let owner = EntityKey::parse("0/p.0").unwrap();
+		let mut body = SceneBody::default();
+		let mut insert = |name: &str| {
+			let components = EntityBody::default()
+				.with_typed(&Attribute::new(name))
+				.unwrap();
+			body.insert_attribute(&owner, name, components).unwrap()
+		};
+		insert("class").as_str().xpect_eq("0/p.0/@class");
+		insert("class").as_str().xpect_eq("0/p.0/@class.1");
+		insert("id").as_str().xpect_eq("0/p.0/@id");
+		insert("id").as_str().xpect_eq("0/p.0/@id.1");
+		insert("id.1").as_str().xpect_eq("0/p.0/@id.1.1");
+		for (name, expected) in [
+			("class", Some("0/p.0/@class")),
+			("class.1", Some("0/p.0/@class.1")),
+			("class.2", None),
+			("id.1", Some("0/p.0/@id.1.1")),
+			("fill", None),
+		] {
+			body.attribute(&owner, name)
+				.map(|key| key.to_string())
+				.xpect_eq(expected.map(|key| key.to_string()));
+		}
+		body.attribute(&EntityKey::ROOT, "class").xpect_none();
+	}
 }

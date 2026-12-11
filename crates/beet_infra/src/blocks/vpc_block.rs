@@ -31,7 +31,7 @@ use beet_core::prelude::*;
 ///
 /// Authored directly from markup, ie `<VpcBlock bx:ref="net" label="net"/>`. A
 /// consumer names the declaration entity through a [`VpcRef`] relation
-/// (`{VpcRef($net)}`), and its render system reads this block off the target to
+/// (`{VpcRef($entity:net)}`), and its render system reads this block off the target to
 /// compose the terraform addresses, so both sides of every cross-block
 /// reference go through the one block that emits the resources.
 #[derive(
@@ -488,7 +488,7 @@ impl SubnetTier {
 
 /// The network a block sits in: the source half of the [`VpcConsumers`]
 /// relationship, on the consumer's entity, targeting a declaration carrying a
-/// [`VpcBlock`]. Authored in markup as `{VpcRef($net)}` beside a
+/// [`VpcBlock`]. Authored in markup as `{VpcRef($entity:net)}` beside a
 /// `<VpcBlock bx:ref="net"/>`.
 ///
 /// The consumer's render system reads the [`VpcBlock`] off the target and asks

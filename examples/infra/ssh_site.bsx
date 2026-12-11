@@ -39,7 +39,7 @@ engine.
 			<StackTeardown/>
 			<TofuDestroy/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<Route path="watch" {ExchangeSequence}>
 			<FargateWatch/>
 		</Route>

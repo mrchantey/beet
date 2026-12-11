@@ -103,7 +103,7 @@ fn parse_inline_style(class: ClassName, source: &str) -> Result<Rule> {
 
 /// Split a `bx:style` value into `(kebab-prop-name, value)` pairs, parsing each
 /// value through the BSX value grammar ([`ValueExpr::parse_str`]) so `Flex` /
-/// `Rem(40.0)` reflect exactly as in the typed API. A `"@token:Name"` binding is
+/// `Rem(40.0)` reflect exactly as in the typed API. A `"$token:Name"` binding is
 /// kept as a string for [`apply_declarations`] to recognise.
 fn parse_declaration_pairs(source: &str) -> Result<Vec<(SmolStr, AttrValue)>> {
 	source
@@ -115,9 +115,9 @@ fn parse_declaration_pairs(source: &str) -> Result<Vec<(SmolStr, AttrValue)>> {
 					 ie `display=Flex`"
 				)
 			})?;
-			// a `@token:Name` binding stays a string; everything else is a value
+			// a `$token:Name` binding stays a string; everything else is a value
 			// expression resolved against the property's type downstream.
-			let value = match raw.strip_prefix("@token:") {
+			let value = match raw.strip_prefix("$token:") {
 				Some(_) => AttrValue::Str(raw.into()),
 				None => AttrValue::Expr(ValueExpr::parse_str(raw)?),
 			};

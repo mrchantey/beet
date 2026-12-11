@@ -4,7 +4,6 @@ use super::office_style::*;
 use crate::prelude::*;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
-use bevy::reflect::TypePath;
 
 /// An element a reader assembles in memory, then lowers whole into its
 /// [`ReadBody`]: its tag,
@@ -324,18 +323,10 @@ impl ReadLower<'_> {
 		name: &str,
 		value: Value,
 	) -> Result {
-		let mut key = EntityKey::parse(&format!("{owner}/@{name}"))?;
-		let mut index = 0;
-		while self.body.entities.contains_key(&key) {
-			index += 1;
-			key = EntityKey::parse(&format!("{owner}/@{name}.{index}"))?;
-		}
-		let mut components = EntityBody::default()
+		let components = EntityBody::default()
 			.with_typed(&Attribute::new(name))?
 			.with_typed(&value)?;
-		components
-			.insert(DefId::of::<AttributeOf>().as_str(), owner.reference());
-		self.body.entities.insert(key, components);
+		self.body.insert_attribute(owner, name, components)?;
 		Ok(())
 	}
 

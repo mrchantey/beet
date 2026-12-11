@@ -44,7 +44,7 @@ moment the entry loads) and the router is its dispatch child.
 	<!-- the whole document tracks the scheme: surface bg + on-surface text, bound to
 	     the material role tokens so ?color-scheme=dark recolors the page, not just
 	     the console panel. -->
-	<Rule tag="html" background-color="@token:Surface" color="@token:OnSurface"/>
+	<Rule tag="html" background-color="$token:Surface" color="$token:OnSurface"/>
 	<Fragment bx:cfg="feature:client_io"><ClientIoRoute/></Fragment>
 	<RoutesDir src="routes"/>
 	<!-- the runtimes the pages boot at /runtime, and the examples tree at

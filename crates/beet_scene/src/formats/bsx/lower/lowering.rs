@@ -1,5 +1,6 @@
 //! [`Lowering`]: the walk state, the keys it mints and the nodes that are no
 //! element.
+use super::binding::AttributeBinding;
 use super::binding::ReservedRef;
 use crate::body::KeySentinels;
 use crate::prelude::*;
@@ -33,7 +34,9 @@ pub(super) struct Lowering<'a> {
 	/// Every name a `bx:ref` declares.
 	refs: HashSet<SmolStr>,
 	/// The document's root key, what `BuildRoot` and `SnippetRoot` name.
-	root: EntityKey,
+	pub root: EntityKey,
+	/// Each `$entity` binding to an attribute, which may be written later.
+	pub attribute_bindings: Vec<AttributeBinding>,
 	/// Whether the markup lowers as written, resolving nothing.
 	plain: bool,
 }
@@ -68,6 +71,7 @@ impl<'a> Lowering<'a> {
 			spans: default(),
 			refs,
 			root: EntityKey::ROOT,
+			attribute_bindings: default(),
 			plain: false,
 		};
 		match (root, BsxNode::single_root(&nodes)) {
@@ -97,6 +101,7 @@ impl<'a> Lowering<'a> {
 				lowering.children(&nodes, &EntityKey::ROOT, None)?;
 			}
 		}
+		lowering.bind_attributes()?;
 		lowering.finish().xok()
 	}
 
@@ -113,6 +118,7 @@ impl<'a> Lowering<'a> {
 			spans: default(),
 			refs: default(),
 			root: EntityKey::ROOT,
+			attribute_bindings: default(),
 			plain: true,
 		};
 		lowering.push(EntityKey::ROOT, default(), &default())?;
@@ -191,7 +197,7 @@ impl<'a> Lowering<'a> {
 		self.parsers.def_ids().key(self.types, registration)
 	}
 
-	/// The literal values of this document, each `$name` resolved against its
+	/// The literal values of this document, each `$entity:name` resolved against its
 	/// `bx:ref`s.
 	pub fn values(&self) -> LiteralValues<'_> {
 		LiteralValues {
@@ -203,7 +209,7 @@ impl<'a> Lowering<'a> {
 }
 
 impl LiteralReferences for Lowering<'_> {
-	/// The key a `$name` references: the entity its `bx:ref` names, which may
+	/// The key a `$entity:name` references: the entity its `bx:ref` names, which may
 	/// come later, or the root for a name reserved for it.
 	fn reference(&self, name: &str) -> Result<EntityKey> {
 		match ReservedRef::parse(name) {
@@ -211,13 +217,13 @@ impl LiteralReferences for Lowering<'_> {
 				self.root.clone().xok()
 			}
 			Some(ReservedRef::PageRoot | ReservedRef::Router) => bevybail!(
-				"`${name}` is resolved by a binding alone, ie \
-				`@comp:{name}/Type.field`"
+				"`$entity:{name}` is resolved by a binding alone, ie \
+				`$entity:{name}/Type.field`"
 			),
 			None => {
 				if !self.refs.contains(name) {
 					warn!(
-						"`${name}` names no `bx:ref` of its document: the reference binds to nothing"
+						"`$entity:{name}` names no `bx:ref` of its document: the reference binds to nothing"
 					);
 				}
 				EntityKey::parse(name)
@@ -385,21 +391,10 @@ impl Lowering<'_> {
 		components: EntityBody,
 		span: &SourceSpan,
 	) -> Result<EntityKey> {
-		let mut key = EntityKey::parse(&format!("{owner}/@{name}"))?;
-		// an attribute written twice, ie `class` once by hand and once by a
-		// directive, is two entities
-		let mut index = 0;
-		while self.body.entities.contains_key(&key) {
-			index += 1;
-			key = EntityKey::parse(&format!("{owner}/@{name}.{index}"))?;
+		let key = self.body.insert_attribute(owner, name, components)?;
+		if let Some(span) = span.get() {
+			self.spans.insert(key.clone(), span.clone());
 		}
-		let mut attribute = EntityBody::default();
-		attribute
-			.insert(DefId::of::<AttributeOf>().as_str(), owner.reference());
-		for (name, value) in Map::from(components) {
-			attribute.insert(name, value);
-		}
-		self.push(key.clone(), attribute, span)?;
 		key.xok()
 	}
 
@@ -432,7 +427,7 @@ impl Lowering<'_> {
 
 	/// Lower a text or attribute position value onto the entity keyed `key`:
 	/// a literal is its [`Value`], a binding its source's components, an
-	/// `@comp` binding the element keyed `element` in attribute position and
+	/// `$entity` binding the element keyed `element` in attribute position and
 	/// the entity itself in text position.
 	pub fn value_expr(
 		&mut self,
@@ -448,7 +443,7 @@ impl Lowering<'_> {
 			ValueExpr::Binding(binding) => self.binding(binding, key, element),
 			ValueExpr::EntityRef(_) => {
 				bevybail!(
-					"`$name` entity references are not valid in text position"
+					"`$entity:name` references are not valid in text position"
 				)
 			}
 		}
@@ -518,10 +513,12 @@ mod test {
 
 	#[beet_core::test]
 	fn an_unmapped_reference_is_refused() {
-		try_build(r#"<main><a bx:ref="there"/><b {Unmapped($there)}/></main>"#)
-			.unwrap_err()
-			.to_string()
-			.xpect_contains("#[entities]");
+		try_build(
+			r#"<main><a bx:ref="there"/><b {Unmapped($entity:there)}/></main>"#,
+		)
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("#[entities]");
 		try_build("<b {Unmapped}/>").unwrap();
 	}
 
@@ -576,7 +573,7 @@ mod test {
 		}
 		let body = BsxParser::body(
 			&world,
-			r#"<main class="card"><Identified name="a"/><p>{@res:PackageConfig.title}</p></main>"#,
+			r#"<main class="card"><Identified name="a"/><p>{$res:PackageConfig.title}</p></main>"#,
 		)
 		.unwrap();
 		body.entities
@@ -797,12 +794,12 @@ mod test {
 		try_build(r#"<RequireCfg cfg="feature:ml" bx:ref="one"/>"#).unwrap();
 	}
 
-	/// A `$name` reference into a formerly-gated region resolves to the real
+	/// A `$entity:name` reference into a formerly-gated region resolves to the real
 	/// inert entity, not a never-built placeholder.
 	#[beet_core::test]
 	fn ref_into_an_unregistered_subtree_resolves() {
 		let (world, root) = build(
-			r#"<div><NotRegistered bx:ref="target"/><span {Bound($target)}/></div>"#,
+			r#"<div><NotRegistered bx:ref="target"/><span {Bound($entity:target)}/></div>"#,
 		);
 		let host = root;
 		let children = world.entity(host).get::<Children>().unwrap();
@@ -816,13 +813,13 @@ mod test {
 			.xpect_eq(target);
 	}
 
-	/// A `$name` reference fills a NAMED struct field, so a consumer of several
+	/// A `$entity:name` reference fills a NAMED struct field, so a consumer of several
 	/// declarations names every one of them in one component with every role
 	/// spelled, rather than one relationship per store.
 	#[beet_core::test]
 	fn refs_fill_named_fields() {
 		let (world, root) = build(
-			r#"<div><span bx:ref="a"/><span bx:ref="b"/><span {BoundPair{first: $a, second: $b}}/></div>"#,
+			r#"<div><span bx:ref="a"/><span bx:ref="b"/><span {BoundPair{first: $entity:a, second: $entity:b}}/></div>"#,
 		);
 		let host = root;
 		let children = world.entity(host).get::<Children>().unwrap();
@@ -878,7 +875,7 @@ mod test {
 	#[beet_core::test]
 	fn mints_keys_from_structure() {
 		keys(
-			r#"<main class="a"><p>one</p><p>two</p>{@doc:three}<!-- c --></main>"#,
+			r#"<main class="a"><p>one</p><p>two</p>{$doc:three}<!-- c --></main>"#,
 		)
 		.xpect_eq(vec![
 			"0",
@@ -970,7 +967,7 @@ mod test {
 			.register::<Bound>();
 		let body = BsxParser::body(
 			&world,
-			r#"<main><p bx:ref="to"/><p {Bound($to)} {Missing{size: 2}}/></main>"#,
+			r#"<main><p bx:ref="to"/><p {Bound($entity:to)} {Missing{size: 2}}/></main>"#,
 		)
 		.unwrap();
 		let entity = &body.entities[&EntityKey::parse("0/p.0").unwrap()];
@@ -1121,7 +1118,7 @@ mod test {
 		let mut app = App::new();
 		app.add_plugins((ScenePlugin, DocumentPlugin))
 			.install_types::<Link>();
-		BsxParser::body(app.world(), "<Link href=@doc:url/>")
+		BsxParser::body(app.world(), "<Link href=$doc:url/>")
 			.unwrap_err()
 			.to_string()
 			.xpect_contains("a template prop takes a literal");
@@ -1134,7 +1131,7 @@ mod test {
 		let world = (ScenePlugin, DocumentPlugin).into_world();
 		let body = BsxParser::body(
 			&world,
-			r#"<main><Instance document="./Card" props={{title:"Intro", count:@doc:count=3}}><p/></Instance></main>"#,
+			r#"<main><Instance document="./Card" props={{title:"Intro", count:$doc:count=3}}><p/></Instance></main>"#,
 		)
 		.unwrap();
 		let entity =
@@ -1255,8 +1252,8 @@ mod group_test {
 	fn a_forward_reference_enrolls_in_file_order() {
 		let (world, root) = build(
 			r#"<div>
-				<span {MemberOf($later)}/>
-				<em {MemberOf($later)}/>
+				<span {MemberOf($entity:later)}/>
+				<em {MemberOf($entity:later)}/>
 				<Group bx:ref="later"/>
 			</div>"#,
 		);
@@ -1272,7 +1269,7 @@ mod group_test {
 	}
 
 	/// A template naming its group by entity, the shape of beet_infra's
-	/// `<DeployRoutes deploy={$up}/>`.
+	/// `<DeployRoutes deploy={$entity:up}/>`.
 	#[template]
 	fn JoinsGroup(#[prop(required)] group: Entity) -> impl Bundle {
 		MemberOf(group)
@@ -1294,7 +1291,7 @@ mod group_test {
 		let body = BsxParser::body(
 			&world,
 			r#"<div>
-				<JoinsGroup group={$later}/>
+				<JoinsGroup group={$entity:later}/>
 				<Group bx:ref="later"/>
 			</div>"#,
 		)
@@ -1317,6 +1314,8 @@ mod group_test {
 	#[beet_core::test]
 	#[should_panic(expected = "has members but is not a `Group`")]
 	fn enrolling_into_a_non_group_fails() {
-		build(r#"<div><span {MemberOf($target)}/><em bx:ref="target"/></div>"#);
+		build(
+			r#"<div><span {MemberOf($entity:target)}/><em bx:ref="target"/></div>"#,
+		);
 	}
 }

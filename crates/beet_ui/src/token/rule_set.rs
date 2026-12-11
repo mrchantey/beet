@@ -314,6 +314,14 @@ impl RuleSet {
 			.any(|rule| matches!(rule.media(), Some(MediaQuery::MaxWidth(_))))
 	}
 
+	/// Add each attribute a registered rule's selector reads to `keys`, see
+	/// [`Selector::read_attributes`].
+	pub fn read_attributes(&self, keys: &mut HashSet<SmolStr>) {
+		for rule in self.rules() {
+			rule.selector().read_attributes(keys);
+		}
+	}
+
 	/// Whether any registered rule uses a combinator selector (`>` or
 	/// descendant) or a scheme gate, ie whether the cascade must build the
 	/// ancestor element chain to match. Rule sets with neither (the common case)
@@ -599,6 +607,16 @@ impl RuleSetQuery<'_, '_> {
 			.query()
 			.iter()
 			.any(|rule_set| rule_set.has_width_media())
+	}
+
+	/// Every attribute a rule set's selector reads, see
+	/// [`RuleSet::read_attributes`].
+	pub fn read_attributes(&self) -> HashSet<SmolStr> {
+		let mut keys = HashSet::default();
+		for rule_set in self.rule_sets.query().iter() {
+			rule_set.read_attributes(&mut keys);
+		}
+		keys
 	}
 
 	/// Whether any rule set has a combinator or scheme gated rule, see

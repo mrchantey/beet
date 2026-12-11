@@ -31,7 +31,7 @@ pub fn UiTerminal(
 /// [`AnimationGraphClips`] those children resolve clips against
 /// (`<PlayAnimation clip="misc/fox.glb#Animation1"/>`). A `.bsx` authors
 /// `<Foxie scale=0.1>`; the scene supplies the steer target as a spread
-/// (`{SteerTarget::Entity($cheese)}`), and steering components ride the same tag.
+/// (`{SteerTarget::Entity($entity:cheese)}`), and steering components ride the same tag.
 #[template(system)]
 pub fn Foxie(
 	#[prop(default = 1.0_f32)] scale: f32,
@@ -60,7 +60,7 @@ pub fn Foxie(
 /// [`KeyboardController`], the data form of the imperative `inverse_kinematics`
 /// target spawn. A thin `#[template(system)]` because the sphere mints `Mesh` +
 /// `StandardMaterial` assets, which are not markup values; the arm itself is authored
-/// in `.bsx` (a `<WorldScene>` with `{(IkSpawner, TargetEntity::Other($target))}`)
+/// in `.bsx` (a `<WorldScene>` with `{(IkSpawner, TargetEntity::Other($entity:target))}`)
 /// pointed at this target by `bx:ref`.
 #[template(system)]
 pub fn IkTarget(
@@ -85,7 +85,7 @@ pub fn IkTarget(
 /// bundles, `RotateToVelocity2d`, a [`Seek`] action, and the [`RunOnReady`] that
 /// kicks the action into `Running` once the deferred sprite image has loaded. The
 /// data form of the imperative `seek` setup, so
-/// `<SeekAgent2d src="..." {SteerTarget::Entity($planet)}/>` flies a ship at a
+/// `<SeekAgent2d src="..." {SteerTarget::Entity($entity:planet)}/>` flies a ship at a
 /// markup-referenced target. The image loads through [`BuildAssets`] so the run
 /// defers until it exists; the target rides a spread that resolves the ref into the
 /// `SteerTarget::Entity` variant.

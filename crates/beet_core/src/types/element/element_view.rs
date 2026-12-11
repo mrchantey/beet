@@ -1,9 +1,8 @@
 use crate::prelude::*;
-use beet_core::prelude::*;
 use core::cell::OnceCell;
 
-/// Read-only view of an element and its attributes, provided to
-/// [`NodeVisitor::visit_element`] for convenient attribute lookup.
+/// An element read whole, its attributes by name, from [`ElementQuery`]; a
+/// renderer's walk visits each element as one.
 #[derive(Clone)]
 pub struct ElementView<'a> {
 	/// The entity of this element.
@@ -12,6 +11,7 @@ pub struct ElementView<'a> {
 	pub element: &'a Element,
 	/// Attributes for this element.
 	pub attributes: Vec<AttributeView<'a>>,
+	/// The interactive states the element is in, ie hovered.
 	pub state: Option<&'a ElementStateMap>,
 	/// Classes assigned to the element entity, checked alongside the
 	/// `class` attribute by [`Self::contains_class`].
@@ -27,12 +27,6 @@ pub struct ElementView<'a> {
 	/// Every visible class name, split on first use so a view matched against
 	/// many selectors splits its `class` attribute once.
 	class_names: OnceCell<Vec<SmolStr>>,
-}
-
-pub enum TypedElementViewEnum<'a, Custom = ElementView<'a>> {
-	OrderedList(OrderedListView<'a>),
-	Link(LinkView<'a>),
-	Custom(Custom),
 }
 
 impl<'a> ElementView<'a> {
@@ -58,6 +52,7 @@ impl<'a> ElementView<'a> {
 		}
 	}
 
+	/// This view as the typed view `T`, an error for another tag.
 	pub fn try_as<T: TypedElementView<'a>>(
 		self,
 	) -> Result<T, FromElementError> {
@@ -144,17 +139,26 @@ impl<'a> ElementView<'a> {
 			.min(most)
 	}
 
-	/// Look up the first attribute matching `key` and return its value.
+	/// The first attribute named `key`.
 	pub fn attribute<'b>(&'b self, key: &str) -> Option<&'b AttributeView<'a>> {
 		self.attributes
 			.iter()
 			.find(|attr| attr.attribute.as_str() == key)
 	}
 
+	/// The event handler attributes, those named `on*`.
+	pub fn events(&self) -> impl Iterator<Item = &AttributeView<'a>> {
+		self.attributes
+			.iter()
+			.filter(|attr| attr.attribute.is_event())
+	}
+
+	/// Whether the element is in the interactive `state`.
 	pub fn contains_state(&self, state: &ElementState) -> bool {
 		self.state.map(|s| s.contains(state)).unwrap_or(false)
 	}
 
+	/// Whether any visible class is `class`, see [`Self::class_names`].
 	pub fn contains_class(&self, class: &str) -> bool {
 		self.class_names().iter().any(|name| name == class)
 	}
@@ -207,20 +211,7 @@ impl<'a> ElementView<'a> {
 		(!classes.is_empty()).then(|| classes.join(" "))
 	}
 
-	/// Look up the first attribute matching `key` and return its
-	/// `(entity, value)` pair.
-	pub fn attribute_with_entity(
-		&self,
-		key: &str,
-	) -> Option<(Entity, &'a Value)> {
-		self.attributes
-			.iter()
-			.find(|attr| attr.attribute.as_str() == key)
-			.map(|attr| (attr.entity, attr.value))
-	}
-
-	/// Look up an attribute and convert its value to a [`String`].
-	/// Returns an empty string when the attribute is absent.
+	/// The attribute `key` as a [`String`], empty where absent.
 	pub fn attribute_string(&self, key: &str) -> String {
 		self.attribute(key)
 			.map(|attr| attr.value.to_string())
@@ -247,14 +238,19 @@ impl<'a> ElementView<'a> {
 	}
 }
 
+/// A view of one tag's elements, its attributes read as typed fields.
 pub trait TypedElementView<'a>: Sized {
+	/// The tag this view reads.
 	const TAG: &'static str;
+	/// The view of `el`, whose tag is already [`Self::TAG`].
 	fn from_element_view_unchecked(
 		el: ElementView<'a>,
 	) -> Result<Self, FromElementError>;
 }
 
+/// An `<ol>`, its `start` read.
 pub struct OrderedListView<'a> {
+	/// The list element.
 	pub element: ElementView<'a>,
 	/// Extract the `start` attribute as a `usize` for ordered lists.
 	/// Defaults to `1` when absent or not numeric.
@@ -281,15 +277,20 @@ impl<'a> TypedElementView<'a> for OrderedListView<'a> {
 }
 
 #[derive(Debug, thiserror::Error)]
+/// Why an [`ElementView`] is not a [`TypedElementView`].
 pub enum FromElementError {
+	/// The element's tag is another.
 	#[error("expected element with tag '{expected}', but found '{found}'")]
 	TagMismatch {
+		/// The tag the view reads.
 		expected: &'static str,
+		/// The element's tag.
 		found: String,
 	},
 }
 
 impl FromElementError {
+	/// A [`Self::TagMismatch`].
 	pub fn tag_mismatch(expected: &'static str, found: &str) -> Self {
 		Self::TagMismatch {
 			expected,
@@ -298,8 +299,11 @@ impl FromElementError {
 	}
 }
 
+/// An `<a>`, its `href` read.
 pub struct LinkView<'a> {
+	/// The link element.
 	pub element: ElementView<'a>,
+	/// Its `href`, empty where absent.
 	pub href: &'a str,
 }
 
@@ -318,6 +322,7 @@ impl<'a> TypedElementView<'a> for LinkView<'a> {
 }
 
 #[derive(Clone)]
+/// One attribute of an [`ElementView`].
 pub struct AttributeView<'a> {
 	/// The entity of this attribute.
 	pub entity: Entity,
@@ -328,6 +333,7 @@ pub struct AttributeView<'a> {
 }
 
 impl<'a> AttributeView<'a> {
+	/// The attribute's name.
 	pub fn key(&self) -> &str { &self.attribute }
 }
 

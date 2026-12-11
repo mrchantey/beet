@@ -23,13 +23,13 @@ impl Plugin for NetPlugin {
 		#[cfg(feature = "vault")]
 		app.install_types::<SecretsPlugin>();
 		// a package's runtime key, so a stack declares `<RuntimeKey/>` and a
-		// consumer names another by `{RuntimeKeyRef($key)}`
+		// consumer names another by `{RuntimeKeyRef($entity:key)}`
 		#[cfg(all(feature = "std", feature = "json"))]
 		app.register_type::<RuntimeKey>()
 			.register_type::<RuntimeKeyRef>()
 			.register_type::<RuntimeKeyConsumers>();
 		// the read a route asks of a declared index, ie
-		// `<Route path="query/senders" {(SqlSelect{sql:".."}, StoreRef($index))}/>`
+		// `<Route path="query/senders" {(SqlSelect{sql:".."}, StoreRef($entity:index))}/>`
 		#[cfg(feature = "sqlite")]
 		app.register_type::<SqlSelect>()
 			.register_type::<RowFormat>();

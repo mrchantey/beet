@@ -349,26 +349,38 @@ impl<'a> SceneMetaHoist<'a> {
 		body: &SceneBody,
 		path: &FwdPath,
 	) -> Result<Vec<BodyInstance>> {
-		let bindings = Self::components::<FieldRef>(registry, def_ids, body)?;
+		let bound = Self::bound_props(registry, def_ids, body)?;
 		Self::components::<Instance>(registry, def_ids, body)?
 			.into_iter()
 			.map(|(key, instance)| {
-				let prefix = format!("{key}/@");
 				BodyInstance {
 					document: instance.document.resolve(path)?,
 					props: instance.props,
-					bound: bindings
-						.iter()
-						.filter(|(binding, _)| {
-							binding.as_str().starts_with(&prefix)
-						})
-						.map(|(_, field)| field.field_path.clone())
-						.collect(),
+					bound: bound.get(&key).cloned().unwrap_or_default(),
 					key,
 				}
 				.xok()
 			})
 			.collect()
+	}
+
+	/// The paths of the props a binding fills, by the instance it fills them
+	/// at: each binding entity is keyed as an attribute of its instance, its
+	/// [`FieldRef`] the path it writes.
+	pub fn bound_props(
+		registry: &TypeRegistry,
+		def_ids: &DefIds,
+		body: &SceneBody,
+	) -> Result<HashMap<EntityKey, Vec<FieldPath>>> {
+		let mut bound = HashMap::<EntityKey, Vec<FieldPath>>::default();
+		for (key, field) in
+			Self::components::<FieldRef>(registry, def_ids, body)?
+		{
+			if let Some((site, _)) = key.as_attribute() {
+				bound.entry(site).or_default().push(field.field_path);
+			}
+		}
+		bound.xok()
 	}
 
 	/// The frontmatter of `record`, each component with [`Frontmatter`] type

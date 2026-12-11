@@ -391,7 +391,7 @@ mod test {
 	use beet_scene::prelude::*;
 
 	/// A card taking a title, a mode and a count.
-	const CARD: &str = r##"<StringField name="title" description="The heading"/><StringField name="mode" default="auto"/><U32Field name="count" default={1}/><SchemaField name="accent" schema="org.beet.core#color" default="#000000"/><h2>{@prop:title}</h2><i>{@prop:mode}</i><b>{@prop:count}</b>"##;
+	const CARD: &str = r##"<StringField name="title" description="The heading"/><StringField name="mode" default="auto"/><U32Field name="count" default={1}/><SchemaField name="accent" schema="org.beet.core#color" default="#000000"/><h2>{$prop:title}</h2><i>{$prop:mode}</i><b>{$prop:count}</b>"##;
 
 	/// A runtime serving `card`, the card instanced per request under
 	/// `adapter`, its router `strict` where asked.
@@ -553,7 +553,7 @@ mod test {
 	async fn a_scalar_root_reads_its_key() {
 		let mut world = (AsyncPlugin, RouterPlugin).into_world();
 		let root = test_package::load_files(&mut world, &[
-			("Count.bsx", r#"<U32Field default={1}/><b>{@prop}</b>"#),
+			("Count.bsx", r#"<U32Field default={1}/><b>{$prop}</b>"#),
 			(
 				"main.bsx",
 				r#"<Router><Route path="count" {PrefabPage}><template><Instance document="./Count" props={2} {RequestProps{key:"count"}}/></template></Route></Router>"#,
@@ -760,7 +760,7 @@ mod test {
 	async fn refuses_two_instances_reading_one_param_apart() {
 		refused(&[
 			("Card.bsx", CARD),
-			("Count.bsx", r#"<U32Field name="title"/><b>{@prop:title}</b>"#),
+			("Count.bsx", r#"<U32Field name="title"/><b>{$prop:title}</b>"#),
 			(
 				"page.bsx",
 				r#"<Instance document="./Card" props={{title:"Hi"}} {RequestProps}/><Instance document="./Count" props={{title:2}} {RequestProps}/>"#,

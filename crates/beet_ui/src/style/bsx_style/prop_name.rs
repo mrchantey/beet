@@ -12,7 +12,7 @@
 //! - [`design_token_map`]: a Material design token name, a color role
 //!   (`Primary`), a typography ref (`TypefaceMono`) or a shape (`ShapeMedium`),
 //!   -> its token, for the
-//!   `@token:Name` token-to-token binding form.
+//!   `$token:Name` token-to-token binding form.
 use crate::prelude::*;
 use crate::style::common_props::*;
 // disambiguate the common_props tokens from bevy's same-named `FontSize` /
@@ -76,7 +76,7 @@ where
 	V: FromReflect + Typed + Serialize,
 {
 	// the value types are self-describing, so nested-type lookups never hit the
-	// (empty) registry; `$name` entity refs are meaningless in a rule value.
+	// (empty) registry; `$entity:name` entity refs are meaningless in a rule value.
 	let registry = TypeRegistry::empty();
 	let reflected = LiteralReflect::resolve(
 		literal,
@@ -176,7 +176,7 @@ impl PropResolver {
 	}
 }
 /// Maps a Material design token name to its token, the target of a `<Rule>`
-/// `@token:Name` binding: a color role (`Primary`, `OnSurface`), a typography
+/// `$token:Name` binding: a color role (`Primary`, `OnSurface`), a typography
 /// ref (`TypefaceMono`, `FontSizeLabelMedium`, `WeightBold`) or a shape
 /// (`ShapeMedium`). The names match the token idents of
 /// [`material::colors`](crate::style::material::colors),

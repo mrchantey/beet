@@ -1,9 +1,30 @@
 use crate::prelude::*;
 use crate::svg::Scanner;
+use bevy::math::StableInterpolate;
 
-/// The commands of a path's `d`, each made absolute.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PathData(Vec<PathCommand>);
+/// The commands of a path's `d`, each made absolute, so two paths drawn with
+/// the same commands morph coordinate by coordinate.
+///
+/// ```
+/// # use beet_vector::prelude::*;
+/// # use beet_core::prelude::*;
+/// # use bevy::math::StableInterpolate;
+/// let path = |text| PathData::parse(text).unwrap();
+/// path("m0 0 l10 0")
+/// 	.interpolate_stable(&path("M0 10L10 10"), 0.5)
+/// 	.to_string()
+/// 	.xpect_eq("M0 5L10 5");
+/// // unlike commands step, the second from the start
+/// path("M0 0L1 1")
+/// 	.interpolate_stable(&path("M0 0H1"), 0.1)
+/// 	.to_string()
+/// 	.xpect_eq("M0 0H1");
+/// ```
+#[derive(Debug, Default, Clone, PartialEq, Reflect)]
+#[reflect(opaque)]
+#[reflect(Debug, Default, Clone, PartialEq, Interpolate)]
+#[cfg_attr(feature = "serde", reflect(Serialize, Deserialize))]
+pub struct PathData(Vec<PathCommand>);
 
 /// One command of a path, its letter upper case and its coordinates absolute.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,9 +34,68 @@ struct PathCommand {
 }
 
 impl PathData {
+	/// The path `text` draws, nothing where it is empty.
+	///
+	/// # Errors
+	/// Errors naming `text` where it is no path data.
+	pub fn parse(text: &str) -> Result<Self> {
+		match text.trim() {
+			"" => Ok(Self::default()),
+			text => Self::read(text).ok_or_else(|| {
+				bevyhow!("`{text}` is no path data, ie `M0 0L1 1Z`")
+			}),
+		}
+	}
+
+	/// A closed path through `points`, each corner cut by a quadratic curve
+	/// of up to `radius`, never past half either edge it joins. A `radius` of
+	/// zero leaves the corners sharp.
+	///
+	/// ```
+	/// # use beet_vector::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// let square = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+	/// PathData::rounded_polygon(&square, 0.)
+	/// 	.to_string()
+	/// 	.xpect_eq("M0 0L1 0L1 1L0 1Z");
+	/// PathData::rounded_polygon(&square[..3], 0.25)
+	/// 	.to_string()
+	/// 	.xpect_eq("M0.17677669 0.17677669Q0 0 0.25 0L0.75 0Q1 0 1 0.25L1 0.75Q1 1 0.8232233 0.8232233Z");
+	/// ```
+	pub fn rounded_polygon(points: &[Vec2], radius: f32) -> Self {
+		let count = points.len();
+		let mut commands = Vec::new();
+		for (index, point) in points.iter().copied().enumerate() {
+			let previous = points[(index + count - 1) % count];
+			let next = points[(index + 1) % count];
+			let cut = radius
+				.min(point.distance(previous) / 2.)
+				.min(point.distance(next) / 2.);
+			let toward =
+				|other: Vec2| point + (other - point).normalize() * cut;
+			let letter = if index == 0 { 'M' } else { 'L' };
+			match cut > 0. {
+				true => {
+					let (start, end) = (toward(previous), toward(next));
+					commands.push(PathCommand::new(letter, [start.x, start.y]));
+					commands.push(PathCommand::new('Q', [
+						point.x, point.y, end.x, end.y,
+					]));
+				}
+				false => {
+					commands.push(PathCommand::new(letter, [point.x, point.y]))
+				}
+			}
+		}
+		if !commands.is_empty() {
+			commands.push(PathCommand::new('Z', []));
+		}
+		Self(commands)
+	}
+
 	/// The path `text` draws, `None` where it is no path data. An implied
 	/// command is written out, ie the line after a move's second point.
-	pub fn read(text: &str) -> Option<Self> {
+	pub(crate) fn read(text: &str) -> Option<Self> {
 		if !text.starts_with(['M', 'm']) {
 			return None;
 		}
@@ -78,7 +158,7 @@ impl PathData {
 
 	/// The path at `share` of the way to `other`, coordinate by coordinate,
 	/// `None` where their commands or their arcs' flags differ.
-	pub fn interpolate(&self, other: &Self, share: f32) -> Option<Self> {
+	pub(crate) fn interpolate(&self, other: &Self, share: f32) -> Option<Self> {
 		(self.0.len() == other.0.len()).then_some(())?;
 		self.0
 			.iter()
@@ -89,7 +169,44 @@ impl PathData {
 	}
 }
 
+/// Coordinate by coordinate where both draw the same commands, else a step,
+/// the second from the start.
+impl StableInterpolate for PathData {
+	fn interpolate_stable(&self, other: &Self, share: f32) -> Self {
+		self.interpolate(other, share)
+			.unwrap_or_else(|| other.clone())
+	}
+}
+
+/// The path text, which [`PathData::parse`] reads back.
+#[cfg(feature = "serde")]
+impl serde::Serialize for PathData {
+	fn serialize<S: serde::Serializer>(
+		&self,
+		serializer: S,
+	) -> Result<S::Ok, S::Error> {
+		serializer.collect_str(self)
+	}
+}
+
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for PathData {
+	fn deserialize<D: serde::Deserializer<'de>>(
+		deserializer: D,
+	) -> Result<Self, D::Error> {
+		let text = <SmolStr as serde::Deserialize>::deserialize(deserializer)?;
+		Self::parse(&text).map_err(serde::de::Error::custom)
+	}
+}
+
 impl PathCommand {
+	fn new(letter: char, arguments: impl Into<Vec<f32>>) -> Self {
+		Self {
+			letter,
+			arguments: arguments.into(),
+		}
+	}
+
 	/// How many numbers each `letter` takes, `None` for no command.
 	fn argument_count(letter: char) -> Option<usize> {
 		match letter {
@@ -160,7 +277,6 @@ impl core::fmt::Display for PathData {
 #[cfg(test)]
 mod test {
 	use crate::prelude::*;
-	use crate::svg::PathData;
 
 	fn absolute(text: &str) -> String {
 		PathData::read(text).unwrap().to_string()
@@ -183,6 +299,15 @@ mod test {
 		] {
 			absolute(text).xpect_eq(expected);
 		}
+	}
+
+	#[beet_core::test]
+	fn parses_an_empty_path() {
+		PathData::parse(" ").unwrap().xpect_eq(PathData::default());
+		PathData::parse("L1 2")
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("L1 2");
 	}
 
 	#[beet_core::test]

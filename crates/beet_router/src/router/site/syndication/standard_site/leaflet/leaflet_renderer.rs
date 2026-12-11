@@ -41,7 +41,7 @@ struct LeafletQuery<'w, 's> {
 	elements: Query<'w, 's, &'static Element>,
 	values: Query<'w, 's, &'static Value, Without<Element>>,
 	tree: RenderTreeQuery<'w, 's>,
-	attributes: AttributeQuery<'w, 's>,
+	views: ElementQuery<'w, 's>,
 	inline_blobs: Query<'w, 's, &'static InlineBlob>,
 	metas: Query<'w, 's, &'static DocMeta>,
 	unknowns: Query<'w, 's, &'static UnknownLexicon>,
@@ -531,13 +531,9 @@ impl LeafletQuery<'_, '_> {
 		entity: Entity,
 	) -> Result<LeafletBlock> {
 		let alt = self.attribute(entity, "alt").filter(|alt| !alt.is_empty());
-		let source = self
-			.attributes
-			.all(entity)
-			.into_iter()
-			.find(|(_, key, _)| key.as_str() == "src");
-		let blob = source.and_then(|(attribute, _, _)| {
-			self.inline_blobs.get(attribute).ok()
+		let blob = self.views.get(entity).ok().and_then(|view| {
+			let src = view.attribute("src")?;
+			self.inline_blobs.get(src.entity).ok()
 		});
 		if let Some(blob) = blob {
 			match imagesize::blob_size(&blob.bytes) {
@@ -565,10 +561,8 @@ impl LeafletQuery<'_, '_> {
 			Some(blob) => Uri::parse(&blob.link.to_string())?,
 			None => self.absolute(
 				request,
-				&source
-					.and_then(|(_, _, value)| {
-						value.as_str().ok().map(str::to_string)
-					})
+				&self
+					.attribute(entity, "src")
 					.ok_or_else(|| bevyhow!("an `img` with no `src`"))?,
 			)?,
 		};
@@ -699,11 +693,14 @@ impl LeafletQuery<'_, '_> {
 
 	/// The value of `key` on the element at `entity`, as text.
 	fn attribute(&self, entity: Entity, key: &str) -> Option<String> {
-		self.attributes
-			.all(entity)
-			.into_iter()
-			.find(|(_, attribute, _)| attribute.as_str() == key)
-			.and_then(|(_, _, value)| value.as_str().ok().map(str::to_string))
+		self.views
+			.get(entity)
+			.ok()?
+			.attribute(key)?
+			.value
+			.as_str()
+			.ok()
+			.map(str::to_string)
 	}
 
 	/// Whether `entity` is an element tagged `tag`.

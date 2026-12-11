@@ -108,24 +108,6 @@ pub(super) fn node_of(world: &World, entity: Entity) -> web_sys::Node {
 		.clone()
 }
 
-/// The entity of `element`'s attribute named `key`.
-pub(super) fn attribute_of(
-	world: &World,
-	element: Entity,
-	key: &str,
-) -> Entity {
-	world
-		.get::<Attributes>(element)
-		.into_iter()
-		.flat_map(|attributes| attributes.iter())
-		.find(|attribute| {
-			world
-				.get::<Attribute>(*attribute)
-				.is_some_and(|attribute| attribute.as_str() == key)
-		})
-		.unwrap_or_else(|| panic!("no `{key}` attribute"))
-}
-
 /// A bubbling `name` event that may be cancelled, so a test can see what the
 /// input path prevented.
 pub(super) fn bubbling(name: &str) -> web_sys::Event {

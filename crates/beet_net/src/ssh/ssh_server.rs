@@ -356,7 +356,7 @@ impl SshHostKey {
 /// The secret an ssh server reads its [`SshHostKey`] from: the source half of
 /// the [`SshHostKeyConsumers`] relationship, on the server's entity,
 /// targeting a declaration that lands a [`StoredSecret`]. Authored as
-/// `{SshHostKeyRef($ssh_host_key)}` beside a `<SecretBlock
+/// `{SshHostKeyRef($entity:ssh_host_key)}` beside a `<SecretBlock
 /// bx:ref="ssh_host_key" ../>`, so a local launch reads the record its
 /// `secrets.toml` loads and a deployed box reads its stack's secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]

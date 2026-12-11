@@ -113,7 +113,7 @@ fn rust_template_forwards_attributes() {
 		.xpect_contains("label=");
 }
 
-// ---- reflect-field binding: <MyComponent value=@doc:path> --------------------
+// ---- reflect-field binding: <MyComponent value=$doc:path> --------------------
 
 #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
 #[reflect(Component, Default)]
@@ -129,8 +129,8 @@ fn component_field_binds_document() {
 		.write()
 		.register::<Dial>();
 	let doc = world.spawn(Document::new(value!({ "level": 9i64 }))).id();
-	// `<Dial value=@doc:level>` binds document `level` to `Dial.value`, both ways.
-	let bytes = MediaBytes::new_bsx("<Dial value=@doc:level/>");
+	// `<Dial value=$doc:level>` binds document `level` to `Dial.value`, both ways.
+	let bytes = MediaBytes::new_bsx("<Dial value=$doc:level/>");
 	let root = {
 		let mut entity = world.spawn(ChildOf(doc));
 		ParseContext::new(&mut entity, &bytes).parse().unwrap();

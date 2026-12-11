@@ -1,7 +1,9 @@
 use crate::prelude::*;
-use beet_core::prelude::*;
 use bevy::ecs::query::QueryEntityError;
+use bevy::ecs::system::SystemParam;
 
+/// Reads an element whole as an [`ElementView`], its attributes by name:
+/// `elements.get(entity)?.attribute("fill")`. [`ElementQueryMut`] writes them.
 #[derive(SystemParam)]
 pub struct ElementQuery<'w, 's> {
 	elements: Query<
@@ -69,18 +71,20 @@ impl ElementQuery<'_, '_> {
 
 	/// A form control's own [`Value`] with something in it (see
 	/// [`ElementView::value`]): the one rule for which element values are
-	/// content, shared with the charcell queries through [`is_value_element`].
+	/// content, [`Element::displays_value`].
 	fn control_value(
 		&self,
 		entity: Entity,
 		element: &Element,
 	) -> Option<&Value> {
-		is_value_element(element.tag())
+		element
+			.displays_value()
 			.then(|| self.control_values.get(entity).ok())
 			.flatten()
 			.filter(|value| !value.is_null())
 	}
 
+	/// Every element.
 	pub fn iter(&self) -> impl Iterator<Item = ElementView<'_>> {
 		self.elements.iter().map(
 			|(entity, element, attrs, state, classes, children)| {
@@ -95,6 +99,7 @@ impl ElementQuery<'_, '_> {
 		)
 	}
 
+	/// The element `entity`, an error for an entity with no [`Element`].
 	pub fn get(
 		&self,
 		entity: Entity,
@@ -111,6 +116,8 @@ impl ElementQuery<'_, '_> {
 			},
 		)
 	}
+	/// The element `entity`, or its nearest [`ChildOf`] ancestor that is
+	/// one.
 	pub fn get_in_ancestors(
 		&self,
 		entity: Entity,
@@ -124,6 +131,7 @@ impl ElementQuery<'_, '_> {
 		}
 	}
 
+	/// The element `entity` as the typed view `T`.
 	pub fn get_as<'a, T>(&'a self, entity: Entity) -> Result<T>
 	where
 		T: TypedElementView<'a>,
@@ -183,7 +191,7 @@ impl ElementQuery<'_, '_> {
 mod tests {
 	use super::*;
 
-	#[beet_core::test]
+	#[crate::test]
 	fn get_collects_class_attributes() {
 		let mut world = World::new();
 		let entity = world
@@ -213,7 +221,7 @@ mod tests {
 		});
 	}
 
-	#[beet_core::test]
+	#[crate::test]
 	fn iter_preserves_class_attributes() {
 		let mut world = World::new();
 		let entity = world

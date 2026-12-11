@@ -127,7 +127,7 @@
 //!   `runtime-key`, `env` `BEET_RUNTIME_KEY`), once under the package's
 //!   `<Stack>` and outside every `bx:cfg`, is resolved by every consumer of
 //!   the package, as its package tables are; a consumer names another by
-//!   relation (`{RuntimeKeyRef($key)}`), and two with no relation is an
+//!   relation (`{RuntimeKeyRef($entity:key)}`), and two with no relation is an
 //!   error naming both. An http `TableWireTransport` signs by construction
 //!   and `<ServeTables/>` carries `RequireRuntimeKey`, so nothing between
 //!   them handles a key.

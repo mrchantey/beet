@@ -308,7 +308,7 @@ pub(crate) fn related<'a, T: Component>(
 	let Some(target) = target else {
 		bevybail!(
 			"'{label}' declares no `{relation}`: relate it to the declaration \
-			 entity, ie `{{{relation}($name)}}`"
+			 entity, ie `{{{relation}($entity:name)}}`"
 		);
 	};
 	// in the consumer's scope = both resolve the same scope root

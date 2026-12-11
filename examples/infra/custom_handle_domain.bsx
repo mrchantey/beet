@@ -112,7 +112,7 @@ so it can be authored wherever the zone's owner is.
 		<!-- the standard IaC verbs (deploy / destroy / validate / plan / ... ),
 		     resolving this <Stack> by ancestry and running the two groups
 		     above. -->
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 
 		<!-- 💡 the whole declaration. One TXT record per account, at
 		     `_atproto.<handle>`, holding `did=<did>`.
@@ -131,7 +131,7 @@ so it can be authored wherever the zone's owner is.
 		     above passes `--stage=prod`. The records land in the
 		     `CloudflareZone` declared on the stack. -->
 		<AtprotoHandleBlock domain="example.com" dns_stage="prod"
-			accounts={[$org, $alice]}/>
+			accounts={[$entity:org, $entity:alice]}/>
 
 		<!-- the probe on its own: cheap, read-only and the honest answer to "is
 		     the handle still wired up", which nothing about a converged record

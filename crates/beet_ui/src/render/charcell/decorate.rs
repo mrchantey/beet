@@ -172,8 +172,7 @@ pub(crate) fn apply_disclosure(
 	mut commands: Commands,
 	elements: Query<(Entity, &Element)>,
 	class_q: Query<&Classes>,
-	attributes: Query<&Attributes>,
-	attr_keys: Query<&Attribute>,
+	attributes: ElementQuery,
 	children: Query<&Children>,
 	mut layouts: Query<&mut LayoutStyle>,
 ) {
@@ -184,7 +183,10 @@ pub(crate) fn apply_disclosure(
 		let is_sidebar = class_q.get(details).is_ok_and(|class_set| {
 			class_set.contains_name(&classes::SIDEBAR_GROUP)
 		});
-		let open = has_open_attr(details, &attributes, &attr_keys);
+		// its presence, like HTML
+		let open = attributes
+			.get(details)
+			.is_ok_and(|details| details.attribute("open").is_some());
 		let Ok(kids) = children.get(details) else {
 			continue;
 		};
@@ -208,33 +210,20 @@ pub(crate) fn apply_disclosure(
 	}
 }
 
-/// Whether `entity` carries an `open` attribute (its presence, like HTML).
-fn has_open_attr(
-	entity: Entity,
-	attributes: &Query<&Attributes>,
-	attr_keys: &Query<&Attribute>,
-) -> bool {
-	attr_entity(attributes, attr_keys, entity, "open").is_some()
-}
-
 /// Observer: clicking a `<summary>` toggles its `<details>` open/closed, the
 /// terminal stand-in for the web's native disclosure (which the charcell target
 /// has no built-in toggle for).
 ///
 /// A click that travelled through an `<a>` inside the summary is a link
 /// activation (a sidebar branch route) and navigates instead, so only the caret
-/// or a plain-summary click toggles. Toggling dirties the group's
-/// [`ElementStateMap`] so the cascade re-resolves the subtree, restoring the
-/// collapsed body's display when it reopens.
+/// or a plain-summary click toggles. The cascade re-resolves the subtree,
+/// restoring the collapsed body's display when it reopens.
 #[cfg(feature = "tui")]
 pub(crate) fn toggle_details_on_click(
 	ev: On<crate::prelude::PointerUp>,
 	elements: Query<(Entity, &Element)>,
 	parents: Query<&ChildOf>,
-	attributes: Query<&Attributes>,
-	attr_keys: Query<&Attribute>,
-	mut states: Query<&mut ElementStateMap>,
-	mut commands: Commands,
+	mut attributes: ElementQueryMut,
 ) {
 	let summary = ev.event_target();
 	if !elements
@@ -255,22 +244,8 @@ pub(crate) fn toggle_details_on_click(
 	let Some(details) = nearest_details(summary, &elements, &parents) else {
 		return;
 	};
-	// toggle the `open` attribute (presence = open)
-	match attr_entity(&attributes, &attr_keys, details, "open") {
-		Some(attr) => commands.entity(attr).despawn(),
-		None => {
-			commands.spawn((
-				AttributeOf::new(details),
-				Attribute::new("open"),
-				Value::Bool(true),
-			));
-		}
-	}
-	// dirty the cascade so the collapsed body re-resolves its display on reopen.
-	if let Ok(mut map) = states.get_mut(details) {
-		map.set_changed();
-	} else {
-		commands.entity(details).insert(ElementStateMap::default());
+	if let Ok(mut details) = attributes.get_mut(details) {
+		details.toggle_attribute("open");
 	}
 }
 

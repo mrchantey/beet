@@ -194,7 +194,7 @@ judge or delete.
 			<ServerIslands/>
 			<!-- the blog as a standard.site publication; its served half reads
 			     the index `social/publish` writes -->
-			<StandardSitePub bx:ref="blog" {AccountRef($beetmania)} path="blog"
+			<StandardSitePub bx:ref="blog" {AccountRef($entity:beetmania)} path="blog"
 				name="The Beetmania Almanac" description="News, harvests and the odd experiment from the Beetmania patch."/>
 			<SocialCards font="assets/fonts/FiraSans-Bold.ttf"/>
 			<!-- the confidential client both accounts sign in through: its
@@ -253,7 +253,7 @@ judge or delete.
 			<StackTeardown/>
 			<TofuDestroy/>
 		</Group>
-		<DeployRoutes deploy={$beetmania_up} destroy={$beetmania_down}/>
+		<DeployRoutes deploy={$entity:beetmania_up} destroy={$entity:beetmania_down}/>
 		<!-- a release of what changed: the deploy without its storage layer,
 		     the apply moving the function's environment onto it. Before the
 		     purge, since purging while the old environments serve re-caches
@@ -283,13 +283,13 @@ judge or delete.
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$social_up} destroy={$social_down}/>
-			<AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$beetmania, $beetlover]}/>
+			<DeployRoutes deploy={$entity:social_up} destroy={$entity:social_down}/>
+			<AtprotoHandleBlock domain="beet.org" dns_stage="prod" accounts={[$entity:beetmania, $entity:beetlover]}/>
 			<!-- beet's lexicons rehearsed as `org.beet.beetmania.*`, the
 			     publisher named by `_lexicon.beetmania.beet.org` and, for the
 			     space type, `_lexicon.space.beetmania.beet.org` -->
-			<AtprotoLexiconBlock domain="beetmania.beet.org" dns_stage="prod" account={$beetmania}/>
-			<Route path="publish" {(ExchangeSequence, PublicationRef($blog))}>
+			<AtprotoLexiconBlock domain="beetmania.beet.org" dns_stage="prod" account={$entity:beetmania}/>
+			<Route path="publish" {(ExchangeSequence, PublicationRef($entity:blog))}>
 				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
 				<StandardSiteAnnounce/>
@@ -298,7 +298,7 @@ judge or delete.
 			<Route path="probe" {ExchangeSequence}>
 				<AtprotoHandleProbe/>
 				<AtprotoLexiconProbe/>
-				<StandardSiteProbe {PublicationRef($blog)}/>
+				<StandardSiteProbe {PublicationRef($entity:blog)}/>
 			</Route>
 		</Stack>
 	</Route>

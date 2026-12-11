@@ -23,7 +23,7 @@ pub(super) struct CompiledDocument {
 	pub record: EntityBodyRecord,
 	/// Every [`Instance`] the document makes, for the props check.
 	pub instances: Vec<BodyInstance>,
-	/// Every `@prop` read outside a `<template>`, whose rows read their item,
+	/// Every `$prop` read outside a `<template>`, whose rows read their item,
 	/// by the key of the entity reading it, for the check that the document
 	/// declares what its body reads.
 	pub reads: Vec<(EntityKey, FieldPath)>,
@@ -347,9 +347,9 @@ impl CompiledDocument {
 		if !imports.0.is_empty() {
 			record.insert(&imports)?;
 		}
+		let mut bound = SceneMetaHoist::bound_props(&registry, def_ids, &body)?;
 		for instance in instances.iter_mut() {
-			instance.bound =
-				Self::bound(&registry, def_ids, &body, &instance.key)?;
+			instance.bound = bound.remove(&instance.key).unwrap_or_default();
 		}
 		let reads = Self::reads(&registry, def_ids, &body)?;
 		let field_documents = SceneMetaHoist::components::<DocumentField>(
@@ -440,24 +440,7 @@ impl CompiledDocument {
 		}
 	}
 
-	/// The paths of the props a binding fills at the instance `site`: each
-	/// binding entity related to it, by the field its [`FieldRef`] writes.
-	fn bound(
-		registry: &TypeRegistry,
-		def_ids: &DefIds,
-		body: &SceneBody,
-		site: &EntityKey,
-	) -> Result<Vec<FieldPath>> {
-		let prefix = format!("{site}/@");
-		SceneMetaHoist::components::<FieldRef>(registry, def_ids, body)?
-			.into_iter()
-			.filter(|(key, _)| key.as_str().starts_with(&prefix))
-			.map(|(_, field)| field.field_path)
-			.collect::<Vec<_>>()
-			.xok()
-	}
-
-	/// Every `@prop` read of `body` outside a `<template>`, by the key of the
+	/// Every `$prop` read of `body` outside a `<template>`, by the key of the
 	/// entity reading it.
 	fn reads(
 		registry: &TypeRegistry,

@@ -35,8 +35,8 @@ starts no behavior and draws no composer.
 			<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("templates/HeldChat.bsx")})}>
 				<template>
 					<Thread bx:ref="chat" {PageWindow}/>
-					<ThreadView {OfThread($chat)}/>
-					<CreatePostForm {OfThread($chat)}/>
+					<ThreadView {OfThread($entity:chat)}/>
+					<CreatePostForm {OfThread($entity:chat)}/>
 				</template>
 			</Route>
 		</FsStore>

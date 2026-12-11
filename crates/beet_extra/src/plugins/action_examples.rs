@@ -212,7 +212,7 @@ struct RandomScore;
 // ── state_machine ────────────────────────────────────────────
 
 /// The next entity a [`StateAction`] jumps to, set in markup with an entity
-/// reference: `{GoTo($next)}`. Held apart from the action so a terminal state
+/// reference: `{GoTo($entity:next)}`. Held apart from the action so a terminal state
 /// simply omits it. The target is required: an authored `<GoTo/>` with no entity
 /// is rejected by the BSX loader.
 #[derive(Debug, Clone, Component, Reflect, MapEntities)]

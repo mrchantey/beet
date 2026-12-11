@@ -276,7 +276,7 @@ mod test {
 			r#"<Stack {(CloudflareAccount("account"), CloudflareZone{domain:"example.org", id:"zone"})}>
 				<S3BucketBlock label="package" {PackageStoreBlock}/>
 				<SecretBlock bx:ref="ssh_host_key" label="ssh-host-key" env="BEET_SSH_HOST_KEY"/>
-				<LightsailBlock allow_ssh=true exec_route="serve" {ReadsSecrets([$ssh_host_key])}>
+				<LightsailBlock allow_ssh=true exec_route="serve" {ReadsSecrets([$entity:ssh_host_key])}>
 					<DnsRecord authority="example.org" proxied=true stage="prod"/>
 					<DnsRecord authority="dev.example.org" proxied=true stage="dev"/>
 				</LightsailBlock>
@@ -549,7 +549,7 @@ mod test {
 				<Stack>
 					<DynamoTableBlock label="events" {PackageTableStore}>
 						<PartitionRouter>
-							<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+							<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 						</PartitionRouter>
 					</DynamoTableBlock>
 					<S3BucketBlock bx:ref="archive" label="archive" runtime_write=true object_versioning=true/>
@@ -558,7 +558,7 @@ mod test {
 					     document the site serves -->
 					<S3BucketBlock label="package" {PackageStoreBlock}/>
 					<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
-					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
+					<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
 				</Stack>
 			</Fragment>"#,
 		);
@@ -716,7 +716,7 @@ mod test {
 					r#"<Route path="site"><Stack>{open}
 						<Group bx:ref="up"><TofuApply layer="storage"/><TofuApply/></Group>
 						<Group bx:ref="down"><TofuDestroy/></Group>
-						<DeployRoutes deploy={{$up}} destroy={{$down}}/>
+						<DeployRoutes deploy={{$entity:up}} destroy={{$entity:down}}/>
 					{close}</Stack></Route>"#
 				),
 			);
@@ -757,12 +757,12 @@ mod test {
 					<S3BucketBlock bx:ref="assets" label="assets" public_read=true force_destroy=false/>
 					<Group bx:ref="deploy_up"><TofuApply/></Group>
 					<Group bx:ref="deploy_down"><StackTeardown/><TofuDestroy/></Group>
-					<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+					<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 					<Route path="push" {ExchangeSequence}>
-						<StoreSync src="fs:site/assets" dest={$assets}/>
+						<StoreSync src="fs:site/assets" dest={$entity:assets}/>
 					</Route>
 					<Route path="pull" {ExchangeSequence}>
-						<StoreSync src={$assets} dest="fs:site/assets" anonymous=true/>
+						<StoreSync src={$entity:assets} dest="fs:site/assets" anonymous=true/>
 					</Route>
 				</Stack>
 			</Route>"#,

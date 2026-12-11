@@ -5,7 +5,7 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// `<EipReverseRecord up={$attach_up} down={$attach_down}/>` — the box's reverse
+/// `<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>` — the box's reverse
 /// record, declared as a thing the stack HAS rather than as a step some verb
 /// does.
 ///

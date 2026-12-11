@@ -297,7 +297,7 @@ mod test {
 	const NOTES: &str = r#"<Route path="notes" {PrefabPage}>
 		<template>
 			<input bx:ref="draft" name="draft" type="text"/>
-			<p {(Probe, Points($draft))}>"each surface types into its own"</p>
+			<p {(Probe, Points($entity:draft))}>"each surface types into its own"</p>
 		</template>
 	</Route>"#;
 

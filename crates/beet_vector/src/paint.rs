@@ -66,6 +66,90 @@ impl Paint {
 		})
 	}
 
+	/// This paint with every variable replaced by the color `variable`
+	/// answers for its name, else by its fallback, and every mix of two
+	/// colors mixed, so a renderer reading no css can paint it. `None` where
+	/// a variable has neither.
+	///
+	/// ```
+	/// # use beet_vector::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// let leaf = |name: &str| (name == "--leaf").then(|| Srgba::hex("#006C4F").unwrap());
+	/// Paint::parse("color-mix(in srgb, var(--leaf), var(--root, #FFFFFF) 50%)")
+	/// 	.unwrap()
+	/// 	.resolve(&leaf)
+	/// 	.unwrap()
+	/// 	.to_string()
+	/// 	.xpect_eq("#80B6A7");
+	/// Paint::parse("var(--root)").unwrap().resolve(&leaf).xpect_none();
+	/// ```
+	pub fn resolve(
+		&self,
+		variable: &impl Fn(&str) -> Option<Srgba>,
+	) -> Option<Self> {
+		match self {
+			Self::None | Self::Color(_) => Some(self.clone()),
+			Self::Variable { name, fallback } => variable(name)
+				.map(Self::Color)
+				.or_else(|| fallback.as_ref()?.resolve(variable)),
+			Self::Mix { from, to, share } => from
+				.resolve(variable)?
+				.interpolate_stable(&to.resolve(variable)?, **share)
+				.xsome(),
+		}
+	}
+
+	/// `text` with each `var(..)` and `color-mix(..)` in it written as the
+	/// color it [resolves](Self::resolve) to, ie an svg drawn in variable
+	/// fills for a raster, which reads no css. One that resolves to nothing
+	/// is left as it is.
+	///
+	/// ```
+	/// # use beet_vector::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// let leaf = |name: &str| (name == "--leaf").then(|| Srgba::hex("#006C4F").unwrap());
+	/// Paint::resolve_text("fill:var(--leaf);stroke:var(--root)", &leaf)
+	/// 	.xpect_eq("fill:#006C4F;stroke:var(--root)");
+	/// ```
+	pub fn resolve_text(
+		text: &str,
+		variable: &impl Fn(&str) -> Option<Srgba>,
+	) -> String {
+		const OPENINGS: [&str; 2] = ["var(", "color-mix("];
+		let mut resolved = String::with_capacity(text.len());
+		let mut rest = text;
+		while let Some(at) = OPENINGS
+			.iter()
+			.filter_map(|opening| rest.find(opening))
+			.min()
+		{
+			resolved.push_str(&rest[..at]);
+			rest = &rest[at..];
+			// the paint runs to the bracket closing its first
+			let mut depth = 0usize;
+			let end = rest
+				.char_indices()
+				.find(|(_, ch)| {
+					match ch {
+						'(' => depth += 1,
+						')' => depth -= 1,
+						_ => {}
+					}
+					*ch == ')' && depth == 0
+				})
+				.map_or(rest.len(), |(index, _)| index + 1);
+			let written = &rest[..end];
+			match Self::read(written).and_then(|paint| paint.resolve(variable))
+			{
+				Some(paint) => resolved.push_str(&paint.to_string()),
+				None => resolved.push_str(written),
+			}
+			rest = &rest[end..];
+		}
+		resolved.push_str(rest);
+		resolved
+	}
+
 	/// The paint `text` writes, `None` where it writes none.
 	pub(crate) fn read(text: &str) -> Option<Self> {
 		if text == "none" {

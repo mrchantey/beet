@@ -27,7 +27,7 @@ Live run needs AWS credentials and `tofu`.
 			<StackTeardown/>
 			<TofuDestroy/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<Route path="run" {ExchangeSequence}>
 			<!-- written in place with no object versions, so the render demands the
 			     admission: the probe's one file is disposable by design -->

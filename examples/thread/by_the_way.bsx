@@ -25,8 +25,8 @@ answers it.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("AppShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($thread)}/>
-			<CreatePostForm {OfThread($thread)}/>
+			<ThreadView {OfThread($entity:thread)}/>
+			<CreatePostForm {OfThread($entity:thread)}/>
 		</Route>
 		<Route path="survey" {(ExchangeSequence, RouteDescription("Survey the beet field. Takes ten seconds, and an empty answer means every beet is healthy."))}>
 			<EndInDuration duration="10s" {OutcomeOverload}/>

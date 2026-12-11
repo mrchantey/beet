@@ -11,9 +11,9 @@ use beet_core::prelude::*;
 /// of the [`ThreadItems`] relationship.
 ///
 /// Spawn it directly beside the view/composer marker so the relationship machinery
-/// remaps its `$thread` reference (deriving it from a still-placeholder field at
+/// remaps its `$entity:thread` reference (deriving it from a still-placeholder field at
 /// `on_add` would capture the placeholder):
-/// `<ThreadView {OfThread($thread)}/>`. `allow_self_referential` so an item
+/// `<ThreadView {OfThread($entity:thread)}/>`. `allow_self_referential` so an item
 /// co-located with its `Thread` on one entity still links.
 #[derive(Debug, Clone, PartialEq, Eq, Reflect, Component)]
 #[reflect(Component)]

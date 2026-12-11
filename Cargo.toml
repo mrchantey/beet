@@ -540,8 +540,9 @@ quickjs = ["scripting", "beet_action/quickjs","beet_router?/quickjs","beet_ui?/q
 # turning on `ui` also lights up beet_thread's chat UI (`ThreadView`,
 # `CreatePostForm`, `ThreadUiPlugin`) when `thread` is present. `net` because
 # every render answers a request (`RequestParts`), which beet_ui always depends
-# on.
-ui = ["dep:beet_ui", "net", "beet_thread?/ui"]
+# on. `vector` because a page draws with typed shapes, which beet_ui already
+# compiles for its eases.
+ui = ["dep:beet_ui", "net", "vector", "beet_thread?/ui"]
 # The `beet_ui` function-component widget set (Header, Button, Sidebar, Table)
 # and the `rsx!`/`#[template]` lowering runtime. std-only, so it stays opt-in.
 template = ["ui", "beet_ui?/template"]
@@ -595,8 +596,9 @@ cuda = ["ml", "beet_ml/cuda"]
 # 💡 Server
 
 spatial = ["action", "dep:beet_spatial"]
-# Eases and timelines (beet_vector): an ease as bezier pieces, values changing
-# over time, what it animates registered by `BeetPlugins`.
+# Typed shapes, eases and timelines (beet_vector): shapes as svg elements, an
+# ease as bezier pieces, values changing over time, the shapes and what they
+# animate registered by `BeetPlugins`.
 vector = ["dep:beet_vector", "beet_vector/serde"]
 # Audio and video devices and the processing between a device and a wire
 # (beet_av), with its actions, registered by `BeetPlugins`.

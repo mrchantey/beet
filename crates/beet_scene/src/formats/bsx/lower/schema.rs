@@ -137,7 +137,7 @@ fn props_value(el: &BsxElement) -> Value {
 }
 
 /// The props a tag supplied that carry no inline value to verify, ie an entity
-/// ref (`deploy={$up}`).
+/// ref (`deploy={$entity:up}`).
 ///
 /// They ARE supplied, and the reflect patch resolves each through its own
 /// machinery, so validation must treat them as settled rather than as absent.

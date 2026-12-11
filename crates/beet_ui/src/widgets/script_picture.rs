@@ -304,9 +304,14 @@ impl ScriptPicture {
 		let Some(draws) = world.get::<PictureDraws>(entity) else {
 			return;
 		};
+		// each picture a fresh `src`, so its insert observers see every draw
 		let src = draws.image.and_then(|image| {
-			world.with_state::<AttributeQuery, _>(|attributes| {
-				attributes.find(image, "src").map(|(src, _)| src)
+			world.with_state::<ElementQuery, _>(|elements| {
+				elements
+					.get(image)
+					.ok()?
+					.attribute("src")
+					.map(|src| src.entity)
 			})
 		});
 		match src {
@@ -482,12 +487,10 @@ mod test {
 			let image =
 				self.world.get::<PictureDraws>(self.picture).unwrap().image;
 			let src =
-				self.world.with_state::<AttributeQuery, _>(|attributes| {
-					attributes
-						.find(image.unwrap(), "src")
-						.map(|(_, value)| value.to_string())
-						.unwrap()
-				});
+				ElementWorldMut::new(self.world.entity_mut(image.unwrap()))
+					.attribute("src")
+					.unwrap()
+					.to_string();
 			let bytes = Url::coerce(&src).media_bytes().unwrap();
 			bytes.media_type().xpect_eq(MediaType::Svg);
 			String::from_utf8(bytes.bytes().to_vec()).unwrap()

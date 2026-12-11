@@ -17,8 +17,8 @@ use bevy::ecs::world::DeferredWorld;
 /// <Route path="coach/:claim" {(PrefabPage, MountThreadStore{path:"coach/{claim}"}, HoldThread{source:Document("templates/CoachSitting.bsx")})}>
 ///     <template>
 ///         <Thread bx:ref="sitting" {PageWindow}/>
-///         <ThreadView {OfThread($sitting)}/>
-///         <CreatePostForm {OfThread($sitting)}/>
+///         <ThreadView {OfThread($entity:sitting)}/>
+///         <CreatePostForm {OfThread($entity:sitting)}/>
 ///     </template>
 /// </Route>
 /// ```
@@ -310,7 +310,7 @@ pub(crate) mod page_test {
 	const WINDOW: &str = r#"
 <Fragment>
 	<Thread bx:ref="window" {PageWindow}><CreateActor name="Ann" kind="User"/></Thread>
-	<ThreadView {OfThread($window)}/>
+	<ThreadView {OfThread($entity:window)}/>
 </Fragment>
 "#;
 
@@ -349,9 +349,9 @@ pub(crate) mod page_test {
 			r#"<Route path="{path}" {{(PrefabPage{mount}{spread})}}>
 	<template>
 		{window}
-		<ThreadView {{OfThread($window)}}/>
+		<ThreadView {{OfThread($entity:window)}}/>
 		{voice}
-		<CreatePostForm {{OfThread($window)}}/>
+		<CreatePostForm {{OfThread($entity:window)}}/>
 	</template>
 </Route>"#
 		)
@@ -791,8 +791,8 @@ mod test {
 			r#"<Route path="chat/:topic" {(PrefabPage, MountThreadStore{path:"held_chat/{topic}"}, HoldThread{source:Document("HeldChat.bsx"), until:Unattended("0s")})}>
 				<template>
 					<Thread bx:ref="chat" {PageWindow}/>
-					<ThreadView {OfThread($chat)}/>
-					<CreatePostForm {OfThread($chat)}/>
+					<ThreadView {OfThread($entity:chat)}/>
+					<CreatePostForm {OfThread($entity:chat)}/>
 				</template>
 			</Route>"#,
 		)

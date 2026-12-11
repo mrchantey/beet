@@ -36,6 +36,6 @@ fmt_toolchain=$(sed -nE "s/^fmt-toolchain := '(.*)'/\1/p" "$BEET/justfile")
 
 Then:
 
-1. Add `$package` to the repo list and the `DOWNSTREAM` array in `downstream-sync/SKILL.md` and run that skill: it fills the `AGENTS.md` block, links `CLAUDE.md`, copies `rustfmt.toml` and the `LICENSE-MIT.txt`/`LICENSE-APACHE.txt` pair.
-2. Verify from `$package`: `just test` passes (the harness runs with no cases) and `just cli --help` lists the entry's routes.
+1. Add `$entity:package` to the repo list and the `DOWNSTREAM` array in `downstream-sync/SKILL.md` and run that skill: it fills the `AGENTS.md` block, links `CLAUDE.md`, copies `rustfmt.toml` and the `LICENSE-MIT.txt`/`LICENSE-APACHE.txt` pair.
+2. Verify from `$entity:package`: `just test` passes (the harness runs with no cases) and `just cli --help` lists the entry's routes.
 3. Nothing is committed, here or there; the user creates the remote (`mrchantey/beet_<name>`).

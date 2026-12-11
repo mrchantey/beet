@@ -11,7 +11,7 @@ holds it until Ctrl+C; process lifetime belongs to the servers, not the thread.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("AppShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($thread)}/>
+			<ThreadView {OfThread($entity:thread)}/>
 		</Route>
 		<Thread bx:ref="thread" {(Sequence, RunThread)}>
 			<CreateActor name="System" kind="System">

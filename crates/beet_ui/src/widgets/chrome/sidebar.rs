@@ -155,19 +155,14 @@ pub(crate) fn sidebar_caret_glyphs() -> impl Bundle {
 /// same-side resizes, and a freshly built page — its rail carrying no
 /// `aria-hidden`, like a fresh DOM on page load — is seeded once; `Added`
 /// elements are the cheap signal a page may have been (re)built.
-// registered by `CharcellTuiPlugin` (and reads the tui-gated disclosure
-// helpers), so gated like it.
+// registered by `CharcellTuiPlugin`, so gated like it.
 #[cfg(feature = "tui")]
 pub(crate) fn sync_sidebar_breakpoint(
 	mut was_narrow: Local<HashMap<Entity, bool>>,
-	mut commands: Commands,
 	surfaces: Query<(Entity, &MediaViewport), With<DoubleBuffer>>,
 	added_elements: Query<(), Added<Element>>,
 	tree: RenderTreeQuery,
-	attributes: Query<&Attributes>,
-	attr_keys: Query<&Attribute>,
-	mut values: Query<&mut Value>,
-	mut states: Query<&mut ElementStateMap>,
+	mut elements: ElementQueryMut,
 ) {
 	let fresh_elements = !added_elements.is_empty();
 	for (surface, viewport) in surfaces.iter() {
@@ -182,32 +177,19 @@ pub(crate) fn sync_sidebar_breakpoint(
 		if !crossed && !fresh_elements {
 			continue;
 		}
-		let Some(sidebar) = find_by_id(
-			&tree,
-			&attributes,
-			&attr_keys,
-			&values,
-			surface,
-			"sidebar",
-		) else {
+		let Some(mut sidebar) = tree
+			.find_by_id(surface, "sidebar", &elements)
+			.and_then(|sidebar| elements.get_mut(sidebar).ok())
+		else {
 			continue;
 		};
 		// a crossing re-seeds unconditionally (collapsing/restoring even a
 		// manually toggled rail, like the script); a fresh page only seeds a
 		// rail that carries no attribute yet.
-		if !crossed
-			&& attr_entity(&attributes, &attr_keys, sidebar, "aria-hidden")
-				.is_some()
-		{
+		if !crossed && sidebar.contains_attribute("aria-hidden") {
 			continue;
 		}
-		set_attr_str(
-			&mut commands,
-			&mut values,
-			&mut states,
-			&attributes,
-			&attr_keys,
-			sidebar,
+		sidebar.set_attribute(
 			"aria-hidden",
 			if narrow { "true" } else { "false" },
 		);
@@ -477,18 +459,10 @@ mod test {
 	#[cfg(feature = "tui")]
 	fn nav_hidden(world: &mut World) -> Option<SmolStr> {
 		let nav = nav_entity(world);
-		world
-			.with_state::<(Query<&Attributes>, Query<&Attribute>, Query<&mut Value>), _>(
-				move |(attributes, attr_keys, values)| {
-					attr_string(
-						&attributes,
-						&attr_keys,
-						&values,
-						nav,
-						"aria-hidden",
-					)
-				},
-			)
+		ElementWorldMut::new(world.entity_mut(nav))
+			.attribute("aria-hidden")
+			.and_then(|value| value.as_str().ok())
+			.map(SmolStr::new)
 	}
 
 	/// Overwrite the seeded `aria-hidden` on the sole `<nav>`, simulating the
@@ -496,19 +470,8 @@ mod test {
 	#[cfg(feature = "tui")]
 	fn set_nav_hidden(world: &mut World, value: &'static str) {
 		let nav = nav_entity(world);
-		world
-			.with_state::<(Query<&Attributes>, Query<&Attribute>, Query<&mut Value>), _>(
-				move |(attributes, attr_keys, mut values)| {
-					let attr = attr_entity(
-						&attributes,
-						&attr_keys,
-						nav,
-						"aria-hidden",
-					)
-					.unwrap();
-					*values.get_mut(attr).unwrap() = Value::str(value);
-				},
-			);
+		ElementWorldMut::new(world.entity_mut(nav))
+			.set_attribute("aria-hidden", value);
 	}
 
 	/// [`sync_sidebar_breakpoint`] mirrors `sidebar.js`: seed on first sight,

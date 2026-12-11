@@ -59,10 +59,10 @@ harness = false
 beet_action = { workspace = true, features = ["std", "reflect", "scripting"] }
 beet_core = { workspace = true, features = ["testing", "rsx", "json"] }
 beet_net = { workspace = true, features = ["atproto"] }
+# the formats the suite reads
+beet_scene = { path = ".", features = ["json", "toml", "bsx", "markdown", "compile"] }
 
 # a compile over a real directory, whose io yields as a launch's does
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 beet_core = { workspace = true, features = ["fs", "rand"] }
 beet_net = { workspace = true, features = ["fs"] }
-# the formats the suite reads
-beet_scene = { path = ".", features = ["json", "toml", "bsx", "markdown", "compile"] }

@@ -80,7 +80,7 @@ A document declares its schema as fields, each an entity of its own that renders
 <!-- widgets/Card.bsx -->
 <StringField name="title" required description="The card's heading"/>
 <U32Field name="count" min={1} max={12} default={3}/>
-<section><h2>{@prop:title}</h2><slot/></section>
+<section><h2>{$prop:title}</h2><slot/></section>
 
 <!-- a page -->
 <Instance document="widgets/Card.bsx" props={{title:"Intro"}}/>

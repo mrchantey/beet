@@ -4,7 +4,7 @@ use beet_action::prelude::*;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
 
-/// `<SecretsExport document={$package_export}/>` — write every secret the
+/// `<SecretsExport document={$entity:package_export}/>` — write every secret the
 /// stack's store holds into the secrets document `document` declares, keyed
 /// by label, so a destroyed stack's secrets survive in git (the committed
 /// package document) and, with `dated=true`, as a dated series in the other
@@ -32,9 +32,9 @@ use beet_net::prelude::*;
 ///
 /// ```bsx
 /// <Secrets bx:ref="package_export" label="mail-prod" path="infra/secrets/mail--prod.toml"/>
-/// <Secrets bx:ref="cold_export" label="mail-cold" path="secrets/export.toml" {StoreRef($cold_backups)}/>
-/// <SecretsExport document={$package_export}/>
-/// <SecretsExport document={$cold_export} dated=true/>
+/// <Secrets bx:ref="cold_export" label="mail-cold" path="secrets/export.toml" {StoreRef($entity:cold_backups)}/>
+/// <SecretsExport document={$entity:package_export}/>
+/// <SecretsExport document={$entity:cold_export} dated=true/>
 /// ```
 #[action]
 #[derive(Component, Reflect)]
@@ -236,7 +236,7 @@ pub(crate) async fn secret_store(caller: &AsyncEntity) -> Result<SecretStore> {
 
 /// The document `declaration` names, in the store it is written through.
 ///
-/// A declaration targeting an [`R2BucketBlock`] (`{StoreRef($cold)}`) is
+/// A declaration targeting an [`R2BucketBlock`] (`{StoreRef($entity:cold)}`) is
 /// reached under the pair the apply parked rather than the process's own
 /// credentials, which are the other vendor's: the runtime
 /// attach lands a store under the ambient credentials at declaration time,
@@ -251,7 +251,7 @@ pub(crate) async fn export_target(
 	if declaration == Entity::PLACEHOLDER {
 		bevybail!(
 			"no document to export to: name a `<Secrets>` declaration, ie \
-			`<SecretsExport document={{$package_export}}/>`"
+			`<SecretsExport document={{$entity:package_export}}/>`"
 		);
 	}
 	let entity = caller.world().entity(declaration);

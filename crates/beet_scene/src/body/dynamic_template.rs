@@ -646,7 +646,7 @@ fn build_entity(
 			}
 			ComponentSlot::Template(deferred) => {
 				// a prop naming an entity holds its in-template id, mapped
-				// exactly as a component field is, ie `deploy={$up}`
+				// exactly as a component field is, ie `deploy={$entity:up}`
 				let mapped = (references(deferred.patch.as_ref()) > 0)
 					.then(|| -> Result<Box<dyn PartialReflect>> {
 						let mut patch = deferred.patch.to_dynamic()?;

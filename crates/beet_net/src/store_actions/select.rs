@@ -15,7 +15,7 @@ pub enum RowFormat {
 	Jsonl,
 }
 
-/// `<Route path="query/senders" {(SqlSelect{sql:".."}, StoreRef($index))}/>`:
+/// `<Route path="query/senders" {(SqlSelect{sql:".."}, StoreRef($entity:index))}/>`:
 /// answer one named question of a declared [`SqliteStore`], the sql written
 /// where the route is.
 ///
@@ -26,7 +26,7 @@ pub enum RowFormat {
 ///
 /// The store is named by relation rather than by a path field, so the one
 /// declaration answers every question asked of it:
-/// `<SqliteStore bx:ref="index" path="data.db"/>` above, `StoreRef($index)`
+/// `<SqliteStore bx:ref="index" path="data.db"/>` above, `StoreRef($entity:index)`
 /// on each route below.
 #[action]
 #[derive(Debug, Default, Component, Reflect)]
@@ -52,7 +52,7 @@ pub async fn SqlSelect(
 		.map_err(|_| {
 			bevyhow!(
 				"a sql query names the database it asks: add \
-				 `StoreRef($declaration)` beside it, pointing at the \
+				 `StoreRef($entity:declaration)` beside it, pointing at the \
 				 `<SqliteStore>` that declares the index"
 			)
 		})?;

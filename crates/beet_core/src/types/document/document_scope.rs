@@ -21,8 +21,8 @@ use crate::prelude::*;
 ///
 /// Contributes only path segments, never decides which document a [`FieldRef`]
 /// resolves against (that stays [`FieldRef::document`] / [`FieldOf`]). A
-/// binding to any other document is untouched, so an `@prop:name` in a row over
-/// `@doc:items` reads the prop.
+/// binding to any other document is untouched, so an `$prop:name` in a row over
+/// `$doc:items` reads the prop.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component, Default)]
 #[cfg_attr(feature = "serde", reflect(NeedsRuntime))]

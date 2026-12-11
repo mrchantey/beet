@@ -63,7 +63,7 @@ impl StackDeployGroup<'_, '_> {
 			.ok_or_else(|| {
 				bevyhow!(
 					"this stack has no `deploy` route: author \
-					 `<DeployRoutes deploy={{$up}} destroy={{$down}}/>`"
+					 `<DeployRoutes deploy={{$entity:up}} destroy={{$entity:down}}/>`"
 				)
 			})
 	}

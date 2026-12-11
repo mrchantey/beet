@@ -22,7 +22,7 @@ use bevy::reflect::enums::DynamicEnum;
 use bevy::reflect::enums::DynamicVariant;
 use bevy::reflect::tuple::DynamicTuple;
 
-/// Resolves a `$name` entity reference to a concrete (possibly forward-mapped)
+/// Resolves a `$entity:name` entity reference to a concrete (possibly forward-mapped)
 /// [`Entity`], threaded through nested literals so a spread component's
 /// `Entity`-typed field resolves through the one entity model.
 pub(crate) type EntityResolver<'a> = &'a mut dyn FnMut(&str) -> Entity;
@@ -34,7 +34,7 @@ pub struct LiteralReflect;
 impl LiteralReflect {
 	/// Resolve `literal` to a reflected value against `field_info` (the target
 	/// field's [`TypeInfo`], when known), looking nested types up in `registry` and
-	/// resolving any nested `$name` through `resolver`.
+	/// resolving any nested `$entity:name` through `resolver`.
 	pub fn resolve(
 		literal: &DataLiteral,
 		field_info: Option<&'static TypeInfo>,
@@ -115,7 +115,7 @@ impl LiteralReflect {
 				entity_ref_to_reflect(name, field_info, resolver)
 			}
 			DataLiteral::Binding(_) => bevybail!(
-				"an `@` binding has no value to author a field from: only an \
+				"a binding has no value to author a field from: only an \
 				`Instance`'s props take one"
 			),
 		}
@@ -185,6 +185,22 @@ fn named_shape(
 			info.type_path_table().short_path().into(),
 			NamedFields::Tuple(items.clone()),
 		),
+		// a struct read from its fields in order, as serde reads one from a
+		// sequence, ie a `Vec2` from `[1, 2]`
+		(DataLiteral::List(items), TypeInfo::Struct(info))
+			if items.len() == info.field_len() =>
+		{
+			(
+				info.type_path_table().short_path().into(),
+				NamedFields::Struct(
+					info.field_names()
+						.iter()
+						.zip(items)
+						.map(|(name, item)| ((*name).into(), item.clone()))
+						.collect(),
+				),
+			)
+		}
 		(DataLiteral::Struct(fields), TypeInfo::TupleStruct(info))
 			if fields.is_empty() =>
 		{
@@ -198,10 +214,10 @@ fn named_shape(
 	Some(DataLiteral::Enum(NamedLiteral { name, fields }))
 }
 
-/// Resolve a `$name` to the entity a field holds, or against an enum with one
+/// Resolve a `$entity:name` to the entity a field holds, or against an enum with one
 /// variant holding an [`Entity`], to that variant: a field that takes either a
 /// value or a reference to a declaration authors both bare, ie
-/// `<StoreSync src="fs:site/assets" dest={$assets}/>`.
+/// `<StoreSync src="fs:site/assets" dest={$entity:assets}/>`.
 fn entity_ref_to_reflect(
 	name: &str,
 	field_info: Option<&'static TypeInfo>,
@@ -218,8 +234,8 @@ fn entity_ref_to_reflect(
 		)),
 		// a bare entity would miss in `from_reflect` and leave the default
 		None => bevybail!(
-			"`${name}` names no one variant of `{}` holding an entity: write \
-			 the variant, ie `Variant(${name})`",
+			"`$entity:{name}` names no one variant of `{}` holding an entity: write \
+			 the variant, ie `Variant($entity:{name})`",
 			info.type_path()
 		),
 	}
@@ -246,7 +262,7 @@ fn tuple_scalar(literal: &DataLiteral) -> Option<&Value> {
 }
 
 /// Resolve a `Type::Variant` spread name (eg `SteerTarget::Entity`) to the
-/// *enum's* registration, so a `{SteerTarget::Entity($cheese)}` spread builds
+/// *enum's* registration, so a `{SteerTarget::Entity($entity:cheese)}` spread builds
 /// the variant through [`enum_to_reflect`] (which reduces the qualified name to
 /// its last segment). `None` when the prefix is not a registered enum carrying
 /// that variant, so a genuine miss still falls through to the unknown-name path.
@@ -863,6 +879,39 @@ mod test {
 		});
 	}
 
+	/// REGRESSION: `min={[0, 1]}` against a `Vec2` panicked inside
+	/// `bevy_reflect`, a list being built for a struct. A list fills a
+	/// struct's fields in order, as serde reads one from a sequence, and a
+	/// list of another length is refused.
+	#[beet_core::test]
+	fn coerces_list_to_struct_fields() {
+		#[derive(Reflect, PartialEq, Debug)]
+		struct Polygon {
+			at: Vec2,
+			points: Vec<Vec2>,
+		}
+		let number = |number| DataLiteral::Scalar(Value::Float(number));
+		let point = |x, y| DataLiteral::List(vec![number(x), number(y)]);
+		let polygon = |at| {
+			DataLiteral::Enum(NamedLiteral {
+				name: "Polygon".into(),
+				fields: NamedFields::Struct(vec![
+					("at".into(), at),
+					(
+						"points".into(),
+						DataLiteral::List(vec![point(0., 1.), point(2., 3.)]),
+					),
+				]),
+			})
+		};
+		resolve::<Polygon>(polygon(point(4., 5.))).xpect_eq(Polygon {
+			at: Vec2::new(4., 5.),
+			points: vec![Vec2::new(0., 1.), Vec2::new(2., 3.)],
+		});
+		resolve_err::<Polygon>(polygon(DataLiteral::List(vec![number(1.)])))
+			.xpect_contains("`Vec2` is no list");
+	}
+
 	/// A generic marker whose registered short path keeps its argument
 	/// (`GenericMarker<u32>`), to exercise base-name resolution.
 	#[derive(Reflect)]
@@ -1155,7 +1204,7 @@ mod test {
 	}
 
 	/// An enum holding a value or an entity takes both bare: a string its one
-	/// valued variant parses, and a `$name` its one entity variant, so a field
+	/// valued variant parses, and a `$entity:name` its one entity variant, so a field
 	/// naming a store by uri or by declaration is one field.
 	#[beet_core::test]
 	fn authors_a_value_or_a_reference_bare() {
@@ -1246,7 +1295,7 @@ mod test {
 			)
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("Variant($assets)");
+			.xpect_contains("Variant($entity:assets)");
 		}
 		// a string still names a variant of an enum holding no entity
 		resolve_err::<Plain>(DataLiteral::Scalar(Value::str("fs:site")))

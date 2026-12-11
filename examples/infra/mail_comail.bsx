@@ -133,7 +133,7 @@ inbound assertion rather than failing the deploy.
 			<TofuDestroy/>
 			<Group bx:ref="attach_down"/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<!-- a shell on the box, or `--command=..`, through the same authority -->
 		<Route path="ssh" {SshShell}/>
 
@@ -153,11 +153,11 @@ inbound assertion rather than failing the deploy.
 		     the reset joins the teardown group and the two cannot drift. AWS
 		     refuses to release an address while a PTR is set, so without the
 		     down half this stack could not be destroyed at all. -->
-		<EipReverseRecord up={$attach_up} down={$attach_down}/>
+		<EipReverseRecord up={$entity:attach_up} down={$entity:attach_down}/>
 
 		<StalwartBlock label="mail" hostname="mail.example.com"
 			blob_bucket="mail-blobs" backup_bucket="archive"
-			{VpcRef($net)}/>
+			{VpcRef($entity:net)}/>
 
 		<!-- one enrolled domain, one DID. `{ComailRelay}` takes the hosted relay
 		     by default; the relay is AGPL, so a self-hosted one is
@@ -181,7 +181,7 @@ inbound assertion rather than failing the deploy.
 		<!-- the observability pair. The function is invoke-only (no gateway), so
 		     nothing but the timer can reach a job that publishes metrics. -->
 		<LambdaBlock bx:ref="observer" label="mail-observer" http=false timeout_secs=900 exec_route="jobs"/>
-		<ScheduledJobBlock label="comail-deliverability" {InvokeTarget($observer)}
+		<ScheduledJobBlock label="comail-deliverability" {InvokeTarget($entity:observer)}
 			schedule="rate(30 minutes)" path="comail-deliverability"/>
 
 		<!-- ..and the route it invokes, which is where the poll actually runs. -->

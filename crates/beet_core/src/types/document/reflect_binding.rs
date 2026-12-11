@@ -1,7 +1,7 @@
 //! Reflect-field binding: a [`FieldRef`] targeting a field of an arbitrary
 //! component, bidirectionally, the generalization of the `Value`-component bind.
 //!
-//! A `<MyComponent value=@doc:path>` writes the document value into `MyComponent.value`
+//! A `<MyComponent value=$doc:path>` writes the document value into `MyComponent.value`
 //! and reads it back. The [`FieldRef`]'s synced [`Value`] is the intermediary: the
 //! document sync keeps `Value` in step with the document, and this layer keeps
 //! `Value` in step with a reflected component field, so the full chain is
@@ -11,7 +11,7 @@
 //! by default, or another entity (eg an attribute `Value` binding to its
 //! element). A [`BindingTarget::Reserved`] target re-resolves each pass to the
 //! nearest self-or-ancestor carrying the named marker component (the lazy
-//! reserved refs `@comp:PageRoot/`/`@comp:Router/`), staying silent until
+//! reserved refs `$entity:PageRoot/`/`$entity:Router/`), staying silent until
 //! the marker is reachable and forcing a read-back when it first resolves. The
 //! `Value` always stays on the binding entity.
 //!

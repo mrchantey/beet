@@ -56,7 +56,7 @@ impl CharcellNodeData<'_> {
 	/// paints.
 	pub fn value(&self) -> Option<&Value> {
 		self.element
-			.is_none_or(|element| is_value_element(element.tag()))
+			.is_none_or(|element| element.displays_value())
 			.then_some(self.value)
 			.flatten()
 			.filter(|value| {
@@ -78,8 +78,7 @@ impl CharcellNodeData<'_> {
 	/// Whether this node is a form control, ie displays and edits its own
 	/// [`Value`] rather than carrying text content.
 	pub fn is_control(&self) -> bool {
-		self.element
-			.is_some_and(|element| is_value_element(element.tag()))
+		self.element.is_some_and(|element| element.displays_value())
 	}
 
 	/// Whether this node's content is text of its own to measure and paint: a

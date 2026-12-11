@@ -13,7 +13,7 @@ run is finite, so the transcript settles and the terminal holds it until Ctrl+C.
 	<RequireCfg cfg="feature:thread && feature:tui && feature:ssh"/>
 	<Router {Layout(Template("AppShell"))}>
 		<Route path="/" {FixedPage}>
-			<ThreadView {OfThread($thread)}/>
+			<ThreadView {OfThread($entity:thread)}/>
 		</Route>
 		<RepeatTimes total_times=10 {RunThread}>
 			<Thread bx:ref="thread" {(Sequence, FsStore{path:"target/examples/self_evolving"})}>

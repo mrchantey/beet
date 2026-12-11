@@ -188,11 +188,7 @@ pub(super) fn sync_tree_selection(
 	added: Query<(), Added<SceneTreeRow>>,
 	scene: SceneQuery,
 	selections: Query<Ref<SceneSelection>>,
-	attributes: Query<&Attributes>,
-	attr_keys: Query<&Attribute>,
-	mut values: Query<&mut Value>,
-	mut states: Query<&mut ElementStateMap>,
-	mut commands: Commands,
+	mut elements: ElementQueryMut,
 ) {
 	for (entity, row) in rows.iter() {
 		let Some(selection) = scene
@@ -205,16 +201,12 @@ pub(super) fn sync_tree_selection(
 			continue;
 		}
 		let selected = selection.0.as_ref() == Some(&row.key);
-		set_attr_str(
-			&mut commands,
-			&mut values,
-			&mut states,
-			&attributes,
-			&attr_keys,
-			entity,
-			"aria-selected",
-			if selected { "true" } else { "false" },
-		);
+		if let Ok(mut row) = elements.get_mut(entity) {
+			row.set_attribute(
+				"aria-selected",
+				if selected { "true" } else { "false" },
+			);
+		}
 	}
 }
 

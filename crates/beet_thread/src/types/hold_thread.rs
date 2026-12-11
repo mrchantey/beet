@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// <Route path="coach/:claim" {(PrefabPage, MountThreadStore{path:"coach/{claim}"}, HoldThread{source:Document("templates/CoachSitting.bsx")})}>
 ///     <template>
 ///         <Thread bx:ref="sitting" {PageWindow}/>
-///         <ThreadView {OfThread($sitting)}/>
-///         <CreatePostForm {OfThread($sitting)}/>
+///         <ThreadView {OfThread($entity:sitting)}/>
+///         <CreatePostForm {OfThread($entity:sitting)}/>
 ///     </template>
 /// </Route>
 /// <!-- templates/CoachSitting.bsx, its one thread mounting none -->

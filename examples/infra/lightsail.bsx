@@ -51,7 +51,7 @@ Live deploy needs AWS credentials in the environment, plus `tofu` and `cargo-zig
 			<StackTeardown/>
 			<TofuDestroy/>
 		</Group>
-		<DeployRoutes deploy={$deploy_up} destroy={$deploy_down}/>
+		<DeployRoutes deploy={$entity:deploy_up} destroy={$entity:deploy_down}/>
 		<!-- a shell on the box, logged in through the stack's ssh authority -->
 		<Route path="ssh" {SshShell}/>
 		<!-- a release of what changed, the deploy without its storage layer -->

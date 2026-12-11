@@ -474,7 +474,7 @@ pub(crate) mod test {
 				"widgets/ui/Card.bsx".into(),
 				format!(
 					r#"<StringField name="title" required/>
-<section>{{@prop:title}} v{version}<Instance document="ui/Badge.bsx"/><slot/></section>"#
+<section>{{$prop:title}} v{version}<Instance document="ui/Badge.bsx"/><slot/></section>"#
 				),
 			),
 			("widgets/ui/Badge.bsx".into(), "<b>badge</b>".into()),

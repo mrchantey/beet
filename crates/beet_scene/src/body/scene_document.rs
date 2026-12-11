@@ -1198,7 +1198,7 @@ mod test {
 		let (mut world, _, root) = load(&[
 			(
 				"Card.bsx",
-				r#"<StringField name="title"/><h2>{@prop:title}</h2>"#,
+				r#"<StringField name="title"/><h2>{$prop:title}</h2>"#,
 			),
 			(
 				"Pair.bsx",

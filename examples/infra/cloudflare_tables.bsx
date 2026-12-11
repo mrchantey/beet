@@ -43,7 +43,7 @@ the Worker:
 	<DurableObjectStore binding="TABLES" {PackageTableStore}>
 		<ServeTables prefix="tables"/>
 		<PartitionRouter>
-			<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+			<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 		</PartitionRouter>
 	</DurableObjectStore>
 	<R2WorkersStore bx:ref="archive" binding="ARCHIVE" {JsonTableStore{path:"tables"}}>

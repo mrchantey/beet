@@ -29,7 +29,7 @@
 //! as the `msapplication-TileColor`, which has no media query.
 //!
 //! `og:site_name` is bound to [`PackageConfig::title`] through a
-//! [`ResourceFieldRef`] (the rsx counterpart of a bsx `@res:PackageConfig.title`
+//! [`ResourceFieldRef`] (the rsx counterpart of a bsx `$res:PackageConfig.title`
 //! binding) so the site name stays live with the resource. The bind is gated
 //! behind `json`; a no-serde build degrades to the static title.
 use crate::prelude::*;
@@ -218,7 +218,7 @@ pub fn Head(
 /// the bind is bidirectional, so a per-page seed would write that page's title
 /// back into the shared `PackageConfig.title`, leaking it across requests.
 ///
-/// The rsx counterpart of a bsx `content=@res:PackageConfig.title` binding; the
+/// The rsx counterpart of a bsx `content=$res:PackageConfig.title` binding; the
 /// Rust macro has no `@`-binding syntax, so the bind rides the attribute entity
 /// through [`Attribute::bundle_with`].
 fn site_name_attr(title: &SmolStr) -> impl Bundle {

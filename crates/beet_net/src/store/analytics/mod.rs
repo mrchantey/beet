@@ -64,7 +64,7 @@ pub fn analytics_plugin(app: &mut App) {
 		.register_type::<GeoIpDb>()
 		// the nightly job, a partition action naming its archive as its own
 		// field, so `<Route path="analytics/rollup"
-		// {AnalyticsRollupJob{archive: $archive}}/>` authors from markup
+		// {AnalyticsRollupJob{archive: $entity:archive}}/>` authors from markup
 		.register_type::<AnalyticsRollupJob>()
 		.add_observer(GeoIpDb::load_on_add)
 		.add_observer(store::spawn_store_on_config)

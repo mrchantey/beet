@@ -1,5 +1,5 @@
 //! The package meta a compile checks of its documents: every field naming
-//! another document's schema resolving, every `@prop` read declared and every
+//! another document's schema resolving, every `$prop` read declared and every
 //! instance's props completing against its target's [`DocumentSchema`].
 use super::*;
 use crate::prelude::*;
@@ -10,7 +10,7 @@ impl SceneSet {
 	/// Check every document's interface and every instance of one: each field
 	/// naming another document's schema resolves to one declaring fields, no
 	/// schema names itself through roots or through fields alone,
-	/// each `@prop` read is declared, and each instance's props complete against
+	/// each `$prop` read is declared, and each instance's props complete against
 	/// its target's [`DocumentSchema`], a part a binding fills present.
 	///
 	/// ## Errors
@@ -128,7 +128,7 @@ mod test {
 
 	const CARD: &str = r#"<StringField name="title" required/>
 <U32Field name="count" default={3}/>
-<section><h2>{@prop:title}</h2></section>"#;
+<section><h2>{$prop:title}</h2></section>"#;
 
 	/// The one named field of a struct root.
 	fn field(schema: &DocumentSchema) -> &NamedFieldSchema {
@@ -304,7 +304,7 @@ mod test {
 	async fn scalar_and_list_roots() {
 		let badge = schema_of(
 			r#"<StringField default="new" description="The badge's text"/>
-<span class="badge">{@prop}</span>"#,
+<span class="badge">{$prop}</span>"#,
 		)
 		.await;
 		badge
@@ -318,7 +318,7 @@ mod test {
 			.xpect_eq(Some("The badge's text".into()));
 		let tags = schema_of(
 			r#"<ListField><StringField/></ListField>
-<ul bx:for="@prop"><li>{@prop}</li></ul>"#,
+<ul bx:for="$prop"><li>{$prop}</li></ul>"#,
 		)
 		.await;
 		tags.schema.clone().xpect_eq(ValueSchema::List(ListSchema {
@@ -333,7 +333,7 @@ mod test {
 	async fn uses_that_pass() {
 		for main in [
 			r#"<Instance document="widgets/Card.bsx" props={{title:"x"}}/>"#,
-			r#"<Instance document="widgets/Card.bsx" props={{title:@doc:name}}/>"#,
+			r#"<Instance document="widgets/Card.bsx" props={{title:$doc:name}}/>"#,
 		] {
 			compile(
 				&source(&[
@@ -616,13 +616,13 @@ mod test {
 			("todos/main.bsx", "<Fragment/>"),
 			(
 				"todos/widgets/Card.bsx",
-				"<StringField name=\"title\"/>\n<h2>{@prop:titel}</h2>",
+				"<StringField name=\"title\"/>\n<h2>{$prop:titel}</h2>",
 			),
 		])
 		.await
 		.xpect_contains("widgets/Card.bsx:2:5")
 		.xpect_contains(
-			"@prop:titel reads a field widgets/Card.bsx does not declare, ie `title`",
+			"$prop:titel reads a field widgets/Card.bsx does not declare, ie `title`",
 		);
 	}
 

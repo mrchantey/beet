@@ -29,8 +29,8 @@ each composer names its author and each window finds the stored thread's actors.
 					<Thread bx:ref="home" {PageWindow}>
 						<CreateActor name="Ann" kind="User"/>
 					</Thread>
-					<ThreadView {OfThread($home)}/>
-					<CreatePostForm actor="ann" {OfThread($home)}/>
+					<ThreadView {OfThread($entity:home)}/>
+					<CreatePostForm actor="ann" {OfThread($entity:home)}/>
 				</template>
 			</Route>
 			<Route path="guest" {(PrefabPage, MountThreadStore{path:"group_chat"})}>
@@ -38,8 +38,8 @@ each composer names its author and each window finds the stored thread's actors.
 					<Thread bx:ref="guest" {PageWindow}>
 						<CreateActor name="Bob" kind="User"/>
 					</Thread>
-					<ThreadView {OfThread($guest)}/>
-					<CreatePostForm actor="bob" {OfThread($guest)}/>
+					<ThreadView {OfThread($entity:guest)}/>
+					<CreatePostForm actor="bob" {OfThread($entity:guest)}/>
 				</template>
 			</Route>
 		</FsStore>

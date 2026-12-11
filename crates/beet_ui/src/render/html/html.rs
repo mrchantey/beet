@@ -585,4 +585,30 @@ mod test {
 		render_with(&mut world, root, HtmlRenderer::new().with_escape_html())
 			.xpect_contains("href=\"a&amp;b\"");
 	}
+
+	/// Typed shapes are inline svg on the web, beside raw svg in either
+	/// direction, a paint between two theme variables a `color-mix` the page
+	/// resolves as its theme changes.
+	#[cfg(feature = "scene")]
+	#[beet_core::test]
+	fn writes_typed_shapes_inline() {
+		let mut world = world_ext::ui_app()
+			.add_plugins(beet_vector::prelude::VectorPlugin)
+			.world_mut()
+			.xmap(core::mem::take);
+		let body = BsxParser::body(
+			&world,
+			r#"<ShapeView min={[0, 0]} size={[10, 10]}>
+	<GroupShape {(Pivot([5, 5]), Transform{scale: [0.5, 0.5, 1]})}>
+		<CircleShape center={[5, 5]} radius=4
+			{Fill{paint: "color-mix(in srgb, var(--org-beet-ui-themeTones-primary-40), var(--org-beet-ui-themeTones-tertiary-80) 25%)"}}/>
+		<rect x="1" y="1" width="2" height="2" fill="red"/>
+	</GroupShape>
+</ShapeView>
+<svg viewBox="0 0 4 4"><PathShape data="M0 0L4 4" {Stroke{width: 0.5}}/></svg>"#,
+		)
+		.unwrap();
+		let root = world.spawn_template(body).unwrap().id();
+		render_with(&mut world, root, HtmlRenderer::new()).xpect_snapshot();
+	}
 }

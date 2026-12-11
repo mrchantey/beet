@@ -12,5 +12,5 @@ A robot arm glb with `{IkSpawner}` solves its joints toward the keyboard-movable
 	<Lighting3d/>
 	<Ground3d/>
 	<IkTarget bx:ref="target"/>
-	<WorldScene src="robot-arm/robot-arm.glb#Scene0" scale=10. {(IkSpawner, TargetEntity::Other($target))}/>
+	<WorldScene src="robot-arm/robot-arm.glb#Scene0" scale=10. {(IkSpawner, TargetEntity::Other($entity:target))}/>
 </Scene3d>

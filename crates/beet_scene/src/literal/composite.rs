@@ -49,17 +49,26 @@ pub(super) fn list_to_reflect(
 			LiteralReflect::resolve(item, item_info, registry, resolver)
 		})
 		.collect::<Result<Vec<_>>>()?;
-	if let Some(info @ TypeInfo::Array(_)) = field_info {
-		let mut array = DynamicArray::new(values.into_boxed_slice());
-		array.set_represented_type(Some(info));
-		return Ok(Box::new(array));
+	match field_info {
+		Some(info @ TypeInfo::Array(_)) => {
+			let mut array = DynamicArray::new(values.into_boxed_slice());
+			array.set_represented_type(Some(info));
+			Ok(Box::new(array))
+		}
+		None | Some(TypeInfo::List(_)) => {
+			let mut list = DynamicList::default();
+			for value in values {
+				list.push_box(value);
+			}
+			list.set_represented_type(field_info);
+			Ok(Box::new(list))
+		}
+		Some(info) => bevybail!(
+			"`{}` is no list, so `[..]` of {} item(s) cannot author it",
+			info.type_path_table().short_path(),
+			items.len()
+		),
 	}
-	let mut list = DynamicList::default();
-	for value in values {
-		list.push_box(value);
-	}
-	list.set_represented_type(field_info);
-	Ok(Box::new(list))
 }
 
 /// The [`Value`] a list item carries when it is a plain scalar, for the

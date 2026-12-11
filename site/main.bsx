@@ -156,7 +156,7 @@ infrastructure without shipping the deploy machinery.
 `<Stack>` is the identity every resource beneath it composes its name from, and it
 is a registered component in every native build rather than a template prop, so the
 lean binary reads the same stage and the same `shared` override off the same tree.
-`<DeployRoutes deploy={$up} destroy={$down}/>` (absent from the lean binary along
+`<DeployRoutes deploy={$entity:up} destroy={$entity:down}/>` (absent from the lean binary along
 with the verbs it hosts) adds the tofu lifecycle routes
 `validate`/`plan`/`apply`/`show`/`list`/`rollback`/`rollforward` to whichever
 stack hosts it, plus the two lifecycle verbs that run the `<Group>`s it names:
@@ -434,10 +434,10 @@ binary serves the records and the comments (`atproto`).
 		did="did:plc:hnv7bd4gtxrf7iigjo22qukp" display_name="Pete Hayman"
 		secret="PETE_BEET_ORG_OAUTH" auto_repost=true
 		client="https://beet.org" client_key="BEET_ORG_CLIENT_KEY"/>
-	<!-- the ssh terminal presents the host key `$ssh_host_key` declares: the
+	<!-- the ssh terminal presents the host key `$entity:ssh_host_key` declares: the
 	     launch's `secrets.toml` record locally, the stack's secret store on
 	     the box, failing the serve rather than presenting a stranger's key -->
-	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($ssh_host_key))}>
+	<Route path="serve" {(HttpServer, TuiServer, SshTuiServer, DomServer, SshHostKeyRef($entity:ssh_host_key))}>
 		<Router {(RequestLogger, AnalyticsMiddleware, AnalyticsConfig, GeoIpDb, CacheHeadersMiddleware, CacheHeaders, HelpHandler, NavigateHandler, Layout(Document("templates/Layout.bsx")))}>
 			<Instance document="templates/Styles.bsx"/>
 			<Status/>
@@ -462,7 +462,7 @@ binary serves the records and the comments (`atproto`).
 			     comments island reading the replies to its announcement. At
 			     the router root, since its well-known route roots where it
 			     sits. -->
-			<StandardSitePub bx:ref="harvest" {AccountRef($beet_org)} path="blog"
+			<StandardSitePub bx:ref="harvest" {AccountRef($entity:beet_org)} path="blog"
 				name="The Full Moon Harvest" description="A space for beet updates and thoughts about person-centered software."/>
 			<!-- a link preview for every page the sitemap lists, derived into
 			     `site/assets/og` by `<Derive/>` and named by each page's head.
@@ -562,7 +562,7 @@ binary serves the records and the comments (`atproto`).
 			     holds the job, refused while the tables host no partition. -->
 			<DynamoTableBlock label="events" {PackageTableStore}>
 				<PartitionRouter>
-					<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $archive}}/>
+					<Route path="analytics/rollup" {AnalyticsRollupJob{archive: $entity:archive}}/>
 				</PartitionRouter>
 			</DynamoTableBlock>
 			<!-- the PACKAGE STORE, the public repo every release of the site is
@@ -594,7 +594,7 @@ binary serves the records and the comments (`atproto`).
 			     touches the production apex: the http names proxied and
 			     edge-cached, ssh on the DNS-only `app` names, since Cloudflare
 			     does not proxy raw TCP. -->
-			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {ReadsSecrets([$ssh_host_key])}>
+			<LightsailBlock bundle_id="small_3_0" allow_ssh=true exec_route="serve" {ReadsSecrets([$entity:ssh_host_key])}>
 				<DnsRecord authority="beet.org" proxied=true stage="prod"/>
 				<DnsRecord authority="www.beet.org" proxied=true stage="prod"/>
 				<DnsRecord authority="app.beet.org" stage="prod"/>
@@ -606,7 +606,7 @@ binary serves the records and the comments (`atproto`).
 			     at 03:00 UTC, booting the `jobs` verb of this same document, given
 			     the service maximum since a sweep is not a request. -->
 			<LambdaBlock bx:ref="rollup_fn" label="rollup" http=false timeout_secs=900 exec_route="jobs"/>
-			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
+			<ScheduledJobBlock label="rollup-daily" {InvokeTarget($entity:rollup_fn)} schedule="cron(0 3 * * ? *)" path="rollup"/>
 			<!-- 💡 what a deploy DOES, as an ordered group rather than a route: the
 			     `deploy` verb `<DeployRoutes/>` spawns runs this list forward. -->
 			<Group bx:ref="site_up">
@@ -639,7 +639,7 @@ binary serves the records and the comments (`atproto`).
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$site_up} destroy={$site_down}/>
+			<DeployRoutes deploy={$entity:site_up} destroy={$entity:site_down}/>
 			<!-- a release of what changed without the zone or the storage
 			     layer: the deploy's steps from the runtimes to the box, the
 			     apply moving the rollup function's environment onto it -->
@@ -684,17 +684,17 @@ binary serves the records and the comments (`atproto`).
 				<TofuApply/>
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
-				<StoreSync src="fs:site/assets" dest={$shared_assets}/>
+				<StoreSync src="fs:site/assets" dest={$entity:shared_assets}/>
 			</Group>
 			<Group bx:ref="shared_down">
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$shared_up} destroy={$shared_down}/>
+			<DeployRoutes deploy={$entity:shared_up} destroy={$entity:shared_down}/>
 			<Route path="push" {ExchangeSequence}>
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
-				<StoreSync src="fs:site/assets" dest={$shared_assets}/>
+				<StoreSync src="fs:site/assets" dest={$entity:shared_assets}/>
 			</Route>
 			<!-- `push` made a mirror: what `site/assets` no longer holds is
 			     pruned from the bucket, for a rename or a removal. Guarded
@@ -703,10 +703,10 @@ binary serves the records and the comments (`atproto`).
 			<Route path="mirror" {ExchangeSequence}>
 				<StoreSync src="fs:assets" dest="fs:site/assets" filter={{include:["extra/robot-eyes/**", "databases/country.mmdb"]}}/>
 				<Derive/>
-				<StoreSync src="fs:site/assets" dest={$shared_assets} delete=true/>
+				<StoreSync src="fs:site/assets" dest={$entity:shared_assets} delete=true/>
 			</Route>
 			<Route path="pull" {ExchangeSequence}>
-				<StoreSync src={$shared_assets} dest="fs:site/assets" anonymous=true/>
+				<StoreSync src={$entity:shared_assets} dest="fs:site/assets" anonymous=true/>
 			</Route>
 		</Stack>
 	</Route>
@@ -729,21 +729,21 @@ binary serves the records and the comments (`atproto`).
 				<StackTeardown/>
 				<TofuDestroy/>
 			</Group>
-			<DeployRoutes deploy={$social_up} destroy={$social_down}/>
+			<DeployRoutes deploy={$entity:social_up} destroy={$entity:social_down}/>
 			<!-- one TXT record per account at `_atproto.<handle>`, holding
 			     `did=<did>`. `beet.org`'s handle is the APEX, the domain
 			     itself. No `dns` attribute: the records land in the
 			     `CloudflareZone` declared on the root. -->
 			<AtprotoHandleBlock domain="beet.org" dns_stage="prod"
-				accounts={[$beet_org, $pete]}/>
+				accounts={[$entity:beet_org, $entity:pete]}/>
 			<!-- beet's lexicons, `org.beet.*`, published by `beet.org`: one
 			     TXT record per authority, `_lexicon.beet.org` and
 			     `_lexicon.space.beet.org`, see "The lexicons" above -->
-			<AtprotoLexiconBlock domain="beet.org" dns_stage="prod" account={$beet_org}/>
+			<AtprotoLexiconBlock domain="beet.org" dns_stage="prod" account={$entity:beet_org}/>
 			<!-- the lexicons, then the blog's records on `beet.org`'s public
 			     repo, published on purpose and one post at a time, see "The
 			     publication" above -->
-			<Route path="publish" {(ExchangeSequence, PublicationRef($harvest))}>
+			<Route path="publish" {(ExchangeSequence, PublicationRef($entity:harvest))}>
 				<AtprotoLexiconPublish/>
 				<StandardSitePublish/>
 				<StandardSiteAnnounce/>
@@ -757,7 +757,7 @@ binary serves the records and the comments (`atproto`).
 			<Route path="probe" {ExchangeSequence}>
 				<AtprotoHandleProbe/>
 				<AtprotoLexiconProbe/>
-				<StandardSiteProbe {PublicationRef($harvest)}/>
+				<StandardSiteProbe {PublicationRef($entity:harvest)}/>
 			</Route>
 		</Stack>
 	</Route>

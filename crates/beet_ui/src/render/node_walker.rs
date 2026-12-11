@@ -105,17 +105,6 @@ impl NodeWalker<'_, '_> {
 	}
 }
 
-/// Form-control tags whose own [`Value`] is their displayed content (eg the
-/// charcell editable textbox, a served `<input>`'s `value`). Every other
-/// element treats a co-located [`Value`] as binding state, never rendered as
-/// text.
-pub(crate) const VALUE_ELEMENT_TAGS: &[&str] = &["input", "textarea", "select"];
-
-/// Whether a tag displays its own [`Value`], ie [`VALUE_ELEMENT_TAGS`].
-pub(crate) fn is_value_element(tag: &str) -> bool {
-	VALUE_ELEMENT_TAGS.contains(&tag)
-}
-
 /// Visits each node of a [`NodeWalker`] walk, in document order.
 pub trait NodeVisitor {
 	/// Return `true` to skip visiting this node and all its children.

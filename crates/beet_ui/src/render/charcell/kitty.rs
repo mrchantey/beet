@@ -29,6 +29,7 @@
 
 #[cfg(feature = "tui")]
 use super::*;
+#[cfg(feature = "tui")]
 use crate::prelude::*;
 use beet_core::prelude::*;
 #[cfg(feature = "tui")]
@@ -385,44 +386,129 @@ pub(crate) fn attach_kitty_images(
 	}
 }
 
-/// ECS system: back each landed [`InlineSvg`](crate::prelude::InlineSvg)
-/// with a [`KittyImage`] when its terminal supports graphics, the raster of
-/// its markup with each tone variable resolved from the tones its scope
-/// resolves, since a raster reads no css variable: the same picture the web
-/// paints inline.
-#[cfg(all(feature = "tui", feature = "net", feature = "scene"))]
-pub(crate) fn attach_inline_svgs(
+/// The markup an `<svg>`'s raster was made from, its variables resolved, so
+/// a tree since writing other markup is rasterised again
+/// ([`attach_svgs`]).
+#[cfg(feature = "tui")]
+#[derive(Debug, Clone, Component)]
+pub(crate) struct SvgRaster(pub(crate) String);
+
+#[cfg(feature = "tui")]
+impl SvgRaster {
+	/// The css width an `<svg>` sizing itself by its view alone is drawn at,
+	/// wide enough to fill a line, as the web fills its column.
+	const DEFAULT_WIDTH: f32 = 640.;
+
+	/// `markup`, the tree of the `<svg>` `element` written whole, as a file
+	/// a rasteriser reads: in svg's namespace, and sized from its view where
+	/// it sets no width or height.
+	fn standalone(element: &ElementView, markup: String) -> String {
+		let mut root = String::new();
+		if element.attribute("xmlns").is_none() {
+			root.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
+		}
+		let view = element
+			.attribute_string("viewBox")
+			.split(|ch: char| ch.is_whitespace() || ch == ',')
+			.filter_map(|number| number.parse::<f32>().ok())
+			.collect::<Vec<_>>();
+		let unsized_ = element.attribute("width").is_none()
+			&& element.attribute("height").is_none();
+		if let ([.., width, height], true) = (view.as_slice(), unsized_)
+			&& *width > 0.
+		{
+			let scale = Self::DEFAULT_WIDTH / width;
+			root.push_str(&format!(
+				r#" width="{}" height="{}""#,
+				Self::DEFAULT_WIDTH,
+				height * scale
+			));
+		}
+		match markup.strip_prefix("<svg") {
+			Some(rest) => format!("<svg{root}{rest}"),
+			None => markup,
+		}
+	}
+}
+
+/// Whether anything an `<svg>`'s raster is made from may have changed since
+/// [`attach_svgs`] last ran: a node of a tree, a theme, a terminal's support
+/// or a raster landing, so an idle terminal writes no markup.
+#[cfg(feature = "tui")]
+pub(crate) fn svgs_may_have_changed(
+	changed: Query<
+		(),
+		Or<(
+			Changed<Element>,
+			Changed<Value>,
+			Changed<Children>,
+			Changed<ThemeTones>,
+			Changed<KittyGraphicsSupport>,
+			Changed<KittyImage>,
+		)>,
+	>,
+) -> bool {
+	!changed.is_empty()
+}
+
+/// ECS system: back each outermost `<svg>` with a [`KittyImage`] when its
+/// terminal supports graphics, the raster of the markup its tree writes, an
+/// `<InlineSvg>`'s file and typed shapes alike, each tone variable resolved
+/// from the tones its scope resolves, since a raster reads no css variable:
+/// the same picture the web paints inline. A tree writing other markup is
+/// rasterised again, the old raster shown until the new one lands and never
+/// more than one in flight, so a picture changing every frame shows the
+/// newest it can.
+#[cfg(feature = "tui")]
+pub(crate) fn attach_svgs(
 	mut placements: ResMut<KittyPlacements>,
 	surfaces: SurfaceQuery,
 	support: Query<&KittyGraphicsSupport>,
 	tones: AncestorQuery<&ThemeTones>,
+	elements: ElementQuery,
 	svgs: Query<
-		(Entity, &InlineSvgMarkup),
-		(
-			Without<KittyImage>,
-			Without<KittyImageLoading>,
-			Without<KittyImageUnavailable>,
-		),
+		(Entity, &Element, Option<&SvgRaster>),
+		(Without<KittyImageLoading>, Without<KittyImageUnavailable>),
 	>,
+	parents: Query<&ChildOf>,
+	writer: XmlWriter,
 	mut commands: Commands,
 ) {
-	for (entity, markup) in svgs.iter() {
+	for (entity, _, raster) in
+		svgs.iter().filter(|(_, element, _)| element.tag() == "svg")
+	{
+		// a nested `<svg>` is drawn with its outermost
+		let nested = parents.iter_ancestors(entity).any(|ancestor| {
+			elements.get(ancestor).is_ok_and(|view| view.tag() == "svg")
+		});
 		let supported = surfaces
 			.surface_of(entity)
 			.and_then(|surface| support.get(surface).ok())
 			.is_some_and(|support| support.enabled);
-		if !supported {
+		let Ok(element) = elements.get(entity) else {
+			continue;
+		};
+		if nested || !supported {
 			continue;
 		}
-		let svg = match tones.get(entity) {
-			Ok(tones) => tones.resolve_variables(&markup.0),
-			Err(_) => markup.0.clone(),
+		let markup = SvgRaster::standalone(&element, writer.write(entity));
+		// with no tones in scope, each variable's fallback
+		let markup = match tones.get(entity) {
+			Ok(tones) => tones.resolve_variables(&markup),
+			Err(_) => {
+				beet_vector::prelude::Paint::resolve_text(&markup, &|_| None)
+			}
 		};
+		if raster.is_some_and(|raster| raster.0 == markup) {
+			continue;
+		}
 		let id = placements.alloc_id();
-		commands.entity(entity).insert(KittyImageLoading);
-		commands.entity(entity).queue_async(move |entity| {
-			attach_raster(entity, Ok(svg.into_bytes()), id, "inline svg".into())
-		});
+		commands
+			.entity(entity)
+			.insert((SvgRaster(markup.clone()), KittyImageLoading))
+			.queue_async(move |entity| {
+				attach_raster(entity, Ok(markup.into_bytes()), id, "svg".into())
+			});
 	}
 }
 
@@ -593,7 +679,8 @@ fn is_svg(bytes: &[u8]) -> bool {
 
 /// System fonts for SVG `<text>`, loaded once. `load_system_fonts` walks the
 /// platform font directories, so the database is cached behind a `OnceLock`
-/// rather than rebuilt for every rasterised image.
+/// rather than rebuilt for every rasterised image. Each generic family is
+/// pointed at a face the system has ([`generic_family`]).
 #[cfg(feature = "tui")]
 fn svg_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
 	use std::sync::Arc;
@@ -604,9 +691,53 @@ fn svg_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
 		.get_or_init(|| {
 			let mut db = resvg::usvg::fontdb::Database::new();
 			db.load_system_fonts();
+			if let Some(family) = generic_family(&db, &[
+				"Times New Roman",
+				"Liberation Serif",
+				"DejaVu Serif",
+				"Noto Serif",
+			]) {
+				db.set_serif_family(family);
+			}
+			if let Some(family) = generic_family(&db, &[
+				"Arial",
+				"Liberation Sans",
+				"DejaVu Sans",
+				"Noto Sans",
+			]) {
+				db.set_sans_serif_family(family);
+			}
+			if let Some(family) = generic_family(&db, &[
+				"Courier New",
+				"Liberation Mono",
+				"DejaVu Sans Mono",
+				"Noto Sans Mono",
+			]) {
+				db.set_monospace_family(family);
+			}
 			Arc::new(db)
 		})
 		.clone()
+}
+
+/// The first of `candidates` the database holds, else any family it holds.
+/// fontdb's generic families name Microsoft fonts a linux system often
+/// lacks, and usvg drops a `<text>` whose family, unnamed or generic, has
+/// no face: unstyled svg text falls back to serif, ie Times New Roman.
+#[cfg(feature = "tui")]
+fn generic_family(
+	db: &resvg::usvg::fontdb::Database,
+	candidates: &[&str],
+) -> Option<String> {
+	let families = || {
+		db.faces()
+			.flat_map(|face| face.families.iter().map(|(name, _)| name))
+	};
+	candidates
+		.iter()
+		.find(|candidate| families().any(|name| name == *candidate))
+		.map(|candidate| candidate.to_string())
+		.or_else(|| families().next().cloned())
 }
 
 /// Raster pixels per css pixel an svg rasterises at ([`svg_to_png`]).
@@ -1251,6 +1382,77 @@ mod test {
 		world.query::<&KittyImage>().iter(world).count().xpect_eq(1);
 	}
 
+	/// Typed shapes draw on a graphics terminal as any inline `<svg>` does,
+	/// beside raw markup, a paint between two tone variables mixed from the
+	/// tones of its themed scope, and draw again as a field changes.
+	#[cfg(feature = "tui")]
+	#[beet_core::test]
+	async fn rasterizes_typed_shapes() {
+		use beet_vector::prelude::*;
+		let mut host = TestHost::new();
+		host.app.add_plugins(VectorPlugin);
+		host.app
+			.world_mut()
+			.entity_mut(host.host)
+			.insert(KittyGraphicsSupport { enabled: true });
+		let tones = ThemeTones::new(&Theme {
+			color: Color::srgb(0.6, 0.1, 0.3),
+			..default()
+		});
+		let fill = "color-mix(in srgb, var(--org-beet-ui-themeTones-primary-40), var(--org-beet-ui-themeTones-tertiary-80) 25%)";
+		let mixed = tones.resolve_variables(fill);
+		mixed.clone().xpect_starts_with("#");
+		host.spawn_content(children![(tones, children![(
+			ShapeView {
+				min: Vec2::ZERO,
+				size: Vec2::splat(10.),
+			},
+			Attribute::bundle("width", "12"),
+			children![
+				(
+					CircleShape {
+						center: Vec2::splat(5.),
+						radius: 4.,
+					},
+					Fill::new(Paint::parse(fill).unwrap()),
+				),
+				(
+					Element::new("rect"),
+					Attribute::bundle("width", "2"),
+					Attribute::bundle("height", "2"),
+				),
+			]
+		)])]);
+		// an svg rasterises at 2x
+		host.rasterizes_at(24).await.xpect_true();
+		let raster = |host: &mut TestHost| {
+			let world = host.app.world_mut();
+			world.query::<&SvgRaster>().single(world).unwrap().0.clone()
+		};
+		raster(&mut host)
+			.xpect_contains(format!("fill:{mixed}"))
+			.xpect_contains("<rect")
+			.xnot()
+			.xpect_contains("var(");
+
+		let world = host.app.world_mut();
+		let circle = world
+			.query_filtered::<Entity, With<CircleShape>>()
+			.single(world)
+			.unwrap();
+		world.get_mut::<CircleShape>(circle).unwrap().radius = 2.;
+		let deadline = Instant::now() + Duration::from_secs(60);
+		while !raster(&mut host).contains(r#"r="2""#)
+			&& Instant::now() < deadline
+		{
+			AsyncRunner::step(&mut host.app).await;
+		}
+		raster(&mut host).xpect_contains(r#"r="2""#);
+		host.rasterizes_at(24).await.xpect_true();
+		let world = host.app.world_mut();
+		world.query::<&KittyImage>().iter(world).count().xpect_eq(1);
+	}
+
 	/// A supported terminal transmits the PNG once and places it at its
 	/// laid-out cell rect; the alt-text fallback is not painted.
 	#[cfg(feature = "tui")]
@@ -1481,6 +1683,32 @@ mod test {
 		image
 			.cell_size(CellBounds::new(80, 24))
 			.xpect_eq(UVec2::new(10, 3));
+	}
+
+	/// Text naming no family, or a generic one, paints in whichever face the
+	/// system has, rather than vanishing where Times New Roman or Arial is
+	/// missing. Inert on a system with no fonts at all.
+	#[cfg(all(feature = "tui", not(target_arch = "wasm32")))]
+	#[beet_core::test]
+	fn paints_text_in_a_present_face() {
+		if svg_fontdb().len() == 0 {
+			return;
+		}
+		let painted = |family: &str| {
+			let svg = format!(
+				r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><text x="0" y="16" font-size="16"{family}>beet</text></svg>"#
+			);
+			let png = svg_to_png(svg.as_bytes()).unwrap();
+			image::load_from_memory(&png)
+				.unwrap()
+				.to_rgba8()
+				.pixels()
+				.any(|pixel| pixel.0[3] > 0)
+		};
+		painted("").xpect_true();
+		painted(r#" font-family="serif""#).xpect_true();
+		painted(r#" font-family="sans-serif""#).xpect_true();
+		painted(r#" font-family="monospace""#).xpect_true();
 	}
 
 	/// Dev aid (no assertions): with `BEET_SVG_DUMP_OUT` set, rasterise the file

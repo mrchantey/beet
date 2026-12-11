@@ -5,7 +5,7 @@ use crate::prelude::*;
 use beet_core::prelude::*;
 
 /// A store a sync reads or writes, as it is authored: a uri, or a declaration
-/// by reference, ie `<StoreSync src="fs:site/assets" dest={$assets}/>`. Which
+/// by reference, ie `<StoreSync src="fs:site/assets" dest={$entity:assets}/>`. Which
 /// end is the source is the sync's direction.
 #[derive(Debug, Clone, PartialEq, Reflect, MapEntities)]
 pub enum StoreEnd {

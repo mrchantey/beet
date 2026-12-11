@@ -279,7 +279,7 @@ impl SceneSet {
 			.map(|closest| format!(", ie `{closest}`"))
 			.unwrap_or_default();
 			Some(format!(
-				"@prop:{read} reads a field {path} does not declare{closest}"
+				"$prop:{read} reads a field {path} does not declare{closest}"
 			))
 		};
 		let Some(props) = props else {
