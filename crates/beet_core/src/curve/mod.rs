@@ -1,6 +1,6 @@
-//! Motion math: a [`Fraction`] of a whole and an ease as cubic bezier pieces
-//! ([`EaseSpline`]), what a format animating by keyframes carries (the
-//! `bevy_curve` feature).
+//! Curves and the math of motion over them (the `bevy_curve` feature): a
+//! [`Fraction`] of a whole, and an ease as cubic bezier pieces
+//! ([`EaseSpline`]), what a format animating by keyframes carries.
 //!
 //! - **Fractions.** A [`Fraction`] is a share of a whole, zero for none of it
 //!   and one for all, ie how far through a segment a time is. It is never

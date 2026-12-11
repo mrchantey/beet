@@ -222,24 +222,24 @@ impl Lowering<'_> {
 		self.spreads(el, key)
 	}
 
-	/// The attributes a component tag gives the element it is rather than a
-	/// field, so `<PolygonShape class="logo-part">` is selected as a
-	/// `<div class="logo-part">` is.
-	const ELEMENT_ATTRIBUTES: &[&str] = &["class", "id"];
-
-	/// `true` for one of [`Self::ELEMENT_ATTRIBUTES`] naming no field of
-	/// `info`.
-	fn is_element_attribute(attr: &BsxAttribute, info: &TypeInfo) -> bool {
-		Self::ELEMENT_ATTRIBUTES.contains(&attr.key.as_str())
-			&& match info {
+	/// `true` for an attribute `registration` gives its element rather than
+	/// a field ([`ElementAttributes`]), naming no field of it.
+	fn is_element_attribute(
+		attr: &BsxAttribute,
+		registration: &TypeRegistration,
+	) -> bool {
+		registration
+			.data::<ReflectElementAttributes>()
+			.is_some_and(|data| data.attributes().contains(&attr.key.as_str()))
+			&& match registration.type_info() {
 				TypeInfo::Struct(info) => info.field(&attr.key).is_none(),
 				_ => true,
 			}
 	}
 
 	/// Lower a component tag, its binding valued attributes syncing the field
-	/// they name, its `class` and `id` the element's own, and its children
-	/// built under it, or held by it.
+	/// they name, those it gives its element ([`ElementAttributes`]) the
+	/// element's own, and its children built under it, or held by it.
 	fn component(
 		&mut self,
 		el: &BsxElement,
@@ -271,7 +271,10 @@ impl Lowering<'_> {
 				Self::assert_attributes_are_fields(
 					el,
 					info,
-					Self::ELEMENT_ATTRIBUTES,
+					registration
+						.data::<ReflectElementAttributes>()
+						.map(ReflectElementAttributes::attributes)
+						.unwrap_or_default(),
 				)?;
 				self.attributes_value(el, registration)?
 			}
@@ -284,10 +287,10 @@ impl Lowering<'_> {
 			self.parsers.def_ids().of(self.types, info.type_id())?;
 		self.entity(key).insert(component.as_str(), value);
 		if registration.data::<ReflectFromElement>().is_none() {
-			self.field_bindings(el, info, key, component)?;
+			self.field_bindings(el, registration, key, component)?;
 			for attr in el
 				.plain_attributes()
-				.filter(|attr| Self::is_element_attribute(attr, info))
+				.filter(|attr| Self::is_element_attribute(attr, registration))
 			{
 				self.html_attribute(attr, key)?;
 			}
@@ -408,13 +411,13 @@ impl Lowering<'_> {
 	fn field_bindings(
 		&mut self,
 		el: &BsxElement,
-		info: &TypeInfo,
+		registration: &TypeRegistration,
 		key: &EntityKey,
 		component: DefId,
 	) -> Result {
 		let Some((attr, binding)) = el
 			.plain_attributes()
-			.filter(|attr| !Self::is_element_attribute(attr, info))
+			.filter(|attr| !Self::is_element_attribute(attr, registration))
 			.find_map(|attr| match &attr.value {
 				AttrValue::Expr(ValueExpr::Binding(binding)) => {
 					Some((attr, binding))

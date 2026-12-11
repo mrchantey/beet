@@ -465,6 +465,16 @@ mod test {
 		fn default() -> Self { Self(Entity::PLACEHOLDER) }
 	}
 
+	/// A component that is an element, its tag taking `class` and `id`.
+	#[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
+	#[reflect(Component, Default, ElementAttributes)]
+	#[require(Element = Element::new("tile"))]
+	struct Tile {
+		size: u32,
+	}
+
+	impl ElementAttributes for Tile {}
+
 	/// The named-field twin of [`Bound`], the shape a consumer of SEVERAL
 	/// declarations names them all in, one field per role.
 	#[derive(Component, Reflect, MapEntities, Clone, Debug, PartialEq)]
@@ -660,6 +670,7 @@ mod test {
 			registry.register::<Bound>();
 			registry.register::<BoundPair>();
 			registry.register::<RequireCfg>();
+			registry.register::<Tile>();
 			registry.register::<LoweredLeaf>();
 			registry.register::<Unmapped>();
 			registry.register::<Identified>();
@@ -794,20 +805,18 @@ mod test {
 		try_build(r#"<RequireCfg cfg="feature:ml" bx:ref="one"/>"#).unwrap();
 	}
 
-	/// A component tag's `class` and `id` naming no field are its element's
-	/// attributes, so a selector finds `<PolygonShape class="part">` as it
-	/// finds `<div class="part">`.
-	///
-	/// REGRESSION: `class` was refused as no field of the component.
+	/// A component that is an element takes its element's `class` and `id`
+	/// beside its fields, so a selector finds `<PolygonShape class="part">`
+	/// as it finds `<div class="part">`, while any other component still
+	/// refuses them as no field.
 	#[beet_core::test]
-	fn a_component_takes_a_class_and_an_id() {
-		let (world, root) =
-			build(r#"<RequireCfg cfg="feature:ml" class="part" id="first"/>"#);
+	fn an_element_component_takes_a_class_and_an_id() {
+		let (world, root) = build(r#"<Tile size=3 class="part" id="first"/>"#);
 		world
 			.entity(root)
-			.get::<RequireCfg>()
+			.get::<Tile>()
 			.unwrap()
-			.xpect_eq(RequireCfg::new("feature:ml"));
+			.xpect_eq(Tile { size: 3 });
 		let mut attributes = world
 			.entity(root)
 			.get::<Attributes>()
@@ -823,6 +832,10 @@ mod test {
 			.collect::<Vec<_>>();
 		attributes.sort();
 		attributes.xpect_eq(vec!["class=part", "id=first"]);
+		try_build(r#"<RequireCfg cfg="feature:ml" class="part"/>"#)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`<RequireCfg>` has no field `class`");
 	}
 
 	/// A `$entity:name` reference into a formerly-gated region resolves to the real

@@ -16,12 +16,14 @@ use bevy::shape::Polyline2d;
 use bevy::shape::Rectangle;
 use bevy::shape::Segment2d;
 
-/// Installs each shape by type, `app.install_types::<RectShape>()`.
+/// Installs each shape by type, `app.install_types::<RectShape>()`, and
+/// gives its tag its element's `class` and `id`, since a shape is an element.
 macro_rules! install_shapes {
 	($($shape:ty),* $(,)?) => {$(
 		impl TypeInstaller for $shape {
 			fn install(app: &mut App) { Self::install_shape(app); }
 		}
+		impl ElementAttributes for $shape {}
 	)*};
 }
 
@@ -53,7 +55,7 @@ install_shapes!(
 /// optical size is never chosen by the engine, which each chooses by a
 /// different rule, setting one line up to 8% apart.
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("svg"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct ShapeView {
@@ -102,7 +104,7 @@ impl SvgShape for ShapeView {
 /// [`Transform`] and paint applying to all of them. Placed, it moves as one
 /// by the union of its children's bounds.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("g"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct GroupShape;
@@ -114,7 +116,7 @@ impl SvgShape for GroupShape {
 /// A rectangle about its origin, `half_size` to each side, its corners
 /// rounded by `round`, an svg `<rect>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("rect"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct RectShape {
@@ -151,7 +153,7 @@ impl SvgShape for RectShape {
 
 /// A circle about its origin, an svg `<circle>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("circle"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct CircleShape {
@@ -180,7 +182,7 @@ impl SvgShape for CircleShape {
 /// An ellipse about its origin, `half_size` across and down, an svg
 /// `<ellipse>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("ellipse"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct EllipseShape {
@@ -211,7 +213,7 @@ impl SvgShape for EllipseShape {
 /// A straight line between its two `vertices`, an svg `<line>`, seen only
 /// where it is stroked.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("line"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct LineShape {
@@ -245,7 +247,7 @@ impl SvgShape for LineShape {
 /// Straight lines through `vertices` in turn, left open, an svg
 /// `<polyline>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("polyline"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct PolylineShape {
@@ -277,7 +279,7 @@ impl SvgShape for PolylineShape {
 /// where `round` cuts each corner with a quadratic curve, never past half an
 /// edge.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("polygon"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct PolygonShape {
@@ -320,7 +322,7 @@ impl SvgShape for PolygonShape {
 
 /// Any outline, drawn as svg path data, an svg `<path>`.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("path"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct PathShape {
@@ -346,7 +348,7 @@ impl SvgShape for PathShape {
 /// `font-weight` and `text-anchor`, as any element's are, its spacing
 /// [`ShapeView`]'s. With no font to measure it by, its bounds are its origin.
 #[derive(Debug, Default, Clone, PartialEq, Component, Reflect)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, ElementAttributes)]
 #[require(Element = Element::new("text"), ShapeWriter = ShapeWriter::of::<Self>())]
 #[component(on_insert = ShapeWriter::on_change)]
 pub struct TextShape {

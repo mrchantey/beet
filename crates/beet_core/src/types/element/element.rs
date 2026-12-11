@@ -70,6 +70,37 @@ impl Element {
 	}
 }
 
+/// A component that is an element, so its tag takes the element's own
+/// attributes beside its fields. Register `#[reflect(ElementAttributes)]` and
+/// `<PolygonShape class="logo-part">` lowers `class` as `<div class="logo-part">`
+/// does, rather than refusing it as no field. A field of the same name wins.
+pub trait ElementAttributes {
+	/// The attributes its tag gives its element.
+	const ATTRIBUTES: &'static [&'static str] = &["class", "id"];
+}
+
+/// Reflect type data for an [`ElementAttributes`] component, so a lowering
+/// reads a tag known only by name.
+#[derive(Clone)]
+pub struct ReflectElementAttributes {
+	attributes: &'static [&'static str],
+}
+
+impl ReflectElementAttributes {
+	/// The attributes its tag gives its element.
+	pub fn attributes(&self) -> &'static [&'static str] { self.attributes }
+}
+
+impl<T: ElementAttributes> bevy::reflect::CreateTypeData<T>
+	for ReflectElementAttributes
+{
+	fn create_type_data(_input: ()) -> Self {
+		Self {
+			attributes: T::ATTRIBUTES,
+		}
+	}
+}
+
 /// A query filter matching markup punctuation: a node the document carries for
 /// the reader, never for the behavior or the layout.
 ///

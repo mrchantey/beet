@@ -247,8 +247,9 @@
 //! single root element refuses the attribute rather than dropping it.
 //!
 //! A component tag's attributes are its fields, and one naming no field is
-//! refused, except `class` and `id`: those name the element the component
-//! is, so `<PolygonShape class="logo-part">` is selected as
+//! refused, unless the component is an element registering
+//! `#[reflect(ElementAttributes)]`, its `class` and `id` then the element's
+//! own, so `<PolygonShape class="logo-part">` is selected as
 //! `<div class="logo-part">` is.
 //!
 //! A component may hold its children unbuilt, as content it builds when it
