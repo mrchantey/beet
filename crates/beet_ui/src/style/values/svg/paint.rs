@@ -169,20 +169,28 @@ impl Paint {
 		resolved
 	}
 
+	/// Every design token this paint names, a mix's both ends included.
+	pub fn tokens(&self) -> Vec<&Token> {
+		match self {
+			Self::None | Self::Color(_) => Vec::new(),
+			Self::Token(token) => vec![token],
+			Self::Variable { fallback, .. } => fallback
+				.as_ref()
+				.map(|fallback| fallback.tokens())
+				.unwrap_or_default(),
+			Self::Mix { from, to, .. } => {
+				from.tokens().into_iter().chain(to.tokens()).collect()
+			}
+		}
+	}
+
 	/// The paint `text` writes, `None` where it writes none.
 	pub fn read(text: &str) -> Option<Self> {
 		if text == "none" {
 			return Some(Self::None);
 		}
 		if let Some(name) = text.strip_prefix(Self::TOKEN_PREFIX) {
-			return DesignTokens::get(name)
-				.or_else(|| {
-					DesignTokens::map()
-						.values()
-						.find(|token| token.key().as_str() == name)
-				})
-				.cloned()
-				.map(Self::Token);
+			return DesignTokens::bind(name).ok().map(Self::Token);
 		}
 		if let Some(digits) = text.strip_prefix('#') {
 			return digits
@@ -467,7 +475,7 @@ mod test {
 			"color-mix(in oklch, #000, #FFF 10%)",
 			"color-mix(in srgb, #000, #FFF 110%)",
 			"url(#leaf)",
-			"$token:NoSuchToken",
+			"$token:no-such-token",
 		] {
 			Paint::parse(text)
 				.unwrap_err()
@@ -506,6 +514,28 @@ mod test {
 		paint("$token:org.beet.ui#primary")
 			.to_string()
 			.xpect_eq("$token:Primary");
+		paint("$token:org.beet.ui.declared#LogoOld")
+			.to_string()
+			.xpect_eq("$token:LogoOld");
+	}
+
+	/// Any other name is a declared token's, known only in scope.
+	#[beet_core::test]
+	fn reads_a_declared_token() {
+		let paint =
+			paint("color-mix(in srgb, $token:LogoOld, $token:Primary 25%)");
+		paint
+			.to_string()
+			.xpect_eq("color-mix(in srgb, $token:LogoOld, $token:Primary 25%)");
+		paint
+			.tokens()
+			.into_iter()
+			.map(|token| token.key().to_string())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![
+				"org.beet.ui.declared#LogoOld".to_string(),
+				"org.beet.ui#primary".to_string(),
+			]);
 	}
 
 	#[beet_core::test]

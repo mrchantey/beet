@@ -130,7 +130,7 @@ pub struct MaterialStylePlugin;
 impl Plugin for MaterialStylePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(CorePlugin, CssPlugin)>()
-			.register_type::<(Theme, ThemeTones)>()
+			.register_type::<(Theme, ThemeTones, ToneToken, ThemePalette)>()
 			.add_observer(derive_on_insert);
 		// Extend the global rule set rather than replacing it, so the prose
 		// `default_element_rules` seeded by `StylePlugin` (em → italic, h1 →
@@ -156,7 +156,17 @@ impl Plugin for MaterialStylePlugin {
 		//   charcell render (every terminal render runs this schedule on demand).
 		// - `PreUpdate` — recolors a pure-web build, whose HTML/CSS bake does not
 		//   run `PostParseTree`, before the first request reads the rule set.
-		let tones = || (derive_theme_tones, rebuild_theme_tones).chain();
+		// then the tokens a document declares as tones, and the bindings to
+		// them checked against what each scope declares
+		let tones = || {
+			(
+				derive_theme_tones,
+				rebuild_theme_tones,
+				ToneToken::redeclare.run_if(ToneToken::needs_redeclare),
+				ToneToken::check_bindings,
+			)
+				.chain()
+		};
 		app.add_systems(PostParseTree, tones().before(ResolveStylesSet))
 			.add_systems(PreUpdate, tones());
 		// install the global palette, whose insert observer derives the tones

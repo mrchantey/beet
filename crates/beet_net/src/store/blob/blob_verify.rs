@@ -36,7 +36,8 @@ pub struct BlobVerify {
 }
 
 /// What a [`BlobVerify`] found, one artifact a deletion gate reads.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct BlobVerifyReport {
 	/// The source described.
 	pub source: String,
@@ -47,7 +48,8 @@ pub struct BlobVerifyReport {
 }
 
 /// One path of a [`BlobVerifyReport`] on each side.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct BlobAgreement {
 	/// The object's path.
 	pub path: FwdPath,

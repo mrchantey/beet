@@ -97,6 +97,20 @@ the web and terminal targets.
 <Rule class="beet-logo-light" scheme="dark" display=None />
 <Rule class="beet-logo-dark" scheme="light" display=None />
 
+<!-- The published logo's tones as `scripts/logo.js` draws it, each beet a tone
+     of primary aging from the youngest on the right to the oldest at the
+     bottom, the stem one of secondary: the light scheme's, then the dark
+     scheme's in its place. A picture binds them as `$token:LogoOld`, so it
+     follows the theme. -->
+<ToneToken name="LogoYoung" palette=Primary tone=65 />
+<ToneToken name="LogoMiddle" palette=Primary tone=43 />
+<ToneToken name="LogoOld" palette=Primary tone=24 />
+<ToneToken name="LogoStem" palette=Secondary tone=52 />
+<ToneToken name="LogoYoung" palette=Primary tone=90 scheme="dark" />
+<ToneToken name="LogoMiddle" palette=Primary tone=60 scheme="dark" />
+<ToneToken name="LogoOld" palette=Primary tone=45 scheme="dark" />
+<ToneToken name="LogoStem" palette=Secondary tone=65 scheme="dark" />
+
 <!-- a palette editor key: its color field, then the palette it seeds -->
 <Rule class="palette-key"
       display=Flex

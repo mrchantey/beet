@@ -61,6 +61,7 @@ impl ShapePlacement {
 	/// ```
 	/// # use beet_vector::prelude::*;
 	/// # use beet_ui::style::*;
+	/// # use beet_ui::style::properties::*;
 	/// # use beet_core::prelude::*;
 	/// # use bevy::shape::Aabb2d;
 	/// let view = Rect::new(-5., -5., 5., 5.);

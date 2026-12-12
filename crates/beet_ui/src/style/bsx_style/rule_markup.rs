@@ -67,12 +67,12 @@ impl DeclaredRule {
 			// It lands in the nearest scope's rule set, so a package's rules
 			// style its own subtree alone.
 			match RuleSet::scope_mut(&mut world, cx.entity) {
-				Some(mut rules) => rules.insert_owned(Some(cx.entity), rule),
+				Some(mut rules) => rules.replace_owned(cx.entity, rule),
 				None => world.commands().queue(move |world: &mut World| {
 					world
 						.global_mut()
 						.get_or_init::<RuleSet>()
-						.insert_owned(Some(cx.entity), rule);
+						.replace_owned(cx.entity, rule);
 				}),
 			}
 		}
@@ -81,9 +81,12 @@ impl DeclaredRule {
 	fn on_discard() -> impl FnOnce(DeferredWorld, HookContext) {
 		|mut world, cx| {
 			// wherever it landed: the walk that found its scope may already
-			// be torn down
+			// be torn down. A replacement declared it again as it was
+			// inserted, so only a rule no longer declared goes.
 			world.commands().queue(move |world: &mut World| {
-				RuleSet::remove_owned_anywhere(world, cx.entity);
+				if world.get::<Self>(cx.entity).is_none() {
+					RuleSet::remove_owned_anywhere(world, cx.entity);
+				}
 			});
 		}
 	}
@@ -144,15 +147,11 @@ pub(crate) fn parse_declarations<'a>(
 				bevyhow!("`{context}`: `{key}` is not a known style property")
 			})?;
 			let value = match token_binding(value) {
-				Some(name) => {
-					let token =
-						DesignTokens::get(name).cloned().ok_or_else(|| {
-							bevyhow!(
-								"`{context}`: `$token:{name}` is not a known design token"
-							)
-						})?;
-					resolver.bind(token)?
-				}
+				Some(name) => DesignTokens::bind(name)
+					.map_err(|err| {
+						bevyhow!("`{context}`: `$token:{name}`: {err}")
+					})?
+					.xmap(|token| resolver.bind(token))?,
 				None => resolver.parse(&attr_literal(context, key, value)?)?,
 			};
 			(resolver.token.clone(), value).xok()
@@ -401,6 +400,35 @@ mod test {
 			.rules()
 			.count()
 			.xpect_eq(before);
+	}
+
+	/// A `<Rule>` inserted again on its entity replaces its rule in place,
+	/// rather than the replaced one's removal taking the new one with it.
+	#[beet_core::test]
+	fn reinserting_replaces_the_rule() {
+		let mut world = MaterialStylePlugin::world();
+		let count = |world: &World| {
+			world.global().get::<RuleSet>().unwrap().rules().count()
+		};
+		let before = count(&world);
+		let rule = |class: &str| {
+			DeclaredRule(Rule::new().with_selector(Selector::class(class)))
+		};
+		let entity = world.spawn(rule("first")).id();
+		world.flush();
+		world.entity_mut(entity).insert(rule("second"));
+		world.flush();
+		count(&world).xpect_eq(before + 1);
+		world
+			.global()
+			.get::<RuleSet>()
+			.unwrap()
+			.rules()
+			.last()
+			.unwrap()
+			.selector()
+			.clone()
+			.xpect_eq(Selector::class("second"));
 	}
 
 	/// The data [`Rule`] shares the `<Rule>` tag's short path once registered,

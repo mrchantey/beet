@@ -39,8 +39,9 @@ compile = []
 harness = false
 
 [dependencies]
-# a scene body's blob is postcard, every record DAG-CBOR on a `Pds`
-beet_core = { workspace = true, features = ["serde", "bevy_async", "postcard"] }
+# a scene body's blob is postcard, every record DAG-CBOR on a `Pds`, and a
+# created record's key a TID minted at random
+beet_core = { workspace = true, features = ["serde", "bevy_async", "postcard", "rand"] }
 beet_net = { workspace = true, features = ["dag_cbor"] }
 bevy.workspace = true
 indexmap.workspace = true

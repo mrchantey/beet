@@ -46,6 +46,31 @@ impl ReflectInterpolate {
 	}
 }
 
+impl ReflectInterpolate {
+	/// The interpolation of an `Option<T>`: two values ease as `T` does, and
+	/// one set or unset steps, so a field holding a value only where it is
+	/// set, ie `Fill.paint`, eases between two. [`VectorPlugin`] inserts it
+	/// for the option of every type it interpolates.
+	pub fn optional<T>() -> Self
+	where
+		T: Clone + TryStableInterpolate,
+		Option<T>: Reflect,
+	{
+		Self {
+			interpolate: |from, to, share| {
+				let to = to.downcast_ref::<Option<T>>()?;
+				match (from.downcast_ref::<Option<T>>()?, to) {
+					(Some(from), Some(to)) => {
+						from.try_interpolate_stable(to, share).ok().map(Some)
+					}
+					_ => Some(to.clone()),
+				}
+				.map(|value| Box::new(value) as Box<dyn Reflect>)
+			},
+		}
+	}
+}
+
 impl<T: Reflect + TryStableInterpolate> CreateTypeData<T>
 	for ReflectInterpolate
 {

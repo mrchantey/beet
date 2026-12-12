@@ -24,6 +24,21 @@ impl Plugin for StylePlugin {
 			.with_hint("a paint, ie `#006C4F` or `$token:Primary`"),
 		);
 
+		// a scheme is authored as its keyword, `<Rule scheme="dark">`
+		LiteralParser::register::<ColorScheme>(
+			LiteralParser::new(|value: &Value| match value {
+				Value::Str(text) => {
+					ColorScheme::parse(text).map(Some).ok_or_else(|| {
+						bevyhow!(
+							"`{text}` is no color scheme, ie `light` or `dark`"
+						)
+					})
+				}
+				_ => Ok(None),
+			})
+			.with_hint("a color scheme, `light` or `dark`"),
+		);
+
 		// mirror the typed scheme handle onto classes before the cascade runs,
 		// so a runtime scheme switch re-themes on non-web targets.
 		app.add_systems(

@@ -99,6 +99,27 @@ impl RuleSet {
 		self.rules.push_back(RuleEntry { owner, rule });
 	}
 
+	/// Replace whatever rules `owner` declared here with `rule`, ie a
+	/// `<Rule>` element inserted again, in the place of its first so the
+	/// cascade's order holds, else appended after every rule so far.
+	pub fn replace_owned(&mut self, owner: Entity, rule: Rule) {
+		match self
+			.rules
+			.iter()
+			.position(|entry| entry.owner == Some(owner))
+		{
+			Some(index) => {
+				self.rules[index].rule = rule;
+				let mut position = 0;
+				self.rules.retain(|entry| {
+					position += 1;
+					position - 1 == index || entry.owner != Some(owner)
+				});
+			}
+			None => self.insert_owned(Some(owner), rule),
+		}
+	}
+
 	/// Remove every rule `owner` declared, ie a despawned `<Rule>` element's.
 	pub fn remove_owned(&mut self, owner: Entity) {
 		self.rules.retain(|entry| entry.owner != Some(owner));
@@ -525,6 +546,20 @@ impl RuleSetQuery<'_, '_> {
 		}
 		memo.layers.insert(entity, layers.clone());
 		layers
+	}
+
+	/// Whether a rule set `entity` resolves through declares `key`, in any
+	/// rule or its `:root` defaults, whatever it selects or is gated on.
+	pub fn declares(
+		&self,
+		entity: Entity,
+		key: &TokenKey,
+		memo: &mut CascadeMemo,
+	) -> bool {
+		self.layers(entity, memo)
+			.into_iter()
+			.filter_map(|scope| self.layer(scope))
+			.any(|layer| layer.iter().any(|rule| rule.contains_key(key)))
 	}
 
 	/// The rule set the scope entity `scope` carries.

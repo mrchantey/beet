@@ -21,7 +21,7 @@ use material_colors::palette::TonalPalette;
 use serde::Serialize;
 
 /// One Material palette a [`Theme`] key seeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
 pub enum ThemePalette {
 	/// Seeded by [`Theme::primary`].
 	Primary,

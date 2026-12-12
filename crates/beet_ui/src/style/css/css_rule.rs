@@ -51,12 +51,19 @@ impl CssRule {
 
 	/// Resolves a single token entry to a [`CssRule`].
 	///
-	/// Tokens are looked up by key in the [`CssTokenMap`].
+	/// Tokens are looked up by key in the [`CssTokenMap`], and a token a
+	/// document declares ([`DesignTokens::declared`]) is the color
+	/// variable its key names.
+	///
+	/// [`DesignTokens::declared`]: crate::style::material::DesignTokens::declared
 	pub fn resolve(
 		css_map: &CssTokenMap,
 		key: &TokenKey,
 		value: &TokenValue,
 	) -> Result<Self> {
+		if crate::style::material::DesignTokens::is_declared(key) {
+			return Self::from_key_value::<Color>(key, value);
+		}
 		css_map.get(key)?.as_css_rule(value)
 	}
 

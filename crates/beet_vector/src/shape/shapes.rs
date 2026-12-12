@@ -377,7 +377,9 @@ mod test {
 	use crate::prelude::*;
 	use beet_ui::style::Fill;
 	use beet_ui::style::Paint;
+	use beet_ui::style::material::ThemePalette;
 	use beet_ui::style::material::ThemeTones;
+	use beet_ui::style::material::ToneToken;
 	use beet_ui::style::material::colors;
 	use beet_ui::style::material::typography;
 	use beet_ui::style::properties::*;
@@ -517,6 +519,67 @@ mod test {
 			class.as_selector()
 		));
 		raster(&mut world, view).xpect_contains("fill=\"#00FF00\"");
+	}
+
+	/// A change of a fill between two declared tokens is a mix of them part
+	/// way, which the web writes as a `color-mix` of their variables, each
+	/// declared in the sheet, and the terminal as the two tones mixed.
+	#[beet_core::test]
+	fn tweens_between_declared_tokens() {
+		use bevy::math::StableInterpolate;
+		let mut world = world();
+		world.spawn(ToneToken::new("LogoMiddle", ThemePalette::Primary, 43));
+		world.spawn(ToneToken::new("LogoOld", ThemePalette::Primary, 24));
+		let (view, circle) =
+			circle_in_view(&mut world, Fill::new(paint("$token:LogoMiddle")));
+		// halfway through a second's change of the fill's paint
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		let registry = registry.read();
+		let address = DefIds::default()
+			.of(&registry, core::any::TypeId::of::<Fill>())
+			.unwrap()
+			.xmap(SceneAddress::of_component)
+			.with_field(FieldPath::parse("paint"));
+		let value = |text: &str| {
+			reflect_value_ext::reflect_to_value(&Some(paint(text)), &registry)
+				.unwrap()
+				.xmap(TimelineValue::Value)
+		};
+		let mut timeline = Timeline::default();
+		timeline
+			.insert_base(address.clone(), value("$token:LogoMiddle"))
+			.push_change(
+				address.clone(),
+				Segment::new(
+					value("$token:LogoMiddle"),
+					value("$token:LogoOld"),
+				),
+			)
+			.unwrap();
+		let halfway =
+			TimelineSampler::new(&timeline, &registry, &DefIds::default())
+				.unwrap()
+				.sample_address(&address, Duration::from_millis(500))
+				.unwrap()
+				.field::<Option<Paint>>()
+				.unwrap();
+		drop(registry);
+		world.get_mut::<Fill>(circle).unwrap().paint = halfway;
+		world.update_local();
+
+		let (_, css) = web(&mut world, view);
+		css.xpect_contains("--declared-logo-middle: ")
+			.xpect_contains("--declared-logo-old: ")
+			.xpect_contains(
+				"fill: color-mix(in srgb, var(--declared-logo-middle), var(--declared-logo-old) 50%) !important;",
+			);
+		let tones = ThemeTones::of(&world, view).unwrap();
+		let tone = |tone| {
+			Paint::Color(tones.tone(ThemePalette::Primary, tone).to_srgba())
+		};
+		let mixed = tone(43).interpolate_stable(&tone(24), 0.5);
+		raster(&mut world, view).xpect_contains(format!("fill=\"{mixed}\""));
+		RaisedErrors::take().xpect_empty();
 	}
 
 	/// A tweened field draws again.

@@ -72,6 +72,18 @@
 //! and a raster, which reads no css, gets each svg element's looks written
 //! in ([`SvgRasterMarkup`](crate::prelude::SvgRasterMarkup)).
 //!
+//! # Design tokens
+//!
+//! A `$token:Name` binding, in a `<Rule>`, a `bx:style`, an
+//! [`InlineStyle`](crate::prelude::InlineStyle) or a [`Paint`], names a
+//! design token ([`DesignTokens::bind`](material::DesignTokens::bind)): a
+//! Material one by its name, `$token:Primary`, else one a document declares
+//! in scope, `<ToneToken name="LogoOld" palette=Primary tone=24/>`
+//! ([`ToneToken`](material::ToneToken)), a tone of the theme's palette
+//! scoped and gated on a scheme as a `<Rule>` is, so a picture's own tones
+//! follow the theme on every target. A binding no scope declares is refused
+//! by name.
+//!
 //! # Variable names
 //!
 //! The web sheet names each token's variable by its

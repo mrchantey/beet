@@ -226,6 +226,7 @@ impl CollectionDecl {
 
 	/// The key a created record takes: `self` where the kind is literal,
 	/// else a TID minted on the device.
+	#[cfg(feature = "rand")]
 	pub fn mint_key(&self) -> Rkey {
 		match &self.key {
 			RecordKeyKind::Literal(key) => key.clone(),
