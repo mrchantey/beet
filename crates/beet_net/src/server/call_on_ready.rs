@@ -136,11 +136,13 @@ impl CallOnReady {
 
 	/// Stream a one-shot's [`Response`] and write the matching [`AppExit`].
 	///
-	/// A success's body is the program's answer, streamed to stdout. A
-	/// failure is reported once, on stderr: the [`FailureReport`] an internal
-	/// error carries, claimed so nothing else logs it (its body is the
-	/// redacted text a remote client reads), else the body, which for a usage
-	/// error or a refusal IS the report.
+	/// A success's body is the program's answer, streamed to stdout, as is
+	/// an answer's whatever its status ([`Answer`], ie a
+	/// diff's differences), which exits with the status's code. A failure is
+	/// reported once, on stderr: the [`FailureReport`] an internal error
+	/// carries, claimed so nothing else logs it (its body is the redacted text
+	/// a remote client reads), else the body, which for a usage error or a
+	/// refusal IS the report.
 	async fn stream_and_exit(
 		host: &AsyncEntity,
 		command: &str,
@@ -151,6 +153,10 @@ impl CallOnReady {
 			Ok(()) => {
 				stream_body_to_stdout(body).await?;
 				AppExit::Success
+			}
+			Err(code) if parts.is_answer() => {
+				stream_body_to_stdout(body).await?;
+				AppExit::Error(code)
 			}
 			Err(code) => {
 				let report = match parts
@@ -318,22 +324,17 @@ mod test {
 		seen.get().xpect_eq(vec![MediaType::AnsiTerm]);
 	}
 
-	/// Marks the child run of [`a_failed_command_reports_once`].
+	/// Runs `test` again as a child process whose CLI server answers
+	/// `request` with `respond`, returning the child's output: the binary
+	/// path, so stdout and the exit code are the process's own.
 	#[cfg(all(unix, feature = "http"))]
-	const FAILED_COMMAND_CHILD: &str = "--call-on-ready-failed-command-child";
-
-	/// The CLI path: a command whose route fails is reported once, on stderr,
-	/// with its cause and its exit code, and writes nothing to stdout. It was
-	/// three reports: the error logged where the `500` was built, its body
-	/// (with a footer meant for a remote client) streamed to stdout, and a
-	/// `Command failed` line naming the status.
-	#[cfg(all(unix, feature = "http"))]
-	#[beet_core::test]
-	async fn a_failed_command_reports_once() {
-		if env_ext::args()
-			.iter()
-			.any(|arg| arg == FAILED_COMMAND_CHILD)
-		{
+	async fn child_output(
+		test: &str,
+		request: &'static str,
+		respond: fn() -> Response,
+	) -> std::process::Output {
+		const CHILD: &str = "--call-on-ready-child";
+		if env_ext::args().iter().any(|arg| arg == CHILD) {
 			PrettyTracing {
 				interactive: false,
 				..default()
@@ -343,12 +344,10 @@ mod test {
 			app.add_plugins((MinimalPlugins, ServerPlugin));
 			app.world_mut().spawn((
 				CliServer::default(),
-				OnSpawn::new_async_local(|entity| {
-					CallOnReady::call(entity, Request::from_cli_str("burn"))
+				OnSpawn::new_async_local(move |entity| {
+					CallOnReady::call(entity, Request::from_cli_str(request))
 				}),
-				children![exchange_ext::handler(|_| {
-					Response::from(bevyhow!("disk on fire"))
-				})],
+				children![exchange_ext::handler(move |_| respond())],
 			));
 			let code = match app.run_async().await {
 				AppExit::Success => 0,
@@ -356,14 +355,25 @@ mod test {
 			};
 			process_ext::exit(code);
 		}
-		let output = process_ext::this_test([
-			"a_failed_command_reports_once",
-			"--quiet",
-			FAILED_COMMAND_CHILD,
-		])
-		.unwrap()
-		.output()
-		.unwrap();
+		process_ext::this_test([test, "--quiet", CHILD])
+			.unwrap()
+			.output()
+			.unwrap()
+	}
+
+	/// The CLI path: a command whose route fails is reported once, on stderr,
+	/// with its cause and its exit code, and writes nothing to stdout. It was
+	/// three reports: the error logged where the `500` was built, its body
+	/// (with a footer meant for a remote client) streamed to stdout, and a
+	/// `Command failed` line naming the status.
+	#[cfg(all(unix, feature = "http"))]
+	#[beet_core::test]
+	async fn a_failed_command_reports_once() {
+		let output =
+			child_output("a_failed_command_reports_once", "burn", || {
+				Response::from(bevyhow!("disk on fire"))
+			})
+			.await;
 		output.status.code().xpect_eq(Some(70));
 		output.stdout.is_empty().xpect_true();
 		let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -372,6 +382,32 @@ mod test {
 			.xpect_contains("`/burn` failed with exit code 70: disk on fire")
 			.xnot()
 			.xpect_contains("will *not* be returned");
+	}
+
+	/// An answer exiting non-zero, ie a diff's differences, is still the
+	/// program's answer: on stdout, so `beet diff .. > review.md` writes it,
+	/// with the status's exit code and no failure report. It went to stderr
+	/// as a failure, leaving the pipe empty.
+	#[cfg(all(unix, feature = "http"))]
+	#[beet_core::test]
+	async fn an_answer_exiting_nonzero_streams_to_stdout() {
+		let output = child_output(
+			"an_answer_exiting_nonzero_streams_to_stdout",
+			"diff",
+			|| {
+				Response::ok_text("two differences\n")
+					.with_answer_status(StatusCode::UNPROCESSABLE_CONTENT)
+			},
+		)
+		.await;
+		output.status.code().xpect_eq(Some(1));
+		String::from_utf8_lossy(&output.stdout)
+			.to_string()
+			.xpect_eq("two differences\n");
+		String::from_utf8_lossy(&output.stderr)
+			.to_string()
+			.xnot()
+			.xpect_contains("failed");
 	}
 
 	/// An inert build loads the tree and stops: [`Inert`] on the root is what

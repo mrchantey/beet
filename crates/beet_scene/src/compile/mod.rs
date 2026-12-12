@@ -11,11 +11,14 @@
 //!   compiled, its scenes and the package meta, stale once the branch moves
 //!   past the [`SourceBranch`] it names, each scene its source compiles to
 //!   beside the scene the branch's patches resolve it to
-//!   ([`SceneRef::patched`]);
+//!   ([`SceneRef::patched`]), and each patch the branch keeps with what
+//!   resolve made of it ([`KeptPatches`]);
 //! - a **release** ([`ReleaseRecord`], `<package>:<version>`) is a package
 //!   record frozen under its version, its body copied whole with each scene
 //!   resolved ([`SceneRef::resolved`]), created and never rewritten, the newest with
-//!   no prerelease also copied to `latest`;
+//!   no prerelease also copied to `latest`; a patch entering an instance,
+//!   which no frozen scene can hold, it keeps whole among its
+//!   [`KeptPatches`], laid as it loads ([`BranchPatches::frozen`]);
 //! - a **patch record** ([`PatchRecord`], keyed by its branch and target) is
 //!   one edit an editor made to a document's scene, one op at one target
 //!   ([`PatchOp`]), which every compile of

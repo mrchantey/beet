@@ -27,6 +27,9 @@ pub(crate) struct PatchedScenes {
 	/// What the patches raised: each moved or orphaned patch, and a hoist
 	/// refusing what they leave.
 	pub warnings: Vec<CompileWarning>,
+	/// Every patch of the branch and what resolve made of it, which the
+	/// package record keeps.
+	pub kept: KeptPatches,
 }
 
 /// The compiled scene record `record` is in `space`, keyed by the blob it
@@ -42,7 +45,10 @@ fn scene_of(space: &Pds, record: &EntityBodyRecord) -> Result<StrongRef> {
 impl PatchedScenes {
 	/// Resolve each document `patches` patches over its compiled record and
 	/// body in `compiled`, which holds every patched document of the package
-	/// in `space`.
+	/// in `space`, and find what each patch makes of its scene, one entering
+	/// an instance over the document that instance shows, read from
+	/// `compiled` or `bodies`, the compiled body of every other document
+	/// ([`BranchPatches::enters_instances`] says whether any is needed).
 	/// A patch of a document `compiled` lacks is orphaned, its document gone,
 	/// as its entity would be.
 	///
@@ -53,18 +59,28 @@ impl PatchedScenes {
 		space: &Pds,
 		patches: &BranchPatches,
 		compiled: &BTreeMap<FwdPath, (EntityBodyRecord, SceneBody)>,
+		bodies: &BTreeMap<FwdPath, SceneBody>,
 	) -> Result<Self> {
 		let registry = parsers.types().read();
 		let schemas = SchemaRegistry::default();
 		let resolver = SchemaResolver::new(&schemas, &registry);
 		let hoist = SceneMetaHoist::new(parsers.types(), parsers.def_ids());
+		let body_of = |path: &FwdPath| {
+			compiled
+				.get(path)
+				.map(|(_, body)| body)
+				.or_else(|| bodies.get(path))
+		};
 		let mut out = Self::default();
 		for (path, stored) in patches.documents() {
 			let Some((record, body)) = compiled.get(path) else {
+				let orphan =
+					SmolStr::from(format!("the document `{path}` is gone"));
 				for stored in stored {
+					out.keep(stored, KeptStatus::orphaned(orphan.clone()));
 					out.warnings.push(CompileWarning::OrphanedPatch {
 						target: stored.patch().target().to_string().into(),
-						orphan: format!("the document `{path}` is gone").into(),
+						orphan: orphan.clone(),
 						compiled: None,
 					});
 				}
@@ -84,9 +100,21 @@ impl PatchedScenes {
 				.collect::<Vec<_>>();
 			let resolved =
 				ResolvedScene::resolve(body.clone(), &[layer], resolver);
-			for ((stored, _), status) in
-				applying.iter().zip(resolved.statuses()[0].iter())
-			{
+			let mut statuses = resolved.statuses()[0].iter();
+			for stored in stored {
+				let status = match stored.scene_patch() {
+					Ok(_) => statuses
+						.next()
+						.cloned()
+						.unwrap_or(PatchStatus::Applied)
+						.xok(),
+					Err(_) => Self::entering_status(
+						patches,
+						stored.patch(),
+						resolver,
+						&body_of,
+					),
+				};
 				let target = SmolStr::from(stored.patch().target().to_string());
 				if let Some(made_against) = stored.patch().made_against()
 					&& made_against.uri.rkey().as_str() != compiled_cid.as_str()
@@ -99,13 +127,23 @@ impl PatchedScenes {
 						compiled: compiled_cid.clone(),
 					});
 				}
-				if let PatchStatus::Orphaned(orphan) = status {
+				if let Ok(PatchStatus::Orphaned(orphan)) = &status {
 					out.warnings.push(CompileWarning::OrphanedPatch {
 						target,
 						orphan: orphan.to_string().into(),
 						compiled: Some(compiled_cid.clone()),
 					});
 				}
+				let status = match status {
+					Ok(status) => status.into(),
+					Err(err) => KeptStatus::unresolved(err.to_string()),
+				};
+				out.keep(stored, status);
+			}
+			// a document only entering patches reach shows its compiled
+			// scene, and nothing of it is derived again
+			if applying.is_empty() {
+				continue;
 			}
 			// the meta the resolved body hoists, over the blob a load fetches
 			let hoisted = match hoist.record(resolved.body(), path) {
@@ -141,6 +179,123 @@ impl PatchedScenes {
 			out.bodies.insert(path.clone(), resolved.body().clone());
 		}
 		out.xok()
+	}
+
+	/// Keep `stored` as resolve found it.
+	fn keep(&mut self, stored: &StoredPatch, status: KeptStatus) {
+		self.kept.0.push(KeptPatch {
+			record: stored.record().clone(),
+			patch: Value::from_serde(stored.patch()).unwrap_or_default(),
+			status,
+		});
+	}
+
+	/// What `record`, one of `patches`, makes of the scene it reaches, each
+	/// document's compiled body read by `body_of`: laid with its document's
+	/// others, or for one entering an instance over the document that
+	/// instance shows.
+	///
+	/// ## Errors
+	/// Errors when its document has no body, or as
+	/// [`entering_status`](Self::entering_status) does.
+	pub(crate) fn status_of<'a>(
+		patches: &BranchPatches,
+		record: &PatchRecord,
+		resolver: SchemaResolver<'_>,
+		body_of: &impl Fn(&FwdPath) -> Option<&'a SceneBody>,
+	) -> Result<PatchStatus> {
+		if ScenePatch::steps_entered(record.target()) > 0 {
+			return Self::entering_status(patches, record, resolver, body_of);
+		}
+		let document = BranchPatches::document_of(record.target())?;
+		let body = body_of(&document).cloned().ok_or_else(|| {
+			bevyhow!("`{document}` is no document of the package")
+		})?;
+		let layer = patches.layer(&document);
+		let index = patches
+			.of(&document)
+			.iter()
+			.filter(|stored| stored.scene_patch().is_ok())
+			.position(|stored| stored.patch().target() == record.target())
+			.ok_or_else(|| {
+				bevyhow!("`{}` is no patch of its layer", record.target())
+			})?;
+		ResolvedScene::resolve(body, &[layer], resolver).statuses()[0]
+			.get(index)
+			.cloned()
+			.unwrap_or(PatchStatus::Applied)
+			.xok()
+	}
+
+	/// What `record`, entering an instance in the document it is rooted in,
+	/// makes of the document the last instance it enters shows, each
+	/// document's compiled body read by `body_of`.
+	///
+	/// ## Errors
+	/// Errors as [`reached`](Self::reached) does.
+	pub(crate) fn entering_status<'a>(
+		patches: &BranchPatches,
+		record: &PatchRecord,
+		resolver: SchemaResolver<'_>,
+		body_of: &impl Fn(&FwdPath) -> Option<&'a SceneBody>,
+	) -> Result<PatchStatus> {
+		let (document, shown) =
+			match Self::reached(patches, record.target(), resolver, body_of)? {
+				Ok(reached) => reached,
+				Err(status) => return status.xok(),
+			};
+		let steps = ScenePatch::steps_entered(record.target());
+		let patch =
+			ScenePatch::entering(record, steps, DocPath::from(document))?;
+		ResolvedScene::resolve(shown, &[vec![patch]], resolver).statuses()[0]
+			.first()
+			.cloned()
+			.unwrap_or(PatchStatus::Applied)
+			.xok()
+	}
+
+	/// The document a patch at `target` reaches and the scene it shows, its
+	/// branch's patches laid over it: each scene its place passes through
+	/// resolved, and the instance at each step checked
+	/// ([`ResolvedScene::instance_at`]), so one removed or gone answers its
+	/// status instead. Each document's compiled body is read by `body_of`.
+	///
+	/// ## Errors
+	/// Errors when `target` names no document, or a document it reaches has
+	/// no body.
+	pub(crate) fn reached<'a>(
+		patches: &BranchPatches,
+		target: &SceneAddress,
+		resolver: SchemaResolver<'_>,
+		body_of: &impl Fn(&FwdPath) -> Option<&'a SceneBody>,
+	) -> Result<Result<(FwdPath, SceneBody), PatchStatus>> {
+		let body = |document: &FwdPath| {
+			body_of(document).cloned().ok_or_else(|| {
+				bevyhow!("`{document}` is no document of the package")
+			})
+		};
+		let steps = ScenePatch::steps_entered(target);
+		let mut document = BranchPatches::document_of(target)?;
+		for key in &target.place()[..steps] {
+			let compiled = body(&document)?;
+			let resolved = ResolvedScene::resolve(
+				compiled.clone(),
+				&[patches.layer(&document)],
+				resolver,
+			);
+			match resolved.instance_at(&compiled, key) {
+				Ok(entered) => document = entered.fwd_path()?,
+				Err(status) => return Ok(Err(status)),
+			}
+		}
+		let shown = ResolvedScene::resolve(
+			body(&document)?,
+			&[patches.layer(&document)],
+			resolver,
+		)
+		.body()
+		.clone();
+		Ok(Ok((document, shown)))
 	}
 
 	/// Write each patched document's resolved scene into

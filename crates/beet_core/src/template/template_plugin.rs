@@ -87,6 +87,7 @@ impl Plugin for TemplatePlugin {
 			.register_type::<Collections>()
 			.register_type::<MissingDerivedFiles>()
 			.register_type::<CompileWarnings>()
+			.register_type::<KeptPatches>()
 			.register_type::<CompileWarning>()
 			.register_type::<Home>()
 			.register_type::<Files>()

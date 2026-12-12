@@ -112,16 +112,10 @@ impl LinkedPackage {
 			}) {
 				continue;
 			}
-			let record = Rkeyed::new(
-				rkey,
-				AtprotoValue::try_from(Value::from_serde(&patch)?)?,
-			);
-			let collection = PatchRecord::COLLECTION;
-			let write = match held {
-				Some(_) => RecordWrite::Update { collection, record },
-				None => RecordWrite::Create { collection, record },
-			};
-			writes.push((write, Some(patch)));
+			writes.push((
+				Self::patch_write(&patch, held.is_some())?,
+				Some(patch),
+			));
 		}
 		for rkey in applied.iter().filter(|rkey| !spelled.contains(*rkey)) {
 			let write = RecordWrite::Delete {
@@ -176,6 +170,122 @@ impl LinkedPackage {
 		MediaType::Postcard
 			.deserialize::<SceneBody>(&bytes)
 			.map_err(|err| bevyhow!("`{path}`: {err}"))
+	}
+
+	/// Write `patch` on this branch at its target, as the scene editor
+	/// writes one (design item 146): made against the scene its document
+	/// compiles to, a set merged over the set already held there as an
+	/// editor's second change to one component is, then everything the
+	/// package record derives from its scenes derived again. Answers the
+	/// patch as the record now keeps it.
+	///
+	/// A patch that would not apply is refused rather than kept, so an
+	/// address that reaches nothing is never written as an orphan.
+	///
+	/// ## Errors
+	/// Errors for a release, when the target names no document of the
+	/// package, when the patch would be orphaned or shadowed, and when
+	/// another write moves the package record between its read and this
+	/// write ([`RecordConflict`]).
+	pub async fn put_patch(
+		&self,
+		parsers: &DocParsers,
+		patch: PatchRecord,
+	) -> Result<KeptPatch> {
+		let mut record = BranchRecordEdit::read(self).await?;
+		let pds = self.loader().pds();
+		let mut patches = BranchPatches::read(pds, &record.branch).await?;
+		let document = BranchPatches::document_of(patch.target())?;
+		let compiled = record.scene(&document)?;
+		let branch = Some(record.branch.clone());
+		let rkey = PatchRecord::rkey_of(patch.target(), &branch);
+		let held = patches
+			.of(&document)
+			.iter()
+			.find(|stored| stored.record().uri.rkey() == &rkey)
+			.cloned();
+		let op = match (held.as_ref().map(|held| held.patch().op()), patch.op())
+		{
+			(Some(PatchOp::Set(held)), PatchOp::Set(over)) => {
+				let mut merged = held.clone();
+				merged.merge(over.clone());
+				PatchOp::Set(merged)
+			}
+			(_, op) => op.clone(),
+		};
+		let patch = PatchRecord::new(patch.target().clone(), op)
+			.with_made_against(compiled.record.clone())
+			.with_branch(record.branch.clone());
+
+		// what it would make of its scene beside the branch's others
+		let scenes = record.body.get::<Scenes>()?;
+		let bodies = match ScenePatch::steps_entered(patch.target()) {
+			0 => BTreeMap::from([(
+				document.clone(),
+				self.scene_body(&scenes, &document).await?,
+			)]),
+			_ => self.scene_bodies(&scenes).await?,
+		};
+		let mut trial = patches.clone();
+		trial.insert(StoredPatch::new(
+			StrongRef::new(
+				pds.uri(&PatchRecord::COLLECTION, &rkey),
+				Cid::raw(b"unwritten"),
+			),
+			patch.clone(),
+		))?;
+		let status = {
+			let registry = parsers.types().read();
+			let schemas = SchemaRegistry::default();
+			PatchedScenes::status_of(
+				&trial,
+				&patch,
+				SchemaResolver::new(&schemas, &registry),
+				&|path| bodies.get(path),
+			)?
+		};
+		if status != PatchStatus::Applied {
+			bevybail!(
+				"the patch at `{}` would not apply, so it is not written: {}",
+				patch.target(),
+				KeptStatus::from(status)
+			);
+		}
+
+		let written = pds
+			.apply_writes(vec![Self::patch_write(&patch, held.is_some())?])
+			.await?;
+		if let Some(Some(version)) = written.into_iter().next() {
+			patches.insert(StoredPatch::new(version, patch))?;
+		}
+		record.derive(self, parsers, &patches, &document).await?;
+		let kept = record
+			.body
+			.try_get::<KeptPatches>()?
+			.unwrap_or_default()
+			.0
+			.into_iter()
+			.find(|kept| kept.record.uri.rkey() == &rkey)
+			.ok_or_else(|| bevyhow!("the patch at `{rkey}` was not kept"))?;
+		record.write().await?;
+		kept.xok()
+	}
+
+	/// The write putting `patch` at its key, an update where `exists`.
+	///
+	/// ## Errors
+	/// Errors when the patch does not serialize as a record.
+	fn patch_write(patch: &PatchRecord, exists: bool) -> Result<RecordWrite> {
+		let record = Rkeyed::new(
+			patch.rkey(),
+			AtprotoValue::try_from(Value::from_serde(patch)?)?,
+		);
+		let collection = PatchRecord::COLLECTION;
+		match exists {
+			true => RecordWrite::Update { collection, record },
+			false => RecordWrite::Create { collection, record },
+		}
+		.xok()
 	}
 
 	/// Discard the patches at `target`: a scoped address discards the one
@@ -260,31 +370,46 @@ impl LinkedPackage {
 		let mut record = BranchRecordEdit::read(self).await?;
 		let pds = self.loader().pds();
 		let mut patches = BranchPatches::read(pds, &record.branch).await?;
-		let registry = parsers.types().read();
-		let schemas = SchemaRegistry::default();
-		let resolver = SchemaResolver::new(&schemas, &registry);
+		let held = records.patches().await?;
 		let inline = Record::inline_def();
+		// every scene, where a value patch may be an inline record's row
+		let bodies = match held.iter().any(|held| {
+			held.layer() == Layer::Mine
+				&& held.patch().target().def() == Some(&inline)
+		}) {
+			true => self.scene_bodies(&record.body.get::<Scenes>()?).await?,
+			false => default(),
+		};
 		let mut adopting = Vec::new();
-		for held in records.patches().await? {
-			let target = held.patch().target();
-			if held.layer() != Layer::Mine {
-				continue;
-			}
-			// an inline record's row stays, as does a value patch whose
-			// entity is gone, which may yet be one
-			if target.def() == Some(&inline) {
-				let row = match self.reached(&patches, target, resolver).await?
-				{
-					Ok((_, shown)) => target
-						.entity()
-						.is_none_or(|key| Record::is_row_at(&shown, key)),
-					Err(_) => true,
-				};
-				if row {
+		{
+			let registry = parsers.types().read();
+			let schemas = SchemaRegistry::default();
+			let resolver = SchemaResolver::new(&schemas, &registry);
+			for held in held {
+				let target = held.patch().target();
+				if held.layer() != Layer::Mine {
 					continue;
 				}
+				// an inline record's row stays, as does a value patch whose
+				// entity is gone, which may yet be one
+				if target.def() == Some(&inline) {
+					let row = match PatchedScenes::reached(
+						&patches,
+						target,
+						resolver,
+						&|path| bodies.get(path),
+					)? {
+						Ok((_, shown)) => target
+							.entity()
+							.is_none_or(|key| Record::is_row_at(&shown, key)),
+						Err(_) => true,
+					};
+					if row {
+						continue;
+					}
+				}
+				adopting.push(held);
 			}
-			adopting.push(held);
 		}
 		if adopting.is_empty() {
 			return 0.xok();
@@ -303,22 +428,7 @@ impl LinkedPackage {
 				.of(&document)
 				.iter()
 				.any(|stored| stored.record().uri.rkey() == &rkey);
-			let value = Rkeyed::new(
-				rkey,
-				AtprotoValue::try_from(Value::from_serde(&patch)?)?,
-			);
-			let collection = PatchRecord::COLLECTION;
-			let write = match exists {
-				true => RecordWrite::Update {
-					collection,
-					record: value,
-				},
-				false => RecordWrite::Create {
-					collection,
-					record: value,
-				},
-			};
-			writes.push((write, patch));
+			writes.push((Self::patch_write(&patch, exists)?, patch));
 			if !documents.contains(&document) {
 				documents.push(document);
 			}
@@ -352,130 +462,53 @@ impl LinkedPackage {
 	}
 
 	/// What each patch this branch keeps makes of the scene its document
-	/// compiles to now, by document and key: its status, one entering an
+	/// compiles to now, by document and key, as the package record's last
+	/// derivation found it ([`KeptPatches`]): its status, one entering an
 	/// instance resolved with the document that instance shows.
 	///
 	/// ## Errors
-	/// Errors for a release, which keeps no patches, and when a scene does
-	/// not fetch.
-	pub async fn patch_report(
-		&self,
-		types: &AppTypeRegistry,
-	) -> Result<Vec<PatchReport>> {
-		let PackageVariant::Branch(branch) = self.package().variant() else {
-			bevybail!(
-				"`{}` is a release, its patches already resolved into its scenes",
-				self.package().record().uri
-			);
-		};
-		let patches = BranchPatches::read(self.loader().pds(), branch).await?;
-		let scenes = self.package().scenes();
-		let registry = types.read();
-		let schemas = SchemaRegistry::default();
-		let resolver = SchemaResolver::new(&schemas, &registry);
-		let mut reports = Vec::new();
-		for (path, stored) in patches.documents() {
-			let Some(scene) = scenes.0.get(path) else {
-				reports.extend(stored.iter().map(|stored| PatchReport {
-					document: path.clone(),
-					stored: stored.clone(),
-					status: Err(
-						format!("the document `{path}` is gone").into(),
-					),
-					resolved_against: None,
-				}));
-				continue;
-			};
-			let body = self.scene_body(scenes, path).await?;
-			let resolved =
-				ResolvedScene::resolve(body, &[patches.layer(path)], resolver);
-			let mut statuses = resolved.statuses()[0].iter();
-			for stored in stored {
-				let status = match stored.scene_patch() {
-					Ok(_) => Ok(statuses
-						.next()
-						.cloned()
-						.unwrap_or(PatchStatus::Applied)),
-					Err(_) => self
-						.entering_status(&patches, stored.patch(), resolver)
-						.await
-						.map_err(|err| err.to_string().into()),
-				};
-				reports.push(PatchReport {
-					document: path.clone(),
-					stored: stored.clone(),
-					status,
-					resolved_against: Some(scene.record.clone()),
-				});
-			}
-		}
-		reports.xok()
-	}
-}
-
-impl LinkedPackage {
-	/// What `record`, entering an instance in the document it is rooted in,
-	/// makes of the document the last instance it enters shows.
-	///
-	/// ## Errors
-	/// Errors as [`reached`](Self::reached) does.
-	async fn entering_status(
-		&self,
-		patches: &BranchPatches,
-		record: &PatchRecord,
-		resolver: SchemaResolver<'_>,
-	) -> Result<PatchStatus> {
-		let (document, shown) =
-			match self.reached(patches, record.target(), resolver).await? {
-				Ok(reached) => reached,
-				Err(status) => return status.xok(),
-			};
-		let steps = ScenePatch::steps_entered(record.target());
-		let patch =
-			ScenePatch::entering(record, steps, DocPath::from(document))?;
-		ResolvedScene::resolve(shown, &[vec![patch]], resolver).statuses()[0]
-			.first()
-			.cloned()
-			.unwrap_or(PatchStatus::Applied)
-			.xok()
+	/// Errors for a release, which keeps no patches, and when the record
+	/// does not read.
+	pub async fn patch_report(&self) -> Result<Vec<PatchReport>> {
+		let record = BranchRecordEdit::read(self).await?;
+		let scenes = record.body.try_get::<Scenes>()?.unwrap_or_default();
+		record
+			.body
+			.try_get::<KeptPatches>()?
+			.unwrap_or_default()
+			.0
+			.into_iter()
+			.map(|kept| {
+				let patch = kept.read()?;
+				let document = BranchPatches::document_of(patch.target())?;
+				PatchReport {
+					resolved_against: scenes
+						.0
+						.get(&document)
+						.map(|scene| scene.record.clone()),
+					document,
+					stored: StoredPatch::new(kept.record, patch),
+					status: kept.status,
+				}
+				.xok()
+			})
+			.collect()
 	}
 
-	/// The document a patch at `target` reaches and the scene it shows, its
-	/// branch's patches laid over it: each scene its place passes through
-	/// resolved, and the instance at each step checked
-	/// ([`ResolvedScene::instance_at`]), so one removed or gone answers its
-	/// status instead.
+	/// The compiled body of every document of `scenes`, which a patch
+	/// entering an instance may reach.
 	///
 	/// ## Errors
-	/// Errors when `target` names no document, a document it enters is not
-	/// of this package, or a scene does not fetch.
-	async fn reached(
+	/// Errors when a scene does not fetch.
+	pub(crate) async fn scene_bodies(
 		&self,
-		patches: &BranchPatches,
-		target: &SceneAddress,
-		resolver: SchemaResolver<'_>,
-	) -> Result<Result<(FwdPath, SceneBody), PatchStatus>> {
-		let scenes = self.package().scenes();
-		let steps = ScenePatch::steps_entered(target);
-		let mut document = BranchPatches::document_of(target)?;
-		for key in &target.place()[..steps] {
-			let body = self.scene_body(scenes, &document).await?;
-			let resolved = ResolvedScene::resolve(
-				body.clone(),
-				&[patches.layer(&document)],
-				resolver,
-			);
-			match resolved.instance_at(&body, key) {
-				Ok(entered) => document = entered.fwd_path()?,
-				Err(status) => return Ok(Err(status)),
-			}
+		scenes: &Scenes,
+	) -> Result<BTreeMap<FwdPath, SceneBody>> {
+		let mut bodies = BTreeMap::new();
+		for path in scenes.0.keys() {
+			bodies.insert(path.clone(), self.scene_body(scenes, path).await?);
 		}
-		let body = self.scene_body(scenes, &document).await?;
-		let shown =
-			ResolvedScene::resolve(body, &[patches.layer(&document)], resolver)
-				.body()
-				.clone();
-		Ok(Ok((document, shown)))
+		bodies.xok()
 	}
 }
 
@@ -487,9 +520,8 @@ pub struct PatchReport {
 	/// The record as read.
 	pub stored: StoredPatch,
 	/// What resolve made of it, over its document or, for one entering an
-	/// instance, the document that instance shows, or why it has no scene
-	/// to resolve over.
-	pub status: Result<PatchStatus, SmolStr>,
+	/// instance, the document that instance shows.
+	pub status: KeptStatus,
 	/// The scene its document compiles to now, which it is resolved
 	/// against, `None` where the document is gone.
 	pub resolved_against: Option<StrongRef>,
@@ -518,14 +550,7 @@ impl core::fmt::Display for PatchReport {
 			patch.target(),
 			patch.op_value().to_json_string()
 		)?;
-		match &self.status {
-			Ok(PatchStatus::Applied) => write!(f, " applied")?,
-			Ok(PatchStatus::Shadowed) => write!(f, " shadowed")?,
-			Ok(PatchStatus::Orphaned(orphan)) => {
-				write!(f, " orphaned, {orphan}")?
-			}
-			Err(reason) => write!(f, " unresolved, {reason}")?,
-		}
+		write!(f, " {}", self.status)?;
 		if let Some(made) = patch.made_against() {
 			write!(f, ", made against {}", made.uri.rkey())?;
 		}
@@ -620,6 +645,9 @@ impl BranchRecordEdit {
 				);
 			}
 		}
+		if patches.enters_instances() {
+			bodies.extend(linked.scene_bodies(&scenes).await?);
+		}
 		let compiled = patched_paths
 			.iter()
 			.map(|path| {
@@ -629,8 +657,9 @@ impl BranchRecordEdit {
 				)
 			})
 			.collect::<BTreeMap<_, _>>();
-		let patched =
-			PatchedScenes::resolve(parsers, &self.pds, patches, &compiled)?;
+		let patched = PatchedScenes::resolve(
+			parsers, &self.pds, patches, &compiled, &bodies,
+		)?;
 		patched.apply_to(&mut set);
 
 		// each patched scene resolved, written beside it
@@ -662,7 +691,7 @@ impl BranchRecordEdit {
 				(path, body)
 			})
 			.collect::<BTreeMap<_, _>>();
-		let mut warnings = patched.warnings;
+		let mut warnings = patched.warnings.clone();
 		warnings.extend(set.patch_diagnostics(
 			parsers,
 			&patched_paths,
@@ -689,6 +718,12 @@ impl BranchRecordEdit {
 				self.body.remove(&CompileWarnings::DEF);
 			}
 			false => self.body.insert(&CompileWarnings(kept))?,
+		}
+		match patched.kept.0.is_empty() {
+			true => {
+				self.body.remove(&KeptPatches::DEF);
+			}
+			false => self.body.insert(&patched.kept)?,
 		}
 		Ok(())
 	}
@@ -1195,11 +1230,7 @@ mod test {
 		}
 
 		async fn report(&self) -> Vec<PatchReport> {
-			self.open()
-				.await
-				.patch_report(self.parsers().types())
-				.await
-				.unwrap()
+			self.open().await.patch_report().await.unwrap()
 		}
 
 		async fn warnings(&self) -> Vec<String> {
@@ -1216,8 +1247,9 @@ mod test {
 				.collect()
 		}
 
-		/// Keep `patch` on the main branch as the editor would, written
-		/// straight to the package's space.
+		/// Keep `patch` on the main branch written straight to the
+		/// package's space, as one arriving by sync is, then compile again
+		/// so the record keeps it.
 		async fn put_patch(&self, patch: PatchRecord) {
 			let patch = patch.with_branch(BranchName::MAIN);
 			self.space()
@@ -1231,6 +1263,10 @@ mod test {
 						.unwrap(),
 					),
 				}])
+				.await
+				.unwrap();
+			self.compiler
+				.compile(&self.source, &fwd_path!("main.bsx"))
 				.await
 				.unwrap();
 		}
@@ -1363,7 +1399,7 @@ mod test {
 		);
 		report
 			.iter()
-			.all(|report| report.status == Ok(PatchStatus::Applied))
+			.all(|report| report.status == KeptStatus::APPLIED)
 			.xpect_true();
 		SceneDiff::new(&todos.shown("main.bsx").await, &edited)
 			.is_empty()
@@ -1395,11 +1431,7 @@ mod test {
 			.xpect_contains("is orphaned, the entity");
 		let report = todos.report().await;
 		report.len().xpect_eq(1);
-		matches!(
-			report[0].status,
-			Ok(PatchStatus::Orphaned(Orphan::Entity(_)))
-		)
-		.xpect_true();
+		report[0].status.state.xpect_eq(KeptState::Orphaned);
 		report[0]
 			.to_string()
 			.xpect_contains("orphaned")
@@ -1475,10 +1507,10 @@ mod test {
 			.report()
 			.await
 			.into_iter()
-			.map(|report| report.status.unwrap())
+			.map(|report| report.status)
 			.collect::<Vec<_>>();
 		statuses.sort_by_key(|status| format!("{status:?}"));
-		statuses.xpect_eq(vec![PatchStatus::Applied, PatchStatus::Shadowed]);
+		statuses.xpect_eq(vec![KeptStatus::APPLIED, KeptStatus::SHADOWED]);
 		todos.warnings().await.xpect_empty();
 	}
 
@@ -1542,7 +1574,7 @@ mod test {
 		mine.patches().await.unwrap().xpect_empty();
 		let report = todos.report().await;
 		report.len().xpect_eq(1);
-		report[0].status.clone().xpect_eq(Ok(PatchStatus::Applied));
+		report[0].status.clone().xpect_eq(KeptStatus::APPLIED);
 		report[0].moved().xpect_false();
 		let mut edited = compiled;
 		set_text(&mut edited, "one", "one!");
@@ -1583,7 +1615,7 @@ mod test {
 				.unwrap()
 				.status
 		};
-		status().await.xpect_eq(Ok(PatchStatus::Applied));
+		status().await.xpect_eq(KeptStatus::APPLIED);
 
 		todos
 			.put_patch(PatchRecord::new(
@@ -1592,7 +1624,113 @@ mod test {
 				PatchOp::Remove,
 			))
 			.await;
-		status().await.xpect_eq(Ok(PatchStatus::Shadowed));
+		status().await.xpect_eq(KeptStatus::SHADOWED);
+	}
+
+	/// A release keeps whole an author's patch entering an instance, which
+	/// no frozen scene can hold, and a runtime reading the release lays it
+	/// alone, every other patch resolved into its scenes.
+	#[beet_core::test]
+	async fn a_release_keeps_a_patch_entering_an_instance() {
+		let todos = Todos::new(&[
+			("Card.bsx", "<section><p>one</p></section>"),
+			(
+				"main.bsx",
+				r#"<main><b>x</b><Instance document="./Card"/></main>"#,
+			),
+		])
+		.await;
+		let card = todos.compiled("Card.bsx").await;
+		let inner = text_target(&card, "Card.bsx", "one");
+		let mut place = vec![EntityKey::parse("0/Instance.0").unwrap()];
+		place.extend(inner.place().iter().cloned());
+		let entering = SceneAddress::of_component(inner.def().unwrap().clone())
+			.with_place(place)
+			.with_scene(DocPath::parse("main.bsx").unwrap());
+		todos
+			.put_patch(PatchRecord::new(
+				entering.clone(),
+				PatchOp::Set(Value::str("one!")),
+			))
+			.await;
+		let mut edited = todos.compiled("main.bsx").await;
+		set_text(&mut edited, "x", "y");
+		todos.write("main.bsx", &edited).await;
+
+		let released = todos.release().await;
+		let version = todos
+			.space()
+			.get::<ReleaseRecord>(released.record.uri.rkey())
+			.await
+			.unwrap()
+			.unwrap()
+			.value
+			.body()
+			.get::<Package>()
+			.unwrap()
+			.version;
+		let release = PackageLoader::new(todos.space())
+			.read(&todos.name, &PackageVariant::Version(version))
+			.await
+			.unwrap();
+		release
+			.body()
+			.get::<KeptPatches>()
+			.unwrap()
+			.0
+			.len()
+			.xpect_eq(2);
+		let main = fwd_path!("main.bsx");
+		let kept = release.patches().of(&main);
+		kept.len().xpect_eq(1);
+		kept[0].patch().target().clone().xpect_eq(entering);
+		release.patches().layer(&main).xpect_empty();
+	}
+
+	/// One patch put at its target as the editor writes one: kept and
+	/// shown, a second put at the target replacing it, and one reaching
+	/// nothing refused unwritten.
+	#[beet_core::test]
+	async fn puts_one_patch() {
+		let todos =
+			Todos::new(&[("main.bsx", "<main><p>one</p></main>")]).await;
+		let target =
+			text_target(&todos.compiled("main.bsx").await, "main.bsx", "one");
+		let parsers = todos.parsers();
+		for text in ["two", "three"] {
+			let kept = todos
+				.open()
+				.await
+				.put_patch(
+					&parsers,
+					PatchRecord::new(
+						target.clone(),
+						PatchOp::Set(Value::str(text)),
+					),
+				)
+				.await
+				.unwrap();
+			kept.status.xpect_eq(KeptStatus::APPLIED);
+			text_key(&todos.shown("main.bsx").await, text);
+		}
+		todos.report().await.len().xpect_eq(1);
+		let gone = SceneAddress::parse(
+			"main.bsx#0/gone.0/org.beet.core#value",
+			AddressRoot::Scene,
+		)
+		.unwrap();
+		todos
+			.open()
+			.await
+			.put_patch(
+				&parsers,
+				PatchRecord::new(gone, PatchOp::Set(Value::str("x"))),
+			)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("would not apply");
+		todos.report().await.len().xpect_eq(1);
 	}
 
 	/// An edit made as text, its added entity keyed by its structure, is
@@ -1631,7 +1769,7 @@ mod test {
 			.report()
 			.await
 			.iter()
-			.all(|report| report.status == Ok(PatchStatus::Applied))
+			.all(|report| report.status == KeptStatus::APPLIED)
 			.xpect_true();
 	}
 

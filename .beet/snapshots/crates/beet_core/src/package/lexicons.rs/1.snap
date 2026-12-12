@@ -377,6 +377,57 @@
       "properties": {},
       "type": "object"
     },
+    "keptPatch": {
+      "properties": {
+        "patch": {
+          "type": "unknown"
+        },
+        "record": {
+          "ref": "com.atproto.repo.strongRef",
+          "type": "ref"
+        },
+        "status": {
+          "ref": "org.beet.core#keptStatus",
+          "type": "ref"
+        }
+      },
+      "required": [
+        "record",
+        "patch",
+        "status"
+      ],
+      "type": "object"
+    },
+    "keptPatches": {
+      "items": {
+        "ref": "org.beet.core#keptPatch",
+        "type": "ref"
+      },
+      "type": "array"
+    },
+    "keptStatus": {
+      "nullable": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "state": {
+          "knownValues": [
+            "applied",
+            "shadowed",
+            "orphaned",
+            "unresolved"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
     "loadSet": {
       "nullable": [
         "requires"
@@ -440,8 +491,7 @@
         }
       },
       "required": [
-        "name",
-        "version"
+        "name"
       ],
       "type": "object"
     },
@@ -768,6 +818,10 @@
             "ref": "org.beet.core#files",
             "type": "ref"
           },
+          "org.beet.core#keptPatches": {
+            "ref": "org.beet.core#keptPatches",
+            "type": "ref"
+          },
           "org.beet.core#loadSets": {
             "ref": "org.beet.core#loadSets",
             "type": "ref"
@@ -938,6 +992,10 @@
           },
           "org.beet.core#files": {
             "ref": "org.beet.core#files",
+            "type": "ref"
+          },
+          "org.beet.core#keptPatches": {
+            "ref": "org.beet.core#keptPatches",
             "type": "ref"
           },
           "org.beet.core#loadSets": {

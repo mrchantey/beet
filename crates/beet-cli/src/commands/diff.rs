@@ -23,6 +23,15 @@ use beet::prelude::*;
 /// servers booted on an ephemeral port in turn, written before, after and
 /// their delta to `--out`.
 ///
+/// `--resolved` compares the package's sources with themselves as its
+/// branch's patches leave them, in place of `--before` and `--after`: the
+/// sources compiled with no patches against the compile laying the patches
+/// the author keeps in the entry directory's `.beet/pds/`, each scene and
+/// route a patch changes, then every patch with what it made of its scene,
+/// the orphaned and shadowed among them ([`KeptPatches`]). The layers above
+/// the branch's (my home, my space, the session) are each viewer's, never
+/// the package's, so no diff of the package lays them.
+///
 /// The answer is a page ([`DataPage`]), markdown piped so a pull request
 /// takes it as it stands, and with `--accept=application/json` the
 /// [`PackageDiff`]. A difference exits non-zero, under `--view` a changed
@@ -30,6 +39,7 @@ use beet::prelude::*;
 ///
 /// ```sh
 /// beet diff examples/beetmania --before=0.1.0
+/// beet diff examples/beetmania --resolved --view
 /// beet diff site --before=fs:../main --bodies
 /// beet diff examples/beetmania --before=0.1.0 --view
 /// beet diff examples/beetmania --before=0.1.0 --png --out=/tmp/beetmania-diff
@@ -39,9 +49,10 @@ use beet::prelude::*;
 #[reflect(Component)]
 pub async fn Diff(
 	/// The package as it was: a release by version or record cid, or the
-	/// store uri of another copy of its sources, ie `fs:../main`.
+	/// store uri of another copy of its sources, ie `fs:../main`; required
+	/// unless `--resolved`.
 	#[param]
-	before: String,
+	before: Option<String>,
 	/// The package as it is, as `--before`; its sources as they stand when
 	/// absent.
 	#[param]
@@ -49,6 +60,10 @@ pub async fn Diff(
 	/// The branch compiled, `main` when absent.
 	#[param]
 	branch: Option<BranchName>,
+	/// The sources against themselves with the branch's patches laid, in
+	/// place of `--before` and `--after`.
+	#[param]
+	resolved: bool,
 	/// Each changed scene's entities and components, at their lines.
 	#[param]
 	bodies: bool,
@@ -71,19 +86,47 @@ pub async fn Diff(
 	let source = cx.world().with(PackageStore::get).await?;
 	let current =
 		DiffSide::compile(&cx, source, &entry, &branch, "sources").await?;
-	let before =
-		DiffSide::resolve(&cx, &current, &entry, &branch, &before).await?;
-	let after = match after {
-		Some(after) => {
-			DiffSide::resolve(&cx, &current, &entry, &branch, &after).await?
+	let (before, after) = match (resolved, before, after) {
+		(true, None, None) => {
+			let patched = DiffSide::patched(&cx, &entry, &branch).await?;
+			(current, patched)
 		}
-		None => current,
+		(true, ..) => {
+			return Err(HttpError::bad_request(
+				"`--resolved` compares the sources with their patches, in \
+				 place of `--before` and `--after`",
+			)
+			.into());
+		}
+		(false, None, _) => {
+			return Err(HttpError::bad_request(
+				"`--before` names what the package was: a release, or the \
+				 store uri of another copy of its sources (or `--resolved`)",
+			)
+			.into());
+		}
+		(false, Some(before), after) => {
+			let before =
+				DiffSide::resolve(&cx, &current, &entry, &branch, &before)
+					.await?;
+			let after = match after {
+				Some(after) => {
+					DiffSide::resolve(&cx, &current, &entry, &branch, &after)
+						.await?
+				}
+				None => current,
+			};
+			(before, after)
+		}
 	};
 	let parsers = cx
 		.world()
 		.with(|world: &mut World| DocParsers::of(world))
 		.await;
 	let mut diff = PackageDiff::new(&parsers, &before, &after, bodies).await?;
+	if resolved {
+		diff.patches = after.patches()?;
+	}
 	let view = view || png;
 	if view {
 		let render = PageRender::new(vec![MediaType::Charcell])
@@ -111,12 +154,12 @@ pub async fn Diff(
 		false => !diff.differences.is_empty(),
 	};
 	let status = match differs {
-		true => StatusCode::INTERNAL_SERVER_ERROR,
+		true => StatusCode::UNPROCESSABLE_CONTENT,
 		false => StatusCode::OK,
 	};
 	DataPage::new(&cx.caller, diff.scene(), diff)
 		.await?
-		.with_status(status)
+		.with_answer_status(status)
 		.xok()
 }
 
@@ -135,6 +178,10 @@ pub struct PackageDiff {
 	/// Under `--png`, each image written.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub images: Vec<String>,
+	/// Under `--resolved`, each patch the branch keeps as its target, op and
+	/// status, ie `main.bsx#0/org.beet.ui#theme {"set":{..}} applied`.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub patches: Vec<String>,
 }
 
 /// One route of a [`PackageDiff`] under `--view`.
@@ -225,6 +272,7 @@ impl PackageDiff {
 			differences,
 			views: Vec::new(),
 			images: Vec::new(),
+			patches: Vec::new(),
 		}
 		.xok()
 	}
@@ -386,6 +434,7 @@ impl PackageDiff {
 			<>
 				<p>{summary}</p>
 				<ul>{items}</ul>
+				{self.patches_scene()}
 				{self.views_scene()}
 				{self.images_scene()}
 			</>
@@ -435,6 +484,25 @@ impl PackageDiff {
 }
 
 impl PackageDiff {
+	/// Under `--resolved`, every patch the branch keeps and its status.
+	fn patches_scene(&self) -> Option<impl Bundle> {
+		if self.patches.is_empty() {
+			return None;
+		}
+		let items = self
+			.patches
+			.iter()
+			.map(|patch| rsx! { <li>{patch.clone()}</li> })
+			.collect::<Vec<_>>();
+		rsx! {
+			<>
+				<p>{format!("the branch keeps {} patch(es)", self.patches.len())}</p>
+				<ul>{items}</ul>
+			</>
+		}
+		.xsome()
+	}
+
 	/// Under `--png`, each image written.
 	fn images_scene(&self) -> Option<impl Bundle> {
 		if self.images.is_empty() {
@@ -559,6 +627,47 @@ impl DiffSide {
 		.xok()
 	}
 
+	/// The package at `path` of the package store, compiled into its entry
+	/// directory's `.beet/pds/` as a launch compiles it, laying the patches
+	/// its author keeps there.
+	async fn patched(
+		cx: &ActionContext<RequestParts>,
+		path: &FwdPath,
+		branch: &Option<BranchName>,
+	) -> Result<Self> {
+		let run = CompileRun::new(cx, path, branch.clone(), false).await?;
+		let compiled = run.compile().await?;
+		let record = run.package_record(&compiled).await?;
+		Self {
+			label: "sources with the branch's patches".into(),
+			record: EntityBodyRecord::try_from(record.value)?,
+			space: run.pds.package_space(compiled.package.name.as_str())?,
+			name: compiled.package.name,
+			variant: PackageVariant::Branch(compiled.branch),
+		}
+		.xok()
+	}
+
+	/// Each patch this side's record keeps, as its target, op and status.
+	fn patches(&self) -> Result<Vec<String>> {
+		self.record
+			.try_get::<KeptPatches>()?
+			.unwrap_or_default()
+			.0
+			.iter()
+			.map(|kept| {
+				let patch = kept.read()?;
+				format!(
+					"{} {} {}",
+					patch.target(),
+					patch.op_value().to_json_string(),
+					kept.status
+				)
+				.xok()
+			})
+			.collect()
+	}
+
 	/// The side `name` names: a store uri's sources compiled afresh, else a
 	/// release of the package `current` compiled.
 	async fn resolve(
@@ -609,9 +718,9 @@ impl DiffSide {
 		.xok()
 	}
 
-	/// The scene at `path` and, where the file is one this side holds, its
-	/// source parsed again for its positions; `None` where the side has no
-	/// such scene.
+	/// The scene at `path` as this side shows it, resolved, and where the
+	/// file is one this side holds its source parsed again for its
+	/// positions; `None` where the side has no such scene.
 	async fn document(
 		&self,
 		parsers: &DocParsers,
@@ -623,6 +732,7 @@ impl DiffSide {
 			.unwrap_or_default()
 			.0
 			.remove(path)
+			.map(SceneRef::resolved)
 		else {
 			return Ok(None);
 		};
@@ -786,7 +896,7 @@ mod test {
 			.await;
 			response
 				.status()
-				.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+				.xpect_eq(StatusCode::UNPROCESSABLE_CONTENT);
 			response
 				.text()
 				.await
@@ -825,7 +935,7 @@ mod test {
 			|site| edit(site, "routes/about.md", "# About", "# Abouts"),
 		)
 		.await;
-		status.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+		status.xpect_eq(StatusCode::UNPROCESSABLE_CONTENT);
 		text.xpect_contains("1 of 2 route(s) changed")
 			.xpect_contains("/ unchanged")
 			.xpect_contains("@@ ")
@@ -847,7 +957,7 @@ mod test {
 			|site| edit(site, "main.bsx", &theme("#9c1f4a"), &theme("#1f4a9c")),
 		)
 		.await;
-		status.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+		status.xpect_eq(StatusCode::UNPROCESSABLE_CONTENT);
 		text.xpect_contains("2 of 2 route(s) changed")
 			.xpect_contains("cells restyled")
 			.xnot()
@@ -958,7 +1068,7 @@ mod test {
 		.await;
 		response
 			.status()
-			.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+			.xpect_eq(StatusCode::UNPROCESSABLE_CONTENT);
 		response
 			.text()
 			.await

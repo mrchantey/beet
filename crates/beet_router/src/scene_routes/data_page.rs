@@ -34,6 +34,9 @@ pub struct DataPage<T> {
 	data: T,
 	/// The status the answer carries.
 	status: StatusCode,
+	/// Whether the page is the answer whatever its status
+	/// ([`Answer`]).
+	answer: bool,
 }
 
 /// Marker for the [`IntoResponseWithRequestParts`] impl of [`DataPage`].
@@ -66,6 +69,7 @@ impl<T: 'static + Send + Sync + Serialize> DataPage<T> {
 			page,
 			data,
 			status: StatusCode::OK,
+			answer: false,
 		}
 		.xok()
 	}
@@ -76,8 +80,25 @@ impl<T: 'static + Send + Sync + Serialize> DataPage<T> {
 		self
 	}
 
+	/// The answer with `status`, the page still the answer, ie a check's
+	/// errors a process prints on stdout and exits non-zero on
+	/// ([`Answer`]).
+	pub fn with_answer_status(mut self, status: StatusCode) -> Self {
+		self.status = status;
+		self.answer = true;
+		self
+	}
+
 	/// The data the scene shows.
 	pub fn data(&self) -> &T { &self.data }
+
+	/// `response` with this page's status, and its [`Answer`] if it is one.
+	fn status_of(&self, response: Response) -> Response {
+		match self.answer {
+			true => response.with_answer_status(self.status),
+			false => response.with_status(self.status),
+		}
+	}
 }
 
 impl<T: 'static + Send + Sync + Serialize>
@@ -115,12 +136,12 @@ impl<T: 'static + Send + Sync + Serialize>
 					)?;
 					Response::ok()
 						.with_media(MediaBytes::new(media_type, bytes))
-						.with_status(self.status)
+						.xmap(|response| self.status_of(response))
 						.xok()
 				}
 				None => LivePage::respond(self.page.0, &caller, parts)
 					.await?
-					.with_status(self.status)
+					.xmap(|response| self.status_of(response))
 					.xok(),
 			}
 		})

@@ -57,8 +57,9 @@ use core::str::FromStr;
 ///    `?pds=<store uri>` naming an emulated PDS laid out in another store. A
 ///    package is a whole store: there is no key prefix within it.
 /// 10. `projection:<package uri>`: the same package compiled, read as text
-///    by path (`PackageProjection`): its package record, each file and each
-///    scene as json. Read only, and a whole store.
+///    by path (`PackageProjection`): its package record, each file, each
+///    scene as compiled and as resolved, each patch its branch keeps and
+///    every other record of its space, as json. Read only, and a whole store.
 ///
 /// ## Example
 ///

@@ -72,6 +72,16 @@ pub enum Orphan {
 	Cycle(EntityKey),
 }
 
+impl From<PatchStatus> for KeptStatus {
+	fn from(status: PatchStatus) -> Self {
+		match status {
+			PatchStatus::Applied => Self::APPLIED,
+			PatchStatus::Shadowed => Self::SHADOWED,
+			PatchStatus::Orphaned(orphan) => Self::orphaned(orphan.to_string()),
+		}
+	}
+}
+
 impl core::fmt::Display for Orphan {
 	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 		match self {

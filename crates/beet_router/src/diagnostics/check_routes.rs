@@ -321,7 +321,8 @@ async fn derived_file_diagnostics(
 /// A diagnostic for each warning the compile of the package linked at
 /// `root` recorded, of the kind it is ([`DiagnosticKind::from`]), ie a
 /// [`MovedPatch`](DiagnosticKind::MovedPatch) for every patch whose source
-/// changed under it, and a
+/// changed under it, the count of patches the branch keeps
+/// ([`KeptPatches`](DiagnosticKind::KeptPatches)), and a
 /// [`MissingDerivedFile`](DiagnosticKind::MissingDerivedFile) for every file
 /// of an output dir its compile found named but not made yet.
 fn package_diagnostics(
@@ -352,6 +353,22 @@ fn package_diagnostics(
 				warning.to_string(),
 			)),
 		}
+	}
+	let kept = config.severity(DiagnosticKind::KeptPatches);
+	if kept != DiagnosticSeverity::Off
+		&& let Some(patches) =
+			linked.package().body().try_get::<KeptPatches>()?
+	{
+		diagnostics.push(Diagnostic::new(
+			DiagnosticKind::KeptPatches,
+			kept,
+			format!(
+				"the branch keeps {}, held in its space and never in its \
+				 sources, so a fresh clone lacks them until they sync (`beet \
+				 edits/list`)",
+				patches.count()
+			),
+		));
 	}
 	let missing = config.severity(DiagnosticKind::MissingDerivedFile);
 	if missing != DiagnosticSeverity::Off
@@ -1114,6 +1131,34 @@ mod test {
 			.1
 			.as_str()
 			.xpect_contains("the source changed under the patch at `Card.bsx#");
+	}
+
+	/// The patches a branch keeps are counted, a warning naming how many a
+	/// fresh clone of the sources would lack, and none counted before.
+	#[cfg(feature = "compile")]
+	#[beet_core::test]
+	async fn counts_the_patches_a_branch_keeps() {
+		let mut world = check_world();
+		let (_, root) = card_package(
+			&mut world,
+			"<i>one</i><b>x</b>",
+			r#"<Instance document="./Card"/>"#,
+		)
+		.await;
+		of_kind(&check(&mut world, root).await, DiagnosticKind::KeptPatches)
+			.xpect_empty();
+		edit_scene(&mut world, root, "Card.bsx", "<i>two</i><b>y</b>").await;
+		let kept = of_kind(
+			&check(&mut world, root).await,
+			DiagnosticKind::KeptPatches,
+		);
+		kept.len().xpect_eq(1);
+		kept[0].0.xpect_eq(DiagnosticSeverity::Warn);
+		kept[0]
+			.1
+			.as_str()
+			.xpect_contains("the branch keeps 2 patches")
+			.xpect_contains("a fresh clone lacks them");
 	}
 
 	/// A patch whose target its source no longer has is reported as

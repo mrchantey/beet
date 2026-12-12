@@ -703,12 +703,16 @@ mod test {
 
 	fn tables() -> TableStore { TableStore::new(InMemoryTableStore::new()) }
 
-	/// A world of `documents`, `main.bsx` built onto a root.
-	async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
+	/// A world reflecting [`Hue`], with nothing loaded.
+	fn hue_world() -> World {
 		let mut app = App::new();
 		app.add_plugins((AsyncPlugin, RecordPlugin, SceneStorePlugin))
 			.register_type::<Hue>();
-		let mut world = core::mem::take(app.world_mut());
+		core::mem::take(app.world_mut())
+	}
+
+	/// A source store of `documents`.
+	async fn source(documents: &[(&str, &str)]) -> BlobStore {
 		let store = BlobStore::temp();
 		for (path, text) in documents {
 			store
@@ -716,6 +720,13 @@ mod test {
 				.await
 				.unwrap();
 		}
+		store
+	}
+
+	/// A world of `documents`, `main.bsx` built onto a root.
+	async fn load(documents: &[(&str, &str)]) -> (World, Entity) {
+		let mut world = hue_world();
+		let store = source(documents).await;
 		let root = world.spawn_empty().id();
 		world
 			.run_async_local_then(async move |world| {
@@ -925,6 +936,70 @@ mod test {
 			.await
 		})
 		.await;
+		card_hues(&mut world).xpect_eq(vec![1, 7]);
+	}
+
+	/// An author's patch entering an instance, kept whole by the release,
+	/// lays over that instance alone in a runtime reading the release.
+	#[beet_core::test]
+	async fn a_releases_entering_patch_lays_over_its_instance() {
+		let mut world = hue_world();
+		let store = source(&[
+			("Card.bsx", "<section {Hue{hue:1,depth:2}}/>"),
+			(
+				"main.bsx",
+				r#"<main><Instance document="./Card"/><Instance document="./Card"/></main>"#,
+			),
+		])
+		.await;
+		let root = world.spawn_empty().id();
+		world
+			.run_async_local_then(async move |world| -> Result {
+				let parsers = world
+					.with(|world: &mut World| DocParsers::of(world).clone())
+					.await;
+				let branch = LinkedPackage::compile(
+					&world,
+					&store,
+					&fwd_path!("main.bsx"),
+					BlobCache::new(BlobStore::temp()),
+				)
+				.await?;
+				branch
+					.put_patch(
+						&parsers,
+						hue_patch(
+							"main.bsx#0/Instance.0>0/org.beet.scene#hue",
+							PatchOp::Set(value!({ "hue": 7 })),
+						),
+					)
+					.await?;
+				let name = branch.package().package().name.clone();
+				let space = branch.loader().pds().clone();
+				let record = space
+					.get_record(
+						&PackageRecord::COLLECTION,
+						&PackageVariant::Branch(BranchName::MAIN).rkey(&name),
+					)
+					.await?
+					.ok_or_else(|| bevyhow!("no package record"))?
+					.strong_ref();
+				let released =
+					PackageReleaser::new(PackageLoader::local_pds(&store))
+						.release(&record)
+						.await?;
+				LinkedPackage::open(
+					PackageLoader::new(space),
+					&name,
+					&PackageVariant::Version(released.package.version),
+				)
+				.await?
+				.build_entry(&world, root)
+				.await
+			})
+			.await
+			.unwrap();
+		AsyncRunner::settle_async_tasks(&mut world).await;
 		card_hues(&mut world).xpect_eq(vec![1, 7]);
 	}
 

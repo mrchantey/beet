@@ -101,7 +101,9 @@ pub async fn Publish(
 /// version or the release record's cid. The files the release holds though
 /// the package's ignore rules leave them out (a runtime's build, what a
 /// derivation made) are listed too, since a checkout of the commit lacks
-/// them. Differences exit non-zero:
+/// them, as are the patches the release was resolved with ([`KeptPatches`]),
+/// which live in the package's space and travel by sync, never by git.
+/// Differences exit non-zero:
 ///
 /// ```sh
 /// beet verify site --release=0.1.4
@@ -162,12 +164,26 @@ pub async fn Verify(
 		);
 		lines.extend(compiled.ignored.iter().map(|path| format!("- {path}")));
 	}
+	// the patches the release was resolved with, held in a space, never git
+	let kept = EntityBodyRecord::try_from(released.value)?
+		.try_get::<KeptPatches>()?
+		.unwrap_or_default();
+	if !kept.0.is_empty() {
+		lines.push(format!(
+			"resolved with {} the branch keeps, which travel by sync, so a \
+			 checkout of the commit lacks them:",
+			kept.count()
+		));
+		for kept in &kept.0 {
+			lines.push(format!("- {}", kept.read()?.target()));
+		}
+	}
 	let status = match differences.is_empty() {
 		true => StatusCode::OK,
-		false => StatusCode::INTERNAL_SERVER_ERROR,
+		false => StatusCode::UNPROCESSABLE_CONTENT,
 	};
 	Response::ok_text(lines.join("\n") + "\n")
-		.with_status(status)
+		.with_answer_status(status)
 		.xok()
 }
 
@@ -351,7 +367,7 @@ pub(crate) mod test {
 	}
 
 	/// A world whose package store is the directory `dir`, and the host
-	/// serving the package verbs on it.
+	/// serving the package and edit verbs on it.
 	pub(crate) fn package_world(dir: &AbsPath) -> (World, Entity) {
 		let mut world = crate::commands::render_world();
 		world.spawn((BlobStore::new(FsStore::new(dir.clone())), PackageStore));
@@ -361,7 +377,11 @@ pub(crate) mod test {
 				Release,
 				Publish,
 				Verify,
-				crate::commands::Diff
+				crate::commands::Diff,
+				crate::commands::Check,
+				crate::commands::EditsList,
+				crate::commands::EditsSet,
+				crate::commands::EditsDiscard
 			]))
 			.id();
 		(world, host)
@@ -469,7 +489,7 @@ pub(crate) mod test {
 		let response = call(&mut world, host, "verify . --release=0.1.0").await;
 		response
 			.status()
-			.xpect_eq(StatusCode::INTERNAL_SERVER_ERROR);
+			.xpect_eq(StatusCode::UNPROCESSABLE_CONTENT);
 		response
 			.text()
 			.await

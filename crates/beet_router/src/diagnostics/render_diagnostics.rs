@@ -88,6 +88,11 @@ pub enum DiagnosticKind {
 	/// schema as the patches left it
 	/// ([`CompileWarning::FailingInstance`](beet_core::prelude::CompileWarning::FailingInstance)).
 	FailingInstance,
+	/// The count of patches the branch keeps
+	/// ([`KeptPatches`](beet_core::prelude::KeptPatches)), which travel by
+	/// sync and never by git, so an author sees what a fresh clone of the
+	/// sources would lack.
+	KeptPatches,
 	/// Anything else the package's compile could not do and recorded on its
 	/// package record ([`CompileWarnings`](beet_core::prelude::CompileWarnings)):
 	/// a runtime declared but never built, dependency pins it could not write.
@@ -127,8 +132,10 @@ impl From<&CompileWarning> for DiagnosticKind {
 /// since it would fail to syndicate. An edit whose source moved under it is
 /// a warning, since the edit is the user's choice and still serves, and so is
 /// an instance an edit leaves failing, which renders its refusal in its place while
-/// a rename of a field and its instances is under way. What a compile could
-/// not do is a warning: the package serves, short of what the warning names.
+/// a rename of a field and its instances is under way. The patches a branch
+/// keeps are counted as a warning, since a fresh clone of the sources lacks
+/// them until they sync. What a compile could not do is a warning: the
+/// package serves, short of what the warning names.
 #[derive(Debug, Clone, Resource, Reflect)]
 #[reflect(Resource, Default)]
 pub struct RenderDiagnostics {
@@ -152,6 +159,8 @@ pub struct RenderDiagnostics {
 	pub orphaned_patch: DiagnosticSeverity,
 	/// An instance a branch's patches leave failing. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub failing_instance: DiagnosticSeverity,
+	/// The count of patches the branch keeps. Default [`Warn`](DiagnosticSeverity::Warn).
+	pub kept_patches: DiagnosticSeverity,
 	/// What the package's compile could not do. Default [`Warn`](DiagnosticSeverity::Warn).
 	pub compile_warning: DiagnosticSeverity,
 }
@@ -169,6 +178,7 @@ impl Default for RenderDiagnostics {
 			moved_patch: DiagnosticSeverity::Warn,
 			orphaned_patch: DiagnosticSeverity::Warn,
 			failing_instance: DiagnosticSeverity::Warn,
+			kept_patches: DiagnosticSeverity::Warn,
 			compile_warning: DiagnosticSeverity::Warn,
 		}
 	}
@@ -188,6 +198,7 @@ impl RenderDiagnostics {
 			DiagnosticKind::MovedPatch => self.moved_patch,
 			DiagnosticKind::OrphanedPatch => self.orphaned_patch,
 			DiagnosticKind::FailingInstance => self.failing_instance,
+			DiagnosticKind::KeptPatches => self.kept_patches,
 			DiagnosticKind::CompileWarning => self.compile_warning,
 			DiagnosticKind::MalformedRegistry => DiagnosticSeverity::Error,
 		}

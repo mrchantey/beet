@@ -649,11 +649,21 @@ impl PackageCompiler {
 						(document.record.clone(), document.body()?),
 					);
 				}
+				// every other document, where a patch enters an instance
+				let mut bodies = BTreeMap::new();
+				if patches.enters_instances() {
+					for document in documents.iter().filter(|document| {
+						!compiled.contains_key(&document.path)
+					}) {
+						bodies.insert(document.path.clone(), document.body()?);
+					}
+				}
 				PatchedScenes::resolve(
 					&self.parsers,
 					&space,
 					&patches,
 					&compiled,
+					&bodies,
 				)?
 			};
 			if !patched.is_empty() {
@@ -832,6 +842,9 @@ impl PackageCompiler {
 			Self::copy::<EntrySecrets>(&entry_record, &mut package_body, None)?;
 			if !warnings.is_empty() {
 				package_body.insert(&CompileWarnings(warnings))?;
+			}
+			if !patched.kept.0.is_empty() {
+				package_body.insert(&patched.kept)?;
 			}
 			let source_commit = Self::source_commit(&source.store).await;
 			if let Some(commit) = &source_commit {
@@ -2330,6 +2343,20 @@ pub(super) mod test {
 			.await
 			.unwrap();
 		report.package.name.as_str().xpect_eq("my-site");
+		report.package.version.xpect_eq(Version::IMPLICIT);
+	}
+
+	/// A declaration naming no version compiles at the implicit one, as a
+	/// directory declaring nothing does, rather than failing to reflect.
+	#[beet_core::test]
+	async fn compiles_a_declaration_naming_no_version() {
+		let source = source(&[(
+			"todos/main.bsx",
+			r#"<Package name="todos"/><p>hi</p>"#,
+		)])
+		.await;
+		let report = compile(&source).await.unwrap();
+		report.package.name.as_str().xpect_eq("todos");
 		report.package.version.xpect_eq(Version::IMPLICIT);
 	}
 

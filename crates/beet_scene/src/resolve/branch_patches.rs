@@ -65,6 +65,25 @@ impl BranchPatches {
 		patches.xok()
 	}
 
+	/// The patches a release keeps of its branch's beyond its resolved
+	/// scenes: each of `kept` entering an instance, which resolve cannot lay
+	/// into the scene it is rooted in, so the release holds it whole and
+	/// every runtime showing the release lays it over the instance's
+	/// document (design item 155).
+	///
+	/// ## Errors
+	/// Errors when a kept patch does not read.
+	pub fn frozen(kept: &KeptPatches) -> Result<Self> {
+		let mut patches = Self::default();
+		for kept in &kept.0 {
+			let patch = kept.read()?;
+			if ScenePatch::steps_entered(patch.target()) > 0 {
+				patches.insert(StoredPatch::new(kept.record.clone(), patch))?;
+			}
+		}
+		patches.xok()
+	}
+
 	/// Keep `patch` beside its document's others, replacing one at its key.
 	///
 	/// ## Errors
@@ -101,6 +120,14 @@ impl BranchPatches {
 
 	/// Whether no document is patched.
 	pub fn is_empty(&self) -> bool { self.documents.is_empty() }
+
+	/// Whether any patch enters an instance, so resolving it reads the
+	/// document that instance shows.
+	pub fn enters_instances(&self) -> bool {
+		self.documents.values().flatten().any(|stored| {
+			ScenePatch::steps_entered(stored.patch().target()) > 0
+		})
+	}
 
 	/// Each patched document and its patches.
 	pub fn documents(

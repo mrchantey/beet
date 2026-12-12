@@ -66,6 +66,7 @@ impl Plugin for CliCommandsPlugin {
 			.register_type::<Verify>()
 			.register_type::<Diff>()
 			.register_type::<EditsList>()
+			.register_type::<EditsSet>()
 			.register_type::<EditsDiscard>()
 			.register_type::<RunWasm>()
 			.register_type::<BuildWasm>()

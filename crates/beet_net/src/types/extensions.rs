@@ -1,14 +1,16 @@
-//! Typed values a request carries from one handler to the next.
+//! Typed values a request or response carries from one handler to the next.
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use core::any::Any;
 use core::any::TypeId;
 
-/// Values a [`Request`](crate::prelude::Request) carries between the
+/// Values a [`Request`](crate::prelude::Request) or a
+/// [`ResponseParts`](crate::prelude::ResponseParts) carries between the
 /// handlers it threads through in one process, one per type, ie the dry
 /// repos every step of a dry run writes to
-/// ([`DryRunRepos`](crate::prelude::DryRunRepos)), or the surface a
-/// navigator builds its page for (`beet_router`'s `LiveSurface`).
+/// ([`DryRunRepos`](crate::prelude::DryRunRepos)), the surface a navigator
+/// builds its page for (`beet_router`'s `LiveSurface`), or a response's
+/// [`Answer`](crate::prelude::Answer).
 ///
 /// - **State a handler made, never config.** A value a caller could set is a
 ///   param, declared by the extractor that takes it so `--help` documents
@@ -19,9 +21,10 @@ use core::any::TypeId;
 ///   request forwarded to another process arrives without its extensions,
 ///   and no client can claim one: what an extension says is the process's
 ///   own word.
-/// - **Dropped by [`into_parts`](crate::prelude::Request::into_parts).** A
-///   handler that takes the request apart and rebuilds it carries them over
-///   itself.
+/// - **A request's are dropped by
+///   [`into_parts`](crate::prelude::Request::into_parts).** A handler that
+///   takes the request apart and rebuilds it carries them over itself; a
+///   response's ride in its parts.
 /// - **Cheap to clone.** Each value is shared, so a render's context keeps a
 ///   copy of its request's (`beet_router`'s `RequestContext`); a clone
 ///   written through [`get_or_default`](Self::get_or_default) copies the one

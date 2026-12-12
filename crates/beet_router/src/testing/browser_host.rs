@@ -565,6 +565,16 @@ impl BrowserHost {
 			self.console_until("dom host painted ").await;
 		}
 	}
+
+	/// The page's path and query, an error where the read raced a
+	/// navigation replacing its context.
+	async fn try_location(&self) -> Result<String> {
+		self.evaluate_value("location.pathname + location.search")
+			.await?
+			.as_str()?
+			.to_string()
+			.xok()
+	}
 }
 
 impl SurfaceHost for BrowserHost {
@@ -611,9 +621,11 @@ impl SurfaceHost for BrowserHost {
 		let before = self.location().await;
 		self.evaluate("history.back()").await.unwrap();
 		poll_ext::poll_async(async || {
-			Ok(match self.location().await == before {
-				true => ControlFlow::Continue(()),
-				false => ControlFlow::Break(()),
+			// a read racing the navigation finds its context gone, which is
+			// the page still leaving
+			Ok(match self.try_location().await {
+				Ok(location) if location != before => ControlFlow::Break(()),
+				_ => ControlFlow::Continue(()),
 			})
 		})
 		.await
@@ -621,12 +633,7 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn location(&mut self) -> String {
-		self.evaluate_value("location.pathname + location.search")
-			.await
-			.unwrap()
-			.as_str()
-			.unwrap()
-			.to_string()
+		self.try_location().await.unwrap()
 	}
 
 	async fn click_text(&mut self, text: &str) {

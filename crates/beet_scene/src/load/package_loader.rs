@@ -136,7 +136,8 @@ impl PackageLoader {
 
 	/// Read the package `name` at its `variant`: the package record of a
 	/// branch with the patches its author keeps on it ([`BranchPatches`]), or
-	/// a release, `latest` checked against the version it names.
+	/// a release with those it froze entering an instance, `latest` checked
+	/// against the version it names.
 	///
 	/// ## Errors
 	/// Errors when the repo holds no such record, when a record does not hash
@@ -162,7 +163,10 @@ impl PackageLoader {
 			PackageVariant::Branch(branch) => {
 				BranchPatches::read(&self.pds, branch).await?
 			}
-			_ => default(),
+			// a release's scenes are resolved, all but what enters an instance
+			_ => BranchPatches::frozen(
+				&body.try_get::<KeptPatches>()?.unwrap_or_default(),
+			)?,
 		};
 		LoadedPackage::new(record, variant.clone(), body, patches)
 	}
@@ -394,8 +398,9 @@ pub struct LoadedPackage {
 	files: Files,
 	/// The body whole, the package meta every plugin hoisted beside these.
 	body: EntityBodyRecord,
-	/// A branch's patches, laid over its scenes as they load, none for a
-	/// release, whose scenes are already resolved.
+	/// A branch's patches, laid over its scenes as they load; for a
+	/// release, whose scenes are already resolved, only those entering an
+	/// instance ([`BranchPatches::frozen`]).
 	patches: Arc<BranchPatches>,
 }
 
@@ -432,8 +437,8 @@ impl LoadedPackage {
 		.xok()
 	}
 
-	/// The patches laid over this branch's scenes as they load, none for a
-	/// release.
+	/// The patches laid over this branch's scenes as they load, for a
+	/// release only those entering an instance.
 	pub fn patches(&self) -> &BranchPatches { &self.patches }
 
 	/// The record read.

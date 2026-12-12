@@ -30,7 +30,8 @@
 //!   [`TypeSchemas`], what a binary must reflect alike to read the scenes
 //! - the record family, [`BranchRecord`], [`PackageRecord`],
 //!   [`ReleaseRecord`], [`SceneRecord`], [`EntityRecord`] and [`HomeRecord`],
-//!   and [`PatchRecord`], one stored edit to a scene
+//!   and [`PatchRecord`], one stored edit to a scene, a branch's copied
+//!   onto its package record as [`KeptPatches`]
 //! - [`PackageIgnore`], what an entry's package listing leaves out, and
 //!   [`DerivedDirs`], the directories its derivations write into
 //!   ([`DerivedOutput`]), which every listing holds however the
@@ -63,6 +64,8 @@ mod field_fold;
 #[cfg(feature = "serde")]
 mod home;
 #[cfg(feature = "serde")]
+mod kept_patches;
+#[cfg(feature = "serde")]
 mod lexicons;
 mod names;
 #[cfg(feature = "serde")]
@@ -94,6 +97,8 @@ pub use compile_warnings::*;
 pub use derived_dirs::*;
 #[cfg(feature = "serde")]
 pub use home::*;
+#[cfg(feature = "serde")]
+pub use kept_patches::*;
 pub use names::*;
 #[cfg(feature = "serde")]
 pub use package::*;

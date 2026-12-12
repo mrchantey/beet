@@ -371,9 +371,13 @@ pub struct ResponseParts {
 	/// An internal error's unredacted report, which never goes on the wire:
 	/// the CLI claims it, a remote client's response logs it once sent.
 	pub report: Option<FailureReport>,
+	/// What the handlers it threads back through carry, never sent, ie the
+	/// [`Answer`] a CLI streams to stdout whatever the status.
+	pub extensions: Extensions,
 }
 
-/// What goes on the wire: the report is diagnostics, not the response.
+/// What goes on the wire: the report and the extensions are for the
+/// process, not the response.
 impl PartialEq for ResponseParts {
 	fn eq(&self, other: &Self) -> bool {
 		self.status == other.status
@@ -396,6 +400,7 @@ impl ResponseParts {
 			headers: default(),
 			version: SmolStr::new_static(DEFAULT_HTTP_VERSION),
 			report: None,
+			extensions: default(),
 		}
 	}
 
@@ -434,6 +439,19 @@ impl ResponseParts {
 	pub fn with_status(mut self, status: StatusCode) -> Self {
 		self.status = status;
 		self
+	}
+
+	/// Sets the status code, the body the program's [`Answer`] whatever it
+	/// is.
+	pub fn with_answer_status(mut self, status: StatusCode) -> Self {
+		self.status = status;
+		self.extensions.insert(Answer);
+		self
+	}
+
+	/// Whether the body is the program's [`Answer`] whatever the status.
+	pub fn is_answer(&self) -> bool {
+		self.extensions.get::<Answer>().is_some()
 	}
 }
 
@@ -519,6 +537,7 @@ impl From<http::response::Parts> for ResponseParts {
 			headers,
 			version,
 			report: None,
+			extensions: default(),
 		}
 	}
 }
@@ -535,6 +554,7 @@ impl From<&http::response::Parts> for ResponseParts {
 			headers,
 			version,
 			report: None,
+			extensions: default(),
 		}
 	}
 }

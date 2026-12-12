@@ -1,6 +1,7 @@
 #[allow(unused)]
 use crate::prelude::*;
 use beet_core::prelude::*;
+use std::path::Path;
 use std::path::PathBuf;
 
 /// What a cargo build compiles for.
@@ -104,11 +105,22 @@ impl CargoBuild {
 	/// checkout, else this workspace's, so a caller resolving the artifact
 	/// finds it whatever its cwd (a test runs in its crate's directory).
 	pub(crate) fn target_dir(&self) -> PathBuf {
-		let target_dir = env_ext::var("CARGO_TARGET_DIR")
-			.unwrap_or_else(|_| "target".into());
+		self.target_dir_of(
+			env_ext::var("CARGO_TARGET_DIR")
+				.unwrap_or_else(|_| "target".into())
+				.as_str(),
+		)
+	}
+
+	/// `configured`, a `CARGO_TARGET_DIR`, as cargo reads it: an absolute
+	/// one as it is, a relative one under the workspace the build runs in.
+	fn target_dir_of(&self, configured: &str) -> PathBuf {
+		if Path::new(configured).is_absolute() {
+			return configured.into();
+		}
 		match &self.workspace_dir {
-			Some(dir) => dir.join(target_dir.as_str()).into(),
-			None => AbsPath::workspace_root().join(target_dir.as_str()).into(),
+			Some(dir) => dir.join(configured).into(),
+			None => AbsPath::workspace_root().join(configured).into(),
 		}
 	}
 
@@ -209,6 +221,7 @@ impl CargoBuild {
 mod test {
 	use crate::prelude::*;
 	use beet_core::prelude::*;
+	use std::path::PathBuf;
 
 	#[beet_core::test]
 	fn exe_path_named_profile() {
@@ -236,6 +249,22 @@ mod test {
 		let path = build.exe_path();
 		// exact path depends on CARGO_TARGET_DIR, just check it ends correctly
 		path.ends_with("release/examples/my-app").xpect_true();
+	}
+
+	/// An absolute `CARGO_TARGET_DIR` is the target dir itself, never one
+	/// under the workspace.
+	///
+	/// REGRESSION: `build-runtimes` from a second checkout sharing a target
+	/// dir read its wasm from `<checkout>/<target dir>` and found none.
+	#[beet_core::test]
+	fn absolute_target_dir_is_kept() {
+		let build = CargoBuild::default();
+		build
+			.target_dir_of("/shared/target")
+			.xpect_eq(PathBuf::from("/shared/target"));
+		build
+			.target_dir_of("target")
+			.xpect_eq(PathBuf::from(AbsPath::workspace_root().join("target")));
 	}
 
 	/// The artifact resolves from any cwd: a test runs in its crate's

@@ -128,6 +128,7 @@ entity_record! {
 		Collections,
 		MissingDerivedFiles,
 		CompileWarnings,
+		KeptPatches,
 	],
 	rkey: |body| body.get::<Branch>().map(|branch| branch.rkey()),
 }
@@ -165,6 +166,7 @@ entity_record! {
 		Collections,
 		MissingDerivedFiles,
 		CompileWarnings,
+		KeptPatches,
 	],
 	rkey: |body| {
 		let package = body.get::<Package>()?;

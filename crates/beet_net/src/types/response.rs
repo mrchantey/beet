@@ -53,6 +53,13 @@ pub struct ResponseMarker {
 	_sealed: (),
 }
 
+/// A [`ResponseParts`] extension saying the body is the program's answer
+/// whatever the status, ie a diff's differences or a check's errors, so a CLI
+/// streams it to stdout and still exits with the status's code, where a
+/// failure's body is otherwise its report on stderr.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Answer;
+
 impl core::error::Error for Response {}
 
 impl core::fmt::Display for Response {
@@ -131,6 +138,13 @@ impl Response {
 	/// Sets the status code, keeping the headers and body.
 	pub fn with_status(mut self, status: StatusCode) -> Self {
 		self.parts = self.parts.with_status(status);
+		self
+	}
+
+	/// Sets the status code, the body the program's answer whatever it is,
+	/// ie a diff's differences exiting non-zero ([`Answer`]).
+	pub fn with_answer_status(mut self, status: StatusCode) -> Self {
+		self.parts = self.parts.with_answer_status(status);
 		self
 	}
 

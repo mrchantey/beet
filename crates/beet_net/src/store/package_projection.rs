@@ -1,5 +1,6 @@
 //! [`PackageProjection`]: a compiled package read as text, by path.
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use beet_core::prelude::*;
 use bevy::platform::sync::RwLock;
@@ -12,10 +13,20 @@ use bytes::Bytes;
 /// as files an agent greps and a reviewer diffs.
 ///
 /// ```text
-/// package.json            the package record, `Scenes`, `Files` and `LoadSets` by path, cids inside
-/// files/<path>            each file of the branch, its bytes as written
-/// scenes/<path>.json      each document's scene: { "meta": its scene record, "body": its scene body }
+/// package.json              the package record, `Scenes`, `Files` and `LoadSets` by path, cids inside
+/// files/<path>              each file of the branch, its bytes as written
+/// scenes/<path>.json        each document's scene as its source compiles: { "meta": its scene record, "body": its scene body }
+/// resolved/<path>.json      each document's scene with the branch's patches laid over it, as a release freezes it
+/// patches/<target>.json     each patch the branch keeps: the record as stored and its status
+/// records/<nsid>/<rkey>.json every other record of the repo: the rows a package keeps in its space, its upstream
 /// ```
+///
+/// A patch's status is the one the package record keeps ([`KeptPatches`]),
+/// found by the compile or write that derived it, so the projection
+/// resolves nothing and needs no type registry. The layers above the
+/// branch's (my home, my space for someone else's package, the session)
+/// live in stores of their own and are read by the runtime laying them,
+/// never by a projection of the package.
 ///
 /// Read with the store verbs every store has, and mirrored into a directory
 /// by `beet store-sync`, which is the checkout a reviewer runs `diff -r` over:
@@ -40,13 +51,17 @@ pub struct PackageProjection {
 	record: Arc<RwLock<Option<ProjectedRecord>>>,
 }
 
-/// What a [`PackageProjection`] reads off its package record.
+/// What a [`PackageProjection`] reads off its package record and repo.
 #[derive(Debug, Clone)]
 struct ProjectedRecord {
 	/// The record as the protocol's json writes it, maps sorted.
 	value: Value,
 	files: Files,
 	scenes: Scenes,
+	/// Each kept patch by the path it projects at.
+	patches: BTreeMap<FwdPath, KeptPatch>,
+	/// Every other record of the repo by the path it projects at.
+	records: BTreeMap<FwdPath, AtUri>,
 }
 
 impl core::fmt::Debug for PackageProjection {
@@ -68,6 +83,20 @@ impl PackageProjection {
 	pub const FILES: FwdPath = fwd_path!("files");
 	/// The directory every document's scene is under.
 	pub const SCENES: FwdPath = fwd_path!("scenes");
+	/// The directory every document's resolved scene is under.
+	pub const RESOLVED: FwdPath = fwd_path!("resolved");
+	/// The directory every kept patch is under, by target.
+	pub const PATCHES: FwdPath = fwd_path!("patches");
+	/// The directory every other record of the repo is under.
+	pub const RECORDS: FwdPath = fwd_path!("records");
+	/// The collections of the compiled package itself, projected by path
+	/// rather than as records.
+	const COMPILED: [Nsid; 4] = [
+		SceneRecord::COLLECTION,
+		PackageRecord::COLLECTION,
+		BranchRecord::COLLECTION,
+		ReleaseRecord::COLLECTION,
+	];
 
 	/// The package `name` at its `variant` in the repo `pds` is scoped to.
 	pub fn new(pds: Pds, name: PackageName, variant: PackageVariant) -> Self {
@@ -131,13 +160,56 @@ impl PackageProjection {
 		let mut value = Value::from(entry.value);
 		let body = EntityBodyRecord::try_from(value.clone())?;
 		value.sort_maps();
+		let kept = body.try_get::<KeptPatches>()?.unwrap_or_default();
+		let mut patches = BTreeMap::new();
+		for kept in kept.0 {
+			let path = Self::PATCHES.join(&FwdPath::new(format!(
+				"{}.json",
+				kept.read()?.target()
+			))?);
+			patches.insert(path, kept);
+		}
+		let records = self.records(&patches).await?;
 		let record = ProjectedRecord {
 			value,
 			files: body.try_get::<Files>()?.unwrap_or_default(),
 			scenes: body.try_get::<Scenes>()?.unwrap_or_default(),
+			patches,
+			records,
 		};
 		*self.record.write().unwrap() = Some(record.clone());
 		record.xok()
+	}
+
+	/// Every record of a space's repo outside the compiled package and
+	/// the kept `patches`, by the path it projects at: none for the public
+	/// repo, which lists no records across collections.
+	async fn records(
+		&self,
+		patches: &BTreeMap<FwdPath, KeptPatch>,
+	) -> Result<BTreeMap<FwdPath, AtUri>> {
+		if !matches!(self.pds.scope(), RepoScope::Space { .. }) {
+			return Ok(default());
+		}
+		let kept = patches
+			.values()
+			.map(|kept| kept.record.uri.rkey())
+			.collect::<HashSet<_>>();
+		let mut records = BTreeMap::new();
+		for record in self.pds.list_refs().await? {
+			let (collection, rkey) =
+				(record.uri.collection(), record.uri.rkey());
+			if Self::COMPILED.contains(collection)
+				|| (collection == &PatchRecord::COLLECTION
+					&& kept.contains(rkey))
+			{
+				continue;
+			}
+			let path = Self::RECORDS
+				.join(&FwdPath::new(format!("{collection}/{rkey}.json"))?);
+			records.insert(path, record.uri);
+		}
+		records.xok()
 	}
 
 	/// Every path this projects, within the projection.
@@ -146,10 +218,12 @@ impl PackageProjection {
 		let mut paths = vec![Self::PACKAGE];
 		paths.extend(record.files.0.keys().map(|path| Self::FILES.join(path)));
 		for path in record.scenes.0.keys() {
-			paths.push(
-				Self::SCENES.join(&FwdPath::new(format!("{path}.json"))?),
-			);
+			let file = FwdPath::new(format!("{path}.json"))?;
+			paths.push(Self::SCENES.join(&file));
+			paths.push(Self::RESOLVED.join(&file));
 		}
+		paths.extend(record.patches.keys().cloned());
+		paths.extend(record.records.keys().cloned());
 		paths.sort();
 		paths.xok()
 	}
@@ -167,11 +241,25 @@ impl PackageProjection {
 			};
 			return self.blob(&blob.cid).await?.xsome().xok();
 		}
-		let Some(document) = path
-			.strip_prefix(&Self::SCENES)
-			.and_then(|scene| {
-				scene.as_str().strip_suffix(".json").map(FwdPath::new)
-			})
+		if let Some(kept) = record.patches.get(path) {
+			return Self::patch(kept).xsome().xok();
+		}
+		if let Some(uri) = record.records.get(path) {
+			return self.stored(uri).await?.xsome().xok();
+		}
+		// a document's scene, as compiled or as resolved
+		let (scene, resolved) = match (
+			path.strip_prefix(&Self::SCENES),
+			path.strip_prefix(&Self::RESOLVED),
+		) {
+			(Some(scene), _) => (scene, false),
+			(_, Some(scene)) => (scene, true),
+			_ => return Ok(None),
+		};
+		let Some(document) = scene
+			.as_str()
+			.strip_suffix(".json")
+			.map(FwdPath::new)
 			.transpose()?
 		else {
 			return Ok(None);
@@ -179,7 +267,37 @@ impl PackageProjection {
 		let Some(scene) = record.scenes.0.get(&document) else {
 			return Ok(None);
 		};
-		self.scene(scene).await?.xsome().xok()
+		match resolved {
+			true => self.scene(&scene.clone().resolved()).await,
+			false => self.scene(scene).await,
+		}?
+		.xsome()
+		.xok()
+	}
+
+	/// A kept patch as json: the record as stored, its status beside it.
+	fn patch(kept: &KeptPatch) -> Bytes {
+		let mut value = kept.patch.clone();
+		if let Value::Map(map) = &mut value {
+			map.remove("$type");
+			map.insert("status", kept.status.to_string());
+		}
+		value.sort_maps();
+		Self::json(value)
+	}
+
+	/// The record at `uri` as json.
+	async fn stored(&self, uri: &AtUri) -> Result<Bytes> {
+		let entry = self
+			.pds
+			.get_record(uri.collection(), uri.rkey())
+			.await?
+			.ok_or_else(|| {
+				bevyhow!("{} holds no record `{uri}`", self.pds.describe())
+			})?;
+		let mut value = Value::from(entry.value);
+		value.sort_maps();
+		Self::json(value).xok()
 	}
 
 	/// The blob `cid` names in the repo.
@@ -437,8 +555,95 @@ mod test {
 		projection.list().await.unwrap().xpect_eq(vec![
 			fwd_path!("files/notes.txt"),
 			fwd_path!("package.json"),
+			fwd_path!("resolved/main.bsx.json"),
 			fwd_path!("scenes/main.bsx.json"),
 		]);
+	}
+
+	/// A kept patch lists by its target with its status, the package
+	/// record's copy, and every other record of the repo by collection and
+	/// key, the branch's own patch records not twice.
+	#[beet_core::test]
+	async fn lists_kept_patches_and_records() {
+		let StoreUri::Projection(package) = uri("projection-patches") else {
+			unreachable!()
+		};
+		let pds = PdsStore::from_uri(&package).unwrap().pds().clone();
+		todos("projection-patches").await;
+		let patch = PatchRecord::parse(
+			"main.bsx#0/org.beet.ui#theme",
+			PatchOp::Set(value!({ "hue": 300 })),
+		)
+		.unwrap()
+		.with_branch(BranchName::MAIN);
+		let value = Value::from_serde(&patch).unwrap();
+		let stored = pds
+			.put_record(
+				&PatchRecord::COLLECTION,
+				Rkeyed::new(
+					patch.rkey(),
+					AtprotoValue::try_from(value.clone()).unwrap(),
+				),
+			)
+			.await
+			.unwrap();
+		pds.put_record(
+			&nsid!("org.beet.todos.item"),
+			Rkeyed::new(
+				Rkey::parse("beets").unwrap(),
+				AtprotoValue::try_from(value!({ "done": false })).unwrap(),
+			),
+		)
+		.await
+		.unwrap();
+		// the record keeping the patch, as a compile writes it
+		let rkey = PackageVariant::Branch(BranchName::MAIN)
+			.rkey(&PackageName::parse("todos").unwrap());
+		let mut body = EntityBodyRecord::try_from(Value::from(
+			pds.get_record(&PackageRecord::COLLECTION, &rkey)
+				.await
+				.unwrap()
+				.unwrap()
+				.value,
+		))
+		.unwrap();
+		body.insert(&KeptPatches(vec![KeptPatch {
+			record: stored,
+			patch: value,
+			status: KeptStatus::orphaned("the entity `0` is gone"),
+		}]))
+		.unwrap();
+		pds.put(&PackageRecord::accept(body).unwrap().rkeyed())
+			.await
+			.unwrap();
+
+		let projection =
+			BlobStore::from_uri(&uri("projection-patches")).unwrap();
+		let listed = projection.list().await.unwrap();
+		listed
+			.contains(&fwd_path!("patches/main.bsx#0/org.beet.ui#theme.json"))
+			.xpect_true();
+		listed
+			.contains(&fwd_path!("records/org.beet.todos.item/beets.json"))
+			.xpect_true();
+		listed
+			.iter()
+			.any(|path| path.as_str().starts_with("records/org.beet.patch/"))
+			.xpect_false();
+		let text = |path: FwdPath| {
+			let projection = projection.clone();
+			async move {
+				String::from_utf8(projection.get(&path).await.unwrap().to_vec())
+					.unwrap()
+			}
+		};
+		text(fwd_path!("patches/main.bsx#0/org.beet.ui#theme.json"))
+			.await
+			.xpect_contains(r#""hue": 300"#)
+			.xpect_contains("orphaned, the entity `0` is gone");
+		text(fwd_path!("records/org.beet.todos.item/beets.json"))
+			.await
+			.xpect_contains(r#""done": false"#);
 	}
 
 	/// A file reads as written, and the package record as json naming its

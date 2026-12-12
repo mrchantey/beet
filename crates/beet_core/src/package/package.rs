@@ -23,7 +23,11 @@ use alloc::collections::BTreeMap;
 pub struct Package {
 	/// The package's name, its space's key and every record's rkey prefix.
 	pub name: PackageName,
-	/// The version a release freezes it at.
+	/// The version a release freezes it at, [`Version::IMPLICIT`] where the
+	/// declaration names none.
+	#[serde(default)]
+	#[reflect(@OnMissing::Zero)]
+	#[reflect(default)]
 	pub version: Version,
 	/// The dependencies whose exports appear unprefixed, hoisted from the
 	/// [`Import`] children.

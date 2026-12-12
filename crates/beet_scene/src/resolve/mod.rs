@@ -41,7 +41,9 @@
 //! `main.bsx#0/Instance.0>0/org.beet.ui#theme`, resolves with the document
 //! that instance shows ([`ScenePatch::entering`]), once the scene it is
 //! rooted in has resolved and still holds the instance
-//! ([`ResolvedScene::instance_at`]).
+//! ([`ResolvedScene::instance_at`]). No frozen scene holds one, so a release
+//! keeps an author's whole on its record and lays it as it loads
+//! ([`BranchPatches::frozen`]).
 //!
 //! A scene's resources are changed as its entities are, the target naming a
 //! component with no place, ie `main.bsx#org.beet.ui#theme` (design item

@@ -12,9 +12,12 @@ use beet_core::prelude::*;
 /// Set aside is what records when and where it compiled: the record's own
 /// [`Provenance`], its [`SourceBranch`] (a branch record carries its own
 /// `created`), the [`SourceCommit`] and the package's version, which a
-/// release picks. A scene compares by its record's cid, its metadata and its
-/// heads, never its uri, so a release copied into the public repo compares
-/// equal to the space's.
+/// release picks. A scene compares as it is shown, resolved
+/// ([`SceneRef::resolved`]): its record's cid, its metadata and its heads,
+/// never its uri, so a branch and the release frozen from it compare equal,
+/// as does a release copied into the public repo to the space's, while a
+/// compile laying none of the patches a release was resolved with differs
+/// by each scene they patched.
 ///
 /// ```
 /// # use beet_core::prelude::*;
@@ -49,8 +52,8 @@ pub struct PackageContent {
 /// A scene as [`PackageContent`] compares it.
 #[derive(Debug, Clone, PartialEq)]
 struct SceneContent {
-	/// The scene record's cid, which a compile with no wall clock in it
-	/// makes the same everywhere.
+	/// The shown scene record's cid, which a compile with no wall clock in
+	/// it makes the same everywhere.
 	record: Cid,
 	/// The document's metadata.
 	meta: Map,
@@ -81,12 +84,13 @@ impl PackageContent {
 			.into_iter()
 			.map(|(path, blob)| (path, blob.cid))
 			.collect();
-		let scenes = body
-			.try_get::<Scenes>()?
-			.unwrap_or_default()
+		let shown = body.try_get::<Scenes>()?.unwrap_or_default();
+		let scenes = shown
 			.0
+			.clone()
 			.into_iter()
 			.map(|(path, scene)| {
+				let scene = scene.resolved();
 				(path, SceneContent {
 					record: scene.record.cid,
 					meta: scene.meta,
@@ -94,9 +98,11 @@ impl PackageContent {
 				})
 			})
 			.collect();
+		// each set as it names the shown scenes, as a release's does
 		let load_sets = body
 			.try_get::<LoadSets>()?
 			.unwrap_or_default()
+			.resolved(&shown)?
 			.0
 			.into_iter()
 			.map(|(path, set)| {

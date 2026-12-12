@@ -36,13 +36,13 @@ pub async fn Check(
 	// an error-level diagnostic fails the command (non-zero exit); a clean
 	// run, or warnings only, succeeds
 	let status = match report.has_errors() {
-		true => StatusCode::INTERNAL_SERVER_ERROR,
+		true => StatusCode::UNPROCESSABLE_CONTENT,
 		false => StatusCode::OK,
 	};
 	let scene = summary(&report);
 	DataPage::new(&cx.caller, scene, report.diagnostics)
 		.await?
-		.with_status(status)
+		.with_answer_status(status)
 		.xok()
 }
 

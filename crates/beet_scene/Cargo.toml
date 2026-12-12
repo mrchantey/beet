@@ -19,7 +19,7 @@ default = ["std"]
 std = ["beet_core/std", "beet_net/std"]
 # The json format and json stores. The structured formats themselves ride
 # `beet_core`'s features (`MediaType::structured`).
-json = ["beet_core/json", "beet_net/json"]
+json = ["beet_core/json"]
 toml = ["beet_core/toml"]
 # BSX, HTML and XML documents lowered to scene bodies, their directives and
 # the literal grammar, over `beet_core`'s syntax tree. Without it a build reads
@@ -40,9 +40,10 @@ harness = false
 
 [dependencies]
 # a scene body's blob is postcard, every record DAG-CBOR on a `Pds`, and a
-# created record's key a TID minted at random
+# created record's key a TID minted at random; a scene's state is read and
+# written through `beet_net`'s `Records`, which its `json` feature builds
 beet_core = { workspace = true, features = ["serde", "bevy_async", "postcard", "rand"] }
-beet_net = { workspace = true, features = ["dag_cbor"] }
+beet_net = { workspace = true, features = ["dag_cbor", "json", "postcard"] }
 bevy.workspace = true
 indexmap.workspace = true
 serde.workspace = true
