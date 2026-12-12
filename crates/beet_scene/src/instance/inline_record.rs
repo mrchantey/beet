@@ -22,15 +22,24 @@ use beet_net::prelude::*;
 ///
 /// A named record ([`RecordId::Named`]) is kept the same way, what is stored
 /// being the whole record rather than what was set over its default, since
-/// it is a record of its collection anyone reads (`NamedRecords`).
+/// it is a record of its collection anyone reads (`NamedRecords`). Its write
+/// lays the edited value over what is stored, so a key its collection's
+/// fields do not declare, a removed field's or a newer release's, survives.
+///
+/// A record whose read fails is never loaded: its entity keeps the default
+/// and carries the [`RecordFailure`] and its classes, the failure is raised
+/// once and listed in [`RecordFailures`], and an edit made meanwhile stays on
+/// the entity, never sent. The next build of the scene reads it again, as
+/// does a [`ResetRecord`].
 #[derive(Debug, Component)]
 pub struct LayeredRecord {
 	/// The layers it is kept in.
 	records: Records,
 	/// Whether what is stored has been laid over the default.
 	loaded: bool,
-	/// What was last read or sent to be stored, so a change equal to it
-	/// writes nothing.
+	/// What was last read or sent to be stored as it is written, so a change
+	/// equal to it writes nothing: for an inline record what was set over its
+	/// default, for a named one the whole row.
 	stored: Option<Value>,
 }
 
@@ -39,21 +48,38 @@ impl LayeredRecord {
 	/// stored before it, what the user set meanwhile kept over what is read.
 	pub fn is_loaded(&self) -> bool { self.loaded }
 
-	/// A named record kept in `records`, its stored value not read yet.
-	pub(super) fn named(records: Records) -> Self {
+	/// The layers it is kept in.
+	pub fn records(&self) -> &Records { &self.records }
+
+	/// A named record kept in `records`, `stored` its row as read, not laid
+	/// over its default yet.
+	pub(super) fn named(records: Records, stored: Option<Value>) -> Self {
 		Self {
 			records,
 			loaded: false,
-			stored: None,
+			stored,
 		}
 	}
 
 	/// What `record` stores over `default`: an inline record what was set
-	/// over it, a named one the whole record.
-	fn written(record: &Record, default: &Value) -> Option<Value> {
+	/// over it, a named one the whole record laid over its stored row.
+	fn written(&self, record: &Record, default: &Value) -> Option<Value> {
 		match record.id {
-			Some(RecordId::Named { .. }) => Some(record.value.clone()),
+			Some(RecordId::Named { .. }) => {
+				Self::over(self.stored.clone(), record.value.clone()).xsome()
+			}
 			_ => record.value.diff(default),
+		}
+	}
+
+	/// `value` laid over the row `stored`, keeping each key only the row has.
+	fn over(stored: Option<Value>, value: Value) -> Value {
+		match stored {
+			Some(mut stored @ Value::Map(_)) => {
+				stored.merge(value);
+				stored
+			}
+			_ => value,
 		}
 	}
 
@@ -74,7 +100,7 @@ impl LayeredRecord {
 
 	/// Name the inline record on `entity` by its place, and read what is
 	/// stored over its default where its user's records are stored.
-	fn place(world: &mut World, entity: Entity) {
+	pub(super) fn place(world: &mut World, entity: Entity) {
 		if world.get_entity(entity).is_err() {
 			return;
 		}
@@ -110,55 +136,104 @@ impl LayeredRecord {
 		});
 		world.entity_mut(entity).run_async_local(
 			async move |entity: AsyncEntity| -> Result {
-				let stored = records.stored(&id).await?;
+				let read = records.stored(&id).await;
 				entity
-					.with_world(move |world, entity| {
-						Self::load(world, entity, &id, stored)
+					.with_world(move |world, entity| match read {
+						Ok(stored) => Self::load(world, entity, &id, stored),
+						Err(failure) => Self::fail(world, entity, failure),
 					})
 					.await
 			},
 		);
 	}
 
-	/// Lay `stored` over the default, and over both what the user set since
-	/// the record was built.
+	/// Lay `read` over the default, and over both what the user set since
+	/// the record was built, clearing any failure it was marked with.
 	pub(super) fn load(
 		world: &mut World,
 		entity: Entity,
 		id: &RecordId,
-		stored: Option<Value>,
+		read: Option<Value>,
 	) {
 		let Some(layered) = world.get::<Self>(entity) else {
 			return;
 		};
 		// a write still on its way is newer than what the store answered
-		let stored = world
+		let read = world
 			.resource::<RecordWrites>()
 			.latest(id, &layered.records)
-			.unwrap_or(stored);
+			.unwrap_or(read);
 		let default = world
 			.get::<RecordDefault>(entity)
 			.cloned()
 			.unwrap_or_default()
 			.0;
+		RecordFailures::clear(world, entity, id);
 		let mut entity = world.entity_mut(entity);
-		let mut written = stored;
-		if let Some(mut record) = entity.get_mut::<Record>() {
-			let set = record.value.diff(&default);
-			let mut value = default;
-			for over in written.iter().cloned().chain(set) {
-				value.merge(over);
-			}
-			record.value = value;
-			// a named record stores itself whole, so reading one is no write
-			if !id.is_inline() {
-				written = Some(record.value.clone());
-			}
+		let Some(mut record) = entity.get_mut::<Record>() else {
+			return;
+		};
+		let set = record.value.diff(&default);
+		let mut value = default;
+		for over in read.iter().cloned().chain(set) {
+			value.merge(over);
 		}
+		record.value = value.clone();
 		if let Some(mut layered) = entity.get_mut::<Self>() {
 			layered.loaded = true;
-			layered.stored = written;
+			// a named record stores itself whole, so reading one is no write
+			layered.stored = match id.is_inline() {
+				true => read,
+				false => Self::over(layered.stored.take(), value).xsome(),
+			};
 		}
+	}
+
+	/// Mark the record on `entity` failed, its default kept and nothing sent:
+	/// `entity` and each element it holds carry the failure, and each such
+	/// element its classes.
+	pub(super) fn fail(
+		world: &mut World,
+		entity: Entity,
+		failure: RecordFailure,
+	) {
+		for marked in Self::marked(world, entity) {
+			let mut marked = world.entity_mut(marked);
+			if marked.contains::<Element>() {
+				match marked.get_mut::<Classes>() {
+					Some(mut classes) => {
+						for class in failure.classes() {
+							classes.insert_class(class);
+						}
+					}
+					None => {
+						marked.insert(Classes::new(failure.classes()));
+					}
+				}
+			}
+			marked.insert(failure.clone());
+		}
+		RecordFailures::raise(world, failure);
+	}
+
+	/// `entity` and the elements its record is shown by: itself where it is
+	/// one, else each element directly under it, as a listed row's cloned
+	/// `<template>` holds its `<li>`.
+	fn marked(world: &World, entity: Entity) -> Vec<Entity> {
+		let Ok(holder) = world.get_entity(entity) else {
+			return default();
+		};
+		let mut marked = vec![entity];
+		if !holder.contains::<Element>() {
+			marked.extend(
+				holder
+					.get::<Children>()
+					.into_iter()
+					.flat_map(|children| children.iter())
+					.filter(|child| world.get::<Element>(*child).is_some()),
+			);
+		}
+		marked
 	}
 
 	/// Store what each changed layered record now sets over its default, or
@@ -174,7 +249,7 @@ impl LayeredRecord {
 			let Some(id) = record.id.clone() else {
 				continue;
 			};
-			let set = Self::written(record, &default.0);
+			let set = layered.written(record, &default.0);
 			if !layered.loaded || set == layered.stored {
 				continue;
 			}
@@ -374,6 +449,52 @@ impl RecordOrphans {
 					orphans.found.retain(|found| *found != id);
 				}
 				_ => {}
+			}
+		}
+	}
+}
+
+/// Every record whose read failed, as its [`RecordFailure`], each raised once
+/// as a warning and dropped once a read of it succeeds, as [`RecordOrphans`] lists
+/// orphans: the world's list, where the page shows only each marked element.
+#[derive(Debug, Default, Resource)]
+pub struct RecordFailures(Vec<RecordFailure>);
+
+impl RecordFailures {
+	/// Every failure not yet read again successfully.
+	pub fn found(&self) -> &[RecordFailure] { &self.0 }
+
+	/// List `failure`, raising it unless it is listed already.
+	fn raise(world: &mut World, failure: RecordFailure) {
+		let mut failures = world.resource_mut::<Self>();
+		if failures.0.contains(&failure) {
+			return;
+		}
+		failures.0.retain(|listed| listed.id != failure.id);
+		failures.0.push(failure.clone());
+		// a warning: one record that fails is its own element's problem,
+		// never the runtime's
+		world.handle_command_error::<Self>(
+			BevyError::from(failure)
+				.with_severity(bevy::ecs::error::Severity::Warning),
+		);
+	}
+
+	/// Clear the failure of `id`, and its mark on `entity`.
+	fn clear(world: &mut World, entity: Entity, id: &RecordId) {
+		world
+			.resource_mut::<Self>()
+			.0
+			.retain(|listed| listed.id != *id);
+		for marked in LayeredRecord::marked(world, entity) {
+			let mut marked = world.entity_mut(marked);
+			let Some(failure) = marked.take::<RecordFailure>() else {
+				continue;
+			};
+			if let Some(mut classes) = marked.get_mut::<Classes>() {
+				for class in failure.classes() {
+					classes.remove(&class);
+				}
 			}
 		}
 	}
@@ -887,6 +1008,69 @@ pub(super) mod test {
 	}
 
 	const ROOT: &str = "main.bsx#0/org.beet.core#value";
+
+	/// A read that fails is never absence: the record keeps its default and
+	/// is marked, listed and raised once, an edit made meanwhile is never sent,
+	/// and a reset removes the bytes and reads it again, the edit kept over
+	/// what it reads.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_failed_record_keeps_its_edit_until_reset() {
+		let device = Device::default();
+		let store = TableStore::new(device.0.clone());
+		let id = RecordId::parse(ROOT).unwrap();
+		// an inline row naming another target
+		store
+			.apply(vec![TableWrite::Put {
+				table: Records::PATCH.as_str().into(),
+				row: StoredRow::new(
+					Rkey::digest(ROOT),
+					Row::from_value(value!({
+						"$type": "org.beet.patch",
+						"target": "elsewhere",
+						"set": { "count": 9 }
+					}))
+					.unwrap(),
+				)
+				.unwrap(),
+				precondition: Precondition::Any,
+			}])
+			.await
+			.unwrap();
+		let planted = Records::user(store.clone()).row(&id).await.unwrap();
+		let mut world = boot(&[("main.bsx", COUNTER)], &device).await;
+		let root = layered(&mut world, ROOT);
+		world
+			.get::<RecordFailure>(root)
+			.unwrap()
+			.kind
+			.xpect_eq(RecordFailureKind::Unreadable);
+		world
+			.get::<Classes>(root)
+			.unwrap()
+			.contains_selector("record-unreadable")
+			.xpect_true();
+		world.resource::<RecordFailures>().found().len().xpect_eq(1);
+		RaisedErrors::take().len().xpect_eq(1);
+		counts(&mut world).xpect_eq(vec![(ROOT.into(), 0)]);
+
+		set_count(&mut world, ROOT, 5).await;
+		Records::user(store.clone())
+			.row(&id)
+			.await
+			.unwrap()
+			.xpect_eq(planted);
+
+		world
+			.entity_mut(root)
+			.trigger(|entity| ResetRecord { entity });
+		settle(&mut world).await;
+		world.get::<RecordFailure>(root).xpect_none();
+		world.resource::<RecordFailures>().found().len().xpect_eq(0);
+		counts(&mut world).xpect_eq(vec![(ROOT.into(), 5)]);
+		stored_value(&device, ROOT)
+			.await
+			.xpect_eq(Some(value!({ "count": 5 })));
+	}
 
 	/// Every binding's `=init` is the record's default, one landing after the
 	/// record loaded too, so a read stores nothing and an edit its own field

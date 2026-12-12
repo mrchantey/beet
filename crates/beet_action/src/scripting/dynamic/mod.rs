@@ -50,14 +50,19 @@
 //! lose an update, and the answer there is a narrower named operation, not a
 //! closure.
 //!
-//! A collection's verbs are the record helpers' siblings:
+//! A record's verbs are the field helpers' siblings:
 //! `target.create_record(collection, value)` creates a record of a collection
-//! the subject's package declares, and `target.delete_record()` deletes the
-//! named record the subject is bound to, a listed row's for a button inside
-//! it. Each triggers its event ([`CreateRecord`](beet_core::prelude::CreateRecord),
-//! [`DeleteRecord`](beet_core::prelude::DeleteRecord)) for the runtime keeping
-//! the package's collections, checked against `Record` as the field helpers
-//! are.
+//! the subject's package declares, `target.delete_record()` deletes the named
+//! record the subject is bound to, a listed row's for a button inside it, and
+//! the recovery pair answers a record that failed to read:
+//! `target.reset_record()` removes what is stored so it reads its default
+//! again, and `await target.export_record()` answers its stored row as
+//! written with its failure, `{ row, failure }`. Each triggers its event
+//! ([`CreateRecord`](beet_core::prelude::CreateRecord),
+//! [`DeleteRecord`](beet_core::prelude::DeleteRecord),
+//! [`ResetRecord`](beet_core::prelude::ResetRecord),
+//! [`ExportRecord`](beet_core::prelude::ExportRecord)) for the runtime keeping
+//! the package's records, checked against `Record` as the field helpers are.
 //!
 //! ## Vocabulary
 //!

@@ -79,6 +79,10 @@
 			}),
 		delete_record: (entity) =>
 			call({ op: "delete_record", entity: id(entity) }),
+		reset_record: (entity) =>
+			call({ op: "reset_record", entity: id(entity) }),
+		export_record: (entity) =>
+			call({ op: "export_record", entity: id(entity) }),
 		entity: (entity) => handle(entity),
 	};
 
@@ -100,5 +104,7 @@
 		create_record: (collection, value) =>
 			globalThis.world.create_record(entity, collection, value),
 		delete_record: () => globalThis.world.delete_record(entity),
+		reset_record: () => globalThis.world.reset_record(entity),
+		export_record: () => globalThis.world.export_record(entity),
 	});
 })();

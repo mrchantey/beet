@@ -25,6 +25,16 @@ use serde::Serialize;
 /// ([`Rkey::digest`]), its body `{ target, set }`: what the user set over the
 /// default its scene declares.
 ///
+/// A read answers a value or a [`RecordFailure`], never folding one into the
+/// other: `None` is a layer that answered it holds nothing, and a layer that
+/// did not answer, refused, or answered bytes that are no value fails by
+/// [kind](RecordFailureKind). A named record whose collection's fields are
+/// given ([`Records::with_fields`]) is validated as it is read, after laying
+/// it over their defaults: a stored key they no longer declare is hidden and
+/// a value they refuse fails the whole record `invalid`, while a read never
+/// rewrites what is stored. An inline record has no schema to evolve against
+/// and is never invalid.
+///
 /// A seeded collection ([`CollectionDecl::seed`]) reads its seed's records
 /// through while a layer holds none of its own and no mark that it was
 /// seeded, so nothing is written by a read; the first write copies every
@@ -50,6 +60,8 @@ pub struct Records {
 struct Declared {
 	owner: Owner,
 	seed: Option<Seed>,
+	/// The fields its records are validated against, where given.
+	fields: Option<ValueSchema>,
 }
 
 /// A collection's first records, read from its seed file: read through
@@ -128,9 +140,26 @@ impl Records {
 
 	/// These records with the named `collection` declared `owner`'s.
 	pub fn with_collection(mut self, collection: Nsid, owner: Owner) -> Self {
-		self.collections
-			.insert(collection, Declared { owner, seed: None });
+		self.collections.insert(collection, Declared {
+			owner,
+			seed: None,
+			fields: None,
+		});
 		self
+	}
+
+	/// These records with the declared `collection`'s records validated
+	/// against `fields` as they are read and written.
+	///
+	/// ## Errors
+	/// Errors when nothing declares the collection.
+	pub fn with_fields(
+		mut self,
+		collection: &Nsid,
+		fields: ValueSchema,
+	) -> Result<Self> {
+		self.declared_mut(collection)?.fields = Some(fields);
+		self.xok()
 	}
 
 	/// These records with the declared `collection` seeded by `seed`.
@@ -138,13 +167,26 @@ impl Records {
 	/// ## Errors
 	/// Errors when nothing declares the collection.
 	pub fn with_seed(mut self, collection: &Nsid, seed: Seed) -> Result<Self> {
-		self.collections
-			.get_mut(collection)
-			.ok_or_else(|| {
-				bevyhow!("`{collection}` is seeded, and nothing declares it")
-			})?
-			.seed = Some(seed);
+		self.declared_mut(collection)?.seed = Some(seed);
 		self.xok()
+	}
+
+	fn declared_mut(&mut self, collection: &Nsid) -> Result<&mut Declared> {
+		self.collections.get_mut(collection).ok_or_else(|| {
+			bevyhow!("`{collection}` is given, and nothing declares it")
+		})
+	}
+
+	/// The fields the named record `id` is validated against, `None` for an
+	/// inline record or a collection given none.
+	fn fields(&self, id: &RecordId) -> Option<&ValueSchema> {
+		match id {
+			RecordId::Inline { .. } => None,
+			RecordId::Named { collection, .. } => self
+				.collections
+				.get(collection)
+				.and_then(|declared| declared.fields.as_ref()),
+		}
 	}
 
 	/// Whether `other` keeps the user's records in this very store.
@@ -180,26 +222,57 @@ impl Records {
 			.is_ok_and(|owner| matches!(self.layer(owner), Layer::Memory))
 	}
 
-	/// The value stored for `id`, `None` where nothing was ever written: for
-	/// an inline record what was set over its default, for a named one the
-	/// record itself.
-	pub async fn stored(&self, id: &RecordId) -> Result<Option<Value>> {
-		let (table, key) = Self::row(id);
-		let Some(row) =
-			self.store(id)?.get(table.as_str(), key.clone()).await?
-		else {
-			return match self.reading_seed(&table).await? {
-				Some(seed) => seed
-					.records
-					.iter()
-					.find(|(seeded, _)| *seeded == key)
-					.map(|(_, record)| record.clone())
-					.xok(),
-				None => Ok(None),
-			};
+	/// The value stored for `id`, `None` where its layer answered it holds
+	/// nothing: for an inline record what was set over its default, for a
+	/// named one the record itself, neither completed nor validated.
+	pub async fn stored(
+		&self,
+		id: &RecordId,
+	) -> Result<Option<Value>, RecordFailure> {
+		let (table, _) = Self::table_key(id);
+		let Some(row) = self.row(id).await? else {
+			return self
+				.reading_seed(&table)
+				.await
+				.map_err(|err| {
+					self.failure(id, RecordFailureKind::Unreachable, err)
+				})?
+				.and_then(|seed| {
+					seed.records
+						.iter()
+						.find(|(seeded, _)| *seeded == Self::table_key(id).1)
+						.map(|(_, record)| record.clone())
+				})
+				.xok();
 		};
-		let value =
-			AtprotoValue::from_wire(row.into_row().into_json_form())?.decode();
+		Self::decode(id, row)
+			.map_err(|err| {
+				self.failure(id, RecordFailureKind::Unreadable, err)
+			})?
+			.xsome()
+			.xok()
+	}
+
+	/// The row stored for `id` as written, its wire form, `None` where its
+	/// layer answered it holds nothing: what an export answers.
+	pub async fn row(
+		&self,
+		id: &RecordId,
+	) -> Result<Option<Value>, RecordFailure> {
+		let (table, key) = Self::table_key(id);
+		self.store(id)?
+			.get(table.as_str(), key)
+			.await
+			.map_err(|err| {
+				self.failure(id, RecordFailureKind::Unreachable, err)
+			})?
+			.map(|row| row.into_row().into_json_form())
+			.xok()
+	}
+
+	/// The value a row of `id` holds, its `$type` dropped.
+	fn decode(id: &RecordId, row: Value) -> Result<Value> {
+		let value = AtprotoValue::from_wire(row)?.decode();
 		match id.target() {
 			Some(target) => PatchRow::read(&target, value)?.set,
 			None => {
@@ -210,24 +283,108 @@ impl Records {
 				value
 			}
 		}
-		.xsome()
 		.xok()
 	}
 
 	/// The record `id`, `default` completed by what is stored over it, so a
 	/// record nothing wrote answers the default its declaration gives and a
 	/// read writes nothing.
-	pub async fn get(&self, id: &RecordId, default: Value) -> Result<Value> {
+	pub async fn get(
+		&self,
+		id: &RecordId,
+		default: Value,
+	) -> Result<Value, RecordFailure> {
+		let stored = self.stored(id).await?;
+		self.complete(id, default, stored).await
+	}
+
+	/// `stored` laid over `default` as the record `id` reads: a named record
+	/// whose fields are given with the keys they no longer declare hidden, and
+	/// refused `invalid` where they refuse what is left, naming the field.
+	pub async fn complete(
+		&self,
+		id: &RecordId,
+		default: Value,
+		stored: Option<Value>,
+	) -> Result<Value, RecordFailure> {
 		let mut value = default;
-		if let Some(stored) = self.stored(id).await? {
+		if let Some(stored) = stored {
 			value.merge(stored);
+		}
+		if let Some(fields) = self.fields(id) {
+			Self::hide_undeclared(fields, &mut value);
+			self.validate(id, fields, &mut value).await?;
 		}
 		value.xok()
 	}
 
+	/// Refuse `value` `invalid` where `fields` refuse it.
+	async fn validate(
+		&self,
+		id: &RecordId,
+		fields: &ValueSchema,
+		value: &mut Value,
+	) -> Result<(), RecordFailure> {
+		let errors = fields.validate(value).await;
+		match errors.is_empty() {
+			true => Ok(()),
+			false => Err(self.failure(
+				id,
+				RecordFailureKind::Invalid,
+				errors
+					.iter()
+					.map(ToString::to_string)
+					.collect::<Vec<_>>()
+					.join("; "),
+			)),
+		}
+	}
+
+	/// Drop each key of `value` that `fields` do not declare, through nested
+	/// groups, so a removed field's key is read by nothing.
+	fn hide_undeclared(fields: &ValueSchema, value: &mut Value) {
+		let (ValueSchema::Struct(schema), Value::Map(map)) = (fields, value)
+		else {
+			return;
+		};
+		if !schema.allow_additional {
+			map.0.retain(|key, _| {
+				schema.fields.iter().any(|field| field.key == *key)
+			});
+		}
+		for field in &schema.fields {
+			if let Some(child) = map.0.get_mut(field.key.as_str()) {
+				Self::hide_undeclared(&field.schema, child);
+			}
+		}
+	}
+
+	/// The failure of `id` as `kind`, its layer its owner's.
+	fn failure(
+		&self,
+		id: &RecordId,
+		kind: RecordFailureKind,
+		message: impl core::fmt::Display,
+	) -> RecordFailure {
+		RecordFailure::new(
+			id.clone(),
+			self.owner(id).unwrap_or_default(),
+			kind,
+			message,
+		)
+	}
+
 	/// Write `value` as the record `id`, for an inline record what the user
-	/// set over its default.
+	/// set over its default, a named one whose fields are given refused
+	/// `invalid` before the store sees it where they refuse it. A key the
+	/// fields do not declare is written as it is, so one a newer release
+	/// declares survives a write by an older one.
 	pub async fn put(&self, id: &RecordId, value: Value) -> Result {
+		if let Some(fields) = self.fields(id) {
+			let mut declared = value.clone();
+			Self::hide_undeclared(fields, &mut declared);
+			self.validate(id, fields, &mut declared).await?;
+		}
 		self.apply(vec![LayerWrite::Put(id.clone(), value)]).await
 	}
 
@@ -236,34 +393,67 @@ impl Records {
 		self.apply(vec![LayerWrite::Remove(id.clone())]).await
 	}
 
-	/// Every record of `collection`, by key.
-	pub async fn list(&self, collection: &Nsid) -> Result<Vec<(Rkey, Value)>> {
-		let store =
-			self.store(&RecordId::named(collection.clone(), Rkey::SELF))?;
-		let mut records = Vec::new();
+	/// Every record of `collection` by key, each read as [`get`](Self::get)
+	/// reads it, over its fields' defaults where they are given, so one row
+	/// that fails is that row's failure and never the list's.
+	pub async fn list(
+		&self,
+		collection: &Nsid,
+	) -> Result<Vec<(Rkey, Result<Value, RecordFailure>)>, RecordFailure> {
+		let all = RecordId::named(collection.clone(), Rkey::SELF);
+		let unreachable =
+			|err| self.failure(&all, RecordFailureKind::Unreachable, err);
+		let store = self.store(&all)?;
+		let mut rows = Vec::new();
 		let mut scan = Scan::default();
 		loop {
-			let page = store.scan(collection.as_str(), scan.clone()).await?;
+			let page = store
+				.scan(collection.as_str(), scan.clone())
+				.await
+				.map_err(unreachable)?;
 			for row in page.rows {
 				let (key, _, row) = row.into_parts();
-				let mut value =
-					AtprotoValue::from_wire(row.into_json_form())?.decode();
-				if let Value::Map(map) = &mut value {
-					map.remove("$type");
-				}
-				records.push((Rkey::parse(key.as_str())?, value));
+				let key = Rkey::parse(key.as_str()).map_err(|err| {
+					self.failure(&all, RecordFailureKind::Unreadable, err)
+				})?;
+				let id = RecordId::named(collection.clone(), key.clone());
+				let value =
+					Self::decode(&id, row.into_json_form()).map_err(|err| {
+						self.failure(&id, RecordFailureKind::Unreadable, err)
+					});
+				rows.push((key, value));
 			}
 			match page.cursor {
 				Some(cursor) => scan.cursor = Some(cursor),
 				None => break,
 			}
 		}
-		if records.is_empty()
-			&& let Some(seed) = self.reading_seed(collection).await?
+		if rows.is_empty()
+			&& let Some(seed) =
+				self.reading_seed(collection).await.map_err(unreachable)?
 		{
-			return seed.records.clone().xok();
+			rows = seed
+				.records
+				.iter()
+				.map(|(key, record)| (key.clone(), Ok(record.clone())))
+				.collect();
 		}
-		records.xok()
+		let default = self
+			.fields(&all)
+			.map(ValueSchema::default_value)
+			.unwrap_or_default();
+		let mut listed = Vec::with_capacity(rows.len());
+		for (key, value) in rows {
+			let id = RecordId::named(collection.clone(), key.clone());
+			let value = match value {
+				Ok(value) => {
+					self.complete(&id, default.clone(), Some(value)).await
+				}
+				Err(failure) => Err(failure),
+			};
+			listed.push((key, value));
+		}
+		listed.xok()
 	}
 
 	/// The seed of `collection` where its layer still reads it through:
@@ -287,13 +477,21 @@ impl Records {
 	/// Whether `store` holds a record of `collection` or its seed's mark, so
 	/// the seed is never read there.
 	async fn is_seeded(store: &TableStore, collection: &Nsid) -> Result<bool> {
-		if store
+		Ok(Self::is_marked(store, collection).await?
+			|| Self::holds_any(store, collection).await?)
+	}
+
+	/// Whether `store` holds the mark of `collection`'s seed.
+	async fn is_marked(store: &TableStore, collection: &Nsid) -> Result<bool> {
+		store
 			.get(SeededMark::COLLECTION.as_str(), Self::mark_key(collection)?)
 			.await?
 			.is_some()
-		{
-			return Ok(true);
-		}
+			.xok()
+	}
+
+	/// Whether `store` holds any record of `collection`.
+	async fn holds_any(store: &TableStore, collection: &Nsid) -> Result<bool> {
 		let first = store
 			.scan(collection.as_str(), Scan {
 				limit: Some(1),
@@ -376,9 +574,12 @@ impl Records {
 		store.apply(table_writes).await
 	}
 
-	/// The writes copying each seed whose collection `written` writes for
-	/// the first time in `store`: every seed record it does not itself
-	/// write, and the mark.
+	/// The writes marking each seed whose collection `written` writes for
+	/// the first time in `store`, and where the layer holds none of its
+	/// records copying every seed record it does not itself write, so a
+	/// layer holding records and no mark, written before the seed was
+	/// declared, is marked by its next write and never shows the seed once
+	/// emptied.
 	async fn seed_writes(
 		&self,
 		store: &TableStore,
@@ -400,10 +601,14 @@ impl Records {
 			else {
 				continue;
 			};
-			if Self::is_seeded(store, &collection).await? {
+			if Self::is_marked(store, &collection).await? {
 				continue;
 			}
-			for (key, record) in seed.records.iter().filter(|(key, _)| {
+			let copies = match Self::holds_any(store, &collection).await? {
+				true => &[][..],
+				false => &seed.records[..],
+			};
+			for (key, record) in copies.iter().filter(|(key, _)| {
 				!written.iter().any(|(written_table, written_key)| {
 					*written_table == table && written_key == key.as_str()
 				})
@@ -430,7 +635,7 @@ impl Records {
 	}
 
 	/// The table and key `id` is a row at.
-	fn row(id: &RecordId) -> (Nsid, Rkey) {
+	fn table_key(id: &RecordId) -> (Nsid, Rkey) {
 		match id {
 			RecordId::Named { collection, key } => {
 				(collection.clone(), key.clone())
@@ -443,7 +648,7 @@ impl Records {
 
 	/// The table write `write` is.
 	fn table_write(write: LayerWrite) -> Result<TableWrite> {
-		let (table, key) = Self::row(write.id());
+		let (table, key) = Self::table_key(write.id());
 		match write {
 			LayerWrite::Remove(_) => TableWrite::Remove {
 				table: table.as_str().into(),
@@ -482,16 +687,31 @@ impl Records {
 	}
 
 	/// The store `id` lives in, refused by name when it has none.
-	fn store(&self, id: &RecordId) -> Result<&TableStore> {
-		let owner = self.owner(id)?;
+	fn store(&self, id: &RecordId) -> Result<&TableStore, RecordFailure> {
+		let owner = self.owner(id).map_err(|err| {
+			RecordFailure::new(
+				id.clone(),
+				Owner::default(),
+				RecordFailureKind::Unresolved,
+				err,
+			)
+		})?;
+		let refused = |message: String| {
+			RecordFailure::new(
+				id.clone(),
+				owner,
+				RecordFailureKind::Refused,
+				message,
+			)
+		};
 		match self.layer(owner) {
 			Layer::Store(store) => store.xok(),
-			Layer::Memory => bevybail!(
-				"the record `{id}` is kept in memory: nothing designates a \
-				 `UserTableStore` for it"
-			),
+			Layer::Memory => Err(refused(format!(
+				"it is kept in memory: nothing designates a `UserTableStore` \
+				 for it"
+			))),
 			Layer::Refused(reason) => {
-				bevybail!("the record `{id}` has no store to live in: {reason}")
+				Err(refused(format!("it has no store to live in: {reason}")))
 			}
 		}
 	}
@@ -677,7 +897,7 @@ mod test {
 			.unwrap();
 		records.list(&todos).await.unwrap().xpect_eq(vec![(
 			Rkey::parse("3lf2a7kq3xc2a").unwrap(),
-			value!({ "title": "plant", "done": false }),
+			Ok(value!({ "title": "plant", "done": false })),
 		)]);
 		records
 			.get(&RecordId::named(visits, Rkey::SELF), value!({ "count": 0 }))
@@ -874,6 +1094,158 @@ mod test {
 				.len()
 				.xpect_eq(count);
 		}
+	}
+
+	/// The todo collection's fields: a title and whether it is done.
+	fn todo_fields() -> ValueSchema {
+		ValueSchema::Struct(StructSchema {
+			fields: vec![
+				NamedFieldSchema::new("title", ValueSchema::String(default())),
+				NamedFieldSchema::new("done", ValueSchema::Bool(default())),
+			],
+			..default()
+		})
+	}
+
+	/// The todo collection with its fields given, kept in `store`.
+	fn validated(store: &TableStore) -> Records {
+		Records::user(store.clone())
+			.with_collection(todos(), Owner::User)
+			.with_fields(&todos(), todo_fields())
+			.unwrap()
+	}
+
+	/// Store `value` as the todo `key` behind the seam's back, as an older
+	/// release or another device wrote it.
+	async fn plant(store: &TableStore, key: &str, value: Value) {
+		Records::user(store.clone())
+			.with_collection(todos(), Owner::User)
+			.put(&todo(key), value)
+			.await
+			.unwrap();
+	}
+
+	/// A value the fields refuse fails the whole record `invalid`, naming the
+	/// field, and the read rewrites nothing; a key they no longer declare is
+	/// hidden on read and kept through a write.
+	#[beet_core::test]
+	async fn validates_a_named_record_as_it_reads() {
+		let store = tables();
+		plant(
+			&store,
+			"3lf2a7kq3xc2a",
+			value!({ "title": "plant", "done": "yes" }),
+		)
+		.await;
+		plant(
+			&store,
+			"3lf2a7kq3xd3b",
+			value!({ "title": "water", "due": 3 }),
+		)
+		.await;
+		let records = validated(&store);
+		let default = value!({ "title": "", "done": false });
+		let failure = records
+			.get(&todo("3lf2a7kq3xc2a"), default.clone())
+			.await
+			.unwrap_err();
+		failure.kind.xpect_eq(RecordFailureKind::Invalid);
+		failure.message.as_str().xpect_contains("done");
+		records
+			.row(&todo("3lf2a7kq3xc2a"))
+			.await
+			.unwrap()
+			.unwrap()
+			.get("done")
+			.unwrap()
+			.clone()
+			.xpect_eq(Value::str("yes"));
+		// an added field reads its default, a removed one is hidden
+		records
+			.get(&todo("3lf2a7kq3xd3b"), default)
+			.await
+			.unwrap()
+			.xpect_eq(value!({ "title": "water", "done": false }));
+		records
+			.list(&todos())
+			.await
+			.unwrap()
+			.into_iter()
+			.map(|(_, value)| value.is_ok())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![false, true]);
+		// a write refused before the store sees it
+		records
+			.put(&todo("3lf2a7kq3xd3b"), value!({ "title": 7 }))
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("invalid");
+		// a write carrying the undeclared key keeps it
+		records
+			.put(
+				&todo("3lf2a7kq3xd3b"),
+				value!({ "title": "water", "done": true, "due": 3 }),
+			)
+			.await
+			.unwrap();
+		records
+			.stored(&todo("3lf2a7kq3xd3b"))
+			.await
+			.unwrap()
+			.xpect_eq(Some(
+				value!({ "title": "water", "done": true, "due": 3 }),
+			));
+	}
+
+	/// A row that does not decode is `unreadable`, and a layer with no store
+	/// `refused`, neither read as absence.
+	#[beet_core::test]
+	async fn a_failure_is_never_absence() {
+		let store = tables();
+		store
+			.apply(vec![TableWrite::Put {
+				table: Records::PATCH.as_str().into(),
+				row: StoredRow::new(
+					Rkey::digest(&counter().to_string()),
+					Row::from_value(value!({
+						"$type": "org.beet.patch",
+						"target": "elsewhere",
+						"set": {}
+					}))
+					.unwrap(),
+				)
+				.unwrap(),
+				precondition: Precondition::Any,
+			}])
+			.await
+			.unwrap();
+		Records::user(store)
+			.stored(&counter())
+			.await
+			.unwrap_err()
+			.kind
+			.xpect_eq(RecordFailureKind::Unreadable);
+		let visits = Nsid::parse("org.beet.beetmania.visits").unwrap();
+		records()
+			.with_collection(visits.clone(), Owner::Package)
+			.stored(&RecordId::named(visits, Rkey::SELF))
+			.await
+			.unwrap_err()
+			.kind
+			.xpect_eq(RecordFailureKind::Refused);
+	}
+
+	/// A layer holding records written before its collection was seeded is
+	/// marked by its next write and copies nothing, so emptying it never
+	/// shows the seed.
+	#[beet_core::test]
+	async fn an_unmarked_layer_is_marked_by_its_next_write() {
+		let store = tables();
+		plant(&store, "3lf2a7kq3xd3b", value!({ "title": "water" })).await;
+		let records = seeded(&store, "plant");
+		records.remove(&todo("3lf2a7kq3xd3b")).await.unwrap();
+		records.list(&todos()).await.unwrap().xpect_empty();
 	}
 
 	/// A first write removing a seed record copies the others alone.

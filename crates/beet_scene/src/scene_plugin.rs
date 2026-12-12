@@ -103,9 +103,12 @@ impl Plugin for SceneStorePlugin {
 			.add_observer(crate::load::load_located_scenes)
 			.init_resource::<RecordOrphans>()
 			.init_resource::<RecordWrites>()
+			.init_resource::<RecordFailures>()
 			.register_type::<CollectionRows>()
 			.add_observer(CollectionRows::create)
 			.add_observer(CollectionRows::delete)
+			.add_observer(RecordRecovery::reset)
+			.add_observer(RecordRecovery::export)
 			.add_systems(
 				Update,
 				(

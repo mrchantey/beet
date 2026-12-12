@@ -124,6 +124,22 @@ pub enum WorldOp {
 		#[serde(with = "entity_id")]
 		entity: Entity,
 	},
+	/// `await world.reset_record(entity)`, replying with no value: what is
+	/// stored of the record `entity` is bound to removed, so it reads its
+	/// default again.
+	ResetRecord {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
+	/// `await world.export_record(entity)`, replying with
+	/// `{ row, failure }`: the record `entity` is bound to as its layer
+	/// stores it, and why it failed, each `null` where there is none.
+	ExportRecord {
+		/// The record's entity or one under it, in [`entity_id`] form.
+		#[serde(with = "entity_id")]
+		entity: Entity,
+	},
 }
 
 /// The host's answer to one [`WorldCall`].
@@ -328,6 +344,20 @@ impl WorldOp {
 				})
 				.await
 				.map(|_| None),
+			Self::ResetRecord { entity } => world
+				.with(move |world| {
+					WorldWrite::reset_record(world, entity, &config)
+				})
+				.await
+				.map(|_| None),
+			Self::ExportRecord { entity } => world
+				.with(move |world| {
+					WorldWrite::export_record(world, entity, &config)
+				})
+				.await?
+				.wait()
+				.await
+				.map(Some),
 		}
 	}
 

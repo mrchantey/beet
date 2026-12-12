@@ -36,6 +36,15 @@ pub struct Hyperlink(pub SmolStr);
 #[derive(Debug, Clone, Component)]
 pub struct Marker(pub SmolStr);
 
+/// Marks a [`Marker`] [`apply_markers`] led with a record's failure glyph, so
+/// the glyph goes once the record reads.
+#[derive(Debug, Clone, Component)]
+pub(crate) struct FailureMarker;
+
+/// The glyph leading an element bound to a record whose read failed
+/// ([`RecordFailure`]), before its kind, ie `⚠ invalid`.
+const FAILURE_GLYPH: &str = "⚠";
+
 /// Width of the `<hr>` rule, matching the legacy visitor renderer.
 const HR_RULE: &str = "────────────────────";
 
@@ -66,7 +75,10 @@ pub(crate) fn apply_hyperlinks(mut commands: Commands, elements: ElementQuery) {
 /// than types into ([`input_marker`]): a checkbox's `[x]`/`[ ]` box, a range's
 /// track and a color's swatch.
 /// The `<blockquote>` callout draws its own thick left border via the box model,
-/// so no per-paragraph quote bar is added.
+/// so no per-paragraph quote bar is added. An element bound to a record whose
+/// read failed leads with [`FAILURE_GLYPH`] and the failure's kind, after any
+/// marker of its own, the terminal's mark where the web has the failure's
+/// classes ([`RecordFailure::classes`]).
 pub(crate) fn apply_markers(
 	mut commands: Commands,
 	ruleset: RuleSetQuery,
@@ -77,6 +89,7 @@ pub(crate) fn apply_markers(
 	// a `<select>`'s own Value (its edited selection); element-borne, so the
 	// ElementQuery's text-node value query cannot see it.
 	values: Query<&Value, With<Element>>,
+	failures: Query<(Option<&RecordFailure>, Has<FailureMarker>)>,
 ) {
 	for view in elements.iter() {
 		let marker = match view.tag() {
@@ -95,8 +108,34 @@ pub(crate) fn apply_markers(
 			"input" => input_marker(&view),
 			_ => None,
 		};
-		if let Some(marker) = marker {
-			commands.entity(view.entity).insert(Marker(marker));
+		let (failure, failure_marked) =
+			failures.get(view.entity).unwrap_or((None, false));
+		match (marker, failure) {
+			(marker, Some(failure)) => {
+				commands.entity(view.entity).insert((
+					Marker(
+						format!(
+							"{}{FAILURE_GLYPH} {} ",
+							marker.unwrap_or_default(),
+							failure.kind
+						)
+						.into(),
+					),
+					FailureMarker,
+				));
+			}
+			(Some(marker), None) => {
+				commands
+					.entity(view.entity)
+					.insert(Marker(marker))
+					.remove::<FailureMarker>();
+			}
+			(None, None) if failure_marked => {
+				commands
+					.entity(view.entity)
+					.remove::<(Marker, FailureMarker)>();
+			}
+			(None, None) => {}
 		}
 	}
 }
@@ -565,6 +604,20 @@ mod tests {
 		})
 		.xpect_contains("▾ Summary")
 		.xpect_contains("Body");
+	}
+
+	/// An element bound to a record whose read failed leads with the glyph
+	/// and the failure's kind.
+	#[beet_core::test]
+	fn a_failed_record_leads_with_its_glyph() {
+		let failure = RecordFailure::new(
+			RecordId::parse("org.beet.beetmania.todo/self").unwrap(),
+			Owner::User,
+			RecordFailureKind::Invalid,
+			"done: expected bool, got string",
+		);
+		render(rsx! { <p {failure}>"plant"</p> })
+			.xpect_contains("⚠ invalid plant");
 	}
 
 	#[beet_core::test]

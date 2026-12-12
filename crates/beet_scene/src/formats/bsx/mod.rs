@@ -87,7 +87,9 @@
 //!   of a collection the entry declares (`<Collection>`), a bare collection
 //!   its `self` record, and a row of `bx:for="$collection:<name>"` its own
 //!   record, which an event script deletes with `target.delete_record()` as
-//!   `target.create_record(collection, value)` creates one
+//!   `target.create_record(collection, value)` creates one; a record that
+//!   fails to read is marked and kept, `target.reset_record()` and
+//!   `target.export_record()` its recovery (`RecordFailure`)
 //! - `$res:` a reflected resource, a [`ResourceFieldRef`], the whole of it
 //!   with no field
 //! - `$entity:` a reflected component, a [`ReflectFieldRef`] targeting the

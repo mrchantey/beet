@@ -1,15 +1,16 @@
-//! A collection's lifecycle verbs as events, [`CreateRecord`] and
-//! [`DeleteRecord`]: triggered by whatever asks (a script's
-//! `target.create_record(..)`, a test, a widget) and answered by the runtime
-//! that keeps the package's collections, which lists each changed collection
-//! again.
+//! A record's lifecycle verbs as events, [`CreateRecord`], [`DeleteRecord`],
+//! [`ResetRecord`] and [`ExportRecord`]: triggered by whatever asks (a
+//! script's `target.create_record(..)`, a test, a widget) and answered by the
+//! runtime that keeps the package's records, which lists each changed
+//! collection again.
 
 use crate::prelude::*;
 
 /// Create a record of `collection`, its key minted on the device as the
 /// collection's key kind says, `value` laid over its fields' defaults.
 /// `entity` is the subject asking, any entity under the package that declares
-/// the collection, so the records it reaches are that package's.
+/// the collection, so the records it reaches are that package's. A create
+/// omitting a `required` field is refused naming it.
 #[derive(Debug, Clone, EntityEvent)]
 pub struct CreateRecord {
 	/// The entity asking, which finds the package and its records.
@@ -26,4 +27,26 @@ pub struct CreateRecord {
 pub struct DeleteRecord {
 	/// The record's entity, or one under it.
 	pub entity: Entity,
+}
+
+/// Reset the record `entity` is bound to, named or inline, the nearest as
+/// [`DeleteRecord`] finds it: what is stored is removed by its owner's
+/// choice, so it reads its default again, the recovery from a
+/// [`RecordFailure`] whose bytes are not worth keeping.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct ResetRecord {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+}
+
+/// Answer the stored row of the record `entity` is bound to, the nearest as
+/// [`DeleteRecord`] finds it, as written: `{ "row": .., "failure": .. }`,
+/// the row `null` where nothing is stored and the failure `null` where the
+/// record is not failed, for its owner to keep or repair by hand.
+#[derive(Debug, Clone, EntityEvent)]
+pub struct ExportRecord {
+	/// The record's entity, or one under it.
+	pub entity: Entity,
+	/// Where the answer goes.
+	pub reply: EventReply<Result<Value>>,
 }

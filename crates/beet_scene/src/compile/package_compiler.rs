@@ -350,11 +350,12 @@ impl PackageCompiler {
 			// the entry's declarations, read before anything else, so they
 			// say what the package holds and what it depends on
 			let entry_bytes = store.get_media(&entry_path).await?;
-			let (declarations, entry_source) = CompiledDocument::declarations(
-				&self.parsers,
-				&entry_path,
-				&entry_bytes,
-			)?;
+			let (mut declarations, entry_source) =
+				CompiledDocument::declarations(
+					&self.parsers,
+					&entry_path,
+					&entry_bytes,
+				)?;
 			let mut ignore =
 				declarations.try_get::<PackageIgnore>()?.unwrap_or_default();
 			// a declared secrets document never travels with its package,
@@ -655,11 +656,14 @@ impl PackageCompiler {
 				.find(|document| document.path == entry_path)
 				.map(|document| document.record.clone())
 				.expect("the entry is a document");
+			let collections = Self::fill_collection_fields(
+				&documents,
+				&entry_path,
+				&mut declarations,
+			)?;
 			// each seed's bytes, read once for the check
 			let mut seeds = BTreeMap::new();
-			for decl in
-				entry_record.try_get::<Collections>()?.unwrap_or_default().0
-			{
+			for decl in &collections.0 {
 				let Some(seed) = &decl.seed else {
 					continue;
 				};
@@ -669,7 +673,13 @@ impl PackageCompiler {
 					seeds.insert(path, bytes);
 				}
 			}
-			Self::check_collections(&documents, &entry_path, &seeds).await?;
+			Self::check_collections(
+				&documents,
+				&collections,
+				&entry_path,
+				&seeds,
+			)
+			.await?;
 
 			// the writes, each only where its content moved
 			let space = self.pds.package_space(package.name.as_str())?;

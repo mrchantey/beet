@@ -141,6 +141,35 @@ mod terminal_only {
 		host.close().await;
 	}
 
+	/// A stored todo its fields refuse is shown as its default and marked,
+	/// its bytes untouched across a reload, and gone by its reset.
+	#[beet_core::test(timeout_ms = 120_000)]
+	async fn an_invalid_todo_is_marked_until_reset() {
+		let planted = r#"{"org.beet.beetmania.todo":{"3lf2a7kq3xc2a":{"$type":"org.beet.beetmania.todo","title":"plant","done":"yes"}}}"#;
+		let store =
+			BlobStore::new(ExampleStore::seeded(ENTRY_DIR, SEEDED).await);
+		store.insert(&fwd_path!(STORED), planted).await.unwrap();
+		let stored = async |host: &TuiHost| {
+			host.store
+				.get(&fwd_path!(STORED))
+				.await
+				.unwrap()
+				.xmap(|bytes| String::from_utf8_lossy(&bytes).to_string())
+		};
+		let mut host = TuiHost::boot(store, ENTRY, UVec2::new(100, 40)).await;
+		host.goto("/todos").await;
+		host.wait_for("⚠ invalid").await;
+		host.shows("plant done").await.xpect_false();
+		host.reload().await;
+		host.wait_for("⚠ invalid").await;
+		stored(&host).await.xpect_eq(planted);
+		host.click_text("Reset").await;
+		host.wait_for_absence("⚠ invalid").await;
+		host.shows("done").await.xpect_false();
+		stored(&host).await.xnot().xpect_contains("3lf2a7kq3xc2a");
+		host.close().await;
+	}
+
 	/// The seed is shown with nothing stored, and the first write stores
 	/// the seed's todo beside the new one, with the mark that it was copied.
 	#[beet_core::test(timeout_ms = 120_000)]

@@ -81,11 +81,15 @@
       "nullable": [
         "from",
         "fields",
+        "fields_document",
         "seed"
       ],
       "properties": {
         "fields": {
           "type": "unknown"
+        },
+        "fields_document": {
+          "type": "string"
         },
         "from": {
           "knownValues": [

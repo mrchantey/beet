@@ -31,10 +31,20 @@ use alloc::collections::BTreeMap;
 /// - `from`, `home` or `public`, names a collection another package or app
 ///   defined, its fields read from its published lexicon, so it takes no
 ///   field children.
+/// - `fields` names a document of the package whose own fields are the
+///   record's ([`DocumentSchema`]), so a shape a page edits is written once:
+///   `<Collection name="org.beet.beetmania.logo" key="tid" fields="design/Logo.bsx"/>`.
+///   It takes no field children and no `from`, and the compile fills the
+///   declaration's fields from the document as it hoists [`Collections`].
 /// - `key` is the lexicon's record key kind, `any` by default, `tid` or
 ///   `literal:self`.
 /// - `seed` is a file of the package holding the collection's first records
 ///   ([`CollectionDecl::seed`]).
+/// - A record reads its fields' defaults under what is stored, checked as it
+///   is read and never rewritten by a read, a value they refuse failing the
+///   whole record ([`RecordFailure`]); the fields change only by a release,
+///   which refuses a change stranding stored records
+///   ([`LexiconDoc::breaks_from`]).
 /// - `read`, `create`, `delete` and `set` grant the collection's verbs, and a
 ///   field's `set` or a [`CounterField`]'s `increment` and `decrement` its
 ///   own, each a comma separated list of [`Grantee`]s; a verb nobody grants
@@ -53,6 +63,8 @@ pub struct Collection {
 	pub key: Option<SmolStr>,
 	/// A file of the package holding the first records.
 	pub seed: Option<DocPath>,
+	/// A document of the package whose fields are the record's.
+	pub fields: Option<DocPath>,
 	/// Who may read its records.
 	pub read: Option<SmolStr>,
 	/// Who may create one.
@@ -105,17 +117,30 @@ impl Collection {
 			.map_err(|err| error(err.to_string()))?
 			.unwrap_or_default();
 		let fields = FieldFold::collection(cx, cx.entity)?;
-		match (&declared.from, &fields) {
-			(Some(from), Some(_)) => {
+		match (&declared.from, &declared.fields, &fields) {
+			(Some(from), _, Some(_)) => {
 				return Err(error(format!(
 					"the collection `{name}` is `from=\"{from}\"`, its fields \
 					 its published lexicon's, so it declares none"
 				)));
 			}
-			(None, None) => {
+			(Some(from), Some(_), None) => {
+				return Err(error(format!(
+					"the collection `{name}` is `from=\"{from}\"`, its fields \
+					 its published lexicon's, so it takes no `fields`"
+				)));
+			}
+			(None, Some(document), Some(_)) => {
+				return Err(error(format!(
+					"the collection `{name}` takes its fields from \
+					 `{document}`, so it declares none of its own"
+				)));
+			}
+			(None, None, None) => {
 				return Err(error(format!(
 					"the collection `{name}` declares no fields: add field \
-					 children, or `from` for one another package defined"
+					 children, `fields` naming a document, or `from` for one \
+					 another package defined"
 				)));
 			}
 			_ => {}
@@ -139,6 +164,7 @@ impl Collection {
 			key,
 			grants: grants.closed(),
 			fields,
+			fields_document: declared.fields,
 			seed: declared.seed,
 		}
 		.xok()
@@ -207,6 +233,10 @@ pub struct CollectionDecl {
 	/// The record's schema, `None` where `from` names its lexicon.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub fields: Option<ValueSchema>,
+	/// The document whose fields are the record's, which the compile reads
+	/// into [`fields`](Self::fields).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub fields_document: Option<DocPath>,
 	/// A file of the package holding the collection's first records, a map
 	/// of record key to record, each checked against the fields at compile:
 	/// read through while a layer holds no record of the collection and no

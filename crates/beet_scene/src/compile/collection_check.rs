@@ -7,24 +7,69 @@ use beet_net::prelude::*;
 use bytes::Bytes;
 
 impl PackageCompiler {
-	/// Refuse a collection declared outside the entry, a name outside the
-	/// package's authority and a seed its collection's fields refuse.
+	/// Fill each collection of the entry's `declarations` taking its fields
+	/// from a document with that document's [`DocumentSchema`], answering
+	/// every collection the entry declares.
+	///
+	/// ## Errors
+	/// Errors when the document is no document of the package or declares
+	/// no field.
+	pub(super) fn fill_collection_fields(
+		documents: &[Arc<CompiledDocument>],
+		entry: &FwdPath,
+		declarations: &mut EntityBodyRecord,
+	) -> Result<Collections> {
+		let Some(mut collections) = declarations.try_get::<Collections>()?
+		else {
+			return Collections::default().xok();
+		};
+		for decl in collections.0.iter_mut() {
+			let Some(document) = &decl.fields_document else {
+				continue;
+			};
+			let path = document.resolve(entry)?;
+			let schema = documents
+				.iter()
+				.find(|document| document.path == path)
+				.ok_or_else(|| {
+					bevyhow!(
+						"the collection `{}` takes its fields from `{path}`, \
+						 no document of its package",
+						decl.name
+					)
+				})?
+				.record
+				.try_get::<DocumentSchema>()?
+				.ok_or_else(|| {
+					bevyhow!(
+						"the collection `{}` takes its fields from `{path}`, \
+						 which declares no field",
+						decl.name
+					)
+				})?;
+			decl.fields = Some(schema.schema);
+		}
+		declarations.insert(&collections)?;
+		collections.xok()
+	}
+
+	/// Refuse a collection declared outside the entry, a name of
+	/// `collections`, the entry's, outside the package's authority and a seed
+	/// its collection's fields refuse.
 	///
 	/// A name is checked against each `<AtprotoAccount handle>` the entry
 	/// declares, its handle reversed: under one of them or refused, and with
 	/// none declared a warning that publishing will check it.
 	pub(super) async fn check_collections(
 		documents: &[Arc<CompiledDocument>],
+		collections: &Collections,
 		entry: &FwdPath,
 		seeds: &BTreeMap<FwdPath, Bytes>,
 	) -> Result {
-		let mut collections = Collections::default();
-		for document in documents {
-			let Some(declared) = document.record.try_get::<Collections>()?
-			else {
-				continue;
-			};
-			if document.path != *entry {
+		for document in
+			documents.iter().filter(|document| document.path != *entry)
+		{
+			if let Some(declared) = document.record.try_get::<Collections>()? {
 				bevybail!(
 					"`{}` declares the collection `{}`: a collection is \
 					 declared in the entry, `{entry}`, alone",
@@ -32,7 +77,6 @@ impl PackageCompiler {
 					declared.0[0].name
 				);
 			}
-			collections = declared;
 		}
 		if collections.0.is_empty() {
 			return OK;

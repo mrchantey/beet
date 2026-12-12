@@ -36,9 +36,9 @@ pub struct CollectionRows {
 pub struct CollectionRow(pub Rkey);
 
 /// The collections an entity's package declares, resolved onto the records
-/// it reads and writes: each collection's owner and seed.
-struct PackageCollections {
-	records: Records,
+/// it reads and writes: each collection's owner, seed and own fields.
+pub(super) struct PackageCollections {
+	pub(super) records: Records,
 	collections: Collections,
 }
 
@@ -62,7 +62,7 @@ impl PackageCollections {
 	///
 	/// ## Errors
 	/// Errors when no package is linked above it, or a seed does not read.
-	async fn of(entity: &AsyncEntity) -> Result<Self> {
+	pub(super) async fn of(entity: &AsyncEntity) -> Result<Self> {
 		let (records, linked) = entity
 			.with_state::<(RecordsQuery, LinkedPackageQuery), _>(
 				|entity, (records, linked)| {
@@ -94,6 +94,9 @@ impl PackageCollections {
 			if let Some(seed) = &decl.seed {
 				let seed = Self::seed(entity, &linked, seed).await?;
 				records = records.with_seed(&decl.name, seed)?;
+			}
+			if let Some(fields) = &decl.fields {
+				records = records.with_fields(&decl.name, fields.clone())?;
 			}
 		}
 		Self {
@@ -168,14 +171,32 @@ impl PackageCollections {
 		})
 	}
 
-	/// The value a record of `decl` holds before anything is written: its
-	/// fields' defaults, or a collection another defined its lexicon's.
-	async fn default_value(
+	/// The fields a record of `collection` is read by, each declared one's
+	/// own or, for a collection another defined, its fetched lexicon's, given
+	/// to the records so they validate it: a record of a collection whose
+	/// fields cannot be resolved is `unresolved`.
+	async fn fields(
+		&mut self,
 		entity: &AsyncEntity,
-		decl: &CollectionDecl,
-	) -> Result<Value> {
-		if let Some(default) = decl.default_value() {
-			return default.xok();
+		id: &RecordId,
+		collection: &Nsid,
+	) -> Result<ValueSchema, RecordFailure> {
+		let owner = self
+			.collections
+			.get(collection)
+			.map(|decl| decl.owner)
+			.unwrap_or_default();
+		let unresolved = |err: BevyError| {
+			RecordFailure::new(
+				id.clone(),
+				owner,
+				RecordFailureKind::Unresolved,
+				err,
+			)
+		};
+		let decl = self.decl(collection).map_err(unresolved)?;
+		if let Some(fields) = &decl.fields {
+			return fields.clone().xok();
 		}
 		let lexicons = entity
 			.world()
@@ -183,11 +204,16 @@ impl PackageCollections {
 				world.get_resource_or_init::<CollectionLexicons>().clone()
 			})
 			.await;
-		lexicons
-			.record_schema(&decl.name)
-			.await?
-			.default_value()
-			.xok()
+		let fields = lexicons
+			.record_schema(collection)
+			.await
+			.map_err(unresolved)?;
+		self.records = self
+			.records
+			.clone()
+			.with_fields(collection, fields.clone())
+			.map_err(unresolved)?;
+		fields.xok()
 	}
 }
 
@@ -227,26 +253,37 @@ impl NamedRecords {
 		}
 	}
 
-	/// Resolve the record `id` on `entity` and land it.
-	async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
+	/// Resolve the record `id` on `entity` and land it, or mark it failed.
+	pub(super) async fn place(entity: &AsyncEntity, id: RecordId) -> Result {
 		let RecordId::Named { collection, key } = &id else {
 			return OK;
 		};
-		let resolved = PackageCollections::of(entity).await?;
-		let decl = resolved.decl(collection)?;
-		decl.check_key(key)?;
-		let default = PackageCollections::default_value(entity, decl).await?;
+		let mut resolved = PackageCollections::of(entity).await?;
+		resolved.decl(collection)?.check_key(key)?;
+		let read = async {
+			let fields = resolved.fields(entity, &id, collection).await?;
+			let default = fields.default_value();
+			let stored = resolved.records.stored(&id).await?;
+			let read = resolved
+				.records
+				.complete(&id, default.clone(), stored.clone())
+				.await?;
+			Ok::<_, RecordFailure>((default, stored, read))
+		}
+		.await;
 		let records = resolved.records;
-		let stored = records.stored(&id).await?;
 		entity
-			.with_world(move |world, entity| {
-				Self::land(world, entity, id, records, default, stored)
+			.with_world(move |world, entity| match read {
+				Ok((default, stored, read)) => Self::land(
+					world, entity, id, records, default, stored, read,
+				),
+				Err(failure) => LayeredRecord::fail(world, entity, failure),
 			})
 			.await
 	}
 
-	/// Lay `stored` over `default` on `entity`'s record, and keep it through
-	/// `records` from now on.
+	/// Lay `read` over `default` on `entity`'s record, and keep it through
+	/// `records` from now on, `stored` its row as written.
 	fn land(
 		world: &mut World,
 		entity: Entity,
@@ -254,6 +291,7 @@ impl NamedRecords {
 		records: Records,
 		default: Value,
 		stored: Option<Value>,
+		read: Value,
 	) {
 		let Ok(mut entity_mut) = world.get_entity_mut(entity) else {
 			return;
@@ -264,9 +302,11 @@ impl NamedRecords {
 		{
 			record.bypass_change_detection().value = default.clone();
 		}
-		entity_mut
-			.insert((RecordDefault(default), LayeredRecord::named(records)));
-		LayeredRecord::load(world, entity, &id, stored);
+		entity_mut.insert((
+			RecordDefault(default),
+			LayeredRecord::named(records, stored),
+		));
+		LayeredRecord::load(world, entity, &id, Some(read));
 	}
 }
 
@@ -291,10 +331,12 @@ impl CollectionRows {
 				let collection = entity
 					.get(|rows: &CollectionRows| rows.collection.clone())
 					.await?;
-				let resolved = PackageCollections::of(&entity).await?;
-				let decl = resolved.decl(&collection)?;
-				let default =
-					PackageCollections::default_value(&entity, decl).await?;
+				let mut resolved = PackageCollections::of(&entity).await?;
+				let all = RecordId::named(collection.clone(), Rkey::SELF);
+				let default = resolved
+					.fields(&entity, &all, &collection)
+					.await?
+					.default_value();
 				let listed = resolved.records.list(&collection).await?;
 				entity
 					.with_world(move |world, entity| {
@@ -313,13 +355,14 @@ impl CollectionRows {
 
 	/// Keep the rows whose key is still listed, despawn the rest, and clone
 	/// a row for each key new to the list, its record its default laid under
-	/// what is listed.
+	/// what is listed, the default alone for a record that failed, which its
+	/// placement marks.
 	fn reconcile(
 		world: &mut World,
 		entity: Entity,
 		collection: &Nsid,
 		default: Value,
-		listed: Vec<(Rkey, Value)>,
+		listed: Vec<(Rkey, Result<Value, RecordFailure>)>,
 	) -> Result {
 		let children = world
 			.get::<Children>(entity)
@@ -357,7 +400,9 @@ impl CollectionRows {
 				continue;
 			}
 			let mut record = default.clone();
-			record.merge(value);
+			if let Ok(value) = value {
+				record.merge(value);
+			}
 			Prefab::clone_content_under(
 				world,
 				prefab,
@@ -372,7 +417,7 @@ impl CollectionRows {
 	}
 
 	/// List again every [`CollectionRows`] of `collection`.
-	fn list_all(world: &mut World, collection: &Nsid) {
+	pub(super) fn list_all(world: &mut World, collection: &Nsid) {
 		let lists = world
 			.query_once::<(Entity, &CollectionRows)>()
 			.into_iter()
@@ -398,14 +443,16 @@ impl CollectionRows {
 			};
 			entity_mut.run_async_local(
 				async move |entity: AsyncEntity| -> Result {
-					let resolved = PackageCollections::of(&entity).await?;
-					let decl = resolved.decl(&collection)?;
-					let mut record =
-						PackageCollections::default_value(&entity, decl)
-							.await?;
+					let mut resolved = PackageCollections::of(&entity).await?;
+					let id = RecordId::named(
+						collection.clone(),
+						resolved.decl(&collection)?.mint_key(),
+					);
+					let fields =
+						resolved.fields(&entity, &id, &collection).await?;
+					Self::assert_required(&collection, &fields, &value)?;
+					let mut record = fields.default_value();
 					record.merge(value);
-					let id =
-						RecordId::named(collection.clone(), decl.mint_key());
 					resolved.records.put(&id, record).await?;
 					entity
 						.world()
@@ -417,6 +464,31 @@ impl CollectionRows {
 				},
 			);
 		});
+	}
+
+	/// Refuse a create of `collection` whose `value` omits a field its
+	/// `fields` require, naming it: a required field is never stored as its
+	/// kind's zero.
+	fn assert_required(
+		collection: &Nsid,
+		fields: &ValueSchema,
+		value: &Value,
+	) -> Result {
+		let ValueSchema::Struct(schema) = fields else {
+			return OK;
+		};
+		match schema
+			.fields
+			.iter()
+			.find(|field| field.required && value.get(&field.key).is_none())
+		{
+			Some(field) => bevybail!(
+				"a record of `{collection}` is created without its required \
+				 field `{}`",
+				field.key
+			),
+			None => OK,
+		}
 	}
 
 	/// Delete the named record a [`DeleteRecord`] reaches, then list its
@@ -585,6 +657,142 @@ mod test {
 			.xpect_eq(value!({ "title": "water", "done": false }));
 	}
 
+	/// The todo `key` of `device`'s store.
+	fn todo(key: &str) -> RecordId {
+		RecordId::named(Nsid::parse(TODO).unwrap(), Rkey::parse(key).unwrap())
+	}
+
+	/// Store `value` as the todo `key` on `device` with no fields to check
+	/// it, as an older release or a hand edit wrote it.
+	async fn plant(device: &Device, key: &str, value: Value) {
+		Records::user(TableStore::new(device.0.clone()))
+			.with_collection(Nsid::parse(TODO).unwrap(), Owner::User)
+			.put(&todo(key), value)
+			.await
+			.unwrap();
+	}
+
+	/// The todo `key` as `device` stores it, its wire form.
+	async fn row(device: &Device, key: &str) -> Option<Value> {
+		Records::user(TableStore::new(device.0.clone()))
+			.with_collection(Nsid::parse(TODO).unwrap(), Owner::User)
+			.row(&todo(key))
+			.await
+			.unwrap()
+	}
+
+	/// The entity of the row keyed `key`.
+	fn row_entity(world: &mut World, key: &str) -> Entity {
+		world
+			.query_once::<(Entity, &CollectionRow)>()
+			.into_iter()
+			.find(|(_, row)| row.0.as_str() == key)
+			.unwrap()
+			.0
+	}
+
+	/// A stored todo its fields refuse is shown as its default and marked,
+	/// its bytes exported as written and untouched across a reload, and gone
+	/// by its reset.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn an_invalid_todo_is_marked_kept_and_reset() {
+		let device = Device::default();
+		plant(&device, PLANT, value!({ "title": "plant", "done": "yes" }))
+			.await;
+		let planted = row(&device, PLANT).await;
+		let mut world = boot_todos("plant", &device).await;
+		rows(&mut world).xpect_eq(vec![(
+			PLANT.into(),
+			value!({ "title": "", "done": false }),
+		)]);
+		let entity = row_entity(&mut world, PLANT);
+		let failure = world.get::<RecordFailure>(entity).unwrap().clone();
+		failure.kind.xpect_eq(RecordFailureKind::Invalid);
+		failure.message.as_str().xpect_contains("done");
+		RaisedErrors::take();
+
+		let (reply, exported) = EventReply::new();
+		world.entity_mut(entity).trigger(|entity| ExportRecord {
+			entity,
+			reply: reply.clone(),
+		});
+		settle(&mut world).await;
+		let exported = exported.wait().await.unwrap();
+		exported.get("row").cloned().xpect_eq(planted.clone());
+		exported
+			.get("failure")
+			.and_then(|failure| failure.get("kind"))
+			.cloned()
+			.xpect_eq(Some(Value::str("invalid")));
+
+		let mut world = boot_todos("plant", &device).await;
+		let entity = row_entity(&mut world, PLANT);
+		world.get::<RecordFailure>(entity).xpect_some();
+		row(&device, PLANT).await.xpect_eq(planted);
+		RaisedErrors::take();
+
+		world
+			.entity_mut(entity)
+			.trigger(|entity| ResetRecord { entity });
+		settle(&mut world).await;
+		rows(&mut world).xpect_empty();
+		stored(&device).await.xpect_empty();
+	}
+
+	/// A stored key the fields no longer declare is hidden on read and kept
+	/// through a write, and a field they added reads its default with
+	/// nothing written.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_removed_fields_key_survives_a_write() {
+		let device = Device::default();
+		plant(&device, PLANT, value!({ "title": "plant", "due": 3 })).await;
+		let mut world = boot_todos("plant", &device).await;
+		rows(&mut world).xpect_eq(vec![(
+			PLANT.into(),
+			value!({ "title": "plant", "done": false }),
+		)]);
+		row(&device, PLANT).await.unwrap().get("done").xpect_none();
+		let entity = row_entity(&mut world, PLANT);
+		world
+			.get_mut::<Record>(entity)
+			.unwrap()
+			.value
+			.set_path(&[FieldSegment::key("done")], true)
+			.unwrap();
+		settle(&mut world).await;
+		let written = row(&device, PLANT).await.unwrap();
+		written.get("due").cloned().xpect_eq(Some(Value::Uint(3)));
+		written
+			.get("done")
+			.cloned()
+			.xpect_eq(Some(Value::Bool(true)));
+	}
+
+	/// A create omitting a field its collection requires is refused naming
+	/// it, nothing stored.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn a_create_omitting_a_required_field_is_refused() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.todo" key="tid">
+		<StringField name="title" required/>
+	</Collection>
+	<ul bx:for="$collection:org.beet.beetmania.todo"><li>{$record:title}</li></ul>
+</main>"#;
+		let device = Device::default();
+		let mut world = boot(&[("main.bsx", entry)], &device).await;
+		let list = list(&mut world);
+		world.entity_mut(list).trigger(|entity| CreateRecord {
+			entity,
+			collection: Nsid::parse(TODO).unwrap(),
+			value: value!({}),
+		});
+		settle(&mut world).await;
+		RaisedErrors::take()
+			.xfmt_debug()
+			.xpect_contains("required field `title`");
+		stored(&device).await.xpect_empty();
+	}
+
 	/// An author's changed seed reaches a device never written and not one
 	/// written, and a collection emptied stays empty.
 	#[beet_core::test(timeout_ms = 30_000)]
@@ -647,6 +855,27 @@ mod test {
 			.xpect_contains("`PackageTableStore`");
 	}
 
+	/// A collection takes its fields from a document of the package, its
+	/// record completing from that document's defaults.
+	#[beet_core::test(timeout_ms = 30_000)]
+	async fn takes_its_fields_from_a_document() {
+		let entry = r#"<main>
+	<Collection name="org.beet.beetmania.logo" key="literal:self" fields="design/Logo.bsx"/>
+	<p {Record{id:"org.beet.beetmania.logo"}}>{$record:hue}</p>
+</main>"#;
+		let logo = r#"<StringField name="hue" default="red"/><svg/>"#;
+		let device = Device::default();
+		let mut world =
+			boot(&[("main.bsx", entry), ("design/Logo.bsx", logo)], &device)
+				.await;
+		world
+			.query_once::<(&LayeredRecord, &Record)>()
+			.into_iter()
+			.map(|(_, record)| record.value.clone())
+			.collect::<Vec<_>>()
+			.xpect_eq(vec![value!({ "hue": "red" })]);
+	}
+
 	/// The compile error `entry` and `documents` beside it refuse with,
 	/// `None` where they compile.
 	async fn refused(
@@ -705,6 +934,20 @@ mod test {
 		.unwrap()
 		.xpect_contains("outside the package's authority")
 		.xpect_contains("`org.beet.beetmania`");
+		refused(
+			r#"<main><Collection name="org.beet.beetmania.todo" fields="Todo.bsx"><StringField name="title"/></Collection></main>"#,
+			&[("Todo.bsx", r#"<StringField name="title"/>"#)],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("declares none of its own");
+		refused(
+			r#"<main><Collection name="org.beet.beetmania.todo" fields="Todo.bsx"/></main>"#,
+			&[],
+		)
+		.await
+		.unwrap()
+		.xpect_contains("`Todo.bsx` names no file of the package");
 		refused(
 			r#"<main><Collection name="org.beet.beetmania.todo" seed="seeds/todos.json"><BoolField name="done"/></Collection></main>"#,
 			&[("seeds/todos.json", r#"{"3lf2a7kq3xc2a": {"done": "yes"}}"#)],

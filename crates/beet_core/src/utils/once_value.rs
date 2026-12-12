@@ -4,6 +4,9 @@
 //! task ([`OnceValueRx::wait`]) is woken. Every primitive is no_std-capable
 //! through [`bevy::platform::sync`] + `core::*`, so this is the channel of
 //! choice for async result hand-offs that must run on bare-metal targets.
+//!
+//! [`EventReply`] carries the sending half inside an event, so whoever
+//! answers the event claims it and the one who triggered it awaits the answer.
 
 use bevy::platform::sync::Arc;
 use bevy::platform::sync::Mutex;
@@ -63,6 +66,42 @@ impl<T> OnceValueRx<T> {
 				}
 			}
 		})
+	}
+}
+
+/// The sending half of a [`OnceValue::oneshot`] carried by an event, which
+/// every observer sees by reference: the one answering it [`claims`] the
+/// sender, so the one that triggered the event can tell, once the trigger
+/// returns, whether anything will answer at all.
+///
+/// [`claims`]: Self::claim
+pub struct EventReply<T>(Arc<Mutex<Option<OnceValue<T>>>>);
+
+impl<T> EventReply<T> {
+	/// A reply to carry in an event, and the receiver awaiting its answer.
+	pub fn new() -> (Self, OnceValueRx<T>) {
+		let (sender, receiver) = OnceValue::oneshot();
+		(Self(Arc::new(Mutex::new(Some(sender)))), receiver)
+	}
+
+	/// Take the sender to answer with, `None` once another has taken it.
+	pub fn claim(&self) -> Option<OnceValue<T>> {
+		self.0.lock().unwrap().take()
+	}
+
+	/// Whether an observer has claimed the sender.
+	pub fn is_claimed(&self) -> bool { self.0.lock().unwrap().is_none() }
+}
+
+impl<T> Clone for EventReply<T> {
+	fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+
+impl<T> core::fmt::Debug for EventReply<T> {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("EventReply")
+			.field("claimed", &self.is_claimed())
+			.finish()
 	}
 }
 

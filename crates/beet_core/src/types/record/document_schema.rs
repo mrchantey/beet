@@ -73,7 +73,10 @@ impl DocumentSchema {
 	///
 	/// A schema that cannot yet be resolved (a schema document still in flight)
 	/// validates as a wildcard, so an arriving schema tightens the invariant
-	/// rather than a missing one inventing failures.
+	/// rather than a missing one inventing failures. A record's read is never
+	/// that wildcard: a named record whose fields cannot be resolved fails
+	/// `unresolved` ([`RecordFailure`]), since a value nothing vouched for is
+	/// never shown as one.
 	pub async fn assert_valid(
 		&self,
 		resolver: SchemaResolver<'_>,

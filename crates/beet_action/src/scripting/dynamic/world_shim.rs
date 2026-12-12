@@ -21,7 +21,8 @@
 /// `world.entity(id)` narrows the same API to one entity, the JS face of an
 /// [`AsyncEntity`]: `get`/`insert`/`remove`/`despawn` with the entity already
 /// supplied, plus the `get_field`/`set_field`/`with_field` record helpers and
-/// a collection's verbs, `create_record`/`delete_record`. An event script is
+/// a record's verbs, `create_record`/`delete_record` and the recovery pair
+/// `reset_record`/`export_record`. An event script is
 /// handed its own event target as `target`.
 ///
 /// `with_field(path, func)` is the read-apply-write pair composed in the shim,
@@ -63,6 +64,8 @@ mod test {
 			"with_field",
 			"create_record",
 			"delete_record",
+			"reset_record",
+			"export_record",
 		] {
 			WORLD_SHIM.xpect_contains(&format!("{method}: ("));
 		}
@@ -84,6 +87,8 @@ mod test {
 			"set_field",
 			"create_record",
 			"delete_record",
+			"reset_record",
+			"export_record",
 		] {
 			WORLD_SHIM.xpect_contains(&format!("op: \"{op}\""));
 		}

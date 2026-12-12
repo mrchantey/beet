@@ -278,6 +278,7 @@ impl PackageReleaser {
 		frozen: Frozen,
 		version: Version,
 	) -> Result<ReleaseReport> {
+		self.assert_evolves(&frozen.body).await?;
 		let (rkey, value) = frozen.release_at(&version)?;
 		let Frozen {
 			space,
@@ -383,6 +384,7 @@ impl PackageReleaser {
 					.await?;
 			let body = EntityBodyRecord::try_from(entry.value.clone())?;
 			let package = body.get::<Package>()?;
+			self.assert_evolves(&body).await?;
 
 			// path dependencies first, so nothing published depends on a
 			// private release, and every other already published
@@ -523,6 +525,44 @@ impl PackageReleaser {
 		writes.created.extend(report.created);
 		writes.updated.extend(report.updated);
 		writes.unchanged.extend(report.unchanged);
+		OK
+	}
+
+	/// Refuse `body` where a collection's lexicon breaks from the one the
+	/// package last published at its id, by atproto's rule that records
+	/// stored under the published lexicon stay valid: each break named with
+	/// its collection and field, and atproto's fix. A collection first
+	/// published compares against nothing.
+	async fn assert_evolves(&self, body: &EntityBodyRecord) -> Result {
+		let public = self.public()?;
+		let lexicons = body
+			.try_get::<Collections>()?
+			.unwrap_or_default()
+			.lexicons()?;
+		for doc in lexicons.docs() {
+			let Some(published) = public
+				.get::<LexiconDoc>(&Rkey::parse(doc.id.as_str())?)
+				.await?
+			else {
+				continue;
+			};
+			let breaks = doc.breaks_from(&published.value);
+			if breaks.is_empty() {
+				continue;
+			}
+			bevybail!(
+				"the collection `{}` changed from the lexicon it last \
+				 published in ways that strand the records stored under it: \
+				 {}. Keep the old field and add a new one under a new name, \
+				 or give the collection a new NSID",
+				doc.id,
+				breaks
+					.iter()
+					.map(ToString::to_string)
+					.collect::<Vec<_>>()
+					.join("; ")
+			);
+		}
 		OK
 	}
 
@@ -951,6 +991,56 @@ mod test {
 			.unwrap()
 			.cid
 			.xpect_eq(first.record.cid);
+	}
+
+	/// The todos package at `version` declaring its todo collection with
+	/// `fields`.
+	async fn with_collection(source: &BlobStore, version: &str, fields: &str) {
+		write(source, &[(
+			ENTRY.into(),
+			format!(
+				r#"<Package name="todos" version="{version}"/>
+<Collection name="org.beet.todos.todo" key="tid">{fields}</Collection>
+<Instance document="pages/About.bsx"/>"#
+			),
+		)])
+		.await;
+	}
+
+	/// A release whose collection's lexicon strands records stored under the
+	/// one last published is refused naming the collection, the field and the
+	/// fix, a first release and an allowed change published.
+	#[beet_core::test]
+	async fn refuses_a_breaking_lexicon_change() {
+		let source = todos("1.0.0").await;
+		let title = r#"<StringField name="title"/>"#;
+		with_collection(&source, "1.0.0", title).await;
+		let first = release(&source).await.unwrap();
+		releaser(&source)
+			.publish(&first.record, false)
+			.await
+			.unwrap();
+
+		with_collection(
+			&source,
+			"1.1.0",
+			&format!(r#"{title}<BoolField name="done"/>"#),
+		)
+		.await;
+		let allowed = release(&source).await.unwrap();
+		releaser(&source)
+			.publish(&allowed.record, false)
+			.await
+			.unwrap();
+
+		with_collection(&source, "1.2.0", r#"<I64Field name="title"/>"#).await;
+		release(&source)
+			.await
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`org.beet.todos.todo`")
+			.xpect_contains("`title` changed from string to integer")
+			.xpect_contains("new NSID");
 	}
 
 	/// Compile then release `source`'s todos package at the version a

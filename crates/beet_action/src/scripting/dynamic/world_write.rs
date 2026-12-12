@@ -78,6 +78,49 @@ impl WorldWrite {
 		Ok(())
 	}
 
+	/// Reset the record `subject` is bound to, its own or its nearest
+	/// ancestor's: a [`ResetRecord`] the runtime keeping the package's records
+	/// answers.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] or the subject is gone.
+	pub fn reset_record(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result {
+		config.assert_writable(&ComponentIdent::record(world)?)?;
+		Self::entity_mut(world, subject)?
+			.trigger(|entity| ResetRecord { entity });
+		Ok(())
+	}
+
+	/// Ask for the stored row of the record `subject` is bound to: an
+	/// [`ExportRecord`] the runtime keeping the package's records answers
+	/// through the receiver returned, awaited with no world access held.
+	///
+	/// # Errors
+	/// Errors when the config excludes [`Record`] from reads, the subject is
+	/// gone, or nothing in the world keeps records to answer.
+	pub fn export_record(
+		world: &mut World,
+		subject: Entity,
+		config: &ScriptConfig,
+	) -> Result<OnceValueRx<Result<Value>>> {
+		config.assert_readable(&ComponentIdent::record(world)?)?;
+		let (reply, receiver) = EventReply::new();
+		Self::entity_mut(world, subject)?.trigger(|entity| ExportRecord {
+			entity,
+			reply: reply.clone(),
+		});
+		match reply.is_claimed() {
+			true => receiver.xok(),
+			false => bevybail!(
+				"nothing keeps records here to export {subject}'s from"
+			),
+		}
+	}
+
 	/// Insert or replace `ident` on `entity`.
 	///
 	/// A runtime component takes the [`Value`] as it stands, so anything the
