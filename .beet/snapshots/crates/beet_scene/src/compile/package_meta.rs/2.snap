@@ -550,7 +550,7 @@
                   "key": "mode",
                   "required": false,
                   "label": null,
-                  "description": "Which of each part's two tones it wears, auto following the viewer's preferred scheme",
+                  "description": "Which of each part's two tones it wears, auto following the user's preferred scheme",
                   "on_missing": "Zero",
                   "write": null,
                   "schema": {
