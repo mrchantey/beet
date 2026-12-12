@@ -519,7 +519,7 @@ mod test {
 	/// a copy for other readers of the repo, which a boot never reads.
 	#[beet_core::test]
 	async fn boots_the_release_and_refuses_altered_bytes() {
-		let dir = TempDir::new().unwrap();
+		let dir = TempDir::new_ws().unwrap();
 		for uri in [
 			format!("memory://served-boot-{}", uuid_ext::now_v7()),
 			format!("fs:{}", dir.path()),
