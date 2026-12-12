@@ -3,11 +3,18 @@ beet_core::test_main!();
 use beet_core::prelude::*;
 use beet_core::testing;
 
+/// The workspace root holds this crate, whatever its checkout is named
+/// (`beet`, `wt1`).
+fn holds_this_crate(root: &str) -> bool {
+	env!("CARGO_MANIFEST_DIR").starts_with(root.trim_end_matches('/'))
+}
+
 #[beet_core::test]
 fn var() {
 	env_ext::var("BEET_WORKSPACE_ROOT")
 		.unwrap()
-		.xpect_ends_with("beet/");
+		.xmap(|root| holds_this_crate(&root))
+		.xpect_true();
 }
 
 #[beet_core::test]
@@ -17,5 +24,5 @@ fn vars_filtered() {
 	let vars = env_ext::vars_filtered(filter);
 	vars.len().xpect_eq(1);
 	vars[0].0.xref().xpect_eq("BEET_WORKSPACE_ROOT");
-	vars[0].1.xref().xpect_ends_with("beet/");
+	holds_this_crate(&vars[0].1).xpect_true();
 }
