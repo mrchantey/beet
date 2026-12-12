@@ -31,7 +31,7 @@ Beet has downstream packages (each its own git repo, building on beet via a path
 
 ## Skills are not synced
 
-No skill is copied into a downstream. A skill an agent working on a crate built on beet would invoke lives in the shared user-level `~/.agents/skills` (stowed from `/home/pete/me/arch-config/stow/agents/.agents/skills`), so every package already sees it: the generic ones under their own names (`docs-diataxis`, `release`, `phased-plan`, ..), the beet-specific ones prefixed `beet-` (`beet-rendering`, `beet-create-cli`, `beet-audit-free-fns`).
+No skill is copied into a downstream. A skill an agent working on a crate built on beet would invoke lives in the shared user-level `~/.agents/skills` (stowed from `/home/pete/me/arch-config/stow/agents/.agents/skills`), so every package already sees it: the generic ones under their own names (`docs-diataxis`, `release`, `phased-plan-author`, ..), the beet-specific ones prefixed `beet-` (`beet-rendering`, `beet-create-cli`, `beet-audit-free-fns`).
 
 Beet-repo procedures stay in `$BEET/.agents/skills`, since they name beet's justfile recipes, worktrees, example set, site and deploy; they are reachable at that path like every other beet-relative path in the block. A downstream's own equivalents (its test command, its deploy entry) belong in its `AGENTS.md` header, and its `.agents/skills` holds only its own skills (`beet_egress` keeps `download-takeout` there), never named like a shared one.
 

@@ -39,6 +39,7 @@ Situational cheatsheets, read before touching the subsystem:
 
 - given a plan or list of work, just do it, dont ask which to start with
 - when you think you're done, reread the instructions for any you missed.
+- plans are folders in `.agents/plans/{queue,current,done}/<plan>/`, written by `phased-plan-author` and run by `phased-plan-execute` from a numbered worktree (`worktree-provision`), never in the integration checkout.
 
 ## Conventions
 
@@ -63,7 +64,7 @@ Situational cheatsheets, read before touching the subsystem:
 - Getters/setters: `#[derive(Get,Set,SetWith)]`, never by hand, adjusting the macros for a new use case. A validated string newtype over `SmolStr` derives `StringPrimitive`, its `parse` the one way in, never a `Default` its `parse` refuses.
 - Utility modules have the `_ext` suffix, are reexported as `pub mod`, and callers keep the qualifier: `async_ext::do_async_thing().await`.
 - Free items: a top-level `pub fn`/`pub const`/`pub static` lives only in a `*_ext` module, a sanctioned namespace module, a `#[template]` constructor or generated code, everything else an associated item or not pub; visibility is private until needed: the `beet-audit-free-fns` skill.
-- git: never create branches or make commits unless explicitly told to, whatever the checkout state; keep things as unstaged changes.
+- git: never create branches or make commits unless explicitly told to, whatever the checkout state; keep things as unstaged changes. Running a plan by `phased-plan-execute` is the exception: it commits and lands each reviewed phase as that skill says.
 - never pass through bundles unnecessarily: `fn default_router(bundle: impl Bundle) -> impl Bundle` is pointless and obscures the signature
 - Unless explicitly told to, never create extension methods on `App`, `World`, `EntityRef`, `Commands` or their async/mut counterparts: a registration is an installer, the type or value deciding what it registers, `app.install_types::<Route>()`, `app.install(LeafletRenderer)` (`crates/beet_core/src/bevy_utils/install.rs`).
 - An `#[action]` route spells its path `#[action(route = "..")]`, never a hand `#[require(PathPartial = ..)]`.
