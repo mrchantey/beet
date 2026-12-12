@@ -2,7 +2,8 @@
 //! counter document placed twice on a page, each instance holding an inline
 //! record of its own, named by its place, and a user's todos, a seeded
 //! collection of named records, each kept on the user's device in the
-//! `UserTableStore` the package designates. Every case runs on both surfaces: booted
+//! `UserTableStore` the package designates, beside the patches a viewer lays
+//! over the entry's theme. Every case runs on both surfaces: booted
 //! into an in-process terminal, where the device's store is the package
 //! store a reboot reads again, and served as the binary serves it to a real
 //! tab, whose runtime keeps the records in the browser's storage.
@@ -105,11 +106,80 @@ async fn an_emptied_collection_stays_empty(mut host: impl SurfaceHost) {
 	host.close().await;
 }
 
+/// A viewer's patch to the entry's theme, kept on their device, repaints
+/// the page on the next session and the session after it.
+async fn a_viewers_theme_patch_repaints_the_page(mut host: impl DeviceHost) {
+	host.wait_for("beets counted 0").await;
+	let authored = host.color_of("beets counted 0").await;
+	host.put_patch(
+		PatchRecord::parse(
+			// the entry's `<Router>`, its theme the pages' nearest
+			"main.bsx#0/CallOnReady.0/Router.0/org.beet.ui#theme",
+			PatchOp::Set(value!({
+				"color": { "Srgba": { "red": 0.0, "green": 0.0, "blue": 0.0, "alpha": 1.0 } }
+			})),
+		)
+		.unwrap(),
+	)
+	.await;
+	host.reload().await;
+	host.wait_for("beets counted 0").await;
+	let patched = host.color_of("beets counted 0").await;
+	(patched != authored).xpect_true();
+	host.reload().await;
+	host.wait_for("beets counted 0").await;
+	host.color_of("beets counted 0").await.xpect_eq(patched);
+	host.close().await;
+}
+
 on_every_surface!(
 	two_counters_hold_two_counts,
 	todos_are_created_ticked_and_listed,
 	an_emptied_collection_stays_empty,
+	a_viewers_theme_patch_repaints_the_page,
 );
+
+/// A surface whose device store a case writes as another session on the
+/// same device would, the next reload reading what it wrote.
+trait DeviceHost: SurfaceHost {
+	/// Lay `patch` in my space on this device, written as the runtime's
+	/// [`Records`] writes it into the fixture's `.records` tables.
+	async fn put_patch(&mut self, patch: PatchRecord) {
+		let tables = BlobStore::temp();
+		Records::user(JsonTableStore::over(tables.clone()).unwrap())
+			.put_patch(patch)
+			.await
+			.unwrap();
+		for (path, body) in tables.get_all().await.unwrap() {
+			self.put_device(&format!(".records/{path}"), body.to_vec()).await;
+		}
+	}
+	/// Write `body` at `path` in the device's store.
+	async fn put_device(&mut self, path: &str, body: Vec<u8>);
+}
+
+impl DeviceHost for TuiHost {
+	/// A terminal's device store is the package store it boots from.
+	async fn put_device(&mut self, path: &str, body: Vec<u8>) {
+		self.store
+			.insert(&FwdPath::new(path).unwrap(), body)
+			.await
+			.unwrap();
+	}
+}
+
+impl DeviceHost for BrowserHost {
+	/// A tab's device store is its `<LocalStorageStore store_name="records">`.
+	async fn put_device(&mut self, path: &str, body: Vec<u8>) {
+		self.evaluate(&format!(
+			"localStorage.setItem({key:?}, btoa(String.fromCharCode(...{bytes:?})))",
+			key = format!("store:records:{path}"),
+			bytes = body,
+		))
+		.await
+		.unwrap();
+	}
+}
 
 /// What only a terminal shows: the world holding the records.
 mod terminal_only {

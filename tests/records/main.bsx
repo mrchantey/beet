@@ -2,7 +2,7 @@
 The records acceptance fixture: one counter document placed twice on a page,
 each instance holding its own inline record, and a user's todos, a seeded
 collection of named records, all kept on the user's device in the
-`UserTableStore` the package designates.
+`UserTableStore` the package designates, and a theme a viewer patches there.
 
 The user's table store is the device's: the browser's storage in a tab, where
 `<LocalStorageStore>` lands the blob store its tables are kept in, and in a
@@ -19,7 +19,7 @@ over the same store reads back what the last one wrote.
 <CallOnReady {(HttpServer, TuiServer, DomServer, SweepDescendants)}>
 	<RequireCfg cfg="feature:tui || feature:web"/>
 	<LocalStorageStore store_name="records" {(JsonTableStore{path:".records"}, UserTableStore)}/>
-	<Router {Layout(Document("templates/Shell.bsx"))}>
+	<Router {(Layout(Document("templates/Shell.bsx")), Theme{color:"#9c1f4a"})}>
 		<ServePackage/>
 		<ServeRuntimes/>
 		<Route path="/" {ScenePage{document:"counters.bsx"}}/>

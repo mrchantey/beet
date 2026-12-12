@@ -460,7 +460,10 @@ impl Records {
 	fn decode(id: &RecordId, row: Value) -> Result<Value> {
 		let value = AtprotoValue::from_wire(row)?.decode();
 		match id.target() {
-			Some(_) => Self::inline_set(PatchRecord::read(&Self::table_key(id).1, value)?)?,
+			Some(_) => Self::inline_set(PatchRecord::read(
+				&Self::table_key(id).1,
+				value,
+			)?)?,
 			None => Self::without_type(value),
 		}
 		.xok()
@@ -697,16 +700,16 @@ impl Records {
 				let store = self.store(&all)?;
 				let mut rows = self.scan(store, collection).await?;
 				if rows.is_empty()
-					&& let Some(seed) =
-						self.reading_seed(store, collection).await.map_err(
-							|err| {
-								self.failure(
-									&all,
-									RecordFailureKind::Unreachable,
-									err,
-								)
-							},
-						)? {
+					&& let Some(seed) = self
+						.reading_seed(store, collection)
+						.await
+						.map_err(|err| {
+							self.failure(
+								&all,
+								RecordFailureKind::Unreachable,
+								err,
+							)
+						})? {
 					rows = seed
 						.records
 						.iter()

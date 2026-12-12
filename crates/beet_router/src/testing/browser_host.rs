@@ -449,6 +449,15 @@ impl BrowserHost {
 		}
 	}
 
+	/// A script expression answering the innermost element whose rendered
+	/// text holds `text`, as a terminal finds the cell its text starts at.
+	fn showing(text: &str) -> String {
+		format!(
+			"(() => {{ const shows = (el) => (el.innerText || '').replaceAll('\\u00a0', ' ').includes({text:?}); \
+			return [...document.body.querySelectorAll('*')].find((el) => shows(el) && ![...el.children].some(shows)); }})()"
+		)
+	}
+
 	/// Act on the element `find` (a script expression answering an element
 	/// or nothing) answers, marked so a trusted gesture aims at exactly it,
 	/// finding it afresh until `act` lands: a repaint may replace it between
@@ -621,13 +630,7 @@ impl SurfaceHost for BrowserHost {
 	}
 
 	async fn click_text(&mut self, text: &str) {
-		// the innermost element whose rendered text holds `text`, as a
-		// terminal clicks the cell its text starts at
-		self.click_marked(&format!(
-			"(() => {{ const shows = (el) => (el.innerText || '').replaceAll('\\u00a0', ' ').includes({text:?}); \
-			return [...document.body.querySelectorAll('*')].find((el) => shows(el) && ![...el.children].some(shows)); }})()"
-		))
-		.await;
+		self.click_marked(&Self::showing(text)).await;
 	}
 
 	async fn activate(&mut self, text: &str) {
@@ -705,6 +708,36 @@ impl SurfaceHost for BrowserHost {
 
 	async fn count_text(&mut self, text: &str) -> usize {
 		self.text().await.matches(text).count()
+	}
+
+	async fn color_of(&mut self, text: &str) -> Option<Color> {
+		// a computed color always reads in the legacy `rgb()` form
+		let color = self
+			.evaluate_value(&format!(
+				"(() => {{ const el = {}; return el ? getComputedStyle(el).color : ''; }})()",
+				Self::showing(text)
+			))
+			.await
+			.unwrap()
+			.as_str()
+			.unwrap()
+			.to_string();
+		let channels = color
+			.trim_start_matches("rgba(")
+			.trim_start_matches("rgb(")
+			.trim_end_matches(')')
+			.split(',')
+			.map(|channel| channel.trim().parse::<f32>())
+			.collect::<Result<Vec<_>, _>>()
+			.unwrap_or_else(|_| panic!("no element showing {text:?} has an rgb color, but {color:?}"));
+		match channels[..] {
+			[red, green, blue] => Color::srgb_u8(red as u8, green as u8, blue as u8),
+			[red, green, blue, alpha] => {
+				Color::srgba(red / 255., green / 255., blue / 255., alpha)
+			}
+			_ => panic!("no element showing {text:?} has an rgb color, but {color:?}"),
+		}
+		.xsome()
 	}
 
 	async fn count_tag(&mut self, tag: &str) -> usize {

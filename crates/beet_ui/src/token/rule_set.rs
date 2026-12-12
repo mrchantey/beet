@@ -364,7 +364,8 @@ impl RuleSet {
 ///   keyed by the token's unique key rather than the whole [`Token`] so a hit
 ///   hashes no schema. An inherited token re-walked for every descendant
 ///   becomes a single map hit instead of another ancestor walk, the fix for
-///   the O(n²) inheritance blowup.
+///   the O(n²) inheritance blowup; `declared` does the same for the walk
+///   itself, the `:root` defaults aside.
 /// - `matched_rules`: nearest-element [`Entity`] -> the rules whose selector
 ///   matches it. Resolving an element touches ~30 properties; without this
 ///   each would re-scan all rules, so this runs the selector scan once per
@@ -380,6 +381,10 @@ pub struct CascadeMemo {
 	/// ancestor declaring one, so the surface walk runs once per entity.
 	mediums: HashMap<Entity, Medium>,
 	values: HashMap<(Entity, TokenKey), Option<Value>>,
+	/// `(Entity, TokenKey)` -> the value declared at the entity or inherited
+	/// from a visual ancestor, the `:root` defaults aside, which each entity
+	/// resolves in its own scope.
+	declared: HashMap<(Entity, TokenKey), Option<Value>>,
 	/// element -> each matching rule as its layer's scope entity and its
 	/// index in that layer, outermost layer first, in source order.
 	matched_rules: HashMap<Entity, Vec<(Entity, usize)>>,
@@ -478,22 +483,13 @@ impl RuleSetQuery<'_, '_> {
 		token: &Token,
 		memo: &mut CascadeMemo,
 	) -> Option<Value> {
-		if let Some(value) = self.cascade(entity, token, memo) {
-			return self.follow(entity, value, memo);
+		if let Some(value) = self.declared(entity, token, memo) {
+			return Some(value);
 		}
-		// inherited tokens search ancestors before the root fallback:
-		// a transcluded entity (the target of a [`Portal`]) inherits from
-		// the holder that renders it in place, not from its `ChildOf`
-		// spawn location, so the cascade (eg the color scheme) crosses
-		// the transclusion boundary. A surface is its page's window, the
-		// walk ending there so its `:root` is the surface's scope, never
-		// that of whatever it is spawned under, ie a server.
-		if token.is_inherited()
-			&& !self.viewports.contains(entity)
-			&& let Some(ancestor) = self.tree.visual_parent(entity)
-		{
-			self.resolve_untyped(ancestor, token, memo)
-		} else if let Some(media) = memo.media
+		// the root fallback in `entity`'s own scope, not its visual root's:
+		// a page built apart and transcluded into a host reads the `:root`
+		// tones of the theme its anchor scopes it under, not the host's
+		if let Some(media) = memo.media
 			&& let Some(scheme) = media.scheme()
 			&& let Some(value) =
 				self.scheme_value(entity, *scheme, &media, token, memo)
@@ -504,6 +500,40 @@ impl RuleSetQuery<'_, '_> {
 			// fall back to the `:root` default declarations
 			self.resolve_default(entity, token, memo)
 		}
+	}
+
+	/// The value of `token` declared at `entity` or, an inherited token, at
+	/// its nearest visual ancestor declaring it, the `:root` defaults aside,
+	/// memoized as [`resolve_untyped`](Self::resolve_untyped) is. A
+	/// transcluded entity (the target of a [`Portal`]) inherits from the
+	/// holder that renders it in place, not from its `ChildOf` spawn
+	/// location, so the cascade (eg the color scheme) crosses the
+	/// transclusion boundary. A surface is its page's window, the walk
+	/// ending there so its `:root` is the surface's scope, never that of
+	/// whatever it is spawned under, ie a server.
+	fn declared(
+		&self,
+		entity: Entity,
+		token: &Token,
+		memo: &mut CascadeMemo,
+	) -> Option<Value> {
+		let key = (entity, token.key().clone());
+		if let Some(cached) = memo.declared.get(&key) {
+			return cached.clone();
+		}
+		let declared = match self.cascade(entity, token, memo) {
+			Some(value) => self.follow(entity, value, memo),
+			None if token.is_inherited()
+				&& !self.viewports.contains(entity) =>
+			{
+				self.tree
+					.visual_parent(entity)
+					.and_then(|ancestor| self.declared(ancestor, token, memo))
+			}
+			None => None,
+		};
+		memo.declared.insert(key, declared.clone());
+		declared
 	}
 
 	/// A declaration's value: the value it states, or the one the token it

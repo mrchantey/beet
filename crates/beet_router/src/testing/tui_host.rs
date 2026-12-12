@@ -516,6 +516,17 @@ impl SurfaceHost for TuiHost {
 		self.folded_frame().matches(text).count()
 	}
 
+	async fn color_of(&mut self, text: &str) -> Option<Color> {
+		let (col, row) = self.cell_of_nth(text, 0);
+		self.app
+			.world()
+			.get::<DoubleBuffer>(self.host)
+			.unwrap()
+			.front_buffer()
+			.get(UVec2::new(col, row))
+			.and_then(|cell| cell.style.foreground)
+	}
+
 	async fn count_tag(&mut self, tag: &str) -> usize {
 		self.app
 			.world_mut()

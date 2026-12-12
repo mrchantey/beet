@@ -72,6 +72,10 @@ pub trait SurfaceHost {
 	async fn count_tag(&mut self, tag: &str) -> usize;
 	/// Wait until the page holds `count` elements of `tag`.
 	async fn wait_for_tags(&mut self, tag: &str, count: usize);
+	/// The color the first text showing `text` is painted in, `None` where
+	/// the surface paints it in its own default, read for a change of
+	/// style no text shows, ie a theme's.
+	async fn color_of(&mut self, text: &str) -> Option<Color>;
 	/// The element holding the keyboard focus.
 	async fn focused(&mut self) -> Self::Focus;
 	/// The seed at `path` as the published store holds it: the store a
