@@ -205,7 +205,7 @@ impl<'w> ElementWorldMut<'w> {
 	pub fn id(&self) -> Entity { self.0.id() }
 
 	/// The entity of the attribute `key`, the first of that name.
-	fn find(&self, key: &str) -> Option<Entity> {
+	pub fn attribute_entity(&self, key: &str) -> Option<Entity> {
 		self.0.get::<Attributes>()?.iter().find(|attribute| {
 			self.0
 				.world()
@@ -216,7 +216,7 @@ impl<'w> ElementWorldMut<'w> {
 
 	/// The value of the attribute `key`.
 	pub fn attribute(&self, key: &str) -> Option<&Value> {
-		self.0.world().get::<Value>(self.find(key)?)
+		self.0.world().get::<Value>(self.attribute_entity(key)?)
 	}
 
 	/// Set the attribute `key` to `value`, adding it where absent and marking
@@ -238,7 +238,7 @@ impl<'w> ElementWorldMut<'w> {
 		extra: impl Bundle,
 	) -> &mut Self {
 		let (key, value) = (key.into(), value.into());
-		let existing = self.find(&key);
+		let existing = self.attribute_entity(&key);
 		let element = self.0.id();
 		self.0.world_scope(|world| match existing {
 			Some(entity) => {
@@ -260,7 +260,7 @@ impl<'w> ElementWorldMut<'w> {
 
 	/// Remove the attribute `key`, answering whether there was one.
 	pub fn remove_attribute(&mut self, key: &str) -> bool {
-		let existing = self.find(key);
+		let existing = self.attribute_entity(key);
 		if let Some(entity) = existing {
 			self.0.world_scope(|world| world.despawn(entity));
 		}

@@ -133,18 +133,31 @@ impl<T: TypedInlineStyle + bevy::reflect::GetTypeRegistration> Plugin
 {
 	fn build(&self, app: &mut App) {
 		app.register_type::<T>()
+			.configure_sets(
+				PostParseTree,
+				TypedInlineStyleSet.before(ResolveStylesSet),
+			)
 			.add_systems(
 				PostParseTree,
-				sync_typed_inline::<T>.before(ResolveStylesSet),
+				sync_typed_inline::<T>.in_set(TypedInlineStyleSet),
 			)
-			.add_systems(PostUpdate, {
-				let system = sync_typed_inline::<T>;
-				#[cfg(target_arch = "wasm32")]
-				let system = system.before(DomRenderSet);
-				system
-			});
+			.add_systems(
+				PostUpdate,
+				sync_typed_inline::<T>.in_set(TypedInlineStyleSet),
+			);
+		#[cfg(target_arch = "wasm32")]
+		app.configure_sets(
+			PostUpdate,
+			TypedInlineStyleSet.before(DomRenderSet),
+		);
 	}
 }
+
+/// The set each [`TypedInlineStyle`] declares its changed fields in, in
+/// [`PostParseTree`] and [`PostUpdate`], for whatever reads an
+/// [`InlineStyle`] to order after.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SystemSet)]
+pub struct TypedInlineStyleSet;
 
 /// System: declares each changed `T`'s fields in its [`InlineStyle`].
 fn sync_typed_inline<T: TypedInlineStyle>(

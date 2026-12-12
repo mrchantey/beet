@@ -109,6 +109,86 @@ where
 	}
 }
 
+/// A value kept as a snapshot file of its own rather than as text, ie a
+/// picture as a png, compared by what it holds rather than by its bytes, so
+/// a new encoder writing the same picture otherwise still matches.
+pub trait FileSnapshot {
+	/// The extension of the file, ie `png`.
+	const EXTENSION: &'static str;
+
+	/// This value as the file's bytes.
+	///
+	/// # Errors
+	/// Errors where the value cannot be written as the file.
+	fn to_snapshot(&self) -> Result<Vec<u8>>;
+
+	/// Whether the saved file holds this value.
+	///
+	/// # Errors
+	/// Errors where the saved file does not read as this kind of value.
+	fn matches_snapshot(&self, saved: &[u8]) -> Result<bool>;
+}
+
+/// Extension trait for snapshots kept as files of their own.
+#[extend::ext(name=MatcherFileSnapshot)]
+pub impl<T: FileSnapshot> T {
+	/// Compares the value to the snapshot file `name`, ie `logo-at-rest`,
+	/// saving it if the `--snap` flag is used. A mismatch writes what was
+	/// received to `target/snapshots-received/` to compare by eye.
+	///
+	/// # Panics
+	///
+	/// Panics where no snapshot `name` is saved, where it cannot be read or
+	/// written, or where it does not hold the value.
+	#[track_caller]
+	fn xpect_file_snapshot_as(&self, name: &str) -> &Self {
+		if let Err(err) = check_file_snapshot(self, Location::caller(), name) {
+			panic_ext::panic_str(err.to_string());
+		}
+		self
+	}
+}
+
+/// Saves, shows or tests `received` against the snapshot file `name` of
+/// the caller's file, as the flags ask.
+fn check_file_snapshot<T: FileSnapshot>(
+	received: &T,
+	caller_loc: &Location,
+	name: &str,
+) -> Result {
+	let file_path = WsPath::new(caller_loc.file())?;
+	let file_name = format!("{name}.{}", T::EXTENSION);
+	let snap_file = SnapMap::snapshot_path(&file_path).join(&file_name);
+	match SnapMode::parse() {
+		SnapMode::Save => {
+			fs_ext::write(&snap_file, received.to_snapshot()?)?;
+			crate::cross_log!("Snapshot saved: {snap_file}");
+		}
+		SnapMode::Show => {
+			crate::cross_log!("Snapshot: {snap_file}");
+		}
+		SnapMode::Test => {
+			let saved = fs_ext::read(&snap_file).map_err(|_| {
+				bevyhow!(
+					"no snapshot `{name}` of {file_path} at {snap_file}: run \
+					 `cargo test -- --snap` to save it"
+				)
+			})?;
+			if !received.matches_snapshot(&saved)? {
+				let out = AbsPath::new_workspace_rel(format!(
+					"target/snapshots-received/{file_path}/{file_name}"
+				))?;
+				fs_ext::write(&out, received.to_snapshot()?)?;
+				bevybail!(
+					"`{name}` differs from its snapshot {snap_file}, what was \
+					 received is at {out}"
+				);
+			}
+		}
+	}
+	Ok(())
+}
+
 /// The workspace's snapshots, `.beet/snapshots/`, as a whole.
 pub struct Snapshots;
 

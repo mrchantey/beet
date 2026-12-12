@@ -22,6 +22,9 @@ serde = ["dep:serde", "beet_core/serde", "indexmap/serde"]
 # Typed shapes, styled and placed by `beet_ui`'s style system, and paints
 # between two attribute values.
 ui = ["dep:beet_ui", "beet_ui/style"]
+# Stills and storyboards, a picture at an instant of its timeline drawn to
+# pixels by `beet_ui`'s raster.
+raster = ["std", "ui", "serde", "beet_ui/raster"]
 
 [dependencies]
 # `bevy_curve` brings the fractions and eases a segment samples, and the
@@ -37,3 +40,5 @@ serde = { workspace = true, optional = true }
 beet_core = { workspace = true, features = ["testing", "json", "postcard"] }
 # the request a shape test renders its page for
 beet_net = { workspace = true }
+# a still's png snapshot and the agreement matchers
+beet_ui = { workspace = true, features = ["testing"] }

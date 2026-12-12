@@ -597,6 +597,9 @@ spatial = ["action", "dep:beet_spatial"]
 # shapes as svg elements styled and placed by the style system, registered by
 # `BeetPlugins`.
 vector = ["ui", "dep:beet_vector", "beet_vector/serde", "beet_vector/ui"]
+# Stills and storyboards (beet_vector's `raster`): a picture at an instant of
+# its timeline drawn to pixels, as the `still` and `storyboard` verbs do.
+vector_raster = ["vector", "beet_vector/raster"]
 # Audio and video devices and the processing between a device and a wire
 # (beet_av), with its actions, registered by `BeetPlugins`.
 av = ["dep:beet_av", "action", "beet_av/action"]

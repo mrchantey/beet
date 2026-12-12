@@ -48,7 +48,9 @@ use bevy::reflect::Typed;
 ///   sheet's [`FormatVariables`](crate::style::FormatVariables) like every
 ///   other, and a binding naming one no scope it reads declares is refused
 ///   by name ([`Self::check_bindings`]).
-#[derive(Debug, Clone, PartialEq, Component, Reflect, Serialize, Deserialize, SetWith)]
+#[derive(
+	Debug, Clone, PartialEq, Component, Reflect, Serialize, Deserialize, SetWith,
+)]
 #[reflect(Component, Serialize, Deserialize)]
 #[cfg_attr(feature = "scene", reflect(FromElement))]
 #[reflect(opaque)]
@@ -264,8 +266,11 @@ impl StyleToken {
 		if registration.data::<ReflectFromReflect>().is_none() {
 			bevybail!("`type={path}` names a type with no literal form");
 		}
-		let def = DefId::computed(registration.type_info().type_path_table(), None)?
-			.ok_or_else(|| bevyhow!("`type={path}` names a type with no def id"))?;
+		let def =
+			DefId::computed(registration.type_info().type_path_table(), None)?
+				.ok_or_else(|| {
+					bevyhow!("`type={path}` names a type with no def id")
+				})?;
 		(ValueSchema::Ref(SchemaRef::Def(def)), registration).xok()
 	}
 
@@ -308,8 +313,11 @@ impl StyleToken {
 			.data::<ReflectFromReflect>()
 			.and_then(|from| from.from_reflect(reflected.as_ref()))
 			.ok_or_else(refused)?;
-		reflect_value_ext::reflect_to_value(concrete.as_partial_reflect(), registry)
-			.ok_or_else(|| bevyhow!("`{path}` does not serialize"))
+		reflect_value_ext::reflect_to_value(
+			concrete.as_partial_reflect(),
+			registry,
+		)
+		.ok_or_else(|| bevyhow!("`{path}` does not serialize"))
 	}
 
 	fn on_insert() -> impl FnOnce(DeferredWorld, HookContext) {
@@ -318,8 +326,12 @@ impl StyleToken {
 				.get::<Self>(cx.entity)
 				.map(|token| token.rule(&world, cx.entity));
 			match rule {
-				Some(Ok(rule)) => RuleSet::declare_owned(&mut world, cx.entity, rule),
-				Some(Err(err)) => world.commands().handle_command_error::<Self>(err),
+				Some(Ok(rule)) => {
+					RuleSet::declare_owned(&mut world, cx.entity, rule)
+				}
+				Some(Err(err)) => {
+					world.commands().handle_command_error::<Self>(err)
+				}
 				None => {}
 			}
 		}
@@ -347,14 +359,19 @@ impl StyleToken {
 				.flat_map(|rule| rule.iter());
 			for (key, value) in declared {
 				match held.get(key) {
-					Some((other, schema)) if schema != value.schema() => bevybail!(
-						"`{}` is declared holding a {schema} by {other} and a {} by {entity}",
-						token.name,
-						value.schema()
-					),
+					Some((other, schema)) if schema != value.schema() => {
+						bevybail!(
+							"`{}` is declared holding a {schema} by {other} and a {} by {entity}",
+							token.name,
+							value.schema()
+						)
+					}
 					Some(_) => {}
 					None => {
-						held.insert(key.clone(), (entity, value.schema().clone()));
+						held.insert(
+							key.clone(),
+							(entity, value.schema().clone()),
+						);
 					}
 				}
 			}
@@ -390,7 +407,8 @@ impl StyleToken {
 		for (entity, value) in bound {
 			for token in Self::declared_bindings(value) {
 				let name = token.key().name();
-				let schemas = rules.declared_schemas(entity, token.key(), &mut memo);
+				let schemas =
+					rules.declared_schemas(entity, token.key(), &mut memo);
 				if schemas.is_empty() {
 					refused.push(format!(
 						"`$token:{name}` names no design token: no `<StyleToken name=\"{name}\"/>` is declared in the scope of {entity}"
@@ -554,7 +572,8 @@ mod test {
 			<div class="light-scheme"><div class="leaf light"/></div>
 			<div class="dark-scheme"><div class="leaf dark"/></div>"#,
 		);
-		let (light, dark) = (find(&mut world, "light"), find(&mut world, "dark"));
+		let (light, dark) =
+			(find(&mut world, "light"), find(&mut world, "dark"));
 		let (old, dark_old) = (
 			tone(&world, root, ThemePalette::Primary, 24),
 			tone(&world, root, ThemePalette::Primary, 45),
@@ -631,7 +650,10 @@ mod test {
 		let mut world = world();
 		let declaring = world.spawn(RuleSet::default()).id();
 		let token = world
-			.spawn((StyleToken::alias("LogoOld", "Primary24"), ChildOf(declaring)))
+			.spawn((
+				StyleToken::alias("LogoOld", "Primary24"),
+				ChildOf(declaring),
+			))
 			.id();
 		let inside = div(&mut world, Some(declaring), &[]);
 		let outside = div(&mut world, None, &[]);
@@ -648,7 +670,10 @@ mod test {
 	fn redeclares_a_token_rust_names() {
 		let mut world = world();
 		let declaring = world.spawn(RuleSet::default()).id();
-		world.spawn((StyleToken::alias("Primary", "Primary24"), ChildOf(declaring)));
+		world.spawn((
+			StyleToken::alias("Primary", "Primary24"),
+			ChildOf(declaring),
+		));
 		let inside = div(&mut world, Some(declaring), &[]);
 		let outside = div(&mut world, None, &[]);
 		resolved::<Color>(&mut world, inside, colors::Primary)
@@ -677,8 +702,10 @@ mod test {
 		DesignTokens::bind("NeutralLight8", &color)
 			.unwrap()
 			.xpect_eq(tones::NeutralLight8.into());
-		let declared = |css: &str| css.matches("--org-beet-ui-themeTones-").count()
-			- css.matches("var(--org-beet-ui-themeTones-").count();
+		let declared = |css: &str| {
+			css.matches("--org-beet-ui-themeTones-").count()
+				- css.matches("var(--org-beet-ui-themeTones-").count()
+		};
 		let root = world.global().id();
 		declared(&css(&mut world, root))
 			.xpect_eq(ThemeTones::fixed_tokens().len());
@@ -702,7 +729,9 @@ mod test {
 			InlineStyle::default()
 				.with(
 					BackgroundColor,
-					TokenValue::Token(DesignTokens::bind("Sky24", &color).unwrap()),
+					TokenValue::Token(
+						DesignTokens::bind("Sky24", &color).unwrap(),
+					),
 				)
 				.unwrap(),
 		));
@@ -738,13 +767,19 @@ mod test {
 		))
 		.xpect_contains("`<StyleToken name=\"LogoCorner\">` declares a new name with a literal, so it takes `type`");
 		refused(
-			StyleToken::new("LogoCorner", StyleTokenValue::Literal(value!(8.0)))
-				.with_type("Lenth"),
+			StyleToken::new(
+				"LogoCorner",
+				StyleTokenValue::Literal(value!(8.0)),
+			)
+			.with_type("Lenth"),
 		)
 		.xpect_contains("`type=Lenth` names no reflected type");
 		refused(
-			StyleToken::new("LogoCorner", StyleTokenValue::Literal(value!(8.0)))
-				.with_type("NoLiteral"),
+			StyleToken::new(
+				"LogoCorner",
+				StyleTokenValue::Literal(value!(8.0)),
+			)
+			.with_type("NoLiteral"),
 		)
 		.xpect_contains("`type=NoLiteral` names a type with no literal form");
 		refused(StyleToken::alias("Primary", "ShapeMedium"))
@@ -756,8 +791,9 @@ mod test {
 		let first = world
 			.spawn(StyleToken::value("LogoCorner", Length::Px(8.)).unwrap())
 			.id();
-		let second =
-			world.spawn(StyleToken::value("LogoCorner", 8.0f32).unwrap()).id();
+		let second = world
+			.spawn(StyleToken::value("LogoCorner", 8.0f32).unwrap())
+			.id();
 		world.run_schedule(PostParseTree);
 		errors()
 			.xpect_contains("`LogoCorner` is declared holding a")
@@ -837,7 +873,9 @@ mod test {
 			})
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("the declared token `org.beet.ui.declared#LogoNote` holds a")
+			.xpect_contains(
+				"the declared token `org.beet.ui.declared#LogoNote` holds a",
+			)
 			.xpect_contains("noCss")
 			.xpect_contains("which has no css form");
 	}
@@ -851,9 +889,11 @@ mod test {
 		world.flush();
 		world.spawn(StyleToken::alias("LogoRound", "LogoCorner"));
 		let leaf = div(&mut world, None, &[]);
-		let token =
-			DesignTokens::declared("LogoRound", ValueSchema::type_ref::<Length>())
-				.unwrap();
+		let token = DesignTokens::declared(
+			"LogoRound",
+			ValueSchema::type_ref::<Length>(),
+		)
+		.unwrap();
 		resolved::<Length>(&mut world, leaf, token)
 			.xpect_eq(Some(Length::Px(8.)));
 		errors().xpect_eq("");

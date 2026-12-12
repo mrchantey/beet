@@ -500,7 +500,10 @@ mod test {
 			.insert_rule(
 				Rule::new()
 					.with_selector(Selector::class("logo-part"))
-					.with_value(FillProp, Paint::parse("$token:LogoOld").unwrap()),
+					.with_value(
+						FillProp,
+						Paint::parse("$token:LogoOld").unwrap(),
+					),
 			);
 		let host = build(&mut app, rsx! {
 			<svg viewBox="0 0 10 10"><rect class="logo-part" width="10" height="10"/></svg>

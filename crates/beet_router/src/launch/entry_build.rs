@@ -798,6 +798,7 @@ pub(crate) mod test_package {
 
 	/// The `main.bsx` entry of `store` compiled again into its compiled
 	/// form, as a publisher compiles a store a runtime only reads.
+	#[cfg(feature = "markdown")]
 	pub async fn recompile(world: &mut World, store: &BlobStore) {
 		PackageCompiler::new(
 			DocParsers::of(world).clone(),

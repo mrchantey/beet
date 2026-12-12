@@ -36,8 +36,8 @@ use crate::style::material::StyleTokenValue;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
-use bevy::reflect::TypeRegistry;
 use bevy::ecs::world::DeferredWorld;
+use bevy::reflect::TypeRegistry;
 
 /// A style rule declared by a markup `<Rule>` element and owned by that entity:
 /// inserting it adds the rule to the [`RuleSet`] keyed by owner, and replacing or
@@ -85,7 +85,9 @@ impl FromElement for StyleToken {
 	fn from_element(el: &BsxElement) -> Result<Self> {
 		const CONTEXT: &str = "<StyleToken>";
 		if !el.children.is_empty() {
-			bevybail!("`{CONTEXT}` declares a design token and cannot have children");
+			bevybail!(
+				"`{CONTEXT}` declares a design token and cannot have children"
+			);
 		}
 		if let Some(attr) = el.plain_attributes().find(|attr| {
 			!is_selector_attr(&attr.key)
@@ -105,13 +107,17 @@ impl FromElement for StyleToken {
 			Some(target) => StyleTokenValue::Alias(target.into()),
 			None => attr_literal(CONTEXT, "value", value)?
 				.xmap(|literal| {
-					LiteralValues::new(&TypeRegistry::empty(), &DefIds::default())
-						.literal_to_held(&literal)
+					LiteralValues::new(
+						&TypeRegistry::empty(),
+						&DefIds::default(),
+					)
+					.literal_to_held(&literal)
 				})
 				.xmap(StyleTokenValue::Literal),
 		};
-		let mut token = StyleToken::new(name, value)
-			.with_selector(parse_selector(CONTEXT, el)?.unwrap_or(Selector::Any));
+		let mut token = StyleToken::new(name, value).with_selector(
+			parse_selector(CONTEXT, el)?.unwrap_or(Selector::Any),
+		);
 		if let Some(r#type) = attr(el, "type") {
 			token = token.with_type(type_name(CONTEXT, r#type)?);
 		}
@@ -133,7 +139,9 @@ fn parse_rule(el: &BsxElement) -> Result<Rule> {
 		bevybail!("`{CONTEXT}` declares a style rule and cannot have children");
 	}
 	let selector = parse_selector(CONTEXT, el)?.ok_or_else(|| {
-		bevyhow!("`{CONTEXT}` needs a selector, ie `class=`, `tag=`, or `state=`")
+		bevyhow!(
+			"`{CONTEXT}` needs a selector, ie `class=`, `tag=`, or `state=`"
+		)
 	})?;
 	let mut rule = Rule::new().with_selector(selector);
 	if let Some(media) = parse_media(CONTEXT, el)? {
@@ -241,11 +249,15 @@ fn class_selectors(context: &str, value: &AttrValue) -> Result<Vec<Selector>> {
 				DataLiteral::Scalar(Value::Str(class)) => {
 					Ok(Selector::class(ClassName::string(class.as_str())))
 				}
-				_ => bevybail!("`{context}` `class` list items must be strings"),
+				_ => {
+					bevybail!("`{context}` `class` list items must be strings")
+				}
 			})
 			.collect(),
 		_ => {
-			bevybail!("`{context}` `class` must be a string or a list of strings")
+			bevybail!(
+				"`{context}` `class` must be a string or a list of strings"
+			)
 		}
 	}
 }
@@ -356,7 +368,11 @@ fn attr<'a>(el: &'a BsxElement, key: &str) -> Option<&'a AttrValue> {
 }
 
 /// The string value of an attribute expected to be a plain string.
-fn string_value(context: &str, value: &AttrValue, key: &str) -> Result<SmolStr> {
+fn string_value(
+	context: &str,
+	value: &AttrValue,
+	key: &str,
+) -> Result<SmolStr> {
 	match value {
 		AttrValue::Str(string) => Ok(string.into()),
 		AttrValue::Expr(ValueExpr::Literal(DataLiteral::Scalar(

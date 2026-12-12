@@ -84,6 +84,10 @@
 pub(crate) mod charcell;
 #[cfg(feature = "style")]
 pub use charcell::*;
+#[cfg(feature = "style")]
+mod raster;
+#[cfg(feature = "style")]
+pub use raster::*;
 // the html renderer and its utilities; the shared
 // `node_walker`/`render_context` substrate
 // (also used by markdown/ansi/charcell) stays here in `render/`.

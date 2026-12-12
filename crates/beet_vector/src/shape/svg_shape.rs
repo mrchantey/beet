@@ -3,6 +3,7 @@
 use crate::prelude::*;
 use beet_ui::style::LayoutStyle;
 use beet_ui::style::PositionStyle;
+use beet_ui::style::TypedInlineStyleSet;
 use bevy::ecs::component::Mutable;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::system::SystemParam;
@@ -73,11 +74,18 @@ impl Plugin for ShapePlugin {
 			// bevy's own, so observed rather than hooked
 			.add_observer(ShapeWriter::on_transform_inserted)
 			.add_observer(ShapeWriter::on_transform_removed)
-			// an svg is whole before the terminal rasterizes it, which is
-			// before the cascade
+			// an svg is whole, its typed inline styles declared, before
+			// the terminal rasterizes it, which is before the cascade
 			.configure_sets(
 				PostParseTree,
-				ShapeSyncSet.before(SvgRasterSet).before(ResolveStylesSet),
+				ShapeSyncSet
+					.after(TypedInlineStyleSet)
+					.before(SvgRasterSet)
+					.before(ResolveStylesSet),
+			)
+			.configure_sets(
+				PostUpdate,
+				ShapeSyncSet.after(TypedInlineStyleSet),
 			);
 		// and before the live DOM patches what changed
 		#[cfg(target_arch = "wasm32")]

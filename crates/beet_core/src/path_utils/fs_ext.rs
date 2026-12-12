@@ -979,12 +979,11 @@ mod test {
 
 	#[crate::test]
 	fn workspace_root() {
-		fs_ext::workspace_root()
-			.file_stem()
-			.unwrap()
-			.to_str()
-			.unwrap()
-			.xpect_eq("beet");
+		// a checkout's directory is named for its tree (`wt1`), so assert
+		// the root holds this crate instead of naming it
+		std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+			.starts_with(fs_ext::workspace_root())
+			.xpect_true();
 		fs_ext::workspace_root()
 			.join("Cargo.lock")
 			.xmap(fs_ext::exists)

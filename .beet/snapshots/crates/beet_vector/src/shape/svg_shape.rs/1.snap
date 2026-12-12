@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -10 10 20" style="font-optical-sizing:none;letter-spacing:normal;word-spacing:normal">
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -2 10 20" style="font-optical-sizing:none;letter-spacing:normal;word-spacing:normal">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -10 10 20" style="font-optical-sizing:none;letter-spacing:normal;word-spacing:0">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -2 10 20" style="font-optical-sizing:none;letter-spacing:normal;word-spacing:0">
 <g>
 <rect x="-1.5" y="-2" width="3" height="4" rx="0.5">
 <circle r="3">

@@ -30,10 +30,20 @@ Shapes are the `ui` feature, a picture living in geometry, transforms and a hier
 
 A downstream shape implements `SvgShape`, requires its element and `ShapeWriter::of::<Self>()`, hooks `ShapeWriter::on_change` on insert, and installs by type with `SvgShape::install_shape`.
 
+## Stills
+
+A still is one instant of something moving as an image, and a storyboard one sheet of a timeline's stills, each labeled with its time (the glossary's Still). Both are the `raster` feature, how a timeline is seen without a browser, by a person or a test.
+
+- **Applying an instant.** `TimelineSampler::apply` writes every address's value at a time into a world, each resolved through the document's keys (`SceneAddress::resolve`): an attribute set, added where absent and removed where the timeline has it absent, a field applied by reflection. Every address it cannot write is named in one error. A place entering an instance is refused, its scene keying its own entities.
+- **Drawing it.** `StillRenderer` draws one outermost `<svg>`, ie a `ShapeView`, at any instant: the sample applied, the tree synced, the picture written as a rasterizer reads it (`beet_ui`'s `SvgRasterMarkup`, its tones resolved from its scope in the renderer's `ColorScheme`) and drawn by `SvgRasterizer` to a `Raster` at a `RasterFrame`. With no timeline every still is the picture as it is. A still holds only the fonts it is given, none by default, so it is the same on every machine, and text with no font is refused rather than drawn blank.
+- **A storyboard.** `Storyboard` lays stills in a grid of `columns`, each labeled with its time in seconds, its times given, every so often or `Timeline::boundaries`, the instants an edit starts or ends.
+- **Tested by pixel.** A `Raster` is a file snapshot (`xpect_file_snapshot_as`) compared pixel for pixel, and `xpect_agrees_with` checks two drawings agree by the `unexplained` and `smeared` metrics (`Agreement`), so a still is checked against a browser's screenshot.
+- **From the CLI.** `beet still` and `beet storyboard` draw a package's document (`beet-cli`'s README).
+
 ## What it never holds
 
-A world, outside the shapes. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
+A world, outside the shapes and stills. Everything else here is a value and everything done with one is arithmetic, so nothing else names an entity.
 
 ## Features
 
-With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's, and `ui` the shapes and paints between two attribute values, on `beet_ui`'s style. The umbrella crate's `vector` feature implies `ui`.
+With none the crate is `no_std` and needs only `beet_core`. `serde` adds a timeline's stored form and its sampler, the bridge from a stored value to a reflected type being serde's, `ui` the shapes and paints between two attribute values, on `beet_ui`'s style, and `raster` (`std`) stills and storyboards, on `beet_ui`'s `raster`. The umbrella crate's `vector` feature implies `ui`, and its `vector_raster` adds `raster`.

@@ -89,11 +89,12 @@ standard_site_extra = ["dag_cbor", "json", "dep:imagesize"]
 atproto = ["dag_cbor", "json", "scene", "beet_net/atproto"]
 # Deriving the site's images: an `<IconSet/>`'s files from its source image
 # (decode, resize and encode through `image`, `ico` for the multi-size favicon,
-# svg rasterisation through `resvg`) and a `<SocialCards/>` set (an svg per
-# page rendered by `resvg`, its text wrapped by `skrifa`'s glyph advances).
+# svg rasterisation through `beet_ui`'s raster) and a `<SocialCards/>` set (an
+# svg per page drawn by that raster, its text wrapped by `skrifa`'s glyph
+# advances).
 # Only the binary that runs `<Derive/>` needs it; the served site reads the
 # declarations for its head links without it.
-site_images = ["std", "json", "dep:image", "dep:resvg", "dep:skrifa"]
+site_images = ["std", "json", "beet_ui/raster", "dep:image", "dep:skrifa"]
 serde = ["dep:serde", "beet_core/serde", "beet_action/serde", "beet_net/serde", "beet_ui?/serde"]
 markdown = ["std", "beet_ui/markdown"]
 # Word files, workbooks and slide decks as media (`beet_ui/ooxml`), every
@@ -170,9 +171,6 @@ async-lock = { workspace = true, optional = true }
 imagesize = { version = "0.15", default-features = false, features = ["png", "jpeg", "gif", "webp", "heif", "bmp", "tiff", "ico"], optional = true }
 # an icon set's source decoded, each size resized and encoded
 image = { workspace = true, optional = true, features = ["png", "jpeg", "webp", "ico"] }
-# an svg icon source rasterised at each size rather than traced, and a social
-# card drawn
-resvg = { workspace = true, optional = true }
 # a social card's text measured by its glyph advances
 skrifa = { workspace = true, optional = true }
 

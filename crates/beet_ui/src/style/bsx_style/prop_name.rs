@@ -14,12 +14,12 @@ use crate::style::*;
 // disambiguate the property tokens from bevy's same-named `FontSize` /
 // `BackgroundColor`, which `beet_core::prelude` re-exports under `bevy_default`;
 // an explicit import shadows both globs (the compiler's suggested fix).
+use crate::style::material::DesignTokens;
 use crate::style::properties::BackgroundColor;
 use crate::style::properties::FontSize;
 use crate::style::properties::ShapeProps;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
-use crate::style::material::DesignTokens;
 use bevy::reflect::FromReflect;
 use bevy::reflect::GetTypeRegistration;
 use bevy::reflect::TypeRegistry;

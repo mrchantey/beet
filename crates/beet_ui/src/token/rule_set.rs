@@ -194,7 +194,10 @@ impl RuleSet {
 	/// ([`Self::declare_owned`]): its rule goes from wherever it landed,
 	/// since the walk that found its scope may already be torn down, unless
 	/// `C` was inserted again and so declared it again.
-	pub fn discard_owned<C: Component>(world: &mut DeferredWorld, owner: Entity) {
+	pub fn discard_owned<C: Component>(
+		world: &mut DeferredWorld,
+		owner: Entity,
+	) {
 		world.commands().queue(move |world: &mut World| {
 			if world.get::<C>(owner).is_none() {
 				Self::remove_owned_anywhere(world, owner);

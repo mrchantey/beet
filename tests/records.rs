@@ -151,7 +151,8 @@ trait DeviceHost: SurfaceHost {
 			.await
 			.unwrap();
 		for (path, body) in tables.get_all().await.unwrap() {
-			self.put_device(&format!(".records/{path}"), body.to_vec()).await;
+			self.put_device(&format!(".records/{path}"), body.to_vec())
+				.await;
 		}
 	}
 	/// Write `body` at `path` in the device's store.

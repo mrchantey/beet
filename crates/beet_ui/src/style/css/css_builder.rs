@@ -199,7 +199,9 @@ impl CssBuilder {
 		mut css_rules: Vec<CssRule>,
 	) -> Vec<CssRule> {
 		let mut read = HashSet::default();
-		for value in css_rules.iter().flat_map(|rule| rule.declarations().values())
+		for value in css_rules
+			.iter()
+			.flat_map(|rule| rule.declarations().values())
 		{
 			value.read_variables(&mut read);
 		}

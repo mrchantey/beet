@@ -97,6 +97,25 @@ impl<K: Eq + Hash> Timeline<K> {
 	/// they were made. Of two changing one address at once, the later wins.
 	pub fn edits(&self) -> &[(Duration, Vec<TimelineEdit<K>>)] { &self.edits }
 
+	/// Every instant something starts or ends, in order: its start, the
+	/// start and end of each edit, and its end, what a storyboard shows
+	/// by default.
+	pub fn boundaries(&self) -> Vec<Duration> {
+		let mut times = self
+			.edits
+			.iter()
+			.flat_map(|(start, edits)| {
+				edits
+					.iter()
+					.flat_map(move |edit| [*start, *start + edit.duration()])
+			})
+			.chain([Duration::ZERO, self.duration])
+			.collect::<Vec<_>>();
+		times.sort();
+		times.dedup();
+		times
+	}
+
 	/// Holds `address` at `value` until its first edit, `None` for an
 	/// attribute not yet there. Only the first value given is kept, since
 	/// any after it is no longer from before every edit.

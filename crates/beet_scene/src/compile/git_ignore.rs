@@ -36,6 +36,7 @@ struct Pattern {
 impl GitIgnore {
 	/// These patterns matched against a package's paths beneath `prefix`,
 	/// the package's place relative to the file's directory.
+	#[cfg(any(test, feature = "std"))]
 	pub fn with_prefix(mut self, prefix: FwdPath) -> Self {
 		self.prefix = prefix;
 		self

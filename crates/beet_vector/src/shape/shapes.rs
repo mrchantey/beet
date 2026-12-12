@@ -95,7 +95,7 @@ impl SvgShape for ShapeView {
 			])
 			.set(
 				"style",
-				"font-optical-sizing:none;letter-spacing:normal;word-spacing:normal",
+				"font-optical-sizing:none;letter-spacing:normal;word-spacing:0",
 			);
 	}
 }
@@ -377,9 +377,9 @@ mod test {
 	use crate::prelude::*;
 	use beet_ui::style::Fill;
 	use beet_ui::style::Paint;
+	use beet_ui::style::material::StyleToken;
 	use beet_ui::style::material::ThemePalette;
 	use beet_ui::style::material::ThemeTones;
-	use beet_ui::style::material::StyleToken;
 	use beet_ui::style::material::colors;
 	use beet_ui::style::material::typography;
 	use beet_ui::style::properties::*;

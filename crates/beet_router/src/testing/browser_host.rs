@@ -729,13 +729,21 @@ impl SurfaceHost for BrowserHost {
 			.split(',')
 			.map(|channel| channel.trim().parse::<f32>())
 			.collect::<Result<Vec<_>, _>>()
-			.unwrap_or_else(|_| panic!("no element showing {text:?} has an rgb color, but {color:?}"));
+			.unwrap_or_else(|_| {
+				panic!(
+					"no element showing {text:?} has an rgb color, but {color:?}"
+				)
+			});
 		match channels[..] {
-			[red, green, blue] => Color::srgb_u8(red as u8, green as u8, blue as u8),
+			[red, green, blue] => {
+				Color::srgb_u8(red as u8, green as u8, blue as u8)
+			}
 			[red, green, blue, alpha] => {
 				Color::srgba(red / 255., green / 255., blue / 255., alpha)
 			}
-			_ => panic!("no element showing {text:?} has an rgb color, but {color:?}"),
+			_ => panic!(
+				"no element showing {text:?} has an rgb color, but {color:?}"
+			),
 		}
 		.xsome()
 	}

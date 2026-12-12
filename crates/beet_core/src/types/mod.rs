@@ -46,6 +46,8 @@ mod entity_key;
 pub use entity_key::*;
 mod scene_address;
 pub use scene_address::*;
+mod address_target;
+pub use address_target::*;
 #[cfg(feature = "serde")]
 mod scene_body;
 #[cfg(feature = "serde")]

@@ -7,6 +7,8 @@ beet_core::test_main!();
 
 #[cfg(feature = "ui")]
 mod shape;
+#[cfg(feature = "raster")]
+mod still;
 mod svg;
 mod timeline;
 mod vector_plugin;
@@ -15,6 +17,8 @@ mod vector_plugin;
 pub mod prelude {
 	#[cfg(feature = "ui")]
 	pub use crate::shape::*;
+	#[cfg(feature = "raster")]
+	pub use crate::still::*;
 	pub use crate::svg::PathData;
 	pub use crate::svg::SvgValue;
 	pub use crate::timeline::*;

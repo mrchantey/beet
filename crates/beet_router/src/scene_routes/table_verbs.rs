@@ -239,7 +239,9 @@ impl TableVerbs {
 	}
 }
 
-#[cfg(test)]
+// native only: its SQLite stores come from the native dev-dependency's
+// `beet_net/sqlite`
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod test {
 	use crate::prelude::*;
 	use beet_action::prelude::*;

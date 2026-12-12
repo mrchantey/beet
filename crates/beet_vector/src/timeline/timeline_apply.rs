@@ -1,0 +1,254 @@
+//! [`TimelineSampler::apply`], one instant of a timeline written into the
+//! scene it changes.
+use crate::prelude::*;
+use beet_core::prelude::reflect_value_ext;
+use core::time::Duration;
+
+impl TimelineSampler<SceneAddress> {
+	/// Writes the value of every address at `time` into `world`, each
+	/// address resolved through `keys`, the document's ([`SceneAddress::resolve`]):
+	/// an attribute set on its element, added where absent and removed where
+	/// the timeline has it absent, and a component or a field within one
+	/// applied by reflection, a whole component inserted where the entity
+	/// lacks it.
+	///
+	/// ```
+	/// # use beet_vector::prelude::*;
+	/// # use beet_core::prelude::*;
+	/// # use core::time::Duration;
+	/// let mut world = (MinimalPlugins, VectorPlugin).into_world();
+	/// let rect = world.spawn(Element::new("rect")).id();
+	/// let keys = TemplateEntityMap::from_pairs([(EntityKey::parse("bottom").unwrap(), rect)]);
+	/// let width = SceneAddress::parse("bottom/@width", AddressRoot::Compiled).unwrap();
+	/// let mut timeline = Timeline::default();
+	/// timeline
+	/// 	.insert_base(width.clone(), TimelineValue::Value(Value::str("0")))
+	/// 	.push_change(width, Segment::new(Value::str("0").into(), Value::str("10").into()))
+	/// 	.unwrap();
+	/// let sampler = {
+	/// 	let registry = world.resource::<AppTypeRegistry>().read();
+	/// 	TimelineSampler::new(&timeline, &registry, world.resource::<DefIds>()).unwrap()
+	/// };
+	/// sampler.apply(&mut world, &keys, Duration::from_millis(500)).unwrap();
+	/// ElementWorldMut::new(world.entity_mut(rect))
+	/// 	.attribute("width")
+	/// 	.unwrap()
+	/// 	.xpect_eq(Value::str("5"));
+	/// ```
+	///
+	/// # Errors
+	/// Errors naming every address that resolves to nothing, or whose value
+	/// cannot be written there, all at once.
+	pub fn apply(
+		&self,
+		world: &mut World,
+		keys: &TemplateEntityMap,
+		time: Duration,
+	) -> Result {
+		let registry = world.resource::<AppTypeRegistry>().clone();
+		let def_ids = world.resource::<DefIds>().clone();
+		let samples = self
+			.sample(time)
+			.map(|(address, value)| (address.clone(), value))
+			.collect::<Vec<_>>();
+		let writer = ValueWriter {
+			registry: &registry,
+			def_ids: &def_ids,
+		};
+		let failures = samples
+			.into_iter()
+			.filter_map(|(address, value)| match address.resolve(world, keys) {
+				Ok(target) => writer
+					.write(world, target, value)
+					.err()
+					.map(|err| format!("`{address}` {err}")),
+				Err(err) => Some(err.to_string()),
+			})
+			.collect::<Vec<_>>();
+		if !failures.is_empty() {
+			bevybail!(
+				"the timeline cannot be written at {time:?}:\n{}",
+				failures.join("\n")
+			);
+		}
+		Ok(())
+	}
+}
+
+/// Writes a sampled value where an address resolved.
+struct ValueWriter<'a> {
+	registry: &'a AppTypeRegistry,
+	def_ids: &'a DefIds,
+}
+
+impl ValueWriter<'_> {
+	fn write(
+		&self,
+		world: &mut World,
+		target: AddressTarget,
+		value: SampledValue,
+	) -> Result {
+		match (target, value) {
+			(
+				AddressTarget::Attribute(attribute),
+				SampledValue::Attribute(value),
+			) => match attribute.entity {
+				Some(entity) => {
+					if let Some(mut current) = world.get_mut::<Value>(entity) {
+						current.set_if_neq(value);
+					}
+				}
+				None => {
+					ElementWorldMut::new(world.entity_mut(attribute.element))
+						.set_attribute(attribute.name, value);
+				}
+			},
+			(AddressTarget::Attribute(attribute), SampledValue::Absent) => {
+				if let Some(entity) = attribute.entity {
+					world.despawn(entity);
+				}
+			}
+			(
+				AddressTarget::Component {
+					entity,
+					component: AddressComponent::Def(def),
+					field,
+				},
+				SampledValue::Field(value),
+			) => {
+				let registry = self.registry.read();
+				let Some(registration) =
+					self.def_ids.registration(&registry, &def)?
+				else {
+					bevybail!("names a component nothing registers");
+				};
+				let Some(reflect) = registration.data::<ReflectComponent>()
+				else {
+					bevybail!("names a type that is no component");
+				};
+				let mut entity = world.entity_mut(entity);
+				let value = value.as_ref().as_partial_reflect();
+				match (field.is_empty(), reflect.reflect_mut(&mut entity)) {
+					(true, Some(mut component)) => {
+						component.try_apply(value)?
+					}
+					(true, None) => {
+						reflect.insert(&mut entity, value, &registry)
+					}
+					(false, Some(mut component)) => {
+						let access =
+							reflect_value_ext::field_access(&field.to_string());
+						let Ok(field_mut) =
+							component.reflect_path_mut(access.as_str())
+						else {
+							bevybail!(
+								"names `{field}`, which the component has not"
+							);
+						};
+						field_mut.try_apply(value)?;
+					}
+					(false, None) => {
+						bevybail!(
+							"names a field of a component the entity lacks"
+						)
+					}
+				}
+			}
+			(target, value) => {
+				bevybail!("cannot write {value:?} at {target:?}")
+			}
+		}
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use core::time::Duration;
+
+	#[beet_core::test]
+	fn writes_a_field_by_its_def_id() {
+		let mut world = (MinimalPlugins, VectorPlugin).into_world();
+		world
+			.resource::<AppTypeRegistry>()
+			.write()
+			.register::<Transform>();
+		let leaf = world.spawn(Transform::default()).id();
+		let keys = TemplateEntityMap::from_pairs([(
+			EntityKey::parse("leaf").unwrap(),
+			leaf,
+		)]);
+		let scale = {
+			let registry = world.resource::<AppTypeRegistry>().read();
+			let transform = world
+				.resource::<DefIds>()
+				.of(&registry, core::any::TypeId::of::<Transform>())
+				.unwrap();
+			SceneAddress::of_component(transform)
+				.with_place([EntityKey::parse("leaf").unwrap()])
+				.with_field(FieldPath::new(["scale"]))
+		};
+		let mut timeline = Timeline::default();
+		timeline
+			.insert_base(
+				scale.clone(),
+				TimelineValue::Value(value!([0., 0., 0.])),
+			)
+			.push_change(
+				scale,
+				Segment::new(
+					value!([0., 0., 0.]).into(),
+					value!([1., 1., 1.]).into(),
+				),
+			)
+			.unwrap();
+		let sampler = {
+			let registry = world.resource::<AppTypeRegistry>().read();
+			TimelineSampler::new(
+				&timeline,
+				&registry,
+				world.resource::<DefIds>(),
+			)
+			.unwrap()
+		};
+		sampler
+			.apply(&mut world, &keys, Duration::from_millis(250))
+			.unwrap();
+		world
+			.get::<Transform>(leaf)
+			.unwrap()
+			.scale
+			.xpect_eq(Vec3::splat(0.25));
+	}
+
+	#[beet_core::test]
+	fn names_every_address_it_cannot_write() {
+		let mut world = (MinimalPlugins, VectorPlugin).into_world();
+		let mut timeline = Timeline::default();
+		for name in ["first", "second"] {
+			let address = SceneAddress::parse(
+				&format!("{name}/@fill"),
+				AddressRoot::Compiled,
+			)
+			.unwrap();
+			timeline
+				.insert_base(address, TimelineValue::Value(Value::str("red")));
+		}
+		let sampler = {
+			let registry = world.resource::<AppTypeRegistry>().read();
+			TimelineSampler::new(
+				&timeline,
+				&registry,
+				world.resource::<DefIds>(),
+			)
+			.unwrap()
+		};
+		sampler
+			.apply(&mut world, &TemplateEntityMap::default(), Duration::ZERO)
+			.unwrap_err()
+			.to_string()
+			.xpect_contains("`first/@fill`")
+			.xpect_contains("`second/@fill`");
+	}
+}

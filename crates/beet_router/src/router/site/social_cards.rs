@@ -671,12 +671,12 @@ impl CardSources {
 	}
 }
 
-/// The font a card is set in: its bytes for measuring and the family name an
-/// svg names it by.
+/// The font a card is set in: its bytes for measuring, the rasterizer
+/// setting text in it alone and the family name an svg names it by.
 #[cfg(feature = "site_images")]
 struct CardFont {
-	/// The face database the render resolves the family from.
-	fontdb: std::sync::Arc<resvg::usvg::fontdb::Database>,
+	/// Draws a card in this font alone.
+	rasterizer: SvgRasterizer,
 	/// The font file.
 	bytes: Vec<u8>,
 	/// The family the font file declares, ie `Inter Variable`.
@@ -687,21 +687,10 @@ struct CardFont {
 impl CardFont {
 	/// The font in `bytes`, refused when it holds no face `fontdb` reads.
 	fn new(bytes: Vec<u8>) -> Result<Self> {
-		let mut fontdb = resvg::usvg::fontdb::Database::new();
-		fontdb.load_font_data(bytes.clone());
-		let family = fontdb
-			.faces()
-			.next()
-			.and_then(|face| face.families.first())
-			.map(|(family, _)| family.clone())
-			.ok_or_else(|| {
-				bevyhow!(
-					"the social card font holds no face `fontdb` reads: a card \
-					 needs a TTF or OTF, never a woff"
-				)
-			})?;
+		let rasterizer = SvgRasterizer::default().with_font(bytes.clone())?;
+		let family = rasterizer.family().unwrap_or_default().to_string();
 		Self {
-			fontdb: fontdb.into(),
+			rasterizer,
 			bytes,
 			family,
 		}
@@ -1101,41 +1090,21 @@ impl Card {
 		palette: &CardPalette,
 		logo: Option<&[u8]>,
 	) -> Result<Vec<u8>> {
-		use resvg::tiny_skia;
-		use resvg::usvg;
 		let svg = self.svg(font, palette, logo.is_some());
-		let images = [
-			("logo", logo.map(<[u8]>::to_vec)),
-			("media", self.media.as_ref().map(|media| media.png.clone())),
-		]
-		.into_iter()
-		.filter_map(|(name, png)| Some((name, std::sync::Arc::new(png?))))
-		.collect::<Vec<_>>();
-		let options = usvg::Options {
-			fontdb: font.fontdb.clone(),
-			font_family: font.family.clone(),
-			image_href_resolver: usvg::ImageHrefResolver {
-				resolve_data: Box::new(|_, _, _| None),
-				resolve_string: Box::new(move |href, _| {
-					images
-						.iter()
-						.find(|(name, _)| *name == href)
-						.map(|(_, png)| usvg::ImageKind::PNG(png.clone()))
-				}),
-			},
-			..default()
-		};
-		let tree = usvg::Tree::from_str(&svg, &options)?;
-		let (width, height) =
-			(CardLayout::WIDTH as u32, CardLayout::HEIGHT as u32);
-		let mut pixmap = tiny_skia::Pixmap::new(width, height)
-			.ok_or_else(|| bevyhow!("no {width}x{height} pixmap"))?;
-		resvg::render(
-			&tree,
-			tiny_skia::Transform::default(),
-			&mut pixmap.as_mut(),
-		);
-		pixmap.encode_png()?.xok()
+		let mut rasterizer = font.rasterizer.clone();
+		if let Some(logo) = logo {
+			rasterizer = rasterizer.with_image("logo", logo.to_vec());
+		}
+		if let Some(media) = &self.media {
+			rasterizer = rasterizer.with_image("media", media.png.clone());
+		}
+		rasterizer
+			.parse(&svg)?
+			.render(RasterFrame::Fit(UVec2::new(
+				CardLayout::WIDTH as u32,
+				CardLayout::HEIGHT as u32,
+			)))?
+			.to_png()
 	}
 
 	/// The card as svg, its images named `logo` and `media`.
@@ -1270,7 +1239,8 @@ impl Card {
 	}
 }
 
-#[cfg(all(test, feature = "site_images"))]
+// every case's pages are markdown
+#[cfg(all(test, feature = "site_images", feature = "markdown"))]
 mod test {
 	use super::*;
 	use beet_scene::prelude::*;

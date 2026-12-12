@@ -1492,7 +1492,6 @@ dependencies = [
  "extend",
  "image",
  "imagesize",
- "resvg",
  "serde",
  "sha2 0.11.0",
  "skrifa 0.44.0",

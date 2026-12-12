@@ -514,10 +514,7 @@ pub(crate) async fn attach_raster(
 ) -> Result {
 	let loaded = match bytes {
 		Ok(bytes) => {
-			let decode = move || {
-				decode_image(bytes, id)
-					.ok_or_else(|| bevyhow!("not a decodable image"))
-			};
+			let decode = move || decode_image(bytes, id);
 			cfg_if! {
 				if #[cfg(target_arch = "wasm32")] {
 					decode()
@@ -579,13 +576,16 @@ pub(crate) fn render_image_errors(
 }
 
 /// The raster an element carries as kitty image `id`, decoded from `bytes`
-/// ([`to_png_bytes`]) and encoded for transmission ([`encode_png`]). `None`
-/// when the bytes are not a decodable image.
+/// ([`to_png_bytes`]) and encoded for transmission ([`encode_png`]).
+///
+/// # Errors
+/// Errors where the bytes are no decodable image, naming why.
 #[cfg(feature = "tui")]
-pub(crate) fn decode_image(bytes: Vec<u8>, id: u32) -> Option<KittyImage> {
+pub(crate) fn decode_image(bytes: Vec<u8>, id: u32) -> Result<KittyImage> {
 	let Png { bytes, scale } = to_png_bytes(bytes)?;
-	let (data, px) = encode_png(bytes)?;
-	Some(KittyImage {
+	let (data, px) =
+		encode_png(bytes).ok_or_else(|| bevyhow!("not a decodable png"))?;
+	Ok(KittyImage {
 		id,
 		data,
 		px,
@@ -603,12 +603,15 @@ pub(crate) struct Png {
 
 /// PNG bytes for an image: PNG input passes through; an SVG is rasterised to
 /// PNG ([`svg_to_png`], at its scale); any other format the `image` decoder
-/// understands (eg JPEG) is decoded to RGBA and re-encoded to PNG. `None`
-/// when the bytes are not a decodable image.
+/// understands (eg JPEG) is decoded to RGBA and re-encoded to PNG.
+///
+/// # Errors
+/// Errors where the bytes are no decodable image, or an svg the raster
+/// refuses, naming why.
 #[cfg(feature = "tui")]
-pub(crate) fn to_png_bytes(bytes: Vec<u8>) -> Option<Png> {
+pub(crate) fn to_png_bytes(bytes: Vec<u8>) -> Result<Png> {
 	if raster_ext::png_size(&bytes).is_some() {
-		return Some(Png { bytes, scale: 1 });
+		return Ok(Png { bytes, scale: 1 });
 	}
 	if is_svg(&bytes) {
 		return svg_to_png(&bytes).map(|bytes| Png {
@@ -616,15 +619,13 @@ pub(crate) fn to_png_bytes(bytes: Vec<u8>) -> Option<Png> {
 			scale: SVG_SCALE,
 		});
 	}
-	let image = image::load_from_memory(&bytes).ok()?;
+	let image = image::load_from_memory(&bytes)?;
 	let mut png = std::io::Cursor::new(Vec::new());
-	image
-		.write_to(&mut png, image::ImageFormat::Png)
-		.ok()
-		.map(|_| Png {
-			bytes: png.into_inner(),
-			scale: 1,
-		})
+	image.write_to(&mut png, image::ImageFormat::Png)?;
+	Ok(Png {
+		bytes: png.into_inner(),
+		scale: 1,
+	})
 }
 
 /// Whether `bytes` look like an SVG: valid-ish UTF-8 text whose first non-blank
@@ -639,105 +640,21 @@ fn is_svg(bytes: &[u8]) -> bool {
 	trimmed.starts_with('<') && text.contains("<svg")
 }
 
-/// System fonts for SVG `<text>`, loaded once. `load_system_fonts` walks the
-/// platform font directories, so the database is cached behind a `OnceLock`
-/// rather than rebuilt for every rasterised image. Each generic family is
-/// pointed at a face the system has ([`generic_family`]).
-#[cfg(feature = "tui")]
-fn svg_fontdb() -> std::sync::Arc<resvg::usvg::fontdb::Database> {
-	use std::sync::Arc;
-	use std::sync::OnceLock;
-	static FONTDB: OnceLock<Arc<resvg::usvg::fontdb::Database>> =
-		OnceLock::new();
-	FONTDB
-		.get_or_init(|| {
-			let mut db = resvg::usvg::fontdb::Database::new();
-			db.load_system_fonts();
-			if let Some(family) = generic_family(&db, &[
-				"Times New Roman",
-				"Liberation Serif",
-				"DejaVu Serif",
-				"Noto Serif",
-			]) {
-				db.set_serif_family(family);
-			}
-			if let Some(family) = generic_family(&db, &[
-				"Arial",
-				"Liberation Sans",
-				"DejaVu Sans",
-				"Noto Sans",
-			]) {
-				db.set_sans_serif_family(family);
-			}
-			if let Some(family) = generic_family(&db, &[
-				"Courier New",
-				"Liberation Mono",
-				"DejaVu Sans Mono",
-				"Noto Sans Mono",
-			]) {
-				db.set_monospace_family(family);
-			}
-			Arc::new(db)
-		})
-		.clone()
-}
-
-/// The first of `candidates` the database holds, else any family it holds.
-/// fontdb's generic families name Microsoft fonts a linux system often
-/// lacks, and usvg drops a `<text>` whose family, unnamed or generic, has
-/// no face: unstyled svg text falls back to serif, ie Times New Roman.
-#[cfg(feature = "tui")]
-fn generic_family(
-	db: &resvg::usvg::fontdb::Database,
-	candidates: &[&str],
-) -> Option<String> {
-	let families = || {
-		db.faces()
-			.flat_map(|face| face.families.iter().map(|(name, _)| name))
-	};
-	candidates
-		.iter()
-		.find(|candidate| families().any(|name| name == *candidate))
-		.map(|candidate| candidate.to_string())
-		.or_else(|| families().next().cloned())
-}
-
 /// Raster pixels per css pixel an svg rasterises at ([`svg_to_png`]).
 #[cfg(feature = "tui")]
 const SVG_SCALE: u32 = 2;
 
-/// Rasterise an SVG to PNG bytes, or `None` when the bytes do not parse as an
-/// SVG. Rendered at [`SVG_SCALE`] and left for the terminal to downscale into
-/// the picture's css-sized box ([`KittyImage::scale`]), so text and thin
-/// strokes stay crisp; the target is clamped so a pathological `viewBox`
-/// cannot allocate an unbounded pixmap. The figure's own colors are honored
-/// verbatim — a deck SVG authored in the site palette therefore rasterises
-/// on-theme (the palette lives in the SVG, the single surface a re-theme would
-/// touch).
+/// Rasterise an SVG to PNG bytes in the system's fonts ([`SvgRasterizer`]),
+/// at [`SVG_SCALE`] and left for the terminal to downscale into the
+/// picture's css-sized box ([`KittyImage::scale`]), so text and thin strokes
+/// stay crisp. The figure's own colors are honored verbatim, so a deck svg
+/// authored in the site palette rasterises on-theme.
 #[cfg(feature = "tui")]
-fn svg_to_png(bytes: &[u8]) -> Option<Vec<u8>> {
-	use resvg::tiny_skia;
-	use resvg::usvg;
-
-	let options = usvg::Options {
-		fontdb: svg_fontdb(),
-		..Default::default()
-	};
-	let tree = usvg::Tree::from_data(bytes, &options).ok()?;
-
-	const SCALE: f32 = SVG_SCALE as f32;
-	const MAX_PX: u32 = 4096;
-	let size = tree.size();
-	let width = ((size.width() * SCALE).ceil() as u32).clamp(1, MAX_PX);
-	let height = ((size.height() * SCALE).ceil() as u32).clamp(1, MAX_PX);
-
-	let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
-	resvg::render(
-		&tree,
-		tiny_skia::Transform::from_scale(SCALE, SCALE),
-		&mut pixmap.as_mut(),
-	);
-	pixmap.encode_png().ok()
+fn svg_to_png(bytes: &[u8]) -> Result<Vec<u8>> {
+	SvgRasterizer::system()
+		.parse(core::str::from_utf8(bytes)?)?
+		.render(RasterFrame::Scale(SVG_SCALE as f32))?
+		.to_png()
 }
 
 /// Background fetch for an image `src` over HTTP, attached through
@@ -1574,32 +1491,6 @@ mod test {
 		image
 			.cell_size(CellBounds::new(80, 24))
 			.xpect_eq(UVec2::new(10, 3));
-	}
-
-	/// Text naming no family, or a generic one, paints in whichever face the
-	/// system has, rather than vanishing where Times New Roman or Arial is
-	/// missing. Inert on a system with no fonts at all.
-	#[cfg(all(feature = "tui", not(target_arch = "wasm32")))]
-	#[beet_core::test]
-	fn paints_text_in_a_present_face() {
-		if svg_fontdb().len() == 0 {
-			return;
-		}
-		let painted = |family: &str| {
-			let svg = format!(
-				r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"><text x="0" y="16" font-size="16"{family}>beet</text></svg>"#
-			);
-			let png = svg_to_png(svg.as_bytes()).unwrap();
-			image::load_from_memory(&png)
-				.unwrap()
-				.to_rgba8()
-				.pixels()
-				.any(|pixel| pixel.0[3] > 0)
-		};
-		painted("").xpect_true();
-		painted(r#" font-family="serif""#).xpect_true();
-		painted(r#" font-family="sans-serif""#).xpect_true();
-		painted(r#" font-family="monospace""#).xpect_true();
 	}
 
 	/// Dev aid (no assertions): with `BEET_SVG_DUMP_OUT` set, rasterise the file

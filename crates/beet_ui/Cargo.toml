@@ -74,7 +74,11 @@ template = ["std", "rsx", "style"]
 style = ["json", "dep:material-colors", "beet_core/bevy_color", "beet_core/bevy_curve", "dep:heck", "dep:bitflags"]
 serde = ["dep:serde"]
 
-tui = ["style", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:resvg", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
+# Pictures drawn to pixels (`SvgRasterizer`), the one raster path of the
+# terminal, the social cards, the icon set and a still, with the metrics two
+# rasters of one scene are compared by.
+raster = ["std", "style", "dep:resvg"]
+tui = ["style", "raster", "keyboard", "dep:vte", "dep:libc", "dep:base64", "dep:image", "dep:blocking", "beet_core/ctrlc", "beet_core/crossterm", "beet_core/bevy_mouse", "beet_core/bevy_window"]
 
 json = ["serde", "beet_core/json", "beet_net/json", "beet_scene?/json"]
 postcard = ["serde", "beet_core/postcard"]
@@ -149,11 +153,9 @@ base64 = { workspace = true, optional = true }
 # terminal raster decoding: a non-PNG `<img>` (eg a `.jpg`) is decoded and
 # re-encoded to PNG for the kitty `f=100` transmit. PNG + common web formats only.
 image = { workspace = true, optional = true, features = ["png", "jpeg", "gif", "webp"] }
-# terminal SVG rasterisation: an `<img src=*.svg>` is rendered to an RGBA pixmap
-# (resvg bundles usvg + tiny-skia) and PNG-encoded for the kitty `f=100`
-# transmit, so a vector figure draws in the terminal like any other raster. The
-# default features include text layout + system fonts, which the deck's labelled
-# diagrams need.
+# svg rasterisation (`raster`): resvg bundles usvg and tiny-skia, its default
+# features the text layout and system fonts the terminal's labelled diagrams
+# need.
 resvg = { workspace = true, optional = true }
 # decode/rasterise off the world thread: beet runs bevy single-threaded, so an
 # inline `image::load_from_memory` + `resvg::render` freezes every connection

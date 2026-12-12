@@ -581,7 +581,7 @@ pub(crate) enum IconSource {
 	/// A raster, resized down.
 	Raster(image::RgbaImage),
 	/// A vector, rasterised at each size.
-	Svg(resvg::usvg::Tree),
+	Svg(SvgPicture),
 }
 
 #[cfg(feature = "site_images")]
@@ -611,8 +611,10 @@ impl IconSource {
 	}
 
 	fn decode_svg(bytes: &[u8]) -> Result<Self> {
-		let options = resvg::usvg::Options::default();
-		Self::Svg(resvg::usvg::Tree::from_data(bytes, &options)?).xok()
+		SvgRasterizer::default()
+			.parse(core::str::from_utf8(bytes)?)?
+			.xmap(Self::Svg)
+			.xok()
 	}
 
 	/// The source fit centered in a `size` square, transparent around a source
@@ -639,36 +641,10 @@ impl IconSource {
 				);
 				canvas.xok()
 			}
-			Self::Svg(tree) => {
-				use resvg::tiny_skia;
-				let tree_size = tree.size();
-				let scale =
-					size as f32 / tree_size.width().max(tree_size.height());
-				let mut pixmap = tiny_skia::Pixmap::new(size, size)
-					.ok_or_else(|| bevyhow!("no {size}x{size} pixmap"))?;
-				resvg::render(
-					tree,
-					tiny_skia::Transform::from_scale(scale, scale)
-						.post_translate(
-							(size as f32 - tree_size.width() * scale) / 2.,
-							(size as f32 - tree_size.height() * scale) / 2.,
-						),
-					&mut pixmap.as_mut(),
-				);
-				// tiny-skia holds premultiplied alpha, an image straight alpha
-				let pixels = pixmap
-					.pixels()
-					.iter()
-					.flat_map(|pixel| {
-						let color = pixel.demultiply();
-						[
-							color.red(),
-							color.green(),
-							color.blue(),
-							color.alpha(),
-						]
-					})
-					.collect();
+			Self::Svg(picture) => {
+				let pixels = picture
+					.render(RasterFrame::Fit(UVec2::splat(size)))?
+					.to_rgba();
 				image::RgbaImage::from_raw(size, size, pixels)
 					.ok_or_else(|| bevyhow!("a {size}x{size} raster"))
 			}
