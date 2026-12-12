@@ -1,4 +1,8 @@
-//! The `<Rule>` markup tag: a named style [`Rule`] declared at runtime.
+//! The `<Rule>` markup tag, a named style [`Rule`] declared at runtime, and
+//! the reader of `<StyleToken>`
+//! ([`StyleToken`](crate::style::material::StyleToken)), which shares its
+//! selectors, its gates and its lifecycle, an owned rule in its nearest
+//! scope's [`RuleSet`].
 //!
 //! `<Rule>` is the no-code analogue of a typed `Rule` registered in Rust. A site
 //! declares its named rules in markup (eg a `styles.bsx` it includes) and they
@@ -22,14 +26,17 @@
 //! [`PropResolver::name_map`] and whose value is the BSX
 //! enum form (`Flex`, `Rem(1.0)`), parsed identically to the typed
 //! `Rule::with_value`. A `"$token:Name"` value is a token-to-token binding
-//! (`Rule::with_token`) to a color role, a typography ref or a shape
-//! ([`DesignTokens`]), the markup form of `color_scheme_rules`.
+//! (`Rule::with_token`) to a color role, a typography ref, a shape, a
+//! palette tone or a token a document declares ([`DesignTokens`]), the
+//! markup form of `color_scheme_rules`.
 use crate::prelude::*;
 use crate::style::PropResolver;
-use crate::style::material::DesignTokens;
+use crate::style::material::StyleToken;
+use crate::style::material::StyleTokenValue;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
 use bevy::ecs::lifecycle::HookContext;
+use bevy::reflect::TypeRegistry;
 use bevy::ecs::world::DeferredWorld;
 
 /// A style rule declared by a markup `<Rule>` element and owned by that entity:
@@ -56,53 +63,83 @@ impl FromElement for DeclaredRule {
 impl DeclaredRule {
 	fn on_insert() -> impl FnOnce(DeferredWorld, HookContext) {
 		|mut world, cx| {
-			let Some(rule) = world
+			if let Some(rule) = world
 				.get::<DeclaredRule>(cx.entity)
 				.map(|rule| rule.0.clone())
-			else {
-				return;
-			};
-			// the rule must land synchronously: a `<Stylesheet/>` baked later in the
-			// same build reads the rule set before any command flush.
-			// It lands in the nearest scope's rule set, so a package's rules
-			// style its own subtree alone.
-			match RuleSet::scope_mut(&mut world, cx.entity) {
-				Some(mut rules) => rules.replace_owned(cx.entity, rule),
-				None => world.commands().queue(move |world: &mut World| {
-					world
-						.global_mut()
-						.get_or_init::<RuleSet>()
-						.replace_owned(cx.entity, rule);
-				}),
+			{
+				RuleSet::declare_owned(&mut world, cx.entity, rule);
 			}
 		}
 	}
 
 	fn on_discard() -> impl FnOnce(DeferredWorld, HookContext) {
-		|mut world, cx| {
-			// wherever it landed: the walk that found its scope may already
-			// be torn down. A replacement declared it again as it was
-			// inserted, so only a rule no longer declared goes.
-			world.commands().queue(move |world: &mut World| {
-				if world.get::<Self>(cx.entity).is_none() {
-					RuleSet::remove_owned_anywhere(world, cx.entity);
-				}
-			});
+		|mut world, cx| RuleSet::discard_owned::<Self>(&mut world, cx.entity)
+	}
+}
+
+/// `<StyleToken name value type/>` and `<Rule>`'s selector attributes,
+/// selecting every element with none. Its literal is held in its serde
+/// shape, typed as the token is inserted, where the type registry is in
+/// reach.
+impl FromElement for StyleToken {
+	fn from_element(el: &BsxElement) -> Result<Self> {
+		const CONTEXT: &str = "<StyleToken>";
+		if !el.children.is_empty() {
+			bevybail!("`{CONTEXT}` declares a design token and cannot have children");
 		}
+		if let Some(attr) = el.plain_attributes().find(|attr| {
+			!is_selector_attr(&attr.key)
+				&& !matches!(attr.key.as_str(), "name" | "value" | "type")
+		}) {
+			bevybail!(
+				"`{CONTEXT}` takes `name`, `value`, `type`, `class`, `tag`, `state`, `media` and `scheme`, not `{}`",
+				attr.key
+			);
+		}
+		let required = |key: &str| {
+			attr(el, key).ok_or_else(|| bevyhow!("`{CONTEXT}` needs `{key}`"))
+		};
+		let name = string_value(CONTEXT, required("name")?, "name")?;
+		let value = required("value")?;
+		let value = match token_binding(value) {
+			Some(target) => StyleTokenValue::Alias(target.into()),
+			None => attr_literal(CONTEXT, "value", value)?
+				.xmap(|literal| {
+					LiteralValues::new(&TypeRegistry::empty(), &DefIds::default())
+						.literal_to_held(&literal)
+				})
+				.xmap(StyleTokenValue::Literal),
+		};
+		let mut token = StyleToken::new(name, value)
+			.with_selector(parse_selector(CONTEXT, el)?.unwrap_or(Selector::Any));
+		if let Some(r#type) = attr(el, "type") {
+			token = token.with_type(type_name(CONTEXT, r#type)?);
+		}
+		if let Some(media) = parse_media(CONTEXT, el)? {
+			token = token.with_media(media);
+		}
+		if let Some(scheme) = parse_scheme(CONTEXT, el)? {
+			token = token.with_scheme(scheme);
+		}
+		token.xok()
 	}
 }
 
 /// Build a [`Rule`] from a `<Rule>` element's attributes: the selector from
 /// `class`/`tag`/`state`/`media`, one declaration per remaining attribute.
 fn parse_rule(el: &BsxElement) -> Result<Rule> {
+	const CONTEXT: &str = "<Rule>";
 	if !el.children.is_empty() {
-		bevybail!("`<Rule>` declares a style rule and cannot have children");
+		bevybail!("`{CONTEXT}` declares a style rule and cannot have children");
 	}
-	let mut rule = Rule::new().with_selector(parse_selector(el)?);
-	if let Some(media) = parse_media(el)? {
+	let selector = parse_selector(CONTEXT, el)?.ok_or_else(|| {
+		bevyhow!("`{CONTEXT}` needs a selector, ie `class=`, `tag=`, or `state=`")
+	})?;
+	let mut rule = Rule::new().with_selector(selector);
+	if let Some(media) = parse_media(CONTEXT, el)? {
 		rule = rule.with_media(media);
 	}
-	if let Some(scheme) = parse_scheme(el)? {
+	if let Some(scheme) = parse_scheme(CONTEXT, el)? {
 		rule = rule.with_scheme(scheme);
 	}
 	let declarations = el
@@ -147,11 +184,9 @@ pub(crate) fn parse_declarations<'a>(
 				bevyhow!("`{context}`: `{key}` is not a known style property")
 			})?;
 			let value = match token_binding(value) {
-				Some(name) => DesignTokens::bind(name)
-					.map_err(|err| {
-						bevyhow!("`{context}`: `$token:{name}`: {err}")
-					})?
-					.xmap(|token| resolver.bind(token))?,
+				Some(name) => resolver.bind(name).map_err(|err| {
+					bevyhow!("`{context}`: `{key}=\"$token:{name}\"`: {err}")
+				})?,
 				None => resolver.parse(&attr_literal(context, key, value)?)?,
 			};
 			(resolver.token.clone(), value).xok()
@@ -165,34 +200,34 @@ fn is_selector_attr(key: &str) -> bool {
 	matches!(key, "class" | "tag" | "state" | "media" | "scheme")
 }
 
-/// Build the rule's [`Selector`] from `class`/`tag`/`state`. Multiple of these
-/// compound into an [`Selector::AllOf`] (eg `class="color-box" + class child`),
-/// and a `class=["a", "b"]` list is itself an `AllOf` of class selectors.
-fn parse_selector(el: &BsxElement) -> Result<Selector> {
+/// The [`Selector`] `class`/`tag`/`state` name, `None` where none is
+/// given. Multiple of these compound into an [`Selector::AllOf`] (eg
+/// `class="color-box" + class child`), and a `class=["a", "b"]` list is
+/// itself an `AllOf` of class selectors. `context` names the tag for error
+/// messages, ie `<Rule>`.
+fn parse_selector(context: &str, el: &BsxElement) -> Result<Option<Selector>> {
 	let mut parts = Vec::new();
 	if let Some(value) = attr(el, "class") {
-		parts.extend(class_selectors(value)?);
+		parts.extend(class_selectors(context, value)?);
 	}
 	if let Some(value) = attr(el, "tag") {
-		parts.push(Selector::tag(string_value(value, "tag")?));
+		parts.push(Selector::tag(string_value(context, value, "tag")?));
 	}
 	if let Some(value) = attr(el, "state") {
 		parts.push(Selector::state(parse_state(&string_value(
-			value, "state",
+			context, value, "state",
 		)?)?));
 	}
 	match parts.len() {
-		0 => bevybail!(
-			"`<Rule>` needs a selector, ie `class=`, `tag=`, or `state=`"
-		),
-		1 => Ok(parts.remove(0)),
-		_ => Ok(Selector::AllOf(parts)),
+		0 => Ok(None),
+		1 => Ok(Some(parts.remove(0))),
+		_ => Ok(Some(Selector::AllOf(parts))),
 	}
 }
 
 /// The class selectors named by a `class` attribute: a single class, or every
 /// class of a `["a", "b"]` list.
-fn class_selectors(value: &AttrValue) -> Result<Vec<Selector>> {
+fn class_selectors(context: &str, value: &AttrValue) -> Result<Vec<Selector>> {
 	match value {
 		AttrValue::Str(class) => {
 			Ok(vec![Selector::class(ClassName::string(class.as_str()))])
@@ -206,11 +241,11 @@ fn class_selectors(value: &AttrValue) -> Result<Vec<Selector>> {
 				DataLiteral::Scalar(Value::Str(class)) => {
 					Ok(Selector::class(ClassName::string(class.as_str())))
 				}
-				_ => bevybail!("`<Rule>` `class` list items must be strings"),
+				_ => bevybail!("`{context}` `class` list items must be strings"),
 			})
 			.collect(),
 		_ => {
-			bevybail!("`<Rule>` `class` must be a string or a list of strings")
+			bevybail!("`{context}` `class` must be a string or a list of strings")
 		}
 	}
 }
@@ -232,11 +267,11 @@ fn parse_state(state: &str) -> Result<ElementState> {
 /// Parse the optional `media` attribute to a [`MediaQuery`] gate: one of the
 /// keyword queries, or a width gate like `max-width: 1024px` (evaluated by the
 /// browser via CSS and by the charcell cascade against its surface).
-fn parse_media(el: &BsxElement) -> Result<Option<MediaQuery>> {
+fn parse_media(context: &str, el: &BsxElement) -> Result<Option<MediaQuery>> {
 	let Some(value) = attr(el, "media") else {
 		return Ok(None);
 	};
-	let media = string_value(value, "media")?;
+	let media = string_value(context, value, "media")?;
 	match media.as_str() {
 		"terminal" => Ok(Some(MediaQuery::Terminal)),
 		"screen" => Ok(Some(MediaQuery::Screen)),
@@ -245,22 +280,22 @@ fn parse_media(el: &BsxElement) -> Result<Option<MediaQuery>> {
 		other => match parse_max_width(other) {
 			Some(media) => Ok(Some(media)),
 			None => bevybail!(
-				"`<Rule>` `media=\"{other}\"` is not a known media query (terminal/screen/print/reduced-motion, or `max-width: 1024px`)"
+				"`{context}` `media=\"{other}\"` is not a known media query (terminal/screen/print/reduced-motion, or `max-width: 1024px`)"
 			),
 		},
 	}
 }
 
 /// Parse the `scheme` gate, `light` or `dark` ([`Rule::scheme`]).
-fn parse_scheme(el: &BsxElement) -> Result<Option<ColorScheme>> {
+fn parse_scheme(context: &str, el: &BsxElement) -> Result<Option<ColorScheme>> {
 	let Some(value) = attr(el, "scheme") else {
 		return Ok(None);
 	};
-	let scheme = string_value(value, "scheme")?;
+	let scheme = string_value(context, value, "scheme")?;
 	match ColorScheme::parse(&scheme) {
 		Some(scheme) => Ok(Some(scheme)),
 		None => bevybail!(
-			"`<Rule>` `scheme=\"{scheme}\"` is not a color scheme (light/dark)"
+			"`{context}` `scheme=\"{scheme}\"` is not a color scheme (light/dark)"
 		),
 	}
 }
@@ -321,13 +356,26 @@ fn attr<'a>(el: &'a BsxElement, key: &str) -> Option<&'a AttrValue> {
 }
 
 /// The string value of an attribute expected to be a plain string.
-fn string_value(value: &AttrValue, key: &str) -> Result<SmolStr> {
+fn string_value(context: &str, value: &AttrValue, key: &str) -> Result<SmolStr> {
 	match value {
 		AttrValue::Str(string) => Ok(string.into()),
 		AttrValue::Expr(ValueExpr::Literal(DataLiteral::Scalar(
 			Value::Str(string),
 		))) => Ok(string.clone()),
-		_ => bevybail!("`<Rule>` `{key}` must be a string"),
+		_ => bevybail!("`{context}` `{key}` must be a string"),
+	}
+}
+
+/// The type a `type` attribute names, a string or a bare name, ie
+/// `type=Length`.
+fn type_name(context: &str, value: &AttrValue) -> Result<SmolStr> {
+	match value {
+		AttrValue::Expr(ValueExpr::Literal(DataLiteral::Enum(named)))
+			if matches!(named.fields, NamedFields::Unit) =>
+		{
+			Ok(named.name.clone())
+		}
+		value => string_value(context, value, "type"),
 	}
 }
 

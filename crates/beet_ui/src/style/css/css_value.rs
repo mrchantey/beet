@@ -58,6 +58,31 @@ impl CssValue {
 }
 
 impl CssValue {
+	/// Each variable this value reads, by the name it is written with: a
+	/// token's by its full name, a hand written `var(..)` in an expression,
+	/// ie a [`Paint::Variable`], by the name written.
+	pub fn read_variables(&self, read: &mut HashSet<CssVariable>) {
+		match self {
+			CssValue::Variable(var) => {
+				read.insert(var.clone());
+			}
+			CssValue::Expression(expr) => {
+				read.extend(expr.split("var(").skip(1).filter_map(|rest| {
+					rest.trim_start()
+						.split([',', ')', ' '])
+						.next()?
+						.strip_prefix("--")
+						.map(CssVariable::new)
+				}));
+			}
+			CssValue::Concat(values) => {
+				for value in values {
+					value.read_variables(read);
+				}
+			}
+		}
+	}
+
 	/// The value as a sheet writes it, each variable by the name `names`
 	/// gives its full name ([`CssBuilder::variable_names`]), else by its full
 	/// name.

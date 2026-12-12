@@ -15,13 +15,19 @@ use crate::style::CssVariable;
 use crate::style::material::themes;
 use crate::style::material::themes::MaterialColorExt;
 use crate::style::material::tones;
+use crate::style::AsCssRule;
+use crate::style::CssRule;
+use crate::style::CssTokenMap;
 use beet_core::prelude::*;
+use bevy::platform::sync::LazyLock;
+use heck::ToLowerCamelCase;
+use heck::ToUpperCamelCase;
 use material_colors::palette::CorePalette;
 use material_colors::palette::TonalPalette;
 use serde::Serialize;
 
 /// One Material palette a [`Theme`] key seeds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Reflect)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThemePalette {
 	/// Seeded by [`Theme::primary`].
 	Primary,
@@ -62,6 +68,10 @@ impl ThemePalette {
 			.into_iter()
 			.find(|palette| palette.name().replace('_', "-") == name.replace('_', "-"))
 	}
+
+	/// The palette's name in a tone token's name, ie `NeutralLight` of
+	/// `$token:NeutralLight8`.
+	pub fn token_name(&self) -> String { self.name().to_upper_camel_case() }
 
 	/// Every palette, in the order a [`Theme`] declares its keys.
 	pub const ALL: [Self; 7] = [
@@ -226,30 +236,109 @@ impl ThemeTones {
 		};
 		let role = role.into();
 		match roles.get(&role)? {
-			Some(TokenValue::Token(tone)) => Rule::new()
-				.with_extend(self.declarations())
-				.get_typed::<Color>(tone),
+			Some(TokenValue::Token(tone)) => Self::tone_of(tone.key())
+				.map(|(palette, tone)| self.tone(palette, tone))
+				.ok_or_else(|| bevyhow!("`{tone}` is no palette tone")),
 			Some(TokenValue::Value(value)) => value.into_typed::<Color>(),
 			None => bevybail!("`{role}` is not a color role of the scheme"),
 		}
 	}
 
-	/// The `:root` tone declarations: every token of [`Self::tokens`] at its
-	/// palette's tone.
+	/// The `:root` tone declarations: every tone of every palette
+	/// ([`Self::tokens`]), so the terminal and a raster resolve any, while a
+	/// web sheet declares those it reads ([`Self::token_map`]).
 	pub(crate) fn declarations(&self) -> Vec<(TokenKey, TokenValue)> {
 		Self::tokens()
-			.into_iter()
-			.fold(Rule::new(), |rule, (palette, tone, token)| {
-				rule.with_value_untyped(token, self.tone(palette, tone))
-					.expect("a color serializes")
+			.iter()
+			.map(|(palette, tone, token)| {
+				(
+					token.key().clone(),
+					TypedValue::new(self.tone(*palette, *tone))
+						.expect("a color serializes")
+						.into(),
+				)
 			})
-			.into_iter()
 			.collect()
 	}
 
-	/// Every tone token the cascade declares, with the palette and tone it
-	/// holds.
-	pub fn tokens() -> Vec<(ThemePalette, u8, Token)> {
+	/// The token of `palette` at `tone`, named `Primary24` and keyed
+	/// `org.beet.ui#primary24` as the consts of [`tones`] are, so
+	/// `Self::token(ThemePalette::Primary, 40)` is [`tones::Primary40`].
+	///
+	/// # Panics
+	/// Panics for a tone past 100.
+	pub fn token(palette: ThemePalette, tone: u8) -> Token {
+		assert!(tone <= 100, "tone {tone} is past 100");
+		// `tokens` holds each palette's 101 tones in `ThemePalette::ALL` order
+		let palette = ThemePalette::ALL
+			.iter()
+			.position(|held| *held == palette)
+			.expect("every palette is in `ALL`");
+		Self::tokens()[palette * 101 + tone as usize].2.clone()
+	}
+
+	/// Every tone 0 to 100 of each palette, with its palette, tone and token,
+	/// built once.
+	pub fn tokens() -> &'static [(ThemePalette, u8, Token)] {
+		static TOKENS: LazyLock<Vec<(ThemePalette, u8, Token)>> = LazyLock::new(|| {
+			// the lexicon the consts of `tones` are keyed under
+			let lexicon = DefId::of::<tones::Primary0>().lexicon();
+			ThemePalette::ALL
+				.into_iter()
+				.flat_map(|palette| (0..=100).map(move |tone| (palette, tone)))
+				.map(|(palette, tone)| {
+					let name = format!("{}{tone}", palette.name().to_lower_camel_case());
+					let key = lexicon.def(&name).expect("a tone names a def");
+					(palette, tone, Token::new(TokenKey::new(key), ValueSchema::type_ref::<Color>()))
+				})
+				.collect()
+		});
+		&TOKENS
+	}
+
+	/// The tone token `name` names, ie `Primary24` or `NeutralLight8`, `None`
+	/// for a name naming no palette and tone.
+	///
+	/// # Errors
+	/// Errors for a palette's tone past 100, ie `Primary101`.
+	pub fn parse_token(name: &str) -> Option<Result<Token>> {
+		let (palette, tone) = ThemePalette::ALL.into_iter().find_map(|palette| {
+			name.strip_prefix(&palette.token_name())
+				.filter(|tone| !tone.is_empty() && tone.chars().all(|ch| ch.is_ascii_digit()))
+				.map(|tone| (palette, tone))
+		})?;
+		match tone.parse::<u8>().ok().filter(|tone| *tone <= 100) {
+			Some(tone) => Self::token(palette, tone).xok(),
+			None => Err(bevyhow!(
+				"`{name}` names tone {tone} of {}: a palette's tones are 0 to 100",
+				palette.name()
+			)),
+		}
+		.xsome()
+	}
+
+	/// The palette and tone the token keyed `key` holds, `None` for a key of
+	/// no tone.
+	pub fn tone_of(key: &TokenKey) -> Option<(ThemePalette, u8)> {
+		static BY_KEY: LazyLock<HashMap<TokenKey, (ThemePalette, u8)>> = LazyLock::new(|| {
+			ThemeTones::tokens()
+				.iter()
+				.map(|(palette, tone, token)| (token.key().clone(), (*palette, *tone)))
+				.collect()
+		});
+		BY_KEY.get(key).copied()
+	}
+
+	/// The name the tone token keyed `key` is bound by, ie `Primary24`,
+	/// `None` for a key of no tone.
+	pub fn name_of(key: &TokenKey) -> Option<String> {
+		Self::tone_of(key).map(|(palette, tone)| format!("{}{tone}", palette.token_name()))
+	}
+
+	/// The tones a web sheet always declares, the consts of [`tones`], with
+	/// the palette and tone each holds: a palette's every tenth tone with 95
+	/// and 99, and the neutrals' 8 and 94 the surfaces read.
+	pub fn fixed_tokens() -> Vec<(ThemePalette, u8, Token)> {
 		use ThemePalette::*;
 		macro_rules! ramp {
 			($($palette:ident: $($token:ident = $tone:literal),+;)+) => {
@@ -266,6 +355,40 @@ impl ThemeTones {
 			Error: Error0 = 0, Error10 = 10, Error20 = 20, Error30 = 30, Error40 = 40, Error50 = 50, Error60 = 60, Error70 = 70, Error80 = 80, Error90 = 90, Error95 = 95, Error99 = 99, Error100 = 100;
 		}
 	}
+
+	/// The css of every tone: each its field's variable
+	/// ([`Self::variable`]), the [fixed](Self::fixed_tokens) ones declared in
+	/// every sheet and every other only where the sheet reads it.
+	pub(crate) fn token_map() -> CssTokenMap {
+		let fixed = Self::fixed_tokens()
+			.into_iter()
+			.map(|(_, _, token)| token.key().clone())
+			.collect::<HashSet<_>>();
+		Self::tokens()
+			.iter()
+			.fold(CssTokenMap::default(), |map, (palette, tone, token)| {
+				map.insert_keyed(token.key().clone(), ToneCss {
+					key: token.key().clone(),
+					variable: Self::variable(*palette, *tone),
+					on_demand: !fixed.contains(token.key()),
+				})
+			})
+	}
+}
+
+/// The css of one palette tone, its field's variable.
+struct ToneCss {
+	key: TokenKey,
+	variable: CssVariable,
+	on_demand: bool,
+}
+
+impl AsCssRule for ToneCss {
+	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule> {
+		CssRule::from_key_value::<Color>(&self.key, value)
+	}
+	fn fixed_name(&self) -> Option<CssVariable> { Some(self.variable.clone()) }
+	fn on_demand(&self) -> bool { self.on_demand }
 }
 
 impl Serialize for ThemeTones {
@@ -286,8 +409,8 @@ mod test {
 	use crate::style::*;
 	use beet_core::prelude::*;
 
-	/// The name each tone token takes in the global sheet of `world` that
-	/// `format` bakes, in [`ThemeTones::tokens`] order.
+	/// The name each fixed tone takes in the global sheet of `world` that
+	/// `format` bakes, in [`ThemeTones::fixed_tokens`] order.
 	fn tone_names(world: &mut World, format: FormatVariables) -> Vec<String> {
 		let names = world
 			.with_state::<StyleQuery, _>(|query| {
@@ -297,7 +420,7 @@ mod test {
 				)
 			})
 			.unwrap();
-		ThemeTones::tokens()
+		ThemeTones::fixed_tokens()
 			.into_iter()
 			.map(|(_, _, token)| {
 				names[&CssVariable::from_token_key(token.key())].to_string()
@@ -320,7 +443,7 @@ mod test {
 				ReflectLexiconDef::def_of(&registry, core::any::TypeId::of::<ThemeTones>())
 			})
 			.unwrap();
-		ThemeTones::tokens()
+		ThemeTones::fixed_tokens()
 			.into_iter()
 			.map(|(palette, tone, _)| {
 				format!("--{}-{}-{tone}", nsid.as_str().replace(['.', '#'], "-"), palette.name())

@@ -19,7 +19,9 @@ use crate::style::properties::FontSize;
 use crate::style::properties::ShapeProps;
 use beet_core::prelude::*;
 use beet_scene::prelude::*;
+use crate::style::material::DesignTokens;
 use bevy::reflect::FromReflect;
+use bevy::reflect::GetTypeRegistration;
 use bevy::reflect::TypeRegistry;
 use bevy::reflect::Typed;
 
@@ -33,8 +35,14 @@ pub struct PropResolver {
 	pub token: Token,
 	/// Parse a literal value into the token's typed [`TokenValue`].
 	parse: fn(&DataLiteral) -> Result<TokenValue>,
-	/// Bind the property to a design token, `$token:Name`.
+	/// The schema a design token bound to the property holds: the
+	/// property's own, or for a [`Paint`] a color's.
+	binds: ValueSchema,
+	/// The property's value of a bound design token.
 	bind: fn(Token) -> Result<TokenValue>,
+	/// Registers the property's value type, so a `<StyleToken type=..>`
+	/// names it.
+	register: fn(&mut TypeRegistry),
 }
 
 impl PropResolver {
@@ -43,11 +51,27 @@ impl PropResolver {
 		(self.parse)(literal)
 	}
 
-	/// This property bound to the design token `token`: the token itself,
-	/// or for a [`Paint`] the paint of it, since a paint holds any color
-	/// token as one of its values.
-	pub fn bind(&self, token: Token) -> Result<TokenValue> {
-		(self.bind)(token)
+	/// The schema a design token bound to this property holds.
+	pub fn binds(&self) -> &ValueSchema { &self.binds }
+
+	/// This property bound to the design token `name` binds
+	/// ([`DesignTokens::bind`]): the token itself, or for a [`Paint`] the
+	/// paint of it, since a paint holds any color token as one of its
+	/// values.
+	///
+	/// # Errors
+	/// Errors where `name` binds no token, or one Rust names holding another
+	/// schema than [`Self::binds`].
+	pub fn bind(&self, name: &str) -> Result<TokenValue> {
+		DesignTokens::bind(name, &self.binds).and_then(self.bind)
+	}
+
+	/// Registers the value type of every property [`Self::name_map`] names,
+	/// so `type=Length` names a reflected type.
+	pub fn register_types(registry: &mut TypeRegistry) {
+		for resolver in Self::name_map().values() {
+			(resolver.register)(registry);
+		}
 	}
 }
 
@@ -57,12 +81,14 @@ impl PropResolver {
 fn prop<T>() -> PropResolver
 where
 	T: 'static + TypedToken + Into<Token> + Default,
-	T::Value: FromReflect + Typed + Serialize,
+	T::Value: FromReflect + Typed + Serialize + GetTypeRegistration,
 {
 	PropResolver {
 		token: T::default().into(),
 		parse: parse_value::<T::Value>,
+		binds: ValueSchema::type_ref::<T::Value>(),
 		bind: |token| TokenValue::Token(token).xok(),
+		register: |registry| registry.register::<T::Value>(),
 	}
 }
 
@@ -73,6 +99,7 @@ where
 	T: 'static + TypedToken<Value = Paint> + Into<Token> + Default,
 {
 	PropResolver {
+		binds: ValueSchema::type_ref::<Color>(),
 		bind: |token| TokenValue::value(Paint::Token(token)),
 		..prop::<T>()
 	}

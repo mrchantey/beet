@@ -44,6 +44,14 @@ impl CssRule {
 		self.declarations
 	}
 
+	/// Keeps only the declarations `keep` admits.
+	pub fn retain_declarations(
+		&mut self,
+		keep: impl FnMut(&CssKey, &mut CssValue) -> bool,
+	) {
+		self.declarations.retain(keep);
+	}
+
 	pub fn merge_any(&mut self, other: CssRule) {
 		self.selector = self.selector.clone().merge_any(other.selector);
 		self.declarations.extend(other.declarations);
@@ -52,8 +60,13 @@ impl CssRule {
 	/// Resolves a single token entry to a [`CssRule`].
 	///
 	/// Tokens are looked up by key in the [`CssTokenMap`], and a token a
-	/// document declares ([`DesignTokens::declared`]) is the color
-	/// variable its key names.
+	/// document declares ([`DesignTokens::declared`]) is the variable its key
+	/// names, written in the css form of its value's schema
+	/// ([`CssTokenMap::variable_css`]).
+	///
+	/// # Errors
+	/// Errors where no resolver is registered for `key`, and for a declared
+	/// token of a schema with no css form, naming both.
 	///
 	/// [`DesignTokens::declared`]: crate::style::material::DesignTokens::declared
 	pub fn resolve(
@@ -62,7 +75,13 @@ impl CssRule {
 		value: &TokenValue,
 	) -> Result<Self> {
 		if crate::style::material::DesignTokens::is_declared(key) {
-			return Self::from_key_value::<Color>(key, value);
+			let schema = value.schema();
+			let write = css_map.variable_css(schema).ok_or_else(|| {
+				bevyhow!(
+					"the declared token `{key}` holds a `{schema}`, which has no css form"
+				)
+			})?;
+			return write(key, value);
 		}
 		css_map.get(key)?.as_css_rule(value)
 	}
@@ -253,6 +272,11 @@ impl CssRule {
 	}
 }
 
+/// Writes a token whose key is a css variable, ie a declared one, as a
+/// [`CssRule`] declaring that variable: [`CssRule::from_key_value`] of one
+/// value type.
+pub type VariableCss = fn(&TokenKey, &TokenValue) -> Result<CssRule>;
+
 /// Converts a token value to a [`CssRule`].
 pub trait AsCssRule {
 	fn as_css_rule(&self, value: &TokenValue) -> Result<CssRule>;
@@ -260,28 +284,62 @@ pub trait AsCssRule {
 	/// [`FormatVariables`] touches: that of the record field the token is
 	/// ([`CssVariable::of_field`]). `None` for a token named by the format.
 	fn fixed_name(&self) -> Option<CssVariable> { None }
+	/// Whether a sheet declares the token's variable only where something in
+	/// it reads the variable, ie a palette tone no fixed tone is, so a sheet
+	/// carries the tones it uses and no other.
+	fn on_demand(&self) -> bool { false }
+	/// The schema of the token's value and the css form any variable of that
+	/// schema is written in, so a token declared at runtime with no resolver
+	/// of its own, ie a `<StyleToken>`'s, writes as this one does.
+	fn variable_css(&self) -> Option<(ValueSchema, VariableCss)> { None }
 }
 
-/// Maps token keys to their [`AsCssRule`] resolvers, and the variables of
-/// tokens carrying a [fixed name](AsCssRule::fixed_name) to it.
+/// Maps token keys to their [`AsCssRule`] resolvers, the variables of
+/// tokens carrying a [fixed name](AsCssRule::fixed_name) to it, and each
+/// value schema a registered token holds to its [css form](VariableCss).
 #[derive(Default, Resource)]
 pub struct CssTokenMap {
 	resolvers: HashMap<TokenKey, Arc<dyn 'static + Send + Sync + AsCssRule>>,
 	/// Each fixed token's full variable name, and the fixed name it carries.
 	fixed: HashMap<CssVariable, CssVariable>,
+	/// The full variable name of each fixed name, for a variable a value
+	/// writes by hand, ie `var(--org-beet-ui-themeTones-primary-43)`.
+	by_fixed: HashMap<CssVariable, CssVariable>,
+	/// The full variable names of the [on demand](AsCssRule::on_demand)
+	/// tokens.
+	on_demand: HashSet<CssVariable>,
+	/// The css form of each value schema a registered token holds.
+	variables: HashMap<ValueSchema, VariableCss>,
 }
 
 impl CssTokenMap {
 	/// Registers a CSS resolver keyed on `T`'s def id.
 	pub fn insert<T: 'static + Send + Sync + TypedTokenKey + AsCssRule>(
-		mut self,
+		self,
 		token: T,
 	) -> Self {
-		let key = TokenKey::of::<T>();
-		if let Some(name) = token.fixed_name() {
-			self.fixed.insert(CssVariable::from_token_key(&key), name);
+		self.insert_keyed(TokenKey::of::<T>(), token)
+	}
+
+	/// Registers `resolver` for the token keyed `key`, ie one of a family
+	/// of tokens no type names one by one, a palette's every tone.
+	pub fn insert_keyed(
+		mut self,
+		key: TokenKey,
+		resolver: impl 'static + Send + Sync + AsCssRule,
+	) -> Self {
+		let full = CssVariable::from_token_key(&key);
+		if let Some(name) = resolver.fixed_name() {
+			self.by_fixed.insert(name.clone(), full.clone());
+			self.fixed.insert(full.clone(), name);
 		}
-		self.resolvers.insert(key, Arc::new(token));
+		if resolver.on_demand() {
+			self.on_demand.insert(full);
+		}
+		if let Some((schema, write)) = resolver.variable_css() {
+			self.variables.insert(schema, write);
+		}
+		self.resolvers.insert(key, Arc::new(resolver));
 		self
 	}
 
@@ -308,6 +366,24 @@ impl CssTokenMap {
 		self.fixed.get(full)
 	}
 
+	/// The full variable name of the token whose fixed name is `fixed`, if
+	/// one carries it.
+	pub fn full_name(&self, fixed: &CssVariable) -> Option<&CssVariable> {
+		self.by_fixed.get(fixed)
+	}
+
+	/// Whether the token whose full variable name is `full` is declared only
+	/// where a sheet reads it ([`AsCssRule::on_demand`]).
+	pub fn is_on_demand(&self, full: &CssVariable) -> bool {
+		self.on_demand.contains(full)
+	}
+
+	/// The css form a variable holding a value of `schema` is written in,
+	/// `None` where no registered token holds one.
+	pub fn variable_css(&self, schema: &ValueSchema) -> Option<VariableCss> {
+		self.variables.get(schema).copied()
+	}
+
 	/// Refuses a map in which two tokens claim one fixed name, since a sheet
 	/// could declare only one of them under it.
 	pub fn validate_fixed_names(&self) -> Result {
@@ -325,6 +401,9 @@ impl CssTokenMap {
 	pub fn extend(&mut self, other: Self) -> &mut Self {
 		self.resolvers.extend(other.resolvers);
 		self.fixed.extend(other.fixed);
+		self.by_fixed.extend(other.by_fixed);
+		self.on_demand.extend(other.on_demand);
+		self.variables.extend(other.variables);
 		self
 	}
 
@@ -379,6 +458,15 @@ macro_rules! css_property {
     vec![$($crate::prelude::style::CssKey::static_property($property)),+],
     value
    )
+   }
+   fn variable_css(&self) -> Option<(
+    $crate::prelude::ValueSchema,
+    $crate::prelude::style::VariableCss,
+   )> {
+    Some((
+     $crate::prelude::ValueSchema::type_ref::<$schema_ty>(),
+     $crate::prelude::style::CssRule::from_key_value::<$schema_ty>,
+    ))
    }
   }
  };
@@ -480,6 +568,15 @@ macro_rules! css_variable {
     $crate::prelude::style::CssRule::from_key_value::<$schema_ty>(&$new_ty::token_key(), value)
    }
    fn fixed_name(&self) -> Option<$crate::prelude::style::CssVariable> { $fixed }
+   fn variable_css(&self) -> Option<(
+    $crate::prelude::ValueSchema,
+    $crate::prelude::style::VariableCss,
+   )> {
+    Some((
+     $crate::prelude::ValueSchema::type_ref::<$schema_ty>(),
+     $crate::prelude::style::CssRule::from_key_value::<$schema_ty>,
+    ))
+   }
   }
  };
 }

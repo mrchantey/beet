@@ -1,6 +1,7 @@
 //! [`DesignTokens`], the design tokens by the names markup binds them with,
-//! `$token:Primary`.
+//! `$token:Primary`, `$token:Primary24` and `$token:LogoOld`.
 use crate::prelude::*;
+use crate::style::material::ThemeTones;
 use crate::style::material::colors;
 use crate::style::material::geometry;
 use crate::style::material::typography;
@@ -8,16 +9,20 @@ use beet_core::prelude::*;
 use bevy::platform::sync::LazyLock;
 
 /// The design tokens by name, the target of a `$token:Name` binding in a
-/// `<Rule>`, a `bx:style` or a [`Paint`](crate::style::Paint).
+/// `<Rule>`, a `bx:style`, a [`Paint`](crate::style::Paint) or a
+/// `<StyleToken>` alias.
 ///
-/// A name is a Material token's where it is one: a color role (`Primary`,
-/// `OnSurface`), a typography ref (`TypefaceMono`, `FontSizeLabelMedium`,
-/// `WeightBold`) or a shape (`ShapeMedium`), matching the token idents of
-/// [`colors`], [`typography`] and [`geometry`]. Any other name is a
-/// [declared](Self::declared) token, one a document declares in scope, ie
-/// `<ToneToken name="LogoOld" palette=Primary tone=24/>`
-/// ([`ToneToken`](crate::style::material::ToneToken)). A declaration of a
-/// Material name shadows it under its scope.
+/// A name is a token Rust names where it is one: a Material color role
+/// (`Primary`, `OnSurface`), a typography ref (`TypefaceMono`,
+/// `FontSizeLabelMedium`, `WeightBold`) or a shape (`ShapeMedium`), matching
+/// the token idents of [`colors`], [`typography`] and [`geometry`], or a
+/// palette tone, its palette then its tone (`Primary24`, `NeutralLight8`,
+/// [`ThemeTones::parse_token`](crate::style::material::ThemeTones::parse_token)).
+/// Any other name is a [declared](Self::declared) token, one a document
+/// declares in scope with a
+/// [`StyleToken`](crate::style::material::StyleToken), ie
+/// `<StyleToken name="LogoOld" value="$token:Primary24"/>`. A declaration
+/// of a name Rust names is one more rule for its key.
 pub struct DesignTokens;
 
 impl DesignTokens {
@@ -35,56 +40,99 @@ impl DesignTokens {
 	/// name.
 	pub fn get(name: &str) -> Option<&'static Token> { Self::map().get(name) }
 
-	/// The token `text` binds, a name or a key: a Material token by name
-	/// (`Primary`) or key (`org.beet.ui#primary`), else the token a
-	/// document declares by that name (`LogoOld`) or key
-	/// (`org.beet.ui.declared#LogoOld`). Whether a declared token is
-	/// declared is known only in scope.
-	///
-	/// ```
-	/// # use beet_ui::style::material::DesignTokens;
-	/// # use beet_core::prelude::*;
-	/// DesignTokens::bind("Primary")
-	/// 	.unwrap()
-	/// 	.key()
-	/// 	.to_string()
-	/// 	.xpect_eq("org.beet.ui#primary");
-	/// DesignTokens::bind("LogoOld")
-	/// 	.unwrap()
-	/// 	.key()
-	/// 	.to_string()
-	/// 	.xpect_eq("org.beet.ui.declared#LogoOld");
-	/// DesignTokens::bind("logo-old").unwrap_err();
-	/// ```
+	/// The token Rust names, by its name, a Material token's (`Primary`) or
+	/// a palette tone's (`Primary24`), or by its key (`org.beet.ui#primary`),
+	/// `None` for `text` naming a [declared](Self::declared) token.
 	///
 	/// # Errors
-	/// Errors where `text` is neither, ie `logo-old`.
-	pub fn bind(text: &str) -> Result<Token> {
-		if let Some(token) = Self::get(text) {
-			return token.clone().xok();
-		}
+	/// Errors for a palette's tone past 100, ie `Primary101`, and a key of
+	/// no design token.
+	pub fn named(text: &str) -> Option<Result<Token>> {
 		match text.split_once('#') {
-			Some((lexicon, name)) if lexicon == Self::DECLARED_LEXICON => {
-				Self::declared(name)
-			}
+			None => match Self::get(text) {
+				Some(token) => token.clone().xok().xsome(),
+				None => ThemeTones::parse_token(text),
+			},
+			Some((lexicon, _)) if lexicon == Self::DECLARED_LEXICON => None,
 			Some(_) => Self::map()
 				.values()
 				.find(|token| token.key().as_str() == text)
 				.cloned()
-				.ok_or_else(|| bevyhow!("`{text}` keys no design token")),
-			None => Self::declared(text),
+				.or_else(|| {
+					ThemeTones::tokens()
+						.iter()
+						.find(|(_, _, token)| token.key().as_str() == text)
+						.map(|(_, _, token)| token.clone())
+				})
+				.ok_or_else(|| bevyhow!("`{text}` keys no design token"))
+				.xsome(),
 		}
 	}
 
-	/// The color token a document declares as `name`, ie `LogoOld`, keyed
-	/// `org.beet.ui.declared#LogoOld` and so its css variable
-	/// `--org-beet-ui-declared-logo-old`, which the sheet names as it names
-	/// every other.
+	/// The token `text` binds where a value of `schema` is read, a name or a
+	/// key: a token Rust names ([`Self::named`]), else the token a document
+	/// declares by that name (`LogoOld`) or key
+	/// (`org.beet.ui.declared#LogoOld`), of `schema`. Whether a declared
+	/// token is declared, and of that schema, is known only in scope
+	/// ([`StyleToken::check_bindings`]).
+	///
+	/// ```
+	/// # use beet_ui::style::material::DesignTokens;
+	/// # use beet_core::prelude::*;
+	/// let color = ValueSchema::type_ref::<Color>();
+	/// DesignTokens::bind("Primary", &color)
+	/// 	.unwrap()
+	/// 	.key()
+	/// 	.to_string()
+	/// 	.xpect_eq("org.beet.ui#primary");
+	/// DesignTokens::bind("Primary24", &color)
+	/// 	.unwrap()
+	/// 	.key()
+	/// 	.to_string()
+	/// 	.xpect_eq("org.beet.ui#primary24");
+	/// DesignTokens::bind("LogoOld", &color)
+	/// 	.unwrap()
+	/// 	.key()
+	/// 	.to_string()
+	/// 	.xpect_eq("org.beet.ui.declared#LogoOld");
+	/// DesignTokens::bind("logo-old", &color).unwrap_err();
+	/// DesignTokens::bind("Primary", &ValueSchema::type_ref::<f32>()).unwrap_err();
+	/// ```
+	///
+	/// [`StyleToken::check_bindings`]: crate::style::material::StyleToken::check_bindings
 	///
 	/// # Errors
-	/// Errors where `name` is no def name, 1 to 63 letters and digits
-	/// starting with a letter.
-	pub fn declared(name: &str) -> Result<Token> {
+	/// Errors where `text` is neither, ie `logo-old`, names a tone past 100,
+	/// or names a token Rust names holding another schema than `schema`.
+	pub fn bind(text: &str, schema: &ValueSchema) -> Result<Token> {
+		let Some(token) = Self::named(text) else {
+			return Self::declared(Self::declared_name(text), schema.clone());
+		};
+		let token = token?;
+		match token.schema() == schema {
+			true => token.xok(),
+			false => bevybail!(
+				"`{text}` holds a {}, where a {schema} is read",
+				token.schema()
+			),
+		}
+	}
+
+	/// The name of the declared token `text` binds by name or key, ie
+	/// `LogoOld` of `org.beet.ui.declared#LogoOld`.
+	fn declared_name(text: &str) -> &str {
+		text.strip_prefix(Self::DECLARED_LEXICON)
+			.and_then(|rest| rest.strip_prefix('#'))
+			.unwrap_or(text)
+	}
+
+	/// The key of the token a document declares, by its name or key, see
+	/// [`Self::declared`].
+	///
+	/// # Errors
+	/// Errors where the name is no def name.
+	pub fn declared_key(text: &str) -> Result<TokenKey> {
+		let name = Self::declared_name(text);
 		DefId::parse(&format!("{}#{name}", Self::DECLARED_LEXICON))
 			.map_err(|_| {
 				bevyhow!(
@@ -93,7 +141,20 @@ impl DesignTokens {
 				)
 			})?
 			.xmap(TokenKey::new)
-			.xmap(|key| Token::new(key, ValueSchema::type_ref::<Color>()))
+			.xok()
+	}
+
+	/// The token a document declares as `name`, ie `LogoOld`, holding a
+	/// value of `schema`, keyed `org.beet.ui.declared#LogoOld` and so its css
+	/// variable `--org-beet-ui-declared-logo-old`, which the sheet names as
+	/// it names every other.
+	///
+	/// # Errors
+	/// Errors where `name` is no def name, 1 to 63 letters and digits
+	/// starting with a letter.
+	pub fn declared(name: &str, schema: ValueSchema) -> Result<Token> {
+		Self::declared_key(name)?
+			.xmap(|key| Token::new(key, schema))
 			.xok()
 	}
 
@@ -104,16 +165,17 @@ impl DesignTokens {
 			.is_some_and(|(lexicon, _)| lexicon == Self::DECLARED_LEXICON)
 	}
 
-	/// The name `token` is bound by, a Material token's or a declared one's,
-	/// `None` for a token with no name here.
-	pub fn name_of(token: &Token) -> Option<&str> {
+	/// The name `token` is bound by, a Material token's, a tone's or a
+	/// declared one's, `None` for a token with no name here.
+	pub fn name_of(token: &Token) -> Option<SmolStr> {
 		if Self::is_declared(token.key()) {
-			return token.key().name().xsome();
+			return SmolStr::new(token.key().name()).xsome();
 		}
 		Self::map()
 			.iter()
 			.find(|(_, held)| held.key() == token.key())
-			.map(|(name, _)| name.as_str())
+			.map(|(name, _)| name.clone())
+			.or_else(|| ThemeTones::name_of(token.key()).map(SmolStr::from))
 	}
 }
 

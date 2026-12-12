@@ -190,7 +190,9 @@ impl Paint {
 			return Some(Self::None);
 		}
 		if let Some(name) = text.strip_prefix(Self::TOKEN_PREFIX) {
-			return DesignTokens::bind(name).ok().map(Self::Token);
+			return DesignTokens::bind(name, &ValueSchema::type_ref::<Color>())
+				.ok()
+				.map(Self::Token);
 		}
 		if let Some(digits) = text.strip_prefix('#') {
 			return digits

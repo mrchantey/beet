@@ -479,6 +479,77 @@ mod test {
 		element.class_name().xpect_eq("");
 	}
 
+	/// A shape filled by a token aliasing a tone follows that tone's
+	/// variable overridden in a doubled `:root`, as `theme.js` applies a
+	/// visitor's theme in the browser with no world.
+	#[cfg(feature = "style")]
+	#[beet_core::test(browser)]
+	fn an_alias_follows_an_overridden_tone() {
+		use crate::style::CssBuilder;
+		use crate::style::StyleQuery;
+		use crate::style::material::*;
+		use crate::style::properties::FillProp;
+		let mut app = dom_app();
+		app.add_plugins((MaterialStylePlugin, StylePlugin));
+		app.world_mut()
+			.spawn(StyleToken::alias("LogoOld", "Primary24"));
+		app.world_mut()
+			.global_mut()
+			.get_mut::<RuleSet>()
+			.unwrap()
+			.insert_rule(
+				Rule::new()
+					.with_selector(Selector::class("logo-part"))
+					.with_value(FillProp, Paint::parse("$token:LogoOld").unwrap()),
+			);
+		let host = build(&mut app, rsx! {
+			<svg viewBox="0 0 10 10"><rect class="logo-part" width="10" height="10"/></svg>
+		});
+		app.update();
+		let page = serve(&mut app, host);
+		// the page's sheet, as its head carries it
+		let sheet = document_ext::create_element("style");
+		sheet.set_text_content(Some(
+			&app.world_mut()
+				.with_state::<StyleQuery, _>(|style| {
+					style.build_css(host, &CssBuilder::page(false))
+				})
+				.unwrap(),
+		));
+		document_ext::head().append_child(&sheet).unwrap();
+		let fill = || {
+			let rect = page.query_selector("rect").unwrap().unwrap();
+			web_sys::window()
+				.unwrap()
+				.get_computed_style(&rect)
+				.unwrap()
+				.unwrap()
+				.get_property_value("fill")
+				.unwrap()
+		};
+		let tone = ThemeTones::of(app.world(), host)
+			.unwrap()
+			.tone(ThemePalette::Primary, 24)
+			.to_srgba();
+		let channel = |value: f32| (value * 255.).round() as u8;
+		fill().xpect_eq(format!(
+			"rgb({}, {}, {})",
+			channel(tone.red),
+			channel(tone.green),
+			channel(tone.blue)
+		));
+		// `theme.js`'s override of the tone a visitor's key derives
+		let overrides = document_ext::create_element("style");
+		overrides.set_text_content(Some(
+			":root:root{--org-beet-ui-themeTones-primary-24:#ff0000;}",
+		));
+		document_ext::head().append_child(&overrides).unwrap();
+		fill().xpect_eq("rgb(255, 0, 0)");
+		sheet.remove();
+		overrides.remove();
+		page.remove();
+	}
+
 	/// A changed value patches its text node in place: the same node, new
 	/// data.
 	#[beet_core::test(browser)]

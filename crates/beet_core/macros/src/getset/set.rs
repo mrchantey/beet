@@ -6,6 +6,7 @@ use proc_macro2::TokenStream;
 use quote::format_ident;
 use quote::quote;
 use syn::DeriveInput;
+use syn::ext::IdentExt;
 use syn::parse_macro_input;
 
 use super::*;
@@ -27,7 +28,7 @@ fn parse(input: DeriveInput) -> syn::Result<TokenStream> {
 fn generate_field(field: &syn::Field, config: &FieldConfig) -> TokenStream {
 	let field_name = field.ident.as_ref().unwrap();
 	let ty = &field.ty;
-	let fn_name = format_ident!("set_{}", field_name);
+	let fn_name = format_ident!("set_{}", field_name.unraw());
 	let vis = config.vis.to_tokens();
 	let doc: Vec<_> = field
 		.attrs

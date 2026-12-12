@@ -113,7 +113,7 @@ mod test {
 		validate("color-scheme=purple")
 			.unwrap_err()
 			.to_string()
-			.xpect_contains("expected one of: Light, Dark");
+			.xpect_contains("`purple` is no color scheme, ie `light` or `dark`");
 	}
 
 	/// [`PageClasses`] resolution: a terminal request defaults to the session

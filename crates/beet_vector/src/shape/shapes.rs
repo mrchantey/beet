@@ -379,7 +379,7 @@ mod test {
 	use beet_ui::style::Paint;
 	use beet_ui::style::material::ThemePalette;
 	use beet_ui::style::material::ThemeTones;
-	use beet_ui::style::material::ToneToken;
+	use beet_ui::style::material::StyleToken;
 	use beet_ui::style::material::colors;
 	use beet_ui::style::material::typography;
 	use beet_ui::style::properties::*;
@@ -523,13 +523,14 @@ mod test {
 
 	/// A change of a fill between two declared tokens is a mix of them part
 	/// way, which the web writes as a `color-mix` of their variables, each
-	/// declared in the sheet, and the terminal as the two tones mixed.
+	/// declared in the sheet as an alias of its tone's, and the terminal as
+	/// the two tones mixed.
 	#[beet_core::test]
 	fn tweens_between_declared_tokens() {
 		use bevy::math::StableInterpolate;
 		let mut world = world();
-		world.spawn(ToneToken::new("LogoMiddle", ThemePalette::Primary, 43));
-		world.spawn(ToneToken::new("LogoOld", ThemePalette::Primary, 24));
+		world.spawn(StyleToken::alias("LogoMiddle", "Primary43"));
+		world.spawn(StyleToken::alias("LogoOld", "Primary24"));
 		let (view, circle) =
 			circle_in_view(&mut world, Fill::new(paint("$token:LogoMiddle")));
 		// halfway through a second's change of the fill's paint
@@ -568,8 +569,13 @@ mod test {
 		world.update_local();
 
 		let (_, css) = web(&mut world, view);
-		css.xpect_contains("--declared-logo-middle: ")
-			.xpect_contains("--declared-logo-old: ")
+		css.xpect_contains(
+			"--declared-logo-middle: var(--org-beet-ui-themeTones-primary-43);",
+		)
+		.xpect_contains(
+			"--declared-logo-old: var(--org-beet-ui-themeTones-primary-24);",
+		)
+		.xpect_contains("--org-beet-ui-themeTones-primary-43: ")
 			.xpect_contains(
 				"fill: color-mix(in srgb, var(--declared-logo-middle), var(--declared-logo-old) 50%) !important;",
 			);

@@ -5,6 +5,7 @@ use crate::prelude::*;
 use alloc::collections::BTreeMap;
 use beet_core::prelude::*;
 use beet_net::prelude::*;
+#[cfg(feature = "compile")]
 use bevy_reflect::TypeRegistry;
 
 /// Each patched document of a branch resolved and hoisted again, and what
@@ -193,6 +194,7 @@ impl PatchedScenes {
 	}
 
 	/// Whether no document is patched.
+	#[cfg(feature = "compile")]
 	pub fn is_empty(&self) -> bool { self.records.is_empty() }
 
 	/// Lay each patched record over `set`, its compiled one replaced.
@@ -204,6 +206,7 @@ impl PatchedScenes {
 
 	/// The frontmatter of the document at `path` as its patches leave it,
 	/// `None` where nothing patches it.
+	#[cfg(feature = "compile")]
 	pub fn frontmatter(
 		&self,
 		registry: &TypeRegistry,

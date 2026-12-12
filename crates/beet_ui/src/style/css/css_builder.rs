@@ -24,6 +24,10 @@ impl Plugin for CssPlugin {
 			app.install_types::<beet_scene::prelude::ScenePlugin>()
 				.register_type::<DeclaredRule>();
 			Declarations::register_text();
+			// each property's value type, which a `<StyleToken type=..>` names
+			PropResolver::register_types(
+				&mut app.world().resource::<AppTypeRegistry>().write(),
+			);
 		}
 	}
 }
@@ -143,6 +147,7 @@ impl CssBuilder {
 			.collect::<Result<Vec<_>>>()?
 			.into_iter()
 			.unzip();
+		let css_rules = Self::prune_on_demand(css_map, css_rules);
 
 		// iteration variables
 		let mut declared = HashMap::default();
@@ -184,6 +189,37 @@ impl CssBuilder {
 			self.max_iterations
 		)
 	}
+	/// `css_rules` without the declaration of each
+	/// [on demand](AsCssRule::on_demand) token no rule among them reads, so a
+	/// sheet declares the palette tones it uses and no other. A read is
+	/// counted across every rule, kept or not, so a fragment's sheet and its
+	/// page's agree.
+	fn prune_on_demand(
+		css_map: &CssTokenMap,
+		mut css_rules: Vec<CssRule>,
+	) -> Vec<CssRule> {
+		let mut read = HashSet::default();
+		for value in css_rules.iter().flat_map(|rule| rule.declarations().values())
+		{
+			value.read_variables(&mut read);
+		}
+		// a hand written variable is read by the name it is written with,
+		// a fixed one's
+		let read = read
+			.iter()
+			.map(|var| css_map.full_name(var).unwrap_or(var).clone())
+			.collect::<HashSet<_>>();
+		for rule in &mut css_rules {
+			rule.retain_declarations(|key, _| match key {
+				CssKey::Variable(var) => {
+					!css_map.is_on_demand(var) || read.contains(var)
+				}
+				CssKey::Property(_) => true,
+			});
+		}
+		css_rules
+	}
+
 	fn format_rule(
 		&self,
 		names: VariableNames,
@@ -450,6 +486,9 @@ impl core::fmt::Display for CssKey {
 pub struct CssVariable(String);
 
 impl CssVariable {
+	/// The variable `name`, written without its leading `--`, ie
+	/// `org-beet-ui-primary`.
+	pub fn new(name: impl Into<String>) -> Self { Self(name.into()) }
 	/// The variable a token is when it names none of its own: its key kebab
 	/// cased, so `org.beet.ui#onPrimary` is `--org-beet-ui-on-primary`.
 	pub fn from_token_key(token_key: &TokenKey) -> Self {
@@ -592,7 +631,7 @@ mod tests {
 		world.insert_resource(
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
-				.insert(tones::Primary20)
+				.with_extend(ThemeTones::token_map())
 				.insert(style::properties::ForegroundColor),
 		);
 
@@ -629,8 +668,7 @@ mod tests {
 			CssTokenMap::default()
 				.insert(colors::Primary)
 				.insert(colors::OnPrimary)
-				.insert(tones::Primary80)
-				.insert(tones::Primary20)
+				.with_extend(ThemeTones::token_map())
 				.insert(colors::PrimaryRole)
 				.insert(ColorRoleProps),
 		);
@@ -712,7 +750,7 @@ mod tests {
 		world.insert_resource(
 			CssTokenMap::default()
 				.insert(colors::OnPrimary)
-				.insert(tones::Primary20)
+				.with_extend(ThemeTones::token_map())
 				.insert(style::properties::ForegroundColor),
 		);
 		let rule = |class: &str| {

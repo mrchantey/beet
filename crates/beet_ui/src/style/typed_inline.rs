@@ -7,6 +7,7 @@
 //! # use beet_core::prelude::*;
 //! # use beet_ui::prelude::*;
 //! # use beet_ui::style::*;
+//! # use beet_ui::style::properties::FillProp;
 //! let mut world = StylePlugin::world();
 //! let entity = world.spawn(Fill::new(Paint::parse("#006C4F").unwrap())).id();
 //! world

@@ -130,7 +130,7 @@ pub struct MaterialStylePlugin;
 impl Plugin for MaterialStylePlugin {
 	fn build(&self, app: &mut App) {
 		app.install_types::<(CorePlugin, CssPlugin)>()
-			.register_type::<(Theme, ThemeTones, ToneToken, ThemePalette)>()
+			.register_type::<(Theme, ThemeTones, StyleToken)>()
 			.add_observer(derive_on_insert);
 		// Extend the global rule set rather than replacing it, so the prose
 		// `default_element_rules` seeded by `StylePlugin` (em → italic, h1 →
@@ -156,14 +156,14 @@ impl Plugin for MaterialStylePlugin {
 		//   charcell render (every terminal render runs this schedule on demand).
 		// - `PreUpdate` — recolors a pure-web build, whose HTML/CSS bake does not
 		//   run `PostParseTree`, before the first request reads the rule set.
-		// then the tokens a document declares as tones, and the bindings to
-		// them checked against what each scope declares
+		// then the tokens a document declares checked, each binding against
+		// what its scope declares
 		let tones = || {
 			(
 				derive_theme_tones,
 				rebuild_theme_tones,
-				ToneToken::redeclare.run_if(ToneToken::needs_redeclare),
-				ToneToken::check_bindings,
+				StyleToken::check_declarations,
+				StyleToken::check_bindings,
 			)
 				.chain()
 		};
@@ -236,7 +236,8 @@ fn rebuild_theme_tones(
 /// Write `tones` into the `:root` default of `rules`.
 ///
 /// The tones are the only color-dependent piece of a theme's `:root` default;
-/// this writes their ~95 tone declarations into the default rule, keyed by
+/// this writes their 707 tone declarations, every tone of every palette,
+/// into the default rule, keyed by
 /// token so it overwrites in place (idempotent — the
 /// scheme/opacity/typography keys are untouched).
 fn write_tones(tones: &ThemeTones, rules: &mut RuleSet) {
@@ -247,7 +248,7 @@ fn write_tones(tones: &ThemeTones, rules: &mut RuleSet) {
 
 pub(crate) fn default_token_map() -> CssTokenMap {
 	CssTokenMap::default()
-		.with_extend(tones::token_map())
+		.with_extend(ThemeTones::token_map())
 		.with_extend(colors::token_map())
 		.with_extend(geometry::token_map())
 		.with_extend(motion::token_map())

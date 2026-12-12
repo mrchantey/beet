@@ -76,13 +76,29 @@
 //!
 //! A `$token:Name` binding, in a `<Rule>`, a `bx:style`, an
 //! [`InlineStyle`](crate::prelude::InlineStyle) or a [`Paint`], names a
-//! design token ([`DesignTokens::bind`](material::DesignTokens::bind)): a
-//! Material one by its name, `$token:Primary`, else one a document declares
-//! in scope, `<ToneToken name="LogoOld" palette=Primary tone=24/>`
-//! ([`ToneToken`](material::ToneToken)), a tone of the theme's palette
-//! scoped and gated on a scheme as a `<Rule>` is, so a picture's own tones
-//! follow the theme on every target. A binding no scope declares is refused
-//! by name.
+//! design token ([`DesignTokens::bind`](material::DesignTokens::bind)): one
+//! Rust names, a Material role or ref, `$token:Primary`, or any tone of a
+//! palette, `$token:Primary24`, else one a document declares in scope.
+//!
+//! A document declares a token's value as a `<Rule>` declares a property's,
+//! with [`StyleToken`](material::StyleToken), scoped, selected and gated as
+//! a `<Rule>` is:
+//!
+//! ```html
+//! <StyleToken name="LogoOld" value="$token:Primary24"/>
+//! <StyleToken name="LogoOld" value="$token:Primary45" scheme="dark"/>
+//! <StyleToken name="LogoCorner" type=Length value=Px(8.0)/>
+//! <Rule class="logo-part" fill="$token:LogoOld"/>
+//! ```
+//!
+//! An alias is followed through the cascade, written on the web as `var(..)`
+//! of the aliased token's variable, so it follows whatever changes that
+//! token, a visitor's theme applied in the browser included. A literal is a
+//! constant of the token's schema, its key's or the type `type` names. A
+//! token derived from anything that can change outside the world is always
+//! an alias, never a copy of its value. A binding no scope declares, or
+//! declares holding another schema than the binding reads, is refused by
+//! name.
 //!
 //! # Variable names
 //!
@@ -92,7 +108,10 @@
 //! of a typed record (`css_variable!(.., record = Type, field = "..")`), which
 //! every sheet declares under the name that address gives it
 //! ([`CssVariable::of_field`]), held by a test: the palette tones,
-//! `--org-beet-ui-themeTones-primary-40` ([`material::tones`]).
+//! `--org-beet-ui-themeTones-primary-40` ([`material::tones`]). A sheet
+//! declares the 95 tones of [`ThemeTones::fixed_tokens`](material::ThemeTones::fixed_tokens)
+//! and every other tone something in it reads
+//! ([`AsCssRule::on_demand`]), while the terminal and a raster resolve any.
 //!
 //! Conventions:
 //! - Colocate a widget's own classes with the widget: a class only that widget

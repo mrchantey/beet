@@ -164,6 +164,44 @@ impl RuleSet {
 		world.get_mut::<Self>(scope)
 	}
 
+	/// The rules `owner` declared here, ie a `<StyleToken>`'s.
+	pub fn owned(&self, owner: Entity) -> impl Iterator<Item = &Rule> {
+		self.rules
+			.iter()
+			.filter(move |entry| entry.owner == Some(owner))
+			.map(|entry| &entry.rule)
+	}
+
+	/// Declares `rule` as `owner`'s in its nearest scope's rule set
+	/// ([`Self::scope_mut`]), replacing what it declared before: the insert
+	/// of a component declaring one rule, a `<Rule>` or a `<StyleToken>`. It
+	/// lands synchronously, so a stylesheet baked later in the same build
+	/// reads it, and in a world with no rule set yet in the global entity's
+	/// once commands flush.
+	pub fn declare_owned(world: &mut DeferredWorld, owner: Entity, rule: Rule) {
+		match Self::scope_mut(world, owner) {
+			Some(mut rules) => rules.replace_owned(owner, rule),
+			None => world.commands().queue(move |world: &mut World| {
+				world
+					.global_mut()
+					.get_or_init::<RuleSet>()
+					.replace_owned(owner, rule);
+			}),
+		}
+	}
+
+	/// The discard of the component `C` that declared `owner`'s rule
+	/// ([`Self::declare_owned`]): its rule goes from wherever it landed,
+	/// since the walk that found its scope may already be torn down, unless
+	/// `C` was inserted again and so declared it again.
+	pub fn discard_owned<C: Component>(world: &mut DeferredWorld, owner: Entity) {
+		world.commands().queue(move |world: &mut World| {
+			if world.get::<C>(owner).is_none() {
+				Self::remove_owned_anywhere(world, owner);
+			}
+		});
+	}
+
 	/// Remove every rule `owner` declared from whichever rule set holds them,
 	/// touching no other, so only that scope's stylesheets re-bake.
 	pub fn remove_owned_anywhere(world: &mut World, owner: Entity) {
@@ -578,18 +616,25 @@ impl RuleSetQuery<'_, '_> {
 		layers
 	}
 
-	/// Whether a rule set `entity` resolves through declares `key`, in any
-	/// rule or its `:root` defaults, whatever it selects or is gated on.
-	pub fn declares(
+	/// The schema of each declaration of `key` in a rule set `entity`
+	/// resolves through, in any rule or its `:root` defaults, whatever it
+	/// selects or is gated on, empty where none declares it.
+	pub fn declared_schemas(
 		&self,
 		entity: Entity,
 		key: &TokenKey,
 		memo: &mut CascadeMemo,
-	) -> bool {
+	) -> Vec<ValueSchema> {
 		self.layers(entity, memo)
 			.into_iter()
 			.filter_map(|scope| self.layer(scope))
-			.any(|layer| layer.iter().any(|rule| rule.contains_key(key)))
+			.flat_map(|layer| layer.iter())
+			.filter_map(|rule| {
+				rule.iter()
+					.find(|(held, _)| *held == key)
+					.map(|(_, value)| value.schema().clone())
+			})
+			.collect()
 	}
 
 	/// The rule set the scope entity `scope` carries.
